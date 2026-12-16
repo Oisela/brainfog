@@ -92,7 +92,7 @@ impl std::fmt::Debug for OpenAi {
 
 impl OpenAi {
     pub fn neu(api_key: &str, konfig: OpenAiKonfig) -> Result<Self, HttpFehler> {
-        let http = http_client()?;
+        let http = http_client(&konfig.basis_url)?;
         Ok(OpenAi {
             http,
             konfig,
@@ -803,10 +803,12 @@ mod tests {
             let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let adr = l.local_addr().unwrap();
             tokio::spawn(async move {
-                let (mut s, _) = l.accept().await.unwrap();
+                let (mut s, _) = crate::test_timeout("accept", l.accept()).await.unwrap();
                 let mut buf = [0u8; 4096];
-                let _ = s.read(&mut buf).await;
-                s.write_all(antwort_roh.as_bytes()).await.unwrap();
+                let _ = crate::test_timeout("read", s.read(&mut buf)).await;
+                crate::test_timeout("write", s.write_all(antwort_roh.as_bytes()))
+                    .await
+                    .unwrap();
             });
             let c = OpenAi::neu(
                 "sk-test",

@@ -9,14 +9,17 @@
 //! one calendar day is merged, then
 //!
 //! ```text
-//! S = Σ a·g·w / (1 + Σ a·g)        a = 0.5^(age in days / 45)
+//! w̄ = Σ a·g·w / Σ a·g        a = fsrs::abrufbarkeit(age in days, S_fsrs)
+//! V = (M₀ / (1 + M₀)) · R    M₀ = Σ g,  R = fsrs::Stand::abrufbarkeit(today)
+//! S = V · w̄
 //! ```
 //!
-//! - A weighted mean, so the result does not depend on the order of the logs.
-//! - The 1 in the denominator is caution: one good answer gives 0.5, three days give 0.75. So
-//!   "it sits" takes several days, and cramming ten answers into one evening counts as one.
-//! - `a` makes old evidence fade against that 1, which models forgetting without a state, and
-//!   more evidence fades later: three clean days hold about 16 days, six about 61.
+//! - A weighted mean `w̄`, so the result does not depend on the order of the logs.
+//! - The 1 in the denominator of `V` is caution: one good answer gives 0.5, three days give 0.75.
+//!   So "it sits" takes several days, and cramming ten answers into one evening counts as one.
+//! - `S_fsrs` and `R` come from replaying the node's days through FSRS-6 (`crate::fsrs::Stand`),
+//!   the same power-law forgetting curve used by topics, tasks and cards. Spaced practice builds
+//!   higher stability and fades later; a single failed attempt fades within weeks.
 //!
 //! A connection is at most as strong as its weaker end. Half of that it has for free, the other
 //! half comes from evidence that both ends were used together (`K = min(Sa, Sb)·(½ + ½·B)`,
@@ -47,8 +50,8 @@ use crate::probepruefung::{self, Fehlertyp};
 use crate::zuruecksetzen::{self, Sicht};
 use crate::{Id, Vault};
 
-/// After this many days a piece of evidence counts half. An exam is usually weeks away, and
-/// this is about what a term keeps without review: three clean days hold just over two weeks.
+/// Historical 45-day half-life reference used by `pruefpunkt_aus` to compare FSRS-6 against
+/// the pre-0.8.39 exponential forgetting curve (`0.5^(age / 45)`).
 pub const HALBWERTSZEIT_TAGE: f64 = 45.0;
 /// Weight of "not proven yet" in the denominator.
 pub const VORSICHT: f64 = 1.0;
@@ -222,7 +225,7 @@ pub struct KnotenStand {
     pub vertrauen: f64,
     pub gewissheit: Gewissheit,
     /// `w̄ = Z / M`, how well it went when it was checked, 0 to 1 (0 without evidence). Time does
-    /// not lower it, only new evidence changes it: `staerke = vertrauen · stand`.
+    /// not lower it, only new evidence changes it.
     pub stand: f64,
     /// It has a day of real evidence (`g` ≥ 0.5), not only reading. For [`super::handlung`].
     #[serde(skip)]
@@ -1552,23 +1555,80 @@ impl Tag {
     }
 }
 
-/// `(Σ a·g·w, Σ a·g)` as of the day `heute`, later days not yet counted. The one place the
-/// fading is computed: strength, confidence and the steering (`crate::steuerung`) all read it.
+/// Maps a day's mean value `w` to an FSRS grade, using the same thresholds as `handlung` and
+/// `steuerung`: `< 0.55` is weak (`AGAIN`), `0.55..0.70` is medium (`HARD`), `>= 0.70` is high
+/// (`GOOD`).
+fn tag_note(wert: f64) -> u8 {
+    if wert >= super::handlung::STAND_HOCH_AB {
+        fsrs::GOOD
+    } else if wert >= super::handlung::STAND_TIEF_UNTER {
+        fsrs::HARD
+    } else {
+        fsrs::AGAIN
+    }
+}
+
+/// Replays an FSRS-6 state over the node's days up to `heute` using `note_fuer` for each day's
+/// grade. Real evidence (`gewicht >= ECHTER_BELEG_AB`) drives the replay when present, so merely
+/// reading a step cannot reset a proven node's stability; indirect-only nodes replay all days.
+fn fsrs_stand_mit(
+    tage: &BTreeMap<NaiveDate, Tag>,
+    heute: NaiveDate,
+    note_fuer: impl Fn(&Tag) -> u8,
+) -> Option<fsrs::Stand> {
+    let hat_echt = tage
+        .range(..=heute)
+        .any(|(_, d)| d.gewicht >= super::handlung::ECHTER_BELEG_AB);
+    let mut stand: Option<fsrs::Stand> = None;
+    for (&t, d) in tage.range(..=heute) {
+        if hat_echt && d.gewicht < super::handlung::ECHTER_BELEG_AB {
+            continue;
+        }
+        let note = note_fuer(d);
+        stand = Some(match stand {
+            Some(s) => s.weiter(t, note),
+            None => fsrs::Stand::neu(t, note),
+        });
+    }
+    stand
+}
+
+/// Replays the FSRS-6 memory state of a node (or topic evidence) up to `heute`.
+pub(crate) fn fsrs_stand(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> Option<fsrs::Stand> {
+    fsrs_stand_mit(tage, heute, |d| tag_note(d.wert()))
+}
+
+fn vorsicht_anteil(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> f64 {
+    let menge_roh: f64 = tage.range(..=heute).map(|(_, d)| d.gewicht).sum();
+    menge_roh / (VORSICHT + menge_roh)
+}
+
+/// `(Σ a·g·w, Σ a·g)` as of the day `heute`, later days not yet counted.
+/// Each day's weight fades with `fsrs::abrufbarkeit(age, S)` using the replayed FSRS-6 stability
+/// `S`; strength and the steering (`crate::steuerung`) read from this FSRS state.
 pub(crate) fn evidenz(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> (f64, f64) {
+    let Some(stand) = fsrs_stand(tage, heute) else {
+        return (0.0, 0.0);
+    };
+    let s = stand.gedaechtnis.stabilitaet;
     let (mut zaehler, mut menge) = (0.0, 0.0);
     for (t, d) in tage.range(..=heute) {
-        let alter = (heute - *t).num_days() as f64;
-        let a = 0.5_f64.powf(alter / HALBWERTSZEIT_TAGE) * d.gewicht;
+        let alter = (heute - *t).num_days();
+        let a = fsrs::abrufbarkeit(alter, s) * d.gewicht;
         zaehler += a * d.wert();
         menge += a;
     }
     (zaehler, menge)
 }
 
-/// The formula at the top of this file, as of the day `heute`. Later days do not count yet.
+/// Strength `S = (M₀ / (1 + M₀)) · R · w̄` as of the day `heute`, with `R` from the node's real
+/// FSRS-6 memory state. Later days do not count yet.
 pub(crate) fn staerke(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> f64 {
-    let (zaehler, menge) = evidenz(tage, heute);
-    zaehler / (VORSICHT + menge)
+    let Some(stand) = fsrs_stand(tage, heute) else {
+        return 0.0;
+    };
+    let (w, _) = mittel(tage, heute);
+    vorsicht_anteil(tage, heute) * stand.abrufbarkeit(heute) * w
 }
 
 /// `(w̄, M)`: the mean value `Z / M` (0 without evidence) and how much stands behind it. The
@@ -1589,18 +1649,19 @@ fn gekippt(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> bool {
     };
     let mut vorher = tage.clone();
     vorher.remove(&letzter);
-    let (alt, m) = mittel(&vorher, heute);
-    m / (VORSICHT + m) >= BELEGT_AB
-        && alt >= super::handlung::STAND_HOCH_AB
+    vertrauen(&vorher, heute) >= BELEGT_AB
+        && mittel(&vorher, heute).0 >= super::handlung::STAND_HOCH_AB
         && mittel(tage, heute).0 < super::handlung::STAND_TIEF_UNTER
 }
 
-/// `V = M / (1 + M)` with `M = Σ a·g`: the share of the denominator of [`staerke`] that is
-/// evidence rather than caution. So `S = V · w̄`, and a low `S` with a high `V` is "bad", with a
-/// low `V` "unknown".
+/// `V = (M₀ / (1 + M₀)) · R_geprueft` with `M₀ = Σ g` (caution against few days) and `R_geprueft`
+/// replayed with `GOOD` per checked day. Wrong answers must not collapse confidence in the
+/// judgement "bad": a low `S` with a high `V` stays "bad" (`belegt`), not "unknown".
 pub(crate) fn vertrauen(tage: &BTreeMap<NaiveDate, Tag>, heute: NaiveDate) -> f64 {
-    let (_, menge) = evidenz(tage, heute);
-    menge / (VORSICHT + menge)
+    let Some(stand) = fsrs_stand_mit(tage, heute, |_| fsrs::GOOD) else {
+        return 0.0;
+    };
+    vorsicht_anteil(tage, heute) * stand.abrufbarkeit(heute)
 }
 
 /// Numbers end up in JSON and in tests: three places are plenty and keep the output stable.
@@ -2538,6 +2599,8 @@ pub struct Pruefpunkt {
 }
 
 /// [`Pruefpunkt`] from the session logs. Reads the whole history, writes nothing.
+/// Compares FSRS-6 against the historical 45-day half-life curve (`0.5^(age / 45)`) from before
+/// 0.8.39 (nodes now use FSRS-6 as well).
 pub fn pruefpunkt_aus(sitzungen: &[Event]) -> Pruefpunkt {
     let mut je_thema: BTreeMap<Id, BTreeMap<NaiveDate, u8>> = BTreeMap::new();
     for w in wb_wiederholungen(sitzungen) {

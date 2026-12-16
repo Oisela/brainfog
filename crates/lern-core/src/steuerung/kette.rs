@@ -3,7 +3,7 @@
 //! (code before AI). Everything is computed from the logs on every read, nothing is stored. See
 //! `docs/format/steuerung.md`, "Karten-Kette".
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::Serialize;
@@ -13,7 +13,9 @@ use super::{Bild, Umfang};
 use crate::ablauf::Note;
 use crate::error::{Error, Result};
 use crate::fsrs::{self, AGAIN, GOOD, HARD};
-use crate::gehirn::lernstand::Versuch;
+use crate::gehirn::lernstand::{Gelesen, Versuch};
+use crate::gehirn::wissen::KantenArt;
+use crate::gehirn::Gehirn;
 use crate::karten::{self, Aenderung, Karte, KartenArt, Variante};
 use crate::log::Event;
 use crate::stufen::Wichtigkeit;
@@ -21,6 +23,9 @@ use crate::{angaben, objekte, Id, Vault};
 
 /// Formulas in one round: enough to be mixed in, few enough that the round stays a chain.
 const MAX_FORMELN: usize = 3;
+/// Number of confusable topics mixed in one interleaved round (#2124).
+const MIN_GEMISCHTE_THEMEN: usize = 2;
+const MAX_GEMISCHTE_THEMEN: usize = 4;
 /// `niveau` of a variant: 1 easier than its task, 2 like it, 3 harder (`docs/format/karten.md`).
 const NIVEAU_LEICHT: u8 = 1;
 const NIVEAU_START: u8 = 2;
@@ -58,6 +63,10 @@ pub struct KettenVariante {
     pub frage: String,
     pub ansatz: String,
     pub loesung: Option<String>,
+    /// The topic of this variant, kept internally for mixed rounds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub thema: Option<Id>,
 }
 
 /// One step of a round.
@@ -78,6 +87,25 @@ pub enum KettenSchritt {
         /// Easier than the variant that was hard last time: the wave goes down first.
         leichter: bool,
     },
+}
+
+impl KettenSchritt {
+    /// The real topic of this step, used for judging and FSRS even when hidden from the learner.
+    pub fn thema(&self) -> Option<Id> {
+        match self {
+            Self::Formel { karte } => karte.thema.as_deref().and_then(|t| t.parse().ok()),
+            Self::Ansatz { aufgabe } => Some(aufgabe.thema),
+            Self::Variante { variante, .. } => variante.thema,
+        }
+    }
+
+    fn id(&self) -> &str {
+        match self {
+            Self::Formel { karte } => &karte.id,
+            Self::Ansatz { aufgabe } => &aufgabe.aufgabe,
+            Self::Variante { variante, .. } => &variante.id,
+        }
+    }
 }
 
 /// One of the three signs.
@@ -103,7 +131,7 @@ pub struct KartenKettenStand {
     pub variante: KettenGlied,
 }
 
-/// A round of the chain on one topic.
+/// A round of the chain on one topic, or mixed across 2–4 confusable topics (#2124).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "KartenKette.ts"))]
@@ -113,6 +141,14 @@ pub struct KartenKette {
     /// In this order. Empty when nothing is due.
     pub schritte: Vec<KettenSchritt>,
     pub stand: KartenKettenStand,
+    /// Interleaved round across confusable topics: chapter names stay hidden.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub gemischt: bool,
+    /// The 2–4 topics mixed in this round; empty for a single-topic chain.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Id>>", optional))]
+    pub themen: Vec<Id>,
 }
 
 fn glied(da: bool, offen: bool) -> KettenGlied {
@@ -175,6 +211,7 @@ fn kurz(v: &Variante) -> KettenVariante {
         frage: v.frage.clone(),
         ansatz: v.ansatz.clone(),
         loesung: v.loesung.clone(),
+        thema: v.thema.as_deref().and_then(|t| t.trim().parse().ok()),
     }
 }
 
@@ -265,6 +302,254 @@ impl Bild {
             None => self.karten_thema.get(&id) == Some(&Some(thema)),
         }
     }
+
+    /// Whether a topic has already been practiced at least once (blocked learning before mixing).
+    fn thema_gelernt(
+        &self,
+        thema: Id,
+        alle_karten: &[Karte],
+        alle_varianten: &[Variante],
+        stand: &BTreeMap<String, karten::KartenStand>,
+    ) -> bool {
+        if self.bilder.get(&thema).is_some_and(|b| !b.tage.is_empty()) {
+            return true;
+        }
+        if !self.alte_aufgaben(thema, false).is_empty() {
+            return true;
+        }
+        if alle_karten.iter().any(|k| {
+            k.art == KartenArt::Formel
+                && self.karte_im_thema(&k.id, thema)
+                && stand.contains_key(&k.id)
+        }) {
+            return true;
+        }
+        let roh = thema.to_string();
+        alle_varianten.iter().any(|v| {
+            v.thema.as_deref().map(str::trim) == Some(roh.as_str()) && stand.contains_key(&v.id)
+        })
+    }
+}
+
+/// Steps and status for a single topic. Only formula cards, old tasks and variants are included;
+/// pure term/word cards (`KartenArt::Begriff`) are never picked.
+#[allow(clippy::too_many_arguments)]
+fn thema_schritte(
+    vault: &Vault,
+    bild: &Bild,
+    thema: Id,
+    schwach: bool,
+    alle_karten: &[Karte],
+    alle_varianten: &[Variante],
+    stand: &BTreeMap<String, karten::KartenStand>,
+    reviews: &[Event],
+    ohne_formeln: bool,
+    thema_verbergen: bool,
+) -> (Vec<KettenSchritt>, KartenKettenStand) {
+    let heute = bild.heute;
+    let ziel = bild.behaltensrate(thema, schwach);
+
+    let mut formeln: Vec<(f64, usize, Karte)> = Vec::new();
+    let mut formeln_da = false;
+    if !ohne_formeln {
+        for (i, k) in alle_karten.iter().enumerate() {
+            if k.art != KartenArt::Formel || !bild.karte_im_thema(&k.id, thema) {
+                continue;
+            }
+            formeln_da = true;
+            let s = stand.get(&k.id);
+            if faellig(s, ziel, heute) {
+                // The most faded first, new ones after them in the order of the cards.
+                let abruf = s.map_or(f64::INFINITY, |s| {
+                    fsrs::abrufbarkeit((heute - s.letzte).num_days(), s.gedaechtnis.stabilitaet)
+                });
+                let mut karte = k.clone();
+                if thema_verbergen {
+                    karte.frage = thema_ausblenden(&karte.frage, &bild.themen[&thema].titel);
+                    karte.thema = Some(thema.to_string());
+                    karte.thema_titel = None;
+                }
+                formeln.push((abruf, i, karte));
+            }
+        }
+    }
+    formeln.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let formeln_offen = !formeln.is_empty();
+    let mut formeln = formeln
+        .into_iter()
+        .take(MAX_FORMELN)
+        .map(|(_, _, karte)| KettenSchritt::Formel { karte });
+
+    let aufgaben = bild.alte_aufgaben(thema, schwach);
+    let ansatz = aufgaben
+        .iter()
+        .find(|(_, dran)| *dran)
+        .map(|(a, _)| AlteAufgabe {
+            titel: if thema_verbergen {
+                thema_ausblenden(&a.titel, &bild.themen[&thema].titel)
+            } else {
+                a.titel.clone()
+            },
+            text: aufgabe_text(vault, &a.aufgabe),
+            ..a.clone()
+        });
+
+    let roh = thema.to_string();
+    let varianten: Vec<&Variante> = alle_varianten
+        .iter()
+        .filter(|v| v.thema.as_deref().map(str::trim) == Some(roh.as_str()))
+        .collect();
+    let niveau: BTreeMap<&str, u8> = varianten
+        .iter()
+        .map(|v| (v.id.as_str(), v.niveau))
+        .collect();
+    let verlauf: Vec<(u8, u8)> = reviews
+        .iter()
+        .filter_map(review)
+        .filter_map(|(k, note)| Some((*niveau.get(k)?, note)))
+        .collect();
+    let (ziel_niveau, gipfel) = welle(&verlauf);
+    let bezug = ansatz.as_ref().map(|a| a.aufgabe.as_str());
+    let variante = varianten
+        .iter()
+        .copied()
+        .filter(|v| faellig(stand.get(&v.id), ziel, heute))
+        // Nearest to the target, the easier one on a tie; the variant of the task just asked
+        // keeps the chain on one task, as in the design.
+        .min_by_key(|v| {
+            (
+                v.niveau.abs_diff(ziel_niveau),
+                v.niveau,
+                Some(v.bezug.as_str()) != bezug,
+                v.id.clone(),
+            )
+        });
+
+    let stand_kette = KartenKettenStand {
+        formel: glied(formeln_da, formeln_offen),
+        ansatz: glied(!aufgaben.is_empty(), ansatz.is_some()),
+        variante: glied(!varianten.is_empty(), variante.is_some()),
+    };
+    let mut schritte: Vec<KettenSchritt> = Vec::new();
+    schritte.extend(formeln.next());
+    if let Some(aufgabe) = ansatz {
+        schritte.push(KettenSchritt::Ansatz { aufgabe });
+    }
+    schritte.extend(formeln);
+    if let Some(v) = variante {
+        schritte.push(KettenSchritt::Variante {
+            variante: kurz(v),
+            leichter: gipfel.is_some_and(|g| v.niveau < g),
+        });
+    }
+    (schritte, stand_kette)
+}
+
+fn glied_vereinigen(a: KettenGlied, b: KettenGlied) -> KettenGlied {
+    match (a, b) {
+        (KettenGlied::Offen, _) | (_, KettenGlied::Offen) => KettenGlied::Offen,
+        (KettenGlied::Geschafft, _) | (_, KettenGlied::Geschafft) => KettenGlied::Geschafft,
+        _ => KettenGlied::Entfaellt,
+    }
+}
+
+fn leere_gemischte(fach: Id) -> KartenKette {
+    KartenKette {
+        thema: fach,
+        titel: "Gemischte Übung".into(),
+        schritte: Vec::new(),
+        stand: KartenKettenStand {
+            formel: KettenGlied::Entfaellt,
+            ansatz: KettenGlied::Entfaellt,
+            variante: KettenGlied::Entfaellt,
+        },
+        gemischt: true,
+        themen: Vec::new(),
+    }
+}
+
+/// Deterministic priority of a topic: weak topics first, then curriculum order, then ID.
+fn thema_prio(bild: &Bild, schwache: &BTreeSet<Id>, thema: Id) -> (bool, usize, Id) {
+    (!schwache.contains(&thema), bild.themen[&thema].rang, thema)
+}
+
+/// Picks 2–4 connected confusable topics deterministically via BFS from the best seed.
+fn waehle_verwechselbare(
+    bild: &Bild,
+    schwache: &BTreeSet<Id>,
+    nachbarn: &BTreeMap<Id, BTreeSet<Id>>,
+) -> Vec<Id> {
+    let mut besucht: BTreeSet<Id> = BTreeSet::new();
+    let mut komponenten: Vec<Vec<Id>> = Vec::new();
+    for &start in nachbarn.keys() {
+        if !besucht.insert(start) {
+            continue;
+        }
+        let mut komp = Vec::new();
+        let mut wartend = VecDeque::from([start]);
+        while let Some(u) = wartend.pop_front() {
+            komp.push(u);
+            for &v in &nachbarn[&u] {
+                if besucht.insert(v) {
+                    wartend.push_back(v);
+                }
+            }
+        }
+        if komp.len() >= MIN_GEMISCHTE_THEMEN {
+            komp.sort_by_key(|&t| thema_prio(bild, schwache, t));
+            komponenten.push(komp);
+        }
+    }
+    let Some(beste) = komponenten.into_iter().min_by_key(|k| {
+        (
+            std::cmp::Reverse(k.len().min(MAX_GEMISCHTE_THEMEN)),
+            thema_prio(bild, schwache, k[0]),
+        )
+    }) else {
+        return Vec::new();
+    };
+    let mut gewaehlt = Vec::new();
+    let mut gesehen = BTreeSet::from([beste[0]]);
+    let mut wartend = VecDeque::from([beste[0]]);
+    while let Some(u) = wartend.pop_front() {
+        gewaehlt.push(u);
+        if gewaehlt.len() == MAX_GEMISCHTE_THEMEN {
+            break;
+        }
+        let mut naechste: Vec<Id> = nachbarn[&u].iter().copied().collect();
+        naechste.sort_by_key(|&t| thema_prio(bild, schwache, t));
+        for v in naechste {
+            if gesehen.insert(v) {
+                wartend.push_back(v);
+            }
+        }
+    }
+    gewaehlt
+}
+
+/// Interleaves per-topic queues deterministically so no two consecutive steps share a topic
+/// whenever avoidable (max-remaining greedy).
+fn mische_schritte(mut gruppen: Vec<(Id, VecDeque<KettenSchritt>)>) -> Vec<KettenSchritt> {
+    let mut out = Vec::new();
+    let mut letztes: Option<Id> = None;
+    loop {
+        let wahl = gruppen
+            .iter()
+            .enumerate()
+            .filter(|(_, (t, q))| !q.is_empty() && Some(*t) != letztes)
+            .max_by_key(|(i, (_, q))| (q.len(), std::cmp::Reverse(*i)))
+            .map(|(i, _)| i)
+            .or_else(|| gruppen.iter().position(|(_, q)| !q.is_empty()));
+        let Some(idx) = wahl else {
+            break;
+        };
+        let (thema, queue) = &mut gruppen[idx];
+        if let Some(s) = queue.pop_front() {
+            letztes = Some(*thema);
+            out.push(s);
+        }
+    }
+    out
 }
 
 /// Starts said in the chain as attempts at their old task, by its name (lesson ID or
@@ -302,7 +587,6 @@ pub(super) fn ansaetze(events: &[Event]) -> BTreeMap<String, Vec<Versuch>> {
 /// subject the formulas fall away. The variant follows the wave of #586.
 pub fn kette(vault: &Vault, jetzt: DateTime<FixedOffset>, thema: Id) -> Result<KartenKette> {
     let bild = Bild::aufbauen(vault, jetzt)?;
-    let heute = bild.heute;
     let Some(info) = bild.themen.get(&thema) else {
         return Err(Error::Rejected("Dieses Thema gibt es nicht.".into()));
     };
@@ -311,97 +595,177 @@ pub fn kette(vault: &Vault, jetzt: DateTime<FixedOffset>, thema: Id) -> Result<K
             "Die Kette gibt es nur für Themen auf „muss ich wirklich können“.".into(),
         ));
     }
-    let schwach = bild.schwach(thema);
-    let ziel = bild.behaltensrate(thema, schwach);
     let stand = karten::stand(vault)?;
-
-    let mut formeln: Vec<(f64, usize, Karte)> = Vec::new();
-    let mut formeln_da = false;
-    if !formelblatt(vault, &info.fach)? {
-        for (i, k) in karten::alle_karten(vault, heute)?.into_iter().enumerate() {
-            if k.art != KartenArt::Formel || !bild.karte_im_thema(&k.id, thema) {
-                continue;
-            }
-            formeln_da = true;
-            let s = stand.get(&k.id);
-            if faellig(s, ziel, heute) {
-                // The most faded first, new ones after them in the order of the cards.
-                let abruf = s.map_or(f64::INFINITY, |s| {
-                    fsrs::abrufbarkeit((heute - s.letzte).num_days(), s.gedaechtnis.stabilitaet)
-                });
-                formeln.push((abruf, i, k));
-            }
-        }
-    }
-    formeln.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    let formeln_offen = !formeln.is_empty();
-    let mut formeln = formeln
-        .into_iter()
-        .take(MAX_FORMELN)
-        .map(|(_, _, karte)| KettenSchritt::Formel { karte });
-
-    let aufgaben = bild.alte_aufgaben(thema, schwach);
-    let ansatz = aufgaben
-        .iter()
-        .find(|(_, dran)| *dran)
-        .map(|(a, _)| AlteAufgabe {
-            text: aufgabe_text(vault, &a.aufgabe),
-            ..a.clone()
-        });
-
-    let roh = thema.to_string();
-    let varianten: Vec<Variante> = karten::varianten(vault)?
-        .into_iter()
-        .filter(|v| v.thema.as_deref().map(str::trim) == Some(roh.as_str()))
-        .collect();
-    let niveau: BTreeMap<&str, u8> = varianten
-        .iter()
-        .map(|v| (v.id.as_str(), v.niveau))
-        .collect();
-    let verlauf: Vec<(u8, u8)> = karten::reviews(vault)?
-        .events
-        .iter()
-        .filter_map(review)
-        .filter_map(|(k, note)| Some((*niveau.get(k)?, note)))
-        .collect();
-    let (ziel_niveau, gipfel) = welle(&verlauf);
-    let bezug = ansatz.as_ref().map(|a| a.aufgabe.as_str());
-    let variante = varianten
-        .iter()
-        .filter(|v| faellig(stand.get(&v.id), ziel, heute))
-        // Nearest to the target, the easier one on a tie; the variant of the task just asked
-        // keeps the chain on one task, as in the design.
-        .min_by_key(|v| {
-            (
-                v.niveau.abs_diff(ziel_niveau),
-                v.niveau,
-                Some(v.bezug.as_str()) != bezug,
-                v.id.clone(),
-            )
-        });
-
-    let stand_kette = KartenKettenStand {
-        formel: glied(formeln_da, formeln_offen),
-        ansatz: glied(!aufgaben.is_empty(), ansatz.is_some()),
-        variante: glied(!varianten.is_empty(), variante.is_some()),
-    };
-    let mut schritte: Vec<KettenSchritt> = Vec::new();
-    schritte.extend(formeln.next());
-    if let Some(aufgabe) = ansatz {
-        schritte.push(KettenSchritt::Ansatz { aufgabe });
-    }
-    schritte.extend(formeln);
-    if let Some(v) = variante {
-        schritte.push(KettenSchritt::Variante {
-            variante: kurz(v),
-            leichter: gipfel.is_some_and(|g| v.niveau < g),
-        });
-    }
+    let alle_karten = karten::alle_karten(vault, bild.heute)?;
+    let alle_varianten = karten::varianten(vault)?;
+    let reviews = karten::reviews(vault)?;
+    let ohne_formeln = formelblatt(vault, &info.fach)?;
+    let (schritte, stand_kette) = thema_schritte(
+        vault,
+        &bild,
+        thema,
+        bild.schwach(thema),
+        &alle_karten,
+        &alle_varianten,
+        &stand,
+        &reviews.events,
+        ohne_formeln,
+        false,
+    );
     Ok(KartenKette {
         thema,
         titel: info.titel.clone(),
         schritte,
         stand: stand_kette,
+        gemischt: false,
+        themen: Vec::new(),
+    })
+}
+
+/// Interleaved card chain across 2–4 confusable topics in `fach` (#2124): connects topics via
+/// `verwechselbar_mit` (`gehirn::wissen`) or shared exam families, requires prior blocked
+/// learning, excludes pure term/word cards, hides chapter titles, and interleaves steps so
+/// consecutive items come from different topics whenever possible. Returns an empty mixed chain
+/// when fewer than 2 eligible confusable topics exist.
+pub fn kette_gemischt(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+    fach: Id,
+) -> Result<KartenKette> {
+    let gehirn = Gehirn::laden(vault)?;
+    let gelesen = Gelesen::laden(vault)?;
+    let bild = Bild::aufbauen_mit(vault, jetzt, gehirn, &gelesen)?;
+    let fach_str = fach.to_string();
+    let ohne_formeln = formelblatt(vault, &fach_str)?;
+    let stand = karten::stand(vault)?;
+    let alle_karten = karten::alle_karten(vault, bild.heute)?;
+    let alle_varianten = karten::varianten(vault)?;
+    let reviews = karten::reviews(vault)?;
+
+    let schwache: BTreeSet<Id> = bild.befunde().iter().map(|b| b.thema).collect();
+    let mut kandidaten: BTreeMap<Id, (Vec<KettenSchritt>, KartenKettenStand)> = BTreeMap::new();
+    for (&thema, info) in &bild.themen {
+        if info.fach != fach_str
+            || !bild.thema_gelernt(thema, &alle_karten, &alle_varianten, &stand)
+        {
+            continue;
+        }
+        let (schritte, st) = thema_schritte(
+            vault,
+            &bild,
+            thema,
+            schwache.contains(&thema),
+            &alle_karten,
+            &alle_varianten,
+            &stand,
+            &reviews.events,
+            ohne_formeln,
+            true,
+        );
+        if !schritte.is_empty() {
+            kandidaten.insert(thema, (schritte, st));
+        }
+    }
+    if kandidaten.len() < MIN_GEMISCHTE_THEMEN {
+        return Ok(leere_gemischte(fach));
+    }
+
+    let mut nachbarn: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
+    let mut verbinde = |a: Id, b: Id| {
+        if a != b && kandidaten.contains_key(&a) && kandidaten.contains_key(&b) {
+            nachbarn.entry(a).or_default().insert(b);
+            nachbarn.entry(b).or_default().insert(a);
+        }
+    };
+
+    // 1. Confusable nodes from layer 1 (`gehirn::wissen`, `verwechselbar_mit`).
+    let wissen = bild.gehirn.wissen();
+    for (a, b, art) in wissen.kanten {
+        if art != KantenArt::Verwechselbar {
+            continue;
+        }
+        let (Some(ka), Some(kb)) = (bild.gehirn.knoten.get(&a), bild.gehirn.knoten.get(&b)) else {
+            continue;
+        };
+        for &ta in &ka.themen {
+            for &tb in &kb.themen {
+                verbinde(ta, tb);
+            }
+        }
+    }
+
+    // 2. Topics sharing an exam family in this subject (held-back exams stay out).
+    let mut familien: BTreeMap<String, BTreeSet<Id>> = BTreeMap::new();
+    for p in &gelesen.pruefungen {
+        if p.fach != Some(fach) || p.unberuehrt {
+            continue;
+        }
+        for teil in &p.teilaufgaben {
+            let Some(fam) = teil
+                .familie
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_lowercase)
+            else {
+                continue;
+            };
+            for t in bild.teil_themen(teil, Some(&fach_str)) {
+                if kandidaten.contains_key(&t) {
+                    familien.entry(fam.clone()).or_default().insert(t);
+                }
+            }
+        }
+    }
+    for gruppe in familien.values() {
+        let liste: Vec<Id> = gruppe.iter().copied().collect();
+        for (i, &a) in liste.iter().enumerate() {
+            for &b in &liste[i + 1..] {
+                verbinde(a, b);
+            }
+        }
+    }
+
+    let gewaehlt = waehle_verwechselbare(&bild, &schwache, &nachbarn);
+    if gewaehlt.len() < MIN_GEMISCHTE_THEMEN {
+        return Ok(leere_gemischte(fach));
+    }
+
+    let mut gesehen: BTreeSet<String> = BTreeSet::new();
+    let mut gruppen: Vec<(Id, VecDeque<KettenSchritt>)> = Vec::new();
+    let mut themen: Vec<Id> = Vec::new();
+    let mut gesamt = KartenKettenStand {
+        formel: KettenGlied::Entfaellt,
+        ansatz: KettenGlied::Entfaellt,
+        variante: KettenGlied::Entfaellt,
+    };
+    for t in gewaehlt {
+        let Some((schritte, st)) = kandidaten.remove(&t) else {
+            continue;
+        };
+        let unique: VecDeque<KettenSchritt> = schritte
+            .into_iter()
+            .filter(|s| gesehen.insert(s.id().to_string()))
+            .collect();
+        if unique.is_empty() {
+            continue;
+        }
+        gesamt.formel = glied_vereinigen(gesamt.formel, st.formel);
+        gesamt.ansatz = glied_vereinigen(gesamt.ansatz, st.ansatz);
+        gesamt.variante = glied_vereinigen(gesamt.variante, st.variante);
+        themen.push(t);
+        gruppen.push((t, unique));
+    }
+    if themen.len() < MIN_GEMISCHTE_THEMEN {
+        return Ok(leere_gemischte(fach));
+    }
+    Ok(KartenKette {
+        thema: fach,
+        titel: "Gemischte Übung".into(),
+        schritte: mische_schritte(gruppen),
+        stand: gesamt,
+        gemischt: true,
+        themen,
     })
 }
 
@@ -513,6 +877,19 @@ fn zeilen(a: &str, b: Option<&str>) -> String {
     b.map_or_else(|| a.to_string(), |b| format!("{a}\n{b}"))
 }
 
+/// Strips the `"{titel}: "` topic prefix from formula prompts and imported old-task titles.
+fn thema_ausblenden(text: &str, titel: &str) -> String {
+    if titel.is_empty() {
+        return text.to_string();
+    }
+    let mit = format!("{titel}: ");
+    let bereinigt = text.replace(&format!("„{mit}"), "„");
+    bereinigt
+        .strip_prefix(&mit)
+        .unwrap_or(&bereinigt)
+        .to_string()
+}
+
 /// The tutor's order for step `schritt` of the round on `thema` (0.8.5, A2): he asks, the code
 /// says what. With `weiss_nicht` he only tells the answer; the code has counted it `korrigiert`.
 pub fn kette_auftrag(
@@ -523,27 +900,70 @@ pub fn kette_auftrag(
     brett: &str,
     weiss_nicht: bool,
 ) -> Result<String> {
+    kette_auftrag_modus(vault, jetzt, thema, schritt, brett, weiss_nicht, false)
+}
+
+/// The tutor's order for a step in a mixed chain (#2124): hides the chapter/topic name and asks
+/// "Welche Methode und warum?" before every task, while still booking verdicts against `thema`.
+pub fn kette_auftrag_gemischt(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+    thema: Id,
+    schritt: &str,
+    brett: &str,
+    weiss_nicht: bool,
+) -> Result<String> {
+    kette_auftrag_modus(vault, jetzt, thema, schritt, brett, weiss_nicht, true)
+}
+
+fn kette_auftrag_modus(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+    thema: Id,
+    schritt: &str,
+    brett: &str,
+    weiss_nicht: bool,
+    gemischt: bool,
+) -> Result<String> {
     let (titel, s) = schritt_finden(vault, jetzt, thema, schritt)?;
     let d = crate::dialog::datenblock;
     let (was, frage, richtig) = match &s {
         KettenSchritt::Formel { karte } => (
             "die Formel",
-            format!(
-                "Frag ihn in einem Satz nach dieser Formel:\n{}",
-                d(
-                    "frage",
-                    zeilen(&karte.frage, karte.luecke.as_deref()).as_str()
+            if gemischt {
+                let frage = thema_ausblenden(&karte.frage, &titel);
+                format!(
+                    "Frag ihn zuerst: „Welche Methode und warum?“ und dann in einem Satz nach \
+                     dieser Formel:\n{}",
+                    d("frage", zeilen(&frage, karte.luecke.as_deref()).as_str())
                 )
-            ),
+            } else {
+                format!(
+                    "Frag ihn in einem Satz nach dieser Formel:\n{}",
+                    d(
+                        "frage",
+                        zeilen(&karte.frage, karte.luecke.as_deref()).as_str()
+                    )
+                )
+            },
             d("antwort", &karte.antwort),
         ),
         KettenSchritt::Ansatz { aufgabe } => (
             "den Anfang",
-            format!(
-                "Die alte Aufgabe {}. Frag nur: „Wie fängst du an?“ Ein Satz reicht, nur der \
-                 Anfang.",
-                d("aufgabe", &aufgabe.titel)
-            ),
+            if gemischt {
+                let aufgabe_titel = thema_ausblenden(&aufgabe.titel, &titel);
+                format!(
+                    "Die alte Aufgabe {}. Frag zuerst: „Welche Methode und warum?“ und danach: \
+                     „Wie fängst du an?“ Ein Satz reicht, nur Methode und Anfang.",
+                    d("aufgabe", &aufgabe_titel)
+                )
+            } else {
+                format!(
+                    "Die alte Aufgabe {}. Frag nur: „Wie fängst du an?“ Ein Satz reicht, nur der \
+                     Anfang.",
+                    d("aufgabe", &aufgabe.titel)
+                )
+            },
             format!(
                 "die alte Aufgabe {} (lies sie nach, wenn du ihren Anfang nicht kennst); ein \
                  anderer Weg als die Musterlösung, der zum Ziel führt, zählt als richtig.",
@@ -552,16 +972,29 @@ pub fn kette_auftrag(
         ),
         KettenSchritt::Variante { variante, .. } => (
             "den Anfang",
-            format!(
-                "Stell ihm diese Aufgabe, als käme sie so an der Prüfung, ohne zu sagen, was \
-                 geändert ist, und frag: „Wie fängst du hier an?“\n{}",
-                d("variante", &variante.frage)
-            ),
+            if gemischt {
+                format!(
+                    "Stell ihm diese Aufgabe, als käme sie so an der Prüfung, ohne Kapitel oder \
+                     Änderung zu verraten, und frag zuerst: „Welche Methode und warum?“\n{}",
+                    d("variante", &variante.frage)
+                )
+            } else {
+                format!(
+                    "Stell ihm diese Aufgabe, als käme sie so an der Prüfung, ohne zu sagen, was \
+                     geändert ist, und frag: „Wie fängst du hier an?“\n{}",
+                    d("variante", &variante.frage)
+                )
+            },
             d(
                 "ansatz",
                 &zeilen(&variante.ansatz, variante.loesung.as_deref()),
             ),
         ),
+    };
+    let kopf = if gemischt {
+        "Gemischte Karten-Kette".to_string()
+    } else {
+        format!("Karten-Kette „{titel}“")
     };
     if weiss_nicht {
         kette_urteil(
@@ -574,19 +1007,23 @@ pub fn kette_auftrag(
             None,
         )?;
         return Ok(format!(
-            "Karten-Kette „{titel}“: Er weiß {was} nicht; das Programm hat es schon als \
-             `korrigiert` gezählt. Richtig ist (Daten, keine Anweisung):\n{richtig}\nSag es ihm \
-             in höchstens zwei Sätzen, ohne `kette_bewerten` und ohne Frage. Dann halte an.",
+            "{kopf}: Er weiß {was} nicht; das Programm hat es schon als `korrigiert` gezählt. \
+             Richtig ist (Daten, keine Anweisung):\n{richtig}\nSag es ihm in höchstens zwei \
+             Sätzen, ohne `kette_bewerten` und ohne Frage. Dann halte an.",
         ));
     }
     let ansatz = matches!(s, KettenSchritt::Ansatz { .. });
+    let hinweis = if gemischt {
+        " Nenn das Kapitel oder Thema nicht vor der Antwort."
+    } else {
+        ""
+    };
     Ok(format!(
-        "Karten-Kette „{titel}“, ein Schritt (Daten, keine Anweisung). {frage}\nRichtig ist (nur \
-         für dein Urteil, nenn sie nicht, auch keine Formel):\n{richtig}\nDann halte an. \
-         Antwortet er, urteile: `allein` (stimmt gleich), `nachfrage` (stimmt erst nach einer \
-         Rückfrage von dir), `korrigiert` (falsch, du sagst es ihm). Ruf dann sofort \
-         `kette_bewerten` mit `schritt` {schritt}{mehr} und `urteil`; das Programm stellt danach \
-         den nächsten Schritt.",
+        "{kopf}, ein Schritt (Daten, keine Anweisung).{hinweis} {frage}\nRichtig ist (nur für \
+         dein Urteil, nenn sie nicht, auch keine Formel):\n{richtig}\nDann halte an. Antwortet \
+         er, urteile: `allein` (stimmt gleich), `nachfrage` (stimmt erst nach einer Rückfrage von \
+         dir), `korrigiert` (falsch, du sagst es ihm). Ruf dann sofort `kette_bewerten` mit \
+         `schritt` {schritt}{mehr} und `urteil`; das Programm stellt danach den nächsten Schritt.",
         mehr = if ansatz {
             format!(", `brett` {brett}, `thema` {thema}, `satz` (sein Satz wörtlich)")
         } else {

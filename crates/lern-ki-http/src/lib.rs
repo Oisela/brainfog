@@ -274,7 +274,7 @@ impl std::fmt::Debug for Client {
 
 impl Client {
     pub fn neu(api_key: &str, konfig: Konfig) -> Result<Self, HttpFehler> {
-        let http = http_client()?;
+        let http = http_client(&konfig.basis_url)?;
         Ok(Client {
             http,
             konfig,
@@ -397,24 +397,39 @@ impl Client {
     }
 }
 
+/// Loopback endpoints (local stand-ins, tests) must bypass `HTTP_PROXY`/`HTTPS_PROXY`.
+pub(crate) fn ist_loopback(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .is_some_and(|h| matches!(h.as_str(), "127.0.0.1" | "localhost" | "[::1]" | "::1"))
+}
+
 /// Shared reqwest client builder using `ring` so `aws-lc` stays out of the tree.
-pub(crate) fn http_client() -> Result<reqwest::Client, HttpFehler> {
-    http_client_mit(Duration::from_secs(60))
+pub(crate) fn http_client(basis_url: &str) -> Result<reqwest::Client, HttpFehler> {
+    http_client_mit(basis_url, Duration::from_secs(60))
 }
 
 /// [`http_client`] with its own wait for the next byte, the answer's head included.
-pub(crate) fn http_client_mit(lesen: Duration) -> Result<reqwest::Client, HttpFehler> {
+pub(crate) fn http_client_mit(
+    basis_url: &str,
+    lesen: Duration,
+) -> Result<reqwest::Client, HttpFehler> {
     // reqwest is built without a crypto provider, so aws-lc stays out of
     // the tree; ring is installed once per process. A second install
     // fails harmlessly.
     let _ = rustls::crypto::ring::default_provider().install_default();
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         // A stalled stream must end instead of hanging the panel.
         .read_timeout(lesen)
         .referer(false)
         // Never follow redirects automatically so API keys/auth headers cannot leak to another host.
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(reqwest::redirect::Policy::none());
+    if ist_loopback(basis_url) {
+        builder = builder.no_proxy();
+    }
+    builder
         .build()
         .map_err(|e| HttpFehler::Einrichtung(e.to_string()))
 }
@@ -945,4 +960,31 @@ pub(crate) fn abrechnen<K: TutorKern>(
         warnungen.push(format!("Tutor-Ereignis nicht geschrieben: {e}"));
     }
     a.kosten_usd()
+}
+
+#[cfg(test)]
+pub(crate) const TEST_SERVER_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Bounds an async wait in a local test mock server so a broken client never hangs the suite.
+#[cfg(test)]
+pub(crate) async fn test_timeout<T>(schritt: &str, fut: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(TEST_SERVER_TIMEOUT, fut)
+        .await
+        .unwrap_or_else(|_| panic!("test server timed out: {schritt}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ist_loopback;
+
+    #[test]
+    fn loopback_hosts_are_detected_without_matching_remote_urls() {
+        assert!(ist_loopback("http://127.0.0.1:8080/v1/messages"));
+        assert!(ist_loopback("http://localhost:3000"));
+        assert!(ist_loopback("http://LOCALHOST/v1"));
+        assert!(ist_loopback("http://[::1]:9000"));
+        assert!(!ist_loopback("https://api.anthropic.com"));
+        assert!(!ist_loopback("https://127.0.0.1.example.com"));
+        assert!(!ist_loopback("not a url"));
+    }
 }

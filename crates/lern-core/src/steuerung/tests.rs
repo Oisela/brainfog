@@ -63,7 +63,7 @@ impl Fix {
         std::fs::write(
             ordner.join(format!("{id}-l.md")),
             format!(
-                "---\nid: {id}\ntyp: lektion\nschema: 1\ntitel: {titel}\nfach: {}\nthema: {thema}\n{zusatz}---\n\
+                "---\nid: {id}\ntyp: lektion\nschema: 1\ntitel: {titel:?}\nfach: {}\nthema: {thema}\n{zusatz}---\n\
                  ## Schritt {{#s-a verdeckt_ab=C{schritt}}}\n\n:::frage\nWas?\n:::\n",
                 self.fach
             ),
@@ -1687,4 +1687,333 @@ fn zurueckgehaltene_pdfs_stay_open_after_reset() {
     .unwrap();
     assert!(zurueckgehaltene_pdfs(&f.v).unwrap().is_empty());
     assert!(zurueckgehaltene_pruefungen(&f.v).unwrap().is_empty());
+}
+
+// Mixed card chain across confusable topics (0.8.38, FL9A / #2124).
+
+fn knoten_mit(f: &Fix, titel: &str, thema: Id, art: &str, verwechselbar: &[Id]) -> Id {
+    let id = Id::new();
+    let verw = if verwechselbar.is_empty() {
+        String::new()
+    } else {
+        let ids: Vec<String> = verwechselbar.iter().map(|x| format!("- {x}\n")).collect();
+        format!("verwechselbar_mit:\n{}", ids.join(""))
+    };
+    let text = format!(
+        "---\nid: {id}\ntyp: knoten\nschema: 1\ntitel: {titel}\nart: {art}\nfach: {}\nthemen:\n- {thema}\n{verw}---\n$x = y$\n",
+        f.fach
+    );
+    std::fs::write(f.v.path("knoten").join(format!("{id}-k.md")), text).unwrap();
+    id
+}
+
+#[test]
+fn mixed_chain_selects_2_to_4_confusable_topics_and_interleaves_steps() {
+    let f = fix();
+    let t1 = f.thema;
+    let t2 = f.thema_neu("Brechung");
+    let t3 = f.thema_neu("Beugung");
+    let t4 = f.thema_neu("Interferenz");
+    let t5 = f.thema_neu("Polarisation");
+
+    let k1 = knoten_mit(&f, "K1", t1, "formel", &[]);
+    let k2 = knoten_mit(&f, "K2", t2, "formel", &[k1]);
+    let k3 = knoten_mit(&f, "K3", t3, "formel", &[k2]);
+    let k4 = knoten_mit(&f, "K4", t4, "formel", &[k3]);
+    let _k5 = knoten_mit(&f, "K5", t5, "formel", &[k4]);
+
+    // Blocked learning happened for all 5 topics, and each has multiple due steps.
+    for (i, t) in [t1, t2, t3, t4, t5].into_iter().enumerate() {
+        let a = f.aufgabe(&format!("Aufgabe {i}"), t);
+        f.versuch(&format!("S{i}"), a, "2026-11-01", "richtig", None);
+        formel(&f, t);
+        variante(&f, t, &a.to_string(), 2);
+    }
+
+    let k = kette_gemischt(&f.v, um("2026-11-10"), f.fach).unwrap();
+    assert!(k.gemischt);
+    assert_eq!(k.themen.len(), 4, "capped at 4 topics: {:?}", k.themen);
+    // Chapter names must not leak into the mixed chain title or card topic titles.
+    for name in [
+        "Akkorde",
+        "Brechung",
+        "Beugung",
+        "Interferenz",
+        "Polarisation",
+    ] {
+        assert!(
+            !k.titel.contains(name),
+            "title leaked topic {name}: {}",
+            k.titel
+        );
+    }
+    assert!(k.schritte.len() >= 8);
+    let mut themen_folge = Vec::new();
+    for s in &k.schritte {
+        let th = s.thema().expect("every mixed step knows its real topic");
+        assert!(k.themen.contains(&th));
+        if let KettenSchritt::Formel { karte } = s {
+            assert_eq!(karte.thema_titel, None, "card must hide chapter title");
+        }
+        themen_folge.push(th);
+    }
+    for pair in themen_folge.windows(2) {
+        assert_ne!(
+            pair[0], pair[1],
+            "no two consecutive steps from same topic: {themen_folge:?}"
+        );
+    }
+    // Deterministic order across repeated calls.
+    let k_nochmal = kette_gemischt(&f.v, um("2026-11-10"), f.fach).unwrap();
+    assert_eq!(k, k_nochmal);
+}
+
+#[test]
+fn mixed_chain_also_connects_topics_via_shared_exam_family() {
+    let f = fix();
+    let t1 = f.thema;
+    let t2 = f.thema_neu("Fadenpendel");
+    let a1 = f.aufgabe("Feder", t1);
+    let a2 = f.aufgabe("Pendel", t2);
+    f.versuch("S1", a1, "2026-11-01", "richtig", None);
+    f.versuch("S2", a2, "2026-11-01", "richtig", None);
+    formel(&f, t1);
+    formel(&f, t2);
+
+    // No verwechselbar_mit, only a shared exam family "Schwingungen".
+    let pruefung = Id::new();
+    let ordner = f.pfad.join("pruefungen");
+    std::fs::create_dir_all(&ordner).unwrap();
+    std::fs::write(
+        ordner.join(format!("{pruefung}-p.md")),
+        format!(
+            "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur 2025\nfach: {}\n\
+             art: pruefung\ndauer_min: 60\nunberuehrt: false\nteilaufgaben:\n\
+             - nr: '1'\n  punkte: 10\n  familie: Schwingungen\n  themen:\n  - {t1}\n\
+             - nr: '2'\n  punkte: 10\n  familie: Schwingungen\n  themen:\n  - {t2}\n---\n",
+            f.fach
+        ),
+    )
+    .unwrap();
+
+    let k = kette_gemischt(&f.v, um("2026-11-10"), f.fach).unwrap();
+    assert!(k.gemischt);
+    assert_eq!(k.themen.len(), 2);
+    assert!(k.themen.contains(&t1) && k.themen.contains(&t2));
+    let themen_folge: Vec<Id> = k.schritte.iter().filter_map(KettenSchritt::thema).collect();
+    assert!(themen_folge.len() >= 4);
+    for pair in themen_folge.windows(2) {
+        assert_ne!(pair[0], pair[1], "{themen_folge:?}");
+    }
+}
+
+#[test]
+fn mixed_chain_ignores_held_back_exams_for_family_links() {
+    let f = fix();
+    let t1 = f.thema;
+    let t2 = f.thema_neu("Fadenpendel");
+    let a1 = f.aufgabe("Feder", t1);
+    let a2 = f.aufgabe("Pendel", t2);
+    f.versuch("S1", a1, "2026-11-01", "richtig", None);
+    f.versuch("S2", a2, "2026-11-01", "richtig", None);
+    formel(&f, t1);
+    formel(&f, t2);
+
+    // Only a held-back (`unberuehrt: true`) exam shares a family -> must not link topics.
+    let pruefung = Id::new();
+    let ordner = f.pfad.join("pruefungen");
+    std::fs::create_dir_all(&ordner).unwrap();
+    std::fs::write(
+        ordner.join(format!("{pruefung}-p.md")),
+        format!(
+            "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Klausur 2026\nfach: {}\n\
+             art: pruefung\ndauer_min: 60\nunberuehrt: true\nteilaufgaben:\n\
+             - nr: '1'\n  punkte: 10\n  familie: Schwingungen\n  themen:\n  - {t1}\n\
+             - nr: '2'\n  punkte: 10\n  familie: Schwingungen\n  themen:\n  - {t2}\n---\n",
+            f.fach
+        ),
+    )
+    .unwrap();
+
+    let k = kette_gemischt(&f.v, um("2026-11-10"), f.fach).unwrap();
+    assert!(k.gemischt);
+    assert!(
+        k.themen.is_empty(),
+        "held-back exam must not link topics: {:?}",
+        k.themen
+    );
+    assert!(k.schritte.is_empty());
+}
+
+#[test]
+fn mixed_chain_excludes_unlearned_topics_and_pure_term_cards() {
+    let f = fix();
+    let t_gelernt = f.thema;
+    let t_neu = f.thema_neu("Unberuehrt");
+    let t_begriff = f.thema_neu("Vokabeln");
+    let t_zweit = f.thema_neu("Optik");
+
+    let k_gel = knoten_mit(&f, "F1", t_gelernt, "formel", &[]);
+    let _k_neu = knoten_mit(&f, "F2", t_neu, "formel", &[k_gel]);
+    let k_beg = knoten_mit(&f, "Begriff1", t_begriff, "begriff", &[k_gel]);
+    let _k_zw = knoten_mit(&f, "F3", t_zweit, "formel", &[k_gel]);
+
+    // t_gelernt: blocked-learned with a task + formula.
+    let a1 = f.aufgabe("Aufgabe 1", t_gelernt);
+    f.versuch("S1", a1, "2026-11-01", "richtig", None);
+    formel(&f, t_gelernt);
+
+    // t_neu: untouched (never learned), only has a formula card.
+    formel(&f, t_neu);
+
+    // t_begriff: only has a pure term/word card, even if reviewed.
+    f.karte(k_beg, 3, "2026-11-01");
+
+    // t_zweit: untouched so far -> fewer than 2 eligible topics -> empty chain, no panic.
+    let leer = kette_gemischt(&f.v, um("2026-11-10"), f.fach).unwrap();
+    assert!(leer.gemischt);
+    assert!(leer.schritte.is_empty(), "{:?}", leer.schritte);
+    assert!(leer.themen.is_empty());
+
+    // Now learn t_zweit and give it both a formula and a pure term card.
+    let a2 = f.aufgabe("Aufgabe 2", t_zweit);
+    f.versuch("S2", a2, "2026-11-01", "richtig", None);
+    let beg_zweit = knoten_mit(&f, "Wortkarte", t_zweit, "begriff", &[]);
+    formel(&f, t_zweit);
+
+    let k = kette_gemischt(&f.v, um("2026-11-10"), f.fach).unwrap();
+    assert!(k.gemischt);
+    assert_eq!(k.themen.len(), 2);
+    assert!(k.themen.contains(&t_gelernt) && k.themen.contains(&t_zweit));
+    assert!(!k.themen.contains(&t_neu));
+    assert!(!k.themen.contains(&t_begriff));
+    // Pure term/word cards must never appear in the mixed chain.
+    for s in &k.schritte {
+        if let KettenSchritt::Formel { karte } = s {
+            assert_eq!(karte.art, karten::KartenArt::Formel);
+            assert_ne!(karte.id, beg_zweit.to_string());
+            assert_ne!(karte.id, k_beg.to_string());
+        }
+    }
+}
+
+#[test]
+fn mixed_chain_auftrag_hides_topic_name_and_asks_method_and_why() {
+    let f = fix();
+    let t1 = f.thema; // "Akkorde"
+    let t2 = f.thema_neu("Spiegelformel");
+    let k1 = knoten_mit(&f, "K1", t1, "formel", &[]);
+    let _k2 = knoten_mit(&f, "K2", t2, "formel", &[k1]);
+
+    let a1 = f.aufgabe("Akkorde: Klausur 2024", t1);
+    let a2 = f.aufgabe("Spiegelformel: Klausur 2025", t2);
+    f.versuch("S1", a1, "2026-11-01", "richtig", None);
+    f.versuch("S2", a2, "2026-11-01", "richtig", None);
+    let fo1 = formel(&f, t1);
+    let va2 = variante(&f, t2, &a2.to_string(), 2);
+    let brett = crate::bretter::anlegen(&f.v, "Gemischt", None, None, None)
+        .unwrap()
+        .id;
+    let t = um("2026-11-10");
+
+    // Mixed chain steps strip `"{thema_titel}: "` from old task titles too.
+    let k = kette_gemischt(&f.v, t, f.fach).unwrap();
+    let ansatz_titel: Vec<&str> = k
+        .schritte
+        .iter()
+        .filter_map(|s| match s {
+            KettenSchritt::Ansatz { aufgabe } => Some(aufgabe.titel.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(ansatz_titel.contains(&"Klausur 2024"), "{ansatz_titel:?}");
+    assert!(ansatz_titel.contains(&"Klausur 2025"), "{ansatz_titel:?}");
+    for titel in &ansatz_titel {
+        assert!(
+            !titel.contains("Akkorde"),
+            "leaked topic in step title: {titel}"
+        );
+        assert!(
+            !titel.contains("Spiegelformel"),
+            "leaked topic in step title: {titel}"
+        );
+    }
+
+    for (thema, schritt, verdeckter_name) in [
+        (t1, fo1.as_str(), "Akkorde"),
+        (t1, &a1.to_string(), "Akkorde"),
+        (t2, va2.as_str(), "Spiegelformel"),
+    ] {
+        let text = kette_auftrag_gemischt(&f.v, t, thema, schritt, &brett, false).unwrap();
+        assert!(
+            text.contains("Welche Methode und warum?"),
+            "missing guiding question: {text}"
+        );
+        assert!(
+            !text.contains(verdeckter_name),
+            "topic name {verdeckter_name:?} leaked in mixed prompt: {text}"
+        );
+    }
+
+    // weiss_nicht in mixed mode also hides the chapter name.
+    let weiss = kette_auftrag_gemischt(&f.v, t, t2, &va2, &brett, true).unwrap();
+    assert!(!weiss.contains("Spiegelformel"), "{weiss}");
+    assert!(weiss.contains("ohne `kette_bewerten`"), "{weiss}");
+
+    // Single-topic kette_auftrag remains unchanged and still shows the topic title.
+    let einzeln = kette_auftrag(&f.v, t, t1, &fo1, &brett, false).unwrap();
+    assert!(einzeln.contains("Akkorde"), "{einzeln}");
+    assert!(!einzeln.contains("Welche Methode und warum?"), "{einzeln}");
+}
+
+#[test]
+fn mixed_chain_verdict_and_evaluation_book_against_real_topic() {
+    let f = fix();
+    let t1 = f.thema;
+    let t2 = f.thema_neu("Spiegel");
+    muss(&f, t1);
+    let k1 = knoten_mit(&f, "K1", t1, "formel", &[]);
+    let _k2 = knoten_mit(&f, "K2", t2, "formel", &[k1]);
+
+    let a1 = f.aufgabe("Aufgabe A", t1);
+    let a2 = f.aufgabe("Aufgabe B", t2);
+    f.versuch("S1", a1, "2026-11-01", "richtig", None);
+    f.versuch("S2", a2, "2026-11-01", "richtig", None);
+    let fo1 = formel(&f, t1);
+    let va2 = variante(&f, t2, &a2.to_string(), 2);
+
+    let brett = crate::bretter::anlegen(&f.v, "Gemischt", None, None, None)
+        .unwrap()
+        .id;
+    let t = um("2026-11-10");
+
+    let k = kette_gemischt(&f.v, t, f.fach).unwrap();
+    assert!(k.gemischt);
+    assert_eq!(k.themen.len(), 2);
+
+    // Judge a formula card, an old-task start (with its real topic), and a variant.
+    assert_eq!(kette_bewerten(&f.v, t, &fo1, "allein", None).unwrap(), 3);
+    let t1_str = t1.to_string();
+    kette_urteil(
+        &f.v,
+        t,
+        &a1.to_string(),
+        "allein",
+        Some(&brett),
+        Some(&t1_str),
+        Some("Energieerhaltung ansetzen"),
+    )
+    .unwrap();
+    kette_urteil(&f.v, t, &va2, "nachfrage", None, None, None).unwrap();
+
+    let beurteilt = kette_beurteilt(&f.v, &brett, t).unwrap();
+    let schritte: Vec<&str> = beurteilt.iter().map(|b| b.schritt.as_str()).collect();
+    assert!(schritte.contains(&fo1.as_str()), "{schritte:?}");
+    assert!(schritte.contains(&a1.to_string().as_str()), "{schritte:?}");
+    assert!(schritte.contains(&va2.as_str()), "{schritte:?}");
+
+    // Existing single-topic kette remains backwards-compatible.
+    let einzeln = kette(&f.v, t, t1).unwrap();
+    assert!(!einzeln.gemischt);
+    assert!(einzeln.themen.is_empty());
 }

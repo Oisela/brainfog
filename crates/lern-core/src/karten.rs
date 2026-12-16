@@ -36,10 +36,16 @@ use crate::{
 };
 
 pub mod bearbeiten;
+pub mod kalibrierung;
 pub mod liste;
 pub mod stimme;
 pub mod verbessern;
 mod vorderseite;
+
+pub use kalibrierung::{
+    kalibrierung_spiegel, notenvorschlag_aus_pruefpunkten, pruefpunkte_aus_text,
+    KalibrierungEinordnung, KalibrierungsSpiegel, Rueckseitenpunkt,
+};
 
 const LOG_DIR: &str = "reviews";
 /// Frontmatter key of [`bearbeitet`].

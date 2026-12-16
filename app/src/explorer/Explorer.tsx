@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 import { DATEI_OEFFNEN, EXPLORER_GEMERKT, ohnePfad } from "./oeffnen";
+import type { AbgleichFehler } from "../../../typen/AbgleichFehler";
 import type { CortexLage } from "../../../typen/CortexLage";
 import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
@@ -71,6 +72,26 @@ export function endung(pfad: string): string {
   return i > 0 ? n.slice(i + 1).toLowerCase() : "";
 }
 const mitMd = (name: string) => (endung(name) === "md" ? name : `${name}.md`);
+const GOOGLE_DOKUMENTE = new Set(["gdoc", "gsheet", "gslides"]);
+const istGoogleDokument = (pfad: string) => GOOGLE_DOKUMENTE.has(endung(pfad));
+
+interface LadeFehler {
+  grund: string;
+  schritt?: string;
+  details?: string;
+}
+
+function ladeFehlerAus(e: unknown): LadeFehler {
+  if (e && typeof e === "object" && "grund" in e && typeof (e as AbgleichFehler).grund === "string") {
+    const f = e as AbgleichFehler;
+    return {
+      grund: f.grund,
+      schritt: f.schritt_danach || undefined,
+      details: f.text?.trim() || undefined,
+    };
+  }
+  return { grund: e instanceof Error ? e.message : String(e) };
+}
 
 /** The folder a row of the tree stands for, from its `data-ablage-*` (a file: the folder it lies in). */
 function ablageVon(el: Element | null): Ort | null {
@@ -100,6 +121,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [plus, setPlus] = useState<string | null>(null);
   const [neu, setNeu] = useState<Neu | null>(null);
   const [anzeigeFehler, setAnzeigeFehler] = useState<string | null>(null);
+  const [laedtDatei, setLaedtDatei] = useState<string | null>(null);
+  const [ladeFehler, setLadeFehler] = useState<LadeFehler | null>(null);
   const [lektionAlsMd, setLektionAlsMd] = useState<Set<string>>(() => new Set());
   const [vorschlaege, setVorschlaege] = useState<Vorschlag[]>([]);
   const [zeigeNeu, setZeigeNeu] = useState(false);
@@ -153,7 +176,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     };
   }, []);
 
-  const laden = useCallback(async () => {
+  const laden = useCallback(async (): Promise<Record<string, Baum> | null> => {
     const nr = ++ladeNr.current;
     setFehler(null);
     try {
@@ -163,7 +186,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         Promise.all(v.map((d) => api.baum(d.id))),
         Promise.all(v.map((d) => api.vorschlaege(d.id))),
       ]);
-      if (!lebt.current || nr !== ladeNr.current) return;
+      if (!lebt.current || nr !== ladeNr.current) return null;
       const neuBaeume = Object.fromEntries(v.map((d, i) => [d.id, b[i]]));
       setBaeume(neuBaeume);
       setVorschlaege(p.flat());
@@ -175,8 +198,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         const frisch = neuBaeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
         return frisch ? { vault: o.vault, datei: frisch } : null;
       });
+      return neuBaeume;
     } catch (e) {
       if (lebt.current && nr === ladeNr.current) setFehler(String(e));
+      return null;
     }
   }, [api]);
 
@@ -259,10 +284,29 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   function oeffne(vault: string, datei: Datei) {
     setOffen({ vault, datei });
     setAnzeigeFehler(null);
+    setLadeFehler(null);
     setHier({ vault, pfad: ordnerVon(datei.pfad) });
     if (!datei.da) return;
     // The log is a record, not a condition for reading: a failed entry must not keep the file shut.
     api.geoeffnet(vault, datei.kennung).catch(() => {});
+  }
+
+  /** Downloads one pending file from Google Drive (Google Docs as PDF), reloads the tree and opens it. */
+  async function herunterladen(vault: string, datei: Datei) {
+    if (laedtDatei) return;
+    setLaedtDatei(datei.kennung);
+    setLadeFehler(null);
+    try {
+      const neueId = await api.herunterladen(vault, datei.kennung);
+      const neuBaeume = await laden();
+      if (!lebt.current) return;
+      const ziel = neuBaeume?.[vault]?.dateien.find((d) => d.kennung === neueId);
+      if (ziel) oeffne(vault, ziel);
+    } catch (e) {
+      if (lebt.current) setLadeFehler(ladeFehlerAus(e));
+    } finally {
+      if (lebt.current) setLaedtDatei(null);
+    }
   }
 
   /** Double click on a whiteboard (EX2): its board on the page Tutor. */
@@ -562,32 +606,43 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             setKontext({ vault, d, x: e.clientX, y: e.clientY });
           }}
         >
-          {/* Known, but Drive has not brought it yet: grey, and opening it only says so. */}
-          <button
-            className="baum-notiz"
-            title={[name, d.da ? d.art && artWort(d.art) : "kommt noch", d.da && d.herkunft].filter(Boolean).join(" · ")}
-            aria-current={gewaehlt ? "page" : undefined}
-            data-kommt-noch={d.da ? undefined : ""}
-            draggable={!!d.da}
-            onDragStart={(e) => {
-              gezogen.current = { vault, datei: d };
-              // WebKit starts no drag without data.
-              e.dataTransfer?.setData("text/plain", name);
-              if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-            }}
-            onDragEnd={zugEnde}
-            onClick={() => oeffne(vault, d)}
-            onDoubleClick={() =>
-              d.da &&
-              (d.art === "whiteboard" || d.pfad.toLowerCase().endsWith(".whiteboard")) &&
-              void brettOeffnen(vault, d)
-            }
-          >
-            <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
-            {name}
-            {!d.da && <span className="gedaempft"> {t("kommt noch", "pending")}</span>}
-            {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
-          </button>
+          {/* Known, but Drive has not brought it yet: grey; Google Docs can be fetched as PDF directly. */}
+          {(() => {
+            const gdoc = !d.da && istGoogleDokument(d.pfad);
+            const fehltText = gdoc
+              ? t("Google-Dokument · Jetzt laden als PDF", "Google Doc · Download as PDF")
+              : t("kommt noch", "pending");
+            return (
+              <button
+                className="baum-notiz"
+                title={[name, d.da ? d.art && artWort(d.art) : gdoc ? fehltText : "kommt noch", d.da && d.herkunft].filter(Boolean).join(" · ")}
+                aria-current={gewaehlt ? "page" : undefined}
+                data-kommt-noch={d.da ? undefined : ""}
+                draggable={!!d.da}
+                onDragStart={(e) => {
+                  gezogen.current = { vault, datei: d };
+                  // WebKit starts no drag without data.
+                  e.dataTransfer?.setData("text/plain", name);
+                  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+                }}
+                onDragEnd={zugEnde}
+                onClick={() => {
+                  oeffne(vault, d);
+                  if (gdoc) void herunterladen(vault, d);
+                }}
+                onDoubleClick={() =>
+                  d.da &&
+                  (d.art === "whiteboard" || d.pfad.toLowerCase().endsWith(".whiteboard")) &&
+                  void brettOeffnen(vault, d)
+                }
+              >
+                <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
+                {name}
+                {!d.da && <span className="gedaempft"> {fehltText}</span>}
+                {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
+              </button>
+            );
+          })()}
         </div>
       </li>
     );
@@ -748,7 +803,46 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     const { vault, datei } = offen;
     if (!datei.pfad) return null;
     if (!datei.da) {
-      return <p className="gedaempft explorer-leer">{t("Diese Datei kommt noch: Google Drive hat sie auf dieses Gerät noch nicht gebracht.", "This file is still syncing: Google Drive hasn't downloaded it to this device yet.")}</p>;
+      const gdoc = istGoogleDokument(datei.pfad);
+      const laedt = laedtDatei === datei.kennung;
+      return (
+        <div className="explorer-leer">
+          <p className="gedaempft">
+            {gdoc
+              ? t(
+                  "Google-Dokument: kann als PDF aus Google Drive geladen werden.",
+                  "Google Doc: can be downloaded as a PDF from Google Drive.",
+                )
+              : t(
+                  "Diese Datei kommt noch: Google Drive hat sie auf dieses Gerät noch nicht gebracht.",
+                  "This file is still syncing: Google Drive hasn't downloaded it to this device yet.",
+                )}
+          </p>
+          <p>
+            <button type="button" disabled={laedtDatei !== null} onClick={() => void herunterladen(vault, datei)}>
+              {laedt
+                ? gdoc
+                  ? t("Lädt als PDF …", "Downloading as PDF …")
+                  : t("Lädt …", "Downloading …")
+                : gdoc
+                  ? t("Jetzt laden als PDF", "Download as PDF")
+                  : t("Jetzt laden", "Download now")}
+            </button>
+          </p>
+          {ladeFehler && (
+            <div className="explorer-abgleich-fehler" role="status">
+              <p className="explorer-abgleich-grund">{ladeFehler.grund}</p>
+              {ladeFehler.schritt && <p className="explorer-abgleich-schritt">{ladeFehler.schritt}</p>}
+              {ladeFehler.details && (
+                <details className="explorer-abgleich-details">
+                  <summary>{t("Details", "Details")}</summary>
+                  <pre>{ladeFehler.details}</pre>
+                </details>
+              )}
+            </div>
+          )}
+        </div>
+      );
     }
     const art = endung(datei.pfad);
     // In the PDF's bar only symbols, so it stays one slim row as in the tutor's sidebar (4. 12.).

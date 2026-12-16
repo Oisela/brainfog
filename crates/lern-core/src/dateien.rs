@@ -503,12 +503,21 @@ pub fn vaults(v: &Vault) -> Result<Vec<DateiVault>> {
 
 type Gefunden = (Vec<(String, u64, i64)>, Vec<String>);
 
-/// Path, size and modification time (s) of every file below `wurzel`, and every folder; contents
-/// are never read. Lists first and stats after, so `melde(done, files)` knows the total.
-fn gefundene(wurzel: &Path, melde: &mut dyn FnMut(usize, usize)) -> Result<Gefunden> {
+/// Path, size and modification time (s) of every file below `wurzel` (or `wurzel/unter`), and
+/// every folder; contents are never read. Lists first and stats after, so `melde(done, files)`
+/// knows the total.
+fn gefundene(
+    wurzel: &Path,
+    unter: Option<&str>,
+    melde: &mut dyn FnMut(usize, usize),
+) -> Result<Gefunden> {
     let mut dateien = Vec::new();
     let mut ordner = Vec::new();
-    let mut offen = vec![(wurzel.to_path_buf(), String::new())];
+    let start = match unter {
+        Some(o) => (wurzel.join(o), o.to_string()),
+        None => (wurzel.to_path_buf(), String::new()),
+    };
+    let mut offen = vec![start];
     while let Some((dir, rel)) = offen.pop() {
         let liste = match std::fs::read_dir(&dir) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !rel.is_empty() => continue,
@@ -574,13 +583,34 @@ pub fn einlesen(v: &Vault, vault: Id) -> Result<Einlesen> {
 
 /// [`einlesen`] that reports `(files read, files on disk)` while it reads, for the band of the app.
 pub fn einlesen_mit(v: &Vault, vault: Id, melde: &mut dyn FnMut(usize, usize)) -> Result<Einlesen> {
+    einlesen_gefiltert(v, vault, None, melde)
+}
+
+/// Like [`einlesen`], limited to one folder (`ordner/…`) so callers avoid scanning the whole vault.
+pub(crate) fn einlesen_im_ordner(v: &Vault, vault: Id, ordner: &str) -> Result<Einlesen> {
+    einlesen_gefiltert(v, vault, Some(ordner), &mut |_, _| {})
+}
+
+fn einlesen_gefiltert(
+    v: &Vault,
+    vault: Id,
+    ordner: Option<&str>,
+    melde: &mut dyn FnMut(usize, usize),
+) -> Result<Einlesen> {
     let wurzel = wurzel(v, vault)?;
+    let unter = ordner
+        .map(|o| o.trim_matches('/'))
+        .filter(|o| !o.is_empty());
     let s = stand(&ereignisse(v)?.events, vault);
-    let (gefunden, _) = gefundene(&wurzel, melde)?;
+    let (gefunden, _) = gefundene(&wurzel, unter, melde)?;
     let bekannt = s.nach_pfad();
+    let praefix = unter.map(|o| format!("{o}/"));
     let da: HashSet<&str> = gefunden.iter().map(|(p, _, _)| p.as_str()).collect();
     let mut fehlend: HashMap<(u64, i64), Vec<Id>> = HashMap::new();
     for (id, d) in &s.dateien {
+        if praefix.as_deref().is_some_and(|p| !d.pfad.starts_with(p)) {
+            continue;
+        }
         if !da.contains(d.pfad.as_str()) {
             fehlend
                 .entry((d.groesse, d.geaendert))
@@ -641,11 +671,25 @@ pub fn einlesen_mit(v: &Vault, vault: Id, melde: &mut dyn FnMut(usize, usize)) -
 
 /// Every file the memory knows, sorted by path, with `da: false` for "kommt noch".
 pub fn dateien(v: &Vault, vault: Id) -> Result<Vec<Datei>> {
+    dateien_gefiltert(v, vault, None)
+}
+
+/// Like [`dateien`], limited to one folder (`ordner/…`) so callers avoid `stat`ing the whole vault.
+pub(crate) fn dateien_im_ordner(v: &Vault, vault: Id, ordner: &str) -> Result<Vec<Datei>> {
+    dateien_gefiltert(v, vault, Some(ordner))
+}
+
+fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<Datei>> {
     let wurzel = wurzel(v, vault)?;
     let s = stand(&ereignisse(v)?.events, vault);
+    let praefix = ordner
+        .map(|o| o.trim_matches('/'))
+        .filter(|o| !o.is_empty())
+        .map(|o| format!("{o}/"));
     let mut out: Vec<Datei> = s
         .nach_pfad()
         .into_iter()
+        .filter(|(pfad, _)| praefix.as_deref().is_none_or(|p| pfad.starts_with(p)))
         .map(|(pfad, id)| {
             let d = &s.dateien[&id];
             Datei {
@@ -1281,6 +1325,333 @@ fn drive_abgleichen(befehl: &[String]) -> std::result::Result<(), String> {
     })
 }
 
+/// True for Google Drive native document stubs (`.gdoc`, `.gsheet`, `.gslides`).
+pub fn ist_google_dokument(pfad: &str) -> bool {
+    let klein = pfad.to_ascii_lowercase();
+    klein.ends_with(".gdoc") || klein.ends_with(".gsheet") || klein.ends_with(".gslides")
+}
+
+/// Maps a `.gdoc`/`.gsheet`/`.gslides` path to its sibling `.pdf` export path.
+pub fn google_dokument_pdf_pfad(pfad: &str) -> Option<String> {
+    let klein = pfad.to_ascii_lowercase();
+    for endung in [".gdoc", ".gsheet", ".gslides"] {
+        if klein.ends_with(endung) {
+            let stamm = &pfad[..pfad.len() - endung.len()];
+            return Some(format!("{stamm}.pdf"));
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RcloneZiel {
+    programm: String,
+    remote: String,
+    lokal: Option<String>,
+}
+
+fn ist_rclone_programm(prog: &str) -> bool {
+    let name = prog.rsplit(['/', '\\']).next().unwrap_or(prog);
+    name.eq_ignore_ascii_case("rclone") || name.eq_ignore_ascii_case("rclone.exe")
+}
+
+fn ist_rclone_remote(arg: &str) -> bool {
+    let Some((links, rechts)) = arg.split_once(':') else {
+        return false;
+    };
+    if links.is_empty() {
+        return false;
+    }
+    // Windows drive letters like `C:\Uni` or `C:/Uni` are local paths, not rclone remotes.
+    if links.len() == 1
+        && links.as_bytes()[0].is_ascii_alphabetic()
+        && (rechts.is_empty() || rechts.starts_with('\\') || rechts.starts_with('/'))
+    {
+        return false;
+    }
+    true
+}
+
+fn rclone_flag_mit_wert(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-f" | "--config"
+            | "--backup-dir"
+            | "--log-file"
+            | "--log-level"
+            | "--filter"
+            | "--filter-from"
+            | "--filters-file"
+            | "--exclude"
+            | "--exclude-from"
+            | "--include"
+            | "--include-from"
+            | "--files-from"
+            | "--workdir"
+            | "--compare-dest"
+            | "--copy-dest"
+            | "--transfers"
+            | "--checkers"
+            | "--max-size"
+            | "--min-size"
+            | "--drive-export-formats"
+            | "--drive-import-formats"
+            | "--drive-root-folder-id"
+            | "--tpslimit"
+            | "--bwlimit"
+            | "--timeout"
+            | "--contimeout"
+            | "--retries"
+            | "--low-level-retries"
+    )
+}
+
+fn rclone_ziel_aus_befehl(befehl: &[String]) -> Option<RcloneZiel> {
+    let programm = befehl.first()?;
+    if !ist_rclone_programm(programm) {
+        return None;
+    }
+    let sub = befehl.get(1)?.as_str();
+    if !matches!(sub, "bisync" | "sync" | "copy") {
+        return None;
+    }
+    let mut remote = None;
+    let mut lokal = None;
+    let mut i = 2;
+    while i < befehl.len() {
+        let arg = &befehl[i];
+        if arg.starts_with('-') {
+            if !arg.contains('=') && rclone_flag_mit_wert(&arg.to_ascii_lowercase()) {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if remote.is_none() && ist_rclone_remote(arg) {
+            remote = Some(arg.clone());
+        } else if lokal.is_none() {
+            lokal = Some(arg.clone());
+        }
+        i += 1;
+    }
+    Some(RcloneZiel {
+        programm: programm.clone(),
+        remote: remote?,
+        lokal,
+    })
+}
+
+fn systemd_zeile_teilen(zeile: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut aktuell = String::new();
+    let mut in_wort = false;
+    let mut zitat: Option<char> = None;
+    let mut chars = zeile.chars().peekable();
+    while let Some(c) = chars.next() {
+        match zitat {
+            Some(q) if c == q => zitat = None,
+            Some('"') if c == '\\' => {
+                if let Some(n) = chars.next() {
+                    aktuell.push(n);
+                }
+            }
+            Some(_) => aktuell.push(c),
+            None if c == '"' || c == '\'' => {
+                zitat = Some(c);
+                in_wort = true;
+            }
+            None if c == '\\' => {
+                if let Some(n) = chars.next() {
+                    aktuell.push(n);
+                    in_wort = true;
+                }
+            }
+            None if c.is_whitespace() => {
+                if in_wort {
+                    out.push(std::mem::take(&mut aktuell));
+                    in_wort = false;
+                }
+            }
+            None => {
+                aktuell.push(c);
+                in_wort = true;
+            }
+        }
+    }
+    if in_wort {
+        out.push(aktuell);
+    }
+    out
+}
+
+fn rclone_ziel_aus_systemd_unit(unit_text: &str) -> Option<RcloneZiel> {
+    let mut logische_zeilen = Vec::new();
+    let mut aktuell = String::new();
+    for roh in unit_text.lines() {
+        let getrimmt = roh.trim_end();
+        if let Some(ohne_bs) = getrimmt.strip_suffix('\\') {
+            aktuell.push_str(ohne_bs);
+            aktuell.push(' ');
+        } else {
+            aktuell.push_str(getrimmt);
+            logische_zeilen.push(std::mem::take(&mut aktuell));
+        }
+    }
+    if !aktuell.is_empty() {
+        logische_zeilen.push(aktuell);
+    }
+    for zeile in logische_zeilen {
+        let Some(wert) = zeile.trim_start().strip_prefix("ExecStart=") else {
+            continue;
+        };
+        let wert = wert.trim_start_matches(['-', '@', '+', '!', ':']).trim();
+        if wert.is_empty() {
+            continue;
+        }
+        let teile = systemd_zeile_teilen(wert);
+        if let Some(ziel) = rclone_ziel_aus_befehl(&teile) {
+            return Some(ziel);
+        }
+    }
+    None
+}
+
+fn rclone_ziel_aufloesen(befehl: &[String]) -> std::result::Result<RcloneZiel, String> {
+    if befehl.is_empty() {
+        return Err("Kein Google-Drive-Befehl eingerichtet.".into());
+    }
+    if let Some(ziel) = rclone_ziel_aus_befehl(befehl) {
+        return Ok(ziel);
+    }
+    if befehl.len() == 4
+        && befehl[0] == "systemctl"
+        && befehl[1] == "--user"
+        && befehl[2] == "start"
+        && befehl[3].ends_with(".service")
+    {
+        let out = crate::sync::ohne_konsole(&mut std::process::Command::new("systemctl"))
+            .args(["--user", "cat", &befehl[3]])
+            .output()
+            .map_err(|e| format!("systemctl: {e}"))?;
+        if !out.status.success() {
+            let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if text.is_empty() {
+                format!("systemctl endete mit {}", out.status)
+            } else {
+                text
+            });
+        }
+        let unit = String::from_utf8_lossy(&out.stdout);
+        return rclone_ziel_aus_systemd_unit(&unit).ok_or_else(|| {
+            format!(
+                "Im Dienst „{}“ wurde kein rclone-Ziel für Google Drive gefunden.",
+                befehl[3]
+            )
+        });
+    }
+    Err("Im Drive-Befehl wurde kein rclone-Ziel für Google Drive gefunden.".into())
+}
+
+fn rclone_datei_befehl(
+    ziel: &RcloneZiel,
+    vault_wurzel: &Path,
+    rel_pfad: &str,
+) -> Result<(Vec<String>, String)> {
+    pruefe_pfad(rel_pfad)?;
+    let ist_gdoc = ist_google_dokument(rel_pfad);
+    let ziel_rel = google_dokument_pdf_pfad(rel_pfad).unwrap_or_else(|| rel_pfad.to_string());
+    let ziel_pfad = pruefe_ohne_symlinks(vault_wurzel, &ziel_rel)?;
+    let ziel_ordner = ziel_pfad.parent().unwrap_or(vault_wurzel);
+
+    // If the Datei-Vault is a subfolder of the synced local root, include that prefix on the remote.
+    let unter = ziel.lokal.as_deref().and_then(|lokal| {
+        let lokal_pfad = Path::new(lokal);
+        let rel = match (
+            std::fs::canonicalize(vault_wurzel),
+            std::fs::canonicalize(lokal_pfad),
+        ) {
+            (Ok(w), Ok(l)) => w.strip_prefix(&l).ok().map(Path::to_path_buf),
+            _ => vault_wurzel
+                .strip_prefix(lokal_pfad)
+                .ok()
+                .map(Path::to_path_buf),
+        }?;
+        let text = rel
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .collect::<Vec<_>>()
+            .join("/");
+        (!text.is_empty()).then_some(text)
+    });
+    let remote_rel = match unter {
+        Some(u) => format!("{u}/{ziel_rel}"),
+        None => ziel_rel.clone(),
+    };
+    let remote_quelle = if ziel.remote.ends_with(':') {
+        format!("{}{remote_rel}", ziel.remote)
+    } else {
+        format!("{}/{remote_rel}", ziel.remote.trim_end_matches('/'))
+    };
+
+    let mut cmd = vec![ziel.programm.clone(), "copy".into()];
+    if ist_gdoc {
+        cmd.push("--drive-export-formats".into());
+        cmd.push("pdf".into());
+    }
+    cmd.push(remote_quelle);
+    cmd.push(ziel_ordner.to_string_lossy().into_owned());
+    Ok((cmd, ziel_rel))
+}
+
+/// Downloads one missing ("kommt noch") file from Google Drive via `rclone copy`.
+/// Google Docs (`.gdoc`, `.gsheet`, `.gslides`) are exported as a sibling `.pdf` copy.
+/// Returns the ID of the downloaded file (for Google Docs, the new `.pdf` file's ID).
+pub fn datei_herunterladen(
+    v: &Vault,
+    vault: Id,
+    datei: Id,
+) -> std::result::Result<Id, AbgleichFehler> {
+    let fehler = |text: String| fehler_einordnen("drive", &text);
+    let wurzel = wurzel(v, vault).map_err(|e| fehler(e.to_string()))?;
+    let s = stand(
+        &ereignisse(v).map_err(|e| fehler(e.to_string()))?.events,
+        vault,
+    );
+    let d = s
+        .dateien
+        .get(&datei)
+        .ok_or_else(|| fehler(format!("Datei {datei} ist im Gedächtnis nicht bekannt")))?;
+    let befehl = drive_befehl(v);
+    let ziel = rclone_ziel_aufloesen(&befehl).map_err(fehler)?;
+    let (copy_befehl, ziel_rel) =
+        rclone_datei_befehl(&ziel, &wurzel, &d.pfad).map_err(|e| fehler(e.to_string()))?;
+    let ziel_pfad = pruefe_ohne_symlinks(&wurzel, &ziel_rel).map_err(|e| fehler(e.to_string()))?;
+    if let Some(ordner) = ziel_pfad.parent() {
+        std::fs::create_dir_all(ordner)
+            .map_err(|e| fehler(format!("{}: {e}", ordner.display())))?;
+    }
+    drive_abgleichen(&copy_befehl).map_err(fehler)?;
+    let meta = std::fs::symlink_metadata(&ziel_pfad)
+        .map_err(|_| fehler(format!("object not found: {ziel_rel}")))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(fehler(format!(
+            "{ziel_rel} ist keine reguläre Datei im Datei-Vault"
+        )));
+    }
+    let ordner = ziel_rel.rsplit_once('/').map_or("", |(o, _)| o);
+    einlesen_im_ordner(v, vault, ordner).map_err(|e| fehler(e.to_string()))?;
+    let neu_stand = stand(
+        &ereignisse(v).map_err(|e| fehler(e.to_string()))?.events,
+        vault,
+    );
+    neu_stand
+        .nach_pfad()
+        .get(ziel_rel.as_str())
+        .copied()
+        .ok_or_else(|| fehler(format!("Datei {ziel_rel} nach dem Laden nicht gefunden")))
+}
+
 fn gedaechtnis_abgleichen(v: &Vault, auto: Option<bool>) -> Result<Option<crate::sync::AutoAus>> {
     let r = if let Some(testinstanz) = auto {
         // Same guard as the app's automatic sync: a copy may carry the real remote.
@@ -1605,7 +1976,7 @@ pub fn geoeffnet(v: &Vault, vault: Id, datei: Id) -> Result<()> {
 /// Every folder below the Datei-Vault on this device, sorted, also the empty ones the memory
 /// cannot know (it only holds files). Hidden names and symlinks are left out, as in [`einlesen`].
 pub fn ordner_liste(v: &Vault, vault: Id) -> Result<Vec<String>> {
-    Ok(gefundene(&wurzel(v, vault)?, &mut |_, _| {})?.1)
+    Ok(gefundene(&wurzel(v, vault)?, None, &mut |_, _| {})?.1)
 }
 
 /// Where a known file lies on this device; "kommt noch" if Drive has not brought it yet.
@@ -2043,21 +2414,42 @@ mod tests {
             return;
         }
         let name = std::thread::current();
-        for (paths, expected) in [
+        for (appdir, paths, expected) in [
             (
-                "/tmp/.mount_app/usr/lib:/opt/lib:/tmp/.mount_app2/lib:/tmp/.mount_app",
-                "/opt/lib:/tmp/.mount_app2/lib",
+                Some("/opt/app"),
+                "/opt/app/usr/lib:/opt/lib:/opt/app2/lib:/opt/app",
+                "/opt/lib:/opt/app2/lib",
             ),
-            ("/tmp/.mount_app/usr/lib", "unset"),
+            (
+                Some("/tmp/.mount_app/"),
+                "/tmp/.mount_app/usr/lib/:",
+                "unset",
+            ),
+            (
+                Some("/tmp/.mount_new"),
+                "/tmp/.mount_new/usr/lib:/tmp/.mount_old/usr/lib:/opt/lib",
+                "/opt/lib",
+            ),
+            (
+                None,
+                "/tmp/.mount_brainfjjcdbA/usr/lib/:/opt/lib",
+                "/opt/lib",
+            ),
+            (None, "/tmp/.mount_brainfjjcdbA/usr/lib/:", "unset"),
         ] {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", name.name().unwrap(), "--nocapture"])
-                .env("APPDIR", "/tmp/.mount_app")
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--exact", name.name().unwrap(), "--nocapture"])
                 .env("LD_LIBRARY_PATH", paths)
-                .env(PROBE, expected)
-                .status()
-                .unwrap();
-            assert!(status.success());
+                .env(PROBE, expected);
+            match appdir {
+                Some(dir) => cmd.env("APPDIR", dir),
+                None => cmd.env_remove("APPDIR"),
+            };
+            let status = cmd.status().unwrap();
+            assert!(
+                status.success(),
+                "failed for appdir={appdir:?}, paths={paths:?}"
+            );
         }
     }
 
@@ -3623,5 +4015,295 @@ mod tests {
             std::fs::read(aussen.path().join("skript.pdf")).unwrap(),
             b"%PDF-1.4\ngeheim\n"
         );
+    }
+
+    #[test]
+    fn google_document_detection_and_pdf_path_mapping() {
+        assert!(ist_google_dokument("T3/Protokoll.gdoc"));
+        assert!(ist_google_dokument("Tabelle.GSHEET"));
+        assert!(ist_google_dokument("Vortrag.gslides"));
+        assert!(!ist_google_dokument("T3/Blatt 5.pdf"));
+        assert!(!ist_google_dokument("Notiz.md"));
+        assert!(!ist_google_dokument("ohne_endung"));
+
+        assert_eq!(
+            google_dokument_pdf_pfad("T3/Protokoll.gdoc").as_deref(),
+            Some("T3/Protokoll.pdf")
+        );
+        assert_eq!(
+            google_dokument_pdf_pfad("Tabelle.GSHEET").as_deref(),
+            Some("Tabelle.pdf")
+        );
+        assert_eq!(
+            google_dokument_pdf_pfad("a/b/Vortrag.gslides").as_deref(),
+            Some("a/b/Vortrag.pdf")
+        );
+        assert_eq!(google_dokument_pdf_pfad("T3/Blatt 5.pdf"), None);
+    }
+
+    #[test]
+    fn extracts_rclone_remote_from_command_and_systemd_unit() {
+        let v = |xs: &[&str]| xs.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+
+        assert_eq!(
+            rclone_ziel_aus_befehl(&v(&[
+                "rclone",
+                "bisync",
+                "gdrive:Uni",
+                "/uni",
+                "--drive-skip-gdocs"
+            ])),
+            Some(RcloneZiel {
+                programm: "rclone".into(),
+                remote: "gdrive:Uni".into(),
+                lokal: Some("/uni".into()),
+            })
+        );
+        // Reversed positional order (local first, remote second)
+        assert_eq!(
+            rclone_ziel_aus_befehl(&v(&["rclone", "bisync", "/uni", "gdrive:Uni"])),
+            Some(RcloneZiel {
+                programm: "rclone".into(),
+                remote: "gdrive:Uni".into(),
+                lokal: Some("/uni".into()),
+            })
+        );
+        // Windows drive letter must not be mistaken for an rclone remote.
+        assert_eq!(
+            rclone_ziel_aus_befehl(&v(&["rclone.exe", "sync", "gdrive:", "C:\\Uni"])),
+            Some(RcloneZiel {
+                programm: "rclone.exe".into(),
+                remote: "gdrive:".into(),
+                lokal: Some("C:\\Uni".into()),
+            })
+        );
+        // Flag values like --backup-dir must be skipped.
+        assert_eq!(
+            rclone_ziel_aus_befehl(&v(&[
+                "rclone",
+                "copy",
+                "--backup-dir",
+                "gdrive:bak",
+                "gdrive:Uni",
+                "/uni",
+            ])),
+            Some(RcloneZiel {
+                programm: "rclone".into(),
+                remote: "gdrive:Uni".into(),
+                lokal: Some("/uni".into()),
+            })
+        );
+        assert_eq!(rclone_ziel_aus_befehl(&v(&[])), None);
+        assert_eq!(rclone_ziel_aus_befehl(&v(&["git", "pull"])), None);
+
+        let unit = "\
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rclone bisync \\
+  \"gdrive:Mein Uni\" /home/user/Uni \\
+  --drive-skip-gdocs
+";
+        assert_eq!(
+            rclone_ziel_aus_systemd_unit(unit),
+            Some(RcloneZiel {
+                programm: "/usr/bin/rclone".into(),
+                remote: "gdrive:Mein Uni".into(),
+                lokal: Some("/home/user/Uni".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn builds_rclone_copy_command_for_normal_files_and_google_docs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let wurzel = tmp.path().join("Uni");
+        std::fs::create_dir_all(wurzel.join("T3")).unwrap();
+
+        let ziel = RcloneZiel {
+            programm: "rclone".into(),
+            remote: "gdrive:Uni".into(),
+            lokal: Some(wurzel.to_string_lossy().into_owned()),
+        };
+
+        let (cmd, rel) = rclone_datei_befehl(&ziel, &wurzel, "T3/Blatt 5.pdf").unwrap();
+        assert_eq!(rel, "T3/Blatt 5.pdf");
+        assert_eq!(
+            cmd,
+            vec![
+                "rclone",
+                "copy",
+                "gdrive:Uni/T3/Blatt 5.pdf",
+                &wurzel.join("T3").to_string_lossy(),
+            ]
+        );
+
+        let (cmd_gdoc, rel_gdoc) =
+            rclone_datei_befehl(&ziel, &wurzel, "T3/Protokoll.gdoc").unwrap();
+        assert_eq!(rel_gdoc, "T3/Protokoll.pdf");
+        assert_eq!(
+            cmd_gdoc,
+            vec![
+                "rclone",
+                "copy",
+                "--drive-export-formats",
+                "pdf",
+                "gdrive:Uni/T3/Protokoll.pdf",
+                &wurzel.join("T3").to_string_lossy(),
+            ]
+        );
+
+        // Remote without subpath (`gdrive:`) and file at vault root.
+        let ziel_root = RcloneZiel {
+            programm: "rclone".into(),
+            remote: "gdrive:".into(),
+            lokal: None,
+        };
+        let (cmd_sheet, rel_sheet) =
+            rclone_datei_befehl(&ziel_root, &wurzel, "Tabelle.gsheet").unwrap();
+        assert_eq!(rel_sheet, "Tabelle.pdf");
+        assert_eq!(
+            cmd_sheet,
+            vec![
+                "rclone",
+                "copy",
+                "--drive-export-formats",
+                "pdf",
+                "gdrive:Tabelle.pdf",
+                &wurzel.to_string_lossy(),
+            ]
+        );
+
+        // Vault root is a subfolder of the synced local root.
+        let ziel_parent = RcloneZiel {
+            programm: "rclone".into(),
+            remote: "gdrive:Root".into(),
+            lokal: Some(tmp.path().to_string_lossy().into_owned()),
+        };
+        let (cmd_sub, rel_sub) =
+            rclone_datei_befehl(&ziel_parent, &wurzel, "T3/Vortrag.gslides").unwrap();
+        assert_eq!(rel_sub, "T3/Vortrag.pdf");
+        assert_eq!(
+            cmd_sub,
+            vec![
+                "rclone",
+                "copy",
+                "--drive-export-formats",
+                "pdf",
+                "gdrive:Root/Uni/T3/Vortrag.pdf",
+                &wurzel.join("T3").to_string_lossy(),
+            ]
+        );
+
+        // Path traversal must be rejected.
+        assert!(rclone_datei_befehl(&ziel, &wurzel, "../geheim.pdf").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn downloads_missing_file_and_exports_google_doc_as_pdf_and_classifies_errors() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/fehlt.pdf", "%PDF-1.4\nalt\n");
+        datei(drive.path(), "T3/Protokoll.gdoc", "{\"url\":\"...\"}");
+        let vault_id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, vault_id).unwrap();
+        let k_pdf = nach_pfad(&v, vault_id)["T3/fehlt.pdf"].kennung;
+        let k_gdoc = nach_pfad(&v, vault_id)["T3/Protokoll.gdoc"].kennung;
+
+        // Remove both from disk so they are "kommt noch".
+        std::fs::remove_file(drive.path().join("T3/fehlt.pdf")).unwrap();
+        std::fs::remove_file(drive.path().join("T3/Protokoll.gdoc")).unwrap();
+        assert!(!nach_pfad(&v, vault_id)["T3/fehlt.pdf"].da);
+        assert!(!nach_pfad(&v, vault_id)["T3/Protokoll.gdoc"].da);
+
+        // Empty Drive command -> classified error.
+        drive_befehl_setzen(&v, &[]).unwrap();
+        let err = datei_herunterladen(&v, vault_id, k_pdf).unwrap_err();
+        assert_eq!(err.schritt, "drive");
+        assert!(!err.grund.is_empty());
+
+        // Fake rclone script that writes the requested file into the target folder.
+        let bin_dir = tempfile::tempdir().unwrap();
+        let fake_rclone = bin_dir.path().join("rclone");
+        std::fs::write(
+            &fake_rclone,
+            "#!/bin/sh\n\
+             if [ \"$1\" != \"copy\" ]; then exit 2; fi\n\
+             shift\n\
+             export_pdf=0\n\
+             if [ \"$1\" = \"--drive-export-formats\" ] && [ \"$2\" = \"pdf\" ]; then\n\
+               export_pdf=1\n\
+               shift 2\n\
+             fi\n\
+             src=\"$1\"\n\
+             dst=\"$2\"\n\
+             name=\"$(basename \"$src\")\"\n\
+             if [ \"$FAKE_FAIL\" = \"offline\" ]; then\n\
+               echo \"dial tcp: lookup www.googleapis.com: no such host\" >&2\n\
+               exit 1\n\
+             fi\n\
+             mkdir -p \"$dst\"\n\
+             printf '%%PDF-1.4\\nexport=%s\\n' \"$export_pdf\" > \"$dst/$name\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_rclone, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        drive_befehl_setzen(
+            &v,
+            &[
+                fake_rclone.to_string_lossy().into_owned(),
+                "bisync".into(),
+                "gdrive:Uni".into(),
+                drive.path().to_string_lossy().into_owned(),
+            ],
+        )
+        .unwrap();
+
+        // 1. Normal missing file: returns the same ID and is now on disk.
+        let geladen_pdf = datei_herunterladen(&v, vault_id, k_pdf).unwrap();
+        assert_eq!(geladen_pdf, k_pdf);
+        assert!(nach_pfad(&v, vault_id)["T3/fehlt.pdf"].da);
+        assert_eq!(
+            std::fs::read_to_string(drive.path().join("T3/fehlt.pdf")).unwrap(),
+            "%PDF-1.4\nexport=0\n"
+        );
+
+        // 2. Missing Google Doc: exported as PDF alongside the entry, returns the new PDF's ID.
+        let geladen_gdoc = datei_herunterladen(&v, vault_id, k_gdoc).unwrap();
+        assert_ne!(geladen_gdoc, k_gdoc);
+        let liste = nach_pfad(&v, vault_id);
+        let neues_pdf = &liste["T3/Protokoll.pdf"];
+        assert_eq!(neues_pdf.kennung, geladen_gdoc);
+        assert!(neues_pdf.da);
+        assert_eq!(
+            std::fs::read_to_string(drive.path().join("T3/Protokoll.pdf")).unwrap(),
+            "%PDF-1.4\nexport=1\n"
+        );
+
+        // 3. Failing rclone: classified via fehler_einordnen.
+        let fail_dir = bin_dir.path().join("fail");
+        std::fs::create_dir_all(&fail_dir).unwrap();
+        let fail_rclone = fail_dir.join("rclone");
+        std::fs::write(
+            &fail_rclone,
+            "#!/bin/sh\necho 'dial tcp: lookup www.googleapis.com: no such host' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fail_rclone, std::fs::Permissions::from_mode(0o755)).unwrap();
+        drive_befehl_setzen(
+            &v,
+            &[
+                fail_rclone.to_string_lossy().into_owned(),
+                "bisync".into(),
+                "gdrive:Uni".into(),
+                drive.path().to_string_lossy().into_owned(),
+            ],
+        )
+        .unwrap();
+        let netz_err = datei_herunterladen(&v, vault_id, k_pdf).unwrap_err();
+        assert_eq!(netz_err.schritt, "drive");
+        assert_eq!(netz_err.ursache, AbgleichUrsache::KeinNetz);
     }
 }

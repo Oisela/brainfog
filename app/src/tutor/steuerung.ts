@@ -1,5 +1,5 @@
 import { meldeAppFehler } from "../feedback/konsole";
-import { merkeTutorAufruf, merkeTutorNachricht } from "../feedback/ringpuffer";
+import { merkeNutzerEingabe, merkeTutorAufruf, merkeTutorNachricht } from "../feedback/ringpuffer";
 import type { TutorApi } from "./api";
 import type { AppletEintrag, Modellmeldung, PanelStand } from "./typen";
 
@@ -71,6 +71,7 @@ export class TutorSteuerung {
   async frage(eingabe: string): Promise<boolean> {
     const frage = eingabe.trim();
     if (!frage || this.laeuft() || !this.z.stand?.bereit) return false;
+    merkeNutzerEingabe(frage);
     this.setze({ frage, live: "", angebot: null, applet: null, zeile: null, meldung: null });
     try {
       const a = await this.api.frage(frage, (t) => {

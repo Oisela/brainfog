@@ -9,11 +9,10 @@ use lern_core::schreiben::aufrufe::{SatzPruefung, Ueberdacht, Ueberdenken, Woert
 use lern_core::schreiben::{
     self, Count, Ereignis, Findings, Mark, Schreibung, Verdicts, Wortliste,
 };
-use lern_core::verbindungen::{Tutor, ART_ABO};
+use lern_core::verbindungen::Tutor;
 use lern_ki_http::{
-    schreiben_satz, schreiben_ueberdenken as schreiben_ueberdenken_ki, schreiben_woerter, Client,
-    Konfig, Transport, TutorFehler, OHNE_KEY, SCHREIBEN_SATZ_MAX_TOKENS,
-    SCHREIBEN_UEBERDENKEN_MAX_TOKENS,
+    schreiben_satz, schreiben_ueberdenken as schreiben_ueberdenken_ki, schreiben_woerter, Anbieter,
+    TutorFehler, SCHREIBEN_SATZ_MAX_TOKENS, SCHREIBEN_UEBERDENKEN_MAX_TOKENS,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -289,8 +288,8 @@ fn bezahlt(e: &TutorFehler, stand: &mut KiStand) -> bool {
 /// [`SAETZE_JE_RUNDE`] finished sentences (stage „Sätze“). The marks are read from the same state
 /// afterwards, so a finding is on the page after the next check.
 #[allow(clippy::too_many_arguments)]
-async fn arbeit<T: Transport>(
-    t: &T,
+async fn arbeit<A: Anbieter>(
+    t: &A,
     vault: &lern_core::Vault,
     st: &SchreibState,
     text: &str,
@@ -398,56 +397,23 @@ async fn arbeit<T: Transport>(
     stand
 }
 
-/// The way to the AI for one call: the subscription's engine or the key, with the model and
-/// effort of the call. Chosen the same for the quick rounds and for „Überdenken“.
-enum Weg {
-    #[cfg(feature = "abo-motor")]
-    Abo(crate::abo_motor::AboTransport),
-    Api(Client),
-}
-
 /// Takes the tutor's slot and picks the connection of the guided tutor. `gruendlich`: the normal
 /// model instead of the fast one (the one call over the whole text may be slower and better).
 /// The text of an `Err` is for the coach line.
-#[cfg_attr(not(feature = "abo-motor"), allow(unused_variables))]
 async fn weg_waehlen(
     app: &AppHandle,
     tutor: &TutorState,
     gruendlich: bool,
     max_tokens: u32,
-) -> Result<Weg, String> {
+) -> Result<verbindungen::Motor, String> {
     let v = verbindungen::fuer(app, Tutor::Gefuehrt)?;
-    let modell = if gruendlich {
+    let modell = if gruendlich || v.modelle.schnell.trim().is_empty() {
         v.modelle.normal.clone()
     } else {
         v.modelle.schnell.clone()
     };
     let aufwand = if gruendlich { "medium" } else { "low" };
-    #[cfg(feature = "abo-motor")]
-    if v.art == ART_ABO {
-        let daten = crate::sicherung::daten_ordner(app)?;
-        return Ok(Weg::Abo(crate::abo_motor::AboTransport::neu(
-            &modell,
-            aufwand,
-            &daten,
-            std::sync::Arc::clone(&tutor.abo),
-        )));
-    }
-    if v.art == ART_ABO {
-        return Err("Das Abo gibt es in dieser Fassung der App nicht.".into());
-    }
-    let key = verbindungen::key(&v, false)
-        .await?
-        .ok_or_else(|| OHNE_KEY.to_string())?;
-    let konfig = Konfig {
-        modell,
-        max_tokens,
-        aufwand: aufwand.into(),
-        ..Konfig::default()
-    };
-    let client = Client::neu(&key, konfig).map_err(|e| e.to_string())?;
-    drop(key);
-    Ok(Weg::Api(client.mit_verbindung(Some(v.id.clone()))))
+    verbindungen::motor_fuer(app, tutor, &v, modell, aufwand, max_tokens, false).await
 }
 
 /// The AI work of the coach, one round, on the connection of the guided tutor with its fast
@@ -483,21 +449,10 @@ pub async fn schreiben_ki(
         Ok(w) => w,
         Err(e) => return Ok(fehler(e)),
     };
-    Ok(match &weg {
-        #[cfg(feature = "abo-motor")]
-        Weg::Abo(t) => {
-            arbeit(
-                t, &vault, &state, &text, cursor, idle, saetze, woerter, liste, schnell,
-            )
-            .await
-        }
-        Weg::Api(t) => {
-            arbeit(
-                t, &vault, &state, &text, cursor, idle, saetze, woerter, liste, schnell,
-            )
-            .await
-        }
-    })
+    Ok(arbeit(
+        &weg, &vault, &state, &text, cursor, idle, saetze, woerter, liste, schnell,
+    )
+    .await)
 }
 
 /// What „Überdenken“ brought back, or why it could not: the remarks and moves go to the page, the
@@ -537,16 +492,12 @@ pub async fn schreiben_ueberdenken(
         Ok(w) => w,
         Err(e) => return Ok(fehler(e)),
     };
-    Ok(match &weg {
-        #[cfg(feature = "abo-motor")]
-        Weg::Abo(t) => ueberdenken_lauf(t, &vault, notiz, &text).await,
-        Weg::Api(t) => ueberdenken_lauf(t, &vault, notiz, &text).await,
-    })
+    Ok(ueberdenken_lauf(&weg, &vault, notiz, &text).await)
 }
 
 /// The call itself and its log line, apart from the connection.
-async fn ueberdenken_lauf<T: Transport>(
-    t: &T,
+async fn ueberdenken_lauf<A: Anbieter>(
+    t: &A,
     vault: &lern_core::Vault,
     notiz: lern_core::Id,
     text: &str,
@@ -860,7 +811,7 @@ mod tests {
     /// A scripted model: the one tool answer of the call, no network.
     struct Fake(Mutex<Vec<(&'static str, serde_json::Value)>>);
 
-    impl Transport for Fake {
+    impl lern_ki_http::Transport for Fake {
         fn modell(&self) -> &str {
             "claude-sonnet-5"
         }

@@ -419,7 +419,7 @@ async fn token_anfrage(
     scope_pflicht: bool,
     jetzt_unix: i64,
 ) -> Result<ChatGptToken, HttpFehler> {
-    let http = http_client()?;
+    let http = http_client(basis_url)?;
     let url = format!("{}{TOKEN_PFAD}", basis_url.trim_end_matches('/'));
     let antwort = http
         .post(url)

@@ -434,10 +434,15 @@ pub fn fund_in(vault: &Vault, quelle: &str, funde: &[Fund]) -> Result<Option<Fun
     if let Some(f) = eigen(vault, quelle) {
         return Ok(f);
     }
-    let pfad = quelle.contains('/');
+    if let Some(exakt) = funde.iter().find(|f| f.quelle == quelle) {
+        return Ok(Some(exakt.clone()));
+    }
+    if quelle.contains('/') {
+        return Ok(None);
+    }
     let mut treffer: Vec<Fund> = funde
         .iter()
-        .filter(|f| f.quelle == quelle || (!pfad && name_von(&f.quelle) == quelle))
+        .filter(|f| name_von(&f.quelle) == quelle)
         .cloned()
         .collect();
     match treffer.len() {
@@ -815,5 +820,34 @@ mod tests {
         assert_eq!(finde(&vault, "Klausur.original.pdf").unwrap(), None);
         assert!(lies(&vault, "Skript.original.pdf").is_err());
         assert!(lies(&vault, "Klausur.original.pdf").is_err());
+    }
+
+    #[test]
+    fn a_root_pdf_is_resolved_even_when_a_subfolder_has_the_same_name() {
+        let (dir, vault) = fixture();
+        let uni = dir.path().join("uni");
+        std::fs::create_dir_all(uni.join("Optik")).unwrap();
+        std::fs::write(uni.join("Skript.pdf"), "root").unwrap();
+        std::fs::write(uni.join("Optik/Skript.pdf"), "sub").unwrap();
+        ordner_hinzufuegen(&vault, &uni).unwrap();
+
+        // Both exact relative paths resolve cleanly (root has no `/`, so its full path is the name).
+        assert_eq!(lies(&vault, "Skript.pdf").unwrap(), b"root");
+        assert_eq!(lies(&vault, "Optik/Skript.pdf").unwrap(), b"sub");
+
+        // Background PDF text sync can index both without repeating the ambiguity error.
+        let offen = crate::pdftext::offen(&vault).unwrap();
+        assert_eq!(offen.len(), 2);
+        for quelle in &offen {
+            crate::pdftext::ablegen(&vault, quelle, &[]).unwrap();
+        }
+        assert!(crate::pdftext::offen(&vault).unwrap().is_empty());
+
+        // Two subfolders with the same file name and no root file still require the full path.
+        std::fs::create_dir_all(uni.join("Mechanik")).unwrap();
+        std::fs::write(uni.join("Optik/Blatt.pdf"), "o").unwrap();
+        std::fs::write(uni.join("Mechanik/Blatt.pdf"), "m").unwrap();
+        let err = finde(&vault, "Blatt.pdf").unwrap_err().to_string();
+        assert!(err.contains("gibt es mehrmals"), "{err}");
     }
 }

@@ -92,7 +92,7 @@ impl std::fmt::Debug for Gemini {
 
 impl Gemini {
     pub fn neu(api_key: &str, konfig: GeminiKonfig) -> Result<Self, HttpFehler> {
-        let http = http_client_mit(GEMINI_STILLE)?;
+        let http = http_client_mit(&konfig.basis_url, GEMINI_STILLE)?;
         Ok(Gemini {
             http,
             konfig,
@@ -928,10 +928,12 @@ mod tests {
             let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let adr = l.local_addr().unwrap();
             let srv = tokio::spawn(async move {
-                let (mut s, _) = l.accept().await.unwrap();
+                let (mut s, _) = crate::test_timeout("accept", l.accept()).await.unwrap();
                 let mut buf = [0u8; 4096];
-                let n = s.read(&mut buf).await.unwrap();
-                s.write_all(antwort_roh.as_bytes()).await.unwrap();
+                let n = crate::test_timeout("read", s.read(&mut buf)).await.unwrap();
+                crate::test_timeout("write", s.write_all(antwort_roh.as_bytes()))
+                    .await
+                    .unwrap();
                 String::from_utf8_lossy(&buf[..n]).to_string()
             });
             let c = Gemini::neu(
