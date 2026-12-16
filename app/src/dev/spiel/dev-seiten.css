@@ -336,13 +336,6 @@
   flex-direction: column;
   gap: var(--s2);
 }
-/* The workshop's extras stay in Einstellungen › Tutor-Werkstatt; here only the brain itself. */
-.ds-hirn :is(.cw-c3d-header-card, .cw-c3d-bottom-grid, .cw-c3d-inspector, .cw-c3d-toolbar .cw-tags, .cw-c3d-region-bar) {
-  display: none;
-}
-.ds-hirn .cw-c3d-hero {
-  grid-template-columns: minmax(0, 1fr);
-}
 .ds-cortex {
   border-left: 3px solid var(--fc);
 }
@@ -355,4 +348,39 @@
   position: relative;
   min-height: calc(120 * var(--s1));
   border-top: 1px solid var(--rule);
+}
+
+/* The brain's picture (GehirnBild): thin lines in the rule colour, the subject colour only on the regions. */
+.gb {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.gb-bild {
+  width: 100%;
+  max-height: calc(110 * var(--s1));
+}
+.gb-linie {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+.gb-kante {
+  stroke: var(--rule);
+}
+.gb-flaeche,
+.gb-knoten,
+.gb-name {
+  cursor: pointer;
+}
+.gb-flaeche:hover {
+  fill-opacity: 0.7;
+}
+.gb > .auswahl {
+  align-self: flex-start;
+}
+.gb-name {
+  fill: var(--ink);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
 }

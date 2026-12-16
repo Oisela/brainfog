@@ -4,7 +4,7 @@ import { tauriBrettApi } from "../../brett/api";
 import { tutorBrett } from "../../brett/seite";
 import { Dialog } from "../../design/Dialog";
 import { Balken } from "../../design/Tinte";
-import "../../gehirn/werkstatt/cortex-werkstatt.css";
+import { GehirnBild } from "./GehirnBild";
 import "./dev-seiten.css";
 
 // DEV: three normal pages (not whiteboards) built as they should look later, with fake data, laid over
@@ -18,6 +18,8 @@ let cortexWahl = "el";
 const hoerer = new Set<() => void>();
 export const devSeite = {
   zeige(s: DevSeite | null, fach?: string) {
+    // Opened from a quiet page, so nothing of the whiteboard (its toolbar, its head) shows around it.
+    if (s && !offen) document.querySelector<HTMLButtonElement>(`:is(.reiter-ort, .kopf-orte button)[data-ort="heute"]`)?.click();
     offen = s;
     if (fach) cortexWahl = fach;
     for (const h of hoerer) h();
@@ -29,7 +31,6 @@ const useOffen = () =>
     () => offen,
   );
 
-const GehirnVisual = lazy(() => import("../../gehirn/werkstatt/GehirnVisualTab").then((m) => ({ default: m.GehirnVisualTab })));
 const Gehirn = lazy(() => import("../../gehirn/Gehirn").then((m) => ({ default: m.Gehirn })));
 
 /** Opens a dev board by its title on the tutor page, if it was laid before. */
@@ -616,22 +617,10 @@ function Woche() {
 function GehirnNeu() {
   return (
     <div className="ds-seite">
-      <Kopf titel="Gehirn">
-        <span className="gedaempft klein">Werkstatt-Teile liegen in Einstellungen › Tutor-Werkstatt</span>
-      </Kopf>
+      <Kopf titel="Gehirn" />
       <section className="ds-gehirn">
         <div className="ds-hirn">
-          <Suspense fallback={<p className="gedaempft">Lädt …</p>}>
-            <GehirnVisual />
-          </Suspense>
-          <div className="ds-zeile">
-            <span className="gedaempft klein">Cortex öffnen:</span>
-            {Object.entries(FAECHER).map(([k, f]) => (
-              <button key={k} type="button" className="chip ds-cortex" style={{ ["--fc" as string]: f.farbe }} onClick={() => devSeite.zeige("cortex", k)}>
-                {f.n}
-              </button>
-            ))}
-          </div>
+          <GehirnBild onWahl={(id) => devSeite.zeige("cortex", id in CORTEX ? id : "qo")} />
         </div>
         <aside className="stapel ds-rechts">
           <div className="karte">
