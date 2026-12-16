@@ -92,9 +92,13 @@ fn kopf_von(datei: &Path) -> Option<Kopf> {
 /// The PDFs whose text is missing or older than the file, newest first: the lecture running now
 /// before the old semesters. Exams kept back and files over [`MAX_BYTES`] are left out.
 pub fn offen(vault: &Vault) -> Result<Vec<String>> {
+    let (bestand, abgeschnitten) = pdf::bestand_vollstaendig(vault)?;
+    offen_fuer(vault, bestand, abgeschnitten)
+}
+
+fn offen_fuer(vault: &Vault, bestand: Vec<pdf::Fund>, abgeschnitten: bool) -> Result<Vec<String>> {
     let verdeckt = steuerung::zurueckgehaltene_pdfs(vault)?;
-    let bestand = pdf::bestand(vault)?;
-    aufraeumen(vault, &bestand, &verdeckt)?;
+    aufraeumen(vault, &bestand, &verdeckt, abgeschnitten)?;
     let mut out: Vec<(std::time::SystemTime, String)> = Vec::new();
     for f in bestand {
         if steuerung::pdf_verdeckt(&verdeckt, &f.quelle) {
@@ -117,12 +121,17 @@ pub fn offen(vault: &Vault) -> Result<Vec<String>> {
 
 /// Drops the texts of PDFs kept back now or gone, so no search finds them any more (the CLI
 /// searches the index without the bridge's filters). Gone counts only while every chosen folder
-/// is there: an unplugged drive must not cost all texts.
+/// is there and no folder was cut off at its entry limit: an unplugged drive or truncated scan
+/// must not cost cached texts.
 fn aufraeumen(
     vault: &Vault,
     bestand: &[pdf::Fund],
     verdeckt: &std::collections::BTreeSet<String>,
+    abgeschnitten: bool,
 ) -> Result<()> {
+    if abgeschnitten {
+        return Ok(());
+    }
     // A mount that is not there is often an empty folder: only one with something in it counts.
     let alle_da = pdf::alle_ordner(vault)?
         .iter()

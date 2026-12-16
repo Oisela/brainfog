@@ -506,21 +506,50 @@ pub fn pruefe_aenderung(alt: &Loesungsblatt, neu: &Loesungsblatt) -> Pruefung {
     Ok(())
 }
 
+fn ist_blatt_dateiname(name: &str, id: Id) -> bool {
+    let anfang = format!("{id}-");
+    let Some(mitte) = name
+        .strip_prefix(&anfang)
+        .and_then(|s| s.strip_suffix(".json"))
+    else {
+        return false;
+    };
+    !mitte.is_empty()
+        && mitte
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 fn datei_von(ordner: &Path, id: Id) -> Result<Option<PathBuf>> {
     let eintraege = match std::fs::read_dir(ordner) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(io(ordner)(e)),
     };
-    let anfang = id.to_string();
+    let mut treffer = Vec::new();
     for e in eintraege {
-        let p = e.map_err(io(ordner))?.path();
+        let e = e.map_err(io(ordner))?;
+        let p = e.path();
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        if name.starts_with(&anfang) && name.ends_with(".json") {
-            return Ok(Some(p));
+        if ist_blatt_dateiname(name, id) && e.file_type().map_err(io(&p))?.is_file() {
+            treffer.push(p);
         }
     }
-    Ok(None)
+    treffer.sort();
+    match treffer.len() {
+        0 => Ok(None),
+        1 => Ok(treffer.pop()),
+        _ => {
+            let namen = treffer
+                .iter()
+                .filter_map(|p| p.file_name().and_then(|n| n.to_str()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Err(Error::Rejected(format!(
+                "Für das Lösungsblatt {id} gibt es mehrere Dateien ({namen}). Erst eine davon aufräumen."
+            )))
+        }
+    }
 }
 
 fn lies_datei(pfad: &Path) -> Result<Loesungsblatt> {

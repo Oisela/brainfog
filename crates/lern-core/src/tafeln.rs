@@ -538,6 +538,17 @@ fn fortschreiben_schreiben(vault: &Vault, neu: &Neu, alt: u64) -> Result<Tafel> 
         .unwrap_or_default();
     let weg = vault.path(ORDNER).join(format!(".alt-{name}"));
     rette_alte(vault)?;
+    let aktuell = lies_meta(&ziel)?
+        .meta
+        .get("fassung")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    if aktuell != alt {
+        return Err(abgelehnt(format!(
+            "Die Tafel {} wurde inzwischen geändert (Fassung {aktuell}, erwartet {alt}). Neu lesen und noch einmal.",
+            neu.tafel.id
+        )));
+    }
     let _ = std::fs::remove_dir_all(&bau);
     let _ = std::fs::remove_dir_all(&weg);
     let gebaut = (|| -> Result<()> {

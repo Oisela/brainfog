@@ -285,23 +285,44 @@ pub fn bestand(vault: &Vault) -> Result<Vec<Fund>> {
 /// [`bestand`], and beside it the files hidden behind a quelle an earlier place already has.
 /// One walk serves [`fund_in`] and [`doppelt_in`] together.
 pub fn bestand_mit_verdeckten(vault: &Vault) -> Result<(Vec<Fund>, Vec<Fund>)> {
+    let (out, verdeckt, _) = bestand_mit_limit(vault, MAX_EINTRAEGE)?;
+    Ok((out, verdeckt))
+}
+
+/// Like [`bestand`], also reporting whether any location hit [`MAX_EINTRAEGE`] so callers know
+/// the list is incomplete.
+pub(crate) fn bestand_vollstaendig(vault: &Vault) -> Result<(Vec<Fund>, bool)> {
+    let (out, _, abgeschnitten) = bestand_mit_limit(vault, MAX_EINTRAEGE)?;
+    Ok((out, abgeschnitten))
+}
+
+pub(crate) fn bestand_mit_limit(
+    vault: &Vault,
+    max_eintraege: usize,
+) -> Result<(Vec<Fund>, Vec<Fund>, bool)> {
     let vault_echt = vault.root().canonicalize().ok();
     let mut out = Vec::new();
     let mut verdeckt = Vec::new();
     let mut gesehen = std::collections::HashSet::new();
     let mut quellen = std::collections::HashSet::new();
-    let mut eintraege = 0;
+    let mut abgeschnitten = false;
     let darf = crate::dateien::tutor_darf(vault)?;
     for ort in orte(vault)? {
         let mut hier = Vec::new();
+        // Each location gets its own budget so one oversized folder cannot hide later ones.
+        let mut eintraege = 0;
+        let mut ort_abgeschnitten = false;
         lauf(
             &ort,
             &ort,
             0,
             vault_echt.as_deref(),
+            max_eintraege,
             &mut eintraege,
+            &mut ort_abgeschnitten,
             &mut hier,
         );
+        abgeschnitten |= ort_abgeschnitten;
         for f in hier {
             // The first place wins: a quelle another place already has is not reachable by that
             // name, and two files must not take turns under one name (their text would be read
@@ -321,7 +342,7 @@ pub fn bestand_mit_verdeckten(vault: &Vault) -> Result<(Vec<Fund>, Vec<Fund>)> {
             }
         }
     }
-    Ok((out, verdeckt))
+    Ok((out, verdeckt, abgeschnitten))
 }
 
 /// When the quelle exists in more than one place: every file of that name, the one that is
@@ -346,12 +367,15 @@ pub fn doppelt_in(gewinner: &Fund, verdeckt: &[Fund]) -> Vec<PathBuf> {
     pfade
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lauf(
     basis: &Path,
     dir: &Path,
     tiefe: usize,
     vault: Option<&Path>,
+    max_eintraege: usize,
     eintraege: &mut usize,
+    abgeschnitten: &mut bool,
     out: &mut Vec<Fund>,
 ) {
     // A missing or unreadable folder just has no PDFs to offer.
@@ -360,7 +384,8 @@ fn lauf(
     };
     for e in liste.flatten() {
         *eintraege += 1;
-        if *eintraege > MAX_EINTRAEGE {
+        if *eintraege > max_eintraege {
+            *abgeschnitten = true;
             return;
         }
         if e.file_name().to_string_lossy().starts_with('.') {
@@ -372,7 +397,16 @@ fn lauf(
         if art.is_dir() && tiefe < MAX_TIEFE {
             // A chosen folder around the vault: the vault's own PDFs come from quellen/dateien.
             if vault.is_none_or(|v| pfad.canonicalize().ok().as_deref() != Some(v)) {
-                lauf(basis, &pfad, tiefe + 1, vault, eintraege, out);
+                lauf(
+                    basis,
+                    &pfad,
+                    tiefe + 1,
+                    vault,
+                    max_eintraege,
+                    eintraege,
+                    abgeschnitten,
+                    out,
+                );
             }
         } else if art.is_file() {
             let Ok(rel) = pfad.strip_prefix(basis) else {
@@ -849,5 +883,31 @@ mod tests {
         std::fs::write(uni.join("Mechanik/Blatt.pdf"), "m").unwrap();
         let err = finde(&vault, "Blatt.pdf").unwrap_err().to_string();
         assert!(err.contains("gibt es mehrmals"), "{err}");
+    }
+
+    #[test]
+    fn entry_limit_is_per_location_and_reports_truncation() {
+        let (dir, vault) = fixture();
+        let gross = dir.path().join("gross");
+        let klein = dir.path().join("klein");
+        std::fs::create_dir_all(&gross).unwrap();
+        std::fs::create_dir_all(&klein).unwrap();
+        for i in 0..6 {
+            std::fs::write(gross.join(format!("f{i}.txt")), "x").unwrap();
+        }
+        std::fs::write(klein.join("ziel.pdf"), "pdf").unwrap();
+        ordner_hinzufuegen(&vault, &gross).unwrap();
+        ordner_hinzufuegen(&vault, &klein).unwrap();
+
+        let (funde, _, abgeschnitten) = bestand_mit_limit(&vault, 3).unwrap();
+        assert!(abgeschnitten, "oversized first folder must flag truncation");
+        assert!(
+            funde.iter().any(|f| f.quelle == "ziel.pdf"),
+            "later location must not be cut off by earlier folder's entry count: {funde:?}"
+        );
+
+        let (alle, _, abgeschnitten_alle) = bestand_mit_limit(&vault, 20).unwrap();
+        assert!(!abgeschnitten_alle);
+        assert!(alle.iter().any(|f| f.quelle == "ziel.pdf"));
     }
 }

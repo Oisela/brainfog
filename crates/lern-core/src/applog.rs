@@ -32,34 +32,44 @@ pub fn schreibe(vault: &Vault, was: &str, text: &str) {
     eprintln!("{zeile}");
     let p = pfad(vault);
     let _in_proc = SCHREIB_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = (|| -> std::io::Result<()> {
-        if let Some(d) = p.parent() {
-            fs::create_dir_all(d)?;
-        }
-        let sperr_datei = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(p.with_extension("log.lock"))?;
-        let _ = sperr_datei.lock();
-        let ergebnis = if fs::metadata(&p).is_ok_and(|m| m.len() > MAX_BYTES) {
-            let bytes = fs::read(&p).unwrap_or_default();
-            let alt = String::from_utf8_lossy(&bytes);
-            let zeilen: Vec<&str> = alt.lines().collect();
-            let mut rest = zeilen[zeilen.len() / 2..].join("\n");
-            if !rest.is_empty() {
+    let _ = schreibe_zeile(&p, &zeile);
+}
+
+fn schreibe_zeile(p: &std::path::Path, zeile: &str) -> std::io::Result<()> {
+    if let Some(d) = p.parent() {
+        fs::create_dir_all(d)?;
+    }
+    let sperr_datei = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(p.with_extension("log.lock"))?;
+    let _ = sperr_datei.lock();
+    let ergebnis = if fs::metadata(p).is_ok_and(|m| m.len() > MAX_BYTES) {
+        match fs::read(p) {
+            Ok(bytes) => {
+                let alt = String::from_utf8_lossy(&bytes);
+                let zeilen: Vec<&str> = alt.lines().collect();
+                let mut rest = zeilen[zeilen.len() / 2..].join("\n");
+                if !rest.is_empty() {
+                    rest.push('\n');
+                }
+                rest.push_str(zeile);
                 rest.push('\n');
+                atomic::write_atomic(p, rest.as_bytes()).map_err(std::io::Error::other)
             }
-            rest.push_str(&zeile);
-            rest.push('\n');
-            atomic::write_atomic(&p, rest.as_bytes()).map_err(std::io::Error::other)
-        } else {
-            let mut f = OpenOptions::new().create(true).append(true).open(&p)?;
-            writeln!(f, "{zeile}")
-        };
-        let _ = sperr_datei.unlock();
-        ergebnis
-    })();
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut f = OpenOptions::new().create(true).append(true).open(p)?;
+                writeln!(f, "{zeile}")
+            }
+            Err(e) => Err(e),
+        }
+    } else {
+        let mut f = OpenOptions::new().create(true).append(true).open(p)?;
+        writeln!(f, "{zeile}")
+    };
+    let _ = sperr_datei.unlock();
+    ergebnis
 }
 
 /// The newest `n` lines, oldest first; none if there is no file.
@@ -129,5 +139,37 @@ mod tests {
             "expected kept lines after rotation, got {l:?}"
         );
         assert!(l.last().unwrap().ends_with(" Neu: bleibt"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_error_during_rotation_does_not_wipe_log() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        let p = pfad(&v);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        for i in 0..300 {
+            bytes.extend_from_slice(
+                format!("2026-12-16T00:00:00+00:00 Alt: {i} {}\n", "x".repeat(1000)).as_bytes(),
+            );
+        }
+        fs::write(&p, &bytes).unwrap();
+        assert!(fs::metadata(&p).unwrap().len() > MAX_BYTES);
+
+        // Remove read permission so metadata succeeds (> MAX_BYTES) while fs::read fails.
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o200)).unwrap();
+        let err = schreibe_zeile(&p, "2026-12-16T00:00:00+00:00 Neu: darf nicht loeschen");
+        schreibe(&v, "Neu", "darf nicht loeschen");
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+
+        assert!(err.is_err(), "expected read error to abort rotation");
+        assert_eq!(
+            fs::read(&p).unwrap(),
+            bytes,
+            "existing app.log must not be wiped on read error"
+        );
     }
 }

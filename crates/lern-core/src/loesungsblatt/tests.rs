@@ -476,3 +476,45 @@ fn verdecke_letzte_schritte_hides_only_trailing_step_sections() {
     verdecke_letzte_schritte(&mut zwei_aufgaben, Some("2"), None, None);
     assert_eq!(zustand(&zwei_aufgaben), [false, true, true, true]);
 }
+
+#[test]
+fn conflict_copy_is_ignored_and_ambiguous_files_are_rejected() {
+    let (_d, v) = vault();
+    let b = schreiben(&v, blatt(&v), None).unwrap();
+    let ordner = v.path(ORDNER);
+    let echt = ordner.join(format!("{}-blatt-8-aufgabe-1.json", b.id));
+    assert!(echt.is_file());
+
+    // A sync conflict copy beside the real file must never be read or overwritten as the sheet.
+    let konflikt = ordner.join(format!(
+        "{}-blatt-8-aufgabe-1.konflikt-2026-12-16.json",
+        b.id
+    ));
+    let mut alt_kopie = b.clone();
+    alt_kopie.titel = "Veraltete Kopie".into();
+    crate::atomic::write_json(&konflikt, &serde_json::to_value(&alt_kopie).unwrap()).unwrap();
+
+    let gelesen = lesen(&v, b.id).unwrap().unwrap();
+    assert_eq!(gelesen.titel, b.titel);
+    let mut weiter = gelesen.clone();
+    weiter.abschnitte[1]
+        .zeilen
+        .push(zeile(formel("$E = mc^2$"), Herkunft::Angesagt));
+    let geschrieben = schreiben(&v, weiter, Some(gelesen.fassung)).unwrap();
+    assert_eq!(geschrieben.fassung, 2);
+    assert!(
+        konflikt.is_file(),
+        "conflict copy must remain untouched on normal write"
+    );
+
+    // Two canonical `<id>-<slug>.json` files for the same ID are ambiguous and must fail loudly.
+    let doppelt = ordner.join(format!("{}-anderer-titel.json", b.id));
+    std::fs::copy(&echt, &doppelt).unwrap();
+    let e_lesen = lesen(&v, b.id).unwrap_err().to_string();
+    assert!(e_lesen.contains("mehrere Dateien"), "{e_lesen}");
+    let e_schreiben = schreiben(&v, geschrieben.clone(), Some(geschrieben.fassung))
+        .unwrap_err()
+        .to_string();
+    assert!(e_schreiben.contains("mehrere Dateien"), "{e_schreiben}");
+    assert!(echt.is_file() && doppelt.is_file());
+}

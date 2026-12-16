@@ -173,3 +173,25 @@ fn pages_not_read_yet_are_read_at_once() {
     zurueckhalten(&v, "skript.pdf");
     assert!(sofort(&v, "Optik/Skript.pdf", 1, 2).is_err());
 }
+
+#[test]
+fn truncated_scan_keeps_cached_pdf_texts() {
+    let (_d, v, uni) = vault_mit_uni();
+    ablegen(&v, "Optik/Skript.pdf", &[seite(1, "Fresnel")]).unwrap();
+    ablegen(&v, "Altklausuren/SoSe.pdf", &[seite(1, "Gitter")]).unwrap();
+    for i in 0..6 {
+        std::fs::write(uni.join(format!("extra-{i}.txt")), "x").unwrap();
+    }
+
+    let (bestand, _, abgeschnitten) = pdf::bestand_mit_limit(&v, 2).unwrap();
+    assert!(abgeschnitten);
+    offen_fuer(&v, bestand, abgeschnitten).unwrap();
+    assert!(
+        datei(&v, "Optik/Skript.pdf").is_file(),
+        "cached text must survive a truncated scan"
+    );
+    assert!(
+        datei(&v, "Altklausuren/SoSe.pdf").is_file(),
+        "cached text must survive a truncated scan"
+    );
+}
