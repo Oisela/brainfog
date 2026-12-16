@@ -406,13 +406,13 @@ fn a_covered_line_is_uncovered_once_and_never_covered_again() {
 
 #[test]
 fn verdecke_letzte_schritte_hides_only_trailing_step_sections() {
-    let schritt = |titel: &str, mit_schicht: bool| {
+    let schritt = |aufgabe: Option<&str>, titel: &str, mit_schicht: bool| {
         let mut z = zeile(formel("$x = 1$"), Herkunft::Vorbereitet);
         z.schicht = mit_schicht.then_some(Schicht::Zwischen);
         Abschnitt {
             id: Id::new(),
             art: AbschnittArt::Schritt,
-            aufgabe: None,
+            aufgabe: aufgabe.map(Into::into),
             teil: None,
             titel: Some(titel.into()),
             zeilen: vec![z],
@@ -432,35 +432,47 @@ fn verdecke_letzte_schritte_hides_only_trailing_step_sections() {
     };
     let mut abschnitte = vec![
         gegeben,
-        schritt("Schritt 1", true),
-        schritt("Schritt 2", true),
-        schritt("Schritt 3", true),
+        schritt(None, "Schritt 1", true),
+        schritt(None, "Schritt 2", true),
+        schritt(None, "Schritt 3", true),
     ];
     let zustand =
         |a: &[Abschnitt]| -> Vec<bool> { a.iter().map(|s| s.zeilen[0].verdeckt).collect() };
 
     // Full worked example: nothing covered.
-    verdecke_letzte_schritte(&mut abschnitte, Some(0));
+    verdecke_letzte_schritte(&mut abschnitte, None, None, Some(0));
     assert_eq!(zustand(&abschnitte), [false, false, false, false]);
 
     // Last 1 step covered; Given stays uncovered.
-    verdecke_letzte_schritte(&mut abschnitte, Some(1));
+    verdecke_letzte_schritte(&mut abschnitte, None, None, Some(1));
     assert_eq!(zustand(&abschnitte), [false, false, false, true]);
 
     // Last 2 steps covered.
-    verdecke_letzte_schritte(&mut abschnitte, Some(2));
+    verdecke_letzte_schritte(&mut abschnitte, None, None, Some(2));
     assert_eq!(zustand(&abschnitte), [false, false, true, true]);
 
     // More than available steps saturates to all steps covered.
-    verdecke_letzte_schritte(&mut abschnitte, Some(5));
+    verdecke_letzte_schritte(&mut abschnitte, None, None, Some(5));
     assert_eq!(zustand(&abschnitte), [false, true, true, true]);
 
     // Free task (`None`): all step sections covered, Given stays uncovered.
-    verdecke_letzte_schritte(&mut abschnitte, None);
+    verdecke_letzte_schritte(&mut abschnitte, None, None, None);
     assert_eq!(zustand(&abschnitte), [false, true, true, true]);
 
     // A line without `schicht` is never marked covered so `pruefe` stays valid.
-    let mut ohne_schicht = vec![schritt("Ohne Schicht", false)];
-    verdecke_letzte_schritte(&mut ohne_schicht, Some(1));
+    let mut ohne_schicht = vec![schritt(None, "Ohne Schicht", false)];
+    verdecke_letzte_schritte(&mut ohne_schicht, None, None, Some(1));
     assert_eq!(zustand(&ohne_schicht), [false]);
+
+    // Multi-task sheet: fading one task leaves other tasks untouched, even for `None`.
+    let mut zwei_aufgaben = vec![
+        schritt(Some("1"), "1.1", true),
+        schritt(Some("1"), "1.2", true),
+        schritt(Some("2"), "2.1", true),
+        schritt(Some("2"), "2.2", true),
+    ];
+    verdecke_letzte_schritte(&mut zwei_aufgaben, Some("1"), None, Some(1));
+    assert_eq!(zustand(&zwei_aufgaben), [false, true, false, false]);
+    verdecke_letzte_schritte(&mut zwei_aufgaben, Some("2"), None, None);
+    assert_eq!(zustand(&zwei_aufgaben), [false, true, true, true]);
 }

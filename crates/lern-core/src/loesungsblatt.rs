@@ -647,14 +647,24 @@ pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, Befunde)> {
     Ok((dateien, befunde))
 }
 
-/// Marks the lines of the last `letzte` `Schritt` sections as covered (`None` = all step sections
-/// covered, `Some(0)` = none covered), for backward fading of a prepared sheet before writing.
-/// Lines without a `schicht` stay uncovered so [`Loesungsblatt::pruefe`] stays valid.
-pub fn verdecke_letzte_schritte(abschnitte: &mut [Abschnitt], letzte: Option<usize>) {
+/// Marks the lines of the last `letzte` `Schritt` sections of one `(aufgabe, teil)` group as
+/// covered (`None` = all step sections in that group covered, `Some(0)` = none covered), for
+/// backward fading of a prepared sheet before writing. Other tasks/parts and lines without a
+/// `schicht` stay untouched so [`Loesungsblatt::pruefe`] stays valid.
+pub fn verdecke_letzte_schritte(
+    abschnitte: &mut [Abschnitt],
+    aufgabe: Option<&str>,
+    teil: Option<&str>,
+    letzte: Option<usize>,
+) {
     let schritte: Vec<usize> = abschnitte
         .iter()
         .enumerate()
-        .filter(|(_, a)| a.art == AbschnittArt::Schritt)
+        .filter(|(_, a)| {
+            a.art == AbschnittArt::Schritt
+                && a.aufgabe.as_deref() == aufgabe
+                && a.teil.as_deref() == teil
+        })
         .map(|(i, _)| i)
         .collect();
     let ab = match letzte {

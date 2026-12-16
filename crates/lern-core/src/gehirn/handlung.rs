@@ -158,23 +158,12 @@ impl AusblendStufe {
     }
 }
 
-/// Backward-fading stage for one node after `versuche` prior practice attempts: unknown or low
-/// mastery fades out step by step; practised or solid nodes go straight to a free task to avoid
-/// expertise reversal.
-pub fn ausblend_stufe(k: &KnotenStand, versuche: u32) -> AusblendStufe {
-    let niedrig = !k.echt || k.gewissheit == Gewissheit::Unbekannt || hoehe(k.stand) == Hoehe::Tief;
-    if niedrig {
-        AusblendStufe::aus_versuchen(versuche)
-    } else {
-        AusblendStufe::FreieAufgabe
-    }
-}
-
 /// Backward-fading stage for a topic from its whiteboard evidence: once a task was worked through
 /// alone, it goes straight to a free task; otherwise it fades over the prior worked attempts.
 pub fn thema_ausblend_stufe(s: Option<&ThemaStand>) -> AusblendStufe {
     match s {
         Some(s) if s.durchgerechnet.allein > 0 => AusblendStufe::FreieAufgabe,
+        // shortcut: ThemaWert.mit_hilfe also counts skipped attempts; split in lernstand if needed.
         Some(s) => AusblendStufe::aus_versuchen(s.durchgerechnet.gesamt),
         None => AusblendStufe::VollBeispiel,
     }

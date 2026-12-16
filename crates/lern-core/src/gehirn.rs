@@ -35,8 +35,7 @@ pub use ansicht::{
 };
 pub use chronik::{chronik, ChronikArt, ChronikEintrag, ChronikZiel};
 pub use handlung::{
-    ausblend_stufe, nachpruefen, thema_ausblend_stufe, AusblendStufe, Handlung, Handlungen,
-    NachpruefEintrag,
+    nachpruefen, thema_ausblend_stufe, AusblendStufe, Handlung, Handlungen, NachpruefEintrag,
 };
 pub use lernstand::{
     lernstand, Beleg, BelegArt, Gewissheit, KantenStand, KettenStand, KnotenStand, Koennen,
