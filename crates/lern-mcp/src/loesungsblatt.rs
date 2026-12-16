@@ -253,6 +253,26 @@ impl Werkzeuge {
     pub fn rechnen(&self, e: &Value) -> ToolResult {
         use lern_core::pruefen::rechnen;
         let text = |k: &str| e[k].as_str();
+        if let Some(schritte) = e["schritte"].as_array() {
+            let liste = |v: &[Value]| -> Option<Vec<String>> {
+                v.iter().map(|s| s.as_str().map(str::to_string)).collect()
+            };
+            let s = liste(schritte).ok_or("Fehler: `schritte` sind Texte.")?;
+            let sym = liste(e["symbole"].as_array().map_or(&[][..], Vec::as_slice))
+                .ok_or("Fehler: `symbole` sind Texte.")?;
+            let b = rechnen::schritte(&s, &sym).map_err(|f| format!("Fehler: {f}"))?;
+            let b: Vec<Value> = b
+                .into_iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    let mut v = json!(b);
+                    v["von"] = json!(i + 1);
+                    v["nach"] = json!(i + 2);
+                    v
+                })
+                .collect();
+            return pretty(&json!({ "schritte": b }));
+        }
         let ausdruck = text("ausdruck").ok_or("Fehler: `ausdruck` fehlt.")?;
         let mut werte = std::collections::BTreeMap::new();
         if let Some(o) = e["werte"].as_object() {

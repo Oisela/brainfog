@@ -308,13 +308,14 @@ fn schema_rechnen() -> Value {
         "type": "object",
         "properties": {
             "ausdruck": {"type": "string", "description": "der Ausdruck mit Symbolen, z. B. `m*g*h` oder `x^2*sin(x)`"},
+            "schritte": {"type": "array", "items": {"type": "string"}, "description": "statt `ausdruck`: A, Zwischenschritte, B, z. B. [\"(a+b)^2\", \"a^2+2ab+b^2\"]"},
+            "symbole": {"type": "array", "items": {"type": "string"}, "description": "die Symbole der `schritte`"},
             "werte": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Symbol → Zahl mit Einheit, z. B. {\"m\": \"2 kg\", \"g\": \"9.81 m/s^2\"}"},
             "ziel": {"type": "string", "description": "Einheit des Ergebnisses, z. B. `kJ`; ohne: SI-Basiseinheiten"},
             "variable": {"type": "string", "description": "nur für ein Integral: die Integrationsvariable; ohne: einsetzen"},
             "von": {"type": "string", "description": "untere Grenze, mit `variable`"},
             "bis": {"type": "string", "description": "obere Grenze"},
         },
-        "required": ["ausdruck"],
     })
 }
 
@@ -506,7 +507,9 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Lesen,
         beschreibung: "Zahlen mit Einheiten einsetzen oder ein Integral numerisch prüfen \
                        (mit `variable`, `von`, `bis`). Die Zahl und ihre Einheit kommen aus dem \
-                       Programm, nicht von dir. Keine Umformungen, keine Ableitungen.",
+                       Programm, nicht von dir. Umformung A→B: `schritte` (A, jeder Zwischenschritt, \
+                       B), das Programm prüft jeden. Spätestens beim zweiten Nachfragen zu A→B \
+                       zuerst das, dann die Schritte aufs Brett.",
         schema: schema_rechnen,
     },
     Werkzeug {

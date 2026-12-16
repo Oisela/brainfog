@@ -4604,6 +4604,19 @@ fn the_tools_of_the_solution_sheet_are_the_same_in_the_app_and_on_the_bridge() {
         json!({"ausdruck": "x", "variable": "x", "von": "0"}),
     );
     assert!(a.fehler && a.text.contains("`bis`"), "{}", a.text);
+    // #2269: a rearrangement A → B step by step, every step checked by the code.
+    let u = json!({"schritte": ["(a+b)^2", "a^2 + 2 a b + b^2", "a^2 + a b + b^2"], "symbole": ["a", "b"]});
+    let a = rufe(&mut app, "rechnen", u.clone());
+    assert!(!a.fehler, "{}", a.text);
+    assert_eq!(a.text, w.rechnen(&u).unwrap());
+    let s = parse(&a.text)["schritte"].clone();
+    assert_eq!(s[0]["ergebnis"], "richtig", "{s}");
+    assert_eq!(s[1]["ergebnis"], "falsch", "{s}");
+    assert_eq!(
+        (s[1]["von"].clone(), s[1]["nach"].clone()),
+        (json!(2), json!(3)),
+        "{s}"
+    );
     // Lines `zeitdruck` pass now; dry writes nothing.
     let e3 = json!({"zeile": {"art": "ergebnis", "formel": "$\\Delta S = nR\\ln 2$",
         "stufe": "schluss", "herkunft": "zeitdruck"}, "trocken": true});
