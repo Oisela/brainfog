@@ -596,4 +596,43 @@ describe("Statusleiste", () => {
       act(() => lektionFenster.leere());
     }
   });
+
+  it("FB2367: partial chapters with a failure reason show why chapters are missing and offer Weiterbauen", async () => {
+    let key = "";
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D6" });
+      lektionFenster.melde({ was: "Lektion", art: "bereit" }, key, {
+        vid: "V-FB2367",
+        fertig: 3,
+        gesamt: 3,
+        schritte: [
+          { text: "Gelesen: Skript.pdf", stand: "fertig" },
+          { text: "Gliederung geplant", stand: "fertig" },
+          { text: "3 von 5 bereit · 2 fehlgeschlagen: Verbindung unterbrochen", stand: "fertig" },
+        ],
+        fehler: null,
+      });
+      lektionFenster.meldeAbschnitte({ geplant: 5, bereitePunkte: [0, 1, 2] }, key);
+    });
+    const vonVorn = vi.spyOn(lektionFenster, "vonVorn");
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      const marke = el.querySelector<HTMLButtonElement>(".kopf-marke")!;
+      expect(marke.getAttribute("data-art")).toBe("bereit");
+      expect(marke.getAttribute("aria-label")).toContain("3 von 5 bereit · 2 fehlgeschlagen: Verbindung unterbrochen");
+
+      act(() => marke.click());
+      const planText = document.body.querySelector(".kopf-plan")?.textContent ?? "";
+      expect(planText).toContain("3 von 5 bereit · 2 fehlgeschlagen: Verbindung unterbrochen");
+      const knoepfe = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")];
+      expect(knoepfe.some((b) => b.textContent?.trim() === "Mit 3 von 5 starten")).toBe(true);
+      const weiter = knoepfe.find((b) => b.textContent?.trim() === "Weiterbauen");
+      expect(weiter).not.toBeUndefined();
+      act(() => weiter!.click());
+      expect(vonVorn).toHaveBeenCalledWith(key);
+    } finally {
+      vonVorn.mockRestore();
+      act(() => lektionFenster.leere());
+    }
+  });
 });

@@ -304,6 +304,29 @@ async fn building_the_sections_of_a_lesson_uses_up_no_round_but_has_an_end() {
     );
 }
 
+/// FB2367: fetching a tile template (`erklaer_vorlagen`) before each chapter must not burn
+/// `FREI_MAX_RUNDEN` and cut off a 5-chapter lesson after 3 chapters.
+#[tokio::test]
+async fn fetching_section_templates_uses_up_no_regular_round() {
+    let (_d, v) = beispiel();
+    let mut antworten = Vec::new();
+    for punkt in 0..5 {
+        antworten.push(ruf("erklaer_vorlagen", json!({"key": "geruest"})));
+        antworten.push(ruf("drehbuch_schreiben", json!({"punkt": punkt})));
+    }
+    antworten.push(wort(
+        "Titel: Optik\n1. Eins\n2. Zwei\n3. Drei\n4. Vier\n5. Fünf",
+    ));
+    let a = Attrappe::neu(antworten);
+    let (r, _) = frage(&a, &v, "Bereite 5 Kapitel vor").await;
+    let r = r.unwrap();
+    assert_eq!(r.werkzeug_runden, 10);
+    assert_eq!(
+        a.anfragen().last().unwrap().tool_choice.as_ref().unwrap()["type"],
+        "auto"
+    );
+}
+
 /// Test report 0.6, finding 9: three looks and two refused blocks used up the five rounds, and
 /// the turn ended with nothing on the whiteboard.
 #[tokio::test]

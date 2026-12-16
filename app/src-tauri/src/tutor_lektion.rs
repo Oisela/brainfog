@@ -191,10 +191,23 @@ fn fehlende_lektion_punkte(vault: &Vault, plan_id: &str, schritte: usize) -> Vec
     (0..schritte).filter(|p| !gebaut.contains(p)).collect()
 }
 
-/// Mandatory follow-up round in the same preparation chat (LV2014, analog LV1976): when a lesson
-/// plan was produced but 0 sections (`erklaer::abschnitte`) were built, push one targeted turn
-/// asking for `erklaer_bauen` + `drehbuch_schreiben` for the planned chapters. Fails cleanly if
-/// 0 chapters are still built afterwards so the UI never shows a false green ready state.
+fn kurzer_grund(text: &str) -> String {
+    let erste = text.lines().next().unwrap_or("").trim();
+    if erste.is_empty() {
+        return "Kapitel nicht fertiggestellt".into();
+    }
+    let mut gekuerzt: String = erste.chars().take(120).collect();
+    if erste.chars().count() > 120 {
+        gekuerzt.push('…');
+    }
+    gekuerzt
+}
+
+/// Mandatory follow-up rounds in the same preparation chat (LV2014 / FB2367, analog `theorie_nachbauen`):
+/// when fewer sections (`erklaer::abschnitte`) were built than planned, ask specifically for the
+/// missing `punkt` indices (`erklaer_bauen` + `drehbuch_schreiben`), retrying remaining missing
+/// points at most once. Fails cleanly if 0 chapters are built in the end; if some chapters are
+/// ready and remaining ones fail, preserves the ready chapters and records a short reason.
 async fn lektion_abschnitte_nachbauen<
     F: std::future::Future<Output = Result<FreiErgebnis, String>>,
 >(
@@ -209,31 +222,61 @@ async fn lektion_abschnitte_nachbauen<
     if anzahl == 0 {
         return Ok(());
     }
-    let fehlend = fehlende_lektion_punkte(vault, plan_id, anzahl);
-    if fehlend.len() < anzahl {
+    let mut fehlend = fehlende_lektion_punkte(vault, plan_id, anzahl);
+    if fehlend.is_empty() {
         return Ok(());
     }
     on_schreiben();
-    let punkte: String = fehlend
-        .iter()
-        .map(|&p| format!("- `punkt`: {p} ({})", plan.schritte[p].titel))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let auftrag = format!(
-        "Die Gliederung ist schon gespeichert – wiederhole sie nicht.\n\
-         Du hast noch kein einziges Kapitel gebaut. Baue jetzt die geplanten Kapitel für `plan` `{plan_id}`:\n\
-         {punkte}\n\
-         Rufe für jedes Kapitel `erklaer_bauen` und danach `drehbuch_schreiben` \
-         mit `plan` = `{plan_id}` und dem jeweiligen `punkt` auf."
-    );
-    let nachbau = frage(auftrag).await?;
-    antwort.kosten_usd += nachbau.kosten_usd;
-    antwort.warnungen.extend(nachbau.warnungen);
-    if fehlende_lektion_punkte(vault, plan_id, anzahl).len() >= anzahl {
+    let mut letzter_grund = antwort.stop_grund.clone();
+    for _ in 0..2 {
+        let punkte: String = fehlend
+            .iter()
+            .map(|&p| format!("- `punkt`: {p} ({})", plan.schritte[p].titel))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let auftrag = format!(
+            "Die Gliederung ist schon gespeichert – wiederhole sie nicht.\n\
+             Baue jetzt noch die fehlenden Kapitel für `plan` `{plan_id}`:\n\
+             {punkte}\n\
+             Rufe für jedes fehlende Kapitel `erklaer_bauen` und danach `drehbuch_schreiben` \
+             mit `plan` = `{plan_id}` und dem jeweiligen `punkt` auf (je Zug höchstens eine Kachel, \
+             klein und schlank)."
+        );
+        match frage(auftrag).await {
+            Ok(nachbau) => {
+                antwort.kosten_usd += nachbau.kosten_usd;
+                antwort.warnungen.extend(nachbau.warnungen);
+                if nachbau.stop_grund.is_some() {
+                    letzter_grund = nachbau.stop_grund;
+                }
+            }
+            Err(e) => {
+                if fehlende_lektion_punkte(vault, plan_id, anzahl).len() >= anzahl {
+                    return Err(e);
+                }
+                letzter_grund = Some(e);
+                break;
+            }
+        }
+        fehlend = fehlende_lektion_punkte(vault, plan_id, anzahl);
+        if fehlend.is_empty() {
+            return Ok(());
+        }
+    }
+    let gebaut = anzahl.saturating_sub(fehlend.len());
+    if gebaut == 0 {
         let fehler = "Es wurden keine Kapitel gebaut.";
         lern_core::applog::schreibe(vault, "Lektion vorbereiten", fehler);
         return Err(fehler.into());
     }
+    let offen = fehlend.len();
+    let grund = letzter_grund
+        .as_deref()
+        .map(kurzer_grund)
+        .unwrap_or_else(|| "Kapitel nicht fertiggestellt".into());
+    let meldung = format!("{gebaut} von {anzahl} bereit · {offen} fehlgeschlagen: {grund}");
+    lern_core::applog::schreibe(vault, "Lektion vorbereiten", &meldung);
+    antwort.warnungen.push(meldung);
     Ok(())
 }
 
@@ -2018,15 +2061,17 @@ mod tests {
         .unwrap();
 
         assert_eq!(schreiben_aufrufe, 1);
-        assert_eq!(auftraege.borrow().len(), 1);
+        // Built chapter 0 in round 1, then retried chapter 1 in round 2 (plan has 2 chapters).
+        assert_eq!(auftraege.borrow().len(), 2);
         let prompt = &auftraege.borrow()[0];
         assert!(prompt.contains(&plan_id), "{prompt}");
         assert!(prompt.contains("`punkt`: 0"), "{prompt}");
         assert!(prompt.contains("`punkt`: 1"), "{prompt}");
-        assert!((antwort.kosten_usd - 0.07).abs() < 1e-9);
+        assert!(auftraege.borrow()[1].contains("`punkt`: 1"));
+        assert!((antwort.kosten_usd - 0.09).abs() < 1e-9);
     }
 
-    /// LV2014: when 0 chapters are still built after the follow-up round, fail cleanly instead of
+    /// LV2014: when 0 chapters are still built after the follow-up rounds, fail cleanly instead of
     /// returning a false green ready state.
     #[tokio::test]
     async fn lektion_abschnitte_nachbauen_fails_when_still_zero_built() {
@@ -2052,7 +2097,7 @@ mod tests {
         .await
         .unwrap_err();
 
-        assert_eq!(aufrufe.get(), 1);
+        assert_eq!(aufrufe.get(), 2);
         assert!(err.contains("keine Kapitel gebaut"), "{err}");
         let log = lern_core::applog::letzte(&vault, 5);
         assert!(
@@ -2062,15 +2107,16 @@ mod tests {
         );
     }
 
-    /// LV2014: skip the follow-up round when at least one chapter was already built.
+    /// FB2367: skip the follow-up round only when all planned chapters are already built.
     #[tokio::test]
-    async fn lektion_abschnitte_nachbauen_skips_when_chapter_already_built() {
+    async fn lektion_abschnitte_nachbauen_skips_when_all_chapters_built() {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
         vault.set_device("test").unwrap();
         let plan = lektion_plan_test();
         let plan_id = lern_core::Id::new().to_string();
         lege_lektion_abschnitt(&vault, &plan_id, 0);
+        lege_lektion_abschnitt(&vault, &plan_id, 1);
         let mut antwort = leeres_frei_ergebnis(0.05);
         let mut schreiben_aufrufe = 0usize;
         let aufrufe = std::cell::Cell::new(0usize);
@@ -2091,5 +2137,91 @@ mod tests {
 
         assert_eq!(schreiben_aufrufe, 0);
         assert_eq!(aufrufe.get(), 0);
+    }
+
+    /// FB2367: when only 3 of 5 chapters were built initially, follow-up rounds build the missing
+    /// chapters 3 and 4 so the lesson finishes with 5 of 5 ready.
+    #[tokio::test]
+    async fn lektion_abschnitte_nachbauen_completes_partial_chapters() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let mut plan = lektion_plan_test();
+        for nr in 3..=5 {
+            let mut schritt = plan.schritte[0].clone();
+            schritt.titel = format!("Kapitel {nr}");
+            plan.schritte.push(schritt);
+        }
+        let plan_id = lern_core::Id::new().to_string();
+        for punkt in 0..3 {
+            lege_lektion_abschnitt(&vault, &plan_id, punkt);
+        }
+        let mut antwort = leeres_frei_ergebnis(0.05);
+        let auftraege = std::cell::RefCell::new(Vec::<String>::new());
+
+        lektion_abschnitte_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || {},
+            |auftrag| {
+                auftraege.borrow_mut().push(auftrag);
+                lege_lektion_abschnitt(&vault, &plan_id, 3);
+                lege_lektion_abschnitt(&vault, &plan_id, 4);
+                std::future::ready(Ok(leeres_frei_ergebnis(0.03)))
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(auftraege.borrow().len(), 1);
+        let prompt = &auftraege.borrow()[0];
+        assert!(!prompt.contains("`punkt`: 0"), "{prompt}");
+        assert!(prompt.contains("`punkt`: 3"), "{prompt}");
+        assert!(prompt.contains("`punkt`: 4"), "{prompt}");
+        assert!(fehlende_lektion_punkte(&vault, &plan_id, 5).is_empty());
+        assert!(antwort.warnungen.is_empty());
+    }
+
+    /// FB2367: when 3 of 5 chapters exist and follow-up fails with an API/network error, preserve
+    /// the 3 ready chapters and record a clear reason for the 2 failed chapters.
+    #[tokio::test]
+    async fn lektion_abschnitte_nachbauen_keeps_partial_chapters_and_reports_reason_on_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let mut plan = lektion_plan_test();
+        for nr in 3..=5 {
+            let mut schritt = plan.schritte[0].clone();
+            schritt.titel = format!("Kapitel {nr}");
+            plan.schritte.push(schritt);
+        }
+        let plan_id = lern_core::Id::new().to_string();
+        for punkt in 0..3 {
+            lege_lektion_abschnitt(&vault, &plan_id, punkt);
+        }
+        let mut antwort = leeres_frei_ergebnis(0.05);
+
+        lektion_abschnitte_nachbauen(
+            &vault,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            || {},
+            |_| std::future::ready(Err("Verbindung unterbrochen".into())),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(fehlende_lektion_punkte(&vault, &plan_id, 5), vec![3, 4]);
+        assert!(
+            antwort
+                .warnungen
+                .iter()
+                .any(|w| w == "3 von 5 bereit · 2 fehlgeschlagen: Verbindung unterbrochen"),
+            "{:?}",
+            antwort.warnungen
+        );
     }
 }

@@ -116,10 +116,11 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
         const art = hatSchrittFehler || nullKapitel ? "fehler" : laedtAbschnitte ? "laeuft" : lauf.art;
         const hatWarnung = art === "laeuft" && !!lauf.warnung;
         const teil = !hatSchrittFehler && !nullKapitel && !laedtAbschnitte && teilweise(lauf);
+        const teilGrund = teil ? (lauf.schritte.find((s) => /fehlgeschlagen/i.test(s.text))?.text ?? null) : null;
         const titel = `${lauf.was} ${i + 1}`;
         const name = teil ? `${titel} (${lauf.abschnitte!.bereitePunkte.length}/${lauf.abschnitte!.geplant})` : titel;
         const wo = teil
-          ? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} Kapiteln bereit – kannst starten`
+          ? (teilGrund ?? `${lauf.abschnitte!.bereitePunkte.length} von ${lauf.abschnitte!.geplant} Kapiteln bereit – kannst starten`)
           : hatWarnung
             ? "dauert länger"
             : art === "laeuft" && messen.abgegeben(lauf.key)
@@ -232,7 +233,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                             lektionFenster.vonVorn(lauf.key);
                           }}
                         >
-                          Neu starten
+                          {teilGrund ? "Weiterbauen" : "Neu starten"}
                         </button>
                         <button
                           type="button"

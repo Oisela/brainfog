@@ -31,7 +31,7 @@ const BLOCK: &[&str] = &["brett_block", "kachel_bauen"];
 /// it after the second. A round of only these tools uses up none. Every call still passes the
 /// budget check.
 pub const FREI_MAX_ABSCHNITT_RUNDEN: usize = 24;
-const ABSCHNITT: &[&str] = &["erklaer_bauen", "drehbuch_schreiben"];
+const ABSCHNITT: &[&str] = &["erklaer_vorlagen", "erklaer_bauen", "drehbuch_schreiben"];
 /// Exchanges of the chat that go along with a question: enough to carry a lesson hour, where the
 /// panel of a lesson needs only the last few (`MAX_VERLAUF`).
 pub const FREI_MAX_VERLAUF: usize = 20;
