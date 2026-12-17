@@ -43,16 +43,20 @@ const sprechbar = (antwort: string, laeuft = false) =>
 /**
  * The finished sentences of a text and what is left (LF1): each goes to the voice as soon as it
  * stands, so the first word comes before the answer is done. A sentence ends at `.`, `!`, `?` or
- * `…` before a space, or at a line break. A word of up to three letters before the point ("z.",
- * "B.", "1.", "ca.") does not end one, and neither does a piece shorter than [`KURZ`]: each call
- * costs the voice a fresh start.
+ * `…` before a space, or at a line break. A word of up to two letters before the point ("z.",
+ * "B.", "1.", "ca.") does not end one, nor a longer abbreviation of [`ABKUERZUNG`], nor a mark
+ * inside a formula `$…$` or `$$…$$` (#2343), and neither does a piece shorter than [`KURZ`]: each
+ * call costs the voice a fresh start. A decision needs only the text up to the mark and the space
+ * after it, so a stream cut anywhere gives the same sentences as the whole answer.
  */
 export function saetze(text: string): { fertig: string[]; rest: string } {
   const fertig: string[] = [];
   let start = 0;
   for (const m of text.matchAll(/[.!?…]+(?=\s)|\n+/g)) {
     const ende = m.index + m[0].length;
-    if (m[0][0] === "." && /(^|\s)\S{1,3}$/.test(text.slice(start, m.index + 1))) continue;
+    const bis = text.slice(start, m.index + 1);
+    if (m[0][0] === "." && (/(^|[\s(„"])\S{1,3}$/.test(bis) || ABKUERZUNG.test(bis))) continue;
+    if ((bis.match(/\$\$|\$/g)?.length ?? 0) % 2) continue;
     const satz = text.slice(start, ende).trim();
     if (satz.length < KURZ) continue;
     fertig.push(satz);
@@ -61,6 +65,8 @@ export function saetze(text: string): { fertig: string[]; rest: string } {
   return { fertig, rest: text.slice(start).trim() };
 }
 const KURZ = 12;
+/** Abbreviations of three letters and more; shorter ones the rule of two letters catches. */
+const ABKUERZUNG = /(^|[\s(„"])(Abb|Aufg|Bsp|bspw|bzgl|bzw|etc|evtl|exkl|ggf|inkl|insb|Kap|Prof|resp|Tab|usw|vgl)\.$/i;
 
 /**
  * The voice buttons of the tutor bar (0.6.5, S5a): "Vorlesen" on or off, remembered over a restart,

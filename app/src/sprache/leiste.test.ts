@@ -387,6 +387,42 @@ describe("an answer sentence by sentence (LF1)", () => {
     });
   });
 
+  it("#2343: keeps abbreviations, decimals and formulas whole", () => {
+    expect(saetze("Nimm bspw. die Linse (ca. 5 cm), inkl. Fassung. Dann vgl. Abb. 3 genau. Weiter").fertig).toEqual([
+      "Nimm bspw. die Linse (ca. 5 cm), inkl. Fassung.",
+      "Dann vgl. Abb. 3 genau.",
+    ]);
+    expect(saetze("Licht bzw. Schall, Nr. 4 usw. kommen vor. Gut").fertig).toEqual(["Licht bzw. Schall, Nr. 4 usw. kommen vor."]);
+    expect(saetze("Es gilt g = 9.81 m/s², also 3,14 grob. Nun weiter.").fertig).toEqual([
+      "Es gilt g = 9.81 m/s², also 3,14 grob.",
+    ]);
+    expect(saetze("Setze $a = b. c$ hier ein. Danach $$x\n= y$$ als Zeile. Ende")).toEqual({
+      fertig: ["Setze $a = b. c$ hier ein.", "Danach $$x\n= y$$ als Zeile."],
+      rest: "Ende",
+    });
+  });
+
+  it("#2343: a stream cut anywhere, even mid-word or into empty chunks, gives each sentence once and whole", () => {
+    const text = "Der Strahl bricht z. B. am Glas. Mit $n = 1.5$ wird es enger! Gilt das bzgl. Luft? Ja, so ist es";
+    const ganz = saetze(text);
+    for (const groesse of [1, 2, 3, 7, 13]) {
+      let bisher = "";
+      let gesagt = 0;
+      const gehoert: string[] = [];
+      for (let i = 0; i <= text.length; i += groesse) {
+        for (const stueck of [text.slice(i, i + groesse), ""]) {
+          bisher += stueck;
+          const neu = saetze(bisher).fertig.slice(gesagt);
+          gesagt += neu.length;
+          gehoert.push(...neu);
+        }
+      }
+      const rest = saetze(bisher).rest;
+      expect([...gehoert, rest]).toEqual([...ganz.fertig, ganz.rest]);
+    }
+    expect(ganz.fertig).toEqual(["Der Strahl bricht z. B. am Glas.", "Mit $n = 1.5$ wird es enger!", "Gilt das bzgl. Luft?"]);
+  });
+
   it("resets the spoken sentence counter when a follow-up question cuts off a running round", async () => {
     const { api, leiste, steuerung } = baue();
     leiste.schalteVorlesen();

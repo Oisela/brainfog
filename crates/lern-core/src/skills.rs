@@ -49,7 +49,7 @@ Lernstunde, gelten die Regeln.";
 pub const HARTE_REGELN_CHECKLISTE: &str = "\n\n# HARTE REGELN — Kurz-Check vor jeder Antwort\n\
 1. Nie vorrechnen/spoilern; erst Ansatz & Skriptum-Formeln fragen (Ausnahme: „Zeitdruck“).\n\
 2. Kachel (`erklaer_bauen`/`brett_block`) = nur große Theorie; Tafel = direkt `zeige_tafel` (`titel`+`inhalt`, ohne `tafeln`/`faehigkeit_holen`).\n\
-3. Vorlesen AN → Formeln/Schritte auf `zeige_tafel`; Vorlesen AUS → jede Gleichung als eigene `$$…$$`-Zeile (nie inline quetschen).\n\
+3. Vorlesen AN → erst 1–2 kurze gesprochene Sätze, dann Werkzeuge; Formeln/Schritte auf `zeige_tafel`; Vorlesen AUS → jede Gleichung als eigene `$$…$$`-Zeile (nie inline quetschen).\n\
 4. Keine erfundenen Aufgaben; bei `Struktur-Ansicht` nie „Whiteboard“; HARTE REGELN schlagen immer ältere `erfahrungen`.";
 
 /// In front of Layer 2 (the rules the tutor keeps in the user's vault). They never beat Layer 1
@@ -1695,6 +1695,7 @@ mod tests {
     /// 0.8.40 FB2254 added anti-filler opening rule to `grundsatz.md` (~60 tokens).
     /// 0.8.40 FB2269 added `schritte` to `rechnen` and the rule to use it for A→B (~110 tokens).
     /// #2352 added optional `fehlkonzept` and `fehlkonzept_zeile` to `beleg_melden` (~65 tokens).
+    /// #2343 added the speak-first rule for Vorlesen AN to `grundsatz.md` and the checklist (~45 tokens).
     const GRENZE_BRETT: usize = 18_750;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
@@ -1990,6 +1991,13 @@ mod tests {
         // Vorlesen AUS -> formulas allowed in chat, but as standalone display math ($$…$$)
         assert!(prompt.contains("Vorlesen AUS"), "{prompt}");
         assert!(prompt.contains("$$…$$"), "{prompt}");
+        // #2343: in voice mode the tutor speaks 1–2 sentences before any tile or tool call.
+        for teil in [GRUNDSATZ, HARTE_REGELN_CHECKLISTE] {
+            assert!(
+                teil.contains("erst 1–2 kurze gesprochene Sätze, dann"),
+                "{teil}"
+            );
+        }
         // Übung skill also reinforces the Tafel / display-math rule
         let (_, uebung_text) = geholt("uebung").unwrap();
         assert!(
