@@ -42,6 +42,7 @@ pub enum TranskriptionsAnbieter {
 #[serde(default)]
 pub struct TranskriptionsKonfig {
     pub anbieter: TranskriptionsAnbieter,
+    #[serde(skip)]
     pub api_key: Option<String>,
     pub fachbegriffe: Vec<String>,
     pub basis_url: String,
@@ -364,7 +365,7 @@ pub fn parse_live_chunk(frame: &Value) -> Result<Option<LiveTranskriptChunk>, Fe
             .as_bool()
             .or_else(|| trans["isFinal"].as_bool())
             .unwrap_or(turn_complete);
-        if text.is_empty() && woerter.is_empty() {
+        if text.is_empty() && woerter.is_empty() && !ist_final {
             return Ok(None);
         }
         return Ok(Some(LiveTranskriptChunk {
@@ -394,6 +395,14 @@ pub fn parse_live_chunk(frame: &Value) -> Result<Option<LiveTranskriptChunk>, Fe
                 woerter,
             }));
         }
+    }
+
+    if turn_complete {
+        return Ok(Some(LiveTranskriptChunk {
+            text: String::new(),
+            ist_final: true,
+            woerter: Vec::new(),
+        }));
     }
 
     Ok(None)
@@ -437,24 +446,32 @@ where
                 });
             }
 
-            match cloud_aufruf(konfig, pcm) {
-                Ok(transkript) => {
-                    let quelle = match konfig.anbieter {
-                        TranskriptionsAnbieter::GeminiTranscribeBatch => {
-                            TranskriptionsQuelle::GeminiTranscribeBatch
-                        }
-                        TranskriptionsAnbieter::GeminiTranscribeLive => {
-                            TranskriptionsQuelle::GeminiTranscribeLive
-                        }
-                        TranskriptionsAnbieter::LokalWhisper => unreachable!(),
-                    };
-                    Ok(TranskriptionsErgebnis {
-                        text: transkript.text,
-                        woerter: transkript.woerter,
-                        quelle,
-                        hinweis: None,
-                    })
+            let cloud_quelle = match konfig.anbieter {
+                TranskriptionsAnbieter::GeminiTranscribeBatch => {
+                    TranskriptionsQuelle::GeminiTranscribeBatch
                 }
+                TranskriptionsAnbieter::GeminiTranscribeLive => {
+                    TranskriptionsQuelle::GeminiTranscribeLive
+                }
+                TranskriptionsAnbieter::LokalWhisper => unreachable!(),
+            };
+
+            if crate::audio::still(pcm) {
+                return Ok(TranskriptionsErgebnis {
+                    text: String::new(),
+                    woerter: Vec::new(),
+                    quelle: cloud_quelle,
+                    hinweis: None,
+                });
+            }
+
+            match cloud_aufruf(konfig, pcm) {
+                Ok(transkript) => Ok(TranskriptionsErgebnis {
+                    text: transkript.text,
+                    woerter: transkript.woerter,
+                    quelle: cloud_quelle,
+                    hinweis: None,
+                }),
                 Err(fehler) => {
                     let grund_text = fehler.to_string();
                     let text = aufschreiben(lokal, pcm, &mut |_, _| {})?;
@@ -574,6 +591,9 @@ mod tests {
         let dbg = format!("{mit_key:?}");
         assert!(!dbg.contains("AIza-secret-123"));
         assert!(dbg.contains("<verborgen>"));
+        let json_str = serde_json::to_string(&mit_key).unwrap();
+        assert!(!json_str.contains("AIza-secret-123"));
+        assert!(!json_str.contains("api_key"));
     }
 
     #[test]
@@ -791,6 +811,37 @@ mod tests {
         assert_eq!(final_chunk.text, "Schrödingergleichung");
         assert!(final_chunk.ist_final);
         assert_eq!(final_chunk.woerter[0].ende_ms, 1200);
+
+        // Pure completion frames must surface ist_final == true even without text.
+        assert_eq!(
+            parse_live_chunk(&json!({
+                "serverContent": {
+                    "inputTranscription": { "text": "", "finished": false }
+                }
+            }))
+            .unwrap(),
+            None
+        );
+
+        let empty_finished = parse_live_chunk(&json!({
+            "serverContent": {
+                "inputTranscription": { "text": "", "finished": true }
+            }
+        }))
+        .unwrap()
+        .unwrap();
+        assert!(empty_finished.text.is_empty());
+        assert!(empty_finished.woerter.is_empty());
+        assert!(empty_finished.ist_final);
+
+        let turn_only = parse_live_chunk(&json!({
+            "serverContent": { "turnComplete": true }
+        }))
+        .unwrap()
+        .unwrap();
+        assert!(turn_only.text.is_empty());
+        assert!(turn_only.woerter.is_empty());
+        assert!(turn_only.ist_final);
     }
 
     #[test]
@@ -879,6 +930,25 @@ mod tests {
         assert!(!res.ist_fallback());
         assert!(res.hinweis.is_none());
         assert_eq!(res.woerter.len(), 1);
+        assert_eq!(lokal.aufrufe, 0);
+
+        // 5. Silence / empty PCM in cloud mode skips both cloud and local calls.
+        let mut lokal = LokalAttrappe::neu("Nicht genutzt");
+        let mut cloud_aufrufe_stille = 0usize;
+        for still_pcm in [Vec::new(), vec![0.0; RATE as usize]] {
+            let res =
+                transkribiere_mit_rueckfall(&konfig_mit_key, &still_pcm, &mut lokal, |_, _| {
+                    cloud_aufrufe_stille += 1;
+                    Ok(BatchTranskript::default())
+                })
+                .unwrap();
+            assert!(res.text.is_empty());
+            assert!(res.woerter.is_empty());
+            assert_eq!(res.quelle, TranskriptionsQuelle::GeminiTranscribeBatch);
+            assert!(!res.ist_fallback());
+            assert!(res.hinweis.is_none());
+        }
+        assert_eq!(cloud_aufrufe_stille, 0);
         assert_eq!(lokal.aufrufe, 0);
     }
 }
