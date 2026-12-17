@@ -23,6 +23,18 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.44 (17. Dezember 2026)
+
+Spürbar flüssigere Oberfläche durch asynchrone Vault-Aufrufe und schnellere KI-Verbindungen, breiter Schutz vor Datenverlust bei Sync, Übungen, PDF-Bestand und Tafeln samt gehärteter Sicherheit sowie neue Kern-Fundamente für Mathe-Schrittprüfung, Diagnostik und FSRS-6-Optimierung (Linux und Windows).
+
+### Neu
+- **Schnellere & flüssigere App:** 68 Vault- und Dateizugriffe laufen jetzt asynchron ohne UI-Blockaden; wiederverwendete HTTP-Clients mit HTTP/2-Keep-Alive und 300 s Pool-Idle-Timeout beschleunigen KI-Antworten.
+- **Im Hintergrund:** Deterministische Mathe-Schrittprüfung (Stufe 1) mit Fach-Kontext, Diagnostik mit Fehlkonzept-Tags und Slip/Guess-Elo, deterministischer FSRS-6-Parameter-Optimierer, verzögertes gewichtetes A/B-Signal mit Top-3-Kachel-Routing, Phasen-Zeiten/Cache-Treffer/Thinking-Tokens im Zug-Log, Panic-Protokollierung (`panics.log`) sowie eine Whiteboard-Vorlage im Entwicklermodus.
+
+### Behoben
+- **Datenverlust-Schutz & Übung-Integrität:** Abgesicherter Sync bei fehlendem Remote-Manifest, sauberer `.text.jsonl`-Merge und Vault-Sperre; Schutz für PDF-Bestand, Lösungsblatt, Tafeln und App-Protokoll sowie geschützte Übungsübergänge ohne Verbuchen fremder Aufgaben.
+- **Gehärtete Sicherheit:** Drive-Befehle auf eine Positivliste beschränkt und SSRF-Filter gegen IPv4-Tricks gehärtet.
+
 ## v0.8.43 (16. Dezember 2026)
 
 Zuverlässigeres Fertigbauen von Lektionen und eindeutige PDF-Indizierung bei gleichen Dateinamen, vereinheitlichtes FSRS-6-Gedächtnismodell im Gehirn sowie Kern-Fundamente für Last-Simulator und Prüfpunkte-Notenvorschlag (Linux und Windows).
