@@ -9,9 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, FixedOffset};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use super::lernstand::{rund, Gewissheit, KnotenStand, Koennen, ThemaStand};
+use super::lernstand::{rund, Gewissheit, KnotenStand, ThemaStand};
 use super::Gehirn;
 use crate::ausblick::{self, Einordnung};
 use crate::error::Result;
@@ -52,7 +52,7 @@ pub fn relevanz(e: Einordnung) -> f64 {
 }
 
 /// What the tutor does next with a node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Handlung {
     Erklaeren,
@@ -127,13 +127,12 @@ pub fn thema_handlung(s: Option<&ThemaStand>) -> Handlung {
 
 /// Backward-fading stage for a new, hard calculation procedure (#2123): start with a full worked
 /// example, then fade out the last step, then the last two steps, then leave the whole task open.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AusblendStufe {
     VollBeispiel,
     LetzterSchrittFehlt,
     LetzteZweiFehlen,
-    #[default]
     FreieAufgabe,
 }
 
@@ -159,33 +158,6 @@ impl AusblendStufe {
     }
 }
 
-/// Deterministic backward-fading stage for a calculation procedure (#2123):
-/// - `konzept_aha == true` keeps `FreieAufgabe` (Productive Failure for conceptual aha moments).
-/// - Unknown (`None`) or `Koennen::Kaum` fades across consecutive successes (0 → 1 → 2 → ≥3).
-/// - Higher mastery (`Wackelig` / `Sitzt`) goes straight to `FreieAufgabe` (no expertise reversal).
-pub fn ausblend_stufe(
-    lernstand: Option<Koennen>,
-    erfolge_in_folge: u32,
-    konzept_aha: bool,
-) -> AusblendStufe {
-    if konzept_aha {
-        return AusblendStufe::FreieAufgabe;
-    }
-    match lernstand {
-        None | Some(Koennen::Kaum) => AusblendStufe::aus_versuchen(erfolge_in_folge),
-        Some(Koennen::Wackelig | Koennen::Sitzt) => AusblendStufe::FreieAufgabe,
-    }
-}
-
-/// Returns the 0-based indices of trailing steps to cover for `stufe` out of `gesamt_schritte`.
-pub fn verdeckte_schritt_indizes(gesamt_schritte: usize, stufe: AusblendStufe) -> Vec<usize> {
-    let ab = match stufe.offene_schritte() {
-        None => 0,
-        Some(n) => gesamt_schritte.saturating_sub(n),
-    };
-    (ab..gesamt_schritte).collect()
-}
-
 /// Backward-fading stage for a topic from its whiteboard evidence: once a task was worked through
 /// alone, it goes straight to a free task; otherwise it fades over the prior worked attempts.
 pub fn thema_ausblend_stufe(s: Option<&ThemaStand>) -> AusblendStufe {
@@ -198,7 +170,7 @@ pub fn thema_ausblend_stufe(s: Option<&ThemaStand>) -> AusblendStufe {
 }
 
 /// Why a node is on the list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Grund {
     /// A prerequisite of what is due today (the lesson "Heute" opens).
@@ -210,7 +182,7 @@ pub enum Grund {
 }
 
 /// One node to check briefly.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NachpruefEintrag {
     pub knoten: Id,
     pub titel: String,
@@ -354,7 +326,7 @@ pub fn nachpruefen_aus(
 }
 
 /// Action per node and the list to check, for one subject or all.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Handlungen {
     pub handlung: BTreeMap<Id, Handlung>,
     pub nachpruefen: Vec<NachpruefEintrag>,
@@ -362,7 +334,6 @@ pub struct Handlungen {
     /// phase and without the last calm days.
     pub hinweis: Option<String>,
     /// Backward-fading stage per topic (#2123).
-    #[serde(default)]
     pub ausblend_stufe: BTreeMap<Id, AusblendStufe>,
 }
 

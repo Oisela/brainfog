@@ -310,102 +310,47 @@ fn topic_backward_fading_follows_worked_attempts_until_done_alone() {
 }
 
 #[test]
-fn ausblend_stufe_fades_for_unknown_and_kaum_across_streaks() {
-    use super::super::lernstand::Koennen;
-    use AusblendStufe::*;
-    for stand in [None, Some(Koennen::Kaum)] {
-        assert_eq!(ausblend_stufe(stand, 0, false), VollBeispiel);
-        assert_eq!(ausblend_stufe(stand, 1, false), LetzterSchrittFehlt);
-        assert_eq!(ausblend_stufe(stand, 2, false), LetzteZweiFehlen);
-        assert_eq!(ausblend_stufe(stand, 3, false), FreieAufgabe);
-        assert_eq!(ausblend_stufe(stand, 7, false), FreieAufgabe);
-    }
-}
+fn nachpruefen_populates_ausblend_stufe_per_topic() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    let fach = objekte::create(&v, Typ::Fach, "Mechanik", None).unwrap();
+    let fach_id = fach.id().unwrap();
+    let fid = fach_id.to_string();
+    let thema = objekte::create(&v, Typ::Thema, "Federpendel", Some(fach_id)).unwrap();
+    let tid = thema.id().unwrap();
+    let jetzt = chrono::Local::now().fixed_offset();
 
-#[test]
-fn ausblend_stufe_skips_fading_for_higher_mastery() {
-    use super::super::lernstand::Koennen;
-    for stand in [Some(Koennen::Wackelig), Some(Koennen::Sitzt)] {
-        for erfolge in [0, 1, 2, 3] {
-            assert_eq!(
-                ausblend_stufe(stand, erfolge, false),
-                AusblendStufe::FreieAufgabe
-            );
-        }
-    }
-}
-
-#[test]
-fn ausblend_stufe_keeps_free_task_for_conceptual_aha() {
-    use super::super::lernstand::Koennen;
-    for stand in [
-        None,
-        Some(Koennen::Kaum),
-        Some(Koennen::Wackelig),
-        Some(Koennen::Sitzt),
-    ] {
-        for erfolge in [0, 1, 2, 3] {
-            assert_eq!(
-                ausblend_stufe(stand, erfolge, true),
-                AusblendStufe::FreieAufgabe
-            );
-        }
-    }
-}
-
-#[test]
-fn verdeckte_schritt_indizes_covers_trailing_steps_without_underflow() {
-    use AusblendStufe::*;
-    // 0 steps: never underflows or panics.
-    for stufe in [
-        VollBeispiel,
-        LetzterSchrittFehlt,
-        LetzteZweiFehlen,
-        FreieAufgabe,
-    ] {
-        assert_eq!(verdeckte_schritt_indizes(0, stufe), Vec::<usize>::new());
-    }
-    // 1 step
+    let h = nachpruefen(&v, jetzt, Some(&fid)).unwrap();
     assert_eq!(
-        verdeckte_schritt_indizes(1, VollBeispiel),
-        Vec::<usize>::new()
+        h.ausblend_stufe.get(&tid),
+        Some(&AusblendStufe::VollBeispiel)
     );
-    assert_eq!(verdeckte_schritt_indizes(1, LetzterSchrittFehlt), vec![0]);
-    assert_eq!(verdeckte_schritt_indizes(1, LetzteZweiFehlen), vec![0]);
-    assert_eq!(verdeckte_schritt_indizes(1, FreieAufgabe), vec![0]);
-    // 2 steps
-    assert_eq!(
-        verdeckte_schritt_indizes(2, VollBeispiel),
-        Vec::<usize>::new()
-    );
-    assert_eq!(verdeckte_schritt_indizes(2, LetzterSchrittFehlt), vec![1]);
-    assert_eq!(verdeckte_schritt_indizes(2, LetzteZweiFehlen), vec![0, 1]);
-    assert_eq!(verdeckte_schritt_indizes(2, FreieAufgabe), vec![0, 1]);
-    // 5 steps
-    assert_eq!(
-        verdeckte_schritt_indizes(5, VollBeispiel),
-        Vec::<usize>::new()
-    );
-    assert_eq!(verdeckte_schritt_indizes(5, LetzterSchrittFehlt), vec![4]);
-    assert_eq!(verdeckte_schritt_indizes(5, LetzteZweiFehlen), vec![3, 4]);
-    assert_eq!(
-        verdeckte_schritt_indizes(5, FreieAufgabe),
-        vec![0, 1, 2, 3, 4]
-    );
-}
 
-#[test]
-fn handlungen_serde_is_backwards_compatible_without_ausblend_stufe() {
-    assert_eq!(AusblendStufe::default(), AusblendStufe::FreieAufgabe);
-    let legacy_json = r#"{"handlung":{},"nachpruefen":[],"hinweis":null}"#;
-    let parsed: Handlungen = serde_json::from_str(legacy_json).unwrap();
-    assert!(parsed.ausblend_stufe.is_empty());
+    let t = jetzt.to_rfc3339();
+    std::fs::write(
+        v.path("sitzungen").join("test-2026-10.jsonl"),
+        format!(
+            "{{\"art\":\"wb_teilaufgabe\",\"plan\":\"P1\",\"schritt\":0,\"teil\":0,\"hilfe\":1,\"thema\":\"{tid}\",\"t\":\"{t}\"}}\n"
+        ),
+    )
+    .unwrap();
+    let h = nachpruefen(&v, jetzt, Some(&fid)).unwrap();
+    assert_eq!(
+        h.ausblend_stufe.get(&tid),
+        Some(&AusblendStufe::LetzterSchrittFehlt)
+    );
 
-    let mut mit_stufe = parsed;
-    mit_stufe
-        .ausblend_stufe
-        .insert(kid(1), AusblendStufe::LetzterSchrittFehlt);
-    let serialized = serde_json::to_string(&mit_stufe).unwrap();
-    let roundtrip: Handlungen = serde_json::from_str(&serialized).unwrap();
-    assert_eq!(roundtrip, mit_stufe);
+    std::fs::write(
+        v.path("sitzungen").join("test-2026-10.jsonl"),
+        format!(
+            "{{\"art\":\"wb_teilaufgabe\",\"plan\":\"P1\",\"schritt\":0,\"teil\":0,\"hilfe\":1,\"thema\":\"{tid}\",\"t\":\"{t}\"}}\n\
+             {{\"art\":\"wb_teilaufgabe\",\"plan\":\"P1\",\"schritt\":0,\"teil\":1,\"hilfe\":0,\"thema\":\"{tid}\",\"t\":\"{t}\"}}\n"
+        ),
+    )
+    .unwrap();
+    let h = nachpruefen(&v, jetzt, Some(&fid)).unwrap();
+    assert_eq!(
+        h.ausblend_stufe.get(&tid),
+        Some(&AusblendStufe::FreieAufgabe)
+    );
 }
