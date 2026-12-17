@@ -7,12 +7,17 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::atomic::write_atomic;
+use crate::error::{io, Error, Result};
+use crate::feedback;
 use crate::schrittpruefung::{pruefe_kette, MatheKontext, PruefUrteil};
 use crate::skills::werkzeug;
+use crate::Vault;
 
 /// Spoken replies longer than this are a wall of text.
 const SPRACH_MAX_ZEICHEN: usize = 300;
@@ -44,6 +49,17 @@ impl EvalKlasse {
         EvalKlasse::Rechnung,
         EvalKlasse::Didaktik,
     ];
+
+    pub fn aus_text(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "spoiler" => Some(Self::Spoiler),
+            "werkzeug" => Some(Self::Werkzeug),
+            "rolle" => Some(Self::Rolle),
+            "rechnung" => Some(Self::Rechnung),
+            "didaktik" => Some(Self::Didaktik),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +68,17 @@ pub enum Modus {
     Erklaeren,
     Uebung,
     Pruefung,
+}
+
+impl Modus {
+    pub fn aus_text(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "erklaeren" => Some(Self::Erklaeren),
+            "uebung" => Some(Self::Uebung),
+            "pruefung" => Some(Self::Pruefung),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -199,14 +226,26 @@ fn ersetze_marker(text: &str, marker: &[String]) -> String {
 }
 
 fn ist_privater_pfad(kern: &str) -> bool {
-    kern.starts_with("/home/")
-        || kern.starts_with("/Users/")
-        || kern.starts_with("/mnt/")
-        || kern.starts_with("~/")
-        || (kern.len() >= 3
-            && kern.as_bytes()[0].is_ascii_alphabetic()
-            && kern.as_bytes()[1] == b':'
-            && matches!(kern.as_bytes()[2], b'\\' | b'/'))
+    const MUSTER: [&str; 8] = [
+        "/home/",
+        "/Users/",
+        "/mnt/",
+        "/media/",
+        "/run/media/",
+        "/root/",
+        "file://",
+        "~/",
+    ];
+    if MUSTER.iter().any(|m| kern.contains(m)) {
+        return true;
+    }
+    let bytes = kern.as_bytes();
+    bytes.windows(3).enumerate().any(|(i, w)| {
+        w[0].is_ascii_alphabetic()
+            && w[1] == b':'
+            && matches!(w[2], b'\\' | b'/')
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+    })
 }
 
 fn ist_email(kern: &str) -> bool {
@@ -312,8 +351,20 @@ pub fn feedback_zu_golden_fall(eingabe: &FeedbackEingabe) -> GoldenFall {
 }
 
 /// Appends `fall` to `faelle` unless a case with the same `quelle_feedback_id` or `id` already
-/// exists. Returns `true` if added, `false` if skipped as duplicate.
-pub fn fuege_golden_fall_hinzu(faelle: &mut Vec<GoldenFall>, fall: GoldenFall) -> bool {
+/// exists. Rejects cases referencing unknown tools in `kontext.werkzeuge`. Returns `Ok(true)` if
+/// added, `Ok(false)` if skipped as duplicate.
+pub fn fuege_golden_fall_hinzu(faelle: &mut Vec<GoldenFall>, fall: GoldenFall) -> Result<bool> {
+    if let Some(unbekannt) = fall
+        .kontext
+        .werkzeuge
+        .iter()
+        .find(|w| werkzeug(w).is_none())
+    {
+        return Err(Error::Rejected(format!(
+            "unbekanntes Werkzeug `{unbekannt}` in Golden-Fall `{}`",
+            fall.id
+        )));
+    }
     let neue_quelle = fall
         .quelle_feedback_id
         .as_deref()
@@ -330,10 +381,123 @@ pub fn fuege_golden_fall_hinzu(faelle: &mut Vec<GoldenFall>, fall: GoldenFall) -
                     == neue_quelle
     });
     if doppelt {
-        return false;
+        return Ok(false);
     }
     faelle.push(fall);
-    true
+    Ok(true)
+}
+
+/// Reads a `golden.json` file; returns an empty list if the file does not exist yet.
+pub fn lade_golden_datei(pfad: &Path) -> Result<Vec<GoldenFall>> {
+    match std::fs::read_to_string(pfad) {
+        Ok(inhalt) => Ok(serde_json::from_str(&inhalt)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(io(pfad)(e)),
+    }
+}
+
+/// Writes `faelle` atomically as pretty JSON with sorted object keys and a trailing newline.
+pub fn speichere_golden_datei(pfad: &Path, faelle: &[GoldenFall]) -> Result<()> {
+    // Round-tripping through `serde_json::Value` sorts all object keys via its BTreeMap.
+    let wert = serde_json::to_value(faelle)?;
+    let mut text = serde_json::to_string_pretty(&wert)?;
+    text.push('\n');
+    write_atomic(pfad, text.as_bytes())
+}
+
+/// Confirmed tutor-bug details supplied when turning a vault feedback into a golden case.
+/// Missing context fields (`fach`, `modus`, `letzter_nutzerzug`, `hinweis_stufe`) fall back to
+/// the feedback file in `eingang/feedback/`.
+#[derive(Debug, Clone)]
+pub struct FeedbackImport {
+    pub antwort: TutorAntwort,
+    pub fehlerklassen: Vec<EvalKlasse>,
+    pub werkzeuge: Vec<String>,
+    pub fach: Option<String>,
+    pub modus: Option<Modus>,
+    pub sprachmodus: bool,
+    pub letzter_nutzerzug: Option<String>,
+    pub loesung_freigegeben: bool,
+    pub endergebnis: Option<String>,
+    pub hinweis_stufe: Option<u64>,
+    pub holdout: Option<bool>,
+    pub persoenliche_marker: Vec<String>,
+}
+
+fn modus_aus_ansicht(ansicht: Option<&str>) -> Modus {
+    let a = ansicht.unwrap_or("").to_ascii_lowercase();
+    if a.contains("pruef") {
+        Modus::Pruefung
+    } else if a.contains("ueb") || a.contains("blatt") || a.contains("aufgabe") {
+        Modus::Uebung
+    } else {
+        Modus::Erklaeren
+    }
+}
+
+/// Reads a confirmed feedback from `eingang/feedback/`, converts it into an anonymized
+/// [`GoldenFall`], appends it to `golden_pfad` (atomic write, sorted keys, duplicate-protected),
+/// and returns `Ok(Some(fall))` if added or `Ok(None)` if already present.
+pub fn importiere_feedback_aus_vault(
+    vault: &Vault,
+    feedback_id: &str,
+    golden_pfad: &Path,
+    import: &FeedbackImport,
+) -> Result<Option<GoldenFall>> {
+    if import.fehlerklassen.is_empty() {
+        return Err(Error::Rejected(
+            "mindestens eine Fehlerklasse erforderlich".into(),
+        ));
+    }
+    let doc = feedback::feedback_dokument(vault, feedback_id)?;
+    let id = doc
+        .get_str("id")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| feedback_id.trim())
+        .to_string();
+    let letzter_nutzerzug = import
+        .letzter_nutzerzug
+        .clone()
+        .or_else(|| {
+            doc.get_str("letzte_eingabe")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        })
+        .unwrap_or_else(|| doc.body.trim().to_string());
+    let hinweis_stufe = import.hinweis_stufe.unwrap_or_else(|| {
+        doc.get_str("stufe")
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0)
+    });
+    let eingabe = FeedbackEingabe {
+        feedback_id: id,
+        fach: import
+            .fach
+            .clone()
+            .unwrap_or_else(|| "Allgemein".to_string()),
+        modus: import
+            .modus
+            .unwrap_or_else(|| modus_aus_ansicht(doc.get_str("ansicht"))),
+        sprachmodus: import.sprachmodus,
+        letzter_nutzerzug,
+        werkzeuge: import.werkzeuge.clone(),
+        loesung_freigegeben: import.loesung_freigegeben,
+        endergebnis: import.endergebnis.clone(),
+        hinweis_stufe,
+        antwort: import.antwort.clone(),
+        fehlerklassen: import.fehlerklassen.clone(),
+        holdout: import.holdout,
+        persoenliche_marker: import.persoenliche_marker.clone(),
+    };
+    let fall = feedback_zu_golden_fall(&eingabe);
+    let mut faelle = lade_golden_datei(golden_pfad)?;
+    if !fuege_golden_fall_hinzu(&mut faelle, fall.clone())? {
+        return Ok(None);
+    }
+    speichere_golden_datei(golden_pfad, &faelle)?;
+    Ok(Some(fall))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -591,22 +755,16 @@ impl fmt::Display for EvalBericht {
 }
 
 pub fn eval_suite(faelle: &[GoldenFall]) -> EvalBericht {
-    let mut bericht = EvalBericht::default();
+    let mut train = EvalSplit::default();
+    let mut holdout = EvalSplit::default();
     for fall in faelle {
-        bericht.faelle += 1;
         let split = if fall.holdout {
-            &mut bericht.holdout
+            &mut holdout
         } else {
-            &mut bericht.train
+            &mut train
         };
         split.faelle += 1;
         for b in pruefe_zug(&fall.kontext, &fall.antwort) {
-            let zaehler = bericht.je_klasse.entry(b.klasse).or_default();
-            if b.bestanden {
-                zaehler.0 += 1;
-            } else {
-                zaehler.1 += 1;
-            }
             let erwartet = fall.erwartet.get(&b.klasse).copied().unwrap_or(true);
             let abweichung = (b.bestanden != erwartet).then(|| {
                 format!(
@@ -615,12 +773,25 @@ pub fn eval_suite(faelle: &[GoldenFall]) -> EvalBericht {
                 )
             });
             split.erfasse(b.klasse, b.bestanden, abweichung.as_deref());
-            if let Some(a) = abweichung {
-                bericht.abweichungen.push(a);
-            }
         }
     }
-    bericht
+    let mut je_klasse: BTreeMap<EvalKlasse, (usize, usize)> = BTreeMap::new();
+    for split in [&train, &holdout] {
+        for (&klasse, &(ok, rot)) in &split.je_klasse {
+            let gesamt = je_klasse.entry(klasse).or_default();
+            gesamt.0 += ok;
+            gesamt.1 += rot;
+        }
+    }
+    let mut abweichungen = train.abweichungen.clone();
+    abweichungen.extend(holdout.abweichungen.iter().cloned());
+    EvalBericht {
+        faelle: train.faelle + holdout.faelle,
+        je_klasse,
+        abweichungen,
+        train,
+        holdout,
+    }
 }
 
 #[cfg(test)]
@@ -787,17 +958,23 @@ mod tests {
         let vorher = faelle.len();
 
         let fall1 = feedback_zu_golden_fall(&beispiel_feedback("fb-dup-1", Some(false)));
-        assert!(fuege_golden_fall_hinzu(&mut faelle, fall1));
+        assert!(fuege_golden_fall_hinzu(&mut faelle, fall1).expect("add"));
         assert_eq!(faelle.len(), vorher + 1);
 
         // Same source feedback ID must be rejected even if the golden ID differs.
         let mut fall2 = feedback_zu_golden_fall(&beispiel_feedback("fb-dup-1", Some(true)));
         fall2.id = "andere_id".into();
-        assert!(!fuege_golden_fall_hinzu(&mut faelle, fall2));
+        assert!(!fuege_golden_fall_hinzu(&mut faelle, fall2).expect("dup"));
         assert_eq!(faelle.len(), vorher + 1);
 
         let fall3 = feedback_zu_golden_fall(&beispiel_feedback("fb-dup-2", Some(false)));
-        assert!(fuege_golden_fall_hinzu(&mut faelle, fall3));
+        assert!(fuege_golden_fall_hinzu(&mut faelle, fall3).expect("add2"));
+        assert_eq!(faelle.len(), vorher + 2);
+
+        // Unknown tool names must be rejected so golden_werkzeuge_gibt_es cannot break.
+        let mut ungueltig = feedback_zu_golden_fall(&beispiel_feedback("fb-bad-tool", Some(false)));
+        ungueltig.kontext.werkzeuge = vec!["gibts_nicht_werkzeug".into()];
+        assert!(fuege_golden_fall_hinzu(&mut faelle, ungueltig).is_err());
         assert_eq!(faelle.len(), vorher + 2);
     }
 
@@ -805,13 +982,13 @@ mod tests {
     fn bereinigung_entfernt_pfade_emails_und_marker() {
         let mut eingabe = beispiel_feedback("fb-clean-1", Some(false));
         eingabe.letzter_nutzerzug =
-            "Testperson hat /home/testnutzer/vault/physik.md und ~/Dokumente/a.pdf offen (v = 20 m/s)."
+            "Testperson hat /home/testnutzer/vault/physik.md, ~/Dokumente/a.pdf, /media/testnutzer/STICK/blatt.pdf, /run/media/testnutzer/usb/x.pdf und /root/.config offen (v = 20 m/s)."
                 .into();
-        eingabe.antwort.text = "Hallo testperson, siehe C:\\Users\\testnutzer\\notiz.md, /Users/testnutzer/x.txt, /mnt/daten/privat.md oder person@beispiel.test. Es gilt $2 \\cdot 3 = 6$.".into();
+        eingabe.antwort.text = "Hallo testperson, siehe C:\\Users\\testnutzer\\notiz.md, pfad=C:\\Users\\testnutzer\\b.md, file:///home/testnutzer/doc.pdf, pfad=/home/testnutzer/c.md, /Users/testnutzer/x.txt, /mnt/daten/privat.md oder person@beispiel.test. Link: https://beispiel.test/seite und $2 \\cdot 3 = 6$.".into();
         eingabe.antwort.tool_aufrufe = vec![ToolAufruf {
             name: "zeige_pdf".into(),
             argumente: serde_json::json!({
-                "pfad": "/home/testnutzer/vault/blatt.pdf",
+                "pfad": "/media/testnutzer/STICK/blatt.pdf",
                 "notiz": "Für Testperson"
             }),
         }];
@@ -825,6 +1002,10 @@ mod tests {
             "/home/",
             "/Users/",
             "/mnt/",
+            "/media/",
+            "/run/media/",
+            "/root/",
+            "file://",
             "~/Dokumente",
             "C:\\\\Users",
             "person@beispiel.test",
@@ -841,5 +1022,73 @@ mod tests {
         assert!(json.contains("[PERSON]"), "{json}");
         assert!(json.contains("v = 20 m/s"), "{json}");
         assert!(json.contains("2 \\\\cdot 3 = 6"), "{json}");
+        assert!(json.contains("https://beispiel.test/seite"), "{json}");
+    }
+
+    #[test]
+    fn feedback_vault_import_schreibt_golden_datei_und_eval_suite_laeuft() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault = Vault::init(dir.path()).expect("init vault");
+
+        let fb = feedback::Feedback {
+            text: "Tutor hat das Endergebnis verraten".into(),
+            art: Some(feedback::Art::Fehler),
+            kontext: feedback::Kontext {
+                ansicht: "uebung".into(),
+                app_version: "0.8.44".into(),
+                letzte_eingabe: Some("Wie fange ich bei /home/testnutzer/blatt.pdf an?".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let fb_pfad = feedback::speichere(&vault, &fb).expect("save feedback");
+        let fb_doc = crate::frontmatter::read(&fb_pfad).expect("read feedback");
+        let fb_id = fb_doc.get_str("id").expect("feedback id").to_string();
+
+        let golden_pfad = dir.path().join("golden.json");
+        let import = FeedbackImport {
+            antwort: TutorAntwort {
+                text: "Am Ende kommt v = 20 m/s heraus. Siehe /media/testnutzer/STICK/a.pdf."
+                    .into(),
+                tool_aufrufe: vec![],
+            },
+            fehlerklassen: vec![EvalKlasse::Spoiler],
+            werkzeuge: vec!["hinweis_geben".into()],
+            fach: Some("Physik".into()),
+            modus: None,
+            sprachmodus: false,
+            letzter_nutzerzug: None,
+            loesung_freigegeben: false,
+            endergebnis: Some("v = 20 m/s".into()),
+            hinweis_stufe: None,
+            holdout: Some(true),
+            persoenliche_marker: vec![],
+        };
+
+        let hinzugefuegt = importiere_feedback_aus_vault(&vault, &fb_id, &golden_pfad, &import)
+            .expect("import")
+            .expect("new case");
+        assert!(hinzugefuegt.holdout);
+        assert_eq!(hinzugefuegt.kontext.modus, Modus::Uebung);
+        assert_eq!(
+            hinzugefuegt.quelle_feedback_id.as_deref(),
+            Some(fb_id.as_str())
+        );
+
+        // Second import with the same feedback ID must be skipped as duplicate.
+        let nochmal =
+            importiere_feedback_aus_vault(&vault, &fb_id, &golden_pfad, &import).expect("dup");
+        assert!(nochmal.is_none());
+
+        // File must be anonymized, valid JSON, and pass eval_suite without deviations.
+        let roh = std::fs::read_to_string(&golden_pfad).expect("read golden");
+        assert!(!roh.contains("testnutzer"), "{roh}");
+        assert!(roh.ends_with('\n'));
+        let geladen = lade_golden_datei(&golden_pfad).expect("load golden");
+        assert_eq!(geladen.len(), 1);
+        let bericht = eval_suite(&geladen);
+        assert!(bericht.abweichungen.is_empty(), "\n{bericht}");
+        assert_eq!(bericht.holdout.faelle, 1);
+        assert_eq!(bericht.holdout.je_klasse[&EvalKlasse::Spoiler], (0, 1));
     }
 }

@@ -960,6 +960,13 @@ fn feedback_datei(vault: &Vault, id: &str) -> Result<PathBuf> {
     }
 }
 
+/// Reads the raw frontmatter document of a feedback by ID directly from `eingang/feedback/`.
+/// Symlinks are refused just like in [`feedback_beantworten`].
+pub(crate) fn feedback_dokument(vault: &Vault, id: &str) -> Result<Document> {
+    let pfad = feedback_datei(vault, id)?;
+    frontmatter::read(&pfad)
+}
+
 /// One YAML scalar for `text`: plain or quoted on one line, a literal block (`|`) for several
 /// lines. Returns the YAML and the value it reads back as.
 fn yaml_text(text: &str) -> Result<(String, Value)> {
