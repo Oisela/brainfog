@@ -1054,7 +1054,7 @@ impl TutorKasten {
                     fehlkonzept_zeile: s("fehlkonzept_zeile").map(str::to_string),
                     aufgabe: aufgabe_id(e)?,
                 };
-                w.beleg_melden(&b, &wunsch)
+                w.beleg_melden_mit_schritt(&b, s("rechenschritt"), &wunsch)
             }
             "aufgabe_stellen" => w.aufgabe_stellen(&stellen(e), &wunsch),
             "hinweis_geben" | "schritt_vorrechnen" | "loesung_zeigen" => {

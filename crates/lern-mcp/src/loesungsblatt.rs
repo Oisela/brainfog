@@ -7,12 +7,13 @@
 use lern_core::bretter::uebung::{self, blatt};
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::loesungsblatt::kern::Wohin;
-use lern_core::loesungsblatt::{Anker, Fassung, Schicht, Sprache};
+use lern_core::loesungsblatt::{AbschnittArt, Anker, Fassung, Inhalt, Schicht, Sprache};
 use lern_core::Id;
 use serde_json::{json, Value};
 
 use crate::bretter::fehler;
 use crate::schreiben::Wunsch;
+use crate::schrittpruefung::{pruefe_rechenschritt_pflicht, PruefSiegel};
 use crate::werkzeuge::{pretty, ToolResult, Werkzeuge};
 
 fn jetzt() -> chrono::DateTime<chrono::FixedOffset> {
@@ -112,17 +113,32 @@ impl Werkzeuge {
         // The gate before the trail, under the lock: a refused line leaves no line behind.
         let ersetzt = matches!(tat, blatt::Tat::Ersetzen(_));
         uebung::pruefe_zeile(&self.vault, &brett, fassung.herkunft, ersetzt).map_err(fehler)?;
+        let vorher = if matches!(tat, blatt::Tat::Anhaengen(Wohin::Unten)) {
+            letzte_schritt_formel(&self.vault, &brett)
+        } else {
+            None
+        };
+        let siegel = pruefe_fassung(&fassung.inhalt, vorher.as_deref());
         if w.trocken {
-            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+            let mut out = json!({
+                "gespeichert": false,
+                "trocken": true,
+                "pruef_siegel": siegel,
+            });
+            haenge_warnung_an(&mut out, &siegel);
+            return pretty(&out);
         }
         self.spur("loesungsblatt_schreiben", "loesungsblaetter", &brett, w)?;
         let (b, zeile) = blatt::schreiben(&self.vault, &brett, tat, fassung, sprache, jetzt())
             .map_err(fehler)?;
-        pretty(&json!({
+        let mut out = json!({
             "loesungsblatt": b.id.to_string(),
             "zeile": zeile.to_string(),
             "fassung": b.fassung,
-        }))
+            "pruef_siegel": siegel,
+        });
+        haenge_warnung_an(&mut out, &siegel);
+        pretty(&out)
     }
 
     /// He said a line: logged, so exactly one line `angesagt` may follow.
@@ -221,11 +237,34 @@ impl Werkzeuge {
     pub fn uebung_rechenfehler(&self, e: &Value, w: &Wunsch) -> ToolResult {
         let brett = self.uebung_brett(e)?;
         let formeln: Vec<String> = feld(e, "formeln")?.ok_or("Fehler: `formeln` fehlt.")?;
+        let refs: Vec<&str> = formeln.iter().map(String::as_str).collect();
+        let siegel = pruefe_rechenschritt_pflicht(&refs, None);
+        if siegel.ist_richtig() {
+            let hinweis =
+                "Deterministische Prüfung stuft den Schritt als äquivalent/richtig ein — \
+                           bitte erst prüfen, bevor ein Rechenfehler geloggt wird.";
+            return pretty(&json!({
+                "gespeichert": false,
+                "pruef_siegel": siegel,
+                "hinweis": hinweis,
+                "auftrag": hinweis,
+            }));
+        }
         let auftrag =
             self.uebung_schreiben("uebung_rechenfehler", "sitzungen", &brett, w, || {
                 uebung::rechenfehler(&self.vault, &brett, &formeln, jetzt())
             })?;
-        auftrag_antwort(auftrag)
+        match auftrag {
+            None => pretty(&json!({
+                "gespeichert": false,
+                "trocken": true,
+                "pruef_siegel": siegel,
+            })),
+            Some(a) => pretty(&json!({
+                "auftrag": a,
+                "pruef_siegel": siegel,
+            })),
+        }
     }
 
     /// Without `urteil` the order to listen to his explanation; with it, how it went.
@@ -324,5 +363,44 @@ fn auftrag_antwort(auftrag: Option<String>) -> ToolResult {
     match auftrag {
         None => pretty(&json!({ "gespeichert": false, "trocken": true })),
         Some(a) => pretty(&json!({ "auftrag": a })),
+    }
+}
+
+/// Last visible formula in the current `Schritt` section of the board's sheet (if any),
+/// so appending a `Formel`/`Ergebnis` checks the transition `vorher` → `neu`.
+fn letzte_schritt_formel(vault: &lern_core::Vault, brett: &str) -> Option<String> {
+    let b = blatt::zum_brett(vault, brett).ok().flatten()?;
+    let abschnitt = b.abschnitte.last()?;
+    if abschnitt.art != AbschnittArt::Schritt {
+        return None;
+    }
+    let letzte = abschnitt.zeilen.iter().rev().find(|z| !z.verdeckt)?;
+    match &letzte.fassung.inhalt {
+        Inhalt::Formel { formel, .. } | Inhalt::Ergebnis { formel, .. } => Some(formel.clone()),
+        Inhalt::Kette { formeln } => formeln.last().cloned(),
+        Inhalt::Satz { .. } => None,
+    }
+}
+
+fn pruefe_fassung(inhalt: &Inhalt, vorher: Option<&str>) -> PruefSiegel {
+    match inhalt {
+        Inhalt::Kette { formeln } => {
+            let refs: Vec<&str> = formeln.iter().map(String::as_str).collect();
+            pruefe_rechenschritt_pflicht(&refs, None)
+        }
+        Inhalt::Formel { formel, .. } | Inhalt::Ergebnis { formel, .. } => match vorher {
+            Some(v) => pruefe_rechenschritt_pflicht(&[v, formel.as_str()], None),
+            None => pruefe_rechenschritt_pflicht(&[formel.as_str()], None),
+        },
+        Inhalt::Satz { text } => pruefe_rechenschritt_pflicht(&[text.as_str()], None),
+    }
+}
+
+fn haenge_warnung_an(out: &mut Value, siegel: &PruefSiegel) {
+    if let Some(grund) = siegel.falsch_grund() {
+        out["warnung"] = json!(format!(
+            "Achtung (deterministische Schrittprüfung): {grund} Bitte prüfe den Rechenschritt \
+             sorgfältig und bestätige keinen falschen Schritt als richtig."
+        ));
     }
 }

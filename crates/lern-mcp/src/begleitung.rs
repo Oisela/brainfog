@@ -14,10 +14,11 @@ use lern_core::blatt::{self, TeilStand};
 use lern_core::bruecke::SpurNeu;
 use lern_core::buehne::{self, bild};
 use lern_core::einstufung::{self, EinstufungsAntwort};
-use lern_core::gefuehrt::{self, Beleg, Eintrag, GefuehrtFehler, Helfen, Stellen};
+use lern_core::gefuehrt::{self, Beleg, Eintrag, GefuehrtFehler, Helfen, HilfeArt, Stellen};
 use serde_json::json;
 
 use crate::schreiben::Wunsch;
+use crate::schrittpruefung::{pruefe_rechenschritt_pflicht, PruefSiegel};
 use crate::werkzeuge::{pretty, ToolResult, Werkzeuge};
 
 /// An approach is a sentence or two; more would be the solution.
@@ -25,6 +26,30 @@ const MAX_ANSATZ: usize = 2000;
 
 pub(crate) fn fehler(e: GefuehrtFehler) -> String {
     format!("Fehler: {e}")
+}
+
+fn beleg_siegel_anhaengen(
+    out: &mut serde_json::Value,
+    ergebnis: &str,
+    siegel: Option<&PruefSiegel>,
+) {
+    let Some(siegel) = siegel else { return };
+    out["pruef_siegel"] = json!(siegel);
+    let ergebnis = ergebnis.trim();
+    if ergebnis == "richtig" {
+        if let Some(grund) = siegel.falsch_grund() {
+            out["warnung"] = json!(format!(
+                "Achtung (deterministische Schrittprüfung): {grund} Der Beleg wurde als `richtig` \
+                 gemeldet — bitte prüfe den Schritt und nimm den Beleg ggf. mit `tutor_beleg_zurueck` zurück."
+            ));
+        }
+    } else if ergebnis == "falsch" && siegel.ist_richtig() {
+        out["warnung"] = json!(
+            "Hinweis (deterministische Schrittprüfung): Der angegebene Rechenschritt wurde als \
+             äquivalent/richtig eingestuft — bitte prüfe, ob der Beleg wirklich `falsch` ist \
+             (ggf. mit `tutor_beleg_zurueck` zurücknehmen)."
+        );
+    }
 }
 
 impl Werkzeuge {
@@ -240,10 +265,34 @@ impl Werkzeuge {
     /// One question or step, at once (`tutor_beleg`). Released and traced like every write of
     /// the bridge; the trail line names the session.
     pub fn beleg_melden(&self, b: &Beleg, w: &Wunsch) -> ToolResult {
+        self.beleg_melden_mit_schritt(b, None, w)
+    }
+
+    /// Like [`Self::beleg_melden`], with an optional calculation step (`rechenschritt`, or
+    /// `b.fehlkonzept_zeile`) checked deterministically so `pruef_siegel` is returned.
+    pub fn beleg_melden_mit_schritt(
+        &self,
+        b: &Beleg,
+        rechenschritt: Option<&str>,
+        w: &Wunsch,
+    ) -> ToolResult {
+        let ausdruck = rechenschritt
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                b.fehlkonzept_zeile
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            });
+        let siegel = ausdruck.map(|s| pruefe_rechenschritt_pflicht(&[s], None));
+
         self.schreiben_frei(w)?;
         if w.trocken {
             gefuehrt::beleg_pruefen(&self.vault, b).map_err(fehler)?;
-            return pretty(&json!({ "gespeichert": false, "trocken": true }));
+            let mut out = json!({ "gespeichert": false, "trocken": true });
+            beleg_siegel_anhaengen(&mut out, &b.ergebnis, siegel.as_ref());
+            return pretty(&out);
         }
         let _sperre = self.sperre(w)?;
         let (sitzung, _) = gefuehrt::beleg_pruefen(&self.vault, b).map_err(fehler)?;
@@ -262,12 +311,14 @@ impl Werkzeuge {
         lern_core::bruecke::spur_anhaengen(&self.vault, &spur)
             .map_err(|e| format!("Fehler (Spur): {e} Es wurde nichts eingetragen."))?;
         let (_, beleg) = gefuehrt::beleg_melden(&self.vault, &b).map_err(fehler)?;
-        pretty(&json!({
+        let mut out = json!({
             "gespeichert": true,
             "sitzung": sitzung.to_string(),
             "beleg": beleg.to_string(),
             "hinweis": "Eingetragen, zählt sofort im Lernstand. Gib `sitzung` beim nächsten `beleg_melden` dieses Gesprächs mit; war der Beleg falsch, nimm ihn mit `tutor_beleg_zurueck` und `beleg` zurück.",
-        }))
+        });
+        beleg_siegel_anhaengen(&mut out, &b.ergebnis, siegel.as_ref());
+        pretty(&out)
     }
 
     /// A task to practise (`aufgabe_stellen`, KERN-3): every rule is `gefuehrt::stellen`'s.
@@ -300,19 +351,49 @@ impl Werkzeuge {
         self.schreiben_frei(w)?;
         let _sperre = self.sperre(w)?;
         let probe = gefuehrt::helfen(&self.vault, h, true).map_err(fehler)?;
+        let siegel = (h.art == HilfeArt::Vorrechnen)
+            .then(|| pruefe_rechenschritt_pflicht(&[probe.text.as_str()], None));
         if w.trocken {
-            return pretty(&json!({ "gespeichert": false, "trocken": true, "hilfe": probe.hilfe }));
+            let mut out = json!({ "gespeichert": false, "trocken": true, "hilfe": probe.hilfe });
+            if let Some(s) = &siegel {
+                out["pruef_siegel"] = json!(s);
+                if let Some(grund) = s.falsch_grund() {
+                    out["warnung"] = json!(format!(
+                        "Achtung (deterministische Schrittprüfung): {grund} Bitte prüfe den \
+                         vorgerechneten Schritt, bevor du ihn weitergibst."
+                    ));
+                }
+            }
+            return pretty(&out);
         }
         self.uebung_spur(werkzeug, Some(h.aufgabe.clone()), w)?;
         let g = gefuehrt::helfen(&self.vault, h, false).map_err(fehler)?;
-        pretty(&json!({
+        let mut hinweis = "Gib ihm nur diesen Text, nicht mehr. `hilfe` ist, was ein Beleg zu \
+                           dieser Aufgabe jetzt mindestens trägt; `beleg_melden` mit `aufgabe` \
+                           setzt es selbst."
+            .to_string();
+        let mut out = json!({
             "gespeichert": true,
             "sitzung": g.sitzung,
             "text": g.text,
             "aufgabe": g.aufgabe,
             "hilfe": g.hilfe,
-            "hinweis": "Gib ihm nur diesen Text, nicht mehr. `hilfe` ist, was ein Beleg zu dieser Aufgabe jetzt mindestens trägt; `beleg_melden` mit `aufgabe` setzt es selbst.",
-        }))
+            "hinweis": hinweis,
+        });
+        if let Some(s) = &siegel {
+            out["pruef_siegel"] = json!(s);
+            if let Some(grund) = s.falsch_grund() {
+                let warnung = format!(
+                    "Achtung (deterministische Schrittprüfung): {grund} Bitte prüfe den \
+                     vorgerechneten Schritt, bevor du ihn weitergibst."
+                );
+                hinweis.push(' ');
+                hinweis.push_str(&warnung);
+                out["hinweis"] = json!(hinweis);
+                out["warnung"] = json!(warnung);
+            }
+        }
+        pretty(&out)
     }
 
     /// The trail before the log, as with every log of the bridge: lines cannot be taken back.

@@ -1,0 +1,666 @@
+//! Mandatory deterministic step check for tutor/MCP write paths (#2120, FL1A).
+//!
+//! Wraps `lern_core::schrittpruefung::pruefe_kette_stufe2` (Level 1 algebra/numerics/sign/units +
+//! Level 2 SymPy helper with graceful fallback) into a structured [`PruefSiegel`] that never
+//! misclassifies plain prose as a math error.
+
+use lern_core::schrittpruefung::{pruefe_kette_stufe2, Fehlerklasse, MatheKontext, PruefUrteil};
+use serde::{Deserialize, Serialize};
+
+/// Structured verification seal attached to tutor tool responses (UI-ready, backwards-compatible).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PruefSiegel {
+    GeprueftRichtig,
+    GeprueftFalsch { grund: String },
+    Ungeprueft { grund: String },
+}
+
+impl Default for PruefSiegel {
+    fn default() -> Self {
+        Self::Ungeprueft {
+            grund: String::new(),
+        }
+    }
+}
+
+impl PruefSiegel {
+    pub fn ist_richtig(&self) -> bool {
+        matches!(self, Self::GeprueftRichtig)
+    }
+
+    pub fn falsch_grund(&self) -> Option<&str> {
+        match self {
+            Self::GeprueftFalsch { grund } => Some(grund.as_str()),
+            _ => None,
+        }
+    }
+}
+
+/// Mandatory deterministic check for one calculation line or a chain of transformations (`von` → `nach`).
+///
+/// Runs Level 1 (pure Rust algebra/numerics/sign/dimensions) first and falls back to Level 2
+/// (SymPy helper with graceful fallback) only on `Unentscheidbar`. Plain prose returns
+/// [`PruefSiegel::Ungeprueft`] without error.
+pub fn pruefe_rechenschritt_pflicht(
+    schritte: &[&str],
+    kontext: Option<&MatheKontext>,
+) -> PruefSiegel {
+    let extrahiert = extrahiere_schritte(schritte);
+    if extrahiert.is_empty() {
+        return PruefSiegel::Ungeprueft {
+            grund: "Kein prüfbarer Rechenschritt erkannt.".into(),
+        };
+    }
+
+    if extrahiert.len() == 1 {
+        let einzel = &extrahiert[0];
+        if !einzel.contains('=') && !einzel.contains('≈') {
+            return PruefSiegel::Ungeprueft {
+                grund: "Einzelner Ausdruck ohne Gleichung oder Vorgängerschritt.".into(),
+            };
+        }
+    }
+
+    let refs: Vec<&str> = extrahiert.iter().map(String::as_str).collect();
+    match pruefe_kette_stufe2(&refs, kontext) {
+        PruefUrteil::Korrekt => {
+            if refs.len() >= 2 || kontext.is_some() || ist_eigenstaendig_pruefbar(refs[0]) {
+                PruefSiegel::GeprueftRichtig
+            } else {
+                PruefSiegel::Ungeprueft {
+                    grund:
+                        "Einzelne symbolische Gleichung ohne Vorgängerschritt oder Fach-Kontext."
+                            .into(),
+                }
+            }
+        }
+        PruefUrteil::Fehler(befund) => {
+            if befund.fehlerklasse == Fehlerklasse::Syntax
+                && refs.get(befund.schritt_index).is_some_and(|s| ist_prosa(s))
+            {
+                return PruefSiegel::Ungeprueft {
+                    grund: "Text enthält keine vollständig prüfbare Formel.".into(),
+                };
+            }
+            PruefSiegel::GeprueftFalsch {
+                grund: befund.hinweis,
+            }
+        }
+        PruefUrteil::Unentscheidbar { grund, .. } => PruefSiegel::Ungeprueft { grund },
+    }
+}
+
+/// Extracts candidate math steps from raw inputs, splitting on newlines, transformation arrows,
+/// and inline `$...$` segments while skipping plain prose.
+fn extrahiere_schritte(roh: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for eintrag in roh {
+        for teil in teile_umformungen(eintrag) {
+            let getrimmt = teil.trim();
+            if getrimmt.is_empty() {
+                continue;
+            }
+            if let Some(formeln) = extrahiere_dollar_formeln(getrimmt) {
+                for f in formeln {
+                    for unter in teile_umformungen(&f) {
+                        let u = unter.trim();
+                        if !u.is_empty() && !ist_prosa(u) {
+                            out.push(u.to_string());
+                        }
+                    }
+                }
+                continue;
+            }
+            if ist_prosa(getrimmt) {
+                continue;
+            }
+            if hat_mathe_zeichen(getrimmt) {
+                out.push(getrimmt.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Splits a string on line breaks and common derivation arrows (`→`, `->`, `=>`, `⇔`, `<=>`,
+/// `\Rightarrow`, `\implies`, `\Leftrightarrow`, `\iff`).
+fn teile_umformungen(text: &str) -> Vec<String> {
+    let mut norm = text.replace("\r\n", "\n");
+    for pfeil in [
+        "\\Leftrightarrow",
+        "\\Rightarrow",
+        "\\implies",
+        "\\iff",
+        "<=>",
+        "=>",
+        "->",
+        "⇔",
+        "→",
+    ] {
+        norm = norm.replace(pfeil, "\n");
+    }
+    norm.lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Extracts `$...$` or `$$...$$` math blocks if at least one paired block exists.
+fn extrahiere_dollar_formeln(text: &str) -> Option<Vec<String>> {
+    if !text.contains('$') {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let mut out = Vec::new();
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            let doppelt = i + 1 < bytes.len() && bytes[i + 1] == b'$';
+            let start = i + if doppelt { 2 } else { 1 };
+            let ende = if doppelt {
+                text[start..].find("$$").map(|p| start + p)
+            } else {
+                text[start..].find('$').map(|p| start + p)
+            };
+            let Some(ende) = ende else { break };
+            let inhalt = text[start..ende].trim();
+            if !inhalt.is_empty() {
+                out.push(inhalt.to_string());
+            }
+            i = ende + if doppelt { 2 } else { 1 };
+        } else {
+            i += 1;
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn hat_mathe_zeichen(s: &str) -> bool {
+    s.contains('=')
+        || s.contains('≈')
+        || s.contains('+')
+        || s.contains('-')
+        || s.contains('*')
+        || s.contains('/')
+        || s.contains('^')
+        || s.contains('·')
+        || s.contains('×')
+        || s.contains('÷')
+        || s.contains("\\frac")
+        || s.contains("\\sqrt")
+}
+
+/// Heuristic prose filter so natural-language sentences become `Ungeprueft` instead of `Syntax`.
+fn ist_prosa(s: &str) -> bool {
+    if s.contains('?') || s.contains('!') {
+        return true;
+    }
+    let mut prosa_woerter = 0usize;
+    for tok in s.split_whitespace() {
+        let sauber = tok.trim_matches(|c: char| matches!(c, ',' | '.' | ':' | ';' | '(' | ')'));
+        if sauber.len() >= 3
+            && sauber.chars().all(|c| c.is_alphabetic())
+            && !ist_mathe_oder_einheit(sauber)
+        {
+            prosa_woerter += 1;
+            if prosa_woerter >= 2 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn ist_mathe_oder_einheit(wort: &str) -> bool {
+    matches!(
+        wort.to_ascii_lowercase().as_str(),
+        "sin"
+            | "cos"
+            | "tan"
+            | "exp"
+            | "log"
+            | "sqrt"
+            | "abs"
+            | "diff"
+            | "integrate"
+            | "limit"
+            | "series"
+            | "mol"
+            | "rad"
+            | "bar"
+            | "atm"
+            | "ohm"
+            | "min"
+            | "max"
+    )
+}
+
+/// True if a single equation can be verified on its own (pure numeric/SI or Level-2 calculus).
+fn ist_eigenstaendig_pruefbar(s: &str) -> bool {
+    if s.contains('≈')
+        || s.contains("diff(")
+        || s.contains("integrate(")
+        || s.contains("limit(")
+        || s.contains("series(")
+    {
+        return true;
+    }
+    let hat_ziffer = s.chars().any(|c| c.is_ascii_digit());
+    if !hat_ziffer {
+        return false;
+    }
+    // Check whether any identifier looks like a free algebraic variable (not a basic SI unit/fn).
+    let mut i = 0;
+    let chars: Vec<char> = s.chars().collect();
+    while i < chars.len() {
+        if chars[i] == '\\' {
+            i += 1;
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            continue;
+        }
+        if chars[i].is_ascii_alphabetic() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            let ident: String = chars[start..i].iter().collect();
+            if !ist_bekannte_konstante_oder_einheit(&ident) {
+                return false;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    true
+}
+
+fn ist_bekannte_konstante_oder_einheit(ident: &str) -> bool {
+    matches!(
+        ident,
+        "pi" | "e"
+            | "sin"
+            | "cos"
+            | "tan"
+            | "exp"
+            | "ln"
+            | "log"
+            | "sqrt"
+            | "abs"
+            | "m"
+            | "s"
+            | "kg"
+            | "g"
+            | "N"
+            | "J"
+            | "W"
+            | "Pa"
+            | "Hz"
+            | "K"
+            | "A"
+            | "V"
+            | "C"
+            | "T"
+            | "mol"
+            | "cm"
+            | "mm"
+            | "km"
+            | "ms"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn korrekte_umformung_ergibt_geprueft_richtig() {
+        assert_eq!(
+            pruefe_rechenschritt_pflicht(&["F = m * a", "a = F / m"], None),
+            PruefSiegel::GeprueftRichtig
+        );
+        assert_eq!(
+            pruefe_rechenschritt_pflicht(&["2*x + 4 = 10", "x = 3"], None),
+            PruefSiegel::GeprueftRichtig
+        );
+        assert_eq!(
+            pruefe_rechenschritt_pflicht(&["$2x + 4 = 10$ -> $x = 3$"], None),
+            PruefSiegel::GeprueftRichtig
+        );
+        assert_eq!(
+            pruefe_rechenschritt_pflicht(&["2 + 3 = 5"], None),
+            PruefSiegel::GeprueftRichtig
+        );
+    }
+
+    #[test]
+    fn rechen_und_vorzeichenfehler_ergibt_geprueft_falsch() {
+        let s1 = pruefe_rechenschritt_pflicht(&["2*x = 6", "x = 12"], None);
+        assert!(matches!(s1, PruefSiegel::GeprueftFalsch { .. }), "{s1:?}");
+
+        let s2 = pruefe_rechenschritt_pflicht(&["y = x + 3", "y = -x - 3"], None);
+        assert!(
+            matches!(s2, PruefSiegel::GeprueftFalsch { ref grund } if grund.contains("Vorzeichen")),
+            "{s2:?}"
+        );
+
+        let s3 = pruefe_rechenschritt_pflicht(&["2 + 3 = 6"], None);
+        assert!(matches!(s3, PruefSiegel::GeprueftFalsch { .. }), "{s3:?}");
+    }
+
+    #[test]
+    fn prosa_ergibt_ungeprueft_ohne_fehler() {
+        for text in [
+            "Wir setzen die gegebenen Werte ein.",
+            "Hier fehlt noch der letzte Schritt!",
+            "",
+            "x",
+            "Gegeben ist die Masse m.",
+        ] {
+            let s = pruefe_rechenschritt_pflicht(&[text], None);
+            assert!(matches!(s, PruefSiegel::Ungeprueft { .. }), "{text}: {s:?}");
+        }
+    }
+
+    #[test]
+    fn pruef_siegel_serde_default_ist_ungeprueft() {
+        #[derive(Deserialize)]
+        struct Huelle {
+            #[serde(default)]
+            pruef_siegel: PruefSiegel,
+        }
+        let h: Huelle = serde_json::from_str("{}").unwrap();
+        assert!(matches!(h.pruef_siegel, PruefSiegel::Ungeprueft { .. }));
+    }
+
+    fn offene_uebung() -> (tempfile::TempDir, crate::Werkzeuge, String) {
+        use lern_core::bretter::{plan, uebung};
+        use serde_json::json;
+
+        let (dir, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::write(drive.path().join("Blatt 1.pdf"), "%PDF").unwrap();
+        let vid = lern_core::dateien::einrichten(w.vault(), drive.path())
+            .unwrap()
+            .id;
+        lern_core::dateien::einlesen(w.vault(), vid).unwrap();
+        let blatt = lern_core::dateien::dateien(w.vault(), vid).unwrap()[0]
+            .kennung
+            .to_string();
+        let wunsch: uebung::UebungWunsch = serde_json::from_value(
+            json!({"blatt": blatt, "theorie_zuerst": false, "selbst": true}),
+        )
+        .unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let p =
+            plan::plan_aus("Titel: Blatt 1\n1. Aufgabe 1: Mechanik\n   - a) Berechne a").unwrap();
+        let brett = uebung::beginne(w.vault(), &wunsch, &p, jetzt)
+            .unwrap()
+            .kopf
+            .id;
+        uebung::weiter(w.vault(), &brett, jetzt).unwrap();
+        (dir, w, brett)
+    }
+
+    #[test]
+    fn loesungsblatt_schreiben_prueft_richtig_falsch_und_prosa() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use serde_json::json as j;
+
+        let (_d, w, brett) = offene_uebung();
+        let wu = Wunsch::default();
+
+        // 1. Korrekte Kette -> GeprueftRichtig ohne Warnung.
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "F = m * a, a = F / m"}), &wu)
+            .unwrap();
+        let out = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "sprache": "de",
+                    "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Umformen"},
+                    "zeile": {
+                        "art": "kette",
+                        "formeln": ["$F = m \\cdot a$", "$a = F / m$"],
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(out["pruef_siegel"]["status"], "geprueft_richtig", "{out}");
+        assert!(out["warnung"].is_null(), "{out}");
+
+        // 2. Falsche Kette (Rechenfehler 2*x = 6 -> x = 12) -> GeprueftFalsch mit Warnung.
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "2x = 6, x = 12"}), &wu)
+            .unwrap();
+        let out = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {
+                        "art": "kette",
+                        "formeln": ["$2x = 6$", "$x = 12$"],
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(out["pruef_siegel"]["status"], "geprueft_falsch", "{out}");
+        assert!(
+            out["warnung"]
+                .as_str()
+                .is_some_and(|s| s.contains("Achtung")),
+            "{out}"
+        );
+
+        // 3. Reine Prosa -> Ungeprueft ohne Fehler und ohne Warnung.
+        w.zeile_angesagt(
+            &j!({"brett": brett, "satz": "Wir setzen die Werte ein."}),
+            &wu,
+        )
+        .unwrap();
+        let out = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {
+                        "art": "satz",
+                        "text": "Wir setzen die Werte ein.",
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(out["pruef_siegel"]["status"], "ungeprueft", "{out}");
+        assert!(out["warnung"].is_null(), "{out}");
+    }
+
+    #[test]
+    fn uebung_rechenfehler_gibt_gegenhinweis_bei_korrektem_schritt() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use serde_json::json as j;
+
+        let (_d, w, brett) = offene_uebung();
+        let wu = Wunsch::default();
+
+        let out = json(
+            &w.uebung_rechenfehler(
+                &j!({
+                    "brett": brett,
+                    "formeln": ["$2x + 4 = 10$", "$x = 3$"]
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(out["gespeichert"], false, "{out}");
+        assert_eq!(out["pruef_siegel"]["status"], "geprueft_richtig", "{out}");
+        assert!(
+            out["hinweis"]
+                .as_str()
+                .is_some_and(|s| s.contains("äquivalent/richtig")),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn schritt_vorrechnen_liefert_siegel_und_warnung_bei_fehler() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use lern_core::gefuehrt::{Helfen, HilfeArt, Stellen};
+
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let wu = Wunsch::default();
+
+        let gestellt = json(
+            &w.aufgabe_stellen(
+                &Stellen {
+                    text: Some("Löse 2*x + 4 = 10.".into()),
+                    thema: Some("Lineare Gleichungen".into()),
+                    ..Stellen::default()
+                },
+                &wu,
+            )
+            .unwrap(),
+        );
+        let aufgabe = gestellt["aufgabe"]["id"].as_str().unwrap().to_string();
+
+        // Korrekter Schritt -> GeprueftRichtig, keine Warnung.
+        let ok = json(
+            &w.helfen(
+                "schritt_vorrechnen",
+                &Helfen {
+                    aufgabe: aufgabe.clone(),
+                    art: HilfeArt::Vorrechnen,
+                    stufe: None,
+                    versuch: Some("Ich teile durch 2".into()),
+                    weiss_nicht: false,
+                    text: Some("2*x + 4 = 10 -> x = 3".into()),
+                },
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(ok["pruef_siegel"]["status"], "geprueft_richtig", "{ok}");
+        assert!(ok["warnung"].is_null(), "{ok}");
+
+        // Falscher Schritt -> GeprueftFalsch mit Warnung.
+        let falsch = json(
+            &w.helfen(
+                "schritt_vorrechnen",
+                &Helfen {
+                    aufgabe: aufgabe.clone(),
+                    art: HilfeArt::Vorrechnen,
+                    stufe: None,
+                    versuch: Some("x = 12?".into()),
+                    weiss_nicht: false,
+                    text: Some("2*x = 6 -> x = 12".into()),
+                },
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            falsch["pruef_siegel"]["status"], "geprueft_falsch",
+            "{falsch}"
+        );
+        assert!(falsch["warnung"].as_str().is_some(), "{falsch}");
+        assert!(
+            falsch["hinweis"]
+                .as_str()
+                .is_some_and(|s| s.contains("Achtung")),
+            "{falsch}"
+        );
+
+        // Prosa -> Ungeprueft, keine Warnung.
+        let prosa = json(
+            &w.helfen(
+                "schritt_vorrechnen",
+                &Helfen {
+                    aufgabe,
+                    art: HilfeArt::Vorrechnen,
+                    stufe: None,
+                    versuch: None,
+                    weiss_nicht: true,
+                    text: Some("Wir isolieren zuerst die Unbekannte.".into()),
+                },
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(prosa["pruef_siegel"]["status"], "ungeprueft", "{prosa}");
+        assert!(prosa["warnung"].is_null(), "{prosa}");
+    }
+
+    #[test]
+    fn beleg_melden_mit_und_ohne_rechenschritt() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::{json, KNOTEN};
+        use lern_core::gefuehrt::Beleg;
+
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let wu = Wunsch::default();
+
+        let basis = |ergebnis: &str| Beleg {
+            knoten: vec![KNOTEN.into()],
+            ergebnis: ergebnis.into(),
+            ..Beleg::default()
+        };
+
+        // 1. Rückwärtskompatibilität: ohne Rechenausdruck kein Siegel, keine Warnung.
+        let ohne = json(&w.beleg_melden(&basis("richtig"), &wu).unwrap());
+        assert_eq!(ohne["gespeichert"], true, "{ohne}");
+        assert!(ohne["pruef_siegel"].is_null(), "{ohne}");
+        assert!(ohne["warnung"].is_null(), "{ohne}");
+
+        // 2. Korrekter Rechenschritt bei `richtig` -> GeprueftRichtig, keine Warnung.
+        let richtig = json(
+            &w.beleg_melden_mit_schritt(&basis("richtig"), Some("F = m * a -> a = F / m"), &wu)
+                .unwrap(),
+        );
+        assert_eq!(
+            richtig["pruef_siegel"]["status"], "geprueft_richtig",
+            "{richtig}"
+        );
+        assert!(richtig["warnung"].is_null(), "{richtig}");
+
+        // 3. Falscher Rechenschritt bei `richtig` -> GeprueftFalsch mit Warnung.
+        let widerspruch = json(
+            &w.beleg_melden_mit_schritt(&basis("richtig"), Some("2*x = 6 -> x = 12"), &wu)
+                .unwrap(),
+        );
+        assert_eq!(
+            widerspruch["pruef_siegel"]["status"], "geprueft_falsch",
+            "{widerspruch}"
+        );
+        assert!(widerspruch["warnung"].as_str().is_some(), "{widerspruch}");
+
+        // 4. Korrekter Rechenschritt als `fehlkonzept_zeile` bei `falsch` -> GeprueftRichtig + Warnung.
+        let mut falsch_b = basis("falsch");
+        falsch_b.fehlkonzept_zeile = Some("2*x + 4 = 10 -> x = 3".into());
+        let falsch = json(&w.beleg_melden(&falsch_b, &wu).unwrap());
+        assert_eq!(
+            falsch["pruef_siegel"]["status"], "geprueft_richtig",
+            "{falsch}"
+        );
+        assert!(falsch["warnung"].as_str().is_some(), "{falsch}");
+    }
+}
