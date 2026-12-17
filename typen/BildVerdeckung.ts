@@ -6,6 +6,6 @@ import type { VerdeckFeld } from "./VerdeckFeld";
  */
 export type BildVerdeckung = { 
 /**
- * Relative to the vault, with `/`.
+ * Relative to the vault under `anhang/`, with `/` (`docs/format/bilder.md`).
  */
 bild_pfad: string, felder: Array<VerdeckFeld>, };

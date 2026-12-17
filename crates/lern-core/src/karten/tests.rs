@@ -776,7 +776,7 @@ fn pruefe_reports_what_is_wrong_with_the_forms() {
 #[test]
 fn cards_carry_a_valid_image_occlusion_and_old_cards_stay_as_they_were() {
     let f = fix(None);
-    let bild = "bild_verdeckung:\n  bild_pfad: bilder/schaltung.png\n  felder:\n  - {id: r1, x: 0.1, y: 0.2, breite: 0.2, hoehe: 0.1, loesung: R1}\n  - {id: c1, x: 0.5, y: 0.5, breite: 0.1, hoehe: 0.1, loesung: C1, hinweis: Kondensator}\n";
+    let bild = "bild_verdeckung:\n  bild_pfad: anhang/schaltung.png\n  felder:\n  - {id: r1, x: 0.1, y: 0.2, breite: 0.2, hoehe: 0.1, loesung: R1}\n  - {id: c1, x: 0.5, y: 0.5, breite: 0.1, hoehe: 0.1, loesung: C1, hinweis: Kondensator}\n";
     let mit = f.knoten(
         "Schaltung",
         "begriff",
@@ -792,9 +792,12 @@ fn cards_carry_a_valid_image_occlusion_and_old_cards_stay_as_they_were() {
     let alt = f.knoten("Loch", "begriff", "aussage: 'Fehlendes Elektron.'\n", "");
 
     let v = f.karte(mit).bild_verdeckung.expect("valid occlusion");
-    assert_eq!(v.bild_pfad, "bilder/schaltung.png");
+    assert_eq!(v.bild_pfad, "anhang/schaltung.png");
     assert_eq!(v.felder.len(), 2);
     assert_eq!(v.felder[1].hinweis.as_deref(), Some("Kondensator"));
+    // Without the screen the picture is missing: the voice round leaves the card for later.
+    assert!(!super::stimme::sprechbar(&f.karte(mit)));
+    assert!(super::stimme::sprechbar(&f.karte(alt)));
     // Broken: the card still comes, without the picture, and `lern pruefe` says why.
     assert_eq!(f.karte(kaputt).bild_verdeckung, None);
     let (_, befunde) = pruefe(&f.v).unwrap();

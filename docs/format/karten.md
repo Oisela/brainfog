@@ -141,17 +141,17 @@ eintippen: [1/n, n^-1]
 
 ## Bild verdecken (0.8.38, FL5K)
 Additiv: Karten ohne das Feld bleiben, wie sie sind. Für Strahlengänge, Feldlinien, Diagramme und Schaltpläne: Teile eines Bilds sind verdeckt und werden abgefragt. Bisher nur der Kern, die App zeigt es noch nicht.
-- **Feld:** **`bild_verdeckung`** im Frontmatter einer Kartendatei oder eines Knotens. `bild_pfad` relativ zum Vault mit `/`; je Feld `id`, das Rechteck `x`, `y`, `breite`, `hoehe` als Anteil des Bilds (`0` bis `1`, Ursprung oben links, unabhängig von der Auflösung), `loesung` und optional `hinweis`.
+- **Feld:** **`bild_verdeckung`** im Frontmatter einer Kartendatei oder eines Knotens. `bild_pfad` relativ zum Vault unter `anhang/` mit `/` (wie Bilder in Lektionen, `docs/format/bilder.md`); je Feld `id`, das Rechteck `x`, `y`, `breite`, `hoehe` als Anteil des Bilds (`0` bis `1`, Ursprung oben links, unabhängig von der Auflösung), `loesung` und optional `hinweis`.
 
 ```yaml
 bild_verdeckung:
-  bild_pfad: bilder/optik/linse.png
+  bild_pfad: anhang/optik/linse.png
   felder:
   - {id: f, x: 0.6, y: 0.45, breite: 0.05, hoehe: 0.1, loesung: Brennpunkt, hinweis: Wo treffen sich die Strahlen?}
   - {id: g, x: 0.0, y: 0.4, breite: 0.2, hoehe: 0.2, loesung: Gegenstand}
 ```
 
-- **Prüfung** (`karten::bild_verdeckung::pruefe_bild_verdeckung`): `bild_pfad` nicht leer und im Vault (kein `..`, kein `\`, kein `:`, kein `/` am Anfang); mindestens ein Feld; `id` nicht leer und eindeutig; `loesung` nicht leer; Koordinaten endlich, das Rechteck mit Breite und Höhe über 0 ganz im Bild. Ist etwas falsch, kommt die Karte ohne Bild, und `lern pruefe` warnt.
+- **Prüfung** (`karten::bild_verdeckung::pruefe_bild_verdeckung`): `bild_pfad` nach den Regeln der Bilder (`lektion::anhang::pruefe_pfad`: unter `anhang/`, erlaubte Bildendung, kein `..`, `.`, leerer Teil, `\`, `:`, Leerzeichen oder `/` am Anfang); mindestens ein Feld; `id` nicht leer und eindeutig; `loesung` nicht leer; Koordinaten endlich, das Rechteck mit Breite und Höhe über 0 ganz im Bild. Ist etwas falsch, kommt die Karte ohne Bild, und `lern pruefe` warnt.
 - **Code:** `Karte.bild_verdeckung` trägt eine gültige Verdeckung, sonst fehlt der Schlüssel im JSON. `abfrage_masken(verdeckung, feld, nur_aktives_verdecken)` sagt je Feld `ziel`, `verdeckt` oder `aufgedeckt`: nur das gefragte Feld verdecken (die anderen bleiben als Kontext sichtbar) oder alle verdecken und das gefragte markieren. Unbekannte Feld-ID: `None`.
 
 ## Varianten (0.8.5)

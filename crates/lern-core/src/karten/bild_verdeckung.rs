@@ -14,7 +14,7 @@ const RAND: f64 = 1e-6;
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "BildVerdeckung.ts"))]
 pub struct BildVerdeckung {
-    /// Relative to the vault, with `/`.
+    /// Relative to the vault under `anhang/`, with `/` (`docs/format/bilder.md`).
     pub bild_pfad: String,
     pub felder: Vec<VerdeckFeld>,
 }
@@ -57,18 +57,9 @@ pub struct Maske {
 /// Everything that is wrong, one line each; `Ok` if nothing is.
 pub fn pruefe_bild_verdeckung(v: &BildVerdeckung) -> Result<(), Vec<String>> {
     let mut fehler = Vec::new();
-    let pfad = v.bild_pfad.trim();
-    if pfad.is_empty() {
-        fehler.push("bild_pfad ist leer".to_string());
-    } else if pfad.starts_with('/')
-        || pfad.contains('\\')
-        || pfad.contains(':')
-        || pfad.split('/').any(|teil| teil == "..")
-    {
-        // Security: the picture must stay inside the vault.
-        fehler.push(format!(
-            "bild_pfad {pfad:?} muss relativ im Vault liegen (kein .., \\, : oder / am Anfang)"
-        ));
+    // Same rules as the app's image loader (`anhang_bild`): inside `anhang/`, an image type.
+    if let Err(e) = crate::lektion::anhang::pruefe_pfad(&v.bild_pfad) {
+        fehler.push(format!("bild_pfad {:?}: {e}", v.bild_pfad));
     }
     if v.felder.is_empty() {
         fehler.push("keine Felder".to_string());
@@ -142,7 +133,7 @@ pub(crate) fn gelesen(doc: &Document) -> Option<Result<BildVerdeckung, Vec<Strin
     let wert = doc.meta.get(FELD)?;
     Some(
         serde_yaml::from_value::<BildVerdeckung>(wert.clone())
-            .map_err(|e| vec![format!("{FELD}: {e}")])
+            .map_err(|e| vec![e.to_string()])
             .and_then(|v| pruefe_bild_verdeckung(&v).map(|()| v)),
     )
 }
@@ -171,7 +162,7 @@ mod tests {
     /// A ray path through a thin lens, made up for the test.
     fn strahlengang() -> BildVerdeckung {
         BildVerdeckung {
-            bild_pfad: "bilder/optik/linse.png".into(),
+            bild_pfad: "anhang/optik/linse.png".into(),
             felder: vec![
                 VerdeckFeld {
                     hinweis: Some("Wo treffen sich die Strahlen?".into()),
@@ -210,6 +201,11 @@ mod tests {
             "/etc/passwd",
             "bilder\\linse.png",
             "C:/bilder/linse.png",
+            "bilder/linse.png",
+            "anhang/vault.json",
+            "anhang//a.png",
+            "anhang/./a.png",
+            " anhang/a.png",
         ] {
             let v = BildVerdeckung {
                 bild_pfad: pfad.into(),
@@ -287,7 +283,7 @@ mod tests {
     #[test]
     fn reads_from_frontmatter_and_reports_broken_ones() {
         let doc = crate::frontmatter::parse(
-            "---\nid: x\nbild_verdeckung:\n  bild_pfad: bilder/schaltung.png\n  felder:\n  - {id: r1, x: 0.1, y: 0.1, breite: 0.2, hoehe: 0.1, loesung: '100 Ω'}\n---\n",
+            "---\nid: x\nbild_verdeckung:\n  bild_pfad: anhang/schaltung.png\n  felder:\n  - {id: r1, x: 0.1, y: 0.1, breite: 0.2, hoehe: 0.1, loesung: '100 Ω'}\n---\n",
         )
         .unwrap();
         let v = von(&doc).unwrap();
