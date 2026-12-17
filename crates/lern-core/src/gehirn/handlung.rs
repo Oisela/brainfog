@@ -333,6 +333,8 @@ pub struct Handlungen {
     /// Subjects without an exam date, said rather than guessed: there it runs without the exam
     /// phase and without the last calm days.
     pub hinweis: Option<String>,
+    /// Backward-fading stage per topic (#2123).
+    pub ausblend_stufe: BTreeMap<Id, AusblendStufe>,
 }
 
 /// [`nachpruefen_aus`] for the vault as of `jetzt`. `R` comes from the outlook
@@ -418,6 +420,14 @@ pub fn nachpruefen(
         })
         .collect();
     let (handlung, nachpruefen) = nachpruefen_aus(&knoten, &heute_dran);
+    let mut ausblend_stufe: BTreeMap<Id, AusblendStufe> = BTreeMap::new();
+    for f in &faecher {
+        for t in &f.themen {
+            if let Ok(tid) = t.id.parse::<Id>() {
+                ausblend_stufe.insert(tid, thema_ausblend_stufe(stand.themen.get(&tid)));
+            }
+        }
+    }
     Ok(Handlungen {
         handlung,
         nachpruefen,
@@ -427,6 +437,7 @@ pub fn nachpruefen(
                 ohne_datum.join(", ")
             )
         }),
+        ausblend_stufe,
     })
 }
 

@@ -648,6 +648,11 @@ impl Werkzeuge {
                 "thema": t,
                 "thema_id": id,
                 "thema_titel": tab.thema_titel,
+                "ausblend_stufe": h
+                    .ausblend_stufe
+                    .get(&id)
+                    .copied()
+                    .unwrap_or_else(|| gehirn::thema_ausblend_stufe(t)),
                 "knoten": knoten,
                 "tabelle": tab.zeilen,
                 "gesamt_knoten": tab.gesamt_knoten,
@@ -683,6 +688,11 @@ impl Werkzeuge {
                     "sitzt": stand.sitzt,
                     "anfang": stand.anfang,
                     "durchgerechnet": stand.durchgerechnet,
+                    "ausblend_stufe": h
+                        .ausblend_stufe
+                        .get(&stand.thema)
+                        .copied()
+                        .unwrap_or_else(|| gehirn::thema_ausblend_stufe(Some(stand))),
                     "wirkt": stand.wirkt,
                 }))
             })
@@ -1246,6 +1256,7 @@ mod tests {
         assert_eq!(leer["schwaechste"].as_array().unwrap().len(), 3);
         assert_eq!(leer["schwaechste"][0]["gewissheit"], "unbekannt");
         assert_eq!(leer["themen"][0]["vertrauen"], 0.0);
+        assert_eq!(leer["themen"][0]["ausblend_stufe"], "voll_beispiel");
         // No exam in the example: R = 0.5, nothing relevant, nothing to check, no error.
         assert_eq!(leer["schwaechste"][0]["handlung"], "in_ruhe");
         assert_eq!(leer["nachpruefen"], json!([]));
@@ -1270,6 +1281,7 @@ mod tests {
 
         let t = json(&w.lernstand(None, Some(THEMA), None, None).unwrap());
         assert_eq!(t["thema"]["thema"], THEMA);
+        assert_eq!(t["ausblend_stufe"], "voll_beispiel");
         assert_eq!(t["knoten"].as_array().unwrap().len(), 3);
         assert_eq!(t["tabelle"].as_array().unwrap().len(), 3);
         assert_eq!(t["anfang_allein"], "Anfang allein 0 von 0");
@@ -1282,6 +1294,7 @@ mod tests {
             &format!(
                 "{{\"art\":\"wb_ansatz\",\"brett\":\"B1\",\"plan\":\"P1\",\"schritt\":0,\"urteil\":\"allein\",\"hilfe\":0,\"thema\":\"{THEMA}\",\"t\":\"{heute}\"}}\n\
                  {{\"art\":\"wb_ansatz\",\"brett\":\"B1\",\"plan\":\"P1\",\"schritt\":1,\"urteil\":\"nach_hilfe\",\"hilfe\":1,\"thema\":\"{THEMA}\",\"t\":\"{heute}\"}}\n\
+                 {{\"art\":\"wb_teilaufgabe\",\"brett\":\"B1\",\"plan\":\"P1\",\"schritt\":0,\"teil\":0,\"hilfe\":1,\"thema\":\"{THEMA}\",\"t\":\"{heute}\"}}\n\
                  {{\"art\":\"wb_block\",\"brett\":\"B1\",\"block\":\"BL1\",\"kacheln\":[\"K1\"],\"erklaerart\":\"rechnen\",\"thema\":\"{THEMA}\",\"t\":\"{heute}\"}}\n\
                  {{\"art\":\"wb_feedback\",\"brett\":\"B1\",\"block\":\"BL1\",\"gut\":true,\"betrifft\":\"erklaerung\",\"t\":\"{heute}\"}}\n"
             ),
@@ -1289,6 +1302,7 @@ mod tests {
         let nach_titel = json(&w.lernstand(None, Some("Federpendel"), None, None).unwrap());
         assert_eq!(nach_titel["thema_id"], THEMA);
         assert_eq!(nach_titel["thema_titel"], "Federpendel");
+        assert_eq!(nach_titel["ausblend_stufe"], "letzter_schritt_fehlt");
         assert_eq!(nach_titel["anfang_allein"], "Anfang allein 1 von 2");
         assert!(nach_titel["was_wirkt"]
             .as_str()
@@ -1298,6 +1312,7 @@ mod tests {
         let f = json(&w.lernstand(Some("tm"), None, None, Some(1)).unwrap());
         assert_eq!(f["schwaechste"].as_array().unwrap().len(), 1);
         assert_eq!(f["themen"][0]["thema"], THEMA);
+        assert_eq!(f["themen"][0]["ausblend_stufe"], "letzter_schritt_fehlt");
         assert_eq!(f["verteilung"]["wackelig"], 1);
     }
 

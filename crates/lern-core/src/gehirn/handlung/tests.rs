@@ -308,3 +308,49 @@ fn topic_backward_fading_follows_worked_attempts_until_done_alone() {
     assert_eq!(LetzteZweiFehlen.offene_schritte(), Some(2));
     assert_eq!(FreieAufgabe.offene_schritte(), None);
 }
+
+#[test]
+fn nachpruefen_populates_ausblend_stufe_per_topic() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    let fach = objekte::create(&v, Typ::Fach, "Mechanik", None).unwrap();
+    let fach_id = fach.id().unwrap();
+    let fid = fach_id.to_string();
+    let thema = objekte::create(&v, Typ::Thema, "Federpendel", Some(fach_id)).unwrap();
+    let tid = thema.id().unwrap();
+    let jetzt = chrono::Local::now().fixed_offset();
+
+    let h = nachpruefen(&v, jetzt, Some(&fid)).unwrap();
+    assert_eq!(
+        h.ausblend_stufe.get(&tid),
+        Some(&AusblendStufe::VollBeispiel)
+    );
+
+    let t = jetzt.to_rfc3339();
+    std::fs::write(
+        v.path("sitzungen").join("test-2026-10.jsonl"),
+        format!(
+            "{{\"art\":\"wb_teilaufgabe\",\"plan\":\"P1\",\"schritt\":0,\"teil\":0,\"hilfe\":1,\"thema\":\"{tid}\",\"t\":\"{t}\"}}\n"
+        ),
+    )
+    .unwrap();
+    let h = nachpruefen(&v, jetzt, Some(&fid)).unwrap();
+    assert_eq!(
+        h.ausblend_stufe.get(&tid),
+        Some(&AusblendStufe::LetzterSchrittFehlt)
+    );
+
+    std::fs::write(
+        v.path("sitzungen").join("test-2026-10.jsonl"),
+        format!(
+            "{{\"art\":\"wb_teilaufgabe\",\"plan\":\"P1\",\"schritt\":0,\"teil\":0,\"hilfe\":1,\"thema\":\"{tid}\",\"t\":\"{t}\"}}\n\
+             {{\"art\":\"wb_teilaufgabe\",\"plan\":\"P1\",\"schritt\":0,\"teil\":1,\"hilfe\":0,\"thema\":\"{tid}\",\"t\":\"{t}\"}}\n"
+        ),
+    )
+    .unwrap();
+    let h = nachpruefen(&v, jetzt, Some(&fid)).unwrap();
+    assert_eq!(
+        h.ausblend_stufe.get(&tid),
+        Some(&AusblendStufe::FreieAufgabe)
+    );
+}
