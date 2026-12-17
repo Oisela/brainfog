@@ -94,6 +94,7 @@ pub mod pruefung_muendlich;
 pub mod quellenrang;
 pub mod quelltext;
 pub mod redemenge;
+pub mod rubrik;
 pub mod schreiben;
 pub mod schrittpruefung;
 pub mod skills;
