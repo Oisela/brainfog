@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use chrono::{DateTime, FixedOffset, Local, NaiveTime, SecondsFormat};
 use image::imageops::{self, FilterType};
 use image::{GrayImage, ImageFormat, ImageReader, Limits};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::atomic::{write_atomic, write_atomic_new};
@@ -369,6 +370,72 @@ fn png(bild: &GrayImage) -> Result<Vec<u8>> {
     bild.write_to(&mut out, ImageFormat::Png)
         .map_err(|e| Error::Rejected(format!("PNG schreiben: {e}")))?;
     Ok(out.into_inner())
+}
+
+/// One handwritten stroke, its points in page units; same shape as a board stroke, so old
+/// stroke data reads unchanged. With a time mark it points into a lecture recording.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Strich {
+    pub punkte: Vec<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breite: Option<f64>,
+    /// The recording the stroke was written during; none if the page has only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tonspur_id: Option<String>,
+    /// Milliseconds into that recording when the stroke began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_ms: Option<u64>,
+}
+
+/// The place in the recording a tap leads to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Tonstelle {
+    pub tonspur_id: Option<String>,
+    pub audio_ms: u64,
+}
+
+/// Distance from `p` to the segment `a`–`b`.
+fn abstand(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let laenge2 = dx * dx + dy * dy;
+    let t = if laenge2 > 0.0 {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / laenge2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+}
+
+/// Tap on the page (like Notability): the recording place of the nearest stroke with a time
+/// mark whose line passes within `radius`. On a tie the earlier stroke wins.
+pub fn tonstelle_fuer_punkt(striche: &[Strich], x: f64, y: f64, radius: f64) -> Option<Tonstelle> {
+    let mut best: Option<(f64, &Strich)> = None;
+    for s in striche.iter().filter(|s| s.audio_ms.is_some()) {
+        let d = match s.punkte.as_slice() {
+            [] => continue,
+            [p] => abstand([x, y], *p, *p),
+            ps => ps
+                .windows(2)
+                .map(|w| abstand([x, y], w[0], w[1]))
+                .fold(f64::INFINITY, f64::min),
+        };
+        if d <= radius && best.is_none_or(|(b, _)| d < b) {
+            best = Some((d, s));
+        }
+    }
+    best.map(|(_, s)| Tonstelle {
+        tonspur_id: s.tonspur_id.clone(),
+        audio_ms: s.audio_ms.unwrap_or_default(),
+    })
+}
+
+/// The strokes begun in `[von_ms, bis_ms)` of the recording, in page order: what to highlight
+/// while it plays. Half-open, so consecutive windows never show a stroke twice.
+pub fn striche_im_zeitfenster(striche: &[Strich], von_ms: u64, bis_ms: u64) -> Vec<&Strich> {
+    striche
+        .iter()
+        .filter(|s| s.audio_ms.is_some_and(|t| von_ms <= t && t < bis_ms))
+        .collect()
 }
 
 #[cfg(test)]
@@ -768,5 +835,75 @@ mod tests {
             !leer_home.contains("geheimkonto-nicht-vorhanden"),
             "{leer_home}"
         );
+    }
+
+    fn mit_ton(punkte: Vec<[f64; 2]>, audio_ms: Option<u64>) -> Strich {
+        Strich {
+            punkte,
+            breite: None,
+            tonspur_id: audio_ms.map(|_| "vo-03".into()),
+            audio_ms,
+        }
+    }
+
+    #[test]
+    fn old_strokes_without_audio_still_read_and_write_the_same() {
+        let alt = r#"{"punkte":[[1.0,2.0],[3.0,4.0]],"breite":2.0}"#;
+        let s: Strich = serde_json::from_str(alt).unwrap();
+        assert_eq!((s.tonspur_id.as_deref(), s.audio_ms), (None, None));
+        assert_eq!(serde_json::to_string(&s).unwrap(), alt);
+        let neu: Strich =
+            serde_json::from_str(r#"{"punkte":[[0,0]],"tonspur_id":"vo-03","audio_ms":61250}"#)
+                .unwrap();
+        assert_eq!(neu.audio_ms, Some(61_250));
+    }
+
+    #[test]
+    fn a_tap_finds_the_nearest_timed_stroke_within_the_radius() {
+        let striche = vec![
+            // Nearer, but without a time mark: ignored.
+            mit_ton(vec![[10.0, 10.0], [20.0, 10.0]], None),
+            mit_ton(vec![[0.0, 20.0], [100.0, 20.0]], Some(5_000)),
+            mit_ton(vec![[0.0, 30.0], [100.0, 30.0]], Some(9_000)),
+        ];
+        // Between two points of a line: the segment counts, not only its points.
+        let t = tonstelle_fuer_punkt(&striche, 50.0, 23.0, 5.0).unwrap();
+        assert_eq!(
+            t,
+            Tonstelle {
+                tonspur_id: Some("vo-03".into()),
+                audio_ms: 5_000
+            }
+        );
+        assert_eq!(
+            tonstelle_fuer_punkt(&striche, 50.0, 28.0, 5.0).map(|t| t.audio_ms),
+            Some(9_000)
+        );
+        assert_eq!(tonstelle_fuer_punkt(&striche, 15.0, 10.0, 5.0), None);
+        assert_eq!(tonstelle_fuer_punkt(&striche, 50.0, 60.0, 5.0), None);
+        assert_eq!(tonstelle_fuer_punkt(&[], 0.0, 0.0, 5.0), None);
+        // A single point is a stroke too (a dot).
+        let punkt = [mit_ton(vec![[5.0, 5.0]], Some(1))];
+        assert_eq!(
+            tonstelle_fuer_punkt(&punkt, 6.0, 5.0, 2.0).map(|t| t.audio_ms),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn the_time_window_holds_the_strokes_written_in_it() {
+        let striche = vec![
+            mit_ton(vec![[0.0, 0.0]], Some(1_000)),
+            mit_ton(vec![[0.0, 0.0]], None),
+            mit_ton(vec![[0.0, 0.0]], Some(2_000)),
+            mit_ton(vec![[0.0, 0.0]], Some(3_000)),
+        ];
+        let ms = |v: Vec<&Strich>| v.iter().map(|s| s.audio_ms).collect::<Vec<_>>();
+        assert_eq!(
+            ms(striche_im_zeitfenster(&striche, 1_000, 3_000)),
+            [Some(1_000), Some(2_000)]
+        );
+        assert!(striche_im_zeitfenster(&striche, 3_001, 9_000).is_empty());
+        assert!(striche_im_zeitfenster(&striche, 3_000, 1_000).is_empty());
     }
 }
