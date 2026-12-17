@@ -10,7 +10,9 @@
 
 pub mod audio;
 pub mod endpunkt;
+pub mod formel;
 pub mod geraete;
+pub mod lesespur;
 pub mod live;
 pub mod modell;
 #[cfg(feature = "parakeet")]
@@ -23,6 +25,12 @@ use std::path::Path;
 #[cfg(feature = "parakeet")]
 use std::sync::OnceLock;
 
+pub use formel::{
+    formel_sprechtext, formel_teilstuecke, hinaus, hinein, naechster_teil, voriger_teil, FormelTeil,
+};
+pub use lesespur::{
+    aktives_wort_bei, geschaetzte_dauer_ms, lesespur_berechnen, ProviderMarke, WortMarke,
+};
 use modell::ModellVariante;
 #[cfg(feature = "parakeet")]
 pub use parakeet::Parakeet;
