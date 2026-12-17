@@ -52,6 +52,27 @@ fn beleg_siegel_anhaengen(
     }
 }
 
+fn vorrechnen_siegel_anhaengen(
+    out: &mut serde_json::Value,
+    siegel: Option<&PruefSiegel>,
+    in_hinweis: bool,
+) {
+    let Some(s) = siegel else { return };
+    out["pruef_siegel"] = json!(s);
+    if let Some(grund) = s.falsch_grund() {
+        let warnung = format!(
+            "Achtung (deterministische Schrittprüfung): {grund} Bitte prüfe den \
+             vorgerechneten Schritt, bevor du ihn weitergibst."
+        );
+        if in_hinweis {
+            if let Some(alt) = out["hinweis"].as_str() {
+                out["hinweis"] = json!(format!("{alt} {warnung}"));
+            }
+        }
+        out["warnung"] = json!(warnung);
+    }
+}
+
 impl Werkzeuge {
     pub fn tutor_anleitung(&self, modus: Option<&str>) -> ToolResult {
         self.tutor_anleitung_fuer_cortex(modus, None)
@@ -355,23 +376,14 @@ impl Werkzeuge {
             .then(|| pruefe_rechenschritt_pflicht(&[probe.text.as_str()], None));
         if w.trocken {
             let mut out = json!({ "gespeichert": false, "trocken": true, "hilfe": probe.hilfe });
-            if let Some(s) = &siegel {
-                out["pruef_siegel"] = json!(s);
-                if let Some(grund) = s.falsch_grund() {
-                    out["warnung"] = json!(format!(
-                        "Achtung (deterministische Schrittprüfung): {grund} Bitte prüfe den \
-                         vorgerechneten Schritt, bevor du ihn weitergibst."
-                    ));
-                }
-            }
+            vorrechnen_siegel_anhaengen(&mut out, siegel.as_ref(), false);
             return pretty(&out);
         }
         self.uebung_spur(werkzeug, Some(h.aufgabe.clone()), w)?;
         let g = gefuehrt::helfen(&self.vault, h, false).map_err(fehler)?;
-        let mut hinweis = "Gib ihm nur diesen Text, nicht mehr. `hilfe` ist, was ein Beleg zu \
-                           dieser Aufgabe jetzt mindestens trägt; `beleg_melden` mit `aufgabe` \
-                           setzt es selbst."
-            .to_string();
+        let hinweis = "Gib ihm nur diesen Text, nicht mehr. `hilfe` ist, was ein Beleg zu \
+                       dieser Aufgabe jetzt mindestens trägt; `beleg_melden` mit `aufgabe` \
+                       setzt es selbst.";
         let mut out = json!({
             "gespeichert": true,
             "sitzung": g.sitzung,
@@ -380,19 +392,7 @@ impl Werkzeuge {
             "hilfe": g.hilfe,
             "hinweis": hinweis,
         });
-        if let Some(s) = &siegel {
-            out["pruef_siegel"] = json!(s);
-            if let Some(grund) = s.falsch_grund() {
-                let warnung = format!(
-                    "Achtung (deterministische Schrittprüfung): {grund} Bitte prüfe den \
-                     vorgerechneten Schritt, bevor du ihn weitergibst."
-                );
-                hinweis.push(' ');
-                hinweis.push_str(&warnung);
-                out["hinweis"] = json!(hinweis);
-                out["warnung"] = json!(warnung);
-            }
-        }
+        vorrechnen_siegel_anhaengen(&mut out, siegel.as_ref(), true);
         pretty(&out)
     }
 

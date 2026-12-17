@@ -1696,7 +1696,8 @@ mod tests {
     /// 0.8.40 FB2269 added `schritte` to `rechnen` and the rule to use it for A→B (~110 tokens).
     /// #2352 added optional `fehlkonzept` and `fehlkonzept_zeile` to `beleg_melden` (~65 tokens).
     /// #2343 added the speak-first rule for Vorlesen AN to `grundsatz.md` and the checklist (~45 tokens).
-    const GRENZE_BRETT: usize = 18_750;
+    /// 0.8.38 FL1A added optional `rechenschritt` to `beleg_melden` (~25 tokens).
+    const GRENZE_BRETT: usize = 18_785;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.

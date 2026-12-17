@@ -90,6 +90,22 @@ pub(super) fn erste_abweichung(zeilen: &[&Zeile], seine: &[String]) -> Option<us
     None
 }
 
+/// True if a prepared sheet exists for the current part and the learner's first line already
+/// parts from it (wrong starting equation, even when subsequent algebra is internally valid).
+pub fn hat_ansatz_abweichung(vault: &Vault, brett: &str, formeln: &[String]) -> bool {
+    let Ok((l, _)) = laufende(vault, brett) else {
+        return false;
+    };
+    let Ok((s, t)) = begonnen(&l) else {
+        return false;
+    };
+    let Ok(Some(b)) = vorab(vault, brett) else {
+        return false;
+    };
+    let zeilen = loesung::teil_zeilen(&b, &l, s, t, false);
+    erste_abweichung(&zeilen, formeln) == Some(0)
+}
+
 /// His result is off: the code compares his lines with the prepared ones of the part and
 /// names the first that differs (`rechenfehler`, with its index in the part). The tutor only
 /// points at it; nothing is uncovered or replaced.

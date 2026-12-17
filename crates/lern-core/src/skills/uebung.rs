@@ -15,6 +15,7 @@ fn schema_beleg() -> Value {
             "fehler": {"type": "string", "enum": ["verstaendnis", "fluechtig"]},
             "fehlkonzept": {"type": "string", "enum": ["vorzeichen", "einheit", "unzulaessige_naeherung", "bezugssystem", "faktor", "grenzen", "konzept"]},
             "fehlkonzept_zeile": {"type": "string", "description": "fehlerhafte Zeile (≤200 Z.)"},
+            "rechenschritt": {"type": "string", "description": "Rechenschritt oder Kette (`von -> nach`)"},
             "sitzung": {"type": "string", "description": "aus dem ersten `beleg_melden`; beim ersten weglassen"},
             "aufgabe": {"type": "string", "description": "`aufgabe.id` aus `aufgabe_stellen`, wenn es um sie ging"},
             "trocken": trocken(),

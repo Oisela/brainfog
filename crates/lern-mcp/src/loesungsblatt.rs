@@ -239,7 +239,7 @@ impl Werkzeuge {
         let formeln: Vec<String> = feld(e, "formeln")?.ok_or("Fehler: `formeln` fehlt.")?;
         let refs: Vec<&str> = formeln.iter().map(String::as_str).collect();
         let siegel = pruefe_rechenschritt_pflicht(&refs, None);
-        if siegel.ist_richtig() {
+        if siegel.ist_richtig() && !uebung::hat_ansatz_abweichung(&self.vault, &brett, &formeln) {
             let hinweis =
                 "Deterministische Prüfung stuft den Schritt als äquivalent/richtig ein — \
                            bitte erst prüfen, bevor ein Rechenfehler geloggt wird.";

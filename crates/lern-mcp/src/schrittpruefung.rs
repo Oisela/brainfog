@@ -65,13 +65,11 @@ pub fn pruefe_rechenschritt_pflicht(
     let refs: Vec<&str> = extrahiert.iter().map(String::as_str).collect();
     match pruefe_kette_stufe2(&refs, kontext) {
         PruefUrteil::Korrekt => {
-            if refs.len() >= 2 || kontext.is_some() || ist_eigenstaendig_pruefbar(refs[0]) {
+            if refs.len() >= 2 || ist_eigenstaendig_pruefbar(refs[0]) {
                 PruefSiegel::GeprueftRichtig
             } else {
                 PruefSiegel::Ungeprueft {
-                    grund:
-                        "Einzelne symbolische Gleichung ohne Vorgängerschritt oder Fach-Kontext."
-                            .into(),
+                    grund: "Einzelne symbolische Gleichung ohne Vorgängerschritt.".into(),
                 }
             }
         }
@@ -91,32 +89,33 @@ pub fn pruefe_rechenschritt_pflicht(
     }
 }
 
-/// Extracts candidate math steps from raw inputs, splitting on newlines, transformation arrows,
-/// and inline `$...$` segments while skipping plain prose.
+/// Extracts candidate math steps from raw inputs, splitting on newlines and transformation arrows,
+/// unwrapping standalone `$...$` / `$$...$$` segments, and skipping plain prose (including prose
+/// sentences with embedded inline `$...$` formulas).
 fn extrahiere_schritte(roh: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     for eintrag in roh {
-        for teil in teile_umformungen(eintrag) {
+        let basis = entpacke_einzel_dollar_formel(eintrag).unwrap_or(eintrag);
+        for teil in teile_umformungen(basis) {
             let getrimmt = teil.trim();
             if getrimmt.is_empty() {
                 continue;
             }
-            if let Some(formeln) = extrahiere_dollar_formeln(getrimmt) {
-                for f in formeln {
-                    for unter in teile_umformungen(&f) {
-                        let u = unter.trim();
-                        if !u.is_empty() && !ist_prosa(u) {
-                            out.push(u.to_string());
-                        }
-                    }
-                }
+            let kandidat = if getrimmt.contains('$') {
+                // Only unwrap segments that are a standalone `$...$` / `$$...$$` formula;
+                // prose with embedded inline formulas stays `Ungeprueft`.
+                let Some(formel) = entpacke_einzel_dollar_formel(getrimmt) else {
+                    continue;
+                };
+                formel
+            } else {
+                getrimmt
+            };
+            if ist_prosa(kandidat) {
                 continue;
             }
-            if ist_prosa(getrimmt) {
-                continue;
-            }
-            if hat_mathe_zeichen(getrimmt) {
-                out.push(getrimmt.to_string());
+            if hat_mathe_zeichen(kandidat) {
+                out.push(kandidat.to_string());
             }
         }
     }
@@ -147,38 +146,20 @@ fn teile_umformungen(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Extracts `$...$` or `$$...$$` math blocks if at least one paired block exists.
-fn extrahiere_dollar_formeln(text: &str) -> Option<Vec<String>> {
-    if !text.contains('$') {
+/// Unwraps a segment if and only if it is a single standalone `$...$` or `$$...$$` block
+/// (ignoring optional trailing sentence punctuation). Returns `None` for prose with inline math.
+fn entpacke_einzel_dollar_formel(text: &str) -> Option<&str> {
+    let getrimmt = text.trim().trim_end_matches(['.', ',', ';']).trim();
+    let inhalt = if let Some(rest) = getrimmt.strip_prefix("$$") {
+        rest.strip_suffix("$$")?
+    } else {
+        getrimmt.strip_prefix('$')?.strip_suffix('$')?
+    };
+    if inhalt.contains('$') {
         return None;
     }
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    let mut out = Vec::new();
-    while i < bytes.len() {
-        if bytes[i] == b'$' {
-            let doppelt = i + 1 < bytes.len() && bytes[i + 1] == b'$';
-            let start = i + if doppelt { 2 } else { 1 };
-            let ende = if doppelt {
-                text[start..].find("$$").map(|p| start + p)
-            } else {
-                text[start..].find('$').map(|p| start + p)
-            };
-            let Some(ende) = ende else { break };
-            let inhalt = text[start..ende].trim();
-            if !inhalt.is_empty() {
-                out.push(inhalt.to_string());
-            }
-            i = ende + if doppelt { 2 } else { 1 };
-        } else {
-            i += 1;
-        }
-    }
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+    let sauber = inhalt.trim();
+    (!sauber.is_empty()).then_some(sauber)
 }
 
 fn hat_mathe_zeichen(s: &str) -> bool {
@@ -238,10 +219,32 @@ fn ist_mathe_oder_einheit(wort: &str) -> bool {
             | "ohm"
             | "min"
             | "max"
+            | "alpha"
+            | "beta"
+            | "gamma"
+            | "delta"
+            | "epsilon"
+            | "varepsilon"
+            | "zeta"
+            | "eta"
+            | "theta"
+            | "iota"
+            | "kappa"
+            | "lambda"
+            | "rho"
+            | "sigma"
+            | "tau"
+            | "phi"
+            | "varphi"
+            | "chi"
+            | "psi"
+            | "omega"
+            | "hbar"
     )
 }
 
-/// True if a single equation can be verified on its own (pure numeric/SI or Level-2 calculus).
+/// True if a single equation can be verified numerically on its own (pure numbers/constants/functions
+/// or Level-2 calculus), without free algebraic variables or unit symbols.
 fn ist_eigenstaendig_pruefbar(s: &str) -> bool {
     if s.contains('≈')
         || s.contains("diff(")
@@ -255,14 +258,20 @@ fn ist_eigenstaendig_pruefbar(s: &str) -> bool {
     if !hat_ziffer {
         return false;
     }
-    // Check whether any identifier looks like a free algebraic variable (not a basic SI unit/fn).
+    // Reject any free variable or unit symbol: Level 1 skips numerical evaluation when free
+    // identifiers remain in a single equation.
     let mut i = 0;
     let chars: Vec<char> = s.chars().collect();
     while i < chars.len() {
         if chars[i] == '\\' {
             i += 1;
+            let start = i;
             while i < chars.len() && chars[i].is_ascii_alphabetic() {
                 i += 1;
+            }
+            let cmd: String = chars[start..i].iter().collect();
+            if !cmd.is_empty() && !ist_erlaubter_latex_befehl(&cmd) {
+                return false;
             }
             continue;
         }
@@ -272,7 +281,7 @@ fn ist_eigenstaendig_pruefbar(s: &str) -> bool {
                 i += 1;
             }
             let ident: String = chars[start..i].iter().collect();
-            if !ist_bekannte_konstante_oder_einheit(&ident) {
+            if !ist_bekannte_konstante_oder_funktion(&ident) {
                 return false;
             }
         } else {
@@ -282,38 +291,29 @@ fn ist_eigenstaendig_pruefbar(s: &str) -> bool {
     true
 }
 
-fn ist_bekannte_konstante_oder_einheit(ident: &str) -> bool {
+fn ist_bekannte_konstante_oder_funktion(ident: &str) -> bool {
     matches!(
         ident,
-        "pi" | "e"
-            | "sin"
-            | "cos"
-            | "tan"
-            | "exp"
-            | "ln"
-            | "log"
-            | "sqrt"
-            | "abs"
-            | "m"
-            | "s"
-            | "kg"
-            | "g"
-            | "N"
-            | "J"
-            | "W"
-            | "Pa"
-            | "Hz"
-            | "K"
-            | "A"
-            | "V"
-            | "C"
-            | "T"
-            | "mol"
-            | "cm"
-            | "mm"
-            | "km"
-            | "ms"
+        "pi" | "e" | "sin" | "cos" | "tan" | "exp" | "ln" | "log" | "sqrt" | "abs"
     )
+}
+
+fn ist_erlaubter_latex_befehl(cmd: &str) -> bool {
+    ist_bekannte_konstante_oder_funktion(cmd)
+        || matches!(
+            cmd,
+            "frac"
+                | "dfrac"
+                | "tfrac"
+                | "cdot"
+                | "times"
+                | "div"
+                | "left"
+                | "right"
+                | "approx"
+                | "quad"
+                | "qquad"
+        )
 }
 
 #[cfg(test)]
@@ -662,5 +662,155 @@ mod tests {
             "{falsch}"
         );
         assert!(falsch["warnung"].as_str().is_some(), "{falsch}");
+    }
+
+    #[test]
+    fn einzelgleichung_mit_einheiten_oder_kontext_nicht_geprueft_richtig() {
+        for expr in ["10 m = 5 m", "2 kg = 999 kg", "10 N = 5 N", "g = 0"] {
+            let s = pruefe_rechenschritt_pflicht(&[expr], None);
+            assert!(
+                matches!(s, PruefSiegel::Ungeprueft { .. }),
+                "{expr} muss Ungeprueft sein: {s:?}"
+            );
+        }
+        assert!(!pruefe_rechenschritt_pflicht(&["T = 100 K"], None).ist_richtig());
+
+        let ctx = MatheKontext::standard_si();
+        let s_ctx = pruefe_rechenschritt_pflicht(&["F = 999 * m * a"], Some(&ctx));
+        assert!(
+            matches!(s_ctx, PruefSiegel::Ungeprueft { .. }),
+            "Einzelgleichung mit Fach-Kontext darf nicht GeprueftRichtig sein: {s_ctx:?}"
+        );
+    }
+
+    #[test]
+    fn prosa_mit_mehreren_inline_formeln_ergibt_ungeprueft() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use serde_json::json as j;
+
+        for text in [
+            "Gegeben sind $m = 2$ und $a = 3$.",
+            "Für $t = 0$ gilt $x = 5$.",
+            "$m = 2$ und $a = 3$",
+        ] {
+            let s = pruefe_rechenschritt_pflicht(&[text], None);
+            assert!(
+                matches!(s, PruefSiegel::Ungeprueft { .. }),
+                "{text} muss Ungeprueft sein: {s:?}"
+            );
+        }
+
+        // Auch im echten loesungsblatt_schreiben-Pfad als Satz-Zeile.
+        let (_d, w, brett) = offene_uebung();
+        let wu = Wunsch::default();
+        w.zeile_angesagt(
+            &j!({"brett": brett, "satz": "Gegeben sind $m = 2$ und $a = 3$."}),
+            &wu,
+        )
+        .unwrap();
+        let out = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "sprache": "de",
+                    "abschnitt": {"art": "gegeben", "aufgabe": "1", "teil": "a"},
+                    "zeile": {
+                        "art": "satz",
+                        "text": "Gegeben sind $m = 2$ und $a = 3$.",
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(out["pruef_siegel"]["status"], "ungeprueft", "{out}");
+        assert!(out["warnung"].is_null(), "{out}");
+    }
+
+    #[test]
+    fn griechische_variablen_werden_nicht_als_prosa_verworfen() {
+        let falsch = pruefe_rechenschritt_pflicht(&["phi = omega * t", "omega = phi * t"], None);
+        assert!(
+            matches!(falsch, PruefSiegel::GeprueftFalsch { .. }),
+            "Falsche Umformung mit griechischen Variablen muss GeprueftFalsch sein: {falsch:?}"
+        );
+        let richtig = pruefe_rechenschritt_pflicht(&["phi = omega * t", "omega = phi / t"], None);
+        assert_eq!(richtig, PruefSiegel::GeprueftRichtig);
+    }
+
+    #[test]
+    fn app_tutor_beleg_schema_enthaelt_rechenschritt() {
+        let skills = lern_core::skills::waehle(lern_core::skills::FREI);
+        let beleg = lern_core::skills::werkzeuge_von(&skills)
+            .into_iter()
+            .find(|w| w.name == "beleg_melden")
+            .expect("beleg_melden im App-Tutor-Schema");
+        let schema = beleg.def().schema;
+        assert_eq!(
+            schema["properties"]["rechenschritt"]["type"], "string",
+            "{schema}"
+        );
+    }
+
+    #[test]
+    fn uebung_rechenfehler_blockiert_nicht_bei_falschem_ansatz_gegen_loesungsblatt() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use lern_core::bretter::uebung;
+        use serde_json::json as j;
+
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::write(drive.path().join("Blatt 1.pdf"), "%PDF").unwrap();
+        let vid = lern_core::dateien::einrichten(w.vault(), drive.path())
+            .unwrap()
+            .id;
+        lern_core::dateien::einlesen(w.vault(), vid).unwrap();
+        let blatt = lern_core::dateien::dateien(w.vault(), vid).unwrap()[0]
+            .kennung
+            .to_string();
+        let wunsch: uebung::UebungWunsch =
+            serde_json::from_value(j!({"blatt": blatt, "theorie_zuerst": false, "selbst": false}))
+                .unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let antwort = "Titel: Blatt 1\n\
+            1. Aufgabe 1: Mechanik\n   - a) Berechne a\n\n\
+            Aufgabe 1: F, m gegeben.\n\
+            ```loesung\n\
+            {\"sprache\": \"de\", \"abschnitte\": [\
+              {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Ansatz\", \"zeilen\": [\
+                {\"art\": \"formel\", \"formel\": \"$F = m \\\\cdot a$\", \"schicht\": \"ansatz\"},\
+                {\"art\": \"ergebnis\", \"formel\": \"$a = F / m$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}\
+              ]}\
+            ]}\n\
+            ```\n";
+        let p = uebung::plan_fuer(w.vault(), &wunsch, antwort).unwrap();
+        let brett = uebung::beginne(w.vault(), &wunsch, &p, jetzt)
+            .unwrap()
+            .kopf
+            .id;
+        uebung::weiter(w.vault(), &brett, jetzt).unwrap();
+
+        // Falscher Ansatz (F = m + a), aber algebraisch korrekt umgeformt (a = F - m):
+        // darf den Abgleich gegen das vorbereitete Lösungsblatt nicht blockieren.
+        let out = json(
+            &w.uebung_rechenfehler(
+                &j!({
+                    "brett": brett,
+                    "formeln": ["$F = m + a$", "$a = F - m$"]
+                }),
+                &Wunsch::default(),
+            )
+            .unwrap(),
+        );
+        assert!(
+            out["auftrag"]
+                .as_str()
+                .is_some_and(|s| s.contains("Zeile 1 dieser Teilaufgabe")),
+            "Ansatz-Abweichung in Zeile 1 muss gemeldet werden: {out}"
+        );
     }
 }
