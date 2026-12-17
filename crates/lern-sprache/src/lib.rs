@@ -10,6 +10,7 @@
 
 pub mod audio;
 pub mod endpunkt;
+pub mod gemini_transcribe;
 pub mod geraete;
 pub mod live;
 pub mod modell;
