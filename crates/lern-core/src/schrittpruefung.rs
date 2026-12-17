@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 use crate::cortex::mathe::einzel_einheit;
 pub use crate::cortex::{Dimension, Einheitensystem, MatheKontext, SymbolBedeutung};
 
+mod stufe2;
+pub use stufe2::{pruefe_kette_stufe2, pruefe_mit_sympy, SympyUrteil};
+
 /// Maximum AST recursion depth to guard against malicious or deeply nested input.
 const MAX_TIEFE: usize = 64;
 /// Maximum byte length of a single step expression.
@@ -384,6 +387,11 @@ const UNENTSCHEIDBAR_ZEICHEN: &[&str] = &[
     "∂",
     "∇",
     "∞",
+    // SymPy-style calculus calls are for Level 2 (`stufe2`).
+    "diff(",
+    "integrate(",
+    "limit(",
+    "series(",
 ];
 
 fn enthaelt_latex_befehl(text: &str, befehl: &str) -> bool {
