@@ -111,11 +111,23 @@ def pruefe(schritte):
                 else:
                     return dict(urteil="unbekannt", grund=f"Schritt {i}: mehr als ein Gleichheitszeichen.")
             vergleiche = naeherung if op == "≈" else gleich
-            if links is not None and (op == "≈" or KALKUEL.search(roh) or not (links - rechts).free_symbols):
-                u = vergleiche(links, rechts)  # the step is a claim on its own (diff, limit, ≈, numbers)
+            gleiche_seite = (
+                vorher is not None and links is not None and vorher[0] is not None
+                and sp.simplify(links - vorher[0]) == 0
+            )
+            # A step is a claim on its own (diff, limit, ≈, numbers) unless its lhs is just the target variable.
+            eigen = links is not None and (
+                KALKUEL.search(teile[0])
+                or ((op == "≈" or not (links - rechts).free_symbols)
+                    and (not links.is_Symbol or links in rechts.free_symbols))
+            )
+            if gleiche_seite:
+                u = vergleiche(vorher[1], rechts)
+            elif eigen:
+                u = vergleiche(links, rechts)
             elif vorher is None:
                 u = True
-            elif links is None or vorher[0] is None or sp.simplify(links - vorher[0]) == 0:
+            elif links is None or vorher[0] is None:
                 u = vergleiche(vorher[1], rechts)
             else:
                 u = None

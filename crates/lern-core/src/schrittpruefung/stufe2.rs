@@ -86,6 +86,7 @@ pub fn pruefe_mit_sympy(schritte: &[&str]) -> SympyUrteil {
     }
     let mut cmd = Command::new("python3");
     cmd.args(["-I", "-c", SKRIPT]);
+    crate::sync::ohne_konsole(&mut cmd);
     let eingabe = serde_json::json!({ "schritte": schritte }).to_string();
     match fuehre_aus(cmd, &eingabe, FRIST) {
         Ok(ausgabe) => lies_antwort(&ausgabe),
@@ -114,10 +115,11 @@ fn pruefe_eingabe(schritte: &[&str]) -> Result<(), String> {
         if s.contains("__") {
             return Err(format!("Schritt {i} enthält `__`."));
         }
-        let b = s.as_bytes();
-        if b.windows(2)
-            .any(|w| w[0] == b'.' && (w[1].is_ascii_alphabetic() || w[1] == b'_'))
-        {
+        // Python also reads `x. func` as attribute access, so skip blanks after the dot.
+        if s.split('.').skip(1).any(|t| {
+            t.trim_start_matches(' ')
+                .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        }) {
             return Err(format!("Schritt {i} greift auf ein Attribut zu."));
         }
         if let Some(n) = s
@@ -215,6 +217,7 @@ mod tests {
             "x + eval(y)",
             "lambda x: x",
             "x.func",
+            "x. func",
             "x; y",
             "\\int x dx",
             "x # y",
@@ -301,6 +304,9 @@ mod tests {
             &["sin(x) ≈ x"],
             &["cos(x) ≈ 1 - x^2/2"],
             &["F = -m*g*sin(phi)", "≈ -m*g*phi"],
+            &["F = -m*g*sin(phi)", "F ≈ -m*g*phi"],
+            &["v = diff(t^2, t)", "v = 2*t"],
+            &["W = integrate(2*x, x)", "W = x^2 + C"],
         ] {
             assert_eq!(
                 pruefe_kette_stufe2(kette, None),
@@ -322,6 +328,7 @@ mod tests {
             (&["limit(sin(x)/x, x, 0) = 0"], 0),
             (&["sin(x) ≈ 2*x"], 0),
             (&["cos(x) ≈ 1 - x^2"], 0),
+            (&["v = diff(t^2, t)", "v = t"], 1),
         ] {
             match pruefe_kette_stufe2(kette, None) {
                 PruefUrteil::Fehler(b) => {
