@@ -197,6 +197,8 @@ pub struct LiveState {
     vorlauf: Mutex<HashMap<(String, String), VorlaufEintrag>>,
     /// Device-local per-round latency and audio diagnostics (0.8.14, LV1).
     messung: Arc<LiveMessung>,
+    /// True while Silero VAD + Smart Turn v3 ONNX files are being fetched in the background.
+    endpunkt_laedt: Arc<AtomicBool>,
 }
 
 /// One sentence as ElevenLabs sent it: 16-bit samples at [`STIMME_RATE`].
@@ -404,7 +406,6 @@ fn melde_teil(
     text: String,
     melde: &mut dyn FnMut(Meldung),
 ) {
-    ohr.setze_teiltext(&text);
     melde_beginn(ohr, satz, ausloeser, &text, melde);
     if ohr.bestaetigt() {
         melde(Meldung::Teil { text });
@@ -561,6 +562,7 @@ pub(crate) async fn hoere_scribe<F, L>(
         aufnahme,
         regeln,
         erkennung,
+        None,
         ende,
         satz,
         vault,
@@ -579,6 +581,7 @@ async fn hoere_scribe_mit<F, L>(
     mut aufnahme: Box<dyn Aufnahme>,
     regeln: Regeln,
     erkennung: Erkennung,
+    turn_pruefer: Option<lern_sprache::endpunkt::TurnPruefer>,
     ende: Arc<AtomicBool>,
     satz: Satz,
     vault: Vault,
@@ -616,6 +619,9 @@ async fn hoere_scribe_mit<F, L>(
     });
 
     let mut ohr = Ohr::neu(regeln, erkennung);
+    if let Some(pruefer) = turn_pruefer {
+        ohr = ohr.mit_turn_pruefer(pruefer);
+    }
     let mut praefix = String::new();
     let mut letztes_teil = String::new();
     let mut lokal: Option<Box<dyn Erkenner + Send>> = None;
@@ -942,6 +948,35 @@ async fn hoere_scribe_mit<F, L>(
 }
 
 #[cfg(feature = "sprache")]
+fn endpunkt_holen_wenn_fehlt(basis: std::path::PathBuf, laedt: Arc<AtomicBool>) {
+    if lern_sprache::modell::endpunkt_vorhanden(&basis) || laedt.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        struct Waechter(Arc<AtomicBool>);
+        impl Drop for Waechter {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _waechter = Waechter(laedt);
+        let ordner = basis.join(lern_sprache::modell::NAME_ENDPUNKT);
+        let abbruch = AtomicBool::new(false);
+        let _ = crate::sprache::modell_holen(
+            &ordner,
+            &lern_sprache::modell::DATEIEN_ENDPUNKT,
+            &abbruch,
+            |_| {},
+            |url, ziel| {
+                let abbruch = &abbruch;
+                async move { lern_ki_http::lade_datei(&url, &ziel, abbruch, |_| {}).await }
+            },
+        )
+        .await;
+    });
+}
+
+#[cfg(feature = "sprache")]
 #[allow(clippy::too_many_arguments)]
 async fn starte_lokal(
     variante: lern_sprache::modell::ModellVariante,
@@ -953,21 +988,32 @@ async fn starte_lokal(
     messung: Option<MessKontext>,
     kanal: Channel<Meldung>,
 ) -> Result<(), String> {
+    let endpunkt_ordner = ordner
+        .parent()
+        .map(|b| b.join(lern_sprache::modell::NAME_ENDPUNKT));
     let geladen = tauri::async_runtime::spawn_blocking(move || {
-        lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())
+        let erkenner = lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())?;
+        let endpunkt = endpunkt_ordner
+            .as_deref()
+            .map(lern_sprache::endpunkt::laden_oder_rueckfall)
+            .unwrap_or_else(|| (live::earshot(), None));
+        Ok((erkenner, endpunkt))
     })
     .await
     .map_err(|e| e.to_string())
     .and_then(|r| r);
-    let gestartet = geladen.and_then(|e| Ok((e, sprache.mikrofon.starte()?)));
-    let (mut erkenner, aufnahme) = match gestartet {
+    let gestartet = geladen.and_then(|(e, ep)| Ok((e, ep, sprache.mikrofon.starte()?)));
+    let (mut erkenner, (vad, turn_pruefer), aufnahme) = match gestartet {
         Ok(x) => x,
         Err(e) => {
             ende.store(true, Ordering::SeqCst);
             return Err(e);
         }
     };
-    let ohr = Ohr::neu(regeln, live::earshot());
+    let mut ohr = Ohr::neu(regeln, vad);
+    if let Some(pruefer) = turn_pruefer {
+        ohr = ohr.mit_turn_pruefer(pruefer);
+    }
     std::thread::spawn(move || {
         hoere(aufnahme, ohr, erkenner.as_mut(), &ende, &satz, &mut |m| {
             melde_mit_messung(m, &messung, true, &kanal);
@@ -994,6 +1040,9 @@ pub async fn live_start(
 ) -> Result<(), String> {
     // Subject words cost extra at Scribe: only with his switch (0.8.14, ST1).
     let mit_woertern = fachwoerter.unwrap_or(false);
+    let basis = crate::sprache::sprache_basis(&app)?;
+    endpunkt_holen_wenn_fehlt(basis.clone(), Arc::clone(&state.endpunkt_laedt));
+    let endpunkt_ordner = basis.join(lern_sprache::modell::NAME_ENDPUNKT);
     let (variante, ordner) = crate::sprache::aktives_modell(&app)?;
     let regeln = regeln.unwrap_or_default();
     halte_wach(&state.wach, || Wiedergabe::oeffne().map(Arc::new));
@@ -1040,6 +1089,11 @@ pub async fn live_start(
                     }
                     lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())
                 };
+                let (vad, turn_pruefer) = tauri::async_runtime::spawn_blocking(move || {
+                    lern_sprache::endpunkt::laden_oder_rueckfall(&endpunkt_ordner)
+                })
+                .await
+                .unwrap_or_else(|_| (live::earshot(), None));
                 tauri::async_runtime::spawn(async move {
                     // A new session after a cut-off hears the words of the lesson open then.
                     let woerter_vault = vault.clone();
@@ -1060,7 +1114,8 @@ pub async fn live_start(
                     hoere_scribe_mit(
                         aufnahme,
                         regeln,
-                        live::earshot(),
+                        vad,
+                        turn_pruefer,
                         ende,
                         satz,
                         vault,

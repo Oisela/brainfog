@@ -8,10 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::audio::RATE;
-use crate::endpunkt::{
-    als_erkennung, EarshotVad, EndpunktKonfig, SatzendeGrund, SmartTurn, TurnEntscheidung,
-    VadDetektor,
-};
+use crate::endpunkt::{TurnPruefer, SMART_TURN_MIN_STILLE_MS, SMART_TURN_SCHWELLE};
 use crate::{aufschreiben, Erkenner, Fehler};
 
 /// The detector hears 16 ms at a time.
@@ -99,8 +96,6 @@ pub struct Regeln {
     pub unterbrechen_erlaubt: bool,
     /// The voice of Gemini Live (`voiceName`, one of `lern_ki_http::GEMINI_STIMMEN`); `None`: Google's default.
     pub gemini_stimme: Option<String>,
-    /// Two-stage Smart-Turn end-of-turn detection; when false, falls back to fixed silence only.
-    pub smart_turn: bool,
 }
 
 impl Default for Regeln {
@@ -112,7 +107,6 @@ impl Default for Regeln {
             unterbrechen: Unterbrechen::Normal,
             unterbrechen_erlaubt: true,
             gemini_stimme: None,
-            smart_turn: true,
         }
     }
 }
@@ -141,7 +135,6 @@ pub enum Takt {
 #[derive(Debug, Clone)]
 pub struct Zuhoerer {
     regeln: Regeln,
-    smart_turn: SmartTurn,
     /// Speech without a gap so far.
     rede_ms: u64,
     /// Time since the last speech that counted.
@@ -156,11 +149,9 @@ pub struct Zuhoerer {
 
 impl Zuhoerer {
     pub fn neu(regeln: Regeln) -> Self {
-        let smart_turn = SmartTurn::neu(EndpunktKonfig::aus_regeln(&regeln));
         Zuhoerer {
             frist_ms: regeln.geduld.pause_ms(),
             regeln,
-            smart_turn,
             rede_ms: 0,
             still_ms: 0,
             redet: false,
@@ -172,6 +163,21 @@ impl Zuhoerer {
     /// Whether a turn of his is open.
     pub fn redet(&self) -> bool {
         self.redet
+    }
+
+    /// Silence accumulated since the last counted speech frame.
+    pub fn still_ms(&self) -> u64 {
+        self.still_ms
+    }
+
+    /// Marks the open turn as checked right now (when Stage 2 Smart Turn detects sentence end).
+    fn pruefe_jetzt(&mut self) {
+        self.geprueft = true;
+    }
+
+    /// Extends the silence deadline to the hard fallback (when Stage 2 detects a thinking pause).
+    fn verlaengere_pause(&mut self) {
+        self.frist_ms = self.regeln.geduld.pause_ms() * WORT_FAKTOR;
     }
 
     /// The tutor speaks: that is no silence, the time to "aus" starts again.
@@ -188,22 +194,9 @@ impl Zuhoerer {
         self.redet = false;
         self.geprueft = false;
         self.frist_ms = self.regeln.geduld.pause_ms();
-        self.smart_turn.zuruecksetzen();
     }
 
     pub fn takt(&mut self, spricht: bool, ms: u64) -> Option<Takt> {
-        self.takt_mit_signal(spricht, ms, 0.0, None)
-    }
-
-    /// Like [`Zuhoerer::takt`], additionally feeding frame RMS and an optional partial transcript
-    /// into Stage 2 Smart-Turn detection.
-    pub fn takt_mit_signal(
-        &mut self,
-        spricht: bool,
-        ms: u64,
-        rms: f32,
-        teiltext: Option<&str>,
-    ) -> Option<Takt> {
         if spricht {
             self.rede_ms += ms;
             if self.rede_ms < self.min_ms {
@@ -213,7 +206,6 @@ impl Zuhoerer {
             // Also when he goes on after a word like "weil": the next pause is a normal one again.
             self.frist_ms = self.regeln.geduld.pause_ms();
             self.geprueft = false;
-            self.smart_turn.bewerte(true, rms, ms, teiltext);
             if !self.redet {
                 self.redet = true;
                 return Some(Takt::Beginnt);
@@ -222,22 +214,9 @@ impl Zuhoerer {
         }
         self.rede_ms = 0;
         self.still_ms += ms;
-        if self.redet && !self.geprueft {
-            let pause = self.regeln.geduld.pause_ms();
-            if self.frist_ms > pause {
-                if self.still_ms >= self.frist_ms {
-                    self.geprueft = true;
-                    return Some(Takt::Pruefe);
-                }
-            } else if let TurnEntscheidung::Satzende { grund } =
-                self.smart_turn.bewerte(false, rms, ms, teiltext)
-            {
-                self.geprueft = true;
-                if grund == SatzendeGrund::HarterFallback {
-                    self.frist_ms = self.still_ms;
-                }
-                return Some(Takt::Pruefe);
-            }
+        if self.redet && !self.geprueft && self.still_ms >= self.frist_ms {
+            self.geprueft = true;
+            return Some(Takt::Pruefe);
         }
         if !self.redet && self.still_ms >= self.regeln.aus_nach_s * 1000 {
             self.still_ms = 0;
@@ -260,7 +239,6 @@ impl Zuhoerer {
         }
         self.redet = false;
         self.geprueft = false;
-        self.smart_turn.zuruecksetzen();
         !text.trim().is_empty()
     }
 }
@@ -299,7 +277,15 @@ pub type Erkennung = Box<dyn FnMut(&[f32]) -> bool + Send>;
 
 /// The local voice activity detection: costs nothing, sends nothing anywhere.
 pub fn earshot() -> Erkennung {
-    als_erkennung(EarshotVad::neu())
+    let mut detektor = earshot::Detector::default();
+    let mut rahmen = [0.0f32; RAHMEN];
+    Box::new(move |probe: &[f32]| {
+        rahmen.fill(0.0);
+        for (z, s) in rahmen.iter_mut().zip(probe) {
+            *z = s.clamp(-1.0, 1.0);
+        }
+        detektor.predict_f32(&rahmen) >= 0.5
+    })
 }
 
 fn pegel(pcm: &[f32]) -> f32 {
@@ -400,8 +386,10 @@ pub struct Ohr {
     glatt: f32,
     /// Spoken tutor words heard during the current turn, so echo never interrupts him.
     tutor_echo: String,
-    /// Optional partial transcript streamed during the current turn for Smart-Turn endpointing.
-    teiltext: String,
+    /// Optional Stage 2 Smart-Turn classifier evaluated once per silence pause.
+    turn_pruefer: Option<TurnPruefer>,
+    /// Whether `turn_pruefer` already evaluated the current silence gap.
+    turn_geprueft: bool,
 }
 
 impl Ohr {
@@ -415,21 +403,15 @@ impl Ohr {
             naechste_probe: 0,
             glatt: 0.0,
             tutor_echo: String::new(),
-            teiltext: String::new(),
+            turn_pruefer: None,
+            turn_geprueft: false,
         }
     }
 
-    /// Builds an [`Ohr`] with any pluggable Stage 1 [`VadDetektor`].
-    pub fn neu_mit_vad(regeln: Regeln, vad: impl VadDetektor + 'static) -> Self {
-        Self::neu(regeln, als_erkennung(vad))
-    }
-
-    /// Updates the latest partial transcript of the active turn for Stage 2 Smart-Turn detection.
-    pub fn setze_teiltext(&mut self, text: &str) {
-        if self.redet() {
-            self.teiltext.clear();
-            self.teiltext.push_str(text.trim());
-        }
+    /// Attaches a Stage 2 Smart-Turn classifier to shorten clear sentence ends and hold thinking pauses.
+    pub fn mit_turn_pruefer(mut self, pruefer: TurnPruefer) -> Self {
+        self.turn_pruefer = Some(pruefer);
+        self
     }
 
     /// Something else is going on (a lesson is prepared): no silence, the time to "aus" starts again.
@@ -529,13 +511,16 @@ impl Ohr {
             self.bestaetigt = false;
             self.rede.clear();
             self.tutor_echo.clear();
-            self.teiltext.clear();
+            self.turn_geprueft = false;
             return OhrSchritt::Still;
         }
         let (ab, min_ms) = self.zuhoerer.regeln.unterbrechen.schwelle();
         let p = pegel(rahmen);
         self.glatt += (p * p - self.glatt) * (RAHMEN_MS as f32 / GLAETTUNG_MS);
         let spricht = (self.erkennung)(rahmen) && (!tutor_spricht || self.glatt.sqrt() >= ab);
+        if spricht {
+            self.turn_geprueft = false;
+        }
         self.zuhoerer.min_ms = MIN_REDE_MS;
         if tutor_spricht {
             self.zuhoerer.wach();
@@ -549,11 +534,7 @@ impl Ohr {
             self.naechste_probe = self.naechste_probe.saturating_sub(ueber);
         }
         let war_redend = self.zuhoerer.redet();
-        let teiltext = (!self.teiltext.is_empty()).then_some(self.teiltext.as_str());
-        let schritt = match self
-            .zuhoerer
-            .takt_mit_signal(spricht, RAHMEN_MS, p, teiltext)
-        {
+        let mut schritt = match self.zuhoerer.takt(spricht, RAHMEN_MS) {
             Some(Takt::Beginnt) => {
                 self.naechste_probe = self.rede.len() + WORTPROBE_NACH_MS * RATE as usize / 1000;
                 OhrSchritt::Kandidat
@@ -563,9 +544,24 @@ impl Ohr {
             None if war_redend && self.zuhoerer.redet() => OhrSchritt::Rede,
             None => OhrSchritt::Still,
         };
+        if schritt == OhrSchritt::Rede
+            && !spricht
+            && !self.turn_geprueft
+            && self.zuhoerer.still_ms() >= SMART_TURN_MIN_STILLE_MS
+        {
+            if let Some(ref mut pruefer) = self.turn_pruefer {
+                self.turn_geprueft = true;
+                if pruefer(&self.rede) >= SMART_TURN_SCHWELLE {
+                    self.zuhoerer.pruefe_jetzt();
+                    schritt = OhrSchritt::Pruefe;
+                } else {
+                    self.zuhoerer.verlaengere_pause();
+                }
+            }
+        }
         if !self.zuhoerer.redet() {
             self.kuerze_vorlauf();
-            self.teiltext.clear();
+            self.turn_geprueft = false;
             if !tutor_spricht {
                 self.tutor_echo.clear();
             }
@@ -588,7 +584,7 @@ impl Ohr {
         if !self.zuhoerer.redet() {
             self.kuerze_vorlauf();
             self.tutor_echo.clear();
-            self.teiltext.clear();
+            self.turn_geprueft = false;
             if !std::mem::take(&mut self.bestaetigt) {
                 return None;
             }
@@ -1304,19 +1300,19 @@ mod tests {
     }
 
     #[test]
-    fn ohr_smart_turn_ends_quickly_on_completed_partial_transcript() {
-        let mut ohr = Ohr::neu_mit_vad(
+    fn ohr_smart_turn_ends_quickly_when_model_reports_complete() {
+        let mut ohr = Ohr::neu(
             Regeln {
                 geduld: Geduld::Geduldig,
                 ..regeln()
             },
-            crate::endpunkt::EnergieVad::default(),
-        );
-        for r in ohr.nimm_rahmen(&laut(800)) {
+            pegel_erkennung(),
+        )
+        .mit_turn_pruefer(Box::new(|_| 0.9));
+        for r in ohr.nimm_rahmen(&laut(600)) {
             let _ = ohr.schritt(&r, false);
         }
         assert!(ohr.redet());
-        ohr.setze_teiltext("Was ist ein elektrisches Feld?");
         let still = [0.0f32; RAHMEN];
         let mut pruefe_nach_ms = None;
         for i in 1..=(1600 / RAHMEN_MS) {
@@ -1326,25 +1322,33 @@ mod tests {
             }
         }
         let ms = pruefe_nach_ms.expect("Pruefe must trigger quickly");
-        assert!(ms <= 480, "expected fast end <= 480 ms, got {ms} ms");
+        assert!(
+            ms <= SMART_TURN_MIN_STILLE_MS + RAHMEN_MS,
+            "expected fast end around {SMART_TURN_MIN_STILLE_MS} ms, got {ms} ms"
+        );
     }
 
     #[test]
     fn ohr_smart_turn_holds_thinking_pause_and_falls_back_on_long_silence() {
-        let mut ohr = Ohr::neu_mit_vad(regeln(), crate::endpunkt::EnergieVad::default());
-        for r in ohr.nimm_rahmen(&laut(800)) {
+        let aufrufe = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let zaehler = std::sync::Arc::clone(&aufrufe);
+        let mut ohr = Ohr::neu(regeln(), pegel_erkennung()).mit_turn_pruefer(Box::new(move |_| {
+            zaehler.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            0.1
+        }));
+        for r in ohr.nimm_rahmen(&laut(600)) {
             let _ = ohr.schritt(&r, false);
         }
         assert!(ohr.redet());
-        ohr.setze_teiltext("Das Feld verschwindet, weil");
         let still = [0.0f32; RAHMEN];
-        // Well past normal 1000 ms pause: must not trigger yet.
+        // Well past normal 1000 ms pause: must stay open and evaluate Smart Turn only once.
         for _ in 0..(1400 / RAHMEN_MS) {
             assert_ne!(ohr.schritt(&still, false), OhrSchritt::Pruefe);
         }
-        // Long silence eventually triggers the hard fallback and finishes cleanly on gehoert().
+        assert_eq!(aufrufe.load(std::sync::atomic::Ordering::Relaxed), 1);
+        // Hard fallback (3 * 1000 ms) eventually ends the turn cleanly.
         let mut ausgeloest = false;
-        for _ in 0..(2000 / RAHMEN_MS) {
+        for _ in 0..(1800 / RAHMEN_MS) {
             if ohr.schritt(&still, false) == OhrSchritt::Pruefe {
                 ausgeloest = true;
                 break;
