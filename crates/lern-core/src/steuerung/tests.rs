@@ -2017,3 +2017,72 @@ fn mixed_chain_verdict_and_evaluation_book_against_real_topic() {
     assert!(!einzeln.gemischt);
     assert!(einzeln.themen.is_empty());
 }
+
+// Exam mix: flags and optional start topic (0.8.38, FL9K / #2124).
+
+#[test]
+fn pruefungsmix_sets_hint_flags_only_in_mixed_chain() {
+    let f = fix();
+    let t1 = f.thema;
+    let t2 = f.thema_neu("Spiegel");
+    muss(&f, t1);
+    let k1 = knoten_mit(&f, "K1", t1, "formel", &[]);
+    let _k2 = knoten_mit(&f, "K2", t2, "formel", &[k1]);
+    for (i, t) in [t1, t2].into_iter().enumerate() {
+        let a = f.aufgabe(&format!("Aufgabe {i}"), t);
+        f.versuch(&format!("S{i}"), a, "2026-11-01", "richtig", None);
+        formel(&f, t);
+    }
+    let t = um("2026-11-10");
+
+    let mix = kette_pruefungsmix(&f.v, t, f.fach, None).unwrap();
+    assert_eq!(mix.themen.len(), 2);
+    assert!(mix.verberge_kapitelhinweis && mix.methodenfrage_vorweg);
+    let json = serde_json::to_value(&mix).unwrap();
+    assert_eq!(json["verberge_kapitelhinweis"], true);
+    assert_eq!(json["methodenfrage_vorweg"], true);
+
+    // Single-topic chain: both false and absent from the JSON, as before.
+    let einzeln = kette(&f.v, t, t1).unwrap();
+    assert!(!einzeln.verberge_kapitelhinweis && !einzeln.methodenfrage_vorweg);
+    let json = serde_json::to_value(&einzeln).unwrap();
+    assert!(json.get("verberge_kapitelhinweis").is_none(), "{json}");
+    assert!(json.get("methodenfrage_vorweg").is_none(), "{json}");
+}
+
+#[test]
+fn pruefungsmix_starts_from_given_topic_and_falls_back_without_panic() {
+    let f = fix();
+    // Two separate confusable pairs: (t1, t2) and (t3, t4).
+    let t1 = f.thema;
+    let t2 = f.thema_neu("Brechung");
+    let t3 = f.thema_neu("Beugung");
+    let t4 = f.thema_neu("Interferenz");
+    let t5 = f.thema_neu("Allein");
+    let k1 = knoten_mit(&f, "K1", t1, "formel", &[]);
+    let _k2 = knoten_mit(&f, "K2", t2, "formel", &[k1]);
+    let k3 = knoten_mit(&f, "K3", t3, "formel", &[]);
+    let _k4 = knoten_mit(&f, "K4", t4, "formel", &[k3]);
+    let _k5 = knoten_mit(&f, "K5", t5, "formel", &[]);
+    for (i, t) in [t1, t2, t3, t4, t5].into_iter().enumerate() {
+        let a = f.aufgabe(&format!("Aufgabe {i}"), t);
+        f.versuch(&format!("S{i}"), a, "2026-11-01", "richtig", None);
+        formel(&f, t);
+    }
+    let t = um("2026-11-10");
+
+    let von_t3 = kette_pruefungsmix(&f.v, t, f.fach, Some(t3)).unwrap();
+    assert_eq!(von_t3.themen, vec![t3, t4]);
+    let von_t4 = kette_pruefungsmix(&f.v, t, f.fach, Some(t4)).unwrap();
+    assert_eq!(von_t4.themen, vec![t4, t3], "the start topic comes first");
+
+    // A start topic without a confusable partner: empty mix, no panic.
+    let leer = kette_pruefungsmix(&f.v, t, f.fach, Some(t5)).unwrap();
+    assert!(leer.gemischt && leer.themen.is_empty() && leer.schritte.is_empty());
+
+    // Without a start topic the old choice stays.
+    assert_eq!(
+        kette_pruefungsmix(&f.v, t, f.fach, None).unwrap(),
+        kette_gemischt(&f.v, t, f.fach).unwrap()
+    );
+}

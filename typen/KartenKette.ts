@@ -18,4 +18,12 @@ gemischt?: boolean,
 /**
  * The 2–4 topics mixed in this round; empty for a single-topic chain.
  */
-themen?: Array<Id>, };
+themen?: Array<Id>, 
+/**
+ * Exam mix: the card shows no chapter or topic hint.
+ */
+verberge_kapitelhinweis?: boolean, 
+/**
+ * Exam mix: ask „Welche Methode und warum?“ before the step itself.
+ */
+methodenfrage_vorweg?: boolean, };
