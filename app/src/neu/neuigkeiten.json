@@ -1,4 +1,21 @@
 {
+  "0.8.44": [
+    {
+      "id": "schneller-fluessiger-0844",
+      "titel": "Schnellere & flüssigere App",
+      "satz": "Vault- und Dateizugriffe laufen jetzt asynchron, ohne die Oberfläche zu blockieren, und wiederverwendete HTTP/2-Verbindungen machen KI-Antworten spürbar schneller."
+    },
+    {
+      "id": "datenverlust-schutz-sicherheit-0844",
+      "titel": "Behoben: Schutz vor Datenverlust & gehärtete Sicherheit",
+      "satz": "Sync, Übungen, PDF-Bestand, Lösungsblätter, Tafeln und Protokolle sind besser gegen Datenverlust und parallele Konflikte geschützt; zudem wurden Drive-Aufrufe und URL-Prüfungen weiter gehärtet."
+    },
+    {
+      "id": "mathe-diagnostik-kern-0844",
+      "titel": "Neue Kern-Fundamente für Mathe-Schrittprüfung & Diagnostik",
+      "satz": "Unter der Haube legen deterministische Mathe-Schrittprüfung, Fehlkonzept-Diagnostik, ein FSRS-6-Parameter-Optimierer und verfeinertes Kachel-Routing den Grundstein für präzisere Lernhilfe."
+    }
+  ],
   "0.8.43": [
     {
       "id": "lektion-kapitel-pdf-pfad-0843",
