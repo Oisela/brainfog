@@ -46,7 +46,8 @@ pub use fire::{
     STANDARD_DAEMPFUNG, STANDARD_MAX_TIEFE, TEILFAEHIGKEIT_ARTEN,
 };
 pub use handlung::{
-    nachpruefen, thema_ausblend_stufe, AusblendStufe, Handlung, Handlungen, NachpruefEintrag,
+    ausblend_stufe, nachpruefen, thema_ausblend_stufe, verdeckte_schritt_indizes, AusblendStufe,
+    Handlung, Handlungen, NachpruefEintrag,
 };
 pub use kachel_routing::{
     berechne_objektiv, berechne_wirkung, darf_befoerdern, g1_pruefen, verarbeite_logs, waehle_top3,

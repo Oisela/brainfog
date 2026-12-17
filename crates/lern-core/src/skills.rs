@@ -2299,4 +2299,19 @@ mod tests {
             "concrete confirmation nuance missing from tutor system prompt"
         );
     }
+
+    #[test]
+    fn uebung_skill_documents_all_four_backward_fading_stages() {
+        let skill = waehle(&["uebung"]);
+        assert_eq!(skill.len(), 1);
+        let text = &skill[0].text;
+        for stufe in [
+            "voll_beispiel",
+            "letzter_schritt_fehlt",
+            "letzte_zwei_fehlen",
+            "freie_aufgabe",
+        ] {
+            assert!(text.contains(stufe), "{stufe} fehlt im Übungs-Skill");
+        }
+    }
 }
