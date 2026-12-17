@@ -9,6 +9,7 @@
 //! Audio only ever lives in memory here, nothing in this crate writes it anywhere.
 
 pub mod audio;
+pub mod endpunkt;
 pub mod geraete;
 pub mod live;
 pub mod modell;
@@ -19,12 +20,25 @@ mod voxtral;
 mod whisper;
 
 use std::path::Path;
+#[cfg(feature = "parakeet")]
+use std::sync::OnceLock;
 
 use modell::ModellVariante;
 #[cfg(feature = "parakeet")]
 pub use parakeet::Parakeet;
 pub use voxtral::Voxtral;
 pub use whisper::Whisper;
+
+/// Process-wide ONNX Runtime environment shared by Parakeet, Silero VAD and Smart Turn:
+/// `ort` allows only one environment per process.
+#[cfg(feature = "parakeet")]
+pub(crate) fn ort_umgebung() -> Result<&'static ort::environment::Environment, Fehler> {
+    static UMGEBUNG: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
+    UMGEBUNG
+        .get_or_init(|| ort::init().build().map_err(|e| e.to_string()))
+        .as_ref()
+        .map_err(|e| Fehler::Modell(e.clone()))
+}
 
 /// Wording is German because the app shows these messages as they are.
 #[derive(Debug, thiserror::Error)]

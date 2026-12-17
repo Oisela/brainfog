@@ -35,9 +35,9 @@ pub struct Parakeet {
 
 impl Parakeet {
     pub fn laden(ordner: &Path) -> Result<Self, Fehler> {
-        let umgebung = ort::init().build().map_err(modell_fehler)?;
+        let umgebung = crate::ort_umgebung()?;
         let sitzung = |name: &str| {
-            Session::builder(&umgebung)
+            Session::builder(umgebung)
                 .and_then(|mut b| b.commit_from_file(ordner.join(name)))
                 .map_err(modell_fehler)
         };

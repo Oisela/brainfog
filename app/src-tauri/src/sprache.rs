@@ -693,7 +693,7 @@ pub fn zu_text(
 }
 
 #[cfg(feature = "sprache")]
-fn sprache_basis(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn sprache_basis(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(daten_ordner(app)?.join("sprache"))
 }
 

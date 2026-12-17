@@ -15,6 +15,7 @@ pub const NAME_BASE: &str = "whisper-base";
 pub const NAME_TURBO: &str = "whisper-large-v3-turbo";
 pub const NAME_VOXTRAL: &str = "voxtral-mini-3b-2507";
 pub const NAME_PARAKEET: &str = "parakeet-tdt-0.6b-v3";
+pub const NAME_ENDPUNKT: &str = "endpunkt";
 
 const BASIS_BASE: &str =
     "https://huggingface.co/openai/whisper-base/resolve/e37978b90ca9030d5170a5c07aadb050351a65bb";
@@ -25,6 +26,11 @@ const BASIS_VOXTRAL: &str =
 // NVIDIA's weights (CC-BY-4.0) as ONNX, int8, in the layout of onnx-asr.
 const BASIS_PARAKEET: &str =
     "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce";
+// Silero VAD v6.3 (MIT) and Pipecat Smart Turn v3.2 CPU int8 (BSD-2-Clause) as ONNX.
+const BASIS_SILERO_VAD: &str =
+    "https://raw.githubusercontent.com/snakers4/silero-vad/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01/src/silero_vad/data";
+const BASIS_SMART_TURN: &str =
+    "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModellDatei {
@@ -162,6 +168,30 @@ pub const DATEIEN_PARAKEET: [ModellDatei; 4] = [
         basis: BASIS_PARAKEET,
     },
 ];
+
+pub const SILERO_VAD_DATEI: &str = "silero_vad.onnx";
+pub const SMART_TURN_DATEI: &str = "smart-turn-v3.2-cpu.onnx";
+
+/// Two-stage endpointing models (Silero VAD + Pipecat Smart Turn v3.2, ~10.9 MB total).
+pub const DATEIEN_ENDPUNKT: [ModellDatei; 2] = [
+    ModellDatei {
+        name: SILERO_VAD_DATEI,
+        groesse: 2_204_103,
+        sha256: "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+        basis: BASIS_SILERO_VAD,
+    },
+    ModellDatei {
+        name: SMART_TURN_DATEI,
+        groesse: 8_679_182,
+        sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
+        basis: BASIS_SMART_TURN,
+    },
+];
+
+/// Whether both Silero VAD and Smart Turn v3 are present under `sprache_basis_ordner`.
+pub fn endpunkt_vorhanden(sprache_basis_ordner: &Path) -> bool {
+    vorhanden_fuer(&sprache_basis_ordner.join(NAME_ENDPUNKT), &DATEIEN_ENDPUNKT)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -517,5 +547,31 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(geladene_variante(dir.path()), Some(ModellVariante::Base));
+    }
+
+    #[test]
+    fn endpoint_models_are_pinned_and_detected_when_present() {
+        for d in &DATEIEN_ENDPUNKT {
+            assert_eq!(d.sha256.len(), 64);
+            assert!(d.groesse > 1_000_000);
+        }
+        assert!(DATEIEN_ENDPUNKT[0]
+            .url()
+            .contains("63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01"));
+        assert!(DATEIEN_ENDPUNKT[1]
+            .url()
+            .contains("f766f81d3cfdf7737ac64aad813d91bbfd56bf93"));
+
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!endpunkt_vorhanden(dir.path()));
+        let ordner = dir.path().join(NAME_ENDPUNKT);
+        fs::create_dir_all(&ordner).unwrap();
+        for d in &DATEIEN_ENDPUNKT {
+            File::create(ordner.join(d.name))
+                .unwrap()
+                .set_len(d.groesse)
+                .unwrap();
+        }
+        assert!(endpunkt_vorhanden(dir.path()));
     }
 }
