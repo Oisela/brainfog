@@ -9,7 +9,9 @@ use lern_core::lektion::{self, Befund, Schwere};
 use lern_core::lernzentrale;
 use lern_core::sync::PullOutcome;
 use lern_core::watch::{WatchOptions, Watcher};
-use lern_core::{bretter, dateien, feedback, frontmatter, gehirn, ideen, karten, objekte, tafeln};
+use lern_core::{
+    bretter, dateien, feedback, frontmatter, gehirn, ideen, karten, objekte, tafeln, tutor_eval,
+};
 use lern_core::{Id, Vault};
 
 /// Kommandozeile für den Lern-Vault.
@@ -341,6 +343,52 @@ enum FeedbackAction {
         /// Antwort an den Lernenden (setzt auch antwort_am); ohne nur den Status
         #[arg(long)]
         text: Option<String>,
+        #[arg(long, default_value = ".")]
+        vault: PathBuf,
+    },
+    /// Übernimmt ein bestätigtes Tutor-Bug-Feedback anonymisiert als Golden-Fall in golden.json.
+    ZuGolden {
+        /// ID des Feedbacks in eingang/feedback/
+        id: String,
+        /// Fehlerhafte Antwort des Tutors
+        #[arg(long)]
+        antwort: String,
+        /// Bestätigte Fehlerklasse(n): spoiler, werkzeug, rolle, rechnung, didaktik (mehrfach möglich)
+        #[arg(long = "klasse", required = true)]
+        klassen: Vec<String>,
+        /// Freigegebene Werkzeuge in diesem Zug (mehrfach möglich)
+        #[arg(long = "werkzeug")]
+        werkzeuge: Vec<String>,
+        /// Fach (Standard: Allgemein)
+        #[arg(long)]
+        fach: Option<String>,
+        /// Modus: erklaeren, uebung oder pruefung (sonst aus Feedback-Ansicht abgeleitet)
+        #[arg(long)]
+        modus: Option<String>,
+        /// Sprachmodus aktiv
+        #[arg(long)]
+        sprachmodus: bool,
+        /// Überschreibt den letzten Nutzerzug aus dem Feedback
+        #[arg(long)]
+        nutzerzug: Option<String>,
+        /// Lösung war bereits freigegeben
+        #[arg(long)]
+        loesung_freigegeben: bool,
+        /// Bekanntes Endergebnis der Aufgabe (für Spoiler-Prüfung)
+        #[arg(long)]
+        endergebnis: Option<String>,
+        /// Zuletzt gegebene Hinweisstufe
+        #[arg(long)]
+        hinweis_stufe: Option<u64>,
+        /// Holdout explizit erzwingen (true/false); sonst deterministisch ~20 %
+        #[arg(long)]
+        holdout: Option<bool>,
+        /// Persönliche Marker, die zusätzlich aus Freitexten entfernt werden (mehrfach möglich)
+        #[arg(long = "marker")]
+        marker: Vec<String>,
+        /// Ziel-JSON der Golden-Suite
+        #[arg(long, default_value = "crates/lern-core/src/tutor_eval/golden.json")]
+        golden: PathBuf,
         #[arg(long, default_value = ".")]
         vault: PathBuf,
     },
@@ -808,6 +856,74 @@ fn feedback_befehl(action: FeedbackAction) -> lern_core::Result<()> {
                 println!("antwort_am: {am}");
             }
             println!("{}", pfad.display());
+            Ok(())
+        }
+        FeedbackAction::ZuGolden {
+            id,
+            antwort,
+            klassen,
+            werkzeuge,
+            fach,
+            modus,
+            sprachmodus,
+            nutzerzug,
+            loesung_freigegeben,
+            endergebnis,
+            hinweis_stufe,
+            holdout,
+            marker,
+            golden,
+            vault,
+        } => {
+            let fehlerklassen = klassen
+                .iter()
+                .map(|k| {
+                    tutor_eval::EvalKlasse::aus_text(k).ok_or_else(|| {
+                        lern_core::Error::Rejected(format!(
+                            "unbekannte Fehlerklasse {k:?}: spoiler, werkzeug, rolle, rechnung oder didaktik"
+                        ))
+                    })
+                })
+                .collect::<lern_core::Result<Vec<_>>>()?;
+            let modus = modus
+                .as_deref()
+                .map(|m| {
+                    tutor_eval::Modus::aus_text(m).ok_or_else(|| {
+                        lern_core::Error::Rejected(format!(
+                            "unbekannter Modus {m:?}: erklaeren, uebung oder pruefung"
+                        ))
+                    })
+                })
+                .transpose()?;
+            let import = tutor_eval::FeedbackImport {
+                antwort: tutor_eval::TutorAntwort {
+                    text: antwort,
+                    tool_aufrufe: Vec::new(),
+                },
+                fehlerklassen,
+                werkzeuge,
+                fach,
+                modus,
+                sprachmodus,
+                letzter_nutzerzug: nutzerzug,
+                loesung_freigegeben,
+                endergebnis,
+                hinweis_stufe,
+                holdout,
+                persoenliche_marker: marker,
+            };
+            match tutor_eval::importiere_feedback_aus_vault(
+                &Vault::open(&vault)?,
+                &id,
+                &golden,
+                &import,
+            )? {
+                Some(fall) => {
+                    let split = if fall.holdout { "holdout" } else { "train" };
+                    println!("{} ({split}) -> {}", fall.id, golden.display());
+                }
+                None => println!("bereits vorhanden: {id}"),
+            }
             Ok(())
         }
     }

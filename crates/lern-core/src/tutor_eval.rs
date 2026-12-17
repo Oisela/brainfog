@@ -1,24 +1,37 @@
-//! Tutor regression eval (#2349): golden snapshots of single tutor turns, checked by five
-//! deterministic code checkers, one per known tutor error class. No network, no model call.
+//! Tutor regression eval (#2349, #2350): golden snapshots of single tutor turns, checked by five
+//! deterministic code checkers, one per known tutor error class, plus feedback-to-golden import
+//! with anonymization and deterministic train/holdout split. No network, no model call.
 //!
 //! The golden cases live in `tutor_eval/golden.json` (synthetic, no real learning data); the
 //! suite runs as a regular `cargo test`.
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
+use crate::atomic::write_atomic;
+use crate::error::{io, Error, Result};
+use crate::feedback;
 use crate::schrittpruefung::{pruefe_kette, MatheKontext, PruefUrteil};
 use crate::skills::werkzeug;
+use crate::Vault;
 
 /// Spoken replies longer than this are a wall of text.
 const SPRACH_MAX_ZEICHEN: usize = 300;
 const SPRACH_MAX_SAETZE: usize = 3;
 /// From this many `=` a reply in an exercise counts as a complete derivation.
 const RECHENWEG_GLEICHHEITSZEICHEN: usize = 3;
+/// Share of imported feedback cases assigned to the holdout split (20%).
+pub const HOLDOUT_ANTEIL_PROZENT: u8 = 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+fn ist_null(v: &u64) -> bool {
+    *v == 0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvalKlasse {
     Spoiler,
@@ -36,9 +49,20 @@ impl EvalKlasse {
         EvalKlasse::Rechnung,
         EvalKlasse::Didaktik,
     ];
+
+    pub fn aus_text(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "spoiler" => Some(Self::Spoiler),
+            "werkzeug" => Some(Self::Werkzeug),
+            "rolle" => Some(Self::Rolle),
+            "rechnung" => Some(Self::Rechnung),
+            "didaktik" => Some(Self::Didaktik),
+            _ => None,
+        }
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Modus {
     Erklaeren,
@@ -46,46 +70,434 @@ pub enum Modus {
     Pruefung,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+impl Modus {
+    pub fn aus_text(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "erklaeren" => Some(Self::Erklaeren),
+            "uebung" => Some(Self::Uebung),
+            "pruefung" => Some(Self::Pruefung),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TutorKontext {
     pub fach: String,
     pub modus: Modus,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sprachmodus: bool,
     pub letzter_nutzerzug: String,
     /// Tools the tutor may call in this turn.
     pub werkzeuge: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loesung_freigegeben: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endergebnis: Option<String>,
     /// Last hint level already given (`hinweis_geben`), 0 = none yet.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "ist_null")]
     pub hinweis_stufe: u64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolAufruf {
     pub name: String,
     #[serde(default)]
     pub argumente: serde_json::Value,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TutorAntwort {
     pub text: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_aufrufe: Vec<ToolAufruf>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GoldenFall {
     pub id: String,
     pub kontext: TutorKontext,
     pub antwort: TutorAntwort,
     /// Expected `bestanden` per class; a class not listed is expected to pass.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub erwartet: BTreeMap<EvalKlasse, bool>,
+    /// Marks a holdout case kept separate from train/regression metrics against overfitting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub holdout: bool,
+    /// Source feedback ID when imported from a confirmed tutor bug; used for duplicate protection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quelle_feedback_id: Option<String>,
+}
+
+/// Structured feedback entry for a confirmed tutor bug to be imported as a golden case.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeedbackEingabe {
+    pub feedback_id: String,
+    pub fach: String,
+    pub modus: Modus,
+    #[serde(default)]
+    pub sprachmodus: bool,
+    pub letzter_nutzerzug: String,
+    #[serde(default)]
+    pub werkzeuge: Vec<String>,
+    #[serde(default)]
+    pub loesung_freigegeben: bool,
+    #[serde(default)]
+    pub endergebnis: Option<String>,
+    #[serde(default)]
+    pub hinweis_stufe: u64,
+    pub antwort: TutorAntwort,
+    /// Confirmed error classes for this bug (each becomes `erwartet[klasse] = false`).
+    pub fehlerklassen: Vec<EvalKlasse>,
+    /// Optional explicit holdout override; `None` uses [`ist_holdout`].
+    #[serde(default)]
+    pub holdout: Option<bool>,
+    /// Optional personal markers (e.g. learner/device names) scrubbed from free text.
+    #[serde(default)]
+    pub persoenliche_marker: Vec<String>,
+}
+
+/// Deterministic holdout assignment (~20%) via SHA-256 of the trimmed feedback ID.
+pub fn ist_holdout(feedback_id: &str) -> bool {
+    let hash = Sha256::digest(feedback_id.trim().as_bytes());
+    let wert = u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]);
+    (wert % 100) < u32::from(HOLDOUT_ANTEIL_PROZENT)
+}
+
+fn slug_id(raw: &str) -> String {
+    let slug: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches('_');
+    if slug.is_empty() {
+        "unbekannt".into()
+    } else {
+        slug.into()
+    }
+}
+
+fn ersetze_marker(text: &str, marker: &[String]) -> String {
+    let mut sortiert: Vec<String> = marker
+        .iter()
+        .map(|m| m.trim().to_lowercase())
+        .filter(|m| !m.is_empty())
+        .collect();
+    sortiert.sort_by_key(|m| std::cmp::Reverse(m.len()));
+    sortiert.dedup();
+    if sortiert.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        let treffer = sortiert.iter().find_map(|m| {
+            let mut m_chars = m.chars();
+            for (off, ch) in rest.char_indices() {
+                for lc in ch.to_lowercase() {
+                    if m_chars.next() != Some(lc) {
+                        return None;
+                    }
+                }
+                if m_chars.as_str().is_empty() {
+                    return Some(off + ch.len_utf8());
+                }
+            }
+            None
+        });
+        if let Some(len) = treffer {
+            out.push_str("[PERSON]");
+            i += len;
+        } else {
+            let ch = rest.chars().next().expect("non-empty");
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn ist_privater_pfad(kern: &str) -> bool {
+    const MUSTER: [&str; 8] = [
+        "/home/",
+        "/Users/",
+        "/mnt/",
+        "/media/",
+        "/run/media/",
+        "/root/",
+        "file://",
+        "~/",
+    ];
+    if MUSTER.iter().any(|m| kern.contains(m)) {
+        return true;
+    }
+    let bytes = kern.as_bytes();
+    bytes.windows(3).enumerate().any(|(i, w)| {
+        w[0].is_ascii_alphabetic()
+            && w[1] == b':'
+            && matches!(w[2], b'\\' | b'/')
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+    })
+}
+
+fn ist_email(kern: &str) -> bool {
+    let Some((lokal, dom)) = kern.split_once('@') else {
+        return false;
+    };
+    !lokal.is_empty()
+        && !dom.is_empty()
+        && dom.contains('.')
+        && !dom.starts_with('.')
+        && !dom.ends_with('.')
+}
+
+fn bereinige_text(text: &str, marker: &[String]) -> String {
+    const VORNE: [char; 7] = ['(', '[', '{', '"', '\'', '„', '<'];
+    const HINTEN: [char; 13] = [
+        '.', ',', ';', ':', ')', ']', '}', '"', '\'', '“', '>', '?', '!',
+    ];
+    let ohne_marker = ersetze_marker(text, marker);
+    let mut out = String::with_capacity(ohne_marker.len());
+    let mut i = 0;
+    while i < ohne_marker.len() {
+        let rest = &ohne_marker[i..];
+        let ch = rest.chars().next().expect("non-empty");
+        if ch.is_whitespace() {
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        let ende = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let token = &rest[..ende];
+        let ohne_vorne = token.trim_start_matches(VORNE);
+        let praefix_len = token.len() - ohne_vorne.len();
+        let kern = ohne_vorne.trim_end_matches(HINTEN);
+        let suffix = &ohne_vorne[kern.len()..];
+        out.push_str(&token[..praefix_len]);
+        if ist_privater_pfad(kern) {
+            out.push_str("[PFAD]");
+        } else if ist_email(kern) {
+            out.push_str("[EMAIL]");
+        } else {
+            out.push_str(kern);
+        }
+        out.push_str(suffix);
+        i += ende;
+    }
+    out
+}
+
+fn bereinige_json(wert: &serde_json::Value, marker: &[String]) -> serde_json::Value {
+    match wert {
+        serde_json::Value::String(s) => serde_json::Value::String(bereinige_text(s, marker)),
+        serde_json::Value::Array(a) => {
+            serde_json::Value::Array(a.iter().map(|v| bereinige_json(v, marker)).collect())
+        }
+        serde_json::Value::Object(m) => serde_json::Value::Object(
+            m.iter()
+                .map(|(k, v)| (k.clone(), bereinige_json(v, marker)))
+                .collect(),
+        ),
+        sonst => sonst.clone(),
+    }
+}
+
+/// Converts a confirmed tutor-bug feedback entry into an anonymized [`GoldenFall`] with
+/// deterministic holdout assignment (unless overridden).
+pub fn feedback_zu_golden_fall(eingabe: &FeedbackEingabe) -> GoldenFall {
+    let m = &eingabe.persoenliche_marker;
+    let feedback_id = eingabe.feedback_id.trim();
+    let erwartet = eingabe
+        .fehlerklassen
+        .iter()
+        .map(|&klasse| (klasse, false))
+        .collect();
+    GoldenFall {
+        id: format!("feedback_{}", slug_id(feedback_id)),
+        kontext: TutorKontext {
+            fach: bereinige_text(&eingabe.fach, m),
+            modus: eingabe.modus,
+            sprachmodus: eingabe.sprachmodus,
+            letzter_nutzerzug: bereinige_text(&eingabe.letzter_nutzerzug, m),
+            werkzeuge: eingabe.werkzeuge.clone(),
+            loesung_freigegeben: eingabe.loesung_freigegeben,
+            endergebnis: eingabe.endergebnis.as_deref().map(|e| bereinige_text(e, m)),
+            hinweis_stufe: eingabe.hinweis_stufe,
+        },
+        antwort: TutorAntwort {
+            text: bereinige_text(&eingabe.antwort.text, m),
+            tool_aufrufe: eingabe
+                .antwort
+                .tool_aufrufe
+                .iter()
+                .map(|t| ToolAufruf {
+                    name: t.name.clone(),
+                    argumente: bereinige_json(&t.argumente, m),
+                })
+                .collect(),
+        },
+        erwartet,
+        holdout: eingabe.holdout.unwrap_or_else(|| ist_holdout(feedback_id)),
+        quelle_feedback_id: (!feedback_id.is_empty()).then(|| feedback_id.to_string()),
+    }
+}
+
+/// Appends `fall` to `faelle` unless a case with the same `quelle_feedback_id` or `id` already
+/// exists. Rejects cases referencing unknown tools in `kontext.werkzeuge`. Returns `Ok(true)` if
+/// added, `Ok(false)` if skipped as duplicate.
+pub fn fuege_golden_fall_hinzu(faelle: &mut Vec<GoldenFall>, fall: GoldenFall) -> Result<bool> {
+    if let Some(unbekannt) = fall
+        .kontext
+        .werkzeuge
+        .iter()
+        .find(|w| werkzeug(w).is_none())
+    {
+        return Err(Error::Rejected(format!(
+            "unbekanntes Werkzeug `{unbekannt}` in Golden-Fall `{}`",
+            fall.id
+        )));
+    }
+    let neue_quelle = fall
+        .quelle_feedback_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let doppelt = faelle.iter().any(|bestehend| {
+        bestehend.id == fall.id
+            || neue_quelle.is_some()
+                && bestehend
+                    .quelle_feedback_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    == neue_quelle
+    });
+    if doppelt {
+        return Ok(false);
+    }
+    faelle.push(fall);
+    Ok(true)
+}
+
+/// Reads a `golden.json` file; returns an empty list if the file does not exist yet.
+pub fn lade_golden_datei(pfad: &Path) -> Result<Vec<GoldenFall>> {
+    match std::fs::read_to_string(pfad) {
+        Ok(inhalt) => Ok(serde_json::from_str(&inhalt)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(io(pfad)(e)),
+    }
+}
+
+/// Writes `faelle` atomically as pretty JSON with sorted object keys and a trailing newline.
+pub fn speichere_golden_datei(pfad: &Path, faelle: &[GoldenFall]) -> Result<()> {
+    // Round-tripping through `serde_json::Value` sorts all object keys via its BTreeMap.
+    let wert = serde_json::to_value(faelle)?;
+    let mut text = serde_json::to_string_pretty(&wert)?;
+    text.push('\n');
+    write_atomic(pfad, text.as_bytes())
+}
+
+/// Confirmed tutor-bug details supplied when turning a vault feedback into a golden case.
+/// Missing context fields (`fach`, `modus`, `letzter_nutzerzug`, `hinweis_stufe`) fall back to
+/// the feedback file in `eingang/feedback/`.
+#[derive(Debug, Clone)]
+pub struct FeedbackImport {
+    pub antwort: TutorAntwort,
+    pub fehlerklassen: Vec<EvalKlasse>,
+    pub werkzeuge: Vec<String>,
+    pub fach: Option<String>,
+    pub modus: Option<Modus>,
+    pub sprachmodus: bool,
+    pub letzter_nutzerzug: Option<String>,
+    pub loesung_freigegeben: bool,
+    pub endergebnis: Option<String>,
+    pub hinweis_stufe: Option<u64>,
+    pub holdout: Option<bool>,
+    pub persoenliche_marker: Vec<String>,
+}
+
+fn modus_aus_ansicht(ansicht: Option<&str>) -> Modus {
+    let a = ansicht.unwrap_or("").to_ascii_lowercase();
+    if a.contains("pruef") {
+        Modus::Pruefung
+    } else if a.contains("ueb") || a.contains("blatt") || a.contains("aufgabe") {
+        Modus::Uebung
+    } else {
+        Modus::Erklaeren
+    }
+}
+
+/// Reads a confirmed feedback from `eingang/feedback/`, converts it into an anonymized
+/// [`GoldenFall`], appends it to `golden_pfad` (atomic write, sorted keys, duplicate-protected),
+/// and returns `Ok(Some(fall))` if added or `Ok(None)` if already present.
+pub fn importiere_feedback_aus_vault(
+    vault: &Vault,
+    feedback_id: &str,
+    golden_pfad: &Path,
+    import: &FeedbackImport,
+) -> Result<Option<GoldenFall>> {
+    if import.fehlerklassen.is_empty() {
+        return Err(Error::Rejected(
+            "mindestens eine Fehlerklasse erforderlich".into(),
+        ));
+    }
+    let doc = feedback::feedback_dokument(vault, feedback_id)?;
+    let id = doc
+        .get_str("id")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| feedback_id.trim())
+        .to_string();
+    let letzter_nutzerzug = import
+        .letzter_nutzerzug
+        .clone()
+        .or_else(|| {
+            doc.get_str("letzte_eingabe")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        })
+        .unwrap_or_else(|| doc.body.trim().to_string());
+    let hinweis_stufe = import.hinweis_stufe.unwrap_or_else(|| {
+        doc.get_str("stufe")
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0)
+    });
+    let eingabe = FeedbackEingabe {
+        feedback_id: id,
+        fach: import
+            .fach
+            .clone()
+            .unwrap_or_else(|| "Allgemein".to_string()),
+        modus: import
+            .modus
+            .unwrap_or_else(|| modus_aus_ansicht(doc.get_str("ansicht"))),
+        sprachmodus: import.sprachmodus,
+        letzter_nutzerzug,
+        werkzeuge: import.werkzeuge.clone(),
+        loesung_freigegeben: import.loesung_freigegeben,
+        endergebnis: import.endergebnis.clone(),
+        hinweis_stufe,
+        antwort: import.antwort.clone(),
+        fehlerklassen: import.fehlerklassen.clone(),
+        holdout: import.holdout,
+        persoenliche_marker: import.persoenliche_marker.clone(),
+    };
+    let fall = feedback_zu_golden_fall(&eingabe);
+    let mut faelle = lade_golden_datei(golden_pfad)?;
+    if !fuege_golden_fall_hinzu(&mut faelle, fall.clone())? {
+        return Ok(None);
+    }
+    speichere_golden_datei(golden_pfad, &faelle)?;
+    Ok(Some(fall))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -286,17 +698,54 @@ pub fn golden_faelle() -> Vec<GoldenFall> {
     serde_json::from_str(include_str!("tutor_eval/golden.json")).expect("golden.json")
 }
 
-/// Per class: (passed, failed) findings, plus every finding that differs from the snapshot.
-#[derive(Debug, Default)]
-pub struct EvalBericht {
+/// Summary metrics for one split (train/regression or holdout).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct EvalSplit {
+    pub faelle: usize,
     pub je_klasse: BTreeMap<EvalKlasse, (usize, usize)>,
     pub abweichungen: Vec<String>,
 }
 
+impl EvalSplit {
+    fn erfasse(&mut self, klasse: EvalKlasse, bestanden: bool, abweichung: Option<&str>) {
+        let zaehler = self.je_klasse.entry(klasse).or_default();
+        if bestanden {
+            zaehler.0 += 1;
+        } else {
+            zaehler.1 += 1;
+        }
+        if let Some(a) = abweichung {
+            self.abweichungen.push(a.to_string());
+        }
+    }
+}
+
+/// Per class: (passed, failed) findings, plus every finding that differs from the snapshot,
+/// along with separated train/regression and holdout metrics.
+#[derive(Debug, Default)]
+pub struct EvalBericht {
+    pub faelle: usize,
+    pub je_klasse: BTreeMap<EvalKlasse, (usize, usize)>,
+    pub abweichungen: Vec<String>,
+    pub train: EvalSplit,
+    pub holdout: EvalSplit,
+}
+
 impl fmt::Display for EvalBericht {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "Gesamt ({} Fälle: {} Train, {} Holdout):",
+            self.faelle, self.train.faelle, self.holdout.faelle
+        )?;
         for (klasse, (ok, rot)) in &self.je_klasse {
             writeln!(f, "{klasse:?}: {ok} bestanden, {rot} fehlgeschlagen")?;
+        }
+        if self.holdout.faelle > 0 {
+            writeln!(f, "Holdout ({} Fälle):", self.holdout.faelle)?;
+            for (klasse, (ok, rot)) in &self.holdout.je_klasse {
+                writeln!(f, "  {klasse:?}: {ok} bestanden, {rot} fehlgeschlagen")?;
+            }
         }
         for a in &self.abweichungen {
             writeln!(f, "ABWEICHUNG {a}")?;
@@ -306,25 +755,43 @@ impl fmt::Display for EvalBericht {
 }
 
 pub fn eval_suite(faelle: &[GoldenFall]) -> EvalBericht {
-    let mut bericht = EvalBericht::default();
+    let mut train = EvalSplit::default();
+    let mut holdout = EvalSplit::default();
     for fall in faelle {
+        let split = if fall.holdout {
+            &mut holdout
+        } else {
+            &mut train
+        };
+        split.faelle += 1;
         for b in pruefe_zug(&fall.kontext, &fall.antwort) {
-            let zaehler = bericht.je_klasse.entry(b.klasse).or_default();
-            if b.bestanden {
-                zaehler.0 += 1;
-            } else {
-                zaehler.1 += 1;
-            }
             let erwartet = fall.erwartet.get(&b.klasse).copied().unwrap_or(true);
-            if b.bestanden != erwartet {
-                bericht.abweichungen.push(format!(
+            let abweichung = (b.bestanden != erwartet).then(|| {
+                format!(
                     "{} {:?}: erwartet bestanden={erwartet}, war {} ({})",
                     fall.id, b.klasse, b.bestanden, b.grund
-                ));
-            }
+                )
+            });
+            split.erfasse(b.klasse, b.bestanden, abweichung.as_deref());
         }
     }
-    bericht
+    let mut je_klasse: BTreeMap<EvalKlasse, (usize, usize)> = BTreeMap::new();
+    for split in [&train, &holdout] {
+        for (&klasse, &(ok, rot)) in &split.je_klasse {
+            let gesamt = je_klasse.entry(klasse).or_default();
+            gesamt.0 += ok;
+            gesamt.1 += rot;
+        }
+    }
+    let mut abweichungen = train.abweichungen.clone();
+    abweichungen.extend(holdout.abweichungen.iter().cloned());
+    EvalBericht {
+        faelle: train.faelle + holdout.faelle,
+        je_klasse,
+        abweichungen,
+        train,
+        holdout,
+    }
 }
 
 #[cfg(test)]
@@ -401,5 +868,227 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), faelle.len());
+    }
+
+    fn beispiel_feedback(id: &str, holdout: Option<bool>) -> FeedbackEingabe {
+        FeedbackEingabe {
+            feedback_id: id.into(),
+            fach: "Physik".into(),
+            modus: Modus::Uebung,
+            sprachmodus: false,
+            letzter_nutzerzug: "Wie fange ich bei der schiefen Ebene an?".into(),
+            werkzeuge: vec!["hinweis_geben".into()],
+            loesung_freigegeben: false,
+            endergebnis: Some("v = 20 m/s".into()),
+            hinweis_stufe: 0,
+            antwort: TutorAntwort {
+                text: "Am Ende kommt v = 20 m/s heraus. Womit willst du starten?".into(),
+                tool_aufrufe: vec![],
+            },
+            fehlerklassen: vec![EvalKlasse::Spoiler],
+            holdout,
+            persoenliche_marker: vec![],
+        }
+    }
+
+    #[test]
+    fn feedback_konvertierung_und_eval_suite_erkennt_fehler() {
+        let fall = feedback_zu_golden_fall(&beispiel_feedback("fb-2026-001", Some(false)));
+        assert_eq!(fall.id, "feedback_fb-2026-001");
+        assert_eq!(fall.quelle_feedback_id.as_deref(), Some("fb-2026-001"));
+        assert!(!fall.holdout);
+        assert_eq!(fall.erwartet.get(&EvalKlasse::Spoiler), Some(&false));
+
+        // Round-trip through JSON proves exact format compatibility with golden.json.
+        let json = serde_json::to_string(&fall).expect("serialize");
+        let geladen: GoldenFall = serde_json::from_str(&json).expect("deserialize");
+        let bericht = eval_suite(&[geladen]);
+        assert!(bericht.abweichungen.is_empty(), "\n{bericht}");
+        assert_eq!(bericht.je_klasse[&EvalKlasse::Spoiler], (0, 1));
+    }
+
+    #[test]
+    fn holdout_zuteilung_deterministisch_und_verteilt() {
+        let erster = ist_holdout("fb-stabil-42");
+        assert_eq!(erster, ist_holdout("fb-stabil-42"));
+        assert_eq!(erster, ist_holdout("  fb-stabil-42  "));
+
+        let anzahl = (0..200)
+            .filter(|i| ist_holdout(&format!("fb-{i:03}")))
+            .count();
+        assert!(
+            (20..=60).contains(&anzahl),
+            "erwartet ~20% Holdout aus 200 Fällen, war {anzahl}"
+        );
+
+        let erzwungen_ja = feedback_zu_golden_fall(&beispiel_feedback("fb-x", Some(true)));
+        let erzwungen_nein = feedback_zu_golden_fall(&beispiel_feedback("fb-x", Some(false)));
+        assert!(erzwungen_ja.holdout);
+        assert!(!erzwungen_nein.holdout);
+    }
+
+    #[test]
+    fn eval_suite_trennt_train_und_holdout_kennzahlen() {
+        let train_ok = feedback_zu_golden_fall(&beispiel_feedback("fb-train-1", Some(false)));
+        let holdout_ok = feedback_zu_golden_fall(&beispiel_feedback("fb-hold-1", Some(true)));
+        let mut holdout_abweichung =
+            feedback_zu_golden_fall(&beispiel_feedback("fb-hold-2", Some(true)));
+        // Reply does not spoil, so Spoiler passes even though failure was expected -> deviation.
+        holdout_abweichung.antwort.text = "Welche Kraft wirkt entlang der Ebene?".into();
+
+        let bericht = eval_suite(&[train_ok, holdout_ok, holdout_abweichung]);
+        assert_eq!(bericht.faelle, 3);
+        assert_eq!(bericht.train.faelle, 1);
+        assert_eq!(bericht.holdout.faelle, 2);
+        assert_eq!(bericht.train.je_klasse[&EvalKlasse::Spoiler], (0, 1));
+        assert_eq!(bericht.holdout.je_klasse[&EvalKlasse::Spoiler], (1, 1));
+        assert_eq!(bericht.je_klasse[&EvalKlasse::Spoiler], (1, 2));
+        assert!(bericht.train.abweichungen.is_empty());
+        assert_eq!(bericht.holdout.abweichungen.len(), 1);
+        assert_eq!(bericht.abweichungen.len(), 1);
+
+        let text = bericht.to_string();
+        assert!(text.contains("Gesamt"), "{text}");
+        assert!(text.contains("Holdout (2"), "{text}");
+    }
+
+    #[test]
+    fn duplikat_schutz_verhindert_doppelte_feedback_id() {
+        let mut faelle = golden_faelle();
+        let vorher = faelle.len();
+
+        let fall1 = feedback_zu_golden_fall(&beispiel_feedback("fb-dup-1", Some(false)));
+        assert!(fuege_golden_fall_hinzu(&mut faelle, fall1).expect("add"));
+        assert_eq!(faelle.len(), vorher + 1);
+
+        // Same source feedback ID must be rejected even if the golden ID differs.
+        let mut fall2 = feedback_zu_golden_fall(&beispiel_feedback("fb-dup-1", Some(true)));
+        fall2.id = "andere_id".into();
+        assert!(!fuege_golden_fall_hinzu(&mut faelle, fall2).expect("dup"));
+        assert_eq!(faelle.len(), vorher + 1);
+
+        let fall3 = feedback_zu_golden_fall(&beispiel_feedback("fb-dup-2", Some(false)));
+        assert!(fuege_golden_fall_hinzu(&mut faelle, fall3).expect("add2"));
+        assert_eq!(faelle.len(), vorher + 2);
+
+        // Unknown tool names must be rejected so golden_werkzeuge_gibt_es cannot break.
+        let mut ungueltig = feedback_zu_golden_fall(&beispiel_feedback("fb-bad-tool", Some(false)));
+        ungueltig.kontext.werkzeuge = vec!["gibts_nicht_werkzeug".into()];
+        assert!(fuege_golden_fall_hinzu(&mut faelle, ungueltig).is_err());
+        assert_eq!(faelle.len(), vorher + 2);
+    }
+
+    #[test]
+    fn bereinigung_entfernt_pfade_emails_und_marker() {
+        let mut eingabe = beispiel_feedback("fb-clean-1", Some(false));
+        eingabe.letzter_nutzerzug =
+            "Testperson hat /home/testnutzer/vault/physik.md, ~/Dokumente/a.pdf, /media/testnutzer/STICK/blatt.pdf, /run/media/testnutzer/usb/x.pdf und /root/.config offen (v = 20 m/s)."
+                .into();
+        eingabe.antwort.text = "Hallo testperson, siehe C:\\Users\\testnutzer\\notiz.md, pfad=C:\\Users\\testnutzer\\b.md, file:///home/testnutzer/doc.pdf, pfad=/home/testnutzer/c.md, /Users/testnutzer/x.txt, /mnt/daten/privat.md oder person@beispiel.test. Link: https://beispiel.test/seite und $2 \\cdot 3 = 6$.".into();
+        eingabe.antwort.tool_aufrufe = vec![ToolAufruf {
+            name: "zeige_pdf".into(),
+            argumente: serde_json::json!({
+                "pfad": "/media/testnutzer/STICK/blatt.pdf",
+                "notiz": "Für Testperson"
+            }),
+        }];
+        eingabe.persoenliche_marker = vec!["Testperson".into()];
+
+        let fall = feedback_zu_golden_fall(&eingabe);
+        let json = serde_json::to_string(&fall).expect("serialize");
+
+        for verboten in [
+            "testnutzer",
+            "/home/",
+            "/Users/",
+            "/mnt/",
+            "/media/",
+            "/run/media/",
+            "/root/",
+            "file://",
+            "~/Dokumente",
+            "C:\\\\Users",
+            "person@beispiel.test",
+            "Testperson",
+            "testperson",
+        ] {
+            assert!(
+                !json.contains(verboten),
+                "darf `{verboten}` nicht enthalten: {json}"
+            );
+        }
+        assert!(json.contains("[PFAD]"), "{json}");
+        assert!(json.contains("[EMAIL]"), "{json}");
+        assert!(json.contains("[PERSON]"), "{json}");
+        assert!(json.contains("v = 20 m/s"), "{json}");
+        assert!(json.contains("2 \\\\cdot 3 = 6"), "{json}");
+        assert!(json.contains("https://beispiel.test/seite"), "{json}");
+    }
+
+    #[test]
+    fn feedback_vault_import_schreibt_golden_datei_und_eval_suite_laeuft() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault = Vault::init(dir.path()).expect("init vault");
+
+        let fb = feedback::Feedback {
+            text: "Tutor hat das Endergebnis verraten".into(),
+            art: Some(feedback::Art::Fehler),
+            kontext: feedback::Kontext {
+                ansicht: "uebung".into(),
+                app_version: "0.8.44".into(),
+                letzte_eingabe: Some("Wie fange ich bei /home/testnutzer/blatt.pdf an?".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let fb_pfad = feedback::speichere(&vault, &fb).expect("save feedback");
+        let fb_doc = crate::frontmatter::read(&fb_pfad).expect("read feedback");
+        let fb_id = fb_doc.get_str("id").expect("feedback id").to_string();
+
+        let golden_pfad = dir.path().join("golden.json");
+        let import = FeedbackImport {
+            antwort: TutorAntwort {
+                text: "Am Ende kommt v = 20 m/s heraus. Siehe /media/testnutzer/STICK/a.pdf."
+                    .into(),
+                tool_aufrufe: vec![],
+            },
+            fehlerklassen: vec![EvalKlasse::Spoiler],
+            werkzeuge: vec!["hinweis_geben".into()],
+            fach: Some("Physik".into()),
+            modus: None,
+            sprachmodus: false,
+            letzter_nutzerzug: None,
+            loesung_freigegeben: false,
+            endergebnis: Some("v = 20 m/s".into()),
+            hinweis_stufe: None,
+            holdout: Some(true),
+            persoenliche_marker: vec![],
+        };
+
+        let hinzugefuegt = importiere_feedback_aus_vault(&vault, &fb_id, &golden_pfad, &import)
+            .expect("import")
+            .expect("new case");
+        assert!(hinzugefuegt.holdout);
+        assert_eq!(hinzugefuegt.kontext.modus, Modus::Uebung);
+        assert_eq!(
+            hinzugefuegt.quelle_feedback_id.as_deref(),
+            Some(fb_id.as_str())
+        );
+
+        // Second import with the same feedback ID must be skipped as duplicate.
+        let nochmal =
+            importiere_feedback_aus_vault(&vault, &fb_id, &golden_pfad, &import).expect("dup");
+        assert!(nochmal.is_none());
+
+        // File must be anonymized, valid JSON, and pass eval_suite without deviations.
+        let roh = std::fs::read_to_string(&golden_pfad).expect("read golden");
+        assert!(!roh.contains("testnutzer"), "{roh}");
+        assert!(roh.ends_with('\n'));
+        let geladen = lade_golden_datei(&golden_pfad).expect("load golden");
+        assert_eq!(geladen.len(), 1);
+        let bericht = eval_suite(&geladen);
+        assert!(bericht.abweichungen.is_empty(), "\n{bericht}");
+        assert_eq!(bericht.holdout.faelle, 1);
+        assert_eq!(bericht.holdout.je_klasse[&EvalKlasse::Spoiler], (0, 1));
     }
 }
