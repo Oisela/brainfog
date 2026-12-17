@@ -51,7 +51,7 @@ fn satz_in_worten(satz: &str) -> Option<String> {
 
 /// Whether `satz`, ending in `.`, ends in an abbreviation („z. B.“, „bzw.“, „Abb. 3.“) rather
 /// than a sentence: one letter, one of the usual short forms, or a number right after one.
-fn abkuerzung(satz: &str) -> bool {
+pub(crate) fn abkuerzung(satz: &str) -> bool {
     const KURZ: [&str; 16] = [
         "abb", "bspw", "bzw", "ca", "dr", "evtl", "ggf", "gl", "inkl", "kap", "nr", "s", "sog",
         "usw", "vgl", "etc",
@@ -66,8 +66,9 @@ fn abkuerzung(satz: &str) -> bool {
             && woerter.find(|w| !w.is_empty()).is_some_and(kurz))
 }
 
-/// A formula in German words, or `None` if it holds a sign the code cannot say or is too long.
-pub fn formel_in_worten(f: &str) -> Option<String> {
+/// Reads a formula into German words without the [`MAX_WORTE`] cap, or `None` if it holds a sign
+/// the code cannot say. Shared by [`formel_in_worten`] and formula piece navigation.
+pub(crate) fn formel_worte(f: &str) -> Option<Vec<String>> {
     let z: Vec<char> = f.chars().collect();
     let mut l = Leser {
         z: &z,
@@ -79,7 +80,13 @@ pub fn formel_in_worten(f: &str) -> Option<String> {
     while l.i < z.len() {
         l.zeichen()?;
     }
-    (l.worte.len() <= MAX_WORTE).then(|| l.worte.join(" "))
+    Some(l.worte)
+}
+
+/// A formula in German words, or `None` if it holds a sign the code cannot say or is too long.
+pub fn formel_in_worten(f: &str) -> Option<String> {
+    let worte = formel_worte(f)?;
+    (worte.len() <= MAX_WORTE).then(|| worte.join(" "))
 }
 
 struct Leser<'a> {

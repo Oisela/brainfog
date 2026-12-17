@@ -3,11 +3,14 @@
 //!
 //! Maps optional provider word timestamps onto exact UTF-8 byte spans of the original text, or
 //! falls back to proportional syllable/character weights with sentence pauses when no provider
-//! timestamps are available.
+//! timestamps are available. Formulas are weighted and aligned using the same FS2 reader
+//! ([`crate::bretter::sprechen`]) as the voice, and sentences whose formula FS2 cannot speak are
+//! skipped just as the voice skips them.
 
 use serde::{Deserialize, Serialize};
 
-use crate::formel::formel_sprechtext;
+use crate::bretter::sprechen::{abkuerzung, formel_in_worten};
+use crate::formel::entpacke_mathe_rahmen;
 
 /// Milliseconds per weight unit at normal speaking tempo (1.0 ≈ 150 WPM).
 const MS_PRO_GEWICHT: f64 = 55.0;
@@ -41,6 +44,8 @@ struct RohToken<'a> {
     satz_idx: usize,
     ist_formel: bool,
     gewicht: u64,
+    /// Normalized FS2 spoken words for formula tokens, used to advance the provider cursor.
+    sprech_woerter: Vec<String>,
 }
 
 /// Estimates speaking duration in milliseconds for `text` at `tempo` (1.0 = normal speed).
@@ -94,11 +99,25 @@ pub fn aktives_wort_bei(marken: &[WortMarke], pos_ms: u64) -> Option<&WortMarke>
     }
 }
 
-fn zerlege_text(text: &str) -> Vec<RohToken<'_>> {
+fn zerlege_text<'a>(text: &'a str) -> Vec<RohToken<'a>> {
     let bytes = text.as_bytes();
     let mut i = 0usize;
     let mut satz_idx = 0usize;
-    let mut aus = Vec::new();
+    let mut satz_start = 0usize;
+    let mut satz_sagbar = true;
+    let mut satz_tokens: Vec<RohToken<'a>> = Vec::new();
+    let mut aus: Vec<RohToken<'a>> = Vec::new();
+
+    let mut schliesse_satz =
+        |satz_tokens: &mut Vec<RohToken<'a>>, satz_sagbar: &mut bool, satz_idx: &mut usize| {
+            if *satz_sagbar && !satz_tokens.is_empty() {
+                aus.append(satz_tokens);
+                *satz_idx += 1;
+            } else {
+                satz_tokens.clear();
+            }
+            *satz_sagbar = true;
+        };
 
     while i < bytes.len() {
         // Skip whitespace using char boundaries.
@@ -108,51 +127,65 @@ fn zerlege_text(text: &str) -> Vec<RohToken<'_>> {
             continue;
         }
 
-        // Check for display (`$$...$$`) or inline (`$...$`) LaTeX formula.
+        // Check for display (`$$...$$`, `\[...\]`) or inline (`$...$`) LaTeX formula.
         if let Some((formel_ende, nach_satzzeichen, satzende, komma)) = scanne_formel_span(text, i)
         {
             let span = &text[i..formel_ende];
-            let basis = formel_gewicht(span);
-            let pause = if satzende {
-                PAUSE_SATZ_GEWICHT
-            } else if komma {
-                PAUSE_KOMMA_GEWICHT
-            } else {
-                0
-            };
-            aus.push(RohToken {
-                text: span,
-                byte_start: i,
-                byte_ende: formel_ende,
-                satz_idx,
-                ist_formel: true,
-                gewicht: basis + pause,
-            });
-            if satzende {
-                satz_idx += 1;
+            let kern = entpacke_mathe_rahmen(span);
+            if !kern.is_empty() {
+                match formel_in_worten(kern) {
+                    Some(gesprochen) => {
+                        let basis = formel_gewicht(&gesprochen);
+                        let sprech_woerter = gesprochen
+                            .split_whitespace()
+                            .map(normalisiere_wort)
+                            .filter(|w| !w.is_empty())
+                            .collect();
+                        let pause = if satzende {
+                            PAUSE_SATZ_GEWICHT
+                        } else if komma {
+                            PAUSE_KOMMA_GEWICHT
+                        } else {
+                            0
+                        };
+                        satz_tokens.push(RohToken {
+                            text: span,
+                            byte_start: i,
+                            byte_ende: formel_ende,
+                            satz_idx,
+                            ist_formel: true,
+                            gewicht: basis + pause,
+                            sprech_woerter,
+                        });
+                    }
+                    None => {
+                        // FS2 drops the whole sentence when a formula cannot be spoken.
+                        satz_sagbar = false;
+                    }
+                }
             }
             i = nach_satzzeichen;
+            if satzende {
+                schliesse_satz(&mut satz_tokens, &mut satz_sagbar, &mut satz_idx);
+                satz_start = i;
+            }
             continue;
         }
 
-        // Normal word: advance until whitespace or a valid formula start `$`.
+        // Normal word: advance until whitespace or a valid formula start (`$` or `\[`).
         let start = i;
         while i < bytes.len() {
             let c = text[i..].chars().next().unwrap();
             if c.is_whitespace() {
                 break;
             }
-            if c == '$'
-                && i > start
-                && bytes[i - 1] != b'\\'
-                && finde_formel_ende(text, i).is_some()
-            {
+            if i > start && finde_formel_ende(text, i).is_some() {
                 break;
             }
             i += c.len_utf8();
         }
         let wort = &text[start..i];
-        let (satzende, komma) = klassifiziere_satzzeichen(wort);
+        let (satzende, komma) = klassifiziere_satzzeichen(text, satz_start, start, i);
         let pause = if satzende {
             PAUSE_SATZ_GEWICHT
         } else if komma {
@@ -160,29 +193,29 @@ fn zerlege_text(text: &str) -> Vec<RohToken<'_>> {
         } else {
             0
         };
-        aus.push(RohToken {
+        satz_tokens.push(RohToken {
             text: wort,
             byte_start: start,
             byte_ende: i,
             satz_idx,
             ist_formel: false,
             gewicht: wort_gewicht(wort) + pause,
+            sprech_woerter: Vec::new(),
         });
         if satzende {
-            satz_idx += 1;
+            schliesse_satz(&mut satz_tokens, &mut satz_sagbar, &mut satz_idx);
+            satz_start = i;
         }
     }
 
+    schliesse_satz(&mut satz_tokens, &mut satz_sagbar, &mut satz_idx);
     aus
 }
 
 fn scanne_formel_span(text: &str, start: usize) -> Option<(usize, usize, bool, bool)> {
-    let bytes = text.as_bytes();
-    if bytes[start] != b'$' || (start > 0 && bytes[start - 1] == b'\\') {
-        return None;
-    }
     let formel_ende = finde_formel_ende(text, start)?;
-    // Consume trailing punctuation directly attached to closing `$` for pause/sentence tracking.
+    // Consume trailing punctuation directly attached to closing delimiter for pause/sentence tracking.
+    let bytes = text.as_bytes();
     let mut nach = formel_ende;
     let mut satzende = false;
     let mut komma = false;
@@ -205,7 +238,17 @@ fn scanne_formel_span(text: &str, start: usize) -> Option<(usize, usize, bool, b
 
 fn finde_formel_ende(text: &str, start: usize) -> Option<usize> {
     let bytes = text.as_bytes();
-    if bytes.get(start) != Some(&b'$') {
+    if bytes.get(start) == Some(&b'\\') && bytes.get(start + 1) == Some(&b'[') {
+        let mut i = start + 2;
+        while i + 1 < bytes.len() {
+            if bytes[i] == b'\\' && bytes[i + 1] == b']' {
+                return (i > start + 2).then_some(i + 2);
+            }
+            i += text[i..].chars().next().map_or(1, char::len_utf8);
+        }
+        return None;
+    }
+    if bytes.get(start) != Some(&b'$') || (start > 0 && bytes[start - 1] == b'\\') {
         return None;
     }
     if bytes.get(start + 1) == Some(&b'$') {
@@ -238,12 +281,21 @@ fn finde_formel_ende(text: &str, start: usize) -> Option<usize> {
     }
 }
 
-fn klassifiziere_satzzeichen(wort: &str) -> (bool, bool) {
+fn klassifiziere_satzzeichen(
+    text: &str,
+    satz_start: usize,
+    wort_start: usize,
+    wort_ende: usize,
+) -> (bool, bool) {
+    let wort = &text[wort_start..wort_ende];
     let bereinigt = wort.trim_end_matches(['"', '\'', '»', '«', '“', '”', '„', ')', ']']);
-    let letztes = bereinigt.chars().last();
-    match letztes {
+    match bereinigt.chars().last() {
         Some('!' | '?') => (true, false),
-        Some('.') => (true, false),
+        Some('.') => {
+            let bis_punkt = wort_start + bereinigt.len();
+            let ist_abk = abkuerzung(&text[satz_start..bis_punkt]);
+            (!ist_abk, false)
+        }
         Some(',' | ';' | ':') => (false, true),
         _ => (false, false),
     }
@@ -267,8 +319,7 @@ fn wort_gewicht(wort: &str) -> u64 {
     silben.max(1) * 3 + zeichen.max(1)
 }
 
-fn formel_gewicht(formel: &str) -> u64 {
-    let gesprochen = formel_sprechtext(formel);
+fn formel_gewicht(gesprochen: &str) -> u64 {
     let summe: u64 = gesprochen.split_whitespace().map(wort_gewicht).sum();
     summe.max(4)
 }
@@ -324,30 +375,69 @@ fn ordne_provider_zu(
     let pm_norm: Vec<String> = pm.iter().map(|m| normalisiere_wort(&m.text)).collect();
     let mut anker: Vec<Option<(u64, u64)>> = vec![None; tokens.len()];
     let mut p_cursor = 0usize;
+    // Lower bound for fallback search if an unmatched formula tail overshot the true end.
+    let mut rueckfall_ab: Option<usize> = None;
 
-    // 1. Greedy sequential match of non-formula words against provider marks (lookahead window 12).
+    // 1. Sequential match against provider marks. Formula tokens advance the cursor across their
+    // FS2 spoken words so long formulas (> 12 words) and colliding post-formula words stay aligned.
     for (ti, tok) in tokens.iter().enumerate() {
         if tok.ist_formel {
+            let formel_start = p_cursor;
+            let mut erster_treffer = None;
+            let mut letzter_treffer = None;
+            let mut ungematcht_nach_letztem = 0usize;
+
+            for wort in &tok.sprech_woerter {
+                let ende = (p_cursor + 4).min(pm.len());
+                if let Some(rel) = pm_norm[p_cursor..ende].iter().position(|k| k == wort) {
+                    let pi = p_cursor + rel;
+                    if erster_treffer.is_none() {
+                        erster_treffer = Some(pi);
+                    }
+                    letzter_treffer = Some(pi);
+                    p_cursor = pi + 1;
+                    ungematcht_nach_letztem = 0;
+                } else {
+                    ungematcht_nach_letztem += 1;
+                }
+            }
+
+            let min_cursor = letzter_treffer.map_or(formel_start, |t| t + 1);
+            p_cursor = (p_cursor + ungematcht_nach_letztem).min(pm.len());
+            if let (Some(a), Some(b)) = (erster_treffer, letzter_treffer) {
+                if ungematcht_nach_letztem == 0 {
+                    let s = pm[a].start_ms;
+                    let e = pm[b].ende_ms.max(s);
+                    anker[ti] = Some((s, e));
+                }
+            }
+            rueckfall_ab = (ungematcht_nach_letztem > 0).then_some(min_cursor);
             continue;
         }
+
         let ziel = normalisiere_wort(tok.text);
         if ziel.is_empty() {
             continue;
         }
         let suche_ende = (p_cursor + 12).min(pm.len());
-        if let Some(rel) = pm_norm[p_cursor..suche_ende]
+        let treffer = pm_norm[p_cursor..suche_ende]
             .iter()
             .position(|k| k == &ziel)
-        {
-            let pi = p_cursor + rel;
+            .map(|rel| p_cursor + rel)
+            .or_else(|| {
+                let ab = rueckfall_ab?;
+                (ab..p_cursor).rev().find(|&pi| pm_norm[pi] == ziel)
+            });
+        if let Some(pi) = treffer {
             let s = pm[pi].start_ms;
             let e = pm[pi].ende_ms.max(s);
             anker[ti] = Some((s, e));
             p_cursor = pi + 1;
+            rueckfall_ab = None;
         }
     }
 
-    // 2. Fill unmatched spans (including expanded formulas) proportionally between neighboring anchors.
+    // 2. Fill unmatched spans proportionally between neighboring anchors.
     let letzte_zeit = pm
         .last()
         .map_or(gesamt_dauer_ms, |m| m.ende_ms.max(m.start_ms))
@@ -512,12 +602,11 @@ mod tests {
         assert_eq!(marken[0].ende_ms, 400);
         assert_eq!(&text[marken[0].byte_start..marken[0].byte_ende], "Größe");
 
-        // Formula spans the gap between "Größe" (400) and "zählt" (1100)
+        // Formula spans its spoken words between "Größe" (400) and "zählt" (1100)
         assert!(marken[1].ist_formel);
         assert_eq!(marken[1].text, "$F = m a$");
-        assert!(marken[1].start_ms >= 400);
-        assert!(marken[1].ende_ms <= 1100);
-        assert!(marken[1].start_ms < marken[1].ende_ms);
+        assert_eq!(marken[1].start_ms, 450);
+        assert_eq!(marken[1].ende_ms, 1050);
 
         assert_eq!(marken[2].text, "zählt.");
         assert_eq!(marken[2].start_ms, 1100);
@@ -530,8 +619,86 @@ mod tests {
     }
 
     #[test]
+    fn provider_alignment_survives_long_formula_and_colliding_word() {
+        // Formula expands to 15 FS2 words (> 12 lookahead window) and contains "aus" and "gleich".
+        let text = r"Es gilt $E = \sqrt{(pc)^2 + (mc^2)^2}$ aus der Physik.";
+        let gesagt = crate::bretter::block::sprechtext(text);
+        let woerter: Vec<&str> = gesagt.split_whitespace().collect();
+        assert!(woerter.len() >= 19, "expected >12 formula words: {gesagt}");
+
+        let provider: Vec<ProviderMarke> = woerter
+            .iter()
+            .enumerate()
+            .map(|(i, w)| ProviderMarke {
+                text: (*w).to_string(),
+                start_ms: (i as u64) * 200,
+                ende_ms: (i as u64 + 1) * 200,
+            })
+            .collect();
+        let gesamt = provider.last().unwrap().ende_ms;
+        let real_aus = provider
+            .iter()
+            .rposition(|p| p.text == "aus")
+            .expect("post-formula aus");
+
+        let marken = lesespur_berechnen(text, gesamt, Some(&provider));
+        let aus_marke = marken.iter().find(|m| m.text == "aus").unwrap();
+        assert_eq!(
+            aus_marke.start_ms, provider[real_aus].start_ms,
+            "must match post-formula 'aus', not 'aus' inside 'Wurzel aus'"
+        );
+        let physik = marken.iter().find(|m| m.text == "Physik.").unwrap();
+        assert_eq!(physik.start_ms, provider.last().unwrap().start_ms);
+        assert_eq!(physik.ende_ms, gesamt);
+
+        // Also stays aligned when the provider spells "2" as "zwei".
+        let mut provider_zwei = provider.clone();
+        for p in &mut provider_zwei {
+            if p.text == "2" {
+                p.text = "zwei".into();
+            }
+        }
+        let marken2 = lesespur_berechnen(text, gesamt, Some(&provider_zwei));
+        let aus_marke2 = marken2.iter().find(|m| m.text == "aus").unwrap();
+        assert_eq!(aus_marke2.start_ms, provider_zwei[real_aus].start_ms);
+    }
+
+    #[test]
+    fn unsayable_formula_drops_its_sentence_like_fs2() {
+        let text = r"Erster Satz. Hier gilt $\wp(z)$ im Raum. Dritter Satz.";
+        assert_eq!(
+            crate::bretter::block::sprechtext(text),
+            "Erster Satz. Dritter Satz."
+        );
+
+        let marken = lesespur_berechnen(text, 2000, None);
+        let woerter: Vec<&str> = marken.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(woerter, ["Erster", "Satz.", "Dritter", "Satz."]);
+        assert_eq!(marken[0].satz_idx, 0);
+        assert_eq!(marken[2].satz_idx, 1);
+    }
+
+    #[test]
+    fn abbreviations_do_not_end_sentences() {
+        let text = "Die Kraft, z. B. die Reibung, wirkt.";
+        let marken = lesespur_berechnen(text, 3000, None);
+        assert_eq!(marken.len(), 7);
+        assert!(
+            marken.iter().all(|m| m.satz_idx == 0),
+            "z. B. must stay in sentence 0: {marken:?}"
+        );
+
+        let mit_abb = "Siehe Abb. 3. bzw. ca. zwei Werte. Weiter geht es.";
+        let m2 = lesespur_berechnen(mit_abb, 4000, None);
+        let weiter = m2.iter().find(|m| m.text == "Weiter").unwrap();
+        assert_eq!(weiter.satz_idx, 1);
+        let werte = m2.iter().find(|m| m.text == "Werte.").unwrap();
+        assert_eq!(werte.satz_idx, 0);
+    }
+
+    #[test]
     fn sentence_pause_gives_more_weight_than_plain_word() {
-        let text = "A. B";
+        let text = "Kraft. Kraft";
         let marken = lesespur_berechnen(text, 1000, None);
         assert_eq!(marken.len(), 2);
         let d0 = marken[0].ende_ms - marken[0].start_ms;
