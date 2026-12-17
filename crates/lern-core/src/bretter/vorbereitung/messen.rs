@@ -1098,7 +1098,7 @@ pub fn feynman_annehmen(punkte: &[FeynmanPunkt], eingabe: &Value) -> Result<Feyn
     })
 }
 
-fn extrahiere_kernbegriffe(text: &str) -> Vec<String> {
+pub(super) fn extrahiere_kernbegriffe(text: &str) -> Vec<String> {
     let mut gesehen = BTreeSet::new();
     let mut out = Vec::new();
     for roh in text
@@ -1121,7 +1121,11 @@ fn extrahiere_kernbegriffe(text: &str) -> Vec<String> {
     out
 }
 
-fn begriff_getroffen(ziel: &str, erklaerung_begriffe: &[String], roh_klein: &str) -> bool {
+pub(super) fn begriff_getroffen(
+    ziel: &str,
+    erklaerung_begriffe: &[String],
+    roh_klein: &str,
+) -> bool {
     // Direct substring check for formula fragments like `n2/n1`, `1/f`, `90`.
     if ziel.contains('/') || ziel.chars().any(|c| c.is_ascii_digit()) {
         let kompakt_ziel: String = ziel.chars().filter(|c| !c.is_whitespace()).collect();
