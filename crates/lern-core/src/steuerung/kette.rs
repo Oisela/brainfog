@@ -149,6 +149,14 @@ pub struct KartenKette {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Id>>", optional))]
     pub themen: Vec<Id>,
+    /// Exam mix: the card shows no chapter or topic hint.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub verberge_kapitelhinweis: bool,
+    /// Exam mix: ask „Welche Methode und warum?“ before the step itself.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub methodenfrage_vorweg: bool,
 }
 
 fn glied(da: bool, offen: bool) -> KettenGlied {
@@ -465,6 +473,8 @@ fn leere_gemischte(fach: Id) -> KartenKette {
         },
         gemischt: true,
         themen: Vec::new(),
+        verberge_kapitelhinweis: true,
+        methodenfrage_vorweg: true,
     }
 }
 
@@ -473,11 +483,13 @@ fn thema_prio(bild: &Bild, schwache: &BTreeSet<Id>, thema: Id) -> (bool, usize, 
     (!schwache.contains(&thema), bild.themen[&thema].rang, thema)
 }
 
-/// Picks 2–4 connected confusable topics deterministically via BFS from the best seed.
+/// Picks 2–4 connected confusable topics deterministically via BFS from `ausgang`, or else from
+/// the best seed. A start topic without an eligible partner gives none.
 fn waehle_verwechselbare(
     bild: &Bild,
     schwache: &BTreeSet<Id>,
     nachbarn: &BTreeMap<Id, BTreeSet<Id>>,
+    ausgang: Option<Id>,
 ) -> Vec<Id> {
     let mut besucht: BTreeSet<Id> = BTreeSet::new();
     let mut komponenten: Vec<Vec<Id>> = Vec::new();
@@ -500,17 +512,24 @@ fn waehle_verwechselbare(
             komponenten.push(komp);
         }
     }
-    let Some(beste) = komponenten.into_iter().min_by_key(|k| {
-        (
-            std::cmp::Reverse(k.len().min(MAX_GEMISCHTE_THEMEN)),
-            thema_prio(bild, schwache, k[0]),
-        )
-    }) else {
+    let start = match ausgang {
+        Some(a) => komponenten.iter().any(|k| k.contains(&a)).then_some(a),
+        None => komponenten
+            .into_iter()
+            .min_by_key(|k| {
+                (
+                    std::cmp::Reverse(k.len().min(MAX_GEMISCHTE_THEMEN)),
+                    thema_prio(bild, schwache, k[0]),
+                )
+            })
+            .map(|k| k[0]),
+    };
+    let Some(start) = start else {
         return Vec::new();
     };
     let mut gewaehlt = Vec::new();
-    let mut gesehen = BTreeSet::from([beste[0]]);
-    let mut wartend = VecDeque::from([beste[0]]);
+    let mut gesehen = BTreeSet::from([start]);
+    let mut wartend = VecDeque::from([start]);
     while let Some(u) = wartend.pop_front() {
         gewaehlt.push(u);
         if gewaehlt.len() == MAX_GEMISCHTE_THEMEN {
@@ -619,6 +638,8 @@ pub fn kette(vault: &Vault, jetzt: DateTime<FixedOffset>, thema: Id) -> Result<K
         stand: stand_kette,
         gemischt: false,
         themen: Vec::new(),
+        verberge_kapitelhinweis: false,
+        methodenfrage_vorweg: false,
     })
 }
 
@@ -631,6 +652,17 @@ pub fn kette_gemischt(
     vault: &Vault,
     jetzt: DateTime<FixedOffset>,
     fach: Id,
+) -> Result<KartenKette> {
+    kette_pruefungsmix(vault, jetzt, fach, None)
+}
+
+/// The exam mix of [`kette_gemischt`], grown from `ausgang` when given (FL9K): only the group
+/// of confusable topics around that topic, empty if it has no eligible partner.
+pub fn kette_pruefungsmix(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+    fach: Id,
+    ausgang: Option<Id>,
 ) -> Result<KartenKette> {
     let gehirn = Gehirn::laden(vault)?;
     let gelesen = Gelesen::laden(vault)?;
@@ -726,7 +758,7 @@ pub fn kette_gemischt(
         }
     }
 
-    let gewaehlt = waehle_verwechselbare(&bild, &schwache, &nachbarn);
+    let gewaehlt = waehle_verwechselbare(&bild, &schwache, &nachbarn, ausgang);
     if gewaehlt.len() < MIN_GEMISCHTE_THEMEN {
         return Ok(leere_gemischte(fach));
     }
@@ -766,6 +798,8 @@ pub fn kette_gemischt(
         stand: gesamt,
         gemischt: true,
         themen,
+        verberge_kapitelhinweis: true,
+        methodenfrage_vorweg: true,
     })
 }
 
