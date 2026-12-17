@@ -4216,7 +4216,7 @@ pub mod blatt;
 pub mod loesung;
 mod spalte;
 pub mod vermerk;
-pub use vermerk::{rechenfehler, skriptum_spaeter};
+pub use vermerk::{hat_ansatz_abweichung, rechenfehler, skriptum_spaeter};
 
 #[cfg(test)]
 mod tests;

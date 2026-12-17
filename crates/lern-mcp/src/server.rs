@@ -801,6 +801,11 @@ pub struct BelegParams {
         description = "ID, `aufgabe.id` aus `aufgabe_stellen`, wenn es um diese Aufgabe ging; `hilfe` setzt dann das Programm mindestens auf das, was sie schon bekam"
     )]
     pub aufgabe: Option<String>,
+    #[schemars(
+        description = "Optionaler Rechenschritt bzw. Umformung (z. B. `2*x + 4 = 10 -> x = 3`) für die deterministische Schrittprüfung."
+    )]
+    #[serde(default)]
+    pub rechenschritt: Option<String>,
     #[schemars(description = "true: nur prüfen, nichts schreiben. Geht auch ohne Freigabe.")]
     pub trocken: Option<bool>,
 }
@@ -3393,7 +3398,7 @@ impl LernServer {
                 fehlkonzept_zeile: p.fehlkonzept_zeile,
                 aufgabe: p.aufgabe,
             };
-            w.beleg_melden(&b, &wunsch)
+            w.beleg_melden_mit_schritt(&b, p.rechenschritt.as_deref(), &wunsch)
         })
         .await
     }

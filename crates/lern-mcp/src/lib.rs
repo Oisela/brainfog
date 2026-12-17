@@ -25,6 +25,7 @@ pub mod prompts;
 mod regeln;
 mod rueckweg;
 mod schreiben;
+pub mod schrittpruefung;
 mod tafeln;
 pub mod tutor;
 mod uebung;
@@ -43,6 +44,7 @@ mod server;
 #[cfg(test)]
 mod testhilfe;
 
+pub use schrittpruefung::{pruefe_rechenschritt_pflicht, PruefSiegel};
 pub use werkzeuge::Werkzeuge;
 
 /// A nested parameter as the schema says, or the same as JSON text: claude.ai sometimes sends the
