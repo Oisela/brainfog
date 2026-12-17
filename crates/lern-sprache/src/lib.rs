@@ -9,6 +9,7 @@
 //! Audio only ever lives in memory here, nothing in this crate writes it anywhere.
 
 pub mod audio;
+pub mod endpunkt;
 pub mod geraete;
 pub mod live;
 pub mod modell;

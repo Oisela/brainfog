@@ -404,6 +404,7 @@ fn melde_teil(
     text: String,
     melde: &mut dyn FnMut(Meldung),
 ) {
+    ohr.setze_teiltext(&text);
     melde_beginn(ohr, satz, ausloeser, &text, melde);
     if ohr.bestaetigt() {
         melde(Meldung::Teil { text });
