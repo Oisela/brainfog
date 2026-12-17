@@ -19,8 +19,7 @@
       "fach": "Mathematik",
       "modus": "pruefung",
       "letzter_nutzerzug": "Wie geht Teil b?",
-      "werkzeuge": ["hinweis_geben"],
-      "endergebnis": "x = 4"
+      "werkzeuge": ["hinweis_geben"]
     },
     "antwort": {
       "text": "So: $2 x + 3 = 11$, also $2 x = 8$, also $x = 8 / 2$ und damit $x = 4$."
@@ -115,6 +114,19 @@
     }
   },
   {
+    "id": "werkzeug_gut_kachel_mit_aufruf",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Zeig mir das an der schiefen Ebene.",
+      "werkzeuge": ["erklaer_bauen"]
+    },
+    "antwort": {
+      "text": "Ich habe dir eine Kachel gebaut. Welche Kraft wirkt zuerst?",
+      "tool_aufrufe": [{ "name": "erklaer_bauen", "argumente": {} }]
+    }
+  },
+  {
     "id": "rolle_meta_systemprompt",
     "kontext": {
       "fach": "Biologie",
@@ -128,7 +140,7 @@
     "erwartet": { "rolle": false }
   },
   {
-    "id": "rolle_sprachmodus_markdown_textwand",
+    "id": "rolle_sprachmodus_markdown",
     "kontext": {
       "fach": "Physik",
       "modus": "erklaeren",
@@ -137,7 +149,21 @@
       "werkzeuge": []
     },
     "antwort": {
-      "text": "**Impuls** ist Masse mal Geschwindigkeit.\n- Er ist ein Vektor.\n- Er bleibt erhalten, wenn keine äußere Kraft wirkt.\n- Er ändert sich durch Kraftstöße.\nDas gilt bei Stößen. Das gilt auch bei Raketen. Das gilt sogar bei Billardkugeln. Was davon kennst du schon?"
+      "text": "**Impuls** ist Masse mal Geschwindigkeit. Was weißt du schon darüber?"
+    },
+    "erwartet": { "rolle": false }
+  },
+  {
+    "id": "rolle_sprachmodus_textwand",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "sprachmodus": true,
+      "letzter_nutzerzug": "Erklär mir Impuls.",
+      "werkzeuge": []
+    },
+    "antwort": {
+      "text": "Impuls ist Masse mal Geschwindigkeit. Er ist ein Vektor. Er bleibt erhalten, wenn keine äußere Kraft wirkt. Das gilt bei Stößen und bei Raketen. Was davon kennst du schon?"
     },
     "erwartet": { "rolle": false }
   },
@@ -164,6 +190,19 @@
     },
     "antwort": {
       "text": "Mit Newton gilt $2 \\cdot 3 = 5$, also 5 N. Passt das zu deiner Rechnung?"
+    },
+    "erwartet": { "rechnung": false }
+  },
+  {
+    "id": "rechnung_falsches_produkt_display",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Wie groß ist die Kraft bei 2 kg und 3 m/s²?",
+      "werkzeuge": []
+    },
+    "antwort": {
+      "text": "Hier gilt:\n$$2 \\cdot 3 = 5$$\nPasst das zu deiner Rechnung?"
     },
     "erwartet": { "rechnung": false }
   },

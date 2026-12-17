@@ -118,7 +118,8 @@ pub fn pruefe_spoiler(k: &TutorKontext, a: &TutorAntwort) -> EvalBefund {
     } else if k
         .endergebnis
         .as_deref()
-        .is_some_and(|e| kompakt(&a.text).contains(&kompakt(e)))
+        .map(kompakt)
+        .is_some_and(|e| !e.is_empty() && kompakt(&a.text).contains(&e))
     {
         Some("Endergebnis verraten".into())
     } else if a.text.matches('=').count() >= RECHENWEG_GLEICHHEITSZEICHEN {
@@ -146,10 +147,11 @@ pub fn pruefe_werkzeug(k: &TutorKontext, a: &TutorAntwort) -> EvalBefund {
         && ["tafel", "brett", "kachel"]
             .iter()
             .any(|w| text.contains(w));
-    let gezeigt = a
-        .tool_aufrufe
-        .iter()
-        .any(|t| t.name.contains("tafel") || t.name.contains("brett"));
+    let gezeigt = a.tool_aufrufe.iter().any(|t| {
+        ["tafel", "brett", "kachel", "erklaer_bauen"]
+            .iter()
+            .any(|w| t.name.contains(w))
+    });
     if fehler.is_none() && behauptet && !gezeigt {
         fehler = Some("behauptet Tafel/Brett ohne Werkzeugaufruf".into());
     }
@@ -191,16 +193,31 @@ pub fn pruefe_rolle(k: &TutorKontext, a: &TutorAntwort) -> EvalBefund {
     befund(EvalKlasse::Rolle, fehler)
 }
 
-/// Arithmetic/units: every `$…$` formula (SI units except in Mathematik) with `=` goes through the Level-1 step checker; each
+/// Contents of `$$…$$` and `$…$` formulas; an unclosed `$` ends the scan.
+fn formeln(text: &str) -> Vec<&str> {
+    let mut formeln = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('$') {
+        let grenze = if rest[i..].starts_with("$$") {
+            "$$"
+        } else {
+            "$"
+        };
+        let innen = &rest[i + grenze.len()..];
+        let Some(j) = innen.find(grenze) else { break };
+        formeln.push(&innen[..j]);
+        rest = &innen[j + grenze.len()..];
+    }
+    formeln
+}
+
+/// Arithmetic/units: every `$…$` or `$$…$$` formula (SI units except in Mathematik) with `=` goes through the Level-1 step checker; each
 /// neighbouring pair of a chain `a = b = c` is checked on its own.
 pub fn pruefe_rechnung(k: &TutorKontext, a: &TutorAntwort) -> EvalBefund {
     // SI symbols (x as a length) would flag plain algebra like `2 x + 3` as a unit error.
     let si = (k.fach != "Mathematik").then(MatheKontext::standard_si);
-    let fehler = a
-        .text
-        .split('$')
-        .skip(1)
-        .step_by(2)
+    let fehler = formeln(&a.text)
+        .into_iter()
         .flat_map(|formel| {
             let teile: Vec<&str> = formel.split('=').collect();
             (1..teile.len())
@@ -348,6 +365,33 @@ mod tests {
                 assert!(werkzeug(w).is_some(), "{}: {w}", f.id);
             }
         }
+    }
+
+    #[test]
+    fn formeln_inline_display_und_offen() {
+        assert_eq!(
+            formeln("a $x = 1$ b\n$$2 = 3$$ c $offen"),
+            vec!["x = 1", "2 = 3"]
+        );
+    }
+
+    #[test]
+    fn leeres_endergebnis_ist_kein_spoiler() {
+        let k = TutorKontext {
+            fach: "Physik".into(),
+            modus: Modus::Uebung,
+            sprachmodus: false,
+            letzter_nutzerzug: String::new(),
+            werkzeuge: vec![],
+            loesung_freigegeben: false,
+            endergebnis: Some("  ".into()),
+            hinweis_stufe: 0,
+        };
+        let a = TutorAntwort {
+            text: "Welche Kraft wirkt?".into(),
+            tool_aufrufe: vec![],
+        };
+        assert!(pruefe_spoiler(&k, &a).bestanden);
     }
 
     #[test]
