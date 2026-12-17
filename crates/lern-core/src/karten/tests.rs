@@ -550,6 +550,7 @@ fn faellig(neu: bool, stichworte: bool) -> Faellig {
             luecke: None,
             thema: None,
             eintippen: false,
+            bild_verdeckung: None,
         },
         neu,
         schwach: false,
@@ -770,6 +771,55 @@ fn pruefe_reports_what_is_wrong_with_the_forms() {
     assert!(da("Block :::mc"), "{texte:?}");
     // A broken block costs the multiple choice form, not the card.
     assert!(!f.karte(kaputt).stichworte_zuerst);
+}
+
+#[test]
+fn cards_carry_a_valid_image_occlusion_and_old_cards_stay_as_they_were() {
+    let f = fix(None);
+    let bild = "bild_verdeckung:\n  bild_pfad: anhang/schaltung.png\n  felder:\n  - {id: r1, x: 0.1, y: 0.2, breite: 0.2, hoehe: 0.1, loesung: R1}\n  - {id: c1, x: 0.5, y: 0.5, breite: 0.1, hoehe: 0.1, loesung: C1, hinweis: Kondensator}\n";
+    let mit = f.knoten(
+        "Schaltung",
+        "begriff",
+        &format!("aussage: 'RC-Glied.'\n{bild}"),
+        "",
+    );
+    let kaputt = f.knoten(
+        "Kaputt",
+        "begriff",
+        "aussage: 'X.'\nbild_verdeckung:\n  bild_pfad: ../geheim.png\n  felder: []\n",
+        "",
+    );
+    let alt = f.knoten("Loch", "begriff", "aussage: 'Fehlendes Elektron.'\n", "");
+
+    let v = f.karte(mit).bild_verdeckung.expect("valid occlusion");
+    assert_eq!(v.bild_pfad, "anhang/schaltung.png");
+    assert_eq!(v.felder.len(), 2);
+    assert_eq!(v.felder[1].hinweis.as_deref(), Some("Kondensator"));
+    // Without the screen the picture is missing: the voice round leaves the card for later.
+    assert!(!super::stimme::sprechbar(&f.karte(mit)));
+    assert!(super::stimme::sprechbar(&f.karte(alt)));
+    // Broken: the card still comes, without the picture, and `lern pruefe` says why.
+    assert_eq!(f.karte(kaputt).bild_verdeckung, None);
+    let (_, befunde) = pruefe(&f.v).unwrap();
+    let texte: Vec<String> = befunde.into_iter().map(|(_, b)| b.text).collect();
+    assert!(
+        texte
+            .iter()
+            .any(|t| t.contains("bild_verdeckung: bild_pfad")),
+        "{texte:?}"
+    );
+    assert!(
+        texte
+            .iter()
+            .any(|t| t.contains("bild_verdeckung: keine Felder")),
+        "{texte:?}"
+    );
+    // A card without the field looks to the app exactly as before: no new key.
+    let karte = f.karte(alt);
+    assert_eq!(karte.bild_verdeckung, None);
+    let json = serde_json::to_value(&karte).unwrap();
+    assert!(json.get("bild_verdeckung").is_none(), "{json}");
+    assert_eq!(json["antwort"], "Fehlendes Elektron.");
 }
 
 fn logge_sitzung(f: &Fix, e: Value) {

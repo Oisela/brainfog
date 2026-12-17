@@ -36,6 +36,7 @@ use crate::{
 };
 
 pub mod bearbeiten;
+pub mod bild_verdeckung;
 pub mod kalibrierung;
 pub mod liste;
 pub mod stimme;
@@ -170,6 +171,10 @@ pub struct Karte {
     pub thema: Option<String>,
     /// Today the card asks for the answer typed in; the core compares it (`eintippen_bewerten`).
     pub eintippen: bool,
+    /// Fields hidden on a picture (`bild_verdeckung`); only a valid one, else left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub bild_verdeckung: Option<bild_verdeckung::BildVerdeckung>,
 }
 
 /// Is recognizing enough, or does the learner have to produce it? `tiefe` in the frontmatter of
@@ -706,6 +711,7 @@ impl Umfeld {
 
     /// Puts the card of `doc` into the form that is due.
     fn in_form(&self, mut karte: Karte, doc: &Document, heute: NaiveDate) -> Karte {
+        karte.bild_verdeckung = bild_verdeckung::von(doc);
         let mc = mc_fassung(doc);
         let luecke = luecke_von(doc);
         let stand = self.tiefe.get(&karte.id).copied().unwrap_or_default();
@@ -847,6 +853,7 @@ fn knoten_eintraege(knoten: &[Objekt], u: &Umfeld, heute: NaiveDate) -> Vec<Eint
             luecke: None,
             thema: thema.map(str::to_string),
             eintippen: false,
+            bild_verdeckung: None,
         };
         out.push(Eintrag {
             karte: u.in_form(karte, doc, heute),
@@ -911,6 +918,7 @@ fn verwechslung_eintraege(knoten: &[Objekt], u: &Umfeld) -> Vec<Eintrag> {
                 luecke: None,
                 thema: thema.map(str::to_string),
                 eintippen: false,
+                bild_verdeckung: None,
             },
             fach: text(&oa.doc, "fach"),
             klasse: 1,
@@ -970,6 +978,7 @@ fn datei_eintrag(o: &Objekt, inhalt: DateiInhalt, u: &Umfeld, heute: NaiveDate) 
         luecke: None,
         thema: thema.clone(),
         eintippen: false,
+        bild_verdeckung: None,
     };
     let schwach = thema.as_ref().is_some_and(|t| u.schwach.contains(t));
     Some(Eintrag {
@@ -2255,6 +2264,14 @@ const NIE_FAELLIG: &str = "wird nie fällig";
 fn tiefe_befunde(doc: &Document, melde: &mut impl FnMut(Befund)) {
     if let Err(e) = tiefe_gelesen(doc) {
         melde(Befund::warnung(None, e));
+    }
+    if let Some(Err(fehler)) = bild_verdeckung::gelesen(doc) {
+        for f in fehler {
+            melde(Befund::warnung(
+                None,
+                format!("bild_verdeckung: {f}, die Karte kommt ohne Bild"),
+            ));
+        }
     }
     let eigene_datei = doc.get_str("art") == Some(ART_MC);
     match mc_block(&doc.body) {

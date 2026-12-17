@@ -36,10 +36,11 @@ pub struct StimmeRunde {
 }
 
 /// A card that sounds right when said: plain words, no formula, no options to choose from, no
-/// gap to fill in. Formula cards stay for the screen (idea: "nur, wenn sie sich gut sprechen lassen").
+/// gap to fill in, no picture to look at. Formula cards stay for the screen (idea: "nur, wenn sie sich gut sprechen lassen").
 pub fn sprechbar(k: &Karte) -> bool {
     k.luecke.is_none()
         && k.optionen.is_empty()
+        && k.bild_verdeckung.is_none()
         && [&k.frage, &k.auftrag, &k.antwort]
             .iter()
             .all(|t| !t.contains(['$', '\\', '^']))

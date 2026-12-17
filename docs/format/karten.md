@@ -139,6 +139,21 @@ eintippen: [1/n, n^-1]
 
 **„Verstehe ich nicht“** steht auf jeder Karte. Der Knopf schreibt nichts ins Log und bewertet nichts. Er öffnet den Lernpfad des Themas der Karte (`Karte.thema`), ohne Thema den Tutor. Nie automatisch, nur auf seinen Klick.
 
+## Bild verdecken (0.8.38, FL5K)
+Additiv: Karten ohne das Feld bleiben, wie sie sind. Für Strahlengänge, Feldlinien, Diagramme und Schaltpläne: Teile eines Bilds sind verdeckt und werden abgefragt. Bisher nur der Kern, die App zeigt es noch nicht.
+- **Feld:** **`bild_verdeckung`** im Frontmatter einer Kartendatei oder eines Knotens. `bild_pfad` relativ zum Vault unter `anhang/` mit `/` (wie Bilder in Lektionen, `docs/format/bilder.md`); je Feld `id`, das Rechteck `x`, `y`, `breite`, `hoehe` als Anteil des Bilds (`0` bis `1`, Ursprung oben links, unabhängig von der Auflösung), `loesung` und optional `hinweis`.
+
+```yaml
+bild_verdeckung:
+  bild_pfad: anhang/optik/linse.png
+  felder:
+  - {id: f, x: 0.6, y: 0.45, breite: 0.05, hoehe: 0.1, loesung: Brennpunkt, hinweis: Wo treffen sich die Strahlen?}
+  - {id: g, x: 0.0, y: 0.4, breite: 0.2, hoehe: 0.2, loesung: Gegenstand}
+```
+
+- **Prüfung** (`karten::bild_verdeckung::pruefe_bild_verdeckung`): `bild_pfad` nach den Regeln der Bilder (`lektion::anhang::pruefe_pfad`: unter `anhang/`, erlaubte Bildendung, kein `..`, `.`, leerer Teil, `\`, `:`, Leerzeichen oder `/` am Anfang); mindestens ein Feld; `id` nicht leer und eindeutig; `loesung` nicht leer; Koordinaten endlich, das Rechteck mit Breite und Höhe über 0 ganz im Bild. Ist etwas falsch, kommt die Karte ohne Bild, und `lern pruefe` warnt.
+- **Code:** `Karte.bild_verdeckung` trägt eine gültige Verdeckung, sonst fehlt der Schlüssel im JSON. `abfrage_masken(verdeckung, feld, nur_aktives_verdecken)` sagt je Feld `ziel`, `verdeckt` oder `aufgedeckt`: nur das gefragte Feld verdecken (die anderen bleiben als Kontext sichtbar) oder alle verdecken und das gefragte markieren. Unbekannte Feld-ID: `None`.
+
 ## Varianten (0.8.5)
 Format aus 0.8.5, G1, gebaut in K3 (Datei und Prüfung), K4 (Kette) und T1 (Werkzeug des Tutors). Der Tutor schreibt zu einer Aufgabe eine veränderte Variante: gegeben und gesucht getauscht, ein Grenzfall, etwas dazu (Reibung, eine zweite Linse). Sie ist eine Kartendatei, sofort aktiv, mit eigenem FSRS-Stand in `reviews/`. Der Code prüft die Form, nicht die Physik; dafür gibt es „Karte ist schlecht“.
 
