@@ -332,9 +332,15 @@ export const umSkizze = (k: Kiste): Kiste => ({
  * under a calculation that came out wider than guessed). The surface reports the pushed boxes to
  * the core (`meldeKisten`), so the tutor places his next block and arrows by them (0.6, R4).
  */
+/** True for tiles with fixed Matrix-Raster placement (0.9, WBA1): `entzerre` never pushes them. */
+export function istMatrixZelle(el: object): boolean {
+  const m = el as { matrix?: unknown; raster?: unknown; col?: unknown; row?: unknown };
+  return Boolean(m.matrix) || typeof m.raster === "string" || (typeof m.col === "number" && typeof m.row === "number");
+}
+
 // shortcut: an arrow or frame laid before a tile was pushed does not follow it; upgrade if that
 // still shows once the tutor places by the shown boxes.
-export function entzerre(teile: { id: string; art: string; wer?: string; an?: string; kiste: Kiste }[], luft = ABSTAND_MIN): Map<string, [number, number]> {
+export function entzerre(teile: { id: string; art: string; wer?: string; an?: string; fest?: boolean; kiste: Kiste }[], luft = ABSTAND_MIN): Map<string, [number, number]> {
   const liegt: { k: Kiste; art: string }[] = [];
   const schub = new Map<string, [number, number]>();
   const glieder = new Map<string, Kiste[]>();
@@ -353,6 +359,11 @@ export function entzerre(teile: { id: string; art: string; wer?: string; an?: st
     const skizze = t.art === "pfad";
     if (!(KACHEL.has(t.art) || skizze) || t.wer === "ich" || t.kiste.b <= 0 || t.kiste.h <= 0) continue;
     const kiste = skizze ? umSkizze(huelle([t.kiste, ...(glieder.get(t.id) ?? [])])!) : t.kiste;
+    // Fixed Matrix-Raster cells stay at their grid coordinates; loose tiles still avoid them.
+    if (t.fest) {
+      liegt.push({ k: kiste, art: t.art });
+      continue;
+    }
     const k = { ...kiste };
     // Each push clears one more tile and only goes right or down, so this ends after at most all of them.
     for (let im: { k: Kiste; art: string } | undefined; (im = liegt.find((l) => auf(k, l.k, lueck(t.art, l.art)))); ) {

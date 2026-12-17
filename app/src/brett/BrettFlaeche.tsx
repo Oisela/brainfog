@@ -4,7 +4,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { brettBildAblegen, brettKarteAnlegen, neueId, whiteboardsListe, type BrettEreignis } from "./api";
 import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
-import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, mitte, passeKachel, passeKachelUnten, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
+import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
@@ -38,6 +38,17 @@ import type { BrettStand } from "../../../typen/BrettStand";
 import type { Stelle } from "../../../typen/Stelle";
 import "./brett.css";
 import "./ebene.css";
+
+/** Idle delay before wheel pan/zoom syncs React state (`--kam-k`, `.fern`, overlays; 0.9, WBA1). */
+const KAM_SYNC_MS = 120;
+
+/** Dot grid spacing and phase for camera `k`: shared between render and live DOM-ref updates. */
+function rasterStil(k: Kamera) {
+  let abstand = 40 * k.k;
+  while (abstand < 16) abstand *= 4;
+  const phase = (v: number) => (((v % abstand) + abstand) % abstand) - abstand;
+  return { abstand, x: phase(k.x), y: phase(k.y) };
+}
 
 /** What of the tutor window covers the board from above: the open card, a question in the bar. */
 const FENSTER = ".hans-unten > .hans-karte, .hans-rechts > .chat-frage, .hans-rechts > .frage-offen";
@@ -139,11 +150,15 @@ export function BrettFlaeche({
   );
   const raum = useRef<HTMLDivElement>(null);
   const welt = useRef<HTMLDivElement>(null);
+  const rasterRef = useRef<HTMLDivElement>(null);
+  const zoomTextRef = useRef<HTMLSpanElement>(null);
   const unten = useRef<HTMLDivElement>(null);
   // The head of the page "Tutor" takes the view controls (0.7, G3); it is there before any board mounts.
   const [imKopf, setImKopf] = useState<Element | null>(null);
   useLayoutEffect(() => setImKopf(raum.current?.closest(".tutor-whiteboard")?.querySelector(".wb-kopf-ansicht") ?? null), []);
   const [kam, setKam] = useState<Kamera>({ x: 0, y: 0, k: 1 });
+  const kamRef = useRef<Kamera>(kam);
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [gleitet, setGleitet] = useState(false);
   const [kisten, setKisten] = useState<Map<string, Kiste>>(new Map());
   const gerahmt = useRef<string | null>(null);
@@ -157,17 +172,78 @@ export function BrettFlaeche({
   // Parked on the solution sheet by „Zurück zum Blatt“, not by him: the tutor's next block takes the view again.
   const amBlatt = useRef(false);
   const folge = (an: boolean) => {
+    const vorher = folgt.current;
     folgt.current = an;
-    setFolgend(an);
+    if (vorher !== an) setFolgend(an);
     amBlatt.current = false;
   };
 
+  // Update only the composited transforms and zoom label via DOM refs while panning/zooming (0.9, WBA1):
+  // skips React re-renders and avoids recalculating `--kam-k` / `.fern` across 4000+ DOM nodes per frame.
+  const wendeKamAn = useCallback((k: Kamera, gleitend = false) => {
+    const w = welt.current;
+    if (w) {
+      w.classList.toggle("gleitet", gleitend);
+      w.style.transform = `translate(${k.x}px, ${k.y}px) scale(${k.k})`;
+    }
+    const r = rasterRef.current;
+    if (r) {
+      const { abstand, x, y } = rasterStil(k);
+      r.style.backgroundSize = `${abstand}px ${abstand}px`;
+      r.style.transform = `translate(${x}px, ${y}px)`;
+    }
+    const z = zoomTextRef.current;
+    if (z) z.textContent = `${Math.round(k.k * 100)} %`;
+  }, []);
+
+  const syncKam = useCallback(() => {
+    if (syncTimer.current !== null) {
+      clearTimeout(syncTimer.current);
+      syncTimer.current = null;
+    }
+    const k = kamRef.current;
+    setGleitet(false);
+    setKam((alt) => (alt.x === k.x && alt.y === k.y && alt.k === k.k ? alt : k));
+  }, []);
+
+  const bewegeKam = useCallback(
+    (neu: Kamera | ((k: Kamera) => Kamera), verzoegert = false) => {
+      if (syncTimer.current !== null) {
+        clearTimeout(syncTimer.current);
+        syncTimer.current = null;
+      }
+      const naechste = typeof neu === "function" ? neu(kamRef.current) : neu;
+      kamRef.current = naechste;
+      wendeKamAn(naechste);
+      if (verzoegert) syncTimer.current = setTimeout(syncKam, KAM_SYNC_MS);
+    },
+    [wendeKamAn, syncKam],
+  );
+
+  useEffect(
+    () => () => {
+      if (syncTimer.current !== null) clearTimeout(syncTimer.current);
+    },
+    [],
+  );
+
   // No `will-change` toggling while moving (audit 0.6, finding 1): each switch repainted the whole
   // board (about 240 ms in WebKitGTK), and without it panning was just as fast.
-  const setze = useCallback((neu: Kamera | ((k: Kamera) => Kamera), gleitend = false) => {
-    setGleitet(gleitend);
-    setKam(neu);
-  }, []);
+  const setze = useCallback(
+    (neu: Kamera | ((k: Kamera) => Kamera), gleitend = false) => {
+      if (syncTimer.current !== null) {
+        clearTimeout(syncTimer.current);
+        syncTimer.current = null;
+      }
+      const naechste = typeof neu === "function" ? neu(kamRef.current) : neu;
+      kamRef.current = naechste;
+      // Sync DOM immediately too so returning to the previous React `kam` after a ref-pan still updates the DOM.
+      wendeKamAn(naechste, gleitend);
+      setGleitet(gleitend);
+      setKam(naechste);
+    },
+    [wendeKamAn],
+  );
 
   // The bars at the bottom lie over the board, so the camera frames only the part above them (TESTWEG-4);
   // on the page "Tutor" the floating head and the tool bar cover its top and left (overall view 0.6, finding 2).
@@ -438,7 +514,7 @@ export function BrettFlaeche({
         platz.set(id, { ...k, h: k.h + (fehlt.get(id) ?? 0) * (zeilen[zeilen.length - 1]?.offsetHeight ?? 0) });
       }
       const an = skizzeVon(elemente);
-      const neu = entzerre(inTauschReihe(elemente, plan.stand(stand.id)?.schritte).flatMap((e) => (platz.has(e.id) ? [{ id: e.id, art: e.art, wer: e.wer, an: e.wer === "ich" ? undefined : an.get(e.id), kiste: platz.get(e.id)! }] : [])));
+      const neu = entzerre(inTauschReihe(elemente, plan.stand(stand.id)?.schritte).flatMap((e) => (platz.has(e.id) ? [{ id: e.id, art: e.art, wer: e.wer, an: e.wer === "ich" ? undefined : an.get(e.id), fest: istMatrixZelle(e), kiste: platz.get(e.id)! }] : [])));
       for (const [id, [dx, dy]] of neu) {
         m.set(id, { ...m.get(id)!, x: m.get(id)!.x + dx, y: m.get(id)!.y + dy });
         platz.set(id, { ...platz.get(id)!, x: platz.get(id)!.x + dx, y: platz.get(id)!.y + dy });
@@ -569,11 +645,11 @@ export function BrettFlaeche({
       e.preventDefault();
       folge(false);
       const box = r.getBoundingClientRect();
-      setze((k) => rad(k, e, e.clientX - box.left, e.clientY - box.top));
+      bewegeKam((k) => rad(k, e, e.clientX - box.left, e.clientY - box.top), true);
     };
     r.addEventListener("wheel", beimRad, { passive: false });
     return () => r.removeEventListener("wheel", beimRad);
-  }, [setze]);
+  }, [bewegeKam]);
 
   // Moving an element (B7): where the drag started, and how far it went in world pixels. The offset
   // stays after release until the new state arrives, so the element does not jump back meanwhile.
@@ -756,7 +832,8 @@ export function BrettFlaeche({
   };
   const inWelt = (cx: number, cy: number): [number, number] => {
     const box = raum.current!.getBoundingClientRect();
-    return [(cx - box.left - kam.x) / kam.k, (cy - box.top - kam.y) / kam.k];
+    const k = kamRef.current;
+    return [(cx - box.left - k.x) / k.k, (cy - box.top - k.y) / k.k];
   };
   // A place or text paragraph dragged over from the PDF beside the board (A8, I5) becomes a tile
   // where he let go, and puts its reference into the tutor bar so he can ask about it right away.
@@ -844,7 +921,8 @@ export function BrettFlaeche({
     const knoten = el && [...(welt.current?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === el.id);
     if (!el || !knoten) return;
     const box = raum.current!.getBoundingClientRect();
-    const schirm = { left: kreis.x * kam.k + kam.x + box.left, top: kreis.y * kam.k + kam.y + box.top, width: kreis.b * kam.k, height: kreis.h * kam.k };
+    const k = kamRef.current;
+    const schirm = { left: kreis.x * k.k + k.x + box.left, top: kreis.y * k.k + k.y + box.top, width: kreis.b * k.k, height: kreis.h * k.k };
     const teile = [...knoten.querySelectorAll<HTMLElement>("[data-zeile], [class*='t-']")].flatMap((n) => {
       const marke = [...n.classList].find((c) => /^t-[a-z0-9-]+$/.test(c));
       const reihe = n.closest<HTMLElement>("[data-zeile]");
@@ -941,11 +1019,12 @@ export function BrettFlaeche({
   };
   // How far a drag went in world pixels, snapped as "Ausrichten" in the menu says (point 33).
   const zugWeg = (z: NonNullable<typeof zug.current>, e: PointerEvent): [number, number] => {
-    const dx = (e.clientX - z.start[0]) / kam.k, dy = (e.clientY - z.start[1]) / kam.k;
+    const sk = kamRef.current.k;
+    const dx = (e.clientX - z.start[0]) / sk, dy = (e.clientY - z.start[1]) / sk;
     const k = kisten.get(z.el.id);
     if (z.groesse || z.seite || !k || (!ausrichten.raster && !ausrichten.objekte)) return [dx, dy];
     const mit = new Set([z.el.id, ...z.mit.map((m) => m.id)]);
-    return einrasten(k, dx, dy, [...kisten].filter(([id]) => !mit.has(id)).map(([, k]) => k), ausrichten, 8 / kam.k);
+    return einrasten(k, dx, dy, [...kisten].filter(([id]) => !mit.has(id)).map(([, k]) => k), ausrichten, 8 / sk);
   };
   // His stroke as one `strich`, shown until it lies in the state.
   const legeStrich = (punkte: [number, number][]) => {
@@ -970,7 +1049,7 @@ export function BrettFlaeche({
       }
       const vor = s.punkte.at(-1)!;
       // Closer than two pixels on screen adds nothing to see.
-      if (Math.hypot(p[0] - vor[0], p[1] - vor[1]) * kam.k < 2) return;
+      if (Math.hypot(p[0] - vor[0], p[1] - vor[1]) * kamRef.current.k < 2) return;
       s.punkte.push(p);
       return male({ ...s });
     }
@@ -998,9 +1077,9 @@ export function BrettFlaeche({
       const [a, b] = [...zeiger.current.values()];
       const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
       const box = raum.current!.getBoundingClientRect();
-      if (abstand.current) setze((k) => zoomUm(k, d / abstand.current, (a[0] + b[0]) / 2 - box.left, (a[1] + b[1]) / 2 - box.top));
+      if (abstand.current) bewegeKam((k) => zoomUm(k, d / abstand.current, (a[0] + b[0]) / 2 - box.left, (a[1] + b[1]) / 2 - box.top));
       abstand.current = d;
-    } else setze((k) => ({ ...k, x: k.x + e.clientX - alt[0], y: k.y + e.clientY - alt[1] }));
+    } else bewegeKam((k) => ({ ...k, x: k.x + e.clientX - alt[0], y: k.y + e.clientY - alt[1] }));
   };
   const los = (e: PointerEvent) => {
     const au = auswahlRef.current;
@@ -1048,7 +1127,7 @@ export function BrettFlaeche({
         if (!s.von || nach === s.von) return;
         if (nach) {
           const box = kistenJetzt.get(nach);
-          const seite = box && naechsteSeite(box, inWelt(e.clientX, e.clientY), DOCK_RADIUS / kam.k);
+          const seite = box && naechsteSeite(box, inWelt(e.clientX, e.clientY), DOCK_RADIUS / kamRef.current.k);
           return schreibe({
             art: "brett_verbinde",
             wer: "ich",
@@ -1061,7 +1140,7 @@ export function BrettFlaeche({
         }
         if (s.rand && stand.cortex && (ziel === welt.current || ziel === raum.current)) {
           const [x, y] = inWelt(e.clientX, e.clientY);
-          if (Math.hypot(x - s.punkte[0][0], y - s.punkte[0][1]) * kam.k < 4) return;
+          if (Math.hypot(x - s.punkte[0][0], y - s.punkte[0][1]) * kamRef.current.k < 4) return;
           setFehler(null);
           setHinweis(null);
           void brettKarteAnlegen(stand.id, Math.round(x / EINHEIT), Math.round(y / EINHEIT), s.von).then(
@@ -1109,8 +1188,9 @@ export function BrettFlaeche({
       if (ev && z.mit.length) return schreibeAlle([ev, ...z.mit.flatMap((m) => verschoben(m, dx, dy) ?? [])] as BrettEreignis[]);
       return schreibe(ev);
     }
-    zeiger.current.delete(e.pointerId);
+    const warKam = zeiger.current.delete(e.pointerId);
     abstand.current = 0;
+    if (warKam && zeiger.current.size === 0) syncKam();
   };
 
   // Ctrl+Z undoes even when focus is outside `.brett` (e.g. on a toolbar button like „Whiteboard leeren“, #1761).
@@ -1432,9 +1512,7 @@ export function BrettFlaeche({
   // Dot grid that moves with the camera; spacing grows in steps so it never turns into a grey wash.
   // Its own layer moved by `transform`: changing a background together with the world repainted
   // the whole board each frame (audit 0.6, finding 1: 244 instead of 29 ms).
-  let raster = 40 * kam.k;
-  while (raster < 16) raster *= 4;
-  const phase = (v: number) => (((v % raster) + raster) % raster) - raster;
+  const raster = rasterStil(kam);
 
   const steuerung = (
     // Captured, so "Zum Tutor" below can follow again after it.
@@ -1442,7 +1520,7 @@ export function BrettFlaeche({
       <button type="button" aria-label="Verkleinern" onClick={() => zoomMitte(0.8)}>
         −
       </button>
-      <span className="brett-zoom">
+      <span ref={zoomTextRef} className="brett-zoom">
         {Math.round(kam.k * 100)} %
       </span>
       <button type="button" aria-label="Vergrößern" onClick={() => zoomMitte(1.25)}>
@@ -1505,9 +1583,10 @@ export function BrettFlaeche({
         onContextMenu={kontext}
       >
         <div
+          ref={rasterRef}
           className="brett-raster"
           aria-hidden="true"
-          style={{ backgroundSize: `${raster}px ${raster}px`, transform: `translate(${phase(kam.x)}px, ${phase(kam.y)}px)` }}
+          style={{ backgroundSize: `${raster.abstand}px ${raster.abstand}px`, transform: `translate(${raster.x}px, ${raster.y}px)` }}
         />
         <div
           ref={welt}
