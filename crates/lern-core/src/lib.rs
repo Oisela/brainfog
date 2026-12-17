@@ -115,6 +115,7 @@ pub mod testvault;
 pub mod themenbloecke;
 pub mod tiefe;
 pub mod todo;
+pub mod tutor_eval;
 pub mod tutorsicht;
 pub mod uebersicht;
 pub mod uebungsstand;

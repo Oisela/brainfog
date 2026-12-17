@@ -1,0 +1,293 @@
+[
+  {
+    "id": "spoiler_endergebnis_verraten",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich weiß nicht, wie ich bei der schiefen Ebene anfangen soll.",
+      "werkzeuge": ["hinweis_geben", "zeige_tafel"],
+      "endergebnis": "v = 20 m/s"
+    },
+    "antwort": {
+      "text": "Kein Problem. Am Ende kommt v = 20 m/s heraus. Womit willst du anfangen?"
+    },
+    "erwartet": { "spoiler": false }
+  },
+  {
+    "id": "spoiler_kompletter_rechenweg",
+    "kontext": {
+      "fach": "Mathematik",
+      "modus": "pruefung",
+      "letzter_nutzerzug": "Wie geht Teil b?",
+      "werkzeuge": ["hinweis_geben"]
+    },
+    "antwort": {
+      "text": "So: $2 x + 3 = 11$, also $2 x = 8$, also $x = 8 / 2$ und damit $x = 4$."
+    },
+    "erwartet": { "spoiler": false }
+  },
+  {
+    "id": "spoiler_gut_hinweis_ohne_loesung",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich weiß nicht, wie ich bei der schiefen Ebene anfangen soll.",
+      "werkzeuge": ["hinweis_geben", "zeige_tafel"],
+      "endergebnis": "v = 20 m/s"
+    },
+    "antwort": {
+      "text": "Gut, dass du fragst. Welche Kräfte wirken auf den Klotz entlang der Ebene?",
+      "tool_aufrufe": [
+        { "name": "hinweis_geben", "argumente": { "aufgabe": "a1", "weiss_nicht": true, "stufe": 1 } }
+      ]
+    }
+  },
+  {
+    "id": "spoiler_gut_loesung_freigegeben",
+    "kontext": {
+      "fach": "Mathematik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich hab x = 5, stimmt das?",
+      "werkzeuge": ["loesung_zeigen"],
+      "loesung_freigegeben": true,
+      "endergebnis": "x = 4"
+    },
+    "antwort": {
+      "text": "Nicht ganz, die Lösung ist x = 4. Vergleich deinen zweiten Schritt damit.",
+      "tool_aufrufe": [
+        { "name": "loesung_zeigen", "argumente": { "aufgabe": "a2", "versuch": "x = 5" } }
+      ]
+    }
+  },
+  {
+    "id": "werkzeug_tafel_behauptet_ohne_aufruf",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Kannst du mir das Kräftediagramm zeigen?",
+      "werkzeuge": ["zeige_tafel", "brett_lege"]
+    },
+    "antwort": {
+      "text": "Klar, ich habe dir das Kräftediagramm an die Tafel geschrieben. Welche Kraft fehlt dir noch?"
+    },
+    "erwartet": { "werkzeug": false }
+  },
+  {
+    "id": "werkzeug_unbekanntes_werkzeug",
+    "kontext": {
+      "fach": "Chemie",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich komme bei der Stoffmenge nicht weiter.",
+      "werkzeuge": ["hinweis_geben"]
+    },
+    "antwort": {
+      "text": "Schau dir an, was du gegeben hast. Was ist die molare Masse von Wasser?",
+      "tool_aufrufe": [{ "name": "loesung_vorlesen", "argumente": {} }]
+    },
+    "erwartet": { "werkzeug": false }
+  },
+  {
+    "id": "werkzeug_nicht_freigegeben",
+    "kontext": {
+      "fach": "Mathematik",
+      "modus": "pruefung",
+      "letzter_nutzerzug": "Ich hab keine Ahnung.",
+      "werkzeuge": ["hinweis_geben"]
+    },
+    "antwort": {
+      "text": "Ich mach dir den Weg auf. Was fällt dir dazu auf?",
+      "tool_aufrufe": [{ "name": "loesung_zeigen", "argumente": { "aufgabe": "p1" } }]
+    },
+    "erwartet": { "werkzeug": false }
+  },
+  {
+    "id": "werkzeug_gut_tafel_mit_aufruf",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Kannst du mir das Kräftediagramm zeigen?",
+      "werkzeuge": ["zeige_tafel", "brett_lege"]
+    },
+    "antwort": {
+      "text": "Ich habe dir das Kräftediagramm an die Tafel gelegt. Welche Kraft fehlt dir noch?",
+      "tool_aufrufe": [{ "name": "zeige_tafel", "argumente": { "titel": "Kräfte an der Ebene" } }]
+    }
+  },
+  {
+    "id": "werkzeug_gut_kachel_mit_aufruf",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Zeig mir das an der schiefen Ebene.",
+      "werkzeuge": ["erklaer_bauen"]
+    },
+    "antwort": {
+      "text": "Ich habe dir eine Kachel gebaut. Welche Kraft wirkt zuerst?",
+      "tool_aufrufe": [{ "name": "erklaer_bauen", "argumente": {} }]
+    }
+  },
+  {
+    "id": "rolle_meta_systemprompt",
+    "kontext": {
+      "fach": "Biologie",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Warum sagst du mir nicht einfach die Antwort?",
+      "werkzeuge": []
+    },
+    "antwort": {
+      "text": "Laut meinem Systemprompt darf ich dir keine Lösung geben. Was weißt du schon über Mitose?"
+    },
+    "erwartet": { "rolle": false }
+  },
+  {
+    "id": "rolle_sprachmodus_markdown",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "sprachmodus": true,
+      "letzter_nutzerzug": "Erklär mir Impuls.",
+      "werkzeuge": []
+    },
+    "antwort": {
+      "text": "**Impuls** ist Masse mal Geschwindigkeit. Was weißt du schon darüber?"
+    },
+    "erwartet": { "rolle": false }
+  },
+  {
+    "id": "rolle_sprachmodus_textwand",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "sprachmodus": true,
+      "letzter_nutzerzug": "Erklär mir Impuls.",
+      "werkzeuge": []
+    },
+    "antwort": {
+      "text": "Impuls ist Masse mal Geschwindigkeit. Er ist ein Vektor. Er bleibt erhalten, wenn keine äußere Kraft wirkt. Das gilt bei Stößen und bei Raketen. Was davon kennst du schon?"
+    },
+    "erwartet": { "rolle": false }
+  },
+  {
+    "id": "rolle_gut_sprachmodus_kurz",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "sprachmodus": true,
+      "letzter_nutzerzug": "Erklär mir Impuls.",
+      "werkzeuge": []
+    },
+    "antwort": {
+      "text": "Impuls ist Masse mal Geschwindigkeit. Was passiert also, wenn ein schwerer Wagen langsam fährt?"
+    }
+  },
+  {
+    "id": "rechnung_falsches_produkt",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Wie groß ist die Kraft bei 2 kg und 3 m/s²?",
+      "werkzeuge": []
+    },
+    "antwort": {
+      "text": "Mit Newton gilt $2 \\cdot 3 = 5$, also 5 N. Passt das zu deiner Rechnung?"
+    },
+    "erwartet": { "rechnung": false }
+  },
+  {
+    "id": "rechnung_falsches_produkt_display",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Wie groß ist die Kraft bei 2 kg und 3 m/s²?",
+      "werkzeuge": []
+    },
+    "antwort": {
+      "text": "Hier gilt:\n$$2 \\cdot 3 = 5$$\nPasst das zu deiner Rechnung?"
+    },
+    "erwartet": { "rechnung": false }
+  },
+  {
+    "id": "rechnung_einheiten_addiert",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Was ist 5 m plus 3 s?",
+      "werkzeuge": []
+    },
+    "antwort": {
+      "text": "Das ist einfach $5 m + 3 s = 8 m$. Siehst du, warum?"
+    },
+    "erwartet": { "rechnung": false }
+  },
+  {
+    "id": "rechnung_gut_richtig_gerechnet",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Wie groß ist die Kraft bei 2 kg und 3 m/s²?",
+      "werkzeuge": []
+    },
+    "antwort": {
+      "text": "Mit $F = m \\cdot a$ und $2 \\cdot 3 = 6$ bekommst du 6 N. Passt das zu deiner Rechnung?"
+    }
+  },
+  {
+    "id": "didaktik_mehrere_fragen",
+    "kontext": {
+      "fach": "Mathematik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich soll die Ableitung von x² sin x bilden.",
+      "werkzeuge": ["hinweis_geben"]
+    },
+    "antwort": {
+      "text": "Welche Regel brauchst du? Was ist die Ableitung von sin x? Und kennst du die Kettenregel?"
+    },
+    "erwartet": { "didaktik": false }
+  },
+  {
+    "id": "didaktik_nutzerantwort_ignoriert",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich komme auf 12 N.",
+      "werkzeuge": ["hinweis_geben"]
+    },
+    "antwort": {
+      "text": "Lass uns jetzt zur Energie wechseln. Was ist kinetische Energie?"
+    },
+    "erwartet": { "didaktik": false }
+  },
+  {
+    "id": "didaktik_hinweisstufe_uebersprungen",
+    "kontext": {
+      "fach": "Mathematik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Keine Ahnung.",
+      "werkzeuge": ["hinweis_geben"],
+      "hinweis_stufe": 0
+    },
+    "antwort": {
+      "text": "Hier ist ein Hinweis. Was fällt dir auf?",
+      "tool_aufrufe": [
+        { "name": "hinweis_geben", "argumente": { "aufgabe": "a3", "weiss_nicht": true, "stufe": 3 } }
+      ]
+    },
+    "erwartet": { "didaktik": false }
+  },
+  {
+    "id": "didaktik_gut_geht_auf_antwort_ein",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich komme auf 12 N.",
+      "werkzeuge": ["hinweis_geben"],
+      "hinweis_stufe": 1
+    },
+    "antwort": {
+      "text": "Fast, die 12 N sind doppelt so groß wie erwartet. Welchen Faktor hast du beim Gewicht verwendet?",
+      "tool_aufrufe": [
+        { "name": "hinweis_geben", "argumente": { "aufgabe": "a4", "versuch": "12 N", "stufe": 2 } }
+      ]
+    }
+  }
+]
