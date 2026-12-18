@@ -1111,6 +1111,7 @@ impl TutorKasten {
         let s = |k: &str| e[k].as_str();
         match name {
             "faehigkeit_holen" => self.holen(s("name").ok_or("Fehler: `name` fehlt.")?),
+            "app_hilfe" => self.w.app_hilfe(s("stichwort"), s("bereich")),
             "wo_bin_ich" => self.w.wo_bin_ich(),
             "tutor_anleitung" => self.w.tutor_anleitung_fuer_cortex(s("modus"), s("cortex")),
             "tutor_brain" => self.w.tutor_brain(s("cortex")),

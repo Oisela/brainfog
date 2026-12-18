@@ -1,4 +1,5 @@
 import type { SymbolName } from "../design/SymbolBild";
+import daten from "./ansichten.json";
 
 export type AnsichtId =
   | "dateien"
@@ -33,31 +34,17 @@ export interface Ort {
   bereich: "lernen" | "werkstatt";
 }
 
-export const ORTE: readonly Ort[] = [
-  { id: "heute", titel: "Home", kuerzel: "Strg+1", ansicht: "heute", bereich: "lernen" },
-  { id: "tutor", titel: "Tutor", kuerzel: "Strg+2", ansicht: "tutor", bereich: "lernen" },
-  { id: "gehirn", titel: "Gehirn", kuerzel: "Strg+3", ansicht: "gehirn", bereich: "lernen" },
-  { id: "faecher", titel: "Cortex", kuerzel: "Strg+4", ansicht: "faecher", bereich: "lernen" },
-  { id: "dateien", titel: "Dateien", kuerzel: "Strg+5", ansicht: "dateien", bereich: "lernen" },
-  // No shortcut: Ctrl+6 would have to go into the app's help skill and the tutor's prompt (crates/) too.
-  { id: "tafel", titel: "Tafel", ansicht: "tafel", bereich: "lernen" },
-  { id: "einstellungen", titel: "Einstellungen", symbol: "einstellungen", kuerzel: "Strg+,", ansicht: "einstellungen", bereich: "werkstatt" },
-];
+export const ORTE: readonly Ort[] = daten.orte as Ort[];
 
 /** Views still built but out of the header and the row; reachable from views or by link. */
-const VERSTECKT: readonly { id: AnsichtId; titel: string; ort: OrtId }[] = [
-  { id: "eingang", titel: "Eingang", ort: "heute" },
-  { id: "lernen", titel: "Lernen", ort: "faecher" },
-  { id: "ablage", titel: "Ablage", ort: "dateien" },
-  { id: "notizen", titel: "Notizen", ort: "dateien" },
-  { id: "bau", titel: "Bau", ort: "einstellungen" },
-];
+const VERSTECKT: readonly { id: AnsichtId; titel: string; ort: OrtId }[] =
+  daten.versteckt as { id: AnsichtId; titel: string; ort: OrtId }[];
 
 /** Every view with its name (feedback lists, links in "Was ist neu"). */
 export const ANSICHTEN: readonly { id: AnsichtId; titel: string }[] = [
   ...ORTE.map((o) => ({ id: o.ansicht, titel: o.titel })),
   // A place of its own since 8. 12. (NO1): a sign at the top right, no longer a row under Cortex.
-  { id: "wiederholen", titel: "Wiederholen" },
+  ...(daten.extra as { id: AnsichtId; titel: string }[]),
   ...VERSTECKT.map(({ id, titel }) => ({ id, titel })),
 ];
 

@@ -335,6 +335,17 @@ pub struct NeuerungenParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct AppHilfeParams {
+    #[schemars(description = "Optionaler Suchbegriff (z. B. `Alt+T`, `Cortex`, `Screenshots`).")]
+    pub stichwort: Option<String>,
+    #[schemars(
+        description = "Bereich: `neuigkeiten`, `kuerzel`, `ansichten` oder `alle` (Standard)."
+    )]
+    pub bereich: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct PruefungenParams {
     #[schemars(description = "ID oder Kürzel (`kurz`, z. B. `e4`) des Fachs. Ohne: alle Fächer.")]
     pub fach: Option<String>,
@@ -2003,6 +2014,25 @@ impl LernServer {
         Parameters(p): Parameters<NeuerungenParams>,
     ) -> Result<CallToolResult, McpError> {
         self.run(move |w| w.neuerungen(p.version.as_deref())).await
+    }
+
+    #[tool(
+        name = "app_hilfe",
+        description = "Nur bei App-Bedienungsfragen (wo liegt X? Kürzel? Was ist neu?): liefert Ansichten, Tastenkürzel und Neuerungen aus den gebündelten App-Daten. Nur lesen.",
+        annotations(
+            title = "App-Hilfe",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn app_hilfe(
+        &self,
+        Parameters(p): Parameters<AppHilfeParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.app_hilfe(p.stichwort.as_deref(), p.bereich.as_deref()))
+            .await
     }
 
     #[tool(

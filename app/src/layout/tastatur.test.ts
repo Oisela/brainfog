@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import ansichtenDaten from "./ansichten.json";
+import kuerzelDaten from "./kuerzel.json";
 import { aktionFuer, istAltGr, istMarkeTaste, istTutorTaste, istZeigenTaste, verlaufSchritt, wendeAn, ZIFFERN, type ShellZustand, type Taste } from "./tastatur";
 
 function taste(key: string, mods: Partial<Taste> = {}): Taste {
@@ -181,5 +183,17 @@ describe("App-Wissen Tastatur-Abgleich", () => {
     expect(tutorBegleitung).toContain("Alt+T");
     expect(tutorBegleitung).toContain("Alt+D");
     expect(tutorBegleitung).toContain("Alt+G");
+  });
+
+  it("ansichten.json und kuerzel.json bleiben synchron mit ZIFFERN", () => {
+    expect(ZIFFERN).toEqual(kuerzelDaten.ziffern);
+    for (const [ziffer] of Object.entries(ZIFFERN)) {
+      expect(kuerzelDaten.eintraege.some((e) => e.taste === `Strg+${ziffer}`)).toBe(true);
+    }
+    for (const ort of ansichtenDaten.orte) {
+      if (ort.kuerzel) {
+        expect(kuerzelDaten.eintraege.some((e) => e.taste === ort.kuerzel)).toBe(true);
+      }
+    }
   });
 });

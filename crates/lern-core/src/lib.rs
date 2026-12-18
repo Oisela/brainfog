@@ -9,6 +9,7 @@ pub mod altpruefung_import;
 pub mod angaben;
 pub mod anlegen;
 pub mod anschauen;
+pub mod app_hilfe;
 pub mod applets;
 pub mod applog;
 pub mod archiv;

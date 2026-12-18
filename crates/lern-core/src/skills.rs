@@ -1042,7 +1042,7 @@ mod tests {
         assert!(hilfe.text.contains("Strg+9"));
         assert!(!hilfe.text.contains("Strg+7"));
         // A changed skill carries a new version (format/tutor-werkzeuge).
-        assert_eq!(hilfe.version, 5);
+        assert_eq!(hilfe.version, 6);
         assert!(hilfe.text.contains("Alt+T"));
         assert!(hilfe.text.contains("Alt+G"));
     }

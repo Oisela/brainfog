@@ -4822,6 +4822,43 @@ fn a_fetched_skill_brings_its_tools() {
     assert!(e.fehler, "{}", e.text);
 }
 
+#[test]
+fn app_hilfe_is_fetched_on_demand_on_the_board_and_searches_bundled_data() {
+    let (_d, w) = beispiel();
+    let lage = skills::fuer_lage(skills::Lage {
+        ansicht: "tutor",
+        uebung: false,
+    });
+    let mut k = kasten(&w, &lage);
+    let vor = rufe(&mut k, "app_hilfe", json!({"bereich": "kuerzel"}));
+    assert_eq!(vor.text, ZU);
+
+    let geholt = rufe(&mut k, "faehigkeit_holen", json!({"name": "app-hilfe"}));
+    assert!(!geholt.fehler, "{}", geholt.text);
+
+    let kuerzel = rufe(
+        &mut k,
+        "app_hilfe",
+        json!({"stichwort": "Alt+T", "bereich": "kuerzel"}),
+    );
+    assert!(!kuerzel.fehler, "{}", kuerzel.text);
+    let kv = parse(&kuerzel.text);
+    assert!(kv["treffer"].as_u64().unwrap() >= 1);
+    assert!(kv["kuerzel"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["taste"] == "Alt+T"));
+
+    let leer = rufe(
+        &mut k,
+        "app_hilfe",
+        json!({"stichwort": "gibt_es_nicht_xyz", "bereich": "alle"}),
+    );
+    assert!(!leer.fehler, "{}", leer.text);
+    assert_eq!(parse(&leer.text)["treffer"], 0);
+}
+
 /// PA6: a fetched skill stays for the rest of the chat. The chat keeps what a turn fetched, and
 /// the next turn of the same place starts with its tools.
 #[test]

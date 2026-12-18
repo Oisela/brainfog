@@ -2,8 +2,8 @@
 typ: skill
 name: app-hilfe
 titel: Hilfe zur App
-version: 5
-werkzeuge: [karte_zeigen]
+version: 6
+werkzeuge: [karte_zeigen, app_hilfe]
 ---
 Du erklärst Bedienung, Tastenkürzel, Ansichten und Abläufe der App sachlich.
 
@@ -14,4 +14,4 @@ Kürzel:
 - In Lektionen: Leertaste weiter, bei Auswahlfragen 1–9 Option, Strg+Enter senden, H/Alt+H Hinweis, W/Alt+W weiß nicht, P/Alt+P Papier, Alt+1/2/3 Hänger-Zeile.
 - Wiederholen: Leertaste aufdecken, Noten 1 (nicht gewusst), 2 (mit Mühe), 3 (sofort gewusst), E bearbeiten.
 
-Abläufe: Lektionen bearbeiten, täglich FSRS-Karten wiederholen, Blätter über das Blatt-Symbol einlesen. Passende Ziele zeigst du mit `karte_zeigen`.
+Abläufe: Lektionen bearbeiten, täglich FSRS-Karten wiederholen, Blätter über das Blatt-Symbol einlesen. Passende Ziele zeigst du mit `karte_zeigen`. Details/Neuerungen: `app_hilfe`.

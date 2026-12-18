@@ -1,4 +1,5 @@
 import type { AnsichtId } from "./ansichten";
+import kuerzelDaten from "./kuerzel.json";
 
 /** The parts of a KeyboardEvent the shortcuts depend on; keeps the mapping testable. */
 export interface Taste {
@@ -42,14 +43,7 @@ export type Aktion =
  * Ctrl+1..5 learn (Home, Tutor, Gehirn, Cortex, Dateien), Ctrl+9 Bau. Its Alt variant stays out:
  * in a lesson Alt+1/2/3 picks a line of the Hänger-Zeile (`lernen/tasten.ts`). 6, 7 and 8 are free.
  */
-export const ZIFFERN: Record<string, AnsichtId> = {
-  "1": "heute",
-  "2": "tutor",
-  "3": "gehirn",
-  "4": "faecher",
-  "5": "dateien",
-  "9": "bau",
-};
+export const ZIFFERN: Record<string, AnsichtId> = kuerzelDaten.ziffern as Record<string, AnsichtId>;
 
 /** Alt+↑/↓ walks the history of the tutor window (`buehne/Buehne`): -1 back, 1 on. */
 export function verlaufSchritt(e: Taste): -1 | 1 | null {
