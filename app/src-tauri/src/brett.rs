@@ -104,14 +104,16 @@ pub async fn brett_karte_anlegen(
     id: String,
     x: f64,
     y: f64,
+    kachel: Option<String>,
     von: Option<String>,
 ) -> Result<bretter::kacheln::NeueKarte, String> {
     let vault = aktueller_vault(&state)?;
-    bretter::kacheln::karte_anlegen_mit_verbindung(
+    bretter::kacheln::karte_anlegen_mit_id(
         &vault,
         &id,
         x,
         y,
+        kachel.as_deref(),
         von.as_deref(),
         chrono::Local::now().fixed_offset(),
     )

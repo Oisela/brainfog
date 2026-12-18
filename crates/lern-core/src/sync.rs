@@ -947,10 +947,26 @@ impl AenderungsWache {
                 // A failed event (lost events on Windows) may hide a change: count it.
                 let zaehlt = match res {
                     Ok(e) => {
-                        !matches!(e.kind, EventKind::Access(_))
-                            && e.paths.iter().any(|p| zaehlt_fuer_sync(&wurzeln, p))
+                        let relevant = !matches!(e.kind, EventKind::Access(_));
+                        if relevant {
+                            if e.need_rescan() || e.paths.is_empty() {
+                                for w in &wurzeln {
+                                    crate::datei_cache::ungueltig_unter(w);
+                                }
+                            } else {
+                                for p in &e.paths {
+                                    crate::datei_cache::ungueltig(p);
+                                }
+                            }
+                        }
+                        relevant && e.paths.iter().any(|p| zaehlt_fuer_sync(&wurzeln, p))
                     }
-                    Err(_) => true,
+                    Err(_) => {
+                        for w in &wurzeln {
+                            crate::datei_cache::ungueltig_unter(w);
+                        }
+                        true
+                    }
                 };
                 if zaehlt {
                     bei_aenderung();
@@ -1035,6 +1051,7 @@ impl Sync for GitSync {
         if !self.has_commits()? {
             // fresh clone of a remote: nothing local to protect
             self.ok(&["merge", "--ff-only", &remote])?;
+            crate::datei_cache::ungueltig_unter(&self.root);
             return Ok(PullOutcome::Merged);
         }
         if self
@@ -1056,6 +1073,7 @@ impl Sync for GitSync {
             &remote,
         ])?;
         if merged {
+            crate::datei_cache::ungueltig_unter(&self.root);
             return Ok(PullOutcome::Merged);
         }
         let conflicts = self.conflicts()?;
@@ -1063,6 +1081,7 @@ impl Sync for GitSync {
             // failed for another reason (e.g. local changes would be overwritten)
             return Err(Error::Git(format!("git merge {remote}: {out}")));
         }
+        crate::datei_cache::ungueltig_unter(&self.root);
         Ok(PullOutcome::Conflicts(conflicts))
     }
 

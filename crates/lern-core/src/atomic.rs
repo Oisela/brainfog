@@ -49,7 +49,10 @@ fn mit_wiederholung<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Re
 /// `std::fs::rename` that tries again for a moment when Windows says "access denied"
 /// because a virus scanner or sync tool briefly holds the file.
 pub(crate) fn rename(from: &Path, to: &Path) -> Result<()> {
-    mit_wiederholung(|| std::fs::rename(from, to)).map_err(io(from))
+    let r = mit_wiederholung(|| std::fs::rename(from, to)).map_err(io(from));
+    crate::datei_cache::ungueltig(from);
+    crate::datei_cache::ungueltig(to);
+    r
 }
 
 /// Writes `contents` to `path` so that readers see either the old or the new file,
@@ -124,6 +127,7 @@ fn persist(path: &Path, contents: &[u8], no_clobber: bool) -> Result<()> {
                 if let Ok(d) = std::fs::File::open(dir) {
                     let _ = d.sync_all();
                 }
+                crate::datei_cache::ungueltig(path);
                 return Ok(());
             }
             Err(e) if retry_rename(wiederhol_art(&e.error), &mut attempt) => {

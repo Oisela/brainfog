@@ -761,7 +761,7 @@ pub fn karte_anlegen(
     y: f64,
     jetzt: chrono::DateTime<chrono::FixedOffset>,
 ) -> KernResult<NeueKarte> {
-    karte_anlegen_mit_verbindung(vault, brett, x, y, None, jetzt)
+    karte_anlegen_mit_id(vault, brett, x, y, None, None, jetzt)
 }
 
 /// Lays a new note and, if `von` is set, its incoming connection in one board append.
@@ -770,6 +770,20 @@ pub fn karte_anlegen_mit_verbindung(
     brett: &str,
     x: f64,
     y: f64,
+    von: Option<&str>,
+    jetzt: chrono::DateTime<chrono::FixedOffset>,
+) -> KernResult<NeueKarte> {
+    karte_anlegen_mit_id(vault, brett, x, y, None, von, jetzt)
+}
+
+/// Like [`karte_anlegen_mit_verbindung`], using `kachel` as the tile's ID when the app already
+/// drew it optimistically (#2439); the board refuses an ID that is already taken.
+pub fn karte_anlegen_mit_id(
+    vault: &Vault,
+    brett: &str,
+    x: f64,
+    y: f64,
+    kachel: Option<&str>,
     von: Option<&str>,
     jetzt: chrono::DateTime<chrono::FixedOffset>,
 ) -> KernResult<NeueKarte> {
@@ -804,7 +818,7 @@ pub fn karte_anlegen_mit_verbindung(
             .find(|d| d.pfad == pfad)
             .map(|d| d.kennung)
             .ok_or_else(|| super::abgelehnt(format!("{pfad} wurde nicht eingelesen")))?;
-        let kachel = Id::new().to_string();
+        let kachel = kachel.map_or_else(|| Id::new().to_string(), str::to_string);
         let lege = json!({"art": "brett_lege", "wer": "ich", "element": {
             "art": "notiz", "id": kachel, "ziel": datei.to_string(),
             "x": x, "y": y, "b": KARTE[0], "h": KARTE[1]}});

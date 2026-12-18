@@ -3653,3 +3653,21 @@ fn karte_anlegen_scans_only_whiteboards_folder_and_kachel_datei_looks_up_directl
         "karte_anlegen must not trigger a full-vault scan: {bekannte:?}"
     );
 }
+
+/// #2439: the app draws the card at once under its own ID; the core lays it under that ID, and a
+/// refused one (the ID is taken) leaves neither a tile nor a file behind.
+#[test]
+fn a_card_takes_the_id_the_app_drew_it_under() {
+    let (_d, v) = beispiel();
+    let (drive, _) = drive_mit(&v, &[]);
+    let wb = whiteboards::anlegen(&v, "T3", jetzt()).unwrap();
+    let id = Id::new().to_string();
+    let neu =
+        kacheln::karte_anlegen_mit_id(&v, &wb.id, 4.0, 2.0, Some(&id), None, jetzt()).unwrap();
+    assert_eq!(neu.kachel, id);
+    let st = lesen(&v, &wb.id).unwrap();
+    assert_eq!(st.elemente[0].element["id"], id);
+    assert!(kacheln::karte_anlegen_mit_id(&v, &wb.id, 9.0, 9.0, Some(&id), None, jetzt()).is_err());
+    assert!(!drive.path().join("T3/Whiteboards/Neue Karte 2.md").exists());
+    assert_eq!(lesen(&v, &wb.id).unwrap(), st);
+}

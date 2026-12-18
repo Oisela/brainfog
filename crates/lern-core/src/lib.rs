@@ -25,6 +25,7 @@ pub mod bruecke;
 pub mod buehne;
 pub mod checkin;
 pub mod cortex;
+pub mod datei_cache;
 pub mod dateien;
 pub mod dialog;
 pub mod einblick;

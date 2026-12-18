@@ -107,13 +107,55 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     befehl.mockImplementation(async (b) => (b === "brett_karte_anlegen" ? { kachel: "NEU", datei: "DATEI" } : null));
     await rechts(raum());
     await klick(zeile("Karte hinzufügen"));
-    expect(befehl).toHaveBeenCalledWith("brett_karte_anlegen", { id: STAND.id, x: expect.any(Number), y: expect.any(Number), von: undefined });
+    expect(befehl).toHaveBeenCalledWith("brett_karte_anlegen", { id: STAND.id, x: expect.any(Number), y: expect.any(Number), kachel: expect.any(String), von: undefined });
+    const kachel = (befehl.mock.calls.find(([b]) => b === "brett_karte_anlegen")![1] as { kachel: string }).kachel;
     await act(async () => werkzeug.zurueck(STAND.id, aendern));
-    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_weg", wer: "ich", id: "NEU" });
+    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_weg", wer: "ich", id: kachel });
     befehl.mockClear();
     await klick(raum(), "dblclick");
     expect(befehl.mock.calls.map(([b]) => b)).not.toContain("brett_karte_anlegen");
     expect(box.querySelector(".brett-eigen")).toBeNull();
+  });
+
+  it("draws a new card before the core answered, and takes it back with the error when saving fails (#2439)", async () => {
+    let antwort!: { ok: (k: unknown) => void; nein: (f: unknown) => void };
+    befehl.mockImplementation((b) =>
+      b === "brett_karte_anlegen" ? new Promise((ok, nein) => (antwort = { ok, nein })) : Promise.resolve(null));
+    await rechts(raum());
+    await klick(zeile("Karte hinzufügen"));
+    const { kachel } = befehl.mock.calls.find(([b]) => b === "brett_karte_anlegen")![1] as { kachel: string };
+    // Visible in the same frame, before the core laid it (placeholder while the lazy tile chunk loads, then .brett-notiz).
+    expect(stueck(kachel)?.matches(".brett-notiz, .brett-kachel-notiz")).toBe(true);
+    await act(async () => antwort.nein("Die Platte ist voll."));
+    expect(box.querySelector(`[data-id="${kachel}"]`)).toBeNull();
+    expect(box.querySelector("[role=alert]")?.textContent).toContain("Die Platte ist voll.");
+    expect(werkzeug.tiefe(STAND.id)).toBe(0);
+  });
+
+  it("draws a tile laid via brett_lege immediately and rolls it back with the error when saving fails (#2439)", async () => {
+    let antwort!: { ok: (s: BrettStand) => void; nein: (f: unknown) => void };
+    aendern.mockImplementationOnce(() => new Promise<BrettStand>((ok, nein) => (antwort = { ok, nein })));
+    await rechts(raum());
+    await klick(zeile("Gruppe erstellen"));
+    const ev = aendern.mock.calls[0][0] as { element: { id: string } };
+    expect(stueck(ev.element.id)).not.toBeNull();
+    await act(async () => antwort.nein("Speichern fehlgeschlagen."));
+    expect(box.querySelector(`[data-id="${ev.element.id}"]`)).toBeNull();
+    expect(box.querySelector("[role=alert]")?.textContent).toContain("Speichern fehlgeschlagen.");
+    expect(werkzeug.tiefe(STAND.id)).toBe(0);
+  });
+
+  it("keeps the drawn card until the state the core sends has it (#2439)", async () => {
+    let antwort!: (k: unknown) => void;
+    befehl.mockImplementation((b) => (b === "brett_karte_anlegen" ? new Promise((ok) => (antwort = ok)) : Promise.resolve(null)));
+    await rechts(raum());
+    await klick(zeile("Karte hinzufügen"));
+    const { kachel, x, y } = befehl.mock.calls.find(([b]) => b === "brett_karte_anlegen")![1] as { kachel: string; x: number; y: number };
+    await act(async () => antwort({ kachel, datei: "DATEI" }));
+    expect(stueck(kachel)).not.toBeNull();
+    const gelegt = { art: "notiz", id: kachel, ziel: "DATEI", x, y, b: 26, h: 14, wer: "ich" } as BrettLiegend;
+    await zeige({ ...STAND, elemente: [A, B, gelegt] });
+    expect(box.querySelectorAll(`[data-id="${kachel}"]`)).toHaveLength(1);
   });
 
   it("lays a note from the Cortex found by typing via brett_dateien and caches until DATEIEN_GEAENDERT (#2415)", async () => {
