@@ -20,4 +20,11 @@ describe("ausweichen", () => {
     const n = { ...k, x: k.x + dx, y: k.y + dy };
     for (const a of andere) expect(n.x + n.b <= a.x || a.x + a.b <= n.x || n.y + n.h <= a.y || a.y + a.h <= n.y).toBe(true);
   });
+
+  it("evades large tiles directly to the nearest free edge without stalling (#2449)", () => {
+    const gross = { x: 0, y: 0, b: 1400, h: 1400 };
+    const k = { x: 1300, y: 500, b: 560, h: 760 };
+    // Right of `gross` is 1410 - 1300 = 110, even though the obstacle itself is wider than 1200 px.
+    expect(ausweichen(k, [gross])).toEqual([110, 0]);
+  });
 });

@@ -499,7 +499,15 @@ export function BrettFlaeche({
         // Nor with what a drag shows: after release the tile stays there until the new state comes,
         // and that state measured with it put the frame off by the drag (test 29. 11., R3).
         const [zx, zy, zb, zh] = imZug.current ? zugDelta(imZug.current, elemente.find((e) => e.id === id)) : [0, 0, 0, 0];
-        let k = { x: n.offsetLeft - dx - zx, y: n.offsetTop - dy - zy, b: n.offsetWidth - zb, h: n.offsetHeight - zh };
+        // During a `.weicht` CSS transition, offsetLeft/offsetTop report mid-flight pixels; use target inline left/top so kisten/titles never stick at the old spot (#2449).
+        const links = weichtRef.current ? parseFloat(n.style.left) : Number.NaN;
+        const oben = weichtRef.current ? parseFloat(n.style.top) : Number.NaN;
+        let k = {
+          x: (Number.isNaN(links) ? n.offsetLeft : links) - dx - zx,
+          y: (Number.isNaN(oben) ? n.offsetTop : oben) - dy - zy,
+          b: n.offsetWidth - zb,
+          h: n.offsetHeight - zh,
+        };
         // An arrow's label stands outside its box: the frame of its sketch has to hold it (test Z1b, api-14).
         const marke = n.querySelector(":scope > .brett-pfeil-text")?.getBoundingClientRect();
         const r = marke && n.getBoundingClientRect();
@@ -704,6 +712,8 @@ export function BrettFlaeche({
     setUeberlappenRoh(an);
   };
   const [weicht, setWeicht] = useState(false);
+  const weichtRef = useRef(false);
+  weichtRef.current = weicht;
   const weichtTimer = useRef<number | null>(null);
   useEffect(() => () => {
     if (weichtTimer.current !== null) window.clearTimeout(weichtTimer.current);
@@ -1180,7 +1190,7 @@ export function BrettFlaeche({
           weichtTimer.current = window.setTimeout(() => {
             weichtTimer.current = null;
             setWeicht(false);
-          }, 400);
+          }, 150);
         }
       }
       const ev = e.type !== "pointerup" ? null
@@ -1520,13 +1530,31 @@ export function BrettFlaeche({
   // the whole board each frame (audit 0.6, finding 1: 244 instead of 29 ms).
   const raster = rasterStil(kam);
 
+  const zoomZurueck = () => {
+    const { x, y, b, h } = groesse();
+    setze((k) => zoomUm(k, 1 / k.k, x + b / 2, y + h / 2));
+  };
   const steuerung = (
     // Captured, so "Zum Tutor" below can follow again after it.
     <div className="brett-steuerung" role="toolbar" aria-label="Ansicht des Bretts" onClickCapture={() => folge(false)}>
       <button type="button" aria-label="Verkleinern" onClick={() => zoomMitte(0.8)}>
         −
       </button>
-      <span ref={zoomTextRef} className="brett-zoom">
+      <span
+        ref={zoomTextRef}
+        className="brett-zoom"
+        role="button"
+        tabIndex={0}
+        title="Auf 100 % zurücksetzen"
+        aria-label="Auf 100 % zurücksetzen"
+        onClick={zoomZurueck}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            zoomZurueck();
+          }
+        }}
+      >
         {Math.round(kam.k * 100)} %
       </span>
       <button type="button" aria-label="Vergrößern" onClick={() => zoomMitte(1.25)}>

@@ -1098,7 +1098,7 @@ export function WhiteboardTab({ onWechsleTab }: Props) {
           >
             −
           </button>
-          <button type="button" className="cw-mini-knopf cw-hflow-zoom-wert" onClick={setzeHundertProzent}>
+          <button type="button" className="cw-mini-knopf cw-hflow-zoom-wert" title="Auf 100 % zurücksetzen" onClick={setzeHundertProzent}>
             {Math.round(zoom * 100)} %
           </button>
           <button

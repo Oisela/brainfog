@@ -75,8 +75,8 @@ export function titelNeu(g: GruppeEl, text: string): BrettEreignis | null {
   return !t || t === (g.titel ?? GRUPPE) ? null : { art: "brett_aendere", wer: "ich", id: g.id, felder: { titel: t } };
 }
 
-/** Sizes of a tile laid from the menu, in units; a note as `kacheln::karte_anlegen` lays a new card. */
-const GROESSE = { notiz: [26, 14], pdf: [40, 52], brett: [30, 20] } as const;
+/** Harmonized default sizes of new tiles laid from the menu, in units (1 unit = 10 px at 100 %; #2451). */
+const GROESSE = { notiz: [40, 28], pdf: [56, 76], brett: [40, 28] } as const;
 
 /** A note, a PDF or a whiteboard from the Cortex as a tile with `wer: ich`, its top left at world pixel (px, py). */
 export function dateiKachel(art: keyof typeof GROESSE, ziel: string, px: number, py: number, id: string): BrettEreignis {
@@ -88,7 +88,7 @@ export function dateiKachel(art: keyof typeof GROESSE, ziel: string, px: number,
 export function webKachel(roh: string, px: number, py: number, id: string): BrettEreignis | null {
   const url = roh.trim();
   if (!/^https?:\/\/\S+$/i.test(url)) return null;
-  return { art: "brett_lege", wer: "ich", element: { art: "web", id, url, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b: 32, h: 24 } };
+  return { art: "brett_lege", wer: "ich", element: { art: "web", id, url, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b: 40, h: 30 } };
 }
 
 /** The dot grid of the plane, in world pixels (`BrettFlaeche`, `raster`). */

@@ -135,7 +135,7 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     });
     expect(treffer()).toEqual(["Wellen.md"]);
     await klick(box.querySelector("[role=option]")!);
-    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "notiz", ziel: "N1", b: 26, h: 14 }) });
+    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "notiz", ziel: "N1", b: 40, h: 28 }) });
 
     // Reopening the search hits the in-memory cache (no second brett_dateien call).
     const aufrufeVorher = befehl.mock.calls.filter(([b]) => b === "brett_dateien").length;
@@ -308,8 +308,8 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
       element: expect.objectContaining({
         art: "web",
         url: "https://arxiv.org/abs/2301.07041",
-        b: 32,
-        h: 24,
+        b: 40,
+        h: 30,
       }),
     });
   });

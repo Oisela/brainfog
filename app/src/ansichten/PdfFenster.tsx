@@ -901,7 +901,7 @@ export function PdfFenster({
             −
           </button>
           {/* The quick way back: a click on the number sets 100 %, the whole page width. */}
-          <button className="pdf-zoom-wert" aria-label="Zurück auf 100 %" title="Zurück auf 100 %" onClick={() => setZoom(100)}>
+          <button className="pdf-zoom-wert" aria-label="Zurück auf 100 %" title="Auf 100 % zurücksetzen" onClick={() => setZoom(100)}>
             {Math.round(zoom)} %
           </button>
           <button aria-label="Größer" title="Größer" disabled={zoom >= ZOOM_MAX} onClick={() => setZoom((z) => Math.min(ZOOM_MAX, Math.round(z) + ZOOM_SCHRITT))}>
