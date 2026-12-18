@@ -94,6 +94,42 @@ pub async fn hole(url: &str, max_bytes: usize) -> Result<Vec<u8>, AbrufFehler> {
     Ok(bytes)
 }
 
+/// GET fetch through the shared cached HTTP client (`HTTP_CLIENTS`), with explicit timeout,
+/// `User-Agent`, response size bound, and redirects disabled (SSRF-safe for fixed API hosts).
+pub async fn hole_api(
+    url: &str,
+    max_bytes: usize,
+    timeout: Duration,
+    user_agent: &str,
+) -> Result<Vec<u8>, AbrufFehler> {
+    pruefe_url(url)?;
+    let http = crate::http_client_mit(url, timeout).map_err(|_| AbrufFehler::Netz)?;
+    let mut antwort = http
+        .get(url)
+        .header(reqwest::header::USER_AGENT, user_agent)
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|_| AbrufFehler::Netz)?;
+    if !antwort.status().is_success() {
+        return Err(AbrufFehler::Status(antwort.status().as_u16()));
+    }
+    if antwort
+        .content_length()
+        .is_some_and(|n| n > max_bytes as u64)
+    {
+        return Err(AbrufFehler::ZuGross);
+    }
+    let mut bytes = Vec::new();
+    while let Some(stueck) = antwort.chunk().await.map_err(|_| AbrufFehler::Netz)? {
+        if bytes.len().saturating_add(stueck.len()) > max_bytes {
+            return Err(AbrufFehler::ZuGross);
+        }
+        bytes.extend_from_slice(&stueck);
+    }
+    Ok(bytes)
+}
+
 /// Fetches `url` into the file `ziel`, which is replaced. `fortschritt` hears the new bytes of
 /// each piece. Setting `abbruch` ends the download between two pieces; what arrived until then
 /// stays in `ziel` for the caller to deal with.
@@ -211,5 +247,66 @@ mod tests {
         let url = dienst(b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nkurz".to_vec()).await;
         let fehler = lade_datei(&url, &ziel, &AtomicBool::new(false), |_| {}).await;
         assert_eq!(fehler, Err(AbrufFehler::Netz));
+    }
+
+    #[tokio::test]
+    async fn hole_api_sends_user_agent_enforces_limit_and_refuses_redirects() {
+        // Verify User-Agent header arrives and body is returned.
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let anfrage_task = tokio::spawn(async move {
+            let (mut leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
+            let mut buf = [0u8; 2048];
+            let n = crate::test_timeout("read", leitung.read(&mut buf))
+                .await
+                .unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let _ = crate::test_timeout("write", leitung.write_all(&ok(b"payload"))).await;
+            let _ = leitung.shutdown().await;
+            req
+        });
+        let url = format!("http://{adresse}/works");
+        let body = hole_api(&url, 64, Duration::from_secs(5), "BrainfogTest/1.0")
+            .await
+            .unwrap();
+        assert_eq!(body, b"payload");
+        let req = anfrage_task.await.unwrap();
+        assert!(
+            req.to_ascii_lowercase()
+                .contains("user-agent: brainfogtest/1.0"),
+            "{req}"
+        );
+
+        // Oversized response is rejected.
+        let gross_url = dienst(ok(b"1234567890")).await;
+        assert_eq!(
+            hole_api(&gross_url, 5, Duration::from_secs(5), "BrainfogTest/1.0").await,
+            Err(AbrufFehler::ZuGross)
+        );
+
+        // Redirects are NOT followed (SSRF protection).
+        let redir_url = dienst(
+            b"HTTP/1.1 302 Found\r\nlocation: https://example.org/\r\ncontent-length: 0\r\n\r\n"
+                .to_vec(),
+        )
+        .await;
+        assert_eq!(
+            hole_api(&redir_url, 64, Duration::from_secs(5), "BrainfogTest/1.0").await,
+            Err(AbrufFehler::Status(302))
+        );
+
+        // Plaintext remote HTTP is rejected before connecting.
+        assert_eq!(
+            hole_api(
+                "http://export.arxiv.org/api/query",
+                64,
+                Duration::from_secs(5),
+                "BrainfogTest/1.0"
+            )
+            .await,
+            Err(AbrufFehler::Netz)
+        );
     }
 }

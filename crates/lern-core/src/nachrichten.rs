@@ -28,6 +28,7 @@ use crate::objekte::{self, Typ};
 use crate::Vault;
 
 pub use auswahl::{auswaehlen, Brain, Kandidat, NachrichtenMeldung};
+pub(crate) use feed::klartext;
 pub use feed::{lies, sichere_adresse, Eintrag};
 
 const DATEI: &str = "nachrichten.json";
