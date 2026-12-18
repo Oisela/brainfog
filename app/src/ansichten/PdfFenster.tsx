@@ -752,6 +752,11 @@ export function PdfFenster({
       if (c) c.width = c.height = 0;
       fertig.delete(s);
     }
+    // Keep textLayer / annotationEditorLayer scale synced immediately during live zoom/resize (#2409).
+    for (const b of el.querySelectorAll<HTMLElement>(".pdf-blatt[data-basis-breite]")) {
+      const basis = Number(b.dataset.basisBreite);
+      if (basis > 0) b.style.setProperty("--scale-factor", String(w / basis));
+    }
     let aktuell = true;
     // While zooming/resizing, keep already-drawn canvases scaled via CSS and re-render sharply once input settles.
     const warten = [...fertig.values()].some((alt) => alt !== w);

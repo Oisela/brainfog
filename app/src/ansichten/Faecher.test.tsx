@@ -8,6 +8,7 @@ import { lektionFenster } from "../brett/lektion";
 import { fachFarbeSetzen, fristenLaden, type ThemenBlock } from "../cortex/fachApi";
 import { Dialog } from "../design/Dialog";
 import { aktiverPapierHex, hexZuRgb, kontrastVerhaeltnis } from "../einstellungen/darstellung";
+import { ansichtCache } from "../layout/ansichtCache";
 import { fachFarbe, Faecher, FachAnsicht } from "./Faecher";
 
 // Past exams load through Tauri; the list view itself is tested in Altpruefungen.rahmen.test.tsx.
@@ -1110,5 +1111,32 @@ describe("Welle 9A: fachFarbe WCAG-AA, Themen-Überblick & Aufgabensprung (#1759
       baumSpy.mockRestore();
       durchSpy.mockRestore();
     }
+  });
+
+  it("renders cached Cortex subjects immediately on remount and refreshes silently in the background (#2408)", async () => {
+    ansichtCache.leere();
+    const erst = await zeige(<Faecher />);
+    await act(async () => {});
+    expect(erst.wurzel.textContent).toContain("E4");
+    await erst.ende();
+
+    let fertig!: (u: { faecher: FachZeile[]; kaputt: [] }) => void;
+    vi.mocked(faecherUebersicht).mockImplementationOnce(
+      () => new Promise<{ faecher: FachZeile[]; kaputt: [] }>((ok) => { fertig = ok; }),
+    );
+
+    const neu = await zeige(<Faecher />);
+    // Immediately rendered from cache — no loading placeholder.
+    expect(neu.wurzel.textContent).not.toContain("Fächer werden gelesen");
+    expect(neu.wurzel.textContent).toContain("E4");
+
+    // Silent background refresh adds a new subject without an intermediate loading flash.
+    const drittes = { ...fach, id: "F-T3", titel: "T3 Quantenmechanik", kurz: "T3" };
+    await act(async () => {
+      fertig({ faecher: [fach, anderesFach, drittes], kaputt: [] });
+    });
+    await act(async () => {});
+    expect(neu.wurzel.textContent).toContain("T3");
+    await neu.ende();
   });
 });

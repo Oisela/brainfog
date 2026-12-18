@@ -66,7 +66,7 @@
   margin: 0;
   /* Headings take the ink of the page otherwise; the constellation is always night. */
   color: var(--sb-text);
-  font-weight: 800;
+  font-weight: 600;
   text-shadow: 0 1px 12px #000a;
 }
 .sternbild-modi {
@@ -141,9 +141,11 @@
   gap: var(--s1);
 }
 .sternbild-zoom button {
-  min-width: var(--knopf-h);
+  min-width: var(--knopf-h-klein);
+  min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
   border: 1px solid var(--sb-linie);
+  border-radius: var(--r-sm);
   background: #0c111ca6;
   color: var(--sb-text);
 }
@@ -161,17 +163,17 @@
   width: min(300px, calc(100% - 2 * var(--s3)));
   max-height: calc(100% - 2 * var(--s3));
   overflow: auto;
+  scrollbar-gutter: stable;
   padding: var(--s3);
   border: 1px solid #ffffff24;
   border-radius: var(--r-md);
   background: var(--sb-glas);
-  backdrop-filter: blur(10px);
 }
 .sternbild-tafel h2 {
   margin: 0;
   color: var(--sb-text);
-  padding-right: 26px;
-  font-weight: 800;
+  padding-right: var(--s8);
+  font-weight: 600;
   text-wrap: balance;
 }
 .sternbild-tafel p {
@@ -187,19 +189,23 @@
 }
 .sternbild-zu {
   position: absolute;
-  top: var(--s1);
-  right: var(--s1);
+  top: var(--s2);
+  right: var(--s2);
+  width: 30px;
+  height: 30px;
   min-height: 0;
-  height: auto;
-  padding: var(--s2);
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
   border: 0;
+  border-radius: var(--r-xs);
   background: none;
   color: var(--sb-leise);
   font-size: var(--t-l);
   line-height: 1;
 }
 .sternbild-zu:hover {
-  background: none;
+  background: #ffffff14;
   color: var(--sb-text);
 }
 .sternbild-stand {
@@ -249,7 +255,7 @@
 }
 .sternbild-reihe.zwei-zeilen {
   flex-direction: column;
-  gap: 1px;
+  gap: var(--s-fein);
 }
 .sternbild-reihe small {
   color: var(--sb-leise);
@@ -299,7 +305,7 @@
 .sternbild-leer h2 {
   margin: 0;
   color: var(--sb-text);
-  font-weight: 800;
+  font-weight: 600;
 }
 .sternbild-leer p {
   margin: 0;

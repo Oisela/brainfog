@@ -6,6 +6,7 @@ import { gehirnAnsicht, gehirnThemaAendern } from "../api";
 import { themaNummer } from "../ansichten/faecher-darstellung";
 import { Hilfe } from "../design/Hilfe";
 import { lies, schreib } from "../einstellungen/speicher";
+import { ansichtCache } from "../layout/ansichtCache";
 import { useNavigation, useNotizNavigation } from "../layout/navigation";
 import { useVault } from "../vault";
 import { Chronik } from "./Chronik";
@@ -87,10 +88,11 @@ function themaWahl(a: GehirnAnsicht, fach: string): ThemaWahl[] {
  */
 export function Gehirn() {
   const { vault } = useVault();
+  const cacheKey = `gehirn:${vault.id}:${vault.root}`;
   const { lernpfad, geheZu, knotenZiel, oeffneFach } = useNavigation();
   const { oeffneNotiz } = useNotizNavigation();
   const { springe, fehler: sprungFehler, setFehler: setSprungFehler } = useSprung();
-  const [daten, setDaten] = useState<GehirnAnsicht | null>(null);
+  const [daten, setDaten] = useState<GehirnAnsicht | null>(() => ansichtCache.lies<GehirnAnsicht>(cacheKey) ?? null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [gemerkt, setGemerkt] = useState(() => lies(FACH_KEY) ?? ALLE);
   const [thema, setThema] = useState(ALLE);
@@ -103,6 +105,9 @@ export function Gehirn() {
   const [themaFehler, setThemaFehler] = useState<string | null>(null);
   const flaeche = useRef<HTMLDivElement>(null);
   const filterWrap = useRef<HTMLDivElement>(null);
+  const letzterKey = useRef(cacheKey);
+  const hatDatenRef = useRef(daten !== null);
+  hatDatenRef.current = daten !== null;
 
   useEffect(() => {
     if (!filterOffen) return;
@@ -122,19 +127,28 @@ export function Gehirn() {
 
   useEffect(() => {
     let aktuell = true;
-    setDaten(null);
+    if (letzterKey.current !== cacheKey) {
+      letzterKey.current = cacheKey;
+      setDaten(ansichtCache.lies<GehirnAnsicht>(cacheKey) ?? null);
+      setAuswahl(null);
+      setOhneThemaOffen(false);
+      setThemaFehler(null);
+    }
     setFehler(null);
-    setAuswahl(null);
-    setOhneThemaOffen(false);
-    setThemaFehler(null);
     gehirnAnsicht().then(
-      (a) => aktuell && setDaten(a),
-      (e) => aktuell && setFehler(String(e)),
+      (a) => {
+        if (!aktuell) return;
+        const { geaendert, wert } = ansichtCache.speichere(cacheKey, a);
+        if (geaendert || !hatDatenRef.current) setDaten(wert);
+      },
+      (e) => {
+        if (aktuell && !hatDatenRef.current) setFehler(String(e));
+      },
     );
     return () => {
       aktuell = false;
     };
-  }, [vault.id]);
+  }, [cacheKey]);
 
   // Opened for one node (a link in a note): no filter may hide it, and the cloud has no exercises.
   useEffect(() => {
@@ -212,6 +226,7 @@ export function Gehirn() {
     try {
       await gehirnThemaAendern(plan, neuesThema);
       const neu = await gehirnAnsicht();
+      ansichtCache.speichere(cacheKey, neu);
       setDaten(neu);
       if (neu.eintraege.every((e) => e.thema !== null)) setOhneThemaOffen(false);
     } catch (e) {
@@ -271,27 +286,39 @@ export function Gehirn() {
   if (fehler) {
     return (
       <section className="ansicht">
-        <h1>Gehirn</h1>
-        <p className="fehler">{fehler}</p>
+        <header className="ansicht-kopf">
+          <h1>Gehirn</h1>
+        </header>
+        <p className="fehler" role="alert">
+          {fehler}
+        </p>
       </section>
     );
   }
   if (!daten || !layout) {
     return (
       <section className="ansicht">
-        <h1>Gehirn</h1>
-        <p className="gedaempft">Gehirn wird geladen …</p>
+        <header className="ansicht-kopf">
+          <h1>Gehirn</h1>
+        </header>
+        <p className="gedaempft" role="status">
+          Gehirn wird geladen …
+        </p>
       </section>
     );
   }
   if (daten.knoten.length === 0 && !hatThemen && daten.eintraege.length === 0) {
     return (
       <section className="ansicht" data-testid="gehirn-leer">
-        <h1>Gehirn</h1>
-        <p>Hier wächst dein Wissensgraph, sobald es Knoten gibt.</p>
-        <p className="gedaempft">
-          Dieser Vault hat noch keine. Knoten entstehen aus Lektionen und Sitzungen; bestätigte Vorschläge erscheinen dann hier.
-        </p>
+        <header className="ansicht-kopf">
+          <h1>Gehirn</h1>
+        </header>
+        <div className="karte stapel gehirn-leer-karte">
+          <p>Hier wächst dein Wissensgraph, sobald es Knoten gibt.</p>
+          <p className="klein gedaempft">
+            Dieser Vault hat noch keine. Knoten entstehen aus Lektionen und Sitzungen; bestätigte Vorschläge erscheinen dann hier.
+          </p>
+        </div>
       </section>
     );
   }
@@ -307,99 +334,102 @@ export function Gehirn() {
 
   return (
     <section className={`gehirn${istNacht ? " gehirn-nacht" : ""}`} onKeyDown={onTaste}>
-      <h1 className="unsichtbar">Gehirn</h1>
-
-      {/* Floating top-left: mode switcher (Sternbild / Liste / Was ist passiert) + unassigned entries badge. */}
-      <header className="gehirn-oben-links">
-        <div className="reiter gehirn-reiter" role="tablist" aria-label="Darstellung">
-          {REITER.map((r) => (
-            <button key={r.id} role="tab" aria-selected={reiter === r.id} onClick={() => waehleReiter(r.id)}>
-              {r.name}
-            </button>
-          ))}
-        </div>
-        {ohneThema.length > 0 && (
-          <button
-            className="gehirn-ohne-thema"
-            aria-pressed={ohneThemaOffen}
-            data-testid="gehirn-ohne-thema"
-            onClick={() => {
-              setAuswahl(null);
-              setOhneThemaOffen((o) => !o);
-            }}
-          >
-            Ohne Thema ({ohneThema.length})
-          </button>
-        )}
-      </header>
-
-      {/* Floating top-right: collapsible Filter popover + Help. */}
-      {reiter !== "zuletzt" && (
-        <div className="gehirn-oben-rechts" ref={filterWrap}>
-          <button
-            type="button"
-            className={`gehirn-filter-knopf${hatFilter ? " aktiv" : ""}`}
-            aria-expanded={filterOffen}
-            aria-haspopup="dialog"
-            data-testid="gehirn-filter-knopf"
-            onClick={() => setFilterOffen((o) => !o)}
-          >
-            <span className="gehirn-filter-icon" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-            <span>Filter</span>
-            {aktiverFilter && <span className="gehirn-filter-marke">{aktiverFilter}</span>}
-          </button>
-
-          <div className="gehirn-filter-feld" role="region" aria-label="Filter" hidden={!filterOffen}>
-            <div className="gehirn-filter-kopf">
-              <span className="klein gedaempft">Fach</span>
-              {hatFilter && (
-                <button
-                  type="button"
-                  className="verweis klein"
-                  onClick={() => {
-                    waehleFach(ALLE);
-                    waehleThema(ALLE);
-                  }}
-                >
-                  Zurücksetzen
-                </button>
-              )}
-            </div>
-            <div className="auswahl" role="group" aria-label="Fach">
-              <button aria-pressed={fach === ALLE} onClick={() => waehleFach(ALLE)}>
-                Alle
+      <header className="gehirn-kopf">
+        <div className="gehirn-kopf-links">
+          <h1 className="gehirn-titel">Gehirn</h1>
+          <div className="reiter gehirn-reiter" role="tablist" aria-label="Darstellung">
+            {REITER.map((r) => (
+              <button key={r.id} role="tab" aria-selected={reiter === r.id} onClick={() => waehleReiter(r.id)}>
+                {r.name}
               </button>
-              {faecher.map((f) => (
-                <button key={f.id} aria-pressed={fach === f.id} onClick={() => waehleFach(f.id)}>
-                  {f.name}
-                </button>
-              ))}
-            </div>
-            {themen.length > 0 && (
-              <label className="gehirn-filter-thema">
-                <span className="klein gedaempft">Thema</span>
-                <select aria-label="Thema" value={themaFilter} onChange={(e) => waehleThema(e.target.value)}>
-                  <option value={ALLE}>Alle Themen</option>
-                  {themen.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {daten.zirkel.length > 0 && (
-              <p className="klein gehirn-zirkel" title="Diese Knoten begründen sich gegenseitig; `lern pruefe` nennt sie.">
-                {daten.zirkel.length === 1 ? "1 Zirkel" : `${daten.zirkel.length} Zirkel`} in den Begründungen
-              </p>
-            )}
+            ))}
           </div>
         </div>
-      )}
+
+        <div className="gehirn-kopf-rechts">
+          {ohneThema.length > 0 && (
+            <button
+              type="button"
+              className="gehirn-ohne-thema"
+              aria-pressed={ohneThemaOffen}
+              data-testid="gehirn-ohne-thema"
+              onClick={() => {
+                setAuswahl(null);
+                setOhneThemaOffen((o) => !o);
+              }}
+            >
+              Ohne Thema ({ohneThema.length})
+            </button>
+          )}
+
+          {reiter !== "zuletzt" && (
+            <div className="gehirn-filter-anker" ref={filterWrap}>
+              <button
+                type="button"
+                className={`gehirn-filter-knopf${hatFilter ? " aktiv" : ""}`}
+                aria-expanded={filterOffen}
+                aria-haspopup="dialog"
+                data-testid="gehirn-filter-knopf"
+                onClick={() => setFilterOffen((o) => !o)}
+              >
+                <span className="gehirn-filter-icon" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span>Filter</span>
+                {aktiverFilter && <span className="gehirn-filter-marke">{aktiverFilter}</span>}
+              </button>
+
+              <div className="gehirn-filter-feld" role="region" aria-label="Filter" hidden={!filterOffen}>
+                <div className="gehirn-filter-kopf">
+                  <span className="klein gedaempft">Fach</span>
+                  {hatFilter && (
+                    <button
+                      type="button"
+                      className="verweis klein"
+                      onClick={() => {
+                        waehleFach(ALLE);
+                        waehleThema(ALLE);
+                      }}
+                    >
+                      Zurücksetzen
+                    </button>
+                  )}
+                </div>
+                <div className="auswahl" role="group" aria-label="Fach">
+                  <button aria-pressed={fach === ALLE} onClick={() => waehleFach(ALLE)}>
+                    Alle
+                  </button>
+                  {faecher.map((f) => (
+                    <button key={f.id} aria-pressed={fach === f.id} onClick={() => waehleFach(f.id)}>
+                      {f.name}
+                    </button>
+                  ))}
+                </div>
+                {themen.length > 0 && (
+                  <label className="gehirn-filter-thema">
+                    <span className="klein gedaempft">Thema</span>
+                    <select aria-label="Thema" value={themaFilter} onChange={(e) => waehleThema(e.target.value)}>
+                      <option value={ALLE}>Alle Themen</option>
+                      {themen.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {daten.zirkel.length > 0 && (
+                  <p className="klein gehirn-zirkel">
+                    {daten.zirkel.length === 1 ? "1 Zirkel" : `${daten.zirkel.length} Zirkel`} in den Begründungen
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </header>
 
       <div className="gehirn-koerper">
         {reiter === "zuletzt" ? (

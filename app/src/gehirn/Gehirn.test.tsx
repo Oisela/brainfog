@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import type { GehirnVerweis } from "../../../typen/GehirnVerweis";
-import { gehirnQuelleOeffnen, gehirnSchrittOeffnen } from "../api";
+import { gehirnAnsicht, gehirnQuelleOeffnen, gehirnSchrittOeffnen } from "../api";
+import { ansichtCache } from "../layout/ansichtCache";
 import { NavigationKontext, NotizNavigationKontext, type Navigation } from "../layout/navigation";
 import { VaultContext } from "../vault";
 import { Gehirn } from "./Gehirn";
@@ -75,10 +76,12 @@ describe("Gehirn", () => {
   const oeffneNotiz = vi.fn();
 
   beforeEach(() => {
+    ansichtCache.leere();
     localStorage.removeItem("lern.gehirn.fach");
     localStorage.clear();
     // Most of this is about the view around the drawing; `Wolke.test.tsx` covers the cloud.
     localStorage.setItem("lern.gehirn.reiter", "liste");
+    vi.mocked(gehirnAnsicht).mockClear();
     vi.mocked(gehirnSchrittOeffnen).mockClear();
     vi.mocked(gehirnSchrittOeffnen).mockResolvedValue(true);
     vi.mocked(gehirnQuelleOeffnen).mockClear();
@@ -478,5 +481,61 @@ describe("Gehirn", () => {
     const css = readFileSync("src/gehirn/gehirn.css", "utf8");
     expect(css).not.toContain("2.var(");
     expect(css).toMatch(/\.gehirn-filter-icon\s*\{[^}]*gap:\s*var\(--s-fein\);/);
+  });
+
+  it("matches the current DESIGN.md header, tabs and token styling without legacy frosted pills (#2407)", async () => {
+    await zeige();
+    const kopf = qs<HTMLElement>("header.gehirn-kopf");
+    expect(kopf).not.toBeNull();
+    const titel = kopf!.querySelector("h1");
+    expect(titel?.textContent).toBe("Gehirn");
+    expect(titel?.className).not.toContain("unsichtbar");
+    expect(kopf!.querySelector('[role="tablist"].reiter')).not.toBeNull();
+
+    const gehirnCss = readFileSync("src/gehirn/gehirn.css", "utf8");
+    expect(gehirnCss).not.toContain("backdrop-filter");
+    expect(gehirnCss).not.toContain("rgba(");
+    expect(gehirnCss).not.toContain("#9accff");
+
+    const sternbildCss = readFileSync("src/gehirn/sternbild.css", "utf8");
+    expect(sternbildCss).not.toMatch(/font-weight:\s*800/);
+  });
+
+  it("renders cached brain data immediately on remount and refreshes silently in the background (#2408)", async () => {
+    await zeige();
+    expect(knotenIds().sort()).toEqual(["a", "b", "c", "d"]);
+
+    // Unmount like switching to another tab, then remount while the background refresh is still pending.
+    act(() => root.unmount());
+    root = createRoot(ziel);
+
+    let fertig!: (a: GehirnAnsicht) => void;
+    vi.mocked(gehirnAnsicht).mockImplementationOnce(() => new Promise<GehirnAnsicht>((ok) => { fertig = ok; }));
+
+    await act(async () => {
+      root.render(
+        <VaultContext.Provider
+          value={{ vault: { root: "C:/vault", id: "v", schema: 1, device: "pc", devices: [], stats: {} }, wechsle: () => {}, fehler: null }}
+        >
+          <NavigationKontext.Provider value={nav}>
+            <NotizNavigationKontext.Provider value={{ oeffneNotiz, notizZiel: null }}>
+              <Gehirn />
+            </NotizNavigationKontext.Provider>
+          </NavigationKontext.Provider>
+        </VaultContext.Provider>,
+      );
+    });
+
+    // Cached nodes are shown immediately with no loading flicker.
+    expect(ziel.textContent).not.toContain("Gehirn wird geladen");
+    expect(knotenIds().sort()).toEqual(["a", "b", "c", "d"]);
+
+    // Background refresh delivers updated data and silently updates the graph.
+    const aktualisiert = { ...graph(), knoten: [...graph().knoten, knoten("e", { titel: "Phonon" })] };
+    await act(async () => {
+      fertig(aktualisiert);
+    });
+    await warte();
+    expect(knotenIds().sort()).toEqual(["a", "b", "c", "d", "e"]);
   });
 });

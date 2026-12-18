@@ -230,11 +230,91 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
     textLayer: InstanceType<PdfJs["TextLayer"]>;
     drawLayer: InstanceType<PdfJs["DrawLayer"]>;
     editorLayer: InstanceType<PdfJs["AnnotationEditorLayer"]>;
+    auswahlAbbruch: AbortController;
   };
   const bus = ereignisBus();
   const ebenen = new Map<number, SeiteEbenen>();
   let manager: InstanceType<PdfJs["AnnotationEditorUIManager"]> | null = null;
   let letzterMassstab = 0;
+
+  /**
+   * Mirrors pdf.js's TextLayerBuilder selection handling so dragging across whitespace between
+   * absolute-positioned text spans never snaps the selection to the start/end of the page (#2409).
+   */
+  function bindeTextAuswahl(textDiv: HTMLDivElement, ende: HTMLDivElement): AbortController {
+    const abbruch = new AbortController();
+    const { signal } = abbruch;
+    let zeigerUnten = false;
+    let vorherRange: Range | null = null;
+    const istFirefox = typeof navigator !== "undefined" && /\bFirefox\//.test(navigator.userAgent);
+
+    const zurueck = () => {
+      if (ende.parentNode !== textDiv || textDiv.lastChild !== ende) textDiv.append(ende);
+      ende.style.width = "";
+      ende.style.height = "";
+      ende.style.userSelect = "";
+      textDiv.classList.remove("selecting");
+      vorherRange = null;
+    };
+
+    textDiv.addEventListener("mousedown", () => textDiv.classList.add("selecting"), { signal });
+    document.addEventListener("pointerdown", () => { zeigerUnten = true; }, { signal });
+    document.addEventListener("pointerup", () => {
+      zeigerUnten = false;
+      zurueck();
+    }, { signal });
+    window.addEventListener("blur", () => {
+      zeigerUnten = false;
+      zurueck();
+    }, { signal });
+    document.addEventListener("keyup", () => {
+      if (!zeigerUnten) zurueck();
+    }, { signal });
+    document.addEventListener("selectionchange", () => {
+      const sel = document.getSelection();
+      if (!sel || sel.rangeCount === 0) {
+        zurueck();
+        return;
+      }
+      let aktiv = false;
+      for (let i = 0; i < sel.rangeCount; i++) {
+        const r = sel.getRangeAt(i);
+        if (typeof r.intersectsNode === "function" ? r.intersectsNode(textDiv) : textDiv.contains(r.commonAncestorContainer)) {
+          aktiv = true;
+          break;
+        }
+      }
+      if (!aktiv) {
+        zurueck();
+        return;
+      }
+      textDiv.classList.add("selecting");
+      if (istFirefox) return;
+      const range = sel.getRangeAt(0);
+      let startGeaendert = false;
+      if (vorherRange !== null) {
+        try {
+          startGeaendert =
+            range.compareBoundaryPoints(Range.END_TO_END, vorherRange) === 0 ||
+            range.compareBoundaryPoints(Range.START_TO_END, vorherRange) === 0;
+        } catch {
+          startGeaendert = false;
+        }
+      }
+      let anker: Node | null = startGeaendert ? range.startContainer : range.endContainer;
+      if (anker.nodeType === Node.TEXT_NODE) anker = anker.parentNode;
+      if (anker instanceof Element && anker.classList.contains("highlight")) anker = anker.parentNode;
+      if (anker instanceof Element && anker !== ende && anker.parentElement?.closest(".textLayer") === textDiv) {
+        ende.style.width = textDiv.style.width;
+        ende.style.height = textDiv.style.height;
+        ende.style.userSelect = "text";
+        anker.parentElement.insertBefore(ende, startGeaendert ? anker : anker.nextSibling);
+      }
+      vorherRange = range.cloneRange();
+    }, { signal });
+
+    return abbruch;
+  }
 
   function editorModus(w: PdfWerkzeug) {
     return w === "marker"
@@ -249,6 +329,7 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
     if (!ebene) return;
     ebenen.delete(seite);
     manager?.commitOrRemove();
+    ebene.auswahlAbbruch.abort();
     ebene.textLayer.cancel();
     ebene.editorLayer.destroy();
     ebene.drawLayer.destroy();
@@ -264,13 +345,16 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
     blatt: HTMLElement,
     page: Awaited<ReturnType<typeof dokument.getPage>>,
     viewport: ReturnType<typeof page.getViewport>,
+    basisBreite: number,
     istAbgebrochen: () => boolean,
   ) {
     for (const [s, eb] of [...ebenen]) {
       if (s === seite || eb.blatt === blatt) seiteEntfernen(s);
     }
 
-    blatt.style.setProperty("--user-unit", "1");
+    const userUnit = viewport.userUnit || 1;
+    blatt.dataset.basisBreite = String(basisBreite);
+    blatt.style.setProperty("--user-unit", String(userUnit));
     blatt.style.setProperty("--total-scale-factor", "calc(var(--scale-factor, 1) * var(--user-unit))");
     blatt.style.setProperty("--scale-round-x", "1px");
     blatt.style.setProperty("--scale-round-y", "1px");
@@ -311,7 +395,7 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
     textDiv.className = "textLayer";
     const textLayer = new pdfjs.TextLayer({
       // As a stream the text comes in small pieces: all of a dense page (1300 runs) at once blocks the app for half a second (0.8, F8).
-      textContentSource: page.streamTextContent(),
+      textContentSource: page.streamTextContent({ includeMarkedContent: true, disableNormalization: true }),
       container: textDiv,
       viewport,
     });
@@ -320,9 +404,24 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
       textLayer.cancel();
       return;
     }
+    // Keep textLayer dimensions 1:1 with .pdf-blatt / <canvas> without round(down, ...) subpixel drift at DPR 1.5 / zoom (#2409).
+    const drehung = ((viewport.rotation ?? 0) % 360 + 360) % 360;
+    if (drehung % 180 === 0) {
+      textDiv.style.width = "100%";
+      textDiv.style.height = "100%";
+      if (drehung !== 0) textDiv.setAttribute("data-main-rotation", String(drehung));
+    } else {
+      textDiv.setAttribute("data-main-rotation", String(drehung));
+      const raw = viewport.rawDims as { pageWidth?: number; pageHeight?: number } | undefined;
+      if (raw?.pageWidth && raw?.pageHeight) {
+        textDiv.style.width = `calc(var(--total-scale-factor) * ${raw.pageWidth}px)`;
+        textDiv.style.height = `calc(var(--total-scale-factor) * ${raw.pageHeight}px)`;
+      }
+    }
     const ende = document.createElement("div");
     ende.className = "endOfContent";
     textDiv.append(ende);
+    const auswahlAbbruch = bindeTextAuswahl(textDiv, ende);
     // Only the finished layer goes onto the page: while it grows there, every piece lays out and paints all of it again (F8).
     blatt.append(textDiv);
 
@@ -363,6 +462,7 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
     });
     await editorLayer.render({ viewport });
     if (istAbgebrochen()) {
+      auswahlAbbruch.abort();
       editorLayer.destroy();
       drawLayer.destroy();
       textLayer.cancel();
@@ -371,7 +471,7 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
       editorDiv.remove();
       return;
     }
-    ebenen.set(seite, { blatt, textDiv, malDiv, editorDiv, textLayer, drawLayer, editorLayer });
+    ebenen.set(seite, { blatt, textDiv, malDiv, editorDiv, textLayer, drawLayer, editorLayer, auswahlAbbruch });
     bus.dispatch("pagechanging", { pageNumber: seite });
   }
 
@@ -482,23 +582,28 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
               dichte = (dichte * MAX_AUSSCHNITT_KANTE) / maxKante;
             }
           }
-          const viewport = page.getViewport({ scale: cssSkala * dichte });
+          const cssViewport = page.getViewport({ scale: cssSkala });
+          const viewport = bereich ? page.getViewport({ scale: cssSkala * dichte }) : cssViewport;
           // Only the cut-out gets pixels: a narrow one would otherwise hold a whole page at its zoom (audit 0.6, finding 11).
           // round, not ceil: ceil can push a capped cut-out past MAX_AUSSCHNITT_KANTE; CSS width rounds up so nothing is cut (#1904).
-          canvas.width = Math.max(1, Math.round(viewport.width * b));
-          canvas.height = Math.max(1, Math.round(viewport.height * h));
+          canvas.width = Math.max(1, Math.round(cssBreite * dichte));
+          canvas.height = Math.max(1, Math.round(cssHoehe * dichte));
           canvas.style.width = `${Math.ceil(cssBreite)}px`;
+          // For full pages, map CSS viewport exactly onto integer backing pixels so canvas and textLayer align at DPR 1.5 / zoom (#2409).
+          const transform = bereich
+            ? [1, 0, 0, 1, -x * viewport.width, -y * viewport.height]
+            : [canvas.width / cssBreite, 0, 0, canvas.height / cssHoehe, 0, 0];
           const task = page.render({
             canvas,
             viewport,
-            transform: bereich ? [1, 0, 0, 1, -x * viewport.width, -y * viewport.height] : undefined,
+            transform,
           });
           render = task;
           await task.promise;
           if (abgebrochen) return;
           const blatt = canvas.parentElement;
           if (blatt?.classList.contains("pdf-blatt")) {
-            await baueEbenen(seite, blatt, page, page.getViewport({ scale: cssSkala }), () => abgebrochen);
+            await baueEbenen(seite, blatt, page, cssViewport, basis.width, () => abgebrochen);
           }
         })
         .catch((e: unknown) => {
