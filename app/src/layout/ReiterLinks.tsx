@@ -116,7 +116,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   if (zu)
     return (
       <nav className="reiter-links reiter-zu" aria-label={APP_WOERTERBUCH.verlauf[sprache]}>
-        <button type="button" className="reiter-klapp" aria-expanded={false} aria-label={t("Verlauf ausklappen", "Expand history")} title={t("Verlauf ausklappen", "Expand history")} onClick={() => merke(zuKey, "0")}>
+        <button type="button" className="reiter-klapp" aria-expanded={false} aria-label={t("Tutor-Verlauf ausklappen", "Expand tutor history")} title={t("Tutor-Verlauf ausklappen", "Expand tutor history")} onClick={() => merke(zuKey, "0")}>
           <SymbolBild name="ausklappen" />
         </button>
       </nav>
@@ -170,11 +170,11 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
             </button>
           </div>
         </details>
-        <button type="button" className="reiter-klapp" aria-expanded aria-label={t("Verlauf einklappen", "Collapse history")} title={t("Verlauf einklappen", "Collapse history")} onClick={() => merke(zuKey, "1")}>
+        <button type="button" className="reiter-klapp" aria-expanded aria-label={t("Tutor-Verlauf einklappen", "Collapse tutor history")} title={t("Tutor-Verlauf einklappen", "Collapse tutor history")} onClick={() => merke(zuKey, "1")}>
           <SymbolBild name="einklappen" />
         </button>
       </div>
-      <input type="search" className="reiter-suche" placeholder={t("⌕ Suchen", "⌕ Search")} aria-label={t("Im Verlauf suchen", "Search history")} value={suche} onChange={(e) => setSuche(e.target.value)} />
+      <input type="search" className="reiter-suche" placeholder={t("⌕ Suchen", "⌕ Search")} aria-label={t("Im Tutor-Verlauf suchen", "Search tutor history")} value={suche} onChange={(e) => setSuche(e.target.value)} />
       <div className="reiter-verlauf">
         {gruppen.length === 0 && <p className="gedaempft">{suche ? t("Nichts gefunden.", "Nothing found.") : t("Noch nichts.", "Nothing yet.")}</p>}
         {gruppen.map(([name, liste]) => (

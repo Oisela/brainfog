@@ -2147,4 +2147,54 @@ describe("Hans' bar", () => {
       localStorage.removeItem("lern.dateienTutorZu.tutor");
     }
   });
+
+  it("auto-resizes frei-feld while typing up to its max height and resets after clearing (#2395)", async () => {
+    await zeige();
+    const ta = feld();
+    let gemesseneHoehe = 36;
+    const orig = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+    Object.defineProperty(ta, "scrollHeight", { configurable: true, get: () => gemesseneHoehe });
+    try {
+      // Multi-line or wrapped text grows the field cleanly without internal scrollbars below max height.
+      gemesseneHoehe = 96;
+      await tippe("Eine längere mehrzeilige Frage\nmit Umbruch");
+      expect(ta.style.height).toBe("96px");
+      expect(ta.style.overflowY).toBe("hidden");
+
+      // Past the max height (180 px), the field caps and enables internal scrolling.
+      gemesseneHoehe = 320;
+      await tippe("Zeile 1\nZeile 2\nZeile 3\nZeile 4\nZeile 5\nZeile 6\nZeile 7\nZeile 8");
+      expect(ta.style.height).toBe("180px");
+      expect(ta.style.overflowY).toBe("auto");
+
+      // Clearing / submitting resets the height back to its single-row baseline.
+      gemesseneHoehe = 36;
+      await tippe("");
+      expect(ta.style.height).toBe("");
+      expect(ta.style.overflowY).toBe("hidden");
+    } finally {
+      if (orig) Object.defineProperty(ta, "scrollHeight", orig);
+      else delete (ta as unknown as Record<string, unknown>).scrollHeight;
+    }
+  });
+
+  it("renders a visible „Neuer Chat“ button in the tutor header that starts a fresh conversation (#2401)", async () => {
+    zustand = {
+      ...LEER,
+      stand: { ...STAND, verlauf: [{ frage: "Alte Frage", antwort: "Alte Antwort" }] },
+    };
+    const leerenSpy = vi.spyOn(freiSteuerung, "leeren").mockResolvedValue();
+    await zeige(null, "tutor");
+    const knopf = box.querySelector<HTMLButtonElement>('[data-testid="tutor-neuer-chat"]');
+    expect(knopf).not.toBeNull();
+    expect(knopf!.textContent?.trim()).toBe("Neuer Chat");
+    await tippe("Noch nicht abgeschickt");
+    await act(async () => knopf!.click());
+    expect(leerenSpy).toHaveBeenCalledTimes(1);
+    expect(feld().value).toBe("");
+
+    // CSS must not hide the "Neuer Chat" button inside the docked side column.
+    const css = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+    expect(css).toContain(":not(.hans-neu-chat)");
+  });
 });

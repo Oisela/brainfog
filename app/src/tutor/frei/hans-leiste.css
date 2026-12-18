@@ -188,7 +188,10 @@
 .hans-feld > textarea {
   flex: 1 1 11em;
   min-width: min(11em, 100%);
+  box-sizing: border-box;
   min-height: var(--knopf-h);
+  max-height: 180px;
+  overflow-y: hidden;
   resize: none;
   /* The frame pads already; twice cut „oder schreib hier …“ beside the PDF at 1000 px (F5, point 5). */
   padding-inline: var(--s1);
@@ -1173,7 +1176,7 @@
 }
 
 /* In the column the talk is always there (8. 12.): nothing to fold or unfold. */
-.shell:has(> .hans-unten.hans-seite) .hans-karte-kopf > button:not(.hans-kachel-knopf),
+.shell:has(> .hans-unten.hans-seite) .hans-karte-kopf > button:not(.hans-kachel-knopf):not(.hans-neu-chat),
 .shell:has(> .hans-unten.hans-seite) .hans-antwort-zeigen {
   display: none;
 }
@@ -1196,7 +1199,8 @@
 }
 
 /* ---- HTML-Kachel-Bühne directly inside the top half of the real Tutor side column ---- */
-.hans-kachel-knopf {
+.hans-kachel-knopf,
+.hans-neu-chat {
   min-height: 0;
   height: 24px;
   padding: 0 var(--s2);
@@ -1210,7 +1214,8 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.hans-kachel-knopf:hover {
+.hans-kachel-knopf:hover,
+.hans-neu-chat:hover:not(:disabled) {
   color: var(--ink);
   border-color: var(--accent);
 }

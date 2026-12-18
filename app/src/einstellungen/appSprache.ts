@@ -119,7 +119,7 @@ export const APP_WOERTERBUCH = {
     en: "No matches",
   },
   verlauf: {
-    de: "Verlauf",
-    en: "History",
+    de: "Tutor-Verlauf",
+    en: "Tutor history",
   },
 } as const;
