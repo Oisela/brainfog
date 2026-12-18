@@ -40,7 +40,7 @@ export function vorschau(stand: BrettStand): Kiste[] {
   return kisten;
 }
 
-function datum(zuletzt: string): string {
+export function datum(zuletzt: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(zuletzt);
   return m ? `${Number(m[3])}. ${Number(m[2])}. ${m[1]}` : "";
 }
@@ -390,7 +390,7 @@ function UebersichtDialog({
             </option>
           </select>
           <button type="button" className="wb-neu-ohne" disabled={wartet} onClick={() => void neu("")}>
-            + Neu ohne Cortex
+            Leeres Whiteboard ohne Cortex erstellen
           </button>
         </div>
       )}
@@ -417,14 +417,14 @@ function nenne(id: string, titel: string) {
 export function WhiteboardKopf({
   api = tauriBrettApi,
   mitte,
-  menueOeffnen = false,
-  onMenueOeffnenVerbraucht,
+  uebersichtOeffnen = false,
+  onUebersichtOeffnenVerbraucht,
 }: {
   api?: BrettApi;
   mitte?: ReactNode;
-  /** Opens the "Neu oder öffnen" menu once and resets via `onMenueOeffnenVerbraucht`. */
-  menueOeffnen?: boolean;
-  onMenueOeffnenVerbraucht?: () => void;
+  /** Opens the Whiteboard-Liste dialog directly once and resets via `onUebersichtOeffnenVerbraucht`. */
+  uebersichtOeffnen?: boolean;
+  onUebersichtOeffnenVerbraucht?: () => void;
 }) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   const [titel, setTitel] = useState(brett?.titel ?? "");
@@ -437,11 +437,12 @@ export function WhiteboardKopf({
   const [fachWahl, setFachWahl] = useState<string[] | null>(null);
   const menueRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!menueOeffnen) return;
+    if (!uebersichtOeffnen) return;
     setFachWahl(null);
-    setMenue(true);
-    onMenueOeffnenVerbraucht?.();
-  }, [menueOeffnen, onMenueOeffnenVerbraucht]);
+    setMenue(false);
+    setOffen(true);
+    onUebersichtOeffnenVerbraucht?.();
+  }, [uebersichtOeffnen, onUebersichtOeffnenVerbraucht]);
   useEffect(() => {
     if (!menue) return;
     const zu = (e: Event) => {
