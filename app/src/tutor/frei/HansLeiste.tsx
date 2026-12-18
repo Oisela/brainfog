@@ -27,7 +27,7 @@ import { lies, schreib } from "../../einstellungen/speicher";
 import { fordereFeedbackAn } from "../../feedback/anfrage";
 import { ortVon, type AnsichtId } from "../../layout/ansichten";
 import { useNavigation } from "../../layout/navigation";
-import { istTextfeld, istTutorTaste } from "../../layout/tastatur";
+import { istAltGr, istTextfeld, istTutorTaste } from "../../layout/tastatur";
 import { ModellZeile } from "../ModellZeile";
 import { trenneWerkzeuge, TutorAntwort } from "../TutorAntwort";
 import { notizWechsler } from "../../notizen/Schnellwechsler";
@@ -701,7 +701,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         return;
       }
       // "/" from anywhere but a text field opens the commands, as in the design.
-      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !istTextfeld(e.target) && !obersterDialog()) {
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !istAltGr(e) && !istTextfeld(e.target) && !obersterDialog()) {
         e.preventDefault();
         flushSync(() => {
           if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);

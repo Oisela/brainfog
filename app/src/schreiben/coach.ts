@@ -7,6 +7,7 @@
 // asked for and is dropped if the text has changed since (a new check is on its way then).
 
 import { isolateHistory } from "@codemirror/commands";
+import { istAltGr } from "../layout/tastatur";
 import { Prec, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration,
@@ -789,7 +790,7 @@ export function coach(
     }
 
     taste(e: KeyboardEvent): boolean {
-      if (e.isComposing || aus()) return false;
+      if (e.isComposing || istAltGr(e) || aus()) return false;
       const sprung = istSprung(e, sprungTaste());
       const r = this.rep;
       // A proposed move: Ja moves the sentence, Nein leaves everything (also Esc, as set).

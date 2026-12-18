@@ -9,6 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { lies, schreib } from "../einstellungen/speicher";
+import { istAltGr } from "../layout/tastatur";
 
 const FOKUS_SELEKTOR = [
   "a[href]",
@@ -193,7 +194,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
       if (!container || e.defaultPrevented || obersterDialog() !== container) return;
       if (container.closest("[hidden]")) return;
       // Feedback shortcut (Ctrl/Cmd+Shift+M) must stay reachable above every modal dialog (#1807).
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") return;
+      if (!istAltGr(e) && (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") return;
 
       if (fangTasten) {
         const ziel = e.target instanceof HTMLElement ? e.target : null;

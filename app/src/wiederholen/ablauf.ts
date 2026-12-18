@@ -1,4 +1,4 @@
-import type { Taste } from "../layout/tastatur";
+import { istAltGr, type Taste } from "../layout/tastatur";
 import type { Karte, SitzungsWirkung } from "./api";
 
 /** A card rated „Wusste ich nicht“ comes back this often within a round, then it waits for the next one. */
@@ -62,7 +62,7 @@ export interface TastenLage {
 
 /** Keyboard first: Esc ends without penalty, space moves on, 1/2/3 rate, E opens the card to edit. */
 export function rundenTaste(t: Taste & { repeat?: boolean }, k: TastenLage): RundenTaste | null {
-  if (t.repeat) return null;
+  if (t.repeat || istAltGr(t)) return null;
   const strg = t.ctrlKey || t.metaKey;
   if (t.key === "Escape" && !strg && !t.altKey && !t.shiftKey) return { art: "ende" };
   if (strg) return null;

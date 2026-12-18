@@ -1,4 +1,4 @@
-import type { Taste } from "../layout/tastatur";
+import { istAltGr, type Taste } from "../layout/tastatur";
 import type { HaengerWahl, Phase } from "./typen";
 
 /** What a key does in the player. The core decides whether it is allowed. */
@@ -63,7 +63,7 @@ const HAENGER_ZIFFERN: Record<string, HaengerWahl> = {
  * handled by the field that sends.
  */
 export function spielerTaste(t: Taste & { repeat?: boolean; code?: string }, k: TastenKontext): SpielerTaste | null {
-  if (t.repeat) return null;
+  if (t.repeat || istAltGr(t)) return null;
   const strg = t.ctrlKey || t.metaKey;
   const buchstabe = t.key.length === 1 ? t.key.toLowerCase() : "";
   const esc = t.key === "Escape" && !t.altKey && !t.shiftKey && !strg;

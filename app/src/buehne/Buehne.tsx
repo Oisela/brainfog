@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { PdfFenster } from "../ansichten/PdfFenster";
 import { obersterDialog } from "../design/Dialog";
 import { NavigationKontext, useNavigation, type LernZiel, type Navigation } from "../layout/navigation";
-import { aktionFuer, istTutorTaste, istZeigenTaste, verlaufSchritt, type Taste } from "../layout/tastatur";
+import { aktionFuer, istAltGr, istTutorTaste, istZeigenTaste, verlaufSchritt, type Taste } from "../layout/tastatur";
 import { AppletFlaeche } from "../lernen/AppletBuehne";
 import { Lernen } from "../lernen/Lernen";
 import { lies, schreib } from "../einstellungen/speicher";
@@ -768,7 +768,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       }
       if (lektion || shellKuerzel(e)) return;
       const ziel = e.target instanceof Element ? e.target : null;
-      if (ziel && (inFenster(ziel) || (istTextfeld(ziel) && !e.altKey))) return;
+      if (ziel && (inFenster(ziel) || (istTextfeld(ziel) && (!e.altKey || istAltGr(e))))) return;
       e.stopImmediatePropagation();
     }
     window.addEventListener("keydown", onKey, true);
