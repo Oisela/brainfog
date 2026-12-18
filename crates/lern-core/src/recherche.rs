@@ -555,8 +555,9 @@ fn bibtex_escape(text: &str) -> String {
         for ch in wort.chars().filter(|c| !c.is_control()) {
             match ch {
                 '\\' => sauber.push_str(r"\textbackslash{}"),
-                '{' => sauber.push_str(r"\{"),
-                '}' => sauber.push_str(r"\}"),
+                // BibTeX/Biber count raw `{` and `}` even after `\`, so emit balanced macros.
+                '{' => sauber.push_str(r"\textbraceleft{}"),
+                '}' => sauber.push_str(r"\textbraceright{}"),
                 '&' => sauber.push_str(r"\&"),
                 '%' => sauber.push_str(r"\%"),
                 '$' => sauber.push_str(r"\$"),
@@ -571,7 +572,8 @@ fn bibtex_escape(text: &str) -> String {
     sauber
 }
 
-/// Sanitizes identifier/URL fields (`doi`, `eprint`, `url`) against control chars and unbalanced braces.
+/// Sanitizes identifier/URL fields (`doi`, `eprint`, `url`) against control chars and braces via
+/// percent-encoding so URLs/DOIs remain valid and strictly brace-free for BibTeX/Biber.
 fn bibtex_raw_field(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.trim().chars() {
@@ -579,9 +581,9 @@ fn bibtex_raw_field(text: &str) -> String {
             continue;
         }
         match ch {
-            '\\' => out.push_str(r"\textbackslash{}"),
-            '{' => out.push_str(r"\{"),
-            '}' => out.push_str(r"\}"),
+            '\\' => out.push_str("%5C"),
+            '{' => out.push_str("%7B"),
+            '}' => out.push_str("%7D"),
             _ => out.push(ch),
         }
     }
@@ -643,7 +645,7 @@ pub fn zu_bibtex(treffer: &RechercheTreffer) -> String {
     out
 }
 
-/// Interleaves hit lists from multiple sources, deduplicates by DOI or URL, and clamps to `limit`.
+/// Interleaves hit lists from multiple sources, deduplicates by DOI, arXiv ID, or URL, and clamps to `limit`.
 pub fn zusammenfuehren(gruppen: Vec<Vec<RechercheTreffer>>, limit: usize) -> Vec<RechercheTreffer> {
     let max = limit.clamp(1, MAX_TREFFER);
     let mut iters: Vec<_> = gruppen.into_iter().map(Vec::into_iter).collect();
@@ -665,6 +667,13 @@ pub fn zusammenfuehren(gruppen: Vec<Vec<RechercheTreffer>>, limit: usize) -> Vec
                 .as_deref()
                 .and_then(clean_doi)
                 .map(|d| format!("doi:{}", d.to_ascii_lowercase()));
+            let arxiv_key = treffer
+                .arxiv_id
+                .as_deref()
+                .map(str::trim)
+                .map(strip_arxiv_version)
+                .filter(|s| !s.is_empty())
+                .map(|id| format!("arxiv:{}", id.to_ascii_lowercase()));
             let url_key = format!(
                 "url:{}",
                 treffer
@@ -673,12 +682,16 @@ pub fn zusammenfuehren(gruppen: Vec<Vec<RechercheTreffer>>, limit: usize) -> Vec
                     .trim_end_matches('/')
                     .to_ascii_lowercase()
             );
-            let bekannt =
-                doi_key.as_ref().is_some_and(|k| gesehen.contains(k)) || gesehen.contains(&url_key);
+            let bekannt = doi_key.as_ref().is_some_and(|k| gesehen.contains(k))
+                || arxiv_key.as_ref().is_some_and(|k| gesehen.contains(k))
+                || gesehen.contains(&url_key);
             if bekannt {
                 continue;
             }
             if let Some(k) = doi_key {
+                gesehen.insert(k);
+            }
+            if let Some(k) = arxiv_key {
                 gesehen.insert(k);
             }
             gesehen.insert(url_key);
@@ -1076,11 +1089,74 @@ mod tests {
         );
     }
 
+    /// Checks literal BibTeX/Biber brace counting (`{` +1, `}` -1, ignoring `\`) across the whole
+    /// entry and every individual field value so unbalanced braces can never close a field early.
+    fn pruefe_bibtex_klammern(bib: &str) {
+        let zeilen: Vec<&str> = bib.lines().collect();
+        assert!(zeilen.len() >= 3, "unexpected bibtex layout:\n{bib}");
+        assert!(zeilen.first().unwrap().starts_with('@'), "{bib}");
+        assert_eq!(*zeilen.last().unwrap(), "}", "{bib}");
+
+        // Whole-entry brace depth: stays >= 1 from opening `{` after `@type` until final `}`.
+        let start = bib.find('{').expect("entry opening brace");
+        let ende = bib.rfind('}').expect("entry closing brace");
+        let mut tiefe: i32 = 0;
+        for (idx, ch) in bib[start..=ende].char_indices() {
+            match ch {
+                '{' => tiefe += 1,
+                '}' => tiefe -= 1,
+                _ => {}
+            }
+            let ist_ende = start + idx == ende;
+            if ist_ende {
+                assert_eq!(tiefe, 0, "entry did not close cleanly at depth 0:\n{bib}");
+            } else {
+                assert!(
+                    tiefe >= 1,
+                    "entry brace depth fell below 1 before end:\n{bib}"
+                );
+            }
+        }
+
+        // Individual field value brace depth: stays >= 1 inside `{value}` and closes at 0.
+        for zeile in &zeilen[1..zeilen.len() - 1] {
+            let (_, wert_mit_komma) = zeile
+                .split_once(" = ")
+                .unwrap_or_else(|| panic!("expected `field = {{value}}` line, got: {zeile}"));
+            let wert = wert_mit_komma.strip_suffix(',').unwrap_or(wert_mit_komma);
+            assert!(
+                wert.starts_with('{') && wert.ends_with('}'),
+                "field value not brace-delimited: {zeile}"
+            );
+            let mut feld_tiefe: i32 = 0;
+            let letzte_pos = wert.len() - 1;
+            for (idx, ch) in wert.char_indices() {
+                match ch {
+                    '{' => feld_tiefe += 1,
+                    '}' => feld_tiefe -= 1,
+                    _ => {}
+                }
+                if idx == letzte_pos {
+                    assert_eq!(
+                        feld_tiefe, 0,
+                        "field value did not close at depth 0: {zeile}"
+                    );
+                } else {
+                    assert!(
+                        feld_tiefe >= 1,
+                        "field brace depth fell below 1 before closing brace: {zeile}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn bibtex_generates_clean_cite_keys_and_escapes_special_characters() {
         let t = beispiel_treffer();
         assert_eq!(cite_key(&t), "einstein_1935_can");
         let bib = zu_bibtex(&t);
+        pruefe_bibtex_klammern(&bib);
         assert_eq!(bib, zu_bibtex(&t), "must be deterministic");
         assert!(bib.starts_with("@article{einstein_1935_can,\n"), "{bib}");
         assert!(
@@ -1108,35 +1184,53 @@ mod tests {
         };
         assert_eq!(cite_key(&sonder), "schroedinger_1926_100");
         let bib = zu_bibtex(&sonder);
+        pruefe_bibtex_klammern(&bib);
         assert!(bib.starts_with("@misc{schroedinger_1926_100,\n"), "{bib}");
         assert!(
             bib.contains(
-                r"  title = {Über die 100\% Wärmekapazität: \{T\_c\} \& \$E\$ \#1 \textasciitilde{}a \textasciicircum{}2 \textbackslash{}alpha},"
+                r"  title = {Über die 100\% Wärmekapazität: \textbraceleft{}T\_c\textbraceright{} \& \$E\$ \#1 \textasciitilde{}a \textasciicircum{}2 \textbackslash{}alpha},"
             ),
             "{bib}"
         );
         assert!(bib.contains("  eprint = {2401.99999},\n"), "{bib}");
         assert!(bib.contains("  archivePrefix = {arXiv},\n"), "{bib}");
 
-        // Missing author, missing year, newline injection attempt in fields.
+        // Missing author, missing year, unbalanced braces and field-injection attempts.
         let leer = RechercheTreffer {
             titel: "The\nInjected}\n  note = {evil".into(),
             autoren: vec![],
             jahr: None,
             quelle: RechercheQuelle::Web,
-            doi: None,
+            doi: Some("10.1000/a{b}c\\d".into()),
             arxiv_id: None,
             abstract_kurz: None,
-            url: "https://example.org/a{b}\nfoo".into(),
+            url: "https://example.org/a{b}\\c}\nfoo".into(),
             pdf_url: None,
         };
         assert_eq!(cite_key(&leer), "unbekannt_nd_injected");
         let bib = zu_bibtex(&leer);
-        assert!(bib.starts_with("@misc{unbekannt_nd_injected,\n"), "{bib}");
+        pruefe_bibtex_klammern(&bib);
+        assert!(
+            bib.starts_with("@article{unbekannt_nd_injected,\n"),
+            "{bib}"
+        );
         assert!(!bib.contains("  author ="), "{bib}");
         assert!(!bib.contains("  year ="), "{bib}");
+        assert!(bib.contains("  doi = {10.1000/a%7Bb%7Dc%5Cd},\n"), "{bib}");
+        assert!(
+            bib.contains("  url = {https://example.org/a%7Bb%7D%5Cc%7Dfoo}\n}\n"),
+            "{bib}"
+        );
         // Every field stays on its own line: no raw newline inside a field value.
-        assert_eq!(bib.lines().count(), 4, "{bib}");
+        assert_eq!(bib.lines().count(), 5, "{bib}");
+
+        // Single unmatched opening or closing brace in title must stay balanced for BibTeX.
+        for schief in ["Half-open {0, 1]", "}, note = {evil", "}}} {{{"] {
+            let mut fall = beispiel_treffer();
+            fall.titel = schief.into();
+            let bib = zu_bibtex(&fall);
+            pruefe_bibtex_klammern(&bib);
+        }
     }
 
     #[test]
@@ -1156,6 +1250,35 @@ mod tests {
         assert_eq!(gemischt.len(), 2);
         assert_eq!(gemischt[0].arxiv_id.as_deref(), Some("2401.00001"));
         assert_eq!(gemischt[1].titel, "Second Paper");
+
+        // Preprint without journal DOI: arXiv hit (`doi: None`) and Crossref hit
+        // (`doi: 10.48550/arXiv.2401.12345`) share `arxiv_id` and must collapse to one entry.
+        let arxiv_preprint = RechercheTreffer {
+            titel: "Preprint on Symmetry".into(),
+            autoren: vec!["Jane Doe".into()],
+            jahr: Some(2024),
+            quelle: RechercheQuelle::Arxiv,
+            doi: None,
+            arxiv_id: Some("2401.12345".into()),
+            abstract_kurz: None,
+            url: "https://arxiv.org/abs/2401.12345v2".into(),
+            pdf_url: Some("https://arxiv.org/pdf/2401.12345v2".into()),
+        };
+        let crossref_preprint = RechercheTreffer {
+            titel: "Preprint on Symmetry".into(),
+            autoren: vec!["Jane Doe".into()],
+            jahr: Some(2024),
+            quelle: RechercheQuelle::Crossref,
+            doi: Some("10.48550/arXiv.2401.12345".into()),
+            arxiv_id: Some("2401.12345v1".into()),
+            abstract_kurz: None,
+            url: "https://doi.org/10.48550/arXiv.2401.12345".into(),
+            pdf_url: None,
+        };
+        let preprint_dedup =
+            zusammenfuehren(vec![vec![arxiv_preprint], vec![crossref_preprint]], 20);
+        assert_eq!(preprint_dedup.len(), 1, "{preprint_dedup:?}");
+        assert_eq!(preprint_dedup[0].quelle, RechercheQuelle::Arxiv);
 
         // Limit is strictly enforced (even if caller passes > MAX_TREFFER).
         let viele: Vec<RechercheTreffer> = (0..30)
