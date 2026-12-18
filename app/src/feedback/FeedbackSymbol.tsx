@@ -243,6 +243,20 @@ export function FeedbackSymbol() {
               <SymbolBild name="notizen" groesse={16} />
             </button>
           )}
+          {aktionen?.kommentieren && (
+            <button
+              type="button"
+              className="feedback-auswahl-symbol"
+              aria-label="Kommentieren"
+              title="Kommentieren (Alt+C)"
+              onClick={() => {
+                aktionen.kommentieren?.();
+                schliesseAuswahl();
+              }}
+            >
+              <SymbolBild name="feedback" groesse={16} />
+            </button>
+          )}
           <button
             type="button"
             className="feedback-auswahl-symbol"

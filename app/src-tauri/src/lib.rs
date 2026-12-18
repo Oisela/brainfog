@@ -2427,6 +2427,7 @@ pub fn run() {
             notizen::ordner_als_bereich,
             notizen::ordner_bereich_zurueck,
             notiz_vorschlaege::notiz_vorschlaege,
+            notiz_vorschlaege::notiz_vorschlag_kommentieren,
             notiz_vorschlaege::notiz_vorschlaege_annehmen,
             notiz_vorschlaege::notiz_vorschlag_ablehnen,
             notiz_vorschlaege::notiz_vorschlag_zuruecknehmen,
