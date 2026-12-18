@@ -9,7 +9,7 @@ import { lektionApi, lektionFenster, usePlanStand } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { PunkteUebersicht } from "../brett/PunkteLeiste";
 import { tutorBrett } from "../brett/seite";
-import { WhiteboardKopf } from "../brett/Uebersicht";
+import { datum, WhiteboardKopf, zuletzt } from "../brett/Uebersicht";
 import { vorschau } from "../brett/vorschau";
 import { werkzeug, type Werkzeug } from "../brett/werkzeug";
 import { meldeSeite } from "../buehne/zustand";
@@ -18,6 +18,7 @@ import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { istTextfeld } from "../layout/tastatur";
 import type { BrettStand } from "../../../typen/BrettStand";
+import type { Whiteboard } from "../../../typen/Whiteboard";
 import { findeOffenenTutorVorschlag, oeffneGespeichertesBrett } from "./einstieg";
 import { freiSteuerung } from "./frei/steuerung";
 import { PdfLeiste } from "./PdfLeiste";
@@ -71,8 +72,8 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   // Start with calm Tutor start card + suggestion instead of an empty dotted whiteboard;
   // clicking "Whiteboard öffnen" (or opening any board) reveals the full interactive board immediately.
   const [whiteboardManuellOffen, setWhiteboardManuellOffen] = useState(false);
-  const [menueOeffnen, setMenueOeffnen] = useState(false);
-  const verbraucheMenueOeffnen = useCallback(() => setMenueOeffnen(false), []);
+  const [uebersichtOeffnen, setUebersichtOeffnen] = useState(false);
+  const verbraucheUebersichtOeffnen = useCallback(() => setUebersichtOeffnen(false), []);
   // After emptying: how long he can still take it back (WB1), for a few seconds.
   const [leerHinweis, setLeerHinweis] = useState(false);
   useEffect(() => {
@@ -81,6 +82,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
     return () => clearTimeout(t);
   }, [leerHinweis]);
   const [cortex, setCortex] = useState<string | null>(null);
+  const [zuletztBretter, setZuletztBretter] = useState<Whiteboard[]>([]);
   const [vorschlag, setVorschlag] = useState<{
     id: string;
     titel: string;
@@ -90,9 +92,22 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   useEffect(() => {
     if (brett) return;
     let aktiv = true;
-    void findeOffenenTutorVorschlag().then((v) => {
-      if (aktiv) setVorschlag(v);
-    });
+    whiteboardsListe()
+      .then((liste) => {
+        if (!aktiv) return;
+        const sortiert = [...liste].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt));
+        setZuletztBretter(zuletzt(sortiert));
+        return findeOffenenTutorVorschlag(sortiert);
+      })
+      .then((v) => {
+        if (aktiv && v !== undefined) setVorschlag(v);
+      })
+      .catch(() => {
+        if (aktiv) {
+          setZuletztBretter([]);
+          setVorschlag(null);
+        }
+      });
     return () => {
       aktiv = false;
     };
@@ -217,7 +232,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
                 className="tutor-start-btn"
                 onClick={() => {
                   setWhiteboardManuellOffen(true);
-                  setMenueOeffnen(true);
+                  setUebersichtOeffnen(true);
                 }}
               >
                 {t("Whiteboard öffnen", "Open whiteboard")}
@@ -246,13 +261,36 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
                 </button>
               )}
             </div>
+            {zuletztBretter.length > 0 && (
+              <section
+                className="wb-zuletzt tutor-start-zuletzt"
+                data-testid="tutor-start-zuletzt"
+                aria-label={t("Zuletzt verwendete Whiteboards", "Recently used whiteboards")}
+              >
+                <h3>{t("Zuletzt verwendete Whiteboards", "Recently used whiteboards")}</h3>
+                <div className="wb-zuletzt-liste">
+                  {zuletztBretter.map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      className="wb-zuletzt-eintrag"
+                      title={w.cortex ? `${w.cortex} / ${w.titel}` : w.titel}
+                      onClick={() => void oeffneGespeichertesBrett({ id: w.id, titel: w.titel, cortex: w.cortex || null })}
+                    >
+                      <span className="wb-kachel-titel">{w.titel}</span>
+                      <span className="wb-kachel-datum">{[w.cortex, datum(w.zuletzt)].filter(Boolean).join(" · ")}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         </div>
       )}
       <WhiteboardKopf
         api={api}
-        menueOeffnen={menueOeffnen}
-        onMenueOeffnenVerbraucht={verbraucheMenueOeffnen}
+        uebersichtOeffnen={uebersichtOeffnen}
+        onUebersichtOeffnenVerbraucht={verbraucheUebersichtOeffnen}
         mitte={
       <div className="wb-werkzeuge" role="toolbar" aria-label={t("Werkzeuge", "Tools")} aria-orientation="horizontal">
         {WERKZEUGE.map(({ w, name, nameEn, symbol, tipp, tippEn }) => {

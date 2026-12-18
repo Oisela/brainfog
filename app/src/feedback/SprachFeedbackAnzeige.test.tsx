@@ -48,28 +48,28 @@ describe("SprachFeedbackAnzeige (#2251)", () => {
 
     const knopf = [...box.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith("Marke"));
     expect(knopf).toBeDefined();
-    expect(knopf?.textContent).toContain("Alt+⇧+M");
+    expect(knopf?.textContent).toContain("Alt+K");
 
     await act(async () => knopf!.click());
     expect(markeSpy).toHaveBeenCalledTimes(1);
     expect(knopf?.textContent).toContain("Marke (1)");
   });
 
-  it("triggers marke() via Alt+Shift+M while recording, but ignores inputs, textareas and non-recording state", async () => {
+  it("triggers marke() via Alt+K while recording, ignores inputs/textareas/non-recording and Alt+Shift+M (#2466)", async () => {
     const sf = erstelleSf();
     const markeSpy = vi.spyOn(sf, "marke");
     await act(async () => root.render(<SprachFeedbackAnzeige sf={sf} />));
 
     // Not recording yet: hotkey must not fire.
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "M", altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", altKey: true, bubbles: true, cancelable: true }));
     });
     expect(markeSpy).not.toHaveBeenCalled();
 
     await act(async () => sf.starte());
 
     // Normal target: hotkey fires and calls preventDefault.
-    const ev = new KeyboardEvent("keydown", { key: "M", altKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    const ev = new KeyboardEvent("keydown", { key: "k", altKey: true, bubbles: true, cancelable: true });
     await act(async () => {
       window.dispatchEvent(ev);
     });
@@ -84,7 +84,7 @@ describe("SprachFeedbackAnzeige (#2251)", () => {
     box.append(input, textarea, editable);
 
     for (const el of [input, textarea, editable]) {
-      const feldEv = new KeyboardEvent("keydown", { key: "M", altKey: true, shiftKey: true, bubbles: true, cancelable: true });
+      const feldEv = new KeyboardEvent("keydown", { key: "k", altKey: true, bubbles: true, cancelable: true });
       await act(async () => {
         el.dispatchEvent(feldEv);
       });
@@ -92,10 +92,12 @@ describe("SprachFeedbackAnzeige (#2251)", () => {
     }
     expect(markeSpy).toHaveBeenCalledTimes(1);
 
-    // Alt+M (without Shift) and Ctrl+Shift+M must NOT trigger marke().
+    // Alt+Shift+M (Windows layout switch), Alt+M, Ctrl+Shift+M, and Windows AltGr (Ctrl+Alt+K) must NOT trigger marke().
     await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "M", altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "m", altKey: true, bubbles: true, cancelable: true }));
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
     });
     expect(markeSpy).toHaveBeenCalledTimes(1);
   });

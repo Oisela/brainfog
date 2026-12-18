@@ -7,12 +7,14 @@ Eine KI über die MCP-Brücke hilft beim Schreiben einer Notiz, auch einer, die 
 ## Ablage
 Logs nach Regel 6: `notizen-vorschlaege/<geraet>-<JJJJ-MM>.jsonl`, nur anhängen, Schlüssel sortiert, eine Zeile pro Ereignis, in Git. Ohne Gerätename steht dort `unbekannt`.
 
-Warum nicht eine Datei pro Notiz: Die KI schreibt auf dem Server, der Nutzer entscheidet auf dem Laptop. Zwei Geräte, die an dieselbe Datei anhängen, ergeben beim Sync einen Konflikt; getrennte Dateien pro Gerät nie. Welche Ereignisse zu einer Notiz gehören, sagt das Feld `notiz`.
+Warum nicht eine Datei pro Notiz: Die KI schreibt auf dem Server, der Nutzer entscheidet auf dem Laptop. Zwei Geräte, die an dieselbe Datei anhängen, ergeben beim Sync einen Konflikt; getrennte Dateien pro Gerät nie. Welche Ereignisse zu einer Notiz bzw. Datei gehören, sagt das Feld `notiz` (ULID der Notiz oder stabiler Datei-Kennung) bzw. `datei` (normierter relativer `.md`-Pfad).
 
 Der Ordner liegt neben `notizen/`, nicht darin: Der Notizbaum, die Suche und Obsidian sehen ihn nicht als Notiz (kein `.md`).
 
 ## Ereignisse
-Jedes trägt `art`, `notiz` (ID der Notiz), `t` (ISO mit Zeitzone, Millisekunden) und `geraet`.
+Jedes trägt `art`, `t` (ISO mit Zeitzone, Millisekunden), `geraet` sowie entweder `notiz` (ID der Notiz bzw. stabile Datei-Kennung einer Datei-Vault-Markdown-Datei) **oder** `datei` (normierter relativer `.md`-Pfad ohne führendes `/` oder `\`, ohne Laufwerkspräfix/`..`/`\0`, ergänzt seit 0.8.48, FB2437).
+
+> **Kompatibilität (`lern-core`, seit 0.8.48 / FB2437):** `Ziel::Notiz(Id)` schreibt weiterhin `notiz` unverändert; `Ziel::Datei(pfad)` nutzt additiv das Feld `datei`. Das Rust-Feld `VorschlagListe.notiz` ist dafür von `Id` auf `String` erweitert (im JSON-Format weiterhin ein String, für Notiz-IDs unverändert). Bestehende Logs und Notiz-IDs bleiben vollständig kompatibel.
 
 | `art` | Felder | Bedeutung |
 |---|---|---|

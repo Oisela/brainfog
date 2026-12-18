@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dateiKachel, einrasten, gruppeLegen, istVorbereitetesBlatt, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
+import { dateiKachel, einrasten, gruppeLegen, istVorbereitetesBlatt, mitglieder, titelNeu, webKachel, type GruppeEl } from "./flaeche";
 
 describe("Gruppen und Einrasten (0.8.9, A6)", () => {
   it("counts a tile wholly inside the frame as part of the group, never the group itself", () => {
@@ -31,13 +31,15 @@ describe("Gruppen und Einrasten (0.8.9, A6)", () => {
     expect(titelNeu({ ...g, titel: "A" }, "A")).toBeNull();
   });
 
-  it("lays notes, PDFs and whiteboards from the Cortex at the pointer in whole units", () => {
+  it("lays notes, PDFs, whiteboards and web tiles at the pointer in whole units with harmonized sizes (#2451)", () => {
     expect(dateiKachel("pdf", "KENNUNG", 105, 49, "P")).toEqual({
       art: "brett_lege",
       wer: "ich",
-      element: { art: "pdf", id: "P", ziel: "KENNUNG", x: 11, y: 5, b: 40, h: 52 },
+      element: { art: "pdf", id: "P", ziel: "KENNUNG", x: 11, y: 5, b: 56, h: 76 },
     });
-    expect(dateiKachel("notiz", "K", 0, 0, "N")).toMatchObject({ element: { art: "notiz", b: 26, h: 14 } });
+    expect(dateiKachel("notiz", "K", 0, 0, "N")).toMatchObject({ element: { art: "notiz", b: 40, h: 28 } });
+    expect(dateiKachel("brett", "B", 0, 0, "W")).toMatchObject({ element: { art: "brett", b: 40, h: 28 } });
+    expect(webKachel("https://example.org", 0, 0, "U")).toMatchObject({ element: { art: "web", b: 40, h: 30 } });
   });
 
   it("snaps to the grid, to the edges of other tiles first, or not at all", () => {

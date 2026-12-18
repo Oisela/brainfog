@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { istAltGr } from "../layout/tastatur";
 import { schreibenEigeneWoerter, schreibenEigenesWort } from "../schreiben/api";
 import {
   hinweisStufe,
@@ -171,7 +172,7 @@ function TasteReihe({
         setWartet(false);
         return;
       }
-      if (!tasteErlaubt(e.code, e.key) || e.ctrlKey || e.metaKey || e.altKey) {
+      if (!tasteErlaubt(e.code, e.key) || e.ctrlKey || e.metaKey || e.altKey || istAltGr(e)) {
         setFehler("Diese Taste tippt oder bewegt den Cursor. Nimm eine andere.");
         return;
       }

@@ -12,7 +12,7 @@
 //! for this one call and is not kept anywhere: photos have no place in git (`docs/FORMAT.md`,
 //! rule 9), and the log only notes that there was one.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::altpruefung::{Pruefung, Teilaufgabe};
@@ -39,12 +39,24 @@ const MAX_TEXT_ZEICHEN: usize = 8000;
 /// sends at most 1568 px on the long edge, the longest edge the API keeps.
 pub const FOTO_TOKENS: u64 = 3300;
 
+/// Maximum number of user-attached screenshots/images per tutor message (#2458).
+pub const MAX_BILD_ANHAENGE: usize = 4;
+const ERLAUBTE_BILD_TYPEN: &[&str] = &["image/png", "image/jpeg", "image/webp"];
+
 /// A photo of the paper, as the model gets it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Foto {
     /// `image/jpeg`, `image/png` or `image/webp`.
     pub medientyp: String,
     /// Base64, as it goes into the request.
+    pub daten: String,
+}
+
+/// Optional image attachment sent by the UI (raw Base64 or `data:<mime>;base64,...`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BildAnhang {
+    pub medientyp: Option<String>,
     pub daten: String,
 }
 
@@ -185,6 +197,45 @@ pub fn foto_pruefen(base64: &str) -> ki::Result<Foto> {
         medientyp: medientyp.to_string(),
         daten: base64.trim().to_string(),
     })
+}
+
+/// Validates up to [`MAX_BILD_ANHAENGE`] user-attached images (MIME, Base64 length, magic bytes,
+/// byte size and pixel bounds) and turns them into [`Foto`]s for the model.
+pub fn bild_anhaenge_pruefen(anhaenge: &[BildAnhang]) -> ki::Result<Vec<Foto>> {
+    if anhaenge.len() > MAX_BILD_ANHAENGE {
+        return Err(fehler(format!(
+            "Höchstens {MAX_BILD_ANHAENGE} Bilder pro Nachricht."
+        )));
+    }
+    let max_b64 = bruecke::MAX_BILD / 3 * 4 + 1024;
+    let mut fotos = Vec::with_capacity(anhaenge.len());
+    for a in anhaenge {
+        let mut roh = a.daten.trim();
+        let mut angegeben = a
+            .medientyp
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(rest) = roh.strip_prefix("data:") {
+            let Some((kopf, daten)) = rest.split_once(";base64,") else {
+                return Err(fehler("Das Bild ließ sich nicht lesen."));
+            };
+            if !kopf.is_empty() {
+                angegeben = Some(kopf);
+            }
+            roh = daten.trim();
+        }
+        if let Some(m) = angegeben {
+            if !ERLAUBTE_BILD_TYPEN.contains(&m) {
+                return Err(fehler("Nur PNG, JPEG oder WebP erlaubt."));
+            }
+        }
+        if roh.len() > max_b64 {
+            return Err(fehler("Das Bild ist zu groß."));
+        }
+        fotos.push(foto_pruefen(roh)?);
+    }
+    Ok(fotos)
 }
 
 /// Puts one paid call together. `text` and `foto` are the answer; one of them is needed.

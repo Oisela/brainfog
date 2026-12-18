@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { istAltGr } from "../layout/tastatur";
 import { Markdown } from "../markdown/Markdown";
 import type { EditorGriff } from "../notizen/SeitenEditor";
 import type { BildVerdeckung, KarteGespeichert, KartenEntwurf, KartenFeld, WiederholenApi } from "./api";
@@ -181,7 +182,7 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || istAltGr(e)) return;
       if (e.key === "s" && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         void aktion.current.speichere();

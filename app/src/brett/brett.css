@@ -313,11 +313,24 @@
   border-radius: var(--r-md);
 }
 .brett-zoom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 4.5em;
+  min-height: var(--knopf-h-klein);
   text-align: center;
   font-size: var(--t-s);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  padding: 0 var(--s1);
+  cursor: pointer;
+}
+.brett-zoom:hover {
+  color: var(--ink);
+  border-color: var(--rule);
 }
 
 /* Playing the steps (BrettAbspielen.tsx, B6): the controls bottom left, the sentence beside them,
@@ -613,7 +626,10 @@ textarea.brett-eigen {
 .brett-el[data-weg]:not(.brett-karte):not(:focus-within):not([aria-busy="true"]) > * {
   visibility: hidden;
 }
-/* A dropped tile that gave way glides to its free spot instead of jumping. */
-.brett-welt.weicht .brett-el {
-  transition: left calc(300ms * var(--tempo-k, 1)) ease, top calc(300ms * var(--tempo-k, 1)) ease, transform calc(300ms * var(--tempo-k, 1)) ease;
+/* A dropped tile that gave way glides swiftly with its title and frame to its free spot (#2449). */
+.brett-welt.weicht .brett-el,
+.brett-welt.weicht .kachel-datei,
+.brett-welt.weicht .kachel-rahmen,
+.brett-welt.weicht .kachel-griff {
+  transition: left calc(120ms * var(--tempo-k, 1)) ease-out, top calc(120ms * var(--tempo-k, 1)) ease-out, transform calc(120ms * var(--tempo-k, 1)) ease-out;
 }

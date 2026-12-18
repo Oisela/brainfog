@@ -33,6 +33,7 @@ import { notizTabs } from "../notizen/tabs";
 import { GedankeLeiste } from "../sprache/GedankeLeiste";
 import { oeffneLektionEinstieg } from "../tutor/einstieg";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
+import { NeuPopup } from "../neu/NeuPopup";
 import UpdateHinweis from "../update/UpdateHinweis";
 import { Kopfzeile } from "./Kopfzeile";
 import { ReiterLinks } from "./ReiterLinks";
@@ -278,6 +279,7 @@ export function Shell({ inhalt, start = "heute" }: Props) {
       )}
       <NavigationKontext.Provider value={navigation}>
         <StartFenster />
+        <NeuPopup gesperrt={z.fokus || start === "dateien"} />
       </NavigationKontext.Provider>
       {/* Hidden in focus mode: nothing should pull attention away from learning. */}
       {!z.fokus && <UpdateHinweis />}

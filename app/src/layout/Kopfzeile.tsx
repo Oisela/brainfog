@@ -4,6 +4,7 @@ import { tafelReiter } from "../buehne/tafelReiter";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { ORTE_EN, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { fordereFeedbackAn } from "../feedback/anfrage";
+import { antwortenHinweis, beobachteAntworten, ungeleseneAntwortenStand } from "../feedback/antworten";
 import { TimerKnopf } from "../pomodoro/TimerKnopf";
 import { schlussSignal } from "../tag/schlussSignal";
 import { UpdateKnopf } from "../update/UpdateHinweis";
@@ -84,6 +85,8 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
   const tafelDa = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().tafeln.length > 0);
   // While a large tafel is open on the stage, the header switches its active tab to Tafel (AT1669).
   const tafelOffen = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().offen);
+  const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
+  const antwortHinweis = antwortenHinweis(ungelesen.length, sprache === "en");
   const ort = tafelOffen ? "tafel" : ortVon(aktiv);
   const orte = (bereich: Ort["bereich"]) =>
     ORTE.filter((o) => o.bereich === bereich && (o.id !== "tafel" || tafelDa || ort === "tafel")).map((o) =>
@@ -147,15 +150,21 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
         <button
           className="kopf-knopf"
           data-aktion="feedback"
-          aria-label={t("Feedback", ORTE_EN.feedback)}
+          data-ungelesen={antwortHinweis ? "" : undefined}
+          aria-label={antwortHinweis ? `${t("Feedback", ORTE_EN.feedback)} (${antwortHinweis})` : t("Feedback", ORTE_EN.feedback)}
           aria-keyshortcuts="Control+Shift+M"
-          title={t("Feedback (Strg+Umschalt+M)", "Feedback (Ctrl+Shift+M)")}
+          title={
+            antwortHinweis
+              ? `${t("Feedback", ORTE_EN.feedback)} – ${antwortHinweis} (${t("Strg+Umschalt+M", "Ctrl+Shift+M")})`
+              : t("Feedback (Strg+Umschalt+M)", "Feedback (Ctrl+Shift+M)")
+          }
           onClick={(e) => {
             fordereFeedbackAn();
             loseFokus(e);
           }}
         >
           <SymbolBild name="feedback" />
+          {antwortHinweis && <span className="feedback-antwort-punkt" aria-hidden="true" />}
         </button>
         {/* Wiederholen is a place of its own at the top, no longer a sub-view of Cortex (NO1, 8. 12.). */}
         <button

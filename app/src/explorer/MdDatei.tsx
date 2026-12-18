@@ -9,12 +9,15 @@ import { notizSpeicher, type NotizSpeicher, type SpeicherZustand } from "../ansi
 import { Markdown } from "../markdown/Markdown";
 import { NameFeld } from "../notizen/NotizBaum";
 import type { EditorGriff } from "../notizen/SeitenEditor";
+import { a4StandardLesen, a4StandardSetzen } from "../notizen/seitenLayout";
 import { Zeichen } from "../notizen/Zeichen";
 import { meldeOffeneDatei } from "../tutor/frei/api";
 import { artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, type ExplorerApi } from "./api";
 import { CoachZeile } from "../schreiben/CoachZeile";
 import { useSchreibRand } from "../schreiben/useSchreibRand";
+import { vorschlagSteuerung } from "../notizen/editor/vorschlaege";
+import { useRandkommentare } from "../notizen/Randkommentare";
 import "../schreiben/schreiben.css";
 
 const SeitenEditor = lazy(() => import("../notizen/SeitenEditor"));
@@ -95,6 +98,13 @@ export function MdDatei({
   const [inhalt, setInhalt] = useState("");
   const [lesen, setLesen] = useState(false);
   const [quelltext, setQuelltext] = useState(false);
+  const [a4Standard, setA4Standard] = useState(a4StandardLesen);
+  const [a4, setA4] = useState(a4Standard);
+  useEffect(() => {
+    const std = a4StandardLesen();
+    setA4Standard(std);
+    setA4(std);
+  }, [datei.kennung]);
   const [fehler, setFehler] = useState<string | null>(null);
   const [zustand, setZustand] = useState<SpeicherZustand>("ruhe");
   const kachelRef = useRef(kachel);
@@ -129,6 +139,14 @@ export function MdDatei({
       const d = dateien.find((x) => x.kennung === i);
       return d && stammVon(d.pfad);
     },
+  );
+  const kommentarSteuerung = useMemo(() => vorschlagSteuerung(), [datei.kennung]);
+  // Hang comments on the file's fixed ID (like `useSchreibRand` above), so renaming keeps them.
+  const kommentarZiel = datei.kennung;
+  const kommentare = useRandkommentare({ notiz: kommentarZiel, steuerung: kommentarSteuerung });
+  const alleErweiterungen = useMemo(
+    () => (kachel ? undefined : [kommentarSteuerung.erweiterung, ...coach.erweiterungen]),
+    [kachel, kommentarSteuerung, coach.erweiterungen],
   );
   useEffect(() => {
     if (kachelRef.current) return;
@@ -245,10 +263,17 @@ export function MdDatei({
     setKonflikt(null);
   }
 
+  function schalteA4Standard() {
+    const neu = !a4Standard;
+    a4StandardSetzen(neu);
+    setA4Standard(neu);
+    if (neu) setA4(true);
+  }
+
   const name = nameVon(datei.pfad);
   const stamm = name.replace(/\.md$/i, "");
   return (
-    <article className="explorer-md" aria-label={name}>
+    <article className="explorer-md" aria-label={name} data-a4={!kachel && a4 ? "" : undefined}>
       {!kachel && (
         <header className="explorer-md-kopf">
           {benennt ? (
@@ -274,41 +299,68 @@ export function MdDatei({
             </span>
           )}
           {text !== null && (
-            <span className="auswahl explorer-md-ansicht" role="group" aria-label="Ansicht">
-              <button
-                type="button"
-                aria-pressed={!lesen && !quelltext}
-                data-testid="md-schreiben"
-                onClick={() => {
-                  setLesen(false);
-                  setQuelltext(false);
-                }}
-              >
-                Schreiben
-              </button>
-              <button
-                type="button"
-                aria-pressed={lesen}
-                data-testid="md-lesen"
-                onClick={() => setLesen((l) => !l)}
-              >
-                Lesen
-              </button>
-              <button
-                type="button"
-                aria-pressed={!lesen && quelltext}
-                data-testid="md-quelltext"
-                onClick={() => {
-                  if (lesen) {
+            <span className="explorer-md-leiste">
+              <span className="auswahl explorer-md-ansicht" role="group" aria-label="Ansicht">
+                <button
+                  type="button"
+                  aria-pressed={!lesen && !quelltext}
+                  data-testid="md-schreiben"
+                  onClick={() => {
                     setLesen(false);
-                    setQuelltext(true);
-                  } else {
-                    setQuelltext((q) => !q);
-                  }
-                }}
-              >
-                Quelltext
-              </button>
+                    setQuelltext(false);
+                  }}
+                >
+                  Schreiben
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={lesen}
+                  data-testid="md-lesen"
+                  onClick={() => setLesen((l) => !l)}
+                >
+                  Lesen
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!lesen && quelltext}
+                  data-testid="md-quelltext"
+                  onClick={() => {
+                    if (lesen) {
+                      setLesen(false);
+                      setQuelltext(true);
+                    } else {
+                      setQuelltext((q) => !q);
+                    }
+                  }}
+                >
+                  Quelltext
+                </button>
+              </span>
+              {kommentare.knoepfe}
+              <span className="explorer-md-a4" role="group" aria-label="Seitenlayout">
+                <button
+                  type="button"
+                  className="klein"
+                  aria-pressed={a4}
+                  data-testid="md-a4"
+                  title="Text auf zentrierte A4-Seitenbreite umschalten"
+                  onClick={() => setA4((v) => !v)}
+                >
+                  A4-Seite
+                </button>
+                {(a4 || a4Standard) && (
+                  <button
+                    type="button"
+                    className="klein"
+                    aria-pressed={a4Standard}
+                    data-testid="md-a4-standard"
+                    title="A4-Seitenlayout dauerhaft als Standard für Markdown-Dateien merken"
+                    onClick={schalteA4Standard}
+                  >
+                    Als Standard
+                  </button>
+                )}
+              </span>
             </span>
           )}
         </header>
@@ -335,41 +387,45 @@ export function MdDatei({
         </p>
       )}
       {text !== null && (
-        <>
-          <div className="explorer-md-editor" hidden={lesen}>
-            <Suspense fallback={null}>
-              <SeitenEditor
-                anfang={text}
-                eigeneId={datei.kennung}
-                bereich={name}
-                ziele={() => ziele}
-                zieleStand={ziele}
-                onLink={folge}
-                bildLader={bildLader}
-                quelltext={quelltext}
-                onAendern={(t) => {
-                  setInhalt(t);
-                  speicher.current?.aendern(t);
-                }}
-                onSpeichern={() => void speicher.current?.sofort()}
-                bearbeitet={kachel?.bearbeitet}
-                griff={griff}
-                erweiterungen={kachel ? undefined : coach.erweiterungen}
-              />
-            </Suspense>
-          </div>
-          {lesen && (
-            <div className="explorer-md-lesen" data-testid="md-vorschau" role="region" aria-label="Lesen">
-              {inhalt.trim() === "" ? (
-                <p className="klein gedaempft">Diese Datei ist noch leer.</p>
-              ) : (
-                <BildKontext.Provider value={bildLader}>
-                  <Markdown text={inhalt} onLink={(ziel) => void folge(ziel)} titelVon={titelVon} titelStand={ziele} />
-                </BildKontext.Provider>
-              )}
+        <div className="kommentar-layout">
+          <div className="kommentar-haupt">
+            <div className="explorer-md-editor" hidden={lesen}>
+              <Suspense fallback={null}>
+                <SeitenEditor
+                  anfang={text}
+                  eigeneId={datei.kennung}
+                  bereich={name}
+                  ziele={() => ziele}
+                  zieleStand={ziele}
+                  onLink={folge}
+                  bildLader={bildLader}
+                  quelltext={quelltext}
+                  onAendern={(t) => {
+                    setInhalt(t);
+                    speicher.current?.aendern(t);
+                  }}
+                  onSpeichern={() => void speicher.current?.sofort()}
+                  bearbeitet={kachel?.bearbeitet}
+                  griff={griff}
+                  erweiterungen={alleErweiterungen}
+                  onKommentieren={kachel ? undefined : kommentare.starteKommentar}
+                />
+              </Suspense>
             </div>
-          )}
-        </>
+            {lesen && (
+              <div className="explorer-md-lesen" data-testid="md-vorschau" role="region" aria-label="Lesen">
+                {inhalt.trim() === "" ? (
+                  <p className="klein gedaempft">Diese Datei ist noch leer.</p>
+                ) : (
+                  <BildKontext.Provider value={bildLader}>
+                    <Markdown text={inhalt} onLink={(ziel) => void folge(ziel)} titelVon={titelVon} titelStand={ziele} />
+                  </BildKontext.Provider>
+                )}
+              </div>
+            )}
+          </div>
+          {!kachel && kommentare.spalte}
+        </div>
       )}
       {!kachel && text !== null && (
         <div className="explorer-md-coach">

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { KiStand, SchreibMarken, SchreibZaehlung } from "./api";
 import { KLASSE, sprungTaste } from "./reparatur";
 import type { UeberStand } from "./coach";
@@ -56,6 +56,7 @@ export function CoachZeile({
   onSpringe,
   diktat,
 }: Props) {
+  const [infoOffen, setInfoOffen] = useState(false);
   const an = stufe !== "aus";
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
   const anzahl = an ? markenText(marken?.marken.length ?? 0) : "";
@@ -64,6 +65,13 @@ export function CoachZeile({
   const woerter = woerterText(zaehlung);
   const verlangtText = verlangt && zaehlung ? `verlangt: ${verlangt}` : "";
   const ueberFehler = ueber?.fehler && ueber.fehler !== kiFehler ? ueber.fehler : null;
+  const sprung = sprungTaste().label;
+  const infoText = `„Korrigieren“ prüft den Text und springt zur nächsten Stelle (oder ${sprung}). Stufen: Wörter (Rechtschreibung), Sätze (KI-Grammatik), Schnell (verbessert direkt, Strg+Z macht rückgängig).`;
+
+  function korrigieren() {
+    if (stufe === "aus") onStufe("woerter");
+    onSpringe?.();
+  }
   return (
     <div className="coach-zeile" role="toolbar" aria-label="Coach" data-testid="coach-zeile">
       {/* UI5: two parts that never wrap inside, so the line keeps its height while messages come and
@@ -77,6 +85,26 @@ export function CoachZeile({
           </button>
         ))}
       </span>
+      <button
+        type="button"
+        className="coach-korrigieren"
+        onClick={korrigieren}
+        title={`Rechtschreib- und Textkorrektur starten (${sprung})`}
+        data-testid="coach-korrigieren"
+      >
+        Korrigieren
+      </button>
+      <button
+        type="button"
+        className="coach-info-knopf"
+        aria-label="Hilfe zum Schreib-Coach"
+        aria-expanded={infoOffen}
+        title={infoText}
+        data-testid="coach-info-knopf"
+        onClick={() => setInfoOffen((o) => !o)}
+      >
+        ?
+      </button>
       {stufe === "schnell" && (
         <span className="klein" role="status" data-testid="coach-schnell">
           Schnell: Der Coach verbessert selbst. <kbd>Strg</kbd>+<kbd>Z</kbd> nimmt jede Änderung zurück.
@@ -163,7 +191,7 @@ export function CoachZeile({
       </span>
       {anzahl && (
         <button type="button" className="verweis" onClick={onSpringe} title="Zur nächsten Marke springen" data-testid="coach-marken">
-          {anzahl}, springen <kbd>{sprungTaste().label}</kbd>
+          {anzahl}, springen <kbd>{sprung}</kbd>
         </button>
       )}
       {onRand && (
@@ -172,6 +200,11 @@ export function CoachZeile({
         </button>
       )}
       </span>
+      {infoOffen && (
+        <span className="coach-info klein gedaempft" role="note" data-testid="coach-info">
+          {infoText}
+        </span>
+      )}
     </div>
   );
 }

@@ -426,12 +426,22 @@ fn lokal(v: &Vault) -> PathBuf {
     v.path(LOCAL_DIR).join(LOKAL)
 }
 
+/// Joins a `/`-separated relative path onto `basis` component by component so Windows never
+/// receives mixed separators (which fail inside `\\?\` verbatim paths).
+fn pfad_unter(basis: &Path, rel: &str) -> PathBuf {
+    let mut out = basis.to_path_buf();
+    for seg in rel.split('/').filter(|s| !s.is_empty()) {
+        out.push(seg);
+    }
+    out
+}
+
 /// Where the Datei-Vault lies on this device.
 pub(crate) fn wurzel(v: &Vault, vault: Id) -> Result<PathBuf> {
     read_json_object(&lokal(v))
         .get(&vault.to_string())
         .and_then(Value::as_str)
-        .map(PathBuf::from)
+        .map(|s| ohne_verbatim(Path::new(s)))
         .ok_or_else(|| {
             abgelehnt(format!(
                 "Datei-Vault {vault} ist auf diesem Gerät nicht eingerichtet"
@@ -452,7 +462,7 @@ fn merke_wurzel(v: &Vault, vault: Id, pfad: Option<&Path>) -> Result<()> {
 /// Writes the recognition file only if there is none; an unreadable one is never replaced.
 pub fn einrichten(v: &Vault, ordner: &Path) -> Result<Eingerichtet> {
     v.device()?.ok_or(Error::NoDevice)?;
-    let ordner = std::fs::canonicalize(ordner).map_err(io(ordner))?;
+    let ordner = ohne_verbatim(&std::fs::canonicalize(ordner).map_err(io(ordner))?);
     if !ordner.is_dir() {
         return Err(abgelehnt(format!("{} ist kein Ordner", ordner.display())));
     }
@@ -526,9 +536,25 @@ pub fn vaults(v: &Vault) -> Result<Vec<DateiVault>> {
             pfad: karte
                 .get(&id.to_string())
                 .and_then(Value::as_str)
-                .map(str::to_string),
+                .map(|s| ohne_verbatim(Path::new(s)).to_string_lossy().into_owned()),
         })
         .collect())
+}
+
+/// Errors on a single entry or subfolder during scanning that should not abort the whole vault
+/// (missing during concurrent sync, Windows system folders like `System Volume Information`, or
+/// Windows sharing violations on files held by another program).
+fn ueberspringbarer_scan_fehler(e: &std::io::Error) -> bool {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+    ) || (cfg!(windows)
+        && matches!(
+            e.raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+        ))
 }
 
 type Gefunden = (Vec<(String, u64, i64)>, Vec<String>);
@@ -544,17 +570,23 @@ fn gefundene(
     let mut dateien = Vec::new();
     let mut ordner = Vec::new();
     let start = match unter {
-        Some(o) => (wurzel.join(o), o.to_string()),
+        Some(o) => (pfad_unter(wurzel, o), o.to_string()),
         None => (wurzel.to_path_buf(), String::new()),
     };
     let mut offen = vec![start];
     while let Some((dir, rel)) = offen.pop() {
         let liste = match std::fs::read_dir(&dir) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !rel.is_empty() => continue,
+            Err(e) if !rel.is_empty() && ueberspringbarer_scan_fehler(&e) => continue,
             r => r.map_err(io(&dir))?,
         };
+        if !rel.is_empty() && unter != Some(rel.as_str()) {
+            ordner.push(rel.clone());
+        }
         for entry in liste {
-            let entry = entry.map_err(io(&dir))?;
+            let entry = match entry {
+                Err(e) if ueberspringbarer_scan_fehler(&e) => continue,
+                r => r.map_err(io(&dir))?,
+            };
             // shortcut: names that are not UTF-8 are skipped, upgrade if Windows or Android bring any.
             let Some(name) = entry.file_name().to_str().map(str::to_string) else {
                 continue;
@@ -570,11 +602,10 @@ fn gefundene(
             };
             // `file_type` does not follow symlinks, so a link loop cannot trap the scan.
             let typ = match entry.file_type() {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) if ueberspringbarer_scan_fehler(&e) => continue,
                 r => r.map_err(io(entry.path()))?,
             };
             if typ.is_dir() {
-                ordner.push(pfad.clone());
                 offen.push((entry.path(), pfad));
             } else if typ.is_file() {
                 dateien.push((pfad, entry.path()));
@@ -585,10 +616,10 @@ fn gefundene(
     melde(0, gesamt);
     let mut out = Vec::with_capacity(gesamt);
     for (i, (pfad, ort)) in dateien.into_iter().enumerate() {
-        // Gone between listing and reading (a sync renamed it): the next scan sees it.
+        // Gone or locked between listing and reading (a sync or Windows program): the next scan sees it.
         // `symlink_metadata` as `DirEntry::metadata` did: never follows a link.
         match std::fs::symlink_metadata(&ort) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if ueberspringbarer_scan_fehler(&e) => {}
             r => {
                 let m = r.map_err(io(&ort))?;
                 let geaendert = m
@@ -734,7 +765,7 @@ pub fn datei_nach_kennung(v: &Vault, kennung: Id) -> Result<Option<(Id, Datei)>>
                 art: d.art.clone(),
                 cortex: d.cortex.clone(),
                 herkunft: d.herkunft.clone(),
-                da: Path::new(pfad).join(&d.pfad).is_file(),
+                da: pfad_unter(Path::new(pfad), &d.pfad).is_file(),
             },
         )));
     }
@@ -780,7 +811,7 @@ pub fn dateien_auf_geraet(
                     continue;
                 }
             }
-            let da = wurzel.join(datei_pfad).is_file();
+            let da = pfad_unter(wurzel, datei_pfad).is_file();
             if endungen.is_some() && !da {
                 continue;
             }
@@ -821,7 +852,7 @@ fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<D
             art: d.art.clone(),
             cortex: d.cortex.clone(),
             herkunft: d.herkunft.clone(),
-            da: wurzel.join(pfad).is_file(),
+            da: pfad_unter(&wurzel, pfad).is_file(),
         }
     };
     let out: Vec<Datei> = match praefix.as_deref() {
@@ -1212,13 +1243,19 @@ pub fn alle_zustimmen(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<usiz
 
 /// Local settings and last run of [`abgleichen`] on this device (`.lern/`, not in Git).
 const ABGLEICH: &str = "abgleich.json";
-/// The Drive sync the user already set up on the PC (a oneshot service, `start` waits for it).
-pub const DRIVE_STANDARD: &[&str] = &[
+/// The Linux Drive sync oneshot service (`start` waits for it).
+const LINUX_DRIVE_STANDARD: &[&str] = &[
     "systemctl",
     "--user",
     "start",
     "rclone-gdrive-bisync.service",
 ];
+/// Default Google Drive sync command for this platform (`systemctl` only exists on Linux; on
+/// Windows/macOS/Android it defaults to empty so OS-synced Drive folders do not fail on startup).
+#[cfg(target_os = "linux")]
+pub const DRIVE_STANDARD: &[&str] = LINUX_DRIVE_STANDARD;
+#[cfg(not(target_os = "linux"))]
+pub const DRIVE_STANDARD: &[&str] = &[];
 
 #[derive(Default, Serialize, Deserialize)]
 struct AbgleichDatei {
@@ -1237,11 +1274,30 @@ fn abgleich_lesen(v: &Vault) -> AbgleichDatei {
         .unwrap_or_default()
 }
 
+fn drive_befehl_aus(gespeichert: Option<Vec<String>>, ist_linux: bool) -> Vec<String> {
+    match gespeichert {
+        // Older versions prefilled the Linux systemd default in Settings › Dateien on Windows too;
+        // blurring that field persisted it in `.lern/abgleich.json`. Ignore that stale Linux default.
+        Some(b)
+            if !ist_linux
+                && b.iter()
+                    .map(String::as_str)
+                    .eq(LINUX_DRIVE_STANDARD.iter().copied()) =>
+        {
+            Vec::new()
+        }
+        Some(b) => b,
+        None if ist_linux => LINUX_DRIVE_STANDARD
+            .iter()
+            .map(|t| (*t).to_string())
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
 /// The command that syncs Google Drive (program and arguments, no shell); empty: no Drive step.
 pub fn drive_befehl(v: &Vault) -> Vec<String> {
-    abgleich_lesen(v)
-        .drive_befehl
-        .unwrap_or_else(|| DRIVE_STANDARD.iter().map(|t| t.to_string()).collect())
+    drive_befehl_aus(abgleich_lesen(v).drive_befehl, cfg!(target_os = "linux"))
 }
 
 pub fn drive_befehl_setzen(v: &Vault, befehl: &[String]) -> Result<()> {
@@ -1312,6 +1368,8 @@ pub fn fehler_einordnen(schritt: &str, text: &str) -> AbgleichFehler {
         "http 401",
         "authentication failed",
         "could not read username",
+        "could not read password",
+        "terminal prompts disabled",
         "permission denied (publickey)",
         "anmeldung abgelaufen",
         "anmeldung fehlgeschlagen",
@@ -1343,6 +1401,9 @@ pub fn fehler_einordnen(schritt: &str, text: &str) -> AbgleichFehler {
             "not a directory",
             "no such file or directory",
             "cannot find the path",
+            "cannot find the file",
+            "angegebenen pfad nicht finden",
+            "angegebene datei nicht finden",
             "path does not exist",
             "directory does not exist",
             "ordner fehlt",
@@ -1383,13 +1444,42 @@ pub fn fehler_einordnen(schritt: &str, text: &str) -> AbgleichFehler {
             ("Der Abgleich hat zu lange gedauert.", "Erneut versuchen.")
         }
         AbgleichUrsache::Unbekannt => {
-            let g = match schritt {
-                "drive" => "Google Drive konnte nicht abgeglichen werden.",
-                "gedaechtnis" => "Das Gedächtnis konnte nicht abgeglichen werden.",
-                "einlesen" => "Die Ordner konnten nicht eingelesen werden.",
-                _ => "Der Abgleich konnte nicht abgeschlossen werden.",
-            };
-            (g, "Erneut versuchen oder Details ansehen.")
+            if schritt == "drive" && hat(&["befehl „"]) && hat(&["nicht gefunden"]) {
+                (
+                    "Der eingestellte Google-Drive-Befehl wurde auf diesem Gerät nicht gefunden.",
+                    "In Einstellungen › Dateien prüfen oder das Feld leeren.",
+                )
+            } else if schritt == "drive" && hat(&["kein google-drive-befehl"]) {
+                (
+                    "Auf diesem Gerät ist kein Google-Drive-Befehl eingerichtet.",
+                    "In Einstellungen › Dateien prüfen oder die Datei direkt über Google Drive laden.",
+                )
+            } else if schritt == "gedaechtnis" && hat(&["git is not installed"]) {
+                (
+                    "Git ist auf diesem Gerät nicht installiert.",
+                    "Git installieren und die App neu starten.",
+                )
+            } else if hat(&[
+                "sharing violation",
+                "lock violation",
+                "os error 32",
+                "os error 33",
+                "anderen prozess verwendet",
+                "used by another process",
+            ]) {
+                (
+                    "Eine Datei wird gerade von einem anderen Programm verwendet.",
+                    "Kurz warten oder das andere Programm schließen, dann erneut versuchen.",
+                )
+            } else {
+                let g = match schritt {
+                    "drive" => "Google Drive konnte nicht abgeglichen werden.",
+                    "gedaechtnis" => "Das Gedächtnis konnte nicht abgeglichen werden.",
+                    "einlesen" => "Die Ordner konnten nicht eingelesen werden.",
+                    _ => "Der Abgleich konnte nicht abgeschlossen werden.",
+                };
+                (g, "Erneut versuchen oder Details ansehen.")
+            }
         }
     };
 
@@ -1444,7 +1534,9 @@ fn drive_abgleichen(befehl: &[String]) -> std::result::Result<(), String> {
     if out.status.success() {
         return Ok(());
     }
-    let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let text = if !stderr.is_empty() { stderr } else { stdout };
     Err(if text.is_empty() {
         format!("{programm} endete mit {}", out.status)
     } else {
@@ -1697,17 +1789,10 @@ fn rclone_datei_befehl(
 
     // If the Datei-Vault is a subfolder of the synced local root, include that prefix on the remote.
     let unter = ziel.lokal.as_deref().and_then(|lokal| {
-        let lokal_pfad = Path::new(lokal);
-        let rel = match (
-            std::fs::canonicalize(vault_wurzel),
-            std::fs::canonicalize(lokal_pfad),
-        ) {
-            (Ok(w), Ok(l)) => w.strip_prefix(&l).ok().map(Path::to_path_buf),
-            _ => vault_wurzel
-                .strip_prefix(lokal_pfad)
-                .ok()
-                .map(Path::to_path_buf),
-        }?;
+        let rel = unter_wurzel(
+            &normalisiere_pfad(vault_wurzel),
+            &normalisiere_pfad(Path::new(lokal)),
+        )?;
         let text = rel
             .components()
             .filter_map(|c| c.as_os_str().to_str())
@@ -1731,7 +1816,7 @@ fn rclone_datei_befehl(
         cmd.push("pdf".into());
     }
     cmd.push(remote_quelle);
-    cmd.push(ziel_ordner.to_string_lossy().into_owned());
+    cmd.push(ohne_verbatim(ziel_ordner).to_string_lossy().into_owned());
     Ok((cmd, ziel_rel))
 }
 
@@ -2489,7 +2574,7 @@ pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
         .filter(|d| {
             let hier = ordner_teil(&d.pfad);
             // A file that cannot be read now links nowhere; the others still show.
-            let pfad = root.join(&d.pfad);
+            let pfad = pfad_unter(&root, &d.pfad);
             pfad.is_file()
                 && std::fs::read(&pfad)
                     .ok()
@@ -4706,5 +4791,176 @@ ExecStart=/usr/bin/rclone bisync \\
             std::os::unix::fs::symlink(aussen.path().join("geheim.txt"), &ziel).unwrap();
             assert!(datei_pfad(&v, vault_id, k_pdf).is_err());
         }
+    }
+
+    #[test]
+    fn drive_befehl_defaults_empty_on_non_linux_and_drops_stale_systemd_default() {
+        let linux_std: Vec<String> = LINUX_DRIVE_STANDARD
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        assert_eq!(drive_befehl_aus(None, true), linux_std);
+        assert_eq!(
+            drive_befehl_aus(Some(Vec::new()), true),
+            Vec::<String>::new()
+        );
+
+        // On Windows/macOS/Android there is no `systemctl`: unset and stale Linux defaults stay empty.
+        assert_eq!(drive_befehl_aus(None, false), Vec::<String>::new());
+        assert_eq!(
+            drive_befehl_aus(Some(linux_std), false),
+            Vec::<String>::new()
+        );
+
+        // An explicit Windows rclone command is preserved.
+        let win_rclone = vec![
+            "rclone.exe".to_string(),
+            "bisync".to_string(),
+            "gdrive:Uni".to_string(),
+            r"G:\Meine Ablage\Uni".to_string(),
+        ];
+        assert_eq!(
+            drive_befehl_aus(Some(win_rclone.clone()), false),
+            win_rclone
+        );
+    }
+
+    #[test]
+    fn windows_verbatim_root_is_stripped_and_subfolder_paths_join_cleanly() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let id = einrichten(&v, drive.path()).unwrap().id;
+
+        // Simulate an older Windows `.lern/dateien.json` holding a verbatim `\\?\` path.
+        let verbatim = format!(r"\\?\{}", r"G:\Meine Ablage\01-Uni");
+        merke_wurzel(&v, id, Some(Path::new(&verbatim))).unwrap();
+        assert_eq!(
+            wurzel(&v, id).unwrap(),
+            PathBuf::from(r"G:\Meine Ablage\01-Uni")
+        );
+        let dv = vaults(&v)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.id == id)
+            .unwrap();
+        assert_eq!(dv.pfad.as_deref(), Some(r"G:\Meine Ablage\01-Uni"));
+
+        // Component-wise join avoids embedding `/` into a root path.
+        assert_eq!(
+            pfad_unter(Path::new("/uni"), "T3/Skripte/Blatt 1.pdf"),
+            PathBuf::from("/uni")
+                .join("T3")
+                .join("Skripte")
+                .join("Blatt 1.pdf")
+        );
+
+        // `rclone_datei_befehl` strips `\\?\` from the destination folder.
+        let ziel = RcloneZiel {
+            programm: "rclone.exe".into(),
+            remote: "gdrive:Uni".into(),
+            lokal: None,
+        };
+        let (cmd, rel) =
+            rclone_datei_befehl(&ziel, Path::new(r"\\?\G:\Uni"), "T3/Blatt 1.pdf").unwrap();
+        assert_eq!(rel, "T3/Blatt 1.pdf");
+        assert!(!cmd.last().unwrap().starts_with(r"\\?\"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn einlesen_skips_unreadable_subfolder_but_still_reports_missing_root() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/Skript.pdf", "pdf");
+        let gesperrt = drive.path().join("System Volume Information");
+        std::fs::create_dir(&gesperrt).unwrap();
+        datei(&gesperrt, "intern.dat", "x");
+        let id = einrichten(&v, drive.path()).unwrap().id;
+
+        std::fs::set_permissions(&gesperrt, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let kann_lesen = std::fs::read_dir(&gesperrt).is_ok();
+        let res = einlesen(&v, id);
+        let ordner = ordner_liste(&v, id);
+        std::fs::set_permissions(&gesperrt, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(
+            res.is_ok(),
+            "unreadable subfolder must not abort scan: {res:?}"
+        );
+        assert!(
+            ordner.is_ok(),
+            "unreadable subfolder must not abort folder list: {ordner:?}"
+        );
+        if !kann_lesen {
+            assert!(!ordner
+                .unwrap()
+                .iter()
+                .any(|o| o == "System Volume Information"));
+        }
+        assert!(nach_pfad(&v, id).contains_key("T3/Skript.pdf"));
+
+        // A missing vault root itself must still fail so the user sees OrdnerFehlt.
+        let weg = tempfile::tempdir().unwrap();
+        let weg_pfad = weg.path().to_path_buf();
+        let id_weg = einrichten(&v, &weg_pfad).unwrap().id;
+        drop(weg);
+        assert!(einlesen(&v, id_weg).is_err());
+    }
+
+    #[test]
+    fn sync_errors_classify_windows_messages_and_missing_commands() {
+        // German Windows OS errors for missing drive/folder.
+        let de_pfad = fehler_einordnen(
+            "einlesen",
+            "Studium: Das System kann den angegebenen Pfad nicht finden. (os error 3)",
+        );
+        assert_eq!(de_pfad.ursache, AbgleichUrsache::OrdnerFehlt);
+        assert!(de_pfad.schritt_danach.contains("Einstellungen › Dateien"));
+
+        let de_datei = fehler_einordnen(
+            "einlesen",
+            "Das System kann die angegebene Datei nicht finden. (os error 2)",
+        );
+        assert_eq!(de_datei.ursache, AbgleichUrsache::OrdnerFehlt);
+
+        // Missing configured Drive command.
+        let kein_cmd = fehler_einordnen("drive", "Befehl „systemctl“ nicht gefunden");
+        assert!(kein_cmd.grund.contains("Google-Drive-Befehl"));
+        assert!(kein_cmd.schritt_danach.contains("Einstellungen › Dateien"));
+        assert_eq!(kein_cmd.text, "Befehl „systemctl“ nicht gefunden");
+
+        // Empty Drive command when clicking "Jetzt laden".
+        let leer_cmd = fehler_einordnen("drive", "Kein Google-Drive-Befehl eingerichtet.");
+        assert!(leer_cmd.grund.contains("Google-Drive-Befehl"));
+        assert!(leer_cmd.schritt_danach.contains("Einstellungen › Dateien"));
+
+        // Missing Git on Windows.
+        let kein_git = fehler_einordnen("gedaechtnis", crate::sync::GIT_FEHLT);
+        assert!(kein_git.grund.contains("Git"));
+        assert!(kein_git.schritt_danach.contains("Git"));
+
+        // Windows sharing/lock violation on a file held by another program.
+        let gesperrt = fehler_einordnen(
+            "einlesen",
+            "Der Prozess kann nicht auf die Datei zugreifen, da sie von einem anderen Prozess verwendet wird. (os error 32)",
+        );
+        assert!(gesperrt.grund.contains("ander"));
+        assert!(gesperrt.schritt_danach.contains("erneut versuchen"));
+
+        let lock_err = fehler_einordnen(
+            "einlesen",
+            "The process cannot access the file (os error 33)",
+        );
+        assert!(lock_err.grund.contains("ander"));
+
+        // Non-interactive Git credential prompt failure on Windows (GCM_INTERACTIVE=never).
+        let gcm_auth = fehler_einordnen(
+            "gedaechtnis",
+            "fatal: could not read Password for 'https://example@github.com': terminal prompts disabled",
+        );
+        assert_eq!(gcm_auth.ursache, AbgleichUrsache::AnmeldungAbgelaufen);
+        assert!(gcm_auth.schritt_danach.contains("Einstellungen › Daten"));
     }
 }

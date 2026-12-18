@@ -544,7 +544,7 @@ describe("Seite Tutor (0.6, A1)", () => {
     }
   });
 
-  it("opens the WhiteboardKopf menu via state/props when clicking Open whiteboard in English and does not reopen it after returning from StrukturArbeitsflaeche (#2092)", async () => {
+  it("opens the Whiteboard-Liste dialog directly when clicking Open whiteboard in English and does not reopen it after returning from StrukturArbeitsflaeche (#2092, #2465)", async () => {
     setzeAppSprache("en");
     try {
       await act(async () => {});
@@ -554,9 +554,10 @@ describe("Seite Tutor (0.6, A1)", () => {
       expect(openBtn).toBeTruthy();
       await act(async () => openBtn!.click());
       expect(ziel.querySelector('[data-testid="tutor-start-karte"]')).toBeNull();
-      expect(ziel.querySelector('.wb-kopf-menue[role="menu"]')).not.toBeNull();
+      expect(ziel.querySelector('.wb-kopf-menue[role="menu"]')).toBeNull();
+      expect(ziel.querySelector('dialog.wb-uebersicht, .wb-uebersicht[role="dialog"]')).not.toBeNull();
 
-      // Switch to StrukturArbeitsflaeche (unmounts WhiteboardKopf) and return: menu must stay closed.
+      // Switch to StrukturArbeitsflaeche (unmounts WhiteboardKopf) and return: dialog must stay closed.
       await act(async () => {
         strukturBus.oeffne("lektion", { brettId: "B-2092", titel: "Optik" });
       });
@@ -565,6 +566,7 @@ describe("Seite Tutor (0.6, A1)", () => {
         strukturBus.schliesse();
       });
       expect(ziel.querySelector(".wb-kopf")).not.toBeNull();
+      expect(ziel.querySelector('dialog.wb-uebersicht, .wb-uebersicht[role="dialog"]')).toBeNull();
       expect(ziel.querySelector('.wb-kopf-menue[role="menu"]')).toBeNull();
     } finally {
       await act(async () => {
@@ -721,6 +723,86 @@ describe("Seite Tutor (0.6, A1)", () => {
         strukturBus.schliesse();
         tutorBrett.setze(null);
       });
+    }
+  });
+
+  it("shows recently used whiteboards on the Tutor start card, opens one on click, and jumps directly to the Whiteboard list with empty-without-cortex action (#2465)", async () => {
+    const vorher = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (befehl, args) => {
+      if (befehl === "whiteboards_liste") {
+        return [
+          { id: "B-ALT", titel: "Lorentzkraft", zuletzt: "2026-12-01T09:00:00Z", cortex: "Elektrodynamik" },
+          { id: "B-NEU", titel: "Harmonischer Oszillator", zuletzt: "2026-12-15T14:30:00Z", cortex: "Quantenmechanik" },
+          { id: "B-FREI", titel: "Skizze", zuletzt: "2026-12-10T11:00:00Z", cortex: "" },
+          { id: "B-NIE", titel: "Nie geöffnet", zuletzt: "", cortex: "Optik" },
+          { id: "B-VIER", titel: "Älteres Brett", zuletzt: "2026-11-20T08:00:00Z", cortex: "Mechanik" },
+        ];
+      }
+      if (befehl === "dateien_cortexe") return ["Elektrodynamik", "Quantenmechanik"];
+      if (befehl === "tutor_lektion_stand") return null;
+      if (befehl === "whiteboard_oeffnen") {
+        const id = (args as { id?: string } | undefined)?.id ?? "";
+        return { id, titel: id === "B-NEU" ? "Harmonischer Oszillator" : "Skizze", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      }
+      if (befehl === "whiteboard_anlegen") {
+        return { id: "B-OHNE", titel: "Leeres Whiteboard", cortex: "" };
+      }
+      if (befehl === "brett_lesen") {
+        const id = (args as { id?: string } | undefined)?.id ?? "B-NEU";
+        return { id, titel: "Harmonischer Oszillator", elemente: [{ art: "text", id: "t1", text: "H = T + V", schritt: 1, wer: "tutor", x: 0, y: 0 }], fremde: [], verbindungen: [], schritte: [{ nr: 1 }], gemeldet: [] };
+      }
+      if (befehl === "tutor_frei_zustand") return { stand: null, frage: null, live: null, zeile: null, hinweis: false, blatt: null, meldung: null };
+      return vorher(befehl, args);
+    });
+    try {
+      act(() => root.unmount());
+      root = createRoot(ziel);
+      await act(async () => root.render(<TutorSeite />));
+
+      // Recently used whiteboards appear on the start card, sorted newest first, max 3, excluding unopened ones.
+      await act(() =>
+        vi.waitFor(() =>
+          expect(ziel.querySelectorAll('[data-testid="tutor-start-zuletzt"] button').length).toBe(3),
+        ),
+      );
+      const zuletztBtns = [...ziel.querySelectorAll<HTMLButtonElement>('[data-testid="tutor-start-zuletzt"] button')];
+      expect(zuletztBtns.map((b) => b.querySelector(".wb-kachel-titel")?.textContent)).toEqual([
+        "Harmonischer Oszillator",
+        "Skizze",
+        "Lorentzkraft",
+      ]);
+      expect(zuletztBtns[0].textContent).toContain("Quantenmechanik · 15. 12. 2026");
+      expect(zuletztBtns[1].textContent).toContain("10. 12. 2026");
+      expect(ziel.querySelector('[data-testid="tutor-start-zuletzt"]')?.textContent).not.toContain("Nie geöffnet");
+      expect(invoke).not.toHaveBeenCalledWith("wb_ueberarbeitung", expect.anything());
+
+      // One click opens the board directly.
+      await act(async () => zuletztBtns[0].click());
+      await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-el")).not.toBeNull()));
+      expect(invoke).toHaveBeenCalledWith("whiteboard_oeffnen", { id: "B-NEU" });
+      expect(ziel.querySelector('[data-testid="tutor-start-karte"]')).toBeNull();
+
+      // Returning to start card and clicking "Whiteboard öffnen" jumps directly to the Whiteboard list dialog
+      // where "Leeres Whiteboard ohne Cortex erstellen" creates a free whiteboard.
+      await act(async () => tutorBrett.setze(null));
+      await act(() => vi.waitFor(() => expect(ziel.querySelector('[data-testid="tutor-start-karte"]')).not.toBeNull()));
+      const oeffnenBtn = [...ziel.querySelectorAll<HTMLButtonElement>('[data-testid="tutor-start-karte"] button')].find(
+        (b) => b.textContent?.trim() === "Whiteboard öffnen",
+      )!;
+      expect(oeffnenBtn).toBeTruthy();
+      await act(async () => oeffnenBtn.click());
+      const dlg = ziel.querySelector('dialog.wb-uebersicht, .wb-uebersicht[role="dialog"]')!;
+      expect(dlg).not.toBeNull();
+      expect(ziel.querySelector('.wb-kopf-menue[role="menu"]')).toBeNull();
+
+      await act(() => vi.waitFor(() => expect(dlg.querySelector(".wb-neu-ohne")).not.toBeNull()));
+      const ohneBtn = dlg.querySelector<HTMLButtonElement>(".wb-neu-ohne")!;
+      expect(ohneBtn.textContent?.trim()).toBe("Leeres Whiteboard ohne Cortex erstellen");
+      await act(async () => ohneBtn.click());
+      expect(invoke).toHaveBeenCalledWith("whiteboard_anlegen", { cortex: "" });
+      expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "B-OHNE", titel: "Leeres Whiteboard" });
+    } finally {
+      vi.mocked(invoke).mockImplementation(vorher);
     }
   });
 });

@@ -27,11 +27,13 @@ describe("feedbackTaste", () => {
     expect(feedbackTaste(taste("m"))).toBeNull();
   });
 
-  it("starts marking with Alt+M, also as Option+M on a Mac", () => {
+  it("starts marking with Alt+M, also as Option+M on a Mac, but never on AltGr+M (µ) (#2466)", () => {
     expect(feedbackTaste(taste("m", { altKey: true }))).toBe("markieren");
     expect(feedbackTaste(taste("M", { altKey: true }))).toBe("markieren");
     expect(feedbackTaste(taste("µ", { altKey: true }))).toBe("markieren");
     expect(feedbackTaste(taste("m", { altKey: true, ctrlKey: true }))).toBeNull();
+    expect(feedbackTaste(taste("µ", { altKey: true, ctrlKey: true }))).toBeNull();
+    expect(feedbackTaste({ ...taste("µ"), getModifierState: (m: string) => m === "AltGraph" })).toBeNull();
   });
 });
 

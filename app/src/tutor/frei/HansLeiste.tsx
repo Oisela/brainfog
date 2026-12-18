@@ -1,7 +1,7 @@
 import { schreibtZeile } from "../woerter";
 import { HansBild, type HansPose } from "../../design/HansPose";
 import { useZiehBreite } from "../../layout/ziehbreite";
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useKartenPlatz } from "../../brett/kontrollkarte";
 import { chat, type ChatStand } from "../../brett/chat";
@@ -25,9 +25,11 @@ import { ladeDarstellung, speichereDarstellung, wendeDarstellungAn } from "../..
 import { hashFuer } from "../../einstellungen/seiten";
 import { lies, schreib } from "../../einstellungen/speicher";
 import { fordereFeedbackAn } from "../../feedback/anfrage";
+import { ANHAENGE_MAX, bildAusZwischenablage, bilderAusAblage, passendGemacht, tauriBildLesen } from "../../feedback/bilder";
+import { ohnePrefix } from "../../feedback/screenshot";
 import { ortVon, type AnsichtId } from "../../layout/ansichten";
 import { useNavigation } from "../../layout/navigation";
-import { istTextfeld, istTutorTaste } from "../../layout/tastatur";
+import { istAltGr, istTextfeld, istTutorTaste } from "../../layout/tastatur";
 import { ModellZeile } from "../ModellZeile";
 import { trenneWerkzeuge, TutorAntwort } from "../TutorAntwort";
 import { notizWechsler } from "../../notizen/Schnellwechsler";
@@ -50,7 +52,7 @@ import { hansKachelBus } from "./hansKachelBus";
 import { RedemengeSchalter } from "../RedemengeEinstellung";
 import { strukturBus, strukturKontextText } from "../strukturBus";
 import { Startkarte } from "./Startkarte";
-import { offeneDatei, type StiftBild } from "./api";
+import { offeneDatei, type BildAnhang, type StiftBild } from "./api";
 import { freiSteuerung, type FreiZustand } from "./steuerung";
 import "./hans-leiste.css";
 
@@ -207,7 +209,28 @@ function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean, sprac
 }
 
 const STIFT_FRAGE = "Schau, was ich geschrieben habe.";
+const BILD_FRAGE = "Schau dir das Bild an.";
 const FELD_MAX_HOEHE = 180;
+const ROH_BILD_BYTES_MAX = 32 * 1024 * 1024;
+const TUTOR_BILD_TYPEN = ["image/png", "image/jpeg", "image/webp"];
+
+interface AngehaengtesBild {
+  schluessel: number;
+  name: string;
+  medientyp: string;
+  dataUrl: string;
+}
+
+let naechstesBild = 0;
+
+function leseBildAlsDataUrl(datei: File): Promise<string> {
+  return new Promise((fertig, fehler) => {
+    const leser = new FileReader();
+    leser.onload = () => fertig(leser.result as string);
+    leser.onerror = () => fehler(new Error("Bild nicht lesbar"));
+    leser.readAsDataURL(datei);
+  });
+}
 
 /** Detects whether a finished tutor reply asks to open or close the temporary Tafel above the chat (KT1830). */
 export function tafelAktionAusAntwort(text: string): "oeffnen" | "schliessen" | null {
@@ -267,6 +290,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const [stunde, setStunde] = useState<Stunde | null>(null);
   const { geheZu } = useNavigation();
   const [eingabe, setEingabe] = useState("");
+  const [bilder, setBilder] = useState<AngehaengtesBild[]>([]);
   const [wahl, setWahl] = useState(0);
   const [hinweis, setHinweis] = useState<string | null>(null);
   const [feldImpuls, setFeldImpuls] = useState(false);
@@ -566,12 +590,22 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     verlaufListe.current.scrollTop = verlaufListe.current.scrollHeight;
   }, [voll, zeigeKarte, stand?.verlauf.length, z.live, c.satz]);
 
-  useLayoutEffect(() => {
+  const platz = platzhalter(ansicht, bereit, !!ansatzBrett, sprache);
+  const komponiert = useRef(false);
+  const passeFeldHoehe = useCallback(() => {
     const el = feld.current;
     if (!el) return;
-    if (!eingabe) {
+    if (!el.value) {
       el.style.height = "";
       el.style.overflowY = "hidden";
+      const basis = el.clientHeight;
+      if (basis > 0 && el.placeholder && !komponiert.current) {
+        // A wrapped placeholder in a narrow column is clipped at rows={1} (#2433): measure it as text, then restore.
+        el.value = el.placeholder;
+        const hoehe = el.scrollHeight;
+        el.value = "";
+        if (hoehe > basis) el.style.height = `${Math.min(hoehe, FELD_MAX_HOEHE)}px`;
+      }
       return;
     }
     el.style.height = "auto";
@@ -583,7 +617,22 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       el.style.height = "";
       el.style.overflowY = "hidden";
     }
-  }, [eingabe, spalte, spaltenBreite, dateienSpalteZu]);
+  }, []);
+  useLayoutEffect(() => {
+    passeFeldHoehe();
+  }, [belegt, eingabe, spalte, spaltenBreite, dateienSpalteZu, platz, passeFeldHoehe]);
+  useEffect(() => {
+    const el = feld.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let breite = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === breite) return;
+      breite = el.clientWidth;
+      passeFeldHoehe();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [belegt, passeFeldHoehe]);
 
   const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache });
   ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache };
@@ -593,20 +642,74 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     if ((akt.spielt || abspiel.laeuft()) && !akt.angehalten) chat.setze({ angehalten: true });
     if (akt.stimme === "spricht" || leiste.zustand().pausiert) leiste.schweige();
   }
-  function sendeFrei(text: string, kennung?: string) {
+  function sendeFrei(text: string, kennung?: string, anhaenge?: AngehaengtesBild[]) {
     if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
     if (!freiSteuerung.laeuft() && ref.current.bereit && !chat.zustand().spielt) chat.setze({ angehalten: false });
     const stift = stiftVorbereiten();
     const k = ref.current.kontext(stift?.daten ?? null);
-    return freiSteuerung.frage(text, kennung ? { ...k, bezug: kennung } : k).then((ok) => {
+    const payload: BildAnhang[] | undefined =
+      anhaenge && anhaenge.length > 0 ? anhaenge.map((b) => ({ medientyp: b.medientyp, daten: ohnePrefix(b.dataUrl) })) : undefined;
+    const aufruf = payload
+      ? freiSteuerung.frage(text, kennung ? { ...k, bezug: kennung } : k, undefined, payload)
+      : freiSteuerung.frage(text, kennung ? { ...k, bezug: kennung } : k);
+    return aufruf.then((ok) => {
       if (ok && stift) merkeStricheGesendet(stift.brettId, stift.ids);
       if (ok && kennung) vorlage.current = null;
-      if (!ok && !freiSteuerung.laeuft()) setEingabe((jetzt) => jetzt || text);
+      if (!ok && !freiSteuerung.laeuft()) {
+        setEingabe((jetzt) => jetzt || text);
+        if (anhaenge && anhaenge.length > 0) setBilder((jetzt) => (jetzt.length > 0 ? jetzt : anhaenge));
+      }
       return ok;
     });
   }
+  async function haengeBilderAn(dateien: readonly File[]) {
+    const neu: AngehaengtesBild[] = [];
+    const fehler: string[] = [];
+    const frei = ANHAENGE_MAX - bilder.length;
+    for (const d of dateien) {
+      if (neu.length >= frei) {
+        fehler.push(t(`Höchstens ${ANHAENGE_MAX} Bilder.`, `At most ${ANHAENGE_MAX} images.`));
+        break;
+      }
+      if (d.type && !TUTOR_BILD_TYPEN.includes(d.type)) {
+        fehler.push(t("Nur PNG, JPEG oder WebP erlaubt.", "Only PNG, JPEG or WebP allowed."));
+        continue;
+      }
+      if (d.size > ROH_BILD_BYTES_MAX) {
+        fehler.push(t("Bild zu groß (höchstens 32 MB).", "Image too large (max 32 MB)."));
+        continue;
+      }
+      try {
+        const rohUrl = await leseBildAlsDataUrl(d);
+        const rohKopf = rohUrl.slice(0, rohUrl.indexOf(","));
+        const rohTyp = rohKopf.match(/:(.*?);/)?.[1] || d.type || "image/png";
+        if (!TUTOR_BILD_TYPEN.includes(rohTyp)) {
+          fehler.push(t("Nur PNG, JPEG oder WebP erlaubt.", "Only PNG, JPEG or WebP allowed."));
+          continue;
+        }
+        const dataUrl = await passendGemacht(rohUrl);
+        const kopf = dataUrl.slice(0, dataUrl.indexOf(","));
+        const medientyp = kopf.match(/:(.*?);/)?.[1] || rohTyp;
+        neu.push({ schluessel: ++naechstesBild, name: d.name || "Screenshot", medientyp, dataUrl });
+      } catch (e) {
+        const grund = e instanceof Error ? e.message : "";
+        fehler.push(
+          grund.includes("zu groß")
+            ? t("Bild zu groß, auch verkleinert (höchstens 2 MB).", "Image too large, even resized (max 2 MB).")
+            : t("Bild nicht lesbar.", "Image could not be read."),
+        );
+      }
+    }
+    if (neu.length > 0) {
+      setBilder((alt) => [...alt, ...neu].slice(0, ANHAENGE_MAX));
+      setHinweis(fehler[0] ?? null);
+    } else if (fehler.length > 0) {
+      setHinweis(fehler[0]);
+    }
+  }
   function neuerChat() {
     setEingabe("");
+    setBilder([]);
     setHinweis(null);
     void freiSteuerung.leeren();
     feld.current?.focus();
@@ -676,7 +779,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         return;
       }
       // "/" from anywhere but a text field opens the commands, as in the design.
-      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !istTextfeld(e.target) && !obersterDialog()) {
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !istAltGr(e) && !istTextfeld(e.target) && !obersterDialog()) {
         e.preventDefault();
         flushSync(() => {
           if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
@@ -765,29 +868,36 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       return;
     }
     const t = direkt ?? eingabe;
+    const aktuelleBilder = direkt === undefined ? bilder : [];
     // Nothing to send: Enter and the button are the whiteboard's "Weiter" (0.7, G3); dictation never triggers Weiter (#2006).
-    if (!t.trim() && !neueStriche) return direkt === undefined ? chat.zustand().weiter?.los() : undefined;
+    if (!t.trim() && !neueStriche && aktuelleBilder.length === 0) return direkt === undefined ? chat.zustand().weiter?.los() : undefined;
     unterbrichWiedergabe();
     setEingabe("");
+    if (aktuelleBilder.length > 0) setBilder([]);
     window.clearTimeout(antwortTimer.current);
     setHinweis(null);
     // shortcut: a line ending in "?" is a question to the tutor, anything else his start; upgrade if he needs both at once.
-    if (ansatzBrett && t.trim() && !t.trim().endsWith("?") && !freiSteuerung.laeuft()) {
+    if (ansatzBrett && t.trim() && !t.trim().endsWith("?") && !freiSteuerung.laeuft() && aktuelleBilder.length === 0) {
       if (!(await uebungFrage(ansatzBrett, { satz: t.trim() }))) setEingabe((jetzt) => jetzt || t);
       return;
     }
     // KW3: „von der Zwei weiter“, „mach die Drei nochmal“ on a lesson board: the core takes it.
     const brett = ref.current.kontext(null).brett?.id;
-    if (brett && t.trim() && !freiSteuerung.laeuft() && (await wegBefehl(brett, t))) return;
+    if (brett && t.trim() && !freiSteuerung.laeuft() && aktuelleBilder.length === 0 && (await wegBefehl(brett, t))) return;
     // Only while his question still begins with what was put in.
     const v = vorlage.current;
-    await sendeFrei(t.trim() ? t : STIFT_FRAGE, v && t.startsWith(v.text.trimEnd()) ? v.kennung : undefined);
+    const fallback = aktuelleBilder.length > 0 ? BILD_FRAGE : STIFT_FRAGE;
+    await sendeFrei(
+      t.trim() ? t : fallback,
+      v && t.startsWith(v.text.trimEnd()) ? v.kennung : undefined,
+      aktuelleBilder.length > 0 ? aktuelleBilder : undefined,
+    );
   }
 
   const zeile = hinweis ?? statusZeile(z, c.satz, sprache);
   const weiter = startOffen ? stunde?.weiter : null;
   const schild = schildVon(z, c);
-  const weiterDran = gewaehlt < 0 && !eingabe.trim() && !neueStriche ? c.weiter : null;
+  const weiterDran = gewaehlt < 0 && !eingabe.trim() && !neueStriche && bilder.length === 0 ? c.weiter : null;
   // A plain answer read aloud has no sentence of a board (Dateien, 0.8.13, L11): the voice counts too.
   const kannAnhalten = ((laeuft || hintergrundLaeuft) && !!stand?.abbrechbar) || !!c.satz || c.angehalten || c.stimme === "spricht";
   // The tempo belongs to the whiteboard; elsewhere the gear shows only once a piece fills it.
@@ -1179,6 +1289,24 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               void schicke();
             }}
           >
+            {bilder.length > 0 && (
+              <div className="hans-anhaenge" data-testid="frei-bilder" aria-label={t("Angehängte Bilder", "Attached images")}>
+                {bilder.map((b) => (
+                  <div key={b.schluessel} className="hans-anhang">
+                    <img src={b.dataUrl} alt={b.name} />
+                    <button
+                      type="button"
+                      className="hans-anhang-weg"
+                      aria-label={t(`${b.name} entfernen`, `Remove ${b.name}`)}
+                      title={t("Bild entfernen", "Remove image")}
+                      onClick={() => setBilder((akt) => akt.filter((x) => x.schluessel !== b.schluessel))}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <div
               className={`hans-feld${schild === "denkt" ? " hans-feld-denkt" : ""}${feldImpuls ? " hans-feld-impuls" : ""}`}
               data-impuls={feldImpuls ? "1" : undefined}
@@ -1201,7 +1329,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 data-testid="frei-feld"
                 data-entwurf=""
                 autoComplete="off"
-                placeholder={platzhalter(ansicht, bereit, !!ansatzBrett, sprache)}
+                placeholder={platz}
+                onCompositionStart={() => {
+                  komponiert.current = true;
+                }}
+                onCompositionEnd={() => {
+                  komponiert.current = false;
+                  passeFeldHoehe();
+                }}
                 onChange={(e) => {
                   const neu = e.target.value;
                   setEingabe(neu);
@@ -1209,6 +1344,20 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   setHinweis(null);
                   sprachAufnahme.vergissFehler();
                   if (neu.trim()) unterbrichWiedergabe();
+                }}
+                onPaste={(e) => {
+                  const sofort = bilderAusAblage(e.clipboardData);
+                  if (sofort.length > 0) {
+                    e.preventDefault();
+                    void haengeBilderAn(sofort);
+                    return;
+                  }
+                  if (e.clipboardData && e.clipboardData.getData("text/plain").trim() !== "") return;
+                  void bildAusZwischenablage()
+                    .then((datei) => datei ?? tauriBildLesen())
+                    .then((datei) => {
+                      if (datei) void haengeBilderAn([datei]);
+                    });
                 }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
@@ -1218,7 +1367,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                       e.stopPropagation();
                       return;
                     }
-                    if (gewaehlt >= 0 || eingabe.trim() || neueStriche || weiterDran) {
+                    if (gewaehlt >= 0 || eingabe.trim() || neueStriche || bilder.length > 0 || weiterDran) {
                       e.preventDefault();
                       e.stopPropagation();
                       if (!e.repeat) {
@@ -1331,7 +1480,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 className="hans-senden primaer"
                 data-tat={weiterDran ? "weiter" : "senden"}
                 title={weiterDran?.titel}
-                disabled={weiterDran ? !weiterDran.frei : gewaehlt >= 0 ? !liste[gewaehlt]?.handlung : !bereit || (!eingabe.trim() && !neueStriche)}
+                disabled={weiterDran ? !weiterDran.frei : gewaehlt >= 0 ? !liste[gewaehlt]?.handlung : !bereit || (!eingabe.trim() && !neueStriche && bilder.length === 0)}
               >
                 {weiterDran ? (weiterDran.lauf ? t("Anhalten", "Pause") : t("Weiter", "Continue")) : t("Senden", "Send")} <kbd>↵</kbd>
               </button>

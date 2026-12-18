@@ -144,6 +144,23 @@ describe("abgleichText", () => {
       ],
     };
     expect(abgleichText({ laeuft: false, ergebnis: ohneText, fehler: null }, jetzt)?.details).toBeUndefined();
+
+    const befehlFehlt = {
+      ...ergebnis,
+      fehler: [
+        {
+          schritt: "drive",
+          text: "Befehl „systemctl“ nicht gefunden",
+          ursache: "unbekannt" as const,
+          grund: "Der eingestellte Google-Drive-Befehl wurde auf diesem Gerät nicht gefunden.",
+          schritt_danach: "In Einstellungen › Dateien prüfen oder das Feld leeren.",
+        },
+      ],
+    };
+    expect(abgleichText({ laeuft: false, ergebnis: befehlFehlt, fehler: null }, jetzt)).toMatchObject({
+      einstellungen: "dateien",
+      details: "Google Drive: Befehl „systemctl“ nicht gefunden",
+    });
   });
 
   it("shows the running step and how many files are read", () => {

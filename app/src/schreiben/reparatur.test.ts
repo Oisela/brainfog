@@ -151,11 +151,18 @@ describe("settings", () => {
     expect(sprungTaste()).toEqual(STANDARD_TASTE);
   });
 
-  it("the jump key by code or by the typed char, never with Ctrl, Alt or Meta", () => {
+  it("the jump key by code or by the typed char, never with Ctrl, Alt, Meta or AltGr (#2466)", () => {
     const k = (code: string, key: string, ctrlKey = false) => ({ code, key, ctrlKey, metaKey: false, altKey: false });
     expect(istSprung(k("Backquote", "^"), STANDARD_TASTE)).toBe(true);
     expect(istSprung(k("IntlBackslash", "§"), STANDARD_TASTE)).toBe(true);
     expect(istSprung(k("Backquote", "§", true), STANDARD_TASTE)).toBe(false);
+    expect(istSprung({ code: "IntlBackslash", key: "|", ctrlKey: true, metaKey: false, altKey: true }, { code: "IntlBackslash", label: "<" })).toBe(false);
+    expect(
+      istSprung(
+        { code: "IntlBackslash", key: "|", ctrlKey: false, metaKey: false, altKey: false, getModifierState: (m: string) => m === "AltGraph" },
+        { code: "IntlBackslash", label: "<" },
+      ),
+    ).toBe(false);
     expect(istSprung(k("KeyA", "a"), STANDARD_TASTE)).toBe(false);
   });
 

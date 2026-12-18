@@ -367,13 +367,17 @@ export function ausschnitt(d: Pick<PdfAbwurf, "quelle" | "seite" | "bereich" | "
   };
 }
 
+/** Max height of a newly pasted image tile, in units (#2451). */
+const BILD_MAX_H = 48;
+
 /**
- * A picture he pasted (0.7, I4), stored at `pfad`, its middle at world pixel (px, py): as wide as a
- * cut-out at most, a smaller one at its own size, as high as its shape needs.
+ * A picture he pasted (0.7, I4), stored at `pfad`, its middle at world pixel (px, py): bounded in
+ * both width and height while keeping its aspect ratio, smaller ones at their own size.
  */
 export function bild(pfad: string, breite: number, hoehe: number, px: number, py: number, id: string): BrettEreignis {
-  const b = Math.max(1, Math.min(AUSSCHNITT_B, Math.round(breite / EINHEIT)));
-  const h = Math.max(1, Math.round((b * hoehe) / breite));
+  const skala = Math.min(1, (AUSSCHNITT_B * EINHEIT) / breite, (BILD_MAX_H * EINHEIT) / hoehe);
+  const b = Math.max(1, Math.round((breite * skala) / EINHEIT));
+  const h = Math.max(1, Math.round((hoehe * skala) / EINHEIT));
   return {
     art: "brett_lege",
     wer: "ich",

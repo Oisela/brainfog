@@ -1144,15 +1144,26 @@ export function gehirnThemaAendern(plan: string, thema: string | null): Promise<
 
 // Suggestions and comments on a note over the MCP bridge (docs/format/notiz-vorschlaege.md).
 // They never change the note; taking one gives the editor its changes, the usual saving writes them.
+import type { VorschlagAnker } from "../../typen/VorschlagAnker";
 import type { VorschlagAnnahme } from "../../typen/VorschlagAnnahme";
 import type { VorschlagEintrag } from "../../typen/VorschlagEintrag";
 import type { VorschlagErsetzung } from "../../typen/VorschlagErsetzung";
 import type { VorschlagListe } from "../../typen/VorschlagListe";
-export type { VorschlagAnnahme, VorschlagEintrag, VorschlagErsetzung, VorschlagListe };
+export type { VorschlagAnker, VorschlagAnnahme, VorschlagEintrag, VorschlagErsetzung, VorschlagListe };
 
 /** All suggestions and comments, placed in `text` (the editor's), without it in the file's text. */
 export function notizVorschlaege(notiz: string, text: string | null): Promise<VorschlagListe> {
   return invoke<VorschlagListe>("notiz_vorschlaege", { notiz, text });
+}
+
+/** Records a user comment on a note ID or `.md` path without modifying the file itself. */
+export function notizVorschlagKommentieren(
+  notiz: string,
+  text: string | null,
+  anker: VorschlagAnker | null,
+  kommentar: string,
+): Promise<string> {
+  return invoke<string>("notiz_vorschlag_kommentieren", { notiz, text, anker, kommentar });
 }
 
 /** Takes `ids` (empty: all open ones) in `text`; the changes refer to `text`, all at once. */

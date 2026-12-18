@@ -1,4 +1,4 @@
-import type { Taste } from "../layout/tastatur";
+import { istAltGr, type Taste } from "../layout/tastatur";
 
 export type FeedbackTaste = "senden" | "schliessen" | "markieren";
 
@@ -8,6 +8,7 @@ export type FeedbackTaste = "senden" | "schliessen" | "markieren";
  * Alt+M starts marking; plain M must stay a letter, the focus is in a text field.
  */
 export function feedbackTaste(t: Taste): FeedbackTaste | null {
+  if (istAltGr(t)) return null;
   const strg = t.ctrlKey || t.metaKey;
   if (t.key === "Enter" && strg && !t.altKey && !t.shiftKey) return "senden";
   if (t.key === "Escape" && !strg && !t.altKey && !t.shiftKey) return "schliessen";

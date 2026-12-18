@@ -8,6 +8,7 @@ import { feedbackSenden } from "../api";
 import { Dialog, obersterDialog } from "../design/Dialog";
 import { tauriAufnahmeApi } from "../sprache/api";
 import { fordereFeedbackAn, setzeAnfragenZurueck } from "./anfrage";
+import { setzeAntwortenFuerTest, setzeAntwortenZurueck } from "./antworten";
 import { FeedbackOverlay, baueAnhang, bildText, feedbackText, kannFeedbackSenden } from "./FeedbackOverlay";
 import { FeedbackSymbol } from "./FeedbackSymbol";
 import type { Markierung } from "./markierung";
@@ -664,5 +665,73 @@ describe("dialog and round button", () => {
     expect(document.querySelector(".feedback")).toBeNull();
     expect(hintergrundZu).not.toHaveBeenCalled();
     expect(obersterDialog()).toBe(modal);
+  });
+
+  it("zeigt ungelesene Antworten oben im Dialog, hakt ab und befüllt direktes Nachhaken", async () => {
+    localStorage.clear();
+    setzeAntwortenZurueck();
+    const a = {
+      id: "fb-antwort-1",
+      titel: "Tastenkürzel fehlt",
+      art: "wunsch" as const,
+      erstellt: "2026-12-10T10:00:00+01:00",
+      ansicht: "heute",
+      status: "erledigt" as const,
+      antwort: "Geht schon mit Strg+M",
+      antwort_am: "2026-12-11T09:00:00+01:00",
+    };
+    const b = {
+      id: "fb-antwort-2",
+      titel: "Schrift abgeschnitten",
+      art: "fehler" as const,
+      erstellt: "2026-12-10T11:00:00+01:00",
+      ansicht: "heute",
+      status: "erledigt" as const,
+      antwort: "Behoben in v0.8.46",
+      antwort_am: "2026-12-11T10:00:00+01:00",
+    };
+    setzeAntwortenFuerTest([a, b]);
+
+    function MitSymbol() {
+      const [offen, setOffen] = useState(false);
+      return (
+        <>
+          <FeedbackOverlay offen={offen} onOeffne={() => setOffen(true)} onSchliesse={() => setOffen(false)} aufnahme={aufnahme} />
+          <FeedbackSymbol />
+        </>
+      );
+    }
+    await act(async () => root.render(<MitSymbol />));
+    const symbol = () => document.querySelector<HTMLButtonElement>('[data-testid="feedback-symbol"]');
+    expect(symbol()?.hasAttribute("data-ungelesen")).toBe(true);
+
+    // Open dialog via feedback button.
+    await act(async () => symbol()!.click());
+    const sektion = () => document.querySelector<HTMLElement>('[data-testid="feedback-antworten"]');
+    expect(sektion()).not.toBeNull();
+    const eintraege = () => [...document.querySelectorAll<HTMLLIElement>(".feedback-antwort-eintrag")];
+    expect(eintraege()).toHaveLength(2);
+    expect(eintraege()[0].textContent).toContain("Tastenkürzel fehlt");
+    expect(eintraege()[0].textContent).toContain("Geht schon mit Strg+M");
+
+    // „Direkt nachhaken“ focuses the textarea and pre-fills the reference to the old feedback.
+    const nachhaken = eintraege()[0].querySelector<HTMLButtonElement>('[data-aktion="nachhaken"]')!;
+    await act(async () => nachhaken.click());
+    const feld = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
+    expect(document.activeElement).toBe(feld);
+    expect(feld.value).toContain("Tastenkürzel fehlt");
+    expect(feld.value).toContain("fb-antwort-1");
+
+    // „Passt (abhaken)“ removes each entry; once all are ticked off, section and button indicator vanish.
+    await act(async () => eintraege()[0].querySelector<HTMLButtonElement>('[data-aktion="abhaken"]')!.click());
+    expect(eintraege()).toHaveLength(1);
+    await act(async () => eintraege()[0].querySelector<HTMLButtonElement>('[data-aktion="abhaken"]')!.click());
+    expect(sektion()).toBeNull();
+
+    // Close dialog and verify the button indicator is gone.
+    await act(async () => document.querySelector<HTMLButtonElement>(".feedback-kopf-zu")!.click());
+    expect(symbol()?.hasAttribute("data-ungelesen")).toBe(false);
+    await act(async () => setzeAntwortenZurueck());
+    localStorage.clear();
   });
 });

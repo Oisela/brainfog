@@ -53,6 +53,73 @@
   color: var(--ink);
 }
 
+/* Compact unread answers section at the top of the feedback dialog (FB2447). */
+.feedback-antworten {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+.feedback-antworten-kopf {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--accent);
+}
+.feedback-antworten-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  max-height: 30vh;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.feedback-antwort-eintrag {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+.feedback-antwort-eintrag + .feedback-antwort-eintrag {
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+.feedback-antwort-titel {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.feedback-antwort-text {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.feedback-antwort-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.feedback-antwort-aktionen button {
+  min-height: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+  border-radius: var(--r-xs);
+}
+
 /* Full-width 4-column segmented kind selector. */
 .feedback-art {
   display: grid;
@@ -336,6 +403,37 @@
 .feedback-symbol:focus-visible {
   opacity: 1;
   color: var(--ink);
+}
+
+/* Subtle glow + dot on every feedback button when unread answers exist (FB2447).
+   Movement stops automatically via :root[data-anim="aus"] in base.css. */
+.feedback-symbol[data-ungelesen],
+.kopf-knopf[data-aktion="feedback"][data-ungelesen],
+.reiter-ort[data-aktion="feedback"][data-ungelesen] {
+  position: relative;
+  opacity: 1;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.feedback-symbol[data-ungelesen] {
+  position: fixed;
+  border-color: var(--accent);
+}
+.feedback-antwort-punkt {
+  position: absolute;
+  top: var(--s1);
+  right: var(--s1);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  pointer-events: none;
+  animation: feedback-antwort-leuchten 2.2s ease-in-out infinite;
+}
+@keyframes feedback-antwort-leuchten {
+  50% {
+    opacity: 0.4;
+  }
 }
 .feedback-auswahl {
   position: fixed;

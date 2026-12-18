@@ -77,6 +77,8 @@ interface Props {
   erweiterungen?: readonly Extension[];
   /** When set, the host controls editing and focuses the editor when it starts. */
   bearbeitet?: boolean;
+  /** Opens a margin comment for the current selection from the floating selection toolbar. */
+  onKommentieren?: () => void;
   griff: RefObject<EditorGriff | null>;
 }
 
@@ -176,13 +178,14 @@ export default function SeitenEditor({
   quelltext = false,
   erweiterungen,
   bearbeitet,
+  onKommentieren,
   griff,
 }: Props) {
   const wurzel = useRef<HTMLDivElement>(null);
   const ansicht = useRef<EditorView | null>(null);
   // The editor lives as long as the page; callbacks must not rebuild it (undo history, cursor).
-  const rueck = useRef({ ziele, onAendern, onSpeichern, onScroll, onLink, bildLader });
-  rueck.current = { ziele, onAendern, onSpeichern, onScroll, onLink, bildLader };
+  const rueck = useRef({ ziele, onAendern, onSpeichern, onScroll, onLink, bildLader, onKommentieren });
+  rueck.current = { ziele, onAendern, onSpeichern, onScroll, onLink, bildLader, onKommentieren };
   const live = useRef(new Compartment());
   const zusatz = useRef(new Compartment());
   const bearbeiten = useRef(new Compartment());
@@ -287,6 +290,7 @@ export default function SeitenEditor({
         });
         view.focus();
       },
+      kommentieren: onKommentieren ? () => rueck.current.onKommentieren?.() : undefined,
     });
     return () => {
       abAktionen();

@@ -105,6 +105,8 @@ describe("Stift, Formel und Schieben als Ereignis", () => {
     });
     // A small picture keeps its own size, a thin one at least one unit.
     expect(bild("anhang/wb/A.png", 120, 3, 0, 0, "B").element).toMatchObject({ b: 12, h: 1 });
+    // A tall portrait picture is also bounded in height while keeping its aspect ratio (#2451).
+    expect(bild("anhang/wb/H.png", 600, 1200, 500, 500, "H").element).toMatchObject({ b: 24, h: 48 });
   });
 
   it("resizes a cut-out at its corner: the place keeps its shape, the source line its room (T2, F38)", () => {
