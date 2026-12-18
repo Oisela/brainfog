@@ -83,12 +83,12 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(menue.querySelectorAll("[role=separator]")).toHaveLength(3);
     const zeilen = [...menue.querySelectorAll("[role^='menuitem']")];
     expect(zeilen.map((z) => z.textContent)).toEqual([
-      "Text einfügen", "Formel einfügen", "Karte hinzufügen", "Notiz / MD-Datei hinzufügen", "PDF / Bild hinzufügen", "Gruppe erstellen",
+      "Text einfügen", "Formel einfügen", "Karte hinzufügen", "Notiz / MD-Datei hinzufügen", "PDF / Bild hinzufügen", "Webseite / Link", "Gruppe erstellen",
       "Lektion erstellen", "Übung erstellen",
       "Rückgängig", "Einfügen", "Am Raster ausrichten", "An Objekten ausrichten", "Überlappen erlauben", "Nur Leseansicht",
     ]);
     expect(zeilen.every((z) => z.querySelector("svg"))).toBe(true);
-    expect(box.textContent).not.toContain("Webseite");
+    expect(box.textContent).toContain("Webseite / Link");
     // Nothing to take back yet: "Rückgängig" is skipped by the arrow keys.
     expect(zeile("Rückgängig").disabled).toBe(true);
     expect(document.activeElement).toBe(zeile("Text einfügen"));
@@ -135,7 +135,7 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     });
     expect(treffer()).toEqual(["Wellen.md"]);
     await klick(box.querySelector("[role=option]")!);
-    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "notiz", ziel: "N1", b: 26, h: 14 }) });
+    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "notiz", ziel: "N1", b: 40, h: 28 }) });
 
     // Reopening the search hits the in-memory cache (no second brett_dateien call).
     const aufrufeVorher = befehl.mock.calls.filter(([b]) => b === "brett_dateien").length;
@@ -288,5 +288,29 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(zeile("Karte hinzufügen").disabled).toBe(true);
     await klick(zeile("Nur Leseansicht"));
     expect(box.textContent).not.toContain("Nur Leseansicht");
+  });
+
+  it("lays a web tile from 'Webseite / Link' and rejects non-http URLs", async () => {
+    await rechts(raum());
+    await klick(zeile("Webseite / Link"));
+    const feld = box.querySelector<HTMLInputElement>('input[aria-label="Webseite / Link (URL)"]')!;
+    expect(feld).not.toBeNull();
+
+    feld.value = "javascript:alert(1)";
+    await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(aendern).not.toHaveBeenCalled();
+
+    feld.value = "https://arxiv.org/abs/2301.07041";
+    await act(async () => void feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(aendern).toHaveBeenCalledExactlyOnceWith({
+      art: "brett_lege",
+      wer: "ich",
+      element: expect.objectContaining({
+        art: "web",
+        url: "https://arxiv.org/abs/2301.07041",
+        b: 40,
+        h: 30,
+      }),
+    });
   });
 });

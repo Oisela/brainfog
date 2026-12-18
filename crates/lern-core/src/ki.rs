@@ -275,6 +275,13 @@ const PREISE: &[(&str, Preis)] = &[
         },
     ),
     (
+        "gemini-helium",
+        Preis {
+            ein: 1.50,
+            aus: 7.50,
+        },
+    ),
+    (
         "gemini-3.8-flash",
         Preis {
             ein: 1.50,
@@ -290,18 +297,26 @@ const PREISE: &[(&str, Preis)] = &[
     ),
 ];
 
+/// Models whose cache-read price per million tokens differs from the default 10 % of input.
+const CACHE_LESEN_PREISE: &[(&str, f64)] = &[("gemini-helium", 0.075)];
+
+/// Known context window sizes in tokens.
+const KONTEXT_TOKENS: &[(&str, u64)] = &[("gemini-helium", 1_000_000)];
+
+fn modell_passt(modell: &str, name: &str) -> bool {
+    modell == name
+        || modell
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with('-'))
+}
+
 /// Price of a model. Dated variants (`claude-haiku-5-5-2026…`) share the
 /// price; an unknown model is charged like the dearest model in the table,
 /// so the budget errs on the safe side.
 pub fn preis(modell: &str) -> Preis {
     PREISE
         .iter()
-        .find(|(name, _)| {
-            modell == *name
-                || modell
-                    .strip_prefix(name)
-                    .is_some_and(|rest| rest.starts_with('-'))
-        })
+        .find(|(name, _)| modell_passt(modell, name))
         .map_or_else(
             || {
                 PREISE
@@ -313,6 +328,22 @@ pub fn preis(modell: &str) -> Preis {
             },
             |(_, p)| *p,
         )
+}
+
+/// Cache-read price in dollars per million tokens (defaults to 10 % of the input price).
+pub fn cache_lesen_preis(modell: &str) -> f64 {
+    CACHE_LESEN_PREISE
+        .iter()
+        .find(|(name, _)| modell_passt(modell, name))
+        .map_or_else(|| preis(modell).ein * 0.1, |(_, p)| *p)
+}
+
+/// Context window size in tokens, if known for `modell`.
+pub fn kontext_tokens(modell: &str) -> Option<u64> {
+    KONTEXT_TOKENS
+        .iter()
+        .find(|(name, _)| modell_passt(modell, name))
+        .map(|(_, tokens)| *tokens)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,11 +360,11 @@ pub struct Verbrauch {
 }
 
 impl Verbrauch {
-    /// Cache reads cost 10 % of the input price, cache writes 125 %.
+    /// Cache reads cost `cache_lesen_preis` (default 10 % of the input price), cache writes 125 %.
     pub fn kosten_usd(&self, modell: &str) -> f64 {
         let p = preis(modell);
         let ein = self.tokens_ein as f64 * p.ein
-            + self.tokens_cache_lesen.unwrap_or(0) as f64 * p.ein * 0.1
+            + self.tokens_cache_lesen.unwrap_or(0) as f64 * cache_lesen_preis(modell)
             + self.tokens_cache_schreiben.unwrap_or(0) as f64 * p.ein * 1.25;
         (ein + self.tokens_aus as f64 * p.aus) / 1_000_000.0
     }
@@ -442,6 +473,11 @@ pub const UNLESBAR_USD: f64 = 0.05;
 /// count on their own.
 pub fn ausgegeben_usd(vault: &Vault) -> Result<f64> {
     Ok(ausgegeben_ab(vault, None)?.0)
+}
+
+/// Sum of all `ausgaben/` logs from local day `ab` (inclusive), in dollars.
+pub fn ausgegeben_seit_usd(vault: &Vault, ab: NaiveDate) -> Result<f64> {
+    Ok(ausgegeben_ab(vault, Some(ab))?.0)
 }
 
 /// Like [`ausgegeben_usd`], but only events from the local day `ab` on. The day of an event is

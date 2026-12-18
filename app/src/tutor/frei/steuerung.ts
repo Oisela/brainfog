@@ -8,6 +8,7 @@ import { merkeNutzerEingabe, merkeTutorAufruf, merkeTutorNachricht } from "../..
 import type { Modellmeldung, PanelStand } from "../typen";
 import {
   tauriFreiApi,
+  type BildAnhang,
   type BlattDatei,
   type BlattEingetragen,
   type BlattGelesen,
@@ -114,9 +115,10 @@ export class FreiSteuerung {
   }
 
   /** `ruf` asks in place of the free question, with the same window: "Weiter" of a lesson (0.7, A5). */
-  async frage(eingabe: string, kontext: FreiKontext, eigenerRuf?: FreiApi["frage"]): Promise<boolean> {
-    const ruf: FreiApi["frage"] = eigenerRuf ?? ((f, k, s) => this.api.frage(f, k, s));
-    const frage = eingabe.trim();
+  async frage(eingabe: string, kontext: FreiKontext, eigenerRuf?: FreiApi["frage"], bilder?: BildAnhang[]): Promise<boolean> {
+    const ruf: FreiApi["frage"] = eigenerRuf ?? ((f, k, s, b) => (b?.length ? this.api.frage(f, k, s, b) : this.api.frage(f, k, s)));
+    const hatBilder = !!bilder && bilder.length > 0;
+    const frage = eingabe.trim() || (hatBilder ? "Schau dir das Bild an." : "");
     if (!frage || this.z.blatt?.art === "liest" || !this.z.stand?.bereit) return false;
     // Typed and spoken (live transcript via `sendeAnTutor`) both arrive here (#2332).
     merkeNutzerEingabe(frage);
@@ -141,7 +143,7 @@ export class FreiSteuerung {
     let antwort = "";
     this.setze({ frage, live: "", karten: [], zeile: null, meldung: null });
     // BG2: the core decides by the words whether this is bigger than one tile; the app only reads it.
-    const ansage = eigenerRuf ? null : await Promise.resolve(this.api.hintergrundAnsage(frage)).catch(() => null);
+    const ansage = eigenerRuf || hatBilder ? null : await Promise.resolve(this.api.hintergrundAnsage(frage)).catch(() => null);
     // Cut off by a newer question while asking: that one owns the state now.
     if (this.lauf !== lauf) return true;
     if (ansage && !kontext.brett) {
@@ -155,11 +157,12 @@ export class FreiSteuerung {
     }
     // BG1: long without anything to show, the board reserves a frame and the answer waits for „Start“.
     // His own question is bigger by its words (the core said so); Theorie and Go mark their round themselves (`halten.gross`).
-    halten.beginne(lauf, kontext.brett?.id ?? null, () => void this.frage(eingabe, kontext, eigenerRuf), !!ansage);
+    halten.beginne(lauf, kontext.brett?.id ?? null, () => void this.frage(eingabe, kontext, eigenerRuf, bilder), !!ansage);
     try {
-      const a = await ruf(frage, kontext, (t) => {
+      const stueckCb = (t: string) => {
         if (this.lauf === lauf) this.setze({ live: (this.z.live ?? "") + t });
-      });
+      };
+      const a = await (hatBilder ? ruf(frage, kontext, stueckCb, bilder) : ruf(frage, kontext, stueckCb));
       if (this.lauf !== lauf) {
         // Answered just before it was cut off: what it proposed still waits for its click.
         this.setze({ vorhaben: [...this.z.vorhaben, ...a.vorhaben] });

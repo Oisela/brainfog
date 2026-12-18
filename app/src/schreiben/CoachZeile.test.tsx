@@ -160,4 +160,52 @@ describe("Coach-Zeile ohne KI-Verbindung (Testpunkt 27)", () => {
     await act(async () => springen.click());
     expect(onSpringe).toHaveBeenCalledTimes(1);
   });
+
+  it("renders a visible 'Korrigieren' button that activates the coach when off and triggers correction (#2445)", async () => {
+    const onStufe = vi.fn();
+    const onSpringe = vi.fn();
+    await act(async () =>
+      root.render(
+        <CoachZeile stufe="aus" onStufe={onStufe} zaehlung={ZAEHLUNG} marken={null} onSpringe={onSpringe} />,
+      ),
+    );
+    const knopf = el.querySelector<HTMLButtonElement>('[data-testid="coach-korrigieren"]')!;
+    expect(knopf).not.toBeNull();
+    expect(knopf.textContent).toBe("Korrigieren");
+    await act(async () => knopf.click());
+    expect(onStufe).toHaveBeenCalledWith("woerter");
+    expect(onSpringe).toHaveBeenCalledTimes(1);
+
+    // When already active, clicking Korrigieren jumps straight to the next mark without changing stage.
+    onStufe.mockClear();
+    onSpringe.mockClear();
+    await act(async () =>
+      root.render(
+        <CoachZeile stufe="saetze" onStufe={onStufe} zaehlung={ZAEHLUNG} marken={null} onSpringe={onSpringe} />,
+      ),
+    );
+    await act(async () => el.querySelector<HTMLButtonElement>('[data-testid="coach-korrigieren"]')!.click());
+    expect(onStufe).not.toHaveBeenCalled();
+    expect(onSpringe).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an unobtrusive info hint toggle ('?') explaining how to trigger corrections (#2445)", async () => {
+    await act(async () =>
+      root.render(<CoachZeile stufe="woerter" onStufe={() => {}} zaehlung={ZAEHLUNG} marken={null} onSpringe={() => {}} />),
+    );
+    const infoKnopf = el.querySelector<HTMLButtonElement>('[data-testid="coach-info-knopf"]')!;
+    expect(infoKnopf).not.toBeNull();
+    expect(infoKnopf.getAttribute("aria-expanded")).toBe("false");
+    expect(infoKnopf.title).toContain("Korrigieren");
+    expect(el.querySelector('[data-testid="coach-info"]')).toBeNull();
+
+    await act(async () => infoKnopf.click());
+    expect(infoKnopf.getAttribute("aria-expanded")).toBe("true");
+    const hinweis = el.querySelector('[data-testid="coach-info"]')!;
+    expect(hinweis).not.toBeNull();
+    expect(hinweis.textContent).toContain("Korrigieren");
+
+    await act(async () => infoKnopf.click());
+    expect(el.querySelector('[data-testid="coach-info"]')).toBeNull();
+  });
 });

@@ -11,7 +11,7 @@
 //! [`feed`]: only text and https addresses get past it.
 
 mod auswahl;
-mod feed;
+pub(crate) mod feed;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

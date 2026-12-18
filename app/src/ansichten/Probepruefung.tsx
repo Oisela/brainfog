@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Dialog } from "../design/Dialog";
+import { istAltGr } from "../layout/tastatur";
 import { useTutorBelegen } from "../tutor/frei/belegt";
 import {
   ausschnittSetzen,
@@ -785,6 +786,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
     // Bubble phase on `document` runs before the shell's listener on `window`;
     // stopping propagation keeps the shell's shortcuts out of this full-screen mode.
     function onKey(e: globalThis.KeyboardEvent) {
+      if (istAltGr(e)) return;
       const a = aktionen.current;
       const strg = e.ctrlKey || e.metaKey;
       if (e.repeat && (e.key === " " || e.key === "Enter")) {

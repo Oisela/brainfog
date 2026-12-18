@@ -1,3 +1,4 @@
+import type { Whiteboard } from "../../../typen/Whiteboard";
 import { blaetter } from "../api";
 import { whiteboardOeffnen, whiteboardsListe } from "../brett/api";
 import { chat } from "../brett/chat";
@@ -164,14 +165,14 @@ export async function oeffneLektionEinstieg(opts: {
 }
 
 /** Looks up the newest open Vault lesson or exercise whiteboard for the Tutor start card (#1877). */
-export async function findeOffenenTutorVorschlag(): Promise<{
+export async function findeOffenenTutorVorschlag(vorgeladen?: Whiteboard[]): Promise<{
   id: string;
   titel: string;
   cortex: string | null;
   ablauf: "lektion" | "uebung";
 } | null> {
   try {
-    const liste = await whiteboardsListe();
+    const liste = vorgeladen ?? (await whiteboardsListe());
     const sortiert = [...liste].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt)).slice(0, 5);
     for (const w of sortiert) {
       const st = await lektionApi.stand(w.id).catch(() => null);

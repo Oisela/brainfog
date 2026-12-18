@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { chat } from "../../brett/chat";
 import { hoereFeedbackAnfragen, setzeAnfragenZurueck } from "../../feedback/anfrage";
+import { passendGemacht } from "../../feedback/bilder";
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import { fokussiereTutorFeld, legeVor, oeffneTutorLeiste, sendeAnTutor, setzeTutorAnfragenZurueck, tutorHoertZu } from "../anfrage";
 import { BEFEHLE } from "../befehle";
@@ -43,6 +44,10 @@ const STUNDE: Stunde = {
 };
 const stundeStart = vi.hoisted(() => vi.fn());
 vi.mock("../../steuerung/api", () => ({ stundeStart }));
+vi.mock("../../feedback/bilder", async (orig) => {
+  const m = await orig<typeof import("../../feedback/bilder")>();
+  return { ...m, passendGemacht: vi.fn(m.passendGemacht) };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -2196,5 +2201,149 @@ describe("Hans' bar", () => {
     // CSS must not hide the "Neuer Chat" button inside the docked side column.
     const css = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
     expect(css).toContain(":not(.hans-neu-chat)");
+  });
+
+  it("grows the empty frei-feld to its wrapped placeholder and re-measures on width resize (#2433)", async () => {
+    let roCallback: ResizeObserverCallback | null = null;
+    const origRO = globalThis.ResizeObserver;
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+    let breite = 420;
+    await zeige();
+    const ta = feld();
+    // Narrow column (<= 320 px): placeholder wraps to two rows (56 px); wide column fits in one row (32 px).
+    Object.defineProperty(ta, "clientWidth", { configurable: true, get: () => breite });
+    Object.defineProperty(ta, "clientHeight", { configurable: true, value: 32 });
+    Object.defineProperty(ta, "scrollHeight", {
+      configurable: true,
+      get: () => (ta.value === ta.placeholder && breite <= 320 ? 56 : 32),
+    });
+    try {
+      // Wide column: single row fits, no inline override needed.
+      await tippe("x");
+      await tippe("");
+      expect(ta.style.height).toBe("");
+
+      // Narrowing the window / sidebar triggers ResizeObserver and expands the empty field to fit the placeholder.
+      breite = 317;
+      await act(async () => {
+        roCallback?.([], {} as ResizeObserver);
+      });
+      expect(ta.value).toBe("");
+      expect(ta.style.height).toBe("56px");
+      expect(ta.style.overflowY).toBe("hidden");
+
+      // Typing a short single-line input shrinks back to 32 px; clearing expands again to 56 px.
+      await tippe("x");
+      expect(ta.style.height).toBe("32px");
+      await tippe("");
+      expect(ta.value).toBe("");
+      expect(ta.style.height).toBe("56px");
+    } finally {
+      globalThis.ResizeObserver = origRO;
+      delete (ta as unknown as Record<string, unknown>).clientWidth;
+      delete (ta as unknown as Record<string, unknown>).clientHeight;
+      delete (ta as unknown as Record<string, unknown>).scrollHeight;
+    }
+  });
+
+  it("pastes a screenshot into frei-feld, shows a removable thumbnail, and submits image payload (#2458)", async () => {
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    await zeige();
+    const ta = feld();
+
+    const datei = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "screenshot.png", { type: "image/png" });
+    const pasteEvent = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, "clipboardData", {
+      value: {
+        getData: () => "",
+        items: [{ kind: "file", type: "image/png", getAsFile: () => datei }],
+      },
+    });
+
+    await act(async () => {
+      ta.dispatchEvent(pasteEvent);
+    });
+    expect(pasteEvent.defaultPrevented).toBe(true);
+
+    // Wait for FileReader to finish and thumbnail to appear.
+    await vi.waitFor(() => {
+      expect(box.querySelectorAll('[data-testid="frei-bilder"] img')).toHaveLength(1);
+    });
+    expect(box.querySelector('[data-testid="frei-bilder"] img')?.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+
+    // Removing the thumbnail clears the attachment strip.
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="frei-bilder"] button')?.click();
+    });
+    expect(box.querySelector('[data-testid="frei-bilder"]')).toBeNull();
+
+    // Paste again and submit without text: Send button is enabled, payload contains image, strip clears after send.
+    const pasteEvent2 = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent2, "clipboardData", {
+      value: {
+        getData: () => "",
+        items: [{ kind: "file", type: "image/png", getAsFile: () => datei }],
+      },
+    });
+    await act(async () => {
+      ta.dispatchEvent(pasteEvent2);
+    });
+    await vi.waitFor(() => {
+      expect(box.querySelectorAll('[data-testid="frei-bilder"] img')).toHaveLength(1);
+    });
+
+    const sendenKnopf = box.querySelector<HTMLButtonElement>(".hans-senden")!;
+    expect(sendenKnopf.disabled).toBe(false);
+    await act(async () => {
+      sendenKnopf.click();
+    });
+
+    expect(frageSpy).toHaveBeenCalledTimes(1);
+    const [gesendeteFrage, , , gesendeteBilder] = frageSpy.mock.calls[0];
+    expect(gesendeteFrage.trim().length).toBeGreaterThan(0);
+    expect(gesendeteBilder).toHaveLength(1);
+    expect(gesendeteBilder![0].medientyp).toBe("image/png");
+    expect(gesendeteBilder![0].daten.length).toBeGreaterThan(0);
+    expect(box.querySelector('[data-testid="frei-bilder"]')).toBeNull();
+  });
+
+  it("scales large pasted screenshots via passendGemacht and shows a 2 MB hint when scaling fails (#2458)", async () => {
+    const skaliert = "data:image/jpeg;base64,S0xFSU4=";
+    vi.mocked(passendGemacht).mockResolvedValueOnce(skaliert);
+    await zeige();
+    const ta = feld();
+
+    const datei = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "hidpi.png", { type: "image/png" });
+    const paste1 = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste1, "clipboardData", {
+      value: { getData: () => "", items: [{ kind: "file", type: "image/png", getAsFile: () => datei }] },
+    });
+    await act(async () => {
+      ta.dispatchEvent(paste1);
+    });
+    await vi.waitFor(() => {
+      expect(box.querySelector('[data-testid="frei-bilder"] img')?.getAttribute("src")).toBe(skaliert);
+    });
+
+    vi.mocked(passendGemacht).mockRejectedValueOnce(new Error("zu groß, auch verkleinert"));
+    const paste2 = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste2, "clipboardData", {
+      value: { getData: () => "", items: [{ kind: "file", type: "image/png", getAsFile: () => datei }] },
+    });
+    await act(async () => {
+      ta.dispatchEvent(paste2);
+    });
+    await vi.waitFor(() => {
+      expect(box.textContent).toContain("Bild zu groß, auch verkleinert");
+    });
+    expect(box.querySelectorAll('[data-testid="frei-bilder"] img')).toHaveLength(1);
   });
 });

@@ -180,7 +180,7 @@ fn ist_numerisches_label(label: &str) -> bool {
     label.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn oeffentlicher_host(host_port: &str) -> bool {
+pub(crate) fn oeffentlicher_host(host_port: &str) -> bool {
     let (host, in_klammern) = if let Some(rest) = host_port.strip_prefix('[') {
         let Some((ip, _)) = rest.split_once(']') else {
             return false;
@@ -270,7 +270,7 @@ pub(crate) fn klartext(roh: &str, max_zeichen: usize) -> String {
 }
 
 /// Controls and the marks that reorder or hide text: a title must read as what it is.
-fn unsichtbar(c: char) -> bool {
+pub(crate) fn unsichtbar(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
@@ -347,7 +347,7 @@ fn tag_name(innen: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn entitaeten(text: &str) -> String {
+pub(crate) fn entitaeten(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find('&') {

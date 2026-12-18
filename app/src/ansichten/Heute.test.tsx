@@ -86,7 +86,7 @@ vi.mock("../tag/api", () => ({
       geschafft: [],
       dazugekommen: { anfaenge_allein: 0, durchgerechnet_allein: 0, karten: 3, themen_neu: 0, lektionen_fertig: 0 },
       morgen_tag: "2026-11-27",
-      morgen_auswahl: [],
+      morgen_auswahl: zustand.heute?.dein_tag.filter((p) => !p.erledigt) ?? [],
       morgen_vorschlag: [],
     }),
     checkoutAbschliessen: async () => ({}),
@@ -588,6 +588,38 @@ describe("Heute: Check-in und Check-out (0.8.20, S1)", () => {
     await act(async () => knopf("Doch noch kurz rein").click());
     expect(wurzel.querySelector('[data-testid="bis-morgen"]')).toBeNull();
     expect(wurzel.querySelector('[data-testid="home-tag"]')).not.toBeNull();
+  });
+
+  it("reloads Home state after ticking off a task in check-out on both cancel and finish (FB2467)", async () => {
+    basisZustand();
+    mitPlan();
+    zustand.heute!.dein_tag.push(punkt("P-9", "Notizen ordnen", null));
+    await zeige();
+    const geladenVorher = zustand.geladen;
+    expect(licht("WSP-Vortrag üben").hasAttribute("data-an")).toBe(false);
+    expect(licht("Notizen ordnen").hasAttribute("data-an")).toBe(false);
+
+    // Tick off P-3 in check-out step 2, then cancel back to Home.
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="schluss-fuer-heute"]')!.click());
+    await act(async () => knopf("Weiter").click());
+    await act(async () => knopf("Weiter").click());
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('button[aria-label="„WSP-Vortrag üben“ als erledigt abhaken"]')!.click());
+    await act(async () => knopf("Zurück").click());
+    await act(async () => knopf("Zurück").click());
+    await act(async () => knopf("Zurück").click());
+    expect(zustand.geladen).toBeGreaterThan(geladenVorher);
+    expect(licht("WSP-Vortrag üben").hasAttribute("data-an")).toBe(true);
+
+    // Tick off P-9 in check-out step 2, finish, and re-enter Home via "Doch noch kurz rein".
+    const geladenNachAbbruch = zustand.geladen;
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="schluss-fuer-heute"]')!.click());
+    await act(async () => knopf("Weiter").click());
+    await act(async () => knopf("Weiter").click());
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('button[aria-label="„Notizen ordnen“ als erledigt abhaken"]')!.click());
+    await act(async () => knopf("Fertig, bis morgen").click());
+    await act(async () => knopf("Doch noch kurz rein").click());
+    expect(zustand.geladen).toBeGreaterThan(geladenNachAbbruch);
+    expect(licht("Notizen ordnen").hasAttribute("data-an")).toBe(true);
   });
 
   it("opens Home again after a restart even when check-out already took place (4. 12.)", async () => {

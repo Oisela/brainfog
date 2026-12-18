@@ -361,19 +361,25 @@ describe("Explorer", () => {
     const a = api();
     a.herunterladen.mockRejectedValueOnce({
       schritt: "drive",
-      text: "dial tcp: no such host",
-      ursache: "kein_netz",
-      grund: "Keine Verbindung zum Internet.",
-      schritt_danach: "Verbindung prüfen und erneut versuchen.",
+      text: "Kein Google-Drive-Befehl eingerichtet.",
+      ursache: "unbekannt",
+      grund: "Auf diesem Gerät ist kein Google-Drive-Befehl eingerichtet.",
+      schritt_danach: "In Einstellungen › Dateien prüfen oder die Datei direkt über Google Drive laden.",
     });
     await render(a);
     await klick(knopf("T3"));
     await klick(knopf("fehlt.pdf"));
     await klick(knopf("Jetzt laden"));
 
-    const inhalt = wurzel.querySelector(".explorer-inhalt")?.textContent ?? "";
-    expect(inhalt).toContain("Keine Verbindung zum Internet.");
-    expect(inhalt).toContain("Verbindung prüfen und erneut versuchen.");
+    const inhalt = wurzel.querySelector(".explorer-inhalt")!;
+    expect(inhalt.textContent).toContain("Auf diesem Gerät ist kein Google-Drive-Befehl eingerichtet.");
+    const link = inhalt.querySelector<HTMLAnchorElement>("a[href='#einstellungen/dateien']")!;
+    expect(link).not.toBeNull();
+    expect(link.textContent).toBe("Einstellungen › Dateien");
+    const details = inhalt.querySelector<HTMLDetailsElement>("details.explorer-abgleich-details")!;
+    expect(details).not.toBeNull();
+    expect(details.open).toBe(false);
+    expect(details.querySelector("pre")?.textContent).toContain("Kein Google-Drive-Befehl eingerichtet.");
   });
 
   it("opens a plain Markdown file in the editor and saves exactly what was typed", async () => {
@@ -672,6 +678,33 @@ describe("Explorer", () => {
     expect(details.open).toBe(false);
     expect(details.querySelector("summary")?.textContent).toBe("Details");
     expect(details.querySelector("pre")?.textContent).toContain("Job for rclone-gdrive-bisync.service failed");
+
+    a.abgleichen.mockResolvedValueOnce({
+      zeit: "2026-11-13T10:02:00",
+      neu: [],
+      fehler: [
+        {
+          schritt: "drive",
+          text: "Befehl „systemctl“ nicht gefunden",
+          ursache: "unbekannt",
+          grund: "Der eingestellte Google-Drive-Befehl wurde auf diesem Gerät nicht gefunden.",
+          schritt_danach: "In Einstellungen › Dateien prüfen oder das Feld leeren.",
+        },
+      ],
+      gedaechtnis_aus: null,
+      zeiten: [],
+    });
+    await klick(knopf("Erneut versuchen"));
+    const befehlFehlt = wurzel.querySelector("[data-testid=abgleich-fehler]")!;
+    expect(befehlFehlt.querySelector(".explorer-abgleich-grund")?.textContent).toBe(
+      "Der eingestellte Google-Drive-Befehl wurde auf diesem Gerät nicht gefunden.",
+    );
+    expect(befehlFehlt.querySelector<HTMLAnchorElement>("a[href='#einstellungen/dateien']")?.textContent).toBe(
+      "Einstellungen › Dateien",
+    );
+    const befehlDetails = befehlFehlt.querySelector<HTMLDetailsElement>("details.explorer-abgleich-details")!;
+    expect(befehlDetails.open).toBe(false);
+    expect(befehlDetails.querySelector("pre")?.textContent).toContain("Befehl „systemctl“ nicht gefunden");
   });
 
   /** Opens the right-click menu of the tree row holding `name`. */

@@ -5,6 +5,7 @@
 // spot he is repairing right now.
 
 import { lies, schreib } from "../einstellungen/speicher";
+import { istAltGr } from "../layout/tastatur";
 import type { SchreibArt } from "../../../typen/SchreibArt";
 import type { SchreibKlasse } from "../../../typen/SchreibKlasse";
 import type { SchreibMarke } from "../../../typen/SchreibMarke";
@@ -243,6 +244,9 @@ export function merkeNeinTaste(t: Taste): void {
 }
 
 /** Whether a key event is the jump key. Also by the typed char: some keyboards report another code. */
-export function istSprung(e: Pick<KeyboardEvent, "code" | "key" | "ctrlKey" | "metaKey" | "altKey">, t: Taste): boolean {
-  return (e.code === t.code || e.key === t.label) && !e.ctrlKey && !e.metaKey && !e.altKey;
+export function istSprung(
+  e: Pick<KeyboardEvent, "code" | "key" | "ctrlKey" | "metaKey" | "altKey"> & { getModifierState?: (keyArg: "AltGraph") => boolean },
+  t: Taste,
+): boolean {
+  return (e.code === t.code || e.key === t.label) && !e.ctrlKey && !e.metaKey && !e.altKey && !istAltGr(e);
 }

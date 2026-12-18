@@ -798,7 +798,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     // Direct button works even when no "Ohne Cortex" row exists yet.
     const direkt = dialog()!.querySelector<HTMLButtonElement>(".wb-neu-ohne")!;
     expect(direkt).not.toBeNull();
-    expect(direkt.textContent).toMatch(/ohne cortex/i);
+    expect(direkt.textContent?.trim()).toBe("Leeres Whiteboard ohne Cortex erstellen");
     await act(async () => direkt.click());
     expect(invoke).toHaveBeenCalledWith("whiteboard_anlegen", { cortex: "" });
     expect(dialog()).toBeNull();

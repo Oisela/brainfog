@@ -81,6 +81,7 @@ fn felder_der_art(art: &str) -> Option<&'static [&'static str]> {
             "ausschnitte",
         ],
         "pdf" => &["x", "y", "b", "h", "ziel", "seite", "markiere"],
+        "web" => &["x", "y", "b", "h", "url", "titel"],
         "gruppe" => &["x", "y", "b", "h", "titel"],
         "ausschnitt" => &["x", "y", "b", "h", "quelle", "seite", "bereich", "text"],
         "bild" => &["x", "y", "b", "h", "pfad", "text"],
@@ -427,6 +428,16 @@ pub enum Form {
     /// fixed ID, so renaming or filing the file keeps the tile.
     Notiz {
         ziel: String,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// A web page in reader mode on the board (0.9, RW1): `url` is a public http(s) address;
+    /// optional `titel` is shown immediately before or without a fetch.
+    Web {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
         #[serde(flatten)]
         rahmen: Rahmen,
     },
@@ -1396,6 +1407,17 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
             rahmen(r)?;
             if ziel.parse::<Id>().is_err() {
                 return Err(format!("`ziel` „{ziel}“ ist keine ID (ULID)."));
+            }
+        }
+        Form::Web {
+            url,
+            titel,
+            rahmen: r,
+        } => {
+            rahmen(r)?;
+            crate::web_kachel::pruefe_url(url).map_err(|e| e.to_string())?;
+            if let Some(t) = titel {
+                laenge("titel", t, 0, MAX_KASTEN_TITEL)?;
             }
         }
         Form::Gruppe { titel, rahmen: r } => {

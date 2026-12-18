@@ -237,6 +237,41 @@ fn gemini_models_have_their_own_safe_prices_and_dated_variants_match() {
             aus: 2.50
         }
     );
+    assert_eq!(
+        preis("gemini-helium"),
+        Preis {
+            ein: 1.50,
+            aus: 7.50
+        }
+    );
+    assert_eq!(
+        preis("gemini-helium-2026-12-01"),
+        Preis {
+            ein: 1.50,
+            aus: 7.50
+        }
+    );
+}
+
+#[test]
+fn gemini_helium_pricing_cache_read_and_context_metadata() {
+    assert_eq!(kontext_tokens("gemini-helium"), Some(1_000_000));
+    assert_eq!(kontext_tokens("gemini-helium-2026-12-01"), Some(1_000_000));
+    assert_eq!(kontext_tokens("unbekannt"), None);
+
+    assert!((cache_lesen_preis("gemini-helium") - 0.075).abs() < 1e-12);
+    assert!((cache_lesen_preis("gemini-helium-2026-12-01") - 0.075).abs() < 1e-12);
+    // Other models keep the default 10 % of input price.
+    assert!((cache_lesen_preis("gemini-4-argon") - 0.40).abs() < 1e-12);
+
+    let v = Verbrauch {
+        tokens_ein: 1_000_000,
+        tokens_aus: 1_000_000,
+        tokens_cache_lesen: Some(1_000_000),
+        ..Verbrauch::default()
+    };
+    assert!((v.kosten_usd("gemini-helium") - (1.50 + 7.50 + 0.075)).abs() < 1e-9);
+    assert!((v.kosten_usd("gemini-helium-2026-12-01") - (1.50 + 7.50 + 0.075)).abs() < 1e-9);
 }
 
 #[test]

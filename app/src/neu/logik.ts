@@ -23,12 +23,68 @@ type Daten = Readonly<Record<string, readonly Neuigkeit[]>>;
  */
 export const OFFEN_KEY = "lern.neuOffen";
 
+/** Per device: the newest app version whose automatic "Was ist neu" popup was already dismissed. */
+export const GESEHEN_KEY = "lern.neuGesehenVersion";
+
 export function gemerktOffen(): boolean {
   return lies(OFFEN_KEY) === "1";
 }
 
 export function merkeOffen(offen: boolean): void {
   schreib(OFFEN_KEY, offen ? "1" : "0");
+}
+
+export function geseheneVersion(): string | null {
+  return lies(GESEHEN_KEY);
+}
+
+export function merkeGeseheneVersion(version: string): void {
+  schreib(GESEHEN_KEY, version);
+}
+
+/**
+ * Returns the release to show in the automatic update popup, or `null` if this version was already
+ * seen, is not newer than the last seen one, or has no bundled entries.
+ */
+export function sollPopupZeigen(
+  aktuell: string | null,
+  gesehen: string | null,
+  daten: Daten = NEUIGKEITEN,
+): Ausgabe | null {
+  if (!aktuell || parseVersion(aktuell) === null) return null;
+  const eintraege = daten[aktuell];
+  if (!eintraege || eintraege.length === 0) return null;
+  if (gesehen !== null) {
+    if (gesehen === aktuell) return null;
+    const cmp = compareVersions(aktuell, gesehen);
+    if (cmp !== null && cmp <= 0) return null;
+  }
+  return { version: aktuell, eintraege };
+}
+
+/** Splits release entries into highlighted features (including legacy entries without `art`) and bug fixes. */
+export function teileNachArt(eintraege: readonly Neuigkeit[]): { features: Neuigkeit[]; bugs: Neuigkeit[] } {
+  const features: Neuigkeit[] = [];
+  const bugs: Neuigkeit[] = [];
+  for (const n of eintraege) {
+    if (n.art === "bug") bugs.push(n);
+    else features.push(n);
+  }
+  return { features, bugs };
+}
+
+/** Normalizes a relative asset path for `medien`, rejecting external URLs or path traversal. */
+export function medienUrl(pfad: string | undefined): string | null {
+  if (!pfad) return null;
+  const sauber = pfad.trim();
+  if (!sauber || sauber.includes("..") || /^[a-z][a-z0-9+.-]*:/i.test(sauber) || sauber.startsWith("//")) {
+    return null;
+  }
+  return sauber.startsWith("/") ? sauber : `/${sauber}`;
+}
+
+export function istGif(pfad: string): boolean {
+  return /\.gif([?#].*)?$/i.test(pfad);
 }
 
 /** Every entry with a valid version and at least one line, newest first. */

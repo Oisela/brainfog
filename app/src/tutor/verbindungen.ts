@@ -14,6 +14,14 @@ export interface Verbindung {
   [weiter: string]: unknown;
 }
 
+export interface FallbackEinstellungen {
+  reihenfolge?: string[];
+  kostenpflichtig_erlauben?: boolean;
+  max_tages_usd?: number | null;
+  max_monats_usd?: number | null;
+  [weiter: string]: unknown;
+}
+
 export interface Verbindungen {
   schema: string;
   verbindungen: Verbindung[];
@@ -25,7 +33,13 @@ export interface Verbindungen {
     vorbereiten_aufwand?: string;
     [weiter: string]: unknown;
   };
+  fallback?: FallbackEinstellungen;
   [weiter: string]: unknown;
+}
+
+/** Whether calls on this connection cost money per call (API keys), unlike flat-rate subscriptions. */
+export function istKostenpflichtig(v: Verbindung): boolean {
+  return v.art !== "claude-abo" && v.art !== "openai-abo";
 }
 
 /** The keychain entry correction, generated exams, sheets and the lesson panel read as well. */
@@ -165,5 +179,8 @@ export function ohne(daten: Verbindungen, id: string): Verbindungen {
   const frei = daten.tutoren.frei === id ? erste : daten.tutoren.frei;
   const gefuehrt = daten.tutoren.gefuehrt === id ? undefined : daten.tutoren.gefuehrt;
   const vorbereiten = daten.tutoren.vorbereiten === id ? undefined : daten.tutoren.vorbereiten;
-  return { ...daten, verbindungen, tutoren: { ...daten.tutoren, frei, gefuehrt, vorbereiten } };
+  const fallback = daten.fallback?.reihenfolge
+    ? { ...daten.fallback, reihenfolge: daten.fallback.reihenfolge.filter((x) => x !== id) }
+    : daten.fallback;
+  return { ...daten, verbindungen, tutoren: { ...daten.tutoren, frei, gefuehrt, vorbereiten }, fallback };
 }

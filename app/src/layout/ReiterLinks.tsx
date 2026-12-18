@@ -9,6 +9,7 @@ import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import { APP_WOERTERBUCH, ORTE_EN, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { fordereFeedbackAn } from "../feedback/anfrage";
+import { antwortenHinweis, beobachteAntworten, ungeleseneAntwortenStand } from "../feedback/antworten";
 import { KontextMenue } from "../explorer/KontextMenue";
 import "../explorer/explorer.css";
 import "./reiter-links.css";
@@ -36,6 +37,8 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const offen = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
+  const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
+  const antwortHinweis = antwortenHinweis(ungelesen.length, sprache === "en");
   const [verlauf, setVerlauf] = useState<Whiteboard[]>([]);
   useEffect(() => {
     let aus = false;
@@ -108,8 +111,21 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
         );
       })}
       {/* Feedback sits with the settings (8. 12.), no longer in the header. */}
-      <button type="button" className="reiter-ort" title={t("Feedback (Strg+Umschalt+M)", "Feedback (Ctrl+Shift+M)")} aria-label={t("Feedback", ORTE_EN.feedback)} onClick={() => fordereFeedbackAn()}>
+      <button
+        type="button"
+        className="reiter-ort"
+        data-aktion="feedback"
+        data-ungelesen={antwortHinweis ? "" : undefined}
+        title={
+          antwortHinweis
+            ? `${t("Feedback", ORTE_EN.feedback)} – ${antwortHinweis} (${t("Strg+Umschalt+M", "Ctrl+Shift+M")})`
+            : t("Feedback (Strg+Umschalt+M)", "Feedback (Ctrl+Shift+M)")
+        }
+        aria-label={antwortHinweis ? `${t("Feedback", ORTE_EN.feedback)} (${antwortHinweis})` : t("Feedback", ORTE_EN.feedback)}
+        onClick={() => fordereFeedbackAn()}
+      >
         <SymbolBild name="feedback" />
+        {antwortHinweis && <span className="feedback-antwort-punkt" aria-hidden="true" />}
       </button>
     </div>
   );

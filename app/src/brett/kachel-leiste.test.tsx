@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL } from "./beispiel";
 import { BrettAbspielen } from "./BrettAbspielen";
-import { dateiname } from "./KachelLeiste";
+import { dateiname, ueberDemNamen } from "./KachelLeiste";
 import { faerbe, textNeu, werkzeug } from "./werkzeug";
 import { setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -50,6 +50,18 @@ describe("Farbe und Text als Ereignis", () => {
   it("names the file a tile shows, with its ending", () => {
     expect(dateiname(BILD)).toBe("Strahlengang.png");
     expect(dateiname(GRAPH)).toBeUndefined();
+  });
+
+  it("lifts the floating bar cleanly above the file name of note, pdf and image tiles at every zoom (#2436)", () => {
+    const NOTIZ: BrettLiegend = { art: "notiz", id: "N", ziel: "N1", x: 0, y: 0, b: 26, h: 14, wer: "ich" };
+    const PDF = { art: "pdf", id: "P", ziel: "P1", x: 0, y: 0, b: 26, h: 14, wer: "ich" } as unknown as BrettLiegend;
+    for (const k of [0.4, 0.5, 0.8, 1, 1.5, 2]) {
+      // `.kachel-datei` sits up to 36*k screen px above the tile top; `.kachel-leiste` adds 24 px base lift (--s6).
+      for (const el of [NOTIZ, PDF, BILD]) {
+        expect(24 + ueberDemNamen(el, k)).toBeGreaterThanOrEqual(36 * k + 8);
+      }
+      expect(ueberDemNamen(GRAPH, k)).toBe(0);
+    }
   });
 });
 
@@ -235,5 +247,38 @@ describe("Leiste über der gewählten Kachel", () => {
     feld.value = "deins";
     await act(async () => feld.blur());
     expect(aendern.mock.calls.map((c) => c[0])).toEqual([{ art: "brett_aendere", wer: "ich", id: "EIGEN", felder: { text: "deins" } }]);
+  });
+
+  it("positions the floating bar above a selected note tile's file name (#2436)", async () => {
+    const NOTIZ: BrettLiegend = { art: "notiz", id: "NOTIZ", ziel: "N1", x: 10, y: 20, b: 26, h: 14, wer: "ich" };
+    const zahl = (n: HTMLElement, k: "left" | "top" | "width" | "height") => parseFloat(n.style[k]) || 0;
+    const eigenschaften = {
+      offsetLeft: (n: HTMLElement) => zahl(n, "left"),
+      offsetTop: (n: HTMLElement) => zahl(n, "top"),
+      offsetWidth: (n: HTMLElement) => zahl(n, "width") || 260,
+      offsetHeight: (n: HTMLElement) => zahl(n, "height") || 140,
+    };
+    const vorher = Object.keys(eigenschaften).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eigenschaften)) {
+      Object.defineProperty(HTMLElement.prototype, k, {
+        configurable: true,
+        get(this: HTMLElement) {
+          return f(this);
+        },
+      });
+    }
+    try {
+      await zeige({ ...STAND, elemente: [NOTIZ] });
+      await tippe(stueck("NOTIZ"));
+      const [, y, k] = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([\d.]+)\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)!.slice(1).map(Number);
+      const erwartetOben = 200 * k + y - ueberDemNamen(NOTIZ, k);
+      expect(parseFloat(leiste()!.style.top)).toBeCloseTo(erwartetOben);
+      expect(ueberDemNamen(NOTIZ, k)).toBeGreaterThan(0);
+    } finally {
+      for (const [k, d] of vorher) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
   });
 });

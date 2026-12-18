@@ -7,7 +7,7 @@ import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
-import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
+import { dateiname, KachelLeiste, mitRahmen, ueberDemNamen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
@@ -19,7 +19,7 @@ import { meldeKisten } from "../buehne/zustand";
 import { obersterDialog } from "../design/Dialog";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
-import { istTextfeld } from "../layout/tastatur";
+import { istAltGr, istTextfeld } from "../layout/tastatur";
 import { legeVor } from "../tutor/anfrage";
 import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilder";
 import { ladeBild, ohnePrefix } from "../feedback/screenshot";
@@ -27,7 +27,7 @@ import { tempo } from "./tempo";
 import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen } from "./ausweichen";
-import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
+import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, webKachel, type GruppeEl } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
 import type { Datei } from "../../../typen/Datei";
@@ -64,7 +64,7 @@ type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [nu
 const ANSCHLUSS_SEITEN: Seite[] = ["oben", "rechts", "unten", "links"];
 /** Screen pixels around a docking point within which letting go docks the arrow there. */
 const DOCK_RADIUS = 28;
-const VERBINDUNGS_KACHELN = new Set([...KACHEL, "notiz", "brett"]);
+const VERBINDUNGS_KACHELN = new Set([...KACHEL, "notiz", "brett", "web"]);
 const anschluesse = ({ x, y, b, h }: Kiste): [number, number][] =>
   [[x + b / 2, y], [x + b, y + h / 2], [x + b / 2, y + h], [x, y + h / 2]];
 /** WebKit throws `NotFoundError` when `setPointerCapture` is called on a synthetic or ended pointer. */
@@ -499,7 +499,15 @@ export function BrettFlaeche({
         // Nor with what a drag shows: after release the tile stays there until the new state comes,
         // and that state measured with it put the frame off by the drag (test 29. 11., R3).
         const [zx, zy, zb, zh] = imZug.current ? zugDelta(imZug.current, elemente.find((e) => e.id === id)) : [0, 0, 0, 0];
-        let k = { x: n.offsetLeft - dx - zx, y: n.offsetTop - dy - zy, b: n.offsetWidth - zb, h: n.offsetHeight - zh };
+        // During a `.weicht` CSS transition, offsetLeft/offsetTop report mid-flight pixels; use target inline left/top so kisten/titles never stick at the old spot (#2449).
+        const links = weichtRef.current ? parseFloat(n.style.left) : Number.NaN;
+        const oben = weichtRef.current ? parseFloat(n.style.top) : Number.NaN;
+        let k = {
+          x: (Number.isNaN(links) ? n.offsetLeft : links) - dx - zx,
+          y: (Number.isNaN(oben) ? n.offsetTop : oben) - dy - zy,
+          b: n.offsetWidth - zb,
+          h: n.offsetHeight - zh,
+        };
         // An arrow's label stands outside its box: the frame of its sketch has to hold it (test Z1b, api-14).
         const marke = n.querySelector(":scope > .brett-pfeil-text")?.getBoundingClientRect();
         const r = marke && n.getBoundingClientRect();
@@ -676,7 +684,7 @@ export function BrettFlaeche({
     return { ...da, x: k.x + zx / EINHEIT, y: k.y + zy / EINHEIT, b: (k.b ?? box.b) + zb / EINHEIT, ...h } as BrettLiegend;
   };
   // `id`: he writes his text anew from the bar (0.8.9, A1).
-  const [entwurf, setEntwurf] = useState<{ x: number; y: number; text?: string; formel?: boolean; id?: string; gruppe?: boolean } | null>(null);
+  const [entwurf, setEntwurf] = useState<{ x: number; y: number; text?: string; formel?: boolean; web?: boolean; id?: string; gruppe?: boolean } | null>(null);
   const abbruchEntwurf = useRef(false);
   useEffect(() => {
     abbruchEntwurf.current = false;
@@ -704,6 +712,8 @@ export function BrettFlaeche({
     setUeberlappenRoh(an);
   };
   const [weicht, setWeicht] = useState(false);
+  const weichtRef = useRef(false);
+  weichtRef.current = weicht;
   const weichtTimer = useRef<number | null>(null);
   useEffect(() => () => {
     if (weichtTimer.current !== null) window.clearTimeout(weichtTimer.current);
@@ -985,8 +995,8 @@ export function BrettFlaeche({
     tipp.current = tippe && reihe && kachel ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, kachel, zeile: Number(reihe.dataset.zeile) } : null;
     if (wz === "radierer") return radiere(e, true);
     const ziel = (e.target as Element).closest<HTMLElement>("[data-id]");
-    // Keep a double click on a note or a whiteboard tile targeted at its tile, even while the pointer is captured.
-    const fang = wz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard") ? ziel : raum.current;
+    // Keep a double click on a note, whiteboard, or image tile targeted at its tile, even while the pointer is captured.
+    const fang = wz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard, .brett-bild") ? ziel : raum.current;
     fangeZeiger(fang, e.pointerId);
     druck.current = wz === "schieben" && aendern ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, id: ziel?.dataset.id ?? null } : null;
     if (wz === "stift" || wz === "zeigen" || (wz === "verbinden" && ziel)) {
@@ -1180,7 +1190,7 @@ export function BrettFlaeche({
           weichtTimer.current = window.setTimeout(() => {
             weichtTimer.current = null;
             setWeicht(false);
-          }, 400);
+          }, 150);
         }
       }
       const ev = e.type !== "pointerup" ? null
@@ -1203,7 +1213,7 @@ export function BrettFlaeche({
   useEffect(() => {
     if (!aendern) return;
     const beimZurueck = (e: globalThis.KeyboardEvent) => {
-      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "z") return;
+      if (e.defaultPrevented || istAltGr(e) || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "z") return;
       if (istTextfeld(e.target) || obersterDialog() || !raum.current?.isConnected) return;
       e.preventDefault();
       werkzeug.zurueck(zurueckRef.current.id, zurueckRef.current.aendern!).catch((f) => setFehler(String(f)));
@@ -1238,6 +1248,7 @@ export function BrettFlaeche({
       }
       return kachel ? entferne(kachel) : loescheVerbindung();
     }
+    if (istAltGr(e)) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && aendern) {
       e.preventDefault();
       werkzeug.zurueck(stand.id, aendern).catch((f) => setFehler(String(f)));
@@ -1385,6 +1396,7 @@ export function BrettFlaeche({
             { name: "Karte hinzufügen", symbol: "plus", aus: !aendern || !stand.cortex, titel: stand.cortex ? undefined : "Nur auf einem Whiteboard mit Cortex", tu: () => karteHier(x, y) },
             { name: "Notiz / MD-Datei hinzufügen", symbol: "notizen", aus: !aendern, tu: suche("notiz", "Notiz / MD-Datei") },
             { name: "PDF / Bild hinzufügen", symbol: "anhang", aus: !aendern, tu: suche("medien", "PDF / Bild") },
+            { name: "Webseite / Link", symbol: "verbindung", aus: !aendern, tu: () => setEntwurf({ x, y, web: true }) },
             { name: "Gruppe erstellen", symbol: "ordner", aus: !aendern, tu: () => schreibe(gruppeLegen(neueId(), [], x, y)) },
           ],
         },
@@ -1519,13 +1531,31 @@ export function BrettFlaeche({
   // the whole board each frame (audit 0.6, finding 1: 244 instead of 29 ms).
   const raster = rasterStil(kam);
 
+  const zoomZurueck = () => {
+    const { x, y, b, h } = groesse();
+    setze((k) => zoomUm(k, 1 / k.k, x + b / 2, y + h / 2));
+  };
   const steuerung = (
     // Captured, so "Zum Tutor" below can follow again after it.
     <div className="brett-steuerung" role="toolbar" aria-label="Ansicht des Bretts" onClickCapture={() => folge(false)}>
       <button type="button" aria-label="Verkleinern" onClick={() => zoomMitte(0.8)}>
         −
       </button>
-      <span ref={zoomTextRef} className="brett-zoom">
+      <span
+        ref={zoomTextRef}
+        className="brett-zoom"
+        role="button"
+        tabIndex={0}
+        title="Auf 100 % zurücksetzen"
+        aria-label="Auf 100 % zurücksetzen"
+        onClick={zoomZurueck}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            zoomZurueck();
+          }
+        }}
+      >
         {Math.round(kam.k * 100)} %
       </span>
       <button type="button" aria-label="Vergrößern" onClick={() => zoomMitte(1.25)}>
@@ -1738,7 +1768,7 @@ export function BrettFlaeche({
             </svg>
           )}
           {entwurf && (() => {
-            const mehrzeilig = !entwurf.formel && !entwurf.gruppe;
+            const mehrzeilig = !entwurf.formel && !entwurf.gruppe && !entwurf.web;
             const fokusAufBrett = () => {
               abbruchEntwurf.current = true;
               raum.current?.focus({ preventScroll: true });
@@ -1754,9 +1784,17 @@ export function BrettFlaeche({
                   ? titelNeu(alt as unknown as GruppeEl, text)
                   : alt && alt.art === "text"
                     ? textNeu(alt, text)
-                    : entwurf.formel
-                      ? eigeneFormel(text, entwurf.x, entwurf.y, neueId())
-                      : eigenerText(text, entwurf.x, entwurf.y, neueId());
+                    : entwurf.web
+                      ? webKachel(text, entwurf.x, entwurf.y, neueId())
+                      : entwurf.formel
+                        ? eigeneFormel(text, entwurf.x, entwurf.y, neueId())
+                        : eigenerText(text, entwurf.x, entwurf.y, neueId());
+              if (!alt && entwurf.web && text.trim() && !ev) {
+                setFehler("Bitte eine gültige http- oder https-Adresse eingeben.");
+                setEntwurf({ ...entwurf, text });
+                if (vonEnter) feld.focus();
+                return;
+              }
               // Never a LaTeX error on the whiteboard: his formula is checked before it appears, like the tutor's.
               if (!alt && entwurf.formel && ev && gesetzt("\\displaystyle " + (ev.element as { formel: string }).formel.slice(1, -1), "keins") === null) {
                 setFehler("Diese Formel lässt sich nicht setzen. Sieh das LaTeX noch einmal durch.");
@@ -1792,8 +1830,8 @@ export function BrettFlaeche({
             };
             const gemeinsam = {
               className: "brett-eigen",
-              "aria-label": entwurf.gruppe ? "Titel der Gruppe" : entwurf.formel ? "Eigene Formel in LaTeX" : "Eigener Text",
-              placeholder: entwurf.formel ? "LaTeX, Enter setzt die Formel" : entwurf.gruppe ? "Titel der Gruppe" : "Text, Enter legt ihn, Shift+Enter Zeilenumbruch",
+              "aria-label": entwurf.gruppe ? "Titel der Gruppe" : entwurf.web ? "Webseite / Link (URL)" : entwurf.formel ? "Eigene Formel in LaTeX" : "Eigener Text",
+              placeholder: entwurf.web ? "https://…, Enter legt die Web-Kachel" : entwurf.formel ? "LaTeX, Enter setzt die Formel" : entwurf.gruppe ? "Titel der Gruppe" : "Text, Enter legt ihn, Shift+Enter Zeilenumbruch",
               autoFocus: true,
               defaultValue: entwurf.text,
               style: { left: entwurf.x, top: entwurf.y },
@@ -1852,7 +1890,7 @@ export function BrettFlaeche({
             el={kachel}
             links={(leisteBei.x + leisteBei.b / 2) * kam.k + kam.x}
             // The file name above the tile grows with the zoom, the bar does not: it steps above the name.
-            oben={(skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste).y : leisteBei.y) * kam.k + kam.y - (dateiname(kachel) ? Math.max(0, 30 * kam.k - 24) : 0)}
+            oben={(skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste).y : leisteBei.y) * kam.k + kam.y - ueberDemNamen(kachel, kam.k)}
             entferne={() => entferne(kachel)}
             zoome={() => {
               folge(false);

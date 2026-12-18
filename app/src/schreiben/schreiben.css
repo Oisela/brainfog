@@ -199,6 +199,27 @@
 .coach-name {
   font-weight: 600;
 }
+/* #2445: visible correction trigger and unobtrusive help toggle in the coach bar. */
+.coach-korrigieren {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+  color: var(--accent);
+  font-weight: 600;
+}
+.coach-info-knopf {
+  min-width: 1.5rem;
+  padding-inline: var(--s1);
+  color: var(--muted);
+  font-weight: 600;
+}
+.coach-zeile:has(> .coach-info) {
+  flex-wrap: wrap;
+}
+.coach-info {
+  flex: 1 0 100%;
+  padding-top: var(--s1);
+  border-top: 1px solid var(--rule);
+  white-space: normal;
+}
 .coach-legende {
   display: inline-flex;
   gap: var(--s1) var(--s3);

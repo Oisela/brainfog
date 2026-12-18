@@ -583,6 +583,18 @@
 .notiz-blatt > * {
   max-width: 46rem;
 }
+/* #2442: centered A4 page layout with clean padding and comfortable reading width. */
+.notiz-blatt[data-a4] {
+  width: min(720px, 100% - 2 * var(--s4));
+  margin: var(--s3) auto var(--s8);
+  padding: clamp(var(--s5), 5vw, var(--s12)) clamp(var(--s4), 6vw, var(--s12));
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+}
+.notiz-blatt[data-a4] > * {
+  max-width: 68ch;
+}
 .notiz-blatt > * + * {
   margin-top: var(--s2);
 }

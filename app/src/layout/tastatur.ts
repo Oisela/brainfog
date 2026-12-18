@@ -7,6 +7,27 @@ export interface Taste {
   metaKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
+  getModifierState?: (keyArg: "AltGraph") => boolean;
+}
+
+/**
+ * True when AltGr (AltGraph) is active — including Windows where AltGr is reported as Ctrl+Alt
+ * (`ctrlKey && altKey`) to type `@`, `€`, `{`, `}`, `[`, `]`, `\`, `~`, `|` on DE/AT/CH layouts (#2466).
+ */
+export function istAltGr(
+  e: Pick<Taste, "ctrlKey" | "altKey" | "getModifierState"> & { key?: string },
+): boolean {
+  if (e.key === "AltGraph") return true;
+  if (e.ctrlKey && e.altKey) return true;
+  // On Linux/X11/Wayland AltGr sets AltGraph without altKey/ctrlKey; `!e.altKey` also avoids
+  // happy-dom's getModifierState("AltGraph") quirk that aliases altKey.
+  return !e.altKey && typeof e.getModifierState === "function" && e.getModifierState("AltGraph");
+}
+
+/** Matches `buchstabe` by `key`, falling back to `code` only for non-ASCII Option output (e.g. Mac), never overriding QWERTZ letters. */
+function istBuchstabeTaste(e: Taste & { code?: string }, buchstabe: string, code: string): boolean {
+  const k = e.key.toLowerCase();
+  return k === buchstabe || (!/^[a-z]$/.test(k) && e.code === code);
 }
 
 export type Aktion =
@@ -32,14 +53,13 @@ export const ZIFFERN: Record<string, AnsichtId> = {
 
 /** Alt+↑/↓ walks the history of the tutor window (`buehne/Buehne`): -1 back, 1 on. */
 export function verlaufSchritt(e: Taste): -1 | 1 | null {
-  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return null;
+  if (istAltGr(e) || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return null;
   return e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : null;
 }
 
 /** Alt+Z shows what the tutor wants to show while the learner was busy (`buehne/Buehne`). */
 export function istZeigenTaste(e: Taste & { code?: string }): boolean {
-  // `code` as a fallback: on a Mac Option+Z gives "Ω" in `key`.
-  return e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key.toLowerCase() === "z" || e.code === "KeyZ");
+  return !istAltGr(e) && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && istBuchstabeTaste(e, "z", "KeyZ");
 }
 
 /** A key typed here is text, not a shortcut. */
@@ -48,13 +68,13 @@ export function istTextfeld(el: EventTarget | null): boolean {
 }
 
 /** Alt+T opens or closes the tutor bar and jumps into its field. */
-export function istTutorTaste(e: Pick<Taste, "key" | "altKey" | "ctrlKey" | "metaKey">): boolean {
-  return e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "t";
+export function istTutorTaste(e: Pick<Taste, "key" | "altKey" | "ctrlKey" | "metaKey" | "getModifierState">): boolean {
+  return !istAltGr(e) && e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "t";
 }
 
-/** Alt+Shift+M drops a timestamped mark during voice feedback (#2251). */
+/** Alt+K drops a timestamped mark during voice feedback (#2251; avoids Alt+Shift which switches Windows keyboard layout, #2466). */
 export function istMarkeTaste(e: Taste & { code?: string }): boolean {
-  return e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key.toLowerCase() === "m" || e.code === "KeyM");
+  return !istAltGr(e) && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && istBuchstabeTaste(e, "k", "KeyK");
 }
 
 /**
@@ -62,6 +82,7 @@ export function istMarkeTaste(e: Taste & { code?: string }): boolean {
  * `fokusEnde` is only a fallback: views that use Esc themselves call preventDefault first.
  */
 export function aktionFuer(t: Taste): Aktion | null {
+  if (istAltGr(t)) return null;
   const strg = t.ctrlKey || t.metaKey;
   if (strg && !t.altKey) {
     if (!t.shiftKey && t.key in ZIFFERN) return { art: "ansicht", id: ZIFFERN[t.key] };
