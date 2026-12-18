@@ -80,11 +80,24 @@ export interface AbgleichHinweis {
   details?: string;
 }
 
-function einstellungenZiel(fehler: Abgleich["fehler"]): "dateien" | "daten" | undefined {
-  if (fehler.some((f) => f.ursache === "ordner_fehlt" || (f.ursache === "anmeldung_abgelaufen" && f.schritt !== "gedaechtnis"))) {
+export function einstellungenZiel(fehler: Abgleich["fehler"]): "dateien" | "daten" | undefined {
+  if (
+    fehler.some(
+      (f) =>
+        f.ursache === "ordner_fehlt" ||
+        (f.ursache === "anmeldung_abgelaufen" && f.schritt !== "gedaechtnis") ||
+        f.schritt_danach.includes("Einstellungen › Dateien"),
+    )
+  ) {
     return "dateien";
   }
-  if (fehler.some((f) => f.ursache === "anmeldung_abgelaufen" && f.schritt === "gedaechtnis")) {
+  if (
+    fehler.some(
+      (f) =>
+        (f.ursache === "anmeldung_abgelaufen" && f.schritt === "gedaechtnis") ||
+        f.schritt_danach.includes("Einstellungen › Daten"),
+    )
+  ) {
     return "daten";
   }
   return undefined;
