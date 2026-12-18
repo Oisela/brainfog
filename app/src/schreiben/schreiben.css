@@ -211,6 +211,9 @@
   color: var(--muted);
   font-weight: 600;
 }
+.coach-zeile:has(> .coach-info) {
+  flex-wrap: wrap;
+}
 .coach-info {
   flex: 1 0 100%;
   padding-top: var(--s1);
