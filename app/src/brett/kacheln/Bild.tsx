@@ -3,6 +3,7 @@ import type { BrettElement } from "../../../../typen/BrettElement";
 import { useBildUrl } from "../../bild/Abbildung";
 import { BildDialog, bildKlasse } from "../../bild/BildDialog";
 import { dateiname } from "../../bild/bild";
+import { werkzeug } from "../werkzeug";
 import "./bild.css";
 
 type BildEl = Extract<BrettElement, { art: "bild" }>;
@@ -19,7 +20,7 @@ export function BildKachel({ el, style }: { el: BildEl; style: CSSProperties }) 
       data-id={el.id}
       style={style}
       onDoubleClick={(e) => {
-        if (lage.art !== "da") return;
+        if (werkzeug.wahl() !== "schieben" || lage.art !== "da") return;
         e.stopPropagation();
         setGross(true);
       }}

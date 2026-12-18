@@ -183,6 +183,24 @@ describe("Whiteboard-Paket FB2449 (#2449, #2450, #2451, #2459)", () => {
     expect(document.querySelector(".bild-dialog")).toBeNull();
   });
 
+  it("#2450: captures pointer on the image tile itself and ignores double-click outside schieben tool", async () => {
+    const kachel = stueck("BILD1");
+    const kachelFang = vi.fn();
+    const raumFang = vi.fn();
+    kachel.setPointerCapture = kachelFang;
+    raum().setPointerCapture = raumFang;
+
+    await zeiger(kachel, "pointerdown", 120, 120);
+    expect(kachelFang).toHaveBeenCalledWith(1);
+    expect(raumFang).not.toHaveBeenCalled();
+
+    await act(async () => {
+      werkzeug.setze("radierer");
+      kachel.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    expect(document.querySelector(".bild-dialog")).toBeNull();
+  });
+
   it("#2451: harmonized, readable default sizes for new PDF, Markdown, whiteboard, web, and image tiles", () => {
     const notiz = dateiKachel("notiz", "N1", 0, 0, "n1").element as { b: number; h: number };
     const pdf = dateiKachel("pdf", "P1", 0, 0, "p1").element as { b: number; h: number };

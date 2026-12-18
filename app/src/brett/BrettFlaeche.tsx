@@ -995,8 +995,8 @@ export function BrettFlaeche({
     tipp.current = tippe && reihe && kachel ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, kachel, zeile: Number(reihe.dataset.zeile) } : null;
     if (wz === "radierer") return radiere(e, true);
     const ziel = (e.target as Element).closest<HTMLElement>("[data-id]");
-    // Keep a double click on a note or a whiteboard tile targeted at its tile, even while the pointer is captured.
-    const fang = wz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard") ? ziel : raum.current;
+    // Keep a double click on a note, whiteboard, or image tile targeted at its tile, even while the pointer is captured.
+    const fang = wz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard, .brett-bild") ? ziel : raum.current;
     fangeZeiger(fang, e.pointerId);
     druck.current = wz === "schieben" && aendern ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, id: ziel?.dataset.id ?? null } : null;
     if (wz === "stift" || wz === "zeigen" || (wz === "verbinden" && ziel)) {
