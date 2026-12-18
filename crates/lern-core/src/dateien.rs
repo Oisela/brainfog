@@ -2023,9 +2023,10 @@ fn auf_platte(v: &Vault, vault: Id, datei: Id) -> Result<(PathBuf, String)> {
 
 /// Canonical path of a known regular file inside a Datei-Vault on this device.
 /// Rejects missing files ("kommt noch"), symlinks, and any path outside the vault.
+/// Strips Windows `\\?\` verbatim prefixes so OS openers and external programs accept the path.
 pub fn datei_pfad(v: &Vault, vault: Id, datei: Id) -> Result<PathBuf> {
     let (pfad, _) = auf_platte(v, vault, datei)?;
-    Ok(pfad)
+    Ok(ohne_verbatim(&pfad))
 }
 
 /// The bytes of a known file (a PDF to show), up to [`crate::pdf::MAX_BYTES`].
@@ -4337,9 +4338,10 @@ ExecStart=/usr/bin/rclone bisync \\
         let k_pdf = nach_pfad(&v, vault_id)["T3/Blatt 5.pdf"].kennung;
 
         let echt = datei_pfad(&v, vault_id, k_pdf).unwrap();
+        assert!(!echt.to_string_lossy().starts_with(r"\\?\"));
         assert_eq!(
             echt,
-            std::fs::canonicalize(drive.path().join("T3/Blatt 5.pdf")).unwrap()
+            ohne_verbatim(&std::fs::canonicalize(drive.path().join("T3/Blatt 5.pdf")).unwrap())
         );
         // Unknown file or unknown vault must be rejected.
         assert!(datei_pfad(&v, vault_id, Id::new()).is_err());

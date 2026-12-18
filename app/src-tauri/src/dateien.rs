@@ -992,8 +992,10 @@ mod tests {
         let datei = with_vault(&state, |v| baum_von(v, vault)).unwrap().dateien[0].kennung;
 
         let pfad = datei_pfad_von(&state, vault, datei).unwrap();
+        assert!(pfad.is_absolute());
+        assert!(!pfad.to_string_lossy().starts_with(r"\\?\"));
         assert_eq!(
-            pfad,
+            std::fs::canonicalize(&pfad).unwrap(),
             std::fs::canonicalize(ordner.join("T3/Blatt.pdf")).unwrap()
         );
         assert!(datei_pfad_von(&state, vault, Id::new()).is_err());
