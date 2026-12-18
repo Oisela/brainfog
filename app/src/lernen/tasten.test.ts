@@ -97,4 +97,27 @@ describe("spielerTaste", () => {
     expect(spielerTaste(taste("Enter", { ctrlKey: true }), { ...imSchritt, imTextfeld: true })).toBeNull();
     expect(spielerTaste(taste("Escape", { shiftKey: true }), imSchritt)).toBeNull();
   });
+
+  it("never intercepts Windows AltGr (Ctrl+Alt) or AltGraph special characters (#2466)", () => {
+    const zeile = { ...imSchritt, haengerZeile: true };
+    for (const [key, code] of [
+      ["@", "KeyQ"],
+      ["€", "KeyE"],
+      ["{", "Digit7"],
+      ["[", "Digit8"],
+      ["]", "Digit9"],
+      ["}", "Digit0"],
+      ["\\", "Minus"],
+      ["~", "BracketRight"],
+      ["|", "IntlBackslash"],
+    ]) {
+      expect(spielerTaste({ ...taste(key, { ctrlKey: true, altKey: true }), code }, zeile)).toBeNull();
+      expect(
+        spielerTaste(
+          { ...taste(key), code, getModifierState: (m: string) => m === "AltGraph" },
+          zeile,
+        ),
+      ).toBeNull();
+    }
+  });
 });

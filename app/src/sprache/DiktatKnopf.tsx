@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { SymbolBild } from "../design/SymbolBild";
+import { istAltGr } from "../layout/tastatur";
 import { hashFuer } from "../einstellungen/seiten";
 import { fehltModell, sprachAufnahme, type Aufnahme, type AufnahmeZustand } from "./aufnahme";
 import { fuegeInFeldEin } from "./einfuegen";
@@ -9,8 +10,8 @@ import { MikrofonPegel } from "./MikrofonPegel";
 import "./sprache.css";
 
 /** Alt+D like Alt+T for the tutor: Strg+D and friends belong to the system or the fields. */
-export function istDiktatTaste(e: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; repeat: boolean }): boolean {
-  return e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && e.key.toLowerCase() === "d";
+export function istDiktatTaste(e: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; repeat: boolean; getModifierState?: (keyArg: "AltGraph") => boolean }): boolean {
+  return !istAltGr(e) && e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && e.key.toLowerCase() === "d";
 }
 
 export function useAufnahme(aufnahme: Aufnahme): AufnahmeZustand {

@@ -1,21 +1,22 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { aktionFuer, istMarkeTaste, istTutorTaste, istZeigenTaste, verlaufSchritt, wendeAn, ZIFFERN, type ShellZustand, type Taste } from "./tastatur";
+import { aktionFuer, istAltGr, istMarkeTaste, istTutorTaste, istZeigenTaste, verlaufSchritt, wendeAn, ZIFFERN, type ShellZustand, type Taste } from "./tastatur";
 
 function taste(key: string, mods: Partial<Taste> = {}): Taste {
   return { key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods };
 }
 
 describe("aktionFuer", () => {
-  it("recognizes Alt+Shift+M as the voice-feedback mark shortcut without conflicting with Alt+M or Ctrl+Shift+M", () => {
-    expect(istMarkeTaste(taste("M", { altKey: true, shiftKey: true }))).toBe(true);
-    expect(istMarkeTaste(taste("m", { altKey: true, shiftKey: true }))).toBe(true);
-    expect(istMarkeTaste({ ...taste("Â", { altKey: true, shiftKey: true }), code: "KeyM" })).toBe(true);
+  it("recognizes Alt+K as the voice-feedback mark shortcut without using Alt+Shift (Windows layout switch) or conflicting with Alt+M / Ctrl+Shift+M (#2466)", () => {
+    expect(istMarkeTaste(taste("k", { altKey: true }))).toBe(true);
+    expect(istMarkeTaste(taste("K", { altKey: true }))).toBe(true);
+    expect(istMarkeTaste({ ...taste("˚", { altKey: true }), code: "KeyK" })).toBe(true);
+    expect(istMarkeTaste(taste("M", { altKey: true, shiftKey: true }))).toBe(false);
     expect(istMarkeTaste(taste("m", { altKey: true }))).toBe(false);
     expect(istMarkeTaste(taste("M", { ctrlKey: true, shiftKey: true }))).toBe(false);
-    expect(istMarkeTaste(taste("M", { altKey: true, shiftKey: true, ctrlKey: true }))).toBe(false);
-    expect(istMarkeTaste(taste("m"))).toBe(false);
+    expect(istMarkeTaste(taste("k", { altKey: true, ctrlKey: true }))).toBe(false);
+    expect(istMarkeTaste(taste("k"))).toBe(false);
   });
   it("recognizes Alt+T as the tutor shortcut", () => {
     expect(istTutorTaste(taste("t", { altKey: true }))).toBe(true);
@@ -23,9 +24,11 @@ describe("aktionFuer", () => {
     expect(istTutorTaste(taste("t"))).toBe(false);
     expect(istTutorTaste(taste("t", { altKey: true, ctrlKey: true }))).toBe(false);
   });
-  it("knows the keys of the tutor window", () => {
+  it("knows the keys of the tutor window and respects QWERTZ layout", () => {
     expect(istZeigenTaste(taste("z", { altKey: true }))).toBe(true);
     expect(istZeigenTaste({ ...taste("Ω", { altKey: true }), code: "KeyZ" })).toBe(true);
+    // On DE/AT/CH QWERTZ keyboards, physical KeyZ is the Y key: Alt+Y must not fire Alt+Z (#2466).
+    expect(istZeigenTaste({ ...taste("y", { altKey: true }), code: "KeyZ" })).toBe(false);
     expect(istZeigenTaste(taste("z"))).toBe(false);
     expect(istZeigenTaste(taste("z", { altKey: true, ctrlKey: true }))).toBe(false);
     expect(verlaufSchritt(taste("ArrowUp", { altKey: true }))).toBe(-1);
@@ -83,6 +86,38 @@ describe("aktionFuer", () => {
     expect(aktionFuer(taste("f", { ctrlKey: true }))).toBeNull();
     expect(aktionFuer(taste("1", { ctrlKey: true, altKey: true }))).toBeNull();
     expect(aktionFuer(taste("0", { ctrlKey: true }))).toBeNull();
+  });
+
+  it("detects Windows AltGr (Ctrl+Alt) and AltGraph and never intercepts DE/AT/CH special chars (#2466)", () => {
+    const mitAltGraph = (key: string, mods: Partial<Taste> = {}): Taste => ({
+      ...taste(key, mods),
+      getModifierState: (m: string) => m === "AltGraph",
+    });
+
+    expect(istAltGr(taste("@", { ctrlKey: true, altKey: true }))).toBe(true);
+    expect(istAltGr(mitAltGraph("@"))).toBe(true);
+    expect(istAltGr(taste("AltGraph"))).toBe(true);
+    expect(istAltGr(taste("o", { ctrlKey: true }))).toBe(false);
+    expect(istAltGr(taste("t", { altKey: true }))).toBe(false);
+
+    const sonderzeichen = ["@", "€", "{", "}", "[", "]", "\\", "~", "|", "µ"];
+    for (const z of sonderzeichen) {
+      const winAltGr = taste(z, { ctrlKey: true, altKey: true });
+      const altGraph = mitAltGraph(z);
+      for (const ev of [winAltGr, altGraph]) {
+        expect(aktionFuer(ev)).toBeNull();
+        expect(istTutorTaste(ev)).toBe(false);
+        expect(istZeigenTaste(ev)).toBe(false);
+        expect(istMarkeTaste(ev)).toBe(false);
+        expect(verlaufSchritt(ev)).toBeNull();
+      }
+    }
+    // Even if a browser reports AltGraph alongside a letter/digit key or Ctrl+Alt:
+    expect(aktionFuer(mitAltGraph("1", { ctrlKey: true }))).toBeNull();
+    expect(aktionFuer(mitAltGraph("o", { ctrlKey: true }))).toBeNull();
+    expect(istTutorTaste(mitAltGraph("t", { ctrlKey: true, altKey: true }))).toBe(false);
+    expect(istZeigenTaste(mitAltGraph("z", { ctrlKey: true, altKey: true }))).toBe(false);
+    expect(istMarkeTaste(mitAltGraph("k", { ctrlKey: true, altKey: true }))).toBe(false);
   });
 });
 

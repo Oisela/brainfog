@@ -57,7 +57,7 @@ export function SprachFeedbackAnzeige({ sf = sprachFeedback }: { sf?: typeof spr
           </span>
           <MikrofonPegel />
           <button type="button" onClick={() => sf.marke()}>
-            Marke{z.marken ? ` (${z.marken})` : ""} <kbd>Alt+⇧+M</kbd>
+            Marke{z.marken ? ` (${z.marken})` : ""} <kbd>Alt+K</kbd>
           </button>
           <button type="button" className="primaer" onClick={() => void sf.stoppe()}>
             Stopp

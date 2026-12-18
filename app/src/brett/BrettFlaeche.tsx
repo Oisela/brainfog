@@ -19,7 +19,7 @@ import { meldeKisten } from "../buehne/zustand";
 import { obersterDialog } from "../design/Dialog";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
-import { istTextfeld } from "../layout/tastatur";
+import { istAltGr, istTextfeld } from "../layout/tastatur";
 import { legeVor } from "../tutor/anfrage";
 import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilder";
 import { ladeBild, ohnePrefix } from "../feedback/screenshot";
@@ -1203,7 +1203,7 @@ export function BrettFlaeche({
   useEffect(() => {
     if (!aendern) return;
     const beimZurueck = (e: globalThis.KeyboardEvent) => {
-      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "z") return;
+      if (e.defaultPrevented || istAltGr(e) || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "z") return;
       if (istTextfeld(e.target) || obersterDialog() || !raum.current?.isConnected) return;
       e.preventDefault();
       werkzeug.zurueck(zurueckRef.current.id, zurueckRef.current.aendern!).catch((f) => setFehler(String(f)));
@@ -1238,6 +1238,7 @@ export function BrettFlaeche({
       }
       return kachel ? entferne(kachel) : loescheVerbindung();
     }
+    if (istAltGr(e)) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && aendern) {
       e.preventDefault();
       werkzeug.zurueck(stand.id, aendern).catch((f) => setFehler(String(f)));

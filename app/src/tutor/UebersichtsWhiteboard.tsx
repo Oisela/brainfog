@@ -4,6 +4,7 @@ import { EINHEIT } from "../brett/geometrie";
 import { Text } from "../brett/karten";
 import { eigenerText } from "../brett/stand";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
+import { istAltGr } from "../layout/tastatur";
 import { eigeneFormel, strich, type Werkzeug } from "../brett/werkzeug";
 import { strukturBus, type WbNotiz, type WbPfeil, type WbSpur } from "./strukturBus";
 
@@ -290,6 +291,7 @@ export function UebersichtsWhiteboard({
   // Esc resets tool back to pointer (Brainfog standard)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (istAltGr(e)) return;
       if (e.key === "Escape") setWerkzeug("schieben");
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         const tag = (e.target as HTMLElement | null)?.tagName;

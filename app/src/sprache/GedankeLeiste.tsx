@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { istAltGr } from "../layout/tastatur";
 import { sprachAufnahme, type Aufnahme } from "./aufnahme";
 import { schreibtText, SpracheFehler, useAufnahme, useLaufzeit } from "./DiktatKnopf";
 import { GEDANKE, gedanken as standardGedanken, type Gedanken } from "./gedanke";
@@ -7,8 +8,8 @@ import "./sprache.css";
 /** How long "Gesammelt" stays: long enough to click, short enough not to stay in the way. */
 const MELDUNG_MS = 8000;
 
-export function istGedankeTaste(e: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; repeat: boolean }): boolean {
-  return e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && e.key.toLowerCase() === "g";
+export function istGedankeTaste(e: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; repeat: boolean; getModifierState?: (keyArg: "AltGraph") => boolean }): boolean {
+  return !istAltGr(e) && e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && e.key.toLowerCase() === "g";
 }
 
 interface Props {

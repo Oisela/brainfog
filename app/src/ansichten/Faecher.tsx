@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNachVerlauf } from "./nachVerlauf";
+import { istAltGr } from "../layout/tastatur";
 import {
   altpruefungen,
   blaetter as blaetterLesen,
@@ -543,7 +544,7 @@ export function FachAnsicht({
     if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
     if (bearbeiten) {
       // Alt+↑/↓ moves the topic of the focused row; plain arrows stay with the text fields.
-      if (!e.altKey || !aktuell) return;
+      if (!e.altKey || istAltGr(e) || !aktuell) return;
       const id = (e.target as HTMLElement).closest<HTMLElement>("[data-thema]")?.dataset.thema;
       const i = aktuell.themen.findIndex((t) => t.id === id);
       if (i < 0) return;
