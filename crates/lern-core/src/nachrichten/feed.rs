@@ -264,7 +264,7 @@ pub(super) fn reiner_text(roh: &str) -> String {
 }
 
 /// Controls and the marks that reorder or hide text: a title must read as what it is.
-fn unsichtbar(c: char) -> bool {
+pub(crate) fn unsichtbar(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
@@ -341,7 +341,7 @@ fn tag_name(innen: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn entitaeten(text: &str) -> String {
+pub(crate) fn entitaeten(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find('&') {

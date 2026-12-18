@@ -338,6 +338,8 @@ fn entferne_kommentare(html: &str) -> String {
 
 /// Removes `<script>`, `<style>`, `<noscript>`, `<svg>`, `<nav>`, `<footer>`, `<header>`,
 /// `<aside>`, `<iframe>`, and `<form>` blocks (case-insensitive, with nesting depth).
+/// `<script>` and `<style>` are scanned as HTML5 raw-text elements so `<` inside JS/CSS
+/// cannot swallow the closing tag.
 fn entferne_rauschen(html: &str) -> String {
     const RAUSCH_TAGS: &[&str] = &[
         "script", "style", "noscript", "svg", "nav", "footer", "header", "aside", "iframe", "form",
@@ -369,6 +371,10 @@ fn entferne_rauschen(html: &str) -> String {
                         RAUSCH_TAGS.iter().find(|&&t| name.eq_ignore_ascii_case(t))
                     {
                         if !selbst_zu {
+                            if matches!(treffer, "script" | "style") {
+                                i = finde_raw_ende(html, tag_ende, treffer);
+                                continue;
+                            }
                             gesperrter_tag = Some(treffer);
                             tiefe = 1;
                         }
@@ -390,6 +396,31 @@ fn entferne_rauschen(html: &str) -> String {
         i += ch.len_utf8();
     }
     out
+}
+
+fn finde_raw_ende(html: &str, ab: usize, tag: &str) -> usize {
+    let bytes = html.as_bytes();
+    let nadel = tag.as_bytes();
+    let mut i = ab;
+    while i + 2 + nadel.len() <= bytes.len() {
+        if bytes[i] == b'<'
+            && bytes[i + 1] == b'/'
+            && bytes[i + 2..i + 2 + nadel.len()].eq_ignore_ascii_case(nadel)
+        {
+            let nach = i + 2 + nadel.len();
+            if bytes
+                .get(nach)
+                .is_some_and(|b| *b == b'>' || *b == b'/' || b.is_ascii_whitespace())
+            {
+                if let Some(rel_gt) = bytes[nach..].iter().position(|&b| b == b'>') {
+                    return nach + rel_gt + 1;
+                }
+                return bytes.len();
+            }
+        }
+        i += 1;
+    }
+    bytes.len()
 }
 
 /// Prefers `<main>` or `<article>` when present and non-empty, else `<body>`, else the full HTML.
@@ -455,7 +486,7 @@ fn extrahiere_absaetze(html: &str) -> Vec<WebAbschnitt> {
                         None
                     };
                     if let Some(art) = art {
-                        if let Some((innen_ende, nach_zu)) = finde_schliessend(html, tag_ende, name)
+                        if let Some((innen_ende, nach_zu)) = finde_block_ende(html, tag_ende, name)
                         {
                             let text = reiner_text(&html[tag_ende..innen_ende]);
                             if !text.is_empty() && ergebnis.last().is_none_or(|v| v.text != text) {
@@ -505,13 +536,111 @@ fn ist_absatz_tag(name: &str) -> bool {
     )
 }
 
-fn finde_schliessend(html: &str, ab: usize, ziel: &str) -> Option<(usize, usize)> {
+fn ist_p_begrenzer(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "p" | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "div"
+            | "section"
+            | "article"
+            | "main"
+            | "ul"
+            | "ol"
+            | "li"
+            | "blockquote"
+            | "pre"
+            | "table"
+            | "hr"
+            | "figure"
+            | "dl"
+            | "address"
+    )
+}
+
+fn ist_inline_tag(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "a" | "abbr"
+            | "b"
+            | "bdi"
+            | "bdo"
+            | "br"
+            | "cite"
+            | "code"
+            | "data"
+            | "dfn"
+            | "em"
+            | "i"
+            | "kbd"
+            | "mark"
+            | "q"
+            | "s"
+            | "samp"
+            | "small"
+            | "span"
+            | "strong"
+            | "sub"
+            | "sup"
+            | "time"
+            | "u"
+            | "var"
+            | "wbr"
+    )
+}
+
+/// Finds the end of a block element. For HTML5 elements with optional closing tags (`<p>`, `<li>`),
+/// stops implicitly at the next sibling block tag, closing parent tag, or end of input.
+fn finde_block_ende(html: &str, ab: usize, ziel: &str) -> Option<(usize, usize)> {
     let bytes = html.as_bytes();
+    let ist_p = ziel.eq_ignore_ascii_case("p");
+    let ist_li = ziel.eq_ignore_ascii_case("li");
     let mut i = ab;
     let mut tiefe: usize = 1;
+    let mut listen_tiefe: usize = 0;
+
     while i < bytes.len() {
         if bytes[i] == b'<' {
             if let Some((tag_ende, schliessend, selbst_zu, name)) = lese_tag(html, i) {
+                if ist_p {
+                    if schliessend && name.eq_ignore_ascii_case("p") {
+                        return Some((i, tag_ende));
+                    }
+                    if (!schliessend && ist_p_begrenzer(name))
+                        || (schliessend && !ist_inline_tag(name))
+                    {
+                        return Some((i, i));
+                    }
+                    i = tag_ende;
+                    continue;
+                }
+                if ist_li {
+                    if name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol") {
+                        if schliessend {
+                            if listen_tiefe == 0 {
+                                return Some((i, i));
+                            }
+                            listen_tiefe -= 1;
+                        } else if !selbst_zu {
+                            listen_tiefe += 1;
+                        }
+                        i = tag_ende;
+                        continue;
+                    }
+                    if listen_tiefe == 0 && name.eq_ignore_ascii_case("li") {
+                        return if schliessend {
+                            Some((i, tag_ende))
+                        } else {
+                            Some((i, i))
+                        };
+                    }
+                    i = tag_ende;
+                    continue;
+                }
                 if name.eq_ignore_ascii_case(ziel) {
                     if schliessend {
                         tiefe -= 1;
@@ -528,7 +657,11 @@ fn finde_schliessend(html: &str, ab: usize, ziel: &str) -> Option<(usize, usize)
         }
         i += 1;
     }
-    None
+    if ist_p || ist_li {
+        Some((bytes.len(), bytes.len()))
+    } else {
+        None
+    }
 }
 
 fn erstes_element_text(html: &str, ziel: &str) -> Option<String> {
@@ -677,20 +810,23 @@ fn attribut(tag: &str, gesucht: &str) -> Option<String> {
             }
         }
         if name.eq_ignore_ascii_case(gesucht) {
-            return Some(entitaeten(wert));
+            return Some(crate::nachrichten::feed::entitaeten(wert));
         }
     }
     None
 }
 
 fn reiner_text(roh: &str) -> String {
-    let text = entitaeten(&ohne_tags(roh));
+    let text = crate::nachrichten::feed::entitaeten(&ohne_tags(roh));
     let mut sauber = String::with_capacity(text.len());
     for wort in text.split_whitespace() {
         if !sauber.is_empty() {
             sauber.push(' ');
         }
-        sauber.extend(wort.chars().filter(|c| !unsichtbar(*c)));
+        sauber.extend(
+            wort.chars()
+                .filter(|c| !crate::nachrichten::feed::unsichtbar(*c)),
+        );
     }
     sauber
 }
@@ -710,71 +846,6 @@ fn ohne_tags(roh: &str) -> String {
         }
     }
     out
-}
-
-fn entitaeten(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(pos) = rest.find('&') {
-        out.push_str(&rest[..pos]);
-        let nach = &rest[pos + 1..];
-        let Some(ende) = nach.find(';').filter(|&e| e <= 10) else {
-            out.push('&');
-            rest = nach;
-            continue;
-        };
-        let code = &nach[..ende];
-        if let Some(c) = ersetze_entitaet(code) {
-            out.push(c);
-            rest = &nach[ende + 1..];
-        } else {
-            out.push('&');
-            rest = nach;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn ersetze_entitaet(code: &str) -> Option<char> {
-    match code {
-        "amp" => Some('&'),
-        "lt" => Some('<'),
-        "gt" => Some('>'),
-        "quot" => Some('"'),
-        "apos" => Some('\''),
-        "nbsp" => Some(' '),
-        "ndash" => Some('–'),
-        "mdash" => Some('—'),
-        "hellip" => Some('…'),
-        "auml" => Some('ä'),
-        "ouml" => Some('ö'),
-        "uuml" => Some('ü'),
-        "Auml" => Some('Ä'),
-        "Ouml" => Some('Ö'),
-        "Uuml" => Some('Ü'),
-        "szlig" => Some('ß'),
-        _ => {
-            let zahl = code.strip_prefix('#')?;
-            let n = if let Some(hex) = zahl.strip_prefix('x').or_else(|| zahl.strip_prefix('X')) {
-                u32::from_str_radix(hex, 16).ok()?
-            } else {
-                zahl.parse::<u32>().ok()?
-            };
-            char::from_u32(n)
-        }
-    }
-}
-
-fn unsichtbar(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{FEFF}'
-        )
 }
 
 fn kuerze(text: &str, max_zeichen: usize) -> String {
@@ -999,5 +1070,63 @@ mod tests {
             })
         );
         assert_eq!(by_ext.titel, "skript.PDF");
+    }
+
+    #[test]
+    fn raw_text_script_and_style_with_less_than_do_not_swallow_page_content() {
+        let html = br#"<html><head><title>JS-Seite</title></head><body>
+          <script>if(a<b){const s="<div>";}</script>
+          <style>a > b { content: "<x"; }</style>
+          <main><p>Inhalt</p></main>
+        </body></html>"#;
+
+        let inhalt =
+            extrahiere_webseite("https://example.org/js", Some("text/html"), html).unwrap();
+        assert_eq!(inhalt.lesetext, "Inhalt");
+        assert_eq!(
+            inhalt.absaetze,
+            vec![WebAbschnitt {
+                art: WebAbschnittArt::Absatz,
+                text: "Inhalt".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn extracts_unclosed_html5_paragraphs_and_list_items() {
+        let html = br#"<html><body><main>
+          <h1>Titel</h1>
+          <p>Erster Absatz mit <strong>Betonung</strong>
+          <p>Zweiter Absatz
+          <ul><li>Punkt eins<li>Punkt zwei</ul>
+        </main></body></html>"#;
+
+        let inhalt =
+            extrahiere_webseite("https://example.org/html5", Some("text/html"), html).unwrap();
+        assert_eq!(
+            inhalt.absaetze,
+            vec![
+                WebAbschnitt {
+                    art: WebAbschnittArt::Ueberschrift,
+                    text: "Titel".into(),
+                },
+                WebAbschnitt {
+                    art: WebAbschnittArt::Absatz,
+                    text: "Erster Absatz mit Betonung".into(),
+                },
+                WebAbschnitt {
+                    art: WebAbschnittArt::Absatz,
+                    text: "Zweiter Absatz".into(),
+                },
+                WebAbschnitt {
+                    art: WebAbschnittArt::Absatz,
+                    text: "Punkt eins".into(),
+                },
+                WebAbschnitt {
+                    art: WebAbschnittArt::Absatz,
+                    text: "Punkt zwei".into(),
+                },
+            ]
+        );
     }
 }
