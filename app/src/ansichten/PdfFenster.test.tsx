@@ -1074,4 +1074,31 @@ describe("PdfFenster annotations", () => {
     await act(async () => {});
     expect(ablauf).toEqual(["speichere", "schreiben-start", "schreiben-ende", "schliesse"]);
   });
+
+  it("synchronizes --scale-factor immediately on zoom before the debounced canvas re-render (#2409)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      dokument.zeichne.mockImplementationOnce(async (_seite, canvas, breite) => {
+        canvas.width = breite;
+        canvas.height = breite * 1.5;
+        const b = canvas.parentElement!;
+        b.dataset.basisBreite = "500";
+        b.style.setProperty("--scale-factor", String(breite / 500));
+      });
+      wurzel = document.createElement("div");
+      document.body.append(wurzel);
+      root = createRoot(wurzel);
+      await act(async () => root.render(<PdfFenster datei="zoom.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />));
+      await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
+      const b = blatt(1) as HTMLElement;
+      expect(Number(b.style.getPropertyValue("--scale-factor"))).toBeCloseTo(600 / 500, 6);
+
+      // Zoom to 125% (w = 750): --scale-factor updates immediately, before the 150 ms debounce fires.
+      await act(async () => wurzel.querySelector<HTMLButtonElement>("[aria-label='Größer']")!.click());
+      expect(dokument.zeichne).toHaveBeenCalledTimes(1);
+      expect(Number(b.style.getPropertyValue("--scale-factor"))).toBeCloseTo(750 / 500, 6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

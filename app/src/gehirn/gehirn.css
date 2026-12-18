@@ -1,4 +1,4 @@
-/* Full-bleed canvas edge-to-edge like the Whiteboard; controls float calmly on top (4. 12.). */
+/* Calm Brainfog layout (DESIGN.md, #2407): crisp top header bar with underlined tabs above the canvas. */
 .gehirn {
   position: relative;
   width: 100%;
@@ -12,47 +12,62 @@
   background: var(--paper);
 }
 
-.gehirn-oben-links,
-.gehirn-oben-rechts {
-  position: absolute;
-  top: var(--s3);
-  z-index: var(--z-leiste);
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-}
-.gehirn-oben-links {
-  left: var(--s3);
-}
-.gehirn-oben-rechts {
-  right: var(--s3);
+.gehirn-leer-karte {
+  max-width: var(--zeile-max);
 }
 
+.gehirn-kopf {
+  flex: none;
+  position: relative;
+  z-index: var(--z-leiste);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) var(--seite-rand) 0;
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+}
+
+.gehirn-kopf-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s5);
+  min-width: 0;
+}
+
+.gehirn-titel {
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  padding-bottom: var(--s2);
+}
+
+.gehirn-kopf-rechts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding-bottom: var(--s2);
+  margin-left: auto;
+}
+
+.gehirn-filter-anker {
+  position: relative;
+}
+
+/* Underlined horizontal tabs (DESIGN.md #8) sit flush on the header hairline. */
 .gehirn-reiter {
   margin: 0;
-  padding: var(--s1);
-  gap: var(--s-fein);
-  border: 1px solid var(--rule);
-  border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--sheet) 92%, transparent);
-  backdrop-filter: blur(10px);
-  box-shadow: var(--schatten-menue);
+  border-bottom: 0;
 }
-.gehirn-reiter button {
-  min-height: 28px;
-  padding: 0 var(--s3);
-  border: 0;
-  border-radius: var(--r-sm);
+.gehirn-reiter > button {
+  min-height: var(--knopf-h);
+  padding: var(--s1) var(--s1) var(--s2);
   font-size: var(--t-s);
-  color: var(--muted);
-}
-.gehirn-reiter button[aria-selected="true"] {
-  background: var(--accent-soft);
-  color: var(--ink);
-  font-weight: 600;
-}
-.gehirn-reiter button[aria-selected="true"]::after {
-  display: none;
 }
 
 .gehirn-ohne-thema,
@@ -60,20 +75,25 @@
   display: inline-flex;
   align-items: center;
   gap: var(--s2);
-  min-height: 34px;
+  min-height: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
   padding: 0 var(--s3);
   border: 1px solid var(--rule);
-  border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--sheet) 92%, transparent);
-  backdrop-filter: blur(10px);
-  box-shadow: var(--schatten-menue);
+  border-radius: var(--r-sm);
+  background: transparent;
   font-size: var(--t-s);
   color: var(--ink);
+}
+.gehirn-ohne-thema:hover,
+.gehirn-filter-knopf:hover {
+  background: var(--faint);
+  border-color: var(--rule-stark);
 }
 .gehirn-filter-knopf.aktiv,
 .gehirn-ohne-thema[aria-pressed="true"] {
   border-color: var(--accent);
-  color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
 }
 .gehirn-filter-icon {
   display: inline-flex;
@@ -102,9 +122,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 1px var(--s2);
+  padding: var(--s-fein) var(--s2);
   border-radius: var(--r-xs);
   background: var(--accent-soft);
+  color: var(--ink);
   font-size: var(--t-xs);
   font-weight: 600;
 }
@@ -113,6 +134,7 @@
   position: absolute;
   top: calc(100% + var(--s2));
   right: 0;
+  z-index: var(--z-schwebend);
   width: min(300px, calc(100vw - 2 * var(--s4)));
   display: flex;
   flex-direction: column;
@@ -143,43 +165,22 @@
 }
 .gehirn-filter-thema select {
   width: 100%;
-  min-height: 30px;
+  min-height: var(--knopf-h-klein);
   font-size: var(--t-s);
 }
 
-/* Frosted dark glass pills when floating over the dark Sternbild night sky. */
-.gehirn-nacht .gehirn-reiter,
-.gehirn-nacht .gehirn-ohne-thema,
-.gehirn-nacht .gehirn-filter-knopf,
+/* Over the dark Sternbild canvas: quiet dark token legend with no glass blur or harsh glow. */
 .gehirn-nacht .gehirn-legende-schwebend {
-  background: rgba(12, 17, 32, 0.78);
-  border-color: rgba(255, 255, 255, 0.16);
-  color: #f4f5f8;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  background: color-mix(in srgb, var(--start-grund) 88%, transparent);
+  border-color: color-mix(in srgb, var(--start-wort) 18%, transparent);
+  color: var(--start-wort);
 }
-.gehirn-nacht .gehirn-reiter button {
-  color: rgba(244, 245, 248, 0.7);
+.gehirn-nacht .gehirn-legende-schwebend .hilfe-zeichen {
+  color: color-mix(in srgb, var(--start-wort) 78%, transparent);
 }
-.gehirn-nacht .gehirn-reiter button:hover {
-  color: #f4f5f8;
-}
-.gehirn-nacht .gehirn-reiter button[aria-selected="true"] {
-  background: rgba(255, 255, 255, 0.16);
-  color: white;
-}
-.gehirn-nacht .gehirn-filter-knopf.aktiv,
-.gehirn-nacht .gehirn-ohne-thema[aria-pressed="true"] {
-  border-color: rgba(154, 204, 255, 0.7);
-  color: #9accff;
-}
-.gehirn-nacht .gehirn-filter-marke {
-  background: rgba(154, 204, 255, 0.18);
-  color: #d6ebff;
-}
-.gehirn-nacht .gehirn-legende-schwebend .hilfe-knopf {
-  color: rgba(244, 245, 248, 0.78);
-  border-color: rgba(255, 255, 255, 0.24);
-  background: transparent;
+.gehirn-nacht .gehirn-legende-schwebend .hilfe-zeichen:hover {
+  background: color-mix(in srgb, var(--start-wort) 14%, transparent);
+  color: var(--start-wort);
 }
 
 .gehirn-legende-schwebend {
@@ -192,10 +193,8 @@
   gap: var(--s2);
   padding: var(--s1) var(--s3);
   border: 1px solid var(--rule);
-  border-radius: var(--r-xs);
-  background: color-mix(in srgb, var(--sheet) 90%, transparent);
-  backdrop-filter: blur(10px);
-  box-shadow: var(--schatten-menue);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
 }
 .gehirn-legende {
   display: flex;
@@ -369,14 +368,13 @@
   stroke-dasharray: none;
 }
 
-/* Labels and axis sit cleanly below the floating top pills so nothing overlaps. */
+/* Labels and axis start cleanly at the top of the graph area (the header stands above .gehirn-koerper). */
 .gehirn-kopfzeile {
   position: absolute;
-  inset: 52px 0 auto 0;
+  inset: 0 0 auto 0;
   height: 52px;
   overflow: hidden;
   background: var(--paper);
-  border-top: 1px solid var(--rule);
   border-bottom: 1px solid var(--rule);
 }
 .gehirn-marke {
@@ -385,7 +383,7 @@
   height: 24px;
   padding: 0 var(--s1);
   border: 0;
-  border-radius: calc(var(--r-sm) / 2);
+  border-radius: var(--r-xs);
   font-family: var(--sans);
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
@@ -408,7 +406,9 @@
 
 .gehirn-achse {
   position: absolute;
-  inset: 104px auto 0 0;
+  top: 52px;
+  bottom: 0;
+  left: 0;
   overflow: hidden;
   background: var(--paper);
   border-right: 1px solid var(--rule);
@@ -425,7 +425,7 @@
   white-space: nowrap;
 }
 
-/* Full-bleed night sky edge-to-edge, like the Whiteboard (4. 12.). */
+/* Calm night sky for the constellation canvas (DESIGN.md exception #2). */
 .gehirn-himmel {
   flex: 1;
   min-width: 0;
@@ -434,30 +434,24 @@
   background: radial-gradient(ellipse at 50% 40%, #16203a, #0b0f1a 75%);
   border-radius: 0;
 }
-/* Place Sternbild's own sub-chips & detail card neatly below the floating top pills. */
-.gehirn-himmel .sternbild-kopf {
-  top: 58px;
-}
 .gehirn-himmel .sternbild-tafel {
-  top: 58px;
-  max-height: calc(100% - 110px - var(--gehirn-unten, 0px));
+  max-height: calc(100% - 2 * var(--s3) - var(--gehirn-unten, 0px));
 }
-/* Detail panel floats cleanly below the top-right Filter button without shrinking the canvas. */
+/* Flat Brainfog card (DESIGN.md #6): --sheet, hairline border, --r-md, no shadow. */
 .gehirn-details {
   position: absolute;
-  top: 58px;
+  top: var(--s3);
   right: var(--s3);
-  bottom: calc(var(--gehirn-unten, 0px) + 54px);
+  bottom: calc(var(--gehirn-unten, 0px) + var(--s12));
   z-index: var(--z-inhalt);
   flex: none;
-  width: 340px;
+  width: min(340px, calc(100% - 2 * var(--s3)));
   overflow: auto;
   scrollbar-gutter: stable;
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-md);
-  box-shadow: var(--schatten-menue);
-  padding: var(--s3) var(--s4) var(--s4);
+  padding: var(--s4);
 }
 
 .gehirn-zoom {
@@ -469,7 +463,9 @@
 }
 .gehirn-zoom button {
   background: var(--sheet);
-  min-width: var(--knopf-h);
+  border-color: var(--rule);
+  min-width: var(--knopf-h-klein);
+  min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
 }
 .gehirn-zoom button:hover {
@@ -477,6 +473,10 @@
 }
 .gehirn-details > * + * {
   margin-top: var(--s3);
+}
+.gehirn-details > section {
+  padding-top: var(--s3);
+  border-top: 1px solid var(--rule);
 }
 .gehirn-details h2 {
   margin-bottom: 0;
@@ -488,6 +488,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--s2);
+}
+.gd-kopf button {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
 }
 .gd-stand {
   display: flex;
@@ -556,25 +561,35 @@
   margin: 0;
 }
 
-/* "Was ist passiert": a quiet list, read from top to bottom, cleanly below the floating tabs. */
+/* "Was ist passiert": calm notebook list on --paper with hairline rows (DESIGN.md #5). */
 .chronik {
   flex: 1;
   overflow: auto;
-  padding: 64px var(--s5) var(--s5);
-  background: var(--sheet);
+  scrollbar-gutter: stable;
+  padding: var(--s6) var(--seite-rand) calc(var(--gehirn-unten, 0px) + var(--s8));
+  background: var(--paper);
+}
+.chronik-innen {
+  max-width: var(--seite-max);
+  margin: 0 auto;
+}
+.chronik-innen > * + * {
+  margin-top: var(--s4);
 }
 .chronik h2 {
-  margin: 0 0 var(--s2);
+  margin: 0;
 }
-.chronik h3 {
-  margin: var(--s3) 0 var(--s1);
-  font-weight: 600;
+.chronik-tag h3 {
+  margin: 0 0 var(--s2);
 }
 .chronik-liste {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-width: 62ch;
+  max-width: var(--zeile-max);
+}
+.chronik-liste > li {
+  border-top: 1px solid var(--rule);
 }
 .chronik-zeile {
   display: grid;
@@ -583,9 +598,9 @@
   width: 100%;
   min-height: 0;
   height: auto;
-  padding: var(--s1) var(--s2);
+  padding: var(--s2) var(--s2);
   border: 0;
-  border-radius: var(--r-sm);
+  border-radius: 0;
   background: none;
   color: inherit;
   font: inherit;
@@ -605,6 +620,9 @@ button.chronik-zeile:active:not(:disabled) {
 }
 
 @media (max-width: 760px) {
+  .gehirn-kopf {
+    padding: var(--s2) var(--s4) 0;
+  }
   .gehirn-details {
     position: absolute;
     inset: auto 0 0 0;
@@ -639,7 +657,4 @@ button.chronik-zeile:active:not(:disabled) {
 }
 .shell[data-ansicht="gehirn"]:has(> .hans-unten) .gehirn {
   --gehirn-unten: var(--leiste-unten, 0px);
-}
-.gehirn .chronik {
-  padding-bottom: calc(var(--gehirn-unten, 0px) + var(--s4));
 }

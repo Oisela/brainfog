@@ -77,4 +77,21 @@ describe("a PDF page clips pdf.js's layers, not the notes (Prüfer, Runde 2)", (
     expect(zoom.order).toBe("1");
     expect(fenster.minHeight).toMatch(/^0(px)?$/);
   });
+
+  it("resets tabular-nums on .textLayer and avoids clipping 90/270-deg rotated text layers (#2409)", () => {
+    const stil = document.createElement("style");
+    stil.textContent = ["src/design/tokens.css", "src/design/base.css", "src/ansichten/probepruefung.css"]
+      .map((f) => readFileSync(f, "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    document.body.innerHTML = `<div class="pdf-flaeche">
+      <div class="pdf-blatt"><div class="textLayer"></div></div>
+      <div class="pdf-blatt"><div class="textLayer" data-main-rotation="90"></div></div>
+    </div>`;
+    const normal = getComputedStyle(document.querySelector(".textLayer:not([data-main-rotation])")!);
+    const gedreht = getComputedStyle(document.querySelector('.textLayer[data-main-rotation="90"]')!);
+    expect(normal.fontVariantNumeric).toBe("normal");
+    expect(gedreht.maxWidth).toBe("none");
+    expect(gedreht.maxHeight).toBe("none");
+  });
 });

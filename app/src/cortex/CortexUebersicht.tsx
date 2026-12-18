@@ -4,6 +4,7 @@ import { fachFarbe } from "../ansichten/Faecher";
 import { datumText } from "../ansichten/faecher-darstellung";
 import { hilfsmittelText } from "../ansichten/pruefungen-darstellung";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
+import { ansichtCache } from "../layout/ansichtCache";
 import type { FachZiel } from "../layout/navigation";
 import { inTagen } from "../tag/Home";
 import { tauriTagApi, type WocheStand } from "../tag/api";
@@ -154,6 +155,7 @@ export function CortexUebersicht({
   faecher,
   alle,
   ordnerCortexe = [],
+  cacheSchluessel = "",
   onOeffne,
   onGeaendert,
 }: {
@@ -162,37 +164,62 @@ export function CortexUebersicht({
   alle: readonly FachZeile[];
   /** File-vault Cortex folders not already represented in `faecher` (#1908). */
   ordnerCortexe?: readonly OrdnerCortex[];
+  /** Vault scope key for stale-while-revalidate caching (#2408). */
+  cacheSchluessel?: string;
   onOeffne: (ziel: FachZiel) => void;
   onGeaendert: () => void;
 }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
-  const [woche, setWoche] = useState<WocheStand | null>(null);
-  const [fristen, setFristen] = useState<Frist[]>([]);
-  const [bloecke, setBloecke] = useState<Record<string, ThemenBlock[]>>({});
+  const vaultRoot = cacheSchluessel;
   const ids = faecher.map((f) => f.id).join(" ");
+  const wocheKey = `cortex-woche:${vaultRoot}`;
+  const fristenKey = `cortex-fristen:${vaultRoot}`;
+  const [woche, setWoche] = useState<WocheStand | null>(() => ansichtCache.lies<WocheStand | null>(wocheKey) ?? null);
+  const [fristen, setFristen] = useState<Frist[]>(() => ansichtCache.lies<Frist[]>(fristenKey) ?? []);
+  const [bloecke, setBloecke] = useState<Record<string, ThemenBlock[]>>(() => {
+    const start: Record<string, ThemenBlock[]> = {};
+    for (const id of ids.split(" ").filter(Boolean)) {
+      const gecacht = ansichtCache.lies<ThemenBlock[]>(`cortex-bloecke:${vaultRoot}:${id}`);
+      if (gecacht) start[id] = gecacht;
+    }
+    return start;
+  });
 
   useEffect(() => {
     let lebt = true;
     // Each part may fail alone; the row then shows a dash there and stays usable.
     tauriTagApi.woche().then(
-      (w) => lebt && setWoche(w),
+      (w) => {
+        if (!lebt) return;
+        const { wert } = ansichtCache.speichere(wocheKey, w);
+        setWoche((alt) => (alt === wert ? alt : wert));
+      },
       () => {},
     );
     fristenLaden().then(
-      (f) => lebt && setFristen(f),
+      (f) => {
+        if (!lebt) return;
+        const { wert } = ansichtCache.speichere(fristenKey, f);
+        setFristen((alt) => (alt === wert ? alt : wert));
+      },
       () => {},
     );
     for (const id of ids.split(" ").filter(Boolean)) {
+      const key = `cortex-bloecke:${vaultRoot}:${id}`;
       themenBloecke(id).then(
-        (b) => lebt && setBloecke((alt) => ({ ...alt, [id]: b })),
+        (b) => {
+          if (!lebt) return;
+          const { wert } = ansichtCache.speichere(key, b);
+          setBloecke((alt) => (alt[id] === wert ? alt : { ...alt, [id]: wert }));
+        },
         () => {},
       );
     }
     return () => {
       lebt = false;
     };
-  }, [ids]);
+  }, [ids, vaultRoot, wocheKey, fristenKey]);
 
   const reihe = [...faecher.filter((f) => !f.pausiert), ...faecher.filter((f) => f.pausiert)];
   return (

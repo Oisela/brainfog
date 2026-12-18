@@ -8,6 +8,7 @@ import { lektionFenster } from "../brett/lektion";
 import { fachFarbeSetzen, fristenLaden, type ThemenBlock } from "../cortex/fachApi";
 import { Dialog } from "../design/Dialog";
 import { aktiverPapierHex, hexZuRgb, kontrastVerhaeltnis } from "../einstellungen/darstellung";
+import { ansichtCache } from "../layout/ansichtCache";
 import { fachFarbe, Faecher, FachAnsicht } from "./Faecher";
 
 // Past exams load through Tauri; the list view itself is tested in Altpruefungen.rahmen.test.tsx.
@@ -29,7 +30,8 @@ vi.mock("../lernen/AppletBuehne", () => ({
 const appletDaten = vi.hoisted(() => ({ liste: [] as AppletZeile[] }));
 const anschauenDaten = vi.hoisted(() => ({ liste: [] as AnschauenThema[], gezeigt: [] as [string, string][] }));
 const leseDaten = vi.hoisted(() => ({ plan: null as unknown, fehler: null as string | null }));
-vi.mock("../vault", () => ({ useVault: () => ({ vault: { root: "test" } }) }));
+const vaultDaten = vi.hoisted(() => ({ root: "test" }));
+vi.mock("../vault", () => ({ useVault: () => ({ vault: { root: vaultDaten.root } }) }));
 vi.mock("../cortex/befehle", async (original) => ({
   ...(await original<typeof import("../cortex/befehle")>()),
   cortexThemen: vi.fn(async (id: string) => ({
@@ -1109,6 +1111,58 @@ describe("Welle 9A: fachFarbe WCAG-AA, Themen-Überblick & Aufgabensprung (#1759
       vaultsSpy.mockRestore();
       baumSpy.mockRestore();
       durchSpy.mockRestore();
+    }
+  });
+
+  it("renders cached Cortex subjects immediately on remount and refreshes silently in the background (#2408)", async () => {
+    ansichtCache.leere();
+    const erst = await zeige(<Faecher />);
+    await act(async () => {});
+    expect(erst.wurzel.textContent).toContain("E4");
+    await erst.ende();
+
+    let fertig!: (u: { faecher: FachZeile[]; kaputt: [] }) => void;
+    vi.mocked(faecherUebersicht).mockImplementationOnce(
+      () => new Promise<{ faecher: FachZeile[]; kaputt: [] }>((ok) => { fertig = ok; }),
+    );
+
+    const neu = await zeige(<Faecher />);
+    // Immediately rendered from cache — no loading placeholder.
+    expect(neu.wurzel.textContent).not.toContain("Fächer werden gelesen");
+    expect(neu.wurzel.textContent).toContain("E4");
+
+    // Silent background refresh adds a new subject without an intermediate loading flash.
+    const drittes = { ...fach, id: "F-T3", titel: "T3 Quantenmechanik", kurz: "T3" };
+    await act(async () => {
+      fertig({ faecher: [fach, anderesFach, drittes], kaputt: [] });
+    });
+    await act(async () => {});
+    expect(neu.wurzel.textContent).toContain("T3");
+    await neu.ende();
+  });
+
+  it("shows an error instead of hanging in loading when switching Cortex to an uncached vault whose load fails (#2408)", async () => {
+    ansichtCache.leere();
+    vaultDaten.root = "vault-a";
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    const root = createRoot(wurzel);
+    try {
+      await act(async () => root.render(<Faecher />));
+      await act(async () => {});
+      expect(wurzel.textContent).toContain("E4");
+
+      vaultDaten.root = "vault-b";
+      vi.mocked(faecherUebersicht).mockRejectedValueOnce("Vault B unlesbar");
+      await act(async () => root.render(<Faecher />));
+      await act(async () => {});
+      expect(wurzel.textContent).toContain("Vault B unlesbar");
+      expect(wurzel.textContent).not.toContain("Fächer werden gelesen");
+    } finally {
+      vaultDaten.root = "test";
+      await act(async () => root.unmount());
+      wurzel.remove();
     }
   });
 });
