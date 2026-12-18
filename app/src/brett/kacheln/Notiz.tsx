@@ -20,6 +20,7 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
   const nameErledigt = useRef(false);
   const [inhalt, setInhalt] = useState<{ vault: string; datei: Datei; dateien: Datei[] }>();
   const [fehler, setFehler] = useState("");
+  const [nameFehler, setNameFehler] = useState("");
   const [pdf, setPdf] = useState<Datei | null>(null);
   const [pdfFehler, setPdfFehler] = useState<string | null>(null);
   const [benennt, setBenennt] = useState(false);
@@ -95,7 +96,9 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
 
   function startUmbenennen() {
     if (!inhalt || !name) return;
+    if (schreibt) fertig();
     nameErledigt.current = false;
+    setNameFehler("");
     setNameEntwurf(name.replace(/\.md$/i, ""));
     setBenennt(true);
   }
@@ -127,10 +130,10 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
             }
           : alt,
       );
-      setFehler("");
+      setNameFehler("");
       window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
     } catch (e) {
-      setFehler(String(e));
+      setNameFehler(String(e));
     }
   }
 
@@ -148,7 +151,7 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
         if (schreibt && !e.currentTarget.contains(e.relatedTarget)) fertig();
       }}
       onKeyDownCapture={(e) => {
-        if (!schreibt || e.key !== "Escape") return;
+        if (!schreibt || benennt || e.key !== "Escape") return;
         e.preventDefault();
         e.stopPropagation();
         fertig();
@@ -198,7 +201,14 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
           </span>
         )
       )}
-      <div className="brett-notiz-scroll" data-gewaehlt={wahl === el.id ? "" : undefined}>
+      <div
+        className="brett-notiz-scroll"
+        data-gewaehlt={wahl === el.id ? "" : undefined}
+        onPointerDown={() => {
+          if (nameFehler) setNameFehler("");
+        }}
+      >
+        {nameFehler && <p className="fehler" role="alert">{nameFehler}</p>}
         {fehler ? <p className="fehler" role="alert">{fehler}</p> : inhalt ? (
           <MdDatei
             key={inhalt.datei.kennung}

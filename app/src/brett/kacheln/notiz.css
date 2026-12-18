@@ -30,7 +30,6 @@
   border-radius: var(--r-xs);
   padding: 0 var(--s1);
   min-width: 8rem;
-  outline: none;
 }
 .brett-notiz-scroll > p {
   margin: var(--s3) var(--s4);

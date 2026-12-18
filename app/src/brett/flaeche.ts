@@ -121,6 +121,7 @@ export function leereDateienCache() {
   dateienCache.clear();
 }
 if (typeof window !== "undefined") {
+  // Same event name as DATEIEN_GEAENDERT in ../explorer/api; kept literal so partial mocks of ../explorer/api keep working.
   window.addEventListener("lern:dateien-geaendert", leereDateienCache);
 }
 

@@ -178,3 +178,51 @@ it("lädt ohne dateien_baum und benennt die Notiz-Kachel per Doppelklick auf den
   });
   expect(titel().textContent).toBe("Wellen.md");
 });
+
+it("bricht Umbenennen mit Escape auch bei aktiver Bearbeitung ab und hält den Editor bei Fehler eingehängt", async () => {
+  const titel = () => karte().querySelector<HTMLElement>(".brett-notiz-name")!;
+
+  // Enter note edit mode (schreibt === true), then double-click the title to rename.
+  await act(async () => karte().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  expect(editor().state.readOnly).toBe(false);
+
+  await act(async () => titel().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  const feld = karte().querySelector<HTMLInputElement>('input[aria-label="Name der Notiz"]')!;
+  expect(feld).not.toBeNull();
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(feld, "Falscher Entwurf");
+    feld.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(karte().querySelector('input[aria-label="Name der Notiz"]')).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith("dateien_verschieben", expect.anything());
+  expect(titel().textContent).toBe("Notiz.md");
+
+  // Failed rename reports an alert without unmounting MdDatei and clears on clicking the note.
+  const altImpl = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (befehl, args) => {
+    if (befehl === "dateien_verschieben") throw "am Ziel liegt schon etwas";
+    return altImpl(befehl, args);
+  });
+  await act(async () => titel().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  const feld2 = karte().querySelector<HTMLInputElement>('input[aria-label="Name der Notiz"]')!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(feld2, "Kollision");
+    feld2.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    feld2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(karte().querySelector('[role="alert"]')?.textContent).toContain("am Ziel liegt schon etwas");
+  expect(karte().querySelector(".cm-editor")).not.toBeNull();
+  expect(karte().querySelector(".cm-h1")?.textContent).toBe("Optik");
+
+  await act(async () => {
+    karte().querySelector(".brett-notiz-scroll")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  });
+  expect(karte().querySelector('[role="alert"]')).toBeNull();
+});
