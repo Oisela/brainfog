@@ -63,28 +63,45 @@ fn falte(s: &str) -> String {
         .replace('ß', "ss")
 }
 
+/// Key words folded after the stop-word filter, so „für“ is dropped before it becomes „fuer“.
+fn gefaltete_begriffe(s: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for b in extrahiere_kernbegriffe(s) {
+        let b = falte(&b);
+        if !out.contains(&b) {
+            out.push(b);
+        }
+    }
+    out
+}
+
 /// True if at least half of the key point's words (at least one) occur in the folded text.
-fn kommt_vor(punkt: &Kernpunkt, text: &str) -> bool {
-    let ziele = extrahiere_kernbegriffe(&falte(&punkt.erwartet));
+fn kommt_vor(ziele: &[String], begriffe: &[String], text: &str) -> bool {
     if ziele.is_empty() || text.trim().is_empty() {
         return false;
     }
-    let begriffe = extrahiere_kernbegriffe(text);
     let treffer = ziele
         .iter()
-        .filter(|z| begriff_getroffen(z, &begriffe, text))
+        .filter(|z| begriff_getroffen(z, begriffe, text))
         .count();
     treffer > 0 && treffer * 2 >= ziele.len()
 }
 
 /// Deterministic pre-check: per key point speech, sketch, both or missing; used anchors.
 pub fn werte_explain_draw_vor(eingabe: &ExplainDrawEingabe) -> ExplainDrawBefund {
+    let roh_skizze = eingabe.skizze_beschreibung.as_deref().unwrap_or("");
     let sprache = falte(&eingabe.transkript);
-    let skizze = falte(eingabe.skizze_beschreibung.as_deref().unwrap_or(""));
+    let skizze = falte(roh_skizze);
+    let sprache_begriffe = gefaltete_begriffe(&eingabe.transkript);
+    let skizze_begriffe = gefaltete_begriffe(roh_skizze);
     let mut abdeckung = Vec::with_capacity(eingabe.kernpunkte.len());
     let mut luecken = Vec::new();
     for p in &eingabe.kernpunkte {
-        let quelle = match (kommt_vor(p, &sprache), kommt_vor(p, &skizze)) {
+        let ziele = gefaltete_begriffe(&p.erwartet);
+        let quelle = match (
+            kommt_vor(&ziele, &sprache_begriffe, &sprache),
+            kommt_vor(&ziele, &skizze_begriffe, &skizze),
+        ) {
             (true, true) => Quelle::Beide,
             (true, false) => Quelle::Sprache,
             (false, true) => Quelle::Skizze,
@@ -221,6 +238,18 @@ mod tests {
         e.kernpunkte = vec![punkt("g", "Größe wächst")];
         let b = werte_explain_draw_vor(&e);
         assert_eq!(quelle(&b, "g"), Quelle::Beide);
+    }
+
+    #[test]
+    fn umlaut_stoppwoerter_zaehlen_nicht_als_treffer() {
+        let mut e = eingabe("Das gilt für alles, darüber weiß man", None);
+        e.kernpunkte = vec![
+            punkt("f", "Formel für den Brechungsindex"),
+            punkt("u", "über Grenzwinkel"),
+        ];
+        let b = werte_explain_draw_vor(&e);
+        assert_eq!(quelle(&b, "f"), Quelle::Fehlt);
+        assert_eq!(quelle(&b, "u"), Quelle::Fehlt);
     }
 
     #[test]
