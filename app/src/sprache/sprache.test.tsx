@@ -261,6 +261,25 @@ describe("on screen", () => {
     expect(ziel.querySelector('[data-testid="sprache-hinweis"]')?.textContent).toContain("höre lokal");
   });
 
+  it("keeps a Gemini Transcribe fallback notice visible after stopp finishes locally (0.8.39, GT1UI)", async () => {
+    const api = attrappe();
+    await act(async () => root.render(<Feld aufnahme={neueAufnahme(api)} />));
+    await klick(knopf());
+    await klick(knopf());
+    // Notice arrives while stopp runs transkribiere_mit_rueckfall
+    await act(async () =>
+      api.melde({
+        art: "hinweis",
+        text: "Kein Gemini-API-Schlüssel gesetzt – lokales Whisper als Rückfall genutzt.",
+      }),
+    );
+    await act(async () => api.sage("Lokaler Rückfalltext"));
+    expect(feld().value).toBe("Lokaler Rückfalltext");
+    expect(ziel.querySelector('[data-testid="sprache-hinweis"]')?.textContent).toContain(
+      "lokales Whisper als Rückfall genutzt",
+    );
+  });
+
   it("clears only an error when told to forget it, never the hint of a running dictation (F5, review finding 3)", async () => {
     const api = attrappe();
     const a = neueAufnahme(api);
