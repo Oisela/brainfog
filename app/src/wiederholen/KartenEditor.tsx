@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Markdown } from "../markdown/Markdown";
 import type { EditorGriff } from "../notizen/SeitenEditor";
-import type { KarteGespeichert, KartenEntwurf, KartenFeld, WiederholenApi } from "./api";
+import type { BildVerdeckung, KarteGespeichert, KartenEntwurf, KartenFeld, WiederholenApi } from "./api";
+import { pruefeVerdeckungEntwurf } from "./bildVerdeckung";
+import { BildVerdeckungEditor } from "./BildVerdeckungEditor";
 
 // CodeMirror is large and most rounds never open it, as with the notes.
 const SeitenEditor = lazy(() => import("../notizen/SeitenEditor"));
@@ -57,7 +59,7 @@ export interface Gespeichert extends KarteGespeichert {
 }
 
 interface Props {
-  api: Pick<WiederholenApi, "entwurf" | "speichern">;
+  api: Pick<WiederholenApi, "entwurf" | "speichern" | "bildVerdeckungSpeichern">;
   karte: string;
   onGespeichert: (g: Gespeichert) => void;
   onSchliessen: () => void;
@@ -67,6 +69,7 @@ interface Props {
 export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props) {
   const [entwurf, setEntwurf] = useState<KartenEntwurf | null>(null);
   const [werte, setWerte] = useState<Record<string, string>>({});
+  const [bildVerdeckung, setBildVerdeckung] = useState<BildVerdeckung | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [nachfrage, setNachfrage] = useState(false);
   const speichert = useRef(false);
@@ -78,6 +81,7 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
         if (!aktiv) return;
         setEntwurf(e);
         setWerte(Object.fromEntries(e.felder.map((f) => [f.name, f.wert])));
+        setBildVerdeckung(e.bild_verdeckung ?? null);
       },
       (e) => aktiv && setFehler(String(e)),
     );
@@ -86,7 +90,10 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
     };
   }, [api, karte]);
 
-  const veraendert = !!entwurf && entwurf.felder.some((f) => werte[f.name] !== f.wert);
+  const textGeaendert = !!entwurf && entwurf.felder.some((f) => werte[f.name] !== f.wert);
+  const bildGeaendert =
+    !!entwurf && JSON.stringify(bildVerdeckung) !== JSON.stringify(entwurf.bild_verdeckung ?? null);
+  const veraendert = textGeaendert || bildGeaendert;
 
   async function speichere() {
     if (!entwurf || speichert.current) return;
@@ -94,10 +101,28 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
       onSchliessen();
       return;
     }
+    if (bildGeaendert && bildVerdeckung) {
+      const problem = pruefeVerdeckungEntwurf(bildVerdeckung);
+      if (problem) {
+        setFehler(problem);
+        return;
+      }
+    }
     speichert.current = true;
     try {
-      const g = await api.speichern(karte, entwurf.stand, werte);
-      onGespeichert({ ...g, vorher: Object.fromEntries(entwurf.felder.map((f) => [f.name, f.wert])) });
+      let stand = entwurf.stand;
+      let ergebnis: KarteGespeichert | null = null;
+      if (textGeaendert) {
+        ergebnis = await api.speichern(karte, stand, werte);
+        stand = ergebnis.stand;
+      }
+      if (bildGeaendert && api.bildVerdeckungSpeichern) {
+        ergebnis = await api.bildVerdeckungSpeichern(karte, stand, bildVerdeckung);
+        stand = ergebnis.stand;
+      }
+      if (ergebnis) {
+        onGespeichert({ ...ergebnis, vorher: Object.fromEntries(entwurf.felder.map((f) => [f.name, f.wert])) });
+      }
     } catch (e) {
       setFehler(String(e));
     } finally {
@@ -143,6 +168,16 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
           onSpeichern={() => void speichere()}
         />
       ))}
+      {entwurf && !entwurf.gesperrt && api.bildVerdeckungSpeichern && (
+        <BildVerdeckungEditor
+          wert={bildVerdeckung}
+          onAendern={(neu) => {
+            setNachfrage(false);
+            setFehler(null);
+            setBildVerdeckung(neu);
+          }}
+        />
+      )}
       {fehler && <p className="fehler klein">{fehler}</p>}
       {nachfrage && (
         <p className="klein" role="status">

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, FixedOffset, Local};
 use lern_core::karten::bearbeiten::{self, KarteGespeichert, KartenEntwurf};
+use lern_core::karten::bild_verdeckung::BildVerdeckung;
 use lern_core::karten::liste::{self, KartenZeile};
 use lern_core::karten::{
     self, Getippt, Karte, McAntwort, McErgebnis, SitzungsWirkung, Wiederholen,
@@ -72,6 +73,18 @@ pub fn speichern_von(
 ) -> Result<KarteGespeichert, String> {
     let vault = aktueller_vault(state)?;
     bearbeiten::speichern(&vault, karte, stand, felder, jetzt.date_naive())
+        .map_err(|e| e.to_string())
+}
+
+pub fn bild_verdeckung_speichern_von(
+    state: &AppState,
+    karte: &str,
+    stand: &str,
+    bild_verdeckung: Option<&BildVerdeckung>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<KarteGespeichert, String> {
+    let vault = aktueller_vault(state)?;
+    bearbeiten::bild_verdeckung_speichern(&vault, karte, stand, bild_verdeckung, jetzt.date_naive())
         .map_err(|e| e.to_string())
 }
 
@@ -223,6 +236,16 @@ pub async fn karte_speichern(
 }
 
 #[tauri::command]
+pub async fn karte_bild_verdeckung_speichern(
+    state: State<'_, AppState>,
+    karte: String,
+    stand: String,
+    bild_verdeckung: Option<BildVerdeckung>,
+) -> Result<KarteGespeichert, String> {
+    bild_verdeckung_speichern_von(&state, &karte, &stand, bild_verdeckung.as_ref(), jetzt())
+}
+
+#[tauri::command]
 pub async fn karten_liste(
     state: State<'_, AppState>,
     fach_id: String,
@@ -277,6 +300,29 @@ mod tests {
         let neu = speichern_von(&state, &karte, &e.stand, &felder, t).unwrap();
         assert_eq!(neu.karte.unwrap().antwort, "$$\\sigma_0$$");
         assert!(speichern_von(&state, &karte, &e.stand, &felder, t).is_err());
+
+        // Image occlusion can be added and removed through the command.
+        let v = BildVerdeckung {
+            bild_pfad: "anhang/optik/linse.png".into(),
+            felder: vec![lern_core::karten::bild_verdeckung::VerdeckFeld {
+                id: "f1".into(),
+                x: 0.1,
+                y: 0.2,
+                breite: 0.25,
+                hoehe: 0.2,
+                loesung: "Fokus".into(),
+                hinweis: None,
+            }],
+        };
+        let mit_bild =
+            bild_verdeckung_speichern_von(&state, &karte, &neu.stand, Some(&v), t).unwrap();
+        assert_eq!(
+            mit_bild.karte.as_ref().unwrap().bild_verdeckung.as_ref(),
+            Some(&v)
+        );
+        let ohne_bild =
+            bild_verdeckung_speichern_von(&state, &karte, &mit_bild.stand, None, t).unwrap();
+        assert_eq!(ohne_bild.karte.as_ref().unwrap().bild_verdeckung, None);
 
         let sitzung = starten_von(&state, t).unwrap();
         bewerten_von(&state, &sitzung, &karte, 3, t).unwrap();

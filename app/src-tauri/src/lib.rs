@@ -2606,6 +2606,7 @@ pub fn run() {
             wiederholen::wiederholen_beenden,
             wiederholen::karte_entwurf,
             wiederholen::karte_speichern,
+            wiederholen::karte_bild_verdeckung_speichern,
             wiederholen::karten_liste,
             fach_pruefung::taschenrechner_setzen,
             fach_pruefung::uebung_zweck_setzen,

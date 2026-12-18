@@ -19,6 +19,7 @@ import {
   type Wiederholen as Heute,
   type WiederholenApi,
 } from "./api";
+import { BildVerdeckungAnsicht } from "./BildVerdeckungAnsicht";
 import { KartenEditor, type Gespeichert } from "./KartenEditor";
 import { KartenStimmeKnopf, useKartenStimme } from "./KartenStimmeKnopf";
 import "../lernen/lernen.css";
@@ -620,6 +621,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
             {karte.stichworte_zuerst ? " · erst Stichworte" : ""}
             {karte.luecke ? " · Lückentext" : ""}
             {karte.eintippen ? " · Eintippen" : ""}
+            {karte.bild_verdeckung ? " · Bild verdecken" : ""}
           </span>
           {!bearbeite && (
             <span className="wiederholen-kopf-knoepfe">
@@ -677,6 +679,9 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
             <Markdown text={karte.luecke} />
           </div>
         )}
+        {karte.bild_verdeckung && (
+          <BildVerdeckungAnsicht verdeckung={karte.bild_verdeckung} aufgedeckt={rueckseite} />
+        )}
         {/* The task stays on the back of the card. Multiple choice only says what to do first. */}
         {!zeigeOptionen && karte.auftrag && <p className="gedaempft">{karte.auftrag}</p>}
         {karte.ohne_optionen && runde.phase === "frage" && (
@@ -713,7 +718,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
         {runde.phase === "frage" && !karte.eintippen && (
           <div className="wiederholen-knoepfe">
             <button className="primaer" onClick={weiter}>
-              Antwort zeigen <kbd>Leertaste</kbd>
+              {karte.bild_verdeckung ? "Aufdecken" : "Antwort zeigen"} <kbd>Leertaste</kbd>
             </button>
           </div>
         )}
