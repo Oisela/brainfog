@@ -444,6 +444,11 @@ pub fn ausgegeben_usd(vault: &Vault) -> Result<f64> {
     Ok(ausgegeben_ab(vault, None)?.0)
 }
 
+/// Sum of all `ausgaben/` logs from local day `ab` (inclusive), in dollars.
+pub fn ausgegeben_seit_usd(vault: &Vault, ab: NaiveDate) -> Result<f64> {
+    Ok(ausgegeben_ab(vault, Some(ab))?.0)
+}
+
 /// Like [`ausgegeben_usd`], but only events from the local day `ab` on. The day of an event is
 /// taken in its own offset, as in `lernzeit`, so a call at 00:30 in Vienna on the 1st belongs
 /// to the new month. Events without a readable `t` always count, so money never disappears.

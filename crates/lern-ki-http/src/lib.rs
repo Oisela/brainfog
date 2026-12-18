@@ -23,6 +23,7 @@ mod blatt;
 mod chatgpt_anmeldung;
 mod einordnen;
 mod elevenlabs;
+mod fallback;
 mod frei;
 mod gefuehrt;
 mod gemini;
@@ -59,6 +60,10 @@ pub use elevenlabs::{
     ScribeEmpfaenger, ScribeSender, Stimme, ELEVENLABS_URL, SCRIBE_DATEI_MODELL,
     SCRIBE_KEYTERMS_ANTEIL, SCRIBE_MODELL, SCRIBE_RATE, SCRIBE_USD_JE_STUNDE, STIMME_DEUTSCH,
     STIMME_ENGLISCH, STIMME_MODELL, STIMME_RATE, STIMME_USD_JE_1000_ZEICHEN,
+};
+pub use fallback::{
+    klassifiziere_http_fehler, pruefe_kostenschutz, sende_mit_fallback, FallbackEintrag,
+    FallbackErgebnis, FallbackFehler, FallbackGrund, FallbackHinweis, FallbackVersuch,
 };
 pub use frei::{
     frei_zug, gesagt, gespraech, vorbereiten_zug, FreiAntwort, FREI_BLOCK_ZU_LANG,

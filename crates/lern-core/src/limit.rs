@@ -26,12 +26,13 @@ fn hat_wort(k: &str, wort: &str) -> bool {
         .any(|w| w == wort)
 }
 
-/// Does this error say that the provider's pot is empty (subscription used up, quota, 429)?
+/// Does this error say that the provider's pot is empty (subscription used up, quota, 429, 402)?
 /// Other failures (no key, bad request, network) never count: another provider would not help.
 pub fn ist_limit(meldung: &str) -> bool {
     let k = meldung.to_lowercase();
-    // "429" only as a whole number: "204293 tokens" must not count as a limit.
+    // "429" / "402" only as whole numbers: "204293 tokens" must not count as a limit.
     hat_wort(&k, "429")
+        || hat_wort(&k, "402")
         || [
             "rate limit",
             "rate_limit",
@@ -44,6 +45,9 @@ pub fn ist_limit(meldung: &str) -> bool {
             "quota",
             "resource_exhausted",
             "credit balance",
+            "payment required",
+            "payment_required",
+            "insufficient_quota",
         ]
         .iter()
         .any(|s| k.contains(s))
@@ -54,13 +58,14 @@ pub fn ist_limit(meldung: &str) -> bool {
 /// count.
 pub fn ist_ausfall(meldung: &str) -> bool {
     let k = meldung.to_lowercase();
-    ["502", "503", "504", "529"]
+    ["500", "502", "503", "504", "529"]
         .iter()
         .any(|code| hat_wort(&k, code))
         || [
             "keine verbindung zum ki-dienst",
             "netzfehler beim ki-dienst",
             "der ki-dienst hat gerade ein problem",
+            "internal server error",
             "overloaded",
             "service_unavailable",
             "service unavailable",
@@ -145,9 +150,83 @@ impl Sperren {
     }
 }
 
+/// Current paid API spending for cost-protection checks during automatic fallback (KF2389).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FallbackKosten {
+    pub heute_usd: f64,
+    pub monat_usd: f64,
+}
+
+/// Why a paid API fallback candidate was blocked by cost protection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KostenschutzSperre {
+    Deaktiviert,
+    TageslimitErreicht,
+    MonatslimitErreicht,
+}
+
+impl KostenschutzSperre {
+    pub fn meldung(self) -> &'static str {
+        match self {
+            KostenschutzSperre::Deaktiviert => {
+                "Kostenpflichtiger API-Fallback ist durch den Kostenschutz gesperrt (Einstellungen › Verbindungen & MCP)."
+            }
+            KostenschutzSperre::TageslimitErreicht => {
+                "Tageslimit für kostenpflichtigen API-Fallback erreicht (Einstellungen › Verbindungen & MCP)."
+            }
+            KostenschutzSperre::MonatslimitErreicht => {
+                "Monatslimit für kostenpflichtigen API-Fallback erreicht (Einstellungen › Verbindungen & MCP)."
+            }
+        }
+    }
+}
+
+/// Result of searching for the next fallback connection with cost protection.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AusweichWahl<'a> {
+    Verbindung(&'a Verbindung),
+    Kostenschutz(KostenschutzSperre),
+    Keine,
+}
+
 impl Verbindungen {
-    /// The next connection to try when the one in use hit its limit: the first in the order of the
-    /// settings that is not in `nicht`, not skipped, and one this build can run as a brain
+    /// Checks whether falling back to a paid per-call API connection is currently allowed.
+    pub fn kostenpflichtig_erlaubt(
+        &self,
+        kosten: FallbackKosten,
+    ) -> Result<(), KostenschutzSperre> {
+        if !self.fallback.kostenpflichtig_erlauben {
+            return Err(KostenschutzSperre::Deaktiviert);
+        }
+        if let Some(max) = self.fallback.max_tages_usd {
+            if kosten.heute_usd >= max {
+                return Err(KostenschutzSperre::TageslimitErreicht);
+            }
+        }
+        if let Some(max) = self.fallback.max_monats_usd {
+            if kosten.monat_usd >= max {
+                return Err(KostenschutzSperre::MonatslimitErreicht);
+            }
+        }
+        Ok(())
+    }
+
+    /// Connections in the configured fallback order, or settings order if none is set.
+    pub fn fallback_kandidaten(&self) -> Vec<&Verbindung> {
+        if self.fallback.reihenfolge.is_empty() {
+            return self.verbindungen.iter().collect();
+        }
+        let mut gesehen = std::collections::BTreeSet::new();
+        self.fallback
+            .reihenfolge
+            .iter()
+            .filter(|id| gesehen.insert(id.as_str()))
+            .filter_map(|id| self.verbindungen.iter().find(|v| &v.id == id))
+            .collect()
+    }
+
+    /// The next connection to try when the one in use hit its limit: the first in the fallback
+    /// order that is not in `nicht`, not skipped, and one this build can run as a brain
     /// (`arten` as in [`Verbindungen::pruefe`]; a kind without models, like ElevenLabs, never).
     pub fn ausweichen(
         &self,
@@ -156,11 +235,45 @@ impl Verbindungen {
         jetzt: DateTime<FixedOffset>,
         arten: &[(&str, &[&str])],
     ) -> Option<&Verbindung> {
-        self.verbindungen.iter().find(|v| {
+        self.fallback_kandidaten().into_iter().find(|v| {
             !nicht.contains(&v.id.as_str())
                 && !sperren.gesperrt(&v.id, jetzt)
                 && arten.iter().any(|(a, m)| *a == v.art && !m.is_empty())
         })
+    }
+
+    /// Like [`Verbindungen::ausweichen`], enforcing cost protection before switching to any paid
+    /// per-call API connection. If a paid candidate is blocked, continues searching for a later
+    /// subscription candidate before reporting [`AusweichWahl::Kostenschutz`].
+    pub fn ausweichen_mit_kostenschutz(
+        &self,
+        nicht: &[&str],
+        sperren: &Sperren,
+        jetzt: DateTime<FixedOffset>,
+        arten: &[(&str, &[&str])],
+        kosten: FallbackKosten,
+    ) -> AusweichWahl<'_> {
+        let mut blockiert: Option<KostenschutzSperre> = None;
+        for v in self.fallback_kandidaten() {
+            if nicht.contains(&v.id.as_str())
+                || sperren.gesperrt(&v.id, jetzt)
+                || !arten.iter().any(|(a, m)| *a == v.art && !m.is_empty())
+            {
+                continue;
+            }
+            if v.kostet() {
+                match self.kostenpflichtig_erlaubt(kosten) {
+                    Ok(()) => return AusweichWahl::Verbindung(v),
+                    Err(sperre) => blockiert = blockiert.or(Some(sperre)),
+                }
+            } else {
+                return AusweichWahl::Verbindung(v);
+            }
+        }
+        match blockiert {
+            Some(sperre) => AusweichWahl::Kostenschutz(sperre),
+            None => AusweichWahl::Keine,
+        }
     }
 }
 
@@ -281,6 +394,7 @@ mod tests {
                 v("api", "anthropic-api"),
             ],
             tutoren: Tutoren::default(),
+            fallback: Default::default(),
             rest: Default::default(),
         };
         let m: &[&str] = &["m"];
@@ -308,6 +422,113 @@ mod tests {
                 .unwrap()
                 .id,
             "gpt"
+        );
+    }
+
+    #[test]
+    fn cost_protection_blocks_paid_api_fallback_when_disabled_or_limit_reached() {
+        let jetzt = t("2026-12-05T10:00:00+01:00");
+        let mut alle = Verbindungen {
+            schema: "verbindungen/1".into(),
+            verbindungen: vec![
+                v("abo", "claude-abo"),
+                v("api", "anthropic-api"),
+                v("gpt", "openai-abo"),
+            ],
+            tutoren: Tutoren::default(),
+            fallback: Default::default(),
+            rest: Default::default(),
+        };
+        let m: &[&str] = &["m"];
+        let arten: &[(&str, &[&str])] =
+            &[("claude-abo", m), ("openai-abo", m), ("anthropic-api", m)];
+        let s = Sperren::default();
+
+        // Default (kostenpflichtig_erlauben = false): skips paid "api", picks free "gpt".
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(&["abo"], &s, jetzt, arten, FallbackKosten::default()),
+            AusweichWahl::Verbindung(&alle.verbindungen[2])
+        );
+        // If only paid "api" is left: blocked by Deaktiviert.
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(
+                &["abo", "gpt"],
+                &s,
+                jetzt,
+                arten,
+                FallbackKosten::default()
+            ),
+            AusweichWahl::Kostenschutz(KostenschutzSperre::Deaktiviert)
+        );
+
+        // Enable paid fallback with daily & monthly limits.
+        alle.fallback.kostenpflichtig_erlauben = true;
+        alle.fallback.max_tages_usd = Some(2.0);
+        alle.fallback.max_monats_usd = Some(10.0);
+        // Under limit: allowed.
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(
+                &["abo", "gpt"],
+                &s,
+                jetzt,
+                arten,
+                FallbackKosten {
+                    heute_usd: 1.5,
+                    monat_usd: 5.0
+                }
+            ),
+            AusweichWahl::Verbindung(&alle.verbindungen[1])
+        );
+        // Daily limit reached: blocked.
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(
+                &["abo", "gpt"],
+                &s,
+                jetzt,
+                arten,
+                FallbackKosten {
+                    heute_usd: 2.0,
+                    monat_usd: 5.0
+                }
+            ),
+            AusweichWahl::Kostenschutz(KostenschutzSperre::TageslimitErreicht)
+        );
+        // Monthly limit reached: blocked.
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(
+                &["abo", "gpt"],
+                &s,
+                jetzt,
+                arten,
+                FallbackKosten {
+                    heute_usd: 0.5,
+                    monat_usd: 10.0
+                }
+            ),
+            AusweichWahl::Kostenschutz(KostenschutzSperre::MonatslimitErreicht)
+        );
+
+        // Explicit fallback order is respected.
+        alle.fallback.reihenfolge = vec!["gpt".into(), "api".into()];
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(&["abo"], &s, jetzt, arten, FallbackKosten::default()),
+            AusweichWahl::Verbindung(&alle.verbindungen[2])
+        );
+    }
+
+    #[test]
+    fn http_402_and_500_are_recognized_for_fallback() {
+        assert!(ist_limit(
+            "Die Anfrage wurde abgelehnt (402): payment required"
+        ));
+        assert_eq!(
+            ausweich_grund("HTTP 402 Payment Required"),
+            Some(AusweichGrund::Limit)
+        );
+        assert!(ist_ausfall("HTTP 500 Internal Server Error"));
+        assert_eq!(
+            ausweich_grund("Der KI-Dienst hat gerade ein Problem (500)."),
+            Some(AusweichGrund::Ausfall)
         );
     }
 }

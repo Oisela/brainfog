@@ -1,0 +1,229 @@
+import { useEffect, useState } from "react";
+import { Hilfe } from "../design/Hilfe";
+import { Schalter } from "../design/Schalter";
+import { budgetAusEingabe } from "../tutor/BudgetEinstellung";
+import {
+  istKostenpflichtig,
+  type ArtWahl,
+  type FallbackEinstellungen,
+  type Verbindung,
+  type Verbindungen,
+} from "../tutor/verbindungen";
+import { GespeichertMarke } from "./gespeichert";
+import { Zeile } from "./Zeile";
+
+/** Effective ordered list of LLM connections for automatic fallback (non-brain kinds excluded). */
+export function fallbackListe(daten: Verbindungen, arten: ArtWahl[]): Verbindung[] {
+  const gehirne = daten.verbindungen.filter((v) => {
+    const a = arten.find((x) => x.art === v.art);
+    return a ? a.modelle.length > 0 : v.art !== "elevenlabs";
+  });
+  const gespeichert = daten.fallback?.reihenfolge ?? [];
+  if (gespeichert.length === 0) return gehirne;
+  const geordnet: Verbindung[] = [];
+  for (const id of gespeichert) {
+    const treffer = gehirne.find((v) => v.id === id);
+    if (treffer && !geordnet.includes(treffer)) geordnet.push(treffer);
+  }
+  for (const v of gehirne) {
+    if (!geordnet.includes(v)) geordnet.push(v);
+  }
+  return geordnet;
+}
+
+function limitText(wert: number | null | undefined): string {
+  return wert === null || wert === undefined ? "" : wert.toFixed(2);
+}
+
+/**
+ * Settings › Verbindungen & MCP: ordered fallback chain and cost protection for automatic failover
+ * (KF2389, #2389).
+ */
+export function FallbackEinstellung({
+  daten,
+  arten,
+  onSpeichere,
+}: {
+  daten: Verbindungen;
+  arten: ArtWahl[];
+  onSpeichere: (neu: Verbindungen, wo: string) => void;
+}) {
+  const fb: FallbackEinstellungen = daten.fallback ?? {};
+  const erlaubt = fb.kostenpflichtig_erlauben === true;
+  const liste = fallbackListe(daten, arten);
+
+  const [tagesEingabe, setTagesEingabe] = useState(() => limitText(fb.max_tages_usd));
+  const [monatsEingabe, setMonatsEingabe] = useState(() => limitText(fb.max_monats_usd));
+  const [tagesFehler, setTagesFehler] = useState(false);
+  const [monatsFehler, setMonatsFehler] = useState(false);
+
+  useEffect(() => {
+    setTagesEingabe(limitText(fb.max_tages_usd));
+  }, [fb.max_tages_usd]);
+
+  useEffect(() => {
+    setMonatsEingabe(limitText(fb.max_monats_usd));
+  }, [fb.max_monats_usd]);
+
+  function aendereFallback(teil: Partial<FallbackEinstellungen>, wo: string) {
+    const neu: FallbackEinstellungen = { ...fb, ...teil };
+    if (neu.max_tages_usd === null) delete neu.max_tages_usd;
+    if (neu.max_monats_usd === null) delete neu.max_monats_usd;
+    onSpeichere({ ...daten, fallback: neu }, wo);
+  }
+
+  function verschiebe(index: number, richtung: -1 | 1) {
+    const ziel = index + richtung;
+    if (ziel < 0 || ziel >= liste.length) return;
+    const ids = liste.map((v) => v.id);
+    [ids[index], ids[ziel]] = [ids[ziel], ids[index]];
+    aendereFallback({ reihenfolge: ids }, "fallback-reihenfolge");
+  }
+
+  function speichereLimit(art: "tag" | "monat") {
+    const roh = (art === "tag" ? tagesEingabe : monatsEingabe).trim();
+    const leer = roh === "";
+    const usd = leer ? null : budgetAusEingabe(roh);
+    const ungueltig = !leer && usd === null;
+    if (art === "tag") setTagesFehler(ungueltig);
+    else setMonatsFehler(ungueltig);
+    if (ungueltig) return;
+    const bisher = (art === "tag" ? fb.max_tages_usd : fb.max_monats_usd) ?? null;
+    if (usd === bisher) return;
+    aendereFallback(
+      art === "tag" ? { max_tages_usd: usd } : { max_monats_usd: usd },
+      art === "tag" ? "fallback-tag" : "fallback-monat",
+    );
+  }
+
+  return (
+    <section id="e-fallback" aria-labelledby="h-fallback" data-testid="fallback-einstellung">
+      <h2 id="h-fallback">
+        <Hilfe
+          name="Automatisches Ausweichen & Kostenschutz"
+          text="Bei leerem Abo, Limit oder Ausfall wechselt die App automatisch in dieser Reihenfolge auf die nächste aktive Verbindung. Kostenpflichtige API-Verbindungen bleiben geschützt, bis du sie ausdrücklich erlaubst."
+        >
+          Automatisches Ausweichen & Kostenschutz
+        </Hilfe>
+      </h2>
+
+      {liste.length > 0 && (
+        <div className="einstellung">
+          <div className="einstellung-text">
+            <span className="einstellung-name">
+              Fallback-Reihenfolge <GespeichertMarke zeile="fallback-reihenfolge" />
+            </span>
+            <span className="klein gedaempft">
+              Jede Verbindung wird pro Anfrage höchstens einmal versucht.
+            </span>
+          </div>
+          <ol className="vliste" aria-label="Fallback-Reihenfolge" data-testid="fallback-liste">
+            {liste.map((v, i) => (
+              <li key={v.id} className="zeile-knoepfe" data-testid={`fallback-eintrag-${v.id}`}>
+                <span>{`${i + 1}. ${v.name}`}</span>
+                <span className="vmarke">{istKostenpflichtig(v) ? "kostenpflichtig" : "Abo"}</span>
+                <button
+                  type="button"
+                  aria-label={`${v.name} nach oben`}
+                  disabled={i === 0}
+                  onClick={() => verschiebe(i, -1)}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  aria-label={`${v.name} nach unten`}
+                  disabled={i === liste.length - 1}
+                  onClick={() => verschiebe(i, 1)}
+                >
+                  ↓
+                </button>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      <Zeile
+        name="Kostenpflichtigen API-Fallback erlauben"
+        hilfe="Standardmäßig aus: Bei Limit oder Ausfall eines Abos wird nie unbemerkt auf kostenpflichtige API-Schlüssel ausgewichen."
+      >
+        <span className="zeile-knoepfe">
+          <GespeichertMarke zeile="fallback-schutz" />
+          <Schalter
+            an={erlaubt}
+            onWechsel={(an) => aendereFallback({ kostenpflichtig_erlauben: an }, "fallback-schutz")}
+          >
+            Kostenpflichtigen API-Fallback erlauben
+          </Schalter>
+        </span>
+      </Zeile>
+
+      {erlaubt && (
+        <>
+          <Zeile
+            name="Tageslimit für API-Fallback"
+            hilfe="Maximaler Tagesverbrauch in Dollar, bis zu dem auf kostenpflichtige API-Verbindungen ausgewichen wird. Leer: kein zusätzliches Tageslimit."
+          >
+            <span className="zeile-knoepfe">
+              <GespeichertMarke zeile="fallback-tag" />
+              <span className="minuten-feld">
+                <input
+                  id="fallback-tageslimit"
+                  aria-label="Tageslimit für API-Fallback"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="kein Limit"
+                  value={tagesEingabe}
+                  onChange={(e) => {
+                    setTagesEingabe(e.target.value);
+                    setTagesFehler(false);
+                  }}
+                  onBlur={() => speichereLimit("tag")}
+                  onKeyDown={(e) => e.key === "Enter" && speichereLimit("tag")}
+                />
+                <span className="gedaempft">$</span>
+              </span>
+            </span>
+          </Zeile>
+          {tagesFehler && (
+            <p className="fehler klein" role="alert">
+              Bitte einen Betrag in Dollar eintragen, z. B. 2 oder 2,50, oder leer lassen.
+            </p>
+          )}
+
+          <Zeile
+            name="Monatslimit für API-Fallback"
+            hilfe="Maximaler Monatsverbrauch in Dollar, bis zu dem auf kostenpflichtige API-Verbindungen ausgewichen wird. Leer: kein zusätzliches Monatslimit."
+          >
+            <span className="zeile-knoepfe">
+              <GespeichertMarke zeile="fallback-monat" />
+              <span className="minuten-feld">
+                <input
+                  id="fallback-monatslimit"
+                  aria-label="Monatslimit für API-Fallback"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="kein Limit"
+                  value={monatsEingabe}
+                  onChange={(e) => {
+                    setMonatsEingabe(e.target.value);
+                    setMonatsFehler(false);
+                  }}
+                  onBlur={() => speichereLimit("monat")}
+                  onKeyDown={(e) => e.key === "Enter" && speichereLimit("monat")}
+                />
+                <span className="gedaempft">$</span>
+              </span>
+            </span>
+          </Zeile>
+          {monatsFehler && (
+            <p className="fehler klein" role="alert">
+              Bitte einen Betrag in Dollar eintragen, z. B. 10 oder 15,00, oder leer lassen.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

@@ -1032,6 +1032,30 @@ fn ersatz_aus(
     Ok((v, m))
 }
 
+/// Event emitted when automatic fallback switched to another AI connection (KF2389).
+pub const FALLBACK_EREIGNIS: &str = "ki:fallback";
+
+#[derive(Debug, Clone, Serialize)]
+struct FallbackEreignis {
+    auf: String,
+    grund: &'static str,
+    meldung: String,
+}
+
+fn fallback_kosten_aus(
+    vault: &Vault,
+    jetzt: DateTime<FixedOffset>,
+) -> lern_core::limit::FallbackKosten {
+    use chrono::Datelike;
+    let heute = jetzt.date_naive();
+    let monatsanfang =
+        chrono::NaiveDate::from_ymd_opt(heute.year(), heute.month(), 1).unwrap_or(heute);
+    lern_core::limit::FallbackKosten {
+        heute_usd: lern_core::ki::ausgegeben_seit_usd(vault, heute).unwrap_or(0.0),
+        monat_usd: lern_core::ki::ausgegeben_seit_usd(vault, monatsanfang).unwrap_or(0.0),
+    }
+}
+
 /// The fallback connection that took over, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Ersatz {
@@ -1047,12 +1071,14 @@ fn unkonfiguriert_fehler(fehler: &str) -> bool {
         || fehler.contains("ist auf diesem Rechner nicht zu finden")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn vorab_ausweichen_in(
     ordner: &std::path::Path,
     zweck: Zweck,
     wahl: Option<&verbindungen::LektionModell>,
     s: &lern_core::limit::Sperren,
     jetzt: DateTime<FixedOffset>,
+    kosten: lern_core::limit::FallbackKosten,
     versucht: &mut Vec<String>,
 ) -> Option<Ersatz> {
     let (v, _, _) = lauf_aus(ordner, zweck, wahl).ok()?;
@@ -1060,7 +1086,9 @@ fn vorab_ausweichen_in(
     if !versucht.contains(&v.id) {
         versucht.push(v.id.clone());
     }
-    let n = verbindungen::ausweichen_aus(ordner, &[v.id.as_str()], s, jetzt)?;
+    let n =
+        verbindungen::ausweichen_mit_kostenschutz_aus(ordner, &[v.id.as_str()], s, jetzt, kosten)
+            .verbindung?;
     Some(Ersatz {
         id: n.id,
         name: n.name,
@@ -1074,11 +1102,12 @@ fn vorab_ausweichen(
     ordner: &std::path::Path,
     zweck: Zweck,
     wahl: Option<&verbindungen::LektionModell>,
+    kosten: lern_core::limit::FallbackKosten,
     versucht: &mut Vec<String>,
 ) -> Option<Ersatz> {
     let jetzt = Local::now().fixed_offset();
     let s = sperren().lock().unwrap_or_else(|e| e.into_inner()).clone();
-    vorab_ausweichen_in(ordner, zweck, wahl, &s, jetzt, versucht)
+    vorab_ausweichen_in(ordner, zweck, wahl, &s, jetzt, kosten, versucht)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1090,18 +1119,27 @@ fn bei_limit_in(
     fehler: &str,
     s: &mut lern_core::limit::Sperren,
     jetzt: DateTime<FixedOffset>,
+    kosten: lern_core::limit::FallbackKosten,
     versucht: &mut Vec<String>,
-) -> Option<Ersatz> {
+) -> (Option<Ersatz>, Option<lern_core::limit::KostenschutzSperre>) {
     let (grund, sperren_grund) = match lern_core::limit::ausweich_grund(fehler) {
         Some(g) => (g, Some(g)),
-        // Already falling back: skip an unconfigured candidate (no key / sign-in) without locking
-        // it, so a later working connection in the settings order can still answer.
-        None if ersatz.is_some() && unkonfiguriert_fehler(fehler) => (ersatz.unwrap().grund, None),
-        None => return None,
+        // Unconfigured / signed-out connection: skip without locking it so it recovers as soon as
+        // the user signs in or sets a key, while letting the next active connection answer.
+        None if unkonfiguriert_fehler(fehler) => (
+            ersatz
+                .map(|e| e.grund)
+                .unwrap_or(lern_core::limit::AusweichGrund::Ausfall),
+            None,
+        ),
+        None => return (None, None),
     };
     let aktuell = match ersatz {
         Some(e) => e.id.clone(),
-        None => lauf_aus(ordner, zweck, wahl).ok()?.0.id,
+        None => match lauf_aus(ordner, zweck, wahl) {
+            Ok((v, _, _)) => v.id,
+            Err(_) => return (None, None),
+        },
     };
     if let Some(g) = sperren_grund {
         s.sperre_mit(&aktuell, lern_core::limit::sperre_bis(g, fehler, jetzt), g);
@@ -1110,28 +1148,32 @@ fn bei_limit_in(
         versucht.push(aktuell);
     }
     let nicht: Vec<&str> = versucht.iter().map(String::as_str).collect();
-    let n = verbindungen::ausweichen_aus(ordner, &nicht, s, jetzt)?;
-    Some(Ersatz {
+    let erg = verbindungen::ausweichen_mit_kostenschutz_aus(ordner, &nicht, s, jetzt, kosten);
+    let weiter = erg.verbindung.map(|n| Ersatz {
         id: n.id,
         name: n.name,
         grund,
-    })
+    });
+    (weiter, erg.kostenschutz)
 }
 
-/// A turn failed with `fehler`. If that says the provider hit its limit or is unreachable, skip
-/// the connection it actually ran on and name the next free one to try; `None` for every other
-/// failure, and when no connection is left. `versucht` collects the connections already tried.
+/// A turn failed with `fehler`. If that says the provider hit its limit, is unreachable, or is
+/// unconfigured, skip the connection it actually ran on and name the next allowed one to try;
+/// `None` for every other failure, and when no connection is left (plus any cost-protection block).
 fn bei_limit(
     ordner: &std::path::Path,
     zweck: Zweck,
     wahl: Option<&verbindungen::LektionModell>,
     ersatz: Option<&Ersatz>,
     fehler: &str,
+    kosten: lern_core::limit::FallbackKosten,
     versucht: &mut Vec<String>,
-) -> Option<Ersatz> {
+) -> (Option<Ersatz>, Option<lern_core::limit::KostenschutzSperre>) {
     let jetzt = Local::now().fixed_offset();
     let mut s = sperren().lock().unwrap_or_else(|e| e.into_inner());
-    bei_limit_in(ordner, zweck, wahl, ersatz, fehler, &mut s, jetzt, versucht)
+    bei_limit_in(
+        ordner, zweck, wahl, ersatz, fehler, &mut s, jetzt, kosten, versucht,
+    )
 }
 
 pub(crate) fn aufwand_aus(ordner: &std::path::Path, zweck: Zweck) -> String {
@@ -1332,8 +1374,15 @@ pub(crate) async fn frage_runde_mit_bildern(
     let gefragt = frage.clone();
     let seit_ms = Local::now().timestamp_millis();
     let daten = crate::sicherung::daten_ordner(&app)?;
+    let kosten = fallback_kosten_aus(&vault, Local::now().fixed_offset());
     let mut versucht: Vec<String> = Vec::new();
-    let mut ersatz = vorab_ausweichen(&daten, zweck, kontext.modell.as_ref(), &mut versucht);
+    let mut ersatz = vorab_ausweichen(
+        &daten,
+        zweck,
+        kontext.modell.as_ref(),
+        kosten,
+        &mut versucht,
+    );
     let mut ergebnis = loop {
         let r = runde_frei(
             &app,
@@ -1360,28 +1409,48 @@ pub(crate) async fn frage_runde_mit_bildern(
             kontext.modell.as_ref(),
             ersatz.as_ref(),
             &fehler,
+            kosten,
             &mut versucht,
         ) {
-            Some(weiter) => {
+            (Some(weiter), _) => {
+                let grund_kurz = match weiter.grund {
+                    lern_core::limit::AusweichGrund::Limit => "Limit",
+                    lern_core::limit::AusweichGrund::Ausfall => "Ausfall",
+                };
                 let _ = kanal.send(TutorStueck {
-                    aktion: Some(format!("Weicht auf {} aus", weiter.name)),
+                    aktion: Some(format!(
+                        "Ausgewichen auf {} wegen {grund_kurz}",
+                        weiter.name
+                    )),
                     ..TutorStueck::default()
                 });
                 ersatz = Some(weiter);
             }
-            None => break r,
+            (None, Some(sperre)) => break Err(format!("{fehler} {}", sperre.meldung())),
+            (None, None) => break r,
         }
     };
-    // Said once in the hint line under the answer (AW1, T6p): which connection went on and why.
+    // Said once in the hint line under the answer (AW1, T6p, KF2389) and emitted as a calm event.
     if let (Ok(e), Some(info)) = (&mut ergebnis, &ersatz) {
-        let grund = match info.grund {
-            lern_core::limit::AusweichGrund::Limit => "die Verbindung davor ist am Limit.",
-            lern_core::limit::AusweichGrund::Ausfall => {
-                "die Verbindung davor war nicht erreichbar."
-            }
+        let (grund_kurz, meldung) = match info.grund {
+            lern_core::limit::AusweichGrund::Limit => (
+                "limit",
+                format!("Ausgewichen auf {} wegen Limit.", info.name),
+            ),
+            lern_core::limit::AusweichGrund::Ausfall => (
+                "ausfall",
+                format!("Ausgewichen auf {} wegen Ausfall.", info.name),
+            ),
         };
-        e.warnungen
-            .insert(0, format!("Weiter mit {}: {grund}", info.name));
+        let _ = app.emit(
+            FALLBACK_EREIGNIS,
+            FallbackEreignis {
+                auf: info.name.clone(),
+                grund: grund_kurz,
+                meldung: meldung.clone(),
+            },
+        );
+        e.warnungen.insert(0, meldung);
     }
     if ergebnis.as_ref().err().map(String::as_str) != Some(ABGEBROCHEN) {
         *runde = None;
@@ -3159,9 +3228,11 @@ mod tests {
         zweite.schluessel = Some("anthropic-api-key-zweite".into());
         alle.verbindungen.push(zweite);
         alle.tutoren.frei = Some(alle.verbindungen[0].id.clone());
+        alle.fallback.kostenpflichtig_erlauben = true;
         alle.speichere(dir.path()).unwrap();
         let erste = alle.verbindungen[0].id.clone();
 
+        let kosten = lern_core::limit::FallbackKosten::default();
         let mut versucht = Vec::new();
         // Not a limit: no switch, nothing skipped.
         assert_eq!(
@@ -3171,8 +3242,10 @@ mod tests {
                 None,
                 None,
                 "HTTP 401 invalid api key",
+                kosten,
                 &mut versucht
-            ),
+            )
+            .0,
             None
         );
         let weiter = bei_limit(
@@ -3181,8 +3254,10 @@ mod tests {
             None,
             None,
             "HTTP 429 Too Many Requests",
+            kosten,
             &mut versucht,
-        );
+        )
+        .0;
         assert_eq!(
             weiter,
             Some(Ersatz {
@@ -3194,7 +3269,13 @@ mod tests {
         // The first one stays skipped for the next question.
         let mut vorab_versucht = Vec::new();
         assert_eq!(
-            vorab_ausweichen(dir.path(), Zweck::Gespraech, None, &mut vorab_versucht),
+            vorab_ausweichen(
+                dir.path(),
+                Zweck::Gespraech,
+                None,
+                kosten,
+                &mut vorab_versucht
+            ),
             Some(Ersatz {
                 id: "zweite".to_string(),
                 name: "Zweite".to_string(),
@@ -3208,8 +3289,10 @@ mod tests {
             None,
             weiter.as_ref(),
             "quota exceeded",
+            kosten,
             &mut versucht,
-        );
+        )
+        .0;
         assert_eq!(keine, None);
         assert_eq!(versucht, vec![erste, "zweite".to_string()]);
         let (v, modell) = ersatz_aus(dir.path(), "zweite", Zweck::Vorbereiten).unwrap();
@@ -3240,9 +3323,11 @@ mod tests {
         alle.verbindungen.push(zwei);
         alle.verbindungen.push(drei);
         alle.tutoren.vorbereiten = Some("api".into());
+        alle.fallback.kostenpflichtig_erlauben = true;
         alle.speichere(dir.path()).unwrap();
 
         let jetzt = Local::now().fixed_offset();
+        let kosten = lern_core::limit::FallbackKosten::default();
         let mut s = Sperren::default();
         // Default preparation connection "api" is at its limit.
         s.sperre_mit(
@@ -3265,6 +3350,7 @@ mod tests {
                 Some(&wahl),
                 &s,
                 jetzt,
+                kosten,
                 &mut versucht
             ),
             None
@@ -3280,6 +3366,7 @@ mod tests {
                 None,
                 &s,
                 jetzt,
+                kosten,
                 &mut ohne_versucht
             ),
             Some(Ersatz {
@@ -3300,8 +3387,10 @@ mod tests {
             "Zu viele Anfragen. Versuch es später noch einmal.",
             &mut s,
             jetzt,
+            kosten,
             &mut versucht,
-        );
+        )
+        .0;
         assert_eq!(
             weiter,
             Some(Ersatz {
@@ -3325,8 +3414,10 @@ mod tests {
             "Keine Verbindung zum KI-Dienst: dns error",
             &mut s2,
             jetzt,
+            kosten,
             &mut v2,
         )
+        .0
         .unwrap();
         assert_eq!(e1.id, "api-zwei");
         assert_eq!(e1.grund, AusweichGrund::Ausfall);
@@ -3340,12 +3431,93 @@ mod tests {
             OHNE_KEY,
             &mut s2,
             jetzt,
+            kosten,
             &mut v2,
         )
+        .0
         .unwrap();
         assert_eq!(e2.id, "api-drei");
         assert_eq!(e2.grund, AusweichGrund::Ausfall);
         assert!(!s2.gesperrt("api-zwei", jetzt));
+    }
+
+    #[test]
+    fn cost_protection_blocks_paid_api_fallback_in_tutor_frei() {
+        use lern_core::limit::{FallbackKosten, KostenschutzSperre, Sperren};
+        use lern_core::verbindungen::{Alt, Verbindungen, ART_OPENAI_ABO};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+        // Primary: ChatGPT-Abo (free), Fallback: API-Schlüssel (paid).
+        let mut abo = alle.verbindungen[0].clone();
+        abo.id = "gpt-abo".into();
+        abo.name = "ChatGPT-Abo".into();
+        abo.art = ART_OPENAI_ABO.into();
+        abo.schluessel = None;
+        alle.verbindungen.insert(0, abo);
+        alle.tutoren.frei = Some("gpt-abo".into());
+        // Default: kostenpflichtig_erlauben == false.
+        alle.speichere(dir.path()).unwrap();
+
+        let jetzt = Local::now().fixed_offset();
+        let mut s = Sperren::default();
+        let mut versucht = Vec::new();
+        let (ersatz, sperre) = bei_limit_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            None,
+            "HTTP 429 Too Many Requests",
+            &mut s,
+            jetzt,
+            FallbackKosten::default(),
+            &mut versucht,
+        );
+        assert_eq!(ersatz, None);
+        assert_eq!(sperre, Some(KostenschutzSperre::Deaktiviert));
+
+        // Enable paid fallback with daily cap of $1.00.
+        alle.fallback.kostenpflichtig_erlauben = true;
+        alle.fallback.max_tages_usd = Some(1.0);
+        alle.speichere(dir.path()).unwrap();
+
+        let mut s2 = Sperren::default();
+        let mut v2 = Vec::new();
+        let (ersatz_limit, sperre_limit) = bei_limit_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            None,
+            "HTTP 503 Service Unavailable",
+            &mut s2,
+            jetzt,
+            FallbackKosten {
+                heute_usd: 1.0,
+                monat_usd: 1.0,
+            },
+            &mut v2,
+        );
+        assert_eq!(ersatz_limit, None);
+        assert_eq!(sperre_limit, Some(KostenschutzSperre::TageslimitErreicht));
+
+        let mut s3 = Sperren::default();
+        let mut v3 = Vec::new();
+        let (ersatz_ok, sperre_ok) = bei_limit_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            None,
+            "HTTP 503 Service Unavailable",
+            &mut s3,
+            jetzt,
+            FallbackKosten {
+                heute_usd: 0.25,
+                monat_usd: 0.25,
+            },
+            &mut v3,
+        );
+        assert_eq!(ersatz_ok.unwrap().id, "api");
+        assert_eq!(sperre_ok, None);
     }
 
     #[test]

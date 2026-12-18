@@ -1,0 +1,115 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import type { ArtWahl, Verbindungen } from "../tutor/verbindungen";
+import { GespeichertRahmen } from "./gespeichert";
+import { FallbackEinstellung } from "./FallbackEinstellung";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const ARTEN: ArtWahl[] = [
+  { art: "claude-abo", name: "Claude-Abo", modelle: [{ id: "m1", name: "Opus", hinweis: "" }] },
+  { art: "openai-abo", name: "ChatGPT-Abo", modelle: [{ id: "m2", name: "GPT", hinweis: "" }] },
+  { art: "anthropic-api", name: "API-Schlüssel", modelle: [{ id: "m1", name: "Opus", hinweis: "" }] },
+  { art: "elevenlabs", name: "ElevenLabs", modelle: [] },
+];
+
+function beispielDaten(): Verbindungen {
+  return {
+    schema: "verbindungen/1",
+    verbindungen: [
+      { id: "abo", name: "Claude-Abo", art: "claude-abo", modelle: { normal: "m1", schnell: "m1" } },
+      { id: "stimme", name: "ElevenLabs", art: "elevenlabs", modelle: { normal: "", schnell: "" }, schluessel: "el" },
+      { id: "gpt", name: "ChatGPT-Abo", art: "openai-abo", modelle: { normal: "m2", schnell: "m2" } },
+      { id: "api", name: "API-Schlüssel", art: "anthropic-api", modelle: { normal: "m1", schnell: "m1" }, schluessel: "k" },
+    ],
+    tutoren: { frei: "abo" },
+  };
+}
+
+function render(daten: Verbindungen, onSpeichere: (neu: Verbindungen, wo: string) => void) {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => {
+    root.render(
+      <GespeichertRahmen>
+        <FallbackEinstellung daten={daten} arten={ARTEN} onSpeichere={onSpeichere} />
+      </GespeichertRahmen>,
+    );
+  });
+  return {
+    container,
+    unmount: () => {
+      act(() => root.unmount());
+      container.remove();
+    },
+  };
+}
+
+describe("FallbackEinstellung", () => {
+  it("lists only LLM connections, defaults to protected cost guard, and reorders fallback chain", () => {
+    const onSpeichere = vi.fn();
+    const { container, unmount } = render(beispielDaten(), onSpeichere);
+
+    const items = Array.from(container.querySelectorAll("[data-testid='fallback-liste'] > li"));
+    expect(items.map((el) => el.getAttribute("data-testid"))).toEqual([
+      "fallback-eintrag-abo",
+      "fallback-eintrag-gpt",
+      "fallback-eintrag-api",
+    ]);
+
+    const schalter = container.querySelector("button[role='switch']") as HTMLButtonElement;
+    expect(schalter.getAttribute("aria-checked")).toBe("false");
+    expect(container.querySelector("#fallback-tageslimit")).toBeNull();
+
+    const hoch = container.querySelector("button[aria-label='ChatGPT-Abo nach oben']") as HTMLButtonElement;
+    act(() => hoch.click());
+    expect(onSpeichere).toHaveBeenCalledTimes(1);
+    expect(onSpeichere.mock.calls[0][0].fallback?.reihenfolge).toEqual(["gpt", "abo", "api"]);
+    unmount();
+  });
+
+  it("enables paid fallback and saves daily and monthly limits with validation", () => {
+    const onSpeichere = vi.fn();
+    const daten = {
+      ...beispielDaten(),
+      fallback: { kostenpflichtig_erlauben: true, max_tages_usd: 2.0 },
+    };
+    const { container, unmount } = render(daten, onSpeichere);
+
+    const schalter = container.querySelector("button[role='switch']") as HTMLButtonElement;
+    expect(schalter.getAttribute("aria-checked")).toBe("true");
+
+    const tagesFeld = container.querySelector("#fallback-tageslimit") as HTMLInputElement;
+    const monatsFeld = container.querySelector("#fallback-monatslimit") as HTMLInputElement;
+    expect(tagesFeld.value).toBe("2.00");
+    expect(monatsFeld.value).toBe("");
+
+    // Invalid input shows alert and does not save.
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(tagesFeld, "abc");
+      tagesFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      tagesFeld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(container.querySelector("[role='alert']")).not.toBeNull();
+    expect(onSpeichere).not.toHaveBeenCalled();
+
+    // Valid monthly limit saves.
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(monatsFeld, "12,50");
+      monatsFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      monatsFeld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(onSpeichere).toHaveBeenCalledTimes(1);
+    expect(onSpeichere.mock.calls[0][0].fallback?.max_monats_usd).toBe(12.5);
+    unmount();
+  });
+});
