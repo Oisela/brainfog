@@ -1,6 +1,6 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { BrettEreignis } from "./api";
 import { EINHEIT, huelle, type Kiste } from "./geometrie";
-import { explorerApi } from "../explorer/api";
 import type { Datei } from "../../../typen/Datei";
 import type { Farbe } from "../../../typen/Farbe";
 
@@ -115,19 +115,39 @@ export function einrasten(k: Kiste, dx: number, dy: number, andere: Kiste[], an:
 
 /** Pictures the core stores under `anhang/wb/` (`brett_bild_ablegen`), by their ending. */
 export const BILD = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" } as const;
-const endung = (pfad: string) => pfad.split(".").at(-1)!.toLowerCase();
+
+const dateienCache = new Map<string, Promise<{ vault: string; datei: Datei }[]>>();
+export function leereDateienCache() {
+  dateienCache.clear();
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("lern:dateien-geaendert", leereDateienCache);
+}
+
+function ladeBrettDateien(vault: string | null, cortex: string | null, art: "notiz" | "medien" | null): Promise<{ vault: string; datei: Datei }[]> {
+  const key = `${vault ?? ""}|${cortex ?? ""}|${art ?? ""}`;
+  const hit = dateienCache.get(key);
+  if (hit) return hit;
+  const p = invoke<[string, Datei][]>("brett_dateien", { vault, cortex, art })
+    .then((liste) => (liste ?? []).map(([v, datei]) => ({ vault: v, datei })))
+    .catch((e) => {
+      dateienCache.delete(key);
+      throw e;
+    });
+  dateienCache.set(key, p);
+  return p;
+}
+
+/** Known files of one Datei-Vault for note tile wikilinks, cached without walking disk (#2403). */
+export function vaultDateien(vault: string): Promise<Datei[]> {
+  return ladeBrettDateien(vault, null, null).then((liste) => liste.map((e) => e.datei));
+}
 
 /**
  * The files of the Cortex `cortex` on this device for "… aus Cortex hinzufügen" (points 30, 31):
- * notes (`.md`), or media (PDFs and pictures). One filed to it or lying in its folder; without a
- * Cortex (a board of the tutor) all of them.
+ * notes (`.md`), or media (PDFs and pictures). Uses `brett_dateien` + cache without scanning disk (#2415).
  */
 export async function cortexDateien(cortex: string | undefined, art: "notiz" | "medien"): Promise<{ vault: string; datei: Datei }[]> {
-  const passt = (d: Datei) =>
-    d.da &&
-    (!cortex || d.cortex === cortex || d.pfad.startsWith(`${cortex}/`)) &&
-    (art === "notiz" ? endung(d.pfad) === "md" : endung(d.pfad) === "pdf" || Object.hasOwn(BILD, endung(d.pfad)));
-  const vaults = (await explorerApi.vaults()).filter((v) => v.pfad);
-  const listen = await Promise.all(vaults.map(async (v) => (await explorerApi.baum(v.id)).dateien.filter(passt).map((datei) => ({ vault: v.id, datei }))));
-  return listen.flat().sort((a, b) => a.datei.pfad.localeCompare(b.datei.pfad));
+  const liste = await ladeBrettDateien(null, cortex ?? null, art);
+  return [...liste].sort((a, b) => a.datei.pfad.localeCompare(b.datei.pfad));
 }

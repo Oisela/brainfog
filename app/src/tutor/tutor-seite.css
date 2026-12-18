@@ -428,6 +428,12 @@
   border-color: var(--accent);
   background: var(--accent-soft);
 }
+.wb-neu-leiste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
 .wb-neu-wahl {
   align-self: flex-start;
 }

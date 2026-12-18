@@ -20,6 +20,17 @@
 .brett-notiz-name {
   left: 0;
   top: 0;
+  pointer-events: auto;
+  cursor: text;
+}
+.brett-notiz-name-feld {
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-xs);
+  padding: 0 var(--s1);
+  min-width: 8rem;
+  outline: none;
 }
 .brett-notiz-scroll > p {
   margin: var(--s3) var(--s4);

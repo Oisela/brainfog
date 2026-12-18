@@ -652,18 +652,10 @@ fn als_ereignis(v: Value) -> crate::log::Event {
 
 /// The file with this fixed ID in a Datei-Vault set up on this device, with that Datei-Vault.
 pub fn kachel_datei(vault: &Vault, kennung: &str) -> KernResult<Option<(Id, dateien::Datei)>> {
-    for dv in dateien::vaults(vault)? {
-        if dv.pfad.is_none() {
-            continue;
-        }
-        if let Some(d) = dateien::dateien(vault, dv.id)?
-            .into_iter()
-            .find(|d| d.kennung.to_string() == kennung)
-        {
-            return Ok(Some((dv.id, d)));
-        }
-    }
-    Ok(None)
+    let Ok(id) = kennung.parse::<Id>() else {
+        return Ok(None);
+    };
+    dateien::datei_nach_kennung(vault, id)
 }
 
 /// Why a `notiz`, `pdf` or `brett` tile cannot show its `ziel` when written: no such file on this
@@ -793,8 +785,7 @@ pub fn karte_anlegen_mit_verbindung(
         )));
     };
     let ordner = format!("{cortex}/{}", super::whiteboards::WHITEBOARDS);
-    dateien::einlesen(vault, vid)?;
-    let alle = dateien::dateien(vault, vid)?;
+    let alle = dateien::dateien_im_ordner(vault, vid, &ordner)?;
     let pfad = (1..)
         .map(|n| match n {
             1 => format!("{ordner}/{KARTE_NAME}.md"),
@@ -807,8 +798,8 @@ pub fn karte_anlegen_mit_verbindung(
         .map_err(crate::error::io(wurzel.join(&ordner)))?;
     crate::atomic::write_atomic_new(&ort, b"")?;
     let ergebnis = (|| {
-        dateien::einlesen(vault, vid)?;
-        let datei = dateien::dateien(vault, vid)?
+        dateien::einlesen_im_ordner(vault, vid, &ordner)?;
+        let datei = dateien::dateien_im_ordner(vault, vid, &ordner)?
             .into_iter()
             .find(|d| d.pfad == pfad)
             .map(|d| d.kennung)

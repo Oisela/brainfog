@@ -27,7 +27,7 @@ import { tempo } from "./tempo";
 import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen } from "./ausweichen";
-import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
+import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
 import type { Datei } from "../../../typen/Datei";
@@ -712,10 +712,11 @@ export function BrettFlaeche({
   const [verbindungsEntwurf, setVerbindungsEntwurf] = useState<{ id: string; text: string } | null>(null);
   const [notizEdit, setNotizEdit] = useState<string | null>(null);
   const notizKacheln = useMemo(() => ({
+    brett: stand.id,
     wahl: aendern && gewaehlt === "schieben" ? wahl : null,
     bearbeitet: aendern && gewaehlt === "schieben" && wahl === notizEdit ? notizEdit : null,
     fertig: () => setNotizEdit(null),
-  }), [!!aendern, gewaehlt, wahl, notizEdit]);
+  }), [stand.id, !!aendern, gewaehlt, wahl, notizEdit]);
   const druck = useRef<{ zeiger: number; x: number; y: number; id: string | null } | null>(null);
   useEffect(() => {
     setEntwurf(null);
@@ -1144,7 +1145,10 @@ export function BrettFlaeche({
           setFehler(null);
           setHinweis(null);
           void brettKarteAnlegen(stand.id, Math.round(x / EINHEIT), Math.round(y / EINHEIT), s.von).then(
-            ({ kachel }) => werkzeug.merke(stand.id, { zurueck: [{ art: "brett_weg", wer: "ich", id: kachel }] }),
+            ({ kachel }) => {
+              leereDateienCache();
+              werkzeug.merke(stand.id, { zurueck: [{ art: "brett_weg", wer: "ich", id: kachel }] });
+            },
             (f) => setFehler(String(f)),
           );
         }
@@ -1311,7 +1315,7 @@ export function BrettFlaeche({
     if (v) return bearbeiteVerbindung(v);
     if (ziel.closest("[data-verbinde-von]")) return;
     const notiz = ziel.closest<HTMLElement>(".brett-notiz");
-    if (notiz?.dataset.id && !ziel.closest("button, [role=link]")) {
+    if (notiz?.dataset.id && !ziel.closest("button, [role=link], .brett-notiz-name, .brett-notiz-name-feld")) {
       setWahl(notiz.dataset.id);
       setNotizEdit(notiz.dataset.id);
       return;
@@ -1329,6 +1333,7 @@ export function BrettFlaeche({
     setHinweis(null);
     void brettKarteAnlegen(stand.id, Math.round(x / EINHEIT), Math.round(y / EINHEIT)).then(
       ({ kachel }) => {
+        leereDateienCache();
         werkzeug.merke(stand.id, { zurueck: [{ art: "brett_weg", wer: "ich", id: kachel }] });
         setWahl(kachel);
         setNotizEdit(kachel);

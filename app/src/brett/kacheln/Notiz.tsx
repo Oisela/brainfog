@@ -6,21 +6,24 @@ import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
 import { DATEIEN_GEAENDERT, explorerApi } from "../../explorer/api";
 import { MdDatei } from "../../explorer/MdDatei";
+import { vaultDateien } from "../flaeche";
 import { EINHEIT } from "../geometrie";
-import { BrettKontext } from "../karten";
 import { pdfLeiste } from "../pdf-leiste";
 import { NotizKachelKontext } from "../stand";
 import "./notiz.css";
 
 export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "notiz" }> }) {
-  const brett = useContext(BrettKontext)?.id;
-  const { wahl, bearbeitet, fertig } = useContext(NotizKachelKontext);
+  const { brett, wahl, bearbeitet, fertig } = useContext(NotizKachelKontext);
   const schreibt = bearbeitet === el.id;
   const karte = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const nameErledigt = useRef(false);
   const [inhalt, setInhalt] = useState<{ vault: string; datei: Datei; dateien: Datei[] }>();
   const [fehler, setFehler] = useState("");
   const [pdf, setPdf] = useState<Datei | null>(null);
   const [pdfFehler, setPdfFehler] = useState<string | null>(null);
+  const [benennt, setBenennt] = useState(false);
+  const [nameEntwurf, setNameEntwurf] = useState("");
 
   useEffect(() => {
     let stand = 0;
@@ -30,7 +33,7 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
         const gefunden = await invoke<[string, Datei] | null>("brett_kachel_datei", { ziel: el.ziel });
         if (!gefunden?.[1].da) throw "Diese Notiz ist auf diesem Gerät nicht verfügbar.";
         const [vault, datei] = gefunden;
-        const { dateien } = await explorerApi.baum(vault).catch(() => ({ dateien: [] }));
+        const dateien = await vaultDateien(vault).catch(() => []);
         if (nr !== stand) return;
         setInhalt({ vault, datei, dateien });
         setFehler("");
@@ -45,6 +48,12 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
       window.removeEventListener(DATEIEN_GEAENDERT, laden);
     };
   }, [el.ziel]);
+
+  useEffect(() => {
+    if (!benennt) return;
+    nameRef.current?.focus();
+    nameRef.current?.select();
+  }, [benennt]);
 
   useEffect(() => {
     if (!schreibt) return;
@@ -83,6 +92,48 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
   }
 
   const name = inhalt?.datei.pfad.split("/").at(-1);
+
+  function startUmbenennen() {
+    if (!inhalt || !name) return;
+    nameErledigt.current = false;
+    setNameEntwurf(name.replace(/\.md$/i, ""));
+    setBenennt(true);
+  }
+
+  function abbruchName() {
+    if (nameErledigt.current) return;
+    nameErledigt.current = true;
+    setBenennt(false);
+  }
+
+  async function speichereName(wert: string) {
+    if (nameErledigt.current) return;
+    nameErledigt.current = true;
+    setBenennt(false);
+    const bereinigt = wert.trim();
+    if (!inhalt || !bereinigt || /[/\\]/.test(bereinigt) || bereinigt === "." || bereinigt === "..") return;
+    const zielName = /\.md$/i.test(bereinigt) ? bereinigt : `${bereinigt}.md`;
+    const trenner = inhalt.datei.pfad.lastIndexOf("/");
+    const nach = trenner >= 0 ? `${inhalt.datei.pfad.slice(0, trenner + 1)}${zielName}` : zielName;
+    if (nach === inhalt.datei.pfad) return;
+    try {
+      await explorerApi.verschieben(inhalt.vault, inhalt.datei.kennung, nach);
+      setInhalt((alt) =>
+        alt
+          ? {
+              ...alt,
+              datei: { ...alt.datei, pfad: nach },
+              dateien: alt.dateien.map((d) => (d.kennung === alt.datei.kennung ? { ...d, pfad: nach } : d)),
+            }
+          : alt,
+      );
+      setFehler("");
+      window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
   return (
     <div
       ref={karte}
@@ -91,7 +142,7 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
       style={{ left: el.x * EINHEIT, top: el.y * EINHEIT, width: el.b * EINHEIT, height: el.h * EINHEIT }}
       onPointerDown={(e) => {
         // The board captures a drag. Leave selection of editor text and activation of links to the editor.
-        if (e.button === 0 && (schreibt || (e.target as Element).closest("button, [role=link]"))) e.stopPropagation();
+        if (e.button === 0 && (schreibt || (e.target as Element).closest("button, [role=link], .brett-notiz-name, .brett-notiz-name-feld"))) e.stopPropagation();
       }}
       onBlur={(e) => {
         if (schreibt && !e.currentTarget.contains(e.relatedTarget)) fertig();
@@ -107,7 +158,46 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
         if (schreibt) e.stopPropagation();
       }}
     >
-      {name && <span className="kachel-datei brett-notiz-name">{name}</span>}
+      {benennt ? (
+        <input
+          ref={nameRef}
+          className="kachel-datei brett-notiz-name brett-notiz-name-feld"
+          aria-label="Name der Notiz"
+          value={nameEntwurf}
+          onChange={(e) => setNameEntwurf(e.target.value)}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          onBlur={(e) => void speichereName(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void speichereName(e.currentTarget.value);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              abbruchName();
+            }
+          }}
+        />
+      ) : (
+        name && (
+          <span
+            className="kachel-datei brett-notiz-name"
+            title={`${name}: Doppelklick zum Umbenennen`}
+            onPointerDown={(e) => {
+              if (e.button === 0) e.stopPropagation();
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              startUmbenennen();
+            }}
+          >
+            {name}
+          </span>
+        )
+      )}
       <div className="brett-notiz-scroll" data-gewaehlt={wahl === el.id ? "" : undefined}>
         {fehler ? <p className="fehler" role="alert">{fehler}</p> : inhalt ? (
           <MdDatei

@@ -679,6 +679,96 @@ pub(crate) fn dateien_im_ordner(v: &Vault, vault: Id, ordner: &str) -> Result<Ve
     dateien_gefiltert(v, vault, Some(ordner))
 }
 
+/// Looks up one file by its fixed ID across local Datei-Vaults with one log read and one `stat`.
+pub fn datei_nach_kennung(v: &Vault, kennung: Id) -> Result<Option<(Id, Datei)>> {
+    let log = ereignisse(v)?;
+    for dv in vaults(v)? {
+        let Some(ref pfad) = dv.pfad else {
+            continue;
+        };
+        let s = stand(&log.events, dv.id);
+        let Some(d) = s.dateien.get(&kennung) else {
+            continue;
+        };
+        if s.nach_pfad().get(d.pfad.as_str()) != Some(&kennung) {
+            continue;
+        }
+        return Ok(Some((
+            dv.id,
+            Datei {
+                kennung,
+                pfad: d.pfad.clone(),
+                art: d.art.clone(),
+                cortex: d.cortex.clone(),
+                herkunft: d.herkunft.clone(),
+                da: Path::new(pfad).join(&d.pfad).is_file(),
+            },
+        )));
+    }
+    Ok(None)
+}
+
+/// Lists known files on this device from one log read without walking directories or reading
+/// per-folder switches. When `endungen` is set, only matching files present on disk are returned.
+pub fn dateien_auf_geraet(
+    v: &Vault,
+    vault: Option<Id>,
+    cortex: Option<&str>,
+    endungen: Option<&[&str]>,
+) -> Result<Vec<(Id, Datei)>> {
+    let log = ereignisse(v)?;
+    let praefix = cortex.filter(|c| !c.is_empty()).map(|c| format!("{c}/"));
+    let mut out = Vec::new();
+    for dv in vaults(v)? {
+        if vault.is_some_and(|id| id != dv.id) {
+            continue;
+        }
+        let Some(ref pfad) = dv.pfad else {
+            continue;
+        };
+        let wurzel = Path::new(pfad);
+        let s = stand(&log.events, dv.id);
+        for (datei_pfad, id) in s.nach_pfad() {
+            let d = &s.dateien[&id];
+            if let Some(c) = cortex.filter(|c| !c.is_empty()) {
+                let passt_cortex = d.cortex.as_deref() == Some(c)
+                    || praefix
+                        .as_deref()
+                        .is_some_and(|p| datei_pfad.starts_with(p));
+                if !passt_cortex {
+                    continue;
+                }
+            }
+            if let Some(erlaubt) = endungen {
+                let endung = datei_pfad
+                    .rsplit_once('.')
+                    .map(|(_, e)| e.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !erlaubt.iter().any(|e| *e == endung) {
+                    continue;
+                }
+            }
+            let da = wurzel.join(datei_pfad).is_file();
+            if endungen.is_some() && !da {
+                continue;
+            }
+            out.push((
+                dv.id,
+                Datei {
+                    kennung: id,
+                    pfad: datei_pfad.to_string(),
+                    art: d.art.clone(),
+                    cortex: d.cortex.clone(),
+                    herkunft: d.herkunft.clone(),
+                    da,
+                },
+            ));
+        }
+    }
+    out.sort_by(|a, b| a.1.pfad.cmp(&b.1.pfad));
+    Ok(out)
+}
+
 fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<Datei>> {
     let wurzel = wurzel(v, vault)?;
     let s = stand(&ereignisse(v)?.events, vault);
