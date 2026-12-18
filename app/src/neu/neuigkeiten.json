@@ -1,4 +1,21 @@
 {
+  "0.8.45": [
+    {
+      "id": "whiteboard-fluessiger-0845",
+      "titel": "Flüssigeres Whiteboard beim Verschieben & Zoomen",
+      "satz": "Verschieben und Zoomen auf dem Whiteboard laufen jetzt noch direkter und ohne unnötige Neuberechnungen im Hintergrund."
+    },
+    {
+      "id": "tutor-tempo-sprache-0845",
+      "titel": "Schnellerer Sprach-Tutor & sauberer Satz-Zerleger",
+      "satz": "Der Tutor beginnt schneller zu sprechen, hält Abkürzungen und Formeln beim Vorlesen zusammen und prüft Rechenschritte vor Lösungsblatt, Rechenfehler und Beleg."
+    },
+    {
+      "id": "kern-fundamente-0845",
+      "titel": "Neue Kern-Fundamente für Prüfungsmix, Bild-Karten & Schrittprüfung",
+      "satz": "Unter der Haube legen lokale SymPy-Schrittprüfung, zweistufige Satzende-Erkennung, Bild-verdecken-Karten, Backward Fading, Prüfungsmix, Zeitmarken auf Handschrift & Sprache sowie Tutor-Regressionstests den Grundstein für kommende Lernfunktionen."
+    }
+  ],
   "0.8.44": [
     {
       "id": "schneller-fluessiger-0844",
