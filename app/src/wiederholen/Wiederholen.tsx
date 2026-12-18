@@ -19,7 +19,8 @@ import {
   type Wiederholen as Heute,
   type WiederholenApi,
 } from "./api";
-import { KartenEditor, type Gespeichert } from "./KartenEditor";
+import { BildVerdeckungAnsicht } from "./BildVerdeckungAnsicht";
+import { KartenEditor, karteZuruecknehmen, type Gespeichert } from "./KartenEditor";
 import { KartenStimmeKnopf, useKartenStimme } from "./KartenStimmeKnopf";
 import "../lernen/lernen.css";
 import "./wiederholen.css";
@@ -290,8 +291,8 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   async function nimmZurueck() {
     if (!karte || !gespeichert) return;
     try {
-      const g = await api.speichern(karte.id, gespeichert.stand, gespeichert.vorher);
-      ersetzeKarte(g.karte);
+      const g = await karteZuruecknehmen(api, karte.id, gespeichert);
+      if (g) ersetzeKarte(g.karte);
       setGespeichert(null);
     } catch (e) {
       setFehler(String(e));
@@ -620,6 +621,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
             {karte.stichworte_zuerst ? " · erst Stichworte" : ""}
             {karte.luecke ? " · Lückentext" : ""}
             {karte.eintippen ? " · Eintippen" : ""}
+            {karte.bild_verdeckung ? " · Bild verdecken" : ""}
           </span>
           {!bearbeite && (
             <span className="wiederholen-kopf-knoepfe">
@@ -677,6 +679,9 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
             <Markdown text={karte.luecke} />
           </div>
         )}
+        {karte.bild_verdeckung && (
+          <BildVerdeckungAnsicht verdeckung={karte.bild_verdeckung} aufgedeckt={rueckseite} />
+        )}
         {/* The task stays on the back of the card. Multiple choice only says what to do first. */}
         {!zeigeOptionen && karte.auftrag && <p className="gedaempft">{karte.auftrag}</p>}
         {karte.ohne_optionen && runde.phase === "frage" && (
@@ -713,7 +718,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
         {runde.phase === "frage" && !karte.eintippen && (
           <div className="wiederholen-knoepfe">
             <button className="primaer" onClick={weiter}>
-              Antwort zeigen <kbd>Leertaste</kbd>
+              {karte.bild_verdeckung ? "Aufdecken" : "Antwort zeigen"} <kbd>Leertaste</kbd>
             </button>
           </div>
         )}

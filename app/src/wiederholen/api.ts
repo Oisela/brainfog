@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { BildVerdeckung } from "../../../typen/BildVerdeckung";
 import type { Getippt } from "../../../typen/Getippt";
 import type { Karte } from "../../../typen/Karte";
 import type { KarteGespeichert } from "../../../typen/KarteGespeichert";
@@ -8,9 +9,11 @@ import type { KartenOption } from "../../../typen/KartenOption";
 import type { KartenZeile } from "../../../typen/KartenZeile";
 import type { McErgebnis } from "../../../typen/McErgebnis";
 import type { SitzungsWirkung } from "../../../typen/SitzungsWirkung";
+import type { VerdeckFeld } from "../../../typen/VerdeckFeld";
 import type { Wiederholen } from "../../../typen/Wiederholen";
 
 export type {
+  BildVerdeckung,
   Getippt,
   Karte,
   KarteGespeichert,
@@ -20,6 +23,7 @@ export type {
   KartenZeile,
   McErgebnis,
   SitzungsWirkung,
+  VerdeckFeld,
   Wiederholen,
 };
 
@@ -50,6 +54,12 @@ export interface WiederholenApi {
   /** What can be changed on a card, or why not. */
   entwurf(karte: string): Promise<KartenEntwurf>;
   speichern(karte: string, stand: string, felder: Record<string, string>): Promise<KarteGespeichert>;
+  /** Saves or removes image occlusion masks on a card (`FL5UI`). */
+  bildVerdeckungSpeichern?(
+    karte: string,
+    stand: string,
+    bildVerdeckung: BildVerdeckung | null,
+  ): Promise<KarteGespeichert>;
 }
 
 /** All cards of a subject, locked ones too. Reading them frees nothing. */
@@ -78,4 +88,6 @@ export const tauriWiederholenApi: WiederholenApi = {
   markieren: (sitzung, karte, grund) => invoke<void>("karte_markieren", { sitzung, karte, grund }),
   entwurf: (karte) => invoke<KartenEntwurf>("karte_entwurf", { karte }),
   speichern: (karte, stand, felder) => invoke<KarteGespeichert>("karte_speichern", { karte, stand, felder }),
+  bildVerdeckungSpeichern: (karte, stand, bildVerdeckung) =>
+    invoke<KarteGespeichert>("karte_bild_verdeckung_speichern", { karte, stand, bildVerdeckung }),
 };

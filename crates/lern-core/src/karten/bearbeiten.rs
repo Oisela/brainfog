@@ -17,6 +17,7 @@ use chrono::NaiveDate;
 use serde::Serialize;
 use serde_yaml::Value as Yaml;
 
+use super::bild_verdeckung::{self, pruefe_bild_verdeckung, BildVerdeckung};
 use super::{
     alle_eintraege, block, datei_lesen, eigene_bloecke, knoten_art, ohne_block, DateiInhalt, Karte,
     ART_FALLEN, ART_FORMEL, ART_MC, BLOCK_MC, FELD_BEARBEITET,
@@ -46,7 +47,7 @@ pub struct KartenFeld {
     pub wert: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "KartenEntwurf.ts"))]
 pub struct KartenEntwurf {
@@ -56,6 +57,10 @@ pub struct KartenEntwurf {
     pub gesperrt: Option<String>,
     /// State of the file, to be named when saving.
     pub stand: String,
+    /// Image occlusion fields if the card has a valid `bild_verdeckung`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub bild_verdeckung: Option<BildVerdeckung>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -85,6 +90,7 @@ fn gesperrt(id: &str, grund: &str, stand: String) -> KartenEntwurf {
         felder: Vec::new(),
         gesperrt: Some(grund.to_string()),
         stand,
+        bild_verdeckung: None,
     }
 }
 
@@ -175,6 +181,7 @@ pub fn entwurf(vault: &Vault, karte: &str) -> Result<KartenEntwurf> {
         felder,
         gesperrt: None,
         stand,
+        bild_verdeckung: bild_verdeckung::von(&o.doc),
     })
 }
 
@@ -391,6 +398,71 @@ pub fn speichern(
 ) -> Result<KarteGespeichert> {
     let sperre = bruecke::sperre_nehmen(vault)?;
     let (o, alt, neu) = neue_fassung(vault, karte, stand, felder)?;
+    let neu = if neu == alt {
+        neu
+    } else {
+        let neu = import_markieren(&o, neu)?;
+        write_atomic(&o.path, neu.as_bytes())?;
+        neu
+    };
+    drop(sperre);
+    let (eintraege, _) = alle_eintraege(vault, heute)?;
+    Ok(KarteGespeichert {
+        karte: eintraege
+            .into_iter()
+            .map(|e| e.karte)
+            .find(|k| k.id == karte),
+        stand: bruecke::stand(neu.as_bytes()),
+    })
+}
+
+/// Saves or removes `bild_verdeckung` in the frontmatter of a card or node, leaving the rest of
+/// the file byte for byte. Refuses invalid masks or a stale `stand` before writing anything.
+pub fn bild_verdeckung_speichern(
+    vault: &Vault,
+    karte: &str,
+    stand: &str,
+    verdeckung: Option<&BildVerdeckung>,
+    heute: NaiveDate,
+) -> Result<KarteGespeichert> {
+    if let Some(v) = verdeckung {
+        if let Err(fehler) = pruefe_bild_verdeckung(v) {
+            return Err(abgelehnt(format!(
+                "Ungültige Bild-Verdeckung: {}",
+                fehler.join("; ")
+            )));
+        }
+    }
+    let sperre = bruecke::sperre_nehmen(vault)?;
+    let e = entwurf(vault, karte)?;
+    if let Some(grund) = e.gesperrt {
+        return Err(abgelehnt(grund));
+    }
+    let Some(o) = objekt_von(vault, karte)? else {
+        return Err(abgelehnt(GESPERRT_PAAR));
+    };
+    if e.stand != stand {
+        return Err(abgelehnt(
+            "Die Karte hat sich inzwischen geändert. Öffne sie noch einmal.",
+        ));
+    }
+    let alt = std::fs::read_to_string(&o.path).map_err(crate::error::io(&o.path))?;
+    let aenderung = match verdeckung {
+        Some(v) => {
+            let wert = serde_yaml::to_value(v).map_err(|e| abgelehnt(e.to_string()))?;
+            let block = serde_yaml::to_string(v).map_err(|e| abgelehnt(e.to_string()))?;
+            let mut eingerueckt = String::new();
+            for z in block.lines() {
+                eingerueckt.push('\n');
+                eingerueckt.push_str("  ");
+                eingerueckt.push_str(z);
+            }
+            ("bild_verdeckung", Some((eingerueckt, wert)))
+        }
+        None => ("bild_verdeckung", None),
+    };
+    // Imported card files are editable and get `bearbeitet: true`; imported nodes were blocked above.
+    let neu = aendere_text(&o.path, &alt, &[aenderung], false, true)?;
     let neu = if neu == alt {
         neu
     } else {
@@ -706,5 +778,78 @@ mod tests {
             vorher
         );
         assert_eq!(g.karte.unwrap().antwort, "$$R$$");
+    }
+
+    #[test]
+    fn bild_verdeckung_can_be_saved_updated_and_removed() {
+        use super::super::bild_verdeckung::VerdeckFeld;
+
+        let w = welt();
+        let (id, pfad) = w.knoten("aussage: Satz\n", "$$R$$\n");
+        let e = entwurf(&w.v, &id).unwrap();
+        assert_eq!(e.bild_verdeckung, None);
+
+        let v1 = BildVerdeckung {
+            bild_pfad: "anhang/optik/linse.png".into(),
+            felder: vec![VerdeckFeld {
+                id: "f1".into(),
+                x: 0.1,
+                y: 0.2,
+                breite: 0.3,
+                hoehe: 0.25,
+                loesung: "Brennpunkt".into(),
+                hinweis: Some("Mitte".into()),
+            }],
+        };
+        let g1 = bild_verdeckung_speichern(&w.v, &id, &e.stand, Some(&v1), heute()).unwrap();
+        assert_eq!(
+            g1.karte.as_ref().unwrap().bild_verdeckung.as_ref(),
+            Some(&v1)
+        );
+        assert_eq!(
+            entwurf(&w.v, &id).unwrap().bild_verdeckung,
+            Some(v1.clone())
+        );
+
+        // Stale stand is rejected without modifying the file.
+        let vorher = std::fs::read(&pfad).unwrap();
+        assert!(bild_verdeckung_speichern(&w.v, &id, &e.stand, None, heute()).is_err());
+        assert_eq!(std::fs::read(&pfad).unwrap(), vorher);
+
+        // Invalid occlusion is rejected without modifying the file.
+        let kaputt = BildVerdeckung {
+            bild_pfad: "../geheim.png".into(),
+            felder: v1.felder.clone(),
+        };
+        assert!(bild_verdeckung_speichern(&w.v, &id, &g1.stand, Some(&kaputt), heute()).is_err());
+        assert_eq!(std::fs::read(&pfad).unwrap(), vorher);
+
+        // Update and then remove.
+        let v2 = BildVerdeckung {
+            bild_pfad: "anhang/optik/linse.png".into(),
+            felder: vec![
+                v1.felder[0].clone(),
+                VerdeckFeld {
+                    id: "f2".into(),
+                    x: 0.5,
+                    y: 0.5,
+                    breite: 0.2,
+                    hoehe: 0.2,
+                    loesung: "Gegenstand".into(),
+                    hinweis: None,
+                },
+            ],
+        };
+        let g2 = bild_verdeckung_speichern(&w.v, &id, &g1.stand, Some(&v2), heute()).unwrap();
+        assert_eq!(
+            g2.karte.as_ref().unwrap().bild_verdeckung.as_ref(),
+            Some(&v2)
+        );
+
+        let g3 = bild_verdeckung_speichern(&w.v, &id, &g2.stand, None, heute()).unwrap();
+        assert_eq!(g3.karte.as_ref().unwrap().bild_verdeckung, None);
+        assert!(!std::fs::read_to_string(&pfad)
+            .unwrap()
+            .contains("bild_verdeckung"));
     }
 }

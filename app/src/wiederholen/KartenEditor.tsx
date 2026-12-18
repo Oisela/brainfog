@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Markdown } from "../markdown/Markdown";
 import type { EditorGriff } from "../notizen/SeitenEditor";
-import type { KarteGespeichert, KartenEntwurf, KartenFeld, WiederholenApi } from "./api";
+import type { BildVerdeckung, KarteGespeichert, KartenEntwurf, KartenFeld, WiederholenApi } from "./api";
+import { pruefeVerdeckungEntwurf } from "./bildVerdeckung";
+import { BildVerdeckungEditor } from "./BildVerdeckungEditor";
 
 // CodeMirror is large and most rounds never open it, as with the notes.
 const SeitenEditor = lazy(() => import("../notizen/SeitenEditor"));
@@ -54,10 +56,34 @@ function Feld({
 export interface Gespeichert extends KarteGespeichert {
   /** The fields as they were, for „Rückgängig“. */
   vorher: Record<string, string>;
+  /** Whether any text field changed since the editor opened. */
+  textGeaendert?: boolean;
+  /** The image occlusion as it was before saving, when it changed. */
+  vorherBildVerdeckung?: BildVerdeckung | null;
+  /** Whether `bild_verdeckung` changed since the editor opened. */
+  bildVerdeckungGeaendert?: boolean;
+}
+
+/** Restores text fields and/or image occlusion saved by `KartenEditor`, chaining `stand` between calls. */
+export async function karteZuruecknehmen(
+  api: Pick<WiederholenApi, "speichern" | "bildVerdeckungSpeichern">,
+  karte: string,
+  g: Gespeichert,
+): Promise<KarteGespeichert | null> {
+  let stand = g.stand;
+  let ergebnis: KarteGespeichert | null = null;
+  if (g.textGeaendert ?? true) {
+    ergebnis = await api.speichern(karte, stand, g.vorher);
+    stand = ergebnis.stand;
+  }
+  if (g.bildVerdeckungGeaendert && api.bildVerdeckungSpeichern) {
+    ergebnis = await api.bildVerdeckungSpeichern(karte, stand, g.vorherBildVerdeckung ?? null);
+  }
+  return ergebnis;
 }
 
 interface Props {
-  api: Pick<WiederholenApi, "entwurf" | "speichern">;
+  api: Pick<WiederholenApi, "entwurf" | "speichern" | "bildVerdeckungSpeichern">;
   karte: string;
   onGespeichert: (g: Gespeichert) => void;
   onSchliessen: () => void;
@@ -67,17 +93,26 @@ interface Props {
 export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props) {
   const [entwurf, setEntwurf] = useState<KartenEntwurf | null>(null);
   const [werte, setWerte] = useState<Record<string, string>>({});
+  const [bildVerdeckung, setBildVerdeckung] = useState<BildVerdeckung | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [nachfrage, setNachfrage] = useState(false);
   const speichert = useRef(false);
+  const anfang = useRef<{ felder: Record<string, string>; bildVerdeckung: BildVerdeckung | null }>({
+    felder: {},
+    bildVerdeckung: null,
+  });
 
   useEffect(() => {
     let aktiv = true;
     api.entwurf(karte).then(
       (e) => {
         if (!aktiv) return;
+        const felder = Object.fromEntries(e.felder.map((f) => [f.name, f.wert]));
+        const bild = e.bild_verdeckung ?? null;
+        anfang.current = { felder, bildVerdeckung: bild };
         setEntwurf(e);
-        setWerte(Object.fromEntries(e.felder.map((f) => [f.name, f.wert])));
+        setWerte(felder);
+        setBildVerdeckung(bild);
       },
       (e) => aktiv && setFehler(String(e)),
     );
@@ -86,7 +121,10 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
     };
   }, [api, karte]);
 
-  const veraendert = !!entwurf && entwurf.felder.some((f) => werte[f.name] !== f.wert);
+  const textGeaendert = !!entwurf && entwurf.felder.some((f) => werte[f.name] !== f.wert);
+  const bildGeaendert =
+    !!entwurf && JSON.stringify(bildVerdeckung) !== JSON.stringify(entwurf.bild_verdeckung ?? null);
+  const veraendert = textGeaendert || bildGeaendert;
 
   async function speichere() {
     if (!entwurf || speichert.current) return;
@@ -94,10 +132,42 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
       onSchliessen();
       return;
     }
+    const zuSpeichern = bildVerdeckung
+      ? { ...bildVerdeckung, bild_pfad: bildVerdeckung.bild_pfad.trim() }
+      : null;
+    if (bildGeaendert && zuSpeichern) {
+      const problem = pruefeVerdeckungEntwurf(zuSpeichern);
+      if (problem) {
+        setFehler(problem);
+        return;
+      }
+    }
     speichert.current = true;
     try {
-      const g = await api.speichern(karte, entwurf.stand, werte);
-      onGespeichert({ ...g, vorher: Object.fromEntries(entwurf.felder.map((f) => [f.name, f.wert])) });
+      let stand = entwurf.stand;
+      let ergebnis: KarteGespeichert | null = null;
+      if (textGeaendert) {
+        ergebnis = await api.speichern(karte, stand, werte);
+        stand = ergebnis.stand;
+        // Keep `stand` and saved text fields in sync in case `bildVerdeckungSpeichern` fails and is retried.
+        const gespeicherteFelder = entwurf.felder.map((f) => ({ ...f, wert: werte[f.name] ?? f.wert }));
+        setEntwurf((alt) => (alt ? { ...alt, stand, felder: gespeicherteFelder } : alt));
+      }
+      if (bildGeaendert && api.bildVerdeckungSpeichern) {
+        ergebnis = await api.bildVerdeckungSpeichern(karte, stand, zuSpeichern);
+        stand = ergebnis.stand;
+      }
+      if (ergebnis) {
+        const textInsgesamt = Object.keys(anfang.current.felder).some((k) => werte[k] !== anfang.current.felder[k]);
+        const bildInsgesamt = JSON.stringify(zuSpeichern) !== JSON.stringify(anfang.current.bildVerdeckung);
+        onGespeichert({
+          ...ergebnis,
+          vorher: anfang.current.felder,
+          textGeaendert: textInsgesamt,
+          vorherBildVerdeckung: anfang.current.bildVerdeckung,
+          bildVerdeckungGeaendert: bildInsgesamt,
+        });
+      }
     } catch (e) {
       setFehler(String(e));
     } finally {
@@ -143,6 +213,16 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
           onSpeichern={() => void speichere()}
         />
       ))}
+      {entwurf && !entwurf.gesperrt && api.bildVerdeckungSpeichern && (
+        <BildVerdeckungEditor
+          wert={bildVerdeckung}
+          onAendern={(neu) => {
+            setNachfrage(false);
+            setFehler(null);
+            setBildVerdeckung(neu);
+          }}
+        />
+      )}
       {fehler && <p className="fehler klein">{fehler}</p>}
       {nachfrage && (
         <p className="klein" role="status">
