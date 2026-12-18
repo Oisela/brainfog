@@ -5,7 +5,7 @@
 //! Nothing here calls a model: the caller sends [`kontrast_paket`] and hands the answer to
 //! [`pruefe`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lern_core::gehirn::{
     berechne_objektiv, berechne_wirkung, g1_pruefen, G1Urteil, WirkungsSignal,
@@ -131,8 +131,10 @@ pub fn kontrast_paket(sitzungen: &[Sitzungsbilanz]) -> String {
     t
 }
 
-/// The deltas of a reviewer's answer: the JSON array in it, also inside a code fence.
+/// The deltas of a reviewer's answer: the JSON array in it, inside the first code fence if
+/// there is one (brackets in the text around it do not count).
 pub fn deltas_lesen(antwort: &str) -> Result<Vec<RegelDelta>, String> {
+    let antwort = antwort.split("```").nth(1).unwrap_or(antwort);
     let (Some(a), Some(e)) = (antwort.find('['), antwort.rfind(']')) else {
         return Err("kein JSON-Array in der Antwort".into());
     };
@@ -175,10 +177,14 @@ fn urteil(
     {
         return Some(Verworfen::Unvollstaendig);
     }
+    // Each session counts once: naming a good one twice must not lift the mean over G1.
     let belege: Option<Vec<f64>> = d
         .beleg_sitzungen
         .iter()
-        .map(|id| berechne_objektiv(im_paket.get(id.as_str())?))
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|id| berechne_objektiv(im_paket.get(id)?))
         .collect();
     let belege = match belege {
         Some(b) if !b.is_empty() => b,
@@ -227,7 +233,8 @@ pub struct Regel {
 impl Regel {
     /// Laplace-smoothed share of help: a rule without evidence stands at one half.
     fn wirkung(&self) -> f64 {
-        (f64::from(self.hilfreich) + 1.0) / (f64::from(self.hilfreich + self.schaedlich) + 2.0)
+        (f64::from(self.hilfreich) + 1.0)
+            / (f64::from(self.hilfreich) + f64::from(self.schaedlich) + 2.0)
     }
 }
 
@@ -235,6 +242,7 @@ impl Regel {
 /// ones (more harm than help) go first, then the weakest; at equal effect the one with less
 /// evidence goes. Returns `(kept, pruned)`, both in the given order.
 pub fn prune(regeln: Vec<Regel>, max: usize) -> (Vec<Regel>, Vec<Regel>) {
+    let belege = |r: &Regel| u64::from(r.hilfreich) + u64::from(r.schaedlich);
     let mut rang: Vec<usize> = (0..regeln.len())
         .filter(|&i| !regeln[i].g1 && regeln[i].schaedlich <= regeln[i].hilfreich)
         .collect();
@@ -242,7 +250,7 @@ pub fn prune(regeln: Vec<Regel>, max: usize) -> (Vec<Regel>, Vec<Regel>) {
         let (a, b) = (&regeln[a], &regeln[b]);
         b.wirkung()
             .total_cmp(&a.wirkung())
-            .then((b.hilfreich + b.schaedlich).cmp(&(a.hilfreich + a.schaedlich)))
+            .then(belege(b).cmp(&belege(a)))
     });
     let platz = max.saturating_sub(regeln.iter().filter(|r| r.g1).count());
     rang.truncate(platz);
@@ -336,6 +344,9 @@ mod tests {
         assert_eq!(d[1].schaedlich, 4);
         assert!(deltas_lesen("nichts").is_err());
         assert!(deltas_lesen("] [").is_err());
+        // Brackets in the text around a fence do not break it.
+        let mit_text = format!("Vergleich [s5 vs s4]:\n{antwort}");
+        assert_eq!(deltas_lesen(&mit_text).unwrap(), d);
         // An unknown action or field is refused, not guessed.
         assert!(deltas_lesen("[{\"id\":\"r\",\"geltungsbereich\":\"o\",\"regel\":\"x\",\"hilfreich\":0,\"schaedlich\":0,\"beleg_sitzungen\":[],\"aktion\":\"loeschen\"}]").is_err());
         assert!(deltas_lesen("[{\"id\":\"r\",\"geltungsbereich\":\"o\",\"regel\":\"x\",\"hilfreich\":0,\"schaedlich\":0,\"beleg_sitzungen\":[],\"aktion\":\"neu\",\"prio\":1}]").is_err());
@@ -404,6 +415,19 @@ mod tests {
             f64::NAN,
         );
         assert_eq!(p.verworfen, [("r1".to_string(), Verworfen::G1Blockiert)]);
+        // Naming a good session three times does not lift a mean of 0.42 over the baseline.
+        let p = pruefe(
+            vec![delta(
+                "r9",
+                "optik",
+                "Skizze.",
+                &["s5", "s5", "s5", "s4", "s2"],
+                Aktion::Neu,
+            )],
+            &liste,
+            0.5,
+        );
+        assert_eq!(p.verworfen, [("r9".to_string(), Verworfen::G1Blockiert)]);
     }
 
     #[test]
@@ -436,5 +460,10 @@ mod tests {
         assert_eq!(behalten.len(), 5);
         let (behalten, _) = prune(regeln, 0);
         assert_eq!(ids(&behalten), ["alt-gold"]);
+        // Huge counts from outside neither overflow nor tip the order.
+        let gross = vec![r("a", u32::MAX, 1, false), r("b", u32::MAX - 1, 1, false)];
+        assert!((gross[0].wirkung() - 1.0).abs() < 1e-6);
+        let (behalten, _) = prune(gross, 1);
+        assert_eq!(ids(&behalten), ["a"]);
     }
 }
