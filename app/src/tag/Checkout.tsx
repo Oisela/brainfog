@@ -35,6 +35,7 @@ export function Checkout({
   const [notiz, setNotiz] = useState("");
   const [schritt, setSchritt] = useState(0);
   const [speichert, setSpeichert] = useState(false);
+  const [erledigend, setErledigend] = useState<string[]>([]);
   const [fehler, setFehler] = useState<string | null>(null);
   const feld = useRef<HTMLInputElement>(null);
 
@@ -58,7 +59,7 @@ export function Checkout({
   }, [api]);
 
   async function fertig() {
-    if (speichert) return;
+    if (speichert || erledigend.length > 0) return;
     setSpeichert(true);
     setFehler(null);
     try {
@@ -67,6 +68,33 @@ export function Checkout({
     } catch (e) {
       setFehler(String(e));
       setSpeichert(false);
+    }
+  }
+
+  async function abhaken(id: string) {
+    if (speichert || erledigend.includes(id)) return;
+    setErledigend((alt) => [...alt, id]);
+    setFehler(null);
+    try {
+      await api.punktAbhaken(id);
+      setGewaehlt((g) => g.filter((x) => x !== id));
+      setVorschau((alt) => {
+        if (!alt) return alt;
+        const punkt = alt.morgen_auswahl.find((p) => p.id === id);
+        return {
+          ...alt,
+          morgen_auswahl: alt.morgen_auswahl.filter((p) => p.id !== id),
+          morgen_vorschlag: alt.morgen_vorschlag.filter((x) => x !== id),
+          geschafft:
+            punkt && !alt.geschafft.some((g) => g.id === id)
+              ? [...alt.geschafft, { ...punkt, erledigt: true }]
+              : alt.geschafft,
+        };
+      });
+    } catch (e) {
+      setFehler(String(e));
+    } finally {
+      setErledigend((alt) => alt.filter((x) => x !== id));
     }
   }
 
@@ -114,10 +142,10 @@ export function Checkout({
       </>
     ) : (
       <>
-        <button type="button" disabled={speichert} onClick={() => setSchritt(1)}>
+        <button type="button" disabled={speichert || erledigend.length > 0} onClick={() => setSchritt(1)}>
           Zurück
         </button>
-        <button type="button" disabled={speichert} onClick={() => void fertig()}>
+        <button type="button" disabled={speichert || erledigend.length > 0} onClick={() => void fertig()}>
           Fertig, bis morgen
         </button>
       </>
@@ -233,6 +261,8 @@ export function Checkout({
                 gewaehlt={gewaehlt}
                 faecher={faecher}
                 onWechsel={(id) => setGewaehlt((g) => umschalten(g, id))}
+                onAbhaken={(id) => void abhaken(id)}
+                abhakenGesperrt={speichert ? vorschau.morgen_auswahl.map((p) => p.id) : erledigend}
                 gewaehltTitel="Für morgen geplant"
                 poolTitel="Weitere Punkte dieser Woche"
               />
@@ -240,7 +270,12 @@ export function Checkout({
               <p className="gedaempft">Für morgen ist nichts offen.</p>
             )}
             <div className="tag-start-anker">
-              <button type="button" className="primaer tag-los-knopf" disabled={speichert} onClick={() => void fertig()}>
+              <button
+                type="button"
+                className="primaer tag-los-knopf"
+                disabled={speichert || erledigend.length > 0}
+                onClick={() => void fertig()}
+              >
                 Tag abschließen
               </button>
               <span className="klein gedaempft">Morgen steht – danach zeigt die App bis morgen Ruhe.</span>
