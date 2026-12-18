@@ -7,7 +7,7 @@ import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
-import { dateiname, KachelLeiste, mitRahmen } from "./KachelLeiste";
+import { dateiname, KachelLeiste, mitRahmen, ueberDemNamen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
@@ -1861,7 +1861,7 @@ export function BrettFlaeche({
             el={kachel}
             links={(leisteBei.x + leisteBei.b / 2) * kam.k + kam.x}
             // The file name above the tile grows with the zoom, the bar does not: it steps above the name.
-            oben={(skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste).y : leisteBei.y) * kam.k + kam.y - (dateiname(kachel) ? Math.max(0, 30 * kam.k - 24) : 0)}
+            oben={(skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste).y : leisteBei.y) * kam.k + kam.y - ueberDemNamen(kachel, kam.k)}
             entferne={() => entferne(kachel)}
             zoome={() => {
               folge(false);

@@ -1,7 +1,7 @@
 import { schreibtZeile } from "../woerter";
 import { HansBild, type HansPose } from "../../design/HansPose";
 import { useZiehBreite } from "../../layout/ziehbreite";
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useKartenPlatz } from "../../brett/kontrollkarte";
 import { chat, type ChatStand } from "../../brett/chat";
@@ -566,12 +566,22 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     verlaufListe.current.scrollTop = verlaufListe.current.scrollHeight;
   }, [voll, zeigeKarte, stand?.verlauf.length, z.live, c.satz]);
 
-  useLayoutEffect(() => {
+  const platz = platzhalter(ansicht, bereit, !!ansatzBrett, sprache);
+  const komponiert = useRef(false);
+  const passeFeldHoehe = useCallback(() => {
     const el = feld.current;
     if (!el) return;
-    if (!eingabe) {
+    if (!el.value) {
       el.style.height = "";
       el.style.overflowY = "hidden";
+      const basis = el.clientHeight;
+      if (basis > 0 && el.placeholder && !komponiert.current) {
+        // A wrapped placeholder in a narrow column is clipped at rows={1} (#2433): measure it as text, then restore.
+        el.value = el.placeholder;
+        const hoehe = el.scrollHeight;
+        el.value = "";
+        if (hoehe > basis) el.style.height = `${Math.min(hoehe, FELD_MAX_HOEHE)}px`;
+      }
       return;
     }
     el.style.height = "auto";
@@ -583,7 +593,22 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       el.style.height = "";
       el.style.overflowY = "hidden";
     }
-  }, [eingabe, spalte, spaltenBreite, dateienSpalteZu]);
+  }, []);
+  useLayoutEffect(() => {
+    passeFeldHoehe();
+  }, [belegt, eingabe, spalte, spaltenBreite, dateienSpalteZu, platz, passeFeldHoehe]);
+  useEffect(() => {
+    const el = feld.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let breite = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === breite) return;
+      breite = el.clientWidth;
+      passeFeldHoehe();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [belegt, passeFeldHoehe]);
 
   const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache });
   ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache };
@@ -1201,7 +1226,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 data-testid="frei-feld"
                 data-entwurf=""
                 autoComplete="off"
-                placeholder={platzhalter(ansicht, bereit, !!ansatzBrett, sprache)}
+                placeholder={platz}
+                onCompositionStart={() => {
+                  komponiert.current = true;
+                }}
+                onCompositionEnd={() => {
+                  komponiert.current = false;
+                  passeFeldHoehe();
+                }}
                 onChange={(e) => {
                   const neu = e.target.value;
                   setEingabe(neu);

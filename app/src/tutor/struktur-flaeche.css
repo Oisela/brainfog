@@ -1277,6 +1277,12 @@
   flex-wrap: wrap;
   overflow: visible;
 }
+/* With `flex: none` the actions never wrapped and ran past the right edge at 1280 px (#2434). */
+.sf-wb-echt-kopf .sf-kopf-rechts {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
 
 .sf-wb-werkzeuge {
   display: inline-flex;
