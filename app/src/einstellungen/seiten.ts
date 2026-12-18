@@ -26,6 +26,8 @@ export interface Seite<T extends string = SeiteId> {
   kurz: string;
   /** Optional grouping for the left settings navigation. */
   gruppe?: SeitenGruppe;
+  /** Optional keywords matched by the settings search alongside `titel` and `kurz`. */
+  stichworte?: readonly string[];
 }
 
 export const SEITEN: readonly Seite[] = [
@@ -35,6 +37,7 @@ export const SEITEN: readonly Seite[] = [
     symbol: "darstellung",
     gruppe: "lernen",
     kurz: "Aussehen, App-Sprache (DE/EN), Schrift und Anordnung. Gilt für dieses Gerät, wirkt sofort.",
+    stichworte: ["Theme", "Dark Mode", "Hell", "Dunkel", "Farbe", "Akzent", "Optik", "Lesemodus", "Schriftgröße", "Layout", "Sprache", "English", "Deutsch"],
   },
   {
     id: "lernen",
@@ -42,6 +45,7 @@ export const SEITEN: readonly Seite[] = [
     symbol: "lernen",
     gruppe: "lernen",
     kurz: "Pausen, Tagesobergrenze, Kalender, Nachrichten, Prüfungstermine und Schreib-Coach.",
+    stichworte: ["Timer", "Lernzeit", "Tagesziel", "Karten", "Wiederholen", "FSRS", "Stufen", "Prüfung", "Wetter", "Lernstand", "Zurücksetzen", "Handschrift"],
   },
   {
     id: "tutor",
@@ -49,6 +53,28 @@ export const SEITEN: readonly Seite[] = [
     symbol: "tutor",
     gruppe: "lernen",
     kurz: "Standard-Modell, Aufwand, Redemenge, Sitzungen, Spracherkennung, Stimme und Live-Modus.",
+    stichworte: [
+      "Gemini",
+      "Gemini Live",
+      "Gemini Transcribe",
+      "Transcribe",
+      "Transkription",
+      "Whisper",
+      "ElevenLabs",
+      "Scribe",
+      "Diktat",
+      "Diktieren",
+      "Mikrofon",
+      "Audio",
+      "Fachbegriffe",
+      "Fachwörter",
+      "Custom Vocabulary",
+      "Vorlesung",
+      "Sprache",
+      "Live",
+      "Modell",
+      "Denkstufe",
+    ],
   },
   {
     id: "werkstatt",
@@ -56,6 +82,7 @@ export const SEITEN: readonly Seite[] = [
     symbol: "werkstatt",
     gruppe: "system",
     kurz: "Übersicht, Flowchart, Live-Assembler, Regeln & Playbook, 21 Vorlagen, Admin-A/B, Individuelles A/B, Curator-Test und System-Prüfstand.",
+    stichworte: ["Cortex", "Prompt", "Playbook", "Vorlagen", "Simulator", "Prüfstand", "Diagnose"],
   },
   {
     id: "verbindungen",
@@ -63,6 +90,25 @@ export const SEITEN: readonly Seite[] = [
     symbol: "verbindung",
     gruppe: "system",
     kurz: "Schlüssel und Abos, Budget, Modellzuordnung und die MCP-Brücke für Claude & andere KIs.",
+    stichworte: [
+      "API",
+      "API-Schlüssel",
+      "Key",
+      "Abo",
+      "Subscription",
+      "Claude",
+      "Anthropic",
+      "OpenAI",
+      "ChatGPT",
+      "Codex",
+      "Gemini",
+      "Google",
+      "ElevenLabs",
+      "Fallback",
+      "Budget",
+      "Obergrenze",
+      "MCP",
+    ],
   },
   {
     id: "dateien",
@@ -70,6 +116,7 @@ export const SEITEN: readonly Seite[] = [
     symbol: "ordner",
     gruppe: "system",
     kurz: "Deine Vaults, Ordner-Regeln, Lern-Vault, Backup und Sync.",
+    stichworte: ["Git", "Ordner", "Pfad", "Speicher", "Synchronisation", "Sicherung"],
   },
   {
     id: "feedback",
@@ -77,6 +124,7 @@ export const SEITEN: readonly Seite[] = [
     symbol: "feedback",
     gruppe: "app",
     kurz: "Was du eingereicht hast und was die Leitung dazu sagt.",
+    stichworte: ["Bug", "Fehler", "Meldung", "Idee", "Vorschlag"],
   },
   {
     id: "ueber",
@@ -84,6 +132,7 @@ export const SEITEN: readonly Seite[] = [
     symbol: "info",
     gruppe: "app",
     kurz: "Version, Update-Pop-up, Neuigkeiten und Vault-Infos dieser App.",
+    stichworte: ["Update", "Aktualisierung", "Changelog", "Neuerungen", "Schema", "Gerät"],
   },
 ];
 

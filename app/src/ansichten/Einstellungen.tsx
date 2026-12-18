@@ -720,12 +720,16 @@ function SeitenInhalt({
   }
 }
 
-function einstellungenSuche(seite: SeiteId, filter: string, sprache: AppSprache) {
+export function einstellungenSuche(seite: SeiteId, filter: string, sprache: AppSprache) {
   const nadel = filter.trim().toLowerCase();
   const treffer = nadel
     ? SEITEN.filter((s) => {
         const { titel, kurz } = seitenText(s, sprache);
-        return titel.toLowerCase().includes(nadel) || kurz.toLowerCase().includes(nadel);
+        return (
+          titel.toLowerCase().includes(nadel) ||
+          kurz.toLowerCase().includes(nadel) ||
+          (s.stichworte?.some((w) => w.toLowerCase().includes(nadel)) ?? false)
+        );
       })
     : SEITEN;
   // When search yields no hits, never show a non-matching active page above "Keine Treffer" (#1701).
