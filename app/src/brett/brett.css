@@ -313,7 +313,11 @@
   border-radius: var(--r-md);
 }
 .brett-zoom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 4.5em;
+  min-height: var(--knopf-h-klein);
   text-align: center;
   font-size: var(--t-s);
   font-variant-numeric: tabular-nums;
