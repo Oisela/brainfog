@@ -70,6 +70,37 @@ pub struct Verbindung {
     pub rest: BTreeMap<String, Value>,
 }
 
+impl Verbindung {
+    /// Whether calls on this connection cost money per call (API keys), as opposed to flat-rate
+    /// subscriptions (`claude-abo`, `openai-abo`).
+    pub fn kostet(&self) -> bool {
+        !matches!(self.art.as_str(), ART_ABO | ART_OPENAI_ABO)
+    }
+}
+
+/// Ordered fallback list and cost-protection settings for automatic connection failover (KF2389).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fallback {
+    /// Explicit ordered list of connection IDs to try as fallbacks.
+    /// Empty means: follow the order of `verbindungen`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reihenfolge: Vec<String>,
+    /// Whether automatic fallback may switch to paid per-call API connections.
+    /// Defaults to `false` (conservative cost protection).
+    #[serde(default)]
+    pub kostenpflichtig_erlauben: bool,
+    /// Optional daily spending cap in USD for paid API fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tages_usd: Option<f64>,
+    /// Optional monthly spending cap in USD for paid API fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_monats_usd: Option<f64>,
+    /// Fields of a later version survive a write by this one.
+    #[serde(flatten)]
+    pub rest: BTreeMap<String, Value>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tutoren {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,6 +129,8 @@ pub struct Verbindungen {
     pub verbindungen: Vec<Verbindung>,
     #[serde(default)]
     pub tutoren: Tutoren,
+    #[serde(default)]
+    pub fallback: Fallback,
     #[serde(flatten)]
     pub rest: BTreeMap<String, Value>,
 }
@@ -169,6 +202,7 @@ impl Verbindungen {
             schema: SCHEMA.into(),
             verbindungen,
             tutoren,
+            fallback: Fallback::default(),
             rest: BTreeMap::new(),
         }
     }
@@ -256,6 +290,25 @@ impl Verbindungen {
             let v = self.verbindungen.iter().find(|v| &v.id == t);
             if !v.is_some_and(|v| arten.iter().any(|(a, m)| *a == v.art && !m.is_empty())) {
                 return Err("Ein Tutor nennt eine Verbindung, die es nicht gibt.".into());
+            }
+        }
+        let mut gesehen = std::collections::BTreeSet::new();
+        for id in &self.fallback.reihenfolge {
+            if !gesehen.insert(id.as_str()) {
+                return Err("Die Fallback-Reihenfolge enthält eine Verbindung doppelt.".into());
+            }
+            if !self.verbindungen.iter().any(|v| &v.id == id) {
+                return Err(
+                    "Die Fallback-Reihenfolge nennt eine Verbindung, die es nicht gibt.".into(),
+                );
+            }
+        }
+        for limit in [self.fallback.max_tages_usd, self.fallback.max_monats_usd]
+            .into_iter()
+            .flatten()
+        {
+            if !limit.is_finite() || limit < 0.0 {
+                return Err("Das Kostenlimit für den Fallback muss mindestens 0 sein.".into());
             }
         }
         Ok(())
@@ -670,6 +723,7 @@ mod tests {
                 frei: Some("chatgpt".into()),
                 ..Tutoren::default()
             },
+            fallback: Fallback::default(),
             rest: BTreeMap::new(),
         };
         base().pruefe(arten).unwrap();
@@ -708,6 +762,7 @@ mod tests {
                 frei: Some("chatgpt-abo".into()),
                 ..Tutoren::default()
             },
+            fallback: Fallback::default(),
             rest: BTreeMap::new(),
         };
         v.pruefe(arten).unwrap();
@@ -737,6 +792,7 @@ mod tests {
                 frei: Some("gemini".into()),
                 ..Tutoren::default()
             },
+            fallback: Fallback::default(),
             rest: BTreeMap::new(),
         };
         base().pruefe(arten).unwrap();
@@ -827,5 +883,38 @@ mod tests {
             v.pruefe(ARTEN).is_err(),
             "unknown kind still cannot be assigned to a tutor"
         );
+    }
+
+    #[test]
+    fn fallback_settings_default_conservatively_and_validate() {
+        let mut v = Verbindungen::aus_alt(&Alt::default(), true);
+        assert!(!v.fallback.kostenpflichtig_erlauben);
+        assert!(v.fallback.reihenfolge.is_empty());
+        assert_eq!(v.fallback.max_tages_usd, None);
+        assert_eq!(v.fallback.max_monats_usd, None);
+        assert!(v.verbindungen[0].kostet());
+        assert!(!v.verbindungen[1].kostet());
+
+        v.fallback.reihenfolge = vec!["abo".into(), "api".into()];
+        v.fallback.kostenpflichtig_erlauben = true;
+        v.fallback.max_tages_usd = Some(2.5);
+        v.fallback.max_monats_usd = Some(15.0);
+        v.pruefe(ARTEN).unwrap();
+
+        let mut doppelt = v.clone();
+        doppelt.fallback.reihenfolge = vec!["abo".into(), "abo".into()];
+        assert!(doppelt.pruefe(ARTEN).is_err());
+
+        let mut unbekannt = v.clone();
+        unbekannt.fallback.reihenfolge = vec!["gibts-nicht".into()];
+        assert!(unbekannt.pruefe(ARTEN).is_err());
+
+        let mut negativ = v.clone();
+        negativ.fallback.max_tages_usd = Some(-1.0);
+        assert!(negativ.pruefe(ARTEN).is_err());
+
+        let mut nan = v.clone();
+        nan.fallback.max_monats_usd = Some(f64::NAN);
+        assert!(nan.pruefe(ARTEN).is_err());
     }
 }
