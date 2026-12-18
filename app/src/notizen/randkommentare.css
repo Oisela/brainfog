@@ -1,0 +1,187 @@
+/* Google-Docs-style margin comments for Markdown files and notes (FB2437). */
+
+.kommentar-knoepfe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.kommentar-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.kommentar-haupt {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kommentar-rand {
+  flex: 0 0 272px;
+  min-width: 0;
+  font-family: var(--sans);
+}
+
+.kommentar-rand-buehne {
+  position: relative;
+  width: 100%;
+}
+
+.kommentar-rand-buehne > .kommentar-karte {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+
+.kommentar-stapel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.kommentar-karte {
+  box-sizing: border-box;
+  padding: var(--s2) var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 6%, transparent);
+  cursor: pointer;
+  transition: border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+}
+
+.kommentar-karte:hover {
+  border-color: color-mix(in srgb, #d49b00 65%, var(--rule));
+}
+
+.kommentar-karte-aktiv,
+.kommentar-entwurf {
+  border-color: color-mix(in srgb, #d49b00 85%, var(--accent));
+  box-shadow: 0 4px 14px color-mix(in srgb, #d49b00 18%, transparent);
+}
+
+.kommentar-karte > * + * {
+  margin-top: var(--s2);
+}
+
+.kommentar-karte-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+
+.kommentar-erledigen {
+  margin-left: auto;
+}
+
+.kommentar-zitat {
+  margin: 0;
+  padding-left: var(--s2);
+  border-left: 2px solid color-mix(in srgb, #d49b00 70%, var(--rule));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.kommentar-text {
+  margin: 0;
+  font-size: var(--t-s);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.kommentar-antworten {
+  list-style: none;
+  margin: 0;
+  padding: var(--s2) 0 0;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.kommentar-antwort {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.kommentar-aktionen,
+.kommentar-form-knoepfe {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+
+.kommentar-form-knoepfe {
+  justify-content: flex-end;
+}
+
+.kommentar-entwurf textarea,
+.kommentar-antwort-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+}
+
+.kommentar-antwort-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.kommentar-gruppe {
+  margin-top: var(--s3);
+}
+
+.kommentar-gruppe summary {
+  cursor: pointer;
+  margin-bottom: var(--s2);
+}
+
+/* Narrow viewports (<= 900 px): side panel / popover over the right edge. */
+.kommentar-rand-panel {
+  position: fixed;
+  z-index: var(--z-schwebend);
+  top: calc(var(--kopf-unten, 0px) + var(--s6));
+  right: var(--ecke-rechts, var(--s4));
+  bottom: calc(var(--s4) + var(--lh-xs, 1.4em) + var(--s2));
+  width: min(22rem, calc(100vw - var(--s6)));
+  overflow-y: auto;
+  padding: var(--s3) var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 14%, transparent);
+  font-family: var(--sans);
+}
+
+.kommentar-panel-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+}
+
+.kommentar-panel-kopf h3 {
+  margin: 0;
+  font-size: var(--t-m);
+}
+
+@media (max-width: 900px) {
+  .kommentar-layout {
+    display: block;
+  }
+  .kommentar-rand {
+    display: none;
+  }
+}

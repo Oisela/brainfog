@@ -16,6 +16,8 @@ import { artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, type ExplorerApi } from "./api";
 import { CoachZeile } from "../schreiben/CoachZeile";
 import { useSchreibRand } from "../schreiben/useSchreibRand";
+import { vorschlagSteuerung } from "../notizen/editor/vorschlaege";
+import { useRandkommentare } from "../notizen/Randkommentare";
 import "../schreiben/schreiben.css";
 
 const SeitenEditor = lazy(() => import("../notizen/SeitenEditor"));
@@ -137,6 +139,13 @@ export function MdDatei({
       const d = dateien.find((x) => x.kennung === i);
       return d && stammVon(d.pfad);
     },
+  );
+  const kommentarSteuerung = useMemo(() => vorschlagSteuerung(), [datei.kennung]);
+  const kommentarZiel = `${vault}/${datei.pfad}`;
+  const kommentare = useRandkommentare({ notiz: kommentarZiel, steuerung: kommentarSteuerung });
+  const alleErweiterungen = useMemo(
+    () => (kachel ? undefined : [kommentarSteuerung.erweiterung, ...coach.erweiterungen]),
+    [kachel, kommentarSteuerung, coach.erweiterungen],
   );
   useEffect(() => {
     if (kachelRef.current) return;
@@ -326,6 +335,7 @@ export function MdDatei({
                   Quelltext
                 </button>
               </span>
+              {kommentare.knoepfe}
               <span className="explorer-md-a4" role="group" aria-label="Seitenlayout">
                 <button
                   type="button"
@@ -376,41 +386,45 @@ export function MdDatei({
         </p>
       )}
       {text !== null && (
-        <>
-          <div className="explorer-md-editor" hidden={lesen}>
-            <Suspense fallback={null}>
-              <SeitenEditor
-                anfang={text}
-                eigeneId={datei.kennung}
-                bereich={name}
-                ziele={() => ziele}
-                zieleStand={ziele}
-                onLink={folge}
-                bildLader={bildLader}
-                quelltext={quelltext}
-                onAendern={(t) => {
-                  setInhalt(t);
-                  speicher.current?.aendern(t);
-                }}
-                onSpeichern={() => void speicher.current?.sofort()}
-                bearbeitet={kachel?.bearbeitet}
-                griff={griff}
-                erweiterungen={kachel ? undefined : coach.erweiterungen}
-              />
-            </Suspense>
-          </div>
-          {lesen && (
-            <div className="explorer-md-lesen" data-testid="md-vorschau" role="region" aria-label="Lesen">
-              {inhalt.trim() === "" ? (
-                <p className="klein gedaempft">Diese Datei ist noch leer.</p>
-              ) : (
-                <BildKontext.Provider value={bildLader}>
-                  <Markdown text={inhalt} onLink={(ziel) => void folge(ziel)} titelVon={titelVon} titelStand={ziele} />
-                </BildKontext.Provider>
-              )}
+        <div className="kommentar-layout">
+          <div className="kommentar-haupt">
+            <div className="explorer-md-editor" hidden={lesen}>
+              <Suspense fallback={null}>
+                <SeitenEditor
+                  anfang={text}
+                  eigeneId={datei.kennung}
+                  bereich={name}
+                  ziele={() => ziele}
+                  zieleStand={ziele}
+                  onLink={folge}
+                  bildLader={bildLader}
+                  quelltext={quelltext}
+                  onAendern={(t) => {
+                    setInhalt(t);
+                    speicher.current?.aendern(t);
+                  }}
+                  onSpeichern={() => void speicher.current?.sofort()}
+                  bearbeitet={kachel?.bearbeitet}
+                  griff={griff}
+                  erweiterungen={alleErweiterungen}
+                  onKommentieren={kachel ? undefined : kommentare.starteKommentar}
+                />
+              </Suspense>
             </div>
-          )}
-        </>
+            {lesen && (
+              <div className="explorer-md-lesen" data-testid="md-vorschau" role="region" aria-label="Lesen">
+                {inhalt.trim() === "" ? (
+                  <p className="klein gedaempft">Diese Datei ist noch leer.</p>
+                ) : (
+                  <BildKontext.Provider value={bildLader}>
+                    <Markdown text={inhalt} onLink={(ziel) => void folge(ziel)} titelVon={titelVon} titelStand={ziele} />
+                  </BildKontext.Provider>
+                )}
+              </div>
+            )}
+          </div>
+          {!kachel && kommentare.spalte}
+        </div>
       )}
       {!kachel && text !== null && (
         <div className="explorer-md-coach">

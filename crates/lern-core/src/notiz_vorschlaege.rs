@@ -209,11 +209,63 @@ impl Eintrag {
     }
 }
 
+/// What a suggestion or comment belongs to: either a note in `notizen/` (by ULID) or any `.md`
+/// file (e.g. in a Datei-Vault, by normalized relative path). Events stay in `notizen-vorschlaege/`
+/// without touching the `.md` file itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ziel {
+    Notiz(Id),
+    Datei(String),
+}
+
+/// Normalizes a relative `.md` path (`\` -> `/`, no leading `/` or `./`, no `..` or `\0`).
+pub fn pfad_normieren(pfad: &str) -> Result<String> {
+    let roh = pfad.trim().replace('\\', "/");
+    let mut teile = Vec::new();
+    for seg in roh.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." || seg.contains('\0') {
+            return Err(Error::Rejected(format!("Ungültiger Dateipfad: {pfad}")));
+        }
+        teile.push(seg);
+    }
+    let norm = teile.join("/");
+    if norm.is_empty() || !norm.to_ascii_lowercase().ends_with(".md") {
+        return Err(Error::Rejected(format!("Kein gültiger .md-Pfad: {pfad}")));
+    }
+    Ok(norm)
+}
+
+impl Ziel {
+    pub fn datei(pfad: &str) -> Result<Self> {
+        Ok(Ziel::Datei(pfad_normieren(pfad)?))
+    }
+
+    /// Parses either a note ULID or a normalized `.md` file path.
+    pub fn aus_schluessel(s: &str) -> Result<Self> {
+        let t = s.trim();
+        if let Ok(id) = t.parse::<Id>() {
+            return Ok(Ziel::Notiz(id));
+        }
+        Self::datei(t)
+    }
+
+    pub fn schluessel(&self) -> String {
+        match self {
+            Ziel::Notiz(id) => id.to_string(),
+            Ziel::Datei(pfad) => pfad.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "VorschlagListe.ts"))]
 pub struct VorschlagListe {
-    pub notiz: Id,
+    /// Note ULID or normalized `.md` file path.
+    pub notiz: String,
     /// The state of the text the list was computed for.
     pub stand: String,
     /// Oldest first.
@@ -580,16 +632,23 @@ fn id_von(v: &Map<String, Value>, key: &str) -> Option<Id> {
     v.get(key)?.as_str()?.parse().ok()
 }
 
-/// The events of one note, in time order, and how many lines of the log could not be read.
-fn ereignisse(vault: &Vault, notiz: Id) -> Result<(Vec<Event>, u32)> {
+/// The events of one note or `.md` file, in time order, and how many lines could not be read.
+fn ereignisse_fuer(vault: &Vault, ziel: &Ziel) -> Result<(Vec<Event>, u32)> {
     let gelesen = log::read_shared(&vault.path(ORDNER))?;
     let eigene = gelesen
         .events
         .iter()
-        .filter(|e| id_von(e, "notiz") == Some(notiz))
+        .filter(|e| match ziel {
+            Ziel::Notiz(notiz) => id_von(e, "notiz") == Some(*notiz),
+            Ziel::Datei(pfad) => s(e, "datei").as_deref() == Some(pfad.as_str()),
+        })
         .cloned()
         .collect();
     Ok((eigene, gelesen.skipped.len() as u32))
+}
+
+fn ereignisse(vault: &Vault, notiz: Id) -> Result<(Vec<Event>, u32)> {
+    ereignisse_fuer(vault, &Ziel::Notiz(notiz))
 }
 
 fn anker_aus(v: &Map<String, Value>) -> Option<Anker> {
@@ -716,27 +775,47 @@ fn stand_von(text: &str) -> String {
     notizen::stand_von(text)
 }
 
-/// All suggestions and comments of a note. `text` is the text to place them in, the editor's
-/// when it is open; without it the text of the file counts.
-pub fn liste(vault: &Vault, notiz: Id, text: Option<&str>) -> Result<VorschlagListe> {
-    let (text, stand) = match text {
-        Some(t) => {
-            let t = t.replace("\r\n", "\n");
+fn ziel_text(vault: &Vault, ziel: &Ziel, text: Option<&str>) -> Result<(String, String)> {
+    if let Some(t) = text {
+        let t = t.replace("\r\n", "\n");
+        let stand = stand_von(&t);
+        return Ok((t, stand));
+    }
+    match ziel {
+        Ziel::Notiz(notiz) => notiz_text(vault, *notiz),
+        Ziel::Datei(pfad) => {
+            let roh = std::fs::read_to_string(vault.path(pfad)).map_err(|_| {
+                Error::Rejected(format!(
+                    "Text für Datei {pfad} nicht verfügbar; bitte Editor-Text mitgeben."
+                ))
+            })?;
+            let t = roh.replace("\r\n", "\n");
             let stand = stand_von(&t);
-            (t, stand)
+            Ok((t, stand))
         }
-        None => notiz_text(vault, notiz)?,
-    };
-    let (events, unlesbar) = ereignisse(vault, notiz)?;
+    }
+}
+
+/// All suggestions and comments of a note or `.md` file. `text` is the text to place them in,
+/// the editor's when it is open; without it the file's text counts.
+pub fn liste_fuer(vault: &Vault, ziel: &Ziel, text: Option<&str>) -> Result<VorschlagListe> {
+    let (text, stand) = ziel_text(vault, ziel, text)?;
+    let (events, unlesbar) = ereignisse_fuer(vault, ziel)?;
     let eintraege = eintraege(&events, &text);
     let offen = eintraege.iter().filter(|e| e.ist_offen()).count() as u32;
     Ok(VorschlagListe {
-        notiz,
+        notiz: ziel.schluessel(),
         stand,
         eintraege,
         offen,
         unlesbar,
     })
+}
+
+/// All suggestions and comments of a note. `text` is the text to place them in, the editor's
+/// when it is open; without it the text of the file counts.
+pub fn liste(vault: &Vault, notiz: Id, text: Option<&str>) -> Result<VorschlagListe> {
+    liste_fuer(vault, &Ziel::Notiz(notiz), text)
 }
 
 /// Appends events to this device's file of the month, all with the same time. A crash between
@@ -759,11 +838,22 @@ fn anhaengen(vault: &Vault, events: Vec<Event>, ids: Vec<Id>) -> Result<Angehaen
     Ok(Angehaengt { datei, pfad, ids })
 }
 
-fn ereignis(art: &str, notiz: Id) -> Event {
+fn ereignis_fuer(art: &str, ziel: &Ziel) -> Event {
     let mut e = Map::new();
     e.insert("art".into(), art.into());
-    e.insert("notiz".into(), notiz.to_string().into());
+    match ziel {
+        Ziel::Notiz(notiz) => {
+            e.insert("notiz".into(), notiz.to_string().into());
+        }
+        Ziel::Datei(pfad) => {
+            e.insert("datei".into(), pfad.clone().into());
+        }
+    }
     e
+}
+
+fn ereignis(art: &str, notiz: Id) -> Event {
+    ereignis_fuer(art, &Ziel::Notiz(notiz))
 }
 
 fn anker_json(a: &Anker) -> Value {
@@ -830,21 +920,22 @@ pub fn vorschlagen(
     anhaengen(vault, events, ids)
 }
 
-/// Records a comment on a note, about one place or the whole note.
-pub fn kommentieren(
+/// Records a comment on a note or `.md` file, about one place or the whole document.
+pub fn kommentieren_fuer(
     vault: &Vault,
-    notiz: Id,
+    ziel: &Ziel,
+    text: Option<&str>,
     k: &NeuerKommentar,
     von: &str,
     client: Option<&str>,
 ) -> Result<Angehaengt> {
-    let (text, stand) = notiz_text(vault, notiz)?;
-    let probleme = kommentar_pruefen(&text, k);
+    let (doc_text, stand) = ziel_text(vault, ziel, text)?;
+    let probleme = kommentar_pruefen(&doc_text, k);
     if !probleme.is_empty() {
         return Err(abgelehnt(probleme.iter().map(ToString::to_string)));
     }
     let id = Id::new();
-    let mut e = ereignis(ART_KOMMENTAR, notiz);
+    let mut e = ereignis_fuer(ART_KOMMENTAR, ziel);
     e.insert("id".into(), id.to_string().into());
     e.insert("stand".into(), stand.into());
     if let Some(a) = &k.anker {
@@ -856,34 +947,60 @@ pub fn kommentieren(
     anhaengen(vault, vec![e], vec![id])
 }
 
-fn eintrag_von(vault: &Vault, notiz: Id, zu: Id, text: Option<&str>) -> Result<Eintrag> {
-    liste(vault, notiz, text)?
+/// Records a comment on a note, about one place or the whole note.
+pub fn kommentieren(
+    vault: &Vault,
+    notiz: Id,
+    k: &NeuerKommentar,
+    von: &str,
+    client: Option<&str>,
+) -> Result<Angehaengt> {
+    kommentieren_fuer(vault, &Ziel::Notiz(notiz), None, k, von, client)
+}
+
+fn eintrag_von(vault: &Vault, ziel: &Ziel, zu: Id, text: Option<&str>) -> Result<Eintrag> {
+    liste_fuer(vault, ziel, text)?
         .eintraege
         .into_iter()
         .find(|e| e.id == zu)
-        .ok_or_else(|| Error::Rejected(format!("no suggestion or comment {zu} on note {notiz}")))
+        .ok_or_else(|| {
+            Error::Rejected(format!(
+                "no suggestion or comment {zu} on note {}",
+                ziel.schluessel()
+            ))
+        })
 }
 
-/// An answer in the thread of a suggestion or comment, from the learner or the AI.
-pub fn antworten(vault: &Vault, notiz: Id, zu: Id, text: &str, von: &str) -> Result<Angehaengt> {
-    eintrag_von(vault, notiz, zu, Some(""))?;
+/// An answer in the thread of a suggestion or comment on a note or `.md` file.
+pub fn antworten_fuer(
+    vault: &Vault,
+    ziel: &Ziel,
+    zu: Id,
+    text: &str,
+    von: &str,
+) -> Result<Angehaengt> {
+    eintrag_von(vault, ziel, zu, Some(""))?;
     match text_problem(text) {
         Some(Problem::GrundFehlt) => return Err(Error::Rejected(Problem::TextLeer.to_string())),
         Some(p) => return Err(Error::Rejected(p.to_string())),
         None => {}
     }
-    let mut e = ereignis(ART_ANTWORT, notiz);
+    let mut e = ereignis_fuer(ART_ANTWORT, ziel);
     e.insert("zu".into(), zu.to_string().into());
     e.insert("text".into(), text.trim().into());
     e.insert("von".into(), von.into());
     anhaengen(vault, vec![e], Vec::new())
 }
 
-/// Refuses a suggestion, closes a comment or opens either again. Taking goes through
-/// [`annehmen`], which needs the text.
-pub fn entscheiden(vault: &Vault, notiz: Id, zu: Id, was: Entscheidung) -> Result<()> {
+/// An answer in the thread of a suggestion or comment, from the learner or the AI.
+pub fn antworten(vault: &Vault, notiz: Id, zu: Id, text: &str, von: &str) -> Result<Angehaengt> {
+    antworten_fuer(vault, &Ziel::Notiz(notiz), zu, text, von)
+}
+
+/// Refuses a suggestion, closes a comment or opens either again on a note or `.md` file.
+pub fn entscheiden_fuer(vault: &Vault, ziel: &Ziel, zu: Id, was: Entscheidung) -> Result<()> {
     // The status without placing: an outdated suggestion can still be refused.
-    let e = eintrag_von(vault, notiz, zu, Some(""))?;
+    let e = eintrag_von(vault, ziel, zu, Some(""))?;
     // Refusing what was taken would leave its text in the note while the list says refused;
     // taking it back goes through `Zuruecknehmen` first.
     if was == Entscheidung::Ablehnen && !matches!(e.status, Status::Offen | Status::Veraltet) {
@@ -901,9 +1018,15 @@ pub fn entscheiden(vault: &Vault, notiz: Id, zu: Id, was: Entscheidung) -> Resul
         (Entscheidung::Ablehnen, Eintragsart::Kommentar) => ART_ERLEDIGT,
         (Entscheidung::Zuruecknehmen, _) => ART_ZURUECK,
     };
-    let mut ev = ereignis(art, notiz);
+    let mut ev = ereignis_fuer(art, ziel);
     ev.insert("zu".into(), zu.to_string().into());
     anhaengen(vault, vec![ev], Vec::new()).map(|_| ())
+}
+
+/// Refuses a suggestion, closes a comment or opens either again. Taking goes through
+/// [`annehmen`], which needs the text.
+pub fn entscheiden(vault: &Vault, notiz: Id, zu: Id, was: Entscheidung) -> Result<()> {
+    entscheiden_fuer(vault, &Ziel::Notiz(notiz), zu, was)
 }
 
 /// The changes of taking `ids` (all open suggestions without) in `text`, nothing recorded.

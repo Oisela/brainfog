@@ -456,3 +456,131 @@ fn events_are_logs_per_device_with_sorted_keys_and_other_notes_stay_apart() {
     // The notes area does not see the folder.
     assert_eq!(notizen::liste(&v).unwrap().kaputt.len(), 0);
 }
+
+#[test]
+fn md_dateipfad_kommentare_anlegen_antworten_erledigen_ohne_datei_zu_aendern() {
+    let (d, v, notiz_id) = vault_mit_notiz(TEXT);
+    // Optional .md file on disk: must stay untouched.
+    let md_disk = d.path().join("Physik/Mechanik.md");
+    std::fs::create_dir_all(md_disk.parent().unwrap()).unwrap();
+    let md_text = "Die Kraft ist $F = ma$.\nDie Masse ist träge.\nDie Masse ist schwer.\n";
+    std::fs::write(&md_disk, md_text).unwrap();
+
+    let ziel = Ziel::datei("Physik\\Mechanik.md").unwrap();
+    assert_eq!(ziel, Ziel::Datei("Physik/Mechanik.md".into()));
+    let ziel_alt = Ziel::datei("./Physik/Mechanik.md").unwrap();
+    assert_eq!(ziel, ziel_alt);
+
+    // Create anchored comment with context on the .md path.
+    let k = NeuerKommentar {
+        anker: Some(Anker::neu("Die Masse ist", Some("\n"), Some(" schwer"))),
+        text: "Hier träge vs. schwer klarer abgrenzen.".into(),
+    };
+    let a = kommentieren_fuer(&v, &ziel, Some(md_text), &k, VON_NUTZER, None).unwrap();
+    assert_eq!(a.ids.len(), 1);
+    assert!(a.pfad.starts_with("notizen-vorschlaege/"));
+
+    // The .md file itself is untouched.
+    assert_eq!(std::fs::read_to_string(&md_disk).unwrap(), md_text);
+
+    // List computes exact UTF-16 position and line number (line 3).
+    let l = liste_fuer(&v, &ziel, Some(md_text)).unwrap();
+    assert_eq!(l.notiz, "Physik/Mechanik.md");
+    assert_eq!(l.offen, 1);
+    assert_eq!(l.eintraege.len(), 1);
+    let e = &l.eintraege[0];
+    assert_eq!(e.art, Eintragsart::Kommentar);
+    assert_eq!(e.von, VON_NUTZER);
+    assert_eq!(e.status, Status::Offen);
+    let st = e.stelle.expect("Anker sollte gefunden werden");
+    assert_eq!(st.zeile, 3);
+    assert_eq!(
+        &md_text.encode_utf16().collect::<Vec<_>>()[st.von as usize..st.bis as usize],
+        "Die Masse ist"
+            .encode_utf16()
+            .collect::<Vec<_>>()
+            .as_slice()
+    );
+
+    // Reply in thread (user + tutor).
+    antworten_fuer(&v, &ziel, e.id, "Guter Punkt, ergänze ich.", VON_NUTZER).unwrap();
+    antworten_fuer(&v, &ziel, e.id, "Äquivalenzprinzip erwähnen.", VON_TUTOR).unwrap();
+    let l = liste_fuer(&v, &ziel, Some(md_text)).unwrap();
+    assert_eq!(l.eintraege[0].antworten.len(), 2);
+    assert_eq!(l.eintraege[0].antworten[0].von, VON_NUTZER);
+    assert_eq!(l.eintraege[0].antworten[1].von, VON_TUTOR);
+
+    // Resolve and reopen.
+    entscheiden_fuer(&v, &ziel, e.id, Entscheidung::Ablehnen).unwrap();
+    let l = liste_fuer(&v, &ziel, Some(md_text)).unwrap();
+    assert_eq!(l.offen, 0);
+    assert_eq!(l.eintraege[0].status, Status::Erledigt);
+
+    entscheiden_fuer(&v, &ziel, e.id, Entscheidung::Zuruecknehmen).unwrap();
+    let l = liste_fuer(&v, &ziel, Some(md_text)).unwrap();
+    assert_eq!(l.offen, 1);
+    assert_eq!(l.eintraege[0].status, Status::Offen);
+
+    // Outdated if the anchor disappears from the current text.
+    let l_alt = liste_fuer(&v, &ziel, Some("Ganz anderer Text.\n")).unwrap();
+    assert_eq!(l_alt.eintraege[0].status, Status::Veraltet);
+    assert!(l_alt.eintraege[0].stelle.is_none());
+
+    // Existing note IDs remain completely compatible and isolated from .md path comments.
+    assert!(liste(&v, notiz_id, None).unwrap().eintraege.is_empty());
+    let nk = kommentieren(
+        &v,
+        notiz_id,
+        &NeuerKommentar {
+            anker: Some(Anker::neu("Energie", None, None)),
+            text: "Notiz-Kommentar".into(),
+        },
+        VON_NUTZER,
+        None,
+    )
+    .unwrap();
+    assert_eq!(liste(&v, notiz_id, None).unwrap().eintraege.len(), 1);
+    assert_eq!(
+        liste(&v, notiz_id, None).unwrap().eintraege[0].id,
+        nk.ids[0]
+    );
+    assert_eq!(
+        liste_fuer(&v, &ziel, Some(md_text))
+            .unwrap()
+            .eintraege
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn ziel_pfad_normierung_weist_ungueltige_pfade_ab_und_trennt_ids() {
+    let id = Id::new();
+    assert_eq!(
+        Ziel::aus_schluessel(&id.to_string()).unwrap(),
+        Ziel::Notiz(id)
+    );
+    assert_eq!(
+        Ziel::aus_schluessel("01JXYZ/Physik/Mechanik.md").unwrap(),
+        Ziel::Datei("01JXYZ/Physik/Mechanik.md".into())
+    );
+    assert_eq!(
+        Ziel::aus_schluessel("  ./ordner\\notiz.MD ").unwrap(),
+        Ziel::Datei("ordner/notiz.MD".into())
+    );
+
+    for schlecht in [
+        "",
+        "   ",
+        "../geheim.md",
+        "a/../b.md",
+        "bild.png",
+        "kaputt",
+        "a\0b.md",
+    ] {
+        assert!(
+            Ziel::aus_schluessel(schlecht).is_err(),
+            "{schlecht:?} sollte abgelehnt werden"
+        );
+    }
+}
