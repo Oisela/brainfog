@@ -23,6 +23,21 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.46 (18. Dezember 2026)
+
+Optionales Gemini Transcribe in den Spracheinstellungen samt Fachbegriffen und lokalem Whisper-Rückfall, spürbar schnelleres Whiteboard mit Doppelklick-Umbenennen und verbessertem Dialog, mitwachsendes Tutor-Eingabefeld samt „Tutor-Verlauf“ und „Neuer Chat“, gecachter Datei-Explorer mit externem Öffnen, Gehirn im aktuellen Designsystem mit Sofort-Cache und präziser PDF-Textmarkierung sowie 21-Vorlagen-Kachel-Routing mit ACE-Prüfung (Linux und Windows).
+
+### Neu
+- **Gemini Transcribe & Fachbegriffe (`#563`, `#572`):** Gemini Transcribe (Batch und Live) lässt sich in den Spracheinstellungen optional neben dem lokalen Standard Whisper samt eigener Fachbegriffe wählen; bei fehlendem Schlüssel oder Netz greift der sichere Rückfall auf lokales Whisper, gestützt auf die neuen Gemini-Transcribe-1- und Live-1-Kern-Adapter in `lern-sprache`.
+- **Whiteboard-Komfort & Tempo (`#566`, `#571`):** Whiteboard-Übersicht („Meine Whiteboards…“), Kachel hinzufügen und Markdown-Dateien reinladen laufen deutlich schneller; Kachel-Titel lassen sich per Doppelklick umbenennen, und im Whiteboard-Dialog sind „Ohne Cortex“ sowie direktes Anlegen verfügbar.
+- **Tutor-Eingabe & Verlauf (`#568`):** Das Tutor-Eingabefeld wächst beim Tippen automatisch mit, und der Verlauf zeigt sich als „Tutor-Verlauf“ mit eigenem „Neuer Chat“-Knopf.
+- **Datei-Explorer (`#569`):** Ein Dateibaum-Cache verhindert Neuladen beim Tab-Wechsel, neue Dateien und Ordner erscheinen sofort, „Verlinkt von“ steht ganz unten und das Rechtsklick-Menü bietet „In anderem Programm öffnen“.
+- **Gehirn-Design & Ansichts-Cache (`#570`):** Die Gehirn-Ansicht übernimmt das aktuelle Designsystem, und Cortex- wie Gehirn-Ansicht öffnen sofort aus dem Cache ohne Ladeflackern.
+- **Im Hintergrund (`#565`):** Kachel-Routing über alle 21 Vorlagen sowie ACE-Hintergrundprüfung mit G1-Sperre und Wirkungs-Pruning in `lern-agent`.
+
+### Behoben
+- **Whiteboard, Tutor & PDF-Viewer (`#566`, `#568`, `#570`):** Leere Brett-ID sauber abgefangen und „Leeres Whiteboard“ von laufender Tutor-Antwort entkoppelt; sicherer Fehlerfang im Tutor-Verlauf, Feedback-Tastenkürzel greift auch bei geöffnetem Rechtsklick-Menü und Text-Markierungen im PDF-Viewer treffen präzise.
+
 ## v0.8.45 (18. Dezember 2026)
 
 Flüssigeres Whiteboard beim Verschieben und Zoomen, schnellerer Sprach-Tutor mit Pflicht-Schrittprüfung sowie neue Kern-Fundamente für SymPy-Schrittprüfung, zweistufige Satzende-Erkennung, Bild-verdecken-Karten, Backward Fading, Prüfungsmix, Zeitmarken und Tutor-Regressionstests (Linux und Windows).
