@@ -2144,6 +2144,7 @@ pub fn run() {
             brett::brett_marke,
             brett::brett_wache,
             brett::brett_kachel_datei,
+            brett::brett_dateien,
             brett::brett_notiz_schreiben,
             brett::brett_ausschnitt_pdf,
             brett::brett_bild_ablegen,

@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL } from "./beispiel";
+import { DATEIEN_GEAENDERT } from "../explorer/api";
+import { leereDateienCache } from "./flaeche";
 import { BrettFlaeche } from "./BrettFlaeche";
 import { werkzeug } from "./werkzeug";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -41,6 +43,7 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     aendern.mockClear();
     befehl.mockReset();
     befehl.mockImplementation(async () => null);
+    leereDateienCache();
     werkzeug.leere();
     werkzeug.setze("schieben");
     box = document.createElement("div");
@@ -113,17 +116,18 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(box.querySelector(".brett-eigen")).toBeNull();
   });
 
-  it("lays a note from the Cortex found by typing", async () => {
+  it("lays a note from the Cortex found by typing via brett_dateien and caches until DATEIEN_GEAENDERT (#2415)", async () => {
     const datei = (kennung: string, pfad: string, cortex: string | null = "T3") => ({ kennung, pfad, art: null, cortex, herkunft: null, da: true });
     befehl.mockImplementation(async (b) =>
-      b === "dateien_vaults" ? [{ id: "V", name: "Uni", pfad: "/uni" }]
-      : b === "dateien_baum" ? { dateien: [datei("N1", "T3/Wellen.md"), datei("N2", "T3/Optik.md"), datei("P1", "T3/blatt3.pdf"), datei("X", "T4/Fremd.md", "T4")], ordner: [], cortex: [], verschieben: [] }
+      b === "brett_dateien" ? [["V", datei("N2", "T3/Optik.md")], ["V", datei("N1", "T3/Wellen.md")]]
       : null);
     await rechts(raum());
     await klick(zeile("Notiz / MD-Datei hinzufügen"));
     const feld = box.querySelector<HTMLInputElement>('.flaechen-menue input[aria-label="Notiz / MD-Datei"]')!;
     const treffer = () => [...box.querySelectorAll("[role=option]")].map((t) => t.textContent);
     await vi.waitFor(() => expect(treffer()).toEqual(["Optik.md", "Wellen.md"]));
+    expect(befehl).toHaveBeenCalledWith("brett_dateien", { vault: null, cortex: "T3", art: "notiz" });
+    expect(befehl).not.toHaveBeenCalledWith("dateien_baum", expect.anything());
     await act(async () => {
       const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
       setze.call(feld, "well");
@@ -132,12 +136,24 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(treffer()).toEqual(["Wellen.md"]);
     await klick(box.querySelector("[role=option]")!);
     expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "notiz", ziel: "N1", b: 26, h: 14 }) });
+
+    // Reopening the search hits the in-memory cache (no second brett_dateien call).
+    const aufrufeVorher = befehl.mock.calls.filter(([b]) => b === "brett_dateien").length;
+    await rechts(raum());
+    await klick(zeile("Notiz / MD-Datei hinzufügen"));
+    await vi.waitFor(() => expect(treffer()).toEqual(["Optik.md", "Wellen.md"]));
+    expect(befehl.mock.calls.filter(([b]) => b === "brett_dateien").length).toBe(aufrufeVorher);
+
+    // Dispatching DATEIEN_GEAENDERT invalidates the cache.
+    window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
+    await rechts(raum());
+    await klick(zeile("Notiz / MD-Datei hinzufügen"));
+    await vi.waitFor(() => expect(befehl.mock.calls.filter(([b]) => b === "brett_dateien").length).toBe(aufrufeVorher + 1));
   });
 
   it("offers PDFs and other whiteboards as media, never this one", async () => {
     befehl.mockImplementation(async (b) =>
-      b === "dateien_vaults" ? [{ id: "V", name: "Uni", pfad: "/uni" }]
-      : b === "dateien_baum" ? { dateien: [{ kennung: "P1", pfad: "T3/blatt3.pdf", art: null, cortex: "T3", herkunft: null, da: true }, { kennung: "N1", pfad: "T3/Wellen.md", art: null, cortex: "T3", herkunft: null, da: true }], ordner: [], cortex: [], verschieben: [] }
+      b === "brett_dateien" ? [["V", { kennung: "P1", pfad: "T3/blatt3.pdf", art: null, cortex: "T3", herkunft: null, da: true }]]
       : b === "whiteboards_liste" ? [{ id: "W2", titel: "Optik Übersicht", cortex: "T3", zuletzt: "" }, { id: STAND.id, titel: "Dieses", cortex: "T3", zuletzt: "" }]
       : null);
     await rechts(raum());

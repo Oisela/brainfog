@@ -784,4 +784,23 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     const wahl = dialog()!.querySelector<HTMLSelectElement>('select[aria-label="Neues Whiteboard: Fach wählen"]')!;
     expect([...wahl.options].map((o) => o.textContent)).toContain("Optik");
   });
+
+  it("offers Ohne Cortex without NUL-byte value and a direct button to create one even without existing Ohne Cortex boards (#2413)", async () => {
+    await oeffneUebersicht();
+    await act(() => vi.waitFor(() => expect(dialog()?.querySelector(".wb-neu-wahl")).not.toBeNull()));
+
+    const wahl = dialog()!.querySelector<HTMLSelectElement>('select.wb-neu-wahl')!;
+    const ohneOpt = [...wahl.options].find((o) => o.textContent === "Ohne Cortex")!;
+    expect(ohneOpt).toBeDefined();
+    expect(ohneOpt.value).not.toBe("");
+    expect(ohneOpt.value).not.toContain("\u0000");
+
+    // Direct button works even when no "Ohne Cortex" row exists yet.
+    const direkt = dialog()!.querySelector<HTMLButtonElement>(".wb-neu-ohne")!;
+    expect(direkt).not.toBeNull();
+    expect(direkt.textContent).toMatch(/ohne cortex/i);
+    await act(async () => direkt.click());
+    expect(invoke).toHaveBeenCalledWith("whiteboard_anlegen", { cortex: "" });
+    expect(dialog()).toBeNull();
+  });
 });

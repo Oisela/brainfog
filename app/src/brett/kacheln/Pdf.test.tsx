@@ -14,6 +14,14 @@ vi.mock("@tauri-apps/api/core", () => ({
   // The writing side of the PDF view asks whether it runs in the app.
   isTauri: () => false,
   invoke: async (befehl: string, args: Record<string, unknown> = {}) => {
+    if (befehl === "brett_kachel_datei") {
+      for (const v of vaults.liste) {
+        if (!v.pfad) continue;
+        const d = (vaults.dateien[v.id] ?? []).find((x) => x.kennung === args.ziel);
+        if (d) return [v.id, d];
+      }
+      return null;
+    }
     if (befehl === "dateien_vaults") return vaults.liste;
     if (befehl === "dateien_baum") return { dateien: vaults.dateien[args.vault as string] ?? [], ordner: [], cortex: [], verschieben: [] };
     if (befehl === "dateien_lesen") {

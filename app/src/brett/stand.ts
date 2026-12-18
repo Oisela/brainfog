@@ -89,6 +89,7 @@ export function kennung(el: BrettLiegend, stelle?: Stelle): string {
 }
 
 export const NotizKachelKontext = createContext({
+  brett: null as string | null,
   wahl: null as string | null,
   bearbeitet: null as string | null,
   fertig: () => {},
