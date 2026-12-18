@@ -32,6 +32,7 @@ import type { EditorGriff } from "./SeitenEditor";
 import { NotizInfo } from "./NotizInfo";
 import { echteAblage } from "./NotizLeiste";
 import { NotizMenue, NotizVerschieben } from "./NotizMenue";
+import { a4StandardLesen, a4StandardSetzen } from "./seitenLayout";
 import { Zeichen } from "./Zeichen";
 import { artWort, zielVon } from "./verweise";
 import { Zuordnung, type Bezuege } from "./Zuordnung";
@@ -137,6 +138,13 @@ export function Seite({
   // Renaming by hand (ST2): no field over the text, but the menu still has „Umbenennen …“.
   const [neuerTitel, setNeuerTitel] = useState<string | null>(null);
   const [lesen, setLesen] = useState(false);
+  const [a4Standard, setA4Standard] = useState(a4StandardLesen);
+  const [a4, setA4] = useState(a4Standard);
+  useEffect(() => {
+    const std = a4StandardLesen();
+    setA4Standard(std);
+    setA4(std);
+  }, [id]);
   useEffect(() => onLesen?.(lesen), [lesen, onLesen]);
   const bildLader = useContext(BildKontext);
   const verzText = useDeferredValue(text);
@@ -348,6 +356,13 @@ export function Seite({
     schreib(ANSICHT_KEY, an ? "quelltext" : "schreiben");
   }
 
+  function schalteA4Standard() {
+    const neu = !a4Standard;
+    a4StandardSetzen(neu);
+    setA4Standard(neu);
+    if (neu) setA4(true);
+  }
+
 
   async function verschieben(ablage: string, wohin: string) {
     setWohin(false);
@@ -517,6 +532,28 @@ export function Seite({
         />
       )}
       <Vorschlaege notiz={id} steuerung={vorschlaege} />
+      <button
+        type="button"
+        className="klein"
+        aria-pressed={a4}
+        data-testid="notiz-a4"
+        title="Text auf zentrierte A4-Seitenbreite umschalten"
+        onClick={() => setA4((v) => !v)}
+      >
+        A4-Seite
+      </button>
+      {(a4 || a4Standard) && (
+        <button
+          type="button"
+          className="klein"
+          aria-pressed={a4Standard}
+          data-testid="notiz-a4-standard"
+          title="A4-Seitenlayout dauerhaft als Standard für Markdown-Dateien merken"
+          onClick={schalteA4Standard}
+        >
+          Als Standard
+        </button>
+      )}
       {onGliederung && (
         <button type="button" className="klein" aria-pressed={gliederung} data-testid="notiz-gliederung" onClick={onGliederung}>
           Gliederung <kbd>L</kbd>
@@ -541,7 +578,7 @@ export function Seite({
     <section className="ansicht notiz-seite" data-testid="notiz-seite" data-gliederung={gliederung ? "" : undefined}>
       <div className="notiz-bogen">
         {kopf ? kopf(rechts) : <div className="notiz-werkzeug">{rechts}</div>}
-        <article className="notiz-blatt">
+        <article className="notiz-blatt" data-a4={a4 ? "" : undefined}>
           {neuerTitel !== null && (
             <input
               className="notiz-umbenennen"

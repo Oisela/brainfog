@@ -9,6 +9,7 @@ import { notizSpeicher, type NotizSpeicher, type SpeicherZustand } from "../ansi
 import { Markdown } from "../markdown/Markdown";
 import { NameFeld } from "../notizen/NotizBaum";
 import type { EditorGriff } from "../notizen/SeitenEditor";
+import { a4StandardLesen, a4StandardSetzen } from "../notizen/seitenLayout";
 import { Zeichen } from "../notizen/Zeichen";
 import { meldeOffeneDatei } from "../tutor/frei/api";
 import { artWort } from "./ArtZeichen";
@@ -95,6 +96,13 @@ export function MdDatei({
   const [inhalt, setInhalt] = useState("");
   const [lesen, setLesen] = useState(false);
   const [quelltext, setQuelltext] = useState(false);
+  const [a4Standard, setA4Standard] = useState(a4StandardLesen);
+  const [a4, setA4] = useState(a4Standard);
+  useEffect(() => {
+    const std = a4StandardLesen();
+    setA4Standard(std);
+    setA4(std);
+  }, [datei.kennung]);
   const [fehler, setFehler] = useState<string | null>(null);
   const [zustand, setZustand] = useState<SpeicherZustand>("ruhe");
   const kachelRef = useRef(kachel);
@@ -245,10 +253,17 @@ export function MdDatei({
     setKonflikt(null);
   }
 
+  function schalteA4Standard() {
+    const neu = !a4Standard;
+    a4StandardSetzen(neu);
+    setA4Standard(neu);
+    if (neu) setA4(true);
+  }
+
   const name = nameVon(datei.pfad);
   const stamm = name.replace(/\.md$/i, "");
   return (
-    <article className="explorer-md" aria-label={name}>
+    <article className="explorer-md" aria-label={name} data-a4={!kachel && a4 ? "" : undefined}>
       {!kachel && (
         <header className="explorer-md-kopf">
           {benennt ? (
@@ -274,41 +289,67 @@ export function MdDatei({
             </span>
           )}
           {text !== null && (
-            <span className="auswahl explorer-md-ansicht" role="group" aria-label="Ansicht">
-              <button
-                type="button"
-                aria-pressed={!lesen && !quelltext}
-                data-testid="md-schreiben"
-                onClick={() => {
-                  setLesen(false);
-                  setQuelltext(false);
-                }}
-              >
-                Schreiben
-              </button>
-              <button
-                type="button"
-                aria-pressed={lesen}
-                data-testid="md-lesen"
-                onClick={() => setLesen((l) => !l)}
-              >
-                Lesen
-              </button>
-              <button
-                type="button"
-                aria-pressed={!lesen && quelltext}
-                data-testid="md-quelltext"
-                onClick={() => {
-                  if (lesen) {
+            <span className="explorer-md-leiste">
+              <span className="auswahl explorer-md-ansicht" role="group" aria-label="Ansicht">
+                <button
+                  type="button"
+                  aria-pressed={!lesen && !quelltext}
+                  data-testid="md-schreiben"
+                  onClick={() => {
                     setLesen(false);
-                    setQuelltext(true);
-                  } else {
-                    setQuelltext((q) => !q);
-                  }
-                }}
-              >
-                Quelltext
-              </button>
+                    setQuelltext(false);
+                  }}
+                >
+                  Schreiben
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={lesen}
+                  data-testid="md-lesen"
+                  onClick={() => setLesen((l) => !l)}
+                >
+                  Lesen
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!lesen && quelltext}
+                  data-testid="md-quelltext"
+                  onClick={() => {
+                    if (lesen) {
+                      setLesen(false);
+                      setQuelltext(true);
+                    } else {
+                      setQuelltext((q) => !q);
+                    }
+                  }}
+                >
+                  Quelltext
+                </button>
+              </span>
+              <span className="explorer-md-a4" role="group" aria-label="Seitenlayout">
+                <button
+                  type="button"
+                  className="klein"
+                  aria-pressed={a4}
+                  data-testid="md-a4"
+                  title="Text auf zentrierte A4-Seitenbreite umschalten"
+                  onClick={() => setA4((v) => !v)}
+                >
+                  A4-Seite
+                </button>
+                {(a4 || a4Standard) && (
+                  <button
+                    type="button"
+                    className="klein"
+                    aria-pressed={a4Standard}
+                    data-testid="md-a4-standard"
+                    title="A4-Seitenlayout dauerhaft als Standard für Markdown-Dateien merken"
+                    onClick={schalteA4Standard}
+                  >
+                    Als Standard
+                  </button>
+                )}
+              </span>
             </span>
           )}
         </header>

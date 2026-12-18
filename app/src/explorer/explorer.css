@@ -357,13 +357,35 @@
   gap: var(--s2) var(--s3);
   margin-bottom: var(--s2);
 }
-.explorer-md-ansicht {
+.explorer-md-leiste {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
   margin-left: auto;
 }
-.explorer-md-ansicht button {
+.explorer-md-ansicht button,
+.explorer-md-a4 button {
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
   font-size: var(--t-xs);
+}
+.explorer-md-a4 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+/* #2442: centered A4 sheet layout with clean margins and comfortable reading measure. */
+.explorer-md[data-a4] .explorer-md-editor,
+.explorer-md[data-a4] .explorer-md-lesen {
+  width: min(720px, 100%);
+  max-width: 720px;
+  margin: var(--s3) auto var(--s6);
+  padding: clamp(var(--s5), 5vw, var(--s12)) clamp(var(--s4), 6vw, var(--s12));
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  box-sizing: border-box;
 }
 .explorer-md-editor[hidden] {
   display: none;
