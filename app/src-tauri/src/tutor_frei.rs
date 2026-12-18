@@ -1032,16 +1032,6 @@ fn ersatz_aus(
     Ok((v, m))
 }
 
-/// Event emitted when automatic fallback switched to another AI connection (KF2389).
-pub const FALLBACK_EREIGNIS: &str = "ki:fallback";
-
-#[derive(Debug, Clone, Serialize)]
-struct FallbackEreignis {
-    auf: String,
-    grund: &'static str,
-    meldung: String,
-}
-
 fn fallback_kosten_aus(
     vault: &Vault,
     jetzt: DateTime<FixedOffset>,
@@ -1050,9 +1040,11 @@ fn fallback_kosten_aus(
     let heute = jetzt.date_naive();
     let monatsanfang =
         chrono::NaiveDate::from_ymd_opt(heute.year(), heute.month(), 1).unwrap_or(heute);
+    // Fail-closed: if the spending log cannot be read, treat limits as reached so paid API
+    // fallback never slips past a configured cap.
     lern_core::limit::FallbackKosten {
-        heute_usd: lern_core::ki::ausgegeben_seit_usd(vault, heute).unwrap_or(0.0),
-        monat_usd: lern_core::ki::ausgegeben_seit_usd(vault, monatsanfang).unwrap_or(0.0),
+        heute_usd: lern_core::ki::ausgegeben_seit_usd(vault, heute).unwrap_or(f64::INFINITY),
+        monat_usd: lern_core::ki::ausgegeben_seit_usd(vault, monatsanfang).unwrap_or(f64::INFINITY),
     }
 }
 
@@ -1067,6 +1059,7 @@ struct Ersatz {
 fn unkonfiguriert_fehler(fehler: &str) -> bool {
     fehler == OHNE_KEY
         || fehler == NEU_ANMELDEN
+        || fehler.contains("Der API-Schlüssel wurde abgelehnt.")
         || fehler.contains("ist nicht angemeldet")
         || fehler.contains("ist auf diesem Rechner nicht zu finden")
 }
@@ -1100,13 +1093,16 @@ fn vorab_ausweichen_in(
 /// skipped from an earlier limit or outage: start on the next free one instead.
 fn vorab_ausweichen(
     ordner: &std::path::Path,
+    vault: &Vault,
     zweck: Zweck,
     wahl: Option<&verbindungen::LektionModell>,
-    kosten: lern_core::limit::FallbackKosten,
     versucht: &mut Vec<String>,
 ) -> Option<Ersatz> {
     let jetzt = Local::now().fixed_offset();
     let s = sperren().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (v, _, _) = lauf_aus(ordner, zweck, wahl).ok()?;
+    s.grund(&v.id, jetzt)?;
+    let kosten = fallback_kosten_aus(vault, jetzt);
     vorab_ausweichen_in(ordner, zweck, wahl, &s, jetzt, kosten, versucht)
 }
 
@@ -1374,15 +1370,15 @@ pub(crate) async fn frage_runde_mit_bildern(
     let gefragt = frage.clone();
     let seit_ms = Local::now().timestamp_millis();
     let daten = crate::sicherung::daten_ordner(&app)?;
-    let kosten = fallback_kosten_aus(&vault, Local::now().fixed_offset());
     let mut versucht: Vec<String> = Vec::new();
     let mut ersatz = vorab_ausweichen(
         &daten,
+        &vault,
         zweck,
         kontext.modell.as_ref(),
-        kosten,
         &mut versucht,
     );
+    let mut kosten_cache: Option<lern_core::limit::FallbackKosten> = None;
     let mut ergebnis = loop {
         let r = runde_frei(
             &app,
@@ -1403,6 +1399,8 @@ pub(crate) async fn frage_runde_mit_bildern(
         .await;
         let fehler = r.as_ref().err().cloned();
         let Some(fehler) = fehler else { break r };
+        let kosten = *kosten_cache
+            .get_or_insert_with(|| fallback_kosten_aus(&vault, Local::now().fixed_offset()));
         match bei_limit(
             &daten,
             zweck,
@@ -1430,26 +1428,16 @@ pub(crate) async fn frage_runde_mit_bildern(
             (None, None) => break r,
         }
     };
-    // Said once in the hint line under the answer (AW1, T6p, KF2389) and emitted as a calm event.
+    // Said once in the hint line under the answer (AW1, T6p, KF2389).
     if let (Ok(e), Some(info)) = (&mut ergebnis, &ersatz) {
-        let (grund_kurz, meldung) = match info.grund {
-            lern_core::limit::AusweichGrund::Limit => (
-                "limit",
-                format!("Ausgewichen auf {} wegen Limit.", info.name),
-            ),
-            lern_core::limit::AusweichGrund::Ausfall => (
-                "ausfall",
-                format!("Ausgewichen auf {} wegen Ausfall.", info.name),
-            ),
+        let meldung = match info.grund {
+            lern_core::limit::AusweichGrund::Limit => {
+                format!("Ausgewichen auf {} wegen Limit.", info.name)
+            }
+            lern_core::limit::AusweichGrund::Ausfall => {
+                format!("Ausgewichen auf {} wegen Ausfall.", info.name)
+            }
         };
-        let _ = app.emit(
-            FALLBACK_EREIGNIS,
-            FallbackEreignis {
-                auf: info.name.clone(),
-                grund: grund_kurz,
-                meldung: meldung.clone(),
-            },
-        );
         e.warnungen.insert(0, meldung);
     }
     if ergebnis.as_ref().err().map(String::as_str) != Some(ABGEBROCHEN) {
@@ -3267,15 +3255,10 @@ mod tests {
             })
         );
         // The first one stays skipped for the next question.
+        let (_vd, v) = vault();
         let mut vorab_versucht = Vec::new();
         assert_eq!(
-            vorab_ausweichen(
-                dir.path(),
-                Zweck::Gespraech,
-                None,
-                kosten,
-                &mut vorab_versucht
-            ),
+            vorab_ausweichen(dir.path(), &v, Zweck::Gespraech, None, &mut vorab_versucht),
             Some(Ersatz {
                 id: "zweite".to_string(),
                 name: "Zweite".to_string(),
@@ -3518,6 +3501,98 @@ mod tests {
         );
         assert_eq!(ersatz_ok.unwrap().id, "api");
         assert_eq!(sperre_ok, None);
+    }
+
+    #[test]
+    fn bei_limit_triggers_on_connection_budget_and_rejected_key_and_fails_closed_on_cost_io_error()
+    {
+        use lern_core::limit::{AusweichGrund, FallbackKosten, KostenschutzSperre, Sperren};
+        use lern_core::verbindungen::{Alt, Verbindungen, ART_OPENAI_ABO};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut alle = Verbindungen::aus_alt(&Alt::default(), false);
+        let mut abo = alle.verbindungen[0].clone();
+        abo.id = "gpt-abo".into();
+        abo.name = "ChatGPT-Abo".into();
+        abo.art = ART_OPENAI_ABO.into();
+        abo.schluessel = None;
+        alle.verbindungen.push(abo);
+        alle.tutoren.frei = Some("api".into());
+        alle.fallback.kostenpflichtig_erlauben = true;
+        alle.fallback.max_tages_usd = Some(5.0);
+        alle.speichere(dir.path()).unwrap();
+
+        let jetzt = Local::now().fixed_offset();
+
+        // Per-connection budget reached: triggers Limit fallback to gpt-abo and locks "api".
+        let mut s1 = Sperren::default();
+        let mut v1 = Vec::new();
+        let (e_budget, _) = bei_limit_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            None,
+            "Die Grenze dieser Verbindung reicht nicht: 5.00 $ von 5.00 $ sind ausgegeben. Du kannst sie unter Einstellungen › Verbindungen erhöhen.",
+            &mut s1,
+            jetzt,
+            FallbackKosten::default(),
+            &mut v1,
+        );
+        assert_eq!(e_budget.as_ref().map(|e| e.id.as_str()), Some("gpt-abo"));
+        assert_eq!(
+            e_budget.as_ref().map(|e| e.grund),
+            Some(AusweichGrund::Limit)
+        );
+        assert!(s1.gesperrt("api", jetzt));
+
+        // Hard global budget reached: does NOT trigger fallback.
+        let mut s_global = Sperren::default();
+        let mut v_global = Vec::new();
+        let (e_global, _) = bei_limit_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            None,
+            "Das KI-Budget reicht nicht: 20.00 $ von 20.00 $ sind ausgegeben. Die Lektion läuft ohne Tutor weiter.",
+            &mut s_global,
+            jetzt,
+            FallbackKosten::default(),
+            &mut v_global,
+        );
+        assert_eq!(e_global, None);
+
+        // Rejected API key (HTTP 401): triggers fallback without locking "api".
+        let mut s2 = Sperren::default();
+        let mut v2 = Vec::new();
+        let (e_auth, _) = bei_limit_in(
+            dir.path(),
+            Zweck::Gespraech,
+            None,
+            None,
+            "Der API-Schlüssel wurde abgelehnt.",
+            &mut s2,
+            jetzt,
+            FallbackKosten::default(),
+            &mut v2,
+        );
+        assert_eq!(e_auth.as_ref().map(|e| e.id.as_str()), Some("gpt-abo"));
+        assert!(!s2.gesperrt("api", jetzt));
+
+        // Unreadable ausgaben/ directory: fallback_kosten_aus fails closed (f64::INFINITY),
+        // blocking paid API fallback when a daily/monthly limit is configured.
+        let (_vd, v) = vault();
+        let ausgaben = v.path(lern_core::ki::ORDNER_AUSGABEN);
+        if ausgaben.is_dir() {
+            std::fs::remove_dir_all(&ausgaben).unwrap();
+        }
+        std::fs::write(&ausgaben, "kein ordner").unwrap();
+        let kosten = fallback_kosten_aus(&v, jetzt);
+        assert!(kosten.heute_usd.is_infinite());
+        assert!(kosten.monat_usd.is_infinite());
+        assert_eq!(
+            alle.kostenpflichtig_erlaubt(kosten),
+            Err(KostenschutzSperre::TageslimitErreicht)
+        );
     }
 
     #[test]

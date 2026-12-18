@@ -112,4 +112,25 @@ describe("FallbackEinstellung", () => {
     expect(onSpeichere.mock.calls[0][0].fallback?.max_monats_usd).toBe(12.5);
     unmount();
   });
+
+  it("places subscriptions ahead of paid API connections by default even when api is stored first", () => {
+    const onSpeichere = vi.fn();
+    const daten: Verbindungen = {
+      schema: "verbindungen/1",
+      verbindungen: [
+        { id: "api", name: "API-Schlüssel", art: "anthropic-api", modelle: { normal: "m1", schnell: "m1" }, schluessel: "k" },
+        { id: "abo", name: "Claude-Abo", art: "claude-abo", modelle: { normal: "m1", schnell: "m1" } },
+        { id: "gpt", name: "ChatGPT-Abo", art: "openai-abo", modelle: { normal: "m2", schnell: "m2" } },
+      ],
+      tutoren: { frei: "abo" },
+    };
+    const { container, unmount } = render(daten, onSpeichere);
+    const items = Array.from(container.querySelectorAll("[data-testid='fallback-liste'] > li"));
+    expect(items.map((el) => el.getAttribute("data-testid"))).toEqual([
+      "fallback-eintrag-abo",
+      "fallback-eintrag-gpt",
+      "fallback-eintrag-api",
+    ]);
+    unmount();
+  });
 });

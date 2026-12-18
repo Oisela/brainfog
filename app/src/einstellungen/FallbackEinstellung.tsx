@@ -18,14 +18,18 @@ export function fallbackListe(daten: Verbindungen, arten: ArtWahl[]): Verbindung
     const a = arten.find((x) => x.art === v.art);
     return a ? a.modelle.length > 0 : v.art !== "elevenlabs";
   });
+  const standard = [
+    ...gehirne.filter((v) => !istKostenpflichtig(v)),
+    ...gehirne.filter((v) => istKostenpflichtig(v)),
+  ];
   const gespeichert = daten.fallback?.reihenfolge ?? [];
-  if (gespeichert.length === 0) return gehirne;
+  if (gespeichert.length === 0) return standard;
   const geordnet: Verbindung[] = [];
   for (const id of gespeichert) {
-    const treffer = gehirne.find((v) => v.id === id);
+    const treffer = standard.find((v) => v.id === id);
     if (treffer && !geordnet.includes(treffer)) geordnet.push(treffer);
   }
-  for (const v of gehirne) {
+  for (const v of standard) {
     if (!geordnet.includes(v)) geordnet.push(v);
   }
   return geordnet;

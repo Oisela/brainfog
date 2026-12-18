@@ -48,6 +48,7 @@ pub fn ist_limit(meldung: &str) -> bool {
             "payment required",
             "payment_required",
             "insufficient_quota",
+            "grenze dieser verbindung reicht nicht",
         ]
         .iter()
         .any(|s| k.contains(s))
@@ -211,18 +212,26 @@ impl Verbindungen {
         Ok(())
     }
 
-    /// Connections in the configured fallback order, or settings order if none is set.
+    /// Connections in the configured fallback order, appending any unlisted connections afterward.
+    /// Unlisted connections (and the default order when `reihenfolge` is empty) place subscriptions
+    /// (`!kostet()`) ahead of paid per-call API connections.
     pub fn fallback_kandidaten(&self) -> Vec<&Verbindung> {
-        if self.fallback.reihenfolge.is_empty() {
-            return self.verbindungen.iter().collect();
-        }
         let mut gesehen = std::collections::BTreeSet::new();
-        self.fallback
+        let mut geordnet: Vec<&Verbindung> = self
+            .fallback
             .reihenfolge
             .iter()
             .filter(|id| gesehen.insert(id.as_str()))
             .filter_map(|id| self.verbindungen.iter().find(|v| &v.id == id))
-            .collect()
+            .collect();
+        for bezahlt in [false, true] {
+            for v in &self.verbindungen {
+                if v.kostet() == bezahlt && gesehen.insert(v.id.as_str()) {
+                    geordnet.push(v);
+                }
+            }
+        }
+        geordnet
     }
 
     /// The next connection to try when the one in use hit its limit: the first in the fallback
@@ -530,5 +539,64 @@ mod tests {
             ausweich_grund("Der KI-Dienst hat gerade ein Problem (500)."),
             Some(AusweichGrund::Ausfall)
         );
+    }
+
+    #[test]
+    fn default_fallback_prefers_subscriptions_over_paid_api_and_appends_new_connections() {
+        let jetzt = t("2026-12-05T10:00:00+01:00");
+        let m: &[&str] = &["m"];
+        let arten: &[(&str, &[&str])] =
+            &[("claude-abo", m), ("openai-abo", m), ("anthropic-api", m)];
+        let s = Sperren::default();
+
+        // Existing config layout: paid "api" appears before free "abo" and "gpt".
+        let mut alle = Verbindungen {
+            schema: "verbindungen/1".into(),
+            verbindungen: vec![
+                v("api", "anthropic-api"),
+                v("abo", "claude-abo"),
+                v("gpt", "openai-abo"),
+            ],
+            tutoren: Tutoren::default(),
+            fallback: Default::default(),
+            rest: Default::default(),
+        };
+        alle.fallback.kostenpflichtig_erlauben = true;
+
+        // Even with paid fallback enabled, empty reihenfolge prefers free "gpt" over paid "api".
+        let reihenfolge: Vec<&str> = alle
+            .fallback_kandidaten()
+            .into_iter()
+            .map(|x| x.id.as_str())
+            .collect();
+        assert_eq!(reihenfolge, vec!["abo", "gpt", "api"]);
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(&["abo"], &s, jetzt, arten, FallbackKosten::default()),
+            AusweichWahl::Verbindung(&alle.verbindungen[2])
+        );
+
+        // Saved reihenfolge missing newly added "gpt": "gpt" is appended and chosen when paid is off.
+        alle.fallback.reihenfolge = vec!["abo".into(), "api".into()];
+        alle.fallback.kostenpflichtig_erlauben = false;
+        let mit_neu: Vec<&str> = alle
+            .fallback_kandidaten()
+            .into_iter()
+            .map(|x| x.id.as_str())
+            .collect();
+        assert_eq!(mit_neu, vec!["abo", "api", "gpt"]);
+        assert_eq!(
+            alle.ausweichen_mit_kostenschutz(&["abo"], &s, jetzt, arten, FallbackKosten::default()),
+            AusweichWahl::Verbindung(&alle.verbindungen[2])
+        );
+    }
+
+    #[test]
+    fn per_connection_budget_triggers_limit_fallback_while_global_budget_does_not() {
+        let verbindung_voll = "Die Grenze dieser Verbindung reicht nicht: 5.00 $ von 5.00 $ sind ausgegeben. Du kannst sie unter Einstellungen › Verbindungen erhöhen.";
+        let gesamt_voll = "Das KI-Budget reicht nicht: 20.00 $ von 20.00 $ sind ausgegeben. Die Lektion läuft ohne Tutor weiter.";
+        assert!(ist_limit(verbindung_voll));
+        assert_eq!(ausweich_grund(verbindung_voll), Some(AusweichGrund::Limit));
+        assert!(!ist_limit(gesamt_voll));
+        assert_eq!(ausweich_grund(gesamt_voll), None);
     }
 }
