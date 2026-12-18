@@ -121,8 +121,8 @@ async function geraetCortexe(): Promise<string[]> {
   return [...new Set(alle)].sort((a, b) => a.localeCompare(b, "de"));
 }
 
-/** The value of „Ohne Cortex“ in the new-whiteboard choice; "" is the placeholder there. */
-const OHNE = "\u0000ohne";
+/** The value of „Ohne Cortex“ in the new-whiteboard choice; "" is the placeholder there (no NUL byte for WebKitGTK, #2413). */
+const OHNE = "__ohne_cortex__";
 
 function UebersichtDialog({
   api,
@@ -315,7 +315,12 @@ function UebersichtDialog({
                 <span className="wb-reihe-zahl">{r.whiteboards.length}</span>
               </button>
             </h3>
-            <button type="button" disabled={wartet} onClick={() => void neu(r.cortex)}>
+            <button
+              type="button"
+              disabled={wartet}
+              aria-label={r.cortex ? `Neues Whiteboard in ${r.cortex}` : "Neues Whiteboard ohne Cortex"}
+              onClick={() => void neu(r.cortex)}
+            >
               Neu
             </button>
           </div>
@@ -362,21 +367,32 @@ function UebersichtDialog({
         );
       })}
       {reihen !== null && (
-        <select
-          className="wb-neu-wahl"
-          aria-label="Neues Whiteboard: Fach wählen"
-          value=""
-          disabled={wartet}
-          onChange={(e) => e.target.value && void neu(e.target.value === OHNE ? "" : e.target.value)}
-        >
-          <option value="">Neues Whiteboard …</option>
-          {(cortexe ?? []).map((c) => (
-            <option key={c} value={c}>
-              {c}
+        <div className="wb-neu-leiste">
+          <select
+            className="wb-neu-wahl"
+            aria-label="Neues Whiteboard: Fach wählen"
+            value=""
+            disabled={wartet}
+            onChange={(e) => {
+              const opt = e.target.selectedOptions?.[0];
+              if (!e.target.value) return;
+              void neu(opt?.dataset.ohne === "1" || e.target.value === OHNE ? "" : e.target.value);
+            }}
+          >
+            <option value="">Neues Whiteboard …</option>
+            {(cortexe ?? []).map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+            <option value={OHNE} data-ohne="1">
+              Ohne Cortex
             </option>
-          ))}
-          <option value={OHNE}>Ohne Cortex</option>
-        </select>
+          </select>
+          <button type="button" className="wb-neu-ohne" disabled={wartet} onClick={() => void neu("")}>
+            + Neu ohne Cortex
+          </button>
+        </div>
       )}
     </Dialog>
   );
@@ -678,7 +694,11 @@ export function WhiteboardKopf({
                     className="wb-kopf-fachwahl"
                     aria-label="Leeres Whiteboard: Fach wählen"
                     value=""
-                    onChange={(e) => e.target.value && void legeAn(e.target.value === OHNE ? "" : e.target.value)}
+                    onChange={(e) => {
+                      const opt = e.target.selectedOptions?.[0];
+                      if (!e.target.value) return;
+                      void legeAn(opt?.dataset.ohne === "1" || e.target.value === OHNE ? "" : e.target.value);
+                    }}
                   >
                     <option value="">Fach wählen …</option>
                     {fachWahl.map((c) => (
@@ -686,7 +706,9 @@ export function WhiteboardKopf({
                         {c}
                       </option>
                     ))}
-                    <option value={OHNE}>Ohne Cortex</option>
+                    <option value={OHNE} data-ohne="1">
+                      Ohne Cortex
+                    </option>
                   </select>
                 )}
               </div>

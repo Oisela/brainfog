@@ -2,17 +2,64 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { NotizSeite } from "../../../typen/NotizSeite";
 import { loesche, lies, schreib } from "../einstellungen/speicher";
 
-export type HoerenWeg = "lokal" | "elevenlabs";
+export type HoerenWeg = "lokal" | "elevenlabs" | "gemini_transcribe_batch" | "gemini_transcribe_live";
 
 export const HOEREN_WEG_KEY = "lern.hoerenWeg";
 
-/** Where speech recognition runs on this device: local model or ElevenLabs Scribe. */
+/** Where speech recognition runs on this device: local Whisper (default), ElevenLabs Scribe, or Gemini Transcribe. */
 export function gemerkterHoerenWeg(): HoerenWeg {
-  return lies(HOEREN_WEG_KEY) === "elevenlabs" ? "elevenlabs" : "lokal";
+  const wert = lies(HOEREN_WEG_KEY);
+  if (wert === "elevenlabs" || wert === "gemini_transcribe_batch" || wert === "gemini_transcribe_live") {
+    return wert;
+  }
+  return "lokal";
 }
 
 export function merkeHoerenWeg(weg: HoerenWeg): void {
   schreib(HOEREN_WEG_KEY, weg);
+}
+
+export const FACHBEGRIFFE_KEY = "lern.transkriptionFachbegriffe";
+export const MAX_FACHBEGRIFFE = 1_000;
+
+/** Trims, drops empty entries, deduplicates case-insensitively and caps at MAX_FACHBEGRIFFE (1,000). */
+export function normalisiereFachbegriffe(begriffe: readonly string[]): string[] {
+  const gesehen = new Set<string>();
+  const out: string[] = [];
+  for (const roh of begriffe) {
+    const sauber = roh.trim();
+    if (!sauber) continue;
+    const key = sauber.toLowerCase();
+    if (!gesehen.has(key)) {
+      gesehen.add(key);
+      out.push(sauber);
+      if (out.length === MAX_FACHBEGRIFFE) break;
+    }
+  }
+  return out;
+}
+
+/** Splits comma-, semicolon- or newline-separated custom vocabulary terms and normalizes them. */
+export function parseFachbegriffe(text: string): string[] {
+  return normalisiereFachbegriffe(text.split(/[,\n;]+/));
+}
+
+/** Optional custom vocabulary for Gemini Transcribe (up to 1,000 terms). */
+export function gemerkteFachbegriffe(): string[] {
+  try {
+    const w: unknown = JSON.parse(lies(FACHBEGRIFFE_KEY) ?? "[]");
+    if (!Array.isArray(w)) return [];
+    return normalisiereFachbegriffe(w.filter((e): e is string => typeof e === "string"));
+  } catch {
+    return [];
+  }
+}
+
+export function merkeFachbegriffe(begriffe: readonly string[]): string[] {
+  const sauber = normalisiereFachbegriffe(begriffe);
+  if (sauber.length > 0) schreib(FACHBEGRIFFE_KEY, JSON.stringify(sauber));
+  else loesche(FACHBEGRIFFE_KEY);
+  return sauber;
 }
 
 export const FACHWOERTER_KEY = "lern.fachwoerter";
@@ -102,7 +149,12 @@ export const tauriAufnahmeApi: AufnahmeApi = {
   start: (melde) => {
     const kanal = new Channel<DiktatMeldung>();
     if (melde) kanal.onmessage = melde;
-    return invoke("sprache_start", { weg: gemerkterHoerenWeg(), fachwoerter: gemerkteFachwoerter(), kanal });
+    return invoke("sprache_start", {
+      weg: gemerkterHoerenWeg(),
+      fachwoerter: gemerkteFachwoerter(),
+      fachbegriffe: gemerkteFachbegriffe(),
+      kanal,
+    });
   },
   stopp: (stand) => {
     const kanal = new Channel<{ fertig: number; gesamt: number }>();

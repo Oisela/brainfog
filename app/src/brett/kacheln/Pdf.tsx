@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Datei } from "../../../../typen/Datei";
 import type { Farbe } from "../../../../typen/Farbe";
@@ -45,20 +46,18 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
     let aktuell = true;
     setLage({ art: "laedt" });
     (async () => {
-      const vaults = (await explorerApi.vaults()).filter((v) => v.pfad);
-      for (const v of vaults) {
-        const baum = await explorerApi.baum(v.id);
-        const d = baum.dateien.find((x) => x.kennung === el.ziel);
-        if (!d) continue;
-        if (!aktuell) return;
-        if (!d.da) {
-          setLage({ art: "fehlt", titel: "Kommt noch", grund: "Drive hat diese Datei auf diesem Gerät noch nicht gebracht.", name: basename(d.pfad) });
-        } else {
-          setLage({ art: "da", vault: v.id, datei: d });
-        }
+      const gefunden = await invoke<[string, Datei] | null>("brett_kachel_datei", { ziel: el.ziel });
+      if (!aktuell) return;
+      if (!gefunden) {
+        setLage({ art: "fehlt", titel: "Datei fehlt", grund: el.ziel });
         return;
       }
-      if (aktuell) setLage({ art: "fehlt", titel: "Datei fehlt", grund: el.ziel });
+      const [vault, d] = gefunden;
+      if (!d.da) {
+        setLage({ art: "fehlt", titel: "Kommt noch", grund: "Drive hat diese Datei auf diesem Gerät noch nicht gebracht.", name: basename(d.pfad) });
+      } else {
+        setLage({ art: "da", vault, datei: d });
+      }
     })().catch((e) => {
       if (!aktuell) return;
       const grund = String(e);

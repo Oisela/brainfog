@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import {
+  gemerkteFachbegriffe,
   gemerkteFachwoerter,
   gemerkteKetteStimmen,
   gemerkterHoerenWeg,
+  merkeFachbegriffe,
   merkeFachwoerter,
   merkeKetteStimmen,
   merkeHoerenWeg,
@@ -10,6 +12,7 @@ import {
   modellLaden,
   modellLoeschen,
   modellWaehlen,
+  parseFachbegriffe,
   spracheStand,
   stimmeGrenzeSetzen,
   stimmeKosten,
@@ -51,8 +54,10 @@ const TEXT_WEGE: readonly { id: TextWeg; titel: string }[] = [
 ];
 
 const HOEREN_WEGE: readonly { id: HoerenWeg; titel: string }[] = [
-  { id: "lokal", titel: "Lokal" },
+  { id: "lokal", titel: "Lokal (Whisper, Standard)" },
   { id: "elevenlabs", titel: "ElevenLabs (Scribe)" },
+  { id: "gemini_transcribe_batch", titel: "Gemini Transcribe (Batch)" },
+  { id: "gemini_transcribe_live", titel: "Gemini Transcribe Live (Streaming)" },
 ];
 
 const GESPRAECHSWEGE: readonly { id: Gespraechsweg; titel: string }[] = [
@@ -162,6 +167,8 @@ export function SeiteSprache({
   const [weg, setWeg] = useState<HoerenWeg>(() => gemerkterHoerenWeg());
   const [textWeg, setTextWeg] = useState<TextWeg>(() => gemerkterTextWeg());
   const [fachwoerter, setFachwoerter] = useState(() => gemerkteFachwoerter());
+  const [fachbegriffeEingabe, setFachbegriffeEingabe] = useState(() => gemerkteFachbegriffe().join(", "));
+  const [fachbegriffeAnzahl, setFachbegriffeAnzahl] = useState(() => gemerkteFachbegriffe().length);
   const [fortschritt, setFortschritt] = useState<{ bytes: number; gesamt: number } | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
 
@@ -368,13 +375,20 @@ export function SeiteSprache({
         <div className="einstellung">
           <div className="einstellung-text">
             <span className="einstellung-name">Hören auf diesem Gerät</span>
-            <span className="einstellung-beschreibung">
-              Ohne Schlüssel oder bei Fehler weicht die App auf das lokale Modell aus.
+            <span className="einstellung-beschreibung" data-testid="transkription-kosten-hinweis">
+              Standard ist Lokal (Whisper, kostenlos, bleibt auf dem Gerät). Gemini Transcribe sendet Audio an Google
+              (~0,19 $/h Batch, ~0,38 $/h Live) und nutzt deinen gespeicherten Gemini-Schlüssel. Ohne Netz oder
+              Schlüssel weicht die App immer auf lokales Whisper aus.
             </span>
           </div>
           <div className="einstellung-wert zeile-knoepfe">
             <GespeichertMarke zeile="hoeren-weg" />
-            <span className="auswahl" role="group" aria-label="Hören auf diesem Gerät" data-testid="sprache-weg-wahl">
+            <span
+              className="auswahl sprache-modelle"
+              role="group"
+              aria-label="Hören auf diesem Gerät"
+              data-testid="sprache-weg-wahl"
+            >
               {HOEREN_WEGE.map((w) => (
                 <button
                   key={w.id}
@@ -438,6 +452,36 @@ export function SeiteSprache({
             >
               <span className="visuell-verborgen">Fachwörter an die Spracherkennung</span>
             </Schalter>
+          </div>
+        </div>
+        <div className="einstellung">
+          <div className="einstellung-text">
+            <label className="einstellung-name" htmlFor="transkription-fachbegriffe">
+              Eigene Fachbegriffe (Custom Vocabulary)
+            </label>
+            <span className="einstellung-beschreibung">
+              Optional für Gemini Transcribe: bis zu 1.000 Begriffe, getrennt durch Komma oder Zeilenumbruch.
+            </span>
+            <span className="klein gedaempft" data-testid="transkription-fachbegriffe-anzahl">
+              {fachbegriffeAnzahl} / 1.000 Begriffe
+            </span>
+          </div>
+          <div className="einstellung-wert zeile-knoepfe">
+            <GespeichertMarke zeile="fachbegriffe" />
+            <textarea
+              id="transkription-fachbegriffe"
+              rows={2}
+              placeholder="z. B. Hamiltonian, Hilbertraum, Eigenwert"
+              value={fachbegriffeEingabe}
+              onChange={(e) => setFachbegriffeEingabe(e.target.value)}
+              onBlur={() => {
+                const gespeichert = merkeFachbegriffe(parseFachbegriffe(fachbegriffeEingabe));
+                setFachbegriffeEingabe(gespeichert.join(", "));
+                setFachbegriffeAnzahl(gespeichert.length);
+                melde("fachbegriffe");
+              }}
+              data-testid="transkription-fachbegriffe"
+            />
           </div>
         </div>
         {stand && stand.varianten.length > 1 && (
@@ -857,9 +901,16 @@ export function SeiteSprache({
       <section id="e-sprache-daten" aria-labelledby="h-sprache-daten">
         <h2 id="h-sprache-daten">Deine Stimme</h2>
         <p className="klein gedaempft">
-          {weg === "elevenlabs" || gespraech === "gemini_live" || textWeg === "scribe"
+          {weg === "elevenlabs" ||
+          weg === "gemini_transcribe_batch" ||
+          weg === "gemini_transcribe_live" ||
+          gespraech === "gemini_live" ||
+          textWeg === "scribe"
             ? `Je nach Wahl geht deine Sprache übers Netz an ${[
                 weg === "elevenlabs" || textWeg === "scribe" ? "ElevenLabs (Scribe)" : null,
+                weg === "gemini_transcribe_batch" || weg === "gemini_transcribe_live"
+                  ? "Google (Gemini Transcribe)"
+                  : null,
                 gespraech === "gemini_live" ? "Google (Gemini Live)" : null,
               ]
                 .filter(Boolean)

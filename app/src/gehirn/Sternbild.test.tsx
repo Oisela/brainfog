@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import { STANDARD, wendeDarstellungAn } from "../einstellungen/darstellung";
+import { ansichtCache } from "../layout/ansichtCache";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { VaultContext } from "../vault";
 import { Gehirn } from "./Gehirn";
@@ -64,6 +65,7 @@ describe("Gehirn as a constellation", () => {
   let root: Root;
 
   beforeEach(() => {
+    ansichtCache.leere();
     localStorage.clear();
     orteVon("v").clear();
     daten.aktuell = graph();

@@ -3,17 +3,38 @@ import { expect, it, vi } from "vitest";
 import { ladePdf, pdfRenderDichte } from "./pdf-laden";
 
 // pdf.js itself stays out: only what drawing a page with its layers asks of it.
-const { page, textQuellen, strom, beimAufbau } = vi.hoisted(() => {
+const { page, textQuellen, strom, beimAufbau, renderAufrufe, config } = vi.hoisted(() => {
   const strom = { strom: true };
-  const sicht = (scale: number) => ({ width: 100 * scale, height: 140 * scale, scale, clone: () => sicht(scale) });
+  const config = { rotation: 0, userUnit: 1 };
+  const sicht = (scale: number) => {
+    const unit = config.userUnit;
+    const pageWidth = 100;
+    const pageHeight = 140;
+    const gedreht = config.rotation % 180 !== 0;
+    return {
+      width: (gedreht ? pageHeight : pageWidth) * scale * unit,
+      height: (gedreht ? pageWidth : pageHeight) * scale * unit,
+      scale,
+      userUnit: unit,
+      rotation: config.rotation,
+      rawDims: { pageWidth, pageHeight, pageX: 0, pageY: 0 },
+      clone: () => sicht(scale),
+    };
+  };
+  const renderAufrufe: { viewport: ReturnType<typeof sicht>; transform?: number[] }[] = [];
   return {
     strom,
+    config,
+    renderAufrufe,
     textQuellen: [] as unknown[],
     // Where the layer hung while pdf.js filled it.
     beimAufbau: [] as (Element | null)[],
     page: {
       getViewport: ({ scale }: { scale: number }) => sicht(scale),
-      render: () => ({ promise: Promise.resolve(), cancel() {} }),
+      render: (opts: { viewport: ReturnType<typeof sicht>; transform?: number[] }) => {
+        renderAufrufe.push(opts);
+        return { promise: Promise.resolve(), cancel() {} };
+      },
       streamTextContent: vi.fn(() => strom),
       getTextContent: vi.fn(async () => ({ items: [], styles: {} })),
     },
@@ -64,6 +85,7 @@ it("builds a page's text layer from the stream, piece by piece and off the page,
   // Measured on a 485-page script: the whole text of a dense page (1300 runs) in one go blocked the
   // app 0.4 to 0.65 s per page drawn; pdf.js works a stream off between the worker's messages.
   expect(textQuellen).toEqual([strom]);
+  expect(page.streamTextContent).toHaveBeenCalledWith({ includeMarkedContent: true });
   expect(page.getTextContent).not.toHaveBeenCalled();
   // On the page while it grows, the browser would lay out and paint the whole layer with every piece.
   expect(beimAufbau).toEqual([null]);
@@ -98,5 +120,118 @@ it("renders PDF cut-outs at raised HiDPI pixel density while keeping logical CSS
     d.schliesse();
   } finally {
     Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: altDpr });
+  }
+});
+
+it("aligns textLayer scale, userUnit, canvas transform and selection state at DPR 1.5 and zoom (#2409)", async () => {
+  const altDpr = window.devicePixelRatio;
+  Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1.5 });
+  config.rotation = 0;
+  config.userUnit = 2;
+  renderAufrufe.length = 0;
+  try {
+    const blatt = document.createElement("div");
+    blatt.className = "pdf-blatt";
+    document.body.append(blatt);
+    const canvas = blatt.appendChild(document.createElement("canvas"));
+    const d = await ladePdf(new ArrayBuffer(1));
+
+    // Fractional zoomed CSS width at DPR 1.5 with userUnit = 2 -> basis.width = 200, cssSkala = 601.5 / 200.
+    await d.zeichne(1, canvas, 601.5);
+
+    const erwarteteSkala = 601.5 / 200;
+    expect(Number(blatt.style.getPropertyValue("--scale-factor"))).toBeCloseTo(erwarteteSkala, 6);
+    expect(blatt.style.getPropertyValue("--user-unit")).toBe("2");
+    expect(Number(blatt.dataset.basisBreite)).toBe(200);
+
+    // Full page render maps CSS viewport onto exact integer canvas backing pixels with no rounding drift.
+    const letzterRender = renderAufrufe.at(-1)!;
+    expect(letzterRender.viewport.scale).toBeCloseTo(erwarteteSkala, 6);
+    expect(letzterRender.transform).toEqual([
+      canvas.width / 601.5,
+      0,
+      0,
+      canvas.height / (280 * erwarteteSkala),
+      0,
+      0,
+    ]);
+
+    // Unrotated textLayer spans 100% × 100% of .pdf-blatt to match the canvas exactly.
+    const textLayer = blatt.querySelector<HTMLElement>(".textLayer")!;
+    expect(textLayer.style.width).toBe("100%");
+    expect(textLayer.style.height).toBe("100%");
+
+    // Selection stabilization toggles `.selecting` on mousedown and resets on pointerup.
+    textLayer.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(textLayer.classList.contains("selecting")).toBe(true);
+    document.dispatchEvent(new Event("pointerup"));
+    expect(textLayer.classList.contains("selecting")).toBe(false);
+
+    // Rotated page keeps pre-rotation dimensions and data-main-rotation for CSS rotation.
+    config.rotation = 90;
+    config.userUnit = 1;
+    await d.zeichne(1, canvas, 700);
+    const gedrehtLayer = blatt.querySelector<HTMLElement>(".textLayer")!;
+    expect(gedrehtLayer.getAttribute("data-main-rotation")).toBe("90");
+    expect(gedrehtLayer.style.width).toBe("calc(var(--total-scale-factor) * 100px)");
+    expect(gedrehtLayer.style.height).toBe("calc(var(--total-scale-factor) * 140px)");
+
+    d.schliesse();
+    blatt.remove();
+  } finally {
+    config.rotation = 0;
+    config.userUnit = 1;
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: altDpr });
+  }
+});
+
+it("skips moving endOfContent during selectionchange on Chromium >= 148 (#2409)", async () => {
+  const altUa = Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent");
+  const setzeUa = (ua: string) =>
+    Object.defineProperty(Navigator.prototype, "userAgent", { configurable: true, get: () => ua });
+
+  const pruefe = async (ua: string) => {
+    setzeUa(ua);
+    const blatt = document.createElement("div");
+    blatt.className = "pdf-blatt";
+    document.body.append(blatt);
+    const canvas = blatt.appendChild(document.createElement("canvas"));
+    const d = await ladePdf(new ArrayBuffer(1));
+    await d.zeichne(1, canvas, 200);
+    const textLayer = blatt.querySelector<HTMLElement>(".textLayer")!;
+    const ende = textLayer.querySelector<HTMLElement>(".endOfContent")!;
+    const spanA = document.createElement("span");
+    spanA.textContent = "alpha";
+    const spanB = document.createElement("span");
+    spanB.textContent = "beta";
+    textLayer.insertBefore(spanA, ende);
+    textLayer.insertBefore(spanB, ende);
+
+    const range = document.createRange();
+    range.setStart(spanA.firstChild!, 0);
+    range.setEnd(spanA.firstChild!, 5);
+    const sel = document.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+
+    const verschoben = textLayer.lastChild !== ende;
+    const hatSelecting = textLayer.classList.contains("selecting");
+    sel.removeAllRanges();
+    d.schliesse();
+    blatt.remove();
+    return { verschoben, hatSelecting };
+  };
+
+  try {
+    const modern = await pruefe("Mozilla/5.0 Chrome/148.0.0.0 Safari/537.36");
+    expect(modern.hatSelecting).toBe(true);
+    expect(modern.verschoben).toBe(false);
+
+    const aelter = await pruefe("Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36");
+    expect(aelter.hatSelecting).toBe(true);
+    expect(aelter.verschoben).toBe(true);
+  } finally {
+    if (altUa) Object.defineProperty(Navigator.prototype, "userAgent", altUa);
   }
 });

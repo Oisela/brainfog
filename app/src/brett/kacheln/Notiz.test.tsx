@@ -30,6 +30,7 @@ const TEXT = "# Optik\n\n- Ein Versuch\n\n$x^2$\n\n[[blatt3.pdf]]";
 let ort: HTMLDivElement;
 let root: Root;
 let text: string;
+let notiz: typeof NOTIZ;
 const karte = () => ort.querySelector<HTMLElement>('[data-id="Karte"]')!;
 const editor = () => EditorView.findFromDOM(karte().querySelector(".cm-editor") as HTMLElement)!;
 const raum = () => ort.querySelector(".brett-raum")!;
@@ -46,15 +47,20 @@ const waehle = () => act(async () => {
 
 beforeEach(async () => {
   text = TEXT;
+  notiz = { ...NOTIZ };
   invoke.mockReset().mockImplementation(async (befehl, args) => {
-    if (befehl === "brett_kachel_datei") return ["vault", NOTIZ];
-    if (befehl === "dateien_baum") return { dateien: [NOTIZ, PDF] };
+    if (befehl === "brett_kachel_datei") return ["vault", notiz];
+    if (befehl === "brett_dateien") return [["vault", notiz], ["vault", PDF]];
     if (befehl === "dateien_text_lesen") return text;
     if (befehl === "brett_notiz_schreiben") {
       expect(args.vorher).toBe(text);
       text = args.text;
     }
     if (befehl === "dateien_verweis") return PDF.kennung;
+    if (befehl === "dateien_verschieben") {
+      notiz = { ...notiz, pfad: args.nach };
+      return null;
+    }
     return null;
   });
   werkzeug.leere();
@@ -114,4 +120,109 @@ it("öffnet ein verlinktes PDF mit der Datei-Kennung aus demselben Vault", async
   await act(async () => pdf.click());
   expect(invoke).toHaveBeenCalledWith("dateien_verweis", { vault: "vault", von: NOTIZ.kennung, ziel: "blatt3.pdf" });
   expect(invoke).toHaveBeenCalledWith("dateien_lesen", { vault: "vault", datei: PDF.kennung });
+});
+
+it("lädt ohne dateien_baum und benennt die Notiz-Kachel per Doppelklick auf den Namen um (#2403, #2404)", async () => {
+  expect(invoke).not.toHaveBeenCalledWith("dateien_baum", expect.anything());
+  const titel = () => karte().querySelector<HTMLElement>(".brett-notiz-name")!;
+  expect(titel().textContent).toBe("Notiz.md");
+
+  // Double-clicking the title opens inline rename input without unlocking the note editor.
+  await act(async () => titel().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  expect(editor().state.readOnly).toBe(true);
+  let feld = karte().querySelector<HTMLInputElement>('input[aria-label="Name der Notiz"]')!;
+  expect(feld).not.toBeNull();
+  expect(feld.value).toBe("Notiz");
+
+  // Escape cancels without calling dateien_verschieben.
+  await act(async () => {
+    feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(karte().querySelector('input[aria-label="Name der Notiz"]')).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith("dateien_verschieben", expect.anything());
+  expect(titel().textContent).toBe("Notiz.md");
+
+  // Enter saves with .md suffix in the same folder.
+  await act(async () => titel().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  feld = karte().querySelector<HTMLInputElement>('input[aria-label="Name der Notiz"]')!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(feld, "Optik Grundlagen");
+    feld.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(invoke).toHaveBeenCalledWith("dateien_verschieben", {
+    vault: "vault",
+    datei: NOTIZ.kennung,
+    nach: "Optik/Optik Grundlagen.md",
+  });
+  expect(titel().textContent).toBe("Optik Grundlagen.md");
+
+  // Blur saves too when changed.
+  await act(async () => titel().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  feld = karte().querySelector<HTMLInputElement>('input[aria-label="Name der Notiz"]')!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(feld, "Wellen.md");
+    feld.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    feld.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  });
+  expect(invoke).toHaveBeenCalledWith("dateien_verschieben", {
+    vault: "vault",
+    datei: NOTIZ.kennung,
+    nach: "Optik/Wellen.md",
+  });
+  expect(titel().textContent).toBe("Wellen.md");
+});
+
+it("bricht Umbenennen mit Escape auch bei aktiver Bearbeitung ab und hält den Editor bei Fehler eingehängt", async () => {
+  const titel = () => karte().querySelector<HTMLElement>(".brett-notiz-name")!;
+
+  // Enter note edit mode (schreibt === true), then double-click the title to rename.
+  await act(async () => karte().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  expect(editor().state.readOnly).toBe(false);
+
+  await act(async () => titel().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  const feld = karte().querySelector<HTMLInputElement>('input[aria-label="Name der Notiz"]')!;
+  expect(feld).not.toBeNull();
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(feld, "Falscher Entwurf");
+    feld.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(karte().querySelector('input[aria-label="Name der Notiz"]')).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith("dateien_verschieben", expect.anything());
+  expect(titel().textContent).toBe("Notiz.md");
+
+  // Failed rename reports an alert without unmounting MdDatei and clears on clicking the note.
+  const altImpl = invoke.getMockImplementation()!;
+  invoke.mockImplementation(async (befehl, args) => {
+    if (befehl === "dateien_verschieben") throw "am Ziel liegt schon etwas";
+    return altImpl(befehl, args);
+  });
+  await act(async () => titel().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  const feld2 = karte().querySelector<HTMLInputElement>('input[aria-label="Name der Notiz"]')!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(feld2, "Kollision");
+    feld2.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    feld2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(karte().querySelector('[role="alert"]')?.textContent).toContain("am Ziel liegt schon etwas");
+  expect(karte().querySelector(".cm-editor")).not.toBeNull();
+  expect(karte().querySelector(".cm-h1")?.textContent).toBe("Optik");
+
+  await act(async () => {
+    karte().querySelector(".brett-notiz-scroll")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  });
+  expect(karte().querySelector('[role="alert"]')).toBeNull();
 });

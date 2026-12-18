@@ -145,6 +145,34 @@ pub async fn brett_kachel_datei(
     })
 }
 
+pub fn dateien_von(
+    state: &AppState,
+    vault: Option<lern_core::Id>,
+    cortex: Option<&str>,
+    art: Option<&str>,
+) -> Result<Vec<(lern_core::Id, lern_core::dateien::Datei)>, String> {
+    let endungen: Option<&[&str]> = match art {
+        Some("notiz") => Some(&["md"]),
+        Some("medien") => Some(&["pdf", "png", "jpg", "jpeg", "webp"]),
+        _ => None,
+    };
+    crate::with_vault(state, |v| {
+        lern_core::dateien::dateien_auf_geraet(v, vault, cortex, endungen)
+    })
+}
+
+/// Fast file listing for whiteboard search (`flaechen-suche`) and note tiles without walking disk
+/// or reading per-folder switches (#2403, #2415).
+#[tauri::command]
+pub async fn brett_dateien(
+    state: State<'_, AppState>,
+    vault: Option<lern_core::Id>,
+    cortex: Option<String>,
+    art: Option<String>,
+) -> Result<Vec<(lern_core::Id, lern_core::dateien::Datei)>, String> {
+    dateien_von(&state, vault, cortex.as_deref(), art.as_deref())
+}
+
 #[tauri::command]
 pub async fn brett_notiz_schreiben(
     state: State<'_, AppState>,
@@ -621,5 +649,52 @@ mod tests {
             ueberarbeitung_von(&state, "   ").unwrap(),
             bretter::ueberarbeiten::Ueberarbeitung::default()
         );
+    }
+
+    #[test]
+    fn brett_dateien_filters_notes_and_media_without_scanning_disk() {
+        let state = AppState::default();
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        open_vault(&state, dir.path()).unwrap();
+
+        let drive = tempfile::tempdir().unwrap();
+        for rel in [
+            "T3/Wellen.md",
+            "T3/Optik.md",
+            "T3/blatt3.pdf",
+            "T3/bild.png",
+            "T4/Fremd.md",
+        ] {
+            let p = drive.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x").unwrap();
+        }
+        let ein = lern_core::dateien::einrichten(&vault, drive.path()).unwrap();
+        lern_core::dateien::einlesen(&vault, ein.id).unwrap();
+        // Remove one file on disk so `da` becomes false; it must be excluded from filtered searches.
+        std::fs::remove_file(drive.path().join("T3/Optik.md")).unwrap();
+
+        let notizen = dateien_von(&state, None, Some("T3"), Some("notiz")).unwrap();
+        assert_eq!(
+            notizen
+                .iter()
+                .map(|(v, d)| (*v, d.pfad.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(ein.id, "T3/Wellen.md")]
+        );
+
+        let medien = dateien_von(&state, None, Some("T3"), Some("medien")).unwrap();
+        assert_eq!(
+            medien
+                .iter()
+                .map(|(_, d)| d.pfad.as_str())
+                .collect::<Vec<_>>(),
+            vec!["T3/bild.png", "T3/blatt3.pdf"]
+        );
+
+        let alle_vault = dateien_von(&state, Some(ein.id), None, None).unwrap();
+        assert_eq!(alle_vault.len(), 5);
     }
 }

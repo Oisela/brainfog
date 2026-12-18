@@ -3620,3 +3620,36 @@ fn a_line_puts_in_only_a_side_formula_that_lies_before_it() {
         "{f}"
     );
 }
+
+#[test]
+fn karte_anlegen_scans_only_whiteboards_folder_and_kachel_datei_looks_up_directly() {
+    let (_d, v) = beispiel();
+    let (drive, vid) = drive_mit(&v, &[]);
+    let wb = whiteboards::anlegen(&v, "T3", jetzt()).unwrap();
+    // Place an untracked file in an unrelated folder after setup: karte_anlegen must not walk it.
+    let fremd = drive.path().join("Andere/unbekannt.md");
+    std::fs::create_dir_all(fremd.parent().unwrap()).unwrap();
+    std::fs::write(&fremd, "nicht scannen").unwrap();
+
+    let karte = kacheln::karte_anlegen(&v, &wb.id, 10.0, 20.0, jetzt()).unwrap();
+    let gefunden = kacheln::kachel_datei(&v, &karte.datei.to_string())
+        .unwrap()
+        .expect("new card file found");
+    assert_eq!(gefunden.0, vid);
+    assert_eq!(gefunden.1.pfad, "T3/Whiteboards/Neue Karte.md");
+    assert!(gefunden.1.da);
+    assert!(kacheln::kachel_datei(&v, "keine-ulid").unwrap().is_none());
+    assert!(kacheln::kachel_datei(&v, &crate::Id::new().to_string())
+        .unwrap()
+        .is_none());
+
+    let bekannte: Vec<String> = crate::dateien::dateien(&v, vid)
+        .unwrap()
+        .into_iter()
+        .map(|d| d.pfad)
+        .collect();
+    assert!(
+        !bekannte.iter().any(|p| p == "Andere/unbekannt.md"),
+        "karte_anlegen must not trigger a full-vault scan: {bekannte:?}"
+    );
+}

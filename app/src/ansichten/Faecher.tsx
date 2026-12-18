@@ -37,6 +37,7 @@ import { Bestand } from "../anlegen/Bestand";
 import { obersterDialog } from "../design/Dialog";
 import { Hilfe } from "../design/Hilfe";
 import { SymbolBild } from "../design/SymbolBild";
+import { ansichtCache } from "../layout/ansichtCache";
 import { FACH_REITER, MEHR_REITER, useNavigation, type FachReiter, type FachZiel, type LernZiel } from "../layout/navigation";
 import { oeffneLektionEinstieg, oeffneUebungEinstieg } from "../tutor/einstieg";
 import { steuerungLage, type SteuerLage } from "../steuerung/api";
@@ -1232,13 +1233,22 @@ function OrdnerCortexAnsicht({
   );
 }
 
+interface FaecherCacheEintrag {
+  daten: Uebersicht;
+  bewegt: Wirkung[];
+  ordnerCortexe: OrdnerCortex[];
+}
+
 export function Faecher() {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const { vault } = useVault();
-  const [daten, setDaten] = useState<Uebersicht | null>(null);
-  const [ordnerCortexe, setOrdnerCortexe] = useState<OrdnerCortex[]>([]);
-  const [bewegt, setBewegt] = useState<Wirkung[]>([]);
+  const cacheKey = `faecher:${vault.root}`;
+  const lektionenKey = `faecher-lektionen:${vault.root}`;
+  const startCache = ansichtCache.lies<FaecherCacheEintrag>(cacheKey);
+  const [daten, setDaten] = useState<Uebersicht | null>(() => startCache?.daten ?? null);
+  const [ordnerCortexe, setOrdnerCortexe] = useState<OrdnerCortex[]>(() => startCache?.ordnerCortexe ?? []);
+  const [bewegt, setBewegt] = useState<Wirkung[]>(() => startCache?.bewegt ?? []);
   const [fehler, setFehler] = useState<string | null>(null);
   const [probeZiel, setProbeZiel] = useState<ProbeZiel | null>(null);
   const [probeVersion, setProbeVersion] = useState(0);
@@ -1250,11 +1260,24 @@ export function Faecher() {
   const [stand, setStand] = useState(0);
   // The numbers follow what is learned beside the subject list, not only the next visit (PF1).
   useNachVerlauf(() => setStand((n) => n + 1));
-  const [lektionen, setLektionen] = useState<readonly LektionKurz[]>([]);
+  const [lektionen, setLektionen] = useState<readonly LektionKurz[]>(() => ansichtCache.lies<readonly LektionKurz[]>(lektionenKey) ?? []);
+  const letzterVault = useRef(vault.root);
+
   useEffect(() => {
+    let aktuell = true;
     // For "Applet" and the tasks of a topic; without the list the rest works as before.
-    tauriLernApi.lektionen().then(setLektionen, () => {});
-  }, [vault.root]);
+    tauriLernApi.lektionen().then(
+      (liste) => {
+        if (!aktuell) return;
+        const { wert } = ansichtCache.speichere(lektionenKey, liste);
+        setLektionen((alt) => (alt === wert ? alt : wert));
+      },
+      () => {},
+    );
+    return () => {
+      aktuell = false;
+    };
+  }, [lektionenKey]);
   const ersterKlick = useRef(leistenKlick);
 
   useEffect(() => {
@@ -1276,19 +1299,35 @@ export function Faecher() {
 
   useEffect(() => {
     let aktuell = true;
+    const gecacht = ansichtCache.lies<FaecherCacheEintrag>(cacheKey);
+    if (letzterVault.current !== vault.root) {
+      letzterVault.current = vault.root;
+      setDaten(gecacht?.daten ?? null);
+      setBewegt(gecacht?.bewegt ?? []);
+      setOrdnerCortexe(gecacht?.ordnerCortexe ?? []);
+      setLektionen(ansichtCache.lies<readonly LektionKurz[]>(lektionenKey) ?? []);
+    }
     setFehler(null);
+    const hatStartDaten = gecacht !== undefined;
     Promise.all([faecherUebersicht(), wirkungen(WIRKUNG_TAGE), ladeOrdnerCortexe()])
       .then(([u, w, o]) => {
         if (!aktuell) return;
-        setDaten(u);
-        setBewegt(w);
-        setOrdnerCortexe(o);
+        const { wert } = ansichtCache.speichere<FaecherCacheEintrag>(cacheKey, {
+          daten: u,
+          bewegt: w,
+          ordnerCortexe: o,
+        });
+        setDaten((alt) => (alt === wert.daten ? alt : wert.daten));
+        setBewegt((alt) => (alt === wert.bewegt ? alt : wert.bewegt));
+        setOrdnerCortexe((alt) => (alt === wert.ordnerCortexe ? alt : wert.ordnerCortexe));
       })
-      .catch((e) => aktuell && setFehler(String(e)));
+      .catch((e) => {
+        if (aktuell && !hatStartDaten) setFehler(String(e));
+      });
     return () => {
       aktuell = false;
     };
-  }, [vault.root, stand]);
+  }, [vault.root, cacheKey, lektionenKey, stand]);
 
   const probe = probeZiel && (
     <Probepruefung
@@ -1408,7 +1447,14 @@ export function Faecher() {
   const gebiete = daten.faecher.filter((f) => f.gebiet);
   const gesamtAnzahl = daten.faecher.length + extraCortexe.length;
   const zeilen = (faecher: FachZeile[], extra: readonly OrdnerCortex[] = []) => (
-    <CortexUebersicht faecher={faecher} alle={daten.faecher} ordnerCortexe={extra} onOeffne={setOffen} onGeaendert={() => setStand((n) => n + 1)} />
+    <CortexUebersicht
+      faecher={faecher}
+      alle={daten.faecher}
+      ordnerCortexe={extra}
+      cacheSchluessel={vault.root}
+      onOeffne={setOffen}
+      onGeaendert={() => setStand((n) => n + 1)}
+    />
   );
 
   return (

@@ -19,9 +19,13 @@ use std::time::Duration;
 use lern_core::ki::{self, StimmeStand, ANBIETER_ELEVENLABS, ANBIETER_GEMINI_LIVE};
 use lern_core::notizen::{self, NotizSeite};
 #[cfg(feature = "sprache")]
+use lern_core::verbindungen::ART_GOOGLE_API;
+#[cfg(feature = "sprache")]
 use lern_core::Vault;
 #[cfg(feature = "sprache")]
 use lern_ki_http::{AbrufFehler, Gehoert, HttpFehler, ScribeEmpfaenger, ScribeSender, TutorFehler};
+#[cfg(feature = "sprache")]
+use lern_sprache::gemini_transcribe;
 #[cfg(feature = "sprache")]
 use lern_sprache::modell::{self, ModellDatei};
 #[cfg(feature = "sprache")]
@@ -77,13 +81,71 @@ pub trait Aufnahme: Send {
     fn nimm(&mut self) -> Aufgenommen;
 }
 
-/// Where speech recognition runs on this device: locally or via ElevenLabs Scribe.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// Where speech recognition runs on this device: locally, via ElevenLabs Scribe, or Gemini Transcribe.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HoerenWeg {
     #[default]
     Lokal,
+    #[serde(rename = "elevenlabs")]
     ElevenLabs,
+    GeminiTranscribeBatch,
+    GeminiTranscribeLive,
+}
+
+#[cfg(feature = "sprache")]
+impl HoerenWeg {
+    pub(crate) fn transkriptions_anbieter(self) -> gemini_transcribe::TranskriptionsAnbieter {
+        match self {
+            Self::Lokal | Self::ElevenLabs => {
+                gemini_transcribe::TranskriptionsAnbieter::LokalWhisper
+            }
+            Self::GeminiTranscribeBatch => {
+                gemini_transcribe::TranskriptionsAnbieter::GeminiTranscribeBatch
+            }
+            Self::GeminiTranscribeLive => {
+                gemini_transcribe::TranskriptionsAnbieter::GeminiTranscribeLive
+            }
+        }
+    }
+
+    pub(crate) fn ist_gemini_transcribe(self) -> bool {
+        matches!(
+            self,
+            Self::GeminiTranscribeBatch | Self::GeminiTranscribeLive
+        )
+    }
+}
+
+/// Builds a `TranskriptionsKonfig` with normalized custom vocabulary (max 1,000 terms).
+/// `api_key` is skipped by serde and redacted in Debug, so it never leaves the shell.
+#[cfg(feature = "sprache")]
+pub(crate) fn transkriptions_konfig(
+    weg: HoerenWeg,
+    api_key: Option<String>,
+    fachbegriffe: Vec<String>,
+) -> gemini_transcribe::TranskriptionsKonfig {
+    gemini_transcribe::TranskriptionsKonfig {
+        anbieter: weg.transkriptions_anbieter(),
+        api_key: api_key.filter(|k| !k.trim().is_empty()),
+        fachbegriffe: gemini_transcribe::normalisiere_fachbegriffe(&fachbegriffe),
+        ..Default::default()
+    }
+}
+
+/// Reads the existing Gemini API key from the system keychain without ever returning it to the UI.
+#[cfg(feature = "sprache")]
+async fn gemini_api_key(app: &tauri::AppHandle) -> Option<String> {
+    let ordner = daten_ordner(app).ok()?;
+    let alle = crate::verbindungen::lade_aus(&ordner).ok()?;
+    for v in alle.verbindungen.iter().filter(|v| v.art == ART_GOOGLE_API) {
+        if let Ok(Some(k)) = crate::verbindungen::key(v, false).await {
+            if !k.trim().is_empty() {
+                return Some(k);
+            }
+        }
+    }
+    None
 }
 
 /// Messages sent while dictating (`sprache_start`): live transcript or German fallback notice.
@@ -231,7 +293,23 @@ struct ScribeDiktat {
 enum LaufendeAufnahme {
     Startet,
     Lokal(Box<dyn Aufnahme>),
+    Gemini {
+        aufnahme: Box<dyn Aufnahme>,
+        konfig: gemini_transcribe::TranskriptionsKonfig,
+        melde: Box<dyn FnMut(DiktatMeldung) + Send>,
+    },
     Scribe(ScribeDiktat),
+}
+
+#[cfg(feature = "sprache")]
+enum AufnahmeEnde {
+    Text(String),
+    Lokal {
+        pcm: Vec<f32>,
+        bisher: String,
+        konfig: gemini_transcribe::TranskriptionsKonfig,
+        melde: Option<Box<dyn FnMut(DiktatMeldung) + Send>>,
+    },
 }
 
 #[cfg(feature = "sprache")]
@@ -464,25 +542,48 @@ pub fn starten(
     Ok(())
 }
 
-/// Ends a running recording (local or Scribe) and returns either the finished Scribe text or the
-/// PCM buffer (plus any text Scribe already delivered) for local recognition.
+/// Ends a running recording (local, Gemini Transcribe, or Scribe) and returns either the finished
+/// Scribe text or the PCM buffer (plus config and any text Scribe already delivered) for recognition.
 #[cfg(feature = "sprache")]
-async fn aufnahme_beenden(state: &SpracheState) -> Result<ScribeDiktatEnde, String> {
+async fn aufnahme_beenden(state: &SpracheState) -> Result<AufnahmeEnde, String> {
     let laufend = sperre(&state.laufend).take().ok_or(KEINE_AUFNAHME)?;
     match laufend {
         LaufendeAufnahme::Startet => Err(KEINE_AUFNAHME.to_string()),
         LaufendeAufnahme::Lokal(a) => {
             let a = a.beende();
-            Ok(ScribeDiktatEnde::LokalRueckfall {
+            Ok(AufnahmeEnde::Lokal {
                 pcm: audio::auf_16k(&a.mono, a.rate),
                 bisher: String::new(),
+                konfig: gemini_transcribe::TranskriptionsKonfig::default(),
+                melde: None,
+            })
+        }
+        LaufendeAufnahme::Gemini {
+            aufnahme,
+            konfig,
+            melde,
+        } => {
+            let a = aufnahme.beende();
+            Ok(AufnahmeEnde::Lokal {
+                pcm: audio::auf_16k(&a.mono, a.rate),
+                bisher: String::new(),
+                konfig,
+                melde: Some(melde),
             })
         }
         LaufendeAufnahme::Scribe(mut s) => {
             if let Some(tx) = s.befehl.take() {
                 let _ = tx.send(DiktatBefehl::Fertig);
             }
-            s.ergebnis.await.map_err(|_| NICHTS_GEHOERT.to_string())
+            match s.ergebnis.await.map_err(|_| NICHTS_GEHOERT.to_string())? {
+                ScribeDiktatEnde::Text(t) => Ok(AufnahmeEnde::Text(t)),
+                ScribeDiktatEnde::LokalRueckfall { pcm, bisher } => Ok(AufnahmeEnde::Lokal {
+                    pcm,
+                    bisher,
+                    konfig: gemini_transcribe::TranskriptionsKonfig::default(),
+                    melde: None,
+                }),
+            }
         }
     }
 }
@@ -690,6 +791,38 @@ pub fn zu_text(
         return Err(NICHTS_GEHOERT.to_string());
     }
     Ok(text)
+}
+
+/// Runs dictation transcription via `transkribiere_mit_rueckfall` when Gemini Transcribe is chosen,
+/// emitting a calm German notice over `melde` whenever it falls back to local Whisper.
+#[cfg(feature = "sprache")]
+pub(crate) fn zu_text_mit_rueckfall<F>(
+    konfig: &gemini_transcribe::TranskriptionsKonfig,
+    erkenner: &mut dyn Erkenner,
+    pcm: &[f32],
+    fortschritt: &mut dyn FnMut(usize, usize),
+    mut melde: impl FnMut(DiktatMeldung),
+    cloud_aufruf: F,
+) -> Result<String, String>
+where
+    F: FnMut(
+        &gemini_transcribe::TranskriptionsKonfig,
+        &[f32],
+    ) -> Result<gemini_transcribe::BatchTranskript, lern_sprache::Fehler>,
+{
+    if konfig.anbieter == gemini_transcribe::TranskriptionsAnbieter::LokalWhisper {
+        return zu_text(erkenner, pcm, fortschritt);
+    }
+    let ergebnis =
+        gemini_transcribe::transkribiere_mit_rueckfall(konfig, pcm, erkenner, cloud_aufruf)
+            .map_err(|e| e.to_string())?;
+    if let Some(hinweis) = ergebnis.hinweis {
+        melde(DiktatMeldung::Hinweis { text: hinweis });
+    }
+    if ergebnis.text.trim().is_empty() {
+        return Err(NICHTS_GEHOERT.to_string());
+    }
+    Ok(ergebnis.text)
 }
 
 #[cfg(feature = "sprache")]
@@ -926,12 +1059,35 @@ pub async fn sprache_start(
     state: State<'_, SpracheState>,
     weg: Option<HoerenWeg>,
     fachwoerter: Option<bool>,
+    fachbegriffe: Option<Vec<String>>,
     kanal: Channel<DiktatMeldung>,
 ) -> Result<(), String> {
     let basis = sprache_basis(&app)?;
     let variante = modell::aktive_variante(&basis);
     let ordner = basis.join(variante.name());
-    if weg.unwrap_or_default() == HoerenWeg::ElevenLabs {
+    let gewaehlt = weg.unwrap_or_default();
+    if gewaehlt.ist_gemini_transcribe() {
+        if !variante.vorhanden(&ordner) {
+            return Err(OHNE_MODELL.to_string());
+        }
+        let api_key = gemini_api_key(&app).await;
+        let konfig = transkriptions_konfig(gewaehlt, api_key, fachbegriffe.unwrap_or_default());
+        let mut laufend = sperre(&state.laufend);
+        if laufend.is_some() {
+            return Err(LAEUFT_SCHON.to_string());
+        }
+        let aufnahme = state.mikrofon.starte()?;
+        let melde: Box<dyn FnMut(DiktatMeldung) + Send> = Box::new(move |m| {
+            let _ = kanal.send(m);
+        });
+        *laufend = Some(LaufendeAufnahme::Gemini {
+            aufnahme,
+            konfig,
+            melde,
+        });
+        return Ok(());
+    }
+    if gewaehlt == HoerenWeg::ElevenLabs {
         {
             let mut laufend = sperre(&state.laufend);
             if laufend.is_some() {
@@ -1012,13 +1168,15 @@ pub async fn sprache_start(
 #[tauri::command]
 pub async fn sprache_start(
     _weg: Option<HoerenWeg>,
+    _fachbegriffe: Option<Vec<String>>,
     _kanal: Channel<DiktatMeldung>,
 ) -> Result<(), String> {
     Err(NICHT_EINGEBAUT.to_string())
 }
 
 /// Ends the recording and returns its words. Local recognition takes seconds to minutes on all
-/// cores; Scribe finishes with the already streamed words and falls back locally if it failed.
+/// cores; Scribe finishes with the already streamed words and falls back locally if it failed;
+/// Gemini Transcribe runs via `transkribiere_mit_rueckfall` with deterministic local fallback.
 #[cfg(feature = "sprache")]
 #[tauri::command]
 pub async fn sprache_stopp(
@@ -1026,21 +1184,43 @@ pub async fn sprache_stopp(
     state: State<'_, SpracheState>,
     kanal: Channel<Schreibstand>,
 ) -> Result<String, String> {
-    let (pcm, bisher) = match aufnahme_beenden(&state).await? {
-        ScribeDiktatEnde::Text(text) => {
+    let (pcm, bisher, konfig, mut melde) = match aufnahme_beenden(&state).await? {
+        AufnahmeEnde::Text(text) => {
             if text.trim().is_empty() {
                 return Err(NICHTS_GEHOERT.to_string());
             }
             return Ok(text);
         }
-        ScribeDiktatEnde::LokalRueckfall { pcm, bisher } => (pcm, bisher),
+        AufnahmeEnde::Lokal {
+            pcm,
+            bisher,
+            konfig,
+            melde,
+        } => (pcm, bisher, konfig, melde),
     };
     let (variante, ordner) = aktives_modell(&app)?;
     lokal_oder_bisher(variante, ordner, bisher, move |variante, ordner| {
         let mut erkenner = lern_sprache::laden(variante, &ordner).map_err(|e| e.to_string())?;
-        zu_text(erkenner.as_mut(), &pcm, &mut |fertig, gesamt| {
-            let _ = kanal.send(Schreibstand { fertig, gesamt });
-        })
+        zu_text_mit_rueckfall(
+            &konfig,
+            erkenner.as_mut(),
+            &pcm,
+            &mut |fertig, gesamt| {
+                let _ = kanal.send(Schreibstand { fertig, gesamt });
+            },
+            |m| {
+                if let Some(cb) = melde.as_mut() {
+                    cb(m);
+                }
+            },
+            |_k, _pcm| {
+                // shortcut: Gemini Transcribe HTTP/WS transport is not exposed by lern-ki-http yet;
+                // upgrade once lern-ki-http adds a Gemini Transcribe client.
+                Err(lern_sprache::Fehler::Erkennung(
+                    "Gemini-Transcribe-Transport ist noch nicht verbunden".into(),
+                ))
+            },
+        )
     })
     .await
 }
@@ -1234,9 +1414,11 @@ mod tests {
         assert!(block_on(sprache_modell_waehlen("base".into()))
             .unwrap_err()
             .contains("nicht eingebaut"));
-        assert!(block_on(sprache_start(None, Channel::new(|_| Ok(()))))
-            .unwrap_err()
-            .contains("nicht eingebaut"));
+        assert!(
+            block_on(sprache_start(None, None, Channel::new(|_| Ok(()))))
+                .unwrap_err()
+                .contains("nicht eingebaut")
+        );
         assert!(block_on(sprache_abbruch())
             .unwrap_err()
             .contains("nicht eingebaut"));
@@ -1362,8 +1544,8 @@ mod speech_tests {
 
     fn beende_lokal(state: &SpracheState) -> Result<Vec<f32>, String> {
         match warte(aufnahme_beenden(state))? {
-            ScribeDiktatEnde::LokalRueckfall { pcm, .. } => Ok(pcm),
-            ScribeDiktatEnde::Text(_) => unreachable!(),
+            AufnahmeEnde::Lokal { pcm, .. } => Ok(pcm),
+            AufnahmeEnde::Text(_) => unreachable!(),
         }
     }
 
@@ -1804,5 +1986,179 @@ mod speech_tests {
         ))
         .unwrap();
         assert_eq!(text, "Der erste Satz.");
+    }
+
+    #[test]
+    fn hoeren_weg_defaults_to_local_and_maps_gemini_providers() {
+        assert_eq!(HoerenWeg::default(), HoerenWeg::Lokal);
+        assert_eq!(
+            serde_json::from_str::<HoerenWeg>("\"lokal\"").unwrap(),
+            HoerenWeg::Lokal
+        );
+        assert_eq!(
+            serde_json::from_str::<HoerenWeg>("\"elevenlabs\"").unwrap(),
+            HoerenWeg::ElevenLabs
+        );
+        assert_eq!(
+            serde_json::from_str::<HoerenWeg>("\"gemini_transcribe_batch\"").unwrap(),
+            HoerenWeg::GeminiTranscribeBatch
+        );
+        assert_eq!(
+            serde_json::from_str::<HoerenWeg>("\"gemini_transcribe_live\"").unwrap(),
+            HoerenWeg::GeminiTranscribeLive
+        );
+        assert_eq!(
+            HoerenWeg::Lokal.transkriptions_anbieter(),
+            gemini_transcribe::TranskriptionsAnbieter::LokalWhisper
+        );
+        assert_eq!(
+            HoerenWeg::GeminiTranscribeBatch.transkriptions_anbieter(),
+            gemini_transcribe::TranskriptionsAnbieter::GeminiTranscribeBatch
+        );
+        assert_eq!(
+            HoerenWeg::GeminiTranscribeLive.transkriptions_anbieter(),
+            gemini_transcribe::TranskriptionsAnbieter::GeminiTranscribeLive
+        );
+    }
+
+    #[test]
+    fn transkriptions_konfig_normalizes_custom_vocabulary_and_never_serializes_api_key() {
+        let mut begriffe = vec![
+            "  Hamiltonian  ".into(),
+            "hamiltonian".into(),
+            "".into(),
+            "Lagrange-Funktion".into(),
+        ];
+        for i in 0..1_050 {
+            begriffe.push(format!("Begriff-{i}"));
+        }
+        let konfig = transkriptions_konfig(
+            HoerenWeg::GeminiTranscribeBatch,
+            Some("AIza-geheim-999".into()),
+            begriffe,
+        );
+        assert!(konfig.hat_api_key());
+        assert_eq!(
+            konfig.fachbegriffe.len(),
+            gemini_transcribe::MAX_FACHBEGRIFFE
+        );
+        assert_eq!(konfig.fachbegriffe[0], "Hamiltonian");
+        assert_eq!(konfig.fachbegriffe[1], "Lagrange-Funktion");
+
+        let json = serde_json::to_string(&konfig).unwrap();
+        assert!(!json.contains("AIza-geheim-999"));
+        assert!(!json.contains("api_key"));
+        assert!(!format!("{konfig:?}").contains("AIza-geheim-999"));
+    }
+
+    #[test]
+    fn gemini_dictation_without_key_falls_back_to_local_whisper_with_notice() {
+        struct LokalMock(usize);
+        impl Erkenner for LokalMock {
+            fn erkenne(&mut self, _pcm: &[f32]) -> Result<String, Fehler> {
+                self.0 += 1;
+                Ok("Lokal erkannt".into())
+            }
+        }
+        let pcm: Vec<f32> = (0..16_000).map(|i| 0.25 * (i as f32 * 0.2).sin()).collect();
+        for weg in [
+            HoerenWeg::GeminiTranscribeBatch,
+            HoerenWeg::GeminiTranscribeLive,
+        ] {
+            let konfig = transkriptions_konfig(weg, None, vec!["Eigenwert".into()]);
+            let mut lokal = LokalMock(0);
+            let mut meldungen = Vec::new();
+            let text = zu_text_mit_rueckfall(
+                &konfig,
+                &mut lokal,
+                &pcm,
+                &mut |_, _| {},
+                |m| meldungen.push(m),
+                |_, _| panic!("Cloud darf ohne Schlüssel nicht aufgerufen werden"),
+            )
+            .unwrap();
+            assert_eq!(text, "Lokal erkannt");
+            assert_eq!(lokal.0, 1);
+            assert!(
+                meldungen.iter().any(|m| matches!(
+                    m,
+                    DiktatMeldung::Hinweis { text } if text.contains("lokales Whisper")
+                )),
+                "{meldungen:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn gemini_dictation_cloud_error_falls_back_to_local_whisper_with_notice() {
+        struct LokalMock(usize);
+        impl Erkenner for LokalMock {
+            fn erkenne(&mut self, _pcm: &[f32]) -> Result<String, Fehler> {
+                self.0 += 1;
+                Ok("Rückfall-Text".into())
+            }
+        }
+        let pcm: Vec<f32> = (0..16_000).map(|i| 0.25 * (i as f32 * 0.2).sin()).collect();
+        let konfig = transkriptions_konfig(
+            HoerenWeg::GeminiTranscribeBatch,
+            Some("AIza-test".into()),
+            vec!["Hilbertraum".into()],
+        );
+        let mut lokal = LokalMock(0);
+        let mut meldungen = Vec::new();
+        let text = zu_text_mit_rueckfall(
+            &konfig,
+            &mut lokal,
+            &pcm,
+            &mut |_, _| {},
+            |m| meldungen.push(m),
+            |_, _| Err(Fehler::Erkennung("Netz nicht erreichbar".into())),
+        )
+        .unwrap();
+        assert_eq!(text, "Rückfall-Text");
+        assert_eq!(lokal.0, 1);
+        assert!(
+            meldungen.iter().any(|m| matches!(
+                m,
+                DiktatMeldung::Hinweis { text }
+                    if text.contains("Netz nicht erreichbar") && text.contains("lokales Whisper")
+            )),
+            "{meldungen:?}"
+        );
+    }
+
+    #[test]
+    fn gemini_dictation_cloud_success_uses_normalized_vocabulary_without_fallback() {
+        struct LokalNie;
+        impl Erkenner for LokalNie {
+            fn erkenne(&mut self, _pcm: &[f32]) -> Result<String, Fehler> {
+                panic!("Lokales Whisper darf bei Cloud-Erfolg nicht laufen");
+            }
+        }
+        let pcm: Vec<f32> = (0..16_000).map(|i| 0.25 * (i as f32 * 0.2).sin()).collect();
+        let konfig = transkriptions_konfig(
+            HoerenWeg::GeminiTranscribeLive,
+            Some("AIza-test".into()),
+            vec!["  Schrödinger  ".into(), "schrödinger".into()],
+        );
+        let mut lokal = LokalNie;
+        let mut meldungen = Vec::new();
+        let text = zu_text_mit_rueckfall(
+            &konfig,
+            &mut lokal,
+            &pcm,
+            &mut |_, _| {},
+            |m| meldungen.push(m),
+            |k, _| {
+                assert_eq!(k.fachbegriffe, vec!["Schrödinger".to_string()]);
+                Ok(gemini_transcribe::BatchTranskript {
+                    text: "Schrödinger-Gleichung".into(),
+                    woerter: Vec::new(),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(text, "Schrödinger-Gleichung");
+        assert!(meldungen.is_empty());
     }
 }

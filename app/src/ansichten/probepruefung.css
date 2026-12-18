@@ -323,6 +323,16 @@
   max-height: 100%;
   overflow: hidden;
 }
+/* Rotated 90°/270° layers swap width/height before CSS transform: clamping them to 100% would cut off text (#2409). */
+.pdf-blatt > :is(.textLayer, .annotationEditorLayer):is([data-main-rotation="90"], [data-main-rotation="270"]) {
+  max-width: none;
+  max-height: none;
+}
+/* Match pdf.js's offscreen canvas font metrics (base.css sets tabular-nums on body, which shifts digit widths, #2409). */
+.pdf-blatt > .textLayer {
+  font-variant-numeric: normal;
+  font-feature-settings: normal;
+}
 /* Scales the drawn canvas smoothly with the page box during pinch/zoom until the sharp re-render finishes. */
 .pdf-blatt > canvas {
   display: block;
