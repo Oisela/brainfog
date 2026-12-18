@@ -2504,6 +2504,7 @@ pub fn run() {
             dateien::dateien_notiz_anlegen,
             dateien::dateien_ordner_anlegen,
             dateien::dateien_geoeffnet,
+            dateien::dateien_extern_oeffnen,
             dateien::dateien_abgleichen,
             dateien::dateien_herunterladen,
             dateien::dateien_vorschlaege,

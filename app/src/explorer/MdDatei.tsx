@@ -372,6 +372,18 @@ export function MdDatei({
         </>
       )}
       {!kachel && text !== null && (
+        <div className="explorer-md-coach">
+          {/* The Schreiben page's margin, here above the line so it stays in view on a long file. */}
+          {randTeil}
+          <CoachZeile {...coach.zeile} {...randZeile} onUeberdenken={() =>
+              // Save first: the verdict belongs to the file as saved, else it counts as stale at once.
+              void (speicher.current?.sofort() ?? Promise.resolve()).then(() => coach.steuerung.ueberdenke(datei.kennung))
+            } />
+          {/* "Lektion" and "Übung" of this file: at the bottom right, in the coach's line (8. 12.). */}
+          {kopf && <span className="explorer-md-coach-rechts">{kopf}</span>}
+        </div>
+      )}
+      {!kachel && text !== null && (
         <section className="notiz-info-abschnitt explorer-md-zurueck" aria-label="Verlinkt von">
           <h2>Verlinkt von</h2>
           {zurueck.length === 0 ? (
@@ -389,18 +401,6 @@ export function MdDatei({
             </ul>
           )}
         </section>
-      )}
-      {!kachel && text !== null && (
-        <div className="explorer-md-coach">
-          {/* The Schreiben page's margin, here above the line so it stays in view on a long file. */}
-          {randTeil}
-          <CoachZeile {...coach.zeile} {...randZeile} onUeberdenken={() =>
-              // Save first: the verdict belongs to the file as saved, else it counts as stale at once.
-              void (speicher.current?.sofort() ?? Promise.resolve()).then(() => coach.steuerung.ueberdenke(datei.kennung))
-            } />
-          {/* "Lektion" and "Übung" of this file: at the bottom right, in the coach's line (8. 12.). */}
-          {kopf && <span className="explorer-md-coach-rechts">{kopf}</span>}
-        </div>
       )}
     </article>
   );

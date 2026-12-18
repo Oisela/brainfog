@@ -1992,6 +1992,7 @@ fn auf_platte(v: &Vault, vault: Id, datei: Id) -> Result<(PathBuf, String)> {
         .dateien
         .get(&datei)
         .ok_or_else(|| abgelehnt(format!("Datei {datei} ist im Gedächtnis nicht bekannt")))?;
+    pruefe_pfad(&d.pfad)?;
     let pfad = pruefe_ohne_symlinks(&wurzel, &d.pfad)?;
     let meta = match std::fs::symlink_metadata(&pfad) {
         Ok(m) => m,
@@ -2018,6 +2019,13 @@ fn auf_platte(v: &Vault, vault: Id, datei: Id) -> Result<(PathBuf, String)> {
         )));
     }
     Ok((pfad_echt, d.pfad.clone()))
+}
+
+/// Canonical path of a known regular file inside a Datei-Vault on this device.
+/// Rejects missing files ("kommt noch"), symlinks, and any path outside the vault.
+pub fn datei_pfad(v: &Vault, vault: Id, datei: Id) -> Result<PathBuf> {
+    let (pfad, _) = auf_platte(v, vault, datei)?;
+    Ok(pfad)
 }
 
 /// The bytes of a known file (a PDF to show), up to [`crate::pdf::MAX_BYTES`].
@@ -4317,5 +4325,53 @@ ExecStart=/usr/bin/rclone bisync \\
         let netz_err = datei_herunterladen(&v, vault_id, k_pdf).unwrap_err();
         assert_eq!(netz_err.schritt, "drive");
         assert_eq!(netz_err.ursache, AbgleichUrsache::KeinNetz);
+    }
+
+    #[test]
+    fn datei_pfad_resolves_file_inside_vault_and_rejects_missing_or_outside() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/Blatt 5.pdf", "%PDF-1.4\nok\n");
+        let vault_id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, vault_id).unwrap();
+        let k_pdf = nach_pfad(&v, vault_id)["T3/Blatt 5.pdf"].kennung;
+
+        let echt = datei_pfad(&v, vault_id, k_pdf).unwrap();
+        assert_eq!(
+            echt,
+            std::fs::canonicalize(drive.path().join("T3/Blatt 5.pdf")).unwrap()
+        );
+        // Unknown file or unknown vault must be rejected.
+        assert!(datei_pfad(&v, vault_id, Id::new()).is_err());
+        assert!(datei_pfad(&v, Id::new(), k_pdf).is_err());
+
+        // Missing file ("kommt noch") must be rejected.
+        std::fs::remove_file(drive.path().join("T3/Blatt 5.pdf")).unwrap();
+        assert!(datei_pfad(&v, vault_id, k_pdf).is_err());
+
+        // A tampered log entry escaping the vault (`..`) must be rejected.
+        let aussen = tempfile::tempdir().unwrap();
+        datei(aussen.path(), "geheim.txt", "secret");
+        let boese_id = Id::new();
+        anhaengen(
+            &v,
+            vec![ereignis(json!({
+                "art": "datei_neu",
+                "vault": vault_id.to_string(),
+                "datei": boese_id.to_string(),
+                "pfad": "../geheim.txt",
+                "groesse": 6,
+                "geaendert": 1
+            }))],
+        )
+        .unwrap();
+        assert!(datei_pfad(&v, vault_id, boese_id).is_err());
+
+        #[cfg(unix)]
+        {
+            let ziel = drive.path().join("T3/Blatt 5.pdf");
+            std::os::unix::fs::symlink(aussen.path().join("geheim.txt"), &ziel).unwrap();
+            assert!(datei_pfad(&v, vault_id, k_pdf).is_err());
+        }
     }
 }

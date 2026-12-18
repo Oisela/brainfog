@@ -89,8 +89,11 @@ function api(texte: Record<string, string> = {}) {
       baum.dateien = [...baum.dateien, datei(pfad)];
       return `id-${pfad}`;
     }),
-    ordnerAnlegen: vi.fn(async () => {}),
+    ordnerAnlegen: vi.fn(async (_v: string, pfad: string) => {
+      if (!baum.ordner.includes(pfad)) baum.ordner = [...baum.ordner, pfad];
+    }),
     geoeffnet: vi.fn(async () => {}),
+    externOeffnen: vi.fn(async () => {}),
     abgleichen: vi.fn(async (): Promise<Abgleich> => {
       // The test's Drive brings a new file.
       baum.dateien = [...baum.dateien.filter((d) => d.pfad !== "00_Inbox/Blatt 5.pdf"), datei("00_Inbox/Blatt 5.pdf")];
@@ -796,7 +799,7 @@ describe("Explorer", () => {
     expect(knopf("Blatt 6.pdf")).toBeDefined();
   });
 
-  it("puts the compact writing coach under every Markdown file, below Verlinkt von, without redundant Lektion buttons", async () => {
+  it("puts Verlinkt von at the very bottom of article.explorer-md, below editor and compact writing coach (#2412)", async () => {
     const a = api({ "id-T3/alt.md": "Ein Satz." });
     const b = await a.baum("a");
     b.dateien = b.dateien.map((d) => (d.pfad === "T3/alt.md" ? { ...d, art: "skript", cortex: "T3" } : d));
@@ -805,12 +808,14 @@ describe("Explorer", () => {
     await klick(knopf("T3"));
     await klick(knopf("alt.md"));
     await editor();
-    const md = wurzel.querySelector(".explorer-md")!;
+    const md = wurzel.querySelector("article.explorer-md")!;
     const coach = md.querySelector(":scope > .explorer-md-coach")!;
+    const zurueck = md.querySelector(":scope > section.notiz-info-abschnitt.explorer-md-zurueck")!;
     expect(coach.querySelector(".coach-zeile")).not.toBeNull();
-    // The line is the last thing on the page; "Verlinkt von" stands above it.
-    expect(md.lastElementChild).toBe(coach);
-    expect(md.querySelector(".explorer-md-zurueck")!.compareDocumentPosition(coach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // #2412: "Verlinkt von" stands at the very end of article.explorer-md, below editor and coach.
+    expect(md.lastElementChild).toBe(zurueck);
+    expect(md.querySelector(".explorer-md-editor")!.compareDocumentPosition(zurueck) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(coach.compareDocumentPosition(zurueck) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Lektion/Übung are triggered via right-click menu, not duplicated inside the compact coach bar.
     expect(coach.querySelector(".explorer-md-coach-rechts")).toBeNull();
     expect(md.querySelector(".explorer-md-kopf")?.textContent).not.toContain("Lektion");
@@ -1521,5 +1526,146 @@ describe("Explorer", () => {
     await klick(knopf("Blatt 5.pdf"));
     await warte(50);
     expect(a.textSchreiben).not.toHaveBeenCalled();
+  });
+
+  it("shows the cached file tree immediately on remount and refreshes silently without flickering or resetting UI (#2406)", async () => {
+    const a = api();
+    await render(a);
+    await klick(knopf("T3"));
+    expect(knopf("Blatt 5.pdf")).toBeDefined();
+
+    // Switch away (unmount), then return while the background refresh is still pending.
+    act(() => root.unmount());
+    let loeseVaults!: (v: { id: string; name: string; pfad: string | null }[]) => void;
+    let loeseBaum!: (b: Baum) => void;
+    a.vaults.mockImplementationOnce(() => new Promise((r) => (loeseVaults = r)));
+    a.baum.mockImplementationOnce(() => new Promise((r) => (loeseBaum = r)));
+
+    root = createRoot(wurzel);
+    await act(async () => root.render(<Explorer api={a} />));
+
+    // Cached tree is visible right away with no loading flicker even past 200 ms.
+    expect(wurzel.querySelector("h2")?.textContent).toBe("Studium");
+    expect(knopf("T3").getAttribute("aria-expanded")).toBe("true");
+    expect(knopf("Blatt 5.pdf")).toBeDefined();
+    await warte(220);
+    expect(wurzel.textContent).not.toContain("Die Dateien werden gelesen");
+
+    // Silent background refresh brings a new file incrementally without collapsing T3.
+    await act(async () => {
+      loeseVaults([{ id: "a", name: "Studium", pfad: "/uni" }]);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      loeseBaum({
+        dateien: [datei("T3/Blatt 5.pdf"), datei("T3/alt.md"), datei("T3/fehlt.pdf", false), datei("T3/frisch.md")],
+        ordner: ["T3", "00_Inbox"],
+        cortex: ["T3"],
+        verschieben: ["T3"],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(knopf("T3").getAttribute("aria-expanded")).toBe("true");
+    expect(knopf("frisch.md")).toBeDefined();
+
+    // A failing silent background refresh keeps the cached tree visible instead of replacing it with an error screen.
+    act(() => root.unmount());
+    a.vaults.mockRejectedValueOnce(new Error("kurz weg"));
+    root = createRoot(wurzel);
+    await act(async () => root.render(<Explorer api={a} />));
+    expect(wurzel.querySelector("h2")?.textContent).toBe("Studium");
+    expect(knopf("frisch.md")).toBeDefined();
+    expect(wurzel.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("shows newly created notes and folders in the tree immediately before the background refresh finishes (#2411)", async () => {
+    const a = api();
+    await render(a);
+
+    // Defer the tree refresh after creation so we prove optimistic immediate visibility.
+    let loeseBaumNotiz!: (b: Baum) => void;
+    a.baum.mockImplementationOnce(() => new Promise((r) => (loeseBaumNotiz = r)));
+
+    await klick(knopf("Neu in 00_Inbox"));
+    await klick(knopf("Notiz"));
+    await tippeName("Sofort");
+
+    expect(a.notizAnlegen).toHaveBeenCalledWith("a", "00_Inbox/Sofort.md");
+    expect(knopf("00_Inbox").getAttribute("aria-expanded")).toBe("true");
+    expect(knopf("Sofort.md")).toBeDefined();
+    expect(wurzel.querySelector("[aria-current=page]")?.textContent).toBe("Sofort.md");
+
+    await act(async () => {
+      loeseBaumNotiz({
+        dateien: [
+          datei("T3/Blatt 5.pdf"),
+          datei("T3/alt.md"),
+          datei("T3/fehlt.pdf", false),
+          { ...datei("00_Inbox/Sofort.md"), art: "notiz" },
+        ],
+        ordner: ["T3", "00_Inbox"],
+        cortex: ["T3"],
+        verschieben: ["T3"],
+      });
+      await Promise.resolve();
+    });
+
+    // Now create a subfolder via „Neu in 00_Inbox“ → „Ordner“ with a deferred tree refresh.
+    let loeseBaumOrdner!: (b: Baum) => void;
+    a.baum.mockImplementationOnce(() => new Promise((r) => (loeseBaumOrdner = r)));
+
+    await klick(knopf("Neu in 00_Inbox"));
+    await klick(knopf("Ordner"));
+    await tippeName("Unterordner");
+
+    expect(a.ordnerAnlegen).toHaveBeenCalledWith("a", "00_Inbox/Unterordner");
+    expect(knopf("00_Inbox").getAttribute("aria-expanded")).toBe("true");
+    expect(knopf("Unterordner")).toBeDefined();
+
+    await act(async () => {
+      loeseBaumOrdner({
+        dateien: [
+          datei("T3/Blatt 5.pdf"),
+          datei("T3/alt.md"),
+          datei("T3/fehlt.pdf", false),
+          { ...datei("00_Inbox/Sofort.md"), art: "notiz" },
+        ],
+        ordner: ["T3", "00_Inbox", "00_Inbox/Unterordner"],
+        cortex: ["T3"],
+        verschieben: ["T3"],
+      });
+      await Promise.resolve();
+    });
+    expect(knopf("Unterordner")).toBeDefined();
+  });
+
+  it("offers 'In anderem Programm öffnen' in a file's right-click menu (not on folders) and reports opener errors (#2417)", async () => {
+    const a = api();
+    await render(a);
+
+    // Folders must not show 'In anderem Programm öffnen'.
+    const ordnerMenue = await rechtsklick("00_Inbox");
+    expect(ordnerMenue.textContent).not.toContain("In anderem Programm öffnen");
+
+    await klick(knopf("T3"));
+    const dateiMenue = await rechtsklick("Blatt 5.pdf");
+    const externKnopf = [...dateiMenue.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((b) =>
+      b.textContent?.includes("In anderem Programm öffnen"),
+    );
+    expect(externKnopf).toBeDefined();
+    await klick(externKnopf!);
+    expect(a.externOeffnen).toHaveBeenCalledWith("a", "id-T3/Blatt 5.pdf");
+    expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
+
+    // If the OS opener fails, the dismissible error banner shows the error.
+    a.externOeffnen.mockRejectedValueOnce(new Error("Kein Programm zugeordnet"));
+    const nochmal = await rechtsklick("Blatt 5.pdf");
+    const knopfNochmal = [...nochmal.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((b) =>
+      b.textContent?.includes("In anderem Programm öffnen"),
+    )!;
+    await klick(knopfNochmal);
+    await warte(10);
+    expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("Kein Programm zugeordnet");
   });
 });
