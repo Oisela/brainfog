@@ -130,10 +130,15 @@ export interface BlattEingetragen {
   fach: string;
 }
 
+export interface BildAnhang {
+  medientyp?: string;
+  daten: string;
+}
+
 /** The commands of `app/src-tauri/src/tutor_frei.rs`. An interface, so tests need no shell. */
 export interface FreiApi {
   stand(): Promise<FreiStand>;
-  frage(frage: string, kontext: FreiKontext, stueck: (text: string) => void): Promise<FreiErgebnis>;
+  frage(frage: string, kontext: FreiKontext, stueck: (text: string) => void, bilder?: BildAnhang[]): Promise<FreiErgebnis>;
   /** BG2: what the tutor says when the core takes this question to the background, else `null`. */
   hintergrundAnsage(frage: string): Promise<string | null>;
   /** BG2: the question in a run of its own, logged as `id`; the free tutor stays free. */
@@ -154,10 +159,12 @@ export interface FreiApi {
 
 export const tauriFreiApi: FreiApi = {
   stand: () => einrichten().then(() => invoke<FreiStand>("tutor_frei_stand")),
-  frage: (frage, kontext, stueck) => {
+  frage: (frage, kontext, stueck, bilder) => {
     const kanal = new Channel<{ text: string; vorschau?: Vorschau }>();
     kanal.onmessage = (m) => stueckOderVorschau(m, stueck);
-    return invoke<FreiErgebnis>("tutor_frei_frage", { frage, kontext: mitOffenerKarte(kontext), kanal });
+    const args: Record<string, unknown> = { frage, kontext: mitOffenerKarte(kontext), kanal };
+    if (bilder && bilder.length > 0) args.bilder = bilder;
+    return invoke<FreiErgebnis>("tutor_frei_frage", args);
   },
   hintergrundAnsage: (frage) => invoke<string | null>("tutor_hintergrund_ansage", { frage }),
   vorbereiten: (id, frage, kontext) =>

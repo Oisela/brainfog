@@ -2248,4 +2248,65 @@ describe("Hans' bar", () => {
       delete (ta as unknown as Record<string, unknown>).scrollHeight;
     }
   });
+
+  it("pastes a screenshot into frei-feld, shows a removable thumbnail, and submits image payload (#2458)", async () => {
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    await zeige();
+    const ta = feld();
+
+    const datei = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "screenshot.png", { type: "image/png" });
+    const pasteEvent = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, "clipboardData", {
+      value: {
+        getData: () => "",
+        items: [{ kind: "file", type: "image/png", getAsFile: () => datei }],
+      },
+    });
+
+    await act(async () => {
+      ta.dispatchEvent(pasteEvent);
+    });
+    expect(pasteEvent.defaultPrevented).toBe(true);
+
+    // Wait for FileReader to finish and thumbnail to appear.
+    await vi.waitFor(() => {
+      expect(box.querySelectorAll('[data-testid="frei-bilder"] img')).toHaveLength(1);
+    });
+    expect(box.querySelector('[data-testid="frei-bilder"] img')?.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+
+    // Removing the thumbnail clears the attachment strip.
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('[data-testid="frei-bilder"] button')?.click();
+    });
+    expect(box.querySelector('[data-testid="frei-bilder"]')).toBeNull();
+
+    // Paste again and submit without text: Send button is enabled, payload contains image, strip clears after send.
+    const pasteEvent2 = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent2, "clipboardData", {
+      value: {
+        getData: () => "",
+        items: [{ kind: "file", type: "image/png", getAsFile: () => datei }],
+      },
+    });
+    await act(async () => {
+      ta.dispatchEvent(pasteEvent2);
+    });
+    await vi.waitFor(() => {
+      expect(box.querySelectorAll('[data-testid="frei-bilder"] img')).toHaveLength(1);
+    });
+
+    const sendenKnopf = box.querySelector<HTMLButtonElement>(".hans-senden")!;
+    expect(sendenKnopf.disabled).toBe(false);
+    await act(async () => {
+      sendenKnopf.click();
+    });
+
+    expect(frageSpy).toHaveBeenCalledTimes(1);
+    const [gesendeteFrage, , , gesendeteBilder] = frageSpy.mock.calls[0];
+    expect(gesendeteFrage.trim().length).toBeGreaterThan(0);
+    expect(gesendeteBilder).toHaveLength(1);
+    expect(gesendeteBilder![0].medientyp).toBe("image/png");
+    expect(gesendeteBilder![0].daten.length).toBeGreaterThan(0);
+    expect(box.querySelector('[data-testid="frei-bilder"]')).toBeNull();
+  });
 });
