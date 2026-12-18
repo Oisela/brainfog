@@ -542,4 +542,27 @@ describe("Seite", () => {
       expect(api.notizSeiteLesen.mock.calls.length).toBe(gelesenNachStart + 2);
     });
   });
+
+  it("toggles A4 page layout and persists 'Als Standard' in localStorage (#2442)", async () => {
+    await zeige();
+    const blatt = () => ziel.querySelector("article.notiz-blatt")!;
+    expect(blatt().hasAttribute("data-a4")).toBe(false);
+    expect(per("notiz-a4")?.getAttribute("aria-pressed")).toBe("false");
+    expect(per("notiz-a4-standard")).toBeNull();
+
+    await act(async () => per<HTMLButtonElement>("notiz-a4")!.click());
+    expect(blatt().hasAttribute("data-a4")).toBe(true);
+    expect(per("notiz-a4")?.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => per<HTMLButtonElement>("notiz-a4-standard")!.click());
+    expect(localStorage.getItem("lern.notizen.a4Standard")).toBe("1");
+    expect(per("notiz-a4-standard")?.getAttribute("aria-pressed")).toBe("true");
+
+    // Remounting a page starts in A4 mode when default is stored.
+    await act(async () => root.unmount());
+    root = createRoot(ziel);
+    await zeige();
+    expect(blatt().hasAttribute("data-a4")).toBe(true);
+    expect(per("notiz-a4")?.getAttribute("aria-pressed")).toBe("true");
+  });
 });

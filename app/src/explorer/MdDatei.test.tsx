@@ -174,4 +174,35 @@ describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
     });
     expect(per("md-vorschau")).toBeNull();
   });
+
+  it("toggles A4 page layout and persists 'Als Standard' in localStorage (#2442)", async () => {
+    await oeffne("Essay.md");
+    const artikel = () => wurzel.querySelector("article.explorer-md")!;
+    expect(artikel().hasAttribute("data-a4")).toBe(false);
+    expect(per("md-a4")?.getAttribute("aria-pressed")).toBe("false");
+    expect(per("md-a4-standard")).toBeNull();
+
+    // Toggle A4 on for this file; "Als Standard" appears beside it.
+    await klick(per("md-a4")!);
+    expect(artikel().hasAttribute("data-a4")).toBe(true);
+    expect(per("md-a4")?.getAttribute("aria-pressed")).toBe("true");
+    expect(per("md-a4-standard")?.getAttribute("aria-pressed")).toBe("false");
+
+    // Persist A4 as default.
+    await klick(per("md-a4-standard")!);
+    expect(per("md-a4-standard")?.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("lern.notizen.a4Standard")).toBe("1");
+
+    // Reopening another file starts with A4 enabled automatically.
+    await klick(knopf("Leer.md"));
+    for (let i = 0; i < 50 && artikel().getAttribute("aria-label") !== "Leer.md"; i++) await warte(20);
+    expect(artikel().hasAttribute("data-a4")).toBe(true);
+    expect(per("md-a4")?.getAttribute("aria-pressed")).toBe("true");
+    expect(per("md-a4-standard")?.getAttribute("aria-pressed")).toBe("true");
+
+    // Disabling default persists "0".
+    await klick(per("md-a4-standard")!);
+    expect(localStorage.getItem("lern.notizen.a4Standard")).toBe("0");
+    expect(per("md-a4-standard")?.getAttribute("aria-pressed")).toBe("false");
+  });
 });
