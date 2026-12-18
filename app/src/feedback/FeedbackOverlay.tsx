@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import type { FeedbackArt } from "../../../typen/FeedbackArt";
-import { feedbackSenden, hoereBildAbwurf, type FeedbackAnhang } from "../api";
+import { beiAutoSync, feedbackSenden, hoereBildAbwurf, type FeedbackAnhang } from "../api";
 import { hoereFeedbackAnfragen, setzeFeedbackOffen, type FeedbackAnfrage } from "./anfrage";
+import {
+  beobachteAntworten,
+  hakeAntwortAb,
+  ladeFeedbackAntworten,
+  nachhakenText,
+  ungeleseneAntwortenStand,
+} from "./antworten";
 import { ANHAENGE_MAX, bildAusZwischenablage, bilderAusAblage, holeAnhaenge, tauriBildLesen, type Anhang, type Quelle } from "./bilder";
 import { mitDebug, sammleDebug, type DebugInfo } from "./debug";
 import { feedbackTaste, kannSenden } from "./eingabe";
@@ -132,6 +139,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   const [bildFehler, setBildFehler] = useState<string | null>(null);
   const [zieht, setZieht] = useState(false);
   const [bildBestaetigt, setBildBestaetigt] = useState(false);
+  const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
   const feld = useRef<HTMLTextAreaElement>(null);
   const sendeKnopf = useRef<HTMLButtonElement>(null);
   const dateiwahl = useRef<HTMLInputElement>(null);
@@ -198,10 +206,36 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
     setzeFeedbackOffen(offen);
     setBildBestaetigt(false);
     if (!offen) return;
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) void ladeFeedbackAntworten();
     if (leer() || !kontext.current) neuerEntwurf();
     else kontext.current = entwurfKontext(kontext.current, zustand.current.text, leseKontext());
     // Only opening matters; typing must not renew the snapshot.
   }, [offen]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    void ladeFeedbackAntworten();
+    let aus = false;
+    let abbestellen: (() => void) | undefined;
+    try {
+      Promise.resolve(
+        beiAutoSync((s) => {
+          if (!aus && s.art === "synchron") void ladeFeedbackAntworten();
+        }),
+      )
+        .then((fn) => {
+          if (aus) fn();
+          else abbestellen = fn;
+        })
+        .catch(() => {});
+    } catch {
+      // No Tauri event runtime (e.g. unit tests).
+    }
+    return () => {
+      aus = true;
+      abbestellen?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!offen) return;
@@ -425,6 +459,16 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
     feld.current?.focus();
   }
 
+  function nachhakenBei(eintrag: (typeof ungelesen)[number]) {
+    const neu = nachhakenText(eintrag, zustand.current.text);
+    setText(neu);
+    const ziel = feld.current;
+    if (ziel) {
+      ziel.focus();
+      ziel.setSelectionRange(neu.length, neu.length);
+    }
+  }
+
   const voll = anhaenge.length >= ANHAENGE_MAX;
 
   return (
@@ -453,6 +497,37 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           ×
         </button>
       </div>
+
+      {ungelesen.length > 0 && (
+        <section className="feedback-antworten" data-testid="feedback-antworten" aria-label="Neue Antworten">
+          <p className="feedback-antworten-kopf">
+            {ungelesen.length === 1 ? "Neue Antwort" : `${ungelesen.length} neue Antworten`}
+          </p>
+          <ul className="feedback-antworten-liste">
+            {ungelesen.map((e) => (
+              <li key={e.id} className="feedback-antwort-eintrag">
+                <p className="feedback-antwort-titel">{e.titel}</p>
+                <p className="feedback-antwort-text">{e.antwort}</p>
+                <div className="feedback-antwort-aktionen">
+                  <button
+                    type="button"
+                    data-aktion="abhaken"
+                    onClick={() => {
+                      hakeAntwortAb(e);
+                      feld.current?.focus();
+                    }}
+                  >
+                    Passt (abhaken)
+                  </button>
+                  <button type="button" data-aktion="nachhaken" onClick={() => nachhakenBei(e)}>
+                    Direkt nachhaken
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="feedback-art" role="group" aria-label="Art des Feedbacks">
         {ARTEN.map((a) => (
