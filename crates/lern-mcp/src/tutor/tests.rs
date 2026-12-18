@@ -5011,3 +5011,94 @@ fn zeile_angesagt_mcp_uncovers_mathematically_equivalent_answer_when_confirmed()
         .flat_map(|a| &a.zeilen)
         .all(|z| !z.verdeckt));
 }
+
+/// #2453: on an active whiteboard without an explicit request to open a PDF, `zeige_pdf` and QP1
+/// auto-open are blocked while other stage tools (`zeige_tafel`, `zeige_applet`) and silent PDF
+/// reading (`datei_lesen`) keep working.
+#[test]
+fn without_pdf_stage_blocks_zeige_pdf_and_qp1_but_keeps_other_stage_tools_and_silent_reading() {
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::write(drive.path().join("skript.pdf"), "%PDF").unwrap();
+    let vid = lern_core::dateien::einrichten(w.vault(), drive.path())
+        .unwrap()
+        .id;
+    lern_core::dateien::einlesen(w.vault(), vid).unwrap();
+    let pdf_id = lern_core::dateien::dateien(w.vault(), vid).unwrap()[0]
+        .kennung
+        .to_string();
+    lern_core::pdftext::ablegen(
+        w.vault(),
+        "skript.pdf",
+        &[lern_core::quelltext::SeitenText {
+            seite: 2,
+            text: "Aufgabe 2: Zonenplatte bündelt Licht".into(),
+        }],
+    )
+    .unwrap();
+
+    let mut brett_kasten = kasten(&w, FREI).ohne_pdf_buehne();
+    let namen: Vec<String> = brett_kasten
+        .werkzeuge()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    assert!(!namen.contains(&"zeige_pdf".to_string()));
+    assert!(namen.contains(&"zeige_tafel".to_string()));
+    assert!(namen.contains(&"zeige_applet".to_string()));
+
+    // Direct call to `zeige_pdf` is refused and writes no stage command.
+    let e = rufe(
+        &mut brett_kasten,
+        "zeige_pdf",
+        json!({"quelle": "skript.pdf", "seite": 2}),
+    );
+    assert!(e.fehler, "zeige_pdf must be refused on active whiteboard");
+    assert!(
+        e.text.contains("Whiteboard") && e.text.contains("datei_lesen"),
+        "{}",
+        e.text
+    );
+    assert!(buehne::befehle_nach(w.vault(), None).unwrap().is_empty());
+
+    // Fetching another skill must not re-enable `zeige_pdf`.
+    let _ = rufe(
+        &mut brett_kasten,
+        "faehigkeit_holen",
+        json!({"name": "plan"}),
+    );
+    assert!(!brett_kasten
+        .werkzeuge()
+        .iter()
+        .any(|t| t.name == "zeige_pdf"));
+
+    // Search returns the PDF hit without QP1 auto-opening it on the stage.
+    let e = rufe(&mut brett_kasten, "suche", json!({"text": "Zonenplatte"}));
+    assert!(!e.fehler, "{}", e.text);
+    let t = parse(&e.text);
+    assert_eq!(t["treffer"][0]["typ"], "pdf", "{t}");
+    assert!(t.get("fundstelle").is_none(), "{t}");
+    assert!(buehne::befehle_nach(w.vault(), None).unwrap().is_empty());
+
+    // Silent reading via `datei_lesen` works and does not nudge the model to call `zeige_pdf`.
+    let e = rufe(
+        &mut brett_kasten,
+        "datei_lesen",
+        json!({"datei": pdf_id, "seite": 2}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let gelesen = parse(&e.text);
+    assert_eq!(
+        gelesen["text_seiten"][0]["text"],
+        "Aufgabe 2: Zonenplatte bündelt Licht"
+    );
+    assert!(
+        !gelesen["hinweis"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("zeige_pdf"),
+        "{gelesen}"
+    );
+    assert!(buehne::befehle_nach(w.vault(), None).unwrap().is_empty());
+}

@@ -291,6 +291,9 @@ pub struct Runde {
     /// Preparation and background builds run without the stage: no `zeige_*` tools and no
     /// auto-open of PDF hits on `suche` (T6a).
     pub ohne_buehne: bool,
+    /// Active whiteboard without an explicit request to open a PDF (#2453): blocks `zeige_pdf`
+    /// and QP1 auto-open while keeping other stage tools (e.g. `zeige_tafel`) available.
+    pub kein_zeige_pdf: bool,
 }
 
 /// The tools of one turn.
@@ -360,6 +363,9 @@ impl TutorKasten {
         if runde.ohne_buehne {
             self.werkzeuge.retain(|w| w.klasse != Klasse::Zeigen);
         }
+        if runde.kein_zeige_pdf {
+            self.werkzeuge.retain(|w| w.name != "zeige_pdf");
+        }
         self.runde = runde;
         self
     }
@@ -375,6 +381,13 @@ impl TutorKasten {
     pub fn ohne_buehne(mut self) -> Self {
         self.runde.ohne_buehne = true;
         self.werkzeuge.retain(|w| w.klasse != Klasse::Zeigen);
+        self
+    }
+
+    /// Blocks `zeige_pdf` and QP1 PDF auto-open while keeping other stage tools available (#2453).
+    pub fn ohne_pdf_buehne(mut self) -> Self {
+        self.runde.kein_zeige_pdf = true;
+        self.werkzeuge.retain(|w| w.name != "zeige_pdf");
         self
     }
 
@@ -499,7 +512,7 @@ impl TutorKasten {
         // by code, not by a request to the model. Only a place with a page counts; skipped without
         // the stage (preparation and background builds, T6a).
         let mut antwort = json!({ "treffer": treffer });
-        let stelle = (!self.runde.ohne_buehne)
+        let stelle = (!self.runde.ohne_buehne && !self.runde.kein_zeige_pdf)
             .then(|| {
                 treffer
                     .iter()
@@ -1098,7 +1111,9 @@ impl TutorKasten {
         da.extend(&neu);
         self.werkzeuge = skills::werkzeuge()
             .filter(|w| {
-                da.contains(&w.name) && (!self.runde.ohne_buehne || w.klasse != Klasse::Zeigen)
+                da.contains(&w.name)
+                    && (!self.runde.ohne_buehne || w.klasse != Klasse::Zeigen)
+                    && (!self.runde.kein_zeige_pdf || w.name != "zeige_pdf")
             })
             .collect();
         if !self.geholt.iter().any(|g| g == name) {
@@ -1172,10 +1187,27 @@ impl TutorKasten {
             "datei_finden" => self
                 .w
                 .datei_finden(s("text").ok_or("Fehler: `text` fehlt.")?),
-            "datei_lesen" => self.w.datei_lesen(
-                s("datei").ok_or("Fehler: `datei` fehlt.")?,
-                e["seite"].as_u64().and_then(|n| u32::try_from(n).ok()),
-            ),
+            "datei_lesen" => {
+                let res = self.w.datei_lesen(
+                    s("datei").ok_or("Fehler: `datei` fehlt.")?,
+                    e["seite"].as_u64().and_then(|n| u32::try_from(n).ok()),
+                )?;
+                if (self.runde.ohne_buehne || self.runde.kein_zeige_pdf)
+                    && res.contains("zeige_pdf")
+                {
+                    if let Ok(mut v) = serde_json::from_str::<Value>(&res) {
+                        if v.get("hinweis")
+                            .and_then(Value::as_str)
+                            .is_some_and(|h| h.contains("zeige_pdf"))
+                        {
+                            v["hinweis"] =
+                                json!("Nur still gelesen (kein automatischer Bühnenwechsel).");
+                            return pretty(&v);
+                        }
+                    }
+                }
+                Ok(res)
+            }
             "verlauf" => self.verlauf(e),
             "was_ist_dran" => self.was_ist_dran(e),
             "bauanleitung" => self.bauanleitung(e),
@@ -1353,6 +1385,11 @@ impl Werkzeugkasten for TutorKasten {
             Some(w) => fremde_felder(&a.name, &w.def().schema, &a.eingabe)
                 .and_then(|()| self.art_des_auftrags(&a.name, &a.eingabe))
                 .and_then(|()| self.fuehre_aus(&a.name, &a.eingabe)),
+            None if a.name == "zeige_pdf" && self.runde.kein_zeige_pdf => Err(
+                "Fehler: Auf dem aktiven Whiteboard darf `zeige_pdf` nicht ungefragt die Bühne wechseln. \
+                 Lies PDF-Inhalte bei Bedarf still mit `datei_lesen` oder nutze die Kachel-Inhalte im Kontext."
+                    .into(),
+            ),
             None => Err(ZU.to_string()),
         };
         let trocken = a.eingabe["trocken"].as_bool() == Some(true);

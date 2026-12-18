@@ -51,6 +51,7 @@ impl LernServer {
     pub fn tutor(werkzeuge: Werkzeuge, profil: &Profil, runde: Runde) -> Self {
         let mut s = Self::new(werkzeuge);
         let ohne_buehne = runde.ohne_buehne;
+        let kein_zeige_pdf = runde.kein_zeige_pdf;
         let zaehler = Arc::new(Mutex::new(Zaehler {
             vorhaben: 0,
             anmerkungen: 0,
@@ -59,7 +60,10 @@ impl LernServer {
         }));
         let mut router = ToolRouter::new();
         for w in profil.werkzeuge(&wahl()) {
-            if OHNE_WEG.contains(&w.name) || (ohne_buehne && w.klasse == Klasse::Zeigen) {
+            if OHNE_WEG.contains(&w.name)
+                || (ohne_buehne && w.klasse == Klasse::Zeigen)
+                || (kein_zeige_pdf && w.name == "zeige_pdf")
+            {
                 continue;
             }
             let schema = match w.def().schema {
@@ -155,4 +159,38 @@ fn ausfuehren(werkzeuge: &Werkzeuge, z: &mut Zaehler, a: &WerkzeugAufruf) -> Erg
         *n += 1;
     }
     e
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testhilfe::beispiel;
+
+    /// #2453: `--kein-zeige-pdf` removes `zeige_pdf` from the MCP tutor router while keeping
+    /// other stage tools and silent file reading available.
+    #[test]
+    fn tutor_router_drops_zeige_pdf_when_kein_zeige_pdf_is_set() {
+        let (_dir, w) = beispiel();
+        let profil = &lern_core::profil::TUTOR;
+        let namen = |runde: Runde| -> Vec<String> {
+            LernServer::tutor(w.clone(), profil, runde)
+                .tool_router
+                .list_all()
+                .into_iter()
+                .map(|t| t.name.into_owned())
+                .collect()
+        };
+
+        let normal = namen(Runde::default());
+        assert!(normal.iter().any(|n| n == "zeige_pdf"));
+
+        let brett = namen(Runde {
+            kein_zeige_pdf: true,
+            ..Runde::default()
+        });
+        assert!(!brett.iter().any(|n| n == "zeige_pdf"));
+        assert!(brett.iter().any(|n| n == "zeige_tafel"));
+        assert!(brett.iter().any(|n| n == "datei_lesen"));
+        assert!(brett.iter().any(|n| n == "suche"));
+    }
 }
