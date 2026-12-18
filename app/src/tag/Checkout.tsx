@@ -77,6 +77,7 @@ export function Checkout({
     setFehler(null);
     try {
       await api.punktAbhaken(id);
+      void api.woche().then(setWoche, () => {});
       setGewaehlt((g) => g.filter((x) => x !== id));
       setVorschau((alt) => {
         if (!alt) return alt;
@@ -158,7 +159,7 @@ export function Checkout({
         von={4}
         schritte={SCHRITTE}
         aktionen={aktionen}
-        onSchritt={(i) => !speichert && setSchritt(i)}
+        onSchritt={(i) => !speichert && erledigend.length === 0 && setSchritt(i)}
       >
         {schritt === 0 && (
           <div className="tag-fluss">

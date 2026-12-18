@@ -160,6 +160,45 @@ describe("Check-out (0.8.20, S1)", () => {
     expect(wurzel.querySelectorAll("ul.tag-wahl li")).toHaveLength(1);
   });
 
+  it("blocks step-bar navigation while punktAbhaken is in flight and refreshes the week bar afterwards", async () => {
+    const { api } = fakeApi(
+      {},
+      {
+        morgen_auswahl: [punkt("F", "Blatt 9 fertig", "F-OP")],
+        morgen_vorschlag: ["F"],
+      },
+    );
+    let aufloesen!: () => void;
+    let wocheAufrufe = 0;
+    const origWoche = api.woche;
+    api.woche = async () => {
+      wocheAufrufe += 1;
+      const w = await origWoche();
+      return w && wocheAufrufe > 1 ? { ...w, faecher: [{ fach: "F-OP", soll_lerntage: 1, ist_lerntage: 1, offen_lerntage: 0, anteil: 1 }] } : w;
+    };
+    api.punktAbhaken = () => new Promise<void>((r) => (aufloesen = r));
+
+    await zeige(api);
+    await act(async () => knopf("Weiter").click());
+    await act(async () => knopf("Weiter").click());
+
+    const erledigtF = wurzel.querySelector<HTMLButtonElement>('button[aria-label="„Blatt 9 fertig“ als erledigt abhaken"]')!;
+    await act(async () => {
+      erledigtF.click();
+    });
+    // Step bar click to step 0 must be ignored while ticking off is in flight.
+    const schritt0 = [...wurzel.querySelectorAll<HTMLButtonElement>(".tag-punkte button")][0]!;
+    await act(async () => schritt0.click());
+    expect(wurzel.querySelector("h1")?.textContent).toContain("Morgen");
+
+    await act(async () => {
+      aufloesen();
+    });
+    expect(wocheAufrufe).toBe(2);
+    await act(async () => schritt0.click());
+    expect(wurzel.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("100");
+  });
+
   it("goes dark and still afterwards", async () => {
     wurzel = document.createElement("div");
     document.body.appendChild(wurzel);

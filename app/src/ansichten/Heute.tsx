@@ -258,10 +258,14 @@ export function Heute() {
         key={testTag.seq}
         datum={heuteText(uhr, sprache)}
         faecher={daten.faecher}
-        onAbbrechen={schliesseTestTag}
+        onAbbrechen={() => {
+          schliesseTestTag();
+          void heuteLaden().then(setHeute, () => {});
+        }}
         onFertig={() => {
           schliesseTestTag();
           setInRuhe(true);
+          void heuteLaden().then(setHeute, () => {});
         }}
       />
     );
@@ -273,10 +277,14 @@ export function Heute() {
       <Checkout
         datum={heuteText(uhr, sprache)}
         faecher={daten.faecher}
-        onAbbrechen={() => setAbendOffen(false)}
+        onAbbrechen={() => {
+          setAbendOffen(false);
+          void heuteLaden().then(setHeute, () => {});
+        }}
         onFertig={() => {
           setAbendOffen(false);
           setInRuhe(true);
+          void heuteLaden().then(setHeute, () => {});
         }}
       />
     );
