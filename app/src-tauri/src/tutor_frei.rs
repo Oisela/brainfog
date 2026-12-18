@@ -446,13 +446,13 @@ fn runden_kontext(
 /// What a round that was ended says; the window shows it as its one calm line.
 pub(crate) const ABGEBROCHEN: &str = "Abgebrochen.";
 
-type Runde<'a> = tokio::sync::MutexGuard<'a, Option<String>>;
+type Runde<'a> = tokio::sync::MutexGuard<'a, Option<(u64, String)>>;
 type Abbruch = tokio::sync::watch::Receiver<()>;
 
 /// The turn of a free question (0.6, K3). One that finds another in flight ends it, waits until
 /// it is gone and gets what that one was asked: the request the tutor goes back to afterwards.
 /// It listens for its own stop before it waits, so a third question meanwhile is heard (audit
-/// 0.6, 26).
+/// 0.6, 26). A question from a chat already left behind (`frei_stand` moved on) is dropped.
 async fn antreten(tutor: &TutorState) -> (Runde<'_>, Option<String>, Abbruch) {
     if let Ok(runde) = tutor.frei_runde.try_lock() {
         return (runde, None, tutor.frei_abbruch.subscribe());
@@ -460,7 +460,10 @@ async fn antreten(tutor: &TutorState) -> (Runde<'_>, Option<String>, Abbruch) {
     tutor.frei_abbrechen();
     let abbruch = tutor.frei_abbruch.subscribe();
     let mut runde = tutor.frei_runde.lock().await;
-    let bitte = runde.take();
+    let stand = tutor.frei_stand.load(Ordering::SeqCst);
+    let bitte = runde
+        .take()
+        .and_then(|(s, frage)| (s == stand).then_some(frage));
     (runde, bitte, abbruch)
 }
 
@@ -1279,6 +1282,7 @@ pub(crate) async fn frage_runde_mit_bildern(
         bilder.push(b);
     }
     // Before the slot, and so let go after it: the question waiting here finds the slot free.
+    let runde_stand = tutor.frei_stand.load(Ordering::SeqCst);
     let (mut runde, bitte, mut abbruch) = antreten(tutor).await;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     if verwirrung_oeffnen(
@@ -1307,7 +1311,7 @@ pub(crate) async fn frage_runde_mit_bildern(
     } else if getippt {
         mitten_in_der_uebung(&vault, &mut kontext, &frage, Local::now().fixed_offset());
     }
-    *runde = Some(frage.clone());
+    *runde = Some((runde_stand, frage.clone()));
     // Cut off while it waited for its turn: the question after it takes this one along.
     if abbruch.has_changed().unwrap_or(false) {
         return Err(ABGEBROCHEN.into());
@@ -1747,12 +1751,9 @@ async fn api_frage<A: Anbieter + Sync>(
         live,
         erste_kachel,
     };
+    let start_stand = tutor.frei_stand.load(Ordering::SeqCst);
     // A build writes no exchange: a `stand` that is none makes `merke` skip it (KW6).
-    let stand = if bauen {
-        KEIN_CHAT
-    } else {
-        tutor.frei_stand.load(Ordering::SeqCst)
-    };
+    let stand = if bauen { KEIN_CHAT } else { start_stand };
     let mut erstes_wort = None;
     let mut senden = |t: &str| {
         if !t.trim().is_empty() {
@@ -1845,12 +1846,7 @@ async fn api_frage<A: Anbieter + Sync>(
         a.warnungen
             .insert(0, format!("Der Chat ließ sich nicht sichern: {e}"));
     }
-    let vorhaben = kasten.innen.vorhaben().to_vec();
-    tutor
-        .wartend
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .extend(vorhaben.iter().map(|v| (v.id.clone(), v.clone())));
+    let vorhaben = merke_vorhaben(tutor, start_stand, kasten.innen.vorhaben().to_vec());
     Ok(FreiErgebnis {
         text: a.text,
         abgelehnt: a.abgelehnt,
@@ -1861,6 +1857,15 @@ async fn api_frage<A: Anbieter + Sync>(
         meldung: melde(modell, aufwand, a.modell.as_deref()),
         stop_grund: a.stop_grund,
     })
+}
+
+fn merke_vorhaben(tutor: &TutorState, stand: u64, vorhaben: Vec<Vorhaben>) -> Vec<Vorhaben> {
+    let mut wartend = tutor.wartend.lock().unwrap_or_else(|e| e.into_inner());
+    if tutor.frei_stand.load(Ordering::SeqCst) != stand {
+        return Vec::new();
+    }
+    wartend.extend(vorhaben.iter().map(|v| (v.id.clone(), v.clone())));
+    vorhaben
 }
 
 /// "Abbrechen": ends the question in flight (or the named/running free background
@@ -1941,6 +1946,7 @@ pub(crate) fn whiteboard_anlegen_mit(
     let kopf = bretter::whiteboards::anlegen(vault, cortex, Local::now().fixed_offset())
         .map_err(|e| e.to_string())?;
     verlasse(tutor, vault)?;
+    tutor.frei_abbrechen();
     *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) = FreiChat::leer_zum_brett(&kopf.id);
     Ok(kopf)
 }
@@ -2540,7 +2546,7 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let (mut erste, bitte, mut abbruch) = antreten(&t).await;
             assert_eq!(bitte, None);
-            *erste = Some("Zeig mir Gauß".into());
+            *erste = Some((stand(&t), "Zeig mir Gauß".into()));
             let zweite = antreten(&t);
             tokio::pin!(zweite);
             // The running round hears the stop at once; the second waits until it is gone.
@@ -2571,7 +2577,7 @@ mod tests {
         let t = TutorState::default();
         tauri::async_runtime::block_on(async {
             let (mut erste, _, _) = antreten(&t).await;
-            *erste = Some("Eins".into());
+            *erste = Some((stand(&t), "Eins".into()));
             let zweite = antreten(&t);
             let dritte = antreten(&t);
             tokio::pin!(zweite, dritte);
@@ -2590,7 +2596,7 @@ mod tests {
             let (mut runde, bitte, abbruch) = zweite.await;
             assert_eq!(bitte.as_deref(), Some("Eins"));
             assert!(abbruch.has_changed().unwrap(), "it would run a whole round");
-            *runde = Some("Zwei".into());
+            *runde = Some((stand(&t), "Zwei".into()));
             drop(runde);
             let (_, bitte, abbruch) = dritte.await;
             assert_eq!(bitte.as_deref(), Some("Zwei"));
@@ -2895,26 +2901,62 @@ mod tests {
     fn creating_an_empty_whiteboard_works_while_tutor_is_answering() {
         let (_d, v) = vault();
         let t = TutorState::default();
-        let laufender_stand = stand(&t);
-        // Simulate an active tutor turn holding the panel busy lock (#2394).
-        let _belegt = t.panel.belege().unwrap();
-        let kopf = whiteboard_anlegen_mit(&v, &t, "").unwrap();
-        assert_eq!(t.frei.lock().unwrap().brett(), Some(kopf.id.as_str()));
-        assert_ne!(stand(&t), laufender_stand);
-        // A late answer from the old turn must not overwrite the new whiteboard's chat.
-        merke(
-            &t,
-            &v,
-            laufender_stand,
-            jetzt(),
-            "Alte Frage",
-            "Alte Antwort",
-            "m",
-            "a",
-            None,
-        )
-        .unwrap();
-        assert_eq!(offen(&t), 0);
+        tauri::async_runtime::block_on(async {
+            let laufender_stand = stand(&t);
+            let (mut erste, _, abbruch) = antreten(&t).await;
+            *erste = Some((laufender_stand, "Alte Frage".into()));
+            // Simulate an active tutor turn holding the panel busy lock (#2394).
+            let _belegt = t.panel.belege().unwrap();
+            let kopf = whiteboard_anlegen_mit(&v, &t, "").unwrap();
+            assert_eq!(t.frei.lock().unwrap().brett(), Some(kopf.id.as_str()));
+            assert_ne!(stand(&t), laufender_stand);
+            assert!(
+                abbruch.has_changed().unwrap(),
+                "creating a new whiteboard must abort the orphaned tutor turn"
+            );
+            // A new question on the new whiteboard must not inherit the old chat's question as `bitte`.
+            let zweite = antreten(&t);
+            tokio::pin!(zweite);
+            tokio::select! {
+                biased;
+                _ = &mut zweite => unreachable!("first turn still holds frei_runde"),
+                () = std::future::ready(()) => {}
+            }
+            drop(erste);
+            let (_runde, bitte, _) = zweite.await;
+            assert_eq!(bitte, None);
+            // A late answer from the old turn must not overwrite the new whiteboard's chat.
+            merke(
+                &t,
+                &v,
+                laufender_stand,
+                jetzt(),
+                "Alte Frage",
+                "Alte Antwort",
+                "m",
+                "a",
+                None,
+            )
+            .unwrap();
+            assert_eq!(offen(&t), 0);
+            // Late proposals from the old turn must neither enter `wartend` nor return to the UI.
+            use lern_core::dialog::{WerkzeugAufruf, Werkzeugkasten};
+            let mut kasten =
+                TutorKasten::neu(v.clone(), &skills::waehle(skills::FREI), jetzt()).unwrap();
+            let aufruf = WerkzeugAufruf {
+                id: "1".into(),
+                name: "eingang_vorschlag".into(),
+                eingabe: serde_json::json!({"titel": "Alt", "text": "Vorschlag aus altem Chat"}),
+            };
+            assert!(!kasten.ausfuehren(&aufruf).fehler);
+            let spaete = merke_vorhaben(&t, laufender_stand, kasten.vorhaben().to_vec());
+            assert!(spaete.is_empty());
+            assert!(t.wartend.lock().unwrap().is_empty());
+            // Proposals for the current chat still register as expected.
+            let aktuelle = merke_vorhaben(&t, stand(&t), kasten.vorhaben().to_vec());
+            assert_eq!(aktuelle.len(), 1);
+            assert_eq!(t.wartend.lock().unwrap().len(), 1);
+        });
     }
 
     #[test]
