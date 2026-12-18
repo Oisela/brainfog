@@ -5,9 +5,12 @@ import { beobachteWeg, FERN_AB, istFern } from "./fern";
 describe("light boxes for tiles far out or out of view (#580)", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("is far only below FERN_AB", () => {
+  it("is far only below FERN_AB (0.14), keeping 20-30% overview readable (0.9, WBA1)", () => {
+    expect(FERN_AB).toBe(0.14);
     expect(istFern(FERN_AB - 0.01)).toBe(true);
     expect(istFern(FERN_AB)).toBe(false);
+    expect(istFern(0.2)).toBe(false);
+    expect(istFern(0.3)).toBe(false);
     expect(istFern(1)).toBe(false);
   });
 
@@ -39,6 +42,7 @@ describe("light boxes for tiles far out or out of view (#580)", () => {
     const stopp = beobachteWeg(welt, raum);
     const a = welt.querySelector('[data-id="a"]')!;
     expect(optionen?.root).toBe(raum);
+    expect(optionen?.rootMargin).toBe("100%");
     expect([...gemeldet.keys()]).toEqual([a]);
     gemeldet.get(a)!(false);
     expect(a.hasAttribute("data-weg")).toBe(true);

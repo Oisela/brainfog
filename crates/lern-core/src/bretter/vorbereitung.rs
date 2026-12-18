@@ -11,6 +11,7 @@ use super::protokoll::ORDNER;
 use crate::error::Error;
 use crate::{log, Id, Result, Vault};
 
+pub mod explain_draw;
 pub mod halt;
 pub mod messen;
 

@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL, grossesBrett } from "./beispiel";
 import { BrettFlaeche } from "./BrettFlaeche";
-import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, KACHEL_FAHREN, KACHEL_RAND, KACHEL_ZEIGEN, KACHEL_ZOOM_MAX, huelle, passeKachel, passeKachelUnten, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
+import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, istMatrixZelle, KACHEL_FAHREN, KACHEL_RAND, KACHEL_ZEIGEN, KACHEL_ZOOM_MAX, huelle, passeKachel, passeKachelUnten, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
 import { FERN_AB, UEBERBLICK_AB } from "./fern";
 import { KARTEN } from "./karten";
 import { abspiel } from "./lektion";
@@ -155,6 +155,37 @@ describe("Kamera", () => {
     expect(unten.get("merksatz")![1]).toBeGreaterThanOrEqual(250 + SKIZZE_RAND.unten - 255);
     // His own drawing stays where he put it.
     expect(entzerre([{ id: "a", art: "text", kiste: { x: 0, y: 0, b: 100, h: 100 } }, { id: "s", art: "pfad", wer: "ich", kiste: { x: 0, y: 0, b: 50, h: 50 } }]).size).toBe(0);
+  });
+
+  it("bypasses fixed Matrix-Raster cells in entzerre while keeping loose tiles off them (0.9, WBA1)", () => {
+    const k = (x: number, y: number, b = 200, h = 100) => ({ x, y, b, h });
+    // Matrix cells (fest: true) never move even when closer than ABSTAND_MIN or nested inside a calculation frame.
+    expect(
+      entzerre([
+        { id: "m1", art: "tafel", wer: "tutor", fest: true, kiste: k(0, 0) },
+        { id: "m2", art: "rechnung", wer: "tutor", fest: true, kiste: k(0, 110) },
+        { id: "m3", art: "formel", wer: "tutor", fest: true, kiste: k(20, 20, 80, 40) },
+      ]).size,
+    ).toBe(0);
+    // A loose tile laid on top of a matrix cell gives way; the matrix cell itself stays put.
+    const schub = entzerre([
+      { id: "m1", art: "tafel", wer: "tutor", fest: true, kiste: k(0, 0) },
+      { id: "frei", art: "text", wer: "tutor", kiste: k(0, 50) },
+    ]);
+    expect(schub.has("m1")).toBe(false);
+    expect(schub.get("frei")).toEqual([0, 90]);
+    // A matrix cell placed after an overlapping loose tile still keeps its fixed grid place.
+    expect(
+      entzerre([
+        { id: "frei", art: "text", wer: "tutor", kiste: k(0, 0) },
+        { id: "m1", art: "tafel", wer: "tutor", fest: true, kiste: k(0, 50) },
+      ]).size,
+    ).toBe(0);
+    // Helper detects fixed Matrix-Raster flags without touching ordinary tiles.
+    expect(istMatrixZelle({ art: "tafel", col: 0, row: 1 })).toBe(true);
+    expect(istMatrixZelle({ art: "tafel", raster: "R1" })).toBe(true);
+    expect(istMatrixZelle({ art: "tafel", matrix: true })).toBe(true);
+    expect(istMatrixZelle({ art: "text", id: "t1", x: 0, y: 0 })).toBe(false);
   });
 
   it("keeps a detour of an arrow off every tile and a label off tiles, flags and labels before it (BL1, board Hilbertraum)", () => {
@@ -717,6 +748,62 @@ describe("BrettFlaeche", () => {
     expect(Number(welt.style.getPropertyValue("--kam-k"))).toBeCloseTo(k());
     while (k() < UEBERBLICK_AB) await act(async () => knopf("Vergrößern").click());
     expect(welt.classList.contains("ueberblick")).toBe(false);
+  });
+
+  it("pans and zooms via DOM ref without re-rendering or updating --kam-k/.fern until idle (0.9, WBA1)", async () => {
+    let renders = 0;
+    const dazu = () => {
+      renders += 1;
+      return null;
+    };
+    await act(async () => root.render(<BrettFlaeche stand={BEISPIEL} dazu={dazu} />));
+    const raum = box.querySelector<HTMLElement>(".brett-raum")!;
+    const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+    const raster = box.querySelector<HTMLElement>(".brett-raster")!;
+    // Disengage auto-follow once so we measure pure steady-state pan/zoom frames.
+    await act(async () => raum.dispatchEvent(new WheelEvent("wheel", { deltaX: 1, deltaY: 0, bubbles: true, cancelable: true })));
+    await act(async () => new Promise((r) => setTimeout(r, 160)));
+
+    // 1. Pointer pan: multiple pointermove events mutate transform directly, 0 React re-renders until pointerup.
+    renders = 0;
+    const vorPan = welt.style.transform;
+    const vorRaster = raster.style.transform;
+    await act(async () => {
+      raum.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, button: 0, clientX: 100, clientY: 100, bubbles: true }));
+      raum.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 160, clientY: 140, bubbles: true }));
+      raum.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 220, clientY: 180, bubbles: true }));
+    });
+    expect(renders).toBe(0);
+    expect(welt.style.transform).not.toBe(vorPan);
+    expect(raster.style.transform).not.toBe(vorRaster);
+    await act(async () => {
+      raum.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 220, clientY: 180, bubbles: true }));
+    });
+    expect(renders).toBe(1);
+
+    // 2. Wheel zoom below FERN_AB: transform and zoom label update immediately, --kam-k and .fern defer until idle.
+    renders = 0;
+    const kamKVorher = welt.style.getPropertyValue("--kam-k");
+    await act(async () => {
+      for (let i = 0; i < 15; i++) {
+        const ev = new WheelEvent("wheel", { deltaY: 400, ctrlKey: true, clientX: 200, clientY: 200, bubbles: true, cancelable: true });
+        if (!ev.ctrlKey) Object.defineProperty(ev, "ctrlKey", { value: true });
+        raum.dispatchEvent(ev);
+      }
+    });
+    const kNachRad = Number(/scale\(([\d.]+)\)/.exec(welt.style.transform)![1]);
+    expect(kNachRad).toBeLessThan(FERN_AB);
+    expect(renders).toBe(0);
+    expect(welt.style.getPropertyValue("--kam-k")).toBe(kamKVorher);
+    expect(welt.classList.contains("fern")).toBe(false);
+    expect(box.querySelector(".brett-zoom")!.textContent).toBe(`${Math.round(kNachRad * 100)} %`);
+
+    // After wheel inactivity, React syncs once and updates --kam-k, .fern and .ueberblick.
+    await act(async () => new Promise((r) => setTimeout(r, 160)));
+    expect(renders).toBe(1);
+    expect(Number(welt.style.getPropertyValue("--kam-k"))).toBeCloseTo(kNachRad);
+    expect(welt.classList.contains("fern")).toBe(true);
+    expect(welt.classList.contains("ueberblick")).toBe(true);
   });
 
   it("measures once per state and again with the current elements when fonts arrive (audit 0.6, finding 15)", async () => {
