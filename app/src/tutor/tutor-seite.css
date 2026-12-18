@@ -1337,3 +1337,22 @@
   background: var(--accent);
   color: var(--on-accent);
 }
+.tutor-start-zuletzt {
+  padding-top: var(--s3);
+  border-top: 1px solid var(--rule);
+}
+.tutor-start-zuletzt .wb-zuletzt-eintrag {
+  background: var(--paper);
+  cursor: pointer;
+}
+.tutor-start-zuletzt .wb-zuletzt-eintrag:hover {
+  border-color: var(--rule-stark);
+  background: var(--faint);
+}
+.tutor-start-zuletzt .wb-kachel-titel {
+  width: 100%;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
