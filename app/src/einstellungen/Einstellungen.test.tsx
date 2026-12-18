@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Einstellungen } from "../ansichten/Einstellungen";
+import { Einstellungen, einstellungenSuche } from "../ansichten/Einstellungen";
 import { leseKontext } from "../feedback/kontext";
 import { VaultContext } from "../vault";
 import type { FeedbackEintrag } from "./befehle";
@@ -533,5 +533,44 @@ describe("Einstellungen als Seiten", () => {
     expect(modusKnoepfe().find((b) => b.textContent?.trim() === "Hell")?.getAttribute("aria-pressed")).toBe("true");
     expect(modusKnoepfe().find((b) => b.textContent?.trim() === "Dunkel")?.getAttribute("aria-pressed")).toBe("false");
     expect(vorschau().textContent).toContain("Vorschau (Hell)");
+  });
+});
+
+describe("einstellungenSuche", () => {
+  it.each<[string, string[]]>([
+    ["Gemini", ["tutor", "verbindungen"]],
+    ["gemini", ["tutor", "verbindungen"]],
+    ["Transcribe", ["tutor"]],
+    ["Whisper", ["tutor"]],
+    ["Fachbegriffe", ["tutor"]],
+    ["Custom Vocabulary", ["tutor"]],
+    ["ElevenLabs", ["tutor", "verbindungen"]],
+    ["Diktat", ["tutor"]],
+    ["Sprache", ["darstellung", "tutor"]],
+    ["Live", ["tutor", "werkstatt"]],
+    ["API", ["verbindungen"]],
+    ["MCP", ["verbindungen"]],
+    ["Abo", ["verbindungen"]],
+  ])("finds expected settings pages for %s", (begriff, erwartet) => {
+    const { treffer, seiten } = einstellungenSuche("darstellung", begriff, "de");
+    const ids = treffer.map((s) => s.id);
+    for (const id of erwartet) {
+      expect(ids).toContain(id);
+    }
+    expect(seiten.length).toBeGreaterThan(0);
+  });
+
+  it("matches keywords case-insensitively in English UI too", () => {
+    expect(einstellungenSuche("darstellung", "  WHISPER ", "en").treffer.map((s) => s.id)).toContain("tutor");
+    expect(einstellungenSuche("darstellung", "gemini", "en").treffer.map((s) => s.id)).toEqual(
+      expect.arrayContaining(["tutor", "verbindungen"]),
+    );
+    expect(einstellungenSuche("darstellung", "abo", "en").treffer.map((s) => s.id)).toContain("verbindungen");
+  });
+
+  it("still returns no hits for unknown search terms", () => {
+    const res = einstellungenSuche("darstellung", "UnbekannterBegriff123", "de");
+    expect(res.treffer).toEqual([]);
+    expect(res.seiten).toEqual([]);
   });
 });
