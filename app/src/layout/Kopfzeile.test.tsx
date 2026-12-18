@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hoereFeedbackAnfragen } from "../feedback/anfrage";
+import { hakeAntwortAb, setzeAntwortenFuerTest, setzeAntwortenZurueck } from "../feedback/antworten";
 import { lektionFenster } from "../brett/lektion";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { schlussSignal } from "../tag/schlussSignal";
@@ -21,6 +22,8 @@ describe("Kopfzeile", () => {
   const onFokus = vi.fn();
 
   beforeEach(() => {
+    localStorage.clear();
+    setzeAntwortenZurueck();
     tafelReiter.leere();
     onWaehle.mockClear();
     onFokus.mockClear();
@@ -351,6 +354,31 @@ describe("Kopfzeile", () => {
     await act(async () => knopf("Feedback").click());
     expect(anfrage).toHaveBeenCalledOnce();
     weg();
+  });
+
+  it("zeigt am Feedback-Knopf in der Kopfzeile einen dezenten Hinweis bei ungelesenen Antworten", async () => {
+    await zeige("heute");
+    const fb = () => ziel.querySelector<HTMLButtonElement>('button[data-aktion="feedback"]')!;
+    expect(fb().hasAttribute("data-ungelesen")).toBe(false);
+    expect(fb().querySelector(".feedback-antwort-punkt")).toBeNull();
+
+    const eintrag = {
+      id: "fb-head",
+      titel: "Abstand zu knapp",
+      art: null,
+      erstellt: "2026-12-10T10:00:00+01:00",
+      ansicht: "heute",
+      status: "erledigt" as const,
+      antwort: "Behoben in v0.8.46",
+      antwort_am: "2026-12-11T09:00:00+01:00",
+    };
+    await act(async () => setzeAntwortenFuerTest([eintrag]));
+    expect(fb().hasAttribute("data-ungelesen")).toBe(true);
+    expect(fb().querySelector(".feedback-antwort-punkt")).not.toBeNull();
+
+    await act(async () => hakeAntwortAb(eintrag));
+    expect(fb().hasAttribute("data-ungelesen")).toBe(false);
+    expect(fb().querySelector(".feedback-antwort-punkt")).toBeNull();
   });
 
   it("gives the focus back after a mouse click, a keyboard press stays on the place", async () => {
