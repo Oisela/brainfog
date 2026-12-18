@@ -319,8 +319,9 @@
 .hans-karte-kopf {
   box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s3);
+  gap: var(--s2) var(--s3);
   min-height: calc(var(--knopf-h-klein) + 2 * var(--s2));
   padding: var(--s2) var(--s3) var(--s2) var(--s4);
 }
@@ -1184,6 +1185,9 @@
 /* The helps beside the title „Tutor“, on the right, as signs (8. 12.). */
 .hans-karte-kopf > .hans-hilfen {
   display: inline-flex;
+  /* .hans-hilfen wraps elsewhere; squeezed here its three signs stood in a column (#2435). */
+  flex: none;
+  flex-wrap: nowrap;
   gap: var(--s1);
   margin: 0 0 0 auto;
   padding: 0;
@@ -1201,6 +1205,7 @@
 /* ---- HTML-Kachel-Bühne directly inside the top half of the real Tutor side column ---- */
 .hans-kachel-knopf,
 .hans-neu-chat {
+  flex: none;
   min-height: 0;
   height: 24px;
   padding: 0 var(--s2);

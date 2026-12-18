@@ -2197,4 +2197,55 @@ describe("Hans' bar", () => {
     const css = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
     expect(css).toContain(":not(.hans-neu-chat)");
   });
+
+  it("grows the empty frei-feld to its wrapped placeholder and re-measures on width resize (#2433)", async () => {
+    let roCallback: ResizeObserverCallback | null = null;
+    const origRO = globalThis.ResizeObserver;
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+    let breite = 420;
+    await zeige();
+    const ta = feld();
+    // Narrow column (<= 320 px): placeholder wraps to two rows (56 px); wide column fits in one row (32 px).
+    Object.defineProperty(ta, "clientWidth", { configurable: true, get: () => breite });
+    Object.defineProperty(ta, "clientHeight", { configurable: true, value: 32 });
+    Object.defineProperty(ta, "scrollHeight", {
+      configurable: true,
+      get: () => (ta.value === ta.placeholder && breite <= 320 ? 56 : 32),
+    });
+    try {
+      // Wide column: single row fits, no inline override needed.
+      await tippe("x");
+      await tippe("");
+      expect(ta.style.height).toBe("");
+
+      // Narrowing the window / sidebar triggers ResizeObserver and expands the empty field to fit the placeholder.
+      breite = 317;
+      await act(async () => {
+        roCallback?.([], {} as ResizeObserver);
+      });
+      expect(ta.value).toBe("");
+      expect(ta.style.height).toBe("56px");
+      expect(ta.style.overflowY).toBe("hidden");
+
+      // Typing a short single-line input shrinks back to 32 px; clearing expands again to 56 px.
+      await tippe("x");
+      expect(ta.style.height).toBe("32px");
+      await tippe("");
+      expect(ta.value).toBe("");
+      expect(ta.style.height).toBe("56px");
+    } finally {
+      globalThis.ResizeObserver = origRO;
+      delete (ta as unknown as Record<string, unknown>).clientWidth;
+      delete (ta as unknown as Record<string, unknown>).clientHeight;
+      delete (ta as unknown as Record<string, unknown>).scrollHeight;
+    }
+  });
 });
