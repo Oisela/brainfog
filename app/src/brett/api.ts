@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { BrettKopf } from "../../../typen/BrettKopf";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { NeueKarte } from "../../../typen/NeueKarte";
+import type { WebInhalt } from "../../../typen/WebInhalt";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import type { Loesungsblatt } from "./kacheln/Loesungsblatt";
 
@@ -110,6 +111,9 @@ export const brettBildAblegen = (bild: string) => invoke<string>("brett_bild_abl
 
 export const brettKarteAnlegen = (id: string, x: number, y: number, von?: string) =>
   invoke<NeueKarte>("brett_karte_anlegen", { id, x, y, von });
+
+/** Reader-mode content, metadata, and PDF/arXiv hint for a whiteboard `web` tile (0.9, RW1). */
+export const webKachelLaden = (url: string) => invoke<WebInhalt>("web_kachel_laden", { url });
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 

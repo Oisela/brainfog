@@ -27,7 +27,7 @@ import { tempo } from "./tempo";
 import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen } from "./ausweichen";
-import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, type GruppeEl } from "./flaeche";
+import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, webKachel, type GruppeEl } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
 import type { Datei } from "../../../typen/Datei";
@@ -64,7 +64,7 @@ type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [nu
 const ANSCHLUSS_SEITEN: Seite[] = ["oben", "rechts", "unten", "links"];
 /** Screen pixels around a docking point within which letting go docks the arrow there. */
 const DOCK_RADIUS = 28;
-const VERBINDUNGS_KACHELN = new Set([...KACHEL, "notiz", "brett"]);
+const VERBINDUNGS_KACHELN = new Set([...KACHEL, "notiz", "brett", "web"]);
 const anschluesse = ({ x, y, b, h }: Kiste): [number, number][] =>
   [[x + b / 2, y], [x + b, y + h / 2], [x + b / 2, y + h], [x, y + h / 2]];
 /** WebKit throws `NotFoundError` when `setPointerCapture` is called on a synthetic or ended pointer. */
@@ -676,7 +676,7 @@ export function BrettFlaeche({
     return { ...da, x: k.x + zx / EINHEIT, y: k.y + zy / EINHEIT, b: (k.b ?? box.b) + zb / EINHEIT, ...h } as BrettLiegend;
   };
   // `id`: he writes his text anew from the bar (0.8.9, A1).
-  const [entwurf, setEntwurf] = useState<{ x: number; y: number; text?: string; formel?: boolean; id?: string; gruppe?: boolean } | null>(null);
+  const [entwurf, setEntwurf] = useState<{ x: number; y: number; text?: string; formel?: boolean; web?: boolean; id?: string; gruppe?: boolean } | null>(null);
   const abbruchEntwurf = useRef(false);
   useEffect(() => {
     abbruchEntwurf.current = false;
@@ -1385,6 +1385,7 @@ export function BrettFlaeche({
             { name: "Karte hinzufügen", symbol: "plus", aus: !aendern || !stand.cortex, titel: stand.cortex ? undefined : "Nur auf einem Whiteboard mit Cortex", tu: () => karteHier(x, y) },
             { name: "Notiz / MD-Datei hinzufügen", symbol: "notizen", aus: !aendern, tu: suche("notiz", "Notiz / MD-Datei") },
             { name: "PDF / Bild hinzufügen", symbol: "anhang", aus: !aendern, tu: suche("medien", "PDF / Bild") },
+            { name: "Webseite / Link", symbol: "verbindung", aus: !aendern, tu: () => setEntwurf({ x, y, web: true }) },
             { name: "Gruppe erstellen", symbol: "ordner", aus: !aendern, tu: () => schreibe(gruppeLegen(neueId(), [], x, y)) },
           ],
         },
@@ -1738,7 +1739,7 @@ export function BrettFlaeche({
             </svg>
           )}
           {entwurf && (() => {
-            const mehrzeilig = !entwurf.formel && !entwurf.gruppe;
+            const mehrzeilig = !entwurf.formel && !entwurf.gruppe && !entwurf.web;
             const fokusAufBrett = () => {
               abbruchEntwurf.current = true;
               raum.current?.focus({ preventScroll: true });
@@ -1754,9 +1755,17 @@ export function BrettFlaeche({
                   ? titelNeu(alt as unknown as GruppeEl, text)
                   : alt && alt.art === "text"
                     ? textNeu(alt, text)
-                    : entwurf.formel
-                      ? eigeneFormel(text, entwurf.x, entwurf.y, neueId())
-                      : eigenerText(text, entwurf.x, entwurf.y, neueId());
+                    : entwurf.web
+                      ? webKachel(text, entwurf.x, entwurf.y, neueId())
+                      : entwurf.formel
+                        ? eigeneFormel(text, entwurf.x, entwurf.y, neueId())
+                        : eigenerText(text, entwurf.x, entwurf.y, neueId());
+              if (!alt && entwurf.web && text.trim() && !ev) {
+                setFehler("Bitte eine gültige http- oder https-Adresse eingeben.");
+                setEntwurf({ ...entwurf, text });
+                if (vonEnter) feld.focus();
+                return;
+              }
               // Never a LaTeX error on the whiteboard: his formula is checked before it appears, like the tutor's.
               if (!alt && entwurf.formel && ev && gesetzt("\\displaystyle " + (ev.element as { formel: string }).formel.slice(1, -1), "keins") === null) {
                 setFehler("Diese Formel lässt sich nicht setzen. Sieh das LaTeX noch einmal durch.");
@@ -1792,8 +1801,8 @@ export function BrettFlaeche({
             };
             const gemeinsam = {
               className: "brett-eigen",
-              "aria-label": entwurf.gruppe ? "Titel der Gruppe" : entwurf.formel ? "Eigene Formel in LaTeX" : "Eigener Text",
-              placeholder: entwurf.formel ? "LaTeX, Enter setzt die Formel" : entwurf.gruppe ? "Titel der Gruppe" : "Text, Enter legt ihn, Shift+Enter Zeilenumbruch",
+              "aria-label": entwurf.gruppe ? "Titel der Gruppe" : entwurf.web ? "Webseite / Link (URL)" : entwurf.formel ? "Eigene Formel in LaTeX" : "Eigener Text",
+              placeholder: entwurf.web ? "https://…, Enter legt die Web-Kachel" : entwurf.formel ? "LaTeX, Enter setzt die Formel" : entwurf.gruppe ? "Titel der Gruppe" : "Text, Enter legt ihn, Shift+Enter Zeilenumbruch",
               autoFocus: true,
               defaultValue: entwurf.text,
               style: { left: entwurf.x, top: entwurf.y },

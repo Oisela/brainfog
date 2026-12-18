@@ -37,6 +37,9 @@ cpal = { version = "0.18", optional = true }
 # async-io, its own executor, so no clash with Tauri's tokio runtime).
 keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 base64 = "0.23"
+# Already in the lockfile via lern-ki-http: web_kachel_laden validates every redirect hop against SSRF.
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["protocol-asset"] }
