@@ -826,4 +826,33 @@ describe("FreiPanel Wissensbasis & Start-Info", () => {
     await bgRun;
     expect(sBg.zustand().stand?.verlauf).toEqual([]);
   });
+
+  it("recovers cleanly after „Der Tutor antwortet noch. Einen Moment.“ so the next prompt succeeds (#2401)", async () => {
+    let aufruf = 0;
+    const s = new FreiSteuerung(
+      api({
+        frage: async (f) => {
+          aufruf++;
+          if (aufruf === 1) throw "Der Tutor antwortet noch. Einen Moment.";
+          return { text: `Antwort auf ${f}`, abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] };
+        },
+        stand: async () => ({
+          ...STAND,
+          verlauf: aufruf >= 2 ? [{ frage: "Zweite Frage", antwort: "Antwort auf Zweite Frage" }] : [],
+        }),
+      }),
+    );
+    await s.lade();
+
+    expect(await s.frage("Erste Frage", KONTEXT)).toBe(false);
+    expect(s.laeuft()).toBe(false);
+    expect(s.zustand().frage).toBeNull();
+    expect(s.zustand().live).toBeNull();
+    expect(s.zustand().zeile).toBe("Der Tutor antwortet noch. Einen Moment.");
+
+    expect(await s.frage("Zweite Frage", KONTEXT)).toBe(true);
+    expect(s.laeuft()).toBe(false);
+    expect(s.zustand().zeile).toBeNull();
+    expect(s.zustand().stand?.verlauf).toEqual([{ frage: "Zweite Frage", antwort: "Antwort auf Zweite Frage" }]);
+  });
 });

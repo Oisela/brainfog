@@ -447,4 +447,39 @@ describe("address #einstellungen/<seite>", () => {
       verstecktBox.remove();
     }
   });
+
+  it("opens Feedback on Ctrl+Shift+M in capture phase even when a context menu is open and swallows bubble keydown (#2402)", async () => {
+    await zeige();
+    const menue = document.createElement("div");
+    menue.setAttribute("role", "menu");
+    const item = document.createElement("button");
+    item.setAttribute("role", "menuitem");
+    menue.appendChild(item);
+    document.body.appendChild(menue);
+
+    let menueGeschlossen = false;
+    const zu = () => {
+      menueGeschlossen = true;
+      menue.remove();
+    };
+    const schlucke = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    document.addEventListener("pointerdown", zu);
+    item.addEventListener("keydown", schlucke);
+    try {
+      const ev = new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
+      await act(async () => {
+        item.dispatchEvent(ev);
+      });
+      expect(ev.defaultPrevented).toBe(true);
+      expect(menueGeschlossen).toBe(true);
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+    } finally {
+      document.removeEventListener("pointerdown", zu);
+      item.removeEventListener("keydown", schlucke);
+      menue.remove();
+    }
+  });
 });

@@ -75,14 +75,17 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     expect(knopf("Schreiben")).toBeNull();
     await act(async () => knopf("Einstellungen").click());
     expect(onWaehle).toHaveBeenCalledWith("einstellungen");
-    await act(async () => knopf("Verlauf einklappen").click());
+    expect(ziel.querySelector(".reiter-verlauf-titel")?.textContent).toBe("Tutor-Verlauf");
+    expect(ziel.querySelector("nav.reiter-links")?.getAttribute("aria-label")).toBe("Tutor-Verlauf");
+    await act(async () => knopf("Tutor-Verlauf einklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
+    expect(ziel.querySelector("nav.reiter-links")?.getAttribute("aria-label")).toBe("Tutor-Verlauf");
     // Folded, only the slim unfold tab stays in the rail (workshop signs move back into the header).
     expect(ziel.querySelector(".reiter-unten")).toBeNull();
     // Home & Dateien start collapsed by default until unfolded.
     await zeige("heute");
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
-    await act(async () => knopf("Verlauf ausklappen").click());
+    await act(async () => knopf("Tutor-Verlauf ausklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
     await zeige("dateien");
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
@@ -92,7 +95,7 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     vi.mocked(window.matchMedia).mockImplementation((q: string) => ({ matches: q.includes("max-width"), media: q }) as MediaQueryList);
     await zeige("tutor");
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
-    await act(async () => knopf("Verlauf ausklappen").click());
+    await act(async () => knopf("Tutor-Verlauf ausklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
   });
 
@@ -112,7 +115,7 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     // On Tutor, a user-collapsed rail stays collapsed when a stage tafel opens instead of flapping.
     await zeige("tutor");
     expect(ziel.querySelector(".reiter-links.reiter-zu")).toBeNull();
-    await act(async () => knopf("Verlauf einklappen").click());
+    await act(async () => knopf("Tutor-Verlauf einklappen").click());
     expect(ziel.querySelector(".reiter-links.reiter-zu")).not.toBeNull();
     await act(async () => {
       tafelReiter.nimm({ art: "tafel", tafel: "T1", titel: "Gitter" });
@@ -123,7 +126,7 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
     // On Einstellungen (expanded), opening a large tafel clears Einstellungen's active mark.
     await act(async () => tafelReiter.setzeOffen(false));
     await zeige("einstellungen");
-    await act(async () => knopf("Verlauf ausklappen").click());
+    await act(async () => knopf("Tutor-Verlauf ausklappen").click());
     expect(knopf("Einstellungen").getAttribute("aria-current")).toBe("page");
     await act(async () => tafelReiter.setzeOffen(true));
     expect(knopf("Einstellungen").getAttribute("aria-current")).toBeNull();

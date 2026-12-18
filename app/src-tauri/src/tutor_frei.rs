@@ -454,7 +454,9 @@ type Abbruch = tokio::sync::watch::Receiver<()>;
 /// It listens for its own stop before it waits, so a third question meanwhile is heard (audit
 /// 0.6, 26). A question from a chat already left behind (`frei_stand` moved on) is dropped.
 async fn antreten(tutor: &TutorState) -> (Runde<'_>, Option<String>, Abbruch) {
-    if let Ok(runde) = tutor.frei_runde.try_lock() {
+    if let Ok(mut runde) = tutor.frei_runde.try_lock() {
+        // Clear any leftover entry from an earlier failed turn when no turn is running.
+        *runde = None;
         return (runde, None, tutor.frei_abbruch.subscribe());
     }
     tutor.frei_abbrechen();
@@ -1381,7 +1383,7 @@ pub(crate) async fn frage_runde_mit_bildern(
         e.warnungen
             .insert(0, format!("Weiter mit {}: {grund}", info.name));
     }
-    if ergebnis.is_ok() {
+    if ergebnis.as_ref().err().map(String::as_str) != Some(ABGEBROCHEN) {
         *runde = None;
     }
     // Z4-K, item 5: a new plan proposal on a board with a running lesson hides the old plan from
@@ -1900,21 +1902,24 @@ pub(crate) fn verlasse(tutor: &TutorState, vault: &Vault) -> Result<(), String> 
     Ok(())
 }
 
-/// "Neuer Chat": the old one is in the log, memory starts empty.
+pub(crate) fn frei_leeren_mit(tutor: &TutorState, vault: Option<&Vault>) -> Result<(), String> {
+    match vault {
+        Some(vault) => verlasse(tutor, vault)?,
+        // Without a vault there is nothing to keep.
+        None => tutor.vergiss_frei(),
+    }
+    tutor.frei_abbrechen();
+    Ok(())
+}
+
+/// "Neuer Chat": the old one is in the log, memory starts empty, and any running turn is aborted.
 #[tauri::command]
 pub async fn tutor_frei_leeren(
     state: State<'_, AppState>,
     tutor: State<'_, TutorState>,
 ) -> Result<(), String> {
-    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    match aktueller_vault(&state) {
-        Ok(vault) => verlasse(&tutor, &vault),
-        // Without a vault there is nothing to keep.
-        Err(_) => {
-            tutor.vergiss_frei();
-            Ok(())
-        }
-    }
+    let vault = aktueller_vault(&state).ok();
+    frei_leeren_mit(&tutor, vault.as_ref())
 }
 
 fn chat_id(id: &str) -> Result<Id, String> {
@@ -3606,5 +3611,56 @@ mod tests {
         puls();
         puls();
         assert_eq!(gesendet.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn antreten_clears_stale_runde_and_recovers_after_busy_error() {
+        let t = TutorState::default();
+        tauri::async_runtime::block_on(async {
+            // Simulate a previous turn that left a stale question in `frei_runde`.
+            let s = stand(&t);
+            *t.frei_runde.lock().await = Some((s, "Veraltete Frage".into()));
+            // Another operation holds the panel slot -> busy error ("Der Tutor antwortet noch. Einen Moment.").
+            let fremd = t.panel.belege().unwrap();
+            {
+                let (runde, bitte, _) = antreten(&t).await;
+                assert_eq!(bitte, None);
+                assert!(
+                    runde.is_none(),
+                    "fast-path antreten must clear stale frei_runde"
+                );
+                let err = t.panel.belege().err().expect("busy").to_string();
+                assert_eq!(err, "Der Tutor antwortet noch. Einen Moment.");
+            }
+            // Once the other operation releases the panel slot, the next prompt succeeds cleanly.
+            drop(fremd);
+            let (mut runde, bitte, _) = antreten(&t).await;
+            assert_eq!(bitte, None);
+            let _belegt = t
+                .panel
+                .belege()
+                .expect("next turn must acquire panel cleanly");
+            *runde = Some((s, "Neue Frage".into()));
+        });
+    }
+
+    #[test]
+    fn frei_leeren_mit_works_while_tutor_turn_is_running_and_aborts_it() {
+        let (_d, v) = vault();
+        let t = TutorState::default();
+        tauri::async_runtime::block_on(async {
+            let alter_stand = stand(&t);
+            let (mut runde, _, abbruch) = antreten(&t).await;
+            *runde = Some((alter_stand, "Laufende Frage".into()));
+            let _belegt = t.panel.belege().unwrap();
+
+            frei_leeren_mit(&t, Some(&v)).expect("Neuer Chat must not fail with busy error");
+            assert_ne!(stand(&t), alter_stand);
+            assert!(
+                abbruch.has_changed().unwrap(),
+                "Neuer Chat must abort any running foreground tutor turn"
+            );
+            assert_eq!(offen(&t), 0);
+        });
     }
 }

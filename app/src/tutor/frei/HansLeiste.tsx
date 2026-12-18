@@ -207,6 +207,7 @@ function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean, sprac
 }
 
 const STIFT_FRAGE = "Schau, was ich geschrieben habe.";
+const FELD_MAX_HOEHE = 180;
 
 /** Detects whether a finished tutor reply asks to open or close the temporary Tafel above the chat (KT1830). */
 export function tafelAktionAusAntwort(text: string): "oeffnen" | "schliessen" | null {
@@ -565,6 +566,25 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     verlaufListe.current.scrollTop = verlaufListe.current.scrollHeight;
   }, [voll, zeigeKarte, stand?.verlauf.length, z.live, c.satz]);
 
+  useLayoutEffect(() => {
+    const el = feld.current;
+    if (!el) return;
+    if (!eingabe) {
+      el.style.height = "";
+      el.style.overflowY = "hidden";
+      return;
+    }
+    el.style.height = "auto";
+    const inhalt = el.scrollHeight;
+    if (inhalt > 0) {
+      el.style.height = `${Math.min(inhalt, FELD_MAX_HOEHE)}px`;
+      el.style.overflowY = inhalt > FELD_MAX_HOEHE ? "auto" : "hidden";
+    } else {
+      el.style.height = "";
+      el.style.overflowY = "hidden";
+    }
+  }, [eingabe, spalte, spaltenBreite, dateienSpalteZu]);
+
   const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache });
   ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache };
   /** Pauses active board playback and silences the voice when the learner types or sends a message (AB1). */
@@ -581,9 +601,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     return freiSteuerung.frage(text, kennung ? { ...k, bezug: kennung } : k).then((ok) => {
       if (ok && stift) merkeStricheGesendet(stift.brettId, stift.ids);
       if (ok && kennung) vorlage.current = null;
-      if (!ok) setEingabe((jetzt) => jetzt || text);
+      if (!ok && !freiSteuerung.laeuft()) setEingabe((jetzt) => jetzt || text);
       return ok;
     });
+  }
+  function neuerChat() {
+    setEingabe("");
+    setHinweis(null);
+    void freiSteuerung.leeren();
+    feld.current?.focus();
   }
   useEffect(() => {
     if (belegt) return;
@@ -900,6 +926,16 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             )}
             <button
               type="button"
+              className="hans-neu-chat"
+              data-testid="tutor-neuer-chat"
+              title={t("Neuen Tutor-Chat starten", "Start a new tutor chat")}
+              disabled={laeuft}
+              onClick={neuerChat}
+            >
+              {t("Neuer Chat", "New chat")}
+            </button>
+            <button
+              type="button"
               title={t("Einklappen", "Collapse")}
               aria-expanded={true}
               onClick={() => {
@@ -1028,6 +1064,18 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 {t("Tafel", "Board")}
               </button>
             )}
+            {!zeigeKarte && verlauf.length > 0 && (
+              <button
+                type="button"
+                className="hans-neu-chat"
+                data-testid="tutor-neuer-chat"
+                title={t("Neuen Tutor-Chat starten", "Start a new tutor chat")}
+                disabled={laeuft}
+                onClick={neuerChat}
+              >
+                {t("Neuer Chat", "New chat")}
+              </button>
+            )}
             <Steckplatz platz="ueber" ansicht={ansicht} />
           </div>
           {/* How long he will think nobody knows: the bar runs, it does not fill. */}
@@ -1141,7 +1189,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               <Steckplatz platz="links" ansicht={ansicht} />
               <textarea
                 ref={feld}
-                rows={Math.min(4, eingabe.split("\n").length)}
+                rows={1}
                 value={eingabe}
                 role="combobox"
                 aria-expanded={liste.length > 0}

@@ -172,22 +172,40 @@ export function Shell({ inhalt, start = "heute" }: Props) {
   }, [z.fokus]);
 
   useEffect(() => {
+    // Feedback shortcut runs in capture phase so open context menus or editors cannot swallow it (#2402).
+    function onFeedbackKey(e: KeyboardEvent) {
+      if (e.repeat) return;
+      const aktion = aktionFuer(e);
+      if (aktion?.art !== "feedback") return;
+      const neu = wendeAn(aktion, zRef.current);
+      if (!neu) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (document.querySelector('[role="menu"]:not([hidden])')) {
+        document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      }
+      setZ(neu);
+    }
     function onKey(e: KeyboardEvent) {
       // A view that consumed the key (e.g. Esc in a text field) has the last word.
       // Held keys would toggle focus mode back and forth. Modal dialogs own global shortcuts (#1765),
-      // except Feedback which must stay reachable everywhere (#1807).
+      // except Feedback which is handled above in capture phase (#1807, #2402).
       if (e.defaultPrevented || e.repeat) return;
       const aktion = aktionFuer(e);
-      if (!aktion) return;
-      if (obersterDialog() && aktion.art !== "feedback") return;
+      if (!aktion || aktion.art === "feedback") return;
+      if (obersterDialog()) return;
       const neu = wendeAn(aktion, zRef.current);
       if (!neu) return;
       e.preventDefault();
       if (aktion.art === "wechsler") notizWechsler.oeffne();
       else setZ(neu);
     }
+    window.addEventListener("keydown", onFeedbackKey, { capture: true });
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onFeedbackKey, { capture: true });
+      window.removeEventListener("keydown", onKey);
+    };
   }, []);
 
   // Setting `location.hash` to a settings or Bau page opens that place; which page is shown is up
