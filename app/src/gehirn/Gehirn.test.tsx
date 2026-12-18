@@ -3,12 +3,14 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChronikEintrag } from "../../../typen/ChronikEintrag";
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import type { GehirnVerweis } from "../../../typen/GehirnVerweis";
-import { gehirnAnsicht, gehirnQuelleOeffnen, gehirnSchrittOeffnen } from "../api";
+import { gehirnAnsicht, gehirnChronik, gehirnQuelleOeffnen, gehirnSchrittOeffnen } from "../api";
 import { ansichtCache } from "../layout/ansichtCache";
 import { NavigationKontext, NotizNavigationKontext, type Navigation } from "../layout/navigation";
 import { VaultContext } from "../vault";
+import { Chronik } from "./Chronik";
 import { Gehirn } from "./Gehirn";
 import { ansicht, FACH1, FACH2, knoten } from "./testdaten";
 
@@ -17,6 +19,7 @@ const daten = vi.hoisted(() => ({ aktuell: null as unknown }));
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   gehirnAnsicht: vi.fn(async () => daten.aktuell),
+  gehirnChronik: vi.fn(async () => []),
   gehirnSchrittOeffnen: vi.fn(async () => true),
   gehirnQuelleOeffnen: vi.fn(async () => {}),
 }));
@@ -537,5 +540,76 @@ describe("Gehirn", () => {
     });
     await warte();
     expect(knotenIds().sort()).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("updates Chronik when switching to a previously cached vault and shows errors on an uncached vault (#2408)", async () => {
+    const eintrag = (titel: string): ChronikEintrag => ({
+      t: "2026-12-18T10:00:00Z",
+      art: "lektion",
+      titel,
+      anzahl: 1,
+      aktion: null,
+      wer: null,
+      ziel: { art: "keins" },
+    });
+    const datenA = [eintrag("Eintrag Vault A")];
+    const datenB = [eintrag("Eintrag Vault B")];
+    ansichtCache.speichere("gehirn-chronik:C:/vault-b", datenB);
+
+    const renderChronik = async (vaultRoot: string) => {
+      await act(async () => {
+        root.render(
+          <VaultContext.Provider
+            value={{ vault: { root: vaultRoot, id: vaultRoot, schema: 1, device: "pc", devices: [], stats: {} }, wechsle: () => {}, fehler: null }}
+          >
+            <Chronik onZiel={() => {}} />
+          </VaultContext.Provider>,
+        );
+      });
+      await warte();
+    };
+
+    vi.mocked(gehirnChronik).mockResolvedValueOnce(datenA);
+    await renderChronik("C:/vault-a");
+    expect(ziel.textContent).toContain("Eintrag Vault A");
+
+    // Switching to already-cached Vault B whose refresh returns unchanged data must show Vault B, not Vault A.
+    vi.mocked(gehirnChronik).mockResolvedValueOnce([eintrag("Eintrag Vault B")]);
+    await renderChronik("C:/vault-b");
+    expect(ziel.textContent).toContain("Eintrag Vault B");
+    expect(ziel.textContent).not.toContain("Eintrag Vault A");
+
+    // Switching to an uncached vault whose load fails immediately must show the error, not hang in loading.
+    vi.mocked(gehirnChronik).mockRejectedValueOnce("Chronik-Fehler");
+    await renderChronik("C:/vault-c");
+    expect(ziel.textContent).toContain("Chronik-Fehler");
+    expect(ziel.textContent).not.toContain("Wird gelesen");
+  });
+
+  it("shows an error instead of hanging in loading when switching Gehirn to an uncached vault whose load fails (#2408)", async () => {
+    const renderMitVault = async (vaultRoot: string) => {
+      await act(async () => {
+        root.render(
+          <VaultContext.Provider
+            value={{ vault: { root: vaultRoot, id: vaultRoot, schema: 1, device: "pc", devices: [], stats: {} }, wechsle: () => {}, fehler: null }}
+          >
+            <NavigationKontext.Provider value={nav}>
+              <NotizNavigationKontext.Provider value={{ oeffneNotiz, notizZiel: null }}>
+                <Gehirn />
+              </NotizNavigationKontext.Provider>
+            </NavigationKontext.Provider>
+          </VaultContext.Provider>,
+        );
+      });
+      await warte();
+    };
+
+    await renderMitVault("C:/vault-a");
+    expect(knotenIds().sort()).toEqual(["a", "b", "c", "d"]);
+
+    vi.mocked(gehirnAnsicht).mockRejectedValueOnce("Vault B kaputt");
+    await renderMitVault("C:/vault-b");
+    expect(ziel.querySelector('[role="alert"]')?.textContent).toContain("Vault B kaputt");
+    expect(ziel.textContent).not.toContain("Gehirn wird geladen");
   });
 });

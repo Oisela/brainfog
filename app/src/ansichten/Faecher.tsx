@@ -1262,8 +1262,6 @@ export function Faecher() {
   useNachVerlauf(() => setStand((n) => n + 1));
   const [lektionen, setLektionen] = useState<readonly LektionKurz[]>(() => ansichtCache.lies<readonly LektionKurz[]>(lektionenKey) ?? []);
   const letzterVault = useRef(vault.root);
-  const hatDatenRef = useRef(daten !== null);
-  hatDatenRef.current = daten !== null;
 
   useEffect(() => {
     let aktuell = true;
@@ -1301,31 +1299,30 @@ export function Faecher() {
 
   useEffect(() => {
     let aktuell = true;
+    const gecacht = ansichtCache.lies<FaecherCacheEintrag>(cacheKey);
     if (letzterVault.current !== vault.root) {
       letzterVault.current = vault.root;
-      const gecacht = ansichtCache.lies<FaecherCacheEintrag>(cacheKey);
       setDaten(gecacht?.daten ?? null);
       setBewegt(gecacht?.bewegt ?? []);
       setOrdnerCortexe(gecacht?.ordnerCortexe ?? []);
       setLektionen(ansichtCache.lies<readonly LektionKurz[]>(lektionenKey) ?? []);
     }
     setFehler(null);
+    const hatStartDaten = gecacht !== undefined;
     Promise.all([faecherUebersicht(), wirkungen(WIRKUNG_TAGE), ladeOrdnerCortexe()])
       .then(([u, w, o]) => {
         if (!aktuell) return;
-        const { geaendert, wert } = ansichtCache.speichere<FaecherCacheEintrag>(cacheKey, {
+        const { wert } = ansichtCache.speichere<FaecherCacheEintrag>(cacheKey, {
           daten: u,
           bewegt: w,
           ordnerCortexe: o,
         });
-        if (geaendert || !hatDatenRef.current) {
-          setDaten(wert.daten);
-          setBewegt(wert.bewegt);
-          setOrdnerCortexe(wert.ordnerCortexe);
-        }
+        setDaten((alt) => (alt === wert.daten ? alt : wert.daten));
+        setBewegt((alt) => (alt === wert.bewegt ? alt : wert.bewegt));
+        setOrdnerCortexe((alt) => (alt === wert.ordnerCortexe ? alt : wert.ordnerCortexe));
       })
       .catch((e) => {
-        if (aktuell && !hatDatenRef.current) setFehler(String(e));
+        if (aktuell && !hatStartDaten) setFehler(String(e));
       });
     return () => {
       aktuell = false;

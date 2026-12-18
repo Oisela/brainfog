@@ -37,19 +37,25 @@ export function Chronik({ onZiel, jetzt = new Date() }: { onZiel: (z: ChronikZie
   const cacheKey = `gehirn-chronik:${vaultRoot}`;
   const [liste, setListe] = useState<ChronikEintrag[] | null>(() => ansichtCache.lies<ChronikEintrag[]>(cacheKey) ?? null);
   const [fehler, setFehler] = useState<string | null>(null);
-  const hatListeRef = useRef(liste !== null);
-  hatListeRef.current = liste !== null;
+  const letzterKey = useRef(cacheKey);
 
   useEffect(() => {
     let aktuell = true;
+    const gecacht = ansichtCache.lies<ChronikEintrag[]>(cacheKey) ?? null;
+    if (letzterKey.current !== cacheKey) {
+      letzterKey.current = cacheKey;
+      setListe(gecacht);
+    }
+    setFehler(null);
+    const hatStartDaten = gecacht !== null;
     gehirnChronik().then(
       (l) => {
         if (!aktuell) return;
-        const { geaendert, wert } = ansichtCache.speichere(cacheKey, l);
-        if (geaendert || !hatListeRef.current) setListe(wert);
+        const { wert } = ansichtCache.speichere(cacheKey, l);
+        setListe((alt) => (alt === wert ? alt : wert));
       },
       (e) => {
-        if (aktuell && !hatListeRef.current) setFehler(String(e));
+        if (aktuell && !hatStartDaten) setFehler(String(e));
       },
     );
     return () => {

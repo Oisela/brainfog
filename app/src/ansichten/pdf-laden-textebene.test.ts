@@ -85,6 +85,7 @@ it("builds a page's text layer from the stream, piece by piece and off the page,
   // Measured on a 485-page script: the whole text of a dense page (1300 runs) in one go blocked the
   // app 0.4 to 0.65 s per page drawn; pdf.js works a stream off between the worker's messages.
   expect(textQuellen).toEqual([strom]);
+  expect(page.streamTextContent).toHaveBeenCalledWith({ includeMarkedContent: true });
   expect(page.getTextContent).not.toHaveBeenCalled();
   // On the page while it grows, the browser would lay out and paint the whole layer with every piece.
   expect(beimAufbau).toEqual([null]);
@@ -181,5 +182,56 @@ it("aligns textLayer scale, userUnit, canvas transform and selection state at DP
     config.rotation = 0;
     config.userUnit = 1;
     Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: altDpr });
+  }
+});
+
+it("skips moving endOfContent during selectionchange on Chromium >= 148 (#2409)", async () => {
+  const altUa = Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent");
+  const setzeUa = (ua: string) =>
+    Object.defineProperty(Navigator.prototype, "userAgent", { configurable: true, get: () => ua });
+
+  const pruefe = async (ua: string) => {
+    setzeUa(ua);
+    const blatt = document.createElement("div");
+    blatt.className = "pdf-blatt";
+    document.body.append(blatt);
+    const canvas = blatt.appendChild(document.createElement("canvas"));
+    const d = await ladePdf(new ArrayBuffer(1));
+    await d.zeichne(1, canvas, 200);
+    const textLayer = blatt.querySelector<HTMLElement>(".textLayer")!;
+    const ende = textLayer.querySelector<HTMLElement>(".endOfContent")!;
+    const spanA = document.createElement("span");
+    spanA.textContent = "alpha";
+    const spanB = document.createElement("span");
+    spanB.textContent = "beta";
+    textLayer.insertBefore(spanA, ende);
+    textLayer.insertBefore(spanB, ende);
+
+    const range = document.createRange();
+    range.setStart(spanA.firstChild!, 0);
+    range.setEnd(spanA.firstChild!, 5);
+    const sel = document.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+
+    const verschoben = textLayer.lastChild !== ende;
+    const hatSelecting = textLayer.classList.contains("selecting");
+    sel.removeAllRanges();
+    d.schliesse();
+    blatt.remove();
+    return { verschoben, hatSelecting };
+  };
+
+  try {
+    const modern = await pruefe("Mozilla/5.0 Chrome/148.0.0.0 Safari/537.36");
+    expect(modern.hatSelecting).toBe(true);
+    expect(modern.verschoben).toBe(false);
+
+    const aelter = await pruefe("Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36");
+    expect(aelter.hatSelecting).toBe(true);
+    expect(aelter.verschoben).toBe(true);
+  } finally {
+    if (altUa) Object.defineProperty(Navigator.prototype, "userAgent", altUa);
   }
 });

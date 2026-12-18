@@ -30,7 +30,8 @@ vi.mock("../lernen/AppletBuehne", () => ({
 const appletDaten = vi.hoisted(() => ({ liste: [] as AppletZeile[] }));
 const anschauenDaten = vi.hoisted(() => ({ liste: [] as AnschauenThema[], gezeigt: [] as [string, string][] }));
 const leseDaten = vi.hoisted(() => ({ plan: null as unknown, fehler: null as string | null }));
-vi.mock("../vault", () => ({ useVault: () => ({ vault: { root: "test" } }) }));
+const vaultDaten = vi.hoisted(() => ({ root: "test" }));
+vi.mock("../vault", () => ({ useVault: () => ({ vault: { root: vaultDaten.root } }) }));
 vi.mock("../cortex/befehle", async (original) => ({
   ...(await original<typeof import("../cortex/befehle")>()),
   cortexThemen: vi.fn(async (id: string) => ({
@@ -1138,5 +1139,30 @@ describe("Welle 9A: fachFarbe WCAG-AA, Themen-Überblick & Aufgabensprung (#1759
     await act(async () => {});
     expect(neu.wurzel.textContent).toContain("T3");
     await neu.ende();
+  });
+
+  it("shows an error instead of hanging in loading when switching Cortex to an uncached vault whose load fails (#2408)", async () => {
+    ansichtCache.leere();
+    vaultDaten.root = "vault-a";
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    const root = createRoot(wurzel);
+    try {
+      await act(async () => root.render(<Faecher />));
+      await act(async () => {});
+      expect(wurzel.textContent).toContain("E4");
+
+      vaultDaten.root = "vault-b";
+      vi.mocked(faecherUebersicht).mockRejectedValueOnce("Vault B unlesbar");
+      await act(async () => root.render(<Faecher />));
+      await act(async () => {});
+      expect(wurzel.textContent).toContain("Vault B unlesbar");
+      expect(wurzel.textContent).not.toContain("Fächer werden gelesen");
+    } finally {
+      vaultDaten.root = "test";
+      await act(async () => root.unmount());
+      wurzel.remove();
+    }
   });
 });

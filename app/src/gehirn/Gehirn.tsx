@@ -106,8 +106,6 @@ export function Gehirn() {
   const flaeche = useRef<HTMLDivElement>(null);
   const filterWrap = useRef<HTMLDivElement>(null);
   const letzterKey = useRef(cacheKey);
-  const hatDatenRef = useRef(daten !== null);
-  hatDatenRef.current = daten !== null;
 
   useEffect(() => {
     if (!filterOffen) return;
@@ -127,22 +125,24 @@ export function Gehirn() {
 
   useEffect(() => {
     let aktuell = true;
+    const gecacht = ansichtCache.lies<GehirnAnsicht>(cacheKey) ?? null;
     if (letzterKey.current !== cacheKey) {
       letzterKey.current = cacheKey;
-      setDaten(ansichtCache.lies<GehirnAnsicht>(cacheKey) ?? null);
+      setDaten(gecacht);
       setAuswahl(null);
       setOhneThemaOffen(false);
       setThemaFehler(null);
     }
     setFehler(null);
+    const hatStartDaten = gecacht !== null;
     gehirnAnsicht().then(
       (a) => {
         if (!aktuell) return;
-        const { geaendert, wert } = ansichtCache.speichere(cacheKey, a);
-        if (geaendert || !hatDatenRef.current) setDaten(wert);
+        const { wert } = ansichtCache.speichere(cacheKey, a);
+        setDaten((alt) => (alt === wert ? alt : wert));
       },
       (e) => {
-        if (aktuell && !hatDatenRef.current) setFehler(String(e));
+        if (aktuell && !hatStartDaten) setFehler(String(e));
       },
     );
     return () => {

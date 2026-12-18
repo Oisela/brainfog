@@ -237,6 +237,16 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
   let manager: InstanceType<PdfJs["AnnotationEditorUIManager"]> | null = null;
   let letzterMassstab = 0;
 
+  function istFirefoxOderModernesChromium(): boolean {
+    if (typeof navigator === "undefined") return false;
+    if (/\bFirefox\//.test(navigator.userAgent)) return true;
+    const uaDaten = (navigator as Navigator & { userAgentData?: { brands?: readonly { brand: string; version: string }[] } }).userAgentData;
+    const version =
+      uaDaten?.brands?.find(({ brand }) => brand === "Chromium")?.version ??
+      /\bChrome\/(\d+)\b/.exec(navigator.userAgent)?.[1];
+    return !!version && Number.parseInt(version, 10) >= 148;
+  }
+
   /**
    * Mirrors pdf.js's TextLayerBuilder selection handling so dragging across whitespace between
    * absolute-positioned text spans never snaps the selection to the start/end of the page (#2409).
@@ -246,7 +256,7 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
     const { signal } = abbruch;
     let zeigerUnten = false;
     let vorherRange: Range | null = null;
-    const istFirefox = typeof navigator !== "undefined" && /\bFirefox\//.test(navigator.userAgent);
+    const ueberspringeEndeVerschiebung = istFirefoxOderModernesChromium();
 
     const zurueck = () => {
       if (ende.parentNode !== textDiv || textDiv.lastChild !== ende) textDiv.append(ende);
@@ -289,7 +299,7 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
         return;
       }
       textDiv.classList.add("selecting");
-      if (istFirefox) return;
+      if (ueberspringeEndeVerschiebung) return;
       const range = sel.getRangeAt(0);
       let startGeaendert = false;
       if (vorherRange !== null) {
@@ -395,7 +405,7 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
     textDiv.className = "textLayer";
     const textLayer = new pdfjs.TextLayer({
       // As a stream the text comes in small pieces: all of a dense page (1300 runs) at once blocks the app for half a second (0.8, F8).
-      textContentSource: page.streamTextContent({ includeMarkedContent: true, disableNormalization: true }),
+      textContentSource: page.streamTextContent({ includeMarkedContent: true }),
       container: textDiv,
       viewport,
     });
