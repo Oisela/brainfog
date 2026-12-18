@@ -218,15 +218,32 @@ pub enum Ziel {
     Datei(String),
 }
 
-/// Normalizes a relative `.md` path (`\` -> `/`, no leading `/` or `./`, no `..` or `\0`).
+/// Normalizes a relative `.md` path (`\` -> `/`, strips `./`, rejects absolute paths,
+/// Windows drive prefixes, `..`, and `\0`).
 pub fn pfad_normieren(pfad: &str) -> Result<String> {
-    let roh = pfad.trim().replace('\\', "/");
+    let getrimmt = pfad.trim();
+    if getrimmt.is_empty() || getrimmt.contains('\0') {
+        return Err(Error::Rejected(format!("Ungültiger Dateipfad: {pfad}")));
+    }
+    let roh = getrimmt.replace('\\', "/");
+    if roh.starts_with('/')
+        || std::path::Path::new(getrimmt).components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::Prefix(_)
+                    | std::path::Component::RootDir
+                    | std::path::Component::ParentDir
+            )
+        })
+    {
+        return Err(Error::Rejected(format!("Ungültiger Dateipfad: {pfad}")));
+    }
     let mut teile = Vec::new();
     for seg in roh.split('/') {
         if seg.is_empty() || seg == "." {
             continue;
         }
-        if seg == ".." || seg.contains('\0') {
+        if seg == ".." || (teile.is_empty() && seg.contains(':')) {
             return Err(Error::Rejected(format!("Ungültiger Dateipfad: {pfad}")));
         }
         teile.push(seg);
@@ -784,9 +801,10 @@ fn ziel_text(vault: &Vault, ziel: &Ziel, text: Option<&str>) -> Result<(String, 
     match ziel {
         Ziel::Notiz(notiz) => notiz_text(vault, *notiz),
         Ziel::Datei(pfad) => {
-            let roh = std::fs::read_to_string(vault.path(pfad)).map_err(|_| {
+            let norm = pfad_normieren(pfad)?;
+            let roh = std::fs::read_to_string(vault.path(&norm)).map_err(|_| {
                 Error::Rejected(format!(
-                    "Text für Datei {pfad} nicht verfügbar; bitte Editor-Text mitgeben."
+                    "Text für Datei {norm} nicht verfügbar; bitte Editor-Text mitgeben."
                 ))
             })?;
             let t = roh.replace("\r\n", "\n");

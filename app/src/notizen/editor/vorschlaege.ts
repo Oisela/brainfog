@@ -17,6 +17,7 @@ import {
   type DecorationSet,
   type Tooltip,
 } from "@codemirror/view";
+import { istKommentarTaste } from "../../layout/tastatur";
 import { formelTeile, renderFormel } from "../../markdown/render";
 
 /** One open suggestion or comment with its place in the text of a snapshot (UTF-16, as JS counts). */
@@ -79,7 +80,7 @@ export interface VorschlagSteuerung {
   /** Puts the text of `anwenden` back, as a new step: the learner may have typed since. */
   zuruecknehmen(r: Rueckweg): boolean;
   setzeAktionen(a: VorschlagAktionen | null): void;
-  /** Callback for the AltGr-safe `Ctrl+Alt+M` comment shortcut inside the editor. */
+  /** Callback for the AltGr-safe `Alt+C` comment shortcut inside the editor. */
   setzeKuerzel(f: (() => void) | null): void;
   /** Called after every change of the text and when an editor comes or goes. */
   beiAenderung(f: () => void): () => void;
@@ -89,12 +90,7 @@ export interface VorschlagSteuerung {
   waehle(id: string | null): void;
 }
 
-/** True only for a genuine `Ctrl+Alt+M` shortcut (never AltGr+M / `µ` on European keyboards). */
-export function istKommentarKuerzel(e: KeyboardEvent): boolean {
-  if (!e.ctrlKey || !e.altKey || e.metaKey || e.shiftKey) return false;
-  if (e.getModifierState?.("AltGraph")) return false;
-  return e.key.toLowerCase() === "m";
-}
+export { istKommentarTaste as istKommentarKuerzel };
 
 // Enough for a long pause in typing; a snapshot older than that is simply asked for again.
 const MAX_AENDERUNGEN = 500;
@@ -225,14 +221,14 @@ const aussehen = EditorView.baseTheme({
     cursor: "pointer",
   },
   ".cm-vorschlag-kommentar": {
-    backgroundColor: "color-mix(in srgb, #f5c542 28%, transparent)",
-    borderBottom: "2px solid color-mix(in srgb, #d49b00 60%, transparent)",
+    backgroundColor: "color-mix(in srgb, var(--pdf-marke) 28%, transparent)",
+    borderBottom: "2px solid color-mix(in srgb, var(--farbe-hilfe) 60%, transparent)",
     borderRadius: "2px",
     cursor: "pointer",
   },
   ".cm-vorschlag-kommentar.cm-vorschlag-aktiv, .cm-vorschlag-entwurf": {
-    backgroundColor: "color-mix(in srgb, #f5c542 52%, transparent)",
-    outline: "1px solid color-mix(in srgb, #c28700 80%, transparent)",
+    backgroundColor: "color-mix(in srgb, var(--pdf-marke) 50%, transparent)",
+    outline: "1px solid color-mix(in srgb, var(--farbe-hilfe) 80%, transparent)",
     borderRadius: "var(--r-xs)",
   },
   ".cm-vorschlag-aktiv": { outline: "1px solid var(--accent)", borderRadius: "var(--r-xs)" },
@@ -349,7 +345,7 @@ export function vorschlagSteuerung(): VorschlagSteuerung {
       return false;
     },
     keydown(e) {
-      if (kuerzel && istKommentarKuerzel(e)) {
+      if (kuerzel && istKommentarTaste(e)) {
         e.preventDefault();
         kuerzel();
         return true;

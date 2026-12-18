@@ -239,7 +239,7 @@ export function FeedbackSymbol() {
               type="button"
               className="feedback-auswahl-symbol"
               aria-label="Kommentieren"
-              title="Kommentieren (Strg+Alt+M)"
+              title="Kommentieren (Alt+C)"
               onClick={() => {
                 aktionen.kommentieren?.();
                 schliesseAuswahl();

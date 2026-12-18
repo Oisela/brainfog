@@ -18,11 +18,8 @@ fn id_von(text: &str) -> Result<Id, String> {
 
 fn ziel_von(text: &str) -> Result<Ziel, String> {
     let t = text.trim();
-    if let Ok(id) = t.parse::<Id>() {
-        return Ok(Ziel::Notiz(id));
-    }
-    if t.to_ascii_lowercase().ends_with(".md") {
-        return Ziel::datei(t).map_err(fehler);
+    if t.parse::<Id>().is_ok() || t.to_ascii_lowercase().ends_with(".md") {
+        return Ziel::aus_schluessel(t).map_err(fehler);
     }
     Err(format!("Ungültige ID: {text}"))
 }

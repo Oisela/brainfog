@@ -574,6 +574,15 @@ fn ziel_pfad_normierung_weist_ungueltige_pfade_ab_und_trennt_ids() {
         "   ",
         "../geheim.md",
         "a/../b.md",
+        "/etc/x.md",
+        "  /etc/x.md",
+        "\\etc\\x.md",
+        "//server/share/x.md",
+        "\\\\server\\share\\x.md",
+        "C:\\geheim\\x.md",
+        "C:/geheim/x.md",
+        "C:geheim.md",
+        "file:///etc/x.md",
         "bild.png",
         "kaputt",
         "a\0b.md",
@@ -583,4 +592,9 @@ fn ziel_pfad_normierung_weist_ungueltige_pfade_ab_und_trennt_ids() {
             "{schlecht:?} sollte abgelehnt werden"
         );
     }
+
+    // Even direct construction of Ziel::Datei cannot escape the vault when reading from disk.
+    let (_d, v, _) = vault_mit_notiz(TEXT);
+    assert!(liste_fuer(&v, &Ziel::Datei("C:\\geheim\\x.md".into()), None).is_err());
+    assert!(liste_fuer(&v, &Ziel::Datei("/etc/passwd.md".into()), None).is_err());
 }

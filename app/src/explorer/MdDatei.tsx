@@ -141,7 +141,8 @@ export function MdDatei({
     },
   );
   const kommentarSteuerung = useMemo(() => vorschlagSteuerung(), [datei.kennung]);
-  const kommentarZiel = `${vault}/${datei.pfad}`;
+  // Hang comments on the file's fixed ID (like `useSchreibRand` above), so renaming keeps them.
+  const kommentarZiel = datei.kennung;
   const kommentare = useRandkommentare({ notiz: kommentarZiel, steuerung: kommentarSteuerung });
   const alleErweiterungen = useMemo(
     () => (kachel ? undefined : [kommentarSteuerung.erweiterung, ...coach.erweiterungen]),

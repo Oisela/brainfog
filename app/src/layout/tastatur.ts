@@ -77,6 +77,14 @@ export function istMarkeTaste(e: Taste & { code?: string }): boolean {
   return !istAltGr(e) && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && istBuchstabeTaste(e, "k", "KeyK");
 }
 
+/** Alt+C opens a margin comment on the selected text (#2437; AltGr-safe, #2466). */
+export function istKommentarTaste(
+  e: Taste & { code?: string; isComposing?: boolean; defaultPrevented?: boolean },
+): boolean {
+  if (e.isComposing || e.defaultPrevented) return false;
+  return !istAltGr(e) && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && istBuchstabeTaste(e, "c", "KeyC");
+}
+
 /**
  * Global shortcuts. Cmd counts as Ctrl so the app behaves the same on a Mac later.
  * `fokusEnde` is only a fallback: views that use Esc themselves call preventDefault first.

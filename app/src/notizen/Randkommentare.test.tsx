@@ -171,21 +171,26 @@ function baueEditor(doc: string, steuerung: VorschlagSteuerung) {
 }
 
 describe("Randkommentare Hilfsfunktionen", () => {
-  it("erkennt Strg+Alt+M AltGr-sicher und lehnt AltGr+M (µ) ab", () => {
-    const k = (init: KeyboardEventInit & { altGraph?: boolean }) => {
-      const ev = new KeyboardEvent("keydown", init);
+  it("erkennt Alt+C AltGr-sicher und lehnt Ctrl+Alt, AltGraph, Composition und defaultPrevented ab", () => {
+    const k = (init: KeyboardEventInit & { altGraph?: boolean; prevented?: boolean }) => {
+      const ev = new KeyboardEvent("keydown", { ...init, cancelable: true });
+      if (init.prevented) ev.preventDefault();
       Object.defineProperty(ev, "getModifierState", {
         value: (mod: string) => mod === "AltGraph" && Boolean(init.altGraph),
       });
       return ev;
     };
-    expect(istKommentarKuerzel(k({ key: "m", ctrlKey: true, altKey: true }))).toBe(true);
-    expect(istKommentarKuerzel(k({ key: "M", ctrlKey: true, altKey: true }))).toBe(true);
-    // AltGr on German keyboards sets AltGraph and/or produces 'µ'.
-    expect(istKommentarKuerzel(k({ key: "m", ctrlKey: true, altKey: true, altGraph: true }))).toBe(false);
-    expect(istKommentarKuerzel(k({ key: "µ", ctrlKey: true, altKey: true }))).toBe(false);
-    expect(istKommentarKuerzel(k({ key: "m", ctrlKey: true, altKey: true, shiftKey: true }))).toBe(false);
-    expect(istKommentarKuerzel(k({ key: "m", ctrlKey: true }))).toBe(false);
+    expect(istKommentarKuerzel(k({ key: "c", altKey: true }))).toBe(true);
+    expect(istKommentarKuerzel(k({ key: "C", altKey: true }))).toBe(true);
+    expect(istKommentarKuerzel(k({ key: "ç", code: "KeyC", altKey: true }))).toBe(true);
+    // Windows AltGr (Ctrl+Alt), Linux AltGraph (no altKey — see istAltGr), Alt+Shift, Ctrl+Alt+M, IME and prevented events must NOT trigger.
+    expect(istKommentarKuerzel(k({ key: "c", ctrlKey: true, altKey: true }))).toBe(false);
+    expect(istKommentarKuerzel(k({ key: "c", altGraph: true }))).toBe(false);
+    expect(istKommentarKuerzel(k({ key: "c", ctrlKey: true, altKey: true, altGraph: true }))).toBe(false);
+    expect(istKommentarKuerzel(k({ key: "c", altKey: true, shiftKey: true }))).toBe(false);
+    expect(istKommentarKuerzel(k({ key: "m", ctrlKey: true, altKey: true }))).toBe(false);
+    expect(istKommentarKuerzel(k({ key: "c", altKey: true, isComposing: true }))).toBe(false);
+    expect(istKommentarKuerzel(k({ key: "c", altKey: true, prevented: true }))).toBe(false);
   });
 
   it("baut eindeutige Anker mit davor/danach-Kontext bei mehrfachen Vorkommen", () => {
@@ -196,8 +201,9 @@ describe("Randkommentare Hilfsfunktionen", () => {
     expect(a2.text).toBe("Masse");
     expect(a2.davor.length + a2.danach.length).toBeGreaterThan(0);
     expect(findeStelle(text, a2)?.von).toBe(start2);
-    // Too short (< 3 chars).
+    // Too short (< 3 chars) or too long (> 2000 chars).
     expect(baueAnker(text, 0, 2)).toBeNull();
+    expect(baueAnker("a".repeat(2005), 0, 2001)).toBeNull();
   });
 
   it("ordnet Kommentar-Karten auf gleicher Höhe ohne Überlappung an", () => {
@@ -255,11 +261,11 @@ describe("Randkommentare Komponente", () => {
     expect(alle("kommentar-karte")).toHaveLength(1);
     expect(alle("kommentar-karte")[0].textContent).toContain("Einheit Joule ergänzen.");
 
-    // 2. Add a second comment via Ctrl+Alt+M shortcut on "Impuls".
+    // 2. Add a second comment via Alt+C shortcut on "Impuls".
     const iStart = doc.indexOf("Impuls");
     act(() => v.dispatch({ selection: { anchor: iStart, head: iStart + "Impuls".length } }));
     await act(async () => {
-      const ev = new KeyboardEvent("keydown", { key: "m", ctrlKey: true, altKey: true, bubbles: true });
+      const ev = new KeyboardEvent("keydown", { key: "c", altKey: true, bubbles: true, cancelable: true });
       Object.defineProperty(ev, "getModifierState", { value: () => false });
       v.contentDOM.dispatchEvent(ev);
     });
@@ -349,5 +355,43 @@ describe("Randkommentare Komponente", () => {
     await act(async () => schalter.click());
     expect(per("kommentar-rand-panel")).not.toBeNull();
     expect(alle("kommentar-karte")).toHaveLength(1);
+  });
+
+  it("setzt Entwurf, Auswahl und Fehler beim Wechsel des Ziels zurück und öffnet das schmale Panel nicht für Vorschläge", async () => {
+    schmalMock = true;
+    const doc = "Ein Text mit einer Stelle.\n";
+    const steuerung = vorschlagSteuerung();
+    const v = baueEditor(doc, steuerung);
+    const setzeEntwurfSpy = vi.spyOn(steuerung, "setzeEntwurf");
+
+    await act(async () => {
+      root.render(<Randkommentare notiz="vault-a/Eins.md" steuerung={steuerung} />);
+    });
+    await warte();
+
+    // A non-comment (suggestion) ID must not open the narrow comment panel.
+    act(() => {
+      steuerung.zeige(
+        [{ id: "V1", art: "vorschlag", von: 0, bis: 3, ersatz: "Zwei", text: "Test", titel: "Stil" }],
+        steuerung.schnappschuss()!,
+      );
+      steuerung.waehle("V1");
+    });
+    expect(per("kommentar-rand-panel")).toBeNull();
+
+    // Open a draft on target 1, then switch target -> draft/panel reset and setzeEntwurf(null) called.
+    const start = doc.indexOf("Stelle");
+    act(() => v.dispatch({ selection: { anchor: start, head: start + "Stelle".length } }));
+    await act(async () => (per("kommentieren-knopf") as HTMLButtonElement).click());
+    expect(per("kommentar-entwurf")).not.toBeNull();
+
+    setzeEntwurfSpy.mockClear();
+    await act(async () => {
+      root.render(<Randkommentare notiz="vault-a/Zwei.md" steuerung={steuerung} />);
+    });
+    await warte();
+    expect(per("kommentar-entwurf")).toBeNull();
+    expect(per("kommentar-rand-panel")).toBeNull();
+    expect(setzeEntwurfSpy).toHaveBeenCalledWith(null);
   });
 });

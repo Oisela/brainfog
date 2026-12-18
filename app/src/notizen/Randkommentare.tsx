@@ -20,9 +20,11 @@ export { istKommentarKuerzel };
 export const SCHMAL_KOMMENTARE = "(max-width: 900px)";
 
 const MIN_ANKER = 3;
+const MAX_ANKER = 2000;
 const MAX_KONTEXT = 200;
 const NEU_LADEN_MS = 800;
 const KARTE_HOEHE_STD = 112;
+const KARTE_HOEHE_ENTWURF = 150;
 const KARTE_ABSTAND = 12;
 
 function anzahlTreffer(text: string, anker: VorschlagAnker): number {
@@ -48,7 +50,7 @@ export function baueAnker(text: string, von: number, bis: number): VorschlagAnke
   const start = Math.max(0, Math.min(von, bis));
   const ende = Math.min(text.length, Math.max(von, bis));
   const ankerText = text.slice(start, ende);
-  if (ankerText.trim().length < MIN_ANKER) return null;
+  if (ankerText.trim().length < MIN_ANKER || Array.from(ankerText).length > MAX_ANKER) return null;
   const ohne: VorschlagAnker = { text: ankerText, davor: "", danach: "" };
   if (anzahlTreffer(text, ohne) === 1) return ohne;
   for (const k of [20, 50, 100, MAX_KONTEXT]) {
@@ -117,8 +119,22 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
   const frage = useRef(0);
   const gezeigt = useRef<{ liste: string; text: string } | null>(null);
   const kartenRefs = useRef(new Map<string, HTMLElement>());
+  const kommentarIdsRef = useRef(new Set<string>());
   const schmalRef = useRef(schmal);
   schmalRef.current = schmal;
+
+  useEffect(() => {
+    setListe(null);
+    setAktivId(null);
+    setEntwurf(null);
+    setEntwurfText("");
+    setAntwortFuer(null);
+    setAntwortText("");
+    setFehler(null);
+    setSchmalOffen(false);
+    kartenRefs.current.clear();
+    steuerung.setzeEntwurf(null);
+  }, [notiz, steuerung]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -161,7 +177,7 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
     });
     const wegAktiv = steuerung.beiAktiv((id) => {
       setAktivId(id);
-      if (id) {
+      if (id && kommentarIdsRef.current.has(id)) {
         if (schmalRef.current) setSchmalOffen(true);
         requestAnimationFrame(() => {
           kartenRefs.current.get(id)?.scrollIntoView?.({ block: "nearest" });
@@ -190,7 +206,12 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
     if (sel) {
       const anker = baueAnker(sel.text, sel.von, sel.bis);
       if (!anker) {
-        setFehler(`Bitte mindestens ${MIN_ANKER} Zeichen markieren.`);
+        const zuLang = Array.from(sel.text.slice(sel.von, sel.bis)).length > MAX_ANKER;
+        setFehler(
+          zuLang
+            ? `Bitte höchstens ${MAX_ANKER} Zeichen markieren.`
+            : `Bitte mindestens ${MIN_ANKER} Zeichen markieren.`,
+        );
         if (schmalRef.current) setSchmalOffen(true);
         return;
       }
@@ -316,31 +337,29 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
     () => (liste?.eintraege ?? []).filter((e) => e.art === "kommentar"),
     [liste],
   );
+  kommentarIdsRef.current = useMemo(() => new Set(kommentare.map((e) => e.id)), [kommentare]);
   const offene = useMemo(() => kommentare.filter((e) => e.status === "offen"), [kommentare]);
   const veraltete = useMemo(() => kommentare.filter((e) => e.status === "veraltet"), [kommentare]);
   const erledigte = useMemo(() => kommentare.filter((e) => e.status === "erledigt"), [kommentare]);
 
   const hatInhalt = entwurf !== null || kommentare.length > 0 || fehler !== null;
 
-  const positionen = useMemo(() => {
+  const { positionen, buehneHoehe } = useMemo(() => {
     const items: { id: string; zielY: number; hoehe: number }[] = [];
-    if (entwurf) items.push({ id: "__entwurf__", zielY: entwurf.zielY, hoehe: 150 });
+    if (entwurf) items.push({ id: "__entwurf__", zielY: entwurf.zielY, hoehe: KARTE_HOEHE_ENTWURF });
     for (const e of offene) {
       const zielY = e.stelle ? (steuerung.stelleY(e.stelle.von) ?? (e.stelle.zeile - 1) * 24) : 0;
       const hoehe = KARTE_HOEHE_STD + e.antworten.length * 36;
       items.push({ id: e.id, zielY, hoehe });
     }
-    return ordneKarten(items);
-  }, [entwurf, offene, steuerung]);
-
-  const buehneHoehe = useMemo(() => {
+    const pos = ordneKarten(items);
     let max = 0;
-    for (const [id, y] of positionen) {
-      const h = id === "__entwurf__" ? 160 : KARTE_HOEHE_STD + 40;
-      if (y + h > max) max = y + h;
+    for (const item of items) {
+      const y = pos.get(item.id) ?? 0;
+      if (y + item.hoehe > max) max = y + item.hoehe;
     }
-    return max;
-  }, [positionen]);
+    return { positionen: pos, buehneHoehe: max };
+  }, [entwurf, offene, steuerung]);
 
   function karteWaehlen(id: string) {
     setAktivId(id);
@@ -353,7 +372,7 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
         type="button"
         className="klein"
         data-testid="kommentieren-knopf"
-        title="Markierten Text kommentieren (Strg+Alt+M)"
+        title="Markierten Text kommentieren (Alt+C)"
         onMouseDown={(e) => e.preventDefault()}
         onClick={starteKommentar}
       >
