@@ -1,4 +1,48 @@
 {
+  "0.8.46": [
+    {
+      "id": "gemini-sprache-einstellungen-0846",
+      "titel": "Optional: Gemini Transcribe & Fachbegriffe in den Spracheinstellungen",
+      "satz": "Neben dem lokalen Whisper kannst du in den Spracheinstellungen jetzt optional Gemini Transcribe (Batch oder Live) samt eigener Fachbegriffe wählen — inklusive sicherem Rückfall auf lokales Whisper und neuen Kern-Adaptern im Hintergrund.",
+      "ziel": "einstellungen/sprache",
+      "probier": "Öffne Einstellungen › Sprache, schau dir die Transkriptions-Optionen an und hinterlege bei Bedarf eigene Fachbegriffe."
+    },
+    {
+      "id": "whiteboard-tempo-komfort-0846",
+      "titel": "Schnelleres Whiteboard & Kachel-Titel per Doppelklick",
+      "satz": "Whiteboard-Übersicht, Kachel hinzufügen und das Laden von Markdown-Dateien reagieren deutlich schneller; Kachel-Titel benennst du per Doppelklick um, im Dialog legst du Bretter direkt oder ohne Cortex an und „Leeres Whiteboard“ bleibt unabhängig vom laufenden Tutor.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Whiteboard, klicke doppelt auf einen Kachel-Titel zum Umbenennen und lege über „Meine Whiteboards…“ direkt ein neues Brett an."
+    },
+    {
+      "id": "tutor-eingabe-verlauf-0846",
+      "titel": "Mitwachsendes Tutor-Feld & Tutor-Verlauf mit Neuer Chat",
+      "satz": "Das Tutor-Eingabefeld wächst beim Tippen automatisch mit, der Verlauf zeigt sich als „Tutor-Verlauf“ mit „Neuer Chat“-Knopf und sicherem Fehlerfang, und das Feedback-Tastenkürzel greift auch bei geöffnetem Rechtsklick-Menü.",
+      "ziel": "tutor",
+      "probier": "Tippe mehrere Zeilen ins Tutor-Feld und starte im Tutor-Verlauf über „Neuer Chat“ ein frisches Gespräch."
+    },
+    {
+      "id": "explorer-cache-extern-0846",
+      "titel": "Schnellerer Datei-Explorer & extern öffnen",
+      "satz": "Der Dateibaum lädt beim Tab-Wechsel sofort aus dem Cache statt neu, neue Dateien und Ordner erscheinen direkt, „Verlinkt von“ steht ganz unten und per Rechtsklick öffnest du Dateien in einem anderen Programm.",
+      "ziel": "dateien",
+      "probier": "Wechsle kurz aus Dateien weg und wieder zurück und probiere im Rechtsklick-Menü einer Datei „In anderem Programm öffnen“ aus."
+    },
+    {
+      "id": "gehirn-design-cache-pdf-0846",
+      "titel": "Gehirn im neuen Design, Sofort-Cache & präzises PDF-Markieren",
+      "satz": "Die Gehirn-Ansicht trägt jetzt das aktuelle Designsystem, Cortex und Gehirn öffnen sofort aus dem Cache ohne Ladeflackern, und Text-Markierungen im PDF-Viewer treffen genau die gewünschte Stelle.",
+      "ziel": "gehirn",
+      "probier": "Öffne das Gehirn, wechsle kurz in eine andere Ansicht und wieder zurück, und markiere danach eine Zeile in einem PDF."
+    },
+    {
+      "id": "kachel-routing-ace-0846",
+      "titel": "Kachel-Routing über 21 Vorlagen & ACE-Hintergrundprüfung",
+      "satz": "Unter der Haube deckt das Kachel-Routing jetzt alle 21 Vorlagen ab und wird durch eine ACE-Hintergrundprüfung mit G1-Sperre und Wirkungs-Pruning abgesichert.",
+      "ziel": "tutor",
+      "probier": "Starte eine Lektion oder Übung im Tutor; das erweiterte Vorlagen-Routing arbeitet automatisch im Hintergrund mit."
+    }
+  ],
   "0.8.45": [
     {
       "id": "whiteboard-fluessiger-0845",
