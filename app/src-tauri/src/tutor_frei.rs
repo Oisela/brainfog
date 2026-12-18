@@ -20,10 +20,10 @@ use lern_core::steuerung::KlickKarte;
 use lern_core::wobinich;
 use lern_core::{Id, Vault};
 use lern_ki_http::{
-    blatt_lesen, frei_zug, vorbereiten_zug, Anbieter, Austausch, BlattQuelle, Client, Gemini,
-    GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, PanelStand, BLATT_MAX_TOKENS, FREI_MAX_TOKENS,
-    FREI_MAX_VERLAUF, LEHR_AUFWAND, LEHR_MODELL, MAX_BLATT_FOTOS, NEU_ANMELDEN, OHNE_BUDGET,
-    OHNE_KEY, VORBEREITEN_MAX_TOKENS,
+    blatt_lesen, frei_zug_mit_bildern, vorbereiten_zug, Anbieter, Austausch, BlattQuelle, Client,
+    Gemini, GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, PanelStand, BLATT_MAX_TOKENS,
+    FREI_MAX_TOKENS, FREI_MAX_VERLAUF, LEHR_AUFWAND, LEHR_MODELL, MAX_BLATT_FOTOS, NEU_ANMELDEN,
+    OHNE_BUDGET, OHNE_KEY, VORBEREITEN_MAX_TOKENS,
 };
 use lern_mcp::tutor::{blatt_eintragen, TutorKasten, Vorhaben};
 use serde::{Deserialize, Serialize};
@@ -1253,8 +1253,11 @@ pub async fn tutor_frei_frage(
     frage: String,
     kontext: FreiKontext,
     kanal: Channel<TutorStueck>,
+    bilder: Option<Vec<korrektur::BildAnhang>>,
 ) -> Result<FreiErgebnis, String> {
-    frage_runde(
+    let fotos =
+        korrektur::bild_anhaenge_pruefen(&bilder.unwrap_or_default()).map_err(|e| e.to_string())?;
+    frage_runde_mit_bildern(
         app,
         state,
         &tutor,
@@ -1263,6 +1266,7 @@ pub async fn tutor_frei_frage(
         kanal,
         true,
         Zweck::Gespraech,
+        fotos,
     )
     .await
 }
@@ -1852,7 +1856,7 @@ async fn api_frage<A: Anbieter + Sync>(
             )
             .await
         } else {
-            frei_zug(
+            frei_zug_mit_bildern(
                 anbieter,
                 vault,
                 &mut kasten,
@@ -1860,7 +1864,7 @@ async fn api_frage<A: Anbieter + Sync>(
                 &text,
                 verlauf,
                 frage,
-                bilder.first(),
+                bilder,
                 &mut senden,
             )
             .await
