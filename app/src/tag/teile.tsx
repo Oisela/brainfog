@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { FachZeile } from "../api";
 import { fachFarbe } from "../ansichten/Faecher";
-import { Balken } from "../design/Tinte";
+import { Balken, Haken } from "../design/Tinte";
 import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import type { TagesPunkt, WocheStand } from "./api";
 import "./tag.css";
@@ -158,6 +158,8 @@ export function Wahl({
   gewaehlt,
   faecher,
   onWechsel,
+  onAbhaken,
+  abhakenGesperrt,
   gewaehltTitel = "Heute dabei",
   poolTitel = "Noch aus dieser Woche",
 }: {
@@ -165,6 +167,8 @@ export function Wahl({
   gewaehlt: readonly string[];
   faecher: readonly FachZeile[];
   onWechsel: (id: string) => void;
+  onAbhaken?: (id: string) => void;
+  abhakenGesperrt?: readonly string[];
   gewaehltTitel?: string;
   poolTitel?: string;
 }) {
@@ -201,6 +205,19 @@ export function Wahl({
                     <input type="checkbox" checked={an} onChange={() => onWechsel(p.id)} />
                     <PunktText punkt={p} faecher={faecher} ohneFach />
                   </label>
+                  {onAbhaken && p.abhakbar && (
+                    <button
+                      type="button"
+                      className="tag-erledigt-knopf"
+                      disabled={abhakenGesperrt?.includes(p.id)}
+                      aria-label={`„${p.titel}“ als erledigt abhaken`}
+                      title="Bereits erledigt – direkt abhaken"
+                      onClick={() => onAbhaken(p.id)}
+                    >
+                      <Haken />
+                      <span>Erledigt</span>
+                    </button>
+                  )}
                 </li>
               );
             })}

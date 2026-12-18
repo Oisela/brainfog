@@ -18,7 +18,11 @@ export const WOCHE: WocheStand = {
 
 /** A fake core that records what the page writes. */
 export function fakeApi(checkin: Partial<CheckinVorschau> = {}, checkout: Partial<CheckoutVorschau> = {}) {
-  const geschrieben = { checkin: [] as string[][], checkout: [] as [string | null, string[]][] };
+  const geschrieben = {
+    checkin: [] as string[][],
+    checkout: [] as [string | null, string[]][],
+    abgehakt: [] as string[],
+  };
   const api: TagApi = {
     checkinVorschau: async () => ({
       lerntag: "2026-12-11",
@@ -47,7 +51,9 @@ export function fakeApi(checkin: Partial<CheckinVorschau> = {}, checkout: Partia
       return {} as CheckoutVorschau;
     },
     woche: async () => WOCHE,
-    punktAbhaken: async () => {},
+    punktAbhaken: async (id) => {
+      geschrieben.abgehakt.push(id);
+    },
     ziel: async () => null,
   };
   return { api, geschrieben };
