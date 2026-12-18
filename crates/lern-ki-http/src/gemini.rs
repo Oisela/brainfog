@@ -42,6 +42,11 @@ pub const GEMINI_MODELLE: &[Modellwahl] = &[
         hinweis: "Stark und schnell",
     },
     Modellwahl {
+        id: "gemini-helium",
+        name: "Gemini Helium",
+        hinweis: "Schnell und günstig, 1M Kontext",
+    },
+    Modellwahl {
         id: "gemini-3.5-flash-lite",
         name: "Gemini 3.5 Flash-Lite",
         hinweis: "Sehr günstig, einfache Fragen",
@@ -1083,5 +1088,18 @@ mod tests {
         .unwrap();
         assert!(gestreamt.is_empty());
         assert_eq!(zaehler.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn gemini_model_list_includes_gemini_helium_without_changing_defaults() {
+        assert_eq!(GEMINI_MODELLE[0].id, "gemini-4-argon");
+        assert_eq!(GEMINI_MODELLE[1].id, "gemini-3.8-flash");
+        let helium = GEMINI_MODELLE
+            .iter()
+            .find(|m| m.id == "gemini-helium")
+            .expect("gemini-helium must be listed in GEMINI_MODELLE");
+        assert_eq!(helium.name, "Gemini Helium");
+        assert!(crate::gefuehrt::wahl_gueltig("gemini-helium", "medium"));
+        assert!(!GEMINI_MODELLE.iter().any(|m| m.id == "gemini-4-helium"));
     }
 }
