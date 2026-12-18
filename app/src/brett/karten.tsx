@@ -24,6 +24,7 @@ import { GRUPPE, type GruppeEl } from "./flaeche";
 import { RechnungKachel } from "./kacheln/Rechnung";
 import { StrichKachel } from "./kacheln/Strich";
 import { TabelleKachel } from "./kacheln/Tabelle";
+import { WebKachel } from "./kacheln/Web";
 
 // The card table: one row per element art. A new art is one row here plus one component; an art
 // missing here (from a newer version) comes in `fremde` and is only counted on the board.
@@ -398,6 +399,7 @@ export const KARTEN: Karten = {
     </div>
   ),
   pdf: ({ el }) => <PdfKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
+  web: ({ el }) => <WebKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
   ausschnitt: ({ el }) => <AusschnittKarte el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
   bild: ({ el }) => <BildKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
   frage: ({ el }) => <FrageKarte el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,

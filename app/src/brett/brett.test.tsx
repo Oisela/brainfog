@@ -401,7 +401,7 @@ describe("Kamera", () => {
 
 describe("Karten-Tabelle", () => {
   it("has exactly one row per art of the contract", () => {
-    expect(Object.keys(KARTEN).sort()).toEqual(["applet", "ausschnitt", "bild", "brett", "dreid", "formel", "frage", "graph", "gruppe", "kasten", "lektion", "loesungsblatt", "notiz", "pdf", "pfad", "pfeil", "rechnung", "strich", "tabelle", "tafel", "text", "zeile"]);
+    expect(Object.keys(KARTEN).sort()).toEqual(["applet", "ausschnitt", "bild", "brett", "dreid", "formel", "frage", "graph", "gruppe", "kasten", "lektion", "loesungsblatt", "notiz", "pdf", "pfad", "pfeil", "rechnung", "strich", "tabelle", "tafel", "text", "web", "zeile"]);
   });
 });
 

@@ -219,11 +219,15 @@ pub async fn buehne_heute(state: State<'_, AppState>) -> Result<Vec<Gesendet>, S
 
 /// Checked again here: the web view must not be able to open anything but a web link.
 #[tauri::command]
-pub fn buehne_link_oeffnen(app: AppHandle, url: String) -> Result<(), String> {
+pub async fn buehne_link_oeffnen(app: AppHandle, url: String) -> Result<(), String> {
     buehne::link(&url, "Link").map_err(|e| e.to_string())?;
-    app.opener()
-        .open_url(url.trim(), None::<&str>)
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        app.opener()
+            .open_url(url.trim(), None::<&str>)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

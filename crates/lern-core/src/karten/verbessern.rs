@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::{fachformat, log, Vault};
 
 /// A card waiting to be improved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "ZumVerbessern.ts"))]
 pub struct ZumVerbessern {
@@ -52,6 +52,7 @@ pub fn zum_verbessern(
             felder: Vec::new(),
             gesperrt: Some(e.to_string()),
             stand: String::new(),
+            bild_verdeckung: None,
         });
         aus.push(ZumVerbessern {
             karte: karte.clone(),
@@ -83,7 +84,7 @@ pub fn uebernehmen(
 }
 
 /// A new version the tutor proposed for a marked card ("Alle verbessern", S5). Not stored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Vorschlag {
     pub karte: String,
     /// Only fields the card has; those left out stay as they are.

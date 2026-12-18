@@ -84,6 +84,13 @@ export function dateiKachel(art: keyof typeof GROESSE, ziel: string, px: number,
   return { art: "brett_lege", wer: "ich", element: { art, id, ziel, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b, h } };
 }
 
+/** A web tile with `wer: ich` at world pixel (px, py) (0.9, RW1); `null` if blank or not http(s). */
+export function webKachel(roh: string, px: number, py: number, id: string): BrettEreignis | null {
+  const url = roh.trim();
+  if (!/^https?:\/\/\S+$/i.test(url)) return null;
+  return { art: "brett_lege", wer: "ich", element: { art: "web", id, url, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b: 32, h: 24 } };
+}
+
 /** The dot grid of the plane, in world pixels (`BrettFlaeche`, `raster`). */
 export const RASTER = 40;
 

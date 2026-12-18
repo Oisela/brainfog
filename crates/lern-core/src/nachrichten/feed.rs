@@ -180,7 +180,7 @@ fn ist_numerisches_label(label: &str) -> bool {
     label.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn oeffentlicher_host(host_port: &str) -> bool {
+pub(crate) fn oeffentlicher_host(host_port: &str) -> bool {
     let (host, in_klammern) = if let Some(rest) = host_port.strip_prefix('[') {
         let Some((ip, _)) = rest.split_once(']') else {
             return false;
@@ -249,6 +249,12 @@ fn oeffentliche_ip(ip: std::net::IpAddr) -> bool {
 /// Text without markup. Stripped on both sides of the entities: many feeds escape their HTML
 /// twice, and what decodes to a tag is a tag.
 pub(super) fn reiner_text(roh: &str) -> String {
+    klartext(roh, MAX_TITEL_ZEICHEN)
+}
+
+/// Text without markup, entities, control/BiDi characters, or excess whitespace, cut after
+/// `max_zeichen` characters.
+pub(crate) fn klartext(roh: &str, max_zeichen: usize) -> String {
     let text = ohne_html(&entitaeten(&ohne_html(roh)));
     let mut sauber = String::with_capacity(text.len());
     for wort in text.split_whitespace() {
@@ -257,14 +263,14 @@ pub(super) fn reiner_text(roh: &str) -> String {
         }
         sauber.extend(wort.chars().filter(|c| !unsichtbar(*c)));
     }
-    match sauber.char_indices().nth(MAX_TITEL_ZEICHEN) {
+    match sauber.char_indices().nth(max_zeichen) {
         Some((ende, _)) => format!("{}…", sauber[..ende].trim_end()),
         None => sauber,
     }
 }
 
 /// Controls and the marks that reorder or hide text: a title must read as what it is.
-fn unsichtbar(c: char) -> bool {
+pub(crate) fn unsichtbar(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
@@ -341,7 +347,7 @@ fn tag_name(innen: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn entitaeten(text: &str) -> String {
+pub(crate) fn entitaeten(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find('&') {

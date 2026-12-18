@@ -320,7 +320,7 @@ pub fn kalender_quelle(eingabe: &str) -> std::result::Result<KalenderQuelle, &'s
 }
 
 /// Percent-encoding for a query value. Only unreserved bytes stay.
-fn prozent(text: &str) -> String {
+pub(crate) fn prozent(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for b in text.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {

@@ -93,6 +93,7 @@ mod neu;
 
 mod gehirn;
 mod pruefungsbereich;
+mod recherche;
 mod steuerung;
 mod wiederholen;
 mod zettel;
@@ -1790,12 +1791,16 @@ fn fenster_farbe_speichern_in(daten: &Path, farbe: &str) -> Result<tauri::window
 
 /// Remembers the paper color of the active color scheme so the next window opens in it without flashing.
 #[tauri::command]
-fn fenster_farbe(
+async fn fenster_farbe(
     app: tauri::AppHandle,
     fenster: tauri::WebviewWindow,
     farbe: String,
 ) -> Result<(), String> {
-    let c = fenster_farbe_speichern_in(&sicherung::daten_ordner(&app)?, &farbe)?;
+    let daten = sicherung::daten_ordner(&app)?;
+    let c =
+        tauri::async_runtime::spawn_blocking(move || fenster_farbe_speichern_in(&daten, &farbe))
+            .await
+            .map_err(|e| e.to_string())??;
     let _ = fenster.set_background_color(Some(c));
     Ok(())
 }
@@ -2145,6 +2150,7 @@ pub fn run() {
             brett::brett_wache,
             brett::brett_kachel_datei,
             brett::brett_dateien,
+            brett::web_kachel_laden,
             brett::brett_notiz_schreiben,
             brett::brett_ausschnitt_pdf,
             brett::brett_bild_ablegen,
@@ -2607,6 +2613,7 @@ pub fn run() {
             wiederholen::wiederholen_beenden,
             wiederholen::karte_entwurf,
             wiederholen::karte_speichern,
+            wiederholen::karte_bild_verdeckung_speichern,
             wiederholen::karten_liste,
             fach_pruefung::taschenrechner_setzen,
             fach_pruefung::uebung_zweck_setzen,
@@ -2650,7 +2657,10 @@ pub fn run() {
             eingang::knoten_bestaetigen,
             eingang::knoten_zuruecknehmen,
             eingang::knoten_ablehnen,
-            eingang::knoten_zurueckholen
+            eingang::knoten_zurueckholen,
+            recherche::recherche_suchen,
+            recherche::recherche_bibtex,
+            recherche::recherche_in_vault_speichern
         ]))
         .build(tauri::generate_context!())
         .expect("Tauri runtime failed to start")
@@ -4372,5 +4382,39 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
             "Sync #[tauri::command] mit AppState ohne Begründung (// sync: / // synchron: / // Not async) gefunden:\n{}",
             verstoessen.join("\n")
         );
+    }
+
+    #[test]
+    fn umgestellte_io_befehle_sind_async() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let pruefliste = [
+            ("lib.rs", "fenster_farbe"),
+            ("buehne.rs", "buehne_link_oeffnen"),
+            ("neu.rs", "neu_abhaken"),
+            ("bauen.rs", "bau_abbrechen"),
+            ("tutor_frei.rs", "tutor_frei_abbrechen"),
+            ("geraete.rs", "geraete_pegel_stopp"),
+        ];
+        for (datei, name) in pruefliste {
+            let inhalt = std::fs::read_to_string(src.join(datei)).unwrap();
+            let muster = format!("fn {name}(");
+            let mut gefunden = 0usize;
+            for zeile in inhalt.lines() {
+                let t = zeile.trim_start();
+                if (t.starts_with("fn ")
+                    || t.starts_with("pub fn ")
+                    || t.starts_with("async fn ")
+                    || t.starts_with("pub async fn "))
+                    && t.contains(&muster)
+                {
+                    gefunden += 1;
+                    assert!(
+                        t.starts_with("async fn ") || t.starts_with("pub async fn "),
+                        "{datei}: `{t}` muss async fn sein"
+                    );
+                }
+            }
+            assert!(gefunden > 0, "{datei}: Befehl `{name}` nicht gefunden");
+        }
     }
 }

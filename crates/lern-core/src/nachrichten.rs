@@ -11,7 +11,7 @@
 //! [`feed`]: only text and https addresses get past it.
 
 mod auswahl;
-mod feed;
+pub(crate) mod feed;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -28,6 +28,7 @@ use crate::objekte::{self, Typ};
 use crate::Vault;
 
 pub use auswahl::{auswaehlen, Brain, Kandidat, NachrichtenMeldung};
+pub(crate) use feed::klartext;
 pub use feed::{lies, sichere_adresse, Eintrag};
 
 const DATEI: &str = "nachrichten.json";

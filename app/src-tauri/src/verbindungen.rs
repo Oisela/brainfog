@@ -249,16 +249,44 @@ pub fn lade_aus(ordner: &Path) -> Result<Verbindungen, String> {
         .unwrap_or_else(|| Verbindungen::aus_alt(&Alt::default(), MIT_ABO)))
 }
 
-/// The connection to try when the one in use hit its limit (AW1): the next in the order of the
-/// settings that is not in `nicht`, not skipped, and that this build can run as a brain.
-pub fn ausweichen_aus(
+/// Result of searching for a fallback connection with cost protection (KF2389).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AusweichErgebnis {
+    pub verbindung: Option<Verbindung>,
+    pub kostenschutz: Option<lern_core::limit::KostenschutzSperre>,
+}
+
+/// The connection to try when the one in use hit its limit, outage, or missing auth (AW1, KF2389):
+/// enforces cost protection before switching to paid per-call API connections.
+pub fn ausweichen_mit_kostenschutz_aus(
     ordner: &Path,
     nicht: &[&str],
     sperren: &lern_core::limit::Sperren,
     jetzt: chrono::DateTime<chrono::FixedOffset>,
-) -> Option<Verbindung> {
-    let alle = lade_aus(ordner).ok()?;
-    mit_arten(|a| alle.ausweichen(nicht, sperren, jetzt, a).cloned())
+    kosten: lern_core::limit::FallbackKosten,
+) -> AusweichErgebnis {
+    let Ok(alle) = lade_aus(ordner) else {
+        return AusweichErgebnis {
+            verbindung: None,
+            kostenschutz: None,
+        };
+    };
+    mit_arten(
+        |a| match alle.ausweichen_mit_kostenschutz(nicht, sperren, jetzt, a, kosten) {
+            lern_core::limit::AusweichWahl::Verbindung(v) => AusweichErgebnis {
+                verbindung: Some(v.clone()),
+                kostenschutz: None,
+            },
+            lern_core::limit::AusweichWahl::Kostenschutz(sperre) => AusweichErgebnis {
+                verbindung: None,
+                kostenschutz: Some(sperre),
+            },
+            lern_core::limit::AusweichWahl::Keine => AusweichErgebnis {
+                verbindung: None,
+                kostenschutz: None,
+            },
+        },
+    )
 }
 
 /// Model and thinking level he picked for one lesson (0.8.22, MW1). Comes from the window, checked

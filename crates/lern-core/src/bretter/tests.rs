@@ -3654,6 +3654,74 @@ fn karte_anlegen_scans_only_whiteboards_folder_and_kachel_datei_looks_up_directl
     );
 }
 
+#[test]
+fn web_kachel_accepts_public_url_and_rejects_ssrf_url() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Web", None, None, None).unwrap();
+    let w1 = crate::Id::new().to_string();
+    let w2 = crate::Id::new().to_string();
+
+    let ok = anhaengen_und_lesen(
+        &v,
+        &k.id,
+        json!({
+            "art": "brett_lege",
+            "wer": "ich",
+            "element": {
+                "art": "web",
+                "id": w1,
+                "url": "https://arxiv.org/abs/2301.07041",
+                "titel": "Paper",
+                "x": 2,
+                "y": 4,
+                "b": 32,
+                "h": 24
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(ok.elemente.len(), 1);
+    assert_eq!(
+        ok.elemente[0].element.get("art").and_then(|v| v.as_str()),
+        Some("web")
+    );
+    assert_eq!(
+        ok.elemente[0].element.get("url").and_then(|v| v.as_str()),
+        Some("https://arxiv.org/abs/2301.07041")
+    );
+    assert_eq!(
+        ok.elemente[0].element.get("titel").and_then(|v| v.as_str()),
+        Some("Paper")
+    );
+
+    let blockiert = anhaengen_und_lesen(
+        &v,
+        &k.id,
+        json!({
+            "art": "brett_lege",
+            "wer": "ich",
+            "element": {
+                "art": "web",
+                "id": w2,
+                "url": "http://127.0.0.1/secret",
+                "x": 0,
+                "y": 0,
+                "b": 20,
+                "h": 15
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        jetzt(),
+    );
+    assert!(blockiert.is_err());
+}
+
 /// #2439: the app draws the card at once under its own ID; the core lays it under that ID, and a
 /// refused one (the ID is taken) leaves neither a tile nor a file behind.
 #[test]

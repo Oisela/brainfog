@@ -64,6 +64,7 @@ export function kurzText(el: BrettLiegend): string {
     : el.art === "strich" ? "Strich"
     : el.art === "bild" ? (el.text ?? "Bild")
     : el.art === "notiz" ? "Notiz"
+    : el.art === "web" ? (el.titel ?? el.url)
     : el.art === "tafel" || el.art === "applet" || el.art === "lektion" ? el.ziel
     : (("titel" in el ? el.titel : undefined) ?? { rechnung: "Rechnung", graph: "Graph", tabelle: "Tabelle", dreid: "3D", brett: "Whiteboard", gruppe: "Gruppe", pdf: "PDF", loesungsblatt: "Lösungsblatt" }[el.art]);
   const z = [...t];
@@ -96,7 +97,7 @@ export const NotizKachelKontext = createContext({
 });
 
 /** Arts he moves by dragging (B7, A4). */
-export const SCHIEBBAR = new Set(["text", "formel", "zeile", "kasten", "rechnung", "graph", "tabelle", "dreid", "strich", "ausschnitt", "bild", "notiz", "pdf", "brett", "gruppe"]);
+export const SCHIEBBAR = new Set(["text", "formel", "zeile", "kasten", "rechnung", "graph", "tabelle", "dreid", "strich", "ausschnitt", "bild", "notiz", "pdf", "brett", "gruppe", "web"]);
 /** These move by their title only: a big box could no longer pan the board, and a graph keeps its sliders. */
 export const AM_TITEL = new Set(["kasten", "graph", "tabelle", "dreid", "gruppe"]);
 

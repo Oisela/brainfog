@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { linkOeffnen } from "../link/oeffnen";
 import { GespeichertMarke, useGespeichert } from "../einstellungen/gespeichert";
+import { FallbackEinstellung } from "../einstellungen/FallbackEinstellung";
 import { Zeile } from "../einstellungen/Zeile";
 import { budgetAusEingabe } from "./BudgetEinstellung";
 import { zeitraumText } from "./gefuehrt/BudgetLink";
@@ -253,6 +254,8 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
           </span>
         </Zeile>
       </section>
+
+      <FallbackEinstellung daten={daten} arten={arten} onSpeichere={(neu, wo) => void speichere(neu, wo)} />
     </>
   );
 }
