@@ -821,15 +821,26 @@ export function BrettFlaeche({
     // Against the state before it: "Rückgängig" takes back exactly this.
     const zurueck = gegenteil(ev, stand, neueId);
     Promise.resolve(aendern(ev)).then(
-      () => {
-        if (gelegt) setWartend((w) => w.filter((e) => e.id !== gelegt.id));
+      (s) => {
+        const drin =
+          gelegt &&
+          s &&
+          typeof s === "object" &&
+          "elemente" in s &&
+          Array.isArray(s.elemente) &&
+          s.elemente.some((e: unknown) => typeof e === "object" && e !== null && "id" in e && e.id === gelegt.id);
+        if (gelegt && !drin) {
+          setWartend((w) => w.filter((e) => e.id !== gelegt.id));
+        }
         werkzeug.merke(brettId, zurueck);
         danach?.();
       },
       (f) => {
         if (gelegt) setWartend((w) => w.filter((e) => e.id !== gelegt.id));
-        setVersatz(null);
-        setFehler(String(f));
+        if (standIdRef.current === brettId) {
+          setVersatz(null);
+          setFehler(String(f));
+        }
         abgelehnt?.();
       },
     );
