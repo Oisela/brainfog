@@ -6,6 +6,9 @@
 //! at most the call that was running. Prices are never written; [`Turn::kosten_usd`] computes
 //! them from the logged tokens when read. Format: `docs/format/agent.md`.
 
+pub mod ace;
+pub mod kacheln;
+
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
