@@ -469,6 +469,11 @@ impl Werkzeuge {
         pretty(&out)
     }
 
+    /// On-demand app help (views, shortcuts, release highlights) from bundled app sources.
+    pub fn app_hilfe(&self, stichwort: Option<&str>, bereich: Option<&str>) -> ToolResult {
+        pretty(&lern_core::app_hilfe::abfragen(stichwort, bereich)?)
+    }
+
     /// Release novelties of a version (default: the newest bundled version), from the same data
     /// as "Was ist neu" in the app (`lern_core::neuigkeiten`), plus the section in `RELEASES.md`.
     pub fn neuerungen(&self, version: Option<&str>) -> ToolResult {

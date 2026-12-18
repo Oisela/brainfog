@@ -178,10 +178,20 @@ fn schema_faehigkeit_holen() -> Value {
     })
 }
 
+fn schema_app_hilfe() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "stichwort": {"type": "string", "description": "Optionaler Suchbegriff"},
+            "bereich": {"type": "string", "enum": ["neuigkeiten", "kuerzel", "ansichten", "alle"]},
+        },
+    })
+}
+
 /// The description lists what can be fetched, so the model knows it without a call.
 const HOLEN: &str =
     "Holt eine Fähigkeit, die hier fehlt: ihre Anleitung kommt zurück, ihre Werkzeuge hast du ab \
-     dem nächsten Schritt. kachel-vorlagen: Vorlagen für Theorie-Kacheln (Tafel-Skizze: direkt zeige_tafel), einmal je Chat; app-hilfe: Bedienung und Kürzel der App; uebung: laufende Übung rechnen (Lösungsblatt, Hilfe, Zeitdruck); \
+     dem nächsten Schritt. kachel-vorlagen: Vorlagen für Theorie-Kacheln (Tafel-Skizze: direkt zeige_tafel), einmal je Chat; app-hilfe: Bedienung, Kürzel, Neuerungen; uebung: laufende Übung rechnen (Lösungsblatt, Hilfe, Zeitdruck); \
      probepruefung: er will eine Probeprüfung; vorlesung-aufarbeiten: er will eine Vorlesung aufarbeiten; plan: Plan, Woche, Fristen, To-dos; \
      schreiben-helfen: an einer Notiz oder einem Text schreiben; entwurf: etwas für den \
      Eingang entwerfen; erklaerung: Erklär-Kacheln bauen.";
@@ -192,6 +202,12 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Lesen,
         beschreibung: HOLEN,
         schema: schema_faehigkeit_holen,
+    },
+    Werkzeug {
+        name: "app_hilfe",
+        klasse: Klasse::Lesen,
+        beschreibung: "Nur bei App-Bedienungsfragen (wo liegt X? Kürzel? Was ist neu?): liefert Ansichten, Tastenkürzel und Neuerungen.",
+        schema: schema_app_hilfe,
     },
     Werkzeug {
         name: "faecher",

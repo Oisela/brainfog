@@ -1,0 +1,42 @@
+{
+  "ziffern": {
+    "1": "heute",
+    "2": "tutor",
+    "3": "gehirn",
+    "4": "faecher",
+    "5": "dateien",
+    "9": "bau"
+  },
+  "eintraege": [
+    { "gruppe": "navigation", "taste": "Strg+1", "beschreibung": "Home öffnen" },
+    { "gruppe": "navigation", "taste": "Strg+2", "beschreibung": "Tutor öffnen" },
+    { "gruppe": "navigation", "taste": "Strg+3", "beschreibung": "Gehirn öffnen" },
+    { "gruppe": "navigation", "taste": "Strg+4", "beschreibung": "Cortex öffnen" },
+    { "gruppe": "navigation", "taste": "Strg+5", "beschreibung": "Dateien öffnen" },
+    { "gruppe": "navigation", "taste": "Strg+9", "beschreibung": "Bau öffnen" },
+    { "gruppe": "navigation", "taste": "Strg+,", "beschreibung": "Einstellungen öffnen" },
+    { "gruppe": "global", "taste": "Alt+T", "beschreibung": "Tutor-Leiste öffnen/schließen und ins Eingabefeld springen" },
+    { "gruppe": "global", "taste": "Alt+D", "beschreibung": "Diktat im aktiven Textfeld starten/beenden" },
+    { "gruppe": "global", "taste": "Alt+G", "beschreibung": "Gedanken von überall einsprechen" },
+    { "gruppe": "global", "taste": "Alt+K", "beschreibung": "Zeitmarke während Sprach-Feedback setzen" },
+    { "gruppe": "global", "taste": "Alt+Z", "beschreibung": "Wartendes Tutor-Material in der Bühne zeigen" },
+    { "gruppe": "global", "taste": "Alt+↑/↓", "beschreibung": "Im Verlauf der Bühne zurück/vor springen" },
+    { "gruppe": "global", "taste": "Strg+O", "beschreibung": "Notizen-Schnellwechsler öffnen" },
+    { "gruppe": "global", "taste": "Strg+Umschalt+F", "beschreibung": "Fokus-Modus umschalten" },
+    { "gruppe": "global", "taste": "Strg+Umschalt+M", "beschreibung": "Feedback-Dialog öffnen" },
+    { "gruppe": "global", "taste": "Esc", "beschreibung": "Dialog/Fokus-Modus/Ansicht schließen bzw. zurück" },
+    { "gruppe": "tutor", "taste": "/", "beschreibung": "Befehle in Hans' Leiste öffnen (z. B. /feedback, /hilfe-tasten)" },
+    { "gruppe": "tutor", "taste": "Strg+V", "beschreibung": "Bis zu 4 Screenshots direkt ins Tutor-Eingabefeld einfügen" },
+    { "gruppe": "lektion", "taste": "Leertaste / →", "beschreibung": "Nächster Schritt in der Lektion" },
+    { "gruppe": "lektion", "taste": "1–9", "beschreibung": "Option bei Auswahlfragen wählen" },
+    { "gruppe": "lektion", "taste": "Strg+Enter", "beschreibung": "Antwort absenden bzw. prüfen" },
+    { "gruppe": "lektion", "taste": "H / Alt+H", "beschreibung": "Hinweis anzeigen" },
+    { "gruppe": "lektion", "taste": "W / Alt+W", "beschreibung": "Weiß ich nicht" },
+    { "gruppe": "lektion", "taste": "P / Alt+P", "beschreibung": "Auf Papier rechnen" },
+    { "gruppe": "lektion", "taste": "Alt+1 / Alt+2 / Alt+3", "beschreibung": "Hänger-Zeile wählen (kleiner machen, parken, Pause)" },
+    { "gruppe": "wiederholen", "taste": "Leertaste / Enter", "beschreibung": "Antwort aufdecken bzw. weiter" },
+    { "gruppe": "wiederholen", "taste": "1 / 2 / 3", "beschreibung": "Karte bewerten (nicht gewusst, mit Mühe, gewusst)" },
+    { "gruppe": "wiederholen", "taste": "E", "beschreibung": "Aktuelle Karte bearbeiten" },
+    { "gruppe": "wiederholen", "taste": "Esc", "beschreibung": "Wiederholrunde beenden" }
+  ]
+}

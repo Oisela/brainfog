@@ -1,0 +1,21 @@
+{
+  "orte": [
+    { "id": "heute", "titel": "Home", "kuerzel": "Strg+1", "ansicht": "heute", "bereich": "lernen" },
+    { "id": "tutor", "titel": "Tutor", "kuerzel": "Strg+2", "ansicht": "tutor", "bereich": "lernen" },
+    { "id": "gehirn", "titel": "Gehirn", "kuerzel": "Strg+3", "ansicht": "gehirn", "bereich": "lernen" },
+    { "id": "faecher", "titel": "Cortex", "kuerzel": "Strg+4", "ansicht": "faecher", "bereich": "lernen" },
+    { "id": "dateien", "titel": "Dateien", "kuerzel": "Strg+5", "ansicht": "dateien", "bereich": "lernen" },
+    { "id": "tafel", "titel": "Tafel", "ansicht": "tafel", "bereich": "lernen" },
+    { "id": "einstellungen", "titel": "Einstellungen", "symbol": "einstellungen", "kuerzel": "Strg+,", "ansicht": "einstellungen", "bereich": "werkstatt" }
+  ],
+  "extra": [
+    { "id": "wiederholen", "titel": "Wiederholen" }
+  ],
+  "versteckt": [
+    { "id": "eingang", "titel": "Eingang", "ort": "heute" },
+    { "id": "lernen", "titel": "Lernen", "ort": "faecher" },
+    { "id": "ablage", "titel": "Ablage", "ort": "dateien" },
+    { "id": "notizen", "titel": "Notizen", "ort": "dateien" },
+    { "id": "bau", "titel": "Bau", "ort": "einstellungen" }
+  ]
+}
