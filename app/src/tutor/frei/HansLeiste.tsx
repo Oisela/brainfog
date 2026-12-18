@@ -25,7 +25,7 @@ import { ladeDarstellung, speichereDarstellung, wendeDarstellungAn } from "../..
 import { hashFuer } from "../../einstellungen/seiten";
 import { lies, schreib } from "../../einstellungen/speicher";
 import { fordereFeedbackAn } from "../../feedback/anfrage";
-import { ANHAENGE_MAX, bildAusZwischenablage, bilderAusAblage, tauriBildLesen } from "../../feedback/bilder";
+import { ANHAENGE_MAX, bildAusZwischenablage, bilderAusAblage, passendGemacht, tauriBildLesen } from "../../feedback/bilder";
 import { ohnePrefix } from "../../feedback/screenshot";
 import { ortVon, type AnsichtId } from "../../layout/ansichten";
 import { useNavigation } from "../../layout/navigation";
@@ -211,7 +211,7 @@ function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean, sprac
 const STIFT_FRAGE = "Schau, was ich geschrieben habe.";
 const BILD_FRAGE = "Schau dir das Bild an.";
 const FELD_MAX_HOEHE = 180;
-const TUTOR_BILD_BYTES_MAX = 8 * 1024 * 1024;
+const ROH_BILD_BYTES_MAX = 32 * 1024 * 1024;
 const TUTOR_BILD_TYPEN = ["image/png", "image/jpeg", "image/webp"];
 
 interface AngehaengtesBild {
@@ -675,21 +675,29 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         fehler.push(t("Nur PNG, JPEG oder WebP erlaubt.", "Only PNG, JPEG or WebP allowed."));
         continue;
       }
-      if (d.size > TUTOR_BILD_BYTES_MAX) {
-        fehler.push(t("Bild zu groß (höchstens 8 MB).", "Image too large (max 8 MB)."));
+      if (d.size > ROH_BILD_BYTES_MAX) {
+        fehler.push(t("Bild zu groß (höchstens 32 MB).", "Image too large (max 32 MB)."));
         continue;
       }
       try {
-        const dataUrl = await leseBildAlsDataUrl(d);
-        const kopf = dataUrl.slice(0, dataUrl.indexOf(","));
-        const medientyp = kopf.match(/:(.*?);/)?.[1] || d.type || "image/png";
-        if (!TUTOR_BILD_TYPEN.includes(medientyp)) {
+        const rohUrl = await leseBildAlsDataUrl(d);
+        const rohKopf = rohUrl.slice(0, rohUrl.indexOf(","));
+        const rohTyp = rohKopf.match(/:(.*?);/)?.[1] || d.type || "image/png";
+        if (!TUTOR_BILD_TYPEN.includes(rohTyp)) {
           fehler.push(t("Nur PNG, JPEG oder WebP erlaubt.", "Only PNG, JPEG or WebP allowed."));
           continue;
         }
+        const dataUrl = await passendGemacht(rohUrl);
+        const kopf = dataUrl.slice(0, dataUrl.indexOf(","));
+        const medientyp = kopf.match(/:(.*?);/)?.[1] || rohTyp;
         neu.push({ schluessel: ++naechstesBild, name: d.name || "Screenshot", medientyp, dataUrl });
-      } catch {
-        fehler.push(t("Bild nicht lesbar.", "Image could not be read."));
+      } catch (e) {
+        const grund = e instanceof Error ? e.message : "";
+        fehler.push(
+          grund.includes("zu groß")
+            ? t("Bild zu groß, auch verkleinert (höchstens 2 MB).", "Image too large, even resized (max 2 MB).")
+            : t("Bild nicht lesbar.", "Image could not be read."),
+        );
       }
     }
     if (neu.length > 0) {

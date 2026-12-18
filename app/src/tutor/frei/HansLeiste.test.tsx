@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { chat } from "../../brett/chat";
 import { hoereFeedbackAnfragen, setzeAnfragenZurueck } from "../../feedback/anfrage";
+import { passendGemacht } from "../../feedback/bilder";
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import { fokussiereTutorFeld, legeVor, oeffneTutorLeiste, sendeAnTutor, setzeTutorAnfragenZurueck, tutorHoertZu } from "../anfrage";
 import { BEFEHLE } from "../befehle";
@@ -43,6 +44,10 @@ const STUNDE: Stunde = {
 };
 const stundeStart = vi.hoisted(() => vi.fn());
 vi.mock("../../steuerung/api", () => ({ stundeStart }));
+vi.mock("../../feedback/bilder", async (orig) => {
+  const m = await orig<typeof import("../../feedback/bilder")>();
+  return { ...m, passendGemacht: vi.fn(m.passendGemacht) };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -2308,5 +2313,37 @@ describe("Hans' bar", () => {
     expect(gesendeteBilder![0].medientyp).toBe("image/png");
     expect(gesendeteBilder![0].daten.length).toBeGreaterThan(0);
     expect(box.querySelector('[data-testid="frei-bilder"]')).toBeNull();
+  });
+
+  it("scales large pasted screenshots via passendGemacht and shows a 2 MB hint when scaling fails (#2458)", async () => {
+    const skaliert = "data:image/jpeg;base64,S0xFSU4=";
+    vi.mocked(passendGemacht).mockResolvedValueOnce(skaliert);
+    await zeige();
+    const ta = feld();
+
+    const datei = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "hidpi.png", { type: "image/png" });
+    const paste1 = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste1, "clipboardData", {
+      value: { getData: () => "", items: [{ kind: "file", type: "image/png", getAsFile: () => datei }] },
+    });
+    await act(async () => {
+      ta.dispatchEvent(paste1);
+    });
+    await vi.waitFor(() => {
+      expect(box.querySelector('[data-testid="frei-bilder"] img')?.getAttribute("src")).toBe(skaliert);
+    });
+
+    vi.mocked(passendGemacht).mockRejectedValueOnce(new Error("zu groß, auch verkleinert"));
+    const paste2 = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste2, "clipboardData", {
+      value: { getData: () => "", items: [{ kind: "file", type: "image/png", getAsFile: () => datei }] },
+    });
+    await act(async () => {
+      ta.dispatchEvent(paste2);
+    });
+    await vi.waitFor(() => {
+      expect(box.textContent).toContain("Bild zu groß, auch verkleinert");
+    });
+    expect(box.querySelectorAll('[data-testid="frei-bilder"] img')).toHaveLength(1);
   });
 });
