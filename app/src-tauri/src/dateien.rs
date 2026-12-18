@@ -48,6 +48,22 @@ pub async fn dateien_vaults(state: State<'_, AppState>) -> Result<Vec<DateiVault
     with_vault(&state, dateien::vaults)
 }
 
+/// Active Cortices across all Datei-Vaults on this device, read from the memory log without walking disk (#2382).
+pub fn cortexe_auf_geraet(v: &Vault) -> lern_core::Result<Vec<String>> {
+    let mut alle = std::collections::BTreeSet::new();
+    for d in dateien::vaults(v)? {
+        if d.pfad.is_some() {
+            alle.extend(dateien::cortexe(v, d.id)?);
+        }
+    }
+    Ok(alle.into_iter().collect())
+}
+
+#[tauri::command]
+pub async fn dateien_cortexe(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    with_vault(&state, cortexe_auf_geraet)
+}
+
 #[tauri::command]
 pub async fn dateien_einrichten(
     state: State<'_, AppState>,
@@ -661,6 +677,25 @@ mod tests {
     use crate::open_vault;
     use lern_core::verbindungen::{Modelle, Verbindung, ART_GOOGLE_API};
     use lern_core::Vault;
+
+    #[test]
+    fn cortexe_auf_geraet_reads_active_cortices_without_scanning_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("T3")).unwrap();
+        std::fs::create_dir(drive.path().join("Optik")).unwrap();
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::schalter_setzen(&v, vid, "T3", Schalter::Cortex, true).unwrap();
+        dateien::schalter_setzen(&v, vid, "Optik", Schalter::Cortex, true).unwrap();
+
+        // Even if the drive root is unavailable on disk right now, reading active cortices from
+        // the memory log stays fast and does not walk the filesystem (#2382).
+        drop(drive);
+        assert_eq!(cortexe_auf_geraet(&v).unwrap(), vec!["Optik", "T3"]);
+    }
 
     #[test]
     fn einordnen_modell_faellt_auf_normal_zurueck_wenn_schnell_leer() {

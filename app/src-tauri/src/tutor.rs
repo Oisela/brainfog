@@ -64,9 +64,9 @@ pub struct TutorState {
     pub(crate) frei: Mutex<FreiChat>,
     /// Goes up when the chat is left, so an answer still on its way cannot land in the next one.
     pub(crate) frei_stand: AtomicU64,
-    /// Held by the free question in flight (0.6, K3). Inside: the question that got no answer, for
-    /// the one that cut it off.
-    pub(crate) frei_runde: tokio::sync::Mutex<Option<String>>,
+    /// Held by the free question in flight (0.6, K3). Inside: `(frei_stand, question)` that got no
+    /// answer, for a question in between in the same chat.
+    pub(crate) frei_runde: tokio::sync::Mutex<Option<(u64, String)>>,
     /// Ends the free question in flight, whatever it runs on.
     pub(crate) frei_abbruch: tokio::sync::watch::Sender<()>,
     /// Writes that wait for a click, by their ID.

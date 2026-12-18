@@ -110,4 +110,19 @@ describe("Kachel überarbeiten (KU1)", () => {
     ersterRead({ in_arbeit: [], im_bau: [] });
     vi.restoreAllMocks();
   });
+
+  it("does not invoke wb_ueberarbeitung when stand.id is empty (#2382)", async () => {
+    let laeuft = true;
+    const hoerer = new Set<() => void>();
+    vi.spyOn(freiSteuerung, "laeuft").mockImplementation(() => laeuft);
+    vi.spyOn(freiSteuerung, "abonniere").mockImplementation((l) => (hoerer.add(l), () => hoerer.delete(l)));
+    vi.mocked(invoke).mockClear();
+    await act(async () => root.render(<Ueberarbeiten stand={{ ...STAND, id: "" }} kisten={KISTEN} />));
+    await act(async () => {});
+    laeuft = false;
+    await act(async () => hoerer.forEach((l) => l()));
+    await act(async () => {});
+    expect(invoke).not.toHaveBeenCalledWith("wb_ueberarbeitung", expect.anything());
+    vi.restoreAllMocks();
+  });
 });

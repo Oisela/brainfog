@@ -2484,6 +2484,7 @@ pub fn run() {
             meine_feedbacks::feedback_bilder_sync_an,
             meine_feedbacks::feedback_bilder_sync_setzen,
             dateien::dateien_vaults,
+            dateien::dateien_cortexe,
             dateien::dateien_einrichten,
             dateien::dateien_entfernen,
             dateien::dateien_ordner,

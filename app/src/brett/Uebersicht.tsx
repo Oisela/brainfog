@@ -115,11 +115,10 @@ export const zuletzt = (liste: Whiteboard[], n = 3) => liste.filter((w) => w.zul
  */
 export const letztesFach = (liste: Whiteboard[]) => liste.find((w) => w.cortex && w.zuletzt)?.cortex ?? null;
 
-/** Every Cortex of the device's vaults, sorted; a vault that cannot be read gives none. */
+/** Every active Cortex of the device's Datei-Vaults, sorted; reads only the memory log (#2382). */
 async function geraetCortexe(): Promise<string[]> {
-  const vaults = await explorerApi.vaults().catch(() => []);
-  const baeume = await Promise.all(vaults.map((v) => explorerApi.baum(v.id).then((b) => b.cortex, () => [] as string[])));
-  return [...new Set(baeume.flat())].sort((a, b) => a.localeCompare(b, "de"));
+  const alle = await explorerApi.cortexe().catch(() => []);
+  return [...new Set(alle)].sort((a, b) => a.localeCompare(b, "de"));
 }
 
 /** The value of „Ohne Cortex“ in the new-whiteboard choice; "" is the placeholder there. */
@@ -137,7 +136,7 @@ function UebersichtDialog({
   onAktiv: (id: string, titel: string, cortex: string | null, ablauf?: "frei") => void;
 }) {
   const [liste, setListe] = useState<Whiteboard[] | null>(null);
-  const [cortexe, setCortexe] = useState<string[]>([]);
+  const [cortexe, setCortexe] = useState<string[] | null>(null);
   const [staende, setStaende] = useState<Record<string, BrettStand>>({});
   const [suche, setSuche] = useState("");
   const [fehler, setFehler] = useState<string | null>(null);
@@ -152,12 +151,11 @@ function UebersichtDialog({
     let aus = false;
     geladen.current.clear();
     setStaende({});
-    (async () => {
-      const [liste, alle] = await Promise.all([whiteboardsListe(), geraetCortexe()]);
-      if (aus) return;
-      setCortexe(alle);
-      setListe(liste);
-    })().catch((e) => !aus && setFehler(String(e)));
+    whiteboardsListe().then(
+      (l) => !aus && setListe(l),
+      (e) => !aus && setFehler(String(e)),
+    );
+    geraetCortexe().then((alle) => !aus && setCortexe(alle));
     return () => {
       aus = true;
     };
@@ -275,7 +273,7 @@ function UebersichtDialog({
         </p>
       )}
       {reihen === null && !fehler && <p className="gedaempft">Whiteboards werden geladen …</p>}
-      {reihen !== null && cortexe.length === 0 && !reihen.some((r) => r.cortex) && (
+      {reihen !== null && cortexe !== null && cortexe.length === 0 && !reihen.some((r) => r.cortex) && (
         <p className="gedaempft">Noch kein Cortex. Schalte einen unter Einstellungen › Dateien ein.</p>
       )}
       {liste && !anfrage && zuletzt(liste).length > 0 && (
@@ -346,7 +344,7 @@ function UebersichtDialog({
                       <Einsortieren
                         id={w.id}
                         titel={w.titel}
-                        cortexe={cortexe}
+                        cortexe={cortexe ?? []}
                         disabled={wartet}
                         onEinsortiert={(kopf) => {
                           if (w.id === offenesId) onAktiv(kopf.id, kopf.titel, kopf.cortex ?? null);
@@ -372,7 +370,7 @@ function UebersichtDialog({
           onChange={(e) => e.target.value && void neu(e.target.value === OHNE ? "" : e.target.value)}
         >
           <option value="">Neues Whiteboard …</option>
-          {cortexe.map((c) => (
+          {(cortexe ?? []).map((c) => (
             <option key={c} value={c}>
               {c}
             </option>
