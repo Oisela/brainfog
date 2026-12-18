@@ -2332,7 +2332,6 @@ pub fn anlegen(v: &Vault, vault: Id, pfad: &str, inhalt: &[u8]) -> Result<Id> {
     v.device()?.ok_or(Error::NoDevice)?;
     let ziel = neuer_platz(v, vault, pfad)?;
     crate::atomic::write_atomic_new(&ziel, inhalt)?;
-    crate::datei_cache::ungueltig(&ziel);
     if let Err(e) = einlesen(v, vault) {
         let _ = std::fs::remove_file(&ziel);
         crate::datei_cache::ungueltig(&ziel);
@@ -2376,7 +2375,6 @@ pub fn hineinlegen(v: &Vault, vault: Id, quelle: &Path, ordner: &str) -> Result<
     };
     let ziel = neuer_platz(v, vault, &pfad)?;
     crate::atomic::write_atomic_new(&ziel, &std::fs::read(quelle).map_err(io(quelle))?)?;
-    crate::datei_cache::ungueltig(&ziel);
     if let Err(e) = einlesen(v, vault) {
         let _ = std::fs::remove_file(&ziel);
         crate::datei_cache::ungueltig(&ziel);

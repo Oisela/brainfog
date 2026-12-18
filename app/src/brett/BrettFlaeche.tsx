@@ -746,6 +746,8 @@ export function BrettFlaeche({
       setNotizEdit(null);
       setWahl(null);
       setMehr([]);
+      setFertige([]);
+      setWartend([]);
       setFehler(null);
       setHinweis(null);
     };
@@ -805,6 +807,17 @@ export function BrettFlaeche({
     setFertige([]);
     setWartend([]);
   }, [stand.id]);
+  useEffect(
+    () =>
+      werkzeug.abonniereWeg((brettId, id) => {
+        if (brettId !== stand.id) return;
+        setWartend((w) => (w.some((e) => e.id === id) ? w.filter((e) => e.id !== id) : w));
+        setFertige((f) => (f.some((x) => x.id === id) ? f.filter((x) => x.id !== id) : f));
+        setWahl((w) => (w === id ? null : w));
+        setNotizEdit((n) => (n === id ? null : n));
+      }),
+    [stand.id],
+  );
   useEffect(() => (aendernVon ? meldeBrettStand(stand) : undefined), [stand, aendernVon]);
   // What it reported goes with it, so the tutor never places by a board no longer shown.
   useEffect(() => () => meldeKisten(stand.id, null), [stand.id]);
@@ -854,6 +867,9 @@ export function BrettFlaeche({
     (async () => {
       for (const ev of evs) {
         await aendern(ev);
+        if (ev.art === "brett_weg" && typeof ev.id === "string") {
+          setWartend((w) => (w.some((e) => e.id === ev.id) ? w.filter((e) => e.id !== ev.id) : w));
+        }
         durch.push(ev);
       }
     })().then(

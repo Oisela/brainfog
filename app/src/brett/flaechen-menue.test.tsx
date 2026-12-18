@@ -158,6 +158,44 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(box.querySelectorAll(`[data-id="${kachel}"]`)).toHaveLength(1);
   });
 
+  it("removes an optimistic card on undo (menu and Ctrl+Z) before a new BrettStand arrives (#2439)", async () => {
+    befehl.mockImplementation(async (b, a) =>
+      b === "brett_karte_anlegen" ? { kachel: (a as { kachel: string }).kachel, datei: "DATEI" } : null);
+
+    // 1) Undo via right-click menu ("Rückgängig") before any updated BrettStand arrives.
+    await rechts(raum());
+    await klick(zeile("Karte hinzufügen"));
+    const kachel1 = (befehl.mock.calls.find(([b]) => b === "brett_karte_anlegen")![1] as { kachel: string }).kachel;
+    expect(stueck(kachel1)).not.toBeNull();
+    await rechts(raum());
+    await klick(zeile("Rückgängig"));
+    expect(aendern).toHaveBeenLastCalledWith({ art: "brett_weg", wer: "ich", id: kachel1 });
+    expect(box.querySelector(`[data-id="${kachel1}"]`)).toBeNull();
+    // Subsequent watcher BrettStand without the deleted card must not resurrect it.
+    await zeige({ ...STAND, elemente: [A, B] });
+    expect(box.querySelector(`[data-id="${kachel1}"]`)).toBeNull();
+
+    // 2) Undo via Ctrl+Z before any updated BrettStand arrives.
+    befehl.mockClear();
+    await rechts(raum());
+    await klick(zeile("Karte hinzufügen"));
+    const kachel2 = (befehl.mock.calls.find(([b]) => b === "brett_karte_anlegen")![1] as { kachel: string }).kachel;
+    expect(stueck(kachel2)).not.toBeNull();
+    await act(async () => void raum().dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })));
+    expect(aendern).toHaveBeenLastCalledWith({ art: "brett_weg", wer: "ich", id: kachel2 });
+    expect(box.querySelector(`[data-id="${kachel2}"]`)).toBeNull();
+
+    // 3) Rejected undo keeps the optimistic card visible and shows the error.
+    befehl.mockClear();
+    await rechts(raum());
+    await klick(zeile("Karte hinzufügen"));
+    const kachel3 = (befehl.mock.calls.find(([b]) => b === "brett_karte_anlegen")![1] as { kachel: string }).kachel;
+    aendern.mockRejectedValueOnce("gesperrt");
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })));
+    expect(box.querySelector(`[data-id="${kachel3}"]`)).not.toBeNull();
+    expect(box.querySelector(".brett-hinweis.fehler[role=alert]")?.textContent).toContain("gesperrt");
+  });
+
   it("lays a note from the Cortex found by typing via brett_dateien and caches until DATEIEN_GEAENDERT (#2415)", async () => {
     const datei = (kennung: string, pfad: string, cortex: string | null = "T3") => ({ kennung, pfad, art: null, cortex, herkunft: null, da: true });
     befehl.mockImplementation(async (b) =>

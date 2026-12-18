@@ -152,13 +152,18 @@ impl DateiCache {
         if veraltet {
             return Ok(roh);
         }
-        // Only cache if the read bytes still match the metadata length we checked.
-        if roh.len() as u64 != s.len {
+        // Only cache if the read bytes still match the metadata length and fit the cache caps
+        // (avoids copying large files such as PDFs into an Arc just to discard it).
+        if roh.len() as u64 != s.len || !self.passt(roh.len()) {
             k.entferne_schluessel(&schluessel);
             return Ok(roh);
         }
         self.einfuegen(&mut k, schluessel, s, Arc::from(roh.as_slice()));
         Ok(roh)
+    }
+
+    fn passt(&self, groesse: usize) -> bool {
+        self.max_eintraege > 0 && groesse <= self.max_datei_bytes && groesse <= self.max_bytes
     }
 
     /// Convenience wrapper that fetches `Metadata` and reads through the cache.
@@ -177,7 +182,7 @@ impl DateiCache {
     ) {
         k.entferne_schluessel(&schluessel);
         let groesse = daten.len();
-        if self.max_eintraege == 0 || groesse > self.max_datei_bytes || groesse > self.max_bytes {
+        if !self.passt(groesse) {
             return;
         }
         while k.eintraege.len() >= self.max_eintraege || k.gesamt_bytes + groesse > self.max_bytes {
@@ -417,6 +422,33 @@ mod tests {
         assert!(!cache.enthaelt(&a));
         assert!(cache.enthaelt(&b));
         assert_eq!(cache.gesamt_bytes(), 6);
+    }
+
+    #[test]
+    fn oversized_growth_evicts_stale_entry_and_zero_cap_skips_caching() {
+        let dir = tempfile::tempdir().unwrap();
+        let waechst = dir.path().join("waechst.bin");
+        let bleibt = dir.path().join("bleibt.bin");
+        write_atomic(&waechst, &[1u8; 4]).unwrap();
+        write_atomic(&bleibt, &[2u8; 4]).unwrap();
+        let cache = DateiCache::neu(10, 16, 8);
+
+        assert_eq!(cache.lies_bytes_pfad(&waechst).unwrap(), vec![1u8; 4]);
+        assert_eq!(cache.lies_bytes_pfad(&bleibt).unwrap(), vec![2u8; 4]);
+        assert_eq!(cache.gesamt_bytes(), 8);
+
+        // File grows beyond max_datei_bytes: stale small entry is dropped, other entry stays.
+        write_atomic(&waechst, &[9u8; 12]).unwrap();
+        assert_eq!(cache.lies_bytes_pfad(&waechst).unwrap(), vec![9u8; 12]);
+        assert!(!cache.enthaelt(&waechst));
+        assert!(cache.enthaelt(&bleibt));
+        assert_eq!(cache.gesamt_bytes(), 4);
+
+        // Zero-entry cache never stores anything.
+        let aus = DateiCache::neu(0, 1024, 512);
+        assert_eq!(aus.lies_bytes_pfad(&bleibt).unwrap(), vec![2u8; 4]);
+        assert_eq!(aus.len(), 0);
+        assert_eq!(aus.gesamt_bytes(), 0);
     }
 
     #[test]
