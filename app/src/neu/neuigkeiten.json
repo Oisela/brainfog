@@ -1,4 +1,76 @@
 {
+  "0.8.47": [
+    {
+      "id": "whiteboard-paket-startkarte-0847",
+      "titel": "Whiteboard-Paket & direkter Einstieg von der Startkarte",
+      "satz": "Auf dem Whiteboard weichen Kacheln samt Titel jetzt flüssig an Kanten aus, Bild-Kacheln öffnen per Doppelklick eine Lightbox, Anfangsgrößen sind einheitlich abgestimmt und ein Klick auf die Zoom-Prozentzahl setzt auf 100 % zurück; zudem stehen auf der Tutor-Startkarte deine letzten Whiteboards, ein direkter Sprung in die Liste und „Leeres Whiteboard ohne Cortex erstellen“.",
+      "ziel": "tutor",
+      "probier": "Öffne im Tutor ein Whiteboard, klicke doppelt auf eine Bild-Kachel oder auf die Zoom-Prozentzahl und prüfe die zuletzt verwendeten Bretter auf der Startkarte."
+    },
+    {
+      "id": "tutor-screenshots-paste-0847",
+      "titel": "Screenshots per Strg+V direkt im Tutor senden",
+      "satz": "Du kannst jetzt bis zu vier Screenshots (PNG, JPEG, WebP) direkt per Strg+V ins Tutor-Eingabefeld einfügen, als Vorschau prüfen oder entfernen und auch ohne Text abschicken — zu große Bilder werden automatisch auf maximal 1920 px / 2 MB skaliert.",
+      "ziel": "tutor",
+      "probier": "Kopiere einen Screenshot in die Zwischenablage, drücke im Tutor-Eingabefeld Strg+V und schicke ihn direkt ab."
+    },
+    {
+      "id": "a4-editor-schreibcoach-0847",
+      "titel": "A4-Seitenlayout & Schreib-Coach „Korrigieren“-Knopf",
+      "satz": "Markdown-Dateien lassen sich jetzt im übersichtlichen A4-Seitenlayout bearbeiten, und der Schreib-Coach bietet einen direkten „Korrigieren“-Knopf mit sauber umbrechender Statuszeile.",
+      "ziel": "dateien",
+      "probier": "Öffne eine Markdown-Notiz in Dateien, aktiviere das A4-Seitenlayout und teste den „Korrigieren“-Knopf im Schreib-Coach."
+    },
+    {
+      "id": "bild-verdecken-karten-0847",
+      "titel": "Kartenart „Bild verdecken“ & Masken-Editor",
+      "satz": "Karten vom Typ „Bild verdecken“ (Image Occlusion) lassen sich jetzt direkt im Wiederholen und im Karten-Editor mit einem Masken-Editor anlegen, bearbeiten und sauber rückgängig machen.",
+      "ziel": "wiederholen",
+      "probier": "Öffne eine Bild-verdecken-Karte in Wiederholen oder lege im Karten-Editor neue Masken direkt über dem Bild auf."
+    },
+    {
+      "id": "web-kachel-recherche-0847",
+      "titel": "Web-Kachel im Lese-Modus & Recherche-Suche (arXiv/Crossref)",
+      "satz": "Web-Kacheln auf dem Whiteboard zeigen Seiten im ruhigen Lese-Modus mit SSRF- und Redirect-Schutz sowie PDF-/arXiv-Erkennung; im Kern stehen zudem echte Recherche-Suche über arXiv und Crossref, BibTeX-Export und Vault-Notizen bereit.",
+      "ziel": "tutor",
+      "probier": "Lege auf einem Whiteboard eine Web-Kachel mit einer Webseite oder einem arXiv-Link an und lies den Inhalt direkt im Lese-Modus."
+    },
+    {
+      "id": "ki-fallback-kostenschutz-0847",
+      "titel": "Automatischer KI-Fallback mit Kostenschutz",
+      "satz": "In den Verbindungen kannst du eine Fallback-Reihenfolge pflegen: Bei Budgetgrenze, abgelehntem Schlüssel oder Ausfall springt automatisch die nächste Verbindung ein — standardmäßig kostenlose Abos vor kostenpflichtigen APIs und mit striktem Kostenschutz.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Öffne Einstellungen › Verbindungen & MCP und prüfe die Fallback-Reihenfolge sowie die Kostenschutz-Grenzen."
+    },
+    {
+      "id": "abend-checkout-abhaken-0847",
+      "titel": "Vergessene Aufgaben direkt im Abend-Checkout abhaken",
+      "satz": "Aufgaben, die tagsüber liegen geblieben sind, hakst du jetzt direkt im Abend-Checkout als erledigt ab — Home aktualisiert sich dabei sofort mit.",
+      "ziel": "heute",
+      "probier": "Öffne auf Home den Abend-Checkout und hake eine offene Aufgabe direkt dort als erledigt ab."
+    },
+    {
+      "id": "windows-altgr-tastatur-0847",
+      "titel": "Behoben: Windows-AltGr & Tastaturlayout geschützt",
+      "satz": "Unter Windows lösen AltGr-Kombinationen für DE/AT/CH-Sonderzeichen keine App-Kürzel mehr aus, und die Sprach-Feedback-Marke wechselt von Alt+Shift+M auf Alt+K, damit das Windows-Tastaturlayout nicht mehr umgeschaltet wird; außerdem ist der QWERTZ-Alt+Y/Z-Verwechsler behoben.",
+      "ziel": "tutor",
+      "probier": "Gib unter Windows mit AltGr Sonderzeichen wie @, € oder { } in ein Eingabefeld ein und teste die neue Marke mit Alt+K."
+    },
+    {
+      "id": "einstellungs-suche-stichworte-0847",
+      "titel": "Stichworte in der Einstellungs-Suche",
+      "satz": "Die Einstellungs-Suche findet Seiten jetzt auch über Begriffe wie Gemini, Transcribe, Whisper, Fachbegriffe, Diktat, Budget oder Fallback.",
+      "ziel": "einstellungen",
+      "probier": "Öffne die Einstellungen und suche im Suchfeld zum Beispiel nach „Whisper“, „Fachbegriffe“ oder „Fallback“."
+    },
+    {
+      "id": "ui-platzhalter-leiste-async-0847",
+      "titel": "Behoben: Umbruch, Kachel-Aktionsleiste & flüssigere Befehle",
+      "satz": "Umgebrochene Platzhalter im Tutor-Eingabefeld und schmale Whiteboard-Kopfleisten werden nicht mehr abgeschnitten, die Kachel-Aktionsleiste hält Abstand zum Kachelnamen, und sechs verbliebene Tauri-Befehle laufen jetzt asynchron ohne UI-Blockaden.",
+      "ziel": "tutor",
+      "probier": "Mach die Tutor-Seitenleiste schmal und bewege die Maus auf dem Whiteboard über eine Notiz-, PDF- oder Bild-Kachel."
+    }
+  ],
   "0.8.46": [
     {
       "id": "gemini-sprache-einstellungen-0846",
