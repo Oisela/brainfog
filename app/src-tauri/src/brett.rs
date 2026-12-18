@@ -193,6 +193,39 @@ pub async fn brett_notiz_schreiben(
     })
 }
 
+/// Loads a web page for a whiteboard `web` tile (0.9, RW1): validates the URL against SSRF in
+/// `lern_core::web_kachel`, fetches bytes via `lern_ki_http::hole` (unless it is already a direct
+/// PDF link), and extracts reader text, metadata, and PDF/arXiv hints.
+pub async fn web_kachel_laden_mit<F, Fut>(
+    url: &str,
+    holen: F,
+) -> Result<lern_core::web_kachel::WebInhalt, String>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<u8>, lern_ki_http::AbrufFehler>>,
+{
+    let sauber = lern_core::web_kachel::pruefe_url(url).map_err(|e| e.to_string())?;
+    if lern_core::web_kachel::ist_direktes_pdf(&sauber, None, &[]) {
+        return lern_core::web_kachel::extrahiere_webseite(&sauber, Some("application/pdf"), &[])
+            .map_err(|e| e.to_string());
+    }
+    let abruf_url = if let Some(rest) = sauber.strip_prefix("http://") {
+        format!("https://{rest}")
+    } else {
+        sauber.clone()
+    };
+    let bytes = holen(abruf_url).await.map_err(|e| e.to_string())?;
+    lern_core::web_kachel::extrahiere_webseite(&sauber, None, &bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn web_kachel_laden(url: String) -> Result<lern_core::web_kachel::WebInhalt, String> {
+    web_kachel_laden_mit(&url, |u| async move {
+        lern_ki_http::hole(&u, lern_core::web_kachel::MAX_WEB_BYTES).await
+    })
+    .await
+}
+
 /// The PDF of an `ausschnitt` card (BRETT-K2); its bytes come through `pdf_lesen` like every PDF.
 #[tauri::command]
 pub async fn brett_ausschnitt_pdf(
@@ -696,5 +729,37 @@ mod tests {
 
         let alle_vault = dateien_von(&state, Some(ein.id), None, None).unwrap();
         assert_eq!(alle_vault.len(), 5);
+    }
+
+    #[tokio::test]
+    async fn web_kachel_laden_blocks_ssrf_and_skips_fetch_for_direct_pdf() {
+        let mut aufgerufen = false;
+        let err = web_kachel_laden_mit("http://127.0.0.1/intern", |_| {
+            aufgerufen = true;
+            async { Ok(Vec::new()) }
+        })
+        .await;
+        assert!(err.is_err());
+        assert!(!aufgerufen);
+
+        let pdf = web_kachel_laden_mit("https://arxiv.org/pdf/2301.07041.pdf", |_| {
+            aufgerufen = true;
+            async { Ok(Vec::new()) }
+        })
+        .await
+        .unwrap();
+        assert!(!aufgerufen);
+        assert_eq!(
+            pdf.pdf_hinweis.as_ref().and_then(|h| h.arxiv_id.as_deref()),
+            Some("2301.07041")
+        );
+
+        let seite = web_kachel_laden_mit("https://example.org/artikel", |_| async {
+            Ok(b"<html><head><title>Optik</title></head><body><main><p>Licht bricht sich.</p></main></body></html>".to_vec())
+        })
+        .await
+        .unwrap();
+        assert_eq!(seite.titel, "Optik");
+        assert_eq!(seite.lesetext, "Licht bricht sich.");
     }
 }

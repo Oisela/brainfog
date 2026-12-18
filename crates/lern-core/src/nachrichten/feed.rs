@@ -180,7 +180,7 @@ fn ist_numerisches_label(label: &str) -> bool {
     label.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn oeffentlicher_host(host_port: &str) -> bool {
+pub(crate) fn oeffentlicher_host(host_port: &str) -> bool {
     let (host, in_klammern) = if let Some(rest) = host_port.strip_prefix('[') {
         let Some((ip, _)) = rest.split_once(']') else {
             return false;
