@@ -56,9 +56,9 @@ struct Kern {
     eintraege: HashMap<PathBuf, Eintrag>,
     gesamt_bytes: usize,
     takt: u64,
-    /// Bumped on every explicit invalidation so a concurrent read started before a write never
-    /// inserts stale bytes back into the cache.
-    ungueltig_stand: u64,
+    /// In-flight reads `(id, normalized_path, invalidated)` so an invalidation of the same file
+    /// or its parent directory prevents caching stale bytes without ever affecting unrelated paths.
+    offen: Vec<(u64, PathBuf, bool)>,
     #[cfg(test)]
     treffer: usize,
     #[cfg(test)]
@@ -84,7 +84,7 @@ impl DateiCache {
                 eintraege: HashMap::new(),
                 gesamt_bytes: 0,
                 takt: 0,
-                ungueltig_stand: 0,
+                offen: Vec::new(),
                 #[cfg(test)]
                 treffer: 0,
                 #[cfg(test)]
@@ -97,7 +97,7 @@ impl DateiCache {
     pub fn lies_bytes(&self, pfad: &Path, meta: &Metadata) -> Result<Vec<u8>> {
         let schluessel = normalisiere(pfad);
         let stempel = DateiStempel::aus(meta);
-        let stand_vorher = {
+        let lese_id = {
             let mut k = self.kern.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(s) = stempel {
                 let takt = k.takt + 1;
@@ -122,15 +122,34 @@ impl DateiCache {
             {
                 k.verfehlt += 1;
             }
-            k.ungueltig_stand
+            k.takt += 1;
+            let id = k.takt;
+            if stempel.is_some() {
+                k.offen.push((id, schluessel.clone(), false));
+            }
+            id
         };
 
-        let roh = std::fs::read(pfad).map_err(io(pfad))?;
+        let roh = match std::fs::read(pfad).map_err(io(pfad)) {
+            Ok(b) => b,
+            Err(e) => {
+                if stempel.is_some() {
+                    let mut k = self.kern.lock().unwrap_or_else(PoisonError::into_inner);
+                    k.offen.retain(|(id, ..)| *id != lese_id);
+                }
+                return Err(e);
+            }
+        };
         let Some(s) = stempel else {
             return Ok(roh);
         };
         let mut k = self.kern.lock().unwrap_or_else(PoisonError::into_inner);
-        if k.ungueltig_stand != stand_vorher {
+        let veraltet = k
+            .offen
+            .iter()
+            .position(|(id, ..)| *id == lese_id)
+            .is_none_or(|i| k.offen.swap_remove(i).2);
+        if veraltet {
             return Ok(roh);
         }
         // Only cache if the read bytes still match the metadata length we checked.
@@ -193,9 +212,22 @@ impl DateiCache {
             if !kandidaten.contains(&n) {
                 kandidaten.push(n);
             }
+        } else if let (Some(eltern), Some(name)) = (pfad.parent(), pfad.file_name()) {
+            // File may already be gone (rename/remove): canonicalize the surviving parent so
+            // entries cached via a symlinked directory still match.
+            if let Ok(kanon_eltern) = eltern.canonicalize() {
+                let n = normalisiere(&kanon_eltern.join(name));
+                if !kandidaten.contains(&n) {
+                    kandidaten.push(n);
+                }
+            }
         }
         let mut k = self.kern.lock().unwrap_or_else(PoisonError::into_inner);
-        k.ungueltig_stand += 1;
+        for (_, p, veraltet) in &mut k.offen {
+            if kandidaten.iter().any(|c| c == p) {
+                *veraltet = true;
+            }
+        }
         for c in kandidaten {
             k.entferne_schluessel(&c);
         }
@@ -211,7 +243,11 @@ impl DateiCache {
             }
         }
         let mut k = self.kern.lock().unwrap_or_else(PoisonError::into_inner);
-        k.ungueltig_stand += 1;
+        for (_, p, veraltet) in &mut k.offen {
+            if wurzeln.iter().any(|w| p.starts_with(w)) {
+                *veraltet = true;
+            }
+        }
         let weg: Vec<PathBuf> = k
             .eintraege
             .keys()
@@ -226,7 +262,9 @@ impl DateiCache {
     /// Drops all cached entries.
     pub fn leeren(&self) {
         let mut k = self.kern.lock().unwrap_or_else(PoisonError::into_inner);
-        k.ungueltig_stand += 1;
+        for (_, _, veraltet) in &mut k.offen {
+            *veraltet = true;
+        }
         k.eintraege.clear();
         k.gesamt_bytes = 0;
     }
@@ -430,5 +468,28 @@ mod tests {
         // Different length always invalidates on every platform.
         write_atomic(&pfad, b"dreiundzwanzig").unwrap();
         assert_eq!(cache.lies_bytes_pfad(&pfad).unwrap(), b"dreiundzwanzig");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalidation_of_removed_file_matches_via_symlinked_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let echt = dir.path().join("echt");
+        let link = dir.path().join("link");
+        std::fs::create_dir_all(&echt).unwrap();
+        std::os::unix::fs::symlink(&echt, &link).unwrap();
+        let echt_datei = echt.join("notiz.md");
+        let link_datei = link.join("notiz.md");
+        write_atomic(&echt_datei, b"hallo").unwrap();
+
+        let cache = DateiCache::neu(8, 1024, 512);
+        assert_eq!(cache.lies_bytes_pfad(&link_datei).unwrap(), b"hallo");
+        assert!(cache.enthaelt(&echt_datei));
+
+        // Remove the file before invalidating via the symlink path (mirrors rename/watcher delete).
+        std::fs::remove_file(&echt_datei).unwrap();
+        cache.ungueltig(&link_datei);
+        assert!(!cache.enthaelt(&echt_datei));
+        assert_eq!(cache.len(), 0);
     }
 }
