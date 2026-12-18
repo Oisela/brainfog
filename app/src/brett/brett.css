@@ -612,6 +612,10 @@ textarea.brett-eigen {
 .brett-steuerung .symbol {
   display: none;
 }
+.brett-steuerung button.brett-coach-schalter[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+  color: var(--accent);
+}
 
 /* #580: far out (`fern`, fern.ts) or out of view (`data-weg`) a tile is a light box. Its content is
    only hidden, not removed, so measured boxes and connections stay where they are. Applet frames

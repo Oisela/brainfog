@@ -226,3 +226,87 @@ it("bricht Umbenennen mit Escape auch bei aktiver Bearbeitung ab und hält den E
   });
   expect(karte().querySelector('[role="alert"]')).toBeNull();
 });
+
+it("schaltet den Schreib-Coach auf dem Whiteboard ein/aus und korrigiert direkt in Markdown-Kacheln (#2460)", async () => {
+  localStorage.removeItem(`brett.coach.${STAND.id}`);
+  vi.useFakeTimers();
+  try {
+    text = "# Optik\n\nEin Versuhc mit Licht.";
+    const marke = { art: "wort", start: 13, end: 20, word: "Versuhc", right: "Versuch", reason: "Rechtschreibung", hint: "" };
+    const altImpl = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (befehl, args) => {
+      if (befehl === "schreiben_marken") {
+        return { wortliste: true, fehler: null, marken: args.text.includes("Versuhc") ? [marke] : [] };
+      }
+      if (befehl === "schreiben_sprung") {
+        return marke;
+      }
+      if (befehl === "schreiben_zaehlen") {
+        return { words: 5, without_references: 5 };
+      }
+      return altImpl(befehl, args);
+    });
+
+    // Re-render with the misspelled text loaded in the tile.
+    await act(async () => root.render(<BrettAbspielen key="coach" stand={STAND} aendern={aendern} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+
+    const schalter = () => ort.querySelector<HTMLButtonElement>('[data-testid="brett-coach-schalter"]')!;
+    expect(schalter()).not.toBeNull();
+    expect(schalter().getAttribute("aria-pressed")).toBe("false");
+    expect(karte().querySelector('[data-testid="coach-zeile"]')).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith("schreiben_marken", expect.anything());
+
+    // Activate Schreib-Coach on the Whiteboard.
+    await act(async () => schalter().click());
+    expect(schalter().getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem(`brett.coach.${STAND.id}`)).toBe("an");
+    expect(karte().querySelector('[data-testid="coach-zeile"]')).not.toBeNull();
+
+    // Marks appear inside the tile's Markdown editor (`div[data-testid="notiz-editor"]`).
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(invoke).toHaveBeenCalledWith("schreiben_marken", expect.objectContaining({ text }));
+    const notizEditor = karte().querySelector<HTMLElement>('div[data-testid="notiz-editor"]')!;
+    expect(notizEditor.querySelector(".schreib-falsch")?.textContent).toBe("Versuhc");
+
+    // Clicking "Korrigieren" unlocks editing and jumps to the misspelled word.
+    expect(editor().state.readOnly).toBe(true);
+    const korrigieren = karte().querySelector<HTMLButtonElement>('[data-testid="coach-korrigieren"]')!;
+    expect(korrigieren).not.toBeNull();
+    await act(async () => korrigieren.click());
+    expect(invoke).toHaveBeenCalledWith("schreiben_sprung", expect.objectContaining({ marken: [marke] }));
+    expect(editor().state.readOnly).toBe(false);
+    expect(notizEditor.querySelector(".schreib-dran")?.textContent).toBe("Versuhc");
+
+    // Deactivate Schreib-Coach again: pointerdown outside leaves edit mode first, then click toggles off.
+    await act(async () => {
+      schalter().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    });
+    await act(async () => schalter().click());
+    expect(schalter().getAttribute("aria-pressed")).toBe("false");
+    expect(localStorage.getItem(`brett.coach.${STAND.id}`)).toBe("aus");
+    expect(karte().querySelector('[data-testid="coach-zeile"]')).toBeNull();
+    expect(notizEditor.querySelector(".schreib-falsch")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    localStorage.removeItem(`brett.coach.${STAND.id}`);
+  }
+});
+
+it("fängt fehlende/leere Brett-ID beim Schreib-Coach-Schalter sauber ab (#2460)", async () => {
+  localStorage.removeItem("brett.coach.");
+  await act(async () => root.render(<BrettAbspielen key="ohne-id" stand={{ ...STAND, id: "" }} aendern={aendern} />));
+  const schalter = ort.querySelector<HTMLButtonElement>('[data-testid="brett-coach-schalter"]')!;
+  expect(schalter).not.toBeNull();
+  expect(schalter.getAttribute("aria-pressed")).toBe("false");
+
+  await act(async () => schalter.click());
+  expect(schalter.getAttribute("aria-pressed")).toBe("true");
+  expect(localStorage.getItem("brett.coach.")).toBeNull();
+  expect(karte().querySelector('[data-testid="coach-zeile"]')).not.toBeNull();
+
+  await act(async () => schalter.click());
+  expect(schalter.getAttribute("aria-pressed")).toBe("false");
+  expect(localStorage.getItem("brett.coach.")).toBeNull();
+  expect(karte().querySelector('[data-testid="coach-zeile"]')).toBeNull();
+});

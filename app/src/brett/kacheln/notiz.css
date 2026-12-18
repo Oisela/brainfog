@@ -17,6 +17,11 @@
   margin: 0;
   padding: 0;
 }
+.brett-notiz .explorer-md > .explorer-md-coach {
+  bottom: 0;
+  margin-inline: 0;
+  border-bottom: 0;
+}
 .brett-notiz-name {
   left: 0;
   top: 0;

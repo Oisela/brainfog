@@ -90,7 +90,7 @@ export function MdDatei({
   onUmbenennen?: (name: string) => void;
   /** More at the bottom right, in the coach's line: "Lektion" and "Übung" in the Cortex (0.7, A5). */
   kopf?: ReactNode;
-  kachel?: { bearbeitet: boolean; speichern: (vorher: string, text: string) => Promise<void> };
+  kachel?: { bearbeitet: boolean; speichern: (vorher: string, text: string) => Promise<void>; coach?: boolean; bearbeite?: () => void };
 }) {
   const [text, setText] = useState<string | null>(null);
   const [inhalt, setInhalt] = useState("");
@@ -138,6 +138,10 @@ export function MdDatei({
       return d && stammVon(d.pfad);
     },
   );
+  const coachAktiv = !kachel || Boolean(kachel.coach);
+  useEffect(() => {
+    if (kachel?.coach && coach.zeile.stufe === "aus") coach.zeile.onStufe("woerter");
+  }, [kachel?.coach]);
   useEffect(() => {
     if (kachelRef.current) return;
     meldeOffeneDatei(datei.kennung);
@@ -395,7 +399,7 @@ export function MdDatei({
                 onSpeichern={() => void speicher.current?.sofort()}
                 bearbeitet={kachel?.bearbeitet}
                 griff={griff}
-                erweiterungen={kachel ? undefined : coach.erweiterungen}
+                erweiterungen={coachAktiv ? coach.erweiterungen : undefined}
               />
             </Suspense>
           </div>
@@ -422,6 +426,18 @@ export function MdDatei({
             } />
           {/* "Lektion" and "Übung" of this file: at the bottom right, in the coach's line (8. 12.). */}
           {kopf && <span className="explorer-md-coach-rechts">{kopf}</span>}
+        </div>
+      )}
+      {kachel?.coach && text !== null && (
+        <div className="explorer-md-coach">
+          <CoachZeile
+            {...coach.zeile}
+            onSpringe={() => {
+              void coach.steuerung.springe().then(() => {
+                if (!kachel.bearbeitet) kachel.bearbeite?.();
+              });
+            }}
+          />
         </div>
       )}
       {!kachel && text !== null && (
