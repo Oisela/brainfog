@@ -158,6 +158,8 @@ async function sitzung(thema) {
     `localStorage.setItem("lern.letzterVault", arguments[0]);
      // Without movement: no start animation over the pictures, and nothing is caught half-way.
      localStorage.setItem("lern.darstellung", JSON.stringify({ thema: arguments[1], wenigerBewegung: true }));
+     // Mark the "Was ist neu" popup as seen so it does not cover the measured views (#2444).
+     localStorage.setItem("lern.neuGesehenVersion", "99.99.99");
      window.__vorReload = true;
      location.reload();`,
     VAULT,

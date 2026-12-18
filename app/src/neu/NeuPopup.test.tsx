@@ -199,7 +199,7 @@ describe("NeuPopup", () => {
     abbestellen();
   });
 
-  it("respects Weniger Bewegung and prefers-reduced-motion for GIF previews", async () => {
+  it("respects Weniger Bewegung for GIF previews", async () => {
     wendeDarstellungAn({ ...STANDARD, wenigerBewegung: true });
     await zeige();
 

@@ -25,15 +25,6 @@ export interface NeuPopupProps {
   daten?: Readonly<Record<string, readonly Neuigkeit[]>>;
 }
 
-function reduzierteBewegung(): boolean {
-  return (
-    wenigerBewegung() ||
-    (typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches)
-  );
-}
-
 function FeatureKarte({
   n,
   version,
@@ -113,7 +104,7 @@ export function NeuPopup({ gesperrt = false, daten = NEUIGKEITEN }: NeuPopupProp
   if (!ausgabe) return null;
 
   const { features, bugs } = teileNachArt(ausgabe.eintraege);
-  const bewegungAus = reduzierteBewegung();
+  const bewegungAus = wenigerBewegung();
 
   function schliesse() {
     merkeGeseheneVersion(ausgabe!.version);
