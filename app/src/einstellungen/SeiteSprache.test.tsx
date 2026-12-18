@@ -2,7 +2,19 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FACHWOERTER_KEY, gemerkteFachwoerter, gemerkteKetteStimmen, HOEREN_WEG_KEY, KETTE_STIMMEN_KEY, type SpracheStand } from "../sprache/api";
+import {
+  FACHBEGRIFFE_KEY,
+  FACHWOERTER_KEY,
+  gemerkteFachbegriffe,
+  gemerkteFachwoerter,
+  gemerkteKetteStimmen,
+  gemerkterHoerenWeg,
+  HOEREN_WEG_KEY,
+  KETTE_STIMMEN_KEY,
+  MAX_FACHBEGRIFFE,
+  normalisiereFachbegriffe,
+  type SpracheStand,
+} from "../sprache/api";
 import { GESPRAECHSWEG_KEY, gemerkteRegeln, LIVE_REGELN_KEY, quittungAn } from "../sprache/live";
 import { SeiteSprache, type StimmeApi } from "./SeiteSprache";
 import { VORLESUNG_WEG_KEY } from "../vorlesung/text";
@@ -407,5 +419,77 @@ describe("SeiteSprache", () => {
 
     await klick(ziel.querySelector<HTMLButtonElement>('[data-testid="sprache-weg-lokal"]')!);
     expect(daten()).toContain("es geht keine Sprache ins Netz");
+  });
+
+  it("offers Gemini Transcribe Batch and Live with Local Whisper as strict default and visible cost/privacy notice (0.8.39, GT1UI)", async () => {
+    const api = modellApi(VOXTRAL_DA);
+    const stimme = stimmeAttrappe();
+    await act(async () => root.render(<SeiteSprache api={api} stimme={stimme} />));
+
+    const lokal = ziel.querySelector<HTMLButtonElement>('[data-testid="sprache-weg-lokal"]')!;
+    const batch = ziel.querySelector<HTMLButtonElement>('[data-testid="sprache-weg-gemini_transcribe_batch"]')!;
+    const live = ziel.querySelector<HTMLButtonElement>('[data-testid="sprache-weg-gemini_transcribe_live"]')!;
+
+    expect(lokal.textContent).toContain("Lokal (Whisper");
+    expect(lokal.getAttribute("aria-pressed")).toBe("true");
+    expect(batch.getAttribute("aria-pressed")).toBe("false");
+    expect(live.getAttribute("aria-pressed")).toBe("false");
+    expect(gemerkterHoerenWeg()).toBe("lokal");
+
+    const modellAbschnitt = ziel.querySelector("#e-sprache-modell")!.textContent!;
+    expect(modellAbschnitt).toContain("0,19 $/h");
+    expect(modellAbschnitt).toContain("0,38 $/h");
+
+    const daten = () => ziel.querySelector("#e-sprache-daten")!.textContent!;
+    expect(daten()).toContain("es geht keine Sprache ins Netz");
+
+    await klick(batch);
+    expect(batch.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem(HOEREN_WEG_KEY)).toBe("gemini_transcribe_batch");
+    expect(gemerkterHoerenWeg()).toBe("gemini_transcribe_batch");
+    expect(daten()).toContain("Google (Gemini Transcribe)");
+
+    await klick(live);
+    expect(live.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem(HOEREN_WEG_KEY)).toBe("gemini_transcribe_live");
+    expect(gemerkterHoerenWeg()).toBe("gemini_transcribe_live");
+    expect(daten()).toContain("Google (Gemini Transcribe)");
+
+    // Unknown stored value falls back strictly to local.
+    localStorage.setItem(HOEREN_WEG_KEY, "irgendwas");
+    expect(gemerkterHoerenWeg()).toBe("lokal");
+  });
+
+  it("lets the learner manage custom vocabulary up to 1,000 deduplicated terms (0.8.39, GT1UI)", async () => {
+    const api = modellApi(VOXTRAL_DA);
+    const stimme = stimmeAttrappe();
+    await act(async () => root.render(<SeiteSprache api={api} stimme={stimme} />));
+
+    const feld = ziel.querySelector<HTMLTextAreaElement>('[data-testid="transkription-fachbegriffe"]')!;
+    const anzahl = () => ziel.querySelector('[data-testid="transkription-fachbegriffe-anzahl"]')!.textContent!;
+    expect(feld.value).toBe("");
+    expect(anzahl()).toContain("0 / 1.000");
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        feld,
+        "  Hamiltonian , hamiltonian\nLagrange-Funktion,  ",
+      );
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      feld.focus();
+      feld.blur();
+    });
+
+    expect(gemerkteFachbegriffe()).toEqual(["Hamiltonian", "Lagrange-Funktion"]);
+    expect(JSON.parse(localStorage.getItem(FACHBEGRIFFE_KEY)!)).toEqual(["Hamiltonian", "Lagrange-Funktion"]);
+    expect(anzahl()).toContain("2 / 1.000");
+
+    const viele = Array.from({ length: 1_100 }, (_, i) => `Begriff-${i}`);
+    const norm = normalisiereFachbegriffe(viele);
+    expect(norm.length).toBe(MAX_FACHBEGRIFFE);
+    expect(norm[0]).toBe("Begriff-0");
+    expect(norm[999]).toBe("Begriff-999");
   });
 });
