@@ -20,6 +20,7 @@ import { obersterDialog } from "../../design/Dialog";
 import { gefuellt, Steckplatz } from "../../design/steckplatz";
 import { SymbolBild } from "../../design/SymbolBild";
 import { guthabenText } from "../../ansichten/infofeld-text";
+import { arbeitsort } from "../../arbeitsort/arbeitsort";
 import { uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
 import { ladeDarstellung, speichereDarstellung, wendeDarstellungAn } from "../../einstellungen/darstellung";
 import { hashFuer } from "../../einstellungen/seiten";
@@ -289,7 +290,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const fensterOffen = useTutorFensterOffen();
   const [stunde, setStunde] = useState<Stunde | null>(null);
   const { geheZu } = useNavigation();
-  const [eingabe, setEingabe] = useState("");
+  const [eingabe, setEingabe] = useState(() => arbeitsort.tutorEntwurf());
+  useEffect(() => {
+    arbeitsort.setzeTutorEntwurf(eingabe);
+  }, [eingabe]);
   const [bilder, setBilder] = useState<AngehaengtesBild[]>([]);
   const [wahl, setWahl] = useState(0);
   const [hinweis, setHinweis] = useState<string | null>(null);
@@ -329,8 +333,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const spalteZu = zuWert ? zuWert === "1" : standardTutorZu;
   const klappeSpalte = (zu: boolean) => {
     schreib(zuKey, zu ? "1" : "0");
+    arbeitsort.setzeTutorOffen(!zu);
     zuNeu((n) => n + 1);
   };
+  useEffect(() => {
+    arbeitsort.setzeTutorOffen(!spalteZu);
+  }, [spalteZu]);
   // Where the tutor stands, kept per page (3. 12.): right column by default (NO1b), or below/left.
   const vorlesenAktiv = useSyncExternalStore(
     leiste.abonniere,

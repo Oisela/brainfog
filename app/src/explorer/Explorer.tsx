@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 import { DATEI_OEFFNEN, EXPLORER_GEMERKT, ohnePfad } from "./oeffnen";
+import { arbeitsort } from "../arbeitsort/arbeitsort";
 import type { AbgleichFehler } from "../../../typen/AbgleichFehler";
 import type { CortexLage } from "../../../typen/CortexLage";
 import type { Datei } from "../../../typen/Datei";
@@ -156,13 +157,27 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [fehler, setFehler] = useState<string | null>(null);
   const [langsam, setLangsam] = useState(false);
   const [start] = useState(gemerkt);
+  const ausArbeitsortRef = useRef(false);
   const [auf, setAuf] = useState<Set<string>>(() => new Set(start.auf));
   const [offen, setOffen] = useState(() => {
     const o = start.offen;
-    if (!o || o.datei.pfad || !gecacht) return o;
-    const frisch = gecacht.baeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
-    return frisch ? { vault: o.vault, datei: frisch } : o;
+    if (o) {
+      if (o.datei.pfad || !gecacht) return o;
+      const frisch = gecacht.baeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
+      return frisch ? { vault: o.vault, datei: frisch } : o;
+    }
+    if (arbeitsort.sollWiederherstellen("datei")) {
+      const d = arbeitsort.lese()?.datei;
+      if (d) {
+        ausArbeitsortRef.current = true;
+        const frisch = gecacht?.baeume[d.vault]?.dateien.find((x) => x.kennung === d.kennung);
+        return { vault: d.vault, datei: frisch ?? { ...ohnePfad(d.kennung), pfad: d.pfad ?? "" } };
+      }
+    }
+    return null;
   });
+  const inhaltRef = useRef<HTMLDivElement>(null);
+  const scrollWiederhergestelltRef = useRef<string | null>(null);
   const { geheZu } = useNavigation();
   // Where the three symbols at the top create something: the folder clicked last.
   const [hier, setHier] = useState(start.hier);
@@ -215,7 +230,19 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
 
   useEffect(() => {
     sessionStorage.setItem(GEMERKT_KEY, JSON.stringify({ auf: [...auf], offen, hier } satisfies Gemerkt));
+    arbeitsort.markiereWiederhergestellt("datei");
+    arbeitsort.setzeDatei(offen ? { vault: offen.vault, kennung: offen.datei.kennung, pfad: offen.datei.pfad } : null);
   }, [auf, offen, hier]);
+
+  useEffect(() => {
+    if (!offen || endung(offen.datei.pfad) === "pdf") return;
+    if (scrollWiederhergestelltRef.current === offen.datei.kennung) return;
+    const gemerktOrt = arbeitsort.dateiOrtFuer(offen.datei.kennung, offen.datei.pfad);
+    if (!gemerktOrt?.scrollTop) return;
+    scrollWiederhergestelltRef.current = offen.datei.kennung;
+    const el = inhaltRef.current;
+    if (el) el.scrollTop = gemerktOrt.scrollTop;
+  }, [offen]);
 
   const ladeNr = useRef(0);
   const lebt = useRef(true);
@@ -245,7 +272,14 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     setOffen((o) => {
       if (!o || (nurVault && o.vault !== nurVault)) return o;
       const frisch = neuBaeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
-      if (!frisch) return null;
+      if (!frisch || !frisch.da) {
+        const warWiederherstellung = ausArbeitsortRef.current;
+        ausArbeitsortRef.current = false;
+        arbeitsort.verwerfeDatei();
+        if (warWiederherstellung) arbeitsort.rueckfallAufHeute();
+        return null;
+      }
+      ausArbeitsortRef.current = false;
       return gleichJson(frisch, o.datei) ? o : { vault: o.vault, datei: frisch };
     });
   }, []);
@@ -1302,7 +1336,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         {baum}
       </nav>
       <div className="explorer-ziehgriff" aria-label={t("Breite des Baums anpassen", "Adjust tree width")} title={t("Ziehen, Doppelklick: Standardbreite", "Drag, double-click: default width")} {...griff} />
-      <div className="explorer-inhalt">
+      <div
+        ref={inhaltRef}
+        className="explorer-inhalt"
+        onScroll={(e) => {
+          if (offen && endung(offen.datei.pfad) !== "pdf") {
+            arbeitsort.aktualisiereScroll(e.currentTarget.scrollTop);
+          }
+        }}
+      >
         {anzeigeFehler && (
           <div className="explorer-fehler" role="alert" data-testid="explorer-fehler">
             <p className="fehler">{anzeigeFehler}</p>

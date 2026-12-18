@@ -55,6 +55,7 @@ let root: Root;
 let wurzel: HTMLElement;
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal("IntersectionObserver", Beobachter);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
   dokument.zeichne.mockClear();

@@ -13,6 +13,7 @@ vi.mock("./useUpdateCheck", () => ({
 }));
 
 import { linkOeffnen } from "../link/oeffnen";
+import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { updateSichern } from "./sicherung";
@@ -57,16 +58,20 @@ async function klick(b: HTMLButtonElement) {
 }
 
 describe("UpdateHinweis", () => {
-  it("saves the vault, then installs the signed update and restarts", async () => {
+  it("saves the vault, installs the signed update, flushes workspace and restarts", async () => {
+    const flushSpy = vi.spyOn(arbeitsort, "sofortSpeichern");
     const b = await zeige();
     expect(b.textContent).toBe("Update verfügbar: v0.5.0");
     await klick(b);
     expect(updateSichern).toHaveBeenCalledWith("0.5.0");
     expect(check).toHaveBeenCalledWith({ timeout: 30_000 });
     expect(install).toHaveBeenCalledWith(undefined, { timeout: 900_000 });
+    expect(flushSpy).toHaveBeenCalledOnce();
     expect(relaunch).toHaveBeenCalledOnce();
     expect(linkOeffnen).not.toHaveBeenCalled();
     expect(vi.mocked(updateSichern).mock.invocationCallOrder[0]).toBeLessThan(install.mock.invocationCallOrder[0]);
+    expect(flushSpy.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(relaunch).mock.invocationCallOrder[0]);
+    flushSpy.mockRestore();
   });
 
   it("installs nothing when the backup fails, and updates on the second click", async () => {

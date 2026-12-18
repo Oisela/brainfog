@@ -3,6 +3,7 @@ import { useLektionImChat, vorbereitungZurueck } from "../brett/lektion";
 import { useUebungImChat } from "../brett/uebung";
 import { halten } from "../brett/halten";
 import { ansichtStand } from "./ansichtStand";
+import { arbeitsort, ARBEITSORT_RUECKFALL_EVENT } from "../arbeitsort/arbeitsort";
 import { meldeAnsicht } from "./messung";
 import { beobachteTutorWartet } from "../brett/wartet";
 import { StartFenster } from "../brett/StartFenster";
@@ -44,6 +45,8 @@ interface Props {
   inhalt: (ansicht: AnsichtId) => ReactNode;
   /** Where to open instead of Home, e.g. "dateien" right after the first start. */
   start?: AnsichtId;
+  /** True right after first-start onboarding finished, suppressing the update popup once. */
+  erststart?: boolean;
 }
 
 /**
@@ -65,7 +68,7 @@ function startZustand(start: AnsichtId): ShellZustand {
   };
 }
 
-export function Shell({ inhalt, start = "heute" }: Props) {
+export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
   const [z, setZ] = useState<ShellZustand>(() => startZustand(start));
   const zRef = useRef(z);
   zRef.current = z;
@@ -162,7 +165,8 @@ export function Shell({ inhalt, start = "heute" }: Props) {
     setzeKontext({ ansicht: z.ansicht });
     ansichtStand.setze(z.ansicht);
     meldeAnsicht(z.ansicht);
-  }, [z.ansicht]);
+    if (!erststart) arbeitsort.aktualisiere({ ansicht: z.ansicht });
+  }, [z.ansicht, erststart]);
   useEffect(beobachteTutorWartet, []);
 
   // Removing the button that had focus would drop it to <body>; move it explicitly.
@@ -224,7 +228,11 @@ export function Shell({ inhalt, start = "heute" }: Props) {
   useEffect(() => {
     const zumTag = () => setZ((s) => (s.ansicht === "heute" ? s : { ...s, ansicht: "heute" }));
     window.addEventListener(TESTVAULT_TAG_EVENT, zumTag);
-    return () => window.removeEventListener(TESTVAULT_TAG_EVENT, zumTag);
+    window.addEventListener(ARBEITSORT_RUECKFALL_EVENT, zumTag);
+    return () => {
+      window.removeEventListener(TESTVAULT_TAG_EVENT, zumTag);
+      window.removeEventListener(ARBEITSORT_RUECKFALL_EVENT, zumTag);
+    };
   }, []);
 
   // Wiederholen left Cortex for a place of its own (NO1); the tutor stays beside it.
@@ -279,7 +287,7 @@ export function Shell({ inhalt, start = "heute" }: Props) {
       )}
       <NavigationKontext.Provider value={navigation}>
         <StartFenster />
-        <NeuPopup gesperrt={z.fokus || start === "dateien"} />
+        <NeuPopup gesperrt={z.fokus || erststart} />
       </NavigationKontext.Provider>
       {/* Hidden in focus mode: nothing should pull attention away from learning. */}
       {!z.fokus && <UpdateHinweis />}

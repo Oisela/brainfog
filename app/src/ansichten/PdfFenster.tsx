@@ -3,6 +3,7 @@ import type { Bereich } from "../../../typen/PdfBereich";
 import type { Markierung } from "../../../typen/PdfMarkierung";
 import type { Notiz as PdfNotiz } from "../../../typen/PdfNotiz";
 import { pdfLesen, pdfNotizBearbeiten, pdfNotizLoeschen, pdfNotizSetzen, pdfSchreiben, pdfVersion } from "../api";
+import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { protokolliere } from "../brett/api";
 import { meldePdf } from "../buehne/zustand";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
@@ -244,12 +245,20 @@ export function PdfFenster({
   const [ladung, setLadung] = useState(0);
   const [gliederung, setGliederung] = useState<Gliederung[]>([]);
   const [inhaltOffen, setInhaltOffen] = useState(false);
-  const [seite, setSeite] = useState(start);
+  const gemerktOrtRef = useRef(
+    melden && !sprung && start <= 1 ? arbeitsort.dateiOrtFuer(kennung, datei) : null,
+  );
+  const startSeite = gemerktOrtRef.current?.seite ?? start;
+  const startZoom = gemerktOrtRef.current?.zoom
+    ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, gemerktOrtRef.current.zoom))
+    : 100;
+  const scrollWiederhergestelltRef = useRef(false);
+  const [seite, setSeite] = useState(startSeite);
   // For the scroll handler: which page he went to last, before the render that shows it.
   const seiteRef = useRef(seite);
   seiteRef.current = seite;
-  const [eingabe, setEingabe] = useState(String(start));
-  const [zoom, setZoom] = useState(100);
+  const [eingabe, setEingabe] = useState(String(startSeite));
+  const [zoom, setZoom] = useState(startZoom);
   const [werkzeug, setWerkzeug] = useState<PdfWerkzeug>("aus");
   const [breite, setBreite] = useState(0);
   const w = (Math.min(breite, BLATT_MAX) * zoom) / 100;
@@ -788,6 +797,25 @@ export function PdfFenster({
    * The page being read is the one most of which is in view, as in pdf.js's viewer; of pages in view
    * alike (small ones, the end of the file) the one he went to stays, else the upper one.
    */
+  useEffect(() => {
+    if (!melden || !dokument) return;
+    arbeitsort.aktualisierePdf({
+      kennung,
+      pfad: datei,
+      seite: innerhalb(seite, dokument.seiten),
+      zoom,
+      scrollTop: flaeche.current?.scrollTop ?? 0,
+    });
+  }, [melden, dokument, kennung, datei, seite, zoom]);
+
+  useEffect(() => {
+    if (!melden || !dokument || sprung || scrollWiederhergestelltRef.current) return;
+    const scrollTop = gemerktOrtRef.current?.scrollTop;
+    if (!scrollTop || !flaeche.current) return;
+    scrollWiederhergestelltRef.current = true;
+    flaeche.current.scrollTop = scrollTop;
+  }, [melden, dokument, sprung]);
+
   function folgeScroll() {
     const el = flaeche.current;
     if (!el) return;
@@ -809,6 +837,7 @@ export function PdfFenster({
     });
     if (anker1) anker.current = { seite: Number(anker1.dataset.seite), anteil: (oben - anker1.offsetTop) / (anker1.offsetHeight || 1) };
     setSeite(s);
+    if (melden) arbeitsort.aktualisierePdf({ kennung, pfad: datei, seite: s, zoom, scrollTop: oben });
   }
 
   const seiten = dokument?.seiten ?? 0;

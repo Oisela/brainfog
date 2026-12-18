@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { tauriBrettApi, whiteboardsListe, type BrettApi } from "../brett/api";
+import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { leereBrett } from "../brett/leeren";
 import { BrettAbspielen } from "../brett/BrettAbspielen";
 import { BrettFenster } from "../brett/BrettFenster";
@@ -90,11 +91,39 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
     ablauf: "lektion" | "uebung";
   } | null>(null);
   useEffect(() => {
+    if (!brett?.brett) return;
+    const alt = arbeitsort.lese()?.whiteboard;
+    if (alt?.id === brett.brett) return;
+    arbeitsort.aktualisiere({ whiteboard: { id: brett.brett, x: 0, y: 0, k: 1 } });
+  }, [brett?.brett]);
+  useEffect(() => {
     if (brett) return;
     let aktiv = true;
+    const gemerkt = arbeitsort.sollWiederherstellen("tutor") ? arbeitsort.lese() : null;
+    const gesuchteId = gemerkt?.lektion?.id ?? gemerkt?.whiteboard?.id ?? null;
+    if (gemerkt) arbeitsort.markiereWiederhergestellt("tutor");
     whiteboardsListe()
       .then((liste) => {
         if (!aktiv) return;
+        if (gesuchteId) {
+          const gefunden = liste.find((w) => w.id === gesuchteId);
+          if (gefunden) {
+            void oeffneGespeichertesBrett(gefunden).then(() => {
+              if (!aktiv || !gemerkt?.lektion || gemerkt.lektion.id !== gefunden.id) return;
+              const { modus, schritt } = gemerkt.lektion;
+              if (modus === "uebung" && typeof schritt === "number") {
+                strukturBus.setzeAufgabe(schritt);
+              } else if (modus === "lektion" && typeof schritt === "number") {
+                strukturBus.setzeKapitel(schritt);
+              }
+            });
+            return;
+          }
+          arbeitsort.verwerfeWhiteboard();
+          arbeitsort.verwerfeLektion();
+          arbeitsort.rueckfallAufHeute();
+          return;
+        }
         const sortiert = [...liste].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt));
         setZuletztBretter(zuletzt(sortiert));
         return findeOffenenTutorVorschlag(sortiert);
