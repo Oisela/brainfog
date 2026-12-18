@@ -1873,8 +1873,15 @@ fn merke_vorhaben(tutor: &TutorState, stand: u64, vorhaben: Vec<Vorhaben>) -> Ve
 /// "Abbrechen": ends the question in flight (or the named/running free background
 /// preparation), on the subscription its process. Takes no slot, the running question holds it.
 #[tauri::command]
-pub fn tutor_frei_abbrechen(tutor: State<'_, TutorState>, vorbereitung: Option<String>) {
-    frei_abbrechen_mit_vorbereitung(&tutor, vorbereitung.as_deref());
+pub async fn tutor_frei_abbrechen(
+    app: tauri::AppHandle,
+    vorbereitung: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        frei_abbrechen_mit_vorbereitung(&app.state::<TutorState>(), vorbereitung.as_deref());
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 pub(crate) fn frei_abbrechen_mit_vorbereitung(tutor: &TutorState, vorbereitung: Option<&str>) {

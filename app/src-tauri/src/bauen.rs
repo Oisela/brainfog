@@ -164,12 +164,27 @@ async fn lauf(
 /// „Abbrechen“ at a placeholder: the build that runs and the ones that wait end, their
 /// placeholders go. Where a build runs on the subscription its `claude` ends too.
 #[tauri::command]
-pub fn bau_abbrechen(state: State<'_, BauState>, brett: String) -> Result<(), String> {
-    let l = state.laeuft.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(eintrag) = l.get(&brett) {
-        eintrag.stopp.send_replace(());
-        #[cfg(feature = "abo-motor")]
-        eintrag.abo.abbrechen();
+pub async fn bau_abbrechen(state: State<'_, BauState>, brett: String) -> Result<(), String> {
+    #[cfg(feature = "abo-motor")]
+    let abo = {
+        let l = state.laeuft.lock().unwrap_or_else(|e| e.into_inner());
+        l.get(&brett).map(|eintrag| {
+            eintrag.stopp.send_replace(());
+            std::sync::Arc::clone(&eintrag.abo)
+        })
+    };
+    #[cfg(feature = "abo-motor")]
+    if let Some(abo) = abo {
+        tauri::async_runtime::spawn_blocking(move || abo.abbrechen())
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(feature = "abo-motor"))]
+    {
+        let l = state.laeuft.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(eintrag) = l.get(&brett) {
+            eintrag.stopp.send_replace(());
+        }
     }
     Ok(())
 }
