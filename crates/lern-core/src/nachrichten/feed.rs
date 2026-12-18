@@ -249,6 +249,12 @@ fn oeffentliche_ip(ip: std::net::IpAddr) -> bool {
 /// Text without markup. Stripped on both sides of the entities: many feeds escape their HTML
 /// twice, and what decodes to a tag is a tag.
 pub(super) fn reiner_text(roh: &str) -> String {
+    klartext(roh, MAX_TITEL_ZEICHEN)
+}
+
+/// Text without markup, entities, control/BiDi characters, or excess whitespace, cut after
+/// `max_zeichen` characters.
+pub(crate) fn klartext(roh: &str, max_zeichen: usize) -> String {
     let text = ohne_html(&entitaeten(&ohne_html(roh)));
     let mut sauber = String::with_capacity(text.len());
     for wort in text.split_whitespace() {
@@ -257,7 +263,7 @@ pub(super) fn reiner_text(roh: &str) -> String {
         }
         sauber.extend(wort.chars().filter(|c| !unsichtbar(*c)));
     }
-    match sauber.char_indices().nth(MAX_TITEL_ZEICHEN) {
+    match sauber.char_indices().nth(max_zeichen) {
         Some((ende, _)) => format!("{}…", sauber[..ende].trim_end()),
         None => sauber,
     }

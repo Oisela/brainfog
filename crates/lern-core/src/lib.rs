@@ -95,6 +95,7 @@ pub mod pruefen;
 pub mod pruefung_muendlich;
 pub mod quellenrang;
 pub mod quelltext;
+pub mod recherche;
 pub mod redemenge;
 pub mod rubrik;
 pub mod schreiben;

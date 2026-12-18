@@ -40,7 +40,7 @@ mod sse;
 pub mod sync_transport;
 mod vorlesung;
 
-pub use abruf::{hole, lade_datei, AbrufFehler};
+pub use abruf::{hole, hole_api, lade_datei, AbrufFehler};
 pub use anbieter::{anfrage_aus, bezahlt, zug_aus, Anbieter};
 pub use bau::{arbeite_ab, Ausgang};
 pub use blatt::{

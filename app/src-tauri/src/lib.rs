@@ -93,6 +93,7 @@ mod neu;
 
 mod gehirn;
 mod pruefungsbereich;
+mod recherche;
 mod steuerung;
 mod wiederholen;
 mod zettel;
@@ -2651,7 +2652,10 @@ pub fn run() {
             eingang::knoten_bestaetigen,
             eingang::knoten_zuruecknehmen,
             eingang::knoten_ablehnen,
-            eingang::knoten_zurueckholen
+            eingang::knoten_zurueckholen,
+            recherche::recherche_suchen,
+            recherche::recherche_bibtex,
+            recherche::recherche_in_vault_speichern
         ]))
         .build(tauri::generate_context!())
         .expect("Tauri runtime failed to start")
