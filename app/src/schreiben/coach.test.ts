@@ -589,7 +589,7 @@ describe("stage „Schnell“ (SW2)", () => {
       state: EditorState.create({ doc: "Wir dan mit der Stopuhr.", selection: { anchor: 24 }, extensions: [st.erweiterung] }),
     });
     await vi.advanceTimersByTimeAsync(MARKEN_MS);
-    await st.springe();
+    expect(await st.springe()).toBe(true);
     expect([view.state.selection.main.from, view.state.selection.main.to]).toEqual([16, 23]);
     expect(view.contentDOM.querySelector(".schreib-dran")?.textContent).toBe("Stopuhr");
   });

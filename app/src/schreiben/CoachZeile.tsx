@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { KiStand, SchreibMarken, SchreibZaehlung } from "./api";
 import { KLASSE, sprungTaste } from "./reparatur";
 import type { UeberStand } from "./coach";
-import { COACH_STUFEN, markenText, mitSaetzen, woerterText, type Stufe } from "./stufe";
+import { COACH_STUFEN, STUFEN, markenText, mitSaetzen, woerterText, type Stufe } from "./stufe";
 
 interface Props {
   stufe: Stufe;
@@ -29,6 +29,8 @@ interface Props {
   onSpringe?: () => void;
   /** The microphone (DK1): next to the text it dictates into, so the hand stays near the page. */
   diktat?: ReactNode;
+  /** Read-only tile/board: hides editing actions („Schnell“, „Korrigieren“, jump button). */
+  nurLesen?: boolean;
 }
 
 /** What stands at the margin of the page: the assignment (list or form) or the words to practise. */
@@ -55,9 +57,11 @@ export function CoachZeile({
   onWortStimmt,
   onSpringe,
   diktat,
+  nurLesen = false,
 }: Props) {
   const [infoOffen, setInfoOffen] = useState(false);
   const an = stufe !== "aus";
+  const stufen = nurLesen ? STUFEN : COACH_STUFEN;
   const arten = new Set(an ? (marken?.marken ?? []).map((m) => KLASSE[m.art]) : []);
   const anzahl = an ? markenText(marken?.marken.length ?? 0) : "";
   // UI5: one message per cause. Without a key both rounds fail for the same reason; it stands once.
@@ -66,7 +70,9 @@ export function CoachZeile({
   const verlangtText = verlangt && zaehlung ? `verlangt: ${verlangt}` : "";
   const ueberFehler = ueber?.fehler && ueber.fehler !== kiFehler ? ueber.fehler : null;
   const sprung = sprungTaste().label;
-  const infoText = `„Korrigieren“ prüft den Text und springt zur nächsten Stelle (oder ${sprung}). Stufen: Wörter (Rechtschreibung), Sätze (KI-Grammatik), Schnell (verbessert direkt, Strg+Z macht rückgängig).`;
+  const infoText = nurLesen
+    ? "Markiert Stellen nur zum Lesen. Stufen: Wörter (Rechtschreibung), Sätze (KI-Grammatik)."
+    : `„Korrigieren“ prüft den Text und springt zur nächsten Stelle (oder ${sprung}). Stufen: Wörter (Rechtschreibung), Sätze (KI-Grammatik), Schnell (verbessert direkt, Strg+Z macht rückgängig).`;
 
   function korrigieren() {
     if (stufe === "aus") onStufe("woerter");
@@ -79,21 +85,23 @@ export function CoachZeile({
       <span className="coach-teil">
       <span className="coach-name">Coach</span>
       <span className="auswahl" role="group" aria-label="Stufe">
-        {COACH_STUFEN.map((s) => (
+        {stufen.map((s) => (
           <button key={s.id} type="button" aria-pressed={stufe === s.id} onClick={() => onStufe(s.id)} data-testid={`coach-stufe-${s.id}`}>
             {s.titel}
           </button>
         ))}
       </span>
-      <button
-        type="button"
-        className="coach-korrigieren"
-        onClick={korrigieren}
-        title={`Rechtschreib- und Textkorrektur starten (${sprung})`}
-        data-testid="coach-korrigieren"
-      >
-        Korrigieren
-      </button>
+      {!nurLesen && (
+        <button
+          type="button"
+          className="coach-korrigieren"
+          onClick={korrigieren}
+          title={`Rechtschreib- und Textkorrektur starten (${sprung})`}
+          data-testid="coach-korrigieren"
+        >
+          Korrigieren
+        </button>
+      )}
       <button
         type="button"
         className="coach-info-knopf"
@@ -189,11 +197,16 @@ export function CoachZeile({
         </span>
         {verlangtText && <span className="coach-verlangt">{verlangtText}</span>}
       </span>
-      {anzahl && (
-        <button type="button" className="verweis" onClick={onSpringe} title="Zur nächsten Marke springen" data-testid="coach-marken">
-          {anzahl}, springen <kbd>{sprung}</kbd>
-        </button>
-      )}
+      {anzahl &&
+        (nurLesen ? (
+          <span className="klein" data-testid="coach-marken">
+            {anzahl}
+          </span>
+        ) : (
+          <button type="button" className="verweis" onClick={onSpringe} title="Zur nächsten Marke springen" data-testid="coach-marken">
+            {anzahl}, springen <kbd>{sprung}</kbd>
+          </button>
+        ))}
       {onRand && (
         <button type="button" className="verweis" aria-pressed={rand === "ueben"} onClick={() => onRand("ueben")} data-testid="coach-ueben">
           Üben{uebenAnzahl ? ` (${uebenAnzahl})` : ""}

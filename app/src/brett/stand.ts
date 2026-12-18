@@ -94,7 +94,7 @@ export const NotizKachelKontext = createContext({
   wahl: null as string | null,
   bearbeitet: null as string | null,
   coach: false,
-  bearbeite: (_id: string) => {},
+  bearbeite: undefined as ((id: string) => void) | undefined,
   fertig: () => {},
 });
 

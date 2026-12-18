@@ -310,3 +310,121 @@ it("fängt fehlende/leere Brett-ID beim Schreib-Coach-Schalter sauber ab (#2460)
   expect(localStorage.getItem("brett.coach.")).toBeNull();
   expect(karte().querySelector('[data-testid="coach-zeile"]')).toBeNull();
 });
+
+it("mutiert und speichert schreibgeschützte Markdown-Kacheln in Stufe Schnell nicht (#2460)", async () => {
+  localStorage.removeItem(`brett.coach.${STAND.id}`);
+  vi.useFakeTimers();
+  try {
+    text = "# Optik\n\nEin Versuhc mit Licht.";
+    const marke = { art: "wort", start: 13, end: 20, word: "Versuhc", right: "Versuch", reason: "Rechtschreibung", hint: "" };
+    const altImpl = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (befehl, args) => {
+      if (befehl === "schreiben_marken") return { wortliste: true, fehler: null, marken: args.text.includes("Versuhc") ? [marke] : [] };
+      if (befehl === "schreiben_ki") return { gefragt: 0, kosten_usd: 0, fehler: null };
+      if (befehl === "schreiben_zaehlen") return { words: 5, without_references: 5 };
+      return altImpl(befehl, args);
+    });
+
+    await act(async () => root.render(<BrettAbspielen key="schnell-ro" stand={STAND} aendern={aendern} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    await act(async () => ort.querySelector<HTMLButtonElement>('[data-testid="brett-coach-schalter"]')!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(editor().state.readOnly).toBe(true);
+
+    await act(async () => karte().querySelector<HTMLButtonElement>('[data-testid="coach-stufe-schnell"]')!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+    expect(editor().state.doc.toString()).toBe(text);
+    expect(invoke).not.toHaveBeenCalledWith("brett_notiz_schreiben", expect.anything());
+  } finally {
+    vi.useRealTimers();
+    localStorage.removeItem(`brett.coach.${STAND.id}`);
+  }
+});
+
+it("blendet Korrigieren/Schnell ohne aendern oder mit anderem Werkzeug aus und lässt keinen Reparatur-Hinweis stehen (#2460)", async () => {
+  localStorage.removeItem(`brett.coach.${STAND.id}`);
+  vi.useFakeTimers();
+  try {
+    text = "# Optik\n\nEin Versuhc mit Licht.";
+    const marke = { art: "wort", start: 13, end: 20, word: "Versuhc", right: "Versuch", reason: "Rechtschreibung", hint: "" };
+    const altImpl = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (befehl, args) => {
+      if (befehl === "schreiben_marken") return { wortliste: true, fehler: null, marken: args.text.includes("Versuhc") ? [marke] : [] };
+      if (befehl === "schreiben_zaehlen") return { words: 5, without_references: 5 };
+      return altImpl(befehl, args);
+    });
+
+    // Without `aendern` (read-only board): marks show, editing actions are hidden, no repair tooltip.
+    await act(async () => root.render(<BrettAbspielen key="ohne-aendern" stand={STAND} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    await act(async () => ort.querySelector<HTMLButtonElement>('[data-testid="brett-coach-schalter"]')!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(karte().querySelector(".schreib-falsch")?.textContent).toBe("Versuhc");
+    expect(karte().querySelector('[data-testid="coach-korrigieren"]')).toBeNull();
+    expect(karte().querySelector('[data-testid="coach-stufe-schnell"]')).toBeNull();
+    expect(karte().querySelector('[data-testid="coach-marken"]')?.tagName).toBe("SPAN");
+    expect(karte().querySelector(".schreib-tipp")).toBeNull();
+
+    // Writable board, switch from "schnell" to another tool ("stift"): drops out of "schnell" and hides editing actions.
+    await act(async () => root.render(<BrettAbspielen key="tool-wechsel" stand={STAND} aendern={aendern} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    await act(async () => karte().querySelector<HTMLButtonElement>('[data-testid="coach-stufe-schnell"]')!.click());
+    await act(async () => werkzeug.setze("stift"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(karte().querySelector('[data-testid="coach-korrigieren"]')).toBeNull();
+    expect(karte().querySelector('[data-testid="coach-stufe-schnell"]')).toBeNull();
+    expect(karte().querySelector('[data-testid="coach-stufe-woerter"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(karte().querySelector(".schreib-tipp")).toBeNull();
+  } finally {
+    await act(async () => werkzeug.setze("schieben"));
+    vi.useRealTimers();
+    localStorage.removeItem(`brett.coach.${STAND.id}`);
+  }
+});
+
+it("entriegelt die Kachel bei Korrigieren ohne Marke oder nach Abbruch nicht (#2460)", async () => {
+  localStorage.removeItem(`brett.coach.${STAND.id}`);
+  vi.useFakeTimers();
+  try {
+    text = "# Optik\n\nEin Versuch mit Licht.";
+    let loeseSprung: ((v: unknown) => void) | null = null;
+    let sprungModus: "null" | "spaet" = "null";
+    const altImpl = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (befehl, args) => {
+      if (befehl === "schreiben_marken") return { wortliste: true, fehler: null, marken: [] };
+      if (befehl === "schreiben_sprung") {
+        if (sprungModus === "null") return null;
+        return await new Promise((resolve) => { loeseSprung = resolve; });
+      }
+      if (befehl === "schreiben_zaehlen") return { words: 5, without_references: 5 };
+      return altImpl(befehl, args);
+    });
+
+    await act(async () => root.render(<BrettAbspielen key="kein-sprung" stand={STAND} aendern={aendern} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    const schalter = () => ort.querySelector<HTMLButtonElement>('[data-testid="brett-coach-schalter"]')!;
+    await act(async () => schalter().click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(editor().state.readOnly).toBe(true);
+
+    // No mark found: clicking Korrigieren keeps the tile locked.
+    await act(async () => karte().querySelector<HTMLButtonElement>('[data-testid="coach-korrigieren"]')!.click());
+    expect(invoke).toHaveBeenCalledWith("schreiben_sprung", expect.anything());
+    expect(editor().state.readOnly).toBe(true);
+
+    // Pending jump aborted by turning the coach off: resolving later must not unlock the tile.
+    sprungModus = "spaet";
+    await act(async () => karte().querySelector<HTMLButtonElement>('[data-testid="coach-korrigieren"]')!.click());
+    await act(async () => schalter().click());
+    expect(schalter().getAttribute("aria-pressed")).toBe("false");
+    const marke = { art: "wort", start: 13, end: 20, word: "Versuch", right: "Versuch", reason: "", hint: "" };
+    await act(async () => {
+      loeseSprung?.(marke);
+      await Promise.resolve();
+    });
+    expect(editor().state.readOnly).toBe(true);
+  } finally {
+    vi.useRealTimers();
+    localStorage.removeItem(`brett.coach.${STAND.id}`);
+  }
+});

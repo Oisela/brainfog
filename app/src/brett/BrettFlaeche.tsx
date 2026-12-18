@@ -732,18 +732,21 @@ export function BrettFlaeche({
     setCoachAnRoh(an);
   };
   const [notizEdit, setNotizEdit] = useState<string | null>(null);
+  const brettId = stand.id?.trim() || null;
+  const kannBearbeiten = Boolean(aendern && gewaehlt === "schieben");
   const notizKacheln = useMemo(() => ({
-    brett: stand.id?.trim() ? stand.id : null,
-    wahl: aendern && gewaehlt === "schieben" ? wahl : null,
-    bearbeitet: aendern && gewaehlt === "schieben" && wahl === notizEdit ? notizEdit : null,
+    brett: brettId,
+    wahl: kannBearbeiten ? wahl : null,
+    bearbeitet: kannBearbeiten && wahl === notizEdit ? notizEdit : null,
     coach: coachAn,
-    bearbeite: (id: string) => {
-      if (!aendern || gewaehlt !== "schieben") return;
-      setWahl(id);
-      setNotizEdit(id);
-    },
+    bearbeite: kannBearbeiten
+      ? (id: string) => {
+          setWahl(id);
+          setNotizEdit(id);
+        }
+      : undefined,
     fertig: () => setNotizEdit(null),
-  }), [stand.id, !!aendern, gewaehlt, wahl, notizEdit, coachAn]);
+  }), [brettId, kannBearbeiten, wahl, notizEdit, coachAn]);
   const druck = useRef<{ zeiger: number; x: number; y: number; id: string | null } | null>(null);
   useEffect(() => {
     setEntwurf(null);

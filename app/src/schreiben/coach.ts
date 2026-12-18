@@ -223,8 +223,8 @@ export interface UeberStand {
 export interface CoachSteuerung {
   /** Goes into the editor's `erweiterungen`. */
   erweiterung: Extension;
-  /** Jumps to the next (or previous) mark in the editor, just like the jump key. */
-  springe(): Promise<void>;
+  /** Jumps to the next (or previous) mark in the editor, just like the jump key. True if a mark was selected. */
+  springe(): Promise<boolean>;
   /** „Überdenken“ of the open text `id`: the whole text goes to the AI, only on this call. */
   ueberdenke(id: string): Promise<void>;
   /** „Das Wort stimmt“ for the misspelling that is selected: it joins the own words. */
@@ -413,7 +413,7 @@ export function coach(
      * Strg+Z. Whether it changed anything; the changed text is checked anew after the next pause.
      */
     setzeEin(marken: readonly SchreibMarke[], text: string): boolean {
-      if (stufe !== "schnell" || this.rep || this.wortLauf || this.ueberLaeuft || this.text !== text) return false;
+      if (stufe !== "schnell" || this.view.state.readOnly || this.rep || this.wortLauf || this.ueberLaeuft || this.text !== text) return false;
       const sel = this.view.state.selection.main;
       const geaendert: { from: number; to: number }[] = [];
       this.view.state.field(schnellFeld).between(0, text.length, (from, to) => void geaendert.push({ from, to }));
@@ -480,8 +480,8 @@ export function coach(
       return setzeTipp.of(h && { pos: r.start, ...h });
     }
 
-    async springe(nochmal: boolean) {
-      if (this.beschaeftigt) return;
+    async springe(nochmal: boolean): Promise<boolean> {
+      if (this.beschaeftigt) return false;
       this.beschaeftigt = true;
       meldeWortFehler(null);
       try {
@@ -490,7 +490,7 @@ export function coach(
         const rep = this.rep;
         const cursor = nochmal || !sel.empty ? null : sel.head;
         const antwort = await schreibenMarken(text, cursor, this.idle, schweizerSs(), mitSaetzen(stufe));
-        if (this.text !== text || aktiv !== this) return;
+        if (this.text !== text || aktiv !== this || aus()) return false;
         const marken = antwort.marken.filter((m) => m.nach == null);
         // The word moves join the proposals first, so the key can go to them.
         this.eigenDispatch({ effects: this.marken(antwort.marken, text) });
@@ -504,7 +504,7 @@ export function coach(
           ...st.field(vorschlagFeld).map((v) => vorschlagMarke(v, text, ja, nein)),
         ].sort((a, b) => a.start - b.start);
         const m = await schreibenSprung(alle, nochmal && rep ? rep.start : sel.from, nochmal);
-        if (!m || this.text !== text || aktiv !== this) return;
+        if (!m || this.text !== text || aktiv !== this || aus()) return false;
         const home = nochmal && rep ? heimNach(rep, reparaturText(rep, text).length) : sel.to;
         this.rep = neueReparatur(m, home, text.length);
         // A move of a sentence answers to Ja and Nein, a remark to his own writing.
@@ -517,8 +517,10 @@ export function coach(
           effects: [setzeMarken.of(marken), this.zeigeTipp(this.rep), EditorView.scrollIntoView(m.start, { y: "center" })],
         });
         melde(antwort);
+        return true;
       } catch {
         // No jump without an answer.
+        return false;
       } finally {
         this.beschaeftigt = false;
       }
@@ -790,7 +792,7 @@ export function coach(
     }
 
     taste(e: KeyboardEvent): boolean {
-      if (e.isComposing || istAltGr(e) || aus()) return false;
+      if (e.isComposing || istAltGr(e) || aus() || this.view.state.readOnly) return false;
       const sprung = istSprung(e, sprungTaste());
       const r = this.rep;
       // A proposed move: Ja moves the sentence, Nein leaves everything (also Esc, as set).
@@ -853,9 +855,10 @@ export function coach(
     ],
     async springe() {
       const c = aktiv;
-      if (!c) return;
-      await c.springe(Boolean(c.rep && !c.rep.typed));
-      if (c.rep) c.view.focus();
+      if (!c) return false;
+      const gesprungen = await c.springe(Boolean(c.rep && !c.rep.typed));
+      if (gesprungen && c.rep && !c.view.state.readOnly) c.view.focus();
+      return gesprungen;
     },
     async ueberdenke(id) {
       await aktiv?.ueberdenke(id);

@@ -220,7 +220,7 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
             kachel={{
               bearbeitet: schreibt,
               coach,
-              bearbeite: () => bearbeite(el.id),
+              bearbeite: bearbeite ? () => bearbeite(el.id) : undefined,
               speichern: (vorher, text) =>
                 brett
                   ? invoke("brett_notiz_schreiben", { brett, kachel: el.id, vorher, text })

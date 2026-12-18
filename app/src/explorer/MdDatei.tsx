@@ -139,9 +139,13 @@ export function MdDatei({
     },
   );
   const coachAktiv = !kachel || Boolean(kachel.coach);
+  const kachelNurLesen = Boolean(kachel && !kachel.bearbeitet && !kachel.bearbeite);
   useEffect(() => {
     if (kachel?.coach && coach.zeile.stufe === "aus") coach.zeile.onStufe("woerter");
   }, [kachel?.coach]);
+  useEffect(() => {
+    if (kachelNurLesen && coach.zeile.stufe === "schnell") coach.zeile.onStufe("woerter");
+  }, [kachelNurLesen, coach.zeile.stufe]);
   useEffect(() => {
     if (kachelRef.current) return;
     meldeOffeneDatei(datei.kennung);
@@ -432,11 +436,17 @@ export function MdDatei({
         <div className="explorer-md-coach">
           <CoachZeile
             {...coach.zeile}
-            onSpringe={() => {
-              void coach.steuerung.springe().then(() => {
-                if (!kachel.bearbeitet) kachel.bearbeite?.();
-              });
-            }}
+            nurLesen={kachelNurLesen}
+            onWortStimmt={kachelNurLesen ? undefined : coach.zeile.onWortStimmt}
+            onSpringe={
+              kachelNurLesen
+                ? undefined
+                : () => {
+                    void coach.steuerung.springe().then((ok) => {
+                      if (ok && !kachelRef.current?.bearbeitet) kachelRef.current?.bearbeite?.();
+                    });
+                  }
+            }
           />
         </div>
       )}
