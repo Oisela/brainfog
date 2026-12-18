@@ -9,11 +9,15 @@
 // "Zeigen" leads: a view (`dateien`, `ablage`, `heute`, `faecher`, `lernen`, `wiederholen`, `eingang`, `tutor`, `notizen`, `gehirn`, `bau`, `einstellungen`),
 // a settings page as `einstellungen/<seite>` (darstellung, lernen, daten, dateien, sprache, verbindungen, tutor, mcp, ueber)
 // or a Bau page as `bau/<seite>` (stand, neuerungen, ideen, feedback, einblick, features), and
-// optionally `probier`: one sentence what to try, shown in Bau › Neuerungen as "Probier das".
+// optionally `probier`: one sentence what to try, shown in Bau › Neuerungen and the update popup.
+// Optional `art` ("feature" | "bug", defaults to "feature") separates highlights from bug fixes;
+// optional `medien` points to a relative preview image/GIF inside the app asset folder.
 // The ticks are stored by `id` in the vault (docs/format/neuigkeiten.md): never change or reuse
 // one, or an entry comes back or stays hidden. Titles and sentences may be corrected freely.
 
 import daten from "./neuigkeiten.json";
+
+export type NeuigkeitArt = "feature" | "bug";
 
 export interface Neuigkeit {
   id: string;
@@ -21,6 +25,8 @@ export interface Neuigkeit {
   satz: string;
   ziel?: string;
   probier?: string;
+  art?: NeuigkeitArt;
+  medien?: string;
 }
 
 export const NEUIGKEITEN: Readonly<Record<string, readonly Neuigkeit[]>> = daten;
