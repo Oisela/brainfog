@@ -54,7 +54,12 @@ export function BildDialog({ url, alt, klasse, onSchliessen }: Props) {
       label={alt}
       onSchliessen={onSchliessen}
       fokusAuf={zu}
-      onClick={onSchliessen}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSchliessen();
+      }}
     >
       <img
         className={klasse}
@@ -69,7 +74,15 @@ export function BildDialog({ url, alt, klasse, onSchliessen }: Props) {
           }
         }}
       />
-      <button ref={zu} className="bild-dialog-zu" onClick={onSchliessen}>
+      <button
+        ref={zu}
+        type="button"
+        className="bild-dialog-zu"
+        onClick={(e) => {
+          e.stopPropagation();
+          onSchliessen();
+        }}
+      >
         Schließen <kbd>Esc</kbd>
       </button>
     </Dialog>

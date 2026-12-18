@@ -12,16 +12,33 @@ export function ausweichen(k: Kiste, andere: readonly Kiste[], schritt = 10, abs
   const frei = (x: number, y: number) =>
     andere.every((a) => x + k.b + abstand <= a.x || a.x + a.b + abstand <= x || y + k.h + abstand <= a.y || a.y + a.h + abstand <= y);
   if (frei(k.x, k.y)) return [0, 0];
+
+  // Try direct edge-snapped shifts past every blocking box first (O(n), works at any tile size).
+  let direkt: [number, number] | null = null;
+  const pruefe = (dx: number, dy: number) => {
+    if (!frei(k.x + dx, k.y + dy)) return;
+    if (!direkt || dx * dx + dy * dy < direkt[0] ** 2 + direkt[1] ** 2) direkt = [dx, dy];
+  };
+  for (const a of andere) {
+    if (k.x + k.b + abstand <= a.x || a.x + a.b + abstand <= k.x || k.y + k.h + abstand <= a.y || a.y + a.h + abstand <= k.y) continue;
+    pruefe(Math.floor((a.x - k.b - abstand - k.x) / schritt) * schritt, 0);
+    pruefe(Math.ceil((a.x + a.b + abstand - k.x) / schritt) * schritt, 0);
+    pruefe(0, Math.floor((a.y - k.h - abstand - k.y) / schritt) * schritt);
+    pruefe(0, Math.ceil((a.y + a.h + abstand - k.y) / schritt) * schritt);
+  }
+  if (direkt) return direkt;
+
   for (let r = 1; r <= ringe; r++) {
     let best: [number, number] | null = null;
-    for (let i = -r; i <= r; i++)
-      for (const j of Math.abs(i) === r ? range(-r, r) : [-r, r]) {
-        const [dx, dy] = [i * schritt, j * schritt];
+    for (let i = -r; i <= r; i++) {
+      const voll = Math.abs(i) === r;
+      for (let j = -r; j <= r; j += voll ? 1 : 2 * r) {
+        const dx = i * schritt;
+        const dy = j * schritt;
         if (frei(k.x + dx, k.y + dy) && (!best || dx * dx + dy * dy < best[0] ** 2 + best[1] ** 2)) best = [dx, dy];
       }
+    }
     if (best) return best;
   }
   return [0, 0];
 }
-
-const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
