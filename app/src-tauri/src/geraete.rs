@@ -201,8 +201,10 @@ pub fn geraete_pegel() -> f32 {
 
 #[cfg(feature = "sprache")]
 #[tauri::command]
-pub fn geraete_pegel_stopp() {
-    echt::pegel_stopp();
+pub async fn geraete_pegel_stopp() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(echt::pegel_stopp)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The level of the microphone that records now (dictation, live mode, voice feedback): the peak
@@ -237,7 +239,9 @@ mod ohne {
         0.0
     }
     #[tauri::command]
-    pub fn geraete_pegel_stopp() {}
+    pub async fn geraete_pegel_stopp() -> Result<(), String> {
+        Ok(())
+    }
     #[tauri::command]
     pub fn mikrofon_pegel() -> f32 {
         0.0
