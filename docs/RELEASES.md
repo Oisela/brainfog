@@ -23,6 +23,15 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.45 (18. Dezember 2026)
+
+Flüssigeres Whiteboard beim Verschieben und Zoomen, schnellerer Sprach-Tutor mit Pflicht-Schrittprüfung sowie neue Kern-Fundamente für SymPy-Schrittprüfung, zweistufige Satzende-Erkennung, Bild-verdecken-Karten, Backward Fading, Prüfungsmix, Zeitmarken und Tutor-Regressionstests (Linux und Windows).
+
+### Neu
+- **Flüssigeres Whiteboard (`#564`):** Ref-basiertes Pan/Zoom, angepasste Fern-Schwelle (`FERN_AB` 0,14) und entzerre-Bypass sorgen für spürbar ruhigeres Verschieben und Zoomen.
+- **Schnellerer Tutor & Pflicht-Schrittprüfung (`#555`, `#559`):** Der Tutor spricht zuerst los, der Satz-Zerleger hält Abkürzungen und Formeln beim Vorlesen zusammen, und in `lern-mcp` greift eine Pflicht-Schrittprüfung vor Lösungsblatt, Rechenfehler und Beleg.
+- **Im Hintergrund (`#551`–`#554`, `#556`–`#558`, `#560`, `#561`):** Schrittprüfung Stufe 2 mit lokalem SymPy-Helfer, zweistufige VAD + Smart-Turn-Satzende-Erkennung sowie Wort-/Satz-Zeitmarken und Formel-Teilstück-Navigation in `lern-sprache`; Kartenart „Bild verdecken“ (Image Occlusion), Backward Fading nach Lernstand und Regel im Übungs-Skill, Prüfungsmix mit Kapitelhinweis-/Methodenfrage-Flag und Ausgangsthema, Tonspur-Zeitmarken auf Handschrift-Strichen und Ja/Nein-Rubrik mit Konsens sowie Tutor-Regressionstests mit Golden-Snapshots, deterministischen Prüfern, Feedback-Import und Holdout-Split.
+
 ## v0.8.44 (17. Dezember 2026)
 
 Spürbar flüssigere Oberfläche durch asynchrone Vault-Aufrufe und schnellere KI-Verbindungen, breiter Schutz vor Datenverlust bei Sync, Übungen, PDF-Bestand und Tafeln samt gehärteter Sicherheit sowie neue Kern-Fundamente für Mathe-Schrittprüfung, Diagnostik und FSRS-6-Optimierung (Linux und Windows).
