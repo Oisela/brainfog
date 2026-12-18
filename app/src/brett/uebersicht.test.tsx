@@ -155,6 +155,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
       const a = (args ?? {}) as Record<string, string>;
       if (befehl === "whiteboards_liste") return liste;
+      if (befehl === "dateien_cortexe") return Object.values(baeume).flatMap((b) => (b instanceof Error ? [] : b.cortex));
       if (befehl === "dateien_vaults") return vaults;
       if (befehl === "dateien_baum") {
         const b = baeume[a.vault];
@@ -409,6 +410,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
       const a = (args ?? {}) as Record<string, string>;
       if (befehl === "whiteboards_liste") return liste;
+      if (befehl === "dateien_cortexe") return Object.values(baeume).flatMap((b) => (b instanceof Error ? [] : b.cortex));
       if (befehl === "dateien_vaults") return vaults;
       if (befehl === "dateien_baum") {
         const b = baeume[a.vault];
@@ -460,6 +462,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
     // Rejection ("belegt"): message stays, tutorBrett unchanged.
     vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
       if (befehl === "whiteboards_liste") return liste;
+      if (befehl === "dateien_cortexe") return Object.values(baeume).flatMap((b) => (b instanceof Error ? [] : b.cortex));
       if (befehl === "dateien_vaults") return vaults;
       if (befehl === "dateien_baum") return baeume[(args as { vault: string }).vault];
       if (befehl === "whiteboard_oeffnen") throw "belegt";
@@ -654,6 +657,7 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
           vorhaben: [{ id: "V1", titel: "Idee", art: "eingang", vorschau: "x" }],
         };
       if (befehl === "whiteboards_liste") return liste;
+      if (befehl === "dateien_cortexe") return Object.values(baeume).flatMap((b) => (b instanceof Error ? [] : b.cortex));
       if (befehl === "dateien_vaults") return vaults;
       if (befehl === "dateien_baum") {
         const b = baeume[a.vault];
@@ -757,5 +761,27 @@ describe("WhiteboardKopf und Übersicht (0.6, A6)", () => {
         expect(b1?.querySelectorAll(".wb-vorschau rect").length).toBe(1);
       }),
     );
+  });
+
+  it("opens Meine Whiteboards via dateien_cortexe without scanning dateien_baum and renders list before cortices settle (#2382)", async () => {
+    let loeseCortexe!: (c: string[]) => void;
+    vi.mocked(invoke).mockImplementation(async (befehl: string) => {
+      if (befehl === "whiteboards_liste") return liste;
+      if (befehl === "dateien_cortexe")
+        return new Promise<string[]>((r) => {
+          loeseCortexe = r;
+        });
+      throw `unerwarteter Befehl ${befehl}`;
+    });
+
+    await oeffneUebersicht();
+    await act(() => vi.waitFor(() => expect(dialog()?.querySelectorAll(".wb-reihe").length).toBeGreaterThan(0)));
+    expect(invoke).toHaveBeenCalledWith("dateien_cortexe");
+    expect(invoke).not.toHaveBeenCalledWith("dateien_baum", expect.anything());
+    expect(dialog()!.textContent).not.toContain("Noch kein Cortex.");
+
+    await act(async () => loeseCortexe(["Optik", "T3"]));
+    const wahl = dialog()!.querySelector<HTMLSelectElement>('select[aria-label="Neues Whiteboard: Fach wählen"]')!;
+    expect([...wahl.options].map((o) => o.textContent)).toContain("Optik");
   });
 });

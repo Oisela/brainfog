@@ -1933,7 +1933,20 @@ pub async fn tutor_frei_oeffnen(
     Ok(())
 }
 
+pub(crate) fn whiteboard_anlegen_mit(
+    vault: &Vault,
+    tutor: &TutorState,
+    cortex: &str,
+) -> Result<bretter::BrettKopf, String> {
+    let kopf = bretter::whiteboards::anlegen(vault, cortex, Local::now().fixed_offset())
+        .map_err(|e| e.to_string())?;
+    verlasse(tutor, vault)?;
+    *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) = FreiChat::leer_zum_brett(&kopf.id);
+    Ok(kopf)
+}
+
 /// „Neu“ (0.6, K1): a new whiteboard in `cortex` and a new chat that belongs to it.
+/// Creating an empty whiteboard is independent of a running tutor answer (#2394).
 #[tauri::command]
 pub async fn whiteboard_anlegen(
     state: State<'_, AppState>,
@@ -1941,12 +1954,7 @@ pub async fn whiteboard_anlegen(
     cortex: String,
 ) -> Result<bretter::BrettKopf, String> {
     let vault = aktueller_vault(&state)?;
-    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    verlasse(&tutor, &vault)?;
-    let kopf = bretter::whiteboards::anlegen(&vault, &cortex, Local::now().fixed_offset())
-        .map_err(|e| e.to_string())?;
-    *tutor.frei.lock().unwrap_or_else(|e| e.into_inner()) = FreiChat::leer_zum_brett(&kopf.id);
-    Ok(kopf)
+    whiteboard_anlegen_mit(&vault, &tutor, &cortex)
 }
 
 /// A whiteboard opened again (0.6, K1): its state, and its chat goes on where it was.
@@ -2881,6 +2889,32 @@ mod tests {
         .unwrap();
         assert_eq!(offen(&t), 0);
         assert!(gefuehrt::liste(&v).unwrap().is_empty());
+    }
+
+    #[test]
+    fn creating_an_empty_whiteboard_works_while_tutor_is_answering() {
+        let (_d, v) = vault();
+        let t = TutorState::default();
+        let laufender_stand = stand(&t);
+        // Simulate an active tutor turn holding the panel busy lock (#2394).
+        let _belegt = t.panel.belege().unwrap();
+        let kopf = whiteboard_anlegen_mit(&v, &t, "").unwrap();
+        assert_eq!(t.frei.lock().unwrap().brett(), Some(kopf.id.as_str()));
+        assert_ne!(stand(&t), laufender_stand);
+        // A late answer from the old turn must not overwrite the new whiteboard's chat.
+        merke(
+            &t,
+            &v,
+            laufender_stand,
+            jetzt(),
+            "Alte Frage",
+            "Alte Antwort",
+            "m",
+            "a",
+            None,
+        )
+        .unwrap();
+        assert_eq!(offen(&t), 0);
     }
 
     #[test]

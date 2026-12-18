@@ -394,13 +394,23 @@ pub async fn wb_feedback_knopf(
     .map_err(|e| e.to_string())
 }
 
+pub fn ueberarbeitung_von(
+    state: &AppState,
+    brett: &str,
+) -> Result<bretter::ueberarbeiten::Ueberarbeitung, String> {
+    if brett.trim().is_empty() {
+        return Ok(bretter::ueberarbeiten::Ueberarbeitung::default());
+    }
+    bretter::ueberarbeiten::stand(&aktueller_vault(state)?, brett).map_err(|e| e.to_string())
+}
+
 /// Tiles being redrawn and the one just redrawn (KU1); the rule is the core's.
 #[tauri::command]
 pub async fn wb_ueberarbeitung(
     state: State<'_, AppState>,
     brett: String,
 ) -> Result<bretter::ueberarbeiten::Ueberarbeitung, String> {
-    bretter::ueberarbeiten::stand(&aktueller_vault(&state)?, &brett).map_err(|e| e.to_string())
+    ueberarbeitung_von(&state, &brett)
 }
 
 /// „Von hier weiter“ at a redrawn tile (KU1): the lesson goes back to the dot that showed it.
@@ -594,5 +604,22 @@ mod tests {
         assert!(anlegen_von(&state, " ", None, None, None).is_err());
         let fehlt = anlegen_von(&state, "B", Some(&kopf.id), None, None).unwrap_err();
         assert!(fehlt.contains("gibt es im Vault nicht"), "{fehlt}");
+    }
+
+    #[test]
+    fn wb_ueberarbeitung_ignores_empty_board_id() {
+        let state = AppState::default();
+        let dir = tempfile::tempdir().unwrap();
+        Vault::init(dir.path()).unwrap().set_device("pc").unwrap();
+        open_vault(&state, dir.path()).unwrap();
+
+        assert_eq!(
+            ueberarbeitung_von(&state, "").unwrap(),
+            bretter::ueberarbeiten::Ueberarbeitung::default()
+        );
+        assert_eq!(
+            ueberarbeitung_von(&state, "   ").unwrap(),
+            bretter::ueberarbeiten::Ueberarbeitung::default()
+        );
     }
 }

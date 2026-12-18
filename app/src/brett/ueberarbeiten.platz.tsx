@@ -15,6 +15,10 @@ export function Ueberarbeiten({ stand, kisten }: Plaetze["ebene"]) {
   const verlauf = useVerlauf(stand.id);
   const [u, setU] = useState<Ueberarbeitung | null>(null);
   useEffect(() => {
+    if (!stand.id.trim()) {
+      setU(null);
+      return;
+    }
     let aus = false;
     invoke<Ueberarbeitung>("wb_ueberarbeitung", { brett: stand.id }).then(
       (n) => aus || setU(n),
@@ -34,7 +38,7 @@ export function Ueberarbeiten({ stand, kisten }: Plaetze["ebene"]) {
     brettRef.current = stand.id;
     const vorbei = gleichesBrett && lief.current && !laeuft;
     lief.current = laeuft;
-    if (!vorbei) return;
+    if (!vorbei || !stand.id.trim()) return;
     let aus = false;
     const brett = stand.id;
     // After the round its block is in the log: the core frees only what is still in work.

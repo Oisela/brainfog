@@ -37,6 +37,7 @@ export const DATEIEN_GEAENDERT = "lern:dateien-geaendert";
 /** Commands of `app/src-tauri/src/dateien.rs`; rules live in `lern_core::dateien`. */
 export const explorerApi = {
   vaults: () => invoke<DateiVault[]>("dateien_vaults"),
+  cortexe: () => invoke<string[]>("dateien_cortexe"),
   baum: (vault: string) => invoke<Baum>("dateien_baum", { vault }),
   lesen: (vault: string, datei: string) => invoke<ArrayBuffer>("dateien_lesen", { vault, datei }),
   /** `stand` as in `pdfSchreiben` of ../api. */
