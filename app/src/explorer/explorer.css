@@ -342,7 +342,7 @@
   border-radius: 0;
 }
 .explorer-md-zurueck {
-  margin-top: var(--s6);
+  margin-top: var(--s4);
 }
 .explorer-leer {
   padding: var(--s4) 0;
@@ -594,8 +594,8 @@
   outline-color: transparent;
 }
 
-/* 8. 12.: the writing coach's line under every Markdown file. It stays in view while the text
-   scrolls and stands at the very bottom also under a short text; "Verlinkt von" stands above it. */
+/* The writing coach's line under every Markdown file. Its auto top margin pushes both the line and
+   "Verlinkt von" below it to the bottom of short notes, so "Verlinkt von" stands at the very end (#2412). */
 .explorer-md:has(> .explorer-md-coach) {
   display: flex;
   flex-direction: column;
@@ -615,6 +615,7 @@
   margin-top: auto;
   margin-inline: calc(-1 * var(--s4));
   border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
   background: var(--paper);
 }
 .explorer-md > .explorer-md-coach {

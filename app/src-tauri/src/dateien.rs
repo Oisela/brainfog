@@ -14,6 +14,7 @@ use lern_ki_http::{einordnen_vorschlagen, Eingeordnet, EINORDNEN_MAX_TOKENS};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::sicherung::{AutoSync, Botschaft};
 use crate::tutor::TutorState;
@@ -594,6 +595,30 @@ pub async fn dateien_geoeffnet(
     with_vault(&state, |v| dateien::geoeffnet(v, vault, datei))
 }
 
+/// Resolves a known regular file inside a configured Datei-Vault for opening externally (#2417).
+pub fn datei_pfad_von(
+    state: &AppState,
+    vault: Id,
+    datei: Id,
+) -> Result<std::path::PathBuf, String> {
+    with_vault(state, |v| dateien::datei_pfad(v, vault, datei))
+}
+
+/// Opens a known regular file inside a Datei-Vault in the OS default application (#2417).
+/// Path resolution and vault boundary checks happen exclusively on the Rust side.
+#[tauri::command]
+pub async fn dateien_extern_oeffnen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+) -> Result<(), String> {
+    let pfad = datei_pfad_von(&state, vault, datei)?;
+    app.opener()
+        .open_path(pfad.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn dateien_schalter(
     state: State<'_, AppState>,
@@ -983,6 +1008,35 @@ mod tests {
         assert_eq!(nachher.dateien[0].art.as_deref(), Some("skript"));
         assert_eq!(nachher.dateien[0].cortex.as_deref(), Some("T3"));
         assert!(einordnen_von(&state, vault, datei, "quatsch", None).is_err());
+    }
+
+    #[test]
+    fn datei_pfad_von_resolves_local_file_and_rejects_unknown_or_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gedaechtnis = tmp.path().join("vault");
+        Vault::init(&gedaechtnis).unwrap();
+        let ordner = tmp.path().join("uni");
+        std::fs::create_dir_all(ordner.join("T3")).unwrap();
+        std::fs::write(ordner.join("T3/Blatt.pdf"), b"%PDF").unwrap();
+        let state = AppState::default();
+        open_vault(&state, &gedaechtnis).unwrap();
+        let vault = with_vault(&state, |v| dateien::einrichten(v, &ordner))
+            .unwrap()
+            .id;
+        with_vault(&state, |v| dateien::einlesen(v, vault)).unwrap();
+        let datei = with_vault(&state, |v| baum_von(v, vault)).unwrap().dateien[0].kennung;
+
+        let pfad = datei_pfad_von(&state, vault, datei).unwrap();
+        assert!(pfad.is_absolute());
+        assert!(!pfad.to_string_lossy().starts_with(r"\\?\"));
+        assert_eq!(
+            std::fs::canonicalize(&pfad).unwrap(),
+            std::fs::canonicalize(ordner.join("T3/Blatt.pdf")).unwrap()
+        );
+        assert!(datei_pfad_von(&state, vault, Id::new()).is_err());
+
+        std::fs::remove_file(ordner.join("T3/Blatt.pdf")).unwrap();
+        assert!(datei_pfad_von(&state, vault, datei).is_err());
     }
 }
 

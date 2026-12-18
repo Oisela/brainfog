@@ -99,6 +99,42 @@ function ablageVon(el: Element | null): Ort | null {
   return z ? { vault: z.getAttribute("data-ablage-vault")!, pfad: z.getAttribute("data-ablage-pfad")! } : null;
 }
 
+/** Keeps loaded trees across view switches so returning to Dateien renders without a loading flash (#2406). */
+interface ExplorerCache {
+  vaults: DateiVault[];
+  vaultsJson: string;
+  baeume: Record<string, Baum>;
+  baeumeJson: Record<string, string>;
+  vorschlaege: Vorschlag[];
+  vorschlaegeJson: string;
+}
+const baumCache = new WeakMap<ExplorerApi, ExplorerCache>();
+
+const gleichJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Reuses unchanged vault trees by reference so silent background refreshes do not re-render or reset UI (#2406). */
+function mischeBaeume(
+  alt: Record<string, Baum>,
+  altJson: Record<string, string>,
+  neu: Record<string, Baum>,
+): { baeume: Record<string, Baum>; json: Record<string, string> } {
+  const neuKeys = Object.keys(neu);
+  let geaendert = Object.keys(alt).length !== neuKeys.length;
+  const gemischt: Record<string, Baum> = {};
+  const neuJson: Record<string, string> = {};
+  for (const id of neuKeys) {
+    const s = JSON.stringify(neu[id]);
+    neuJson[id] = s;
+    if (alt[id] && altJson[id] === s) {
+      gemischt[id] = alt[id];
+    } else {
+      gemischt[id] = { ...neu[id] };
+      geaendert = true;
+    }
+  }
+  return { baeume: geaendert ? gemischt : alt, json: neuJson };
+}
+
 /**
  * "Dateien" (0.5, D5): every Datei-Vault as a plain tree on the left, the file clicked on the right,
  * a PDF in `PdfFenster`, a Markdown file in the notes' editor. Replaces Ablage and Notizen.
@@ -106,15 +142,25 @@ function ablageVon(el: Element | null): Ort | null {
 export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
-  const [vaults, setVaults] = useState<DateiVault[] | null>(null);
-  const [baeume, setBaeume] = useState<Record<string, Baum>>({});
+  const gecacht = baumCache.get(api);
+  const [vaults, setVaults] = useState<DateiVault[] | null>(() => gecacht?.vaults ?? null);
+  const vaultsRef = useRef(vaults);
+  vaultsRef.current = vaults;
+  const vaultsJsonRef = useRef(gecacht?.vaultsJson ?? "");
+  const [baeume, setBaeume] = useState<Record<string, Baum>>(() => gecacht?.baeume ?? {});
   const baeumeRef = useRef(baeume);
   baeumeRef.current = baeume;
+  const baeumeJsonRef = useRef<Record<string, string>>(gecacht?.baeumeJson ?? {});
   const [fehler, setFehler] = useState<string | null>(null);
   const [langsam, setLangsam] = useState(false);
   const [start] = useState(gemerkt);
   const [auf, setAuf] = useState<Set<string>>(() => new Set(start.auf));
-  const [offen, setOffen] = useState(start.offen);
+  const [offen, setOffen] = useState(() => {
+    const o = start.offen;
+    if (!o || o.datei.pfad || !gecacht) return o;
+    const frisch = gecacht.baeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
+    return frisch ? { vault: o.vault, datei: frisch } : o;
+  });
   const { geheZu } = useNavigation();
   // Where the three symbols at the top create something: the folder clicked last.
   const [hier, setHier] = useState(start.hier);
@@ -124,7 +170,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [laedtDatei, setLaedtDatei] = useState<string | null>(null);
   const [ladeFehler, setLadeFehler] = useState<LadeFehler | null>(null);
   const [lektionAlsMd, setLektionAlsMd] = useState<Set<string>>(() => new Set());
-  const [vorschlaege, setVorschlaege] = useState<Vorschlag[]>([]);
+  const [vorschlaege, setVorschlaege] = useState<Vorschlag[]>(() => gecacht?.vorschlaege ?? []);
+  const vorschlaegeRef = useRef(vorschlaege);
+  vorschlaegeRef.current = vorschlaege;
+  const vorschlaegeJsonRef = useRef(gecacht?.vorschlaegeJson ?? "[]");
   const [zeigeNeu, setZeigeNeu] = useState(false);
   // Filters the tree by file name; while it holds text every folder with a hit stands open.
   const [suche, setSuche] = useState("");
@@ -176,44 +225,118 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     };
   }, []);
 
-  const laden = useCallback(async (): Promise<Record<string, Baum> | null> => {
-    const nr = ++ladeNr.current;
-    setFehler(null);
-    try {
-      // Vaults set up on another device only have no folder here.
-      const v = (await api.vaults()).filter((d) => d.pfad);
-      const [b, p] = await Promise.all([
-        Promise.all(v.map((d) => api.baum(d.id))),
-        Promise.all(v.map((d) => api.vorschlaege(d.id))),
-      ]);
-      if (!lebt.current || nr !== ladeNr.current) return null;
-      const neuBaeume = Object.fromEntries(v.map((d, i) => [d.id, b[i]]));
-      setBaeume(neuBaeume);
-      setVorschlaege(p.flat());
-      setVaults(v);
-      // Refresh the open file's metadata (e.g. cortex after accepting "Neu", 0.7, Z4-A)
-      // and clear deleted files instead of keeping a stale editor open (#1807).
-      setOffen((o) => {
-        if (!o) return o;
-        const frisch = neuBaeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
-        return frisch ? { vault: o.vault, datei: frisch } : null;
-      });
-      return neuBaeume;
-    } catch (e) {
-      if (lebt.current && nr === ladeNr.current) setFehler(String(e));
-      return null;
-    }
+  const merkeCache = useCallback(() => {
+    if (!vaultsRef.current) return;
+    baumCache.set(api, {
+      vaults: vaultsRef.current,
+      vaultsJson: vaultsJsonRef.current,
+      baeume: baeumeRef.current,
+      baeumeJson: baeumeJsonRef.current,
+      vorschlaege: vorschlaegeRef.current,
+      vorschlaegeJson: vorschlaegeJsonRef.current,
+    });
   }, [api]);
 
+  const gleicheOffeneDatei = useCallback((neuBaeume: Record<string, Baum>, nurVault?: string) => {
+    // Refresh the open file's metadata (e.g. cortex after accepting "Neu", 0.7, Z4-A)
+    // and clear deleted files instead of keeping a stale editor open (#1807).
+    setOffen((o) => {
+      if (!o || (nurVault && o.vault !== nurVault)) return o;
+      const frisch = neuBaeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
+      if (!frisch) return null;
+      return gleichJson(frisch, o.datei) ? o : { vault: o.vault, datei: frisch };
+    });
+  }, []);
+
+  const laden = useCallback(
+    async (still = false): Promise<Record<string, Baum> | null> => {
+      const nr = ++ladeNr.current;
+      if (!still) setFehler(null);
+      try {
+        // Vaults set up on another device only have no folder here.
+        const v = (await api.vaults()).filter((d) => d.pfad);
+        const [b, p] = await Promise.all([
+          Promise.all(v.map((d) => api.baum(d.id))),
+          Promise.all(v.map((d) => api.vorschlaege(d.id))),
+        ]);
+        if (!lebt.current || nr !== ladeNr.current) return null;
+        const rohBaeume = Object.fromEntries(v.map((d, i) => [d.id, b[i]]));
+        const { baeume: neuBaeume, json: neuBaeumeJson } = mischeBaeume(baeumeRef.current, baeumeJsonRef.current, rohBaeume);
+        const vJson = JSON.stringify(v);
+        const neuVaults = vaultsRef.current && vaultsJsonRef.current === vJson ? vaultsRef.current : v;
+        const flach = p.flat();
+        const pJson = JSON.stringify(flach);
+        const neuVorschlaege = vorschlaegeJsonRef.current === pJson ? vorschlaegeRef.current : flach;
+        vaultsRef.current = neuVaults;
+        vaultsJsonRef.current = vJson;
+        baeumeRef.current = neuBaeume;
+        baeumeJsonRef.current = neuBaeumeJson;
+        vorschlaegeRef.current = neuVorschlaege;
+        vorschlaegeJsonRef.current = pJson;
+        merkeCache();
+        setFehler((alt) => (alt === null ? alt : null));
+        setBaeume((alt) => (alt === neuBaeume ? alt : neuBaeume));
+        setVorschlaege((alt) => (alt === neuVorschlaege ? alt : neuVorschlaege));
+        setVaults((alt) => (alt === neuVaults ? alt : neuVaults));
+        gleicheOffeneDatei(neuBaeume);
+        return neuBaeume;
+      } catch (e) {
+        if (lebt.current && nr === ladeNr.current && (!still || !vaultsRef.current)) {
+          setFehler(String(e));
+        }
+        return null;
+      }
+    },
+    [api, gleicheOffeneDatei, merkeCache],
+  );
+
+  /** Refreshes a single vault silently after local mutations without reloading unrelated vaults (#2411). */
+  const aktualisiereVault = useCallback(
+    async (vault: string) => {
+      const nr = ++ladeNr.current;
+      try {
+        const b = await api.baum(vault);
+        if (!lebt.current || nr !== ladeNr.current) return;
+        const s = JSON.stringify(b);
+        if (baeumeRef.current[vault] && baeumeJsonRef.current[vault] === s) return;
+        const neuBaeume = { ...baeumeRef.current, [vault]: { ...b } };
+        baeumeRef.current = neuBaeume;
+        baeumeJsonRef.current = { ...baeumeJsonRef.current, [vault]: s };
+        merkeCache();
+        setBaeume(neuBaeume);
+        gleicheOffeneDatei(neuBaeume, vault);
+      } catch {
+        // Optimistic tree stays visible if background reconciliation fails.
+      }
+    },
+    [api, gleicheOffeneDatei, merkeCache],
+  );
+
+  /** Updates one vault tree locally and in the cache so created entries show up at once (#2411). */
+  function aktualisiereBaumLokal(vault: string, aendere: (alt: Baum) => Baum) {
+    ++ladeNr.current;
+    const alt = baeumeRef.current[vault];
+    if (!alt) return;
+    const neuBaum = aendere(alt);
+    if (neuBaum === alt) return;
+    const neuBaeume = { ...baeumeRef.current, [vault]: neuBaum };
+    baeumeRef.current = neuBaeume;
+    baeumeJsonRef.current = { ...baeumeJsonRef.current, [vault]: JSON.stringify(neuBaum) };
+    merkeCache();
+    setBaeume(neuBaeume);
+  }
+
   useEffect(() => {
-    void laden();
-    const uhr = setTimeout(() => setLangsam(true), 200);
-    window.addEventListener(DATEIEN_GEAENDERT, laden);
+    const hatCache = baumCache.has(api);
+    void laden(hatCache);
+    const uhr = hatCache ? undefined : setTimeout(() => setLangsam(true), 200);
+    const beiAenderung = () => void laden();
+    window.addEventListener(DATEIEN_GEAENDERT, beiAenderung);
     return () => {
-      clearTimeout(uhr);
-      window.removeEventListener(DATEIEN_GEAENDERT, laden);
+      if (uhr !== undefined) clearTimeout(uhr);
+      window.removeEventListener(DATEIEN_GEAENDERT, beiAenderung);
     };
-  }, [laden]);
+  }, [api, laden]);
 
   // A file from the system's file manager dropped on a folder of the tree is copied in, the original stays.
   useEffect(
@@ -321,16 +444,28 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     }
   }
 
+  function oeffneOrdnerKette(vault: string, pfad: string) {
+    if (!pfad) return;
+    setAuf((s) => {
+      let geaendert = false;
+      const n = new Set(s);
+      for (let o = pfad; o; o = ordnerVon(o)) {
+        const k = schluessel({ vault, pfad: o });
+        if (!n.has(k)) {
+          n.add(k);
+          geaendert = true;
+        }
+      }
+      return geaendert ? n : s;
+    });
+  }
+
   /** Opens the file a `[[link]]` in `von` leads to, with its folders; `false` if there is none. */
   async function folge(vault: string, von: Datei, link: string): Promise<boolean> {
     const kennung = await api.verweis(vault, von.kennung, link);
     const d = kennung ? baeume[vault]?.dateien.find((x) => x.kennung === kennung) : undefined;
     if (!d) return false;
-    setAuf((s) => {
-      const n = new Set(s);
-      for (let o = ordnerVon(d.pfad); o; o = ordnerVon(o)) n.add(schluessel({ vault, pfad: o }));
-      return n;
-    });
+    oeffneOrdnerKette(vault, ordnerVon(d.pfad));
     oeffne(vault, d);
     return true;
   }
@@ -347,7 +482,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   function beginne(n: Neu) {
     setPlus(null);
     setNeu(n);
-    if (n.pfad) setAuf((s) => new Set(s).add(schluessel(n)));
+    oeffneOrdnerKette(n.vault, n.pfad);
   }
 
   async function lege(n: Neu, name: string) {
@@ -358,14 +493,27 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       if (n.art === "ordner") {
         const pfad = verbinde(n.pfad, name);
         await api.ordnerAnlegen(n.vault, pfad);
-        await laden();
-        setAuf((s) => new Set(s).add(schluessel({ vault: n.vault, pfad })));
+        aktualisiereBaumLokal(n.vault, (alt) =>
+          alt.ordner.includes(pfad) ? alt : { ...alt, ordner: [...alt.ordner, pfad] },
+        );
+        oeffneOrdnerKette(n.vault, pfad);
         setHier({ vault: n.vault, pfad });
+        if (suche.trim()) setSuche("");
+        void aktualisiereVault(n.vault);
       } else {
         const pfad = verbinde(n.pfad, mitMd(name));
         const kennung = await api.notizAnlegen(n.vault, pfad);
-        await laden();
-        oeffne(n.vault, { kennung, pfad, art: null, cortex: null, herkunft: null, da: true });
+        const stammOrdner = pfad.includes("/") ? pfad.slice(0, pfad.indexOf("/")) : "";
+        const cortex = baeumeRef.current[n.vault]?.cortex.includes(stammOrdner) ? stammOrdner : null;
+        const neuDatei: Datei = { kennung, pfad, art: "notiz", cortex, herkunft: null, da: true };
+        aktualisiereBaumLokal(n.vault, (alt) => ({
+          ...alt,
+          dateien: [...alt.dateien.filter((d) => d.kennung !== kennung), neuDatei],
+        }));
+        oeffneOrdnerKette(n.vault, n.pfad);
+        if (suche.trim()) setSuche("");
+        oeffne(n.vault, neuDatei);
+        void aktualisiereVault(n.vault);
       }
     } catch (e) {
       setAnzeigeFehler(String(e));
@@ -745,6 +893,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       <KontextMenue x={x} y={y} ariaLabel={t(`Menü für ${nameVon(d.pfad)}`, `Menu for ${nameVon(d.pfad)}`)}>
         <button type="button" role="menuitem" onClick={tu(() => oeffne(vault, d))}>
           <SymbolBild name="oeffnen" /> {t("Öffnen", "Open")}
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!d.da}
+          title={fehlt}
+          onClick={tu(() => {
+            setAnzeigeFehler(null);
+            void api.externOeffnen(vault, d.kennung).catch((e) => setAnzeigeFehler(String(e)));
+          })}
+        >
+          <SymbolBild name="oeffnen" /> {t("In anderem Programm öffnen", "Open in another app")}
         </button>
         <hr />
         <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex }); })}>
