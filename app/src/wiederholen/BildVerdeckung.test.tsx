@@ -12,6 +12,7 @@ import type { Karte, KartenEntwurf, McAntwort, SitzungsWirkung, Wiederholen as H
 import { abfrageMasken, naechsteFeldId, normiereRechteck, pruefeVerdeckungEntwurf } from "./bildVerdeckung";
 import { BildVerdeckungAnsicht } from "./BildVerdeckungAnsicht";
 import { BildVerdeckungEditor } from "./BildVerdeckungEditor";
+import { KartenEditor } from "./KartenEditor";
 import { Wiederholen } from "./Wiederholen";
 
 const tauriInvoke = vi.hoisted(() => vi.fn(async () => ({})));
@@ -246,16 +247,26 @@ describe("BildVerdeckungEditor", () => {
       toJSON: () => {},
     });
 
+    const setCapture = vi.fn();
+    const releaseCapture = vi.fn();
+    flaeche.setPointerCapture = setCapture;
+    flaeche.hasPointerCapture = vi.fn(() => true);
+    flaeche.releasePointerCapture = releaseCapture;
+
     await act(async () => {
-      flaeche.dispatchEvent(new PointerEvent("pointerdown", { clientX: 120, clientY: 60, button: 0, bubbles: true }));
+      flaeche.dispatchEvent(
+        new PointerEvent("pointerdown", { clientX: 120, clientY: 60, button: 0, pointerId: 7, bubbles: true }),
+      );
     });
+    expect(setCapture).toHaveBeenCalledWith(7);
     await act(async () => {
-      flaeche.dispatchEvent(new PointerEvent("pointermove", { clientX: 220, clientY: 110, bubbles: true }));
+      flaeche.dispatchEvent(new PointerEvent("pointermove", { clientX: 220, clientY: 110, pointerId: 7, bubbles: true }));
     });
     expect(w.querySelector('[data-testid="maske-vorschau"]')).not.toBeNull();
     await act(async () => {
-      flaeche.dispatchEvent(new PointerEvent("pointerup", { clientX: 220, clientY: 110, bubbles: true }));
+      flaeche.dispatchEvent(new PointerEvent("pointerup", { clientX: 220, clientY: 110, pointerId: 7, bubbles: true }));
     });
+    expect(releaseCapture).toHaveBeenCalledWith(7);
 
     expect(onAendern).toHaveBeenCalledTimes(1);
     expect(aktuell!.felder).toHaveLength(1);
@@ -348,5 +359,147 @@ describe("Wiederholen with Bild verdecken", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "3", bubbles: true, cancelable: true }));
     });
     expect(mockApi.bewerten).toHaveBeenCalledWith("S1", "KB1", 3);
+  });
+
+  it("restores bild_verdeckung on Rückgängig after removing masks in Wiederholen", async () => {
+    const heute: Heute = {
+      karten: [BILD_KARTE],
+      minuten: 1,
+      neue_pausiert: false,
+      rueckstand: false,
+      wartet_auf_stufe: false,
+    };
+    const entwurf: KartenEntwurf = {
+      id: "KB1",
+      felder: [{ name: "titel", titel: "Titel", wert: "Linse" }],
+      gesperrt: null,
+      stand: "s1",
+      bild_verdeckung: VERDECKUNG,
+    };
+    const ohneBild: Karte = { ...BILD_KARTE, bild_verdeckung: undefined };
+    const bildVerdeckungSpeichern = vi
+      .fn()
+      .mockResolvedValueOnce({ karte: ohneBild, stand: "s2" })
+      .mockResolvedValueOnce({ karte: BILD_KARTE, stand: "s3" });
+    const speichern = vi.fn(async () => ({ karte: BILD_KARTE, stand: "s-unexpected" }));
+    const mockApi: WiederholenApi = {
+      heute: vi.fn(async () => heute),
+      starten: vi.fn(async () => "S1"),
+      bewerten: vi.fn(async () => {}),
+      mc: vi.fn(async (_s: string, _k: string, _a: McAntwort) => ({ richtig: true, note: 3 })),
+      eintippen: vi.fn(async () => ({ richtig: true, note: 3, erwartet: "" })),
+      eintippenKorrigieren: vi.fn(async () => ({ richtig: true, note: 3, erwartet: "" })),
+      beenden: vi.fn(async () => ({ karten: 0, haelt_tage: 0, gewusst: 0, muehe: 0, nicht_gewusst: 0, hakte: [] })),
+      schlecht: vi.fn(async () => {}),
+      markieren: vi.fn(async () => {}),
+      entwurf: vi.fn(async () => entwurf),
+      speichern,
+      bildVerdeckungSpeichern,
+    };
+    const vault = { vault: { root: "/tmp/vault" } as VaultSummary, wechsle: () => {}, fehler: null };
+    const nav = { geheZu: vi.fn(), lernpfad: vi.fn() } as unknown as Navigation;
+
+    const w = await zeige(
+      <VaultContext.Provider value={vault}>
+        <NavigationKontext.Provider value={nav}>
+          <Wiederholen api={mockApi} />
+        </NavigationKontext.Provider>
+      </VaultContext.Provider>,
+    );
+
+    const knopf = (text: string) =>
+      Array.from(w.querySelectorAll("button")).find((b) => b.textContent?.includes(text)) as HTMLButtonElement;
+
+    await act(async () => knopf("Bearbeiten").click());
+    await vi.dynamicImportSettled();
+    await act(async () => {});
+
+    await act(async () => knopf("Entfernen").click());
+    await act(async () => knopf("Speichern").click());
+    expect(bildVerdeckungSpeichern).toHaveBeenCalledWith("KB1", "s1", null);
+    expect(speichern).not.toHaveBeenCalled();
+    expect(w.querySelector('[data-testid="verdeck-maske-f"]')).toBeNull();
+
+    await act(async () => knopf("Rückgängig").click());
+    expect(bildVerdeckungSpeichern).toHaveBeenLastCalledWith("KB1", "s2", VERDECKUNG);
+    expect(speichern).not.toHaveBeenCalled();
+    expect(w.querySelector('[data-testid="verdeck-maske-f"]')).not.toBeNull();
+  });
+});
+
+describe("KartenEditor with Bild verdecken", () => {
+  it("trims bild_pfad and keeps updated stand after partial save failure on retry", async () => {
+    const entwurf: KartenEntwurf = {
+      id: "KB1",
+      felder: [{ name: "titel", titel: "Titel", wert: "Alt" }],
+      gesperrt: null,
+      stand: "s1",
+      bild_verdeckung: VERDECKUNG,
+    };
+    const speichern = vi.fn(async () => ({ karte: BILD_KARTE, stand: "s2" }));
+    const bildVerdeckungSpeichern = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("temporär abgelehnt"))
+      .mockResolvedValueOnce({ karte: BILD_KARTE, stand: "s3" });
+    const onGespeichert = vi.fn();
+
+    const w = await zeige(
+      <KartenEditor
+        api={{
+          entwurf: vi.fn(async () => entwurf),
+          speichern,
+          bildVerdeckungSpeichern,
+        }}
+        karte="KB1"
+        onGespeichert={onGespeichert}
+        onSchliessen={vi.fn()}
+      />,
+    );
+    await vi.dynamicImportSettled();
+    await act(async () => {});
+
+    const textFeld = w.querySelector('textarea[aria-label="Titel"]') as HTMLTextAreaElement;
+    const pfadFeld = w.querySelector('input[aria-label="Bildpfad im Vault"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textFeld, "Neu");
+      textFeld.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        pfadFeld,
+        "  anhang/optik/linse.svg  ",
+      );
+      pfadFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const speichernKnopf = Array.from(w.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Speichern"),
+    ) as HTMLButtonElement;
+
+    // Attempt 1: text save succeeds (stand s1 -> s2), occlusion save fails; bild_pfad is trimmed.
+    await act(async () => speichernKnopf.click());
+    expect(speichern).toHaveBeenCalledTimes(1);
+    expect(speichern).toHaveBeenCalledWith("KB1", "s1", { titel: "Neu" });
+    expect(bildVerdeckungSpeichern).toHaveBeenCalledTimes(1);
+    expect(bildVerdeckungSpeichern).toHaveBeenCalledWith("KB1", "s2", {
+      ...VERDECKUNG,
+      bild_pfad: "anhang/optik/linse.svg",
+    });
+    expect(onGespeichert).not.toHaveBeenCalled();
+
+    // Attempt 2: retries only bildVerdeckungSpeichern with updated stand "s2".
+    await act(async () => speichernKnopf.click());
+    expect(speichern).toHaveBeenCalledTimes(1);
+    expect(bildVerdeckungSpeichern).toHaveBeenCalledTimes(2);
+    expect(bildVerdeckungSpeichern).toHaveBeenLastCalledWith("KB1", "s2", {
+      ...VERDECKUNG,
+      bild_pfad: "anhang/optik/linse.svg",
+    });
+    expect(onGespeichert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stand: "s3",
+        vorher: { titel: "Alt" },
+        textGeaendert: true,
+        vorherBildVerdeckung: VERDECKUNG,
+      }),
+    );
   });
 });

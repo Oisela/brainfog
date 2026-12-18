@@ -56,6 +56,30 @@ function Feld({
 export interface Gespeichert extends KarteGespeichert {
   /** The fields as they were, for „Rückgängig“. */
   vorher: Record<string, string>;
+  /** Whether any text field changed since the editor opened. */
+  textGeaendert?: boolean;
+  /** The image occlusion as it was before saving, when it changed. */
+  vorherBildVerdeckung?: BildVerdeckung | null;
+  /** Whether `bild_verdeckung` changed since the editor opened. */
+  bildVerdeckungGeaendert?: boolean;
+}
+
+/** Restores text fields and/or image occlusion saved by `KartenEditor`, chaining `stand` between calls. */
+export async function karteZuruecknehmen(
+  api: Pick<WiederholenApi, "speichern" | "bildVerdeckungSpeichern">,
+  karte: string,
+  g: Gespeichert,
+): Promise<KarteGespeichert | null> {
+  let stand = g.stand;
+  let ergebnis: KarteGespeichert | null = null;
+  if (g.textGeaendert ?? true) {
+    ergebnis = await api.speichern(karte, stand, g.vorher);
+    stand = ergebnis.stand;
+  }
+  if (g.bildVerdeckungGeaendert && api.bildVerdeckungSpeichern) {
+    ergebnis = await api.bildVerdeckungSpeichern(karte, stand, g.vorherBildVerdeckung ?? null);
+  }
+  return ergebnis;
 }
 
 interface Props {
@@ -73,15 +97,22 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
   const [fehler, setFehler] = useState<string | null>(null);
   const [nachfrage, setNachfrage] = useState(false);
   const speichert = useRef(false);
+  const anfang = useRef<{ felder: Record<string, string>; bildVerdeckung: BildVerdeckung | null }>({
+    felder: {},
+    bildVerdeckung: null,
+  });
 
   useEffect(() => {
     let aktiv = true;
     api.entwurf(karte).then(
       (e) => {
         if (!aktiv) return;
+        const felder = Object.fromEntries(e.felder.map((f) => [f.name, f.wert]));
+        const bild = e.bild_verdeckung ?? null;
+        anfang.current = { felder, bildVerdeckung: bild };
         setEntwurf(e);
-        setWerte(Object.fromEntries(e.felder.map((f) => [f.name, f.wert])));
-        setBildVerdeckung(e.bild_verdeckung ?? null);
+        setWerte(felder);
+        setBildVerdeckung(bild);
       },
       (e) => aktiv && setFehler(String(e)),
     );
@@ -101,8 +132,11 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
       onSchliessen();
       return;
     }
-    if (bildGeaendert && bildVerdeckung) {
-      const problem = pruefeVerdeckungEntwurf(bildVerdeckung);
+    const zuSpeichern = bildVerdeckung
+      ? { ...bildVerdeckung, bild_pfad: bildVerdeckung.bild_pfad.trim() }
+      : null;
+    if (bildGeaendert && zuSpeichern) {
+      const problem = pruefeVerdeckungEntwurf(zuSpeichern);
       if (problem) {
         setFehler(problem);
         return;
@@ -115,13 +149,24 @@ export function KartenEditor({ api, karte, onGespeichert, onSchliessen }: Props)
       if (textGeaendert) {
         ergebnis = await api.speichern(karte, stand, werte);
         stand = ergebnis.stand;
+        // Keep `stand` and saved text fields in sync in case `bildVerdeckungSpeichern` fails and is retried.
+        const gespeicherteFelder = entwurf.felder.map((f) => ({ ...f, wert: werte[f.name] ?? f.wert }));
+        setEntwurf((alt) => (alt ? { ...alt, stand, felder: gespeicherteFelder } : alt));
       }
       if (bildGeaendert && api.bildVerdeckungSpeichern) {
-        ergebnis = await api.bildVerdeckungSpeichern(karte, stand, bildVerdeckung);
+        ergebnis = await api.bildVerdeckungSpeichern(karte, stand, zuSpeichern);
         stand = ergebnis.stand;
       }
       if (ergebnis) {
-        onGespeichert({ ...ergebnis, vorher: Object.fromEntries(entwurf.felder.map((f) => [f.name, f.wert])) });
+        const textInsgesamt = Object.keys(anfang.current.felder).some((k) => werte[k] !== anfang.current.felder[k]);
+        const bildInsgesamt = JSON.stringify(zuSpeichern) !== JSON.stringify(anfang.current.bildVerdeckung);
+        onGespeichert({
+          ...ergebnis,
+          vorher: anfang.current.felder,
+          textGeaendert: textInsgesamt,
+          vorherBildVerdeckung: anfang.current.bildVerdeckung,
+          bildVerdeckungGeaendert: bildInsgesamt,
+        });
       }
     } catch (e) {
       setFehler(String(e));

@@ -78,6 +78,11 @@ function AktiverEditor({
     const p = punkt(e);
     if (!p) return;
     e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Synthetic or unsupported pointer events may reject capture; drag still works inside the image.
+    }
     setZug({ startX: p.x, startY: p.y, endeX: p.x, endeY: p.y });
   }
 
@@ -90,6 +95,13 @@ function AktiverEditor({
 
   function onPointerUp(e: PointerEvent<HTMLDivElement>) {
     if (!zug) return;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors on already-ended pointers.
+    }
     const p = punkt(e);
     const endeX = p ? p.x : zug.endeX;
     const endeY = p ? p.y : zug.endeY;
@@ -102,6 +114,17 @@ function AktiverEditor({
       loesung: "",
     };
     onAendern({ ...wert, felder: [...wert.felder, neu] });
+  }
+
+  function onPointerCancel(e: PointerEvent<HTMLDivElement>) {
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors on cancelled pointers.
+    }
+    setZug(null);
   }
 
   function feldAendern(id: string, teil: Partial<VerdeckFeld>) {
@@ -149,7 +172,7 @@ function AktiverEditor({
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
-            onPointerCancel={() => setZug(null)}
+            onPointerCancel={onPointerCancel}
           >
             <img
               className={`bild-verdeckung-bild ${bildKlasse(pfad)}`}

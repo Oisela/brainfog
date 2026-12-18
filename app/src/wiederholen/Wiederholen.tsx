@@ -20,7 +20,7 @@ import {
   type WiederholenApi,
 } from "./api";
 import { BildVerdeckungAnsicht } from "./BildVerdeckungAnsicht";
-import { KartenEditor, type Gespeichert } from "./KartenEditor";
+import { KartenEditor, karteZuruecknehmen, type Gespeichert } from "./KartenEditor";
 import { KartenStimmeKnopf, useKartenStimme } from "./KartenStimmeKnopf";
 import "../lernen/lernen.css";
 import "./wiederholen.css";
@@ -291,8 +291,8 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   async function nimmZurueck() {
     if (!karte || !gespeichert) return;
     try {
-      const g = await api.speichern(karte.id, gespeichert.stand, gespeichert.vorher);
-      ersetzeKarte(g.karte);
+      const g = await karteZuruecknehmen(api, karte.id, gespeichert);
+      if (g) ersetzeKarte(g.karte);
       setGespeichert(null);
     } catch (e) {
       setFehler(String(e));

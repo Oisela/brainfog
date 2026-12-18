@@ -127,6 +127,41 @@ describe("KartenListe", () => {
     expect(wurzel.querySelector("[data-testid=karte-gespeichert]")).toBeNull();
   });
 
+  it("restores bild_verdeckung on Rückgängig when edited in KartenListe", async () => {
+    const verdeckung = {
+      bild_pfad: "anhang/optik/linse.svg",
+      felder: [{ id: "f1", x: 0.1, y: 0.2, breite: 0.3, hoehe: 0.2, loesung: "Fokus" }],
+    };
+    const api = {
+      entwurf: vi.fn(async (id: string) => ({
+        id,
+        felder: [{ name: "loesung", titel: "Erklärung", wert: "Alt" }],
+        gesperrt: null,
+        stand: "s1",
+        bild_verdeckung: verdeckung,
+      })),
+      speichern: vi.fn(async (): Promise<KarteGespeichert> => ({ karte: null, stand: "s-text" })),
+      bildVerdeckungSpeichern: vi
+        .fn()
+        .mockResolvedValueOnce({ karte: null, stand: "s2" })
+        .mockResolvedValueOnce({ karte: null, stand: "s3" }),
+    };
+    const { onGeaendert } = await zeige(ZEILEN, api);
+    await act(async () => zeilen()[0].click());
+    await vi.dynamicImportSettled();
+    await act(async () => {});
+
+    await act(async () => knopf("Entfernen").click());
+    await act(async () => knopf("Speichern").click());
+    expect(api.bildVerdeckungSpeichern).toHaveBeenCalledWith("K1", "s1", null);
+    expect(api.speichern).not.toHaveBeenCalled();
+
+    await act(async () => knopf("Rückgängig").click());
+    expect(api.bildVerdeckungSpeichern).toHaveBeenLastCalledWith("K1", "s2", verdeckung);
+    expect(api.speichern).not.toHaveBeenCalled();
+    expect(onGeaendert).toHaveBeenCalledTimes(2);
+  });
+
   it("draws a long list in pieces", async () => {
     const viele = Array.from({ length: 70 }, (_, i) => zeile(`K${i}`, `Frage ${i}`));
     await zeige(viele);

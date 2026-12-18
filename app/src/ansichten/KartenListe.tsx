@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Markdown } from "../markdown/Markdown";
 import { tauriWiederholenApi, type KartenZeile, type WiederholenApi } from "../wiederholen/api";
-import { KartenEditor, type Gespeichert } from "../wiederholen/KartenEditor";
+import { KartenEditor, karteZuruecknehmen, type Gespeichert } from "../wiederholen/KartenEditor";
 import { ALLE_THEMEN, artText, filtere, standText, themenVon } from "./karten-liste";
 import "../wiederholen/wiederholen.css";
 
@@ -22,7 +22,7 @@ export function KartenListe({
   zeilen: readonly KartenZeile[];
   /** After a change: read the list again. */
   onGeaendert: () => void;
-  api?: Pick<WiederholenApi, "entwurf" | "speichern">;
+  api?: Pick<WiederholenApi, "entwurf" | "speichern" | "bildVerdeckungSpeichern">;
   /** Rows drawn at once, the button "Auf einmal" (0.8.20, S5). */
   stueck?: number;
   /** `YYYY-MM-DD`: with it each row says when it is due. */
@@ -38,7 +38,7 @@ export function KartenListe({
   async function nimmZurueck() {
     if (!gespeichert) return;
     try {
-      await api.speichern(gespeichert.id, gespeichert.stand, gespeichert.vorher);
+      await karteZuruecknehmen(api, gespeichert.id, gespeichert);
       setGespeichert(null);
       setFehler(null);
       onGeaendert();
