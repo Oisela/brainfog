@@ -1126,6 +1126,8 @@ describe("BrettFlaeche", () => {
       expect(c.k).toBeGreaterThanOrEqual(MEHRKACHEL_ZOOM_MIN);
       expect(0 * c.k + c.x).toBeGreaterThanOrEqual(0);
       expect((780 + 360) * c.k + c.x).toBeLessThanOrEqual(698);
+      expect(0 * c.k + c.y).toBeGreaterThanOrEqual(0);
+      expect(220 * c.k + c.y).toBeLessThanOrEqual(720);
 
       // Single-tile focus ("Zum Schritt (Z)") still centers the active tile at >= 100 %.
       const zumSchrittKnopf = [...box.querySelectorAll("button")].find((b) => b.title === "Zum Schritt (Z)")!;
@@ -1143,7 +1145,13 @@ describe("BrettFlaeche", () => {
       const s2a: BrettLiegend = { art: "text", id: "S2A", text: "Formel [a, a†] = 1", x: 0, y: 30, wer: "tutor", schritt: 2 };
       const s2b: BrettLiegend = { art: "text", id: "S2B", text: "Mitte", x: 39, y: 30, wer: "tutor", schritt: 2 };
       const s2c: BrettLiegend = { art: "text", id: "S2C", text: "Rechts", x: 78, y: 30, wer: "tutor", schritt: 2 };
-      const schrittStand: BrettStand = { id: "AT2475-SCHRITT", titel: "Live", elemente: [s1, s2a, s2b, s2c], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      // Step 3: single tile + arrow spanning > 698 px must stay >= 100 % (arrows are not extra tiles).
+      const s3: BrettLiegend = { art: "text", id: "S3", text: "Einzelschritt", x: 0, y: 60, wer: "tutor", schritt: 3 };
+      const p3: BrettLiegend = { art: "pfeil", id: "P3", von: [38, 71], nach: [74, 71], text: "auflösen", wer: "tutor", schritt: 3 };
+      // Step 4: sketch + attached label spanning > 698 px must stay >= 100 % (sketch + label count as one tile).
+      const sk4: BrettLiegend = { art: "pfad", id: "SK4", d: "M 0 50 L 100 50", x: 0, y: 90, b: 40, h: 20, wer: "tutor", schritt: 4 };
+      const lb4: BrettLiegend = { art: "text", id: "LB4", text: "Beschriftung", x: 40, y: 95, wer: "tutor", schritt: 4 };
+      const schrittStand: BrettStand = { id: "AT2475-SCHRITT", titel: "Live", elemente: [s1, s2a, s2b, s2c, s3, p3, sk4, lb4], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
       await act(async () => root.render(<BrettFlaeche stand={schrittStand} schritt={1} />));
       await act(async () => root.render(<BrettFlaeche stand={schrittStand} schritt={2} />));
       const sc = leseKam();
@@ -1151,6 +1159,14 @@ describe("BrettFlaeche", () => {
       expect(sc.k).toBeGreaterThanOrEqual(MEHRKACHEL_ZOOM_MIN);
       expect(0 * sc.k + sc.x).toBeGreaterThanOrEqual(0);
       expect((780 + 360) * sc.k + sc.x).toBeLessThanOrEqual(698);
+      expect(300 * sc.k + sc.y).toBeGreaterThanOrEqual(0);
+      expect((300 + 220) * sc.k + sc.y).toBeLessThanOrEqual(720);
+
+      await act(async () => root.render(<BrettFlaeche stand={schrittStand} schritt={3} />));
+      expect(leseKam().k).toBeGreaterThanOrEqual(1);
+
+      await act(async () => root.render(<BrettFlaeche stand={schrittStand} schritt={4} />));
+      expect(leseKam().k).toBeGreaterThanOrEqual(1);
     } finally {
       for (const [k, d] of alt) {
         if (d) Object.defineProperty(HTMLElement.prototype, k, d);
