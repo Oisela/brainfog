@@ -46,6 +46,9 @@ type LiveFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Sending half of a Gemini Live session, abstracted so the app loop runs against a fake stream.
 trait GeminiSchreiber: Send {
     fn sende_ton<'a>(&'a mut self, pcm: &'a [f32]) -> LiveFuture<'a, Result<(), HttpFehler>>;
+    fn sende_bild<'a>(&'a mut self, _jpeg: &'a [u8]) -> LiveFuture<'a, Result<(), HttpFehler>> {
+        Box::pin(async { Ok(()) })
+    }
     fn antworte<'a>(
         &'a mut self,
         kasten: TutorKasten,
@@ -61,6 +64,10 @@ trait GeminiLeser: Send {
 impl GeminiSchreiber for LiveSender {
     fn sende_ton<'a>(&'a mut self, pcm: &'a [f32]) -> LiveFuture<'a, Result<(), HttpFehler>> {
         Box::pin(LiveSender::sende_ton(self, pcm))
+    }
+
+    fn sende_bild<'a>(&'a mut self, jpeg: &'a [u8]) -> LiveFuture<'a, Result<(), HttpFehler>> {
+        Box::pin(LiveSender::sende_bild(self, jpeg))
     }
 
     fn antworte<'a>(
@@ -118,8 +125,48 @@ fn ms_seit(beginn: Instant) -> u32 {
     u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX)
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn gemini_loop<S, R, F, M, T, K>(
+    mic: Box<dyn Aufnahme>,
+    output: Arc<dyn Ausgabe>,
+    sender: &mut S,
+    receiver: &mut R,
+    tools: TutorKasten,
+    neue_werkzeuge: F,
+    ende: &AtomicBool,
+    regeln: &Regeln,
+    stand_ok: K,
+    melde: M,
+    runde_fertig: T,
+) -> Result<(), GeminiEnde>
+where
+    S: GeminiSchreiber,
+    R: GeminiLeser,
+    F: FnMut(DateTime<FixedOffset>) -> Result<TutorKasten, String>,
+    K: Fn() -> bool,
+    M: FnMut(Meldung),
+    T: FnMut(&str, &str, DateTime<FixedOffset>, &TutorKasten, Messung) -> Result<(), String>,
+{
+    gemini_loop_mit_bild(
+        mic,
+        output,
+        sender,
+        receiver,
+        tools,
+        neue_werkzeuge,
+        ende,
+        regeln,
+        stand_ok,
+        melde,
+        runde_fertig,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn gemini_loop_mit_bild<S, R, F, M, T, K>(
     mut mic: Box<dyn Aufnahme>,
     output: Arc<dyn Ausgabe>,
     sender: &mut S,
@@ -131,6 +178,7 @@ async fn gemini_loop<S, R, F, M, T, K>(
     stand_ok: K,
     mut melde: M,
     mut runde_fertig: T,
+    mut bild_rx: Option<tokio::sync::mpsc::Receiver<Vec<u8>>>,
 ) -> Result<(), GeminiEnde>
 where
     S: GeminiSchreiber,
@@ -233,6 +281,20 @@ where
                     }
                 } else if last_input.elapsed() >= STUMM_NACH {
                     break Err(GeminiEnde::Geraet(MIKROFON_WEG.into()));
+                }
+            }
+            bild = async {
+                match bild_rx.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some(jpeg) = bild {
+                    if let Ok(Ok(())) =
+                        tokio::time::timeout(Duration::from_secs(5), sender.sende_bild(&jpeg)).await
+                    {
+                        activity = Instant::now();
+                    }
                 }
             }
             event = receiver.naechstes() => {
@@ -452,9 +514,13 @@ async fn conversation(
         None => Arc::new(Wiedergabe::oeffne().map_err(|_| GeminiEnde::Ausweichen)?),
     };
 
+    let (bild_tx, bild_rx) = tokio::sync::mpsc::channel(4);
+    let _live_bild_wache = app
+        .state::<crate::kamera::KameraState>()
+        .verbinde_live_bild(bild_tx);
     let vault_neu = vault.clone();
     let skills_neu = skills.clone();
-    gemini_loop(
+    gemini_loop_mit_bild(
         mic,
         output,
         &mut sender,
@@ -509,6 +575,7 @@ async fn conversation(
             });
             Ok(())
         },
+        Some(bild_rx),
     )
     .await
 }
@@ -1648,5 +1715,87 @@ mod tests {
         assert_eq!(res, Err(GeminiEnde::Ausweichen));
         assert_eq!(*sperre(&ausgefuehrt), ["kachel_auftrag"]);
         assert_eq!(angestossen, vec![(brett.id, true)]);
+    }
+
+    #[test]
+    fn gemini_loop_forwards_camera_jpeg_to_sender() {
+        struct BildSchreiber {
+            bilder: Arc<Mutex<Vec<Vec<u8>>>>,
+            fertig: Arc<tokio::sync::Notify>,
+        }
+        impl GeminiSchreiber for BildSchreiber {
+            fn sende_ton<'a>(
+                &'a mut self,
+                _pcm: &'a [f32],
+            ) -> LiveFuture<'a, Result<(), HttpFehler>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn sende_bild<'a>(
+                &'a mut self,
+                jpeg: &'a [u8],
+            ) -> LiveFuture<'a, Result<(), HttpFehler>> {
+                sperre(&self.bilder).push(jpeg.to_vec());
+                self.fertig.notify_one();
+                Box::pin(async { Ok(()) })
+            }
+            fn antworte<'a>(
+                &'a mut self,
+                kasten: TutorKasten,
+                _aufrufe: &'a [WerkzeugAufruf],
+            ) -> LiveFuture<'a, Result<TutorKasten, HttpFehler>> {
+                Box::pin(async move { Ok(kasten) })
+            }
+        }
+        struct WarteLeser(Arc<tokio::sync::Notify>);
+        impl GeminiLeser for WarteLeser {
+            fn naechstes(&mut self) -> LiveFuture<'_, Result<Option<Live>, TutorFehler>> {
+                let fertig = Arc::clone(&self.0);
+                Box::pin(async move {
+                    fertig.notified().await;
+                    Ok(None)
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let skills = skills::waehle(skills::FREI);
+        let tools = TutorKasten::neu(vault.clone(), &skills, Local::now().fixed_offset()).unwrap();
+        let (bild_tx, bild_rx) = tokio::sync::mpsc::channel(2);
+        let erhofftes = b"\xff\xd8\xff\xe0whiteboard".to_vec();
+        bild_tx.try_send(erhofftes.clone()).unwrap();
+        drop(bild_tx);
+
+        let fertig = Arc::new(tokio::sync::Notify::new());
+        let bilder = Arc::new(Mutex::new(Vec::new()));
+        let mut sender = BildSchreiber {
+            bilder: Arc::clone(&bilder),
+            fertig: Arc::clone(&fertig),
+        };
+        let mut receiver = WarteLeser(fertig);
+        let output = Arc::new(FakeAusgabe::default());
+        let mic = Box::new(FakeMic {
+            chunks: VecDeque::new(),
+            fertig: None,
+            nach_stimme: None,
+        });
+        let ende = Arc::new(AtomicBool::new(false));
+        let vault_neu = vault;
+        let skills_neu = skills;
+        let _ = warte_auf(gemini_loop_mit_bild(
+            mic,
+            output,
+            &mut sender,
+            &mut receiver,
+            tools,
+            move |zeit| TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit),
+            &ende,
+            &Regeln::default(),
+            || true,
+            |_| {},
+            |_, _, _, _, _| Ok(()),
+            Some(bild_rx),
+        ));
+        assert_eq!(*sperre(&bilder), vec![erhofftes]);
     }
 }

@@ -50,3 +50,7 @@ export function kameraFotoSpeichern(optionen?: {
 export function kameraFilterZuruecksetzen(): Promise<void> {
   return invoke<void>("kamera_filter_zuruecksetzen");
 }
+
+export function kameraFensterOeffnen(): Promise<void> {
+  return invoke<void>("kamera_fenster_oeffnen");
+}

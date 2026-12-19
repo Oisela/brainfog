@@ -121,6 +121,9 @@ pub struct FrameErgebnis {
     /// Vault-relative path (under `.lern/kamera/fotos/`) when `als_foto_speichern` was set.
     pub foto_pfad: Option<String>,
     pub hinweis: Option<String>,
+    /// `true` when the rectified JPEG was forwarded directly into an active Gemini Live session.
+    #[serde(default)]
+    pub an_live_gesendet: bool,
 }
 
 /// Result returned by `kamera_foto_speichern`.
@@ -162,11 +165,56 @@ impl KameraSitzung {
     }
 }
 
-/// Shared Tauri state for explicit camera permission and `B0` motion/rate filtering.
+/// Shared Tauri state for explicit camera permission, `B0` motion/rate filtering, and the
+/// optional Gemini Live JPEG channel.
 #[derive(Default)]
 pub struct KameraState {
     freigabe: Arc<AtomicBool>,
     sitzung: Arc<Mutex<KameraSitzung>>,
+    #[cfg(feature = "sprache")]
+    live_bild: Arc<Mutex<Option<tokio::sync::mpsc::Sender<Vec<u8>>>>>,
+}
+
+/// Automatically clears the registered Gemini Live image sender when the session ends.
+#[cfg(feature = "sprache")]
+pub(crate) struct LiveBildWache {
+    ziel: Arc<Mutex<Option<tokio::sync::mpsc::Sender<Vec<u8>>>>>,
+    tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+}
+
+#[cfg(feature = "sprache")]
+impl Drop for LiveBildWache {
+    fn drop(&mut self) {
+        let mut slot = sperre(&self.ziel);
+        if slot.as_ref().is_some_and(|akt| akt.same_channel(&self.tx)) {
+            *slot = None;
+        }
+    }
+}
+
+#[cfg(feature = "sprache")]
+impl KameraState {
+    pub(crate) fn verbinde_live_bild(
+        &self,
+        tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+    ) -> LiveBildWache {
+        *sperre(&self.live_bild) = Some(tx.clone());
+        LiveBildWache {
+            ziel: Arc::clone(&self.live_bild),
+            tx,
+        }
+    }
+
+    pub(crate) fn versuche_live_bild_senden(&self, jpeg_base64: &str) -> bool {
+        let tx = sperre(&self.live_bild).clone();
+        let Some(tx) = tx else {
+            return false;
+        };
+        let Ok(bytes) = B64.decode(jpeg_base64) else {
+            return false;
+        };
+        tx.try_send(bytes).is_ok()
+    }
 }
 
 fn sperre<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -467,6 +515,7 @@ fn verarbeite_frame(
             jpeg_base64: Some(B64.encode(&jpeg)),
             foto_pfad,
             hinweis: None,
+            an_live_gesendet: false,
         });
     }
 
@@ -482,6 +531,7 @@ fn verarbeite_frame(
             jpeg_base64: None,
             foto_pfad: None,
             hinweis: Some("Bewegung erkannt – warte auf ruhiges Bild.".into()),
+            an_live_gesendet: false,
         }),
         FilterZustand::Wartet { ruhig_seit, noetig } => Ok(FrameErgebnis {
             status: KameraStatus::Bewegung,
@@ -494,6 +544,7 @@ fn verarbeite_frame(
             jpeg_base64: None,
             foto_pfad: None,
             hinweis: Some(format!("Warte auf Ruhe ({ruhig_seit}/{noetig}) …")),
+            an_live_gesendet: false,
         }),
         FilterZustand::Unveraendert { diff } => Ok(FrameErgebnis {
             status: KameraStatus::Bereit,
@@ -506,6 +557,7 @@ fn verarbeite_frame(
             jpeg_base64: None,
             foto_pfad: None,
             hinweis: None,
+            an_live_gesendet: false,
         }),
         FilterZustand::Bereit { diff, bereich } => {
             let bereich_label = blick::bereich_text(bereich, hoehe).to_string();
@@ -521,6 +573,7 @@ fn verarbeite_frame(
                     jpeg_base64: None,
                     foto_pfad: None,
                     hinweis: Some("Neues erkannt – klicke „Jetzt schauen“ zum Senden.".into()),
+                    an_live_gesendet: false,
                 });
             }
             match sitzung.waechter.pruefen(jetzt, 0.0) {
@@ -554,6 +607,7 @@ fn verarbeite_frame(
                         jpeg_base64: Some(B64.encode(&jpeg)),
                         foto_pfad,
                         hinweis: None,
+                        an_live_gesendet: false,
                     })
                 }
                 TaktEntscheidung::ZuFrueh { warte_s } => Ok(FrameErgebnis {
@@ -569,6 +623,7 @@ fn verarbeite_frame(
                     hinweis: Some(format!(
                         "Neues erkannt – nächster automatischer Blick in {warte_s} s."
                     )),
+                    an_live_gesendet: false,
                 }),
                 TaktEntscheidung::StundenlimitErreicht { max, .. } => Ok(FrameErgebnis {
                     status: KameraStatus::Neu,
@@ -583,6 +638,7 @@ fn verarbeite_frame(
                     hinweis: Some(format!(
                         "Stundenlimit ({max} Bilder) erreicht – nutze „Jetzt schauen“."
                     )),
+                    an_live_gesendet: false,
                 }),
                 TaktEntscheidung::KostenlimitErreicht { .. } => Ok(FrameErgebnis {
                     status: KameraStatus::Neu,
@@ -595,6 +651,7 @@ fn verarbeite_frame(
                     jpeg_base64: None,
                     foto_pfad: None,
                     hinweis: Some("Sitzungslimit erreicht – nutze „Jetzt schauen“.".into()),
+                    an_live_gesendet: false,
                 }),
             }
         }
@@ -645,11 +702,19 @@ pub async fn kamera_frame_verarbeiten(
     let vault = aktueller_vault(&app_state)?;
     let sitzung = Arc::clone(&state.sitzung);
     let jetzt = Local::now().fixed_offset();
-    blockierend(move || {
+    #[allow(unused_mut)]
+    let mut ergebnis = blockierend(move || {
         let mut guard = sperre(&sitzung);
         verarbeite_frame(&vault, &mut guard, auftrag, jetzt)
     })
-    .await
+    .await?;
+    #[cfg(feature = "sprache")]
+    if ergebnis.gesendet {
+        if let Some(ref jpeg) = ergebnis.jpeg_base64 {
+            ergebnis.an_live_gesendet = state.versuche_live_bild_senden(jpeg);
+        }
+    }
+    Ok(ergebnis)
 }
 
 struct FotoAuftrag {
@@ -734,6 +799,32 @@ pub async fn kamera_foto_speichern(
 #[tauri::command]
 pub async fn kamera_filter_zuruecksetzen(state: State<'_, KameraState>) -> Result<(), String> {
     sperre(&state.sitzung).zuruecksetzen();
+    Ok(())
+}
+
+/// Opens (or focuses) the detached `"kamera"` window loading `index.html#kamera`.
+/// Creating it here ensures Linux WebKitGTK installs the camera permission handler on it too.
+#[tauri::command]
+pub async fn kamera_fenster_oeffnen(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(fenster) = app.get_webview_window("kamera") {
+        let _ = fenster.show();
+        let _ = fenster.unminimize();
+        let _ = fenster.set_focus();
+        return Ok(());
+    }
+    let _fenster = tauri::WebviewWindowBuilder::new(
+        &app,
+        "kamera",
+        tauri::WebviewUrl::App("index.html#kamera".into()),
+    )
+    .title("Brainfog — Whiteboard-Kamera")
+    .inner_size(520.0, 640.0)
+    .min_inner_size(360.0, 420.0)
+    .build()
+    .map_err(|e| format!("Kamera-Fenster öffnen: {e}"))?;
+    #[cfg(target_os = "linux")]
+    berechtigung_einrichten(&_fenster).map_err(|e| format!("Kamera-Berechtigung: {e}"))?;
     Ok(())
 }
 
@@ -1100,5 +1191,33 @@ mod tests {
             .pfad
             .starts_with(".lern/kamera/fotos/mechanik/whiteboard-"));
         assert!(vault.root().join(&gespeichert.pfad).is_file());
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn live_bild_kanal_sendet_jpeg_und_trennt_beim_drop() {
+        let state = KameraState::default();
+        let b64 = B64.encode(b"\xff\xd8\xff\xe0test-jpeg");
+        assert!(!state.versuche_live_bild_senden(&b64));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+        let wache = state.verbinde_live_bild(tx);
+        assert!(state.versuche_live_bild_senden(&b64));
+        assert_eq!(rx.try_recv().unwrap(), b"\xff\xd8\xff\xe0test-jpeg");
+
+        drop(wache);
+        assert!(!state.versuche_live_bild_senden(&b64));
+
+        // Dropping an older guard must not clear a newer session's sender.
+        let (tx_alt, mut rx_alt) = tokio::sync::mpsc::channel(2);
+        let wache_alt = state.verbinde_live_bild(tx_alt);
+        let (tx_neu, mut rx_neu) = tokio::sync::mpsc::channel(2);
+        let wache_neu = state.verbinde_live_bild(tx_neu);
+        drop(wache_alt);
+        assert!(state.versuche_live_bild_senden(&b64));
+        assert!(rx_alt.try_recv().is_err());
+        assert_eq!(rx_neu.try_recv().unwrap(), b"\xff\xd8\xff\xe0test-jpeg");
+        drop(wache_neu);
+        assert!(!state.versuche_live_bild_senden(&b64));
     }
 }

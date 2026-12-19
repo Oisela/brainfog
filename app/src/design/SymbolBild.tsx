@@ -298,6 +298,12 @@ const FORMEN = {
   ordner: <path d="M3 6v8.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7a1 1 0 0 0-1-1h-6.2L8.3 4.5H4A1 1 0 0 0 3 6Z" />,
   seitenwechsel: <path d="M4 7h12m-3-3 3 3-3 3M16 13H4m3-3-3 3 3 3" />,
   pin: <path d="M7.5 3.5h5l-.7 5 2.7 2.5v1.5h-9V11l2.7-2.5ZM10 12.5v4.5" />,
+  kamera: (
+    <>
+      <path d="M3.5 6.8h2.2l1.2-1.8h6.2l1.2 1.8h2.2a1 1 0 0 1 1 1v7.2a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1V7.8a1 1 0 0 1 1-1Z" />
+      <circle cx="10" cy="11.2" r="2.8" />
+    </>
+  ),
   schliessen: <path d="m5.5 5.5 9 9M14.5 5.5l-9 9" />,
   oeffnen: <path d="M11.5 3.5h5v5M16.5 3.5 9.5 10.5M14.5 11.5V15.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h4" />,
 } satisfies Record<string, ReactNode>;

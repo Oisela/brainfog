@@ -2346,4 +2346,117 @@ describe("Hans' bar", () => {
     });
     expect(box.querySelectorAll('[data-testid="frei-bilder"] img')).toHaveLength(1);
   });
+
+  it("toggles the camera panel with a status dot and forwards camera frames as image blocks to the tutor (0.9, K2)", async () => {
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    await zeige();
+
+    const knopf = box.querySelector<HTMLButtonElement>('[data-testid="hans-kamera-knopf"]')!;
+    expect(knopf).not.toBeNull();
+    expect(knopf.getAttribute("aria-pressed")).toBe("false");
+    expect(box.querySelector('[data-testid="kamera-punkt"]')).toBeNull();
+    expect(box.querySelector('[data-testid="hans-kamera-fach"]')).toBeNull();
+
+    await act(async () => {
+      knopf.click();
+    });
+    expect(knopf.getAttribute("aria-pressed")).toBe("true");
+    expect(box.querySelector('[data-testid="kamera-punkt"]')).not.toBeNull();
+    const fach = box.querySelector<HTMLElement>('[data-testid="hans-kamera-fach"]')!;
+    expect(fach).not.toBeNull();
+    expect(fach.textContent).toContain("Whiteboard-Kamera");
+
+    // Detached camera window frames arrive over BroadcastChannel even if the inline panel closes.
+    await act(async () => {
+      fach.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(box.querySelector('[data-testid="hans-kamera-fach"]')).toBeNull();
+    expect(knopf.getAttribute("aria-pressed")).toBe("false");
+
+    const sender = new BroadcastChannel("brainfog-kamera");
+    try {
+      await act(async () => {
+        sender.postMessage({
+          dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+          jpegBase64: "/9j/4AAQ",
+          bereich: "Mitte",
+          erzwungen: true,
+          anLiveGesendet: false,
+        });
+      });
+      await vi.waitFor(() => {
+        expect(frageSpy).toHaveBeenCalledTimes(1);
+      });
+      const [frageText, , , bilder] = frageSpy.mock.calls[0];
+      expect(frageText).toContain("Whiteboard");
+      expect(bilder).toEqual([{ medientyp: "image/jpeg", daten: "/9j/4AAQ" }]);
+
+      // Frames already forwarded to Gemini Live must not trigger a duplicate tutor turn.
+      await act(async () => {
+        sender.postMessage({
+          dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+          jpegBase64: "/9j/LIVE",
+          bereich: "Mitte",
+          erzwungen: true,
+          anLiveGesendet: true,
+        });
+      });
+      await vi.waitFor(() => {
+        expect(box.textContent).toContain("Live-Tutor gesendet");
+      });
+      expect(frageSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      sender.close();
+    }
+  });
+
+  it("stops the inline camera stream and closes the panel when detaching to a separate window", async () => {
+    const vorher = navigator.mediaDevices;
+    const stopTrack = vi.fn();
+    const stream = new MediaStream();
+    Object.defineProperty(stream, "getTracks", { value: () => [{ stop: stopTrack }] });
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        enumerateDevices: vi.fn(async () => [
+          { deviceId: "cam-usb", kind: "videoinput", label: "USB Whiteboard", groupId: "g1" },
+        ]),
+        getUserMedia: vi.fn(async () => stream),
+      },
+    });
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockImplementation(async (cmd) => {
+      if (cmd === "kamera_kalibrierung_laden") return { profil: null, alle: [] };
+      if (cmd === "kamera_freigabe_setzen") return true;
+      return null;
+    });
+    try {
+      await zeige();
+      const knopf = box.querySelector<HTMLButtonElement>('[data-testid="hans-kamera-knopf"]')!;
+      await act(async () => {
+        knopf.click();
+      });
+      const fach = box.querySelector<HTMLElement>('[data-testid="hans-kamera-fach"]')!;
+      const starten = [...fach.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Kamera starten"),
+      )!;
+      await act(async () => {
+        starten.click();
+      });
+      const eigenesFenster = [...fach.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Eigenes Fenster"),
+      )!;
+      await act(async () => {
+        eigenesFenster.click();
+      });
+
+      expect(stopTrack).toHaveBeenCalledTimes(1);
+      expect(invokeMock).toHaveBeenCalledWith("kamera_fenster_oeffnen");
+      expect(box.querySelector('[data-testid="hans-kamera-fach"]')).toBeNull();
+      expect(knopf.getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      invokeMock.mockImplementation(async () => null);
+      Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: vorher });
+    }
+  });
 });
