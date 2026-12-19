@@ -43,8 +43,9 @@ export function merkeGeseheneVersion(version: string): void {
 }
 
 /**
- * Returns the release to show in the automatic update popup, or `null` if this version was already
- * seen, is not newer than the last seen one, or has no bundled entries.
+ * Returns the release to show in the automatic update popup, or `null` if no prior version is
+ * known yet (fresh install), this version was already seen, is not newer than the last seen one,
+ * or has no bundled entries.
  */
 export function sollPopupZeigen(
   aktuell: string | null,
@@ -52,13 +53,12 @@ export function sollPopupZeigen(
   daten: Daten = NEUIGKEITEN,
 ): Ausgabe | null {
   if (!aktuell || parseVersion(aktuell) === null) return null;
+  if (gesehen === null) return null;
   const eintraege = daten[aktuell];
   if (!eintraege || eintraege.length === 0) return null;
-  if (gesehen !== null) {
-    if (gesehen === aktuell) return null;
-    const cmp = compareVersions(aktuell, gesehen);
-    if (cmp !== null && cmp <= 0) return null;
-  }
+  if (gesehen === aktuell) return null;
+  const cmp = compareVersions(aktuell, gesehen);
+  if (cmp !== null && cmp <= 0) return null;
   return { version: aktuell, eintraege };
 }
 

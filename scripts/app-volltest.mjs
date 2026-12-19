@@ -174,6 +174,28 @@ export function formatiereBerichtMd(b) {
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** WebDriver script: closes the automatic update popup if its close button is visible. */
+export const SCHLIESSE_NEU_POPUP_SCRIPT = `
+const k = document.querySelector('[data-testid="neu-popup-schliessen"]');
+if (!k || k.disabled) return false;
+const r = k.getBoundingClientRect();
+if (r.width <= 0 || r.height <= 0 || getComputedStyle(k).visibility === "hidden") return false;
+k.click();
+return true;
+`;
+
+/** Dismisses the update popup after startup if it appears. */
+export async function schliesseNeuPopupFallsOffen(exec, pauseFn = pause) {
+  for (let versuch = 0; versuch < 2; versuch++) {
+    if (await exec(SCHLIESSE_NEU_POPUP_SCRIPT).catch(() => false)) {
+      await pauseFn(300);
+      return true;
+    }
+    if (versuch === 0) await pauseFn(300);
+  }
+  return false;
+}
+
 const arg = (name, standard) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : standard;
@@ -644,6 +666,7 @@ async function main() {
        s.textContent = ".update-hinweis:not(.neuerungen-kopf *) { display: none !important; }";
        document.head.append(s);`,
     );
+    await schliesseNeuPopupFallsOffen(exec);
   }
 
   await starteSitzung("hell");

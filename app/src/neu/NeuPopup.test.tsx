@@ -10,6 +10,13 @@ import type { Neuigkeit } from "./neuigkeiten";
 import { NeuPopup } from "./NeuPopup";
 
 const DATEN: Readonly<Record<string, readonly Neuigkeit[]>> = {
+  "0.8.48": [
+    {
+      id: "neu-0848",
+      titel: "Nächstes Update",
+      satz: "Erscheint nach einem echten Update.",
+    },
+  ],
   "0.8.47": [
     {
       id: "feature-mit-art",
@@ -54,8 +61,11 @@ vi.mock("@tauri-apps/api/app", () => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("NeuPopup logik", () => {
-  it("shows popup when version is newer or unseen and has entries", () => {
-    expect(sollPopupZeigen("0.8.47", null, DATEN)?.version).toBe("0.8.47");
+  it("shows popup only on a real update when a prior version is known and has entries", () => {
+    expect(sollPopupZeigen("0.8.48", null, DATEN)).toBeNull();
+    expect(sollPopupZeigen("0.8.48", "0.8.47", DATEN)?.version).toBe("0.8.48");
+    expect(sollPopupZeigen("0.8.48", "0.8.48", DATEN)).toBeNull();
+    expect(sollPopupZeigen("0.8.47", null, DATEN)).toBeNull();
     expect(sollPopupZeigen("0.8.47", "0.8.46", DATEN)?.version).toBe("0.8.47");
     expect(sollPopupZeigen("0.8.47", "0.8.47", DATEN)).toBeNull();
     expect(sollPopupZeigen("0.8.46", "0.8.47", DATEN)).toBeNull();
@@ -156,7 +166,23 @@ describe("NeuPopup", () => {
     expect(box.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it("suppresses the popup on fresh install without prior version and remembers it for the next update", async () => {
+    await zeige();
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
+
+    // Simulate a subsequent update to 0.8.48.
+    act(() => root.unmount());
+    root = createRoot(box);
+    app.version = "0.8.48";
+    await zeige();
+    const dialog = box.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Neu in v0.8.48");
+  });
+
   it("closes cleanly via Schließen button and stores the seen version", async () => {
+    localStorage.setItem(GESEHEN_KEY, "0.8.46");
     await zeige();
     expect(box.querySelector('[role="dialog"]')).not.toBeNull();
 
@@ -168,6 +194,7 @@ describe("NeuPopup", () => {
   });
 
   it("closes cleanly via Escape and stores the seen version", async () => {
+    localStorage.setItem(GESEHEN_KEY, "0.8.46");
     await zeige();
     expect(box.querySelector('[role="dialog"]')).not.toBeNull();
 
@@ -180,6 +207,7 @@ describe("NeuPopup", () => {
   });
 
   it("navigates on Probier das / Zeigen, closes the popup, and forwards Feedback", async () => {
+    localStorage.setItem(GESEHEN_KEY, "0.8.46");
     const anfragen: FeedbackAnfrage[] = [];
     const abbestellen = hoereFeedbackAnfragen((a) => anfragen.push(a));
     await zeige();
@@ -200,6 +228,7 @@ describe("NeuPopup", () => {
   });
 
   it("respects Weniger Bewegung for GIF previews", async () => {
+    localStorage.setItem(GESEHEN_KEY, "0.8.46");
     wendeDarstellungAn({ ...STANDARD, wenigerBewegung: true });
     await zeige();
 
