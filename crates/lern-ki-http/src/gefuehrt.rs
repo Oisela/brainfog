@@ -51,11 +51,13 @@ pub const MODELLE: &[Modellwahl] = &[
 
 /// Only what the app offers reaches the API and the price table.
 pub fn wahl_gueltig(modell: &str, aufwand: &str) -> bool {
-    MODELLE
+    (MODELLE
         .iter()
         .chain(crate::OPENAI_MODELLE)
         .chain(crate::GEMINI_MODELLE)
+        .chain(crate::OPENROUTER_MODELLE)
         .any(|m| m.id == modell)
+        || (modell.contains('/') && lern_core::verbindungen::openrouter_modell_gueltig(modell)))
         && AUFWAENDE.contains(&aufwand)
 }
 

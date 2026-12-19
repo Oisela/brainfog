@@ -15,6 +15,7 @@ use lern_core::tutor_eval::benchmark::{
 };
 use lern_core::verbindungen::{
     Tutor, Verbindung, ART_ABO, ART_API, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API,
+    ART_OPENROUTER,
 };
 use lern_core::Vault;
 use lern_ki_http::{
@@ -561,7 +562,7 @@ fn verbindung_finden_aus(daten: &Path, verbindung_id: &str) -> Result<Verbindung
 
 fn pruefe_hirn_verbindung(v: &Verbindung) -> Result<(), String> {
     match v.art.as_str() {
-        ART_API | ART_OPENAI_API | ART_OPENAI_ABO | ART_GOOGLE_API => Ok(()),
+        ART_API | ART_OPENAI_API | ART_OPENAI_ABO | ART_GOOGLE_API | ART_OPENROUTER => Ok(()),
         #[cfg(feature = "abo-motor")]
         ART_ABO => Ok(()),
         #[cfg(not(feature = "abo-motor"))]
@@ -678,6 +679,15 @@ async fn baue_hirn_client(
             };
             Ok(HirnClient::OpenAi(
                 OpenAi::neu(&key, konfig)
+                    .map_err(|e| e.to_string())?
+                    .mit_verbindung(Some(v.id.clone())),
+            ))
+        }
+        ART_OPENROUTER => {
+            let key = verbindungen::key(v, false).await?.ok_or(OHNE_KEY)?;
+            let konfig = verbindungen::openrouter_konfig(v, modell, max_tokens, Some(aufwand))?;
+            Ok(HirnClient::OpenAi(
+                OpenAi::openrouter(&key, konfig)
                     .map_err(|e| e.to_string())?
                     .mit_verbindung(Some(v.id.clone())),
             ))
@@ -1428,7 +1438,13 @@ mod tests {
         };
         assert!(pruefe_hirn_verbindung(&fremd).is_err());
 
-        for art in [ART_API, ART_OPENAI_API, ART_OPENAI_ABO, ART_GOOGLE_API] {
+        for art in [
+            ART_API,
+            ART_OPENAI_API,
+            ART_OPENAI_ABO,
+            ART_GOOGLE_API,
+            ART_OPENROUTER,
+        ] {
             let ok = Verbindung {
                 art: art.into(),
                 ..fremd.clone()

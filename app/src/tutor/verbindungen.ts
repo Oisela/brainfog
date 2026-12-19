@@ -10,6 +10,7 @@ export interface Verbindung {
   art: string;
   modelle: { normal: string; schnell: string; [weiter: string]: unknown };
   schluessel?: string;
+  basis_url?: string;
   /** Fields of later versions travel along unchanged, here and in every object of the file. */
   [weiter: string]: unknown;
 }
@@ -46,7 +47,9 @@ export function istKostenpflichtig(v: Verbindung): boolean {
 export const STANDARD_KONTO = "anthropic-api-key";
 export const OPENAI_KONTO = "openai-api-key";
 export const GOOGLE_KONTO = "google-api-key";
+export const OPENROUTER_KONTO = "openrouter-api-key";
 export const ELEVENLABS_KONTO = "elevenlabs-api-key";
+export const OPENROUTER_BASIS_URL = "https://openrouter.ai/api/v1";
 
 /** Fired on `window` after the settings changed a connection, so the hint at the top can check again. */
 export const VERBINDUNGEN_GEAENDERT = "lern:verbindungen-geaendert";
@@ -135,11 +138,13 @@ export function neueVerbindung(art: ArtWahl, vorhanden: Verbindung[]): Verbindun
         ? `ChatGPT ${n}`
         : art.art === "google-api"
           ? `Gemini ${n}`
-          : art.art === "openai-abo"
-            ? `ChatGPT-Abo ${n}`
-            : art.art === "elevenlabs"
-              ? `ElevenLabs ${n}`
-              : `Claude-Abo ${n}`;
+          : art.art === "openrouter"
+            ? `OpenRouter ${n}`
+            : art.art === "openai-abo"
+              ? `ChatGPT-Abo ${n}`
+              : art.art === "elevenlabs"
+                ? `ElevenLabs ${n}`
+                : `Claude-Abo ${n}`;
   const schluessel =
     art.art === "anthropic-api"
       ? vorhanden.some((v) => v.schluessel === STANDARD_KONTO)
@@ -149,15 +154,19 @@ export function neueVerbindung(art: ArtWahl, vorhanden: Verbindung[]): Verbindun
         ? `${OPENAI_KONTO}-${id}`
         : art.art === "google-api"
           ? `${GOOGLE_KONTO}-${id}`
-          : art.art === "elevenlabs"
-            ? `${ELEVENLABS_KONTO}-${id}`
-            : undefined;
+          : art.art === "openrouter"
+            ? `${OPENROUTER_KONTO}-${id}`
+            : art.art === "elevenlabs"
+              ? `${ELEVENLABS_KONTO}-${id}`
+              : undefined;
+  const basis_url = art.art === "openrouter" ? OPENROUTER_BASIS_URL : undefined;
   return {
     id,
     name,
     art: art.art,
     modelle: { normal, schnell },
     ...(schluessel ? { schluessel } : {}),
+    ...(basis_url ? { basis_url } : {}),
   };
 }
 

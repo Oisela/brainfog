@@ -72,10 +72,16 @@ export function TutorModelle({
   const gehirnModelle = daten.verbindungen.flatMap((v) => {
     const a = arten.find((x) => x.art === v.art);
     if (!a || a.modelle.length === 0) return [];
-    return a.modelle.map((m) => ({
+    const eintraege = a.modelle.map((m) => ({
       schluessel: `${v.id}\n${m.id}`,
       name: `${m.name} · ${v.name}`,
     }));
+    for (const id of [v.modelle.normal, v.modelle.schnell]) {
+      if (id && !eintraege.some((e) => e.schluessel === `${v.id}\n${id}`)) {
+        eintraege.push({ schluessel: `${v.id}\n${id}`, name: `${id} · ${v.name}` });
+      }
+    }
+    return eintraege;
   });
 
   if (gehirnModelle.length === 0) {

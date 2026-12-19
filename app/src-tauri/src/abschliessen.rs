@@ -11,7 +11,7 @@ use lern_core::bretter::abschluss::merken::{self, Entscheidung, Vorschlag};
 use lern_core::bretter::abschluss::{self, ErkannteNotiz, HandschriftNotiz, Mindmap};
 use lern_core::bretter::uebung::{self, FeynmanOffen};
 use lern_core::verbindungen::{
-    Tutor, ART_ABO, ART_API, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API,
+    Tutor, ART_ABO, ART_API, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER,
 };
 use lern_core::{Id, Vault};
 use lern_ki_http::{
@@ -127,6 +127,21 @@ async fn erkenne_handschrift_aus(
                 ..OpenAiKonfig::default()
             };
             let client = OpenAi::neu(&key, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            handschrift_erkennen(&client, vault, titel, notizen)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        ART_OPENROUTER => {
+            let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
+            let konfig = verbindungen::openrouter_konfig(
+                &v,
+                modell,
+                HANDSCHRIFT_MAX_TOKENS,
+                Some("low".into()),
+            )?;
+            let client = OpenAi::openrouter(&key, konfig)
                 .map_err(|e| e.to_string())?
                 .mit_verbindung(Some(v.id.clone()));
             handschrift_erkennen(&client, vault, titel, notizen)
