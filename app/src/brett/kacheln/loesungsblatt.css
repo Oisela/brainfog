@@ -27,15 +27,21 @@
 .lb-druck .lb-punkt {
   display: none;
 }
-/* Style switcher and „Als PDF speichern“ at the top right, never rendered in the PDF itself. */
-.lb-kopf,
+/* Style switcher and „Als PDF speichern“ above the top right edge, never rendered in the PDF itself
+   and never covering the sheet title or first line. */
 .brett-loesungsblatt > .lb-pdf {
   position: absolute;
   top: var(--s2);
   right: var(--s2);
 }
 .lb-kopf {
-  max-width: calc(100% - 2 * var(--s2));
+  position: absolute;
+  bottom: 100%;
+  top: auto;
+  right: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding-bottom: var(--s1);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -423,6 +429,7 @@ button.lb-verdeckt:focus-visible {
   font-family: var(--sans);
   color: var(--muted);
   border-left: 2px solid var(--rule);
+  border-radius: 0;
   padding-left: var(--s1);
   line-height: 1.25;
 }

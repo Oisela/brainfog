@@ -512,7 +512,7 @@ describe("Kachel loesungsblatt", () => {
     expect(kacheln.map((k) => k.dataset.loesungStil)).toEqual(["kompakt", "kompakt"]);
   });
 
-  it("LB1987: falls back to standard for invalid stored style and keeps the controls out of flow so standard stays unchanged", async () => {
+  it("LB1987: falls back to standard for invalid stored style and keeps the controls above the sheet so standard stays unchanged and nothing is covered", async () => {
     localStorage.setItem(LOESUNG_STIL_KEY, "ungueltig");
     const stilEl = document.createElement("style");
     stilEl.textContent = css;
@@ -524,12 +524,16 @@ describe("Kachel loesungsblatt", () => {
 
       const kopfStil = getComputedStyle(q(".lb-kopf"));
       expect(kopfStil.position).toBe("absolute");
+      expect(kopfStil.bottom).toBe("100%");
+      expect(kopfStil.top).toBe("auto");
+      expect(kopfStil.right).toMatch(/^0(?:px)?$/);
       expect(kopfStil.marginBottom).toMatch(/^(?:0px)?$/);
-      const posRegel = /^\.lb-kopf,\s*\.brett-loesungsblatt > \.lb-pdf\s*\{[^}]*/m.exec(css)?.[0] ?? "";
-      expect(posRegel).toContain("top: var(--s2)");
-      expect(posRegel).toContain("right: var(--s2)");
       const kopfRegel = /^\.lb-kopf\s*\{[^}]*/m.exec(css)?.[0] ?? "";
       expect(kopfRegel).not.toMatch(/margin-bottom/);
+      expect(kopfRegel).toContain("bottom: 100%");
+      expect(kopfRegel).toContain("top: auto");
+      expect(kopfRegel).toContain("right: 0");
+      expect(kopfRegel).toContain("padding-bottom: var(--s1)");
       expect(css).not.toMatch(/data-loesung-stil="standard"/);
     } finally {
       stilEl.remove();
