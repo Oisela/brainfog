@@ -68,6 +68,7 @@ mod geraete;
 #[cfg(feature = "sprache")]
 mod lautsprecher;
 mod live;
+mod liveblick;
 #[cfg(feature = "sprache")]
 mod mikrofon;
 mod sprache;
@@ -2721,7 +2722,14 @@ pub fn run() {
             kamera::kamera_frame_verarbeiten,
             kamera::kamera_foto_speichern,
             kamera::kamera_filter_zuruecksetzen,
-            kamera::kamera_fenster_oeffnen
+            kamera::kamera_fenster_oeffnen,
+            liveblick::liveblick_quellen,
+            liveblick::liveblick_starten,
+            liveblick::liveblick_stoppen,
+            liveblick::liveblick_status,
+            liveblick::liveblick_pause,
+            liveblick::liveblick_frame,
+            liveblick::liveblick_schauen
         ]))
         .build(tauri::generate_context!())
         .expect("Tauri runtime failed to start")

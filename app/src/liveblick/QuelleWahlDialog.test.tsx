@@ -1,0 +1,61 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { QuelleInfo } from "./api";
+import { QuelleWahlDialog } from "./QuelleWahlDialog";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let el: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  el = document.createElement("div");
+  document.body.append(el);
+  root = createRoot(el);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  el.remove();
+  vi.useRealTimers();
+});
+
+const QUELLEN: QuelleInfo[] = [
+  { quelle: "fenster", verfuegbar: false, hinweis: "Fremde Fenster kann Brainfog hier noch nicht aufnehmen." },
+  { quelle: "bereich", verfuegbar: false, hinweis: "Fremde Fenster kann Brainfog hier noch nicht aufnehmen." },
+  { quelle: "blatt", verfuegbar: true, hinweis: null },
+  { quelle: "boox", verfuegbar: true, hinweis: null },
+];
+
+const knopf = (text: string) =>
+  [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(text))!;
+
+describe("QuelleWahlDialog", () => {
+  it("offers the four sources and picks an available one", async () => {
+    const waehlen = vi.fn();
+    await act(async () => root.render(<QuelleWahlDialog quellen={QUELLEN} onWaehlen={waehlen} onSchliessen={() => {}} />));
+    for (const name of ["App-Fenster", "Bildschirm-Ausschnitt", "Brainfog-Schreibblatt", "Boox-Ordner"]) {
+      expect(knopf(name)).toBeTruthy();
+    }
+    expect(knopf("App-Fenster").disabled).toBe(true);
+    expect(document.body.textContent).toContain("noch nicht aufnehmen");
+    await act(async () => knopf("Brainfog-Schreibblatt").click());
+    expect(waehlen).toHaveBeenCalledWith("blatt");
+  });
+
+  it("shows loading only after 200 ms and an error with a way out", async () => {
+    vi.useFakeTimers();
+    await act(async () => root.render(<QuelleWahlDialog quellen={null} onWaehlen={() => {}} onSchliessen={() => {}} />));
+    expect(document.body.textContent).not.toContain("Sucht Quellen");
+    await act(async () => vi.advanceTimersByTime(250));
+    expect(document.body.textContent).toContain("Sucht Quellen");
+
+    const waehlen = vi.fn();
+    await act(async () =>
+      root.render(<QuelleWahlDialog quellen={QUELLEN} fehler="Bildschirmfreigabe abgelehnt." onWaehlen={waehlen} onSchliessen={() => {}} />),
+    );
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain("abgelehnt");
+    await act(async () => knopf("Schreibblatt nutzen").click());
+    expect(waehlen).toHaveBeenCalledWith("blatt");
+  });
+});
