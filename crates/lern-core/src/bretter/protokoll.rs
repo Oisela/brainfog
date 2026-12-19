@@ -499,6 +499,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("thema", F::Text(MAX_TITEL)),
             // LK6: per task how one recognises the approach and the typical mistake.
             ("lehre", F::Eigen),
+            // FL2 (#2123): backward-fading stage applied to the prepared solution sheet at Go.
+            ("ausblend_stufe", F::Eigen),
         ],
     ),
     // LK1: the lesson sketch of a plan; `rollen` has one entry per step of the plan.
@@ -1142,6 +1144,12 @@ fn eigen(art: &str, e: &Event) -> std::result::Result<(), String> {
             for (i, q) in quellen.iter().enumerate() {
                 block::pruefe_quelle(&format!("quellen[{i}]"), q)?;
             }
+        }
+        if let Some(s) = e.get("ausblend_stufe") {
+            serde_json::from_value::<crate::gehirn::AusblendStufe>(s.clone()).map_err(|_| {
+                "`ausblend_stufe` ist `voll_beispiel`, `letzter_schritt_fehlt`, \
+                 `letzte_zwei_fehlen` oder `freie_aufgabe`."
+            })?;
         }
         if let Some(stil) = e.get("stil") {
             let stil = stil
@@ -3407,5 +3415,43 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("0 Antworten"), "{err}");
+    }
+
+    #[test]
+    fn wb_plan_accepts_valid_ausblend_stufe_and_rejects_invalid_values() {
+        let (_d, v, brett, _kachel) = tafel();
+        let plan = Id::new().to_string();
+        for wert in [
+            "voll_beispiel",
+            "letzter_schritt_fehlt",
+            "letzte_zwei_fehlen",
+            "freie_aufgabe",
+        ] {
+            schreibe(
+                &v,
+                ev(json!({
+                    "art": "wb_plan",
+                    "brett": brett,
+                    "plan": plan,
+                    "ablauf": "uebung",
+                    "schritte": [{"titel": "Aufgabe 1"}],
+                    "ausblend_stufe": wert,
+                })),
+                jetzt(),
+            )
+            .unwrap();
+        }
+        assert!(grund(
+            &v,
+            json!({
+                "art": "wb_plan",
+                "brett": brett,
+                "plan": plan,
+                "ablauf": "uebung",
+                "schritte": [{"titel": "Aufgabe 1"}],
+                "ausblend_stufe": "unbekannt",
+            }),
+        )
+        .contains("`ausblend_stufe`"));
     }
 }

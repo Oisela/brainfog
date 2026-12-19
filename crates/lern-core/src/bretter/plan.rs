@@ -407,6 +407,10 @@ pub struct PlanStand {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Zwischenschritt>>", optional))]
     pub zwischen: Vec<Zwischenschritt>,
+    /// FL2 (#2123): backward-fading stage applied to the exercise sheet at Go, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ausblend_stufe: Option<crate::gehirn::AusblendStufe>,
 }
 
 /// A new lesson's whiteboard and the ID of its plan.
@@ -2180,6 +2184,8 @@ pub(super) struct Lauf {
     pub(super) erzeugen: bool,
     /// The steps he had right at the start (K7b).
     pub(super) sitzen: Vec<usize>,
+    /// Backward-fading stage applied to the prepared solution sheet at Go (#2123).
+    pub(super) ausblend_stufe: Option<crate::gehirn::AusblendStufe>,
     /// The lesson sketch of this plan (LK2), from its `wb_skizze`.
     skizze: Option<Lehrskizze>,
 }
@@ -2262,6 +2268,7 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
         theorie_zuerst: lies("theorie_zuerst").as_bool().unwrap_or(false),
         erzeugen: lies("erzeugen").as_bool().unwrap_or(false),
         sitzen: serde_json::from_value(lies("sitzen")).unwrap_or_default(),
+        ausblend_stufe: serde_json::from_value(lies("ausblend_stufe")).ok(),
         skizze: skizze_aus_log(&log, &plan),
     };
     Ok(Some(lauf))
@@ -3751,6 +3758,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
         abspiel_bis,
         theorie,
         zwischen,
+        ausblend_stufe: l.ausblend_stufe,
     }))
 }
 

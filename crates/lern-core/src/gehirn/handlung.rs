@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, FixedOffset};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::lernstand::{rund, Gewissheit, KnotenStand, ThemaStand};
 use super::Gehirn;
@@ -127,8 +127,10 @@ pub fn thema_handlung(s: Option<&ThemaStand>) -> Handlung {
 
 /// Backward-fading stage for a new, hard calculation procedure (#2123): start with a full worked
 /// example, then fade out the last step, then the last two steps, then leave the whole task open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "AusblendStufe.ts"))]
 pub enum AusblendStufe {
     VollBeispiel,
     LetzterSchrittFehlt,
@@ -158,11 +160,19 @@ impl AusblendStufe {
     }
 }
 
-/// Backward-fading stage for a topic from its whiteboard evidence: once a task was worked through
-/// alone, it goes straight to a free task; otherwise it fades over the prior worked attempts.
+/// Backward-fading stage for a topic from its learning state: proven-strong topics and topics
+/// worked through alone skip straight to a free task (no expertise reversal); otherwise it fades
+/// over the prior worked attempts.
 pub fn thema_ausblend_stufe(s: Option<&ThemaStand>) -> AusblendStufe {
     match s {
-        Some(s) if s.durchgerechnet.allein > 0 => AusblendStufe::FreieAufgabe,
+        Some(s)
+            if s.durchgerechnet.allein > 0
+                || (s.knoten > 0
+                    && s.staerke >= super::lernstand::SITZT_AB
+                    && s.vertrauen >= super::lernstand::BELEGT_AB) =>
+        {
+            AusblendStufe::FreieAufgabe
+        }
         // shortcut: ThemaWert.mit_hilfe also counts skipped attempts; split in lernstand if needed.
         Some(s) => AusblendStufe::aus_versuchen(s.durchgerechnet.gesamt),
         None => AusblendStufe::VollBeispiel,

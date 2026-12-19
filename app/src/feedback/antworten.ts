@@ -64,11 +64,15 @@ function aktualisiereStand(gelesen: Readonly<GelesenKarte> = liesGelesen()) {
 }
 
 /**
- * Needs the learner (FB2497): the lead asks back (a "?" in the answer) or answered without
- * settling the point (status still `neu`). Everything else is a routine note and makes no noise.
+ * Needs the learner (FB2497): the lead asks back (a "?" outside URLs in the answer) or answered
+ * without settling the point (status still `neu`). Everything else is a routine note and makes no noise.
  */
 export function brauchtDich(e: Pick<FeedbackEintrag, "status" | "antwort">): boolean {
-  return e.status === "neu" || (e.antwort ?? "").includes("?");
+  if (e.status === "neu") return true;
+  const ohneUrls = (e.antwort ?? "").replace(/\b(?:https?:\/\/|www\.)\S+/gi, (url) =>
+    /\?[)"'\]}>»“”!]*$/.test(url) ? "?" : "",
+  );
+  return ohneUrls.includes("?");
 }
 
 /** Prefills a follow-up reference to an earlier feedback without losing an existing draft. */

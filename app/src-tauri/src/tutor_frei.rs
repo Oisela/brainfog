@@ -35,7 +35,9 @@ use crate::verbindungen::{self, bezeichnung};
 use crate::{aktueller_vault, AppState};
 #[cfg(feature = "abo-motor")]
 use lern_core::verbindungen::ART_ABO;
-use lern_core::verbindungen::{Tutor, Verbindung, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API};
+use lern_core::verbindungen::{
+    Tutor, Verbindung, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER,
+};
 
 const MAX_ANSICHT: usize = 30;
 const MAX_STIFT_ORT: usize = 300;
@@ -2692,17 +2694,26 @@ async fn runde_frei(
         .await;
     }
     let key = verbindungen::key(&v, retry).await?.ok_or(OHNE_KEY)?;
-    if v.art == ART_OPENAI_API {
-        let konfig = OpenAiKonfig {
-            modell: modell.clone(),
-            max_tokens,
-            aufwand: Some(aufwand.clone()),
-            ..OpenAiKonfig::default()
-        };
-        let client = OpenAi::neu(&key, konfig)
-            .map_err(|e| e.to_string())?
-            .mit_verbindung(Some(v.id.clone()))
-            .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
+    if v.art == ART_OPENAI_API || v.art == ART_OPENROUTER {
+        let client = if v.art == ART_OPENROUTER {
+            let konfig = OpenAiKonfig {
+                max_tokens,
+                aufwand: Some(aufwand.clone()),
+                ..OpenAiKonfig::openrouter(modell.clone())
+            };
+            OpenAi::openrouter(&key, konfig)
+        } else {
+            let konfig = OpenAiKonfig {
+                modell: modell.clone(),
+                max_tokens,
+                aufwand: Some(aufwand.clone()),
+                ..OpenAiKonfig::default()
+            };
+            OpenAi::neu(&key, konfig)
+        }
+        .map_err(|e| e.to_string())?
+        .mit_verbindung(Some(v.id.clone()))
+        .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
         let (denker_modell, denker_bau) = denker_vorbereiten(
             &v,
             &modell,

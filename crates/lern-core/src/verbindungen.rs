@@ -18,6 +18,7 @@ pub const ART_API: &str = "anthropic-api";
 pub const ART_OPENAI_API: &str = "openai-api";
 pub const ART_OPENAI_ABO: &str = "openai-abo";
 pub const ART_GOOGLE_API: &str = "google-api";
+pub const ART_OPENROUTER: &str = "openrouter";
 pub const ART_ABO: &str = "claude-abo";
 /// Ear and voice (ElevenLabs Scribe and voice), never a brain: no tutor may name it.
 pub const ART_ELEVENLABS: &str = "elevenlabs";
@@ -25,6 +26,7 @@ pub const ART_ELEVENLABS: &str = "elevenlabs";
 pub const STANDARD_KONTO: &str = "anthropic-api-key";
 pub const OPENAI_KONTO: &str = "openai-api-key";
 pub const GOOGLE_KONTO: &str = "google-api-key";
+pub const OPENROUTER_KONTO: &str = "openrouter-api-key";
 pub const ELEVENLABS_KONTO: &str = "elevenlabs-api-key";
 /// Shared OAuth token entry in the system keychain for all ChatGPT subscription connections.
 pub const OPENAI_ABO_KONTO: &str = "openai-abo-token";
@@ -250,11 +252,16 @@ impl Verbindungen {
                 return Err("Eine Verbindung braucht einen Namen.".into());
             }
             if let Some((_, modelle)) = arten.iter().find(|(a, _)| *a == v.art) {
-                if !modelle.is_empty()
-                    && ![&v.modelle.normal, &v.modelle.schnell]
-                        .iter()
-                        .all(|m| modelle.contains(&m.as_str()))
-                {
+                let modelle_ok = if v.art == ART_OPENROUTER {
+                    openrouter_modell_gueltig(&v.modelle.normal)
+                        && openrouter_modell_gueltig(&v.modelle.schnell)
+                } else {
+                    modelle.is_empty()
+                        || [&v.modelle.normal, &v.modelle.schnell]
+                            .iter()
+                            .all(|m| modelle.contains(&m.as_str()))
+                };
+                if !modelle_ok {
                     return Err(format!(
                         "„{}“: Dieses Modell gibt es für diese Verbindung nicht.",
                         v.name
@@ -265,8 +272,12 @@ impl Verbindungen {
                 (ART_API, Some(k)) => k == STANDARD_KONTO || k == konto_fuer(&v.id),
                 (ART_OPENAI_API, Some(k)) => k == openai_konto_fuer(&v.id),
                 (ART_GOOGLE_API, Some(k)) => k == google_konto_fuer(&v.id),
+                (ART_OPENROUTER, Some(k)) => k == openrouter_konto_fuer(&v.id),
                 (ART_ELEVENLABS, Some(k)) => k == elevenlabs_konto_fuer(&v.id),
-                (ART_API | ART_OPENAI_API | ART_GOOGLE_API | ART_ELEVENLABS, None) => false,
+                (
+                    ART_API | ART_OPENAI_API | ART_GOOGLE_API | ART_OPENROUTER | ART_ELEVENLABS,
+                    None,
+                ) => false,
                 (ART_ABO | ART_OPENAI_ABO, None) => true,
                 (ART_ABO | ART_OPENAI_ABO, Some(_)) => false,
                 // Unknown kinds from a later version keep whatever keychain entry they carry.
@@ -350,7 +361,12 @@ impl Verbindungen {
             .map(|(_, m)| *m)
             .filter(|m| !m.is_empty())
             .ok_or("Mit dieser Verbindung kann der Tutor nicht antworten.")?;
-        if !modelle.contains(&modell) {
+        let ok = if v.art == ART_OPENROUTER {
+            openrouter_modell_gueltig(modell)
+        } else {
+            modelle.contains(&modell)
+        };
+        if !ok {
             return Err("Dieses Modell gibt es für diese Verbindung nicht.".into());
         }
         Ok(v)
@@ -438,6 +454,23 @@ pub fn openai_konto_fuer(id: &str) -> String {
 /// The keychain entry of a Gemini API connection, kept separate from other keys.
 pub fn google_konto_fuer(id: &str) -> String {
     format!("{GOOGLE_KONTO}-{id}")
+}
+
+/// The keychain entry of an OpenRouter API connection, kept separate from other keys.
+pub fn openrouter_konto_fuer(id: &str) -> String {
+    format!("{OPENROUTER_KONTO}-{id}")
+}
+
+/// Whether a free-form OpenRouter model ID is syntactically valid (e.g. `anthropic/claude-sonnet-4`).
+pub fn openrouter_modell_gueltig(modell: &str) -> bool {
+    !modell.is_empty()
+        && modell.len() <= 128
+        && !modell.starts_with('/')
+        && !modell.ends_with('/')
+        && !modell.contains("//")
+        && modell
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b':'))
 }
 
 /// The keychain entry of an ElevenLabs connection, kept separate from the brains' keys.
@@ -916,5 +949,68 @@ mod tests {
         let mut nan = v.clone();
         nan.fallback.max_monats_usd = Some(f64::NAN);
         assert!(nan.pruefe(ARTEN).is_err());
+    }
+
+    #[test]
+    fn openrouter_accepts_free_model_ids_and_own_key() {
+        let arten = &[(ART_OPENROUTER, &["anthropic/claude-sonnet-4"][..])];
+        let base = || Verbindungen {
+            schema: SCHEMA.into(),
+            verbindungen: vec![Verbindung {
+                id: "or1".into(),
+                name: "OpenRouter".into(),
+                art: ART_OPENROUTER.into(),
+                modelle: Modelle {
+                    normal: "anthropic/claude-sonnet-4".into(),
+                    schnell: "google/gemini-2.5-pro".into(),
+                    rest: BTreeMap::new(),
+                },
+                schluessel: Some(openrouter_konto_fuer("or1")),
+                rest: BTreeMap::new(),
+            }],
+            tutoren: Tutoren {
+                frei: Some("or1".into()),
+                ..Tutoren::default()
+            },
+            fallback: Fallback::default(),
+            rest: BTreeMap::new(),
+        };
+
+        let mut ok = base();
+        assert!(ok.verbindungen[0].kostet());
+        ok.pruefe(arten).unwrap();
+
+        // Arbitrary OpenRouter model IDs are allowed in both normal/schnell and tutor pickers.
+        ok.verbindungen[0].modelle.normal = "deepseek/deepseek-r1:free".into();
+        ok.verbindungen[0].modelle.schnell = "openai/gpt-4o".into();
+        ok.pruefe(arten).unwrap();
+        ok.waehle_frei(
+            "or1",
+            "meta-llama/llama-3.3-70b-instruct",
+            "low",
+            arten,
+            AUFWAENDE,
+        )
+        .unwrap();
+        ok.waehle_vorbereiten("or1", "anthropic/claude-sonnet-4", "high", arten, AUFWAENDE)
+            .unwrap();
+
+        // Invalid or empty model IDs are rejected.
+        for schlecht in ["", " ", "openai/gpt 4o", "/leading", "trailing/", "a//b"] {
+            let mut m = base();
+            m.verbindungen[0].modelle.normal = schlecht.into();
+            assert!(m.pruefe(arten).is_err(), "model {schlecht:?} must fail");
+            assert!(m
+                .waehle_frei("or1", schlecht, "low", arten, AUFWAENDE)
+                .is_err());
+        }
+
+        // Keychain isolation: must use openrouter-api-key-<id>.
+        let mut ohne_key = base();
+        ohne_key.verbindungen[0].schluessel = None;
+        assert!(ohne_key.pruefe(arten).is_err());
+        let mut fremd_key = base();
+        fremd_key.verbindungen[0].schluessel = Some(openai_konto_fuer("or1"));
+        assert!(fremd_key.pruefe(arten).is_err());
     }
 }

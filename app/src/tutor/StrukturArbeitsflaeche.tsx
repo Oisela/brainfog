@@ -14,7 +14,7 @@ import { KACHEL_FAHREN } from "../brett/geometrie";
 import { BildKachel } from "../brett/kacheln/Bild";
 import { ProbeLaeufer, TafelKarte } from "../brett/kacheln/Erklaer";
 import { GraphKachel } from "../brett/kacheln/Graph";
-import { abschnitteFuerAufgabe, BlattInhalt, type BlattZeile, type Loesungsblatt, type LoesungsblattEl } from "../brett/kacheln/Loesungsblatt";
+import { abschnitteFuerAufgabe, BlattInhalt, type AusblendStufe, type BlattZeile, type Loesungsblatt, type LoesungsblattEl } from "../brett/kacheln/Loesungsblatt";
 import { RechnungKachel } from "../brett/kacheln/Rechnung";
 import { TabelleKachel } from "../brett/kacheln/Tabelle";
 import { Text, zeichnungVon } from "../brett/karten";
@@ -1491,7 +1491,13 @@ function aufgabenAusVault(
  * - `◎ Zeigen` lets the learner circle (freehand lasso or tap) any formula/region directly on a tile
  * - Temporary Tafel above the Tutor handles Multiple Choice, follow-up questions & scratch sketches
  */
-export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
+export function StrukturArbeitsflaeche({
+  stand,
+  ausblendStufe,
+}: {
+  stand: StrukturStand;
+  ausblendStufe?: AusblendStufe;
+}) {
   const { geheZu } = useNavigation();
   const aktBrett = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand, tutorBrett.zustand);
   const aktBrettMeta = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.meta, tutorBrett.meta);
@@ -1654,6 +1660,10 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
   const [kopfMenueOffen, setKopfMenueOffen] = useState(false);
   const kopfMenueRef = useRef<HTMLDivElement | null>(null);
   const [offeneStufen, setOffeneStufen] = useState<Record<string, number>>({});
+  const istBlattOffen = (aufg: UebungAufgabeBlatt) =>
+    aufg.vaultBlattId
+      ? !aufg.blatt.abschnitte.some((ab) => ab.zeilen.some((z) => z.verdeckt))
+      : (offeneStufen[aufg.id] ?? 0) >= 3;
   const [hilfeIndex, setHilfeIndex] = useState<Record<string, number>>({});
   const [blattNotizen, setBlattNotizen] = useState<
     Record<string, Array<{ id: string; anker: { zeile: string }; text: string }>>
@@ -2116,15 +2126,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     const alleAufgedeckt =
       stand.modus === "uebung" &&
       uebungAufgaben.length > 0 &&
-      (aktAufgObj
-        ? aktAufgObj.vaultBlattId
-          ? !aktAufgObj.blatt.abschnitte.some((ab) => ab.zeilen.some((z) => z.verdeckt))
-          : (offeneStufen[aktAufgObj.id] ?? 0) >= 3
-        : uebungAufgaben.every((a) =>
-            a.vaultBlattId
-              ? !a.blatt.abschnitte.some((ab) => ab.zeilen.some((z) => z.verdeckt))
-              : (offeneStufen[a.id] ?? 0) >= 3,
-          ));
+      (aktAufgObj ? istBlattOffen(aktAufgObj) : uebungAufgaben.every(istBlattOffen));
     strukturBus.setzeKontext({
       brettId,
       titel: stand.modus === "uebung" || stand.modus === "uebung_mindmap" ? uebungTitel : lektionTitel,
@@ -3228,9 +3230,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
     : uebungAufgaben.map((a) => ({
         id: a.id,
         titel: a.kurz,
-        fertig: a.vaultBlattId
-          ? !a.blatt.abschnitte.some((ab) => ab.zeilen.some((z) => z.verdeckt))
-          : (offeneStufen[a.id] ?? 0) >= 3,
+        fertig: istBlattOffen(a),
       }));
   const sicherUebIdx = Math.max(0, Math.min(uebKacheln.length - 1, aktKachelIdx));
 
@@ -3526,7 +3526,9 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                       >
                         {/* Kopfzeile der Lösungsblatt-Kachel: Angabe + PDF */}
                         <div className="sf-lb-kopf-aktionen" onPointerDown={(e) => e.stopPropagation()}>
-                          {komplettOffen && <span className="sf-badge ok">✓ Aufgedeckt</span>}
+                          {komplettOffen && (!aufg.vaultBlattId || ausblendStufe !== "voll_beispiel") && (
+                            <span className="sf-badge ok">✓ Aufgedeckt</span>
+                          )}
                           <button
                             type="button"
                             className="sf-btn"
@@ -3564,6 +3566,7 @@ export function StrukturArbeitsflaeche({ stand }: { stand: StrukturStand }) {
                         <BlattInhalt
                           blatt={anzeigeBlatt}
                           ohneTitel
+                          ausblendStufe={aufg.vaultBlattId ? ausblendStufe : undefined}
                           oeffne={(skript) =>
                             setSkriptHinweis(`${skript.quelle}, S. ${skript.seite} — direkt in der Theorie-Spalte nachschlagbar.`)
                           }

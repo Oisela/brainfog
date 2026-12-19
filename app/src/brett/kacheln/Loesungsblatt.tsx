@@ -13,6 +13,9 @@ import { BrettKontext, Text } from "../karten";
 import { Steckplatz } from "../../design/steckplatz";
 import { pdfLeiste } from "../pdf-leiste";
 import type { Bereich } from "../../../../typen/PdfBereich";
+import type { AusblendStufe } from "../../../../typen/AusblendStufe";
+
+export type { AusblendStufe };
 import "./loesungsblatt.css";
 
 export interface AufgabeAusschnitt {
@@ -76,6 +79,13 @@ const UEBERSCHRIFT = {
   en: { gegeben: "Given", gesucht: "Wanted", geaendert: "changed", skript: "Show the place in the script", verdeckt: "covered", aufdecken: "Click to uncover" },
 };
 const SCHICHT = { ansatz: "Ansatz", zwischen: "Zwischenschritt", ergebnis: "Ergebnis" } as const;
+
+export const AUSBLEND_STUFE_LABEL: Record<AusblendStufe, { de: string; en: string }> = {
+  voll_beispiel: { de: "Vollständiges Beispiel", en: "Full example" },
+  letzter_schritt_fehlt: { de: "Letzter Schritt verdeckt", en: "Last step covered" },
+  letzte_zwei_fehlen: { de: "Letzte 2 Schritte verdeckt", en: "Last 2 steps covered" },
+  freie_aufgabe: { de: "Freie Aufgabe", en: "Free task" },
+};
 
 /**
  * The line the button names (LZ1): the first of the stage the core would uncover next (`stufe`,
@@ -466,6 +476,7 @@ export function BlattInhalt({
   notiz,
   druck,
   ohneTitel,
+  ausblendStufe,
 }: {
   blatt: Loesungsblatt;
   oeffne: (s: Skript) => void;
@@ -473,6 +484,7 @@ export function BlattInhalt({
   notiz?: NotizSchreiben;
   druck?: boolean;
   ohneTitel?: boolean;
+  ausblendStufe?: AusblendStufe;
 }) {
   const w = UEBERSCHRIFT[blatt.sprache] ?? UEBERSCHRIFT.de;
   const anZeile = (liste: Notiz[] | undefined, zeile: string) => (liste ?? []).filter((n) => n.anker.zeile === zeile);
@@ -561,6 +573,11 @@ export function BlattInhalt({
         <h2 className="lb-titel">
           <Text text={blatt.titel} />
         </h2>
+      )}
+      {ausblendStufe && ausblendStufe !== "freie_aufgabe" && !druck && (
+        <p className="lb-ausblend-stufe" data-stufe={ausblendStufe}>
+          {AUSBLEND_STUFE_LABEL[ausblendStufe][blatt.sprache] ?? AUSBLEND_STUFE_LABEL[ausblendStufe].de}
+        </p>
       )}
       {sichtbare.map(abschnitt)}
     </>

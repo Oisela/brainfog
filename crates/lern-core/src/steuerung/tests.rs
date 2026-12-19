@@ -2086,3 +2086,58 @@ fn pruefungsmix_starts_from_given_topic_and_falls_back_without_panic() {
         kette_gemischt(&f.v, t, f.fach).unwrap()
     );
 }
+
+#[test]
+fn pruefungsmix_strips_variant_topic_prefix_and_asks_method_question() {
+    let f = fix();
+    let t1 = f.thema; // "Akkorde"
+    let t2 = f.thema_neu("Spiegelformel");
+    muss(&f, t1);
+    let k1 = knoten_mit(&f, "K1", t1, "formel", &[]);
+    let _k2 = knoten_mit(&f, "K2", t2, "formel", &[k1]);
+    let a1 = f.aufgabe("Akkorde: Klausur A", t1);
+    let a2 = f.aufgabe("Spiegelformel: Klausur B", t2);
+    f.versuch("S1", a1, "2026-11-01", "richtig", None);
+    f.versuch("S2", a2, "2026-11-01", "richtig", None);
+    formel(&f, t1);
+    let v_id = karten::anlegen(
+        &f.v,
+        &karten::NeueKarte {
+            art: "variante".into(),
+            thema: t2.to_string(),
+            frage: "Spiegelformel: Gegeben b und g, gesucht f.".into(),
+            ansatz: Some("Umstellen".into()),
+            loesung: Some("f = 20 cm".into()),
+            bezug: Some(a2.to_string()),
+            aenderung: Some(karten::Aenderung::Getauscht),
+            niveau: Some(2),
+        },
+        None,
+    )
+    .unwrap()
+    .to_string();
+    let brett = crate::bretter::anlegen(&f.v, "Gemischt", None, None, None)
+        .unwrap()
+        .id;
+    let t = um("2026-11-10");
+
+    let mix = kette_pruefungsmix(&f.v, t, f.fach, None).unwrap();
+    assert!(mix.verberge_kapitelhinweis && mix.methodenfrage_vorweg);
+
+    let variante_frage = mix
+        .schritte
+        .iter()
+        .find_map(|s| match s {
+            KettenSchritt::Variante { variante, .. } if variante.id == v_id => {
+                Some(variante.frage.as_str())
+            }
+            _ => None,
+        })
+        .expect("variant step missing");
+    assert_eq!(variante_frage, "Gegeben b und g, gesucht f.");
+    assert!(!variante_frage.contains("Spiegelformel"));
+
+    let auftrag = kette_auftrag_gemischt(&f.v, t, t2, &v_id, &brett, false).unwrap();
+    assert!(auftrag.contains("Welche Methode und warum?"), "{auftrag}");
+    assert!(!auftrag.contains("Spiegelformel"), "{auftrag}");
+}

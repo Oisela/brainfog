@@ -8,7 +8,7 @@ import { fuelle } from "../../design/steckplatz";
 import { BrettFlaeche } from "../BrettFlaeche";
 import { KACHEL_RAND } from "../geometrie";
 import { BrettKontext } from "../karten";
-import { LoesungsblattKachel, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
+import { BlattInhalt, LoesungsblattKachel, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
 import { beispiel, id } from "./loesungsblatt.beispiel";
 import { readFileSync } from "node:fs";
 
@@ -489,5 +489,54 @@ describe("Lösungsblatt als PDF (A1b)", () => {
     expect(seitenUmbrueche([b(0, 90), b(90, 170), b(170, 190)], 190, 100, 20)).toEqual([90, 170, 190]);
     // One block taller than a page is cut where the page ends.
     expect(seitenUmbrueche([b(0, 250)], 250, 100)).toEqual([100, 200, 250]);
+  });
+});
+
+describe("Backward Fading im Lösungsblatt (#2123)", () => {
+  let box: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    box = document.createElement("div");
+    document.body.appendChild(box);
+    root = createRoot(box);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    box.remove();
+  });
+
+  it("zeigt die Stufen-Anzeige nur für aktives Fading außerhalb des Drucks und übernimmt `verdeckt` unverändert vom Kern", async () => {
+    const basis = beispiel();
+    const blatt: Loesungsblatt = {
+      ...basis,
+      sprache: "de",
+      abschnitte: basis.abschnitte.map((a, ai) =>
+        a.art === "schritt" && ai === 2
+          ? { ...a, zeilen: a.zeilen.map((z, zi) => (zi === a.zeilen.length - 1 ? { ...z, verdeckt: true, schicht: "ergebnis" } : z)) }
+          : a,
+      ),
+    };
+    const onAufdecken = vi.fn();
+
+    await act(async () => {
+      root.render(<BlattInhalt blatt={blatt} oeffne={() => {}} onAufdecken={onAufdecken} ausblendStufe="letzter_schritt_fehlt" />);
+    });
+    expect(box.querySelector(".lb-ausblend-stufe")?.textContent).toBe("Letzter Schritt verdeckt");
+    const balken = [...box.querySelectorAll<HTMLButtonElement>("button.lb-verdeckt")];
+    expect(balken).toHaveLength(1);
+    await act(async () => balken[0].click());
+    expect(onAufdecken).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.render(<BlattInhalt blatt={blatt} oeffne={() => {}} ausblendStufe="freie_aufgabe" />);
+    });
+    expect(box.querySelector(".lb-ausblend-stufe")).toBeNull();
+
+    await act(async () => {
+      root.render(<BlattInhalt blatt={blatt} oeffne={() => {}} ausblendStufe="letzte_zwei_fehlen" druck />);
+    });
+    expect(box.querySelector(".lb-ausblend-stufe")).toBeNull();
   });
 });

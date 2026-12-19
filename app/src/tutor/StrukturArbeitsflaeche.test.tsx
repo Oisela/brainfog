@@ -138,6 +138,112 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(blatt1a.textContent).toContain("✓ Aufgedeckt");
   });
 
+  it("zeigt Backward-Fading-Stufe und Backend-`verdeckt`-Stand auf echten Vault-Blättern ohne lokale Umrechnung (#2123)", async () => {
+    const vaultBlatt: Loesungsblatt = {
+      id: "LB-FADE-1",
+      titel: "Aufgabe 1a · Maxwell",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        {
+          id: "s1",
+          art: "schritt",
+          aufgabe: "1",
+          teil: "a",
+          titel: "Rechnung",
+          zeilen: [
+            { id: "z1", art: "formel", formel: "$a = 1$", herkunft: "vorbereitet", schicht: "ansatz" },
+            { id: "z2", art: "ergebnis", formel: "$b = 2$", stufe: "schluss", herkunft: "vorbereitet", schicht: "ergebnis", verdeckt: true },
+          ],
+        },
+      ],
+    };
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-FADE",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          ausblend_stufe: "letzter_schritt_fehlt",
+          schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [{ titel: "a)", stand: "aktuell", teile: [] }] }],
+        };
+      }
+      if (cmd === "brett_lesen") {
+        return {
+          id: "B-FADE",
+          titel: "Übung Fading",
+          cortex: "Physik",
+          elemente: [{ art: "loesungsblatt", id: "K-LB-F", ziel: "LB-FADE-1", aufgabe: "1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 }],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (cmd === "loesungsblatt_lesen") return vaultBlatt;
+      if (cmd === "loesungsblatt_aufdecken") {
+        return {
+          ...vaultBlatt,
+          abschnitte: vaultBlatt.abschnitte.map((a) => ({
+            ...a,
+            zeilen: a.zeilen.map((z) => ({ ...z, verdeckt: false })),
+          })),
+        };
+      }
+      return null;
+    });
+
+    tutorBrett.setze({ art: "brett", brett: "B-FADE", titel: "Übung Fading" });
+    await act(async () => {
+      root.render(
+        <StrukturArbeitsflaeche
+          stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+          ausblendStufe="letzter_schritt_fehlt"
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const karte = host.querySelector('[data-testid="uebung-loesungsblatt-1"]')!;
+    expect(karte.querySelector(".lb-ausblend-stufe")?.textContent).toBe("Letzter Schritt verdeckt");
+    const balken = [...karte.querySelectorAll<HTMLButtonElement>("button.lb-verdeckt")];
+    expect(balken).toHaveLength(1);
+
+    await act(async () => balken[0].click());
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("loesungsblatt_aufdecken", { id: "LB-FADE-1", aufgabe: "1" });
+    expect(karte.querySelectorAll("button.lb-verdeckt")).toHaveLength(0);
+
+    // Vollständiges Beispiel zeigt kein irreführendes „✓ Aufgedeckt“.
+    await act(async () => {
+      root.render(
+        <StrukturArbeitsflaeche
+          stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+          ausblendStufe="voll_beispiel"
+        />,
+      );
+    });
+    const voll = host.querySelector('[data-testid="uebung-loesungsblatt-1"]')!;
+    expect(voll.querySelector(".lb-ausblend-stufe")?.textContent).toBe("Vollständiges Beispiel");
+    expect(voll.textContent).not.toContain("✓ Aufgedeckt");
+  });
+
+  it("lässt Demo-/Platzhalter-Blätter ohne Vault-Lösungsblatt unberührt von `ausblendStufe` (#2123)", async () => {
+    await act(async () => {
+      root.render(
+        <StrukturArbeitsflaeche
+          stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+          ausblendStufe="letzte_zwei_fehlen"
+        />,
+      );
+    });
+    const blatt1a = host.querySelector('[data-testid="uebung-loesungsblatt-1a"]')!;
+    expect(blatt1a.querySelector(".lb-ausblend-stufe")).toBeNull();
+  });
+
   it("merkt sich beim Wechsel Übung → Lektion den Rücksprung-Anker und zeigt das Übungs-Whiteboard vor dem Gehirn", async () => {
     strukturBus.oeffne("uebung", { aufgabeIdx: 2 });
     strukturBus.wechsleMitRuecksprung("lektion", { kapitelIdx: 0 });

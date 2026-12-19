@@ -537,3 +537,54 @@ fn split_dotted_task_number_selects_only_its_own_lines() {
         );
     }
 }
+
+#[test]
+fn blende_rueckwaerts_aus_fades_last_k_step_lines_per_part_and_opens_gesucht() {
+    use crate::gehirn::AusblendStufe::*;
+    let antwort = "Titel: Blatt 5\n1. Aufgabe 1\n   - a) Teil a\n   - b) Teil b\n\
+        ```loesung\n{\"sprache\": \"de\", \"abschnitte\": [\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"gegeben\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$H = p^2$\", \"schicht\": \"ansatz\", \"skript\": {\"quelle\": \"Skript.pdf\", \"seite\": 3}}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"gesucht\", \"zeilen\": [\
+          {\"art\": \"satz\", \"text\": \"Gesucht ist $E$.\", \"schicht\": \"ansatz\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Weg\", \"zeilen\": [\
+          {\"art\": \"formel\", \"formel\": \"$a = 1$\", \"schicht\": \"ansatz\"},\
+          {\"art\": \"formel\", \"formel\": \"$b = 2$\", \"schicht\": \"zwischen\"},\
+          {\"art\": \"ergebnis\", \"formel\": \"$E = 3$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]},\
+        {\"aufgabe\": \"1\", \"teil\": \"b\", \"art\": \"schritt\", \"titel\": \"Kurz\", \"zeilen\": [\
+          {\"art\": \"ergebnis\", \"formel\": \"$F = 4$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}]}\
+        ]}\n```";
+    let basis = aus(antwort).unwrap().unwrap().abschnitte;
+    let schritt_verdeckt = |abs: &[Abschnitt], teil: &str| {
+        abs.iter()
+            .filter(|a| a.art == AbschnittArt::Schritt && a.teil.as_deref() == Some(teil))
+            .flat_map(|a| &a.zeilen)
+            .map(|z| z.verdeckt)
+            .collect::<Vec<_>>()
+    };
+
+    let mut voll = basis.clone();
+    blende_rueckwaerts_aus(&mut voll, VollBeispiel);
+    assert!(voll[0].zeilen[0].verdeckt, "script-given stays untouched");
+    assert!(!voll[1].zeilen[0].verdeckt, "gesucht opens when fading");
+    assert_eq!(schritt_verdeckt(&voll, "a"), vec![false, false, false]);
+    assert_eq!(schritt_verdeckt(&voll, "b"), vec![false]);
+
+    let mut eins = basis.clone();
+    blende_rueckwaerts_aus(&mut eins, LetzterSchrittFehlt);
+    assert!(!eins[1].zeilen[0].verdeckt);
+    assert_eq!(schritt_verdeckt(&eins, "a"), vec![false, false, true]);
+    assert_eq!(schritt_verdeckt(&eins, "b"), vec![true]);
+
+    let mut zwei = basis.clone();
+    blende_rueckwaerts_aus(&mut zwei, LetzteZweiFehlen);
+    assert!(!zwei[1].zeilen[0].verdeckt);
+    assert_eq!(schritt_verdeckt(&zwei, "a"), vec![false, true, true]);
+    assert_eq!(schritt_verdeckt(&zwei, "b"), vec![true]);
+
+    let mut frei = basis;
+    blende_rueckwaerts_aus(&mut frei, FreieAufgabe);
+    assert!(frei[1].zeilen[0].verdeckt);
+    assert_eq!(schritt_verdeckt(&frei, "a"), vec![true, true, true]);
+    assert_eq!(schritt_verdeckt(&frei, "b"), vec![true]);
+}

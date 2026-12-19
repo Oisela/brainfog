@@ -11,6 +11,29 @@ use crate::{geheime_kopfzeile, http_client, netzfehler, nur_ok, HttpFehler, STAN
 
 pub const OPENAI_URL: &str = "https://api.openai.com";
 pub const OPENAI_MODELL: &str = "gpt-6.1-sol";
+pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
+pub const OPENROUTER_MODELL: &str = "anthropic/claude-sonnet-4";
+pub const OPENROUTER_REFERER: &str = "https://github.com/Oisela/brainfog";
+pub const OPENROUTER_TITLE: &str = "Brainfog";
+
+/// OpenRouter starter presets offered alongside free model ID entry.
+pub const OPENROUTER_MODELLE: &[Modellwahl] = &[
+    Modellwahl {
+        id: OPENROUTER_MODELL,
+        name: "Claude Sonnet 4 (OpenRouter)",
+        hinweis: "Stark, Vorschlag",
+    },
+    Modellwahl {
+        id: "google/gemini-2.5-pro",
+        name: "Gemini 2.5 Pro (OpenRouter)",
+        hinweis: "Stark bei Herleitungen",
+    },
+    Modellwahl {
+        id: "openai/gpt-4o",
+        name: "GPT-4o (OpenRouter)",
+        hinweis: "Vielseitig, schnell",
+    },
+];
 
 /// OpenAI models offered in the settings dialog, in display order.
 pub const OPENAI_MODELLE: &[Modellwahl] = &[
@@ -70,11 +93,23 @@ impl Default for OpenAiKonfig {
     }
 }
 
+impl OpenAiKonfig {
+    /// Preset configuration targeting OpenRouter with a free model ID (e.g. `anthropic/claude-sonnet-4`).
+    pub fn openrouter(modell: impl Into<String>) -> Self {
+        OpenAiKonfig {
+            basis_url: OPENROUTER_URL.into(),
+            modell: modell.into(),
+            ..OpenAiKonfig::default()
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct OpenAi {
     http: reqwest::Client,
     konfig: OpenAiKonfig,
     api_key: String,
+    openrouter: bool,
     verbindung: Option<String>,
     lebenszeichen: Option<crate::sse::Lebenszeichen>,
 }
@@ -85,6 +120,7 @@ impl std::fmt::Debug for OpenAi {
         f.debug_struct("OpenAi")
             .field("konfig", &self.konfig)
             .field("api_key", &"<verborgen>")
+            .field("openrouter", &self.openrouter)
             .field("verbindung", &self.verbindung)
             .finish()
     }
@@ -97,9 +133,38 @@ impl OpenAi {
             http,
             konfig,
             api_key: api_key.to_string(),
+            openrouter: false,
             verbindung: None,
             lebenszeichen: None,
         })
+    }
+
+    /// Creates an OpenRouter client over the shared OpenAI-compatible path, attaching the
+    /// optional `HTTP-Referer` and `X-Title` headers.
+    pub fn openrouter(api_key: &str, konfig: OpenAiKonfig) -> Result<Self, HttpFehler> {
+        let mut client = Self::neu(api_key, konfig)?;
+        client.openrouter = true;
+        Ok(client)
+    }
+
+    /// Builds an endpoint URL without duplicating `/v1` when `basis_url` already ends with `/v1`
+    /// (as in `https://openrouter.ai/api/v1`).
+    fn endpunkt(&self, pfad: &str) -> String {
+        let basis = self.konfig.basis_url.trim_end_matches('/');
+        if basis.ends_with("/v1") {
+            format!("{basis}/{pfad}")
+        } else {
+            format!("{basis}/v1/{pfad}")
+        }
+    }
+
+    fn mit_anbieter_headern(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if self.openrouter {
+            req.header("http-referer", OPENROUTER_REFERER)
+                .header("x-title", OPENROUTER_TITLE)
+        } else {
+            req
+        }
     }
 
     /// The connection this key belongs to (`verbindungen.json`).
@@ -144,13 +209,20 @@ impl OpenAi {
         geheime_kopfzeile(&format!("Bearer {}", self.api_key))
     }
 
-    /// Whether the key works, for "Verbindung testen": the list of models costs no tokens.
+    /// Whether the key works, for "Verbindung testen": costs no tokens.
+    /// OpenRouter's `/models` catalog is public, so OpenRouter checks `/key` instead.
     pub async fn pruefen(&self) -> Result<(), HttpFehler> {
-        let url = format!("{}/v1/models", self.konfig.basis_url.trim_end_matches('/'));
-        let antwort = self
+        let url = if self.openrouter {
+            self.endpunkt("key")
+        } else {
+            self.endpunkt("models")
+        };
+        let req = self
             .http
             .get(url)
-            .header("authorization", self.auth_header()?)
+            .header("authorization", self.auth_header()?);
+        let antwort = self
+            .mit_anbieter_headern(req)
             .send()
             .await
             .map_err(netzfehler)?;
@@ -163,17 +235,16 @@ impl OpenAi {
         aufwand: Option<&str>,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Zug, HttpFehler> {
-        let url = format!(
-            "{}/v1/responses",
-            self.konfig.basis_url.trim_end_matches('/')
-        );
+        let url = self.endpunkt("responses");
         let body = self.body_mit_aufwand(bitte, aufwand);
-        let antwort = self
+        let req = self
             .http
             .post(url)
             .header("authorization", self.auth_header()?)
             .header("content-type", "application/json")
-            .body(body.to_string())
+            .body(body.to_string());
+        let antwort = self
+            .mit_anbieter_headern(req)
             .send()
             .await
             .map_err(netzfehler)?;
@@ -980,5 +1051,119 @@ mod tests {
         let chunk = b"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"loesche\",\"arguments\":\"{kaputt\"}}\n\n";
         let err = s.stueck(chunk, &mut |_| {}).unwrap_err();
         assert!(matches!(err, HttpFehler::Stream { .. }), "{err:?}");
+    }
+
+    #[test]
+    fn openrouter_preset() {
+        let konfig = OpenAiKonfig::openrouter("anthropic/claude-sonnet-4");
+        assert_eq!(konfig.basis_url, OPENROUTER_URL);
+        assert_eq!(konfig.modell, "anthropic/claude-sonnet-4");
+        assert!(!konfig.abo);
+        assert!(OPENROUTER_MODELLE
+            .iter()
+            .any(|m| m.id == "anthropic/claude-sonnet-4"));
+        assert!(OPENROUTER_MODELLE
+            .iter()
+            .any(|m| m.id == "google/gemini-2.5-pro"));
+        assert!(OPENROUTER_MODELLE.iter().any(|m| m.id == "openai/gpt-4o"));
+        assert!(OpenAi::openrouter("sk-test", konfig).is_ok());
+    }
+
+    #[tokio::test]
+    async fn openrouter_uses_v1_path_free_model_id_and_optional_headers_while_openai_stays_unchanged(
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        async fn fange_request(antwort: &'static str) -> (String, tokio::task::JoinHandle<String>) {
+            let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let adr = l.local_addr().unwrap();
+            let handle = tokio::spawn(async move {
+                let (mut s, _) = crate::test_timeout("accept", l.accept()).await.unwrap();
+                let mut buf = [0u8; 8192];
+                let n = crate::test_timeout("read", s.read(&mut buf)).await.unwrap();
+                crate::test_timeout("write", s.write_all(antwort.as_bytes()))
+                    .await
+                    .unwrap();
+                String::from_utf8_lossy(&buf[..n]).into_owned()
+            });
+            (format!("http://{adr}"), handle)
+        }
+
+        // 1. OpenRouter streaming request with free model ID sends /api/v1/responses + headers.
+        let sse = concat!(
+            "event: response.created\ndata: {\"response\":{\"model\":\"google/gemini-2.5-pro\"}}\n\n",
+            "event: response.output_text.delta\ndata: {\"delta\":\"Antwort\"}\n\n",
+            "event: response.completed\ndata: {\"response\":{\"model\":\"google/gemini-2.5-pro\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}\n\n",
+        );
+        let sse_resp: &'static str = Box::leak(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse}",
+                sse.len()
+            )
+            .into_boxed_str(),
+        );
+        let (base, srv) = fange_request(sse_resp).await;
+        let client = OpenAi::openrouter(
+            "sk-or-v1-test",
+            OpenAiKonfig {
+                basis_url: format!("{base}/api/v1"),
+                modell: "google/gemini-2.5-pro".into(),
+                ..OpenAiKonfig::default()
+            },
+        )
+        .unwrap();
+        let mut gestreamt = String::new();
+        let zug = client
+            .sende_bitte(&test_bitte(), &mut |t| gestreamt.push_str(t))
+            .await
+            .unwrap();
+        let req = srv.await.unwrap();
+        assert_eq!(gestreamt, "Antwort");
+        assert_eq!(zug.modell, "google/gemini-2.5-pro");
+        assert!(req.starts_with("POST /api/v1/responses "), "{req}");
+        let req_lower = req.to_ascii_lowercase();
+        assert!(req_lower.contains("authorization: bearer sk-or-v1-test"));
+        assert!(req_lower.contains(&format!(
+            "http-referer: {}",
+            OPENROUTER_REFERER.to_ascii_lowercase()
+        )));
+        assert!(req_lower.contains(&format!(
+            "x-title: {}",
+            OPENROUTER_TITLE.to_ascii_lowercase()
+        )));
+        assert!(req.contains("\"model\":\"google/gemini-2.5-pro\""));
+
+        // 2. OpenRouter pruefen() hits /api/v1/key with OpenRouter headers.
+        let (base, srv) = fange_request("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").await;
+        let client = OpenAi::openrouter(
+            "sk-or-v1-test",
+            OpenAiKonfig {
+                basis_url: format!("{base}/api/v1"),
+                modell: "deepseek/deepseek-r1:free".into(),
+                ..OpenAiKonfig::default()
+            },
+        )
+        .unwrap();
+        client.pruefen().await.unwrap();
+        let req = srv.await.unwrap();
+        assert!(req.starts_with("GET /api/v1/key "), "{req}");
+        assert!(req.to_ascii_lowercase().contains("x-title: brainfog"));
+
+        // 3. Standard OpenAI client stays 100% unchanged (hits /v1/models, no OpenRouter headers).
+        let (base, srv) = fange_request("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}").await;
+        let openai = OpenAi::neu(
+            "sk-openai-test",
+            OpenAiKonfig {
+                basis_url: base,
+                ..OpenAiKonfig::default()
+            },
+        )
+        .unwrap();
+        openai.pruefen().await.unwrap();
+        let req = srv.await.unwrap();
+        assert!(req.starts_with("GET /v1/models "), "{req}");
+        assert!(!req.to_ascii_lowercase().contains("http-referer:"));
+        assert!(!req.to_ascii_lowercase().contains("x-title:"));
     }
 }
