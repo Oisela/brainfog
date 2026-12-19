@@ -470,16 +470,11 @@ async fn the_budget_is_checked_before_every_round() {
         let a = Attrappe::neu(vec![wort("nur messen")]);
         frage(&a, &v, "Los").await.0.unwrap();
         let x = a.anfragen().remove(0);
-        // The system text carries the section „Redemenge“, whose last sentence is longer in about
-        // one turn in twelve (the die of `redemenge::witz_erlaubt` rolls on the clock). The
-        // request measured here and the one the test sends can differ in that sentence; counting
-        // the longer one in both makes this the real upper bound, not a number that fails for a
-        // dice roll (FT1: 8 of 60 runs).
-        let witz_mehr = {
-            let r = lern_core::redemenge::Redemenge::default();
-            ki::schaetze_tokens(&r.abschnitt(true))
-                .saturating_sub(ki::schaetze_tokens(&r.abschnitt(false)))
-        };
+        // The one-turn joke roll (~1 in 8, `redemenge::witz_erlaubt`) now rides behind the cached
+        // `system` prefix as a short user message part instead of changing `system`. Reserve an
+        // upper bound for that JSON-framed hint so the request measured here and the one the test
+        // sends cannot diverge on a dice roll (FT1: 8 of 60 runs).
+        let witz_mehr = 110;
         let tokens = ki::schaetze_tokens(&x.system)
             + witz_mehr
             + ki::schaetze_tokens(&Value::from(x.messages).to_string())

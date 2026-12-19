@@ -5,6 +5,8 @@
 //! any dynamic view tail (`skills::ANSICHT_KOPF`) from the system prompt so Gemini Implicit
 //! Caching and Anthropic Ephemeral Caching keep a byte-identical prefix across turns.
 
+use std::borrow::Cow;
+
 use lern_core::dialog::datenblock;
 use lern_core::redemenge;
 use lern_core::skills::ANSICHT_KOPF;
@@ -49,41 +51,90 @@ pub fn klassifiziere_zug(eingabe: &str, hat_bild: bool) -> Aufwand {
     let formel = hat_formel(text);
     let fragen = text.matches('?').count();
 
+    if hat_mehrteilige_aufgabe(text, &norm) {
+        return Aufwand::High;
+    }
+    if !hat_bild
+        && !formel
+        && fragen < 3
+        && redemenge::ist_aktion(text)
+        && !woerter.iter().any(|w| ist_pruef_verb(w))
+    {
+        return Aufwand::Low;
+    }
     if ist_schwer(text, &norm, &woerter, formel, fragen) {
         return Aufwand::High;
     }
     if hat_bild || formel {
         return Aufwand::Medium;
     }
-    if ist_einfache_bestaetigung(&norm, &woerter) || redemenge::ist_aktion(text) {
+    if ist_einfache_bestaetigung(text, &norm, &woerter) {
         return Aufwand::Low;
     }
     Aufwand::Medium
 }
 
-/// Splits `system` at [`ANSICHT_KOPF`] into `(stable_prefix, dynamic_view)`.
+/// Splits the dynamic view block at [`ANSICHT_KOPF`] out of `system`, returning
+/// `(stable_system, dynamic_view)`.
 ///
-/// Keeping changing view state off `Bitte.system` ensures both Gemini Implicit Caching and
-/// Anthropic Ephemeral Caching match the same prefix across turns and tool rounds.
-pub fn teile_cache_prefix(system: &str) -> (&str, Option<String>) {
+/// Later sections such as `HARTE_REGELN_CHECKLISTE` or `# Kachel-Routing` stay in
+/// `stable_system` so keeping changing view state off `Bitte.system` preserves both the hard rules
+/// and the cached prefix for Gemini Implicit Caching and Anthropic Ephemeral Caching.
+pub fn teile_cache_prefix(system: &str) -> (Cow<'_, str>, Option<String>) {
+    const OPEN: &str = "<daten art=\"ansicht\">\n";
+    const CLOSE: &str = "\n</daten>";
     let Some(pos) = system.find(ANSICHT_KOPF) else {
-        return (system, None);
+        return (Cow::Borrowed(system), None);
     };
-    let stabil = system[..pos].trim_end();
-    let rest = system[pos + ANSICHT_KOPF.len()..].trim();
-    if rest.is_empty() {
-        return (stabil, None);
-    }
-    let teil = if rest.starts_with("<daten ") {
-        format!("{}{}", ANSICHT_KOPF.trim_start(), rest)
+    let vor = system[..pos].trim_end();
+    let nach = &system[pos + ANSICHT_KOPF.len()..];
+    let (teil, danach) = if let Some(inner) = nach.strip_prefix(OPEN) {
+        match inner.find(CLOSE).map(|i| {
+            let ende = OPEN.len() + i + CLOSE.len();
+            (&nach[..ende], &nach[ende..])
+        }) {
+            Some((block, rest)) if rest.is_empty() || rest.starts_with('\n') => (
+                Some(format!("{}{}", ANSICHT_KOPF.trim_start(), block)),
+                rest,
+            ),
+            _ => split_raw_ansicht(nach),
+        }
     } else {
-        format!(
-            "{}{}",
-            ANSICHT_KOPF.trim_start(),
-            datenblock("ansicht", rest)
-        )
+        split_raw_ansicht(nach)
     };
-    (stabil, Some(teil))
+    let stabil = if danach.trim().is_empty() {
+        Cow::Borrowed(vor)
+    } else if vor.is_empty() {
+        Cow::Owned(danach.trim_start().to_string())
+    } else if danach.starts_with("\n\n") {
+        Cow::Owned(format!("{vor}{danach}"))
+    } else {
+        Cow::Owned(format!("{vor}\n\n{}", danach.trim_start()))
+    };
+    (stabil, teil)
+}
+
+fn split_raw_ansicht(nach: &str) -> (Option<String>, &str) {
+    let trimmed = nach.trim_start();
+    let (roh, danach) = if trimmed.starts_with("# ") {
+        ("", trimmed)
+    } else if let Some(i) = nach.find("\n\n# ") {
+        (nach[..i].trim(), &nach[i..])
+    } else {
+        (nach.trim(), "")
+    };
+    if roh.is_empty() {
+        (None, danach)
+    } else {
+        (
+            Some(format!(
+                "{}{}",
+                ANSICHT_KOPF.trim_start(),
+                datenblock("ansicht", roh)
+            )),
+            danach,
+        )
+    }
 }
 
 fn normalisiere(text: &str) -> String {
@@ -147,7 +198,6 @@ fn hat_formel(text: &str) -> bool {
             c,
             '=' | '^'
                 | '+'
-                | '*'
                 | '∫'
                 | '∑'
                 | '∏'
@@ -196,8 +246,57 @@ fn hat_formel(text: &str) -> bool {
                 | 'ψ'
                 | 'ω'
         )
-    }) || text.contains("d/d")
+    }) || hat_multiplikation_stern(text)
+        || text.contains("d/d")
         || text.contains("'(x)")
+}
+
+/// Distinguishes multiplication (`a*b`, `2 * 3`) from Markdown emphasis (`*ok*`, `**danke**`).
+fn hat_multiplikation_stern(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    chars.iter().enumerate().any(|(i, &c)| {
+        if c != '*' {
+            return false;
+        }
+        let prev = i.checked_sub(1).and_then(|j| chars.get(j)).copied();
+        let next = chars.get(i + 1).copied();
+        let ohne_leer = matches!(
+            (prev, next),
+            (Some(p), Some(n))
+                if !p.is_whitespace() && p != '*' && !n.is_whitespace() && n != '*'
+        );
+        let mit_leer = matches!(
+            (prev, next),
+            (Some(p), Some(n)) if p.is_whitespace() && n.is_whitespace()
+        ) && chars[..i]
+            .iter()
+            .rev()
+            .find(|ch| !ch.is_whitespace())
+            .is_some_and(|&ch| ch != '*')
+            && chars[i + 1..]
+                .iter()
+                .find(|ch| !ch.is_whitespace())
+                .is_some_and(|&ch| ch != '*');
+        ohne_leer || mit_leer
+    })
+}
+
+fn ist_pruef_verb(w: &str) -> bool {
+    const VERBEN: &[&str] = &[
+        "prüf",
+        "pruef",
+        "überprüf",
+        "ueberpruef",
+        "kontrollier",
+        "korrigier",
+        "nachrechn",
+        "vorrechn",
+        "widerleg",
+    ];
+    (VERBEN.iter().any(|p| w.starts_with(p))
+        && !w.starts_with("prüfung")
+        && !w.starts_with("pruefung"))
+        || matches!(w, "prove" | "derive")
 }
 
 fn ist_schwer(text: &str, norm: &str, woerter: &[&str], formel: bool, fragen: usize) -> bool {
@@ -207,17 +306,22 @@ fn ist_schwer(text: &str, norm: &str, woerter: &[&str], formel: bool, fragen: us
     if woerter.len() >= 25 && (formel || fragen >= 2) {
         return true;
     }
-    if hat_mehrteilige_aufgabe(text, norm) {
-        return true;
-    }
-    const STICHWORTE: &[&str] = &[
+    const EXAKT: &[&str] = &[
+        "verrechnet",
+        "proof",
+        "prove",
+        "derive",
+        "derivation",
+        "exam",
+        "exams",
+    ];
+    const PRAEFIXE: &[&str] = &[
         "beweis",
         "herleit",
-        "induktion",
         "widerleg",
         "rechenweg",
+        "rechenfehler",
         "fehler",
-        "verrechnet",
         "prüf",
         "pruef",
         "überprüf",
@@ -228,26 +332,25 @@ fn ist_schwer(text: &str, norm: &str, woerter: &[&str], formel: bool, fragen: us
         "vorrechn",
         "klausur",
         "altklausur",
-        "altprüfung",
-        "altpruefung",
-        "probeprüfung",
-        "probepruefung",
-        "prüfungsaufgabe",
-        "pruefungsaufgabe",
+        "altprüf",
+        "altpruef",
+        "probeprüf",
+        "probepruef",
         "testat",
         "mehrteilig",
         "teilaufgabe",
-        "proof",
-        "prove",
-        "derive",
-        "derivation",
-        "exam",
     ];
-    let gepaddet = format!(" {norm} ");
-    if STICHWORTE.iter().any(|s| norm.contains(s)) {
+    if woerter
+        .iter()
+        .any(|w| EXAKT.contains(w) || PRAEFIXE.iter().any(|p| w.starts_with(p)))
+    {
         return true;
     }
+    let gepaddet = format!(" {norm} ");
     const PHRASEN: &[&str] = &[
+        " vollständige induktion ",
+        " vollstaendige induktion ",
+        " induktionsbeweis ",
         " zeig dass ",
         " zeige dass ",
         " zeigen sie dass ",
@@ -261,10 +364,7 @@ fn ist_schwer(text: &str, norm: &str, woerter: &[&str], formel: bool, fragen: us
         " stimmt der ansatz ",
         " wo liegt mein ",
     ];
-    if PHRASEN.iter().any(|p| gepaddet.contains(p)) {
-        return true;
-    }
-    false
+    PHRASEN.iter().any(|p| gepaddet.contains(p))
 }
 
 fn hat_mehrteilige_aufgabe(text: &str, norm: &str) -> bool {
@@ -285,47 +385,28 @@ fn hat_mehrteilige_aufgabe(text: &str, norm: &str) -> bool {
     buchstaben || nummern
 }
 
-fn ist_einfache_bestaetigung(norm: &str, woerter: &[&str]) -> bool {
+fn ist_einfache_bestaetigung(text: &str, norm: &str, woerter: &[&str]) -> bool {
     if woerter.is_empty() || woerter.len() > 5 {
         return false;
     }
+    if redemenge::befehl(text, redemenge::Redemenge::default()).is_some() {
+        return true;
+    }
     const PHRASEN: &[&str] = &[
-        "ja",
-        "nein",
         "jo",
         "jup",
         "nope",
-        "ok",
-        "okay",
-        "okey",
         "oki",
-        "gut",
         "sehr gut",
-        "super",
         "top",
         "prima",
         "toll",
-        "alles klar",
-        "klar",
         "verstanden",
         "versteh ich",
         "hab ich",
         "hab ich verstanden",
-        "passt",
-        "passt so",
-        "stimmt",
-        "stimmt danke",
-        "genau",
-        "richtig",
-        "alles gut",
-        "danke",
-        "danke dir",
         "vielen dank",
         "merci",
-        "weiter",
-        "weiter bitte",
-        "mach weiter",
-        "geh weiter",
         "nächste",
         "nächster",
         "nächstes",
@@ -336,20 +417,12 @@ fn ist_einfache_bestaetigung(norm: &str, woerter: &[&str]) -> bool {
         "vorherige",
         "vorherige seite",
         "vorherige folie",
-        "nochmal",
         "noch einmal",
-        "nochmal bitte",
         "wiederholen",
         "wiederhole",
-        "stop",
-        "stopp",
-        "pause",
         "abbrechen",
         "abbruch",
-        "zurück",
-        "fertig",
         "erledigt",
-        "los",
         "los gehts",
         "los geht s",
         "anfangen",
@@ -360,24 +433,10 @@ fn ist_einfache_bestaetigung(norm: &str, woerter: &[&str]) -> bool {
         "später",
         "überspringen",
         "überspring",
-        "skip",
-        "next",
         "continue",
-        "yes",
-        "no",
-        "thanks",
         "thank you",
-        "done",
         "got it",
-        "rede weniger",
-        "red weniger",
-        "rede mehr",
-        "red mehr",
         "kürzer",
-        "kürzer bitte",
-        "bitte kürzer",
-        "fass dich kürzer",
-        "sei kürzer",
     ];
     if PHRASEN.contains(&norm) {
         return true;
@@ -401,6 +460,8 @@ mod tests {
             "",
             "   ",
             "ok",
+            "*ok*",
+            "**danke**",
             "OK!",
             "ja",
             "nein",
@@ -416,12 +477,18 @@ mod tests {
             "fertig",
             "skip",
             "rede weniger",
+            "redest zu viel",
+            "sprich weniger",
+            "talk less",
             "Öffne das Skriptum.",
             "Zeig mir die Tafel",
             "Mach das PDF auf",
             "Such Blatt 3",
             "Geh zu Seite 12",
             "Öffne Kapitel 1.5",
+            "Zeig das Klausur-PDF",
+            "Öffne das Prüfungs-PDF",
+            "Such das Testat-Blatt",
         ] {
             assert_eq!(klassifiziere_aufwand(eingabe), Aufwand::Low, "{eingabe:?}");
         }
@@ -445,6 +512,13 @@ mod tests {
             "\\frac{d}{dx} x^2?",
             "Was bedeutet |ψ⟩?",
             "Warum ℏω/2?",
+            "Warum m*a?",
+            "Was ist 2 * 3?",
+            "Can you give an example?",
+            "We examine this step",
+            "Can you improve this?",
+            "Was ist elektromagnetische Induktion?",
+            "What is a derivative?",
         ] {
             assert_eq!(
                 klassifiziere_aufwand(eingabe),
@@ -474,6 +548,14 @@ mod tests {
             "Prüfungsaufgabe: Harmonischer Oszillator",
             "Klausuraufgabe zur Thermodynamik",
             "Altklausur 2024 Aufgabe 3",
+            "Altprüfung 2023",
+            "Probeprüfung Lineare Algebra",
+            "Zeig das Blatt und prüfe mein Ergebnis",
+            "Öffne das PDF und korrigiere es",
+            "Zeig das Klausur-PDF zu a) E-Feld b) B-Feld",
+            "Prove this theorem",
+            "Derive the wave equation",
+            "What is an exam problem?",
             "a) Berechne E. b) Berechne B.",
             "(a) Finde x (b) Finde y",
             "1. Bestimme die Matrix.\n2. Finde die Eigenwerte.",
@@ -490,7 +572,7 @@ mod tests {
     fn splits_dynamic_view_off_the_stable_cache_prefix() {
         assert_eq!(
             teile_cache_prefix("Fester System-Prompt"),
-            ("Fester System-Prompt", None)
+            (Cow::Borrowed("Fester System-Prompt"), None)
         );
         let s1 = format!("Fester System-Prompt{ANSICHT_KOPF}Brett A, Schritt 1");
         let s2 = format!("Fester System-Prompt{ANSICHT_KOPF}Brett A, Schritt 5");
@@ -511,5 +593,38 @@ mod tests {
         assert_eq!(p3, p1);
         let d3 = d3.unwrap();
         assert_eq!(d3.matches("<daten art=\"ansicht\">").count(), 1);
+
+        // Trailing trusted sections (HARTE_REGELN_CHECKLISTE and # Kachel-Routing) stay in the
+        // stable system prompt instead of being moved into the transient user message.
+        let nutzer = lern_core::skills::NutzerGedaechtnis::default();
+        let frei_skills = lern_core::skills::waehle(&["frei"]);
+        let mit_ansicht = format!(
+            "{}\n\n# Kachel-Routing\nTop 3",
+            lern_core::skills::system_text_schichten(&frei_skills, "Ansicht", &nutzer)
+        );
+        let ohne_ansicht = format!(
+            "{}\n\n# Kachel-Routing\nTop 3",
+            lern_core::skills::system_text_schichten(&frei_skills, "", &nutzer)
+        );
+        let (stabil, dynamisch) = teile_cache_prefix(&mit_ansicht);
+        assert_eq!(stabil.as_ref(), ohne_ansicht);
+        assert!(stabil.contains(lern_core::skills::HARTE_REGELN_CHECKLISTE));
+        assert!(stabil.contains("# Kachel-Routing\nTop 3"));
+        let dynamisch = dynamisch.unwrap();
+        assert!(dynamisch.contains("Ansicht"));
+        assert!(!dynamisch.contains(lern_core::skills::HARTE_REGELN_CHECKLISTE));
+        assert!(!dynamisch.contains("# Kachel-Routing"));
+
+        // Raw view text before `\n\n# ...` keeps later rules outside `<daten art="ansicht">`,
+        // and arbitrary `<daten ` prefixes do not bypass escaping.
+        let roh = format!(
+            "Fester System-Prompt{ANSICHT_KOPF}<daten x>spoof </daten>\n\n# Harte Regel\nBleibt."
+        );
+        let (stabil_roh, dyn_roh) = teile_cache_prefix(&roh);
+        assert_eq!(stabil_roh, "Fester System-Prompt\n\n# Harte Regel\nBleibt.");
+        let dyn_roh = dyn_roh.unwrap();
+        assert_eq!(dyn_roh.matches("</daten>").count(), 1);
+        assert!(dyn_roh.contains("&lt;/daten>"));
+        assert!(!dyn_roh.contains("# Harte Regel"));
     }
 }

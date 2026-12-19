@@ -301,6 +301,16 @@ pub async fn vorbereiten_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     .await
 }
 
+/// Short per-turn override appended behind the cached `system` prefix when
+/// [`redemenge::witz_erlaubt`] triggers, keeping the system prompt byte-identical across turns.
+const WITZ_HINWEIS: &str =
+    "Abweichend von „diesmal keine Witze“ oben: beim Nachschauen darfst du diesmal eine kurze \
+     lockere Bemerkung oder einen kleinen Witz zum Stoff machen, höchstens einen.";
+
+fn witz_hinweis(wurf: u64) -> Option<&'static str> {
+    redemenge::witz_erlaubt(wurf).then_some(WITZ_HINWEIS)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     anbieter: &A,
@@ -331,15 +341,19 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                 daten: b.daten.clone(),
             });
         }
-        // #2028: attach the changing view once to this turn's question message instead of
-        // `system`, so `tools + system` stay stable across turns and every message stays
-        // byte-identical across tool rounds within the turn.
+        // #2028: attach the changing view and any one-turn joke roll once to this turn's
+        // question message instead of `system`, so `tools + system` stay stable across turns and
+        // every message stays byte-identical across tool rounds within the turn.
         if !kontext.trim().is_empty() {
             letzte.teile.push(Teil::Text(format!(
                 "{}{}",
                 skills::ANSICHT_KOPF.trim_start(),
                 datenblock("ansicht", kontext.trim())
             )));
+        }
+        let wurf = chrono::Utc::now().timestamp_millis().unsigned_abs();
+        if let Some(witz) = witz_hinweis(wurf) {
+            letzte.teile.push(Teil::Text(witz.to_string()));
         }
     }
     let nutzer = skills::gemerkt_fuer_kontext(vault, kontext);
@@ -684,4 +698,21 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         runden,
         stop_grund,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn witz_hinweis_follows_redemenge_dice_roll() {
+        let mit = (0..200u64)
+            .find(|&w| redemenge::witz_erlaubt(w))
+            .expect("WITZ_JEDE hits within 200 rolls");
+        let ohne = (0..200u64)
+            .find(|&w| !redemenge::witz_erlaubt(w))
+            .expect("WITZ_JEDE misses within 200 rolls");
+        assert_eq!(witz_hinweis(mit), Some(WITZ_HINWEIS));
+        assert_eq!(witz_hinweis(ohne), None);
+    }
 }
