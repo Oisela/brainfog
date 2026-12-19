@@ -18,6 +18,8 @@ import {
   KONTAKTBOGEN_SCRIPT,
   pruefeNullGelb,
   pruefeZiehbaresFenster,
+  SCHLIESSE_NEU_POPUP_SCRIPT,
+  schliesseNeuPopupFallsOffen,
   VORLAGE_DETAIL_PRUEF_SCRIPT,
   VORLAGE_WAEHLEN_SCRIPT,
   wechsleAufLoesungsblattSpalte,
@@ -231,5 +233,43 @@ test("F: BAUM_PDF_KLICK_SCRIPT & BAUM_MD_KLICK_SCRIPT enthalten echte \\.pdf\\b 
   const mdRes = new Function("document", BAUM_MD_KLICK_SCRIPT)(fakeDoc);
   assert.equal(mdRes, true);
   assert.deepEqual(geklickt, ["blatt.pdf", "notiz.md"]);
+});
+
+test("Start: schliesseNeuPopupFallsOffen klickt sichtbaren Schließen-Knopf weg", async () => {
+  assert.doesNotThrow(() => new Function(SCHLIESSE_NEU_POPUP_SCRIPT));
+  assert.match(SCHLIESSE_NEU_POPUP_SCRIPT, /neu-popup-schliessen/);
+
+  let geklickt = false;
+  const fakeWin = { getComputedStyle: () => ({ visibility: "visible" }) };
+  const fakeDoc = {
+    querySelector: () => ({
+      disabled: false,
+      getBoundingClientRect: () => ({ width: 90, height: 32 }),
+      click: () => {
+        geklickt = true;
+      },
+    }),
+  };
+  const sichtbar = new Function("document", "getComputedStyle", SCHLIESSE_NEU_POPUP_SCRIPT)(fakeDoc, fakeWin.getComputedStyle);
+  assert.equal(sichtbar, true);
+  assert.equal(geklickt, true);
+
+  let aufrufe = 0;
+  const geschlossen = await schliesseNeuPopupFallsOffen(
+    async (script) => {
+      assert.equal(script, SCHLIESSE_NEU_POPUP_SCRIPT);
+      aufrufe += 1;
+      return aufrufe === 2;
+    },
+    async () => {},
+  );
+  assert.equal(geschlossen, true);
+  assert.equal(aufrufe, 2);
+
+  const nichtOffen = await schliesseNeuPopupFallsOffen(
+    async () => false,
+    async () => {},
+  );
+  assert.equal(nichtOffen, false);
 });
 

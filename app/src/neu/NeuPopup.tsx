@@ -1,8 +1,9 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "../design/Dialog";
 import { wenigerBewegung } from "../einstellungen/darstellung";
 import { useNavigation } from "../layout/navigation";
 import { useAppVersion } from "../update/appVersion";
+import { parseVersion } from "../update/version";
 import {
   feedbackZu,
   geseheneVersion,
@@ -98,6 +99,13 @@ export function NeuPopup({ gesperrt = false, daten = NEUIGKEITEN }: NeuPopupProp
   const version = useAppVersion();
   const [gesehen, setGesehen] = useState<string | null>(geseheneVersion);
   const titelId = useId();
+
+  // First start without a stored prior version: record the running version silently so only real updates pop up.
+  useEffect(() => {
+    if (gesperrt || gesehen !== null || !version || parseVersion(version) === null) return;
+    merkeGeseheneVersion(version);
+    setGesehen(version);
+  }, [gesperrt, gesehen, version]);
 
   if (gesperrt) return null;
   const ausgabe = sollPopupZeigen(version, gesehen, daten);
