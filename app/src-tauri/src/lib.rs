@@ -2252,6 +2252,8 @@ pub fn run() {
             cortex::themen_bloecke,
             cortex::fach_farbe_setzen,
             cortex::fach_pause_setzen,
+            cortex::quellen_rang,
+            cortex::quellen_rang_setzen,
             lektionen_archiv::lektionen_archiv_liste,
             lektionen_archiv::lektionen_archivieren,
             cortex::behaltensraten_lesen,
