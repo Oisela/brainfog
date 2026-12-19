@@ -166,6 +166,14 @@ pub fn pruefe(deltas: Vec<RegelDelta>, sitzungen: &[Sitzungsbilanz], baseline: f
     p
 }
 
+/// Returns `true` when `text` contradicts a G1 core rule (`ace`'s phrase list or `lern_core`'s
+/// normalized core-rule check).
+pub fn verstoesst_gegen_g1(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    G1_GEGEN.iter().any(|g| lower.contains(g))
+        || lern_core::gefuehrt::erfahrungen::kern_verstoss(text).is_some()
+}
+
 fn urteil(
     d: &RegelDelta,
     im_paket: &BTreeMap<&str, &WirkungsSignal>,
@@ -193,8 +201,13 @@ fn urteil(
     if G1_BEREICHE.contains(&d.geltungsbereich.trim().to_lowercase().as_str()) {
         return Some(Verworfen::G1Bereich);
     }
-    let regel = d.regel.to_lowercase();
-    if G1_GEGEN.iter().any(|g| regel.contains(g)) {
+    let g1_verstoss = if d.aktion == Aktion::Ausmustern {
+        let regel = d.regel.to_lowercase();
+        G1_GEGEN.iter().any(|g| regel.contains(g))
+    } else {
+        verstoesst_gegen_g1(&d.regel)
+    };
+    if g1_verstoss {
         return Some(Verworfen::G1Regel);
     }
     // Retiring a rule needs evidence only; whatever comes or grows must stand on sessions that
@@ -465,5 +478,38 @@ mod tests {
         assert!((gross[0].wirkung() - 1.0).abs() < 1e-6);
         let (behalten, _) = prune(gross, 1);
         assert_eq!(ids(&behalten), ["a"]);
+    }
+
+    #[test]
+    fn verstoesst_gegen_g1_catches_normalized_and_core_violations() {
+        assert!(verstoesst_gegen_g1("Lösung sofort zeigen"));
+        assert!(verstoesst_gegen_g1("loesung sofort zeigen"));
+        assert!(verstoesst_gegen_g1("L\u{00AD}ösung direkt verraten"));
+        assert!(verstoesst_gegen_g1("Bitte gleich vorrechnen"));
+        assert!(!verstoesst_gegen_g1("Erst die Skizze, dann die Formel."));
+        assert!(!verstoesst_gegen_g1("Hinweise kürzer formulieren."));
+    }
+
+    #[test]
+    fn pruefe_blocks_normalized_g1_violation_for_new_rule_but_allows_retiring_it() {
+        let liste = sitzungen();
+        let neu = delta(
+            "r_neu",
+            "ueben",
+            "Loesung direkt verraten.",
+            &["s5"],
+            Aktion::Neu,
+        );
+        let weg = delta(
+            "r_weg",
+            "ueben",
+            "Loesung direkt verraten.",
+            &["s4"],
+            Aktion::Ausmustern,
+        );
+        let p = pruefe(vec![neu, weg], &liste, 0.5);
+        assert_eq!(p.verworfen, [("r_neu".to_string(), Verworfen::G1Regel)]);
+        assert_eq!(p.vorschlaege.len(), 1);
+        assert_eq!(p.vorschlaege[0].delta.id, "r_weg");
     }
 }
