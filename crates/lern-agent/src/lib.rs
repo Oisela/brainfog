@@ -825,7 +825,7 @@ where
             let e = if a.name == denker::DENKER_WERKZEUG && !registry.hat(denker::DENKER_WERKZEUG) {
                 let (e, k) = denker::frage_denker(
                     vault,
-                    sitzung,
+                    Some(sitzung),
                     prompt_version,
                     &a.eingabe,
                     denker_modell.as_deref(),

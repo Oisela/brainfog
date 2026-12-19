@@ -26,6 +26,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+lern-agent = { path = "../../crates/lern-agent" }
 lern-core = { path = "../../crates/lern-core" }
 lern-ki-http = { path = "../../crates/lern-ki-http" }
 # The tools of the bridge without its server: the tutor goes through the same checks.
@@ -75,6 +76,8 @@ debug = false
 
 # Path crates from the root workspace are not members of this workspace, so `"*"` would strip
 # their line tables too.
+[profile.dev.package.lern-agent]
+debug = "line-tables-only"
 [profile.dev.package.lern-core]
 debug = "line-tables-only"
 [profile.dev.package.lern-ki-http]

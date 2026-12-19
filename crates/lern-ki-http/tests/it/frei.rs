@@ -1293,3 +1293,220 @@ async fn short_intro_or_read_tool_on_penultimate_round_uses_mandatory_final_hint
         "read tool must not get LETZTE_RUNDE_FOLGE: {letzte}"
     );
 }
+
+#[tokio::test]
+async fn frei_zug_mit_optionen_forwards_effort_guardrails_and_zusatz_werkzeug() {
+    use lern_core::dialog::{Ergebnis, Stop, WerkzeugDef, Zug};
+    use lern_ki_http::{frei_zug_mit_optionen, Anbieter, FreiOptionen, ZusatzWerkzeug};
+    use std::future::Future;
+    use std::pin::Pin;
+
+    struct Spion {
+        aufrufe: Mutex<Vec<(Bitte, Option<String>)>>,
+        antworten: Mutex<Vec<Zug>>,
+    }
+
+    impl Anbieter for Spion {
+        fn modell_name(&self) -> &str {
+            "gemini-helium"
+        }
+
+        fn antwort_grenze(&self) -> u32 {
+            1024
+        }
+
+        fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+            100
+        }
+
+        fn sende_bitte(
+            &self,
+            bitte: &Bitte,
+            text: &mut (dyn FnMut(&str) + Send),
+        ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+            self.sende_bitte_mit_aufwand(bitte, None, text)
+        }
+
+        fn sende_bitte_mit_aufwand(
+            &self,
+            bitte: &Bitte,
+            aufwand: Option<&str>,
+            text: &mut (dyn FnMut(&str) + Send),
+        ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+            self.aufrufe
+                .lock()
+                .unwrap()
+                .push((bitte.clone(), aufwand.map(str::to_string)));
+            let z = self.antworten.lock().unwrap().remove(0);
+            let out = z.text.clone();
+            text(&out);
+            async move { Ok(z) }
+        }
+    }
+
+    struct AttrappenZusatz {
+        calls: usize,
+    }
+
+    impl ZusatzWerkzeug for AttrappenZusatz {
+        fn def(&self) -> WerkzeugDef {
+            WerkzeugDef {
+                name: "denker_fragen".into(),
+                beschreibung: "Zweitmeinung bei schweren Herleitungen.".into(),
+                schema: json!({
+                    "type": "object",
+                    "properties": {"problemstellung": {"type": "string"}},
+                    "required": ["problemstellung"],
+                    "additionalProperties": false
+                }),
+            }
+        }
+
+        fn ausfuehren<'a>(
+            &'a mut self,
+            eingabe: &'a Value,
+        ) -> Pin<Box<dyn Future<Output = (Ergebnis, f64)> + Send + 'a>> {
+            self.calls += 1;
+            let nr = self.calls;
+            let ok = eingabe["problemstellung"].as_str().is_some();
+            Box::pin(async move {
+                if nr == 1 && ok {
+                    (Ergebnis::gut("Vorzeichen stimmt."), 0.12)
+                } else {
+                    (Ergebnis::nein("Limit erreicht."), 0.0)
+                }
+            })
+        }
+    }
+
+    let (_d, v) = beispiel();
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let spion = Spion {
+        aufrufe: Mutex::new(Vec::new()),
+        antworten: Mutex::new(vec![
+            Zug {
+                modell: "gemini-helium".into(),
+                text: String::new(),
+                aufrufe: vec![lern_core::dialog::WerkzeugAufruf {
+                    id: "d1".into(),
+                    name: "denker_fragen".into(),
+                    eingabe: json!({"problemstellung": "Euler-Lagrange prüfen"}),
+                }],
+                stop: Stop::Werkzeug,
+                verbrauch: verbrauch(),
+                roh: None,
+            },
+            Zug {
+                modell: "gemini-helium".into(),
+                text: String::new(),
+                aufrufe: vec![lern_core::dialog::WerkzeugAufruf {
+                    id: "d2".into(),
+                    name: "denker_fragen".into(),
+                    eingabe: json!({"problemstellung": "Nochmal"}),
+                }],
+                stop: Stop::Werkzeug,
+                verbrauch: verbrauch(),
+                roh: None,
+            },
+            Zug {
+                modell: "gemini-helium".into(),
+                text: "Fertige Herleitung.".into(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: verbrauch(),
+                roh: None,
+            },
+        ]),
+    };
+    let mut zusatz = AttrappenZusatz { calls: 0 };
+    let verlauf = [Austausch {
+        frage: "Hi".into(),
+        antwort: "Hallo.".into(),
+    }];
+    let leitplanke = "\n\n# Modell-Leitplanken\n- Keine doppelte Zusammenfassung.";
+    let r = frei_zug_mit_optionen(
+        &spion,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &verlauf,
+        "Leite Euler-Lagrange her.",
+        &[],
+        FreiOptionen {
+            aufwand: Some("high"),
+            system_zusatz: leitplanke,
+            zusatz_werkzeug: Some(&mut zusatz),
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(r.text, "Fertige Herleitung.");
+    assert_eq!(zusatz.calls, 2);
+    assert!(r.kosten_usd >= 0.12);
+    assert_eq!(r.runden.len(), 3);
+    assert_eq!(r.runden[0].werkzeuge[0].werkzeug, "denker_fragen");
+    assert!(!r.runden[0].werkzeuge[0].abgelehnt);
+    assert_eq!(r.runden[1].werkzeuge[0].werkzeug, "denker_fragen");
+    assert!(r.runden[1].werkzeuge[0].abgelehnt);
+
+    {
+        let aufrufe = spion.aufrufe.lock().unwrap();
+        assert_eq!(aufrufe.len(), 3);
+        for (b, aufwand) in aufrufe.iter() {
+            assert_eq!(aufwand.as_deref(), Some("high"));
+            assert!(b.werkzeuge.iter().any(|w| w.name == "denker_fragen"));
+            let pos_leit = b.system.find("# Modell-Leitplanken").unwrap();
+            let pos_verlauf = b.system.find("Hinweis zum Chatverlauf").unwrap();
+            assert!(pos_leit < pos_verlauf);
+        }
+        assert!(aufrufe[1].0.nachrichten.last().unwrap().teile.iter().any(|t| matches!(
+            t,
+            Teil::Ergebnis { id, text, fehler: false } if id == "d1" && text.contains("<daten art=\"werkzeug\">") && text.contains("Vorzeichen stimmt.")
+        )));
+        assert!(aufrufe[2].0.nachrichten.last().unwrap().teile.iter().any(|t| matches!(
+            t,
+            Teil::Ergebnis { id, text, fehler: true } if id == "d2" && text.contains("Limit erreicht.")
+        )));
+    }
+
+    // Effort `low` also passes cleanly without any extra tool.
+    let spion_low = Spion {
+        aufrufe: Mutex::new(Vec::new()),
+        antworten: Mutex::new(vec![Zug {
+            modell: "gemini-helium".into(),
+            text: "Alles klar!".into(),
+            aufrufe: Vec::new(),
+            stop: Stop::Ende,
+            verbrauch: verbrauch(),
+            roh: None,
+        }]),
+    };
+    let _ = frei_zug_mit_optionen(
+        &spion_low,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Danke, klar! Weiter.",
+        &[],
+        FreiOptionen {
+            aufwand: Some("low"),
+            ..FreiOptionen::default()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    let low_aufrufe = spion_low.aufrufe.lock().unwrap();
+    assert_eq!(low_aufrufe[0].1.as_deref(), Some("low"));
+    assert!(!low_aufrufe[0]
+        .0
+        .werkzeuge
+        .iter()
+        .any(|w| w.name == "denker_fragen"));
+}

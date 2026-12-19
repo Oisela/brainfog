@@ -91,12 +91,19 @@ fn mit_arten<T>(f: impl FnOnce(&[(&str, &[&str])]) -> T) -> T {
     f(&arten)
 }
 
+/// Value stored in `tutoren.frei_aufwand` when live turns classify effort automatically.
+pub const FREI_AUFWAND_AUTO: &str = "auto";
+/// Allowed choices for `tutoren.frei_aufwand` (never sent directly to provider APIs).
+pub const FREI_AUFWAENDE: &[&str] = &[FREI_AUFWAND_AUTO, "low", "medium", "high"];
+
 fn pruefe(v: &Verbindungen) -> Result<(), String> {
     mit_arten(|a| v.pruefe(a))?;
-    for a in [&v.tutoren.frei_aufwand, &v.tutoren.vorbereiten_aufwand]
-        .into_iter()
-        .flatten()
-    {
+    if let Some(a) = &v.tutoren.frei_aufwand {
+        if !FREI_AUFWAENDE.contains(&a.as_str()) {
+            return Err("Diese Denkstufe gibt es nicht.".into());
+        }
+    }
+    if let Some(a) = &v.tutoren.vorbereiten_aufwand {
         if !AUFWAENDE.contains(&a.as_str()) {
             return Err("Diese Denkstufe gibt es nicht.".into());
         }
@@ -132,10 +139,14 @@ fn aufwand_oder_standard(wert: Option<String>) -> String {
         .unwrap_or_else(|| LEHR_AUFWAND.to_string())
 }
 
-/// The effort of the free tutor on every connection; the API's default if none or an unknown one
-/// is stored.
+/// The effort of the free tutor on every connection; `"auto"` (per-turn classification) if none
+/// or an unknown value is stored.
 pub fn frei_aufwand_aus(ordner: &Path) -> String {
-    aufwand_oder_standard(lade_aus(ordner).ok().and_then(|v| v.tutoren.frei_aufwand))
+    lade_aus(ordner)
+        .ok()
+        .and_then(|v| v.tutoren.frei_aufwand)
+        .filter(|a| FREI_AUFWAENDE.contains(&a.as_str()))
+        .unwrap_or_else(|| FREI_AUFWAND_AUTO.to_string())
 }
 
 /// The effort for preparing lessons/exercises and corrections; the API's default if none or an
@@ -211,7 +222,7 @@ pub fn frei_waehlen_in(
     let mut alle = Verbindungen::lade(ordner)
         .map_err(|_| KAPUTT.to_string())?
         .ok_or("Die Verbindungen sind noch nicht angelegt.")?;
-    mit_arten(|a| alle.waehle_frei(verbindung, modell, aufwand, a, AUFWAENDE))?;
+    mit_arten(|a| alle.waehle_frei(verbindung, modell, aufwand, a, FREI_AUFWAENDE))?;
     pruefe(&alle)?;
     alle.speichere(ordner).map_err(|e| e.to_string())
 }
@@ -423,10 +434,25 @@ impl Anbieter for Motor {
             Motor::Gemini(t) => t.sende_bitte(bitte, text).await,
         }
     }
+
+    async fn sende_bitte_mit_aufwand(
+        &self,
+        bitte: &lern_core::dialog::Bitte,
+        aufwand: Option<&str>,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<lern_core::dialog::Zug, HttpFehler> {
+        match self {
+            #[cfg(feature = "abo-motor")]
+            Motor::Abo(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+            Motor::Api(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+            Motor::OpenAi(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+            Motor::Gemini(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn motor_aus_geheimnis(
+pub(crate) fn motor_aus_geheimnis(
     v: &Verbindung,
     modell: String,
     aufwand: &str,
@@ -1341,7 +1367,7 @@ mod tests {
         // Conversation defaults to `schnell` (Sonnet), preparation to `normal` (Opus).
         assert_eq!(w.gewaehlt.as_ref(), Some(&w.modelle[1]));
         assert_eq!(w.vorbereiten.as_ref(), Some(&w.modelle[0]));
-        assert_eq!(w.aufwand, LEHR_AUFWAND);
+        assert_eq!(w.aufwand, FREI_AUFWAND_AUTO);
         assert_eq!(w.vorbereiten_aufwand, LEHR_AUFWAND);
 
         frei_waehlen_in(dir.path(), "api", "claude-haiku-5-5", "low").unwrap();
@@ -1379,6 +1405,7 @@ mod tests {
         assert!(frei_waehlen_in(dir.path(), "api", "claude-opus-5-5", "max").is_err());
         assert!(vorbereiten_waehlen_in(dir.path(), "stimme", "claude-opus-5-5", "low").is_err());
         assert!(vorbereiten_waehlen_in(dir.path(), "api", "claude-opus-5-5", "max").is_err());
+        assert!(vorbereiten_waehlen_in(dir.path(), "api", "claude-opus-5-5", "auto").is_err());
         assert_eq!(frei_aufwand_aus(dir.path()), "low");
         assert_eq!(vorbereiten_aufwand_aus(dir.path()), "high");
     }
@@ -1412,6 +1439,7 @@ mod tests {
     #[test]
     fn preparation_effort_is_independent_validated_and_defaults_to_medium() {
         let dir = tempfile::tempdir().unwrap();
+        assert_eq!(frei_aufwand_aus(dir.path()), FREI_AUFWAND_AUTO);
         assert_eq!(vorbereiten_aufwand_aus(dir.path()), LEHR_AUFWAND);
 
         let mut v = Verbindungen::aus_alt(&Alt::default(), false);
@@ -1429,9 +1457,19 @@ mod tests {
         v.speichere(dir.path()).unwrap();
         assert_eq!(vorbereiten_aufwand_aus(dir.path()), LEHR_AUFWAND);
 
+        // `auto` is only valid for live conversation, never for preparation.
+        v.tutoren.vorbereiten_aufwand = Some(FREI_AUFWAND_AUTO.into());
+        assert!(pruefe(&v).is_err());
         v.tutoren.vorbereiten_aufwand = None;
+        v.tutoren.frei_aufwand = Some(FREI_AUFWAND_AUTO.into());
+        pruefe(&v).unwrap();
+        v.speichere(dir.path()).unwrap();
+        assert_eq!(frei_aufwand_aus(dir.path()), FREI_AUFWAND_AUTO);
+
         v.tutoren.frei_aufwand = Some("max".into());
         assert!(pruefe(&v).is_err());
+        v.speichere(dir.path()).unwrap();
+        assert_eq!(frei_aufwand_aus(dir.path()), FREI_AUFWAND_AUTO);
     }
 
     #[test]

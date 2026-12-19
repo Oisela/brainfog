@@ -2,19 +2,23 @@
 //! ([`Werkzeugkasten`]), the model only asks. Every round pays through [`bezahlt`], so the budget is
 //! checked in front of each call and a turn can stop in the middle of its rounds.
 
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Instant;
+
 use lern_core::dialog::{
-    datenblock, Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, Werkzeugkasten, Zug,
+    datenblock, Bitte, Ergebnis, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, WerkzeugDef,
+    Werkzeugkasten, Zug,
 };
 use lern_core::gefuehrt::{Rundenzeit, Werkzeugdauer};
-use lern_core::ki;
+use lern_core::ki::{self, OhneLektion};
 use lern_core::korrektur::Foto;
 use lern_core::redemenge;
 use lern_core::skills::{self, Klasse, Skill};
 use lern_core::Vault;
 use serde::Serialize;
-use std::time::Instant;
 
-use crate::anbieter::{bezahlt_mit_praefix, Anbieter};
+use crate::anbieter::{bezahlt_mit_kern, Anbieter};
 use crate::gefuehrt::budget_stopp;
 use crate::{Austausch, TutorFehler};
 
@@ -131,33 +135,42 @@ pub(crate) fn ergebnisse<K: Werkzeugkasten>(
     ergebnisse_gemessen(kasten, aufrufe).0
 }
 
+/// Shared wrapping and timing for one tool call: tool output from the vault is always data.
+fn teil_gemessen(a: &WerkzeugAufruf, e: Ergebnis, dauer_ms: u32) -> (Teil, Werkzeugdauer) {
+    let dauer = Werkzeugdauer {
+        werkzeug: a.name.clone(),
+        dauer_ms,
+        abgelehnt: e.fehler,
+    };
+    let text = if e.fehler {
+        e.text
+    } else {
+        datenblock("werkzeug", &e.text)
+    };
+    (
+        Teil::Ergebnis {
+            id: a.id.clone(),
+            text,
+            fehler: e.fehler,
+        },
+        dauer,
+    )
+}
+
 /// [`ergebnisse`] with how long each tool ran (TW1).
 fn ergebnisse_gemessen<K: Werkzeugkasten>(
     kasten: &mut K,
     aufrufe: &[WerkzeugAufruf],
 ) -> (Vec<Teil>, Vec<Werkzeugdauer>) {
-    let mut dauern = Vec::new();
+    let mut dauern = Vec::with_capacity(aufrufe.len());
     let teile = aufrufe
         .iter()
         .map(|a| {
             let start = Instant::now();
             let e = kasten.ausfuehren(a);
-            dauern.push(Werkzeugdauer {
-                werkzeug: a.name.clone(),
-                dauer_ms: ms(start, Instant::now()),
-                abgelehnt: e.fehler,
-            });
-            // What a tool brings out of the vault is data, whatever it says.
-            let text = if e.fehler {
-                e.text
-            } else {
-                datenblock("werkzeug", &e.text)
-            };
-            Teil::Ergebnis {
-                id: a.id.clone(),
-                text,
-                fehler: e.fehler,
-            }
+            let (teil, dauer) = teil_gemessen(a, e, ms(start, Instant::now()));
+            dauern.push(dauer);
+            teil
         })
         .collect();
     (teile, dauern)
@@ -260,7 +273,40 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     .await
 }
 
-/// Like [`frei_zug`], attaching all provided Vision images to the user turn (#2458).
+/// Async extra tool executed directly inside [`frei_zug_mit_optionen`] (e.g. `denker_fragen`).
+pub trait ZusatzWerkzeug: Send {
+    fn def(&self) -> WerkzeugDef;
+    fn ausfuehren<'a>(
+        &'a mut self,
+        eingabe: &'a serde_json::Value,
+    ) -> Pin<Box<dyn Future<Output = (Ergebnis, f64)> + Send + 'a>>;
+}
+
+/// Optional per-turn overrides for [`frei_zug_mit_optionen`].
+#[derive(Default)]
+pub struct FreiOptionen<'a> {
+    /// Per-turn reasoning effort (`low`, `medium`, `high`).
+    pub aufwand: Option<&'a str>,
+    /// Short deterministic guardrails appended inside the cached system prompt.
+    pub system_zusatz: &'a str,
+    /// Optional guarded async tool exposed alongside `kasten`.
+    pub zusatz_werkzeug: Option<&'a mut (dyn ZusatzWerkzeug + Send)>,
+}
+
+fn sammle_werkzeuge<K: Werkzeugkasten>(
+    kasten: &K,
+    zusatz: Option<&WerkzeugDef>,
+) -> Vec<WerkzeugDef> {
+    let mut werkzeuge = kasten.werkzeuge();
+    if let Some(def) = zusatz {
+        if !werkzeuge.iter().any(|w| w.name == def.name) {
+            werkzeuge.push(def.clone());
+        }
+    }
+    werkzeuge
+}
+
+/// Like [`frei_zug_mit_bildern`], attaching all provided Vision images to the user turn (#2458).
 #[allow(clippy::too_many_arguments)]
 pub async fn frei_zug_mit_bildern<A: Anbieter, K: Werkzeugkasten + Send>(
     anbieter: &A,
@@ -273,8 +319,38 @@ pub async fn frei_zug_mit_bildern<A: Anbieter, K: Werkzeugkasten + Send>(
     bilder: &[Foto],
     text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<FreiAntwort, TutorFehler> {
+    frei_zug_mit_optionen(
+        anbieter,
+        vault,
+        kasten,
+        wahl,
+        kontext,
+        verlauf,
+        frage,
+        bilder,
+        FreiOptionen::default(),
+        text,
+    )
+    .await
+}
+
+/// Like [`frei_zug_mit_bildern`], forwarding per-turn effort, system guardrails, and an optional
+/// async extra tool (such as `denker_fragen`) into the free-tutor loop.
+#[allow(clippy::too_many_arguments)]
+pub async fn frei_zug_mit_optionen<A: Anbieter, K: Werkzeugkasten + Send>(
+    anbieter: &A,
+    vault: &Vault,
+    kasten: &mut K,
+    wahl: &[Skill],
+    kontext: &str,
+    verlauf: &[Austausch],
+    frage: &str,
+    bilder: &[Foto],
+    optionen: FreiOptionen<'_>,
+    text: &mut (dyn FnMut(&str) + Send),
+) -> Result<FreiAntwort, TutorFehler> {
     frei_zug_innen(
-        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bilder, text, false,
+        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bilder, optionen, text, false,
     )
     .await
 }
@@ -296,7 +372,17 @@ pub async fn vorbereiten_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<FreiAntwort, TutorFehler> {
     frei_zug_innen(
-        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bilder, text, true,
+        anbieter,
+        vault,
+        kasten,
+        wahl,
+        kontext,
+        verlauf,
+        frage,
+        bilder,
+        FreiOptionen::default(),
+        text,
+        true,
     )
     .await
 }
@@ -321,6 +407,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     verlauf: &[Austausch],
     frage: &str,
     bilder: &[Foto],
+    mut optionen: FreiOptionen<'_>,
     text: &mut (dyn FnMut(&str) + Send),
     vorbereiten: bool,
 ) -> Result<FreiAntwort, TutorFehler> {
@@ -360,13 +447,17 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     let mut system = skills::system_text_schichten(wahl, "", &nutzer);
     // Keep the Redemenge block deterministic so prompt caches stay warm across turns.
     system.push_str(&redemenge::lies(vault).abschnitt(false));
+    if !optionen.system_zusatz.is_empty() {
+        system.push_str(optionen.system_zusatz);
+    }
     if !verlauf.is_empty() {
         system.push_str(VERLAUF_HINWEIS);
     }
+    let zusatz_def = optionen.zusatz_werkzeug.as_ref().map(|z| z.def());
     let mut bitte = Bitte {
         system,
         nachrichten,
-        werkzeuge: kasten.werkzeuge(),
+        werkzeuge: sammle_werkzeuge(kasten, zusatz_def.as_ref()),
         wahl: Wahl::Parallel,
     };
     let version = skills::version_von(wahl);
@@ -395,7 +486,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     while runde < FREI_MAX_RUNDEN {
         // PA3: a skill fetched in the round before brings its tools from this one on.
         // Changed tools invalidate the prompt cache prefix.
-        let neue_werkzeuge = kasten.werkzeuge();
+        let neue_werkzeuge = sammle_werkzeuge(kasten, zusatz_def.as_ref());
         if neue_werkzeuge != bitte.werkzeuge {
             warmer_praefix = 0;
         }
@@ -428,14 +519,16 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             text(&d);
         };
         let start = Instant::now();
-        let antwort = bezahlt_mit_praefix(
+        let antwort = bezahlt_mit_kern(
             anbieter,
             vault,
+            &mut OhneLektion::default(),
             "frei",
             version,
             None,
             &bitte,
             warmer_praefix,
+            optionen.aufwand,
             &mut stueck,
             &mut warnungen,
         )
@@ -518,7 +611,33 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             }
             break;
         }
-        let (mut teile, dauern) = ergebnisse_gemessen(kasten, &zug.aufrufe);
+        let (mut teile, dauern) = if optionen.zusatz_werkzeug.is_some() {
+            let kasten_werkzeuge = kasten.werkzeuge();
+            let mut teile = Vec::with_capacity(zug.aufrufe.len());
+            let mut dauern = Vec::with_capacity(zug.aufrufe.len());
+            for a in &zug.aufrufe {
+                let start = Instant::now();
+                let nutze_zusatz = zusatz_def.as_ref().is_some_and(|d| d.name == a.name)
+                    && !kasten_werkzeuge.iter().any(|w| w.name == a.name);
+                let e = if let Some(z) = optionen
+                    .zusatz_werkzeug
+                    .as_deref_mut()
+                    .filter(|_| nutze_zusatz)
+                {
+                    let (e, k) = z.ausfuehren(&a.eingabe).await;
+                    kosten_usd += k;
+                    e
+                } else {
+                    kasten.ausfuehren(a)
+                };
+                let (teil, dauer) = teil_gemessen(a, e, ms(start, Instant::now()));
+                dauern.push(dauer);
+                teile.push(teil);
+            }
+            (teile, dauern)
+        } else {
+            ergebnisse_gemessen(kasten, &zug.aufrufe)
+        };
         if let Some(r) = runden.last_mut() {
             r.werkzeuge = dauern;
         }
@@ -585,7 +704,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                 "Kein Text nach Werkzeugrunden ({vor_grund}); fordere Plan ohne Werkzeuge nach."
             ),
         );
-        let neue_werkzeuge = kasten.werkzeuge();
+        let neue_werkzeuge = sammle_werkzeuge(kasten, zusatz_def.as_ref());
         if neue_werkzeuge != bitte.werkzeuge {
             warmer_praefix = 0;
         }
@@ -597,14 +716,16 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             text(d);
         };
         let start = Instant::now();
-        match bezahlt_mit_praefix(
+        match bezahlt_mit_kern(
             anbieter,
             vault,
+            &mut OhneLektion::default(),
             "frei",
             version,
             None,
             &bitte,
             warmer_praefix,
+            optionen.aufwand,
             &mut stueck,
             &mut warnungen,
         )

@@ -3,7 +3,7 @@ import { GespeichertMarke, useGespeichert } from "../einstellungen/gespeichert";
 import { Zeile } from "../einstellungen/Zeile";
 import { gemerkterGespraechsweg } from "../sprache/live";
 import { freiSteuerung } from "./frei/steuerung";
-import { AUFWAENDE, AUFWAND_TEXT, STANDARD_AUFWAND } from "./gefuehrt/aufwand";
+import { AUFWAENDE, AUFWAND_AUTO, AUFWAND_TEXT, FREI_AUFWAENDE, STANDARD_AUFWAND } from "./gefuehrt/aufwand";
 import {
   tauriVerbindungenApi,
   VERBINDUNGEN_GEAENDERT,
@@ -124,6 +124,8 @@ export function TutorModelle({
   const vorbereitenWert = modellWert(daten.tutoren.vorbereiten ?? daten.tutoren.frei, "normal");
   const aufwandWert = (w: string | undefined) =>
     w && (AUFWAENDE as readonly string[]).includes(w) ? w : STANDARD_AUFWAND;
+  const freiAufwandWert = (w: string | undefined) =>
+    w && (FREI_AUFWAENDE as readonly string[]).includes(w) ? w : AUFWAND_AUTO;
 
   const waehleGespraech = (wert: string) => {
     const [id, modell] = wert.split("\n");
@@ -155,7 +157,10 @@ export function TutorModelle({
   return (
     <section id="e-tutor-modelle" aria-labelledby="h-tutor-modelle" data-testid="tutor-modelle">
       <h2 id="h-tutor-modelle">Standard-Modell und Aufwand</h2>
-      <Zeile name="Gespräch" hilfe="Freier Tutor neben dem Stoff. Standard-Modell und Aufwand, im Tutor jederzeit änderbar.">
+      <Zeile
+        name="Gespräch"
+        hilfe="Freier Tutor neben dem Stoff. Standard-Modell und Aufwand („Automatisch“ wählt je Zug), im Tutor jederzeit änderbar."
+      >
         <span className="zeile-knoepfe">
           <GespeichertMarke zeile="t-frei" />
           <select aria-label="Standard-Modell für Gespräch" value={freiWert} onChange={(e) => waehleGespraech(e.target.value)}>
@@ -168,11 +173,11 @@ export function TutorModelle({
           </select>
           <select
             aria-label="Standard-Aufwand für Gespräch"
-            value={aufwandWert(daten.tutoren.frei_aufwand)}
+            value={freiAufwandWert(daten.tutoren.frei_aufwand)}
             disabled={!freiWert}
             onChange={(e) => setzeAufwand("frei_aufwand", e.target.value, "t-frei")}
           >
-            {AUFWAENDE.map((a) => (
+            {FREI_AUFWAENDE.map((a) => (
               <option key={a} value={a}>
                 {AUFWAND_TEXT[a] ?? a}
               </option>
