@@ -24,11 +24,15 @@ import {
   aufgeloestesThema,
   GRUND_DUNKEL,
   GRUND_HELL,
+  LESEABSTAND_MAX,
+  LESEABSTAND_MIN,
   LESETEXT_MAX,
   LESETEXT_MIN,
   OPTIK_THEMA,
   STANDARD,
   useDarstellung,
+  ZEILENBREITE_MAX,
+  ZEILENBREITE_MIN,
   type Darstellung,
 } from "../einstellungen/darstellung";
 import { GespeichertKopf, GespeichertRahmen, useGespeichert } from "../einstellungen/gespeichert";
@@ -442,6 +446,62 @@ function SeiteDarstellung() {
             />
             <span className="regler-wert">{d.lesetext} px</span>
           </label>
+        </Zeile>
+        <Zeile
+          name={t("Zeichen- & Wortabstand", "Letter & word spacing")}
+          hilfe={t(
+            "Beide Abstände wachsen immer gemeinsam, damit Wörter klar getrennt bleiben.",
+            "Both spacings always scale together so words remain clearly separated.",
+          )}
+        >
+          <label className="regler">
+            <input
+              type="range"
+              min={LESEABSTAND_MIN}
+              max={LESEABSTAND_MAX}
+              step={1}
+              value={d.leseabstand}
+              aria-label={t("Zeichen- und Wortabstand", "Letter and word spacing")}
+              onChange={(e) => aendere({ leseabstand: Number(e.target.value) })}
+            />
+            <span className="regler-wert">{d.leseabstand === 0 ? t("Normal", "Normal") : `+${d.leseabstand} %`}</span>
+          </label>
+        </Zeile>
+        <Zeile
+          name={t("Zeilenbreite", "Line width")}
+          hilfe={t("Maximale Breite von Lesetext in Zeichen.", "Maximum width of reading text in characters.")}
+        >
+          <label className="regler">
+            <input
+              type="range"
+              min={ZEILENBREITE_MIN}
+              max={ZEILENBREITE_MAX}
+              step={1}
+              value={d.zeilenbreite}
+              aria-label={t("Zeilenbreite", "Line width")}
+              onChange={(e) => aendere({ zeilenbreite: Number(e.target.value) })}
+            />
+            <span className="regler-wert">{d.zeilenbreite} ch</span>
+          </label>
+        </Zeile>
+        <Zeile name={t("Lese-Regler", "Reading sliders")}>
+          <button
+            aria-label={t("Lese-Regler auf Standard zurücksetzen", "Reset reading sliders to default")}
+            disabled={
+              d.lesetext === STANDARD.lesetext &&
+              d.leseabstand === STANDARD.leseabstand &&
+              d.zeilenbreite === STANDARD.zeilenbreite
+            }
+            onClick={() =>
+              aendere({
+                lesetext: STANDARD.lesetext,
+                leseabstand: STANDARD.leseabstand,
+                zeilenbreite: STANDARD.zeilenbreite,
+              })
+            }
+          >
+            {t("Standard", "Default")}
+          </button>
         </Zeile>
         <p className="schrift-probe">
           {t(

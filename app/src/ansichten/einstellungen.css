@@ -378,6 +378,8 @@
   padding: var(--s3) var(--s4);
   border-left: 2px solid var(--rule);
   max-width: var(--zeile-max);
+  letter-spacing: var(--lese-zeichenabstand);
+  word-spacing: var(--lese-wortabstand);
 }
 
 /* Sketch of the lesson player, follows the choices live. */

@@ -163,6 +163,10 @@ export interface Darstellung {
   lesemodus: boolean;
   /** Reading text size in px. */
   lesetext: number;
+  /** Coupled letter and word spacing increase in percent (0 = unchanged). */
+  leseabstand: number;
+  /** Maximum reading line width in ch. */
+  zeilenbreite: number;
   /** The app's own switch; the system's wish for less motion is not asked (30. 11.). */
   wenigerBewegung: boolean;
   leiste: Seite;
@@ -182,9 +186,23 @@ export const OPTIK_THEMA: Partial<Darstellung> = {
 };
 
 export const LESETEXT_MIN = 12;
-export const LESETEXT_MAX = 24;
+export const LESETEXT_MAX = 26;
+export const LESEABSTAND_MIN = 0;
+export const LESEABSTAND_MAX = 14;
+export const ZEILENBREITE_MIN = 40;
+export const ZEILENBREITE_MAX = 90;
 export const APPLET_BREITE_MIN = 1;
 export const APPLET_BREITE_MAX = 2.5;
+
+/** Coupled letter and word spacing for reading text (Zorzi et al. 2012); 0 keeps both "normal". */
+export function leseAbstandCss(prozent: number): { zeichen: string; wort: string } {
+  const p = zahl(prozent, LESEABSTAND_MIN, LESEABSTAND_MAX, STANDARD.leseabstand, 1);
+  if (p === 0) return { zeichen: "normal", wort: "normal" };
+  return {
+    zeichen: `${(p / 100).toFixed(2)}em`,
+    wort: `${((p * 2) / 100).toFixed(2)}em`,
+  };
+}
 
 /** The defaults. Light, not "system", so the app starts light even on a dark OS (18. 11.). */
 export const STANDARD: Darstellung = {
@@ -197,6 +215,8 @@ export const STANDARD: Darstellung = {
   schrift: "sans",
   lesemodus: false,
   lesetext: 16,
+  leseabstand: 0,
+  zeilenbreite: 68,
   wenigerBewegung: false,
   leiste: "links",
   breite: "voll",
@@ -245,6 +265,8 @@ export function parseDarstellung(json: string | null, alt: { thema?: string | nu
     schrift: eines(roh.schrift, ["sans", "atkinson", "serif"], STANDARD.schrift),
     lesemodus: roh.lesemodus === true,
     lesetext: zahl(roh.lesetext, LESETEXT_MIN, LESETEXT_MAX, STANDARD.lesetext, 1),
+    leseabstand: zahl(roh.leseabstand, LESEABSTAND_MIN, LESEABSTAND_MAX, STANDARD.leseabstand, 1),
+    zeilenbreite: zahl(roh.zeilenbreite, ZEILENBREITE_MIN, ZEILENBREITE_MAX, STANDARD.zeilenbreite, 1),
     // Before 0.8.20 this was "Animationen" (an, dezent, aus): whoever had turned them down keeps that.
     wenigerBewegung:
       typeof roh.wenigerBewegung === "boolean" ? roh.wenigerBewegung : roh.animationen === "aus" || roh.animationen === "dezent",
@@ -308,6 +330,11 @@ export function wendeDarstellungAn(d: Darstellung, wurzel: HTMLElement = documen
   ds.applet = d.appletLage;
   ds.denkfeld = d.denkfeld;
   wurzel.style.setProperty("--lesetext", `${d.lesetext}px`);
+  const abstand = leseAbstandCss(d.leseabstand);
+  wurzel.style.setProperty("--lese-zeichenabstand", abstand.zeichen);
+  wurzel.style.setProperty("--lese-wortabstand", abstand.wort);
+  if (d.zeilenbreite === STANDARD.zeilenbreite) wurzel.style.removeProperty("--zeile-max");
+  else wurzel.style.setProperty("--zeile-max", `${d.zeilenbreite}ch`);
   wurzel.style.setProperty("--applet-anteil", `${d.appletBreite}fr`);
   // Tell the Tauri shell the active paper color so the next window opens in it without flashing.
   if (wurzel === document.documentElement && "__TAURI_INTERNALS__" in window) {

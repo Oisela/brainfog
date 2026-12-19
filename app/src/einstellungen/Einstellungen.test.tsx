@@ -11,6 +11,7 @@ import type { FeedbackEintrag } from "./befehle";
 import { BackupAnzeige, SyncAnzeige } from "./SeiteDaten";
 import { FeedbackListe } from "../bau/SeiteFeedback";
 import { LernzeitAnzeige } from "./SeiteLernen";
+import { STANDARD, wendeDarstellungAn } from "./darstellung";
 import { SEITE_KEY } from "./seiten";
 
 const FEEDBACKS: FeedbackEintrag[] = [
@@ -533,6 +534,59 @@ describe("Einstellungen als Seiten", () => {
     expect(modusKnoepfe().find((b) => b.textContent?.trim() === "Hell")?.getAttribute("aria-pressed")).toBe("true");
     expect(modusKnoepfe().find((b) => b.textContent?.trim() === "Dunkel")?.getAttribute("aria-pressed")).toBe("false");
     expect(vorschau().textContent).toContain("Vorschau (Hell)");
+  });
+
+  it("resets only reading sliders when clicking Standard inside #e-schrift (0.9, FL3A)", async () => {
+    await zeige();
+    const section = () => ziel.querySelector<HTMLElement>("#e-schrift")!;
+    const setzeRegler = async (label: string, wert: string) => {
+      const input = section().querySelector<HTMLInputElement>(`input[type="range"][aria-label="${label}"]`)!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, wert);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    };
+    const standardKnopf = () =>
+      section().querySelector<HTMLButtonElement>('button[aria-label="Lese-Regler auf Standard zurücksetzen"]')!;
+    try {
+      expect(standardKnopf().disabled).toBe(true);
+      await act(async () => {
+        [...ziel.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Farbschema"] button')]
+          .find((b) => b.textContent === "Dunkel")!
+          .click();
+        [...section().querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Textschrift"] button')]
+          .find((b) => b.textContent === "Atkinson")!
+          .click();
+      });
+      await setzeRegler("Schriftgröße", "22");
+      await setzeRegler("Zeichen- und Wortabstand", "10");
+      await setzeRegler("Zeilenbreite", "54");
+
+      expect(standardKnopf().disabled).toBe(false);
+      expect(document.documentElement.style.getPropertyValue("--lesetext")).toBe("22px");
+      expect(document.documentElement.style.getPropertyValue("--lese-zeichenabstand")).toBe("0.10em");
+      expect(document.documentElement.style.getPropertyValue("--lese-wortabstand")).toBe("0.20em");
+      expect(document.documentElement.style.getPropertyValue("--zeile-max")).toBe("54ch");
+
+      await act(async () => standardKnopf().click());
+      expect(standardKnopf().disabled).toBe(true);
+      expect(document.documentElement.dataset.theme).toBe("dunkel");
+      expect(document.documentElement.dataset.schrift).toBe("atkinson");
+      expect(document.documentElement.style.getPropertyValue("--lesetext")).toBe("16px");
+      expect(document.documentElement.style.getPropertyValue("--lese-zeichenabstand")).toBe("normal");
+      expect(document.documentElement.style.getPropertyValue("--lese-wortabstand")).toBe("normal");
+      expect(document.documentElement.style.getPropertyValue("--zeile-max")).toBe("");
+      const gespeichert = JSON.parse(localStorage.getItem("lern.darstellung")!);
+      expect(gespeichert.thema).toBe("dunkel");
+      expect(gespeichert.schrift).toBe("atkinson");
+      expect(gespeichert.lesetext).toBe(16);
+      expect(gespeichert.leseabstand).toBe(0);
+      expect(gespeichert.zeilenbreite).toBe(68);
+    } finally {
+      localStorage.clear();
+      wendeDarstellungAn(STANDARD);
+    }
   });
 });
 
