@@ -842,7 +842,7 @@ async fn a_free_turn_with_a_picture_attaches_it_to_the_last_user_message() {
         "earlier messages stay text only"
     );
     let letzte = anfrage.messages[2]["content"].as_array().unwrap();
-    assert_eq!(letzte.len(), 3);
+    assert!(letzte.len() == 3 || letzte.len() == 4, "{letzte:?}");
     assert_eq!(letzte[0], json!({"type": "text", "text": "Stimmt das?"}));
     assert_eq!(
         letzte[1],
@@ -855,6 +855,10 @@ async fn a_free_turn_with_a_picture_attaches_it_to_the_last_user_message() {
         .as_str()
         .unwrap()
         .contains("Stift des Nutzers"));
+    // About 1 in 8 turns appends the per-turn joke override behind the cached prefix.
+    if let Some(witz) = letzte.get(3) {
+        assert!(witz["text"].as_str().unwrap().contains("kleinen Witz"));
+    }
 }
 
 /// Z4-K, item 2 (Z-E6): `gespraech` omits tool calls from earlier turns; when `verlauf` is

@@ -54,15 +54,11 @@ pub fn klassifiziere_zug(eingabe: &str, hat_bild: bool) -> Aufwand {
     if hat_mehrteilige_aufgabe(text, &norm) {
         return Aufwand::High;
     }
-    if !hat_bild
-        && !formel
-        && fragen < 3
-        && redemenge::ist_aktion(text)
-        && !woerter.iter().any(|w| ist_pruef_verb(w))
-    {
+    let pruef_anfrage = hat_pruef_anfrage(&norm, &woerter);
+    if !hat_bild && !formel && fragen < 3 && redemenge::ist_aktion(text) && !pruef_anfrage {
         return Aufwand::Low;
     }
-    if ist_schwer(text, &norm, &woerter, formel, fragen) {
+    if pruef_anfrage || ist_schwer(text, &woerter, formel, fragen) {
         return Aufwand::High;
     }
     if hat_bild || formel {
@@ -281,55 +277,63 @@ fn hat_multiplikation_stern(text: &str) -> bool {
     })
 }
 
-fn ist_pruef_verb(w: &str) -> bool {
-    const VERBEN: &[&str] = &[
-        "prüf",
-        "pruef",
-        "überprüf",
-        "ueberpruef",
-        "kontrollier",
-        "korrigier",
-        "nachrechn",
-        "vorrechn",
-        "widerleg",
-    ];
-    (VERBEN.iter().any(|p| w.starts_with(p))
-        && !w.starts_with("prüfung")
-        && !w.starts_with("pruefung"))
-        || matches!(w, "prove" | "derive")
+const PRUEF_EXAKT: &[&str] = &["verrechnet", "prove", "derive"];
+const PRUEF_PRAEFIXE: &[&str] = &[
+    "prüf",
+    "pruef",
+    "überprüf",
+    "ueberpruef",
+    "kontrollier",
+    "korrigier",
+    "nachrechn",
+    "vorrechn",
+    "widerleg",
+];
+const SCHWER_PHRASEN: &[&str] = &[
+    " vollständige induktion ",
+    " vollstaendige induktion ",
+    " induktionsbeweis ",
+    " zeig dass ",
+    " zeige dass ",
+    " zeigen sie dass ",
+    " leite ",
+    " leit ",
+    " stimmt mein ",
+    " stimmt meine ",
+    " stimmt dieser ",
+    " stimmt diese ",
+    " stimmt die rechnung ",
+    " stimmt der ansatz ",
+    " wo liegt mein ",
+];
+
+/// Matches verification/proof verbs and phrases that must stay `high` even inside action prompts.
+fn hat_pruef_anfrage(norm: &str, woerter: &[&str]) -> bool {
+    let gepaddet = format!(" {norm} ");
+    woerter.iter().any(|w| {
+        PRUEF_EXAKT.contains(w)
+            || (PRUEF_PRAEFIXE.iter().any(|p| w.starts_with(p))
+                && !w.starts_with("prüfung")
+                && !w.starts_with("pruefung"))
+    }) || SCHWER_PHRASEN.iter().any(|p| gepaddet.contains(p))
 }
 
-fn ist_schwer(text: &str, norm: &str, woerter: &[&str], formel: bool, fragen: usize) -> bool {
+fn ist_schwer(text: &str, woerter: &[&str], formel: bool, fragen: usize) -> bool {
     if woerter.len() >= 45 || text.chars().count() >= 300 || fragen >= 3 {
         return true;
     }
     if woerter.len() >= 25 && (formel || fragen >= 2) {
         return true;
     }
-    const EXAKT: &[&str] = &[
-        "verrechnet",
-        "proof",
-        "prove",
-        "derive",
-        "derivation",
-        "exam",
-        "exams",
-    ];
+    const EXAKT: &[&str] = &["proof", "derivation", "exam", "exams"];
     const PRAEFIXE: &[&str] = &[
         "beweis",
         "herleit",
-        "widerleg",
         "rechenweg",
         "rechenfehler",
         "fehler",
-        "prüf",
-        "pruef",
-        "überprüf",
-        "ueberpruef",
-        "kontrollier",
-        "korrigier",
-        "nachrechn",
-        "vorrechn",
+        "prüfung",
+        "pruefung",
         "klausur",
         "altklausur",
         "altprüf",
@@ -340,31 +344,9 @@ fn ist_schwer(text: &str, norm: &str, woerter: &[&str], formel: bool, fragen: us
         "mehrteilig",
         "teilaufgabe",
     ];
-    if woerter
+    woerter
         .iter()
         .any(|w| EXAKT.contains(w) || PRAEFIXE.iter().any(|p| w.starts_with(p)))
-    {
-        return true;
-    }
-    let gepaddet = format!(" {norm} ");
-    const PHRASEN: &[&str] = &[
-        " vollständige induktion ",
-        " vollstaendige induktion ",
-        " induktionsbeweis ",
-        " zeig dass ",
-        " zeige dass ",
-        " zeigen sie dass ",
-        " leite ",
-        " leit ",
-        " stimmt mein ",
-        " stimmt meine ",
-        " stimmt dieser ",
-        " stimmt diese ",
-        " stimmt die rechnung ",
-        " stimmt der ansatz ",
-        " wo liegt mein ",
-    ];
-    PHRASEN.iter().any(|p| gepaddet.contains(p))
 }
 
 fn hat_mehrteilige_aufgabe(text: &str, norm: &str) -> bool {
@@ -389,7 +371,10 @@ fn ist_einfache_bestaetigung(text: &str, norm: &str, woerter: &[&str]) -> bool {
     if woerter.is_empty() || woerter.len() > 5 {
         return false;
     }
-    if redemenge::befehl(text, redemenge::Redemenge::default()).is_some() {
+    // Only shortening orders are `low`; asking for more detail keeps at least `medium`.
+    if redemenge::befehl(text, redemenge::Redemenge::default())
+        .is_some_and(|r| r.erklaerung == redemenge::Erklaerung::Knapp)
+    {
         return true;
     }
     const PHRASEN: &[&str] = &[
@@ -518,6 +503,8 @@ mod tests {
             "We examine this step",
             "Can you improve this?",
             "Was ist elektromagnetische Induktion?",
+            "Erklär ausführlicher",
+            "Rede mehr",
             "What is a derivative?",
         ] {
             assert_eq!(
@@ -551,6 +538,8 @@ mod tests {
             "Altprüfung 2023",
             "Probeprüfung Lineare Algebra",
             "Zeig das Blatt und prüfe mein Ergebnis",
+            "Zeig das Blatt, stimmt mein Ansatz?",
+            "Öffne die Notiz, habe ich mich verrechnet?",
             "Öffne das PDF und korrigiere es",
             "Zeig das Klausur-PDF zu a) E-Feld b) B-Feld",
             "Prove this theorem",
