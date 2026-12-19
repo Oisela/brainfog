@@ -356,13 +356,13 @@ describe("Kopfzeile", () => {
     weg();
   });
 
-  it("zeigt am Feedback-Knopf in der Kopfzeile einen dezenten Hinweis bei ungelesenen Antworten", async () => {
+  it("zeigt am Feedback-Knopf in der Kopfzeile einen dezenten Hinweis nur bei Rückfragen (FB2497)", async () => {
     await zeige("heute");
     const fb = () => ziel.querySelector<HTMLButtonElement>('button[data-aktion="feedback"]')!;
     expect(fb().hasAttribute("data-ungelesen")).toBe(false);
     expect(fb().querySelector(".feedback-antwort-punkt")).toBeNull();
 
-    const eintrag = {
+    const routine = {
       id: "fb-head",
       titel: "Abstand zu knapp",
       art: null,
@@ -372,9 +372,16 @@ describe("Kopfzeile", () => {
       antwort: "Behoben in v0.8.46",
       antwort_am: "2026-12-11T09:00:00+01:00",
     };
-    await act(async () => setzeAntwortenFuerTest([eintrag]));
+    // A routine "done" answer makes no noise.
+    await act(async () => setzeAntwortenFuerTest([routine]));
+    expect(fb().hasAttribute("data-ungelesen")).toBe(false);
+    expect(fb().querySelector(".feedback-antwort-punkt")).toBeNull();
+
+    const eintrag = { ...routine, id: "fb-frage", antwort: "Welchen Abstand meinst du genau?" };
+    await act(async () => setzeAntwortenFuerTest([routine, eintrag]));
     expect(fb().hasAttribute("data-ungelesen")).toBe(true);
     expect(fb().querySelector(".feedback-antwort-punkt")).not.toBeNull();
+    expect(fb().getAttribute("aria-label")).toContain("1 Rückfrage");
 
     await act(async () => hakeAntwortAb(eintrag));
     expect(fb().hasAttribute("data-ungelesen")).toBe(false);

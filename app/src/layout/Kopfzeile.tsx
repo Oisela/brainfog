@@ -4,7 +4,7 @@ import { tafelReiter } from "../buehne/tafelReiter";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { ORTE_EN, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { fordereFeedbackAn } from "../feedback/anfrage";
-import { antwortenHinweis, beobachteAntworten, ungeleseneAntwortenStand } from "../feedback/antworten";
+import { antwortenHinweis, beobachteAntworten, brauchtDich, ungeleseneAntwortenStand } from "../feedback/antworten";
 import { TimerKnopf } from "../pomodoro/TimerKnopf";
 import { schlussSignal } from "../tag/schlussSignal";
 import { UpdateKnopf } from "../update/UpdateHinweis";
@@ -86,7 +86,7 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
   // While a large tafel is open on the stage, the header switches its active tab to Tafel (AT1669).
   const tafelOffen = useSyncExternalStore(tafelReiter.abonniere, () => tafelReiter.stand().offen);
   const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
-  const antwortHinweis = antwortenHinweis(ungelesen.length, sprache === "en");
+  const antwortHinweis = antwortenHinweis(ungelesen.filter(brauchtDich).length, sprache === "en");
   const ort = tafelOffen ? "tafel" : ortVon(aktiv);
   const orte = (bereich: Ort["bereich"]) =>
     ORTE.filter((o) => o.bereich === bereich && (o.id !== "tafel" || tafelDa || ort === "tafel")).map((o) =>

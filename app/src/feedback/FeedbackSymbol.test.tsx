@@ -299,7 +299,7 @@ describe("FeedbackSymbol text selection popup", () => {
     expect(sendeAnTutor({ aktion: "erklaeren", text: "Gesperrter Text in Probeprüfung" })).toBe(false);
   });
 
-  it("zeigt den dezenten Indikator nur bei ungelesenen Antworten und blendet ihn nach Abhaken aus", async () => {
+  it("zeigt den dezenten Indikator nur bei ungelesenen Rückfragen und blendet ihn nach Abhaken aus", async () => {
     await act(async () => root.render(<FeedbackSymbol />));
     const knopf = () => box.querySelector<HTMLButtonElement>('[data-testid="feedback-symbol"]')!;
     expect(knopf().hasAttribute("data-ungelesen")).toBe(false);
@@ -316,11 +316,15 @@ describe("FeedbackSymbol text selection popup", () => {
       antwort_am: "2026-12-11T09:00:00+01:00",
     };
     await act(async () => setzeAntwortenFuerTest([eintrag]));
+    expect(knopf().hasAttribute("data-ungelesen")).toBe(false);
+
+    const rueckfrage = { ...eintrag, status: "neu" as const };
+    await act(async () => setzeAntwortenFuerTest([rueckfrage]));
     expect(knopf().hasAttribute("data-ungelesen")).toBe(true);
     expect(knopf().querySelector(".feedback-antwort-punkt")).not.toBeNull();
-    expect(knopf().getAttribute("aria-label")).toContain("1 neue Antwort");
+    expect(knopf().getAttribute("aria-label")).toContain("1 Rückfrage");
 
-    await act(async () => hakeAntwortAb(eintrag));
+    await act(async () => hakeAntwortAb(rueckfrage));
     expect(knopf().hasAttribute("data-ungelesen")).toBe(false);
     expect(knopf().querySelector(".feedback-antwort-punkt")).toBeNull();
   });
