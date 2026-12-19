@@ -191,14 +191,19 @@ pub fn lesen(v: &Vault, datei: Id) -> Result<Gelesen> {
             inhalt: Inhalt::Pdf { pfad },
         });
     }
-    if std::fs::metadata(&pfad).map_err(io(&pfad))?.len() > MAX_BYTES {
-        return Err(abgelehnt(format!("{rel} ist zu groß, um es hier zu lesen")));
-    }
-    let text = String::from_utf8(std::fs::read(&pfad).map_err(io(&pfad))?).map_err(|_| {
-        abgelehnt(format!(
-            "{rel} ist kein Text (ein Bild oder eine Binärdatei)"
-        ))
-    })?;
+    let text = if super::dokument::ist_office_endung(&rel) {
+        let meta = std::fs::metadata(&pfad).map_err(io(&pfad))?;
+        super::dokument::extrahiere_office_pfad(&pfad, &rel, &meta)?
+    } else {
+        if std::fs::metadata(&pfad).map_err(io(&pfad))?.len() > MAX_BYTES {
+            return Err(abgelehnt(format!("{rel} ist zu groß, um es hier zu lesen")));
+        }
+        String::from_utf8(std::fs::read(&pfad).map_err(io(&pfad))?).map_err(|_| {
+            abgelehnt(format!(
+                "{rel} ist kein Text (ein Bild oder eine Binärdatei)"
+            ))
+        })?
+    };
     let gekuerzt = text.chars().count() > MAX_ZEICHEN;
     let text = if gekuerzt {
         text.chars().take(MAX_ZEICHEN).collect()
@@ -377,5 +382,79 @@ mod tests {
         let id = kennung(&v, "T3/Blatt 5.pdf");
         assert!(finde(&v, id).is_err());
         assert!(lesen(&v, id).is_err());
+    }
+
+    #[test]
+    fn office_files_are_read_via_tutor_and_text_lesen_under_the_same_switch() {
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipWriter};
+
+        let make_zip = |name: &str, xml: &str| {
+            let mut buf = Vec::new();
+            {
+                let mut w = ZipWriter::new(Cursor::new(&mut buf));
+                let opts =
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+                w.start_file(name, opts).unwrap();
+                w.write_all(xml.as_bytes()).unwrap();
+                w.finish().unwrap();
+            }
+            buf
+        };
+
+        let (_d, drive, v) = aufbau();
+        let docx = make_zip(
+            "word/document.xml",
+            r#"<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Hallo DOCX</w:t></w:r></w:p></w:body></w:document>"#,
+        );
+        let pptx = make_zip(
+            "ppt/slides/slide1.xml",
+            r#"<p:sld xmlns:p="urn:p" xmlns:a="urn:a"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Folie Eins</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#,
+        );
+        std::fs::write(drive.path().join("T3/Skript.docx"), &docx).unwrap();
+        std::fs::write(drive.path().join("T3/Vortrag.pptx"), &pptx).unwrap();
+        std::fs::write(drive.path().join("Geheim/Privat.docx"), &docx).unwrap();
+        std::fs::write(drive.path().join("T3/code.py"), "x = 42\n").unwrap();
+
+        let vid = vaults(&v).unwrap()[0].id;
+        einlesen(&v, vid).unwrap();
+
+        let docx_id = kennung(&v, "T3/Skript.docx");
+        let pptx_id = kennung(&v, "T3/Vortrag.pptx");
+        let py_id = kennung(&v, "T3/code.py");
+
+        assert_eq!(
+            lesen(&v, docx_id).unwrap().inhalt,
+            Inhalt::Text {
+                text: "Hallo DOCX".into(),
+                gekuerzt: false
+            }
+        );
+        assert_eq!(
+            lesen(&v, pptx_id).unwrap().inhalt,
+            Inhalt::Text {
+                text: "## Folie 1\n\nFolie Eins".into(),
+                gekuerzt: false
+            }
+        );
+        assert!(lesen(&v, kennung(&v, "Geheim/Privat.docx")).is_err());
+
+        // Explorer `text_lesen` reuses the exact same extractor and allows code/text previews,
+        // while `text_schreiben` remains restricted to Markdown.
+        assert_eq!(
+            super::super::text_lesen(&v, vid, docx_id).unwrap(),
+            "Hallo DOCX"
+        );
+        assert_eq!(
+            super::super::text_lesen(&v, vid, pptx_id).unwrap(),
+            "## Folie 1\n\nFolie Eins"
+        );
+        assert_eq!(
+            super::super::text_lesen(&v, vid, py_id).unwrap(),
+            "x = 42\n"
+        );
+        assert!(super::super::text_schreiben(&v, vid, py_id, "x = 42\n", "x = 0\n").is_err());
+        assert!(super::super::text_schreiben(&v, vid, docx_id, "Hallo DOCX", "x").is_err());
     }
 }

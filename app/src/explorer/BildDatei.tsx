@@ -37,11 +37,13 @@ export function BildDatei({
   vault,
   datei,
   kopf,
+  onExternOeffnen,
 }: {
   api: Pick<ExplorerApi, "lesen">;
   vault: string;
   datei: Datei;
   kopf?: ReactNode;
+  onExternOeffnen?: () => void;
 }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
@@ -106,7 +108,16 @@ export function BildDatei({
             +
           </button>
         </div>
-        {kopf && <div className="explorer-bild-aktionen">{kopf}</div>}
+        {(kopf || onExternOeffnen) && (
+          <div className="explorer-bild-aktionen">
+            {kopf}
+            {onExternOeffnen && (
+              <button type="button" onClick={onExternOeffnen}>
+                {t("Extern öffnen", "Open externally")}
+              </button>
+            )}
+          </div>
+        )}
       </div>
       <div className="explorer-bild-buehne">
         {fehler ? (

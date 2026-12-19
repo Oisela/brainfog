@@ -25,6 +25,8 @@ ts-rs = { workspace = true, optional = true }
 # Handwriting from the Boox: screenshots are PNG, phone photos JPEG; nothing else is decoded.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 roxmltree = "0.21.2"
+# Reading .docx/.pptx Office archives (0.9, FB2416). Already in Cargo.lock; MIT.
+zip = { version = "9.2.0", default-features = false, features = ["deflate-flate2"] }
 sha2 = "0.10"
 # SyncTeX decompression (.synctex.gz, 0.9 L1). Already in Cargo.lock; MIT OR Apache-2.0.
 flate2 = "1.1.11"

@@ -1701,4 +1701,44 @@ describe("Explorer", () => {
     await warte(10);
     expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("Kein Programm zugeordnet");
   });
+
+  it("shows file-type badges in the tree and previews DOCX, PPTX and code files (FB2416)", async () => {
+    const a = api({
+      "id-T3/Skript.docx": "# Kapitel\n\nText im Skript",
+      "id-T3/rechnung.py": "print('hi')\n",
+    });
+    const original = await a.baum("a");
+    a.baum.mockResolvedValue({
+      ...original,
+      dateien: [
+        ...original.dateien,
+        datei("T3/Skript.docx"),
+        datei("T3/rechnung.py"),
+      ],
+    });
+    await render(a);
+    await klick(knopf("T3"));
+
+    expect(wurzel.querySelector('.explorer-typ-badge[data-typ="pdf"]')?.textContent).toBe("pdf");
+    expect(wurzel.querySelector('.explorer-typ-badge[data-typ="docx"]')?.textContent).toBe("docx");
+    expect(wurzel.querySelector('.explorer-typ-badge[data-typ="py"]')?.textContent).toBe("py");
+    expect(wurzel.querySelector('.explorer-typ-badge[data-typ="md"]')).toBeNull();
+
+    await klick(knopf("Skript.docx"));
+    await warte(10);
+    expect(a.textLesen).toHaveBeenCalledWith("a", "id-T3/Skript.docx");
+    expect(wurzel.querySelector(".explorer-dokument-fliesstext h3")?.textContent).toBe("Kapitel");
+
+    await klick(knopf("rechnung.py"));
+    await warte(10);
+    expect(a.textLesen).toHaveBeenCalledWith("a", "id-T3/rechnung.py");
+    expect(wurzel.querySelector(".explorer-dokument-code code")?.textContent).toBe("print('hi')\n");
+
+    const extern = [...wurzel.querySelectorAll<HTMLButtonElement>(".explorer-dokument-aktionen button")].find((b) =>
+      b.textContent?.includes("Extern öffnen"),
+    );
+    expect(extern).toBeDefined();
+    await klick(extern!);
+    expect(a.externOeffnen).toHaveBeenCalledWith("a", "id-T3/rechnung.py");
+  });
 });
