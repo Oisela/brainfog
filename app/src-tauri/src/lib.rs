@@ -1981,15 +1981,18 @@ fn recover_web_process(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     })
 }
 
-/// The app's commands answer the main window only (WS2). Tauri checks app commands against
-/// the capabilities only when the app ships its own ACL manifest, which this one does not, so
-/// any other local webview (applets in a webview of their own) would reach every command.
-/// Plugin commands stay with Tauri's ACL: only `main` is in a capability.
+/// The app's commands answer the main and camera windows; detached live-view windows may only
+/// touch the live-view session commands (WS2). Tauri checks app commands against the capabilities
+/// only when the app ships its own ACL manifest, which this one does not, so any other local
+/// webview (applets in a webview of their own) is rejected here.
 fn nur_hauptfenster<R: tauri::Runtime>(
     befehle: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     move |invoke| {
-        if !darf_befehle(invoke.message.webview_ref().label()) {
+        if !darf_befehl(
+            invoke.message.webview_ref().label(),
+            invoke.message.command(),
+        ) {
             invoke.resolver.reject("Befehle nur aus dem Hauptfenster.");
             return true;
         }
@@ -1997,8 +2000,21 @@ fn nur_hauptfenster<R: tauri::Runtime>(
     }
 }
 
-fn darf_befehle(label: &str) -> bool {
-    matches!(label, "main" | "kamera")
+fn darf_befehl(label: &str, befehl: &str) -> bool {
+    match label {
+        "main" | "kamera" => true,
+        "liveblick" | "schreibblatt" => matches!(
+            befehl,
+            "liveblick_quellen"
+                | "liveblick_starten"
+                | "liveblick_stoppen"
+                | "liveblick_status"
+                | "liveblick_pause"
+                | "liveblick_frame"
+                | "liveblick_schauen"
+        ),
+        _ => false,
+    }
 }
 
 /// Feasibility probe WS2 (release gate): a hidden webview without capability tries an app and
@@ -2731,7 +2747,8 @@ pub fn run() {
             liveblick::liveblick_status,
             liveblick::liveblick_pause,
             liveblick::liveblick_frame,
-            liveblick::liveblick_schauen
+            liveblick::liveblick_schauen,
+            liveblick::liveblick_fenster_oeffnen
         ]))
         .build(tauri::generate_context!())
         .expect("Tauri runtime failed to start")
@@ -2751,13 +2768,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_main_and_camera_windows_reach_the_commands() {
-        assert!(darf_befehle("main"));
-        assert!(darf_befehle("kamera"));
-        assert!(!darf_befehle(selbsttest::PROBE_LABEL));
-        assert!(!darf_befehle("Main"));
-        assert!(!darf_befehle("Kamera"));
-        assert!(!darf_befehle("applet"));
+    fn only_allowed_windows_reach_their_commands() {
+        assert!(darf_befehl("main", "vault_oeffnen"));
+        assert!(darf_befehl("kamera", "kamera_frame_verarbeiten"));
+        assert!(darf_befehl("liveblick", "liveblick_schauen"));
+        assert!(darf_befehl("liveblick", "liveblick_status"));
+        assert!(darf_befehl("schreibblatt", "liveblick_frame"));
+        assert!(!darf_befehl("liveblick", "vault_oeffnen"));
+        assert!(!darf_befehl("liveblick", "liveblick_fenster_oeffnen"));
+        assert!(!darf_befehl("schreibblatt", "key_lesen"));
+        assert!(!darf_befehl("schreibblatt", "liveblick_fenster_oeffnen"));
+        assert!(!darf_befehl(selbsttest::PROBE_LABEL, "liveblick_status"));
+        assert!(!darf_befehl("Main", "vault_oeffnen"));
+        assert!(!darf_befehl("Kamera", "kamera_frame_verarbeiten"));
+        assert!(!darf_befehl("applet", "liveblick_status"));
     }
 
     #[test]

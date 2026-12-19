@@ -30,3 +30,5 @@ export const liveblickPause = (pausiert: boolean) => invoke<LiveStand>("liveblic
 export const liveblickFrame = (pngBase64: string, vertikalDrehen = false) =>
   invoke<LiveStand>("liveblick_frame", { pngBase64, vertikalDrehen });
 export const liveblickSchauen = () => invoke<Blickbild>("liveblick_schauen");
+export const liveblickFensterOeffnen = (art: "liveblick" | "schreibblatt") =>
+  invoke<void>("liveblick_fenster_oeffnen", { art });

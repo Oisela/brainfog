@@ -178,3 +178,67 @@
   touch-action: none;
   cursor: crosshair;
 }
+
+/* ---- Integration in HansLeiste & Zweitfenster (0.9, W2) ---- */
+
+.hans-liveblick-knopf {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+}
+
+.hans-liveblick-knopf:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+
+.hans-liveblick-knopf:is([aria-pressed="true"], .aktiv) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.liveblick-punkt {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.hans-liveblick-fach {
+  box-sizing: border-box;
+  width: min(100%, 560px);
+  max-height: min(65vh, 560px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  margin-bottom: var(--s2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.liveblick-fenster {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: var(--s3);
+  background: var(--paper);
+  scrollbar-gutter: stable;
+}
+
+.liveblick-antwort > p {
+  margin: 0;
+}

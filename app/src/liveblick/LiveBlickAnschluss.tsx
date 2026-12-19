@@ -1,0 +1,549 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject } from "react";
+import { fehlerText } from "../einstellungen/meldungen";
+import { leiste } from "../sprache/LeisteKnoepfe";
+import { liveModus } from "../sprache/live";
+import { BegleitStreifen } from "./BegleitStreifen";
+import { QUELLEN_TEXT, QuelleWahlDialog } from "./QuelleWahlDialog";
+import { SchreibblattFenster } from "./SchreibblattFenster";
+import {
+  liveblickFensterOeffnen,
+  liveblickFrame,
+  liveblickPause,
+  liveblickQuellen,
+  liveblickSchauen,
+  liveblickStarten,
+  liveblickStatus,
+  liveblickStoppen,
+  type LiveStatus,
+  type Modus,
+  type Quelle,
+  type QuelleInfo,
+} from "./api";
+import {
+  LIVEBLICK_KANAL_NAME,
+  ladeLiveBlickEinstellungen,
+  type LiveBlickNachricht,
+} from "./einstellungen";
+
+export interface LiveBlickApi {
+  quellen: typeof liveblickQuellen;
+  starten: typeof liveblickStarten;
+  stoppen: typeof liveblickStoppen;
+  status: typeof liveblickStatus;
+  pause: typeof liveblickPause;
+  frame: typeof liveblickFrame;
+  schauen: typeof liveblickSchauen;
+  fensterOeffnen: typeof liveblickFensterOeffnen;
+}
+
+export const TAURI_LIVEBLICK_API: LiveBlickApi = {
+  quellen: liveblickQuellen,
+  starten: liveblickStarten,
+  stoppen: liveblickStoppen,
+  status: liveblickStatus,
+  pause: liveblickPause,
+  frame: liveblickFrame,
+  schauen: liveblickSchauen,
+  fensterOeffnen: liveblickFensterOeffnen,
+};
+
+export interface LiveBlickBlick {
+  pngBase64: string;
+  zeile: string;
+  erzwungen: boolean;
+  quelleTitel: string;
+}
+
+export interface LiveBlickAktionen {
+  stoppen: () => Promise<void>;
+  schauen: () => Promise<void>;
+  beendetVonAussen: () => void;
+}
+
+export interface LiveBlickAnschlussProps {
+  api?: LiveBlickApi;
+  wahlOffen: boolean;
+  streifenOffen: boolean;
+  /** True inside the detached `#liveblick` window. */
+  eigenesFenster?: boolean;
+  /** True while the detached `#liveblick` window owns polling/auto-look. */
+  abgeloest?: boolean;
+  /** Latest tutor answer text shown inside the strip. */
+  externeAntwort?: string | null;
+  tutorLaeuft?: () => boolean;
+  actionsRef?: MutableRefObject<LiveBlickAktionen | null>;
+  onWahlSchliessen: () => void;
+  onWahlOeffnen?: () => void;
+  onQuelleWechsel?: (quelle: Quelle | null) => void;
+  onBlick?: (blick: LiveBlickBlick) => void;
+  onFrage?: (text: string, pngBase64: string | null, quelleTitel: string) => void;
+  onWhiteboard?: (pngBase64: string) => void;
+  onAbgeloest?: () => void;
+  onBeendet?: () => void;
+}
+
+export function speicherePngDatei(pngUrl: string, name = "schreibblatt.png"): void {
+  const link = document.createElement("a");
+  link.href = pngUrl;
+  link.download = name;
+  link.click();
+}
+
+/**
+ * Connects `QuelleWahlDialog`, `BegleitStreifen`, and inline `SchreibblattFenster` fallback
+ * to `liveblick.rs`, with Boox polling, writing-pause stability ticks, and full cleanup.
+ */
+export function LiveBlickAnschluss({
+  api = TAURI_LIVEBLICK_API,
+  wahlOffen,
+  streifenOffen,
+  eigenesFenster = false,
+  abgeloest = false,
+  externeAntwort = null,
+  tutorLaeuft,
+  actionsRef,
+  onWahlSchliessen,
+  onWahlOeffnen,
+  onQuelleWechsel,
+  onBlick,
+  onFrage,
+  onWhiteboard,
+  onAbgeloest,
+  onBeendet,
+}: LiveBlickAnschlussProps) {
+  const [quellen, setQuellen] = useState<QuelleInfo[] | null>(null);
+  const [wahlFehler, setWahlFehler] = useState<string | null>(null);
+  const [quelle, setQuelle] = useState<Quelle | null>(null);
+  const [status, setStatus] = useState<LiveStatus>("still");
+  const [pausiert, setPausiert] = useState(false);
+  const [modus, setModus] = useState<Modus>("zuruf");
+  const [eingeklappt, setEingeklappt] = useState(false);
+  const [vertikalDrehen, setVertikalDrehen] = useState(false);
+  const [laden, setLaden] = useState<string | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [vorschauBase64, setVorschauBase64] = useState<string | null>(null);
+  const [hinweisAntwort, setHinweisAntwort] = useState<string | null>(null);
+  const [inlineBlatt, setInlineBlatt] = useState(false);
+
+  const vorlesenAn = useSyncExternalStore(
+    leiste.abonniere,
+    () => leiste.zustand().vorlesen,
+    () => leiste.zustand().vorlesen,
+  );
+  const mikroAn = useSyncExternalStore(
+    liveModus.abonniere,
+    () => liveModus.zustand().an,
+    () => liveModus.zustand().an,
+  );
+
+  const apiRef = useRef(api);
+  apiRef.current = api;
+  const quelleRef = useRef(quelle);
+  quelleRef.current = quelle;
+  const pausiertRef = useRef(pausiert);
+  pausiertRef.current = pausiert;
+  const vertikalRef = useRef(vertikalDrehen);
+  vertikalRef.current = vertikalDrehen;
+  const onBlickRef = useRef(onBlick);
+  onBlickRef.current = onBlick;
+  const onQuelleWechselRef = useRef(onQuelleWechsel);
+  onQuelleWechselRef.current = onQuelleWechsel;
+  const onBeendetRef = useRef(onBeendet);
+  onBeendetRef.current = onBeendet;
+  const tutorLaeuftRef = useRef(tutorLaeuft);
+  tutorLaeuftRef.current = tutorLaeuft;
+
+  const lebtRef = useRef(true);
+  const schauLaeuftRef = useRef(false);
+  const pollLaeuftRef = useRef(false);
+  const autoGerufenRef = useRef(false);
+  const letzterFrameRef = useRef<string | null>(null);
+  const stabilTimerRef = useRef<number | null>(null);
+  const stabilTicksRef = useRef(0);
+  const kanalRef = useRef<BroadcastChannel | null>(null);
+
+  const loescheStabilTimer = useCallback(() => {
+    if (stabilTimerRef.current !== null) {
+      window.clearTimeout(stabilTimerRef.current);
+      stabilTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+      loescheStabilTimer();
+    };
+  }, [loescheStabilTimer]);
+
+  const setzeZurueck = useCallback(() => {
+    loescheStabilTimer();
+    letzterFrameRef.current = null;
+    stabilTicksRef.current = 0;
+    autoGerufenRef.current = false;
+    setQuelle(null);
+    setStatus("still");
+    setPausiert(false);
+    setLaden(null);
+    setFehler(null);
+    setVorschauBase64(null);
+    setHinweisAntwort(null);
+    setInlineBlatt(false);
+    onQuelleWechselRef.current?.(null);
+  }, [loescheStabilTimer]);
+
+  // Inside the detached strip window, restore the active backend session on mount.
+  useEffect(() => {
+    if (!eigenesFenster) return;
+    let lebt = true;
+    apiRef.current.status().then(
+      (stand) => {
+        if (!lebt) return;
+        setQuelle(stand.quelle);
+        setStatus(stand.status);
+        setPausiert(stand.pausiert);
+        onQuelleWechselRef.current?.(stand.quelle);
+      },
+      (e) => {
+        if (lebt) setFehler(fehlerText(e));
+      },
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [eigenesFenster]);
+
+  // Listen for live status updates from `#schreibblatt` (and tutor answers/stop inside `#liveblick`).
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const kanal = new BroadcastChannel(LIVEBLICK_KANAL_NAME);
+    kanalRef.current = kanal;
+    kanal.onmessage = (ev: MessageEvent<LiveBlickNachricht>) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.art === "status") {
+        setQuelle(msg.stand.quelle);
+        setStatus(msg.stand.status);
+        setPausiert(msg.stand.pausiert);
+      } else if (eigenesFenster && msg.art === "antwort") {
+        setHinweisAntwort(msg.text);
+      } else if (eigenesFenster && msg.art === "beenden") {
+        setzeZurueck();
+      }
+    };
+    return () => {
+      kanal.close();
+      kanalRef.current = null;
+    };
+  }, [eigenesFenster, setzeZurueck]);
+
+  useEffect(() => {
+    if (!wahlOffen) return;
+    let lebt = true;
+    setWahlFehler(null);
+    setQuellen(null);
+    apiRef.current.quellen().then(
+      (liste) => {
+        if (lebt) setQuellen(liste);
+      },
+      (e) => {
+        if (lebt) {
+          setQuellen([]);
+          setWahlFehler(fehlerText(e));
+        }
+      },
+    );
+    return () => {
+      lebt = false;
+    };
+  }, [wahlOffen]);
+
+  const schauen = useCallback(async (erzwungen: boolean) => {
+    const q = quelleRef.current;
+    if (!q || pausiertRef.current || schauLaeuftRef.current) return;
+    if (!erzwungen && tutorLaeuftRef.current?.()) return;
+    schauLaeuftRef.current = true;
+    setLaden("Prüft Ausschnitt …");
+    setFehler(null);
+    try {
+      const ergebnis = await apiRef.current.schauen();
+      if (!lebtRef.current) return;
+      setStatus("still");
+      if (ergebnis.png_base64) {
+        setVorschauBase64(ergebnis.png_base64);
+        const blick: LiveBlickBlick = {
+          pngBase64: ergebnis.png_base64,
+          zeile: ergebnis.zeile,
+          erzwungen,
+          quelleTitel: QUELLEN_TEXT[q].name,
+        };
+        if (eigenesFenster) {
+          kanalRef.current?.postMessage({ art: "blick", ...blick } satisfies LiveBlickNachricht);
+        } else {
+          onBlickRef.current?.(blick);
+        }
+      } else {
+        setHinweisAntwort(ergebnis.zeile);
+      }
+    } catch (e) {
+      if (lebtRef.current) setFehler(fehlerText(e));
+    } finally {
+      schauLaeuftRef.current = false;
+      if (lebtRef.current) setLaden(null);
+    }
+  }, [eigenesFenster]);
+
+  const beenden = useCallback(async () => {
+    loescheStabilTimer();
+    try {
+      await apiRef.current.stoppen();
+    } catch {
+      // Clear local UI state even if backend session was already gone.
+    }
+    if (eigenesFenster) {
+      kanalRef.current?.postMessage({ art: "beenden" } satisfies LiveBlickNachricht);
+    }
+    if (lebtRef.current) {
+      setzeZurueck();
+      onBeendetRef.current?.();
+    }
+  }, [eigenesFenster, loescheStabilTimer, setzeZurueck]);
+
+  useEffect(() => {
+    if (!actionsRef) return;
+    actionsRef.current = {
+      stoppen: beenden,
+      schauen: () => schauen(true),
+      beendetVonAussen: setzeZurueck,
+    };
+    return () => {
+      actionsRef.current = null;
+    };
+  }, [actionsRef, beenden, schauen, setzeZurueck]);
+
+  // Boox folder polling (only while active, unpaused, and owned by this window).
+  const pauseSekunden = ladeLiveBlickEinstellungen().pauseSekunden;
+  useEffect(() => {
+    if (quelle !== "boox" || pausiert || abgeloest) return;
+    let lebt = true;
+    const intervallMs = Math.max(1000, pauseSekunden * 1000);
+    const id = window.setInterval(() => {
+      if (pollLaeuftRef.current) return;
+      pollLaeuftRef.current = true;
+      apiRef.current.status().then(
+        (stand) => {
+          if (!lebt) return;
+          setStatus(stand.status);
+          setPausiert(stand.pausiert);
+          setFehler(null);
+        },
+        (e) => {
+          if (lebt) setFehler(fehlerText(e));
+        },
+      ).finally(() => {
+        pollLaeuftRef.current = false;
+      });
+    }, intervallMs);
+    return () => {
+      lebt = false;
+      window.clearInterval(id);
+    };
+  }, [quelle, pausiert, abgeloest, pauseSekunden]);
+
+  // "Aufmerksam" mode looks automatically once when a new frame settles.
+  useEffect(() => {
+    if (status !== "neu_bereit" || modus !== "aufmerksam" || pausiert || abgeloest || !quelle) {
+      if (status !== "neu_bereit" || modus !== "aufmerksam" || pausiert || !quelle) {
+        autoGerufenRef.current = false;
+      }
+      return;
+    }
+    if (autoGerufenRef.current) return;
+    autoGerufenRef.current = true;
+    void schauen(false);
+  }, [status, modus, pausiert, abgeloest, quelle, schauen]);
+
+  const sendeBlattFrame = useCallback(async (pngUrl: string) => {
+    loescheStabilTimer();
+    letzterFrameRef.current = pngUrl;
+    stabilTicksRef.current = 0;
+    if (pausiertRef.current) return;
+    const schrittMs = Math.max(250, Math.round((ladeLiveBlickEinstellungen().pauseSekunden * 1000) / 2));
+
+    const pruefe = async (istTick: boolean) => {
+      if (!lebtRef.current || pausiertRef.current || !letzterFrameRef.current) return;
+      try {
+        const stand = await apiRef.current.frame(letzterFrameRef.current, vertikalRef.current);
+        if (!lebtRef.current) return;
+        setStatus(stand.status);
+        setPausiert(stand.pausiert);
+        if (stand.status === "schreibt" && stabilTicksRef.current < 2) {
+          stabilTicksRef.current += istTick ? 1 : 0;
+          if (!istTick) stabilTicksRef.current = 1;
+          stabilTimerRef.current = window.setTimeout(() => {
+            void pruefe(true);
+          }, schrittMs);
+        }
+      } catch (e) {
+        if (lebtRef.current) setFehler(fehlerText(e));
+      }
+    };
+
+    await pruefe(false);
+  }, [loescheStabilTimer]);
+
+  async function starten(q: Quelle) {
+    setWahlFehler(null);
+    setFehler(null);
+    try {
+      const stand = await apiRef.current.starten(q);
+      if (!lebtRef.current) return;
+      loescheStabilTimer();
+      autoGerufenRef.current = false;
+      setQuelle(stand.quelle ?? q);
+      setStatus(stand.status);
+      setPausiert(stand.pausiert);
+      setVorschauBase64(null);
+      setHinweisAntwort(null);
+      setInlineBlatt(false);
+      onQuelleWechselRef.current?.(stand.quelle ?? q);
+      onWahlSchliessen();
+      if (q === "blatt") {
+        try {
+          await apiRef.current.fensterOeffnen("schreibblatt");
+        } catch {
+          // Headless CI, browser preview, or windowing restriction: degrade seamlessly inline.
+          if (lebtRef.current) setInlineBlatt(true);
+        }
+      }
+    } catch (e) {
+      if (lebtRef.current) setWahlFehler(fehlerText(e));
+    }
+  }
+
+  async function pauseWechsel(neu: boolean) {
+    if (neu) loescheStabilTimer();
+    try {
+      const stand = await apiRef.current.pause(neu);
+      if (!lebtRef.current) return;
+      setStatus(stand.status);
+      setPausiert(stand.pausiert);
+      setFehler(null);
+    } catch (e) {
+      if (lebtRef.current) setFehler(fehlerText(e));
+    }
+  }
+
+  async function loesen() {
+    setFehler(null);
+    try {
+      await apiRef.current.fensterOeffnen("liveblick");
+      if (lebtRef.current) onAbgeloest?.();
+    } catch (e) {
+      if (lebtRef.current) setFehler(fehlerText(e));
+    }
+  }
+
+  function frageSenden(text: string) {
+    const titel = quelle ? QUELLEN_TEXT[quelle].name : "Live-Blick";
+    if (eigenesFenster) {
+      kanalRef.current?.postMessage({
+        art: "frage",
+        text,
+        pngBase64: vorschauBase64,
+        quelleTitel: titel,
+      } satisfies LiveBlickNachricht);
+    } else {
+      onFrage?.(text, vorschauBase64, titel);
+    }
+  }
+
+  function aufsWhiteboard() {
+    if (!vorschauBase64) return;
+    if (eigenesFenster) {
+      kanalRef.current?.postMessage({
+        art: "whiteboard",
+        pngBase64: vorschauBase64,
+      } satisfies LiveBlickNachricht);
+    } else {
+      onWhiteboard?.(vorschauBase64);
+    }
+  }
+
+  const standardQuelle = ladeLiveBlickEinstellungen().standardQuelle;
+  const antwortText = externeAntwort ?? hinweisAntwort;
+  const vorschauUrl = vorschauBase64 ? `data:image/png;base64,${vorschauBase64}` : null;
+
+  return (
+    <>
+      {wahlOffen && (
+        <QuelleWahlDialog
+          quellen={quellen}
+          standardQuelle={standardQuelle}
+          fehler={wahlFehler}
+          onWaehlen={(q) => void starten(q)}
+          onSchliessen={onWahlSchliessen}
+        />
+      )}
+      {streifenOffen && (
+        <>
+          <BegleitStreifen
+            quelle={quelle}
+            quelleTitel={quelle ? QUELLEN_TEXT[quelle].name : ""}
+            laden={laden}
+            fehler={fehler}
+            eingeklappt={eingeklappt}
+            modus={modus}
+            status={status}
+            vorlesenAn={vorlesenAn}
+            pausiert={pausiert}
+            mikroAn={mikroAn}
+            vertikalDrehen={vertikalDrehen}
+            antwort={antwortText}
+            vorschauUrl={vorschauUrl}
+            onEinklappen={setEingeklappt}
+            onModus={setModus}
+            onSchau={() => void schauen(true)}
+            onMikroToggle={() => void leiste.schalteLive()}
+            onVorlesen={(an) => {
+              if (leiste.zustand().vorlesen !== an) leiste.schalteVorlesen();
+            }}
+            onPause={(p) => void pauseWechsel(p)}
+            onVertikalDrehen={setVertikalDrehen}
+            onAufWhiteboard={aufsWhiteboard}
+            onFrage={frageSenden}
+            onQuelleWaehlen={() => {
+              setFehler(null);
+              if (onWahlOeffnen) {
+                onWahlOeffnen();
+              } else {
+                void apiRef.current.quellen().then(setQuellen, (e) => setWahlFehler(fehlerText(e)));
+                setzeZurueck();
+              }
+            }}
+            onSchreibblatt={() => void starten("blatt")}
+            onErneut={() => {
+              setFehler(null);
+              void apiRef.current.status().then(
+                (stand) => {
+                  setStatus(stand.status);
+                  setPausiert(stand.pausiert);
+                },
+                (e) => setFehler(fehlerText(e)),
+              );
+            }}
+            onLoesen={eigenesFenster || !onAbgeloest ? undefined : () => void loesen()}
+            onBeenden={() => void beenden()}
+          />
+          {inlineBlatt && quelle === "blatt" && (
+            <SchreibblattFenster
+              onFrame={(url) => void sendeBlattFrame(url)}
+              onExport={(url) => speicherePngDatei(url)}
+            />
+          )}
+        </>
+      )}
+    </>
+  );
+}

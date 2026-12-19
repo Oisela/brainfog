@@ -79,6 +79,22 @@ export function istKommentarTaste(
   return !istAltGr(e) && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && istBuchstabeTaste(e, "c", "KeyC");
 }
 
+function istAltGraphAktiv(e: Pick<Taste, "altKey" | "getModifierState">): boolean {
+  return !e.altKey && typeof e.getModifierState === "function" && e.getModifierState("AltGraph");
+}
+
+/** Ctrl+Alt+B starts or stops Live-Blick (ASCII `b` only so AltGr characters never fire it). */
+export function istLiveBlickStartTaste(e: Taste & { isComposing?: boolean }): boolean {
+  if (e.isComposing || e.key === "AltGraph" || istAltGraphAktiv(e)) return false;
+  return e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "b";
+}
+
+/** Ctrl+Alt+S triggers Live-Blick "Jetzt schauen" (ASCII `s` only so AltGr characters never fire it). */
+export function istLiveBlickSchauTaste(e: Taste & { isComposing?: boolean }): boolean {
+  if (e.isComposing || e.key === "AltGraph" || istAltGraphAktiv(e)) return false;
+  return e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "s";
+}
+
 /**
  * Global shortcuts. Cmd counts as Ctrl so the app behaves the same on a Mac later.
  * `fokusEnde` is only a fallback: views that use Esc themselves call preventDefault first.

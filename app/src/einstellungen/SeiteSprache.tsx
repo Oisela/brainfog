@@ -30,6 +30,13 @@ import { RahmenKalibrierung } from "../kamera/RahmenKalibrierung";
 import { kameraKalibrierungLaden, kameraKalibrierungSpeichern } from "../kamera/api";
 import { ladeKameraEinstellungen, speichereKameraEinstellungen } from "../kamera/einstellungen";
 import { STANDARD_ECKEN, type Ecken, type KameraGeraet, type KameraModus, type KameraProfil } from "../kamera/typen";
+import { QUELLEN_TEXT } from "../liveblick/QuelleWahlDialog";
+import type { Quelle } from "../liveblick/api";
+import {
+  ladeLiveBlickEinstellungen,
+  parsePauseSekunden,
+  speichereLiveBlickEinstellungen,
+} from "../liveblick/einstellungen";
 import {
   gemerkteRegeln,
   gemerkterGespraechsweg,
@@ -87,6 +94,8 @@ const KAMERA_MODI: readonly { id: KameraModus; titel: string }[] = [
   { id: "auto", titel: "Auto bei Änderung" },
   { id: "live", titel: "Live" },
 ];
+
+const LIVEBLICK_QUELLEN: readonly Quelle[] = ["blatt", "boox", "fenster", "bereich"];
 
 const STIMME_PROBEN = [
   {
@@ -220,6 +229,11 @@ export function SeiteSprache({
   const [kameraProfil, setKameraProfil] = useState<KameraProfil | null>(null);
   const [kameraRahmenOffen, setKameraRahmenOffen] = useState(false);
   const [kameraFehler, setKameraFehler] = useState<string | null>(null);
+
+  const [liveBlickAnfang] = useState(() => ladeLiveBlickEinstellungen());
+  const [standardQuelle, setStandardQuelle] = useState<Quelle | null>(liveBlickAnfang.standardQuelle);
+  const [pauseEingabe, setPauseEingabe] = useState(() => String(liveBlickAnfang.pauseSekunden));
+  const [liveBlickFehler, setLiveBlickFehler] = useState<string | null>(null);
 
   useEffect(() => {
     let lebt = true;
@@ -390,6 +404,16 @@ export function SeiteSprache({
     } finally {
       setProbeLaeuft((p) => (p === sprache ? null : p));
     }
+  }
+
+  function speicherePause() {
+    const sek = parsePauseSekunden(pauseEingabe);
+    if (sek === null) {
+      setLiveBlickFehler("Bitte ganze Sekunden von 1 bis 30 eintragen.");
+      return;
+    }
+    speichereLiveBlickEinstellungen({ pauseSekunden: sek });
+    melde("liveblick-pause");
   }
 
   function speichereLive(
@@ -1062,6 +1086,86 @@ export function SeiteSprache({
             />
           </Dialog>
         )}
+      </section>
+
+      <section id="e-sprache-liveblick" aria-labelledby="h-sprache-liveblick">
+        <h2 id="h-sprache-liveblick">Live-Schreiben</h2>
+        <div className="einstellung">
+          <div className="einstellung-text">
+            <label className="einstellung-name" htmlFor="liveblick-standard-quelle">
+              Standard-Quelle
+            </label>
+            <span className="einstellung-beschreibung">
+              Wird in der Quellen-Wahl des Live-Blicks als Standard markiert.
+            </span>
+          </div>
+          <div className="einstellung-wert zeile-knoepfe">
+            <GespeichertMarke zeile="liveblick-quelle" />
+            <select
+              id="liveblick-standard-quelle"
+              aria-label="Standard-Quelle"
+              value={standardQuelle ?? ""}
+              onChange={(e) => {
+                const wert = (e.target.value || null) as Quelle | null;
+                setStandardQuelle(wert);
+                speichereLiveBlickEinstellungen({ standardQuelle: wert });
+                melde("liveblick-quelle");
+              }}
+              data-testid="liveblick-standard-quelle"
+            >
+              <option value="">Keine Vorauswahl</option>
+              {LIVEBLICK_QUELLEN.map((q) => (
+                <option key={q} value={q}>
+                  {QUELLEN_TEXT[q].name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="einstellung">
+          <div className="einstellung-text">
+            <label className="einstellung-name" htmlFor="liveblick-pause-sekunden">
+              Pausen-Schwelle
+            </label>
+            <span className="einstellung-beschreibung">
+              Ganze Sekunden von 1 bis 30 (Stillstand nach dem Schreiben bzw. Boox-Prüftakt).
+            </span>
+            {liveBlickFehler && (
+              <span className="klein fehler" role="alert">
+                {liveBlickFehler}
+              </span>
+            )}
+          </div>
+          <div className="einstellung-wert zeile-knoepfe">
+            <GespeichertMarke zeile="liveblick-pause" />
+            <span className="minuten-feld">
+              <input
+                id="liveblick-pause-sekunden"
+                inputMode="numeric"
+                autoComplete="off"
+                value={pauseEingabe}
+                onChange={(e) => {
+                  setPauseEingabe(e.target.value);
+                  setLiveBlickFehler(null);
+                }}
+                onBlur={speicherePause}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") speicherePause();
+                }}
+                data-testid="liveblick-pause-sekunden"
+              />
+              <span className="gedaempft">s</span>
+            </span>
+          </div>
+        </div>
+        <div className="einstellung">
+          <div className="einstellung-text">
+            <span className="einstellung-name">Tastenkürzel in der App</span>
+            <span className="einstellung-beschreibung">
+              <kbd>Strg+Alt+B</kbd> Start/Stopp · <kbd>Strg+Alt+S</kbd> Jetzt schauen
+            </span>
+          </div>
+        </div>
       </section>
 
       <section id="e-sprache-nutzen" aria-labelledby="h-sprache-nutzen">

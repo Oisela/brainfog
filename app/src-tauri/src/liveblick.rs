@@ -332,6 +332,62 @@ pub async fn liveblick_schauen(state: State<'_, AppState>) -> Result<Blickbild, 
     blockierend(move || schauen(&mut sitzung(), v.as_ref())).await
 }
 
+struct FensterZiel {
+    label: &'static str,
+    url: &'static str,
+    titel: &'static str,
+    groesse: (f64, f64),
+    min: (f64, f64),
+    oben: bool,
+}
+
+fn fenster_ziel(art: &str) -> Result<FensterZiel, String> {
+    match art {
+        "liveblick" => Ok(FensterZiel {
+            label: "liveblick",
+            url: "index.html#liveblick",
+            titel: "Brainfog — Live-Blick",
+            groesse: (420.0, 460.0),
+            min: (320.0, 140.0),
+            oben: true,
+        }),
+        "schreibblatt" => Ok(FensterZiel {
+            label: "schreibblatt",
+            url: "index.html#schreibblatt",
+            titel: "Brainfog — Schreibblatt",
+            groesse: (760.0, 960.0),
+            min: (420.0, 480.0),
+            oben: false,
+        }),
+        _ => Err("Unbekanntes Live-Blick-Fenster.".into()),
+    }
+}
+
+/// Opens (or focuses) the detached Live-Blick (`"liveblick"`) or Schreibblatt (`"schreibblatt"`) window.
+#[tauri::command]
+pub async fn liveblick_fenster_oeffnen(app: tauri::AppHandle, art: String) -> Result<(), String> {
+    use tauri::Manager;
+    let z = fenster_ziel(art.as_str())?;
+    if let Some(fenster) = app.get_webview_window(z.label) {
+        let _ = fenster.show();
+        let _ = fenster.unminimize();
+        let _ = fenster.set_focus();
+        return Ok(());
+    }
+    let mut builder =
+        tauri::WebviewWindowBuilder::new(&app, z.label, tauri::WebviewUrl::App(z.url.into()))
+            .title(z.titel)
+            .inner_size(z.groesse.0, z.groesse.1)
+            .min_inner_size(z.min.0, z.min.1);
+    if z.oben {
+        builder = builder.always_on_top(true);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("{} öffnen: {e}", z.titel))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,5 +527,22 @@ mod tests {
         assert!(b.png_base64.is_some());
         let leer = schauen(&mut s, Some(&vault)).unwrap();
         assert!(leer.png_base64.is_none(), "{}", leer.zeile);
+    }
+
+    #[test]
+    fn fenster_ziel_accepts_only_liveblick_and_schreibblatt() {
+        let lb = fenster_ziel("liveblick").unwrap();
+        assert_eq!(lb.label, "liveblick");
+        assert_eq!(lb.url, "index.html#liveblick");
+        assert!(lb.oben, "floating strip should stay on top");
+
+        let sb = fenster_ziel("schreibblatt").unwrap();
+        assert_eq!(sb.label, "schreibblatt");
+        assert_eq!(sb.url, "index.html#schreibblatt");
+        assert!(!sb.oben, "writing sheet should not force always-on-top");
+
+        assert!(fenster_ziel("kamera").is_err());
+        assert!(fenster_ziel("main").is_err());
+        assert!(fenster_ziel("../evil").is_err());
     }
 }
