@@ -115,16 +115,8 @@ fn pdf_exportieren_in(
 
 /// The preview PDF of the last build, read from the isolated build folder (L3 shows it).
 fn pdf_lesen_in(vault: &Vault, pfad: &Path, hauptdatei: Option<&str>) -> Result<Vec<u8>, String> {
-    let (projekt_ordner, haupt, _) =
-        latex::projekt_aufloesen(vault, pfad, hauptdatei).map_err(|e| e.to_string())?;
-    let build = latex::build_ordner(vault, &latex::projekt_id(&projekt_ordner))
-        .map_err(|e| e.to_string())?;
-    let stem = Path::new(&haupt)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("main");
-    std::fs::read(build.join(format!("{stem}.pdf")))
-        .map_err(|e| format!("Noch kein PDF gebaut: {e}"))
+    let pdf = latex::vorschau_pdf(vault, pfad, hauptdatei).map_err(|e| e.to_string())?;
+    std::fs::read(&pdf).map_err(|e| e.to_string())
 }
 
 fn synctex_vorwaerts_in(
@@ -327,6 +319,9 @@ mod tests {
         assert_eq!(rueck.zeile, 7);
 
         // PDF export writes atomically inside vault and blocks outside paths.
+        assert!(pdf_lesen_in(&vault, &p.projekt_ordner, None).is_err());
+        // A half-written PDF (no `%%EOF` yet) is not shown either.
+        std::fs::write(p.build_ordner.join("main.pdf"), b"%PDF-1.4\nhalb").unwrap();
         assert!(pdf_lesen_in(&vault, &p.projekt_ordner, None).is_err());
         std::fs::write(p.build_ordner.join("main.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
         assert_eq!(

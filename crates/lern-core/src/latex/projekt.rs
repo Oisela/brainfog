@@ -288,9 +288,30 @@ pub fn pdf_exportieren(
         ));
     }
 
-    let id = projekt_id(&projekt_ordner);
-    let build = build_ordner(vault, &id)?;
-    let stem = Path::new(&hauptdatei)
+    let quelle = vorschau_pfad(vault, &projekt_ordner, &hauptdatei)?;
+    let bytes = std::fs::read(&quelle).map_err(io(&quelle))?;
+    let groesse = bytes.len();
+    write_atomic(&ziel, &bytes)?;
+    Ok(PdfExportErgebnis {
+        pfad: ziel,
+        bytes: groesse,
+    })
+}
+
+/// The valid preview PDF of the last build of `projekt_pfad` (the main file as set or found).
+pub fn vorschau_pdf(
+    vault: &Vault,
+    projekt_pfad: &Path,
+    hauptdatei_override: Option<&str>,
+) -> Result<PathBuf> {
+    let (projekt_ordner, hauptdatei, _) =
+        projekt_aufloesen(vault, projekt_pfad, hauptdatei_override)?;
+    vorschau_pfad(vault, &projekt_ordner, &hauptdatei)
+}
+
+fn vorschau_pfad(vault: &Vault, projekt_ordner: &Path, hauptdatei: &str) -> Result<PathBuf> {
+    let build = build_ordner(vault, &projekt_id(projekt_ordner))?;
+    let stem = Path::new(hauptdatei)
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(|| Error::Rejected("Ungültiger Hauptdatei-Name.".into()))?;
@@ -300,14 +321,7 @@ pub fn pdf_exportieren(
             "Noch kein gültiges PDF vorhanden. Bitte zuerst kompilieren.".into(),
         ));
     }
-
-    let bytes = std::fs::read(&quelle).map_err(io(&quelle))?;
-    let groesse = bytes.len();
-    write_atomic(&ziel, &bytes)?;
-    Ok(PdfExportErgebnis {
-        pfad: ziel,
-        bytes: groesse,
-    })
+    Ok(quelle)
 }
 
 fn finde_hauptdatei(projekt_ordner: &Path, aktive_datei: Option<&str>) -> Result<String> {

@@ -92,6 +92,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
   const lauf = useRef(0);
   const autoUhr = useRef(0);
   const lebt = useRef(true);
+  const speichernScheitert = useRef(false);
   const { coach, randTeil, zeile: randZeile } = useSchreibRand(text ?? { id: pfad, titel: stamm(pfad) }, undefined, true);
 
   useEffect(() => {
@@ -106,7 +107,11 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
             await speichern(bekannt, neu);
             bekannt = neu;
           },
-          { anfang: p.inhalt, onZustand: (z, f) => lebt.current && setSpeicherFehler(z === "fehler" ? (f ?? "Speichern fehlgeschlagen.") : null) },
+          { anfang: p.inhalt, onZustand: (z, f) => {
+              speichernScheitert.current = z === "fehler";
+              if (lebt.current) setSpeicherFehler(z === "fehler" ? (f ?? "Speichern fehlgeschlagen.") : null);
+            },
+          },
         );
         hauptRef.current = p.hauptdatei;
         setHaupt(p.hauptdatei);
@@ -132,11 +137,23 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
     const uhr = window.setTimeout(() => setLangsam(true), LADE_MS);
     try {
       await speicher.current?.sofort();
+      // `sofort` reports a failed write only through `onZustand`: never build the old file on disk.
+      if (speichernScheitert.current) {
+        if (lebt.current && nr === lauf.current) {
+          setStand("fehler");
+          setErgebnis(null);
+        }
+        return;
+      }
       const e = await latex.kompilieren(pfad, hauptRef.current);
       if (!lebt.current || nr !== lauf.current) return;
       setErgebnis(e);
       setStand(e.ok ? "ok" : "fehler");
-      if (e.pdf_pfad && !e.pdf_veraltet) setPdfNr((n) => n + 1);
+      if (e.pdf_pfad && !e.pdf_veraltet) {
+        setPdfNr((n) => n + 1);
+        // The new PDF opens at its top, not at the last Strg+J place.
+        setSprung(null);
+      }
       if (e.fehler_anzahl > 0) setKonsole(true);
       // Outline and file list as saved now; the editor keeps its own text.
       latex.laden(pfad).then((p) => lebt.current && setProjekt(p), () => {});
@@ -211,6 +228,9 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
   }
 
   function frageTutor(m: LogMeldung) {
+    const datei = m.datei ? ohnePunkt(m.datei) : (projekt?.aktive_datei ?? "main.tex");
+    // Lines of the open file only help when the error is in it.
+    const hier = !m.datei || datei === projekt?.aktive_datei;
     const zeilen = textRef.current.split("\n");
     const z = m.zeile ?? 1;
     const von = Math.max(0, z - 6);
@@ -221,7 +241,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
     // Only into the tutor's field: he sends it himself, and nothing in the text changes.
     oeffneTutorLeiste();
     legeVor(
-      `Mein LaTeX kompiliert nicht. Fehler in ${m.datei ?? projekt?.aktive_datei ?? "main.tex"}, Zeile ${z}: ${m.text}\n\nAusschnitt aus ${projekt?.aktive_datei ?? ""}:\n${ausschnitt}\n\nWas bedeutet der Fehler, und wie behebe ich ihn selbst?`,
+      `Mein LaTeX kompiliert nicht. Fehler in ${datei}, Zeile ${z}: ${m.text}\n\n${hier ? `Ausschnitt aus ${datei}:\n${ausschnitt}\n\n` : ""}Was bedeutet der Fehler, und wie behebe ich ihn selbst?`,
     );
   }
 
@@ -240,7 +260,8 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
   }
 
   function taste(e: KeyboardEvent) {
-    if (!(e.ctrlKey || e.metaKey)) return;
+    // Bubbling, after the editor: the coach's own Strg+Enter („Das Wort stimmt“) wins.
+    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)) return;
     const k = e.key.toLowerCase();
     if (k === "enter" || (k === "s" && auto)) void kompiliere();
     else if (k === "s") void speicher.current?.sofort();
@@ -274,12 +295,18 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
       ];
 
   return (
-    <div className="latex-flaeche" ref={wurzel} onKeyDownCapture={taste} role="region" aria-label={`LaTeX ${projekt.aktive_datei}`}>
+    <div className="latex-flaeche" ref={wurzel} onKeyDown={taste} role="region" aria-label={`LaTeX ${projekt.aktive_datei}`}>
       <header className="latex-flaeche-kopf">
         <span className="latex-platz-titel">{projekt.aktive_datei}</span>
         <label className="klein">
           Hauptdatei{" "}
-          <select aria-label="Hauptdatei" value={haupt ?? ""} onChange={(e) => setHaupt(e.target.value)}>
+          <select aria-label="Hauptdatei" value={haupt ?? ""} onChange={(e) => {
+              setHaupt(e.target.value);
+              // The viewer reads the new main file's PDF; old result and jump belonged to the old one.
+              setErgebnis(null);
+              setSprung(null);
+              setPdfNr((n) => n + 1);
+            }}>
             {texDateien.map((d) => (
               <option key={d} value={d}>
                 {d}
@@ -298,6 +325,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
           aria-pressed={auto}
           title="Nach einer Tipp-Pause und mit Strg+S neu bauen"
           onClick={() => {
+            if (auto) clearTimeout(autoUhr.current);
             latexEinstellung.merkeAuto(!auto);
             setAuto(!auto);
           }}
@@ -391,11 +419,8 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
       </div>
       <div className="latex-coach">
         {randTeil}
-        <CoachZeile
-          {...coach.zeile}
-          {...randZeile}
-          onUeberdenken={text ? () => void (speicher.current?.sofort() ?? Promise.resolve()).then(() => coach.steuerung.ueberdenke(text.id)) : undefined}
-        />
+        {/* No „Überdenken“: it would send the raw source (preamble, environments) to the AI and could move LaTeX lines. */}
+        <CoachZeile {...coach.zeile} {...randZeile} />
       </div>
     </div>
   );

@@ -162,7 +162,8 @@ export function LatexQuelle({
         extensions: [
           lineNumbers(),
           history(),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
+          // Strg+Enter compiles (LatexArbeitsflaeche), so the editor does not take it for a blank line.
+          keymap.of([...defaultKeymap.filter((k) => k.key !== "Mod-Enter"), ...historyKeymap]),
           autocompletion({ override: [latexVorschlaege], activateOnTyping: true }),
           latexHighlight,
           EditorView.lineWrapping,

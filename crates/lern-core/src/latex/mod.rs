@@ -17,7 +17,7 @@ pub use compiler::{
 pub use gliederung::{gliederung, log_parsen, Abschnitt, LogMeldung, LogSchwere};
 pub use projekt::{
     pdf_exportieren, pfad_sicher_im_vault, projekt_anlegen, projekt_aufloesen, projekt_laden,
-    LatexProjekt, PdfExportErgebnis,
+    vorschau_pdf, LatexProjekt, PdfExportErgebnis,
 };
 pub use synctex::{PdfStelle, QuellStelle, SyncTex};
 pub use vorlagen::{alle as alle_vorlagen, erzeugen as vorlage_erzeugen, Vorlage, VorlageArt};
