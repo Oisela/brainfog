@@ -148,7 +148,7 @@ describe("BegleitStreifen", () => {
     expect(onLoesen).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps icon+text buttons inline on one line and the segmented mode choice compact", async () => {
+  it("keeps icon+text buttons inline, mode choice compact, and footer actions wrappable", async () => {
     const stil = document.createElement("style");
     stil.textContent = ["../design/tokens.css", "../design/base.css", "./liveblick.css"]
       .map((pfad) => readFileSync(resolve(import.meta.dirname, pfad), "utf8"))
@@ -166,6 +166,11 @@ describe("BegleitStreifen", () => {
       const auswahl = el.querySelector<HTMLElement>(".liveblick-streifen > .auswahl")!;
       expect(getComputedStyle(auswahl).alignSelf).toBe("flex-start");
       expect(getComputedStyle(knopf("Mikrofon")).width).toBe("30px");
+      const knoepfe = getComputedStyle(el.querySelector<HTMLElement>(".liveblick-knoepfe")!);
+      expect(knoepfe.flexWrap).toBe("wrap");
+      expect(knoepfe.justifyContent).toBe("flex-end");
+      expect(knoepfe.minWidth).toBe("0");
+      expect(knoepfe.maxWidth).toBe("100%");
     } finally {
       stil.remove();
     }
