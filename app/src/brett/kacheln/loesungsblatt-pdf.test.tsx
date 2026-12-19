@@ -135,4 +135,25 @@ describe("loesungsblatt-pdf (#1960)", () => {
     expect(seitenUmbrueche([], 1000, 100, 100)).toEqual([100, 1000]);
     expect(seitenUmbrueche([], 1000, 100, 150)).toEqual([100, 1000]);
   });
+
+  it("applies the selected style as data-loesung-stil on the print container (LB1987)", async () => {
+    const geseheneStile: (string | undefined)[] = [];
+    toCanvasMock.mockImplementation(async (node: HTMLElement, opts?: { width?: number; height?: number; pixelRatio?: number }) => {
+      geseheneStile.push(node.dataset.loesungStil);
+      const c = document.createElement("canvas");
+      const ratio = opts?.pixelRatio ?? 2;
+      c.width = (opts?.width ?? A4_BREITE) * ratio;
+      c.height = (opts?.height ?? A4_HOEHE) * ratio;
+      return c;
+    });
+
+    localStorage.clear();
+    await seitenAlsJpeg(erstelleMehrseitenBlatt());
+    await seitenAlsJpeg(erstelleMehrseitenBlatt(), "kompakt");
+    localStorage.setItem("lern.loesungsblatt.stil", "ausfuehrlich");
+    await seitenAlsJpeg(erstelleMehrseitenBlatt());
+    localStorage.clear();
+
+    expect(geseheneStile).toEqual(["standard", "kompakt", "ausfuehrlich"]);
+  });
 });
