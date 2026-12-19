@@ -44,6 +44,17 @@
 .shell.shell:has(> .reiter-links) > .hans-unten.hans-seite.hans-links {
   grid-column: 2;
 }
+/* Podcast mini player bar spans full width below the rail, main area and tutor column (0.9, A2). */
+.shell:has(> .reiter-links):has(> .podcast-mini-leiste):not(.fokus) {
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+.shell.shell:has(> .reiter-links):has(> .podcast-mini-leiste):not(.fokus) > :is(.reiter-links, .hans-unten.hans-seite) {
+  grid-row: 2 / 4;
+}
+.shell.shell:has(> .reiter-links) > .podcast-mini-leiste {
+  grid-column: 1 / -1;
+  grid-row: 4;
+}
 .reiter-links {
   grid-column: 1;
   grid-row: 2 / -1;

@@ -1,0 +1,403 @@
+.podcast-ansicht {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+  max-width: var(--zeile-max);
+  scrollbar-gutter: stable;
+}
+
+.podcast-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.podcast-kopf h2,
+.podcast-kopf h3 {
+  margin: 0;
+  font-size: var(--t-l);
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.podcast-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.podcast-leer,
+.podcast-fehler,
+.podcast-hinweis,
+.podcast-job {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  min-width: 0;
+}
+
+.podcast-fehler {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.podcast-job {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.podcast-job-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.podcast-fortschritt-balken {
+  width: 100%;
+  height: var(--s2);
+  background: var(--faint);
+  border-radius: var(--r-xs);
+  overflow: hidden;
+}
+
+.podcast-fortschritt-fuellung {
+  height: 100%;
+  background: var(--accent);
+}
+
+.podcast-liste {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.podcast-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3) var(--s2);
+  border-bottom: 1px solid var(--rule);
+  min-width: 0;
+}
+
+.podcast-zeile:hover {
+  background: var(--faint);
+}
+
+.podcast-zeile-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.podcast-zeile-titel {
+  font-size: var(--t-m);
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.podcast-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.podcast-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--s2);
+  height: calc(var(--s5) + var(--s-fein));
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+}
+
+.podcast-formular {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.podcast-feld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.podcast-label {
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.podcast-eingabe,
+.podcast-select,
+.podcast-textarea {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  padding: var(--s1) var(--s2);
+  min-width: 0;
+}
+
+.podcast-eingabe,
+.podcast-select {
+  height: var(--knopf-h);
+}
+
+.podcast-textarea {
+  min-height: var(--s16);
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.podcast-eingabe:focus-visible,
+.podcast-select:focus-visible,
+.podcast-textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.podcast-quellen-liste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  padding: var(--s2);
+  max-height: calc(var(--s16) * 4);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.podcast-quelle-zeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1);
+  font-size: var(--t-s);
+  color: var(--ink);
+  min-width: 0;
+}
+
+.podcast-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
+  gap: var(--s2);
+}
+
+.podcast-format-karte {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: var(--s1);
+  padding: var(--s3);
+  height: auto;
+  min-height: var(--s12);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.podcast-format-karte:hover {
+  background: var(--faint);
+}
+
+.podcast-format-karte[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.podcast-format-karte:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.podcast-vorschau-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  font-size: var(--t-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.podcast-kapitel-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  min-width: 0;
+}
+
+.podcast-turn-edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+
+.podcast-player-steuerung {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.podcast-slider {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.podcast-kapitel-liste {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.podcast-transkript {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--rule);
+  scrollbar-gutter: stable;
+}
+
+.podcast-turn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: var(--s1);
+  padding: var(--s3) var(--s2);
+  height: auto;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.podcast-turn:hover {
+  background: var(--faint);
+}
+
+.podcast-turn[data-aktiv="true"] {
+  background: var(--accent-soft);
+}
+
+.podcast-turn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.podcast-lesezeichen-liste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.podcast-lesezeichen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+
+.podcast-mini-leiste {
+  grid-column: 1 / -1;
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  background: var(--sheet);
+  border-top: 1px solid var(--rule);
+  color: var(--ink);
+  font-size: var(--t-s);
+  z-index: var(--z-leiste);
+  min-width: 0;
+}
+
+.podcast-mini-titel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.podcast-mini-titel strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.podcast-mini-zeit {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .podcast-mini-leiste {
+    padding: var(--s2);
+    gap: var(--s2);
+  }
+}
