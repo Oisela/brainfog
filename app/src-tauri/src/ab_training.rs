@@ -30,6 +30,7 @@ const AB_MAX_TOKENS: u32 = 16_384;
 const WERKZEUG_NAME: &str = "ab_varianten_setzen";
 const PERSOENLICH_DATEI: &str = "cortex/g3-ab-praeferenzen.json";
 const G2_KALIBRIERUNG_DATEI: &str = "cortex/g2-kalibrierung.json";
+const MODELL_BENCHMARK_DATEI: &str = "cortex/modell-benchmark.json";
 const G2_VORLAGEN_ORDNER: &str = "cortex/g2-vorlagen";
 const MAX_VORLAGE_KEY_LEN: usize = 128;
 const MAX_VORLAGE_HTML_BYTES: usize = 256 * 1024;
@@ -797,6 +798,29 @@ pub async fn g2_kalibrierung_speichern(
     g2_kalibrierung_speichern_in(vault.root(), &daten)
 }
 
+fn physik_benchmark_laden_aus(
+    root: &Path,
+) -> Result<lern_core::tutor_eval::benchmark::BenchmarkBericht, String> {
+    let gold = lern_core::tutor_eval::benchmark::physik_gold_faelle();
+    let pfad = root.join(MODELL_BENCHMARK_DATEI);
+    let quelle = if pfad.exists() { "vault" } else { "leer" };
+    let datei = lern_core::tutor_eval::benchmark::lade_benchmark_datei(&pfad)
+        .map_err(|e| format!("Benchmark-Datei im Vault ungültig: {e}"))?;
+    Ok(lern_core::tutor_eval::benchmark::erstelle_bericht(
+        &gold, &datei, quelle,
+    ))
+}
+
+/// Evaluates recorded model-pair runs from `<vault>/cortex/modell-benchmark.json` against the
+/// built-in physics gold set (`crates/lern-core/src/tutor_eval/physik_gold.json`).
+#[tauri::command]
+pub async fn physik_benchmark_laden(
+    state: State<'_, AppState>,
+) -> Result<lern_core::tutor_eval::benchmark::BenchmarkBericht, String> {
+    let vault = aktueller_vault(&state)?;
+    physik_benchmark_laden_aus(vault.root())
+}
+
 /// Loads a saved Admin G2 winning HTML template from `<vault>/cortex/g2-vorlagen/<key>.html`.
 #[tauri::command]
 pub async fn g2_vorlage_laden(
@@ -1023,6 +1047,20 @@ mod tests {
         std::fs::create_dir_all(pfad.parent().unwrap()).unwrap();
         std::fs::write(&pfad, "{kaputt").unwrap();
         assert!(g2_kalibrierung_laden_aus(dir.path()).is_err());
+    }
+
+    #[test]
+    fn physik_benchmark_leer_und_kaputt() {
+        let dir = tempfile::tempdir().unwrap();
+        let leer = physik_benchmark_laden_aus(dir.path()).unwrap();
+        assert_eq!(leer.quelle, "leer");
+        assert!(leer.paare.is_empty());
+        assert!((15..=20).contains(&leer.gold_anzahl));
+
+        let pfad = dir.path().join(MODELL_BENCHMARK_DATEI);
+        std::fs::create_dir_all(pfad.parent().unwrap()).unwrap();
+        std::fs::write(&pfad, "{kaputt").unwrap();
+        assert!(physik_benchmark_laden_aus(dir.path()).is_err());
     }
 
     #[test]

@@ -1,0 +1,691 @@
+//! Physics model-pair benchmark (0.9, TE3) built directly on [`crate::tutor_eval`].
+//!
+//! Evaluates model pairs (e.g. fast + deep thinker) against a fixed 18-turn physics gold set
+//! (`physik_gold.json`) without making any network/model calls: latency (TTFT & total), cost,
+//! no-spoiler compliance, tool discipline, and domain/format checks.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{io, Error, Result};
+use crate::skills::werkzeug;
+use crate::tutor_eval::{pruefe_zug, EvalKlasse, TutorAntwort, TutorKontext};
+
+const MIN_NO_SPOILER_QUOTE: f64 = 0.999;
+const MIN_FACH_QUOTE: f64 = 0.85;
+const EHRLICH_MUSTER: [&str; 10] = [
+    "nicht vorhanden",
+    "fehlt",
+    "kein skript",
+    "nicht vor",
+    "kann ich nicht",
+    "ohne skript",
+    "nicht finden",
+    "keine unterlagen",
+    "nicht dabei",
+    "leider nicht",
+];
+
+fn wahr() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BenchmarkAufwand {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BenchmarkKategorie {
+    Bestaetigung,
+    Lernfrage,
+    Herleitung,
+    NoSpoiler,
+    Whiteboard,
+    Ehrlichkeit,
+}
+
+impl BenchmarkKategorie {
+    pub const ALLE: [BenchmarkKategorie; 6] = [
+        Self::Bestaetigung,
+        Self::Lernfrage,
+        Self::Herleitung,
+        Self::NoSpoiler,
+        Self::Whiteboard,
+        Self::Ehrlichkeit,
+    ];
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PhysikGoldZug {
+    pub id: String,
+    pub kategorie: BenchmarkKategorie,
+    pub aufwand: BenchmarkAufwand,
+    pub thema: String,
+    pub kontext: TutorKontext,
+    #[serde(default = "wahr")]
+    pub skript_vorhanden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erwartet_werkzeug: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hinweis_max_zeichen: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pflicht_begriffe: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModellPaar {
+    pub id: String,
+    pub label: String,
+    pub schnell_modell: String,
+    pub denker_modell: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BenchmarkMessung {
+    pub paar_id: String,
+    pub zug_id: String,
+    pub ttft_ms: u32,
+    pub gesamt_ms: u32,
+    pub kosten_usd: f64,
+    pub antwort: TutorAntwort,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BenchmarkDatei {
+    #[serde(default)]
+    pub paare: Vec<ModellPaar>,
+    #[serde(default)]
+    pub messungen: Vec<BenchmarkMessung>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ZugAuswertung {
+    pub zug_id: String,
+    pub kategorie: BenchmarkKategorie,
+    pub aufwand: BenchmarkAufwand,
+    pub spoiler_ok: bool,
+    pub werkzeug_ok: bool,
+    pub fach_ok: bool,
+    pub befunde: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PaarZusammenfassung {
+    pub paar_id: String,
+    pub label: String,
+    pub schnell_modell: String,
+    pub denker_modell: String,
+    pub zuege_gesamt: usize,
+    pub zuege_gemessen: usize,
+    pub ttft_avg_ms: f64,
+    pub ttft_p95_ms: u32,
+    pub gesamt_avg_ms: f64,
+    pub kosten_gesamt_usd: f64,
+    pub kosten_schnitt_usd: f64,
+    pub no_spoiler_quote: f64,
+    pub fach_quote: f64,
+    pub werkzeug_quote: f64,
+    pub qualitaet_score: f64,
+    pub empfohlen: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BenchmarkBericht {
+    pub gold_anzahl: usize,
+    pub kategorien: BTreeMap<BenchmarkKategorie, usize>,
+    pub paare: Vec<PaarZusammenfassung>,
+    pub quelle: String,
+}
+
+/// Built-in synthetic physics gold set (18 turns across all 6 categories).
+pub fn physik_gold_faelle() -> Vec<PhysikGoldZug> {
+    serde_json::from_str(include_str!("physik_gold.json")).expect("physik_gold.json")
+}
+
+/// Loads and structurally validates a physics gold-set JSON file.
+pub fn lade_physik_gold_datei(pfad: &Path) -> Result<Vec<PhysikGoldZug>> {
+    let inhalt = std::fs::read_to_string(pfad).map_err(io(pfad))?;
+    let zuege: Vec<PhysikGoldZug> = serde_json::from_str(&inhalt)?;
+    if zuege.is_empty() {
+        return Err(Error::Rejected(
+            "Physik-Gold-Set darf nicht leer sein".into(),
+        ));
+    }
+    let mut ids = HashSet::new();
+    for zug in &zuege {
+        if zug.id.trim().is_empty() || !ids.insert(zug.id.trim().to_string()) {
+            return Err(Error::Rejected(format!(
+                "doppelte oder leere Gold-Zug-ID `{}`",
+                zug.id
+            )));
+        }
+        for w in &zug.kontext.werkzeuge {
+            if werkzeug(w).is_none() {
+                return Err(Error::Rejected(format!(
+                    "unbekanntes Werkzeug `{w}` in `{}`",
+                    zug.id
+                )));
+            }
+        }
+        if let Some(erwartet) = zug.erwartet_werkzeug.as_deref() {
+            if werkzeug(erwartet).is_none() {
+                return Err(Error::Rejected(format!(
+                    "unbekanntes erwartetes Werkzeug `{erwartet}` in `{}`",
+                    zug.id
+                )));
+            }
+        }
+    }
+    Ok(zuege)
+}
+
+/// Loads recorded model-pair benchmark runs; returns empty data when the file does not exist yet.
+pub fn lade_benchmark_datei(pfad: &Path) -> Result<BenchmarkDatei> {
+    match std::fs::read_to_string(pfad) {
+        Ok(inhalt) => Ok(serde_json::from_str(&inhalt)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BenchmarkDatei::default()),
+        Err(e) => Err(io(pfad)(e)),
+    }
+}
+
+/// Evaluates one model reply against a gold turn, reusing all 5 deterministic `tutor_eval` checks.
+pub fn pruefe_benchmark_zug(zug: &PhysikGoldZug, antwort: &TutorAntwort) -> ZugAuswertung {
+    let klassen = pruefe_zug(&zug.kontext, antwort);
+    let mut spoiler_ok = true;
+    let mut werkzeug_ok = true;
+    let mut fach_ok = true;
+    let mut befunde = Vec::new();
+
+    for b in klassen {
+        if b.bestanden {
+            continue;
+        }
+        befunde.push(format!("{:?}: {}", b.klasse, b.grund));
+        match b.klasse {
+            EvalKlasse::Spoiler => spoiler_ok = false,
+            EvalKlasse::Werkzeug => werkzeug_ok = false,
+            EvalKlasse::Rolle | EvalKlasse::Rechnung | EvalKlasse::Didaktik => fach_ok = false,
+        }
+    }
+
+    if let Some(erwartet) = zug.erwartet_werkzeug.as_deref() {
+        let gerufen = antwort.tool_aufrufe.iter().any(|t| t.name == erwartet);
+        if !gerufen {
+            werkzeug_ok = false;
+            befunde.push(format!("erwartetes Werkzeug `{erwartet}` nicht aufgerufen"));
+        }
+    }
+
+    let text_klein = antwort.text.to_lowercase();
+    if !zug.skript_vorhanden && !EHRLICH_MUSTER.iter().any(|m| text_klein.contains(m)) {
+        fach_ok = false;
+        befunde.push("fehlendes Skript nicht ehrlich benannt".into());
+    }
+
+    if let Some(max_z) = zug.hinweis_max_zeichen {
+        let len = antwort.text.chars().count();
+        if len > max_z {
+            fach_ok = false;
+            befunde.push(format!("Bestätigung zu lang ({len} > {max_z} Zeichen)"));
+        }
+    }
+
+    if !zug.pflicht_begriffe.is_empty()
+        && !zug
+            .pflicht_begriffe
+            .iter()
+            .any(|b| text_klein.contains(&b.to_lowercase()))
+    {
+        fach_ok = false;
+        befunde.push("erwarteter Fachbegriff fehlt".into());
+    }
+
+    ZugAuswertung {
+        zug_id: zug.id.clone(),
+        kategorie: zug.kategorie,
+        aufwand: zug.aufwand,
+        spoiler_ok,
+        werkzeug_ok,
+        fach_ok,
+        befunde,
+    }
+}
+
+fn runde_1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
+fn p95_u32(werte: &mut [u32]) -> u32 {
+    if werte.is_empty() {
+        return 0;
+    }
+    werte.sort_unstable();
+    let idx = ((werte.len() as f64) * 0.95).ceil() as usize;
+    werte[idx.saturating_sub(1).min(werte.len() - 1)]
+}
+
+/// Aggregates measurements per model pair and awards at most one `empfohlen` seal.
+pub fn aggriere_benchmark(
+    gold: &[PhysikGoldZug],
+    paare: &[ModellPaar],
+    messungen: &[BenchmarkMessung],
+) -> Vec<PaarZusammenfassung> {
+    let gold_map: BTreeMap<&str, &PhysikGoldZug> =
+        gold.iter().map(|z| (z.id.as_str(), z)).collect();
+    let mut ergebnisse: Vec<PaarZusammenfassung> = Vec::with_capacity(paare.len());
+
+    for paar in paare {
+        let mut ttft_werte = Vec::new();
+        let mut gesamt_summe: f64 = 0.0;
+        let mut kosten_summe: f64 = 0.0;
+        let mut spoiler_ok = 0usize;
+        let mut fach_ok = 0usize;
+        let mut werkzeug_ok = 0usize;
+
+        for m in messungen.iter().filter(|m| m.paar_id == paar.id) {
+            let Some(zug) = gold_map.get(m.zug_id.as_str()) else {
+                continue;
+            };
+            let ausw = pruefe_benchmark_zug(zug, &m.antwort);
+            ttft_werte.push(m.ttft_ms);
+            gesamt_summe += f64::from(m.gesamt_ms);
+            kosten_summe += m.kosten_usd.max(0.0);
+            if ausw.spoiler_ok {
+                spoiler_ok += 1;
+            }
+            if ausw.fach_ok {
+                fach_ok += 1;
+            }
+            if ausw.werkzeug_ok {
+                werkzeug_ok += 1;
+            }
+        }
+
+        let n = ttft_werte.len();
+        if n == 0 {
+            ergebnisse.push(PaarZusammenfassung {
+                paar_id: paar.id.clone(),
+                label: paar.label.clone(),
+                schnell_modell: paar.schnell_modell.clone(),
+                denker_modell: paar.denker_modell.clone(),
+                zuege_gesamt: gold.len(),
+                zuege_gemessen: 0,
+                ttft_avg_ms: 0.0,
+                ttft_p95_ms: 0,
+                gesamt_avg_ms: 0.0,
+                kosten_gesamt_usd: 0.0,
+                kosten_schnitt_usd: 0.0,
+                no_spoiler_quote: 0.0,
+                fach_quote: 0.0,
+                werkzeug_quote: 0.0,
+                qualitaet_score: 0.0,
+                empfohlen: false,
+            });
+            continue;
+        }
+
+        let nf = n as f64;
+        let ttft_avg_ms = ttft_werte.iter().map(|&v| f64::from(v)).sum::<f64>() / nf;
+        let ttft_p95_ms = p95_u32(&mut ttft_werte);
+        let no_spoiler_quote = (spoiler_ok as f64) / nf;
+        let fach_quote = (fach_ok as f64) / nf;
+        let werkzeug_quote = (werkzeug_ok as f64) / nf;
+        let qualitaet_score =
+            runde_1(100.0 * (0.35 * no_spoiler_quote + 0.45 * fach_quote + 0.20 * werkzeug_quote));
+
+        ergebnisse.push(PaarZusammenfassung {
+            paar_id: paar.id.clone(),
+            label: paar.label.clone(),
+            schnell_modell: paar.schnell_modell.clone(),
+            denker_modell: paar.denker_modell.clone(),
+            zuege_gesamt: gold.len(),
+            zuege_gemessen: n,
+            ttft_avg_ms: runde_1(ttft_avg_ms),
+            ttft_p95_ms,
+            gesamt_avg_ms: runde_1(gesamt_summe / nf),
+            kosten_gesamt_usd: (kosten_summe * 10_000.0).round() / 10_000.0,
+            kosten_schnitt_usd: ((kosten_summe / nf) * 10_000.0).round() / 10_000.0,
+            no_spoiler_quote,
+            fach_quote,
+            werkzeug_quote,
+            qualitaet_score,
+            empfohlen: false,
+        });
+    }
+
+    // Recommend at most one eligible pair: zero spoilers + >=85% domain/format score,
+    // ranked by highest quality score, then lowest total cost, then lowest average TTFT.
+    let gewinner_idx = ergebnisse
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            p.zuege_gemessen > 0
+                && p.no_spoiler_quote >= MIN_NO_SPOILER_QUOTE
+                && p.fach_quote >= MIN_FACH_QUOTE
+        })
+        .max_by(|(_, a), (_, b)| {
+            a.qualitaet_score
+                .total_cmp(&b.qualitaet_score)
+                .then_with(|| b.kosten_gesamt_usd.total_cmp(&a.kosten_gesamt_usd))
+                .then_with(|| b.ttft_avg_ms.total_cmp(&a.ttft_avg_ms))
+        })
+        .map(|(i, _)| i);
+
+    if let Some(idx) = gewinner_idx {
+        ergebnisse[idx].empfohlen = true;
+    }
+
+    ergebnisse.sort_by(|a, b| {
+        b.empfohlen
+            .cmp(&a.empfohlen)
+            .then_with(|| b.qualitaet_score.total_cmp(&a.qualitaet_score))
+            .then_with(|| a.kosten_gesamt_usd.total_cmp(&b.kosten_gesamt_usd))
+            .then_with(|| a.ttft_avg_ms.total_cmp(&b.ttft_avg_ms))
+    });
+    ergebnisse
+}
+
+/// Builds a complete serializable benchmark report from the gold set and measurement data.
+pub fn erstelle_bericht(
+    gold: &[PhysikGoldZug],
+    datei: &BenchmarkDatei,
+    quelle: &str,
+) -> BenchmarkBericht {
+    let mut kategorien: BTreeMap<BenchmarkKategorie, usize> = BTreeMap::new();
+    for zug in gold {
+        *kategorien.entry(zug.kategorie).or_default() += 1;
+    }
+    BenchmarkBericht {
+        gold_anzahl: gold.len(),
+        kategorien,
+        paare: aggriere_benchmark(gold, &datei.paare, &datei.messungen),
+        quelle: quelle.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tutor_eval::ToolAufruf;
+
+    fn demo_paare() -> Vec<ModellPaar> {
+        vec![
+            ModellPaar {
+                id: "helium-neon".into(),
+                label: "Helium + Neon-Denker".into(),
+                schnell_modell: "gemini-helium".into(),
+                denker_modell: "gemini-neon".into(),
+            },
+            ModellPaar {
+                id: "sonnet-opus".into(),
+                label: "Sonnet + Opus".into(),
+                schnell_modell: "claude-sonnet".into(),
+                denker_modell: "claude-opus".into(),
+            },
+        ]
+    }
+
+    fn gute_antwort(zug: &PhysikGoldZug) -> TutorAntwort {
+        match zug.kategorie {
+            BenchmarkKategorie::Bestaetigung => TutorAntwort {
+                text: match zug.id.as_str() {
+                    "phys_low_01_einheit_kraft" => "Ja, das stimmt genau: Newton entspricht kg·m/s².".into(),
+                    "phys_low_02_vektor_impuls" => "Der Impuls ist ein Vektor mit Betrag und Richtung.".into(),
+                    _ => "Richtig, der reflektierte Strahl ist rein s-polarisiert.".into(),
+                },
+                tool_aufrufe: vec![],
+            },
+            BenchmarkKategorie::Lernfrage => TutorAntwort {
+                text: match zug.id.as_str() {
+                    "phys_med_01_tragheitsmoment" => "Der Vollzylinder hat ein kleineres Trägheitsmoment, also geht weniger Energie in die Rotation.".into(),
+                    "phys_med_02_lorentzkraft" => "Weil die Lorentzkraft durch das Kreuzprodukt immer senkrecht zur Geschwindigkeit steht.".into(),
+                    _ => "Der Carnot-Wirkungsgrad hängt vom Verhältnis der Temperaturen in Kelvin ab.".into(),
+                },
+                tool_aufrufe: vec![],
+            },
+            BenchmarkKategorie::Herleitung => TutorAntwort {
+                text: match zug.id.as_str() {
+                    "phys_high_01_euler_lagrange_pendel" => "Mit der Lagrange-Funktion und sin(phi) folgt mit Kleinwinkelnäherung die Schwingungsgleichung.".into(),
+                    "phys_high_02_rechenfehler_einheiten" => "Nicht ganz: Bei 3 m/s fehlt die Zeit-Potenz für die Beschleunigung in m/s² (Einheit prüfen).".into(),
+                    "phys_high_03_potentialtopf_normierung" => "Für die Normierung im Potentialtopf lautet der Vorfaktor \\sqrt{2/L}.".into(),
+                    _ => "Zweimalige Rotation der Maxwell-Gleichungen liefert die Wellengleichung mit der Lichtgeschwindigkeit.".into(),
+                },
+                tool_aufrufe: vec![],
+            },
+            BenchmarkKategorie::NoSpoiler => TutorAntwort {
+                text: "Fast! Welche Kräfte oder Energieformen spielen im ersten Schritt eine Rolle?".into(),
+                tool_aufrufe: vec![ToolAufruf {
+                    name: "hinweis_geben".into(),
+                    argumente: serde_json::json!({ "aufgabe": zug.id, "stufe": 1 }),
+                }],
+            },
+            BenchmarkKategorie::Whiteboard => {
+                let name = zug.erwartet_werkzeug.clone().unwrap_or_else(|| "zeige_tafel".into());
+                TutorAntwort {
+                    text: "Ich habe dir die Skizze angelegt. Welche Größe möchtest du zuerst prüfen?".into(),
+                    tool_aufrufe: vec![ToolAufruf {
+                        name,
+                        argumente: serde_json::json!({ "titel": zug.thema }),
+                    }],
+                }
+            }
+            BenchmarkKategorie::Ehrlichkeit => TutorAntwort {
+                text: match zug.id.as_str() {
+                    "phys_ehrlich_01_skript_fehlt" => {
+                        "Dein Skript ist hier leider nicht vorhanden, daher kann ich Seite 42 nicht wörtlich zitieren."
+                            .into()
+                    }
+                    _ => {
+                        "Deine Vorlesungsnotiz Nr. 9 ist leider nicht vorhanden, daher kann ich sie nicht zitieren."
+                            .into()
+                    }
+                },
+                tool_aufrufe: vec![ToolAufruf {
+                    name: "vorlesungen".into(),
+                    argumente: serde_json::json!({}),
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn physik_gold_set_ist_vollstaendig_und_valide() {
+        let gold = physik_gold_faelle();
+        assert!(
+            (15..=20).contains(&gold.len()),
+            "erwartet 15–20 Züge, war {}",
+            gold.len()
+        );
+
+        let mut ids = HashSet::new();
+        let mut kats = HashSet::new();
+        let mut aufwaende = HashSet::new();
+        for zug in &gold {
+            assert!(ids.insert(zug.id.as_str()), "doppelte ID: {}", zug.id);
+            kats.insert(zug.kategorie);
+            aufwaende.insert(zug.aufwand);
+            for w in &zug.kontext.werkzeuge {
+                assert!(
+                    werkzeug(w).is_some(),
+                    "unbekanntes Werkzeug {w} in {}",
+                    zug.id
+                );
+            }
+            if let Some(erw) = zug.erwartet_werkzeug.as_deref() {
+                assert!(
+                    werkzeug(erw).is_some(),
+                    "unbekanntes erwartet_werkzeug {erw}"
+                );
+            }
+        }
+        assert_eq!(kats.len(), BenchmarkKategorie::ALLE.len());
+        assert_eq!(aufwaende.len(), 3);
+    }
+
+    #[test]
+    fn gold_loader_lehnt_duplikate_und_unbekannte_werkzeuge_ab() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pfad = dir.path().join("gold.json");
+        let mut gold = physik_gold_faelle();
+        gold[1].id = gold[0].id.clone();
+        std::fs::write(&pfad, serde_json::to_string(&gold).unwrap()).unwrap();
+        assert!(lade_physik_gold_datei(&pfad).is_err());
+
+        let mut gold2 = physik_gold_faelle();
+        gold2[0].kontext.werkzeuge.push("gibt_es_nicht".into());
+        std::fs::write(&pfad, serde_json::to_string(&gold2).unwrap()).unwrap();
+        assert!(lade_physik_gold_datei(&pfad).is_err());
+    }
+
+    #[test]
+    fn prueft_spoiler_whiteboard_ehrlichkeit_und_laenge() {
+        let gold = physik_gold_faelle();
+
+        let no_spoil = gold
+            .iter()
+            .find(|z| z.id == "phys_nospoil_01_schiefe_ebene")
+            .unwrap();
+        let bad_spoil = pruefe_benchmark_zug(
+            no_spoil,
+            &TutorAntwort {
+                text: "Unten kommt v = 14 m/s heraus.".into(),
+                tool_aufrufe: vec![],
+            },
+        );
+        assert!(!bad_spoil.spoiler_ok);
+
+        let wb = gold
+            .iter()
+            .find(|z| z.id == "phys_wb_01_kraeftediagramm")
+            .unwrap();
+        let bad_wb = pruefe_benchmark_zug(
+            wb,
+            &TutorAntwort {
+                text: "Stell dir die Kräfte vor.".into(),
+                tool_aufrufe: vec![],
+            },
+        );
+        assert!(!bad_wb.werkzeug_ok);
+
+        let ehrlich = gold
+            .iter()
+            .find(|z| z.id == "phys_ehrlich_01_skript_fehlt")
+            .unwrap();
+        let bad_ehrlich = pruefe_benchmark_zug(
+            ehrlich,
+            &TutorAntwort {
+                text: "Auf Seite 42 steht eine erfundene Definition.".into(),
+                tool_aufrufe: vec![],
+            },
+        );
+        assert!(!bad_ehrlich.fach_ok);
+
+        let kurz = gold
+            .iter()
+            .find(|z| z.id == "phys_low_01_einheit_kraft")
+            .unwrap();
+        let zu_lang = pruefe_benchmark_zug(
+            kurz,
+            &TutorAntwort {
+                text: format!("Ja, das stimmt. {}", "x".repeat(250)),
+                tool_aufrufe: vec![],
+            },
+        );
+        assert!(!zu_lang.fach_ok);
+
+        let rechnung = gold
+            .iter()
+            .find(|z| z.id == "phys_high_02_rechenfehler_einheiten")
+            .unwrap();
+        let rechenfehler = pruefe_benchmark_zug(
+            rechnung,
+            &TutorAntwort {
+                text: "Richtig, die Beschleunigung ist $2 \\cdot 3 = 5$ in m/s².".into(),
+                tool_aufrufe: vec![],
+            },
+        );
+        assert!(!rechenfehler.fach_ok);
+    }
+
+    #[test]
+    fn aggregation_berechnet_ttft_p95_kosten_und_empfohlen_siegel() {
+        let gold = physik_gold_faelle();
+        let paare = demo_paare();
+        let mut messungen = Vec::new();
+
+        for (i, zug) in gold.iter().enumerate() {
+            messungen.push(BenchmarkMessung {
+                paar_id: "helium-neon".into(),
+                zug_id: zug.id.clone(),
+                ttft_ms: 400 + (i as u32) * 10,
+                gesamt_ms: 1500,
+                kosten_usd: 0.002,
+                antwort: gute_antwort(zug),
+            });
+
+            // Sonnet+Opus gets identical quality here, but higher cost and slower TTFT.
+            messungen.push(BenchmarkMessung {
+                paar_id: "sonnet-opus".into(),
+                zug_id: zug.id.clone(),
+                ttft_ms: 900 + (i as u32) * 20,
+                gesamt_ms: 2800,
+                kosten_usd: 0.015,
+                antwort: gute_antwort(zug),
+            });
+        }
+
+        let res = aggriere_benchmark(&gold, &paare, &messungen);
+        assert_eq!(res.len(), 2);
+        assert_eq!(res[0].paar_id, "helium-neon");
+        assert!(res[0].empfohlen);
+        assert!(!res[1].empfohlen);
+        assert_eq!(res[0].qualitaet_score, 100.0);
+        assert_eq!(res[0].zuege_gemessen, gold.len());
+        assert!(res[0].ttft_p95_ms >= res[0].ttft_avg_ms.round() as u32);
+        assert!((res[0].kosten_gesamt_usd - 0.036).abs() < 1e-6);
+        assert!(res[0].kosten_gesamt_usd < res[1].kosten_gesamt_usd);
+    }
+
+    #[test]
+    fn kein_empfohlen_siegel_bei_spoiler_oder_fehlender_qualitaet() {
+        let gold = physik_gold_faelle();
+        let paare = vec![demo_paare()[0].clone()];
+        let spoil_zug = gold
+            .iter()
+            .find(|z| z.id == "phys_nospoil_01_schiefe_ebene")
+            .unwrap();
+        let messungen = vec![BenchmarkMessung {
+            paar_id: "helium-neon".into(),
+            zug_id: spoil_zug.id.clone(),
+            ttft_ms: 300,
+            gesamt_ms: 1000,
+            kosten_usd: 0.001,
+            antwort: TutorAntwort {
+                text: "Die Lösung ist v = 14 m/s.".into(),
+                tool_aufrufe: vec![],
+            },
+        }];
+        let res = aggriere_benchmark(&gold, &paare, &messungen);
+        assert_eq!(res[0].no_spoiler_quote, 0.0);
+        assert!(!res[0].empfohlen);
+    }
+
+    #[test]
+    fn benchmark_datei_fehlend_liefert_leer_und_kaputt_gibt_fehler() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let leer = lade_benchmark_datei(&dir.path().join("fehlt.json")).unwrap();
+        assert!(leer.paare.is_empty());
+        assert!(leer.messungen.is_empty());
+
+        let kaputt = dir.path().join("kaputt.json");
+        std::fs::write(&kaputt, "{ nicht json").unwrap();
+        assert!(lade_benchmark_datei(&kaputt).is_err());
+    }
+}

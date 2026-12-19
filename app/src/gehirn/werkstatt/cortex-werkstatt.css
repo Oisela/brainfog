@@ -601,6 +601,23 @@
   background: var(--faint);
 }
 
+.cw-bench-paar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.cw-bench-zahl {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cw-bench-empfohlen {
+  background: var(--accent-soft);
+}
+
 .cw-assembler-form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
