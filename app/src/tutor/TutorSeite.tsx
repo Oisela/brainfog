@@ -92,14 +92,19 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   } | null>(null);
   useEffect(() => {
     if (!brett?.brett) return;
-    const alt = arbeitsort.lese()?.whiteboard;
-    if (alt?.id === brett.brett) return;
-    arbeitsort.aktualisiere({ whiteboard: { id: brett.brett, x: 0, y: 0, k: 1 } });
+    const alt = arbeitsort.lese();
+    const lektionPasst = alt?.lektion?.id === brett.brett;
+    if (alt?.whiteboard?.id === brett.brett && (!alt?.lektion || lektionPasst)) return;
+    arbeitsort.aktualisiere({
+      whiteboard: { id: brett.brett, x: 0, y: 0, k: 1 },
+      ...(lektionPasst ? {} : { lektion: null }),
+    });
   }, [brett?.brett]);
   useEffect(() => {
     if (brett) return;
     let aktiv = true;
     const gemerkt = arbeitsort.sollWiederherstellen("tutor") ? arbeitsort.lese() : null;
+    const warStartRestore = gemerkt ? arbeitsort.istStartWiederherstellung("tutor") : false;
     const gesuchteId = gemerkt?.lektion?.id ?? gemerkt?.whiteboard?.id ?? null;
     if (gemerkt) arbeitsort.markiereWiederhergestellt("tutor");
     whiteboardsListe()
@@ -109,7 +114,9 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
           const gefunden = liste.find((w) => w.id === gesuchteId);
           if (gefunden) {
             void oeffneGespeichertesBrett(gefunden).then(() => {
-              if (!aktiv || !gemerkt?.lektion || gemerkt.lektion.id !== gefunden.id) return;
+              // Do not gate on `aktiv`: oeffneGespeichertesBrett sets tutorBrett synchronously, which triggers effect cleanup.
+              if (tutorBrett.zustand()?.brett !== gefunden.id) return;
+              if (!gemerkt?.lektion || gemerkt.lektion.id !== gefunden.id) return;
               const { modus, schritt } = gemerkt.lektion;
               if (modus === "uebung" && typeof schritt === "number") {
                 strukturBus.setzeAufgabe(schritt);
@@ -121,7 +128,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
           }
           arbeitsort.verwerfeWhiteboard();
           arbeitsort.verwerfeLektion();
-          arbeitsort.rueckfallAufHeute();
+          if (warStartRestore) arbeitsort.rueckfallAufHeute();
           return;
         }
         const sortiert = [...liste].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt));

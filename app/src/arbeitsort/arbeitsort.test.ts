@@ -250,4 +250,61 @@ describe("erzeugeArbeitsortSpeicher", () => {
     expect(ao.startAnsicht("heute")).toBe("heute");
     expect(ao.tutorEntwurf()).toBe("");
   });
+
+  it("distinguishes startup restore from later manual view switches", () => {
+    const s = memSpeicher();
+    const ao = erzeugeArbeitsortSpeicher({ speicher: s });
+    ao.setzeVault("/v");
+    s.schreib(ARBEITSORT_KEY, JSON.stringify({ schema: ARBEITSORT_SCHEMA, zeit: 1, vaultRoot: "/v", ansicht: "heute" }));
+    expect(ao.startAnsicht("heute")).toBe("heute");
+    expect(ao.istStartWiederherstellung("datei")).toBe(false);
+    expect(ao.istStartWiederherstellung("tutor")).toBe(false);
+
+    s.schreib(ARBEITSORT_KEY, JSON.stringify({ schema: ARBEITSORT_SCHEMA, zeit: 2, vaultRoot: "/v", ansicht: "tutor" }));
+    expect(ao.startAnsicht("heute")).toBe("tutor");
+    expect(ao.istStartWiederherstellung("tutor")).toBe(true);
+    expect(ao.istStartWiederherstellung("datei")).toBe(false);
+  });
+
+  it("sofortSpeichern skips writing an empty snapshot and clears stale lektion when live snapshot reports null", () => {
+    const s = memSpeicher();
+    let live: { whiteboard: { id: string; x: number; y: number; k: number } | null; lektion: { id: string; modus: string; schritt: number } | null } = {
+      whiteboard: null,
+      lektion: null,
+    };
+    const ao = erzeugeArbeitsortSpeicher({ speicher: s, liveSnapshot: () => live });
+    ao.setzeVault("/v");
+
+    ao.sofortSpeichern();
+    expect(s.lies(ARBEITSORT_KEY)).toBeNull();
+
+    live = {
+      whiteboard: { id: "wb-1", x: 0, y: 0, k: 1 },
+      lektion: { id: "wb-1", modus: "lektion", schritt: 2 },
+    };
+    ao.aktualisiere({ ansicht: "tutor" });
+    ao.sofortSpeichern();
+    expect(parseArbeitsort(s.lies(ARBEITSORT_KEY), "/v")?.lektion?.id).toBe("wb-1");
+
+    // Switching to a free board closes strukturBus (lektion: null).
+    live = { whiteboard: { id: "wb-2", x: 0, y: 0, k: 1 }, lektion: null };
+    ao.sofortSpeichern();
+    const nachWechsel = parseArbeitsort(s.lies(ARBEITSORT_KEY), "/v");
+    expect(nachWechsel?.whiteboard?.id).toBe("wb-2");
+    expect(nachWechsel?.lektion).toBeNull();
+  });
+
+  it("clears tutor.entwurf even when other tutor fields like chatId or offen exist", () => {
+    const s = memSpeicher();
+    const ao = erzeugeArbeitsortSpeicher({ speicher: s });
+    ao.setzeVault("/v");
+    ao.aktualisiere({ ansicht: "dateien", tutor: { offen: true, chatId: "s-1", entwurf: "/" } });
+    ao.sofortSpeichern();
+    expect(ao.tutorEntwurf()).toBe("/");
+
+    ao.setzeTutorEntwurf("");
+    ao.sofortSpeichern();
+    expect(ao.tutorEntwurf()).toBe("");
+    expect(parseArbeitsort(s.lies(ARBEITSORT_KEY), "/v")?.tutor).toEqual({ offen: true, chatId: "s-1" });
+  });
 });

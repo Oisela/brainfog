@@ -333,12 +333,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const spalteZu = zuWert ? zuWert === "1" : standardTutorZu;
   const klappeSpalte = (zu: boolean) => {
     schreib(zuKey, zu ? "1" : "0");
-    arbeitsort.setzeTutorOffen(!zu);
     zuNeu((n) => n + 1);
   };
-  useEffect(() => {
-    arbeitsort.setzeTutorOffen(!spalteZu);
-  }, [spalteZu]);
   // Where the tutor stands, kept per page (3. 12.): right column by default (NO1b), or below/left.
   const vorlesenAktiv = useSyncExternalStore(
     leiste.abonniere,

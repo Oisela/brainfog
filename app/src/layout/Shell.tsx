@@ -165,8 +165,8 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
     setzeKontext({ ansicht: z.ansicht });
     ansichtStand.setze(z.ansicht);
     meldeAnsicht(z.ansicht);
-    if (!erststart) arbeitsort.aktualisiere({ ansicht: z.ansicht });
-  }, [z.ansicht, erststart]);
+    arbeitsort.aktualisiere({ ansicht: z.ansicht });
+  }, [z.ansicht]);
   useEffect(beobachteTutorWartet, []);
 
   // Removing the button that had focus would drop it to <body>; move it explicitly.

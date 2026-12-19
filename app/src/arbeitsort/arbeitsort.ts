@@ -192,15 +192,8 @@ function standardLiveSnapshot(basis: Arbeitsort | null): Partial<Pick<Arbeitsort
   const ergebnis: Partial<Pick<Arbeitsort, "whiteboard" | "lektion" | "tutor">> = {};
 
   const brett = tutorBrett.zustand();
-  if (brett?.brett) {
-    const el = typeof document !== "undefined" ? document.querySelector(".brett-welt") : null;
-    const alt = basis?.whiteboard?.id === brett.brett ? basis.whiteboard : null;
-    const kam = liesTransform(el) ?? (alt ? { x: alt.x, y: alt.y, k: alt.k } : { x: 0, y: 0, k: 1 });
-    ergebnis.whiteboard = { id: brett.brett, ...kam };
-  }
-
   const s = strukturBus.stand();
-  if (s.modus && s.modus !== "chat" && s.brettId) {
+  if (s.modus && s.modus !== "chat" && s.brettId && (!brett?.brett || s.brettId === brett.brett)) {
     const schritt = s.modus === "uebung" ? s.aufgabeIdx : s.kapitelIdx;
     ergebnis.lektion = {
       id: s.brettId,
@@ -208,6 +201,13 @@ function standardLiveSnapshot(basis: Arbeitsort | null): Partial<Pick<Arbeitsort
       ...(endlich(schritt) && schritt >= 0 ? { schritt } : {}),
       ...(s.titel ? { titel: s.titel } : {}),
     };
+  }
+  if (brett?.brett) {
+    const el = typeof document !== "undefined" ? document.querySelector(".brett-welt") : null;
+    const alt = basis?.whiteboard?.id === brett.brett ? basis.whiteboard : null;
+    const kam = liesTransform(el) ?? (alt ? { x: alt.x, y: alt.y, k: alt.k } : { x: 0, y: 0, k: 1 });
+    ergebnis.whiteboard = { id: brett.brett, ...kam };
+    if (ergebnis.lektion === undefined) ergebnis.lektion = null;
   }
 
   const chatId = lies(TUTOR_SITZUNG_KEY);
@@ -223,6 +223,7 @@ export function erzeugeArbeitsortSpeicher(opts: ArbeitsortOptionen = {}) {
   const liveSnapshot = opts.liveSnapshot;
 
   let vaultRoot: string | null = null;
+  let startZiel: AnsichtId | null = null;
   /** Pending unsaved patch merged while the trailing throttle timer waits. */
   let wartend: Arbeitsort | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -307,7 +308,14 @@ export function erzeugeArbeitsortSpeicher(opts: ArbeitsortOptionen = {}) {
     },
 
     startAnsicht(fallback: AnsichtId = "heute"): AnsichtId {
-      return leseGespeichert()?.ansicht ?? fallback;
+      const ziel = leseGespeichert()?.ansicht ?? fallback;
+      startZiel = ziel;
+      return ziel;
+    },
+
+    istStartWiederherstellung(bereich: WiederherstellBereich): boolean {
+      const ziel = startZiel ?? leseGespeichert()?.ansicht;
+      return ziel === (bereich === "datei" ? "dateien" : "tutor");
     },
 
     dateiOrtFuer(kennung?: string, pfad?: string): DateiOrt | null {
@@ -369,19 +377,7 @@ export function erzeugeArbeitsortSpeicher(opts: ArbeitsortOptionen = {}) {
       const sauber = entwurf.slice(0, MAX_ENTWURF);
       const basis = leseBasis();
       if (!basis && !sauber) return;
-      const tutorAlt = basis?.tutor ?? {};
-      const tutorNeu: TutorOrt = { ...tutorAlt };
-      if (sauber) tutorNeu.entwurf = sauber;
-      else delete tutorNeu.entwurf;
-      planeSchreiben(fuehreZusammen({ tutor: Object.keys(tutorNeu).length > 0 ? tutorNeu : null }));
-    },
-
-    setzeTutorOffen(offen: boolean) {
-      planeSchreiben(fuehreZusammen({ tutor: { offen } }));
-    },
-
-    setzeTutorChatId(chatId: string | null) {
-      planeSchreiben(fuehreZusammen({ tutor: { chatId } }));
+      planeSchreiben(fuehreZusammen({ tutor: { entwurf: sauber } }));
     },
 
     verwerfeDatei() {
@@ -404,9 +400,15 @@ export function erzeugeArbeitsortSpeicher(opts: ArbeitsortOptionen = {}) {
 
     /** Flushes pending throttled changes and live DOM/store state synchronously (call right before `relaunch()`). */
     sofortSpeichern() {
-      const live = liveSnapshot?.(leseBasis()) ?? {};
-      const hatLive = Object.keys(live).length > 0;
-      if (!wartend && !hatLive) return;
+      const alt = leseBasis();
+      const live = liveSnapshot?.(alt) ?? {};
+      const hatNeu =
+        (live.whiteboard !== undefined && JSON.stringify(alt?.whiteboard ?? null) !== JSON.stringify(live.whiteboard)) ||
+        (live.lektion !== undefined && JSON.stringify(alt?.lektion ?? null) !== JSON.stringify(live.lektion)) ||
+        (live.tutor !== undefined &&
+          live.tutor !== null &&
+          Object.entries(live.tutor).some(([k, v]) => (alt?.tutor as Record<string, unknown> | undefined)?.[k] !== v));
+      if (!wartend && !hatNeu) return;
       const basis = fuehreZusammen(live);
       schreibeJetzt(basis);
     },
@@ -417,6 +419,7 @@ export function erzeugeArbeitsortSpeicher(opts: ArbeitsortOptionen = {}) {
         timer = null;
       }
       wartend = null;
+      startZiel = null;
       hatGeschrieben = false;
       wiederhergestellt.clear();
       speicher.loesche(ARBEITSORT_KEY);
@@ -445,6 +448,7 @@ export function erzeugeArbeitsortSpeicher(opts: ArbeitsortOptionen = {}) {
         timer = null;
       }
       wartend = null;
+      startZiel = null;
       hatGeschrieben = false;
       wiederhergestellt.clear();
     },

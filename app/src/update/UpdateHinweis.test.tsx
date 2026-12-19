@@ -66,11 +66,13 @@ describe("UpdateHinweis", () => {
     expect(updateSichern).toHaveBeenCalledWith("0.5.0");
     expect(check).toHaveBeenCalledWith({ timeout: 30_000 });
     expect(install).toHaveBeenCalledWith(undefined, { timeout: 900_000 });
-    expect(flushSpy).toHaveBeenCalledOnce();
+    expect(flushSpy).toHaveBeenCalledTimes(2);
     expect(relaunch).toHaveBeenCalledOnce();
     expect(linkOeffnen).not.toHaveBeenCalled();
     expect(vi.mocked(updateSichern).mock.invocationCallOrder[0]).toBeLessThan(install.mock.invocationCallOrder[0]);
-    expect(flushSpy.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(relaunch).mock.invocationCallOrder[0]);
+    expect(flushSpy.mock.invocationCallOrder[0]).toBeLessThan(install.mock.invocationCallOrder[0]);
+    expect(flushSpy.mock.invocationCallOrder[1]).toBeGreaterThan(install.mock.invocationCallOrder[0]);
+    expect(flushSpy.mock.invocationCallOrder[1]).toBeLessThan(vi.mocked(relaunch).mock.invocationCallOrder[0]);
     flushSpy.mockRestore();
   });
 

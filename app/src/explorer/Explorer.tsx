@@ -158,6 +158,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [langsam, setLangsam] = useState(false);
   const [start] = useState(gemerkt);
   const ausArbeitsortRef = useRef(false);
+  const startRestoreRef = useRef(false);
   const [auf, setAuf] = useState<Set<string>>(() => new Set(start.auf));
   const [offen, setOffen] = useState(() => {
     const o = start.offen;
@@ -170,6 +171,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       const d = arbeitsort.lese()?.datei;
       if (d) {
         ausArbeitsortRef.current = true;
+        startRestoreRef.current = arbeitsort.istStartWiederherstellung("datei");
         const frisch = gecacht?.baeume[d.vault]?.dateien.find((x) => x.kennung === d.kennung);
         return { vault: d.vault, datei: frisch ?? { ...ohnePfad(d.kennung), pfad: d.pfad ?? "" } };
       }
@@ -178,6 +180,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   });
   const inhaltRef = useRef<HTMLDivElement>(null);
   const scrollWiederhergestelltRef = useRef<string | null>(null);
+  const wiederherstellungAktivRef = useRef<string | null>(null);
   const { geheZu } = useNavigation();
   // Where the three symbols at the top create something: the folder clicked last.
   const [hier, setHier] = useState(start.hier);
@@ -236,12 +239,46 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
 
   useEffect(() => {
     if (!offen || endung(offen.datei.pfad) === "pdf") return;
-    if (scrollWiederhergestelltRef.current === offen.datei.kennung) return;
-    const gemerktOrt = arbeitsort.dateiOrtFuer(offen.datei.kennung, offen.datei.pfad);
-    if (!gemerktOrt?.scrollTop) return;
-    scrollWiederhergestelltRef.current = offen.datei.kennung;
+    const kennung = offen.datei.kennung;
+    if (scrollWiederhergestelltRef.current === kennung) return;
+    const ziel = arbeitsort.dateiOrtFuer(kennung, offen.datei.pfad)?.scrollTop;
     const el = inhaltRef.current;
-    if (el) el.scrollTop = gemerktOrt.scrollTop;
+    if (!ziel || !el) {
+      scrollWiederhergestelltRef.current = kennung;
+      return;
+    }
+    let fertig = false;
+    const aufraeumen = () => {
+      wiederherstellungAktivRef.current = null;
+      mo.disconnect();
+      ro?.disconnect();
+      for (const ev of ["wheel", "touchstart", "pointerdown", "keydown"] as const) {
+        el.removeEventListener(ev, beende);
+      }
+    };
+    const beende = () => {
+      if (fertig) return;
+      fertig = true;
+      scrollWiederhergestelltRef.current = kennung;
+      aufraeumen();
+    };
+    const versuche = () => {
+      if (fertig) return;
+      if (ro && el.firstElementChild) ro.observe(el.firstElementChild);
+      el.scrollTop = ziel;
+      if (el.scrollTop >= ziel - 1) beende();
+    };
+    wiederherstellungAktivRef.current = kennung;
+    const mo = new MutationObserver(versuche);
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(versuche) : null;
+    for (const ev of ["wheel", "touchstart", "pointerdown", "keydown"] as const) {
+      el.addEventListener(ev, beende, { passive: true });
+    }
+    versuche();
+    return () => {
+      if (!fertig) aufraeumen();
+    };
   }, [offen]);
 
   const ladeNr = useRef(0);
@@ -273,13 +310,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       if (!o || (nurVault && o.vault !== nurVault)) return o;
       const frisch = neuBaeume[o.vault]?.dateien.find((d) => d.kennung === o.datei.kennung);
       if (!frisch || !frisch.da) {
-        const warWiederherstellung = ausArbeitsortRef.current;
+        const warStartRestore = ausArbeitsortRef.current && startRestoreRef.current;
         ausArbeitsortRef.current = false;
+        startRestoreRef.current = false;
         arbeitsort.verwerfeDatei();
-        if (warWiederherstellung) arbeitsort.rueckfallAufHeute();
+        if (warStartRestore) arbeitsort.rueckfallAufHeute();
         return null;
       }
       ausArbeitsortRef.current = false;
+      startRestoreRef.current = false;
       return gleichJson(frisch, o.datei) ? o : { vault: o.vault, datei: frisch };
     });
   }, []);
@@ -1128,6 +1167,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           cortex={datei.cortex ?? undefined}
           onFehler={setAnzeigeFehler}
           kopf={kopf}
+          arbeitsortMerken
         />
       );
     }
@@ -1340,7 +1380,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         ref={inhaltRef}
         className="explorer-inhalt"
         onScroll={(e) => {
-          if (offen && endung(offen.datei.pfad) !== "pdf") {
+          if (offen && endung(offen.datei.pfad) !== "pdf" && wiederherstellungAktivRef.current !== offen.datei.kennung) {
             arbeitsort.aktualisiereScroll(e.currentTarget.scrollTop);
           }
         }}
