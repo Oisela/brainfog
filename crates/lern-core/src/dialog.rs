@@ -627,7 +627,11 @@ fn ist_meta_abschluss(bisher: &str, neu: &str) -> bool {
     let mut b_norm: Option<String> = None;
     let mut hat_abschluss = false;
     for teil in teile {
-        if ist_abschluss_satz(teil) {
+        if ist_abschluss_satz(teil)
+            || teil.split_once(':').is_some_and(|(links, rechts)| {
+                ist_abschluss_satz(links) && ist_abschluss_zusatz(rechts)
+            })
+        {
             hat_abschluss = true;
         } else {
             let norm = b_norm.get_or_insert_with(|| formel_norm(bisher));
@@ -677,6 +681,7 @@ fn ist_abschluss_satz(teil: &str) -> bool {
         "nichts mehr fehlt",
         "das wars",
         "das war's",
+        "das war es",
         "das war alles",
         "das wäre alles",
         "das ist alles",
@@ -739,6 +744,44 @@ fn ist_abschluss_satz(teil: &str) -> bool {
         k = k.trim_end().to_string();
     }
     ABSCHLUSS.contains(&k.as_str())
+}
+
+/// Board/tile wrap-up clause after a leading closing phrase and colon (`"Das war es: ... auf dem Brett."`).
+/// Allows formulas already placed on the board even when absent from `bisher` (e.g. below an open question).
+fn ist_abschluss_zusatz(teil: &str) -> bool {
+    const ORTE: &[&str] = &[
+        "auf dem brett",
+        "aufs brett",
+        "am brett",
+        "auf der kachel",
+        "in der kachel",
+        "auf dem whiteboard",
+        "auf der tafel",
+        "die kachel",
+        "die neue kachel",
+        "das whiteboard",
+        "die tafel",
+    ];
+    const ANFAENGE: &[&str] = &[
+        "sie zeigt",
+        "sie enthält",
+        "sie fasst",
+        "dort findest du",
+        "darin siehst du",
+    ];
+    if ist_abschluss_satz(teil) {
+        return true;
+    }
+    let k = teil
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let w = woerter(&k);
+    if !polaritaet(&w).is_empty() || w.iter().any(|t| matches!(t.as_str(), "fehlt" | "fehlen")) {
+        return false;
+    }
+    ORTE.iter().any(|o| k.contains(o)) || ANFAENGE.iter().any(|a| k.starts_with(a))
 }
 
 fn ist_kachel_zusammenfassung_satz(teil: &str, b_norm: &str) -> bool {
@@ -1291,5 +1334,55 @@ mod tests {
             "Die kinetische Energie ist $E_{kin} = \\frac{1}{2}mv^2$.",
             "Es fehlt nichts mehr. Die Kachel zeigt $E_{kin} = \\frac{1}{2}mv^2$. Das war's."
         ));
+
+        // AT2505: "Das war es" and leading closing phrase with colon before board wrap-up.
+        let bisher_frage = "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ ab: $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. Wie wirkt $a$ auf den Grundzustand $|0\\rangle$?";
+        for abschluss_doppelpunkt in [
+            "Das war es: Kommutator, Erzeugen, Vernichten und der Spezialfall $a|0\\rangle = 0$ liegen alle auf dem Brett.",
+            "Das war es.",
+            "So, das war es.",
+            "Das war's: Alle drei Schritte liegen auf dem Brett.",
+            "Fertig: Die Herleitung steht auf dem Whiteboard.",
+            "Das war es: Es fehlt nichts mehr.",
+        ] {
+            assert!(
+                ist_meta_abschluss(bisher_frage, abschluss_doppelpunkt),
+                "should detect meta wrap-up: {abschluss_doppelpunkt}"
+            );
+            assert!(
+                ist_wiederholung(bisher, abschluss_doppelpunkt),
+                "should suppress wrap-up (with 'nicht' in bisher): {abschluss_doppelpunkt}"
+            );
+            assert!(
+                ist_wiederholung(bisher_frage, abschluss_doppelpunkt),
+                "should suppress wrap-up below open question: {abschluss_doppelpunkt}"
+            );
+        }
+
+        // Normal explanatory/calculation sentences with colon and genuine follow-ups stay false.
+        for behalten_doppelpunkt in [
+            "Hinweis: Schau auf das Vorzeichen.",
+            "Es gilt: F = m a.",
+            "Ergebnis: x = 2",
+            "Merke: Die Energie bleibt erhalten.",
+            "Das war es: Schau auf das Vorzeichen.",
+            "Das war es: Es gilt $F = m a$.",
+            "Das war es: Auf dem Brett fehlt noch die Einheit.",
+            "Das war es: Die Kachel zeigt nicht den Grundzustand.",
+            "Das war es: Kommutator und Leiteroperatoren liegen auf dem Brett. Was passiert bei $n = 0$?",
+        ] {
+            assert!(
+                !ist_meta_abschluss(bisher_frage, behalten_doppelpunkt),
+                "must not classify as meta wrap-up: {behalten_doppelpunkt}"
+            );
+            assert!(
+                !ist_wiederholung(bisher, behalten_doppelpunkt),
+                "must keep genuine colon sentence: {behalten_doppelpunkt}"
+            );
+            assert!(
+                !ist_wiederholung(bisher_frage, behalten_doppelpunkt),
+                "must keep genuine colon sentence: {behalten_doppelpunkt}"
+            );
+        }
     }
 }
