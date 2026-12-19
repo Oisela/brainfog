@@ -189,6 +189,7 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     await vor(LANG_AB_MS);
     halten.ende(1, "Kein Netz.");
     expect(halten.zustand()).toMatchObject({ art: "fehler", fehler: "Kein Netz." });
+    expect(halten.haelt("B1")).toBe(false);
     halten.start();
     expect(halten.zustand()?.art).toBe("fehler");
     halten.nochmal();
@@ -265,14 +266,21 @@ describe("Vorbereitung im Hintergrund (BG1)", () => {
     expect(log).toHaveBeenCalledWith("tutor_halt_ende", { id, fehler: null });
     halten.start();
     expect(log).toHaveBeenCalledWith("tutor_halt_weg", { id });
-    // After a reload: ready comes back as „Start“, a lost round as an error with „Nochmal“.
+    // After a reload: ready comes back as „Start“, a lost or failed round as an error with „Nochmal“ without hiding an existing block.
     log.mockResolvedValueOnce({ id: "H1", brett: "B2", seit: "2026-12-05T10:00:00.000Z", art: "bereit", fehler: null });
     await halten.zurueck();
     expect(halten.zustand()).toMatchObject({ id: "H1", brett: "B2", art: "fertig" });
+    expect(halten.haelt("B2")).toBe(true);
     halten.leere();
     log.mockResolvedValueOnce({ id: "H2", brett: "B2", seit: "2026-12-05T10:00:00.000Z", art: "unterbrochen", fehler: "Die App wurde beendet." });
     await halten.zurueck();
     expect(halten.zustand()).toMatchObject({ art: "fehler", fehler: "Die App wurde beendet." });
+    expect(halten.haelt("B2")).toBe(false);
+    halten.leere();
+    log.mockResolvedValueOnce({ id: "H3", brett: "B2", seit: "2026-12-05T10:00:00.000Z", art: "fehler", fehler: "Kein Netz." });
+    await halten.zurueck();
+    expect(halten.zustand()).toMatchObject({ art: "fehler", fehler: "Kein Netz." });
+    expect(halten.haelt("B2")).toBe(false);
   });
 
   it("a step of the short lesson on the theory is bigger, part a is not (UE5)", () => {

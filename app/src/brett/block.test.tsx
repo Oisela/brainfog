@@ -3,11 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import type { BrettApi } from "./api";
+import type { BrettApi, BrettEreignis } from "./api";
 import { falscheAntworten, imBlock, lesezeit, letzterBlock, mausStelle, nachsehen, offeneFrage, offenesGespraech, stelleKiste, zeichenBleiben } from "./block";
 import { chat, meldeSprecher, spricht } from "./chat";
 import { BrettAbspielen, gespielteBloecke } from "./BrettAbspielen";
 import { BrettFenster } from "./BrettFenster";
+import { rahmenTitel, skizzen } from "./karten";
 import { WEITER_BLOCK } from "./stand";
 import { abspiel, halteBrett, istBrettGestoppt, LEKTION_WEITER, plan } from "./lektion";
 import { pauseNachStimme, tempo } from "./tempo";
@@ -1188,5 +1189,167 @@ describe("Zeichen und Maus über die Schritte (UZ1)", () => {
     expect(mausStelle(schritte, 4)).toEqual({ kachel: "S", zeile: 2 });
     expect(mausStelle([{ kachel: "S" }], 1)).toEqual({ kachel: "S" });
     expect(mausStelle(schritte, 9)).toBeNull();
+  });
+});
+
+describe("Skizze und alle Elemente nach wb_unterbrochen und Wiederöffnen", () => {
+  // Anonymized fixture mirroring a sketch (2 paths + 3 labels), 1 formula tile, and 2 calculation tiles.
+  const PENDEL_STAND: BrettStand = {
+    id: "BP",
+    titel: "Pendel",
+    elemente: [
+      { art: "pfad", id: "P1", d: "M 30 5 L 70 5 M 50 5 L 50 45 M 50 5 L 76 78", x: 4, y: 5, b: 22, h: 24, wer: "tutor" },
+      { art: "pfad", id: "P2", d: "M 50 2 A 48 48 0 1 1 49.9 2 Z", fuellen: true, x: 19, y: 22, b: 3, h: 3, wer: "tutor" },
+      { art: "text", id: "T1", text: "Winkel φ", x: 15, y: 12, wer: "tutor" },
+      { art: "text", id: "T2", text: "Faden l", x: 19, y: 15, wer: "tutor" },
+      { art: "text", id: "T3", text: "Masse m", x: 20, y: 24, wer: "tutor" },
+      { art: "formel", id: "F1", zeilen: [{ formel: "$x = l\\sin\\varphi$", herkunft: "hergeleitet", text: "waagrecht" }], x: 32, y: 2, wer: "tutor" },
+      { art: "rechnung", id: "R1", titel: "Energie", zeilen: [{ links: "$T$", rechts: "$\\tfrac12 m l^2 \\dot\\varphi^2$", herkunft: "hergeleitet" }], x: 2, y: 35, wer: "tutor" },
+      { art: "rechnung", id: "R2", titel: "Gleichung", zeilen: [{ links: "$\\ddot\\varphi$", rechts: "$-\\tfrac{g}{l}\\sin\\varphi$", herkunft: "hergeleitet" }], x: 46, y: 35, wer: "tutor" },
+    ],
+    fremde: [],
+    verbindungen: [],
+    schritte: [],
+    gemeldet: [],
+  };
+  const PENDEL_BLOCK: Block = {
+    id: "BLP",
+    kacheln: ["P1", "P2", "T1", "T2", "T3", "F1", "R1", "R2"],
+    schritte: [
+      { kachel: "P1", satz: "Skizze." },
+      { kachel: "F1", satz: "Ort." },
+      { kachel: "R1", zeile: 0, satz: "Energie." },
+      { kachel: "R2", zeile: 0, satz: "Gleichung." },
+    ],
+  };
+
+  let box: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    tempo.setze(1);
+    gespielteBloecke.clear();
+    abspiel.leere();
+    vorschau.setze(null);
+    halten.leere();
+    chat.setze({ satz: null, frage: null, angehalten: false, halt: false, spielt: null });
+    hoereTutorAnfragen(() => {});
+    box = document.createElement("div");
+    document.body.appendChild(box);
+    root = createRoot(box);
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    chat.setze({ satz: null, frage: null, angehalten: false, halt: false, spielt: null });
+    box.remove();
+    setzeTutorAnfragenZurueck();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const vor = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+  it("hides unstepped sketch parts together with their root at step 0 and before the root step", () => {
+    // At step 0 nothing from the waiting block leaks out as shattered Merksatz tiles.
+    expect(imBlock(PENDEL_STAND, PENDEL_BLOCK, 0).elemente).toEqual([]);
+    // If the sketch root enters at step 2, its unstepped circle and labels wait for it too.
+    const spaeter: Block = {
+      ...PENDEL_BLOCK,
+      schritte: [{ kachel: "F1" }, { kachel: "P1" }, { kachel: "R1", zeile: 0 }, { kachel: "R2", zeile: 0 }],
+    };
+    expect(imBlock(PENDEL_STAND, spaeter, 1).elemente.map((e) => e.id)).toEqual(["F1"]);
+    const mitSkizze = imBlock(PENDEL_STAND, spaeter, 2).elemente;
+    expect(mitSkizze.map((e) => e.id)).toEqual(["P1", "P2", "T1", "T2", "T3", "F1"]);
+    expect([...rahmenTitel(mitSkizze)].map(([, t]) => t)).toEqual(["Formel"]);
+    // All 8 elements appear intact with one closed sketch and no Merksatz tiles.
+    const voll = imBlock(PENDEL_STAND, PENDEL_BLOCK, 4).elemente;
+    expect(voll.map((e) => e.id)).toEqual(["P1", "P2", "T1", "T2", "T3", "F1", "R1", "R2"]);
+    expect([...rahmenTitel(voll)].map(([, t]) => t)).toEqual(["Formel"]);
+    const kisten = new Map(voll.map((e) => [e.id, { x: (e as { x: number }).x * 10, y: (e as { y: number }).y * 10, b: 30, h: 20 }]));
+    expect(skizzen(voll, kisten).map((s) => s.id)).toEqual(["P1"]);
+  });
+
+  it("does not hold and shatter a playing board block during a long free question in between", async () => {
+    const api = {
+      liste: async () => [],
+      lesen: async () => PENDEL_STAND,
+      anlegen: async () => ({ id: "BP", titel: "Pendel", ordner: "bretter/bp" }),
+      anhaengen: async () => PENDEL_STAND,
+      wache: async () => {},
+      bei: async () => () => {},
+      verlauf: async () => [
+        { art: "wb_block", brett: "BP", block: "BLP", kacheln: PENDEL_BLOCK.kacheln, schritte: PENDEL_BLOCK.schritte },
+        { art: "wb_frage", brett: "BP", frage: "Q1", form: "kontrollfrage", text: "Frage?", optionen: [] },
+        { art: "wb_unterbrochen", brett: "BP", block: "BLP", kachel: "F1" },
+        { art: "wb_geoeffnet", brett: "BP" },
+      ],
+      beiVerlauf: async () => () => {},
+    } satisfies BrettApi;
+    await act(async () => root.render(<BrettFenster id="BP" api={api} />));
+    // Step 1 shows the complete closed sketch (5 elements) before the question in between.
+    expect(chat.zustand().spielt).toEqual({ brett: "BP", block: "BLP", kachel: "P1" });
+    const ids = () => [...box.querySelectorAll<HTMLElement>(".brett-welt > [data-id]")].map((n) => n.dataset.id);
+    expect(ids()).toEqual(["P1", "P2", "T1", "T2", "T3"]);
+    expect([...box.querySelectorAll<HTMLElement>(".brett-welt > [data-titel]")].map((n) => n.dataset.titel)).not.toContain("Merksatz");
+
+    // A free question (matching a long keyword) running past LANG_AB_MS while the block plays must not trigger BG1 hold.
+    await act(async () => chat.setze({ angehalten: true }));
+    halten.beginne(1, "BP", () => {}, true);
+    await vor(LANG_AB_MS + 100);
+    await act(async () => halten.ende(1));
+    expect(halten.haelt("BP")).toBe(false);
+    expect(halten.zustand()).toBeNull();
+    expect(ids()).toEqual(["P1", "P2", "T1", "T2", "T3"]);
+    expect([...box.querySelectorAll<HTMLElement>(".brett-welt > [data-titel]")].map((n) => n.dataset.titel)).not.toContain("Merksatz");
+    await act(async () => chat.setze({ angehalten: false }));
+
+    // Advance past all remaining steps: all 8 elements are rendered and the sketch stays intact as one tile.
+    for (let i = 0; i < 6; i++) await vor(Math.max(lesezeit("Gleichung.", 1), FORMEL_DAUER) + 50);
+    expect(ids()).toEqual(["P1", "P2", "T1", "T2", "T3", "F1", "R1", "R2"]);
+    expect(box.querySelectorAll(".brett-skizze")).toHaveLength(1);
+    expect([...box.querySelectorAll<HTMLElement>(".brett-welt > [data-titel]")].map((n) => n.dataset.titel)).not.toContain("Merksatz");
+  });
+
+  it("does not hold a finished but unconfirmed block during a long free question, and lifts the guard after wb_weiter", async () => {
+    let beiVerlauf: (() => void) | null = null;
+    let verlauf: BrettEreignis[] = [
+      { art: "wb_block", brett: "BP", block: "BLP", kacheln: PENDEL_BLOCK.kacheln, schritte: PENDEL_BLOCK.schritte },
+      { art: "wb_frage", brett: "BP", frage: "Q1", form: "kontrollfrage", text: "Frage?", optionen: [] },
+    ];
+    const api = {
+      liste: async () => [],
+      lesen: async () => PENDEL_STAND,
+      anlegen: async () => ({ id: "BP", titel: "Pendel", ordner: "bretter/bp" }),
+      anhaengen: async () => PENDEL_STAND,
+      wache: async () => {},
+      bei: async () => () => {},
+      verlauf: async () => verlauf,
+      beiVerlauf: async (cb: () => void) => {
+        beiVerlauf = cb;
+        return () => {};
+      },
+    } satisfies BrettApi;
+    const ids = () => [...box.querySelectorAll<HTMLElement>(".brett-welt > [data-id]")].map((n) => n.dataset.id);
+    await act(async () => root.render(<BrettFenster id="BP" api={api} />));
+    for (let i = 0; i < 6; i++) await vor(Math.max(lesezeit("Gleichung.", 1), FORMEL_DAUER) + 50);
+    // Block finished playing and waits for "Weiter" (spielt is already null, wb_weiter not written yet).
+    expect(chat.zustand().spielt).toBeNull();
+    expect(ids()).toEqual(["P1", "P2", "T1", "T2", "T3", "F1", "R1", "R2"]);
+
+    halten.beginne(1, "BP", () => {}, true);
+    await vor(LANG_AB_MS + 100);
+    expect(halten.haelt("BP")).toBe(false);
+    expect(halten.zustand()).toBeNull();
+    expect(ids()).toEqual(["P1", "P2", "T1", "T2", "T3", "F1", "R1", "R2"]);
+    expect(box.querySelectorAll(".brett-skizze")).toHaveLength(1);
+    await act(async () => halten.ende(1));
+
+    // Once wb_weiter confirms the block, BG1 works again for a free big question on this board.
+    verlauf = [...verlauf, { art: "wb_weiter", brett: "BP", block: "BLP" }];
+    await act(async () => beiVerlauf?.());
+    halten.beginne(2, "BP", () => {}, true);
+    await vor(LANG_AB_MS + 100);
+    expect(halten.haelt("BP")).toBe(true);
+    await act(async () => halten.ende(2));
   });
 });

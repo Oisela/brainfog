@@ -1,5 +1,6 @@
 // Pure camera and line math of the board. Camera: screen = world * k + (x, y), world in CSS pixels.
 
+import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { Seite } from "../../../typen/Seite";
 
 /** One board unit is 10 CSS pixels at 100 % zoom (contract). */
@@ -390,4 +391,41 @@ export function entzerre(teile: { id: string; art: string; wer?: string; an?: st
     liegt.push({ k, art: t.art });
   }
   return schub;
+}
+
+// Drawings a label or a part of a sketch belongs to: `bretter/platz.rs` lays those inside them or
+// right beside them at half height (`an`), in board units as the log has them.
+const ZEICHNUNGEN = new Set(["pfad", "kasten", "bild"]);
+type Ort = { x: number; y: number; b: number; h: number };
+const ortVon = (el: BrettLiegend): { x: number; y: number } | null =>
+  el.art === "pfeil" ? { x: Math.min(el.von[0], el.nach[0]), y: Math.min(el.von[1], el.nach[1]) } : "x" in el ? el : null;
+
+/**
+ * The drawing `el` was laid at, if any: nothing to frame then, it is part of that drawing (test Z1).
+ * `vorher`: only drawings laid before it, as the tutor lays a label after its drawing.
+ */
+export function zeichnungVon(el: BrettLiegend, elemente: readonly BrettLiegend[] | undefined, vorher = false): BrettLiegend | undefined {
+  const o = ortVon(el);
+  const i = vorher ? (elemente?.findIndex((d) => d.id === el.id) ?? -1) : -1;
+  return o
+    ? (i < 0 ? elemente : elemente!.slice(0, i))?.find((d) => {
+        if (d.id === el.id || !ZEICHNUNGEN.has(d.art)) return false;
+        const z = d as unknown as Ort;
+        return o.x >= z.x && o.x <= z.x + z.b + 1.5 && o.y >= z.y - 0.5 && o.y <= z.y + z.h;
+      })
+    : undefined;
+}
+
+/** For what was laid at a drawing (also at a part of it), the ID of the drawing it all hangs on; the frame and `entzerre` take them together. */
+export function skizzeVon(elemente: readonly BrettLiegend[]): Map<string, string> {
+  const wurzel = (el: BrettLiegend): BrettLiegend => {
+    const d = zeichnungVon(el, elemente, true);
+    return d ? wurzel(d) : el;
+  };
+  const von = new Map<string, string>();
+  for (const el of elemente) {
+    const w = wurzel(el);
+    if (w !== el) von.set(el.id, w.id);
+  }
+  return von;
 }

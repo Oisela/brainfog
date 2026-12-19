@@ -388,7 +388,7 @@ Eine Runde des Tutors für etwas Größeres (Theorie, ein Schritt der kurzen Lek
 | `vb_halt_ende` | `vorbereitung`, `fehler` (Satz, nur bei Fehler) | Fertig oder abgebrochen |
 | `vb_halt_weg` | `vorbereitung` | „Start“, „Nochmal“ oder eine neue Frage am Brett hat ihn genommen |
 
-`vorbereitung::halt::offen` gibt den neuesten Lauf dieses Geräts ohne `vb_halt_weg`, höchstens 12 Stunden alt: `bereit` kommt als „Start“ zurück, ein Lauf ohne Ende aus einem anderen `prozess` als `unterbrochen` mit „Nochmal“. Gewöhnliche Runden (ein Schritt einer Lektion) laufen durch wie bisher (LA1).
+`vorbereitung::halt::offen` gibt den neuesten Lauf dieses Geräts ohne `vb_halt_weg`, höchstens 12 Stunden alt: `bereit` kommt als „Start“ zurück, ein Lauf ohne Ende aus einem anderen `prozess` als `unterbrochen` mit „Nochmal“. `halt::offen` verwirft beim Wiederöffnen einen `bereit`-Halt, wenn das Brett bereits einen älteren `wb_block` hat und keiner ab `seit` gelegt wurde (sonst stünde der alte Block wieder bei Schritt 0). Eine freie Frage löst keinen BG1-Halt aus, solange auf demselben Brett ein unbestätigter Block spielt oder auf „Weiter“ wartet. `fehler` und `unterbrochen` zeigen weiter „Nochmal“, verbergen den bestehenden Block aber nicht mehr (`haelt` greift nur für `laeuft` und `fertig`). Gewöhnliche Runden (ein Schritt einer Lektion) laufen durch wie bisher (LA1).
 
 ## Noch nicht (andere Stücke von 0.6)
 - Die übrigen Kacheln selbst zeichnen (I2), die Tabelle mit `data-zeile`, damit die Zeichen ihre Stelle finden ([Abspielen](#abspielen-a2)).

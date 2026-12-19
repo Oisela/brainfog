@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { neueId } from "./api";
+import { chat } from "./chat";
 import { vorschau } from "./vorschau";
 import type { BrettHalt } from "../../../typen/BrettHalt";
 
@@ -37,6 +38,8 @@ let jetzt: Halt | null = null;
 let lauf: { n: number; brett: string; seit: number; uhr?: ReturnType<typeof setTimeout> } | null = null;
 /** Boards whose next round prepares something bigger (Theorie, Go). */
 const gross = new Set<string>();
+/** Boards that currently show an unconfirmed block (playing or waiting for „Weiter“). */
+const offeneBloecke = new Set<string>();
 /** He clicked the status bar: the board glides to the frame once it shows. */
 let zeigen = false;
 const hoerer = new Set<() => void>();
@@ -65,7 +68,7 @@ const spieltSchon = (brett: string) => {
 export const halten = {
   zustand: (): Halt | null => jetzt,
   /** The board's answer waits: while the round runs and until „Start“. */
-  haelt: (brett: string): boolean => jetzt?.brett === brett,
+  haelt: (brett: string): boolean => jetzt?.brett === brett && (jetzt.art === "laeuft" || jetzt.art === "fertig"),
   abonniere(fn: () => void): () => void {
     hoerer.add(fn);
     return () => {
@@ -87,13 +90,19 @@ export const halten = {
   gross(brett: string) {
     gross.add(brett);
   },
+  /** Tracks whether an unconfirmed block sits on `brett` (playing or waiting for „Weiter“). */
+  blockOffen(brett: string, offen: boolean) {
+    if (offen) offeneBloecke.add(brett);
+    else offeneBloecke.delete(brett);
+  },
   /**
    * Round `n` on `brett` begins (`FreiSteuerung.frage`); `frei`: the core found his own question
    * bigger by its words (`tutor_hintergrund_ansage`). A round without a board leaves the frame alone.
    */
   beginne(n: number, brett: string | null, nochmal: () => void, frei = false) {
     if (!brett) return;
-    const istGrossNun = gross.delete(brett) || frei;
+    const ausGross = gross.delete(brett);
+    const istGrossNun = ausGross || frei;
     if (lauf?.uhr) clearTimeout(lauf.uhr);
     lauf = null;
     // A question in between replaces the round that prepares: the frame stays and waits for that one.
@@ -104,7 +113,8 @@ export const halten = {
     }
     // He asked anew on a board: what waited for „Start“ is his to see with this round.
     if (jetzt) weg();
-    if (!istGrossNun) return;
+    // A free question while an unconfirmed block sits on this board must not trigger BG1 and hide it.
+    if (!istGrossNun || (!ausGross && (offeneBloecke.has(brett) || chat.zustand().spielt?.brett === brett))) return;
     const seit = Date.now();
     lauf = {
       n,
@@ -167,6 +177,7 @@ export const halten = {
   leere() {
     zeigen = false;
     gross.clear();
+    offeneBloecke.clear();
     if (lauf?.uhr) clearTimeout(lauf.uhr);
     lauf = null;
     setze(null);
