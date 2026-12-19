@@ -8,7 +8,6 @@ use lern_core::dialog::{Bitte, Nachricht, Wahl};
 use lern_core::pruefung_muendlich::{
     self, MuendlichFrage, MuendlichKonfig, MuendlichProtokoll, ProbeEntwurf, ThemaBewertung,
 };
-use lern_core::rubrik::{self, KonsensErgebnis, RubrikErgebnis, RubrikPunkt, RubrikUrteil};
 use lern_core::verbindungen::Tutor;
 use lern_ki_http::bezahlt;
 use serde::Deserialize;
@@ -101,20 +100,6 @@ pub fn probe_entwurf_laden_von(
 
 pub fn probe_entwurf_loeschen_von(state: &AppState, probe_id: &str) -> Result<bool, String> {
     with_vault(state, |v| pruefung_muendlich::entwurf_loeschen(v, probe_id))
-}
-
-pub fn rubrik_bewerten_von(
-    rubrik: &[RubrikPunkt],
-    urteile: &[RubrikUrteil],
-) -> Result<RubrikErgebnis, String> {
-    rubrik::bewerte_urteile(rubrik, urteile).map_err(|e| e.to_string())
-}
-
-pub fn rubrik_konsens_von(
-    rubrik: &[RubrikPunkt],
-    durchlaeufe: &[Vec<RubrikUrteil>],
-) -> Result<KonsensErgebnis, String> {
-    rubrik::konsens_urteile(rubrik, durchlaeufe).map_err(|e| e.to_string())
 }
 
 fn baue_nachrichten(verlauf: &[MuendlichNachricht]) -> Vec<Nachricht> {
@@ -270,22 +255,6 @@ pub async fn probe_entwurf_loeschen(
     probe_entwurf_loeschen_von(&state, &probe_id)
 }
 
-#[tauri::command]
-pub async fn rubrik_bewerten(
-    rubrik: Vec<RubrikPunkt>,
-    urteile: Vec<RubrikUrteil>,
-) -> Result<RubrikErgebnis, String> {
-    rubrik_bewerten_von(&rubrik, &urteile)
-}
-
-#[tauri::command]
-pub async fn rubrik_konsens(
-    rubrik: Vec<RubrikPunkt>,
-    durchlaeufe: Vec<Vec<RubrikUrteil>>,
-) -> Result<KonsensErgebnis, String> {
-    rubrik_konsens_von(&rubrik, &durchlaeufe)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -404,119 +373,5 @@ mod tests {
         );
         assert!(probe_entwurf_loeschen_von(&state, "probe_42").unwrap());
         assert_eq!(probe_entwurf_laden_von(&state, "probe_42").unwrap(), None);
-    }
-
-    #[test]
-    fn rubrik_bewerten_und_konsens_liefern_ergebnis_und_weisen_fehler_ab() {
-        let rubrik = vec![
-            RubrikPunkt {
-                id: "ansatz".into(),
-                beschreibung: "Richtiger Ansatz".into(),
-                gewicht: 2,
-            },
-            RubrikPunkt {
-                id: "einheit".into(),
-                beschreibung: "Korrekte Einheit".into(),
-                gewicht: 1,
-            },
-        ];
-        let ja = vec![
-            RubrikUrteil {
-                id: "ansatz".into(),
-                erfuellt: true,
-            },
-            RubrikUrteil {
-                id: "einheit".into(),
-                erfuellt: true,
-            },
-        ];
-        let teil = vec![
-            RubrikUrteil {
-                id: "ansatz".into(),
-                erfuellt: false,
-            },
-            RubrikUrteil {
-                id: "einheit".into(),
-                erfuellt: true,
-            },
-        ];
-
-        let erg = rubrik_bewerten_von(&rubrik, &teil).unwrap();
-        assert_eq!((erg.erreicht, erg.maximal), (1, 3));
-        assert!((erg.score - 1.0 / 3.0).abs() < 1e-12);
-        assert_eq!(erg.erfuellt, ["einheit"]);
-        assert_eq!(erg.fehlend, ["ansatz"]);
-
-        let kons = rubrik_konsens_von(&rubrik, &[ja.clone(), teil.clone(), ja]).unwrap();
-        assert_eq!(kons.ergebnis.erfuellt, ["ansatz", "einheit"]);
-        assert_eq!(kons.strittig, ["ansatz"]);
-        assert!((kons.konfidenz - (2.0 / 3.0 + 1.0) / 2.0).abs() < 1e-12);
-
-        let unbekannt = vec![
-            RubrikUrteil {
-                id: "ansatz".into(),
-                erfuellt: true,
-            },
-            RubrikUrteil {
-                id: "fremd".into(),
-                erfuellt: true,
-            },
-        ];
-        assert!(rubrik_bewerten_von(&rubrik, &unbekannt).is_err());
-        assert!(rubrik_konsens_von(&rubrik, &[]).is_err());
-        assert!(rubrik_konsens_von(&rubrik, &[teil, unbekannt]).is_err());
-    }
-
-    #[test]
-    fn probe_auswertung_ohne_rubrik_bleibt_kompatibel() {
-        use lern_core::altpruefung::{Art, Pruefung, Teilaufgabe};
-        use lern_core::{log, probepruefung, Id};
-
-        let dir = tempfile::tempdir().unwrap();
-        let vault = Vault::init(dir.path()).unwrap();
-        vault.set_device("pc").unwrap();
-        let pruefung = Pruefung {
-            id: Id::new(),
-            titel: "Altpruefung".into(),
-            fach: None,
-            datum: None,
-            art: Art::Pruefung,
-            dauer_min: Some(60),
-            max: None,
-            unberuehrt: false,
-            teilaufgaben: vec![Teilaufgabe {
-                nr: "1".into(),
-                punkte: 4.0,
-                typ: None,
-                familie: None,
-                hauptknoten: None,
-                themen: vec![],
-                titel: None,
-                quelle: None,
-                link: None,
-                ausschnitt: None,
-                kapitel: vec![],
-                lektionen: vec![],
-                altaufgaben: vec![],
-            }],
-            prof: None,
-            quelle: None,
-            link: None,
-            notenschluessel: None,
-            hilfsmittel: None,
-            ki: None,
-            ki_bestaetigt: None,
-        };
-        let probe = probepruefung::starte(&vault, &pruefung, None).unwrap();
-        probepruefung::gib_ab(&vault, probe).unwrap();
-        probepruefung::korrigiere(&vault, probe, &pruefung, "1", 3.5, None, None).unwrap();
-        let events = log::read_all(&vault.path("sitzungen")).unwrap().events;
-        let ausw = probepruefung::auswerten(&events, probe, &pruefung).unwrap();
-        assert_eq!(ausw.erreicht, 3.5);
-        assert_eq!(ausw.max, 4.0);
-        assert!(ausw.vollstaendig);
-        assert!(lern_core::korrektur::vorschlaege(&vault, probe)
-            .unwrap()
-            .is_empty());
     }
 }

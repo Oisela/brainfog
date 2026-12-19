@@ -2699,8 +2699,6 @@ pub fn run() {
             pruefung::probe_entwurf_speichern,
             pruefung::probe_entwurf_laden,
             pruefung::probe_entwurf_loeschen,
-            pruefung::rubrik_bewerten,
-            pruefung::rubrik_konsens,
             blatt::blaetter,
             blatt::alle_blaetter,
             blatt::blatt_neu,

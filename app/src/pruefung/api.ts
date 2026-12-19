@@ -1,10 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
-import type { KonsensErgebnis } from "../../../typen/KonsensErgebnis";
-import type { RubrikErgebnis } from "../../../typen/RubrikErgebnis";
-import type { RubrikPunkt } from "../../../typen/RubrikPunkt";
-import type { RubrikUrteil } from "../../../typen/RubrikUrteil";
-export type { KonsensErgebnis, RubrikErgebnis, RubrikPunkt, RubrikUrteil };
 
 export interface ImportAufgabe {
   nr: string;
@@ -168,20 +163,6 @@ export function probeEntwurfLaden(probeId: string): Promise<ProbeEntwurf | null>
 
 export function probeEntwurfLoeschen(probeId: string): Promise<boolean> {
   return invoke<boolean>("probe_entwurf_loeschen", { probeId });
-}
-
-export function rubrikBewerten(
-  rubrik: RubrikPunkt[],
-  urteile: RubrikUrteil[],
-): Promise<RubrikErgebnis> {
-  return invoke<RubrikErgebnis>("rubrik_bewerten", { rubrik, urteile });
-}
-
-export function rubrikKonsens(
-  rubrik: RubrikPunkt[],
-  durchlaeufe: RubrikUrteil[][],
-): Promise<KonsensErgebnis> {
-  return invoke<KonsensErgebnis>("rubrik_konsens", { rubrik, durchlaeufe });
 }
 
 /** Shows a calm loading hint only after 200 ms so quick calls never flash (D12). */

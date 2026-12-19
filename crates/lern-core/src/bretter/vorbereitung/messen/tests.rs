@@ -614,6 +614,98 @@ fn feynman_ai_verdict_validation_and_logging_writes_vb_messung() {
     assert_eq!(zeilen[0].ergebnis, Einschaetzung::Gekonnt);
     assert_eq!(zeilen[1].ergebnis, Einschaetzung::Fehlt);
     assert_eq!(zeilen[0].antwort, "Das Bild entsteht hinter der Linse.");
+    assert_eq!(zeilen[0].konfidenz, Some(1.0));
+    assert_eq!(zeilen[0].strittig, None);
+}
+
+#[test]
+fn feynman_konsens_computes_majority_confidence_and_logs_disputes() {
+    let w = welt();
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    let punkte = feynman_punkte(&m.fragen);
+    let (id0, id1) = (&m.fragen[0].id, &m.fragen[1].id);
+    let lauf = |s0: &str, s1: &str, sum: &str| {
+        json!({
+            "zusammenfassung": sum,
+            "punkte": [
+                {"frage": id0, "stand": s0, "rueckmeldung": format!("r0-{s0}"), "nachfrage": "n0?"},
+                {"frage": id1, "stand": s1, "rueckmeldung": format!("r1-{s1}"), "nachfrage": "n1?"},
+            ]
+        })
+    };
+
+    // 2 of 3 win for id0 (gekonnt), 1 gekonnt / 1 teilweise / 1 fehlt ties to fehlt for id1.
+    let k = feynman_konsens(
+        &punkte,
+        &[
+            lauf("gekonnt", "gekonnt", "Alles sitzt."),
+            lauf("fehlt", "teilweise", "Teils."),
+            lauf("gekonnt", "fehlt", "Luecke."),
+        ],
+    )
+    .unwrap();
+    assert_eq!(k.punkte[0].stand, FeynmanStand::Gekonnt);
+    assert_eq!(k.punkte[0].nachfrage, None);
+    assert_eq!(k.punkte[1].stand, FeynmanStand::Fehlt);
+    assert_eq!(k.punkte[1].nachfrage.as_deref(), Some("n1?"));
+    let kons = k.konsens.as_ref().unwrap();
+    assert_eq!(kons.ergebnis.erfuellt, vec![id0.clone()]);
+    assert_eq!(kons.ergebnis.fehlend, vec![id1.clone()]);
+    assert_eq!(kons.strittig, vec![id0.clone(), id1.clone()]);
+    assert!((kons.konfidenz - 2.0 / 3.0).abs() < 1e-12);
+    assert_eq!(
+        k.zusammenfassung,
+        "1 von 2 Prüfpunkten sitzen, 1 noch ergänzen."
+    );
+
+    // Malformed run is skipped when valid runs remain; tie counts as not fulfilled.
+    let patt = feynman_konsens(
+        &punkte,
+        &[
+            json!({"punkte": []}),
+            lauf("gekonnt", "gekonnt", "Ok."),
+            lauf("fehlt", "gekonnt", "Nein."),
+        ],
+    )
+    .unwrap();
+    assert_eq!(patt.punkte[0].stand, FeynmanStand::Fehlt);
+    assert_eq!(patt.punkte[1].stand, FeynmanStand::Gekonnt);
+    let pk = patt.konsens.as_ref().unwrap();
+    assert_eq!(pk.strittig, vec![id0.clone()]);
+    assert!((pk.konfidenz - 0.75).abs() < 1e-12);
+
+    // Persisting logs confidence on both lines and `strittig: true` only on disputed checkpoints.
+    let lauf_id = Id::new().to_string();
+    abgeben_feynman(
+        &w.v,
+        &lauf_id,
+        &w.thema,
+        &m.fragen,
+        "Erklaerung.",
+        &patt,
+        jetzt(),
+    )
+    .unwrap();
+    let zeilen = lesen(&w.v, Some(&w.thema)).unwrap();
+    assert_eq!(zeilen.len(), 2);
+    assert_eq!(zeilen[0].konfidenz, Some(0.75));
+    assert_eq!(zeilen[0].strittig, Some(true));
+    assert_eq!(zeilen[1].konfidenz, Some(0.75));
+    assert_eq!(zeilen[1].strittig, None);
+
+    // Invalid confidence from an untrusted caller is rejected before writing.
+    let mut schlecht = patt;
+    schlecht.konsens.as_mut().unwrap().konfidenz = 1.5;
+    assert!(abgeben_feynman(
+        &w.v,
+        &Id::new().to_string(),
+        &w.thema,
+        &m.fragen,
+        "E.",
+        &schlecht,
+        jetzt()
+    )
+    .is_err());
 }
 
 #[test]
