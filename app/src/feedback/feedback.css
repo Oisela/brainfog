@@ -64,6 +64,7 @@
   background: var(--paper);
 }
 .feedback-antworten-kopf {
+  min-width: 0;
   margin: 0;
   font-size: var(--t-xs);
   font-weight: 600;
@@ -76,6 +77,8 @@
   gap: var(--s2);
 }
 .feedback-antworten-zeile button {
+  flex: none;
+  white-space: nowrap;
   min-height: var(--knopf-h-klein);
   height: var(--knopf-h-klein);
   padding: 0 var(--s2);

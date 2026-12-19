@@ -111,6 +111,7 @@ describe("feedback/antworten", () => {
   it("unterscheidet Rückfragen (Status neu oder Fragezeichen) von Routine-Antworten (FB2497)", () => {
     expect(brauchtDich(eintrag({ status: "erledigt", antwort: "Behoben in v0.8.46" }))).toBe(false);
     expect(brauchtDich(eintrag({ status: "in-arbeit", antwort: "Kommt in 0.8.50" }))).toBe(false);
+    expect(brauchtDich(eintrag({ status: "geplant", antwort: "Kommt später" }))).toBe(false);
     expect(brauchtDich(eintrag({ status: "verworfen", antwort: "Passt nicht ins Konzept" }))).toBe(false);
     expect(brauchtDich(eintrag({ status: "erledigt", antwort: "Behoben. Passt es so?" }))).toBe(true);
     expect(brauchtDich(eintrag({ status: "neu", antwort: "Kann ich nicht nachstellen" }))).toBe(true);

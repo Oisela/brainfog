@@ -527,6 +527,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
               <li key={e.id} className="feedback-antwort-eintrag" data-rueckfrage={brauchtDich(e) ? "" : undefined}>
                 <p className="feedback-antwort-titel">
                   {brauchtDich(e) && <span className="feedback-antwort-marke">Rückfrage</span>}
+                  {brauchtDich(e) && " "}
                   {e.titel}
                 </p>
                 <p className="feedback-antwort-text">{e.antwort}</p>

@@ -9,7 +9,7 @@ import { ORTE, ortVon, type AnsichtId } from "./ansichten";
 import { APP_WOERTERBUCH, ORTE_EN, uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { fordereFeedbackAn } from "../feedback/anfrage";
-import { antwortenHinweis, beobachteAntworten, ungeleseneAntwortenStand } from "../feedback/antworten";
+import { antwortenHinweis, beobachteAntworten, brauchtDich, ungeleseneAntwortenStand } from "../feedback/antworten";
 import { KontextMenue } from "../explorer/KontextMenue";
 import "../explorer/explorer.css";
 import "./reiter-links.css";
@@ -38,7 +38,7 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const offen = useSyncExternalStore(tutorBrett.abonniere, tutorBrett.zustand);
   const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
-  const antwortHinweis = antwortenHinweis(ungelesen.length, sprache === "en");
+  const antwortHinweis = antwortenHinweis(ungelesen.filter(brauchtDich).length, sprache === "en");
   const [verlauf, setVerlauf] = useState<Whiteboard[]>([]);
   useEffect(() => {
     let aus = false;
