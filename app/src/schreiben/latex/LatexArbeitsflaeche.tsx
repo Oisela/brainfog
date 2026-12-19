@@ -155,7 +155,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
         // The new PDF opens at its top, not at the last Strg+J place.
         setSprung(null);
       }
-      if (!e.ok && e.status !== "kein_compiler") setKonsole(true);
+      if (!e.ok && e.status !== "kein_compiler" && e.status !== "abgebrochen") setKonsole(true);
       // Outline and file list as saved now; the editor keeps its own text.
       latex.laden(pfad).then((p) => lebt.current && setProjekt(p), () => {});
     } catch (f) {
@@ -290,7 +290,10 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
   const texDateien = projekt.dateien.filter((d) => /\.tex$/i.test(d));
   const keinCompiler = ergebnis?.status === "kein_compiler";
   const konsoleMeldungen: LogMeldung[] =
-    stand === "fehler" && !keinCompiler && !ergebnis?.meldungen.some((m) => m.schwere === "fehler")
+    stand === "fehler" &&
+    !keinCompiler &&
+    ergebnis?.status !== "abgebrochen" &&
+    !ergebnis?.meldungen.some((m) => m.schwere === "fehler")
       ? [
           ...(ergebnis?.meldungen ?? []),
           {
@@ -299,7 +302,9 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
             zeile: null,
             text: speicherFehler
               ? `Nicht gespeichert: ${speicherFehler}`
-              : (ergebnis?.hinweis ?? hinweis ?? "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log."),
+              : ergebnis
+                ? (ergebnis.hinweis ?? "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.")
+                : (hinweis ?? "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log."),
           },
         ]
       : (ergebnis?.meldungen ?? []);

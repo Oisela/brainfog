@@ -327,6 +327,42 @@ describe("LatexArbeitsflaeche", () => {
     expect(el.textContent).not.toContain("Keine Meldungen.");
   });
 
+  it("does not leak an unrelated hinweis into the console when a failed build has hinweis: null", async () => {
+    const api = latex({
+      kompilieren: vi.fn(async () =>
+        ergebnis({ status: "fehler", ok: false, meldungen: [], fehler_anzahl: 0, hinweis: null }),
+      ),
+    });
+    await zeige(api);
+    await act(async () => knopf("PDF exportieren")!.click());
+    expect(el.textContent).toContain("PDF gespeichert: main.pdf");
+    await taste("Enter");
+    await warte(0);
+    const inhalt = el.querySelector(".latex-konsole-inhalt")!;
+    expect(inhalt.textContent).toContain("Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.");
+    expect(inhalt.textContent).not.toContain("PDF gespeichert: main.pdf");
+  });
+
+  it("does not open the console as 1 Fehler when the build is cancelled", async () => {
+    const api = latex({
+      kompilieren: vi.fn(async () =>
+        ergebnis({
+          status: "abgebrochen",
+          ok: false,
+          meldungen: [],
+          fehler_anzahl: 0,
+          hinweis: "Kompilieren wurde abgebrochen.",
+        }),
+      ),
+    });
+    await zeige(api);
+    await taste("Enter");
+    await warte(0);
+    const konsoleKnopf = el.querySelector<HTMLButtonElement>(".latex-konsole-badge")!;
+    expect(konsoleKnopf.getAttribute("aria-expanded")).toBe("false");
+    expect(konsoleKnopf.textContent).toBe("0 Fehler · 0 Warnungen");
+  });
+
   it("allows CoachZeile inside .latex-coach to wrap cleanly without clipping or overlap (#2482)", async () => {
     const stil = document.createElement("style");
     stil.textContent = ["../../design/tokens.css", "../../design/base.css", "../schreiben.css", "./latex.css"]

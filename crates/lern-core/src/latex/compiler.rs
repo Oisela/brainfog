@@ -709,18 +709,33 @@ fn fallback_fehler_text(roh_log: &str, exit_code: Option<i32>, erfolgreich: bool
         "no pages",
         "failed",
     ];
+    let ist_rauschen = |klein: &str| {
+        klein.is_empty()
+            || klein.starts_with("running '")
+            || klein.starts_with("latexmk: sometimes")
+            || klein.starts_with("latexmk: errors, so i did not complete")
+            || klein == "file:line:error style messages enabled."
+            || klein == "%&-line parsing enabled."
+            || klein.starts_with("package: infwarerr")
+            || klein == "entering extended mode"
+            || (klein.starts_with("this is ") && klein.contains("version "))
+    };
+    // Search from the end because TeX and latexmk print the actual failure near the tail.
     let treffer = roh_log
         .lines()
+        .rev()
         .map(str::trim)
         .find(|l| {
             let klein = l.to_ascii_lowercase();
-            !l.is_empty()
-                && !klein.starts_with("running '")
-                && !klein.starts_with("latexmk: sometimes")
-                && !klein.starts_with("latexmk: errors, so i did not complete")
-                && HINWEISE.iter().any(|h| klein.contains(h))
+            !ist_rauschen(&klein) && HINWEISE.iter().any(|h| klein.contains(h))
         })
-        .or_else(|| roh_log.lines().rev().map(str::trim).find(|l| !l.is_empty()));
+        .or_else(|| {
+            roh_log
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|l| !ist_rauschen(&l.to_ascii_lowercase()))
+        });
     match treffer {
         Some(zeile) if zeile.chars().count() > 240 => {
             let kurz: String = zeile.chars().take(240).collect();
@@ -1775,6 +1790,45 @@ SyncTeX result end
             erg_ohne_pdf.meldungen[0].text.contains("keine gültige PDF"),
             "{:?}",
             erg_ohne_pdf.meldungen
+        );
+    }
+
+    #[test]
+    fn fallback_skips_pdflatex_log_header_and_infwarerr_and_reads_from_bottom() {
+        let header_with_error = "\
+This is pdfTeX, Version 3.141592653-2.6-1.40.28 (TeX Live 2025/Debian) (preloaded format=pdflatex 2025.12.1)
+entering extended mode
+ file:line:error style messages enabled.
+ %&-line parsing enabled.
+Package: infwarerr 2019/12/03 v1.5 Providing info/warning/error messages (HO)
+No pages of output.
+Transcript written on broken.log.
+";
+        assert_eq!(
+            fallback_fehler_text(header_with_error, Some(1), false),
+            "No pages of output."
+        );
+
+        let header_only = "\
+This is pdfTeX, Version 3.141592653-2.6-1.40.28 (TeX Live 2025/Debian) (preloaded format=pdflatex 2025.12.1)
+entering extended mode
+ file:line:error style messages enabled.
+ %&-line parsing enabled.
+Package: infwarerr 2019/12/03 v1.5 Providing info/warning/error messages (HO)
+";
+        assert_eq!(
+            fallback_fehler_text(header_only, Some(1), false),
+            "Kompilieren fehlgeschlagen (Exit-Code 1)."
+        );
+
+        let two_errors = "\
+ file:line:error style messages enabled.
+pdflatex: earlier error detail
+==> Fatal error occurred, no output PDF file produced!
+";
+        assert_eq!(
+            fallback_fehler_text(two_errors, Some(1), false),
+            "==> Fatal error occurred, no output PDF file produced!"
         );
     }
 }
