@@ -14,7 +14,7 @@ import { KACHEL_FAHREN } from "../brett/geometrie";
 import { BildKachel } from "../brett/kacheln/Bild";
 import { ProbeLaeufer, TafelKarte } from "../brett/kacheln/Erklaer";
 import { GraphKachel } from "../brett/kacheln/Graph";
-import { abschnitteFuerAufgabe, BlattInhalt, blattRueckwaertsAusblenden, type AusblendStufe, type BlattZeile, type Loesungsblatt, type LoesungsblattEl } from "../brett/kacheln/Loesungsblatt";
+import { abschnitteFuerAufgabe, BlattInhalt, type AusblendStufe, type BlattZeile, type Loesungsblatt, type LoesungsblattEl } from "../brett/kacheln/Loesungsblatt";
 import { RechnungKachel } from "../brett/kacheln/Rechnung";
 import { TabelleKachel } from "../brett/kacheln/Tabelle";
 import { Text, zeichnungVon } from "../brett/karten";
@@ -1660,17 +1660,10 @@ export function StrukturArbeitsflaeche({
   const [kopfMenueOffen, setKopfMenueOffen] = useState(false);
   const kopfMenueRef = useRef<HTMLDivElement | null>(null);
   const [offeneStufen, setOffeneStufen] = useState<Record<string, number>>({});
-  const [fadingOffen, setFadingOffen] = useState<Record<string, ReadonlySet<string>>>({});
-  const istFadingAktiv = (aufg: UebungAufgabeBlatt) =>
-    !aufg.vaultBlattId && Boolean(ausblendStufe && ausblendStufe !== "freie_aufgabe");
   const istBlattOffen = (aufg: UebungAufgabeBlatt) =>
     aufg.vaultBlattId
       ? !aufg.blatt.abschnitte.some((ab) => ab.zeilen.some((z) => z.verdeckt))
-      : istFadingAktiv(aufg)
-        ? !blattRueckwaertsAusblenden(aufg.blatt, ausblendStufe!, fadingOffen[aufg.id]).abschnitte.some((ab) =>
-            ab.zeilen.some((z) => z.verdeckt),
-          )
-        : (offeneStufen[aufg.id] ?? 0) >= 3;
+      : (offeneStufen[aufg.id] ?? 0) >= 3;
   const [hilfeIndex, setHilfeIndex] = useState<Record<string, number>>({});
   const [blattNotizen, setBlattNotizen] = useState<
     Record<string, Array<{ id: string; anker: { zeile: string }; text: string }>>
@@ -2142,7 +2135,7 @@ export function StrukturArbeitsflaeche({
       aufgabeKurz: aktAufg,
       alleAufgedeckt,
     });
-  }, [brettId, stand.brettId, stand.modus, stand.aufgabeIdx, lektionTitel, uebungTitel, fachLabel, lektionKapitel.length, uebungAufgaben, offeneStufen, ausblendStufe, fadingOffen]);
+  }, [brettId, stand.brettId, stand.modus, stand.aufgabeIdx, lektionTitel, uebungTitel, fachLabel, lektionKapitel.length, uebungAufgaben, offeneStufen]);
 
   function aktualisiereVaultBlatt(vaultBlattId: string, neu: Loesungsblatt) {
     setVaultBlaetter((prev) => prev.map((e) => (e.blatt.id === vaultBlattId ? { ...e, blatt: neu } : e)));
@@ -3494,40 +3487,21 @@ export function StrukturArbeitsflaeche({
                     const stufe = offeneStufen[aufg.id] ?? 0;
                     const aktHilfe = hilfeIndex[aufg.id] ?? 0;
                     const extraNotizen = blattNotizen[aufg.id] ?? [];
-                    const fadingAktiv = istFadingAktiv(aufg);
-                    const fadingZeilen = fadingOffen[aufg.id];
-                    const anzeigeBasis: Loesungsblatt = {
-                      ...aufg.blatt,
-                      notizen: [...(aufg.blatt.notizen ?? []), ...extraNotizen],
-                    };
-                    const { blatt: anzeigeBlatt, naechste } = fadingAktiv
-                      ? {
-                          blatt: anzeigeBasis,
-                          naechste:
-                            blattRueckwaertsAusblenden(anzeigeBasis, ausblendStufe!, fadingZeilen)
-                              .abschnitte.flatMap((a) => a.zeilen)
-                              .find((z) => z.verdeckt) ?? null,
-                        }
-                      : blattMitStufe(aufg.blatt, stufe, extraNotizen, Boolean(aufg.vaultBlattId));
+                    const { blatt: anzeigeBlatt, naechste } = blattMitStufe(
+                      aufg.blatt,
+                      stufe,
+                      extraNotizen,
+                      Boolean(aufg.vaultBlattId),
+                    );
                     const markiert = eingekreist?.kachelId === aufg.id;
                     const istAktuell = aIdx === sicherUebIdx;
                     const komplettOffen = naechste === null;
-                    const deckeNaechsteAuf = (zeile?: BlattZeile) => {
+                    const deckeNaechsteAuf = () => {
                       if (aufg.vaultBlattId) {
                         // #1850: real Vault sheets trust the backend `verdeckt` flags alone (no local override across subtasks).
                         void loesungsblattAufdecken(aufg.vaultBlattId, aufg.aufgabeName)
                           .then((neu) => aktualisiereVaultBlatt(aufg.vaultBlattId!, neu))
                           .catch(() => {});
-                        return;
-                      }
-                      if (fadingAktiv) {
-                        const ziel = zeile ?? naechste;
-                        if (!ziel) return;
-                        setFadingOffen((p) => {
-                          const neu = new Set(p[aufg.id]);
-                          neu.add(ziel.id);
-                          return { ...p, [aufg.id]: neu };
-                        });
                         return;
                       }
                       if (!naechste) return;
@@ -3552,7 +3526,7 @@ export function StrukturArbeitsflaeche({
                       >
                         {/* Kopfzeile der Lösungsblatt-Kachel: Angabe + PDF */}
                         <div className="sf-lb-kopf-aktionen" onPointerDown={(e) => e.stopPropagation()}>
-                          {komplettOffen && (!fadingAktiv || ausblendStufe !== "voll_beispiel") && (
+                          {komplettOffen && (!aufg.vaultBlattId || ausblendStufe !== "voll_beispiel") && (
                             <span className="sf-badge ok">✓ Aufgedeckt</span>
                           )}
                           <button
@@ -3592,8 +3566,7 @@ export function StrukturArbeitsflaeche({
                         <BlattInhalt
                           blatt={anzeigeBlatt}
                           ohneTitel
-                          ausblendStufe={fadingAktiv ? ausblendStufe : undefined}
-                          aufgedeckteZeilen={fadingAktiv ? fadingZeilen : undefined}
+                          ausblendStufe={aufg.vaultBlattId ? ausblendStufe : undefined}
                           oeffne={(skript) =>
                             setSkriptHinweis(`${skript.quelle}, S. ${skript.seite} — direkt in der Theorie-Spalte nachschlagbar.`)
                           }
@@ -3703,13 +3676,6 @@ export function StrukturArbeitsflaeche({
                                   }
                                   if (brettId) {
                                     void uebungFrage(brettId, "zeitdruck").catch(() => {});
-                                  }
-                                  if (fadingAktiv) {
-                                    const alleIds = aufg.blatt.abschnitte
-                                      .filter((a) => a.art === "schritt")
-                                      .flatMap((a) => a.zeilen.map((z) => z.id));
-                                    setFadingOffen((p) => ({ ...p, [aufg.id]: new Set(alleIds) }));
-                                    return;
                                   }
                                   setOffeneStufen((p) => ({ ...p, [aufg.id]: 3 }));
                                 }}

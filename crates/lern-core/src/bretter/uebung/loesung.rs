@@ -934,8 +934,57 @@ pub(super) fn treffer_schicht(abschnitte: &[&Abschnitt], schicht: Schicht) -> Ve
     bis_index(&zeilen, i)
 }
 
-/// Lays the prepared sheet on the new board of the exercise at Go, every line covered, with its
-/// tile; the sheet's title is the board's.
+/// Applies backward fading (#2123) per task/sub-task (`(aufgabe, teil)`): opens `gesucht` and
+/// leaves only the last `k` lines of `schritt` sections covered (`AusblendStufe::offene_schritte()`).
+/// `FreieAufgabe` (`None`) leaves every line covered.
+pub(super) fn blende_rueckwaerts_aus(
+    abschnitte: &mut [Abschnitt],
+    stufe: crate::gehirn::AusblendStufe,
+) {
+    let Some(k) = stufe.offene_schritte() else {
+        return;
+    };
+    let mut gruppen: std::collections::BTreeMap<_, Vec<(usize, usize)>> =
+        std::collections::BTreeMap::new();
+    for (ai, a) in abschnitte.iter_mut().enumerate() {
+        match a.art {
+            AbschnittArt::Gesucht => {
+                for z in &mut a.zeilen {
+                    z.verdeckt = false;
+                }
+            }
+            AbschnittArt::Schritt => {
+                let eintrag = gruppen
+                    .entry((a.aufgabe.clone(), a.teil.clone()))
+                    .or_default();
+                for zi in 0..a.zeilen.len() {
+                    eintrag.push((ai, zi));
+                }
+            }
+            AbschnittArt::Gegeben => {}
+        }
+    }
+    for zeilen in gruppen.into_values() {
+        let ab = zeilen.len().saturating_sub(k);
+        for (ai, zi) in &zeilen[..ab] {
+            abschnitte[*ai].zeilen[*zi].verdeckt = false;
+        }
+    }
+}
+
+/// True when at least one `schritt` line of the current part is already uncovered (e.g. from
+/// backward fading), so the blank-slate approach gate does not ask for an already visible step.
+pub(super) fn hat_offenen_schritt(b: &Loesungsblatt, l: &Lauf, s: usize, t: Option<usize>) -> bool {
+    teil_abschnitte(b, l, s, t, false)
+        .into_iter()
+        .filter(|a| a.art == AbschnittArt::Schritt)
+        .flat_map(|a| &a.zeilen)
+        .any(|z| !z.verdeckt)
+}
+
+/// Lays the prepared sheet on the new board of the exercise at Go, applying optional backward
+/// fading (#2123), with its tile; the sheet's title is the board's.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn anlegen(
     vault: &Vault,
     brett: &str,
@@ -943,6 +992,7 @@ pub(super) fn anlegen(
     plan: &str,
     datei: Option<&str>,
     v: &Vorlage,
+    ausblend_stufe: Option<crate::gehirn::AusblendStufe>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Loesungsblatt> {
     let brett_id: Id = brett
@@ -958,6 +1008,9 @@ pub(super) fn anlegen(
                 z.verdeckt = false;
             }
         }
+    }
+    if let Some(stufe) = ausblend_stufe {
+        blende_rueckwaerts_aus(&mut abschnitte, stufe);
     }
     let b = kern::anlegen_vorbereitet(
         vault,

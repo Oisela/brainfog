@@ -8,7 +8,7 @@ import { fuelle } from "../../design/steckplatz";
 import { BrettFlaeche } from "../BrettFlaeche";
 import { KACHEL_RAND } from "../geometrie";
 import { BrettKontext } from "../karten";
-import { BlattInhalt, blattRueckwaertsAusblenden, LoesungsblattKachel, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
+import { BlattInhalt, LoesungsblattKachel, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
 import { beispiel, id } from "./loesungsblatt.beispiel";
 import { readFileSync } from "node:fs";
 
@@ -507,59 +507,36 @@ describe("Backward Fading im Lösungsblatt (#2123)", () => {
     box.remove();
   });
 
-  const verdeckteIds = (b: Loesungsblatt) => b.abschnitte.flatMap((a) => a.zeilen).filter((z) => z.verdeckt).map((z) => z.id);
-
-  it("verdeckt nur die letzten k Zeilen aus Schritt-Abschnitten und lässt Gegeben/Gesucht offen", () => {
+  it("zeigt die Stufen-Anzeige nur für aktives Fading außerhalb des Drucks und übernimmt `verdeckt` unverändert vom Kern", async () => {
     const basis = beispiel();
-    const schrittIds = basis.abschnitte.filter((a) => a.art === "schritt").flatMap((a) => a.zeilen.map((z) => z.id));
-    expect(schrittIds.length).toBeGreaterThanOrEqual(3);
-
-    expect(verdeckteIds(blattRueckwaertsAusblenden(basis, "voll_beispiel"))).toEqual([]);
-    expect(verdeckteIds(blattRueckwaertsAusblenden(basis, "letzter_schritt_fehlt"))).toEqual(schrittIds.slice(-1));
-    expect(verdeckteIds(blattRueckwaertsAusblenden(basis, "letzte_zwei_fehlen"))).toEqual(schrittIds.slice(-2));
-    expect(verdeckteIds(blattRueckwaertsAusblenden(basis, "freie_aufgabe"))).toEqual(schrittIds);
-
-    // Explicitly uncovered line stays visible while the other covered line remains hidden.
-    const vorletzte = schrittIds.at(-2)!;
-    expect(verdeckteIds(blattRueckwaertsAusblenden(basis, "letzte_zwei_fehlen", new Set([vorletzte])))).toEqual(schrittIds.slice(-1));
-
-    // Original sheet is never mutated.
-    expect(verdeckteIds(basis)).toEqual([]);
-
-    // Saturates cleanly when fewer step lines exist than k.
-    const kurz: Loesungsblatt = {
+    const blatt: Loesungsblatt = {
       ...basis,
-      abschnitte: [
-        basis.abschnitte[0],
-        { ...basis.abschnitte[2], zeilen: [basis.abschnitte[2].zeilen[0]] },
-      ],
+      sprache: "de",
+      abschnitte: basis.abschnitte.map((a, ai) =>
+        a.art === "schritt" && ai === 2
+          ? { ...a, zeilen: a.zeilen.map((z, zi) => (zi === a.zeilen.length - 1 ? { ...z, verdeckt: true, schicht: "ergebnis" } : z)) }
+          : a,
+      ),
     };
-    expect(verdeckteIds(blattRueckwaertsAusblenden(kurz, "letzte_zwei_fehlen"))).toEqual([kurz.abschnitte[1].zeilen[0].id]);
-  });
-
-  it("zeigt eine kleine Stufen-Anzeige, deckt Zeilen einzeln per Klick auf und lässt freie Aufgaben unverändert", async () => {
-    const basis = { ...beispiel(), sprache: "de" as const };
-    const schrittIds = basis.abschnitte.filter((a) => a.art === "schritt").flatMap((a) => a.zeilen.map((z) => z.id));
+    const onAufdecken = vi.fn();
 
     await act(async () => {
-      root.render(<BlattInhalt blatt={basis} oeffne={() => {}} ausblendStufe="letzte_zwei_fehlen" />);
+      root.render(<BlattInhalt blatt={blatt} oeffne={() => {}} onAufdecken={onAufdecken} ausblendStufe="letzter_schritt_fehlt" />);
     });
-    expect(box.querySelector(".lb-ausblend-stufe")?.textContent).toBe("Letzte 2 Schritte verdeckt");
+    expect(box.querySelector(".lb-ausblend-stufe")?.textContent).toBe("Letzter Schritt verdeckt");
     const balken = [...box.querySelectorAll<HTMLButtonElement>("button.lb-verdeckt")];
-    expect(balken).toHaveLength(2);
-    expect(balken.map((b) => b.dataset.zeile)).toEqual(schrittIds.slice(-2));
-
-    // Click first covered line: only that line opens.
+    expect(balken).toHaveLength(1);
     await act(async () => balken[0].click());
-    const rest = [...box.querySelectorAll<HTMLButtonElement>("button.lb-verdeckt")];
-    expect(rest).toHaveLength(1);
-    expect(rest[0].dataset.zeile).toBe(schrittIds.at(-1));
+    expect(onAufdecken).toHaveBeenCalledTimes(1);
 
-    // Advanced / free task keeps the standard view without fading badge.
     await act(async () => {
-      root.render(<BlattInhalt blatt={basis} oeffne={() => {}} ausblendStufe="freie_aufgabe" />);
+      root.render(<BlattInhalt blatt={blatt} oeffne={() => {}} ausblendStufe="freie_aufgabe" />);
     });
     expect(box.querySelector(".lb-ausblend-stufe")).toBeNull();
-    expect(box.querySelectorAll(".lb-verdeckt")).toHaveLength(schrittIds.length);
+
+    await act(async () => {
+      root.render(<BlattInhalt blatt={blatt} oeffne={() => {}} ausblendStufe="letzte_zwei_fehlen" druck />);
+    });
+    expect(box.querySelector(".lb-ausblend-stufe")).toBeNull();
   });
 });

@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, FixedOffset};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::lernstand::{rund, Gewissheit, KnotenStand, ThemaStand};
 use super::Gehirn;
@@ -127,8 +127,10 @@ pub fn thema_handlung(s: Option<&ThemaStand>) -> Handlung {
 
 /// Backward-fading stage for a new, hard calculation procedure (#2123): start with a full worked
 /// example, then fade out the last step, then the last two steps, then leave the whole task open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "AusblendStufe.ts"))]
 pub enum AusblendStufe {
     VollBeispiel,
     LetzterSchrittFehlt,
