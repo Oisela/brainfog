@@ -284,9 +284,20 @@ describe("AufraeumAnsicht", () => {
     expect(wurzel.textContent).toContain("Keine offenen Sortier-Vorschläge");
   });
 
-  it("shows empty folder message after proposal run returns no entries", async () => {
+  it("shows empty folder message after proposal run returns no entries when rules exist", async () => {
     const api = makeApi({
       planErstellen: vi.fn(async () => makePlan({ eintraege: [] })),
+      regelnLaden: vi.fn(async () => [
+        {
+          id: "r1",
+          vault: "v1",
+          muster: "blatt",
+          cortex: null,
+          ziel_ordner: "Optik",
+          art: null,
+          aktiv: true,
+        },
+      ]),
     });
     await act(async () => {
       render(<AufraeumAnsicht vault="v1" vaultName="Studium" ordner="Eingang" api={api} />);
@@ -298,6 +309,48 @@ describe("AufraeumAnsicht", () => {
     });
     expect(wurzel.textContent).toContain("Keine unsortierten Dateien in diesem Ordner.");
     expect(wurzel.textContent).not.toContain("Keine offenen Sortier-Vorschläge");
+  });
+
+  it("shows missing rules hint instead of empty folder message when 0 active rules exist", async () => {
+    const api = makeApi({
+      planErstellen: vi.fn(async () => makePlan({ eintraege: [] })),
+      regelnLaden: vi.fn(async () => [
+        {
+          id: "r-inaktiv",
+          vault: "v1",
+          muster: "alt",
+          cortex: null,
+          ziel_ordner: "Archiv",
+          art: null,
+          aktiv: false,
+        },
+      ]),
+    });
+    await act(async () => {
+      render(<AufraeumAnsicht vault="v1" vaultName="Studium" ordner="Eingang" api={api} />);
+    });
+    await act(async () => {
+      findButton("Vorschlag erstellen")!.click();
+    });
+    expect(wurzel.textContent).toContain("Keine Sortier-Regeln vorhanden.");
+    expect(wurzel.textContent).not.toContain("Keine unsortierten Dateien in diesem Ordner.");
+  });
+
+  it("falls back to empty folder message if loading rules fails", async () => {
+    const api = makeApi({
+      planErstellen: vi.fn(async () => makePlan({ eintraege: [] })),
+      regelnLaden: vi.fn(async () => {
+        throw "Lesefehler";
+      }),
+    });
+    await act(async () => {
+      render(<AufraeumAnsicht vault="v1" vaultName="Studium" ordner="Eingang" api={api} />);
+    });
+    await act(async () => {
+      findButton("Vorschlag erstellen")!.click();
+    });
+    expect(wurzel.textContent).toContain("Keine unsortierten Dateien in diesem Ordner.");
+    expect(wurzel.textContent).not.toContain("Keine Sortier-Regeln vorhanden.");
   });
 
   it("passes header switch values when creating a proposal", async () => {

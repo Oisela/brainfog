@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -73,5 +74,26 @@ describe("LatexKonsole", () => {
     expect(springe).toHaveBeenCalledWith(fehler);
     await act(async () => knopf("Fehler an Tutor fragen")!.click());
     expect(tutor).toHaveBeenCalledWith(fehler);
+  });
+
+  it("keeps the tutor button unwrapped and lets the error message wrap cleanly", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = ["../../design/tokens.css", "../../design/base.css", "./latex.css"]
+      .map((p) => readFileSync(new URL(p, import.meta.url), "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    try {
+      const fehler: LogMeldung = { schwere: "fehler", datei: "broken.tex", zeile: 4, text: "Undefined control sequence." };
+      await act(async () => root.render(<LatexKonsole meldungen={[fehler]} offen onUmschalten={() => {}} onSpringe={() => {}} onTutor={() => {}} />));
+      const zeile = el.querySelector<HTMLElement>(".latex-fehler li")!;
+      const textBtn = zeile.querySelector<HTMLElement>(".verweis")!;
+      const tutorBtn = zeile.querySelector<HTMLElement>(".latex-fehler-btn")!;
+      expect(getComputedStyle(zeile).flexWrap).toBe("wrap");
+      expect(getComputedStyle(textBtn).minWidth).toMatch(/^0(px)?$/);
+      expect(getComputedStyle(tutorBtn).whiteSpace).toBe("nowrap");
+      expect(getComputedStyle(tutorBtn).flexShrink).toBe("0");
+    } finally {
+      stil.remove();
+    }
   });
 });
