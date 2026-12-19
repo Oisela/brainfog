@@ -320,7 +320,7 @@ fn nie_leer(mut a: Antwort, stueck: &mut dyn FnMut(&str)) -> Antwort {
             a.text.push_str(t);
             stueck(t);
         }
-    } else if a.text.trim().is_empty() && !a.geschrieben {
+    } else if a.text.trim().is_empty() && !a.geschrieben && !a.unterdrueckt {
         a.text = FREI_OHNE_ANTWORT.to_string();
         stueck(FREI_OHNE_ANTWORT);
     }
@@ -337,6 +337,8 @@ pub struct Antwort {
     // shortcut: the stream does not say whether the write went through; read the tool result
     // lines if a refused block must count as nothing.
     pub geschrieben: bool,
+    /// A redundant follow-up or `WEITER_BLOCK` meta wrap-up was suppressed in this run (AT2505).
+    pub unterdrueckt: bool,
     /// The CLI gave up because the answer hit its output limit; `text` is what came until then.
     pub zu_lang: bool,
     /// When the tutor's first word came (0.8, S1).
@@ -414,6 +416,16 @@ struct Strom {
     runde_ab: usize,
     /// True after a `tool_result` arrived, so the next `tool_use` advances `runde_ab`.
     ergebnis_gesehen: bool,
+    /// Previous assistant reply when this turn is a `WEITER_BLOCK` follow-up (AT2505).
+    vorher_antwort: String,
+    /// Formula reference text from the open whiteboard and successful write tool calls in this turn.
+    formel_referenz: String,
+    /// Active write tool call JSON buffer `(stream_index, tool_use_id, json)` for formula capture.
+    eingabe_puffer: Option<(u64, String, String)>,
+    /// Captured JSON input per `tool_use_id` for write calls in this turn.
+    schreib_eingaben: Vec<(String, String)>,
+    /// True when a follow-up text block was intentionally suppressed as a duplicate/wrap-up.
+    wiederholung_unterdrueckt: bool,
 }
 
 impl Strom {
@@ -434,11 +446,36 @@ impl Strom {
     fn puffer_leeren(&mut self, stueck: &mut dyn FnMut(&str)) {
         if let Some((_, pruefe_wiederholung, buf)) = self.puffer.take() {
             let sauber = lern_core::dialog::ohne_werkzeug_interna(&buf);
-            if !sauber.trim().is_empty()
-                && (!pruefe_wiederholung
-                    || !lern_core::dialog::ist_wiederholung(&self.text, &sauber))
+            if sauber.trim().is_empty() {
+                return;
+            }
+            let basis = if self.aufrufe.is_empty() && self.text.trim().is_empty() {
+                self.vorher_antwort.as_str()
+            } else {
+                self.text.as_str()
+            };
+            if pruefe_wiederholung
+                && lern_core::dialog::ist_wiederholung_mit_referenz(
+                    basis,
+                    &self.formel_referenz,
+                    &sauber,
+                )
             {
+                self.wiederholung_unterdrueckt = true;
+            } else {
                 self.anhaengen(&sauber, true, stueck);
+            }
+        }
+    }
+
+    fn merke_formel_referenz(&mut self, json_text: &str) {
+        if let Ok(v) = serde_json::from_str::<Value>(json_text) {
+            let r = lern_core::dialog::json_formel_referenz(&v);
+            if !r.is_empty() {
+                if !self.formel_referenz.is_empty() {
+                    self.formel_referenz.push('\0');
+                }
+                self.formel_referenz.push_str(&r);
             }
         }
     }
@@ -511,8 +548,11 @@ impl Strom {
                                     && skills::werkzeug(&a.werkzeug)
                                         .is_some_and(|w| w.klasse != Klasse::Lesen)
                             });
-                        let pruefe_wiederholung =
-                            nach_schreiben && lern_core::dialog::ist_substantiell(&self.text);
+                        let pruefe_weiter_block = self.aufrufe.is_empty()
+                            && self.text.trim().is_empty()
+                            && !self.vorher_antwort.trim().is_empty();
+                        let pruefe_wiederholung = pruefe_weiter_block
+                            || (nach_schreiben && lern_core::dialog::ist_substantiell(&self.text));
                         if hatte_fehler || pruefe_wiederholung {
                             self.puffer = Some((index, pruefe_wiederholung, String::new()));
                         }
@@ -549,6 +589,16 @@ impl Strom {
                             abgelehnt: false,
                         };
                         let index = e["index"].as_u64().unwrap_or(0);
+                        if lern_core::dialog::ist_brett_schreibwerkzeug(&n) {
+                            let anfang = e["content_block"]["input"]
+                                .as_object()
+                                .filter(|o| !o.is_empty())
+                                .map(|_| e["content_block"]["input"].to_string())
+                                .unwrap_or_default();
+                            self.eingabe_puffer = Some((index, id.clone(), anfang));
+                        } else {
+                            self.eingabe_puffer = None;
+                        }
                         self.aufrufe.push((id, index, aufruf));
                         // Only shown: kept in the chat, the model would copy it as text next time
                         // instead of calling the tool (audit 0.6, 8). On the API it is never text.
@@ -567,8 +617,15 @@ impl Strom {
                         }
                     }
                     Some("content_block_delta") if e["delta"]["type"] == "input_json_delta" => {
+                        let teil = e["delta"]["partial_json"].as_str().unwrap_or("");
+                        let index = e["index"].as_u64().unwrap_or(0);
+                        if let Some((_, _, buf)) =
+                            self.eingabe_puffer.as_mut().filter(|(i, _, _)| *i == index)
+                        {
+                            buf.push_str(teil);
+                        }
                         if let Some((id, json, gespielt)) = &mut self.block_aufruf {
-                            json.push_str(e["delta"]["partial_json"].as_str().unwrap_or(""));
+                            json.push_str(teil);
                             let v = lern_core::bretter::vorab::vorab(json);
                             let n = v.as_ref().map_or(0, |v| {
                                 v["block"]["schritte"].as_array().map_or(0, Vec::len)
@@ -590,6 +647,17 @@ impl Strom {
                         {
                             self.puffer_leeren(stueck);
                         }
+                        if self
+                            .eingabe_puffer
+                            .as_ref()
+                            .is_some_and(|(i, _, _)| Some(*i) == e["index"].as_u64())
+                        {
+                            if let Some((_, id, json)) = self.eingabe_puffer.take() {
+                                if !json.trim().is_empty() {
+                                    self.schreib_eingaben.push((id, json));
+                                }
+                            }
+                        }
                         if let Some((_, i, a)) = self.aufrufe.last_mut() {
                             if Some(*i) == e["index"].as_u64() && a.fertig.is_none() {
                                 a.fertig = Some(Instant::now());
@@ -603,14 +671,19 @@ impl Strom {
                 let inhalt = v["message"]["content"].as_array().into_iter().flatten();
                 for r in inhalt.filter(|r| r["type"] == "tool_result") {
                     self.ergebnis_gesehen = true;
+                    let id = r["tool_use_id"].as_str();
                     if r["is_error"] == true {
-                        let id = r["tool_use_id"].as_str();
                         if let Some((_, _, a)) = self
                             .aufrufe
                             .iter_mut()
                             .find(|(i, _, _)| Some(i.as_str()) == id)
                         {
                             a.abgelehnt = true;
+                        }
+                    } else if let Some(id) = id {
+                        if let Some(pos) = self.schreib_eingaben.iter().position(|(i, _)| i == id) {
+                            let (_, json_text) = self.schreib_eingaben.remove(pos);
+                            self.merke_formel_referenz(&json_text);
                         }
                     }
                 }
@@ -732,6 +805,12 @@ pub fn lauf(
     )
 }
 
+#[derive(Debug, Default)]
+struct WiederholungRef {
+    vorher_antwort: String,
+    formel_referenz: String,
+}
+
 /// [`lauf`], and `vorab` gets what of a block being written can play already (0.8, S5); it says
 /// whether the app got it.
 pub fn lauf_mit(
@@ -749,6 +828,7 @@ pub fn lauf_mit(
         zustand,
         stille,
         ansage,
+        WiederholungRef::default(),
         stueck,
         vorab,
         &mut || {},
@@ -762,6 +842,7 @@ fn lauf_innen(
     zustand: &AboState,
     stille: Duration,
     ansage: Option<lern_core::ki::Zuschnitt>,
+    wiederholung: WiederholungRef,
     stueck: &mut dyn FnMut(&str),
     vorab: &mut dyn FnMut(String, Value) -> bool,
     lebenszeichen: &mut dyn FnMut(),
@@ -814,6 +895,8 @@ fn lauf_innen(
     });
     let mut strom = Strom {
         ansage,
+        vorher_antwort: wiederholung.vorher_antwort,
+        formel_referenz: wiederholung.formel_referenz,
         ..Strom::default()
     };
     let mut kaputt = None;
@@ -881,26 +964,42 @@ fn lauf_innen(
     // A finished answer stays, even when "Abbrechen" came just after it.
     match strom.ende {
         // Cut off: `r` is the CLI's own English error line, never an answer.
-        Some((fehler, r)) if !fehler || strom.zu_lang => Ok(Antwort {
-            text: if strom.text.trim().is_empty() && !strom.zu_lang {
+        Some((fehler, r)) if !fehler || strom.zu_lang => {
+            let mut unterdrueckt = strom.wiederholung_unterdrueckt;
+            let text = if strom.text.trim().is_empty() && !strom.zu_lang && !unterdrueckt {
                 if strom.aufrufe.is_empty() {
-                    r
+                    if !strom.vorher_antwort.trim().is_empty()
+                        && lern_core::dialog::ist_wiederholung_mit_referenz(
+                            &strom.vorher_antwort,
+                            &strom.formel_referenz,
+                            &r,
+                        )
+                    {
+                        unterdrueckt = true;
+                        String::new()
+                    } else {
+                        r
+                    }
                 } else {
                     lern_core::dialog::ohne_werkzeug_interna(&r)
                 }
             } else {
                 strom.text
-            },
-            strukturiert: strom.strukturiert,
-            geschrieben: strom.geschrieben,
-            zu_lang: strom.zu_lang,
-            erstes_wort: strom.erstes_wort,
-            werkzeug_runden: strom.werkzeug_runden,
-            aufrufe: strom.aufrufe.into_iter().map(|(_, _, a)| a).collect(),
-            modell: strom.modell,
-            cache_treffer: strom.cache_treffer,
-            thinking_tokens: strom.thinking_tokens,
-        }),
+            };
+            Ok(Antwort {
+                text,
+                strukturiert: strom.strukturiert,
+                geschrieben: strom.geschrieben,
+                unterdrueckt,
+                zu_lang: strom.zu_lang,
+                erstes_wort: strom.erstes_wort,
+                werkzeug_runden: strom.werkzeug_runden,
+                aufrufe: strom.aufrufe.into_iter().map(|(_, _, a)| a).collect(),
+                modell: strom.modell,
+                cache_treffer: strom.cache_treffer,
+                thinking_tokens: strom.thinking_tokens,
+            })
+        }
         _ if zustand.abgebrochen.load(Ordering::SeqCst) => Err(ABGEBROCHEN.into()),
         Some((_, r)) => Err(einordnen(&r)),
         None => Err(ohne_ergebnis(status, fehlerzeile)),
@@ -997,6 +1096,17 @@ pub async fn frage(
     };
     let seit = chrono::Local::now().fixed_offset();
     let ansage = lern_core::redemenge::ansage_zuschnitt(lern_core::redemenge::lies(&vault), &frage);
+    let wiederholung = if lern_core::dialog::ist_weiter_block_auftrag(&frage) {
+        WiederholungRef {
+            vorher_antwort: verlauf
+                .last()
+                .map(|a| a.antwort.clone())
+                .unwrap_or_default(),
+            formel_referenz: lern_core::dialog::brett_formel_referenz_aus_kontext(&vault, &kontext),
+        }
+    } else {
+        WiederholungRef::default()
+    };
     let (argumente, eingabe) = vorbereitet_mit_zusatz(
         modell,
         aufwand,
@@ -1062,6 +1172,7 @@ pub async fn frage(
             &zustand,
             STILLE,
             ansage,
+            wiederholung,
             &mut stueck,
             &mut vorab,
             &mut lebenszeichen,
@@ -1089,18 +1200,20 @@ pub async fn frage(
     messung.gemeldet = Some(a.modell.clone().unwrap_or_default());
     messung.cache_treffer = a.cache_treffer;
     messung.thinking_tokens = a.thinking_tokens;
-    let gesichert = merke_mit_aufruf(
-        tutor, &vault, stand, seit, &frage, &a.text, &name, aufwand, &messung,
-    );
-    if let Err(e) = gesichert {
-        warnungen.push(format!("Der Chat ließ sich nicht sichern: {e}"));
+    if !(a.unterdrueckt && a.text.trim().is_empty()) {
+        let gesichert = merke_mit_aufruf(
+            tutor, &vault, stand, seit, &frage, &a.text, &name, aufwand, &messung,
+        );
+        if let Err(e) = gesichert {
+            warnungen.push(format!("Der Chat ließ sich nicht sichern: {e}"));
+        }
     }
     let stop_grund = if a.zu_lang {
         Some(format!(
             "stop_reason: max_tokens; {} Werkzeug-Runden, geschrieben={}",
             a.werkzeug_runden, a.geschrieben
         ))
-    } else if a.text.trim().is_empty() || a.text == FREI_OHNE_ANTWORT {
+    } else if !a.unterdrueckt && (a.text.trim().is_empty() || a.text == FREI_OHNE_ANTWORT) {
         Some(format!(
             "abo ohne Text; {} Werkzeug-Runden, geschrieben={}",
             a.werkzeug_runden, a.geschrieben
@@ -2420,6 +2533,7 @@ mod tests {
             text: "Nur Text.".into(),
             strukturiert: None,
             geschrieben: false,
+            unterdrueckt: false,
             zu_lang: false,
             erstes_wort: None,
             werkzeug_runden: 0,
@@ -2544,6 +2658,7 @@ mod tests {
             &AboState::default(),
             Duration::from_secs(5),
             None,
+            WiederholungRef::default(),
             &mut |t| gestreamt.push_str(t),
             &mut |_, _| false,
             &mut || pulse += 1,
@@ -3022,5 +3137,201 @@ mod tests {
         }
         assert_eq!(s.text, format!("{erklaerung}\n\n{wrap_up}"));
         assert!(out.contains(wrap_up), "{out}");
+    }
+
+    #[test]
+    fn weiter_block_zero_tool_turn_suppresses_meta_wrap_up_and_keeps_formula_errors() {
+        let vorher = "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ ab: $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. Wie wirkt $a$ auf den Grundzustand $|0\\rangle$?";
+        let brett_ref = "Kommutator [a, a†] = 1\0Spezialfall: a|0⟩ = 0";
+        let wrap_up = "Das war es: Kommutator, Erzeugen, Vernichten und der Spezialfall $a|0\\rangle = 0$ liegen alle auf dem Brett.";
+        let falsch = "Das war es: Auf dem Brett steht $a|n\\rangle = \\sqrt{n}|n+1\\rangle$.";
+
+        // 1. Streaming WEITER_BLOCK turn with 0 tool rounds -> suppressed, result fallback blocked,
+        // and `nie_leer` does not inject FREI_OHNE_ANTWORT.
+        let s = Schein::neu(
+            &zeilen(&[
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}
+                }}),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": wrap_up}
+                }}),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_stop", "index": 0
+                }}),
+                ergebnis(false, wrap_up),
+            ]),
+            "",
+        );
+        let mut live = String::new();
+        let a = lauf_innen(
+            s.befehl(&[]),
+            "weiter",
+            &AboState::default(),
+            Duration::from_secs(5),
+            None,
+            WiederholungRef {
+                vorher_antwort: vorher.into(),
+                formel_referenz: brett_ref.into(),
+            },
+            &mut |t| live.push_str(t),
+            &mut |_, _| false,
+            &mut || {},
+        )
+        .map(|a| nie_leer(a, &mut |t| live.push_str(t)))
+        .unwrap();
+        assert_eq!(a.werkzeug_runden, 0);
+        assert!(a.unterdrueckt);
+        assert_eq!(a.text, "");
+        assert_eq!(live, "");
+
+        // 2. WEITER_BLOCK turn with 0 tool rounds and a sign error -> kept and streamed.
+        let s = Schein::neu(
+            &zeilen(&[
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}
+                }}),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": falsch}
+                }}),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_stop", "index": 0
+                }}),
+                ergebnis(false, falsch),
+            ]),
+            "",
+        );
+        let mut live = String::new();
+        let a = lauf_innen(
+            s.befehl(&[]),
+            "weiter",
+            &AboState::default(),
+            Duration::from_secs(5),
+            None,
+            WiederholungRef {
+                vorher_antwort: vorher.into(),
+                formel_referenz: brett_ref.into(),
+            },
+            &mut |t| live.push_str(t),
+            &mut |_, _| false,
+            &mut || {},
+        )
+        .map(|a| nie_leer(a, &mut |t| live.push_str(t)))
+        .unwrap();
+        assert!(!a.unterdrueckt);
+        assert_eq!(a.text, falsch);
+        assert_eq!(live, falsch);
+
+        // 3. Same-turn `brett_lege` captures formulas from `input_json_delta` on success.
+        let mut st = Strom::default();
+        let mut out = String::new();
+        let mut emit = |t: &str| out.push_str(t);
+        for z in [
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}
+            }})
+            .to_string(),
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": vorher}
+            }})
+            .to_string(),
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_stop", "index": 0
+            }})
+            .to_string(),
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "tu_f", "name": "mcp__lern__brett_lege"}
+            }})
+            .to_string(),
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"elemente\":[{\"art\":\"formel\",\"formel\":\"a|0\\\\rangle = 0\"}]}"}
+            }})
+            .to_string(),
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_stop", "index": 1
+            }})
+            .to_string(),
+            json!({"type": "user", "parent_tool_use_id": null, "message": {
+                "content": [{"type": "tool_result", "tool_use_id": "tu_f", "is_error": false}]
+            }})
+            .to_string(),
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_start", "index": 2, "content_block": {"type": "text", "text": ""}
+            }})
+            .to_string(),
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_delta", "index": 2, "delta": {"type": "text_delta", "text": wrap_up}
+            }})
+            .to_string(),
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_stop", "index": 2
+            }})
+            .to_string(),
+        ] {
+            st.zeile(&z, &mut emit).unwrap();
+        }
+        assert_eq!(st.text, vorher);
+        assert!(!out.contains("Das war es"), "{out}");
+
+        // 4. Unknown tools and non-board write tools must not populate `formel_referenz` (Soll 4, Kann 7).
+        for fremd_werkzeug in ["unbekanntes_werkzeug", "mcp__lern__karte_anlegen"] {
+            let mut st = Strom::default();
+            let mut out = String::new();
+            let mut emit = |t: &str| out.push_str(t);
+            for z in [
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": vorher}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_stop", "index": 0
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "tu_x", "name": fremd_werkzeug}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"antwort\":\"$a|0\\\\rangle = 0$\"}"}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_stop", "index": 1
+                }})
+                .to_string(),
+                json!({"type": "user", "parent_tool_use_id": null, "message": {
+                    "content": [{"type": "tool_result", "tool_use_id": "tu_x", "is_error": false}]
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_start", "index": 2, "content_block": {"type": "text", "text": ""}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_delta", "index": 2, "delta": {"type": "text_delta", "text": wrap_up}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_stop", "index": 2
+                }})
+                .to_string(),
+            ] {
+                st.zeile(&z, &mut emit).unwrap();
+            }
+            assert!(
+                st.formel_referenz.is_empty(),
+                "{fremd_werkzeug} must not populate formel_referenz: {}",
+                st.formel_referenz
+            );
+            assert!(
+                st.text.contains(wrap_up),
+                "{fremd_werkzeug} must not wave through unknown board formula: {}",
+                st.text
+            );
+        }
     }
 }

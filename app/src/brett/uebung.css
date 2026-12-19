@@ -1,12 +1,13 @@
 /* "Rechnen: selbst / nur zeigen" in the solution header (0.7, A8; 0.8, F5, point 3), compact chips as in the design. */
 .uebung-selbst {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
   gap: var(--brett-luft, var(--s1));
   color: var(--muted);
   font-size: var(--brett-schrift-mini, var(--t-xs));
   line-height: 20px;
-  white-space: nowrap;
   pointer-events: auto;
 }
 .uebung-selbst button {
@@ -20,6 +21,25 @@
   line-height: 1.4;
 }
 .uebung-selbst button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 500;
+}
+.uebung-selbst .schalter,
+.uebung-selbst .schalter:hover {
+  min-height: 24px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.uebung-still-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--brett-schrift-mini, var(--t-xs));
+}
+.uebung-selbst .uebung-still-vergleichen {
   color: var(--accent);
   background: var(--accent-soft);
   border-color: var(--accent);

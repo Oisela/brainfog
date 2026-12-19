@@ -16,6 +16,7 @@ import {
   passendesProfil,
   profilAnwenden,
   profilFuerArt,
+  profilTextFuerArt,
   profilZiel,
   type EmpfohlenProfil,
 } from "./empfohleneProfile";
@@ -84,6 +85,7 @@ function geaendert() {
 export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: VerbindungenApi }) {
   const [stand, setStand] = useState<VerbindungenStand | null>(null);
   const [zeile, setZeile] = useState<{ text: string; fehler: boolean } | null>(null);
+  const [neuFehler, setNeuFehler] = useState<string | null>(null);
   const [offen, setOffen] = useState<string | null>(null);
   const [budget, setBudget] = useState<Budgetstand | null>(null);
   const { melde } = useGespeichert();
@@ -124,18 +126,23 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
   const { daten, arten } = stand;
   const standard = standardVerbindung(daten);
 
-  async function speichere(neu: Verbindungen, wo: string): Promise<boolean> {
+  async function speichereOderFehler(neu: Verbindungen, wo: string): Promise<string | null> {
     try {
       await api.speichern(neu);
       setStand((s) => s && { ...s, daten: neu });
       setZeile(null);
       melde(wo);
       geaendert();
-      return true;
+      return null;
     } catch (e) {
-      setZeile({ text: String(e), fehler: true });
-      return false;
+      return String(e);
     }
+  }
+
+  async function speichere(neu: Verbindungen, wo: string): Promise<boolean> {
+    const fehler = await speichereOderFehler(neu, wo);
+    if (fehler) setZeile({ text: fehler, fehler: true });
+    return fehler === null;
   }
 
   const aendere = (v: Verbindung) =>
@@ -219,14 +226,21 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
         <NeueVerbindung
           arten={arten}
           vorhanden={daten.verbindungen}
+          fehler={neuFehler}
+          onFehlerWeg={() => setNeuFehler(null)}
           onAnlegen={async (v, key) => {
-            if (await speichere({ ...daten, verbindungen: [...daten.verbindungen, v] }, "v-liste")) {
-              if (key?.trim()) {
-                const fehler = await schluessel(v.id, key.trim());
-                if (fehler) setZeile({ text: fehler, fehler: true });
-              }
-              setOffen(v.id);
+            const fehler = await speichereOderFehler({ ...daten, verbindungen: [...daten.verbindungen, v] }, "v-liste");
+            if (fehler) {
+              setNeuFehler(fehler);
+              return false;
             }
+            setNeuFehler(null);
+            if (key?.trim()) {
+              const keyFehler = await schluessel(v.id, key.trim());
+              if (keyFehler) setZeile({ text: keyFehler, fehler: true });
+            }
+            setOffen(v.id);
+            return true;
           }}
         />
         {zeile && (
@@ -508,7 +522,7 @@ function VerbindungZeile({
                       </span>
                     ) : (
                       <>
-                        <span className="gedaempft klein">{empfohlen.name}</span>
+                        <span className="gedaempft klein">{profilTextFuerArt(empfohlen, v.art).name}</span>
                         <button type="button" onClick={() => onAendere(profilAnwenden(v, empfohlen))}>
                           Profil übernehmen
                         </button>
@@ -637,42 +651,46 @@ function EmpfohleneProfile({
     return ziel ? [{ profil, ziel }] : [];
   });
   if (eintraege.length === 0) return null;
+  const alleAbo = eintraege.every(({ ziel }) => (ziel.kind === "neu" ? ziel.art.art : ziel.verbindung.art) === "claude-abo");
+  const hilfeText = alleAbo
+    ? "Kombiniert ein schnelles Arbeitsmodell für Gespräch und Werkzeuge mit einem starken Modell für die Vorbereitung."
+    : "Kombiniert ein schnelles Arbeitsmodell für Gespräch und Werkzeuge mit einem starken Modell für die Vorbereitung; auf API-Verbindungen zusätzlich als Denker auf Abruf (denker_fragen, höchstens einmal pro Zug).";
   return (
     <section className="breit" aria-labelledby="h-empfohlene-profile" data-testid="empfohlene-profile">
       <h2 id="h-empfohlene-profile">
-        <Hilfe
-          name="Empfohlene Modell-Paare"
-          text="Kombiniert ein schnelles Arbeitsmodell für Gespräch und Werkzeuge mit einem starken Denker-Modell auf Abruf (denker_fragen, höchstens einmal pro Zug)."
-        >
+        <Hilfe name="Empfohlene Modell-Paare" text={hilfeText}>
           Empfohlene Modell-Paare
         </Hilfe>
       </h2>
       <ul className="vliste">
-        {eintraege.map(({ profil, ziel }) => (
-          <li key={profil.id} className="vprofil" data-testid={`profil-${profil.id}`}>
-            <div className="stapel">
-              <div className="zeile">
-                <b>{profil.name}</b>
-                <span className="chip">{EMPFOHLEN_ABZEICHEN}</span>
+        {eintraege.map(({ profil, ziel }) => {
+          const text = profilTextFuerArt(profil, ziel.kind === "neu" ? ziel.art.art : ziel.verbindung.art);
+          return (
+            <li key={profil.id} className="vprofil" data-testid={`profil-${profil.id}`}>
+              <div className="stapel">
+                <div className="zeile">
+                  <b>{text.name}</b>
+                  <span className="chip">{EMPFOHLEN_ABZEICHEN}</span>
+                </div>
+                <p className="gedaempft klein">{text.hinweis}</p>
+                <p className="gedaempft klein">{text.leitplanken.join(" ")}</p>
               </div>
-              <p className="gedaempft klein">{profil.hinweis}</p>
-              <p className="gedaempft klein">{profil.leitplanken.join(" ")}</p>
-            </div>
-            <div className="vzeile-marken">
-              {ziel.kind === "aktiv" ? (
-                <span className="status status-geloest">{`aktiv · ${ziel.verbindung.name}`}</span>
-              ) : ziel.kind === "uebernehmen" ? (
-                <button type="button" onClick={() => onUebernehmen(ziel.verbindung, profil)}>
-                  Profil übernehmen
-                </button>
-              ) : (
-                <button type="button" onClick={() => void onNeu(ziel.art, profil)}>
-                  Mit Profil anlegen
-                </button>
-              )}
-            </div>
-          </li>
-        ))}
+              <div className="vzeile-marken">
+                {ziel.kind === "aktiv" ? (
+                  <span className="status status-geloest">{`aktiv · ${ziel.verbindung.name}`}</span>
+                ) : ziel.kind === "uebernehmen" ? (
+                  <button type="button" onClick={() => onUebernehmen(ziel.verbindung, profil)}>
+                    Profil übernehmen
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => void onNeu(ziel.art, profil)}>
+                    Mit Profil anlegen
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -717,11 +735,15 @@ function GrenzeFeld({ id, wert, onGrenze }: { id: string; wert: number | undefin
 function NeueVerbindung({
   arten,
   vorhanden,
+  fehler,
+  onFehlerWeg,
   onAnlegen,
 }: {
   arten: ArtWahl[];
   vorhanden: Verbindung[];
-  onAnlegen: (v: Verbindung, key?: string) => Promise<void>;
+  fehler?: string | null;
+  onFehlerWeg?: () => void;
+  onAnlegen: (v: Verbindung, key?: string) => Promise<boolean>;
 }) {
   const [art, setArt] = useState<ArtWahl | null>(null);
   const [entwurf, setEntwurf] = useState<Verbindung | null>(null);
@@ -729,6 +751,7 @@ function NeueVerbindung({
   const knopf = useRef<HTMLButtonElement>(null);
 
   function beginne(a: ArtWahl) {
+    onFehlerWeg?.();
     setArt(a);
     setEntwurf(neueVerbindung(a, vorhanden));
     setKey("");
@@ -745,6 +768,7 @@ function NeueVerbindung({
     );
   }
   const schliesse = () => {
+    onFehlerWeg?.();
     setArt(null);
     setEntwurf(null);
     setKey("");
@@ -765,7 +789,9 @@ function NeueVerbindung({
           const fertig: Verbindung = istOpenRouter
             ? { ...entwurf, name, modelle: { ...entwurf.modelle, normal, schnell } }
             : { ...entwurf, name };
-          void onAnlegen(fertig, key).then(schliesse);
+          void onAnlegen(fertig, key).then((ok) => {
+            if (ok) schliesse();
+          });
         }
       }}
       onKeyDown={(e) => e.key === "Escape" && schliesse()}
@@ -819,6 +845,11 @@ function NeueVerbindung({
         </>
       )}
       {entwurf.schluessel && !istOpenRouter && <p className="voll gedaempft klein">Den Schlüssel hinterlegst du danach in der Zeile der Verbindung.</p>}
+      {fehler && (
+        <p className="voll fehler klein" role="alert">
+          {fehler}
+        </p>
+      )}
       <p className="voll zeile-knoepfe">
         <button type="submit" className="primaer" disabled={!entwurf.name.trim() || !modelleGueltig}>
           Anlegen

@@ -10,7 +10,7 @@ use lern_core::stufen::{
 };
 use lern_core::Error;
 use lern_core::Id;
-use lern_core::{bearbeiten, heute, lehrhinweise, pause, themenbloecke, uebersicht};
+use lern_core::{bearbeiten, heute, lehrhinweise, pause, quellenrang, themenbloecke, uebersicht};
 use serde::Serialize;
 use tauri::State;
 
@@ -253,6 +253,39 @@ pub async fn fach_pause_setzen(
     fach_pause_setzen_am(&state, Local::now().fixed_offset(), &fach, an)
 }
 
+pub fn quellen_rang_von(state: &AppState, fach: &str) -> Result<quellenrang::QuellenRang, String> {
+    let vault = aktueller_vault(state)?;
+    quellenrang::lesen(&vault, fach).map_err(|e| e.to_string())
+}
+
+pub fn quellen_rang_setzen_von(
+    state: &AppState,
+    fach: &str,
+    quellen: &[String],
+    hauptskriptum: Option<&str>,
+) -> Result<quellenrang::QuellenRang, String> {
+    let vault = aktueller_vault(state)?;
+    quellenrang::setze_rangfolge(&vault, fach, quellen, hauptskriptum).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn quellen_rang(
+    state: State<'_, AppState>,
+    fach: String,
+) -> Result<quellenrang::QuellenRang, String> {
+    quellen_rang_von(&state, &fach)
+}
+
+#[tauri::command]
+pub async fn quellen_rang_setzen(
+    state: State<'_, AppState>,
+    fach: String,
+    quellen: Vec<String>,
+    hauptskriptum: Option<String>,
+) -> Result<quellenrang::QuellenRang, String> {
+    quellen_rang_setzen_von(&state, &fach, &quellen, hauptskriptum.as_deref())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,5 +410,39 @@ mod tests {
         assert!(grenze_tag_setzen_von(&state, 1, Some(MAX_GRENZE_MIN + 1))
             .unwrap_err()
             .contains("freier Tag"));
+    }
+
+    #[test]
+    fn quellen_rang_reads_and_updates_subject_priority() {
+        let state = AppState::default();
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let fach = objekte::create(&v, Typ::Fach, "Optik", None).unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        std::fs::write(
+            fach.path.parent().unwrap().join(lern_core::leseplan::DATEI),
+            format!(
+                "---\nid: 01M61H2CE45YKR6N0PCTWSMM3D\ntyp: leseplan\nschema: 1\ntitel: Skript\nfach: {fach_id}\nabschnitte:\n- nr: '1'\n  titel: Eins\n  link: haupt.pdf#page=1\n- nr: '2'\n  titel: Zwei\n  link: folien.pdf#page=2\n---\n"
+            ),
+        )
+        .unwrap();
+        open_vault(&state, dir.path()).unwrap();
+
+        let start = quellen_rang_von(&state, &fach_id).unwrap();
+        assert_eq!(start.quellen, ["haupt.pdf", "folien.pdf"]);
+        assert_eq!(start.hauptskriptum, None);
+
+        let neu = quellen_rang_setzen_von(
+            &state,
+            &fach_id,
+            &["folien.pdf".into(), "haupt.pdf".into()],
+            Some("folien.pdf"),
+        )
+        .unwrap();
+        assert_eq!(neu.hauptskriptum.as_deref(), Some("folien.pdf"));
+        assert_eq!(neu.quellen, ["folien.pdf", "haupt.pdf"]);
+        assert_eq!(quellen_rang_von(&state, &fach_id).unwrap(), neu);
+        assert!(quellen_rang_setzen_von(&state, &fach_id, &["../evil.pdf".into()], None).is_err());
     }
 }

@@ -15,15 +15,16 @@ import { Bruecke } from "../applet/bruecke";
 import { abspiel, lektionFenster, plan, planWeiter } from "./lektion";
 import { PunkteUebersicht } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
-import { hoereTutorOeffnen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
+import { hoereTutorAnfragen, hoereTutorOeffnen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 import { strukturBus } from "../tutor/strukturBus";
 import { chat } from "./chat";
-import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, useUebungImChat, zuErklaeren } from "./uebung";
+import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, RECHENWEG_VERGLEICHEN, STILLER_MODUS_KEY, stillerModus, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, useUebungImChat, zuErklaeren } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { pdfLeiste } from "./pdf-leiste";
 import "./uebung.platz";
 import { Steckplatz } from "../design/steckplatz";
 import { nummern, UebungFenster } from "./UebungFenster";
+import { UebungSelbst } from "./UebungSelbst";
 import { StartFenster } from "./StartFenster";
 import { Explorer } from "../explorer/Explorer";
 import { explorerApi } from "../explorer/api";
@@ -1952,5 +1953,135 @@ describe("0.8.21, A2b: „Ich erkläre den Schritt selbst“, zurück zum Blatt,
       wunsch: { cortex: "T3", blatt: "id-T3/Übungsblatt 5.pdf" },
       plan: { titel: "Übungsblatt 5" },
     });
+  });
+});
+
+describe("Stiller Rechen-Modus in Übungen (0.9, SM1990)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    setzeTutorAnfragenZurueck();
+  });
+  afterEach(() => {
+    localStorage.clear();
+    setzeTutorAnfragenZurueck();
+    vi.restoreAllMocks();
+  });
+
+  const schalter = () => document.querySelector<HTMLButtonElement>('[role="switch"]');
+
+  it("defaults off for empty, invalid or unreadable localStorage values", () => {
+    expect(stillerModus.wert()).toBe(false);
+    for (const wert of ["", "aus", "false", "true", "ungueltig"]) {
+      localStorage.setItem(STILLER_MODUS_KEY, wert);
+      expect(stillerModus.wert()).toBe(false);
+    }
+    localStorage.setItem(STILLER_MODUS_KEY, "an");
+    expect(stillerModus.wert()).toBe(true);
+    const spy = vi.spyOn(localStorage, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    try {
+      expect(stillerModus.wert()).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("toggles in UebungSelbst, persists to localStorage, shows status and triggers compare handoff on demand", async () => {
+    befehle.tutor_lektion_stand = () => uebungStand(true);
+    befehle.wb_verlauf = () => [{ art: "wb_schritt", plan: "P1", schritt: 0, teil: 0 }, { art: "wb_uebung", plan: "P1", tat: "gelesen" }, { art: "wb_ansatz", plan: "P1", schritt: 0, teil: 0, urteil: "allein" }];
+    await act(async () => plan.lies("B1"));
+    await act(async () => root.render(<UebungSelbst brett="B1" />));
+
+    expect(schalter()?.getAttribute("aria-checked")).toBe("false");
+    expect(document.body.textContent).not.toContain("Stiller Rechen-Modus: Tutor wartet");
+    expect(knopf("Rechenweg vergleichen")).toBeUndefined();
+
+    // Toggle on: persisted in localStorage, status visible, compare button shown.
+    await act(async () => schalter()!.click());
+    expect(localStorage.getItem(STILLER_MODUS_KEY)).toBe("an");
+    expect(schalter()?.getAttribute("aria-checked")).toBe("true");
+    expect(document.body.textContent).toContain("Stiller Rechen-Modus: Tutor wartet");
+    expect(knopf("Rechenweg vergleichen")).toBeDefined();
+
+    // Without a listening tutor, clicking shows a calm fallback note without throwing.
+    await klick("Rechenweg vergleichen");
+    expect(document.body.textContent).toContain("Der Tutor ist hier gerade nicht da.");
+
+    // With a listening tutor, clicking invokes the existing tutor message handoff.
+    const empfangen: unknown[] = [];
+    hoereTutorAnfragen((a) => empfangen.push(a));
+    await klick("Rechenweg vergleichen");
+    expect(empfangen).toEqual([{ aktion: "weiter", text: RECHENWEG_VERGLEICHEN }]);
+    expect(document.body.textContent).not.toContain("Der Tutor ist hier gerade nicht da.");
+
+    // Toggle off: persisted as "aus", status and button disappear.
+    await act(async () => schalter()!.click());
+    expect(localStorage.getItem(STILLER_MODUS_KEY)).toBe("aus");
+    expect(document.body.textContent).not.toContain("Stiller Rechen-Modus: Tutor wartet");
+    expect(knopf("Rechenweg vergleichen")).toBeUndefined();
+  });
+
+  it("toggles in UebungFenster, persists in localStorage and shows status when active", async () => {
+    befehle.tutor_lektion_start = () => ({ cortex: "T3", quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }] });
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D5", uebung: true }} />));
+
+    expect(schalter()?.getAttribute("aria-checked")).toBe("false");
+    expect(document.body.textContent).not.toContain("Stiller Rechen-Modus: Tutor wartet");
+    await act(async () => schalter()!.click());
+    expect(localStorage.getItem(STILLER_MODUS_KEY)).toBe("an");
+    expect(schalter()?.getAttribute("aria-checked")).toBe("true");
+    expect(document.body.textContent).toContain("Stiller Rechen-Modus: Tutor wartet");
+  });
+
+  it("suppresses automatic prompts and keeps on-demand Hilfe in silent mode", async () => {
+    stillerModus.setze(true);
+    const lehre = { art: "wb_plan", plan: "P1", lehre: [{ schritt: 0, feynman: ["T bleibt fest"] }] };
+    const schritt = (teil = 0) => ({ art: "wb_schritt", plan: "P1", schritt: 0, teil });
+    const gelesen = { art: "wb_uebung", plan: "P1", tat: "gelesen" };
+    const fertig = { art: "wb_teilaufgabe", plan: "P1", schritt: 0, teil: 0 };
+    const erklaert = { art: "wb_erklaeren", plan: "P1", schritt: 0, teil: 0, urteil: "ohne_korrektur", punkte: [1] };
+    const stand: BrettStand = { id: "B1", titel: "Blatt 5", elemente: [{ art: "text", id: "AUF", wer: "tutor", x: 0, y: 0, text: "Aufgabe 1" }], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+    const kisten = new Map([["AUF", { x: 0, y: 0, b: 300, h: 80 }]]);
+    const renderSlots = async (v: Record<string, unknown>[]) => {
+      befehle.wb_verlauf = () => v;
+      befehle.tutor_lektion_stand = () => uebungStand(true);
+      tutorBrett.setze({ art: "brett", brett: "B1", titel: "Blatt 5" });
+      await act(async () => freiSteuerung.lade());
+      await act(async () => plan.lies("B1"));
+      act(() => root.unmount());
+      root = createRoot(ziel);
+      await act(async () =>
+        root.render(
+          <>
+            <span data-platz="knoepfe">
+              <Steckplatz platz="knoepfe" ansicht="tutor" />
+            </span>
+            <span data-platz="loesung">
+              <OrtMarke art="verdeckt" brett="B1" />
+              <Steckplatz platz="loesung" brett="B1" verdeckt />
+            </span>
+            <Steckplatz platz="ebene" stand={stand} kisten={kisten} />
+          </>,
+        ),
+      );
+    };
+
+    // Reading prompt suppressed.
+    await renderSlots([schritt()]);
+    expect(document.querySelector('[data-testid="uebung-lesen"]')).toBeNull();
+
+    // Unsolicited start prompt suppressed, on-demand Hilfe still available, calm cover text shown.
+    await renderSlots([schritt(), gelesen]);
+    expect(knopf("Ansatz sagen")).toBeUndefined();
+    expect(knopf("Überspringen ›")).toBeUndefined();
+    expect(knopf("Hilfe")).toBeDefined();
+    expect(document.querySelector(".uebung-verdeckt-feld")?.textContent).toBe("Stiller Modus — du rechnest in Ruhe");
+
+    // Unsolicited explain prompt and Feynman checklist suppressed.
+    await renderSlots([lehre, schritt(), fertig, schritt(1)]);
+    expect(knopf("Ich erkläre den Schritt selbst")).toBeUndefined();
+    await renderSlots([lehre, schritt(), fertig, erklaert]);
+    expect(document.querySelector('[data-testid="uebung-feynman"]')).toBeNull();
   });
 });

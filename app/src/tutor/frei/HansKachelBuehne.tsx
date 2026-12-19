@@ -109,7 +109,7 @@ function NachfrageMcKachelInhalt({
     <div className="hans-kachel-mc-voll" data-testid="hans-kachel-mc">
       <div className="hans-kachel-badge-zeile">
         <span className="hans-kachel-badge">Tafel-Nachfrage · Multiple Choice</span>
-        {zeigTafelHinweis && <span className="hans-kachel-meta">Temporär · ganze Tafel</span>}
+        {zeigTafelHinweis && <span className="hans-kachel-meta">Temporär · Tafel-Kachel</span>}
       </div>
       <h4 className="hans-kachel-mc-frage">Warum verschwindet beim Brewster-Winkel nur der p-polarisierte Anteil?</h4>
       <div className="hans-kachel-mc-liste">
@@ -507,7 +507,7 @@ export function HansKachelBuehne({
               type="button"
               className="hans-kachel-mini"
               aria-label="Kachel-Bühne schließen"
-              title="Tafel schließen"
+              title="Kachel-Bühne schließen"
               onClick={() => hansKachelBus.schliesse(kontext)}
             >
               ×

@@ -1,11 +1,13 @@
 import { neueId, protokolliere } from "../../brett/api";
 import { lesezeit } from "../../brett/block";
 import { chat } from "../../brett/chat";
+import { WEITER_BLOCK } from "../../brett/stand";
 import { tempo } from "../../brett/tempo";
 import { halten } from "../../brett/halten";
 import { meldeAppFehler } from "../../feedback/konsole";
 import { merkeNutzerEingabe, merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
 import type { Modellmeldung, PanelStand } from "../typen";
+import { istVerdeckteRunde } from "./verdeckt";
 import {
   tauriFreiApi,
   type BildAnhang,
@@ -41,6 +43,8 @@ export interface FreiZustand {
   hintergrund?: string | null;
   /** `zeile` is only a hint or warning, not a failure. */
   hinweis?: boolean;
+  /** Board ID active when the latest non-hidden reply arrived (`null` if no board was open). */
+  letzteAntwortBrett?: string | null;
 }
 
 const LEER: FreiZustand = { stand: null, frage: null, live: null, karten: [], vorhaben: [], blatt: null, zeile: null };
@@ -173,7 +177,9 @@ export class FreiSteuerung {
       merkeTutorNachricht(a.text);
       merkeTutorAufruf({ name: "tutor_frei_frage", abgelehnt: a.abgelehnt, modell });
       for (const v of a.vorhaben) merkeTutorAufruf({ name: `vorhaben:${v.art}`, abgelehnt: false, modell });
-      const stand = this.z.stand && { ...this.z.stand, verlauf: [...this.z.stand.verlauf, { frage, antwort: a.text }] };
+      const unterdrueckt = frage === WEITER_BLOCK && !a.text.trim();
+      const verlaufNeu = unterdrueckt ? this.z.stand?.verlauf : this.z.stand && [...this.z.stand.verlauf, { frage, antwort: a.text }];
+      const stand = this.z.stand && verlaufNeu ? { ...this.z.stand, verlauf: verlaufNeu } : this.z.stand;
       this.ladeNr++;
       this.setze({
         frage: null,
@@ -184,6 +190,7 @@ export class FreiSteuerung {
         zeile: a.abgelehnt ? "Der Tutor möchte darauf nicht antworten." : (a.warnungen[0] ?? null),
         hinweis: !a.abgelehnt,
         meldung: a.meldung ?? null,
+        ...(!unterdrueckt && !istVerdeckteRunde(frage) ? { letzteAntwortBrett: kontext.brett?.id ?? null } : {}),
       });
       await this.lade();
       return true;
@@ -247,7 +254,9 @@ export class FreiSteuerung {
       const gleicherChat = this.chatNr === meinChat;
       this.setze({
         hintergrund: this.naechsterHintergrund(),
-        ...(gleicherChat ? { stand: schonDa ? this.z.stand : dazu(fertigFrage, a.text), karten: a.karten } : {}),
+        ...(gleicherChat
+          ? { stand: schonDa ? this.z.stand : dazu(fertigFrage, a.text), karten: a.karten, letzteAntwortBrett: null }
+          : {}),
         vorhaben: [...this.z.vorhaben, ...a.vorhaben],
         zeile: a.abgelehnt ? "Der Tutor möchte darauf nicht antworten." : (a.warnungen[0] ?? null),
         hinweis: !a.abgelehnt,
@@ -336,6 +345,7 @@ export class FreiSteuerung {
       blatt: null,
       zeile: null,
       meldung: null,
+      letzteAntwortBrett: undefined,
     });
     chat.setze({ satz: null, frage: null, spielt: null, angehalten: false, halt: false });
     await this.lade();

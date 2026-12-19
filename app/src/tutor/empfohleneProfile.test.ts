@@ -5,6 +5,7 @@ import {
   passendesProfil,
   profilAnwenden,
   profilFuerArt,
+  profilTextFuerArt,
   profilZiel,
 } from "./empfohleneProfile";
 import type { ArtWahl, Verbindung } from "./verbindungen";
@@ -146,5 +147,19 @@ describe("empfohleneProfile", () => {
       kind: "aktiv",
       verbindung: apiPassend,
     });
+  });
+
+  it("drops denker_fragen and on-demand wording for claude-abo while keeping it for anthropic-api (0.8.51, AT2509)", () => {
+    const profil = profilFuerArt(ANTHROPIC_ART)!;
+    const abo = profilTextFuerArt(profil, "claude-abo");
+    expect(abo.name).toBe("Claude Sonnet + Opus");
+    expect(abo.hinweis).not.toMatch(/denker_fragen|auf Abruf/i);
+    expect(abo.leitplanken.join(" ")).not.toMatch(/denker_fragen|auf Abruf/i);
+    expect(abo.leitplanken.some((l) => /doppel/i.test(l))).toBe(true);
+
+    const api = profilTextFuerArt(profil, "anthropic-api");
+    expect(api.name).toBe("Claude Sonnet + Opus Denker");
+    expect(api.hinweis).toContain("auf Abruf");
+    expect(api.leitplanken.some((l) => l.includes("denker_fragen"))).toBe(true);
   });
 });

@@ -150,7 +150,7 @@ describe("address #einstellungen/<seite>", () => {
       ["Gehirn", "gehirn"],
       ["Cortex", "faecher"],
       ["Dateien", "dateien"],
-      ["Tafel", "tafel"],
+      ["Große Tafel (ganze Arbeitsfläche)", "tafel"],
       ["Einstellungen", "einstellungen"],
       ["Home", "heute"],
     ]) {
@@ -169,7 +169,7 @@ describe("address #einstellungen/<seite>", () => {
       ["Gehirn", true],
       ["Cortex", true],
       ["Dateien", true],
-      ["Tafel", true],
+      ["Große Tafel (ganze Arbeitsfläche)", true],
       ["Einstellungen", false],
     ] as const) {
       await klick(name);
@@ -188,9 +188,9 @@ describe("address #einstellungen/<seite>", () => {
     try {
       await zeige();
       await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));
-      await klick("Tafel");
+      await klick("Große Tafel (ganze Arbeitsfläche)");
       await warte();
-      expect(ort()).toBe("Tafel");
+      expect(ort()).toBe("Große Tafel (ganze Arbeitsfläche)");
       expect(ziel.querySelector('[data-testid="hans-leiste"]')).not.toBeNull();
       expect(ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')?.placeholder).toBe(
         "Frag etwas zur Tafel, oder / für Befehle",
@@ -203,7 +203,7 @@ describe("address #einstellungen/<seite>", () => {
       expect(ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')?.placeholder).toBe("oder schreib hier …");
       await act(async () => tafelReiter.setzeOffen(true));
       await warte();
-      expect(ort()).toBe("Tafel");
+      expect(ort()).toBe("Große Tafel (ganze Arbeitsfläche)");
       expect(ziel.querySelector(".shell")?.getAttribute("data-ort")).toBe("tafel");
       expect(ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')?.placeholder).toBe("oder schreib hier …");
       expect(ziel.querySelector(".hans-zahnrad-knopf")).not.toBeNull();
@@ -215,7 +215,7 @@ describe("address #einstellungen/<seite>", () => {
       expect(ziel.querySelector('[data-testid="hans-leiste"]')).toBeNull();
       await act(async () => tafelReiter.setzeOffen(true));
       await warte();
-      expect(ort()).toBe("Tafel");
+      expect(ort()).toBe("Große Tafel (ganze Arbeitsfläche)");
       expect(ziel.querySelector(".shell")?.getAttribute("data-ort")).toBe("tafel");
       expect(ziel.querySelector('[data-testid="hans-leiste"]')).not.toBeNull();
       expect(ziel.querySelector<HTMLTextAreaElement>('[data-testid="frei-feld"]')?.placeholder).toBe(
@@ -284,7 +284,7 @@ describe("address #einstellungen/<seite>", () => {
     const offenStandard = (id: string) => id === "tutor" || id === "tafel";
     const reihenfolge = [...ORTE.filter((o) => offenStandard(o.id)), ...ORTE.filter((o) => !offenStandard(o.id))];
     for (const o of reihenfolge) {
-      await klick(o.titel);
+      await klick(o.id === "tafel" ? "Große Tafel (ganze Arbeitsfläche)" : o.titel);
       expect(sichtbar(), o.titel).toHaveLength(1);
       // Tutor and Tafel start with the rail open (feedback in .reiter-links); other places start folded (feedback in .kopfzeile).
       const ortContainer = offenStandard(o.id) ? ".reiter-links" : ".kopfzeile";

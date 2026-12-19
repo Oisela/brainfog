@@ -170,8 +170,121 @@ pub fn ist_substantiell(text: &str) -> bool {
     t.chars().count() >= 80 || (t.ends_with('?') && t.chars().count() >= 30)
 }
 
+/// The exact automatic follow-up order sent by the app after a whiteboard block (`WEITER_BLOCK`).
+pub const WEITER_BLOCK_AUFTRAG: &str = "Weiter: Zeig den nächsten Block, wenn noch etwas fehlt; sonst sag in einem Satz, dass es das war.";
+
+/// Whether `frage` is the app's automatic follow-up order after a whiteboard block (`WEITER_BLOCK`).
+pub fn ist_weiter_block_auftrag(frage: &str) -> bool {
+    frage.trim() == WEITER_BLOCK_AUFTRAG
+}
+
+/// Whether `name` is a known whiteboard-writing tool whose input formulas belong on the board.
+pub fn ist_brett_schreibwerkzeug(name: &str) -> bool {
+    name.starts_with("brett_")
+        && crate::skills::werkzeug(name).is_some_and(|w| w.klasse != crate::skills::Klasse::Lesen)
+}
+
+/// Extracts non-metadata string values from a JSON tool input or board element as formula reference
+/// text for [`ist_wiederholung_mit_referenz`], separated by `\0` so adjacent fields never merge.
+pub fn json_formel_referenz(v: &Value) -> String {
+    let mut teile = Vec::new();
+    sammle_json_texte(v, &mut teile);
+    teile.join("\0")
+}
+
+/// Collects formula reference text from the open whiteboard named in `kontext` (loaded from `vault`,
+/// or from the inline `Lage auf dem Brett` JSON when no board file exists).
+pub fn brett_formel_referenz_aus_kontext(vault: &crate::Vault, kontext: &str) -> String {
+    for zeile in kontext.lines() {
+        if let Some(rest) = zeile.trim_start().strip_prefix("Offenes Brett:") {
+            if let Some(id) = crate::skills::klammer_id(rest) {
+                if let Ok(kopf) = crate::bretter::fuer_tutor(vault, &id.to_string()) {
+                    if let Ok(st) = crate::bretter::lesen(vault, &kopf.id) {
+                        let mut teile = Vec::new();
+                        for l in &st.elemente {
+                            sammle_map_texte(&l.element, &mut teile);
+                        }
+                        for s in &st.schritte {
+                            if let Some(satz) = &s.satz {
+                                if !satz.trim().is_empty() {
+                                    teile.push(satz.clone());
+                                }
+                            }
+                        }
+                        return teile.join("\0");
+                    }
+                }
+            }
+        }
+    }
+    for zeile in kontext.lines() {
+        if let Some(rest) = zeile.trim_start().strip_prefix("Lage auf dem Brett ") {
+            if let Some((_, json_teil)) = rest.split_once("): ") {
+                if let Ok(v) = serde_json::from_str::<Value>(json_teil) {
+                    return json_formel_referenz(&v);
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn sammle_json_texte(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) if !s.trim().is_empty() => out.push(s.clone()),
+        Value::Array(arr) => {
+            for x in arr {
+                sammle_json_texte(x, out);
+            }
+        }
+        Value::Object(map) => sammle_map_texte(map, out),
+        _ => {}
+    }
+}
+
+fn sammle_map_texte(map: &serde_json::Map<String, Value>, out: &mut Vec<String>) {
+    const META_SCHLUESSEL: &[&str] = &[
+        "id",
+        "art",
+        "farbe",
+        "wer",
+        "brett",
+        "kachel",
+        "von",
+        "nach",
+        "seite",
+        "von_seite",
+        "richtung",
+        "form",
+        "stil",
+        "anker",
+        "typ",
+        "thema",
+        "lektion",
+        "fach",
+    ];
+    let ist_frage = map.get("art").and_then(Value::as_str) == Some("frage")
+        || (map.contains_key("optionen") && map.contains_key("richtig"));
+    for (k, val) in map {
+        if k == "optionen" || (ist_frage && k == "erklaerung") {
+            continue;
+        }
+        if matches!(val, Value::String(_)) && META_SCHLUESSEL.contains(&k.as_str()) {
+            continue;
+        }
+        sammle_json_texte(val, out);
+    }
+}
+
 /// Whether a follow-up text block in the same turn merely repeats what was already said.
 pub fn ist_wiederholung(bisher: &str, neu: &str) -> bool {
+    ist_wiederholung_mit_referenz(bisher, "", neu)
+}
+
+/// Like [`ist_wiederholung`], with additional `formel_ref` text (from the open whiteboard or
+/// successful write tool inputs in this turn) used exclusively as formula reference for pure
+/// meta wrap-up checks.
+pub fn ist_wiederholung_mit_referenz(bisher: &str, formel_ref: &str, neu: &str) -> bool {
     use std::collections::BTreeSet;
     let (b, n) = (bisher.trim(), neu.trim());
     if b.is_empty() || n.is_empty() {
@@ -189,7 +302,7 @@ pub fn ist_wiederholung(bisher: &str, neu: &str) -> bool {
     }
     // Check pure meta wrap-ups before the polarity bail-out: a physics explanation often says
     // "nicht" while a redundant closing line ("Es fehlt nichts mehr. ... Das war's.") does not.
-    if ist_meta_abschluss(b, n) {
+    if ist_meta_abschluss(b, formel_ref, n) {
         return true;
     }
     // Never suppress a correction that adds, drops or flips negation/reversal words.
@@ -556,7 +669,7 @@ fn ist_kurzer_retry_zusatz(satz: &str) -> bool {
     w.iter().any(|t| VERBEN.contains(&t.as_str())) && MARKER.iter().any(|m| k.contains(m))
 }
 
-fn ist_meta_abschluss(bisher: &str, neu: &str) -> bool {
+fn ist_meta_abschluss(bisher: &str, formel_ref: &str, neu: &str) -> bool {
     const NICHT_ABSCHLUSS: &[&str] = &[
         "achtung",
         "allerdings",
@@ -624,14 +737,24 @@ fn ist_meta_abschluss(bisher: &str, neu: &str) -> bool {
     if teile.is_empty() {
         return false;
     }
-    let mut b_norm: Option<String> = None;
+    let mut refs: Option<Vec<String>> = None;
     let mut hat_abschluss = false;
     for teil in teile {
         if ist_abschluss_satz(teil) {
             hat_abschluss = true;
+        } else if let Some((_, rechts)) = teil
+            .split_once(':')
+            .filter(|(links, _)| ist_abschluss_satz(links))
+        {
+            let r = refs.get_or_insert_with(|| formel_referenzen(bisher, formel_ref));
+            if ist_abschluss_satz(rechts) || ist_kachel_zusammenfassung_satz(rechts, r, true) {
+                hat_abschluss = true;
+            } else {
+                return false;
+            }
         } else {
-            let norm = b_norm.get_or_insert_with(|| formel_norm(bisher));
-            if !ist_kachel_zusammenfassung_satz(teil, norm) {
+            let r = refs.get_or_insert_with(|| formel_referenzen(bisher, formel_ref));
+            if !ist_kachel_zusammenfassung_satz(teil, r, false) {
                 return false;
             }
         }
@@ -677,6 +800,7 @@ fn ist_abschluss_satz(teil: &str) -> bool {
         "nichts mehr fehlt",
         "das wars",
         "das war's",
+        "das war es",
         "das war alles",
         "das wäre alles",
         "das ist alles",
@@ -741,7 +865,31 @@ fn ist_abschluss_satz(teil: &str) -> bool {
     ABSCHLUSS.contains(&k.as_str())
 }
 
-fn ist_kachel_zusammenfassung_satz(teil: &str, b_norm: &str) -> bool {
+fn formel_referenzen(bisher: &str, formel_ref: &str) -> Vec<String> {
+    let mut refs = Vec::with_capacity(2);
+    if !bisher.trim().is_empty() {
+        refs.push(formel_norm(bisher));
+    }
+    if !formel_ref.trim().is_empty() {
+        refs.push(formel_norm(formel_ref));
+    }
+    refs
+}
+
+fn beginnt_mit_phrase(k: &str, phrase: &str) -> bool {
+    k.strip_prefix(phrase)
+        .is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric()))
+}
+
+fn endet_mit_phrase(k: &str, phrase: &str) -> bool {
+    k.strip_suffix(phrase).is_some_and(|rest| {
+        rest.chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric())
+    })
+}
+
+fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_orte: bool) -> bool {
     const VORSILBEN: &[&str] = &["damit ", "jetzt ", "nun ", "hier "];
     const ANFAENGE: &[&str] = &[
         "die kachel zeigt",
@@ -752,42 +900,312 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, b_norm: &str) -> bool {
         "die neue kachel zeigt",
         "die neue kachel enthält",
         "die neue kachel liegt",
+        "das whiteboard zeigt",
+        "das whiteboard enthält",
+        "das whiteboard fasst",
+        "das brett zeigt",
+        "das brett enthält",
+        "das brett fasst",
+        "die tafel zeigt",
+        "die tafel enthält",
         "sie zeigt",
         "sie enthält",
         "sie fasst",
-        "auf der kachel ",
-        "auf der kachel,",
-        "auf dem whiteboard ",
-        "auf dem whiteboard,",
-        "die tafel zeigt",
-        "die tafel enthält",
         "dort findest du",
         "darin siehst du",
+        "auf der kachel findest du",
+        "auf der kachel siehst du",
+        "auf dem whiteboard findest du",
+        "auf dem whiteboard siehst du",
+        "auf dem brett findest du",
+        "auf dem brett siehst du",
         "es liegt alles",
         "alles liegt auf der kachel",
         "alles liegt auf dem whiteboard",
+        "alles liegt auf dem brett",
+    ];
+    const ORT_ANFAENGE: &[&str] = &["auf der kachel", "auf dem whiteboard", "auf dem brett"];
+    const ORTE: &[&str] = &[
+        "auf dem brett",
+        "am brett",
+        "auf der kachel",
+        "in der kachel",
+        "auf dem whiteboard",
+        "auf der tafel",
+    ];
+    const LAGE_VERBEN: &[&str] = &["liegt", "liegen", "steht", "stehen", "befindet", "befinden"];
+    const KOPULA_VERBEN: &[&str] = &["ist", "sind"];
+    const LAGE_ZUSAETZE: &[&str] = &[
+        "sich",
+        "alle",
+        "alles",
+        "jetzt",
+        "nun",
+        "damit",
+        "schon",
+        "bereits",
+        "komplett",
+        "vollständig",
+        "vollstaendig",
+        "bereit",
+        "zusammen",
+        "gesammelt",
+    ];
+    const ZAHLEN: &[&str] = &[
+        "beide", "beiden", "zwei", "drei", "vier", "fünf", "fuenf", "sechs", "sieben", "acht",
+        "neun", "zehn",
+    ];
+    const META_NOMEN: &[&str] = &[
+        "schritt",
+        "schritte",
+        "rechenschritt",
+        "rechenschritte",
+        "punkt",
+        "punkte",
+        "formel",
+        "formeln",
+        "gleichung",
+        "gleichungen",
+        "herleitung",
+        "herleitungen",
+        "teil",
+        "teile",
+        "element",
+        "elemente",
+        "baustein",
+        "bausteine",
+        "sache",
+        "sachen",
+        "ergebnis",
+        "ergebnisse",
+        "zusammenfassung",
+        "übersicht",
+        "uebersicht",
+        "wichtige",
+        "wichtigen",
+        "relevante",
+        "relevanten",
+        "wesentliche",
+        "wesentlichen",
+    ];
+    const UNVOLLSTAENDIG: &[&str] = &[
+        "fehlt",
+        "fehlen",
+        "offen",
+        "offene",
+        "offenen",
+        "offener",
+        "offenes",
+        "unvollständig",
+        "unvollstaendig",
+    ];
+    const AUFTRAG_VERBEN: &[&str] = &[
+        "rechne",
+        "berechne",
+        "prüfe",
+        "pruefe",
+        "überprüfe",
+        "ueberpruefe",
+        "kontrolliere",
+        "bestimme",
+        "löse",
+        "loese",
+        "versuche",
+        "versuch",
+        "überlege",
+        "ueberlege",
+        "schau",
+        "schaue",
+        "vergiss",
+        "beweise",
+        "leite",
+        "setze",
+        "skizziere",
+        "zeichne",
+        "probiere",
+        "probier",
+        "vereinfache",
+        "integriere",
+        "differenziere",
+        "erkläre",
+        "erklaere",
+        "notiere",
+        "lies",
+    ];
+    const INHALT_ODER_AENDERUNG: &[&str] = &[
+        "habe",
+        "hast",
+        "hat",
+        "haben",
+        "hatte",
+        "hatten",
+        "muss",
+        "müssen",
+        "muessen",
+        "soll",
+        "sollte",
+        "darf",
+        "kann",
+        "wird",
+        "werden",
+        "wurde",
+        "wurden",
+        "korrigiert",
+        "korrigierte",
+        "korrigierten",
+        "korrigierter",
+        "korrigiertes",
+        "berichtigt",
+        "geändert",
+        "geaendert",
+        "geänderte",
+        "geänderten",
+        "geänderter",
+        "geändertes",
+        "ändert",
+        "aendert",
+        "gedreht",
+        "umgedreht",
+        "dreht",
+        "gestrichen",
+        "entfernt",
+        "gelöscht",
+        "geloescht",
+        "ersetzt",
+        "angepasst",
+        "verbessert",
+        "vertauscht",
+        "aktualisiert",
+        "überarbeitet",
+        "ueberarbeitet",
+        "gilt",
+        "gelten",
+        "gültig",
+        "gueltig",
+        "folgt",
+        "folgen",
+        "daraus",
+        "dadurch",
+        "deshalb",
+        "daher",
+        "somit",
+        "also",
+        "nur",
+        "bloß",
+        "bloss",
+        "lediglich",
+        "weil",
+        "wenn",
+        "falls",
+        "sobald",
+        "obwohl",
+        "statt",
+        "anstatt",
+        "sonst",
+        "eigentlich",
+        "genauer",
     ];
     let mut k = teil
         .to_lowercase()
+        .replace(['’', '‘', 'ʼ'], "'")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    if !polaritaet(&woerter(&k)).is_empty() {
+    let w = woerter(&k);
+    if !polaritaet(&w).is_empty()
+        || w.iter().any(|t| {
+            UNVOLLSTAENDIG.contains(&t.as_str())
+                || AUFTRAG_VERBEN.contains(&t.as_str())
+                || INHALT_ODER_AENDERUNG.contains(&t.as_str())
+        })
+    {
         return false;
     }
     if let Some(v) = VORSILBEN.iter().find(|v| k.starts_with(*v)) {
         k = k[v.len()..].to_string();
     }
-    if !ANFAENGE.iter().any(|a| k.starts_with(a)) {
+    // Only allow formulas/equations when they already appear in `bisher` or the board reference,
+    // and never wave through additional colon-separated clauses outside math.
+    let Some((aussen, hat_formel)) = formeln_aussen(teil, referenzen) else {
         return false;
+    };
+    let mut aussen_k = aussen
+        .to_lowercase()
+        .replace(['’', '‘', 'ʼ'], "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some(v) = VORSILBEN.iter().find(|v| aussen_k.starts_with(*v)) {
+        aussen_k = aussen_k[v.len()..].to_string();
     }
-    // Only allow formulas/equations when they already appear in `bisher`.
-    formeln_ok(teil, b_norm)
+    let aussen_ohne_satzzeichen = aussen_k.trim_end_matches(['.', '!', '…', ' ']);
+    // German nouns are capitalised: next to a known formula a list of board items may precede
+    // the verb, while lowercase predicates ("sind reell", "ist entartet") never may.
+    let substantive: Vec<String> = aussen
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().next().is_some_and(char::is_uppercase))
+        .map(str::to_lowercase)
+        .collect();
+    let ist_lage_oder_kopula = |t: &str| LAGE_VERBEN.contains(&t) || KOPULA_VERBEN.contains(&t);
+    let ort_mit_lage = |ort: &str, nur_anfang: bool| {
+        if !nur_anfang && endet_mit_phrase(aussen_ohne_satzzeichen, ort) {
+            let vor =
+                aussen_ohne_satzzeichen[..aussen_ohne_satzzeichen.len() - ort.len()].trim_end();
+            let vor_w = woerter(vor);
+            if let Some(i) = vor_w
+                .iter()
+                .rposition(|t| !LAGE_ZUSAETZE.contains(&t.as_str()))
+                .filter(|&i| ist_lage_oder_kopula(vor_w[i].as_str()))
+            {
+                // Before the verb only a meta subject is allowed, never a content clause.
+                if vor_w[..i].iter().all(|t| {
+                    let s = t.as_str();
+                    matches!(s, "der" | "die" | "das" | "es" | "alles" | "alle" | "sie")
+                        || LAGE_ZUSAETZE.contains(&s)
+                        || ZAHLEN.contains(&s)
+                        || META_NOMEN.contains(&s)
+                        || (hat_formel && (matches!(s, "und" | "sowie") || substantive.contains(t)))
+                }) {
+                    return true;
+                }
+            }
+        }
+        let Some(nach) = aussen_ohne_satzzeichen
+            .strip_prefix(ort)
+            .filter(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric()))
+            .map(str::trim_start)
+        else {
+            return false;
+        };
+        let nach_w = woerter(nach);
+        let Some((verb, rest_w)) = nach_w.split_first() else {
+            return false;
+        };
+        if !ist_lage_oder_kopula(verb.as_str()) {
+            return false;
+        }
+        let rest_ok = rest_w.iter().all(|t| {
+            let s = t.as_str();
+            LAGE_ZUSAETZE.contains(&s)
+                || ZAHLEN.contains(&s)
+                || META_NOMEN.contains(&s)
+                || (hat_formel && matches!(s, "und" | "sowie"))
+        });
+        rest_ok
+            && (hat_formel
+                || rest_w
+                    .iter()
+                    .any(|t| t == "alles" || META_NOMEN.contains(&t.as_str())))
+    };
+    ANFAENGE.iter().any(|a| beginnt_mit_phrase(&k, a))
+        || ORT_ANFAENGE.iter().any(|o| ort_mit_lage(o, true))
+        || (erlaubte_orte && ORTE.iter().any(|o| ort_mit_lage(o, false)))
 }
 
-fn formeln_ok(teil: &str, b_norm: &str) -> bool {
+fn formeln_aussen(teil: &str, referenzen: &[String]) -> Option<(String, bool)> {
     let mut rest = teil;
     let mut aussen = String::new();
+    let mut hat_formel = false;
     while let Some(i) = rest.find('$') {
         aussen.push_str(&rest[..i]);
         let mut nach = &rest[i + 1..];
@@ -796,29 +1214,29 @@ fn formeln_ok(teil: &str, b_norm: &str) -> bool {
             nach = &nach[1..];
         }
         let ende_pat = if doppel { "$$" } else { "$" };
-        let Some(j) = nach.find(ende_pat) else {
-            return false;
-        };
+        let j = nach.find(ende_pat)?;
         let f_norm = formel_norm(&nach[..j]);
-        if !ist_bekannte_formel(b_norm, &f_norm) {
-            return false;
+        if !referenzen.iter().any(|r| ist_bekannte_formel(r, &f_norm)) {
+            return None;
         }
+        hat_formel = true;
         aussen.push(' ');
         rest = &nach[j + ende_pat.len()..];
     }
     aussen.push_str(rest);
+    if aussen.contains(':') {
+        return None;
+    }
     let mut rest_eq = aussen.as_str();
     while let Some((links, rechts)) = rest_eq.split_once('=') {
-        let Some(l) = links.split_whitespace().next_back() else {
-            return false;
-        };
+        let l = links.split_whitespace().next_back()?;
         let eq_norm = formel_norm(&format!("{l}={rechts}"));
-        if !ist_bekannte_formel(b_norm, &eq_norm) {
-            return false;
+        if !referenzen.iter().any(|r| ist_bekannte_formel(r, &eq_norm)) {
+            return None;
         }
         rest_eq = rechts;
     }
-    true
+    Some((aussen, hat_formel))
 }
 
 fn formel_norm(text: &str) -> String {
@@ -1291,5 +1709,283 @@ mod tests {
             "Die kinetische Energie ist $E_{kin} = \\frac{1}{2}mv^2$.",
             "Es fehlt nichts mehr. Die Kachel zeigt $E_{kin} = \\frac{1}{2}mv^2$. Das war's."
         ));
+
+        // AT2505: "Das war es" and leading closing phrase with colon before board wrap-up.
+        let bisher_frage = "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ ab: $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. Wie wirkt $a$ auf den Grundzustand $|0\\rangle$?";
+        let brett_ref = "Kommutator [a, a†] = 1\0Spezialfall: a|0⟩ = 0";
+        let at2505_satz = "Das war es: Kommutator, Erzeugen, Vernichten und der Spezialfall $a|0\\rangle = 0$ liegen alle auf dem Brett.";
+        // Without the board formula reference, the unknown formula $a|0\rangle = 0$ must NOT be swallowed.
+        assert!(!ist_meta_abschluss(bisher_frage, "", at2505_satz));
+        assert!(!ist_wiederholung(bisher_frage, at2505_satz));
+        // With the board formula reference containing $a|0\rangle = 0$, the pure wrap-up is suppressed.
+        assert!(ist_meta_abschluss(bisher_frage, brett_ref, at2505_satz));
+        assert!(ist_wiederholung_mit_referenz(
+            bisher,
+            brett_ref,
+            at2505_satz
+        ));
+        assert!(ist_wiederholung_mit_referenz(
+            bisher_frage,
+            brett_ref,
+            at2505_satz
+        ));
+
+        for abschluss_doppelpunkt in [
+            "Das war es.",
+            "So, das war es.",
+            "Das war's: Alle drei Schritte liegen auf dem Brett.",
+            "Das war es: Alle drei Schritte sind auf dem Brett.",
+            "Das war es: Die Herleitung steht auf dem Brett.",
+            "Das war es: Auf dem Brett sind alle drei Schritte.",
+            "Fertig: Die Herleitung steht auf dem Whiteboard.",
+            "Das war es: Es fehlt nichts mehr.",
+            "Das war es: Auf dem Brett steht $a|n\\rangle = \\sqrt{n}|n-1\\rangle$.",
+        ] {
+            assert!(
+                ist_meta_abschluss(bisher_frage, "", abschluss_doppelpunkt),
+                "should detect meta wrap-up: {abschluss_doppelpunkt}"
+            );
+            assert!(
+                ist_wiederholung(bisher, abschluss_doppelpunkt),
+                "should suppress wrap-up (with 'nicht' in bisher): {abschluss_doppelpunkt}"
+            );
+            assert!(
+                ist_wiederholung(bisher_frage, abschluss_doppelpunkt),
+                "should suppress wrap-up below open question: {abschluss_doppelpunkt}"
+            );
+        }
+
+        // Normal explanatory/calculation sentences with colon and genuine follow-ups stay false.
+        for behalten_doppelpunkt in [
+            "Hinweis: Schau auf das Vorzeichen.",
+            "Es gilt: F = m a.",
+            "Ergebnis: x = 2",
+            "Merke: Die Energie bleibt erhalten.",
+            "Das war es: Schau auf das Vorzeichen.",
+            "Das war es: Es gilt $F = m a$.",
+            "Das war es: Auf dem Brett fehlt noch die Einheit.",
+            "Das war es: Auf dem Brett ist Schritt 3 noch offen.",
+            "Das war es: Auf dem Brett ist die Herleitung noch unvollständig.",
+            "Das war es: Die Kachel zeigt nicht den Grundzustand.",
+            "Das war es: Kommutator und Leiteroperatoren liegen auf dem Brett. Was passiert bei $n = 0$?",
+            "Fertig: Die Tafelskizze zeigt ab jetzt auch $p = h / \\lambda$.",
+            "Fertig: Die Tafelskizze zeigt ab jetzt auch den Grenzfall.",
+            "Das war es: Auf der Kachel findest du den Ansatz, rechne damit $E_2$ aus.",
+            "Das war es: Auf der Kachel findest du den Ansatz, rechne damit weiter.",
+            // Review #637 round 2 (Muss 1): substantive edits, implications, restrictions, or physics
+            // claims mentioning the board must never be swallowed as a meta wrap-up.
+            "Das war es: Ich habe das Vorzeichen auf dem Brett gedreht.",
+            "Fertig: Ich habe auf dem Brett den Faktor 2 korrigiert.",
+            "Das war es: Für negative Zeiten dreht sich das Vorzeichen auf dem Brett um.",
+            "Das war es: Auf dem Brett folgt daraus die Energieerhaltung.",
+            "Das war es: Der Ausdruck auf dem Brett gilt nur für kleine Winkel.",
+            "Das war es: Der Ausdruck auf dem Brett ist positiv.",
+            "Das war es: Auf dem Brett ist der Ausdruck positiv.",
+            "Das war es: Auf dem Brett ist das Vorzeichen gedreht.",
+            "Das war es: Auf dem Brett steht der Ausdruck, der nur für kleine Winkel gilt.",
+            "Es fehlt nichts mehr. Auf dem Brett folgt daraus die Energieerhaltung.",
+            "Es fehlt nichts mehr. Auf dem Brett habe ich das Vorzeichen gedreht.",
+        ] {
+            assert!(
+                !ist_meta_abschluss(bisher_frage, brett_ref, behalten_doppelpunkt),
+                "must not classify as meta wrap-up: {behalten_doppelpunkt}"
+            );
+            assert!(
+                !ist_wiederholung(bisher, behalten_doppelpunkt),
+                "must keep genuine colon sentence: {behalten_doppelpunkt}"
+            );
+            assert!(
+                !ist_wiederholung_mit_referenz(bisher_frage, brett_ref, behalten_doppelpunkt),
+                "must keep genuine colon sentence: {behalten_doppelpunkt}"
+            );
+        }
+
+        // Review #637 round 3 (Muss 2): neither `hat_allquantor` with copula nor `LAGE_VERBEN`
+        // may wave through substantive predicates or post-verb content clauses.
+        let bisher_min = "Das Minimum liegt bei $x = 0$.";
+        for satz in [
+            "Das war es: Auf dem Brett sind alle Energien positiv.",
+            "Das war es: Auf dem Brett sind alle Eigenwerte reell.",
+            "Das war es: Auf dem Brett liegen alle Pole in der linken Halbebene.",
+            "Das war es: Alle drei Vektoren stehen auf dem Brett senkrecht zueinander.",
+            "Das war es: Auf dem Brett liegt das Maximum bei $x = 0$.",
+            // Review #637 round 4 (Muss 1): end position must not swallow a content clause before the verb.
+            "Das war es: Die Eigenwerte sind reell und das Ergebnis steht auf dem Brett.",
+            "Das war es: Der Grundzustand ist entartet, die Rechnung steht auf dem Brett.",
+            "Das war es: Die Energie ist erhalten und die Herleitung liegt auf dem Brett.",
+            "Das war es: Alle drei Vektoren stehen senkrecht, das steht auf dem Brett.",
+        ] {
+            assert!(
+                !ist_meta_abschluss(bisher_min, brett_ref, satz),
+                "must not classify as meta wrap-up: {satz}"
+            );
+            assert!(
+                !ist_wiederholung(bisher_min, satz),
+                "must keep substantive board statement: {satz}"
+            );
+            assert!(
+                !ist_wiederholung_mit_referenz(bisher_min, brett_ref, satz),
+                "must keep substantive board statement: {satz}"
+            );
+        }
+
+        // Review #637 (Muss 1): colon wrap-up path must enforce exact formula/sign/grouping/case checks
+        // and must not wave through a second colon clause.
+        for (alt, neu) in [
+            (
+                "Für $n = 0, 1, 2$ gilt $a|n\\rangle = \\sqrt{n}|n-1\\rangle$.",
+                "Es fehlt nichts mehr: Die Kachel zeigt $a|n\\rangle = \\sqrt{n}|n+1\\rangle$.",
+            ),
+            (
+                "Die kinetische Energie ist $E_{kin} = \\frac{1}{2}mv^2$.",
+                "Fertig: Auf dem Brett steht $E_{kin} = \\frac{1}{2m}v^2$.",
+            ),
+            (
+                "Die Ionisierungsenergie beträgt $13.6\\,\\text{eV}$.",
+                "Das war's: Auf der Kachel steht $-13.6\\,\\text{eV}$.",
+            ),
+            (
+                "Die Wellenfunktion ist $\\psi(x)$.",
+                "Das war es: Auf dem Brett steht $\\Psi(x)$.",
+            ),
+            (
+                "Wir haben $x = 1$ und $y = 2$ gezeigt.",
+                "Das war es: Die Kachel zeigt $x = 1$: daraus folgt $y = 2$.",
+            ),
+        ] {
+            assert!(
+                !ist_wiederholung(alt, neu),
+                "colon path must keep formula/clause difference: {alt} vs {neu}"
+            );
+            assert!(
+                !ist_wiederholung_mit_referenz(alt, brett_ref, neu),
+                "colon path with board ref must keep formula/clause difference: {alt} vs {neu}"
+            );
+        }
+
+        // Helpers for WEITER_BLOCK detection and JSON/board formula references.
+        assert!(ist_weiter_block_auftrag(WEITER_BLOCK_AUFTRAG));
+        assert!(!ist_weiter_block_auftrag(
+            "Weiter: Zeig den nächsten Block bitte noch langsam."
+        ));
+        assert!(!ist_weiter_block_auftrag(
+            "Weiter: Leg den nächsten Schritt auf das Brett."
+        ));
+        assert!(!ist_weiter_block_auftrag("Erklär mir den Oszillator."));
+
+        assert!(ist_brett_schreibwerkzeug("brett_lege"));
+        assert!(ist_brett_schreibwerkzeug("brett_block"));
+        assert!(!ist_brett_schreibwerkzeug("brett_lesen"));
+        assert!(!ist_brett_schreibwerkzeug("karte_anlegen"));
+        assert!(!ist_brett_schreibwerkzeug("unbekanntes_werkzeug"));
+
+        let ref_text = json_formel_referenz(&serde_json::json!({
+            "id": "a",
+            "art": "formel",
+            "elemente": [
+                {"id": "x", "art": "formel", "formel": "a|0\\rangle = 0"},
+                {"art": "text", "text": "Spezialfall"}
+            ]
+        }));
+        assert!(ref_text.contains("a|0\\rangle = 0"));
+        assert!(!ref_text.split('\0').any(|s| s == "formel" || s == "x"));
+        // Adjacent fields separated by `\0` must not merge into a phantom equation.
+        let getrennt = json_formel_referenz(&serde_json::json!({"a": "x", "b": "= 2"}));
+        assert!(!ist_wiederholung_mit_referenz(
+            "Wir betrachten den Fall.",
+            &getrennt,
+            "Das war es: Auf dem Brett steht $x = 2$."
+        ));
+
+        // Review #637 round 2 (Muss 2): multiple-choice distractor options and explanations in
+        // `frage` tiles or `brett_block.fragen` must never enter `formel_referenz`.
+        let frage_ref = json_formel_referenz(&serde_json::json!({
+            "elemente": [{
+                "art": "frage",
+                "id": "F1",
+                "text": "Was gilt für $\\theta_B$?",
+                "optionen": [
+                    {"text": "$\\tan\\theta_B = n$"},
+                    {"text": "$\\sin\\theta_B = n$", "erklaerung": "Falsch: $\\cos\\theta_B = n$"}
+                ],
+                "richtig": [0],
+                "erklaerung": "Nicht $\\sin\\theta_B = n$"
+            }],
+            "fragen": [{
+                "text": "Wie fällt $E$ ab?",
+                "optionen": [{"text": "$1/r$"}, {"text": "$1/r^2$"}],
+                "richtig": [0],
+                "erklaerung": "Verwechslung mit $1/r^3$"
+            }]
+        }));
+        assert!(frage_ref.contains("\\theta_B"), "{frage_ref}");
+        assert!(!frage_ref.contains("\\sin\\theta_B"), "{frage_ref}");
+        assert!(!frage_ref.contains("\\cos\\theta_B"), "{frage_ref}");
+        assert!(!frage_ref.contains("1/r^2"), "{frage_ref}");
+        assert!(!frage_ref.contains("1/r^3"), "{frage_ref}");
+        assert!(!ist_wiederholung_mit_referenz(
+            "Wir betrachten den Brewster-Winkel $\\theta_B$.",
+            &frage_ref,
+            "Das war es: Auf dem Brett steht $\\sin\\theta_B = n$."
+        ));
+    }
+
+    #[test]
+    fn brett_formel_referenz_reads_open_board_from_vault_or_inline_context() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = crate::Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-19T12:00:00+01:00").unwrap();
+        // Title with parentheses and comma verifies `skills::klammer_id` reuse (Soll 5).
+        let kopf =
+            crate::bretter::anlegen(&vault, "Oszillator (Teil 1), QM", None, None, None).unwrap();
+        let ev = serde_json::json!({
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {"id": crate::Id::new().to_string(), "art": "formel", "x": 0, "y": 0, "formel": "$a|0\\rangle = 0$"}
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        crate::bretter::anhaengen(&vault, &kopf.id, ev, jetzt).unwrap();
+        let frage_ev = serde_json::json!({
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {
+                "id": crate::Id::new().to_string(),
+                "art": "frage",
+                "x": 0,
+                "y": 20,
+                "b": 30,
+                "h": 12,
+                "text": "Was gilt für $\\theta_B$?",
+                "optionen": [
+                    {"text": "$\\tan\\theta_B = n$"},
+                    {"text": "$\\sin\\theta_B = n$", "erklaerung": "Grenzwinkel"}
+                ],
+                "richtig": [0]
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        crate::bretter::anhaengen(&vault, &kopf.id, frage_ev, jetzt).unwrap();
+        let kontext = format!(
+            "Ansicht: tutor\nOffenes Brett: Oszillator (Teil 1), QM ({}), ohne Schritte, alles zu sehen\n",
+            kopf.id
+        );
+        let ref_text = brett_formel_referenz_aus_kontext(&vault, &kontext);
+        assert!(ref_text.contains("a|0\\rangle = 0"), "{ref_text}");
+        assert!(!ref_text.contains("\\sin\\theta_B = n"), "{ref_text}");
+        assert!(!ist_wiederholung_mit_referenz(
+            "Wir betrachten den Brewster-Winkel $\\theta_B$.",
+            &ref_text,
+            "Das war es: Auf dem Brett steht $\\sin\\theta_B = n$."
+        ));
+
+        // Fallback when no board exists in vault: inline `Lage auf dem Brett` JSON.
+        let inline_kontext = "Lage auf dem Brett (Einheiten, wie gezeigt; vollständig): {\"zuletzt\":[{\"art\":\"formel\",\"zeilen\":[{\"formel\":\"a|0\\\\rangle = 0\"}]}]}\n";
+        let inline_ref = brett_formel_referenz_aus_kontext(&vault, inline_kontext);
+        assert!(inline_ref.contains("a|0\\rangle = 0"), "{inline_ref}");
     }
 }

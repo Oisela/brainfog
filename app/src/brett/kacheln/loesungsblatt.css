@@ -27,11 +27,34 @@
 .lb-druck .lb-punkt {
   display: none;
 }
-/* „Als PDF speichern“: small at the top right corner, never in the PDF itself. */
-.lb-pdf {
+/* Style switcher and „Als PDF speichern“ above the top right edge, never rendered in the PDF itself
+   and never covering the sheet title or first line. */
+.brett-loesungsblatt > .lb-pdf {
   position: absolute;
   top: var(--s2);
   right: var(--s2);
+}
+.lb-kopf {
+  position: absolute;
+  bottom: 100%;
+  top: auto;
+  right: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding-bottom: var(--s1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+.lb-stilwahl {
+  flex-wrap: wrap;
+}
+.lb-stilwahl > button {
+  white-space: nowrap;
+}
+.lb-pdf {
   font: 500 var(--t-xs) var(--sans);
   color: var(--muted);
   background: none;
@@ -358,4 +381,92 @@ button.lb-verdeckt:focus-visible {
 /* Whole A4 pages: a thin line where one page ends and the next begins. */
 .brett-loesungsblatt[data-seiten] {
   background-image: repeating-linear-gradient(to bottom, transparent 0 calc(var(--a4-seite) - 1px), var(--rule) calc(var(--a4-seite) - 1px) var(--a4-seite));
+}
+
+/* Optional per-device display templates (LB1987). Standard uses the base rules above unchanged. */
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] {
+  counter-reset: lb-rechenzeile;
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"]:not(.lb-druck) {
+  padding: var(--s4) var(--s4) var(--s6);
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-titel {
+  margin: 0 0 var(--s1);
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-ueberschrift {
+  margin: var(--s2) 0 0;
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-zeile {
+  margin: var(--s-fein) 0;
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-zeile:is([data-art="formel"], [data-art="kette"], [data-art="ergebnis"]) {
+  counter-increment: lb-rechenzeile;
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-zeile:is([data-art="formel"], [data-art="kette"], [data-art="ergebnis"])::before {
+  content: counter(lb-rechenzeile) ".";
+  grid-column: 1;
+  justify-self: start;
+  padding-right: var(--s2);
+  font: 500 var(--t-xs) var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+@container (max-width: 380px) {
+  .brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-zeile:is([data-art="formel"], [data-art="kette"], [data-art="ergebnis"])::before {
+    display: none;
+  }
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-formel {
+  padding: var(--s-fein) 0;
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-rand {
+  gap: var(--s-fein);
+  padding-left: var(--s3);
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-notiz,
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-notiz-knopf,
+.brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-hinweis {
+  font-family: var(--sans);
+  color: var(--muted);
+  border-left: 2px solid var(--rule);
+  border-radius: 0;
+  padding-left: var(--s1);
+  line-height: 1.25;
+}
+
+.brett-el.brett-loesungsblatt[data-loesung-stil="ausfuehrlich"]:not(.lb-druck) {
+  padding: var(--s8) var(--s8) var(--s12);
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="ausfuehrlich"] .lb-abschnitt {
+  margin-top: var(--s5);
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="ausfuehrlich"] .lb-abschnitt[data-art="schritt"] {
+  margin-top: var(--s6);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--rule);
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="ausfuehrlich"] .lb-ueberschrift {
+  margin: 0 0 var(--s3);
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="ausfuehrlich"] .lb-zeile {
+  margin: var(--s3) 0;
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="ausfuehrlich"] .lb-formel {
+  padding: var(--s2) 0;
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="ausfuehrlich"] .lb-rand {
+  gap: var(--s2);
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="ausfuehrlich"] .lb-satz {
+  padding: var(--s2) var(--s3);
+  border-left: 2px solid var(--x1);
+  background: var(--farbe-aufgabe-soft);
+  border-radius: var(--r-xs);
+}
+.brett-el.brett-loesungsblatt[data-loesung-stil="ausfuehrlich"] .lb-notiz,
+.brett-el.brett-loesungsblatt[data-loesung-stil="ausfuehrlich"] .lb-hinweis {
+  padding: var(--s1) var(--s2);
+  border-left: 2px solid var(--x3);
+  background: var(--farbe-hilfe-soft);
+  border-radius: var(--r-xs);
 }

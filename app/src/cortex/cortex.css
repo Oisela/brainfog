@@ -135,3 +135,50 @@ button.cortex-stufe {
 .cortex-wochentage .minuten-feld .gedaempft {
   font-size: var(--t-xs);
 }
+.cortex-quellen-bereich h3 {
+  margin: 0;
+  font-size: var(--t-m);
+  font-weight: 600;
+}
+.cortex-quellen {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+.cortex-quelle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+  min-width: 0;
+}
+.cortex-quelle:hover {
+  background: var(--faint);
+}
+.cortex-quelle-rang {
+  flex: 0 0 auto;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.cortex-quelle-name {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cortex-quelle-pfad {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.cortex-quelle-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}

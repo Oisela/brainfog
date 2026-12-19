@@ -89,6 +89,8 @@ describe("Karten tafel und applet", () => {
     expect(HOECHSTENS).toBe(3);
     expect(lebend()).toEqual(["k1", "k2", "k3"]);
     expect(box.querySelectorAll("[data-testid=rahmen]")).toHaveLength(3);
+    expect(k("k4").querySelector(".etikett")?.textContent).toBe("Tafel");
+    expect(k("k4").getAttribute("aria-label")).toBe("Tafel-Kachel Tafel 01T4, Eingabe zum Bedienen");
     expect(k("k4").textContent).toContain("Tafel 01T4");
     expect(k("k3").querySelector<HTMLElement>("[data-testid=rahmen]")?.title).toBe("Test-Federpendel");
   });
@@ -136,6 +138,7 @@ describe("Karten tafel und applet", () => {
     expect(rahmen().inert).toBe(false);
     expect(hinweis().textContent).toBe("Esc: zurück zur Fläche");
     expect(k("k1").classList).toContain("aktiv");
+    expect(k("k1").getAttribute("aria-label")).toBe("Tafel-Kachel Tafel 01T1, in Bedienung, Esc zurück zur Fläche");
 
     const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     await act(async () => void k("k1").dispatchEvent(esc));
@@ -156,8 +159,10 @@ describe("Karten tafel und applet", () => {
     for (const id of ["a", "b", "c"]) await sicht(id, true);
     expect(lebend()).toEqual([]);
     expect(k("a").textContent).toContain("Tafel fehlt");
+    expect(k("a").getAttribute("aria-label")).toBe("Tafel-Kachel: Tafel fehlt");
     expect(k("a").textContent).toContain("01M75B3F00PR0BE0TAFE000001");
     expect(k("b").textContent).toContain("Tafel nicht anzeigbar");
+    expect(k("b").getAttribute("aria-label")).toBe("Tafel-Kachel: Tafel nicht anzeigbar");
     expect(k("b").textContent).toContain("`src=` ist verboten");
     expect(k("c").textContent).toContain("Applet fehlt");
     expect(k("c").textContent).toContain("gibt-es-nicht");

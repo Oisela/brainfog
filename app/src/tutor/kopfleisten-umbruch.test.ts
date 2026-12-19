@@ -37,4 +37,14 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     expect(rechts.minWidth).toBe("0");
     expect(rechts.maxWidth).toBe("100%");
   });
+
+  it("wraps the kind buttons inside form.vneu without changing .auswahl elsewhere (0.8.51, AT2509)", () => {
+    const css = `${lies("../design/base.css")}\n${lies("../ansichten/einstellungen.css")}`;
+    const html =
+      `<span class="auswahl" id="sonst"><button>A</button></span>` +
+      `<form class="vdetail vneu"><span class="auswahl" id="arten"><button>Anthropic-API</button><button>Claude-Abo</button></span></form>`;
+    expect(stil(css, html, "#arten").flexWrap).toBe("wrap");
+    expect(stil(css, html, "#arten").maxWidth).toBe("100%");
+    expect(stil(css, html, "#sonst").flexWrap).not.toBe("wrap");
+  });
 });

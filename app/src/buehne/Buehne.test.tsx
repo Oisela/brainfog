@@ -59,7 +59,7 @@ function Inhalt({ a }: { a: string }) {
 async function zumReiter() {
   await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "STANDIN", titel: "Standin" }));
   await act(async () =>
-    document.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel"]')!.click(),
+    document.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Große Tafel (ganze Arbeitsfläche)"]')!.click(),
   );
   await act(async () => tafelReiter.leere());
 }
@@ -795,7 +795,7 @@ describe("Bühne", () => {
 
   describe("the tab Tafel (0.8.11, B3)", () => {
     const tafel = { art: "tafel", tafel: "01JC8Z5Q6V3T9X0M2K4N7R8S1A", titel: "Beugung am Gitter" } as const;
-    const reiter = () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel"]')!;
+    const reiter = () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Große Tafel (ganze Arbeitsfläche)"]')!;
     // The tab exists only while there is a tafel (3. 12.): put a stand-in there to reach it, then clear it
     // so the test starts on the tab without a tafel, as before.
     const zurTafel = () => zumReiter();
@@ -1134,7 +1134,7 @@ describe("Bühne", () => {
       it("leaves no button on the whiteboard: the way back is the tab Tafel (0.8.11, B3)", async () => {
         await befehl(tafel);
         // Active large tafel marks the header tab Tafel (AT1669) instead of staying on Tutor.
-        expect(ziel.querySelector('header.kopfzeile [aria-current="page"]')?.getAttribute("aria-label")).toBe("Tafel");
+        expect(ziel.querySelector('header.kopfzeile [aria-current="page"]')?.getAttribute("aria-label")).toBe("Große Tafel (ganze Arbeitsfläche)");
         // A click on "Tutor" in the header: back to the whiteboard, the tafel goes and Tutor is active again.
         await act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tutor"]')!.click());
         expect(ziel.querySelector(".tutor-fenster")).toBeNull();
@@ -1149,8 +1149,8 @@ describe("Bühne", () => {
         expect(aktuellerOrt()).toBe("Tutor");
 
         await befehl(tafel);
-        expect(aktuellerOrt()).toBe("Tafel");
-        expect(ziel.querySelector('header.kopfzeile button[aria-label="Tafel"]')?.hasAttribute("data-neu")).toBe(false);
+        expect(aktuellerOrt()).toBe("Große Tafel (ganze Arbeitsfläche)");
+        expect(ziel.querySelector('header.kopfzeile button[aria-label="Große Tafel (ganze Arbeitsfläche)"]')?.hasAttribute("data-neu")).toBe(false);
         expect(ziel.querySelector('[data-testid="hans-leiste"]')).not.toBeNull();
 
         await esc();
@@ -1159,11 +1159,11 @@ describe("Bühne", () => {
 
         // Re-opening a tafel and closing it with the header close button clears both stage and tab.
         await befehl(tafel);
-        expect(aktuellerOrt()).toBe("Tafel");
-        await act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Tafel schließen"]')!.click());
+        expect(aktuellerOrt()).toBe("Große Tafel (ganze Arbeitsfläche)");
+        await act(async () => ziel.querySelector<HTMLButtonElement>('header.kopfzeile button[aria-label="Große Tafel schließen"]')!.click());
         expect(ziel.querySelector(".tutor-fenster")).toBeNull();
         expect(aktuellerOrt()).toBe("Tutor");
-        expect(ziel.querySelector('header.kopfzeile button[aria-label="Tafel"]')).toBeNull();
+        expect(ziel.querySelector('header.kopfzeile button[aria-label="Große Tafel (ganze Arbeitsfläche)"]')).toBeNull();
       });
     });
 

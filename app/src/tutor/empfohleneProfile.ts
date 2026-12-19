@@ -59,6 +59,22 @@ export function profilFuerArt(art: ArtWahl): EmpfohlenProfil | undefined {
   return EMPFOHLENE_PROFILE.find((p) => p.arten.includes(art.art) && artHatPaar(art, p));
 }
 
+/** Returns honest display text for `art`; `claude-abo` runs without on-demand `denker_fragen`. */
+export function profilTextFuerArt(
+  profil: EmpfohlenProfil,
+  art: string,
+): { name: string; hinweis: string; leitplanken: readonly string[] } {
+  if (art !== "claude-abo") {
+    return { name: profil.name, hinweis: profil.hinweis, leitplanken: profil.leitplanken };
+  }
+  return {
+    name: profil.name.replace(/ Denker$/, ""),
+    hinweis:
+      "Schnelles Arbeitsmodell für Gespräch und Werkzeuge, Opus für die Vorbereitung (im Claude-Abo ohne Zweitmodell-Abruf im Gespräch).",
+    leitplanken: profil.leitplanken.filter((l) => !l.includes("denker_fragen")),
+  };
+}
+
 /** Applies a profile's model pair while keeping unknown fields on `v` and `v.modelle`. */
 export function profilAnwenden(v: Verbindung, profil: EmpfohlenProfil): Verbindung {
   return { ...v, modelle: { ...v.modelle, schnell: profil.schnell, normal: profil.normal } };

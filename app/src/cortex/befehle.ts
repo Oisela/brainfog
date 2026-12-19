@@ -4,10 +4,11 @@ import { invoke } from "@tauri-apps/api/core";
 // from lern-core via ts-rs (typen/), type-only imports.
 import type { Behaltensraten } from "../../../typen/Behaltensraten";
 import type { Bereit } from "../../../typen/Bereit";
+import type { QuellenRang } from "../../../typen/QuellenRang";
 import type { ThemaWichtigkeit } from "../../../typen/ThemaWichtigkeit";
 import type { Wichtigkeit } from "../../../typen/Wichtigkeit";
 
-export type { Behaltensraten, Bereit, ThemaWichtigkeit, Wichtigkeit };
+export type { Behaltensraten, Bereit, QuellenRang, ThemaWichtigkeit, Wichtigkeit };
 
 /** Mirrors `CortexThema` in src-tauri/src/cortex.rs. */
 export type CortexThema = ThemaWichtigkeit & {
@@ -48,4 +49,16 @@ export function grenzeJeTagLesen(): Promise<(number | null)[]> {
 /** `tag` 0 is Monday; `minuten: null` removes the day's own limit, 0 is a free day. */
 export function grenzeTagSetzen(tag: number, minuten: number | null): Promise<void> {
   return invoke<void>("grenze_tag_setzen", { tag, minuten });
+}
+
+export function quellenRang(fach: string): Promise<QuellenRang> {
+  return invoke<QuellenRang>("quellen_rang", { fach });
+}
+
+export function quellenRangSetzen(
+  fach: string,
+  quellen: string[],
+  hauptskriptum: string | null,
+): Promise<QuellenRang> {
+  return invoke<QuellenRang>("quellen_rang_setzen", { fach, quellen, hauptskriptum });
 }

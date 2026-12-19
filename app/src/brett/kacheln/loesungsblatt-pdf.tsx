@@ -1,7 +1,7 @@
 import { toCanvas } from "html-to-image";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { BlattInhalt, passeFormelnAn, type Loesungsblatt } from "./Loesungsblatt";
+import { BlattInhalt, leseLoesungStil, passeFormelnAn, type Loesungsblatt, type LoesungStil } from "./Loesungsblatt";
 import { SCHRIFTEN } from "./loesungsblatt-schriften";
 
 // The solution sheet as A4 pages for its PDF (0.8.21, A1b): laid out as the tile lays it out, in a
@@ -123,12 +123,13 @@ function canvasAlsJpeg(bild: HTMLCanvasElement): string {
 }
 
 /** The sheet's A4 pages as JPEG, base64 without the `data:` prefix. */
-export async function seitenAlsJpeg(blatt: Loesungsblatt): Promise<string[]> {
+export async function seitenAlsJpeg(blatt: Loesungsblatt, stil: LoesungStil = leseLoesungStil()): Promise<string[]> {
   const huelle = document.createElement("div");
   // Laid out but not seen: outside the window, not hidden (a hidden page has no layout).
   huelle.style.cssText = `position:fixed;left:-${A4_BREITE * 3}px;top:0;width:${A4_BREITE}px`;
   const seite = document.createElement("div");
   seite.className = "brett-el brett-loesungsblatt lb-druck";
+  seite.dataset.loesungStil = stil;
   seite.style.cssText = `position:relative;width:${A4_BREITE}px;min-height:${A4_HOEHE}px`;
   huelle.append(seite);
   document.body.append(huelle);
