@@ -403,10 +403,25 @@ impl Anbieter for Motor {
             Motor::Gemini(t) => t.sende_bitte(bitte, text).await,
         }
     }
+
+    async fn sende_bitte_mit_aufwand(
+        &self,
+        bitte: &lern_core::dialog::Bitte,
+        aufwand: Option<&str>,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<lern_core::dialog::Zug, HttpFehler> {
+        match self {
+            #[cfg(feature = "abo-motor")]
+            Motor::Abo(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+            Motor::Api(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+            Motor::OpenAi(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+            Motor::Gemini(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn motor_aus_geheimnis(
+pub(crate) fn motor_aus_geheimnis(
     v: &Verbindung,
     modell: String,
     aufwand: &str,
