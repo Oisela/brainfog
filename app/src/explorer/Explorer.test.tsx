@@ -8,6 +8,7 @@ import type { Abgleich } from "../../../typen/Abgleich";
 import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import type { Vorschlag } from "../../../typen/Vorschlag";
 import type { Baum, ExplorerApi } from "./api";
+import type { Sortierplan } from "./sortieren/api";
 import { Explorer, endung } from "./Explorer";
 import { offeneDatei } from "../tutor/frei/api";
 import { lektionFenster } from "../brett/lektion";
@@ -71,6 +72,21 @@ const latex = vi.hoisted(() => ({
   },
 }));
 vi.mock("../schreiben/latex/api", async (original) => ({ ...(await original<object>()), ...latex }));
+
+// The file sorting commands of the core (D2).
+const sortieren = vi.hoisted(() => ({
+  sortierenApi: {
+    planLesen: vi.fn<() => Promise<Sortierplan | null>>(async () => null),
+    planVerwerfen: vi.fn(async () => {}),
+    planErstellen: vi.fn(async () => ({ lauf_id: "l1", vault: "a", erstellt_am: "", eintraege: [] })),
+    anwenden: vi.fn(async () => ({ lauf_id: "l1", verschoben: 0, angelegte_ordner: [] })),
+    rueckgaengig: vi.fn(async () => ({ lauf_id: "l1", zurueckgeschoben: 0, entfernte_ordner: [] })),
+    regelnLaden: vi.fn(async () => []),
+    regelSpeichern: vi.fn(async () => ({ id: "r1", vault: "a", muster: "x", ziel_ordner: "", aktiv: true })),
+    regelLoeschen: vi.fn(async () => {}),
+  },
+}));
+vi.mock("./sortieren/api", async (original) => ({ ...(await original<object>()), ...sortieren }));
 
 let root: Root;
 let wurzel: HTMLElement;
@@ -755,7 +771,13 @@ describe("Explorer", () => {
     await render(a);
     const m = await rechtsklick("00_Inbox");
     expect(m.getAttribute("aria-label")).toBe("Menü für 00_Inbox");
-    expect([...m.querySelectorAll("[role=menuitem]")].map((b) => b.textContent?.trim())).toEqual(["Neue Notiz", "Neuer Ordner", "Neues LaTeX-Projekt", "Zum Cortex machen"]);
+    expect([...m.querySelectorAll("[role=menuitem]")].map((b) => b.textContent?.trim())).toEqual([
+      "Neue Notiz",
+      "Neuer Ordner",
+      "Neues LaTeX-Projekt",
+      "Ordner einsortieren lassen",
+      "Zum Cortex machen",
+    ]);
     await klick([...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")][1]);
     expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
     await tippeName("Blätter");
@@ -1809,5 +1831,91 @@ describe("Explorer", () => {
     expect(latex.latexApi.einlesen).toHaveBeenCalledWith("a");
     expect(latex.latexApi.laden).toHaveBeenCalledWith("/uni/00_Inbox/Pendel/main.tex");
     expect(document.body.querySelector(".latex-neu")).toBeNull();
+  });
+
+  it("opens the cleanup view from the top Aufräumen button and folder context menu (D2)", async () => {
+    const a = api();
+    await render(a);
+    await klick(knopf("Aufräumen"));
+    await warte(10);
+    expect(wurzel.querySelector(".sortieren-ansicht")).not.toBeNull();
+    expect(wurzel.textContent).toContain("Keine offenen Sortier-Vorschläge");
+
+    // Folder context menu opens cleanup scoped to that folder
+    const m = await rechtsklick("00_Inbox");
+    const punkt = [...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((b) =>
+      b.textContent?.includes("Ordner einsortieren lassen"),
+    )!;
+    await klick(punkt);
+    await warte(10);
+    expect(wurzel.querySelector(".sortieren-kopf-titel")?.textContent).toContain("00_Inbox/");
+  });
+
+  it("keeps the undo banner when opening a file or switching folders in the same vault (D2)", async () => {
+    sortieren.sortierenApi.planLesen
+      .mockResolvedValueOnce({
+        lauf_id: "l1",
+        vault: "a",
+        erstellt_am: "",
+        eintraege: [
+          {
+            datei: "id-00_Inbox/Blatt.pdf",
+            quelle: "00_Inbox/Blatt.pdf",
+            ziel: "T3/Blatt.pdf",
+            art: "uebungsblatt",
+            herkunft: null,
+            begruendung: "Regel",
+            neuer_ordner: false,
+            duplikat_von: null,
+            freigabe_fehler: null,
+            kollision_vorschlag: null,
+          },
+        ],
+      })
+      .mockResolvedValue(null);
+    sortieren.sortierenApi.anwenden.mockResolvedValueOnce({
+      lauf_id: "lauf-undo-1",
+      verschoben: 1,
+      angelegte_ordner: [],
+    });
+    const a = api();
+    await render(a);
+
+    await klick(knopf("Aufräumen"));
+    await warte(10);
+    const anwendenBtn = [...wurzel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Ausgewählte anwenden (1)"),
+    )!;
+    await klick(anwendenBtn);
+    await warte(10);
+    expect(wurzel.querySelector('[data-testid="sortieren-undo"]')?.textContent).toContain("Alles rückgängig machen");
+
+    // Open a file in the tree, which closes the cleanup view.
+    await klick(knopf("T3"));
+    await klick(knopf("Blatt 5.pdf"));
+    await warte(10);
+    expect(wurzel.querySelector(".sortieren-ansicht")).toBeNull();
+
+    // Reopen cleanup view via top button -> undo banner is still reachable.
+    await klick(knopf("Aufräumen"));
+    await warte(10);
+    expect(wurzel.querySelector('[data-testid="sortieren-undo"]')?.textContent).toContain("Alles rückgängig machen");
+
+    // Switch to another folder via context menu -> undo banner still stays visible.
+    const m = await rechtsklick("00_Inbox");
+    const punkt = [...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((b) =>
+      b.textContent?.includes("Ordner einsortieren lassen"),
+    )!;
+    await klick(punkt);
+    await warte(10);
+    const undoBtn = [...wurzel.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Alles rückgängig machen",
+    )!;
+    expect(undoBtn).toBeTruthy();
+
+    await klick(undoBtn);
+    await warte(10);
+    expect(sortieren.sortierenApi.rueckgaengig).toHaveBeenCalledWith("a", "lauf-undo-1");
+    expect(wurzel.querySelector('[data-testid="sortieren-undo"]')?.textContent).toContain("rückgängig gemacht");
   });
 });
