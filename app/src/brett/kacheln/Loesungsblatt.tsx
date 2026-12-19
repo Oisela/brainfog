@@ -11,6 +11,7 @@ import { aktuelleAufgabeNr, plan } from "../lektion";
 import { OrtMarke } from "../loesungsort";
 import { BrettKontext, Text } from "../karten";
 import { Steckplatz } from "../../design/steckplatz";
+import { lies, schreib } from "../../einstellungen/speicher";
 import { pdfLeiste } from "../pdf-leiste";
 import type { Bereich } from "../../../../typen/PdfBereich";
 import type { AusblendStufe } from "../../../../typen/AusblendStufe";
@@ -86,6 +87,33 @@ export const AUSBLEND_STUFE_LABEL: Record<AusblendStufe, { de: string; en: strin
   letzte_zwei_fehlen: { de: "Letzte 2 Schritte verdeckt", en: "Last 2 steps covered" },
   freie_aufgabe: { de: "Freie Aufgabe", en: "Free task" },
 };
+
+export type LoesungStil = "standard" | "kompakt" | "ausfuehrlich";
+export const LOESUNG_STIL_KEY = "lern.loesungsblatt.stil";
+const LOESUNG_STILE: readonly { id: LoesungStil; label: string }[] = [
+  { id: "standard", label: "Standard" },
+  { id: "kompakt", label: "Kompakt" },
+  { id: "ausfuehrlich", label: "Ausführlich" },
+];
+const stilHoerer = new Set<() => void>();
+
+export function leseLoesungStil(): LoesungStil {
+  const wert = lies(LOESUNG_STIL_KEY);
+  return wert === "kompakt" || wert === "ausfuehrlich" ? wert : "standard";
+}
+
+function setzeLoesungStil(stil: LoesungStil): void {
+  schreib(LOESUNG_STIL_KEY, stil);
+  for (const fn of stilHoerer) fn();
+}
+
+function abonniereLoesungStil(fn: () => void): () => void {
+  stilHoerer.add(fn);
+  return () => void stilHoerer.delete(fn);
+}
+
+const useLoesungStil = (): LoesungStil =>
+  useSyncExternalStore(abonniereLoesungStil, leseLoesungStil, leseLoesungStil);
 
 /**
  * The line the button names (LZ1): the first of the stage the core would uncover next (`stufe`,
@@ -164,6 +192,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [seite, setSeite] = useState<{ hoehe: number; zahl: number } | null>(null);
   const [deckt, setDeckt] = useState(false);
   const [stufe, setStufe] = useState<string[] | null>(null);
+  const stil = useLoesungStil();
   const brett = useContext(BrettKontext)?.id ?? null;
 
   const uebernehme = (blatt: Loesungsblatt, erzwingen = false) =>
@@ -255,7 +284,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     for (const c of wurzel.children) ro.observe(c);
     miss();
     return () => ro.disconnect();
-  }, [blatt, el.aufgabe, el.angabe, el.ausschnitte?.length, gespeichert?.art, pdfFehler]);
+  }, [blatt, el.aufgabe, el.angabe, el.ausschnitte?.length, gespeichert?.art, pdfFehler, stil]);
 
   // Again when the tile changes its width and once the fonts are there.
   useLayoutEffect(() => {
@@ -274,7 +303,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     });
     beob.observe(wurzel);
     return () => beob.disconnect();
-  }, [blatt]);
+  }, [blatt, stil]);
 
   // Symbols explain themselves on hover (their title): found in the set formulas by the text KaTeX shows for them.
   useEffect(() => {
@@ -300,7 +329,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     setGespeichert({ art: "laeuft" });
     try {
       const { seitenAlsJpeg } = await import("./loesungsblatt-pdf");
-      const seiten = await seitenAlsJpeg(blatt);
+      const seiten = await seitenAlsJpeg(blatt, stil);
       const pfad = await invoke<string>("loesungsblatt_pdf_speichern", { id: blatt.id, seiten, blatt: pdfLeiste.zustand().pdf?.kennung ?? null });
       setGespeichert({ art: "da", pfad });
     } catch (e) {
@@ -355,22 +384,31 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       className="brett-el brett-loesungsblatt"
       data-id={el.id}
       data-aufgabe={el.aufgabe}
+      data-loesung-stil={stil}
       // The sheet grows with its lines (7. 12.), by whole A4 pages (16. 12.), never a cut.
       style={{ ...style, height: seite ? seite.hoehe * seite.zahl : "auto", minHeight: seite ? undefined : style.height, ["--a4-seite" as string]: seite ? `${seite.hoehe}px` : undefined }}
       data-seiten={seite?.zahl}
       role="group"
       aria-label={`Lösungsblatt: ${anzeige.titel}`}
     >
-      <button
-        type="button"
-        className="lb-pdf"
-        title="Als PDF (A4) neben das Übungsblatt speichern"
-        disabled={gespeichert?.art === "laeuft"}
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => void speichere()}
-      >
-        {gespeichert?.art === "laeuft" ? "PDF …" : "↓ PDF"}
-      </button>
+      <div className="lb-kopf" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="auswahl lb-stilwahl" role="group" aria-label="Stil des Lösungsblatts">
+          {LOESUNG_STILE.map((opt) => (
+            <button key={opt.id} type="button" aria-pressed={stil === opt.id} onClick={() => setzeLoesungStil(opt.id)}>
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="lb-pdf"
+          title="Als PDF (A4) neben das Übungsblatt speichern"
+          disabled={gespeichert?.art === "laeuft"}
+          onClick={() => void speichere()}
+        >
+          {gespeichert?.art === "laeuft" ? "PDF …" : "↓ PDF"}
+        </button>
+      </div>
       {(el.angabe || el.ausschnitte?.length) && (
         <div className="lb-angabe">
           <h2 className="lb-titel">

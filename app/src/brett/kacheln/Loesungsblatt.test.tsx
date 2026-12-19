@@ -8,7 +8,7 @@ import { fuelle } from "../../design/steckplatz";
 import { BrettFlaeche } from "../BrettFlaeche";
 import { KACHEL_RAND } from "../geometrie";
 import { BrettKontext } from "../karten";
-import { BlattInhalt, LoesungsblattKachel, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
+import { BlattInhalt, LoesungsblattKachel, LOESUNG_STIL_KEY, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
 import { beispiel, id } from "./loesungsblatt.beispiel";
 import { readFileSync } from "node:fs";
 
@@ -81,6 +81,7 @@ describe("Kachel loesungsblatt", () => {
   let root: Root;
 
   beforeEach(() => {
+    localStorage.clear();
     box = document.createElement("div");
     document.body.appendChild(box);
     root = createRoot(box);
@@ -476,6 +477,68 @@ describe("Kachel loesungsblatt", () => {
     });
     expect(aufrufe.filter((a) => a.befehl === "loesungsblatt_notiz")).toHaveLength(1);
   });
+
+  it("LB1987: defaults to standard, switches data-loesung-stil, persists in localStorage and syncs sibling tiles", async () => {
+    await zeige();
+    const kachel = () => q(".brett-loesungsblatt");
+    const stilKnopf = (label: string) => alle(".lb-stilwahl button").find((b) => b.textContent === label)!;
+
+    expect(kachel().dataset.loesungStil).toBe("standard");
+    expect(stilKnopf("Standard").getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem(LOESUNG_STIL_KEY)).toBeNull();
+
+    await act(async () => stilKnopf("Kompakt").click());
+    expect(kachel().dataset.loesungStil).toBe("kompakt");
+    expect(stilKnopf("Kompakt").getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem(LOESUNG_STIL_KEY)).toBe("kompakt");
+
+    await act(async () => stilKnopf("Ausführlich").click());
+    expect(kachel().dataset.loesungStil).toBe("ausfuehrlich");
+    expect(stilKnopf("Ausführlich").getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem(LOESUNG_STIL_KEY)).toBe("ausfuehrlich");
+
+    // Two tiles on the same board stay in sync.
+    await act(async () => {
+      root.render(
+        <>
+          <LoesungsblattKachel el={{ ...el, id: "k1" }} style={{ width: 600 }} />
+          <LoesungsblattKachel el={{ ...el, id: "k2" }} style={{ width: 600 }} />
+        </>,
+      );
+    });
+    const kacheln = alle(".brett-loesungsblatt");
+    expect(kacheln.map((k) => k.dataset.loesungStil)).toEqual(["ausfuehrlich", "ausfuehrlich"]);
+    await act(async () => kacheln[0].querySelectorAll<HTMLButtonElement>(".lb-stilwahl button")[1].click());
+    expect(kacheln.map((k) => k.dataset.loesungStil)).toEqual(["kompakt", "kompakt"]);
+  });
+
+  it("LB1987: falls back to standard for invalid stored style and keeps the controls above the sheet so standard stays unchanged and nothing is covered", async () => {
+    localStorage.setItem(LOESUNG_STIL_KEY, "ungueltig");
+    const stilEl = document.createElement("style");
+    stilEl.textContent = css;
+    document.head.appendChild(stilEl);
+    try {
+      await zeige();
+      expect(q(".brett-loesungsblatt").dataset.loesungStil).toBe("standard");
+      expect(alle(".lb-stilwahl button").find((b) => b.textContent === "Standard")!.getAttribute("aria-pressed")).toBe("true");
+
+      const kopfStil = getComputedStyle(q(".lb-kopf"));
+      expect(kopfStil.position).toBe("absolute");
+      expect(kopfStil.bottom).toBe("100%");
+      expect(kopfStil.top).toBe("auto");
+      expect(kopfStil.right).toMatch(/^0(?:px)?$/);
+      expect(kopfStil.marginBottom).toMatch(/^(?:0px)?$/);
+      const kopfRegel = /^\.lb-kopf\s*\{[^}]*/m.exec(css)?.[0] ?? "";
+      expect(kopfRegel).not.toMatch(/margin-bottom/);
+      expect(kopfRegel).toContain("bottom: 100%");
+      expect(kopfRegel).toContain("top: auto");
+      expect(kopfRegel).toContain("right: 0");
+      expect(kopfRegel).toContain("padding-bottom: var(--s1)");
+      expect(css).not.toMatch(/data-loesung-stil="standard"/);
+    } finally {
+      stilEl.remove();
+    }
+  });
 });
 
 describe("Lösungsblatt als PDF (A1b)", () => {
@@ -497,6 +560,7 @@ describe("Backward Fading im Lösungsblatt (#2123)", () => {
   let root: Root;
 
   beforeEach(() => {
+    localStorage.clear();
     box = document.createElement("div");
     document.body.appendChild(box);
     root = createRoot(box);

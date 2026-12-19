@@ -52,12 +52,14 @@ describe("Farbe und Text als Ereignis", () => {
     expect(dateiname(GRAPH)).toBeUndefined();
   });
 
-  it("lifts the floating bar cleanly above the file name of note, pdf and image tiles at every zoom (#2436)", () => {
+  it("lifts the floating bar cleanly above the file name of note, pdf and image tiles and the head of a solution sheet at every zoom (#2436)", () => {
     const NOTIZ: BrettLiegend = { art: "notiz", id: "N", ziel: "N1", x: 0, y: 0, b: 26, h: 14, wer: "ich" };
     const PDF = { art: "pdf", id: "P", ziel: "P1", x: 0, y: 0, b: 26, h: 14, wer: "ich" } as unknown as BrettLiegend;
+    // `.lb-kopf` (style picker + PDF button) sits above the solution sheet like the file name.
+    const LB = { art: "loesungsblatt", id: "L", ziel: "LB1", aufgabe: "1", x: 0, y: 0, b: 40, h: 40, wer: "tutor" } as unknown as BrettLiegend;
     for (const k of [0.4, 0.5, 0.8, 1, 1.5, 2]) {
       // `.kachel-datei` sits up to 36*k screen px above the tile top; `.kachel-leiste` adds 24 px base lift (--s6).
-      for (const el of [NOTIZ, PDF, BILD]) {
+      for (const el of [NOTIZ, PDF, LB, BILD]) {
         expect(24 + ueberDemNamen(el, k)).toBeGreaterThanOrEqual(36 * k + 8);
       }
       expect(ueberDemNamen(GRAPH, k)).toBe(0);
