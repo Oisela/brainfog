@@ -57,6 +57,7 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     expect(box.querySelector('[data-testid="hans-kachel-mc"]')).not.toBeNull();
 
     const zu = box.querySelector<HTMLButtonElement>('button[aria-label="Kachel-Bühne schließen"]')!;
+    expect(zu.title).toBe("Kachel-Bühne schließen");
     await act(async () => {
       zu.click();
     });

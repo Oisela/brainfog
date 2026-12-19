@@ -507,7 +507,7 @@ export function HansKachelBuehne({
               type="button"
               className="hans-kachel-mini"
               aria-label="Kachel-Bühne schließen"
-              title="Tafel-Kachel schließen"
+              title="Kachel-Bühne schließen"
               onClick={() => hansKachelBus.schliesse(kontext)}
             >
               ×
