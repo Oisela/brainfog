@@ -3,10 +3,11 @@ import { lektionApi, lektionFenster, type LektionVorbereitet, type LektionWo } f
 import { alleDateien, art, geplant, name, Schritt, useVorbereiten, Wahl } from "./LektionFenster";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
 import { KettenZeichen } from "./KettenZeichen";
-import { uebungApi } from "./uebung";
+import { uebungApi, stillerModus, useStillerModus } from "./uebung";
 import { ketteApi, ketteStore, OHNE_BRETT, type KettenThema } from "./uebung-kette";
 import { haengtAb, machtGerade, modellKurz } from "./warten";
 import { Dialog } from "../design/Dialog";
+import { Schalter } from "../design/Schalter";
 import { hashFuer } from "../einstellungen/seiten";
 import { useNavigation } from "../layout/navigation";
 import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
@@ -107,6 +108,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [diese, setDiese] = useState(wiederWunsch?.aufgaben?.length ? wiederWunsch.aufgaben.join(", ") : (wo.aufgabe ?? ""));
   const [theorie, setTheorie] = useState(wiederWunsch?.theorie_zuerst ?? wo.theorie ?? false);
   const [selbst, setSelbst] = useState(wiederWunsch?.selbst ?? true);
+  const still = useStillerModus();
   const [schreibort, setSchreibort] = useState<"papier" | "app">(() =>
     localStorage.getItem("uebung.schreibort") === "app" ? "app" : "papier",
   );
@@ -504,6 +506,16 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
               )}
               <Wahl titel="Theorie davor?" werte={DAVOR} wert={theorie ? "ja" : "nein"} onWahl={(w) => setTheorie(w === "ja")} />
               <Wahl titel="Wer rechnet?" werte={RECHNEN} wert={selbst ? "ja" : "nein"} onWahl={(w) => setSelbst(w === "ja")} />
+              <fieldset className="lektion-wahl">
+                <Schalter an={still} onWechsel={stillerModus.setze}>
+                  Stiller Modus
+                </Schalter>
+                {still && (
+                  <p className="uebung-still-status" role="status">
+                    Stiller Rechen-Modus: Tutor wartet
+                  </p>
+                )}
+              </fieldset>
               {import.meta.env.DEV && (
                 <Wahl
                   titel="Wo schreibst du?"

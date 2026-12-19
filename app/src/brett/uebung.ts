@@ -109,6 +109,36 @@ export const UEBUNG_THEORIE = "Ich brauche doch die Theorie.";
 export const uebungZeileFrage = (zeile: number) => `Zeile ${zeile + 1} verstehe ich nicht.`;
 export const UEBUNG_ZEITDRUCK = "Zeitdruck.";
 export const UEBUNG_ERKLAEREN = "Ich erkläre den Schritt selbst.";
+export const STILLER_MODUS_KEY = "uebung.stillerModus";
+export const RECHENWEG_VERGLEICHEN = "Schau mal, so habe ich es gerechnet — bitte prüfen und vergleichen.";
+
+function leseStillerModus(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(STILLER_MODUS_KEY) === "an";
+  } catch {
+    return false;
+  }
+}
+
+const stillerModusLauscher = new Set<() => void>();
+/** Device-local quiet exercise mode: stored in localStorage without changing any backend schema. */
+export const stillerModus = {
+  wert: leseStillerModus,
+  setze(an: boolean) {
+    try {
+      if (typeof localStorage !== "undefined") localStorage.setItem(STILLER_MODUS_KEY, an ? "an" : "aus");
+    } catch {
+      // Storage unavailable: keep default off.
+    }
+    for (const l of stillerModusLauscher) l();
+  },
+  abonniere(l: () => void) {
+    stillerModusLauscher.add(l);
+    return () => void stillerModusLauscher.delete(l);
+  },
+};
+
+export const useStillerModus = () => useSyncExternalStore(stillerModus.abonniere, stillerModus.wert);
 /** The stages of the help ladder he can pick at once (0.8.21, A2a), in the core's numbers. */
 export const HILFE_STUFEN = ["Stelle im Skriptum", "Theorie zur Aufgabe", "Leitfrage", "Erster Schritt"] as const;
 /** One of the above is in flight: the whiteboard says the tutor lays the next step. */

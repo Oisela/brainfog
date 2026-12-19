@@ -5,7 +5,7 @@ import { leereBrett } from "./leeren";
 import { OrtMarke, useOrtDa } from "./loesungsort";
 import { plan } from "./lektion";
 import { tutorBrett } from "./seite";
-import { ansatzStand, aufgabeAb, chatFrage, lesenHinweisWeg, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, type AnsatzStand } from "./uebung";
+import { ansatzStand, aufgabeAb, chatFrage, lesenHinweisWeg, THEORIE_SCHRITTE, erklaeren, feynmanStand, freierPlatz, HILFE_STUFEN, hilfe1Paare, nebenDemBlatt, uebungApi, uebungFrage, uebungLaeuft, useAnsatz, useErklaerAngebot, useStillerModus, type AnsatzStand } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
 import { KettenZeichen } from "./KettenZeichen";
 import { UebungKette, UebungKetteKnoepfe } from "./UebungKette";
@@ -216,7 +216,9 @@ export function UebungAnsatz({ brett: b, verdeckt }: Plaetze["loesung"]) {
   const a = useAnsatz(brett);
   // „Ich erkläre den Schritt selbst“ first (0.8.21, A2b): the next part's question waits until he explained or skipped.
   const erklaeren = useErklaerAngebot(brett);
-  if (!brett || !verdeckt || !a?.offen || a.lesen || erklaeren) return null;
+  const still = useStillerModus();
+  if (!brett || !verdeckt || !a?.offen || a.lesen || (!still && erklaeren)) return null;
+  if (still) return <HilfeKnopf brett={brett} laeuft={laeuft} a={a} />;
   return (
     <>
       <button
@@ -249,6 +251,7 @@ export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
   const { brett } = useUebung(ansicht);
   const a = useAnsatz(brett);
   const erklaeren = useErklaerAngebot(brett);
+  const still = useStillerModus();
   const verlauf = useVerlauf(brett);
   const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
   const struktur = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
@@ -264,7 +267,7 @@ export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
   const inStrukturVerboten =
     struktur.modus !== null &&
     (struktur.modus !== "uebung" || struktur.aufgabeIdx === 0 || !weiter || Boolean(struktur.alleAufgedeckt));
-  if (!brett || !s || !a?.lesen || erklaeren || hatChatRunden || inStrukturVerboten || lesenHinweisWeg(verlauf, s.plan)) return null;
+  if (!brett || !s || !a?.lesen || erklaeren || still || hatChatRunden || inStrukturVerboten || lesenHinweisWeg(verlauf, s.plan)) return null;
   return (
     <span className="uebung-lesen" data-testid="uebung-lesen">
       Lies die Aufgabe durch, dann <kbd>Weiter</kbd>.
@@ -281,8 +284,9 @@ export function UebungErklaeren({ ansicht }: Plaetze["knoepfe"]) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, brettId);
   const laeuft = useSyncExternalStore(freiSteuerung.abonniere, () => freiSteuerung.laeuft());
   const teil = useErklaerAngebot(ansicht === "tutor" ? brett : null);
+  const still = useStillerModus();
   const [fehler, setFehler] = useState<string | null>(null);
-  if (!brett || !teil) return null;
+  if (!brett || !teil || still) return null;
   return (
     <>
       <button type="button" className="primaer" disabled={laeuft} title="Du erklärst den Schritt von deinem Blatt, der Tutor hört zu" onClick={() => void uebungFrage(brett, "erklaeren").then((ok) => ok && erklaeren.setze(teil))}>
@@ -315,7 +319,8 @@ export function UebungFeynman({ ansicht }: Plaetze["knoepfe"]) {
   const brett = useSyncExternalStore(tutorBrett.abonniere, brettId);
   const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
   const punkte = feynmanStand(useVerlauf(brett), s);
-  if (!brett || ansicht !== "tutor" || !punkte) return null;
+  const still = useStillerModus();
+  if (!brett || ansicht !== "tutor" || !punkte || still) return null;
   return (
     <ul className="uebung-feynman" data-testid="uebung-feynman" aria-label="Feynman-Punkte deiner Erklärung">
       {punkte.map((p) => (
@@ -401,6 +406,7 @@ const VERDECKT = { b: 560, h: 240 };
  */
 export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
   const a = useAnsatz(stand.id);
+  const still = useStillerModus();
   // NO9c: when a solution sheet tile lies on the board, its own covered bars replace the old floating cover box.
   if (!a?.offen || stand.elemente.some((e) => (e.art as string) === "loesungsblatt")) return null;
   // shortcut: the newest cut from the sheet stands for the task, on a sheet without cuts the newest tile that is
@@ -419,7 +425,7 @@ export function UebungAnsatzEbene({ stand, kisten }: Plaetze["ebene"]) {
         <span>Lösung</span>
         <UebungSelbst brett={stand.id} amKasten />
       </div>
-      <div className="uebung-verdeckt-feld">Verdeckt, bis du deinen Ansatz gesagt hast</div>
+      <div className="uebung-verdeckt-feld">{still ? "Stiller Modus — du rechnest in Ruhe" : "Verdeckt, bis du deinen Ansatz gesagt hast"}</div>
       <div className="uebung-verdeckt-knoepfe" onPointerDown={(e) => e.stopPropagation()}>
         <OrtMarke art="verdeckt" brett={stand.id} />
         <Steckplatz platz="loesung" brett={stand.id} verdeckt />
