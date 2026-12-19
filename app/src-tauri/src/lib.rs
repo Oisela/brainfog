@@ -67,6 +67,7 @@ mod geraete;
 #[cfg(feature = "sprache")]
 mod lautsprecher;
 mod live;
+mod liveblick;
 #[cfg(feature = "sprache")]
 mod mikrofon;
 mod sprache;
@@ -2688,7 +2689,14 @@ pub fn run() {
             latex::latex_pdf_exportieren,
             latex::latex_pdf_lesen,
             latex::latex_synctex_vorwaerts,
-            latex::latex_synctex_rueckwaerts
+            latex::latex_synctex_rueckwaerts,
+            liveblick::liveblick_quellen,
+            liveblick::liveblick_starten,
+            liveblick::liveblick_stoppen,
+            liveblick::liveblick_status,
+            liveblick::liveblick_pause,
+            liveblick::liveblick_frame,
+            liveblick::liveblick_schauen
         ]))
         .build(tauri::generate_context!())
         .expect("Tauri runtime failed to start")

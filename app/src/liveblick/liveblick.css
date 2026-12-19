@@ -1,0 +1,180 @@
+/* Live view (0.9, W1): source choice, the compact tutor strip and the writing sheet. */
+
+.liveblick-wahl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.liveblick-quellen {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.liveblick-quellen button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-fein);
+  width: 100%;
+  min-height: var(--knopf-h);
+  height: auto;
+  padding: var(--s2) var(--s3);
+  text-align: left;
+}
+
+.liveblick-quelle-name {
+  font-weight: 600;
+}
+
+.liveblick-knoepfe {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin: 0;
+}
+
+.liveblick-streifen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+  max-width: 420px;
+  padding: var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.liveblick-streifen.eingeklappt {
+  flex-direction: row;
+  align-items: center;
+  padding: var(--s1) var(--s2);
+}
+
+.liveblick-kopf,
+.liveblick-zeile,
+.liveblick-fehler {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.liveblick-kopf .status {
+  margin-right: auto;
+}
+
+.liveblick-badge {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.liveblick-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+}
+
+.liveblick-symbol[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.liveblick-zeile input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.liveblick-vorschau {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.liveblick-vorschau img {
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+}
+
+.liveblick-antwort {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.schreibblatt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.schreibblatt-werkzeuge,
+.schreibblatt-farben {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.schreibblatt-farben button[aria-pressed="true"],
+.schreibblatt-werkzeuge > button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.schreibblatt-tupfen {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+.schreibblatt-papier {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background-color: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.schreibblatt-papier[data-papier="karo"] {
+  background-image:
+    linear-gradient(var(--rule) 1px, transparent 1px),
+    linear-gradient(90deg, var(--rule) 1px, transparent 1px);
+  background-size: var(--s5) var(--s5);
+}
+
+.schreibblatt-papier[data-papier="liniert"] {
+  background-image: linear-gradient(transparent calc(var(--s8) - 1px), var(--rule) calc(var(--s8) - 1px));
+  background-size: 100% var(--s8);
+}
+
+.schreibblatt-papier canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
