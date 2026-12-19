@@ -20,7 +20,9 @@ import { appOrdnerArt, ArtZeichen, artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./api";
 import { baueBaum, ordnerVon, type Knoten } from "./baum";
 import { BildDatei, istBildEndung, istVisionBildEndung } from "./BildDatei";
-import { DokumentDatei, dokumentTypLabel, istOfficeEndung, istTextEndung } from "./DokumentDatei";
+import { DokumentDatei, dokumentTypLabel, endung, istOfficeEndung, istTextEndung } from "./DokumentDatei";
+
+export { endung };
 import { LektionDatei } from "./LektionDatei";
 import { CortexEinrichten } from "./CortexEinrichten";
 import { KontextMenue } from "./KontextMenue";
@@ -67,12 +69,6 @@ function gemerkt(): Gemerkt {
 const schluessel = (o: Ort) => `${o.vault}\0${o.pfad}`;
 const verbinde = (ordner: string, name: string) => (ordner ? `${ordner}/${name}` : name);
 const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);
-/** File extension of the basename without leading dot; `""` for extensionless or dotfiles (#1807). */
-export function endung(pfad: string): string {
-  const n = nameVon(pfad);
-  const i = n.lastIndexOf(".");
-  return i > 0 ? n.slice(i + 1).toLowerCase() : "";
-}
 const mitMd = (name: string) => (endung(name) === "md" ? name : `${name}.md`);
 const GOOGLE_DOKUMENTE = new Set(["gdoc", "gsheet", "gslides"]);
 const istGoogleDokument = (pfad: string) => GOOGLE_DOKUMENTE.has(endung(pfad));
@@ -868,7 +864,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                   {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
                 </button>
                 {typ && (
-                  <span className="explorer-typ-badge" data-typ={typ} aria-hidden="true">
+                  <span
+                    className="explorer-typ-badge"
+                    data-typ={typ}
+                    aria-hidden="true"
+                    onClick={() => {
+                      oeffne(vault, d);
+                      if (gdoc) void herunterladen(vault, d);
+                    }}
+                  >
                     {typ}
                   </span>
                 )}
@@ -1243,7 +1247,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           api={api}
           vault={vault}
           datei={datei}
-          kopf={kopf}
           onExternOeffnen={externOeffnen}
         />
       );

@@ -31,6 +31,13 @@ const TEXT_ENDUNGEN = new Set([
 
 const OFFICE_ENDUNGEN = new Set(["docx", "pptx"]);
 
+/** File extension of the basename without leading dot; `""` for extensionless or dotfiles (#1807). */
+export function endung(pfad: string): string {
+  const n = dateiname(pfad);
+  const i = n.lastIndexOf(".");
+  return i > 0 ? n.slice(i + 1).toLowerCase() : "";
+}
+
 /** Plain-text and code extensions previewed read-only in the Explorer (0.9, FB2416). */
 export const istTextEndung = (ext: string): boolean => TEXT_ENDUNGEN.has(ext.toLowerCase());
 
@@ -92,13 +99,11 @@ export function DokumentDatei({
   api,
   vault,
   datei,
-  kopf,
   onExternOeffnen,
 }: {
   api: Pick<ExplorerApi, "textLesen">;
   vault: string;
   datei: Datei;
-  kopf?: ReactNode;
   onExternOeffnen?: () => void;
 }) {
   const [sprache] = useAppSprache();
@@ -106,8 +111,7 @@ export function DokumentDatei({
   const [text, setText] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const name = dateiname(datei.pfad);
-  const i = name.lastIndexOf(".");
-  const ext = i > 0 ? name.slice(i + 1).toLowerCase() : "";
+  const ext = endung(datei.pfad);
 
   useEffect(() => {
     let weg = false;
@@ -148,7 +152,6 @@ export function DokumentDatei({
           </span>
         )}
         <div className="explorer-dokument-aktionen">
-          {kopf}
           {onExternOeffnen && (
             <button type="button" className="mit-symbol" onClick={onExternOeffnen}>
               <SymbolBild name="oeffnen" />
@@ -174,8 +177,8 @@ export function DokumentDatei({
           <p className="gedaempft explorer-leer">{t("Diese Datei ist leer.", "This file is empty.")}</p>
         ) : ext === "pptx" && folien.length > 0 ? (
           <div className="explorer-folien">
-            {folien.map((f) => (
-              <section key={f.nummer} className="explorer-folie" aria-label={t(`Folie ${f.nummer}`, `Slide ${f.nummer}`)}>
+            {folien.map((f, idx) => (
+              <section key={`${f.nummer}-${idx}`} className="explorer-folie" aria-label={t(`Folie ${f.nummer}`, `Slide ${f.nummer}`)}>
                 <h3 className="explorer-folie-titel">{t(`Folie ${f.nummer}`, `Slide ${f.nummer}`)}</h3>
                 {f.absaetze.map((a, idx) => (
                   <p key={idx}>{a}</p>

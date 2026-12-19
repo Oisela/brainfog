@@ -20,13 +20,10 @@ pub const TEXT_ENDUNGEN: &[&str] = &[
     "java", "tex", "bib", "sh", "html", "css",
 ];
 
-/// Image extensions displayed inline in the Explorer.
-pub const BILD_ENDUNGEN: &[&str] = &["png", "jpg", "jpeg", "webp", "svg", "gif"];
-
 /// Office archive extensions extracted read-only as structured text.
 pub const OFFICE_ENDUNGEN: &[&str] = &["docx", "pptx"];
 
-/// Maximum size for plain-text/code previews in the Explorer (matches `tutor::MAX_BYTES`).
+/// Maximum size for plain-text/code previews in the Explorer and tutor reads.
 pub const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 /// Maximum compressed `.docx`/`.pptx` archive size read into memory.
 pub const MAX_OFFICE_DATEI_BYTES: u64 = 32 * 1024 * 1024;
@@ -48,10 +45,6 @@ pub fn endung(pfad: &str) -> String {
 
 pub fn ist_text_endung(pfad: &str) -> bool {
     TEXT_ENDUNGEN.contains(&endung(pfad).as_str())
-}
-
-pub fn ist_bild_endung(pfad: &str) -> bool {
-    BILD_ENDUNGEN.contains(&endung(pfad).as_str())
 }
 
 pub fn ist_office_endung(pfad: &str) -> bool {
@@ -86,26 +79,27 @@ fn lies_zip_eintrag(
         .map_err(|_| abgelehnt(format!("Archiv-Eintrag {name} ist kein gültiges UTF-8")))
 }
 
-/// Extracts paragraph text from a WordprocessingML or DrawingML paragraph node.
+/// Extracts paragraph text from a WordprocessingML or DrawingML paragraph node, skipping nested
+/// `<p>` elements (e.g. `<w:txbxContent><w:p>`) because the outer loop visits them separately.
 fn absatz_text(absatz: Node<'_, '_>) -> String {
-    let mut out = String::new();
-    for knoten in absatz.descendants() {
-        if knoten.is_element() {
-            match knoten.tag_name().name() {
-                "tab" => out.push('\t'),
-                "br" | "cr" => out.push('\n'),
-                _ => {}
-            }
-        } else if knoten.is_text()
-            && knoten
-                .parent_element()
-                .is_some_and(|p| p.tag_name().name() == "t")
-        {
-            if let Some(t) = knoten.text() {
-                out.push_str(t);
+    fn sammle(knoten: Node<'_, '_>, out: &mut String) {
+        for kind in knoten.children() {
+            if kind.is_element() {
+                match kind.tag_name().name() {
+                    "p" => continue,
+                    "tab" => out.push('\t'),
+                    "br" | "cr" => out.push('\n'),
+                    _ => sammle(kind, out),
+                }
+            } else if kind.is_text() && knoten.tag_name().name() == "t" {
+                if let Some(t) = kind.text() {
+                    out.push_str(t);
+                }
             }
         }
     }
+    let mut out = String::new();
+    sammle(absatz, &mut out);
     out.trim_end().to_string()
 }
 
@@ -122,7 +116,7 @@ fn docx_ueberschrift_ebene(absatz: Node<'_, '_>) -> Option<usize> {
         .attributes()
         .find(|a| a.name() == "val")
         .map(|a| a.value())?;
-    let lower = val.to_ascii_lowercase();
+    let lower = val.to_lowercase();
     if lower == "title" || lower == "titel" {
         return Some(1);
     }
@@ -288,17 +282,11 @@ mod tests {
     }
 
     #[test]
-    fn erkennt_alle_dokument_bild_und_text_endungen() {
+    fn erkennt_alle_dokument_und_text_endungen() {
         for ext in TEXT_ENDUNGEN {
             let p = format!("Ordner/datei.{ext}");
             assert!(ist_text_endung(&p), "{p}");
             assert!(!ist_office_endung(&p), "{p}");
-            assert!(!ist_bild_endung(&p), "{p}");
-        }
-        for ext in BILD_ENDUNGEN {
-            let p = format!("Bilder/foto.{}", ext.to_ascii_uppercase());
-            assert!(ist_bild_endung(&p), "{p}");
-            assert!(!ist_text_endung(&p), "{p}");
         }
         for ext in OFFICE_ENDUNGEN {
             let p = format!("Skripte/vorlesung.{ext}");
@@ -320,7 +308,12 @@ mod tests {
       <w:r><w:t>Quantenmechanik</w:t></w:r>
     </w:p>
     <w:p>
+      <w:pPr><w:pStyle w:val="Überschrift2"/></w:pPr>
+      <w:r><w:t>Wellenfunktion</w:t></w:r>
+    </w:p>
+    <w:p>
       <w:r><w:t>Energie &amp; Impuls</w:t><w:tab/><w:t>E = h·f</w:t></w:r>
+      <w:r><w:drawing><w:txbxContent><w:p><w:r><w:t>Hinweis</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r>
     </w:p>
     <w:p>
       <w:r><w:t>Zeile 1</w:t><w:br/><w:t>Zeile 2</w:t></w:r>
@@ -332,7 +325,7 @@ mod tests {
         let text = extrahiere_docx(&zip).unwrap();
         assert_eq!(
             text,
-            "# Quantenmechanik\n\nEnergie & Impuls\tE = h·f\n\nZeile 1\nZeile 2"
+            "# Quantenmechanik\n\n## Wellenfunktion\n\nEnergie & Impuls\tE = h·f\n\nHinweis\n\nZeile 1\nZeile 2"
         );
     }
 

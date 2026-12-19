@@ -122,21 +122,27 @@ describe("DokumentDatei", () => {
     expect(el.querySelector(".explorer-dokument-badge")?.textContent).toBe("docx");
   });
 
-  it("rendert PPTX folienweise mit Abschnitten", async () => {
-    const textLesen = vi
-      .fn()
-      .mockResolvedValue("## Folie 1\n\nTitel\n\n## Folie 2\n\nInhalt der zweiten Folie");
-    const el = mount(
-      <DokumentDatei api={{ textLesen }} vault="v1" datei={datei("T3/Vorlesung.pptx")} />,
-    );
-    await warte();
+  it("rendert PPTX folienweise mit Abschnitten ohne Key-Kollision bei '## Folie N' im Text", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const textLesen = vi
+        .fn()
+        .mockResolvedValue("## Folie 1\n\nTitel\n\n## Folie 1\n\nZitat\n\n## Folie 2\n\nInhalt der zweiten Folie");
+      const el = mount(
+        <DokumentDatei api={{ textLesen }} vault="v1" datei={datei("T3/Vorlesung.pptx")} />,
+      );
+      await warte();
 
-    const folien = el.querySelectorAll(".explorer-folie");
-    expect(folien.length).toBe(2);
-    expect(folien[0].textContent).toContain("Folie 1");
-    expect(folien[0].textContent).toContain("Titel");
-    expect(folien[1].textContent).toContain("Folie 2");
-    expect(folien[1].textContent).toContain("Inhalt der zweiten Folie");
+      const folien = el.querySelectorAll(".explorer-folie");
+      expect(folien.length).toBe(3);
+      expect(folien[0].textContent).toContain("Folie 1");
+      expect(folien[0].textContent).toContain("Titel");
+      expect(folien[2].textContent).toContain("Folie 2");
+      expect(folien[2].textContent).toContain("Inhalt der zweiten Folie");
+      expect(errSpy.mock.calls.flat().join(" ")).not.toMatch(/same key/i);
+    } finally {
+      errSpy.mockRestore();
+    }
   });
 
   it("meldet Fehler mit Ausweg Extern öffnen und behandelt leere Dateien", async () => {

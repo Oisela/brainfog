@@ -1712,7 +1712,7 @@ describe("Explorer", () => {
       ...original,
       dateien: [
         ...original.dateien,
-        datei("T3/Skript.docx"),
+        { ...datei("T3/Skript.docx"), cortex: "T3" },
         datei("T3/rechnung.py"),
       ],
     });
@@ -1724,10 +1724,15 @@ describe("Explorer", () => {
     expect(wurzel.querySelector('.explorer-typ-badge[data-typ="py"]')?.textContent).toBe("py");
     expect(wurzel.querySelector('.explorer-typ-badge[data-typ="md"]')).toBeNull();
 
-    await klick(knopf("Skript.docx"));
+    await klick(wurzel.querySelector<HTMLElement>('.explorer-typ-badge[data-typ="docx"]')!);
     await warte(10);
     expect(a.textLesen).toHaveBeenCalledWith("a", "id-T3/Skript.docx");
     expect(wurzel.querySelector(".explorer-dokument-fliesstext h3")?.textContent).toBe("Kapitel");
+    expect(
+      [...wurzel.querySelectorAll(".explorer-dokument-aktionen button")].some((b) =>
+        b.textContent?.includes("Lektion") || b.textContent?.includes("Übung"),
+      ),
+    ).toBe(false);
 
     await klick(knopf("rechnung.py"));
     await warte(10);

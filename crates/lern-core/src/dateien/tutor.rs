@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
+use super::dokument::MAX_TEXT_BYTES;
 use super::{abgelehnt, auf_platte, dateien, gefaltet, lesen_erlaubt, ordner_liste, vaults, Datei};
 use crate::error::{io, Result};
 use crate::{Id, Vault};
@@ -15,8 +16,6 @@ use crate::{Id, Vault};
 pub const MAX_FUNDE: usize = 30;
 /// What [`lesen`] gives of a text in one answer.
 pub const MAX_ZEICHEN: usize = 40_000;
-/// Larger text files are not read at all (a log or a data dump, nothing to learn from).
-const MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 /// The folder of a path inside a Datei-Vault, `""` for the top level.
 fn eltern(pfad: &str) -> &str {
@@ -195,7 +194,7 @@ pub fn lesen(v: &Vault, datei: Id) -> Result<Gelesen> {
         let meta = std::fs::metadata(&pfad).map_err(io(&pfad))?;
         super::dokument::extrahiere_office_pfad(&pfad, &rel, &meta)?
     } else {
-        if std::fs::metadata(&pfad).map_err(io(&pfad))?.len() > MAX_BYTES {
+        if std::fs::metadata(&pfad).map_err(io(&pfad))?.len() > MAX_TEXT_BYTES {
             return Err(abgelehnt(format!("{rel} ist zu groß, um es hier zu lesen")));
         }
         String::from_utf8(std::fs::read(&pfad).map_err(io(&pfad))?).map_err(|_| {
