@@ -573,6 +573,65 @@ async fn repeating_summary_after_brett_lege_is_suppressed_while_errors_and_new_t
     srv.await.unwrap();
     assert_eq!(a.text, format!("{vor_lesen}\n\n{bestaetigung}"));
     assert_eq!(gestreamt, a.text);
+
+    // 6. AT2505: same-turn `brett_lege` formula reference + WEITER_BLOCK 0-tool wrap-up suppression.
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    let vorher = "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ ab: $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. Wie wirkt $a$ auf den Grundzustand $|0\\rangle$?";
+    let wrap_up = "Das war es: Kommutator, Erzeugen, Vernichten und der Spezialfall $a|0\\rangle = 0$ liegen alle auf dem Brett.";
+    let (url, srv) = server(vec![
+        text_und_werkzeug_stream(
+            vorher,
+            "brett_lege",
+            json!({"elemente": [{"art": "formel", "formel": "$a|0\\rangle = 0$"}]}),
+        ),
+        text_stream(wrap_up),
+    ])
+    .await;
+    let mut r = Registry::neu(modelle());
+    r.melde(
+        WerkzeugDef {
+            name: "brett_lege".into(),
+            beschreibung: "legt Kacheln".into(),
+            schema: json!({"type": "object"}),
+        },
+        |_| Ergebnis::gut("ok"),
+    );
+    let mut gestreamt = String::new();
+    let a = zug(
+        &v,
+        id,
+        &mut r,
+        "System",
+        1,
+        "Erklär mir die Leiteroperatoren.",
+        client(&url),
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    srv.await.unwrap();
+    assert_eq!(a.text, vorher);
+    assert_eq!(gestreamt, vorher);
+
+    let system_mit_brett = "System\n\nAnsicht: tutor\nLage auf dem Brett (Einheiten, wie gezeigt; vollständig): {\"zuletzt\":[{\"art\":\"formel\",\"zeilen\":[{\"formel\":\"$a|0\\\\rangle = 0$\"}]}]}\n";
+    let (url, srv) = server(vec![text_stream(wrap_up)]).await;
+    let mut gestreamt = String::new();
+    let a = zug(
+        &v,
+        id,
+        &mut r,
+        system_mit_brett,
+        1,
+        "Weiter: Zeig den nächsten Block, wenn noch etwas fehlt; sonst sag in einem Satz, dass es das war.",
+        client(&url),
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    srv.await.unwrap();
+    assert_eq!(a.text, "");
+    assert_eq!(gestreamt, "");
 }
 
 #[tokio::test]

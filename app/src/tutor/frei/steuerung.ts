@@ -1,6 +1,7 @@
 import { neueId, protokolliere } from "../../brett/api";
 import { lesezeit } from "../../brett/block";
 import { chat } from "../../brett/chat";
+import { WEITER_BLOCK } from "../../brett/stand";
 import { tempo } from "../../brett/tempo";
 import { halten } from "../../brett/halten";
 import { meldeAppFehler } from "../../feedback/konsole";
@@ -173,7 +174,8 @@ export class FreiSteuerung {
       merkeTutorNachricht(a.text);
       merkeTutorAufruf({ name: "tutor_frei_frage", abgelehnt: a.abgelehnt, modell });
       for (const v of a.vorhaben) merkeTutorAufruf({ name: `vorhaben:${v.art}`, abgelehnt: false, modell });
-      const stand = this.z.stand && { ...this.z.stand, verlauf: [...this.z.stand.verlauf, { frage, antwort: a.text }] };
+      const verlaufNeu = frage === WEITER_BLOCK && !a.text.trim() ? this.z.stand?.verlauf : this.z.stand && [...this.z.stand.verlauf, { frage, antwort: a.text }];
+      const stand = this.z.stand && verlaufNeu ? { ...this.z.stand, verlauf: verlaufNeu } : this.z.stand;
       this.ladeNr++;
       this.setze({
         frage: null,

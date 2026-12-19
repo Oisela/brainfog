@@ -2817,11 +2817,17 @@ async fn api_frage<A: Anbieter + Sync>(
         l.merke_verbrauch(messung.cache_treffer, messung.thinking_tokens);
     }
     // Paid for and on the screen: a full disk must not take the answer away again.
-    if let Err(e) = merke_mit_aufruf(
-        tutor, vault, stand, jetzt, frage, &a.text, modell, aufwand, &messung,
-    ) {
-        a.warnungen
-            .insert(0, format!("Der Chat ließ sich nicht sichern: {e}"));
+    let unterdrueckter_weiter_block = !a.abgelehnt
+        && a.text.trim().is_empty()
+        && a.werkzeug_runden == 0
+        && lern_core::dialog::ist_weiter_block_auftrag(frage);
+    if !unterdrueckter_weiter_block {
+        if let Err(e) = merke_mit_aufruf(
+            tutor, vault, stand, jetzt, frage, &a.text, modell, aufwand, &messung,
+        ) {
+            a.warnungen
+                .insert(0, format!("Der Chat ließ sich nicht sichern: {e}"));
+        }
     }
     let vorhaben = merke_vorhaben(tutor, start_stand, kasten.innen.vorhaben().to_vec());
     Ok(FreiErgebnis {

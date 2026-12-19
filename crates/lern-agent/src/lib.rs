@@ -695,6 +695,34 @@ where
     // Save first: if this fails, no model runs. Transient view context stays out of the log so
     // earlier turns never carry stale view snapshots or pollute the cached history prefix.
     let nachricht = schreibe_nachricht(vault, sitzung, &eingabe)?;
+    let weiter_block = lern_core::dialog::ist_weiter_block_auftrag(nutzer_text);
+    let vorher_antwort = if weiter_block {
+        s.nachrichten
+            .iter()
+            .rev()
+            .find(|n| n.rolle == Rolle::Modell)
+            .map(|n| {
+                n.teile
+                    .iter()
+                    .filter_map(|t| match t {
+                        Teil::Text(s) => Some(s.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut formel_referenz = if weiter_block {
+        lern_core::dialog::brett_formel_referenz_aus_kontext(
+            vault,
+            ansicht.as_deref().unwrap_or(system),
+        )
+    } else {
+        String::new()
+    };
     if let Some(a) = ansicht {
         eingabe.teile.push(Teil::Text(a));
     }
@@ -761,7 +789,10 @@ where
         if runde + 1 == MAX_RUNDEN {
             bitte.wahl = Wahl::Keine;
         }
-        let puffern = vorher_schreibend_ok && lern_core::dialog::ist_substantiell(&gesamt);
+        let pruefe_weiter_block =
+            runde == 0 && gesamt.trim().is_empty() && !vorher_antwort.trim().is_empty();
+        let puffern = pruefe_weiter_block
+            || (vorher_schreibend_ok && lern_core::dialog::ist_substantiell(&gesamt));
         let mut runde_text = String::new();
         let mut neu = !gesamt.is_empty();
         let mut stueck = |d: &str| {
@@ -796,14 +827,24 @@ where
                 break;
             }
         };
-        if puffern
-            && !runde_text.trim().is_empty()
-            && !lern_core::dialog::ist_wiederholung(&gesamt, &runde_text)
-        {
-            gesamt.push_str("\n\n");
-            gesamt.push_str(&runde_text);
-            text("\n\n");
-            text(&runde_text);
+        if puffern && !runde_text.trim().is_empty() {
+            let basis = if pruefe_weiter_block {
+                vorher_antwort.as_str()
+            } else {
+                gesamt.as_str()
+            };
+            if !lern_core::dialog::ist_wiederholung_mit_referenz(
+                basis,
+                &formel_referenz,
+                &runde_text,
+            ) {
+                if !gesamt.is_empty() {
+                    gesamt.push_str("\n\n");
+                    text("\n\n");
+                }
+                gesamt.push_str(&runde_text);
+                text(&runde_text);
+            }
         }
         kosten_usd += k;
         turn_log.schritte.push(z.verbrauch);
@@ -866,6 +907,20 @@ where
             lern_core::skills::werkzeug(&a.name)
                 .is_some_and(|w| w.klasse != lern_core::skills::Klasse::Lesen)
         });
+        for (t, a) in teile.iter().zip(&aufrufe) {
+            if matches!(t, Teil::Ergebnis { fehler: false, .. })
+                && lern_core::skills::werkzeug(&a.name)
+                    .is_some_and(|w| w.klasse != lern_core::skills::Klasse::Lesen)
+            {
+                let r = lern_core::dialog::json_formel_referenz(&a.eingabe);
+                if !r.is_empty() {
+                    if !formel_referenz.is_empty() {
+                        formel_referenz.push('\0');
+                    }
+                    formel_referenz.push_str(&r);
+                }
+            }
+        }
         vorher_schreibend_ok = alle_ok && !aufrufe.is_empty() && nur_schreibend;
         bitte.nachrichten.push(Nachricht {
             rolle: Rolle::Nutzer,

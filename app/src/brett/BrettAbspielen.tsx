@@ -19,7 +19,9 @@ import { REGLER_DAUER } from "./fuehrung";
 import { meldeBrett } from "../buehne/zustand";
 import { stillGewuenscht } from "../heute-himmel/bewegung";
 import { beobachteTutorAnfragen, legeVor, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
+import { trenneWerkzeuge } from "../tutor/TutorAntwort";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import { istVerdeckteRunde } from "../tutor/frei/verdeckt";
 import type { Block } from "../../../typen/Block";
 import type { BrettStand } from "../../../typen/BrettStand";
 
@@ -435,6 +437,19 @@ export function BrettAbspielen({
     if (!block || bestaetigt || !fertig || legt || !hoert || halt || fragtAnsatz || planFertig || istBrettGestoppt(echt.id)) return;
     if (selbst.current === block.id || geschrieben.current === block.id) return;
     if (chat.zustand().frage || rahmen.current?.querySelector(".brett-el[data-offen]")) return;
+    const letzteAntwort =
+      freiSteuerung
+        .zustand()
+        .stand?.verlauf.filter((e) => !istVerdeckteRunde(e.frage))
+        .at(-1)?.antwort ?? "";
+    if (
+      trenneWerkzeuge(letzteAntwort)
+        .text.trim()
+        .replace(/[*_“"»')]+$/, "")
+        .endsWith("?")
+    ) {
+      return;
+    }
     selbst.current = block.id;
     weiterJetzt.current();
   }, [echt.id, block?.id, bestaetigt, fertig, legt, hoert, halt, fragtAnsatz, planFertig]);

@@ -536,6 +536,34 @@ describe("Block abspielen", () => {
     expect(gesendet).toEqual([]);
   });
 
+  it("does not auto-send WEITER_BLOCK when the tutor's last chat reply ends with an open question (AT2505)", async () => {
+    const z = freiSteuerung.zustand();
+    vi.spyOn(freiSteuerung, "zustand").mockImplementation(
+      () =>
+        ({
+          ...z,
+          stand: {
+            bereit: true,
+            grund: null,
+            budget: null,
+            laeuft: false,
+            verbindung: null,
+            abbrechbar: true,
+            meldungen: [],
+            verlauf: [
+              {
+                frage: "Erklär mir die Leiteroperatoren.",
+                antwort: "Der Vernichtungsoperator $a$ senkt $|n\\rangle$ ab. Wie wirkt $a$ auf den Grundzustand $|0\\rangle$?",
+              },
+            ],
+          },
+        }) as typeof z,
+    );
+    await zeige();
+    for (let i = 0; i < 4; i++) await vor(s(i));
+    expect(gesendet).toEqual([]);
+  });
+
   it("Enter and Space pause playback immediately; pressed again they resume and continue (LA1)", async () => {
     const { f, zeige } = fenster([BLOCK_EREIGNIS]);
     await zeige();
