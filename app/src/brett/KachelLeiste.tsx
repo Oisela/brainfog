@@ -43,7 +43,7 @@ export function dateiname(el: BrettLiegend): string | undefined {
 
 /** Extra screen-pixel lift for tiles with a `.kachel-datei` label above them (up to 36 px world height + 8 px gap vs. 24 px base lift, #2436). */
 export function ueberDemNamen(el: BrettLiegend, k: number): number {
-  return el.art === "notiz" || el.art === "pdf" || dateiname(el) ? Math.max(0, 36 * k - 16) : 0;
+  return el.art === "notiz" || el.art === "pdf" || el.art === "loesungsblatt" || dateiname(el) ? Math.max(0, 36 * k - 16) : 0;
 }
 
 /**
