@@ -67,4 +67,51 @@ describe("SchreibblattFenster", () => {
     await act(async () => knopf("Als Bild speichern").click());
     expect(exportieren).toHaveBeenCalledWith(expect.any(String));
   });
+
+  it("hands over a white page with light ink even in the dark theme", async () => {
+    const aufrufe: string[] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (t, k) => (k in t ? t[k as string] : () => aufrufe.push(String(k))),
+      set: (t, k, v) => {
+        t[k as string] = v;
+        if (k === "fillStyle" || k === "strokeStyle") aufrufe.push(`${String(k)}=${v}`);
+        return true;
+      },
+    });
+    const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,");
+    try {
+      document.documentElement.style.setProperty("--sheet", "#1e2123");
+      document.documentElement.style.setProperty("--ink", "#e6e8ea");
+      const frame = vi.fn();
+      await act(async () => root.render(<SchreibblattFenster onFrame={frame} />));
+      aufrufe.length = 0;
+      await act(async () => strich(el.querySelector("canvas")!));
+      expect(frame).toHaveBeenCalledTimes(1);
+      expect(aufrufe).toContain("fillStyle=#ffffff");
+      expect(aufrufe).toContain("strokeStyle=#1a1d23");
+      expect(aufrufe).not.toContain("fillStyle=#1e2123");
+    } finally {
+      spy.mockRestore();
+      vi.restoreAllMocks();
+      document.documentElement.style.removeProperty("--sheet");
+      document.documentElement.style.removeProperty("--ink");
+    }
+  });
+
+  it("drops a cancelled stroke instead of continuing it", async () => {
+    const frame = vi.fn();
+    await act(async () => root.render(<SchreibblattFenster onFrame={frame} />));
+    const flaeche = el.querySelector("canvas")!;
+    const ev = (typ: string, x: number) =>
+      flaeche.dispatchEvent(new PointerEvent(typ, { bubbles: true, clientX: x, clientY: x, pointerId: 1 }));
+    await act(async () => {
+      ev("pointerdown", 10);
+      ev("pointercancel", 10);
+      ev("pointermove", 20);
+      ev("pointerup", 30);
+    });
+    expect(frame).not.toHaveBeenCalled();
+    expect(knopf("Rückgängig").disabled).toBe(true);
+  });
 });

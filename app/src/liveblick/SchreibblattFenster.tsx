@@ -14,12 +14,15 @@ const PAPIERE: { art: Papier; name: string }[] = [
   { art: "karo", name: "Karo" },
   { art: "liniert", name: "Liniert" },
 ];
+// `druck`: the light-theme value, for the frame the core diffs against a white page; in the
+// dark theme the tokens are light and would vanish there.
 const FARBEN = [
-  { token: "--ink", name: "Tinte" },
-  { token: "--x1", name: "Blau" },
-  { token: "--bad", name: "Rot" },
-  { token: "--accent", name: "Grün" },
+  { token: "--ink", name: "Tinte", druck: "#1a1d23" },
+  { token: "--x1", name: "Blau", druck: "#3d5a80" },
+  { token: "--bad", name: "Rot", druck: "#a3402f" },
+  { token: "--accent", name: "Grün", druck: "#4a5d4e" },
 ];
+const DRUCK = Object.fromEntries(FARBEN.map((f) => [f.token, f.druck]));
 // A4 portrait at a size the core never has to scale much (it caps at 1568 px).
 const BREITE = 1000;
 const HOEHE = 1414;
@@ -43,8 +46,7 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
   const aktiv = useRef<Strich | null>(null);
   const melden = useRef(false);
 
-  function zeichnen(alle: Strich[]) {
-    const c = flaeche.current;
+  function zeichnen(alle: Strich[], c = flaeche.current, druck = false) {
     const ctx = c?.getContext("2d");
     if (!c || !ctx) return;
     ctx.clearRect(0, 0, BREITE, HOEHE);
@@ -53,26 +55,30 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
     for (const s of alle) {
       // The eraser cuts holes, so the paper pattern behind the canvas shows through again.
       ctx.globalCompositeOperation = s.radierer ? "destination-out" : "source-over";
-      ctx.strokeStyle = token(c, s.farbe);
+      ctx.strokeStyle = druck ? DRUCK[s.farbe] : token(c, s.farbe);
       ctx.lineWidth = s.radierer ? 24 : 3;
       ctx.beginPath();
       s.punkte.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      // A single tap (an i-dot) needs a segment, else the round cap draws nothing.
+      if (s.punkte.length === 1) ctx.lineTo(...s.punkte[0]);
       ctx.stroke();
     }
     ctx.globalCompositeOperation = "source-over";
   }
 
-  // The frame leaves the grid out: the core diffs against a plain page.
+  // The frame leaves the grid out and is a white page with light-theme ink whatever the theme:
+  // the core diffs the first look against plain white. Ink is drawn on its own layer first, so
+  // the eraser cuts holes in the ink and not in the white.
   function bild(): string {
-    const c = flaeche.current!;
-    const ziel = document.createElement("canvas");
-    ziel.width = BREITE;
-    ziel.height = HOEHE;
+    const leinwand = () => Object.assign(document.createElement("canvas"), { width: BREITE, height: HOEHE });
+    const tinte = leinwand();
+    zeichnen(striche, tinte, true);
+    const ziel = leinwand();
     const ctx = ziel.getContext("2d");
-    if (!ctx) return c.toDataURL?.("image/png") ?? "";
-    ctx.fillStyle = token(c, "--sheet");
+    if (!ctx) return flaeche.current?.toDataURL?.("image/png") ?? "";
+    ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, BREITE, HOEHE);
-    ctx.drawImage(c, 0, 0);
+    ctx.drawImage(tinte, 0, 0);
     return ziel.toDataURL("image/png");
   }
 
@@ -152,6 +158,11 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
             if (!aktiv.current) return;
             aktiv.current.punkte.push(punkt(e));
             zeichnen([...striche, aktiv.current]);
+          }}
+          onPointerCancel={() => {
+            // Palm rejection or focus loss mid-stroke: drop the stroke, else the next move continues it.
+            aktiv.current = null;
+            zeichnen(striche);
           }}
           onPointerUp={() => {
             if (!aktiv.current) return;

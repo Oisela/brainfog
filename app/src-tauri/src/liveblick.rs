@@ -2,13 +2,12 @@
 //! at most 1568 px) and pause stability come from `lern_core::blick`, the Boox folder from
 //! `lern_core::handschrift`; this only holds the one running session and decodes frames.
 
-use std::io::Cursor;
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
 use base64::Engine;
-use chrono::Local;
-use image::{imageops, ImageReader, Limits, RgbImage};
+use chrono::{DateTime, Local, SecondsFormat};
+use image::{imageops, RgbImage};
 use lern_core::blick::{
     self, FilterKonfig, FilterZustand, StabilitaetsFilter, STANDARD_PIXEL_SCHWELLE, STANDARD_RAND,
 };
@@ -17,10 +16,9 @@ use lern_core::Vault;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::tutor::blockierend;
 use crate::{aktueller_vault, bearbeiten_err, AppState};
 
-/// Guards the decoder's memory against a hostile frame (same bound as the Boox input).
-const MAX_FRAME_KANTE: u32 = 8000;
 /// Screen sources have no sensor noise (the pixel threshold already eats JPEG artifacts), and a
 /// pen line is a tiny share of the page: any changed pixel counts, unlike the camera defaults.
 const FILTER: FilterKonfig = FilterKonfig {
@@ -81,6 +79,9 @@ pub struct Sitzung {
     letzter: Option<RgbImage>,
     gesendet: Option<RgbImage>,
     boox_gesehen: Option<SystemTime>,
+    /// The Boox screenshot the last look delivered: the base for the next diff (the log only
+    /// learns what the tutor really sent, through `lern-mcp`).
+    boox_basis: Option<SystemTime>,
 }
 
 static SITZUNG: LazyLock<Mutex<Option<Sitzung>>> = LazyLock::new(|| Mutex::new(None));
@@ -134,6 +135,7 @@ pub fn starten(
         letzter: None,
         gesendet: None,
         boox_gesehen,
+        boox_basis: None,
     });
     stand(s, vault)
 }
@@ -189,17 +191,7 @@ fn dekodieren(png_base64: &str) -> Result<RgbImage, String> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(b64)
         .map_err(|_| "Das Bild ist nicht lesbar.".to_string())?;
-    let mut leser = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| "Das Bild ist nicht lesbar.".to_string())?;
-    let mut grenzen = Limits::default();
-    grenzen.max_image_width = Some(MAX_FRAME_KANTE);
-    grenzen.max_image_height = Some(MAX_FRAME_KANTE);
-    leser.limits(grenzen);
-    leser
-        .decode()
-        .map(|b| b.to_rgb8())
-        .map_err(|_| "Das Bild ist kein lesbares PNG oder JPEG.".into())
+    blick::dekodieren(&bytes).map_err(bearbeiten_err)
 }
 
 /// Takes one frame (from the writing sheet; later from a window stream). `vertikal_drehen` fixes
@@ -238,14 +230,22 @@ pub fn schauen(s: &mut Option<Sitzung>, vault: Option<&Vault>) -> Result<Blickbi
     if z.quelle == Quelle::Boox {
         let v = vault.ok_or(crate::NO_VAULT)?;
         let jetzt = Local::now().fixed_offset();
-        let blick = handschrift::schauen(v, None, jetzt).map_err(bearbeiten_err)?;
+        // After a look in this session, diff against what that look showed; before, the core
+        // takes the screenshot the tutor got last (log).
+        let seit = z
+            .boox_basis
+            .map(|t| DateTime::<Local>::from(t).to_rfc3339_opts(SecondsFormat::Nanos, false));
+        let blick = handschrift::schauen(v, seit.as_deref(), jetzt).map_err(bearbeiten_err)?;
         z.boox_gesehen = neuestes_boox(v)?;
         z.status = Status::Still;
         return Ok(match blick {
-            Blick::Bild(a) => Blickbild {
-                png_base64: Some(b64(&a.png)),
-                zeile: a.zeile,
-            },
+            Blick::Bild(a) => {
+                z.boox_basis = z.boox_gesehen;
+                Blickbild {
+                    png_base64: Some(b64(&a.png)),
+                    zeile: a.zeile,
+                }
+            }
             Blick::Nichts(zeile) => Blickbild {
                 png_base64: None,
                 zeile,
@@ -290,7 +290,8 @@ pub async fn liveblick_starten(
     state: State<'_, AppState>,
     quelle: Quelle,
 ) -> Result<LiveStand, String> {
-    starten(&mut sitzung(), quelle, vault_wenn(&state).as_ref())
+    let v = vault_wenn(&state);
+    blockierend(move || starten(&mut sitzung(), quelle, v.as_ref())).await
 }
 
 #[tauri::command]
@@ -300,7 +301,8 @@ pub async fn liveblick_stoppen() {
 
 #[tauri::command]
 pub async fn liveblick_status(state: State<'_, AppState>) -> Result<LiveStand, String> {
-    stand(&mut sitzung(), vault_wenn(&state).as_ref())
+    let v = vault_wenn(&state);
+    blockierend(move || stand(&mut sitzung(), v.as_ref())).await
 }
 
 #[tauri::command]
@@ -308,22 +310,26 @@ pub async fn liveblick_pause(pausiert: bool) -> Result<LiveStand, String> {
     pausieren(&mut sitzung(), pausiert)
 }
 
-// async: decoding and diffing a full frame takes a moment.
+// Decoding and diffing a full frame takes a moment: off the async worker.
 #[tauri::command]
 pub async fn liveblick_frame(
     png_base64: String,
     vertikal_drehen: Option<bool>,
 ) -> Result<LiveStand, String> {
-    frame(
-        &mut sitzung(),
-        &png_base64,
-        vertikal_drehen.unwrap_or(false),
-    )
+    blockierend(move || {
+        frame(
+            &mut sitzung(),
+            &png_base64,
+            vertikal_drehen.unwrap_or(false),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn liveblick_schauen(state: State<'_, AppState>) -> Result<Blickbild, String> {
-    schauen(&mut sitzung(), vault_wenn(&state).as_ref())
+    let v = vault_wenn(&state);
+    blockierend(move || schauen(&mut sitzung(), v.as_ref())).await
 }
 
 #[cfg(test)]
@@ -431,18 +437,39 @@ mod tests {
         starten(&mut s, Quelle::Boox, Some(&vault)).unwrap();
         assert_eq!(stand(&mut s, Some(&vault)).unwrap().status, Status::Still);
         std::fs::create_dir_all(&ordner).unwrap();
-        std::fs::write(
-            ordner.join("seite.png"),
-            blick::als_png(&blatt(&[(10, 10)])).unwrap(),
-        )
-        .unwrap();
+        let ablegen = |name: &str, bild: &RgbImage, sek: u64| {
+            let p = ordner.join(name);
+            std::fs::write(&p, blick::als_png(bild).unwrap()).unwrap();
+            // Fixed mtimes: the folder sorts by them, and two quick writes may share one.
+            let t = SystemTime::now() - std::time::Duration::from_secs(100 - sek);
+            std::fs::File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        };
+        ablegen("s1.png", &blatt(&[(10, 10)]), 0);
         assert_eq!(
             stand(&mut s, Some(&vault)).unwrap().status,
             Status::NeuBereit
         );
         let b = schauen(&mut s, Some(&vault)).unwrap();
         assert!(b.png_base64.is_some());
+        assert!(b.zeile.starts_with("ganze Seite"), "{}", b.zeile);
         assert_eq!(stand(&mut s, Some(&vault)).unwrap().status, Status::Still);
         assert!(frame(&mut s, "", false).is_err());
+
+        // A second screenshot with one new line at the bottom: only that line, not the page.
+        ablegen("s2.png", &blatt(&[(10, 10), (20, 250)]), 10);
+        assert_eq!(
+            stand(&mut s, Some(&vault)).unwrap().status,
+            Status::NeuBereit
+        );
+        let b = schauen(&mut s, Some(&vault)).unwrap();
+        assert!(b.zeile.ends_with("unterer Bereich"), "{}", b.zeile);
+        assert!(b.png_base64.is_some());
+        let leer = schauen(&mut s, Some(&vault)).unwrap();
+        assert!(leer.png_base64.is_none(), "{}", leer.zeile);
     }
 }
