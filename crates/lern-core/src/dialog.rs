@@ -850,13 +850,14 @@ fn formel_norm(text: &str) -> String {
         ("−", "-"),
         ("–", "-"),
     ];
-    let mut s = text.to_lowercase();
+    let mut s = text.to_string();
     for (von, nach) in TEX_ERSETZEN {
         s = s.replace(von, nach);
     }
-    s = s.replace(['{', '}', '$'], "").replace("^†", "†");
+    s = s.replace('$', "");
     // Drop spaces adjacent to operators/symbols so `a|n⟩ = √n |n−1⟩` matches LaTeX spacing
-    // while keeping word boundaries (`für n=0`, `13.6 ev`) intact.
+    // while keeping word boundaries (`für n=0`, `13.6 eV`) intact. Keep `{`/`}` so
+    // grouping differences like `\frac{1}{2}mv^2` vs `\frac{1}{2m}v^2` stay distinct.
     let mut out = String::with_capacity(s.len());
     let mut pending_space = false;
     for c in s.chars() {
@@ -873,7 +874,25 @@ fn formel_norm(text: &str) -> String {
             out.push(c);
         }
     }
-    out.trim_end_matches(['.', ',', '!', ';', ':', ' '])
+    let out = out.replace("^{†}", "†").replace("^†", "†");
+    // Unwrap single-character braces after √ (`\sqrt{n}` == `√n`), never other groups.
+    let mut norm = String::with_capacity(out.len());
+    let mut chars = out.chars().peekable();
+    while let Some(c) = chars.next() {
+        norm.push(c);
+        if c == '√' && chars.peek() == Some(&'{') {
+            let mut look = chars.clone();
+            look.next();
+            match (look.next(), look.next()) {
+                (Some(inner), Some('}')) if inner.is_alphanumeric() => {
+                    chars = look;
+                    norm.push(inner);
+                }
+                _ => {}
+            }
+        }
+    }
+    norm.trim_end_matches(['.', ',', '!', ';', ':', ' '])
         .to_string()
 }
 
@@ -1230,6 +1249,47 @@ mod tests {
         assert!(ist_wiederholung(
             "Der Erzeugungsoperator a† hebt den Zustand |n⟩ an.",
             "Es fehlt nichts mehr. Die Kachel zeigt $a^\\dagger$. Das war's."
+        ));
+        assert!(ist_wiederholung(
+            "Der Erzeugungsoperator a† hebt den Zustand |n⟩ an.",
+            "Es fehlt nichts mehr. Die Kachel zeigt $a^{\\dagger}$. Das war's."
+        ));
+        // Grouping and letter case must stay distinct so changed formulas are never suppressed.
+        for (alt, neu) in [
+            (
+                "Die kinetische Energie ist $E_{kin} = \\frac{1}{2}mv^2$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $E_{kin} = \\frac{1}{2m}v^2$. Das war's.",
+            ),
+            (
+                "Der Bruch ist $\\frac{1}{23}$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $\\frac{12}{3}$. Das war's.",
+            ),
+            (
+                "Die Lösung lautet $e^{-x}t$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $e^{-xt}$. Das war's.",
+            ),
+            (
+                "Die Länge ist $\\sqrt{n}x$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $\\sqrt{nx}$. Das war's.",
+            ),
+            (
+                "Die Kreisfrequenz ist $\\omega$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $\\Omega$. Das war's.",
+            ),
+            (
+                "Die Energie ist $E = 1\\,\\text{eV}$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $e = 1\\,\\text{eV}$. Das war's.",
+            ),
+            (
+                "Die Wellenfunktion ist $\\psi(x)$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $\\Psi(x)$. Das war's.",
+            ),
+        ] {
+            assert!(!ist_wiederholung(alt, neu), "{alt} vs {neu}");
+        }
+        assert!(ist_wiederholung(
+            "Die kinetische Energie ist $E_{kin} = \\frac{1}{2}mv^2$.",
+            "Es fehlt nichts mehr. Die Kachel zeigt $E_{kin} = \\frac{1}{2}mv^2$. Das war's."
         ));
     }
 }
