@@ -28,13 +28,19 @@
   display: none;
 }
 /* Style switcher and „Als PDF speichern“ at the top right, never rendered in the PDF itself. */
+.lb-kopf,
+.brett-loesungsblatt > .lb-pdf {
+  position: absolute;
+  top: var(--s2);
+  right: var(--s2);
+}
 .lb-kopf {
+  max-width: calc(100% - 2 * var(--s2));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--s2);
-  margin-bottom: var(--s2);
 }
 .lb-stilwahl {
   flex-wrap: wrap;
@@ -398,6 +404,11 @@ button.lb-verdeckt:focus-visible {
   font: 500 var(--t-xs) var(--sans);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
+}
+@container (max-width: 380px) {
+  .brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-zeile:is([data-art="formel"], [data-art="kette"], [data-art="ergebnis"])::before {
+    display: none;
+  }
 }
 .brett-el.brett-loesungsblatt[data-loesung-stil="kompakt"] .lb-formel {
   padding: var(--s-fein) 0;

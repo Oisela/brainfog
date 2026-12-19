@@ -95,7 +95,7 @@ const LOESUNG_STILE: readonly { id: LoesungStil; label: string }[] = [
   { id: "kompakt", label: "Kompakt" },
   { id: "ausfuehrlich", label: "Ausführlich" },
 ];
-const stilHoerer = new Set<(stil: LoesungStil) => void>();
+const stilHoerer = new Set<() => void>();
 
 export function leseLoesungStil(): LoesungStil {
   const wert = lies(LOESUNG_STIL_KEY);
@@ -104,20 +104,16 @@ export function leseLoesungStil(): LoesungStil {
 
 function setzeLoesungStil(stil: LoesungStil): void {
   schreib(LOESUNG_STIL_KEY, stil);
-  for (const fn of stilHoerer) fn(stil);
+  for (const fn of stilHoerer) fn();
 }
 
-function useLoesungStil(): LoesungStil {
-  const [stil, setStil] = useState<LoesungStil>(leseLoesungStil);
-  useEffect(() => {
-    setStil(leseLoesungStil());
-    stilHoerer.add(setStil);
-    return () => {
-      stilHoerer.delete(setStil);
-    };
-  }, []);
-  return stil;
+function abonniereLoesungStil(fn: () => void): () => void {
+  stilHoerer.add(fn);
+  return () => void stilHoerer.delete(fn);
 }
+
+const useLoesungStil = (): LoesungStil =>
+  useSyncExternalStore(abonniereLoesungStil, leseLoesungStil, leseLoesungStil);
 
 /**
  * The line the button names (LZ1): the first of the stage the core would uncover next (`stufe`,

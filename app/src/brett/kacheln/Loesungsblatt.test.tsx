@@ -512,16 +512,28 @@ describe("Kachel loesungsblatt", () => {
     expect(kacheln.map((k) => k.dataset.loesungStil)).toEqual(["kompakt", "kompakt"]);
   });
 
-  it("LB1987: falls back to standard for invalid or missing stored style and keeps template styles scoped", async () => {
+  it("LB1987: falls back to standard for invalid stored style and keeps the controls out of flow so standard stays unchanged", async () => {
     localStorage.setItem(LOESUNG_STIL_KEY, "ungueltig");
-    await zeige();
-    expect(q(".brett-loesungsblatt").dataset.loesungStil).toBe("standard");
-    expect(alle(".lb-stilwahl button").find((b) => b.textContent === "Standard")!.getAttribute("aria-pressed")).toBe("true");
+    const stilEl = document.createElement("style");
+    stilEl.textContent = css;
+    document.head.appendChild(stilEl);
+    try {
+      await zeige();
+      expect(q(".brett-loesungsblatt").dataset.loesungStil).toBe("standard");
+      expect(alle(".lb-stilwahl button").find((b) => b.textContent === "Standard")!.getAttribute("aria-pressed")).toBe("true");
 
-    expect(css).toContain('[data-loesung-stil="kompakt"]');
-    expect(css).toContain("counter-increment: lb-rechenzeile");
-    expect(css).toContain('[data-loesung-stil="ausfuehrlich"]');
-    expect(css).not.toMatch(/data-loesung-stil="standard"/);
+      const kopfStil = getComputedStyle(q(".lb-kopf"));
+      expect(kopfStil.position).toBe("absolute");
+      expect(kopfStil.marginBottom).toMatch(/^(?:0px)?$/);
+      const posRegel = /^\.lb-kopf,\s*\.brett-loesungsblatt > \.lb-pdf\s*\{[^}]*/m.exec(css)?.[0] ?? "";
+      expect(posRegel).toContain("top: var(--s2)");
+      expect(posRegel).toContain("right: var(--s2)");
+      const kopfRegel = /^\.lb-kopf\s*\{[^}]*/m.exec(css)?.[0] ?? "";
+      expect(kopfRegel).not.toMatch(/margin-bottom/);
+      expect(css).not.toMatch(/data-loesung-stil="standard"/);
+    } finally {
+      stilEl.remove();
+    }
   });
 });
 
