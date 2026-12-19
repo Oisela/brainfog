@@ -1,5 +1,6 @@
 //! Assembles the stable system-prompt additions for one tutor turn (0.9, FL8):
-//! - Top-3 tile routing across all 21 templates ([`kacheln::system_mit_kacheln`]),
+//! - Top-3 tile routing across all 21 templates when `routing_stand` is supplied
+//!   ([`kacheln::system_mit_kacheln`]),
 //! - saved A/B choices from the Vault (`cortex/g2-kalibrierung.json` and
 //!   `cortex/g3-ab-praeferenzen.json`), wrapped as data and filtered against G1,
 //! - optional active rules pruned by effect via [`ace::prune`].
@@ -59,21 +60,21 @@ pub struct ZugKontext<'a> {
 pub fn baue_system(vault: &Vault, sitzung: Id, system: &str, kontext: &ZugKontext<'_>) -> String {
     let mut out = system.to_string();
     let mut genutzt = 0usize;
-    let leer_stand = RoutingStand::default();
-    let stand = kontext.routing_stand.unwrap_or(&leer_stand);
-    let baseline = kontext.baseline.unwrap_or(kacheln::STANDARD_BASELINE);
-    let seed = kontext
-        .seed
-        .unwrap_or_else(|| kacheln::sitzungs_seed(sitzung));
-
-    let nach_kacheln = kacheln::system_mit_kacheln(&out, stand, kontext.kontext, baseline, seed);
-    let kachel_delta = nach_kacheln
-        .chars()
-        .count()
-        .saturating_sub(out.chars().count());
-    if kachel_delta <= MAX_ZUSATZ_ZEICHEN {
-        genutzt += kachel_delta;
-        out = nach_kacheln;
+    if let Some(stand) = kontext.routing_stand {
+        let baseline = kontext.baseline.unwrap_or(kacheln::STANDARD_BASELINE);
+        let seed = kontext
+            .seed
+            .unwrap_or_else(|| kacheln::sitzungs_seed(sitzung));
+        let nach_kacheln =
+            kacheln::system_mit_kacheln(&out, stand, kontext.kontext, baseline, seed);
+        let kachel_delta = nach_kacheln
+            .chars()
+            .count()
+            .saturating_sub(out.chars().count());
+        if kachel_delta <= MAX_ZUSATZ_ZEICHEN {
+            genutzt += kachel_delta;
+            out = nach_kacheln;
+        }
     }
 
     if !kacheln::hat_abschnitt(&out, AB_KOPF) {
@@ -225,8 +226,29 @@ fn g2_zeilen(vault: &Vault) -> Vec<String> {
     zeilen
 }
 
-/// Reads personal G3 A/B choices (newest first), keeping the latest entry per title and
-/// dropping entries that violate G1.
+/// Comparable key for `gespeichertAm`, ordering missing timestamps after dated ones.
+fn g3_zeit(val: &Value) -> (&str, &str) {
+    let Some(roh) = val
+        .get("gespeichertAm")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return ("", "");
+    };
+    // shortcut: compares UTC ISO-8601 strings (as written by kalibrierungStore.ts) without offset
+    // conversion; parse RFC-3339 with chrono if mixed offsets are ever stored.
+    let Some(ohne_z) = roh.strip_suffix('Z') else {
+        return (roh, "");
+    };
+    match ohne_z.split_once('.') {
+        Some((sek, frac)) => (sek, frac.trim_end_matches('0')),
+        None => (ohne_z, ""),
+    }
+}
+
+/// Reads personal G3 A/B choices sorted newest-first by `gespeichertAm`, keeping the latest
+/// entry per title and dropping entries that violate G1.
 fn g3_zeilen(vault: &Vault) -> Vec<String> {
     let Some(root) = lies_json_objekt(vault, G3_PRAEFERENZEN_DATEI) else {
         return Vec::new();
@@ -234,9 +256,11 @@ fn g3_zeilen(vault: &Vault) -> Vec<String> {
     let Some(eintraege) = root.get("eintraege").and_then(Value::as_array) else {
         return Vec::new();
     };
+    let mut sortiert: Vec<&Value> = eintraege.iter().collect();
+    sortiert.sort_by(|a, b| g3_zeit(b).cmp(&g3_zeit(a)));
     let mut gesehen = BTreeSet::new();
     let mut zeilen = Vec::new();
-    for val in eintraege {
+    for val in sortiert {
         let Some(obj) = val.as_object() else {
             continue;
         };
@@ -458,5 +482,52 @@ mod tests {
         assert_eq!(out.matches(AB_KOPF).count(), 1);
         assert_eq!(out.matches(ACE_KOPF).count(), 1);
         assert!(!out.contains("Neue Regel"));
+    }
+
+    #[test]
+    fn baue_system_omits_routing_without_stand_and_orders_g3_by_timestamp() {
+        let (_d, v) = vault();
+        let out = baue_system(&v, Id::new(), "Basis", &ZugKontext::default());
+        assert_eq!(out, "Basis");
+
+        let cortex = v.root().join("cortex");
+        std::fs::create_dir_all(&cortex).unwrap();
+        std::fs::write(
+            cortex.join("g3-ab-praeferenzen.json"),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "eintraege": [
+                    {
+                        "titel": "Erklärstil",
+                        "text": "Älter lokal",
+                        "variante": "A",
+                        "gespeichertAm": "2026-12-18T10:00:00.000Z"
+                    },
+                    {
+                        "titel": "Erklärstil",
+                        "text": "Neu ohne Bruchteil",
+                        "variante": "B",
+                        "gespeichertAm": "2026-12-19T12:05:00Z"
+                    },
+                    {
+                        "titel": "Erklärstil",
+                        "text": "Am neuesten mit ms",
+                        "variante": "B",
+                        "gespeichertAm": "2026-12-19T12:05:00.500Z"
+                    },
+                    {
+                        "titel": "Ohne Datum",
+                        "text": "Undatiert",
+                        "variante": "A"
+                    }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let zeilen = g3_zeilen(&v);
+        assert_eq!(zeilen.len(), 2);
+        assert!(zeilen[0].contains("Am neuesten mit ms"), "{zeilen:?}");
+        assert!(zeilen[1].contains("Undatiert"), "{zeilen:?}");
     }
 }

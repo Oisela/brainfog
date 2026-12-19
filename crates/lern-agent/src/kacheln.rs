@@ -105,13 +105,14 @@ pub fn system_mit_kacheln(
         let mittel = stat
             .map_or_else(BetaPosterior::prior, |s| s.posterior)
             .mittelwert();
-        let g1 = match stat.and_then(KachelStatistik::g1_mittel) {
+        let g1_mittel = stat.and_then(KachelStatistik::g1_mittel);
+        let g1 = match g1_mittel {
             Some(g) => format!("G1 {:.0} %", g * 100.0),
             None => "G1 noch ungemessen".into(),
         };
         let grund = match a.grund {
-            RoutingGrund::Exploitation => "bewährt",
-            RoutingGrund::Exploration => "ausprobieren",
+            RoutingGrund::Exploitation if g1_mittel.is_some() => "bewährt",
+            _ => "ausprobieren",
         };
         let zeile = format!(
             "- `{}` {titel} ({grund}; Wirkung {:.0} %, {g1}): {wann}\n",
@@ -267,6 +268,8 @@ mod tests {
         let zweimal = system_mit_kacheln(&einmal, &stand, KONTEXT, STANDARD_BASELINE, 99);
         assert_eq!(einmal, zweimal, "must not append a second routing block");
         assert_eq!(zweimal.matches(KACHEL_KOPF).count(), 1);
+        assert!(!einmal.contains("(bewährt;"), "{einmal}");
+        assert_eq!(einmal.matches("(ausprobieren;").count(), 3, "{einmal}");
         for seed in 0..200 {
             let text = system_mit_kacheln("", &stand, KONTEXT, STANDARD_BASELINE, seed);
             assert!(

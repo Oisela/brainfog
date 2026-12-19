@@ -1047,16 +1047,28 @@ async fn zug_wires_top3_routing_over_all_21_templates_deterministically() {
     use lern_agent::{assembler, zug_mit_kontext, ZugKontext};
     use lern_core::gehirn::{
         verarbeite_logs, HaktArt, KoennenStufe, KontextRaster, LernArt, RoutingLogEintrag,
+        RoutingStand,
     };
     use std::collections::BTreeSet;
 
-    // 1. Over many session IDs, the real prompt builder reaches all 21 templates (never only 6).
+    // 1. Without a routing stand no routing block is invented; with an explicit empty stand,
+    //    many session IDs reach all 21 templates (never only 6) and none is claimed proven.
     let (_d, v) = vault();
+    assert_eq!(
+        assembler::baue_system(&v, lern_core::Id::new(), "Tutor", &ZugKontext::default()),
+        "Tutor"
+    );
+    let leer_stand = RoutingStand::default();
+    let zk_leer = ZugKontext {
+        routing_stand: Some(&leer_stand),
+        ..ZugKontext::default()
+    };
     let mut gesehen = BTreeSet::new();
     for _ in 0..300 {
         let s_id = lern_core::Id::new();
-        let sys = assembler::baue_system(&v, s_id, "Tutor", &ZugKontext::default());
+        let sys = assembler::baue_system(&v, s_id, "Tutor", &zk_leer);
         assert_eq!(sys.matches(KACHEL_KOPF).count(), 1);
+        assert!(!sys.contains("(bewährt;"), "{sys}");
         assert!(sys.chars().count() <= "Tutor".len() + assembler::MAX_ZUSATZ_ZEICHEN + 16);
         for (key, _, _) in VORLAGEN {
             if sys.contains(&format!("- `{key}` ")) {
