@@ -119,4 +119,32 @@ describe("empfohleneProfile", () => {
     });
     expect(profilZiel(profil, [], [], undefined)).toBeNull();
   });
+
+  it("prefers the active free-tutor connection when multiple connections match the profile", () => {
+    const profil = profilFuerArt(ANTHROPIC_ART)!;
+    const apiPassend: Verbindung = {
+      id: "api",
+      name: "API-Schlüssel",
+      art: "anthropic-api",
+      modelle: { normal: "claude-opus-5-5", schnell: "claude-sonnet-5-5" },
+    };
+    const aboPassend: Verbindung = {
+      id: "abo",
+      name: "Claude-Abo",
+      art: "claude-abo",
+      modelle: { normal: "claude-opus-5-5", schnell: "claude-sonnet-5-5" },
+    };
+    expect(profilZiel(profil, [ANTHROPIC_ART, CLAUDE_ABO_ART], [apiPassend, aboPassend], "abo")).toEqual({
+      kind: "aktiv",
+      verbindung: aboPassend,
+    });
+    expect(profilZiel(profil, [ANTHROPIC_ART, CLAUDE_ABO_ART], [apiPassend, aboPassend], "api")).toEqual({
+      kind: "aktiv",
+      verbindung: apiPassend,
+    });
+    expect(profilZiel(profil, [ANTHROPIC_ART, CLAUDE_ABO_ART], [apiPassend, aboPassend], undefined)).toEqual({
+      kind: "aktiv",
+      verbindung: apiPassend,
+    });
+  });
 });
