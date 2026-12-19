@@ -720,13 +720,33 @@ export function BrettFlaeche({
   }, []);
   const [randKachel, setRandKachel] = useState<string | null>(null);
   const [verbindungsEntwurf, setVerbindungsEntwurf] = useState<{ id: string; text: string } | null>(null);
+  const coachSchluessel = (id: string | null | undefined) => (id?.trim() ? `brett.coach.${id.trim()}` : null);
+  const leseCoachAn = (id: string | null | undefined) => {
+    const k = coachSchluessel(id);
+    return k ? localStorage.getItem(k) === "an" : false;
+  };
+  const [coachAn, setCoachAnRoh] = useState(() => leseCoachAn(stand.id));
+  const setCoachAn = (an: boolean) => {
+    const k = coachSchluessel(stand.id);
+    if (k) localStorage.setItem(k, an ? "an" : "aus");
+    setCoachAnRoh(an);
+  };
   const [notizEdit, setNotizEdit] = useState<string | null>(null);
+  const brettId = stand.id?.trim() || null;
+  const kannBearbeiten = Boolean(aendern && gewaehlt === "schieben");
   const notizKacheln = useMemo(() => ({
-    brett: stand.id,
-    wahl: aendern && gewaehlt === "schieben" ? wahl : null,
-    bearbeitet: aendern && gewaehlt === "schieben" && wahl === notizEdit ? notizEdit : null,
+    brett: brettId,
+    wahl: kannBearbeiten ? wahl : null,
+    bearbeitet: kannBearbeiten && wahl === notizEdit ? notizEdit : null,
+    coach: coachAn,
+    bearbeite: kannBearbeiten
+      ? (id: string) => {
+          setWahl(id);
+          setNotizEdit(id);
+        }
+      : undefined,
     fertig: () => setNotizEdit(null),
-  }), [stand.id, !!aendern, gewaehlt, wahl, notizEdit]);
+  }), [brettId, kannBearbeiten, wahl, notizEdit, coachAn]);
   const druck = useRef<{ zeiger: number; x: number; y: number; id: string | null } | null>(null);
   useEffect(() => {
     setEntwurf(null);
@@ -739,6 +759,7 @@ export function BrettFlaeche({
     letztesFahrZiel.current = null;
     setHatFahrZiel(false);
     setUeberlappenRoh(localStorage.getItem(`brett.ueberlappen.${stand.id}`) === "an");
+    setCoachAnRoh(leseCoachAn(stand.id));
   }, [stand.id]);
   useEffect(() => {
     const geleert = (e: Event) => {
@@ -1574,6 +1595,20 @@ export function BrettFlaeche({
           Zum Schritt <kbd>Z</kbd>
         </span>
       </button>
+      {elemente.some((el) => el.art === "notiz") && (
+        <button
+          type="button"
+          className="brett-coach-schalter"
+          aria-label="Schreib-Coach"
+          aria-pressed={coachAn}
+          title={coachAn ? "Schreib-Coach in Markdown-Kacheln ausschalten" : "Schreib-Coach in Markdown-Kacheln einschalten"}
+          data-testid="brett-coach-schalter"
+          onClick={() => setCoachAn(!coachAn)}
+        >
+          <SymbolBild name="haken" />
+          <span className="brett-wort">Schreib-Coach</span>
+        </button>
+      )}
       {/* Last, so appearing moves nothing under the pointer (F9). */}
       {(blick || hatFahrZiel) && !folgend && (
         <button

@@ -13,7 +13,7 @@ import { NotizKachelKontext } from "../stand";
 import "./notiz.css";
 
 export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "notiz" }> }) {
-  const { brett, wahl, bearbeitet, fertig } = useContext(NotizKachelKontext);
+  const { brett, wahl, bearbeitet, coach, bearbeite, fertig } = useContext(NotizKachelKontext);
   const schreibt = bearbeitet === el.id;
   const karte = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -219,7 +219,12 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
             onLink={folge}
             kachel={{
               bearbeitet: schreibt,
-              speichern: (vorher, text) => invoke("brett_notiz_schreiben", { brett, kachel: el.id, vorher, text }),
+              coach,
+              bearbeite: bearbeite ? () => bearbeite(el.id) : undefined,
+              speichern: (vorher, text) =>
+                brett
+                  ? invoke("brett_notiz_schreiben", { brett, kachel: el.id, vorher, text })
+                  : Promise.reject("Kein Whiteboard geöffnet."),
             }}
           />
         ) : <p className="gedaempft">Notiz wird gelesen …</p>}

@@ -92,7 +92,7 @@ export function MdDatei({
   onUmbenennen?: (name: string) => void;
   /** More at the bottom right, in the coach's line: "Lektion" and "Übung" in the Cortex (0.7, A5). */
   kopf?: ReactNode;
-  kachel?: { bearbeitet: boolean; speichern: (vorher: string, text: string) => Promise<void> };
+  kachel?: { bearbeitet: boolean; speichern: (vorher: string, text: string) => Promise<void>; coach?: boolean; bearbeite?: () => void };
 }) {
   const [text, setText] = useState<string | null>(null);
   const [inhalt, setInhalt] = useState("");
@@ -140,13 +140,31 @@ export function MdDatei({
       return d && stammVon(d.pfad);
     },
   );
+  const istKachel = Boolean(kachel);
+  const kachelCoach = Boolean(kachel?.coach);
+  const kachelNurLesen = Boolean(kachel && !kachel.bearbeitet && !kachel.bearbeite);
+  const coachStufeRef = useRef(coach.zeile.stufe);
+  coachStufeRef.current = coach.zeile.stufe;
+  useEffect(() => {
+    if (kachelCoach && coach.zeile.stufe === "aus") coach.zeile.onStufe("woerter");
+  }, [kachelCoach]);
+  useEffect(() => {
+    if (!kachelNurLesen) return;
+    if (coach.zeile.stufe === "schnell") coach.zeile.onStufe("woerter");
+    else if (kachelCoach && coach.zeile.stufe !== "aus") coach.steuerung.setzeStufe(coach.zeile.stufe);
+  }, [kachelNurLesen, coach.zeile.stufe, kachelCoach]);
   const kommentarSteuerung = useMemo(() => vorschlagSteuerung(), [datei.kennung]);
   // Hang comments on the file's fixed ID (like `useSchreibRand` above), so renaming keeps them.
   const kommentarZiel = datei.kennung;
   const kommentare = useRandkommentare({ notiz: kommentarZiel, steuerung: kommentarSteuerung });
   const alleErweiterungen = useMemo(
-    () => (kachel ? undefined : [kommentarSteuerung.erweiterung, ...coach.erweiterungen]),
-    [kachel, kommentarSteuerung, coach.erweiterungen],
+    () =>
+      istKachel
+        ? kachelCoach
+          ? coach.erweiterungen
+          : undefined
+        : [kommentarSteuerung.erweiterung, ...coach.erweiterungen],
+    [istKachel, kachelCoach, kommentarSteuerung, coach.erweiterungen],
   );
   useEffect(() => {
     if (kachelRef.current) return;
@@ -437,6 +455,28 @@ export function MdDatei({
             } />
           {/* "Lektion" and "Übung" of this file: at the bottom right, in the coach's line (8. 12.). */}
           {kopf && <span className="explorer-md-coach-rechts">{kopf}</span>}
+        </div>
+      )}
+      {kachel?.coach && text !== null && (
+        <div className="explorer-md-coach">
+          <CoachZeile
+            {...coach.zeile}
+            nurLesen={kachelNurLesen}
+            onWortStimmt={kachelNurLesen ? undefined : coach.zeile.onWortStimmt}
+            onSpringe={
+              kachelNurLesen
+                ? undefined
+                : () => {
+                    void coach.steuerung.springe().then((ok) => {
+                      if (!ok) return;
+                      const k = kachelRef.current;
+                      if (k?.bearbeitet) return;
+                      if (k?.bearbeite) k.bearbeite();
+                      else coach.steuerung.setzeStufe(coachStufeRef.current);
+                    });
+                  }
+            }
+          />
         </div>
       )}
       {!kachel && text !== null && (
