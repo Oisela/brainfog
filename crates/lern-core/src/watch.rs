@@ -214,6 +214,9 @@ impl Worker {
     /// Returns `false` if something failed, so the caller schedules a retry.
     fn apply(&mut self, pending: Pending) -> bool {
         if pending.rescan {
+            for r in &self.roots {
+                crate::datei_cache::ungueltig_unter(r);
+            }
             return match self.index.refresh() {
                 Ok(()) => {
                     self.report_update(&[]);
@@ -228,6 +231,9 @@ impl Worker {
         let mut done = Vec::new();
         let mut ok = true;
         for rel in pending.paths {
+            if let Some(root) = self.roots.first() {
+                crate::datei_cache::ungueltig(&root.join(&rel));
+            }
             // `update_path` looks at the disk as it is now and handles gone, folder, note
             // and anything else itself, so the order of events never matters.
             match self.index.update_path(Path::new(&rel)) {
@@ -825,6 +831,24 @@ mod tests {
             assert!(start.elapsed() < TIMEOUT);
         }
         f.assert_no_errors();
+    }
+
+    #[test]
+    fn watcher_event_invalidates_datei_cache() {
+        let f = start();
+        let pfad = f.path("notizen/cache-wache.md");
+        fs::create_dir_all(pfad.parent().unwrap()).unwrap();
+        fs::write(&pfad, note("nebelhorn")).unwrap();
+        f.expect("nebelhorn", &["notizen/cache-wache.md"]);
+
+        assert!(crate::datei_cache::lies_bytes_pfad(&pfad).is_ok());
+        assert!(crate::datei_cache::global_enthaelt(&pfad));
+
+        fs::write(&pfad, note("leuchtturm")).unwrap();
+        f.expect("leuchtturm", &["notizen/cache-wache.md"]);
+        assert!(!crate::datei_cache::global_enthaelt(&pfad));
+        let neu = String::from_utf8(crate::datei_cache::lies_bytes_pfad(&pfad).unwrap()).unwrap();
+        assert!(neu.contains("leuchtturm"), "{neu}");
     }
 
     #[test]

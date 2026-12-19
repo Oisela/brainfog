@@ -12,8 +12,10 @@
 //! - Deleting moves the file to `papierkorb/notizen/`, where no reader of objects looks. The
 //!   text stays in the vault and in the git history, and the move can be undone.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde::Serialize;
 use serde_yaml::Value;
@@ -332,6 +334,17 @@ pub fn liste(vault: &Vault) -> Result<NotizListe> {
     })
 }
 
+fn lies_doc_gecacht(path: &Path) -> Option<Document> {
+    let bytes = crate::datei_cache::lies_bytes_pfad(path).ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    frontmatter::parse(&text).ok()
+}
+
+fn notiz_pfad_puffer() -> &'static Mutex<HashMap<(PathBuf, Id), PathBuf>> {
+    static PUFFER: OnceLock<Mutex<HashMap<(PathBuf, Id), PathBuf>>> = OnceLock::new();
+    PUFFER.get_or_init(Mutex::default)
+}
+
 /// The note with this ID below `dir`. The file name is only a hint (a hand-made file can be
 /// called anything), so a miss there falls back to reading every note.
 fn finde(dir: &Path, id: Id) -> Result<Option<(PathBuf, Document)>> {
@@ -349,6 +362,8 @@ fn finde(dir: &Path, id: Id) -> Result<Option<(PathBuf, Document)>> {
     for path in dateien {
         if let Ok(doc) = frontmatter::read(&path) {
             if ist_notiz(&doc) == Some(id) {
+                // Warm the LRU cache only for the matched note so a fallback scan never evicts others.
+                let _ = crate::datei_cache::lies_bytes_pfad(&path);
                 return Ok(Some((path, doc)));
             }
         }
@@ -361,7 +376,35 @@ fn nicht_gefunden(id: Id) -> Error {
 }
 
 fn finde_notiz(vault: &Vault, id: Id) -> Result<(PathBuf, Document)> {
-    finde(&vault.path("notizen"), id)?.ok_or_else(|| nicht_gefunden(id))
+    let notizen_dir = vault.path("notizen");
+    let schluessel = (vault.root().to_path_buf(), id);
+    let gemerkt = notiz_pfad_puffer()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&schluessel)
+        .cloned();
+    if let Some(path) = gemerkt {
+        if path.starts_with(&notizen_dir) {
+            if let Some(doc) = lies_doc_gecacht(&path) {
+                if ist_notiz(&doc) == Some(id) {
+                    return Ok((path, doc));
+                }
+            }
+        }
+        notiz_pfad_puffer()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&schluessel);
+    }
+    let (path, doc) = finde(&notizen_dir, id)?.ok_or_else(|| nicht_gefunden(id))?;
+    let mut p = notiz_pfad_puffer()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if p.len() >= 256 {
+        p.clear();
+    }
+    p.insert(schluessel, path.clone());
+    Ok((path, doc))
 }
 
 /// The note as a page; an error if there is no such note.
@@ -1496,6 +1539,34 @@ mod tests {
         am_thema(&w, w.t1, &text);
         let am_thema = notiz_lesen(&w.v, w.t1).unwrap().unwrap();
         assert_eq!(lesen(&w.v, am_thema.id).unwrap().knoten, [w.knoten]);
+    }
+
+    #[test]
+    fn lesen_uses_lru_cache_and_invalidates_on_speichern_and_move() {
+        let w = welt();
+        let n = anlegen(&w.v, "Cache-Notiz", None, &[], &[]).unwrap();
+        let pfad = w.v.root().join(&n.pfad);
+
+        let erst = lesen(&w.v, n.id).unwrap();
+        assert!(crate::datei_cache::global_enthaelt(&pfad));
+        assert_eq!(erst.text, "");
+
+        let neu = speichern(&w.v, n.id, "Erster Inhalt", &erst.stand).unwrap();
+        let stand = match neu {
+            NotizGespeichert::Ok { stand, .. } => stand,
+            andere => panic!("{andere:?}"),
+        };
+        assert!(!crate::datei_cache::global_enthaelt(&pfad));
+        assert_eq!(lesen(&w.v, n.id).unwrap().text, "Erster Inhalt");
+        assert!(crate::datei_cache::global_enthaelt(&pfad));
+
+        crate::ordner::anlegen(&w.v, "Unter", None).unwrap();
+        let verschoben = verschieben(&w.v, n.id, "Unter").unwrap();
+        assert!(!crate::datei_cache::global_enthaelt(&pfad));
+        let danach = lesen(&w.v, n.id).unwrap();
+        assert_eq!(danach.pfad, verschoben.pfad);
+        assert_eq!(danach.text, "Erster Inhalt");
+        assert_eq!(danach.stand, stand);
     }
 
     #[test]

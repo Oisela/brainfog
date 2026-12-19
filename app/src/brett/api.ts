@@ -109,8 +109,11 @@ export const loesungsblattNotizAendern = (id: string, notiz: string, text: strin
 /** A pasted picture as base64 (0.7, I4): the core stores it under `anhang/wb/` and gives its path. */
 export const brettBildAblegen = (bild: string) => invoke<string>("brett_bild_ablegen", { bild });
 
-export const brettKarteAnlegen = (id: string, x: number, y: number, von?: string) =>
-  invoke<NeueKarte>("brett_karte_anlegen", { id, x, y, von });
+/** `kachel`: the ID the app already drew the card under (#2439). */
+export const brettKarteAnlegen = (id: string, x: number, y: number, kachel: string, von?: string) =>
+  invoke<NeueKarte>("brett_karte_anlegen", { id, x, y, kachel, von });
+/** Size of a new card in units, as `KARTE` in the core's `bretter::kacheln`. */
+export const KARTE = [26, 14] as const;
 
 /** Reader-mode content, metadata, and PDF/arXiv hint for a whiteboard `web` tile (0.9, RW1). */
 export const webKachelLaden = (url: string) => invoke<WebInhalt>("web_kachel_laden", { url });

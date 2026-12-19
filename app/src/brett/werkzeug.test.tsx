@@ -524,10 +524,11 @@ describe("Werkzeuge auf dem Brett", () => {
     await protokoll.withImplementation(async (befehl) => befehl === "brett_karte_anlegen" ? { kachel: "NEU", datei: "DATEI" } : null,
       () => zeiger(raum(), "pointerup", 210, 290));
     expect(protokoll).toHaveBeenCalledWith("brett_karte_anlegen", {
-      id: STAND.id, x: expect.any(Number), y: expect.any(Number), von: EIGEN.id,
+      id: STAND.id, x: expect.any(Number), y: expect.any(Number), kachel: expect.any(String), von: EIGEN.id,
     });
+    const { kachel } = protokoll.mock.calls.find(([befehl]) => befehl === "brett_karte_anlegen")![1] as { kachel: string };
     await act(async () => werkzeug.zurueck(STAND.id, aendern));
-    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_weg", wer: "ich", id: "NEU" });
+    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_weg", wer: "ich", id: kachel });
   });
 
   it("offers all three arrow directions and preserves direction through undo", async () => {

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
@@ -190,6 +191,9 @@ struct Eintrag {
 #[derive(Default)]
 struct Stand {
     dateien: BTreeMap<Id, Eintrag>,
+    /// Path to file ID (sorted by path); two entries on one path (two devices scanned at once):
+    /// smallest ID wins (`dateien` is a `BTreeMap<Id, _>`).
+    pfade: BTreeMap<String, Id>,
     schalter: HashMap<(String, Schalter), bool>,
 }
 
@@ -313,17 +317,43 @@ fn stand(events: &[Event], vault: Id) -> Stand {
             _ => {}
         }
     }
+    for (&id, d) in &s.dateien {
+        s.pfade.entry(d.pfad.clone()).or_insert(id);
+    }
+    s
+}
+
+/// [`stand`] of the current log. Replaying thousands of files took milliseconds on every call
+/// (search, new card, tile lookup), so the result is kept while the log is the same `Arc`: the
+/// log buffer hands out the same one as long as no log file changed, so it is never stale.
+fn stand_von(v: &Vault, vault: Id) -> Result<Arc<Stand>> {
+    Ok(stand_aus(&ereignisse(v)?, vault))
+}
+
+fn stand_aus(log: &Arc<log::LogRead>, vault: Id) -> Arc<Stand> {
+    type StandEintrag = (Weak<log::LogRead>, Id, Arc<Stand>);
+    // Weak: holding the log would stop the buffer from appending to it in place. A live `Weak`
+    // also keeps the allocation, so its address cannot be reused by a newer log.
+    static PUFFER: Mutex<Vec<StandEintrag>> = Mutex::new(Vec::new());
+    let mut p = PUFFER.lock().unwrap_or_else(PoisonError::into_inner);
+    let gleich =
+        |w: &Weak<log::LogRead>| w.strong_count() > 0 && std::ptr::eq(w.as_ptr(), Arc::as_ptr(log));
+    if let Some((.., s)) = p.iter().find(|(w, id, _)| *id == vault && gleich(w)) {
+        return Arc::clone(s);
+    }
+    let s = Arc::new(stand(&log.events, vault));
+    p.retain(|(w, ..)| w.strong_count() > 0);
+    if p.len() >= 32 {
+        p.remove(0);
+    }
+    p.push((Arc::downgrade(log), vault, Arc::clone(&s)));
     s
 }
 
 impl Stand {
-    /// Path to file ID; two entries on one path (two devices scanned at once): smallest ID wins.
-    fn nach_pfad(&self) -> HashMap<&str, Id> {
-        let mut out = HashMap::new();
-        for (id, d) in &self.dateien {
-            out.entry(d.pfad.as_str()).or_insert(*id);
-        }
-        out
+    /// Path to file ID, precomputed once per log state (sorted by path).
+    fn nach_pfad(&self) -> &BTreeMap<String, Id> {
+        &self.pfade
     }
 
     fn schalter_wert(&self, ordner: &str, s: Schalter, ci: bool) -> Option<bool> {
@@ -632,7 +662,7 @@ fn einlesen_gefiltert(
     let unter = ordner
         .map(|o| o.trim_matches('/'))
         .filter(|o| !o.is_empty());
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     let (gefunden, _) = gefundene(&wurzel, unter, melde)?;
     let bekannt = s.nach_pfad();
     let praefix = unter.map(|o| format!("{o}/"));
@@ -657,6 +687,7 @@ fn einlesen_gefiltert(
             // Keeps size and time current, else a later rename by hand is not recognised.
             let d = &s.dateien[id];
             if (d.groesse, d.geaendert) != (*groesse, *geaendert) {
+                crate::datei_cache::ungueltig(&pfad_unter(&wurzel, pfad));
                 events.push(ereignis(
                     json!({"art": "datei_geaendert", "vault": vault.to_string(),
                     "datei": id.to_string(), "groesse": groesse, "geaendert": geaendert}),
@@ -667,6 +698,8 @@ fn einlesen_gefiltert(
         let schluessel = (*groesse, *geaendert);
         if let Some([id]) = fehlend.get(&schluessel).map(Vec::as_slice) {
             let d = &s.dateien[id];
+            crate::datei_cache::ungueltig(&pfad_unter(&wurzel, &d.pfad));
+            crate::datei_cache::ungueltig(&pfad_unter(&wurzel, pfad));
             events.push(ereignis(
                 json!({"art": "datei_verschoben", "vault": vault.to_string(),
                 "datei": id.to_string(), "von": d.pfad, "nach": pfad}),
@@ -717,7 +750,7 @@ pub fn datei_nach_kennung(v: &Vault, kennung: Id) -> Result<Option<(Id, Datei)>>
         let Some(ref pfad) = dv.pfad else {
             continue;
         };
-        let s = stand(&log.events, dv.id);
+        let s = stand_aus(&log, dv.id);
         let Some(d) = s.dateien.get(&kennung) else {
             continue;
         };
@@ -750,6 +783,7 @@ pub fn dateien_auf_geraet(
     let log = ereignisse(v)?;
     let praefix = cortex.filter(|c| !c.is_empty()).map(|c| format!("{c}/"));
     let mut out = Vec::new();
+    let mut vaults_mit_treffern = 0usize;
     for dv in vaults(v)? {
         if vault.is_some_and(|id| id != dv.id) {
             continue;
@@ -758,8 +792,9 @@ pub fn dateien_auf_geraet(
             continue;
         };
         let wurzel = Path::new(pfad);
-        let s = stand(&log.events, dv.id);
-        for (datei_pfad, id) in s.nach_pfad() {
+        let s = stand_aus(&log, dv.id);
+        let vorher = out.len();
+        for (datei_pfad, &id) in s.nach_pfad() {
             let d = &s.dateien[&id];
             if let Some(c) = cortex.filter(|c| !c.is_empty()) {
                 let passt_cortex = d.cortex.as_deref() == Some(c)
@@ -771,11 +806,8 @@ pub fn dateien_auf_geraet(
                 }
             }
             if let Some(erlaubt) = endungen {
-                let endung = datei_pfad
-                    .rsplit_once('.')
-                    .map(|(_, e)| e.to_ascii_lowercase())
-                    .unwrap_or_default();
-                if !erlaubt.iter().any(|e| *e == endung) {
+                let endung = datei_pfad.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+                if !erlaubt.iter().any(|e| endung.eq_ignore_ascii_case(e)) {
                     continue;
                 }
             }
@@ -787,7 +819,7 @@ pub fn dateien_auf_geraet(
                 dv.id,
                 Datei {
                     kennung: id,
-                    pfad: datei_pfad.to_string(),
+                    pfad: datei_pfad.clone(),
                     art: d.art.clone(),
                     cortex: d.cortex.clone(),
                     herkunft: d.herkunft.clone(),
@@ -795,35 +827,43 @@ pub fn dateien_auf_geraet(
                 },
             ));
         }
+        if out.len() > vorher {
+            vaults_mit_treffern += 1;
+        }
     }
-    out.sort_by(|a, b| a.1.pfad.cmp(&b.1.pfad));
+    if vaults_mit_treffern > 1 {
+        out.sort_by(|a, b| a.1.pfad.cmp(&b.1.pfad));
+    }
     Ok(out)
 }
 
 fn dateien_gefiltert(v: &Vault, vault: Id, ordner: Option<&str>) -> Result<Vec<Datei>> {
     let wurzel = wurzel(v, vault)?;
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     let praefix = ordner
         .map(|o| o.trim_matches('/'))
         .filter(|o| !o.is_empty())
         .map(|o| format!("{o}/"));
-    let mut out: Vec<Datei> = s
-        .nach_pfad()
-        .into_iter()
-        .filter(|(pfad, _)| praefix.as_deref().is_none_or(|p| pfad.starts_with(p)))
-        .map(|(pfad, id)| {
-            let d = &s.dateien[&id];
-            Datei {
-                kennung: id,
-                pfad: pfad.to_string(),
-                art: d.art.clone(),
-                cortex: d.cortex.clone(),
-                herkunft: d.herkunft.clone(),
-                da: pfad_unter(&wurzel, pfad).is_file(),
-            }
-        })
-        .collect();
-    out.sort_by(|a, b| a.pfad.cmp(&b.pfad));
+    let baue = |(pfad, &id): (&String, &Id)| {
+        let d = &s.dateien[&id];
+        Datei {
+            kennung: id,
+            pfad: pfad.clone(),
+            art: d.art.clone(),
+            cortex: d.cortex.clone(),
+            herkunft: d.herkunft.clone(),
+            da: pfad_unter(&wurzel, pfad).is_file(),
+        }
+    };
+    let out: Vec<Datei> = match praefix.as_deref() {
+        Some(p) => s
+            .nach_pfad()
+            .range::<str, _>((std::ops::Bound::Included(p), std::ops::Bound::Unbounded))
+            .take_while(|(pfad, _)| pfad.starts_with(p))
+            .map(baue)
+            .collect(),
+        None => s.nach_pfad().iter().map(baue).collect(),
+    };
     Ok(out)
 }
 
@@ -901,14 +941,11 @@ fn unter_wurzel(datei: &Path, wurzel: &Path) -> Option<PathBuf> {
 /// Datei-Vault whose switch „lesen“ is off. Reads the memory once for many files.
 pub fn tutor_darf(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
     let events = ereignisse(v)?;
-    let wurzeln: Vec<(PathBuf, Stand)> = vaults(v)?
+    let wurzeln: Vec<(PathBuf, Arc<Stand>)> = vaults(v)?
         .into_iter()
         .filter_map(|d| {
             let roh = d.pfad?;
-            Some((
-                normalisiere_pfad(Path::new(&roh)),
-                stand(&events.events, d.id),
-            ))
+            Some((normalisiere_pfad(Path::new(&roh)), stand_aus(&events, d.id)))
         })
         .collect();
     Ok(move |datei: &Path| {
@@ -927,14 +964,14 @@ pub fn tutor_darf(v: &Vault) -> Result<impl Fn(&Path) -> bool> {
 /// Whether the tutor may read files in a folder (relative path) of `vault`; replays the logs
 /// once for all folders instead of once per call like [`schalter`].
 pub fn lesen_erlaubt(v: &Vault, vault: Id) -> Result<impl Fn(&str) -> bool> {
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     Ok(move |ordner: &str| s.gilt(ordner, Schalter::Lesen))
 }
 
 /// The switches that apply to `ordner` (relative path).
 pub fn schalter(v: &Vault, vault: Id, ordner: &str) -> Result<OrdnerSchalter> {
     pruefe_ordner(ordner)?;
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     Ok(OrdnerSchalter {
         cortex: s.gilt(ordner, Schalter::Cortex),
         lesen: s.gilt(ordner, Schalter::Lesen),
@@ -1102,7 +1139,7 @@ impl Stand {
 
 /// The active cortexe of a Datei-Vault.
 pub fn cortexe(v: &Vault, vault: Id) -> Result<Vec<String>> {
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     Ok(s.cortexe().into_iter().map(str::to_string).collect())
 }
 
@@ -1148,7 +1185,7 @@ impl Stand {
 
 /// Files on disk that are not filed yet, each with a proposal, sorted by path.
 pub fn vorschlaege(v: &Vault, vault: Id) -> Result<Vec<Vorschlag>> {
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     let offen = dateien(v, vault)?
         .into_iter()
         .filter(|d| d.da && d.art.is_none())
@@ -1793,10 +1830,7 @@ pub fn datei_herunterladen(
 ) -> std::result::Result<Id, AbgleichFehler> {
     let fehler = |text: String| fehler_einordnen("drive", &text);
     let wurzel = wurzel(v, vault).map_err(|e| fehler(e.to_string()))?;
-    let s = stand(
-        &ereignisse(v).map_err(|e| fehler(e.to_string()))?.events,
-        vault,
-    );
+    let s = stand_von(v, vault).map_err(|e| fehler(e.to_string()))?;
     let d = s
         .dateien
         .get(&datei)
@@ -1819,11 +1853,9 @@ pub fn datei_herunterladen(
         )));
     }
     let ordner = ziel_rel.rsplit_once('/').map_or("", |(o, _)| o);
+    crate::datei_cache::ungueltig(&ziel_pfad);
     einlesen_im_ordner(v, vault, ordner).map_err(|e| fehler(e.to_string()))?;
-    let neu_stand = stand(
-        &ereignisse(v).map_err(|e| fehler(e.to_string()))?.events,
-        vault,
-    );
+    let neu_stand = stand_von(v, vault).map_err(|e| fehler(e.to_string()))?;
     neu_stand
         .nach_pfad()
         .get(ziel_rel.as_str())
@@ -1911,7 +1943,7 @@ pub fn abgleichen_mit(
             for dv in liste.into_iter().filter(|d| d.pfad.is_some()) {
                 let gefunden = einlesen_mit(v, dv.id, &mut |f, g| melde("einlesen", f, g))
                     .and_then(|r| {
-                        let s = stand(&ereignisse(v)?.events, dv.id);
+                        let s = stand_von(v, dv.id)?;
                         Ok(s.vorschlaege(dv.id, r.neu))
                     });
                 match gefunden {
@@ -1967,7 +1999,7 @@ pub fn claude_uebernehmen(
             )));
         }
     }
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     let Some(d) = s.dateien.get(&datei) else {
         return Err(abgelehnt(format!(
             "Datei {datei} ist im Gedächtnis nicht bekannt"
@@ -2000,7 +2032,7 @@ fn einordnen_mit(
     vorschlag: Option<&str>,
     von: Option<(Option<&str>, &str)>,
 ) -> Result<()> {
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     let Some(d) = s.dateien.get(&datei) else {
         return Err(abgelehnt(format!(
             "Datei {datei} ist im Gedächtnis nicht bekannt"
@@ -2066,7 +2098,7 @@ pub fn verschieben_mit_lauf(
     v.device()?.ok_or(Error::NoDevice)?;
     pruefe_pfad(nach)?;
     let wurzel = wurzel(v, vault)?;
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     let Some(d) = s.dateien.get(&datei) else {
         return Err(abgelehnt(format!(
             "Datei {datei} ist im Gedächtnis nicht bekannt"
@@ -2122,7 +2154,7 @@ pub(crate) fn einordnen_sortiert(
             )));
         }
     }
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     let Some(d) = s.dateien.get(&datei) else {
         return Err(abgelehnt(format!(
             "Datei {datei} ist im Gedächtnis nicht bekannt"
@@ -2135,10 +2167,7 @@ pub(crate) fn einordnen_sortiert(
 
 /// Records that the user opened a file in the app.
 pub fn geoeffnet(v: &Vault, vault: Id, datei: Id) -> Result<()> {
-    if !stand(&ereignisse(v)?.events, vault)
-        .dateien
-        .contains_key(&datei)
-    {
+    if !stand_von(v, vault)?.dateien.contains_key(&datei) {
         return Err(abgelehnt(format!(
             "Datei {datei} ist im Gedächtnis nicht bekannt"
         )));
@@ -2160,9 +2189,13 @@ pub fn ordner_liste(v: &Vault, vault: Id) -> Result<Vec<String>> {
 
 /// Where a known file lies on this device; "kommt noch" if Drive has not brought it yet.
 /// Symlinks and paths resolving outside the Datei-Vault are rejected.
-fn auf_platte(v: &Vault, vault: Id, datei: Id) -> Result<(PathBuf, String)> {
+fn auf_platte_mit_meta(
+    v: &Vault,
+    vault: Id,
+    datei: Id,
+) -> Result<(PathBuf, String, std::fs::Metadata)> {
     let wurzel = wurzel(v, vault)?;
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     let d = s
         .dateien
         .get(&datei)
@@ -2193,7 +2226,12 @@ fn auf_platte(v: &Vault, vault: Id, datei: Id) -> Result<(PathBuf, String)> {
             d.pfad
         )));
     }
-    Ok((pfad_echt, d.pfad.clone()))
+    Ok((pfad_echt, d.pfad.clone(), meta))
+}
+
+fn auf_platte(v: &Vault, vault: Id, datei: Id) -> Result<(PathBuf, String)> {
+    let (pfad, rel, _) = auf_platte_mit_meta(v, vault, datei)?;
+    Ok((pfad, rel))
 }
 
 /// Canonical path of a known regular file inside a Datei-Vault on this device.
@@ -2206,14 +2244,13 @@ pub fn datei_pfad(v: &Vault, vault: Id, datei: Id) -> Result<PathBuf> {
 
 /// The bytes of a known file (a PDF to show), up to [`crate::pdf::MAX_BYTES`].
 pub fn lies(v: &Vault, vault: Id, datei: Id) -> Result<Vec<u8>> {
-    let (pfad, rel) = auf_platte(v, vault, datei)?;
-    let groesse = std::fs::metadata(&pfad).map_err(io(&pfad))?.len();
-    if groesse > crate::pdf::MAX_BYTES {
+    let (pfad, rel, meta) = auf_platte_mit_meta(v, vault, datei)?;
+    if meta.len() > crate::pdf::MAX_BYTES {
         return Err(abgelehnt(format!(
             "{rel} ist zu groß, um es hier zu öffnen"
         )));
     }
-    std::fs::read(&pfad).map_err(io(&pfad))
+    crate::datei_cache::lies_bytes(&pfad, &meta)
 }
 
 /// Writes annotated PDF bytes of a known file back to disk, creating `<name>.original.pdf` once beforehand.
@@ -2306,14 +2343,14 @@ fn ist_whiteboard(pfad: &str) -> bool {
 
 /// The text of a known Markdown or `.whiteboard` file, as it is: a file without frontmatter stays without.
 pub fn text_lesen(v: &Vault, vault: Id, datei: Id) -> Result<String> {
-    let (pfad, rel) = auf_platte(v, vault, datei)?;
+    let (pfad, rel, meta) = auf_platte_mit_meta(v, vault, datei)?;
     if !ist_md(&rel) && !ist_whiteboard(&rel) {
         return Err(abgelehnt(format!(
             "{rel} ist keine Markdown- oder Whiteboard-Datei"
         )));
     }
     // Not lossy: a file that is not UTF-8 would be damaged by saving it back.
-    String::from_utf8(std::fs::read(&pfad).map_err(io(&pfad))?)
+    String::from_utf8(crate::datei_cache::lies_bytes(&pfad, &meta)?)
         .map_err(|_| abgelehnt(format!("{rel} ist kein UTF-8-Text")))
 }
 
@@ -2327,6 +2364,7 @@ pub fn text_schreiben(v: &Vault, vault: Id, datei: Id, vorher: &str, text: &str)
     }
     // shortcut: a change landing between this read and the write is not caught; needs a file lock if sync tools ever race this closely.
     if std::fs::read(&pfad).map_err(io(&pfad))? != vorher.as_bytes() {
+        crate::datei_cache::ungueltig(&pfad);
         return Err(abgelehnt(format!(
             "{rel} wurde außerhalb der App geändert; öffne die Datei neu, damit nichts verloren geht"
         )));
@@ -2381,9 +2419,10 @@ pub fn anlegen(v: &Vault, vault: Id, pfad: &str, inhalt: &[u8]) -> Result<Id> {
     crate::atomic::write_atomic_new(&ziel, inhalt)?;
     if let Err(e) = einlesen(v, vault) {
         let _ = std::fs::remove_file(&ziel);
+        crate::datei_cache::ungueltig(&ziel);
         return Err(e);
     }
-    let s = stand(&ereignisse(v)?.events, vault);
+    let s = stand_von(v, vault)?;
     let id = s
         .nach_pfad()
         .get(pfad)
@@ -2423,9 +2462,10 @@ pub fn hineinlegen(v: &Vault, vault: Id, quelle: &Path, ordner: &str) -> Result<
     crate::atomic::write_atomic_new(&ziel, &std::fs::read(quelle).map_err(io(quelle))?)?;
     if let Err(e) = einlesen(v, vault) {
         let _ = std::fs::remove_file(&ziel);
+        crate::datei_cache::ungueltig(&ziel);
         return Err(e);
     }
-    stand(&ereignisse(v)?.events, vault)
+    stand_von(v, vault)?
         .nach_pfad()
         .get(pfad.as_str())
         .copied()
@@ -2806,6 +2846,207 @@ mod tests {
         assert!(erst < grenze && zweit < grenze, "{erst:?} / {zweit:?}");
     }
 
+    /// #2439: the replayed memory is kept per log state; any new event (a file found, moved, an
+    /// own note written through the log) gives a new state, so the search never shows an old one.
+    #[test]
+    fn the_kept_memory_follows_every_change_of_the_log() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/a.md", "x");
+        let e = einrichten(&v, drive.path()).unwrap();
+        einlesen(&v, e.id).unwrap();
+        let erst = stand_von(&v, e.id).unwrap();
+        assert!(Arc::ptr_eq(&erst, &stand_von(&v, e.id).unwrap()));
+        let pfade = |v: &Vault| -> Vec<String> {
+            dateien_auf_geraet(v, None, Some("T3"), Some(&["md"]))
+                .unwrap()
+                .into_iter()
+                .map(|(_, d)| d.pfad)
+                .collect()
+        };
+        assert_eq!(pfade(&v), ["T3/a.md"]);
+        datei(drive.path(), "T3/b.md", "y");
+        einlesen(&v, e.id).unwrap();
+        assert!(!Arc::ptr_eq(&erst, &stand_von(&v, e.id).unwrap()));
+        assert_eq!(pfade(&v), ["T3/a.md", "T3/b.md"]);
+        let b = dateien(&v, e.id).unwrap()[1].kennung;
+        std::fs::create_dir(drive.path().join("T4")).unwrap();
+        verschieben(&v, e.id, b, "T4/b.md").unwrap();
+        assert_eq!(pfade(&v), ["T3/a.md"]);
+    }
+
+    /// #2439: the note search of a whiteboard over 5 000 known files answers from memory; measured
+    /// 2.7 ms (one Cortex) and 15 ms (all) in release, the limit is generous for debug builds.
+    #[test]
+    fn the_note_search_over_five_thousand_files_stays_fast() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        for i in 0..5000 {
+            datei(drive.path(), &format!("F{}/d{i}.md", i % 20), "x");
+        }
+        let e = einrichten(&v, drive.path()).unwrap();
+        einlesen(&v, e.id).unwrap();
+        dateien_auf_geraet(&v, None, Some("F3"), Some(&["md"])).unwrap();
+        let t = std::time::Instant::now();
+        let treffer = dateien_auf_geraet(&v, None, Some("F3"), Some(&["md"])).unwrap();
+        let dauer = t.elapsed();
+        assert_eq!(treffer.len(), 250);
+        assert!(dauer < std::time::Duration::from_millis(500), "{dauer:?}");
+    }
+
+    /// #2439: text_lesen and lies use the LRU file cache and invalidate on own writes, moves,
+    /// conflicts, and external changes.
+    #[test]
+    fn file_reads_cache_and_invalidate_on_write_move_and_external_change() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/notiz.md", "alt");
+        datei(drive.path(), "T3/bild.bin", "0123456789");
+        std::fs::create_dir(drive.path().join("T4")).unwrap();
+        let e = einrichten(&v, drive.path()).unwrap();
+        einlesen(&v, e.id).unwrap();
+        let liste = nach_pfad(&v, e.id);
+        let md_id = liste["T3/notiz.md"].kennung;
+        let bin_id = liste["T3/bild.bin"].kennung;
+        let md_pfad = drive.path().join("T3/notiz.md");
+        let bin_pfad = drive.path().join("T3/bild.bin");
+
+        assert_eq!(text_lesen(&v, e.id, md_id).unwrap(), "alt");
+        assert!(crate::datei_cache::global_enthaelt(&md_pfad));
+        // Own write via text_schreiben invalidates immediately and serves fresh text.
+        text_schreiben(&v, e.id, md_id, "alt", "neu").unwrap();
+        assert!(!crate::datei_cache::global_enthaelt(&md_pfad));
+        assert_eq!(text_lesen(&v, e.id, md_id).unwrap(), "neu");
+        assert!(crate::datei_cache::global_enthaelt(&md_pfad));
+
+        // External write invalidates cache on conflict and on next read.
+        crate::atomic::write_atomic(&md_pfad, b"extern").unwrap();
+        assert!(text_schreiben(&v, e.id, md_id, "neu", "konflikt").is_err());
+        assert!(!crate::datei_cache::global_enthaelt(&md_pfad));
+        assert_eq!(text_lesen(&v, e.id, md_id).unwrap(), "extern");
+
+        // Moving invalidates the old path; reading the new path works.
+        verschieben(&v, e.id, md_id, "T4/notiz.md").unwrap();
+        assert!(!crate::datei_cache::global_enthaelt(&md_pfad));
+        assert_eq!(text_lesen(&v, e.id, md_id).unwrap(), "extern");
+
+        // Binary read caches and invalidates when external change is signalled.
+        assert_eq!(lies(&v, e.id, bin_id).unwrap(), b"0123456789");
+        assert!(crate::datei_cache::global_enthaelt(&bin_pfad));
+        crate::datei_cache::ungueltig(&bin_pfad);
+        assert!(!crate::datei_cache::global_enthaelt(&bin_pfad));
+        std::fs::write(&bin_pfad, b"abcdefghij123").unwrap();
+        assert_eq!(lies(&v, e.id, bin_id).unwrap(), b"abcdefghij123");
+    }
+
+    /// #2439: reproducible Vorher/Nachher timing measurement on 5 000 files. Run with:
+    /// `cargo test -p lern-core --release --lib dateien::tests::pf1_benchmark_vorher_nachher -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measures time"]
+    fn pf1_benchmark_vorher_nachher() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        for i in 0..5000 {
+            datei(
+                drive.path(),
+                &format!("F{}/d{i}.md", i % 20),
+                &format!("# Notiz {i}\n{}", "Inhalt der Physik-Notiz. ".repeat(40)),
+            );
+        }
+        let e = einrichten(&v, drive.path()).unwrap();
+        einlesen(&v, e.id).unwrap();
+        let log = ereignisse(&v).unwrap();
+
+        // 1) MD search BEFORE (replaying stand from log + rebuilding HashMap + stat on every call)
+        let t = std::time::Instant::now();
+        for _ in 0..5 {
+            let s = stand(&log.events, e.id);
+            let mut m: HashMap<&str, Id> = HashMap::new();
+            for (id, d) in &s.dateien {
+                m.entry(d.pfad.as_str()).or_insert(*id);
+            }
+            let mut out = Vec::new();
+            for (p, id) in m {
+                if p.starts_with("F3/") && p.ends_with(".md") && drive.path().join(p).is_file() {
+                    out.push((id, p));
+                }
+            }
+            out.sort_by(|a, b| a.1.cmp(b.1));
+            assert_eq!(out.len(), 250);
+        }
+        let suche_vorher_1c = t.elapsed() / 5;
+
+        let t = std::time::Instant::now();
+        for _ in 0..5 {
+            let s = stand(&log.events, e.id);
+            let mut m: HashMap<&str, Id> = HashMap::new();
+            for (id, d) in &s.dateien {
+                m.entry(d.pfad.as_str()).or_insert(*id);
+            }
+            let mut out = Vec::new();
+            for (p, id) in m {
+                if p.ends_with(".md") && drive.path().join(p).is_file() {
+                    out.push((id, p));
+                }
+            }
+            out.sort_by(|a, b| a.1.cmp(b.1));
+            assert_eq!(out.len(), 5000);
+        }
+        let suche_vorher_alle = t.elapsed() / 5;
+
+        // 2) MD search AFTER (`dateien_auf_geraet` with cached `Arc<Stand>` + precomputed `pfade`)
+        let _ = dateien_auf_geraet(&v, None, Some("F3"), Some(&["md"])).unwrap();
+        let t = std::time::Instant::now();
+        for _ in 0..5 {
+            let r = dateien_auf_geraet(&v, None, Some("F3"), Some(&["md"])).unwrap();
+            assert_eq!(r.len(), 250);
+        }
+        let suche_nachher_1c = t.elapsed() / 5;
+
+        let t = std::time::Instant::now();
+        for _ in 0..5 {
+            let r = dateien_auf_geraet(&v, None, None, Some(&["md"])).unwrap();
+            assert_eq!(r.len(), 5000);
+        }
+        let suche_nachher_alle = t.elapsed() / 5;
+
+        // 3) Reopening a file (50 iterations): uncached `stand()` + `fs::read` vs cached `text_lesen`
+        let erste = dateien_auf_geraet(&v, None, Some("F3"), Some(&["md"])).unwrap()[0]
+            .1
+            .kennung;
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            let s = stand(&log.events, e.id);
+            let p = drive.path().join(&s.dateien[&erste].pfad);
+            let txt = std::fs::read_to_string(&p).unwrap();
+            assert!(!txt.is_empty());
+        }
+        let lesen_vorher = t.elapsed() / 20;
+
+        let _ = text_lesen(&v, e.id, erste).unwrap();
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            let txt = text_lesen(&v, e.id, erste).unwrap();
+            assert!(!txt.is_empty());
+        }
+        let lesen_nachher = t.elapsed() / 20;
+
+        // 4) Whiteboard card creation backend (`karte_anlegen`) with 5 000 files in the vault
+        schalter_setzen(&v, e.id, "F3", Schalter::Cortex, true).unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-18T12:00:00+01:00").unwrap();
+        let wb = crate::bretter::whiteboards::anlegen(&v, "F3", jetzt).unwrap();
+        let t = std::time::Instant::now();
+        let _ = crate::bretter::kacheln::karte_anlegen(&v, &wb.id, 10.0, 10.0, jetzt).unwrap();
+        let karte_backend = t.elapsed();
+
+        println!("PF1 Benchmark (5 000 Dateien, release):");
+        println!("  MD-Suche (1 Cortex, 250 Treffer): vorher {suche_vorher_1c:.2?} -> nachher {suche_nachher_1c:.2?}");
+        println!("  MD-Suche (alle, 5 000 Treffer):   vorher {suche_vorher_alle:.2?} -> nachher {suche_nachher_alle:.2?}");
+        println!("  Datei erneut öffnen (text_lesen): vorher {lesen_vorher:.2?} -> nachher {lesen_nachher:.2?}");
+        println!(
+            "  Kachel-Anlage (Backend allein):   {karte_backend:.2?} (UI optimistisch: < 1 ms)"
+        );
+    }
     #[test]
     fn hidden_files_and_symlinks_are_not_read() {
         let (_g, v) = geraet("pc");

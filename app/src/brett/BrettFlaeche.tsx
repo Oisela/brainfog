@@ -1,7 +1,7 @@
 import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
-import { brettBildAblegen, brettKarteAnlegen, neueId, whiteboardsListe, type BrettEreignis } from "./api";
+import { brettBildAblegen, brettKarteAnlegen, KARTE, neueId, whiteboardsListe, type BrettEreignis } from "./api";
 import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
@@ -129,7 +129,15 @@ export function BrettFlaeche({
   /** The whole state while a block plays only part of it: a calculation keeps room for all its lines. */
   ganz?: BrettStand;
 }) {
-  const { elemente: rohElemente, verbindungen, fremde } = useMemo(() => sichtbar(stand, schritt), [stand, schritt]);
+  // Cards and tiles drawn before the core persisted them (#2439): shown at once, gone once the state has them or saving failed.
+  const [wartend, setWartend] = useState<BrettLiegend[]>([]);
+  const standIdRef = useRef(stand.id);
+  standIdRef.current = stand.id;
+  const gezeigt = useMemo(() => {
+    const offen = wartend.filter((w) => !stand.elemente.some((e) => e.id === w.id));
+    return offen.length ? { ...stand, elemente: [...stand.elemente, ...offen] } : stand;
+  }, [stand, wartend]);
+  const { elemente: rohElemente, verbindungen, fremde } = useMemo(() => sichtbar(gezeigt, schritt), [gezeigt, schritt]);
   // "Nur Leseansicht" (0.8.9, A6, point 33): only the view's; he neither moves nor writes while it is on.
   const [nurLesen, setNurLesen] = useState(false);
   const aendern = nurLesen ? undefined : aendernVon;
@@ -769,6 +777,8 @@ export function BrettFlaeche({
       setNotizEdit(null);
       setWahl(null);
       setMehr([]);
+      setFertige([]);
+      setWartend([]);
       setFehler(null);
       setHinweis(null);
     };
@@ -819,8 +829,26 @@ export function BrettFlaeche({
       const offen = f.filter((x) => !stand.elemente.some((e) => e.id === x.id));
       return offen.length === f.length ? f : offen;
     });
+    setWartend((w) => {
+      const offen = w.filter((x) => !stand.elemente.some((e) => e.id === x.id));
+      return offen.length === w.length ? w : offen;
+    });
   }, [stand]);
-  useEffect(() => setFertige([]), [stand.id]);
+  useEffect(() => {
+    setFertige([]);
+    setWartend([]);
+  }, [stand.id]);
+  useEffect(
+    () =>
+      werkzeug.abonniereWeg((brettId, id) => {
+        if (brettId !== stand.id) return;
+        setWartend((w) => (w.some((e) => e.id === id) ? w.filter((e) => e.id !== id) : w));
+        setFertige((f) => (f.some((x) => x.id === id) ? f.filter((x) => x.id !== id) : f));
+        setWahl((w) => (w === id ? null : w));
+        setNotizEdit((n) => (n === id ? null : n));
+      }),
+    [stand.id],
+  );
   useEffect(() => (aendernVon ? meldeBrettStand(stand) : undefined), [stand, aendernVon]);
   // What it reported goes with it, so the tutor never places by a board no longer shown.
   useEffect(() => () => meldeKisten(stand.id, null), [stand.id]);
@@ -828,16 +856,37 @@ export function BrettFlaeche({
     if (!ev || !aendern) return setVersatz(null);
     setFehler(null);
     setHinweis(null);
+    const brettId = stand.id;
+    // Freehand strokes already render optimistically via `fertige`; all other new tiles use `wartend` (#2439).
+    const rohEl = ev.art === "brett_lege" && ev.element && typeof ev.element === "object" && "id" in ev.element ? (ev.element as BrettLiegend) : null;
+    const gelegt = rohEl && rohEl.art !== "strich" ? rohEl : null;
+    if (gelegt) setWartend((w) => [...w, gelegt]);
     // Against the state before it: "Rückgängig" takes back exactly this.
     const zurueck = gegenteil(ev, stand, neueId);
     Promise.resolve(aendern(ev)).then(
-      () => {
-        werkzeug.merke(stand.id, zurueck);
+      (s) => {
+        if (ev.art === "brett_weg" && typeof ev.id === "string") {
+          setWartend((w) => (w.some((e) => e.id === ev.id) ? w.filter((e) => e.id !== ev.id) : w));
+        }
+        const drin =
+          gelegt &&
+          s &&
+          typeof s === "object" &&
+          "elemente" in s &&
+          Array.isArray(s.elemente) &&
+          s.elemente.some((e: unknown) => typeof e === "object" && e !== null && "id" in e && e.id === gelegt.id);
+        if (gelegt && !drin) {
+          setWartend((w) => w.filter((e) => e.id !== gelegt.id));
+        }
+        werkzeug.merke(brettId, zurueck);
         danach?.();
       },
       (f) => {
-        setVersatz(null);
-        setFehler(String(f));
+        if (gelegt) setWartend((w) => w.filter((e) => e.id !== gelegt.id));
+        if (standIdRef.current === brettId) {
+          setVersatz(null);
+          setFehler(String(f));
+        }
         abgelehnt?.();
       },
     );
@@ -851,6 +900,9 @@ export function BrettFlaeche({
     (async () => {
       for (const ev of evs) {
         await aendern(ev);
+        if (ev.art === "brett_weg" && typeof ev.id === "string") {
+          setWartend((w) => (w.some((e) => e.id === ev.id) ? w.filter((e) => e.id !== ev.id) : w));
+        }
         durch.push(ev);
       }
     })().then(
@@ -1173,15 +1225,7 @@ export function BrettFlaeche({
         if (s.rand && stand.cortex && (ziel === welt.current || ziel === raum.current)) {
           const [x, y] = inWelt(e.clientX, e.clientY);
           if (Math.hypot(x - s.punkte[0][0], y - s.punkte[0][1]) * kamRef.current.k < 4) return;
-          setFehler(null);
-          setHinweis(null);
-          void brettKarteAnlegen(stand.id, Math.round(x / EINHEIT), Math.round(y / EINHEIT), s.von).then(
-            ({ kachel }) => {
-              leereDateienCache();
-              werkzeug.merke(stand.id, { zurueck: [{ art: "brett_weg", wer: "ich", id: kachel }] });
-            },
-            (f) => setFehler(String(f)),
-          );
+          neueKarte(x, y, s.von);
         }
         return;
       }
@@ -1361,17 +1405,37 @@ export function BrettFlaeche({
   const benenne = (g: GruppeEl) => setEntwurf({ x: g.x * EINHEIT, y: g.y * EINHEIT, text: g.titel ?? GRUPPE, id: g.id, gruppe: true });
   // A new card at world pixel (x, y), at once to write in (point 29); its file lies beside the whiteboard.
   const karteHier = (x: number, y: number) => {
+    const kachel = neueKarte(x, y);
+    setWahl(kachel);
+    setNotizEdit(kachel);
+  };
+  // Drawn at once under its own ID (#2439, under 50 ms instead of waiting for file, log and watch);
+  // the core saves it meanwhile. Refused: the card goes again and the reason shows, nothing is lost.
+  const neueKarte = (x: number, y: number, von?: string) => {
+    const brettId = stand.id;
+    const kachel = neueId();
+    const [kx, ky] = [Math.round(x / EINHEIT), Math.round(y / EINHEIT)];
     setFehler(null);
     setHinweis(null);
-    void brettKarteAnlegen(stand.id, Math.round(x / EINHEIT), Math.round(y / EINHEIT)).then(
-      ({ kachel }) => {
+    setWartend((w) => [...w, { art: "notiz", wer: "ich", id: kachel, ziel: "", x: kx, y: ky, b: KARTE[0], h: KARTE[1] }]);
+    void brettKarteAnlegen(brettId, kx, ky, kachel, von).then(
+      (antwort) => {
         leereDateienCache();
-        werkzeug.merke(stand.id, { zurueck: [{ art: "brett_weg", wer: "ich", id: kachel }] });
-        setWahl(kachel);
-        setNotizEdit(kachel);
+        werkzeug.merke(brettId, { zurueck: [{ art: "brett_weg", wer: "ich", id: kachel }] });
+        if (standIdRef.current === brettId && antwort?.datei) {
+          setWartend((w) => w.map((e) => (e.id === kachel && e.art === "notiz" && !e.ziel ? { ...e, ziel: antwort.datei } : e)));
+        }
       },
-      (f) => setFehler(String(f)),
+      (f) => {
+        setWartend((w) => w.filter((e) => e.id !== kachel));
+        if (standIdRef.current === brettId) {
+          setWahl((w) => (w === kachel ? null : w));
+          setNotizEdit((n) => (n === kachel ? null : n));
+          setFehler(String(f));
+        }
+      },
     );
+    return kachel;
   };
   // A file chosen in "… aus Cortex hinzufügen": a note or a PDF as its tile, a picture stored like a pasted one (point 31).
   const legeDatei = (vault: string, d: Datei, x: number, y: number) => {

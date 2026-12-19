@@ -27,6 +27,8 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
   const [nameEntwurf, setNameEntwurf] = useState("");
 
   useEffect(() => {
+    // A card the board drew before the core laid it (#2439) has no file yet.
+    if (!el.ziel) return;
     let stand = 0;
     const laden = async () => {
       const nr = ++stand;

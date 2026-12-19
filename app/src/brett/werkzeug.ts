@@ -42,6 +42,7 @@ const eigeneZeile = (e: BrettEreignis) => {
 // IDs are never used twice (bretter.md): an element laid again has a new one, older entries follow it.
 const ersetzt = new Map<string, string>();
 const lauscher = new Set<() => void>();
+const wegLauscher = new Set<(brett: string, id: string) => void>();
 const melde = () => {
   for (const l of lauscher) l();
 };
@@ -61,6 +62,13 @@ export const werkzeug = {
     lauscher.add(l);
     return () => {
       lauscher.delete(l);
+    };
+  },
+  /** Called after an undo step deleted an element (`brett_weg`), so optimistic tiles drop immediately. */
+  abonniereWeg(l: (brett: string, id: string) => void) {
+    wegLauscher.add(l);
+    return () => {
+      wegLauscher.delete(l);
     };
   },
   setze(w: Werkzeug) {
@@ -100,6 +108,9 @@ export const werkzeug = {
         for (const k of ["id", "von", "nach"]) if (k in jetzt) jetzt[k] = heute(jetzt[k]);
         await schreiben(jetzt);
         erledigt++;
+        if (jetzt.art === "brett_weg" && typeof jetzt.id === "string") {
+          for (const l of wegLauscher) l(brett, jetzt.id);
+        }
       }
       const pos = stapel.indexOf(eintrag);
       if (pos >= 0) stapel.splice(pos, 1);
