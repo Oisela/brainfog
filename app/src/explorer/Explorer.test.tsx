@@ -47,6 +47,31 @@ vi.mock("../ansichten/PdfFenster", () => ({
   },
 }));
 
+// The LaTeX commands of the core (L3), answered here like a project with one built PDF.
+const latex = vi.hoisted(() => ({
+  latexApi: {
+    anlegen: vi.fn(),
+    status: vi.fn(),
+    laden: vi.fn(async (pfad: string) => ({
+      projekt_id: "p",
+      projekt_ordner: pfad.replace(/\/[^/]*$/, ""),
+      hauptdatei: "main.tex",
+      aktive_datei: "main.tex",
+      inhalt: "\\section{Messung}\n",
+      dateien: ["main.tex"],
+      gliederung: [],
+      pdf_pfad: "/x/main.pdf",
+    })),
+    kompilieren: vi.fn(),
+    pdfLesen: vi.fn(async () => new ArrayBuffer(1)),
+    exportieren: vi.fn(),
+    vorwaerts: vi.fn(),
+    rueckwaerts: vi.fn(),
+    einlesen: vi.fn(async () => null),
+  },
+}));
+vi.mock("../schreiben/latex/api", async (original) => ({ ...(await original<object>()), ...latex }));
+
 let root: Root;
 let wurzel: HTMLElement;
 
@@ -730,7 +755,7 @@ describe("Explorer", () => {
     await render(a);
     const m = await rechtsklick("00_Inbox");
     expect(m.getAttribute("aria-label")).toBe("Menü für 00_Inbox");
-    expect([...m.querySelectorAll("[role=menuitem]")].map((b) => b.textContent?.trim())).toEqual(["Neue Notiz", "Neuer Ordner", "Zum Cortex machen"]);
+    expect([...m.querySelectorAll("[role=menuitem]")].map((b) => b.textContent?.trim())).toEqual(["Neue Notiz", "Neuer Ordner", "Neues LaTeX-Projekt", "Zum Cortex machen"]);
     await klick([...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")][1]);
     expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
     await tippeName("Blätter");
@@ -1745,5 +1770,44 @@ describe("Explorer", () => {
     expect(extern).toBeDefined();
     await klick(extern!);
     expect(a.externOeffnen).toHaveBeenCalledWith("a", "id-T3/rechnung.py");
+  });
+
+  it("opens a .tex file in the LaTeX workspace, not in the document preview (L3)", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    a.baum.mockResolvedValue({ ...b, dateien: [...b.dateien, datei("T3/Pendel/main.tex")], ordner: [...b.ordner, "T3/Pendel"] });
+    await render(a);
+    await klick(knopf("T3"));
+    await klick(knopf("Pendel"));
+    await klick(knopf("main.tex"));
+    await warte(10);
+    expect(latex.latexApi.laden).toHaveBeenCalledWith("/uni/T3/Pendel/main.tex");
+    expect(wurzel.querySelector(".latex-flaeche")).not.toBeNull();
+    expect(wurzel.querySelector(".explorer-dokument")).toBeNull();
+  });
+
+  it("makes a new LaTeX project from the folder's plus, reads it in and opens main.tex (L3)", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    latex.latexApi.anlegen.mockImplementation(async () => {
+      a.baum.mockResolvedValue({ ...b, dateien: [...b.dateien, datei("00_Inbox/Pendel/main.tex")], ordner: [...b.ordner, "00_Inbox/Pendel"] });
+      return { hauptdatei: "main.tex" };
+    });
+    await render(a);
+    // Without any .tex yet the right side offers the first project (empty state).
+    expect(wurzel.textContent).toContain("Noch keine LaTeX-Projekte");
+    await klick(knopf("Neu in 00_Inbox"));
+    await klick(knopf("Neues LaTeX-Projekt"));
+    const feld = document.body.querySelector<HTMLInputElement>(".latex-neu input[type='text']")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "Pendel");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await klick(document.body.querySelector(".latex-neu button[type='submit']")!);
+    await warte(10);
+    expect(latex.latexApi.anlegen).toHaveBeenCalledWith("/uni/00_Inbox/Pendel", "Pendel", "laborprotokoll");
+    expect(latex.latexApi.einlesen).toHaveBeenCalledWith("a");
+    expect(latex.latexApi.laden).toHaveBeenCalledWith("/uni/00_Inbox/Pendel/main.tex");
+    expect(document.body.querySelector(".latex-neu")).toBeNull();
   });
 });

@@ -1,0 +1,288 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { EditorView } from "@codemirror/view";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { KompilierErgebnis, LatexApi, LatexProjekt } from "./api";
+import { AUTO_MS, LatexArbeitsflaeche } from "./LatexArbeitsflaeche";
+
+const tauri = vi.hoisted(() => ({
+  invoke: vi.fn(async (befehl: string, args: Record<string, unknown>) => {
+    if (befehl === "schreiben_zaehlen") return { words: String(args.text).split(/\s+/).filter(Boolean).length, without_references: 0 };
+    if (befehl === "schreiben_marken") return { marken: [], wortliste: true, fehler: null };
+    return null;
+  }),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false, invoke: tauri.invoke, Channel: class {} }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
+// pdf.js does not run here: the stub shows which build it reads and passes the jump on.
+vi.mock("../../ansichten/PdfFenster", () => ({
+  PdfFenster: ({ datei, sprung, lesen }: { datei: string; sprung?: { seite: number } | null; lesen: (d: string) => Promise<ArrayBuffer> }) => {
+    void lesen(datei);
+    return (
+      <div data-testid="pdf" data-datei={datei} data-sprung={sprung?.seite ?? ""}>
+        <div className="pdf-blatt" data-seite="1" />
+      </div>
+    );
+  },
+}));
+const tutor = vi.hoisted(() => ({ legeVor: vi.fn(), oeffneTutorLeiste: vi.fn() }));
+vi.mock("../../tutor/anfrage", () => tutor);
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const TEX = "\\documentclass{article}\n\\begin{document}\n\\section{Messung}\nDie Stopuhr läuft.\n\\end{document}\n";
+const PROJEKT: LatexProjekt = {
+  projekt_id: "p1",
+  projekt_ordner: "/uni/Labor/Pendel",
+  hauptdatei: "main.tex",
+  aktive_datei: "main.tex",
+  inhalt: TEX,
+  dateien: ["literatur.bib", "main.tex", "anhang.tex"],
+  gliederung: [{ ebene: 1, titel: "Messung", zeile: 3 }],
+  pdf_pfad: "/uni/.lern/tex-build/p1/main.pdf",
+};
+const ergebnis = (e: Partial<KompilierErgebnis>): KompilierErgebnis => ({
+  status: "ok",
+  ok: true,
+  dauer_ms: 900,
+  pdf_pfad: "/x/main.pdf",
+  pdf_veraltet: false,
+  meldungen: [],
+  fehler_anzahl: 0,
+  warnung_anzahl: 0,
+  hinweis: null,
+  roh_log: "",
+  ...e,
+});
+
+let el: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  el = document.createElement("div");
+  document.body.append(el);
+  root = createRoot(el);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  el.remove();
+  vi.clearAllMocks();
+});
+
+function latex(teile: Partial<LatexApi> = {}): LatexApi {
+  return {
+    anlegen: vi.fn(),
+    status: vi.fn(),
+    laden: vi.fn(async () => PROJEKT),
+    kompilieren: vi.fn(async () => ergebnis({})),
+    pdfLesen: vi.fn(async () => new ArrayBuffer(4)),
+    exportieren: vi.fn(async () => ({ pfad: "/uni/Labor/Pendel/main.pdf", bytes: 4 })),
+    vorwaerts: vi.fn(async () => ({ seite: 2, x: 72, y: 100, w: 200, h: 12 })),
+    rueckwaerts: vi.fn(async () => ({ datei: "main.tex", zeile: 4 })),
+    einlesen: vi.fn(),
+    ...teile,
+  } as LatexApi;
+}
+
+const warte = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+const view = () => EditorView.findFromDOM(el.querySelector<HTMLElement>(".cm-editor")!)!;
+const knopf = (text: string) => [...el.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) as HTMLButtonElement | undefined;
+const badge = () => el.querySelector("[data-testid='latex-stand']")!;
+const taste = (key: string) => act(async () => el.querySelector(".latex-flaeche")!.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true })));
+
+async function zeige(api: LatexApi, speichern = vi.fn(async () => {})) {
+  await act(async () => root.render(<LatexArbeitsflaeche pfad="/uni/Labor/Pendel/main.tex" speichern={speichern} latex={api} />));
+  await warte(0);
+  return speichern;
+}
+
+describe("LatexArbeitsflaeche", () => {
+  it("filled: source, outline, main file, the old PDF and the coach line on the prose", async () => {
+    const api = latex();
+    await zeige(api);
+    expect(view().state.doc.toString()).toBe(TEX);
+    expect(badge().textContent).toBe("Bereit");
+    // A PDF from an earlier build shows at once; nothing is compiled on opening then.
+    expect(el.querySelector("[data-testid='pdf']")).not.toBeNull();
+    expect(api.kompilieren).not.toHaveBeenCalled();
+    expect(api.pdfLesen).toHaveBeenCalledWith("/uni/Labor/Pendel/main.tex", "main.tex");
+    const haupt = el.querySelector<HTMLSelectElement>("select[aria-label='Hauptdatei']")!;
+    expect([...haupt.options].map((o) => o.value)).toEqual(["main.tex", "anhang.tex"]);
+    expect(knopf("Messung")).toBeDefined();
+    expect(el.querySelector(".coach-zeile, [data-testid='coach-zeile']") ?? knopf("Korrigieren")).toBeTruthy();
+    await warte(350);
+    expect(tauri.invoke).toHaveBeenCalledWith("schreiben_zaehlen", expect.objectContaining({ latex: true }));
+  });
+
+  it("Strg+Enter saves first, then compiles; Strg+J jumps forward into the PDF", async () => {
+    const api = latex();
+    const speichern = await zeige(api);
+    act(() => view().dispatch({ changes: { from: TEX.indexOf("Die"), insert: "Neu. " } }));
+    await taste("Enter");
+    await warte(0);
+    expect(speichern).toHaveBeenCalledWith(TEX, expect.stringContaining("Neu. Die Stopuhr"));
+    expect(api.kompilieren).toHaveBeenCalledWith("/uni/Labor/Pendel/main.tex", "main.tex");
+    expect(speichern.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(api.kompilieren).mock.invocationCallOrder[0]);
+    expect(badge().textContent).toBe("OK · 0,9 s");
+    act(() => view().dispatch({ selection: { anchor: TEX.indexOf("Die") } }));
+    await taste("j");
+    await warte(0);
+    expect(api.vorwaerts).toHaveBeenCalledWith("/uni/Labor/Pendel/main.tex", "main.tex", "main.tex", 4);
+    expect(el.querySelector("[data-testid='pdf']")!.getAttribute("data-sprung")).toBe("2");
+  });
+
+  it("Strg+Enter in the editor compiles, unless the coach took it („Das Wort stimmt“)", async () => {
+    const api = latex();
+    await zeige(api);
+    const inhalt = el.querySelector<HTMLElement>(".cm-content")!;
+    const strgEnter = () => act(async () => void inhalt.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true })));
+    // The coach's handler runs first and marks the key as used.
+    const coach = (e: Event) => e.preventDefault();
+    inhalt.addEventListener("keydown", coach);
+    await strgEnter();
+    await warte(0);
+    expect(api.kompilieren).not.toHaveBeenCalled();
+    inhalt.removeEventListener("keydown", coach);
+    await strgEnter();
+    await warte(0);
+    expect(api.kompilieren).toHaveBeenCalledTimes(1);
+    expect(view().state.doc.toString()).toBe(TEX);
+  });
+
+  it("a failed save does not build the old file on disk", async () => {
+    const api = latex();
+    await zeige(
+      api,
+      vi.fn(async () => {
+        throw new Error("Die Datei wurde außerhalb geändert.");
+      }),
+    );
+    act(() => view().dispatch({ changes: { from: TEX.indexOf("Die"), insert: "Neu. " } }));
+    await taste("Enter");
+    await warte(0);
+    expect(api.kompilieren).not.toHaveBeenCalled();
+    expect(badge().textContent).toBe("Fehler");
+    expect(el.textContent).toContain("Nicht gespeichert");
+  });
+
+  it("no „Überdenken“ on LaTeX: the AI would get the raw source", async () => {
+    await act(async () =>
+      root.render(<LatexArbeitsflaeche pfad="/uni/Labor/Pendel/main.tex" speichern={vi.fn(async () => {})} text={{ id: "t1", titel: "Pendel" }} latex={latex()} />),
+    );
+    await warte(0);
+    expect(el.querySelector("[data-testid='coach-ueberdenken']")).toBeNull();
+  });
+
+  it("a new build drops the old Strg+J place; another main file reads its own PDF", async () => {
+    const api = latex();
+    await zeige(api);
+    act(() => view().dispatch({ selection: { anchor: TEX.indexOf("Die") } }));
+    await taste("j");
+    await warte(0);
+    expect(el.querySelector("[data-testid='pdf']")!.getAttribute("data-sprung")).toBe("2");
+    await taste("Enter");
+    await warte(0);
+    expect(el.querySelector("[data-testid='pdf']")!.getAttribute("data-sprung")).toBe("");
+    const haupt = el.querySelector<HTMLSelectElement>("select[aria-label='Hauptdatei']")!;
+    await act(async () => {
+      haupt.value = "anhang.tex";
+      haupt.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(el.querySelector("[data-testid='pdf']")!.getAttribute("data-datei")).toBe("/uni/Labor/Pendel/anhang.pdf");
+    expect(api.pdfLesen).toHaveBeenLastCalledWith("/uni/Labor/Pendel/main.tex", "anhang.tex");
+    expect(badge().textContent).toBe("Bereit");
+  });
+
+  it("an error in another file asks the tutor without lines of the open file", async () => {
+    const meldung = { schwere: "fehler" as const, datei: "./kapitel/einleitung.tex", zeile: 3, text: "Undefined control sequence." };
+    const api = latex({ kompilieren: vi.fn(async () => ergebnis({ status: "fehler", ok: false, meldungen: [meldung], fehler_anzahl: 1 })) });
+    await zeige(api);
+    await taste("Enter");
+    await warte(0);
+    await act(async () => knopf("Fehler an Tutor fragen")!.click());
+    const vorlage = String(tutor.legeVor.mock.calls[0][0]);
+    expect(vorlage).toContain("kapitel/einleitung.tex, Zeile 3");
+    expect(vorlage).not.toContain("\\section{Messung}");
+  });
+
+  it("double click in the PDF jumps back to the .tex line", async () => {
+    const api = latex();
+    await zeige(api);
+    await act(async () => el.querySelector(".pdf-blatt")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 10, clientY: 20 })));
+    await warte(0);
+    expect(api.rueckwaerts).toHaveBeenCalledWith("/uni/Labor/Pendel/main.tex", "main.tex", 1, expect.any(Number), expect.any(Number));
+    const v = view();
+    expect(v.state.doc.lineAt(v.state.selection.main.head).number).toBe(4);
+  });
+
+  it("auto-compiles after a typing pause", async () => {
+    const api = latex();
+    await zeige(api);
+    act(() => view().dispatch({ changes: { from: 0, insert: "% x\n" } }));
+    await warte(AUTO_MS / 2);
+    expect(api.kompilieren).not.toHaveBeenCalled();
+    await warte(AUTO_MS);
+    expect(api.kompilieren).toHaveBeenCalledTimes(1);
+  });
+
+  it("loading: after 200 ms says what compiles while the old PDF stays", async () => {
+    let fertig: (e: KompilierErgebnis) => void = () => {};
+    const api = latex({ kompilieren: vi.fn(() => new Promise<KompilierErgebnis>((r) => (fertig = r))) });
+    await zeige(api);
+    await taste("s");
+    expect(badge().textContent).toBe("Kompiliert …");
+    await warte(250);
+    expect(el.textContent).toContain("Kompiliert main.tex …");
+    expect(el.querySelector("[data-testid='pdf']")).not.toBeNull();
+    await act(async () => fertig(ergebnis({})));
+    expect(el.textContent).not.toContain("Kompiliert main.tex …");
+  });
+
+  it("syntax error: red badge, console opens, a click jumps to the line, the tutor gets the message", async () => {
+    const meldung = { schwere: "fehler" as const, datei: "main.tex", zeile: 3, text: "Missing } inserted." };
+    const api = latex({
+      kompilieren: vi.fn(async () => ergebnis({ status: "fehler", ok: false, pdf_veraltet: true, meldungen: [meldung], fehler_anzahl: 1 })),
+    });
+    await zeige(api);
+    await taste("Enter");
+    await warte(0);
+    expect(badge().textContent).toBe("1 Fehler");
+    expect(el.textContent).toContain("Stand veraltet");
+    await act(async () => knopf("Zeile 3")!.click());
+    const v = view();
+    expect(v.state.doc.lineAt(v.state.selection.main.head).number).toBe(3);
+    await act(async () => knopf("Fehler an Tutor fragen")!.click());
+    expect(tutor.oeffneTutorLeiste).toHaveBeenCalled();
+    expect(tutor.legeVor).toHaveBeenCalledWith(expect.stringContaining("Missing } inserted."));
+    expect(tutor.legeVor).toHaveBeenCalledWith(expect.stringContaining("\\section{Messung}"));
+    // The tutor never changes the text on its own.
+    expect(view().state.doc.toString()).toBe(TEX);
+  });
+
+  it("no compiler: a clear hint to Tectonic or system TeX", async () => {
+    const api = latex({
+      laden: vi.fn(async () => ({ ...PROJEKT, pdf_pfad: null })),
+      kompilieren: vi.fn(async () => ergebnis({ status: "kein_compiler", ok: false, pdf_pfad: null, hinweis: "Kein LaTeX-Compiler gefunden." })),
+    });
+    await zeige(api);
+    await warte(0);
+    // Without a PDF yet it builds once on opening.
+    expect(api.kompilieren).toHaveBeenCalledTimes(1);
+    expect(el.textContent).toContain("Kein LaTeX-Compiler gefunden");
+    expect(el.textContent).toContain("Tectonic");
+    expect(el.textContent).toContain("latexmk");
+  });
+
+  it("a project that cannot be read says so", async () => {
+    await zeige(latex({ laden: vi.fn(async () => Promise.reject("Pfad liegt außerhalb des geöffneten Vaults.")) }));
+    expect(el.querySelector("[role='alert']")!.textContent).toContain("außerhalb des geöffneten Vaults");
+  });
+
+  it("exports the PDF next to the main file", async () => {
+    const api = latex();
+    await zeige(api);
+    await act(async () => knopf("PDF exportieren")!.click());
+    expect(api.exportieren).toHaveBeenCalledWith("/uni/Labor/Pendel/main.tex", "main.tex", "/uni/Labor/Pendel/main.pdf");
+    expect(el.textContent).toContain("main.pdf");
+  });
+});

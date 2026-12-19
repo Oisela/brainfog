@@ -27,6 +27,9 @@ import { LektionDatei } from "./LektionDatei";
 import { CortexEinrichten } from "./CortexEinrichten";
 import { KontextMenue } from "./KontextMenue";
 import { MdDatei } from "./MdDatei";
+import { latexApi, type VorlageArt } from "../schreiben/latex/api";
+import { LatexArbeitsflaeche } from "../schreiben/latex/LatexArbeitsflaeche";
+import { LatexLeer, LatexNeuDialog } from "../schreiben/latex/LatexNeuDialog";
 import { brettId, WhiteboardDatei } from "./WhiteboardDatei";
 import "../notizen/notizen.css";
 import "../ansichten/probepruefung.css";
@@ -199,6 +202,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [kontext, setKontext] = useState<({ vault: string; x: number; y: number } & ({ d: Datei } | { k: Knoten; lage?: CortexLage })) | null>(null);
   // NO6: the folder whose Cortex is being set up in the window.
   const [einrichten, setEinrichten] = useState<Ort | null>(null);
+  // L3: the folder a new LaTeX project is being made in.
+  const [latexNeu, setLatexNeu] = useState<Ort | null>(null);
   // The file being renamed in the tree.
   const [umbenannt, setUmbenannt] = useState<string | null>(null);
   // The file dragged inside the tree, and the folder it would land in.
@@ -592,6 +597,19 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     }
   }
 
+  /** „Neues LaTeX-Projekt“ (L3): the core writes the folder from an L1 template; read in, then opened. */
+  async function legeLatexAn(o: Ort, titel: string, vorlage: VorlageArt) {
+    const wurzel = vaultsRef.current?.find((v) => v.id === o.vault)?.pfad;
+    if (!wurzel) throw t("Dieser Vault liegt nicht auf diesem Gerät.", "This vault is not on this device.");
+    const ordner = verbinde(o.pfad, titel.replace(/[\\/]/g, "-"));
+    const p = await latexApi.anlegen(`${wurzel}/${ordner}`, titel, vorlage);
+    await latexApi.einlesen(o.vault);
+    await aktualisiereVault(o.vault);
+    oeffneOrdnerKette(o.vault, ordner);
+    const haupt = baeumeRef.current[o.vault]?.dateien.find((d) => d.pfad === verbinde(ordner, p.hauptdatei));
+    if (haupt) oeffne(o.vault, haupt);
+  }
+
   /** Runs `schritt`, shows its error on the right, and reads the tree again. */
   async function tue(schritt: () => Promise<void>) {
     setAnzeigeFehler(null);
@@ -775,6 +793,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                 <Zeichen name="ordner" groesse={14} />
                 Ordner
               </button>
+              <button role="menuitem" onClick={() => (setPlus(null), setLatexNeu(o))}>
+                <SymbolBild name="text" />
+                {t("Neues LaTeX-Projekt", "New LaTeX project")}
+              </button>
             </div>
           )}
         </div>
@@ -954,6 +976,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           <button type="button" role="menuitem" onClick={tu(() => beginne({ ...o, art: "ordner" }))}>
             <Zeichen name="ordner" groesse={14} /> {t("Neuer Ordner", "New folder")}
           </button>
+          <button type="button" role="menuitem" onClick={tu(() => setLatexNeu(o))}>
+            <SymbolBild name="text" /> {t("Neues LaTeX-Projekt", "New LaTeX project")}
+          </button>
           {/* NO6: only a top-level folder can be a Cortex; a folder inside one offers nothing here. */}
           {(kontext.lage?.ist_cortex || kontext.lage?.kann_cortex) && <hr />}
           {(kontext.lage?.ist_cortex || kontext.lage?.kann_cortex) &&
@@ -1037,7 +1062,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
 
   function rechts() {
     if (!offen) {
-      return (
+      // L3, empty state: no `.tex` in any vault yet, and the way to the first project.
+      const ohneTex =
+        vaults?.length &&
+        vaults.every((v) => baeume[v.id]) &&
+        !vaults.some((v) => baeume[v.id].dateien.some((d) => endung(d.pfad) === "tex"));
+      const leer = (
         <p className="gedaempft explorer-leer">
           {vorschlaege.length > 0
             ? t(
@@ -1046,6 +1076,14 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
               )
             : t("Wähle links eine Datei.", "Select a file on the left.")}
         </p>
+      );
+      return ohneTex ? (
+        <>
+          {leer}
+          <LatexLeer onNeu={() => setLatexNeu(hier && vaults.some((v) => v.id === hier.vault) ? hier : { vault: vaults[0].id, pfad: "" })} />
+        </>
+      ) : (
+        leer
       );
     }
     const { vault, datei } = offen;
@@ -1237,6 +1275,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           datei={datei}
           kopf={kopf}
           onExternOeffnen={externOeffnen}
+        />
+      );
+    }
+    const vaultPfad = vaults?.find((v) => v.id === vault)?.pfad;
+    if (art === "tex" && vaultPfad) {
+      return (
+        <LatexArbeitsflaeche
+          key={datei.kennung}
+          pfad={`${vaultPfad}/${datei.pfad}`}
+          speichern={(vorher, text) => api.textSchreiben(vault, datei.kennung, vorher, text)}
+          text={{ id: datei.kennung, dateiVault: vault, titel: nameVon(datei.pfad) }}
+          onDateienNeu={() => void latexApi.einlesen(vault).then(() => aktualisiereVault(vault), () => {})}
         />
       );
     }
@@ -1447,6 +1497,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         {rechts()}
       </div>
       {kontextMenue()}
+      {latexNeu && (
+        <LatexNeuDialog ort={latexNeu.pfad} onAnlegen={(titel, vorlage) => legeLatexAn(latexNeu, titel, vorlage)} onSchliessen={() => setLatexNeu(null)} />
+      )}
       {einrichten && (
         <CortexEinrichten
           api={api}

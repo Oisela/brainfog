@@ -113,6 +113,12 @@ fn pdf_exportieren_in(
     latex::pdf_exportieren(vault, pfad, hauptdatei, ziel_pfad).map_err(|e| e.to_string())
 }
 
+/// The preview PDF of the last build, read from the isolated build folder (L3 shows it).
+fn pdf_lesen_in(vault: &Vault, pfad: &Path, hauptdatei: Option<&str>) -> Result<Vec<u8>, String> {
+    let pdf = latex::vorschau_pdf(vault, pfad, hauptdatei).map_err(|e| e.to_string())?;
+    std::fs::read(&pdf).map_err(|e| e.to_string())
+}
+
 fn synctex_vorwaerts_in(
     vault: &Vault,
     pfad: &Path,
@@ -219,6 +225,19 @@ pub async fn latex_pdf_exportieren(
     .await
 }
 
+/// The bytes of the compiled preview PDF, without a JSON detour (like `dateien_lesen`).
+#[tauri::command]
+pub async fn latex_pdf_lesen(
+    state: State<'_, AppState>,
+    pfad: String,
+    hauptdatei: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || pdf_lesen_in(&vault, Path::new(&pfad), hauptdatei.as_deref()))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
 /// SyncTeX forward jump: `(file, 1-based line) -> PDF box`.
 #[tauri::command]
 pub async fn latex_synctex_vorwaerts(
@@ -300,7 +319,15 @@ mod tests {
         assert_eq!(rueck.zeile, 7);
 
         // PDF export writes atomically inside vault and blocks outside paths.
+        assert!(pdf_lesen_in(&vault, &p.projekt_ordner, None).is_err());
+        // A half-written PDF (no `%%EOF` yet) is not shown either.
+        std::fs::write(p.build_ordner.join("main.pdf"), b"%PDF-1.4\nhalb").unwrap();
+        assert!(pdf_lesen_in(&vault, &p.projekt_ordner, None).is_err());
         std::fs::write(p.build_ordner.join("main.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+        assert_eq!(
+            pdf_lesen_in(&vault, &p.projekt_ordner, None).unwrap(),
+            b"%PDF-1.4\n%%EOF\n"
+        );
         let exp = pdf_exportieren_in(
             &vault,
             &p.projekt_ordner,

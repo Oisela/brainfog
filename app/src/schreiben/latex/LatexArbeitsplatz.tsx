@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { autocompletion, completionStatus, type Completion, type CompletionContext } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { EditorState, RangeSetBuilder } from "@codemirror/state";
+import { EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, keymap, lineNumbers, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { SymbolBild } from "../../design/SymbolBild";
 import "../schreiben.css";
@@ -134,8 +134,18 @@ const latexHighlight = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
-/** The LaTeX source in CodeMirror, with syntax highlighting, `\` autocompletion, and writing coach marks. */
-export function LatexQuelle({ quelle, aendern, marken = [] }: { quelle: string; aendern: (text: string) => void; marken?: LatexMarke[] }) {
+/** The LaTeX source in CodeMirror, with syntax highlighting, `\` autocompletion, and writing coach marks. `erweiterungen`: e.g. the real writing coach (L3), read once on mounting. */
+export function LatexQuelle({
+  quelle,
+  aendern,
+  marken = [],
+  erweiterungen = [],
+}: {
+  quelle: string;
+  aendern: (text: string) => void;
+  marken?: LatexMarke[];
+  erweiterungen?: Extension[];
+}) {
   const editor = useRef<HTMLDivElement>(null);
   const aendernRef = useRef(aendern);
   aendernRef.current = aendern;
@@ -152,12 +162,14 @@ export function LatexQuelle({ quelle, aendern, marken = [] }: { quelle: string; 
         extensions: [
           lineNumbers(),
           history(),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
+          // Strg+Enter compiles (LatexArbeitsflaeche), so the editor does not take it for a blank line.
+          keymap.of([...defaultKeymap.filter((k) => k.key !== "Mod-Enter"), ...historyKeymap]),
           autocompletion({ override: [latexVorschlaege], activateOnTyping: true }),
           latexHighlight,
           EditorView.lineWrapping,
           EditorView.decorations.of(Decoration.set(stellen)),
           EditorView.updateListener.of((u) => u.docChanged && aendernRef.current(u.state.doc.toString())),
+          ...erweiterungen,
         ],
       }),
     });

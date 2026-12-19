@@ -253,6 +253,8 @@ export function coach(
   meldeWortVorschlag: (wort: string, angenommen: boolean) => void = () => {},
   /** Why saving „Das Wort stimmt“ failed, or `null` when clear. */
   meldeWortFehler: (fehler: string | null) => void = () => {},
+  /** A `.tex` source: the core checks only its prose (L3). */
+  latex = false,
 ): CoachSteuerung {
   let stufe = start;
   let aktiv: Coach | null = null;
@@ -355,7 +357,7 @@ export function coach(
       const text = this.text;
       const sel = this.view.state.selection.main;
       try {
-        const m = await schreibenMarken(text, sel.empty ? sel.head : null, this.idle, schweizerSs(), mitSaetzen(stufe));
+        const m = await schreibenMarken(text, sel.empty ? sel.head : null, this.idle, schweizerSs(), mitSaetzen(stufe), latex);
         if (nr !== this.nr || aktiv !== this || this.text !== text || aus()) return;
         this.view.dispatch({ effects: this.marken(m.marken, text) });
         melde(m);
@@ -392,12 +394,12 @@ export function coach(
             return;
           }
           const sel = this.view.state.selection.main;
-          const k = await schreibenKi(text, sel.empty ? sel.head : null, true, saetze, woerter, stufe === "schnell");
+          const k = await schreibenKi(text, sel.empty ? sel.head : null, true, saetze, woerter, stufe === "schnell", latex);
           if (aktiv !== this || this.text !== text || aus()) return;
           if (k.fehler) this.kiFehlerBei = text;
           meldeKi(k);
           if (k.fehler || k.gefragt === 0) return;
-          const m = await schreibenMarken(text, sel.empty ? sel.head : null, true, schweizerSs(), saetze);
+          const m = await schreibenMarken(text, sel.empty ? sel.head : null, true, schweizerSs(), saetze, latex);
           if (aktiv !== this || this.text !== text || aus() || this.rep) return;
           this.view.dispatch({ effects: this.marken(m.marken, text) });
           melde(m);
@@ -489,7 +491,7 @@ export function coach(
         const sel = this.view.state.selection.main;
         const rep = this.rep;
         const cursor = nochmal || !sel.empty ? null : sel.head;
-        const antwort = await schreibenMarken(text, cursor, this.idle, schweizerSs(), mitSaetzen(stufe));
+        const antwort = await schreibenMarken(text, cursor, this.idle, schweizerSs(), mitSaetzen(stufe), latex);
         if (this.text !== text || aktiv !== this || aus()) return false;
         const marken = antwort.marken.filter((m) => m.nach == null);
         // The word moves join the proposals first, so the key can go to them.
@@ -534,7 +536,7 @@ export function coach(
       if (!typed.trim()) return;
       this.beschaeftigt = true;
       try {
-        const antwort = await schreibenMarken(text, null, true, schweizerSs(), mitSaetzen(stufe));
+        const antwort = await schreibenMarken(text, null, true, schweizerSs(), mitSaetzen(stufe), latex);
         const marken = antwort.marken.filter((m) => m.nach == null);
         // Typing meanwhile wins: this result is about a text that is gone.
         if (this.rep !== r || this.text !== text) return;

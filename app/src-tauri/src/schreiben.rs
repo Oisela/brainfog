@@ -22,9 +22,27 @@ use crate::{aktueller_vault, verbindungen, AppState};
 
 /// The word count of the coach line, also without the references section.
 // Not async: counting a text of a few thousand words takes far less than a frame.
+// `latex`: a `.tex` source; only its prose counts (the L1 filter), never the commands.
 #[tauri::command]
-pub fn schreiben_zaehlen(text: String) -> Count {
-    schreiben::count(&text)
+pub fn schreiben_zaehlen(text: String, latex: Option<bool>) -> Count {
+    match latex {
+        Some(true) => schreiben::count(&schreiben::latex_bereinigen(&text).fliesstext),
+        _ => schreiben::count(&text),
+    }
+}
+
+/// For a `.tex` source (`latex`): its prose and the cursor in it, so the coach checks only prose.
+fn fliesstext(
+    text: String,
+    cursor: Option<u32>,
+    latex: Option<bool>,
+) -> (String, Option<u32>, Option<schreiben::GefiltertesLatex>) {
+    if latex != Some(true) {
+        return (text, cursor, None);
+    }
+    let res = schreiben::latex_bereinigen(&text);
+    let cursor = res.cursor_im_text(&text, cursor);
+    (res.fliesstext.clone(), cursor, Some(res))
 }
 
 /// The word list, loaded once it is found, and the verdicts of this session: a spelling is
@@ -208,7 +226,10 @@ pub async fn schreiben_marken(
     idle: bool,
     ss: bool,
     saetze: bool,
+    latex: Option<bool>,
 ) -> Result<Marken, String> {
+    let quelle = latex.is_some_and(|l| l).then(|| text.clone());
+    let (text, cursor, gefiltert) = fliesstext(text, cursor, latex);
     let (liste, fehler) = liste_von(&app, &state);
     let s = schreibung(ss);
     let eigene = eigene_von(&app_state);
@@ -233,10 +254,11 @@ pub async fn schreiben_marken(
         ki: Some(&ki),
         findings: Some(&findings),
     };
-    Ok(Marken {
-        fehler,
-        ..marken_von(liste.as_deref(), &mut u, &text, cursor, idle, s, &zusatz)
-    })
+    let mut m = marken_von(liste.as_deref(), &mut u, &text, cursor, idle, s, &zusatz);
+    if let (Some(g), Some(q)) = (gefiltert, quelle) {
+        m.marken = g.marken_auf_quelle(&q, m.marken);
+    }
+    Ok(Marken { fehler, ..m })
 }
 
 fn schreibung(ss: bool) -> Schreibung {
@@ -432,8 +454,10 @@ pub async fn schreiben_ki(
     saetze: bool,
     woerter: bool,
     schnell: Option<bool>,
+    latex: Option<bool>,
 ) -> Result<KiStand, String> {
     let schnell = schnell.unwrap_or(false);
+    let (text, cursor, _) = fliesstext(text, cursor, latex);
     let fehler = |m: String| KiStand {
         fehler: Some(m),
         ..KiStand::default()
@@ -644,9 +668,18 @@ mod tests {
 
     #[test]
     fn counts_through_the_core() {
-        let c = schreiben_zaehlen("Ein Satz.\n\n## Literatur\n\nQuelle eins".into());
+        let c = schreiben_zaehlen("Ein Satz.\n\n## Literatur\n\nQuelle eins".into(), None);
         assert_eq!(c.words, 5);
         assert_eq!(c.without_references, 2);
+    }
+
+    #[test]
+    fn counts_only_the_prose_of_latex() {
+        let tex = "\\documentclass{article}\n\\begin{document}\nZwei Wörter $a+b=c$ \\cite{x}.\n\\end{document}\n";
+        assert_eq!(schreiben_zaehlen(tex.into(), Some(true)).words, 2);
+        let (prosa, cursor, g) = fliesstext(tex.into(), Some(0), Some(true));
+        assert!(g.is_some() && !prosa.contains("documentclass"));
+        assert_eq!(cursor, Some(0));
     }
 
     fn liste() -> Wortliste {

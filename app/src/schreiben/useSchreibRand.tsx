@@ -20,7 +20,8 @@ export interface SchreibText {
  * extensions for the editor, the margin and what the coach line needs for its two buttons. `titelVon`
  * names other texts with an assignment, to take their points; notes are named from the note list.
  */
-export function useSchreibRand(text: SchreibText, titelVon?: (id: string) => string | undefined) {
+/** `latex`: a `.tex` source, the coach checks and counts only its prose (L3). */
+export function useSchreibRand(text: SchreibText, titelVon?: (id: string) => string | undefined, latex = false) {
   const { liste } = useNotizBestand();
   const [rand, setRand] = useState<Rand>(null);
   const [auftrag, setAuftrag] = useState<SchreibAuftragStand | null>(null);
@@ -40,6 +41,7 @@ export function useSchreibRand(text: SchreibText, titelVon?: (id: string) => str
     // Only log lines; a failed one costs nothing on the page.
     meldeWortVorschlag: (w, ja) => void schreibenWortVorschlag(id.current, w, ja).catch(() => {}),
     onSchnellAn: () => void schreibenSchnellAn(id.current).catch(() => {}),
+    latex,
   });
   const zaehlung = coach.zeile.zaehlung;
   const ueben = useUeben(rand === "ueben", fehlerZahl);
