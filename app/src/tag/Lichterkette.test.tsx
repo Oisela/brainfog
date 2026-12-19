@@ -169,3 +169,85 @@ it("clamps the right edge against the enclosing Home column container instead of
     homeLinks.remove();
   }
 });
+
+it("renders centered non-stretched node symbols, distinct today/done/open/fixed states, and calm DESIGN.md styling (#2498)", async () => {
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  try {
+    await act(async () =>
+      root.render(
+        <Lichterkette
+          lichter={[
+            licht("a", { titel: "Übungsblatt 3.1", fach: "QM", farbe: "var(--x1)", fertig: true, gewicht: 0.3, heute: true }),
+            licht("b", { titel: "Vorlesung Kapitel 2", fach: "T3", farbe: "var(--x2)", fertig: false, gewicht: 0.3, heute: true }),
+            licht("c", { titel: "Karten wiederholen", fach: "Optik", farbe: "var(--x3)", fertig: false, gewicht: 0.2 }),
+            licht("d", { titel: "Nachdenken", fach: "T4", farbe: "var(--x4)", fertig: false, gewicht: 0.2 }),
+            licht("f", { titel: "Klausur", fest: "Fr 12.", gewicht: 0 }),
+          ]}
+          hier="b"
+          onOeffne={vi.fn()}
+          onAbhaken={vi.fn()}
+        />,
+      ),
+    );
+
+    // Outer canvas SVG has its own class so CSS width:100% never stretches inner SymbolBild SVGs.
+    const canvas = box.querySelector<SVGSVGElement>("svg.lk-svg");
+    expect(canvas).not.toBeNull();
+    expect(box.querySelectorAll("svg.lk-zeichen")).toHaveLength(0);
+    const zeichen = [...box.querySelectorAll<SVGGElement>("g.lk-zeichen")];
+    expect(zeichen).toHaveLength(2);
+    for (const g of zeichen) {
+      expect(g.getAttribute("transform")).toMatch(/^translate\(/);
+      const sym = g.querySelector<SVGSVGElement>("svg.symbol");
+      expect(sym).not.toBeNull();
+      const w = Number(sym!.getAttribute("width"));
+      expect(w).toBeGreaterThanOrEqual(12);
+      expect(w).toBeLessThanOrEqual(18);
+    }
+
+    // Distinct state attributes: today only on open points, done keeps [data-an], fixed keeps [data-fest].
+    const punkte = [...box.querySelectorAll<SVGGElement>(".lk-licht")];
+    expect(punkte[0].hasAttribute("data-an")).toBe(true);
+    expect(punkte[0].hasAttribute("data-heute")).toBe(false);
+    expect(punkte[1].hasAttribute("data-heute")).toBe(true);
+    expect(punkte[1].hasAttribute("data-hier")).toBe(true);
+    expect(punkte[2].hasAttribute("data-heute")).toBe(false);
+    expect(punkte[3].querySelector(".lk-kern")).not.toBeNull();
+    expect(punkte[4].hasAttribute("data-fest")).toBe(true);
+    expect(punkte[4].querySelector("polygon.lk-birne")).not.toBeNull();
+
+    // "hier weiter" sits safely inside the top viewBox margin without clipping.
+    const hierWort = box.querySelector<SVGTextElement>(".lk-hier-wort");
+    expect(hierWort).not.toBeNull();
+    expect(Number(hierWort!.getAttribute("y"))).toBeGreaterThanOrEqual(12);
+
+    // Escape closes the open detail card, and Space opens it via keyboard (D15).
+    expect(box.querySelector(".lk-karte")).not.toBeNull();
+    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(box.querySelector(".lk-karte")).toBeNull();
+    act(() => punkte[2].dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })));
+    expect(box.querySelector(".lk-karte")?.textContent).toContain("Karten wiederholen");
+
+    // Info button uses SymbolBild and opens the legend including "heute".
+    const infoKnopf = box.querySelector<HTMLButtonElement>(".lk-info")!;
+    expect(infoKnopf.querySelector('svg.symbol[data-symbol="info"]')).not.toBeNull();
+    act(() => infoKnopf.click());
+    const legende = box.querySelector(".lk-legende")!;
+    expect(legende.textContent).toContain("offen");
+    expect(legende.textContent).toContain("heute");
+    expect(legende.textContent).toContain("geschafft");
+    expect(legende.textContent).toContain("fixer Termin");
+
+    // CSS stays calm, token-only, without blanket svg width:100%, infinite loops, or neon/thick-dash clutter.
+    const css = readFileSync("src/tag/lichterkette.css", "utf8");
+    expect(css).not.toMatch(/\.lichterkette\s+svg\s*\{/);
+    expect(css).not.toMatch(/infinite/);
+    expect(css).not.toContain("--pdf-marke");
+    expect(css).not.toMatch(/stroke-width:\s*7\b/);
+    expect(css).not.toMatch(/box-shadow:\s*0\s+0/);
+  } finally {
+    act(() => root.unmount());
+    box.remove();
+  }
+});

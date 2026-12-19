@@ -548,6 +548,7 @@ button.home-kal-tag:hover {
   border: 1px solid var(--rule);
   border-radius: var(--r-xs);
   font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 .home-schilder > span:first-child {
@@ -583,7 +584,7 @@ button.home-kal-tag:hover {
 }
 .home-woche-kette .lk-legende {
   right: var(--s3);
-  bottom: calc(var(--s3) + 28px);
+  bottom: calc(var(--s3) + var(--knopf-h-klein) + var(--s2));
 }
 .ansicht.heute p.home-gruss {
   flex: 1 1 0;

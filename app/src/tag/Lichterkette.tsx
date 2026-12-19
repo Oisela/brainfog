@@ -3,7 +3,15 @@ import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import "./lichterkette.css";
 
 /** The kind of a point by its words, as the sign the app uses for it everywhere. */
-const zeichen = (titel: string): SymbolName | null => (/übung|blatt|aufgabe/i.test(titel) ? "aufgaben" : /vorlesung|lektion|kapitel|skript/i.test(titel) ? "buch" : /karte|wiederhol/i.test(titel) ? "kopieren" : null);
+const zeichen = (titel: string): SymbolName | null =>
+  /übung|blatt|aufgabe/i.test(titel)
+    ? "aufgaben"
+    : /vorlesung|lektion|kapitel|skript/i.test(titel)
+      ? "buch"
+      : /karte|wiederhol/i.test(titel)
+        ? "kopieren"
+        : null;
+
 /** „3.1“ out of „Übungsblatt 3.1 rechnen“ and „1.3“ out of „QM Blatt 1, 1.3“: the short word under a point. */
 export function nummer(titel: string): string {
   const ohneKlammer = titel.replace(/\([^)]*\)/g, "");
@@ -11,7 +19,7 @@ export function nummer(titel: string): string {
   return treffer?.at(-1) ?? "";
 }
 
-/** One point of the week: something to get done, or a fixed date (a star). */
+/** One point of the week: something to get done, or a fixed date (a diamond milestone). */
 export interface Licht {
   id: string;
   titel: string;
@@ -21,9 +29,9 @@ export interface Licht {
   fertig: boolean;
   /** Share of the week's effort, 0 to 1: the bigger, the bigger the point. */
   gewicht: number;
-  /** A fixed date (exam, deadline): a star with its day, e.g. "Fr 12.". */
+  /** A fixed date (exam, deadline): a rust diamond with its day, e.g. "Fr 12.". */
   fest?: string;
-  /** Where he stands with it, in words: "noch offen", "mit Hilfe geschafft". */
+  /** Where the learner stands with it, in words: "noch offen", "mit Hilfe geschafft". */
   stand?: string;
   /** A short word under the point, e.g. "KW 50". */
   marke?: string;
@@ -40,19 +48,18 @@ export interface LichtInfo {
 const JE_REIHE = 5;
 const REIHE = 120;
 const RAND = 90;
-const OBEN = 40;
+const OBEN = 48;
 /** The room one point takes along the line, in pixels. */
 const SCHRITT = 84;
+const FEST_RADIUS = 15;
 
-/** Radius of a point: the smallest stays clickable, the biggest does not crowd its neighbours. */
-export const radius = (gewicht: number, anzahl: number): number => Math.max(12, Math.min(26, 12 + 14 * Math.sqrt(Math.min(1, gewicht * Math.max(1, anzahl)) / 3)));
+/** Radius of a point: the smallest stays clickable (24 px), the biggest leaves airy room along the line. */
+export const radius = (gewicht: number, anzahl: number): number =>
+  Math.max(12, Math.min(26, 12 + 12 * Math.sqrt(Math.min(1, gewicht * Math.max(1, anzahl)) / 3)));
 
-const stern = (cx: number, cy: number, r: number): string =>
-  Array.from({ length: 10 }, (_, i) => {
-    const w = (Math.PI / 5) * i - Math.PI / 2;
-    const rr = i % 2 ? r * 0.45 : r;
-    return `${cx + rr * Math.cos(w)},${cy + rr * Math.sin(w)}`;
-  }).join(" ");
+/** A crisp geometric diamond for fixed dates and exams. */
+const raute = (cx: number, cy: number, r: number): string =>
+  `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`;
 
 /** Where point `i` sits: rows run left to right, then right to left, like a snake. */
 export function ort(i: number, je = JE_REIHE): { x: number; y: number } {
@@ -87,10 +94,9 @@ export function klemmeKarte(punktX: number, karteBreite: number, minLinks: numbe
 }
 
 /**
- * The week as one winding line of points (7. 12.): everything to get done this week, with no days.
- * All grey at first; what is done takes its subject's colour, so colour is the reward. Size says
- * effort. A fixed date is a star with its day in a dashed red ring. A click on a point shows what
- * it is, and there he ticks it off himself.
+ * The week as one calm winding line of nodes: open points stay quiet on the sheet surface,
+ * today's points carry a soft accent tint, completed ones fill with their subject's colour,
+ * and fixed dates stand out as rust diamonds.
  */
 export function Lichterkette({
   lichter,
@@ -106,7 +112,7 @@ export function Lichterkette({
   onAbhaken?: (id: string) => void;
   /** The word on the button that opens a point. */
   oeffnen?: string;
-  /** The point he was at last: it is marked, so he sees where to go on. */
+  /** The point last worked on: it is marked, so the next step is clear. */
   hier?: string | null;
   /** Reads what a point is about, for its card. */
   info?: (id: string) => Promise<LichtInfo | null>;
@@ -124,12 +130,13 @@ export function Lichterkette({
       weg = true;
     };
   }, [offen, info]);
+
   const [legende, setLegende] = useState(false);
   useEffect(() => {
     if (!legende) return;
     const zu = (e: Event) => {
       if (e.type === "keydown" && (e as KeyboardEvent).key !== "Escape") return;
-      if (e.type === "pointerdown" && (e.target as Element | null)?.closest?.(".lk-info")) return;
+      if (e.type === "pointerdown" && (e.target as Element | null)?.closest?.(".lk-info, .lk-legende")) return;
       setLegende(false);
     };
     document.addEventListener("pointerdown", zu, true);
@@ -139,7 +146,17 @@ export function Lichterkette({
       document.removeEventListener("keydown", zu, true);
     };
   }, [legende]);
-  // One connected line with a fixed step (8. 12.). All in one row while the width holds them; narrower, it winds.
+
+  useEffect(() => {
+    if (!offen || legende) return;
+    const beiEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOffen(null);
+    };
+    document.addEventListener("keydown", beiEsc);
+    return () => document.removeEventListener("keydown", beiEsc);
+  }, [offen, legende]);
+
+  // One connected line with a fixed step. All in one row while the width holds them; narrower, it winds.
   const [rahmen, setRahmen] = useState<HTMLElement | null>(null);
   const [breit, setBreit] = useState(1200);
   const flaecheRef = useRef<HTMLDivElement>(null);
@@ -150,18 +167,17 @@ export function Lichterkette({
     ro.observe(rahmen);
     return () => ro.disconnect();
   }, [rahmen]);
-  // As many points in a row as the width holds; narrower, the line winds in half circles.
-  // A single point is a row of one, so it stands in the middle.
+
   const je = lichter.length <= 1 ? 1 : Math.max(2, Math.min(lichter.length, Math.floor((breit - 2 * RAND) / SCHRITT) + 1));
-  // One unit is one pixel, so the points keep their size whatever the width.
   const weite = 2 * RAND + (je - 1) * SCHRITT;
   const reihen = Math.ceil(lichter.length / je);
-  const hoehe = OBEN + (reihen - 1) * REIHE + 60;
+  const hoehe = OBEN + (reihen - 1) * REIHE + 64;
   const an = lichter.filter((l) => l.fertig && !l.fest).length;
   const zuTun = lichter.filter((l) => !l.fest).length;
   const gewaehlt = lichter.findIndex((l) => l.id === offen);
   const g = gewaehlt >= 0 ? lichter[gewaehlt] : null;
   const go = g ? ort(gewaehlt, je) : null;
+
   useLayoutEffect(() => {
     if (lichter.length === 0 || !go) return;
     const goX = go.x;
@@ -202,19 +218,204 @@ export function Lichterkette({
       ro?.disconnect();
     };
   }, [lichter.length, offen, breit, g?.id, go?.x, weite, rahmen]);
+
   if (lichter.length === 0) return null;
-  const gr = g ? (g.fest ? 18 : radius(g.gewicht, zuTun)) : 0;
+  const gr = g ? (g.fest ? FEST_RADIUS : radius(g.gewicht, zuTun)) : 0;
   // Clear the point radius, its label, and (in the year view) the "0/10" line plus the card's tip.
-  const karteAbstand = gr + (g?.marke && g?.stand ? 50 : 34);
+  const karteAbstand = gr + (g?.marke && g?.stand ? 52 : 36);
+
   return (
-    <figure ref={setRahmen} className="lichterkette" data-alle={zuTun > 0 && an === zuTun ? "" : undefined} aria-label={`Deine Woche: ${an} von ${zuTun} geschafft`}>
-      <button type="button" className="lk-info" aria-label="Was die Zeichen bedeuten" aria-expanded={legende} onClick={() => setLegende(!legende)}>
-        i
+    <figure
+      ref={setRahmen}
+      className="lichterkette"
+      data-alle={zuTun > 0 && an === zuTun ? "" : undefined}
+      aria-label={`Deine Woche: ${an} von ${zuTun} geschafft`}
+    >
+      <div ref={flaecheRef} className="lk-flaeche" style={{ width: `min(100%, ${weite}px)` }}>
+        <svg className="lk-svg" viewBox={`0 0 ${weite} ${hoehe}`} role="list">
+          <path className="lk-kabel" d={linie(lichter.length, je)} />
+          {lichter.map((l, i) => {
+            const v = lichter[i - 1];
+            if (!v?.fertig || !l.fertig) return null;
+            const a = ort(i - 1, je);
+            const b = ort(i, je);
+            return (
+              <g key={`s${l.id}`}>
+                <linearGradient id={`lk-g-${i}`} gradientUnits="userSpaceOnUse" x1={a.x} y1={a.y} x2={b.x} y2={b.y || a.y + 0.01}>
+                  <stop offset="0" style={{ stopColor: v.farbe ?? "var(--ok)" }} />
+                  <stop offset="1" style={{ stopColor: l.farbe ?? "var(--ok)" }} />
+                </linearGradient>
+                <path className="lk-stueck" pathLength={2} stroke={`url(#lk-g-${i})`} d={`M ${a.x} ${a.y}${stueck(i, je)}`} />
+              </g>
+            );
+          })}
+          {lichter.map((l, i) => {
+            const { x, y } = ort(i, je);
+            const r = l.fest ? FEST_RADIUS : radius(l.gewicht, zuTun);
+            const symbol = !l.fest && !l.fertig ? zeichen(l.titel) : null;
+            const symbolGroesse = Math.round(Math.min(18, Math.max(12, r * 0.9)));
+            const istHier = l.id === hier && !l.fertig;
+            const istOffen = l.id === offen;
+            const name = `${l.fach ? `${l.fach}: ` : ""}${l.titel}${l.fest ? `, fix am ${l.fest}` : l.fertig ? ", geschafft" : ""}`;
+            return (
+              <g
+                key={l.id}
+                role="listitem"
+                className="lk-licht"
+                data-an={l.fertig ? "" : undefined}
+                data-fest={l.fest ? "" : undefined}
+                data-offen={istOffen ? "" : undefined}
+                data-hier={istHier ? "" : undefined}
+                data-heute={l.heute && !l.fertig ? "" : undefined}
+                style={l.farbe ? { color: l.farbe } : undefined}
+                tabIndex={0}
+                aria-label={name}
+                onClick={() => setOffen(istOffen ? null : l.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setOffen(istOffen ? null : l.id);
+                  }
+                }}
+              >
+                {l.fest ? (
+                  <>
+                    {istOffen && <polygon className="lk-wahl" points={raute(x, y, r + 4.5)} />}
+                    <polygon className="lk-birne" points={raute(x, y, r)} />
+                    {l.fertig ? (
+                      <polyline
+                        className="lk-haken"
+                        points={`${x - 4.5},${y + 0.5} ${x - 1},${y + 4} ${x + 5},${y - 3.5}`}
+                      />
+                    ) : (
+                      <circle className="lk-fest-kern" cx={x} cy={y} r={3} />
+                    )}
+                    <text className="lk-datum lk-datum-fest" x={x} y={y + r + 18} textAnchor="middle">
+                      {l.fest}
+                    </text>
+                  </>
+                ) : (
+                  <>
+                    {istHier && (
+                      <>
+                        <circle className="lk-hier" cx={x} cy={y} r={r + 5} />
+                        <text className="lk-hier-wort" x={x} y={y - r - 12} textAnchor="middle">
+                          hier weiter
+                        </text>
+                      </>
+                    )}
+                    {!istHier && istOffen && <circle className="lk-wahl" cx={x} cy={y} r={r + 4.5} />}
+                    {l.fertig && <circle className="lk-hof" cx={x} cy={y} r={r + 3.5} />}
+                    <circle className="lk-birne" cx={x} cy={y} r={r} />
+                    {l.fertig ? (
+                      <polyline
+                        className="lk-haken"
+                        points={`${x - r * 0.34},${y + r * 0.02} ${x - r * 0.08},${y + r * 0.28} ${x + r * 0.36},${y - r * 0.24}`}
+                      />
+                    ) : symbol ? (
+                      <g className="lk-zeichen" transform={`translate(${x - symbolGroesse / 2}, ${y - symbolGroesse / 2})`}>
+                        <SymbolBild name={symbol} groesse={symbolGroesse} />
+                      </g>
+                    ) : (
+                      <circle className="lk-kern" cx={x} cy={y} r={Math.min(3.5, Math.max(2.5, r * 0.2))} />
+                    )}
+                    {!l.marke && (
+                      <text className="lk-datum lk-marke" x={x} y={y + r + 18} textAnchor="middle">
+                        {[l.fach, nummer(l.titel)].filter(Boolean).join(" · ")}
+                      </text>
+                    )}
+                    {l.marke && (
+                      <text className="lk-datum lk-marke" x={x} y={y + r + 18} textAnchor="middle">
+                        {l.marke}
+                        {l.stand && (
+                          <tspan x={x} dy="1.3em" className="lk-marke-stand">
+                            {l.stand.replace(" von ", "/").replace(" geschafft", "")}
+                          </tspan>
+                        )}
+                      </text>
+                    )}
+                  </>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+        {g && go && (
+          <div
+            ref={karteRef}
+            className="lk-karte"
+            role="dialog"
+            aria-label={g.titel}
+            key={g.id}
+            style={{
+              left: `${(go.x / weite) * 100}%`,
+              top: `${((go.y + karteAbstand) / hoehe) * 100}%`,
+            }}
+          >
+            <div className="lk-karte-kopf">
+              {g.fach && (
+                <b className="klein lk-karte-fach" style={g.farbe ? { color: g.farbe } : undefined}>
+                  {g.fach}
+                </b>
+              )}
+              {g.heute && !g.fertig && <span className="home-heute-marke klein">heute</span>}
+              {g.stand && <span className="klein gedaempft lk-karte-stand">{g.stand}</span>}
+            </div>
+            <p className="lk-karte-titel">{g.titel}</p>
+            {gelesen?.id === g.id && (
+              <dl className="lk-karte-info klein">
+                <dt>Was zu tun ist</dt>
+                <dd>{gelesen.info.was}</dd>
+                {gelesen.info.warum && (
+                  <>
+                    <dt>Warum diese Woche</dt>
+                    <dd>{gelesen.info.warum}</dd>
+                  </>
+                )}
+              </dl>
+            )}
+            {g.fest ? (
+              <p className="klein lk-karte-fest">Fixer Termin: {g.fest}</p>
+            ) : (
+              <div className="lk-karte-knoepfe">
+                {g.fertig ? (
+                  <span className="klein gedaempft">Geschafft</span>
+                ) : !onAbhaken ? null : (
+                  <button
+                    type="button"
+                    className="primaer"
+                    onClick={() => {
+                      onAbhaken(g.id);
+                      setOffen(null);
+                    }}
+                  >
+                    Abhaken
+                  </button>
+                )}
+                <button type="button" onClick={() => onOeffne(g.id)}>
+                  {oeffnen}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      <button
+        type="button"
+        className="lk-info"
+        aria-label="Was die Zeichen bedeuten"
+        aria-expanded={legende}
+        onClick={() => setLegende(!legende)}
+      >
+        <SymbolBild name="info" groesse={16} />
       </button>
       {legende && (
         <ul className="lk-legende klein" role="note">
           <li>
-            <i /> offen
+            <i className="lk-l-offen" /> offen
+          </li>
+          <li>
+            <i className="lk-l-heute" /> heute
           </li>
           <li>
             <i className="lk-l-an" /> geschafft
@@ -223,170 +424,10 @@ export function Lichterkette({
             <i className="lk-l-gross" /> groß = viel Aufwand
           </li>
           <li>
-            <i className="lk-l-stern">★</i> fixer Termin
+            <i className="lk-l-fest" /> fixer Termin
           </li>
         </ul>
       )}
-      {/* As big as the page lets it (7. 12.): the full width, or as wide as the window's height allows. */}
-      <div ref={flaecheRef} className="lk-flaeche" style={{ width: `min(100%, ${weite}px)` }}>
-      <svg viewBox={`0 0 ${weite} ${hoehe}`} role="list">
-        <path className="lk-kabel" d={linie(lichter.length, je)} />
-        {/* Between two done points the line takes both colours, mixed in the middle (7. 12.). */}
-        {lichter.map((l, i) => {
-          const v = lichter[i - 1];
-          if (!v?.fertig || !l.fertig) return null;
-          const a = ort(i - 1, je);
-          const b = ort(i, je);
-          return (
-            <g key={`s${l.id}`}>
-              <linearGradient id={`lk-g-${i}`} gradientUnits="userSpaceOnUse" x1={a.x} y1={a.y} x2={b.x} y2={b.y || a.y + 0.01}>
-                <stop offset="0" style={{ stopColor: v.farbe ?? "var(--ok)" }} />
-                <stop offset="1" style={{ stopColor: l.farbe ?? "var(--ok)" }} />
-              </linearGradient>
-              <path className="lk-stueck" pathLength={2} stroke={`url(#lk-g-${i})`} d={`M ${a.x} ${a.y}${stueck(i, je)}`} />
-            </g>
-          );
-        })}
-        {lichter.map((l, i) => {
-          const { x, y } = ort(i, je);
-          const r = l.fest ? 18 : radius(l.gewicht, zuTun);
-          const name = `${l.fach ? `${l.fach}: ` : ""}${l.titel}${l.fest ? `, fix am ${l.fest}` : l.fertig ? ", geschafft" : ""}`;
-          return (
-            <g
-              key={l.id}
-              role="listitem"
-              className="lk-licht"
-              data-an={l.fertig ? "" : undefined}
-              data-fest={l.fest ? "" : undefined}
-              data-offen={l.id === offen ? "" : undefined}
-              data-hier={l.id === hier && !l.fertig ? "" : undefined}
-              style={l.farbe ? { color: l.farbe } : undefined}
-              tabIndex={0}
-              aria-label={name}
-              onClick={() => setOffen(l.id === offen ? null : l.id)}
-              onKeyDown={(e) => e.key === "Enter" && setOffen(l.id === offen ? null : l.id)}
-            >
-              {l.fertig && (
-                // Sparks around a done point: they fly out once and are gone.
-                <g className="lk-funken" style={{ transformOrigin: `${x}px ${y}px` }}>
-                  {Array.from({ length: 10 }, (_, k) => {
-                    const w = (Math.PI / 5) * k;
-                    return <line key={k} x1={x + (r + 5) * Math.cos(w)} y1={y + (r + 5) * Math.sin(w)} x2={x + (r + 13) * Math.cos(w)} y2={y + (r + 13) * Math.sin(w)} />;
-                  })}
-                </g>
-              )}
-              {l.fest ? (
-                <>
-                  <polygon className="lk-birne" points={stern(x, y, r)} />
-                  <text className="lk-datum" x={x} y={y + r + 16} textAnchor="middle">
-                    {l.fest}
-                  </text>
-                </>
-              ) : (
-                <>
-                  {l.id === hier && !l.fertig && (
-                    <>
-                      <circle className="lk-hier" cx={x} cy={y} r={r + 7} />
-                      <text className="lk-hier-wort" x={x} y={y - r - 14} textAnchor="middle">
-                        hier weiter
-                      </text>
-                    </>
-                  )}
-                  <circle className="lk-birne" cx={x} cy={y} r={r} />
-                  {l.fertig ? (
-                    <polyline className="lk-haken" points={`${x - r * 0.4},${y} ${x - r * 0.1},${y + r * 0.3} ${x + r * 0.42},${y - r * 0.3}`} />
-                  ) : zeichen(l.titel) ? (
-                    <svg className="lk-zeichen" x={x - r * 0.55} y={y - r * 0.55} width={r * 1.1} height={r * 1.1} viewBox="0 0 18 18">
-                      <SymbolBild name={zeichen(l.titel)!} />
-                    </svg>
-                  ) : (
-                    <circle className="lk-kern" cx={x} cy={y} r={r * 0.3} />
-                  )}
-                  {!l.marke && (
-                    <text className="lk-datum lk-marke" x={x} y={y + r + 18} textAnchor="middle">
-                      {[l.fach, nummer(l.titel)].filter(Boolean).join(" · ")}
-                    </text>
-                  )}
-                  {l.marke && (
-                    <text className="lk-datum lk-marke" x={x} y={y + r + 18} textAnchor="middle">
-                      {l.marke}
-                      {/* A week says how far it is, right under its name. */}
-                      {l.stand && (
-                        <tspan x={x} dy="1.25em" className="lk-marke-stand">
-                          {l.stand.replace(" von ", "/").replace(" geschafft", "")}
-                        </tspan>
-                      )}
-                    </text>
-                  )}
-                </>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-      {g && go && (
-        <div
-          ref={karteRef}
-          className="lk-karte"
-          role="dialog"
-          aria-label={g.titel}
-          key={g.id}
-          // Centered directly under its point, clamped within viewport margins.
-          style={{
-            borderColor: g.farbe,
-            left: `${(go.x / weite) * 100}%`,
-            top: `${((go.y + karteAbstand) / hoehe) * 100}%`,
-          }}
-        >
-          <div className="lk-karte-kopf">
-            {g.fach && (
-              <b className="klein" style={{ color: g.farbe }}>
-                {g.fach}
-              </b>
-            )}
-            {g.heute && !g.fertig && <span className="home-heute-marke klein">heute</span>}
-            {g.stand && <span className="klein gedaempft lk-karte-stand">{g.stand}</span>}
-          </div>
-          <p className="lk-karte-titel">{g.titel}</p>
-          {gelesen?.id === g.id && (
-            <dl className="lk-karte-info klein">
-              <dt>Was zu tun ist</dt>
-              <dd>{gelesen.info.was}</dd>
-              {gelesen.info.warum && (
-                <>
-                  <dt>Warum diese Woche</dt>
-                  <dd>{gelesen.info.warum}</dd>
-                </>
-              )}
-            </dl>
-          )}
-          {g.fest ? (
-            <p className="klein lk-karte-fest">Fixer Termin: {g.fest}</p>
-          ) : (
-            <div className="lk-karte-knoepfe">
-              {g.fertig ? (
-                <span className="klein gedaempft">Geschafft</span>
-              ) : !onAbhaken ? null : (
-                <button
-                  type="button"
-                  className="primaer"
-                  onClick={() => {
-                    onAbhaken(g.id);
-                    setOffen(null);
-                  }}
-                >
-                  Abhaken
-                </button>
-              )}
-              <button type="button" onClick={() => onOeffne(g.id)}>
-                {oeffnen} →
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-      </div>
-
     </figure>
   );
 }
