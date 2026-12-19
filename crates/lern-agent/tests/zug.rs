@@ -374,3 +374,127 @@ async fn an_unknown_session_runs_no_model() {
     .unwrap_err();
     assert!(matches!(e, AgentFehler::Unbekannt));
 }
+
+fn text_und_werkzeug_stream(text: &str, name: &str, eingabe: Value) -> String {
+    sse(&[
+        start(),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_wb", "name": name, "input": {}}}),
+        json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": eingabe.to_string()}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 25}}),
+        json!({"type": "message_stop"}),
+    ])
+}
+
+#[tokio::test]
+async fn repeating_summary_after_brett_lege_is_suppressed_while_errors_and_new_text_stay() {
+    let erste = "Die Kachel liegt auf einem neuen Whiteboard. Der Vernichtungsoperator a senkt den Zustand |n⟩ um eins ab. Wie wirkt a auf den Grundzustand |0⟩, und warum bricht die Leiter dort ab?";
+    let wiederholung = "Das war alles: Die Kachel liegt auf dem neuen Whiteboard. Der Vernichtungsoperator a senkt |n⟩ ab. Offen ist nur meine Frage: Wie wirkt a auf |0⟩, und warum bricht die Leiter dort ab?";
+
+    // 1. Successful `brett_lege` followed by a self-repeating recap -> emitted only once.
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    let (url, srv) = server(vec![
+        text_und_werkzeug_stream(erste, "brett_lege", json!({"titel": "Oszillator"})),
+        text_stream(wiederholung),
+    ])
+    .await;
+    let mut r = Registry::neu(modelle());
+    r.melde(
+        WerkzeugDef {
+            name: "brett_lege".into(),
+            beschreibung: "legt Kachel ab".into(),
+            schema: json!({"type": "object"}),
+        },
+        |_| Ergebnis::gut("abgelegt"),
+    );
+    let mut gestreamt = String::new();
+    let a = zug(
+        &v,
+        id,
+        &mut r,
+        "System",
+        1,
+        "Erklär mir den Vernichtungsoperator.",
+        client(&url),
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    srv.await.unwrap();
+    assert_eq!(a.text, erste);
+    assert_eq!(gestreamt, erste);
+
+    // 2. Failed `brett_lege` -> follow-up is ALWAYS kept so the learner learns about the error.
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    let fehler_antwort = "Das Ablegen auf dem Whiteboard hat leider nicht geklappt.";
+    let (url, srv) = server(vec![
+        text_und_werkzeug_stream(erste, "brett_lege", json!({})),
+        text_stream(fehler_antwort),
+    ])
+    .await;
+    let mut r = Registry::neu(modelle());
+    r.melde(
+        WerkzeugDef {
+            name: "brett_lege".into(),
+            beschreibung: "legt Kachel ab".into(),
+            schema: json!({"type": "object"}),
+        },
+        |_| Ergebnis::nein("Whiteboard gesperrt"),
+    );
+    let mut gestreamt = String::new();
+    let a = zug(
+        &v,
+        id,
+        &mut r,
+        "System",
+        1,
+        "Erklär mir den Vernichtungsoperator.",
+        client(&url),
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    srv.await.unwrap();
+    assert_eq!(a.text, format!("{erste}\n\n{fehler_antwort}"));
+    assert_eq!(gestreamt, a.text);
+
+    // 3. Short intro + full explanation after `brett_lege` -> both kept.
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    let einleitung = "Ich lege dir das aufs Whiteboard.";
+    let (url, srv) = server(vec![
+        text_und_werkzeug_stream(einleitung, "brett_lege", json!({})),
+        text_stream(erste),
+    ])
+    .await;
+    let mut r = Registry::neu(modelle());
+    r.melde(
+        WerkzeugDef {
+            name: "brett_lege".into(),
+            beschreibung: "legt Kachel ab".into(),
+            schema: json!({"type": "object"}),
+        },
+        |_| Ergebnis::gut("abgelegt"),
+    );
+    let mut gestreamt = String::new();
+    let a = zug(
+        &v,
+        id,
+        &mut r,
+        "System",
+        1,
+        "Erklär mir den Vernichtungsoperator.",
+        client(&url),
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    srv.await.unwrap();
+    assert_eq!(a.text, format!("{einleitung}\n\n{erste}"));
+    assert_eq!(gestreamt, a.text);
+}

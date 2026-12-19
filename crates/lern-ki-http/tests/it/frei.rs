@@ -1062,3 +1062,92 @@ async fn frei_zug_loads_cortex_layer2_rules_and_switches_on_cortex_change() {
         .system
         .contains("Erst ein Strahlendiagramm skizzieren."));
 }
+
+fn text_und_ruf(text: &str, name: &str, eingabe: Value) -> Antwort {
+    Antwort {
+        modell: "claude-opus-5-5".into(),
+        text: text.into(),
+        inhalt: vec![
+            json!({"type": "text", "text": text}),
+            json!({"type": "tool_use", "id": "t_wb", "name": name, "input": eingabe}),
+        ],
+        werkzeug: None,
+        stop: StopGrund::ToolUse,
+        verbrauch: verbrauch(),
+    }
+}
+
+#[tokio::test]
+async fn repeating_summary_after_brett_lege_is_suppressed_and_last_round_hint_does_not_force_recap()
+{
+    let erste = "Die Kachel liegt auf einem neuen Whiteboard. Der Vernichtungsoperator a senkt den Zustand |n⟩ um eins ab. Wie wirkt a auf den Grundzustand |0⟩, und warum bricht die Leiter dort ab?";
+    let wiederholung = "Das war alles: Die Kachel liegt auf dem neuen Whiteboard. Der Vernichtungsoperator a senkt |n⟩ ab. Offen ist nur meine Frage: Wie wirkt a auf |0⟩, und warum bricht die Leiter dort ab?";
+
+    // Successful `brett_lege` on the penultimate round: the final no-tools round must not force
+    // a recap, and even if the model sends a near-duplicate recap, it is suppressed.
+    let (_d, v) = beispiel();
+    let mut antworten: Vec<Antwort> = (2..FREI_MAX_RUNDEN)
+        .map(|_| ruf("faecher", json!({})))
+        .collect();
+    antworten.push(text_und_ruf(
+        erste,
+        "brett_lege",
+        json!({"elemente": [{"art": "text", "text": "Oszillator"}]}),
+    ));
+    antworten.push(wort(wiederholung));
+    let a = Attrappe::neu(antworten);
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let mut gestreamt = String::new();
+    let r = frei_zug(
+        &a,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Erklär mir den Vernichtungsoperator.",
+        None,
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.text, erste);
+    assert_eq!(gestreamt, erste);
+    let letzte_nachricht =
+        a.anfragen().last().unwrap().messages.last().unwrap()["content"].to_string();
+    assert!(
+        letzte_nachricht.contains("wiederhole sie nicht"),
+        "expected non-repeating final-round hint: {letzte_nachricht}"
+    );
+}
+
+#[tokio::test]
+async fn failed_tool_call_keeps_follow_up_text_even_after_substantial_text() {
+    let (_d, v) = beispiel();
+    let erste = "Die Kachel liegt auf einem neuen Whiteboard. Der Vernichtungsoperator a senkt den Zustand |n⟩ um eins ab. Wie wirkt a auf den Grundzustand |0⟩?";
+    let fehler_hinweis = "Das Ablegen hat leider nicht geklappt, prüf bitte die Angaben.";
+    let a = Attrappe::neu(vec![
+        // Missing `elemente` triggers a real tool rejection in `TutorKasten`.
+        text_und_ruf(erste, "brett_lege", json!({})),
+        wort(fehler_hinweis),
+    ]);
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let mut gestreamt = String::new();
+    let r = frei_zug(
+        &a,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Leg die Kachel ab.",
+        None,
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.text, format!("{erste}\n\n{fehler_hinweis}"));
+    assert_eq!(gestreamt, r.text);
+}

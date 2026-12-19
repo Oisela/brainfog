@@ -55,6 +55,13 @@ const LETZTE_RUNDE: &str = "Die Werkzeuge sind jetzt aus. Antworte jetzt in weni
                             dem, was die bisherigen Ergebnisse zeigen. Hast du nichts gefunden, \
                             sag das klar. Erwähne weder die Werkzeuge noch, was du nicht mehr \
                             tun konntest.";
+/// Used on the final no-tools round when earlier text already exists and all tools succeeded,
+/// so the model does not repeat its answer as a second summary paragraph (#2476).
+const LETZTE_RUNDE_FOLGE: &str = "Die Werkzeuge sind jetzt aus. Falls deine bisherige Antwort \
+                                  in diesem Zug schon vollständig war, antworte leer und \
+                                  wiederhole sie nicht. Ergänze nur wirklich Neues aus dem \
+                                  letzten Ergebnis; erwähne weder die Werkzeuge noch, was du \
+                                  nicht mehr tun konntest.";
 /// Sent in a final no-tools round when a preparation turn ended without plan text (VR1821).
 const VORBEREITEN_PLAN_NACHFRAGE: &str =
     "Die Werkzeuge sind jetzt aus. Gib jetzt den vollständigen nummerierten Plan im \
@@ -369,6 +376,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     let beginn = Instant::now();
     let mut runden = Vec::new();
     let mut warmer_praefix: u64 = 0;
+    let mut vorher_fehler = false;
     while runde < FREI_MAX_RUNDEN {
         // PA3: a skill fetched in the round before brings its tools from this one on.
         // Changed tools invalidate the prompt cache prefix.
@@ -382,8 +390,17 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         } else {
             Wahl::Parallel
         };
+        let puffern = !vorbereiten
+            && !gesamt.is_empty()
+            && !vorher_fehler
+            && lern_core::dialog::ist_substantiell(&gesamt);
+        let mut runde_text = String::new();
         let mut neu = !gesamt.is_empty();
         let mut stueck = |d: &str| {
+            if puffern {
+                runde_text.push_str(d);
+                return;
+            }
             let d = if std::mem::take(&mut neu) {
                 format!("\n\n{d}")
             } else {
@@ -410,6 +427,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             &mut warnungen,
         )
         .await;
+        drop(stueck);
         let (zug, k) = match antwort {
             Ok(a) => a,
             Err(e) if runden.is_empty() => return Err(budget_stopp(e)),
@@ -421,6 +439,18 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                 break;
             }
         };
+        if puffern
+            && !runde_text.trim().is_empty()
+            && !lern_core::dialog::ist_wiederholung(&gesamt, &runde_text)
+        {
+            let d = format!("\n\n{runde_text}");
+            let d = match ansage.as_mut() {
+                Some(z) => z.stueck(&d),
+                None => d,
+            };
+            gesamt.push_str(&d);
+            text(&d);
+        }
         kosten_usd += k;
         let v = zug.verbrauch;
         warmer_praefix = v.tokens_cache_lesen.unwrap_or(0) + v.tokens_cache_schreiben.unwrap_or(0);
@@ -499,9 +529,12 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         } else {
             runde += 1;
         }
+        vorher_fehler = (0..teile.len()).any(|i| !gelungen(i));
         if runde + 1 == FREI_MAX_RUNDEN {
             teile.push(Teil::Text(if vorbereiten {
                 VORBEREITEN_PLAN_NACHFRAGE.into()
+            } else if !gesamt.trim().is_empty() && !vorher_fehler {
+                LETZTE_RUNDE_FOLGE.into()
             } else {
                 LETZTE_RUNDE.into()
             }));
