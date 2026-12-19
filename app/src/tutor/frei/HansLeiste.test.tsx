@@ -32,7 +32,18 @@ import { uebungApi } from "../../brett/uebung";
 import { leiste } from "../../sprache/LeisteKnoepfe";
 import { tauriAufnahmeApi } from "../../sprache/api";
 
+const tauriEvents = vi.hoisted(() => ({
+  handlers: new Map<string, (ev: { payload: unknown }) => void>(),
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null), convertFileSrc: (pfad: string) => pfad }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (event: string, cb: (ev: { payload: unknown }) => void) => {
+    tauriEvents.handlers.set(event, cb);
+    return () => {
+      tauriEvents.handlers.delete(event);
+    };
+  }),
+}));
 
 const STUNDE: Stunde = {
   weiter: { lektion: "l1", titel: "Brechungsgesetz", schritt: "s4", nummer: 4, schritte: 6, sicher: false },
@@ -2558,6 +2569,88 @@ describe("Hans' bar", () => {
       expect(box.querySelector('[data-testid="liveblick-punkt"]')).toBeNull();
     } finally {
       invokeMock.mockImplementation(async () => null);
+    }
+  });
+
+  it("handles Strg+Alt+M, Tauri global shortcut events, channel mikro, and queues non-forced crops while tutor runs (0.9, W2)", async () => {
+    const mikroSpy = vi.spyOn(leiste, "schalteLive").mockResolvedValue(undefined);
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const laeuftSpy = vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
+    const win = window as unknown as { __TAURI_INTERNALS__?: Record<string, never> };
+    win.__TAURI_INTERNALS__ = {};
+    tauriEvents.handlers.clear();
+    const sender = new BroadcastChannel("brainfog-liveblick");
+    const empfangen: unknown[] = [];
+    sender.onmessage = (ev: MessageEvent) => empfangen.push(ev.data);
+
+    try {
+      zustand = { ...LEER, stand: { ...STAND, verlauf: [{ frage: "Q", antwort: "Erste Antwort." }] }, frage: "Q", live: "" };
+      await zeige();
+      await vi.waitFor(() => {
+        expect(tauriEvents.handlers.has("liveblick-kuerzel")).toBe(true);
+      });
+
+      // Global shortcut event "mikro" and BroadcastChannel "mikro" both toggle live voice.
+      await act(async () => {
+        tauriEvents.handlers.get("liveblick-kuerzel")!({ payload: "mikro" });
+      });
+      expect(mikroSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        sender.postMessage({ art: "mikro" });
+      });
+      await vi.waitFor(() => {
+        expect(mikroSpy).toHaveBeenCalledTimes(2);
+      });
+
+      // Keyboard shortcut Strg+Alt+M outside the 150 ms dedupe window toggles live voice too.
+      vi.useFakeTimers();
+      try {
+        vi.advanceTimersByTime(200);
+        await taste("m", document.body, { ctrlKey: true, altKey: true });
+        expect(mikroSpy).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // Non-forced crop arriving while tutor runs is queued, then sent after the finished reply is forwarded.
+      await act(async () => {
+        sender.postMessage({
+          art: "frage",
+          text: "Erste Frage",
+          pngBase64: null,
+          quelleTitel: "Boox-Ordner",
+        });
+      });
+      await vi.waitFor(() => {
+        expect(frageSpy).toHaveBeenCalledTimes(1);
+      });
+      await act(async () => {
+        sender.postMessage({
+          art: "blick",
+          pngBase64: "UVVFVUU=",
+          zeile: "unten",
+          erzwungen: false,
+          quelleTitel: "Boox-Ordner",
+        });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(frageSpy).toHaveBeenCalledTimes(1);
+
+      laeuftSpy.mockReturnValue(false);
+      zustand = { ...LEER, stand: { ...STAND, verlauf: [{ frage: "Erste Frage", antwort: "Erste Antwort." }] }, frage: null, live: null };
+      await zeige();
+      await vi.waitFor(() => {
+        expect(empfangen.some((m) => (m as { art?: string }).art === "antwort")).toBe(true);
+        expect(frageSpy).toHaveBeenCalledTimes(2);
+      });
+      expect(frageSpy.mock.calls[1][3]).toEqual([{ medientyp: "image/png", daten: "UVVFVUU=" }]);
+    } finally {
+      sender.close();
+      delete win.__TAURI_INTERNALS__;
+      tauriEvents.handlers.clear();
     }
   });
 });

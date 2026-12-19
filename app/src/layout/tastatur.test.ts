@@ -6,6 +6,7 @@ import kuerzelDaten from "./kuerzel.json";
 import {
   aktionFuer,
   istAltGr,
+  istLiveBlickMikroTaste,
   istLiveBlickSchauTaste,
   istLiveBlickStartTaste,
   istMarkeTaste,
@@ -33,7 +34,7 @@ describe("aktionFuer", () => {
     expect(istMarkeTaste(taste("k", { altKey: true, ctrlKey: true }))).toBe(false);
     expect(istMarkeTaste(taste("k"))).toBe(false);
   });
-  it("recognizes Ctrl+Alt+B and Ctrl+Alt+S for Live-Blick without catching AltGraph special chars", () => {
+  it("recognizes Ctrl+Alt+B, Ctrl+Alt+S, and Ctrl+Alt+M for Live-Blick without catching AltGraph special chars", () => {
     expect(istLiveBlickStartTaste(taste("b", { ctrlKey: true, altKey: true }))).toBe(true);
     expect(istLiveBlickStartTaste(taste("B", { ctrlKey: true, altKey: true }))).toBe(true);
     expect(istLiveBlickStartTaste(taste("b", { ctrlKey: true }))).toBe(false);
@@ -43,6 +44,10 @@ describe("aktionFuer", () => {
     expect(istLiveBlickSchauTaste(taste("s", { altKey: true }))).toBe(false);
     expect(istLiveBlickSchauTaste(taste("ſ", { ctrlKey: true, altKey: true }))).toBe(false);
     expect(istLiveBlickSchauTaste(taste("@", { ctrlKey: true, altKey: true }))).toBe(false);
+    expect(istLiveBlickMikroTaste(taste("m", { ctrlKey: true, altKey: true }))).toBe(true);
+    expect(istLiveBlickMikroTaste(taste("M", { ctrlKey: true, altKey: true }))).toBe(true);
+    expect(istLiveBlickMikroTaste(taste("m", { ctrlKey: true }))).toBe(false);
+    expect(istLiveBlickMikroTaste(taste("µ", { ctrlKey: true, altKey: true }))).toBe(false);
     expect(
       istLiveBlickStartTaste({
         ...taste("b", { ctrlKey: true }),
@@ -52,6 +57,12 @@ describe("aktionFuer", () => {
     expect(
       istLiveBlickSchauTaste({
         ...taste("s", { ctrlKey: true }),
+        getModifierState: (m: string) => m === "AltGraph",
+      }),
+    ).toBe(false);
+    expect(
+      istLiveBlickMikroTaste({
+        ...taste("m", { ctrlKey: true }),
         getModifierState: (m: string) => m === "AltGraph",
       }),
     ).toBe(false);

@@ -19,6 +19,7 @@ export function LiveBlickFenster() {
         eigenesFenster
         wahlOffen={wahlOffen}
         streifenOffen
+        onWahlOeffnen={() => setWahlOffen(true)}
         onWahlSchliessen={() => setWahlOffen(false)}
       />
     </main>

@@ -1160,9 +1160,10 @@ export function SeiteSprache({
         </div>
         <div className="einstellung">
           <div className="einstellung-text">
-            <span className="einstellung-name">Tastenkürzel in der App</span>
+            <span className="einstellung-name">Globale Tastenkürzel</span>
             <span className="einstellung-beschreibung">
-              <kbd>Strg+Alt+B</kbd> Start/Stopp · <kbd>Strg+Alt+S</kbd> Jetzt schauen
+              <kbd>Strg+Alt+B</kbd> Start/Stopp · <kbd>Strg+Alt+S</kbd> Jetzt schauen · <kbd>Strg+Alt+M</kbd> Mikrofon
+              {" "}(unter reinem Wayland nur in Brainfog und im Live-Blick-Fenster).
             </span>
           </div>
         </div>

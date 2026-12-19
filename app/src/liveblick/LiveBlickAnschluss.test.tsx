@@ -3,9 +3,13 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import type { LiveStand, Quelle, QuelleInfo } from "./api";
-import { speichereLiveBlickEinstellungen } from "./einstellungen";
+import { LIVEBLICK_KANAL_NAME, speichereLiveBlickEinstellungen, type LiveBlickNachricht } from "./einstellungen";
 import { LiveBlickAnschluss, type LiveBlickApi } from "./LiveBlickAnschluss";
+import { LiveBlickFenster } from "./LiveBlickFenster";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -94,6 +98,7 @@ describe("LiveBlickAnschluss", () => {
           api={api}
           wahlOffen
           streifenOffen
+          onWahlOeffnen={() => {}}
           onWahlSchliessen={() => {}}
           onQuelleWechsel={onQuelleWechsel}
           onBlick={onBlick}
@@ -194,6 +199,7 @@ describe("LiveBlickAnschluss", () => {
           api={api}
           wahlOffen
           streifenOffen
+          onWahlOeffnen={() => {}}
           onWahlSchliessen={() => {}}
         />,
       );
@@ -257,6 +263,7 @@ describe("LiveBlickAnschluss", () => {
           api={api}
           wahlOffen
           streifenOffen
+          onWahlOeffnen={() => {}}
           onWahlSchliessen={() => {}}
           onAbgeloest={onAbgeloest}
         />,
@@ -287,5 +294,202 @@ describe("LiveBlickAnschluss", () => {
     });
     expect(api.fensterOeffnen).toHaveBeenLastCalledWith("liveblick");
     expect(onAbgeloest).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens QuelleWahlDialog in LiveBlickFenster, forwards Schreibblatt requests to main, and handles shortcuts (0.9, W2)", async () => {
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "liveblick_status") {
+        return { quelle: null, status: "still", pausiert: false };
+      }
+      if (cmd === "liveblick_quellen") {
+        return [
+          { quelle: "blatt", verfuegbar: true, hinweis: null },
+          { quelle: "boox", verfuegbar: true, hinweis: null },
+        ];
+      }
+      if (cmd === "liveblick_starten") {
+        return { quelle: (args as { quelle: Quelle }).quelle, status: "still", pausiert: false };
+      }
+      if (cmd === "liveblick_schauen") {
+        return { png_base64: "QUJD", zeile: "Mitte" };
+      }
+      if (cmd === "liveblick_stoppen") return null;
+      return null;
+    });
+
+    const empfangen: LiveBlickNachricht[] = [];
+    const beobachter = new BroadcastChannel(LIVEBLICK_KANAL_NAME);
+    beobachter.onmessage = (ev: MessageEvent<LiveBlickNachricht>) => {
+      empfangen.push(ev.data);
+    };
+
+    try {
+      await act(async () => {
+        root.render(<LiveBlickFenster />);
+      });
+      await vi.waitFor(() => {
+        expect(el.textContent).toContain("Keine Live-Quelle aktiv");
+      });
+
+      await act(async () => {
+        knopf(el, "Quelle wählen").click();
+      });
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("Was soll der Tutor sehen?");
+        expect(document.body.textContent).toContain("Brainfog-Schreibblatt");
+      });
+
+      await act(async () => {
+        knopf(document.body, "Brainfog-Schreibblatt").click();
+      });
+      await vi.waitFor(() => {
+        expect(el.textContent).toContain("Sieht: Brainfog-Schreibblatt");
+      });
+      expect(invokeMock).not.toHaveBeenCalledWith("liveblick_fenster_oeffnen", expect.anything());
+      expect(empfangen.some((m) => m.art === "schreibblatt_oeffnen")).toBe(true);
+      expect(empfangen.some((m) => m.art === "status" && m.stand.quelle === "blatt")).toBe(true);
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+      });
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith("liveblick_schauen");
+        expect(empfangen.some((m) => m.art === "blick" && m.pngBase64 === "QUJD")).toBe(true);
+      });
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "m", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+      });
+      await vi.waitFor(() => {
+        expect(empfangen.some((m) => m.art === "mikro")).toBe(true);
+      });
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+      });
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith("liveblick_stoppen");
+        expect(empfangen.some((m) => m.art === "beenden")).toBe(true);
+      });
+    } finally {
+      beobachter.close();
+      invokeMock.mockReset();
+    }
+  });
+
+  it("transfers mode and tutor busy state to detached strip, waits until tutor finishes before auto-looking, and returns ownership on pagehide (0.9, W2)", async () => {
+    const hauptEl = document.createElement("div");
+    const zweitEl = document.createElement("div");
+    document.body.append(hauptEl, zweitEl);
+    const hauptRoot = createRoot(hauptEl);
+    const zweitRoot = createRoot(zweitEl);
+    const sender = new BroadcastChannel(LIVEBLICK_KANAL_NAME);
+
+    const hauptApi = fakeApi();
+    const zweitApi = fakeApi({
+      status: vi.fn(async () => ({ quelle: "boox" as const, status: "neu_bereit" as const, pausiert: false })),
+      schauen: vi.fn(async () => ({ png_base64: "WVlZ", zeile: "unten" })),
+    });
+    const onZurueck = vi.fn();
+
+    try {
+      await act(async () => {
+        hauptRoot.render(
+          <LiveBlickAnschluss
+            api={hauptApi}
+            wahlOffen
+            streifenOffen
+            tutorAktiv
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+            onZurueck={onZurueck}
+          />,
+        );
+      });
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("Boox-Ordner");
+      });
+      await act(async () => {
+        knopf(document.body, "Boox-Ordner").click();
+      });
+      await vi.waitFor(() => {
+        expect(hauptEl.textContent).toContain("Aufmerksam");
+      });
+      await act(async () => {
+        knopf(hauptEl, "Aufmerksam").click();
+      });
+      await act(async () => {
+        hauptRoot.render(
+          <LiveBlickAnschluss
+            api={hauptApi}
+            wahlOffen={false}
+            streifenOffen={false}
+            abgeloest
+            tutorAktiv
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+            onZurueck={onZurueck}
+          />,
+        );
+      });
+
+      await act(async () => {
+        zweitRoot.render(
+          <LiveBlickAnschluss
+            api={zweitApi}
+            eigenesFenster
+            wahlOffen={false}
+            streifenOffen
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+          />,
+        );
+      });
+
+      // Handshake restores "aufmerksam" mode and keeps auto-look paused while the tutor is busy.
+      await vi.waitFor(() => {
+        expect(knopf(zweitEl, "Aufmerksam").getAttribute("aria-pressed")).toBe("true");
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(zweitApi.schauen).not.toHaveBeenCalled();
+
+      // Once the tutor finishes answering, the detached strip auto-looks exactly once.
+      await act(async () => {
+        hauptRoot.render(
+          <LiveBlickAnschluss
+            api={hauptApi}
+            wahlOffen={false}
+            streifenOffen={false}
+            abgeloest
+            tutorAktiv={false}
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+            onZurueck={onZurueck}
+          />,
+        );
+      });
+      await vi.waitFor(() => {
+        expect(zweitApi.schauen).toHaveBeenCalledTimes(1);
+      });
+
+      // Closing the detached window via the system X/pagehide returns ownership to main.
+      await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      await vi.waitFor(() => {
+        expect(onZurueck).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      sender.close();
+      act(() => {
+        zweitRoot.unmount();
+        hauptRoot.unmount();
+      });
+      zweitEl.remove();
+      hauptEl.remove();
+    }
   });
 });

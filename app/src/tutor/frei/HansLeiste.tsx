@@ -32,7 +32,8 @@ import { ANHAENGE_MAX, bildAusZwischenablage, bilderAusAblage, passendGemacht, t
 import { ohnePrefix } from "../../feedback/screenshot";
 import { ortVon, type AnsichtId } from "../../layout/ansichten";
 import { useNavigation } from "../../layout/navigation";
-import { istAltGr, istLiveBlickSchauTaste, istLiveBlickStartTaste, istTextfeld, istTutorTaste } from "../../layout/tastatur";
+import { listen } from "@tauri-apps/api/event";
+import { istAltGr, istLiveBlickMikroTaste, istLiveBlickSchauTaste, istLiveBlickStartTaste, istTextfeld, istTutorTaste } from "../../layout/tastatur";
 import { ModellZeile } from "../ModellZeile";
 import { trenneWerkzeuge, TutorAntwort } from "../TutorAntwort";
 import { notizWechsler } from "../../notizen/Schnellwechsler";
@@ -58,7 +59,7 @@ import { Startkarte } from "./Startkarte";
 import { KameraAnschluss } from "../../kamera/KameraAnschluss";
 import { KAMERA_KANAL_NAME, type KameraBildNachricht } from "../../kamera/einstellungen";
 import { LiveBlickAnschluss, type LiveBlickAktionen, type LiveBlickBlick } from "../../liveblick/LiveBlickAnschluss";
-import type { Quelle } from "../../liveblick/api";
+import { liveblickFensterOeffnen, type Quelle } from "../../liveblick/api";
 import { LIVEBLICK_KANAL_NAME, type LiveBlickNachricht } from "../../liveblick/einstellungen";
 import { offeneDatei, type BildAnhang, type StiftBild } from "./api";
 import { freiSteuerung, type FreiZustand } from "./steuerung";
@@ -318,6 +319,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const [liveblickAntwort, setLiveblickAntwort] = useState<string | null>(null);
   const liveblickAktionenRef = useRef<LiveBlickAktionen | null>(null);
   const liveblickWartetAntwortRef = useRef(false);
+  const wartenderLiveBlickRef = useRef<LiveBlickBlick | null>(null);
+  const letztesLiveKuerzelRef = useRef<{ art: string; zeit: number } | null>(null);
   const liveblickKanalRef = useRef<BroadcastChannel | null>(null);
   const [zahnradAuf, setZahnradAuf] = useState(false);
   const zahnradRef = useRef<HTMLDivElement>(null);
@@ -758,7 +761,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     return () => kanal.close();
   }, [belegt]);
   function sendeLiveBlick(blick: LiveBlickBlick) {
-    if (!blick.erzwungen && freiSteuerung.laeuft()) return;
+    if (!blick.erzwungen && freiSteuerung.laeuft()) {
+      wartenderLiveBlickRef.current = blick;
+      return;
+    }
+    if (blick.erzwungen) wartenderLiveBlickRef.current = null;
     const text = blick.erzwungen
       ? t(
           `Schau auf meinen Live-Ausschnitt (${blick.quelleTitel}: ${blick.zeile}).`,
@@ -832,7 +839,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         liveblickHandlersRef.current.sendeLiveBlickFrage(msg.text, msg.pngBase64, msg.quelleTitel);
       } else if (msg.art === "whiteboard") {
         void liveblickHandlersRef.current.uebernehmeLiveBlickAufWhiteboard(msg.pngBase64);
+      } else if (msg.art === "mikro") {
+        void leiste.schalteLive();
       } else if (msg.art === "beenden") {
+        wartenderLiveBlickRef.current = null;
         liveblickAktionenRef.current?.beendetVonAussen();
       }
     };
@@ -842,14 +852,61 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     };
   }, [belegt]);
   useEffect(() => {
-    if (!liveblickWartetAntwortRef.current || laeuft) return;
-    const sichtbar = stand?.verlauf.filter((e) => !istVerdeckteRunde(e.frage)) ?? [];
-    const antwortText = trenneWerkzeuge(sichtbar.at(-1)?.antwort ?? "").text;
-    if (!antwortText) return;
-    liveblickWartetAntwortRef.current = false;
-    setLiveblickAntwort(antwortText);
-    liveblickKanalRef.current?.postMessage({ art: "antwort", text: antwortText } satisfies LiveBlickNachricht);
+    if (laeuft) return;
+    if (liveblickWartetAntwortRef.current) {
+      const sichtbar = stand?.verlauf.filter((e) => !istVerdeckteRunde(e.frage)) ?? [];
+      const antwortText = trenneWerkzeuge(sichtbar.at(-1)?.antwort ?? "").text;
+      if (antwortText) {
+        liveblickWartetAntwortRef.current = false;
+        setLiveblickAntwort(antwortText);
+        liveblickKanalRef.current?.postMessage({ art: "antwort", text: antwortText } satisfies LiveBlickNachricht);
+      }
+    }
+    if (wartenderLiveBlickRef.current) {
+      const naechster = wartenderLiveBlickRef.current;
+      wartenderLiveBlickRef.current = null;
+      liveblickHandlersRef.current.sendeLiveBlick(naechster);
+    }
   }, [laeuft, stand?.verlauf]);
+  const verarbeiteLiveKuerzel = useCallback((art: "start" | "schauen" | "mikro") => {
+    const jetzt = Date.now();
+    if (letztesLiveKuerzelRef.current?.art === art && jetzt - letztesLiveKuerzelRef.current.zeit < 150) {
+      return;
+    }
+    letztesLiveKuerzelRef.current = { art, zeit: jetzt };
+    if (art === "start") {
+      if (ref.current.liveblickQuelle !== null) {
+        wartenderLiveBlickRef.current = null;
+        void liveblickAktionenRef.current?.stoppen();
+        liveblickKanalRef.current?.postMessage({ art: "beenden" } satisfies LiveBlickNachricht);
+      } else if (ref.current.liveblickWahlOffen) {
+        setLiveblickWahlOffen(false);
+      } else if (!obersterDialog()) {
+        setLiveblickWahlOffen(true);
+      }
+    } else if (art === "schauen") {
+      if (ref.current.liveblickQuelle !== null && !obersterDialog()) {
+        void liveblickAktionenRef.current?.schauen();
+      }
+    } else if (art === "mikro" && !obersterDialog()) {
+      void leiste.schalteLive();
+    }
+  }, []);
+  useEffect(() => {
+    if (belegt || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    let aktiv = true;
+    let unlisten: (() => void) | undefined;
+    void listen<"start" | "schauen" | "mikro">("liveblick-kuerzel", (ev) => {
+      verarbeiteLiveKuerzel(ev.payload);
+    }).then((fn) => {
+      if (aktiv) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      aktiv = false;
+      unlisten?.();
+    };
+  }, [belegt, verarbeiteLiveKuerzel]);
   function neuerChat() {
     setEingabe("");
     setBilder([]);
@@ -915,23 +972,22 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
         feld.current?.focus();
         return;
       }
-      // shortcut: in-app shortcuts only (no tauri-plugin-global-shortcut dependency); add OS-global shortcuts when approved.
       if (istLiveBlickStartTaste(e)) {
         e.preventDefault();
-        if (ref.current.liveblickQuelle !== null) {
-          void liveblickAktionenRef.current?.stoppen();
-          liveblickKanalRef.current?.postMessage({ art: "beenden" } satisfies LiveBlickNachricht);
-        } else if (ref.current.liveblickWahlOffen) {
-          setLiveblickWahlOffen(false);
-        } else if (!obersterDialog()) {
-          setLiveblickWahlOffen(true);
-        }
+        verarbeiteLiveKuerzel("start");
         return;
       }
       if (istLiveBlickSchauTaste(e)) {
         if (ref.current.liveblickQuelle !== null && !obersterDialog()) {
           e.preventDefault();
-          void liveblickAktionenRef.current?.schauen();
+          verarbeiteLiveKuerzel("schauen");
+        }
+        return;
+      }
+      if (istLiveBlickMikroTaste(e)) {
+        if (!obersterDialog()) {
+          e.preventDefault();
+          verarbeiteLiveKuerzel("mikro");
         }
         return;
       }
@@ -1313,16 +1369,20 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           streifenOffen={liveblickOffen && liveblickQuelle !== null}
           abgeloest={liveblickAbgeloest}
           externeAntwort={liveblickAntwort}
+          tutorAktiv={laeuft}
           tutorLaeuft={() => freiSteuerung.laeuft()}
           actionsRef={liveblickAktionenRef}
           onWahlSchliessen={() => setLiveblickWahlOffen(false)}
           onWahlOeffnen={() => setLiveblickWahlOffen(true)}
-          onQuelleWechsel={(q) => {
+          onQuelleWechsel={(q, vonAussen) => {
             setLiveblickQuelle(q);
             if (q !== null) {
-              setLiveblickAbgeloest(false);
-              setLiveblickOffen(true);
+              if (!vonAussen) {
+                setLiveblickAbgeloest(false);
+                setLiveblickOffen(true);
+              }
             } else {
+              wartenderLiveBlickRef.current = null;
               setLiveblickAbgeloest(false);
               setLiveblickOffen(false);
               setLiveblickAntwort(null);
@@ -1336,7 +1396,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             setLiveblickOffen(false);
             wurzel.current?.querySelector<HTMLButtonElement>('[data-testid="hans-liveblick-knopf"]')?.focus();
           }}
+          onZurueck={() => setLiveblickAbgeloest(false)}
+          onSchreibblattOeffnen={() => {
+            void liveblickFensterOeffnen("schreibblatt").catch((e) => setHinweis(String(e)));
+          }}
           onBeendet={() => {
+            wartenderLiveBlickRef.current = null;
             setLiveblickAbgeloest(false);
             setLiveblickOffen(false);
             setLiveblickAntwort(null);

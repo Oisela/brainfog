@@ -2113,6 +2113,7 @@ pub fn run() {
             recover_web_process(&_window)?;
             #[cfg(target_os = "linux")]
             kamera::berechtigung_einrichten(&_window)?;
+            liveblick::kuerzel_einrichten(app.handle());
             #[cfg(target_os = "linux")]
             startsymbol_pflegen();
             // A test build opens the vault it is started with (scripts/testbuild-starten.sh), so it

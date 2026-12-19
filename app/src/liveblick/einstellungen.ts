@@ -1,5 +1,5 @@
 import { lies, schreib } from "../einstellungen/speicher";
-import type { LiveStand, Quelle } from "./api";
+import type { LiveStand, Modus, Quelle } from "./api";
 
 export const LIVEBLICK_EINSTELLUNGEN_KEY = "lern.liveblickEinstellungen";
 export const LIVEBLICK_KANAL_NAME = "brainfog-liveblick";
@@ -19,6 +19,13 @@ export type LiveBlickNachricht =
   | { art: "antwort"; text: string }
   | { art: "status"; stand: LiveStand }
   | { art: "whiteboard"; pngBase64: string }
+  | { art: "schreibblatt_oeffnen" }
+  | { art: "mikro" }
+  | { art: "hallo" }
+  | { art: "zustand"; modus: Modus; tutorLaeuft: boolean; antwort: string | null }
+  | { art: "modus"; modus: Modus }
+  | { art: "tutor_laeuft"; laeuft: boolean }
+  | { art: "zurueck" }
   | { art: "beenden" };
 
 export const STANDARD_LIVEBLICK_EINSTELLUNGEN: LiveBlickEinstellungen = {

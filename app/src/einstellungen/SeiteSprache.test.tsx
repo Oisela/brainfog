@@ -580,6 +580,7 @@ describe("SeiteSprache", () => {
     expect(abschnitt.textContent).toContain("Live-Schreiben");
     expect(abschnitt.textContent).toContain("Strg+Alt+B");
     expect(abschnitt.textContent).toContain("Strg+Alt+S");
+    expect(abschnitt.textContent).toContain("Strg+Alt+M");
 
     const quelle = ziel.querySelector<HTMLSelectElement>('[data-testid="liveblick-standard-quelle"]')!;
     expect(quelle.value).toBe("blatt");
