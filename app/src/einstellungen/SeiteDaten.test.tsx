@@ -47,6 +47,24 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (befehl === "start_bericht") return null;
     if (befehl === "backup_jetzt") return { eintrag: { groesse: 100 }, uncommitted: 0, aufgeraeumt: 0 };
     if (befehl === "sync_jetzt") return { committet: false, geholt: { art: "up_to_date" }, hochgeladen: false };
+    if (befehl === "sync_v2_konfig_lesen") {
+      return {
+        konfig: {
+          ziel: "aus",
+          endpoint: "",
+          bucket: "",
+          region: "auto",
+          prefix: "",
+          zugang: "",
+          webdav_bearer: false,
+          selektiv: { logs: true, notizen_latex: true, pdfs: true, podcasts_audio: true, bilder: true },
+          e2e_aktiv: true,
+          takt_s: 30,
+        },
+        hat_geheimnis: false,
+        hat_e2e_schluessel: false,
+      };
+    }
     throw `unbekannter Befehl ${befehl}`;
   }),
 }));

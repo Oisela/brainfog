@@ -321,16 +321,32 @@ body:has(.testvault-streifen) .live-marke {
 }
 /* The sign of the automatic sync (SyncZeichen.tsx), beside the version in the header: a dot and a few words,
    quiet unless something needs the learner (a conflict, an error). */
+.sync-zeichen-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
 .sync-zeichen {
   display: flex;
   align-items: center;
   gap: var(--s2);
   margin: var(--s2) 0 0;
   padding: 0 var(--s2);
+  min-width: 24px;
+  min-height: 24px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
   color: var(--muted);
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
-  min-width: 0;
+}
+.sync-zeichen:hover {
+  background: var(--faint);
+}
+.sync-zeichen.offen .sync-punkt {
+  background: transparent;
+  border: 1.5px solid var(--status-offen);
 }
 .sync-text {
   overflow: hidden;
