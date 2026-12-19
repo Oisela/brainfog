@@ -187,6 +187,11 @@ pub fn ist_wiederholung(bisher: &str, neu: &str) -> bool {
     if b_norm == n_norm {
         return true;
     }
+    // Check pure meta wrap-ups before the polarity bail-out: a physics explanation often says
+    // "nicht" while a redundant closing line ("Es fehlt nichts mehr. ... Das war's.") does not.
+    if ist_meta_abschluss(b, n) {
+        return true;
+    }
     // Never suppress a correction that adds, drops or flips negation/reversal words.
     if polaritaet(&b_woerter) != polaritaet(&n_woerter) {
         return false;
@@ -211,6 +216,703 @@ pub fn ist_wiederholung(bisher: &str, neu: &str) -> bool {
         }
     }
     false
+}
+
+/// Removes internal tool-schema error commentary and retry narration from a tutor text block.
+/// Returns the input unchanged byte-for-byte when nothing internal is found.
+pub fn ohne_werkzeug_interna(text: &str) -> String {
+    let mut entfernt = false;
+    let mut behalten = Vec::new();
+    for absatz in text.split("\n\n") {
+        let spannen = saetze_spannen(absatz);
+        if spannen.is_empty() {
+            continue;
+        }
+        let absatz_hat_leak = spannen
+            .iter()
+            .any(|&(s, e)| ist_werkzeug_intern_hart(&absatz[s..e]));
+        if !absatz_hat_leak {
+            behalten.push(absatz.trim().to_string());
+            continue;
+        }
+        let mut saetze = Vec::new();
+        let mut absatz_entfernt = false;
+        for &(s, e) in &spannen {
+            let satz = absatz[s..e].trim();
+            let intern = ist_werkzeug_intern_hart(satz)
+                || (!satz.ends_with('?') && ist_kurzer_retry_zusatz(satz));
+            if intern {
+                entfernt = true;
+                absatz_entfernt = true;
+            } else {
+                saetze.push(satz);
+            }
+        }
+        if !saetze.is_empty() {
+            if absatz_entfernt {
+                behalten.push(saetze.join(" "));
+            } else {
+                behalten.push(absatz.trim().to_string());
+            }
+        }
+    }
+    if !entfernt {
+        return text.to_string();
+    }
+    behalten.join("\n\n")
+}
+
+fn finde_backtick_ende(chars: &[(usize, char)], from: usize, len: usize) -> Option<usize> {
+    let mut i = from;
+    while i < chars.len() {
+        if chars[i].1 == '`' {
+            let mut run = 0usize;
+            while i + run < chars.len() && chars[i + run].1 == '`' {
+                run += 1;
+            }
+            if run == len {
+                return Some(i + run);
+            }
+            i += run;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn finde_math_ende(chars: &[(usize, char)], from: usize, delim: usize) -> Option<usize> {
+    let mut i = from;
+    let mut bs = 0usize;
+    while i < chars.len() {
+        let ch = chars[i].1;
+        if ch == '$' && bs.is_multiple_of(2) {
+            let doppel = chars.get(i + 1).is_some_and(|&(_, c)| c == '$');
+            if delim == 2 && doppel {
+                return Some(i + 2);
+            }
+            if delim == 1 && !doppel {
+                return Some(i + 1);
+            }
+            if delim == 1 && doppel {
+                i += 2;
+                bs = 0;
+                continue;
+            }
+        }
+        bs = if ch == '\\' { bs + 1 } else { 0 };
+        i += 1;
+    }
+    None
+}
+
+fn saetze_spannen(absatz: &str) -> Vec<(usize, usize)> {
+    const ABKUERZUNGEN: &[&str] = &[
+        "z", "b", "d", "h", "u", "nr", "gl", "abb", "vgl", "ca", "bzw", "evtl", "usw", "bspw",
+        "zzgl", "inkl",
+    ];
+    let mut spannen = Vec::new();
+    let mut start = 0usize;
+    let mut bs = 0usize;
+    let chars: Vec<(usize, char)> = absatz.char_indices().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let (pos, ch) = chars[i];
+        if ch == '`' && bs.is_multiple_of(2) {
+            let mut run = 0usize;
+            while i + run < chars.len() && chars[i + run].1 == '`' {
+                run += 1;
+            }
+            if let Some(ende) = finde_backtick_ende(&chars, i + run, run) {
+                i = ende;
+            } else {
+                i += run;
+            }
+            bs = 0;
+            continue;
+        }
+        if ch == '$' && bs.is_multiple_of(2) {
+            let delim = if chars.get(i + 1).is_some_and(|&(_, c)| c == '$') {
+                2
+            } else {
+                1
+            };
+            if let Some(ende) = finde_math_ende(&chars, i + delim, delim) {
+                i = ende;
+                bs = 0;
+                continue;
+            }
+        } else if matches!(ch, '.' | '!' | '?' | '…') {
+            let ende = pos + ch.len_utf8();
+            let folge = chars.get(i + 1).map(|&(_, c)| c);
+            if folge.is_some_and(char::is_whitespace) {
+                let ist_abk = ch == '.' && {
+                    let vor_bereich = absatz[start..pos].trim();
+                    let ist_aufzaehlung =
+                        !vor_bereich.is_empty() && vor_bereich.chars().all(|c| c.is_ascii_digit());
+                    let vor = vor_bereich
+                        .split(|c: char| !c.is_alphanumeric())
+                        .next_back()
+                        .unwrap_or("")
+                        .to_lowercase();
+                    let ist_u_a = vor == "a" && {
+                        let k = vor_bereich.to_lowercase();
+                        k.strip_suffix("u. a")
+                            .or_else(|| k.strip_suffix("u.a"))
+                            .is_some_and(|p| {
+                                p.is_empty() || p.ends_with(|c: char| !c.is_alphanumeric())
+                            })
+                    };
+                    ist_aufzaehlung
+                        || ist_u_a
+                        || (!vor.is_empty() && ABKUERZUNGEN.contains(&vor.as_str()))
+                };
+                if !ist_abk {
+                    let s = absatz[start..ende].trim();
+                    if !s.is_empty() {
+                        spannen.push((start, ende));
+                    }
+                    start = ende;
+                }
+            }
+        }
+        bs = if ch == '\\' { bs + 1 } else { 0 };
+        i += 1;
+    }
+    if !absatz[start..].trim().is_empty() {
+        spannen.push((start, absatz.len()));
+    }
+    spannen
+}
+
+fn ist_werkzeug_intern_hart(satz: &str) -> bool {
+    const ROH_INTERN: &[&str] = &[
+        "mcp__lern__",
+        "tool_use",
+        "tool_result",
+        "is_error",
+        "input_schema",
+        "additionalproperties",
+        "partial_json",
+        "schema-fehler",
+        "schemafehler",
+        "schema error",
+        "weitere_schritte",
+    ];
+    const EREIGNIS_NAMEN: &[&str] = &[
+        "brett_aendere",
+        "brett_weg",
+        "brett_verbinde",
+        "brett_antwort",
+    ];
+    const SCHEMA_PHRASEN: &[&str] = &[
+        "falsch verschachtelt",
+        "unbekanntes feld",
+        "falsches feld",
+        "im falschen feld",
+        "pflichtfeld",
+        "json-feld",
+        "json-struktur",
+        "json-schema",
+        "muss eine liste sein",
+        "muss ein objekt sein",
+        "muss ein string sein",
+        "muss eine zahl sein",
+    ];
+    const SCHEMA_FELDER: &[&str] = &[
+        "block",
+        "elemente",
+        "schritte",
+        "weitere_schritte",
+        "kachel",
+        "zeilen",
+        "zeiger",
+        "genauigkeit",
+        "herkunft",
+        "vorlage",
+        "werkzeug",
+        "eingabe",
+        "daten",
+        "inhalt",
+        "markdown",
+        "titel",
+        "satz",
+        "teil",
+        "art",
+        "stelle",
+        "quelle",
+        "ersetzt",
+    ];
+    const FELD_LAGE: &[&str] = &[
+        "nicht in",
+        "statt in",
+        "gehört in",
+        "gehört auf",
+        "darf nicht in",
+        "muss auf",
+        "oberste ebene",
+        "obersten ebene",
+        "oberster ebene",
+        "als eigenes feld",
+        "falsches feld",
+        "unbekanntes feld",
+    ];
+    const RETRY_VERBEN: &[&str] = &[
+        "schicke",
+        "schick",
+        "geschickt",
+        "sende",
+        "gesendet",
+        "rufe",
+        "ruf",
+        "aufgerufen",
+        "übergebe",
+        "uebergebe",
+        "übergeben",
+        "korrigiere",
+        "korrigiert",
+        "berichtige",
+    ];
+    const RETRY_ZIELE: &[&str] = &[
+        "block", "aufruf", "tool", "werkzeug", "schema", "eingabe", "json", "payload",
+    ];
+    const RETRY_MARKER: &[&str] = &[
+        "noch einmal",
+        "nochmal",
+        "noch mal",
+        "erneut",
+        "korrigiert",
+        "neu auf",
+        "neu an",
+        "neu ab",
+        "diesmal",
+    ];
+
+    let k = satz.to_lowercase();
+    let ist_werkzeug = k
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|t| t.contains('_'))
+        .any(|t| EREIGNIS_NAMEN.contains(&t) || crate::skills::werkzeug(t).is_some());
+    if ROH_INTERN.iter().any(|m| k.contains(m))
+        || ist_werkzeug
+        || SCHEMA_PHRASEN.iter().any(|p| k.contains(p))
+    {
+        return true;
+    }
+    let ebene_cue = (k.contains("oberste ebene")
+        || k.contains("obersten ebene")
+        || k.contains("oberster ebene")
+        || k.contains("top-level"))
+        && [
+            "feld",
+            "schlüssel",
+            "schluessel",
+            "property",
+            "json",
+            "parameter",
+            "schema",
+            "aufruf",
+            "block",
+        ]
+        .iter()
+        .any(|c| k.contains(c));
+    if ebene_cue {
+        return true;
+    }
+    if FELD_LAGE.iter().any(|p| k.contains(p))
+        && SCHEMA_FELDER.iter().any(|f| k.contains(&format!("`{f}`")))
+    {
+        return true;
+    }
+    if !satz.trim().ends_with('?') {
+        let w = woerter(&k);
+        let hat_verb = w.iter().any(|t| RETRY_VERBEN.contains(&t.as_str()));
+        let hat_ziel = w.iter().any(|t| RETRY_ZIELE.contains(&t.as_str()));
+        let hat_marker = RETRY_MARKER.iter().any(|m| k.contains(m));
+        if hat_verb && hat_ziel && hat_marker {
+            return true;
+        }
+    }
+    false
+}
+
+fn ist_kurzer_retry_zusatz(satz: &str) -> bool {
+    const VERBEN: &[&str] = &[
+        "probiere",
+        "versuche",
+        "schicke",
+        "schick",
+        "sende",
+        "rufe",
+        "korrigiere",
+        "berichtige",
+    ];
+    const MARKER: &[&str] = &["noch einmal", "nochmal", "noch mal", "erneut"];
+    if satz.contains('$') || satz.chars().count() > 80 {
+        return false;
+    }
+    let k = satz.to_lowercase();
+    let w = woerter(&k);
+    w.iter().any(|t| VERBEN.contains(&t.as_str())) && MARKER.iter().any(|m| k.contains(m))
+}
+
+fn ist_meta_abschluss(bisher: &str, neu: &str) -> bool {
+    const NICHT_ABSCHLUSS: &[&str] = &[
+        "achtung",
+        "allerdings",
+        "außer",
+        "ausser",
+        "außerdem",
+        "ausserdem",
+        "ergänze",
+        "ergänzt",
+        "falsch",
+        "fehler",
+        "hinweis",
+        "jedoch",
+        "korrektur",
+        "korrigiere",
+        "leider",
+        "merke",
+        "nächste",
+        "nächsten",
+        "nächstes",
+        "problem",
+        "sondern",
+        "tipp",
+        "übrigens",
+        "vorsicht",
+        "wichtig",
+        "zusätzlich",
+        "zweite",
+        "zweiten",
+        "zweiter",
+        "correction",
+        "wrong",
+        "however",
+        "warning",
+        "mistake",
+    ];
+    if neu.contains('?') {
+        return false;
+    }
+    let n_klein = neu.to_lowercase().replace(['’', '‘', 'ʼ'], "'");
+    if n_klein.contains("noch nicht") {
+        return false;
+    }
+    if woerter(&n_klein)
+        .iter()
+        .any(|w| NICHT_ABSCHLUSS.contains(&w.as_str()))
+    {
+        return false;
+    }
+    let mut teile = Vec::new();
+    for absatz in neu.split("\n\n") {
+        for (s, e) in saetze_spannen(absatz) {
+            for teil in absatz[s..e]
+                .split(';')
+                .flat_map(|t| t.split(" — "))
+                .flat_map(|t| t.split(" – "))
+            {
+                let t = teil.trim();
+                if !t.is_empty() {
+                    teile.push(t);
+                }
+            }
+        }
+    }
+    if teile.is_empty() {
+        return false;
+    }
+    let mut b_norm: Option<String> = None;
+    let mut hat_abschluss = false;
+    for teil in teile {
+        if ist_abschluss_satz(teil) {
+            hat_abschluss = true;
+        } else {
+            let norm = b_norm.get_or_insert_with(|| formel_norm(bisher));
+            if !ist_kachel_zusammenfassung_satz(teil, norm) {
+                return false;
+            }
+        }
+    }
+    hat_abschluss
+}
+
+fn ist_abschluss_satz(teil: &str) -> bool {
+    const FUELLER: &[&str] = &[
+        "so,",
+        "gut,",
+        "okay,",
+        "ok,",
+        "super,",
+        "prima,",
+        "genau,",
+        "ja,",
+        "alles klar,",
+        "also,",
+        "kurz gesagt:",
+        "kurz:",
+    ];
+    const ANHAENGSEL: &[&str] = &[
+        " für jetzt",
+        " für den moment",
+        " für diesen schritt",
+        " für heute",
+        " hierzu",
+        " dazu",
+        " erstmal",
+        " erst mal",
+        " vorerst",
+    ];
+    const ABSCHLUSS: &[&str] = &[
+        "es fehlt nichts mehr",
+        "es fehlt nichts weiter",
+        "es fehlt nichts",
+        "fehlt nichts mehr",
+        "fehlt nichts weiter",
+        "hier fehlt nichts mehr",
+        "dazu fehlt nichts mehr",
+        "sonst fehlt nichts mehr",
+        "nichts mehr fehlt",
+        "das wars",
+        "das war's",
+        "das war alles",
+        "das wäre alles",
+        "das ist alles",
+        "damit war's das",
+        "damit wars das",
+        "damit ist alles gesagt",
+        "damit ist alles erledigt",
+        "damit ist alles vollständig",
+        "damit ist alles da",
+        "damit ist alles abgedeckt",
+        "damit ist alles auf der kachel",
+        "damit ist alles auf dem whiteboard",
+        "damit liegt alles auf der kachel",
+        "damit liegt alles auf dem whiteboard",
+        "damit ist alles drin",
+        "damit sind wir fertig",
+        "damit wäre alles erledigt",
+        "damit wäre alles gesagt",
+        "alles erledigt",
+        "alles fertig",
+        "alles vollständig",
+        "alles abgedeckt",
+        "alles liegt bereit",
+        "alles ist gelegt",
+        "fertig",
+        "fertig gelegt",
+        "erledigt",
+        "mehr brauchst du nicht",
+        "mehr brauchst du dazu nicht",
+        "mehr ist nicht nötig",
+        "mehr ist nicht erforderlich",
+        "mehr gibt es nicht zu sagen",
+        "mehr gibt es dazu nicht",
+        "mehr gibt es nicht",
+        "es gibt nichts weiter zu ergänzen",
+        "es gibt nichts mehr zu ergänzen",
+        "nichts weiter zu ergänzen",
+        "nichts weiter offen",
+        "es ist nichts weiter offen",
+        "keine offenen punkte mehr",
+        "es sind keine offenen punkte mehr",
+        "alle punkte sind abgedeckt",
+        "alle schritte sind abgedeckt",
+        "weiter gibt es nichts",
+    ];
+    let mut k = teil
+        .to_lowercase()
+        .replace(['’', '‘', 'ʼ'], "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    k = k
+        .trim_end_matches(['.', '!', '…', ',', ':', ' '])
+        .to_string();
+    if let Some(p) = FUELLER.iter().find(|p| k.starts_with(*p)) {
+        k = k[p.len()..].trim_start().to_string();
+    }
+    if let Some(a) = ANHAENGSEL.iter().find(|a| k.ends_with(*a)) {
+        k.truncate(k.len() - a.len());
+        k = k.trim_end().to_string();
+    }
+    ABSCHLUSS.contains(&k.as_str())
+}
+
+fn ist_kachel_zusammenfassung_satz(teil: &str, b_norm: &str) -> bool {
+    const VORSILBEN: &[&str] = &["damit ", "jetzt ", "nun ", "hier "];
+    const ANFAENGE: &[&str] = &[
+        "die kachel zeigt",
+        "die kachel enthält",
+        "die kachel fasst",
+        "die kachel ist",
+        "die kachel liegt",
+        "die neue kachel zeigt",
+        "die neue kachel enthält",
+        "die neue kachel liegt",
+        "sie zeigt",
+        "sie enthält",
+        "sie fasst",
+        "auf der kachel ",
+        "auf der kachel,",
+        "auf dem whiteboard ",
+        "auf dem whiteboard,",
+        "die tafel zeigt",
+        "die tafel enthält",
+        "dort findest du",
+        "darin siehst du",
+        "es liegt alles",
+        "alles liegt auf der kachel",
+        "alles liegt auf dem whiteboard",
+    ];
+    let mut k = teil
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !polaritaet(&woerter(&k)).is_empty() {
+        return false;
+    }
+    if let Some(v) = VORSILBEN.iter().find(|v| k.starts_with(*v)) {
+        k = k[v.len()..].to_string();
+    }
+    if !ANFAENGE.iter().any(|a| k.starts_with(a)) {
+        return false;
+    }
+    // Only allow formulas/equations when they already appear in `bisher`.
+    formeln_ok(teil, b_norm)
+}
+
+fn formeln_ok(teil: &str, b_norm: &str) -> bool {
+    let mut rest = teil;
+    let mut aussen = String::new();
+    while let Some(i) = rest.find('$') {
+        aussen.push_str(&rest[..i]);
+        let mut nach = &rest[i + 1..];
+        let doppel = nach.starts_with('$');
+        if doppel {
+            nach = &nach[1..];
+        }
+        let ende_pat = if doppel { "$$" } else { "$" };
+        let Some(j) = nach.find(ende_pat) else {
+            return false;
+        };
+        let f_norm = formel_norm(&nach[..j]);
+        if !ist_bekannte_formel(b_norm, &f_norm) {
+            return false;
+        }
+        aussen.push(' ');
+        rest = &nach[j + ende_pat.len()..];
+    }
+    aussen.push_str(rest);
+    let mut rest_eq = aussen.as_str();
+    while let Some((links, rechts)) = rest_eq.split_once('=') {
+        let Some(l) = links.split_whitespace().next_back() else {
+            return false;
+        };
+        let eq_norm = formel_norm(&format!("{l}={rechts}"));
+        if !ist_bekannte_formel(b_norm, &eq_norm) {
+            return false;
+        }
+        rest_eq = rechts;
+    }
+    true
+}
+
+fn formel_norm(text: &str) -> String {
+    const TEX_ERSETZEN: &[(&str, &str)] = &[
+        ("\\langle", "⟨"),
+        ("\\rangle", "⟩"),
+        ("\\sqrt", "√"),
+        ("\\hbar", "ℏ"),
+        ("\\omega", "ω"),
+        ("\\lambda", "λ"),
+        ("\\alpha", "α"),
+        ("\\beta", "β"),
+        ("\\pi", "π"),
+        ("\\varepsilon", "ε"),
+        ("\\varphi", "φ"),
+        ("\\phi", "φ"),
+        ("\\psi", "ψ"),
+        ("\\cdot", "·"),
+        ("\\dagger", "†"),
+        ("\\left", ""),
+        ("\\right", ""),
+        ("\\text", ""),
+        ("\\mathrm", ""),
+        ("\\dfrac", "\\frac"),
+        ("\\,", " "),
+        ("\\;", " "),
+        ("\\quad", " "),
+        ("\\!", ""),
+        ("−", "-"),
+        ("–", "-"),
+    ];
+    let mut s = text.to_string();
+    for (von, nach) in TEX_ERSETZEN {
+        s = s.replace(von, nach);
+    }
+    s = s.replace('$', "");
+    // Drop spaces adjacent to operators/symbols so `a|n⟩ = √n |n−1⟩` matches LaTeX spacing
+    // while keeping word boundaries (`für n=0`, `13.6 eV`) intact. Keep `{`/`}` so
+    // grouping differences like `\frac{1}{2}mv^2` vs `\frac{1}{2m}v^2` stay distinct.
+    let mut out = String::with_capacity(s.len());
+    let mut pending_space = false;
+    for c in s.chars() {
+        if c.is_whitespace() {
+            pending_space = !out.is_empty();
+        } else {
+            if pending_space
+                && c.is_alphanumeric()
+                && out.chars().next_back().is_some_and(char::is_alphanumeric)
+            {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.push(c);
+        }
+    }
+    let out = out.replace("^{†}", "†").replace("^†", "†");
+    // Unwrap single-character braces after √ (`\sqrt{n}` == `√n`), never other groups.
+    let mut norm = String::with_capacity(out.len());
+    let mut chars = out.chars().peekable();
+    while let Some(c) = chars.next() {
+        norm.push(c);
+        if c == '√' && chars.peek() == Some(&'{') {
+            let mut look = chars.clone();
+            look.next();
+            match (look.next(), look.next()) {
+                (Some(inner), Some('}')) if inner.is_alphanumeric() => {
+                    chars = look;
+                    norm.push(inner);
+                }
+                _ => {}
+            }
+        }
+    }
+    norm.trim_end_matches(['.', ',', '!', ';', ':', ' '])
+        .to_string()
+}
+
+fn ist_bekannte_formel(b_norm: &str, f_norm: &str) -> bool {
+    if f_norm.is_empty() {
+        return true;
+    }
+    let starts_alnum = f_norm.chars().next().is_some_and(char::is_alphanumeric);
+    let ends_alnum = f_norm
+        .chars()
+        .next_back()
+        .is_some_and(char::is_alphanumeric);
+    b_norm.match_indices(f_norm).any(|(pos, _)| {
+        let prev = b_norm[..pos].chars().next_back();
+        let next = b_norm[pos + f_norm.len()..].chars().next();
+        let links_ok =
+            !starts_alnum || prev.is_none_or(|c| !c.is_alphanumeric() && !matches!(c, '-' | '+'));
+        let rechts_ok = !ends_alnum || next.is_none_or(|c| !c.is_alphanumeric());
+        links_ok && rechts_ok
+    })
 }
 
 fn polaritaet(woerter: &[String]) -> std::collections::BTreeSet<&str> {
@@ -356,5 +1058,238 @@ mod tests {
         assert!(!ist_wiederholung(aussage, korrektur));
         assert!(!ist_wiederholung(aussage, nur_nicht));
         assert!(!ist_wiederholung(nur_nicht, aussage));
+    }
+
+    #[test]
+    fn filters_tool_schema_retry_leaks_and_keeps_real_explanations() {
+        let repro_leak = "`weitere_schritte` gehört auf die oberste Ebene und nicht in `block`. Ich schicke den Block noch einmal…";
+        assert_eq!(ohne_werkzeug_interna(repro_leak), "");
+        assert_eq!(
+            ohne_werkzeug_interna(
+                "weitere_schritte gehört auf die oberste Ebene und nicht in block. Ich schicke den Block noch einmal."
+            ),
+            ""
+        );
+        assert_eq!(
+            ohne_werkzeug_interna(
+                "Ich rufe `brett_lege` erneut mit korrigiertem Schema auf. Das Feld `elemente` muss eine Liste sein."
+            ),
+            ""
+        );
+        assert_eq!(
+            ohne_werkzeug_interna(
+                "`weitere_schritte` gehört auf die oberste Ebene und nicht in `block`. Ich probiere es noch einmal."
+            ),
+            ""
+        );
+        assert_eq!(
+            ohne_werkzeug_interna(
+                "Ich habe den Block noch einmal mit `weitere_schritte` auf der obersten Ebene geschickt."
+            ),
+            ""
+        );
+
+        // Tool names from `skills::werkzeug` (not hardcoded) and event names are filtered.
+        assert_eq!(
+            ohne_werkzeug_interna(
+                "Ich habe `brett_finden` und `loesungsblatt_hinweis` aufgerufen."
+            ),
+            ""
+        );
+        assert_eq!(
+            ohne_werkzeug_interna("Das Ereignis `brett_aendere` schlug fehl."),
+            ""
+        );
+
+        // Mixed block: strip only the technical retry narration, keep the physics explanation.
+        let gemischt = "`weitere_schritte` gehört auf die oberste Ebene und nicht in `block`. Ich schicke den Block noch einmal.\n\nDer Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ um eins ab.";
+        assert_eq!(
+            ohne_werkzeug_interna(gemischt),
+            "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ um eins ab."
+        );
+        let ein_absatz = "`weitere_schritte` gehört auf die oberste Ebene und nicht in `block`. Ich schicke den Block noch einmal. Die Kraft ist $F = m \\cdot a$.";
+        assert_eq!(
+            ohne_werkzeug_interna(ein_absatz),
+            "Die Kraft ist $F = m \\cdot a$."
+        );
+        // Sentence splits after digits, `a`, `s`, display math `$$...$$`, backtick `$`, and `\$`.
+        assert_eq!(
+            saetze_spannen("Es gilt $$E = m c^2. p = 0.$$. Nächster Satz.").len(),
+            2
+        );
+        for (eingabe, erwartet) in [
+            (
+                "Die Normierung ergibt 1. Ich schicke `brett_lege` erneut.",
+                "Die Normierung ergibt 1.",
+            ),
+            (
+                "Die Einheit ist s. Ich schicke `brett_lege` erneut.",
+                "Die Einheit ist s.",
+            ),
+            (
+                "Die Amplitude ist a. Ich schicke `brett_lege` erneut.",
+                "Die Amplitude ist a.",
+            ),
+            (
+                "Es gilt u. a. die Energieerhaltung. Ich schicke `brett_lege` erneut.",
+                "Es gilt u. a. die Energieerhaltung.",
+            ),
+            (
+                "1. Der Grundzustand ist $|0\\rangle$. Ich schicke `brett_lege` erneut.",
+                "1. Der Grundzustand ist $|0\\rangle$.",
+            ),
+            (
+                "Es gilt $$E = m c^2. p = 0.$$. Ich schicke `brett_lege` erneut.",
+                "Es gilt $$E = m c^2. p = 0.$$.",
+            ),
+            (
+                "Das Symbol `$` steht für Dollar. Ich schicke `brett_lege` erneut.",
+                "Das Symbol `$` steht für Dollar.",
+            ),
+            (
+                "Der Preis ist \\$5. Ich schicke `brett_lege` erneut.",
+                "Der Preis ist \\$5.",
+            ),
+        ] {
+            assert_eq!(ohne_werkzeug_interna(eingabe), erwartet, "{eingabe}");
+        }
+        // Short retry helper never strips a learning hint in a different paragraph.
+        let zwei_absaetze = "`weitere_schritte` gehört auf die oberste Ebene und nicht in `block`.\n\nDer Vernichtungsoperator $a$ senkt $|n\\rangle$ um eins ab. Versuche die Rechnung noch einmal selbst für $n = 2$.";
+        assert_eq!(
+            ohne_werkzeug_interna(zwei_absaetze),
+            "Der Vernichtungsoperator $a$ senkt $|n\\rangle$ um eins ab. Versuche die Rechnung noch einmal selbst für $n = 2$."
+        );
+
+        // Negatives: legitimate physics, abbreviations, decimals, write-failure hints, questions.
+        for bleiben in [
+            "Ein Block der Masse $m = 1.5\\,\\text{kg}$ rutscht die Ebene hinunter.",
+            "Auf der obersten Ebene des Energiediagramms sitzt das Kontinuum.",
+            "Auf der obersten Ebene gehört das Elektron zu $n = 3$.",
+            "Ein gebundenes Teilchen auf der obersten Ebene befindet sich nicht in einem freien Zustand.",
+            "Auf der obersten Ebene liegt das Niveau `E_3`.",
+            "Der Parameter $\\omega$ fehlt in der ersten Zeile; nutze z. B. $\\omega = 2\\pi f$.",
+            "Ich erkläre den Block noch einmal langsam.",
+            "Das Ablegen hat leider nicht geklappt, weil das Whiteboard schreibgeschützt ist. Soll ich ein neues anlegen?",
+            "Soll ich den Block noch einmal schicken?",
+            "Die Kraft ist $F = 1.5\\,\\text{N}$. Damit gilt d. h. $a = 0.5\\,\\text{m/s}^2$.\n\nZweiter Absatz.",
+            "Die Variable `v_0` ist die Anfangsgeschwindigkeit.",
+        ] {
+            assert_eq!(ohne_werkzeug_interna(bleiben), bleiben, "{bleiben}");
+        }
+    }
+
+    #[test]
+    fn suppresses_meta_wrap_up_after_brett_lege_even_with_polarity_difference() {
+        let bisher = "Der Vernichtungsoperator a senkt den Zustand |n⟩ um eins ab: a|n⟩ = √n |n−1⟩. Auf den Grundzustand |0⟩ darf man ihn nicht weiter anwenden, sonst erhält man Null.";
+        let bisher_ohne_nicht = "Der Vernichtungsoperator a senkt den Zustand |n⟩ um eins ab: a|n⟩ = √n |n−1⟩. Beim Grundzustand |0⟩ bricht die Leiter ab.";
+
+        for wrap_up in [
+            "Es fehlt nichts mehr. Die Kachel zeigt den Vernichtungsoperator und die Energieschritte. Das war's.",
+            "Es fehlt nichts mehr. Die Kachel zeigt die Herleitung. Das war’s.",
+            "Es fehlt nichts mehr. Die Kachel zeigt eine kompakte Übersicht der Schritte. Das war's.",
+            "Es fehlt nichts mehr. Die Kachel zeigt $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. Das war's.",
+            "Fertig. Die Kachel zeigt den Vernichtungsoperator. Mehr brauchst du nicht.",
+            "Damit ist alles auf der Kachel. Sie zeigt den Vernichtungsoperator. Das war's.",
+            "Es fehlt nichts mehr.",
+            "Das war's.",
+            "Es fehlt nichts mehr – die Kachel zeigt den Vernichtungsoperator – das war's.",
+            "Es gibt nichts weiter zu ergänzen. Die Kachel zeigt die wichtigsten Punkte.",
+        ] {
+            assert!(
+                ist_wiederholung(bisher, wrap_up),
+                "should suppress wrap-up (with 'nicht' in bisher): {wrap_up}"
+            );
+            assert!(
+                ist_wiederholung(bisher_ohne_nicht, wrap_up),
+                "should suppress wrap-up: {wrap_up}"
+            );
+        }
+
+        // Negatives: real follow-up questions, corrections, missing items, hints, new formulas.
+        for behalten in [
+            "Es fehlt nichts mehr. Die Kachel zeigt den Vernichtungsoperator. Was passiert bei n = 0?",
+            "Das war's zur Herleitung. Wie sieht es jetzt im Impulsraum aus?",
+            "Das war's noch nicht ganz: Für den zweiten Fall dreht sich das Vorzeichen um.",
+            "Es fehlt noch die Einheit. Soll ich sie ergänzen?",
+            "Es fehlt nichts mehr, außer einer Kontrolle: Prüfe, ob die Norm 1 ist.",
+            "Es fehlt nichts mehr. Die Kachel zeigt nicht den Grundzustand.",
+            "Korrektur: Die Kachel zeigt nicht E = ℏω/2, sondern E = 3ℏω/2.",
+            "Es fehlt nichts mehr. Die Kachel zeigt außerdem die neue Formel $p = h / \\lambda$. Das war's.",
+            "Es fehlt nichts mehr. Die Kachel zeigt $a$ und die neue Formel p = h / λ. Das war's.",
+            "Es fehlt nichts mehr. Die Kachel zeigt $a|n\\rangle = \\sqrt{n}|n+1\\rangle$. Das war's.",
+            "Es fehlt nichts mehr. Auf der zweiten Kachel habe ich den Grenzfall ergänzt.",
+            "Die Kachel zeigt zunächst den eindimensionalen Fall. Im nächsten Schritt übertragen wir das auf drei Dimensionen.",
+            "Ein Hinweis noch: Vergiss beim Einsetzen die Einheit nicht.",
+            "Genau richtig.",
+        ] {
+            assert!(
+                !ist_wiederholung(bisher, behalten),
+                "must keep genuine follow-up: {behalten}"
+            );
+            assert!(
+                !ist_wiederholung(bisher_ohne_nicht, behalten),
+                "must keep genuine follow-up: {behalten}"
+            );
+        }
+
+        // Sign flips must never be suppressed even if `+` appears elsewhere in `bisher`.
+        assert!(!ist_wiederholung(
+            "Für $n = 0, 1, 2$ gilt $a|n\\rangle = \\sqrt{n}|n-1\\rangle$ und $E_n = \\hbar\\omega(n + 1/2)$.",
+            "Es fehlt nichts mehr. Die Kachel zeigt $a|n\\rangle = \\sqrt{n}|n+1\\rangle$. Das war's."
+        ));
+        assert!(!ist_wiederholung(
+            "Die Ionisierungsenergie beträgt $13.6\\,\\text{eV}$.",
+            "Es fehlt nichts mehr. Die Kachel zeigt $-13.6\\,\\text{eV}$. Das war's."
+        ));
+        assert!(!ist_wiederholung(
+            "Die Grundzustandsenergie ist $-13.6\\,\\text{eV}$.",
+            "Es fehlt nichts mehr. Die Kachel zeigt $13.6\\,\\text{eV}$. Das war's."
+        ));
+        // Unicode `a†` matches LaTeX `$a^\dagger$`.
+        assert!(ist_wiederholung(
+            "Der Erzeugungsoperator a† hebt den Zustand |n⟩ an.",
+            "Es fehlt nichts mehr. Die Kachel zeigt $a^\\dagger$. Das war's."
+        ));
+        assert!(ist_wiederholung(
+            "Der Erzeugungsoperator a† hebt den Zustand |n⟩ an.",
+            "Es fehlt nichts mehr. Die Kachel zeigt $a^{\\dagger}$. Das war's."
+        ));
+        // Grouping and letter case must stay distinct so changed formulas are never suppressed.
+        for (alt, neu) in [
+            (
+                "Die kinetische Energie ist $E_{kin} = \\frac{1}{2}mv^2$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $E_{kin} = \\frac{1}{2m}v^2$. Das war's.",
+            ),
+            (
+                "Der Bruch ist $\\frac{1}{23}$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $\\frac{12}{3}$. Das war's.",
+            ),
+            (
+                "Die Lösung lautet $e^{-x}t$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $e^{-xt}$. Das war's.",
+            ),
+            (
+                "Die Länge ist $\\sqrt{n}x$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $\\sqrt{nx}$. Das war's.",
+            ),
+            (
+                "Die Kreisfrequenz ist $\\omega$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $\\Omega$. Das war's.",
+            ),
+            (
+                "Die Energie ist $E = 1\\,\\text{eV}$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $e = 1\\,\\text{eV}$. Das war's.",
+            ),
+            (
+                "Die Wellenfunktion ist $\\psi(x)$.",
+                "Es fehlt nichts mehr. Die Kachel zeigt $\\Psi(x)$. Das war's.",
+            ),
+        ] {
+            assert!(!ist_wiederholung(alt, neu), "{alt} vs {neu}");
+        }
+        assert!(ist_wiederholung(
+            "Die kinetische Energie ist $E_{kin} = \\frac{1}{2}mv^2$.",
+            "Es fehlt nichts mehr. Die Kachel zeigt $E_{kin} = \\frac{1}{2}mv^2$. Das war's."
+        ));
     }
 }
