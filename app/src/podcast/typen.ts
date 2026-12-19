@@ -97,10 +97,6 @@ export interface ExportErgebnis {
 
 export const TEMPI = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
-const GEMINI_TTS_USD_JE_1000 = 0.006;
-const ELEVENLABS_USD_JE_1000 = 0.04;
-const ZEICHEN_PRO_SEKUNDE = 15;
-
 export function formatLabel(format: PodcastFormat): string {
   switch (format) {
     case "gespraech":
@@ -166,28 +162,4 @@ export function aktiverTurnIndex(
     }
   }
   return letzter;
-}
-
-/** Local mirror of `lern_core::podcast::schaetze_vorschau` for live preview while editing. */
-export function berechneVorschauLokal(
-  kapitel: PodcastKapitel[],
-  anbieter: PodcastAnbieter,
-): KostenVorschau {
-  let zeichen = 0;
-  let stilleS = 0;
-  for (const k of kapitel) {
-    for (const t of k.turns) {
-      zeichen += t.text.trim().length;
-      if (t.pause_nach_s && Number.isFinite(t.pause_nach_s) && t.pause_nach_s > 0) {
-        stilleS += t.pause_nach_s;
-      }
-    }
-  }
-  const preis = anbieter === "gemini_tts" ? GEMINI_TTS_USD_JE_1000 : ELEVENLABS_USD_JE_1000;
-  return {
-    zeichen,
-    stille_s: stilleS,
-    dauer_s: zeichen / ZEICHEN_PRO_SEKUNDE + stilleS,
-    kosten_usd: (zeichen / 1000) * preis,
-  };
 }

@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { podcastAudioStarten, podcastJobAbbrechen, podcastJobStand, podcastQuellenListe, podcastSkriptEntwurf } from "./api";
+import {
+  podcastAudioStarten,
+  podcastJobAbbrechen,
+  podcastJobStand,
+  podcastQuellenListe,
+  podcastSkriptEntwurf,
+  podcastVorschauBerechnen,
+} from "./api";
 import {
   anbieterLabel,
-  berechneVorschauLokal,
   formatLabel,
   formatiereKosten,
   formatiereZeit,
+  type KostenVorschau,
   type PodcastAnbieter,
   type PodcastFolge,
   type PodcastFormat,
@@ -53,11 +60,14 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
   const [wunsch, setWunsch] = useState("");
 
   const [entwurf, setEntwurf] = useState<PodcastFolge | null>(null);
+  const [vorschau, setVorschau] = useState<KostenVorschau | null>(null);
   const [hinweis, setHinweis] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [laedtSkript, setLaedtSkript] = useState(false);
   const [job, setJob] = useState<PodcastJobStand | null>(null);
   const aktivRef = useRef(true);
+  const fertigGemeldetRef = useRef<string | null>(null);
+  const vorschauSchmutzigRef = useRef(false);
 
   useEffect(() => {
     aktivRef.current = true;
@@ -81,7 +91,8 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
       (stand) => {
         if (!aktivRef.current || !stand || !entwurf || stand.slug !== entwurf.slug) return;
         setJob(stand);
-        if (stand.status === "fertig") {
+        if (stand.status === "fertig" && fertigGemeldetRef.current !== entwurf.slug) {
+          fertigGemeldetRef.current = entwurf.slug;
           onFertig(entwurf);
         } else if (stand.status === "fehler" && stand.fehler) {
           setFehler(stand.fehler);
@@ -90,6 +101,23 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
       () => {},
     );
   }, [entwurf, onFertig]);
+
+  useEffect(() => {
+    if (!entwurf || !vorschauSchmutzigRef.current) return;
+    let veraltet = false;
+    const timer = window.setTimeout(() => {
+      void podcastVorschauBerechnen(entwurf.kapitel, anbieter).then(
+        (neu) => {
+          if (aktivRef.current && !veraltet) setVorschau(neu);
+        },
+        () => {},
+      );
+    }, 150);
+    return () => {
+      veraltet = true;
+      window.clearTimeout(timer);
+    };
+  }, [entwurf, anbieter]);
 
   useEffect(() => {
     if (!job || job.status !== "laeuft") return;
@@ -118,7 +146,10 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
         wunsch: wunsch.trim() || null,
       });
       if (!aktivRef.current) return;
+      vorschauSchmutzigRef.current = false;
+      fertigGemeldetRef.current = null;
       setEntwurf(ergebnis.folge);
+      setVorschau(ergebnis.vorschau);
       setHinweis(ergebnis.hinweis ?? null);
     } catch (e) {
       if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));
@@ -139,6 +170,7 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
   };
 
   const turnTextAendern = (kapIdx: number, turnIdx: number, text: string) => {
+    vorschauSchmutzigRef.current = true;
     setEntwurf((prev) => {
       if (!prev) return prev;
       const kapitel = prev.kapitel.map((k, ki) =>
@@ -153,7 +185,6 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
     });
   };
 
-  const vorschau = entwurf ? berechneVorschauLokal(entwurf.kapitel, anbieter) : null;
   const laeuft = job?.status === "laeuft";
 
   return (
@@ -288,7 +319,10 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
               <select
                 className="podcast-select"
                 value={anbieter}
-                onChange={(e) => setAnbieter(e.target.value as PodcastAnbieter)}
+                onChange={(e) => {
+                  vorschauSchmutzigRef.current = true;
+                  setAnbieter(e.target.value as PodcastAnbieter);
+                }}
               >
                 <option value="gemini_tts">{anbieterLabel("gemini_tts")}</option>
                 <option value="eleven_labs">{anbieterLabel("eleven_labs")}</option>
@@ -333,7 +367,10 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
                 aria-label="TTS-Anbieter"
                 value={anbieter}
                 disabled={laeuft}
-                onChange={(e) => setAnbieter(e.target.value as PodcastAnbieter)}
+                onChange={(e) => {
+                  vorschauSchmutzigRef.current = true;
+                  setAnbieter(e.target.value as PodcastAnbieter);
+                }}
               >
                 <option value="gemini_tts">{anbieterLabel("gemini_tts")}</option>
                 <option value="eleven_labs">{anbieterLabel("eleven_labs")}</option>

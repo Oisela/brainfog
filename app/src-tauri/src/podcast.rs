@@ -5,6 +5,7 @@
 //! All episode JSON and audio files live under `<vault>/.lern/podcasts/<fach_slug>/Podcasts/`
 //! so large binary audio never enters the vault git repository.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -39,7 +40,7 @@ const MAX_QUELLE_TEXT_ZEICHEN: usize = 1200;
 #[derive(Default)]
 pub struct PodcastState {
     stand: Arc<Mutex<Option<PodcastJobStand>>>,
-    abbruch: Mutex<Option<Arc<AtomicBool>>>,
+    abbruch: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -501,19 +502,11 @@ pub fn exportiere_audio(
     if !quelle.is_file() {
         return Err("Die Audio-Datei dieser Folge fehlt im Cache.".into());
     }
-    if let Some(eltern) = ziel_pfad.parent() {
-        if !eltern.as_os_str().is_empty() {
-            std::fs::create_dir_all(eltern)
-                .map_err(|e| format!("Export-Ordner nicht anlegbar: {e}"))?;
-        }
-    }
-    let tmp = ziel_pfad.with_extension("tmp-export");
-    let bytes = std::fs::copy(&quelle, &tmp)
-        .map_err(|e| format!("Audio konnte nicht exportiert werden: {e}"))?;
-    std::fs::rename(&tmp, ziel_pfad).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("Export-Datei konnte nicht gespeichert werden: {e}")
-    })?;
+    let daten =
+        std::fs::read(&quelle).map_err(|e| format!("Audio konnte nicht exportiert werden: {e}"))?;
+    let bytes = daten.len() as u64;
+    lern_core::atomic::write_atomic(ziel_pfad, &daten)
+        .map_err(|e| format!("Export-Datei konnte nicht gespeichert werden: {e}"))?;
     let format = Path::new(audio_name)
         .extension()
         .and_then(|s| s.to_str())
@@ -533,11 +526,57 @@ struct TurnAudio {
     kosten_usd: f64,
 }
 
+/// Maps each episode turn deterministically to voice index `0` or `1`:
+/// briefings always use voice `0`; dialogues and drills bind each speaker consistently across the episode.
+fn stimmen_index_fuer_turns(format: PodcastFormat, kapitel: &[PodcastKapitel]) -> Vec<Vec<usize>> {
+    if format == PodcastFormat::Briefing {
+        return kapitel
+            .iter()
+            .map(|k| vec![0usize; k.turns.len()])
+            .collect();
+    }
+    let mut sprecher_zu_index: HashMap<String, usize> = HashMap::new();
+    let mut naechster = 0usize;
+    kapitel
+        .iter()
+        .map(|k| {
+            k.turns
+                .iter()
+                .map(|t| {
+                    let key = t.sprecher.trim().to_lowercase();
+                    *sprecher_zu_index.entry(key).or_insert_with(|| {
+                        let idx = naechster % 2;
+                        naechster += 1;
+                        idx
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Updates job status only if `mein_abbruch` is still the active job (lock order: `aktiv_abbruch` -> `stand`).
+fn setze_stand_wenn_aktiv(
+    stand: &Arc<Mutex<Option<PodcastJobStand>>>,
+    aktiv_abbruch: &Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    mein_abbruch: &Arc<AtomicBool>,
+    wert: PodcastJobStand,
+) {
+    let guard = aktiv_abbruch.lock().unwrap_or_else(|e| e.into_inner());
+    let ist_aktiv = guard
+        .as_ref()
+        .is_some_and(|aktiv| Arc::ptr_eq(aktiv, mein_abbruch));
+    if ist_aktiv {
+        *stand.lock().unwrap_or_else(|e| e.into_inner()) = Some(wert);
+    }
+}
+
 async fn synthetisiere_folge_mit<F, Fut>(
     basis: &Path,
     fach: &str,
     mut folge: PodcastFolge,
     abbruch: Arc<AtomicBool>,
+    aktiv_abbruch: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     stand: Arc<Mutex<Option<PodcastJobStand>>>,
     mut synth: F,
 ) -> Result<PodcastFolge, String>
@@ -549,6 +588,7 @@ where
     // Persist script first so it stays readable even if synthesis fails or is cancelled.
     speichere_folge(basis, &folge).map_err(|e| e.to_string())?;
 
+    let stimmen_plan = stimmen_index_fuer_turns(folge.format, &folge.kapitel);
     let kapitel_gesamt = folge.kapitel.len();
     let mut gesamt_kosten = 0.0f64;
     let mut turn_chunks = Vec::new();
@@ -557,8 +597,10 @@ where
 
     for (kap_idx, kap) in folge.kapitel.iter().enumerate() {
         if abbruch.load(Ordering::Relaxed) {
-            setze_stand(
+            setze_stand_wenn_aktiv(
                 &stand,
+                &aktiv_abbruch,
+                &abbruch,
                 PodcastJobStand {
                     status: PodcastJobStatus::Abgebrochen,
                     fach: fach.into(),
@@ -574,8 +616,10 @@ where
             return Err("Vertonung abgebrochen.".into());
         }
 
-        setze_stand(
+        setze_stand_wenn_aktiv(
             &stand,
+            &aktiv_abbruch,
+            &abbruch,
             PodcastJobStand {
                 status: PodcastJobStatus::Laeuft,
                 fach: fach.into(),
@@ -591,8 +635,10 @@ where
 
         for (turn_idx, turn) in kap.turns.iter().enumerate() {
             if abbruch.load(Ordering::Relaxed) {
-                setze_stand(
+                setze_stand_wenn_aktiv(
                     &stand,
+                    &aktiv_abbruch,
+                    &abbruch,
                     PodcastJobStand {
                         status: PodcastJobStatus::Abgebrochen,
                         fach: fach.into(),
@@ -607,11 +653,14 @@ where
                 );
                 return Err("Vertonung abgebrochen.".into());
             }
-            let audio = match synth(turn_idx, turn).await {
+            let stimme_idx = stimmen_plan[kap_idx][turn_idx];
+            let audio = match synth(stimme_idx, turn).await {
                 Ok(a) => a,
                 Err(e) => {
-                    setze_stand(
+                    setze_stand_wenn_aktiv(
                         &stand,
+                        &aktiv_abbruch,
+                        &abbruch,
                         PodcastJobStand {
                             status: PodcastJobStatus::Fehler,
                             fach: fach.into(),
@@ -635,8 +684,10 @@ where
                     "Abweichende Audio-Abtastrate ({} Hz statt {sample_rate} Hz).",
                     audio.sample_rate
                 );
-                setze_stand(
+                setze_stand_wenn_aktiv(
                     &stand,
+                    &aktiv_abbruch,
+                    &abbruch,
                     PodcastJobStand {
                         status: PodcastJobStatus::Fehler,
                         fach: fach.into(),
@@ -656,14 +707,36 @@ where
         }
     }
 
+    if abbruch.load(Ordering::Relaxed) {
+        setze_stand_wenn_aktiv(
+            &stand,
+            &aktiv_abbruch,
+            &abbruch,
+            PodcastJobStand {
+                status: PodcastJobStatus::Abgebrochen,
+                fach: fach.into(),
+                slug: folge.slug.clone(),
+                titel: folge.titel.clone(),
+                kapitel_fertig: kapitel_gesamt,
+                kapitel_gesamt,
+                meldung: "Vertonung abgebrochen.".into(),
+                fehler: None,
+                kosten_usd: gesamt_kosten,
+            },
+        );
+        return Err("Vertonung abgebrochen.".into());
+    }
+
     let wav_fmt = WavFormat {
         sample_rate,
         channels: STANDARD_KANAELE,
     };
     let wav = stiche_pcm_zu_wav(&mut folge.kapitel, &turn_chunks, wav_fmt).map_err(|e| {
         let msg = e.to_string();
-        setze_stand(
+        setze_stand_wenn_aktiv(
             &stand,
+            &aktiv_abbruch,
+            &abbruch,
             PodcastJobStand {
                 status: PodcastJobStatus::Fehler,
                 fach: fach.into(),
@@ -681,24 +754,17 @@ where
 
     let audio_datei = format!("{}.wav", folge.slug);
     let audio_pfad = folge_audio_pfad(basis, &audio_datei)?;
-    if let Some(eltern) = audio_pfad.parent() {
-        std::fs::create_dir_all(eltern)
-            .map_err(|e| format!("Podcast-Ordner konnte nicht angelegt werden: {e}"))?;
-    }
-    let tmp = audio_pfad.with_extension("wav.tmp");
-    std::fs::write(&tmp, &wav)
-        .map_err(|e| format!("Podcast-Audio konnte nicht geschrieben werden: {e}"))?;
-    std::fs::rename(&tmp, &audio_pfad).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("Podcast-Audio konnte nicht gespeichert werden: {e}")
-    })?;
+    lern_core::atomic::write_atomic(&audio_pfad, &wav)
+        .map_err(|e| format!("Podcast-Audio konnte nicht gespeichert werden: {e}"))?;
 
     folge.audio_datei = Some(audio_datei);
     folge.dauer_s = folge.kapitel.last().map(|k| k.ende_s).unwrap_or(0.0);
     speichere_folge(basis, &folge).map_err(|e| e.to_string())?;
 
-    setze_stand(
+    setze_stand_wenn_aktiv(
         &stand,
+        &aktiv_abbruch,
+        &abbruch,
         PodcastJobStand {
             status: PodcastJobStatus::Fertig,
             fach: fach.into(),
@@ -712,10 +778,6 @@ where
         },
     );
     Ok(folge)
-}
-
-fn setze_stand(stand: &Arc<Mutex<Option<PodcastJobStand>>>, wert: PodcastJobStand) {
-    *stand.lock().unwrap_or_else(|e| e.into_inner()) = Some(wert);
 }
 
 async fn gemini_key(app: &tauri::AppHandle) -> Result<String, String> {
@@ -859,10 +921,12 @@ pub async fn podcast_skript_entwurf(
             folge.kapitel = kapitel;
             None
         }
-        Err(_) => Some(
-            "Kein KI-Modell verbunden oder Antwort unlesbar — lokaler Entwurf aus deinen Quellen erstellt. Du kannst jeden Abschnitt bearbeiten."
-                .into(),
-        ),
+        Err(grund) => {
+            let kurz = kuerze(&grund, 160);
+            Some(format!(
+                "KI-Entwurf nicht verfügbar ({kurz}) — lokaler Entwurf aus deinen Quellen erstellt. Du kannst jeden Abschnitt bearbeiten."
+            ))
+        }
     };
 
     let vorschau = schaetze_vorschau(&folge.kapitel, folge.anbieter, 1.0);
@@ -912,16 +976,6 @@ pub async fn podcast_audio_starten(
     };
 
     let abbruch = Arc::new(AtomicBool::new(false));
-    {
-        let mut guard = podcast_state
-            .abbruch
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(alt) = guard.replace(abbruch.clone()) {
-            alt.store(true, Ordering::Relaxed);
-        }
-    }
-
     let kapitel_gesamt = folge.kapitel.len();
     let start_stand = PodcastJobStand {
         status: PodcastJobStatus::Laeuft,
@@ -934,8 +988,22 @@ pub async fn podcast_audio_starten(
         fehler: None,
         kosten_usd: 0.0,
     };
-    setze_stand(&podcast_state.stand, start_stand.clone());
+    {
+        // Same lock order (`abbruch` -> `stand`) as `setze_stand_wenn_aktiv`.
+        let mut guard = podcast_state
+            .abbruch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(alt) = guard.replace(abbruch.clone()) {
+            alt.store(true, Ordering::Relaxed);
+        }
+        *podcast_state
+            .stand
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(start_stand.clone());
+    }
 
+    let aktiv_abbruch_arc = podcast_state.abbruch.clone();
     let stand_arc = podcast_state.stand.clone();
     let sprache = folge.sprache.clone();
     let el_voices = [
@@ -951,8 +1019,9 @@ pub async fn podcast_audio_starten(
             &fach,
             folge,
             abbruch,
+            aktiv_abbruch_arc,
             stand_arc,
-            move |turn_idx, turn| {
+            move |stimme_idx, turn| {
                 let gemini = gemini.clone();
                 let elevenlabs = elevenlabs.clone();
                 let vault = vault.clone();
@@ -962,7 +1031,7 @@ pub async fn podcast_audio_starten(
                 let text = turn.text.clone();
                 async move {
                     if let Some(client) = gemini {
-                        let stimme = GEMINI_TTS_STANDARD_STIMMEN[turn_idx % 2];
+                        let stimme = GEMINI_TTS_STANDARD_STIMMEN[stimme_idx % 2];
                         let audio = client
                             .synthetisiere_bezahlt(
                                 &vault,
@@ -983,7 +1052,7 @@ pub async fn podcast_audio_starten(
                             kosten_usd: audio.kosten_usd,
                         })
                     } else if let Some(client) = elevenlabs {
-                        let voice_id = el_voices[turn_idx % 2].clone();
+                        let voice_id = el_voices[stimme_idx % 2].clone();
                         let audio = elevenlabs_dialogue_synthetisieren_bezahlt(
                             &client,
                             &vault,
@@ -1217,12 +1286,14 @@ mod tests {
         );
         let stand = Arc::new(Mutex::new(None));
         let abbruch = Arc::new(AtomicBool::new(false));
+        let aktiv_abbruch = Arc::new(Mutex::new(Some(abbruch.clone())));
 
         let fertig = synthetisiere_folge_mit(
             &basis,
             "optik",
             folge.clone(),
             abbruch,
+            aktiv_abbruch,
             stand.clone(),
             |_idx, _turn| async {
                 Ok(TurnAudio {
@@ -1286,11 +1357,14 @@ mod tests {
         let stand = Arc::new(Mutex::new(None));
 
         // 1. Error preserves script JSON without audio
+        let abbruch_err = Arc::new(AtomicBool::new(false));
+        let aktiv_err = Arc::new(Mutex::new(Some(abbruch_err.clone())));
         let res = synthetisiere_folge_mit(
             &basis,
             "optik",
             folge.clone(),
-            Arc::new(AtomicBool::new(false)),
+            abbruch_err,
+            aktiv_err,
             stand.clone(),
             |_idx, _turn| async { Err("Kein TTS-Key".into()) },
         )
@@ -1304,11 +1378,14 @@ mod tests {
             .is_none());
 
         // 2. Cancelled before start
+        let abbruch_cancel = Arc::new(AtomicBool::new(true));
+        let aktiv_cancel = Arc::new(Mutex::new(Some(abbruch_cancel.clone())));
         let res_cancel = synthetisiere_folge_mit(
             &basis,
             "optik",
             folge.clone(),
-            Arc::new(AtomicBool::new(true)),
+            abbruch_cancel,
+            aktiv_cancel,
             stand.clone(),
             |_idx, _turn| async {
                 Ok(TurnAudio {
@@ -1324,5 +1401,132 @@ mod tests {
             stand.lock().unwrap().clone().unwrap().status,
             PodcastJobStatus::Abgebrochen
         );
+    }
+
+    #[test]
+    fn stimmen_index_keeps_briefing_single_voice_and_maps_speakers_consistently() {
+        let turn = |sprecher: &str| SprecherTurn {
+            sprecher: sprecher.into(),
+            text: "x".into(),
+            start_s: 0.0,
+            ende_s: 0.0,
+            pause_nach_s: None,
+        };
+        let kapitel = vec![
+            PodcastKapitel {
+                titel: "K1".into(),
+                start_s: 0.0,
+                ende_s: 0.0,
+                turns: vec![turn("Moderator"), turn("Erklaerer")],
+            },
+            PodcastKapitel {
+                titel: "K2".into(),
+                start_s: 0.0,
+                ende_s: 0.0,
+                turns: vec![turn("Erklaerer"), turn(" moderator "), turn("Moderator")],
+            },
+        ];
+
+        assert_eq!(
+            stimmen_index_fuer_turns(PodcastFormat::Briefing, &kapitel),
+            vec![vec![0, 0], vec![0, 0, 0]]
+        );
+        assert_eq!(
+            stimmen_index_fuer_turns(PodcastFormat::Gespraech, &kapitel),
+            vec![vec![0, 1], vec![1, 0, 0]]
+        );
+        assert_eq!(
+            stimmen_index_fuer_turns(PodcastFormat::PruefungsDrill, &kapitel),
+            vec![vec![0, 1], vec![1, 0, 0]]
+        );
+    }
+
+    #[tokio::test]
+    async fn superseded_job_does_not_overwrite_newer_job_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let basis = podcast_basis_ordner(dir.path(), "optik").unwrap();
+        let folge_a = entwurf_lokal(
+            &auftrag(PodcastFormat::Briefing),
+            &[QuellInhalt {
+                titel: "Folge A".into(),
+                text: "A".into(),
+            }],
+        );
+        let folge_b = entwurf_lokal(
+            &auftrag(PodcastFormat::Briefing),
+            &[QuellInhalt {
+                titel: "Folge B".into(),
+                text: "B".into(),
+            }],
+        );
+
+        let stand = Arc::new(Mutex::new(None));
+        let abbruch_a = Arc::new(AtomicBool::new(false));
+        let aktiv_abbruch = Arc::new(Mutex::new(Some(abbruch_a.clone())));
+        let gestartet = Arc::new(tokio::sync::Notify::new());
+        let weiter = Arc::new(tokio::sync::Notify::new());
+
+        let g_clone = gestartet.clone();
+        let w_clone = weiter.clone();
+        let basis_a = basis.clone();
+        let stand_a = stand.clone();
+        let aktiv_a = aktiv_abbruch.clone();
+        let flag_a = abbruch_a.clone();
+        let task_a = tokio::spawn(async move {
+            synthetisiere_folge_mit(
+                &basis_a,
+                "optik",
+                folge_a,
+                flag_a,
+                aktiv_a,
+                stand_a,
+                move |_idx, _turn| {
+                    let g = g_clone.clone();
+                    let w = w_clone.clone();
+                    async move {
+                        g.notify_one();
+                        w.notified().await;
+                        Ok(TurnAudio {
+                            pcm: pcm_ton(10, 0),
+                            sample_rate: 1_000,
+                            kosten_usd: 0.0,
+                        })
+                    }
+                },
+            )
+            .await
+        });
+
+        gestartet.notified().await;
+
+        // Start newer job B, superseding and cancelling job A.
+        let abbruch_b = Arc::new(AtomicBool::new(false));
+        let stand_b = PodcastJobStand {
+            status: PodcastJobStatus::Laeuft,
+            fach: "optik".into(),
+            slug: folge_b.slug.clone(),
+            titel: folge_b.titel.clone(),
+            kapitel_fertig: 0,
+            kapitel_gesamt: 1,
+            meldung: "Job B läuft".into(),
+            fehler: None,
+            kosten_usd: 0.0,
+        };
+        {
+            let mut guard = aktiv_abbruch.lock().unwrap();
+            if let Some(alt) = guard.replace(abbruch_b) {
+                alt.store(true, Ordering::Relaxed);
+            }
+            *stand.lock().unwrap() = Some(stand_b.clone());
+        }
+
+        // Release job A; it sees cancellation and exits, without touching job B's status.
+        weiter.notify_one();
+        let res_a = task_a.await.unwrap();
+        assert!(res_a.is_err());
+
+        let aktuell = stand.lock().unwrap().clone().unwrap();
+        assert_eq!(aktuell.slug, folge_b.slug);
+        assert_eq!(aktuell.status, PodcastJobStatus::Laeuft);
     }
 }

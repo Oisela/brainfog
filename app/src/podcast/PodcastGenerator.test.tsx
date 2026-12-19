@@ -12,6 +12,7 @@ vi.mock("./api", async (original) => ({
   ...(await original<typeof import("./api")>()),
   podcastQuellenListe: vi.fn(),
   podcastSkriptEntwurf: vi.fn(),
+  podcastVorschauBerechnen: vi.fn(),
   podcastAudioStarten: vi.fn(),
   podcastJobStand: vi.fn(async () => null),
   podcastJobAbbrechen: vi.fn(async () => {}),
@@ -180,5 +181,61 @@ describe("PodcastGenerator two-stage flow", () => {
     expect(el.textContent).toContain("Verbindungen & MCP");
     // Script remains readable
     expect(el.textContent).toContain("Beugung kompakt");
+  });
+
+  it("recalculates preview via backend command when provider changes in stage 2", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(api.podcastQuellenListe).mockResolvedValueOnce(quellen);
+      vi.mocked(api.podcastSkriptEntwurf).mockResolvedValueOnce({
+        folge: entwurfFolge,
+        vorschau: { zeichen: 50, stille_s: 7, dauer_s: 10.4, kosten_usd: 0.0003 },
+        hinweis: null,
+      });
+      vi.mocked(api.podcastVorschauBerechnen).mockResolvedValueOnce({
+        zeichen: 50,
+        stille_s: 7,
+        dauer_s: 10.4,
+        kosten_usd: 0.02,
+      });
+
+      el = document.createElement("div");
+      document.body.appendChild(el);
+      root = createRoot(el);
+      await act(async () => {
+        root.render(
+          <PodcastGenerator
+            fachId="optik"
+            fachTitel="Optik"
+            onAbbrechen={() => {}}
+            onFertig={() => {}}
+          />,
+        );
+      });
+
+      const skriptBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Skript erstellen"),
+      );
+      await act(async () => {
+        skriptBtn!.click();
+      });
+
+      expect(api.podcastVorschauBerechnen).not.toHaveBeenCalled();
+
+      const anbieterSelect = el.querySelector<HTMLSelectElement>('select[aria-label="TTS-Anbieter"]');
+      expect(anbieterSelect).toBeTruthy();
+      await act(async () => {
+        anbieterSelect!.value = "eleven_labs";
+        anbieterSelect!.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+
+      expect(api.podcastVorschauBerechnen).toHaveBeenCalledWith(entwurfFolge.kapitel, "eleven_labs");
+      expect(el.textContent).toContain("0,02 $");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

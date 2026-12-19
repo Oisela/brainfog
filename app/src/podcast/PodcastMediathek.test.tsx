@@ -8,9 +8,17 @@ import type { PodcastFolge } from "./typen";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  convertFileSrc: (pfad: string) => `asset://localhost${pfad}`,
+}));
+
 vi.mock("./api", async (original) => ({
   ...(await original<typeof import("./api")>()),
   podcastFolgenListe: vi.fn(),
+  podcastFolgeLaden: vi.fn(),
+  podcastSkriptEntwurf: vi.fn(),
+  podcastAudioStarten: vi.fn(),
   podcastJobStand: vi.fn(async () => null),
   podcastJobAbbrechen: vi.fn(async () => {}),
   podcastLoeschen: vi.fn(async () => {}),
@@ -106,5 +114,173 @@ describe("PodcastMediathek states", () => {
       btn!.click();
     });
     expect(el.querySelector('[data-testid="podcast-generator"]')).toBeTruthy();
+  });
+
+  it("reloads finished episode from backend before opening the player", async () => {
+    vi.useFakeTimers();
+    try {
+      const entwurf: PodcastFolge = {
+        ...beispielFolge,
+        slug: "neu-01",
+        titel: "Frisch erstellt",
+        audio_datei: null,
+        dauer_s: 10,
+        kapitel: [
+          {
+            titel: "Kapitel 1",
+            start_s: 0,
+            ende_s: 0,
+            turns: [{ sprecher: "Briefing", text: "Text", start_s: 0, ende_s: 0 }],
+          },
+        ],
+      };
+      const fertig: PodcastFolge = {
+        ...entwurf,
+        audio_datei: "neu-01.wav",
+        dauer_s: 42,
+        kapitel: [
+          {
+            titel: "Kapitel 1",
+            start_s: 0,
+            ende_s: 42,
+            turns: [{ sprecher: "Briefing", text: "Text", start_s: 0, ende_s: 42 }],
+          },
+        ],
+      };
+
+      vi.mocked(api.podcastFolgenListe).mockResolvedValue([]);
+      vi.mocked(api.podcastSkriptEntwurf).mockResolvedValueOnce({
+        folge: entwurf,
+        vorschau: { zeichen: 4, stille_s: 0, dauer_s: 1, kosten_usd: 0.0001 },
+        hinweis: null,
+      });
+      vi.mocked(api.podcastAudioStarten).mockResolvedValueOnce({
+        status: "laeuft",
+        fach: "optik",
+        slug: "neu-01",
+        titel: "Frisch erstellt",
+        kapitel_fertig: 0,
+        kapitel_gesamt: 1,
+        meldung: "Startet …",
+        fehler: null,
+        kosten_usd: 0,
+      });
+      vi.mocked(api.podcastJobStand).mockResolvedValue({
+        status: "fertig",
+        fach: "optik",
+        slug: "neu-01",
+        titel: "Frisch erstellt",
+        kapitel_fertig: 1,
+        kapitel_gesamt: 1,
+        meldung: "Fertig.",
+        fehler: null,
+        kosten_usd: 0.001,
+      });
+      vi.mocked(api.podcastFolgeLaden).mockResolvedValueOnce(fertig);
+      vi.mocked(api.podcastAudioPfad).mockResolvedValueOnce("/tmp/neu-01.wav");
+
+      await render();
+      const neuerBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Neuer Podcast"),
+      );
+      await act(async () => {
+        neuerBtn!.click();
+      });
+
+      const skriptBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Skript erstellen"),
+      );
+      await act(async () => {
+        skriptBtn!.click();
+      });
+
+      const audioBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Audio jetzt erzeugen"),
+      );
+      await act(async () => {
+        audioBtn!.click();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(700);
+      });
+
+      expect(api.podcastFolgeLaden).toHaveBeenCalledWith("optik", "neu-01");
+      const exportBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Audio exportieren"),
+      );
+      expect(exportBtn?.disabled).toBe(false);
+      expect(el.textContent).toContain("0:42");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resets player bookmarks when switching between episodes via startSlug", async () => {
+    const folgeA: PodcastFolge = {
+      ...beispielFolge,
+      slug: "folge-a",
+      titel: "Folge A",
+      lesezeichen: [
+        { id: "lz-a", zeit_s: 10, zitat: "Zitat A", frage: "Frage A", erstellt_am: "2026-12-19T00:00:00Z" },
+      ],
+    };
+    const folgeB: PodcastFolge = {
+      ...beispielFolge,
+      slug: "folge-b",
+      titel: "Folge B",
+      lesezeichen: [
+        { id: "lz-b", zeit_s: 20, zitat: "Zitat B", frage: "Frage B", erstellt_am: "2026-12-19T00:00:00Z" },
+      ],
+    };
+    vi.mocked(api.podcastFolgenListe).mockResolvedValue([folgeA, folgeB]);
+
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+    await act(async () => {
+      root.render(<PodcastMediathek fachId="optik" fachTitel="Optik" startSlug="folge-a" />);
+    });
+    expect(el.textContent).toContain("Frage A");
+    expect(el.textContent).not.toContain("Frage B");
+
+    await act(async () => {
+      root.render(<PodcastMediathek fachId="optik" fachTitel="Optik" startSlug="folge-b" />);
+    });
+    expect(el.textContent).toContain("Frage B");
+    expect(el.textContent).not.toContain("Frage A");
+  });
+
+  it("refreshes job banner immediately when closing the generator", async () => {
+    vi.mocked(api.podcastFolgenListe).mockResolvedValueOnce([]);
+    vi.mocked(api.podcastJobStand).mockResolvedValueOnce(null);
+    await render();
+
+    const neuerBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Neuer Podcast"),
+    );
+    await act(async () => {
+      neuerBtn!.click();
+    });
+
+    vi.mocked(api.podcastJobStand).mockResolvedValueOnce({
+      status: "laeuft",
+      fach: "optik",
+      slug: "laufend-01",
+      titel: "Laufende Folge",
+      kapitel_fertig: 1,
+      kapitel_gesamt: 3,
+      meldung: "Vertont Kapitel 2/3 …",
+      fehler: null,
+      kosten_usd: 0,
+    });
+    const schliessenBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Schließen"),
+    );
+    await act(async () => {
+      schliessenBtn!.click();
+    });
+
+    expect(el.textContent).toContain("Laufende Folge");
+    expect(el.textContent).toContain("Vertont Kapitel 2/3");
   });
 });

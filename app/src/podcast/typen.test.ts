@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   aktiverTurnIndex,
-  berechneVorschauLokal,
   formatiereKosten,
   formatiereZeit,
   fortschrittProzent,
@@ -59,16 +58,5 @@ describe("podcast helper logic", () => {
     expect(aktiverTurnIndex(kapitelBeispiel, 8.0)).toEqual({ kapitel: 0, turn: 0 });
     expect(aktiverTurnIndex(kapitelBeispiel, 12.0)).toEqual({ kapitel: 0, turn: 1 });
     expect(aktiverTurnIndex(kapitelBeispiel, 99.0)).toEqual({ kapitel: 0, turn: 1 });
-  });
-
-  it("computes cost preview excluding drill silence from billed characters", () => {
-    const gemini = berechneVorschauLokal(kapitelBeispiel, "gemini_tts");
-    const el = berechneVorschauLokal(kapitelBeispiel, "eleven_labs");
-    const zeichen =
-      "Wann liegt ein Minimum vor?".length + "Bei b mal sin alpha gleich n mal lambda.".length;
-    expect(gemini.zeichen).toBe(zeichen);
-    expect(gemini.stille_s).toBe(7);
-    expect(gemini.dauer_s).toBeCloseTo(zeichen / 15 + 7, 6);
-    expect(el.kosten_usd).toBeGreaterThan(gemini.kosten_usd);
   });
 });

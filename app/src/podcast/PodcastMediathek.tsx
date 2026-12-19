@@ -2,6 +2,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   podcastAudioPfad,
+  podcastFolgeLaden,
   podcastFolgenListe,
   podcastJobAbbrechen,
   podcastJobStand,
@@ -97,13 +98,23 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
     return () => window.clearInterval(timer);
   }, [job, fachId, laden]);
 
-  const folgeOeffnen = async (folge: PodcastFolge, autoPlay = false) => {
-    const pfad = await podcastAudioPfad(fachId, folge.slug).catch(() => null);
+  const folgeOeffnen = async (folge: PodcastFolge, autoPlay = false, neuLaden = false) => {
+    let ziel = folge;
+    if (neuLaden) {
+      try {
+        ziel = await podcastFolgeLaden(fachId, folge.slug);
+      } catch (e) {
+        if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));
+        return;
+      }
+    }
+    const pfad = await podcastAudioPfad(fachId, ziel.slug).catch(() => null);
+    if (!aktivRef.current) return;
     const url = pfad ? convertFileSrc(pfad) : null;
     if (autoPlay && url) {
-      await podcastPlayer.oeffnen(fachId, folge, url, true);
+      await podcastPlayer.oeffnen(fachId, ziel, url, true);
     }
-    setOffeneFolge(folge);
+    setOffeneFolge(ziel);
     setOffeneUrl(url);
     setModus("player");
   };
@@ -124,10 +135,18 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
       <PodcastGenerator
         fachId={fachId}
         fachTitel={fachTitel}
-        onAbbrechen={() => setModus("liste")}
+        onAbbrechen={() => {
+          setModus("liste");
+          void podcastJobStand().then(
+            (s) => {
+              if (aktivRef.current) setJob(s && s.fach === fachId && s.status === "laeuft" ? s : null);
+            },
+            () => {},
+          );
+        }}
         onFertig={(folge) => {
           void laden();
-          void folgeOeffnen(folge, false);
+          void folgeOeffnen(folge, false, true);
         }}
       />
     );
@@ -136,6 +155,7 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
   if (modus === "player" && offeneFolge) {
     return (
       <PodcastPlayer
+        key={`${fachId}:${offeneFolge.slug}`}
         fachId={fachId}
         folge={offeneFolge}
         audioUrl={offeneUrl}
