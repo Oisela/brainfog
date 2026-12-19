@@ -1139,19 +1139,35 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
         aussen_k = aussen_k[v.len()..].to_string();
     }
     let aussen_ohne_satzzeichen = aussen_k.trim_end_matches(['.', '!', '…', ' ']);
+    // German nouns are capitalised: next to a known formula a list of board items may precede
+    // the verb, while lowercase predicates ("sind reell", "ist entartet") never may.
+    let substantive: Vec<String> = aussen
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().next().is_some_and(char::is_uppercase))
+        .map(str::to_lowercase)
+        .collect();
     let ist_lage_oder_kopula = |t: &str| LAGE_VERBEN.contains(&t) || KOPULA_VERBEN.contains(&t);
     let ort_mit_lage = |ort: &str, nur_anfang: bool| {
         if !nur_anfang && endet_mit_phrase(aussen_ohne_satzzeichen, ort) {
             let vor =
                 aussen_ohne_satzzeichen[..aussen_ohne_satzzeichen.len() - ort.len()].trim_end();
             let vor_w = woerter(vor);
-            if vor_w
+            if let Some(i) = vor_w
                 .iter()
-                .rev()
-                .find(|t| !LAGE_ZUSAETZE.contains(&t.as_str()))
-                .is_some_and(|verb| ist_lage_oder_kopula(verb.as_str()))
+                .rposition(|t| !LAGE_ZUSAETZE.contains(&t.as_str()))
+                .filter(|&i| ist_lage_oder_kopula(vor_w[i].as_str()))
             {
-                return true;
+                // Before the verb only a meta subject is allowed, never a content clause.
+                if vor_w[..i].iter().all(|t| {
+                    let s = t.as_str();
+                    matches!(s, "der" | "die" | "das" | "es" | "alles" | "alle" | "sie")
+                        || LAGE_ZUSAETZE.contains(&s)
+                        || ZAHLEN.contains(&s)
+                        || META_NOMEN.contains(&s)
+                        || (hat_formel && (matches!(s, "und" | "sowie") || substantive.contains(t)))
+                }) {
+                    return true;
+                }
             }
         }
         let Some(nach) = aussen_ohne_satzzeichen
@@ -1719,6 +1735,7 @@ mod tests {
             "So, das war es.",
             "Das war's: Alle drei Schritte liegen auf dem Brett.",
             "Das war es: Alle drei Schritte sind auf dem Brett.",
+            "Das war es: Die Herleitung steht auf dem Brett.",
             "Das war es: Auf dem Brett sind alle drei Schritte.",
             "Fertig: Die Herleitung steht auf dem Whiteboard.",
             "Das war es: Es fehlt nichts mehr.",
@@ -1792,6 +1809,11 @@ mod tests {
             "Das war es: Auf dem Brett liegen alle Pole in der linken Halbebene.",
             "Das war es: Alle drei Vektoren stehen auf dem Brett senkrecht zueinander.",
             "Das war es: Auf dem Brett liegt das Maximum bei $x = 0$.",
+            // Review #637 round 4 (Muss 1): end position must not swallow a content clause before the verb.
+            "Das war es: Die Eigenwerte sind reell und das Ergebnis steht auf dem Brett.",
+            "Das war es: Der Grundzustand ist entartet, die Rechnung steht auf dem Brett.",
+            "Das war es: Die Energie ist erhalten und die Herleitung liegt auf dem Brett.",
+            "Das war es: Alle drei Vektoren stehen senkrecht, das steht auf dem Brett.",
         ] {
             assert!(
                 !ist_meta_abschluss(bisher_min, brett_ref, satz),
