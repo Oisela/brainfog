@@ -135,12 +135,15 @@ pub struct LogMeldung {
     pub text: String,
 }
 
-/// Parses classic TeX `! ...` + `l.<line>`, file-line-error (`file.tex:42: msg`), and
-/// `LaTeX Warning: ...` messages from compiler output.
+/// Parses classic TeX `! ...` + `l.<line>`, file-line-error (`file.tex:42: msg`), Tectonic
+/// `error: ...` / `warning: ...`, and `LaTeX`/`Package`/`Class Warning: ...` messages.
 pub fn log_parsen(log: &str) -> Vec<LogMeldung> {
     let zeilen: Vec<&str> = log.lines().collect();
     let mut out = Vec::new();
+    let mut fallback_fehler = Vec::new();
+    let mut datei_stapel: Vec<Option<String>> = Vec::new();
     let mut i = 0;
+
     while i < zeilen.len() {
         let z = zeilen[i].trim_end_matches('\r');
         if let Some(msg) = z.strip_prefix("! ") {
@@ -158,35 +161,132 @@ pub fn log_parsen(log: &str) -> Vec<LogMeldung> {
                 }
                 j += 1;
             }
-            out.push(LogMeldung {
-                schwere: LogSchwere::Fehler,
-                datei: None,
-                zeile: zeile_nr,
-                text: msg.trim().to_string(),
-            });
-        } else if let Some((datei, zeile_nr, msg)) = parse_file_line_error(z) {
-            out.push(LogMeldung {
-                schwere: LogSchwere::Fehler,
-                datei: Some(datei),
-                zeile: Some(zeile_nr),
-                text: msg,
-            });
-        } else if let Some(msg) = z.strip_prefix("LaTeX Warning: ") {
-            out.push(LogMeldung {
-                schwere: LogSchwere::Warnung,
-                datei: None,
-                zeile: parse_input_line(msg),
-                text: msg.trim().to_string(),
-            });
+            push_einmalig(
+                &mut out,
+                LogMeldung {
+                    schwere: LogSchwere::Fehler,
+                    datei: aktuelle_tex_datei(&datei_stapel),
+                    zeile: zeile_nr,
+                    text: msg.trim().to_string(),
+                },
+            );
+        } else if let Some((datei, zeile_nr, msg)) =
+            parse_file_line_error(z.strip_prefix("error: ").unwrap_or(z))
+        {
+            push_einmalig(
+                &mut out,
+                LogMeldung {
+                    schwere: LogSchwere::Fehler,
+                    datei: Some(datei),
+                    zeile: Some(zeile_nr),
+                    text: msg,
+                },
+            );
+        } else if let Some(msg) = z.strip_prefix("error: ") {
+            let msg = msg.trim();
+            if !msg.is_empty() {
+                let meldung = LogMeldung {
+                    schwere: LogSchwere::Fehler,
+                    datei: aktuelle_tex_datei(&datei_stapel),
+                    zeile: None,
+                    text: msg.to_string(),
+                };
+                if msg.starts_with("halted on ") {
+                    push_einmalig(&mut fallback_fehler, meldung);
+                } else {
+                    push_einmalig(&mut out, meldung);
+                }
+            }
+        } else if let Some((text, zeile_nr)) = parse_warnung(z) {
+            push_einmalig(
+                &mut out,
+                LogMeldung {
+                    schwere: LogSchwere::Warnung,
+                    datei: aktuelle_tex_datei(&datei_stapel),
+                    zeile: zeile_nr,
+                    text,
+                },
+            );
+        } else {
+            aktualisiere_datei_stapel(&mut datei_stapel, z);
         }
         i += 1;
+    }
+
+    if !out.iter().any(|m| m.schwere == LogSchwere::Fehler) {
+        for m in fallback_fehler {
+            push_einmalig(&mut out, m);
+        }
     }
     out
 }
 
+fn push_einmalig(ziel: &mut Vec<LogMeldung>, m: LogMeldung) {
+    if !ziel.contains(&m) {
+        ziel.push(m);
+    }
+}
+
+fn aktuelle_tex_datei(stapel: &[Option<String>]) -> Option<String> {
+    stapel.iter().rev().flatten().next().cloned()
+}
+
+fn aktualisiere_datei_stapel(stapel: &mut Vec<Option<String>>, zeile: &str) {
+    let bytes = zeile.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => {
+                let rest = &zeile[i + 1..];
+                let token = rest
+                    .split(|c: char| c.is_whitespace() || c == ')' || c == '(')
+                    .next()
+                    .unwrap_or("");
+                let tex = token
+                    .ends_with(".tex")
+                    .then(|| normiere_log_pfad(token))
+                    .filter(|s| !s.is_empty());
+                stapel.push(tex);
+                i += 1 + token.len();
+            }
+            b')' => {
+                stapel.pop();
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+}
+
+fn normiere_log_pfad(pfad: &str) -> String {
+    let mut s = pfad.trim().replace('\\', "/");
+    while let Some(rest) = s.strip_prefix("./") {
+        s = rest.to_string();
+    }
+    s
+}
+
+fn parse_warnung(zeile: &str) -> Option<(String, Option<u32>)> {
+    if let Some(msg) = zeile.strip_prefix("LaTeX Warning: ") {
+        let msg = msg.trim();
+        return (!msg.is_empty()).then(|| (msg.to_string(), parse_input_line(msg)));
+    }
+    if let Some(msg) = zeile.strip_prefix("warning: ") {
+        let msg = msg.trim();
+        return (!msg.is_empty()).then(|| (msg.to_string(), parse_input_line(msg)));
+    }
+    if zeile.starts_with("Package ") || zeile.starts_with("Class ") {
+        if let Some((_, rest)) = zeile.split_once(" Warning: ") {
+            let msg = zeile.trim();
+            return (!rest.trim().is_empty()).then(|| (msg.to_string(), parse_input_line(rest)));
+        }
+    }
+    None
+}
+
 fn parse_file_line_error(zeile: &str) -> Option<(String, u32, String)> {
     let idx = zeile.find(".tex:")?;
-    let datei = zeile[..idx + 4].trim();
+    let datei = normiere_log_pfad(&zeile[..idx + 4]);
     if datei.is_empty() || datei.contains(' ') {
         return None;
     }
@@ -197,7 +297,7 @@ fn parse_file_line_error(zeile: &str) -> Option<(String, u32, String)> {
     if msg.is_empty() {
         return None;
     }
-    Some((datei.to_string(), zeile_nr, msg.to_string()))
+    Some((datei, zeile_nr, msg.to_string()))
 }
 
 fn parse_input_line(text: &str) -> Option<u32> {
@@ -258,5 +358,59 @@ LaTeX Warning: Reference `eq:foo' on page 1 undefined on input line 18.
         assert_eq!(meldungen[1].zeile, Some(55));
         assert_eq!(meldungen[2].schwere, LogSchwere::Warnung);
         assert_eq!(meldungen[2].zeile, Some(18));
+    }
+
+    #[test]
+    fn log_parser_handles_tectonic_errors_package_warnings_and_file_stack() {
+        let log = "\
+note: Running TeX ...
+(./main.tex
+(./kapitel/einleitung.tex
+! Missing $ inserted.
+l.27 x_1 = y
+)
+Package siunitx Warning: Deprecated option on input line 14.
+Class scrartcl Warning: Font size fallback.
+error: ./main.tex:33: Undefined control sequence.
+error: halted on potentially-recoverable error as specified
+";
+        let meldungen = log_parsen(log);
+        assert_eq!(meldungen.len(), 4, "{meldungen:?}");
+
+        assert_eq!(meldungen[0].schwere, LogSchwere::Fehler);
+        assert_eq!(
+            meldungen[0].datei.as_deref(),
+            Some("kapitel/einleitung.tex")
+        );
+        assert_eq!(meldungen[0].zeile, Some(27));
+        assert_eq!(meldungen[0].text, "Missing $ inserted.");
+
+        assert_eq!(meldungen[1].schwere, LogSchwere::Warnung);
+        assert_eq!(meldungen[1].zeile, Some(14));
+        assert!(meldungen[1].text.contains("siunitx"));
+
+        assert_eq!(meldungen[2].schwere, LogSchwere::Warnung);
+        assert_eq!(meldungen[2].zeile, None);
+        assert!(meldungen[2].text.contains("scrartcl"));
+
+        assert_eq!(meldungen[3].schwere, LogSchwere::Fehler);
+        assert_eq!(meldungen[3].datei.as_deref(), Some("main.tex"));
+        assert_eq!(meldungen[3].zeile, Some(33));
+        assert_eq!(meldungen[3].text, "Undefined control sequence.");
+    }
+
+    #[test]
+    fn log_parser_keeps_standalone_tectonic_error_and_deduplicates() {
+        let standalone = "error: failed to open input file\n";
+        let m = log_parsen(standalone);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert_eq!(m[0].schwere, LogSchwere::Fehler);
+        assert_eq!(m[0].text, "failed to open input file");
+
+        let dup = "main.tex:10: Bad math.\nerror: ./main.tex:10: Bad math.\n";
+        let m2 = log_parsen(dup);
+        assert_eq!(m2.len(), 1, "{m2:?}");
+        assert_eq!(m2[0].datei.as_deref(), Some("main.tex"));
+        assert_eq!(m2[0].zeile, Some(10));
     }
 }

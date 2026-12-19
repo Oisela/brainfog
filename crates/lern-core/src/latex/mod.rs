@@ -1,10 +1,23 @@
-//! Pure-Rust LaTeX core (0.9, L1): SyncTeX parser (`.synctex` and `.synctex.gz`),
-//! built-in starter templates, outline extraction, and compiler log parsing.
+//! Pure-Rust LaTeX core (0.9, L1/L2): SyncTeX parser (`.synctex` and `.synctex.gz`),
+//! built-in starter templates, outline extraction, compiler log parsing, isolated
+//! compiler runner (Tectonic / `latexmk` / `pdflatex`), and vault-safe project management.
 
+pub mod compiler;
 pub mod gliederung;
+pub mod projekt;
 pub mod synctex;
 pub mod vorlagen;
 
+pub use compiler::{
+    build_ordner, compiler_argumente, compiler_status, kompilieren, projekt_id, pruefe_hauptdatei,
+    synctex_datei, synctex_rueckwaerts, synctex_vorwaerts, CompilerArt, CompilerInfo,
+    CompilerStatus, KompilierErgebnis, KompilierOptionen, KompilierStatus, KEIN_COMPILER_MELDUNG,
+    STANDARD_TIMEOUT,
+};
 pub use gliederung::{gliederung, log_parsen, Abschnitt, LogMeldung, LogSchwere};
+pub use projekt::{
+    pdf_exportieren, pfad_sicher_im_vault, projekt_anlegen, projekt_aufloesen, projekt_laden,
+    LatexProjekt, PdfExportErgebnis,
+};
 pub use synctex::{PdfStelle, QuellStelle, SyncTex};
 pub use vorlagen::{alle as alle_vorlagen, erzeugen as vorlage_erzeugen, Vorlage, VorlageArt};
