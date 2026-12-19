@@ -246,14 +246,23 @@
 }
 .latex-fehler li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s2);
+  gap: var(--s1) var(--s2);
+}
+.latex-fehler li > :first-child {
+  flex: 1 1 12rem;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 .latex-fehler-btn {
+  flex: 0 0 auto;
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
   font-size: var(--t-xs);
+  white-space: nowrap;
 }
 .latex-a4-vorschau {
   height: 100%;

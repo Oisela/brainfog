@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNachVerzoegerung } from "../../sync/SyncPopover";
 import { ARTEN } from "../abgleich";
 import { sortierenApi, type SortierRegel, type SortierenApi } from "./api";
@@ -14,25 +14,34 @@ export function RegelnListe({
   vault,
   api = sortierenApi,
   version = 0,
+  onAnzahl,
 }: {
   vault: string;
   api?: SortierenApi;
   /** Increment from parent after adding a rule so the list reloads. */
   version?: number;
+  /** Reports the active rule count once loaded, or `null` while loading or on error. */
+  onAnzahl?: (anzahl: number | null) => void;
 }) {
   const [stand, setStand] = useState<LadeStand>({ art: "laedt" });
   const [loeschtId, setLoeschtId] = useState<string | null>(null);
   const [aktionsFehler, setAktionsFehler] = useState<string | null>(null);
+  const onAnzahlRef = useRef(onAnzahl);
+  onAnzahlRef.current = onAnzahl;
   const zeigeLaden = useNachVerzoegerung(stand.art === "laedt", 200);
 
   const laden = useCallback(async () => {
     setStand({ art: "laedt" });
+    onAnzahlRef.current?.(null);
     setAktionsFehler(null);
     try {
       const alle = await api.regelnLaden(vault);
-      setStand({ art: "da", regeln: alle.filter((r) => r.aktiv) });
+      const regeln = alle.filter((r) => r.aktiv);
+      setStand({ art: "da", regeln });
+      onAnzahlRef.current?.(regeln.length);
     } catch (e) {
       setStand({ art: "fehler", text: e instanceof Error ? e.message : String(e) });
+      onAnzahlRef.current?.(null);
     }
   }, [api, vault]);
 

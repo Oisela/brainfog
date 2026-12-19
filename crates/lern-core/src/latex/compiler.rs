@@ -534,12 +534,41 @@ pub(crate) fn kompilieren_mit_env(
     cmd.args(compiler_argumente(compiler_art, &build_dir, &haupt_norm));
     ohne_konsole(&mut cmd);
 
-    let lauf = prozess_ausfuehren(
+    let mut lauf = prozess_ausfuehren(
         cmd,
         optionen.timeout,
         optionen.abbruch.as_deref(),
         MAX_LOG_BYTES,
     )?;
+    // latexmk caches prior failures in `.fdb_latexmk` and skips pdflatex without writing a fresh
+    // `.log`; drop the cache and retry once so the real TeX error is reported.
+    const LATEXMK_CACHE_FEHLER: &str = "gave an error in previous invocation of latexmk";
+    let abgebrochen_flag = optionen
+        .abbruch
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Relaxed));
+    if compiler_art == CompilerArt::Latexmk
+        && !lauf.erfolgreich
+        && !lauf.abgebrochen
+        && !lauf.zeitueberschreitung
+        && !abgebrochen_flag
+        && (lauf.stdout.contains(LATEXMK_CACHE_FEHLER)
+            || lauf.stderr.contains(LATEXMK_CACHE_FEHLER))
+    {
+        let _ = std::fs::remove_file(build_dir.join(format!("{stem}.fdb_latexmk")));
+        let _ = std::fs::remove_file(&log_pfad);
+        if let Some(rest) = optionen
+            .timeout
+            .checked_sub(start.elapsed())
+            .filter(|d| !d.is_zero())
+        {
+            let mut retry_cmd = Command::new(&compiler_pfad);
+            retry_cmd.current_dir(&projekt_canon);
+            retry_cmd.args(compiler_argumente(compiler_art, &build_dir, &haupt_norm));
+            ohne_konsole(&mut retry_cmd);
+            lauf = prozess_ausfuehren(retry_cmd, rest, optionen.abbruch.as_deref(), MAX_LOG_BYTES)?;
+        }
+    }
     let dauer_ms = start.elapsed().as_millis() as u64;
 
     let datei_log = if lauf.abgebrochen || lauf.zeitueberschreitung {
@@ -714,28 +743,47 @@ fn fallback_fehler_text(roh_log: &str, exit_code: Option<i32>, erfolgreich: bool
             || klein.starts_with("running '")
             || klein.starts_with("latexmk: sometimes")
             || klein.starts_with("latexmk: errors, so i did not complete")
+            || klein.starts_with("collected error summary")
+            || klein.starts_with("refer to '")
+            || klein.contains("to try to force complete processing")
+            || klein.contains("correct the file(s) that caused")
+            || klein.contains("rerun latexmk")
+            || klein.contains("clean out generated files before rerunning")
             || klein == "file:line:error style messages enabled."
             || klein == "%&-line parsing enabled."
             || klein.starts_with("package: infwarerr")
             || klein == "entering extended mode"
             || (klein.starts_with("this is ") && klein.contains("version "))
     };
+    let mut gefiltert = Vec::new();
+    let mut in_sometimes = false;
+    for roh in roh_log.lines() {
+        let klein_roh = roh.to_ascii_lowercase();
+        let klein = klein_roh.trim();
+        if klein.starts_with("latexmk: sometimes") {
+            in_sometimes = true;
+            continue;
+        }
+        if in_sometimes {
+            if !klein.is_empty() && (roh.starts_with(' ') || roh.starts_with('\t')) {
+                continue;
+            }
+            in_sometimes = false;
+        }
+        if !ist_rauschen(klein) {
+            gefiltert.push(roh.trim());
+        }
+    }
     // Search from the end because TeX and latexmk print the actual failure near the tail.
-    let treffer = roh_log
-        .lines()
+    let treffer = gefiltert
+        .iter()
         .rev()
-        .map(str::trim)
+        .copied()
         .find(|l| {
             let klein = l.to_ascii_lowercase();
-            !ist_rauschen(&klein) && HINWEISE.iter().any(|h| klein.contains(h))
+            HINWEISE.iter().any(|h| klein.contains(h))
         })
-        .or_else(|| {
-            roh_log
-                .lines()
-                .rev()
-                .map(str::trim)
-                .find(|l| !ist_rauschen(&l.to_ascii_lowercase()))
-        });
+        .or_else(|| gefiltert.last().copied());
     match treffer {
         Some(zeile) if zeile.chars().count() > 240 => {
             let kurz: String = zeile.chars().take(240).collect();
@@ -1829,6 +1877,113 @@ pdflatex: earlier error detail
         assert_eq!(
             fallback_fehler_text(two_errors, Some(1), false),
             "==> Fatal error occurred, no output PDF file produced!"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn latexmk_retries_without_fdb_cache_and_reports_real_error_instead_of_boilerplate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        let projekt = tmp.path().join("notizen").join("broken-retry");
+        std::fs::create_dir_all(&projekt).unwrap();
+        std::fs::write(
+            projekt.join("broken.tex"),
+            "\\documentclass{article}\n\\begin{document}\nHallo\n\\unbekannterBefehl{x}\n\\end{document}\n",
+        )
+        .unwrap();
+
+        let id = projekt_id(&projekt);
+        let build = build_ordner(&vault, &id).unwrap();
+        std::fs::create_dir_all(&build).unwrap();
+        // Simulate a cached failure left behind by an earlier latexmk invocation.
+        std::fs::write(build.join("broken.fdb_latexmk"), "stale failure cache\n").unwrap();
+
+        let bin = tempfile::tempdir().unwrap();
+        schreibe_fake_binary(
+            bin.path(),
+            "latexmk",
+            "#!/bin/sh\n\
+             outdir=\"\"\n\
+             for a in \"$@\"; do\n\
+               case \"$a\" in -outdir=*) outdir=\"${a#-outdir=}\";; esac\n\
+             done\n\
+             if [ -f \"$outdir/broken.fdb_latexmk\" ]; then\n\
+               echo \"Latexmk: Nothing to do for 'broken.tex'.\"\n\
+               echo \"Collected error summary (may duplicate other messages):\"\n\
+               echo \"  pdflatex: gave an error in previous invocation of latexmk.\"\n\
+               printf 'Latexmk: Sometimes, the -f option can be used to get latexmk\\n  to try to force complete processing.\\n  But normally, you will need to correct the file(s) that caused the\\n  error, and then rerun latexmk.\\n  In some cases, it is best to clean out generated files before rerunning\\n  latexmk after you'\\''ve corrected the files.\\n' >&2\n\
+               exit 12\n\
+             fi\n\
+             printf './broken.tex:4: Undefined control sequence.\\nl.4 \\\\unbekannterBefehl\\n                      {x}\\n./broken.tex:4:  ==> Fatal error occurred, no output PDF file produced!\\n' > \"$outdir/broken.log\"\n\
+             printf './broken.tex:4: Undefined control sequence.\\nl.4 \\\\unbekannterBefehl\\n                      {x}\\n' \n\
+             printf 'Latexmk: Sometimes, the -f option can be used to get latexmk\\n  to try to force complete processing.\\n  But normally, you will need to correct the file(s) that caused the\\n  error, and then rerun latexmk.\\n' >&2\n\
+             exit 12\n",
+        );
+
+        let opt = KompilierOptionen {
+            compiler: Some(CompilerArt::Latexmk),
+            ..Default::default()
+        };
+        let erg = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "broken.tex",
+            &opt,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(erg.status, KompilierStatus::Fehler);
+        assert!(
+            erg.meldungen.iter().any(|m| m.schwere == LogSchwere::Fehler
+                && m.datei.as_deref() == Some("broken.tex")
+                && m.zeile == Some(4)
+                && m.text == "Undefined control sequence."),
+            "{:?}",
+            erg.meldungen
+        );
+        assert!(
+            !erg.meldungen
+                .iter()
+                .any(|m| m.text.contains("error, and then rerun latexmk")),
+            "{:?}",
+            erg.meldungen
+        );
+    }
+
+    #[test]
+    fn fallback_skips_latexmk_sometimes_rerun_boilerplate() {
+        let stderr_block = "\
+Collected error summary (may duplicate other messages):
+  pdflatex: gave an error in previous invocation of latexmk.
+Latexmk: Sometimes, the -f option can be used to get latexmk
+  to try to force complete processing.
+  But normally, you will need to correct the file(s) that caused the
+  error, and then rerun latexmk.
+  In some cases, it is best to clean out generated files before rerunning
+  latexmk after you've corrected the files.
+";
+        assert_eq!(
+            fallback_fehler_text(stderr_block, Some(12), false),
+            "pdflatex: gave an error in previous invocation of latexmk."
+        );
+
+        let boilerplate_only = "\
+Latexmk: Sometimes, the -f option can be used to get latexmk
+  to try to force complete processing.
+  But normally, you will need to correct the file(s) that caused the
+  error, and then rerun latexmk.
+  In some cases, it is best to clean out generated files before rerunning
+  latexmk after you've corrected the files.
+";
+        assert_eq!(
+            fallback_fehler_text(boilerplate_only, Some(12), false),
+            "Kompilieren fehlgeschlagen (Exit-Code 12)."
+        );
+
+        assert_eq!(
+            fallback_fehler_text("error, and then rerun latexmk.\n", Some(12), false),
+            "Kompilieren fehlgeschlagen (Exit-Code 12)."
         );
     }
 }

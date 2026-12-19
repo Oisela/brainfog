@@ -78,6 +78,7 @@ export function AufraeumAnsicht({
   const [regelEntwurf, setRegelEntwurf] = useState<RegelEntwurf | null>(null);
   const [regelHinweis, setRegelHinweis] = useState<string | null>(null);
   const [regelnVersion, setRegelnVersion] = useState(0);
+  const [regelnAnzahl, setRegelnAnzahl] = useState<number | null>(null);
   const zeigeLaden = useNachVerzoegerung(laedt || arbeitet, 200);
 
   const uebernehmePlan = useCallback((p: Sortierplan | null) => {
@@ -325,7 +326,11 @@ export function AufraeumAnsicht({
         <div className="sortieren-leer">
           <p className="gedaempft">
             {vorschlagGelaufen ? (
-              "Keine unsortierten Dateien in diesem Ordner."
+              regelnAnzahl === 0 ? (
+                "Keine Sortier-Regeln vorhanden. Lege erst eine Sortier-Regel an, bevor Dateien automatisch zugeordnet werden."
+              ) : (
+                "Keine unsortierten Dateien in diesem Ordner."
+              )
             ) : (
               <>
                 Keine offenen Sortier-Vorschläge. Starte oben mit „Vorschlag erstellen“, um{" "}
@@ -510,7 +515,12 @@ export function AufraeumAnsicht({
         </>
       )}
 
-      <RegelnListe vault={vault} api={api} version={regelnVersion} />
+      <RegelnListe
+        vault={vault}
+        api={api}
+        version={regelnVersion}
+        onAnzahl={setRegelnAnzahl}
+      />
     </div>
   );
 }
