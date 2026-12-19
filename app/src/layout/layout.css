@@ -321,16 +321,33 @@ body:has(.testvault-streifen) .live-marke {
 }
 /* The sign of the automatic sync (SyncZeichen.tsx), beside the version in the header: a dot and a few words,
    quiet unless something needs the learner (a conflict, an error). */
+.sync-zeichen-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
 .sync-zeichen {
   display: flex;
   align-items: center;
   gap: var(--s2);
   margin: var(--s2) 0 0;
   padding: 0 var(--s2);
+  min-width: 24px;
+  min-height: 24px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
   color: var(--muted);
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
-  min-width: 0;
+}
+.sync-zeichen:hover {
+  background: var(--faint);
+}
+.sync-zeichen.offen .sync-punkt {
+  fill: none;
+  stroke: var(--status-offen);
+  stroke-width: 1.5;
 }
 .sync-text {
   overflow: hidden;
@@ -339,26 +356,27 @@ body:has(.testvault-streifen) .live-marke {
 }
 .sync-punkt {
   flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--status-geloest);
+  width: 9px;
+  height: 9px;
+  color: var(--status-geloest);
+  fill: currentColor;
+  stroke: none;
 }
 .sync-zeichen.laeuft .sync-punkt {
-  background: var(--status-laeuft);
+  fill: var(--status-laeuft);
   animation: sync-puls 1.2s ease-in-out infinite;
 }
 .sync-zeichen.warnung {
   color: var(--status-hilfe);
 }
 .sync-zeichen.warnung .sync-punkt {
-  background: var(--status-hilfe);
+  fill: var(--status-hilfe);
 }
 .sync-zeichen.fehler {
   color: var(--status-fehler);
 }
 .sync-zeichen.fehler .sync-punkt {
-  background: var(--status-fehler);
+  fill: var(--status-fehler);
 }
 @keyframes sync-puls {
   50% {

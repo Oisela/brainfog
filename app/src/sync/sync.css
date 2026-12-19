@@ -1,0 +1,308 @@
+/* Sync v2 UI (DESIGN.md tokens only; zero raw colors, spacing, font sizes or z-index). */
+
+.sync-popover {
+  /* Portalled to document.body and positioned with viewport coords from getBoundingClientRect(). */
+  position: fixed;
+  z-index: var(--z-schwebend);
+  isolation: isolate;
+  transform: translateZ(0);
+  width: min(360px, calc(100vw - var(--s8)));
+  max-height: min(70vh, 520px);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  box-shadow: var(--schatten-menue);
+  padding: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.sync-popover-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.sync-popover-titel {
+  font-size: var(--t-m);
+  line-height: var(--lh-m);
+  font-weight: 600;
+  min-width: 0;
+}
+
+.sync-dateiliste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s2);
+}
+
+.sync-datei {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-width: 0;
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+}
+
+.sync-datei-pfad {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-datei-aktion {
+  flex: none;
+  color: var(--muted);
+}
+
+.sync-fortschritt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.sync-fortschritt-bahn {
+  height: var(--s2);
+  border-radius: var(--r-xs);
+  background: var(--faint);
+  border: 1px solid var(--rule);
+  overflow: hidden;
+}
+
+.sync-fortschritt-fuellung {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease-out;
+}
+
+.sync-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+}
+
+/* ---- SyncAssistent & KonfliktDialog (inside design/Dialog.tsx) ---- */
+
+.sync-dialog {
+  width: min(640px, calc(100vw - 2 * var(--s4)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  scrollbar-gutter: stable;
+}
+
+.sync-dialog-breit {
+  width: min(880px, calc(100vw - 2 * var(--s4)));
+}
+
+.sync-dialog-kopf {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: var(--s2);
+}
+
+.sync-schritte {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: var(--s2);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+}
+
+.sync-schritt-aktiv {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.sync-feld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.sync-feld > label {
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  font-weight: 500;
+}
+
+.sync-raster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--s3);
+}
+
+.sync-hinweis {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  padding: var(--s2) var(--s3);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  color: var(--ink);
+}
+
+.sync-schluessel-box {
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  padding: var(--s2) var(--s3);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.sync-dialog-fuss {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s2);
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s3);
+}
+
+/* ---- Ziel-Wahl Karten in SyncAssistent ---- */
+
+.sync-ziel-liste {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--s3);
+}
+
+.sync-ziel-knopf {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s1);
+  padding: var(--s3);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  min-height: 0;
+}
+
+.sync-ziel-knopf[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ---- KonfliktDialog ---- */
+
+.konflikt-vergleich {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.konflikt-spalte {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.konflikt-spalte-kopf {
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  font-weight: 600;
+  background: var(--sheet);
+}
+
+.konflikt-text {
+  margin: 0;
+  padding: var(--s3);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  line-height: var(--lh-s);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+.konflikt-bloecke {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.konflikt-block {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  background: var(--sheet);
+}
+
+/* ---- SyncEinstellungen ---- */
+
+.sync-info-liste {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(140px, auto) 1fr;
+  gap: var(--s1) var(--s3);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  min-width: 0;
+}
+
+.sync-info-liste dt {
+  color: var(--muted);
+}
+
+.sync-info-liste dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sync-selektiv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s3);
+}
+
+.sync-trennen-box {
+  border: 1px solid var(--bad);
+  border-radius: var(--r-sm);
+  padding: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}

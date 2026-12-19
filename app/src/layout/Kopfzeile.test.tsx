@@ -393,6 +393,17 @@ describe("Kopfzeile", () => {
     expect(document.activeElement).not.toBe(k);
   });
 
+  it("renders SyncZeichen with an SVG dot and portals SyncPopover to document.body", async () => {
+    await zeige("heute");
+    const syncKnopf = ziel.querySelector<HTMLButtonElement>('[data-testid="sync-zeichen"]')!;
+    expect(syncKnopf.querySelector("svg.sync-punkt")).not.toBeNull();
+    await act(async () => syncKnopf.click());
+    const popover = document.body.querySelector<HTMLElement>('[data-testid="sync-popover"]')!;
+    expect(popover).not.toBeNull();
+    expect(ziel.querySelector("header")?.contains(popover)).toBe(false);
+    expect(popover.parentElement).toBe(document.body);
+  });
+
   it("drops focus after mouse click on Wiederholen, Schluss für heute and Tafel schließen so Space belongs to the view (#1709)", async () => {
     await zeige("heute");
     await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));

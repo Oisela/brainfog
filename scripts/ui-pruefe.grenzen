@@ -18,4 +18,5 @@ transition_all=0
 # 14: Update-Pop-up-Vorschau-Dialog (einstellungen/update-popup.css .upv-backdrop, CW-1) legt sich vollflächig über das Fenster
 # 15–18: Werkstatt-Vollbild-Overlays & Modal-Backdrop (gehirn/werkstatt/cortex-werkstatt.css: .cw-wb-vollbild, .cw-c3d-fs-portal, .cw-c3d-modal-backdrop, .cw-hflow-fs-portal, CW-4)
 # 19–22: DEV-only DevPfade-Highlight & Antwort-Dialog (dev/dev-pfade.css, nur im Entwicklermodus, nicht im Release)
-position_fixed=22
+# 23: Portaliertes Sync-Status-Popover (sync/sync.css .sync-popover, Y3) folgt dem Kopfzeilen-Knopf in Fensterkoordinaten
+position_fixed=23

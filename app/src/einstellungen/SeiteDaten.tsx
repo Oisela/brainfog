@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
+import { SyncEinstellungen } from "../sync/SyncEinstellungen";
 import UpdateBereich from "../update/UpdateBereich";
 import { UpdateKnopf } from "../update/UpdateHinweis";
 import { useVault } from "../vault";
@@ -309,6 +310,7 @@ export function SeiteDaten() {
         {fehler && <p className="fehler klein">{fehler}</p>}
       </section>
       <BackupAbschnitt />
+      <SyncEinstellungen />
       <SyncAbschnitt />
       <UpdateAbschnitt />
     </>
