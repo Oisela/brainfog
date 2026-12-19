@@ -87,14 +87,8 @@ pub fn offen(vault: &Vault, prozess: &str, jetzt: DateTime<FixedOffset>) -> Resu
                 s(e, "brett"),
                 s(e, "t").and_then(|t| DateTime::parse_from_rfc3339(t).ok()),
             ) {
-                letzter_block
-                    .entry(brett.into())
-                    .and_modify(|alt| {
-                        if t > *alt {
-                            *alt = t;
-                        }
-                    })
-                    .or_insert(t);
+                let e = letzter_block.entry(brett.into()).or_insert(t);
+                *e = (*e).max(t);
             }
             continue;
         }
@@ -140,17 +134,17 @@ pub fn offen(vault: &Vault, prozess: &str, jetzt: DateTime<FixedOffset>) -> Resu
     }
     Ok(offene
         .into_values()
-        .filter(|(h, _, jung, _)| {
+        .filter(|(h, p, jung, _)| {
             if !*jung {
                 return false;
             }
-            // A ready halt without a newer wb_block on a board that already has one has nothing to hold.
-            if h.art == Art::Bereit {
+            // A ready, failed, or interrupted halt without a newer wb_block on a board that already has one has nothing to hold.
+            if h.art != Art::Laeuft || p != prozess {
                 if let (Some(&block_t), Ok(seit)) = (
                     letzter_block.get(&h.brett),
                     DateTime::parse_from_rfc3339(&h.seit),
                 ) {
-                    if block_t.timestamp() < seit.timestamp() {
+                    if block_t < seit {
                         return false;
                     }
                 }
@@ -293,5 +287,61 @@ mod tests {
         .unwrap();
         let h = offen(&v, "p2", um(5)).unwrap().unwrap();
         assert_eq!((h.id.as_str(), h.art), (halt.as_str(), Art::Bereit));
+    }
+
+    #[test]
+    fn interrupted_and_failed_halts_without_newer_wb_block_do_not_hold_existing_block() {
+        let (_d, v) = vault();
+        let block = Id::new().to_string();
+        let halt = Id::new().to_string();
+        schreibe(
+            &v,
+            zeile(json!({
+                "art": "wb_block",
+                "brett": "B1",
+                "block": block,
+                "kacheln": [],
+                "schritte": []
+            })),
+            um(2),
+        )
+        .unwrap();
+        // Same second, strictly before `seit`: must not count as a newer wb_block.
+        beginne(
+            &v,
+            &halt,
+            "B1",
+            "p1",
+            um(2) + Duration::milliseconds(500),
+            um(2) + Duration::milliseconds(500),
+        )
+        .unwrap();
+        // Still running in the same process stays visible.
+        assert_eq!(offen(&v, "p1", um(3)).unwrap().unwrap().art, Art::Laeuft);
+        // After restart (different process) without a newer wb_block, it must not hide the old block.
+        assert_eq!(offen(&v, "p2", um(3)).unwrap(), None);
+
+        // A failed halt without a newer wb_block must not hide the old block either.
+        ende(&v, &halt, Some("Kein Netz."), um(4)).unwrap();
+        assert_eq!(offen(&v, "p2", um(5)).unwrap(), None);
+
+        // With a newer wb_block after `seit`, an interrupted halt still comes back.
+        let halt2 = Id::new().to_string();
+        beginne(&v, &halt2, "B1", "p1", um(6), um(6)).unwrap();
+        let newer = Id::new().to_string();
+        schreibe(
+            &v,
+            zeile(json!({
+                "art": "wb_block",
+                "brett": "B1",
+                "block": newer,
+                "kacheln": [],
+                "schritte": []
+            })),
+            um(7),
+        )
+        .unwrap();
+        let h = offen(&v, "p2", um(8)).unwrap().unwrap();
+        assert_eq!((h.id.as_str(), h.art), (halt2.as_str(), Art::Unterbrochen));
     }
 }

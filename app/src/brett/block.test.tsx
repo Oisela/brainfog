@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import type { BrettApi } from "./api";
+import type { BrettApi, BrettEreignis } from "./api";
 import { falscheAntworten, imBlock, lesezeit, letzterBlock, mausStelle, nachsehen, offeneFrage, offenesGespraech, stelleKiste, zeichenBleiben } from "./block";
 import { chat, meldeSprecher, spricht } from "./chat";
 import { BrettAbspielen, gespielteBloecke } from "./BrettAbspielen";
@@ -1213,5 +1213,48 @@ describe("Skizze und alle Elemente nach wb_unterbrochen und Wiederöffnen", () =
     expect(ids()).toEqual(["P1", "P2", "T1", "T2", "T3", "F1", "R1", "R2"]);
     expect(box.querySelectorAll(".brett-skizze")).toHaveLength(1);
     expect([...box.querySelectorAll<HTMLElement>(".brett-welt > [data-titel]")].map((n) => n.dataset.titel)).not.toContain("Merksatz");
+  });
+
+  it("does not hold a finished but unconfirmed block during a long free question, and lifts the guard after wb_weiter", async () => {
+    let beiVerlauf: (() => void) | null = null;
+    let verlauf: BrettEreignis[] = [
+      { art: "wb_block", brett: "BP", block: "BLP", kacheln: PENDEL_BLOCK.kacheln, schritte: PENDEL_BLOCK.schritte },
+      { art: "wb_frage", brett: "BP", frage: "Q1", form: "kontrollfrage", text: "Frage?", optionen: [] },
+    ];
+    const api = {
+      liste: async () => [],
+      lesen: async () => PENDEL_STAND,
+      anlegen: async () => ({ id: "BP", titel: "Pendel", ordner: "bretter/bp" }),
+      anhaengen: async () => PENDEL_STAND,
+      wache: async () => {},
+      bei: async () => () => {},
+      verlauf: async () => verlauf,
+      beiVerlauf: async (cb: () => void) => {
+        beiVerlauf = cb;
+        return () => {};
+      },
+    } satisfies BrettApi;
+    const ids = () => [...box.querySelectorAll<HTMLElement>(".brett-welt > [data-id]")].map((n) => n.dataset.id);
+    await act(async () => root.render(<BrettFenster id="BP" api={api} />));
+    for (let i = 0; i < 6; i++) await vor(Math.max(lesezeit("Gleichung.", 1), FORMEL_DAUER) + 50);
+    // Block finished playing and waits for "Weiter" (spielt is already null, wb_weiter not written yet).
+    expect(chat.zustand().spielt).toBeNull();
+    expect(ids()).toEqual(["P1", "P2", "T1", "T2", "T3", "F1", "R1", "R2"]);
+
+    halten.beginne(1, "BP", () => {}, true);
+    await vor(LANG_AB_MS + 100);
+    expect(halten.haelt("BP")).toBe(false);
+    expect(halten.zustand()).toBeNull();
+    expect(ids()).toEqual(["P1", "P2", "T1", "T2", "T3", "F1", "R1", "R2"]);
+    expect(box.querySelectorAll(".brett-skizze")).toHaveLength(1);
+    await act(async () => halten.ende(1));
+
+    // Once wb_weiter confirms the block, BG1 works again for a free big question on this board.
+    verlauf = [...verlauf, { art: "wb_weiter", brett: "BP", block: "BLP" }];
+    await act(async () => beiVerlauf?.());
+    halten.beginne(2, "BP", () => {}, true);
+    await vor(LANG_AB_MS + 100);
+    expect(halten.haelt("BP")).toBe(true);
+    await act(async () => halten.ende(2));
   });
 });

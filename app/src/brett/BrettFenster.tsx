@@ -4,6 +4,7 @@ import { tauriBrettApi, useBrett, type BrettApi, type BrettEreignis } from "./ap
 import { abgehakt, letzterBlock, offeneFrage, teileDerKacheln } from "./block";
 import { BrettAbspielen } from "./BrettAbspielen";
 import { chat } from "./chat";
+import { halten } from "./halten";
 import { AbgehaktKontext } from "./karten";
 import { plan } from "./lektion";
 import { zeigeBlockQuelle } from "./pdf-leiste";
@@ -63,6 +64,11 @@ export function BrettFenster({ id, api = tauriBrettApi }: { id: string; api?: Br
   // The log is read only when `sitzungen/` changed, not with each state (audit finding 5):
   // BrettAbspielen holds a block's tiles back until its line comes, and its line before its tiles.
   const [lage, setLage] = useState<{ id: string; block: Block | null; bestaetigt: boolean; aufBlatt?: boolean; teile?: Map<string, string>; haken?: Map<string, Set<number>> } | null>(null);
+  const offenerBlock = lage?.id === id && !!lage.block && !lage.bestaetigt;
+  useEffect(() => {
+    halten.blockOffen(id, offenerBlock);
+    return () => halten.blockOffen(id, false);
+  }, [id, offenerBlock]);
   useEffect(() => {
     let aus = false;
     // The same block keeps its object, so reading again does not start its step anew.
