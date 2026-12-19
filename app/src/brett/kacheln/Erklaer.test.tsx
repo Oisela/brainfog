@@ -539,6 +539,7 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
       // The tile mounts and signs on: it gets where the Drehbuch stands.
       await act(async () => root.render(<TafelKarte el={{ id: elemente[0].id as string, ziel: TAFEL }} style={{}} />));
       await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(ziel.querySelector(`[data-id="${elemente[0].id}"]`)?.getAttribute("aria-label")).toBe("Tafel-Kachel: Erklärung Gauß");
       expect(befehleAn()).toEqual([{ schritt: 1 }]);
       // T6k: one „Weiter“ is the whole tile: each sentence follows once the one before is said.
       await act(async () => vi.advanceTimersByTimeAsync(lesezeit("Eine Linie mit Ladung.", tempo.wert())));

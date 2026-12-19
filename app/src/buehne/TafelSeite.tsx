@@ -26,14 +26,14 @@ export function TafelSeite({ api = tauriTafelApi }: { api?: TafelApi }) {
 
   if (!t) {
     return (
-      <section className="applet-buehne" aria-label="Tafel">
-        <p className="gedaempft">Noch keine Tafel. Zeigt dir der Tutor eine, steht sie hier.</p>
+      <section className="applet-buehne" aria-label="Große Tafel (ganze Arbeitsfläche)">
+        <p className="gedaempft">Noch keine Tafel auf der Großen Tafel. Zeigt dir der Tutor eine, steht sie hier.</p>
         <Vorlagen api={api} offen />
       </section>
     );
   }
   return (
-    <section className="applet-buehne" aria-label="Tafel">
+    <section className="applet-buehne" aria-label="Große Tafel (ganze Arbeitsfläche)">
       <header className="applet-buehne-kopf">
         <h2>{t.titel}</h2>
         <div className="applet-buehne-knoepfe tafel-blaettern">

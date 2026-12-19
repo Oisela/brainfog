@@ -5,7 +5,7 @@
     { "id": "gehirn", "titel": "Gehirn", "kuerzel": "Strg+3", "ansicht": "gehirn", "bereich": "lernen" },
     { "id": "faecher", "titel": "Cortex", "kuerzel": "Strg+4", "ansicht": "faecher", "bereich": "lernen" },
     { "id": "dateien", "titel": "Dateien", "kuerzel": "Strg+5", "ansicht": "dateien", "bereich": "lernen" },
-    { "id": "tafel", "titel": "Tafel", "ansicht": "tafel", "bereich": "lernen" },
+    { "id": "tafel", "titel": "Große Tafel", "ansicht": "tafel", "bereich": "lernen" },
     { "id": "einstellungen", "titel": "Einstellungen", "symbol": "einstellungen", "kuerzel": "Strg+,", "ansicht": "einstellungen", "bereich": "werkstatt" }
   ],
   "extra": [

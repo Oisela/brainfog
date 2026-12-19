@@ -41,13 +41,15 @@ describe("TafelSeite", () => {
 
   it("says that no tafel came yet", async () => {
     await zeige();
-    expect(ziel.textContent).toContain("Noch keine Tafel");
+    expect(ziel.querySelector("section")?.getAttribute("aria-label")).toBe("Große Tafel (ganze Arbeitsfläche)");
+    expect(ziel.textContent).toContain("Noch keine Tafel auf der Großen Tafel");
     expect(appZustand().buehne).toBeNull();
   });
 
   it("shows the newest tafel at once, reports it, and takes away the dot", async () => {
     tafelReiter.nimm(t("A", "Gitter"));
     await zeige();
+    expect(ziel.querySelector("section")?.getAttribute("aria-label")).toBe("Große Tafel (ganze Arbeitsfläche)");
     expect(tafelReiter.stand().neu).toBe(false);
     expect(ziel.querySelector("h2")?.textContent).toBe("Gitter");
     expect(rahmen()).toBe("A");
