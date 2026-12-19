@@ -151,14 +151,17 @@ pub fn log_parsen(log: &str) -> Vec<LogMeldung> {
         if let Some(msg) = z.strip_prefix("! ") {
             let mut zeile_nr = None;
             let mut j = i + 1;
-            while j < zeilen.len() && j <= i + 6 {
+            while j < zeilen.len() && j <= i + 20 {
                 let folge = zeilen[j].trim_end_matches('\r');
                 if let Some(rest) = folge.strip_prefix("l.") {
                     let num: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
                     zeile_nr = num.parse::<u32>().ok();
                     break;
                 }
-                if folge.starts_with("! ") {
+                if folge.starts_with("! ")
+                    || parse_file_line_error(folge.strip_prefix("error: ").unwrap_or(folge))
+                        .is_some()
+                {
                     break;
                 }
                 j += 1;
@@ -475,5 +478,75 @@ note: main.tex:12: see previous message
         assert_eq!(m[4].datei.as_deref(), Some("Labor Protokoll 1/main.tex"));
         assert_eq!(m[4].zeile, Some(18));
         assert_eq!(m[4].text, "Deprecated command.");
+    }
+
+    #[test]
+    fn log_parser_handles_real_pdflatex_and_latexmk_undefined_control_sequence() {
+        let pdflatex_fle = "\
+This is pdfTeX, Version 3.141592653-2.6-1.40.28 (TeX Live 2025/Debian) (preloaded format=pdflatex)
+(./broken.tex
+(/usr/share/texlive/texmf-dist/tex/latex/base/article.cls)
+./broken.tex:5: Undefined control sequence.
+l.5 \\unbekannterBefehl
+                      {x}
+./broken.tex:5:  ==> Fatal error occurred, no output PDF file produced!
+Latexmk: Errors, so I did not complete making targets
+";
+        let m_fle = log_parsen(pdflatex_fle);
+        assert!(
+            m_fle.iter().any(|m| m.schwere == LogSchwere::Fehler
+                && m.datei.as_deref() == Some("broken.tex")
+                && m.zeile == Some(5)
+                && m.text == "Undefined control sequence."),
+            "{m_fle:?}"
+        );
+
+        let pdflatex_classic = "\
+(./broken.tex
+! Undefined control sequence.
+<recently read> \\unbekannterBefehl
+                                   
+l.5 \\unbekannterBefehl
+                      {x}
+";
+        let m_classic = log_parsen(pdflatex_classic);
+        assert_eq!(m_classic.len(), 1, "{m_classic:?}");
+        assert_eq!(m_classic[0].schwere, LogSchwere::Fehler);
+        assert_eq!(m_classic[0].datei.as_deref(), Some("broken.tex"));
+        assert_eq!(m_classic[0].zeile, Some(5));
+        assert_eq!(m_classic[0].text, "Undefined control sequence.");
+    }
+
+    #[test]
+    fn log_parser_finds_line_number_across_long_trace_and_stops_at_next_error() {
+        let long_trace = "\
+(./broken.tex
+! Undefined control sequence.
+<argument> \\a
+<argument> \\b
+<argument> \\c
+<argument> \\d
+<argument> \\e
+<argument> \\f
+<argument> \\g
+l.19 \\kaputt
+            {x}
+";
+        let m = log_parsen(long_trace);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert_eq!(m[0].zeile, Some(19));
+        assert_eq!(m[0].datei.as_deref(), Some("broken.tex"));
+
+        // Must not borrow `l.3` belonging to the following file-line-error.
+        let getrennt = "\
+(./broken.tex
+! LaTeX Error: File `fehlt.sty' not found.
+./broken.tex:3: Emergency stop.
+l.3 \\begin
+";
+        let m2 = log_parsen(getrennt);
+        assert_eq!(m2.len(), 2, "{m2:?}");
+        assert_eq!(m2[0].zeile, None);
+        assert_eq!(m2[1].zeile, Some(3));
     }
 }

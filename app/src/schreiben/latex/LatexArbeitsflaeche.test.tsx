@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { EditorView } from "@codemirror/view";
 import { createRoot, type Root } from "react-dom/client";
@@ -284,5 +285,78 @@ describe("LatexArbeitsflaeche", () => {
     await act(async () => knopf("PDF exportieren")!.click());
     expect(api.exportieren).toHaveBeenCalledWith("/uni/Labor/Pendel/main.tex", "main.tex", "/uni/Labor/Pendel/main.pdf");
     expect(el.textContent).toContain("main.pdf");
+  });
+
+  it("opens the console with a fallback error when a build fails with 0 parsed errors (#2484)", async () => {
+    const api = latex({
+      kompilieren: vi.fn(async () =>
+        ergebnis({
+          status: "fehler",
+          ok: false,
+          meldungen: [],
+          fehler_anzahl: 0,
+          hinweis: "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.",
+          roh_log: "pdflatex: returned 1",
+        }),
+      ),
+    });
+    await zeige(api);
+    await taste("Enter");
+    await warte(0);
+    expect(knopf("1 Fehler")).toBeDefined();
+    expect(el.textContent).not.toContain("0 Fehler · 0 Warnungen");
+    expect(el.textContent).not.toContain("Keine Meldungen.");
+    expect(el.textContent).toContain("Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.");
+    await act(async () => knopf("Fehler an Tutor fragen")!.click());
+    const vorlage = String(tutor.legeVor.mock.calls[0][0]);
+    expect(vorlage).toContain("Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.");
+    expect(vorlage).not.toContain("Zeile 1");
+  });
+
+  it("opens the console with an error message when kompilieren throws", async () => {
+    const api = latex({
+      kompilieren: vi.fn(async () => {
+        throw new Error("Compiler abgestürzt.");
+      }),
+    });
+    await zeige(api);
+    await taste("Enter");
+    await warte(0);
+    expect(knopf("1 Fehler")).toBeDefined();
+    expect(el.textContent).toContain("Compiler abgestürzt.");
+    expect(el.textContent).not.toContain("Keine Meldungen.");
+  });
+
+  it("allows CoachZeile inside .latex-coach to wrap cleanly without clipping or overlap (#2482)", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = ["../../design/tokens.css", "../../design/base.css", "../schreiben.css", "./latex.css"]
+      .map((p) => readFileSync(new URL(p, import.meta.url), "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    try {
+      await zeige(latex());
+      const flaeche = el.querySelector<HTMLElement>(".latex-flaeche")!;
+      const huelle = el.querySelector<HTMLElement>(".latex-coach")!;
+      const zeile = huelle.querySelector<HTMLElement>(".coach-zeile")!;
+      const teile = [...huelle.querySelectorAll<HTMLElement>(".coach-teil")];
+      const legende = huelle.querySelector<HTMLElement>(".coach-legende")!;
+      const meldung = huelle.querySelector<HTMLElement>(".coach-meldung")!;
+      expect(getComputedStyle(flaeche).minWidth).toMatch(/^0(px)?$/);
+      expect(getComputedStyle(huelle).minWidth).toMatch(/^0(px)?$/);
+      expect(getComputedStyle(zeile).flexWrap).toBe("wrap");
+      expect(getComputedStyle(zeile).minWidth).toMatch(/^0(px)?$/);
+      expect(teile.length).toBeGreaterThanOrEqual(2);
+      for (const teil of teile) {
+        expect(getComputedStyle(teil).flexWrap).toBe("wrap");
+        expect(getComputedStyle(teil).minWidth).toMatch(/^0(px)?$/);
+        expect(getComputedStyle(teil).width).toBe("auto");
+        expect(getComputedStyle(teil).overflow).not.toBe("hidden");
+      }
+      expect(getComputedStyle(legende).flexWrap).toBe("wrap");
+      expect(getComputedStyle(legende).minWidth).toMatch(/^0(px)?$/);
+      expect(getComputedStyle(meldung).overflow).not.toBe("hidden");
+    } finally {
+      stil.remove();
+    }
   });
 });
