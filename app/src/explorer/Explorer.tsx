@@ -27,6 +27,7 @@ import { LektionDatei } from "./LektionDatei";
 import { CortexEinrichten } from "./CortexEinrichten";
 import { KontextMenue } from "./KontextMenue";
 import { MdDatei } from "./MdDatei";
+import { AufraeumAnsicht } from "./sortieren/AufraeumAnsicht";
 import { latexApi, type VorlageArt } from "../schreiben/latex/api";
 import { LatexArbeitsflaeche } from "../schreiben/latex/LatexArbeitsflaeche";
 import { LatexLeer, LatexNeuDialog } from "../schreiben/latex/LatexNeuDialog";
@@ -204,6 +205,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [einrichten, setEinrichten] = useState<Ort | null>(null);
   // L3: the folder a new LaTeX project is being made in.
   const [latexNeu, setLatexNeu] = useState<Ort | null>(null);
+  // D2: the folder currently open in the cleanup view on the right.
+  const [aufraeumen, setAufraeumen] = useState<Ort | null>(null);
   // The file being renamed in the tree.
   const [umbenannt, setUmbenannt] = useState<string | null>(null);
   // The file dragged inside the tree, and the folder it would land in.
@@ -482,6 +485,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   }, [plus]);
 
   function oeffne(vault: string, datei: Datei) {
+    setAufraeumen(null);
     setOffen({ vault, datei });
     setAnzeigeFehler(null);
     setLadeFehler(null);
@@ -685,7 +689,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     setUeber(null);
   }
 
-  function oben(art: Neu["art"]) {
+  function zielOrt(): Ort | null {
     const hatVault = hier && vaults?.some((v) => v.id === hier.vault);
     const b = hatVault ? baeume[hier.vault] : undefined;
     const ordnerDa =
@@ -693,13 +697,17 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       (!hier.pfad ||
         b?.ordner.includes(hier.pfad) ||
         b?.dateien.some((d) => ordnerVon(d.pfad) === hier.pfad || d.pfad.startsWith(`${hier.pfad}/`)));
-    const ziel = ordnerDa
+    return ordnerDa
       ? hier
       : hatVault
         ? { vault: hier.vault, pfad: "" }
         : vaults?.[0]
           ? { vault: vaults[0].id, pfad: "" }
           : null;
+  }
+
+  function oben(art: Neu["art"]) {
+    const ziel = zielOrt();
     if (ziel) beginne({ ...ziel, art });
   }
 
@@ -979,6 +987,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           <button type="button" role="menuitem" onClick={tu(() => setLatexNeu(o))}>
             <SymbolBild name="text" /> {t("Neues LaTeX-Projekt", "New LaTeX project")}
           </button>
+          <button type="button" role="menuitem" onClick={tu(() => setAufraeumen(o))}>
+            <SymbolBild name="eingang" /> {t("Ordner einsortieren lassen", "Sort folder")}
+          </button>
           {/* NO6: only a top-level folder can be a Cortex; a folder inside one offers nothing here. */}
           {(kontext.lage?.ist_cortex || kontext.lage?.kann_cortex) && <hr />}
           {(kontext.lage?.ist_cortex || kontext.lage?.kann_cortex) &&
@@ -1061,6 +1072,19 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   }
 
   function rechts() {
+    if (aufraeumen) {
+      const vName = vaults?.find((v) => v.id === aufraeumen.vault)?.name ?? "";
+      return (
+        <AufraeumAnsicht
+          key={`${aufraeumen.vault}\0${aufraeumen.pfad}`}
+          vault={aufraeumen.vault}
+          vaultName={vName}
+          ordner={aufraeumen.pfad}
+          onGeaendert={() => void aktualisiereVault(aufraeumen.vault)}
+          onSchliessen={() => setAufraeumen(null)}
+        />
+      );
+    }
     if (!offen) {
       // L3, empty state: no `.tex` in any vault yet, and the way to the first project.
       const ohneTex =
@@ -1401,6 +1425,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           >
             <Zeichen name="abgleich" groesse={15} />
             {vorschlaege.length > 0 && <span className="explorer-punkt" data-testid="abgleich-punkt" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            className="explorer-aufraeumen-knopf"
+            disabled={!vaults?.length}
+            aria-pressed={Boolean(aufraeumen)}
+            onClick={() => {
+              const ziel = zielOrt();
+              if (ziel) setAufraeumen(aufraeumen ? null : ziel);
+            }}
+          >
+            {t("Aufräumen", "Clean up")}
           </button>
           {neuOffen && (
             <section

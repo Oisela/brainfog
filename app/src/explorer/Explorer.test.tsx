@@ -72,6 +72,21 @@ const latex = vi.hoisted(() => ({
 }));
 vi.mock("../schreiben/latex/api", async (original) => ({ ...(await original<object>()), ...latex }));
 
+// The file sorting commands of the core (D2).
+const sortieren = vi.hoisted(() => ({
+  sortierenApi: {
+    planLesen: vi.fn(async () => null),
+    planVerwerfen: vi.fn(async () => {}),
+    planErstellen: vi.fn(async () => ({ lauf_id: "l1", vault: "a", erstellt_am: "", eintraege: [] })),
+    anwenden: vi.fn(async () => ({ lauf_id: "l1", verschoben: 0, angelegte_ordner: [] })),
+    rueckgaengig: vi.fn(async () => ({ lauf_id: "l1", zurueckgeschoben: 0, entfernte_ordner: [] })),
+    regelnLaden: vi.fn(async () => []),
+    regelSpeichern: vi.fn(async () => ({ id: "r1", vault: "a", muster: "x", ziel_ordner: "", aktiv: true })),
+    regelLoeschen: vi.fn(async () => {}),
+  },
+}));
+vi.mock("./sortieren/api", async (original) => ({ ...(await original<object>()), ...sortieren }));
+
 let root: Root;
 let wurzel: HTMLElement;
 
@@ -755,7 +770,13 @@ describe("Explorer", () => {
     await render(a);
     const m = await rechtsklick("00_Inbox");
     expect(m.getAttribute("aria-label")).toBe("Menü für 00_Inbox");
-    expect([...m.querySelectorAll("[role=menuitem]")].map((b) => b.textContent?.trim())).toEqual(["Neue Notiz", "Neuer Ordner", "Neues LaTeX-Projekt", "Zum Cortex machen"]);
+    expect([...m.querySelectorAll("[role=menuitem]")].map((b) => b.textContent?.trim())).toEqual([
+      "Neue Notiz",
+      "Neuer Ordner",
+      "Neues LaTeX-Projekt",
+      "Ordner einsortieren lassen",
+      "Zum Cortex machen",
+    ]);
     await klick([...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")][1]);
     expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
     await tippeName("Blätter");
@@ -1809,5 +1830,23 @@ describe("Explorer", () => {
     expect(latex.latexApi.einlesen).toHaveBeenCalledWith("a");
     expect(latex.latexApi.laden).toHaveBeenCalledWith("/uni/00_Inbox/Pendel/main.tex");
     expect(document.body.querySelector(".latex-neu")).toBeNull();
+  });
+
+  it("opens the cleanup view from the top Aufräumen button and folder context menu (D2)", async () => {
+    const a = api();
+    await render(a);
+    await klick(knopf("Aufräumen"));
+    await warte(10);
+    expect(wurzel.querySelector(".sortieren-ansicht")).not.toBeNull();
+    expect(wurzel.textContent).toContain("Keine offenen Sortier-Vorschläge");
+
+    // Folder context menu opens cleanup scoped to that folder
+    const m = await rechtsklick("00_Inbox");
+    const punkt = [...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((b) =>
+      b.textContent?.includes("Ordner einsortieren lassen"),
+    )!;
+    await klick(punkt);
+    await warte(10);
+    expect(wurzel.querySelector(".sortieren-kopf-titel")?.textContent).toContain("00_Inbox/");
   });
 });

@@ -1,0 +1,315 @@
+/* File sorting & cleanup UI in Explorer (0.9, D2), following DESIGN.md tokens only. */
+
+.sortieren-ansicht {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+  padding: var(--s4);
+  scrollbar-gutter: stable;
+}
+
+.sortieren-kopf {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--rule);
+}
+
+.sortieren-kopf-titel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.sortieren-kopf-titel h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--t-xl);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sortieren-optionen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.sortieren-option-mit-hilfe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.sortieren-undo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  font-size: var(--t-s);
+}
+
+.sortieren-hinweis {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  color: var(--ok);
+  font-size: var(--t-s);
+}
+
+.sortieren-meldung {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--bad);
+  border-radius: var(--r-sm);
+}
+
+.sortieren-fehler-text {
+  margin: 0;
+  min-width: 0;
+  color: var(--bad);
+  font-size: var(--t-s);
+}
+
+.sortieren-leer {
+  padding: var(--s4) 0;
+  max-width: var(--zeile-max);
+}
+
+.sortieren-leer p {
+  margin: 0;
+}
+
+.sortieren-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.sortieren-zeile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3) var(--s2);
+  border-bottom: 1px solid var(--rule);
+  min-width: 0;
+}
+
+.sortieren-zeile:hover {
+  background: var(--faint);
+}
+
+.sortieren-zeile-blockiert {
+  color: var(--muted);
+}
+
+.sortieren-zeile-haupt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.sortieren-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.sortieren-pfade {
+  display: flex;
+  flex: 1 1 280px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.sortieren-quelle {
+  min-width: 0;
+  font-size: var(--t-xs);
+  overflow-wrap: anywhere;
+}
+
+.sortieren-ziel-eingabe {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+}
+
+.sortieren-art {
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+}
+
+.sortieren-zeile-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding-left: var(--s6);
+  min-width: 0;
+}
+
+.sortieren-zeile-meta button {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+}
+
+.sortieren-badge-info {
+  border-color: var(--x1);
+  color: var(--x1);
+}
+
+.sortieren-badge-warnung {
+  border-color: var(--due);
+  color: var(--due);
+}
+
+.sortieren-badge-fehler {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.sortieren-regel-entwurf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  margin-left: var(--s6);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+
+.sortieren-regel-entwurf label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.sortieren-regel-entwurf input {
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-xs);
+}
+
+.sortieren-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding-top: var(--s2);
+}
+
+.sortieren-auswahl-knoepfe,
+.sortieren-haupt-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.sortieren-zaehler {
+  font-variant-numeric: tabular-nums;
+}
+
+.sortieren-regeln {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--rule);
+}
+
+.sortieren-abschnitt-titel {
+  margin: 0;
+  font-size: var(--t-l);
+  font-weight: 600;
+}
+
+.sortieren-regeln-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.sortieren-regel-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s1);
+  border-bottom: 1px solid var(--rule);
+  min-width: 0;
+}
+
+.sortieren-regel-zeile:hover {
+  background: var(--faint);
+}
+
+.sortieren-regel-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  font-size: var(--t-xs);
+}
+
+.sortieren-regel-muster,
+.sortieren-regel-ziel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sortieren-regel-zeile button {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+}

@@ -96,6 +96,7 @@ mod podcast;
 mod gehirn;
 mod pruefungsbereich;
 mod recherche;
+mod sortieren;
 mod steuerung;
 mod wiederholen;
 mod zettel;
@@ -2556,6 +2557,14 @@ pub fn run() {
             dateien::tutor_brain_bereich_leeren,
             dateien::dateien_einordnen_vorschlagen,
             dateien::dateien_einordnen_bestaetigen,
+            sortieren::sortieren_plan_lesen,
+            sortieren::sortieren_plan_verwerfen,
+            sortieren::sortieren_plan_erstellen,
+            sortieren::sortieren_anwenden,
+            sortieren::sortieren_rueckgaengig,
+            sortieren::sortieren_regeln_laden,
+            sortieren::sortieren_regel_speichern,
+            sortieren::sortieren_regel_loeschen,
             ideen::ideen_liste,
             ideen::idee_setzen,
             baustand::baustand_laden,
