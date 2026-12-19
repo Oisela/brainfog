@@ -153,6 +153,26 @@ pub async fn vorlesung_pc_ton_stand() -> Result<PcTonStand, String> {
     })
 }
 
+#[cfg(feature = "sprache")]
+fn starte_aufnahme_faden(
+    mut aufnahme: Box<dyn crate::sprache::Aufnahme>,
+    schreiber: ton::TonSchreiber,
+    steuerung: Arc<ton::Steuerung>,
+) -> JoinHandle<Ergebnis> {
+    std::thread::spawn(move || {
+        ton::aufnehmen_fallbar(schreiber, &steuerung, TAKT, || {
+            let a = aufnahme.nimm();
+            if !a.mono.is_empty() {
+                return Ok(lern_sprache::audio::auf_16k(&a.mono, a.rate));
+            }
+            if let Some(e) = aufnahme.fehler() {
+                return Err(lern_core::Error::Rejected(e));
+            }
+            Ok(Vec::new())
+        })
+    })
+}
+
 /// Starts recording a lecture of `fach` from the microphone or system audio ("PC-Ton").
 #[cfg(feature = "sprache")]
 #[tauri::command]
@@ -167,30 +187,30 @@ pub async fn vorlesung_aufnahme_start(
     let quelle = pruefe_aufnahme_quelle(quelle)?;
     let vault = aktueller_vault(&app_state)?;
     let ordner = ton_ordner(&app)?;
+    if !matches!(*sperre(&state.laufend), AufnahmeSlot::Frei) {
+        return Err("Es läuft schon eine Vorlesungsaufnahme.".into());
+    }
+    // Open the audio source first: if it fails, nothing is left in the vault.
+    // PC-Ton spawns external checks (pactl/parec) and verifies startup, so run it off the async thread.
+    let aufnahme = match quelle {
+        vorlesung::Quelle::Mikro => sprache.mikrofon.starte()?,
+        vorlesung::Quelle::Pc => {
+            tauri::async_runtime::spawn_blocking(crate::mikrofon::pc_ton_starte)
+                .await
+                .map_err(|e| e.to_string())??
+        }
+        vorlesung::Quelle::Datei => unreachable!("checked by pruefe_aufnahme_quelle"),
+    };
     let mut laufend = sperre(&state.laufend);
     if !matches!(*laufend, AufnahmeSlot::Frei) {
         return Err("Es läuft schon eine Vorlesungsaufnahme.".into());
     }
-    // Open the audio source first: if it fails, nothing is left in the vault.
-    let mut aufnahme = match quelle {
-        vorlesung::Quelle::Mikro => sprache.mikrofon.starte()?,
-        vorlesung::Quelle::Pc => crate::mikrofon::pc_ton_starte()?,
-        vorlesung::Quelle::Datei => unreachable!("checked by pruefe_aufnahme_quelle"),
-    };
     let heute = chrono::Local::now().date_naive();
     let v =
         vorlesung::aufnahme_beginnen(&vault, &fach, quelle, heute).map_err(|e| e.to_string())?;
     let schreiber = ton::TonSchreiber::neu(&ordner, v.id).map_err(|e| e.to_string())?;
     let steuerung = Arc::new(ton::Steuerung::default());
-    let faden = std::thread::spawn({
-        let steuerung = Arc::clone(&steuerung);
-        move || {
-            ton::aufnehmen(schreiber, &steuerung, TAKT, || {
-                let a = aufnahme.nimm();
-                lern_sprache::audio::auf_16k(&a.mono, a.rate)
-            })
-        }
-    });
+    let faden = starte_aufnahme_faden(aufnahme, schreiber, Arc::clone(&steuerung));
     let l = Laufend {
         vorlesung: v,
         steuerung,
@@ -408,5 +428,48 @@ mod tests {
         } else {
             assert!(stand.grund.is_none());
         }
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn aufnahme_faden_meldet_eof_fehler_nach_letzten_proben() {
+        struct EofAufnahme {
+            geliefert: bool,
+        }
+        impl crate::sprache::Aufnahme for EofAufnahme {
+            fn beende(self: Box<Self>) -> crate::sprache::Aufgenommen {
+                crate::sprache::Aufgenommen {
+                    mono: Vec::new(),
+                    rate: 16_000,
+                }
+            }
+            fn nimm(&mut self) -> crate::sprache::Aufgenommen {
+                let mono = if self.geliefert {
+                    Vec::new()
+                } else {
+                    self.geliefert = true;
+                    vec![0.1; 16_000]
+                };
+                crate::sprache::Aufgenommen { mono, rate: 16_000 }
+            }
+            fn fehler(&self) -> Option<String> {
+                self.geliefert
+                    .then(|| "PC-Ton wurde unerwartet beendet: pipe kaputt".to_string())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let id = Id::new();
+        let schreiber = ton::TonSchreiber::neu(dir.path(), id).unwrap();
+        let steuerung = Arc::new(ton::Steuerung::default());
+        let faden = starte_aufnahme_faden(
+            Box::new(EofAufnahme { geliefert: false }),
+            schreiber,
+            Arc::clone(&steuerung),
+        );
+        let err = faden.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("pipe kaputt"), "{err}");
+        assert_eq!(steuerung.sekunden(), 1);
+        assert!(ton::teil_pfad(dir.path(), id).exists());
+        assert!(!ton::fertig_pfad(dir.path(), id).exists());
     }
 }

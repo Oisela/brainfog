@@ -31,6 +31,28 @@ pub fn mikrofon_satz(art: ErrorKind, text: &str) -> String {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+const KEIN_AUSGANG: &str =
+    "Es wurde kein Ausgabegerät gefunden, dessen PC-Ton aufgenommen werden kann.";
+#[cfg(any(target_os = "windows", test))]
+const PC_TON_BELEGT: &str =
+    "Das Ausgabegerät ist gerade belegt. Beende die andere Aufnahme und versuch es noch einmal.";
+#[cfg(any(target_os = "windows", test))]
+const PC_TON_KEINE_ERLAUBNIS: &str =
+    "Die App darf den PC-Ton nicht abgreifen. Prüfe die Audio-Berechtigungen in den Systemeinstellungen.";
+
+/// One sentence that says what to do when system audio fails. Never mentions the microphone.
+#[cfg(any(target_os = "windows", test))]
+pub fn pc_ton_satz(art: ErrorKind, text: &str) -> String {
+    match art {
+        ErrorKind::PermissionDenied => PC_TON_KEINE_ERLAUBNIS.to_string(),
+        _ if text.contains("0x80070005") => PC_TON_KEINE_ERLAUBNIS.to_string(),
+        ErrorKind::DeviceBusy => PC_TON_BELEGT.to_string(),
+        ErrorKind::DeviceNotAvailable | ErrorKind::HostUnavailable => KEIN_AUSGANG.to_string(),
+        _ => format!("PC-Ton ließ sich nicht öffnen: {text}"),
+    }
+}
+
 fn satz(e: cpal::Error) -> String {
     mikrofon_satz(e.kind(), &e.to_string())
 }
@@ -89,6 +111,7 @@ fn baue_format(
     konfig: cpal::StreamConfig,
     puffer: Arc<Mutex<Vec<f32>>>,
     quelle: &str,
+    fehler_satz: fn(ErrorKind, &str) -> String,
 ) -> Result<cpal::Stream, String> {
     let strom = match format {
         SampleFormat::F32 => baue::<f32>(geraet, konfig, puffer),
@@ -105,7 +128,7 @@ fn baue_format(
             ))
         }
     };
-    strom.map_err(satz)
+    strom.map_err(|e| fehler_satz(e.kind(), &e.to_string()))
 }
 
 fn oeffne(puffer: Arc<Mutex<Vec<f32>>>) -> Result<(cpal::Stream, u32), String> {
@@ -114,7 +137,14 @@ fn oeffne(puffer: Arc<Mutex<Vec<f32>>>) -> Result<(cpal::Stream, u32), String> {
     let rate = eingang.sample_rate();
     let format = eingang.sample_format();
     let konfig = eingang.config();
-    let strom = baue_format(&geraet, format, konfig, puffer, "Dieses Mikrofon")?;
+    let strom = baue_format(
+        &geraet,
+        format,
+        konfig,
+        puffer,
+        "Dieses Mikrofon",
+        mikrofon_satz,
+    )?;
     strom.play().map_err(satz)?;
     Ok((strom, rate))
 }
@@ -131,33 +161,7 @@ struct SystemAufnahme {
 
 impl Mikrofon for SystemMikrofon {
     fn starte(&self) -> Result<Box<dyn Aufnahme>, String> {
-        let puffer = Arc::new(Mutex::new(Vec::new()));
-        let (bereit, offen) = mpsc::channel();
-        let (stopp, warte) = mpsc::channel::<()>();
-        // A cpal stream must stay on the thread that built it, a Tauri command moves between
-        // threads. Dropping the sender (a cancelled recording) ends this thread just like a stop.
-        let faden = thread::spawn({
-            let puffer = Arc::clone(&puffer);
-            move || match oeffne(puffer) {
-                Ok((strom, rate)) => {
-                    let _ = bereit.send(Ok(rate));
-                    let _ = warte.recv();
-                    drop(strom);
-                }
-                Err(e) => {
-                    let _ = bereit.send(Err(e));
-                }
-            }
-        });
-        let rate = offen
-            .recv()
-            .map_err(|_| "Das Mikrofon ließ sich nicht öffnen.".to_string())??;
-        Ok(Box::new(SystemAufnahme {
-            stopp,
-            faden,
-            puffer,
-            rate,
-        }))
+        starte_cpal_mit(oeffne, "Das Mikrofon ließ sich nicht öffnen.")
     }
 }
 
@@ -182,7 +186,6 @@ impl Aufnahme for SystemAufnahme {
 }
 
 /// Starts a `cpal` stream on its own thread (required by WASAPI/ALSA handles).
-#[cfg(target_os = "windows")]
 fn starte_cpal_mit(
     oeffner: impl FnOnce(Arc<Mutex<Vec<f32>>>) -> Result<(cpal::Stream, u32), String> + Send + 'static,
     fehler_text: &'static str,
@@ -190,6 +193,8 @@ fn starte_cpal_mit(
     let puffer = Arc::new(Mutex::new(Vec::new()));
     let (bereit, offen) = mpsc::channel();
     let (stopp, warte) = mpsc::channel::<()>();
+    // A cpal stream must stay on the thread that built it, a Tauri command moves between
+    // threads. Dropping the sender (a cancelled recording) ends this thread just like a stop.
     let faden = thread::spawn({
         let puffer = Arc::clone(&puffer);
         move || match oeffner(puffer) {
@@ -219,16 +224,60 @@ mod pc_ton_plattform {
     use std::sync::mpsc;
     use std::sync::{Arc, Mutex};
     use std::thread;
+    use std::time::Duration;
 
     use lern_sprache::geraete::{monitor_quelle, pcm_f32le, PcTonStand};
 
     use crate::sprache::{Aufgenommen, Aufnahme};
 
     const RATE: u32 = 16_000;
+    const START_PRUEFUNG: Duration = Duration::from_millis(100);
+    const STDERR_GRENZE: usize = 512;
     const FEHLT: &str =
         "Für PC-Ton unter Linux fehlen pactl/parec (PipeWire mit pipewire-pulse oder PulseAudio installieren).";
     const KEIN_MONITOR: &str =
         "Kein aktiver Audio-Ausgang (Monitor-Quelle) gefunden — prüfe PipeWire oder PulseAudio.";
+
+    fn beende_kind(kind: &mut Child) {
+        let _ = kind.kill();
+        let _ = kind.wait();
+    }
+
+    fn lese_stderr(mut stderr: impl Read, ziel: Arc<Mutex<String>>) {
+        let mut buf = [0u8; 256];
+        let mut roh = Vec::new();
+        loop {
+            match stderr.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let frei = STDERR_GRENZE.saturating_sub(roh.len());
+                    if frei > 0 {
+                        roh.extend_from_slice(&buf[..n.min(frei)]);
+                        let text = String::from_utf8_lossy(&roh).trim().to_string();
+                        *ziel.lock().unwrap_or_else(|e| e.into_inner()) = text;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn start_fehler(status: std::process::ExitStatus, stderr: &str) -> String {
+        if stderr.is_empty() {
+            format!("PC-Ton wurde direkt nach dem Start beendet ({status}).")
+        } else {
+            format!("PC-Ton ließ sich nicht starten: {stderr}")
+        }
+    }
+
+    fn abbruch_fehler(stderr: &str) -> String {
+        if stderr.is_empty() {
+            "PC-Ton wurde unerwartet beendet.".to_string()
+        } else {
+            format!("PC-Ton wurde unerwartet beendet: {stderr}")
+        }
+    }
 
     fn parec_da() -> bool {
         Command::new("parec")
@@ -274,37 +323,66 @@ mod pc_ton_plattform {
         }
         let geraet =
             monitor_finden().map_err(|s| s.grund.unwrap_or_else(|| KEIN_MONITOR.into()))?;
-        let mut kind = Command::new("parec")
-            .args([
-                &format!("--device={geraet}"),
-                &format!("--rate={RATE}"),
-                "--channels=1",
-                "--format=float32le",
-                "--raw",
-                "--latency-msec=100",
-            ])
+        let mut cmd = Command::new("parec");
+        cmd.args([
+            &format!("--device={geraet}"),
+            &format!("--rate={RATE}"),
+            "--channels=1",
+            "--format=float32le",
+            "--raw",
+            "--latency-msec=100",
+        ]);
+        starte_befehl(cmd)
+    }
+
+    fn starte_befehl(mut cmd: Command) -> Result<Box<dyn Aufnahme>, String> {
+        let mut kind = cmd
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("PC-Ton ließ sich nicht starten: {e}"))?;
-        let mut stdout = kind
-            .stdout
-            .take()
-            .ok_or_else(|| "PC-Ton lieferte keinen Datenstrom.".to_string())?;
+        let Some(mut stdout) = kind.stdout.take() else {
+            beende_kind(&mut kind);
+            return Err("PC-Ton lieferte keinen Datenstrom.".to_string());
+        };
+        let Some(stderr) = kind.stderr.take() else {
+            beende_kind(&mut kind);
+            return Err("PC-Ton lieferte keinen Fehlerstrom.".to_string());
+        };
+        let stderr_puffer = Arc::new(Mutex::new(String::new()));
+        let stderr_faden = thread::spawn({
+            let stderr_puffer = Arc::clone(&stderr_puffer);
+            move || lese_stderr(stderr, stderr_puffer)
+        });
         let puffer = Arc::new(Mutex::new(Vec::new()));
+        let abbruch = Arc::new(Mutex::new(None));
         let (stopp, warte) = mpsc::channel::<()>();
         let faden = thread::spawn({
             let puffer = Arc::clone(&puffer);
+            let abbruch = Arc::clone(&abbruch);
+            let stderr_puffer = Arc::clone(&stderr_puffer);
             move || {
                 let mut rest = Vec::new();
                 let mut buf = [0u8; 4096];
+                let mut grund = None;
                 loop {
                     if warte.try_recv().is_ok() {
                         break;
                     }
                     match stdout.read(&mut buf) {
-                        Ok(0) => break,
+                        Ok(0) => {
+                            if warte.try_recv().is_err() {
+                                // Give stderr a brief moment to flush the exit reason.
+                                thread::sleep(Duration::from_millis(20));
+                                let text = stderr_puffer
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .clone();
+                                grund = Some(abbruch_fehler(&text));
+                            }
+                            break;
+                        }
                         Ok(n) => {
                             let proben = pcm_f32le(&mut rest, &buf[..n]);
                             if !proben.is_empty() {
@@ -312,32 +390,66 @@ mod pc_ton_plattform {
                             }
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                        Err(_) => break,
+                        Err(e) => {
+                            if warte.try_recv().is_err() {
+                                grund = Some(format!("PC-Ton-Lesefehler: {e}"));
+                            }
+                            break;
+                        }
                     }
+                }
+                if let Some(g) = grund {
+                    *abbruch.lock().unwrap_or_else(|e| e.into_inner()) = Some(g);
                 }
             }
         });
-        Ok(Box::new(ProzessAufnahme {
-            kind,
-            stopp,
-            faden: Some(faden),
-            puffer,
-        }))
+        thread::sleep(START_PRUEFUNG);
+        match kind.try_wait() {
+            Ok(None) => Ok(Box::new(ProzessAufnahme {
+                kind,
+                stopp,
+                faden: Some(faden),
+                stderr_faden: Some(stderr_faden),
+                puffer,
+                abbruch,
+            })),
+            Ok(Some(status)) => {
+                let _ = stopp.send(());
+                let _ = faden.join();
+                let _ = stderr_faden.join();
+                let text = stderr_puffer
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                Err(start_fehler(status, &text))
+            }
+            Err(e) => {
+                let _ = stopp.send(());
+                beende_kind(&mut kind);
+                let _ = faden.join();
+                let _ = stderr_faden.join();
+                Err(format!("PC-Ton ließ sich nicht prüfen: {e}"))
+            }
+        }
     }
 
     struct ProzessAufnahme {
         kind: Child,
         stopp: mpsc::Sender<()>,
         faden: Option<thread::JoinHandle<()>>,
+        stderr_faden: Option<thread::JoinHandle<()>>,
         puffer: Arc<Mutex<Vec<f32>>>,
+        abbruch: Arc<Mutex<Option<String>>>,
     }
 
     impl ProzessAufnahme {
         fn stoppe(&mut self) {
             let _ = self.stopp.send(());
-            let _ = self.kind.kill();
-            let _ = self.kind.wait();
+            beende_kind(&mut self.kind);
             if let Some(f) = self.faden.take() {
+                let _ = f.join();
+            }
+            if let Some(f) = self.stderr_faden.take() {
                 let _ = f.join();
             }
         }
@@ -360,6 +472,50 @@ mod pc_ton_plattform {
             let mono = std::mem::take(&mut *self.puffer.lock().unwrap_or_else(|e| e.into_inner()));
             Aufgenommen { mono, rate: RATE }
         }
+
+        fn fehler(&self) -> Option<String> {
+            self.abbruch
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn sofortiger_abbruch_meldet_stderr() {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "echo geraet weg >&2; exit 1"]);
+            let err = match starte_befehl(cmd) {
+                Ok(_) => panic!("sofortiges Ende muss fehlschlagen"),
+                Err(e) => e,
+            };
+            assert!(err.contains("geraet weg"), "unerwarteter Fehler: {err}");
+        }
+
+        #[test]
+        fn eof_waehrend_aufnahme_wird_als_fehler_gemeldet() {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "sleep 0.2; echo daemon weg >&2; exit 1"]);
+            let aufnahme = starte_befehl(cmd).unwrap();
+            assert!(aufnahme.fehler().is_none());
+            let mut grund = None;
+            for _ in 0..40 {
+                if let Some(g) = aufnahme.fehler() {
+                    grund = Some(g);
+                    break;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            let grund = grund.expect("EOF muss als Fehler gemeldet werden");
+            assert!(
+                grund.contains("daemon weg"),
+                "unerwarteter Abbruchgrund: {grund}"
+            );
+        }
     }
 }
 
@@ -372,12 +528,9 @@ mod pc_ton_plattform {
 
     use crate::sprache::Aufnahme;
 
-    const KEIN_AUSGANG: &str =
-        "Es wurde kein Ausgabegerät gefunden, dessen PC-Ton aufgenommen werden kann.";
-
     pub fn stand() -> PcTonStand {
         let Some(geraet) = crate::geraete::ausgang() else {
-            return PcTonStand::nein(KEIN_AUSGANG);
+            return PcTonStand::nein(super::KEIN_AUSGANG);
         };
         match geraet.default_output_config() {
             Ok(_) => PcTonStand::ja(),
@@ -388,19 +541,25 @@ mod pc_ton_plattform {
     }
 
     fn oeffne(puffer: Arc<Mutex<Vec<f32>>>) -> Result<(cpal::Stream, u32), String> {
-        let geraet = crate::geraete::ausgang().ok_or(KEIN_AUSGANG)?;
+        let geraet = crate::geraete::ausgang().ok_or(super::KEIN_AUSGANG)?;
         let ausgang = geraet
             .default_output_config()
-            .map_err(|e| format!("PC-Ton ließ sich nicht öffnen: {e}"))?;
+            .map_err(|e| super::pc_ton_satz(e.kind(), &e.to_string()))?;
         let rate = ausgang.sample_rate();
         let format = ausgang.sample_format();
         let konfig = ausgang.config();
         // cpal turns `build_input_stream` on a WASAPI output device into loopback capture.
-        let strom = super::baue_format(&geraet, format, konfig, puffer, "Dieses Ausgabegerät")
-            .map_err(|e| format!("PC-Ton ließ sich nicht öffnen: {e}"))?;
+        let strom = super::baue_format(
+            &geraet,
+            format,
+            konfig,
+            puffer,
+            "Dieses Ausgabegerät",
+            super::pc_ton_satz,
+        )?;
         strom
             .play()
-            .map_err(|e| format!("PC-Ton ließ sich nicht starten: {e}"))?;
+            .map_err(|e| super::pc_ton_satz(e.kind(), &e.to_string()))?;
         Ok((strom, rate))
     }
 
@@ -458,6 +617,28 @@ mod tests {
             KEIN_MIKROFON
         );
         assert!(mikrofon_satz(ErrorKind::Other, "seltsam").contains("seltsam"));
+    }
+
+    #[test]
+    fn pc_ton_errors_never_mention_microphone_or_repeat_prefix() {
+        for (art, text, erwartet) in [
+            (ErrorKind::PermissionDenied, "x", PC_TON_KEINE_ERLAUBNIS),
+            (
+                ErrorKind::BackendError,
+                "Zugriff verweigert (0x80070005)",
+                PC_TON_KEINE_ERLAUBNIS,
+            ),
+            (ErrorKind::DeviceBusy, "x", PC_TON_BELEGT),
+            (ErrorKind::DeviceNotAvailable, "x", KEIN_AUSGANG),
+            (ErrorKind::HostUnavailable, "x", KEIN_AUSGANG),
+        ] {
+            let s = pc_ton_satz(art, text);
+            assert_eq!(s, erwartet);
+            assert!(!s.to_lowercase().contains("mikrofon"), "{s}");
+        }
+        let s = pc_ton_satz(ErrorKind::Other, "seltsam");
+        assert_eq!(s, "PC-Ton ließ sich nicht öffnen: seltsam");
+        assert!(!s.to_lowercase().contains("mikrofon"), "{s}");
     }
 
     #[test]

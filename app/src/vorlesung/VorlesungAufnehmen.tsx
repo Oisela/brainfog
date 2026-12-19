@@ -43,10 +43,7 @@ export function VorlesungAufnehmen({
       (t) => da && setTitel(t),
       () => {},
     );
-    vorlesungAufnahme.pcTonStand().then(
-      (s) => da && setPcTon(s),
-      () => da && setPcTon({ verfuegbar: false, grund: "PC-Ton konnte auf diesem System nicht geprüft werden." }),
-    );
+    vorlesungAufnahme.pcTonStand().then((s) => da && setPcTon(s));
     return () => {
       da = false;
     };
