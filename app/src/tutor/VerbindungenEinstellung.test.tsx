@@ -395,7 +395,7 @@ describe("Verbindungen", () => {
     expect(arten).toEqual(["Anthropic-API", "ChatGPT-API", "ChatGPT-Abo", "Gemini-API", "OpenRouter", "Claude-Abo"]);
   });
 
-  it("offers OpenRouter with pre-filled base URL, API key input, and free model ID entry (0.9, OR2016)", async () => {
+  it("offers OpenRouter with API key input and free model ID entry (0.9, OR2016)", async () => {
     const OPENROUTER_ART = {
       art: "openrouter",
       name: "OpenRouter (API-Schlüssel)",
@@ -411,7 +411,6 @@ describe("Verbindungen", () => {
       id: "v3",
       name: "OpenRouter 3",
       art: "openrouter",
-      basis_url: "https://openrouter.ai/api/v1",
       schluessel: "openrouter-api-key-v3",
       modelle: { normal: "anthropic/claude-sonnet-4", schnell: "google/gemini-2.5-pro" },
     });
@@ -421,12 +420,7 @@ describe("Verbindungen", () => {
     await act(async () => knopf(div, "Verbindung anlegen").click());
     await act(async () => knopf(div, "OpenRouter").click());
 
-    // Pre-filled read-only OpenRouter base URL, free text model inputs with datalist, and key field.
-    const urlFeld = div.querySelector<HTMLInputElement>("#vneu-basis-url")!;
-    expect(urlFeld).not.toBeNull();
-    expect(urlFeld.value).toBe("https://openrouter.ai/api/v1");
-    expect(urlFeld.readOnly).toBe(true);
-
+    // Free text model inputs with datalist and key field.
     const normalFeld = div.querySelector<HTMLInputElement>("#vneu-normal")!;
     const schnellFeld = div.querySelector<HTMLInputElement>("#vneu-schnell")!;
     expect(normalFeld.tagName).toBe("INPUT");
@@ -446,15 +440,13 @@ describe("Verbindungen", () => {
     expect(gespeichert[0].verbindungen[2]).toMatchObject({
       id: "v3",
       art: "openrouter",
-      basis_url: "https://openrouter.ai/api/v1",
       schluessel: "openrouter-api-key-v3",
       modelle: { normal: "deepseek/deepseek-r1:free", schnell: "openai/gpt-4o" },
     });
     expect(api.keySetzen).toHaveBeenCalledWith("v3", "sk-or-v1-test-nicht-echt");
 
-    // Opened detail row keeps the pre-filled base URL, key link, and free model editing.
+    // Opened detail row keeps the key link and free model editing.
     const detail = div.querySelector('[data-testid="verbindung-v3"]')!;
-    expect(detail.querySelector<HTMLInputElement>("#v-v3-basis-url")!.value).toBe("https://openrouter.ai/api/v1");
     expect(detail.querySelector(".status")!.textContent).toBe("bereit");
     const detailSchnell = detail.querySelector<HTMLInputElement>("#v-v3-schnell")!;
     await tippe(detailSchnell, "meta-llama/llama-3.3-70b-instruct");

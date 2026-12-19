@@ -28,8 +28,6 @@ pub const OPENAI_KONTO: &str = "openai-api-key";
 pub const GOOGLE_KONTO: &str = "google-api-key";
 pub const OPENROUTER_KONTO: &str = "openrouter-api-key";
 pub const ELEVENLABS_KONTO: &str = "elevenlabs-api-key";
-/// Official HTTPS base URL for OpenRouter's OpenAI-compatible API.
-pub const OPENROUTER_BASIS_URL: &str = "https://openrouter.ai/api/v1";
 /// Shared OAuth token entry in the system keychain for all ChatGPT subscription connections.
 pub const OPENAI_ABO_KONTO: &str = "openai-abo-token";
 
@@ -79,11 +77,6 @@ impl Verbindung {
     /// subscriptions (`claude-abo`, `openai-abo`).
     pub fn kostet(&self) -> bool {
         !matches!(self.art.as_str(), ART_ABO | ART_OPENAI_ABO)
-    }
-
-    /// Optional base URL stored on the connection (e.g. `https://openrouter.ai/api/v1`).
-    pub fn basis_url(&self) -> Option<&str> {
-        self.rest.get("basis_url").and_then(Value::as_str)
     }
 }
 
@@ -273,16 +266,6 @@ impl Verbindungen {
                         "„{}“: Dieses Modell gibt es für diese Verbindung nicht.",
                         v.name
                     ));
-                }
-            }
-            if v.art == ART_OPENROUTER {
-                if let Some(wert) = v.rest.get("basis_url") {
-                    if !wert.as_str().is_some_and(openrouter_basis_url_gueltig) {
-                        return Err(format!(
-                            "„{}“: Die Basis-URL ist für OpenRouter nicht erlaubt.",
-                            v.name
-                        ));
-                    }
                 }
             }
             let schluessel_ok = match (v.art.as_str(), v.schluessel.as_deref()) {
@@ -488,20 +471,6 @@ pub fn openrouter_modell_gueltig(modell: &str) -> bool {
         && modell
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b':'))
-}
-
-/// Allows only the official HTTPS OpenRouter API base URL (no arbitrary hosts/SSRF).
-pub fn openrouter_basis_url_gueltig(url: &str) -> bool {
-    let trimmed = url.trim_end_matches('/');
-    let Some((scheme, rest)) = trimmed.split_once("://") else {
-        return false;
-    };
-    let Some((host, path)) = rest.split_once('/') else {
-        return false;
-    };
-    scheme.eq_ignore_ascii_case("https")
-        && host.eq_ignore_ascii_case("openrouter.ai")
-        && path == "api/v1"
 }
 
 /// The keychain entry of an ElevenLabs connection, kept separate from the brains' keys.
@@ -983,39 +952,31 @@ mod tests {
     }
 
     #[test]
-    fn openrouter_accepts_free_model_ids_own_key_and_strict_base_url() {
+    fn openrouter_accepts_free_model_ids_and_own_key() {
         let arten = &[(ART_OPENROUTER, &["anthropic/claude-sonnet-4"][..])];
-        let base = || {
-            let mut rest = BTreeMap::new();
-            rest.insert(
-                "basis_url".into(),
-                Value::String(OPENROUTER_BASIS_URL.into()),
-            );
-            Verbindungen {
-                schema: SCHEMA.into(),
-                verbindungen: vec![Verbindung {
-                    id: "or1".into(),
-                    name: "OpenRouter".into(),
-                    art: ART_OPENROUTER.into(),
-                    modelle: Modelle {
-                        normal: "anthropic/claude-sonnet-4".into(),
-                        schnell: "google/gemini-2.5-pro".into(),
-                        rest: BTreeMap::new(),
-                    },
-                    schluessel: Some(openrouter_konto_fuer("or1")),
-                    rest,
-                }],
-                tutoren: Tutoren {
-                    frei: Some("or1".into()),
-                    ..Tutoren::default()
+        let base = || Verbindungen {
+            schema: SCHEMA.into(),
+            verbindungen: vec![Verbindung {
+                id: "or1".into(),
+                name: "OpenRouter".into(),
+                art: ART_OPENROUTER.into(),
+                modelle: Modelle {
+                    normal: "anthropic/claude-sonnet-4".into(),
+                    schnell: "google/gemini-2.5-pro".into(),
+                    rest: BTreeMap::new(),
                 },
-                fallback: Fallback::default(),
+                schluessel: Some(openrouter_konto_fuer("or1")),
                 rest: BTreeMap::new(),
-            }
+            }],
+            tutoren: Tutoren {
+                frei: Some("or1".into()),
+                ..Tutoren::default()
+            },
+            fallback: Fallback::default(),
+            rest: BTreeMap::new(),
         };
 
         let mut ok = base();
-        assert_eq!(ok.verbindungen[0].basis_url(), Some(OPENROUTER_BASIS_URL));
         assert!(ok.verbindungen[0].kostet());
         ok.pruefe(arten).unwrap();
 
@@ -1051,30 +1012,5 @@ mod tests {
         let mut fremd_key = base();
         fremd_key.verbindungen[0].schluessel = Some(openai_konto_fuer("or1"));
         assert!(fremd_key.pruefe(arten).is_err());
-
-        // SSRF protection: only https://openrouter.ai/api/v1 (with optional trailing slash) is allowed.
-        let mut mit_slash = base();
-        mit_slash.verbindungen[0].rest.insert(
-            "basis_url".into(),
-            Value::String("https://openrouter.ai/api/v1/".into()),
-        );
-        mit_slash.pruefe(arten).unwrap();
-
-        for verboten in [
-            "http://openrouter.ai/api/v1",
-            "https://openrouter.ai.evil.example/api/v1",
-            "https://evil.example/api/v1",
-            "https://openrouter.ai:8443/api/v1",
-            "https://user@openrouter.ai/api/v1",
-            "https://openrouter.ai/api/v1?x=1",
-            "http://127.0.0.1:8080/api/v1",
-            "http://169.254.169.254/latest/meta-data",
-        ] {
-            let mut b = base();
-            b.verbindungen[0]
-                .rest
-                .insert("basis_url".into(), Value::String(verboten.into()));
-            assert!(b.pruefe(arten).is_err(), "url {verboten} must be rejected");
-        }
     }
 }

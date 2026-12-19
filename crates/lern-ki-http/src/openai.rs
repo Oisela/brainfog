@@ -11,13 +11,10 @@ use crate::{geheime_kopfzeile, http_client, netzfehler, nur_ok, HttpFehler, STAN
 
 pub const OPENAI_URL: &str = "https://api.openai.com";
 pub const OPENAI_MODELL: &str = "gpt-6.1-sol";
-pub const OPENROUTER_URL: &str = lern_core::verbindungen::OPENROUTER_BASIS_URL;
+pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
 pub const OPENROUTER_MODELL: &str = "anthropic/claude-sonnet-4";
 pub const OPENROUTER_REFERER: &str = "https://github.com/Oisela/brainfog";
 pub const OPENROUTER_TITLE: &str = "Brainfog";
-
-/// Host allowlist for remote OpenAI-compatible endpoints (SSRF protection).
-pub const OPENAI_ERLAUBTE_HOSTS: &[&str] = &["api.openai.com", "openrouter.ai"];
 
 /// OpenRouter starter presets offered alongside free model ID entry.
 pub const OPENROUTER_MODELLE: &[Modellwahl] = &[
@@ -107,47 +104,6 @@ impl OpenAiKonfig {
     }
 }
 
-/// Validates that `url` points only to an allowlisted HTTPS host (`api.openai.com`,
-/// `openrouter.ai`) or a loopback endpoint for local tests (SSRF protection).
-pub fn openai_basis_url_pruefen(url: &str) -> Result<(), HttpFehler> {
-    let parsed = reqwest::Url::parse(url)
-        .map_err(|_| HttpFehler::Einrichtung("Die Basis-URL ist ungültig.".into()))?;
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(HttpFehler::Einrichtung(
-            "Die Basis-URL darf keine Zugangsdaten enthalten.".into(),
-        ));
-    }
-    if parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err(HttpFehler::Einrichtung(
-            "Die Basis-URL darf keine Query- oder Fragment-Teile enthalten.".into(),
-        ));
-    }
-    let host = parsed
-        .host_str()
-        .map(str::to_ascii_lowercase)
-        .ok_or_else(|| HttpFehler::Einrichtung("Die Basis-URL hat keinen Host.".into()))?;
-    let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]" | "::1");
-    if loopback && matches!(parsed.scheme(), "http" | "https") {
-        return Ok(());
-    }
-    if parsed.scheme() == "https"
-        && parsed.port().is_none()
-        && OPENAI_ERLAUBTE_HOSTS.contains(&host.as_str())
-    {
-        return Ok(());
-    }
-    Err(HttpFehler::Einrichtung(format!(
-        "Der Host „{host}“ ist für OpenAI-kompatible Verbindungen nicht erlaubt."
-    )))
-}
-
-fn ist_openrouter_host(url: &str) -> bool {
-    reqwest::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-        .is_some_and(|h| h == "openrouter.ai")
-}
-
 #[derive(Clone)]
 pub struct OpenAi {
     http: reqwest::Client,
@@ -172,14 +128,12 @@ impl std::fmt::Debug for OpenAi {
 
 impl OpenAi {
     pub fn neu(api_key: &str, konfig: OpenAiKonfig) -> Result<Self, HttpFehler> {
-        openai_basis_url_pruefen(&konfig.basis_url)?;
-        let openrouter = ist_openrouter_host(&konfig.basis_url);
         let http = http_client(&konfig.basis_url)?;
         Ok(OpenAi {
             http,
             konfig,
             api_key: api_key.to_string(),
-            openrouter,
+            openrouter: false,
             verbindung: None,
             lebenszeichen: None,
         })
@@ -1100,7 +1054,7 @@ mod tests {
     }
 
     #[test]
-    fn openrouter_preset_and_ssrf_host_allowlist() {
+    fn openrouter_preset() {
         let konfig = OpenAiKonfig::openrouter("anthropic/claude-sonnet-4");
         assert_eq!(konfig.basis_url, OPENROUTER_URL);
         assert_eq!(konfig.modell, "anthropic/claude-sonnet-4");
@@ -1112,41 +1066,7 @@ mod tests {
             .iter()
             .any(|m| m.id == "google/gemini-2.5-pro"));
         assert!(OPENROUTER_MODELLE.iter().any(|m| m.id == "openai/gpt-4o"));
-
-        // Allowlisted hosts and loopback test endpoints succeed.
-        assert!(OpenAi::neu("sk-test", konfig).is_ok());
-        assert!(openai_basis_url_pruefen("https://api.openai.com").is_ok());
-        assert!(openai_basis_url_pruefen("https://openrouter.ai/api/v1").is_ok());
-        assert!(openai_basis_url_pruefen("https://openrouter.ai/api/v1/").is_ok());
-        assert!(openai_basis_url_pruefen("http://127.0.0.1:8080/api/v1").is_ok());
-        assert!(openai_basis_url_pruefen("http://localhost:8080").is_ok());
-
-        // Arbitrary remote hosts, plaintext remote URLs, non-default ports, and userinfo are rejected.
-        for verboten in [
-            "https://evil.example/api/v1",
-            "https://openrouter.ai.evil.example/api/v1",
-            "https://api.openai.com.evil.example",
-            "http://openrouter.ai/api/v1",
-            "http://api.openai.com",
-            "https://openrouter.ai:8443/api/v1",
-            "https://user:pass@openrouter.ai/api/v1",
-            "https://openrouter.ai/api/v1?x=1",
-            "http://169.254.169.254/latest/meta-data",
-            "ftp://openrouter.ai/api/v1",
-        ] {
-            assert!(
-                openai_basis_url_pruefen(verboten).is_err(),
-                "must reject {verboten}"
-            );
-            let err = OpenAi::neu(
-                "sk-test",
-                OpenAiKonfig {
-                    basis_url: verboten.into(),
-                    ..OpenAiKonfig::default()
-                },
-            );
-            assert!(err.is_err(), "OpenAi::neu must reject {verboten}");
-        }
+        assert!(OpenAi::openrouter("sk-test", konfig).is_ok());
     }
 
     #[tokio::test]

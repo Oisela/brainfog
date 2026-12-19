@@ -685,7 +685,11 @@ async fn baue_hirn_client(
         }
         ART_OPENROUTER => {
             let key = verbindungen::key(v, false).await?.ok_or(OHNE_KEY)?;
-            let konfig = verbindungen::openrouter_konfig(v, modell, max_tokens, Some(aufwand))?;
+            let konfig = OpenAiKonfig {
+                max_tokens,
+                aufwand: Some(aufwand),
+                ..OpenAiKonfig::openrouter(modell)
+            };
             Ok(HirnClient::OpenAi(
                 OpenAi::openrouter(&key, konfig)
                     .map_err(|e| e.to_string())?

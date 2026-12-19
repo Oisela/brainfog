@@ -167,7 +167,6 @@ describe("TutorModelle (0.8.22, VB1)", () => {
           id: "or1",
           name: "OpenRouter",
           art: "openrouter",
-          basis_url: "https://openrouter.ai/api/v1",
           modelle: { normal: "deepseek/deepseek-r1:free", schnell: "openai/gpt-4o" },
           schluessel: "openrouter-api-key-or1",
         },

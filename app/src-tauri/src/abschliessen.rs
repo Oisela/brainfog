@@ -135,12 +135,11 @@ async fn erkenne_handschrift_aus(
         }
         ART_OPENROUTER => {
             let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-            let konfig = verbindungen::openrouter_konfig(
-                &v,
-                modell,
-                HANDSCHRIFT_MAX_TOKENS,
-                Some("low".into()),
-            )?;
+            let konfig = OpenAiKonfig {
+                max_tokens: HANDSCHRIFT_MAX_TOKENS,
+                aufwand: Some("low".into()),
+                ..OpenAiKonfig::openrouter(modell)
+            };
             let client = OpenAi::openrouter(&key, konfig)
                 .map_err(|e| e.to_string())?
                 .mit_verbindung(Some(v.id.clone()));

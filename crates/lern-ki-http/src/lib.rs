@@ -87,9 +87,8 @@ pub use korrektur::{
 };
 pub use messen::{messen_feynman_pruefen, messen_fragen_erzeugen, MESSEN_MAX_TOKENS};
 pub use openai::{
-    bitte_aus, openai_basis_url_pruefen, OpenAi, OpenAiKonfig, OpenAiSammler,
-    OPENAI_ERLAUBTE_HOSTS, OPENAI_MODELL, OPENAI_MODELLE, OPENAI_URL, OPENROUTER_MODELL,
-    OPENROUTER_MODELLE, OPENROUTER_REFERER, OPENROUTER_TITLE, OPENROUTER_URL,
+    bitte_aus, OpenAi, OpenAiKonfig, OpenAiSammler, OPENAI_MODELL, OPENAI_MODELLE, OPENAI_URL,
+    OPENROUTER_MODELL, OPENROUTER_MODELLE, OPENROUTER_REFERER, OPENROUTER_TITLE, OPENROUTER_URL,
 };
 pub use panel::{
     Belegt, PanelAntwort, PanelStand, TutorPanel, MAX_VERLAUF, OHNE_BUDGET, OHNE_KEY, OHNE_VAULT,

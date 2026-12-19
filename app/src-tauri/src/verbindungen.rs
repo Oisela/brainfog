@@ -7,16 +7,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use lern_core::verbindungen::{
-    openrouter_basis_url_gueltig, Alt, Tutor, Verbindung, Verbindungen, ART_ABO, ART_API,
-    ART_ELEVENLABS, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER,
-    OPENAI_ABO_KONTO,
+    Alt, Tutor, Verbindung, Verbindungen, ART_ABO, ART_API, ART_ELEVENLABS, ART_GOOGLE_API,
+    ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER, OPENAI_ABO_KONTO,
 };
 use lern_ki_http::{
     anmeldung_vorbereiten, code_tauschen, gueltiges_token, Anbieter, ChatGptToken, Client,
     ElevenLabs, ElevenLabsKonfig, Gemini, GeminiKonfig, HttpFehler, Konfig, Modellwahl, OpenAi,
     OpenAiKonfig, ANMELDUNG_TIMEOUT, AUFWAENDE, AUTH_BASIS_URL, ERST_CLIENT_ID, GEMINI_MODELLE,
     LEHR_AUFWAND, MODELLE, NEU_ANMELDEN, OHNE_KEY, OPENAI_MODELLE, OPENROUTER_MODELLE,
-    OPENROUTER_URL,
 };
 use serde::{Deserialize, Serialize};
 use tauri_plugin_opener::OpenerExt;
@@ -427,32 +425,6 @@ impl Anbieter for Motor {
     }
 }
 
-/// Builds a validated `OpenAiKonfig` for an OpenRouter connection (SSRF-checked base URL).
-pub fn openrouter_konfig(
-    v: &Verbindung,
-    modell: String,
-    max_tokens: u32,
-    aufwand: Option<String>,
-) -> Result<OpenAiKonfig, String> {
-    let basis_url = match v.basis_url() {
-        Some(url) if openrouter_basis_url_gueltig(url) => url.trim_end_matches('/').to_string(),
-        Some(_) => {
-            return Err(format!(
-                "„{}“: Die Basis-URL ist für OpenRouter nicht erlaubt.",
-                v.name
-            ));
-        }
-        None => OPENROUTER_URL.into(),
-    };
-    Ok(OpenAiKonfig {
-        basis_url,
-        modell,
-        max_tokens,
-        abo: false,
-        aufwand,
-    })
-}
-
 #[allow(clippy::too_many_arguments)]
 fn motor_aus_geheimnis(
     v: &Verbindung,
@@ -532,7 +504,11 @@ fn motor_aus_geheimnis(
         }
         ART_OPENROUTER => {
             let k = geheimnis.ok_or(OHNE_KEY)?;
-            let konfig = openrouter_konfig(v, modell, max_tokens, Some(aufwand.into()))?;
+            let konfig = OpenAiKonfig {
+                max_tokens,
+                aufwand: Some(aufwand.into()),
+                ..OpenAiKonfig::openrouter(modell)
+            };
             let client = OpenAi::openrouter(&k, konfig)
                 .map_err(|e| e.to_string())?
                 .mit_verbindung(Some(v.id.clone()));
@@ -751,13 +727,8 @@ pub async fn verbindung_testen(app: tauri::AppHandle, id: String) -> Result<Stri
             let k = key(&v, false)
                 .await?
                 .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
-            let konfig = openrouter_konfig(
-                &v,
-                v.modelle.normal.clone(),
-                lern_ki_http::STANDARD_MAX_TOKENS,
-                None,
-            )?;
-            let client = OpenAi::openrouter(&k, konfig).map_err(|e| e.to_string())?;
+            let client = OpenAi::openrouter(&k, OpenAiKonfig::openrouter(v.modelle.normal.clone()))
+                .map_err(|e| e.to_string())?;
             drop(k);
             client.pruefen().await.map_err(|e| e.to_string())?;
             Ok("Der Schlüssel funktioniert.".into())
@@ -1464,18 +1435,13 @@ mod tests {
     }
 
     #[test]
-    fn openrouter_is_offered_supports_free_model_ids_and_enforces_base_url() {
+    fn openrouter_is_offered_and_supports_free_model_ids() {
         let dir = tempfile::tempdir().unwrap();
         let art_liste = arten();
         let or_art = art_liste.iter().find(|a| a.art == ART_OPENROUTER).unwrap();
         assert_eq!(or_art.name, "OpenRouter (API-Schlüssel)");
         assert_eq!(or_art.modelle, OPENROUTER_MODELLE);
 
-        let mut rest = BTreeMap::new();
-        rest.insert(
-            "basis_url".into(),
-            serde_json::Value::String(OPENROUTER_URL.into()),
-        );
         let mut v = Verbindungen::aus_alt(&Alt::default(), false);
         v.verbindungen.push(Verbindung {
             id: "or1".into(),
@@ -1487,7 +1453,7 @@ mod tests {
                 rest: BTreeMap::new(),
             },
             schluessel: Some(openrouter_konto_fuer("or1")),
-            rest,
+            rest: BTreeMap::new(),
         });
         v.tutoren.frei = Some("or1".into());
         v.tutoren.gefuehrt = Some("or1".into());
@@ -1523,13 +1489,5 @@ mod tests {
         .unwrap();
         assert_eq!(motor.modell_name(), "deepseek/deepseek-r1:free");
         assert!(motor.kostet());
-
-        // Tampered base URL is rejected by both pruefe and openrouter_konfig.
-        v.verbindungen[1].rest.insert(
-            "basis_url".into(),
-            serde_json::Value::String("https://evil.example/api/v1".into()),
-        );
-        assert!(pruefe(&v).is_err());
-        assert!(openrouter_konfig(&v.verbindungen[1], "openai/gpt-4o".into(), 1024, None).is_err());
     }
 }

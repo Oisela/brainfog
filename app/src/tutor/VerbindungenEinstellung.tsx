@@ -23,7 +23,6 @@ import {
   neueVerbindung,
   nutzer,
   ohne,
-  OPENROUTER_BASIS_URL,
   standardVerbindung,
   STANDARD_KONTO,
   tauriVerbindungenApi,
@@ -493,12 +492,6 @@ function VerbindungZeile({
             <GespeichertMarke zeile={p} />
           </span>
           {!art && <p className="voll gedaempft klein">Diese Fassung der App kann diese Art nicht nutzen: nicht eingebaut oder neuer als die App. Die Verbindung bleibt stehen, ist aber nicht wählbar.</p>}
-          {v.art === "openrouter" && (
-            <>
-              <label htmlFor={`${p}-basis-url`}>Basis-URL</label>
-              <input id={`${p}-basis-url`} type="url" className="mono" readOnly value={v.basis_url ?? OPENROUTER_BASIS_URL} />
-            </>
-          )}
           {art && art.modelle.length > 0 && (
             <>
               <label htmlFor={`${p}-normal`}>Modell normal</label>
@@ -790,12 +783,6 @@ function NeueVerbindung({
       </span>
       <label htmlFor="vneu-name">Name</label>
       <input id="vneu-name" autoFocus value={entwurf.name} onChange={(e) => setEntwurf({ ...entwurf, name: e.target.value })} />
-      {istOpenRouter && (
-        <>
-          <label htmlFor="vneu-basis-url">Basis-URL</label>
-          <input id="vneu-basis-url" type="url" className="mono" readOnly value={entwurf.basis_url ?? OPENROUTER_BASIS_URL} />
-        </>
-      )}
       {art.modelle.length > 0 && (
         <>
           <label htmlFor="vneu-normal">Modell normal</label>

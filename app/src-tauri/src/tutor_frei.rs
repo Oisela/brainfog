@@ -2545,12 +2545,11 @@ async fn runde_frei(
     let key = verbindungen::key(&v, retry).await?.ok_or(OHNE_KEY)?;
     if v.art == ART_OPENAI_API || v.art == ART_OPENROUTER {
         let client = if v.art == ART_OPENROUTER {
-            let konfig = verbindungen::openrouter_konfig(
-                &v,
-                modell.clone(),
+            let konfig = OpenAiKonfig {
                 max_tokens,
-                Some(aufwand.clone()),
-            )?;
+                aufwand: Some(aufwand.clone()),
+                ..OpenAiKonfig::openrouter(modell.clone())
+            };
             OpenAi::openrouter(&key, konfig)
         } else {
             let konfig = OpenAiKonfig {

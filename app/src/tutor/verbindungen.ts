@@ -10,7 +10,6 @@ export interface Verbindung {
   art: string;
   modelle: { normal: string; schnell: string; [weiter: string]: unknown };
   schluessel?: string;
-  basis_url?: string;
   /** Fields of later versions travel along unchanged, here and in every object of the file. */
   [weiter: string]: unknown;
 }
@@ -49,7 +48,6 @@ export const OPENAI_KONTO = "openai-api-key";
 export const GOOGLE_KONTO = "google-api-key";
 export const OPENROUTER_KONTO = "openrouter-api-key";
 export const ELEVENLABS_KONTO = "elevenlabs-api-key";
-export const OPENROUTER_BASIS_URL = "https://openrouter.ai/api/v1";
 
 /** Fired on `window` after the settings changed a connection, so the hint at the top can check again. */
 export const VERBINDUNGEN_GEAENDERT = "lern:verbindungen-geaendert";
@@ -159,14 +157,12 @@ export function neueVerbindung(art: ArtWahl, vorhanden: Verbindung[]): Verbindun
             : art.art === "elevenlabs"
               ? `${ELEVENLABS_KONTO}-${id}`
               : undefined;
-  const basis_url = art.art === "openrouter" ? OPENROUTER_BASIS_URL : undefined;
   return {
     id,
     name,
     art: art.art,
     modelle: { normal, schnell },
     ...(schluessel ? { schluessel } : {}),
-    ...(basis_url ? { basis_url } : {}),
   };
 }
 
