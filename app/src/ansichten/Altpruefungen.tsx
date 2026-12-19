@@ -16,6 +16,9 @@ import { Hilfe } from "../design/Hilfe";
 import { useNavigation, type FachZiel } from "../layout/navigation";
 import { wochenText } from "../tag/teile";
 import { SymbolBild } from "../design/SymbolBild";
+import { AltpruefungImportDialog } from "../pruefung/AltpruefungImportDialog";
+import { useVerzoegertesLaden } from "../pruefung/api";
+import { MuendlichDialog } from "../pruefung/MuendlichDialog";
 import { KiProbeErzeugen } from "./KiProbeErzeugen";
 import { MiniTests } from "./MiniTests";
 import {
@@ -264,12 +267,16 @@ function PruefungZeile({
 
 export function Altpruefungen({
   fachId,
+  fachTitel = "Fach",
+  themen = [],
   onProbe,
   version,
   blattZiel = null,
   zielTick = 0,
 }: {
   fachId: string;
+  fachTitel?: string;
+  themen?: string[];
   onProbe: (ziel: ProbeZiel) => void;
   /** Changes when the mock exam view was closed, so the list and the hint are refreshed. */
   version: number;
@@ -283,6 +290,9 @@ export function Altpruefungen({
   const [laufend, setLaufend] = useState<ProbeZeile[]>([]);
   const [fehler, setFehler] = useState<string | null>(null);
   const [aufsparen, setAufsparen] = useState<Aufsparen[]>([]);
+  const [importOffen, setImportOffen] = useState(false);
+  const [muendlichOffen, setMuendlichOffen] = useState(false);
+  const zeigeLaden = useVerzoegertesLaden(daten === null && fehler === null);
   const [, neuZeichnen] = useState(0);
   const auswertungRef = useRef<HTMLDivElement>(null);
   const listeRef = useRef<HTMLUListElement>(null);
@@ -366,7 +376,7 @@ export function Altpruefungen({
   }
 
   if (fehler) return <p className="fehler">{fehler}</p>;
-  if (!daten) return null;
+  if (!daten) return zeigeLaden ? <p className="gedaempft klein">Altprüfungen werden geladen …</p> : null;
 
   const vorschlag =
     daten.vorschlag && !ausgeblendet.has(daten.vorschlag.pruefung) ? daten.vorschlag : null;
@@ -412,6 +422,32 @@ export function Altpruefungen({
       ))}
 
       {echte.length === 0 && <p className="gedaempft">Noch keine Altprüfungen.</p>}
+
+      <div className="pruefung-knoepfe">
+        <button type="button" onClick={() => setImportOffen(true)}>
+          PDF importieren
+        </button>
+        <button type="button" onClick={() => setMuendlichOffen(true)}>
+          Mündliche Prüfung starten
+        </button>
+      </div>
+
+      {importOffen && (
+        <AltpruefungImportDialog
+          fachId={fachId}
+          onImportiert={() => void lade()}
+          onSchliessen={() => setImportOffen(false)}
+        />
+      )}
+
+      {muendlichOffen && (
+        <MuendlichDialog
+          fachId={fachId}
+          fachTitel={fachTitel}
+          themen={themen}
+          onSchliessen={() => setMuendlichOffen(false)}
+        />
+      )}
 
       {aufsparen.map((a) => (
         <div key={a.vorschlag} className="vorschlag" data-testid="aufsparen-vorschlag">
