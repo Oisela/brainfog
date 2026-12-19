@@ -39,6 +39,7 @@ tafeln/<id>-<slug>/                tafel.md + tafel.js (+ daten.json): kleine HT
 vorlagen/<key>/                    vorlage.html + schema.json: Vorlagen für Tafeln aus Daten, siehe docs/format/tafeln.md
 gliederungen/<datei>.json          Kapitel einer PDF-Quelle, einmal erfasst (Lesezeichen oder Inhaltsverzeichnis), siehe docs/format/pdf-quellen.md
 cortexe/<id>-<slug>.md             Angaben je Cortex (Art, Hauptskriptum, Prüfer, Form, Hilfsmittel, Tiefe, prüfungsrelevant, Altprüfungen), siehe docs/format/cortex.md
+cortex/modell-benchmark.json       Messläufe des Modell-Paar-Benchmarks (optional, additiv)
 dateien/                           Gedächtnis der Datei-Vaults (eigene Ordner in Google Drive): Dateien, feste Kennung, Art, Schalter je Ordner (Logs), siehe docs/format/dateien.md
 bretter/<id>-<slug>/               brett.md (Kopf) + Logs je Gerät und Monat: Flächen, auf die Tutor und Lernender Elemente legen, Stand nur gerechnet, siehe docs/format/bretter.md
 loesungsblaetter/<id>-<slug>.json  Lösungsblätter der Übung (Abschnitte, Zeilen mit Herkunft, Notizen, Hinweise), liegen als Kachel `loesungsblatt` auf dem Whiteboard, siehe docs/format/loesungsblatt.md
@@ -183,6 +184,41 @@ API-Schlüssel und Abos als Verbindungen, je Tutor eine: `verbindungen.json` im 
 
 ## Bau-Stand (nicht im Vault)
 `bau.json`, `guthaben.json` und `bau-pause` liegen nur auf dem Bau-PC in `~/.cache/plattform/`, nicht in Git und nicht im Sync, siehe [`docs/format/plattform-stand.md`](format/plattform-stand.md).
+
+## Modell-Paar-Benchmark (`cortex/modell-benchmark.json`)
+Additiv seit 0.9 (TE3), keine Versionserhöhung. Hübsch formatiert mit 2 Leerzeichen Einzug, Schlüssel sortiert und atomar geschrieben (`write_atomic`, Regeln 5 und 8). Speichert die Messläufe des eingebauten Physik-Gold-Sets (`crates/lern-core/src/tutor_eval/physik_gold.json`):
+
+```json
+{
+  "messungen": [
+    {
+      "antwort": {
+        "text": "…",
+        "tool_aufrufe": [
+          { "argumente": {}, "name": "hinweis_geben" }
+        ]
+      },
+      "gesamt_ms": 1450,
+      "kosten_usd": 0.0021,
+      "paar_id": "api-claude-haiku-5-5--api-claude-sonnet-5-5",
+      "ttft_ms": 380,
+      "zug_id": "phys_low_01_einheit_kraft"
+    }
+  ],
+  "paare": [
+    {
+      "denker_modell": "claude-sonnet-5-5",
+      "id": "api-claude-haiku-5-5--api-claude-sonnet-5-5",
+      "label": "Haiku + Sonnet",
+      "schnell_modell": "claude-haiku-5-5"
+    }
+  ]
+}
+```
+
+- **Zuordnung im Lauf:** Züge mit `aufwand: "low"` oder `"medium"` laufen über `schnell_modell`, Züge mit `"high"` über `denker_modell`. Bezahlte API-Läufe laufen über `ki.json` und `ausgaben/` (`zweck: "benchmark"`); Abo-Läufe erfassen `kosten_usd: 0.0`.
+- **Auswertung:** Je `(paar_id, zug_id)` zählt höchstens eine Messung (bei doppelten Einträgen gewinnt der jüngste). Unbekannte `zug_id` werden ignoriert. Das Siegel `empfohlen` darf höchstens ein Paar tragen und setzt vollständige Abdeckung (`zuege_gemessen == gold.len()`), `no_spoiler_quote == 1.0` und `fach_quote >= 0.85` voraus; bei Gleichstand entscheiden niedrigere Gesamtkosten und dann niedrigere Ø-TTFT.
+- **Neuer Lauf:** Ersetzt in `paare` und `messungen` genau dieses `paar_id` und sortiert `paare` nach `id` sowie `messungen` nach `(paar_id, zug_id)`. Fehlt die Datei, zeigt der Prüfstand einen leeren Zustand.
 
 ## Ideen (`ideen.md`)
 Additiv seit 30. 10., keine Versionserhöhung. Eine einzige Datei im Vault-Wurzelordner sammelt die Ideen für die Plattform selbst (nicht für Lerninhalte). der Nutzer, Main und jede KI über MCP lesen dieselbe Liste, und sie synchronisiert wie jede andere Datei. Die App zeigt sie unter Bau › Ideen und schreibt über `idee_setzen`. Wie `fach.md` hat sie einen festen Namen statt `<id>-<slug>.md`.

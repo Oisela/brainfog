@@ -167,4 +167,63 @@ describe("ModellBenchmarkBereich", () => {
     expect(zeilen[1].textContent).toContain("0,2700 $");
     expect(zeilen[1].textContent).toContain("94 %");
   });
+
+  it("startet einen Messlauf für das gewählte Modell-Paar und zeigt Fehler ohne Tabellenverlust", async () => {
+    const wahl = {
+      modelle: [
+        { verbindung: "api", modell: "claude-haiku-5-5", name: "Haiku" },
+        { verbindung: "abo", modell: "claude-sonnet-5-5", name: "Sonnet" },
+      ],
+      gewaehlt: { verbindung: "api", modell: "claude-haiku-5-5", name: "Haiku" },
+      vorbereiten: { verbindung: "abo", modell: "claude-sonnet-5-5", name: "Sonnet" },
+      aufwand: "mittel",
+      vorbereiten_aufwand: "hoch",
+      aufwaende: ["niedrig", "mittel", "hoch"],
+    };
+    const lade = vi.fn(async (): Promise<BenchmarkBericht> => ({
+      gold_anzahl: 18,
+      kategorien: {},
+      quelle: "leer",
+      paare: [],
+    }));
+    const starte = vi
+      .fn()
+      .mockResolvedValueOnce(BEISPIEL_BERICHT)
+      .mockRejectedValueOnce(new Error("Budget erreicht"));
+
+    await act(async () => {
+      root.render(
+        <ModellBenchmarkBereich
+          ladeBenchmark={lade}
+          ladeModelle={async () => wahl}
+          starteLauf={starte}
+        />,
+      );
+    });
+
+    const knopf = Array.from(host.querySelectorAll("button")).find((b) =>
+      /Messlauf starten/.test(b.textContent ?? ""),
+    );
+    expect(knopf).toBeTruthy();
+
+    await act(async () => {
+      knopf!.click();
+    });
+    expect(starte).toHaveBeenCalledWith({
+      schnell_verbindung: "api",
+      schnell_modell: "claude-haiku-5-5",
+      denker_verbindung: "abo",
+      denker_modell: "claude-sonnet-5-5",
+      label: "Haiku + Sonnet",
+    });
+    expect(host.querySelector('[data-testid="benchmark-tabelle"]')).toBeTruthy();
+
+    await act(async () => {
+      knopf!.click();
+    });
+    expect(host.querySelector('[data-testid="benchmark-lauf-fehler"]')?.textContent).toContain(
+      "Budget erreicht",
+    );
+    expect(host.querySelector('[data-testid="benchmark-tabelle"]')).toBeTruthy();
+  });
 });

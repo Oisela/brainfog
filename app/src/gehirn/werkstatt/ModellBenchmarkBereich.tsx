@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
+import { modellwahlApi, type FreiModell, type FreiWahl } from "../../tutor/frei/modellwahl.platz";
 import { hatTauriBackend } from "./kalibrierungStore";
 
 export type BenchmarkKategorie =
@@ -36,6 +37,14 @@ export interface BenchmarkBericht {
   quelle: "vault" | "leer" | string;
 }
 
+export interface BenchmarkLaufAnfrage {
+  schnell_verbindung: string;
+  schnell_modell: string;
+  denker_verbindung: string;
+  denker_modell: string;
+  label?: string;
+}
+
 const KATEGORIE_TEXT: Record<BenchmarkKategorie, string> = {
   bestaetigung: "Bestätigung (low)",
   lernfrage: "Lernfrage (medium)",
@@ -52,6 +61,7 @@ const formatSek = (ms: number) => `${(ms / 1000).toFixed(2).replace(".", ",")} s
 const formatUsd = (usd: number) => `${usd.toFixed(4).replace(".", ",")} $`;
 const formatPct = (q: number) => `${Math.round(q * 100)} %`;
 const formatScore = (s: number) => s.toFixed(1).replace(".", ",");
+const modellKey = (m: FreiModell) => `${m.verbindung}\n${m.modell}`;
 
 async function ladeStandardBenchmark(): Promise<BenchmarkBericht> {
   if (!hatTauriBackend()) {
@@ -60,19 +70,42 @@ async function ladeStandardBenchmark(): Promise<BenchmarkBericht> {
   return invoke<BenchmarkBericht>("physik_benchmark_laden");
 }
 
+async function ladeStandardModelle(): Promise<FreiWahl | null> {
+  if (!hatTauriBackend()) return null;
+  try {
+    return await modellwahlApi.lies();
+  } catch {
+    return null;
+  }
+}
+
+async function starteStandardLauf(anfrage: BenchmarkLaufAnfrage): Promise<BenchmarkBericht> {
+  return invoke<BenchmarkBericht>("physik_benchmark_laufen", { anfrage });
+}
+
 /**
  * Compact physics model-pair benchmark table inside Tutor-Werkstatt → System-Prüfstand.
- * Displays all 4 mandatory states (Laden > 200 ms, Leer, Fehler, Gefüllt) per DESIGN.md D12.
+ * Displays all 4 mandatory states (Laden > 200 ms, Leer, Fehler, Gefüllt) per DESIGN.md D12
+ * and lets the user run the built-in gold set for a chosen fast + deep-thinker model pair.
  */
 export function ModellBenchmarkBereich({
   ladeBenchmark = ladeStandardBenchmark,
+  ladeModelle = ladeStandardModelle,
+  starteLauf = starteStandardLauf,
 }: {
   ladeBenchmark?: () => Promise<BenchmarkBericht>;
+  ladeModelle?: () => Promise<FreiWahl | null>;
+  starteLauf?: (anfrage: BenchmarkLaufAnfrage) => Promise<BenchmarkBericht>;
 }) {
   const [bericht, setBericht] = useState<BenchmarkBericht | null>(null);
+  const [modelle, setModelle] = useState<FreiModell[]>([]);
+  const [schnellKey, setSchnellKey] = useState("");
+  const [denkerKey, setDenkerKey] = useState("");
   const [laedt, setLaedt] = useState(true);
+  const [laeuft, setLaeuft] = useState(false);
   const [zeigeLaden, setZeigeLaden] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
+  const [laufFehler, setLaufFehler] = useState<string | null>(null);
 
   const lade = useCallback(async () => {
     setLaedt(true);
@@ -96,6 +129,49 @@ export function ModellBenchmarkBereich({
     void lade();
   }, [lade]);
 
+  useEffect(() => {
+    let aktiv = true;
+    void ladeModelle().then((wahl) => {
+      if (!aktiv || !wahl?.modelle.length) return;
+      setModelle(wahl.modelle);
+      const standardSchnell = wahl.gewaehlt ?? wahl.modelle[0];
+      const standardDenker = wahl.vorbereiten ?? standardSchnell;
+      setSchnellKey((prev) => prev || modellKey(standardSchnell));
+      setDenkerKey((prev) => prev || modellKey(standardDenker));
+    });
+    return () => {
+      aktiv = false;
+    };
+  }, [ladeModelle]);
+
+  const schnell = modelle.find((m) => modellKey(m) === schnellKey) ?? null;
+  const denker = modelle.find((m) => modellKey(m) === denkerKey) ?? null;
+
+  const messlaufStarten = async () => {
+    if (!schnell || !denker) return;
+    setLaeuft(true);
+    setLaufFehler(null);
+    try {
+      const label =
+        modellKey(schnell) === modellKey(denker)
+          ? schnell.name
+          : `${schnell.name} + ${denker.name}`;
+      const daten = await starteLauf({
+        schnell_verbindung: schnell.verbindung,
+        schnell_modell: schnell.modell,
+        denker_verbindung: denker.verbindung,
+        denker_modell: denker.modell,
+        label,
+      });
+      setBericht(daten);
+      setFehler(null);
+    } catch (err) {
+      setLaufFehler(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLaeuft(false);
+    }
+  };
+
   const kategorieEintraege = Object.entries(bericht?.kategorien ?? {}) as [BenchmarkKategorie, number][];
 
   return (
@@ -113,12 +189,12 @@ export function ModellBenchmarkBereich({
           </div>
           <h3>Modell-Paar-Benchmark (Tempo, Kosten, Qualität)</h3>
           <p className="cw-klein cw-muted">
-            Wertet gespeicherte Läufe gegen das feste Physik-Gold-Set deterministisch aus: TTFT, Gesamtzeit,
-            Kosten, No-Spoiler-Quote sowie Fach- und Werkzeug-Checks.
+            Spielt das feste Physik-Gold-Set über deine Verbindungen ab und wertet TTFT, Gesamtzeit,
+            Kosten, No-Spoiler-Quote sowie Fach- und Werkzeug-Checks deterministisch aus.
           </p>
         </div>
         <div className="cw-aktionen">
-          <button type="button" className="cw-knopf" onClick={() => void lade()} disabled={laedt}>
+          <button type="button" className="cw-knopf" onClick={() => void lade()} disabled={laedt || laeuft}>
             Neu laden
           </button>
         </div>
@@ -131,6 +207,63 @@ export function ModellBenchmarkBereich({
               {KATEGORIE_TEXT[kat] ?? kat}: {n}
             </span>
           ))}
+        </div>
+      )}
+
+      {modelle.length > 0 && (
+        <div className="cw-assembler-form" aria-label="Modell-Paar messen">
+          <label className="cw-feld">
+            <span className="cw-klein cw-muted">Schnelles Modell (low / medium)</span>
+            <select
+              aria-label="Schnelles Modell"
+              value={schnellKey}
+              onChange={(e) => setSchnellKey(e.target.value)}
+              disabled={laeuft}
+            >
+              {modelle.map((m) => (
+                <option key={modellKey(m)} value={modellKey(m)}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="cw-feld">
+            <span className="cw-klein cw-muted">Denker-Modell (high)</span>
+            <select
+              aria-label="Denker-Modell"
+              value={denkerKey}
+              onChange={(e) => setDenkerKey(e.target.value)}
+              disabled={laeuft}
+            >
+              {modelle.map((m) => (
+                <option key={modellKey(m)} value={modellKey(m)}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="cw-aktionen">
+            <button
+              type="button"
+              className="cw-knopf"
+              onClick={() => void messlaufStarten()}
+              disabled={laeuft || laedt || !schnell || !denker}
+            >
+              {laeuft ? "Messlauf läuft …" : "Messlauf starten"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {laeuft && (
+        <p className="cw-klein cw-muted" role="status" data-testid="benchmark-laufend">
+          Messlauf läuft ({bericht?.gold_anzahl || 18} Gold-Züge) …
+        </p>
+      )}
+
+      {laufFehler && (
+        <div className="cw-leer-box" role="alert" data-testid="benchmark-lauf-fehler">
+          <p className="cw-klein">Messlauf fehlgeschlagen: {laufFehler}</p>
         </div>
       )}
 
@@ -157,12 +290,13 @@ export function ModellBenchmarkBereich({
               : "Noch keine Messläufe vorhanden — in der Desktop-App wird der offene Vault ausgewertet."}
           </p>
           <p className="cw-klein cw-muted">
-            Nächster Schritt: Ergebnisse als <code>cortex/modell-benchmark.json</code> im Vault ablegen und neu laden.
+            Nächster Schritt: In der Desktop-App ein Modell-Paar wählen und den Messlauf starten
+            (speichert <code>cortex/modell-benchmark.json</code> atomar im Vault).
           </p>
         </div>
       )}
 
-      {!laedt && !fehler && bericht && bericht.paare.length > 0 && (
+      {!laedt && bericht && bericht.paare.length > 0 && (
         <div className="cw-tabelle-wrap" data-testid="benchmark-tabelle">
           <table className="cw-tabelle">
             <thead>
