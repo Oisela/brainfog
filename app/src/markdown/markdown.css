@@ -1,10 +1,18 @@
-/* Reading text: font and size from the settings (Textschrift, Lesemodus, Schriftgröße). */
+/* Reading text: font, size, coupled spacing and width from the settings. */
 .lesetext {
   font-family: var(--lesefont);
   font-size: var(--lesetext);
   line-height: 1.6;
+  letter-spacing: var(--lese-zeichenabstand);
+  word-spacing: var(--lese-wortabstand);
   color: var(--ink);
   max-width: var(--zeile-max);
+}
+.lesetext code,
+.lesetext pre,
+.lesetext .katex {
+  letter-spacing: normal;
+  word-spacing: normal;
 }
 :root[data-lesemodus="an"] .lesetext {
   font-size: calc(var(--lesetext) + 2px);
