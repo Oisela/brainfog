@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { neueId } from "./api";
+import { chat } from "./chat";
 import { vorschau } from "./vorschau";
 import type { BrettHalt } from "../../../typen/BrettHalt";
 
@@ -93,7 +94,8 @@ export const halten = {
    */
   beginne(n: number, brett: string | null, nochmal: () => void, frei = false) {
     if (!brett) return;
-    const istGrossNun = gross.delete(brett) || frei;
+    const ausGross = gross.delete(brett);
+    const istGrossNun = ausGross || frei;
     if (lauf?.uhr) clearTimeout(lauf.uhr);
     lauf = null;
     // A question in between replaces the round that prepares: the frame stays and waits for that one.
@@ -104,7 +106,8 @@ export const halten = {
     }
     // He asked anew on a board: what waited for „Start“ is his to see with this round.
     if (jetzt) weg();
-    if (!istGrossNun) return;
+    // A free question while a block plays on this board must not trigger BG1 and hide that block.
+    if (!istGrossNun || (!ausGross && chat.zustand().spielt?.brett === brett)) return;
     const seit = Date.now();
     lauf = {
       n,

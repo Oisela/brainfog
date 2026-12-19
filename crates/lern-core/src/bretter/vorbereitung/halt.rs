@@ -76,8 +76,26 @@ pub fn offen(vault: &Vault, prozess: &str, jetzt: DateTime<FixedOffset>) -> Resu
     let grenze = jetzt - Duration::hours(HOECHSTENS_ALT_STUNDEN);
     let mut offene: std::collections::HashMap<String, (Halt, String, bool, usize)> =
         std::collections::HashMap::new();
+    let mut letzter_block: std::collections::HashMap<String, DateTime<FixedOffset>> =
+        std::collections::HashMap::new();
     for (seq, e) in alle.events.iter().enumerate() {
         if geraet.is_some() && s(e, "geraet") != geraet.as_deref() {
+            continue;
+        }
+        if s(e, "art") == Some("wb_block") {
+            if let (Some(brett), Some(t)) = (
+                s(e, "brett"),
+                s(e, "t").and_then(|t| DateTime::parse_from_rfc3339(t).ok()),
+            ) {
+                letzter_block
+                    .entry(brett.into())
+                    .and_modify(|alt| {
+                        if t > *alt {
+                            *alt = t;
+                        }
+                    })
+                    .or_insert(t);
+            }
             continue;
         }
         let (Some(art), Some(id)) = (s(e, "art"), s(e, "vorbereitung")) else {
@@ -122,7 +140,23 @@ pub fn offen(vault: &Vault, prozess: &str, jetzt: DateTime<FixedOffset>) -> Resu
     }
     Ok(offene
         .into_values()
-        .filter(|(_, _, jung, _)| *jung)
+        .filter(|(h, _, jung, _)| {
+            if !*jung {
+                return false;
+            }
+            // A ready halt without a newer wb_block on a board that already has one has nothing to hold.
+            if h.art == Art::Bereit {
+                if let (Some(&block_t), Ok(seit)) = (
+                    letzter_block.get(&h.brett),
+                    DateTime::parse_from_rfc3339(&h.seit),
+                ) {
+                    if block_t.timestamp() < seit.timestamp() {
+                        return false;
+                    }
+                }
+            }
+            true
+        })
         .max_by_key(|(_, _, _, seq)| *seq)
         .map(|(mut h, p, _, _)| {
             if h.art == Art::Laeuft && p != prozess {
@@ -207,5 +241,57 @@ mod tests {
             (h.id.as_str(), h.brett.as_str(), h.art),
             (a.as_str(), "B1", Art::Bereit)
         );
+    }
+
+    #[test]
+    fn ready_halt_without_newer_wb_block_does_not_hold_existing_block() {
+        let (_d, v) = vault();
+        let block = Id::new().to_string();
+        let halt = Id::new().to_string();
+        schreibe(
+            &v,
+            zeile(json!({
+                "art": "wb_block",
+                "brett": "B1",
+                "block": block,
+                "kacheln": [],
+                "schritte": []
+            })),
+            um(0),
+        )
+        .unwrap();
+        schreibe(
+            &v,
+            zeile(json!({"art": "wb_unterbrochen", "brett": "B1", "block": block})),
+            um(2),
+        )
+        .unwrap();
+        beginne(&v, &halt, "B1", "p1", um(2), um(2)).unwrap();
+        ende(&v, &halt, None, um(3)).unwrap();
+        schreibe(
+            &v,
+            zeile(json!({"art": "wb_geoeffnet", "brett": "B1"})),
+            um(4),
+        )
+        .unwrap();
+        // No new wb_block arrived at or after `seit`: reopening must not hold the older block at step 0.
+        assert_eq!(offen(&v, "p2", um(5)).unwrap(), None);
+
+        // Once a newer wb_block arrives at or after `seit`, the ready halt comes back for Start.
+        let newer = Id::new().to_string();
+        schreibe(
+            &v,
+            zeile(json!({
+                "art": "wb_block",
+                "brett": "B1",
+                "block": newer,
+                "kacheln": [],
+                "schritte": []
+            })),
+            um(2),
+        )
+        .unwrap();
+        let h = offen(&v, "p2", um(5)).unwrap().unwrap();
+        assert_eq!((h.id.as_str(), h.art), (halt.as_str(), Art::Bereit));
     }
 }

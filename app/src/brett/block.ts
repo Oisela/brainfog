@@ -1,5 +1,5 @@
 import type { BrettEreignis } from "./api";
-import type { Kiste } from "./geometrie";
+import { skizzeVon, type Kiste } from "./geometrie";
 import type { Block } from "../../../typen/Block";
 import type { BlockSchritt } from "../../../typen/BlockSchritt";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -209,7 +209,11 @@ export function imBlock(stand: BrettStand, block: Block, n: number): BrettStand 
   const eigen = (s: { kachel: string }) => block.kacheln.includes(s.kachel);
   for (const s of block.schritte.filter(eigen)) ab.set(s.kachel, Math.min(ab.get(s.kachel) ?? Infinity, s.zeile ?? 0));
   for (const s of block.schritte.slice(0, n).filter(eigen)) bis.set(s.kachel, Math.max(bis.get(s.kachel) ?? 0, s.zeile === undefined ? Infinity : s.zeile + 1));
-  const zeilen = (id: string) => bis.get(id) ?? ab.get(id) ?? Infinity;
+  const an = skizzeVon(stand.elemente);
+  const kacheln = new Set(block.kacheln);
+  // Keep unstepped sketch parts tied to their root drawing and hide waiting block tiles at step 0.
+  const zeilen = (id: string): number =>
+    bis.get(id) ?? ab.get(id) ?? (kacheln.has(id) ? (an.has(id) ? zeilen(an.get(id)!) : n <= 0 ? 0 : Infinity) : Infinity);
   return {
     ...stand,
     elemente: stand.elemente
