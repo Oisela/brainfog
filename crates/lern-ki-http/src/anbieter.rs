@@ -32,6 +32,10 @@ pub trait Anbieter {
     fn kostet(&self) -> bool {
         true
     }
+    /// Whether `sende_bitte` invokes `text` incrementally as deltas arrive.
+    fn streamt_text(&self) -> bool {
+        true
+    }
     /// Text deltas go to `text` as they arrive.
     fn sende_bitte(
         &self,
@@ -166,6 +170,10 @@ impl<T: Transport + Sync> Anbieter for T {
 
     fn kostet(&self) -> bool {
         Transport::kostet(self)
+    }
+
+    fn streamt_text(&self) -> bool {
+        Transport::streamt_text(self)
     }
 
     fn sende_bitte(

@@ -1329,6 +1329,10 @@ impl Transport for AboTransport {
         false
     }
 
+    fn streamt_text(&self) -> bool {
+        false
+    }
+
     fn sende(
         &self,
         anfrage: &Anfrage,
@@ -2322,6 +2326,7 @@ mod tests {
             },
         };
         assert!(!t.kostet());
+        assert!(!t.streamt_text());
         let mut live = String::new();
         let a = tauri::async_runtime::block_on(
             t.sende(&anfrage(None), &mut |x: &str| live.push_str(x)),

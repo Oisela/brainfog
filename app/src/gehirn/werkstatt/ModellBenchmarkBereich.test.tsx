@@ -168,6 +168,28 @@ describe("ModellBenchmarkBereich", () => {
     expect(zeilen[1].textContent).toContain("94 %");
   });
 
+  it("zeigt bei fehlender TTFT einen Strich statt Gesamtzeit oder p95", async () => {
+    const lade = vi.fn(async (): Promise<BenchmarkBericht> => ({
+      ...BEISPIEL_BERICHT,
+      paare: [
+        {
+          ...BEISPIEL_BERICHT.paare[0],
+          ttft_avg_ms: null,
+          ttft_p95_ms: null,
+        },
+      ],
+    }));
+
+    await act(async () => {
+      root.render(<ModellBenchmarkBereich ladeBenchmark={lade} />);
+    });
+
+    const zellen = host.querySelectorAll("tbody tr td");
+    expect(zellen[2].textContent).toBe("—");
+    expect(zellen[2].textContent).not.toContain("p95");
+    expect(zellen[2].textContent).not.toContain("NaN");
+  });
+
   it("startet einen Messlauf für das gewählte Modell-Paar und zeigt Fehler ohne Tabellenverlust", async () => {
     const wahl = {
       modelle: [

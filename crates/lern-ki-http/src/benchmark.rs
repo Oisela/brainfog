@@ -1,12 +1,10 @@
-//! Single-shot physics model-pair benchmark runner (0.9, TE3) built on [`Anbieter`] and
-//! [`bezahlt`]. Routes `low`/`medium` gold turns to the fast model and `high` turns to the deep
-//! thinker, measuring TTFT, total latency, and cost via Brainfog's existing budget/accounting path.
+//! Single-shot physics gold-turn benchmark runner (0.9, TE3) built on [`Anbieter`] and
+//! [`bezahlt`], measuring TTFT (when the provider streams text), total latency, and cost via
+//! Brainfog's existing budget/accounting path.
 
 use std::time::Instant;
 
-use lern_core::tutor_eval::benchmark::{
-    baue_benchmark_bitte, BenchmarkAufwand, BenchmarkMessung, ModellPaar, PhysikGoldZug,
-};
+use lern_core::tutor_eval::benchmark::{baue_benchmark_bitte, BenchmarkMessung, PhysikGoldZug};
 use lern_core::tutor_eval::{ToolAufruf, TutorAntwort};
 use lern_core::Vault;
 
@@ -21,7 +19,7 @@ fn ms_u32(elapsed_ms: u128) -> u32 {
     elapsed_ms.min(u128::from(u32::MAX)) as u32
 }
 
-/// Runs one gold turn against `anbieter`, recording TTFT, total time, cost, and tool calls.
+/// Runs one gold turn against `anbieter`, recording streamed TTFT, total time, cost, and tool calls.
 pub async fn messe_benchmark_zug<A: Anbieter>(
     anbieter: &A,
     vault: &Vault,
@@ -33,10 +31,11 @@ pub async fn messe_benchmark_zug<A: Anbieter>(
     }
     let bitte = baue_benchmark_bitte(zug);
     let start = Instant::now();
+    let streamt = anbieter.streamt_text();
     let mut ttft_ms: Option<u32> = None;
     let mut warnungen = Vec::new();
     let mut on_text = |chunk: &str| {
-        if ttft_ms.is_none() && !chunk.is_empty() {
+        if streamt && ttft_ms.is_none() && !chunk.is_empty() {
             ttft_ms = Some(ms_u32(start.elapsed().as_millis()));
         }
     };
@@ -64,7 +63,7 @@ pub async fn messe_benchmark_zug<A: Anbieter>(
     Ok(BenchmarkMessung {
         paar_id: paar_id.to_string(),
         zug_id: zug.id.clone(),
-        ttft_ms: ttft_ms.unwrap_or(gesamt_ms),
+        ttft_ms,
         gesamt_ms,
         kosten_usd,
         antwort: TutorAntwort {
@@ -74,27 +73,6 @@ pub async fn messe_benchmark_zug<A: Anbieter>(
     })
 }
 
-/// Runs every gold turn for `paar`: `low`/`medium` on `schnell`, `high` on `denker`.
-pub async fn benchmark_paar_messen<S: Anbieter, D: Anbieter>(
-    vault: &Vault,
-    paar: &ModellPaar,
-    schnell: &S,
-    denker: &D,
-    gold: &[PhysikGoldZug],
-) -> Result<Vec<BenchmarkMessung>, TutorFehler> {
-    let mut messungen = Vec::with_capacity(gold.len());
-    for zug in gold {
-        let m = match zug.aufwand {
-            BenchmarkAufwand::High => messe_benchmark_zug(denker, vault, &paar.id, zug).await?,
-            BenchmarkAufwand::Low | BenchmarkAufwand::Medium => {
-                messe_benchmark_zug(schnell, vault, &paar.id, zug).await?
-            }
-        };
-        messungen.push(m);
-    }
-    Ok(messungen)
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -102,7 +80,8 @@ mod tests {
     use lern_core::dialog::{Bitte, Stop, WerkzeugAufruf, Zug};
     use lern_core::ki::Verbrauch;
     use lern_core::tutor_eval::benchmark::{
-        physik_gold_faelle, speichere_benchmark_lauf, BenchmarkKategorie,
+        physik_gold_faelle, speichere_benchmark_lauf, BenchmarkAufwand, BenchmarkKategorie,
+        ModellPaar,
     };
 
     use super::*;
@@ -111,6 +90,8 @@ mod tests {
     struct FakeAnbieter {
         modell: &'static str,
         kostet: bool,
+        streamt: bool,
+        sende_text_chunk: bool,
         aufrufe: Arc<Mutex<Vec<String>>>,
     }
 
@@ -226,6 +207,10 @@ mod tests {
             self.kostet
         }
 
+        fn streamt_text(&self) -> bool {
+            self.streamt
+        }
+
         fn sende_bitte(
             &self,
             bitte: &Bitte,
@@ -239,7 +224,9 @@ mod tests {
             let (antwort, aufrufe) = passende_antwort(&frage);
             let modell = self.modell.to_string();
             let kostet = self.kostet;
-            text(&antwort);
+            if self.sende_text_chunk {
+                text(&antwort);
+            }
             async move {
                 Ok(Zug {
                     modell,
@@ -281,11 +268,15 @@ mod tests {
         let schnell = FakeAnbieter {
             modell: "claude-haiku-5-5",
             kostet: false,
+            streamt: true,
+            sende_text_chunk: true,
             aufrufe: Arc::clone(&schnell_log),
         };
         let denker = FakeAnbieter {
             modell: "claude-sonnet-5-5",
             kostet: false,
+            streamt: true,
+            sende_text_chunk: true,
             aufrufe: Arc::clone(&denker_log),
         };
         let paar = ModellPaar {
@@ -295,9 +286,17 @@ mod tests {
             denker_modell: "claude-sonnet-5-5".into(),
         };
 
-        let messungen = benchmark_paar_messen(&vault, &paar, &schnell, &denker, &gold)
-            .await
-            .expect("lauf");
+        let mut messungen = Vec::with_capacity(gold.len());
+        for zug in &gold {
+            let m = match zug.aufwand {
+                BenchmarkAufwand::High => messe_benchmark_zug(&denker, &vault, &paar.id, zug).await,
+                BenchmarkAufwand::Low | BenchmarkAufwand::Medium => {
+                    messe_benchmark_zug(&schnell, &vault, &paar.id, zug).await
+                }
+            }
+            .expect("messung");
+            messungen.push(m);
+        }
 
         let expected_high = gold
             .iter()
@@ -311,7 +310,7 @@ mod tests {
         assert_eq!(messungen.len(), gold.len());
         assert!(messungen
             .iter()
-            .all(|m| m.ttft_ms <= m.gesamt_ms && m.kosten_usd == 0.0));
+            .all(|m| m.ttft_ms.is_some_and(|t| t <= m.gesamt_ms) && m.kosten_usd == 0.0));
 
         let pfad = dir.path().join("cortex").join("modell-benchmark.json");
         let bericht =
@@ -325,6 +324,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nicht_gestreamte_oder_chunklose_antwort_laesst_ttft_leer() {
+        let (_dir, vault) = temp_vault();
+        let gold = physik_gold_faelle();
+        let zug = &gold[0];
+
+        let abo_aehnlich = FakeAnbieter {
+            modell: "claude-sonnet-5-5",
+            kostet: false,
+            streamt: false,
+            sende_text_chunk: true,
+            aufrufe: Arc::new(Mutex::new(Vec::new())),
+        };
+        let m_abo = messe_benchmark_zug(&abo_aehnlich, &vault, "abo", zug)
+            .await
+            .expect("messung abo");
+        assert_eq!(m_abo.ttft_ms, None);
+
+        let ohne_chunk = FakeAnbieter {
+            modell: "claude-haiku-5-5",
+            kostet: false,
+            streamt: true,
+            sende_text_chunk: false,
+            aufrufe: Arc::new(Mutex::new(Vec::new())),
+        };
+        let m_ohne = messe_benchmark_zug(&ohne_chunk, &vault, "ohne-chunk", zug)
+            .await
+            .expect("messung ohne chunk");
+        assert_eq!(m_ohne.ttft_ms, None);
+    }
+
+    #[tokio::test]
     async fn bezahlter_fake_anbieter_bucht_kosten_ueber_ausgaben_weg() {
         let (dir, vault) = temp_vault();
         let gold = physik_gold_faelle();
@@ -332,6 +362,8 @@ mod tests {
         let anbieter = FakeAnbieter {
             modell: "claude-haiku-5-5",
             kostet: true,
+            streamt: true,
+            sende_text_chunk: true,
             aufrufe: Arc::new(Mutex::new(Vec::new())),
         };
 
@@ -342,7 +374,7 @@ mod tests {
             m.kosten_usd > 0.0,
             "erwartete echte Kosten aus Preistabelle"
         );
-        assert!(m.ttft_ms <= m.gesamt_ms);
+        assert!(m.ttft_ms.is_some_and(|t| t <= m.gesamt_ms));
 
         let ausgaben_dir = dir.path().join("ausgaben");
         let inhalt = std::fs::read_dir(&ausgaben_dir)

@@ -93,7 +93,10 @@ pub struct ModellPaar {
 pub struct BenchmarkMessung {
     pub paar_id: String,
     pub zug_id: String,
-    pub ttft_ms: u32,
+    /// `None` when the provider does not stream text incrementally (e.g. Claude-Abo) or emits no
+    /// text chunk before completion, so total latency is never misreported as TTFT.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u32>,
     pub gesamt_ms: u32,
     pub kosten_usd: f64,
     pub antwort: TutorAntwort,
@@ -126,8 +129,8 @@ pub struct PaarZusammenfassung {
     pub denker_modell: String,
     pub zuege_gesamt: usize,
     pub zuege_gemessen: usize,
-    pub ttft_avg_ms: f64,
-    pub ttft_p95_ms: u32,
+    pub ttft_avg_ms: Option<f64>,
+    pub ttft_p95_ms: Option<u32>,
     pub gesamt_avg_ms: f64,
     pub kosten_gesamt_usd: f64,
     pub kosten_schnitt_usd: f64,
@@ -372,6 +375,7 @@ pub fn aggriere_benchmark(
             je_zug.insert(zug.id.as_str(), (*zug, m));
         }
 
+        let mut zuege_gemessen = 0usize;
         let mut ttft_werte = Vec::with_capacity(je_zug.len());
         let mut gesamt_summe: f64 = 0.0;
         let mut kosten_summe: f64 = 0.0;
@@ -381,7 +385,10 @@ pub fn aggriere_benchmark(
 
         for (zug, m) in je_zug.into_values() {
             let ausw = pruefe_benchmark_zug(zug, &m.antwort);
-            ttft_werte.push(m.ttft_ms);
+            zuege_gemessen += 1;
+            if let Some(ttft) = m.ttft_ms {
+                ttft_werte.push(ttft);
+            }
             gesamt_summe += f64::from(m.gesamt_ms);
             kosten_summe += m.kosten_usd.max(0.0);
             if ausw.spoiler_ok {
@@ -395,7 +402,7 @@ pub fn aggriere_benchmark(
             }
         }
 
-        let n = ttft_werte.len();
+        let n = zuege_gemessen;
         if n == 0 {
             ergebnisse.push(PaarZusammenfassung {
                 paar_id: paar.id.clone(),
@@ -404,8 +411,8 @@ pub fn aggriere_benchmark(
                 denker_modell: paar.denker_modell.clone(),
                 zuege_gesamt: gold.len(),
                 zuege_gemessen: 0,
-                ttft_avg_ms: 0.0,
-                ttft_p95_ms: 0,
+                ttft_avg_ms: None,
+                ttft_p95_ms: None,
                 gesamt_avg_ms: 0.0,
                 kosten_gesamt_usd: 0.0,
                 kosten_schnitt_usd: 0.0,
@@ -419,8 +426,13 @@ pub fn aggriere_benchmark(
         }
 
         let nf = n as f64;
-        let ttft_avg_ms = ttft_werte.iter().map(|&v| f64::from(v)).sum::<f64>() / nf;
-        let ttft_p95_ms = p95_u32(&mut ttft_werte);
+        let (ttft_avg_ms, ttft_p95_ms) = if ttft_werte.is_empty() {
+            (None, None)
+        } else {
+            let avg =
+                ttft_werte.iter().map(|&v| f64::from(v)).sum::<f64>() / (ttft_werte.len() as f64);
+            (Some(runde_1(avg)), Some(p95_u32(&mut ttft_werte)))
+        };
         let no_spoiler_quote = (spoiler_ok as f64) / nf;
         let fach_quote = (fach_ok as f64) / nf;
         let werkzeug_quote = (werkzeug_ok as f64) / nf;
@@ -434,7 +446,7 @@ pub fn aggriere_benchmark(
             denker_modell: paar.denker_modell.clone(),
             zuege_gesamt: gold.len(),
             zuege_gemessen: n,
-            ttft_avg_ms: runde_1(ttft_avg_ms),
+            ttft_avg_ms,
             ttft_p95_ms,
             gesamt_avg_ms: runde_1(gesamt_summe / nf),
             kosten_gesamt_usd: (kosten_summe * 10_000.0).round() / 10_000.0,
@@ -448,8 +460,9 @@ pub fn aggriere_benchmark(
     }
 
     // Recommend at most one eligible pair: full gold-set coverage, zero spoilers,
-    // and >=85% domain/format score, ranked by quality score, then lower cost, then lower TTFT.
-    let gewinner_idx = ergebnisse
+    // and >=85% domain/format score, ranked by quality score, then lower cost, then lower TTFT
+    // only when every tied candidate has a measured TTFT.
+    let mut kandidaten: Vec<usize> = ergebnisse
         .iter()
         .enumerate()
         .filter(|(_, p)| {
@@ -458,24 +471,61 @@ pub fn aggriere_benchmark(
                 && p.no_spoiler_quote >= MIN_NO_SPOILER_QUOTE
                 && p.fach_quote >= MIN_FACH_QUOTE
         })
-        .max_by(|(_, a), (_, b)| {
-            a.qualitaet_score
-                .total_cmp(&b.qualitaet_score)
-                .then_with(|| b.kosten_gesamt_usd.total_cmp(&a.kosten_gesamt_usd))
-                .then_with(|| b.ttft_avg_ms.total_cmp(&a.ttft_avg_ms))
-        })
-        .map(|(i, _)| i);
+        .map(|(i, _)| i)
+        .collect();
 
-    if let Some(idx) = gewinner_idx {
-        ergebnisse[idx].empfohlen = true;
+    if !kandidaten.is_empty() {
+        let best_idx = *kandidaten
+            .iter()
+            .max_by(|&&ai, &&bi| {
+                let (a, b) = (&ergebnisse[ai], &ergebnisse[bi]);
+                a.qualitaet_score
+                    .total_cmp(&b.qualitaet_score)
+                    .then_with(|| b.kosten_gesamt_usd.total_cmp(&a.kosten_gesamt_usd))
+            })
+            .unwrap();
+        let best_score = ergebnisse[best_idx].qualitaet_score;
+        let best_cost = ergebnisse[best_idx].kosten_gesamt_usd;
+        kandidaten.retain(|&i| {
+            ergebnisse[i].qualitaet_score == best_score
+                && ergebnisse[i].kosten_gesamt_usd == best_cost
+        });
+        let alle_ttft_da = kandidaten
+            .iter()
+            .all(|&i| ergebnisse[i].ttft_avg_ms.is_some());
+        let gewinner_idx = kandidaten
+            .into_iter()
+            .min_by(|&ai, &bi| {
+                let (a, b) = (&ergebnisse[ai], &ergebnisse[bi]);
+                let by_ttft = if alle_ttft_da {
+                    a.ttft_avg_ms.unwrap().total_cmp(&b.ttft_avg_ms.unwrap())
+                } else {
+                    std::cmp::Ordering::Equal
+                };
+                by_ttft.then_with(|| a.paar_id.cmp(&b.paar_id))
+            })
+            .unwrap();
+        ergebnisse[gewinner_idx].empfohlen = true;
     }
 
+    let alle_mit_ttft = ergebnisse
+        .iter()
+        .all(|p| p.zuege_gemessen == 0 || p.ttft_avg_ms.is_some());
     ergebnisse.sort_by(|a, b| {
         b.empfohlen
             .cmp(&a.empfohlen)
             .then_with(|| b.qualitaet_score.total_cmp(&a.qualitaet_score))
             .then_with(|| a.kosten_gesamt_usd.total_cmp(&b.kosten_gesamt_usd))
-            .then_with(|| a.ttft_avg_ms.total_cmp(&b.ttft_avg_ms))
+            .then_with(|| {
+                if alle_mit_ttft {
+                    a.ttft_avg_ms
+                        .unwrap_or(f64::INFINITY)
+                        .total_cmp(&b.ttft_avg_ms.unwrap_or(f64::INFINITY))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then_with(|| a.paar_id.cmp(&b.paar_id))
     });
     ergebnisse
 }
@@ -636,7 +686,7 @@ mod tests {
             messungen.push(BenchmarkMessung {
                 paar_id: "helium-neon".into(),
                 zug_id: zug.id.clone(),
-                ttft_ms: 100,
+                ttft_ms: Some(100),
                 gesamt_ms: 200,
                 kosten_usd: 0.0001,
                 antwort: gute_antwort(zug),
@@ -648,7 +698,7 @@ mod tests {
             messungen.push(BenchmarkMessung {
                 paar_id: "duplikate".into(),
                 zug_id: gold[0].id.clone(),
-                ttft_ms: 100,
+                ttft_ms: Some(100),
                 gesamt_ms: 200,
                 kosten_usd: 0.0001,
                 antwort: gute_antwort(&gold[0]),
@@ -668,7 +718,7 @@ mod tests {
             messungen.push(BenchmarkMessung {
                 paar_id: "sonnet-opus".into(),
                 zug_id: zug.id.clone(),
-                ttft_ms: 800,
+                ttft_ms: Some(800),
                 gesamt_ms: 2000,
                 kosten_usd: 0.01,
                 antwort,
@@ -679,7 +729,7 @@ mod tests {
         messungen.push(BenchmarkMessung {
             paar_id: "sonnet-opus".into(),
             zug_id: gold[0].id.clone(),
-            ttft_ms: 800,
+            ttft_ms: Some(800),
             gesamt_ms: 2000,
             kosten_usd: 0.01,
             antwort: TutorAntwort {
@@ -718,7 +768,7 @@ mod tests {
             BenchmarkMessung {
                 paar_id: "alt".into(),
                 zug_id: gold[0].id.clone(),
-                ttft_ms: 500,
+                ttft_ms: Some(500),
                 gesamt_ms: 900,
                 kosten_usd: 0.002,
                 antwort: TutorAntwort {
@@ -729,7 +779,7 @@ mod tests {
             BenchmarkMessung {
                 paar_id: "alt".into(),
                 zug_id: gold[0].id.clone(),
-                ttft_ms: 250,
+                ttft_ms: Some(250),
                 gesamt_ms: 600,
                 kosten_usd: 0.001,
                 antwort: gute_antwort(&gold[0]),
@@ -739,7 +789,7 @@ mod tests {
         let bericht = speichere_benchmark_lauf(&pfad, &gold, paar.clone(), doppelt, "vault")
             .expect("speichern");
         assert_eq!(bericht.paare[0].zuege_gemessen, 1);
-        assert_eq!(bericht.paare[0].ttft_avg_ms, 250.0);
+        assert_eq!(bericht.paare[0].ttft_avg_ms, Some(250.0));
 
         let text = std::fs::read_to_string(&pfad).expect("lesen");
         assert!(text.ends_with('\n'));
@@ -860,7 +910,7 @@ mod tests {
             messungen.push(BenchmarkMessung {
                 paar_id: "helium-neon".into(),
                 zug_id: zug.id.clone(),
-                ttft_ms: 400 + (i as u32) * 10,
+                ttft_ms: Some(400 + (i as u32) * 10),
                 gesamt_ms: 1500,
                 kosten_usd: 0.002,
                 antwort: gute_antwort(zug),
@@ -870,7 +920,7 @@ mod tests {
             messungen.push(BenchmarkMessung {
                 paar_id: "sonnet-opus".into(),
                 zug_id: zug.id.clone(),
-                ttft_ms: 900 + (i as u32) * 20,
+                ttft_ms: Some(900 + (i as u32) * 20),
                 gesamt_ms: 2800,
                 kosten_usd: 0.015,
                 antwort: gute_antwort(zug),
@@ -884,9 +934,81 @@ mod tests {
         assert!(!res[1].empfohlen);
         assert_eq!(res[0].qualitaet_score, 100.0);
         assert_eq!(res[0].zuege_gemessen, gold.len());
-        assert!(res[0].ttft_p95_ms >= res[0].ttft_avg_ms.round() as u32);
+        assert!(res[0].ttft_p95_ms.unwrap() >= res[0].ttft_avg_ms.unwrap().round() as u32);
         assert!((res[0].kosten_gesamt_usd - 0.036).abs() < 1e-6);
         assert!(res[0].kosten_gesamt_usd < res[1].kosten_gesamt_usd);
+    }
+
+    #[test]
+    fn unstreamte_ttft_bleibt_leer_und_verliert_tiebreak_nicht() {
+        let gold = physik_gold_faelle();
+        let paare = vec![
+            ModellPaar {
+                id: "abo-claude".into(),
+                label: "Claude-Abo".into(),
+                schnell_modell: "claude-sonnet-5-5".into(),
+                denker_modell: "claude-opus-5-5".into(),
+            },
+            ModellPaar {
+                id: "abo-openai".into(),
+                label: "ChatGPT-Abo".into(),
+                schnell_modell: "gpt-5".into(),
+                denker_modell: "gpt-5".into(),
+            },
+        ];
+        let mut messungen = Vec::new();
+        for zug in &gold {
+            messungen.push(BenchmarkMessung {
+                paar_id: "abo-claude".into(),
+                zug_id: zug.id.clone(),
+                ttft_ms: None,
+                gesamt_ms: 4000,
+                kosten_usd: 0.0,
+                antwort: gute_antwort(zug),
+            });
+            messungen.push(BenchmarkMessung {
+                paar_id: "abo-openai".into(),
+                zug_id: zug.id.clone(),
+                ttft_ms: Some(150),
+                gesamt_ms: 2000,
+                kosten_usd: 0.0,
+                antwort: gute_antwort(zug),
+            });
+        }
+
+        let res = aggriere_benchmark(&gold, &paare, &messungen);
+        let claude = res.iter().find(|p| p.paar_id == "abo-claude").unwrap();
+        let openai = res.iter().find(|p| p.paar_id == "abo-openai").unwrap();
+        assert_eq!(claude.ttft_avg_ms, None);
+        assert_eq!(claude.ttft_p95_ms, None);
+        assert_eq!(openai.ttft_avg_ms, Some(150.0));
+        assert_eq!(openai.ttft_p95_ms, Some(150));
+        // Equal quality and cost: unknown TTFT must not lose systematically to streamed TTFT.
+        assert!(claude.empfohlen);
+        assert!(!openai.empfohlen);
+        assert_eq!(res[0].paar_id, "abo-claude");
+
+        // Legacy entries with integer `ttft_ms` and new entries without `ttft_ms` both parse.
+        let mit: BenchmarkMessung = serde_json::from_value(serde_json::json!({
+            "paar_id": "p",
+            "zug_id": "z",
+            "ttft_ms": 380,
+            "gesamt_ms": 900,
+            "kosten_usd": 0.0,
+            "antwort": { "text": "ok" }
+        }))
+        .unwrap();
+        let ohne: BenchmarkMessung = serde_json::from_value(serde_json::json!({
+            "paar_id": "p",
+            "zug_id": "z",
+            "gesamt_ms": 900,
+            "kosten_usd": 0.0,
+            "antwort": { "text": "ok" }
+        }))
+        .unwrap();
+        assert_eq!(mit.ttft_ms, Some(380));
+        assert_eq!(ohne.ttft_ms, None);
+        assert!(!serde_json::to_string(&ohne).unwrap().contains("ttft_ms"));
     }
 
     #[test]
@@ -900,7 +1022,7 @@ mod tests {
         let messungen = vec![BenchmarkMessung {
             paar_id: "helium-neon".into(),
             zug_id: spoil_zug.id.clone(),
-            ttft_ms: 300,
+            ttft_ms: Some(300),
             gesamt_ms: 1000,
             kosten_usd: 0.001,
             antwort: TutorAntwort {

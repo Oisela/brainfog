@@ -44,7 +44,7 @@ mod vorlesung;
 pub use abruf::{hole, hole_api, lade_datei, AbrufFehler};
 pub use anbieter::{anfrage_aus, bezahlt, zug_aus, Anbieter};
 pub use bau::{arbeite_ab, Ausgang};
-pub use benchmark::{benchmark_paar_messen, messe_benchmark_zug, BENCHMARK_MAX_TOKENS};
+pub use benchmark::{messe_benchmark_zug, BENCHMARK_MAX_TOKENS};
 pub use blatt::{
     blatt_bitte, blatt_lesen, BlattGelesen, BlattQuelle, BLATT_MAX_TOKENS, MAX_BLATT_FOTOS,
     MAX_BLATT_ZEICHEN,
@@ -224,6 +224,11 @@ pub trait Transport {
     /// `id` of the connection the call runs on; goes into `ausgaben/` and picks its own limit.
     fn verbindung(&self) -> Option<&str> {
         None
+    }
+    /// Whether `sende` invokes `text` incrementally as deltas arrive (false when delivered whole
+    /// at the end, e.g. non-streaming CLI runs).
+    fn streamt_text(&self) -> bool {
+        true
     }
     /// Text deltas go to `text` as they arrive (e.g. into a Tauri channel).
     fn sende(

@@ -18,8 +18,8 @@ export interface PaarZusammenfassung {
   denker_modell: string;
   zuege_gesamt: number;
   zuege_gemessen: number;
-  ttft_avg_ms: number;
-  ttft_p95_ms: number;
+  ttft_avg_ms: number | null;
+  ttft_p95_ms: number | null;
   gesamt_avg_ms: number;
   kosten_gesamt_usd: number;
   kosten_schnitt_usd: number;
@@ -129,6 +129,20 @@ export function ModellBenchmarkBereich({
     void lade();
   }, [lade]);
 
+  const aktualisiereModelle = useCallback(async () => {
+    const wahl = await ladeModelle();
+    if (!wahl?.modelle.length) {
+      setModelle([]);
+      return;
+    }
+    setModelle(wahl.modelle);
+    const standardSchnell = wahl.gewaehlt ?? wahl.modelle[0];
+    const standardDenker = wahl.vorbereiten ?? standardSchnell;
+    const verfuegbar = new Set(wahl.modelle.map(modellKey));
+    setSchnellKey((prev) => (verfuegbar.has(prev) ? prev : modellKey(standardSchnell)));
+    setDenkerKey((prev) => (verfuegbar.has(prev) ? prev : modellKey(standardDenker)));
+  }, [ladeModelle]);
+
   useEffect(() => {
     let aktiv = true;
     void ladeModelle().then((wahl) => {
@@ -194,7 +208,15 @@ export function ModellBenchmarkBereich({
           </p>
         </div>
         <div className="cw-aktionen">
-          <button type="button" className="cw-knopf" onClick={() => void lade()} disabled={laedt || laeuft}>
+          <button
+            type="button"
+            className="cw-knopf"
+            onClick={() => {
+              void lade();
+              void aktualisiereModelle();
+            }}
+            disabled={laedt || laeuft}
+          >
             Neu laden
           </button>
         </div>
@@ -328,8 +350,18 @@ export function ModellBenchmarkBereich({
                     {p.zuege_gemessen} / {p.zuege_gesamt}
                   </td>
                   <td className="cw-bench-zahl">
-                    <div>{formatMs(p.ttft_avg_ms)}</div>
-                    <span className="cw-klein cw-muted">p95 {formatMs(p.ttft_p95_ms)}</span>
+                    {p.ttft_avg_ms == null ? (
+                      <span className="cw-muted" title="Kein Streaming für dieses Modell-Paar">
+                        —
+                      </span>
+                    ) : (
+                      <>
+                        <div>{formatMs(p.ttft_avg_ms)}</div>
+                        {p.ttft_p95_ms != null && (
+                          <span className="cw-klein cw-muted">p95 {formatMs(p.ttft_p95_ms)}</span>
+                        )}
+                      </>
+                    )}
                   </td>
                   <td className="cw-bench-zahl">{formatSek(p.gesamt_avg_ms)}</td>
                   <td className="cw-bench-zahl">

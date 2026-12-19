@@ -901,6 +901,43 @@ fn physik_benchmark_laden_aus(root: &Path) -> Result<BenchmarkBericht, String> {
     Ok(erstelle_bericht(&gold, &datei, quelle))
 }
 
+fn verbindung_streng_finden_aus(daten: &Path, verbindung_id: &str) -> Result<Verbindung, String> {
+    let id = verbindung_id.trim();
+    if id.is_empty() {
+        return Err("Keine Verbindung für den Benchmark gewählt.".into());
+    }
+    let alle = verbindungen::lade_aus(daten)?;
+    alle.verbindungen
+        .into_iter()
+        .find(|v| v.id == id)
+        .ok_or_else(|| {
+            format!(
+                "Die gewählte Verbindung „{id}“ ist nicht mehr vorhanden. Bitte Liste neu laden."
+            )
+        })
+}
+
+fn benchmark_aufwand_str(aufwand: BenchmarkAufwand) -> &'static str {
+    match aufwand {
+        BenchmarkAufwand::Low => "low",
+        BenchmarkAufwand::Medium => "medium",
+        BenchmarkAufwand::High => "high",
+    }
+}
+
+fn waehle_benchmark_client<'a, T>(
+    aufwand: BenchmarkAufwand,
+    low: &'a T,
+    medium: &'a T,
+    high: &'a T,
+) -> &'a T {
+    match aufwand {
+        BenchmarkAufwand::Low => low,
+        BenchmarkAufwand::Medium => medium,
+        BenchmarkAufwand::High => high,
+    }
+}
+
 async fn physik_benchmark_aus(
     daten: &Path,
     vault: &Vault,
@@ -908,8 +945,8 @@ async fn physik_benchmark_aus(
     anfrage: &BenchmarkLaufAnfrage,
 ) -> Result<BenchmarkBericht, String> {
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let schnell_v = verbindung_finden_aus(daten, &anfrage.schnell_verbindung)?;
-    let denker_v = verbindung_finden_aus(daten, &anfrage.denker_verbindung)?;
+    let schnell_v = verbindung_streng_finden_aus(daten, &anfrage.schnell_verbindung)?;
+    let denker_v = verbindung_streng_finden_aus(daten, &anfrage.denker_verbindung)?;
     pruefe_hirn_verbindung(&schnell_v)?;
     pruefe_hirn_verbindung(&denker_v)?;
 
@@ -924,21 +961,30 @@ async fn physik_benchmark_aus(
         anfrage.denker_modell.trim().to_string()
     };
 
-    let schnell_client = baue_hirn_client(
+    let schnell_low = baue_hirn_client(
         daten,
         tutor,
         &schnell_v,
         schnell_modell.clone(),
-        "medium".into(),
+        benchmark_aufwand_str(BenchmarkAufwand::Low).into(),
         BENCHMARK_MAX_TOKENS,
     )
     .await?;
-    let denker_client = baue_hirn_client(
+    let schnell_medium = baue_hirn_client(
+        daten,
+        tutor,
+        &schnell_v,
+        schnell_modell.clone(),
+        benchmark_aufwand_str(BenchmarkAufwand::Medium).into(),
+        BENCHMARK_MAX_TOKENS,
+    )
+    .await?;
+    let denker_high = baue_hirn_client(
         daten,
         tutor,
         &denker_v,
         denker_modell.clone(),
-        "high".into(),
+        benchmark_aufwand_str(BenchmarkAufwand::High).into(),
         BENCHMARK_MAX_TOKENS,
     )
     .await?;
@@ -973,12 +1019,9 @@ async fn physik_benchmark_aus(
     let gold = physik_gold_faelle();
     let mut messungen = Vec::with_capacity(gold.len());
     for zug in &gold {
-        let m = match zug.aufwand {
-            BenchmarkAufwand::High => denker_client.messe_zug(vault, &paar.id, zug).await?,
-            BenchmarkAufwand::Low | BenchmarkAufwand::Medium => {
-                schnell_client.messe_zug(vault, &paar.id, zug).await?
-            }
-        };
+        let client =
+            waehle_benchmark_client(zug.aufwand, &schnell_low, &schnell_medium, &denker_high);
+        let m = client.messe_zug(vault, &paar.id, zug).await?;
         messungen.push(m);
     }
 
@@ -1461,6 +1504,107 @@ mod tests {
                 .await
                 .unwrap_err();
             assert!(err.contains("kein Sprachmodell"), "{err}");
+        });
+    }
+
+    #[test]
+    fn physik_benchmark_lehnt_fehlende_und_unbekannte_verbindung_ab() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let vault_dir = tempfile::tempdir().unwrap();
+            let vault = Vault::init(vault_dir.path()).unwrap();
+            let mut alle = verbindungen::lade_aus(dir.path()).unwrap();
+            alle.verbindungen.push(Verbindung {
+                id: "ersatz-frei".into(),
+                name: "Fallback API".into(),
+                art: ART_API.into(),
+                modelle: Default::default(),
+                schluessel: Some("api-key".into()),
+                rest: Default::default(),
+            });
+            alle.tutoren.frei = Some("ersatz-frei".into());
+            alle.speichere(dir.path()).unwrap();
+
+            let tutor = TutorState::default();
+            for (schnell, denker) in [
+                ("", "ersatz-frei"),
+                ("geloescht", "ersatz-frei"),
+                ("ersatz-frei", " "),
+                ("ersatz-frei", "unbekannt"),
+            ] {
+                let anfrage = BenchmarkLaufAnfrage {
+                    schnell_verbindung: schnell.into(),
+                    schnell_modell: String::new(),
+                    denker_verbindung: denker.into(),
+                    denker_modell: String::new(),
+                    label: None,
+                };
+                let err = physik_benchmark_aus(dir.path(), &vault, &tutor, &anfrage)
+                    .await
+                    .unwrap_err();
+                assert!(
+                    err.contains("Keine Verbindung") || err.contains("nicht mehr vorhanden"),
+                    "unerwarteter Fehler für ({schnell:?}, {denker:?}): {err}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn benchmark_routed_low_medium_high_getrennt() {
+        assert_eq!(benchmark_aufwand_str(BenchmarkAufwand::Low), "low");
+        assert_eq!(benchmark_aufwand_str(BenchmarkAufwand::Medium), "medium");
+        assert_eq!(benchmark_aufwand_str(BenchmarkAufwand::High), "high");
+
+        let gold = physik_gold_faelle();
+        for aufwand in [
+            BenchmarkAufwand::Low,
+            BenchmarkAufwand::Medium,
+            BenchmarkAufwand::High,
+        ] {
+            assert!(
+                gold.iter().any(|z| z.aufwand == aufwand),
+                "Gold-Set braucht Züge für {aufwand:?}"
+            );
+        }
+        for zug in &gold {
+            let gewaehlt = *waehle_benchmark_client(zug.aufwand, &"low", &"medium", &"high");
+            assert_eq!(gewaehlt, benchmark_aufwand_str(zug.aufwand));
+        }
+
+        #[cfg(feature = "abo-motor")]
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let v = Verbindung {
+                id: "abo".into(),
+                name: "Claude-Abo".into(),
+                art: ART_ABO.into(),
+                modelle: Default::default(),
+                schluessel: None,
+                rest: Default::default(),
+            };
+            let tutor = TutorState::default();
+            for aufwand in [
+                BenchmarkAufwand::Low,
+                BenchmarkAufwand::Medium,
+                BenchmarkAufwand::High,
+            ] {
+                let stufe = benchmark_aufwand_str(aufwand);
+                let client = baue_hirn_client(
+                    dir.path(),
+                    &tutor,
+                    &v,
+                    "claude-sonnet-5-5".into(),
+                    stufe.into(),
+                    BENCHMARK_MAX_TOKENS,
+                )
+                .await
+                .unwrap();
+                match client {
+                    HirnClient::Abo(t) => assert_eq!(t.aufwand, stufe),
+                    _ => panic!("erwartete Abo-Client"),
+                }
+            }
         });
     }
 }
