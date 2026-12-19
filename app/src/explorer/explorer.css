@@ -459,8 +459,14 @@
 }
 /* Search left in the tree's head, compact width, symbols tight beside it (3./4. 12.). */
 .explorer-symbole {
+  flex-wrap: wrap;
   gap: var(--s-fein);
   margin-bottom: var(--s1);
+}
+.explorer-symbole > .explorer-aufraeumen-knopf {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
 }
 /* Two classes: base.css sets the height of inputs with a selector stronger than one class. */
 .explorer-symbole > .explorer-suche {

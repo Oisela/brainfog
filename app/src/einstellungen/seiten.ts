@@ -72,6 +72,8 @@ export const SEITEN: readonly Seite[] = [
       "Vorlesung",
       "Sprache",
       "Live",
+      "Kamera",
+      "Whiteboard",
       "Modell",
       "Denkstufe",
     ],

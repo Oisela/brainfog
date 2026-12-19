@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: core events, closing itself after the note is saved, the folder picker for the vault, reading/writing text and reading images from the clipboard, and installing a signed update plus the restart after it.",
-  "windows": ["main"],
+  "description": "Main and detached camera windows: core events, closing itself after the note is saved, the folder picker for the vault, reading/writing text and reading images from the clipboard, and installing a signed update plus the restart after it.",
+  "windows": ["main", "kamera"],
   "permissions": [
     "core:default",
     "core:window:allow-destroy",

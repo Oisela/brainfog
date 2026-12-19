@@ -53,6 +53,8 @@ import { hansKachelBus } from "./hansKachelBus";
 import { RedemengeSchalter } from "../RedemengeEinstellung";
 import { strukturBus, strukturKontextText } from "../strukturBus";
 import { Startkarte } from "./Startkarte";
+import { KameraAnschluss } from "../../kamera/KameraAnschluss";
+import { KAMERA_KANAL_NAME, type KameraBildNachricht } from "../../kamera/einstellungen";
 import { offeneDatei, type BildAnhang, type StiftBild } from "./api";
 import { freiSteuerung, type FreiZustand } from "./steuerung";
 import "./hans-leiste.css";
@@ -211,6 +213,8 @@ function platzhalter(ansicht: AnsichtId, bereit: boolean, ansatz: boolean, sprac
 
 const STIFT_FRAGE = "Schau, was ich geschrieben habe.";
 const BILD_FRAGE = "Schau dir das Bild an.";
+const KAMERA_FRAGE = "Schau auf mein physisches Whiteboard.";
+const KAMERA_AUTO_FRAGE = "Auf meinem Whiteboard hat sich etwas geändert. Schau kurz drauf.";
 const FELD_MAX_HOEHE = 180;
 const ROH_BILD_BYTES_MAX = 32 * 1024 * 1024;
 const TUTOR_BILD_TYPEN = ["image/png", "image/jpeg", "image/webp"];
@@ -300,6 +304,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const [feldImpuls, setFeldImpuls] = useState(false);
   const [karteAuf, setKarteAuf] = useState(false);
   const [gross, setGross] = useState(false);
+  const [kameraOffen, setKameraOffen] = useState(false);
+  const [kameraAktiv, setKameraAktiv] = useState(false);
   const [zahnradAuf, setZahnradAuf] = useState(false);
   const zahnradRef = useRef<HTMLDivElement>(null);
   const zahnradKnopfRef = useRef<HTMLButtonElement>(null);
@@ -711,6 +717,33 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       setHinweis(fehler[0]);
     }
   }
+  function sendeKameraBild(nachricht: KameraBildNachricht) {
+    if (nachricht.anLiveGesendet) {
+      setHinweis(t("Whiteboard-Bild an Live-Tutor gesendet.", "Whiteboard image sent to live tutor."));
+      return;
+    }
+    if (!nachricht.erzwungen && freiSteuerung.laeuft()) return;
+    const medientyp = nachricht.jpegBase64
+      ? "image/jpeg"
+      : (nachricht.dataUrl.match(/^data:([^;,]+)[;,]/)?.[1] ?? "image/png");
+    const dataUrl = nachricht.jpegBase64 ? `data:image/jpeg;base64,${nachricht.jpegBase64}` : nachricht.dataUrl;
+    const text = nachricht.erzwungen
+      ? t(KAMERA_FRAGE, "Look at my physical whiteboard.")
+      : t(KAMERA_AUTO_FRAGE, "Something changed on my whiteboard. Take a quick look.");
+    void sendeFrei(text, undefined, [{ schluessel: ++naechstesBild, name: "Whiteboard-Kamera", medientyp, dataUrl }]);
+  }
+  const sendeKameraRef = useRef(sendeKameraBild);
+  sendeKameraRef.current = sendeKameraBild;
+  useEffect(() => {
+    if (belegt || typeof BroadcastChannel === "undefined") return;
+    const kanal = new BroadcastChannel(KAMERA_KANAL_NAME);
+    kanal.onmessage = (event: MessageEvent<KameraBildNachricht>) => {
+      if (event.data && typeof event.data.dataUrl === "string") {
+        sendeKameraRef.current(event.data);
+      }
+    };
+    return () => kanal.close();
+  }, [belegt]);
   function neuerChat() {
     setEingabe("");
     setBilder([]);
@@ -1112,6 +1145,30 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           <BlattBereich steuerung={freiSteuerung} />
         </section>
       )}
+      {kameraOffen && (
+        <div
+          className="hans-kamera-fach"
+          data-testid="hans-kamera-fach"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setKameraOffen(false);
+              wurzel.current?.querySelector<HTMLButtonElement>('[data-testid="hans-kamera-knopf"]')?.focus();
+            }
+          }}
+        >
+          <KameraAnschluss
+            fach={fach}
+            onAktivWechsel={setKameraAktiv}
+            onBildGesendet={sendeKameraBild}
+            onAbgeloest={() => {
+              setKameraOffen(false);
+              wurzel.current?.querySelector<HTMLButtonElement>('[data-testid="hans-kamera-knopf"]')?.focus();
+            }}
+          />
+        </div>
+      )}
       <section className={bereit ? "hans-leiste" : "hans-leiste grau"} aria-label="Tutor" data-testid="hans-leiste">
         <div className="hans-rechts">
           {/* Dictation and voice notices on top: the bar grows upwards, so no line or button under it moves (test 29. 11.). */}
@@ -1190,6 +1247,23 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 {t("Neuer Chat", "New chat")}
               </button>
             )}
+            <button
+              type="button"
+              className={`tutor-symbol hans-kamera-knopf${kameraAktiv ? " aktiv" : ""}`}
+              data-testid="hans-kamera-knopf"
+              aria-label={
+                kameraOffen
+                  ? t("Whiteboard-Kamera ausblenden", "Hide whiteboard camera")
+                  : t("Whiteboard-Kamera einblenden", "Show whiteboard camera")
+              }
+              aria-pressed={kameraOffen}
+              onClick={() => setKameraOffen((v) => !v)}
+            >
+              <SymbolBild name="kamera" />
+              {(kameraAktiv || kameraOffen) && (
+                <span className="kamera-punkt" data-testid="kamera-punkt" aria-hidden="true" />
+              )}
+            </button>
             <Steckplatz platz="ueber" ansicht={ansicht} />
           </div>
           {/* How long he will think nobody knows: the bar runs, it does not fill. */}

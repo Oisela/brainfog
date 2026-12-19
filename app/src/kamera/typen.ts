@@ -52,6 +52,8 @@ export interface FrameErgebnis {
   jpeg_base64: string | null;
   foto_pfad: string | null;
   hinweis: string | null;
+  /** `true` when the rectified JPEG was forwarded directly into an active Gemini Live session. */
+  an_live_gesendet?: boolean;
 }
 
 export interface FotoErgebnis {
