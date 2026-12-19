@@ -2653,4 +2653,71 @@ describe("Hans' bar", () => {
       tauriEvents.handlers.clear();
     }
   });
+
+  it("reports busy while reading a sheet and flushes a queued live crop once blatt moves to vorschau (0.9, W2)", async () => {
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const laeuftSpy = vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
+    const sender = new BroadcastChannel("brainfog-liveblick");
+    const empfangen: { art?: string; laeuft?: boolean }[] = [];
+    sender.onmessage = (ev: MessageEvent) => empfangen.push(ev.data as { art?: string; laeuft?: boolean });
+
+    try {
+      zustand = { ...LEER, stand: STAND, frage: null, live: null, blatt: { art: "liest", name: "uebung.pdf" } };
+      await zeige();
+      await vi.waitFor(() => {
+        expect(empfangen).toContainEqual({ art: "tutor_laeuft", laeuft: true });
+      });
+
+      await act(async () => {
+        sender.postMessage({
+          art: "blick",
+          pngBase64: "QkxBVFQ=",
+          zeile: "oben",
+          erzwungen: false,
+          quelleTitel: "Boox-Ordner",
+        });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(frageSpy).not.toHaveBeenCalled();
+
+      laeuftSpy.mockReturnValue(false);
+      zustand = {
+        ...LEER,
+        stand: STAND,
+        frage: null,
+        live: null,
+        blatt: {
+          art: "vorschau",
+          gelesen: {
+            schluessel: "k1",
+            vorschau: {
+              fach: "optik",
+              titel: "Übung 1",
+              abgabe: null,
+              abgabe_ab: null,
+              teile: [],
+              fehlt: [],
+              bestehend: null,
+              faecher: [],
+              hinweise: [],
+            },
+            kosten_usd: 0,
+            warnungen: [],
+          },
+        },
+      };
+      await zeige();
+      await vi.waitFor(() => {
+        expect(empfangen).toContainEqual({ art: "tutor_laeuft", laeuft: false });
+        expect(frageSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(frageSpy.mock.calls[0][3]).toEqual([{ medientyp: "image/png", daten: "QkxBVFQ=" }]);
+    } finally {
+      sender.close();
+      laeuftSpy.mockRestore();
+      frageSpy.mockRestore();
+    }
+  });
 });

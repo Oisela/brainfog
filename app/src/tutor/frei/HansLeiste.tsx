@@ -465,6 +465,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const stand = z.stand;
   const bereit = !!stand?.bereit;
   const laeuft = z.frage !== null;
+  const beschaeftigt = laeuft || z.blatt?.art === "liest";
   const hintergrundLaeuft = !!z.hintergrund;
   const liste = treffer(eingabe);
   const gewaehlt = liste.length ? Math.min(wahl, liste.length - 1) : -1;
@@ -660,8 +661,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     return () => ro.disconnect();
   }, [belegt, passeFeldHoehe]);
 
-  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache, liveblickQuelle, liveblickWahlOffen });
-  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache, liveblickQuelle, liveblickWahlOffen };
+  const ref = useRef({ kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache, liveblickQuelle, liveblickWahlOffen, beschaeftigt });
+  ref.current = { kontext, belegt, bereit, zeigeKarte, dateienSpalteZu, oeffneSpalte, klappeSpalte, sprache, liveblickQuelle, liveblickWahlOffen, beschaeftigt };
   /** Pauses active board playback and silences the voice when the learner types or sends a message (AB1). */
   function unterbrichWiedergabe() {
     const akt = chat.zustand();
@@ -761,7 +762,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     return () => kanal.close();
   }, [belegt]);
   function sendeLiveBlick(blick: LiveBlickBlick) {
-    if (!blick.erzwungen && freiSteuerung.laeuft()) {
+    if (!blick.erzwungen && (freiSteuerung.laeuft() || ref.current.beschaeftigt)) {
       wartenderLiveBlickRef.current = blick;
       return;
     }
@@ -852,7 +853,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     };
   }, [belegt]);
   useEffect(() => {
-    if (laeuft) return;
+    if (beschaeftigt) return;
     if (liveblickWartetAntwortRef.current) {
       const sichtbar = stand?.verlauf.filter((e) => !istVerdeckteRunde(e.frage)) ?? [];
       const antwortText = trenneWerkzeuge(sichtbar.at(-1)?.antwort ?? "").text;
@@ -867,7 +868,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       wartenderLiveBlickRef.current = null;
       liveblickHandlersRef.current.sendeLiveBlick(naechster);
     }
-  }, [laeuft, stand?.verlauf]);
+  }, [beschaeftigt, stand?.verlauf]);
   const verarbeiteLiveKuerzel = useCallback((art: "start" | "schauen" | "mikro") => {
     const jetzt = Date.now();
     if (letztesLiveKuerzelRef.current?.art === art && jetzt - letztesLiveKuerzelRef.current.zeit < 150) {
@@ -1369,7 +1370,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           streifenOffen={liveblickOffen && liveblickQuelle !== null}
           abgeloest={liveblickAbgeloest}
           externeAntwort={liveblickAntwort}
-          tutorAktiv={laeuft}
+          tutorAktiv={beschaeftigt}
           tutorLaeuft={() => freiSteuerung.laeuft()}
           actionsRef={liveblickAktionenRef}
           onWahlSchliessen={() => setLiveblickWahlOffen(false)}
