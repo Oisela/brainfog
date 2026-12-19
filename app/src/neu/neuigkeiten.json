@@ -1,4 +1,77 @@
 {
+  "0.8.50": [
+    {
+      "id": "latex-overleaf-split-0850",
+      "titel": "Overleaf-LaTeX-Editor mit Split-PDF, SyncTeX & Fehlerkonsole",
+      "satz": "Dateien mit der Endung .tex öffnen jetzt in einer eigenen LaTeX-Arbeitsfläche mit Split-PDF-Vorschau (schmal: Tabs), Auto-Kompilieren (1,5 s / Strg+S), Strg+Enter, SyncTeX vor- und rückwärts (Strg+J sowie Doppelklick/Strg+Klick im PDF), Hauptdatei-Wahl, Gliederung, PDF-Export, Fehlerkonsole mit „Fehler an Tutor fragen“ und Schreib-Coach auf dem Fließtext (ohne „Überdenken“ auf Roh-LaTeX).",
+      "ziel": "dateien",
+      "probier": "Öffne in Dateien eine .tex-Datei oder lege über „Neues LaTeX-Projekt“ ein neues Projekt aus einer Vorlage an."
+    },
+    {
+      "id": "pruefung-alt-timer-muendlich-0850",
+      "titel": "Altprüfungs-Import, Schreib-Ansicht mit Timer & Mündliche Prüfung",
+      "satz": "Im Prüfungsbereich eines Fachs importierst du Altprüfungen über einen geführten Dialog, bearbeitest Probeprüfungen in der Schreib-Ansicht mit Timer und übst mündliche Prüfungen inklusive Sitzung und Protokoll.",
+      "ziel": "faecher",
+      "probier": "Öffne ein Fach im Cortex, wechsle zu den Altprüfungen und klicke auf „Mündliche Prüfung starten“ oder starte eine Probeprüfung."
+    },
+    {
+      "id": "kamera-tutor-0850",
+      "titel": "Kamera-Tutor mit 4-Ecken-Kalibrierung & Zweitfenster",
+      "satz": "Über das Kamera-Symbol in der Tutor-Leiste bindest du deine Whiteboard-Kamera samt 4-Ecken-Rahmenkalibrierung, Entzerrung, Auto-/Live-Takt, optionalem Gemini-Live-Bildkanal und abtrennbarem Zweitfenster ein; Standard-Kamera und -Modus konfigurierst du unter Einstellungen › Tutor & Stimme.",
+      "ziel": "tutor",
+      "probier": "Klicke in der Tutor-Leiste auf das Kamera-Symbol oder öffne Einstellungen › Tutor & Stimme › Kamera-Whiteboard."
+    },
+    {
+      "id": "explorer-einsortieren-undo-0850",
+      "titel": "Dateien einsortieren, Aufräum-Ansicht, Sortier-Regeln & Undo",
+      "satz": "Der Datei-Explorer schlägt für unsortierte Ordner Zielpfade vor, verwaltet Sortier-Regeln und lässt dich jeden Vorschlag in der Aufräum-Ansicht prüfen oder anpassen; nach dem Ausführen bleibt das Undo-Banner auch beim Öffnen einer Datei oder beim Ordnerwechsel im selben Vault erhalten.",
+      "ziel": "dateien",
+      "probier": "Wähle in Dateien im Ordnermenü „Ordner einsortieren lassen“ oder klicke auf „Aufräumen“."
+    },
+    {
+      "id": "physik-benchmark-0850",
+      "titel": "Physik-Gold-Set & Modell-Paar-Benchmark",
+      "satz": "In Einstellungen › Tutor-Werkstatt › System-Prüfstand vergleichst du Modell-Paare über 18 synthetische Physik-Züge auf TTFT (nur bei echtem Streaming), Gesamtzeit, Kosten, No-Spoiler-Quote und Fach-/Formatqualität — inklusive Empfohlen-Siegel bei Vollabdeckung.",
+      "ziel": "einstellungen/werkstatt",
+      "probier": "Öffne Einstellungen › Tutor-Werkstatt › System-Prüfstand und starte einen Messlauf für ein Modell-Paar."
+    },
+    {
+      "id": "feedback-alle-passt-0850",
+      "titel": "Feedback: Nur Rückfragen hervorheben & „Alle passt“",
+      "satz": "Feedback-Knöpfe zählen und betonen nur noch Antworten, die wirklich dich brauchen (Rückfrage oder Status „neu“); im Dialog erscheinen Rückfragen ganz oben mit der Marke „Rückfrage“, und „Alle passt“ hakt alle ungelesenen Antworten gesammelt ab.",
+      "ziel": "einstellungen/feedback",
+      "probier": "Öffne den Feedback-Dialog bei neuen Antworten und teste die neue Sortierung sowie den Knopf „Alle passt“."
+    },
+    {
+      "id": "home-lichterkette-0850",
+      "titel": "Home-Wochenansicht: Lichterkette & Symbole überarbeitet",
+      "satz": "Die Lichterkette auf Home bietet jetzt feine Linien, exakt zentrierte Symbole ohne SVG-Streckung, kontrastreiche offene Knoten (>= 3:1 in Hell und Dunkel), eine Heute-Hervorhebung, Rauten für fixe Termine, eine Legende sowie Tastatur-Bedienung per Leertaste und Esc.",
+      "ziel": "heute",
+      "probier": "Öffne Home und wähle einen Knoten in der Wochen-Lichterkette per Klick oder Leertaste an."
+    },
+    {
+      "id": "liveblick-basis-0850",
+      "titel": "Im Hintergrund: Live-Blick Capture-Backend & Schreibblatt-Bausteine",
+      "satz": "Neue Tauri-Befehle (liveblick_*) verwalten eine Live-Sitzung für Schreibblatt oder Boox-Ordner mit Stabilitäts-, Diff-, Zuschnitt- und Dreh-Verarbeitung auf lern_core::blick; QuelleWahlDialog, BegleitStreifen und SchreibblattFenster liegen als eigenständige UI-Bausteine bereit."
+    },
+    {
+      "id": "dynamic-effort-cache-0850",
+      "titel": "Im Hintergrund: Dynamic Effort pro Zug & stabiler Prompt-Cache-Prefix",
+      "satz": "Ein deterministischer 0-ms-Klassifizierer wählt den Denkaufwand (low, medium, high) passend zum Zug und trennt den wechselnden Ansichtsblock aus dem gecachten System-Prefix, damit Prompt-Cache-Treffer stabil bleiben."
+    },
+    {
+      "id": "tutor-schema-leak-fix-0850",
+      "titel": "Behoben: Schema-Interna-Leak bei Retry & Selbstwiederholung nach brett_lege",
+      "satz": "Nach Werkzeug-Fehlern und Retries entfernt ein deterministischer Filter technische Schema- und Retry-Sätze, und reine Abschluss-Wiederholungen nach erfolgreicher Whiteboard-Ablage werden unterdrückt — ohne Rückfragen, Korrekturen oder neue Formeln zu verschlucken.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "latex-coach-konsole-fix-0850",
+      "titel": "Behoben: LaTeX CoachZeile-Umbruch & Fehlerkonsole bei pdflatex/latexmk",
+      "satz": "Die CoachZeile bricht sauber ohne Abschneiden um; der Log-Parser erkennt pdflatex/latexmk-Fehler über bis zu 20 Zeilen nach „! “ samt Fallback ohne TeX-Kopfzeilen, und die Fehlerkonsole öffnet bei fehlgeschlagenen Builds oder Speicherfehlern ohne falschen „Zeile 1“-Hinweis.",
+      "ziel": "dateien"
+    }
+  ],
   "0.8.49": [
     {
       "id": "web-ausschnitt-whiteboard-0849",
