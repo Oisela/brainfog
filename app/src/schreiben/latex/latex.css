@@ -98,6 +98,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   border-right: 1px solid var(--rule);
 }
 
@@ -384,6 +385,7 @@
   flex: 1;
   min-height: 0;
   display: flex;
+  overflow: hidden;
 }
 
 .latex-flaeche-teile > .latex-links,
@@ -444,10 +446,17 @@
 }
 
 .latex-konsole {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 50%;
+  overflow: hidden;
   border-top: 1px solid var(--rule);
 }
 
 .latex-konsole-badge {
+  align-self: flex-start;
+  flex: none;
   min-height: var(--knopf-h-klein);
   margin: var(--s1) var(--s3);
   font-size: var(--t-xs);
@@ -458,8 +467,9 @@
 }
 
 .latex-konsole-inhalt {
-  max-height: 30vh;
-  overflow: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   scrollbar-gutter: stable;
   padding: 0 var(--s3) var(--s2);
 }
