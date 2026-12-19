@@ -2346,4 +2346,67 @@ describe("Hans' bar", () => {
     });
     expect(box.querySelectorAll('[data-testid="frei-bilder"] img')).toHaveLength(1);
   });
+
+  it("toggles the camera panel with a status dot and forwards camera frames as image blocks to the tutor (0.9, K2)", async () => {
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    await zeige();
+
+    const knopf = box.querySelector<HTMLButtonElement>('[data-testid="hans-kamera-knopf"]')!;
+    expect(knopf).not.toBeNull();
+    expect(knopf.getAttribute("aria-pressed")).toBe("false");
+    expect(box.querySelector('[data-testid="kamera-punkt"]')).toBeNull();
+    expect(box.querySelector('[data-testid="hans-kamera-fach"]')).toBeNull();
+
+    await act(async () => {
+      knopf.click();
+    });
+    expect(knopf.getAttribute("aria-pressed")).toBe("true");
+    expect(box.querySelector('[data-testid="kamera-punkt"]')).not.toBeNull();
+    const fach = box.querySelector<HTMLElement>('[data-testid="hans-kamera-fach"]')!;
+    expect(fach).not.toBeNull();
+    expect(fach.textContent).toContain("Whiteboard-Kamera");
+
+    // Detached camera window frames arrive over BroadcastChannel even if the inline panel closes.
+    await act(async () => {
+      fach.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(box.querySelector('[data-testid="hans-kamera-fach"]')).toBeNull();
+    expect(knopf.getAttribute("aria-pressed")).toBe("false");
+
+    const sender = new BroadcastChannel("brainfog-kamera");
+    try {
+      await act(async () => {
+        sender.postMessage({
+          dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+          jpegBase64: "/9j/4AAQ",
+          bereich: "Mitte",
+          erzwungen: true,
+          anLiveGesendet: false,
+        });
+      });
+      await vi.waitFor(() => {
+        expect(frageSpy).toHaveBeenCalledTimes(1);
+      });
+      const [frageText, , , bilder] = frageSpy.mock.calls[0];
+      expect(frageText).toContain("Whiteboard");
+      expect(bilder).toEqual([{ medientyp: "image/jpeg", daten: "/9j/4AAQ" }]);
+
+      // Frames already forwarded to Gemini Live must not trigger a duplicate tutor turn.
+      await act(async () => {
+        sender.postMessage({
+          dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+          jpegBase64: "/9j/LIVE",
+          bereich: "Mitte",
+          erzwungen: true,
+          anLiveGesendet: true,
+        });
+      });
+      await vi.waitFor(() => {
+        expect(box.textContent).toContain("Live-Tutor gesendet");
+      });
+      expect(frageSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      sender.close();
+    }
+  });
 });

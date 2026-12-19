@@ -24,7 +24,12 @@ import {
   type SpracheStand,
   type StimmeKosten,
 } from "../sprache/api";
+import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
+import { RahmenKalibrierung } from "../kamera/RahmenKalibrierung";
+import { kameraKalibrierungLaden, kameraKalibrierungSpeichern } from "../kamera/api";
+import { ladeKameraEinstellungen, speichereKameraEinstellungen } from "../kamera/einstellungen";
+import { STANDARD_ECKEN, type Ecken, type KameraGeraet, type KameraModus, type KameraProfil } from "../kamera/typen";
 import {
   gemerkteRegeln,
   gemerkterGespraechsweg,
@@ -75,6 +80,12 @@ const UNTERBRECHEN_WAHL: readonly { id: Unterbrechen; titel: string }[] = [
   { id: "leicht", titel: "Leicht" },
   { id: "normal", titel: "Normal" },
   { id: "schwer", titel: "Schwer" },
+];
+
+const KAMERA_MODI: readonly { id: KameraModus; titel: string }[] = [
+  { id: "manuell", titel: "Manuell" },
+  { id: "auto", titel: "Auto bei Änderung" },
+  { id: "live", titel: "Live" },
 ];
 
 const STIMME_PROBEN = [
@@ -202,6 +213,14 @@ export function SeiteSprache({
   const [grenzeEingaben, setGrenzeEingaben] = useState<Record<string, string>>({});
   const [grenzeFehler, setGrenzeFehler] = useState<Record<string, string | null>>({});
 
+  const [kameraAnfang] = useState(() => ladeKameraEinstellungen());
+  const [standardKamera, setStandardKamera] = useState<string>(kameraAnfang.standardKamera);
+  const [standardKameraModus, setStandardKameraModus] = useState<KameraModus>(kameraAnfang.standardModus);
+  const [kameraListe, setKameraListe] = useState<KameraGeraet[]>([]);
+  const [kameraProfil, setKameraProfil] = useState<KameraProfil | null>(null);
+  const [kameraRahmenOffen, setKameraRahmenOffen] = useState(false);
+  const [kameraFehler, setKameraFehler] = useState<string | null>(null);
+
   useEffect(() => {
     let lebt = true;
     api.stand().then(
@@ -260,6 +279,67 @@ export function SeiteSprache({
       lebt = false;
     };
   }, [stimme]);
+
+  useEffect(() => {
+    let lebt = true;
+    const media = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+    if (media?.enumerateDevices) {
+      media.enumerateDevices().then(
+        (liste) => {
+          if (!lebt) return;
+          setKameraListe(
+            liste
+              .filter((d) => d.kind === "videoinput")
+              .map((d, i) => ({ id: d.deviceId || `cam-${i + 1}`, label: d.label || `Kamera ${i + 1}` })),
+          );
+        },
+        () => {},
+      );
+    }
+    return () => {
+      lebt = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let lebt = true;
+    Promise.resolve()
+      .then(() => kameraKalibrierungLaden(standardKamera || null))
+      .then(
+        (stand) => {
+          if (!lebt) return;
+          setKameraProfil(stand.profil ?? stand.alle[0] ?? null);
+        },
+        () => {
+          if (lebt) setKameraProfil(null);
+        },
+      );
+    return () => {
+      lebt = false;
+    };
+  }, [standardKamera]);
+
+  async function speichereKameraRahmen(ecken: Ecken) {
+    const id = standardKamera || "standard";
+    const name = kameraListe.find((k) => k.id === id)?.label ?? "Standard-Kamera";
+    const profil: KameraProfil = {
+      kamera_id: id,
+      name,
+      ecken,
+      kontrast_an: kameraProfil?.kontrast_an ?? false,
+      drehung_grad: kameraProfil?.drehung_grad ?? 0,
+      spiegeln: kameraProfil?.spiegeln ?? false,
+    };
+    setKameraFehler(null);
+    try {
+      const gespeichert = await kameraKalibrierungSpeichern(profil);
+      setKameraProfil(gespeichert);
+      setKameraRahmenOffen(false);
+      melde("kamera-rahmen");
+    } catch (e) {
+      setKameraFehler(fehlerText(e));
+    }
+  }
 
   function waehleStimme(sprache: "de" | "en", id: string) {
     const liste = [...(ketteStimmen[sprache] ? [ketteStimmen[sprache]] : []), ...(angebot[sprache] ?? [])];
@@ -879,6 +959,109 @@ export function SeiteSprache({
               </div>
             );
           })}
+      </section>
+
+      <section id="e-sprache-kamera" aria-labelledby="h-sprache-kamera">
+        <h2 id="h-sprache-kamera">Kamera-Whiteboard</h2>
+        <div className="einstellung">
+          <div className="einstellung-text">
+            <label className="einstellung-name" htmlFor="kamera-standard-wahl">
+              Standard-Kamera
+            </label>
+            <span className="einstellung-beschreibung">
+              Wird beim Öffnen der Whiteboard-Kamera in der Tutor-Leiste vorausgewählt.
+            </span>
+          </div>
+          <div className="einstellung-wert zeile-knoepfe">
+            <GespeichertMarke zeile="kamera-standard" />
+            <select
+              id="kamera-standard-wahl"
+              aria-label="Standard-Kamera"
+              value={standardKamera}
+              onChange={(e) => {
+                setStandardKamera(e.target.value);
+                speichereKameraEinstellungen({ standardKamera: e.target.value });
+                melde("kamera-standard");
+              }}
+              data-testid="kamera-standard-wahl"
+            >
+              <option value="">System-Standard</option>
+              {standardKamera && !kameraListe.some((k) => k.id === standardKamera) && (
+                <option value={standardKamera}>{standardKamera}</option>
+              )}
+              {kameraListe.map((k) => (
+                <option key={k.id} value={k.id}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="einstellung">
+          <div className="einstellung-text">
+            <span className="einstellung-name">Standard-Modus</span>
+            <span className="einstellung-beschreibung">
+              Ob Bilder nur auf Klick, automatisch bei Änderung oder laufend im Live-Modus geprüft werden.
+            </span>
+          </div>
+          <div className="einstellung-wert zeile-knoepfe">
+            <GespeichertMarke zeile="kamera-modus" />
+            <span className="auswahl" role="group" aria-label="Kamera Standard-Modus" data-testid="kamera-modus-wahl">
+              {KAMERA_MODI.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={standardKameraModus === m.id}
+                  onClick={() => {
+                    setStandardKameraModus(m.id);
+                    speichereKameraEinstellungen({ standardModus: m.id });
+                    melde("kamera-modus");
+                  }}
+                  data-testid={`kamera-modus-${m.id}`}
+                >
+                  {m.titel}
+                </button>
+              ))}
+            </span>
+          </div>
+        </div>
+        <div className="einstellung">
+          <div className="einstellung-text">
+            <span className="einstellung-name">4-Ecken-Rahmen</span>
+            <span className="einstellung-beschreibung" data-testid="kamera-rahmen-stand">
+              {kameraProfil ? "Gespeicherter Rahmen aktiv" : "Standard-Rahmen aktiv"} · nur der markierte Bereich wird
+              gesendet.
+            </span>
+            {kameraFehler && (
+              <span className="klein fehler" role="alert">
+                {kameraFehler}
+              </span>
+            )}
+          </div>
+          <div className="einstellung-wert zeile-knoepfe">
+            <GespeichertMarke zeile="kamera-rahmen" />
+            <button
+              type="button"
+              onClick={() => {
+                setKameraFehler(null);
+                setKameraRahmenOffen(true);
+              }}
+              data-testid="kamera-kalibrieren-oeffnen"
+            >
+              Rahmen kalibrieren
+            </button>
+          </div>
+        </div>
+        {kameraRahmenOffen && (
+          <Dialog label="4-Ecken-Rahmen kalibrieren" onSchliessen={() => setKameraRahmenOffen(false)}>
+            <h3>4-Ecken-Rahmen kalibrieren</h3>
+            <RahmenKalibrierung
+              ecken={kameraProfil?.ecken ?? STANDARD_ECKEN}
+              onSpeichern={(ecken) => void speichereKameraRahmen(ecken)}
+              onAbbrechen={() => setKameraRahmenOffen(false)}
+            />
+          </Dialog>
+        )}
       </section>
 
       <section id="e-sprache-nutzen" aria-labelledby="h-sprache-nutzen">

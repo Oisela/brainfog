@@ -1,7 +1,10 @@
-import { StrictMode } from "react";
+import { StrictMode, lazy, Suspense } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+const KameraFenster = lazy(() =>
+  import("./kamera/KameraFenster").then((m) => ({ default: m.KameraFenster })),
+);
 import { wendeAppSpracheAn } from "./einstellungen/appSprache";
 import { folgeSystemThema, ladeDarstellung, wendeDarstellungAn } from "./einstellungen/darstellung";
 import { fangeKonsolenfehler } from "./feedback/konsole";
@@ -32,10 +35,20 @@ folgeSystemThema();
 // The live mode (tauri dev) gets its own window title, so it is never mistaken for the installed app.
 if (import.meta.env.DEV) document.title = "LIVE · Brainfog";
 
+const istKameraFenster = location.hash === "#kamera";
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
-    <LiveMarke />
+    {istKameraFenster ? (
+      <Suspense fallback={<p className="gedaempft" role="status">Lädt …</p>}>
+        <KameraFenster />
+      </Suspense>
+    ) : (
+      <>
+        <App />
+        <LiveMarke />
+      </>
+    )}
   </StrictMode>,
 );
 

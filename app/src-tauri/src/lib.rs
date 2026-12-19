@@ -1996,7 +1996,7 @@ fn nur_hauptfenster<R: tauri::Runtime>(
 }
 
 fn darf_befehle(label: &str) -> bool {
-    label == "main"
+    matches!(label, "main" | "kamera")
 }
 
 /// Feasibility probe WS2 (release gate): a hidden webview without capability tries an app and
@@ -2711,7 +2711,8 @@ pub fn run() {
             kamera::kamera_kalibrierung_speichern,
             kamera::kamera_frame_verarbeiten,
             kamera::kamera_foto_speichern,
-            kamera::kamera_filter_zuruecksetzen
+            kamera::kamera_filter_zuruecksetzen,
+            kamera::kamera_fenster_oeffnen
         ]))
         .build(tauri::generate_context!())
         .expect("Tauri runtime failed to start")
@@ -2731,10 +2732,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_main_window_reaches_the_commands() {
+    fn only_the_main_and_camera_windows_reach_the_commands() {
         assert!(darf_befehle("main"));
+        assert!(darf_befehle("kamera"));
         assert!(!darf_befehle(selbsttest::PROBE_LABEL));
         assert!(!darf_befehle("Main"));
+        assert!(!darf_befehle("Kamera"));
+        assert!(!darf_befehle("applet"));
     }
 
     #[test]
