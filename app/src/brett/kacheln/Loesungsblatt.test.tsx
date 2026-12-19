@@ -8,7 +8,7 @@ import { fuelle } from "../../design/steckplatz";
 import { BrettFlaeche } from "../BrettFlaeche";
 import { KACHEL_RAND } from "../geometrie";
 import { BrettKontext } from "../karten";
-import { LoesungsblattKachel, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
+import { BlattInhalt, blattRueckwaertsAusblenden, LoesungsblattKachel, type Loesungsblatt, type LoesungsblattEl } from "./Loesungsblatt";
 import { beispiel, id } from "./loesungsblatt.beispiel";
 import { readFileSync } from "node:fs";
 
@@ -489,5 +489,77 @@ describe("Lösungsblatt als PDF (A1b)", () => {
     expect(seitenUmbrueche([b(0, 90), b(90, 170), b(170, 190)], 190, 100, 20)).toEqual([90, 170, 190]);
     // One block taller than a page is cut where the page ends.
     expect(seitenUmbrueche([b(0, 250)], 250, 100)).toEqual([100, 200, 250]);
+  });
+});
+
+describe("Backward Fading im Lösungsblatt (#2123)", () => {
+  let box: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    box = document.createElement("div");
+    document.body.appendChild(box);
+    root = createRoot(box);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    box.remove();
+  });
+
+  const verdeckteIds = (b: Loesungsblatt) => b.abschnitte.flatMap((a) => a.zeilen).filter((z) => z.verdeckt).map((z) => z.id);
+
+  it("verdeckt nur die letzten k Zeilen aus Schritt-Abschnitten und lässt Gegeben/Gesucht offen", () => {
+    const basis = beispiel();
+    const schrittIds = basis.abschnitte.filter((a) => a.art === "schritt").flatMap((a) => a.zeilen.map((z) => z.id));
+    expect(schrittIds.length).toBeGreaterThanOrEqual(3);
+
+    expect(verdeckteIds(blattRueckwaertsAusblenden(basis, "voll_beispiel"))).toEqual([]);
+    expect(verdeckteIds(blattRueckwaertsAusblenden(basis, "letzter_schritt_fehlt"))).toEqual(schrittIds.slice(-1));
+    expect(verdeckteIds(blattRueckwaertsAusblenden(basis, "letzte_zwei_fehlen"))).toEqual(schrittIds.slice(-2));
+    expect(verdeckteIds(blattRueckwaertsAusblenden(basis, "freie_aufgabe"))).toEqual(schrittIds);
+
+    // Explicitly uncovered line stays visible while the other covered line remains hidden.
+    const vorletzte = schrittIds.at(-2)!;
+    expect(verdeckteIds(blattRueckwaertsAusblenden(basis, "letzte_zwei_fehlen", new Set([vorletzte])))).toEqual(schrittIds.slice(-1));
+
+    // Original sheet is never mutated.
+    expect(verdeckteIds(basis)).toEqual([]);
+
+    // Saturates cleanly when fewer step lines exist than k.
+    const kurz: Loesungsblatt = {
+      ...basis,
+      abschnitte: [
+        basis.abschnitte[0],
+        { ...basis.abschnitte[2], zeilen: [basis.abschnitte[2].zeilen[0]] },
+      ],
+    };
+    expect(verdeckteIds(blattRueckwaertsAusblenden(kurz, "letzte_zwei_fehlen"))).toEqual([kurz.abschnitte[1].zeilen[0].id]);
+  });
+
+  it("zeigt eine kleine Stufen-Anzeige, deckt Zeilen einzeln per Klick auf und lässt freie Aufgaben unverändert", async () => {
+    const basis = { ...beispiel(), sprache: "de" as const };
+    const schrittIds = basis.abschnitte.filter((a) => a.art === "schritt").flatMap((a) => a.zeilen.map((z) => z.id));
+
+    await act(async () => {
+      root.render(<BlattInhalt blatt={basis} oeffne={() => {}} ausblendStufe="letzte_zwei_fehlen" />);
+    });
+    expect(box.querySelector(".lb-ausblend-stufe")?.textContent).toBe("Letzte 2 Schritte verdeckt");
+    const balken = [...box.querySelectorAll<HTMLButtonElement>("button.lb-verdeckt")];
+    expect(balken).toHaveLength(2);
+    expect(balken.map((b) => b.dataset.zeile)).toEqual(schrittIds.slice(-2));
+
+    // Click first covered line: only that line opens.
+    await act(async () => balken[0].click());
+    const rest = [...box.querySelectorAll<HTMLButtonElement>("button.lb-verdeckt")];
+    expect(rest).toHaveLength(1);
+    expect(rest[0].dataset.zeile).toBe(schrittIds.at(-1));
+
+    // Advanced / free task keeps the standard view without fading badge.
+    await act(async () => {
+      root.render(<BlattInhalt blatt={basis} oeffne={() => {}} ausblendStufe="freie_aufgabe" />);
+    });
+    expect(box.querySelector(".lb-ausblend-stufe")).toBeNull();
+    expect(box.querySelectorAll(".lb-verdeckt")).toHaveLength(schrittIds.length);
   });
 });

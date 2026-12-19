@@ -138,6 +138,40 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
     expect(blatt1a.textContent).toContain("✓ Aufgedeckt");
   });
 
+  it("wendet Backward Fading in StrukturArbeitsflaeche rückwärts an und lässt fortgeschrittene Aufgaben unverändert (#2123)", async () => {
+    await act(async () => {
+      root.render(
+        <StrukturArbeitsflaeche
+          stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+          ausblendStufe="letzte_zwei_fehlen"
+        />,
+      );
+    });
+
+    const blatt1a = host.querySelector('[data-testid="uebung-loesungsblatt-1a"]')!;
+    expect(blatt1a.querySelector(".lb-ausblend-stufe")?.textContent).toBe("Letzte 2 Schritte verdeckt");
+    const balken = [...blatt1a.querySelectorAll<HTMLButtonElement>("button.lb-verdeckt")];
+    expect(balken).toHaveLength(2);
+
+    await act(async () => balken[0].click());
+    expect(blatt1a.querySelectorAll("button.lb-verdeckt")).toHaveLength(1);
+
+    const zeitdruck = Array.from(blatt1a.querySelectorAll("button")).find((b) => /^Zeitdruck$/.test(b.textContent?.trim() ?? ""))!;
+    await act(async () => zeitdruck.click());
+    expect(blatt1a.querySelectorAll(".lb-verdeckt")).toHaveLength(0);
+
+    // Advanced / free task keeps the standard view without badge.
+    await act(async () => {
+      root.render(
+        <StrukturArbeitsflaeche
+          stand={{ modus: "uebung", kapitelIdx: 0, aufgabeIdx: 1, pdfOffen: false, pausiert: null, uebernommen: {} }}
+          ausblendStufe="freie_aufgabe"
+        />,
+      );
+    });
+    expect(host.querySelector('[data-testid="uebung-loesungsblatt-1a"] .lb-ausblend-stufe')).toBeNull();
+  });
+
   it("merkt sich beim Wechsel Übung → Lektion den Rücksprung-Anker und zeigt das Übungs-Whiteboard vor dem Gehirn", async () => {
     strukturBus.oeffne("uebung", { aufgabeIdx: 2 });
     strukturBus.wechsleMitRuecksprung("lektion", { kapitelIdx: 0 });

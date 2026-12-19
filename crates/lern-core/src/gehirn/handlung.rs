@@ -158,11 +158,19 @@ impl AusblendStufe {
     }
 }
 
-/// Backward-fading stage for a topic from its whiteboard evidence: once a task was worked through
-/// alone, it goes straight to a free task; otherwise it fades over the prior worked attempts.
+/// Backward-fading stage for a topic from its learning state: proven-strong topics and topics
+/// worked through alone skip straight to a free task (no expertise reversal); otherwise it fades
+/// over the prior worked attempts.
 pub fn thema_ausblend_stufe(s: Option<&ThemaStand>) -> AusblendStufe {
     match s {
-        Some(s) if s.durchgerechnet.allein > 0 => AusblendStufe::FreieAufgabe,
+        Some(s)
+            if s.durchgerechnet.allein > 0
+                || (s.knoten > 0
+                    && s.staerke >= super::lernstand::SITZT_AB
+                    && s.vertrauen >= super::lernstand::BELEGT_AB) =>
+        {
+            AusblendStufe::FreieAufgabe
+        }
         // shortcut: ThemaWert.mit_hilfe also counts skipped attempts; split in lernstand if needed.
         Some(s) => AusblendStufe::aus_versuchen(s.durchgerechnet.gesamt),
         None => AusblendStufe::VollBeispiel,

@@ -77,6 +77,56 @@ const UEBERSCHRIFT = {
 };
 const SCHICHT = { ansatz: "Ansatz", zwischen: "Zwischenschritt", ergebnis: "Ergebnis" } as const;
 
+/** Mirrors `lern_core::gehirn::AusblendStufe` (serde `snake_case`) for backward fading (#2123). */
+export type AusblendStufe = "voll_beispiel" | "letzter_schritt_fehlt" | "letzte_zwei_fehlen" | "freie_aufgabe";
+
+export const AUSBLEND_STUFE_LABEL: Record<AusblendStufe, { de: string; en: string }> = {
+  voll_beispiel: { de: "Vollständiges Beispiel", en: "Full example" },
+  letzter_schritt_fehlt: { de: "Letzter Schritt verdeckt", en: "Last step covered" },
+  letzte_zwei_fehlen: { de: "Letzte 2 Schritte verdeckt", en: "Last 2 steps covered" },
+  freie_aufgabe: { de: "Freie Aufgabe", en: "Free task" },
+};
+
+const LEERE_ZEILEN: ReadonlySet<string> = new Set();
+
+/**
+ * Applies backward fading (#2123) across lines in `schritt` sections (`n - k` to `n`), leaving
+ * `gegeben`/`gesucht` open and keeping IDs in `aufgedeckt` visible.
+ */
+export function blattRueckwaertsAusblenden(
+  blatt: Loesungsblatt,
+  stufe: AusblendStufe,
+  aufgedeckt?: ReadonlySet<string>,
+): Loesungsblatt {
+  const schrittIds = blatt.abschnitte
+    .filter((a) => a.art === "schritt")
+    .flatMap((a) => a.zeilen.map((z) => z.id));
+  const k =
+    stufe === "voll_beispiel"
+      ? 0
+      : stufe === "letzter_schritt_fehlt"
+        ? 1
+        : stufe === "letzte_zwei_fehlen"
+          ? 2
+          : schrittIds.length;
+  const ab = Math.max(0, schrittIds.length - k);
+  const verdecktIds = new Set(schrittIds.slice(ab));
+  return {
+    ...blatt,
+    abschnitte: blatt.abschnitte.map((a) =>
+      a.art !== "schritt"
+        ? a
+        : {
+            ...a,
+            zeilen: a.zeilen.map((z) => {
+              const verdeckt = verdecktIds.has(z.id) && !aufgedeckt?.has(z.id);
+              return Boolean(z.verdeckt) === verdeckt ? z : { ...z, verdeckt };
+            }),
+          },
+    ),
+  };
+}
+
 /**
  * The line the button names (LZ1): the first of the stage the core would uncover next (`stufe`,
  * of the part the exercise is at), else the first covered line of the sheet; `null` when all are open.
@@ -466,6 +516,8 @@ export function BlattInhalt({
   notiz,
   druck,
   ohneTitel,
+  ausblendStufe,
+  aufgedeckteZeilen,
 }: {
   blatt: Loesungsblatt;
   oeffne: (s: Skript) => void;
@@ -473,12 +525,31 @@ export function BlattInhalt({
   notiz?: NotizSchreiben;
   druck?: boolean;
   ohneTitel?: boolean;
+  ausblendStufe?: AusblendStufe;
+  aufgedeckteZeilen?: ReadonlySet<string>;
 }) {
   const w = UEBERSCHRIFT[blatt.sprache] ?? UEBERSCHRIFT.de;
   const anZeile = (liste: Notiz[] | undefined, zeile: string) => (liste ?? []).filter((n) => n.anker.zeile === zeile);
   // The note being written: at a line, new or one of his.
   const [schreibt, setSchreibt] = useState<{ zeile: string; alt?: Notiz } | null>(null);
-  const sichtbare = druck ? blatt.abschnitte.filter((a) => a.zeilen.some((z) => !z.verdeckt)) : blatt.abschnitte;
+  const [lokalOffen, setLokalOffen] = useState<{ schluessel: string; ids: ReadonlySet<string> }>({
+    schluessel: "",
+    ids: LEERE_ZEILEN,
+  });
+  const fadingSchluessel = `${blatt.id}:${ausblendStufe ?? ""}`;
+  const offeneIds = aufgedeckteZeilen ?? (lokalOffen.schluessel === fadingSchluessel ? lokalOffen.ids : LEERE_ZEILEN);
+  const anzeigeBlatt = ausblendStufe ? blattRueckwaertsAusblenden(blatt, ausblendStufe, offeneIds) : blatt;
+  const zeileAufdecken =
+    onAufdecken ??
+    (ausblendStufe
+      ? (z: BlattZeile) =>
+          setLokalOffen((alt) => {
+            const neu = new Set(alt.schluessel === fadingSchluessel ? alt.ids : undefined);
+            neu.add(z.id);
+            return { schluessel: fadingSchluessel, ids: neu };
+          })
+      : undefined);
+  const sichtbare = druck ? anzeigeBlatt.abschnitte.filter((a) => a.zeilen.some((z) => !z.verdeckt)) : anzeigeBlatt.abschnitte;
   let letzterTeil: string | undefined;
   const abschnitt = (a: Abschnitt) => {
     const ueberschriftText = a.art === "schritt" ? a.titel ?? "" : w[a.art];
@@ -510,7 +581,7 @@ export function BlattInhalt({
                 verdecktLabel={w.verdeckt}
                 skriptLabel={w.skript}
                 oeffne={oeffne}
-                onAufdecken={onAufdecken}
+                onAufdecken={zeileAufdecken}
               />
             )
           ) : (
@@ -521,7 +592,7 @@ export function BlattInhalt({
             {/* The margin on the right, as on paper (3. 12.): the mark and comments (script link is the dot, #1984). */}
             <div className="lb-rand">
               {!!z.vorher?.length && <span className="lb-geaendert">{w.geaendert}</span>}
-              {anZeile(blatt.notizen, z.id).map((n) =>
+              {anZeile(anzeigeBlatt.notizen, z.id).map((n) =>
                 notiz && schreibt?.alt?.id === n.id ? (
                   <NotizFeld key={n.id} start={n.text} speichern={(t) => notiz.aendern(n.id, t || null)} ende={() => setSchreibt(null)} />
                 ) : notiz ? (
@@ -534,7 +605,7 @@ export function BlattInhalt({
                   </p>
                 ),
               )}
-              {anZeile(blatt.hinweise, z.id).map((n) => (
+              {anZeile(anzeigeBlatt.hinweise, z.id).map((n) => (
                 <p key={n.id} className="lb-hinweis">
                   <Text text={n.text} />
                 </p>
@@ -559,8 +630,13 @@ export function BlattInhalt({
     <>
       {!ohneTitel && (
         <h2 className="lb-titel">
-          <Text text={blatt.titel} />
+          <Text text={anzeigeBlatt.titel} />
         </h2>
+      )}
+      {ausblendStufe && ausblendStufe !== "freie_aufgabe" && !druck && (
+        <p className="lb-ausblend-stufe" data-stufe={ausblendStufe}>
+          {AUSBLEND_STUFE_LABEL[ausblendStufe][anzeigeBlatt.sprache] ?? AUSBLEND_STUFE_LABEL[ausblendStufe].de}
+        </p>
       )}
       {sichtbare.map(abschnitt)}
     </>
