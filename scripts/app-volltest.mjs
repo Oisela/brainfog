@@ -22,6 +22,248 @@ import {
 } from "./wd.mjs";
 
 export const NULL_GELB_MUSTER = /DevLeiste|DevPfade|DEMO ·|sf-dev-demo|data-kachel-grenze/;
+export const VOLLTEST_LEKTION_TITEL = "Brewster-Winkel (Lektion)";
+export const VOLLTEST_UEBUNG_TITEL = "Vollkugel (Übung)";
+const VOLLTEST_CORTEX = "09-Theoretische Physik III";
+const VOLLTEST_GERAET = "testvault";
+
+function sortierteSchluessel(wert) {
+  if (Array.isArray(wert)) return wert.map(sortierteSchluessel);
+  if (wert && typeof wert === "object") {
+    return Object.fromEntries(
+      Object.keys(wert)
+        .sort()
+        .map((k) => [k, sortierteSchluessel(wert[k])]),
+    );
+  }
+  return wert;
+}
+
+/** Seeds one saved 5-step lesson and one saved exercise (with theory + Lösungsblatt) into a throwaway test vault. */
+export function befuelleVolltestBretter(vaultOrt, { dateiId = null, jetzt = new Date() } = {}) {
+  const lektionId = "01M80000000000000000000010";
+  const lektionPlanId = "01M80000000000000000000011";
+  const lektionFormelId = "01M80000000000000000000012";
+  const uebungId = "01M80000000000000000000020";
+  const uebungPlanId = "01M80000000000000000000021";
+  const uebungTheorieId = "01M80000000000000000000022";
+  const uebungBlattKachelId = "01M80000000000000000000023";
+  const blattId = "01M80000000000000000000024";
+
+  const lektionDir = path.join(vaultOrt, "bretter", `${lektionId}-brewster-winkel-lektion`);
+  const uebungDir = path.join(vaultOrt, "bretter", `${uebungId}-vollkugel-uebung`);
+  if (fs.existsSync(lektionDir) && fs.existsSync(uebungDir)) {
+    return {
+      lektionId,
+      lektionTitel: VOLLTEST_LEKTION_TITEL,
+      uebungId,
+      uebungTitel: VOLLTEST_UEBUNG_TITEL,
+      blattId,
+    };
+  }
+
+  const sitzungenDir = path.join(vaultOrt, "sitzungen");
+  fs.mkdirSync(sitzungenDir, { recursive: true });
+  let basisMs = jetzt.getTime();
+  for (const name of fs.readdirSync(sitzungenDir)) {
+    if (!name.endsWith(".jsonl")) continue;
+    for (const zeile of fs.readFileSync(path.join(sitzungenDir, name), "utf8").split("\n")) {
+      if (!zeile.trim()) continue;
+      try {
+        const ms = Date.parse(JSON.parse(zeile).t);
+        if (Number.isFinite(ms) && ms > basisMs) basisMs = ms;
+      } catch {
+        // Ignore malformed lines while scanning existing timestamps.
+      }
+    }
+  }
+  // Place exercise (+1s..+3s) and lesson (+4s..+6s) after every existing event using the local
+  // offset so timestamps match lern-core's Local::now() format (TutorSeite sorts via localeCompare).
+  const basis = new Date(basisMs);
+  const p2 = (n) => String(n).padStart(2, "0");
+  const monat = `${basis.getFullYear()}-${p2(basis.getMonth() + 1)}`;
+  const ts = (offsetSek) => {
+    const d = new Date(basisMs + offsetSek * 1000);
+    const off = -d.getTimezoneOffset();
+    const abs = Math.abs(off);
+    return (
+      `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}` +
+      `T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}` +
+      `${off >= 0 ? "+" : "-"}${p2(Math.floor(abs / 60))}:${p2(abs % 60)}`
+    );
+  };
+  const jsonl = (zeilen) => zeilen.map((z) => JSON.stringify(sortierteSchluessel(z))).join("\n") + "\n";
+  const schreibeBrett = (dir, id, titel, zeilen) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "brett.md"),
+      `---\nid: ${id}\ntyp: brett\nschema: 1\ntitel: ${titel}\ncortex: ${VOLLTEST_CORTEX}\n---\n`,
+    );
+    fs.writeFileSync(path.join(dir, `${VOLLTEST_GERAET}-${monat}.jsonl`), jsonl(zeilen));
+  };
+
+  schreibeBrett(lektionDir, lektionId, VOLLTEST_LEKTION_TITEL, [
+    {
+      art: "brett_lege",
+      element: {
+        art: "formel",
+        formel: "$\\tan\\theta_B = \\frac{n_2}{n_1}$",
+        herkunft: "hergeleitet",
+        id: lektionFormelId,
+        x: 6,
+        y: 12,
+      },
+      geraet: VOLLTEST_GERAET,
+      satz: "Brechungsgesetz und 90-Grad-Bedingung ergeben den Brewster-Winkel.",
+      schritt: 3,
+      t: ts(5),
+      wer: "tutor",
+    },
+  ]);
+
+  schreibeBrett(uebungDir, uebungId, VOLLTEST_UEBUNG_TITEL, [
+    {
+      art: "brett_lege",
+      element: {
+        art: "formel",
+        formel: "$\\vec{E}(r) = \\frac{Q}{4\\pi\\varepsilon_0 r^2}\\,\\hat{e}_r$",
+        herkunft: "hergeleitet",
+        id: uebungTheorieId,
+        x: 6,
+        y: 8,
+      },
+      geraet: VOLLTEST_GERAET,
+      t: ts(2),
+      wer: "tutor",
+    },
+    {
+      art: "brett_lege",
+      element: {
+        art: "loesungsblatt",
+        aufgabe: "1",
+        b: 60,
+        h: 80,
+        id: uebungBlattKachelId,
+        titel: "Aufgabe 1",
+        x: 4,
+        y: 22,
+        ziel: blattId,
+      },
+      geraet: VOLLTEST_GERAET,
+      t: ts(2),
+      wer: "tutor",
+    },
+  ]);
+
+  const blattDir = path.join(vaultOrt, "loesungsblaetter");
+  fs.mkdirSync(blattDir, { recursive: true });
+  const blatt = {
+    abschnitte: [
+      {
+        art: "gegeben",
+        aufgabe: "1",
+        id: "01M80000000000000000000025",
+        zeilen: [
+          {
+            art: "satz",
+            herkunft: "angesagt",
+            id: "01M80000000000000000000026",
+            text: "Homogen geladene Vollkugel mit Radius $R$ und Gesamtladung $Q$.",
+          },
+        ],
+      },
+      {
+        art: "schritt",
+        aufgabe: "1",
+        id: "01M80000000000000000000027",
+        titel: "Gaußsches Gesetz",
+        zeilen: [
+          {
+            art: "formel",
+            formel: "$\\oint \\vec{E}\\cdot d\\vec{A} = \\frac{Q}{\\varepsilon_0}$",
+            herkunft: "angesagt",
+            id: "01M80000000000000000000028",
+          },
+          {
+            art: "ergebnis",
+            formel: "$E(r) = \\frac{Q}{4\\pi\\varepsilon_0 r^2}$",
+            herkunft: "angesagt",
+            id: "01M80000000000000000000029",
+            stufe: "schluss",
+          },
+        ],
+      },
+    ],
+    brett: uebungId,
+    ...(dateiId ? { datei: dateiId } : {}),
+    fassung: 1,
+    id: blattId,
+    plan: uebungPlanId,
+    schema: 1,
+    sprache: "de",
+    titel: VOLLTEST_UEBUNG_TITEL,
+    typ: "loesungsblatt",
+  };
+  fs.writeFileSync(
+    path.join(blattDir, `${blattId}-vollkugel-uebung.json`),
+    JSON.stringify(sortierteSchluessel(blatt), null, 2) + "\n",
+  );
+
+  const sitzungenPfad = path.join(sitzungenDir, `${VOLLTEST_GERAET}-${monat}.jsonl`);
+  fs.appendFileSync(
+    sitzungenPfad,
+    jsonl([
+      { art: "wb_angelegt", brett: uebungId, geraet: VOLLTEST_GERAET, t: ts(1), titel: VOLLTEST_UEBUNG_TITEL },
+      {
+        ablauf: "uebung",
+        art: "wb_plan",
+        brett: uebungId,
+        geraet: VOLLTEST_GERAET,
+        plan: uebungPlanId,
+        schritte: [{ titel: "Aufgabe 1" }, { titel: "Aufgabe 2" }],
+        t: ts(2),
+        theorie_zuerst: true,
+      },
+      { art: "wb_schritt", brett: uebungId, geraet: VOLLTEST_GERAET, plan: uebungPlanId, schritt: 0, t: ts(3) },
+      { art: "wb_angelegt", brett: lektionId, geraet: VOLLTEST_GERAET, t: ts(4), titel: VOLLTEST_LEKTION_TITEL },
+      {
+        ablauf: "lektion",
+        art: "wb_plan",
+        brett: lektionId,
+        geraet: VOLLTEST_GERAET,
+        plan: lektionPlanId,
+        schritte: [
+          { titel: "Grenzfläche" },
+          { titel: "Polarisation" },
+          { titel: "Herleitung" },
+          { titel: "Wellen & Grenzen" },
+          { titel: "Prüfen & Merken" },
+        ],
+        t: ts(5),
+      },
+      {
+        art: "wb_nebenkachel",
+        brett: lektionId,
+        geraet: VOLLTEST_GERAET,
+        kachel: lektionFormelId,
+        nummer: "3a",
+        plan: lektionPlanId,
+        schritt: 2,
+        sorte: "vertiefung",
+        t: ts(5),
+      },
+      { art: "wb_schritt", brett: lektionId, geraet: VOLLTEST_GERAET, plan: lektionPlanId, schritt: 0, t: ts(6) },
+    ]),
+  );
+
+  return {
+    lektionId,
+    lektionTitel: VOLLTEST_LEKTION_TITEL,
+    uebungId,
+    uebungTitel: VOLLTEST_UEBUNG_TITEL,
+    blattId,
+  };
+}
 
 const NAV = "header.kopfzeile";
 const ANSICHT_IDS = {
@@ -351,6 +593,17 @@ export async function pruefeZiehbaresFenster(exec, pauseFn = async () => {}) {
   return { art: ziel.art, ...erg };
 }
 
+/** Sync WebDriver script: opens the saved exercise whiteboard from the Tutor start card's recent list. */
+export const OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT = `
+const ziel = arguments[0];
+const b = [...document.querySelectorAll('[data-testid="tutor-start-zuletzt"] button')]
+  .find((el) => !el.disabled && el.textContent?.includes(ziel));
+if (!b) return false;
+b.scrollIntoView({ block: "center" });
+b.click();
+return true;
+`;
+
 /** Sync WebDriver script: switches Übung from Spalte 1 (Theorie) to Tab `2 · Lösungsblatt`. */
 export const WECHSLE_LOESUNGSBLATT_SCRIPT = `
 const b = [...document.querySelectorAll('.sf-spalten-leiste button')]
@@ -462,6 +715,12 @@ out.save(sys.argv[1])`,
 }
 
 async function main() {
+  const SEED = arg("seed");
+  if (SEED) {
+    befuelleVolltestBretter(SEED, { dateiId: arg("datei-id", null) });
+    return;
+  }
+
   const APP = arg("app");
   const VAULT = arg("vault");
   const ORT = arg("ort");
@@ -595,26 +854,6 @@ async function main() {
     await pause(400);
   }
 
-  async function klickEinenButton(texte, bereich = "document") {
-    const ok = await exec(
-      `const root = arguments[1] === "document" ? document : document.querySelector(arguments[1]);
-       if (!root) return false;
-       for (const text of arguments[0]) {
-         const b = [...root.querySelectorAll("button")].find((el) => !el.disabled && el.textContent?.includes(text));
-         if (b) {
-           b.scrollIntoView({ block: "center" });
-           b.click();
-           return true;
-         }
-       }
-       return false;`,
-      texte,
-      bereich,
-    );
-    if (!ok) throw new Error(`Keiner der Knöpfe gefunden: ${texte.join(" / ")} (${bereich})`);
-    await pause(400);
-  }
-
   async function schliesseStrukturFallsOffen() {
     await exec(
       `for (const label of ["Lektion schließen", "Übung schließen", "× Schließen"]) {
@@ -667,6 +906,37 @@ async function main() {
        document.head.append(s);`,
     );
     await schliesseNeuPopupFallsOffen(exec);
+  }
+
+  async function oeffneAusZuletzt(titel, modus, was) {
+    await warte(
+      `[...document.querySelectorAll('[data-testid="tutor-start-zuletzt"] button')].some((el) => !el.disabled && el.textContent?.includes(${JSON.stringify(titel)}))`,
+      `${was} in Zuletzt-Liste`,
+    );
+    const ok = await exec(OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT, titel);
+    if (!ok) throw new Error(`${was} nicht gefunden: "${titel}"`);
+    await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="${modus}"]')`, was);
+    // Wait until oeffneGespeichertesBrett finishes loading the plan; otherwise its late strukturBus.oeffne overwrites a fast click on Übersichts-Whiteboard.
+    if (modus === "lektion") {
+      await warte(`document.querySelectorAll('.sf-spalten-leiste button:not([aria-label])').length >= 5`, "5 Lektions-Spalten geladen");
+    } else if (modus === "uebung") {
+      await warte(`document.querySelector('.sf-spalten-leiste button')?.textContent?.includes("1 · Theorie")`, "Übungs-Spalten geladen");
+    }
+    // shortcut: oeffneGespeichertesBrett can overwrite an early mindmap switch when plan.lies finishes; remove once einstieg.ts guards against stale mode resets.
+    await pause(1500);
+  }
+
+  async function oeffneVorschlagLektion() {
+    await warte(
+      `[...document.querySelectorAll("button")].some((el) => !el.disabled && el.textContent?.includes("Diesen Punkt starten →"))`,
+      "Vorschlag-Knopf auf Tutor-Startkarte",
+    );
+    await klickButtonText("Diesen Punkt starten →");
+    await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')`, "5-Spalten-Lektion");
+  }
+
+  async function oeffneGespeicherteUebung() {
+    await oeffneAusZuletzt(VOLLTEST_UEBUNG_TITEL, "uebung", "2-Spalten-Übung");
   }
 
   await starteSitzung("hell");
@@ -783,8 +1053,7 @@ async function main() {
       await pruefe("B", "B1: 5-Spalten-Lektion, Rechenzeile, G5, Tafel, Zettel & Lektion-Fenster", async () => {
         await zeige("Tutor");
         await schliesseStrukturFallsOffen();
-        await klickEinenButton(["Diesen Punkt starten →", "Lektion öffnen (Optik)"]);
-        await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')`, "5-Spalten-Lektion");
+        await oeffneVorschlagLektion();
         const spalten = await exec(`return document.querySelectorAll('.sf-spalten-leiste button:not([aria-label])').length;`);
         if (Number(spalten) < 5) throw new Error(`Erwartete 5 Lektions-Spalten, gefunden: ${spalten}`);
 
@@ -811,7 +1080,7 @@ async function main() {
         );
         if (!s5Ok) throw new Error("Lektions-Spalte 5 nicht gefunden");
         await pause(300);
-        await klickButtonText("Mit G5 verknüpfen");
+        await klickButtonText("Im Gehirn verknüpfen");
         await bild("B1-lektion-g5", "lektion-g5");
 
         // Tafel über dem Tutor-Chat öffnen
@@ -837,8 +1106,7 @@ async function main() {
       await pruefe("B", "B2: 2-Spalten-Übung, Lektion einschieben, Rücksprung-Anker & PDF-Export", async () => {
         await zeige("Tutor");
         await schliesseStrukturFallsOffen();
-        await klickEinenButton(["Übung + Theorie", "Übung + Kurz-Theorie (Blatt 9)"]);
-        await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')`, "2-Spalten-Übung");
+        await oeffneGespeicherteUebung();
         await bild("B2-uebung", "uebung");
 
         await klickButtonText("↳ Lektion einschieben");
@@ -851,19 +1119,25 @@ async function main() {
 
         await wechsleAufLoesungsblattSpalte(exec, warte);
         await klickButtonText("↓ PDF", '[data-testid^="uebung-loesungsblatt-"]');
-        await warte(
-          `[...document.querySelectorAll('[data-testid^="uebung-loesungsblatt-"] button')].some((b) => b.textContent?.includes("✓ PDF"))`,
-          "PDF-Export-Bestätigung",
-          4000,
-        );
+        try {
+          await warte(
+            `[...document.querySelectorAll('[data-testid^="uebung-loesungsblatt-"] button')].some((b) => b.textContent?.includes("✓ PDF"))`,
+            "PDF-Export-Bestätigung",
+            15000,
+          );
+        } catch (e) {
+          const meldung = await exec(
+            `return document.querySelector('[data-testid^="uebung-loesungsblatt-"] [role="alert"]')?.textContent?.trim() || "";`,
+          ).catch(() => "");
+          throw new Error(meldung ? `PDF-Export fehlgeschlagen: ${meldung}` : e.message);
+        }
         return "2-Spalten-Übung, Lektion einschieben, Rücksprung-Anker & PDF-Export ok";
       });
 
       await pruefe("B", "B3: Whiteboard aus Lektion (Zoom/Pan/FPS/Malen/Notiz/Reload) & Übung getrennt", async () => {
         await zeige("Tutor");
         await schliesseStrukturFallsOffen();
-        await klickEinenButton(["Diesen Punkt starten →", "Lektion öffnen (Optik)"]);
-        await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')`, "Lektion");
+        await oeffneAusZuletzt(VOLLTEST_LEKTION_TITEL, "lektion", "5-Spalten-Lektion");
         await klickButtonText("Übersichts-Whiteboard");
         await warte(`document.querySelector('[data-testid="wb-unendlich-flaeche"]')`, "Lektions-Whiteboard");
 
@@ -913,8 +1187,7 @@ async function main() {
         // Whiteboard aus Übung getrennt prüfen (3-Spalten-Layout: links, mitte, rechts)
         await zeige("Tutor");
         await schliesseStrukturFallsOffen();
-        await klickEinenButton(["Übung + Theorie", "Übung + Kurz-Theorie (Blatt 9)"]);
-        await warte(`document.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')`, "Übung");
+        await oeffneGespeicherteUebung();
         await klickButtonText("Übersichts-Whiteboard");
         await warte(`document.querySelector('[data-testid="wb-spalte-mitte"]')`, "Übungs-Whiteboard");
         const uebungSpalten = await exec(

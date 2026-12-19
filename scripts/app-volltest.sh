@@ -76,6 +76,12 @@ APP="$TMP/lern-app"
 lern() { cargo run -q -p lern-cli --bin lern -- "$@"; }
 lern testvault "$TMP/vault" --vorlage docs/beispiel/vault >/dev/null
 lern testvault-dateien "$TMP" --vault "$TMP/vault" >/dev/null
+BLATT_DATEI_ID=""
+for VID in $(lern dateien --vault "$TMP/vault" liste | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s||"[]").map(v=>v.id).join(" ")))'); do
+  BLATT_DATEI_ID=$(lern dateien --vault "$TMP/vault" zeige "$VID" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const f=JSON.parse(s||"[]").find(d=>String(d.pfad||"").endsWith("Übungsblatt 5.pdf"));if(f?.kennung)console.log(f.kennung)})')
+  [ -z "$BLATT_DATEI_ID" ] || break
+done
+node "$REPO/scripts/app-volltest.mjs" --seed "$TMP/vault" ${BLATT_DATEI_ID:+--datei-id "$BLATT_DATEI_ID"}
 cat <<'EOF' >"$TMP/abgleich-ok.sh"
 #!/bin/sh
 DIR="$(dirname "$0")"
