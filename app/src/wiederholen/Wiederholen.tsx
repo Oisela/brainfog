@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { faecherUebersicht, type FachZeile } from "../api";
-import { PruefungsmixAnsicht, PruefungsmixSchalter } from "../ansichten/Pruefungsmix";
 import { obersterDialog } from "../design/Dialog";
 import { setzeKontext } from "../feedback/kontext";
 import { useNavigation } from "../layout/navigation";
@@ -103,9 +102,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const [faecher, setFaecher] = useState<FachZeile[]>([]);
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
   const [runde, setRunde] = useState<Runde>(() => neueRunde([]));
-  // „Prüfungsmix ohne Themenhinweis“ (FL9): interleaves confusable topics via `kette_pruefungsmix`.
-  const [pruefungsmixAn, setPruefungsmixAn] = useState(false);
-  useLernt(lage.art === "laeuft" && !pruefungsmixAn, runde);
+  useLernt(lage.art === "laeuft", runde);
   const [stichworte, setStichworte] = useState("");
   const [weissNicht, setWeissNicht] = useState(false);
   const [gewaehlt, setGewaehlt] = useState<number[]>([]);
@@ -162,7 +159,6 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   }, [vault.root, api]);
 
   useEffect(() => {
-    if (pruefungsmixAn) return;
     let aktiv = true;
     setLage({ art: "laedt" });
     Promise.all([
@@ -193,7 +189,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
       if (sitzung.current) void api.beenden(sitzung.current).catch(() => {});
       sitzung.current = null;
     };
-  }, [vault.root, api, fachFilter, neu, nurMc, pruefungsmixAn]);
+  }, [vault.root, api, fachFilter, neu, nurMc]);
 
   useEffect(() => {
     if (karte) setzeKontext({ schritt: `karte:${karte.id}` });
@@ -205,7 +201,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   }, [karte?.id]);
 
   useEffect(() => {
-    if (lage.art === "laeuft" && !stimme.an && !pruefungsmixAn && karte) {
+    if (lage.art === "laeuft" && !stimme.an && karte) {
       meldeOffeneKarte({
         id: karte.id,
         art: ARTEN[karte.art],
@@ -226,7 +222,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
       meldeOffeneKarte(null);
     }
     return () => meldeOffeneKarte(null);
-  }, [lage.art, karte, runde.phase, stimme.an, pruefungsmixAn]);
+  }, [lage.art, karte, runde.phase, stimme.an]);
 
   useEffect(() => {
     if (runde.phase === "stichworte") feld.current?.focus();
@@ -456,7 +452,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   };
   const phase = useRef(runde.phase);
   phase.current = runde.phase;
-  const laeuft = lage.art === "laeuft" && !bearbeite && !pruefungsmixAn;
+  const laeuft = lage.art === "laeuft" && !bearbeite;
 
   useEffect(() => {
     if (!laeuft) return;
@@ -521,7 +517,6 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
       >
         Nur MC
       </button>
-      <PruefungsmixSchalter an={pruefungsmixAn} onWechsel={setPruefungsmixAn} />
       {api === tauriWiederholenApi && <KartenStimmeKnopf />}
     </div>
   );
@@ -532,21 +527,6 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
       <section className="ansicht">
         <h1>Wiederholen</h1>
         {filterLeiste}
-      </section>
-    );
-  }
-
-  if (pruefungsmixAn) {
-    return (
-      <section className="wiederholen" aria-label="Wiederholen">
-        <div className="wiederholen-innen">
-          {filterLeiste}
-          <PruefungsmixAnsicht
-            fachId={fachFilter}
-            themen={faecher.find((f) => f.id === fachFilter)?.themen ?? []}
-            primaer
-          />
-        </div>
       </section>
     );
   }

@@ -6,7 +6,6 @@ import type { SteuerZiel, Uebung } from "../steuerung/api";
 import { useZielOeffnen } from "../steuerung/ziel";
 import { Blaetter } from "./Blaetter";
 import { nieGefragt, themaNummer, themenNamen } from "./faecher-darstellung";
-import { Pruefungsmix } from "./Pruefungsmix";
 import { artText, datumText, einschaetzungText, punkteText } from "./pruefungen-darstellung";
 
 interface Props {
@@ -81,7 +80,6 @@ export function Aufgaben({
           onGeaendert={onBlattGeaendert}
         />
       )}
-      <Pruefungsmix fachId={fach.id} themen={fach.themen} />
       {uebungen.length > 0 && (
         <section className="stapel" aria-labelledby="alle-aufgaben" data-testid="alle-aufgaben">
           <div className="aufgaben-kopf">

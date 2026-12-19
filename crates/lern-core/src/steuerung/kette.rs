@@ -27,7 +27,7 @@ const MAX_FORMELN: usize = 3;
 const MIN_GEMISCHTE_THEMEN: usize = 2;
 const MAX_GEMISCHTE_THEMEN: usize = 4;
 /// Guiding question shown before every step in exam-mix mode (#2124).
-pub const METHODENFRAGE: &str = "Welche Methode und warum?";
+const METHODENFRAGE: &str = "Welche Methode und warum?";
 /// `niveau` of a variant: 1 easier than its task, 2 like it, 3 harder (`docs/format/karten.md`).
 const NIVEAU_LEICHT: u8 = 1;
 const NIVEAU_START: u8 = 2;
@@ -159,10 +159,6 @@ pub struct KartenKette {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub methodenfrage_vorweg: bool,
-    /// Exam mix: the guiding question delivered with a non-empty mixed round.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub leitfrage: Option<String>,
 }
 
 fn glied(da: bool, offen: bool) -> KettenGlied {
@@ -485,7 +481,6 @@ fn leere_gemischte(fach: Id) -> KartenKette {
         themen: Vec::new(),
         verberge_kapitelhinweis: true,
         methodenfrage_vorweg: true,
-        leitfrage: None,
     }
 }
 
@@ -651,7 +646,6 @@ pub fn kette(vault: &Vault, jetzt: DateTime<FixedOffset>, thema: Id) -> Result<K
         themen: Vec::new(),
         verberge_kapitelhinweis: false,
         methodenfrage_vorweg: false,
-        leitfrage: None,
     })
 }
 
@@ -812,7 +806,6 @@ pub fn kette_pruefungsmix(
         themen,
         verberge_kapitelhinweis: true,
         methodenfrage_vorweg: true,
-        leitfrage: Some(METHODENFRAGE.into()),
     })
 }
 

@@ -349,7 +349,12 @@ mod tests {
         assert!(pruefungsmix_von(&state, &fid, Some("x"), t).is_err());
 
         let leer = pruefungsmix_von(&state, &fid, None, t).unwrap();
-        assert!(leer.gemischt && leer.schritte.is_empty() && leer.leitfrage.is_none());
+        assert!(
+            leer.gemischt
+                && leer.schritte.is_empty()
+                && leer.verberge_kapitelhinweis
+                && leer.methodenfrage_vorweg
+        );
 
         let von_thema = pruefungsmix_von(&state, &fid, Some(&tid), t).unwrap();
         assert!(von_thema.gemischt && von_thema.schritte.is_empty());

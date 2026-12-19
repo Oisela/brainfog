@@ -2088,7 +2088,7 @@ fn pruefungsmix_starts_from_given_topic_and_falls_back_without_panic() {
 }
 
 #[test]
-fn pruefungsmix_includes_guiding_question_and_strips_variant_topic_prefix() {
+fn pruefungsmix_strips_variant_topic_prefix_and_asks_method_question() {
     let f = fix();
     let t1 = f.thema; // "Akkorde"
     let t2 = f.thema_neu("Spiegelformel");
@@ -2122,9 +2122,7 @@ fn pruefungsmix_includes_guiding_question_and_strips_variant_topic_prefix() {
     let t = um("2026-11-10");
 
     let mix = kette_pruefungsmix(&f.v, t, f.fach, None).unwrap();
-    assert_eq!(mix.leitfrage.as_deref(), Some("Welche Methode und warum?"));
-    let mix_json = serde_json::to_value(&mix).unwrap();
-    assert_eq!(mix_json["leitfrage"], "Welche Methode und warum?");
+    assert!(mix.verberge_kapitelhinweis && mix.methodenfrage_vorweg);
 
     let variante_frage = mix
         .schritte
@@ -2142,18 +2140,4 @@ fn pruefungsmix_includes_guiding_question_and_strips_variant_topic_prefix() {
     let auftrag = kette_auftrag_gemischt(&f.v, t, t2, &v_id, &brett, false).unwrap();
     assert!(auftrag.contains("Welche Methode und warum?"), "{auftrag}");
     assert!(!auftrag.contains("Spiegelformel"), "{auftrag}");
-
-    // Empty mix and single-topic chain carry no leitfrage and omit it from JSON.
-    let einzeln = kette(&f.v, t, t1).unwrap();
-    assert_eq!(einzeln.leitfrage, None);
-    let einzeln_json = serde_json::to_value(&einzeln).unwrap();
-    assert!(einzeln_json.get("leitfrage").is_none(), "{einzeln_json}");
-
-    let fach_leer = objekte::create(&f.v, Typ::Fach, "Leerfach", None)
-        .unwrap()
-        .id()
-        .unwrap();
-    let leer = kette_pruefungsmix(&f.v, t, fach_leer, None).unwrap();
-    assert!(leer.schritte.is_empty());
-    assert_eq!(leer.leitfrage, None);
 }
