@@ -538,10 +538,82 @@ describe("Block abspielen", () => {
 
   it("does not auto-send WEITER_BLOCK when the tutor's last chat reply ends with an open question (AT2505)", async () => {
     const z = freiSteuerung.zustand();
+    for (const antwort of [
+      "Der Vernichtungsoperator $a$ senkt $|n\\rangle$ ab. Wie wirkt $a$ auf den Grundzustand $|0\\rangle$?",
+      "Der Vernichtungsoperator $a$ senkt $|n\\rangle$ ab. „Wie wirkt $a$ auf $|0\\rangle$?”",
+      "Hinweis: [Was passiert bei $|0\\rangle$?]",
+    ]) {
+      gespielteBloecke.clear();
+      gesendet.length = 0;
+      vi.spyOn(freiSteuerung, "zustand").mockImplementation(
+        () =>
+          ({
+            ...z,
+            stand: {
+              bereit: true,
+              grund: null,
+              budget: null,
+              laeuft: false,
+              verbindung: null,
+              abbrechbar: true,
+              meldungen: [],
+              verlauf: [{ frage: "Erklär mir die Leiteroperatoren.", antwort }],
+            },
+          }) as typeof z,
+      );
+      await zeige({ ...BLOCK, id: `BL-${antwort.length}` });
+      for (let i = 0; i < 4; i++) await vor(s(i));
+      expect(gesendet).toEqual([]);
+    }
+  });
+
+  it("re-evaluates auto-continue reactively after a running round finishes without a question (Soll 3)", async () => {
+    const base = freiSteuerung.zustand();
+    const hoerer = new Set<() => void>();
+    let aktiv = true;
+    let verlauf = [{ frage: "Runde 1", antwort: "Wie wirkt $a$ auf $|0\\rangle$?" }];
+    vi.spyOn(freiSteuerung, "abonniere").mockImplementation((l) => {
+      hoerer.add(l);
+      return () => hoerer.delete(l);
+    });
+    vi.spyOn(freiSteuerung, "laeuft").mockImplementation(() => aktiv);
     vi.spyOn(freiSteuerung, "zustand").mockImplementation(
       () =>
         ({
-          ...z,
+          ...base,
+          letzteAntwortBrett: STAND.id,
+          stand: {
+            bereit: true,
+            grund: null,
+            budget: null,
+            laeuft: aktiv,
+            verbindung: null,
+            abbrechbar: true,
+            meldungen: [],
+            verlauf,
+          },
+        }) as typeof base,
+    );
+    await zeige();
+    // Block finishes playing while round 2 is still running (`aktiv === true`) and round 1's `?` is still last.
+    for (let i = 0; i < 4; i++) await vor(s(i));
+    expect(gesendet).toEqual([]);
+    // Round 2 finishes without a question: auto-continue must fire reactively.
+    await act(async () => {
+      aktiv = false;
+      verlauf = [...verlauf, { frage: "Antwort", antwort: "Genau, $a|0\\rangle = 0$." }];
+      for (const l of hoerer) l();
+    });
+    expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
+  });
+
+  it("does not let an open chat question from another board block auto-continue on this board (Soll 3)", async () => {
+    const base = freiSteuerung.zustand();
+    vi.spyOn(freiSteuerung, "zustand").mockImplementation(
+      () =>
+        ({
+          ...base,
+          letzteAntwortBrett: "ANDERES_BRETT",
           stand: {
             bereit: true,
             grund: null,
@@ -550,18 +622,13 @@ describe("Block abspielen", () => {
             verbindung: null,
             abbrechbar: true,
             meldungen: [],
-            verlauf: [
-              {
-                frage: "Erklär mir die Leiteroperatoren.",
-                antwort: "Der Vernichtungsoperator $a$ senkt $|n\\rangle$ ab. Wie wirkt $a$ auf den Grundzustand $|0\\rangle$?",
-              },
-            ],
+            verlauf: [{ frage: "Auf Brett A", antwort: "Was gilt auf Brett A?" }],
           },
-        }) as typeof z,
+        }) as typeof base,
     );
     await zeige();
     for (let i = 0; i < 4; i++) await vor(s(i));
-    expect(gesendet).toEqual([]);
+    expect(gesendet.map((a) => a.text)).toEqual([WEITER_BLOCK]);
   });
 
   it("Enter and Space pause playback immediately; pressed again they resume and continue (LA1)", async () => {

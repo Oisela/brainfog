@@ -632,6 +632,19 @@ async fn repeating_summary_after_brett_lege_is_suppressed_while_errors_and_new_t
     srv.await.unwrap();
     assert_eq!(a.text, "");
     assert_eq!(gestreamt, "");
+    // Suppressed wrap-up must not be persisted into the session log either (Kann 8).
+    let geladen = lade(&v, id).unwrap();
+    let alle_texte: String = geladen
+        .nachrichten
+        .iter()
+        .flat_map(|n| n.teile.iter())
+        .filter_map(|t| match t {
+            Teil::Text(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!alle_texte.contains("Das war es"), "{alle_texte}");
 }
 
 #[tokio::test]

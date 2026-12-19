@@ -170,9 +170,18 @@ pub fn ist_substantiell(text: &str) -> bool {
     t.chars().count() >= 80 || (t.ends_with('?') && t.chars().count() >= 30)
 }
 
+/// The exact automatic follow-up order sent by the app after a whiteboard block (`WEITER_BLOCK`).
+pub const WEITER_BLOCK_AUFTRAG: &str = "Weiter: Zeig den nächsten Block, wenn noch etwas fehlt; sonst sag in einem Satz, dass es das war.";
+
 /// Whether `frage` is the app's automatic follow-up order after a whiteboard block (`WEITER_BLOCK`).
 pub fn ist_weiter_block_auftrag(frage: &str) -> bool {
-    frage.trim().starts_with("Weiter: Zeig den nächsten Block")
+    frage.trim() == WEITER_BLOCK_AUFTRAG
+}
+
+/// Whether `name` is a known whiteboard-writing tool whose input formulas belong on the board.
+pub fn ist_brett_schreibwerkzeug(name: &str) -> bool {
+    name.starts_with("brett_")
+        && crate::skills::werkzeug(name).is_some_and(|w| w.klasse != crate::skills::Klasse::Lesen)
 }
 
 /// Extracts non-metadata string values from a JSON tool input or board element as formula reference
@@ -187,24 +196,22 @@ pub fn json_formel_referenz(v: &Value) -> String {
 /// or from the inline `Lage auf dem Brett` JSON when no board file exists).
 pub fn brett_formel_referenz_aus_kontext(vault: &crate::Vault, kontext: &str) -> String {
     for zeile in kontext.lines() {
-        if let Some(rest) = zeile.trim_start().strip_prefix("Offenes Brett: ") {
-            if let Some((vor, _)) = rest.split_once("), ") {
-                if let Some((_, id)) = vor.rsplit_once('(') {
-                    if let Ok(kopf) = crate::bretter::fuer_tutor(vault, id.trim()) {
-                        if let Ok(st) = crate::bretter::lesen(vault, &kopf.id) {
-                            let mut teile = Vec::new();
-                            for l in &st.elemente {
-                                sammle_map_texte(&l.element, &mut teile);
-                            }
-                            for s in &st.schritte {
-                                if let Some(satz) = &s.satz {
-                                    if !satz.trim().is_empty() {
-                                        teile.push(satz.clone());
-                                    }
+        if let Some(rest) = zeile.trim_start().strip_prefix("Offenes Brett:") {
+            if let Some(id) = crate::skills::klammer_id(rest) {
+                if let Ok(kopf) = crate::bretter::fuer_tutor(vault, &id.to_string()) {
+                    if let Ok(st) = crate::bretter::lesen(vault, &kopf.id) {
+                        let mut teile = Vec::new();
+                        for l in &st.elemente {
+                            sammle_map_texte(&l.element, &mut teile);
+                        }
+                        for s in &st.schritte {
+                            if let Some(satz) = &s.satz {
+                                if !satz.trim().is_empty() {
+                                    teile.push(satz.clone());
                                 }
                             }
-                            return teile.join("\0");
                         }
+                        return teile.join("\0");
                     }
                 }
             }
@@ -256,7 +263,12 @@ fn sammle_map_texte(map: &serde_json::Map<String, Value>, out: &mut Vec<String>)
         "lektion",
         "fach",
     ];
+    let ist_frage = map.get("art").and_then(Value::as_str) == Some("frage")
+        || (map.contains_key("optionen") && map.contains_key("richtig"));
     for (k, val) in map {
+        if k == "optionen" || (ist_frage && k == "erklaerung") {
+            continue;
+        }
         if matches!(val, Value::String(_)) && META_SCHLUESSEL.contains(&k.as_str()) {
             continue;
         }
@@ -869,6 +881,14 @@ fn beginnt_mit_phrase(k: &str, phrase: &str) -> bool {
         .is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric()))
 }
 
+fn endet_mit_phrase(k: &str, phrase: &str) -> bool {
+    k.strip_suffix(phrase).is_some_and(|rest| {
+        rest.chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric())
+    })
+}
+
 fn enthaelt_phrase(k: &str, phrase: &str) -> bool {
     k.match_indices(phrase).any(|(pos, _)| {
         let links_ok = k[..pos]
@@ -905,25 +925,30 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
         "sie zeigt",
         "sie enthält",
         "sie fasst",
-        "auf der kachel",
-        "auf dem whiteboard",
-        "auf dem brett",
         "dort findest du",
         "darin siehst du",
+        "auf der kachel findest du",
+        "auf der kachel siehst du",
+        "auf dem whiteboard findest du",
+        "auf dem whiteboard siehst du",
+        "auf dem brett findest du",
+        "auf dem brett siehst du",
         "es liegt alles",
         "alles liegt auf der kachel",
         "alles liegt auf dem whiteboard",
         "alles liegt auf dem brett",
     ];
+    const ORT_ANFAENGE: &[&str] = &["auf der kachel", "auf dem whiteboard", "auf dem brett"];
     const ORTE: &[&str] = &[
         "auf dem brett",
-        "aufs brett",
         "am brett",
         "auf der kachel",
         "in der kachel",
         "auf dem whiteboard",
         "auf der tafel",
     ];
+    const LAGE_VERBEN: &[&str] = &["liegt", "liegen", "steht", "stehen", "befindet", "befinden"];
+    const KOPULA_VERBEN: &[&str] = &["ist", "sind"];
     const UNVOLLSTAENDIG: &[&str] = &[
         "fehlt",
         "fehlen",
@@ -968,6 +993,79 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
         "notiere",
         "lies",
     ];
+    const INHALT_ODER_AENDERUNG: &[&str] = &[
+        "habe",
+        "hast",
+        "hat",
+        "haben",
+        "hatte",
+        "hatten",
+        "muss",
+        "müssen",
+        "muessen",
+        "soll",
+        "sollte",
+        "darf",
+        "kann",
+        "wird",
+        "werden",
+        "wurde",
+        "wurden",
+        "korrigiert",
+        "korrigierte",
+        "korrigierten",
+        "korrigierter",
+        "korrigiertes",
+        "berichtigt",
+        "geändert",
+        "geaendert",
+        "geänderte",
+        "geänderten",
+        "geänderter",
+        "geändertes",
+        "ändert",
+        "aendert",
+        "gedreht",
+        "umgedreht",
+        "dreht",
+        "gestrichen",
+        "entfernt",
+        "gelöscht",
+        "geloescht",
+        "ersetzt",
+        "angepasst",
+        "verbessert",
+        "vertauscht",
+        "aktualisiert",
+        "überarbeitet",
+        "ueberarbeitet",
+        "gilt",
+        "gelten",
+        "gültig",
+        "gueltig",
+        "folgt",
+        "folgen",
+        "daraus",
+        "dadurch",
+        "deshalb",
+        "daher",
+        "somit",
+        "also",
+        "nur",
+        "bloß",
+        "bloss",
+        "lediglich",
+        "weil",
+        "wenn",
+        "falls",
+        "sobald",
+        "obwohl",
+        "statt",
+        "anstatt",
+        "sonst",
+        "eigentlich",
+        "genauer",
+    ];
     let mut k = teil
         .to_lowercase()
         .replace(['’', '‘', 'ʼ'], "'")
@@ -976,16 +1074,40 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
         .join(" ");
     let w = woerter(&k);
     if !polaritaet(&w).is_empty()
-        || w.iter()
-            .any(|t| UNVOLLSTAENDIG.contains(&t.as_str()) || AUFTRAG_VERBEN.contains(&t.as_str()))
+        || w.iter().any(|t| {
+            UNVOLLSTAENDIG.contains(&t.as_str())
+                || AUFTRAG_VERBEN.contains(&t.as_str())
+                || INHALT_ODER_AENDERUNG.contains(&t.as_str())
+        })
     {
         return false;
     }
     if let Some(v) = VORSILBEN.iter().find(|v| k.starts_with(*v)) {
         k = k[v.len()..].to_string();
     }
+    let k_ohne_satzzeichen = k.trim_end_matches(['.', '!', '…', ' ']);
+    let hat_lage_verb = w.iter().any(|t| LAGE_VERBEN.contains(&t.as_str()));
+    let hat_kopula = w.iter().any(|t| KOPULA_VERBEN.contains(&t.as_str()));
+    let hat_allquantor = w.iter().any(|t| matches!(t.as_str(), "alles" | "alle"));
+    let ort_mit_lage = |ort: &str, nur_anfang: bool| {
+        let ort_trifft = if nur_anfang {
+            beginnt_mit_phrase(&k, ort)
+        } else {
+            enthaelt_phrase(&k, ort)
+        };
+        if !ort_trifft {
+            return false;
+        }
+        if hat_lage_verb {
+            return true;
+        }
+        hat_kopula
+            && (endet_mit_phrase(k_ohne_satzzeichen, ort)
+                || (beginnt_mit_phrase(&k, ort) && hat_allquantor))
+    };
     let passt = ANFAENGE.iter().any(|a| beginnt_mit_phrase(&k, a))
-        || (erlaubte_orte && ORTE.iter().any(|o| enthaelt_phrase(&k, o)));
+        || ORT_ANFAENGE.iter().any(|o| ort_mit_lage(o, true))
+        || (erlaubte_orte && ORTE.iter().any(|o| ort_mit_lage(o, false)));
     if !passt {
         return false;
     }
@@ -1528,6 +1650,8 @@ mod tests {
             "Das war es.",
             "So, das war es.",
             "Das war's: Alle drei Schritte liegen auf dem Brett.",
+            "Das war es: Alle drei Schritte sind auf dem Brett.",
+            "Das war es: Auf dem Brett sind alle drei Schritte.",
             "Fertig: Die Herleitung steht auf dem Whiteboard.",
             "Das war es: Es fehlt nichts mehr.",
             "Das war es: Auf dem Brett steht $a|n\\rangle = \\sqrt{n}|n-1\\rangle$.",
@@ -1563,6 +1687,19 @@ mod tests {
             "Fertig: Die Tafelskizze zeigt ab jetzt auch den Grenzfall.",
             "Das war es: Auf der Kachel findest du den Ansatz, rechne damit $E_2$ aus.",
             "Das war es: Auf der Kachel findest du den Ansatz, rechne damit weiter.",
+            // Review #637 round 2 (Muss 1): substantive edits, implications, restrictions, or physics
+            // claims mentioning the board must never be swallowed as a meta wrap-up.
+            "Das war es: Ich habe das Vorzeichen auf dem Brett gedreht.",
+            "Fertig: Ich habe auf dem Brett den Faktor 2 korrigiert.",
+            "Das war es: Für negative Zeiten dreht sich das Vorzeichen auf dem Brett um.",
+            "Das war es: Auf dem Brett folgt daraus die Energieerhaltung.",
+            "Das war es: Der Ausdruck auf dem Brett gilt nur für kleine Winkel.",
+            "Das war es: Der Ausdruck auf dem Brett ist positiv.",
+            "Das war es: Auf dem Brett ist der Ausdruck positiv.",
+            "Das war es: Auf dem Brett ist das Vorzeichen gedreht.",
+            "Das war es: Auf dem Brett steht der Ausdruck, der nur für kleine Winkel gilt.",
+            "Es fehlt nichts mehr. Auf dem Brett folgt daraus die Energieerhaltung.",
+            "Es fehlt nichts mehr. Auf dem Brett habe ich das Vorzeichen gedreht.",
         ] {
             assert!(
                 !ist_meta_abschluss(bisher_frage, brett_ref, behalten_doppelpunkt),
@@ -1613,13 +1750,20 @@ mod tests {
         }
 
         // Helpers for WEITER_BLOCK detection and JSON/board formula references.
-        assert!(ist_weiter_block_auftrag(
-            "Weiter: Zeig den nächsten Block, wenn noch etwas fehlt; sonst sag in einem Satz, dass es das war."
+        assert!(ist_weiter_block_auftrag(WEITER_BLOCK_AUFTRAG));
+        assert!(!ist_weiter_block_auftrag(
+            "Weiter: Zeig den nächsten Block bitte noch langsam."
         ));
         assert!(!ist_weiter_block_auftrag(
             "Weiter: Leg den nächsten Schritt auf das Brett."
         ));
         assert!(!ist_weiter_block_auftrag("Erklär mir den Oszillator."));
+
+        assert!(ist_brett_schreibwerkzeug("brett_lege"));
+        assert!(ist_brett_schreibwerkzeug("brett_block"));
+        assert!(!ist_brett_schreibwerkzeug("brett_lesen"));
+        assert!(!ist_brett_schreibwerkzeug("karte_anlegen"));
+        assert!(!ist_brett_schreibwerkzeug("unbekanntes_werkzeug"));
 
         let ref_text = json_formel_referenz(&serde_json::json!({
             "id": "a",
@@ -1638,6 +1782,38 @@ mod tests {
             &getrennt,
             "Das war es: Auf dem Brett steht $x = 2$."
         ));
+
+        // Review #637 round 2 (Muss 2): multiple-choice distractor options and explanations in
+        // `frage` tiles or `brett_block.fragen` must never enter `formel_referenz`.
+        let frage_ref = json_formel_referenz(&serde_json::json!({
+            "elemente": [{
+                "art": "frage",
+                "id": "F1",
+                "text": "Was gilt für $\\theta_B$?",
+                "optionen": [
+                    {"text": "$\\tan\\theta_B = n$"},
+                    {"text": "$\\sin\\theta_B = n$", "erklaerung": "Falsch: $\\cos\\theta_B = n$"}
+                ],
+                "richtig": [0],
+                "erklaerung": "Nicht $\\sin\\theta_B = n$"
+            }],
+            "fragen": [{
+                "text": "Wie fällt $E$ ab?",
+                "optionen": [{"text": "$1/r$"}, {"text": "$1/r^2$"}],
+                "richtig": [0],
+                "erklaerung": "Verwechslung mit $1/r^3$"
+            }]
+        }));
+        assert!(frage_ref.contains("\\theta_B"), "{frage_ref}");
+        assert!(!frage_ref.contains("\\sin\\theta_B"), "{frage_ref}");
+        assert!(!frage_ref.contains("\\cos\\theta_B"), "{frage_ref}");
+        assert!(!frage_ref.contains("1/r^2"), "{frage_ref}");
+        assert!(!frage_ref.contains("1/r^3"), "{frage_ref}");
+        assert!(!ist_wiederholung_mit_referenz(
+            "Wir betrachten den Brewster-Winkel $\\theta_B$.",
+            &frage_ref,
+            "Das war es: Auf dem Brett steht $\\sin\\theta_B = n$."
+        ));
     }
 
     #[test]
@@ -1646,7 +1822,9 @@ mod tests {
         let vault = crate::Vault::init(dir.path()).unwrap();
         vault.set_device("pc").unwrap();
         let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-19T12:00:00+01:00").unwrap();
-        let kopf = crate::bretter::anlegen(&vault, "Oszillator (QM)", None, None, None).unwrap();
+        // Title with parentheses and comma verifies `skills::klammer_id` reuse (Soll 5).
+        let kopf =
+            crate::bretter::anlegen(&vault, "Oszillator (Teil 1), QM", None, None, None).unwrap();
         let ev = serde_json::json!({
             "art": "brett_lege",
             "wer": "tutor",
@@ -1656,12 +1834,40 @@ mod tests {
         .unwrap()
         .clone();
         crate::bretter::anhaengen(&vault, &kopf.id, ev, jetzt).unwrap();
+        let frage_ev = serde_json::json!({
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {
+                "id": crate::Id::new().to_string(),
+                "art": "frage",
+                "x": 0,
+                "y": 20,
+                "b": 30,
+                "h": 12,
+                "text": "Was gilt für $\\theta_B$?",
+                "optionen": [
+                    {"text": "$\\tan\\theta_B = n$"},
+                    {"text": "$\\sin\\theta_B = n$", "erklaerung": "Grenzwinkel"}
+                ],
+                "richtig": [0]
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        crate::bretter::anhaengen(&vault, &kopf.id, frage_ev, jetzt).unwrap();
         let kontext = format!(
-            "Ansicht: tutor\nOffenes Brett: Oszillator (QM) ({}), ohne Schritte, alles zu sehen\n",
+            "Ansicht: tutor\nOffenes Brett: Oszillator (Teil 1), QM ({}), ohne Schritte, alles zu sehen\n",
             kopf.id
         );
         let ref_text = brett_formel_referenz_aus_kontext(&vault, &kontext);
         assert!(ref_text.contains("a|0\\rangle = 0"), "{ref_text}");
+        assert!(!ref_text.contains("\\sin\\theta_B = n"), "{ref_text}");
+        assert!(!ist_wiederholung_mit_referenz(
+            "Wir betrachten den Brewster-Winkel $\\theta_B$.",
+            &ref_text,
+            "Das war es: Auf dem Brett steht $\\sin\\theta_B = n$."
+        ));
 
         // Fallback when no board exists in vault: inline `Lage auf dem Brett` JSON.
         let inline_kontext = "Lage auf dem Brett (Einheiten, wie gezeigt; vollständig): {\"zuletzt\":[{\"art\":\"formel\",\"zeilen\":[{\"formel\":\"a|0\\\\rangle = 0\"}]}]}\n";

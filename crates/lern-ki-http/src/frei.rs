@@ -580,7 +580,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             .iter()
             .all(|a| skills::werkzeug(&a.name).is_some_and(|w| w.klasse != Klasse::Lesen));
         for (i, a) in zug.aufrufe.iter().enumerate() {
-            if gelungen(i) && skills::werkzeug(&a.name).is_some_and(|w| w.klasse != Klasse::Lesen) {
+            if gelungen(i) && lern_core::dialog::ist_brett_schreibwerkzeug(&a.name) {
                 let r = lern_core::dialog::json_formel_referenz(&a.eingabe);
                 if !r.is_empty() {
                     if !formel_referenz.is_empty() {

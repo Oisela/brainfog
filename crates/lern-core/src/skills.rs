@@ -483,7 +483,7 @@ pub fn gemerkt_schichten(vault: &crate::Vault, cortex: Option<&str>) -> NutzerGe
     }
 }
 
-fn klammer_id(zeile: &str) -> Option<crate::Id> {
+pub(crate) fn klammer_id(zeile: &str) -> Option<crate::Id> {
     for (i, _) in zeile.match_indices('(') {
         if let Some((innen, _)) = zeile[i + 1..].split_once(')') {
             if let Ok(id) = innen.trim().parse::<crate::Id>() {

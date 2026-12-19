@@ -564,7 +564,7 @@ impl Strom {
                             abgelehnt: false,
                         };
                         let index = e["index"].as_u64().unwrap_or(0);
-                        if !liest {
+                        if lern_core::dialog::ist_brett_schreibwerkzeug(&n) {
                             let anfang = e["content_block"]["input"]
                                 .as_object()
                                 .filter(|o| !o.is_empty())
@@ -3218,5 +3218,66 @@ mod tests {
         }
         assert_eq!(st.text, vorher);
         assert!(!out.contains("Das war es"), "{out}");
+
+        // 4. Unknown tools and non-board write tools must not populate `formel_referenz` (Soll 4, Kann 7).
+        for fremd_werkzeug in ["unbekanntes_werkzeug", "mcp__lern__karte_anlegen"] {
+            let mut st = Strom::default();
+            let mut out = String::new();
+            let mut emit = |t: &str| out.push_str(t);
+            for z in [
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": vorher}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_stop", "index": 0
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "tu_x", "name": fremd_werkzeug}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"antwort\":\"$a|0\\\\rangle = 0$\"}"}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_stop", "index": 1
+                }})
+                .to_string(),
+                json!({"type": "user", "parent_tool_use_id": null, "message": {
+                    "content": [{"type": "tool_result", "tool_use_id": "tu_x", "is_error": false}]
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_start", "index": 2, "content_block": {"type": "text", "text": ""}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_delta", "index": 2, "delta": {"type": "text_delta", "text": wrap_up}
+                }})
+                .to_string(),
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_stop", "index": 2
+                }})
+                .to_string(),
+            ] {
+                st.zeile(&z, &mut emit).unwrap();
+            }
+            assert!(
+                st.formel_referenz.is_empty(),
+                "{fremd_werkzeug} must not populate formel_referenz: {}",
+                st.formel_referenz
+            );
+            assert!(
+                st.text.contains(wrap_up),
+                "{fremd_werkzeug} must not wave through unknown board formula: {}",
+                st.text
+            );
+        }
     }
 }

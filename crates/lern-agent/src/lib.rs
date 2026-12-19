@@ -827,17 +827,20 @@ where
                 break;
             }
         };
+        let mut unterdrueckt = false;
         if puffern && !runde_text.trim().is_empty() {
             let basis = if pruefe_weiter_block {
                 vorher_antwort.as_str()
             } else {
                 gesamt.as_str()
             };
-            if !lern_core::dialog::ist_wiederholung_mit_referenz(
+            if lern_core::dialog::ist_wiederholung_mit_referenz(
                 basis,
                 &formel_referenz,
                 &runde_text,
             ) {
+                unterdrueckt = true;
+            } else {
                 if !gesamt.is_empty() {
                     gesamt.push_str("\n\n");
                     text("\n\n");
@@ -850,12 +853,18 @@ where
         turn_log.schritte.push(z.verbrauch);
         let stop = z.stop.clone();
         let aufrufe = z.aufrufe.clone();
-        let gesagt = gesagt(z);
-        if let Err(e) = schreibe_nachricht(vault, sitzung, &gesagt) {
-            ergebnis = Err(e);
-            break;
+        let mut gesagt = gesagt(z);
+        if unterdrueckt {
+            gesagt.teile.retain(|t| !matches!(t, Teil::Text(_)));
+            gesagt.roh = None;
         }
-        bitte.nachrichten.push(gesagt);
+        if !gesagt.teile.is_empty() {
+            if let Err(e) = schreibe_nachricht(vault, sitzung, &gesagt) {
+                ergebnis = Err(e);
+                break;
+            }
+            bitte.nachrichten.push(gesagt);
+        }
         if stop != Stop::Werkzeug || aufrufe.is_empty() {
             ergebnis = Ok(stop);
             break;
@@ -909,8 +918,7 @@ where
         });
         for (t, a) in teile.iter().zip(&aufrufe) {
             if matches!(t, Teil::Ergebnis { fehler: false, .. })
-                && lern_core::skills::werkzeug(&a.name)
-                    .is_some_and(|w| w.klasse != lern_core::skills::Klasse::Lesen)
+                && lern_core::dialog::ist_brett_schreibwerkzeug(&a.name)
             {
                 let r = lern_core::dialog::json_formel_referenz(&a.eingabe);
                 if !r.is_empty() {
