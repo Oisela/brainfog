@@ -15,7 +15,7 @@ interface ImportAufgabeZeile {
   titel: string;
   punkteText: string;
   thema: string | null;
-  pdf_seite: number | null;
+  pdfSeiteText: string;
   text: string | null;
 }
 
@@ -27,7 +27,7 @@ function parseImportPunkte(text: string): number | null {
 }
 
 function leereAufgabe(nr: string): ImportAufgabeZeile {
-  return { nr, titel: "", punkteText: "10", thema: null, pdf_seite: null, text: null };
+  return { nr, titel: "", punkteText: "10", thema: null, pdfSeiteText: "", text: null };
 }
 
 function lueckeStandText(l: AusblickLuecke): string {
@@ -90,8 +90,14 @@ export function AltpruefungImportDialog({
     const geparsteAufgaben = [];
     for (const [idx, a] of aufgaben.entries()) {
       const punkte = parseImportPunkte(a.punkteText);
+      const aufgabeLabel = a.nr.trim() || String(idx + 1);
       if (punkte === null) {
-        setFehler(`Bitte gültige Punkte für Aufgabe ${a.nr.trim() || String(idx + 1)} eingeben.`);
+        setFehler(`Bitte gültige Punkte für Aufgabe ${aufgabeLabel} eingeben.`);
+        return null;
+      }
+      const seiteText = a.pdfSeiteText.trim();
+      if (seiteText && !/^[1-9]\d*$/.test(seiteText)) {
+        setFehler(`Bitte eine positive Seitenzahl für Aufgabe ${aufgabeLabel} eingeben.`);
         return null;
       }
       geparsteAufgaben.push({
@@ -99,7 +105,7 @@ export function AltpruefungImportDialog({
         titel: a.titel,
         punkte,
         thema: a.thema?.trim() || null,
-        pdf_seite: a.pdf_seite && a.pdf_seite > 0 ? Math.round(a.pdf_seite) : null,
+        pdf_seite: seiteText ? Number(seiteText) : null,
         text: a.text?.trim() || null,
       });
     }
@@ -319,10 +325,8 @@ export function AltpruefungImportDialog({
               aria-label={`Seite Aufgabe ${idx + 1}`}
               inputMode="numeric"
               placeholder="Seite"
-              value={a.pdf_seite ?? ""}
-              onChange={(e) =>
-                aendereAufgabe(idx, { pdf_seite: e.target.value ? Number(e.target.value) : null })
-              }
+              value={a.pdfSeiteText}
+              onChange={(e) => aendereAufgabe(idx, { pdfSeiteText: e.target.value })}
             />
             <button
               type="button"

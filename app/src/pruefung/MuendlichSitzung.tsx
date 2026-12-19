@@ -44,7 +44,7 @@ export function MuendlichSitzung({
   const [aktuelleFrage, setAktuelleFrage] = useState<string>("");
   const [antwort, setAntwort] = useState("");
   const [laedt, setLaedt] = useState(true);
-  const [fehler, setFehler] = useState<string | null>(null);
+  const [fehler, setFehler] = useState<{ text: string; verbindungen: boolean } | null>(null);
   const [verstrichenS, setVerstrichenS] = useState(0);
   const startZeit = useRef(Date.now());
   const themaIndexRef = useRef(0);
@@ -79,7 +79,7 @@ export function MuendlichSitzung({
       })
       .catch((e) => {
         if (!lebt) return;
-        setFehler(String(e));
+        setFehler({ text: String(e), verbindungen: true });
         setLaedt(false);
       });
     return () => {
@@ -91,7 +91,7 @@ export function MuendlichSitzung({
     if (laedt) return;
     const text = nutzerText.trim();
     if (!text) return;
-    setFehler(null);
+    setFehler((bisher) => (bisher && !bisher.verbindungen ? bisher : null));
     setLaedt(true);
     const neuerVerlauf: MuendlichNachricht[] = [...verlauf, { rolle: "nutzer", text }];
     setVerlauf(neuerVerlauf);
@@ -106,7 +106,7 @@ export function MuendlichSitzung({
         setAktuelleFrage(prueferAntwort);
       }
     } catch (e) {
-      setFehler(String(e));
+      setFehler({ text: String(e), verbindungen: true });
     } finally {
       setLaedt(false);
     }
@@ -127,7 +127,9 @@ export function MuendlichSitzung({
     nachfragenRef.current = [];
     setAktuelleFrage("");
     fragenLogRef.current = [...fragenLogRef.current, eintrag];
-    await muendlichFrageEintragen(sitzungId, eintrag).catch((e) => setFehler(String(e)));
+    await muendlichFrageEintragen(sitzungId, eintrag).catch((e) =>
+      setFehler({ text: String(e), verbindungen: false }),
+    );
   }
 
   async function naechstesThema() {
@@ -246,10 +248,12 @@ export function MuendlichSitzung({
 
       {fehler && (
         <div className="pruefung-fehler-box" role="alert">
-          <span>{fehler}</span>
-          <a className="verweis" href={hashFuer("verbindungen")} onClick={onVerbindungenOeffnen}>
-            Zu Verbindungen
-          </a>
+          <span>{fehler.text}</span>
+          {fehler.verbindungen && (
+            <a className="verweis" href={hashFuer("verbindungen")} onClick={onVerbindungenOeffnen}>
+              Zu Verbindungen
+            </a>
+          )}
         </div>
       )}
 

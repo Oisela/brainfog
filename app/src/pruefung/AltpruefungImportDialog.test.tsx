@@ -183,4 +183,35 @@ describe("AltpruefungImportDialog", () => {
     expect(document.body.querySelector('[role="alert"]')?.textContent).toContain("gültige Punkte");
     expect(pruefungApi.altpruefungImportSpeichern).not.toHaveBeenCalled();
   });
+
+  it("validates pdf_seite as text without producing NaN", async () => {
+    vi.mocked(pruefungApi.ausblickMitLuecken).mockResolvedValue([]);
+    vi.mocked(pruefungApi.altpruefungImportVorschau).mockImplementation(async (e) => e);
+
+    await act(async () =>
+      root.render(<AltpruefungImportDialog fachId="F1" onImportiert={vi.fn()} onSchliessen={vi.fn()} />),
+    );
+    await act(async () => {});
+
+    const seite = document.body.querySelector<HTMLInputElement>('input[aria-label="Seite Aufgabe 1"]')!;
+    await act(async () => setValue(seite, "abc"));
+    expect(seite.value).toBe("abc");
+    expect(seite.value).not.toBe("NaN");
+
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="import-vorschau-btn"]')!.click();
+    });
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain("positive Seitenzahl");
+    expect(pruefungApi.altpruefungImportVorschau).not.toHaveBeenCalled();
+
+    await act(async () => setValue(seite, "3"));
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="import-vorschau-btn"]')!.click();
+    });
+    expect(pruefungApi.altpruefungImportVorschau).toHaveBeenCalledWith(
+      expect.objectContaining({
+        aufgaben: [expect.objectContaining({ pdf_seite: 3 })],
+      }),
+    );
+  });
 });

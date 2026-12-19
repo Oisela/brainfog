@@ -28,7 +28,6 @@ export function MuendlichStart({
   fachTitel,
   themen,
   kiBereit,
-  mikrofonDa,
   onGestartet,
   onProtokollOeffnen,
   onVerbindungenOeffnen,
@@ -37,7 +36,6 @@ export function MuendlichStart({
   fachTitel: string;
   themen: string[];
   kiBereit: boolean;
-  mikrofonDa: boolean;
   onGestartet: (daten: { sitzungId: string; konfig: MuendlichKonfig }) => void;
   onProtokollOeffnen: (protokoll: MuendlichProtokoll) => void;
   onVerbindungenOeffnen?: () => void;
@@ -115,19 +113,6 @@ export function MuendlichStart({
           <a className="verweis" href={hashFuer("verbindungen")} onClick={onVerbindungenOeffnen}>
             Zu Verbindungen
           </a>
-        </div>
-      )}
-
-      {!mikrofonDa && (
-        <div className="pruefung-hinweis pruefung-zeile-abstand" role="status">
-          <span>Mikrofon nicht verfügbar. Du kannst die Prüfung per Tippen durchführen.</span>
-          <button
-            type="button"
-            data-testid="muendlich-zu-tippen"
-            onClick={() => setEingabe("tippen")}
-          >
-            Auf Tippen wechseln
-          </button>
         </div>
       )}
 

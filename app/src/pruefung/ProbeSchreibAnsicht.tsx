@@ -45,29 +45,65 @@ export function ProbeSchreibAnsicht({
   const [gespeichertHinweis, setGespeichertHinweis] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const geladen = useRef(false);
-  const dirty = useRef(false);
+  const versionRef = useRef(0);
+  const savedVersionRef = useRef(0);
+  const speicherLaufRef = useRef<Promise<void> | null>(null);
+  const lebtRef = useRef(true);
   const timerRef = useRef<number | null>(null);
-  const aktuellRef = useRef({ probeId, antworten, flaggen, fertig });
-  aktuellRef.current = { probeId, antworten, flaggen, fertig };
+  const aktuellRef = useRef({ probeId, antworten, flaggen, fertig, teileLen: teile.length });
+  aktuellRef.current = { probeId, antworten, flaggen, fertig, teileLen: teile.length };
   const zeigeLaden = useVerzoegertesLaden(laedt);
+
+  async function schreibeStand() {
+    if (!geladen.current || aktuellRef.current.teileLen === 0) return;
+    while (versionRef.current > savedVersionRef.current) {
+      if (speicherLaufRef.current) {
+        await speicherLaufRef.current;
+        continue;
+      }
+      const stand = aktuellRef.current;
+      const zielVersion = versionRef.current;
+      const lauf = probeEntwurfSpeichern({
+        probe_id: stand.probeId,
+        antworten: stand.antworten,
+        flaggen: stand.flaggen,
+        fertig: stand.fertig,
+        gespeichert_am: new Date().toISOString(),
+      })
+        .then(() => {
+          if (zielVersion > savedVersionRef.current) savedVersionRef.current = zielVersion;
+          if (lebtRef.current) setGespeichertHinweis("Zwischengespeichert");
+        })
+        .finally(() => {
+          if (speicherLaufRef.current === lauf) speicherLaufRef.current = null;
+        });
+      speicherLaufRef.current = lauf;
+      await lauf;
+    }
+  }
 
   async function speichereJetzt() {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
     }
-    if (!geladen.current || !dirty.current || teile.length === 0) return;
-    const stand = aktuellRef.current;
-    await probeEntwurfSpeichern({
-      probe_id: stand.probeId,
-      antworten: stand.antworten,
-      flaggen: stand.flaggen,
-      fertig: stand.fertig,
-      gespeichert_am: new Date().toISOString(),
-    });
-    dirty.current = false;
-    setGespeichertHinweis("Zwischengespeichert");
+    await schreibeStand();
   }
+
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      // Flush pending draft edits if unmounted directly before debounce fires.
+      if (geladen.current && versionRef.current > savedVersionRef.current) {
+        void schreibeStand().catch(() => {});
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!speicherRef) return;
@@ -84,7 +120,8 @@ export function ProbeSchreibAnsicht({
   useEffect(() => {
     let lebt = true;
     geladen.current = false;
-    dirty.current = false;
+    versionRef.current = 0;
+    savedVersionRef.current = 0;
     setLaedt(true);
     setFehler(null);
     probeEntwurfLaden(probeId)
@@ -111,23 +148,15 @@ export function ProbeSchreibAnsicht({
   }, [probeId]);
 
   useEffect(() => {
-    if (!geladen.current || !dirty.current || teile.length === 0) return;
+    if (!geladen.current || versionRef.current <= savedVersionRef.current || teile.length === 0) {
+      return;
+    }
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
-      const stand = aktuellRef.current;
-      probeEntwurfSpeichern({
-        probe_id: stand.probeId,
-        antworten: stand.antworten,
-        flaggen: stand.flaggen,
-        fertig: stand.fertig,
-        gespeichert_am: new Date().toISOString(),
-      })
-        .then(() => {
-          dirty.current = false;
-          setGespeichertHinweis("Zwischengespeichert");
-        })
-        .catch((e) => setFehler(`Entwurf konnte nicht gespeichert werden: ${String(e)}`));
+      void schreibeStand().catch((e) => {
+        if (lebtRef.current) setFehler(`Entwurf konnte nicht gespeichert werden: ${String(e)}`);
+      });
     }, 500);
     return () => {
       if (timerRef.current !== null) {
@@ -155,12 +184,12 @@ export function ProbeSchreibAnsicht({
   const aktuellesFoto = fotos[aktivesTeil.nr] ?? null;
 
   function schalteFlagge(nr: string) {
-    dirty.current = true;
+    versionRef.current += 1;
     setFlaggen((liste) => (liste.includes(nr) ? liste.filter((x) => x !== nr) : [...liste, nr]));
   }
 
   function schalteFertig(nr: string) {
-    dirty.current = true;
+    versionRef.current += 1;
     setFertig((liste) => (liste.includes(nr) ? liste.filter((x) => x !== nr) : [...liste, nr]));
   }
 
@@ -270,7 +299,7 @@ export function ProbeSchreibAnsicht({
               placeholder="Schreibe deinen Rechenweg oder deine Erklärung …"
               value={aktuelleAntwort}
               onChange={(e) => {
-                dirty.current = true;
+                versionRef.current += 1;
                 setAntworten((bisher) => ({ ...bisher, [aktivesTeil.nr]: e.target.value }));
               }}
             />

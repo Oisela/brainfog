@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
+import { chatgptStand } from "../api";
 import { Dialog } from "../design/Dialog";
-import { tauriVerbindungenApi } from "../tutor/verbindungen";
+import { tauriVerbindungenApi, type VerbindungenStand } from "../tutor/verbindungen";
 import type { MuendlichKonfig, MuendlichProtokoll } from "./api";
 import { MuendlichProtokollAnsicht } from "./MuendlichProtokoll";
 import { MuendlichSitzung, type MuendlichAbschluss } from "./MuendlichSitzung";
@@ -14,7 +15,8 @@ type Schritt =
   | { art: "archiv"; protokoll: MuendlichProtokoll };
 
 export function hatKiZugang(
-  stand: Awaited<ReturnType<typeof tauriVerbindungenApi.lesen>> | null,
+  stand: VerbindungenStand | null,
+  chatgptAngemeldet?: boolean | null,
 ): boolean {
   if (!stand || stand.kaputt) return false;
   const id = stand.daten.tutoren.gefuehrt ?? stand.daten.tutoren.frei;
@@ -23,10 +25,15 @@ export function hatKiZugang(
   if (!verbindung) return false;
   const artVerfuegbar = stand.arten.some((a) => a.art === verbindung.art && a.modelle.length > 0);
   if (!artVerfuegbar) return false;
-  if (verbindung.art === "claude-abo" || verbindung.art === "openai-abo") {
+  if (verbindung.art === "claude-abo") {
     return Boolean(stand.abo_angemeldet);
   }
-  return Boolean(stand.schluessel_da[verbindung.id]);
+  if (verbindung.art === "openai-abo") {
+    return chatgptAngemeldet !== false;
+  }
+  // `known_key()` only reflects the in-memory keyring cache (empty after restart),
+  // so only explicitly missing keys (`false`) lock the start button.
+  return Boolean(verbindung.schluessel) && stand.schluessel_da[verbindung.id] !== false;
 }
 
 function mikrofonVorhanden(): boolean {
@@ -56,7 +63,18 @@ export function MuendlichDialog({
     let lebt = true;
     tauriVerbindungenApi
       .lesen()
-      .then((s) => lebt && setKiBereit(hatKiZugang(s)))
+      .then(async (s) => {
+        const id = s.daten.tutoren.gefuehrt ?? s.daten.tutoren.frei;
+        const istOpenAiAbo = s.daten.verbindungen.some(
+          (v) => v.id === id && v.art === "openai-abo",
+        );
+        const chatgpt = istOpenAiAbo
+          ? await chatgptStand()
+              .then((c) => c.angemeldet)
+              .catch(() => null)
+          : null;
+        if (lebt) setKiBereit(hatKiZugang(s, chatgpt));
+      })
       .catch(() => lebt && setKiBereit(false));
     return () => {
       lebt = false;
@@ -81,7 +99,6 @@ export function MuendlichDialog({
           fachTitel={fachTitel}
           themen={themen}
           kiBereit={kiBereit}
-          mikrofonDa={mikrofonDa}
           onGestartet={({ sitzungId, konfig }) =>
             setSchritt({ art: "sitzung", sitzungId, konfig })
           }

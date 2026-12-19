@@ -56,6 +56,11 @@ function basisStand(overrides: Partial<VerbindungenStand>): VerbindungenStand {
         modelle: [{ id: "claude-opus-5-5", name: "Opus", hinweis: "" }],
       },
       {
+        art: "openai-abo",
+        name: "ChatGPT-Abo",
+        modelle: [{ id: "gpt-5", name: "GPT-5", hinweis: "" }],
+      },
+      {
         art: "elevenlabs",
         name: "ElevenLabs",
         modelle: [],
@@ -73,7 +78,13 @@ describe("hatKiZugang", () => {
       daten: {
         schema: "verbindungen/1",
         verbindungen: [
-          { id: "v_el", name: "ElevenLabs", art: "elevenlabs", modelle: { normal: "", schnell: "" } },
+          {
+            id: "v_el",
+            name: "ElevenLabs",
+            art: "elevenlabs",
+            modelle: { normal: "", schnell: "" },
+            schluessel: "elevenlabs-api-key",
+          },
         ],
         tutoren: { gefuehrt: "v_el" },
       },
@@ -85,12 +96,24 @@ describe("hatKiZugang", () => {
       daten: {
         schema: "verbindungen/1",
         verbindungen: [
-          { id: "v_other", name: "Other", art: "anthropic-api", modelle: { normal: "m", schnell: "m" } },
-          { id: "v_gef", name: "Geführt", art: "anthropic-api", modelle: { normal: "m", schnell: "m" } },
+          {
+            id: "v_other",
+            name: "Other",
+            art: "anthropic-api",
+            modelle: { normal: "m", schnell: "m" },
+            schluessel: "anthropic-api-key-other",
+          },
+          {
+            id: "v_gef",
+            name: "Geführt",
+            art: "anthropic-api",
+            modelle: { normal: "m", schnell: "m" },
+            schluessel: "anthropic-api-key",
+          },
         ],
         tutoren: { gefuehrt: "v_gef" },
       },
-      schluessel_da: { v_other: true },
+      schluessel_da: { v_other: true, v_gef: false },
     });
     expect(hatKiZugang(falscheVerbindung)).toBe(false);
 
@@ -98,7 +121,13 @@ describe("hatKiZugang", () => {
       daten: {
         schema: "verbindungen/1",
         verbindungen: [
-          { id: "v_frei", name: "Frei", art: "anthropic-api", modelle: { normal: "m", schnell: "m" } },
+          {
+            id: "v_frei",
+            name: "Frei",
+            art: "anthropic-api",
+            modelle: { normal: "m", schnell: "m" },
+            schluessel: "anthropic-api-key",
+          },
         ],
         tutoren: { frei: "v_frei" },
       },
@@ -111,13 +140,64 @@ describe("hatKiZugang", () => {
       daten: {
         schema: "verbindungen/1",
         verbindungen: [
-          { id: "v_frei", name: "Frei", art: "anthropic-api", modelle: { normal: "m", schnell: "m" } },
+          {
+            id: "v_frei",
+            name: "Frei",
+            art: "anthropic-api",
+            modelle: { normal: "m", schnell: "m" },
+            schluessel: "anthropic-api-key",
+          },
         ],
         tutoren: { frei: "v_frei" },
       },
       schluessel_da: { v_frei: true },
     });
     expect(hatKiZugang(kaputt)).toBe(false);
+  });
+
+  it("allows openai-abo independently of Claude abo_angemeldet and allows untested API keys after restart", () => {
+    const openAiAbo = basisStand({
+      abo_angemeldet: false,
+      daten: {
+        schema: "verbindungen/1",
+        verbindungen: [
+          {
+            id: "v_chatgpt",
+            name: "ChatGPT-Abo",
+            art: "openai-abo",
+            modelle: { normal: "gpt-5", schnell: "gpt-5" },
+          },
+        ],
+        tutoren: { gefuehrt: "v_chatgpt" },
+      },
+    });
+    expect(hatKiZugang(openAiAbo, true)).toBe(true);
+    expect(hatKiZugang(openAiAbo, null)).toBe(true);
+    expect(hatKiZugang(openAiAbo, false)).toBe(false);
+
+    const ungetesteterKey = basisStand({
+      daten: {
+        schema: "verbindungen/1",
+        verbindungen: [
+          {
+            id: "v_api",
+            name: "Anthropic",
+            art: "anthropic-api",
+            modelle: { normal: "m", schnell: "m" },
+            schluessel: "anthropic-api-key",
+          },
+        ],
+        tutoren: { gefuehrt: "v_api" },
+      },
+      schluessel_da: {},
+    });
+    expect(hatKiZugang(ungetesteterKey)).toBe(true);
+
+    const fehlenderKey = basisStand({
+      ...ungetesteterKey,
+      schluessel_da: { v_api: false },
+    });
+    expect(hatKiZugang(fehlenderKey)).toBe(false);
   });
 });
 
@@ -133,7 +213,6 @@ describe("MuendlichStart", () => {
           fachTitel="Quantenmechanik"
           themen={["Tunneleffekt", "Wellenpaket"]}
           kiBereit={false}
-          mikrofonDa={true}
           onGestartet={vi.fn()}
           onProtokollOeffnen={vi.fn()}
           onVerbindungenOeffnen={onVerbindungenOeffnen}
@@ -156,7 +235,7 @@ describe("MuendlichStart", () => {
     expect(onVerbindungenOeffnen).toHaveBeenCalledTimes(1);
   });
 
-  it("shows empty protocols state and microphone fallback banner", async () => {
+  it("shows empty protocols state without a redundant microphone banner", async () => {
     vi.mocked(pruefungApi.muendlichProtokolle).mockResolvedValue([]);
 
     await act(async () =>
@@ -166,7 +245,6 @@ describe("MuendlichStart", () => {
           fachTitel="Quantenmechanik"
           themen={["Tunneleffekt", "Wellenpaket"]}
           kiBereit={false}
-          mikrofonDa={false}
           onGestartet={vi.fn()}
           onProtokollOeffnen={vi.fn()}
         />,
@@ -175,16 +253,7 @@ describe("MuendlichStart", () => {
     await act(async () => {});
 
     expect(wurzel.textContent).toContain("Noch keine mündlichen Prüfungen");
-    expect(wurzel.textContent).toContain("Mikrofon nicht verfügbar");
-
-    await act(async () => {
-      wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-zu-tippen"]')!.click();
-    });
-    expect(
-      wurzel
-        .querySelector<HTMLButtonElement>('[data-testid="muendlich-modus-tippen"]')
-        ?.getAttribute("aria-pressed"),
-    ).toBe("true");
+    expect(wurzel.querySelector('[data-testid="muendlich-zu-tippen"]')).toBeNull();
   });
 
   it("starts a session when AI is ready", async () => {
@@ -198,7 +267,6 @@ describe("MuendlichStart", () => {
           fachTitel="Quantenmechanik"
           themen={["Tunneleffekt"]}
           kiBereit={true}
-          mikrofonDa={true}
           onGestartet={onGestartet}
           onProtokollOeffnen={vi.fn()}
         />,
@@ -336,6 +404,40 @@ describe("MuendlichSitzung", () => {
         haenger: ["Tunneleffekt"],
       }),
     );
+  });
+
+  it("hides the Verbindungen link for storage errors from muendlichFrageEintragen", async () => {
+    vi.mocked(pruefungApi.muendlichKiZug)
+      .mockResolvedValueOnce("Erklär den Tunneleffekt.")
+      .mockResolvedValueOnce("Nächste Frage");
+    vi.mocked(pruefungApi.muendlichFrageEintragen).mockRejectedValueOnce(new Error("Platte voll"));
+
+    await act(async () =>
+      root.render(
+        <MuendlichSitzung
+          sitzungId="S1"
+          konfig={{
+            fach: "F1",
+            themen: ["Tunneleffekt", "Wellenpaket"],
+            dauer_min: 15,
+            stil: "realistisch",
+            eingabe: "tippen",
+            mit_whiteboard: false,
+            blindes_los: false,
+          }}
+          mikrofonDa={false}
+          onBeenden={vi.fn()}
+        />,
+      ),
+    );
+    await act(async () => {});
+
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-naechstes-thema"]')!.click();
+    });
+
+    expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Platte voll");
+    expect(wurzel.querySelector('a[href="#einstellungen/verbindungen"]')).toBeNull();
   });
 });
 

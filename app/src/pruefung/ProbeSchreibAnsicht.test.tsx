@@ -206,6 +206,60 @@ describe("ProbeSchreibAnsicht", () => {
       vi.useRealTimers();
     }
   });
+
+  it("flushes edits made while an auto-save is already in flight", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(pruefungApi.probeEntwurfLaden).mockResolvedValue(null);
+      let resolveErsterSave!: () => void;
+      vi.mocked(pruefungApi.probeEntwurfSpeichern)
+        .mockImplementationOnce(() => new Promise<void>((res) => (resolveErsterSave = res)))
+        .mockResolvedValueOnce(undefined);
+      const speicherRef = createRef<(() => Promise<void>) | null>();
+
+      await act(async () =>
+        root.render(
+          <ProbeSchreibAnsicht
+            probeId="PR1"
+            teile={teile}
+            restText="45:00"
+            speicherRef={speicherRef}
+          />,
+        ),
+      );
+      await act(async () => {});
+
+      const feld = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="schreib-antwort"]')!;
+      await act(async () => setValue(feld, "Stand 1"));
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(pruefungApi.probeEntwurfSpeichern).toHaveBeenCalledTimes(1);
+
+      // Edit again while the first IPC save is still running.
+      await act(async () => setValue(feld, "Stand 2"));
+
+      let flushFertig = false;
+      const flushPromise = speicherRef.current?.().then(() => {
+        flushFertig = true;
+      });
+      await act(async () => {
+        resolveErsterSave();
+        await flushPromise;
+      });
+
+      expect(flushFertig).toBe(true);
+      expect(pruefungApi.probeEntwurfSpeichern).toHaveBeenCalledTimes(2);
+      expect(pruefungApi.probeEntwurfSpeichern).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          probe_id: "PR1",
+          antworten: expect.objectContaining({ "1": "Stand 2" }),
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("Probepruefung writing-mode draft lifecycle", () => {
@@ -290,5 +344,48 @@ describe("Probepruefung writing-mode draft lifecycle", () => {
     await act(async () => {});
 
     expect(pruefungApi.probeEntwurfLoeschen).toHaveBeenCalledWith("PR1");
+  });
+
+  it("flushes unsaved draft edits when switching back to Papier within 500 ms", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(pruefungApi.probeEntwurfLaden).mockResolvedValue(null);
+      vi.mocked(pruefungApi.probeEntwurfSpeichern).mockResolvedValue(undefined);
+
+      await act(async () =>
+        root.render(
+          <Probepruefung
+            ziel={{ art: "weiter", probe: "PR1", titel: "Klausur", pruefung }}
+            onEnde={vi.fn()}
+          />,
+        ),
+      );
+      await act(async () => {});
+
+      const schreibKnopf = Array.from(document.body.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "In der App schreiben",
+      )!;
+      await act(async () => schreibKnopf.click());
+      await act(async () => {});
+
+      const feld = document.body.querySelector<HTMLTextAreaElement>('[data-testid="schreib-antwort"]')!;
+      await act(async () => setValue(feld, "Kurz vor Wechsel getippt"));
+
+      const papierKnopf = Array.from(document.body.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Papier",
+      )!;
+      await act(async () => papierKnopf.click());
+      await act(async () => {});
+
+      expect(pruefungApi.probeEntwurfSpeichern).toHaveBeenCalledWith(
+        expect.objectContaining({
+          probe_id: "PR1",
+          antworten: expect.objectContaining({ "1": "Kurz vor Wechsel getippt" }),
+        }),
+      );
+      expect(document.body.querySelector('[data-testid="schreib-antwort"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

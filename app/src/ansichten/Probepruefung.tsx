@@ -1026,7 +1026,20 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                     : "Rechne auf Papier. Die Uhr läuft."}
               </p>
               <span className="auswahl" role="group" aria-label="Arbeitsmodus">
-                <button type="button" aria-pressed={!schreibModus} onClick={() => setSchreibModus(false)}>
+                <button
+                  type="button"
+                  aria-pressed={!schreibModus}
+                  onClick={() => {
+                    void (async () => {
+                      try {
+                        await schreibSpeichern.current?.();
+                        setSchreibModus(false);
+                      } catch (e) {
+                        meldeFehler(e);
+                      }
+                    })();
+                  }}
+                >
                   Papier
                 </button>
                 <button type="button" aria-pressed={schreibModus} onClick={() => setSchreibModus(true)}>
