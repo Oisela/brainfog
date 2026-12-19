@@ -3,7 +3,7 @@
     {
       "id": "web-ausschnitt-whiteboard-0849",
       "titel": "Web-Ausschnitte mit Rücksprung-Quelle aufs Whiteboard ziehen",
-      "satz": "Im Lese-Modus von Web-Kacheln werden Formeln (MathML/KaTeX) und Bilder sauber dargestellt; markierten Text, Formeln oder Bilder ziehst du direkt als Ausschnitt-Kachel neben die Quelle aufs Whiteboard — inklusive Rücksprung-Zeile mit Titel, Domain und Abrufdatum.",
+      "satz": "Im Lese-Modus von Web-Kacheln werden Formeln (MathML/KaTeX) als TeX und Bilder als eigene Blöcke zum Ziehen bereitgestellt; markierten Text, Formeln oder Bilder ziehst du direkt als Ausschnitt-Kachel neben die Quelle aufs Whiteboard — inklusive Rücksprung-Zeile mit Titel, Domain und Abrufdatum.",
       "ziel": "tutor",
       "probier": "Öffne eine Web-Kachel im Tutor-Whiteboard, markiere eine Textstelle oder ein Bild und wähle „Aufs Whiteboard ziehen“."
     },
@@ -31,16 +31,14 @@
     {
       "id": "sync-v2-ui-0849",
       "titel": "Sync-v2 Oberfläche mit Popover, Assistent & Konflikt-Dialog",
-      "satz": "Die neue Sync-v2 Oberfläche bringt ein Status-Popover in der Kopfzeile, einen geführten Einrichtungs-Assistenten, detaillierte Einstellungen unter Daten & Abgleich sowie einen Konflikt-Dialog zum sicheren Zusammenführen.",
-      "ziel": "einstellungen/daten",
-      "probier": "Öffne Einstellungen › Daten & Abgleich oder klicke auf das Sync-Symbol in der Kopfzeile."
+      "satz": "Die neue Sync-v2 Oberfläche bringt ein Status-Popover in der Kopfzeile, einen geführten Einrichtungs-Assistenten, detaillierte Einstellungen unter Dateien & Daten sowie einen Konflikt-Dialog zum sicheren Zusammenführen.",
+      "ziel": "einstellungen/dateien",
+      "probier": "Öffne Einstellungen › Dateien & Daten oder klicke auf das Sync-Symbol in der Kopfzeile."
     },
     {
       "id": "latex-compiler-backend-0849",
       "titel": "Im Hintergrund: LaTeX-Compiler-Runner & SyncTeX",
-      "satz": "Der Kern unterstützt jetzt das isolierte Kompilieren von LaTeX-Projekten über Tectonic oder latexmk/pdflatex (ohne Shell-Escape) samt Timeout-/Abbruch-Schutz, Sicherung des letzten gültigen PDFs, Log-Parser und SyncTeX-Vor-/Rückwärts-Suche.",
-      "ziel": "dateien",
-      "probier": "Die neuen Tauri-Befehle bilden die Grundlage für den kommenden LaTeX-Editor."
+      "satz": "Der Kern unterstützt jetzt das isolierte Kompilieren von LaTeX-Projekten über Tectonic oder latexmk/pdflatex (ohne Shell-Escape) samt Timeout-/Abbruch-Schutz, Sicherung des letzten gültigen PDFs, Log-Parser und SyncTeX-Vor-/Rückwärts-Suche."
     },
     {
       "id": "whiteboard-mehrkachel-zoom-fix-0849",

@@ -706,12 +706,27 @@ fn prozess_ausfuehren(
     abbruch: Option<&AtomicBool>,
     max_bytes: u64,
 ) -> Result<ProzessAusgabe> {
-    let mut kind = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| Error::Rejected(format!("Prozess konnte nicht gestartet werden: {e}")))?;
+        .stderr(Stdio::piped());
+    // Retry briefly on ETXTBSY: a concurrent fork can inherit a freshly written script's fd.
+    let mut kind = {
+        let mut versuch = 0u8;
+        loop {
+            match cmd.spawn() {
+                Ok(k) => break k,
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && versuch < 10 => {
+                    versuch += 1;
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => {
+                    return Err(Error::Rejected(format!(
+                        "Prozess konnte nicht gestartet werden: {e}"
+                    )));
+                }
+            }
+        }
+    };
 
     let stdout_handle = kind.stdout.take().map(|out| {
         std::thread::spawn(move || {
@@ -1059,10 +1074,12 @@ mod tests {
     fn schreibe_fake_binary(dir: &Path, name: &str, skript: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let pfad = dir.join(name);
-        std::fs::write(&pfad, skript).unwrap();
-        let mut perms = std::fs::metadata(&pfad).unwrap().permissions();
+        let tmp = dir.join(format!(".{name}.tmp"));
+        std::fs::write(&tmp, skript).unwrap();
+        let mut perms = std::fs::metadata(&tmp).unwrap().permissions();
         perms.set_mode(0o755);
-        std::fs::set_permissions(&pfad, perms).unwrap();
+        std::fs::set_permissions(&tmp, perms).unwrap();
+        std::fs::rename(&tmp, &pfad).unwrap();
         pfad
     }
 
