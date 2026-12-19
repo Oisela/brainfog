@@ -234,4 +234,52 @@ describe("SyncEinstellungen", () => {
     expect(syncV2Store.zustand().pausiert).toBe(false);
     expect(localStorage.getItem("lern.syncV2.pausiert")).toBe("0");
   });
+
+  it("keeps a newer config from syncV2Store when toggling selective sync", async () => {
+    konfigAntwort = AKTIV_S3;
+    await act(async () => {
+      root.render(<SyncEinstellungen />);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+
+    const neuereAntwort: SyncV2KonfigAntwort = {
+      konfig: {
+        ziel: "webdav",
+        endpoint: "https://dav.example.org/vault",
+        bucket: "",
+        region: "",
+        prefix: "",
+        zugang: "nutzer",
+        webdav_bearer: true,
+        selektiv: {
+          logs: true,
+          notizen_latex: true,
+          pdfs: true,
+          podcasts_audio: false,
+          bilder: true,
+        },
+        e2e_aktiv: false,
+        takt_s: 30,
+      },
+      hat_geheimnis: true,
+      hat_e2e_schluessel: false,
+    };
+    await act(async () => {
+      syncV2Store.setzeKonfigAntwort(neuereAntwort);
+    });
+
+    const pdfSchalter = [...ziel.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find((b) =>
+      b.textContent?.includes("PDFs"),
+    )!;
+    await act(async () => {
+      pdfSchalter.click();
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+
+    expect(letzteEingabe?.konfig.ziel).toBe("webdav");
+    expect(letzteEingabe?.konfig.endpoint).toBe("https://dav.example.org/vault");
+    expect(letzteEingabe?.konfig.webdav_bearer).toBe(true);
+    expect(letzteEingabe?.konfig.e2e_aktiv).toBe(false);
+    expect(letzteEingabe?.konfig.selektiv.pdfs).toBe(false);
+  });
 });

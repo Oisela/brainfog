@@ -50,13 +50,14 @@ export function SyncEinstellungen() {
 
   async function aktualisiereSelektiv(teil: Partial<SelektiverSync>) {
     if (laden.art !== "da") return;
+    const basis = syncV2Store.zustand().konfigAntwort ?? laden.antwort;
     setSpeichert(true);
     setFehler(null);
     try {
       const neuKonfig = {
-        ...laden.antwort.konfig,
+        ...basis.konfig,
         selektiv: {
-          ...laden.antwort.konfig.selektiv,
+          ...basis.konfig.selektiv,
           ...teil,
           logs: true,
         },

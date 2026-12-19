@@ -1,9 +1,8 @@
 /* Sync v2 UI (DESIGN.md tokens only; zero raw colors, spacing, font sizes or z-index). */
 
 .sync-popover {
-  position: absolute;
-  top: calc(100% + var(--s2));
-  right: 0;
+  /* Portalled to document.body and positioned with viewport coords from getBoundingClientRect(). */
+  position: fixed;
   z-index: var(--z-schwebend);
   isolation: isolate;
   transform: translateZ(0);
