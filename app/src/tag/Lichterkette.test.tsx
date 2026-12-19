@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { Dialog } from "../design/Dialog";
 import { Lichterkette, klemmeKarte, nummer, ort, radius, type Licht } from "./Lichterkette";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -222,10 +223,38 @@ it("renders centered non-stretched node symbols, distinct today/done/open/fixed 
     expect(hierWort).not.toBeNull();
     expect(Number(hierWort!.getAttribute("y"))).toBeGreaterThanOrEqual(12);
 
-    // Escape closes the open detail card, and Space opens it via keyboard (D15).
+    // Escape ignores already-handled events, text inputs, and open modal dialogs, and otherwise
+    // closes only the card while consuming the key (D15, prevents closing focus mode simultaneously).
     expect(box.querySelector(".lk-karte")).not.toBeNull();
-    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    const bereitsVerarbeitet = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    bereitsVerarbeitet.preventDefault();
+    act(() => document.dispatchEvent(bereitsVerarbeitet));
+    expect(box.querySelector(".lk-karte")).not.toBeNull();
+
+    const eingabe = document.body.appendChild(document.createElement("input"));
+    try {
+      act(() => eingabe.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      expect(box.querySelector(".lk-karte")).not.toBeNull();
+    } finally {
+      eingabe.remove();
+    }
+
+    const dialogBox = document.body.appendChild(document.createElement("div"));
+    const dialogRoot = createRoot(dialogBox);
+    try {
+      await act(async () => dialogRoot.render(<Dialog label="Offener Dialog" schliessenBeiEsc={false} />));
+      act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      expect(box.querySelector(".lk-karte")).not.toBeNull();
+    } finally {
+      act(() => dialogRoot.unmount());
+      dialogBox.remove();
+    }
+
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => document.dispatchEvent(esc));
+    expect(esc.defaultPrevented).toBe(true);
     expect(box.querySelector(".lk-karte")).toBeNull();
+
     act(() => punkte[2].dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })));
     expect(box.querySelector(".lk-karte")?.textContent).toContain("Karten wiederholen");
 

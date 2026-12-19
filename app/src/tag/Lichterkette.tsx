@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { obersterDialog } from "../design/Dialog";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
+import { istTextfeld } from "../layout/tastatur";
 import "./lichterkette.css";
 
 /** The kind of a point by its words, as the sign the app uses for it everywhere. */
@@ -150,7 +152,10 @@ export function Lichterkette({
   useEffect(() => {
     if (!offen || legende) return;
     const beiEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOffen(null);
+      if (e.key !== "Escape" || e.defaultPrevented || istTextfeld(e.target) || obersterDialog()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOffen(null);
     };
     document.addEventListener("keydown", beiEsc);
     return () => document.removeEventListener("keydown", beiEsc);
