@@ -840,11 +840,13 @@ export function BrettFlaeche({
     const rohEl = ev.art === "brett_lege" && ev.element && typeof ev.element === "object" && "id" in ev.element ? (ev.element as BrettLiegend) : null;
     const gelegt = rohEl && rohEl.art !== "strich" ? rohEl : null;
     if (gelegt) setWartend((w) => [...w, gelegt]);
-    else if (ev.art === "brett_weg" && typeof ev.id === "string") setWartend((w) => w.filter((e) => e.id !== ev.id));
     // Against the state before it: "Rückgängig" takes back exactly this.
     const zurueck = gegenteil(ev, stand, neueId);
     Promise.resolve(aendern(ev)).then(
       (s) => {
+        if (ev.art === "brett_weg" && typeof ev.id === "string") {
+          setWartend((w) => (w.some((e) => e.id === ev.id) ? w.filter((e) => e.id !== ev.id) : w));
+        }
         const drin =
           gelegt &&
           s &&

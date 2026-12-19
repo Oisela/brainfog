@@ -687,7 +687,7 @@ fn einlesen_gefiltert(
             // Keeps size and time current, else a later rename by hand is not recognised.
             let d = &s.dateien[id];
             if (d.groesse, d.geaendert) != (*groesse, *geaendert) {
-                crate::datei_cache::ungueltig(&wurzel.join(pfad));
+                crate::datei_cache::ungueltig(&pfad_unter(&wurzel, pfad));
                 events.push(ereignis(
                     json!({"art": "datei_geaendert", "vault": vault.to_string(),
                     "datei": id.to_string(), "groesse": groesse, "geaendert": geaendert}),
@@ -698,8 +698,8 @@ fn einlesen_gefiltert(
         let schluessel = (*groesse, *geaendert);
         if let Some([id]) = fehlend.get(&schluessel).map(Vec::as_slice) {
             let d = &s.dateien[id];
-            crate::datei_cache::ungueltig(&wurzel.join(&d.pfad));
-            crate::datei_cache::ungueltig(&wurzel.join(pfad));
+            crate::datei_cache::ungueltig(&pfad_unter(&wurzel, &d.pfad));
+            crate::datei_cache::ungueltig(&pfad_unter(&wurzel, pfad));
             events.push(ereignis(
                 json!({"art": "datei_verschoben", "vault": vault.to_string(),
                 "datei": id.to_string(), "von": d.pfad, "nach": pfad}),
