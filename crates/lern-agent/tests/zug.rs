@@ -3,7 +3,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lern_agent::{lade, starte, turns, zug, AgentFehler, Modelle, Registry, UNTERBROCHEN};
+use lern_agent::{
+    denker_modell_fuer, frage_denker, lade, starte, turns, zug, zug_mit_denker, AgentFehler,
+    DenkerWache, Modelle, Registry, DENKER_AUFWAND, DENKER_KEIN_MODELL, DENKER_LIMIT_ERREICHT,
+    DENKER_REKURSION_BLOCKIERT, DENKER_WERKZEUG, DENKER_ZWECK, UNTERBROCHEN,
+};
 use lern_core::dialog::{Ergebnis, Rolle, Stop, Teil, WerkzeugDef};
 use lern_core::{ki, log, Vault};
 use lern_ki_http::{Client, HttpFehler, Konfig, TutorFehler};
@@ -685,4 +689,354 @@ async fn zug_keeps_stable_cache_prefix_across_turns_with_changing_view() {
     assert!(m1.contains("Tafel-Alpha"), "{m1}");
     assert!(!m2_alt.contains("Tafel-Alpha"), "{m2_alt}");
     assert!(m2.contains("Tafel-Beta"), "{m2}");
+}
+
+const ARBEIT_MODELL: &str = "claude-sonnet-5-5";
+const DENKER_MODELL: &str = "claude-opus-5-5";
+
+fn paar_modelle() -> Modelle {
+    Modelle {
+        stark: Some(DENKER_MODELL.into()),
+        guenstig: Some(ARBEIT_MODELL.into()),
+        ..Modelle::default()
+    }
+}
+
+fn start_mit(modell: &str) -> Value {
+    json!({"type": "message_start", "message": {"id": "msg_1", "model": modell, "role": "assistant",
+        "usage": {"input_tokens": 80, "output_tokens": 1}}})
+}
+
+fn text_stream_mit(modell: &str, text: &str) -> String {
+    sse(&[
+        start_mit(modell),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 20}}),
+        json!({"type": "message_stop"}),
+    ])
+}
+
+fn aufruf_stream_mit(modell: &str, aufrufe: &[(&str, &str, Value)]) -> String {
+    let mut events = vec![start_mit(modell)];
+    for (idx, (id, name, eingabe)) in aufrufe.iter().enumerate() {
+        events.push(json!({"type": "content_block_start", "index": idx,
+            "content_block": {"type": "tool_use", "id": id, "name": name, "input": {}}}));
+        events.push(json!({"type": "content_block_delta", "index": idx,
+            "delta": {"type": "input_json_delta", "partial_json": eingabe.to_string()}}));
+        events.push(json!({"type": "content_block_stop", "index": idx}));
+    }
+    events.push(json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 25}}));
+    events.push(json!({"type": "message_stop"}));
+    sse(&events)
+}
+
+fn client_fuer<'a>(
+    url: &'a str,
+    erwartet: &'static str,
+) -> impl FnOnce(&str) -> Result<Client, HttpFehler> + 'a {
+    move |modell| {
+        assert_eq!(modell, erwartet);
+        Client::neu(
+            "sk-test",
+            Konfig {
+                basis_url: url.into(),
+                modell: modell.into(),
+                aufwand: "low".into(),
+                ..Konfig::default()
+            },
+        )
+    }
+}
+
+#[tokio::test]
+async fn denker_fragen_runs_strong_model_at_high_effort_without_tools_and_enforces_max_one() {
+    let (_d, v) = vault();
+    let modelle = paar_modelle();
+    let id = starte(
+        &v,
+        &Modelle {
+            stark: Some(ARBEIT_MODELL.into()),
+            ..Modelle::default()
+        },
+    )
+    .unwrap();
+    let (arbeits_url, arbeits_srv) = server(vec![
+        aufruf_stream_mit(
+            ARBEIT_MODELL,
+            &[(
+                "toolu_d1",
+                DENKER_WERKZEUG,
+                json!({"problemstellung": "Vorzeichen bei Gauß prüfen", "kontext": "div E = rho/eps_0"}),
+            )],
+        ),
+        aufruf_stream_mit(
+            ARBEIT_MODELL,
+            &[(
+                "toolu_d2",
+                DENKER_WERKZEUG,
+                json!({"problemstellung": "Nochmal nachfragen"}),
+            )],
+        ),
+        text_stream_mit(ARBEIT_MODELL, "Das Vorzeichen stimmt."),
+    ])
+    .await;
+    let (denker_url, denker_srv) = server(vec![text_stream_mit(
+        DENKER_MODELL,
+        "Vorzeichen korrekt, Einheiten stimmen.",
+    )])
+    .await;
+    let mut r = Registry::neu(modelle);
+    let mut gestreamt = String::new();
+    let a = zug_mit_denker(
+        &v,
+        id,
+        &mut r,
+        "System",
+        1,
+        "Leite das Gauß-Gesetz her und prüfe mein Vorzeichen.",
+        &[],
+        client_fuer(&arbeits_url, ARBEIT_MODELL),
+        Some(client_fuer(&denker_url, DENKER_MODELL)),
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+
+    // Thinker answer stays internal as tool_result; only working model text streams to the learner.
+    assert_eq!(a.text, "Das Vorzeichen stimmt.");
+    assert_eq!(gestreamt, "Das Vorzeichen stimmt.");
+    assert_eq!(a.stop, Stop::Ende);
+    assert!(a.kosten_usd > 0.0);
+
+    let denker_anfragen = denker_srv.await.unwrap();
+    assert_eq!(denker_anfragen.len(), 1, "at most 1 thinker call per turn");
+    assert_eq!(denker_anfragen[0]["model"], DENKER_MODELL);
+    assert_eq!(
+        denker_anfragen[0]["output_config"]["effort"],
+        DENKER_AUFWAND
+    );
+    assert!(
+        denker_anfragen[0].get("tools").is_none(),
+        "thinker must receive zero tools: {}",
+        denker_anfragen[0]
+    );
+    assert!(denker_anfragen[0]["messages"][0]
+        .to_string()
+        .contains("Vorzeichen bei Gauß prüfen"));
+
+    let arbeits_anfragen = arbeits_srv.await.unwrap();
+    assert!(arbeits_anfragen[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == DENKER_WERKZEUG));
+    // First tool result carries thinker's opinion; second call is blocked with max-1 limit.
+    let res1 = &arbeits_anfragen[1]["messages"][2]["content"][0];
+    assert_eq!(res1["is_error"], false);
+    assert_eq!(res1["content"], "Vorzeichen korrekt, Einheiten stimmen.");
+    let res2 = &arbeits_anfragen[2]["messages"][4]["content"][0];
+    assert_eq!(res2["is_error"], true);
+    assert_eq!(res2["content"], DENKER_LIMIT_ERREICHT);
+
+    // Separate audit entry in ausgaben/ with exact thinker model and purpose.
+    let ausgaben = log::read_all(&v.path("ausgaben")).unwrap().events;
+    assert!(ausgaben
+        .iter()
+        .any(|e| e["zweck"] == DENKER_ZWECK && e["modell"] == DENKER_MODELL));
+}
+
+#[tokio::test]
+async fn denker_fragen_causes_zero_extra_calls_on_normal_turns() {
+    let (_d, v) = vault();
+    let id = starte(
+        &v,
+        &Modelle {
+            stark: Some(ARBEIT_MODELL.into()),
+            ..Modelle::default()
+        },
+    )
+    .unwrap();
+    let (arbeits_url, arbeits_srv) = server(vec![text_stream_mit(ARBEIT_MODELL, "Klar!")]).await;
+    let mut r = Registry::neu(paar_modelle());
+    let denker_gerufen = Arc::new(Mutex::new(false));
+    let denker_flag = Arc::clone(&denker_gerufen);
+
+    let a = zug_mit_denker(
+        &v,
+        id,
+        &mut r,
+        "System",
+        1,
+        "Weiter",
+        &[],
+        client_fuer(&arbeits_url, ARBEIT_MODELL),
+        Some(move |_: &str| -> Result<Client, HttpFehler> {
+            *denker_flag.lock().unwrap() = true;
+            panic!("thinker must not be called on normal turn");
+        }),
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(a.text, "Klar!");
+    assert!(!*denker_gerufen.lock().unwrap());
+    let arbeits_anfragen = arbeits_srv.await.unwrap();
+    assert_eq!(arbeits_anfragen.len(), 1);
+    assert!(log::read_all(&v.path("ausgaben"))
+        .unwrap()
+        .events
+        .iter()
+        .all(|e| e["zweck"] != DENKER_ZWECK));
+}
+
+#[tokio::test]
+async fn denker_fragen_falls_back_cleanly_without_a_second_model() {
+    for stark in [None, Some(ARBEIT_MODELL.to_string())] {
+        let (_d, v) = vault();
+        let modelle = Modelle {
+            stark,
+            ..Modelle::default()
+        };
+        assert_eq!(denker_modell_fuer(&modelle, ARBEIT_MODELL), None);
+        let id = starte(
+            &v,
+            &Modelle {
+                stark: Some(ARBEIT_MODELL.into()),
+                ..Modelle::default()
+            },
+        )
+        .unwrap();
+        let (arbeits_url, arbeits_srv) = server(vec![
+            aufruf_stream_mit(
+                ARBEIT_MODELL,
+                &[(
+                    "toolu_fb",
+                    DENKER_WERKZEUG,
+                    json!({"problemstellung": "Schwere Herleitung"}),
+                )],
+            ),
+            text_stream_mit(ARBEIT_MODELL, "Ich löse es direkt."),
+        ])
+        .await;
+        let mut r = Registry::neu(modelle);
+        let a = zug_mit_denker(
+            &v,
+            id,
+            &mut r,
+            "System",
+            1,
+            "Hilf mir.",
+            &[],
+            client_fuer(&arbeits_url, ARBEIT_MODELL),
+            Some(|_: &str| -> Result<Client, HttpFehler> {
+                panic!("no second model available");
+            }),
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(a.text, "Ich löse es direkt.");
+        let anfragen = arbeits_srv.await.unwrap();
+        // Tool is not even advertised when no distinct thinker model is configured.
+        assert!(anfragen[0].get("tools").is_none());
+        // If invoked anyway, clean fallback without is_error or crash.
+        let res = &anfragen[1]["messages"][2]["content"][0];
+        assert_eq!(res["is_error"], false);
+        assert_eq!(res["content"], DENKER_KEIN_MODELL);
+    }
+}
+
+#[tokio::test]
+async fn denker_fragen_blocks_recursion_and_nested_tool_calls() {
+    let (_d, v) = vault();
+    let id = starte(&v, &paar_modelle()).unwrap();
+    let wache = DenkerWache::default();
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let n1 = Arc::clone(&notify);
+    let r1 = Arc::clone(&release);
+
+    struct BlockingAnbieter {
+        started: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    }
+    impl lern_ki_http::Anbieter for BlockingAnbieter {
+        fn modell_name(&self) -> &str {
+            DENKER_MODELL
+        }
+        fn antwort_grenze(&self) -> u32 {
+            1024
+        }
+        fn schaetze_bitte(&self, _: &lern_core::dialog::Bitte) -> u64 {
+            50
+        }
+        async fn sende_bitte(
+            &self,
+            bitte: &lern_core::dialog::Bitte,
+            _: &mut (dyn FnMut(&str) + Send),
+        ) -> Result<lern_core::dialog::Zug, HttpFehler> {
+            assert!(bitte.werkzeuge.is_empty());
+            assert_eq!(bitte.wahl, lern_core::dialog::Wahl::Keine);
+            self.started.notify_one();
+            self.release.notified().await;
+            // Misbehaving provider tries to call a tool anyway: must be blocked/ignored.
+            Ok(lern_core::dialog::Zug {
+                text: String::new(),
+                aufrufe: vec![lern_core::dialog::WerkzeugAufruf {
+                    id: "nested_1".into(),
+                    name: DENKER_WERKZEUG.into(),
+                    eingabe: json!({"problemstellung": "rekursiv"}),
+                }],
+                stop: Stop::Werkzeug,
+                verbrauch: lern_core::ki::Verbrauch::default(),
+                modell: DENKER_MODELL.into(),
+                roh: None,
+            })
+        }
+    }
+
+    let mut w1 = Vec::new();
+    let mut w2 = Vec::new();
+    let mut bau1 = Some(|_: &str| {
+        Ok(BlockingAnbieter {
+            started: n1,
+            release: r1,
+        })
+    });
+    let mut bau2 = Some(|_: &str| -> Result<BlockingAnbieter, HttpFehler> {
+        panic!("re-entrant call must be blocked before constructing provider");
+    });
+    let eingabe1 = json!({"problemstellung": "Erstfrage"});
+    let erster = frage_denker(
+        &v,
+        id,
+        1,
+        &eingabe1,
+        Some(DENKER_MODELL),
+        &wache,
+        &mut bau1,
+        &mut w1,
+    );
+    let zweiter = async {
+        notify.notified().await;
+        let out = frage_denker(
+            &v,
+            id,
+            1,
+            &json!({"problemstellung": "Verschachtelt"}),
+            Some(DENKER_MODELL),
+            &wache,
+            &mut bau2,
+            &mut w2,
+        )
+        .await;
+        release.notify_one();
+        out
+    };
+    let ((e1, _), (e2, k2)) = tokio::join!(erster, zweiter);
+    assert!(e1.fehler && e1.text == DENKER_REKURSION_BLOCKIERT, "{e1:?}");
+    assert!(e2.fehler && e2.text == DENKER_REKURSION_BLOCKIERT, "{e2:?}");
+    assert_eq!(k2, 0.0);
 }
