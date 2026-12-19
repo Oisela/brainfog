@@ -11,6 +11,15 @@ import { Modellwahl } from "./frei/modellwahl.platz";
 import { freiSteuerung } from "./frei/steuerung";
 import { VerbindungTesten } from "./VerbindungTesten";
 import {
+  EMPFOHLEN_ABZEICHEN,
+  EMPFOHLENE_PROFILE,
+  passendesProfil,
+  profilAnwenden,
+  profilFuerArt,
+  profilZiel,
+  type EmpfohlenProfil,
+} from "./empfohleneProfile";
+import {
   neueVerbindung,
   nutzer,
   ohne,
@@ -213,6 +222,16 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
         )}
       </section>
 
+      <EmpfohleneProfile
+        daten={daten}
+        arten={arten}
+        onUebernehmen={(v, profil) => aendere(profilAnwenden(v, profil))}
+        onNeu={async (art, profil) => {
+          const neu = profilAnwenden(neueVerbindung(art, daten.verbindungen), profil);
+          if (await speichere({ ...daten, verbindungen: [...daten.verbindungen, neu] }, "v-liste")) setOffen(neu.id);
+        }}
+      />
+
       <section aria-labelledby="h-zuordnung" data-testid="zuordnung">
         <h2 id="h-zuordnung">Wer nutzt welche Verbindung</h2>
         <Zeile name="Freier Tutor" hilfe="Das Gespräch neben dem Stoff.">
@@ -378,6 +397,8 @@ function VerbindungZeile({
         : { klasse: "status-geloest", wort: "bereit" };
 
   const hatModelle = art ? art.modelle.length > 0 : Boolean(v.modelle.normal || v.modelle.schnell);
+  const empfohlen = art ? profilFuerArt(art) : undefined;
+  const istEmpfohlen = empfohlen !== undefined && passendesProfil(v)?.id === empfohlen.id;
 
   return (
     <li data-testid={`verbindung-${v.id}`}>
@@ -412,6 +433,25 @@ function VerbindungZeile({
               <ModellWahl id={`${p}-normal`} art={art} wert={v.modelle.normal} onWahl={(m) => onAendere({ ...v, modelle: { ...v.modelle, normal: m } })} />
               <label htmlFor={`${p}-schnell`}>Modell schnell</label>
               <ModellWahl id={`${p}-schnell`} art={art} wert={v.modelle.schnell} onWahl={(m) => onAendere({ ...v, modelle: { ...v.modelle, schnell: m } })} />
+              {empfohlen && (
+                <>
+                  <span className="vdetail-etikett">Profil</span>
+                  <div className="vdetail-wert">
+                    {istEmpfohlen ? (
+                      <span className="chip" data-testid={`empfohlen-${v.id}`}>
+                        {EMPFOHLEN_ABZEICHEN}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="gedaempft klein">{empfohlen.name}</span>
+                        <button type="button" onClick={() => onAendere(profilAnwenden(v, empfohlen))}>
+                          Profil übernehmen
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
             </>
           )}
           {v.schluessel && (
@@ -512,6 +552,64 @@ function VerbindungZeile({
         </div>
       )}
     </li>
+  );
+}
+
+/** Compact list of data-driven fast/thinker pairs optimized for Brainfog. */
+function EmpfohleneProfile({
+  daten,
+  arten,
+  onUebernehmen,
+  onNeu,
+}: {
+  daten: Verbindungen;
+  arten: ArtWahl[];
+  onUebernehmen: (v: Verbindung, profil: EmpfohlenProfil) => void;
+  onNeu: (art: ArtWahl, profil: EmpfohlenProfil) => Promise<void>;
+}) {
+  const eintraege = EMPFOHLENE_PROFILE.flatMap((profil) => {
+    const ziel = profilZiel(profil, arten, daten.verbindungen, daten.tutoren.frei);
+    return ziel ? [{ profil, ziel }] : [];
+  });
+  if (eintraege.length === 0) return null;
+  return (
+    <section className="breit" aria-labelledby="h-empfohlene-profile" data-testid="empfohlene-profile">
+      <h2 id="h-empfohlene-profile">
+        <Hilfe
+          name="Empfohlene Modell-Paare"
+          text="Kombiniert ein schnelles Arbeitsmodell für Gespräch und Werkzeuge mit einem starken Denker-Modell auf Abruf (denker_fragen, höchstens einmal pro Zug)."
+        >
+          Empfohlene Modell-Paare
+        </Hilfe>
+      </h2>
+      <ul className="vliste">
+        {eintraege.map(({ profil, ziel }) => (
+          <li key={profil.id} className="vprofil" data-testid={`profil-${profil.id}`}>
+            <div className="stapel">
+              <div className="zeile">
+                <b>{profil.name}</b>
+                <span className="chip">{EMPFOHLEN_ABZEICHEN}</span>
+              </div>
+              <p className="gedaempft klein">{profil.hinweis}</p>
+              <p className="gedaempft klein">{profil.leitplanken.join(" ")}</p>
+            </div>
+            <div className="vzeile-marken">
+              {ziel.kind === "aktiv" ? (
+                <span className="status status-geloest">{`aktiv · ${ziel.verbindung.name}`}</span>
+              ) : ziel.kind === "uebernehmen" ? (
+                <button type="button" onClick={() => onUebernehmen(ziel.verbindung, profil)}>
+                  Profil übernehmen
+                </button>
+              ) : (
+                <button type="button" onClick={() => void onNeu(ziel.art, profil)}>
+                  Mit Profil anlegen
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

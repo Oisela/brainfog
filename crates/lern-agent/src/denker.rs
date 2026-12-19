@@ -1,0 +1,348 @@
+//! On-demand second-opinion tool (`denker_fragen`) for hard derivations, error checks, and
+//! pedagogical doubts (0.9, TE2487).
+//!
+//! Enforces strict cost and recursion guards:
+//! - max. 1 call per turn ([`MAX_DENKER_AUFRUFE_PRO_ZUG`]),
+//! - no nested tool calls (`werkzeuge` empty, `wahl: Wahl::Keine`, response calls ignored),
+//! - re-entrancy guard via [`DenkerWache`],
+//! - clean non-error fallback when no distinct stronger model is configured.
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use lern_core::dialog::{Bitte, Ergebnis, Nachricht, Stop, Wahl, WerkzeugDef};
+use lern_core::{Id, Vault};
+use lern_ki_http::{bezahlt_mit_aufwand, budget_stopp, Anbieter, HttpFehler};
+use serde_json::{json, Value};
+
+use crate::{repariere, Modelle};
+
+pub const DENKER_WERKZEUG: &str = "denker_fragen";
+/// `zweck` in `ausgaben/` for second-opinion calls.
+pub const DENKER_ZWECK: &str = "agent_denker";
+/// Effort sent to the thinker model.
+pub const DENKER_AUFWAND: &str = "high";
+pub const MAX_DENKER_AUFRUFE_PRO_ZUG: usize = 1;
+pub const DENKER_MAX_EINGABE_ZEICHEN: usize = 4000;
+
+pub const DENKER_SYSTEM: &str =
+    "Du bist der fachliche und didaktische Zweitmeinungs-Prüfer eines Physik-Tutors. \
+Prüfe die Problemstellung streng auf Rechen-, Vorzeichen-, Einheiten- und Denkfehler sowie auf \
+den didaktisch klarsten nächsten Schritt. Antworte kurz, präzise und direkt verwertbar auf \
+Deutsch (ohne Floskeln). Du darfst keine Werkzeuge aufrufen.";
+
+pub const DENKER_KEIN_MODELL: &str =
+    "Kein separates Denker-Modell eingerichtet. Löse die Frage direkt mit dem aktuellen Modell und \
+kennzeichne eventuelle Unsicherheit offen.";
+pub const DENKER_LIMIT_ERREICHT: &str =
+    "Das Denker-Modell wurde in diesem Zug bereits einmal gefragt (Limit: 1 Aufruf pro Zug).";
+pub const DENKER_REKURSION_BLOCKIERT: &str =
+    "Verschachtelter Aufruf von denker_fragen blockiert: Das Denker-Modell darf keine Werkzeuge aufrufen.";
+pub const DENKER_LEERE_FRAGE: &str =
+    "Die Problemstellung für denker_fragen muss ein nicht-leerer Text sein.";
+const DENKER_LEERE_ANTWORT: &str = "Das Denker-Modell hat keine Rückmeldung geliefert.";
+
+/// Tool definition advertised only when a distinct stronger model is available.
+pub fn denker_werkzeug_def() -> WerkzeugDef {
+    WerkzeugDef {
+        name: DENKER_WERKZEUG.into(),
+        beschreibung:
+            "Nur rufen, wenn wirklich eine schwere Physik-Herleitung, heikle Rechenprüfung oder \
+didaktische Zweifelsfrage vorliegt — nie bei normalen Erklärungen, Navigation oder einfachen \
+Rückfragen. Höchstens 1 Aufruf pro Zug. Liefert eine kurze Zweitmeinung vom stärkeren \
+Denker-Modell ohne weitere Werkzeugaufrufe."
+                .into(),
+        schema: json!({
+            "type": "object",
+            "properties": {
+                "problemstellung": {
+                    "type": "string",
+                    "description": "Kompakte Problemstellung, Rechenweg oder Zweifelsfrage (inkl. relevanter Formeln)."
+                },
+                "kontext": {
+                    "type": "string",
+                    "description": "Optionaler knapper Kontext aus der Aufgabe oder dem bisherigen Verlauf."
+                }
+            },
+            "required": ["problemstellung"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+/// Picks the configured strong model only when it differs from `aktives_modell`.
+pub fn denker_modell_fuer<'a>(modelle: &'a Modelle, aktives_modell: &str) -> Option<&'a str> {
+    let stark = modelle
+        .stark
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())?;
+    (stark != aktives_modell.trim()).then_some(stark)
+}
+
+/// Per-turn guard enforcing no re-entrancy and at most [`MAX_DENKER_AUFRUFE_PRO_ZUG`] calls.
+#[derive(Debug, Default)]
+pub struct DenkerWache {
+    genutzt: AtomicUsize,
+    aktiv: AtomicBool,
+}
+
+struct LaufWache<'a> {
+    wache: &'a DenkerWache,
+}
+
+impl Drop for LaufWache<'_> {
+    fn drop(&mut self) {
+        self.wache.aktiv.store(false, Ordering::SeqCst);
+    }
+}
+
+fn kuerze(text: &str, max_zeichen: usize) -> &str {
+    match text.char_indices().nth(max_zeichen) {
+        Some((byte_idx, _)) => &text[..byte_idx],
+        None => text,
+    }
+}
+
+fn baue_frage(eingabe: &Value) -> Option<String> {
+    let repariert = repariere(eingabe, &denker_werkzeug_def().schema)?;
+    let problem = repariert
+        .get("problemstellung")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let problem = kuerze(problem, DENKER_MAX_EINGABE_ZEICHEN);
+    let kontext = repariert
+        .get("kontext")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mut prompt = format!("Problemstellung:\n{problem}");
+    if let Some(k) = kontext {
+        let rest = DENKER_MAX_EINGABE_ZEICHEN.saturating_sub(problem.chars().count());
+        if rest > 0 {
+            prompt.push_str("\n\nKontext:\n");
+            prompt.push_str(kuerze(k, rest));
+        }
+    }
+    Some(prompt)
+}
+
+/// Executes one guarded `denker_fragen` call against the stronger model with zero tools.
+/// Returns `(tool_result, cost_usd)`.
+#[allow(clippy::too_many_arguments)]
+pub async fn frage_denker<A, F>(
+    vault: &Vault,
+    sitzung: Id,
+    prompt_version: u32,
+    eingabe: &Value,
+    denker_modell: Option<&str>,
+    wache: &DenkerWache,
+    anbieter_bau: &mut Option<F>,
+    warnungen: &mut Vec<String>,
+) -> (Ergebnis, f64)
+where
+    A: Anbieter,
+    F: FnOnce(&str) -> std::result::Result<A, HttpFehler>,
+{
+    if wache
+        .aktiv
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (Ergebnis::nein(DENKER_REKURSION_BLOCKIERT), 0.0);
+    }
+    let _lauf = LaufWache { wache };
+
+    if wache.genutzt.load(Ordering::SeqCst) >= MAX_DENKER_AUFRUFE_PRO_ZUG {
+        return (Ergebnis::nein(DENKER_LIMIT_ERREICHT), 0.0);
+    }
+    let Some(modell) = denker_modell.map(str::trim).filter(|m| !m.is_empty()) else {
+        return (Ergebnis::gut(DENKER_KEIN_MODELL), 0.0);
+    };
+    if anbieter_bau.is_none() {
+        return (Ergebnis::gut(DENKER_KEIN_MODELL), 0.0);
+    }
+    let Some(frage) = baue_frage(eingabe) else {
+        return (Ergebnis::nein(DENKER_LEERE_FRAGE), 0.0);
+    };
+    if wache.genutzt.fetch_add(1, Ordering::SeqCst) >= MAX_DENKER_AUFRUFE_PRO_ZUG {
+        return (Ergebnis::nein(DENKER_LIMIT_ERREICHT), 0.0);
+    }
+    let Some(bau) = anbieter_bau.take() else {
+        return (Ergebnis::gut(DENKER_KEIN_MODELL), 0.0);
+    };
+
+    let anbieter = match bau(modell) {
+        Ok(a) => a,
+        Err(e) => {
+            return (
+                Ergebnis::nein(format!("Denker-Modell nicht erreichbar: {e}")),
+                0.0,
+            )
+        }
+    };
+    let bitte = Bitte {
+        system: DENKER_SYSTEM.to_string(),
+        nachrichten: vec![Nachricht::nutzer(&frage)],
+        werkzeuge: Vec::new(),
+        wahl: Wahl::Keine,
+    };
+    // Internal second opinion: never stream raw thinker text into the learner's UI.
+    let mut verwerfe = |_: &str| {};
+    let antwort = bezahlt_mit_aufwand(
+        &anbieter,
+        vault,
+        DENKER_ZWECK,
+        prompt_version,
+        Some(sitzung),
+        &bitte,
+        Some(DENKER_AUFWAND),
+        &mut verwerfe,
+        warnungen,
+    )
+    .await;
+    match antwort {
+        Ok((z, kosten)) => {
+            let text = z.text.trim();
+            if z.stop == Stop::Werkzeug || !z.aufrufe.is_empty() {
+                let ergebnis = if text.is_empty() {
+                    Ergebnis::nein(DENKER_REKURSION_BLOCKIERT)
+                } else {
+                    Ergebnis::gut(format!(
+                        "{text}\n\n(Hinweis: Verschachtelte Werkzeugaufrufe des Denker-Modells wurden ignoriert.)"
+                    ))
+                };
+                (ergebnis, kosten)
+            } else if text.is_empty() {
+                (Ergebnis::gut(DENKER_LEERE_ANTWORT), kosten)
+            } else {
+                (Ergebnis::gut(text), kosten)
+            }
+        }
+        Err(e) => (
+            Ergebnis::nein(format!(
+                "Denker-Modell nicht erreichbar: {}",
+                budget_stopp(e)
+            )),
+            0.0,
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selects_thinker_only_when_distinct_from_active_model() {
+        let paar = Modelle {
+            stark: Some("gemini-4-neon".into()),
+            guenstig: Some("gemini-helium".into()),
+            ..Modelle::default()
+        };
+        assert_eq!(
+            denker_modell_fuer(&paar, "gemini-helium"),
+            Some("gemini-4-neon")
+        );
+        assert_eq!(denker_modell_fuer(&paar, "gemini-4-neon"), None);
+        assert_eq!(
+            denker_modell_fuer(&Modelle::default(), "gemini-helium"),
+            None
+        );
+        let leer = Modelle {
+            stark: Some("   ".into()),
+            ..Modelle::default()
+        };
+        assert_eq!(denker_modell_fuer(&leer, "gemini-helium"), None);
+    }
+
+    #[test]
+    fn validates_and_truncates_problem_on_utf8_boundaries() {
+        assert!(baue_frage(&json!({"problemstellung": "  "})).is_none());
+        assert!(baue_frage(&json!([1, 2])).is_none());
+        let lang = "ä".repeat(DENKER_MAX_EINGABE_ZEICHEN + 50);
+        let prompt = baue_frage(&json!({"problemstellung": lang, "kontext": "x"})).unwrap();
+        assert!(prompt.starts_with("Problemstellung:\n"));
+        assert!(!prompt.contains("Kontext:"));
+        assert_eq!(
+            prompt
+                .strip_prefix("Problemstellung:\n")
+                .unwrap()
+                .chars()
+                .count(),
+            DENKER_MAX_EINGABE_ZEICHEN
+        );
+    }
+
+    #[test]
+    fn tool_prompt_stays_short_and_scoped_to_hard_questions() {
+        let def = denker_werkzeug_def();
+        assert_eq!(def.name, DENKER_WERKZEUG);
+        assert!(def.beschreibung.contains("schwere"));
+        assert!(def.beschreibung.contains("Höchstens 1"));
+    }
+
+    #[tokio::test]
+    async fn empty_problem_does_not_burn_the_single_turn_quota() {
+        struct Unbenutzt;
+        impl Anbieter for Unbenutzt {
+            fn modell_name(&self) -> &str {
+                "claude-opus-5-5"
+            }
+            fn antwort_grenze(&self) -> u32 {
+                512
+            }
+            fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+                10
+            }
+            async fn sende_bitte(
+                &self,
+                _: &Bitte,
+                _: &mut (dyn FnMut(&str) + Send),
+            ) -> std::result::Result<lern_core::dialog::Zug, HttpFehler> {
+                Ok(lern_core::dialog::Zug {
+                    text: "Zweitmeinung.".into(),
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch: lern_core::ki::Verbrauch::default(),
+                    modell: "claude-opus-5-5".into(),
+                    roh: None,
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wache = DenkerWache::default();
+        let mut warnungen = Vec::new();
+        let mut bau = Some(|_: &str| Ok(Unbenutzt));
+        let (leer, k1) = frage_denker(
+            &v,
+            Id::new(),
+            1,
+            &json!({"problemstellung": ""}),
+            Some("claude-opus-5-5"),
+            &wache,
+            &mut bau,
+            &mut warnungen,
+        )
+        .await;
+        assert!(leer.fehler && leer.text == DENKER_LEERE_FRAGE);
+        assert_eq!(k1, 0.0);
+        assert!(bau.is_some(), "invalid args must not consume the provider");
+
+        let (ok, _) = frage_denker(
+            &v,
+            Id::new(),
+            1,
+            &json!({"problemstellung": "Vorzeichen prüfen"}),
+            Some("claude-opus-5-5"),
+            &wache,
+            &mut bau,
+            &mut warnungen,
+        )
+        .await;
+        assert!(!ok.fehler && ok.text == "Zweitmeinung.");
+    }
+}

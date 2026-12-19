@@ -820,6 +820,19 @@
   border-radius: var(--r-xs);
   padding: 0 var(--s1);
 }
+.vprofil {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) var(--s2);
+  font-family: var(--sans);
+}
+.vprofil > .stapel {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
 .vdetail {
   display: grid;
   grid-template-columns: 9em minmax(0, 1fr);

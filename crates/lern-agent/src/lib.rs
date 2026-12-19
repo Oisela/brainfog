@@ -8,9 +8,15 @@
 
 pub mod ace;
 pub mod aufwand;
+pub mod denker;
 pub mod kacheln;
 
 pub use aufwand::{klassifiziere_aufwand, klassifiziere_zug, teile_cache_prefix, Aufwand};
+pub use denker::{
+    denker_modell_fuer, denker_werkzeug_def, frage_denker, DenkerWache, DENKER_AUFWAND,
+    DENKER_KEIN_MODELL, DENKER_LEERE_FRAGE, DENKER_LIMIT_ERREICHT, DENKER_REKURSION_BLOCKIERT,
+    DENKER_WERKZEUG, DENKER_ZWECK, MAX_DENKER_AUFRUFE_PRO_ZUG,
+};
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -119,6 +125,10 @@ impl Registry {
         self.werkzeuge.retain(|(d, _)| d.name != def.name);
         self.werkzeuge.push((def, Box::new(ausfuehrung)));
     }
+
+    pub fn hat(&self, name: &str) -> bool {
+        self.werkzeuge.iter().any(|(d, _)| d.name == name)
+    }
 }
 
 impl Werkzeugkasten for Registry {
@@ -144,7 +154,7 @@ impl Werkzeugkasten for Registry {
 /// The one place that mends tool arguments (§3.1): an object sent as a string, and a property
 /// that the schema wants as object or array but came as JSON text. Anything else that is not an
 /// object goes back to the model as an error, so it can try again.
-fn repariere(eingabe: &Value, schema: &Value) -> Option<Value> {
+pub(crate) fn repariere(eingabe: &Value, schema: &Value) -> Option<Value> {
     let mut e = match eingabe {
         Value::Null => json!({}),
         Value::String(s) => serde_json::from_str(s).ok()?,
@@ -576,6 +586,42 @@ where
     A: Anbieter,
     F: FnOnce(&str) -> std::result::Result<A, HttpFehler>,
 {
+    zug_mit_denker(
+        vault,
+        sitzung,
+        registry,
+        system,
+        prompt_version,
+        eingabe,
+        bilder,
+        anbieter,
+        None::<fn(&str) -> std::result::Result<lern_ki_http::Client, HttpFehler>>,
+        text,
+    )
+    .await
+}
+
+/// Like [`zug_mit_bildern`], additionally wiring the on-demand [`DENKER_WERKZEUG`] tool when
+/// `denker_anbieter` is supplied and `registry.modelle.stark` differs from the active model.
+#[allow(clippy::too_many_arguments)]
+pub async fn zug_mit_denker<A, F, D, G>(
+    vault: &Vault,
+    sitzung: Id,
+    registry: &mut Registry,
+    system: &str,
+    prompt_version: u32,
+    eingabe: &str,
+    bilder: &[Foto],
+    anbieter: F,
+    mut denker_anbieter: Option<G>,
+    text: &mut (dyn FnMut(&str) + Send),
+) -> Result<AgentAntwort>
+where
+    A: Anbieter,
+    F: FnOnce(&str) -> std::result::Result<A, HttpFehler>,
+    D: Anbieter,
+    G: FnOnce(&str) -> std::result::Result<D, HttpFehler>,
+{
     if eingabe.trim().is_empty() && bilder.is_empty() {
         return Err(AgentFehler::LeereEingabe);
     }
@@ -583,6 +629,14 @@ where
     let mut s = lade(vault, sitzung)?;
     // Build the provider before persisting the user message so a missing key leaves no orphan.
     let anbieter = anbieter(&s.modell)?;
+    let denker_modell = denker::denker_modell_fuer(&registry.modelle, anbieter.modell_name())
+        .filter(|_| denker_anbieter.is_some())
+        .map(str::to_string);
+    let mut werkzeuge = registry.werkzeuge();
+    if denker_modell.is_some() && !registry.hat(denker::DENKER_WERKZEUG) {
+        werkzeuge.push(denker::denker_werkzeug_def());
+    }
+    let denker_wache = denker::DenkerWache::default();
     let nutzer_text = if eingabe.trim().is_empty() {
         "Schau dir das Bild an."
     } else {
@@ -646,7 +700,7 @@ where
     let mut bitte = Bitte {
         system: system_stabil.to_string(),
         nachrichten,
-        werkzeuge: registry.werkzeuge(),
+        werkzeuge,
         wahl: Wahl::Auto,
     };
     let mut turn_log = TurnLog {
@@ -727,7 +781,23 @@ where
         let mut teile = Vec::with_capacity(aufrufe.len());
         let mut schreib_fehler = None;
         for a in &aufrufe {
-            let e = registry.ausfuehren(a);
+            let e = if a.name == denker::DENKER_WERKZEUG && !registry.hat(denker::DENKER_WERKZEUG) {
+                let (e, k) = denker::frage_denker(
+                    vault,
+                    sitzung,
+                    prompt_version,
+                    &a.eingabe,
+                    denker_modell.as_deref(),
+                    &denker_wache,
+                    &mut denker_anbieter,
+                    &mut warnungen,
+                )
+                .await;
+                kosten_usd += k;
+                e
+            } else {
+                registry.ausfuehren(a)
+            };
             let teil = Teil::Ergebnis {
                 id: a.id.clone(),
                 text: e.text,

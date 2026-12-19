@@ -444,3 +444,77 @@ describe("Modell und Denkstufe (0.8.22, MR1)", () => {
     expect(lesen.mock.calls.length).toBeGreaterThan(vorher);
   });
 });
+
+describe("Empfohlene Profile (0.9, TE2487)", () => {
+  it("shows the Empfohlen badge and guardrails for Google and Anthropic pairs and applies a profile", async () => {
+    const GOOGLE_ART = {
+      art: "google-api",
+      name: "Gemini (API-Schlüssel)",
+      modelle: [
+        { id: "gemini-4-argon", name: "Gemini 4 Argon (normal)", hinweis: "Stark" },
+        { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash (schnell)", hinweis: "Schnell" },
+        { id: "gemini-4-neon", name: "Gemini 4 Neon", hinweis: "Stark" },
+        { id: "gemini-helium", name: "Gemini Helium", hinweis: "Schnell" },
+      ],
+    };
+    const { api, gespeichert } = fake([GOOGLE_ART, API_ART]);
+    const div = await zeige(api);
+    const bereich = div.querySelector('[data-testid="empfohlene-profile"]')!;
+    expect(bereich).not.toBeNull();
+    expect(bereich.textContent).toContain("Empfohlen · für Brainfog optimiert");
+    expect(bereich.textContent).toContain("Gemini Helium + Neon Denker");
+    expect(bereich.textContent).toContain("Claude Sonnet + Opus Denker");
+    expect(bereich.textContent).toMatch(/keine doppelte/i);
+
+    // Anthropic pair already matches `DATEN.verbindungen[0]` -> marked active.
+    expect(bereich.querySelector('[data-testid="profil-anthropic-sonnet-opus"] .status')?.textContent).toContain("aktiv");
+    await oeffne(div, "api");
+    expect(div.querySelector('[data-testid="empfohlen-api"]')?.textContent).toBe("Empfohlen · für Brainfog optimiert");
+
+    // Google has no connection yet -> "Mit Profil anlegen" creates it with Helium + Neon.
+    await act(async () =>
+      bereich.querySelector<HTMLButtonElement>('[data-testid="profil-google-helium-neon"] button')!.click(),
+    );
+    const neu = gespeichert[0].verbindungen[2];
+    expect(neu).toMatchObject({
+      art: "google-api",
+      modelle: { schnell: "gemini-helium", normal: "gemini-4-neon" },
+    });
+  });
+
+  it("applies a recommended profile onto an existing connection with one click", async () => {
+    const abweichend: Verbindungen = {
+      ...DATEN,
+      verbindungen: [
+        {
+          id: "g1",
+          name: "Gemini",
+          art: "google-api",
+          modelle: { normal: "gemini-4-argon", schnell: "gemini-3.8-flash" },
+          schluessel: "google-api-key-g1",
+        },
+      ],
+      tutoren: { frei: "g1" },
+    };
+    const GOOGLE_ART = {
+      art: "google-api",
+      name: "Gemini (API-Schlüssel)",
+      modelle: [
+        { id: "gemini-4-argon", name: "Gemini 4 Argon (normal)", hinweis: "Stark" },
+        { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash (schnell)", hinweis: "Schnell" },
+        { id: "gemini-4-neon", name: "Gemini 4 Neon", hinweis: "Stark" },
+        { id: "gemini-helium", name: "Gemini Helium", hinweis: "Schnell" },
+      ],
+    };
+    const { api, gespeichert } = fake([GOOGLE_ART]);
+    api.lesen = async () => ({ daten: abweichend, arten: [GOOGLE_ART], schluessel_da: { g1: true } });
+    const div = await zeige(api);
+    const zeile = div.querySelector('[data-testid="profil-google-helium-neon"]')!;
+    expect(zeile.textContent).toContain("Empfohlen · für Brainfog optimiert");
+    await act(async () => knopf(zeile as HTMLElement, "Profil übernehmen").click());
+    expect(gespeichert[0].verbindungen[0].modelle).toEqual({
+      schnell: "gemini-helium",
+      normal: "gemini-4-neon",
+    });
+  });
+});
