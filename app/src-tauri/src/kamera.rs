@@ -177,12 +177,18 @@ pub struct KameraState {
 
 /// Automatically clears the registered Gemini Live image sender when the session ends.
 #[cfg(feature = "sprache")]
-pub(crate) struct LiveBildWache(Arc<Mutex<Option<tokio::sync::mpsc::Sender<Vec<u8>>>>>);
+pub(crate) struct LiveBildWache {
+    ziel: Arc<Mutex<Option<tokio::sync::mpsc::Sender<Vec<u8>>>>>,
+    tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+}
 
 #[cfg(feature = "sprache")]
 impl Drop for LiveBildWache {
     fn drop(&mut self) {
-        *sperre(&self.0) = None;
+        let mut slot = sperre(&self.ziel);
+        if slot.as_ref().is_some_and(|akt| akt.same_channel(&self.tx)) {
+            *slot = None;
+        }
     }
 }
 
@@ -192,8 +198,11 @@ impl KameraState {
         &self,
         tx: tokio::sync::mpsc::Sender<Vec<u8>>,
     ) -> LiveBildWache {
-        *sperre(&self.live_bild) = Some(tx);
-        LiveBildWache(Arc::clone(&self.live_bild))
+        *sperre(&self.live_bild) = Some(tx.clone());
+        LiveBildWache {
+            ziel: Arc::clone(&self.live_bild),
+            tx,
+        }
     }
 
     pub(crate) fn versuche_live_bild_senden(&self, jpeg_base64: &str) -> bool {
@@ -1197,6 +1206,18 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap(), b"\xff\xd8\xff\xe0test-jpeg");
 
         drop(wache);
+        assert!(!state.versuche_live_bild_senden(&b64));
+
+        // Dropping an older guard must not clear a newer session's sender.
+        let (tx_alt, mut rx_alt) = tokio::sync::mpsc::channel(2);
+        let wache_alt = state.verbinde_live_bild(tx_alt);
+        let (tx_neu, mut rx_neu) = tokio::sync::mpsc::channel(2);
+        let wache_neu = state.verbinde_live_bild(tx_neu);
+        drop(wache_alt);
+        assert!(state.versuche_live_bild_senden(&b64));
+        assert!(rx_alt.try_recv().is_err());
+        assert_eq!(rx_neu.try_recv().unwrap(), b"\xff\xd8\xff\xe0test-jpeg");
+        drop(wache_neu);
         assert!(!state.versuche_live_bild_senden(&b64));
     }
 }

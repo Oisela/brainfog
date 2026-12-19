@@ -1162,6 +1162,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             fach={fach}
             onAktivWechsel={setKameraAktiv}
             onBildGesendet={sendeKameraBild}
+            onAbgeloest={() => {
+              setKameraOffen(false);
+              wurzel.current?.querySelector<HTMLButtonElement>('[data-testid="hans-kamera-knopf"]')?.focus();
+            }}
           />
         </div>
       )}

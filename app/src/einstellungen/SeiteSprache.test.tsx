@@ -541,4 +541,32 @@ describe("SeiteSprache", () => {
       Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: vorher });
     }
   });
+
+  it("omits video devices without a real deviceId instead of inventing cam-1", async () => {
+    const api = modellApi(VOXTRAL_DA);
+    const stimme = stimmeAttrappe();
+    const vorher = navigator.mediaDevices;
+    const enumerateDevices = vi.fn(async () => [
+      { deviceId: "", kind: "videoinput", label: "", groupId: "g1" },
+      { deviceId: "   ", kind: "videoinput", label: "Leer", groupId: "g2" },
+      { deviceId: "real-usb", kind: "videoinput", label: "", groupId: "g3" },
+    ]);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { enumerateDevices },
+    });
+    try {
+      await act(async () => root.render(<SeiteSprache api={api} stimme={stimme} />));
+
+      const select = ziel.querySelector<HTMLSelectElement>('[data-testid="kamera-standard-wahl"]')!;
+      await vi.waitFor(() => {
+        expect(select.options.length).toBe(2);
+      });
+      const werte = [...select.options].map((o) => o.value);
+      expect(werte).toEqual(["", "real-usb"]);
+      expect(werte).not.toContain("cam-1");
+    } finally {
+      Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: vorher });
+    }
+  });
 });

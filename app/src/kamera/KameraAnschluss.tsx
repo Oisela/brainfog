@@ -77,6 +77,7 @@ export interface KameraAnschlussProps {
   eigenesFenster?: boolean;
   onBildGesendet?: (nachricht: KameraBildNachricht) => void;
   onAktivWechsel?: (aktiv: boolean) => void;
+  onAbgeloest?: () => void;
 }
 
 /**
@@ -91,6 +92,7 @@ export function KameraAnschluss({
   eigenesFenster = false,
   onBildGesendet,
   onAktivWechsel,
+  onAbgeloest,
 }: KameraAnschlussProps) {
   const anfang = ladeKameraEinstellungen();
   const [kameras, setKameras] = useState<KameraGeraet[]>([]);
@@ -118,6 +120,8 @@ export function KameraAnschluss({
   onBildGesendetRef.current = onBildGesendet;
   const onAktivWechselRef = useRef(onAktivWechsel);
   onAktivWechselRef.current = onAktivWechsel;
+  const onAbgeloestRef = useRef(onAbgeloest);
+  onAbgeloestRef.current = onAbgeloest;
 
   const kameraBezeichnung = useCallback(
     (id: string | null) => kameras.find((k) => k.id === id)?.label ?? id ?? "Standard-Kamera",
@@ -129,8 +133,8 @@ export function KameraAnschluss({
     try {
       const geraete = await mediaDevices.enumerateDevices();
       const video = geraete
-        .filter((d) => d.kind === "videoinput")
-        .map((d, i) => ({ id: d.deviceId || `cam-${i + 1}`, label: d.label || `Kamera ${i + 1}` }));
+        .filter((d) => d.kind === "videoinput" && Boolean(d.deviceId?.trim()))
+        .map((d, i) => ({ id: d.deviceId, label: d.label || `Kamera ${i + 1}` }));
       setKameras(video);
       setAktiveKamera((alt) => (alt && video.some((v) => v.id === alt) ? alt : (video[0]?.id ?? alt)));
     } catch {
@@ -222,7 +226,7 @@ export function KameraAnschluss({
       setLaedt(true);
       try {
         await apiRef.current.freigabeSetzen(true);
-        const gewaehlt = zielKameraId !== undefined ? zielKameraId : aktiveKamera;
+        const gewaehlt = (zielKameraId !== undefined ? zielKameraId : aktiveKamera)?.trim() || "";
         const video = gewaehlt ? { deviceId: { exact: gewaehlt } } : true;
         const stream = await mediaDevices.getUserMedia({ video, audio: false });
         stoppeStream(streamRef.current);
@@ -254,6 +258,20 @@ export function KameraAnschluss({
     await apiRef.current.freigabeSetzen(false).catch(() => {});
     await apiRef.current.filterZuruecksetzen().catch(() => {});
   }, []);
+
+  const loeseInEigenesFenster = useCallback(async () => {
+    // Release the camera before opening the detached window so single-stream webcams stay free.
+    await stoppeKamera();
+    try {
+      await apiRef.current.fensterOeffnen();
+      onAbgeloestRef.current?.();
+    } catch (e) {
+      setFehler({
+        meldung: "Eigenes Kamera-Fenster konnte nicht geöffnet werden.",
+        hinweis: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }, [stoppeKamera]);
 
   const verarbeiteFrame = useCallback(
     async (erzwingen: boolean) => {
@@ -370,9 +388,7 @@ export function KameraAnschluss({
           eigenesFenster
             ? undefined
             : () => {
-                void apiRef.current.fensterOeffnen().catch((e) => {
-                  setHinweis(e instanceof Error ? e.message : String(e));
-                });
+                void loeseInEigenesFenster();
               }
         }
       />

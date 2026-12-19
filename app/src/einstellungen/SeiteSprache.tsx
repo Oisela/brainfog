@@ -289,8 +289,8 @@ export function SeiteSprache({
           if (!lebt) return;
           setKameraListe(
             liste
-              .filter((d) => d.kind === "videoinput")
-              .map((d, i) => ({ id: d.deviceId || `cam-${i + 1}`, label: d.label || `Kamera ${i + 1}` })),
+              .filter((d) => d.kind === "videoinput" && Boolean(d.deviceId?.trim()))
+              .map((d, i) => ({ id: d.deviceId, label: d.label || `Kamera ${i + 1}` })),
           );
         },
         () => {},

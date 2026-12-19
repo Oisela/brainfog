@@ -2409,4 +2409,54 @@ describe("Hans' bar", () => {
       sender.close();
     }
   });
+
+  it("stops the inline camera stream and closes the panel when detaching to a separate window", async () => {
+    const vorher = navigator.mediaDevices;
+    const stopTrack = vi.fn();
+    const stream = new MediaStream();
+    Object.defineProperty(stream, "getTracks", { value: () => [{ stop: stopTrack }] });
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        enumerateDevices: vi.fn(async () => [
+          { deviceId: "cam-usb", kind: "videoinput", label: "USB Whiteboard", groupId: "g1" },
+        ]),
+        getUserMedia: vi.fn(async () => stream),
+      },
+    });
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockImplementation(async (cmd) => {
+      if (cmd === "kamera_kalibrierung_laden") return { profil: null, alle: [] };
+      if (cmd === "kamera_freigabe_setzen") return true;
+      return null;
+    });
+    try {
+      await zeige();
+      const knopf = box.querySelector<HTMLButtonElement>('[data-testid="hans-kamera-knopf"]')!;
+      await act(async () => {
+        knopf.click();
+      });
+      const fach = box.querySelector<HTMLElement>('[data-testid="hans-kamera-fach"]')!;
+      const starten = [...fach.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Kamera starten"),
+      )!;
+      await act(async () => {
+        starten.click();
+      });
+      const eigenesFenster = [...fach.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Eigenes Fenster"),
+      )!;
+      await act(async () => {
+        eigenesFenster.click();
+      });
+
+      expect(stopTrack).toHaveBeenCalledTimes(1);
+      expect(invokeMock).toHaveBeenCalledWith("kamera_fenster_oeffnen");
+      expect(box.querySelector('[data-testid="hans-kamera-fach"]')).toBeNull();
+      expect(knopf.getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      invokeMock.mockImplementation(async () => null);
+      Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: vorher });
+    }
+  });
 });

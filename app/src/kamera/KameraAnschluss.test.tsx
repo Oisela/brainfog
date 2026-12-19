@@ -97,14 +97,24 @@ describe("KameraAnschluss", () => {
     const media = fakeMediaDevices(stream);
     const frameLesen = vi.fn(() => "data:image/jpeg;base64,ROH");
     const onBildGesendet = vi.fn();
+    const reihenfolge: string[] = [];
+    stopTrack.mockImplementation(() => reihenfolge.push("stop"));
+    const apiMitReihenfolge = fakeApi({
+      kalibrierungLaden: api.kalibrierungLaden,
+      fensterOeffnen: vi.fn(async () => {
+        reihenfolge.push("fenster");
+      }),
+    });
+    const onAbgeloest = vi.fn(() => reihenfolge.push("abgeloest"));
 
     await act(async () => {
       root.render(
         <KameraAnschluss
-          api={api}
+          api={apiMitReihenfolge}
           mediaDevices={media}
           frameLesen={frameLesen}
           onBildGesendet={onBildGesendet}
+          onAbgeloest={onAbgeloest}
         />,
       );
     });
@@ -116,7 +126,7 @@ describe("KameraAnschluss", () => {
       starten.click();
     });
 
-    expect(api.freigabeSetzen).toHaveBeenCalledWith(true);
+    expect(apiMitReihenfolge.freigabeSetzen).toHaveBeenCalledWith(true);
     expect(media.getUserMedia).toHaveBeenCalledTimes(1);
 
     const schauen = [...ziel.querySelectorAll("button")].find((b) =>
@@ -126,7 +136,7 @@ describe("KameraAnschluss", () => {
       schauen.click();
     });
 
-    expect(api.frameVerarbeiten).toHaveBeenCalledWith(
+    expect(apiMitReihenfolge.frameVerarbeiten).toHaveBeenCalledWith(
       expect.objectContaining({
         bild_base64: "data:image/jpeg;base64,ROH",
         erzwingen: true,
@@ -148,13 +158,84 @@ describe("KameraAnschluss", () => {
     await act(async () => {
       eigenesFenster.click();
     });
-    expect(api.fensterOeffnen).toHaveBeenCalledTimes(1);
+    expect(apiMitReihenfolge.fensterOeffnen).toHaveBeenCalledTimes(1);
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+    expect(onAbgeloest).toHaveBeenCalledTimes(1);
+    expect(reihenfolge).toEqual(["stop", "fenster", "abgeloest"]);
 
     await act(async () => {
       root.unmount();
     });
     expect(stopTrack).toHaveBeenCalledTimes(1);
     root = createRoot(ziel);
+  });
+
+  it("keeps the panel open with a visible error when opening the detached window fails", async () => {
+    const stopTrack = vi.fn();
+    const stream = new MediaStream();
+    Object.defineProperty(stream, "getTracks", {
+      value: () => [{ stop: stopTrack }],
+    });
+    const api = fakeApi({
+      fensterOeffnen: vi.fn(async () => {
+        throw new Error("Fenster fehlgeschlagen");
+      }),
+    });
+    const media = fakeMediaDevices(stream);
+    const onAbgeloest = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <KameraAnschluss api={api} mediaDevices={media} onAbgeloest={onAbgeloest} />,
+      );
+    });
+    const starten = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Kamera starten"),
+    )!;
+    await act(async () => {
+      starten.click();
+    });
+    const eigenesFenster = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Eigenes Fenster"),
+    )!;
+    await act(async () => {
+      eigenesFenster.click();
+    });
+
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+    expect(onAbgeloest).not.toHaveBeenCalled();
+    const alarm = ziel.querySelector('[role="alert"]');
+    expect(alarm?.textContent).toContain("Fenster fehlgeschlagen");
+  });
+
+  it("does not invent deviceIds or pass exact constraints when enumerateDevices lacks deviceId", async () => {
+    const stream = new MediaStream();
+    Object.defineProperty(stream, "getTracks", {
+      value: () => [{ stop: vi.fn() }],
+    });
+    const api = fakeApi();
+    const media = {
+      enumerateDevices: vi.fn(async () => [
+        { deviceId: "", kind: "videoinput", label: "", groupId: "g1" } as MediaDeviceInfo,
+      ]),
+      getUserMedia: vi.fn(async () => stream),
+    } as unknown as MediaDevices;
+
+    await act(async () => {
+      root.render(<KameraAnschluss api={api} mediaDevices={media} />);
+    });
+
+    const select = ziel.querySelector<HTMLSelectElement>('select[aria-label="Kamera wählen"]')!;
+    expect([...select.options].map((o) => o.value)).toEqual([""]);
+
+    const starten = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Kamera starten"),
+    )!;
+    await act(async () => {
+      starten.click();
+    });
+
+    expect(media.getUserMedia).toHaveBeenCalledWith({ video: true, audio: false });
   });
 
   it("reports camera permission errors via kameraFehlerAusAusnahme", async () => {
