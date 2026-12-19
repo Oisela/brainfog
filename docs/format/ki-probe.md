@@ -141,5 +141,13 @@ Beim Erzeugen wählt er neben der Dauer (`kiprobe::Optionen`, alles optional, oh
 
 Eine zurückgehaltene Prüfung (`unberuehrt`) fließt bei keiner dieser Wahlen in den Auftrag ein; ein Test spielt alle Schwierigkeiten und Themenwahlen durch.
 
+## Ja/Nein-Rubrik und Konsens (0.9, FL10B)
+Reine Auswertung durch Code (`lern_core::rubrik`, Tauri-Befehle `rubrik_bewerten` und `rubrik_konsens`): Ein Prüfer (Mensch oder Modell) liefert nur Ja/Nein je Kriterium, keine freie Note; Punkte, `score`, `erfuellt`, `fehlend`, `konfidenz` und `strittig` rechnet der Kern.
+
+- **Eingabe:** `RubrikPunkt` (`{ id, beschreibung, gewicht }`) und `RubrikUrteil` (`{ id, erfuellt }`). Bei `rubrik_konsens` werden `1..n` Läufe (`durchlaeufe`) über Mehrheit je Kriterium zusammengeführt; ein Patt zählt als nicht erfüllt.
+- **Ausgabe:** `RubrikErgebnis` (`{ score, erreicht, maximal, erfuellt, fehlend }`) bzw. `KonsensErgebnis` (`{ ergebnis, konfidenz, strittig }`). Die ID-Listen folgen der Rubrik-Reihenfolge.
+- **Prüfung:** Leere Rubrik, Gewicht 0, doppelte Rubrik-IDs, leere `durchlaeufe` sowie unbekannte, doppelte oder fehlende Urteil-IDs werden abgewiesen.
+- **Abwärtskompatibilität:** Rein additiv. Bestehende Prüfungsdateien sowie die Ereignisse `probe_korrektur` und `probe_tutor_vorschlag` bleiben unverändert und funktionieren ohne Rubrik wie bisher.
+
 ## Prüfungsbereich in der App
 Reihenfolge: Probeprüfungen (die echten Altprüfungen), KI-Probeprüfungen, einzelne Aufgaben (Mini-Tests), dann „Was kommen könnte“ und „Wo die Punkte liegen“ als kompakte Tabellen. Die Prüfungstermine (Einstellungen) stehen ebenso als Tabelle mit Fach, Termin und Stand („in 12 Tagen“, „heute“, „vorbei“).
