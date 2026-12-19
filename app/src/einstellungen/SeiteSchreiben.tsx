@@ -19,6 +19,7 @@ import {
   type Taste,
 } from "../schreiben/reparatur";
 import { merkeStartStufe, startStufe, STUFEN, type Stufe } from "../schreiben/stufe";
+import { latexApi, latexEinstellung, type CompilerArt, type CompilerStatus } from "../schreiben/latex/api";
 import { Schalter } from "../design/Schalter";
 import { GespeichertMarke, useGespeichert } from "./gespeichert";
 
@@ -32,6 +33,12 @@ const HINWEISE: readonly { id: Hinweis; titel: string }[] = [
 const SCHREIBUNGEN: readonly { id: "ss-nein" | "ss-ja"; titel: string }[] = [
   { id: "ss-nein", titel: "ß" },
   { id: "ss-ja", titel: "ss" },
+];
+
+const COMPILER: readonly { id: CompilerArt | "auto"; titel: string }[] = [
+  { id: "auto", titel: "Automatisch" },
+  { id: "tectonic", titel: "Tectonic (empfohlen)" },
+  { id: "latexmk", titel: "System-TeX (latexmk)" },
 ];
 
 /** The key as the jump key: what it types („§“), else its name („F2“). */
@@ -140,7 +147,64 @@ export function SeiteSchreiben() {
           ))}
         </ul>
       )}
+      <LatexEinstellungen />
     </section>
+  );
+}
+
+/** „LaTeX & Compiler“ (0.9, L3): which compiler builds, auto build, and what the core found. */
+function LatexEinstellungen() {
+  const { melde } = useGespeichert();
+  const [compiler, setCompiler] = useState(latexEinstellung.compiler);
+  const [auto, setAuto] = useState(latexEinstellung.auto);
+  const [status, setStatus] = useState<CompilerStatus | null>(null);
+  useEffect(() => {
+    let weg = false;
+    latexApi
+      .status()
+      .then((s) => !weg && setStatus(s))
+      .catch(() => {});
+    return () => {
+      weg = true;
+    };
+  }, []);
+  const gefunden = status?.aktiv
+    ? `${status.aktiv.art}${status.aktiv.version ? ` ${status.aktiv.version}` : ""} · ${status.aktiv.pfad}`
+    : (status?.hinweis ?? "Kein LaTeX-Compiler gefunden. Installiere Tectonic oder ein System-TeX mit latexmk.");
+  return (
+    <>
+      <h3 id="h-latex">LaTeX & Compiler</h3>
+      <Reihe zeile="latex-compiler" name="Compiler" hilfe="Tectonic lädt fehlende Pakete selbst; System-TeX für Uni-Vorlagen mit besonderen Paketen.">
+        <Wahl
+          name="Compiler"
+          wahl={COMPILER}
+          an={compiler ?? "auto"}
+          onWahl={(c) => {
+            const neu = c === "auto" ? null : c;
+            setCompiler(neu);
+            latexEinstellung.merkeCompiler(neu);
+            melde("latex-compiler");
+          }}
+        />
+      </Reihe>
+      <Reihe zeile="latex-auto" name="Auto-Kompilieren" hilfe="Baut das PDF nach einer kurzen Tipp-Pause und mit Strg+S neu.">
+        <Schalter
+          an={auto}
+          onWechsel={(an) => {
+            setAuto(an);
+            latexEinstellung.merkeAuto(an);
+            melde("latex-auto");
+          }}
+        >
+          {auto ? "An" : "Aus"}
+        </Schalter>
+      </Reihe>
+      <Reihe zeile="latex-gefunden" name="Gefunden" hilfe="Was dieses Gerät zum Bauen hat.">
+        <span className="gedaempft" data-testid="latex-gefunden">
+          {status ? gefunden : "wird geprüft …"}
+        </span>
+      </Reihe>
+    </>
   );
 }
 

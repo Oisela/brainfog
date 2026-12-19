@@ -5,6 +5,8 @@
 //! (`\cite`, `\ref`, `\label`, `\includegraphics`, …) while preserving exact byte and line
 //! offset mappings back to the original `.tex` source.
 
+use super::{Mark, Units};
+
 /// One contiguous 1:1 byte-copied span between `fliesstext` and the original `.tex` source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Segment {
@@ -72,6 +74,47 @@ impl GefiltertesLatex {
         }
         let orig_end = (prev.quell_start + (text_end - prev.text_start)).min(prev.quell_end);
         Some((orig_start, orig_end))
+    }
+
+    /// Maps a byte offset in the original `.tex` into `fliesstext`; `None` inside stripped markup.
+    pub fn text_byte(&self, orig_byte: usize) -> Option<usize> {
+        self.segmente
+            .iter()
+            .find(|s| (s.quell_start..=s.quell_end).contains(&orig_byte))
+            .map(|s| s.text_start + orig_byte - s.quell_start)
+    }
+
+    /// The editor's cursor (UTF-16 in `tex`) in `fliesstext`; inside markup the next prose spot.
+    pub fn cursor_im_text(&self, tex: &str, cursor: Option<u32>) -> Option<u32> {
+        let b = Units::new(tex).byte(cursor?);
+        let t = self
+            .text_byte(b)
+            .or_else(|| {
+                self.segmente
+                    .iter()
+                    .find(|s| s.quell_start >= b)
+                    .map(|s| s.text_start)
+            })
+            .unwrap_or(self.fliesstext.len());
+        Some(Units::new(&self.fliesstext).u16(t))
+    }
+
+    /// Coach marks found on `fliesstext`, moved onto `tex` (UTF-16 like every mark); a mark
+    /// across stripped markup is dropped, so a fix can never corrupt the source.
+    pub fn marken_auf_quelle(&self, tex: &str, marken: Vec<Mark>) -> Vec<Mark> {
+        let (ut, uq) = (Units::new(&self.fliesstext), Units::new(tex));
+        marken
+            .into_iter()
+            .filter_map(|mut m| {
+                let (a, e) = self.original_spanne(ut.byte(m.start), ut.byte(m.end))?;
+                m.start = uq.u16(a);
+                m.end = uq.u16(e);
+                if let Some(n) = m.nach {
+                    m.nach = Some(uq.u16(self.original_byte(ut.byte(n))?));
+                }
+                Some(m)
+            })
+            .collect()
     }
 
     /// Converts a byte offset in the original `.tex` source into 1-based `(line, byte_column)`.
@@ -806,5 +849,43 @@ Nachspann wird ignoriert.
             .original_spanne(u_d.byte(ms_d[0].start), u_d.byte(ms_d[0].end))
             .unwrap();
         assert_eq!(&tex_d[s..e], "Stopuhr");
+    }
+
+    #[test]
+    fn coach_marks_on_prose_land_on_the_tex_source_and_skip_markup() {
+        use crate::schreiben::{marks, words, Findings, Verdicts};
+
+        let tex = "\\documentclass{article}\n\\begin{document}\nDie Stopuhr läuft $x^2$ und \\cite{a} weiter.\n\\end{document}\n";
+        let res = latex_bereinigen(tex);
+        let mut verdicts: Verdicts = words(&res.fliesstext)
+            .into_iter()
+            .map(|w| (w.word.clone(), w.word))
+            .collect();
+        verdicts.insert("Stopuhr".into(), "Stoppuhr".into());
+        // A cursor in the `.tex` maps into the prose (UTF-16, as the editor counts).
+        let cursor_tex = Units::new(tex).u16(tex.find("weiter").unwrap());
+        let cursor = res.cursor_im_text(tex, Some(cursor_tex));
+        assert_eq!(
+            cursor,
+            Some(Units::new(&res.fliesstext).u16(res.fliesstext.find("weiter").unwrap()))
+        );
+        let ms = res.marken_auf_quelle(
+            tex,
+            marks(&res.fliesstext, &verdicts, &Findings::new(), None, true),
+        );
+        assert_eq!(ms.len(), 1, "{ms:?}");
+        let u = Units::new(tex);
+        assert_eq!(&tex[u.byte(ms[0].start)..u.byte(ms[0].end)], "Stopuhr");
+        // A mark across stripped markup (placeholder of `\cite`) is dropped, never shifted.
+        let quer = Mark {
+            start: 0,
+            end: res.fliesstext.encode_utf16().count() as u32,
+            word: res.fliesstext.clone(),
+            art: crate::schreiben::Art::Zeichen,
+            frage: String::new(),
+            right: String::new(),
+            nach: None,
+        };
+        assert!(res.marken_auf_quelle(tex, vec![quer]).is_empty());
     }
 }

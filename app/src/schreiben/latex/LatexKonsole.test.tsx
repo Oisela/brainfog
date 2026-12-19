@@ -1,0 +1,65 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LogMeldung } from "./api";
+import { LatexKonsole } from "./LatexKonsole";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let el: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  el = document.createElement("div");
+  document.body.append(el);
+  root = createRoot(el);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  el.remove();
+});
+
+const MELDUNGEN: LogMeldung[] = [
+  { schwere: "fehler", datei: "main.tex", zeile: 12, text: "Missing } inserted." },
+  { schwere: "warnung", datei: "main.tex", zeile: 3, text: "Overfull \\hbox" },
+  { schwere: "warnung", datei: null, zeile: null, text: "Label(s) may have changed." },
+];
+
+function knopf(text: string) {
+  return [...el.querySelectorAll("button")].find((b) => b.textContent?.includes(text)) as HTMLButtonElement | undefined;
+}
+
+describe("LatexKonsole", () => {
+  it("counts errors and warnings in the badge and toggles", async () => {
+    const umschalten = vi.fn();
+    await act(async () => root.render(<LatexKonsole meldungen={MELDUNGEN} offen={false} onUmschalten={umschalten} onSpringe={() => {}} onTutor={() => {}} />));
+    const badge = knopf("1 Fehler")!;
+    expect(badge.textContent).toBe("1 Fehler · 2 Warnungen");
+    expect(badge.getAttribute("aria-expanded")).toBe("false");
+    expect(el.querySelector("li")).toBeNull();
+    await act(async () => badge.click());
+    expect(umschalten).toHaveBeenCalled();
+  });
+
+  it("jumps to the exact line and asks the tutor only for errors", async () => {
+    const springe = vi.fn();
+    const tutor = vi.fn();
+    await act(async () => root.render(<LatexKonsole meldungen={MELDUNGEN} offen onUmschalten={() => {}} onSpringe={springe} onTutor={tutor} rohLog="! Missing } inserted." />));
+    expect(el.querySelectorAll("li")).toHaveLength(3);
+    await act(async () => knopf("Zeile 12")!.click());
+    expect(springe).toHaveBeenCalledWith(MELDUNGEN[0]);
+    const fragen = [...el.querySelectorAll("button")].filter((b) => b.textContent === "Fehler an Tutor fragen");
+    expect(fragen).toHaveLength(1);
+    await act(async () => fragen[0].click());
+    expect(tutor).toHaveBeenCalledWith(MELDUNGEN[0]);
+    // A message without a line has nothing to jump to.
+    expect(knopf("Label(s) may have changed.")).toBeUndefined();
+    expect(el.textContent).toContain("Rohes Log");
+  });
+
+  it("says when the build left nothing to report", async () => {
+    await act(async () => root.render(<LatexKonsole meldungen={[]} offen onUmschalten={() => {}} onSpringe={() => {}} onTutor={() => {}} />));
+    expect(knopf("0 Fehler")!.textContent).toBe("0 Fehler · 0 Warnungen");
+    expect(el.textContent).toContain("Keine Meldungen");
+  });
+});

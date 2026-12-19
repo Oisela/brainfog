@@ -5,7 +5,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { invoke } from "@tauri-apps/api/core";
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async (befehl: string) => (befehl === "schreiben_eigene_woerter" ? ["Stoppuhr", "Zeitmessung"] : null)),
+  invoke: vi.fn(async (befehl: string) =>
+    befehl === "schreiben_eigene_woerter"
+      ? ["Stoppuhr", "Zeitmessung"]
+      : befehl === "latex_compiler_status"
+        ? { aktiv: { art: "tectonic", pfad: "/usr/bin/tectonic", version: "0.15.0" }, hinweis: null }
+        : null,
+  ),
 }));
 import { hinweisStufe, jaTaste, neinTaste, schweizerSs, sprungTaste, woerterKi } from "../schreiben/reparatur";
 import { startStufe } from "../schreiben/stufe";
@@ -49,6 +55,17 @@ const taste = (code: string, key: string, mehr: KeyboardEventInit = {}) =>
   });
 
 describe("Einstellungen › Schreiben", () => {
+  it("LaTeX & Compiler: shows what was found and stores compiler and auto build (L3)", async () => {
+    expect(per("latex-gefunden")!.textContent).toBe("tectonic 0.15.0 · /usr/bin/tectonic");
+    expect(knopf("Automatisch", "Compiler").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => knopf("System-TeX (latexmk)", "Compiler").click());
+    expect(localStorage.getItem("lern.latex.compiler")).toBe("latexmk");
+    const auto = [...wurzel.querySelectorAll<HTMLButtonElement>("[role=switch]")].at(-1)!;
+    expect(auto.getAttribute("aria-checked")).toBe("true");
+    await act(async () => auto.click());
+    expect(localStorage.getItem("lern.latex.auto")).toBe("aus");
+  });
+
   it("shows the defaults: §, grob, Wörter, ß", () => {
     expect(per("sprungtaste")!.textContent).toBe("§");
     expect(knopf("grob", "Hinweis beim Sprung").getAttribute("aria-pressed")).toBe("true");

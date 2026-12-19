@@ -343,3 +343,179 @@
 .latex-platz-kopf {
   cursor: grab;
 }
+
+/* The workspace of Dateien (L3): head, source | PDF, coach line; fills the explorer's right side. */
+.latex-flaeche {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--paper);
+}
+
+.latex-flaeche-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s3);
+  border-bottom: 1px solid var(--rule);
+}
+
+.latex-stand[data-stand="ok"] {
+  color: var(--ok);
+}
+
+.latex-stand[data-stand="fehler"] {
+  color: var(--bad);
+}
+
+.latex-flaeche-teile {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.latex-flaeche-teile > .latex-links,
+.latex-flaeche-teile > .latex-vorschau {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.latex-flaeche-teile > [hidden] {
+  display: none;
+}
+
+.latex-flaeche-teile > .latex-gliederung {
+  flex: 0 0 auto;
+  width: min(14rem, 30%);
+  margin: 0;
+  padding: var(--s2);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  border-right: 1px solid var(--rule);
+}
+
+.latex-flaeche .latex-vorschau {
+  position: relative;
+}
+
+/* Old PDF stays; the loading line and "Stand veraltet" sit quietly above it. */
+.latex-laedt {
+  position: absolute;
+  top: var(--s2);
+  right: var(--s4);
+  z-index: var(--z-inhalt);
+  margin: 0;
+  padding: var(--s1) var(--s2);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  color: var(--muted);
+}
+
+.latex-kein-compiler {
+  max-width: var(--zeile-max);
+  margin: var(--s6);
+  padding: var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.latex-hinweis {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0;
+  padding: var(--s1) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  background: var(--faint);
+}
+
+.latex-konsole {
+  border-top: 1px solid var(--rule);
+}
+
+.latex-konsole-badge {
+  min-height: var(--knopf-h-klein);
+  margin: var(--s1) var(--s3);
+  font-size: var(--t-xs);
+}
+
+.latex-konsole-badge[data-fehler] {
+  color: var(--bad);
+}
+
+.latex-konsole-inhalt {
+  max-height: 30vh;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 0 var(--s3) var(--s2);
+}
+
+.latex-log {
+  max-height: 20vh;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  white-space: pre-wrap;
+}
+
+.latex-coach {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.latex-neu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.latex-neu fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+}
+
+.latex-neu-vorlage {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+}
+
+.latex-neu-knoepfe {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin: 0;
+}
+
+.latex-leer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s4);
+}
+
+/* In Dateien it fills the right side like a PDF and scrolls inside its parts. */
+.explorer-inhalt:has(> .latex-flaeche) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.explorer-inhalt > .latex-flaeche {
+  flex: 1;
+  height: auto;
+}

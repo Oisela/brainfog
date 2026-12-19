@@ -15,6 +15,8 @@ interface Optionen {
   meldeWortVorschlag?: Parameters<typeof coach>[6];
   /** Called once when he turns the quick stage on (SW2 log line). */
   onSchnellAn?: () => void;
+  /** A `.tex` source: marks and the count only on its prose (L3). */
+  latex?: boolean;
 }
 
 /**
@@ -22,7 +24,7 @@ interface Optionen {
  * extensions and the word count. One coach per text; it keeps its stage itself, so changing it
  * never rebuilds the editor.
  */
-export function useCoach({ meldeFehler, meldeWortVorschlag, onSchnellAn }: Optionen = {}) {
+export function useCoach({ meldeFehler, meldeWortVorschlag, onSchnellAn, latex = false }: Optionen = {}) {
   const [text, setText] = useState<string | null>(null);
   const [zaehlung, setZaehlung] = useState<SchreibZaehlung | null>(null);
   const [stufe, setStufe] = useState<Stufe>(startStufe);
@@ -32,7 +34,7 @@ export function useCoach({ meldeFehler, meldeWortVorschlag, onSchnellAn }: Optio
   const [wort, setWort] = useState<string | null>(null);
   const [wortFehler, setWortFehler] = useState<string | null>(null);
   const [steuerung] = useState<CoachSteuerung>(() =>
-    coach(stufe, setMarken, setKi, setUeber, meldeFehler, setWort, meldeWortVorschlag, setWortFehler),
+    coach(stufe, setMarken, setKi, setUeber, meldeFehler, setWort, meldeWortVorschlag, setWortFehler, latex),
   );
   const erweiterungen = useMemo<Extension[]>(() => [textMelder(setText), steuerung.erweiterung], [steuerung]);
 
@@ -40,7 +42,7 @@ export function useCoach({ meldeFehler, meldeWortVorschlag, onSchnellAn }: Optio
     if (text === null) return;
     let lebt = true;
     const uhr = setTimeout(() => {
-      schreibenZaehlen(text).then(
+      schreibenZaehlen(text, latex).then(
         (z) => lebt && setZaehlung(z),
         // Without a count the line simply shows none; writing goes on.
         () => lebt && setZaehlung(null),

@@ -10,9 +10,9 @@ import type { SchreibUebWort } from "../../../typen/SchreibUebWort";
 
 export type { SchreibZaehlung };
 
-/** Words of the text, also without the references section; counted in the core (0.8.30, K1). */
-export function schreibenZaehlen(text: string): Promise<SchreibZaehlung> {
-  return invoke<SchreibZaehlung>("schreiben_zaehlen", { text });
+/** Words of the text, also without the references section; counted in the core (0.8.30, K1). `latex`: only the prose of a `.tex` source counts. */
+export function schreibenZaehlen(text: string, latex = false): Promise<SchreibZaehlung> {
+  return invoke<SchreibZaehlung>("schreiben_zaehlen", { text, ...(latex && { latex }) });
 }
 
 export type { SchreibMarke };
@@ -25,15 +25,19 @@ export interface SchreibMarken {
   fehler: string | null;
 }
 
-/** `cursor`: the word being written is not judged or marked; `null` checks everything (confirming). */
+/**
+ * `cursor`: the word being written is not judged or marked; `null` checks everything (confirming).
+ * `latex`: the core checks only the prose of a `.tex` source (L1 filter), marks land on the source.
+ */
 export function schreibenMarken(
   text: string,
   cursor: number | null,
   idle: boolean,
   ss: boolean,
   saetze = false,
+  latex = false,
 ): Promise<SchreibMarken> {
-  return invoke<SchreibMarken>("schreiben_marken", { text, cursor, idle, ss, saetze });
+  return invoke<SchreibMarken>("schreiben_marken", { text, cursor, idle, ss, saetze, ...(latex && { latex }) });
 }
 
 /** What one round of AI work did; `gefragt` 0 means nothing is left to ask. Never rejects for a missing connection: `fehler` says why. */
@@ -51,8 +55,9 @@ export function schreibenKi(
   saetze: boolean,
   woerter: boolean,
   schnell = false,
+  latex = false,
 ): Promise<KiStand> {
-  return invoke<KiStand>("schreiben_ki", { text, cursor, idle, saetze, woerter, schnell });
+  return invoke<KiStand>("schreiben_ki", { text, cursor, idle, saetze, woerter, schnell, ...(latex && { latex }) });
 }
 
 /** The own words of this vault, sorted. */

@@ -1,0 +1,402 @@
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { EditorView } from "@codemirror/view";
+import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
+import { notizSpeicher, type NotizSpeicher } from "../../ansichten/notiz-speicher";
+import { legeVor, oeffneTutorLeiste } from "../../tutor/anfrage";
+import { CoachZeile } from "../CoachZeile";
+import { useSchreibRand, type SchreibText } from "../useSchreibRand";
+import { latexApi, latexEinstellung, type KompilierErgebnis, type LatexApi, type LatexProjekt, type LogMeldung } from "./api";
+import { LatexQuelle } from "./LatexArbeitsplatz";
+import { LatexKonsole } from "./LatexKonsole";
+import "../schreiben.css";
+import "./latex.css";
+
+/** Typing pause before the automatic build. */
+export const AUTO_MS = 1500;
+/** A build shorter than this shows no loading line. */
+const LADE_MS = 200;
+// shortcut: a page not drawn yet counts as A4; other formats jump a little off until it is drawn.
+const A4_PT = { b: 595.28, h: 841.89 };
+
+type Stand = "bereit" | "laeuft" | "ok" | "fehler";
+type Ansicht = "editor" | "split" | "pdf";
+
+interface Props {
+  /** The `.tex` file (absolute path); the core finds its project and main file. */
+  pfad: string;
+  /** Writes the editor's text into the opened file; `vorher` is the text last read or written. */
+  speichern: (vorher: string, text: string) => Promise<void>;
+  /** The text for the coach's assignment (the file's fixed ID); without one only marks and count. */
+  text?: SchreibText;
+  /** A file appeared in the project folder (the exported PDF): the tree reads it in. */
+  onDateienNeu?: () => void;
+  latex?: LatexApi;
+}
+
+const ohnePunkt = (d: string) => d.replace(/^\.\//, "");
+const stamm = (d: string) => d.replace(/^.*\//, "").replace(/\.tex$/i, "");
+const pdfPt = (blatt: Element | null | undefined) => {
+  const r = blatt?.getBoundingClientRect();
+  if (!blatt || !r?.width) return A4_PT;
+  const s = skala(blatt as HTMLElement);
+  return { b: r.width / s, h: r.height / s };
+};
+// pdf.js draws a page at `--scale-factor` CSS pixels per PDF point.
+const skala = (blatt: HTMLElement) => Number(blatt.style.getPropertyValue("--scale-factor")) || blatt.getBoundingClientRect().width / A4_PT.b || 1;
+
+function badgeText(stand: Stand, e: KompilierErgebnis | null) {
+  if (stand === "laeuft") return "Kompiliert …";
+  if (stand === "ok" && e) return `OK · ${(e.dauer_ms / 1000).toFixed(1).replace(".", ",")} s`;
+  if (stand === "fehler") return e?.fehler_anzahl ? `${e.fehler_anzahl} Fehler` : "Fehler";
+  return "Bereit";
+}
+
+function useSchmal() {
+  const abfrage = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 800px)") : null;
+  const [schmal, setSchmal] = useState(Boolean(abfrage?.matches));
+  useEffect(() => {
+    if (!abfrage) return;
+    const h = () => setSchmal(abfrage.matches);
+    abfrage.addEventListener("change", h);
+    return () => abfrage.removeEventListener("change", h);
+  }, []);
+  return schmal;
+}
+
+/**
+ * The LaTeX workspace of Dateien (0.9, L3): source and live PDF side by side, auto build after a
+ * pause, SyncTeX both ways, the compiler's console and the writing coach on the prose only.
+ */
+export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex = latexApi }: Props) {
+  const [projekt, setProjekt] = useState<LatexProjekt | null>(null);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [haupt, setHaupt] = useState<string | null>(null);
+  const [stand, setStand] = useState<Stand>("bereit");
+  const [ergebnis, setErgebnis] = useState<KompilierErgebnis | null>(null);
+  const [langsam, setLangsam] = useState(false);
+  const [pdfNr, setPdfNr] = useState(0);
+  const [sprung, setSprung] = useState<PdfSprung | null>(null);
+  const [konsole, setKonsole] = useState(false);
+  const [gliederung, setGliederung] = useState(true);
+  const [ansicht, setAnsicht] = useState<Ansicht>("split");
+  const [auto, setAuto] = useState(latexEinstellung.auto);
+  const [hinweis, setHinweis] = useState<string | null>(null);
+  const [speicherFehler, setSpeicherFehler] = useState<string | null>(null);
+  const schmal = useSchmal();
+  const wurzel = useRef<HTMLDivElement>(null);
+  const flaeche = useRef<HTMLDivElement>(null);
+  const textRef = useRef("");
+  const hauptRef = useRef<string | null>(null);
+  hauptRef.current = haupt;
+  const speicher = useRef<NotizSpeicher | null>(null);
+  const lauf = useRef(0);
+  const autoUhr = useRef(0);
+  const lebt = useRef(true);
+  const { coach, randTeil, zeile: randZeile } = useSchreibRand(text ?? { id: pfad, titel: stamm(pfad) }, undefined, true);
+
+  useEffect(() => {
+    lebt.current = true;
+    let bekannt = "";
+    latex.laden(pfad).then(
+      (p) => {
+        if (!lebt.current) return;
+        bekannt = textRef.current = p.inhalt;
+        speicher.current = notizSpeicher(
+          async (neu) => {
+            await speichern(bekannt, neu);
+            bekannt = neu;
+          },
+          { anfang: p.inhalt, onZustand: (z, f) => lebt.current && setSpeicherFehler(z === "fehler" ? (f ?? "Speichern fehlgeschlagen.") : null) },
+        );
+        hauptRef.current = p.hauptdatei;
+        setHaupt(p.hauptdatei);
+        setProjekt(p);
+        // An earlier build shows at once; without one it builds once now.
+        if (p.pdf_pfad) setPdfNr(1);
+        else void kompiliere();
+      },
+      (e) => lebt.current && setLadeFehler(String(e)),
+    );
+    return () => {
+      lebt.current = false;
+      clearTimeout(autoUhr.current);
+      // Leaving the file must not lose what was typed during the pause.
+      void speicher.current?.sofort();
+    };
+  }, [pfad]);
+
+  async function kompiliere() {
+    const nr = ++lauf.current;
+    clearTimeout(autoUhr.current);
+    setStand("laeuft");
+    const uhr = window.setTimeout(() => setLangsam(true), LADE_MS);
+    try {
+      await speicher.current?.sofort();
+      const e = await latex.kompilieren(pfad, hauptRef.current);
+      if (!lebt.current || nr !== lauf.current) return;
+      setErgebnis(e);
+      setStand(e.ok ? "ok" : "fehler");
+      if (e.pdf_pfad && !e.pdf_veraltet) setPdfNr((n) => n + 1);
+      if (e.fehler_anzahl > 0) setKonsole(true);
+      // Outline and file list as saved now; the editor keeps its own text.
+      latex.laden(pfad).then((p) => lebt.current && setProjekt(p), () => {});
+    } catch (f) {
+      if (!lebt.current || nr !== lauf.current) return;
+      setStand("fehler");
+      setErgebnis(null);
+      setHinweis(String(f));
+    } finally {
+      clearTimeout(uhr);
+      if (nr === lauf.current) setLangsam(false);
+    }
+  }
+  const kompiliereRef = useRef(kompiliere);
+  kompiliereRef.current = kompiliere;
+
+  function aendern(neu: string) {
+    textRef.current = neu;
+    speicher.current?.aendern(neu);
+    clearTimeout(autoUhr.current);
+    if (auto) autoUhr.current = window.setTimeout(() => void kompiliereRef.current(), AUTO_MS);
+  }
+
+  const view = () => {
+    const cm = wurzel.current?.querySelector<HTMLElement>(".cm-editor");
+    return cm ? EditorView.findFromDOM(cm) : null;
+  };
+
+  /** Goes to `zeile` of `datei` in the editor; another file of the project only gets named. */
+  function springeZu(datei: string | null, zeile: number) {
+    // shortcut: a place in another file of the project is named, not opened; open it in the tree.
+    if (datei && projekt && ohnePunkt(datei) !== projekt.aktive_datei) {
+      setHinweis(`Die Stelle liegt in ${ohnePunkt(datei)}, Zeile ${zeile}.`);
+      return;
+    }
+    const v = view();
+    if (!v) return;
+    if (ansicht === "pdf") setAnsicht(schmal ? "editor" : "split");
+    const line = v.state.doc.line(Math.max(1, Math.min(zeile, v.state.doc.lines)));
+    v.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "center" }) });
+    v.focus();
+  }
+
+  async function vorwaerts() {
+    const v = view();
+    if (!v || !projekt) return;
+    const zeile = v.state.doc.lineAt(v.state.selection.main.head).number;
+    try {
+      const s = await latex.vorwaerts(pfad, hauptRef.current, projekt.aktive_datei, zeile);
+      if (!s) return setHinweis("Zu dieser Zeile gibt es im PDF keine Stelle (erst kompilieren).");
+      const p = pdfPt(flaeche.current?.querySelector(`.pdf-blatt[data-seite="${s.seite}"]`));
+      setSprung({ seite: s.seite, nr: Date.now(), markiere: { bereich: { x: s.x / p.b, y: s.y / p.h, b: s.w / p.b, h: s.h / p.h } } });
+      if (ansicht === "editor") setAnsicht(schmal ? "pdf" : "split");
+    } catch (f) {
+      setHinweis(String(f));
+    }
+  }
+
+  async function rueckwaerts(e: MouseEvent) {
+    if (e.type === "click" && !(e.ctrlKey || e.metaKey)) return;
+    const blatt = (e.target as HTMLElement).closest<HTMLElement>(".pdf-blatt");
+    if (!blatt) return;
+    const r = blatt.getBoundingClientRect();
+    const s = skala(blatt);
+    try {
+      const q = await latex.rueckwaerts(pfad, hauptRef.current, Number(blatt.dataset.seite), (e.clientX - r.left) / s, (e.clientY - r.top) / s);
+      if (q) springeZu(q.datei, q.zeile);
+      else setHinweis("Zu dieser Stelle im PDF gibt es keine Zeile im Quelltext.");
+    } catch (f) {
+      setHinweis(String(f));
+    }
+  }
+
+  function frageTutor(m: LogMeldung) {
+    const zeilen = textRef.current.split("\n");
+    const z = m.zeile ?? 1;
+    const von = Math.max(0, z - 6);
+    const ausschnitt = zeilen
+      .slice(von, z + 4)
+      .map((t, i) => `${von + i + 1}: ${t}`)
+      .join("\n");
+    // Only into the tutor's field: he sends it himself, and nothing in the text changes.
+    oeffneTutorLeiste();
+    legeVor(
+      `Mein LaTeX kompiliert nicht. Fehler in ${m.datei ?? projekt?.aktive_datei ?? "main.tex"}, Zeile ${z}: ${m.text}\n\nAusschnitt aus ${projekt?.aktive_datei ?? ""}:\n${ausschnitt}\n\nWas bedeutet der Fehler, und wie behebe ich ihn selbst?`,
+    );
+  }
+
+  async function exportiere() {
+    if (!projekt) return;
+    // From the path as opened, not the core's canonical folder (`\\?\C:\…` on Windows takes no `/`).
+    const ordner = pfad.endsWith(projekt.aktive_datei) ? pfad.slice(0, -projekt.aktive_datei.length - 1) : projekt.projekt_ordner;
+    const ziel = `${ordner}/${stamm(hauptRef.current ?? projekt.hauptdatei)}.pdf`;
+    try {
+      const r = await latex.exportieren(pfad, hauptRef.current, ziel);
+      setHinweis(`PDF gespeichert: ${r.pfad.replace(/^.*\//, "")}`);
+      onDateienNeu?.();
+    } catch (f) {
+      setHinweis(String(f));
+    }
+  }
+
+  function taste(e: KeyboardEvent) {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const k = e.key.toLowerCase();
+    if (k === "enter" || (k === "s" && auto)) void kompiliere();
+    else if (k === "s") void speicher.current?.sofort();
+    else if (k === "j") void vorwaerts();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  if (ladeFehler) {
+    return (
+      <div className="explorer-leer" role="alert">
+        <p className="fehler">Das LaTeX-Projekt lässt sich nicht öffnen: {ladeFehler}</p>
+      </div>
+    );
+  }
+  if (!projekt) return null;
+
+  const zeige: Ansicht = schmal && ansicht === "split" ? "editor" : ansicht;
+  const texDateien = projekt.dateien.filter((d) => /\.tex$/i.test(d));
+  const keinCompiler = ergebnis?.status === "kein_compiler";
+  const ansichten: [Ansicht, string][] = schmal
+    ? [
+        ["editor", "Editor"],
+        ["pdf", "PDF"],
+      ]
+    : [
+        ["editor", "Editor"],
+        ["split", "Split"],
+        ["pdf", "PDF"],
+      ];
+
+  return (
+    <div className="latex-flaeche" ref={wurzel} onKeyDownCapture={taste} role="region" aria-label={`LaTeX ${projekt.aktive_datei}`}>
+      <header className="latex-flaeche-kopf">
+        <span className="latex-platz-titel">{projekt.aktive_datei}</span>
+        <label className="klein">
+          Hauptdatei{" "}
+          <select aria-label="Hauptdatei" value={haupt ?? ""} onChange={(e) => setHaupt(e.target.value)}>
+            {texDateien.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" className="primaer" title="Strg+Enter" onClick={() => void kompiliere()} disabled={stand === "laeuft"}>
+          Kompilieren
+        </button>
+        <span className="status latex-stand" data-testid="latex-stand" data-stand={stand}>
+          {badgeText(stand, ergebnis)}
+        </span>
+        <button
+          type="button"
+          aria-pressed={auto}
+          title="Nach einer Tipp-Pause und mit Strg+S neu bauen"
+          onClick={() => {
+            latexEinstellung.merkeAuto(!auto);
+            setAuto(!auto);
+          }}
+        >
+          Auto-Kompilieren {auto ? "an" : "aus"}
+        </button>
+        <span className="auswahl" role="group" aria-label="Ansicht">
+          {ansichten.map(([a, name]) => (
+            <button key={a} type="button" aria-pressed={zeige === a} onClick={() => setAnsicht(a)}>
+              {name}
+            </button>
+          ))}
+        </span>
+        <button type="button" title="Strg+J" onClick={() => void vorwaerts()}>
+          → PDF
+        </button>
+        <button type="button" aria-pressed={gliederung} onClick={() => setGliederung(!gliederung)}>
+          Gliederung
+        </button>
+        <button type="button" onClick={() => void exportiere()} disabled={pdfNr === 0}>
+          PDF exportieren
+        </button>
+      </header>
+      {(hinweis || speicherFehler) && (
+        <p className="latex-hinweis klein" role="status">
+          {speicherFehler ? `Nicht gespeichert: ${speicherFehler}` : hinweis}
+          <button type="button" className="verweis" onClick={() => (setHinweis(null), setSpeicherFehler(null))}>
+            Schließen
+          </button>
+        </p>
+      )}
+      <div className="latex-flaeche-teile" data-ansicht={zeige}>
+        {gliederung && (
+          <aside className="latex-gliederung" aria-label="Gliederung">
+            {projekt.gliederung.length === 0 ? (
+              <p className="gedaempft klein">Keine Abschnitte.</p>
+            ) : (
+              <ul>
+                {projekt.gliederung.map((g) => (
+                  <li key={`${g.zeile}-${g.titel}`} className={g.ebene > 1 ? "sub" : undefined}>
+                    <button type="button" className="latex-baum-datei" onClick={() => springeZu(null, g.zeile)}>
+                      {g.titel} <span className="gedaempft">Z.{g.zeile}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </aside>
+        )}
+        <div className="latex-links" hidden={zeige === "pdf"}>
+          <LatexQuelle key={pfad} quelle={projekt.inhalt} aendern={aendern} erweiterungen={coach.erweiterungen} />
+          <LatexKonsole
+            meldungen={ergebnis?.meldungen ?? []}
+            offen={konsole}
+            onUmschalten={() => setKonsole(!konsole)}
+            onSpringe={(m) => m.zeile !== null && springeZu(m.datei, m.zeile)}
+            onTutor={frageTutor}
+            rohLog={ergebnis?.roh_log}
+          />
+        </div>
+        <div className="latex-vorschau mit-viewer" ref={flaeche} hidden={zeige === "editor"} onDoubleClick={(e) => void rueckwaerts(e)} onClick={(e) => void rueckwaerts(e)}>
+          {keinCompiler ? (
+            <div className="latex-kein-compiler" role="alert">
+              <p>
+                <strong>Kein LaTeX-Compiler gefunden.</strong>
+              </p>
+              <p className="klein">
+                Installiere Tectonic (empfohlen, lädt fehlende Pakete selbst) oder ein System-TeX mit latexmk/pdflatex und kompiliere dann erneut.
+              </p>
+              {ergebnis?.hinweis && <p className="klein gedaempft">{ergebnis.hinweis}</p>}
+              <button type="button" onClick={() => void kompiliere()}>
+                Erneut prüfen
+              </button>
+            </div>
+          ) : pdfNr > 0 ? (
+            <PdfFenster
+              key={pdfNr}
+              datei={`${projekt.projekt_ordner}/${stamm(haupt ?? projekt.hauptdatei)}.pdf`}
+              seite={1}
+              sprung={sprung}
+              lesen={() => latex.pdfLesen(pfad, hauptRef.current)}
+              onFehler={setHinweis}
+              melden={false}
+            />
+          ) : (
+            <p className="gedaempft explorer-leer">{stand === "laeuft" ? "" : "Noch kein PDF. Strg+Enter kompiliert."}</p>
+          )}
+          {stand === "laeuft" && langsam && <p className="latex-laedt klein">Kompiliert {haupt} …</p>}
+          {stand !== "laeuft" && ergebnis?.pdf_veraltet && <p className="latex-laedt klein">Stand veraltet</p>}
+        </div>
+      </div>
+      <div className="latex-coach">
+        {randTeil}
+        <CoachZeile
+          {...coach.zeile}
+          {...randZeile}
+          onUeberdenken={text ? () => void (speicher.current?.sofort() ?? Promise.resolve()).then(() => coach.steuerung.ueberdenke(text.id)) : undefined}
+        />
+      </div>
+    </div>
+  );
+}

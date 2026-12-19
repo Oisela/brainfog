@@ -2670,6 +2670,7 @@ pub fn run() {
             latex::latex_projekt_laden,
             latex::latex_kompilieren,
             latex::latex_pdf_exportieren,
+            latex::latex_pdf_lesen,
             latex::latex_synctex_vorwaerts,
             latex::latex_synctex_rueckwaerts
         ]))
