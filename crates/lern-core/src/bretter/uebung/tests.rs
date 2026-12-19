@@ -5451,3 +5451,154 @@ fn concurrent_exercise_transitions_do_not_duplicate_events() {
         );
     }
 }
+
+#[test]
+fn backward_fading_persists_on_vault_sheet_and_progresses_across_exercises() {
+    use crate::gehirn::AusblendStufe::*;
+    let (_d, _dr, v, blatt) = vault();
+    let fach = crate::objekte::create(&v, crate::objekte::Typ::Fach, "T3", None).unwrap();
+    let thema = crate::objekte::create(&v, crate::objekte::Typ::Thema, "Entropie", fach.id())
+        .unwrap()
+        .id()
+        .unwrap()
+        .to_string();
+    let mut w = wunsch(&blatt, true, false);
+    w.cortex = None;
+
+    let schritt_verdeckt = |brett: &str| {
+        let s = blatt::zum_brett(&v, brett).unwrap().unwrap();
+        s.abschnitte
+            .iter()
+            .filter(|a| {
+                a.art == crate::loesungsblatt::AbschnittArt::Schritt
+                    && a.aufgabe.as_deref() == Some("1")
+                    && a.teil.as_deref() == Some("a")
+            })
+            .flat_map(|a| &a.zeilen)
+            .map(|z| z.verdeckt)
+            .collect::<Vec<_>>()
+    };
+
+    // Without a topic, legacy prepared sheets stay completely covered and carry no fading stage.
+    let ohne_thema = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+    let b0 = beginne(&v, &w, &ohne_thema, um()).unwrap();
+    assert_eq!(
+        plan::stand(&v, &b0.kopf.id)
+            .unwrap()
+            .unwrap()
+            .ausblend_stufe,
+        None
+    );
+    assert_eq!(schritt_verdeckt(&b0.kopf.id), vec![true, true, true, true]);
+
+    // First exercise with a new topic: VollBeispiel (all step lines open, no false `allein` on Weiter).
+    let mit_thema = plan_fuer(
+        &v,
+        &w,
+        &format!("Thema: {thema}\n{}", loesung::tests::ANTWORT),
+    )
+    .unwrap();
+    let b1 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    assert_eq!(
+        plan::stand(&v, &b1.kopf.id)
+            .unwrap()
+            .unwrap()
+            .ausblend_stufe,
+        Some(VollBeispiel)
+    );
+    assert_eq!(
+        schritt_verdeckt(&b1.kopf.id),
+        vec![false, false, false, false]
+    );
+    // Enter part 1a and mark it read/finished: must log wb_ansatz `gezeigt` so it counts as `mit_hilfe`.
+    weiter(&v, &b1.kopf.id, um()).unwrap();
+    weiter(&v, &b1.kopf.id, um()).unwrap();
+    let log1 = protokoll::lesen(&v, Some(&b1.kopf.id)).unwrap();
+    let a1 = log1.iter().find(|e| e["art"] == "wb_ansatz").unwrap();
+    assert_eq!(a1["urteil"], json!("gezeigt"));
+
+    // Second exercise after 1 worked attempt with help: LetzterSchrittFehlt (only last line covered).
+    let b2 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    assert_eq!(
+        plan::stand(&v, &b2.kopf.id)
+            .unwrap()
+            .unwrap()
+            .ausblend_stufe,
+        Some(LetzterSchrittFehlt)
+    );
+    assert_eq!(
+        schritt_verdeckt(&b2.kopf.id),
+        vec![false, false, false, true]
+    );
+    // With step lines already open, Weiter skips the blank-slate approach gate and uncovers the last line.
+    weiter(&v, &b2.kopf.id, um()).unwrap();
+    let nach_weiter = weiter(&v, &b2.kopf.id, um()).unwrap();
+    assert!(
+        !nach_weiter.contains("Wie fängst du an?"),
+        "must not re-ask approach when steps are already open: {nach_weiter}"
+    );
+    assert_eq!(
+        schritt_verdeckt(&b2.kopf.id),
+        vec![false, false, false, false]
+    );
+    // Advance past 1a so wb_teilaufgabe is logged for attempt #2.
+    weiter(&v, &b2.kopf.id, um()).unwrap();
+
+    // Third exercise after 2 worked attempts with help: LetzteZweiFehlen (last 2 lines covered).
+    let b3 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    assert_eq!(
+        plan::stand(&v, &b3.kopf.id)
+            .unwrap()
+            .unwrap()
+            .ausblend_stufe,
+        Some(LetzteZweiFehlen)
+    );
+    assert_eq!(
+        schritt_verdeckt(&b3.kopf.id),
+        vec![false, false, true, true]
+    );
+    let sheet3 = blatt::zum_brett(&v, &b3.kopf.id).unwrap().unwrap();
+    let nach_klick = aufdecken_aufgabe(&v, sheet3.id, Some("1"), um()).unwrap();
+    let nach_klick_verdeckt = nach_klick
+        .abschnitte
+        .iter()
+        .filter(|a| {
+            a.art == crate::loesungsblatt::AbschnittArt::Schritt
+                && a.aufgabe.as_deref() == Some("1")
+                && a.teil.as_deref() == Some("a")
+        })
+        .flat_map(|a| &a.zeilen)
+        .map(|z| z.verdeckt)
+        .collect::<Vec<_>>();
+    assert_eq!(nach_klick_verdeckt, vec![false, false, false, true]);
+    // Finish part 1a with help -> attempt #3.
+    aufdecken_aufgabe(&v, sheet3.id, Some("1"), um()).unwrap();
+    weiter(&v, &b3.kopf.id, um()).unwrap();
+    weiter(&v, &b3.kopf.id, um()).unwrap();
+
+    // Fourth exercise after 3 worked attempts: FreieAufgabe (all step lines covered again).
+    let b4 = beginne(&v, &w, &mit_thema, um()).unwrap();
+    assert_eq!(
+        plan::stand(&v, &b4.kopf.id)
+            .unwrap()
+            .unwrap()
+            .ausblend_stufe,
+        Some(FreieAufgabe)
+    );
+    assert_eq!(schritt_verdeckt(&b4.kopf.id), vec![true, true, true, true]);
+
+    // `Thema: neu` starts at VollBeispiel on its own.
+    let neu_plan = plan_fuer(&v, &w, &format!("Thema: neu\n{}", loesung::tests::ANTWORT)).unwrap();
+    let bn = beginne(&v, &w, &neu_plan, um()).unwrap();
+    assert_eq!(
+        plan::stand(&v, &bn.kopf.id)
+            .unwrap()
+            .unwrap()
+            .ausblend_stufe,
+        Some(VollBeispiel)
+    );
+    assert_eq!(
+        schritt_verdeckt(&bn.kopf.id),
+        vec![false, false, false, false]
+    );
+}

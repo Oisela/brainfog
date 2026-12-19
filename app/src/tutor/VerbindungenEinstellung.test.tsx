@@ -377,7 +377,7 @@ describe("Verbindungen", () => {
   });
 
   it("links every kind that needs a key to the page that hands one out (#1327)", async () => {
-    expect(Object.keys(SCHLUESSEL_SEITEN).sort()).toEqual(["anthropic-api", "elevenlabs", "google-api", "openai-api"]);
+    expect(Object.keys(SCHLUESSEL_SEITEN).sort()).toEqual(["anthropic-api", "elevenlabs", "google-api", "openai-api", "openrouter"]);
     const { api } = fake();
     const div = await zeige(api);
     await oeffne(div, "api");
@@ -389,10 +389,72 @@ describe("Verbindungen", () => {
 
   it("names every kind readably, never by its key (test report 0.6, Kleinigkeiten)", async () => {
     const art = (a: string) => ({ art: a, name: a, modelle: MODELLE });
-    const div = await zeige(fake([API_ART, art("openai-api"), art("openai-abo"), art("google-api"), ABO_ART]).api);
+    const div = await zeige(fake([API_ART, art("openai-api"), art("openai-abo"), art("google-api"), art("openrouter"), ABO_ART]).api);
     await act(async () => knopf(div, "Verbindung anlegen").click());
     const arten = [...div.querySelectorAll('[aria-label="Art"] button')].map((b) => b.textContent);
-    expect(arten).toEqual(["Anthropic-API", "ChatGPT-API", "ChatGPT-Abo", "Gemini-API", "Claude-Abo"]);
+    expect(arten).toEqual(["Anthropic-API", "ChatGPT-API", "ChatGPT-Abo", "Gemini-API", "OpenRouter", "Claude-Abo"]);
+  });
+
+  it("offers OpenRouter with API key input and free model ID entry (0.9, OR2016)", async () => {
+    const OPENROUTER_ART = {
+      art: "openrouter",
+      name: "OpenRouter (API-Schlüssel)",
+      modelle: [
+        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (OpenRouter)", hinweis: "Stark, Vorschlag" },
+        { id: "google/gemini-2.5-pro", name: "Gemini 2.5 Pro (OpenRouter)", hinweis: "Stark bei Herleitungen" },
+        { id: "openai/gpt-4o", name: "GPT-4o (OpenRouter)", hinweis: "Vielseitig, schnell" },
+      ],
+    };
+
+    const vorlage = neueVerbindung(OPENROUTER_ART, DATEN.verbindungen);
+    expect(vorlage).toMatchObject({
+      id: "v3",
+      name: "OpenRouter 3",
+      art: "openrouter",
+      schluessel: "openrouter-api-key-v3",
+      modelle: { normal: "anthropic/claude-sonnet-4", schnell: "google/gemini-2.5-pro" },
+    });
+
+    const { api, gespeichert } = fake([API_ART, OPENROUTER_ART]);
+    const div = await zeige(api);
+    await act(async () => knopf(div, "Verbindung anlegen").click());
+    await act(async () => knopf(div, "OpenRouter").click());
+
+    // Free text model inputs with datalist and key field.
+    const normalFeld = div.querySelector<HTMLInputElement>("#vneu-normal")!;
+    const schnellFeld = div.querySelector<HTMLInputElement>("#vneu-schnell")!;
+    expect(normalFeld.tagName).toBe("INPUT");
+    expect(normalFeld.value).toBe("anthropic/claude-sonnet-4");
+    expect(schnellFeld.value).toBe("google/gemini-2.5-pro");
+    expect(div.querySelector(`#${normalFeld.getAttribute("list")}`)!.querySelectorAll("option").length).toBe(3);
+
+    await tippe(normalFeld, "deepseek/deepseek-r1:free");
+    await tippe(schnellFeld, "openai/gpt-4o");
+
+    const keyFeld = div.querySelector<HTMLInputElement>("#vneu-key")!;
+    expect(keyFeld.type).toBe("password");
+    expect(keyFeld.placeholder).toBe("sk-or-v1-…");
+    await tippe(keyFeld, "sk-or-v1-test-nicht-echt");
+
+    await act(async () => knopf(div, "Anlegen").click());
+    expect(gespeichert[0].verbindungen[2]).toMatchObject({
+      id: "v3",
+      art: "openrouter",
+      schluessel: "openrouter-api-key-v3",
+      modelle: { normal: "deepseek/deepseek-r1:free", schnell: "openai/gpt-4o" },
+    });
+    expect(api.keySetzen).toHaveBeenCalledWith("v3", "sk-or-v1-test-nicht-echt");
+
+    // Opened detail row keeps the key link and free model editing.
+    const detail = div.querySelector('[data-testid="verbindung-v3"]')!;
+    expect(detail.querySelector(".status")!.textContent).toBe("bereit");
+    const detailSchnell = detail.querySelector<HTMLInputElement>("#v-v3-schnell")!;
+    await tippe(detailSchnell, "meta-llama/llama-3.3-70b-instruct");
+    await act(async () => detailSchnell.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(gespeichert[1].verbindungen[2].modelle.schnell).toBe("meta-llama/llama-3.3-70b-instruct");
+
+    await act(async () => knopf(detail as HTMLElement, "Schlüssel holen bei OpenRouter ↗").click());
+    expect(linkOeffnen).toHaveBeenCalledWith("https://openrouter.ai/keys");
   });
 });
 

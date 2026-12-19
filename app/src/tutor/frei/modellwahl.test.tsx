@@ -65,7 +65,8 @@ describe("model choice in the gear", () => {
     await zeige(WAHL);
     expect([...gespraech().options].map((o) => o.text)).toEqual([OPUS_ABO.name, SONNET_ABO.name, GEMINI.name]);
     expect([...vorbereiten().options].map((o) => o.text)).toEqual([OPUS_ABO.name, SONNET_ABO.name, GEMINI.name]);
-    expect([...stufe().options].map((o) => o.text)).toEqual(["Niedrig", "Mittel", "Hoch"]);
+    expect([...stufe().options].map((o) => o.text)).toEqual(["Automatisch", "Niedrig", "Mittel", "Hoch"]);
+    expect([...stufeVorbereiten().options].map((o) => o.text)).toEqual(["Niedrig", "Mittel", "Hoch"]);
     expect(gespraech().value).toBe(`${SONNET_ABO.verbindung}\n${SONNET_ABO.modell}`);
     expect(vorbereiten().value).toBe(`${OPUS_ABO.verbindung}\n${OPUS_ABO.modell}`);
     expect(stufe().value).toBe("medium");
@@ -251,5 +252,15 @@ describe("LektionModellwahl persisted preparation default (UI2017)", () => {
     await act(async () => root.render(<Wirt />));
     expect(feld("Modell für diese Lektion").value).toBe(`${OPUS_ABO.verbindung}\n${OPUS_ABO.modell}`);
     expect(feld("Denkstufe für diese Lektion").value).toBe("high");
+  });
+
+  it("offers 'auto' only for conversation effort, not for preparation", async () => {
+    vi.spyOn(modellwahlApi, "lies").mockResolvedValue({ ...WAHL, aufwand: "auto" });
+    await act(async () => root.render(<Modellwahl />));
+    const gespraech = feld("Denkstufe fürs Gespräch");
+    const vorb = feld("Denkstufe für die Vorbereitung");
+    expect(gespraech.value).toBe("auto");
+    expect([...gespraech.options].map((o) => o.value)).toEqual(["auto", "low", "medium", "high"]);
+    expect([...vorb.options].map((o) => o.value)).toEqual(["low", "medium", "high"]);
   });
 });

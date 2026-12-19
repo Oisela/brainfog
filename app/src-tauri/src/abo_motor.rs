@@ -239,6 +239,7 @@ pub fn argumente(modell: &str, aufwand: &str, mcp: &str, system: &str) -> Vec<St
 /// One question as the CLI gets it: the arguments, and the conversation for stdin. System text and
 /// history are those of the tutor with an API key (`frei_zug`); only the tools reach the model
 /// another way, through `mcp`.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn vorbereitet(
     modell: &str,
@@ -252,8 +253,32 @@ pub fn vorbereitet(
     frage: &str,
     bilder: &[Foto],
 ) -> (Vec<String>, String) {
+    vorbereitet_mit_zusatz(
+        modell, aufwand, mcp, wahl, kontext, nutzer, redemenge, "", verlauf, frage, bilder,
+    )
+}
+
+/// Like [`vorbereitet`], appending deterministic guardrails (`system_zusatz`) to `--system-prompt`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn vorbereitet_mit_zusatz(
+    modell: &str,
+    aufwand: &str,
+    mcp: &str,
+    wahl: &[skills::Skill],
+    kontext: &str,
+    nutzer: &skills::NutzerGedaechtnis,
+    redemenge: &str,
+    system_zusatz: &str,
+    verlauf: &[Austausch],
+    frage: &str,
+    bilder: &[Foto],
+) -> (Vec<String>, String) {
+    let mut system = skills::system_text_schichten(wahl, kontext, nutzer) + redemenge;
+    if !system_zusatz.is_empty() {
+        system.push_str(system_zusatz);
+    }
     let anfrage = anfrage_aus(&Bitte {
-        system: skills::system_text_schichten(wahl, kontext, nutzer) + redemenge,
+        system,
         nachrichten: gespraech(verlauf, frage),
         werkzeuge: Vec::new(),
         wahl: Wahl::Auto,
@@ -1042,6 +1067,7 @@ pub async fn frage(
     frage: String,
     auftrag: &str,
     kontext: String,
+    system_zusatz: &str,
     bilder: Vec<Foto>,
     kanal: Channel<TutorStueck>,
     beginn: Instant,
@@ -1081,7 +1107,7 @@ pub async fn frage(
     } else {
         WiederholungRef::default()
     };
-    let (argumente, eingabe) = vorbereitet(
+    let (argumente, eingabe) = vorbereitet_mit_zusatz(
         modell,
         aufwand,
         &mcp_konfig(
@@ -1096,6 +1122,7 @@ pub async fn frage(
         &kontext,
         &skills::gemerkt_fuer_kontext(&vault, &kontext),
         &lern_core::redemenge::abschnitt_jetzt(&vault),
+        system_zusatz,
         &verlauf,
         &frage,
         &bilder,
@@ -2119,6 +2146,33 @@ mod tests {
                 "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}
             })
         );
+    }
+
+    #[test]
+    fn vorbereitet_mit_zusatz_keeps_effort_and_appends_guardrails() {
+        let wahl = skills::waehle(skills::FREI);
+        let leer = skills::NutzerGedaechtnis::default();
+        let zusatz =
+            "\n\n# Modell-Leitplanken\n- Keine doppelte Zusammenfassung nach Werkzeugaufrufen.";
+        for effort in ["low", "medium", "high"] {
+            let (args, _) = vorbereitet_mit_zusatz(
+                "claude-sonnet-5-5",
+                effort,
+                "MCP",
+                &wahl,
+                "",
+                &leer,
+                "",
+                zusatz,
+                &[],
+                "Test",
+                &[],
+            );
+            let e_idx = args.iter().position(|x| x == "--effort").unwrap();
+            assert_eq!(args[e_idx + 1], effort);
+            let s_idx = args.iter().position(|x| x == "--system-prompt").unwrap();
+            assert!(args[s_idx + 1].ends_with(zusatz));
+        }
     }
 
     #[test]

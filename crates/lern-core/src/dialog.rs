@@ -889,20 +889,6 @@ fn endet_mit_phrase(k: &str, phrase: &str) -> bool {
     })
 }
 
-fn enthaelt_phrase(k: &str, phrase: &str) -> bool {
-    k.match_indices(phrase).any(|(pos, _)| {
-        let links_ok = k[..pos]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !c.is_alphanumeric());
-        let rechts_ok = k[pos + phrase.len()..]
-            .chars()
-            .next()
-            .is_none_or(|c| !c.is_alphanumeric());
-        links_ok && rechts_ok
-    })
-}
-
 fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_orte: bool) -> bool {
     const VORSILBEN: &[&str] = &["damit ", "jetzt ", "nun ", "hier "];
     const ANFAENGE: &[&str] = &[
@@ -949,6 +935,59 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
     ];
     const LAGE_VERBEN: &[&str] = &["liegt", "liegen", "steht", "stehen", "befindet", "befinden"];
     const KOPULA_VERBEN: &[&str] = &["ist", "sind"];
+    const LAGE_ZUSAETZE: &[&str] = &[
+        "sich",
+        "alle",
+        "alles",
+        "jetzt",
+        "nun",
+        "damit",
+        "schon",
+        "bereits",
+        "komplett",
+        "vollständig",
+        "vollstaendig",
+        "bereit",
+        "zusammen",
+        "gesammelt",
+    ];
+    const ZAHLEN: &[&str] = &[
+        "beide", "beiden", "zwei", "drei", "vier", "fünf", "fuenf", "sechs", "sieben", "acht",
+        "neun", "zehn",
+    ];
+    const META_NOMEN: &[&str] = &[
+        "schritt",
+        "schritte",
+        "rechenschritt",
+        "rechenschritte",
+        "punkt",
+        "punkte",
+        "formel",
+        "formeln",
+        "gleichung",
+        "gleichungen",
+        "herleitung",
+        "herleitungen",
+        "teil",
+        "teile",
+        "element",
+        "elemente",
+        "baustein",
+        "bausteine",
+        "sache",
+        "sachen",
+        "ergebnis",
+        "ergebnisse",
+        "zusammenfassung",
+        "übersicht",
+        "uebersicht",
+        "wichtige",
+        "wichtigen",
+        "relevante",
+        "relevanten",
+        "wesentliche",
+        "wesentlichen",
+    ];
     const UNVOLLSTAENDIG: &[&str] = &[
         "fehlt",
         "fehlen",
@@ -1085,40 +1124,72 @@ fn ist_kachel_zusammenfassung_satz(teil: &str, referenzen: &[String], erlaubte_o
     if let Some(v) = VORSILBEN.iter().find(|v| k.starts_with(*v)) {
         k = k[v.len()..].to_string();
     }
-    let k_ohne_satzzeichen = k.trim_end_matches(['.', '!', '…', ' ']);
-    let hat_lage_verb = w.iter().any(|t| LAGE_VERBEN.contains(&t.as_str()));
-    let hat_kopula = w.iter().any(|t| KOPULA_VERBEN.contains(&t.as_str()));
-    let hat_allquantor = w.iter().any(|t| matches!(t.as_str(), "alles" | "alle"));
-    let ort_mit_lage = |ort: &str, nur_anfang: bool| {
-        let ort_trifft = if nur_anfang {
-            beginnt_mit_phrase(&k, ort)
-        } else {
-            enthaelt_phrase(&k, ort)
-        };
-        if !ort_trifft {
-            return false;
-        }
-        if hat_lage_verb {
-            return true;
-        }
-        hat_kopula
-            && (endet_mit_phrase(k_ohne_satzzeichen, ort)
-                || (beginnt_mit_phrase(&k, ort) && hat_allquantor))
-    };
-    let passt = ANFAENGE.iter().any(|a| beginnt_mit_phrase(&k, a))
-        || ORT_ANFAENGE.iter().any(|o| ort_mit_lage(o, true))
-        || (erlaubte_orte && ORTE.iter().any(|o| ort_mit_lage(o, false)));
-    if !passt {
-        return false;
-    }
     // Only allow formulas/equations when they already appear in `bisher` or the board reference,
     // and never wave through additional colon-separated clauses outside math.
-    formeln_ok(teil, referenzen)
+    let Some((aussen, hat_formel)) = formeln_aussen(teil, referenzen) else {
+        return false;
+    };
+    let mut aussen_k = aussen
+        .to_lowercase()
+        .replace(['’', '‘', 'ʼ'], "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some(v) = VORSILBEN.iter().find(|v| aussen_k.starts_with(*v)) {
+        aussen_k = aussen_k[v.len()..].to_string();
+    }
+    let aussen_ohne_satzzeichen = aussen_k.trim_end_matches(['.', '!', '…', ' ']);
+    let ist_lage_oder_kopula = |t: &str| LAGE_VERBEN.contains(&t) || KOPULA_VERBEN.contains(&t);
+    let ort_mit_lage = |ort: &str, nur_anfang: bool| {
+        if !nur_anfang && endet_mit_phrase(aussen_ohne_satzzeichen, ort) {
+            let vor =
+                aussen_ohne_satzzeichen[..aussen_ohne_satzzeichen.len() - ort.len()].trim_end();
+            let vor_w = woerter(vor);
+            if vor_w
+                .iter()
+                .rev()
+                .find(|t| !LAGE_ZUSAETZE.contains(&t.as_str()))
+                .is_some_and(|verb| ist_lage_oder_kopula(verb.as_str()))
+            {
+                return true;
+            }
+        }
+        let Some(nach) = aussen_ohne_satzzeichen
+            .strip_prefix(ort)
+            .filter(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric()))
+            .map(str::trim_start)
+        else {
+            return false;
+        };
+        let nach_w = woerter(nach);
+        let Some((verb, rest_w)) = nach_w.split_first() else {
+            return false;
+        };
+        if !ist_lage_oder_kopula(verb.as_str()) {
+            return false;
+        }
+        let rest_ok = rest_w.iter().all(|t| {
+            let s = t.as_str();
+            LAGE_ZUSAETZE.contains(&s)
+                || ZAHLEN.contains(&s)
+                || META_NOMEN.contains(&s)
+                || (hat_formel && matches!(s, "und" | "sowie"))
+        });
+        rest_ok
+            && (hat_formel
+                || rest_w
+                    .iter()
+                    .any(|t| t == "alles" || META_NOMEN.contains(&t.as_str())))
+    };
+    ANFAENGE.iter().any(|a| beginnt_mit_phrase(&k, a))
+        || ORT_ANFAENGE.iter().any(|o| ort_mit_lage(o, true))
+        || (erlaubte_orte && ORTE.iter().any(|o| ort_mit_lage(o, false)))
 }
 
-fn formeln_ok(teil: &str, referenzen: &[String]) -> bool {
+fn formeln_aussen(teil: &str, referenzen: &[String]) -> Option<(String, bool)> {
     let mut rest = teil;
     let mut aussen = String::new();
+    let mut hat_formel = false;
     while let Some(i) = rest.find('$') {
         aussen.push_str(&rest[..i]);
         let mut nach = &rest[i + 1..];
@@ -1127,32 +1198,29 @@ fn formeln_ok(teil: &str, referenzen: &[String]) -> bool {
             nach = &nach[1..];
         }
         let ende_pat = if doppel { "$$" } else { "$" };
-        let Some(j) = nach.find(ende_pat) else {
-            return false;
-        };
+        let j = nach.find(ende_pat)?;
         let f_norm = formel_norm(&nach[..j]);
         if !referenzen.iter().any(|r| ist_bekannte_formel(r, &f_norm)) {
-            return false;
+            return None;
         }
+        hat_formel = true;
         aussen.push(' ');
         rest = &nach[j + ende_pat.len()..];
     }
     aussen.push_str(rest);
     if aussen.contains(':') {
-        return false;
+        return None;
     }
     let mut rest_eq = aussen.as_str();
     while let Some((links, rechts)) = rest_eq.split_once('=') {
-        let Some(l) = links.split_whitespace().next_back() else {
-            return false;
-        };
+        let l = links.split_whitespace().next_back()?;
         let eq_norm = formel_norm(&format!("{l}={rechts}"));
         if !referenzen.iter().any(|r| ist_bekannte_formel(r, &eq_norm)) {
-            return false;
+            return None;
         }
         rest_eq = rechts;
     }
-    true
+    Some((aussen, hat_formel))
 }
 
 fn formel_norm(text: &str) -> String {
@@ -1712,6 +1780,30 @@ mod tests {
             assert!(
                 !ist_wiederholung_mit_referenz(bisher_frage, brett_ref, behalten_doppelpunkt),
                 "must keep genuine colon sentence: {behalten_doppelpunkt}"
+            );
+        }
+
+        // Review #637 round 3 (Muss 2): neither `hat_allquantor` with copula nor `LAGE_VERBEN`
+        // may wave through substantive predicates or post-verb content clauses.
+        let bisher_min = "Das Minimum liegt bei $x = 0$.";
+        for satz in [
+            "Das war es: Auf dem Brett sind alle Energien positiv.",
+            "Das war es: Auf dem Brett sind alle Eigenwerte reell.",
+            "Das war es: Auf dem Brett liegen alle Pole in der linken Halbebene.",
+            "Das war es: Alle drei Vektoren stehen auf dem Brett senkrecht zueinander.",
+            "Das war es: Auf dem Brett liegt das Maximum bei $x = 0$.",
+        ] {
+            assert!(
+                !ist_meta_abschluss(bisher_min, brett_ref, satz),
+                "must not classify as meta wrap-up: {satz}"
+            );
+            assert!(
+                !ist_wiederholung(bisher_min, satz),
+                "must keep substantive board statement: {satz}"
+            );
+            assert!(
+                !ist_wiederholung_mit_referenz(bisher_min, brett_ref, satz),
+                "must keep substantive board statement: {satz}"
             );
         }
 

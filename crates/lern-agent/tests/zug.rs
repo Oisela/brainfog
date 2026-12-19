@@ -1083,7 +1083,7 @@ async fn denker_fragen_blocks_recursion_and_nested_tool_calls() {
     let eingabe1 = json!({"problemstellung": "Erstfrage"});
     let erster = frage_denker(
         &v,
-        id,
+        Some(id),
         1,
         &eingabe1,
         Some(DENKER_MODELL),
@@ -1095,7 +1095,7 @@ async fn denker_fragen_blocks_recursion_and_nested_tool_calls() {
         notify.notified().await;
         let out = frage_denker(
             &v,
-            id,
+            Some(id),
             1,
             &json!({"problemstellung": "Verschachtelt"}),
             Some(DENKER_MODELL),

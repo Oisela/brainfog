@@ -395,4 +395,54 @@ describe("LatexArbeitsflaeche", () => {
       stil.remove();
     }
   });
+
+  it("keeps the open error console bounded inside .latex-flaeche-teile with internal scrolling (#2507)", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = ["../../design/tokens.css", "../../design/base.css", "../schreiben.css", "./latex.css"]
+      .map((p) => readFileSync(new URL(p, import.meta.url), "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    try {
+      const meldung = { schwere: "fehler" as const, datei: "broken.tex", zeile: 5, text: "Undefined control sequence." };
+      const api = latex({
+        kompilieren: vi.fn(async () =>
+          ergebnis({ status: "fehler", ok: false, meldungen: [meldung], fehler_anzahl: 1, roh_log: "! Undefined control sequence." }),
+        ),
+      });
+      await zeige(api);
+      await taste("Enter");
+      await warte(0);
+
+      const teile = el.querySelector<HTMLElement>(".latex-flaeche-teile")!;
+      const links = el.querySelector<HTMLElement>(".latex-links")!;
+      const konsole = el.querySelector<HTMLElement>(".latex-konsole")!;
+      const badgeKnopf = el.querySelector<HTMLElement>(".latex-konsole-badge")!;
+      const inhalt = el.querySelector<HTMLElement>(".latex-konsole-inhalt")!;
+
+      expect(getComputedStyle(teile).overflow).toBe("hidden");
+      expect(getComputedStyle(teile).minHeight).toMatch(/^0(px)?$/);
+      expect(getComputedStyle(links).overflow).toBe("hidden");
+      expect(getComputedStyle(links).minHeight).toMatch(/^0(px)?$/);
+
+      const ks = getComputedStyle(konsole);
+      expect(ks.display).toBe("flex");
+      expect(ks.flexDirection).toBe("column");
+      expect(ks.minHeight).toMatch(/^0(px)?$/);
+      expect(ks.maxHeight).toBe("50%");
+      expect(ks.overflow).toBe("hidden");
+
+      const bs = getComputedStyle(badgeKnopf);
+      expect(bs.alignSelf).toBe("flex-start");
+      expect(bs.flexShrink).toBe("0");
+
+      const is = getComputedStyle(inhalt);
+      expect(is.minHeight).toMatch(/^0(px)?$/);
+      expect(is.overflowY).toBe("auto");
+      expect(is.flexGrow).toBe("1");
+      expect(is.flexShrink).toBe("1");
+      expect(is.maxHeight).toMatch(/^(none)?$/);
+    } finally {
+      stil.remove();
+    }
+  });
 });

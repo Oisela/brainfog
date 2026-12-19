@@ -121,6 +121,21 @@ describe("feedback/antworten", () => {
     expect(antwortenHinweis(2, true)).toBe("2 questions");
   });
 
+  it("wertet Fragezeichen in URL-Query-Parametern nicht als Rückfrage (AT2508)", () => {
+    expect(brauchtDich(eintrag({ status: "erledigt", antwort: "Doku siehe https://example.org/docs?tab=1." }))).toBe(false);
+    expect(brauchtDich(eintrag({ status: "erledigt", antwort: "Doku siehe www.example.org/docs?tab=1." }))).toBe(false);
+    expect(
+      brauchtDich(eintrag({ status: "erledigt", antwort: "Siehe https://de.wikipedia.org/wiki/Kraft_(Physik)?action=edit." })),
+    ).toBe(false);
+    expect(
+      brauchtDich(eintrag({ status: "erledigt", antwort: "Details: https://example.org/docs?a=1&b=2. Passt das?" })),
+    ).toBe(true);
+    expect(
+      brauchtDich(eintrag({ status: "erledigt", antwort: "Meinst du [Doku](https://example.org/docs?tab=1)?" })),
+    ).toBe(true);
+    expect(brauchtDich(eintrag({ status: "in-arbeit", antwort: "Meinst du den hellen oder dunklen Modus?" }))).toBe(true);
+  });
+
   it("hakt mit einem Aufruf alle ungelesenen Antworten ab und meldet einmal", async () => {
     const liste = Array.from({ length: 89 }, (_, i) => eintrag({ id: `fb-${i}`, antwort: `Erledigt ${i}` }));
     vi.mocked(feedbackListe).mockResolvedValue(liste);

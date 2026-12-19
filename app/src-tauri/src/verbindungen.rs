@@ -8,13 +8,13 @@ use std::path::Path;
 
 use lern_core::verbindungen::{
     Alt, Tutor, Verbindung, Verbindungen, ART_ABO, ART_API, ART_ELEVENLABS, ART_GOOGLE_API,
-    ART_OPENAI_ABO, ART_OPENAI_API, OPENAI_ABO_KONTO,
+    ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER, OPENAI_ABO_KONTO,
 };
 use lern_ki_http::{
     anmeldung_vorbereiten, code_tauschen, gueltiges_token, Anbieter, ChatGptToken, Client,
     ElevenLabs, ElevenLabsKonfig, Gemini, GeminiKonfig, HttpFehler, Konfig, Modellwahl, OpenAi,
     OpenAiKonfig, ANMELDUNG_TIMEOUT, AUFWAENDE, AUTH_BASIS_URL, ERST_CLIENT_ID, GEMINI_MODELLE,
-    LEHR_AUFWAND, MODELLE, NEU_ANMELDEN, OHNE_KEY, OPENAI_MODELLE,
+    LEHR_AUFWAND, MODELLE, NEU_ANMELDEN, OHNE_KEY, OPENAI_MODELLE, OPENROUTER_MODELLE,
 };
 use serde::{Deserialize, Serialize};
 use tauri_plugin_opener::OpenerExt;
@@ -56,6 +56,11 @@ pub fn arten() -> Vec<ArtWahl> {
             modelle: GEMINI_MODELLE,
         },
         ArtWahl {
+            art: ART_OPENROUTER,
+            name: "OpenRouter (API-Schlüssel)",
+            modelle: OPENROUTER_MODELLE,
+        },
+        ArtWahl {
             art: ART_ELEVENLABS,
             name: "ElevenLabs (Stimme)",
             modelle: &[],
@@ -86,12 +91,19 @@ fn mit_arten<T>(f: impl FnOnce(&[(&str, &[&str])]) -> T) -> T {
     f(&arten)
 }
 
+/// Value stored in `tutoren.frei_aufwand` when live turns classify effort automatically.
+pub const FREI_AUFWAND_AUTO: &str = "auto";
+/// Allowed choices for `tutoren.frei_aufwand` (never sent directly to provider APIs).
+pub const FREI_AUFWAENDE: &[&str] = &[FREI_AUFWAND_AUTO, "low", "medium", "high"];
+
 fn pruefe(v: &Verbindungen) -> Result<(), String> {
     mit_arten(|a| v.pruefe(a))?;
-    for a in [&v.tutoren.frei_aufwand, &v.tutoren.vorbereiten_aufwand]
-        .into_iter()
-        .flatten()
-    {
+    if let Some(a) = &v.tutoren.frei_aufwand {
+        if !FREI_AUFWAENDE.contains(&a.as_str()) {
+            return Err("Diese Denkstufe gibt es nicht.".into());
+        }
+    }
+    if let Some(a) = &v.tutoren.vorbereiten_aufwand {
         if !AUFWAENDE.contains(&a.as_str()) {
             return Err("Diese Denkstufe gibt es nicht.".into());
         }
@@ -127,10 +139,14 @@ fn aufwand_oder_standard(wert: Option<String>) -> String {
         .unwrap_or_else(|| LEHR_AUFWAND.to_string())
 }
 
-/// The effort of the free tutor on every connection; the API's default if none or an unknown one
-/// is stored.
+/// The effort of the free tutor on every connection; `"auto"` (per-turn classification) if none
+/// or an unknown value is stored.
 pub fn frei_aufwand_aus(ordner: &Path) -> String {
-    aufwand_oder_standard(lade_aus(ordner).ok().and_then(|v| v.tutoren.frei_aufwand))
+    lade_aus(ordner)
+        .ok()
+        .and_then(|v| v.tutoren.frei_aufwand)
+        .filter(|a| FREI_AUFWAENDE.contains(&a.as_str()))
+        .unwrap_or_else(|| FREI_AUFWAND_AUTO.to_string())
 }
 
 /// The effort for preparing lessons/exercises and corrections; the API's default if none or an
@@ -152,12 +168,27 @@ pub fn frei_wahl_aus(ordner: &Path) -> Result<FreiWahl, String> {
         modell: m.id.to_string(),
         name: format!("{} · {}", m.name, v.name),
     };
-    let modelle: Vec<FreiModell> = alle
+    let mut modelle: Vec<FreiModell> = alle
         .verbindungen
         .iter()
         .filter_map(|v| liste.iter().find(|a| a.art == v.art).map(|a| (v, a)))
         .flat_map(|(v, a)| a.modelle.iter().map(move |m| eintrag(v, m)))
         .collect();
+    for v in alle.verbindungen.iter().filter(|v| v.art == ART_OPENROUTER) {
+        for id in [&v.modelle.normal, &v.modelle.schnell] {
+            if lern_core::verbindungen::openrouter_modell_gueltig(id)
+                && !modelle
+                    .iter()
+                    .any(|m| m.verbindung == v.id && m.modell == *id)
+            {
+                modelle.push(FreiModell {
+                    verbindung: v.id.clone(),
+                    modell: id.clone(),
+                    name: format!("{id} · {}", v.name),
+                });
+            }
+        }
+    }
     let finde = |v: &Verbindung, id: &str| {
         modelle
             .iter()
@@ -191,7 +222,7 @@ pub fn frei_waehlen_in(
     let mut alle = Verbindungen::lade(ordner)
         .map_err(|_| KAPUTT.to_string())?
         .ok_or("Die Verbindungen sind noch nicht angelegt.")?;
-    mit_arten(|a| alle.waehle_frei(verbindung, modell, aufwand, a, AUFWAENDE))?;
+    mit_arten(|a| alle.waehle_frei(verbindung, modell, aufwand, a, FREI_AUFWAENDE))?;
     pruefe(&alle)?;
     alle.speichere(ordner).map_err(|e| e.to_string())
 }
@@ -403,10 +434,25 @@ impl Anbieter for Motor {
             Motor::Gemini(t) => t.sende_bitte(bitte, text).await,
         }
     }
+
+    async fn sende_bitte_mit_aufwand(
+        &self,
+        bitte: &lern_core::dialog::Bitte,
+        aufwand: Option<&str>,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<lern_core::dialog::Zug, HttpFehler> {
+        match self {
+            #[cfg(feature = "abo-motor")]
+            Motor::Abo(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+            Motor::Api(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+            Motor::OpenAi(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+            Motor::Gemini(t) => t.sende_bitte_mit_aufwand(bitte, aufwand, text).await,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn motor_aus_geheimnis(
+pub(crate) fn motor_aus_geheimnis(
     v: &Verbindung,
     modell: String,
     aufwand: &str,
@@ -482,6 +528,19 @@ fn motor_aus_geheimnis(
             drop(k);
             Ok(Motor::Gemini(client))
         }
+        ART_OPENROUTER => {
+            let k = geheimnis.ok_or(OHNE_KEY)?;
+            let konfig = OpenAiKonfig {
+                max_tokens,
+                aufwand: Some(aufwand.into()),
+                ..OpenAiKonfig::openrouter(modell)
+            };
+            let client = OpenAi::openrouter(&k, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(Some(v.id.clone()));
+            drop(k);
+            Ok(Motor::OpenAi(client))
+        }
         _ => Err(format!(
             "„{}“: Diese Art von Verbindung gibt es in dieser Fassung der App nicht. Wähle eine andere unter Einstellungen › Verbindungen.",
             v.name
@@ -503,7 +562,7 @@ pub async fn motor_fuer_daten(
     let geheimnis = match v.art.as_str() {
         ART_ABO => None,
         ART_OPENAI_ABO => Some(chatgpt_token(retry).await?),
-        ART_API | ART_OPENAI_API | ART_GOOGLE_API => key(v, retry).await?,
+        ART_API | ART_OPENAI_API | ART_GOOGLE_API | ART_OPENROUTER => key(v, retry).await?,
         _ => None,
     };
     motor_aus_geheimnis(
@@ -554,6 +613,7 @@ pub fn bezeichnung(v: &Verbindung, modell: &str) -> String {
         .iter()
         .chain(OPENAI_MODELLE.iter())
         .chain(GEMINI_MODELLE.iter())
+        .chain(OPENROUTER_MODELLE.iter())
         .find(|m| m.id == modell)
         .map_or(modell, |m| m.name.trim_start_matches("Claude "));
     format!("{} · {m}", v.name)
@@ -565,6 +625,7 @@ pub fn modell_name(v: &Verbindung, modell: &str) -> String {
         .iter()
         .chain(OPENAI_MODELLE.iter())
         .chain(GEMINI_MODELLE.iter())
+        .chain(OPENROUTER_MODELLE.iter())
         .find(|m| m.id == modell)
         .map_or(modell, |m| m.name);
     format!("{m} · {}", v.name)
@@ -684,6 +745,16 @@ pub async fn verbindung_testen(app: tauri::AppHandle, id: String) -> Result<Stri
                 .await?
                 .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
             let client = Gemini::neu(&k, GeminiKonfig::default()).map_err(|e| e.to_string())?;
+            drop(k);
+            client.pruefen().await.map_err(|e| e.to_string())?;
+            Ok("Der Schlüssel funktioniert.".into())
+        }
+        ART_OPENROUTER => {
+            let k = key(&v, false)
+                .await?
+                .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
+            let client = OpenAi::openrouter(&k, OpenAiKonfig::openrouter(v.modelle.normal.clone()))
+                .map_err(|e| e.to_string())?;
             drop(k);
             client.pruefen().await.map_err(|e| e.to_string())?;
             Ok("Der Schlüssel funktioniert.".into())
@@ -949,7 +1020,7 @@ mod tests {
     }
     use lern_core::verbindungen::{
         elevenlabs_konto_fuer, google_konto_fuer, konto_fuer, openai_konto_fuer,
-        DATEI as DATEI_NAME, STANDARD_KONTO,
+        openrouter_konto_fuer, DATEI as DATEI_NAME, STANDARD_KONTO,
     };
 
     #[test]
@@ -990,7 +1061,7 @@ mod tests {
         let mut v = Verbindungen::aus_alt(&Alt::default(), true);
         v.tutoren.frei = Some("abo".into());
         assert_eq!(pruefe(&v).is_ok(), MIT_ABO);
-        assert_eq!(arten().len(), if MIT_ABO { 6 } else { 5 });
+        assert_eq!(arten().len(), if MIT_ABO { 7 } else { 6 });
     }
 
     #[test]
@@ -1296,7 +1367,7 @@ mod tests {
         // Conversation defaults to `schnell` (Sonnet), preparation to `normal` (Opus).
         assert_eq!(w.gewaehlt.as_ref(), Some(&w.modelle[1]));
         assert_eq!(w.vorbereiten.as_ref(), Some(&w.modelle[0]));
-        assert_eq!(w.aufwand, LEHR_AUFWAND);
+        assert_eq!(w.aufwand, FREI_AUFWAND_AUTO);
         assert_eq!(w.vorbereiten_aufwand, LEHR_AUFWAND);
 
         frei_waehlen_in(dir.path(), "api", "claude-haiku-5-5", "low").unwrap();
@@ -1334,6 +1405,7 @@ mod tests {
         assert!(frei_waehlen_in(dir.path(), "api", "claude-opus-5-5", "max").is_err());
         assert!(vorbereiten_waehlen_in(dir.path(), "stimme", "claude-opus-5-5", "low").is_err());
         assert!(vorbereiten_waehlen_in(dir.path(), "api", "claude-opus-5-5", "max").is_err());
+        assert!(vorbereiten_waehlen_in(dir.path(), "api", "claude-opus-5-5", "auto").is_err());
         assert_eq!(frei_aufwand_aus(dir.path()), "low");
         assert_eq!(vorbereiten_aufwand_aus(dir.path()), "high");
     }
@@ -1367,6 +1439,7 @@ mod tests {
     #[test]
     fn preparation_effort_is_independent_validated_and_defaults_to_medium() {
         let dir = tempfile::tempdir().unwrap();
+        assert_eq!(frei_aufwand_aus(dir.path()), FREI_AUFWAND_AUTO);
         assert_eq!(vorbereiten_aufwand_aus(dir.path()), LEHR_AUFWAND);
 
         let mut v = Verbindungen::aus_alt(&Alt::default(), false);
@@ -1384,8 +1457,75 @@ mod tests {
         v.speichere(dir.path()).unwrap();
         assert_eq!(vorbereiten_aufwand_aus(dir.path()), LEHR_AUFWAND);
 
+        // `auto` is only valid for live conversation, never for preparation.
+        v.tutoren.vorbereiten_aufwand = Some(FREI_AUFWAND_AUTO.into());
+        assert!(pruefe(&v).is_err());
         v.tutoren.vorbereiten_aufwand = None;
+        v.tutoren.frei_aufwand = Some(FREI_AUFWAND_AUTO.into());
+        pruefe(&v).unwrap();
+        v.speichere(dir.path()).unwrap();
+        assert_eq!(frei_aufwand_aus(dir.path()), FREI_AUFWAND_AUTO);
+
         v.tutoren.frei_aufwand = Some("max".into());
         assert!(pruefe(&v).is_err());
+        v.speichere(dir.path()).unwrap();
+        assert_eq!(frei_aufwand_aus(dir.path()), FREI_AUFWAND_AUTO);
+    }
+
+    #[test]
+    fn openrouter_is_offered_and_supports_free_model_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let art_liste = arten();
+        let or_art = art_liste.iter().find(|a| a.art == ART_OPENROUTER).unwrap();
+        assert_eq!(or_art.name, "OpenRouter (API-Schlüssel)");
+        assert_eq!(or_art.modelle, OPENROUTER_MODELLE);
+
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        v.verbindungen.push(Verbindung {
+            id: "or1".into(),
+            name: "Mein OpenRouter".into(),
+            art: ART_OPENROUTER.into(),
+            modelle: lern_core::verbindungen::Modelle {
+                normal: "anthropic/claude-sonnet-4".into(),
+                schnell: "deepseek/deepseek-r1:free".into(),
+                rest: BTreeMap::new(),
+            },
+            schluessel: Some(openrouter_konto_fuer("or1")),
+            rest: BTreeMap::new(),
+        });
+        v.tutoren.frei = Some("or1".into());
+        v.tutoren.gefuehrt = Some("or1".into());
+        pruefe(&v).unwrap();
+        v.speichere(dir.path()).unwrap();
+
+        assert_eq!(fuer_aus(dir.path(), Tutor::Frei).unwrap().id, "or1");
+        assert_eq!(fuer_aus(dir.path(), Tutor::Gefuehrt).unwrap().id, "or1");
+
+        // Custom model ID appears in the tutor window gear picker.
+        let wahl = frei_wahl_aus(dir.path()).unwrap();
+        assert!(wahl
+            .modelle
+            .iter()
+            .any(|m| m.verbindung == "or1" && m.modell == "deepseek/deepseek-r1:free"));
+        assert_eq!(
+            wahl.gewaehlt.as_ref().map(|m| m.modell.as_str()),
+            Some("deepseek/deepseek-r1:free")
+        );
+
+        #[cfg(feature = "abo-motor")]
+        let abo = std::sync::Arc::new(crate::abo_motor::AboState::default());
+        let motor = motor_aus_geheimnis(
+            &v.verbindungen[1],
+            "deepseek/deepseek-r1:free".into(),
+            "medium",
+            4096,
+            Some("sk-or-v1-test".into()),
+            dir.path(),
+            #[cfg(feature = "abo-motor")]
+            &abo,
+        )
+        .unwrap();
+        assert_eq!(motor.modell_name(), "deepseek/deepseek-r1:free");
+        assert!(motor.kostet());
     }
 }

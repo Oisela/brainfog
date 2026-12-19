@@ -68,6 +68,7 @@ import { ThemaNotiz } from "./ThemaNotiz";
 import { useThemenZiehen, type Abwurf } from "./themen-ziehen";
 import { StufenBalken, StufenMarke } from "./Stufen";
 import { CortexThemen } from "../cortex/CortexThemen";
+import { QuellenPriorisierung } from "../cortex/CortexEinstellungen";
 import { blattKapitel } from "../cortex/aufgaben";
 import { CortexUebersicht, type OrdnerCortex } from "../cortex/CortexUebersicht";
 import { DATEIEN_GEAENDERT, explorerApi } from "../explorer/api";
@@ -609,6 +610,7 @@ export function FachAnsicht({
           </button>
           <PrioWahl fach={fach} onGeaendert={onGeaendert} />
           <Pruefungsangaben fach={fach} onGeaendert={onGeaendert} />
+          <QuellenPriorisierung fachId={fach.id} onGeaendert={onGeaendert} />
           <p>
             <button
               data-testid="fach-pause"

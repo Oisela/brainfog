@@ -132,7 +132,7 @@ fn baue_frage(eingabe: &Value) -> Option<String> {
 #[allow(clippy::too_many_arguments)]
 pub async fn frage_denker<A, F>(
     vault: &Vault,
-    sitzung: Id,
+    sitzung: Option<Id>,
     prompt_version: u32,
     eingabe: &Value,
     denker_modell: Option<&str>,
@@ -194,7 +194,7 @@ where
         vault,
         DENKER_ZWECK,
         prompt_version,
-        Some(sitzung),
+        sitzung,
         &bitte,
         Some(DENKER_AUFWAND),
         &mut verwerfe,
@@ -319,7 +319,7 @@ mod tests {
         let mut bau = Some(|_: &str| Ok(Unbenutzt));
         let (leer, k1) = frage_denker(
             &v,
-            Id::new(),
+            Some(Id::new()),
             1,
             &json!({"problemstellung": ""}),
             Some("claude-opus-5-5"),
@@ -334,7 +334,7 @@ mod tests {
 
         let (ok, _) = frage_denker(
             &v,
-            Id::new(),
+            None,
             1,
             &json!({"problemstellung": "Vorzeichen prüfen"}),
             Some("claude-opus-5-5"),

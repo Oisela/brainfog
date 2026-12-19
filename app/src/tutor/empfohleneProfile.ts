@@ -79,7 +79,9 @@ export function profilZiel(
   const verfuegbar = arten.filter((a) => profil.arten.includes(a.art) && artHatPaar(a, profil));
   if (verfuegbar.length === 0) return null;
   const artSet = new Set(verfuegbar.map((a) => a.art));
-  const passend = verbindungen.find((v) => artSet.has(v.art) && v.modelle.schnell === profil.schnell && v.modelle.normal === profil.normal);
+  const passt = (v: Verbindung) =>
+    artSet.has(v.art) && v.modelle.schnell === profil.schnell && v.modelle.normal === profil.normal;
+  const passend = verbindungen.find((v) => v.id === freiId && passt(v)) ?? verbindungen.find(passt);
   if (passend) return { kind: "aktiv", verbindung: passend };
   const bestehend =
     verbindungen.find((v) => v.id === freiId && artSet.has(v.art)) ??

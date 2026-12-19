@@ -24,9 +24,10 @@ use lern_core::Id;
 use lern_ki_http::{
     gefuehrter_zug, korrektur_hoechstkosten, korrektur_vorschlagen, probe_erzeugen,
     probe_hoechstkosten, wahl_gueltig, Client, GefuehrtAntwort, Konfig, KorrekturErgebnis,
-    Modellwahl, PanelAntwort, PanelStand, ProbeErzeugt, TutorPanel, AUFWAENDE, GEMINI_MODELLE,
+    PanelAntwort, PanelStand, ProbeErzeugt, TutorPanel, AUFWAENDE, GEMINI_MODELLE,
     KORREKTUR_MAX_TOKENS, LEHR_AUFWAND, LEHR_MAX_TOKENS, LEHR_MODELL, MODELLE, NEU_ANMELDEN,
-    OHNE_KEY, OPENAI_MODELLE, PROBE_MAX_TOKENS, STANDARD_MAX_TOKENS, STANDARD_MODELL,
+    OHNE_KEY, OPENAI_MODELLE, OPENROUTER_MODELLE, PROBE_MAX_TOKENS, STANDARD_MAX_TOKENS,
+    STANDARD_MODELL,
 };
 use lern_mcp::tutor::Vorhaben;
 use serde::Serialize;
@@ -35,7 +36,7 @@ use tauri::State;
 
 use crate::verbindungen::{self, bezeichnung};
 use crate::{aktueller_vault, AppState};
-use lern_core::verbindungen::{Tutor, Verbindung, ART_ABO, ART_OPENAI_ABO};
+use lern_core::verbindungen::{Tutor, Verbindung, ART_ABO, ART_OPENAI_ABO, ART_OPENROUTER};
 
 const DIENST: &str = "lernplattform";
 /// Keychain service of test runs: they must never read, replace or delete the real key.
@@ -493,6 +494,14 @@ pub(crate) fn key_entfernen_aus(konto: &str) -> Result<(), String> {
     session.remove(service, konto, || eintrag_fuer(service, konto))
 }
 
+/// One model offered for a guided session (`normal` / `schnell`, including custom OpenRouter IDs).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GefuehrtModell {
+    pub id: String,
+    pub name: String,
+    pub hinweis: String,
+}
+
 /// Start of "Mit Tutor lernen": ready or not, and what can be picked or continued.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GefuehrtStand {
@@ -502,7 +511,7 @@ pub struct GefuehrtStand {
     pub key_da: bool,
     pub budget: Option<Budgetstand>,
     /// The two models of the connection: `normal` (the default) and `schnell`.
-    pub modelle: Vec<Modellwahl>,
+    pub modelle: Vec<GefuehrtModell>,
     pub modell: String,
     pub aufwaende: &'static [&'static str],
     pub aufwand: &'static str,
@@ -528,16 +537,33 @@ pub struct GefuehrtZug {
 }
 
 /// The models a connection offers for a new session, `normal` first.
-fn modelle_von(v: &Verbindung) -> Vec<Modellwahl> {
-    let mut l: Vec<Modellwahl> = [&v.modelle.normal, &v.modelle.schnell]
+fn modelle_von(v: &Verbindung) -> Vec<GefuehrtModell> {
+    let mut l: Vec<GefuehrtModell> = [&v.modelle.normal, &v.modelle.schnell]
         .iter()
         .filter_map(|id| {
-            MODELLE
+            if let Some(m) = MODELLE
                 .iter()
                 .chain(OPENAI_MODELLE)
                 .chain(GEMINI_MODELLE)
+                .chain(OPENROUTER_MODELLE)
                 .find(|m| m.id == id.as_str())
-                .copied()
+            {
+                Some(GefuehrtModell {
+                    id: m.id.to_string(),
+                    name: m.name.to_string(),
+                    hinweis: m.hinweis.to_string(),
+                })
+            } else if v.art == ART_OPENROUTER
+                && lern_core::verbindungen::openrouter_modell_gueltig(id)
+            {
+                Some(GefuehrtModell {
+                    id: (*id).clone(),
+                    name: (*id).clone(),
+                    hinweis: "OpenRouter".into(),
+                })
+            } else {
+                None
+            }
         })
         .collect();
     l.dedup();
@@ -547,10 +573,14 @@ fn modelle_von(v: &Verbindung) -> Vec<Modellwahl> {
 /// Model for a guided turn: the session's model if the connection's provider knows it, else its
 /// `normal` model (so an older session continues cleanly after switching providers).
 fn gefuehrt_modell_fuer(v: &Verbindung, sitzung_modell: &str) -> String {
-    let bekannt = verbindungen::arten()
-        .into_iter()
-        .find(|a| a.art == v.art)
-        .is_some_and(|a| a.modelle.iter().any(|m| m.id == sitzung_modell));
+    let bekannt = if v.art == ART_OPENROUTER {
+        lern_core::verbindungen::openrouter_modell_gueltig(sitzung_modell)
+    } else {
+        verbindungen::arten()
+            .into_iter()
+            .find(|a| a.art == v.art)
+            .is_some_and(|a| a.modelle.iter().any(|m| m.id == sitzung_modell))
+    };
     if bekannt {
         sitzung_modell.to_string()
     } else {
@@ -598,7 +628,17 @@ pub async fn gefuehrt_stand(
     };
     let (modelle, modell) = match &v {
         Ok(v) => (modelle_von(v), v.modelle.normal.clone()),
-        Err(_) => (MODELLE.to_vec(), LEHR_MODELL.to_string()),
+        Err(_) => (
+            MODELLE
+                .iter()
+                .map(|m| GefuehrtModell {
+                    id: m.id.to_string(),
+                    name: m.name.to_string(),
+                    hinweis: m.hinweis.to_string(),
+                })
+                .collect(),
+            LEHR_MODELL.to_string(),
+        ),
     };
     Ok(GefuehrtStand {
         bereit,
@@ -1058,7 +1098,7 @@ mod tests {
             .verbindungen
             .remove(0);
         v.modelle.schnell = "claude-haiku-5-5".into();
-        let l: Vec<_> = modelle_von(&v).iter().map(|m| m.id).collect();
+        let l: Vec<_> = modelle_von(&v).into_iter().map(|m| m.id).collect();
         assert_eq!(l, ["claude-opus-5-5", "claude-haiku-5-5"]);
         v.modelle.schnell = v.modelle.normal.clone();
         assert_eq!(modelle_von(&v).len(), 1);
@@ -1389,7 +1429,7 @@ mod tests {
             "gemini-4-argon",
             "gemini-3.8-flash",
         );
-        let ids: Vec<&str> = modelle_von(&gemini).iter().map(|m| m.id).collect();
+        let ids: Vec<String> = modelle_von(&gemini).into_iter().map(|m| m.id).collect();
         assert_eq!(ids, ["gemini-4-argon", "gemini-3.8-flash"]);
         assert_eq!(
             gefuehrt_modell_fuer(&gemini, "gemini-3.8-flash"),
@@ -1405,12 +1445,27 @@ mod tests {
             "gpt-6.1-sol",
             "gpt-6-luna",
         );
-        let ids: Vec<&str> = modelle_von(&openai).iter().map(|m| m.id).collect();
+        let ids: Vec<String> = modelle_von(&openai).into_iter().map(|m| m.id).collect();
         assert_eq!(ids, ["gpt-6.1-sol", "gpt-6-luna"]);
         assert_eq!(gefuehrt_modell_fuer(&openai, "gpt-6-luna"), "gpt-6-luna");
         assert_eq!(
             gefuehrt_modell_fuer(&openai, "gemini-4-argon"),
             "gpt-6.1-sol"
+        );
+
+        let openrouter = verbindung(
+            lern_core::verbindungen::ART_OPENROUTER,
+            "anthropic/claude-sonnet-4",
+            "deepseek/deepseek-r1:free",
+        );
+        let ids: Vec<String> = modelle_von(&openrouter).into_iter().map(|m| m.id).collect();
+        assert_eq!(
+            ids,
+            ["anthropic/claude-sonnet-4", "deepseek/deepseek-r1:free"]
+        );
+        assert_eq!(
+            gefuehrt_modell_fuer(&openrouter, "openai/gpt-4o"),
+            "openai/gpt-4o"
         );
     }
 }

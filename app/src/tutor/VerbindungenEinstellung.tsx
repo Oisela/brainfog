@@ -47,6 +47,7 @@ const ART_NAMEN: Record<string, string> = {
   "openai-api": "ChatGPT-API",
   "openai-abo": "ChatGPT-Abo",
   "google-api": "Gemini-API",
+  openrouter: "OpenRouter",
   "claude-abo": "Claude-Abo",
   elevenlabs: "ElevenLabs",
 };
@@ -57,10 +58,17 @@ export const SCHLUESSEL_SEITEN: Record<string, string> = {
   "anthropic-api": "https://console.anthropic.com/settings/keys",
   "openai-api": "https://platform.openai.com/api-keys",
   "google-api": "https://aistudio.google.com/apikey",
+  openrouter: "https://openrouter.ai/keys",
   elevenlabs: "https://elevenlabs.io/app/settings/api-keys",
 };
 const keyPlatzhalter = (art: string) =>
-  art === "anthropic-api" ? "sk-ant-…" : art === "openai-api" ? "sk-…" : "API-Schlüssel";
+  art === "anthropic-api"
+    ? "sk-ant-…"
+    : art === "openai-api"
+      ? "sk-…"
+      : art === "openrouter"
+        ? "sk-or-v1-…"
+        : "API-Schlüssel";
 
 /**
  * Settings › Verbindungen: the ways to a model on this device as a list, and which tutor takes
@@ -211,8 +219,14 @@ export function VerbindungenEinstellung({ api = tauriVerbindungenApi }: { api?: 
         <NeueVerbindung
           arten={arten}
           vorhanden={daten.verbindungen}
-          onAnlegen={async (v) => {
-            if (await speichere({ ...daten, verbindungen: [...daten.verbindungen, v] }, "v-liste")) setOffen(v.id);
+          onAnlegen={async (v, key) => {
+            if (await speichere({ ...daten, verbindungen: [...daten.verbindungen, v] }, "v-liste")) {
+              if (key?.trim()) {
+                const fehler = await schluessel(v.id, key.trim());
+                if (fehler) setZeile({ text: fehler, fehler: true });
+              }
+              setOffen(v.id);
+            }
           }}
         />
         {zeile && (
@@ -305,7 +319,58 @@ function Kaputt({ grund, onNeu }: { grund: string; onNeu: () => Promise<void> })
   );
 }
 
-function ModellWahl({ id, art, wert, onWahl }: { id: string; art: ArtWahl; wert: string; onWahl: (m: string) => void }) {
+function ModellWahl({
+  id,
+  art,
+  wert,
+  onWahl,
+  sofort = false,
+}: {
+  id: string;
+  art: ArtWahl;
+  wert: string;
+  onWahl: (m: string) => void;
+  sofort?: boolean;
+}) {
+  const [eingabe, setEingabe] = useState(wert);
+  useEffect(() => {
+    setEingabe(wert);
+  }, [wert]);
+
+  if (art.art === "openrouter") {
+    const listeId = `${id}-vorschlaege`;
+    const uebernehmen = () => {
+      const m = eingabe.trim();
+      if (m && m !== wert) onWahl(m);
+      else setEingabe(wert);
+    };
+    return (
+      <>
+        <input
+          id={id}
+          type="text"
+          list={listeId}
+          className="mono"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="z. B. anthropic/claude-sonnet-4"
+          value={sofort ? wert : eingabe}
+          onChange={(e) => {
+            if (sofort) onWahl(e.target.value);
+            else setEingabe(e.target.value);
+          }}
+          onBlur={sofort ? undefined : uebernehmen}
+          onKeyDown={sofort ? undefined : (e) => e.key === "Enter" && uebernehmen()}
+        />
+        <datalist id={listeId}>
+          {art.modelle.map((m) => (
+            <option key={m.id} value={m.id} label={`${m.name} (${m.hinweis})`} />
+          ))}
+        </datalist>
+      </>
+    );
+  }
+
   return (
     <select id={id} value={wert} onChange={(e) => onWahl(e.target.value)}>
       {!art.modelle.some((m) => m.id === wert) && <option value={wert}>{wert}</option>}
@@ -656,15 +721,17 @@ function NeueVerbindung({
 }: {
   arten: ArtWahl[];
   vorhanden: Verbindung[];
-  onAnlegen: (v: Verbindung) => Promise<void>;
+  onAnlegen: (v: Verbindung, key?: string) => Promise<void>;
 }) {
   const [art, setArt] = useState<ArtWahl | null>(null);
   const [entwurf, setEntwurf] = useState<Verbindung | null>(null);
+  const [key, setKey] = useState("");
   const knopf = useRef<HTMLButtonElement>(null);
 
   function beginne(a: ArtWahl) {
     setArt(a);
     setEntwurf(neueVerbindung(a, vorhanden));
+    setKey("");
   }
 
   if (!art || !entwurf) {
@@ -680,8 +747,11 @@ function NeueVerbindung({
   const schliesse = () => {
     setArt(null);
     setEntwurf(null);
+    setKey("");
     setTimeout(() => knopf.current?.focus(), 0);
   };
+  const istOpenRouter = art.art === "openrouter";
+  const modelleGueltig = !istOpenRouter || (Boolean(entwurf.modelle.normal.trim()) && Boolean(entwurf.modelle.schnell.trim()));
   return (
     <form
       className="vdetail vneu"
@@ -689,7 +759,14 @@ function NeueVerbindung({
       onSubmit={(e) => {
         e.preventDefault();
         const name = entwurf.name.trim();
-        if (name) void onAnlegen({ ...entwurf, name }).then(schliesse);
+        const normal = entwurf.modelle.normal.trim();
+        const schnell = entwurf.modelle.schnell.trim();
+        if (name && (!istOpenRouter || (normal && schnell))) {
+          const fertig: Verbindung = istOpenRouter
+            ? { ...entwurf, name, modelle: { ...entwurf.modelle, normal, schnell } }
+            : { ...entwurf, name };
+          void onAnlegen(fertig, key).then(schliesse);
+        }
       }}
       onKeyDown={(e) => e.key === "Escape" && schliesse()}
     >
@@ -709,14 +786,41 @@ function NeueVerbindung({
       {art.modelle.length > 0 && (
         <>
           <label htmlFor="vneu-normal">Modell normal</label>
-          <ModellWahl id="vneu-normal" art={art} wert={entwurf.modelle.normal} onWahl={(m) => setEntwurf({ ...entwurf, modelle: { ...entwurf.modelle, normal: m } })} />
+          <ModellWahl
+            id="vneu-normal"
+            art={art}
+            wert={entwurf.modelle.normal}
+            sofort
+            onWahl={(m) => setEntwurf({ ...entwurf, modelle: { ...entwurf.modelle, normal: m } })}
+          />
           <label htmlFor="vneu-schnell">Modell schnell</label>
-          <ModellWahl id="vneu-schnell" art={art} wert={entwurf.modelle.schnell} onWahl={(m) => setEntwurf({ ...entwurf, modelle: { ...entwurf.modelle, schnell: m } })} />
+          <ModellWahl
+            id="vneu-schnell"
+            art={art}
+            wert={entwurf.modelle.schnell}
+            sofort
+            onWahl={(m) => setEntwurf({ ...entwurf, modelle: { ...entwurf.modelle, schnell: m } })}
+          />
         </>
       )}
-      {entwurf.schluessel && <p className="voll gedaempft klein">Den Schlüssel hinterlegst du danach in der Zeile der Verbindung.</p>}
+      {istOpenRouter && (
+        <>
+          <label htmlFor="vneu-key">Schlüssel</label>
+          <input
+            id="vneu-key"
+            className="key-feld"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={keyPlatzhalter(art.art)}
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+          />
+        </>
+      )}
+      {entwurf.schluessel && !istOpenRouter && <p className="voll gedaempft klein">Den Schlüssel hinterlegst du danach in der Zeile der Verbindung.</p>}
       <p className="voll zeile-knoepfe">
-        <button type="submit" className="primaer" disabled={!entwurf.name.trim()}>
+        <button type="submit" className="primaer" disabled={!entwurf.name.trim() || !modelleGueltig}>
           Anlegen
         </button>
         <button type="button" onClick={schliesse}>

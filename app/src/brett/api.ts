@@ -118,6 +118,16 @@ export const KARTE = [26, 14] as const;
 /** Reader-mode content, metadata, and PDF/arXiv hint for a whiteboard `web` tile (0.9, RW1). */
 export const webKachelLaden = (url: string) => invoke<WebInhalt>("web_kachel_laden", { url });
 
+/** Recording place of a tapped stroke (FL10K/FL10A). */
+export interface Tonstelle {
+  tonspur_id: string | null;
+  audio_ms: number;
+}
+
+/** FL10K/FL10A: nearest time-linked stroke within `radius` board units of `(x, y)`. */
+export const brettTonstelle = (id: string, x: number, y: number, radius: number) =>
+  invoke<Tonstelle | null>("brett_tonstelle", { id, x, y, radius });
+
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /** A new ULID for an element or a connection: 48 bits of milliseconds, 80 random bits. */

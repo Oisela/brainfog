@@ -114,9 +114,11 @@ describe("TutorModelle (0.8.22, VB1)", () => {
     const lektionAufwand = div.querySelector<HTMLSelectElement>('[aria-label="Standard-Aufwand für Lektion"]')!;
 
     expect(gespraechModell.value).toBe("api\nclaude-sonnet-5-5");
-    expect(gespraechAufwand.value).toBe("medium");
+    expect(gespraechAufwand.value).toBe("auto");
+    expect([...gespraechAufwand.options].map((o) => o.value)).toEqual(["auto", "low", "medium", "high"]);
     expect(lektionModell.value).toBe("api\nclaude-opus-5-5");
     expect(lektionAufwand.value).toBe("medium");
+    expect([...lektionAufwand.options].map((o) => o.value)).toEqual(["low", "medium", "high"]);
     expect([...gespraechModell.options].some((o) => o.value.startsWith("stimme\n"))).toBe(false);
     expect([...lektionModell.options].some((o) => o.value.startsWith("stimme\n"))).toBe(false);
 
@@ -151,5 +153,31 @@ describe("TutorModelle (0.8.22, VB1)", () => {
     expect(kaputt.textContent).toContain("lässt sich nicht lesen");
     await act(async () => kaputt.querySelector<HTMLButtonElement>("button")!.click());
     expect(onVerbindungen).toHaveBeenCalledTimes(2);
+  });
+
+  it("includes custom OpenRouter model IDs in the conversation and lesson pickers (0.9, OR2016)", async () => {
+    const OR_ART: ArtWahl = {
+      art: "openrouter",
+      name: "OpenRouter (API-Schlüssel)",
+      modelle: [{ id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (OpenRouter)", hinweis: "Vorschlag" }],
+    };
+    const daten: Verbindungen = {
+      schema: "verbindungen/1",
+      tutoren: { frei: "or1", vorbereiten: "or1" },
+      verbindungen: [
+        {
+          id: "or1",
+          name: "OpenRouter",
+          art: "openrouter",
+          modelle: { normal: "deepseek/deepseek-r1:free", schnell: "openai/gpt-4o" },
+          schluessel: "openrouter-api-key-or1",
+        },
+      ],
+    };
+    const div = await zeige(fake({ daten, arten: [OR_ART], schluessel_da: { or1: true } }).api);
+    const gespraech = div.querySelector<HTMLSelectElement>('[aria-label="Standard-Modell für Gespräch"]')!;
+    const lektion = div.querySelector<HTMLSelectElement>('[aria-label="Standard-Modell für Lektion"]')!;
+    expect(gespraech.value).toBe("or1\nopenai/gpt-4o");
+    expect(lektion.value).toBe("or1\ndeepseek/deepseek-r1:free");
   });
 });

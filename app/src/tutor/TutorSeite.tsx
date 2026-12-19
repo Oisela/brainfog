@@ -218,7 +218,16 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   if (struktur.modus !== null || istStrukturPlan) {
     return (
       <section className={`tutor-whiteboard pdf-${pdf.rand}${pdf.offen ? " pdf-offen" : ""}`} aria-label={t("Strukturierter Tutor", "Structured tutor")}>
-        {struktur.modus !== null && <StrukturArbeitsflaeche stand={struktur} />}
+        {struktur.modus !== null && (
+          <StrukturArbeitsflaeche
+            stand={struktur}
+            ausblendStufe={
+              struktur.modus === "uebung" && plan?.ablauf === "uebung" && (!brett || brett.brett === struktur.brettId)
+                ? plan.ausblend_stufe
+                : undefined
+            }
+          />
+        )}
         <PdfLeiste brett={brett?.brett ?? struktur.brettId ?? null} />
       </section>
     );

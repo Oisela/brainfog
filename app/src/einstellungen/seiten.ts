@@ -37,7 +37,7 @@ export const SEITEN: readonly Seite[] = [
     symbol: "darstellung",
     gruppe: "lernen",
     kurz: "Aussehen, App-Sprache (DE/EN), Schrift und Anordnung. Gilt für dieses Gerät, wirkt sofort.",
-    stichworte: ["Theme", "Dark Mode", "Hell", "Dunkel", "Farbe", "Akzent", "Optik", "Lesemodus", "Schriftgröße", "Layout", "Sprache", "English", "Deutsch"],
+    stichworte: ["Theme", "Dark Mode", "Hell", "Dunkel", "Farbe", "Akzent", "Optik", "Lesemodus", "Schriftgröße", "Zeichenabstand", "Wortabstand", "Zeilenbreite", "Layout", "Sprache", "English", "Deutsch"],
   },
   {
     id: "lernen",

@@ -8,11 +8,19 @@ import {
   kontrastFarbe,
   kontrastVerhaeltnis,
   ladeDarstellung,
+  LESEABSTAND_MAX,
+  LESEABSTAND_MIN,
+  leseAbstandCss,
+  LESETEXT_MAX,
+  LESETEXT_MIN,
   OPTIK_THEMA,
   parseDarstellung,
+  speichereDarstellung,
   STANDARD,
   wendeDarstellungAn,
   wenigerBewegung,
+  ZEILENBREITE_MAX,
+  ZEILENBREITE_MIN,
 } from "./darstellung";
 
 describe("parseDarstellung", () => {
@@ -25,14 +33,43 @@ describe("parseDarstellung", () => {
 
   it("keeps valid choices and clamps numbers", () => {
     const d = parseDarstellung(
-      JSON.stringify({ thema: "dunkel", schrift: "atkinson", lesetext: 40, appletBreite: 1.73, lesemodus: true }),
+      JSON.stringify({
+        thema: "dunkel",
+        schrift: "atkinson",
+        lesetext: 40,
+        leseabstand: 50,
+        zeilenbreite: 150,
+        appletBreite: 1.73,
+        lesemodus: true,
+      }),
     );
     expect(d.thema).toBe("dunkel");
     expect(d.schrift).toBe("atkinson");
-    expect(d.lesetext).toBe(24);
+    expect(d.lesetext).toBe(LESETEXT_MAX);
+    expect(d.lesetext).toBe(35);
+    expect(parseDarstellung('{"lesetext":32}').lesetext).toBe(32);
+    expect(d.leseabstand).toBe(LESEABSTAND_MAX);
+    expect(d.zeilenbreite).toBe(ZEILENBREITE_MAX);
     expect(d.appletBreite).toBe(1.7);
     expect(d.lesemodus).toBe(true);
-    expect(parseDarstellung('{"lesetext":"8"}').lesetext).toBe(12);
+    expect(parseDarstellung('{"lesetext":"8"}').lesetext).toBe(LESETEXT_MIN);
+    expect(parseDarstellung('{"leseabstand":-4}').leseabstand).toBe(LESEABSTAND_MIN);
+    expect(parseDarstellung('{"leseabstand":"7.4"}').leseabstand).toBe(7);
+    expect(parseDarstellung('{"leseabstand":"abc"}').leseabstand).toBe(STANDARD.leseabstand);
+    expect(parseDarstellung('{"zeilenbreite":20}').zeilenbreite).toBe(ZEILENBREITE_MIN);
+    expect(parseDarstellung('{"zeilenbreite":"72.4"}').zeilenbreite).toBe(72);
+    expect(parseDarstellung('{"zeilenbreite":null}').zeilenbreite).toBe(STANDARD.zeilenbreite);
+  });
+
+  it("keeps reading defaults unchanged and scales letter and word spacing together (0.9, FL3A)", () => {
+    expect(STANDARD.lesetext).toBe(16);
+    expect(STANDARD.leseabstand).toBe(0);
+    expect(STANDARD.zeilenbreite).toBe(68);
+    expect(leseAbstandCss(0)).toEqual({ zeichen: "normal", wort: "normal" });
+    expect(leseAbstandCss(-5)).toEqual({ zeichen: "normal", wort: "normal" });
+    expect(leseAbstandCss(7)).toEqual({ zeichen: "0.07em", wort: "0.14em" });
+    expect(leseAbstandCss(14)).toEqual({ zeichen: "0.14em", wort: "0.28em" });
+    expect(leseAbstandCss(40)).toEqual({ zeichen: "0.14em", wort: "0.28em" });
   });
 
   it("knows one look only: an old colour world is dropped, the old scheme Papier becomes light (0.8.20, A1)", () => {
@@ -105,18 +142,76 @@ describe("ladeDarstellung", () => {
 });
 
 describe("wendeDarstellungAn", () => {
+  it("persists reading slider settings in localStorage and resets only those sliders", () => {
+    localStorage.clear();
+    const angepasst = {
+      ...STANDARD,
+      thema: "dunkel" as const,
+      schrift: "atkinson" as const,
+      lesetext: 22,
+      leseabstand: 10,
+      zeilenbreite: 58,
+    };
+    speichereDarstellung(angepasst);
+    const geladen = ladeDarstellung();
+    expect(geladen.lesetext).toBe(22);
+    expect(geladen.leseabstand).toBe(10);
+    expect(geladen.zeilenbreite).toBe(58);
+    const el = document.createElement("div");
+    wendeDarstellungAn(geladen, el);
+    expect(el.style.getPropertyValue("--lesetext")).toBe("22px");
+    expect(el.style.getPropertyValue("--lese-zeichenabstand")).toBe("0.10em");
+    expect(el.style.getPropertyValue("--lese-wortabstand")).toBe("0.20em");
+    expect(el.style.getPropertyValue("--zeile-max")).toBe("58ch");
+
+    const zurueck = {
+      ...geladen,
+      lesetext: STANDARD.lesetext,
+      leseabstand: STANDARD.leseabstand,
+      zeilenbreite: STANDARD.zeilenbreite,
+    };
+    speichereDarstellung(zurueck);
+    wendeDarstellungAn(ladeDarstellung(), el);
+    expect(el.dataset.theme).toBe("dunkel");
+    expect(el.dataset.schrift).toBe("atkinson");
+    expect(el.style.getPropertyValue("--lesetext")).toBe("16px");
+    expect(el.style.getPropertyValue("--lese-zeichenabstand")).toBe("normal");
+    expect(el.style.getPropertyValue("--lese-wortabstand")).toBe("normal");
+    expect(el.style.getPropertyValue("--zeile-max")).toBe("68ch");
+    localStorage.clear();
+    wendeDarstellungAn(STANDARD, document.createElement("div"));
+  });
+
   it("puts every choice on the root element", () => {
     const el = document.createElement("div");
-    wendeDarstellungAn({ ...STANDARD, thema: "dunkel", lesemodus: true, leiste: "rechts", breite: "breit", appletBreite: 2 }, el);
+    wendeDarstellungAn(
+      { ...STANDARD, thema: "dunkel", lesemodus: true, leiste: "rechts", breite: "breit", appletBreite: 2, leseabstand: 8, zeilenbreite: 56 },
+      el,
+    );
     expect(el.dataset.theme).toBe("dunkel");
     expect(el.dataset.breite).toBe("breit");
     expect(el.dataset.lesemodus).toBe("an");
     expect(el.dataset.leiste).toBe("rechts");
     expect(el.style.getPropertyValue("--applet-anteil")).toBe("2fr");
+    expect(el.style.getPropertyValue("--lese-zeichenabstand")).toBe("0.08em");
+    expect(el.style.getPropertyValue("--lese-wortabstand")).toBe("0.16em");
+    expect(el.style.getPropertyValue("--zeile-max")).toBe("56ch");
     wendeDarstellungAn({ ...STANDARD, thema: "hell" }, el);
     expect(el.dataset.lesemodus).toBeUndefined();
     expect(el.dataset.farbwelt).toBeUndefined();
     expect(el.dataset.papier).toBeUndefined();
+    expect(el.style.getPropertyValue("--lese-zeichenabstand")).toBe("normal");
+    expect(el.style.getPropertyValue("--lese-wortabstand")).toBe("normal");
+    expect(el.style.getPropertyValue("--zeile-max")).toBe("68ch");
+  });
+
+  it("keeps --zeile-max monotonic at 68 ch when reading mode is on (0.9, FL3A)", () => {
+    const el = document.createElement("div");
+    for (const breite of [66, 67, 68, 69]) {
+      wendeDarstellungAn({ ...STANDARD, lesemodus: true, zeilenbreite: breite }, el);
+      expect(el.dataset.lesemodus).toBe("an");
+      expect(el.style.getPropertyValue("--zeile-max")).toBe(`${breite}ch`);
+    }
   });
 
   it("decides about movement by the switch alone, whatever the system asks for", () => {

@@ -26,6 +26,8 @@ const MAX_FORMELN: usize = 3;
 /// Number of confusable topics mixed in one interleaved round (#2124).
 const MIN_GEMISCHTE_THEMEN: usize = 2;
 const MAX_GEMISCHTE_THEMEN: usize = 4;
+/// Guiding question shown before every step in exam-mix mode (#2124).
+const METHODENFRAGE: &str = "Welche Methode und warum?";
 /// `niveau` of a variant: 1 easier than its task, 2 like it, 3 harder (`docs/format/karten.md`).
 const NIVEAU_LEICHT: u8 = 1;
 const NIVEAU_START: u8 = 2;
@@ -445,8 +447,12 @@ fn thema_schritte(
     }
     schritte.extend(formeln);
     if let Some(v) = variante {
+        let mut v_kurz = kurz(v);
+        if thema_verbergen {
+            v_kurz.frage = thema_ausblenden(&v_kurz.frage, &bild.themen[&thema].titel);
+        }
         schritte.push(KettenSchritt::Variante {
-            variante: kurz(v),
+            variante: v_kurz,
             leichter: gipfel.is_some_and(|g| v.niveau < g),
         });
     }
@@ -967,7 +973,7 @@ fn kette_auftrag_modus(
             if gemischt {
                 let frage = thema_ausblenden(&karte.frage, &titel);
                 format!(
-                    "Frag ihn zuerst: „Welche Methode und warum?“ und dann in einem Satz nach \
+                    "Frag ihn zuerst: „{METHODENFRAGE}“ und dann in einem Satz nach \
                      dieser Formel:\n{}",
                     d("frage", zeilen(&frage, karte.luecke.as_deref()).as_str())
                 )
@@ -987,7 +993,7 @@ fn kette_auftrag_modus(
             if gemischt {
                 let aufgabe_titel = thema_ausblenden(&aufgabe.titel, &titel);
                 format!(
-                    "Die alte Aufgabe {}. Frag zuerst: „Welche Methode und warum?“ und danach: \
+                    "Die alte Aufgabe {}. Frag zuerst: „{METHODENFRAGE}“ und danach: \
                      „Wie fängst du an?“ Ein Satz reicht, nur Methode und Anfang.",
                     d("aufgabe", &aufgabe_titel)
                 )
@@ -1007,10 +1013,11 @@ fn kette_auftrag_modus(
         KettenSchritt::Variante { variante, .. } => (
             "den Anfang",
             if gemischt {
+                let frage = thema_ausblenden(&variante.frage, &titel);
                 format!(
                     "Stell ihm diese Aufgabe, als käme sie so an der Prüfung, ohne Kapitel oder \
-                     Änderung zu verraten, und frag zuerst: „Welche Methode und warum?“\n{}",
-                    d("variante", &variante.frage)
+                     Änderung zu verraten, und frag zuerst: „{METHODENFRAGE}“\n{}",
+                    d("variante", &frage)
                 )
             } else {
                 format!(

@@ -23,9 +23,14 @@ import "./kacheln/DreiD";
 import "pdfjs-dist/legacy/build/pdf.mjs";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
+import { vorlesungAufnahme } from "../vorlesung/aufnahme";
+import type { Spieler } from "../vorlesung/stelle";
 
 const protokoll = vi.hoisted(() => vi.fn(async (_befehl: string, _a?: unknown): Promise<unknown> => null));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: protokoll }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: protokoll,
+  convertFileSrc: (p: string) => `asset://${p}`,
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1013,5 +1018,127 @@ describe("Rückgängig über die Sitzung hinaus (WB1b)", () => {
     )!;
     expect(g.zurueck.map((e) => e.art)).toEqual(["brett_lege", "brett_lege", "brett_verbinde"]);
     expect(g.zurueck[2]).toMatchObject({ art: "brett_verbinde", von: "N1", nach: "N2" });
+  });
+
+  it("FL10A: attaches recording timestamp to pen strokes and omits it when paused", () => {
+    expect(strich([[10, 20]], "S1", { tonspur_id: "01VO", audio_ms: 0 })).toEqual({
+      art: "brett_lege",
+      wer: "ich",
+      element: { art: "strich", id: "S1", punkte: [[1, 2]], tonspur_id: "01VO", audio_ms: 0 },
+    });
+    expect(strich([[10, 20]], "S2")).toEqual({
+      art: "brett_lege",
+      wer: "ich",
+      element: { art: "strich", id: "S2", punkte: [[1, 2]] },
+    });
+  });
+
+  it("FL10A: records strokes during live lecture and jumps to exact audio_ms on tap", async () => {
+    const zustand = vi.spyOn(vorlesungAufnahme, "zustand");
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const aendern = vi.fn(async (_e: unknown) => null);
+    const gespielt: Array<{ url: string; currentTime: number }> = [];
+    const spieler = (url: string): Spieler => {
+      const s: Spieler = {
+        src: url,
+        currentTime: 0,
+        play: vi.fn(async () => {
+          gespielt.push({ url, currentTime: s.currentTime });
+        }),
+        pause: vi.fn(),
+        addEventListener: vi.fn(),
+      };
+      return s;
+    };
+    const zeiger = (el: Element, typ: string, x: number, y: number, extra: PointerEventInit = {}) =>
+      act(async () =>
+        void el.dispatchEvent(
+          new PointerEvent(typ, { bubbles: true, cancelable: true, button: 0, buttons: typ === "pointerup" ? 0 : 1, pointerId: 1, clientX: x, clientY: y, ...extra }),
+        ),
+      );
+    const mitTon: BrettStand = {
+      ...STAND,
+      elemente: [
+        ...STAND.elemente,
+        { art: "strich", id: "TON1", punkte: [[10, 10], [20, 10]], wer: "ich", tonspur_id: "01VO", audio_ms: 61250 },
+      ],
+    };
+    try {
+      zustand.mockReturnValue({
+        stand: { id: "01VO", titel: "VO 01", sekunden: 12, audio_ms: 12450, pausiert: false, abgebrochen: false },
+        angefangene: [],
+        meldung: null,
+        marker: [],
+        fenster: false,
+      });
+      await act(async () => root.render(<BrettFlaeche stand={mitTon} aendern={aendern} spieler={spieler} />));
+      const raum = box.querySelector<HTMLElement>(".brett-raum")!;
+      // Drawing while recording attaches exact tonspur_id and audio_ms.
+      await act(async () => werkzeug.setze("stift"));
+      await zeiger(raum, "pointerdown", 100, 100);
+      await zeiger(raum, "pointermove", 140, 100);
+      await zeiger(raum, "pointerup", 140, 100);
+      expect(aendern).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          art: "brett_lege",
+          element: expect.objectContaining({ art: "strich", tonspur_id: "01VO", audio_ms: 12450 }),
+        }),
+      );
+      // Drawing while paused attaches neither field.
+      zustand.mockReturnValue({
+        stand: { id: "01VO", titel: "VO 01", sekunden: 12, audio_ms: 12450, pausiert: true, abgebrochen: false },
+        angefangene: [],
+        meldung: null,
+        marker: [],
+        fenster: false,
+      });
+      await zeiger(raum, "pointerdown", 100, 120);
+      await zeiger(raum, "pointermove", 140, 120);
+      await zeiger(raum, "pointerup", 140, 120);
+      const pausiertEl = (aendern.mock.calls.at(-1)![0] as unknown as { element: Record<string, unknown> }).element;
+      expect(pausiertEl).not.toHaveProperty("tonspur_id");
+      expect(pausiertEl).not.toHaveProperty("audio_ms");
+
+      // Tapping a linked stroke (even read-only!) resolves via brett_tonstelle and jumps to exact ms.
+      await act(async () => werkzeug.setze("schieben"));
+      zustand.mockReturnValue({ stand: null, angefangene: [], meldung: null, marker: [], fenster: false });
+      protokoll.mockImplementation(async (befehl: string) => {
+        if (befehl === "brett_tonstelle") return { tonspur_id: "01VO", audio_ms: 61250 };
+        if (befehl === "vorlesung_stelle") return { pfad: "/tmp/01VO.flac", von: 31, bis: 121 };
+        return null;
+      });
+      await act(async () => root.render(<BrettFlaeche stand={mitTon} spieler={spieler} />));
+      const griff = box.querySelector('[data-id="TON1"] .brett-strich-griff')!;
+      await zeiger(griff, "pointerdown", 150, 100);
+      await zeiger(griff, "pointerup", 150, 100);
+      expect(protokoll).toHaveBeenCalledWith("brett_tonstelle", expect.objectContaining({ id: mitTon.id }));
+      expect(protokoll).toHaveBeenCalledWith("vorlesung_stelle", { id: "01VO", sekunde: 61 });
+      expect(gespielt).toEqual([{ url: "asset:///tmp/01VO.flac", currentTime: 61.25 }]);
+
+      // Dragging a linked stroke does not trigger playback.
+      gespielt.length = 0;
+      protokoll.mockClear();
+      await zeiger(griff, "pointerdown", 150, 100);
+      await zeiger(griff, "pointerup", 180, 100);
+      expect(protokoll).not.toHaveBeenCalledWith("brett_tonstelle", expect.anything());
+      expect(gespielt).toHaveLength(0);
+
+      // Deleted recording shows clear notice.
+      protokoll.mockImplementation(async (befehl: string) => {
+        if (befehl === "brett_tonstelle") return { tonspur_id: "01VO", audio_ms: 61250 };
+        if (befehl === "vorlesung_stelle") return null;
+        return null;
+      });
+      await zeiger(griff, "pointerdown", 150, 100);
+      await zeiger(griff, "pointerup", 150, 100);
+      expect(box.textContent).toContain("Der Ton dieser Vorlesung ist gelöscht.");
+    } finally {
+      act(() => werkzeug.setze("schieben"));
+      zustand.mockRestore();
+      act(() => root.unmount());
+      box.remove();
+    }
   });
 });

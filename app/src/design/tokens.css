@@ -169,7 +169,7 @@
   --t-titel: 32px;
   --lh-titel: 38px;
 
-  /* Reading text size is a setting (12–24 px). */
+  /* Reading text size is a setting (12–35 px, up to ~26 pt). */
   --lesetext: 16px;
 
   /* 4 px grid ("normal" density). */
@@ -223,6 +223,9 @@
   /* The small margin between window edge and page content. */
   --seite-rand: clamp(var(--s4), 2.5vw, var(--s8));
   --zeile-max: 68ch;
+  /* Coupled reading spacing (Zorzi et al. 2012): both scale together; "normal" leaves defaults untouched. */
+  --lese-zeichenabstand: normal;
+  --lese-wortabstand: normal;
 
   /* Older names, kept so every component reads the same palette. */
   --bg: var(--paper);
@@ -389,7 +392,6 @@
 /* Reading mode, as in the Lernzentrale: sans and a little bigger (base.css adds the 2 px). */
 :root[data-lesemodus="an"] {
   --lesefont: var(--sans);
-  --zeile-max: 64ch;
 }
 /* After the reading mode, so whoever chose Atkinson keeps it there too. */
 :root[data-schrift="atkinson"] {

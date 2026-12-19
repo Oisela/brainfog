@@ -1,11 +1,15 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Hilfe } from "../design/Hilfe";
+import { istAltGr } from "../layout/tastatur";
 import {
   behaltensratenLesen,
   behaltensratenSetzen,
   grenzeJeTagLesen,
   grenzeTagSetzen,
+  quellenRang,
+  quellenRangSetzen,
   type Behaltensraten,
+  type QuellenRang,
   type Wichtigkeit,
 } from "./befehle";
 import { rateAusEingabe, rateText, STUFEN, tagAusEingabe, WOCHENTAGE } from "./darstellung";
@@ -156,5 +160,142 @@ export function LernzeitJeTag() {
         {meldung?.text}
       </p>
     </div>
+  );
+}
+
+const kurzQuelle = (pfad: string) => pfad.split("/").at(-1)?.trim().toLowerCase() ?? "";
+const dateiname = (pfad: string) => pfad.split("/").at(-1) ?? pfad;
+
+/** Orders the PDF sources of one subject (`rangfolge:` in `leseplan.md` and `hauptskriptum` in `fach.md`). */
+export function QuellenPriorisierung({ fachId, onGeaendert }: { fachId: string; onGeaendert?: () => void }) {
+  const [daten, setDaten] = useState<QuellenRang | null>(null);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [meldung, setMeldung] = useState<Meldung>(null);
+  const [speichert, setSpeichert] = useState(false);
+  const sperre = useRef(false);
+
+  useEffect(() => {
+    let aktiv = true;
+    setDaten(null);
+    setLadeFehler(null);
+    setMeldung(null);
+    quellenRang(fachId).then(
+      (r) => aktiv && setDaten(r),
+      (e) => aktiv && setLadeFehler(String(e)),
+    );
+    return () => {
+      aktiv = false;
+    };
+  }, [fachId]);
+
+  async function speichern(neu: string[], hauptskriptum: string | null, erfolg: string) {
+    if (sperre.current) return;
+    sperre.current = true;
+    setSpeichert(true);
+    setMeldung(null);
+    try {
+      const stand = await quellenRangSetzen(fachId, neu, hauptskriptum);
+      setDaten(stand);
+      setMeldung({ text: erfolg, fehler: false });
+      onGeaendert?.();
+    } catch (e) {
+      setMeldung({ text: String(e), fehler: true });
+    } finally {
+      sperre.current = false;
+      setSpeichert(false);
+    }
+  }
+
+  function verschiebe(index: number, delta: -1 | 1) {
+    if (!daten) return;
+    const ziel = index + delta;
+    if (ziel < 0 || ziel >= daten.quellen.length) return;
+    const neu = [...daten.quellen];
+    [neu[index], neu[ziel]] = [neu[ziel], neu[index]];
+    // Keep a pinned main script on Prio 1 so reloading does not undo moving another PDF to the top.
+    const haupt = daten.hauptskriptum !== null ? neu[0] : null;
+    void speichern(neu, haupt, "Rangfolge gespeichert.");
+  }
+
+  function alsHauptskriptum(index: number) {
+    if (!daten || index < 0 || index >= daten.quellen.length) return;
+    const ziel = daten.quellen[index];
+    const neu = [ziel, ...daten.quellen.filter((_, i) => i !== index)];
+    void speichern(neu, ziel, "Hauptskriptum gespeichert.");
+  }
+
+  function aufTaste(e: KeyboardEvent<HTMLLIElement>, index: number) {
+    if (!e.altKey || istAltGr(e) || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    e.preventDefault();
+    verschiebe(index, e.key === "ArrowUp" ? -1 : 1);
+  }
+
+  return (
+    <section className="stapel cortex-quellen-bereich" data-testid="quellen-priorisierung" aria-labelledby={`quellen-titel-${fachId}`}>
+      <h3 id={`quellen-titel-${fachId}`}>
+        <Hilfe
+          name="Quellen-Priorisierung"
+          text="Reihenfolge der PDF-Quellen für Suche, Notation und Übungshilfe. Platz 1 bzw. das Hauptskriptum hat Vorrang. Alt+↑/↓ verschiebt den markierten Eintrag."
+        >
+          Quellen-Priorisierung
+        </Hilfe>
+      </h3>
+      {ladeFehler ? (
+        <p className="klein fehler" role="alert">
+          Die Quellen-Rangfolge ließ sich nicht lesen: {ladeFehler}
+        </p>
+      ) : !daten ? (
+        <p className="klein gedaempft">Quellen werden gelesen …</p>
+      ) : daten.quellen.length === 0 ? (
+        <p className="klein gedaempft">Noch keine PDF-Quellen zugeordnet (z. B. über den Leseplan oder ein Hauptskriptum).</p>
+      ) : (
+        <ol className="cortex-quellen" aria-label="Rangfolge der PDF-Quellen">
+          {daten.quellen.map((quelle, i) => {
+            const name = dateiname(quelle);
+            const istHaupt = daten.hauptskriptum !== null && kurzQuelle(daten.hauptskriptum) === kurzQuelle(quelle);
+            return (
+              <li className="cortex-quelle" key={quelle} data-quelle={quelle} onKeyDown={(e) => aufTaste(e, i)}>
+                <span className="cortex-quelle-rang">
+                  Prio {i + 1}
+                  {istHaupt ? " · Hauptskriptum" : ""}
+                </span>
+                <span className="cortex-quelle-name">
+                  <span>{name}</span>
+                  {quelle.includes("/") && <span className="klein gedaempft cortex-quelle-pfad">{quelle}</span>}
+                </span>
+                <span className="cortex-quelle-knoepfe">
+                  <button
+                    type="button"
+                    aria-label={`${name} nach oben (Alt+↑)`}
+                    disabled={speichert || i === 0}
+                    onClick={() => verschiebe(i, -1)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${name} nach unten (Alt+↓)`}
+                    disabled={speichert || i === daten.quellen.length - 1}
+                    onClick={() => verschiebe(i, 1)}
+                  >
+                    ↓
+                  </button>
+                  {!(istHaupt && i === 0) && (
+                    <button type="button" disabled={speichert} onClick={() => alsHauptskriptum(i)}>
+                      Als Hauptskriptum (Prio 1) setzen
+                    </button>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {meldung && (
+        <p className={meldung.fehler ? "klein fehler" : "klein gedaempft"} role={meldung.fehler ? "alert" : undefined} aria-live={meldung.fehler ? undefined : "polite"}>
+          {meldung.text}
+        </p>
+      )}
+    </section>
   );
 }

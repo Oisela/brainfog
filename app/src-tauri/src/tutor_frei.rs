@@ -20,10 +20,10 @@ use lern_core::steuerung::KlickKarte;
 use lern_core::wobinich;
 use lern_core::{Id, Vault};
 use lern_ki_http::{
-    blatt_lesen, frei_zug_mit_bildern, vorbereiten_zug, Anbieter, Austausch, BlattQuelle, Client,
-    Gemini, GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, PanelStand, BLATT_MAX_TOKENS,
-    FREI_MAX_TOKENS, FREI_MAX_VERLAUF, LEHR_AUFWAND, LEHR_MODELL, MAX_BLATT_FOTOS, NEU_ANMELDEN,
-    OHNE_BUDGET, OHNE_KEY, VORBEREITEN_MAX_TOKENS,
+    blatt_lesen, frei_zug_mit_optionen, vorbereiten_zug, Anbieter, Austausch, BlattQuelle, Client,
+    FreiOptionen, Gemini, GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, PanelStand, ZusatzWerkzeug,
+    BLATT_MAX_TOKENS, FREI_MAX_TOKENS, FREI_MAX_VERLAUF, LEHR_AUFWAND, LEHR_MODELL,
+    MAX_BLATT_FOTOS, NEU_ANMELDEN, OHNE_BUDGET, OHNE_KEY, VORBEREITEN_MAX_TOKENS,
 };
 use lern_mcp::tutor::{blatt_eintragen, TutorKasten, Vorhaben};
 use serde::{Deserialize, Serialize};
@@ -35,7 +35,9 @@ use crate::verbindungen::{self, bezeichnung};
 use crate::{aktueller_vault, AppState};
 #[cfg(feature = "abo-motor")]
 use lern_core::verbindungen::ART_ABO;
-use lern_core::verbindungen::{Tutor, Verbindung, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API};
+use lern_core::verbindungen::{
+    Tutor, Verbindung, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API, ART_OPENROUTER,
+};
 
 const MAX_ANSICHT: usize = 30;
 const MAX_STIFT_ORT: usize = 300;
@@ -2035,6 +2037,141 @@ pub(crate) fn aufwand_aus(ordner: &std::path::Path, zweck: Zweck) -> String {
     }
 }
 
+/// Live conversations classify effort per turn when `auto` is selected; explicit choices
+/// (`low`, `medium`, `high`) and non-conversation purposes keep their stored value.
+pub(crate) fn zug_aufwand(zweck: Zweck, gespeichert: &str, frage: &str, hat_bild: bool) -> String {
+    match zweck {
+        Zweck::Gespraech if gespeichert == verbindungen::FREI_AUFWAND_AUTO => {
+            lern_agent::klassifiziere_zug(frage, hat_bild)
+                .as_str()
+                .to_string()
+        }
+        _ => gespeichert.to_string(),
+    }
+}
+
+/// Returns the connection's strong thinker model only during free conversation when it differs
+/// from the active fast model (`lern_agent::denker_modell_fuer`).
+pub(crate) fn denker_modell_aus(v: &Verbindung, modell: &str, zweck: Zweck) -> Option<String> {
+    if zweck != Zweck::Gespraech {
+        return None;
+    }
+    let modelle = lern_agent::Modelle {
+        stark: Some(v.modelle.normal.clone()),
+        guenstig: Some(v.modelle.schnell.clone()),
+        vision: None,
+    };
+    lern_agent::denker_modell_fuer(&modelle, modell).map(str::to_string)
+}
+
+/// Deterministic model-pair guardrails appended to the stable system prompt (matching
+/// `empfohleneProfile.ts`). Only names `denker_fragen` when the tool is actually offered.
+pub(crate) fn leitplanken_fuer(v: &Verbindung, modell: &str, mit_denker: bool) -> String {
+    let mut zeilen = Vec::new();
+    let paar_da = !v.modelle.normal.trim().is_empty() && v.modelle.normal.trim() != modell.trim();
+    if paar_da {
+        zeilen.push("- Keine doppelte Zusammenfassung nach Werkzeugaufrufen.");
+    }
+    if mit_denker {
+        zeilen.push(
+            "- denker_fragen höchstens einmal pro Zug, nur bei schweren Herleitungen oder Prüfungen.",
+        );
+    }
+    if zeilen.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n# Modell-Leitplanken\n{}", zeilen.join("\n"))
+    }
+}
+
+type DenkerBau =
+    Box<dyn FnOnce(&str) -> Result<verbindungen::Motor, lern_ki_http::HttpFehler> + Send>;
+
+fn denker_vorbereiten(
+    v: &Verbindung,
+    modell: &str,
+    zweck: Zweck,
+    daten: &std::path::Path,
+    geheimnis: Option<&str>,
+    #[cfg(feature = "abo-motor")] abo: &std::sync::Arc<crate::abo_motor::AboState>,
+) -> (Option<String>, Option<DenkerBau>) {
+    let Some(dm) = denker_modell_aus(v, modell, zweck) else {
+        return (None, None);
+    };
+    let Some(secret) = geheimnis.map(str::to_string) else {
+        return (None, None);
+    };
+    let v = v.clone();
+    let daten = daten.to_path_buf();
+    #[cfg(feature = "abo-motor")]
+    let abo = std::sync::Arc::clone(abo);
+    let bau: DenkerBau = Box::new(move |ziel_modell: &str| {
+        verbindungen::motor_aus_geheimnis(
+            &v,
+            ziel_modell.to_string(),
+            lern_agent::DENKER_AUFWAND,
+            FREI_MAX_TOKENS,
+            Some(secret),
+            &daten,
+            #[cfg(feature = "abo-motor")]
+            &abo,
+        )
+        .map_err(lern_ki_http::HttpFehler::Motor)
+    });
+    (Some(dm), Some(bau))
+}
+
+struct DenkerBruecke<'a, A, F> {
+    vault: &'a Vault,
+    sitzung: Option<Id>,
+    prompt_version: u32,
+    denker_modell: String,
+    wache: lern_agent::DenkerWache,
+    anbieter_bau: Option<F>,
+    warnungen: Vec<String>,
+    live: Option<&'a crate::live::LiveState>,
+    _marker: std::marker::PhantomData<fn() -> A>,
+}
+
+impl<A, F> ZusatzWerkzeug for DenkerBruecke<'_, A, F>
+where
+    A: Anbieter + Send + Sync,
+    F: FnOnce(&str) -> Result<A, lern_ki_http::HttpFehler> + Send,
+{
+    fn def(&self) -> lern_core::dialog::WerkzeugDef {
+        lern_agent::denker_werkzeug_def()
+    }
+
+    fn ausfuehren<'a>(
+        &'a mut self,
+        eingabe: &'a serde_json::Value,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = (lern_core::dialog::Ergebnis, f64)> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            let start = Instant::now();
+            let (ergebnis, kosten) = lern_agent::frage_denker(
+                self.vault,
+                self.sitzung,
+                self.prompt_version,
+                eingabe,
+                Some(self.denker_modell.as_str()),
+                &self.wache,
+                &mut self.anbieter_bau,
+                &mut self.warnungen,
+            )
+            .await;
+            if let Some(live) = self.live {
+                live.merke_werkzeug(
+                    lern_agent::DENKER_WERKZEUG.into(),
+                    start.elapsed().as_millis() as u64,
+                );
+            }
+            (ergebnis, kosten)
+        })
+    }
+}
+
 /// Connection, model and effort of a round: his pick for the lesson when it prepares one (MW1),
 /// else the stored choice of the purpose.
 pub(crate) fn lauf_aus(
@@ -2436,6 +2573,7 @@ async fn runde_frei(
         None => lauf_aus(&daten, zweck, kontext.modell.as_ref())?,
     };
     // T6p: tell the window which connection and model actually run this attempt (also after fallback).
+    let aufwand = zug_aufwand(zweck, &aufwand, &frage, !bilder.is_empty());
     let _ = kanal.send(TutorStueck {
         modell: Some(verbindungen::modell_name(&v, &modell)),
         ..TutorStueck::default()
@@ -2477,6 +2615,9 @@ async fn runde_frei(
             bild_status,
         );
         let abo = bau_abo.as_ref().unwrap_or(&tutor.abo);
+        // shortcut: the subscription CLI runs tools through `lern-mcp` without API keys or a
+        // callback server, so `denker_fragen` is only advertised on API connections.
+        let leitplanken = leitplanken_fuer(&v, &modell, false);
         return crate::abo_motor::frage(
             app,
             tutor,
@@ -2490,6 +2631,7 @@ async fn runde_frei(
             frage,
             &auftrag,
             text,
+            &leitplanken,
             bilder,
             kanal,
             beginn,
@@ -2517,6 +2659,16 @@ async fn runde_frei(
             .map_err(|e| e.to_string())?
             .mit_verbindung(Some(v.id.clone()))
             .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
+        let (denker_modell, denker_bau) = denker_vorbereiten(
+            &v,
+            &modell,
+            zweck,
+            &daten,
+            Some(&token),
+            #[cfg(feature = "abo-motor")]
+            &tutor.abo,
+        );
+        let leitplanken = leitplanken_fuer(&v, &modell, denker_modell.is_some());
         drop(token);
         return api_frage(
             &client,
@@ -2537,21 +2689,43 @@ async fn runde_frei(
             &erste_kachel,
             zweck,
             kein_zeige_pdf,
+            &leitplanken,
+            denker_modell.as_deref(),
+            denker_bau,
         )
         .await;
     }
     let key = verbindungen::key(&v, retry).await?.ok_or(OHNE_KEY)?;
-    if v.art == ART_OPENAI_API {
-        let konfig = OpenAiKonfig {
-            modell: modell.clone(),
-            max_tokens,
-            aufwand: Some(aufwand.clone()),
-            ..OpenAiKonfig::default()
-        };
-        let client = OpenAi::neu(&key, konfig)
-            .map_err(|e| e.to_string())?
-            .mit_verbindung(Some(v.id.clone()))
-            .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
+    let (denker_modell, denker_bau) = denker_vorbereiten(
+        &v,
+        &modell,
+        zweck,
+        &daten,
+        Some(&key),
+        #[cfg(feature = "abo-motor")]
+        &tutor.abo,
+    );
+    let leitplanken = leitplanken_fuer(&v, &modell, denker_modell.is_some());
+    if v.art == ART_OPENAI_API || v.art == ART_OPENROUTER {
+        let client = if v.art == ART_OPENROUTER {
+            let konfig = OpenAiKonfig {
+                max_tokens,
+                aufwand: Some(aufwand.clone()),
+                ..OpenAiKonfig::openrouter(modell.clone())
+            };
+            OpenAi::openrouter(&key, konfig)
+        } else {
+            let konfig = OpenAiKonfig {
+                modell: modell.clone(),
+                max_tokens,
+                aufwand: Some(aufwand.clone()),
+                ..OpenAiKonfig::default()
+            };
+            OpenAi::neu(&key, konfig)
+        }
+        .map_err(|e| e.to_string())?
+        .mit_verbindung(Some(v.id.clone()))
+        .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
         drop(key);
         return api_frage(
             &client,
@@ -2572,6 +2746,9 @@ async fn runde_frei(
             &erste_kachel,
             zweck,
             kein_zeige_pdf,
+            &leitplanken,
+            denker_modell.as_deref(),
+            denker_bau,
         )
         .await;
     }
@@ -2606,6 +2783,9 @@ async fn runde_frei(
             &erste_kachel,
             zweck,
             kein_zeige_pdf,
+            &leitplanken,
+            denker_modell.as_deref(),
+            denker_bau,
         )
         .await;
     }
@@ -2644,6 +2824,9 @@ async fn runde_frei(
         &erste_kachel,
         zweck,
         kein_zeige_pdf,
+        &leitplanken,
+        denker_modell.as_deref(),
+        denker_bau,
     )
     .await
 }
@@ -2688,7 +2871,7 @@ fn tutor_kasten(
 /// Runs one free-tutor turn on any API provider, updates the in-memory chat log and collects
 /// pending writes.
 #[allow(clippy::too_many_arguments)]
-async fn api_frage<A: Anbieter + Sync>(
+async fn api_frage<A, D, F>(
     anbieter: &A,
     tutor: &TutorState,
     vault: &Vault,
@@ -2707,7 +2890,15 @@ async fn api_frage<A: Anbieter + Sync>(
     erste_kachel: &ErsteKachel,
     zweck: Zweck,
     kein_zeige_pdf: bool,
-) -> Result<FreiErgebnis, String> {
+    leitplanken: &str,
+    denker_modell: Option<&str>,
+    denker_bau: Option<F>,
+) -> Result<FreiErgebnis, String>
+where
+    A: Anbieter + Sync,
+    D: Anbieter + Send + Sync,
+    F: FnOnce(&str) -> Result<D, lern_ki_http::HttpFehler> + Send,
+{
     let bauen = zweck == Zweck::Bauen;
     // PA6: what the chat fetched before stays for the rest of it.
     let geholt = tutor
@@ -2755,6 +2946,20 @@ async fn api_frage<A: Anbieter + Sync>(
     let vorlauf = u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX);
     // VR1821: structured preparation turns (`ist_getippt == false` -> empty `auftrag`) must emit
     // a numbered plan as text; free background questions (`tutor_frei_vorbereiten`) keep `frei_zug`.
+    let sitzung = tutor.frei.lock().unwrap_or_else(|e| e.into_inner()).id();
+    let mut denker = denker_modell
+        .zip(denker_bau)
+        .map(|(dm, bau)| DenkerBruecke {
+            vault,
+            sitzung,
+            prompt_version: skills::version_von(&wahl),
+            denker_modell: dm.to_string(),
+            wache: lern_agent::DenkerWache::default(),
+            anbieter_bau: Some(bau),
+            warnungen: Vec::new(),
+            live,
+            _marker: std::marker::PhantomData,
+        });
     let mut a = bis_abbruch(abbruch, async {
         let r = if plan_pflicht {
             vorbereiten_zug(
@@ -2770,7 +2975,7 @@ async fn api_frage<A: Anbieter + Sync>(
             )
             .await
         } else {
-            frei_zug_mit_bildern(
+            frei_zug_mit_optionen(
                 anbieter,
                 vault,
                 &mut kasten,
@@ -2779,6 +2984,13 @@ async fn api_frage<A: Anbieter + Sync>(
                 verlauf,
                 frage,
                 bilder,
+                FreiOptionen {
+                    aufwand: Some(aufwand),
+                    system_zusatz: leitplanken,
+                    zusatz_werkzeug: denker
+                        .as_mut()
+                        .map(|d| d as &mut (dyn ZusatzWerkzeug + Send)),
+                },
                 &mut senden,
             )
             .await
@@ -2786,6 +2998,9 @@ async fn api_frage<A: Anbieter + Sync>(
         r.map_err(|e| e.to_string())
     })
     .await?;
+    if let Some(d) = denker {
+        a.warnungen.extend(d.warnungen);
+    }
     if !bauen && stand != KEIN_CHAT && tutor.frei_stand.load(Ordering::SeqCst) == stand {
         tutor
             .frei
@@ -4529,7 +4744,10 @@ mod tests {
     #[test]
     fn effort_is_chosen_per_purpose() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(aufwand_aus(dir.path(), Zweck::Gespraech), LEHR_AUFWAND);
+        assert_eq!(
+            aufwand_aus(dir.path(), Zweck::Gespraech),
+            verbindungen::FREI_AUFWAND_AUTO
+        );
         assert_eq!(aufwand_aus(dir.path(), Zweck::Vorbereiten), LEHR_AUFWAND);
 
         let mut alle = lern_core::verbindungen::Verbindungen::aus_alt(
@@ -5311,5 +5529,461 @@ mod tests {
             lern_core::buehne::befehle_nach(&vault, None).unwrap().len(),
             1
         );
+    }
+
+    #[test]
+    fn dynamic_effort_denker_selection_and_leitplanken() {
+        let auto = verbindungen::FREI_AUFWAND_AUTO;
+        assert_eq!(
+            zug_aufwand(Zweck::Gespraech, auto, "Danke, klar! Weiter.", false),
+            "low"
+        );
+        assert_eq!(
+            zug_aufwand(Zweck::Gespraech, auto, "Danke, klar! Weiter.", true),
+            "medium"
+        );
+        assert_eq!(
+            zug_aufwand(
+                Zweck::Gespraech,
+                auto,
+                "Was ist der Unterschied zwischen Kraft und Energie?",
+                false
+            ),
+            "medium"
+        );
+        assert_eq!(
+            zug_aufwand(
+                Zweck::Gespraech,
+                auto,
+                "Leite die Euler-Lagrange-Gleichung für das Fadenpendel mit Kleinwinkelnäherung her.",
+                false
+            ),
+            "high"
+        );
+        // Explicit choices override the classifier in live conversations.
+        assert_eq!(
+            zug_aufwand(Zweck::Gespraech, "high", "Danke, klar! Weiter.", false),
+            "high"
+        );
+        assert_eq!(
+            zug_aufwand(
+                Zweck::Gespraech,
+                "low",
+                "Leite die Euler-Lagrange-Gleichung für das Fadenpendel mit Kleinwinkelnäherung her.",
+                false
+            ),
+            "low"
+        );
+        assert_eq!(
+            zug_aufwand(Zweck::Vorbereiten, "high", "Danke, klar! Weiter.", false),
+            "high"
+        );
+        assert_eq!(
+            zug_aufwand(Zweck::Bauen, "low", "Beweise diesen Satz.", false),
+            "low"
+        );
+
+        let google_paar = Verbindung {
+            id: "g".into(),
+            name: "Gemini".into(),
+            art: ART_GOOGLE_API.into(),
+            modelle: lern_core::verbindungen::Modelle {
+                schnell: "gemini-helium".into(),
+                normal: "gemini-4-neon".into(),
+                rest: Default::default(),
+            },
+            schluessel: None,
+            rest: Default::default(),
+        };
+        assert_eq!(
+            denker_modell_aus(&google_paar, "gemini-helium", Zweck::Gespraech).as_deref(),
+            Some("gemini-4-neon")
+        );
+        assert_eq!(
+            denker_modell_aus(&google_paar, "gemini-4-neon", Zweck::Vorbereiten),
+            None
+        );
+        assert_eq!(
+            denker_modell_aus(&google_paar, "gemini-4-neon", Zweck::Bauen),
+            None
+        );
+
+        let lp_mit = leitplanken_fuer(&google_paar, "gemini-helium", true);
+        assert!(lp_mit.contains("Keine doppelte Zusammenfassung nach Werkzeugaufrufen."));
+        assert!(lp_mit.contains("denker_fragen höchstens einmal pro Zug"));
+
+        let lp_ohne = leitplanken_fuer(&google_paar, "gemini-helium", false);
+        assert!(lp_ohne.contains("Keine doppelte Zusammenfassung nach Werkzeugaufrufen."));
+        assert!(!lp_ohne.contains("denker_fragen"));
+
+        let einzel = Verbindung {
+            id: "e".into(),
+            name: "Einzel".into(),
+            art: lern_core::verbindungen::ART_API.into(),
+            modelle: lern_core::verbindungen::Modelle {
+                schnell: "claude-opus-5-5".into(),
+                normal: "claude-opus-5-5".into(),
+                rest: Default::default(),
+            },
+            schluessel: None,
+            rest: Default::default(),
+        };
+        assert_eq!(
+            denker_modell_aus(&einzel, "claude-opus-5-5", Zweck::Gespraech),
+            None
+        );
+        assert!(leitplanken_fuer(&einzel, "claude-opus-5-5", false).is_empty());
+    }
+
+    #[test]
+    fn api_frage_wires_effort_guardrails_and_guarded_denker_into_turn_log() {
+        use lern_core::dialog::{Bitte, Stop, WerkzeugAufruf, Zug};
+        use lern_ki_http::{Anbieter, HttpFehler};
+        use std::future::Future;
+        use std::sync::{Arc, Mutex};
+
+        type AufrufLog = Arc<Mutex<Vec<(Bitte, Option<String>)>>>;
+
+        struct FakeAnbieter {
+            modell: &'static str,
+            aufrufe: AufrufLog,
+            antworten: Mutex<Vec<Zug>>,
+        }
+
+        impl Anbieter for FakeAnbieter {
+            fn modell_name(&self) -> &str {
+                self.modell
+            }
+            fn antwort_grenze(&self) -> u32 {
+                1024
+            }
+            fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+                100
+            }
+            fn sende_bitte(
+                &self,
+                bitte: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+                self.sende_bitte_mit_aufwand(bitte, None, text)
+            }
+            fn sende_bitte_mit_aufwand(
+                &self,
+                bitte: &Bitte,
+                aufwand: Option<&str>,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+                self.aufrufe
+                    .lock()
+                    .unwrap()
+                    .push((bitte.clone(), aufwand.map(str::to_string)));
+                let z = self.antworten.lock().unwrap().remove(0);
+                text(&z.text);
+                async move { Ok(z) }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let tutor = TutorState::default();
+        let kanal = Channel::new(|_| Ok(()));
+        let (_tx, mut abbruch) = tokio::sync::watch::channel(());
+        let erste_kachel = ErsteKachel::default();
+        let kontext = FreiKontext {
+            ansicht: TUTOR.into(),
+            ..FreiKontext::default()
+        };
+        let paar = Verbindung {
+            id: "g".into(),
+            name: "Gemini".into(),
+            art: ART_GOOGLE_API.into(),
+            modelle: lern_core::verbindungen::Modelle {
+                schnell: "gemini-helium".into(),
+                normal: "gemini-4-neon".into(),
+                rest: Default::default(),
+            },
+            schluessel: None,
+            rest: Default::default(),
+        };
+        let verbrauch = lern_core::ki::Verbrauch {
+            tokens_ein: 100,
+            tokens_aus: 20,
+            ..Default::default()
+        };
+
+        tauri::async_runtime::block_on(async {
+            // 1. Heavy Euler-Lagrange derivation as first turn (no session id yet) -> high,
+            // denker_fragen advertised and usable max 1x, ausgaben/ logs no fabricated sitzung.
+            let log_high = Arc::new(Mutex::new(Vec::new()));
+            let log_denker = Arc::new(Mutex::new(Vec::new()));
+            let log_denker_bau = Arc::clone(&log_denker);
+            let fast_high = FakeAnbieter {
+                modell: "gemini-helium",
+                aufrufe: Arc::clone(&log_high),
+                antworten: Mutex::new(vec![
+                    Zug {
+                        modell: "gemini-helium".into(),
+                        text: String::new(),
+                        aufrufe: vec![WerkzeugAufruf {
+                            id: "dk1".into(),
+                            name: lern_agent::DENKER_WERKZEUG.into(),
+                            eingabe: serde_json::json!({"problemstellung": "Kleinwinkelnäherung bei Euler-Lagrange prüfen"}),
+                        }],
+                        stop: Stop::Werkzeug,
+                        verbrauch,
+                        roh: None,
+                    },
+                    Zug {
+                        modell: "gemini-helium".into(),
+                        text: String::new(),
+                        aufrufe: vec![WerkzeugAufruf {
+                            id: "dk2".into(),
+                            name: lern_agent::DENKER_WERKZEUG.into(),
+                            eingabe: serde_json::json!({"problemstellung": "Zweite Nachfrage im selben Zug"}),
+                        }],
+                        stop: Stop::Werkzeug,
+                        verbrauch,
+                        roh: None,
+                    },
+                    Zug {
+                        modell: "gemini-helium".into(),
+                        text: "Herleitung fertig.".into(),
+                        aufrufe: Vec::new(),
+                        stop: Stop::Ende,
+                        verbrauch,
+                        roh: None,
+                    },
+                ]),
+            };
+            let frage_high =
+                "Leite die Euler-Lagrange-Gleichung für das Fadenpendel mit Kleinwinkelnäherung her.";
+            let aufwand_high = zug_aufwand(
+                Zweck::Gespraech,
+                verbindungen::FREI_AUFWAND_AUTO,
+                frage_high,
+                false,
+            );
+            let erg_high = api_frage(
+                &fast_high,
+                &tutor,
+                &vault,
+                "gemini-helium",
+                &aufwand_high,
+                &[],
+                frage_high,
+                frage_high,
+                &kontext,
+                &[],
+                None,
+                &kanal,
+                &mut abbruch,
+                Instant::now(),
+                None,
+                &erste_kachel,
+                Zweck::Gespraech,
+                false,
+                &leitplanken_fuer(&paar, "gemini-helium", true),
+                Some("gemini-4-neon"),
+                Some(move |_: &str| {
+                    Ok(FakeAnbieter {
+                        modell: "gemini-4-neon",
+                        aufrufe: log_denker_bau,
+                        antworten: Mutex::new(vec![Zug {
+                            modell: "gemini-4-neon".into(),
+                            text: "sin(phi) ≈ phi ergibt phi'' + (g/l) phi = 0.".into(),
+                            aufrufe: Vec::new(),
+                            stop: Stop::Ende,
+                            verbrauch,
+                            roh: None,
+                        }]),
+                    })
+                }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(erg_high.meldung.aufwand, "high");
+            {
+                let denker_calls = log_denker.lock().unwrap();
+                assert_eq!(denker_calls.len(), 1);
+                let (d_bitte, d_aufwand) = &denker_calls[0];
+                assert_eq!(d_aufwand.as_deref(), Some(lern_agent::DENKER_AUFWAND));
+                assert!(d_bitte.werkzeuge.is_empty());
+                assert_eq!(d_bitte.wahl, lern_core::dialog::Wahl::Keine);
+            }
+            {
+                let high_calls = log_high.lock().unwrap();
+                assert_eq!(high_calls[0].1.as_deref(), Some("high"));
+                assert!(high_calls[0]
+                    .0
+                    .werkzeuge
+                    .iter()
+                    .any(|w| w.name == lern_agent::DENKER_WERKZEUG));
+                assert!(high_calls[0]
+                    .0
+                    .system
+                    .contains("denker_fragen höchstens einmal pro Zug"));
+            }
+
+            // 2. Short confirmation -> low, 0 thinker calls.
+            let log_low = Arc::new(Mutex::new(Vec::new()));
+            let fast_low = FakeAnbieter {
+                modell: "gemini-helium",
+                aufrufe: Arc::clone(&log_low),
+                antworten: Mutex::new(vec![Zug {
+                    modell: "gemini-helium".into(),
+                    text: "Weiter geht's.".into(),
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch,
+                    roh: None,
+                }]),
+            };
+            let frage_low = "Danke, klar! Weiter.";
+            let aufwand_low = zug_aufwand(
+                Zweck::Gespraech,
+                verbindungen::FREI_AUFWAND_AUTO,
+                frage_low,
+                false,
+            );
+            let erg_low = api_frage(
+                &fast_low,
+                &tutor,
+                &vault,
+                "gemini-helium",
+                &aufwand_low,
+                &[],
+                frage_low,
+                frage_low,
+                &kontext,
+                &[],
+                None,
+                &kanal,
+                &mut abbruch,
+                Instant::now(),
+                None,
+                &erste_kachel,
+                Zweck::Gespraech,
+                false,
+                &leitplanken_fuer(&paar, "gemini-helium", true),
+                Some("gemini-4-neon"),
+                Some(|m: &str| {
+                    assert_eq!(m, "gemini-4-neon");
+                    panic!("must not call thinker on short confirmation");
+                    #[allow(unreachable_code)]
+                    Ok(FakeAnbieter {
+                        modell: "gemini-4-neon",
+                        aufrufe: Arc::new(Mutex::new(Vec::new())),
+                        antworten: Mutex::new(Vec::new()),
+                    })
+                }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(erg_low.meldung.aufwand, "low");
+            assert_eq!(log_low.lock().unwrap()[0].1.as_deref(), Some("low"));
+
+            // 3. Normal question without distinct thinker model -> medium, no denker_fragen tool.
+            let log_med = Arc::new(Mutex::new(Vec::new()));
+            let fast_med = FakeAnbieter {
+                modell: "gemini-helium",
+                aufrufe: Arc::clone(&log_med),
+                antworten: Mutex::new(vec![Zug {
+                    modell: "gemini-helium".into(),
+                    text: "Kraft bewirkt Beschleunigung.".into(),
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch,
+                    roh: None,
+                }]),
+            };
+            let frage_med = "Was ist der Unterschied zwischen Kraft und Energie?";
+            let aufwand_med = zug_aufwand(
+                Zweck::Gespraech,
+                verbindungen::FREI_AUFWAND_AUTO,
+                frage_med,
+                false,
+            );
+            let erg_med = api_frage(
+                &fast_med,
+                &tutor,
+                &vault,
+                "gemini-helium",
+                &aufwand_med,
+                &[],
+                frage_med,
+                frage_med,
+                &kontext,
+                &[],
+                None,
+                &kanal,
+                &mut abbruch,
+                Instant::now(),
+                None,
+                &erste_kachel,
+                Zweck::Gespraech,
+                false,
+                "",
+                None,
+                None::<fn(&str) -> Result<FakeAnbieter, HttpFehler>>,
+            )
+            .await
+            .unwrap();
+            assert_eq!(erg_med.meldung.aufwand, "medium");
+            assert_eq!(log_med.lock().unwrap()[0].1.as_deref(), Some("medium"));
+            assert!(!log_med.lock().unwrap()[0]
+                .0
+                .werkzeuge
+                .iter()
+                .any(|w| w.name == lern_agent::DENKER_WERKZEUG));
+        });
+
+        let ausgaben = lern_core::log::read_all(&vault.path("ausgaben"))
+            .unwrap()
+            .events;
+        let denker_ausgaben: Vec<_> = ausgaben
+            .iter()
+            .filter(|e| e.get("zweck").and_then(|v| v.as_str()) == Some(lern_agent::DENKER_ZWECK))
+            .collect();
+        // Both reservation and settled cost entries for `agent_denker` must omit `sitzung` when unset.
+        assert!(!denker_ausgaben.is_empty());
+        assert!(denker_ausgaben.iter().all(|e| e.get("sitzung").is_none()));
+
+        let events = lern_core::log::read_all(&vault.path(lern_agent::ORDNER))
+            .unwrap()
+            .events;
+        let tutor_msgs: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                e.get("art").and_then(|v| v.as_str()) == Some("tutor_nachricht")
+                    && e.get("rolle").and_then(|v| v.as_str()) == Some("tutor")
+            })
+            .collect();
+        assert_eq!(tutor_msgs.len(), 3);
+        assert_eq!(tutor_msgs[0]["aufwand"], "high");
+        assert_eq!(tutor_msgs[1]["aufwand"], "low");
+        assert_eq!(tutor_msgs[2]["aufwand"], "medium");
+        assert_eq!(
+            tutor_msgs[0]["runden"][0]["werkzeuge"][0]["werkzeug"],
+            lern_agent::DENKER_WERKZEUG
+        );
+        assert!(tutor_msgs[0]["runden"][0]["werkzeuge"][0]
+            .get("abgelehnt")
+            .is_none());
+        assert_eq!(
+            tutor_msgs[0]["runden"][1]["werkzeuge"][0]["werkzeug"],
+            lern_agent::DENKER_WERKZEUG
+        );
+        assert_eq!(
+            tutor_msgs[0]["runden"][1]["werkzeuge"][0]["abgelehnt"],
+            true
+        );
+        let tutor_calls: Vec<_> = events
+            .iter()
+            .filter(|e| e.get("art").and_then(|v| v.as_str()) == Some("tutor"))
+            .collect();
+        assert_eq!(tutor_calls[0]["aufwand"], "high");
+        assert_eq!(tutor_calls[1]["aufwand"], "low");
+        assert_eq!(tutor_calls[2]["aufwand"], "medium");
     }
 }

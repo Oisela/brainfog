@@ -856,7 +856,9 @@ where
         let mut gesagt = gesagt(z);
         if unterdrueckt {
             gesagt.teile.retain(|t| !matches!(t, Teil::Text(_)));
-            gesagt.roh = None;
+            if gesagt.teile.is_empty() {
+                gesagt.roh = None;
+            }
         }
         if !gesagt.teile.is_empty() {
             if let Err(e) = schreibe_nachricht(vault, sitzung, &gesagt) {
@@ -875,7 +877,7 @@ where
             let e = if a.name == denker::DENKER_WERKZEUG && !registry.hat(denker::DENKER_WERKZEUG) {
                 let (e, k) = denker::frage_denker(
                     vault,
-                    sitzung,
+                    Some(sitzung),
                     prompt_version,
                     &a.eingabe,
                     denker_modell.as_deref(),
@@ -1363,5 +1365,146 @@ mod tests {
             .iter()
             .flat_map(|n| n.teile.iter())
             .all(|t| !matches!(t, Teil::Bild { .. })));
+    }
+
+    #[tokio::test]
+    async fn suppressed_text_with_tool_call_keeps_provider_roh() {
+        use std::collections::VecDeque;
+        use std::sync::{Arc, Mutex};
+
+        struct SeqAnbieter {
+            antworten: Arc<Mutex<VecDeque<lern_core::dialog::Zug>>>,
+            gesehen: Arc<Mutex<Vec<Vec<Nachricht>>>>,
+        }
+
+        impl Anbieter for SeqAnbieter {
+            fn modell_name(&self) -> &str {
+                "test-thinking"
+            }
+
+            fn antwort_grenze(&self) -> u32 {
+                1024
+            }
+
+            fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+                100
+            }
+
+            async fn sende_bitte(
+                &self,
+                bitte: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> std::result::Result<lern_core::dialog::Zug, HttpFehler> {
+                self.gesehen.lock().unwrap().push(bitte.nachrichten.clone());
+                let z = self.antworten.lock().unwrap().pop_front().unwrap();
+                if !z.text.is_empty() {
+                    text(&z.text);
+                }
+                Ok(z)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let modelle = Modelle {
+            stark: Some("test-thinking".into()),
+            ..Modelle::default()
+        };
+        let sitzung = starte(&v, &modelle).unwrap();
+        let mut reg = Registry::neu(modelle);
+        reg.melde(
+            WerkzeugDef {
+                name: "brett_lege".into(),
+                beschreibung: "legt Kacheln".into(),
+                schema: json!({"type": "object"}),
+            },
+            |_| Ergebnis::gut("ok"),
+        );
+        let vorher = "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ ab: $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. Wie wirkt $a$ auf den Grundzustand $|0\\rangle$?";
+        let wrap_up = "Das war es: Kommutator, Erzeugen, Vernichten und der Spezialfall $a|0\\rangle = 0$ liegen alle auf dem Brett.";
+        let ende = "Weiter geht es mit den Eigenwerten.";
+        let roh = json!([{"type": "thinking", "thinking": "check", "signature": "sig-123"}]);
+        let antworten = Arc::new(Mutex::new(VecDeque::from(vec![
+            lern_core::dialog::Zug {
+                text: vorher.into(),
+                aufrufe: vec![WerkzeugAufruf {
+                    id: "c1".into(),
+                    name: "brett_lege".into(),
+                    eingabe: json!({"elemente": [{"art": "formel", "formel": "$a|0\\rangle = 0$"}]}),
+                }],
+                stop: Stop::Werkzeug,
+                verbrauch: Verbrauch::default(),
+                modell: "test-thinking".into(),
+                roh: None,
+            },
+            lern_core::dialog::Zug {
+                text: wrap_up.into(),
+                aufrufe: vec![WerkzeugAufruf {
+                    id: "c2".into(),
+                    name: "brett_lege".into(),
+                    eingabe: json!({}),
+                }],
+                stop: Stop::Werkzeug,
+                verbrauch: Verbrauch::default(),
+                modell: "test-thinking".into(),
+                roh: Some(roh.clone()),
+            },
+            lern_core::dialog::Zug {
+                text: ende.into(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: Verbrauch::default(),
+                modell: "test-thinking".into(),
+                roh: None,
+            },
+        ])));
+        let gesehen = Arc::new(Mutex::new(Vec::new()));
+        let mut out = String::new();
+        let antwort = zug(
+            &v,
+            sitzung,
+            &mut reg,
+            "sys",
+            1,
+            "Erklär mir die Leiteroperatoren.",
+            |_| {
+                Ok(SeqAnbieter {
+                    antworten: Arc::clone(&antworten),
+                    gesehen: Arc::clone(&gesehen),
+                })
+            },
+            &mut |d| out.push_str(d),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(antwort.text, format!("{vorher}\n\n{ende}"));
+        assert_eq!(out, antwort.text);
+
+        let r3 = &gesehen.lock().unwrap()[2];
+        let m_c2 = r3
+            .iter()
+            .find(|n| {
+                n.teile
+                    .iter()
+                    .any(|t| matches!(t, Teil::Aufruf(a) if a.id == "c2"))
+            })
+            .expect("round 2 tool call sent back in round 3");
+        assert!(m_c2.teile.iter().all(|t| !matches!(t, Teil::Text(_))));
+        assert_eq!(m_c2.roh.as_ref(), Some(&roh));
+
+        let geladen = lade(&v, sitzung).unwrap();
+        let log_c2 = geladen
+            .nachrichten
+            .iter()
+            .find(|n| {
+                n.teile
+                    .iter()
+                    .any(|t| matches!(t, Teil::Aufruf(a) if a.id == "c2"))
+            })
+            .expect("round 2 tool call persisted in log");
+        assert!(log_c2.teile.iter().all(|t| !matches!(t, Teil::Text(_))));
+        assert_eq!(log_c2.roh.as_ref(), Some(&roh));
     }
 }

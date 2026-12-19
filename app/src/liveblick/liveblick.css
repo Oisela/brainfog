@@ -50,6 +50,17 @@
   border-radius: var(--r-md);
 }
 
+.liveblick-streifen > .auswahl {
+  align-self: flex-start;
+}
+
+.liveblick-streifen button:has(> .symbol):not(.liveblick-symbol) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  white-space: nowrap;
+}
+
 .liveblick-streifen.eingeklappt {
   flex-direction: row;
   align-items: center;

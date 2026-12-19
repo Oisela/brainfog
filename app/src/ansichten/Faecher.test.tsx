@@ -39,6 +39,12 @@ vi.mock("../cortex/befehle", async (original) => ({
     bereit: { muss: id === "F-E4" ? 2 : 3, bereit: 1, gesehen: 1, tage_bis: 15 },
     raten: { muss: 0.95, behalten: 0.9, nicht_vergessen: 0.8 },
   })),
+  quellenRang: vi.fn(async (id: string) => ({
+    fach: id,
+    hauptskriptum: null,
+    hat_leseplan: false,
+    quellen: [],
+  })),
 }));
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),

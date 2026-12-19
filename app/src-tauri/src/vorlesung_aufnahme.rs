@@ -73,6 +73,7 @@ pub struct AufnahmeStand {
     pub id: String,
     pub titel: String,
     pub sekunden: u32,
+    pub audio_ms: u64,
     pub pausiert: bool,
     /// The thread ended on its own (a full disk, say): stopping says why.
     pub abgebrochen: bool,
@@ -84,6 +85,7 @@ impl Laufend {
             id: self.vorlesung.id.to_string(),
             titel: self.vorlesung.titel.clone(),
             sekunden: self.steuerung.sekunden(),
+            audio_ms: self.steuerung.audio_ms(),
             pausiert: self.steuerung.pausiert(),
             abgebrochen: self.faden.is_finished(),
         }
@@ -469,6 +471,7 @@ mod tests {
         let err = faden.join().unwrap().unwrap_err().to_string();
         assert!(err.contains("pipe kaputt"), "{err}");
         assert_eq!(steuerung.sekunden(), 1);
+        assert_eq!(steuerung.audio_ms(), 1000);
         assert!(ton::teil_pfad(dir.path(), id).exists());
         assert!(!ton::fertig_pfad(dir.path(), id).exists());
     }

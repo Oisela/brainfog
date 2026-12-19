@@ -33,6 +33,14 @@ it("every tile of 0.6 lies at its place, drawn or as a placeholder, and has a sh
   expect(stueck("g1").style.cssText).toContain("width: 400px; height: 300px");
   expect(stueck("s1").style.cssText).toContain("left: 70px; top: 80px");
   expect(KACHELN.map(kurzText)).toEqual(["Rechnung", "E(r)", "Tabelle", "3D", "Strich"]);
+  expect(stueck("s1").classList.contains("mit-ton")).toBe(false);
+  expect(stueck("s1").getAttribute("title")).toBeNull();
+  act(() => root.render(<Karte el={{ art: "strich", id: "s2", punkte: [[1, 2], [3, 4]], wer: "ich", tonspur_id: "01VO", audio_ms: 61250 }} />));
+  const mitTon = stueck("s2");
+  expect(mitTon.classList.contains("mit-ton")).toBe(true);
+  expect(mitTon.getAttribute("data-tonspur")).toBe("01VO");
+  expect(mitTon.getAttribute("data-audio-ms")).toBe("61250");
+  expect(mitTon.getAttribute("title")).toBe("Antippen: Aufnahme ab 0:01:01 abspielen");
   act(() => root.unmount());
 });
 
