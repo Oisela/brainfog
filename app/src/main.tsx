@@ -17,6 +17,12 @@ import "./feedback/feedback.css";
 const KameraFenster = lazy(() =>
   import("./kamera/KameraFenster").then((m) => ({ default: m.KameraFenster })),
 );
+const LiveBlickFenster = lazy(() =>
+  import("./liveblick/LiveBlickFenster").then((m) => ({ default: m.LiveBlickFenster })),
+);
+const SchreibblattDetached = lazy(() =>
+  import("./liveblick/LiveBlickFenster").then((m) => ({ default: m.SchreibblattDetached })),
+);
 
 // Apply the look and UI language before the first render so nothing flashes.
 wendeDarstellungAn(ladeDarstellung());
@@ -26,13 +32,20 @@ folgeSystemThema();
 // The live mode (tauri dev) gets its own window title, so it is never mistaken for the installed app.
 if (import.meta.env.DEV) document.title = "LIVE · Brainfog";
 
-const istKameraFenster = location.hash === "#kamera";
+const nebenFenster =
+  location.hash === "#kamera" ? (
+    <KameraFenster />
+  ) : location.hash === "#liveblick" ? (
+    <LiveBlickFenster />
+  ) : location.hash === "#schreibblatt" ? (
+    <SchreibblattDetached />
+  ) : null;
 
-if (istKameraFenster) {
+if (nebenFenster) {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <Suspense fallback={<p className="gedaempft" role="status">Lädt …</p>}>
-        <KameraFenster />
+        {nebenFenster}
       </Suspense>
     </StrictMode>,
   );

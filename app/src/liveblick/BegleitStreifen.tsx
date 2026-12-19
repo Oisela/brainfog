@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Schalter } from "../design/Schalter";
 import { SymbolBild } from "../design/SymbolBild";
 import { useNachVerzoegerung } from "../sync/SyncPopover";
+import { TutorAntwort } from "../tutor/TutorAntwort";
 import type { LiveStatus, Modus, Quelle } from "./api";
 import "./liveblick.css";
 
@@ -44,6 +45,7 @@ interface Props {
   onQuelleWaehlen: () => void;
   onSchreibblatt: () => void;
   onErneut?: () => void;
+  onLoesen?: () => void;
   onBeenden: () => void;
 }
 
@@ -163,8 +165,11 @@ export function BegleitStreifen(p: Props) {
               </Schalter>
             </div>
           )}
-          {/* shortcut: plain text, no KaTeX yet; render formulas once the tutor answers here (W2). */}
-          {p.antwort && <p className="liveblick-antwort">{p.antwort}</p>}
+          {p.antwort && (
+            <div className="liveblick-antwort">
+              <TutorAntwort text={p.antwort} />
+            </div>
+          )}
           <form className="liveblick-zeile" onSubmit={fragen}>
             <input type="text" aria-label="Rückfrage an den Tutor" placeholder="Kurz nachfragen …" value={frage} onChange={(e) => setFrage(e.target.value)} />
             <button type="submit" disabled={!frage.trim()}>
@@ -174,6 +179,11 @@ export function BegleitStreifen(p: Props) {
         </>
       )}
       <p className="liveblick-knoepfe">
+        {p.onLoesen && (
+          <button type="button" onClick={p.onLoesen}>
+            <SymbolBild name="oeffnen" /> Eigenes Fenster
+          </button>
+        )}
         <button type="button" className="gefahr" onClick={p.onBeenden}>
           <SymbolBild name="schliessen" /> Beenden
         </button>

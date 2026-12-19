@@ -13,6 +13,8 @@ export const QUELLEN_TEXT: Record<Quelle, { name: string; text: string }> = {
 interface Props {
   /** The sources from the backend; `null` while they are asked for. */
   quellen: QuelleInfo[] | null;
+  /** Optional saved default source shown with a subtle label. */
+  standardQuelle?: Quelle | null;
   /** A start that failed (e.g. screen sharing refused); the dialog stays open with a way out. */
   fehler?: string | null;
   onWaehlen: (quelle: Quelle) => void;
@@ -20,7 +22,7 @@ interface Props {
 }
 
 /** Start of the live view: exactly one source the tutor watches. */
-export function QuelleWahlDialog({ quellen, fehler, onWaehlen, onSchliessen }: Props) {
+export function QuelleWahlDialog({ quellen, standardQuelle = null, fehler, onWaehlen, onSchliessen }: Props) {
   const ladenSichtbar = useNachVerzoegerung(quellen === null);
   return (
     <Dialog aria-labelledby="liveblick-wahl-titel" onSchliessen={onSchliessen} portal>
@@ -44,7 +46,10 @@ export function QuelleWahlDialog({ quellen, fehler, onWaehlen, onSchliessen }: P
             {quellen.map((q) => (
               <li key={q.quelle}>
                 <button type="button" disabled={!q.verfuegbar} onClick={() => onWaehlen(q.quelle)}>
-                  <span className="liveblick-quelle-name">{QUELLEN_TEXT[q.quelle].name}</span>
+                  <span className="liveblick-quelle-name">
+                    {QUELLEN_TEXT[q.quelle].name}
+                    {standardQuelle === q.quelle && <span className="klein gedaempft"> · Standard</span>}
+                  </span>
                   <span className="klein gedaempft">{q.hinweis ?? QUELLEN_TEXT[q.quelle].text}</span>
                 </button>
               </li>

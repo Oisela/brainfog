@@ -304,6 +304,12 @@ const FORMEN = {
       <circle cx="10" cy="11.2" r="2.8" />
     </>
   ),
+  liveblick: (
+    <>
+      <path d="M2.5 10s3-4.8 7.5-4.8S17.5 10 17.5 10s-3 4.8-7.5 4.8S2.5 10 2.5 10Z" />
+      <circle cx="10" cy="10" r="2.2" />
+    </>
+  ),
   schliessen: <path d="m5.5 5.5 9 9M14.5 5.5l-9 9" />,
   oeffnen: <path d="M11.5 3.5h5v5M16.5 3.5 9.5 10.5M14.5 11.5V15.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h4" />,
 } satisfies Record<string, ReactNode>;

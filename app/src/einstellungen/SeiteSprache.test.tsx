@@ -569,4 +569,39 @@ describe("SeiteSprache", () => {
       Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: vorher });
     }
   });
+
+  it("persists Live-Schreiben default source, validates pause threshold in seconds, and lists shortcuts (0.9, W2)", async () => {
+    const api = modellApi(VOXTRAL_DA);
+    const stimme = stimmeAttrappe();
+    await act(async () => root.render(<SeiteSprache api={api} stimme={stimme} />));
+
+    const abschnitt = ziel.querySelector("#e-sprache-liveblick")!;
+    expect(abschnitt).not.toBeNull();
+    expect(abschnitt.textContent).toContain("Live-Schreiben");
+    expect(abschnitt.textContent).toContain("Strg+Alt+B");
+    expect(abschnitt.textContent).toContain("Strg+Alt+S");
+
+    const quelle = ziel.querySelector<HTMLSelectElement>('[data-testid="liveblick-standard-quelle"]')!;
+    expect(quelle.value).toBe("blatt");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(quelle, "boox");
+      quelle.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(JSON.parse(localStorage.getItem("lern.liveblickEinstellungen")!)).toEqual({
+      standardQuelle: "boox",
+      pauseSekunden: 3,
+    });
+
+    const pause = ziel.querySelector<HTMLInputElement>('[data-testid="liveblick-pause-sekunden"]')!;
+    expect(pause.value).toBe("3");
+    await tippe(pause, "0");
+    expect(abschnitt.textContent).toContain("1 bis 30");
+    expect(JSON.parse(localStorage.getItem("lern.liveblickEinstellungen")!).pauseSekunden).toBe(3);
+
+    await tippe(pause, "7", "Enter");
+    expect(JSON.parse(localStorage.getItem("lern.liveblickEinstellungen")!)).toEqual({
+      standardQuelle: "boox",
+      pauseSekunden: 7,
+    });
+  });
 });

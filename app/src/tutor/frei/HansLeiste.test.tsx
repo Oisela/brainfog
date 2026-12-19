@@ -2459,4 +2459,105 @@ describe("Hans' bar", () => {
       Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: vorher });
     }
   });
+
+  it("opens QuelleWahlDialog from the Live-Blick button, toggles BegleitStreifen, handles shortcuts, and forwards BroadcastChannel frames (0.9, W2)", async () => {
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "liveblick_quellen") {
+        return [
+          { quelle: "fenster", verfuegbar: false, hinweis: "Noch nicht verfügbar." },
+          { quelle: "bereich", verfuegbar: false, hinweis: "Noch nicht verfügbar." },
+          { quelle: "blatt", verfuegbar: true, hinweis: null },
+          { quelle: "boox", verfuegbar: true, hinweis: null },
+        ];
+      }
+      if (cmd === "liveblick_starten") {
+        const q = (args as { quelle: string }).quelle;
+        return { quelle: q, status: "still", pausiert: false };
+      }
+      if (cmd === "liveblick_status") {
+        return { quelle: "boox", status: "neu_bereit", pausiert: false };
+      }
+      if (cmd === "liveblick_schauen") {
+        return { png_base64: "iVBORw0KGgo=", zeile: "unterer Bereich" };
+      }
+      if (cmd === "liveblick_stoppen") return null;
+      return null;
+    });
+
+    try {
+      await zeige();
+      const knopf = box.querySelector<HTMLButtonElement>('[data-testid="hans-liveblick-knopf"]')!;
+      expect(knopf).not.toBeNull();
+      expect(knopf.getAttribute("aria-label")).toContain("Live-Blick");
+      expect(knopf.getAttribute("aria-pressed")).toBe("false");
+
+      // Strg+Alt+B opens QuelleWahlDialog when no source is active.
+      await taste("b", document.body, { ctrlKey: true, altKey: true });
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("Was soll der Tutor sehen?");
+      });
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("Boox-Ordner");
+      });
+
+      const boox = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("Boox-Ordner"),
+      )!;
+      await act(async () => {
+        boox.click();
+      });
+      await vi.waitFor(() => {
+        expect(box.querySelector('[data-testid="hans-liveblick-fach"]')).not.toBeNull();
+      });
+      expect(knopf.getAttribute("aria-pressed")).toBe("true");
+      expect(box.querySelector('[data-testid="liveblick-punkt"]')).not.toBeNull();
+
+      // Clicking the Live-Blick button toggles the strip without stopping the session.
+      await act(async () => knopf.click());
+      expect(box.querySelector('[data-testid="hans-liveblick-fach"]')).toBeNull();
+      expect(knopf.getAttribute("aria-pressed")).toBe("false");
+      await act(async () => knopf.click());
+      expect(box.querySelector('[data-testid="hans-liveblick-fach"]')).not.toBeNull();
+
+      // Strg+Alt+S triggers "Jetzt schauen" and forwards the PNG crop to the tutor.
+      await taste("s", document.body, { ctrlKey: true, altKey: true });
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith("liveblick_schauen");
+        expect(frageSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(frageSpy.mock.calls[0][3]).toEqual([{ medientyp: "image/png", daten: "iVBORw0KGgo=" }]);
+
+      // BroadcastChannel from detached window forwards frames too.
+      const sender = new BroadcastChannel("brainfog-liveblick");
+      try {
+        await act(async () => {
+          sender.postMessage({
+            art: "blick",
+            pngBase64: "QUJD",
+            zeile: "Mitte",
+            erzwungen: true,
+            quelleTitel: "Schreibblatt",
+          });
+        });
+        await vi.waitFor(() => {
+          expect(frageSpy).toHaveBeenCalledTimes(2);
+        });
+        expect(frageSpy.mock.calls[1][3]).toEqual([{ medientyp: "image/png", daten: "QUJD" }]);
+      } finally {
+        sender.close();
+      }
+
+      // Strg+Alt+B stops the active Live-Blick session.
+      await taste("b", document.body, { ctrlKey: true, altKey: true });
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith("liveblick_stoppen");
+        expect(box.querySelector('[data-testid="hans-liveblick-fach"]')).toBeNull();
+      });
+      expect(box.querySelector('[data-testid="liveblick-punkt"]')).toBeNull();
+    } finally {
+      invokeMock.mockImplementation(async () => null);
+    }
+  });
 });

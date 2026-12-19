@@ -136,4 +136,13 @@ describe("BegleitStreifen", () => {
     await act(async () => knopf("Ausklappen").click());
     expect(p.onEinklappen).toHaveBeenCalledWith(false);
   });
+
+  it("renders KaTeX formulas in tutor answers and offers detaching when onLoesen is given", async () => {
+    const onLoesen = vi.fn();
+    const p = props({ antwort: "Prüfe $x^2 + 1$.", onLoesen });
+    await act(async () => root.render(<BegleitStreifen {...p} />));
+    expect(el.querySelector(".katex")).not.toBeNull();
+    await act(async () => knopf("Eigenes Fenster").click());
+    expect(onLoesen).toHaveBeenCalledTimes(1);
+  });
 });
