@@ -1,4 +1,69 @@
 {
+  "0.8.49": [
+    {
+      "id": "web-ausschnitt-whiteboard-0849",
+      "titel": "Web-Ausschnitte mit Rücksprung-Quelle aufs Whiteboard ziehen",
+      "satz": "Im Lese-Modus von Web-Kacheln werden Formeln (MathML/KaTeX) und Bilder sauber dargestellt; markierten Text, Formeln oder Bilder ziehst du direkt als Ausschnitt-Kachel neben die Quelle aufs Whiteboard — inklusive Rücksprung-Zeile mit Titel, Domain und Abrufdatum.",
+      "ziel": "tutor",
+      "probier": "Öffne eine Web-Kachel im Tutor-Whiteboard, markiere eine Textstelle oder ein Bild und wähle „Aufs Whiteboard ziehen“."
+    },
+    {
+      "id": "vorlesung-pc-ton-0849",
+      "titel": "PC-Ton als Aufnahmequelle für Vorlesungen",
+      "satz": "Neben dem Mikrofon kannst du im Vorlesungs-Rekorder jetzt auch den PC-Ton (System-Audio/Loopback unter Linux und Windows) aufnehmen — inklusive Verfügbarkeitsprüfung, verständlicher Grund-Anzeige bei fehlender Unterstützung und unveränderten Markern sowie 7-Tage-Löschregel.",
+      "ziel": "faecher",
+      "probier": "Öffne in einem Fach den Reiter „Vorlesungen“, starte eine neue Aufnahme und prüfe die Quellenwahl „PC-Ton“."
+    },
+    {
+      "id": "explorer-dokumentarten-0849",
+      "titel": "Mehr Dokumentarten im Datei-Explorer (DOCX, PPTX, Bilder, Code/Text)",
+      "satz": "Der Datei-Explorer zeigt neben Markdown und PDF jetzt auch lesende Vorschauen für DOCX, PPTX sowie gängige Text- und Code-Dateien — samt Dateityp-Badges im Baum, Extern-öffnen-Knopf und ZIP-Bomben-Schutz.",
+      "ziel": "dateien",
+      "probier": "Öffne in Dateien eine DOCX-, PPTX- oder Code-Datei aus deinem Vault und probiere die direkte Vorschau."
+    },
+    {
+      "id": "podcasts-lernstoff-0849",
+      "titel": "Podcasts aus Lernstoff: Mediathek, Generator & Mini-Player",
+      "satz": "In jedem Fach steht dir jetzt der Reiter „Podcasts“ mit Mediathek, Generator (samt Live-Vorschau und KI-Job-Runner) sowie einem kompakten Mini-Player über die volle Breite bereit — so hörst du Briefing, Dialog oder Drill beim Weiterarbeiten an.",
+      "ziel": "faecher",
+      "probier": "Öffne ein Fach im Cortex, wechsle zum Reiter „Podcasts“ und erstelle oder starte eine Folge."
+    },
+    {
+      "id": "sync-v2-ui-0849",
+      "titel": "Sync-v2 Oberfläche mit Popover, Assistent & Konflikt-Dialog",
+      "satz": "Die neue Sync-v2 Oberfläche bringt ein Status-Popover in der Kopfzeile, einen geführten Einrichtungs-Assistenten, detaillierte Einstellungen unter Daten & Abgleich sowie einen Konflikt-Dialog zum sicheren Zusammenführen.",
+      "ziel": "einstellungen/daten",
+      "probier": "Öffne Einstellungen › Daten & Abgleich oder klicke auf das Sync-Symbol in der Kopfzeile."
+    },
+    {
+      "id": "latex-compiler-backend-0849",
+      "titel": "Im Hintergrund: LaTeX-Compiler-Runner & SyncTeX",
+      "satz": "Der Kern unterstützt jetzt das isolierte Kompilieren von LaTeX-Projekten über Tectonic oder latexmk/pdflatex (ohne Shell-Escape) samt Timeout-/Abbruch-Schutz, Sicherung des letzten gültigen PDFs, Log-Parser und SyncTeX-Vor-/Rückwärts-Suche.",
+      "ziel": "dateien",
+      "probier": "Die neuen Tauri-Befehle bilden die Grundlage für den kommenden LaTeX-Editor."
+    },
+    {
+      "id": "whiteboard-mehrkachel-zoom-fix-0849",
+      "titel": "Behoben: Tutor-Whiteboard zoomt mehrere Kacheln passend ein",
+      "satz": "Legt der Tutor mehrere Kacheln gleichzeitig aufs Whiteboard, zoomt die Ansicht jetzt passend unter 100 % (bis mindestens 40 %) ein, statt starr bei 100 % zu bleiben — Einzel-Kachel-Fokus, manuelles Zoomen und der 100-%-Reset bleiben unverändert.",
+      "ziel": "tutor",
+      "probier": "Lass den Tutor im Whiteboard mehrere Kacheln in einem Zug anlegen und prüfe, ob alle sauber im Blickfeld liegen."
+    },
+    {
+      "id": "tutor-doppelte-antwort-fix-0849",
+      "titel": "Behoben: Keine doppelte Tutor-Antwort nach brett_lege",
+      "satz": "Nach fehlerfreien schreibenden Werkzeugrunden wie brett_lege werden selbstwiederholende Folgeabsätze im selben Zug zuverlässig unterdrückt, ohne echte Korrekturen oder Polaritätswechsel zu verschlucken.",
+      "ziel": "tutor",
+      "probier": "Bitte den Tutor, etwas aufs Whiteboard zu legen, und prüfe, ob die Antwort ohne Wiederholung bleibt."
+    },
+    {
+      "id": "neupopup-erststart-fix-0849",
+      "titel": "Behoben: Was-ist-neu-Popup erscheint nicht mehr beim Erststart",
+      "satz": "Bei einer frischen Installation ohne gespeicherte Vorversion merkt sich Brainfog die aktuelle Version still im Hintergrund, sodass das Update-Popup künftig nur noch nach echten Updates aufgeht.",
+      "ziel": "einstellungen/ueber",
+      "probier": "Unter Einstellungen › Über findest du die vollständige Liste der Neuerungen jederzeit wieder."
+    }
+  ],
   "0.8.48": [
     {
       "id": "update-nahtlosigkeit-0848",
