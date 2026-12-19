@@ -1,0 +1,340 @@
+//! Tauri commands for the LaTeX workspace backend (0.9, L2).
+//! All compiler, SyncTeX, and vault path-safety rules live in `lern_core::latex`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+use lern_core::latex::{
+    self, CompilerArt, CompilerStatus, KompilierErgebnis, KompilierOptionen, LatexProjekt,
+    PdfExportErgebnis, PdfStelle, QuellStelle, VorlageArt, STANDARD_TIMEOUT,
+};
+use lern_core::Vault;
+use tauri::State;
+
+use crate::sicherung::daten_ordner;
+use crate::tutor::blockierend;
+use crate::{aktueller_vault, AppState};
+
+const MIN_TIMEOUT_S: u64 = 5;
+const MAX_TIMEOUT_S: u64 = 300;
+
+struct ProjektBuildSchloss {
+    sperre: Arc<Mutex<()>>,
+    abbruch: Option<Arc<AtomicBool>>,
+}
+
+/// Per-project build serialization and cooperative cancellation for superseded runs.
+static LAUFENDE_BUILDS: LazyLock<Mutex<HashMap<String, ProjektBuildSchloss>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn build_registrieren(projekt_id: &str) -> (Arc<Mutex<()>>, Arc<AtomicBool>) {
+    let mut map = LAUFENDE_BUILDS.lock().unwrap_or_else(|e| e.into_inner());
+    let eintrag = map
+        .entry(projekt_id.to_string())
+        .or_insert_with(|| ProjektBuildSchloss {
+            sperre: Arc::new(Mutex::new(())),
+            abbruch: None,
+        });
+    if let Some(alt) = eintrag.abbruch.take() {
+        alt.store(true, Ordering::Relaxed);
+    }
+    let neu = Arc::new(AtomicBool::new(false));
+    eintrag.abbruch = Some(Arc::clone(&neu));
+    (Arc::clone(&eintrag.sperre), neu)
+}
+
+fn build_beenden(projekt_id: &str, flag: &Arc<AtomicBool>) {
+    let mut map = LAUFENDE_BUILDS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(eintrag) = map.get_mut(projekt_id) {
+        if eintrag
+            .abbruch
+            .as_ref()
+            .is_some_and(|aktiv| Arc::ptr_eq(aktiv, flag))
+        {
+            eintrag.abbruch = None;
+        }
+    }
+}
+
+fn kompilier_timeout(timeout_s: Option<u64>) -> Duration {
+    match timeout_s {
+        Some(s) => Duration::from_secs(s.clamp(MIN_TIMEOUT_S, MAX_TIMEOUT_S)),
+        None => STANDARD_TIMEOUT,
+    }
+}
+
+fn projekt_anlegen_in(
+    vault: &Vault,
+    ziel_ordner: &Path,
+    titel: &str,
+    vorlage: VorlageArt,
+) -> Result<LatexProjekt, String> {
+    latex::projekt_anlegen(vault, ziel_ordner, titel, vorlage).map_err(|e| e.to_string())
+}
+
+fn projekt_laden_in(vault: &Vault, pfad: &Path) -> Result<LatexProjekt, String> {
+    latex::projekt_laden(vault, pfad).map_err(|e| e.to_string())
+}
+
+fn kompilieren_in(
+    vault: &Vault,
+    pfad: &Path,
+    hauptdatei: Option<&str>,
+    compiler: Option<CompilerArt>,
+    app_daten: Option<PathBuf>,
+    timeout_s: Option<u64>,
+) -> Result<KompilierErgebnis, String> {
+    let (projekt_ordner, haupt, _) =
+        latex::projekt_aufloesen(vault, pfad, hauptdatei).map_err(|e| e.to_string())?;
+    let id = latex::projekt_id(&projekt_ordner);
+    let (sperre, abbruch) = build_registrieren(&id);
+    let _guard = sperre.lock().unwrap_or_else(|e| e.into_inner());
+    let optionen = KompilierOptionen {
+        compiler,
+        app_daten,
+        timeout: kompilier_timeout(timeout_s),
+        abbruch: Some(Arc::clone(&abbruch)),
+    };
+    let ergebnis =
+        latex::kompilieren(vault, &projekt_ordner, &haupt, &optionen).map_err(|e| e.to_string());
+    build_beenden(&id, &abbruch);
+    ergebnis
+}
+
+fn pdf_exportieren_in(
+    vault: &Vault,
+    pfad: &Path,
+    hauptdatei: Option<&str>,
+    ziel_pfad: &Path,
+) -> Result<PdfExportErgebnis, String> {
+    latex::pdf_exportieren(vault, pfad, hauptdatei, ziel_pfad).map_err(|e| e.to_string())
+}
+
+fn synctex_vorwaerts_in(
+    vault: &Vault,
+    pfad: &Path,
+    hauptdatei: Option<&str>,
+    datei: &str,
+    zeile: u32,
+) -> Result<Option<PdfStelle>, String> {
+    let (projekt_ordner, haupt, _) =
+        latex::projekt_aufloesen(vault, pfad, hauptdatei).map_err(|e| e.to_string())?;
+    let id = latex::projekt_id(&projekt_ordner);
+    let build = latex::build_ordner(vault, &id).map_err(|e| e.to_string())?;
+    latex::synctex_vorwaerts(&build, &projekt_ordner, &haupt, datei, zeile)
+        .map_err(|e| e.to_string())
+}
+
+fn synctex_rueckwaerts_in(
+    vault: &Vault,
+    pfad: &Path,
+    hauptdatei: Option<&str>,
+    seite: u32,
+    x: f64,
+    y: f64,
+) -> Result<Option<QuellStelle>, String> {
+    let (projekt_ordner, haupt, _) =
+        latex::projekt_aufloesen(vault, pfad, hauptdatei).map_err(|e| e.to_string())?;
+    let id = latex::projekt_id(&projekt_ordner);
+    let build = latex::build_ordner(vault, &id).map_err(|e| e.to_string())?;
+    latex::synctex_rueckwaerts(&build, &projekt_ordner, &haupt, seite, x, y)
+        .map_err(|e| e.to_string())
+}
+
+/// Reports installed LaTeX compilers (`tectonic` preferred, plus `latexmk`/`pdflatex`),
+/// their version and binary path, and whether the `synctex` CLI is available.
+#[tauri::command]
+pub async fn latex_compiler_status(app: tauri::AppHandle) -> Result<CompilerStatus, String> {
+    let app_daten = daten_ordner(&app).ok();
+    blockierend(move || Ok(latex::compiler_status(app_daten.as_deref()))).await
+}
+
+/// Creates a new LaTeX project folder from a built-in starter template inside the vault.
+#[tauri::command]
+pub async fn latex_projekt_anlegen(
+    state: State<'_, AppState>,
+    ziel_ordner: String,
+    titel: String,
+    vorlage: VorlageArt,
+) -> Result<LatexProjekt, String> {
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || projekt_anlegen_in(&vault, Path::new(&ziel_ordner), &titel, vorlage)).await
+}
+
+/// Loads an existing LaTeX project (from a folder or a `.tex` file inside the vault).
+#[tauri::command]
+pub async fn latex_projekt_laden(
+    state: State<'_, AppState>,
+    pfad: String,
+) -> Result<LatexProjekt, String> {
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || projekt_laden_in(&vault, Path::new(&pfad))).await
+}
+
+/// Compiles a LaTeX project into the isolated `<vault>/.lern/tex-build/<projekt-id>/` folder.
+#[tauri::command]
+pub async fn latex_kompilieren(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    pfad: String,
+    hauptdatei: Option<String>,
+    compiler: Option<CompilerArt>,
+    timeout_s: Option<u64>,
+) -> Result<KompilierErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let app_daten = daten_ordner(&app).ok();
+    blockierend(move || {
+        kompilieren_in(
+            &vault,
+            Path::new(&pfad),
+            hauptdatei.as_deref(),
+            compiler,
+            app_daten,
+            timeout_s,
+        )
+    })
+    .await
+}
+
+/// Exports the compiled preview PDF atomically to a `.pdf` path inside the vault.
+#[tauri::command]
+pub async fn latex_pdf_exportieren(
+    state: State<'_, AppState>,
+    pfad: String,
+    hauptdatei: Option<String>,
+    ziel_pfad: String,
+) -> Result<PdfExportErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        pdf_exportieren_in(
+            &vault,
+            Path::new(&pfad),
+            hauptdatei.as_deref(),
+            Path::new(&ziel_pfad),
+        )
+    })
+    .await
+}
+
+/// SyncTeX forward jump: `(file, 1-based line) -> PDF box`.
+#[tauri::command]
+pub async fn latex_synctex_vorwaerts(
+    state: State<'_, AppState>,
+    pfad: String,
+    hauptdatei: Option<String>,
+    datei: String,
+    zeile: u32,
+) -> Result<Option<PdfStelle>, String> {
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        synctex_vorwaerts_in(
+            &vault,
+            Path::new(&pfad),
+            hauptdatei.as_deref(),
+            &datei,
+            zeile,
+        )
+    })
+    .await
+}
+
+/// SyncTeX inverse jump: `(1-based page, x_pt, y_pt) -> (project-relative file, 1-based line)`.
+#[tauri::command]
+pub async fn latex_synctex_rueckwaerts(
+    state: State<'_, AppState>,
+    pfad: String,
+    hauptdatei: Option<String>,
+    seite: u32,
+    x: f64,
+    y: f64,
+) -> Result<Option<QuellStelle>, String> {
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        synctex_rueckwaerts_in(&vault, Path::new(&pfad), hauptdatei.as_deref(), seite, x, y)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tauri_helpers_create_load_export_and_resolve_synctex_safely() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+
+        let p = projekt_anlegen_in(
+            &vault,
+            Path::new("notizen/demo-tex"),
+            "Demo Protokoll",
+            VorlageArt::Laborprotokoll,
+        )
+        .unwrap();
+        assert_eq!(p.hauptdatei, "main.tex");
+
+        let geladen = projekt_laden_in(&vault, &p.projekt_ordner).unwrap();
+        assert_eq!(geladen.projekt_id, p.projekt_id);
+
+        // Path escape is rejected.
+        assert!(projekt_laden_in(&vault, Path::new("../aussen")).is_err());
+
+        // SyncTeX roundtrip against isolated build folder works without `synctex` CLI.
+        std::fs::create_dir_all(&p.build_ordner).unwrap();
+        std::fs::write(
+            p.build_ordner.join("main.synctex"),
+            "SyncTeX Version:1\nInput:1:./main.tex\nOutput:main.pdf\nMagnification:1000\nUnit:1\nX Offset:0\nY Offset:0\nContent:\n{1\n(1,7:4718592,7864320:13107200,786432,131072\n)\n}1\nPostamble:\n",
+        )
+        .unwrap();
+        let vor = synctex_vorwaerts_in(&vault, &p.projekt_ordner, None, "main.tex", 7)
+            .unwrap()
+            .unwrap();
+        assert_eq!(vor.seite, 1);
+        let rueck = synctex_rueckwaerts_in(&vault, &p.projekt_ordner, None, 1, 100.0, 114.0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rueck.datei, "main.tex");
+        assert_eq!(rueck.zeile, 7);
+
+        // PDF export writes atomically inside vault and blocks outside paths.
+        std::fs::write(p.build_ordner.join("main.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+        let exp = pdf_exportieren_in(
+            &vault,
+            &p.projekt_ordner,
+            None,
+            Path::new("notizen/demo-tex/export.pdf"),
+        )
+        .unwrap();
+        assert!(exp.pfad.is_file());
+        assert!(
+            pdf_exportieren_in(&vault, &p.projekt_ordner, None, Path::new("../escape.pdf"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn newer_build_registration_cancels_previous_build_flag() {
+        let (_, flag1) = build_registrieren("test-cancel-proj");
+        assert!(!flag1.load(Ordering::Relaxed));
+        let (_, flag2) = build_registrieren("test-cancel-proj");
+        assert!(flag1.load(Ordering::Relaxed));
+        assert!(!flag2.load(Ordering::Relaxed));
+        build_beenden("test-cancel-proj", &flag2);
+    }
+
+    #[test]
+    fn timeout_clamps_to_safe_bounds() {
+        assert_eq!(kompilier_timeout(None), STANDARD_TIMEOUT);
+        assert_eq!(
+            kompilier_timeout(Some(1)),
+            Duration::from_secs(MIN_TIMEOUT_S)
+        );
+        assert_eq!(
+            kompilier_timeout(Some(9_999)),
+            Duration::from_secs(MAX_TIMEOUT_S)
+        );
+    }
+}

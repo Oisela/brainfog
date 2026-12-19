@@ -41,6 +41,7 @@ mod blatt;
 mod cortex;
 mod dateien;
 mod kette;
+mod latex;
 mod lektionen_archiv;
 mod leseplan;
 mod nachuebung;
@@ -2663,7 +2664,14 @@ pub fn run() {
             eingang::knoten_zurueckholen,
             recherche::recherche_suchen,
             recherche::recherche_bibtex,
-            recherche::recherche_in_vault_speichern
+            recherche::recherche_in_vault_speichern,
+            latex::latex_compiler_status,
+            latex::latex_projekt_anlegen,
+            latex::latex_projekt_laden,
+            latex::latex_kompilieren,
+            latex::latex_pdf_exportieren,
+            latex::latex_synctex_vorwaerts,
+            latex::latex_synctex_rueckwaerts
         ]))
         .build(tauri::generate_context!())
         .expect("Tauri runtime failed to start")
