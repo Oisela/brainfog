@@ -7,10 +7,12 @@
 //! them from the logged tokens when read. Format: `docs/format/agent.md`.
 
 pub mod ace;
+pub mod assembler;
 pub mod aufwand;
 pub mod denker;
 pub mod kacheln;
 
+pub use assembler::{AktiveRegel, ZugKontext};
 pub use aufwand::{klassifiziere_aufwand, klassifiziere_zug, teile_cache_prefix, Aufwand};
 pub use denker::{
     denker_modell_fuer, denker_werkzeug_def, frage_denker, DenkerWache, DENKER_AUFWAND,
@@ -613,7 +615,45 @@ pub async fn zug_mit_denker<A, F, D, G>(
     eingabe: &str,
     bilder: &[Foto],
     anbieter: F,
+    denker_anbieter: Option<G>,
+    text: &mut (dyn FnMut(&str) + Send),
+) -> Result<AgentAntwort>
+where
+    A: Anbieter,
+    F: FnOnce(&str) -> std::result::Result<A, HttpFehler>,
+    D: Anbieter,
+    G: FnOnce(&str) -> std::result::Result<D, HttpFehler>,
+{
+    zug_mit_kontext(
+        vault,
+        sitzung,
+        registry,
+        system,
+        prompt_version,
+        eingabe,
+        bilder,
+        anbieter,
+        denker_anbieter,
+        &ZugKontext::default(),
+        text,
+    )
+    .await
+}
+
+/// Like [`zug_mit_denker`], passing explicit [`ZugKontext`] (Top-3 routing stand/context, seed,
+/// and active ACE rules) into [`assembler::baue_system`].
+#[allow(clippy::too_many_arguments)]
+pub async fn zug_mit_kontext<A, F, D, G>(
+    vault: &Vault,
+    sitzung: Id,
+    registry: &mut Registry,
+    system: &str,
+    prompt_version: u32,
+    eingabe: &str,
+    bilder: &[Foto],
+    anbieter: F,
     mut denker_anbieter: Option<G>,
+    kontext: &ZugKontext<'_>,
     text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<AgentAntwort>
 where
@@ -644,6 +684,7 @@ where
     };
     let aufwand = aufwand::klassifiziere_zug(eingabe, !bilder.is_empty());
     let (system_stabil, ansicht) = aufwand::teile_cache_prefix(system);
+    let system_stabil = assembler::baue_system(vault, sitzung, &system_stabil, kontext);
     let mut eingabe = Nachricht::nutzer(nutzer_text);
     for b in bilder {
         eingabe.teile.push(Teil::Bild {
@@ -698,7 +739,7 @@ where
     }
 
     let mut bitte = Bitte {
-        system: system_stabil.to_string(),
+        system: system_stabil,
         nachrichten,
         werkzeuge,
         wahl: Wahl::Auto,

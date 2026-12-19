@@ -34,6 +34,29 @@ pub const VORLAGEN: [(&str, &str, &str); 21] = [
     ("abfrage-fehler-finden", "Abfrage · Fehler in Herleitung finden", "Fehlkonzepte direkt aufdecken: 1 gezielt eingebauter Fehler in einer kurzen Rechnung muss angetippt werden"),
 ];
 
+/// Heading of the Top-3 routing block appended to the stable system prompt.
+pub const KACHEL_KOPF: &str = "# Kachel-Routing";
+/// Default G1 objective baseline when no caller supplies one.
+pub const STANDARD_BASELINE: f64 = 0.5;
+/// Hard character cap for the `# Kachel-Routing` block (~240 tokens).
+pub const MAX_KACHEL_BLOCK_ZEICHEN: usize = 950;
+
+/// Deterministic 64-bit seed per session so Top-3 routing stays byte-identical across turns
+/// (keeping prompt caches warm) while exploring all 21 templates across sessions.
+pub fn sitzungs_seed(sitzung: lern_core::Id) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0100_0000_01b3;
+    sitzung
+        .to_string()
+        .bytes()
+        .fold(OFFSET, |h, b| (h ^ u64::from(b)).wrapping_mul(PRIME))
+}
+
+/// Checks whether `system` already contains a standalone Markdown heading equal to `kopf`.
+pub(crate) fn hat_abschnitt(system: &str, kopf: &str) -> bool {
+    system.lines().any(|z| z.trim_end() == kopf)
+}
+
 /// Top 3 of all 21 templates for `kontext` (see [`waehle_top3`]).
 pub fn waehle(
     stand: &RoutingStand,
@@ -47,6 +70,7 @@ pub fn waehle(
 
 /// `system` with the block of the Top 3 for `kontext` at its end: per tile why it was picked and
 /// its measured effect (posterior mean of the weighted signal, objective G1 mean if measured).
+/// Skips appending when `system` already contains [`KACHEL_KOPF`].
 pub fn system_mit_kacheln(
     system: &str,
     stand: &RoutingStand,
@@ -54,12 +78,15 @@ pub fn system_mit_kacheln(
     baseline: f64,
     seed: u64,
 ) -> String {
+    if hat_abschnitt(system, KACHEL_KOPF) {
+        return system.to_string();
+    }
     let auswahl = waehle(stand, kontext, baseline, seed);
     if auswahl.is_empty() {
         return system.to_string();
     }
-    let mut t = format!(
-        "{system}\n\n# Kachel-Routing\nKontext: {} · {} · hakt {}. Wirkung = {:.0} % Retention (7 Tage) + {:.0} % Transfer ohne Hinweis + höchstens {:.0} % A/B-Klick. Nimm für eine Kachel zuerst eine dieser Vorlagen:\n",
+    let mut block = format!(
+        "{KACHEL_KOPF}\nKontext: {} · {} · hakt {}. Wirkung = {:.0} % Retention (7 Tage) + {:.0} % Transfer ohne Hinweis + höchstens {:.0} % A/B-Klick. Nimm für eine Kachel zuerst eine dieser Vorlagen:\n",
         name(&kontext.art),
         name(&kontext.koennen),
         name(&kontext.hakt),
@@ -67,6 +94,7 @@ pub fn system_mit_kacheln(
         GEWICHT_TRANSFER * 100.0,
         GEWICHT_AB * 100.0,
     );
+    let mut zeilen = 0usize;
     for a in &auswahl {
         let (titel, wann) = VORLAGEN
             .iter()
@@ -77,21 +105,34 @@ pub fn system_mit_kacheln(
         let mittel = stat
             .map_or_else(BetaPosterior::prior, |s| s.posterior)
             .mittelwert();
-        let g1 = match stat.and_then(KachelStatistik::g1_mittel) {
+        let g1_mittel = stat.and_then(KachelStatistik::g1_mittel);
+        let g1 = match g1_mittel {
             Some(g) => format!("G1 {:.0} %", g * 100.0),
             None => "G1 noch ungemessen".into(),
         };
         let grund = match a.grund {
-            RoutingGrund::Exploitation => "bewährt",
-            RoutingGrund::Exploration => "ausprobieren",
+            RoutingGrund::Exploitation if g1_mittel.is_some() => "bewährt",
+            _ => "ausprobieren",
         };
-        t.push_str(&format!(
+        let zeile = format!(
             "- `{}` {titel} ({grund}; Wirkung {:.0} %, {g1}): {wann}\n",
             a.kachel_id,
             mittel * 100.0
-        ));
+        );
+        if block.chars().count() + zeile.chars().count() > MAX_KACHEL_BLOCK_ZEICHEN {
+            break;
+        }
+        block.push_str(&zeile);
+        zeilen += 1;
     }
-    t
+    if zeilen == 0 {
+        return system.to_string();
+    }
+    if system.is_empty() {
+        block
+    } else {
+        format!("{system}\n\n{block}")
+    }
 }
 
 /// The snake_case name serde gives a context value.
@@ -210,5 +251,32 @@ mod tests {
         assert!(t.contains("(ausprobieren;"), "{t}");
         assert!(!t.contains("welle-phase"), "{t}");
         assert_eq!(t.matches("\n- `").count(), 3);
+    }
+
+    #[test]
+    fn sitzungs_seed_is_deterministic_and_varies_across_sessions() {
+        let a = lern_core::Id::new();
+        let b = lern_core::Id::new();
+        assert_eq!(sitzungs_seed(a), sitzungs_seed(a));
+        assert_ne!(sitzungs_seed(a), sitzungs_seed(b));
+    }
+
+    #[test]
+    fn system_mit_kacheln_skips_duplicate_block_and_stays_within_budget() {
+        let stand = RoutingStand::default();
+        let einmal = system_mit_kacheln("SYSTEM", &stand, KONTEXT, STANDARD_BASELINE, 11);
+        let zweimal = system_mit_kacheln(&einmal, &stand, KONTEXT, STANDARD_BASELINE, 99);
+        assert_eq!(einmal, zweimal, "must not append a second routing block");
+        assert_eq!(zweimal.matches(KACHEL_KOPF).count(), 1);
+        assert!(!einmal.contains("(bewährt;"), "{einmal}");
+        assert_eq!(einmal.matches("(ausprobieren;").count(), 3, "{einmal}");
+        for seed in 0..200 {
+            let text = system_mit_kacheln("", &stand, KONTEXT, STANDARD_BASELINE, seed);
+            assert!(
+                text.chars().count() <= MAX_KACHEL_BLOCK_ZEICHEN,
+                "seed {seed} exceeded budget: {} chars",
+                text.chars().count()
+            );
+        }
     }
 }
