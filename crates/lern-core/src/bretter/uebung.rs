@@ -782,6 +782,11 @@ pub fn beginne(
             sitzen.push(i);
         }
     }
+    let ausblend_stufe = if plan.loesung.is_some() {
+        ausblend_stufe_fuer_thema(vault, plan.thema.as_deref(), jetzt)?
+    } else {
+        None
+    };
     let b = plan::oeffne_plan(
         vault,
         cortex_von(vault, w)?.as_deref(),
@@ -795,6 +800,9 @@ pub fn beginne(
             if let Some(t) = &plan.thema {
                 e.insert("thema".into(), t.as_str().into());
             }
+            if let Some(stufe) = ausblend_stufe {
+                e.insert("ausblend_stufe".into(), json!(stufe));
+            }
             e.insert("blatt".into(), name_von(&pfad).into());
             if let Some(p) = pruefung {
                 e.insert("pruefung".into(), p.to_string().into());
@@ -807,7 +815,7 @@ pub fn beginne(
             e
         },
     )?;
-    // LZ1: the prepared solution lies covered in the middle from the start.
+    // LZ1 / FL2: the prepared solution lies on the board, backward-faded when a topic is set.
     if let Some(v) = &plan.loesung {
         loesung::anlegen(
             vault,
@@ -816,6 +824,7 @@ pub fn beginne(
             &b.plan,
             Some(&w.blatt),
             v,
+            ausblend_stufe,
             jetzt,
         )?;
     }
@@ -1338,8 +1347,11 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
                 }
             }
             let erste = !seit.iter().any(|e| tat(e) == Some("weiter"));
-            // 0.8 K2: the first line would give the start away, so he is asked for his first.
-            if ansatz_offen(&l, &seit) {
+            let schritt_offen =
+                vorab(vault, brett)?.is_some_and(|b| loesung::hat_offenen_schritt(&b, &l, s, t));
+            // 0.8 K2: the first line would give the start away, so he is asked for his first,
+            // unless backward fading already opened a step line.
+            if ansatz_offen(&l, &seit) && !schritt_offen {
                 return frage_auftrag(vault, brett, &l, s, t);
             }
             // „nur zeigen“: no question; the part counts as led.
@@ -1361,6 +1373,14 @@ pub fn weiter(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> Resul
         None => String::new(),
     };
     if let Some((s, t)) = l.bei {
+        // A faded/worked example showed part or all of the solution upfront, so finishing it
+        // without an earlier approach judgment must not count as `durchgerechnet.allein`.
+        if l.ausblend_stufe
+            .is_some_and(|st| st != crate::gehirn::AusblendStufe::FreieAufgabe)
+            && !hat_ansatz(&l, &seit)
+        {
+            schreibe_ansatz(vault, brett, &l, "gezeigt", leiter(&seit), None, jetzt)?;
+        }
         schreibe_teilaufgabe(vault, brett, &l, s, t, &seit, jetzt)?;
     }
     let Some((s, t)) = naechster else {
@@ -2345,6 +2365,29 @@ fn leiter(seit: &[Event]) -> u64 {
             Some("theorie") => n.max(2),
             _ => n,
         })
+}
+
+/// Backward-fading stage for an exercise's topic at Go (#2123): `None` without a known topic,
+/// `VollBeispiel` for `neu`, otherwise `gehirn::thema_ausblend_stufe`.
+fn ausblend_stufe_fuer_thema(
+    vault: &Vault,
+    thema: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Option<crate::gehirn::AusblendStufe>> {
+    let Some(t) = thema else {
+        return Ok(None);
+    };
+    if t == THEMA_NEU {
+        return Ok(Some(crate::gehirn::AusblendStufe::VollBeispiel));
+    }
+    let Ok(tid) = t.parse::<crate::Id>() else {
+        return Ok(None);
+    };
+    let g = crate::gehirn::Gehirn::laden(vault)?;
+    let stand = g.lernstand_laden(vault, jetzt)?;
+    Ok(Some(crate::gehirn::thema_ausblend_stufe(
+        stand.themen.get(&tid),
+    )))
 }
 
 /// The topic of the plan (`wb_plan.thema`), if it has one.

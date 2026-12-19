@@ -320,6 +320,16 @@ button.lb-verdeckt:focus-visible {
   padding: var(--s1) var(--s3);
   cursor: pointer;
 }
+/* Backward fading (#2123): compact stage indicator above faded steps. */
+.lb-ausblend-stufe {
+  display: inline-block;
+  margin: var(--s2) 0 0;
+  padding: 0 var(--s2);
+  font: 500 var(--t-xs) var(--sans);
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+}
 
 /* NO9c: task statement and PDF cut-out directly on top of its solution sheet tile, separated by a rule. */
 .lb-angabe {

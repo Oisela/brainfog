@@ -887,4 +887,73 @@ describe("Seite Tutor (0.6, A1)", () => {
       arbeitsort.loesche();
     }
   });
+
+  it("forwards ausblend_stufe from tutor_lektion_stand into StrukturArbeitsflaeche for real Vault sheets (#2123)", async () => {
+    const vorher = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (befehl, args) => {
+      if (befehl === "tutor_lektion_stand") {
+        return {
+          plan: "P-FADE-1",
+          ablauf: "uebung",
+          fertig: false,
+          selbst: true,
+          ausblend_stufe: "letzter_schritt_fehlt",
+          schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+        };
+      }
+      if (befehl === "brett_lesen") {
+        return {
+          id: "B-FADE-1",
+          titel: "Übung Fading",
+          cortex: "Physik",
+          elemente: [{ art: "loesungsblatt", id: "K-1", ziel: "LB-1", aufgabe: "1", wer: "tutor", x: 0, y: 0, b: 40, h: 40 }],
+          fremde: [],
+          verbindungen: [],
+          schritte: [],
+          gemeldet: [],
+        };
+      }
+      if (befehl === "loesungsblatt_lesen") {
+        return {
+          id: "LB-1",
+          titel: "Aufgabe 1",
+          sprache: "de",
+          fassung: 1,
+          abschnitte: [
+            {
+              id: "s1",
+              art: "schritt",
+              aufgabe: "1",
+              titel: "Ansatz",
+              zeilen: [
+                { id: "z1", art: "formel", formel: "$F = ma$", herkunft: "vorbereitet", schicht: "ansatz" },
+                { id: "z2", art: "ergebnis", formel: "$a = F/m$", stufe: "schluss", herkunft: "vorbereitet", schicht: "ergebnis", verdeckt: true },
+              ],
+            },
+          ],
+        };
+      }
+      if (befehl === "brett_verlauf") return [];
+      if (befehl === "tutor_frei_stand") return { bereit: true, grund: null, budget: null, laeuft: false, verlauf: [] };
+      return vorher(befehl, args);
+    });
+    try {
+      await act(async () =>
+        tutorBrett.setze(
+          { art: "brett", brett: "B-FADE-1", titel: "Übung Fading" },
+          { ablauf: "uebung", cortex: "Physik", theorieZuerst: false },
+        ),
+      );
+      await act(() =>
+        vi.waitFor(() =>
+          expect(ziel.querySelector('[data-testid="uebung-loesungsblatt-1"] .lb-ausblend-stufe')?.textContent).toBe(
+            "Letzter Schritt verdeckt",
+          ),
+        ),
+      );
+      expect(ziel.querySelectorAll('[data-testid="uebung-loesungsblatt-1"] button.lb-verdeckt')).toHaveLength(1);
+    } finally {
+      vi.mocked(invoke).mockImplementation(vorher);
+    }
+  });
 });
