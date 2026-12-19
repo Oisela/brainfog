@@ -31,6 +31,7 @@ pub const ELEVENLABS_KONTO: &str = "elevenlabs-api-key";
 /// Shared OAuth token entry in the system keychain for all ChatGPT subscription connections.
 pub const OPENAI_ABO_KONTO: &str = "openai-abo-token";
 
+const OPENROUTER_MODELL_FEHLER: &str = "Ungültige OpenRouter-Modell-ID. Bitte im Format provider/model angeben (z. B. anthropic/claude-sonnet-4).";
 const OPUS: &str = "claude-opus-5-5";
 const SONNET: &str = "claude-sonnet-5-5";
 
@@ -252,16 +253,17 @@ impl Verbindungen {
                 return Err("Eine Verbindung braucht einen Namen.".into());
             }
             if let Some((_, modelle)) = arten.iter().find(|(a, _)| *a == v.art) {
-                let modelle_ok = if v.art == ART_OPENROUTER {
-                    openrouter_modell_gueltig(&v.modelle.normal)
-                        && openrouter_modell_gueltig(&v.modelle.schnell)
-                } else {
-                    modelle.is_empty()
-                        || [&v.modelle.normal, &v.modelle.schnell]
-                            .iter()
-                            .all(|m| modelle.contains(&m.as_str()))
-                };
-                if !modelle_ok {
+                if v.art == ART_OPENROUTER {
+                    if !openrouter_modell_gueltig(&v.modelle.normal)
+                        || !openrouter_modell_gueltig(&v.modelle.schnell)
+                    {
+                        return Err(format!("„{}“: {OPENROUTER_MODELL_FEHLER}", v.name));
+                    }
+                } else if !modelle.is_empty()
+                    && ![&v.modelle.normal, &v.modelle.schnell]
+                        .iter()
+                        .all(|m| modelle.contains(&m.as_str()))
+                {
                     return Err(format!(
                         "„{}“: Dieses Modell gibt es für diese Verbindung nicht.",
                         v.name
@@ -361,12 +363,11 @@ impl Verbindungen {
             .map(|(_, m)| *m)
             .filter(|m| !m.is_empty())
             .ok_or("Mit dieser Verbindung kann der Tutor nicht antworten.")?;
-        let ok = if v.art == ART_OPENROUTER {
-            openrouter_modell_gueltig(modell)
-        } else {
-            modelle.contains(&modell)
-        };
-        if !ok {
+        if v.art == ART_OPENROUTER {
+            if !openrouter_modell_gueltig(modell) {
+                return Err(OPENROUTER_MODELL_FEHLER.into());
+            }
+        } else if !modelle.contains(&modell) {
             return Err("Dieses Modell gibt es für diese Verbindung nicht.".into());
         }
         Ok(v)
@@ -465,6 +466,7 @@ pub fn openrouter_konto_fuer(id: &str) -> String {
 pub fn openrouter_modell_gueltig(modell: &str) -> bool {
     !modell.is_empty()
         && modell.len() <= 128
+        && modell.contains('/')
         && !modell.starts_with('/')
         && !modell.ends_with('/')
         && !modell.contains("//")
@@ -995,14 +997,30 @@ mod tests {
         ok.waehle_vorbereiten("or1", "anthropic/claude-sonnet-4", "high", arten, AUFWAENDE)
             .unwrap();
 
-        // Invalid or empty model IDs are rejected.
-        for schlecht in ["", " ", "openai/gpt 4o", "/leading", "trailing/", "a//b"] {
+        // Invalid or empty model IDs are rejected with a provider/model hint.
+        for schlecht in [
+            "",
+            " ",
+            "ohne-slash",
+            "openai/gpt 4o",
+            "/leading",
+            "trailing/",
+            "a//b",
+        ] {
             let mut m = base();
             m.verbindungen[0].modelle.normal = schlecht.into();
-            assert!(m.pruefe(arten).is_err(), "model {schlecht:?} must fail");
-            assert!(m
+            let err = m.pruefe(arten).expect_err("model must fail");
+            assert!(
+                err.contains("provider/model"),
+                "model {schlecht:?} error must mention provider/model, got: {err}"
+            );
+            let err_frei = m
                 .waehle_frei("or1", schlecht, "low", arten, AUFWAENDE)
-                .is_err());
+                .expect_err("model must fail");
+            assert!(
+                err_frei.contains("provider/model"),
+                "model {schlecht:?} error must mention provider/model, got: {err_frei}"
+            );
         }
 
         // Keychain isolation: must use openrouter-api-key-<id>.

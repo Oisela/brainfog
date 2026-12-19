@@ -873,6 +873,11 @@
   border-radius: var(--r-md);
   padding: var(--s4);
 }
+.vneu .auswahl {
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
 .vneu-knopf {
   margin-top: var(--s3);
   align-items: center;

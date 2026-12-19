@@ -456,6 +456,64 @@ describe("Verbindungen", () => {
     await act(async () => knopf(detail as HTMLElement, "Schlüssel holen bei OpenRouter ↗").click());
     expect(linkOeffnen).toHaveBeenCalledWith("https://openrouter.ai/keys");
   });
+
+  it("keeps NeueVerbindung open with all inputs and shows the error inside the form when saving fails (0.8.51, AT2509)", async () => {
+    const OPENROUTER_ART = {
+      art: "openrouter",
+      name: "OpenRouter (API-Schlüssel)",
+      modelle: [
+        { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (OpenRouter)", hinweis: "Stark, Vorschlag" },
+        { id: "google/gemini-2.5-pro", name: "Gemini 2.5 Pro (OpenRouter)", hinweis: "Stark bei Herleitungen" },
+      ],
+    };
+    const fehlerText =
+      "„Mein OR“: Ungültige OpenRouter-Modell-ID. Bitte im Format provider/model angeben (z. B. anthropic/claude-sonnet-4).";
+    const { api } = fake([API_ART, OPENROUTER_ART]);
+    let sollFehler = true;
+    api.speichern = vi.fn(async () => {
+      if (sollFehler) throw fehlerText;
+    });
+
+    const div = await zeige(api);
+    await act(async () => knopf(div, "Verbindung anlegen").click());
+    await act(async () => knopf(div, "OpenRouter").click());
+
+    await tippe(div.querySelector<HTMLInputElement>("#vneu-name")!, "Mein OR");
+    await tippe(div.querySelector<HTMLInputElement>("#vneu-normal")!, "ohne-slash");
+    await tippe(div.querySelector<HTMLInputElement>("#vneu-schnell")!, "openai/gpt-4o");
+    await tippe(div.querySelector<HTMLInputElement>("#vneu-key")!, "sk-or-v1-test-bleibt");
+
+    await act(async () => knopf(div, "Anlegen").click());
+
+    const form = div.querySelector<HTMLFormElement>("form.vneu")!;
+    expect(form).not.toBeNull();
+    expect(form.querySelector<HTMLInputElement>("#vneu-name")!.value).toBe("Mein OR");
+    expect(form.querySelector<HTMLInputElement>("#vneu-normal")!.value).toBe("ohne-slash");
+    expect(form.querySelector<HTMLInputElement>("#vneu-schnell")!.value).toBe("openai/gpt-4o");
+    expect(form.querySelector<HTMLInputElement>("#vneu-key")!.value).toBe("sk-or-v1-test-bleibt");
+    const meldung = form.querySelector('[role="alert"]');
+    expect(meldung?.textContent).toBe(fehlerText);
+    expect(meldung?.textContent).toContain("provider/model");
+    expect(div.querySelector('[data-testid="verbindungen"] > [role="status"]')).toBeNull();
+
+    // Switching away and canceling clears the stale error; reopening starts clean.
+    await act(async () => knopf(form, "Abbrechen").click());
+    expect(div.querySelector("form.vneu")).toBeNull();
+    await act(async () => knopf(div, "Verbindung anlegen").click());
+    expect(div.querySelector('form.vneu [role="alert"]')).toBeNull();
+
+    // After a failure, fixing the ID and submitting again closes the form.
+    await act(async () => knopf(div, "OpenRouter").click());
+    await tippe(div.querySelector<HTMLInputElement>("#vneu-name")!, "Mein OR");
+    await tippe(div.querySelector<HTMLInputElement>("#vneu-normal")!, "ohne-slash");
+    await act(async () => knopf(div, "Anlegen").click());
+    expect(div.querySelector('form.vneu [role="alert"]')?.textContent).toContain("provider/model");
+
+    sollFehler = false;
+    await tippe(div.querySelector<HTMLInputElement>("#vneu-normal")!, "anthropic/claude-sonnet-4");
+    await act(async () => knopf(div, "Anlegen").click());
+    expect(div.querySelector("form.vneu")).toBeNull();
+  });
 });
 
 describe("Verbindung testen", () => {
@@ -578,5 +636,64 @@ describe("Empfohlene Profile (0.9, TE2487)", () => {
       schnell: "gemini-helium",
       normal: "gemini-4-neon",
     });
+  });
+
+  it("does not promise denker_fragen or on-demand thinker for aktiv · Claude-Abo, while keeping it for anthropic-api (0.8.51, AT2509)", async () => {
+    const nurAboDaten: Verbindungen = {
+      ...DATEN,
+      verbindungen: [DATEN.verbindungen[1]],
+      tutoren: { frei: "abo" },
+    };
+    const { api } = fake([ABO_ART]);
+    api.lesen = async () => ({ daten: nurAboDaten, arten: [ABO_ART], schluessel_da: {}, abo_angemeldet: true });
+    const div = await zeige(api);
+    const bereich = div.querySelector('[data-testid="empfohlene-profile"]')!;
+    const karte = bereich.querySelector('[data-testid="profil-anthropic-sonnet-opus"]')!;
+    expect(karte.querySelector(".status")?.textContent).toBe("aktiv · Claude-Abo");
+    expect(karte.textContent).toContain("Claude Sonnet + Opus");
+    expect(karte.textContent).not.toMatch(/Denker|auf Abruf|denker_fragen/i);
+    expect(bereich.textContent).not.toMatch(/auf Abruf|denker_fragen/i);
+    expect(karte.textContent).toMatch(/keine doppelte/i);
+
+    // A non-matching Claude-Abo detail row also omits the "Denker" suffix.
+    document.body.innerHTML = "";
+    const aboAbweichend: Verbindungen = {
+      ...DATEN,
+      verbindungen: [{ ...DATEN.verbindungen[1], modelle: { normal: "claude-opus-5-5", schnell: "claude-opus-5-5" } }],
+      tutoren: { frei: "abo" },
+    };
+    const { api: api2 } = fake([ABO_ART]);
+    api2.lesen = async () => ({ daten: aboAbweichend, arten: [ABO_ART], schluessel_da: {}, abo_angemeldet: true });
+    const div2 = await zeige(api2);
+    await oeffne(div2, "abo");
+    const detailAbo = div2.querySelector('[data-testid="verbindung-abo"]')!;
+    expect(detailAbo.textContent).toContain("Claude Sonnet + Opus");
+    expect(detailAbo.textContent).not.toMatch(/Denker|auf Abruf|denker_fragen/i);
+
+    // Mixed view: Google (API) keeps denker_fragen while active Claude-Abo does not.
+    document.body.innerHTML = "";
+    const GOOGLE_ART = {
+      art: "google-api",
+      name: "Gemini (API-Schlüssel)",
+      modelle: [
+        { id: "gemini-4-neon", name: "Gemini 4 Neon", hinweis: "Stark" },
+        { id: "gemini-helium", name: "Gemini Helium", hinweis: "Schnell" },
+      ],
+    };
+    const { api: api3 } = fake([GOOGLE_ART, ABO_ART]);
+    api3.lesen = async () => ({ daten: nurAboDaten, arten: [GOOGLE_ART, ABO_ART], schluessel_da: {}, abo_angemeldet: true });
+    const div3 = await zeige(api3);
+    const bereich3 = div3.querySelector('[data-testid="empfohlene-profile"]')!;
+    expect(bereich3.querySelector('[data-testid="profil-anthropic-sonnet-opus"]')!.textContent).not.toMatch(/Denker|auf Abruf|denker_fragen/i);
+    expect(bereich3.querySelector('[data-testid="profil-google-helium-neon"]')!.textContent).toContain("denker_fragen");
+
+    // Anthropic API keeps its thinker wording.
+    document.body.innerHTML = "";
+    const { api: api4 } = fake([API_ART]);
+    const div4 = await zeige(api4);
+    const apiKarte = div4.querySelector('[data-testid="profil-anthropic-sonnet-opus"]')!;
+    expect(apiKarte.textContent).toContain("Claude Sonnet + Opus Denker");
+    expect(apiKarte.textContent).toContain("auf Abruf");
+    expect(apiKarte.textContent).toContain("denker_fragen höchstens einmal pro Zug");
   });
 });
