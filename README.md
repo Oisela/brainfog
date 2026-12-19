@@ -9,7 +9,7 @@ Built by a physics student for daily university coursework — open source so ot
 ![Brainfog whiteboard in dark mode: step-by-step Brewster angle derivation, interactive check question, live physics simulation with sliders, 3D electric field, and the guided tutor sidebar](docs/bilder/readme/whiteboard.gif)
 
 > [!NOTE]
-> **Current release: `v0.8.49` (Linux AppImage & Windows Installer).** Brainfog runs daily in real university study, with a German/English interface and signed in-app updates with one-click rollback. **1.0** will be the first release built for broad adoption with a streamlined first-run setup. Until then, explore the [live demo](https://oisela.github.io/brainfog/), inspect the codebase, or try a release on a backup copy.
+> **Latest binary release: `v0.8.49` (Linux AppImage & Windows Installer).** Features marked *(on `main` / next release)* are already merged on `main` and will ship with the next release. Brainfog runs daily in real university study, with a German/English interface and signed in-app updates with one-click rollback. **1.0** will be the first release built for broad adoption with a streamlined first-run setup. Until then, explore the [live demo](https://oisela.github.io/brainfog/), inspect the codebase, or try a release on a backup copy.
 
 ## Why
 
@@ -21,32 +21,32 @@ An AI that hands you the answer feels like learning. Research shows it usually i
 
 Brainfog encodes one rule directly in its Rust core rather than leaving it to model goodwill: **your attempt comes first.** Help climbs a structured ladder, and solutions stay locked until you have tried.
 
-## Brainfog in Action (`v0.8.49`)
+## Brainfog in Action (`v0.8.49` & `main`)
 
-All recordings below were captured directly from the running desktop app in dark mode on an isolated synthetic physics vault.
+All recordings below were captured directly from the running desktop app (`main`) in dark mode on an isolated synthetic physics vault.
 
 ### Knowledge Constellation & Cortex Workshop
-Real FSRS-derived knowledge constellation (*Gehirn*) paired with the Cortex Workshop (*Tutor-Werkstatt*): 6 memory layers (`G1`–`G6`), live token-budgeted Context Assembler, interactive 90° architecture flowchart, and a catalog of 21 interactive tile templates with an $O(1)$ Top-3 code router.
+Real FSRS-derived knowledge constellation (*Gehirn*) paired with the Cortex Workshop (*Tutor-Werkstatt*): 6 memory layers (`G1`–`G6`), an interactive Live-Assembler with a 3,000-token budget, an interactive 90° architecture flowchart, and a catalog of 21 interactive tile templates with a deterministic Top-3 router.
 
 ![Brainfog knowledge constellation and Cortex Workshop in dark mode: 6 memories G1 to G6, Live-Assembler, 90-degree flowchart, and 21 interactive tile templates](docs/bilder/readme/brain-cortex.gif)
 
-### Overleaf-Style LaTeX Editor & Markdown Notes
-Side-by-side LaTeX editing with live local compilation (`Tectonic`, `latexmk`, or `pdflatex`), SyncTeX forward/backward jumping, structured error console, and prose-only writing coach — alongside Markdown notes with KaTeX math, A4 page mode, margin comments, and `[[wiki backlinks]]`.
+### Overleaf-Style LaTeX Editor *(on `main` / next release)* & Markdown Notes
+Side-by-side LaTeX editing *(on `main` / next release; compiler runner in `v0.8.49`)* with live local compilation (`Tectonic`, `latexmk`, or `pdflatex`), SyncTeX forward/backward jumping, structured error console, and prose-only writing coach — alongside Markdown notes (`v0.8.49`) with KaTeX math, A4 page mode, margin comments, and `[[wiki backlinks]]`.
 
-![Brainfog LaTeX split-PDF editor and Markdown workspace in dark mode: live pdflatex build, outline navigation, KaTeX equations, backlinks, and writing coach](docs/bilder/readme/latex-notes.gif)
+![Brainfog LaTeX split-PDF editor (on main / next release) and Markdown workspace in dark mode: live pdflatex build, outline navigation, KaTeX equations, backlinks, and writing coach](docs/bilder/readme/latex-notes.gif)
 
 ### Weekly Planning & FSRS-6 Review (incl. Image Occlusion)
 Weekly study chains per subject with deadlines, exam countdowns, morning check-in and evening check-out — connected directly to FSRS-6 spaced repetition supporting formula cards, multiple choice, and interactive **Image Occlusion** (*Bild verdecken*).
 
 ![Brainfog weekly study planner and FSRS spaced repetition in dark mode: weekly step chain, deadlines, exam countdowns, formula flashcard, and interactive image occlusion](docs/bilder/readme/review-plan.gif)
 
-## What Runs Today (`v0.8.49`)
+## What Runs Today (`v0.8.49` & `main`)
 
 - **Guided Tutor & Interactive Whiteboard.** Step-by-step lessons and exercises with KaTeX formulas, derivations, 2D/3D simulations, check questions, sandboxed applets, web tiles in reader mode, and arXiv/Crossref research. Each line on an exercise sheet tracks its provenance (you, hint, or tutor).
-- **6-Layer Cortex & 21 Tile Templates.** Real Cortex Workshop with memories `G1`–`G6`, Rust Live-Assembler (`< 3,000` tokens), 21 interactive tile templates with Top-3 code routing, A/B style calibration, and ACE background reflection with 1-click undo.
-- **Overleaf-Style LaTeX & Rich Files.** Local LaTeX workspace with Split-PDF, SyncTeX, isolated builds (`.lern/tex-build/`), and writing coach; Markdown notes with KaTeX, margin comments, and backlinks; previews for PDF, DOCX, PPTX, images, and code.
+- **6-Layer Cortex & 21 Tile Templates.** Cortex Workshop (`app/src/gehirn/werkstatt/`) with memories `G1`–`G6`, interactive Live-Assembler (`< 3,000` tokens), 21 tile templates, and A/B style calibration — backed by Rust `gehirnbild` context summaries (3,000-character cap) plus deterministic Top-3 routing and ACE rule-delta building blocks in `lern-core`/`lern-agent`.
+- **Rich Files & Overleaf-Style LaTeX.** Markdown notes with KaTeX, margin comments, writing coach, and backlinks; previews for PDF, DOCX, PPTX, images, and code; isolated local LaTeX compiler runner (`.lern/tex-build/`, `v0.8.49`) plus Split-PDF editor UI, SyncTeX jumping, error console, and LaTeX writing coach *(on `main` / next release)*.
 - **FSRS-6 Review & Image Occlusion.** Flashcards, multiple choice, and interactive mask-based image occlusion cards — every interval and mastery metric is recomputed from append-only logs.
-- **Planning, Exams & Podcasts.** Weekly study plans, deadlines, exam countdowns, past-exam practice and oral exam mode, morning/evening check-ins, plus an on-demand study podcast generator, library, and persistent mini-player.
+- **Planning, Exams & Podcasts.** Weekly study plans, deadlines, exam countdowns, past-exam practice, morning/evening check-ins, and an on-demand study podcast generator, library, and persistent mini-player — plus past-exam import, timed writing view, and oral exam mode UI *(on `main` / next release)*.
 - **Lecture Recorder & Local Speech.** Record via microphone or system-audio loopback, drop live markers while listening, and transcribe locally on-device with Whisper (`candle`) or optional Gemini Transcribe with automatic local fallback.
 - **Local-First & Multi-Sync.** Plain Markdown & JSONL files on disk, private Git sync and Sync-v2 (S3/Cloudflare R2 & WebDAV with optional E2E encryption and conflict dialog), automated backups, signed updates, and one-click version rollback.
 
@@ -61,14 +61,14 @@ flowchart TB
     MCP["lern-mcp (MCP Server for Claude & External Clients)"]
 
     subgraph Workspace["Rust Workspace"]
-        AGENT["lern-agent\nAgent Loop · Tool Registry · Sessions"]
-        KI["lern-ki-http\nMulti-Provider HTTP · Fallback · Cost Guard"]
-        CORE["lern-core\nVault Format · Append-Only Logs · FSRS-6\nNo-Spoiler Rules · Cortex Assembler · LaTeX · Sync"]
-        SPRACHE["lern-sprache\nLocal Whisper (candle) · Audio · VAD"]
+        AGENT["lern-agent<br/>Agent Loop · Tool Registry · Sessions"]
+        KI["lern-ki-http<br/>Multi-Provider HTTP · Fallback · Cost Guard"]
+        CORE["lern-core<br/>Vault Format · Append-Only Logs · FSRS-6<br/>No-Spoiler Rules · Brain Summary & Routing · LaTeX · Sync"]
+        SPRACHE["lern-sprache<br/>Local Whisper (candle) · Audio · VAD"]
     end
 
-    VAULT[("Local-First Vault\nMarkdown · JSONL Logs · Attachments")]
-    REMOTE[("Git / Sync-v2\nS3 · R2 · WebDAV (E2E)")]
+    VAULT[("Local-First Vault<br/>Markdown · JSONL Logs · Attachments")]
+    REMOTE[("Git / Sync-v2<br/>S3 · R2 · WebDAV (E2E)")]
 
     UI --> CORE
     UI --> AGENT
@@ -85,18 +85,18 @@ flowchart TB
 
 - **Local-First & Event-Sourced Append-Only Vault + FSRS-6:** Every object (subject, topic, note, card, whiteboard, plan) has a stable ULID and lives in human-readable Markdown/JSONL files written atomically (`write_atomic`). Reviews, progress, and whiteboard edits are recorded in per-device append-only JSONL logs; FSRS-6 schedules and mastery states are always derived deterministically, minimizing cross-device merge conflicts.
 - **Deterministic No-Spoiler Core (*Code before AI*):** Everything computable runs in Rust (`lern-core`) — FSRS scheduling, hint-ladder locks, mathematical step verification (incl. symbolic SymPy bridge), file indexing, and context filtering. The model receives verified structured state and focuses strictly on explanation and questioning.
-- **6-Layer Cortex (`G1`–`G6`) & Live-Assembler:** Separates immutable pedagogical invariants (`G1`, locked against silent mutation), 21 tile templates (`G2`), personal style (`G3`), subject rules (`G4`), log-derived topic mastery (`G5`), and background curation logs (`G6`). Before each tutor turn, the Rust assembler builds a compact briefing (`< 3,000` tokens) with an $O(1)$ Top-3 template router so prompt quality scales without prompt bloat.
+- **6-Layer Cortex (`G1`–`G6`), Brain Summary & Live-Assembler:** Separates immutable pedagogical invariants (`G1`, locked against silent mutation), 21 tile templates (`G2`), personal style (`G3`), subject rules (`G4`), log-derived topic mastery (`G5`), and curation logs (`G6`). In Rust, `lern-core` derives a priority-slotted `gehirnbild` summary capped at 3,000 characters; the Cortex Workshop (`app/src/gehirn/werkstatt/`) provides an interactive Live-Assembler (`< 3,000` tokens) and deterministic Top-3 router over the 21 templates, while `lern-core`/`lern-agent` already include tested Top-3 routing (`kachel_routing`/`kacheln`) and ACE rule-delta (`ace`) building blocks ready to wire into the live tutor loop.
 - **Multi-Provider AI with Fallback & Dynamic Effort:** `lern-ki-http` abstracts Anthropic, OpenAI, and Google Gemini behind a thin interface with reused HTTP/2 pools, configurable fallback chains (subscriptions before paid APIs by default), fail-closed cost/budget guards, and task-adaptive reasoning effort.
 - **Equal-Rights MCP Server (`lern-mcp`):** External MCP clients use the exact same `lern-core` functions, validation rules, and atomic writers as the desktop app — fixes and invariants apply everywhere simultaneously.
-- **Local Speech, Audio & Isolated LaTeX:** `lern-sprache` keeps tensor/Whisper (`candle`) code decoupled from `lern-core` so the core stays lightweight and portable. LaTeX compilation runs external `tectonic`/`latexmk`/`pdflatex` processes strictly with `-no-shell-escape`, timeouts, and isolated build directories under `.lern/tex-build/`.
+- **Local Speech, Audio & Isolated LaTeX:** `lern-sprache` keeps tensor/Whisper (`candle`) code decoupled from `lern-core` so the core stays lightweight and portable. LaTeX compilation runs external `tectonic` (shell-escape disabled by default) or `latexmk`/`pdflatex` (explicitly passed `-no-shell-escape`) with timeouts and isolated build directories under `.lern/tex-build/`.
 - **Automated Quality Assurance:** Every PR passes Rust formatting & `clippy -D warnings`, 3,400+ Rust core tests, generated TypeScript bindings (`ts-rs`), 4,000+ Vitest frontend tests, KaTeX validation, a design-token CSS guard, an applet sandbox self-test, and headless WebDriver UI-geometry verification under Xvfb.
 
 ### Repository Layout
 
 | Folder | Responsibility |
 |---|---|
-| `crates/lern-core` | Core domain logic (UI-free): vault format, append-only logs, index, FSRS-6, Cortex assembler, no-spoiler rules, LaTeX runner, Sync-v2 |
-| `crates/lern-agent` | Tutor agent loop, session event log, tool registry, ACE background checks & model slots |
+| `crates/lern-core` | Core domain logic (UI-free): vault format, append-only logs, index, FSRS-6, `gehirnbild` summary & tile-routing core, no-spoiler rules, LaTeX runner, Sync-v2 |
+| `crates/lern-agent` | Tutor agent loop, session event log, tool registry, model slots, plus tile-routing & ACE rule-delta modules |
 | `crates/lern-ki-http` | Multi-provider LLM & TTS HTTP adapters, fallback chain, budget/cost guards |
 | `crates/lern-mcp` | Model Context Protocol server exposing `lern-core` to external AI clients |
 | `crates/lern-cli` | `lern` command-line interface (vault inspection, sync, test vault generation) |
