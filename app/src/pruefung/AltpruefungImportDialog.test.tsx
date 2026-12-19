@@ -142,4 +142,45 @@ describe("AltpruefungImportDialog", () => {
       vi.useRealTimers();
     }
   });
+
+  it("accepts German decimal comma in points without producing NaN", async () => {
+    vi.mocked(pruefungApi.ausblickMitLuecken).mockResolvedValue([]);
+    vi.mocked(pruefungApi.altpruefungImportVorschau).mockImplementation(async (e) => e);
+    vi.mocked(pruefungApi.altpruefungImportSpeichern).mockResolvedValue({
+      id: "P-COMMA",
+      pfad: "pruefungen/P-COMMA.md",
+      pruefung: { id: "P-COMMA", unberuehrt: false },
+    });
+
+    await act(async () =>
+      root.render(<AltpruefungImportDialog fachId="F1" onImportiert={vi.fn()} onSchliessen={vi.fn()} />),
+    );
+    await act(async () => {});
+
+    const titel = document.body.querySelector<HTMLInputElement>('[data-testid="import-titel"]')!;
+    const punkte = document.body.querySelector<HTMLInputElement>('input[aria-label="Punkte Aufgabe 1"]')!;
+    await act(async () => {
+      setValue(titel, "Klausur Komma");
+      setValue(punkte, "7,5");
+    });
+
+    expect(punkte.value).toBe("7,5");
+    expect(punkte.value).not.toBe("NaN");
+
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="import-vorschau-btn"]')!.click();
+    });
+    expect(pruefungApi.altpruefungImportVorschau).toHaveBeenCalledWith(
+      expect.objectContaining({
+        aufgaben: [expect.objectContaining({ punkte: 7.5 })],
+      }),
+    );
+
+    await act(async () => setValue(punkte, "abc"));
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[data-testid="import-speichern-btn"]')!.click();
+    });
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain("gültige Punkte");
+    expect(pruefungApi.altpruefungImportSpeichern).not.toHaveBeenCalled();
+  });
 });

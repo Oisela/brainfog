@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { korrekturKeyDa, korrekturVorschlagHolen, type Teilaufgabe } from "../api";
+import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import type { Teilaufgabe } from "../api";
 import { fotoAlsBase64 } from "../ansichten/foto";
-import { hashFuer } from "../einstellungen/seiten";
 import { Markdown } from "../markdown/Markdown";
 import {
   probeEntwurfLaden,
-  probeEntwurfLoeschen,
   probeEntwurfSpeichern,
   useVerzoegertesLaden,
 } from "./api";
@@ -18,23 +16,25 @@ interface FotoAnhang {
 
 /**
  * In-app writing surface for mock exams: split task/PDF statement on the left,
- * answer editor on the right, per-task flags, optional photo attachment,
- * crash-safe draft auto-save (`.lern/probe-entwurf/<probe-id>.json`) and hand-in
- * with optional AI evaluation check.
+ * answer editor on the right, per-task flags, optional photo attachment and
+ * crash-safe draft auto-save (`.lern/probe-entwurf/<probe-id>.json`).
+ * Hand-in stays in the exam header (single primary action); AI correction runs
+ * only after hand-in in `KorrekturTutor`.
  */
 export function ProbeSchreibAnsicht({
   probeId,
   teile,
   restText,
   linksInhalt,
-  onAbgeben,
+  speicherRef,
 }: {
   probeId: string;
   teile: Teilaufgabe[];
   restText: string;
   /** Optional custom left pane (e.g. PDF viewer). */
   linksInhalt?: ReactNode;
-  onAbgeben: () => Promise<void> | void;
+  /** Lets the exam host flush unsaved draft edits right before hand-in. */
+  speicherRef?: MutableRefObject<(() => Promise<void>) | null>;
 }) {
   const [aktivNr, setAktivNr] = useState<string>(teile[0]?.nr ?? "");
   const [antworten, setAntworten] = useState<Record<string, string>>({});
@@ -44,12 +44,38 @@ export function ProbeSchreibAnsicht({
   const [laedt, setLaedt] = useState(true);
   const [gespeichertHinweis, setGespeichertHinweis] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
-  const [kiFehler, setKiFehler] = useState<string | null>(null);
-  const [kiHinweis, setKiHinweis] = useState<string | null>(null);
-  const [kiLaeuft, setKiLaeuft] = useState(false);
-  const [gibtAb, setGibtAb] = useState(false);
   const geladen = useRef(false);
+  const dirty = useRef(false);
+  const timerRef = useRef<number | null>(null);
+  const aktuellRef = useRef({ probeId, antworten, flaggen, fertig });
+  aktuellRef.current = { probeId, antworten, flaggen, fertig };
   const zeigeLaden = useVerzoegertesLaden(laedt);
+
+  async function speichereJetzt() {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (!geladen.current || !dirty.current || teile.length === 0) return;
+    const stand = aktuellRef.current;
+    await probeEntwurfSpeichern({
+      probe_id: stand.probeId,
+      antworten: stand.antworten,
+      flaggen: stand.flaggen,
+      fertig: stand.fertig,
+      gespeichert_am: new Date().toISOString(),
+    });
+    dirty.current = false;
+    setGespeichertHinweis("Zwischengespeichert");
+  }
+
+  useEffect(() => {
+    if (!speicherRef) return;
+    speicherRef.current = speichereJetzt;
+    return () => {
+      speicherRef.current = null;
+    };
+  });
 
   useEffect(() => {
     if (!aktivNr && teile[0]?.nr) setAktivNr(teile[0].nr);
@@ -58,6 +84,7 @@ export function ProbeSchreibAnsicht({
   useEffect(() => {
     let lebt = true;
     geladen.current = false;
+    dirty.current = false;
     setLaedt(true);
     setFehler(null);
     probeEntwurfLaden(probeId)
@@ -84,19 +111,30 @@ export function ProbeSchreibAnsicht({
   }, [probeId]);
 
   useEffect(() => {
-    if (!geladen.current || teile.length === 0) return;
-    const timer = window.setTimeout(() => {
+    if (!geladen.current || !dirty.current || teile.length === 0) return;
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      const stand = aktuellRef.current;
       probeEntwurfSpeichern({
-        probe_id: probeId,
-        antworten,
-        flaggen,
-        fertig,
+        probe_id: stand.probeId,
+        antworten: stand.antworten,
+        flaggen: stand.flaggen,
+        fertig: stand.fertig,
         gespeichert_am: new Date().toISOString(),
       })
-        .then(() => setGespeichertHinweis("Zwischengespeichert"))
+        .then(() => {
+          dirty.current = false;
+          setGespeichertHinweis("Zwischengespeichert");
+        })
         .catch((e) => setFehler(`Entwurf konnte nicht gespeichert werden: ${String(e)}`));
     }, 500);
-    return () => window.clearTimeout(timer);
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
   }, [probeId, antworten, flaggen, fertig, teile.length]);
 
   if (teile.length === 0) {
@@ -117,10 +155,12 @@ export function ProbeSchreibAnsicht({
   const aktuellesFoto = fotos[aktivesTeil.nr] ?? null;
 
   function schalteFlagge(nr: string) {
+    dirty.current = true;
     setFlaggen((liste) => (liste.includes(nr) ? liste.filter((x) => x !== nr) : [...liste, nr]));
   }
 
   function schalteFertig(nr: string) {
+    dirty.current = true;
     setFertig((liste) => (liste.includes(nr) ? liste.filter((x) => x !== nr) : [...liste, nr]));
   }
 
@@ -132,45 +172,6 @@ export function ProbeSchreibAnsicht({
       setFotos((bisher) => ({ ...bisher, [aktivesTeil.nr]: { name: datei.name, daten } }));
     } catch {
       setFehler("Das Foto ließ sich nicht lesen.");
-    }
-  }
-
-  async function kiAuswerten() {
-    if (kiLaeuft) return;
-    setKiFehler(null);
-    setKiHinweis(null);
-    setKiLaeuft(true);
-    try {
-      const keyDa = await korrekturKeyDa();
-      if (!keyDa) {
-        setKiFehler("Kein KI-Zugang eingerichtet. Prüfe deine Verbindungen, bevor du eine KI-Auswertung startest.");
-        return;
-      }
-      const ergebnis = await korrekturVorschlagHolen(
-        probeId,
-        aktivesTeil.nr,
-        aktuelleAntwort,
-        aktuellesFoto?.daten ?? null,
-      );
-      setKiHinweis(ergebnis.vorschlag.begruendung || "KI-Vorschlag liegt vor.");
-    } catch (e) {
-      setKiFehler(`KI-Auswertung fehlgeschlagen: ${String(e)}`);
-    } finally {
-      setKiLaeuft(false);
-    }
-  }
-
-  async function abgeben() {
-    if (gibtAb) return;
-    setGibtAb(true);
-    setFehler(null);
-    try {
-      await onAbgeben();
-      await probeEntwurfLoeschen(probeId).catch(() => false);
-    } catch (e) {
-      setFehler(String(e));
-    } finally {
-      setGibtAb(false);
     }
   }
 
@@ -268,9 +269,10 @@ export function ProbeSchreibAnsicht({
               className="schreib-textarea"
               placeholder="Schreibe deinen Rechenweg oder deine Erklärung …"
               value={aktuelleAntwort}
-              onChange={(e) =>
-                setAntworten((bisher) => ({ ...bisher, [aktivesTeil.nr]: e.target.value }))
-              }
+              onChange={(e) => {
+                dirty.current = true;
+                setAntworten((bisher) => ({ ...bisher, [aktivesTeil.nr]: e.target.value }));
+              }}
             />
           </label>
 
@@ -300,40 +302,9 @@ export function ProbeSchreibAnsicht({
             )}
           </label>
 
-          {kiFehler && (
-            <div className="pruefung-fehler-box" role="alert">
-              <span>{kiFehler}</span>
-              <a className="verweis" href={hashFuer("verbindungen")}>
-                Zu Verbindungen
-              </a>
-            </div>
-          )}
-
-          {kiHinweis && (
-            <div className="pruefung-hinweis" role="status">
-              <strong>KI-Einschätzung:</strong> {kiHinweis}
-            </div>
-          )}
-
-          <div className="pruefung-zeile-abstand">
-            <button
-              type="button"
-              data-testid="schreib-ki-btn"
-              disabled={kiLaeuft}
-              onClick={() => void kiAuswerten()}
-            >
-              {kiLaeuft ? "KI prüft …" : "KI-Auswertung"}
-            </button>
-            <button
-              type="button"
-              className="primaer"
-              data-testid="schreib-abgeben-btn"
-              disabled={gibtAb}
-              onClick={() => void abgeben()}
-            >
-              {gibtAb ? "Wird abgegeben …" : "Abgeben"}
-            </button>
-          </div>
+          <p className="gedaempft klein">
+            Abgabe und KI-gestützte Korrektur laufen nach Ende der Prüfung über „Abgeben“ oben.
+          </p>
         </div>
       </div>
     </section>

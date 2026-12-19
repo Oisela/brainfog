@@ -13,10 +13,20 @@ type Schritt =
   | { art: "protokoll"; sitzungId: string; abschluss: MuendlichAbschluss }
   | { art: "archiv"; protokoll: MuendlichProtokoll };
 
-function hatKiZugang(stand: Awaited<ReturnType<typeof tauriVerbindungenApi.lesen>> | null): boolean {
+export function hatKiZugang(
+  stand: Awaited<ReturnType<typeof tauriVerbindungenApi.lesen>> | null,
+): boolean {
   if (!stand || stand.kaputt) return false;
-  if (stand.abo_angemeldet) return true;
-  return Object.values(stand.schluessel_da).some(Boolean);
+  const id = stand.daten.tutoren.gefuehrt ?? stand.daten.tutoren.frei;
+  if (!id) return false;
+  const verbindung = stand.daten.verbindungen.find((v) => v.id === id);
+  if (!verbindung) return false;
+  const artVerfuegbar = stand.arten.some((a) => a.art === verbindung.art && a.modelle.length > 0);
+  if (!artVerfuegbar) return false;
+  if (verbindung.art === "claude-abo" || verbindung.art === "openai-abo") {
+    return Boolean(stand.abo_angemeldet);
+  }
+  return Boolean(stand.schluessel_da[verbindung.id]);
 }
 
 function mikrofonVorhanden(): boolean {
@@ -39,7 +49,7 @@ export function MuendlichDialog({
 }) {
   const titelId = useId();
   const [schritt, setSchritt] = useState<Schritt>({ art: "start" });
-  const [kiBereit, setKiBereit] = useState(true);
+  const [kiBereit, setKiBereit] = useState(false);
   const [mikrofonDa] = useState(mikrofonVorhanden);
 
   useEffect(() => {
@@ -76,6 +86,7 @@ export function MuendlichDialog({
             setSchritt({ art: "sitzung", sitzungId, konfig })
           }
           onProtokollOeffnen={(protokoll) => setSchritt({ art: "archiv", protokoll })}
+          onVerbindungenOeffnen={onSchliessen}
         />
       )}
 
@@ -87,6 +98,7 @@ export function MuendlichDialog({
           onBeenden={(abschluss) =>
             setSchritt({ art: "protokoll", sitzungId: schritt.sitzungId, abschluss })
           }
+          onVerbindungenOeffnen={onSchliessen}
         />
       )}
 
@@ -97,6 +109,7 @@ export function MuendlichDialog({
           dauerS={schritt.abschluss.dauerS}
           haenger={schritt.abschluss.haenger}
           startBewertungen={schritt.abschluss.bewertungen}
+          unbewertet={schritt.abschluss.unbewertet}
           onGespeichert={() => {}}
           onZurueck={() => setSchritt({ art: "start" })}
         />

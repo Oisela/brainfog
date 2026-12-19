@@ -31,6 +31,7 @@ export function MuendlichStart({
   mikrofonDa,
   onGestartet,
   onProtokollOeffnen,
+  onVerbindungenOeffnen,
 }: {
   fachId: string;
   fachTitel: string;
@@ -39,11 +40,13 @@ export function MuendlichStart({
   mikrofonDa: boolean;
   onGestartet: (daten: { sitzungId: string; konfig: MuendlichKonfig }) => void;
   onProtokollOeffnen: (protokoll: MuendlichProtokoll) => void;
+  onVerbindungenOeffnen?: () => void;
 }) {
   const [gewaehlteThemen, setGewaehlteThemen] = useState<string[]>([]);
   const [dauer, setDauer] = useState("20");
   const [stil, setStil] = useState<PrueferStil>("realistisch");
-  const [eingabe, setEingabe] = useState<MuendlichEingabe>(mikrofonDa ? "stimme" : "tippen");
+  // Live voice capture is not wired yet; default to typing to avoid a dead end.
+  const [eingabe, setEingabe] = useState<MuendlichEingabe>("tippen");
   const [mitWhiteboard, setMitWhiteboard] = useState(false);
   const [blindesLos, setBlindesLos] = useState(false);
   const [startet, setStartet] = useState(false);
@@ -109,7 +112,7 @@ export function MuendlichStart({
       {!kiBereit && (
         <div className="pruefung-fehler-box" role="alert">
           <span>Kein KI-Zugang aktiv. Für den Feynman-Prüfer wird eine KI-Verbindung benötigt.</span>
-          <a className="verweis" href={hashFuer("verbindungen")}>
+          <a className="verweis" href={hashFuer("verbindungen")} onClick={onVerbindungenOeffnen}>
             Zu Verbindungen
           </a>
         </div>
@@ -157,9 +160,10 @@ export function MuendlichStart({
             type="button"
             data-testid="muendlich-modus-stimme"
             aria-pressed={eingabe === "stimme"}
+            disabled
             onClick={() => setEingabe("stimme")}
           >
-            Stimme
+            Stimme (folgt)
           </button>
           <button
             type="button"

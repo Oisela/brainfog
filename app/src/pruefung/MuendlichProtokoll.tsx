@@ -25,6 +25,7 @@ export function MuendlichProtokollAnsicht({
   startBewertungen,
   fazitStart = "",
   nurLesen = false,
+  unbewertet = false,
   onGespeichert,
   onZurueck,
 }: {
@@ -35,6 +36,7 @@ export function MuendlichProtokollAnsicht({
   startBewertungen: ThemaBewertung[];
   fazitStart?: string;
   nurLesen?: boolean;
+  unbewertet?: boolean;
   onGespeichert: () => void;
   onZurueck: () => void;
 }) {
@@ -83,6 +85,14 @@ export function MuendlichProtokollAnsicht({
       {haenger.length > 0 && (
         <div className="pruefung-hinweis">
           <span className="klein">Offene Themen / Hänger: {haenger.join(", ")}</span>
+        </div>
+      )}
+
+      {unbewertet && !nurLesen && bewertungen.length > 0 && (
+        <div className="pruefung-hinweis" role="status">
+          <span className="klein">
+            Noch nicht automatisch bewertet: Prüfe jeden Stand selbst, bevor du das Ergebnis ins Gehirn übernimmst.
+          </span>
         </div>
       )}
 

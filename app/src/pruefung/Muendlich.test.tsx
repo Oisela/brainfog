@@ -2,10 +2,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { VerbindungenStand } from "../tutor/verbindungen";
 import * as pruefungApi from "./api";
-import { MuendlichStart } from "./MuendlichStart";
-import { MuendlichSitzung } from "./MuendlichSitzung";
+import { hatKiZugang } from "./MuendlichDialog";
 import { MuendlichProtokollAnsicht } from "./MuendlichProtokoll";
+import { MuendlichSitzung } from "./MuendlichSitzung";
+import { MuendlichStart } from "./MuendlichStart";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -40,10 +42,122 @@ function setValue(el: HTMLTextAreaElement, wert: string) {
   el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+function basisStand(overrides: Partial<VerbindungenStand>): VerbindungenStand {
+  return {
+    daten: {
+      schema: "verbindungen/1",
+      verbindungen: [],
+      tutoren: {},
+    },
+    arten: [
+      {
+        art: "anthropic-api",
+        name: "Anthropic",
+        modelle: [{ id: "claude-opus-5-5", name: "Opus", hinweis: "" }],
+      },
+      {
+        art: "elevenlabs",
+        name: "ElevenLabs",
+        modelle: [],
+      },
+    ],
+    schluessel_da: {},
+    abo_angemeldet: false,
+    ...overrides,
+  };
+}
+
+describe("hatKiZugang", () => {
+  it("rejects ElevenLabs-only keys and keys on connections not assigned to tutoren.gefuehrt", () => {
+    const nurStimme = basisStand({
+      daten: {
+        schema: "verbindungen/1",
+        verbindungen: [
+          { id: "v_el", name: "ElevenLabs", art: "elevenlabs", modelle: { normal: "", schnell: "" } },
+        ],
+        tutoren: { gefuehrt: "v_el" },
+      },
+      schluessel_da: { v_el: true },
+    });
+    expect(hatKiZugang(nurStimme)).toBe(false);
+
+    const falscheVerbindung = basisStand({
+      daten: {
+        schema: "verbindungen/1",
+        verbindungen: [
+          { id: "v_other", name: "Other", art: "anthropic-api", modelle: { normal: "m", schnell: "m" } },
+          { id: "v_gef", name: "Geführt", art: "anthropic-api", modelle: { normal: "m", schnell: "m" } },
+        ],
+        tutoren: { gefuehrt: "v_gef" },
+      },
+      schluessel_da: { v_other: true },
+    });
+    expect(hatKiZugang(falscheVerbindung)).toBe(false);
+
+    const fallbackFrei = basisStand({
+      daten: {
+        schema: "verbindungen/1",
+        verbindungen: [
+          { id: "v_frei", name: "Frei", art: "anthropic-api", modelle: { normal: "m", schnell: "m" } },
+        ],
+        tutoren: { frei: "v_frei" },
+      },
+      schluessel_da: { v_frei: true },
+    });
+    expect(hatKiZugang(fallbackFrei)).toBe(true);
+
+    const kaputt = basisStand({
+      kaputt: "JSON kaputt",
+      daten: {
+        schema: "verbindungen/1",
+        verbindungen: [
+          { id: "v_frei", name: "Frei", art: "anthropic-api", modelle: { normal: "m", schnell: "m" } },
+        ],
+        tutoren: { frei: "v_frei" },
+      },
+      schluessel_da: { v_frei: true },
+    });
+    expect(hatKiZugang(kaputt)).toBe(false);
+  });
+});
+
 describe("MuendlichStart", () => {
-  it("shows empty protocols state, handles missing AI access link and microphone fallback", async () => {
+  it("defaults to typing, disables voice mode, and closes modal when clicking Zu Verbindungen", async () => {
     vi.mocked(pruefungApi.muendlichProtokolle).mockResolvedValue([]);
-    const onGestartet = vi.fn();
+    const onVerbindungenOeffnen = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <MuendlichStart
+          fachId="F1"
+          fachTitel="Quantenmechanik"
+          themen={["Tunneleffekt", "Wellenpaket"]}
+          kiBereit={false}
+          mikrofonDa={true}
+          onGestartet={vi.fn()}
+          onProtokollOeffnen={vi.fn()}
+          onVerbindungenOeffnen={onVerbindungenOeffnen}
+        />,
+      ),
+    );
+    await act(async () => {});
+
+    expect(
+      wurzel
+        .querySelector<HTMLButtonElement>('[data-testid="muendlich-modus-tippen"]')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-modus-stimme"]')?.disabled,
+    ).toBe(true);
+
+    const link = wurzel.querySelector<HTMLAnchorElement>('a[href="#einstellungen/verbindungen"]')!;
+    await act(async () => link.click());
+    expect(onVerbindungenOeffnen).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows empty protocols state and microphone fallback banner", async () => {
+    vi.mocked(pruefungApi.muendlichProtokolle).mockResolvedValue([]);
 
     await act(async () =>
       root.render(
@@ -53,7 +167,7 @@ describe("MuendlichStart", () => {
           themen={["Tunneleffekt", "Wellenpaket"]}
           kiBereit={false}
           mikrofonDa={false}
-          onGestartet={onGestartet}
+          onGestartet={vi.fn()}
           onProtokollOeffnen={vi.fn()}
         />,
       ),
@@ -61,13 +175,16 @@ describe("MuendlichStart", () => {
     await act(async () => {});
 
     expect(wurzel.textContent).toContain("Noch keine mündlichen Prüfungen");
-    expect(wurzel.querySelector('a[href="#einstellungen/verbindungen"]')).not.toBeNull();
     expect(wurzel.textContent).toContain("Mikrofon nicht verfügbar");
 
     await act(async () => {
       wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-zu-tippen"]')!.click();
     });
-    expect(wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-modus-tippen"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      wurzel
+        .querySelector<HTMLButtonElement>('[data-testid="muendlich-modus-tippen"]')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
   });
 
   it("starts a session when AI is ready", async () => {
@@ -94,18 +211,21 @@ describe("MuendlichStart", () => {
     });
     expect(pruefungApi.muendlichStarten).toHaveBeenCalledTimes(1);
     expect(onGestartet).toHaveBeenCalledWith(
-      expect.objectContaining({ sitzungId: "S1", konfig: expect.objectContaining({ fach: "F1" }) }),
+      expect.objectContaining({
+        sitzungId: "S1",
+        konfig: expect.objectContaining({ fach: "F1", eingabe: "tippen" }),
+      }),
     );
   });
 });
 
 describe("MuendlichSitzung", () => {
-  it("runs question, follow-up, skip without answer, rephrase and microphone fallback", async () => {
+  it("logs every answered question exactly once across topics", async () => {
     vi.mocked(pruefungApi.muendlichKiZug)
-      .mockResolvedValueOnce("Erklär mir, warum ein Wellenpaket zerfließt.")
-      .mockResolvedValueOnce("Was passiert im Grenzfall großer Masse?")
-      .mockResolvedValueOnce("Anders formuliert: Wie breitet sich ein lokalisiertes Teilchen aus?")
-      .mockResolvedValueOnce("Erklär den Tunneleffekt an einer endlichen Potentialbarriere.");
+      .mockResolvedValueOnce("Frage 1 zu Wellenpaket")
+      .mockResolvedValueOnce("Nachfrage zu Wellenpaket")
+      .mockResolvedValueOnce("Frage 2 zu Tunneleffekt")
+      .mockResolvedValueOnce("Frage 3 zu Messung");
     const onBeenden = vi.fn();
 
     await act(async () =>
@@ -114,10 +234,10 @@ describe("MuendlichSitzung", () => {
           sitzungId="S1"
           konfig={{
             fach: "F1",
-            themen: ["Wellenpaket", "Tunneleffekt"],
+            themen: ["Wellenpaket", "Tunneleffekt", "Messung"],
             dauer_min: 15,
             stil: "realistisch",
-            eingabe: "stimme",
+            eingabe: "tippen",
             mit_whiteboard: false,
             blindes_los: false,
           }}
@@ -128,43 +248,99 @@ describe("MuendlichSitzung", () => {
     );
     await act(async () => {});
 
-    expect(wurzel.textContent).toContain("Erklär mir, warum ein Wellenpaket zerfließt.");
+    const eingabe = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="muendlich-antwort"]')!;
+    await act(async () => setValue(eingabe, "Antwort 1"));
+    await act(async () =>
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-senden"]')!.click(),
+    );
+    await act(async () =>
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-naechstes-thema"]')!.click(),
+    );
+    await act(async () =>
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-naechstes-thema"]')!.click(),
+    );
+    await act(async () =>
+      wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-beenden"]')!.click(),
+    );
+
+    const eintraege = vi.mocked(pruefungApi.muendlichFrageEintragen).mock.calls.map((c) => c[1]);
+    expect(eintraege).toHaveLength(3);
+    expect(eintraege.map((e) => e.nr)).toEqual([1, 2, 3]);
+    expect(eintraege.map((e) => e.thema)).toEqual(["Wellenpaket", "Tunneleffekt", "Messung"]);
+    expect(eintraege[0].nachfragen).toEqual(["Nachfrage zu Wellenpaket"]);
+    expect(onBeenden).toHaveBeenCalledWith(
+      expect.objectContaining({
+        unbewertet: true,
+        fragen: expect.arrayContaining([
+          expect.objectContaining({ nr: 1, thema: "Wellenpaket", abgebrochen: false }),
+          expect.objectContaining({ nr: 2, thema: "Tunneleffekt", abgebrochen: false }),
+          expect.objectContaining({ nr: 3, thema: "Messung", abgebrochen: false }),
+        ]),
+      }),
+    );
+  });
+
+  it("does not double-log a skipped question when the next AI call fails before ending", async () => {
+    vi.mocked(pruefungApi.muendlichKiZug)
+      .mockResolvedValueOnce("Erklär den Tunneleffekt.")
+      .mockRejectedValueOnce(new Error("KI nicht erreichbar"));
+    const onBeenden = vi.fn();
+    const onVerbindungenOeffnen = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <MuendlichSitzung
+          sitzungId="S1"
+          konfig={{
+            fach: "F1",
+            themen: ["Tunneleffekt", "Wellenpaket"],
+            dauer_min: 15,
+            stil: "realistisch",
+            eingabe: "stimme",
+            mit_whiteboard: false,
+            blindes_los: false,
+          }}
+          mikrofonDa={false}
+          onBeenden={onBeenden}
+          onVerbindungenOeffnen={onVerbindungenOeffnen}
+        />,
+      ),
+    );
+    await act(async () => {});
+
     expect(wurzel.textContent).toContain("Mikrofon ist aus");
     await act(async () => {
       wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-wechsel-tippen"]')!.click();
     });
 
-    const eingabe = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="muendlich-antwort"]')!;
-    await act(async () => {
-      setValue(eingabe, "Wegen der Dispersion unterschiedlicher k-Anteile.");
-    });
-    await act(async () => {
-      wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-senden"]')!.click();
-    });
-    expect(wurzel.textContent).toContain("Was passiert im Grenzfall großer Masse?");
-
-    await act(async () => {
-      wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-umformulieren"]')!.click();
-    });
-    expect(wurzel.textContent).toContain("Anders formuliert");
-
     await act(async () => {
       wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-weiter-ohne"]')!.click();
     });
-    expect(pruefungApi.muendlichFrageEintragen).toHaveBeenCalledWith(
-      "S1",
-      expect.objectContaining({ abgebrochen: true }),
-    );
+
+    const link = wurzel.querySelector<HTMLAnchorElement>('a[href="#einstellungen/verbindungen"]')!;
+    await act(async () => link.click());
+    expect(onVerbindungenOeffnen).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       wurzel.querySelector<HTMLButtonElement>('[data-testid="muendlich-beenden"]')!.click();
     });
-    expect(onBeenden).toHaveBeenCalledTimes(1);
+
+    expect(pruefungApi.muendlichFrageEintragen).toHaveBeenCalledTimes(1);
+    expect(pruefungApi.muendlichFrageEintragen).toHaveBeenCalledWith(
+      "S1",
+      expect.objectContaining({ thema: "Tunneleffekt", abgebrochen: true }),
+    );
+    expect(onBeenden).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fragen: [expect.objectContaining({ thema: "Tunneleffekt", abgebrochen: true })],
+        haenger: ["Tunneleffekt"],
+      }),
+    );
   });
 });
 
 describe("MuendlichProtokollAnsicht", () => {
-  it("shows ratings, allows adjusting a topic stand and commits into the brain log", async () => {
+  it("shows ratings, provisional notice when unbewertet, allows adjusting stand and commits into brain log", async () => {
     const onGespeichert = vi.fn();
     await act(async () =>
       root.render(
@@ -173,6 +349,7 @@ describe("MuendlichProtokollAnsicht", () => {
           fachId="F1"
           dauerS={480}
           haenger={["Tunneleffekt"]}
+          unbewertet
           startBewertungen={[
             { thema: "Wellenpaket", stand: "wacklig", grund: "Grundidee gut.", muster_antwort: null },
             { thema: "Tunneleffekt", stand: "nicht", grund: "Abgebrochen.", muster_antwort: "T ~ exp(-2 kappa a)." },
@@ -183,6 +360,7 @@ describe("MuendlichProtokollAnsicht", () => {
       ),
     );
 
+    expect(wurzel.textContent).toContain("Noch nicht automatisch bewertet");
     expect(wurzel.textContent).toContain("T ~ exp(-2 kappa a).");
     const auswahl = wurzel.querySelector<HTMLSelectElement>('[data-testid="protokoll-stand-0"]')!;
     await act(async () => {

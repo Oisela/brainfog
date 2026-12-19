@@ -17,36 +17,42 @@ export interface MuendlichAbschluss {
   fragen: MuendlichFrage[];
   haenger: string[];
   bewertungen: ThemaBewertung[];
+  unbewertet?: boolean;
 }
 
 /**
  * Live oral-exam session in Feynman examiner mode. Shows conversation history,
- * current question, follow-ups, "Umformulieren", "Weiter ohne Antwort" and
- * clean fallback from microphone to typing without leaking hints or solutions.
+ * current question, follow-ups, "Umformulieren", "Nächstes Thema",
+ * "Weiter ohne Antwort" and clean fallback to typing without leaking hints.
  */
 export function MuendlichSitzung({
   sitzungId,
   konfig,
   mikrofonDa,
   onBeenden,
+  onVerbindungenOeffnen,
 }: {
   sitzungId: string;
   konfig: MuendlichKonfig;
   mikrofonDa: boolean;
   onBeenden: (abschluss: MuendlichAbschluss) => void;
+  onVerbindungenOeffnen?: () => void;
 }) {
   const [modus, setModus] = useState<MuendlichEingabe>(konfig.eingabe);
   const [themaIndex, setThemaIndex] = useState(0);
   const [verlauf, setVerlauf] = useState<MuendlichNachricht[]>([]);
   const [aktuelleFrage, setAktuelleFrage] = useState<string>("");
-  const [nachfragen, setNachfragen] = useState<string[]>([]);
-  const [fragenLog, setFragenLog] = useState<MuendlichFrage[]>([]);
-  const [haenger, setHaenger] = useState<string[]>([]);
   const [antwort, setAntwort] = useState("");
   const [laedt, setLaedt] = useState(true);
   const [fehler, setFehler] = useState<string | null>(null);
   const [verstrichenS, setVerstrichenS] = useState(0);
   const startZeit = useRef(Date.now());
+  const themaIndexRef = useRef(0);
+  const aktuelleFrageRef = useRef("");
+  const nachfragenRef = useRef<string[]>([]);
+  const fragenLogRef = useRef<MuendlichFrage[]>([]);
+  const haengerRef = useRef<string[]>([]);
+  const beendetRef = useRef(false);
   const zeigeLaden = useVerzoegertesLaden(laedt);
 
   const themenListe = konfig.themen.length > 0 ? konfig.themen : ["Allgemein"];
@@ -66,6 +72,7 @@ export function MuendlichSitzung({
     muendlichKiZug(konfig, [])
       .then((frage) => {
         if (!lebt) return;
+        aktuelleFrageRef.current = frage;
         setAktuelleFrage(frage);
         setVerlauf([{ rolle: "pruefer", text: frage }]);
         setLaedt(false);
@@ -93,8 +100,9 @@ export function MuendlichSitzung({
       const prueferAntwort = await muendlichKiZug(konfig, neuerVerlauf);
       setVerlauf([...neuerVerlauf, { rolle: "pruefer", text: prueferAntwort }]);
       if (istNachfrage) {
-        setNachfragen((bisher) => [...bisher, prueferAntwort]);
+        nachfragenRef.current = [...nachfragenRef.current, prueferAntwort];
       } else {
+        aktuelleFrageRef.current = prueferAntwort;
         setAktuelleFrage(prueferAntwort);
       }
     } catch (e) {
@@ -104,26 +112,51 @@ export function MuendlichSitzung({
     }
   }
 
+  async function frageAbschliessen(abgebrochen: boolean) {
+    const restFrage = aktuelleFrageRef.current.trim();
+    if (!restFrage && !abgebrochen) return;
+    const eintrag: MuendlichFrage = {
+      nr: fragenLogRef.current.length + 1,
+      thema: themenListe[themaIndexRef.current % themenListe.length],
+      frage: restFrage || "Frage übersprungen",
+      nachfragen: nachfragenRef.current,
+      abgebrochen,
+    };
+    // Clear before awaiting the log/next AI turn so a failure or end never double-logs.
+    aktuelleFrageRef.current = "";
+    nachfragenRef.current = [];
+    setAktuelleFrage("");
+    fragenLogRef.current = [...fragenLogRef.current, eintrag];
+    await muendlichFrageEintragen(sitzungId, eintrag).catch((e) => setFehler(String(e)));
+  }
+
+  async function naechstesThema() {
+    if (laedt) return;
+    setFehler(null);
+    await frageAbschliessen(false);
+    themaIndexRef.current += 1;
+    setThemaIndex(themaIndexRef.current);
+    const zielThema = themenListe[themaIndexRef.current % themenListe.length];
+    await sendeZug(
+      `Stelle mir jetzt eine neue offene Feynman-Frage zum nächsten Thema (${zielThema}), ohne Hinweise zu geben.`,
+      false,
+    );
+  }
+
   async function weiterOhneAntwort() {
     if (laedt) return;
     setFehler(null);
-    const nr = fragenLog.length + 1;
-    const eintrag: MuendlichFrage = {
-      nr,
-      thema: aktuellesThema,
-      frage: aktuelleFrage || "Frage übersprungen",
-      nachfragen,
-      abgebrochen: true,
-    };
-    setFragenLog((bisher) => [...bisher, eintrag]);
-    setHaenger((bisher) => (bisher.includes(aktuellesThema) ? bisher : [...bisher, aktuellesThema]));
-    setNachfragen([]);
-    await muendlichFrageEintragen(sitzungId, eintrag).catch((e) => setFehler(String(e)));
+    const uebersprungenesThema = themenListe[themaIndexRef.current % themenListe.length];
+    if (!haengerRef.current.includes(uebersprungenesThema)) {
+      haengerRef.current = [...haengerRef.current, uebersprungenesThema];
+    }
+    await frageAbschliessen(true);
 
-    setThemaIndex((i) => i + 1);
-    const naechstesThema = themenListe[(themaIndex + 1) % themenListe.length];
+    themaIndexRef.current += 1;
+    setThemaIndex(themaIndexRef.current);
+    const zielThema = themenListe[themaIndexRef.current % themenListe.length];
     await sendeZug(
-      `Weiß ich nicht. Markiere das Thema als Lücke und wechsle ohne Hinweis direkt zum nächsten Thema (${naechstesThema}).`,
+      `Weiß ich nicht. Markiere das Thema als Lücke und wechsle ohne Hinweis direkt zum nächsten Thema (${zielThema}).`,
       false,
     );
   }
@@ -136,29 +169,25 @@ export function MuendlichSitzung({
   }
 
   async function beenden() {
-    const finaleFragen = [...fragenLog];
-    const restFrage = (aktuelleFrage ?? "").trim();
-    if (restFrage) {
-      const letzterEintrag: MuendlichFrage = {
-        nr: finaleFragen.length + 1,
-        thema: aktuellesThema,
-        frage: restFrage,
-        nachfragen,
-        abgebrochen: false,
-      };
-      finaleFragen.push(letzterEintrag);
-      await muendlichFrageEintragen(sitzungId, letzterEintrag).catch(() => {});
-    }
+    if (beendetRef.current) return;
+    beendetRef.current = true;
+    await frageAbschliessen(false);
     const dauerS = Math.max(1, verstrichenS || Math.floor((Date.now() - startZeit.current) / 1000));
     const bewertungen: ThemaBewertung[] = themenListe.map((thema) => ({
       thema,
-      stand: haenger.includes(thema) ? "nicht" : "wacklig",
-      grund: haenger.includes(thema)
+      stand: haengerRef.current.includes(thema) ? "nicht" : "wacklig",
+      grund: haengerRef.current.includes(thema)
         ? "Ohne Antwort weitergegangen."
-        : "Bitte im Protokoll selbst prüfen und ins Gehirn übernehmen.",
+        : "Noch nicht automatisch bewertet – bitte selbst einschätzen.",
       muster_antwort: null,
     }));
-    onBeenden({ dauerS, fragen: finaleFragen, haenger, bewertungen });
+    onBeenden({
+      dauerS,
+      fragen: [...fragenLogRef.current],
+      haenger: [...haengerRef.current],
+      bewertungen,
+      unbewertet: true,
+    });
   }
 
   const minuten = Math.floor(verstrichenS / 60);
@@ -218,7 +247,7 @@ export function MuendlichSitzung({
       {fehler && (
         <div className="pruefung-fehler-box" role="alert">
           <span>{fehler}</span>
-          <a className="verweis" href={hashFuer("verbindungen")}>
+          <a className="verweis" href={hashFuer("verbindungen")} onClick={onVerbindungenOeffnen}>
             Zu Verbindungen
           </a>
         </div>
@@ -227,7 +256,7 @@ export function MuendlichSitzung({
       {modus === "stimme" ? (
         <div className="pruefung-hinweis pruefung-zeile-abstand">
           <span className="klein">
-            Sprachmodus aktiv. Du kannst jederzeit zum Tippen wechseln.
+            Sprachaufnahme ist noch nicht angebunden. Wechsle auf Tippen, um zu antworten.
           </span>
           <button type="button" onClick={() => setModus("tippen")}>
             Tippen nutzen
@@ -256,6 +285,14 @@ export function MuendlichSitzung({
             onClick={() => void umformulieren()}
           >
             Umformulieren
+          </button>
+          <button
+            type="button"
+            data-testid="muendlich-naechstes-thema"
+            disabled={laedt}
+            onClick={() => void naechstesThema()}
+          >
+            Nächstes Thema
           </button>
           <button
             type="button"

@@ -31,6 +31,7 @@ import { Markdown } from "../markdown/Markdown";
 import { steuerungProbe, type SteuerLage } from "../steuerung/api";
 import { lies, schreib } from "../einstellungen/speicher";
 import { WasDran } from "../steuerung/WasDran";
+import { probeEntwurfLaden, probeEntwurfLoeschen } from "../pruefung/api";
 import { ProbeSchreibAnsicht } from "../pruefung/ProbeSchreibAnsicht";
 import type { ProbeZiel } from "./Altpruefungen";
 import { KorrekturTutor } from "./KorrekturTutor";
@@ -272,6 +273,7 @@ function KorrekturZeile({
   vorschlag,
   ort,
   blatt,
+  antwort,
 }: {
   probe: string;
   teil: TeilErgebnis;
@@ -286,6 +288,8 @@ function KorrekturZeile({
   /** A key is there: the part can go to the tutor. */
   mitTutor: boolean;
   vorschlag: KorrekturVorschlag | null;
+  /** Written answer restored from the draft in read-only form. */
+  antwort?: string;
 }) {
   const [punkte, setPunkte] = useState(teil.erreicht === null ? "" : zahlText(teil.erreicht));
   const [fehlertyp, setFehlertyp] = useState<Fehlertyp | null>(teil.fehler);
@@ -414,6 +418,14 @@ function KorrekturZeile({
         </span>
       )}
       <Angabe teil={daten} ort={ort} blatt={blatt} />
+      {antwort?.trim() && (
+        <details className="probe-text korrektur-antwort" open>
+          <summary>Deine Antwort</summary>
+          <div className="probe-text-inhalt">
+            <Markdown text={antwort} />
+          </div>
+        </details>
+      )}
       <Loesungen teil={daten} />
       {mitTutor && <KorrekturTutor probe={probe} nr={teil.nr} start={vorschlag} onUebernehmen={uebernehme} />}
     </li>
@@ -524,6 +536,9 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
   const [pdfStandNr, setPdfStandNr] = useState(0);
   const [als, setAls] = useState(lies(ANSICHT_SCHLUESSEL) === "pdf" ? "pdf" : "text");
   const [schreibModus, setSchreibModus] = useState(false);
+  const [entwurfAntworten, setEntwurfAntworten] = useState<Record<string, string>>({});
+  const [hatEntwurf, setHatEntwurf] = useState(false);
+  const schreibSpeichern = useRef<(() => Promise<void>) | null>(null);
   const [sprung, setSprung] = useState<PdfSprung | null>(null);
   const [teilSeiten, setTeilSeiten] = useState<ReadonlyMap<string, TeilOrt>>(new Map());
   // With cut-outs the parts show only their tasks; the whole PDF is one click away (PP1).
@@ -694,6 +709,23 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
     };
   }, [phase, probe]);
 
+  // Keep written answers readable during self-correction; the draft stays until explicitly discarded.
+  useEffect(() => {
+    if (phase !== "nach" || !probe) return;
+    let aktuell = true;
+    probeEntwurfLaden(probe).then(
+      (entwurf) => {
+        if (!aktuell || !entwurf) return;
+        setEntwurfAntworten(entwurf.antworten);
+        setHatEntwurf(true);
+      },
+      () => {},
+    );
+    return () => {
+      aktuell = false;
+    };
+  }, [phase, probe]);
+
   const hatText = teile?.some((t) => (t.altaufgaben ?? []).length > 0) ?? false;
   const pdfDa = pdf?.vorhanden === true && pdfFehler === null;
   const zeigePdf = pdf !== null && pdfDa && (als === "pdf" || !hatText || phase === "rahmen");
@@ -740,18 +772,32 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
     });
   }
 
-  function gibAb() {
-    if (!probe) return Promise.resolve();
+  function gibAb(): Promise<boolean> {
+    if (!probe) return Promise.resolve(false);
+    let erfolgreich = false;
     return exklusiv(async () => {
       try {
         setFehler(null);
+        await schreibSpeichern.current?.();
         await probeAbgeben(probe);
         await ladeAuswertung(probe);
         setPhase("nach");
+        erfolgreich = true;
       } catch (e) {
         meldeFehler(e);
       }
-    });
+    }).then(() => erfolgreich);
+  }
+
+  async function entwurfVerwerfen() {
+    if (!probe) return;
+    try {
+      await probeEntwurfLoeschen(probe);
+      setEntwurfAntworten({});
+      setHatEntwurf(false);
+    } catch (e) {
+      meldeFehler(e);
+    }
   }
 
   async function speichereErwartung() {
@@ -1022,7 +1068,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                     onFehler={setPdfFehler}
                   />
                 ) : undefined}
-                onAbgeben={() => gibAb()}
+                speicherRef={schreibSpeichern}
               />
             ) : (
               pdfBereich
@@ -1066,6 +1112,20 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                 <section className="stapel probe-korrektur" aria-labelledby="korrektur-titel">
                   <h2 id="korrektur-titel">Selbstkorrektur</h2>
                   <NichtGewertet a={auswertung} />
+                  {hatEntwurf && (
+                    <div className="pruefung-zeile-abstand">
+                      <span className="gedaempft klein">
+                        Deine geschriebenen Antworten sind noch als Entwurf gespeichert.
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="probe-entwurf-loeschen"
+                        onClick={() => void entwurfVerwerfen()}
+                      >
+                        Entwurf löschen
+                      </button>
+                    </div>
+                  )}
                   <p className="gedaempft hinweis">
                     Punkte je Teilaufgabe, <kbd>Tab</kbd> springt weiter, <kbd>Enter</kbd> speichert.
                     Erneut speichern korrigiert.
@@ -1083,6 +1143,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                         blatt={blattLink}
                         mitTutor={mitTutor}
                         vorschlag={vorschlaege.find((v) => v.nr === t.nr) ?? null}
+                        antwort={entwurfAntworten[t.nr]}
                         eingabe={(el) => {
                           punkteFelder.current[i] = el;
                         }}

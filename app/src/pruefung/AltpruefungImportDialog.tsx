@@ -6,13 +6,28 @@ import {
   ausblickMitLuecken,
   useVerzoegertesLaden,
   type AusblickLuecke,
-  type ImportAufgabe,
   type ImportEntwurf,
 } from "./api";
 import "./pruefung.css";
 
-function leereAufgabe(nr: string): ImportAufgabe {
-  return { nr, titel: "", punkte: 10, thema: null, pdf_seite: null, text: null };
+interface ImportAufgabeZeile {
+  nr: string;
+  titel: string;
+  punkteText: string;
+  thema: string | null;
+  pdf_seite: number | null;
+  text: string | null;
+}
+
+function parseImportPunkte(text: string): number | null {
+  const normalisiert = text.trim().replace(",", ".");
+  if (!/^\d+(\.\d+)?$/.test(normalisiert)) return null;
+  const wert = Number(normalisiert);
+  return Number.isFinite(wert) ? wert : null;
+}
+
+function leereAufgabe(nr: string): ImportAufgabeZeile {
+  return { nr, titel: "", punkteText: "10", thema: null, pdf_seite: null, text: null };
 }
 
 function lueckeStandText(l: AusblickLuecke): string {
@@ -42,7 +57,7 @@ export function AltpruefungImportDialog({
   const [hilfsmittel, setHilfsmittel] = useState("");
   const [pdfPfad, setPdfPfad] = useState("");
   const [aufgespart, setAufgespart] = useState(false);
-  const [aufgaben, setAufgaben] = useState<ImportAufgabe[]>([leereAufgabe("1")]);
+  const [aufgaben, setAufgaben] = useState<ImportAufgabeZeile[]>([leereAufgabe("1")]);
 
   const [vorschau, setVorschau] = useState<ImportEntwurf | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -71,7 +86,23 @@ export function AltpruefungImportDialog({
     ladeLuecken();
   }, [ladeLuecken]);
 
-  function baueEntwurf(): ImportEntwurf {
+  function baueEntwurf(): ImportEntwurf | null {
+    const geparsteAufgaben = [];
+    for (const [idx, a] of aufgaben.entries()) {
+      const punkte = parseImportPunkte(a.punkteText);
+      if (punkte === null) {
+        setFehler(`Bitte gültige Punkte für Aufgabe ${a.nr.trim() || String(idx + 1)} eingeben.`);
+        return null;
+      }
+      geparsteAufgaben.push({
+        nr: a.nr.trim(),
+        titel: a.titel,
+        punkte,
+        thema: a.thema?.trim() || null,
+        pdf_seite: a.pdf_seite && a.pdf_seite > 0 ? Math.round(a.pdf_seite) : null,
+        text: a.text?.trim() || null,
+      });
+    }
     const dauerNum = dauer.trim() ? Number(dauer) : null;
     return {
       fach: fachId,
@@ -85,26 +116,21 @@ export function AltpruefungImportDialog({
         .filter(Boolean),
       pdf_pfad: pdfPfad.trim() || null,
       aufgespart,
-      aufgaben: aufgaben.map((a) => ({
-        nr: a.nr.trim(),
-        titel: a.titel,
-        punkte: Number(a.punkte),
-        thema: a.thema?.trim() || null,
-        pdf_seite: a.pdf_seite && a.pdf_seite > 0 ? Math.round(a.pdf_seite) : null,
-        text: a.text?.trim() || null,
-      })),
+      aufgaben: geparsteAufgaben,
     };
   }
 
-  function aendereAufgabe(index: number, patch: Partial<ImportAufgabe>) {
+  function aendereAufgabe(index: number, patch: Partial<ImportAufgabeZeile>) {
     setAufgaben((liste) => liste.map((a, i) => (i === index ? { ...a, ...patch } : a)));
     setVorschau(null);
   }
 
   async function ladeVorschau() {
     setFehler(null);
+    const entwurf = baueEntwurf();
+    if (!entwurf) return;
     try {
-      const ergebnis = await altpruefungImportVorschau(baueEntwurf());
+      const ergebnis = await altpruefungImportVorschau(entwurf);
       setVorschau(ergebnis);
     } catch (e) {
       setFehler(String(e));
@@ -114,9 +140,11 @@ export function AltpruefungImportDialog({
   async function speichern() {
     if (speichert) return;
     setFehler(null);
+    const entwurf = baueEntwurf();
+    if (!entwurf) return;
     setSpeichert(true);
     try {
-      await altpruefungImportSpeichern(baueEntwurf());
+      await altpruefungImportSpeichern(entwurf);
       onImportiert();
       onSchliessen();
     } catch (e) {
@@ -126,10 +154,9 @@ export function AltpruefungImportDialog({
     }
   }
 
-  const gesamtPunkte = (vorschau?.aufgaben ?? aufgaben).reduce(
-    (summe, a) => summe + (Number.isFinite(Number(a.punkte)) ? Number(a.punkte) : 0),
-    0,
-  );
+  const gesamtPunkte = vorschau
+    ? vorschau.aufgaben.reduce((summe, a) => summe + a.punkte, 0)
+    : aufgaben.reduce((summe, a) => summe + (parseImportPunkte(a.punkteText) ?? 0), 0);
 
   return (
     <Dialog className="pruefung-dialog" aria-labelledby={titelId} onSchliessen={onSchliessen} portal>
@@ -279,8 +306,8 @@ export function AltpruefungImportDialog({
               aria-label={`Punkte Aufgabe ${idx + 1}`}
               inputMode="decimal"
               placeholder="Punkte"
-              value={String(a.punkte)}
-              onChange={(e) => aendereAufgabe(idx, { punkte: Number(e.target.value) })}
+              value={a.punkteText}
+              onChange={(e) => aendereAufgabe(idx, { punkteText: e.target.value })}
             />
             <input
               aria-label={`Thema Aufgabe ${idx + 1}`}
