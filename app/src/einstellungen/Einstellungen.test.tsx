@@ -576,7 +576,7 @@ describe("Einstellungen als Seiten", () => {
       expect(document.documentElement.style.getPropertyValue("--lesetext")).toBe("16px");
       expect(document.documentElement.style.getPropertyValue("--lese-zeichenabstand")).toBe("normal");
       expect(document.documentElement.style.getPropertyValue("--lese-wortabstand")).toBe("normal");
-      expect(document.documentElement.style.getPropertyValue("--zeile-max")).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--zeile-max")).toBe("68ch");
       const gespeichert = JSON.parse(localStorage.getItem("lern.darstellung")!);
       expect(gespeichert.thema).toBe("dunkel");
       expect(gespeichert.schrift).toBe("atkinson");

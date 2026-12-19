@@ -46,7 +46,8 @@ describe("parseDarstellung", () => {
     expect(d.thema).toBe("dunkel");
     expect(d.schrift).toBe("atkinson");
     expect(d.lesetext).toBe(LESETEXT_MAX);
-    expect(d.lesetext).toBe(26);
+    expect(d.lesetext).toBe(35);
+    expect(parseDarstellung('{"lesetext":32}').lesetext).toBe(32);
     expect(d.leseabstand).toBe(LESEABSTAND_MAX);
     expect(d.zeilenbreite).toBe(ZEILENBREITE_MAX);
     expect(d.appletBreite).toBe(1.7);
@@ -176,7 +177,7 @@ describe("wendeDarstellungAn", () => {
     expect(el.style.getPropertyValue("--lesetext")).toBe("16px");
     expect(el.style.getPropertyValue("--lese-zeichenabstand")).toBe("normal");
     expect(el.style.getPropertyValue("--lese-wortabstand")).toBe("normal");
-    expect(el.style.getPropertyValue("--zeile-max")).toBe("");
+    expect(el.style.getPropertyValue("--zeile-max")).toBe("68ch");
     localStorage.clear();
     wendeDarstellungAn(STANDARD, document.createElement("div"));
   });
@@ -201,7 +202,16 @@ describe("wendeDarstellungAn", () => {
     expect(el.dataset.papier).toBeUndefined();
     expect(el.style.getPropertyValue("--lese-zeichenabstand")).toBe("normal");
     expect(el.style.getPropertyValue("--lese-wortabstand")).toBe("normal");
-    expect(el.style.getPropertyValue("--zeile-max")).toBe("");
+    expect(el.style.getPropertyValue("--zeile-max")).toBe("68ch");
+  });
+
+  it("keeps --zeile-max monotonic at 68 ch when reading mode is on (0.9, FL3A)", () => {
+    const el = document.createElement("div");
+    for (const breite of [66, 67, 68, 69]) {
+      wendeDarstellungAn({ ...STANDARD, lesemodus: true, zeilenbreite: breite }, el);
+      expect(el.dataset.lesemodus).toBe("an");
+      expect(el.style.getPropertyValue("--zeile-max")).toBe(`${breite}ch`);
+    }
   });
 
   it("decides about movement by the switch alone, whatever the system asks for", () => {

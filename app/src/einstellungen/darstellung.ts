@@ -186,7 +186,8 @@ export const OPTIK_THEMA: Partial<Darstellung> = {
 };
 
 export const LESETEXT_MIN = 12;
-export const LESETEXT_MAX = 26;
+/** Upper bound in px (≈ 26 pt at 96 dpi, Rello & Baeza-Yates). */
+export const LESETEXT_MAX = 35;
 export const LESEABSTAND_MIN = 0;
 export const LESEABSTAND_MAX = 14;
 export const ZEILENBREITE_MIN = 40;
@@ -333,8 +334,7 @@ export function wendeDarstellungAn(d: Darstellung, wurzel: HTMLElement = documen
   const abstand = leseAbstandCss(d.leseabstand);
   wurzel.style.setProperty("--lese-zeichenabstand", abstand.zeichen);
   wurzel.style.setProperty("--lese-wortabstand", abstand.wort);
-  if (d.zeilenbreite === STANDARD.zeilenbreite) wurzel.style.removeProperty("--zeile-max");
-  else wurzel.style.setProperty("--zeile-max", `${d.zeilenbreite}ch`);
+  wurzel.style.setProperty("--zeile-max", `${d.zeilenbreite}ch`);
   wurzel.style.setProperty("--applet-anteil", `${d.appletBreite}fr`);
   // Tell the Tauri shell the active paper color so the next window opens in it without flashing.
   if (wurzel === document.documentElement && "__TAURI_INTERNALS__" in window) {

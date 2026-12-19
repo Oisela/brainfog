@@ -469,7 +469,7 @@ function SeiteDarstellung() {
         </Zeile>
         <Zeile
           name={t("Zeilenbreite", "Line width")}
-          hilfe={t("Maximale Breite von Lesetext in Zeichen.", "Maximum width of reading text in characters.")}
+          hilfe={t("Maximale Breite von Textspalten in Zeichen.", "Maximum width of text columns in characters.")}
         >
           <label className="regler">
             <input
