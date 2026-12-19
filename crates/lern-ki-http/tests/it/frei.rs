@@ -908,6 +908,40 @@ async fn api_turn_with_history_notes_that_earlier_tool_calls_are_omitted() {
     );
 }
 
+#[tokio::test]
+async fn frei_system_prefix_is_deterministic_without_clock_jitter() {
+    let (_d, v) = beispiel();
+    let wahl = skills::waehle(FREI);
+    let jetzt = DateTime::parse_from_rfc3339("2026-11-21T10:00:00+01:00").unwrap();
+    let erwartet_redemenge = lern_core::redemenge::lies(&v).abschnitt(false);
+    let mut vorher = None;
+    for i in 0..40 {
+        let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt).unwrap();
+        let a = Attrappe::neu(vec![wort("Ok.")]);
+        let mut still = |_: &str| {};
+        frei_zug(
+            &a,
+            &v,
+            &mut k,
+            &wahl,
+            &format!("Ansicht {i}"),
+            &[],
+            "Erklär mir Beugung",
+            None,
+            &mut still,
+        )
+        .await
+        .unwrap();
+        let sys = a.anfragen()[0].system.clone();
+        assert!(sys.contains(&erwartet_redemenge), "{sys}");
+        assert!(!sys.contains("kleinen Witz"), "{sys}");
+        if let Some(prev) = &vorher {
+            assert_eq!(&sys, prev, "system prefix changed on iteration {i}");
+        }
+        vorher = Some(sys);
+    }
+}
+
 /// #2028: the changing view is attached once to the turn's question message in `frei_zug`, so
 /// across tool rounds (`tool_result`) the sent request bodies keep `tools`, `system` and all
 /// earlier messages — including the question + view — byte-identical.

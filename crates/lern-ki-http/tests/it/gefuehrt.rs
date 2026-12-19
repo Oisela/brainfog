@@ -651,6 +651,41 @@ fn model_and_effort_reach_the_request() {
     assert_eq!(body["output_config"]["effort"], "high");
 }
 
+#[test]
+fn per_request_effort_overrides_output_config_effort() {
+    let c = Client::neu(
+        "sk-test",
+        Konfig {
+            modell: LEHR_MODELL.into(),
+            aufwand: "medium".into(),
+            ..Konfig::default()
+        },
+    )
+    .unwrap();
+    let anfrage = Anfrage {
+        system: "s".into(),
+        messages: vec![],
+        tools: None,
+        tool_choice: None,
+    };
+    assert_eq!(
+        c.body_mit_aufwand(&anfrage, Some("low"))["output_config"]["effort"],
+        "low"
+    );
+    assert_eq!(
+        c.body_mit_aufwand(&anfrage, Some("high"))["output_config"]["effort"],
+        "high"
+    );
+    assert_eq!(
+        c.body_mit_aufwand(&anfrage, Some("invalid"))["output_config"]["effort"],
+        "medium"
+    );
+    assert_eq!(
+        c.body_mit_aufwand(&anfrage, None)["output_config"]["effort"],
+        "medium"
+    );
+}
+
 /// Decided 15. 11.: every call of a free question sends the fixed part (tools and rules) and the
 /// conversation so far with prompt caching; where the learner is changes with every question and
 /// sits behind the mark on `system`.

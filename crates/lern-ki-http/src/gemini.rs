@@ -124,8 +124,16 @@ impl Gemini {
     }
 
     pub fn body(&self, bitte: &Bitte) -> Value {
+        self.body_mit_aufwand(bitte, None)
+    }
+
+    /// Like [`body`], overriding `thinkingConfig.thinkingLevel` when `aufwand` is valid.
+    pub fn body_mit_aufwand(&self, bitte: &Bitte, aufwand: Option<&str>) -> Value {
         let mut body = bitte_aus(bitte, self.konfig.max_tokens);
-        if let Some(a) = &self.konfig.aufwand {
+        let aufwand = aufwand
+            .filter(|a| crate::AUFWAENDE.contains(a))
+            .or(self.konfig.aufwand.as_deref());
+        if let Some(a) = aufwand {
             body["generationConfig"]["thinkingConfig"] = json!({ "thinkingLevel": a });
         }
         body
@@ -153,9 +161,10 @@ impl Gemini {
         nur_ok(antwort).await.map(drop)
     }
 
-    async fn senden(
+    async fn senden_mit_aufwand(
         &self,
         bitte: &Bitte,
+        aufwand: Option<&str>,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Zug, HttpFehler> {
         let url = format!(
@@ -163,7 +172,7 @@ impl Gemini {
             self.konfig.basis_url.trim_end_matches('/'),
             self.konfig.modell
         );
-        let body = self.body(bitte);
+        let body = self.body_mit_aufwand(bitte, aufwand);
         let antwort = self
             .http
             .post(url)
@@ -212,7 +221,16 @@ impl Anbieter for Gemini {
         bitte: &Bitte,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
-        self.senden(bitte, text)
+        self.senden_mit_aufwand(bitte, None, text)
+    }
+
+    fn sende_bitte_mit_aufwand(
+        &self,
+        bitte: &Bitte,
+        aufwand: Option<&str>,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+        self.senden_mit_aufwand(bitte, aufwand, text)
     }
 }
 
@@ -644,6 +662,36 @@ mod tests {
         assert!(mit(None)["generationConfig"]
             .get("thinkingConfig")
             .is_none());
+    }
+
+    #[test]
+    fn per_request_effort_overrides_configured_thinking_level() {
+        let g = Gemini::neu(
+            "AIza-test",
+            GeminiKonfig {
+                aufwand: Some("medium".into()),
+                ..GeminiKonfig::default()
+            },
+        )
+        .unwrap();
+        let bitte = test_bitte();
+        assert_eq!(
+            g.body_mit_aufwand(&bitte, Some("low"))["generationConfig"]["thinkingConfig"],
+            json!({"thinkingLevel": "low"})
+        );
+        assert_eq!(
+            g.body_mit_aufwand(&bitte, Some("high"))["generationConfig"]["thinkingConfig"],
+            json!({"thinkingLevel": "high"})
+        );
+        // Invalid or missing per-request effort falls back to configured default.
+        assert_eq!(
+            g.body_mit_aufwand(&bitte, Some("invalid"))["generationConfig"]["thinkingConfig"],
+            json!({"thinkingLevel": "medium"})
+        );
+        assert_eq!(
+            g.body_mit_aufwand(&bitte, None)["generationConfig"]["thinkingConfig"],
+            json!({"thinkingLevel": "medium"})
+        );
     }
 
     #[test]

@@ -570,3 +570,119 @@ async fn repeating_summary_after_brett_lege_is_suppressed_while_errors_and_new_t
     assert_eq!(a.text, format!("{vor_lesen}\n\n{bestaetigung}"));
     assert_eq!(gestreamt, a.text);
 }
+
+#[tokio::test]
+async fn zug_passes_dynamic_effort_to_provider() {
+    let fälle = [
+        ("Weiter", "low"),
+        ("Warum ∫ e^x dx = e^x?", "medium"),
+        (
+            "Beweise den Satz von Gauß und überprüfe meinen Rechenweg.",
+            "high",
+        ),
+    ];
+    for (eingabe, erwartet) in fälle {
+        let (_d, v) = vault();
+        let id = starte(&v, &modelle()).unwrap();
+        let (url, srv) = server(vec![text_stream("Ok.")]).await;
+        let mut r = Registry::neu(modelle());
+        // Configured default deliberately differs from expected on medium/high (and is overridden cleanly).
+        let default_aufwand = if erwartet == "low" { "high" } else { "low" };
+        let url_owned = url.clone();
+        zug(
+            &v,
+            id,
+            &mut r,
+            "System",
+            1,
+            eingabe,
+            move |modell| {
+                Client::neu(
+                    "sk-test",
+                    Konfig {
+                        basis_url: url_owned,
+                        modell: modell.into(),
+                        aufwand: default_aufwand.into(),
+                        ..Konfig::default()
+                    },
+                )
+            },
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+        let anfragen = srv.await.unwrap();
+        assert_eq!(
+            anfragen[0]["output_config"]["effort"], erwartet,
+            "input: {eingabe}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn zug_keeps_stable_cache_prefix_across_turns_with_changing_view() {
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    let (url, srv) = server(vec![text_stream("Antwort 1."), text_stream("Antwort 2.")]).await;
+    let mut r = Registry::neu(modelle());
+    r.melde(
+        WerkzeugDef {
+            name: "lies".into(),
+            beschreibung: "liest eine Datei".into(),
+            schema: json!({"type": "object"}),
+        },
+        |_| Ergebnis::gut("inhalt"),
+    );
+
+    let kopf = lern_core::skills::ANSICHT_KOPF;
+    let sys1 = format!("Du bist ein Physik-Tutor.{kopf}Offenes Brett: Tafel-Alpha");
+    let sys2 = format!("Du bist ein Physik-Tutor.{kopf}Offenes Brett: Tafel-Beta");
+
+    zug(
+        &v,
+        id,
+        &mut r,
+        &sys1,
+        1,
+        "Erklär das Thema",
+        client(&url),
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    zug(
+        &v,
+        id,
+        &mut r,
+        &sys2,
+        1,
+        "Weiter",
+        client(&url),
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+
+    let anfragen = srv.await.unwrap();
+    assert_eq!(anfragen.len(), 2);
+    // Ephemeral cache block on system[0] and tools stay byte-identical across turns.
+    assert_eq!(anfragen[0]["system"][0], anfragen[1]["system"][0]);
+    assert_eq!(
+        anfragen[0]["system"][0]["cache_control"],
+        json!({"type": "ephemeral"})
+    );
+    assert_eq!(anfragen[0]["tools"], anfragen[1]["tools"]);
+    let fest = anfragen[0]["system"][0]["text"].as_str().unwrap();
+    assert!(fest.contains("Physik-Tutor"), "{fest}");
+    assert!(
+        !fest.contains("Tafel-Alpha") && !fest.contains("Tafel-Beta"),
+        "{fest}"
+    );
+    // Dynamic views sit on their respective user messages instead of polluting the prefix or log.
+    let m1 = anfragen[0]["messages"][0].to_string();
+    let m2_alt = anfragen[1]["messages"][0].to_string();
+    let m2 = anfragen[1]["messages"][2].to_string();
+    assert!(m1.contains("Tafel-Alpha"), "{m1}");
+    assert!(!m2_alt.contains("Tafel-Alpha"), "{m2_alt}");
+    assert!(m2.contains("Tafel-Beta"), "{m2}");
+}

@@ -119,13 +119,21 @@ impl OpenAi {
     }
 
     pub fn body(&self, bitte: &Bitte) -> Value {
+        self.body_mit_aufwand(bitte, None)
+    }
+
+    /// Like [`body`], overriding `reasoning.effort` when `aufwand` is valid.
+    pub fn body_mit_aufwand(&self, bitte: &Bitte, aufwand: Option<&str>) -> Value {
         let mut body = bitte_aus(bitte, &self.konfig.modell, self.konfig.max_tokens);
         if self.konfig.abo {
             if let Some(obj) = body.as_object_mut() {
                 obj.remove("max_output_tokens");
             }
         }
-        if let Some(a) = &self.konfig.aufwand {
+        let aufwand = aufwand
+            .filter(|a| crate::AUFWAENDE.contains(a))
+            .or(self.konfig.aufwand.as_deref());
+        if let Some(a) = aufwand {
             body["reasoning"] = json!({ "effort": a });
         }
         body
@@ -149,16 +157,17 @@ impl OpenAi {
         nur_ok(antwort).await.map(drop)
     }
 
-    async fn senden(
+    async fn senden_mit_aufwand(
         &self,
         bitte: &Bitte,
+        aufwand: Option<&str>,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Zug, HttpFehler> {
         let url = format!(
             "{}/v1/responses",
             self.konfig.basis_url.trim_end_matches('/')
         );
-        let body = self.body(bitte);
+        let body = self.body_mit_aufwand(bitte, aufwand);
         let antwort = self
             .http
             .post(url)
@@ -211,7 +220,16 @@ impl Anbieter for OpenAi {
         bitte: &Bitte,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
-        self.senden(bitte, text)
+        self.senden_mit_aufwand(bitte, None, text)
+    }
+
+    fn sende_bitte_mit_aufwand(
+        &self,
+        bitte: &Bitte,
+        aufwand: Option<&str>,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+        self.senden_mit_aufwand(bitte, aufwand, text)
     }
 }
 
@@ -884,6 +902,35 @@ mod tests {
         };
         assert_eq!(mit(Some("low"))["reasoning"], json!({"effort": "low"}));
         assert!(mit(None).get("reasoning").is_none());
+    }
+
+    #[test]
+    fn per_request_effort_overrides_configured_reasoning_effort() {
+        let o = OpenAi::neu(
+            "k",
+            OpenAiKonfig {
+                aufwand: Some("medium".into()),
+                ..OpenAiKonfig::default()
+            },
+        )
+        .unwrap();
+        let bitte = test_bitte();
+        assert_eq!(
+            o.body_mit_aufwand(&bitte, Some("low"))["reasoning"],
+            json!({"effort": "low"})
+        );
+        assert_eq!(
+            o.body_mit_aufwand(&bitte, Some("high"))["reasoning"],
+            json!({"effort": "high"})
+        );
+        assert_eq!(
+            o.body_mit_aufwand(&bitte, Some("invalid"))["reasoning"],
+            json!({"effort": "medium"})
+        );
+        assert_eq!(
+            o.body_mit_aufwand(&bitte, None)["reasoning"],
+            json!({"effort": "medium"})
+        );
     }
 
     #[test]
