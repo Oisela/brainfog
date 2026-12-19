@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::atomic::{write_atomic, write_atomic_new};
 use crate::error::{io, Error, Result};
-use crate::latex::compiler::{build_ordner, projekt_id, pruefe_hauptdatei, synctex_datei};
+use crate::latex::compiler::{
+    build_ordner, ist_gueltiges_pdf, projekt_id, pruefe_hauptdatei, synctex_datei,
+};
 use crate::latex::gliederung::{gliederung, Abschnitt};
 use crate::latex::vorlagen::{self, VorlageArt};
 use crate::Vault;
@@ -248,7 +250,7 @@ pub fn projekt_laden(vault: &Vault, pfad: &Path) -> Result<LatexProjekt> {
         .and_then(|s| s.to_str())
         .unwrap_or("main");
     let pdf_kandidat = build.join(format!("{stem}.pdf"));
-    let pdf_pfad = ist_pdf_kopf(&pdf_kandidat).then_some(pdf_kandidat);
+    let pdf_pfad = ist_gueltiges_pdf(&pdf_kandidat).then_some(pdf_kandidat);
     let synctex_pfad = synctex_datei(&build, &hauptdatei);
 
     Ok(LatexProjekt {
@@ -293,7 +295,7 @@ pub fn pdf_exportieren(
         .and_then(|s| s.to_str())
         .ok_or_else(|| Error::Rejected("Ungültiger Hauptdatei-Name.".into()))?;
     let quelle = build.join(format!("{stem}.pdf"));
-    if !ist_pdf_kopf(&quelle) {
+    if !ist_gueltiges_pdf(&quelle) {
         return Err(Error::Rejected(
             "Noch kein gültiges PDF vorhanden. Bitte zuerst kompilieren.".into(),
         ));
@@ -359,14 +361,6 @@ fn lies_text_begrenzt(pfad: &Path, limit: u64) -> Result<String> {
         return Err(Error::Rejected("LaTeX-Datei ist zu groß zum Laden.".into()));
     }
     std::fs::read_to_string(pfad).map_err(io(pfad))
-}
-
-fn ist_pdf_kopf(pfad: &Path) -> bool {
-    let Ok(mut f) = std::fs::File::open(pfad) else {
-        return false;
-    };
-    let mut kopf = [0u8; 5];
-    f.read_exact(&mut kopf).is_ok() && &kopf == b"%PDF-"
 }
 
 fn sammle_projekt_dateien(projekt_ordner: &Path) -> Result<Vec<String>> {
@@ -509,10 +503,32 @@ mod tests {
         )
         .is_err());
 
-        // Place a valid preview PDF in the isolated build directory.
+        // Truncated PDF (header without %%EOF) must be rejected by load and export.
         std::fs::create_dir_all(&p.build_ordner).unwrap();
+        std::fs::write(
+            p.build_ordner.join("main.pdf"),
+            b"%PDF-1.4\n%abgeschnitten\n",
+        )
+        .unwrap();
+        assert!(projekt_laden(&vault, &p.projekt_ordner)
+            .unwrap()
+            .pdf_pfad
+            .is_none());
+        assert!(pdf_exportieren(
+            &vault,
+            &p.projekt_ordner,
+            None,
+            Path::new("notizen/abgabe/blatt1.pdf")
+        )
+        .is_err());
+
+        // Place a valid preview PDF in the isolated build directory.
         let pdf_daten = b"%PDF-1.4\n%test\n%%EOF\n";
         std::fs::write(p.build_ordner.join("main.pdf"), pdf_daten).unwrap();
+        assert!(projekt_laden(&vault, &p.projekt_ordner)
+            .unwrap()
+            .pdf_pfad
+            .is_some());
 
         let exp = pdf_exportieren(
             &vault,

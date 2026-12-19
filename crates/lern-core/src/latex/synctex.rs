@@ -12,6 +12,7 @@ use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{io, Error, Result};
+use crate::latex::normiere_relativ_pfad;
 
 /// Cap decompressed `.synctex.gz` size so a corrupt or hostile archive cannot exhaust RAM.
 const MAX_SYNCTEX_BYTES: u64 = 64 * 1024 * 1024;
@@ -103,7 +104,7 @@ impl SyncTex {
             if let Some(rest) = zeile.strip_prefix("Input:") {
                 if let Some((tag_s, pfad)) = rest.split_once(':') {
                     if let Ok(tag) = tag_s.trim().parse::<u32>() {
-                        eingaben.insert(tag, normiere_pfad(pfad));
+                        eingaben.insert(tag, normiere_relativ_pfad(pfad));
                     }
                 }
                 continue;
@@ -287,7 +288,7 @@ impl SyncTex {
     }
 
     fn finde_tag(&self, datei: &str) -> Option<u32> {
-        let gesucht = normiere_pfad(datei);
+        let gesucht = normiere_relativ_pfad(datei);
         if gesucht.is_empty() {
             return None;
         }
@@ -384,14 +385,6 @@ fn abstand_quadrat(e: &Eintrag, x: f64, y: f64) -> f64 {
     let dx = cx - x;
     let dy = cy - y;
     dx * dx + dy * dy
-}
-
-fn normiere_pfad(pfad: &str) -> String {
-    let mut s = pfad.trim().replace('\\', "/");
-    while let Some(rest) = s.strip_prefix("./") {
-        s = rest.to_string();
-    }
-    s
 }
 
 #[cfg(test)]

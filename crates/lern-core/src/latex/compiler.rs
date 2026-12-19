@@ -3,7 +3,7 @@
 //! and SyncTeX forward/inverse lookup with pure-Rust primary + optional `synctex` CLI fallback.
 
 use std::ffi::OsStr;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::atomic::write_atomic;
 use crate::error::{io, Error, Result};
 use crate::latex::gliederung::{log_parsen, LogMeldung, LogSchwere};
+use crate::latex::normiere_relativ_pfad;
 use crate::latex::synctex::{PdfStelle, QuellStelle, SyncTex};
 use crate::sync::ohne_konsole;
 use crate::Vault;
@@ -341,6 +342,28 @@ fn finde_im_path(name: &str, path_env: Option<&OsStr>) -> Option<PathBuf> {
     None
 }
 
+/// Resolves the compiler binary for a build without spawning `--version` probes or checking `synctex`.
+fn finde_compiler(
+    wahl: Option<CompilerArt>,
+    app_daten: Option<&Path>,
+    path_env: Option<&OsStr>,
+) -> Option<(CompilerArt, PathBuf)> {
+    let suche = |art: CompilerArt| match art {
+        CompilerArt::Tectonic => finde_tectonic(app_daten, path_env),
+        CompilerArt::Latexmk | CompilerArt::Pdflatex => finde_im_path(art.name(), path_env),
+    };
+    match wahl {
+        Some(art) => suche(art).map(|pfad| (art, pfad)),
+        None => [
+            CompilerArt::Tectonic,
+            CompilerArt::Latexmk,
+            CompilerArt::Pdflatex,
+        ]
+        .into_iter()
+        .find_map(|art| suche(art).map(|pfad| (art, pfad))),
+    }
+}
+
 fn probe_version(pfad: &Path) -> Option<String> {
     let mut cmd = Command::new(pfad);
     cmd.arg("--version");
@@ -446,14 +469,10 @@ pub(crate) fn kompilieren_mit_env(
         }
     }
 
-    let status = compiler_status_mit(optionen.app_daten.as_deref(), path_env);
-    let gewaehlt = match optionen.compiler {
-        Some(art) => status.verfuegbar.into_iter().find(|c| c.art == art),
-        None => status.aktiv,
-    };
+    let gewaehlt = finde_compiler(optionen.compiler, optionen.app_daten.as_deref(), path_env);
 
-    let Some(compiler) = gewaehlt else {
-        let (pdf_pfad, pdf_veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung);
+    let Some((compiler_art, compiler_pfad)) = gewaehlt else {
+        let (pdf_pfad, pdf_veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung, false);
         let synctex_pfad = synctex_datei(&build_dir, &haupt_norm);
         let hinweis = match optionen.compiler {
             Some(art) => format!(
@@ -485,12 +504,12 @@ pub(crate) fn kompilieren_mit_env(
         .as_ref()
         .is_some_and(|flag| flag.load(Ordering::Relaxed))
     {
-        let (pdf_pfad, pdf_veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung);
+        let (pdf_pfad, pdf_veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung, false);
         let synctex_pfad = synctex_datei(&build_dir, &haupt_norm);
         return Ok(KompilierErgebnis {
             status: KompilierStatus::Abgebrochen,
             ok: false,
-            compiler: Some(compiler.art),
+            compiler: Some(compiler_art),
             dauer_ms: start.elapsed().as_millis() as u64,
             projekt_id: id,
             build_ordner: build_dir,
@@ -505,9 +524,14 @@ pub(crate) fn kompilieren_mit_env(
         });
     }
 
-    let mut cmd = Command::new(&compiler.pfad);
+    // Drop any stale `.log` before spawning so a timeout, cancellation, or early exit never
+    // reports errors/warnings left over from a previous run.
+    let log_pfad = build_dir.join(format!("{stem}.log"));
+    let _ = std::fs::remove_file(&log_pfad);
+
+    let mut cmd = Command::new(&compiler_pfad);
     cmd.current_dir(&projekt_canon);
-    cmd.args(compiler_argumente(compiler.art, &build_dir, &haupt_norm));
+    cmd.args(compiler_argumente(compiler_art, &build_dir, &haupt_norm));
     ohne_konsole(&mut cmd);
 
     let lauf = prozess_ausfuehren(
@@ -518,7 +542,11 @@ pub(crate) fn kompilieren_mit_env(
     )?;
     let dauer_ms = start.elapsed().as_millis() as u64;
 
-    let datei_log = lies_begrenzt(&build_dir.join(format!("{stem}.log")), MAX_LOG_BYTES);
+    let datei_log = if lauf.abgebrochen || lauf.zeitueberschreitung {
+        None
+    } else {
+        lies_begrenzt(&log_pfad, MAX_LOG_BYTES)
+    };
     let roh_log = fuege_logs_zusammen(&lauf.stdout, &lauf.stderr, datei_log.as_deref());
     let meldungen = log_parsen(&roh_log);
     let fehler_anzahl = meldungen
@@ -531,7 +559,7 @@ pub(crate) fn kompilieren_mit_env(
         .count();
 
     let (status, ok, pdf_pfad, pdf_veraltet, hinweis) = if lauf.abgebrochen {
-        let (pdf, veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung);
+        let (pdf, veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung, true);
         (
             KompilierStatus::Abgebrochen,
             false,
@@ -540,7 +568,7 @@ pub(crate) fn kompilieren_mit_env(
             Some("Kompilieren wurde abgebrochen.".into()),
         )
     } else if lauf.zeitueberschreitung {
-        let (pdf, veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung);
+        let (pdf, veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung, true);
         (
             KompilierStatus::Zeitueberschreitung,
             false,
@@ -557,7 +585,7 @@ pub(crate) fn kompilieren_mit_env(
         }
         (KompilierStatus::Ok, true, Some(pdf_ziel), false, None)
     } else {
-        let (pdf, veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung);
+        let (pdf, veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung, true);
         let msg = if fehler_anzahl > 0 {
             format!("Kompilieren fehlgeschlagen ({fehler_anzahl} Fehler).")
         } else {
@@ -570,7 +598,7 @@ pub(crate) fn kompilieren_mit_env(
     Ok(KompilierErgebnis {
         status,
         ok,
-        compiler: Some(compiler.art),
+        compiler: Some(compiler_art),
         dauer_ms,
         projekt_id: id,
         build_ordner: build_dir,
@@ -585,25 +613,55 @@ pub(crate) fn kompilieren_mit_env(
     })
 }
 
-fn ist_gueltiges_pdf(pfad: &Path) -> bool {
+/// Checks both the `%PDF-` header and a `%%EOF` marker in the last 1024 bytes so truncated or
+/// interrupted compiler outputs are never mistaken for a complete PDF.
+pub(crate) fn ist_gueltiges_pdf(pfad: &Path) -> bool {
     let Ok(mut datei) = std::fs::File::open(pfad) else {
         return false;
     };
+    let Ok(meta) = datei.metadata() else {
+        return false;
+    };
+    let len = meta.len();
+    if len < 10 {
+        return false;
+    }
     let mut kopf = [0u8; 5];
-    datei.read_exact(&mut kopf).is_ok() && &kopf == b"%PDF-"
+    if datei.read_exact(&mut kopf).is_err() || &kopf != b"%PDF-" {
+        return false;
+    }
+    let schwanz_len = len.min(1024) as usize;
+    if datei
+        .seek(SeekFrom::Start(len - schwanz_len as u64))
+        .is_err()
+    {
+        return false;
+    }
+    let mut schwanz = vec![0u8; schwanz_len];
+    if datei.read_exact(&mut schwanz).is_err() {
+        return false;
+    }
+    schwanz.windows(5).any(|w| w == b"%%EOF")
 }
 
-fn letztes_gueltiges_pdf(pdf_ziel: &Path, pdf_sicherung: &Path) -> (Option<PathBuf>, bool) {
+fn letztes_gueltiges_pdf(
+    pdf_ziel: &Path,
+    pdf_sicherung: &Path,
+    compiler_lief: bool,
+) -> (Option<PathBuf>, bool) {
     if ist_gueltiges_pdf(pdf_sicherung) {
-        if !ist_gueltiges_pdf(pdf_ziel) {
-            if let Ok(bytes) = std::fs::read(pdf_sicherung) {
-                let _ = write_atomic(pdf_ziel, &bytes);
+        // Always restore atomically from the verified backup so a truncated or error PDF from
+        // the failed run never remains at `pdf_ziel`.
+        if let Ok(bytes) = std::fs::read(pdf_sicherung) {
+            if write_atomic(pdf_ziel, &bytes).is_ok() {
+                return (Some(pdf_ziel.to_path_buf()), true);
             }
         }
-        if ist_gueltiges_pdf(pdf_ziel) {
-            return (Some(pdf_ziel.to_path_buf()), true);
-        }
         return (Some(pdf_sicherung.to_path_buf()), true);
+    }
+    if compiler_lief {
+        let _ = std::fs::remove_file(pdf_ziel);
+        return (None, false);
     }
     if ist_gueltiges_pdf(pdf_ziel) {
         return (Some(pdf_ziel.to_path_buf()), true);
@@ -737,16 +795,25 @@ pub fn synctex_datei(build_ordner: &Path, hauptdatei: &str) -> Option<PathBuf> {
 /// falling back to the `synctex` CLI only if pure-Rust lookup fails and the CLI is installed.
 pub fn synctex_vorwaerts(
     build_ordner: &Path,
+    projekt_ordner: &Path,
     hauptdatei: &str,
     datei: &str,
     zeile: u32,
 ) -> Result<Option<PdfStelle>> {
     let path_env = std::env::var_os("PATH");
-    synctex_vorwaerts_mit_env(build_ordner, hauptdatei, datei, zeile, path_env.as_deref())
+    synctex_vorwaerts_mit_env(
+        build_ordner,
+        projekt_ordner,
+        hauptdatei,
+        datei,
+        zeile,
+        path_env.as_deref(),
+    )
 }
 
 pub(crate) fn synctex_vorwaerts_mit_env(
     build_ordner: &Path,
+    projekt_ordner: &Path,
     hauptdatei: &str,
     datei: &str,
     zeile: u32,
@@ -775,6 +842,7 @@ pub(crate) fn synctex_vorwaerts_mit_env(
         return Ok(None);
     }
     let mut cmd = Command::new(cli);
+    cmd.current_dir(projekt_ordner);
     cmd.args([
         "view",
         "-i",
@@ -850,6 +918,7 @@ pub(crate) fn synctex_rueckwaerts_mit_env(
         return Ok(None);
     }
     let mut cmd = Command::new(cli);
+    cmd.current_dir(projekt_ordner);
     cmd.args([
         "edit",
         "-o",
@@ -886,18 +955,10 @@ fn relativ_zu_projekt(datei: &str, projekt_ordner: &Path) -> String {
             format!("{basis}/")
         };
         if let Some(rel) = sauber.strip_prefix(&praefix) {
-            return strip_dot_slash(rel);
+            return normiere_relativ_pfad(rel);
         }
     }
-    strip_dot_slash(&sauber)
-}
-
-fn strip_dot_slash(s: &str) -> String {
-    let mut cur = s;
-    while let Some(rest) = cur.strip_prefix("./") {
-        cur = rest;
-    }
-    cur.to_string()
+    normiere_relativ_pfad(&sauber)
 }
 
 /// Parses `synctex view` CLI output (`Page:`, `h:`, `v:`, `W:`, `H:`).
@@ -1184,6 +1245,7 @@ SyncTeX result end
         // Empty PATH proves no `synctex` CLI binary is needed.
         let vor = synctex_vorwaerts_mit_env(
             &build,
+            &projekt,
             "main.tex",
             "kapitel/einleitung.tex",
             19,
@@ -1211,8 +1273,15 @@ SyncTeX result end
         // Missing synctex file returns Ok(None) cleanly without error.
         let leer = tempfile::tempdir().unwrap();
         assert_eq!(
-            synctex_vorwaerts_mit_env(leer.path(), "main.tex", "main.tex", 1, Some(OsStr::new("")))
-                .unwrap(),
+            synctex_vorwaerts_mit_env(
+                leer.path(),
+                &projekt,
+                "main.tex",
+                "main.tex",
+                1,
+                Some(OsStr::new(""))
+            )
+            .unwrap(),
             None
         );
     }
@@ -1307,14 +1376,14 @@ SyncTeX result end
         std::fs::write(projekt.join("main.tex"), "\\documentclass{article}\n").unwrap();
 
         let bin = tempfile::tempdir().unwrap();
-        // First run succeeds and writes valid PDF.
+        // First run succeeds and writes a complete valid PDF (header + %%EOF).
         schreibe_fake_binary(
             bin.path(),
             "tectonic",
             "#!/bin/sh\n\
              if [ \"$1\" = \"--version\" ]; then echo \"Tectonic 0.15.0\"; exit 0; fi\n\
              outdir=\"$2\"\n\
-             printf '%%PDF-1.4\\nOK\\n' > \"$outdir/main.pdf\"\n\
+             printf '%%PDF-1.4\\nOK-V1\\n%%%%EOF\\n' > \"$outdir/main.pdf\"\n\
              exit 0\n",
         );
         let opt = KompilierOptionen::default();
@@ -1328,19 +1397,22 @@ SyncTeX result end
         .unwrap();
         assert!(ok.ok);
         assert!(!ok.pdf_veraltet);
+        let gueltig_bytes = std::fs::read(ok.pdf_pfad.unwrap()).unwrap();
+        assert!(gueltig_bytes.starts_with(b"%PDF-"));
+        assert!(gueltig_bytes.windows(5).any(|w| w == b"%%EOF"));
 
-        // Second run fails and corrupts main.pdf; runner must restore the previous valid PDF.
+        // Second run fails and writes a truncated PDF that still starts with `%PDF-1.4` (no `%%EOF`);
+        // runner must restore the previous valid PDF atomically.
         schreibe_fake_binary(
             bin.path(),
             "tectonic",
             "#!/bin/sh\n\
-             if [ \"$1\" = \"--version\" ]; then echo \"Tectonic 0.15.0\"; exit 0; fi\n\
              outdir=\"$2\"\n\
-             printf 'broken' > \"$outdir/main.pdf\"\n\
+             printf '%%PDF-1.4\\nabgeschnitten ohne eof\\n' > \"$outdir/main.pdf\"\n\
              echo 'error: main.tex:12: Undefined control sequence.' >&2\n\
              exit 1\n",
         );
-        let err = kompilieren_mit_env(
+        let err_trunc = kompilieren_mit_env(
             &vault,
             &projekt,
             "main.tex",
@@ -1348,14 +1420,133 @@ SyncTeX result end
             Some(bin.path().as_os_str()),
         )
         .unwrap();
-        assert_eq!(err.status, KompilierStatus::Fehler);
-        assert!(!err.ok);
-        assert!(err.pdf_veraltet);
-        assert_eq!(err.fehler_anzahl, 1);
-        assert_eq!(err.meldungen[0].datei.as_deref(), Some("main.tex"));
-        assert_eq!(err.meldungen[0].zeile, Some(12));
-        let pdf_bytes = std::fs::read(err.pdf_pfad.unwrap()).unwrap();
-        assert!(pdf_bytes.starts_with(b"%PDF-"));
+        assert_eq!(err_trunc.status, KompilierStatus::Fehler);
+        assert!(!err_trunc.ok);
+        assert!(err_trunc.pdf_veraltet);
+        assert_eq!(err_trunc.fehler_anzahl, 1);
+        assert_eq!(err_trunc.meldungen[0].datei.as_deref(), Some("main.tex"));
+        assert_eq!(err_trunc.meldungen[0].zeile, Some(12));
+        let restored = std::fs::read(err_trunc.pdf_pfad.unwrap()).unwrap();
+        assert_eq!(restored, gueltig_bytes);
+
+        // Third run fails with exit 1 after writing an error PDF that even ends with `%%EOF`;
+        // runner must still restore `main.ok.pdf` instead of leaving the failed run's PDF behind.
+        schreibe_fake_binary(
+            bin.path(),
+            "tectonic",
+            "#!/bin/sh\n\
+             outdir=\"$2\"\n\
+             printf '%%PDF-1.4\\nFEHLER-PDF\\n%%%%EOF\\n' > \"$outdir/main.pdf\"\n\
+             echo 'error: main.tex:15: Missing $ inserted.' >&2\n\
+             exit 1\n",
+        );
+        let err_pdf = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "main.tex",
+            &opt,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(err_pdf.status, KompilierStatus::Fehler);
+        assert!(err_pdf.pdf_veraltet);
+        let restored2 = std::fs::read(err_pdf.pdf_pfad.unwrap()).unwrap();
+        assert_eq!(restored2, gueltig_bytes);
+    }
+
+    #[test]
+    fn valid_pdf_check_requires_header_and_eof_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let gut = dir.path().join("gut.pdf");
+        let abgeschnitten = dir.path().join("trunc.pdf");
+        let muell = dir.path().join("muell.pdf");
+        std::fs::write(&gut, b"%PDF-1.5\n1 0 obj\nendobj\n%%EOF\n").unwrap();
+        std::fs::write(&abgeschnitten, b"%PDF-1.5\n1 0 obj\n").unwrap();
+        std::fs::write(&muell, b"not a pdf %%EOF").unwrap();
+
+        assert!(ist_gueltiges_pdf(&gut));
+        assert!(!ist_gueltiges_pdf(&abgeschnitten));
+        assert!(!ist_gueltiges_pdf(&muell));
+        assert!(!ist_gueltiges_pdf(&dir.path().join("fehlt.pdf")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stale_log_is_not_reused_on_timeout_or_early_crash_and_no_version_probe_is_spawned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        let projekt = tmp.path().join("notizen").join("stale-log");
+        std::fs::create_dir_all(&projekt).unwrap();
+        std::fs::write(projekt.join("main.tex"), "\\documentclass{article}\n").unwrap();
+
+        let bin = tempfile::tempdir().unwrap();
+        let version_marker = tmp.path().join("version-called");
+        // Fake compiler fails hard if `--version` is invoked during a build.
+        schreibe_fake_binary(
+            bin.path(),
+            "tectonic",
+            &format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = \"--version\" ]; then echo called > \"{}\"; exit 99; fi\n\
+                 outdir=\"$2\"\n\
+                 printf 'LaTeX Warning: Old warning on input line 9.\\n! Old error.\\nl.4 \\\\bad\\n' > \"$outdir/main.log\"\n\
+                 printf '%%PDF-1.4\\nOK\\n%%%%EOF\\n' > \"$outdir/main.pdf\"\n\
+                 exit 0\n",
+                version_marker.display()
+            ),
+        );
+        let opt = KompilierOptionen::default();
+        let erst = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "main.tex",
+            &opt,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert!(erst.ok);
+        assert!(
+            !version_marker.exists(),
+            "--version must not be probed on compile"
+        );
+        assert!(erst.build_ordner.join("main.log").is_file());
+
+        // Second run fails immediately without writing a new `.log`; stale log must not appear.
+        schreibe_fake_binary(bin.path(), "tectonic", "#!/bin/sh\nexit 1\n");
+        let crash = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "main.tex",
+            &opt,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(crash.status, KompilierStatus::Fehler);
+        assert!(crash.meldungen.is_empty(), "{:?}", crash.meldungen);
+        assert!(crash.roh_log.is_empty(), "{:?}", crash.roh_log);
+
+        // Recreate a stale `.log`, then run a hanging build that times out; stale log must not appear.
+        std::fs::write(
+            erst.build_ordner.join("main.log"),
+            "! Stale error.\nl.7 \\foo\n",
+        )
+        .unwrap();
+        schreibe_fake_binary(bin.path(), "tectonic", "#!/bin/sh\nsleep 5\n");
+        let timeout_opt = KompilierOptionen {
+            timeout: Duration::from_millis(100),
+            ..Default::default()
+        };
+        let timeout = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "main.tex",
+            &timeout_opt,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(timeout.status, KompilierStatus::Zeitueberschreitung);
+        assert!(timeout.meldungen.is_empty(), "{:?}", timeout.meldungen);
+        assert!(timeout.roh_log.is_empty(), "{:?}", timeout.roh_log);
     }
 
     #[cfg(unix)]

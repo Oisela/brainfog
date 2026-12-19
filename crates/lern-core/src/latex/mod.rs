@@ -21,3 +21,13 @@ pub use projekt::{
 };
 pub use synctex::{PdfStelle, QuellStelle, SyncTex};
 pub use vorlagen::{alle as alle_vorlagen, erzeugen as vorlage_erzeugen, Vorlage, VorlageArt};
+
+/// Normalizes a TeX/SyncTeX path to forward slashes without leading `./` segments.
+pub(crate) fn normiere_relativ_pfad(pfad: &str) -> String {
+    let norm = pfad.trim().replace('\\', "/");
+    let mut cur = norm.as_str();
+    while let Some(rest) = cur.strip_prefix("./") {
+        cur = rest;
+    }
+    cur.to_string()
+}

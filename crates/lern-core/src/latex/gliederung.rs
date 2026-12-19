@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::latex::normiere_relativ_pfad;
+
 /// One heading entry in the document outline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Abschnitt {
@@ -170,6 +172,16 @@ pub fn log_parsen(log: &str) -> Vec<LogMeldung> {
                     text: msg.trim().to_string(),
                 },
             );
+        } else if let Some((datei, zeile_nr, text)) = parse_warnung(z) {
+            push_einmalig(
+                &mut out,
+                LogMeldung {
+                    schwere: LogSchwere::Warnung,
+                    datei: datei.or_else(|| aktuelle_tex_datei(&datei_stapel)),
+                    zeile: zeile_nr,
+                    text,
+                },
+            );
         } else if let Some((datei, zeile_nr, msg)) =
             parse_file_line_error(z.strip_prefix("error: ").unwrap_or(z))
         {
@@ -197,16 +209,6 @@ pub fn log_parsen(log: &str) -> Vec<LogMeldung> {
                     push_einmalig(&mut out, meldung);
                 }
             }
-        } else if let Some((text, zeile_nr)) = parse_warnung(z) {
-            push_einmalig(
-                &mut out,
-                LogMeldung {
-                    schwere: LogSchwere::Warnung,
-                    datei: aktuelle_tex_datei(&datei_stapel),
-                    zeile: zeile_nr,
-                    text,
-                },
-            );
         } else {
             aktualisiere_datei_stapel(&mut datei_stapel, z);
         }
@@ -244,7 +246,7 @@ fn aktualisiere_datei_stapel(stapel: &mut Vec<Option<String>>, zeile: &str) {
                     .unwrap_or("");
                 let tex = token
                     .ends_with(".tex")
-                    .then(|| normiere_log_pfad(token))
+                    .then(|| normiere_relativ_pfad(token))
                     .filter(|s| !s.is_empty());
                 stapel.push(tex);
                 i += 1 + token.len();
@@ -258,41 +260,60 @@ fn aktualisiere_datei_stapel(stapel: &mut Vec<Option<String>>, zeile: &str) {
     }
 }
 
-fn normiere_log_pfad(pfad: &str) -> String {
-    let mut s = pfad.trim().replace('\\', "/");
-    while let Some(rest) = s.strip_prefix("./") {
-        s = rest.to_string();
-    }
-    s
-}
-
-fn parse_warnung(zeile: &str) -> Option<(String, Option<u32>)> {
+fn parse_warnung(zeile: &str) -> Option<(Option<String>, Option<u32>, String)> {
     if let Some(msg) = zeile.strip_prefix("LaTeX Warning: ") {
         let msg = msg.trim();
-        return (!msg.is_empty()).then(|| (msg.to_string(), parse_input_line(msg)));
+        return (!msg.is_empty()).then(|| (None, parse_input_line(msg), msg.to_string()));
     }
     if let Some(msg) = zeile.strip_prefix("warning: ") {
         let msg = msg.trim();
-        return (!msg.is_empty()).then(|| (msg.to_string(), parse_input_line(msg)));
+        if msg.is_empty() {
+            return None;
+        }
+        if let Some((datei, zeile_nr, text)) = parse_file_line_error(msg) {
+            return Some((Some(datei), Some(zeile_nr), text));
+        }
+        return Some((None, parse_input_line(msg), msg.to_string()));
     }
     if zeile.starts_with("Package ") || zeile.starts_with("Class ") {
         if let Some((_, rest)) = zeile.split_once(" Warning: ") {
             let msg = zeile.trim();
-            return (!rest.trim().is_empty()).then(|| (msg.to_string(), parse_input_line(rest)));
+            return (!rest.trim().is_empty())
+                .then(|| (None, parse_input_line(rest), msg.to_string()));
         }
     }
     None
 }
 
+fn hat_unerlaubten_doppelpunkt(pfad: &str) -> bool {
+    let b = pfad.as_bytes();
+    let rest = if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/' {
+        &pfad[2..]
+    } else {
+        pfad
+    };
+    rest.contains(':')
+}
+
 fn parse_file_line_error(zeile: &str) -> Option<(String, u32, String)> {
+    if zeile.starts_with(char::is_whitespace)
+        || zeile.starts_with("note:")
+        || zeile.starts_with("warning:")
+        || zeile.starts_with("info:")
+    {
+        return None;
+    }
     let idx = zeile.find(".tex:")?;
-    let datei = normiere_log_pfad(&zeile[..idx + 4]);
-    if datei.is_empty() || datei.contains(' ') {
+    let datei = normiere_relativ_pfad(&zeile[..idx + 4]);
+    if datei.is_empty() || datei.starts_with('(') || hat_unerlaubten_doppelpunkt(&datei) {
         return None;
     }
     let rest = &zeile[idx + 5..];
     let (nr_s, msg) = rest.split_once(':')?;
-    let zeile_nr = nr_s.trim().parse::<u32>().ok()?;
+    if nr_s.is_empty() || !nr_s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let zeile_nr = nr_s.parse::<u32>().ok()?;
     let msg = msg.trim();
     if msg.is_empty() {
         return None;
@@ -412,5 +433,47 @@ error: halted on potentially-recoverable error as specified
         assert_eq!(m2.len(), 1, "{m2:?}");
         assert_eq!(m2[0].datei.as_deref(), Some("main.tex"));
         assert_eq!(m2[0].zeile, Some(10));
+    }
+
+    #[test]
+    fn log_parser_handles_spaces_in_paths_and_warning_or_note_prefixes() {
+        let log = "\
+blatt 1.tex:12: Missing $ inserted.
+error: ./Labor Protokoll 1/main.tex:27: Undefined control sequence.
+C:\\Users\\demo\\Labor Protokoll 1\\kapitel 2.tex:44: Extra }.
+warning: main.tex:12: Overfull \\hbox.
+warning: Labor Protokoll 1/main.tex:18: Deprecated command.
+note: main.tex:12: see previous message
+";
+        let m = log_parsen(log);
+        assert_eq!(m.len(), 5, "{m:?}");
+
+        assert_eq!(m[0].schwere, LogSchwere::Fehler);
+        assert_eq!(m[0].datei.as_deref(), Some("blatt 1.tex"));
+        assert_eq!(m[0].zeile, Some(12));
+        assert_eq!(m[0].text, "Missing $ inserted.");
+
+        assert_eq!(m[1].schwere, LogSchwere::Fehler);
+        assert_eq!(m[1].datei.as_deref(), Some("Labor Protokoll 1/main.tex"));
+        assert_eq!(m[1].zeile, Some(27));
+        assert_eq!(m[1].text, "Undefined control sequence.");
+
+        assert_eq!(m[2].schwere, LogSchwere::Fehler);
+        assert_eq!(
+            m[2].datei.as_deref(),
+            Some("C:/Users/demo/Labor Protokoll 1/kapitel 2.tex")
+        );
+        assert_eq!(m[2].zeile, Some(44));
+        assert_eq!(m[2].text, "Extra }.");
+
+        assert_eq!(m[3].schwere, LogSchwere::Warnung);
+        assert_eq!(m[3].datei.as_deref(), Some("main.tex"));
+        assert_eq!(m[3].zeile, Some(12));
+        assert_eq!(m[3].text, "Overfull \\hbox.");
+
+        assert_eq!(m[4].schwere, LogSchwere::Warnung);
+        assert_eq!(m[4].datei.as_deref(), Some("Labor Protokoll 1/main.tex"));
+        assert_eq!(m[4].zeile, Some(18));
+        assert_eq!(m[4].text, "Deprecated command.");
     }
 }

@@ -124,7 +124,8 @@ fn synctex_vorwaerts_in(
         latex::projekt_aufloesen(vault, pfad, hauptdatei).map_err(|e| e.to_string())?;
     let id = latex::projekt_id(&projekt_ordner);
     let build = latex::build_ordner(vault, &id).map_err(|e| e.to_string())?;
-    latex::synctex_vorwaerts(&build, &haupt, datei, zeile).map_err(|e| e.to_string())
+    latex::synctex_vorwaerts(&build, &projekt_ordner, &haupt, datei, zeile)
+        .map_err(|e| e.to_string())
 }
 
 fn synctex_rueckwaerts_in(
