@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -144,5 +146,28 @@ describe("BegleitStreifen", () => {
     expect(el.querySelector(".katex")).not.toBeNull();
     await act(async () => knopf("Eigenes Fenster").click());
     expect(onLoesen).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps icon+text buttons inline on one line and the segmented mode choice compact", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = ["../design/tokens.css", "../design/base.css", "./liveblick.css"]
+      .map((pfad) => readFileSync(resolve(import.meta.dirname, pfad), "utf8"))
+      .join("\n");
+    document.head.append(stil);
+    try {
+      await act(async () => root.render(<BegleitStreifen {...props({ onLoesen: vi.fn() })} />));
+      for (const name of ["Pause", "Was sieht er?", "Eigenes Fenster", "Beenden"]) {
+        const stilKnopf = getComputedStyle(knopf(name));
+        expect(stilKnopf.display).toBe("inline-flex");
+        expect(stilKnopf.alignItems).toBe("center");
+        expect(stilKnopf.whiteSpace).toBe("nowrap");
+        expect(stilKnopf.gap).toBe("4px");
+      }
+      const auswahl = el.querySelector<HTMLElement>(".liveblick-streifen > .auswahl")!;
+      expect(getComputedStyle(auswahl).alignSelf).toBe("flex-start");
+      expect(getComputedStyle(knopf("Mikrofon")).width).toBe("30px");
+    } finally {
+      stil.remove();
+    }
   });
 });
