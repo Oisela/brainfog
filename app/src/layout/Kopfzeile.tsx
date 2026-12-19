@@ -39,15 +39,16 @@ const ZEICHEN: Partial<Record<Ort["id"], SymbolName>> = { heute: "heute", tutor:
 
 function OrtKnopf({ ort, aktiv, neu, sprache, onWaehle }: { ort: Ort; aktiv: boolean; neu?: boolean; sprache: AppSprache; onWaehle: (id: AnsichtId) => void }) {
   const ortTitel = sprache === "en" ? (ORTE_EN[ort.id] ?? ort.titel) : ort.titel;
+  const ortLabel = ort.id === "tafel" && sprache !== "en" ? "Große Tafel (ganze Arbeitsfläche)" : ortTitel;
   const kuerzel = sprache === "en" && ort.kuerzel ? ort.kuerzel.replace("Strg", "Ctrl") : ort.kuerzel;
-  const titel = kuerzel ? `${ortTitel} (${kuerzel})` : ortTitel;
+  const titel = kuerzel ? `${ortLabel} (${kuerzel})` : ortLabel;
   const neueTafel = uebersetze(sprache, "neue Tafel", "new board");
   return (
     <button
       className="ort"
       data-ort={ort.id}
       aria-current={aktiv ? "page" : undefined}
-      aria-label={ortTitel}
+      aria-label={ortLabel}
       aria-keyshortcuts={ort.kuerzel ? tastenName(ort.kuerzel) : undefined}
       aria-description={neu ? neueTafel : undefined}
       data-neu={neu ? "" : undefined}
@@ -95,8 +96,8 @@ export function Kopfzeile({ aktiv, onWaehle, onFokus, fokusKnopf }: Props) {
           <OrtKnopf ort={o} aktiv neu={false} sprache={sprache} onWaehle={onWaehle} />
           <button
             className="ort-zu"
-            aria-label={t("Tafel schließen", "Close board")}
-            title={t("Tafel schließen", "Close board")}
+            aria-label={t("Große Tafel schließen", "Close board")}
+            title={t("Große Tafel schließen", "Close board")}
             onClick={(e) => {
               tafelReiter.leere();
               onWaehle("tutor");

@@ -108,6 +108,7 @@ export function RahmenKarte({
   const lebt = da && imBlick && s.lebend.includes(el.id);
   const aktiv = lebt && s.aktiv === el.id;
   const name = art === "tafel" ? "Tafel" : "Applet";
+  const artLabel = art === "tafel" ? "Tafel-Kachel" : "Applet";
 
   useEffect(() => {
     let aktuell = true;
@@ -171,7 +172,7 @@ export function RahmenKarte({
       style={style}
       tabIndex={da ? 0 : undefined}
       role="group"
-      aria-label={da ? `${name} ${titel}${aktiv ? ", in Bedienung, Esc zurück zur Fläche" : ", Eingabe zum Bedienen"}` : `${name}: ${titel}`}
+      aria-label={da ? `${artLabel} ${titel}${aktiv ? ", in Bedienung, Esc zurück zur Fläche" : ", Eingabe zum Bedienen"}` : lage.art === "laedt" ? `${artLabel} lädt` : `${artLabel}: ${titel}`}
       onPointerDown={runter}
       onKeyDown={taste}
     >

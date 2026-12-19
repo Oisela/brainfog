@@ -731,12 +731,12 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
       inLektionBtn().click();
     });
 
-    // MC-Kachel wechseln -> in der temporären Tafel steht weiterhin "Temporär · ganze Tafel" -> übernehmen
+    // MC-Kachel wechseln -> in der temporären Tafel steht weiterhin "Temporär · Tafel-Kachel" -> übernehmen
     await act(async () => {
       hansKachelBus.waehle(4, "tutor");
     });
     await renderBeides();
-    expect(buehne().textContent).toContain("Temporär · ganze Tafel");
+    expect(buehne().textContent).toContain("Temporär · Tafel-Kachel");
     await act(async () => {
       inLektionBtn().click();
     });
@@ -744,9 +744,9 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
 
     const karten = () => [...host.querySelectorAll<HTMLElement>(".sf-karte-uebernommen")];
     expect(karten()).toHaveLength(2);
-    // Doppelter Hinweis "Temporär · ganze Tafel" ist in der übernommenen Kachel ausgeblendet
+    // Doppelter Hinweis "Temporär · Tafel-Kachel" ist in der übernommenen Kachel ausgeblendet
     expect(karten()[1].textContent).toContain("Von temporärer Tafel übernommen");
-    expect(karten()[1].textContent).not.toContain("Temporär · ganze Tafel");
+    expect(karten()[1].textContent).not.toContain("Temporär · Tafel-Kachel");
 
     // Nachträglich in der übernommenen Sinus-Kachel Amplitude 2.2 -> 1.6 ändern (max=2.4)
     const ampUebernommen = karten()[0].querySelectorAll<HTMLInputElement>('input[type="range"]')[0];

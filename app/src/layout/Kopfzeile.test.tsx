@@ -258,7 +258,7 @@ describe("Kopfzeile", () => {
     ["dateien", "Dateien"],
     ["ablage", "Dateien"],
     ["notizen", "Dateien"],
-    ["tafel", "Tafel"],
+    ["tafel", "Große Tafel (ganze Arbeitsfläche)"],
     ["bau", "Einstellungen"],
     ["einstellungen", "Einstellungen"],
   ] as const)("marks the place of %s (%s) with aria-current, and only that one", async (ansicht, ort) => {
@@ -269,11 +269,12 @@ describe("Kopfzeile", () => {
 
   it("shows the tab Tafel only while there is a tafel, and puts it away with the minus on the open tab (3. 12.)", async () => {
     await zeige("heute");
-    expect(ziel.querySelector('button[aria-label="Tafel"]')).toBeNull();
+    expect(ziel.querySelector('button[aria-label="Große Tafel (ganze Arbeitsfläche)"]')).toBeNull();
     await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));
-    expect(knopf("Tafel")).not.toBeNull();
+    expect(knopf("Große Tafel (ganze Arbeitsfläche)").textContent).toBe("Große Tafel");
+    expect(knopf("Große Tafel (ganze Arbeitsfläche)").getAttribute("title")).toBe("Große Tafel (ganze Arbeitsfläche): neue Tafel");
     await zeige("tafel");
-    await act(async () => knopf("Tafel schließen").click());
+    await act(async () => knopf("Große Tafel schließen").click());
     expect(onWaehle).toHaveBeenLastCalledWith("tutor");
     expect(tafelReiter.stand().tafeln).toEqual([]);
   });
@@ -285,13 +286,14 @@ describe("Kopfzeile", () => {
       tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" });
       tafelReiter.setzeOffen(true);
     });
-    expect([...ziel.querySelectorAll('header [aria-current="page"]')]).toEqual([knopf("Tafel")]);
-    expect(knopf("Tafel").hasAttribute("data-neu")).toBe(false);
-    expect(knopf("Tafel schließen")).not.toBeNull();
+    expect([...ziel.querySelectorAll('header [aria-current="page"]')]).toEqual([knopf("Große Tafel (ganze Arbeitsfläche)")]);
+    expect(knopf("Große Tafel (ganze Arbeitsfläche)").hasAttribute("data-neu")).toBe(false);
+    expect(knopf("Große Tafel (ganze Arbeitsfläche)").getAttribute("title")).toBe("Große Tafel (ganze Arbeitsfläche)");
+    expect(knopf("Große Tafel schließen")).not.toBeNull();
 
     // Also clears Wiederholen aria-pressed while a large tafel is open.
     await zeige("wiederholen");
-    expect([...ziel.querySelectorAll('header [aria-current="page"]')]).toEqual([knopf("Tafel")]);
+    expect([...ziel.querySelectorAll('header [aria-current="page"]')]).toEqual([knopf("Große Tafel (ganze Arbeitsfläche)")]);
     expect(knopf("Karten wiederholen").getAttribute("aria-pressed")).toBe("false");
 
     await act(async () => tafelReiter.setzeOffen(false));
@@ -302,7 +304,7 @@ describe("Kopfzeile", () => {
   it("leads each place to its view", async () => {
     await zeige("heute");
     await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));
-    for (const o of ORTE) await act(async () => knopf(o.titel).click());
+    for (const o of ORTE) await act(async () => knopf(o.id === "tafel" ? "Große Tafel (ganze Arbeitsfläche)" : o.titel).click());
     expect(onWaehle.mock.calls.map((c) => c[0])).toEqual([
       "heute",
       "tutor",
@@ -415,7 +417,7 @@ describe("Kopfzeile", () => {
     await zeige("heute");
     await act(async () => tafelReiter.nimm({ art: "tafel", tafel: "A", titel: "Gitter" }));
     await zeige("tafel");
-    for (const label of ["Karten wiederholen", "Schluss für heute", "Tafel schließen"]) {
+    for (const label of ["Karten wiederholen", "Schluss für heute", "Große Tafel schließen"]) {
       const btn = knopf(label);
       act(() => btn.focus());
       await act(async () => btn.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
