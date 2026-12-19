@@ -47,6 +47,7 @@ async function markup(was: "hinweis" | "start" | "aufnahme"): Promise<string> {
   const root = createRoot(el);
   schreib(EINVERSTAENDNIS_KEY, was === "hinweis" ? "nein" : "ja");
   vi.spyOn(vorlesungAufnahme, "vorschlag").mockResolvedValue("VO 14 · 06.12.");
+  vi.spyOn(vorlesungAufnahme, "pcTonStand").mockResolvedValue({ verfuegbar: true, grund: null });
   if (was === "aufnahme") {
     vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({
       ...leer,

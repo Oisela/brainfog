@@ -524,3 +524,16 @@ fn vom_tag_reads_only_the_heads_of_many_long_lectures() {
         assert!(je < std::time::Duration::from_millis(15), "{je:?}");
     }
 }
+
+#[test]
+fn pc_quelle_deserialisiert_und_unterstuetzt_marker_wie_mikro() {
+    let f = fix();
+    let quelle: Quelle = serde_json::from_str("\"pc\"").unwrap();
+    assert_eq!(quelle, Quelle::Pc);
+    let v = aufnahme_beginnen(&f.v, &f.fach, quelle, tag("2026-12-06")).unwrap();
+    assert_eq!(v.quelle, Quelle::Pc);
+    let m = marker_setzen(&f.v, v.id, Was::Merken, 42, "Online-Vorlesung").unwrap();
+    assert_eq!(marker(&f.v, v.id).unwrap(), vec![m]);
+    let gelesen = finden(&f.v, v.id).unwrap().unwrap().1;
+    assert_eq!(gelesen.quelle, Quelle::Pc);
+}

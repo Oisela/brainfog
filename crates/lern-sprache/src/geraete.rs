@@ -45,6 +45,68 @@ pub fn testton(rate: u32) -> Vec<f32> {
         .collect()
 }
 
+/// Whether system audio ("PC-Ton") can be recorded on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PcTonStand {
+    pub verfuegbar: bool,
+    /// One-sentence German reason when `verfuegbar` is false.
+    pub grund: Option<String>,
+}
+
+impl PcTonStand {
+    pub fn ja() -> Self {
+        Self {
+            verfuegbar: true,
+            grund: None,
+        }
+    }
+
+    pub fn nein(grund: impl Into<String>) -> Self {
+        Self {
+            verfuegbar: false,
+            grund: Some(grund.into()),
+        }
+    }
+}
+
+/// Picks the monitor source for `standard_sink` from `pactl list short sources` output,
+/// falling back to the first `.monitor` source if the default sink is missing.
+pub fn monitor_quelle(quellen_liste: &str, standard_sink: Option<&str>) -> Option<String> {
+    let monitors: Vec<&str> = quellen_liste
+        .lines()
+        .filter_map(|zeile| {
+            zeile
+                .split('\t')
+                .nth(1)
+                .or_else(|| zeile.split_whitespace().nth(1))
+        })
+        .map(str::trim)
+        .filter(|name| name.ends_with(".monitor"))
+        .collect();
+    if let Some(sink) = standard_sink.map(str::trim).filter(|s| !s.is_empty()) {
+        let ziel = format!("{sink}.monitor");
+        if let Some(m) = monitors.iter().find(|&&n| n == ziel) {
+            return Some((*m).to_string());
+        }
+    }
+    monitors.first().map(|&n| n.to_string())
+}
+
+/// Decodes complete little-endian `f32` PCM samples from `rest` + `neu`, keeping trailing bytes
+/// for the next chunk so sample boundaries never drift.
+pub fn pcm_f32le(rest: &mut Vec<u8>, neu: &[u8]) -> Vec<f32> {
+    rest.extend_from_slice(neu);
+    let n = rest.len() / 4;
+    let proben = rest[..n * 4]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| f32::from_le_bytes(b))
+        .collect();
+    rest.drain(..n * 4);
+    proben
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +165,62 @@ mod tests {
         assert_eq!(ton[0], 0.0);
         assert!(ton[ton.len() - 1].abs() < 0.01);
         assert!(pegel(&ton) > 0.3);
+    }
+
+    #[test]
+    fn pc_ton_stand_sets_availability_and_reason() {
+        assert_eq!(
+            PcTonStand::ja(),
+            PcTonStand {
+                verfuegbar: true,
+                grund: None
+            }
+        );
+        let nein = PcTonStand::nein("Kein Monitor.");
+        assert!(!nein.verfuegbar);
+        assert_eq!(nein.grund.as_deref(), Some("Kein Monitor."));
+    }
+
+    #[test]
+    fn monitor_quelle_prefers_default_sink_and_ignores_microphones() {
+        let liste = "\
+49\talsa_output.hdmi.monitor\tPipeWire\ts32le 2ch 48000Hz\tSUSPENDED
+50\talsa_input.mic\tPipeWire\ts32le 1ch 48000Hz\tSUSPENDED
+51\talsa_output.usb.monitor\tPipeWire\ts32le 2ch 48000Hz\tRUNNING
+";
+        assert_eq!(
+            monitor_quelle(liste, Some("alsa_output.usb\n")).as_deref(),
+            Some("alsa_output.usb.monitor")
+        );
+        assert_eq!(
+            monitor_quelle(liste, Some("nicht_da")).as_deref(),
+            Some("alsa_output.hdmi.monitor")
+        );
+        assert_eq!(
+            monitor_quelle(liste, None).as_deref(),
+            Some("alsa_output.hdmi.monitor")
+        );
+        assert_eq!(
+            monitor_quelle(
+                "50\talsa_input.mic\tPipeWire\ts32le 1ch 48000Hz\tSUSPENDED\n",
+                None
+            ),
+            None
+        );
+        assert_eq!(monitor_quelle("", Some("x")), None);
+    }
+
+    #[test]
+    fn pcm_f32le_carries_partial_bytes_across_chunks() {
+        let a = 0.25f32.to_le_bytes();
+        let b = (-0.5f32).to_le_bytes();
+        let mut rest = Vec::new();
+        let first = pcm_f32le(&mut rest, &[a[0], a[1], a[2]]);
+        assert!(first.is_empty());
+        let second = pcm_f32le(&mut rest, &[a[3], b[0], b[1]]);
+        assert_eq!(second, vec![0.25]);
+        let third = pcm_f32le(&mut rest, &[b[2], b[3]]);
+        assert_eq!(third, vec![-0.5]);
+        assert!(rest.is_empty());
     }
 }

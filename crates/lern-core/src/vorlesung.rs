@@ -39,7 +39,7 @@ fn abgelehnt(text: impl Into<String>) -> Error {
 }
 
 /// Where the sound came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Quelle {
     Mikro,

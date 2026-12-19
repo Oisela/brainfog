@@ -23,6 +23,7 @@ describe("Vorlesung aufnehmen (VL5)", () => {
     document.body.appendChild(el);
     root = createRoot(el);
     vi.spyOn(vorlesungAufnahme, "vorschlag").mockResolvedValue("VO 14 · 06.12.");
+    vi.spyOn(vorlesungAufnahme, "pcTonStand").mockResolvedValue({ verfuegbar: false, grund: "Kein Monitor gefunden." });
   });
   afterEach(async () => {
     await act(async () => root.unmount());
@@ -40,17 +41,35 @@ describe("Vorlesung aufnehmen (VL5)", () => {
     await klick(knopf("Verstanden"));
     expect(q('[data-testid="vorlesung-einverstaendnis"]')).toBeNull();
     expect(document.body.textContent).toContain("T4 · VO 14 · 06.12.");
-    // Only the microphone can be chosen so far.
+    // When PC-Ton is unavailable on this machine, it is disabled and shows the reason sentence.
     const quellen = [...document.body.querySelectorAll<HTMLInputElement>('input[name="vl-quelle"]')];
     expect(quellen.map((r) => r.disabled)).toEqual([false, true, true]);
+    expect(quellen[1].closest("label")!.textContent).toContain("Kein Monitor gefunden.");
     await klick(knopf("Abbrechen"));
     // The second time the notice does not come again, in a fresh mount either.
     await act(async () => root.render(<VorlesungAufnehmen key="neu" fach="F1" fachTitel="T4" />));
     await klick(q('[data-testid="vorlesung-aufnehmen"]')!);
     expect(q('[data-testid="vorlesung-einverstaendnis"]')).toBeNull();
     await klick(q('[data-testid="vorlesung-starten"]')!);
-    expect(start).toHaveBeenCalledWith("F1");
+    expect(start).toHaveBeenCalledWith("F1", "mikro");
     expect(q('[data-testid="vorlesung-starten"]')).toBeNull();
+  });
+
+  it("VL7: enables PC-Ton when available, shows the system-audio notice and starts with pc source", async () => {
+    schreib(EINVERSTAENDNIS_KEY, "ja");
+    vi.spyOn(vorlesungAufnahme, "pcTonStand").mockResolvedValue({ verfuegbar: true, grund: null });
+    const start = vi.spyOn(vorlesungAufnahme, "start").mockResolvedValue();
+    await act(async () => root.render(<VorlesungAufnehmen fach="F1" fachTitel="T4" />));
+    await klick(q('[data-testid="vorlesung-aufnehmen"]')!);
+    const quellen = [...document.body.querySelectorAll<HTMLInputElement>('input[name="vl-quelle"]')];
+    expect(quellen.map((r) => r.disabled)).toEqual([false, false, true]);
+    expect(q('[data-testid="vl-pc-hinweis"]')).toBeNull();
+    await act(async () => {
+      quellen[1].click();
+    });
+    expect(q('[data-testid="vl-pc-hinweis"]')!.textContent).toContain("alles");
+    await klick(q('[data-testid="vorlesung-starten"]')!);
+    expect(start).toHaveBeenCalledWith("F1", "pc");
   });
 
   it("wires the Datei source option to the existing file import when onDatei is given (#1758)", async () => {

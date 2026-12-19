@@ -110,7 +110,50 @@ pub fn beim_start(app: &tauri::AppHandle) {
     }
 }
 
-/// Starts recording a lecture of `fach` from the microphone.
+/// Whether system audio ("PC-Ton") can be recorded on this machine.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PcTonStand {
+    pub verfuegbar: bool,
+    pub grund: Option<String>,
+}
+
+/// Accepts microphone or system audio for live recording; files go through the file import.
+pub fn pruefe_aufnahme_quelle(
+    quelle: Option<vorlesung::Quelle>,
+) -> Result<vorlesung::Quelle, String> {
+    match quelle.unwrap_or(vorlesung::Quelle::Mikro) {
+        q @ (vorlesung::Quelle::Mikro | vorlesung::Quelle::Pc) => Ok(q),
+        vorlesung::Quelle::Datei => Err("Dateien werden über den Datei-Import hinzugefügt.".into()),
+    }
+}
+
+#[cfg(feature = "sprache")]
+pub fn pc_ton_stand_lesen() -> PcTonStand {
+    let s = crate::mikrofon::pc_ton_stand();
+    PcTonStand {
+        verfuegbar: s.verfuegbar,
+        grund: s.grund,
+    }
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn vorlesung_pc_ton_stand() -> Result<PcTonStand, String> {
+    tauri::async_runtime::spawn_blocking(pc_ton_stand_lesen)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn vorlesung_pc_ton_stand() -> Result<PcTonStand, String> {
+    Ok(PcTonStand {
+        verfuegbar: false,
+        grund: Some(crate::sprache::NICHT_EINGEBAUT.to_string()),
+    })
+}
+
+/// Starts recording a lecture of `fach` from the microphone or system audio ("PC-Ton").
 #[cfg(feature = "sprache")]
 #[tauri::command]
 pub async fn vorlesung_aufnahme_start(
@@ -119,18 +162,24 @@ pub async fn vorlesung_aufnahme_start(
     sprache: State<'_, crate::sprache::SpracheState>,
     state: State<'_, VorlesungState>,
     fach: String,
+    quelle: Option<vorlesung::Quelle>,
 ) -> Result<AufnahmeStand, String> {
+    let quelle = pruefe_aufnahme_quelle(quelle)?;
     let vault = aktueller_vault(&app_state)?;
     let ordner = ton_ordner(&app)?;
     let mut laufend = sperre(&state.laufend);
     if !matches!(*laufend, AufnahmeSlot::Frei) {
         return Err("Es läuft schon eine Vorlesungsaufnahme.".into());
     }
-    // The microphone first: if it fails, nothing is left in the vault.
-    let mut aufnahme = sprache.mikrofon.starte()?;
+    // Open the audio source first: if it fails, nothing is left in the vault.
+    let mut aufnahme = match quelle {
+        vorlesung::Quelle::Mikro => sprache.mikrofon.starte()?,
+        vorlesung::Quelle::Pc => crate::mikrofon::pc_ton_starte()?,
+        vorlesung::Quelle::Datei => unreachable!("checked by pruefe_aufnahme_quelle"),
+    };
     let heute = chrono::Local::now().date_naive();
-    let v = vorlesung::aufnahme_beginnen(&vault, &fach, vorlesung::Quelle::Mikro, heute)
-        .map_err(|e| e.to_string())?;
+    let v =
+        vorlesung::aufnahme_beginnen(&vault, &fach, quelle, heute).map_err(|e| e.to_string())?;
     let schreiber = ton::TonSchreiber::neu(&ordner, v.id).map_err(|e| e.to_string())?;
     let steuerung = Arc::new(ton::Steuerung::default());
     let faden = std::thread::spawn({
@@ -154,7 +203,10 @@ pub async fn vorlesung_aufnahme_start(
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn vorlesung_aufnahme_start(_fach: String) -> Result<AufnahmeStand, String> {
+pub async fn vorlesung_aufnahme_start(
+    _fach: String,
+    _quelle: Option<vorlesung::Quelle>,
+) -> Result<AufnahmeStand, String> {
     Err(crate::sprache::NICHT_EINGEBAUT.to_string())
 }
 
@@ -327,5 +379,34 @@ mod tests {
         std::fs::write(&neu, b"x").unwrap();
         aufraeumen_in(daten.path(), jetzt).unwrap();
         assert!(!alt.exists() && neu.exists());
+    }
+
+    #[test]
+    fn aufnahme_quelle_laesst_nur_mikro_und_pc_zu() {
+        assert_eq!(
+            pruefe_aufnahme_quelle(None).unwrap(),
+            vorlesung::Quelle::Mikro
+        );
+        assert_eq!(
+            pruefe_aufnahme_quelle(Some(vorlesung::Quelle::Mikro)).unwrap(),
+            vorlesung::Quelle::Mikro
+        );
+        assert_eq!(
+            pruefe_aufnahme_quelle(Some(vorlesung::Quelle::Pc)).unwrap(),
+            vorlesung::Quelle::Pc
+        );
+        assert!(pruefe_aufnahme_quelle(Some(vorlesung::Quelle::Datei)).is_err());
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn pc_ton_stand_meldet_grund_wenn_nicht_verfuegbar() {
+        let stand = pc_ton_stand_lesen();
+        if !stand.verfuegbar {
+            let grund = stand.grund.expect("Grund fehlt");
+            assert!(!grund.trim().is_empty());
+        } else {
+            assert!(stand.grund.is_none());
+        }
     }
 }
