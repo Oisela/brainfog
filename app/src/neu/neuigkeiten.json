@@ -1,4 +1,126 @@
 {
+  "0.8.51": [
+    {
+      "id": "openrouter-anbieter-0851",
+      "titel": "OpenRouter als KI-Anbieter mit freier Modellwahl",
+      "satz": "Du kannst OpenRouter jetzt als eigene KI-Verbindung mit beliebiger Modell-ID im Format provider/model und eigenem Schlüsselbund-Eintrag pro Verbindung anlegen — nutzbar im geführten und freien Tutor, im A/B-Training und bei der Handschrift-Erkennung.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Öffne Einstellungen › Verbindungen & MCP, lege eine neue OpenRouter-Verbindung an und gib eine Modell-ID wie anthropic/claude-sonnet-4 ein."
+    },
+    {
+      "id": "liveblick-einbindung-0851",
+      "titel": "Live-Blick in Tutor-Leiste, Einstellungen & Zweitfenster",
+      "satz": "Live-Blick ist jetzt direkt über die Tutor-Leiste, die globalen Kürzel Strg+Alt+B, Strg+Alt+S und Strg+Alt+M sowie Einstellungen › Sprache & Live-Schreiben erreichbar — inklusive abtrennbarem Zweitfenster, Schreibblatt-Ansicht, Quellenwahl-Dialog und automatischer Übernahme aufs Whiteboard.",
+      "ziel": "tutor",
+      "probier": "Klicke in der Tutor-Leiste auf „Live-Blick“ oder prüfe Einstellungen › Sprache unter „Live-Schreiben“."
+    },
+    {
+      "id": "denker-fragen-profile-0851",
+      "titel": "On-Demand-Werkzeug denker_fragen & Empfohlen-Profile",
+      "satz": "Bei kniffligen Schritten kann der Tutor gezielt das Zweitmodell über denker_fragen (Aufwand high, maximal einmal pro Zug) hinzuziehen, ohne normale Züge teurer zu machen; in den Verbindungen helfen kuratierte Empfohlen-Profile mit Ein-Klick-Übernahme.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Öffne Einstellungen › Verbindungen & MCP und sieh dir die empfohlenen Modell-Profile für deine Anbieter an."
+    },
+    {
+      "id": "lese-regler-gekoppelt-0851",
+      "titel": "Gekoppelte Lese-Regler für Größe, Abstand & Zeilenbreite",
+      "satz": "Unter Einstellungen › Darstellung passt du Lesetext (12–35 px, bis ca. 26 pt), gekoppelten Zeichen- und Wortabstand (0–14 %) sowie die maximale Zeilenbreite (40–90 ch) flüssig und ohne Sprung im Lesemodus an.",
+      "ziel": "einstellungen/darstellung",
+      "probier": "Öffne Einstellungen › Darstellung und bewege die Regler für Lesetext, Abstand und Zeilenbreite."
+    },
+    {
+      "id": "vorlesung-zeitmarken-0851",
+      "titel": "Handschrift auf dem Whiteboard mit Vorlesungs-Tonspur verknüpft",
+      "satz": "Striche, die du während einer laufenden, nicht pausierten Vorlesungs-Aufnahme auf dem Whiteboard zeichnest, speichern die genaue Tonstelle; ein Antippen springt auch schreibgeschützt exakt dorthin.",
+      "ziel": "faecher",
+      "probier": "Starte eine Vorlesungs-Aufnahme, zeichne dabei auf einem Whiteboard und tippe den Strich später an."
+    },
+    {
+      "id": "loesungsblatt-stile-0851",
+      "titel": "Stil-Vorlagen kompakt, standard & ausführlich im Lösungsblatt",
+      "satz": "Über dem Kopf eines Lösungsblatts wechselst du direkt zwischen kompakt, standard und ausführlich — die Wahl liegt sauber über der oberen Kante, ohne Titel, erste Zeile oder PDF-Knopf zu verdecken.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Lösungsblatt auf dem Whiteboard und teste oben rechts die Stilwahl."
+    },
+    {
+      "id": "quellen-priorisierung-0851",
+      "titel": "Quellen-Priorisierung & Hauptskriptum in Fach-Einstellungen",
+      "satz": "In den Fach-Einstellungen legst du per Knopf oder Alt+↑/↓ fest, in welcher Reihenfolge deine PDF-Quellen für Suche, Notation und Übungshilfe genutzt werden, und pinnst ein Hauptskriptum auf Platz 1.",
+      "ziel": "faecher",
+      "probier": "Öffne im Cortex die Einstellungen eines Fachs und ordne deine PDF-Quellen unter „Quellen-Priorisierung“."
+    },
+    {
+      "id": "stiller-rechenmodus-0851",
+      "titel": "Stiller Rechen-Modus mit „Rechenweg vergleichen“ auf Zuruf",
+      "satz": "In laufenden Übungen kannst du den gerätelokalen Stillen Modus einschalten: Der Tutor wartet ruhig, bis du deinen Weg fertig hast und auf „Rechenweg vergleichen“ klickst.",
+      "ziel": "tutor",
+      "probier": "Starte eine Übung, aktiviere in der Lösungszeile „Stiller Modus“ und rufe den Vergleich erst nach dem Rechnen ab."
+    },
+    {
+      "id": "tafel-benennung-0851",
+      "titel": "Klare Benennung für „Tafel-Kachel“ & „Große Tafel“",
+      "satz": "Eingebettete Tafeln auf dem Whiteboard und die eigene Vollansicht sind in sichtbaren Texten, Tooltips und Screenreader-Labels jetzt eindeutig als „Tafel-Kachel“ und „Große Tafel (ganze Arbeitsfläche)“ unterschieden.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "backward-fading-0851",
+      "titel": "Beispiel schrittweise ausblenden (Backward Fading) nach Lernstand",
+      "satz": "Vorbereitete Lösungsblätter blenden Schritte jetzt vom Ende her passend zu deinem Lernstand aus — inklusive Schutz vor unnötiger Hilfe bei belegt starken Themen (Expertise-Reversal) und ohne lokale Doppelzustände.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "kachel-routing-assembler-0851",
+      "titel": "Im Hintergrund: Top-3-Kachel-Routing, Assembler & A/B-Wahl",
+      "satz": "Der Agent-Assembler ergänzt sitzungsstabile System-Blöcke mit Top-3-Kachel-Routing (nur bei echtem Routing-Stand), G2-Kalibrierung, zeitlich sortierten G3-A/B-Präferenzen und ACE-Prüfung."
+    },
+    {
+      "id": "pruefungsmix-kette-0851",
+      "titel": "Im Hintergrund: Gemischte Karten-Kette ohne Kapitelhinweis",
+      "satz": "Der Kern erweitert die Prüfungsmix-Kette über verwechselbare Themen ohne Themenpräfix bei Varianten-Fragen samt Tauri-Befehl steuerung_pruefungsmix; die zugehörige Oberfläche folgt in einem späteren Schritt."
+    },
+    {
+      "id": "whiteboard-persistenz-fix-0851",
+      "titel": "Behoben: Whiteboard-Elemente & Skizzen bleiben nach Unterbrechung erhalten",
+      "satz": "Nach wb_unterbrochen, fehlgeschlagenen Halts oder beim Wiederöffnen bleiben unbestätigte Whiteboard-Blöcke, Elemente und Skizzen vollständig erhalten, und veraltete Halts werden sauber gefiltert.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "latex-fehler-konsole-fix-0851",
+      "titel": "Behoben: Echter latexmk-Fehler, interne Scroll-Konsole & Sortierregeln-Hinweis",
+      "satz": "Bei gecachten latexmk-Fehlern werden .fdb_latexmk und .log für einen frischen Lauf gelöscht, damit der echte Fehler mit Zeile erscheint; die Fehlerkonsole scrollt bei 800×720 intern ohne die Coach-Leiste zu überdecken, und im Explorer weist ein leerer Sortierlauf bei 0 Regeln klar darauf hin.",
+      "ziel": "dateien"
+    },
+    {
+      "id": "liveblick-begleitstreifen-fix-0851",
+      "titel": "Behoben: Einzeilige Knöpfe, kompakte Segmentwahl & Umbruch im BegleitStreifen",
+      "satz": "Icon-und-Text-Knöpfe im BegleitStreifen bleiben einzeilig, die Modus-Segmentwahl schrumpft kompakt auf ihre Breite und die Fußknöpfe brechen bei 800×720 sauber um, ohne aus dem Streifen herauszuragen.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "verbindungen-abo-fix-0851",
+      "titel": "Behoben: NeueVerbindung, Claude-Abo-Hinweis & aktive Modell-Paar-Wahl",
+      "satz": "Die Auswahl in NeueVerbindung bricht sauber um und behält den Fehlertext im Formular; Claude-Abo-Profile nennen ehrlich, dass kein Zweitmodell-Abruf im Gespräch läuft, und empfohlene Modell-Paare bevorzugen die aktive Freier-Tutor-Verbindung.",
+      "ziel": "einstellungen/verbindungen"
+    },
+    {
+      "id": "live-tutor-effort-denker-fix-0851",
+      "titel": "Behoben: Dynamic Effort (auto) & denker_fragen im Live-Tutor verdrahtet",
+      "satz": "Im Live-Tutor ist „auto“ jetzt der Standard für den Denkaufwand (ausdrückliche low/medium/high-Wahl bleibt erhalten), und denker_fragen ist durchgängig mit Kosten- und Rekursionsschutz angebunden.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "feedback-query-fix-0851",
+      "titel": "Behoben: URL-Query-Parameter im Feedback nicht als Rückfrage werten",
+      "satz": "Fragezeichen in Web-Links wie ?tab=1 lösen im Feedback-Indikator keine falsche Rückfrage-Markierung mehr aus; echte Fragen und der Status „neu“ bleiben unverändert hervorgehoben.",
+      "ziel": "einstellungen/feedback"
+    },
+    {
+      "id": "dialog-meta-abschluss-fix-0851",
+      "titel": "Behoben: Meta-Abschluss „Das war es:“ mit Doppelpunkt im Dialog abfangen",
+      "satz": "Abschlussfloskeln wie „Das war es: … liegen alle auf dem Brett.“ sowie leere WEITER_BLOCK-Folgerunden werden sicher mit Formel- und Lageverb-Prüfung erkannt, ohne Erklär- oder Rechensätze mit Doppelpunkt zu verschlucken.",
+      "ziel": "tutor"
+    }
+  ],
   "0.8.50": [
     {
       "id": "latex-overleaf-split-0850",
