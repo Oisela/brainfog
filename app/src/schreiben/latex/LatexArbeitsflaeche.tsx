@@ -142,6 +142,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
         if (lebt.current && nr === lauf.current) {
           setStand("fehler");
           setErgebnis(null);
+          setKonsole(true);
         }
         return;
       }
@@ -154,7 +155,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
         // The new PDF opens at its top, not at the last Strg+J place.
         setSprung(null);
       }
-      if (e.fehler_anzahl > 0) setKonsole(true);
+      if (!e.ok && e.status !== "kein_compiler" && e.status !== "abgebrochen") setKonsole(true);
       // Outline and file list as saved now; the editor keeps its own text.
       latex.laden(pfad).then((p) => lebt.current && setProjekt(p), () => {});
     } catch (f) {
@@ -162,6 +163,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
       setStand("fehler");
       setErgebnis(null);
       setHinweis(String(f));
+      setKonsole(true);
     } finally {
       clearTimeout(uhr);
       if (nr === lauf.current) setLangsam(false);
@@ -231,17 +233,21 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
     const datei = m.datei ? ohnePunkt(m.datei) : (projekt?.aktive_datei ?? "main.tex");
     // Lines of the open file only help when the error is in it.
     const hier = !m.datei || datei === projekt?.aktive_datei;
-    const zeilen = textRef.current.split("\n");
-    const z = m.zeile ?? 1;
-    const von = Math.max(0, z - 6);
-    const ausschnitt = zeilen
-      .slice(von, z + 4)
-      .map((t, i) => `${von + i + 1}: ${t}`)
-      .join("\n");
+    const z = m.zeile;
+    const stelle = z !== null ? `, Zeile ${z}` : "";
+    const von = z !== null ? Math.max(0, z - 6) : 0;
+    const ausschnitt =
+      hier && z !== null
+        ? textRef.current
+            .split("\n")
+            .slice(von, z + 4)
+            .map((t, i) => `${von + i + 1}: ${t}`)
+            .join("\n")
+        : "";
     // Only into the tutor's field: he sends it himself, and nothing in the text changes.
     oeffneTutorLeiste();
     legeVor(
-      `Mein LaTeX kompiliert nicht. Fehler in ${datei}, Zeile ${z}: ${m.text}\n\n${hier ? `Ausschnitt aus ${datei}:\n${ausschnitt}\n\n` : ""}Was bedeutet der Fehler, und wie behebe ich ihn selbst?`,
+      `Mein LaTeX kompiliert nicht. Fehler in ${datei}${stelle}: ${m.text}\n\n${ausschnitt ? `Ausschnitt aus ${datei}:\n${ausschnitt}\n\n` : ""}Was bedeutet der Fehler, und wie behebe ich ihn selbst?`,
     );
   }
 
@@ -283,6 +289,25 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
   const zeige: Ansicht = schmal && ansicht === "split" ? "editor" : ansicht;
   const texDateien = projekt.dateien.filter((d) => /\.tex$/i.test(d));
   const keinCompiler = ergebnis?.status === "kein_compiler";
+  const konsoleMeldungen: LogMeldung[] =
+    stand === "fehler" &&
+    !keinCompiler &&
+    ergebnis?.status !== "abgebrochen" &&
+    !ergebnis?.meldungen.some((m) => m.schwere === "fehler")
+      ? [
+          ...(ergebnis?.meldungen ?? []),
+          {
+            schwere: "fehler",
+            datei: null,
+            zeile: null,
+            text: speicherFehler
+              ? `Nicht gespeichert: ${speicherFehler}`
+              : ergebnis
+                ? (ergebnis.hinweis ?? "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.")
+                : (hinweis ?? "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log."),
+          },
+        ]
+      : (ergebnis?.meldungen ?? []);
   const ansichten: [Ansicht, string][] = schmal
     ? [
         ["editor", "Editor"],
@@ -378,7 +403,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
         <div className="latex-links" hidden={zeige === "pdf"}>
           <LatexQuelle key={pfad} quelle={projekt.inhalt} aendern={aendern} erweiterungen={coach.erweiterungen} />
           <LatexKonsole
-            meldungen={ergebnis?.meldungen ?? []}
+            meldungen={konsoleMeldungen}
             offen={konsole}
             onUmschalten={() => setKonsole(!konsole)}
             onSpringe={(m) => m.zeile !== null && springeZu(m.datei, m.zeile)}

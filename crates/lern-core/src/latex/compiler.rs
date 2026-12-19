@@ -548,8 +548,8 @@ pub(crate) fn kompilieren_mit_env(
         lies_begrenzt(&log_pfad, MAX_LOG_BYTES)
     };
     let roh_log = fuege_logs_zusammen(&lauf.stdout, &lauf.stderr, datei_log.as_deref());
-    let meldungen = log_parsen(&roh_log);
-    let fehler_anzahl = meldungen
+    let mut meldungen = log_parsen(&roh_log);
+    let mut fehler_anzahl = meldungen
         .iter()
         .filter(|m| m.schwere == LogSchwere::Fehler)
         .count();
@@ -586,11 +586,16 @@ pub(crate) fn kompilieren_mit_env(
         (KompilierStatus::Ok, true, Some(pdf_ziel), false, None)
     } else {
         let (pdf, veraltet) = letztes_gueltiges_pdf(&pdf_ziel, &pdf_sicherung, true);
-        let msg = if fehler_anzahl > 0 {
-            format!("Kompilieren fehlgeschlagen ({fehler_anzahl} Fehler).")
-        } else {
-            "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.".into()
-        };
+        if fehler_anzahl == 0 {
+            meldungen.push(LogMeldung {
+                schwere: LogSchwere::Fehler,
+                datei: None,
+                zeile: None,
+                text: fallback_fehler_text(&roh_log, lauf.exit_code, lauf.erfolgreich),
+            });
+            fehler_anzahl = 1;
+        }
+        let msg = format!("Kompilieren fehlgeschlagen ({fehler_anzahl} Fehler).");
         (KompilierStatus::Fehler, false, pdf, veraltet, Some(msg))
     };
 
@@ -690,8 +695,63 @@ fn fuege_logs_zusammen(stdout: &str, stderr: &str, datei_log: Option<&str>) -> S
     teile.join("\n")
 }
 
+fn fallback_fehler_text(roh_log: &str, exit_code: Option<i32>, erfolgreich: bool) -> String {
+    if erfolgreich {
+        return "Kompilieren abgeschlossen, aber es wurde keine gültige PDF-Datei erzeugt.".into();
+    }
+    const HINWEISE: &[&str] = &[
+        "fatal",
+        "error",
+        "return code",
+        "not found",
+        "can't find",
+        "emergency",
+        "no pages",
+        "failed",
+    ];
+    let ist_rauschen = |klein: &str| {
+        klein.is_empty()
+            || klein.starts_with("running '")
+            || klein.starts_with("latexmk: sometimes")
+            || klein.starts_with("latexmk: errors, so i did not complete")
+            || klein == "file:line:error style messages enabled."
+            || klein == "%&-line parsing enabled."
+            || klein.starts_with("package: infwarerr")
+            || klein == "entering extended mode"
+            || (klein.starts_with("this is ") && klein.contains("version "))
+    };
+    // Search from the end because TeX and latexmk print the actual failure near the tail.
+    let treffer = roh_log
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| {
+            let klein = l.to_ascii_lowercase();
+            !ist_rauschen(&klein) && HINWEISE.iter().any(|h| klein.contains(h))
+        })
+        .or_else(|| {
+            roh_log
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|l| !ist_rauschen(&l.to_ascii_lowercase()))
+        });
+    match treffer {
+        Some(zeile) if zeile.chars().count() > 240 => {
+            let kurz: String = zeile.chars().take(240).collect();
+            format!("{kurz}…")
+        }
+        Some(zeile) => zeile.to_string(),
+        None => match exit_code {
+            Some(code) => format!("Kompilieren fehlgeschlagen (Exit-Code {code})."),
+            None => "Kompilieren fehlgeschlagen. Prüfe das Compiler-Log.".into(),
+        },
+    }
+}
+
 struct ProzessAusgabe {
     erfolgreich: bool,
+    exit_code: Option<i32>,
     zeitueberschreitung: bool,
     abgebrochen: bool,
     stdout: String,
@@ -746,26 +806,26 @@ fn prozess_ausfuehren(
     let start = Instant::now();
     let mut zeitueberschreitung = false;
     let mut abgebrochen = false;
-    let erfolgreich = loop {
+    let (erfolgreich, exit_code) = loop {
         if abbruch.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             abgebrochen = true;
             let _ = kind.kill();
             let _ = kind.wait();
-            break false;
+            break (false, None);
         }
         match kind.try_wait() {
-            Ok(Some(status)) => break status.success(),
+            Ok(Some(status)) => break (status.success(), status.code()),
             Ok(None) if start.elapsed() < timeout => std::thread::sleep(POLL_INTERVALL),
             Ok(None) => {
                 zeitueberschreitung = true;
                 let _ = kind.kill();
                 let _ = kind.wait();
-                break false;
+                break (false, None);
             }
             Err(_) => {
                 let _ = kind.kill();
                 let _ = kind.wait();
-                break false;
+                break (false, None);
             }
         }
     };
@@ -786,6 +846,7 @@ fn prozess_ausfuehren(
 
     Ok(ProzessAusgabe {
         erfolgreich,
+        exit_code,
         zeitueberschreitung,
         abgebrochen,
         stdout,
@@ -1539,8 +1600,22 @@ SyncTeX result end
         )
         .unwrap();
         assert_eq!(crash.status, KompilierStatus::Fehler);
-        assert!(crash.meldungen.is_empty(), "{:?}", crash.meldungen);
         assert!(crash.roh_log.is_empty(), "{:?}", crash.roh_log);
+        assert_eq!(crash.fehler_anzahl, 1, "{:?}", crash.meldungen);
+        assert_eq!(crash.meldungen.len(), 1, "{:?}", crash.meldungen);
+        assert_eq!(crash.meldungen[0].schwere, LogSchwere::Fehler);
+        assert!(
+            !crash.meldungen[0].text.contains("Old error")
+                && !crash.meldungen[0].text.contains("Old warning")
+                && !crash.meldungen[0].text.contains("\\bad"),
+            "{:?}",
+            crash.meldungen
+        );
+        assert!(
+            crash.meldungen[0].text.contains("Exit-Code 1"),
+            "{:?}",
+            crash.meldungen
+        );
 
         // Recreate a stale `.log`, then run a hanging build that times out; stale log must not appear.
         std::fs::write(
@@ -1625,5 +1700,135 @@ SyncTeX result end
         .unwrap();
         assert_eq!(c_erg.status, KompilierStatus::Abgebrochen);
         assert!(!c_erg.ok);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_pdflatex_and_latexmk_always_emit_at_least_one_error_message() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        let projekt = tmp.path().join("notizen").join("fehler-fallback");
+        std::fs::create_dir_all(&projekt).unwrap();
+        std::fs::write(projekt.join("broken.tex"), "\\documentclass{article}\n").unwrap();
+
+        let bin = tempfile::tempdir().unwrap();
+        // Classic pdflatex failure (no -file-line-error prefix) with `! Undefined control sequence.`
+        schreibe_fake_binary(
+            bin.path(),
+            "pdflatex",
+            "#!/bin/sh\n\
+             outdir=\"\"\n\
+             for a in \"$@\"; do\n\
+               case \"$a\" in -output-directory=*) outdir=\"${a#-output-directory=}\";; esac\n\
+             done\n\
+             printf '(./broken.tex\\n! Undefined control sequence.\\nl.5 \\\\unbekannterBefehl{x}\\n' > \"$outdir/broken.log\"\n\
+             exit 1\n",
+        );
+        let opt_pdf = KompilierOptionen {
+            compiler: Some(CompilerArt::Pdflatex),
+            ..Default::default()
+        };
+        let erg_pdf = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "broken.tex",
+            &opt_pdf,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(erg_pdf.status, KompilierStatus::Fehler);
+        assert!(!erg_pdf.ok);
+        assert_eq!(erg_pdf.fehler_anzahl, 1);
+        assert_eq!(erg_pdf.meldungen[0].datei.as_deref(), Some("broken.tex"));
+        assert_eq!(erg_pdf.meldungen[0].zeile, Some(5));
+        assert_eq!(erg_pdf.meldungen[0].text, "Undefined control sequence.");
+
+        // Unrecognized non-zero latexmk failure still produces a fallback error (never 0 Fehler).
+        schreibe_fake_binary(
+            bin.path(),
+            "latexmk",
+            "#!/bin/sh\n\
+             echo \"Running 'pdflatex -interaction=nonstopmode -halt-on-error -file-line-error broken.tex'\"\n\
+             echo \"Latexmk: Examining log\"\n\
+             echo \"pdflatex: Command for 'pdflatex' gave return code 1\" >&2\n\
+             exit 12\n",
+        );
+        let opt_lmk = KompilierOptionen {
+            compiler: Some(CompilerArt::Latexmk),
+            ..Default::default()
+        };
+        let erg_lmk = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "broken.tex",
+            &opt_lmk,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(erg_lmk.status, KompilierStatus::Fehler);
+        assert_eq!(erg_lmk.fehler_anzahl, 1);
+        assert_eq!(erg_lmk.meldungen[0].schwere, LogSchwere::Fehler);
+        assert!(
+            erg_lmk.meldungen[0].text.contains("return code 1"),
+            "{:?}",
+            erg_lmk.meldungen
+        );
+
+        // Exit 0 without a valid PDF also produces a fallback error instead of 0 Fehler.
+        schreibe_fake_binary(bin.path(), "pdflatex", "#!/bin/sh\nexit 0\n");
+        let erg_ohne_pdf = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "broken.tex",
+            &opt_pdf,
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert_eq!(erg_ohne_pdf.status, KompilierStatus::Fehler);
+        assert_eq!(erg_ohne_pdf.fehler_anzahl, 1);
+        assert!(
+            erg_ohne_pdf.meldungen[0].text.contains("keine gültige PDF"),
+            "{:?}",
+            erg_ohne_pdf.meldungen
+        );
+    }
+
+    #[test]
+    fn fallback_skips_pdflatex_log_header_and_infwarerr_and_reads_from_bottom() {
+        let header_with_error = "\
+This is pdfTeX, Version 3.141592653-2.6-1.40.28 (TeX Live 2025/Debian) (preloaded format=pdflatex 2025.12.1)
+entering extended mode
+ file:line:error style messages enabled.
+ %&-line parsing enabled.
+Package: infwarerr 2019/12/03 v1.5 Providing info/warning/error messages (HO)
+No pages of output.
+Transcript written on broken.log.
+";
+        assert_eq!(
+            fallback_fehler_text(header_with_error, Some(1), false),
+            "No pages of output."
+        );
+
+        let header_only = "\
+This is pdfTeX, Version 3.141592653-2.6-1.40.28 (TeX Live 2025/Debian) (preloaded format=pdflatex 2025.12.1)
+entering extended mode
+ file:line:error style messages enabled.
+ %&-line parsing enabled.
+Package: infwarerr 2019/12/03 v1.5 Providing info/warning/error messages (HO)
+";
+        assert_eq!(
+            fallback_fehler_text(header_only, Some(1), false),
+            "Kompilieren fehlgeschlagen (Exit-Code 1)."
+        );
+
+        let two_errors = "\
+ file:line:error style messages enabled.
+pdflatex: earlier error detail
+==> Fatal error occurred, no output PDF file produced!
+";
+        assert_eq!(
+            fallback_fehler_text(two_errors, Some(1), false),
+            "==> Fatal error occurred, no output PDF file produced!"
+        );
     }
 }

@@ -349,6 +349,7 @@
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-width: 0;
   min-height: 0;
   background: var(--paper);
 }
@@ -466,8 +467,55 @@
 .latex-coach {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   border-top: 1px solid var(--rule);
   background: var(--paper);
+}
+
+/* Override the single-row coach bar rules so controls and legend wrap cleanly inside split/narrow panes (#2482). */
+.latex-coach > .coach-zeile {
+  flex-wrap: wrap;
+  min-width: 0;
+  border-top: 0;
+}
+
+.latex-coach .coach-teil {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+}
+
+.latex-coach .coach-stand {
+  flex: 1 1 auto;
+}
+
+.latex-coach .coach-legende {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.latex-coach .coach-legende > span {
+  white-space: nowrap;
+}
+
+.latex-coach .coach-meldung {
+  flex: 1 0 100%;
+  order: 9;
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+.latex-coach .coach-meldung:empty {
+  display: none;
+}
+
+.latex-coach .coach-meldung > * {
+  overflow: visible;
+  overflow-wrap: break-word;
 }
 
 .latex-neu {

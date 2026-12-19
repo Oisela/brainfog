@@ -62,4 +62,16 @@ describe("LatexKonsole", () => {
     expect(knopf("0 Fehler")!.textContent).toBe("0 Fehler · 0 Warnungen");
     expect(el.textContent).toContain("Keine Meldungen");
   });
+
+  it("shows undefined control sequence with clickable jump and tutor button", async () => {
+    const springe = vi.fn();
+    const tutor = vi.fn();
+    const fehler: LogMeldung = { schwere: "fehler", datei: "broken.tex", zeile: 5, text: "Undefined control sequence." };
+    await act(async () => root.render(<LatexKonsole meldungen={[fehler]} offen onUmschalten={() => {}} onSpringe={springe} onTutor={tutor} />));
+    expect(knopf("1 Fehler")!.textContent).toBe("1 Fehler · 0 Warnungen");
+    await act(async () => knopf("broken.tex, Zeile 5: Undefined control sequence.")!.click());
+    expect(springe).toHaveBeenCalledWith(fehler);
+    await act(async () => knopf("Fehler an Tutor fragen")!.click());
+    expect(tutor).toHaveBeenCalledWith(fehler);
+  });
 });
