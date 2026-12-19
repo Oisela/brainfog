@@ -40,6 +40,7 @@ mod baustand;
 mod blatt;
 mod cortex;
 mod dateien;
+mod kamera;
 mod kette;
 mod latex;
 mod lektionen_archiv;
@@ -2053,6 +2054,7 @@ pub fn run() {
         .manage(vorlesung_aufnahme::VorlesungState::default())
         .manage(vorlesung_text::TextState::default())
         .manage(podcast::PodcastState::default())
+        .manage(kamera::KameraState::default())
         .manage(live::LiveState::default())
         .manage(SelbsttestState(selbsttest))
         .manage(sicherung::AutoSync::default())
@@ -2090,6 +2092,8 @@ pub fn run() {
                 .build()?;
             #[cfg(target_os = "linux")]
             recover_web_process(&_window)?;
+            #[cfg(target_os = "linux")]
+            kamera::berechtigung_einrichten(&_window)?;
             #[cfg(target_os = "linux")]
             startsymbol_pflegen();
             // A test build opens the vault it is started with (scripts/testbuild-starten.sh), so it
@@ -2687,7 +2691,14 @@ pub fn run() {
             latex::latex_kompilieren,
             latex::latex_pdf_exportieren,
             latex::latex_synctex_vorwaerts,
-            latex::latex_synctex_rueckwaerts
+            latex::latex_synctex_rueckwaerts,
+            kamera::kamera_freigabe_setzen,
+            kamera::kamera_kalibrierung_laden,
+            kamera::kamera_kalibrierung_speichern,
+            kamera::kamera_frame_verarbeiten,
+            kamera::kamera_foto_speichern,
+            kamera::kamera_filter_zuruecksetzen,
+            kamera::kamera_fehler_hinweis
         ]))
         .build(tauri::generate_context!())
         .expect("Tauri runtime failed to start")

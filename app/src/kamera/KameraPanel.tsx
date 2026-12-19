@@ -1,0 +1,327 @@
+import { useEffect, useRef, useState } from "react";
+import { Hilfe } from "../design/Hilfe";
+import { Schalter } from "../design/Schalter";
+import { RahmenKalibrierung } from "./RahmenKalibrierung";
+import {
+  statusAnzeige,
+  type DrehungGrad,
+  type Ecken,
+  type KameraFehlerHinweis,
+  type KameraGeraet,
+  type KameraModus,
+  type KameraStatus,
+} from "./typen";
+import "./kamera.css";
+
+/** Shows a loading hint only after `ms` (D12), so quick transitions never flicker. */
+function useNachVerzoegerung(aktiv: boolean, ms = 200): boolean {
+  const [sichtbar, setSichtbar] = useState(false);
+  useEffect(() => {
+    if (!aktiv) {
+      setSichtbar(false);
+      return;
+    }
+    const id = window.setTimeout(() => setSichtbar(true), ms);
+    return () => window.clearTimeout(id);
+  }, [aktiv, ms]);
+  return sichtbar;
+}
+
+const MODI: ReadonlyArray<{ wert: KameraModus; label: string }> = [
+  { wert: "manuell", label: "Manuell" },
+  { wert: "auto", label: "Auto" },
+  { wert: "live", label: "Live" },
+];
+
+export interface KameraPanelProps {
+  kameras: KameraGeraet[];
+  aktiveKamera: string | null;
+  status: KameraStatus;
+  modus: KameraModus;
+  ecken: Ecken;
+  kontrastAn: boolean;
+  drehungGrad?: DrehungGrad;
+  spiegeln?: boolean;
+  letztesBildUrl: string | null;
+  /** Optional static raw frame URL (used when calibrating without a live video element). */
+  liveBildUrl?: string | null;
+  /** Optional live browser MediaStream attached to the preview video element. */
+  videoStream?: MediaStream | null;
+  /** True while connecting to the camera or processing an initial handshake (D12 > 200 ms). */
+  laedt?: boolean;
+  ladeText?: string;
+  fehler?: KameraFehlerHinweis | null;
+  hinweis?: string | null;
+  gesendetVorS?: number | null;
+  onKameraWaehlen: (kameraId: string) => void;
+  onKameraStarten: () => void;
+  onKameraAus: () => void;
+  onErneutPruefen: () => void;
+  onModusWechsel: (modus: KameraModus) => void;
+  onJetztSchauen: () => void;
+  onEckenSpeichern: (ecken: Ecken) => void;
+  onAlsFotoSpeichern: () => void;
+  onKontrastWechsel?: (an: boolean) => void;
+  onDrehen?: () => void;
+  onSpiegeln?: () => void;
+  onEigenesFenster?: () => void;
+}
+
+/**
+ * Physical whiteboard camera panel (`0.9, K1`).
+ * Covers all four mandatory states (Leer, Laden > 200 ms, Fehler, Gefüllt), interactive 4-corner
+ * calibration, mode switching (`manuell | auto | live`), privacy crop notice, and preview of the
+ * last rectified frame sent to the tutor.
+ */
+export function KameraPanel({
+  kameras,
+  aktiveKamera,
+  status,
+  modus,
+  ecken,
+  kontrastAn,
+  drehungGrad = 0,
+  spiegeln = false,
+  letztesBildUrl,
+  liveBildUrl = null,
+  videoStream = null,
+  laedt = false,
+  ladeText = "Verbinde Kamera …",
+  fehler = null,
+  hinweis = null,
+  gesendetVorS = null,
+  onKameraWaehlen,
+  onKameraStarten,
+  onKameraAus,
+  onErneutPruefen,
+  onModusWechsel,
+  onJetztSchauen,
+  onEckenSpeichern,
+  onAlsFotoSpeichern,
+  onKontrastWechsel,
+  onDrehen,
+  onSpiegeln,
+  onEigenesFenster,
+}: KameraPanelProps) {
+  const [kalibrieren, setKalibrieren] = useState(false);
+  const [zeigeLetztes, setZeigeLetztes] = useState(true);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const zeigeLaden = useNachVerzoegerung(laedt, 200);
+  const anzeige = statusAnzeige(status, gesendetVorS);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if ("srcObject" in video) {
+      video.srcObject = videoStream ?? null;
+    }
+  }, [videoStream]);
+
+  // Leave calibration mode automatically if the camera turns off or errors out.
+  useEffect(() => {
+    if (status === "aus" || fehler) {
+      setKalibrieren(false);
+    }
+  }, [status, fehler]);
+
+  const gewaehlteKamera = aktiveKamera ?? kameras[0]?.id ?? "";
+
+  function kameraAuswahl() {
+    return (
+      <div className="kamera-waehler">
+        <select
+          aria-label="Kamera wählen"
+          value={gewaehlteKamera}
+          disabled={kameras.length === 0 || laedt}
+          onChange={(e) => onKameraWaehlen(e.target.value)}
+        >
+          {kameras.length === 0 ? (
+            <option value="">Standard-Kamera</option>
+          ) : (
+            kameras.map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.label || k.id}
+              </option>
+            ))
+          )}
+        </select>
+      </div>
+    );
+  }
+
+  return (
+    <section className="karte kamera-panel" aria-label="Whiteboard-Kamera">
+      <header className="kamera-kopf">
+        <div className="kamera-kopf-links">
+          <h3 className="kamera-titel">Whiteboard-Kamera</h3>
+          <span className={anzeige.klasse}>{anzeige.text}</span>
+        </div>
+        {status !== "aus" && !fehler && (
+          <div className="zeile-knoepfe">
+            {kameraAuswahl()}
+            {onEigenesFenster && (
+              <button type="button" onClick={onEigenesFenster}>
+                Eigenes Fenster
+              </button>
+            )}
+            <button type="button" onClick={onKameraAus}>
+              Kamera aus
+            </button>
+          </div>
+        )}
+      </header>
+
+      {fehler ? (
+        <div className="kamera-fehler" role="alert">
+          <p className="fehler">{fehler.meldung}</p>
+          <p className="klein gedaempft">{fehler.hinweis}</p>
+          <div className="zeile-knoepfe">
+            <button type="button" className="primaer" onClick={onErneutPruefen}>
+              Erneut prüfen
+            </button>
+          </div>
+        </div>
+      ) : laedt ? (
+        <div className="kamera-laden" aria-live="polite">
+          {zeigeLaden && (
+            <span className="kamera-laden-zeile">
+              <span className="dreht" aria-hidden="true" />
+              {ladeText}
+            </span>
+          )}
+        </div>
+      ) : status === "aus" ? (
+        <div className="kamera-leer">
+          <p>Keine Kamera aktiv</p>
+          <p className="klein gedaempft">
+            Wähle deine Webcam oder virtuelle Handy-Kamera und rahme dein physisches Whiteboard
+            ein.
+          </p>
+          <div className="zeile">
+            {kameraAuswahl()}
+            <button type="button" className="primaer" onClick={onKameraStarten}>
+              Kamera starten
+            </button>
+          </div>
+        </div>
+      ) : kalibrieren ? (
+        <RahmenKalibrierung
+          ecken={ecken}
+          bildUrl={liveBildUrl ?? letztesBildUrl}
+          videoStream={videoStream}
+          onSpeichern={(neueEcken) => {
+            onEckenSpeichern(neueEcken);
+            setKalibrieren(false);
+          }}
+          onAbbrechen={() => setKalibrieren(false)}
+        />
+      ) : (
+        <>
+          <div className="kamera-datenschutz">
+            <span>Nur der markierte Rahmen wird gesendet · kein Video gespeichert</span>
+            <Hilfe
+              name="Datenschutz-Zuschnitt"
+              text="Vor dem Senden wird dein Kamerabild lokal anhand deiner vier Ecken zugeschnitten und entzerrt. Alles außerhalb des Rahmens verlässt deinen Rechner nicht."
+            />
+          </div>
+
+          <div className="kamera-vorschau-feld">
+            {videoStream ? (
+              <video
+                ref={videoRef}
+                className="kamera-vorschau-video"
+                autoPlay
+                muted
+                playsInline
+              />
+            ) : liveBildUrl ? (
+              <img
+                src={liveBildUrl}
+                alt="Aktuelle Kamera-Vorschau"
+                className="kamera-vorschau-bild"
+              />
+            ) : (
+              <span className="kamera-vorschau-leer">
+                Kamera aktiv · bereit für „Jetzt schauen“
+              </span>
+            )}
+          </div>
+
+          {hinweis && (
+            <p className="klein gedaempft" aria-live="polite">
+              {hinweis}
+            </p>
+          )}
+
+          <div className="kamera-steuerung">
+            <button type="button" className="primaer" onClick={onJetztSchauen}>
+              Jetzt schauen
+            </button>
+            <div className="auswahl" role="group" aria-label="Kamera-Modus">
+              {MODI.map((m) => (
+                <button
+                  key={m.wert}
+                  type="button"
+                  aria-pressed={modus === m.wert}
+                  onClick={() => onModusWechsel(m.wert)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="kamera-werkzeuge">
+            <button type="button" onClick={() => setKalibrieren(true)}>
+              Rahmen kalibrieren
+            </button>
+            <button type="button" onClick={onAlsFotoSpeichern}>
+              Als Foto speichern
+            </button>
+            {onDrehen && (
+              <button type="button" onClick={onDrehen}>
+                Drehen ({drehungGrad}°)
+              </button>
+            )}
+            {onSpiegeln && (
+              <button type="button" aria-pressed={spiegeln} onClick={onSpiegeln}>
+                {spiegeln ? "Gespiegelt" : "Spiegeln"}
+              </button>
+            )}
+            {onKontrastWechsel && (
+              <Schalter an={kontrastAn} onWechsel={onKontrastWechsel}>
+                Whiteboard-Kontrast
+              </Schalter>
+            )}
+          </div>
+
+          <div className="kamera-letztes">
+            <div className="kamera-letztes-kopf">
+              <span className="etikett">Letztes gesendetes Bild</span>
+              <button
+                type="button"
+                className="verweis"
+                onClick={() => setZeigeLetztes((v) => !v)}
+              >
+                {zeigeLetztes ? "Ausblenden" : "Anzeigen"}
+              </button>
+            </div>
+            {zeigeLetztes &&
+              (letztesBildUrl ? (
+                <img
+                  src={letztesBildUrl}
+                  alt="Letztes gesendetes Whiteboard-Bild"
+                  className="kamera-letztes-bild"
+                />
+              ) : (
+                <p className="klein gedaempft">
+                  Noch kein Bild gesendet. Klicke auf „Jetzt schauen“, um das zugeschnittene
+                  Whiteboard zu prüfen.
+                </p>
+              ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
