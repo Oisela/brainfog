@@ -426,7 +426,7 @@ pub fn aggriere_benchmark(
         }
 
         let nf = n as f64;
-        let (ttft_avg_ms, ttft_p95_ms) = if ttft_werte.is_empty() {
+        let (ttft_avg_ms, ttft_p95_ms) = if ttft_werte.len() != n {
             (None, None)
         } else {
             let avg =
@@ -1009,6 +1009,55 @@ mod tests {
         assert_eq!(mit.ttft_ms, Some(380));
         assert_eq!(ohne.ttft_ms, None);
         assert!(!serde_json::to_string(&ohne).unwrap().contains("ttft_ms"));
+    }
+
+    #[test]
+    fn gemischtes_paar_bekommt_keine_teil_ttft_und_gewinnt_nicht_ueber_ttft() {
+        let gold = physik_gold_faelle();
+        let paare = vec![
+            ModellPaar {
+                id: "b-gemischt".into(),
+                label: "ChatGPT + Claude".into(),
+                schnell_modell: "gpt-5".into(),
+                denker_modell: "claude-opus-5-5".into(),
+            },
+            ModellPaar {
+                id: "a-voll".into(),
+                label: "ChatGPT-Abo".into(),
+                schnell_modell: "gpt-5".into(),
+                denker_modell: "gpt-5".into(),
+            },
+        ];
+        let mut messungen = Vec::new();
+        for zug in &gold {
+            let ist_high = zug.aufwand == BenchmarkAufwand::High;
+            messungen.push(BenchmarkMessung {
+                paar_id: "b-gemischt".into(),
+                zug_id: zug.id.clone(),
+                ttft_ms: if ist_high { None } else { Some(100) },
+                gesamt_ms: 2000,
+                kosten_usd: 0.0,
+                antwort: gute_antwort(zug),
+            });
+            messungen.push(BenchmarkMessung {
+                paar_id: "a-voll".into(),
+                zug_id: zug.id.clone(),
+                ttft_ms: Some(if ist_high { 800 } else { 100 }),
+                gesamt_ms: 2000,
+                kosten_usd: 0.0,
+                antwort: gute_antwort(zug),
+            });
+        }
+
+        let res = aggriere_benchmark(&gold, &paare, &messungen);
+        let gemischt = res.iter().find(|p| p.paar_id == "b-gemischt").unwrap();
+        let voll = res.iter().find(|p| p.paar_id == "a-voll").unwrap();
+        assert_eq!(gemischt.ttft_avg_ms, None);
+        assert_eq!(gemischt.ttft_p95_ms, None);
+        assert!(voll.ttft_avg_ms.is_some());
+        assert!(!gemischt.empfohlen);
+        assert!(voll.empfohlen);
+        assert_eq!(res[0].paar_id, "a-voll");
     }
 
     #[test]
