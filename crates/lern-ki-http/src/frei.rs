@@ -247,6 +247,25 @@ pub async fn frei_zug<A: Anbieter, K: Werkzeugkasten + Send>(
     text: &mut (dyn FnMut(&str) + Send),
 ) -> Result<FreiAntwort, TutorFehler> {
     let bilder = bild.map(std::slice::from_ref).unwrap_or(&[]);
+    frei_zug_mit_bildern(
+        anbieter, vault, kasten, wahl, kontext, verlauf, frage, bilder, text,
+    )
+    .await
+}
+
+/// Like [`frei_zug`], attaching all provided Vision images to the user turn (#2458).
+#[allow(clippy::too_many_arguments)]
+pub async fn frei_zug_mit_bildern<A: Anbieter, K: Werkzeugkasten + Send>(
+    anbieter: &A,
+    vault: &Vault,
+    kasten: &mut K,
+    wahl: &[Skill],
+    kontext: &str,
+    verlauf: &[Austausch],
+    frage: &str,
+    bilder: &[Foto],
+    text: &mut (dyn FnMut(&str) + Send),
+) -> Result<FreiAntwort, TutorFehler> {
     frei_zug_innen(
         anbieter, vault, kasten, wahl, kontext, verlauf, frage, bilder, text, false,
     )
@@ -288,11 +307,16 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     text: &mut (dyn FnMut(&str) + Send),
     vorbereiten: bool,
 ) -> Result<FreiAntwort, TutorFehler> {
-    if frage.trim().is_empty() {
+    if frage.trim().is_empty() && bilder.is_empty() {
         return Err(TutorFehler::LeereFrage);
     }
     ki::geraet(vault)?;
-    let mut nachrichten = gespraech(verlauf, frage);
+    let frage_text = if frage.trim().is_empty() {
+        "Schau dir das Bild an."
+    } else {
+        frage
+    };
+    let mut nachrichten = gespraech(verlauf, frage_text);
     if let Some(letzte) = nachrichten.last_mut() {
         for b in bilder {
             letzte.teile.push(Teil::Bild {

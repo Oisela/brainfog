@@ -14,7 +14,7 @@ import { NameFeld } from "../notizen/NotizBaum";
 import { Zeichen } from "../notizen/Zeichen";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { hashFuer } from "../einstellungen/seiten";
-import { abgleichen, abgleichStand, abgleichText, ARTEN, beiAbgleich } from "./abgleich";
+import { abgleichen, abgleichStand, abgleichText, ARTEN, beiAbgleich, einstellungenZiel } from "./abgleich";
 import { appOrdnerArt, ArtZeichen, artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./api";
 import { baueBaum, ordnerVon, type Knoten } from "./baum";
@@ -78,6 +78,7 @@ const istGoogleDokument = (pfad: string) => GOOGLE_DOKUMENTE.has(endung(pfad));
 interface LadeFehler {
   grund: string;
   schritt?: string;
+  einstellungen?: "dateien" | "daten";
   details?: string;
 }
 
@@ -87,6 +88,7 @@ function ladeFehlerAus(e: unknown): LadeFehler {
     return {
       grund: f.grund,
       schritt: f.schritt_danach || undefined,
+      einstellungen: einstellungenZiel([f]),
       details: f.text?.trim() || undefined,
     };
   }
@@ -992,7 +994,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           {ladeFehler && (
             <div className="explorer-abgleich-fehler" role="status">
               <p className="explorer-abgleich-grund">{ladeFehler.grund}</p>
-              {ladeFehler.schritt && <p className="explorer-abgleich-schritt">{ladeFehler.schritt}</p>}
+              {(ladeFehler.schritt || ladeFehler.einstellungen) && (
+                <p className="explorer-abgleich-schritt">
+                  {ladeFehler.einstellungen ? schrittMitLink(ladeFehler.schritt, ladeFehler.einstellungen) : ladeFehler.schritt}
+                </p>
+              )}
               {ladeFehler.details && (
                 <details className="explorer-abgleich-details">
                   <summary>{t("Details", "Details")}</summary>

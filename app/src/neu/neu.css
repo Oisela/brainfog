@@ -51,3 +51,102 @@
   font-family: var(--sans);
   font-size: var(--t-m);
 }
+
+/* Automatic update popup (NeuPopup.tsx) */
+.neu-popup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  max-width: min(640px, calc(100vw - 2 * var(--s4)));
+  scrollbar-gutter: stable;
+}
+.neu-popup-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--rule);
+}
+.neu-popup-titel {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--sans);
+  font-size: var(--t-xl);
+  font-weight: 600;
+}
+.neu-popup-inhalt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+.neu-popup-abschnitt {
+  margin: 0 0 var(--s2);
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--muted);
+}
+.neu-popup-features {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+.neu-popup-karte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  min-width: 0;
+}
+.neu-popup-karte-kopf {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+  max-width: var(--zeile-max);
+}
+.neu-popup-satz,
+.neu-popup-probier {
+  margin: 0;
+}
+.neu-popup-bild {
+  display: block;
+  max-width: 100%;
+  max-height: 15rem;
+  object-fit: contain;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+}
+.neu-popup-medien-knopf {
+  align-self: flex-start;
+}
+.neu-popup-bugs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.neu-popup-bugs > li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+  min-width: 0;
+}
+.neu-popup-bugs > li:last-child {
+  border-bottom: 0;
+}
+.neu-popup-bug-titel {
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  font-weight: 600;
+}

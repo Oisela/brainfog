@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
 import { beobachteFeedback, feedbackLage, fordereFeedbackAn } from "./anfrage";
+import { antwortenHinweis, beobachteAntworten, ungeleseneAntwortenStand } from "./antworten";
 import { auswahlAktionenFuer } from "./auswahl-aktionen";
 import { FEEDBACK_UI, OHNE_AUSWAHL_LEISTE, rahmenAus, zielAusAuswahl, type Rahmen } from "./markierung";
 import { beobachteTutorAnfragen, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
@@ -42,6 +43,7 @@ function kopiereText(text: string) {
  */
 export function FeedbackSymbol() {
   const { bereit, offen } = useSyncExternalStore(beobachteFeedback, feedbackLage);
+  const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
   const tutorAktiv = useSyncExternalStore(beobachteTutorAnfragen, tutorHoertZu);
   const [auswahl, setAuswahl] = useState<ReturnType<typeof auswahlZiel>>(null);
   const [unter, setUnter] = useState<null | "farben" | "tutor">(null);
@@ -96,6 +98,7 @@ export function FeedbackSymbol() {
 
   const ui = { [FEEDBACK_UI]: "" };
   const aktionen = auswahl ? auswahlAktionenFuer(auswahl.um) : null;
+  const antwortHinweis = antwortenHinweis(ungelesen.length);
 
   function druecken(e: React.PointerEvent) {
     if (e.button !== 0) return;
@@ -130,8 +133,13 @@ export function FeedbackSymbol() {
         type="button"
         className="feedback-symbol"
         data-testid="feedback-symbol"
-        aria-label="Feedback"
-        title="Feedback (Strg+Umschalt+M). Rechtsklick: Stelle markieren"
+        data-ungelesen={antwortHinweis ? "" : undefined}
+        aria-label={antwortHinweis ? `Feedback (${antwortHinweis})` : "Feedback"}
+        title={
+          antwortHinweis
+            ? `Feedback – ${antwortHinweis} (Strg+Umschalt+M). Rechtsklick: Stelle markieren`
+            : "Feedback (Strg+Umschalt+M). Rechtsklick: Stelle markieren"
+        }
         {...ui}
         onPointerDown={druecken}
         onPointerUp={loslassen}
@@ -151,6 +159,7 @@ export function FeedbackSymbol() {
         }}
       >
         <SymbolBild name="feedback" />
+        {antwortHinweis && <span className="feedback-antwort-punkt" aria-hidden="true" />}
       </button>
       {auswahl && (
         <div
@@ -232,6 +241,20 @@ export function FeedbackSymbol() {
               }}
             >
               <SymbolBild name="notizen" groesse={16} />
+            </button>
+          )}
+          {aktionen?.kommentieren && (
+            <button
+              type="button"
+              className="feedback-auswahl-symbol"
+              aria-label="Kommentieren"
+              title="Kommentieren (Alt+C)"
+              onClick={() => {
+                aktionen.kommentieren?.();
+                schliesseAuswahl();
+              }}
+            >
+              <SymbolBild name="feedback" groesse={16} />
             </button>
           )}
           <button

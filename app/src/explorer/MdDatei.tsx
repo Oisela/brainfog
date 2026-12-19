@@ -16,6 +16,8 @@ import { artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, type ExplorerApi } from "./api";
 import { CoachZeile } from "../schreiben/CoachZeile";
 import { useSchreibRand } from "../schreiben/useSchreibRand";
+import { vorschlagSteuerung } from "../notizen/editor/vorschlaege";
+import { useRandkommentare } from "../notizen/Randkommentare";
 import "../schreiben/schreiben.css";
 
 const SeitenEditor = lazy(() => import("../notizen/SeitenEditor"));
@@ -138,14 +140,32 @@ export function MdDatei({
       return d && stammVon(d.pfad);
     },
   );
-  const coachAktiv = !kachel || Boolean(kachel.coach);
+  const istKachel = Boolean(kachel);
+  const kachelCoach = Boolean(kachel?.coach);
   const kachelNurLesen = Boolean(kachel && !kachel.bearbeitet && !kachel.bearbeite);
+  const coachStufeRef = useRef(coach.zeile.stufe);
+  coachStufeRef.current = coach.zeile.stufe;
   useEffect(() => {
-    if (kachel?.coach && coach.zeile.stufe === "aus") coach.zeile.onStufe("woerter");
-  }, [kachel?.coach]);
+    if (kachelCoach && coach.zeile.stufe === "aus") coach.zeile.onStufe("woerter");
+  }, [kachelCoach]);
   useEffect(() => {
-    if (kachelNurLesen && coach.zeile.stufe === "schnell") coach.zeile.onStufe("woerter");
-  }, [kachelNurLesen, coach.zeile.stufe]);
+    if (!kachelNurLesen) return;
+    if (coach.zeile.stufe === "schnell") coach.zeile.onStufe("woerter");
+    else if (kachelCoach && coach.zeile.stufe !== "aus") coach.steuerung.setzeStufe(coach.zeile.stufe);
+  }, [kachelNurLesen, coach.zeile.stufe, kachelCoach]);
+  const kommentarSteuerung = useMemo(() => vorschlagSteuerung(), [datei.kennung]);
+  // Hang comments on the file's fixed ID (like `useSchreibRand` above), so renaming keeps them.
+  const kommentarZiel = datei.kennung;
+  const kommentare = useRandkommentare({ notiz: kommentarZiel, steuerung: kommentarSteuerung });
+  const alleErweiterungen = useMemo(
+    () =>
+      istKachel
+        ? kachelCoach
+          ? coach.erweiterungen
+          : undefined
+        : [kommentarSteuerung.erweiterung, ...coach.erweiterungen],
+    [istKachel, kachelCoach, kommentarSteuerung, coach.erweiterungen],
+  );
   useEffect(() => {
     if (kachelRef.current) return;
     meldeOffeneDatei(datei.kennung);
@@ -334,6 +354,7 @@ export function MdDatei({
                   Quelltext
                 </button>
               </span>
+              {kommentare.knoepfe}
               <span className="explorer-md-a4" role="group" aria-label="Seitenlayout">
                 <button
                   type="button"
@@ -384,41 +405,45 @@ export function MdDatei({
         </p>
       )}
       {text !== null && (
-        <>
-          <div className="explorer-md-editor" hidden={lesen}>
-            <Suspense fallback={null}>
-              <SeitenEditor
-                anfang={text}
-                eigeneId={datei.kennung}
-                bereich={name}
-                ziele={() => ziele}
-                zieleStand={ziele}
-                onLink={folge}
-                bildLader={bildLader}
-                quelltext={quelltext}
-                onAendern={(t) => {
-                  setInhalt(t);
-                  speicher.current?.aendern(t);
-                }}
-                onSpeichern={() => void speicher.current?.sofort()}
-                bearbeitet={kachel?.bearbeitet}
-                griff={griff}
-                erweiterungen={coachAktiv ? coach.erweiterungen : undefined}
-              />
-            </Suspense>
-          </div>
-          {lesen && (
-            <div className="explorer-md-lesen" data-testid="md-vorschau" role="region" aria-label="Lesen">
-              {inhalt.trim() === "" ? (
-                <p className="klein gedaempft">Diese Datei ist noch leer.</p>
-              ) : (
-                <BildKontext.Provider value={bildLader}>
-                  <Markdown text={inhalt} onLink={(ziel) => void folge(ziel)} titelVon={titelVon} titelStand={ziele} />
-                </BildKontext.Provider>
-              )}
+        <div className="kommentar-layout">
+          <div className="kommentar-haupt">
+            <div className="explorer-md-editor" hidden={lesen}>
+              <Suspense fallback={null}>
+                <SeitenEditor
+                  anfang={text}
+                  eigeneId={datei.kennung}
+                  bereich={name}
+                  ziele={() => ziele}
+                  zieleStand={ziele}
+                  onLink={folge}
+                  bildLader={bildLader}
+                  quelltext={quelltext}
+                  onAendern={(t) => {
+                    setInhalt(t);
+                    speicher.current?.aendern(t);
+                  }}
+                  onSpeichern={() => void speicher.current?.sofort()}
+                  bearbeitet={kachel?.bearbeitet}
+                  griff={griff}
+                  erweiterungen={alleErweiterungen}
+                  onKommentieren={kachel ? undefined : kommentare.starteKommentar}
+                />
+              </Suspense>
             </div>
-          )}
-        </>
+            {lesen && (
+              <div className="explorer-md-lesen" data-testid="md-vorschau" role="region" aria-label="Lesen">
+                {inhalt.trim() === "" ? (
+                  <p className="klein gedaempft">Diese Datei ist noch leer.</p>
+                ) : (
+                  <BildKontext.Provider value={bildLader}>
+                    <Markdown text={inhalt} onLink={(ziel) => void folge(ziel)} titelVon={titelVon} titelStand={ziele} />
+                  </BildKontext.Provider>
+                )}
+              </div>
+            )}
+          </div>
+          {!kachel && kommentare.spalte}
+        </div>
       )}
       {!kachel && text !== null && (
         <div className="explorer-md-coach">
@@ -443,7 +468,11 @@ export function MdDatei({
                 ? undefined
                 : () => {
                     void coach.steuerung.springe().then((ok) => {
-                      if (ok && !kachelRef.current?.bearbeitet) kachelRef.current?.bearbeite?.();
+                      if (!ok) return;
+                      const k = kachelRef.current;
+                      if (k?.bearbeitet) return;
+                      if (k?.bearbeite) k.bearbeite();
+                      else coach.steuerung.setzeStufe(coachStufeRef.current);
                     });
                   }
             }

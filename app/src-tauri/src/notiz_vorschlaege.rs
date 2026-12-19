@@ -2,7 +2,9 @@
 //! `lern_core::notiz_vorschlaege`; the app only sends the editor's text along, because that is
 //! the text the learner sees, saved or not.
 
-use lern_core::notiz_vorschlaege::{self as nv, Annahme, Entscheidung, VorschlagListe};
+use lern_core::notiz_vorschlaege::{
+    self as nv, Anker, Annahme, Entscheidung, NeuerKommentar, VorschlagListe, Ziel,
+};
 use lern_core::Id;
 use tauri::State;
 
@@ -12,6 +14,14 @@ fn id_von(text: &str) -> Result<Id, String> {
     text.trim()
         .parse()
         .map_err(|_| format!("Ungültige ID: {text}"))
+}
+
+fn ziel_von(text: &str) -> Result<Ziel, String> {
+    let t = text.trim();
+    if t.parse::<Id>().is_ok() || t.to_ascii_lowercase().ends_with(".md") {
+        return Ziel::aus_schluessel(t).map_err(fehler);
+    }
+    Err(format!("Ungültige ID: {text}"))
 }
 
 fn fehler(e: lern_core::Error) -> String {
@@ -30,7 +40,29 @@ pub fn liste_von(
     notiz: &str,
     text: Option<&str>,
 ) -> Result<VorschlagListe, String> {
-    nv::liste(&aktueller_vault(state)?, id_von(notiz)?, text).map_err(fehler)
+    nv::liste_fuer(&aktueller_vault(state)?, &ziel_von(notiz)?, text).map_err(fehler)
+}
+
+pub fn kommentieren_von(
+    state: &AppState,
+    notiz: &str,
+    text: Option<&str>,
+    anker: Option<Anker>,
+    kommentar: &str,
+) -> Result<String, String> {
+    let a = nv::kommentieren_fuer(
+        &aktueller_vault(state)?,
+        &ziel_von(notiz)?,
+        text,
+        &NeuerKommentar {
+            anker,
+            text: kommentar.into(),
+        },
+        nv::VON_NUTZER,
+        None,
+    )
+    .map_err(fehler)?;
+    Ok(a.ids[0].to_string())
 }
 
 /// `ids` empty: all open suggestions.
@@ -54,13 +86,19 @@ pub fn entscheiden_von(
     zu: &str,
     was: Entscheidung,
 ) -> Result<(), String> {
-    nv::entscheiden(&aktueller_vault(state)?, id_von(notiz)?, id_von(zu)?, was).map_err(fehler)
+    nv::entscheiden_fuer(
+        &aktueller_vault(state)?,
+        &ziel_von(notiz)?,
+        id_von(zu)?,
+        was,
+    )
+    .map_err(fehler)
 }
 
 pub fn antworten_von(state: &AppState, notiz: &str, zu: &str, text: &str) -> Result<(), String> {
-    nv::antworten(
+    nv::antworten_fuer(
         &aktueller_vault(state)?,
-        id_von(notiz)?,
+        &ziel_von(notiz)?,
         id_von(zu)?,
         text,
         nv::VON_NUTZER,
@@ -76,6 +114,17 @@ pub async fn notiz_vorschlaege(
     text: Option<String>,
 ) -> Result<VorschlagListe, String> {
     liste_von(&state, &notiz, text.as_deref())
+}
+
+#[tauri::command]
+pub async fn notiz_vorschlag_kommentieren(
+    state: State<'_, AppState>,
+    notiz: String,
+    text: Option<String>,
+    anker: Option<Anker>,
+    kommentar: String,
+) -> Result<String, String> {
+    kommentieren_von(&state, &notiz, text.as_deref(), anker, &kommentar)
 }
 
 #[tauri::command]
@@ -180,5 +229,35 @@ mod tests {
             antworten_von(&state, "kaputt", &vid, "x").unwrap_err(),
             "Ungültige ID: kaputt"
         );
+    }
+
+    #[test]
+    fn md_file_path_comments_work_through_tauri_commands() {
+        let state = AppState::default();
+        let dir = tempfile::tempdir().unwrap();
+        Vault::init(dir.path()).unwrap();
+        open_vault(&state, dir.path()).unwrap();
+
+        let pfad = "vault-a/Physik/Mechanik.md";
+        let text = "Der Impuls bleibt erhalten.";
+        let kid = kommentieren_von(
+            &state,
+            pfad,
+            Some(text),
+            Some(Anker::neu("Impuls", None, None)),
+            "Formel ergänzen?",
+        )
+        .unwrap();
+
+        let l = liste_von(&state, pfad, Some(text)).unwrap();
+        assert_eq!(l.eintraege.len(), 1);
+        assert_eq!(l.eintraege[0].id.to_string(), kid);
+        assert_eq!(l.eintraege[0].stelle.unwrap().von, 4);
+
+        antworten_von(&state, pfad, &kid, "Ja, p = m * v.").unwrap();
+        entscheiden_von(&state, pfad, &kid, Entscheidung::Ablehnen).unwrap();
+        let l = liste_von(&state, pfad, Some(text)).unwrap();
+        assert_eq!(l.eintraege[0].status, Status::Erledigt);
+        assert_eq!(l.eintraege[0].antworten.len(), 1);
     }
 }

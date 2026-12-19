@@ -17,6 +17,7 @@ use lern_core::dialog::{
     Werkzeugkasten,
 };
 use lern_core::ki::{self, Verbrauch};
+pub use lern_core::korrektur::{bild_anhaenge_pruefen, BildAnhang, Foto, MAX_BILD_ANHAENGE};
 use lern_core::log::{self, Event};
 use lern_core::{Id, Vault};
 use lern_ki_http::{bezahlt, budget_stopp, gesagt, Anbieter, HttpFehler, TutorFehler};
@@ -540,14 +541,57 @@ where
     A: Anbieter,
     F: FnOnce(&str) -> std::result::Result<A, HttpFehler>,
 {
-    if eingabe.trim().is_empty() {
+    zug_mit_bildern(
+        vault,
+        sitzung,
+        registry,
+        system,
+        prompt_version,
+        eingabe,
+        &[],
+        anbieter,
+        text,
+    )
+    .await
+}
+
+/// Like [`zug`], with optional validated [`Foto`] attachments sent as multimodal `Teil::Bild`
+/// parts on the user message. Binary data is never persisted to the session log.
+#[allow(clippy::too_many_arguments)]
+pub async fn zug_mit_bildern<A, F>(
+    vault: &Vault,
+    sitzung: Id,
+    registry: &mut Registry,
+    system: &str,
+    prompt_version: u32,
+    eingabe: &str,
+    bilder: &[Foto],
+    anbieter: F,
+    text: &mut (dyn FnMut(&str) + Send),
+) -> Result<AgentAntwort>
+where
+    A: Anbieter,
+    F: FnOnce(&str) -> std::result::Result<A, HttpFehler>,
+{
+    if eingabe.trim().is_empty() && bilder.is_empty() {
         return Err(AgentFehler::LeereEingabe);
     }
     let _sperre = belege_im_vault(vault, sitzung)?;
     let mut s = lade(vault, sitzung)?;
     // Build the provider before persisting the user message so a missing key leaves no orphan.
     let anbieter = anbieter(&s.modell)?;
-    let eingabe = Nachricht::nutzer(eingabe.trim());
+    let nutzer_text = if eingabe.trim().is_empty() {
+        "Schau dir das Bild an."
+    } else {
+        eingabe.trim()
+    };
+    let mut eingabe = Nachricht::nutzer(nutzer_text);
+    for b in bilder {
+        eingabe.teile.push(Teil::Bild {
+            medientyp: b.medientyp.clone(),
+            daten: b.daten.clone(),
+        });
+    }
     // Save first: if this fails, no model runs.
     let nachricht = schreibe_nachricht(vault, sitzung, &eingabe)?;
     s.nachrichten.push(eingabe);
@@ -944,5 +988,171 @@ mod tests {
         let geladen = lade(&v, sitzung).unwrap();
         assert_eq!(geladen.nachrichten.len(), 1);
         assert_eq!(geladen.nachrichten[0].roh, None);
+    }
+
+    /// Minimal valid 1x1 PNG encoded as standard base64.
+    const MINI_PNG_B64: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+    #[test]
+    fn bild_anhaenge_validates_mime_size_count_and_data_url() {
+        let ok = bild_anhaenge_pruefen(&[
+            BildAnhang {
+                medientyp: Some("image/png".into()),
+                daten: format!("data:image/png;base64,{MINI_PNG_B64}"),
+            },
+            BildAnhang {
+                medientyp: None,
+                daten: MINI_PNG_B64.into(),
+            },
+        ])
+        .unwrap();
+        assert_eq!(ok.len(), 2);
+        assert_eq!(ok[0].medientyp, "image/png");
+        assert_eq!(ok[0].daten, MINI_PNG_B64);
+        assert_eq!(ok[1].medientyp, "image/png");
+
+        // Disallowed MIME type is rejected even with valid PNG bytes.
+        assert!(bild_anhaenge_pruefen(&[BildAnhang {
+            medientyp: Some("image/gif".into()),
+            daten: MINI_PNG_B64.into(),
+        }])
+        .is_err());
+
+        // Too many images (> MAX_BILD_ANHAENGE) are rejected.
+        let zu_viele: Vec<BildAnhang> = (0..=MAX_BILD_ANHAENGE)
+            .map(|_| BildAnhang {
+                medientyp: Some("image/png".into()),
+                daten: MINI_PNG_B64.into(),
+            })
+            .collect();
+        assert!(bild_anhaenge_pruefen(&zu_viele).is_err());
+
+        // Oversized base64 string is rejected before decoding.
+        let riesig = "A".repeat(lern_core::bruecke::MAX_BILD / 3 * 4 + 2048);
+        assert!(bild_anhaenge_pruefen(&[BildAnhang {
+            medientyp: Some("image/png".into()),
+            daten: riesig,
+        }])
+        .is_err());
+
+        // Non-image bytes are rejected.
+        assert!(bild_anhaenge_pruefen(&[BildAnhang {
+            medientyp: Some("image/png".into()),
+            daten: "aGVsbG8=".into(),
+        }])
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn zug_mit_bildern_passes_images_to_provider_and_skips_binary_in_log() {
+        use std::sync::{Arc, Mutex};
+
+        struct SpyAnbieter {
+            gesehen: Arc<Mutex<Vec<Nachricht>>>,
+        }
+
+        impl Anbieter for SpyAnbieter {
+            fn modell_name(&self) -> &str {
+                "test-vision"
+            }
+
+            fn antwort_grenze(&self) -> u32 {
+                1024
+            }
+
+            fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+                100
+            }
+
+            async fn sende_bitte(
+                &self,
+                bitte: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> std::result::Result<lern_core::dialog::Zug, HttpFehler> {
+                *self.gesehen.lock().unwrap() = bitte.nachrichten.clone();
+                text("Sieht gut aus.");
+                Ok(lern_core::dialog::Zug {
+                    text: "Sieht gut aus.".into(),
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch: Verbrauch::default(),
+                    modell: "test-vision".into(),
+                    roh: None,
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let modelle = Modelle {
+            stark: Some("test-vision".into()),
+            ..Modelle::default()
+        };
+        let sitzung = starte(&v, &modelle).unwrap();
+        let mut reg = Registry::neu(modelle);
+        let gesehen = Arc::new(Mutex::new(Vec::new()));
+        let bilder = bild_anhaenge_pruefen(&[BildAnhang {
+            medientyp: Some("image/png".into()),
+            daten: MINI_PNG_B64.into(),
+        }])
+        .unwrap();
+
+        // Empty text + empty images is still rejected.
+        let mut leer_out = |_s: &str| {};
+        assert!(matches!(
+            zug_mit_bildern(
+                &v,
+                sitzung,
+                &mut reg,
+                "sys",
+                1,
+                "   ",
+                &[],
+                |_| Ok(SpyAnbieter {
+                    gesehen: Arc::clone(&gesehen)
+                }),
+                &mut leer_out,
+            )
+            .await,
+            Err(AgentFehler::LeereEingabe)
+        ));
+
+        // Image-only turn succeeds, sends Teil::Bild to the provider, and keeps binary out of the log.
+        let mut out = String::new();
+        let mut sammle = |s: &str| out.push_str(s);
+        let antwort = zug_mit_bildern(
+            &v,
+            sitzung,
+            &mut reg,
+            "sys",
+            1,
+            "",
+            &bilder,
+            |_| {
+                Ok(SpyAnbieter {
+                    gesehen: Arc::clone(&gesehen),
+                })
+            },
+            &mut sammle,
+        )
+        .await
+        .unwrap();
+        assert_eq!(antwort.text, "Sieht gut aus.");
+        let gesendet = gesehen.lock().unwrap();
+        assert_eq!(gesendet.len(), 1);
+        assert!(gesendet[0].teile.iter().any(|t| matches!(
+            t,
+            Teil::Bild { medientyp, daten } if medientyp == "image/png" && daten == MINI_PNG_B64
+        )));
+
+        // Reloaded session log contains no binary Teil::Bild.
+        let geladen = lade(&v, sitzung).unwrap();
+        assert!(geladen
+            .nachrichten
+            .iter()
+            .flat_map(|n| n.teile.iter())
+            .all(|t| !matches!(t, Teil::Bild { .. })));
     }
 }

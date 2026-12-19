@@ -428,3 +428,56 @@ it("entriegelt die Kachel bei Korrigieren ohne Marke oder nach Abbruch nicht (#2
     localStorage.removeItem(`brett.coach.${STAND.id}`);
   }
 });
+
+it("verwirft offene Reparatur-Hinweise bei Werkzeugwechsel auch während eines laufenden Sprungs (#2460)", async () => {
+  localStorage.removeItem(`brett.coach.${STAND.id}`);
+  vi.useFakeTimers();
+  try {
+    text = "# Optik\n\nEin Versuhc mit Licht.";
+    const marke = { art: "wort", start: 13, end: 20, word: "Versuhc", right: "Versuch", reason: "Rechtschreibung", hint: "" };
+    let loeseSprung: ((v: unknown) => void) | null = null;
+    let sprungWartet = false;
+    const altImpl = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (befehl, args) => {
+      if (befehl === "schreiben_marken") return { wortliste: true, fehler: null, marken: [marke] };
+      if (befehl === "schreiben_sprung") {
+        if (!sprungWartet) return marke;
+        return await new Promise((resolve) => { loeseSprung = resolve; });
+      }
+      if (befehl === "schreiben_zaehlen") return { words: 5, without_references: 5 };
+      return altImpl(befehl, args);
+    });
+
+    await act(async () => root.render(<BrettAbspielen key="rep-wechsel" stand={STAND} aendern={aendern} />));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    await act(async () => ort.querySelector<HTMLButtonElement>('[data-testid="brett-coach-schalter"]')!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+
+    // Open repair in "woerter", then switch tool: repair highlight/tooltip must be cleared.
+    await act(async () => karte().querySelector<HTMLButtonElement>('[data-testid="coach-korrigieren"]')!.click());
+    expect(karte().querySelector(".schreib-dran")).not.toBeNull();
+    await act(async () => werkzeug.setze("stift"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(editor().state.readOnly).toBe(true);
+    expect(karte().querySelector(".schreib-dran")).toBeNull();
+    expect(karte().querySelector(".schreib-tipp")).toBeNull();
+
+    // Switch back to "schieben", start a jump and switch to "stift" while it is pending.
+    await act(async () => werkzeug.setze("schieben"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    sprungWartet = true;
+    await act(async () => karte().querySelector<HTMLButtonElement>('[data-testid="coach-korrigieren"]')!.click());
+    await act(async () => werkzeug.setze("stift"));
+    await act(async () => {
+      loeseSprung?.(marke);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(editor().state.readOnly).toBe(true);
+    expect(karte().querySelector(".schreib-dran")).toBeNull();
+    expect(karte().querySelector(".schreib-tipp")).toBeNull();
+  } finally {
+    await act(async () => werkzeug.setze("schieben"));
+    vi.useRealTimers();
+    localStorage.removeItem(`brett.coach.${STAND.id}`);
+  }
+});

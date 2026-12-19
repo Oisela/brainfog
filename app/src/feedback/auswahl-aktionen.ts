@@ -15,6 +15,8 @@ export interface AuswahlAktionen {
   farben?: readonly MarkerFarbe[];
   markiere?: (farbe?: string) => void;
   notiz?: (rahmen: Rahmen, ziel: Element | null) => void;
+  /** Opens a Google-Docs-style margin comment anchored to the current text selection. */
+  kommentieren?: () => void;
   /** Puts the selected text onto the open whiteboard; only offered while one is open. */
   whiteboard?: () => void;
 }
