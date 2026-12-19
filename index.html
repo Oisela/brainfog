@@ -411,6 +411,7 @@ h3 { font: 600 18.5px/1.3 var(--sans); margin: 0 0 8px; color: var(--ink); }
   gap: 20px;
   align-items: start;
 }
+.pair + .pair { margin-top: 20px; }
 .tri {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -418,6 +419,39 @@ h3 { font: 600 18.5px/1.3 var(--sans); margin: 0 0 8px; color: var(--ink); }
   margin-top: 20px;
 }
 .wide { margin-bottom: 20px; }
+
+/* Architecture */
+.arch-frame {
+  background: var(--bg-deep);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  box-shadow: 0 18px 46px rgba(3, 7, 15, 0.55);
+}
+.arch-scroll {
+  overflow-x: auto;
+  padding: 20px 18px 16px;
+}
+.arch-svg {
+  display: block;
+  width: 100%;
+  min-width: 720px;
+  height: auto;
+  margin: 0 auto;
+  font-family: var(--sans);
+}
+.cols-3.arch-cards { margin-top: 20px; }
+.arch-cards .card h3 { font-size: 17px; }
+.arch-cards .card p { font-size: 14.5px; }
+.arch-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+}
 
 /* Evidence + steps */
 .cols-3 {
@@ -531,16 +565,19 @@ footer a:hover { color: var(--accent); }
 /* Responsive */
 @media (max-width: 960px) {
   .dl-panel { grid-template-columns: 1fr; }
-  .tri { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tri, .cols-3.arch-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   ol.steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .status-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 860px) {
+  .badge { display: none; }
 }
 @media (max-width: 760px) {
   .top nav a.hide-sm { display: none; }
   .hero { padding-top: 42px; }
   .hero-top { grid-template-columns: 1fr; }
   .hans { display: none; }
-  .features, .pair, .cols-3, .tri { grid-template-columns: 1fr; }
+  .features, .pair, .cols-3, .cols-3.arch-cards, .tri { grid-template-columns: 1fr; }
   section { padding-top: 58px; }
   .dl-panel { padding: 20px; }
 }
@@ -568,6 +605,7 @@ footer a:hover { color: var(--accent); }
     <nav aria-label="Navigation">
       <a class="hide-sm" href="#features"><span lang="de">Funktionen</span><span lang="en">Features</span></a>
       <a class="hide-sm" href="#einblicke"><span lang="de">Einblicke</span><span lang="en">Preview</span></a>
+      <a class="hide-sm" href="#architektur"><span lang="de">Architektur</span><span lang="en">Architecture</span></a>
       <a class="hide-sm" href="#download">Download</a>
       <a href="demo/">Demo</a>
       <a href="https://github.com/Oisela/brainfog">GitHub</a>
@@ -725,8 +763,61 @@ footer a:hover { color: var(--accent); }
     </div>
 
     <div class="gallery-sub">
+      <span><span lang="de">Laufende Desktop-App im Dunkelmodus (v0.8.49 &amp; main)</span><span lang="en">Running desktop app in dark mode (v0.8.49 &amp; main)</span></span>
+      <span class="pill-note dark"><span lang="de">Frisch aufgenommen · synthetischer Test-Vault</span><span lang="en">Freshly captured · synthetic test vault</span></span>
+    </div>
+    <div class="pair">
+      <figure>
+        <div class="window">
+          <div class="window-bar">
+            <span class="dot gold"></span><span class="dot"></span><span class="dot"></span>
+            <span class="wlabel"><span lang="de">Whiteboard &amp; Live-Tutor · Brewster-Winkel</span><span lang="en">Whiteboard &amp; live tutor · Brewster angle</span></span>
+            <span class="wtag">v0.8.49</span>
+          </div>
+          <img src="media/whiteboard.gif" width="960" height="600" loading="lazy" alt="Brainfog-Whiteboard im Dunkelmodus: Brewster-Winkel-Herleitung Schritt für Schritt, interaktive Kontrollfrage, Physik-Simulation mit Reglern, 3D-Feldvisualisierung und Live-Tutor-Leiste">
+        </div>
+        <figcaption><span lang="de"><strong>Whiteboard &amp; Live-Tutor:</strong> Schritt-für-Schritt-Herleitung, Kontrollfrage, 2D-/3D-Simulation mit Reglern und geführte Tutor-Leiste (Lösung bleibt bis zum eigenen Versuch gesperrt).</span><span lang="en"><strong>Whiteboard &amp; live tutor:</strong> Step-by-step derivation, check question, 2D/3D simulation with sliders, and guided tutor sidebar (solution stays locked until your attempt).</span></figcaption>
+      </figure>
+      <figure>
+        <div class="window">
+          <div class="window-bar">
+            <span class="dot gold"></span><span class="dot"></span><span class="dot"></span>
+            <span class="wlabel"><span lang="de">Wissens-Sternbild &amp; Cortex-Werkstatt</span><span lang="en">Knowledge constellation &amp; Cortex Workshop</span></span>
+            <span class="wtag">v0.8.49</span>
+          </div>
+          <img src="media/brain-cortex.gif" width="960" height="600" loading="lazy" alt="Brainfog Wissens-Sternbild und Cortex-Werkstatt im Dunkelmodus: 6 Gedächtnisse G1 bis G6, Live-Assembler, 90-Grad-Flowchart und 21 interaktive Kachel-Vorlagen">
+        </div>
+        <figcaption><span lang="de"><strong>Cortex &amp; Wissens-Sternbild:</strong> Aus FSRS-Logs berechnetes Sternbild samt 6 Gedächtnissen (<code>G1</code>–<code>G6</code>), Live-Assembler (&lt;&thinsp;3.000 Tokens) und 21 interaktiven Kachel-Vorlagen.</span><span lang="en"><strong>Cortex &amp; knowledge constellation:</strong> FSRS-derived constellation alongside 6 memories (<code>G1</code>–<code>G6</code>), Live-Assembler (&lt;&thinsp;3,000 tokens), and 21 interactive tile templates.</span></figcaption>
+      </figure>
+    </div>
+    <div class="pair">
+      <figure>
+        <div class="window">
+          <div class="window-bar">
+            <span class="dot gold"></span><span class="dot"></span><span class="dot"></span>
+            <span class="wlabel"><span lang="de">LaTeX &amp; Markdown-Notizen</span><span lang="en">LaTeX &amp; Markdown notes</span></span>
+            <span class="wtag"><span lang="de">Split-PDF: main / nächstes Release</span><span lang="en">Split-PDF: main / next release</span></span>
+          </div>
+          <img src="media/latex-notes.gif" width="960" height="600" loading="lazy" alt="Brainfog LaTeX-Split-PDF-Editor (auf main / nächstes Release) und Markdown-Notizen im Dunkelmodus: Live-Kompilierung mit pdflatex, Gliederung, KaTeX-Formeln, Rückverweise und Schreib-Coach">
+        </div>
+        <figcaption><span lang="de"><strong>Overleaf-LaTeX &amp; Markdown-Notizen:</strong> Lokale Kompilierung (<code>Tectonic</code>/<code>latexmk</code>/<code>pdflatex</code>, Runner ab <code>v0.8.49</code>); Split-PDF-UI, SyncTeX und Fehlerkonsole sind <em>auf <code>main</code> / nächstes Release</em>. Daneben Markdown-Notizen mit KaTeX, Rückverweisen und Schreib-Coach.</span><span lang="en"><strong>Overleaf-style LaTeX &amp; Markdown notes:</strong> Local build (<code>Tectonic</code>/<code>latexmk</code>/<code>pdflatex</code>, runner in <code>v0.8.49</code>); split-PDF UI, SyncTeX, and error console are <em>on <code>main</code> / next release</em>. Next to Markdown notes with KaTeX, backlinks, and writing coach.</span></figcaption>
+      </figure>
+      <figure>
+        <div class="window">
+          <div class="window-bar">
+            <span class="dot gold"></span><span class="dot"></span><span class="dot"></span>
+            <span class="wlabel"><span lang="de">Wochenplanung &amp; FSRS-6-Wiederholen</span><span lang="en">Weekly plan &amp; FSRS-6 review</span></span>
+            <span class="wtag">v0.8.49</span>
+          </div>
+          <img src="media/review-plan.gif" width="960" height="600" loading="lazy" alt="Brainfog Wochenplanung und FSRS-Wiederholen im Dunkelmodus: Schrittkette, Fristen, Prüfungs-Countdowns, Formelkarte und interaktives Bild verdecken">
+        </div>
+        <figcaption><span lang="de"><strong>Wochenplan &amp; FSRS-6:</strong> Schrittkette je Fach, Fristen, Prüfungs-Countdowns sowie Formelkarten, Multiple Choice und interaktives <em>Bild verdecken</em> (Image Occlusion). Altprüfungs-Timer und mündlicher Prüfungsmodus sind <em>auf <code>main</code> / nächstes Release</em>.</span><span lang="en"><strong>Weekly plan &amp; FSRS-6:</strong> Per-subject step chain, deadlines, exam countdowns, formula cards, multiple choice, and interactive <em>Image Occlusion</em>. Timed past-exam view and oral exam mode are <em>on <code>main</code> / next release</em>.</span></figcaption>
+      </figure>
+    </div>
+
+    <div class="gallery-sub">
       <span><span lang="de">Nachtblau-Entwurf aus der Live-Demo</span><span lang="en">Night-blue design from the live demo</span></span>
-      <span class="pill-note dark"><span lang="de">Neu aufgenommen · Nachtblau-Modus</span><span lang="en">Newly captured · night theme</span></span>
+      <span class="pill-note dark"><span lang="de">Demo-Vorschau · Nachtblau-Modus</span><span lang="en">Demo preview · night theme</span></span>
     </div>
     <div class="pair">
       <figure>
@@ -815,6 +906,201 @@ footer a:hover { color: var(--accent); }
     </div>
   </section>
 
+  <section id="architektur">
+    <div class="sec-head">
+      <span class="sec-line" aria-hidden="true"></span>
+      <h2><span lang="de">Unter der Haube: <em>Architektur &amp; Systeme</em></span><span lang="en">Under the hood: <em>Architecture &amp; Systems</em></span></h2>
+      <p class="sub">
+        <span lang="de">Ein UI-freier Rust-Kern hält Vault-Format, Lern-Logs, No-Spoiler-Regeln und FSRS-6 zusammen. Desktop-App, Terminal und MCP-Server nutzen exakt dieselbe Logik.</span>
+        <span lang="en">A UI-free Rust core owns the vault format, study logs, no-spoiler rules, and FSRS-6. Desktop app, CLI, and MCP server all share the exact same logic.</span>
+      </p>
+    </div>
+
+    <figure>
+      <div class="arch-frame">
+        <div class="window-bar">
+          <span class="dot gold"></span><span class="dot"></span><span class="dot"></span>
+          <span class="wlabel"><span lang="de">Systemarchitektur · Frontend ↔ Rust-Workspace ↔ Local-First Vault &amp; MCP</span><span lang="en">System architecture · Frontend ↔ Rust workspace ↔ Local-first vault &amp; MCP</span></span>
+          <span class="wtag"><span lang="de">Inline-SVG · 0 CDNs</span><span lang="en">Inline SVG · 0 CDNs</span></span>
+        </div>
+        <div class="arch-scroll">
+          <svg class="arch-svg" viewBox="0 0 960 392" role="img" aria-labelledby="arch-title">
+            <title id="arch-title">Brainfog Systemarchitektur: Tauri v2 Frontend, lern-cli und lern-mcp greifen auf den Rust-Workspace (lern-sprache, lern-agent, lern-ki-http, lern-core) zu, der den Local-First Vault (Markdown, JSONL, FSRS-6) und optional Git/Sync-v2 sowie KI-Anbieter anbindet.</title>
+            <defs>
+              <marker id="arch-arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7c90b0"/>
+              </marker>
+              <marker id="arch-arr-gold" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#f5c542"/>
+              </marker>
+              <marker id="arch-arr-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#6ee7b7"/>
+              </marker>
+              <marker id="arch-arr-info" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7ab8f5"/>
+              </marker>
+            </defs>
+
+            <!-- Clients row -->
+            <rect x="28" y="18" width="496" height="62" rx="8" fill="#16223a" stroke="#32466e" stroke-width="1.5"/>
+            <g lang="de">
+              <text x="276" y="45" text-anchor="middle" fill="#eef2f8" font-size="14" font-weight="600">Desktop-App (Frontend)</text>
+              <text x="276" y="64" text-anchor="middle" fill="#9eb0cc" font-size="11.5">Tauri v2 · React / TypeScript · WebGL · KaTeX</text>
+            </g>
+            <g lang="en">
+              <text x="276" y="45" text-anchor="middle" fill="#eef2f8" font-size="14" font-weight="600">Desktop App (Frontend)</text>
+              <text x="276" y="64" text-anchor="middle" fill="#9eb0cc" font-size="11.5">Tauri v2 · React / TypeScript · WebGL · KaTeX</text>
+            </g>
+
+            <rect x="554" y="18" width="148" height="62" rx="8" fill="#111b30" stroke="#32466e" stroke-width="1.5"/>
+            <text x="628" y="45" text-anchor="middle" fill="#eef2f8" font-size="13.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">lern-cli</text>
+            <text x="628" y="64" text-anchor="middle" fill="#9eb0cc" font-size="11.5">Terminal · Sync</text>
+
+            <rect x="728" y="18" width="204" height="62" rx="8" fill="#111b30" stroke="#32466e" stroke-width="1.5"/>
+            <text x="830" y="45" text-anchor="middle" fill="#eef2f8" font-size="13.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">lern-mcp</text>
+            <g lang="de"><text x="830" y="64" text-anchor="middle" fill="#9eb0cc" font-size="11.5">MCP-Server · Claude &amp; Clients</text></g>
+            <g lang="en"><text x="830" y="64" text-anchor="middle" fill="#9eb0cc" font-size="11.5">MCP Server · Claude &amp; Clients</text></g>
+
+            <!-- Rust workspace frame -->
+            <rect x="28" y="112" width="904" height="172" rx="10" fill="rgba(17, 27, 48, 0.45)" stroke="#223250" stroke-width="1.5" stroke-dasharray="6 5"/>
+            <text x="46" y="132" fill="#f5c542" font-size="11" font-weight="600" letter-spacing="0.06em">RUST-WORKSPACE</text>
+
+            <!-- lern-sprache -->
+            <rect x="46" y="146" width="178" height="122" rx="8" fill="#111b30" stroke="#32466e" stroke-width="1.5"/>
+            <text x="135" y="181" text-anchor="middle" fill="#eef2f8" font-size="13" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">lern-sprache</text>
+            <text x="135" y="203" text-anchor="middle" fill="#9eb0cc" font-size="11.5">Whisper (candle)</text>
+            <text x="135" y="221" text-anchor="middle" fill="#9eb0cc" font-size="11.5">Audio · VAD · Smart-Turn</text>
+            <g lang="de"><text x="135" y="245" text-anchor="middle" fill="#7c90b0" font-size="10.5">Vom Kern entkoppelt</text></g>
+            <g lang="en"><text x="135" y="245" text-anchor="middle" fill="#7c90b0" font-size="10.5">Decoupled from core</text></g>
+
+            <!-- lern-agent -->
+            <rect x="246" y="146" width="206" height="58" rx="8" fill="#111b30" stroke="#32466e" stroke-width="1.5"/>
+            <text x="349" y="170" text-anchor="middle" fill="#eef2f8" font-size="13" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">lern-agent</text>
+            <g lang="de"><text x="349" y="189" text-anchor="middle" fill="#9eb0cc" font-size="11">Agent-Loop · Tools · Sessions</text></g>
+            <g lang="en"><text x="349" y="189" text-anchor="middle" fill="#9eb0cc" font-size="11">Agent loop · Tools · Sessions</text></g>
+
+            <!-- lern-ki-http -->
+            <rect x="246" y="222" width="206" height="46" rx="8" fill="#111b30" stroke="#32466e" stroke-width="1.5"/>
+            <text x="349" y="242" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">lern-ki-http</text>
+            <g lang="de"><text x="349" y="258" text-anchor="middle" fill="#9eb0cc" font-size="10.5">Fallback · Kostenschutz · Effort</text></g>
+            <g lang="en"><text x="349" y="258" text-anchor="middle" fill="#9eb0cc" font-size="10.5">Fallback · Cost guard · Effort</text></g>
+
+            <!-- lern-core -->
+            <rect x="482" y="146" width="432" height="122" rx="8" fill="#16223a" stroke="#f5c542" stroke-width="2"/>
+            <text x="698" y="175" text-anchor="middle" fill="#f5c542" font-size="14.5" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">lern-core</text>
+            <g lang="de">
+              <text x="698" y="198" text-anchor="middle" fill="#eef2f8" font-size="12">Vault-Format · Append-Only Logs · FSRS-6</text>
+              <text x="698" y="218" text-anchor="middle" fill="#9eb0cc" font-size="11.5">No-Spoiler-Kern · Gehirnbild (3.000-Zeichen-Deckel)</text>
+              <text x="698" y="238" text-anchor="middle" fill="#9eb0cc" font-size="11.5">LaTeX-Runner (ohne Shell-Escape) · Sync-v2 · write_atomic</text>
+            </g>
+            <g lang="en">
+              <text x="698" y="198" text-anchor="middle" fill="#eef2f8" font-size="12">Vault format · Append-only logs · FSRS-6</text>
+              <text x="698" y="218" text-anchor="middle" fill="#9eb0cc" font-size="11.5">No-spoiler core · Brain summary (3,000-char cap)</text>
+              <text x="698" y="238" text-anchor="middle" fill="#9eb0cc" font-size="11.5">LaTeX runner (no shell-escape) · Sync-v2 · write_atomic</text>
+            </g>
+
+            <!-- Bottom row: Legend + Providers + Vault + Sync -->
+            <g font-size="11" fill="#7c90b0">
+              <line x1="46" y1="330" x2="74" y2="330" stroke="#9eb0cc" stroke-width="1.5"/>
+              <g lang="de"><text x="82" y="334">lokal / im Gerät</text></g>
+              <g lang="en"><text x="82" y="334">local / on-device</text></g>
+              <line x1="46" y1="354" x2="74" y2="354" stroke="#7ab8f5" stroke-width="1.5" stroke-dasharray="4 3"/>
+              <g lang="de"><text x="82" y="358">optional (BYOK / Sync)</text></g>
+              <g lang="en"><text x="82" y="358">optional (BYOK / sync)</text></g>
+            </g>
+
+            <rect x="246" y="310" width="206" height="62" rx="8" fill="#111b30" stroke="#7ab8f5" stroke-width="1.3" stroke-dasharray="5 3"/>
+            <g lang="de"><text x="349" y="336" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600">KI-Anbieter (optional)</text></g>
+            <g lang="en"><text x="349" y="336" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600">AI Providers (optional)</text></g>
+            <text x="349" y="355" text-anchor="middle" fill="#9eb0cc" font-size="11">Anthropic · OpenAI · Gemini</text>
+
+            <rect x="482" y="310" width="232" height="62" rx="8" fill="#111b30" stroke="#6ee7b7" stroke-width="1.5"/>
+            <text x="598" y="336" text-anchor="middle" fill="#eef2f8" font-size="13" font-weight="600">Local-First Vault</text>
+            <text x="598" y="355" text-anchor="middle" fill="#9eb0cc" font-size="11">Markdown · JSONL · Append-Only</text>
+
+            <rect x="748" y="310" width="166" height="62" rx="8" fill="#111b30" stroke="#7ab8f5" stroke-width="1.3" stroke-dasharray="5 3"/>
+            <text x="831" y="336" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600">Git / Sync-v2</text>
+            <text x="831" y="355" text-anchor="middle" fill="#9eb0cc" font-size="11">S3 · R2 · WebDAV (E2E)</text>
+
+            <!-- Connectors (orthogonal, zero crossings) -->
+            <line x1="135" y1="80" x2="135" y2="144" stroke="#7c90b0" stroke-width="1.5" marker-start="url(#arch-arr)" marker-end="url(#arch-arr)"/>
+            <line x1="349" y1="80" x2="349" y2="144" stroke="#7c90b0" stroke-width="1.5" marker-start="url(#arch-arr)" marker-end="url(#arch-arr)"/>
+            <line x1="503" y1="80" x2="503" y2="144" stroke="#f5c542" stroke-width="1.6" marker-start="url(#arch-arr-gold)" marker-end="url(#arch-arr-gold)"/>
+            <line x1="628" y1="80" x2="628" y2="144" stroke="#f5c542" stroke-width="1.5" marker-end="url(#arch-arr-gold)"/>
+            <line x1="830" y1="80" x2="830" y2="144" stroke="#f5c542" stroke-width="1.5" marker-start="url(#arch-arr-gold)" marker-end="url(#arch-arr-gold)"/>
+            <line x1="452" y1="175" x2="480" y2="175" stroke="#f5c542" stroke-width="1.5" marker-start="url(#arch-arr-gold)" marker-end="url(#arch-arr-gold)"/>
+            <line x1="349" y1="204" x2="349" y2="220" stroke="#7c90b0" stroke-width="1.5" marker-end="url(#arch-arr)"/>
+            <line x1="349" y1="268" x2="349" y2="308" stroke="#7ab8f5" stroke-width="1.5" stroke-dasharray="4 3" marker-start="url(#arch-arr-info)" marker-end="url(#arch-arr-info)"/>
+            <line x1="598" y1="268" x2="598" y2="308" stroke="#6ee7b7" stroke-width="1.6" marker-start="url(#arch-arr-ok)" marker-end="url(#arch-arr-ok)"/>
+            <line x1="714" y1="341" x2="746" y2="341" stroke="#7ab8f5" stroke-width="1.5" stroke-dasharray="4 3" marker-start="url(#arch-arr-info)" marker-end="url(#arch-arr-info)"/>
+          </svg>
+        </div>
+      </div>
+      <figcaption>
+        <span lang="de"><strong>Vier stabile Schnittstellen:</strong> Dateiformat (<code>docs/FORMAT.md</code>), öffentliche API von <code>lern-core</code>, MCP-Werkzeuge (<code>lern-mcp</code>) und Applet-Protokoll.</span>
+        <span lang="en"><strong>Four stable boundaries:</strong> vault file format (<code>docs/FORMAT.md</code>), public <code>lern-core</code> API, MCP tools (<code>lern-mcp</code>), and applet protocol.</span>
+      </figcaption>
+    </figure>
+
+    <div class="cols-3 arch-cards">
+      <article class="card">
+        <h3><span lang="de">Code vor KI</span><span lang="en">Code before AI</span></h3>
+        <p>
+          <span lang="de">No-Spoiler-Zustandsautomat in Rust (<code>lern-core</code>): FSRS-6-Planung, Hinweis-Leiter, mathematische Schrittprüfung (inkl. symbolischer SymPy-Anbindung), Index und Kontextfilter laufen deterministisch im Code. Die KI erhält geprüfte Zustände und erklärt nur – die Lösung bleibt bis zum eigenen Versuch gesperrt.</span>
+          <span lang="en">Deterministic no-spoiler state machine in Rust (<code>lern-core</code>): FSRS-6 scheduling, hint-ladder locks, math step checks (incl. symbolic SymPy bridge), indexing, and context filtering run in code. The model sees verified state and focuses on teaching — solutions stay locked until you try.</span>
+        </p>
+      </article>
+
+      <article class="card">
+        <h3><span lang="de">Event-Sourced FSRS &amp; Vault</span><span lang="en">Event-Sourced FSRS &amp; Vault</span></h3>
+        <p>
+          <span lang="de">Jedes Objekt trägt eine ULID in lesbarem Markdown/JSONL, atomar geschrieben (<code>write_atomic</code>). Wiederholungen und Fortschritt landen in gerätespezifischen Append-Only-Logs; FSRS-6-Intervalle und Lernstand werden stets deterministisch berechnet. Sync läuft über Git oder Sync-v2 (S3/R2, WebDAV, optional E2E).</span>
+          <span lang="en">Every object carries a ULID in plain Markdown/JSONL written atomically (<code>write_atomic</code>). Reviews and progress append to per-device JSONL logs; FSRS-6 intervals and mastery are always derived deterministically. Sync uses Git or Sync-v2 (S3/R2, WebDAV, optional E2E).</span>
+        </p>
+      </article>
+
+      <article class="card">
+        <h3><span lang="de">Cortex &amp; Live-Assembler</span><span lang="en">Cortex &amp; Live-Assembler</span></h3>
+        <p>
+          <span lang="de">6 Schichten (<code>G1</code>–<code>G6</code>) trennen feste Grundregeln (<code>G1</code>) von Stil, Fach-Regeln und Logs. Der Live-Assembler (&lt;&thinsp;3.000 Tokens) und Top-3-Router über 21 Kachel-Vorlagen sitzen in <code>app/src/gehirn/werkstatt/</code>; Rust berechnet <code>gehirnbild</code> mit 3.000-Zeichen-Deckel in <code>lern-core</code>, und <code>kachel_routing</code>/<code>kacheln</code> sowie <code>ace</code>-Bausteine stehen zur Live-Anbindung bereit.</span>
+          <span lang="en">6 layers (<code>G1</code>–<code>G6</code>) separate locked invariants (<code>G1</code>) from style, subject rules, and logs. The Live-Assembler (&lt;&thinsp;3,000 tokens) and Top-3 router over 21 tile templates live in <code>app/src/gehirn/werkstatt/</code>; Rust builds <code>gehirnbild</code> capped at 3,000 chars in <code>lern-core</code>, with tested <code>kachel_routing</code>/<code>kacheln</code> and <code>ace</code> building blocks ready to wire live.</span>
+        </p>
+      </article>
+
+      <article class="card">
+        <h3><span lang="de">Multi-Provider, Fallback &amp; lokales Whisper</span><span lang="en">Multi-Provider, Fallback &amp; Local Whisper</span></h3>
+        <p>
+          <span lang="de"><code>lern-ki-http</code> bündelt Anthropic, OpenAI und Google Gemini über HTTP/2-Pools mit Fallback-Kette (standardmäßig Abos vor bezahlten APIs), Fail-Closed-Kostenschutz und aufgabenabhängiger Denkstufe. <code>lern-sprache</code> kapselt Whisper (<code>candle</code>), Audio und VAD sauber außerhalb von <code>lern-core</code> (optional Gemini Transcribe mit lokalem Rückfall).</span>
+          <span lang="en"><code>lern-ki-http</code> wraps Anthropic, OpenAI, and Google Gemini over HTTP/2 pools with fallback chains (subscriptions before paid APIs by default), fail-closed cost guards, and task-adaptive reasoning effort. <code>lern-sprache</code> keeps Whisper (<code>candle</code>), audio, and VAD decoupled from <code>lern-core</code> (optional Gemini Transcribe with local fallback).</span>
+        </p>
+      </article>
+
+      <article class="card">
+        <h3><span lang="de">Gleichrangiger MCP-Server</span><span lang="en">Equal-Rights MCP Server</span></h3>
+        <p>
+          <span lang="de">Externe MCP-Clients wie Claude nutzen über <code>lern-mcp</code> exakt dieselben <code>lern-core</code>-Funktionen, Prüfregeln und atomaren Schreibpfade wie Desktop-App und <code>lern-cli</code>. Jede Korrektur und jede Invariante gilt damit sofort überall – ohne zweites Regelwerk.</span>
+          <span lang="en">External MCP clients such as Claude call the exact same <code>lern-core</code> functions, validation rules, and atomic writers via <code>lern-mcp</code> as the desktop app and <code>lern-cli</code>. Fixes and invariants apply everywhere at once — with no duplicate rules.</span>
+        </p>
+      </article>
+
+      <article class="card">
+        <h3><span lang="de">Automatisierte Verifikation</span><span lang="en">Automated Verification</span></h3>
+        <p>
+          <span lang="de">Jeder PR läuft durch <code>cargo fmt</code>, <code>clippy -D warnings</code>, 3.400+ Rust-Tests, generierte TypeScript-Typen (<code>ts-rs</code>), 4.000+ Vitest-Tests, KaTeX-Prüfung, CSS-Design-Token-Wächter, Applet-Sandbox-Selbsttest und WebDriver-UI-Geometrie unter Xvfb. LaTeX läuft isoliert unter <code>.lern/tex-build/</code> (ohne Shell-Escape).</span>
+          <span lang="en">Every PR runs <code>cargo fmt</code>, <code>clippy -D warnings</code>, 3,400+ Rust tests, generated TypeScript types (<code>ts-rs</code>), 4,000+ Vitest tests, KaTeX validation, a design-token CSS guard, an applet sandbox self-test, and WebDriver UI-geometry checks under Xvfb. LaTeX builds stay isolated under <code>.lern/tex-build/</code> (no shell-escape).</span>
+        </p>
+      </article>
+    </div>
+
+    <div class="arch-meta">
+      <a href="https://github.com/Oisela/brainfog"><span lang="de">Quellcode auf GitHub</span><span lang="en">Source code on GitHub</span> →</a>
+      <a href="https://github.com/Oisela/brainfog/blob/main/docs/ARCHITEKTUR.md">docs/ARCHITEKTUR.md</a>
+      <a href="https://github.com/Oisela/brainfog/blob/main/docs/FORMAT.md">docs/FORMAT.md</a>
+      <a href="https://github.com/Oisela/brainfog/tree/main/crates/lern-core">crates/lern-core</a>
+      <a href="https://github.com/Oisela/brainfog/releases/latest"><span lang="de">Aktuelle Releases</span><span lang="en">Latest releases</span></a>
+    </div>
+  </section>
+
   <section id="warum">
     <div class="sec-head">
       <span class="sec-line" aria-hidden="true"></span>
@@ -898,7 +1184,7 @@ footer a:hover { color: var(--accent); }
         <h3><span lang="de">Geht heute</span><span lang="en">Works today</span></h3>
         <ul class="list">
           <li><span lang="de">Geführter Live-Tutor, Lösung erst nach Versuch</span><span lang="en">Guided live tutor, solution locked until attempt</span></li>
-          <li><span lang="de">Whiteboard, Kacheln &amp; LaTeX/Schreib-Coach</span><span lang="en">Whiteboard, tiles &amp; LaTeX writing coach</span></li>
+          <li><span lang="de">Whiteboard, Kacheln &amp; Markdown-Notizen (LaTeX-Runner)</span><span lang="en">Whiteboard, tiles &amp; Markdown notes (LaTeX runner)</span></li>
           <li><span lang="de">FSRS-Wiederholen &amp; append-only Logs</span><span lang="en">FSRS review &amp; append-only logs</span></li>
           <li><span lang="de">PDF-/Web-Kacheln, Notizen &amp; MCP-Server</span><span lang="en">PDF / web tiles, notes &amp; MCP server</span></li>
           <li><span lang="de">Lokaler Vault mit optionalem Git-Sync</span><span lang="en">Local vault with optional Git sync</span></li>
@@ -907,8 +1193,10 @@ footer a:hover { color: var(--accent); }
       <div class="card plan">
         <h3><span lang="de">In Arbeit &amp; Entwurf</span><span lang="en">In progress &amp; design</span></h3>
         <ul class="list">
+          <li><span lang="de">Overleaf-LaTeX-Split-PDF-UI &amp; SyncTeX (auf <code>main</code> / nächstes Release)</span><span lang="en">Overleaf-style LaTeX split-PDF UI &amp; SyncTeX (on <code>main</code> / next release)</span></li>
+          <li><span lang="de">Mündlicher Prüfungsmodus &amp; Altprüfungs-Timer (auf <code>main</code> / nächstes Release)</span><span lang="en">Oral exam mode &amp; past-exam timer (on <code>main</code> / next release)</span></li>
           <li><span lang="de">3D-Gehirn-Ansicht am echten Tutor anbinden</span><span lang="en">Wire 3D brain view to the live tutor</span></li>
-          <li><span lang="de">21 Kachel-Muster mit Top-3-Router</span><span lang="en">21 tile patterns with top-three router</span></li>
+          <li><span lang="de">Top-3-Routing &amp; ACE-Bausteine in Rust live anbinden</span><span lang="en">Wire Rust Top-3 routing &amp; ACE building blocks live</span></li>
           <li><span lang="de">A/B-Training für deinen Erklärstil</span><span lang="en">A/B training for your explanation style</span></li>
           <li><span lang="de">Hintergrund-Prüfung mit 1-Klick-Undo</span><span lang="en">Background reviewer with one-click undo</span></li>
         </ul>
