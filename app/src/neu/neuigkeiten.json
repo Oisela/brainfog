@@ -1,4 +1,62 @@
 {
+  "0.8.48": [
+    {
+      "id": "update-nahtlosigkeit-0848",
+      "titel": "Update-Nahtlosigkeit: exakt am gleichen Arbeitsort weitermachen",
+      "satz": "Nach einem Update oder Neustart öffnet Brainfog wieder genau dort, wo du aufgehört hast — samt aktiver Ansicht, Whiteboard-Ausschnitt (Pan/Zoom), geöffneter Datei, Notiz oder PDF-Seite, laufender Lektion/Übung und Tutor-Seitenleiste inklusive Entwurf; das Was-ist-neu-Popup erscheint dabei auch über einer wiederhergestellten Dateien-Ansicht.",
+      "ziel": "heute",
+      "probier": "Öffne ein Whiteboard oder eine PDF-Seite, starte die App neu und prüfe, ob du direkt an derselben Stelle weiterarbeitest."
+    },
+    {
+      "id": "randkommentare-markdown-0848",
+      "titel": "Randkommentare im Google-Docs-Stil für Markdown & Notizen",
+      "satz": "In Markdown-Dateien und Notizen kannst du jetzt schwebende Randkommentare direkt am Text anlegen und per Klick synchron mit der Stelle ansehen — per AltGr-sicherem Kürzel Alt+C, mit automatischem Einklappen bei schmalen Fenstern (<= 900 px) und rückwärtskompatibler Speicherung.",
+      "ziel": "dateien",
+      "probier": "Öffne eine Markdown-Datei oder Notiz, markiere eine Textstelle und drücke Alt+C für einen Randkommentar."
+    },
+    {
+      "id": "schreib-coach-whiteboard-0848",
+      "titel": "Schreib-Coach direkt auf dem Whiteboard & in Markdown-Kacheln",
+      "satz": "Sobald eine Markdown-Kachel auf einem Whiteboard liegt, erscheint ein kompakter Schreib-Coach-Schalter in der Steuerleiste — inklusive gemerktem Zustand pro Brett, „Korrigieren“-Knopf in der Kachel-Leiste und sauberem Schutz im Lese-Modus.",
+      "ziel": "tutor",
+      "probier": "Lege eine Markdown-Kachel auf ein Whiteboard und schalte den Schreib-Coach in der Steuerleiste ein."
+    },
+    {
+      "id": "whiteboard-dateien-tempo-0848",
+      "titel": "Sofortige Kachel-Anlage, schnelle Suche & LRU-Datei-Cache",
+      "satz": "Neue Whiteboard-Kacheln erscheinen optimistisch im selben Frame und speichern im Hintergrund (mit sauberem Rücknehmen bei Fehler oder Rückgängig); die Markdown-Suche nutzt jetzt einen O(log N)-Index und ein begrenzter LRU-Datei-Cache beschleunigt das erneute Öffnen von Dateien und Notizen.",
+      "ziel": "tutor",
+      "probier": "Lege auf einem Whiteboard schnell mehrere Kacheln hintereinander an und wechsle zügig zwischen Markdown-Dateien."
+    },
+    {
+      "id": "tutor-vision-latenz-fix-0848",
+      "titel": "Behoben: Tutor liest Whiteboard & Bilder schneller und öffnet keine PDFs ungefragt",
+      "satz": "Bei Fragen auf einem offenen Whiteboard lädt der Tutor sichtbare Notiz-, PDF- und Ausschnitt-Kacheln direkt im ersten Zug vorab und hängt Bild-Kacheln (PNG/JPEG/WebP) per Vision an; gleichzeitig wird zeige_pdf nicht mehr ungefragt ausgelöst, solange du nicht ausdrücklich danach fragst.",
+      "ziel": "tutor",
+      "probier": "Stelle dem Tutor eine Frage zu einer sichtbaren Bild- oder PDF-Kachel auf einem aktiven Whiteboard."
+    },
+    {
+      "id": "feedback-antworten-indikator-0848",
+      "titel": "Feedback-Knopf bei neuen Antworten, Abhaken & Direkt nachhaken",
+      "satz": "Sobald eine neue Antwort auf dein Feedback vorliegt, leuchtet der Feedback-Knopf dezent auf (mit Rücksicht auf „Weniger Bewegung“); ganz oben im Feedback-Dialog siehst du den Antworttext und kannst ihn per „Passt (abhaken)“ schließen oder mit „Direkt nachhaken“ weiterschreiben.",
+      "ziel": "bau/feedback",
+      "probier": "Klicke bei markiertem Feedback-Knopf auf das Symbol und prüfe oben im Dialog die neuen Antworten."
+    },
+    {
+      "id": "gemini-helium-0848",
+      "titel": "Gemini Helium (gemini-helium) in KI-Verbindungen auswählbar",
+      "satz": "In den KI-Verbindungen steht dir jetzt das Google-Gemini-Modell Gemini Helium (gemini-helium) mit 1M-Kontext-Metadaten und hinterlegten Token-Preisen zur Auswahl.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Öffne Einstellungen › Verbindungen & MCP und wähle in einer Gemini-Verbindung „gemini-helium“ aus."
+    },
+    {
+      "id": "tutor-app-hilfe-0848",
+      "titel": "Tutor-Werkzeug app_hilfe für Ansichten, Kürzel & Neuerungen",
+      "satz": "Der Tutor kann bei Fragen zur Bedienung jetzt gezielt auf das On-Demand-Werkzeug app_hilfe zurückgreifen, das Ansichten, Tastenkürzel und Neuerungen aus den geteilten App-Daten liest — ohne normale Lern-Züge mit zusätzlichen Tokens zu belasten.",
+      "ziel": "tutor",
+      "probier": "Frag den Tutor nach einem Tastenkürzel, einer Ansicht oder was sich im letzten Update geändert hat."
+    }
+  ],
   "0.8.47": [
     {
       "id": "whiteboard-paket-startkarte-0847",
