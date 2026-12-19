@@ -284,6 +284,22 @@ describe("AufraeumAnsicht", () => {
     expect(wurzel.textContent).toContain("Keine offenen Sortier-Vorschläge");
   });
 
+  it("shows empty folder message after proposal run returns no entries", async () => {
+    const api = makeApi({
+      planErstellen: vi.fn(async () => makePlan({ eintraege: [] })),
+    });
+    await act(async () => {
+      render(<AufraeumAnsicht vault="v1" vaultName="Studium" ordner="Eingang" api={api} />);
+    });
+    expect(wurzel.textContent).toContain("Keine offenen Sortier-Vorschläge");
+
+    await act(async () => {
+      findButton("Vorschlag erstellen")!.click();
+    });
+    expect(wurzel.textContent).toContain("Keine unsortierten Dateien in diesem Ordner.");
+    expect(wurzel.textContent).not.toContain("Keine offenen Sortier-Vorschläge");
+  });
+
   it("passes header switch values when creating a proposal", async () => {
     const api = makeApi();
     await act(async () => {
@@ -291,11 +307,7 @@ describe("AufraeumAnsicht", () => {
     });
 
     const switches = [...wurzel.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
-    expect(switches).toHaveLength(3);
-    // Toggle "Erste Seite von PDFs lesen" on
-    await act(async () => {
-      switches[2].click();
-    });
+    expect(switches).toHaveLength(2);
     // Toggle "Dateinamen säubern" on
     await act(async () => {
       switches[1].click();
@@ -309,7 +321,6 @@ describe("AufraeumAnsicht", () => {
       ordner: "Eingang",
       verschieben: true,
       dateinamenSaeubern: true,
-      pdfErsteSeite: true,
     });
   });
 });

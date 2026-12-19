@@ -52,7 +52,6 @@ export interface PlanOptionen {
   ordner: string;
   verschieben: boolean;
   dateinamenSaeubern: boolean;
-  pdfErsteSeite: boolean;
 }
 
 export interface RegelEingabe {
@@ -73,7 +72,6 @@ export const sortierenApi = {
       ordner: opt.ordner,
       verschieben: opt.verschieben,
       dateinamenSaeubern: opt.dateinamenSaeubern,
-      pdfErsteSeite: opt.pdfErsteSeite,
     }),
   anwenden: (plan: Sortierplan, auswahl: number[]) =>
     invoke<AnwendenErgebnis>("sortieren_anwenden", { plan, auswahl }),

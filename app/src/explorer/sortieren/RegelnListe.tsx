@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNachVerzoegerung } from "../../sync/SyncPopover";
 import { ARTEN } from "../abgleich";
 import { sortierenApi, type SortierRegel, type SortierenApi } from "./api";
 import "./sortieren.css";
@@ -7,20 +8,6 @@ type LadeStand =
   | { art: "laedt" }
   | { art: "fehler"; text: string }
   | { art: "da"; regeln: SortierRegel[] };
-
-/** Delays showing the loading message until `aktiv` has lasted `ms` (D12: > 200 ms). */
-export function useNachVerzoegerung(aktiv: boolean, ms = 200): boolean {
-  const [sichtbar, setSichtbar] = useState(false);
-  useEffect(() => {
-    if (!aktiv) {
-      setSichtbar(false);
-      return;
-    }
-    const timer = setTimeout(() => setSichtbar(true), ms);
-    return () => clearTimeout(timer);
-  }, [aktiv, ms]);
-  return sichtbar;
-}
 
 /** Compact list of active local sorting rules (`sortier_regel`) with delete action. */
 export function RegelnListe({

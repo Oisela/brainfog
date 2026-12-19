@@ -41,14 +41,12 @@ pub(crate) fn dateiname_saeubern(pfad: &str) -> String {
 
 /// Builds and persists a validated sorting plan for `ordner` (empty string = whole Datei-Vault)
 /// from deterministic local rules and optional filename cleanup.
-/// `pdf_erste_seite` is accepted for future AI PDF-first-page analysis (not yet in D1).
 pub(crate) fn plan_erstellen_von(
     v: &Vault,
     vault: Id,
     ordner: &str,
     verschieben: bool,
     dateinamen_saeubern: bool,
-    _pdf_erste_seite: bool,
 ) -> lern_core::Result<Sortierplan> {
     let praefix = if ordner.is_empty() {
         None
@@ -152,20 +150,12 @@ pub async fn sortieren_plan_erstellen(
     ordner: String,
     verschieben: bool,
     dateinamen_saeubern: bool,
-    pdf_erste_seite: bool,
 ) -> Result<Sortierplan, String> {
     let h = app.clone();
     crate::tutor::blockierend(move || {
         let v = aktueller_vault(&h.state::<AppState>())?;
-        plan_erstellen_von(
-            &v,
-            vault,
-            &ordner,
-            verschieben,
-            dateinamen_saeubern,
-            pdf_erste_seite,
-        )
-        .map_err(|e| e.to_string())
+        plan_erstellen_von(&v, vault, &ordner, verschieben, dateinamen_saeubern)
+            .map_err(|e| e.to_string())
     })
     .await
 }
@@ -292,7 +282,7 @@ mod tests {
         };
         sortieren::regel_speichern(&v, &regel).unwrap();
 
-        let plan = plan_erstellen_von(&v, vault, "Eingang", true, true, false).unwrap();
+        let plan = plan_erstellen_von(&v, vault, "Eingang", true, true).unwrap();
         // Other folder is ignored; both "blatt_01__final.pdf" (rule + clean) and "scan_01.pdf" (clean) appear.
         assert!(plan
             .eintraege
@@ -351,13 +341,13 @@ mod tests {
             aktiv: true,
         };
         sortieren::regel_speichern(&v, &regel).unwrap();
-        let erster = plan_erstellen_von(&v, vault, "Eingang", true, false, false).unwrap();
+        let erster = plan_erstellen_von(&v, vault, "Eingang", true, false).unwrap();
         assert_eq!(erster.eintraege.len(), 1);
         assert!(sortieren::plan_lesen(&v).unwrap().is_some());
 
         // Deactivate rule -> empty plan deletes stale `.lern/sortierplan.json`.
         sortieren::regel_aktiv_setzen(&v, vault, regel.id, false).unwrap();
-        let leer = plan_erstellen_von(&v, vault, "Eingang", true, false, false).unwrap();
+        let leer = plan_erstellen_von(&v, vault, "Eingang", true, false).unwrap();
         assert!(leer.eintraege.is_empty());
         assert!(sortieren::plan_lesen(&v).unwrap().is_none());
     }

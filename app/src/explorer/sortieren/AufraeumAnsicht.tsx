@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { Hilfe } from "../../design/Hilfe";
 import { Schalter } from "../../design/Schalter";
 import { hashFuer } from "../../einstellungen/seiten";
+import { useNachVerzoegerung } from "../../sync/SyncPopover";
 import { ARTEN } from "../abgleich";
+import { ordnerVon } from "../baum";
 import {
   sortierenApi,
   type AnwendenErgebnis,
@@ -10,10 +11,10 @@ import {
   type Sortierplan,
   type SortierenApi,
 } from "./api";
-import { RegelnListe, useNachVerzoegerung } from "./RegelnListe";
+import { RegelnListe } from "./RegelnListe";
 import "./sortieren.css";
 
-interface UndoStand {
+export interface UndoStand {
   ergebnis: AnwendenErgebnis;
   vault: string;
   rueckgaengigGemacht: boolean;
@@ -24,11 +25,6 @@ interface RegelEntwurf {
   idx: number;
   muster: string;
 }
-
-const ordnerVon = (pfad: string) => {
-  const i = pfad.lastIndexOf("/");
-  return i >= 0 ? pfad.slice(0, i) : "";
-};
 
 const stammVon = (pfad: string) => {
   const name = pfad.slice(pfad.lastIndexOf("/") + 1);
@@ -51,6 +47,8 @@ export function AufraeumAnsicht({
   vaultName,
   ordner,
   api = sortierenApi,
+  undo: undoProp,
+  onUndoChange,
   onGeaendert,
   onSchliessen,
 }: {
@@ -58,6 +56,9 @@ export function AufraeumAnsicht({
   vaultName: string;
   ordner: string;
   api?: SortierenApi;
+  /** Session-scoped last applied run lifted into Explorer so undo survives closing or switching files. */
+  undo?: UndoStand | null;
+  onUndoChange?: (stand: UndoStand | null) => void;
   /** Called after applying or undoing moves so the Explorer tree refreshes. */
   onGeaendert?: () => void;
   onSchliessen?: () => void;
@@ -69,8 +70,11 @@ export function AufraeumAnsicht({
   const [auswahl, setAuswahl] = useState<Set<number>>(() => new Set());
   const [verschieben, setVerschieben] = useState(true);
   const [dateinamenSaeubern, setDateinamenSaeubern] = useState(false);
-  const [pdfErsteSeite, setPdfErsteSeite] = useState(false);
-  const [undo, setUndo] = useState<UndoStand | null>(null);
+  const [vorschlagGelaufen, setVorschlagGelaufen] = useState(false);
+  const [lokalesUndo, setLokalesUndo] = useState<UndoStand | null>(null);
+  const undoAktuell = undoProp !== undefined ? undoProp : lokalesUndo;
+  const undo = undoAktuell && undoAktuell.vault === vault ? undoAktuell : null;
+  const setUndo = onUndoChange ?? setLokalesUndo;
   const [regelEntwurf, setRegelEntwurf] = useState<RegelEntwurf | null>(null);
   const [regelHinweis, setRegelHinweis] = useState<string | null>(null);
   const [regelnVersion, setRegelnVersion] = useState(0);
@@ -120,8 +124,8 @@ export function AufraeumAnsicht({
         ordner,
         verschieben,
         dateinamenSaeubern,
-        pdfErsteSeite,
       });
+      setVorschlagGelaufen(true);
       uebernehmePlan(neu);
     } catch (e) {
       setFehler(`Vorschlag konnte nicht erstellt werden: ${fehlerText(e)}`);
@@ -141,6 +145,7 @@ export function AufraeumAnsicht({
       setUndo({ ergebnis, vault: plan.vault, rueckgaengigGemacht: false });
       const erledigt = new Set(indizes);
       const rest = plan.eintraege.filter((_, i) => !erledigt.has(i));
+      if (rest.length === 0) setVorschlagGelaufen(false);
       uebernehmePlan(rest.length > 0 ? { ...plan, eintraege: rest } : null);
       setRegelEntwurf(null);
       onGeaendert?.();
@@ -176,6 +181,7 @@ export function AufraeumAnsicht({
     setRegelEntwurf(null);
     try {
       await api.planVerwerfen();
+      setVorschlagGelaufen(false);
       uebernehmePlan(null);
     } catch (e) {
       setFehler(`Plan konnte nicht verworfen werden: ${fehlerText(e)}`);
@@ -260,15 +266,6 @@ export function AufraeumAnsicht({
           <Schalter an={dateinamenSaeubern} disabled={arbeitet} onWechsel={setDateinamenSaeubern}>
             Dateinamen säubern
           </Schalter>
-          <span className="sortieren-option-mit-hilfe">
-            <Schalter an={pdfErsteSeite} disabled={arbeitet} onWechsel={setPdfErsteSeite}>
-              Erste Seite von PDFs lesen
-            </Schalter>
-            <Hilfe
-              name="Erste Seite von PDFs lesen"
-              text="Vorgesehen für PDFs mit nichtssagendem Dateinamen. Derzeit prüft der Vorschlag lokale Sortier-Regeln, Duplikate und optionale Dateinamen-Bereinigung direkt ohne Kosten."
-            />
-          </span>
           <button
             type="button"
             className={hatPlan ? undefined : "primaer"}
@@ -327,9 +324,15 @@ export function AufraeumAnsicht({
       ) : !hatPlan ? (
         <div className="sortieren-leer">
           <p className="gedaempft">
-            Keine offenen Sortier-Vorschläge. Starte oben mit „Vorschlag erstellen“, um{" "}
-            <span className="mono">{bereich}</span> anhand deiner lokalen Regeln und Duplikate zu
-            prüfen.
+            {vorschlagGelaufen ? (
+              "Keine unsortierten Dateien in diesem Ordner."
+            ) : (
+              <>
+                Keine offenen Sortier-Vorschläge. Starte oben mit „Vorschlag erstellen“, um{" "}
+                <span className="mono">{bereich}</span> anhand deiner lokalen Regeln und Duplikate
+                zu prüfen.
+              </>
+            )}
           </p>
         </div>
       ) : (

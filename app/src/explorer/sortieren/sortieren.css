@@ -42,12 +42,6 @@
   min-width: 0;
 }
 
-.sortieren-option-mit-hilfe {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s1);
-}
-
 .sortieren-undo {
   display: flex;
   flex-wrap: wrap;

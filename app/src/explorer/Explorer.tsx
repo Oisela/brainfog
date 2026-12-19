@@ -27,7 +27,7 @@ import { LektionDatei } from "./LektionDatei";
 import { CortexEinrichten } from "./CortexEinrichten";
 import { KontextMenue } from "./KontextMenue";
 import { MdDatei } from "./MdDatei";
-import { AufraeumAnsicht } from "./sortieren/AufraeumAnsicht";
+import { AufraeumAnsicht, type UndoStand } from "./sortieren/AufraeumAnsicht";
 import { latexApi, type VorlageArt } from "../schreiben/latex/api";
 import { LatexArbeitsflaeche } from "../schreiben/latex/LatexArbeitsflaeche";
 import { LatexLeer, LatexNeuDialog } from "../schreiben/latex/LatexNeuDialog";
@@ -207,6 +207,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [latexNeu, setLatexNeu] = useState<Ort | null>(null);
   // D2: the folder currently open in the cleanup view on the right.
   const [aufraeumen, setAufraeumen] = useState<Ort | null>(null);
+  // D2: keep the last applied sorting run here so undo survives opening files or switching folders.
+  const [letzterSortierLauf, setLetzterSortierLauf] = useState<UndoStand | null>(null);
   // The file being renamed in the tree.
   const [umbenannt, setUmbenannt] = useState<string | null>(null);
   // The file dragged inside the tree, and the folder it would land in.
@@ -1080,6 +1082,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           vault={aufraeumen.vault}
           vaultName={vName}
           ordner={aufraeumen.pfad}
+          undo={letzterSortierLauf?.vault === aufraeumen.vault ? letzterSortierLauf : null}
+          onUndoChange={setLetzterSortierLauf}
           onGeaendert={() => void aktualisiereVault(aufraeumen.vault)}
           onSchliessen={() => setAufraeumen(null)}
         />
