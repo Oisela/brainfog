@@ -584,12 +584,53 @@ where
     F: FnMut(usize, &SprecherTurn) -> Fut,
     Fut: std::future::Future<Output = Result<TurnAudio, String>>,
 {
-    pruefe_slug(&folge.slug).map_err(|e| e.to_string())?;
+    let slug = folge.slug.clone();
+    let titel = folge.titel.clone();
+    let kapitel_gesamt = folge.kapitel.len();
+    let setze_fehler_oder_abbruch =
+        |kapitel_fertig: usize, meldung: &str, err: String, kosten_usd: f64| -> String {
+            let abgebrochen = abbruch.load(Ordering::Relaxed);
+            setze_stand_wenn_aktiv(
+                &stand,
+                &aktiv_abbruch,
+                &abbruch,
+                PodcastJobStand {
+                    status: if abgebrochen {
+                        PodcastJobStatus::Abgebrochen
+                    } else {
+                        PodcastJobStatus::Fehler
+                    },
+                    fach: fach.into(),
+                    slug: slug.clone(),
+                    titel: titel.clone(),
+                    kapitel_fertig,
+                    kapitel_gesamt,
+                    meldung: if abgebrochen {
+                        "Vertonung abgebrochen.".into()
+                    } else {
+                        meldung.into()
+                    },
+                    fehler: if abgebrochen { None } else { Some(err.clone()) },
+                    kosten_usd,
+                },
+            );
+            err
+        };
+
+    pruefe_slug(&folge.slug).map_err(|e| {
+        setze_fehler_oder_abbruch(0, "Vertonung fehlgeschlagen.", e.to_string(), 0.0)
+    })?;
     // Persist script first so it stays readable even if synthesis fails or is cancelled.
-    speichere_folge(basis, &folge).map_err(|e| e.to_string())?;
+    speichere_folge(basis, &folge).map_err(|e| {
+        setze_fehler_oder_abbruch(
+            0,
+            "Skript konnte nicht gespeichert werden.",
+            e.to_string(),
+            0.0,
+        )
+    })?;
 
     let stimmen_plan = stimmen_index_fuer_turns(folge.format, &folge.kapitel);
-    let kapitel_gesamt = folge.kapitel.len();
     let mut gesamt_kosten = 0.0f64;
     let mut turn_chunks = Vec::new();
     let mut sample_rate = STANDARD_SAMPLE_RATE;
@@ -753,13 +794,28 @@ where
     })?;
 
     let audio_datei = format!("{}.wav", folge.slug);
-    let audio_pfad = folge_audio_pfad(basis, &audio_datei)?;
-    lern_core::atomic::write_atomic(&audio_pfad, &wav)
-        .map_err(|e| format!("Podcast-Audio konnte nicht gespeichert werden: {e}"))?;
+    let audio_pfad = folge_audio_pfad(basis, &audio_datei).map_err(|e| {
+        setze_fehler_oder_abbruch(kapitel_gesamt, "Audio-Pfad ungültig.", e, gesamt_kosten)
+    })?;
+    lern_core::atomic::write_atomic(&audio_pfad, &wav).map_err(|e| {
+        setze_fehler_oder_abbruch(
+            kapitel_gesamt,
+            "Audio konnte nicht gespeichert werden.",
+            format!("Podcast-Audio konnte nicht gespeichert werden: {e}"),
+            gesamt_kosten,
+        )
+    })?;
 
     folge.audio_datei = Some(audio_datei);
     folge.dauer_s = folge.kapitel.last().map(|k| k.ende_s).unwrap_or(0.0);
-    speichere_folge(basis, &folge).map_err(|e| e.to_string())?;
+    speichere_folge(basis, &folge).map_err(|e| {
+        setze_fehler_oder_abbruch(
+            kapitel_gesamt,
+            "Podcast-Folge konnte nicht gespeichert werden.",
+            e.to_string(),
+            gesamt_kosten,
+        )
+    })?;
 
     setze_stand_wenn_aktiv(
         &stand,
@@ -1528,5 +1584,82 @@ mod tests {
         let aktuell = stand.lock().unwrap().clone().unwrap();
         assert_eq!(aktuell.slug, folge_b.slug);
         assert_eq!(aktuell.status, PodcastJobStatus::Laeuft);
+    }
+
+    #[tokio::test]
+    async fn synthetisiere_folge_mit_sets_fehler_status_on_write_and_slug_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let basis = podcast_basis_ordner(dir.path(), "optik").unwrap();
+        let folge = entwurf_lokal(
+            &auftrag(PodcastFormat::Briefing),
+            &[QuellInhalt {
+                titel: "Schreibfehler".into(),
+                text: "Text".into(),
+            }],
+        );
+        let laeuft = |slug: &str| PodcastJobStand {
+            status: PodcastJobStatus::Laeuft,
+            fach: "optik".into(),
+            slug: slug.into(),
+            titel: "Schreibfehler".into(),
+            kapitel_fertig: 0,
+            kapitel_gesamt: 1,
+            meldung: "Vertonung startet …".into(),
+            fehler: None,
+            kosten_usd: 0.0,
+        };
+
+        // 1. Invalid slug fails before synthesis and clears `laeuft`.
+        let mut bad_slug = folge.clone();
+        bad_slug.slug = "../ungueltig".into();
+        let stand = Arc::new(Mutex::new(Some(laeuft(&bad_slug.slug))));
+        let abbruch = Arc::new(AtomicBool::new(false));
+        let aktiv = Arc::new(Mutex::new(Some(abbruch.clone())));
+        let res = synthetisiere_folge_mit(
+            &basis,
+            "optik",
+            bad_slug,
+            abbruch,
+            aktiv,
+            stand.clone(),
+            |_idx, _turn| async { unreachable!("must fail before synthesis") },
+        )
+        .await;
+        assert!(res.is_err());
+        let st = stand.lock().unwrap().clone().unwrap();
+        assert_eq!(st.status, PodcastJobStatus::Fehler);
+        assert!(st.fehler.is_some());
+
+        // 2. Failing WAV write clears `laeuft` and records error details.
+        let audio_blocker = basis.join(ORDNER).join(format!("{}.wav", folge.slug));
+        std::fs::create_dir_all(audio_blocker.join("nicht-leer")).unwrap();
+        let stand = Arc::new(Mutex::new(Some(laeuft(&folge.slug))));
+        let abbruch = Arc::new(AtomicBool::new(false));
+        let aktiv = Arc::new(Mutex::new(Some(abbruch.clone())));
+        let res = synthetisiere_folge_mit(
+            &basis,
+            "optik",
+            folge.clone(),
+            abbruch,
+            aktiv,
+            stand.clone(),
+            |_idx, _turn| async {
+                Ok(TurnAudio {
+                    pcm: pcm_ton(100, 1),
+                    sample_rate: 1_000,
+                    kosten_usd: 0.001,
+                })
+            },
+        )
+        .await;
+        assert!(res.is_err());
+        let st = stand.lock().unwrap().clone().unwrap();
+        assert_eq!(st.status, PodcastJobStatus::Fehler);
+        assert!(st
+            .fehler
+            .as_deref()
+            .unwrap_or("")
+            .contains("konnte nicht gespeichert werden"));
+        assert!((st.kosten_usd - 0.001).abs() < 1e-9);
     }
 }

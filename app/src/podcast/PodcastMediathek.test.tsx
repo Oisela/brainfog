@@ -283,4 +283,105 @@ describe("PodcastMediathek states", () => {
     expect(el.textContent).toContain("Laufende Folge");
     expect(el.textContent).toContain("Vertont Kapitel 2/3");
   });
+
+  it("stays in list view after clicking Zurück zur Liste when opened via startSlug", async () => {
+    vi.mocked(api.podcastFolgenListe).mockResolvedValue([beispielFolge]);
+
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+    await act(async () => {
+      root.render(
+        <PodcastMediathek fachId="optik" fachTitel="Optik" startSlug={beispielFolge.slug} />,
+      );
+    });
+    expect(el.querySelector('[data-testid="podcast-player"]')).toBeTruthy();
+
+    const zurueckBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Zurück zur Liste"),
+    );
+    expect(zurueckBtn).toBeTruthy();
+    await act(async () => {
+      zurueckBtn!.click();
+    });
+    expect(el.querySelector('[data-testid="podcast-mediathek"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="podcast-player"]')).toBeNull();
+  });
+
+  it("leaves generator and shows error when loading finished episode fails", async () => {
+    vi.useFakeTimers();
+    try {
+      const entwurf: PodcastFolge = {
+        ...beispielFolge,
+        slug: "fehler-laden-01",
+        titel: "Ladefehler-Folge",
+        audio_datei: null,
+        kapitel: [
+          {
+            titel: "Kapitel 1",
+            start_s: 0,
+            ende_s: 0,
+            turns: [{ sprecher: "Briefing", text: "Text", start_s: 0, ende_s: 0 }],
+          },
+        ],
+      };
+      vi.mocked(api.podcastFolgenListe).mockResolvedValue([]);
+      vi.mocked(api.podcastSkriptEntwurf).mockResolvedValueOnce({
+        folge: entwurf,
+        vorschau: { zeichen: 4, stille_s: 0, dauer_s: 1, kosten_usd: 0.0001 },
+        hinweis: null,
+      });
+      vi.mocked(api.podcastAudioStarten).mockResolvedValueOnce({
+        status: "laeuft",
+        fach: "optik",
+        slug: "fehler-laden-01",
+        titel: "Ladefehler-Folge",
+        kapitel_fertig: 0,
+        kapitel_gesamt: 1,
+        meldung: "Startet …",
+        fehler: null,
+        kosten_usd: 0,
+      });
+      vi.mocked(api.podcastJobStand).mockResolvedValue({
+        status: "fertig",
+        fach: "optik",
+        slug: "fehler-laden-01",
+        titel: "Ladefehler-Folge",
+        kapitel_fertig: 1,
+        kapitel_gesamt: 1,
+        meldung: "Fertig.",
+        fehler: null,
+        kosten_usd: 0.001,
+      });
+      vi.mocked(api.podcastFolgeLaden).mockRejectedValueOnce(new Error("Datei fehlt"));
+
+      await render();
+      const neuerBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Neuer Podcast"),
+      );
+      await act(async () => {
+        neuerBtn!.click();
+      });
+      const skriptBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Skript erstellen"),
+      );
+      await act(async () => {
+        skriptBtn!.click();
+      });
+      const audioBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Audio jetzt erzeugen"),
+      );
+      await act(async () => {
+        audioBtn!.click();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(700);
+      });
+
+      expect(el.querySelector('[data-testid="podcast-mediathek"]')).toBeTruthy();
+      expect(el.querySelector('[role="alert"]')?.textContent).toContain("Datei fehlt");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

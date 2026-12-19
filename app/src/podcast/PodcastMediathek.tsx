@@ -37,6 +37,7 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
   const [job, setJob] = useState<PodcastJobStand | null>(null);
   const [sicherLoeschen, setSicherLoeschen] = useState<string | null>(null);
   const aktivRef = useRef(true);
+  const verbrauchtStartSlugRef = useRef<string | null>(null);
 
   const laden = useCallback(async () => {
     setLaedt(true);
@@ -48,7 +49,10 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
       const liste = await podcastFolgenListe(fachId);
       if (!aktivRef.current) return;
       setFolgen(liste);
-      if (startSlug) {
+      const startKey = startSlug ? `${fachId}:${startSlug}` : null;
+      if (startKey && verbrauchtStartSlugRef.current !== startKey) {
+        // Consume each (fachId, startSlug) once so later reloads stay in list/generator view.
+        verbrauchtStartSlugRef.current = startKey;
         const ziel = liste.find((f) => f.slug === startSlug);
         if (ziel) {
           const pfad = await podcastAudioPfad(fachId, ziel.slug).catch(() => null);
@@ -57,6 +61,8 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
           setOffeneUrl(pfad ? convertFileSrc(pfad) : null);
           setModus("player");
         }
+      } else if (!startKey) {
+        verbrauchtStartSlugRef.current = null;
       }
     } catch (e) {
       if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));
@@ -104,7 +110,10 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
       try {
         ziel = await podcastFolgeLaden(fachId, folge.slug);
       } catch (e) {
-        if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));
+        if (aktivRef.current) {
+          setFehler(e instanceof Error ? e.message : String(e));
+          setModus("liste");
+        }
         return;
       }
     }
