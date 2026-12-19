@@ -3,7 +3,21 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import ansichtenDaten from "./ansichten.json";
 import kuerzelDaten from "./kuerzel.json";
-import { aktionFuer, istAltGr, istMarkeTaste, istTutorTaste, istZeigenTaste, verlaufSchritt, wendeAn, ZIFFERN, type ShellZustand, type Taste } from "./tastatur";
+import {
+  aktionFuer,
+  istAltGr,
+  istLiveBlickMikroTaste,
+  istLiveBlickSchauTaste,
+  istLiveBlickStartTaste,
+  istMarkeTaste,
+  istTutorTaste,
+  istZeigenTaste,
+  verlaufSchritt,
+  wendeAn,
+  ZIFFERN,
+  type ShellZustand,
+  type Taste,
+} from "./tastatur";
 
 function taste(key: string, mods: Partial<Taste> = {}): Taste {
   return { key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods };
@@ -20,6 +34,40 @@ describe("aktionFuer", () => {
     expect(istMarkeTaste(taste("k", { altKey: true, ctrlKey: true }))).toBe(false);
     expect(istMarkeTaste(taste("k"))).toBe(false);
   });
+  it("recognizes Ctrl+Alt+B, Ctrl+Alt+S, and Ctrl+Alt+M for Live-Blick without catching AltGraph special chars", () => {
+    expect(istLiveBlickStartTaste(taste("b", { ctrlKey: true, altKey: true }))).toBe(true);
+    expect(istLiveBlickStartTaste(taste("B", { ctrlKey: true, altKey: true }))).toBe(true);
+    expect(istLiveBlickStartTaste(taste("b", { ctrlKey: true }))).toBe(false);
+    expect(istLiveBlickStartTaste(taste("b", { ctrlKey: true, altKey: true, shiftKey: true }))).toBe(false);
+    expect(istLiveBlickSchauTaste(taste("s", { ctrlKey: true, altKey: true }))).toBe(true);
+    expect(istLiveBlickSchauTaste(taste("S", { ctrlKey: true, altKey: true }))).toBe(true);
+    expect(istLiveBlickSchauTaste(taste("s", { altKey: true }))).toBe(false);
+    expect(istLiveBlickSchauTaste(taste("ſ", { ctrlKey: true, altKey: true }))).toBe(false);
+    expect(istLiveBlickSchauTaste(taste("@", { ctrlKey: true, altKey: true }))).toBe(false);
+    expect(istLiveBlickMikroTaste(taste("m", { ctrlKey: true, altKey: true }))).toBe(true);
+    expect(istLiveBlickMikroTaste(taste("M", { ctrlKey: true, altKey: true }))).toBe(true);
+    expect(istLiveBlickMikroTaste(taste("m", { ctrlKey: true }))).toBe(false);
+    expect(istLiveBlickMikroTaste(taste("µ", { ctrlKey: true, altKey: true }))).toBe(false);
+    expect(
+      istLiveBlickStartTaste({
+        ...taste("b", { ctrlKey: true }),
+        getModifierState: (m: string) => m === "AltGraph",
+      }),
+    ).toBe(false);
+    expect(
+      istLiveBlickSchauTaste({
+        ...taste("s", { ctrlKey: true }),
+        getModifierState: (m: string) => m === "AltGraph",
+      }),
+    ).toBe(false);
+    expect(
+      istLiveBlickMikroTaste({
+        ...taste("m", { ctrlKey: true }),
+        getModifierState: (m: string) => m === "AltGraph",
+      }),
+    ).toBe(false);
+  });
+
   it("recognizes Alt+T as the tutor shortcut", () => {
     expect(istTutorTaste(taste("t", { altKey: true }))).toBe(true);
     expect(istTutorTaste(taste("T", { altKey: true }))).toBe(true);

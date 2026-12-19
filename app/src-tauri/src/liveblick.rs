@@ -14,7 +14,8 @@ use lern_core::blick::{
 use lern_core::handschrift::{self, Blick, MAX_BYTES};
 use lern_core::Vault;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Emitter, Manager, State};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::tutor::blockierend;
 use crate::{aktueller_vault, bearbeiten_err, AppState};
@@ -332,6 +333,115 @@ pub async fn liveblick_schauen(state: State<'_, AppState>) -> Result<Blickbild, 
     blockierend(move || schauen(&mut sitzung(), v.as_ref())).await
 }
 
+struct FensterZiel {
+    label: &'static str,
+    url: &'static str,
+    titel: &'static str,
+    groesse: (f64, f64),
+    min: (f64, f64),
+    oben: bool,
+}
+
+fn fenster_ziel(art: &str) -> Result<FensterZiel, String> {
+    match art {
+        "liveblick" => Ok(FensterZiel {
+            label: "liveblick",
+            url: "index.html#liveblick",
+            titel: "Brainfog — Live-Blick",
+            groesse: (420.0, 460.0),
+            min: (320.0, 140.0),
+            oben: true,
+        }),
+        "schreibblatt" => Ok(FensterZiel {
+            label: "schreibblatt",
+            url: "index.html#schreibblatt",
+            titel: "Brainfog — Schreibblatt",
+            groesse: (760.0, 960.0),
+            min: (420.0, 480.0),
+            oben: false,
+        }),
+        _ => Err("Unbekanntes Live-Blick-Fenster.".into()),
+    }
+}
+
+/// Event emitted to the `"main"` window when a global Live-Blick shortcut fires.
+pub const KUERZEL_EVENT: &str = "liveblick-kuerzel";
+
+/// Maps an exact `Ctrl+Alt+<B|S|M>` shortcut to its Live-Blick action.
+pub fn kuerzel_aktion(shortcut: &Shortcut) -> Option<&'static str> {
+    if shortcut.mods != (Modifiers::CONTROL | Modifiers::ALT) {
+        return None;
+    }
+    match shortcut.key {
+        Code::KeyB => Some("start"),
+        Code::KeyS => Some("schauen"),
+        Code::KeyM => Some("mikro"),
+        _ => None,
+    }
+}
+
+/// Registers the OS-global Live-Blick shortcuts (`Strg+Alt+B/S/M`) on a best-effort basis so
+/// startup never fails on headless CI, pure Wayland, or when another app already owns a combo.
+pub fn kuerzel_einrichten(app: &tauri::AppHandle) {
+    // shortcut: tauri-plugin-global-shortcut covers X11/Windows/macOS; native Wayland
+    // GlobalShortcuts portal (ashpd) is not linked yet, so pure-Wayland sessions fall back to
+    // the floating window buttons and keydown handlers.
+    let plugin = tauri_plugin_global_shortcut::Builder::new()
+        .with_handler(|app, shortcut, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            let Some(aktion) = kuerzel_aktion(shortcut) else {
+                return;
+            };
+            let haupt_zeigen = aktion == "start" && sitzung().is_none();
+            if haupt_zeigen {
+                if let Some(fenster) = app.get_webview_window("main") {
+                    let _ = fenster.show();
+                    let _ = fenster.unminimize();
+                    let _ = fenster.set_focus();
+                }
+            }
+            let _ = app.emit_to("main", KUERZEL_EVENT, aktion);
+        })
+        .build();
+    if let Err(e) = app.plugin(plugin) {
+        eprintln!("liveblick: globale Kürzel nicht verfügbar: {e}");
+        return;
+    }
+    let mods = Some(Modifiers::CONTROL | Modifiers::ALT);
+    for code in [Code::KeyB, Code::KeyS, Code::KeyM] {
+        let sc = Shortcut::new(mods, code);
+        if let Err(e) = app.global_shortcut().register(sc) {
+            eprintln!("liveblick: Kürzel {sc} nicht registriert: {e}");
+        }
+    }
+}
+
+/// Opens (or focuses) the detached Live-Blick (`"liveblick"`) or Schreibblatt (`"schreibblatt"`) window.
+#[tauri::command]
+pub async fn liveblick_fenster_oeffnen(app: tauri::AppHandle, art: String) -> Result<(), String> {
+    let z = fenster_ziel(art.as_str())?;
+    if let Some(fenster) = app.get_webview_window(z.label) {
+        let _ = fenster.show();
+        let _ = fenster.unminimize();
+        let _ = fenster.set_focus();
+        return Ok(());
+    }
+    let mut builder =
+        tauri::WebviewWindowBuilder::new(&app, z.label, tauri::WebviewUrl::App(z.url.into()))
+            .title(z.titel)
+            .inner_size(z.groesse.0, z.groesse.1)
+            .min_inner_size(z.min.0, z.min.1);
+    if z.oben {
+        builder = builder.always_on_top(true);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("{} öffnen: {e}", z.titel))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,5 +581,55 @@ mod tests {
         assert!(b.png_base64.is_some());
         let leer = schauen(&mut s, Some(&vault)).unwrap();
         assert!(leer.png_base64.is_none(), "{}", leer.zeile);
+    }
+
+    #[test]
+    fn fenster_ziel_accepts_only_liveblick_and_schreibblatt() {
+        let lb = fenster_ziel("liveblick").unwrap();
+        assert_eq!(lb.label, "liveblick");
+        assert_eq!(lb.url, "index.html#liveblick");
+        assert!(lb.oben, "floating strip should stay on top");
+
+        let sb = fenster_ziel("schreibblatt").unwrap();
+        assert_eq!(sb.label, "schreibblatt");
+        assert_eq!(sb.url, "index.html#schreibblatt");
+        assert!(!sb.oben, "writing sheet should not force always-on-top");
+
+        assert!(fenster_ziel("kamera").is_err());
+        assert!(fenster_ziel("main").is_err());
+        assert!(fenster_ziel("../evil").is_err());
+    }
+
+    #[test]
+    fn global_shortcut_mapping_handles_only_exact_liveblick_combos() {
+        let ca = Some(Modifiers::CONTROL | Modifiers::ALT);
+        assert_eq!(
+            kuerzel_aktion(&Shortcut::new(ca, Code::KeyB)),
+            Some("start")
+        );
+        assert_eq!(
+            kuerzel_aktion(&Shortcut::new(ca, Code::KeyS)),
+            Some("schauen")
+        );
+        assert_eq!(
+            kuerzel_aktion(&Shortcut::new(ca, Code::KeyM)),
+            Some("mikro")
+        );
+        assert_eq!(kuerzel_aktion(&Shortcut::new(ca, Code::KeyX)), None);
+        assert_eq!(
+            kuerzel_aktion(&Shortcut::new(Some(Modifiers::CONTROL), Code::KeyB)),
+            None
+        );
+        assert_eq!(
+            kuerzel_aktion(&Shortcut::new(
+                Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT),
+                Code::KeyS
+            )),
+            None
+        );
+        assert_eq!(
+            kuerzel_aktion(&Shortcut::new(Some(Modifiers::ALT), Code::KeyM)),
+            None
+        );
     }
 }

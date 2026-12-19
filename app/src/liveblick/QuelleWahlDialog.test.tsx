@@ -58,4 +58,12 @@ describe("QuelleWahlDialog", () => {
     await act(async () => knopf("Schreibblatt nutzen").click());
     expect(waehlen).toHaveBeenCalledWith("blatt");
   });
+
+  it("marks the saved default source when standardQuelle is given", async () => {
+    await act(async () =>
+      root.render(<QuelleWahlDialog quellen={QUELLEN} standardQuelle="boox" onWaehlen={() => {}} onSchliessen={() => {}} />),
+    );
+    expect(knopf("Boox-Ordner").textContent).toContain("Standard");
+    expect(knopf("Brainfog-Schreibblatt").textContent).not.toContain("Standard");
+  });
 });
