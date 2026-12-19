@@ -1,0 +1,495 @@
+// @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import type { LiveStand, Quelle, QuelleInfo } from "./api";
+import { LIVEBLICK_KANAL_NAME, speichereLiveBlickEinstellungen, type LiveBlickNachricht } from "./einstellungen";
+import { LiveBlickAnschluss, type LiveBlickApi } from "./LiveBlickAnschluss";
+import { LiveBlickFenster } from "./LiveBlickFenster";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function fakeApi(mehr: Partial<LiveBlickApi> = {}): LiveBlickApi {
+  return {
+    quellen: vi.fn<() => Promise<QuelleInfo[]>>(async () => [
+      { quelle: "fenster", verfuegbar: false, hinweis: "Fremde Fenster noch nicht." },
+      { quelle: "bereich", verfuegbar: false, hinweis: "Ausschnitte noch nicht." },
+      { quelle: "blatt", verfuegbar: true, hinweis: null },
+      { quelle: "boox", verfuegbar: true, hinweis: null },
+    ]),
+    starten: vi.fn<(quelle: Quelle) => Promise<LiveStand>>(async (quelle) => ({
+      quelle,
+      status: "still",
+      pausiert: false,
+    })),
+    stoppen: vi.fn(async () => {}),
+    status: vi.fn<() => Promise<LiveStand>>(async () => ({
+      quelle: "boox",
+      status: "still",
+      pausiert: false,
+    })),
+    pause: vi.fn<(pausiert: boolean) => Promise<LiveStand>>(async (pausiert) => ({
+      quelle: "boox",
+      status: pausiert ? "pause" : "still",
+      pausiert,
+    })),
+    frame: vi.fn<(pngBase64: string, vertikalDrehen?: boolean) => Promise<LiveStand>>(async () => ({
+      quelle: "blatt",
+      status: "schreibt",
+      pausiert: false,
+    })),
+    schauen: vi.fn(async () => ({ png_base64: "AAAA", zeile: "unterer Bereich" })),
+    fensterOeffnen: vi.fn(async () => {}),
+    ...mehr,
+  };
+}
+
+const knopf = (wurzel: ParentNode, text: string) =>
+  [...wurzel.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent?.trim().includes(text) || b.getAttribute("aria-label") === text,
+  )!;
+
+describe("LiveBlickAnschluss", () => {
+  let el: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    localStorage.clear();
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    el.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps liveblick and schreibblatt windows least-privileged in capabilities/liveblick.json", () => {
+    const cap = JSON.parse(readFileSync("src-tauri/capabilities/liveblick.json", "utf-8")) as {
+      windows: string[];
+      permissions: string[];
+    };
+    expect(cap.windows).toEqual(["liveblick", "schreibblatt"]);
+    expect(cap.permissions).toEqual(["core:default", "core:window:allow-destroy"]);
+  });
+
+  it("polls Boox status at the configured interval and cleans up on pause and unmount", async () => {
+    vi.useFakeTimers();
+    speichereLiveBlickEinstellungen({ standardQuelle: "boox", pauseSekunden: 2 });
+    const api = fakeApi({
+      status: vi
+        .fn()
+        .mockResolvedValueOnce({ quelle: "boox", status: "still", pausiert: false })
+        .mockResolvedValue({ quelle: "boox", status: "neu_bereit", pausiert: false }),
+    });
+    const onBlick = vi.fn();
+    const onQuelleWechsel = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <LiveBlickAnschluss
+          api={api}
+          wahlOffen
+          streifenOffen
+          onWahlOeffnen={() => {}}
+          onWahlSchliessen={() => {}}
+          onQuelleWechsel={onQuelleWechsel}
+          onBlick={onBlick}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain("Boox-Ordner");
+    expect(document.body.textContent).toContain("Standard");
+
+    await act(async () => {
+      knopf(document.body, "Boox-Ordner").click();
+      await Promise.resolve();
+    });
+    expect(api.starten).toHaveBeenCalledWith("boox");
+    expect(onQuelleWechsel).toHaveBeenCalledWith("boox");
+
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+    expect(api.status).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+    expect(api.status).toHaveBeenCalledTimes(2);
+    expect(el.textContent).toContain("Neu bereit");
+
+    // Switching to "Aufmerksam" automatically looks once on neu_bereit.
+    await act(async () => {
+      knopf(el, "Aufmerksam").click();
+      await Promise.resolve();
+    });
+    expect(api.schauen).toHaveBeenCalledTimes(1);
+    expect(onBlick).toHaveBeenCalledWith({
+      pngBase64: "AAAA",
+      zeile: "unterer Bereich",
+      erzwungen: false,
+      quelleTitel: "Boox-Ordner",
+    });
+
+    // Pause stops polling.
+    const callsBeforePause = vi.mocked(api.status).mock.calls.length;
+    await act(async () => {
+      knopf(el, "Pause").click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(6000);
+      await Promise.resolve();
+    });
+    expect(api.status).toHaveBeenCalledTimes(callsBeforePause);
+
+    // Resume restarts polling; unmount clears the interval completely.
+    await act(async () => {
+      knopf(el, "Fortsetzen").click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+    const callsBeforeUnmount = vi.mocked(api.status).mock.calls.length;
+    expect(callsBeforeUnmount).toBeGreaterThan(callsBeforePause);
+
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(el);
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+      await Promise.resolve();
+    });
+    expect(api.status).toHaveBeenCalledTimes(callsBeforeUnmount);
+  });
+
+  it("falls back to inline Schreibblatt when opening the detached window fails and sends stability ticks until neu_bereit", async () => {
+    vi.useFakeTimers();
+    speichereLiveBlickEinstellungen({ standardQuelle: "blatt", pauseSekunden: 2 });
+    const api = fakeApi({
+      fensterOeffnen: vi.fn(async () => {
+        throw new Error("Kein Display");
+      }),
+      frame: vi
+        .fn()
+        .mockResolvedValueOnce({ quelle: "blatt", status: "schreibt", pausiert: false })
+        .mockResolvedValueOnce({ quelle: "blatt", status: "schreibt", pausiert: false })
+        .mockResolvedValueOnce({ quelle: "blatt", status: "neu_bereit", pausiert: false }),
+    });
+
+    await act(async () => {
+      root.render(
+        <LiveBlickAnschluss
+          api={api}
+          wahlOffen
+          streifenOffen
+          onWahlOeffnen={() => {}}
+          onWahlSchliessen={() => {}}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      knopf(document.body, "Brainfog-Schreibblatt").click();
+      await Promise.resolve();
+    });
+    expect(api.fensterOeffnen).toHaveBeenCalledWith("schreibblatt");
+    const canvas = el.querySelector("canvas")!;
+    expect(canvas).not.toBeNull();
+
+    // Draw one stroke: backend returns schreibt, then stability ticks send the same frame twice more.
+    await act(async () => {
+      canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10, pointerId: 1 }));
+      canvas.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 20, clientY: 20, pointerId: 1 }));
+      canvas.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 20, clientY: 20, pointerId: 1 }));
+      await Promise.resolve();
+    });
+    expect(api.frame).toHaveBeenCalledTimes(1);
+    expect(el.textContent).toContain("Schreibt");
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      await Promise.resolve();
+    });
+    expect(api.frame).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      await Promise.resolve();
+    });
+    expect(api.frame).toHaveBeenCalledTimes(3);
+    expect(el.textContent).toContain("Neu bereit");
+
+    // Unmount clears any pending timers without extra calls.
+    await act(async () => root.unmount());
+    root = createRoot(el);
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+      await Promise.resolve();
+    });
+    expect(api.frame).toHaveBeenCalledTimes(3);
+  });
+
+  it("detaches BegleitStreifen to its own window on success and surfaces errors inline on failure", async () => {
+    const onAbgeloest = vi.fn();
+    const api = fakeApi({
+      fensterOeffnen: vi
+        .fn()
+        .mockRejectedValueOnce("Display nicht erreichbar.")
+        .mockResolvedValueOnce(undefined),
+    });
+
+    await act(async () => {
+      root.render(
+        <LiveBlickAnschluss
+          api={api}
+          wahlOffen
+          streifenOffen
+          onWahlOeffnen={() => {}}
+          onWahlSchliessen={() => {}}
+          onAbgeloest={onAbgeloest}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      knopf(document.body, "Boox-Ordner").click();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      knopf(el, "Eigenes Fenster").click();
+      await Promise.resolve();
+    });
+    expect(onAbgeloest).not.toHaveBeenCalled();
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain("Display nicht erreichbar");
+
+    await act(async () => {
+      knopf(el, "Erneut prüfen").click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      knopf(el, "Eigenes Fenster").click();
+      await Promise.resolve();
+    });
+    expect(api.fensterOeffnen).toHaveBeenLastCalledWith("liveblick");
+    expect(onAbgeloest).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens QuelleWahlDialog in LiveBlickFenster, forwards Schreibblatt requests to main, and handles shortcuts (0.9, W2)", async () => {
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "liveblick_status") {
+        return { quelle: null, status: "still", pausiert: false };
+      }
+      if (cmd === "liveblick_quellen") {
+        return [
+          { quelle: "blatt", verfuegbar: true, hinweis: null },
+          { quelle: "boox", verfuegbar: true, hinweis: null },
+        ];
+      }
+      if (cmd === "liveblick_starten") {
+        return { quelle: (args as { quelle: Quelle }).quelle, status: "still", pausiert: false };
+      }
+      if (cmd === "liveblick_schauen") {
+        return { png_base64: "QUJD", zeile: "Mitte" };
+      }
+      if (cmd === "liveblick_stoppen") return null;
+      return null;
+    });
+
+    const empfangen: LiveBlickNachricht[] = [];
+    const beobachter = new BroadcastChannel(LIVEBLICK_KANAL_NAME);
+    beobachter.onmessage = (ev: MessageEvent<LiveBlickNachricht>) => {
+      empfangen.push(ev.data);
+    };
+
+    try {
+      await act(async () => {
+        root.render(<LiveBlickFenster />);
+      });
+      await vi.waitFor(() => {
+        expect(el.textContent).toContain("Keine Live-Quelle aktiv");
+      });
+
+      await act(async () => {
+        knopf(el, "Quelle wählen").click();
+      });
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("Was soll der Tutor sehen?");
+        expect(document.body.textContent).toContain("Brainfog-Schreibblatt");
+      });
+
+      await act(async () => {
+        knopf(document.body, "Brainfog-Schreibblatt").click();
+      });
+      await vi.waitFor(() => {
+        expect(el.textContent).toContain("Sieht: Brainfog-Schreibblatt");
+      });
+      expect(invokeMock).not.toHaveBeenCalledWith("liveblick_fenster_oeffnen", expect.anything());
+      expect(empfangen.some((m) => m.art === "schreibblatt_oeffnen")).toBe(true);
+      expect(empfangen.some((m) => m.art === "status" && m.stand.quelle === "blatt")).toBe(true);
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+      });
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith("liveblick_schauen");
+        expect(empfangen.some((m) => m.art === "blick" && m.pngBase64 === "QUJD")).toBe(true);
+      });
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "m", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+      });
+      await vi.waitFor(() => {
+        expect(empfangen.some((m) => m.art === "mikro")).toBe(true);
+      });
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+      });
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith("liveblick_stoppen");
+        expect(empfangen.some((m) => m.art === "beenden")).toBe(true);
+      });
+    } finally {
+      beobachter.close();
+      invokeMock.mockReset();
+    }
+  });
+
+  it("transfers mode and tutor busy state to detached strip, waits until tutor finishes before auto-looking, and returns ownership on pagehide (0.9, W2)", async () => {
+    const hauptEl = document.createElement("div");
+    const zweitEl = document.createElement("div");
+    document.body.append(hauptEl, zweitEl);
+    const hauptRoot = createRoot(hauptEl);
+    const zweitRoot = createRoot(zweitEl);
+    const sender = new BroadcastChannel(LIVEBLICK_KANAL_NAME);
+
+    const hauptApi = fakeApi();
+    const zweitApi = fakeApi({
+      status: vi.fn(async () => ({ quelle: "boox" as const, status: "neu_bereit" as const, pausiert: false })),
+      schauen: vi.fn(async () => ({ png_base64: "WVlZ", zeile: "unten" })),
+    });
+    const onZurueck = vi.fn();
+
+    try {
+      await act(async () => {
+        hauptRoot.render(
+          <LiveBlickAnschluss
+            api={hauptApi}
+            wahlOffen
+            streifenOffen
+            tutorAktiv
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+            onZurueck={onZurueck}
+          />,
+        );
+      });
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("Boox-Ordner");
+      });
+      await act(async () => {
+        knopf(document.body, "Boox-Ordner").click();
+      });
+      await vi.waitFor(() => {
+        expect(hauptEl.textContent).toContain("Aufmerksam");
+      });
+      await act(async () => {
+        knopf(hauptEl, "Aufmerksam").click();
+      });
+      await act(async () => {
+        hauptRoot.render(
+          <LiveBlickAnschluss
+            api={hauptApi}
+            wahlOffen={false}
+            streifenOffen={false}
+            abgeloest
+            tutorAktiv
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+            onZurueck={onZurueck}
+          />,
+        );
+      });
+
+      await act(async () => {
+        zweitRoot.render(
+          <LiveBlickAnschluss
+            api={zweitApi}
+            eigenesFenster
+            wahlOffen={false}
+            streifenOffen
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+          />,
+        );
+      });
+
+      // Handshake restores "aufmerksam" mode and keeps auto-look paused while the tutor is busy.
+      await vi.waitFor(() => {
+        expect(knopf(zweitEl, "Aufmerksam").getAttribute("aria-pressed")).toBe("true");
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(zweitApi.schauen).not.toHaveBeenCalled();
+
+      // Once the tutor finishes answering, the detached strip auto-looks exactly once.
+      await act(async () => {
+        hauptRoot.render(
+          <LiveBlickAnschluss
+            api={hauptApi}
+            wahlOffen={false}
+            streifenOffen={false}
+            abgeloest
+            tutorAktiv={false}
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+            onZurueck={onZurueck}
+          />,
+        );
+      });
+      await vi.waitFor(() => {
+        expect(zweitApi.schauen).toHaveBeenCalledTimes(1);
+      });
+
+      // Closing the detached window via the system X/pagehide returns ownership to main.
+      await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+      await vi.waitFor(() => {
+        expect(onZurueck).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      sender.close();
+      act(() => {
+        zweitRoot.unmount();
+        hauptRoot.unmount();
+      });
+      zweitEl.remove();
+      hauptEl.remove();
+    }
+  });
+});

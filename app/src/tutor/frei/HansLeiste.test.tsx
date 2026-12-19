@@ -32,7 +32,18 @@ import { uebungApi } from "../../brett/uebung";
 import { leiste } from "../../sprache/LeisteKnoepfe";
 import { tauriAufnahmeApi } from "../../sprache/api";
 
+const tauriEvents = vi.hoisted(() => ({
+  handlers: new Map<string, (ev: { payload: unknown }) => void>(),
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null), convertFileSrc: (pfad: string) => pfad }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (event: string, cb: (ev: { payload: unknown }) => void) => {
+    tauriEvents.handlers.set(event, cb);
+    return () => {
+      tauriEvents.handlers.delete(event);
+    };
+  }),
+}));
 
 const STUNDE: Stunde = {
   weiter: { lektion: "l1", titel: "Brechungsgesetz", schritt: "s4", nummer: 4, schritte: 6, sicher: false },
@@ -2457,6 +2468,256 @@ describe("Hans' bar", () => {
     } finally {
       invokeMock.mockImplementation(async () => null);
       Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: vorher });
+    }
+  });
+
+  it("opens QuelleWahlDialog from the Live-Blick button, toggles BegleitStreifen, handles shortcuts, and forwards BroadcastChannel frames (0.9, W2)", async () => {
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockImplementation(async (cmd, args) => {
+      if (cmd === "liveblick_quellen") {
+        return [
+          { quelle: "fenster", verfuegbar: false, hinweis: "Noch nicht verfügbar." },
+          { quelle: "bereich", verfuegbar: false, hinweis: "Noch nicht verfügbar." },
+          { quelle: "blatt", verfuegbar: true, hinweis: null },
+          { quelle: "boox", verfuegbar: true, hinweis: null },
+        ];
+      }
+      if (cmd === "liveblick_starten") {
+        const q = (args as { quelle: string }).quelle;
+        return { quelle: q, status: "still", pausiert: false };
+      }
+      if (cmd === "liveblick_status") {
+        return { quelle: "boox", status: "neu_bereit", pausiert: false };
+      }
+      if (cmd === "liveblick_schauen") {
+        return { png_base64: "iVBORw0KGgo=", zeile: "unterer Bereich" };
+      }
+      if (cmd === "liveblick_stoppen") return null;
+      return null;
+    });
+
+    try {
+      await zeige();
+      const knopf = box.querySelector<HTMLButtonElement>('[data-testid="hans-liveblick-knopf"]')!;
+      expect(knopf).not.toBeNull();
+      expect(knopf.getAttribute("aria-label")).toContain("Live-Blick");
+      expect(knopf.getAttribute("aria-pressed")).toBe("false");
+
+      // Strg+Alt+B opens QuelleWahlDialog when no source is active.
+      await taste("b", document.body, { ctrlKey: true, altKey: true });
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("Was soll der Tutor sehen?");
+      });
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("Boox-Ordner");
+      });
+
+      const boox = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("Boox-Ordner"),
+      )!;
+      await act(async () => {
+        boox.click();
+      });
+      await vi.waitFor(() => {
+        expect(box.querySelector('[data-testid="hans-liveblick-fach"]')).not.toBeNull();
+      });
+      expect(knopf.getAttribute("aria-pressed")).toBe("true");
+      expect(box.querySelector('[data-testid="liveblick-punkt"]')).not.toBeNull();
+
+      // Clicking the Live-Blick button toggles the strip without stopping the session.
+      await act(async () => knopf.click());
+      expect(box.querySelector('[data-testid="hans-liveblick-fach"]')).toBeNull();
+      expect(knopf.getAttribute("aria-pressed")).toBe("false");
+      await act(async () => knopf.click());
+      expect(box.querySelector('[data-testid="hans-liveblick-fach"]')).not.toBeNull();
+
+      // Strg+Alt+S triggers "Jetzt schauen" and forwards the PNG crop to the tutor.
+      await taste("s", document.body, { ctrlKey: true, altKey: true });
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith("liveblick_schauen");
+        expect(frageSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(frageSpy.mock.calls[0][3]).toEqual([{ medientyp: "image/png", daten: "iVBORw0KGgo=" }]);
+
+      // BroadcastChannel from detached window forwards frames too.
+      const sender = new BroadcastChannel("brainfog-liveblick");
+      try {
+        await act(async () => {
+          sender.postMessage({
+            art: "blick",
+            pngBase64: "QUJD",
+            zeile: "Mitte",
+            erzwungen: true,
+            quelleTitel: "Schreibblatt",
+          });
+        });
+        await vi.waitFor(() => {
+          expect(frageSpy).toHaveBeenCalledTimes(2);
+        });
+        expect(frageSpy.mock.calls[1][3]).toEqual([{ medientyp: "image/png", daten: "QUJD" }]);
+      } finally {
+        sender.close();
+      }
+
+      // Strg+Alt+B stops the active Live-Blick session.
+      await taste("b", document.body, { ctrlKey: true, altKey: true });
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith("liveblick_stoppen");
+        expect(box.querySelector('[data-testid="hans-liveblick-fach"]')).toBeNull();
+      });
+      expect(box.querySelector('[data-testid="liveblick-punkt"]')).toBeNull();
+    } finally {
+      invokeMock.mockImplementation(async () => null);
+    }
+  });
+
+  it("handles Strg+Alt+M, Tauri global shortcut events, channel mikro, and queues non-forced crops while tutor runs (0.9, W2)", async () => {
+    const mikroSpy = vi.spyOn(leiste, "schalteLive").mockResolvedValue(undefined);
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const laeuftSpy = vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
+    const win = window as unknown as { __TAURI_INTERNALS__?: Record<string, never> };
+    win.__TAURI_INTERNALS__ = {};
+    tauriEvents.handlers.clear();
+    const sender = new BroadcastChannel("brainfog-liveblick");
+    const empfangen: unknown[] = [];
+    sender.onmessage = (ev: MessageEvent) => empfangen.push(ev.data);
+
+    try {
+      zustand = { ...LEER, stand: { ...STAND, verlauf: [{ frage: "Q", antwort: "Erste Antwort." }] }, frage: "Q", live: "" };
+      await zeige();
+      await vi.waitFor(() => {
+        expect(tauriEvents.handlers.has("liveblick-kuerzel")).toBe(true);
+      });
+
+      // Global shortcut event "mikro" and BroadcastChannel "mikro" both toggle live voice.
+      await act(async () => {
+        tauriEvents.handlers.get("liveblick-kuerzel")!({ payload: "mikro" });
+      });
+      expect(mikroSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        sender.postMessage({ art: "mikro" });
+      });
+      await vi.waitFor(() => {
+        expect(mikroSpy).toHaveBeenCalledTimes(2);
+      });
+
+      // Keyboard shortcut Strg+Alt+M outside the 150 ms dedupe window toggles live voice too.
+      vi.useFakeTimers();
+      try {
+        vi.advanceTimersByTime(200);
+        await taste("m", document.body, { ctrlKey: true, altKey: true });
+        expect(mikroSpy).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // Non-forced crop arriving while tutor runs is queued, then sent after the finished reply is forwarded.
+      await act(async () => {
+        sender.postMessage({
+          art: "frage",
+          text: "Erste Frage",
+          pngBase64: null,
+          quelleTitel: "Boox-Ordner",
+        });
+      });
+      await vi.waitFor(() => {
+        expect(frageSpy).toHaveBeenCalledTimes(1);
+      });
+      await act(async () => {
+        sender.postMessage({
+          art: "blick",
+          pngBase64: "UVVFVUU=",
+          zeile: "unten",
+          erzwungen: false,
+          quelleTitel: "Boox-Ordner",
+        });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(frageSpy).toHaveBeenCalledTimes(1);
+
+      laeuftSpy.mockReturnValue(false);
+      zustand = { ...LEER, stand: { ...STAND, verlauf: [{ frage: "Erste Frage", antwort: "Erste Antwort." }] }, frage: null, live: null };
+      await zeige();
+      await vi.waitFor(() => {
+        expect(empfangen.some((m) => (m as { art?: string }).art === "antwort")).toBe(true);
+        expect(frageSpy).toHaveBeenCalledTimes(2);
+      });
+      expect(frageSpy.mock.calls[1][3]).toEqual([{ medientyp: "image/png", daten: "UVVFVUU=" }]);
+    } finally {
+      sender.close();
+      delete win.__TAURI_INTERNALS__;
+      tauriEvents.handlers.clear();
+    }
+  });
+
+  it("reports busy while reading a sheet and flushes a queued live crop once blatt moves to vorschau (0.9, W2)", async () => {
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const laeuftSpy = vi.spyOn(freiSteuerung, "laeuft").mockReturnValue(true);
+    const sender = new BroadcastChannel("brainfog-liveblick");
+    const empfangen: { art?: string; laeuft?: boolean }[] = [];
+    sender.onmessage = (ev: MessageEvent) => empfangen.push(ev.data as { art?: string; laeuft?: boolean });
+
+    try {
+      zustand = { ...LEER, stand: STAND, frage: null, live: null, blatt: { art: "liest", name: "uebung.pdf" } };
+      await zeige();
+      await vi.waitFor(() => {
+        expect(empfangen).toContainEqual({ art: "tutor_laeuft", laeuft: true });
+      });
+
+      await act(async () => {
+        sender.postMessage({
+          art: "blick",
+          pngBase64: "QkxBVFQ=",
+          zeile: "oben",
+          erzwungen: false,
+          quelleTitel: "Boox-Ordner",
+        });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(frageSpy).not.toHaveBeenCalled();
+
+      laeuftSpy.mockReturnValue(false);
+      zustand = {
+        ...LEER,
+        stand: STAND,
+        frage: null,
+        live: null,
+        blatt: {
+          art: "vorschau",
+          gelesen: {
+            schluessel: "k1",
+            vorschau: {
+              fach: "optik",
+              titel: "Übung 1",
+              abgabe: null,
+              abgabe_ab: null,
+              teile: [],
+              fehlt: [],
+              bestehend: null,
+              faecher: [],
+              hinweise: [],
+            },
+            kosten_usd: 0,
+            warnungen: [],
+          },
+        },
+      };
+      await zeige();
+      await vi.waitFor(() => {
+        expect(empfangen).toContainEqual({ art: "tutor_laeuft", laeuft: false });
+        expect(frageSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(frageSpy.mock.calls[0][3]).toEqual([{ medientyp: "image/png", daten: "QkxBVFQ=" }]);
+    } finally {
+      sender.close();
+      laeuftSpy.mockRestore();
+      frageSpy.mockRestore();
     }
   });
 });

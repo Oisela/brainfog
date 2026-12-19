@@ -52,6 +52,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-clipboard-manager = "2"
+tauri-plugin-global-shortcut = "2"
 
 # Ends the whole process group of `claude` (abo-motor), so `lern-mcp` goes with it.
 [target.'cfg(unix)'.dependencies]

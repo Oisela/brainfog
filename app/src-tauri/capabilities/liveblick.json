@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "liveblick",
+  "description": "Detached Live-Blick and Schreibblatt windows: core events and closing itself only.",
+  "windows": ["liveblick", "schreibblatt"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-destroy"
+  ]
+}
