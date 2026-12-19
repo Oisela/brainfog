@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { vaultInfo, vaultOpen, type VaultSummary } from "./api";
+import { arbeitsort, schuetzeArbeitsort } from "./arbeitsort/arbeitsort";
 import { Heute } from "./ansichten/Heute";
 import { VaultWahl } from "./ansichten/VaultWahl";
 import { ErsterStart } from "./ansichten/ErsterStart";
@@ -102,6 +103,7 @@ export default function App() {
   const [einlesen, setEinlesen] = useState<EinleseStand | null>(null);
   // Right after the first start the Explorer opens, not Home (v0.5, Erster Start, step 4).
   const [start, setStart] = useState<AnsichtId>("heute");
+  const [istErststart, setIstErststart] = useState(false);
   // Set once the user picks a vault, so a late start result cannot replace that choice.
   const gewaehlt = useRef(false);
   // The start animation plays over the loading app, once per start, unless "Weniger Bewegung" is on.
@@ -118,6 +120,7 @@ export default function App() {
         // empty; the Rust side already holds the new vault (`vault_info`). The two kept over a restart go too.
         loesche(TABS_KEY);
         loesche(ZULETZT_KEY);
+        arbeitsort.loesche();
         location.reload();
         return;
       }
@@ -153,16 +156,25 @@ export default function App() {
   const root = vault?.root;
   useEffect(() => {
     if (!root) return;
+    arbeitsort.setzeVault(root);
+    schuetzeArbeitsort();
     setErsterStart(null);
     // An unreadable memory must not lock the app; the old pages still work.
     dateienApi.vaults().then(
       (v) => {
         const eingerichtet = v.some((d) => d.pfad);
+        if (eingerichtet) {
+          setStart(arbeitsort.startAnsicht("heute"));
+          setIstErststart(false);
+        }
         setErsterStart(eingerichtet ? "nein" : "start");
         // Sync on start; the core leaves the memory out where `sync::auto_sperre` says so.
         if (eingerichtet) void abgleichen(explorerApi, true);
       },
-      () => setErsterStart("nein"),
+      () => {
+        setStart(arbeitsort.startAnsicht("heute"));
+        setErsterStart("nein");
+      },
     );
   }, [root]);
 
@@ -188,6 +200,7 @@ export default function App() {
   function fertig(ids: string[], ok: boolean) {
     fertigClaude(ok);
     setStart("dateien");
+    setIstErststart(true);
     setErsterStart("nein");
     // In the background: the app is usable at once, the band counts up.
     if (ids.length)
@@ -248,7 +261,7 @@ export default function App() {
                 </button>
               </div>
             )}
-            <Shell inhalt={ansichtInhalt} start={start} />
+            <Shell inhalt={ansichtInhalt} start={start} erststart={istErststart} />
           </div>
         )}
       </TestvaultRahmen>

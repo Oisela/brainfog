@@ -805,4 +805,86 @@ describe("Seite Tutor (0.6, A1)", () => {
       vi.mocked(invoke).mockImplementation(vorher);
     }
   });
+
+  it("clears stale lektion when switching to a free board and skips fallback on manual view switch", async () => {
+    const { arbeitsort, ARBEITSORT_RUECKFALL_EVENT } = await import("../arbeitsort/arbeitsort");
+    const rueckfall = vi.fn();
+    window.addEventListener(ARBEITSORT_RUECKFALL_EVENT, rueckfall);
+    try {
+      arbeitsort.loesche();
+      arbeitsort.setzeVault("/v");
+      // 1. Switching from lesson wb-1 to free board wb-2 clears lektion.
+      arbeitsort.aktualisiere({
+        ansicht: "tutor",
+        whiteboard: { id: "wb-1", x: 0, y: 0, k: 1 },
+        lektion: { id: "wb-1", modus: "lektion", schritt: 2 },
+      });
+      arbeitsort.sofortSpeichern();
+      await act(async () => tutorBrett.setze({ art: "brett", brett: "wb-2", titel: "Freies Board" }));
+      arbeitsort.sofortSpeichern();
+      expect(arbeitsort.lese()?.whiteboard?.id).toBe("wb-2");
+      expect(arbeitsort.lese()?.lektion).toBeNull();
+
+      // 2. Starting on Home and later clicking Tutor with a deleted board does not redirect back to Home.
+      arbeitsort.loesche();
+      arbeitsort.setzeVault("/v");
+      arbeitsort.aktualisiere({
+        ansicht: "heute",
+        whiteboard: { id: "geloescht", x: 0, y: 0, k: 1 },
+      });
+      arbeitsort.sofortSpeichern();
+      expect(arbeitsort.startAnsicht("heute")).toBe("heute");
+      act(() => root.unmount());
+      await act(async () => tutorBrett.setze(null));
+      root = createRoot(ziel);
+      await act(async () => root.render(<TutorSeite />));
+      await act(() => vi.waitFor(() => expect(arbeitsort.lese()?.whiteboard).toBeNull()));
+      expect(rueckfall).not.toHaveBeenCalled();
+
+      // 3. Restoring a saved lesson applies its step even though oeffneGespeichertesBrett sets tutorBrett synchronously.
+      const vorher = vi.mocked(invoke).getMockImplementation()!;
+      const kapitelSpy = vi.spyOn(strukturBus, "setzeKapitel");
+      vi.mocked(invoke).mockImplementation(async (befehl, args) => {
+        if (befehl === "whiteboards_liste") {
+          return [{ id: "wb-lek", titel: "Optik", cortex: "Physik", zuletzt: "2026-12-18T12:00:00Z", offen: true }];
+        }
+        if (befehl === "whiteboard_oeffnen") return { id: "wb-lek", titel: "Optik", elemente: [], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+        if (befehl === "tutor_frei_zustand") return { stand: null, frage: null, live: null, zeile: null, hinweis: false, blatt: null, meldung: null };
+        if (befehl === "tutor_lektion_stand") {
+          return {
+            plan: "P1",
+            ablauf: "lektion",
+            schritte: [
+              { titel: "S1", stand: "erledigt", teile: [] },
+              { titel: "S2", stand: "aktuell", teile: [] },
+              { titel: "S3", stand: "offen", teile: [] },
+            ],
+            fertig: false,
+            abspiel_bis: 0,
+          };
+        }
+        return vorher(befehl, args);
+      });
+      try {
+        arbeitsort.loesche();
+        arbeitsort.setzeVault("/v");
+        arbeitsort.aktualisiere({
+          ansicht: "tutor",
+          whiteboard: { id: "wb-lek", x: 0, y: 0, k: 1 },
+          lektion: { id: "wb-lek", modus: "lektion", schritt: 2 },
+        });
+        arbeitsort.sofortSpeichern();
+        act(() => root.unmount());
+        root = createRoot(ziel);
+        await act(async () => root.render(<TutorSeite />));
+        await act(() => vi.waitFor(() => expect(kapitelSpy).toHaveBeenCalledWith(2)));
+      } finally {
+        kapitelSpy.mockRestore();
+        vi.mocked(invoke).mockImplementation(vorher);
+      }
+    } finally {
+      window.removeEventListener(ARBEITSORT_RUECKFALL_EVENT, rueckfall);
+      arbeitsort.loesche();
+    }
+  });
 });

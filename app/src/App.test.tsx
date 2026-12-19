@@ -19,10 +19,10 @@ vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 vi.mock("./layout/Shell", async () => {
   const { useVault } = await import("./vault");
   return {
-    Shell: function Shell({ start }: { start?: string }) {
+    Shell: function Shell({ start, erststart }: { start?: string; erststart?: boolean }) {
       const { wechsle } = useVault();
       return (
-        <div data-testid="shell" data-start={start}>
+        <div data-testid="shell" data-start={start} data-erststart={erststart ? "1" : "0"}>
           <button type="button" onClick={wechsle}>
             Vault wechseln
           </button>
@@ -121,6 +121,7 @@ describe("App", () => {
     await klick("Weiter");
     await klick("Fertig");
     expect(finde("shell")?.getAttribute("data-start")).toBe("dateien");
+    expect(finde("shell")?.getAttribute("data-erststart")).toBe("1");
     expect(finde("einlesen-band")?.textContent).toContain("Dateien werden eingelesen");
     expect(finde("claude-hinweis")).not.toBeNull();
     expect(tauri.invoke).toHaveBeenCalledWith("dateien_einlesen", expect.objectContaining({ vault: "/uni" }));
@@ -161,6 +162,7 @@ describe("App", () => {
     const neuladen = vi.spyOn(location, "reload").mockImplementation(() => {});
     localStorage.setItem("lern.notizen.tabs", JSON.stringify({ tabs: ["01ALT"], aktiv: "01ALT" }));
     localStorage.setItem("lern.pdfLeisteZuletzt", JSON.stringify({ datei: "alt.pdf", seite: 3 }));
+    localStorage.setItem("lern.arbeitsort", JSON.stringify({ schema: 1, zeit: 1, vaultRoot: "/v", ansicht: "dateien" }));
     befehle.dateien_vaults = () => [{ id: "a", name: "Uni", pfad: "/uni" }];
     befehle.vault_open = ({ path }) => ({ ...vault, root: path });
     await starte();
@@ -175,6 +177,25 @@ describe("App", () => {
     expect(localStorage.getItem("lern.letzterVault")).toBe("/anderer");
     expect(localStorage.getItem("lern.notizen.tabs")).toBeNull();
     expect(localStorage.getItem("lern.pdfLeisteZuletzt")).toBeNull();
+    expect(localStorage.getItem("lern.arbeitsort")).toBeNull();
     neuladen.mockRestore();
+  });
+
+  it("restores the saved workspace view after restart/update without marking it as erststart (keeps NeuPopup)", async () => {
+    localStorage.setItem(
+      "lern.arbeitsort",
+      JSON.stringify({ schema: 1, zeit: 1, vaultRoot: "/v", ansicht: "dateien" }),
+    );
+    befehle.dateien_vaults = () => [{ id: "a", name: "Uni", pfad: "/uni" }];
+    await starte();
+    expect(finde("shell")?.getAttribute("data-start")).toBe("dateien");
+    expect(finde("shell")?.getAttribute("data-erststart")).toBe("0");
+  });
+
+  it("falls back safely to heute when saved workspace data is corrupt", async () => {
+    localStorage.setItem("lern.arbeitsort", "{kaputt");
+    befehle.dateien_vaults = () => [{ id: "a", name: "Uni", pfad: "/uni" }];
+    await starte();
+    expect(finde("shell")?.getAttribute("data-start")).toBe("heute");
   });
 });

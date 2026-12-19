@@ -55,6 +55,7 @@ let root: Root;
 let wurzel: HTMLElement;
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal("IntersectionObserver", Beobachter);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
   dokument.zeichne.mockClear();
@@ -1100,5 +1101,72 @@ describe("PdfFenster annotations", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("ignores arbeitsort persistence unless arbeitsortMerken is enabled", async () => {
+    const { arbeitsort } = await import("../arbeitsort/arbeitsort");
+    arbeitsort.loesche();
+    arbeitsort.setzeVault("/v");
+    arbeitsort.aktualisiere({
+      ansicht: "dateien",
+      datei: { vault: "v1", kennung: "exp-1", pfad: "Skript.pdf", seite: 5, zoom: 125, scrollTop: 800 },
+    });
+    arbeitsort.sofortSpeichern();
+
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(
+        <PdfFenster datei="eingebettet.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />,
+      ),
+    );
+    arbeitsort.sofortSpeichern();
+    expect(arbeitsort.lese()?.datei).toEqual({
+      vault: "v1",
+      kennung: "exp-1",
+      pfad: "Skript.pdf",
+      seite: 5,
+      zoom: 125,
+      scrollTop: 800,
+    });
+  });
+
+  it("restores page, zoom and scrollTop when arbeitsortMerken is enabled without overwriting scrollTop with 0", async () => {
+    const { arbeitsort } = await import("../arbeitsort/arbeitsort");
+    arbeitsort.loesche();
+    arbeitsort.setzeVault("/v");
+    arbeitsort.aktualisiere({
+      ansicht: "dateien",
+      datei: { vault: "v1", kennung: "exp-1", pfad: "lang.pdf", seite: 6, zoom: 125, scrollTop: 1234 },
+    });
+    arbeitsort.sofortSpeichern();
+
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(
+        <PdfFenster
+          datei="lang.pdf"
+          kennung="exp-1"
+          seite={1}
+          arbeitsortMerken
+          lesen={async () => new ArrayBuffer(1)}
+          onFehler={() => {}}
+        />,
+      ),
+    );
+    expect(wurzel.querySelector<HTMLInputElement>("input[aria-label='Seite']")!.value).toBe("6");
+    expect(wurzel.querySelector<HTMLElement>(".pdf-flaeche")!.scrollTop).toBe(1234);
+    arbeitsort.sofortSpeichern();
+    expect(arbeitsort.lese()?.datei).toEqual({
+      vault: "v1",
+      kennung: "exp-1",
+      pfad: "lang.pdf",
+      seite: 6,
+      zoom: 125,
+      scrollTop: 1234,
+    });
   });
 });

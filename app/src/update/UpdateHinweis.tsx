@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
+import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { linkOeffnen } from "../link/oeffnen";
 import RueckfallHinweis from "./RueckfallHinweis";
 import StartHinweis from "./StartHinweis";
@@ -33,8 +34,12 @@ async function installieren(): Promise<boolean> {
   // 30s timeout is plenty for the small manifest check.
   const update = await check({ timeout: 30_000 });
   if (!update) return false;
+  // Windows may terminate the app during downloadAndInstall before relaunch() is reached.
+  arbeitsort.sofortSpeichern();
   // 900s (15 min) timeout for downloading the bundle (~100 MB AppImage) on slow links.
   await update.downloadAndInstall(undefined, { timeout: 900_000 });
+  // Flush the active workspace again right before restarting on Linux and macOS.
+  arbeitsort.sofortSpeichern();
   // Windows exits for the installer before this line; Linux and macOS restart here.
   await relaunch();
   return true;
