@@ -4,7 +4,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { brettBildAblegen, brettKarteAnlegen, KARTE, neueId, whiteboardsListe, type BrettEreignis } from "./api";
 import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
-import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
+import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rahmeGruppe, rahmenRand, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, mitRahmen, ueberDemNamen } from "./KachelLeiste";
@@ -323,7 +323,19 @@ export function BrettFlaeche({
     // While the cover stands (a question is open), step and cover lie whole in view, smaller if they must (F5, point 1 at 1000 px).
     const v = verdecktKiste();
     if (v) return folgeBlick(kam, kisten(kern, [v]), kisten(kern, [v]), groesse(), 32, true);
-    return folgeBlick(kam, kisten(kern), kisten(nurSchritt ? kern : [...kern, ...(blick.gruppe ?? [])]), groesse(), 32, frageOffen());
+    const frei = groesse();
+    const gruppeIds = nurSchritt ? kern : [...kern, ...(blick.gruppe ?? [])];
+    const gruppe = kisten(gruppeIds);
+    const offen = frageOffen();
+    const einzeln = new Set(gruppeIds.filter((id) => kisteVon(id)).map((id) => teil.get(id) ?? id));
+    const r = rahmenRand(frei.b, frei.h, 32);
+    // Multiple tutor tiles wider than the free viewport zoom out down to 40 % instead of clipping left/right (#2475).
+    if (!nurSchritt && !offen && einzeln.size > 1 && (gruppe.b + 2 * r > frei.b || gruppe.h + 2 * r > frei.h)) {
+      const neu = rahmeGruppe(gruppe, frei.b, frei.h, 32, 1);
+      const x = neu.x + frei.x, y = neu.y + frei.y;
+      return neu.k === kam.k && Math.abs(x - kam.x) < 1 && Math.abs(y - kam.y) < 1 ? kam : { x, y, k: neu.k };
+    }
+    return folgeBlick(kam, kisten(kern), gruppe, frei, 32, offen);
   };
 
   // Remember the last tile targeted by KACHEL_FAHREN so "Zum Tutor" also works cleanly on dev/step boards without a live `blick`.
@@ -438,7 +450,15 @@ export function BrettFlaeche({
     if (kachel && k.has(kachel.id)) return zeige([kachel.id], gleitend, k, passeKachel);
     const nr = schritt ?? Math.max(0, ...elemente.map((e) => e.schritt ?? 0));
     const imSchritt = elemente.filter((e) => e.schritt === nr).map((e) => e.id);
-    if (imSchritt.length > 0) return zeige(imSchritt, gleitend, k, fahre);
+    if (imSchritt.length > 0) {
+      const teil = skizzeVon(elemente);
+      const kachelnImSchritt = new Set(
+        elemente
+          .filter((e) => e.schritt === nr && k.has(e.id) && (KACHEL.has(e.art) || e.art === "pfad"))
+          .map((e) => teil.get(e.id) ?? e.id),
+      );
+      return zeige(imSchritt, gleitend, k, kachelnImSchritt.size > 1 ? rahmeGruppe : fahre);
+    }
     // Custom boards without step numbers fit all visible elements into the viewport (#1761).
     if (schritt === undefined) zeige(null, gleitend, k);
   };

@@ -57,6 +57,20 @@ export function rahme(kiste: Kiste, b: number, h: number, rand = 32, maxK = 1.3)
   return { x: (b - kiste.b * k) / 2 - kiste.x * k, y: (h - kiste.h * k) / 2 - kiste.y * k, k };
 }
 
+/** Viewport-clamped margin for framing boxes so small panes keep room for content. */
+export const rahmenRand = (b: number, h: number, rand = 32) => Math.min(rand, Math.max(8, Math.floor(Math.min(b, h) / 10)));
+
+/** Lower zoom limit when auto-framing multiple tutor tiles so every tile stays readable (#2475). */
+export const MEHRKACHEL_ZOOM_MIN = 0.4;
+
+/** Fits a multi-tile bounding box inside `b` × `h` with margin, zooming below 100 % down to `minK` (#2475). */
+export function rahmeGruppe(kiste: Kiste, b: number, h: number, rand = 32, maxK = 1.3, minK = MEHRKACHEL_ZOOM_MIN): Kamera {
+  const r = rahmenRand(b, h, rand);
+  const neu = rahme(kiste, b, h, r, maxK);
+  if (neu.k >= minK) return neu;
+  return { x: (b - kiste.b * minK) / 2 - kiste.x * minK, y: (h - kiste.h * minK) / 2 - kiste.y * minK, k: minK };
+}
+
 /** Camera to a step: framed like `rahme`, but never below 100 %; a step larger than the view
  * keeps 100 % and starts at its top left (BRETT-ZOOM: shrinking made the text unreadable). */
 export function fahre(kiste: Kiste, b: number, h: number, rand = 32): Kamera {

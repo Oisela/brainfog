@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL, grossesBrett } from "./beispiel";
 import { BrettFlaeche } from "./BrettFlaeche";
-import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, istMatrixZelle, KACHEL_FAHREN, KACHEL_RAND, KACHEL_ZEIGEN, KACHEL_ZOOM_MAX, huelle, passeKachel, passeKachelUnten, rad, rahme, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
+import { ABSTAND_MIN, andockpunkt, naechsteSeite, BLATT_ZEIGEN, EINHEIT, beschriftung, entzerre, flagge, fahre, fahreUnten, folge, istMatrixZelle, KACHEL_FAHREN, KACHEL_RAND, KACHEL_ZEIGEN, KACHEL_ZOOM_MAX, huelle, MEHRKACHEL_ZOOM_MIN, passeKachel, passeKachelUnten, rad, rahme, rahmeGruppe, randpunkt, SKIZZE_RAND, ueberFenster, umweg, zoomUm, ZOOM_MAX, ZOOM_MIN } from "./geometrie";
 import { FERN_AB, UEBERBLICK_AB } from "./fern";
 import { KARTEN } from "./karten";
 import { abspiel } from "./lektion";
@@ -389,6 +389,25 @@ describe("Kamera", () => {
     expect(mit.y + (gruppe.y + gruppe.h) * mit.k).toBeLessThanOrEqual(oben.y + oben.h);
     // One that fits stays at reading size.
     expect(folge({ x: 0, y: 0, k: 1 }, kern, { ...gruppe, h: 150 }, oben, 32, true).k).toBe(1);
+  });
+
+  it("frames multi-tile bounding boxes below 100 % down to MEHRKACHEL_ZOOM_MIN (#2475)", () => {
+    // 1280x860 with left nav (172 px) and right tutor sidebar (410 px) leaves ~698 px for the board.
+    const k1 = { x: 0, y: 0, b: 360, h: 220 };
+    const k2 = { x: 390, y: 0, b: 360, h: 220 };
+    const k3 = { x: 780, y: 0, b: 360, h: 220 };
+    const alle = huelle([k1, k2, k3])!;
+    const kam = rahmeGruppe(alle, 698, 720, 32, 1);
+    expect(kam.k).toBeLessThan(1);
+    expect(kam.k).toBeGreaterThanOrEqual(MEHRKACHEL_ZOOM_MIN);
+    expect(alle.x * kam.k + kam.x).toBeGreaterThanOrEqual(0);
+    expect((alle.x + alle.b) * kam.k + kam.x).toBeLessThanOrEqual(698);
+    expect(alle.y * kam.k + kam.y).toBeGreaterThanOrEqual(0);
+    expect((alle.y + alle.h) * kam.k + kam.y).toBeLessThanOrEqual(720);
+    // Clamps at MEHRKACHEL_ZOOM_MIN for extremely wide layouts so tiles remain readable.
+    expect(rahmeGruppe({ x: 0, y: 0, b: 3000, h: 200 }, 698, 720, 32, 1).k).toBe(MEHRKACHEL_ZOOM_MIN);
+    // Does not exceed maxK when the group already fits.
+    expect(rahmeGruppe(k1, 698, 720, 32, 1).k).toBe(1);
   });
 
   it("joins boxes and finds the edge towards a point", () => {
@@ -1071,6 +1090,84 @@ describe("BrettFlaeche", () => {
       await act(async () => wbRoot.unmount());
       wb.remove();
       seite.remove();
+      for (const [k, d] of alt) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
+  });
+
+  it("zooms out below 100 % for multi-tile tutor layouts on a 1280 px viewport with sidebar, preserving single-tile Z and 100 % reset (#2475)", async () => {
+    const gr = (n: HTMLElement) => ({ l: parseFloat(n.style.left) || 0, t: parseFloat(n.style.top) || 0 });
+    const eig = {
+      offsetLeft: (n: HTMLElement) => gr(n).l,
+      offsetTop: (n: HTMLElement) => gr(n).t,
+      offsetWidth: () => 360,
+      offsetHeight: () => 220,
+      clientWidth: () => 698,
+      clientHeight: () => 720,
+    };
+    const alt = Object.keys(eig).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eig)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    const leseKam = () => {
+      const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)\s*scale\(([\d.]+)\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)!;
+      return { x: Number(m[1]), y: Number(m[2]), k: Number(m[3]) };
+    };
+    try {
+      const t1: BrettLiegend = { art: "text", id: "T1", text: "Formel [a, a†] = 1", x: 0, y: 0, wer: "tutor" };
+      const t2: BrettLiegend = { art: "text", id: "T2", text: "Herleitung", x: 39, y: 0, wer: "tutor" };
+      const t3: BrettLiegend = { art: "text", id: "T3", text: "Beispiel", x: 78, y: 0, wer: "tutor" };
+      const stand: BrettStand = { id: "AT2475-BLOCK", titel: "Kommutator", elemente: [t1, t2, t3], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      await act(async () => root.render(<BrettFlaeche stand={stand} blick={{ id: "T2", schritt: "BL1:1", gruppe: ["T1", "T2", "T3"] }} />));
+      const c = leseKam();
+      expect(c.k).toBeLessThan(1);
+      expect(c.k).toBeGreaterThanOrEqual(MEHRKACHEL_ZOOM_MIN);
+      expect(0 * c.k + c.x).toBeGreaterThanOrEqual(0);
+      expect((780 + 360) * c.k + c.x).toBeLessThanOrEqual(698);
+      expect(0 * c.k + c.y).toBeGreaterThanOrEqual(0);
+      expect(220 * c.k + c.y).toBeLessThanOrEqual(720);
+
+      // Single-tile focus ("Zum Schritt (Z)") still centers the active tile at >= 100 %.
+      const zumSchrittKnopf = [...box.querySelectorAll("button")].find((b) => b.title === "Zum Schritt (Z)")!;
+      await act(async () => zumSchrittKnopf.click());
+      const einzel = leseKam();
+      expect(einzel.k).toBeGreaterThanOrEqual(1);
+      expect((390 + 180) * einzel.k + einzel.x).toBeCloseTo(698 / 2, 0);
+
+      // Clicking the zoom label resets directly to 100 % (#583).
+      await act(async () => box.querySelector<HTMLElement>(".brett-zoom")!.click());
+      expect(leseKam().k).toBeCloseTo(1, 3);
+
+      // Live tutor step without `blick` (multi-tile `brett_lege` in step 2) also fits all tiles below 100 %.
+      const s1: BrettLiegend = { art: "text", id: "S1", text: "Einstieg", x: 0, y: 0, wer: "tutor", schritt: 1 };
+      const s2a: BrettLiegend = { art: "text", id: "S2A", text: "Formel [a, a†] = 1", x: 0, y: 30, wer: "tutor", schritt: 2 };
+      const s2b: BrettLiegend = { art: "text", id: "S2B", text: "Mitte", x: 39, y: 30, wer: "tutor", schritt: 2 };
+      const s2c: BrettLiegend = { art: "text", id: "S2C", text: "Rechts", x: 78, y: 30, wer: "tutor", schritt: 2 };
+      // Step 3: single tile + arrow spanning > 698 px must stay >= 100 % (arrows are not extra tiles).
+      const s3: BrettLiegend = { art: "text", id: "S3", text: "Einzelschritt", x: 0, y: 60, wer: "tutor", schritt: 3 };
+      const p3: BrettLiegend = { art: "pfeil", id: "P3", von: [38, 71], nach: [74, 71], text: "auflösen", wer: "tutor", schritt: 3 };
+      // Step 4: sketch + attached label spanning > 698 px must stay >= 100 % (sketch + label count as one tile).
+      const sk4: BrettLiegend = { art: "pfad", id: "SK4", d: "M 0 50 L 100 50", x: 0, y: 90, b: 40, h: 20, wer: "tutor", schritt: 4 };
+      const lb4: BrettLiegend = { art: "text", id: "LB4", text: "Beschriftung", x: 40, y: 95, wer: "tutor", schritt: 4 };
+      const schrittStand: BrettStand = { id: "AT2475-SCHRITT", titel: "Live", elemente: [s1, s2a, s2b, s2c, s3, p3, sk4, lb4], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
+      await act(async () => root.render(<BrettFlaeche stand={schrittStand} schritt={1} />));
+      await act(async () => root.render(<BrettFlaeche stand={schrittStand} schritt={2} />));
+      const sc = leseKam();
+      expect(sc.k).toBeLessThan(1);
+      expect(sc.k).toBeGreaterThanOrEqual(MEHRKACHEL_ZOOM_MIN);
+      expect(0 * sc.k + sc.x).toBeGreaterThanOrEqual(0);
+      expect((780 + 360) * sc.k + sc.x).toBeLessThanOrEqual(698);
+      expect(300 * sc.k + sc.y).toBeGreaterThanOrEqual(0);
+      expect((300 + 220) * sc.k + sc.y).toBeLessThanOrEqual(720);
+
+      await act(async () => root.render(<BrettFlaeche stand={schrittStand} schritt={3} />));
+      expect(leseKam().k).toBeGreaterThanOrEqual(1);
+
+      await act(async () => root.render(<BrettFlaeche stand={schrittStand} schritt={4} />));
+      expect(leseKam().k).toBeGreaterThanOrEqual(1);
+    } finally {
       for (const [k, d] of alt) {
         if (d) Object.defineProperty(HTMLElement.prototype, k, d);
         else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
