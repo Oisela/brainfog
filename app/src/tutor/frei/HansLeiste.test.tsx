@@ -2720,4 +2720,56 @@ describe("Hans' bar", () => {
       frageSpy.mockRestore();
     }
   });
+
+  it("highlights the active word and sentence in li.hans-verlauf-satz only while speaking (FL3B)", async () => {
+    const text = "Erster Satz. Zweiter Satz.";
+    const marken = [
+      { text: "Erster", byte_start: 0, byte_ende: 6, satz_idx: 0, start_ms: 0, ende_ms: 250, ist_formel: false },
+      { text: "Satz.", byte_start: 7, byte_ende: 12, satz_idx: 0, start_ms: 250, ende_ms: 500, ist_formel: false },
+      { text: "Zweiter", byte_start: 13, byte_ende: 20, satz_idx: 1, start_ms: 500, ende_ms: 750, ist_formel: false },
+      { text: "Satz.", byte_start: 21, byte_ende: 26, satz_idx: 1, start_ms: 750, ende_ms: 1000, ist_formel: false },
+    ];
+    const invokeMock = vi.mocked(invoke);
+    const prevImpl = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (cmd) => {
+      if (cmd === "geschaetzte_dauer_ms") return 1000;
+      if (cmd === "lesespur_berechnen") return marken;
+      return null;
+    });
+    vi.useFakeTimers();
+    try {
+      zustand = { ...LEER, stand: STAND };
+      chat.setze({ satz: text, spielt: null, stimme: null });
+      await zeige(null, "tutor");
+      const satzEl = () => box.querySelector("li.hans-verlauf-satz");
+      expect(satzEl()?.textContent).toBe(text);
+      expect(satzEl()?.querySelector(".lesespur-wort-aktiv")).toBeNull();
+      expect(satzEl()?.querySelector(".lesespur-satz-aktiv")).toBeNull();
+
+      await act(async () => {
+        chat.setze({ stimme: "spricht" });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(satzEl()?.querySelector(".lesespur-wort-aktiv")?.textContent).toBe("Erster");
+      expect(satzEl()?.querySelector(".lesespur-satz-aktiv")?.textContent).toBe("Erster Satz.");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(satzEl()?.querySelector(".lesespur-wort-aktiv")?.textContent).toBe("Zweiter");
+      expect(satzEl()?.querySelector(".lesespur-satz-aktiv")?.textContent).toBe("Zweiter Satz.");
+
+      await act(async () => {
+        chat.setze({ stimme: null });
+      });
+      expect(satzEl()?.textContent).toBe(text);
+      expect(satzEl()?.querySelector(".lesespur-wort-aktiv")).toBeNull();
+      expect(satzEl()?.querySelector(".lesespur-satz-aktiv")).toBeNull();
+    } finally {
+      chat.setze({ stimme: null });
+      vi.useRealTimers();
+      invokeMock.mockImplementation(prevImpl ?? (async () => null));
+    }
+  });
 });
