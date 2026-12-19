@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { fuelle } from "../../design/steckplatz";
-import { AUFWAND_TEXT } from "../gefuehrt/aufwand";
+import { AUFWAND_TEXT, FREI_AUFWAENDE } from "../gefuehrt/aufwand";
 import { freiSteuerung } from "./steuerung";
 
 /** Mirrors `verbindungen.rs::FreiModell`: a model on a connection, "Claude Opus 5.5 · Claude-Abo". */
@@ -51,10 +51,22 @@ function ModellListe({ wahl, wert, onWahl, name }: { wahl: FreiWahl; wert: FreiM
 }
 
 /** The thinking levels; off while no model is chosen. */
-function Stufen({ wahl, wert, onWahl, name }: { wahl: FreiWahl; wert: string; onWahl: ((a: string) => void) | null; name: string }) {
+function Stufen({
+  wahl,
+  stufen = wahl.aufwaende,
+  wert,
+  onWahl,
+  name,
+}: {
+  wahl: FreiWahl;
+  stufen?: readonly string[];
+  wert: string;
+  onWahl: ((a: string) => void) | null;
+  name: string;
+}) {
   return (
     <select aria-label={name} value={wert} disabled={!onWahl} onChange={(e) => onWahl?.(e.target.value)}>
-      {wahl.aufwaende.map((a) => (
+      {stufen.map((a) => (
         <option key={a} value={a}>
           {AUFWAND_TEXT[a] ?? a}
         </option>
@@ -182,9 +194,12 @@ export function Modellwahl({ onGeaendert }: { onGeaendert?: () => void } = {}) {
   const modellListe = (wert: FreiModell | null, waehle: (m: FreiModell | undefined) => void, name: string) => (
     <ModellListe wahl={wahl} wert={wert} onWahl={waehle} name={name} />
   );
-  const stufen = (wert: string, waehle: ((a: string) => void) | null, name: string) => (
-    <Stufen wahl={wahl} wert={wert} onWahl={waehle} name={name} />
-  );
+  const stufen = (
+    wert: string,
+    waehle: ((a: string) => void) | null,
+    name: string,
+    optionen: readonly string[] = wahl.aufwaende,
+  ) => <Stufen wahl={wahl} stufen={optionen} wert={wert} onWahl={waehle} name={name} />;
   // One line per job: model, then thinking level (3. 12.).
   return (
     <div className="modellwahl">
@@ -193,7 +208,12 @@ export function Modellwahl({ onGeaendert }: { onGeaendert?: () => void } = {}) {
       <span className="modellwahl-kopf">Denkstufe</span>
       <span>Gespräch</span>
       {modellListe(wahl.gewaehlt, (m) => void setze(m, wahl.aufwand), "Modell fürs Gespräch")}
-      {stufen(wahl.aufwand, wahl.gewaehlt ? (a) => void setze(wahl.gewaehlt ?? undefined, a) : null, "Denkstufe fürs Gespräch")}
+      {stufen(
+        wahl.aufwand,
+        wahl.gewaehlt ? (a) => void setze(wahl.gewaehlt ?? undefined, a) : null,
+        "Denkstufe fürs Gespräch",
+        FREI_AUFWAENDE,
+      )}
       <span>Vorbereitung</span>
       {modellListe(wahl.vorbereiten, (m) => void setzeVorbereiten(m, wahl.vorbereiten_aufwand), "Modell für die Vorbereitung")}
       {stufen(

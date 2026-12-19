@@ -2037,14 +2037,16 @@ pub(crate) fn aufwand_aus(ordner: &std::path::Path, zweck: Zweck) -> String {
     }
 }
 
-/// Live conversations classify effort per turn via `lern_agent::klassifiziere_zug`; preparation and
-/// background builds keep their configured or lesson-specific effort.
+/// Live conversations classify effort per turn when `auto` is selected; explicit choices
+/// (`low`, `medium`, `high`) and non-conversation purposes keep their stored value.
 pub(crate) fn zug_aufwand(zweck: Zweck, gespeichert: &str, frage: &str, hat_bild: bool) -> String {
     match zweck {
-        Zweck::Gespraech => lern_agent::klassifiziere_zug(frage, hat_bild)
-            .as_str()
-            .to_string(),
-        Zweck::Vorbereiten | Zweck::Bauen => gespeichert.to_string(),
+        Zweck::Gespraech if gespeichert == verbindungen::FREI_AUFWAND_AUTO => {
+            lern_agent::klassifiziere_zug(frage, hat_bild)
+                .as_str()
+                .to_string()
+        }
+        _ => gespeichert.to_string(),
     }
 }
 
@@ -2121,7 +2123,7 @@ fn denker_vorbereiten(
 
 struct DenkerBruecke<'a, A, F> {
     vault: &'a Vault,
-    sitzung: Id,
+    sitzung: Option<Id>,
     prompt_version: u32,
     denker_modell: String,
     wache: lern_agent::DenkerWache,
@@ -2694,6 +2696,16 @@ async fn runde_frei(
         .await;
     }
     let key = verbindungen::key(&v, retry).await?.ok_or(OHNE_KEY)?;
+    let (denker_modell, denker_bau) = denker_vorbereiten(
+        &v,
+        &modell,
+        zweck,
+        &daten,
+        Some(&key),
+        #[cfg(feature = "abo-motor")]
+        &tutor.abo,
+    );
+    let leitplanken = leitplanken_fuer(&v, &modell, denker_modell.is_some());
     if v.art == ART_OPENAI_API || v.art == ART_OPENROUTER {
         let client = if v.art == ART_OPENROUTER {
             let konfig = OpenAiKonfig {
@@ -2714,16 +2726,6 @@ async fn runde_frei(
         .map_err(|e| e.to_string())?
         .mit_verbindung(Some(v.id.clone()))
         .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
-        let (denker_modell, denker_bau) = denker_vorbereiten(
-            &v,
-            &modell,
-            zweck,
-            &daten,
-            Some(&key),
-            #[cfg(feature = "abo-motor")]
-            &tutor.abo,
-        );
-        let leitplanken = leitplanken_fuer(&v, &modell, denker_modell.is_some());
         drop(key);
         return api_frage(
             &client,
@@ -2761,16 +2763,6 @@ async fn runde_frei(
             .map_err(|e| e.to_string())?
             .mit_verbindung(Some(v.id.clone()))
             .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
-        let (denker_modell, denker_bau) = denker_vorbereiten(
-            &v,
-            &modell,
-            zweck,
-            &daten,
-            Some(&key),
-            #[cfg(feature = "abo-motor")]
-            &tutor.abo,
-        );
-        let leitplanken = leitplanken_fuer(&v, &modell, denker_modell.is_some());
         drop(key);
         return api_frage(
             &client,
@@ -2812,16 +2804,6 @@ async fn runde_frei(
             std::sync::Arc::clone(&erste_kachel),
         ))
         .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
-    let (denker_modell, denker_bau) = denker_vorbereiten(
-        &v,
-        &modell,
-        zweck,
-        &daten,
-        Some(&key),
-        #[cfg(feature = "abo-motor")]
-        &tutor.abo,
-    );
-    let leitplanken = leitplanken_fuer(&v, &modell, denker_modell.is_some());
     drop(key);
     api_frage(
         &client,
@@ -2964,12 +2946,7 @@ where
     let vorlauf = u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX);
     // VR1821: structured preparation turns (`ist_getippt == false` -> empty `auftrag`) must emit
     // a numbered plan as text; free background questions (`tutor_frei_vorbereiten`) keep `frei_zug`.
-    let sitzung = tutor
-        .frei
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .id()
-        .unwrap_or_default();
+    let sitzung = tutor.frei.lock().unwrap_or_else(|e| e.into_inner()).id();
     let mut denker = denker_modell
         .zip(denker_bau)
         .map(|(dm, bau)| DenkerBruecke {
@@ -4761,7 +4738,10 @@ mod tests {
     #[test]
     fn effort_is_chosen_per_purpose() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(aufwand_aus(dir.path(), Zweck::Gespraech), LEHR_AUFWAND);
+        assert_eq!(
+            aufwand_aus(dir.path(), Zweck::Gespraech),
+            verbindungen::FREI_AUFWAND_AUTO
+        );
         assert_eq!(aufwand_aus(dir.path(), Zweck::Vorbereiten), LEHR_AUFWAND);
 
         let mut alle = lern_core::verbindungen::Verbindungen::aus_alt(
@@ -5547,18 +5527,19 @@ mod tests {
 
     #[test]
     fn dynamic_effort_denker_selection_and_leitplanken() {
+        let auto = verbindungen::FREI_AUFWAND_AUTO;
         assert_eq!(
-            zug_aufwand(Zweck::Gespraech, "medium", "Danke, klar! Weiter.", false),
+            zug_aufwand(Zweck::Gespraech, auto, "Danke, klar! Weiter.", false),
             "low"
         );
         assert_eq!(
-            zug_aufwand(Zweck::Gespraech, "medium", "Danke, klar! Weiter.", true),
+            zug_aufwand(Zweck::Gespraech, auto, "Danke, klar! Weiter.", true),
             "medium"
         );
         assert_eq!(
             zug_aufwand(
                 Zweck::Gespraech,
-                "medium",
+                auto,
                 "Was ist der Unterschied zwischen Kraft und Energie?",
                 false
             ),
@@ -5567,11 +5548,25 @@ mod tests {
         assert_eq!(
             zug_aufwand(
                 Zweck::Gespraech,
-                "medium",
+                auto,
                 "Leite die Euler-Lagrange-Gleichung für das Fadenpendel mit Kleinwinkelnäherung her.",
                 false
             ),
             "high"
+        );
+        // Explicit choices override the classifier in live conversations.
+        assert_eq!(
+            zug_aufwand(Zweck::Gespraech, "high", "Danke, klar! Weiter.", false),
+            "high"
+        );
+        assert_eq!(
+            zug_aufwand(
+                Zweck::Gespraech,
+                "low",
+                "Leite die Euler-Lagrange-Gleichung für das Fadenpendel mit Kleinwinkelnäherung her.",
+                false
+            ),
+            "low"
         );
         assert_eq!(
             zug_aufwand(Zweck::Vorbereiten, "high", "Danke, klar! Weiter.", false),
@@ -5712,60 +5707,8 @@ mod tests {
         };
 
         tauri::async_runtime::block_on(async {
-            // 1. Short confirmation -> low, 0 thinker calls.
-            let log_low = Arc::new(Mutex::new(Vec::new()));
-            let fast_low = FakeAnbieter {
-                modell: "gemini-helium",
-                aufrufe: Arc::clone(&log_low),
-                antworten: Mutex::new(vec![Zug {
-                    modell: "gemini-helium".into(),
-                    text: "Weiter geht's.".into(),
-                    aufrufe: Vec::new(),
-                    stop: Stop::Ende,
-                    verbrauch,
-                    roh: None,
-                }]),
-            };
-            let frage_low = "Danke, klar! Weiter.";
-            let aufwand_low = zug_aufwand(Zweck::Gespraech, "medium", frage_low, false);
-            let erg_low = api_frage(
-                &fast_low,
-                &tutor,
-                &vault,
-                "gemini-helium",
-                &aufwand_low,
-                &[],
-                frage_low,
-                frage_low,
-                &kontext,
-                &[],
-                None,
-                &kanal,
-                &mut abbruch,
-                Instant::now(),
-                None,
-                &erste_kachel,
-                Zweck::Gespraech,
-                false,
-                &leitplanken_fuer(&paar, "gemini-helium", true),
-                Some("gemini-4-neon"),
-                Some(|m: &str| {
-                    assert_eq!(m, "gemini-4-neon");
-                    panic!("must not call thinker on short confirmation");
-                    #[allow(unreachable_code)]
-                    Ok(FakeAnbieter {
-                        modell: "gemini-4-neon",
-                        aufrufe: Arc::new(Mutex::new(Vec::new())),
-                        antworten: Mutex::new(Vec::new()),
-                    })
-                }),
-            )
-            .await
-            .unwrap();
-            assert_eq!(erg_low.meldung.aufwand, "low");
-            assert_eq!(log_low.lock().unwrap()[0].1.as_deref(), Some("low"));
-
-            // 2. Heavy Euler-Lagrange derivation -> high, denker_fragen advertised and usable max 1x.
+            // 1. Heavy Euler-Lagrange derivation as first turn (no session id yet) -> high,
+            // denker_fragen advertised and usable max 1x, ausgaben/ logs no fabricated sitzung.
             let log_high = Arc::new(Mutex::new(Vec::new()));
             let log_denker = Arc::new(Mutex::new(Vec::new()));
             let log_denker_bau = Arc::clone(&log_denker);
@@ -5809,7 +5752,12 @@ mod tests {
             };
             let frage_high =
                 "Leite die Euler-Lagrange-Gleichung für das Fadenpendel mit Kleinwinkelnäherung her.";
-            let aufwand_high = zug_aufwand(Zweck::Gespraech, "medium", frage_high, false);
+            let aufwand_high = zug_aufwand(
+                Zweck::Gespraech,
+                verbindungen::FREI_AUFWAND_AUTO,
+                frage_high,
+                false,
+            );
             let erg_high = api_frage(
                 &fast_high,
                 &tutor,
@@ -5871,6 +5819,64 @@ mod tests {
                     .contains("denker_fragen höchstens einmal pro Zug"));
             }
 
+            // 2. Short confirmation -> low, 0 thinker calls.
+            let log_low = Arc::new(Mutex::new(Vec::new()));
+            let fast_low = FakeAnbieter {
+                modell: "gemini-helium",
+                aufrufe: Arc::clone(&log_low),
+                antworten: Mutex::new(vec![Zug {
+                    modell: "gemini-helium".into(),
+                    text: "Weiter geht's.".into(),
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch,
+                    roh: None,
+                }]),
+            };
+            let frage_low = "Danke, klar! Weiter.";
+            let aufwand_low = zug_aufwand(
+                Zweck::Gespraech,
+                verbindungen::FREI_AUFWAND_AUTO,
+                frage_low,
+                false,
+            );
+            let erg_low = api_frage(
+                &fast_low,
+                &tutor,
+                &vault,
+                "gemini-helium",
+                &aufwand_low,
+                &[],
+                frage_low,
+                frage_low,
+                &kontext,
+                &[],
+                None,
+                &kanal,
+                &mut abbruch,
+                Instant::now(),
+                None,
+                &erste_kachel,
+                Zweck::Gespraech,
+                false,
+                &leitplanken_fuer(&paar, "gemini-helium", true),
+                Some("gemini-4-neon"),
+                Some(|m: &str| {
+                    assert_eq!(m, "gemini-4-neon");
+                    panic!("must not call thinker on short confirmation");
+                    #[allow(unreachable_code)]
+                    Ok(FakeAnbieter {
+                        modell: "gemini-4-neon",
+                        aufrufe: Arc::new(Mutex::new(Vec::new())),
+                        antworten: Mutex::new(Vec::new()),
+                    })
+                }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(erg_low.meldung.aufwand, "low");
+            assert_eq!(log_low.lock().unwrap()[0].1.as_deref(), Some("low"));
+
             // 3. Normal question without distinct thinker model -> medium, no denker_fragen tool.
             let log_med = Arc::new(Mutex::new(Vec::new()));
             let fast_med = FakeAnbieter {
@@ -5886,7 +5892,12 @@ mod tests {
                 }]),
             };
             let frage_med = "Was ist der Unterschied zwischen Kraft und Energie?";
-            let aufwand_med = zug_aufwand(Zweck::Gespraech, "medium", frage_med, false);
+            let aufwand_med = zug_aufwand(
+                Zweck::Gespraech,
+                verbindungen::FREI_AUFWAND_AUTO,
+                frage_med,
+                false,
+            );
             let erg_med = api_frage(
                 &fast_med,
                 &tutor,
@@ -5921,6 +5932,17 @@ mod tests {
                 .any(|w| w.name == lern_agent::DENKER_WERKZEUG));
         });
 
+        let ausgaben = lern_core::log::read_all(&vault.path("ausgaben"))
+            .unwrap()
+            .events;
+        let denker_ausgaben: Vec<_> = ausgaben
+            .iter()
+            .filter(|e| e.get("zweck").and_then(|v| v.as_str()) == Some(lern_agent::DENKER_ZWECK))
+            .collect();
+        // Both reservation and settled cost entries for `agent_denker` must omit `sitzung` when unset.
+        assert!(!denker_ausgaben.is_empty());
+        assert!(denker_ausgaben.iter().all(|e| e.get("sitzung").is_none()));
+
         let events = lern_core::log::read_all(&vault.path(lern_agent::ORDNER))
             .unwrap()
             .events;
@@ -5932,30 +5954,30 @@ mod tests {
             })
             .collect();
         assert_eq!(tutor_msgs.len(), 3);
-        assert_eq!(tutor_msgs[0]["aufwand"], "low");
-        assert_eq!(tutor_msgs[1]["aufwand"], "high");
+        assert_eq!(tutor_msgs[0]["aufwand"], "high");
+        assert_eq!(tutor_msgs[1]["aufwand"], "low");
         assert_eq!(tutor_msgs[2]["aufwand"], "medium");
         assert_eq!(
-            tutor_msgs[1]["runden"][0]["werkzeuge"][0]["werkzeug"],
+            tutor_msgs[0]["runden"][0]["werkzeuge"][0]["werkzeug"],
             lern_agent::DENKER_WERKZEUG
         );
-        assert!(tutor_msgs[1]["runden"][0]["werkzeuge"][0]
+        assert!(tutor_msgs[0]["runden"][0]["werkzeuge"][0]
             .get("abgelehnt")
             .is_none());
         assert_eq!(
-            tutor_msgs[1]["runden"][1]["werkzeuge"][0]["werkzeug"],
+            tutor_msgs[0]["runden"][1]["werkzeuge"][0]["werkzeug"],
             lern_agent::DENKER_WERKZEUG
         );
         assert_eq!(
-            tutor_msgs[1]["runden"][1]["werkzeuge"][0]["abgelehnt"],
+            tutor_msgs[0]["runden"][1]["werkzeuge"][0]["abgelehnt"],
             true
         );
         let tutor_calls: Vec<_> = events
             .iter()
             .filter(|e| e.get("art").and_then(|v| v.as_str()) == Some("tutor"))
             .collect();
-        assert_eq!(tutor_calls[0]["aufwand"], "low");
-        assert_eq!(tutor_calls[1]["aufwand"], "high");
+        assert_eq!(tutor_calls[0]["aufwand"], "high");
+        assert_eq!(tutor_calls[1]["aufwand"], "low");
         assert_eq!(tutor_calls[2]["aufwand"], "medium");
     }
 }

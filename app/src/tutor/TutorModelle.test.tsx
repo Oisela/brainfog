@@ -114,9 +114,11 @@ describe("TutorModelle (0.8.22, VB1)", () => {
     const lektionAufwand = div.querySelector<HTMLSelectElement>('[aria-label="Standard-Aufwand für Lektion"]')!;
 
     expect(gespraechModell.value).toBe("api\nclaude-sonnet-5-5");
-    expect(gespraechAufwand.value).toBe("medium");
+    expect(gespraechAufwand.value).toBe("auto");
+    expect([...gespraechAufwand.options].map((o) => o.value)).toEqual(["auto", "low", "medium", "high"]);
     expect(lektionModell.value).toBe("api\nclaude-opus-5-5");
     expect(lektionAufwand.value).toBe("medium");
+    expect([...lektionAufwand.options].map((o) => o.value)).toEqual(["low", "medium", "high"]);
     expect([...gespraechModell.options].some((o) => o.value.startsWith("stimme\n"))).toBe(false);
     expect([...lektionModell.options].some((o) => o.value.startsWith("stimme\n"))).toBe(false);
 

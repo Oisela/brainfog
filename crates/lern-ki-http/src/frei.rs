@@ -135,33 +135,42 @@ pub(crate) fn ergebnisse<K: Werkzeugkasten>(
     ergebnisse_gemessen(kasten, aufrufe).0
 }
 
+/// Shared wrapping and timing for one tool call: tool output from the vault is always data.
+fn teil_gemessen(a: &WerkzeugAufruf, e: Ergebnis, dauer_ms: u32) -> (Teil, Werkzeugdauer) {
+    let dauer = Werkzeugdauer {
+        werkzeug: a.name.clone(),
+        dauer_ms,
+        abgelehnt: e.fehler,
+    };
+    let text = if e.fehler {
+        e.text
+    } else {
+        datenblock("werkzeug", &e.text)
+    };
+    (
+        Teil::Ergebnis {
+            id: a.id.clone(),
+            text,
+            fehler: e.fehler,
+        },
+        dauer,
+    )
+}
+
 /// [`ergebnisse`] with how long each tool ran (TW1).
 fn ergebnisse_gemessen<K: Werkzeugkasten>(
     kasten: &mut K,
     aufrufe: &[WerkzeugAufruf],
 ) -> (Vec<Teil>, Vec<Werkzeugdauer>) {
-    let mut dauern = Vec::new();
+    let mut dauern = Vec::with_capacity(aufrufe.len());
     let teile = aufrufe
         .iter()
         .map(|a| {
             let start = Instant::now();
             let e = kasten.ausfuehren(a);
-            dauern.push(Werkzeugdauer {
-                werkzeug: a.name.clone(),
-                dauer_ms: ms(start, Instant::now()),
-                abgelehnt: e.fehler,
-            });
-            // What a tool brings out of the vault is data, whatever it says.
-            let text = if e.fehler {
-                e.text
-            } else {
-                datenblock("werkzeug", &e.text)
-            };
-            Teil::Ergebnis {
-                id: a.id.clone(),
-                text,
-                fehler: e.fehler,
-            }
+            let (teil, dauer) = teil_gemessen(a, e, ms(start, Instant::now()));
+            dauern.push(dauer);
+            teil
         })
         .collect();
     (teile, dauern)
@@ -602,41 +611,33 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             }
             break;
         }
-        let kasten_werkzeuge = kasten.werkzeuge();
-        let mut teile = Vec::with_capacity(zug.aufrufe.len());
-        let mut dauern = Vec::with_capacity(zug.aufrufe.len());
-        for a in &zug.aufrufe {
-            let start = Instant::now();
-            let nutze_zusatz = zusatz_def.as_ref().is_some_and(|d| d.name == a.name)
-                && !kasten_werkzeuge.iter().any(|w| w.name == a.name);
-            let e = if let Some(z) = optionen
-                .zusatz_werkzeug
-                .as_deref_mut()
-                .filter(|_| nutze_zusatz)
-            {
-                let (e, k) = z.ausfuehren(&a.eingabe).await;
-                kosten_usd += k;
-                e
-            } else {
-                kasten.ausfuehren(a)
-            };
-            dauern.push(Werkzeugdauer {
-                werkzeug: a.name.clone(),
-                dauer_ms: ms(start, Instant::now()),
-                abgelehnt: e.fehler,
-            });
-            // What a tool brings out of the vault is data, whatever it says.
-            let text = if e.fehler {
-                e.text
-            } else {
-                datenblock("werkzeug", &e.text)
-            };
-            teile.push(Teil::Ergebnis {
-                id: a.id.clone(),
-                text,
-                fehler: e.fehler,
-            });
-        }
+        let (mut teile, dauern) = if optionen.zusatz_werkzeug.is_some() {
+            let kasten_werkzeuge = kasten.werkzeuge();
+            let mut teile = Vec::with_capacity(zug.aufrufe.len());
+            let mut dauern = Vec::with_capacity(zug.aufrufe.len());
+            for a in &zug.aufrufe {
+                let start = Instant::now();
+                let nutze_zusatz = zusatz_def.as_ref().is_some_and(|d| d.name == a.name)
+                    && !kasten_werkzeuge.iter().any(|w| w.name == a.name);
+                let e = if let Some(z) = optionen
+                    .zusatz_werkzeug
+                    .as_deref_mut()
+                    .filter(|_| nutze_zusatz)
+                {
+                    let (e, k) = z.ausfuehren(&a.eingabe).await;
+                    kosten_usd += k;
+                    e
+                } else {
+                    kasten.ausfuehren(a)
+                };
+                let (teil, dauer) = teil_gemessen(a, e, ms(start, Instant::now()));
+                dauern.push(dauer);
+                teile.push(teil);
+            }
+            (teile, dauern)
+        } else {
+            ergebnisse_gemessen(kasten, &zug.aufrufe)
+        };
         if let Some(r) = runden.last_mut() {
             r.werkzeuge = dauern;
         }
