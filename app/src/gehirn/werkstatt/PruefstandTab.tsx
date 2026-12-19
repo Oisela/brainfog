@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ModellBenchmarkBereich } from "./ModellBenchmarkBereich";
 
 type CheckStatus = "bereit" | "bestanden";
 
@@ -355,6 +356,8 @@ export function PruefstandTab() {
           );
         })}
       </section>
+
+      <ModellBenchmarkBereich />
     </div>
   );
 }

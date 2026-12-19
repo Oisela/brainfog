@@ -2142,6 +2142,8 @@ pub fn run() {
             ab_training::g2_kalibrierung_speichern,
             ab_training::g2_vorlage_laden,
             ab_training::g2_vorlage_speichern,
+            ab_training::physik_benchmark_laden,
+            ab_training::physik_benchmark_laufen,
             abschliessen::brett_aufraeumen,
             abschliessen::brett_alte_anordnung,
             abschliessen::brett_mindmap,

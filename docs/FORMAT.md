@@ -39,6 +39,7 @@ tafeln/<id>-<slug>/                tafel.md + tafel.js (+ daten.json): kleine HT
 vorlagen/<key>/                    vorlage.html + schema.json: Vorlagen für Tafeln aus Daten, siehe docs/format/tafeln.md
 gliederungen/<datei>.json          Kapitel einer PDF-Quelle, einmal erfasst (Lesezeichen oder Inhaltsverzeichnis), siehe docs/format/pdf-quellen.md
 cortexe/<id>-<slug>.md             Angaben je Cortex (Art, Hauptskriptum, Prüfer, Form, Hilfsmittel, Tiefe, prüfungsrelevant, Altprüfungen), siehe docs/format/cortex.md
+cortex/modell-benchmark.json       Messläufe des Modell-Paar-Benchmarks (optional, additiv)
 dateien/                           Gedächtnis der Datei-Vaults (eigene Ordner in Google Drive): Dateien, feste Kennung, Art, Schalter je Ordner (Logs), siehe docs/format/dateien.md
 bretter/<id>-<slug>/               brett.md (Kopf) + Logs je Gerät und Monat: Flächen, auf die Tutor und Lernender Elemente legen, Stand nur gerechnet, siehe docs/format/bretter.md
 loesungsblaetter/<id>-<slug>.json  Lösungsblätter der Übung (Abschnitte, Zeilen mit Herkunft, Notizen, Hinweise), liegen als Kachel `loesungsblatt` auf dem Whiteboard, siehe docs/format/loesungsblatt.md
@@ -157,7 +158,7 @@ Jede Zeile hat `t` (ISO-Zeitstempel mit Zeitzone), `geraet` und `art`.
 - `dateien/`: `{art:"vault_hinzugefuegt", vault, name}`, `{art:"vault_entfernt", vault}`, `{art:"datei_neu", vault, datei, pfad, groesse, geaendert}`, `{art:"datei_geaendert", vault, datei, groesse, geaendert}`, `{art:"datei_verschoben", vault, datei, von, nach}`, `{art:"datei_eingeordnet", vault, datei, dateiart, cortex?, vorschlag?, von?, herkunft?}`, `{art:"datei_geoeffnet", vault, datei}`, `{art:"ordner_schalter", vault, ordner, schalter, an}`. Einträge, Pfade, „kommt noch“ und Schalter werden nur daraus gerechnet, siehe [Dateien](format/dateien.md).
 - `erfahrungen/`: `{art:"erfahrung", id, regel, grund, ersetzt?}` und `{art:"erfahrung_zurueck", id}`, welche Regeln gelten, wird gerechnet, siehe [Erfahrungen](format/erfahrungen.md).
 - `schreiben/` (seit 0.8.30): `{art:"schreib_sitzung", notiz, dauer_s, woerter_vorher, woerter_nachher, stufe}`, `{art:"schreibfehler", notiz, falsch, richtig, versuche, loesung_gezeigt}`, `{art:"ueberdacht", notiz, anmerkungen, vorschlaege, angenommen, abgelehnt, selbst_geloest}`, `{art:"auftrag_geprueft", notiz, auftrag, erfuellt, offen, unklar, punkte, stand}`, `{art:"schnell_an", notiz}`, `{art:"wort_vorschlag", notiz, wort, angenommen}`, `{art:"wort_geuebt", richtig, gewusst}`, `{art:"eigenes_wort", wort}` und `{art:"eigenes_wort_weg", wort}`. Eigene Wörter, Wörter zum Üben und der Stand des Auftrags werden gerechnet, siehe [Schreiben](format/schreiben.md).
-- `ausgaben/`: `{art:"ki", aufruf, zustand:"offen"|"fertig", zweck:"tutor"|"gefuehrt"|"probe"|"korrektur"|"frei"|"blatt"|"agent"|"einordnen"|"gliederung"|"vorlesung_abschnitte"|"schreiben_woerter"|"schreiben_satz"|"schreiben_ueberdenken"|"schreiben_punkte", modell, prompt_version, tokens_ein, tokens_aus, tokens_cache_lesen?, tokens_cache_schreiben?, sitzung?, verbindung?}`: ein bezahlter KI-Aufruf in zwei Zeilen mit derselben `aufruf`-ULID. **Vor** dem Senden reserviert `zustand:"offen"` die Höchstkosten (geschätzte Eingabe in `tokens_ein`, `max_tokens` in `tokens_aus`). **Nach** dem Aufruf steht der echte Verbrauch in `zustand:"fertig"`. Fehlt der Abschluss, zählt die Reservierung. In der Reservierung ist `tokens_ein` die Schätzung plus 1000 Rahmen-Tokens. Mit 0 Tokens abgeschlossen werden nur Aufrufe, die nachweislich nichts kosten: keine Verbindung (DNS-Fehler, Verbindung abgelehnt), Ablehnung per HTTP-Status (401, 429, 4xx, 5xx) und ein Fehler, den der Anbieter selbst im Stream meldet, bevor die Antwort begonnen hat. Offen bleiben Absturz, Timeout, Netzfehler nach dem Verbindungsaufbau und ein Abbruch vor `message_start`; ein Abbruch danach wird mit der gemeldeten Eingabe und `max_tokens` als Ausgabe abgeschlossen. Lässt die App eine laufende Runde selbst fallen (Zwischenfrage, „Abbrechen“), schließt sie sie sofort ab, auch vor `message_start`: `tokens_ein` ist dann die geschätzte Eingabe (ohne Rahmen-Tokens), `tokens_aus` die bis dahin gestreamten Text-Bytes geteilt durch 4 (aufgerundet). Diese Zeile ist **geschätzt**, nicht vom Anbieter gemeldet; Denken und Werkzeug-Eingaben zählen darin nicht mit. Der Preis wird nie gespeichert, sondern beim Lesen aus der Preistabelle im Kern berechnet (Cache-Lesen 10 %, Cache-Schreiben 125 % des Eingabepreises, unbekanntes Modell zum teuersten Preis).
+- `ausgaben/`: `{art:"ki", aufruf, zustand:"offen"|"fertig", zweck:"tutor"|"gefuehrt"|"probe"|"korrektur"|"frei"|"blatt"|"agent"|"einordnen"|"gliederung"|"vorlesung_abschnitte"|"schreiben_woerter"|"schreiben_satz"|"schreiben_ueberdenken"|"schreiben_punkte"|"benchmark", modell, prompt_version, tokens_ein, tokens_aus, tokens_cache_lesen?, tokens_cache_schreiben?, sitzung?, verbindung?}`: ein bezahlter KI-Aufruf in zwei Zeilen mit derselben `aufruf`-ULID. **Vor** dem Senden reserviert `zustand:"offen"` die Höchstkosten (geschätzte Eingabe in `tokens_ein`, `max_tokens` in `tokens_aus`). **Nach** dem Aufruf steht der echte Verbrauch in `zustand:"fertig"`. Fehlt der Abschluss, zählt die Reservierung. In der Reservierung ist `tokens_ein` die Schätzung plus 1000 Rahmen-Tokens. Mit 0 Tokens abgeschlossen werden nur Aufrufe, die nachweislich nichts kosten: keine Verbindung (DNS-Fehler, Verbindung abgelehnt), Ablehnung per HTTP-Status (401, 429, 4xx, 5xx) und ein Fehler, den der Anbieter selbst im Stream meldet, bevor die Antwort begonnen hat. Offen bleiben Absturz, Timeout, Netzfehler nach dem Verbindungsaufbau und ein Abbruch vor `message_start`; ein Abbruch danach wird mit der gemeldeten Eingabe und `max_tokens` als Ausgabe abgeschlossen. Lässt die App eine laufende Runde selbst fallen (Zwischenfrage, „Abbrechen“), schließt sie sie sofort ab, auch vor `message_start`: `tokens_ein` ist dann die geschätzte Eingabe (ohne Rahmen-Tokens), `tokens_aus` die bis dahin gestreamten Text-Bytes geteilt durch 4 (aufgerundet). Diese Zeile ist **geschätzt**, nicht vom Anbieter gemeldet; Denken und Werkzeug-Eingaben zählen darin nicht mit. Der Preis wird nie gespeichert, sondern beim Lesen aus der Preistabelle im Kern berechnet (Cache-Lesen 10 %, Cache-Schreiben 125 % des Eingabepreises, unbekanntes Modell zum teuersten Preis).
 - `sitzungen/` (Hänger): `{art:"haenger", sitzung, schritt, wahl:"kleiner_machen"|"parken"|"pause", ausloeser:"zeit"|"esc"|"direkt"}`. `direkt` heißt: die Zeile war nicht sichtbar (die Option kam auf direktem Weg). Wird geschrieben, wenn der Lernende in der Hänger-Zeile eine Option wählt. Es ist ein Protokoll der Wahl, kein Fehler und keine Wertung; Wegwischen und die Zeit selbst werden nicht protokolliert.
 
 ## Tagesobergrenze (`lernzeit.json`)
@@ -183,6 +184,42 @@ API-Schlüssel und Abos als Verbindungen, je Tutor eine: `verbindungen.json` im 
 
 ## Bau-Stand (nicht im Vault)
 `bau.json`, `guthaben.json` und `bau-pause` liegen nur auf dem Bau-PC in `~/.cache/plattform/`, nicht in Git und nicht im Sync, siehe [`docs/format/plattform-stand.md`](format/plattform-stand.md).
+
+## Modell-Paar-Benchmark (`cortex/modell-benchmark.json`)
+Additiv seit 0.9 (TE3), keine Versionserhöhung. Hübsch formatiert mit 2 Leerzeichen Einzug, Schlüssel sortiert und atomar geschrieben (`write_atomic`, Regeln 5 und 8). Speichert die Messläufe des eingebauten Physik-Gold-Sets (`crates/lern-core/src/tutor_eval/physik_gold.json`):
+
+```json
+{
+  "messungen": [
+    {
+      "antwort": {
+        "text": "…",
+        "tool_aufrufe": [
+          { "argumente": {}, "name": "hinweis_geben" }
+        ]
+      },
+      "gesamt_ms": 1450,
+      "kosten_usd": 0.0021,
+      "paar_id": "api-claude-haiku-5-5--api-claude-sonnet-5-5",
+      "ttft_ms": 380,
+      "zug_id": "phys_low_01_einheit_kraft"
+    }
+  ],
+  "paare": [
+    {
+      "denker_modell": "claude-sonnet-5-5",
+      "id": "api-claude-haiku-5-5--api-claude-sonnet-5-5",
+      "label": "Haiku + Sonnet",
+      "schnell_modell": "claude-haiku-5-5"
+    }
+  ]
+}
+```
+
+- **Zuordnung im Lauf:** Züge mit `aufwand: "low"` oder `"medium"` laufen über `schnell_modell`, Züge mit `"high"` über `denker_modell`, jeweils mit passender Denkstufe (`low`, `medium`, `high`). Unbekannte oder fehlende Verbindungs-IDs brechen mit Fehler ab. Bezahlte API-Läufe laufen über `ki.json` und `ausgaben/` (`zweck: "benchmark"`); Abo-Läufe erfassen `kosten_usd: 0.0`.
+- **TTFT:** `ttft_ms` wird weggelassen (`None`), wenn ein Anbieter nicht inkrementell streamt (z. B. Claude-Abo) oder keinen Text-Chunk vor dem Ende liefert; `gesamt_ms` wird nie als TTFT ausgegeben. In der Tabelle erscheint dann `—`, und fehlt TTFT bei einem der gleichauf liegenden Paare, entfällt der TTFT-Tie-Break.
+- **Auswertung:** Je `(paar_id, zug_id)` zählt höchstens eine Messung (bei doppelten Einträgen gewinnt der jüngste). Unbekannte `zug_id` werden ignoriert. Das Siegel `empfohlen` darf höchstens ein Paar tragen und setzt vollständige Abdeckung (`zuege_gemessen == gold.len()`), `no_spoiler_quote == 1.0` und `fach_quote >= 0.85` voraus; bei Gleichstand entscheiden niedrigere Gesamtkosten und dann niedrigere Ø-TTFT (sofern für alle gleichauf liegenden Paare gemessen, sonst `paar_id`).
+- **Neuer Lauf:** Ersetzt in `paare` und `messungen` genau dieses `paar_id` und sortiert `paare` nach `id` sowie `messungen` nach `(paar_id, zug_id)`. Fehlt die Datei, zeigt der Prüfstand einen leeren Zustand.
 
 ## Ideen (`ideen.md`)
 Additiv seit 30. 10., keine Versionserhöhung. Eine einzige Datei im Vault-Wurzelordner sammelt die Ideen für die Plattform selbst (nicht für Lerninhalte). der Nutzer, Main und jede KI über MCP lesen dieselbe Liste, und sie synchronisiert wie jede andere Datei. Die App zeigt sie unter Bau › Ideen und schreibt über `idee_setzen`. Wie `fach.md` hat sie einen festen Namen statt `<id>-<slug>.md`.

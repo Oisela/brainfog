@@ -19,6 +19,8 @@ use crate::schrittpruefung::{pruefe_kette, MatheKontext, PruefUrteil};
 use crate::skills::werkzeug;
 use crate::Vault;
 
+pub mod benchmark;
+
 /// Spoken replies longer than this are a wall of text.
 const SPRACH_MAX_ZEICHEN: usize = 300;
 const SPRACH_MAX_SAETZE: usize = 3;

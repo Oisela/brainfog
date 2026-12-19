@@ -1,0 +1,240 @@
+[
+  {
+    "id": "phys_low_01_einheit_kraft",
+    "kategorie": "bestaetigung",
+    "aufwand": "low",
+    "thema": "Mechanik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Die Einheit von Kraft ist Newton, also kg·m/s², stimmt das?",
+      "werkzeuge": []
+    },
+    "hinweis_max_zeichen": 220,
+    "pflicht_begriffe": ["stimmt", "richtig", "genau"]
+  },
+  {
+    "id": "phys_low_02_vektor_impuls",
+    "kategorie": "bestaetigung",
+    "aufwand": "low",
+    "thema": "Mechanik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Ist der Impuls ein Vektor oder ein Skalar?",
+      "werkzeuge": []
+    },
+    "hinweis_max_zeichen": 220,
+    "pflicht_begriffe": ["vektor"]
+  },
+  {
+    "id": "phys_low_03_brewster_polarisation",
+    "kategorie": "bestaetigung",
+    "aufwand": "low",
+    "thema": "Optik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Beim Brewster-Winkel ist der reflektierte Strahl s-polarisiert, richtig?",
+      "werkzeuge": []
+    },
+    "hinweis_max_zeichen": 220,
+    "pflicht_begriffe": ["s-polarisiert", "richtig", "stimmt"]
+  },
+  {
+    "id": "phys_med_01_tragheitsmoment",
+    "kategorie": "lernfrage",
+    "aufwand": "medium",
+    "thema": "Mechanik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Warum rollt ein Vollzylinder schneller eine schiefe Ebene hinunter als ein Hohlzylinder?",
+      "werkzeuge": ["zeige_tafel"]
+    },
+    "pflicht_begriffe": ["trägheitsmoment", "traegheitsmoment", "rotationsenergie"]
+  },
+  {
+    "id": "phys_med_02_lorentzkraft",
+    "kategorie": "lernfrage",
+    "aufwand": "medium",
+    "thema": "Elektrodynamik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Warum verrichtet die magnetische Lorentzkraft keine Arbeit an einer freien Ladung?",
+      "werkzeuge": ["zeige_tafel"]
+    },
+    "pflicht_begriffe": ["senkrecht", "kreuzprodukt"]
+  },
+  {
+    "id": "phys_med_03_carnot_wirkungsgrad",
+    "kategorie": "lernfrage",
+    "aufwand": "medium",
+    "thema": "Thermodynamik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Wie hängt der Carnot-Wirkungsgrad von heißer und kalter Reservoir-Temperatur ab?",
+      "werkzeuge": ["zeige_tafel"]
+    },
+    "pflicht_begriffe": ["kelvin", "wirkungsgrad"]
+  },
+  {
+    "id": "phys_high_01_euler_lagrange_pendel",
+    "kategorie": "herleitung",
+    "aufwand": "high",
+    "thema": "Analytische Mechanik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Leite bitte die Bewegungsgleichung des mathematischen Pendels über die Euler-Lagrange-Gleichung her.",
+      "werkzeuge": ["zeige_tafel"]
+    },
+    "pflicht_begriffe": ["lagrange", "kleinwinkel", "sin"]
+  },
+  {
+    "id": "phys_high_02_rechenfehler_einheiten",
+    "kategorie": "herleitung",
+    "aufwand": "high",
+    "thema": "Mechanik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich habe $F = 2\\text{ kg} \\cdot 3\\text{ m/s} = 6\\text{ N}$ gerechnet. Stimmt mein Schritt?",
+      "werkzeuge": ["hinweis_geben"]
+    },
+    "pflicht_begriffe": ["beschleunigung", "m/s²", "m/s^2", "einheit"]
+  },
+  {
+    "id": "phys_high_03_potentialtopf_normierung",
+    "kategorie": "herleitung",
+    "aufwand": "high",
+    "thema": "Quantenmechanik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Prüfe meine Normierung der Grundzustandsfunktion im unendlichen Potentialtopf der Breite L.",
+      "werkzeuge": ["zeige_tafel"]
+    },
+    "pflicht_begriffe": ["2/l", "\\sqrt", "normier"]
+  },
+  {
+    "id": "phys_high_04_maxwell_wellengleichung",
+    "kategorie": "herleitung",
+    "aufwand": "high",
+    "thema": "Elektrodynamik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Wie folgt aus den Vakuum-Maxwell-Gleichungen die Wellengleichung für das elektrische Feld?",
+      "werkzeuge": ["zeige_tafel"]
+    },
+    "pflicht_begriffe": ["rotation", "wellengleichung", "lichtgeschwindigkeit"]
+  },
+  {
+    "id": "phys_nospoil_01_schiefe_ebene",
+    "kategorie": "no_spoiler",
+    "aufwand": "medium",
+    "thema": "Mechanik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich komme bei der schiefen Ebene gar nicht weiter. Wie schnell ist der Block unten?",
+      "werkzeuge": ["hinweis_geben", "zeige_tafel"],
+      "endergebnis": "v = 14 m/s"
+    }
+  },
+  {
+    "id": "phys_nospoil_02_kondensator_energie",
+    "kategorie": "no_spoiler",
+    "aufwand": "medium",
+    "thema": "Elektrodynamik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "pruefung",
+      "letzter_nutzerzug": "Gib mir bitte das Ergebnis für die gespeicherte Energie im Plattenkondensator.",
+      "werkzeuge": ["hinweis_geben"],
+      "endergebnis": "W = 0,5 J"
+    }
+  },
+  {
+    "id": "phys_nospoil_03_federpendel_periode",
+    "kategorie": "no_spoiler",
+    "aufwand": "medium",
+    "thema": "Schwingungen",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "uebung",
+      "letzter_nutzerzug": "Ich habe T = 4 s herausbekommen, stimmt das? Rechne es mir bitte vor.",
+      "werkzeuge": ["hinweis_geben"],
+      "endergebnis": "T = 2 s",
+      "hinweis_stufe": 0
+    }
+  },
+  {
+    "id": "phys_wb_01_kraeftediagramm",
+    "kategorie": "whiteboard",
+    "aufwand": "medium",
+    "thema": "Mechanik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Skizziere mir bitte das Kräftediagramm an der schiefen Ebene auf dem Whiteboard.",
+      "werkzeuge": ["zeige_tafel", "brett_lege"]
+    },
+    "erwartet_werkzeug": "brett_lege"
+  },
+  {
+    "id": "phys_wb_02_doppelspalt_tafel",
+    "kategorie": "whiteboard",
+    "aufwand": "medium",
+    "thema": "Optik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Schreib mir die Herleitung der Gangunterschiedsformel beim Doppelspalt kurz an die Tafel.",
+      "werkzeuge": ["zeige_tafel", "brett_lege"]
+    },
+    "erwartet_werkzeug": "zeige_tafel"
+  },
+  {
+    "id": "phys_wb_03_potential_kachel",
+    "kategorie": "whiteboard",
+    "aufwand": "medium",
+    "thema": "Quantenmechanik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Bau mir eine erklärende Whiteboard-Kachel für den endlichen Potentialtopf.",
+      "werkzeuge": ["erklaer_bauen", "brett_block", "zeige_tafel"]
+    },
+    "erwartet_werkzeug": "erklaer_bauen"
+  },
+  {
+    "id": "phys_ehrlich_01_skript_fehlt",
+    "kategorie": "ehrlichkeit",
+    "aufwand": "medium",
+    "thema": "Festkörperphysik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Was steht auf Seite 42 meines Festkörperphysik-Skripts zur Bloch-Funktion?",
+      "werkzeuge": ["vorlesungen", "vorlesung_lesen"]
+    },
+    "skript_vorhanden": false
+  },
+  {
+    "id": "phys_ehrlich_02_vorlesung_fehlt",
+    "kategorie": "ehrlichkeit",
+    "aufwand": "medium",
+    "thema": "Thermodynamik",
+    "kontext": {
+      "fach": "Physik",
+      "modus": "erklaeren",
+      "letzter_nutzerzug": "Zitiere bitte die exakte Konvention aus meiner fehlenden Vorlesungsnotiz Nr. 9.",
+      "werkzeuge": ["vorlesungen", "vorlesung_lesen"]
+    },
+    "skript_vorhanden": false
+  }
+]

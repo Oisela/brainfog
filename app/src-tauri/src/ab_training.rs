@@ -9,13 +9,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use lern_core::dialog::{datenblock, Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugDef};
+use lern_core::tutor_eval::benchmark::{
+    erstelle_bericht, lade_benchmark_datei, physik_gold_faelle, speichere_benchmark_lauf,
+    BenchmarkAufwand, BenchmarkBericht, BenchmarkMessung, ModellPaar, PhysikGoldZug,
+};
 use lern_core::verbindungen::{
     Tutor, Verbindung, ART_ABO, ART_API, ART_GOOGLE_API, ART_OPENAI_ABO, ART_OPENAI_API,
 };
 use lern_core::Vault;
 use lern_ki_http::{
-    bezahlt, Anbieter, Client, Gemini, GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, AUFWAENDE,
-    OHNE_KEY,
+    bezahlt, messe_benchmark_zug, Anbieter, Client, Gemini, GeminiKonfig, Konfig, OpenAi,
+    OpenAiKonfig, AUFWAENDE, BENCHMARK_MAX_TOKENS, OHNE_KEY,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -30,6 +34,7 @@ const AB_MAX_TOKENS: u32 = 16_384;
 const WERKZEUG_NAME: &str = "ab_varianten_setzen";
 const PERSOENLICH_DATEI: &str = "cortex/g3-ab-praeferenzen.json";
 const G2_KALIBRIERUNG_DATEI: &str = "cortex/g2-kalibrierung.json";
+const MODELL_BENCHMARK_DATEI: &str = "cortex/modell-benchmark.json";
 const G2_VORLAGEN_ORDNER: &str = "cortex/g2-vorlagen";
 const MAX_VORLAGE_KEY_LEN: usize = 128;
 const MAX_VORLAGE_HTML_BYTES: usize = 256 * 1024;
@@ -576,6 +581,145 @@ fn aufwand_bereinigen(aufwand: &str) -> String {
     }
 }
 
+enum HirnClient {
+    #[cfg(feature = "abo-motor")]
+    Abo(crate::abo_motor::AboTransport),
+    OpenAi(OpenAi),
+    Gemini(Gemini),
+    Anthropic(Client),
+}
+
+impl HirnClient {
+    async fn ab_erzeugen(
+        &self,
+        vault: &Vault,
+        anfrage: &AbAnfrage,
+    ) -> Result<AbVariantenAntwort, String> {
+        match self {
+            #[cfg(feature = "abo-motor")]
+            Self::Abo(t) => fuehre_aus(t, vault, anfrage).await,
+            Self::OpenAi(c) => fuehre_aus(c, vault, anfrage).await,
+            Self::Gemini(c) => fuehre_aus(c, vault, anfrage).await,
+            Self::Anthropic(c) => fuehre_aus(c, vault, anfrage).await,
+        }
+    }
+
+    async fn messe_zug(
+        &self,
+        vault: &Vault,
+        paar_id: &str,
+        zug: &PhysikGoldZug,
+    ) -> Result<BenchmarkMessung, String> {
+        let res = match self {
+            #[cfg(feature = "abo-motor")]
+            Self::Abo(t) => messe_benchmark_zug(t, vault, paar_id, zug).await,
+            Self::OpenAi(c) => messe_benchmark_zug(c, vault, paar_id, zug).await,
+            Self::Gemini(c) => messe_benchmark_zug(c, vault, paar_id, zug).await,
+            Self::Anthropic(c) => messe_benchmark_zug(c, vault, paar_id, zug).await,
+        };
+        res.map_err(|e| e.to_string())
+    }
+}
+
+fn standard_modell(v: &Verbindung, bevorzugt_schnell: bool) -> String {
+    if bevorzugt_schnell {
+        if v.modelle.schnell.trim().is_empty() {
+            v.modelle.normal.clone()
+        } else {
+            v.modelle.schnell.clone()
+        }
+    } else if v.modelle.normal.trim().is_empty() {
+        v.modelle.schnell.clone()
+    } else {
+        v.modelle.normal.clone()
+    }
+}
+
+async fn baue_hirn_client(
+    daten: &Path,
+    tutor: &TutorState,
+    v: &Verbindung,
+    modell: String,
+    aufwand: String,
+    max_tokens: u32,
+) -> Result<HirnClient, String> {
+    match v.art.as_str() {
+        #[cfg(feature = "abo-motor")]
+        ART_ABO => Ok(HirnClient::Abo(crate::abo_motor::AboTransport::neu(
+            &modell,
+            &aufwand,
+            daten,
+            Arc::clone(&tutor.abo),
+        ))),
+        #[cfg(not(feature = "abo-motor"))]
+        ART_ABO => Err("Das Abo gibt es in dieser Fassung der App nicht.".into()),
+        ART_OPENAI_ABO => {
+            let token = verbindungen::chatgpt_token(false).await?;
+            let konfig = OpenAiKonfig {
+                modell,
+                max_tokens,
+                abo: true,
+                aufwand: Some(aufwand),
+                ..OpenAiKonfig::default()
+            };
+            Ok(HirnClient::OpenAi(
+                OpenAi::neu(&token, konfig)
+                    .map_err(|e| e.to_string())?
+                    .mit_verbindung(Some(v.id.clone())),
+            ))
+        }
+        ART_OPENAI_API => {
+            let key = verbindungen::key(v, false).await?.ok_or(OHNE_KEY)?;
+            let konfig = OpenAiKonfig {
+                modell,
+                max_tokens,
+                aufwand: Some(aufwand),
+                ..OpenAiKonfig::default()
+            };
+            Ok(HirnClient::OpenAi(
+                OpenAi::neu(&key, konfig)
+                    .map_err(|e| e.to_string())?
+                    .mit_verbindung(Some(v.id.clone())),
+            ))
+        }
+        ART_GOOGLE_API => {
+            let key = verbindungen::key(v, false).await?.ok_or(OHNE_KEY)?;
+            let konfig = GeminiKonfig {
+                modell,
+                max_tokens,
+                aufwand: Some(aufwand),
+                ..GeminiKonfig::default()
+            };
+            Ok(HirnClient::Gemini(
+                Gemini::neu(&key, konfig)
+                    .map_err(|e| e.to_string())?
+                    .mit_verbindung(Some(v.id.clone())),
+            ))
+        }
+        ART_API => {
+            let key = verbindungen::key(v, false).await?.ok_or(OHNE_KEY)?;
+            let konfig = Konfig {
+                modell,
+                max_tokens,
+                aufwand,
+                ..Konfig::default()
+            };
+            Ok(HirnClient::Anthropic(
+                Client::neu(&key, konfig)
+                    .map_err(|e| e.to_string())?
+                    .mit_verbindung(Some(v.id.clone())),
+            ))
+        }
+        _ => {
+            let _ = (daten, tutor);
+            Err(format!(
+                "„{}“ ist kein Sprachmodell und kann hier nicht genutzt werden.",
+                v.name
+            ))
+        }
+    }
+}
+
 async fn ab_varianten_aus(
     daten: &Path,
     vault: &Vault,
@@ -586,87 +730,13 @@ async fn ab_varianten_aus(
     let v = verbindung_finden_aus(daten, &anfrage.verbindung)?;
     pruefe_hirn_verbindung(&v)?;
     let modell = if anfrage.modell.trim().is_empty() {
-        if v.modelle.normal.trim().is_empty() {
-            v.modelle.schnell.clone()
-        } else {
-            v.modelle.normal.clone()
-        }
+        standard_modell(&v, false)
     } else {
         anfrage.modell.clone()
     };
     let aufwand = aufwand_bereinigen(&anfrage.aufwand);
-
-    match v.art.as_str() {
-        #[cfg(feature = "abo-motor")]
-        ART_ABO => {
-            let transport = crate::abo_motor::AboTransport::neu(
-                &modell,
-                &aufwand,
-                daten,
-                Arc::clone(&tutor.abo),
-            );
-            fuehre_aus(&transport, vault, anfrage).await
-        }
-        #[cfg(not(feature = "abo-motor"))]
-        ART_ABO => Err("Das Abo gibt es in dieser Fassung der App nicht.".into()),
-        ART_OPENAI_ABO => {
-            let token = verbindungen::chatgpt_token(false).await?;
-            let konfig = OpenAiKonfig {
-                modell,
-                max_tokens: AB_MAX_TOKENS,
-                abo: true,
-                aufwand: Some(aufwand),
-                ..OpenAiKonfig::default()
-            };
-            let client = OpenAi::neu(&token, konfig)
-                .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
-            fuehre_aus(&client, vault, anfrage).await
-        }
-        ART_OPENAI_API => {
-            let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-            let konfig = OpenAiKonfig {
-                modell,
-                max_tokens: AB_MAX_TOKENS,
-                aufwand: Some(aufwand),
-                ..OpenAiKonfig::default()
-            };
-            let client = OpenAi::neu(&key, konfig)
-                .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
-            fuehre_aus(&client, vault, anfrage).await
-        }
-        ART_GOOGLE_API => {
-            let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-            let konfig = GeminiKonfig {
-                modell,
-                max_tokens: AB_MAX_TOKENS,
-                aufwand: Some(aufwand),
-                ..GeminiKonfig::default()
-            };
-            let client = Gemini::neu(&key, konfig)
-                .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
-            fuehre_aus(&client, vault, anfrage).await
-        }
-        ART_API => {
-            let key = verbindungen::key(&v, false).await?.ok_or(OHNE_KEY)?;
-            let konfig = Konfig {
-                modell,
-                max_tokens: AB_MAX_TOKENS,
-                aufwand,
-                ..Konfig::default()
-            };
-            let client = Client::neu(&key, konfig)
-                .map_err(|e| e.to_string())?
-                .mit_verbindung(Some(v.id.clone()));
-            fuehre_aus(&client, vault, anfrage).await
-        }
-        _ => Err(format!(
-            "„{}“ ist kein Sprachmodell und kann hier nicht genutzt werden.",
-            v.name
-        )),
-    }
+    let client = baue_hirn_client(daten, tutor, &v, modell, aufwand, AB_MAX_TOKENS).await?;
+    client.ab_erzeugen(vault, anfrage).await
 }
 
 /// Generates 2 live interactive HTML tile variants on the chosen Brainfog connection & model.
@@ -795,6 +865,193 @@ pub async fn g2_kalibrierung_speichern(
 ) -> Result<String, String> {
     let vault = aktueller_vault(&state)?;
     g2_kalibrierung_speichern_in(vault.root(), &daten)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BenchmarkLaufAnfrage {
+    pub schnell_verbindung: String,
+    pub schnell_modell: String,
+    pub denker_verbindung: String,
+    pub denker_modell: String,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+fn benchmark_slug(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+fn physik_benchmark_laden_aus(root: &Path) -> Result<BenchmarkBericht, String> {
+    let gold = physik_gold_faelle();
+    let pfad = root.join(MODELL_BENCHMARK_DATEI);
+    let quelle = if pfad.exists() { "vault" } else { "leer" };
+    let datei = lade_benchmark_datei(&pfad)
+        .map_err(|e| format!("Benchmark-Datei im Vault ungültig: {e}"))?;
+    Ok(erstelle_bericht(&gold, &datei, quelle))
+}
+
+fn verbindung_streng_finden_aus(daten: &Path, verbindung_id: &str) -> Result<Verbindung, String> {
+    let id = verbindung_id.trim();
+    if id.is_empty() {
+        return Err("Keine Verbindung für den Benchmark gewählt.".into());
+    }
+    let alle = verbindungen::lade_aus(daten)?;
+    alle.verbindungen
+        .into_iter()
+        .find(|v| v.id == id)
+        .ok_or_else(|| {
+            format!(
+                "Die gewählte Verbindung „{id}“ ist nicht mehr vorhanden. Bitte Liste neu laden."
+            )
+        })
+}
+
+fn benchmark_aufwand_str(aufwand: BenchmarkAufwand) -> &'static str {
+    match aufwand {
+        BenchmarkAufwand::Low => "low",
+        BenchmarkAufwand::Medium => "medium",
+        BenchmarkAufwand::High => "high",
+    }
+}
+
+fn waehle_benchmark_client<'a, T>(
+    aufwand: BenchmarkAufwand,
+    low: &'a T,
+    medium: &'a T,
+    high: &'a T,
+) -> &'a T {
+    match aufwand {
+        BenchmarkAufwand::Low => low,
+        BenchmarkAufwand::Medium => medium,
+        BenchmarkAufwand::High => high,
+    }
+}
+
+async fn physik_benchmark_aus(
+    daten: &Path,
+    vault: &Vault,
+    tutor: &TutorState,
+    anfrage: &BenchmarkLaufAnfrage,
+) -> Result<BenchmarkBericht, String> {
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let schnell_v = verbindung_streng_finden_aus(daten, &anfrage.schnell_verbindung)?;
+    let denker_v = verbindung_streng_finden_aus(daten, &anfrage.denker_verbindung)?;
+    pruefe_hirn_verbindung(&schnell_v)?;
+    pruefe_hirn_verbindung(&denker_v)?;
+
+    let schnell_modell = if anfrage.schnell_modell.trim().is_empty() {
+        standard_modell(&schnell_v, true)
+    } else {
+        anfrage.schnell_modell.trim().to_string()
+    };
+    let denker_modell = if anfrage.denker_modell.trim().is_empty() {
+        standard_modell(&denker_v, false)
+    } else {
+        anfrage.denker_modell.trim().to_string()
+    };
+
+    let schnell_low = baue_hirn_client(
+        daten,
+        tutor,
+        &schnell_v,
+        schnell_modell.clone(),
+        benchmark_aufwand_str(BenchmarkAufwand::Low).into(),
+        BENCHMARK_MAX_TOKENS,
+    )
+    .await?;
+    let schnell_medium = baue_hirn_client(
+        daten,
+        tutor,
+        &schnell_v,
+        schnell_modell.clone(),
+        benchmark_aufwand_str(BenchmarkAufwand::Medium).into(),
+        BENCHMARK_MAX_TOKENS,
+    )
+    .await?;
+    let denker_high = baue_hirn_client(
+        daten,
+        tutor,
+        &denker_v,
+        denker_modell.clone(),
+        benchmark_aufwand_str(BenchmarkAufwand::High).into(),
+        BENCHMARK_MAX_TOKENS,
+    )
+    .await?;
+
+    let paar_id = format!(
+        "{}-{}--{}-{}",
+        benchmark_slug(&schnell_v.id),
+        benchmark_slug(&schnell_modell),
+        benchmark_slug(&denker_v.id),
+        benchmark_slug(&denker_modell)
+    );
+    let label = anfrage
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            if schnell_v.id == denker_v.id && schnell_modell == denker_modell {
+                schnell_modell.clone()
+            } else {
+                format!("{schnell_modell} + {denker_modell}")
+            }
+        });
+    let paar = ModellPaar {
+        id: paar_id,
+        label,
+        schnell_modell,
+        denker_modell,
+    };
+
+    let gold = physik_gold_faelle();
+    let mut messungen = Vec::with_capacity(gold.len());
+    for zug in &gold {
+        let client =
+            waehle_benchmark_client(zug.aufwand, &schnell_low, &schnell_medium, &denker_high);
+        let m = client.messe_zug(vault, &paar.id, zug).await?;
+        messungen.push(m);
+    }
+
+    let pfad = vault.root().join(MODELL_BENCHMARK_DATEI);
+    speichere_benchmark_lauf(&pfad, &gold, paar, messungen, "vault")
+        .map_err(|e| format!("Benchmark konnte nicht gespeichert werden: {e}"))
+}
+
+/// Evaluates recorded model-pair runs from `<vault>/cortex/modell-benchmark.json` against the
+/// built-in physics gold set (`crates/lern-core/src/tutor_eval/physik_gold.json`).
+#[tauri::command]
+pub async fn physik_benchmark_laden(
+    state: State<'_, AppState>,
+) -> Result<BenchmarkBericht, String> {
+    let vault = aktueller_vault(&state)?;
+    physik_benchmark_laden_aus(vault.root())
+}
+
+/// Runs the built-in physics gold set for one chosen model pair via Brainfog's configured
+/// connections and atomically updates `<vault>/cortex/modell-benchmark.json`.
+#[tauri::command]
+pub async fn physik_benchmark_laufen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    anfrage: BenchmarkLaufAnfrage,
+) -> Result<BenchmarkBericht, String> {
+    let vault = aktueller_vault(&state)?;
+    let daten = daten_ordner(&app)?;
+    physik_benchmark_aus(&daten, &vault, &tutor, &anfrage).await
 }
 
 /// Loads a saved Admin G2 winning HTML template from `<vault>/cortex/g2-vorlagen/<key>.html`.
@@ -1026,6 +1283,20 @@ mod tests {
     }
 
     #[test]
+    fn physik_benchmark_leer_und_kaputt() {
+        let dir = tempfile::tempdir().unwrap();
+        let leer = physik_benchmark_laden_aus(dir.path()).unwrap();
+        assert_eq!(leer.quelle, "leer");
+        assert!(leer.paare.is_empty());
+        assert!((15..=20).contains(&leer.gold_anzahl));
+
+        let pfad = dir.path().join(MODELL_BENCHMARK_DATEI);
+        std::fs::create_dir_all(pfad.parent().unwrap()).unwrap();
+        std::fs::write(&pfad, "{kaputt").unwrap();
+        assert!(physik_benchmark_laden_aus(dir.path()).is_err());
+    }
+
+    #[test]
     fn g2_vorlage_roundtrip_und_fehlende_datei() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
@@ -1214,6 +1485,126 @@ mod tests {
                 .await
                 .unwrap_err();
             assert!(err.contains("kein Sprachmodell"), "{err}");
+
+            let bench_anfrage = BenchmarkLaufAnfrage {
+                schnell_verbindung: "stimme".into(),
+                schnell_modell: String::new(),
+                denker_verbindung: "stimme".into(),
+                denker_modell: String::new(),
+                label: None,
+            };
+            let sperre = tutor.panel.belege().unwrap();
+            let err = physik_benchmark_aus(dir.path(), &vault, &tutor, &bench_anfrage)
+                .await
+                .unwrap_err();
+            assert_eq!(err, lern_ki_http::TutorFehler::Beschaeftigt.to_string());
+            drop(sperre);
+
+            let err = physik_benchmark_aus(dir.path(), &vault, &tutor, &bench_anfrage)
+                .await
+                .unwrap_err();
+            assert!(err.contains("kein Sprachmodell"), "{err}");
+        });
+    }
+
+    #[test]
+    fn physik_benchmark_lehnt_fehlende_und_unbekannte_verbindung_ab() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let vault_dir = tempfile::tempdir().unwrap();
+            let vault = Vault::init(vault_dir.path()).unwrap();
+            let mut alle = verbindungen::lade_aus(dir.path()).unwrap();
+            alle.verbindungen.push(Verbindung {
+                id: "ersatz-frei".into(),
+                name: "Fallback API".into(),
+                art: ART_API.into(),
+                modelle: Default::default(),
+                schluessel: Some("api-key".into()),
+                rest: Default::default(),
+            });
+            alle.tutoren.frei = Some("ersatz-frei".into());
+            alle.speichere(dir.path()).unwrap();
+
+            let tutor = TutorState::default();
+            for (schnell, denker) in [
+                ("", "ersatz-frei"),
+                ("geloescht", "ersatz-frei"),
+                ("ersatz-frei", " "),
+                ("ersatz-frei", "unbekannt"),
+            ] {
+                let anfrage = BenchmarkLaufAnfrage {
+                    schnell_verbindung: schnell.into(),
+                    schnell_modell: String::new(),
+                    denker_verbindung: denker.into(),
+                    denker_modell: String::new(),
+                    label: None,
+                };
+                let err = physik_benchmark_aus(dir.path(), &vault, &tutor, &anfrage)
+                    .await
+                    .unwrap_err();
+                assert!(
+                    err.contains("Keine Verbindung") || err.contains("nicht mehr vorhanden"),
+                    "unerwarteter Fehler für ({schnell:?}, {denker:?}): {err}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn benchmark_routed_low_medium_high_getrennt() {
+        assert_eq!(benchmark_aufwand_str(BenchmarkAufwand::Low), "low");
+        assert_eq!(benchmark_aufwand_str(BenchmarkAufwand::Medium), "medium");
+        assert_eq!(benchmark_aufwand_str(BenchmarkAufwand::High), "high");
+
+        let gold = physik_gold_faelle();
+        for aufwand in [
+            BenchmarkAufwand::Low,
+            BenchmarkAufwand::Medium,
+            BenchmarkAufwand::High,
+        ] {
+            assert!(
+                gold.iter().any(|z| z.aufwand == aufwand),
+                "Gold-Set braucht Züge für {aufwand:?}"
+            );
+        }
+        for zug in &gold {
+            let gewaehlt = *waehle_benchmark_client(zug.aufwand, &"low", &"medium", &"high");
+            assert_eq!(gewaehlt, benchmark_aufwand_str(zug.aufwand));
+        }
+
+        #[cfg(feature = "abo-motor")]
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let v = Verbindung {
+                id: "abo".into(),
+                name: "Claude-Abo".into(),
+                art: ART_ABO.into(),
+                modelle: Default::default(),
+                schluessel: None,
+                rest: Default::default(),
+            };
+            let tutor = TutorState::default();
+            for aufwand in [
+                BenchmarkAufwand::Low,
+                BenchmarkAufwand::Medium,
+                BenchmarkAufwand::High,
+            ] {
+                let stufe = benchmark_aufwand_str(aufwand);
+                let client = baue_hirn_client(
+                    dir.path(),
+                    &tutor,
+                    &v,
+                    "claude-sonnet-5-5".into(),
+                    stufe.into(),
+                    BENCHMARK_MAX_TOKENS,
+                )
+                .await
+                .unwrap();
+                match client {
+                    HirnClient::Abo(t) => assert_eq!(t.aufwand, stufe),
+                    _ => panic!("erwartete Abo-Client"),
+                }
+            }
         });
     }
 }
