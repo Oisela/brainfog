@@ -19,6 +19,7 @@ export interface AufnahmeStand {
   id: string;
   titel: string;
   sekunden: number;
+  audio_ms: number;
   pausiert: boolean;
   /** The recording ended on its own; stopping says why. */
   abgebrochen: boolean;

@@ -258,11 +258,17 @@ export function leeren(stand: BrettStand, neueId: () => string): { ereignisse: B
 /** A stroke may have 2 000 points (bretter.md). */
 const MAX_PUNKTE = 2000;
 
+/** Lecture recording time mark attached to a pen stroke (FL10K/FL10A). */
+export interface StrichTon {
+  tonspur_id: string;
+  audio_ms: number;
+}
+
 /**
  * The stroke he drew through these world pixels, as one `strich` with `wer: ich`: points in tenths
  * of a unit, repeats dropped, thinned until it fits the limit. `null` without a point.
  */
-export function strich(welt: [number, number][], id: string): BrettEreignis | null {
+export function strich(welt: [number, number][], id: string, ton?: StrichTon): BrettEreignis | null {
   const zehntel = (n: number) => Math.round((n / EINHEIT) * 10) / 10;
   let punkte: [number, number][] = [];
   for (const [x, y] of welt) {
@@ -273,7 +279,16 @@ export function strich(welt: [number, number][], id: string): BrettEreignis | nu
   if (!punkte.length) return null;
   // Every second point goes, the ends stay.
   while (punkte.length > MAX_PUNKTE) punkte = punkte.filter((_, i) => i % 2 === 0 || i === punkte.length - 1);
-  return { art: "brett_lege", wer: "ich", element: { art: "strich", id, punkte } };
+  return {
+    art: "brett_lege",
+    wer: "ich",
+    element: {
+      art: "strich",
+      id,
+      punkte,
+      ...(ton ? { tonspur_id: ton.tonspur_id, audio_ms: ton.audio_ms } : {}),
+    },
+  };
 }
 
 /** The formula he typed in LaTeX at world pixel (px, py): a `formel` with `wer: ich`; `null` for a blank one. */

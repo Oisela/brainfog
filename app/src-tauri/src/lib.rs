@@ -2176,6 +2176,7 @@ pub fn run() {
             brett::brett_anhaengen,
             brett::brett_karte_anlegen,
             brett::brett_marke,
+            brett::brett_tonstelle,
             brett::brett_wache,
             brett::brett_kachel_datei,
             brett::brett_dateien,

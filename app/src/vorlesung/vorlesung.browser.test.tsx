@@ -52,7 +52,7 @@ async function markup(was: "hinweis" | "start" | "aufnahme"): Promise<string> {
     vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({
       ...leer,
       fenster: true,
-      stand: { id: "A", titel: "VO 14 · 06.12.", sekunden: 2832, pausiert: false, abgebrochen: false },
+      stand: { id: "A", titel: "VO 14 · 06.12.", sekunden: 2832, audio_ms: 2832000, pausiert: false, abgebrochen: false },
       marker: [
         { id: "M1", was: "merken", sekunde: 760, text: "" },
         { id: "M2", was: "nicht_verstanden", sekunde: 1865, text: "" },

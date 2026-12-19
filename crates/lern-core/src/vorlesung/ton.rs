@@ -10,7 +10,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use flacenc::bitsink::MemSink;
@@ -142,9 +142,14 @@ impl TonSchreiber {
         Ok(())
     }
 
+    /// Milliseconds of sound handed over so far.
+    pub fn audio_ms(&self) -> u64 {
+        ((self.samples + self.offen.len()) as u64).saturating_mul(1000) / u64::from(RATE)
+    }
+
     /// Seconds of sound handed over so far.
     pub fn sekunden(&self) -> u32 {
-        ((self.samples + self.offen.len()) / RATE as usize) as u32
+        (self.audio_ms() / 1000) as u32
     }
 
     /// Samples held in memory, never more than one block: what the two-hour test watches.
@@ -180,6 +185,7 @@ pub struct Steuerung {
     pausiert: AtomicBool,
     stopp: AtomicBool,
     sekunden: AtomicU32,
+    audio_ms: AtomicU64,
 }
 
 impl Steuerung {
@@ -198,6 +204,11 @@ impl Steuerung {
     /// Seconds recorded so far, pauses not counted: the clock of the window.
     pub fn sekunden(&self) -> u32 {
         self.sekunden.load(Ordering::Relaxed)
+    }
+
+    /// Milliseconds recorded so far, pauses not counted: exact time mark for strokes (FL10A).
+    pub fn audio_ms(&self) -> u64 {
+        self.audio_ms.load(Ordering::Relaxed)
     }
 }
 
@@ -227,9 +238,11 @@ pub fn aufnehmen_fallbar(
         let ende = steuerung.stopp.load(Ordering::Relaxed);
         if !steuerung.pausiert() {
             schreiber.schreibe(&proben)?;
+            let ms = schreiber.audio_ms();
+            steuerung.audio_ms.store(ms, Ordering::Relaxed);
             steuerung
                 .sekunden
-                .store(schreiber.sekunden(), Ordering::Relaxed);
+                .store((ms / 1000) as u32, Ordering::Relaxed);
         }
         if ende {
             return schreiber.beende();

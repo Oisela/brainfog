@@ -462,6 +462,9 @@ textarea.brett-eigen {
   stroke-width: 14;
   pointer-events: stroke;
 }
+.brett-strich.mit-ton .brett-strich-griff {
+  cursor: pointer;
+}
 /* What he draws right now; the circle of "Zeigen" fades like the tutor's signs. */
 .brett-spur {
   pointer-events: none;

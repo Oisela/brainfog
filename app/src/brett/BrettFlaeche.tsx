@@ -1,7 +1,9 @@
 import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
-import { brettBildAblegen, brettKarteAnlegen, KARTE, neueId, whiteboardsListe, type BrettEreignis } from "./api";
+import { vorlesungStelle } from "../api";
+import { brettBildAblegen, brettKarteAnlegen, brettTonstelle, KARTE, neueId, whiteboardsListe, type BrettEreignis } from "./api";
 import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rahmeGruppe, rahmenRand, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
@@ -31,7 +33,9 @@ import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGr
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
 import type { Datei } from "../../../typen/Datei";
-import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, faerbe, gegenteil, gegenteilAlle, gezeigteStelle, strich, textNeu, verbindungsPfad, verbindungsText, werkzeug } from "./werkzeug";
+import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, faerbe, gegenteil, gegenteilAlle, gezeigteStelle, strich, textNeu, verbindungsPfad, verbindungsText, werkzeug, type StrichTon } from "./werkzeug";
+import { vorlesungAufnahme } from "../vorlesung/aufnahme";
+import { spieleStelle, type Lauf, type SpielerBauer } from "../vorlesung/stelle";
 import { BRETT_GELEERT } from "./leeren";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -60,7 +64,10 @@ const NUR_EIGENES = "Das hat der Tutor gelegt. Radieren kannst du, was du selbst
 
 /** What he draws right now, in world pixels: a pen stroke, the circle of "Zeigen", the line of "Verbinden". */
 // `vonSeite`: the point of the start tile the arrow was drawn from (VA2), kept in the log as `von_seite`.
-type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [number, number][]; von?: string; vonSeite?: Seite; ziel?: string; rand?: boolean; fertig?: boolean };
+type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [number, number][]; von?: string; vonSeite?: Seite; ziel?: string; rand?: boolean; fertig?: boolean; ton?: StrichTon };
+const echterSpieler: SpielerBauer = (url) => new Audio(url);
+/** Tap tolerance around a time-linked stroke in world pixels (matches `.brett-strich-griff`). */
+const TON_TAP_RADIUS_PX = 14;
 const ANSCHLUSS_SEITEN: Seite[] = ["oben", "rechts", "unten", "links"];
 /** Screen pixels around a docking point within which letting go docks the arrow there. */
 const DOCK_RADIUS = 28;
@@ -112,9 +119,12 @@ export function BrettFlaeche({
   zeigen,
   ganz,
   teile,
+  spieler = echterSpieler,
 }: {
   /** The part of its block each tile showed (`teileDerKacheln`): a note's title. */
   teile?: ReadonlyMap<string, string>;
+  /** Audio player factory for time-linked strokes (injectable in tests). */
+  spieler?: SpielerBauer;
   /** He circled this place with "Zeigen". */
   zeigen?: (stelle: Stelle) => void;
   stand: BrettStand;
@@ -1055,6 +1065,46 @@ export function BrettFlaeche({
   // A line of a calculation pressed while an exercise runs: let go there without a drag, it is tapped.
   const tippe = useContext(ZeileAntippen);
   const tipp = useRef<{ zeiger: number; x: number; y: number; kachel: string; zeile: number } | null>(null);
+  const strichTipp = useRef<{ zeiger: number; x: number; y: number } | null>(null);
+  const tonLauf = useRef<Lauf | null>(null);
+  const tonNr = useRef(0);
+  const aktivTon = useRef(true);
+  useEffect(() => {
+    aktivTon.current = true;
+    return () => {
+      aktivTon.current = false;
+      tonLauf.current?.stopp();
+      tonLauf.current = null;
+    };
+  }, [stand.id]);
+  const hatTonStrich = useMemo(
+    () => elemente.some((el) => el.art === "strich" && !!el.tonspur_id && el.audio_ms !== undefined),
+    [elemente],
+  );
+  async function spieleTonstelle(wx: number, wy: number) {
+    const nr = ++tonNr.current;
+    try {
+      const stelle = await brettTonstelle(stand.id, wx / EINHEIT, wy / EINHEIT, TON_TAP_RADIUS_PX / EINHEIT);
+      if (!aktivTon.current || tonNr.current !== nr || !stelle?.tonspur_id) return;
+      const startSek = stelle.audio_ms / 1000;
+      tonLauf.current?.stopp();
+      const s = await vorlesungStelle(stelle.tonspur_id, Math.floor(startSek));
+      if (!aktivTon.current || tonNr.current !== nr) return;
+      if (!s) {
+        const laeuft = vorlesungAufnahme.zustand().stand?.id === stelle.tonspur_id;
+        setHinweis(
+          laeuft
+            ? "Die Aufnahme läuft noch — Ton ist nach dem Stoppen abspielbar."
+            : "Der Ton dieser Vorlesung ist gelöscht.",
+        );
+        return;
+      }
+      setHinweis(null);
+      tonLauf.current = spieleStelle(convertFileSrc(s.pfad), startSek, Math.max(startSek, s.bis), spieler);
+    } catch (err) {
+      if (aktivTon.current && tonNr.current === nr) setFehler(String(err));
+    }
+  }
   const runter = (e: PointerEvent) => {
     // Middle mouse button pans the surface and never triggers Linux primary-selection paste (0.7, Z5-A).
     if (e.button === 1) {
@@ -1106,12 +1156,21 @@ export function BrettFlaeche({
     const fang = wz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard, .brett-bild") ? ziel : raum.current;
     fangeZeiger(fang, e.pointerId);
     druck.current = wz === "schieben" && aendern ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, id: ziel?.dataset.id ?? null } : null;
+    strichTipp.current =
+      wz === "schieben" && hatTonStrich && (!ziel || ziel.matches(".brett-strich"))
+        ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY }
+        : null;
     if (wz === "stift" || wz === "zeigen" || (wz === "verbinden" && ziel)) {
       // A second finger does not start a second stroke.
       if (spurJetzt.current && !spurJetzt.current.fertig) return;
       clearTimeout(verblasst.current);
       const p = inWelt(e.clientX, e.clientY);
-      return male({ art: wz, zeiger: e.pointerId, punkte: wz === "verbinden" ? [p, p] : [p], von: ziel?.dataset.id });
+      const aufn = vorlesungAufnahme.zustand().stand;
+      const ton =
+        wz === "stift" && aufn && !aufn.pausiert && !aufn.abgebrochen
+          ? { tonspur_id: aufn.id, audio_ms: aufn.audio_ms }
+          : undefined;
+      return male({ art: wz, zeiger: e.pointerId, punkte: wz === "verbinden" ? [p, p] : [p], von: ziel?.dataset.id, ton });
     }
     // Shift and a drag on the empty plane pulls a rectangle instead of moving the plane (BR2).
     if (wz === "schieben" && aendern && e.shiftKey && !ziel && zeiger.current.size === 0) {
@@ -1145,10 +1204,10 @@ export function BrettFlaeche({
     return einrasten(k, dx, dy, [...kisten].filter(([id]) => !mit.has(id)).map(([, k]) => k), ausrichten, 8 / sk);
   };
   // His stroke as one `strich`, shown until it lies in the state.
-  const legeStrich = (punkte: [number, number][]) => {
+  const legeStrich = (punkte: [number, number][], ton?: StrichTon) => {
     male(null);
     const id = neueId();
-    const ev = strich(punkte, id);
+    const ev = strich(punkte, id, ton);
     if (ev) setFertige((f) => [...f, { id, punkte }]);
     schreibe(ev, () => setFertige((f) => f.filter((x) => x.id !== id)));
   };
@@ -1157,7 +1216,7 @@ export function BrettFlaeche({
     if (s && !s.fertig && s.zeiger === e.pointerId) {
       // Let go where the surface never heard it (feedback 1. 12., B5): without this the stroke drew on
       // under any tool, until the next release. It ends where it was last seen.
-      if (!(e.buttons & 1)) return s.art === "stift" ? legeStrich(s.punkte) : male(null);
+      if (!(e.buttons & 1)) return s.art === "stift" ? legeStrich(s.punkte, s.ton) : male(null);
       const p = inWelt(e.clientX, e.clientY);
       if (s.art === "verbinden") {
         // The tile under the pointer shows its four docking points (0.8.20).
@@ -1235,6 +1294,14 @@ export function BrettFlaeche({
       // Moved further than a shaky finger, it was a drag of the tile or the plane, no question.
       if (e.type === "pointerup" && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 4) tippe?.(t.kachel, t.zeile);
     }
+    const st = strichTipp.current;
+    if (st?.zeiger === e.pointerId) {
+      strichTipp.current = null;
+      if (e.type === "pointerup" && !e.shiftKey && Math.hypot(e.clientX - st.x, e.clientY - st.y) < 4) {
+        const [wx, wy] = inWelt(e.clientX, e.clientY);
+        void spieleTonstelle(wx, wy);
+      }
+    }
     const s = spurJetzt.current;
     if (s && !s.fertig && s.zeiger === e.pointerId) {
       if (e.type !== "pointerup") return male(null);
@@ -1264,7 +1331,7 @@ export function BrettFlaeche({
         return;
       }
       s.punkte.push(inWelt(e.clientX, e.clientY));
-      if (s.art === "stift") return legeStrich(s.punkte);
+      if (s.art === "stift") return legeStrich(s.punkte, s.ton);
       male({ ...s, fertig: true });
       // His circle is fleeting like the tutor's signs: it fades by itself and never lies on the board.
       verblasst.current = setTimeout(() => male(null), 2000 / tempo.wert());

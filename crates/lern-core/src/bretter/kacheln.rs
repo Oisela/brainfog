@@ -469,7 +469,12 @@ pub(super) fn pruefe(form: &Form) -> Result<(), String> {
             }
             regler(r)?;
         }
-        Form::Strich { punkte, breite } => {
+        Form::Strich {
+            punkte,
+            breite,
+            tonspur_id,
+            audio_ms,
+        } => {
             anzahl("punkte", punkte.len(), 1, MAX_PUNKTE)?;
             for [x, y] in punkte {
                 koord("punkte", *x)?;
@@ -477,6 +482,17 @@ pub(super) fn pruefe(form: &Form) -> Result<(), String> {
             }
             if breite.is_some_and(|b| !(0.1..=10.0).contains(&b)) {
                 return Err("`breite` liegt zwischen 0,1 und 10 Brett-Einheiten.".into());
+            }
+            if tonspur_id.is_some() != audio_ms.is_some() {
+                return Err("`tonspur_id` und `audio_ms` gehören zusammen.".into());
+            }
+            if let Some(id) = tonspur_id {
+                if id.parse::<Id>().is_err() {
+                    return Err("`tonspur_id` muss eine ULID sein.".into());
+                }
+            }
+            if audio_ms.is_some_and(|ms| u32::try_from(ms / 1000).is_err()) {
+                return Err("`audio_ms` liegt außerhalb des gültigen Bereichs.".into());
             }
         }
         _ => {}

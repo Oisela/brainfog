@@ -137,6 +137,19 @@ pub async fn brett_marke(
         .map_err(|e| e.to_string())
 }
 
+/// FL10K/FL10A: recording place of the nearest time-linked stroke within `radius` board units.
+#[tauri::command]
+pub async fn brett_tonstelle(
+    state: State<'_, AppState>,
+    id: String,
+    x: f64,
+    y: f64,
+    radius: f64,
+) -> Result<Option<lern_core::handschrift::Tonstelle>, String> {
+    bretter::tonstelle_fuer_punkt(&aktueller_vault(&state)?, &id, x, y, radius)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn brett_kachel_datei(
     state: State<'_, AppState>,

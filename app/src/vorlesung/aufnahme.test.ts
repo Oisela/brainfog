@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bauVorlesungAufnahme, uhr, type AufnahmeQuelle, type AufnahmeStand, type Marker, type MarkerWas, type PcTonStand } from "./aufnahme";
 
 const stand = (s: Partial<AufnahmeStand> = {}): AufnahmeStand => ({
-  id: "01M6", titel: "VO 03 · 07.12.", sekunden: 0, pausiert: false, abgebrochen: false, ...s,
+  id: "01M6", titel: "VO 03 · 07.12.", sekunden: 0, audio_ms: 0, pausiert: false, abgebrochen: false, ...s,
 });
 
 function api() {

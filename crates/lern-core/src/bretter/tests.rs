@@ -3808,3 +3808,114 @@ fn web_ausschnitt_keeps_source_fields_and_rejects_bad_ones() {
         );
     }
 }
+
+#[test]
+fn time_linked_strokes_validate_persist_and_resolve_via_handschrift() {
+    let (_d, v) = beispiel();
+    let b = anlegen(&v, "Vorlesung", None, None, None).unwrap();
+    let vo_id = crate::Id::new().to_string();
+    let s_null = crate::Id::new().to_string();
+    let s_ton = crate::Id::new().to_string();
+    let s_ohne = crate::Id::new().to_string();
+
+    // Unlinked stroke omits optional fields and stays valid.
+    let ohne_ev = json!({
+        "art": "brett_lege",
+        "wer": "ich",
+        "element": { "art": "strich", "id": s_ohne, "punkte": [[10, 10], [20, 10]] }
+    });
+    anhaengen(&v, &b.id, ohne_ev.as_object().unwrap().clone(), jetzt()).unwrap();
+
+    // Time-linked strokes at 0 ms and 61 250 ms.
+    let null_ev = json!({
+        "art": "brett_lege",
+        "wer": "ich",
+        "element": { "art": "strich", "id": s_null, "punkte": [[0, 0], [5, 0]], "tonspur_id": vo_id, "audio_ms": 0 }
+    });
+    let ton_ev = json!({
+        "art": "brett_lege",
+        "wer": "ich",
+        "element": { "art": "strich", "id": s_ton, "punkte": [[10, 12], [20, 12]], "tonspur_id": vo_id, "audio_ms": 61250 }
+    });
+    anhaengen(&v, &b.id, null_ev.as_object().unwrap().clone(), jetzt()).unwrap();
+    anhaengen(&v, &b.id, ton_ev.as_object().unwrap().clone(), jetzt()).unwrap();
+
+    // Moving a stroke preserves `tonspur_id` and `audio_ms`.
+    let schieb = json!({
+        "art": "brett_aendere",
+        "wer": "ich",
+        "id": s_ton,
+        "felder": { "punkte": [[10, 20], [20, 20]] }
+    });
+    let stand =
+        anhaengen_und_lesen(&v, &b.id, schieb.as_object().unwrap().clone(), jetzt()).unwrap();
+    let ohne_el = &stand
+        .elemente
+        .iter()
+        .find(|e| e.element["id"] == s_ohne.as_str())
+        .unwrap()
+        .element;
+    assert!(!ohne_el.contains_key("tonspur_id"));
+    assert!(!ohne_el.contains_key("audio_ms"));
+    let ton_el = &stand
+        .elemente
+        .iter()
+        .find(|e| e.element["id"] == s_ton.as_str())
+        .unwrap()
+        .element;
+    assert_eq!(ton_el["tonspur_id"], vo_id.as_str());
+    assert_eq!(ton_el["audio_ms"], 61250);
+
+    // Invalid combinations are rejected.
+    let falsch = [
+        json!({ "tonspur_id": vo_id }),
+        json!({ "audio_ms": 5000 }),
+        json!({ "tonspur_id": "nicht-ulid", "audio_ms": 5000 }),
+        json!({ "tonspur_id": vo_id, "audio_ms": -1 }),
+        json!({ "tonspur_id": vo_id, "audio_ms": 1.5 }),
+        json!({ "tonspur_id": vo_id, "audio_ms": u64::from(u32::MAX) * 1000 + 1000 }),
+    ];
+    for extra in falsch {
+        let mut el =
+            json!({ "art": "strich", "id": crate::Id::new().to_string(), "punkte": [[0, 0]] });
+        for (k, val) in extra.as_object().unwrap() {
+            el.as_object_mut().unwrap().insert(k.clone(), val.clone());
+        }
+        let ev = json!({ "art": "brett_lege", "wer": "ich", "element": el });
+        assert!(
+            anhaengen(&v, &b.id, ev.as_object().unwrap().clone(), jetzt()).is_err(),
+            "{extra}"
+        );
+    }
+    // Removing only `tonspur_id` via `brett_aendere` is rejected.
+    let halb_weg = json!({
+        "art": "brett_aendere",
+        "wer": "ich",
+        "id": s_ton,
+        "felder": { "tonspur_id": null }
+    });
+    assert!(anhaengen(&v, &b.id, halb_weg.as_object().unwrap().clone(), jetzt()).is_err());
+
+    // FL10K `handschrift::tonstelle_fuer_punkt` resolves moved stroke and ignores unlinked one.
+    let hit = tonstelle_fuer_punkt(&v, &b.id, 15.0, 21.0, 2.0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hit.tonspur_id.as_deref(), Some(vo_id.as_str()));
+    assert_eq!(hit.audio_ms, 61_250);
+    let hit_null = tonstelle_fuer_punkt(&v, &b.id, 2.0, 0.5, 1.0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hit_null.audio_ms, 0);
+    assert_eq!(
+        tonstelle_fuer_punkt(&v, &b.id, 15.0, 10.0, 1.0).unwrap(),
+        None
+    );
+    assert_eq!(
+        tonstelle_fuer_punkt(&v, &b.id, 15.0, 20.0, -1.0).unwrap(),
+        None
+    );
+    assert_eq!(
+        tonstelle_fuer_punkt(&v, &b.id, f64::NAN, 20.0, 2.0).unwrap(),
+        None
+    );
+}

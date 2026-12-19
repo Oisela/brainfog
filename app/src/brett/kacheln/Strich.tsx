@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import type { BrettElement } from "../../../../typen/BrettElement";
+import { minute } from "../../vorlesung/stelle";
 import { EINHEIT } from "../geometrie";
 
 /**
@@ -19,10 +20,14 @@ export function StrichKachel({ el, style }: { el: Extract<BrettElement, { art: "
   const px = (n: number) => Math.round(n * EINHEIT * 10) / 10;
   // `z` closes a single point onto itself: with round caps it draws as a dot.
   const d = "M" + el.punkte.map(([x, y]) => `${px(x - x0)},${px(y - y0)}`).join("L") + (el.punkte.length === 1 ? "z" : "");
+  const mitTon = !!el.tonspur_id && el.audio_ms !== undefined;
   return (
     <div
-      className="brett-el brett-strich"
+      className={`brett-el brett-strich${mitTon ? " mit-ton" : ""}`}
       data-id={el.id}
+      data-tonspur={mitTon ? el.tonspur_id : undefined}
+      data-audio-ms={mitTon ? el.audio_ms : undefined}
+      title={mitTon ? `Antippen: Aufnahme ab ${minute(Math.floor(el.audio_ms! / 1000))} abspielen` : undefined}
       style={{ ...style, left: px(x0), top: px(y0), width: px(x1 - x0), height: px(y1 - y0) }}
     >
       <svg aria-hidden="true">
