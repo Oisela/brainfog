@@ -1,67 +1,263 @@
-/* The week as one winding line of points (Lichterkette.tsx, 7. 12.): grey until done, colour is the reward. */
+/* The week as one calm winding line of nodes (Lichterkette.tsx): refined notebook aesthetic, light & dark. */
 .lichterkette {
   position: relative;
   margin: var(--s3) 0;
+  padding: var(--s5) 0 6rem;
 }
+
 /* The line and the card of a point share this box, so the card stands under its point at any size. */
 .lk-flaeche {
   position: relative;
   margin: 0 auto;
 }
-.lichterkette svg {
+
+/* Scoped strictly to the main canvas SVG so nested SymbolBild icons keep their explicit pixel size. */
+.lk-svg {
   display: block;
   width: 100%;
   overflow: visible;
 }
+
 .lichterkette figcaption {
   text-align: center;
 }
+
+/* Continuous hairline track connecting all nodes. */
 .lk-kabel {
   fill: none;
-  stroke: var(--rule-stark);
-  stroke-width: 3;
+  stroke: var(--rule);
+  stroke-width: 2;
   stroke-linecap: round;
+  transition: stroke 150ms ease;
 }
-/* The whole week done: the line itself takes colour. */
+
+/* The whole week done: the track takes calm success green. */
 .lichterkette[data-alle] .lk-kabel {
   stroke: var(--ok);
 }
+
+/* Progress segment between two completed nodes. */
+.lk-stueck {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 1 0 1;
+  animation: lk-treffen 0.45s ease-out;
+}
+
+@keyframes lk-treffen {
+  from {
+    stroke-dasharray: 0 2 0;
+  }
+}
+
 .lk-licht {
   cursor: pointer;
+  outline-offset: 4px;
 }
+
+.lk-licht:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+/* Open node: clean sheet disc with high-contrast hairline border (holds >= 3:1 in light and dark). */
 .lk-birne {
-  fill: var(--rule);
-  stroke: var(--sheet);
-  stroke-width: 3;
-  transition: fill 0.4s, filter 0.4s;
+  fill: var(--sheet);
+  stroke: color-mix(in srgb, var(--muted) 55%, var(--rule-stark));
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 150ms ease, fill 150ms ease, stroke 150ms ease;
 }
-.lk-kern {
-  fill: var(--muted);
-  transition: fill 0.4s;
+
+.lk-licht:hover .lk-birne {
+  fill: var(--faint);
+  stroke: var(--ink);
+  transform: scale(1.06);
 }
-/* Done: the subject's colour (the group's `color`) with a soft glow. */
+
+.lk-licht:active .lk-birne {
+  transform: scale(0.97);
+}
+
+/* Picked for today (open): calm soft accent tint and accent border. */
+.lk-licht[data-heute] .lk-birne {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 1.75;
+}
+
+.lk-licht[data-heute]:hover .lk-birne {
+  fill: color-mix(in srgb, var(--accent) 18%, var(--sheet));
+  stroke: var(--accent);
+}
+
+/* Next-up ("hier weiter") and currently opened node. */
+.lk-licht[data-hier] .lk-birne,
+.lk-licht[data-offen] .lk-birne {
+  stroke: var(--accent);
+  stroke-width: 1.75;
+}
+
+/* Completed node: subject colour (falls back to --ok), crisp paper separation and restrained outer aura. */
+.lk-licht[data-an] {
+  color: var(--ok);
+}
+
 .lk-licht[data-an] .lk-birne {
   fill: currentColor;
-  filter: drop-shadow(0 0 7px currentColor);
+  stroke: var(--paper);
+  stroke-width: 2;
+  animation: lk-pop 0.35s ease-out;
 }
-.lk-licht[data-an] .lk-kern {
-  fill: var(--sheet);
+
+.lk-licht[data-an]:hover .lk-birne {
+  fill: currentColor;
+  stroke: var(--paper);
 }
-.lk-licht:is(:hover, :focus-visible, [data-offen]) .lk-birne {
-  stroke: var(--ink);
+
+@keyframes lk-pop {
+  0% {
+    transform: scale(0.88);
+  }
+  65% {
+    transform: scale(1.06);
+  }
+}
+
+/* The whole week done: gentle one-shot confirmation. */
+.lichterkette[data-alle] .lk-licht[data-an] .lk-birne {
+  animation: lk-fertig 0.55s ease-out;
+}
+
+@keyframes lk-fertig {
+  45% {
+    transform: scale(1.08);
+  }
+}
+
+.lk-hof {
+  fill: none;
+  stroke: color-mix(in srgb, currentColor 28%, transparent);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+/* Static focus rings for "hier weiter" and selected card (no looping animation per DESIGN.md). */
+.lk-hier {
+  fill: none;
+  stroke: color-mix(in srgb, var(--accent) 55%, transparent);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.lk-wahl {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.lk-hier-wort {
+  fill: var(--accent);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+
+/* Fixed date / exam: crisp geometric diamond in warm rust tone. */
+.lk-licht[data-fest] .lk-birne {
+  fill: color-mix(in srgb, var(--due) 12%, var(--sheet));
+  stroke: var(--due);
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+}
+
+.lk-licht[data-fest]:hover .lk-birne {
+  fill: color-mix(in srgb, var(--due) 20%, var(--sheet));
+  stroke: var(--due);
+}
+
+.lk-licht[data-fest][data-an] {
+  color: var(--due);
+}
+
+.lk-licht[data-fest][data-an] .lk-birne {
+  fill: var(--due);
+  stroke: var(--paper);
   stroke-width: 2;
 }
-/* A fixed date: only the star, its edge dashed in red, the date small under it. */
-.lk-licht[data-fest] .lk-birne {
-  stroke: var(--due);
-  stroke-width: 1.6;
-  stroke-dasharray: 4 3;
+
+.lk-fest-kern {
+  fill: var(--due);
+  pointer-events: none;
 }
+
+/* Inner symbols, center dot, and checkmark. */
+.lk-zeichen {
+  color: var(--muted);
+  pointer-events: none;
+  transition: color 150ms ease;
+}
+
+.lk-licht:is(:hover, :focus-visible, [data-offen]) .lk-zeichen {
+  color: var(--ink);
+}
+
+.lk-licht:is([data-heute], [data-hier]) .lk-zeichen {
+  color: var(--accent);
+}
+
+.lk-kern {
+  fill: var(--muted);
+  pointer-events: none;
+  transition: fill 150ms ease;
+}
+
+.lk-licht:is(:hover, :focus-visible, [data-offen]) .lk-kern {
+  fill: var(--ink);
+}
+
+.lk-licht:is([data-heute], [data-hier]) .lk-kern {
+  fill: var(--accent);
+}
+
+.lk-haken {
+  fill: none;
+  stroke: var(--sheet);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+/* Node labels: crisp tabular type with a paper-matched halo so lines never cut across letters. */
 .lk-datum {
   fill: var(--muted);
-  font-size: 0.625rem;
+  font-size: var(--t-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-width: 3px;
+  stroke-linejoin: round;
 }
-/* What a point is, on a click: a small card under it, where he ticks it off. */
+
+.lk-datum-fest {
+  fill: var(--due);
+}
+
+.lk-marke {
+  fill: var(--ink);
+}
+
+.lk-marke-stand {
+  fill: var(--muted);
+  font-size: 0.9em;
+  font-weight: 400;
+}
+
+/* Detail popover below the chosen node (kept in one block for home-css.test.ts). */
 .lk-karte {
   position: absolute;
   top: 100%;
@@ -70,333 +266,21 @@
   transform: translateX(calc(-50% + var(--lk-schub, 0px)));
   display: flex;
   flex-direction: column;
-  gap: var(--s1);
+  gap: var(--s2);
   width: min(290px, calc(100% - 16px));
   max-width: calc(100% - 16px);
   margin: 0;
-  padding: var(--s3);
+  padding: var(--s3) var(--s4);
   overflow: visible;
-  background: var(--sheet);
-  border: 1px solid var(--rule-stark);
-  border-radius: var(--r-md);
-  font-size: var(--t-m);
-  box-sizing: border-box;
-}
-.lk-karte p {
-  margin: 0;
-}
-.lk-karte-fest {
-  color: var(--due);
-}
-.lk-karte-knoepfe {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  margin-top: var(--s1);
-}
-/* The legend is a small „i“ in the corner, not a row in the middle. */
-.lk-info {
-  position: absolute;
-  top: 0;
-  right: 0;
-  z-index: var(--z-inhalt);
-  width: 20px;
-  height: 20px;
-  min-width: 0;
-  min-height: 0;
-  padding: 0;
-  border: 1px solid var(--rule-stark);
-  border-radius: 50%;
-  background: none;
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-style: italic;
-  font-weight: 700;
-  line-height: 1;
-}
-.lk-legende {
-  position: absolute;
-  top: 26px;
-  right: 0;
-  z-index: var(--z-schwebend);
-  margin: 0;
-  padding: var(--s2) var(--s3);
-  list-style: none;
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: var(--r-sm);
-}
-.lk-legende li {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-}
-.lk-legende i {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--rule);
-  font-style: normal;
-}
-.lk-legende .lk-l-an {
-  background: var(--accent);
-  box-shadow: 0 0 5px var(--accent);
-}
-.lk-legende .lk-l-gross {
-  width: 15px;
-  height: 15px;
-}
-.lk-legende .lk-l-stern {
-  width: auto;
-  height: auto;
-  background: none;
-  color: var(--due);
-  line-height: 1;
-}
-/* The card says what the point is about (7. 12.): subject and state, the title big, then what to do and why. */
-.lk-karte-kopf {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s2);
-}
-.lk-karte-stand {
-  margin-left: auto;
-}
-.lk-karte-titel {
-  font-size: var(--t-l, 1.15rem);
-  font-weight: 700;
-  line-height: 1.25;
-}
-.lk-karte-info {
-  margin: var(--s1) 0 0;
-}
-.lk-karte-info dt {
-  color: var(--muted);
-}
-.lk-karte-info dd {
-  margin: 0 0 var(--s1);
-}
-/* Where he was last: a ring that breathes, and two words above. */
-.lk-hier {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 2.5;
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: lk-hier-atmet 1.8s ease-in-out infinite;
-}
-.lk-hier-wort {
-  fill: var(--accent);
-  font-size: var(--t-xs);
-  font-weight: 700;
-}
-@keyframes lk-hier-atmet {
-  50% {
-    transform: scale(1.18);
-    opacity: 0.45;
-  }
-}
-/* Ticked off (7. 12.): the point pops into its colour and keeps a bright halo, so done looks joyful. */
-.lk-licht[data-an] .lk-birne {
-  transform-box: fill-box;
-  transform-origin: center;
-  filter: saturate(1.5) drop-shadow(0 0 10px currentColor);
-  animation: lk-pop 0.6s cubic-bezier(0.3, 1.7, 0.5, 1);
-}
-@keyframes lk-pop {
-  0% {
-    transform: scale(0.4);
-  }
-  60% {
-    transform: scale(1.35);
-  }
-}
-/* The whole week done: every point glows up once from its middle, then rests. */
-.lichterkette[data-alle] .lk-licht[data-an] .lk-birne {
-  animation: lk-fertig 0.9s ease-out;
-}
-@keyframes lk-fertig {
-  40% {
-    transform: scale(1.25);
-    filter: saturate(1.8) drop-shadow(0 0 18px currentColor);
-  }
-}
-/* A coloured piece grows from both of its points and meets in the middle. */
-.lk-stueck {
-  fill: none;
-  stroke-width: 5;
-  stroke-linecap: round;
-  stroke-dasharray: 1 0 1;
-  animation: lk-treffen 0.9s ease-out;
-}
-@keyframes lk-treffen {
-  from {
-    stroke-dasharray: 0 2 0;
-  }
-}
-.lk-marke {
-  font-size: var(--t-xs);
-  font-weight: 600;
-}
-.home-alle {
-  margin-top: var(--s4);
-}
-/* The look of the redesign (7. 12.): a thick dashed line, open points with a dashed edge, done ones filled
-   with a white edge and a tick, and the chosen point's card as a wide panel under the line. */
-.lk-kabel {
-  stroke-width: 7;
-  stroke-dasharray: 14 14;
-}
-.lk-stueck {
-  stroke-width: 7;
-}
-.lk-licht:not([data-fest]) .lk-birne {
-  stroke: var(--muted);
-  stroke-width: 2;
-  stroke-dasharray: 5 4;
-  transform-box: fill-box;
-  transform-origin: center;
-  transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1), fill 220ms ease-out, stroke 220ms ease-out;
-}
-.lk-licht[data-hier]:not([data-fest]) .lk-birne,
-.lk-licht[data-offen]:not([data-fest]) .lk-birne {
-  stroke: var(--accent);
-}
-.lk-licht[data-an]:not([data-fest]) .lk-birne {
-  stroke: var(--sheet);
-  stroke-width: 4;
-  stroke-dasharray: none;
-}
-/* Hover grows in place (8. 12.): a jump up read as a twitch, and the star turned around its corner. */
-.lk-licht .lk-birne {
-  transform-box: fill-box;
-  transform-origin: center;
-}
-.lk-licht:hover .lk-birne {
-  transform: scale(1.12);
-}
-.lk-licht:active .lk-birne {
-  transform: scale(0.96);
-}
-.lk-haken {
-  fill: none;
-  stroke: var(--sheet);
-  stroke-width: 3;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  pointer-events: none;
-}
-.lk-marke {
-  fill: var(--ink);
-  paint-order: stroke;
-  stroke: var(--sheet);
-  stroke-width: 5px;
-  stroke-linejoin: round;
-}
-.lk-karte-knoepfe {
-  justify-content: flex-end;
-}
-.home-jahr-kopf {
-  text-align: center;
-  margin: 0 0 var(--s2);
-}
-.home-jahr-kopf h2 {
-  margin: 0;
+  border-radius: var(--r-md);
+  box-shadow: var(--schatten-menue);
+  font-size: var(--t-s);
+  box-sizing: border-box;
 }
 
-/* The line of the week (8. 12.): crisp and playful. No SVG filters (they pixelate when the drawing
-   is scaled), a halo and sparks instead; the star is whole, gold once done. Room above and below
-   the line; the card of a point hangs below it and pushes nothing. */
-.lichterkette {
-  padding: var(--s5) 0 6rem;
-}
-.lichterkette .lk-info {
-  top: auto;
-  bottom: 0;
-}
-.lichterkette .lk-legende {
-  top: auto;
-  bottom: 28px;
-}
-.lichterkette .lk-birne,
-.lichterkette .lk-stueck {
-  transition: fill 0.5s ease, stroke 0.5s ease, stroke-dashoffset 0.6s ease;
-}
-.lichterkette :is(.lk-birne, .lk-licht[data-an] .lk-birne) {
-  filter: none;
-}
-.lichterkette .lk-licht[data-an] .lk-birne {
-  stroke: color-mix(in srgb, currentColor 35%, transparent);
-  stroke-width: 9;
-  stroke-dasharray: none;
-  paint-order: stroke;
-}
-/* A point does not grow when pressed. */
-.lichterkette .lk-licht:is(:hover, :active, [data-offen]) .lk-birne {
-  transform: none;
-}
-.lichterkette .lk-licht[data-fest] .lk-birne {
-  stroke-dasharray: none;
-  stroke-linejoin: round;
-  stroke-width: 2;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-.lichterkette .lk-licht[data-fest][data-an] {
-  color: var(--pdf-marke);
-}
-.lichterkette .lk-licht[data-fest][data-an] .lk-birne {
-  animation: lk-dreh 0.7s cubic-bezier(0.3, 1.6, 0.5, 1);
-}
-@keyframes lk-dreh {
-  from {
-    transform: scale(0.3) rotate(-140deg);
-  }
-}
-.lk-funken {
-  pointer-events: none;
-  opacity: 0;
-  animation: lk-funken 0.7s ease-out;
-}
-.lk-funken line {
-  stroke: currentColor;
-  stroke-width: 2.5;
-  stroke-linecap: round;
-}
-@keyframes lk-funken {
-  from {
-    opacity: 1;
-    transform: scale(0.5);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1.5) rotate(18deg);
-  }
-}
-.lk-zeichen {
-  color: var(--muted);
-  pointer-events: none;
-  overflow: visible;
-}
-/* How far a week is, under its name. */
-.lk-marke-stand {
-  font-size: 0.85em;
-  opacity: 0.75;
-}
-.lichterkette .lk-flaeche {
-  position: relative;
-}
-/* The card below its point (one block, `.lk-karte` above), laid over what is underneath, with a small tip towards the point. */
-.lichterkette .lk-karte-titel {
-  font-size: var(--t-m);
-}
-.lichterkette .lk-karte button {
-  min-height: 0;
-  padding: var(--s1) var(--s3);
-  font-size: var(--t-s);
-}
-.lichterkette .lk-karte::before {
+.lk-karte::before {
   content: "";
   position: absolute;
   left: clamp(12px, calc(50% - 7px - var(--lk-schub, 0px)), calc(100% - 24px));
@@ -410,4 +294,164 @@
   border-radius: var(--r-xs) 0 0 0;
   background: var(--sheet);
   transform: rotate(45deg);
+}
+
+.lk-karte p {
+  margin: 0;
+}
+
+.lk-karte-kopf {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+}
+
+.lk-karte-fach {
+  font-weight: 600;
+}
+
+.lk-karte-stand {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.lk-karte-titel {
+  font-size: var(--t-m);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.lk-karte-info {
+  margin: 0;
+}
+
+.lk-karte-info dt {
+  color: var(--muted);
+}
+
+.lk-karte-info dd {
+  margin: 0 0 var(--s1);
+}
+
+.lk-karte-fest {
+  color: var(--due);
+}
+
+.lk-karte-knoepfe {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin-top: var(--s1);
+}
+
+.lk-karte button {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s3);
+  font-size: var(--t-s);
+}
+
+/* Compact corner icon button (meets 28x28px / D18) and popover legend. */
+.lk-info {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-inhalt);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  min-width: var(--knopf-h-klein);
+  min-height: var(--knopf-h-klein);
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--muted);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.lk-info:hover {
+  background: var(--faint);
+  border-color: var(--rule-stark);
+  color: var(--ink);
+}
+
+.lk-legende {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--knopf-h-klein) + var(--s2));
+  z-index: var(--z-schwebend);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: 0;
+  padding: var(--s3);
+  list-style: none;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  box-shadow: var(--schatten-menue);
+}
+
+.lk-legende li {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  white-space: nowrap;
+}
+
+.lk-legende i {
+  flex: none;
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  font-style: normal;
+}
+
+.lk-legende .lk-l-offen {
+  background: var(--sheet);
+  border: 1.5px solid color-mix(in srgb, var(--muted) 55%, var(--rule-stark));
+}
+
+.lk-legende .lk-l-heute {
+  background: var(--accent-soft);
+  border: 1.5px solid var(--accent);
+}
+
+.lk-legende .lk-l-an {
+  background: var(--ok);
+  border: 1.5px solid var(--ok);
+}
+
+.lk-legende .lk-l-gross {
+  width: 15px;
+  height: 15px;
+  background: var(--sheet);
+  border: 1.5px solid color-mix(in srgb, var(--muted) 55%, var(--rule-stark));
+}
+
+.lk-legende .lk-l-fest {
+  width: 10px;
+  height: 10px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--due) 14%, var(--sheet));
+  border: 1.5px solid var(--due);
+  transform: rotate(45deg);
+}
+
+.home-alle {
+  margin-top: var(--s4);
+}
+
+.home-jahr-kopf {
+  text-align: center;
+  margin: 0 0 var(--s2);
+}
+
+.home-jahr-kopf h2 {
+  margin: 0;
 }
