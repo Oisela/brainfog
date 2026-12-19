@@ -26,4 +26,8 @@ verberge_kapitelhinweis?: boolean,
 /**
  * Exam mix: ask „Welche Methode und warum?“ before the step itself.
  */
-methodenfrage_vorweg?: boolean, };
+methodenfrage_vorweg?: boolean, 
+/**
+ * Exam mix: the guiding question delivered with a non-empty mixed round.
+ */
+leitfrage?: string, };

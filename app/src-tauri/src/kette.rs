@@ -130,6 +130,33 @@ pub async fn steuerung_kette(
     kette_von(&state, &thema, jetzt())
 }
 
+pub fn pruefungsmix_von(
+    state: &AppState,
+    fach: &str,
+    ausgang: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<KartenKette, String> {
+    let vault = aktueller_vault(state)?;
+    let fach_id: Id = fach.parse().map_err(|_| "Ungültige Fach-ID.".to_string())?;
+    let ausgang_id = match ausgang.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(a) => Some(
+            a.parse::<Id>()
+                .map_err(|_| "Ungültige Themen-ID.".to_string())?,
+        ),
+        None => None,
+    };
+    steuerung::kette_pruefungsmix(&vault, jetzt, fach_id, ausgang_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn steuerung_pruefungsmix(
+    state: State<'_, AppState>,
+    fach: String,
+    ausgang: Option<String>,
+) -> Result<KartenKette, String> {
+    pruefungsmix_von(&state, &fach, ausgang.as_deref(), jetzt())
+}
+
 #[tauri::command]
 pub async fn karte_schlecht(
     state: State<'_, AppState>,
@@ -301,5 +328,30 @@ mod tests {
         let nach_schlecht = kette_von(&state, &tid, t).unwrap();
         assert_eq!(nach_schlecht.stand.variante, KettenGlied::Entfaellt);
         assert!(nach_schlecht.schritte.is_empty());
+    }
+
+    #[test]
+    fn pruefungsmix_command_validates_ids_and_returns_empty_without_partners() {
+        let state = AppState::default();
+        let t = jetzt();
+        assert!(pruefungsmix_von(&state, "x", None, t).is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let fach = objekte::create(&vault, Typ::Fach, "Optik", None).unwrap();
+        let fid = fach.id().unwrap().to_string();
+        let thema = objekte::create(&vault, Typ::Thema, "Linsen", fach.id()).unwrap();
+        let tid = thema.id().unwrap().to_string();
+        open_vault(&state, dir.path()).unwrap();
+
+        assert!(pruefungsmix_von(&state, "x", None, t).is_err());
+        assert!(pruefungsmix_von(&state, &fid, Some("x"), t).is_err());
+
+        let leer = pruefungsmix_von(&state, &fid, None, t).unwrap();
+        assert!(leer.gemischt && leer.schritte.is_empty() && leer.leitfrage.is_none());
+
+        let von_thema = pruefungsmix_von(&state, &fid, Some(&tid), t).unwrap();
+        assert!(von_thema.gemischt && von_thema.schritte.is_empty());
     }
 }

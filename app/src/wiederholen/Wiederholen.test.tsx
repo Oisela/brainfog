@@ -194,6 +194,26 @@ describe("Wiederholen", () => {
     expect(knopf("Prüfen")).toBeTruthy();
   });
 
+  it("toggling „Prüfungsmix ohne Themenhinweis“ replaces the normal card flow and clears open-card state", async () => {
+    const a = api(runde([SCHNELL]));
+    await zeige(<Wiederholen api={a} />);
+    expect(text()).toContain("Drude");
+    expect(offeneKarte()).toMatchObject({ id: "K1" });
+
+    const mix = wurzel.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+    expect(mix.textContent).toContain("Prüfungsmix ohne Themenhinweis");
+    await act(async () => mix.click());
+    expect(mix.getAttribute("aria-checked")).toBe("true");
+    expect(offeneKarte()).toBeNull();
+    expect(text()).not.toContain("Drude");
+    expect(wurzel.querySelector('[data-testid="pruefungsmix-fach-fehlt"]')).toBeTruthy();
+    expect(a.beenden).toHaveBeenCalledWith("S");
+
+    await act(async () => mix.click());
+    expect(mix.getAttribute("aria-checked")).toBe("false");
+    expect(text()).toContain("Drude");
+  });
+
   it("a card to type in is checked by the core and says what was expected", async () => {
     const a = api(runde([{ ...SCHNELL, eintippen: true }]));
     await zeige(<Wiederholen api={a} />);

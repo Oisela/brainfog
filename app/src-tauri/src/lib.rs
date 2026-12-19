@@ -2625,6 +2625,7 @@ pub fn run() {
             steuerung::steuerung_probe,
             steuerung::stunde_start,
             kette::steuerung_kette,
+            kette::steuerung_pruefungsmix,
             kette::karte_schlecht,
             kette::kette_themen,
             kette::tutor_kette,
