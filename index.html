@@ -787,7 +787,7 @@ footer a:hover { color: var(--accent); }
           </div>
           <img src="media/brain-cortex.gif" width="960" height="600" loading="lazy" alt="Brainfog Wissens-Sternbild und Cortex-Werkstatt im Dunkelmodus: 6 Gedächtnisse G1 bis G6, Live-Assembler, 90-Grad-Flowchart und 21 interaktive Kachel-Vorlagen">
         </div>
-        <figcaption><span lang="de"><strong>Cortex &amp; Wissens-Sternbild:</strong> Aus FSRS-Logs berechnetes Sternbild samt 6 Gedächtnissen (<code>G1</code>–<code>G6</code>), Live-Assembler (&lt;&thinsp;3.000 Tokens) und 21 interaktiven Kachel-Vorlagen.</span><span lang="en"><strong>Cortex &amp; knowledge constellation:</strong> FSRS-derived constellation alongside 6 memories (<code>G1</code>–<code>G6</code>), Live-Assembler (&lt;&thinsp;3,000 tokens), and 21 interactive tile templates.</span></figcaption>
+        <figcaption><span lang="de"><strong>Cortex &amp; Wissens-Sternbild:</strong> Aus FSRS-Logs berechnetes Sternbild samt 6 Gedächtnissen (<code>G1</code>–<code>G6</code>), Live-Assembler (3.000-Token-Budget) und 21 interaktiven Kachel-Vorlagen.</span><span lang="en"><strong>Cortex &amp; knowledge constellation:</strong> FSRS-derived constellation alongside 6 memories (<code>G1</code>–<code>G6</code>), Live-Assembler (3,000-token budget), and 21 interactive tile templates.</span></figcaption>
       </figure>
     </div>
     <div class="pair">
@@ -1062,8 +1062,8 @@ footer a:hover { color: var(--accent); }
       <article class="card">
         <h3><span lang="de">Cortex &amp; Live-Assembler</span><span lang="en">Cortex &amp; Live-Assembler</span></h3>
         <p>
-          <span lang="de">6 Schichten (<code>G1</code>–<code>G6</code>) trennen feste Grundregeln (<code>G1</code>) von Stil, Fach-Regeln und Logs. Der Live-Assembler (&lt;&thinsp;3.000 Tokens) und Top-3-Router über 21 Kachel-Vorlagen sitzen in <code>app/src/gehirn/werkstatt/</code>; Rust berechnet <code>gehirnbild</code> mit 3.000-Zeichen-Deckel in <code>lern-core</code>, und <code>kachel_routing</code>/<code>kacheln</code> sowie <code>ace</code>-Bausteine stehen zur Live-Anbindung bereit.</span>
-          <span lang="en">6 layers (<code>G1</code>–<code>G6</code>) separate locked invariants (<code>G1</code>) from style, subject rules, and logs. The Live-Assembler (&lt;&thinsp;3,000 tokens) and Top-3 router over 21 tile templates live in <code>app/src/gehirn/werkstatt/</code>; Rust builds <code>gehirnbild</code> capped at 3,000 chars in <code>lern-core</code>, with tested <code>kachel_routing</code>/<code>kacheln</code> and <code>ace</code> building blocks ready to wire live.</span>
+          <span lang="de">6 Schichten (<code>G1</code>–<code>G6</code>) trennen feste Grundregeln (<code>G1</code>) von Stil, Fach-Regeln und Logs. Der Live-Assembler (3.000-Token-Budget) und Top-3-Router über 21 Kachel-Vorlagen sitzen in <code>app/src/gehirn/werkstatt/</code>; Rust berechnet <code>gehirnbild</code> mit 3.000-Zeichen-Deckel in <code>lern-core</code>, während <code>kachel_routing</code> (<code>crates/lern-core</code>) sowie <code>kacheln</code> &amp; <code>ace</code> (<code>crates/lern-agent</code>) als Bausteine zur Live-Anbindung bereitstehen.</span>
+          <span lang="en">6 layers (<code>G1</code>–<code>G6</code>) separate locked invariants (<code>G1</code>) from style, subject rules, and logs. The Live-Assembler (3,000-token budget) and Top-3 router over 21 tile templates live in <code>app/src/gehirn/werkstatt/</code>; Rust builds <code>gehirnbild</code> capped at 3,000 chars in <code>lern-core</code>, while tested <code>kachel_routing</code> (<code>crates/lern-core</code>) and <code>kacheln</code> &amp; <code>ace</code> (<code>crates/lern-agent</code>) building blocks are ready to wire live.</span>
         </p>
       </article>
 
@@ -1086,8 +1086,8 @@ footer a:hover { color: var(--accent); }
       <article class="card">
         <h3><span lang="de">Automatisierte Verifikation</span><span lang="en">Automated Verification</span></h3>
         <p>
-          <span lang="de">Jeder PR läuft durch <code>cargo fmt</code>, <code>clippy -D warnings</code>, 3.400+ Rust-Tests, generierte TypeScript-Typen (<code>ts-rs</code>), 4.000+ Vitest-Tests, KaTeX-Prüfung, CSS-Design-Token-Wächter, Applet-Sandbox-Selbsttest und WebDriver-UI-Geometrie unter Xvfb. LaTeX läuft isoliert unter <code>.lern/tex-build/</code> (ohne Shell-Escape).</span>
-          <span lang="en">Every PR runs <code>cargo fmt</code>, <code>clippy -D warnings</code>, 3,400+ Rust tests, generated TypeScript types (<code>ts-rs</code>), 4,000+ Vitest tests, KaTeX validation, a design-token CSS guard, an applet sandbox self-test, and WebDriver UI-geometry checks under Xvfb. LaTeX builds stay isolated under <code>.lern/tex-build/</code> (no shell-escape).</span>
+          <span lang="de">Jeder Code-PR läuft durch <code>cargo fmt</code>, <code>clippy -D warnings</code>, 3.400+ Rust-Tests, generierte TypeScript-Typen (<code>ts-rs</code>), 4.000+ Vitest-Tests, KaTeX-Prüfung, CSS-Design-Token-Wächter, Applet-Sandbox-Selbsttest und WebDriver-UI-Geometrie unter Xvfb. LaTeX läuft isoliert unter <code>.lern/tex-build/</code> (ohne Shell-Escape).</span>
+          <span lang="en">Every code PR runs <code>cargo fmt</code>, <code>clippy -D warnings</code>, 3,400+ Rust tests, generated TypeScript types (<code>ts-rs</code>), 4,000+ Vitest tests, KaTeX validation, a design-token CSS guard, an applet sandbox self-test, and WebDriver UI-geometry checks under Xvfb. LaTeX builds stay isolated under <code>.lern/tex-build/</code> (no shell-escape).</span>
         </p>
       </article>
     </div>
