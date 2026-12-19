@@ -15,7 +15,13 @@ function api() {
     stopp: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "01M6" })),
     angefangene: vi.fn(async () => [{ id: "01M5", titel: "VO 02 · 30.11." }]),
     retten: vi.fn(async (_id: string): Promise<unknown> => ({})),
-    marker: vi.fn(async (was: MarkerWas, text?: string): Promise<Marker> => ({ id: `M${a.sek}`, was, sekunde: a.sek, text: text ?? "" })),
+    marker: vi.fn(async (was: MarkerWas, text?: string, referenz?: string): Promise<Marker> => ({
+      id: `M${a.sek}`,
+      was,
+      sekunde: a.sek,
+      text: text ?? "",
+      ...(referenz ? { ton_ms: a.sek * 1000, referenz } : {}),
+    })),
     markerListe: vi.fn(async (): Promise<Marker[]> => [{ id: "M1", was: "merken", sekunde: 5, text: "" }]),
     vorschlag: vi.fn(async (_fach: string) => "VO 03 · 07.12."),
   };
@@ -138,5 +144,21 @@ describe("vorlesungAufnahme", () => {
     const stand = await v.pcTonStand();
     expect(stand.verfuegbar).toBe(false);
     expect(stand.grund).toBeTruthy();
+  });
+
+  it("FL10A: passes an optional reference and sorts markers by millisecond position", async () => {
+    const a = api();
+    a.marker
+      .mockResolvedValueOnce({ id: "M1", was: "notiz", sekunde: 12, ton_ms: 12_800, text: "spät", referenz: "Skript S. 4" })
+      .mockResolvedValueOnce({ id: "M2", was: "notiz", sekunde: 12, ton_ms: 12_100, text: "früh", referenz: "Notiz S. 1" });
+    const v = bauVorlesungAufnahme(a);
+    await v.start("F1");
+    await v.marker("notiz", "spät", "Skript S. 4");
+    expect(a.marker).toHaveBeenLastCalledWith("notiz", "spät", "Skript S. 4");
+    await v.marker("notiz", "früh", "Notiz S. 1");
+    expect(v.zustand().marker.map((m) => [m.id, m.ton_ms, m.referenz])).toEqual([
+      ["M2", 12_100, "Notiz S. 1"],
+      ["M1", 12_800, "Skript S. 4"],
+    ]);
   });
 });

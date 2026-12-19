@@ -48,6 +48,8 @@ export interface Marker {
   was: MarkerWas;
   sekunde: number;
   text: string;
+  ton_ms?: number;
+  referenz?: string;
 }
 
 export interface VorlesungApi {
@@ -59,7 +61,7 @@ export interface VorlesungApi {
   stopp(): Promise<{ id: string } | null>;
   angefangene(): Promise<Angefangen[]>;
   retten(id: string): Promise<unknown>;
-  marker(was: MarkerWas, text?: string): Promise<Marker>;
+  marker(was: MarkerWas, text?: string, referenz?: string): Promise<Marker>;
   markerListe(): Promise<Marker[]>;
   vorschlag(fach: string): Promise<string>;
 }
@@ -72,7 +74,8 @@ export const tauriVorlesungApi: VorlesungApi = {
   stopp: () => invoke("vorlesung_aufnahme_stopp"),
   angefangene: () => invoke("vorlesung_angefangene"),
   retten: (id) => invoke("vorlesung_retten", { id }),
-  marker: (was, text) => invoke("vorlesung_marker_setzen", { was, text: text ?? null }),
+  marker: (was, text, referenz) =>
+    invoke("vorlesung_marker_setzen", { was, text: text ?? null, referenz: referenz ?? null }),
   markerListe: () => invoke("vorlesung_marker_laufend"),
   vorschlag: (fach) => invoke("vorlesung_vorschlag", { fach }),
 };
@@ -191,10 +194,12 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
       }
     },
     /** One tap sets the marker at the second the recording stands at. */
-    async marker(was: MarkerWas, wort?: string) {
+    async marker(was: MarkerWas, wort?: string, referenz?: string) {
       try {
-        const m = await api.marker(was, wort);
-        setze({ marker: [...z.marker, m].sort((x, y) => x.sekunde - y.sekunde), meldung: null });
+        const ref = referenz?.trim();
+        const m = ref ? await api.marker(was, wort, ref) : await api.marker(was, wort);
+        const ms = (x: Marker) => x.ton_ms ?? x.sekunde * 1000;
+        setze({ marker: [...z.marker, m].sort((x, y) => ms(x) - ms(y)), meldung: null });
       } catch (e) {
         setze({ meldung: text(e) });
       }

@@ -249,4 +249,63 @@ describe("VL6: Vorlesungen", () => {
     await act(async () => knopf("Ton jetzt löschen")!.click());
     expect(wurzel.querySelector("[role=alert]")?.textContent).toContain("Datei gesperrt");
   });
+
+  it("FL10A: displays linked reference and jumps to the exact millisecond on click", async () => {
+    vi.mocked(api.vorlesungAnsicht).mockResolvedValueOnce({
+      zeile: zeile(true),
+      abschnitte: [
+        {
+          nr: 1,
+          sekunde: 0,
+          titel: "Einstieg",
+          stuecke: [{ sekunde: 0, text: "Heute dünne Linsen." }],
+          marker: [
+            {
+              id: "M2",
+              was: "notiz",
+              sekunde: 500,
+              ton_ms: 500_400,
+              text: "Skizze",
+              referenz: "Boox-Notiz S. 3",
+              erledigt: false,
+            },
+          ],
+        },
+      ],
+    });
+    await zeige();
+    expect(wurzel.querySelector(".vorlesungen-marker")!.textContent).toContain(
+      "0:08:20.400",
+    );
+    expect(wurzel.querySelector(".vorlesungen-marker")!.textContent).toContain(
+      "Boox-Notiz S. 3",
+    );
+    await act(async () => knopf("Ab Marke")!.click());
+    expect(abspiel).toEqual([{ url: "asset:///ton/V1.flac", zeit: 500.4 }]);
+    // Existing „Stelle anhören“ still starts 30 s before.
+    await act(async () => knopf("Stelle anhören")!.click());
+    expect(abspiel[1]).toEqual({ url: "asset:///ton/V1.flac", zeit: 470 });
+  });
+
+  it("FL10A: captures an optional reference when setting a marker at a text piece", async () => {
+    await zeige();
+    const stelle = [...wurzel.querySelectorAll("button")].filter((b) =>
+      b.textContent?.includes("Marker hier"),
+    );
+    await act(async () => stelle[0].click());
+    const text = wurzel.querySelector<HTMLInputElement>("input[aria-label='Text des Markers']")!;
+    const ref = wurzel.querySelector<HTMLInputElement>("input[aria-label='Referenz (optional)']")!;
+    await act(async () => {
+      const setze = (el: HTMLInputElement, wert: string) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, wert);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      setze(text, "Beweis");
+      setze(ref, "Skript S. 7");
+    });
+    await act(async () => knopf("Marker setzen")!.click());
+    expect(api.vorlesungMarkerSetzen).toHaveBeenCalledWith("V1", "nicht_verstanden", 0, "Beweis", {
+      referenz: "Skript S. 7",
+    });
+  });
 });

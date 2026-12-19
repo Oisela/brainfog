@@ -168,14 +168,17 @@ export function AufnahmeFenster() {
   const z = useSyncExternalStore(vorlesungAufnahme.abonniere, vorlesungAufnahme.zustand);
   const [art, setArt] = useState<MarkerWas>("notiz");
   const [text, setText] = useState("");
+  const [referenz, setReferenz] = useState("");
   const s = z.stand;
   if (!s || !z.fenster) return null;
 
   function sende() {
     const t = text.trim();
     if (!t) return;
+    const r = referenz.trim();
     setText("");
-    void vorlesungAufnahme.marker(art, t);
+    setReferenz("");
+    void (r ? vorlesungAufnahme.marker(art, t, r) : vorlesungAufnahme.marker(art, t));
   }
 
   return (
@@ -224,6 +227,7 @@ export function AufnahmeFenster() {
           ))}
         </select>
         <input aria-label="Notiz, Todo oder Idee" placeholder="Notiz, Todo oder Idee tippen …" value={text} onChange={(e) => setText(e.target.value)} />
+        <input aria-label="Referenz (optional)" placeholder="Referenz (z. B. Skript S. 4)" value={referenz} onChange={(e) => setReferenz(e.target.value)} />
         <button type="submit" disabled={!text.trim()}>
           Setzen
         </button>
@@ -243,6 +247,7 @@ export function AufnahmeFenster() {
               <span className="vl-minute">{uhr(m.sekunde)}</span>
               <span className="vl-was">{MARKER_WORT[m.was]}</span>
               {m.text && <span className="vl-text">{m.text}</span>}
+              {m.referenz && <span className="gedaempft klein">{m.referenz}</span>}
             </li>
           ))}
         </ol>

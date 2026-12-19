@@ -146,10 +146,11 @@
 }
 .vl-zeile {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--s2);
 }
 .vl-zeile > input {
-  flex: 1;
+  flex: 1 1 10em;
   min-width: 0;
 }
 @media (max-width: 520px) {

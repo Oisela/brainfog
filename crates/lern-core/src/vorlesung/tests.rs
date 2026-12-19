@@ -537,3 +537,122 @@ fn pc_quelle_deserialisiert_und_unterstuetzt_marker_wie_mikro() {
     let gelesen = finden(&f.v, v.id).unwrap().unwrap().1;
     assert_eq!(gelesen.quelle, Quelle::Pc);
 }
+
+#[test]
+fn zeitmarken_hinzufuegen_sortieren_und_abwaertskompatibel() {
+    let f = fix();
+    let mut v = vo(&f.fach, 1);
+    v.dauer = 600;
+    v.stuecke.clear();
+    schreiben(&f.v, &v).unwrap();
+
+    // Legacy marker without ton_ms / referenz stays compatible and emits no new fields.
+    let alt = marker_setzen(&f.v, v.id, Was::Merken, 12, "Alt").unwrap();
+    assert_eq!((alt.ton_ms, alt.referenz.as_deref()), (None, None));
+    assert!(!alt.event().contains_key("ton_ms"));
+    assert!(!alt.event().contains_key("referenz"));
+
+    // Linked markers with millisecond precision and handwriting/page reference.
+    let spaet = zeitmarke_an_stelle(
+        &f.v,
+        v.id,
+        Was::Notiz,
+        12_850,
+        " Skizze ",
+        Some("  Boox-Notiz S. 3  "),
+    )
+    .unwrap();
+    let frueh =
+        zeitmarke_an_stelle(&f.v, v.id, Was::Notiz, 12_150, "Herleitung", Some("   ")).unwrap();
+    let ende = zeitmarke_an_stelle(&f.v, v.id, Was::Merken, 600_000, "Ende", None).unwrap();
+
+    assert_eq!((spaet.sekunde, spaet.ton_ms), (12, Some(12_850)));
+    assert_eq!(spaet.text, "Skizze");
+    assert_eq!(spaet.referenz.as_deref(), Some("Boox-Notiz S. 3"));
+    assert_eq!(frueh.referenz, None);
+    assert_eq!(ende.sekunde, 600);
+
+    // Ticking off preserves ton_ms and referenz.
+    marker_erledigen(&f.v, v.id, spaet.id, true).unwrap();
+
+    let alle = marker(&f.v, v.id).unwrap();
+    assert_eq!(
+        alle.iter().map(|m| m.id).collect::<Vec<_>>(),
+        vec![alt.id, frueh.id, spaet.id, ende.id]
+    );
+    assert!(alle[2].erledigt);
+    assert_eq!(alle[2].ton_ms, Some(12_850));
+    assert_eq!(alle[2].referenz.as_deref(), Some("Boox-Notiz S. 3"));
+
+    // Legacy event line without new keys still parses identically.
+    let alt_ev = json!({
+        "art": "vo_marker",
+        "vorlesung": v.id.to_string(),
+        "marker": Id::new().to_string(),
+        "was": "notiz",
+        "sekunde": 5,
+        "text": "ohne zeitmarke",
+        "erledigt": false
+    });
+    let parsed = Marker::aus_event(alt_ev.as_object().unwrap()).unwrap();
+    assert_eq!((parsed.ton_ms, parsed.referenz), (None, None));
+}
+
+#[test]
+fn zeitmarken_lehnen_ungueltige_und_negative_zeiten_ab() {
+    let f = fix();
+    let mut v = vo(&f.fach, 1);
+    v.dauer = 10;
+    v.stuecke.clear();
+    schreiben(&f.v, &v).unwrap();
+
+    // Past the end of the lecture.
+    assert!(zeitmarke_an_stelle(&f.v, v.id, Was::Notiz, 10_001, "zu spät", None).is_err());
+    // Overflowing u32 seconds.
+    assert!(zeitmarke_setzen(
+        &f.v,
+        v.id,
+        Was::Notiz,
+        (u64::from(u32::MAX) + 1) * 1000,
+        "x",
+        None
+    )
+    .is_err());
+    // Missing lecture.
+    assert!(zeitmarke_an_stelle(&f.v, Id::new(), Was::Notiz, 0, "x", None).is_err());
+    // Invalid reference (control character or too long).
+    assert!(zeitmarke_setzen(&f.v, v.id, Was::Notiz, 1_000, "x", Some("S. 1\nS. 2")).is_err());
+    let zu_lang = "a".repeat(501);
+    assert!(zeitmarke_setzen(&f.v, v.id, Was::Notiz, 1_000, "x", Some(&zu_lang)).is_err());
+
+    // Negative, non-integer, inconsistent, and malformed JSON values are rejected on read.
+    let basis = |extra: serde_json::Value| {
+        let mut o = json!({
+            "art": "vo_marker",
+            "vorlesung": v.id.to_string(),
+            "marker": Id::new().to_string(),
+            "was": "notiz",
+            "sekunde": 5,
+            "text": "Test",
+            "erledigt": false
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        for (k, val) in extra.as_object().unwrap() {
+            o.insert(k.clone(), val.clone());
+        }
+        o
+    };
+    assert!(Marker::aus_event(&basis(json!({ "ton_ms": -100 }))).is_none());
+    assert!(Marker::aus_event(&basis(json!({ "ton_ms": 5000.5 }))).is_none());
+    assert!(Marker::aus_event(&basis(json!({ "ton_ms": "5000" }))).is_none());
+    assert!(Marker::aus_event(&basis(json!({ "ton_ms": 9000 }))).is_none());
+    assert!(Marker::aus_event(&basis(json!({ "ton_ms": u64::MAX }))).is_none());
+    assert!(Marker::aus_event(&basis(json!({ "referenz": 42 }))).is_none());
+    assert!(Marker::aus_event(&basis(json!({ "referenz": "a\tb" }))).is_none());
+    assert!(Marker::aus_event(&basis(json!({ "referenz": zu_lang }))).is_none());
+    // Explicit null is treated as absent for forward/backward compatibility.
+    let mit_null = Marker::aus_event(&basis(json!({ "ton_ms": null, "referenz": null }))).unwrap();
+    assert_eq!((mit_null.ton_ms, mit_null.referenz), (None, None));
+}

@@ -255,6 +255,7 @@ pub async fn vorlesung_marker_setzen(
     state: State<'_, VorlesungState>,
     was: vorlesung::Was,
     text: Option<String>,
+    referenz: Option<String>,
 ) -> Result<vorlesung::Marker, String> {
     let (id, sekunde) = {
         let laufend = sperre(&state.laufend);
@@ -262,8 +263,20 @@ pub async fn vorlesung_marker_setzen(
         (l.vorlesung.id, l.steuerung.sekunden())
     };
     let vault = aktueller_vault(&app_state)?;
-    vorlesung::marker_setzen(&vault, id, was, sekunde, text.as_deref().unwrap_or(""))
-        .map_err(|e| e.to_string())
+    let text = text.as_deref().unwrap_or("");
+    if referenz.as_deref().is_some_and(|r| !r.trim().is_empty()) {
+        vorlesung::zeitmarke_setzen(
+            &vault,
+            id,
+            was,
+            u64::from(sekunde) * 1000,
+            text,
+            referenz.as_deref(),
+        )
+    } else {
+        vorlesung::marker_setzen(&vault, id, was, sekunde, text)
+    }
+    .map_err(|e| e.to_string())
 }
 
 /// The markers of the running recording, by second; none without a recording.

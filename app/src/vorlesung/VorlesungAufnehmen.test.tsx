@@ -138,6 +138,15 @@ describe("Vorlesung aufnehmen (VL5)", () => {
     expect(marker).toHaveBeenLastCalledWith("todo", "Blatt 5 abgeben");
     expect(feld.value).toBe("");
 
+    // FL10A: optional handwriting/page reference goes along with the note.
+    const refFeld = q<HTMLInputElement>('input[aria-label="Referenz (optional)"]')!;
+    await setze(wahl, "notiz");
+    await setze(feld, " Herleitung ");
+    await setze(refFeld, " Boox S. 3 ");
+    await klick(knopf("Setzen"));
+    expect(marker).toHaveBeenLastCalledWith("notiz", "Herleitung", "Boox S. 3");
+    expect(refFeld.value).toBe("");
+
     // Closing leaves the recording running; without the window nothing is drawn.
     await klick(knopf("Schließen"));
     expect(zeige).toHaveBeenCalledWith(false);
