@@ -64,7 +64,7 @@ export function kurzText(el: BrettLiegend): string {
     : el.art === "strich" ? "Strich"
     : el.art === "bild" ? (el.text ?? "Bild")
     : el.art === "notiz" ? "Notiz"
-    : el.art === "web" ? (el.titel ?? el.url)
+    : el.art === "web" ? (el.auszug ?? el.titel ?? el.url)
     : el.art === "tafel" || el.art === "applet" || el.art === "lektion" ? el.ziel
     : (("titel" in el ? el.titel : undefined) ?? { rechnung: "Rechnung", graph: "Graph", tabelle: "Tabelle", dreid: "3D", brett: "Whiteboard", gruppe: "Gruppe", pdf: "PDF", loesungsblatt: "Lösungsblatt" }[el.art]);
   const z = [...t];

@@ -118,3 +118,38 @@
   margin: 0;
   color: var(--muted);
 }
+
+/* RW2: a block lit up after the jump back from a web cut-out; pictures the reader names. */
+.brett-web-inhalt {
+  position: relative;
+}
+
+.brett-web-inhalt .brett-web-leuchtet {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-radius: var(--r-sm);
+  transition: background 0.4s;
+}
+
+.brett-web-bild {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin: var(--s2) 0;
+  padding: var(--s1) var(--s2);
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+}
+
+.brett-web-ausschnitt .brett-ausschnitt-bild > p {
+  margin: 0;
+  padding: var(--s2);
+  white-space: normal;
+}
+
+.brett-web-ausschnitt .brett-ausschnitt-bild > img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}

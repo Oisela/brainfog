@@ -32,6 +32,8 @@ pub enum WebKachelFehler {
 pub enum WebAbschnittArt {
     Ueberschrift,
     Absatz,
+    /// A picture (0.9, RW2): `text` is its alt text, `bild` its public URL.
+    Bild,
 }
 
 /// One structured block of reader text (heading or paragraph), always plain text without markup.
@@ -40,7 +42,11 @@ pub enum WebAbschnittArt {
 #[cfg_attr(feature = "ts", ts(export, export_to = "WebAbschnitt.ts"))]
 pub struct WebAbschnitt {
     pub art: WebAbschnittArt,
+    /// Plain text; a formula of the page stands in it as `\(TeX\)` (0.9, RW2).
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub bild: Option<String>,
 }
 
 /// Detected direct PDF or arXiv paper hint with its canonical PDF URL.
@@ -279,9 +285,9 @@ pub fn extrahiere_webseite(
         .or_else(|| meta_wert(&ohne_kommentare, "name", "description"))
         .map(|s| kuerze(&s, MAX_META_ZEICHEN));
 
-    let bereinigt = entferne_rauschen(&ohne_kommentare);
+    let bereinigt = entferne_rauschen(&formeln_als_tex(&ohne_kommentare));
     let haupt = hauptbereich(&bereinigt);
-    let absaetze = extrahiere_absaetze(haupt);
+    let absaetze = extrahiere_absaetze(haupt, &sauber_url);
     let erste_h1 = absaetze
         .iter()
         .find(|a| a.art == WebAbschnittArt::Ueberschrift)
@@ -315,6 +321,7 @@ fn baue_lesetext(absaetze: &[WebAbschnitt]) -> String {
         match a.art {
             WebAbschnittArt::Ueberschrift => teile.push(format!("## {}", a.text)),
             WebAbschnittArt::Absatz => teile.push(a.text.clone()),
+            WebAbschnittArt::Bild => {}
         }
     }
     teile.join("\n\n")
@@ -468,7 +475,7 @@ fn tag_inhalt<'a>(html: &'a str, ziel: &str) -> Option<&'a str> {
     start_innen.map(|s| &html[s..])
 }
 
-fn extrahiere_absaetze(html: &str) -> Vec<WebAbschnitt> {
+fn extrahiere_absaetze(html: &str, seite: &str) -> Vec<WebAbschnitt> {
     let mut ergebnis: Vec<WebAbschnitt> = Vec::new();
     let mut zeichen: usize = 0;
     let bytes = html.as_bytes();
@@ -477,6 +484,25 @@ fn extrahiere_absaetze(html: &str) -> Vec<WebAbschnitt> {
     while i < bytes.len() && ergebnis.len() < MAX_ABSAETZE && zeichen < MAX_TEXT_ZEICHEN {
         if bytes[i] == b'<' {
             if let Some((tag_ende, schliessend, selbst_zu, name)) = lese_tag(html, i) {
+                // shortcut: only pictures outside a paragraph (e.g. in `<figure>`); one inside `<p>` is dropped.
+                if !schliessend && name.eq_ignore_ascii_case("img") {
+                    let tag = &html[i..tag_ende];
+                    let src = attribut(tag, "src")
+                        .filter(|s| !s.trim_start().starts_with("data:"))
+                        .or_else(|| attribut(tag, "data-src"));
+                    if let Some(url) = src.and_then(|s| bild_url(seite, &s)) {
+                        let alt = attribut(tag, "alt")
+                            .map(|a| reiner_text(&a))
+                            .unwrap_or_default();
+                        ergebnis.push(WebAbschnitt {
+                            art: WebAbschnittArt::Bild,
+                            text: kuerze(&alt, MAX_META_ZEICHEN),
+                            bild: Some(url),
+                        });
+                    }
+                    i = tag_ende;
+                    continue;
+                }
                 if !schliessend && !selbst_zu {
                     let art = if ist_ueberschrift_tag(name) {
                         Some(WebAbschnittArt::Ueberschrift)
@@ -496,6 +522,7 @@ fn extrahiere_absaetze(html: &str) -> Vec<WebAbschnitt> {
                                 ergebnis.push(WebAbschnitt {
                                     art,
                                     text: begrenzt,
+                                    bild: None,
                                 });
                             }
                             i = nach_zu;
@@ -516,10 +543,111 @@ fn extrahiere_absaetze(html: &str) -> Vec<WebAbschnitt> {
             ergebnis.push(WebAbschnitt {
                 art: WebAbschnittArt::Absatz,
                 text: kuerze(&fallback, MAX_TEXT_ZEICHEN),
+                bild: None,
             });
         }
     }
     ergebnis
+}
+
+/// The public URL of a picture's `src` on page `seite` (absolute, `//host`, `/path` or relative);
+/// `None` for `data:` and anything [`pruefe_url`] refuses.
+fn bild_url(seite: &str, src: &str) -> Option<String> {
+    let src = src.trim();
+    let (schema, rest) = seite.split_once("://")?;
+    let ursprung = format!(
+        "{schema}://{}",
+        &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())]
+    );
+    let klein = src.to_ascii_lowercase();
+    let roh = if klein.starts_with("http://") || klein.starts_with("https://") {
+        src.to_string()
+    } else if let Some(r) = src.strip_prefix("//") {
+        format!("{schema}://{r}")
+    } else if src.starts_with('/') {
+        format!("{ursprung}{src}")
+    } else if src.is_empty() || src.contains(':') {
+        return None;
+    } else {
+        let pfad = pfad_aus_url(seite);
+        let ordner = &pfad[..pfad.rfind('/').map_or(0, |i| i + 1)];
+        format!(
+            "{ursprung}{}{src}",
+            if ordner.is_empty() { "/" } else { ordner }
+        )
+    };
+    pruefe_url(&roh).ok()
+}
+
+/// Replaces every `<math>` (MathML, also inside KaTeX) by its TeX as `\(…\)` from the
+/// `application/x-tex` annotation or `alttext`, and drops `aria-hidden="true"` elements (KaTeX's
+/// drawn copy, Wikipedia's fallback picture), so a formula reads once and as TeX (0.9, RW2).
+fn formeln_als_tex(html: &str) -> String {
+    const LEER: &[&str] = &["img", "br", "hr", "input", "meta", "link", "source", "wbr"];
+    let mut out = String::with_capacity(html.len());
+    let mut i = 0;
+    let mut kopiert = 0;
+    while let Some(rel) = html[i..].find('<') {
+        let start = i + rel;
+        let Some((tag_ende, schliessend, selbst_zu, name)) = lese_tag(html, start) else {
+            i = start + 1;
+            continue;
+        };
+        let tag = &html[start..tag_ende];
+        let mut weiter = None;
+        if !schliessend && name.eq_ignore_ascii_case("math") {
+            let ende = finde_block_ende(html, tag_ende, "math");
+            let innen = &html[tag_ende..ende.map_or(html.len(), |e| e.0)];
+            if let Some(tex) = tex_annotation(innen).or_else(|| attribut(tag, "alttext")) {
+                out.push_str(&html[kopiert..start]);
+                out.push_str(&format!(" \\({}\\) ", tex.trim().replace('<', "&lt;")));
+                weiter = Some(ende.map_or(html.len(), |e| e.1));
+            }
+        } else if !schliessend
+            && attribut(tag, "aria-hidden").is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        {
+            out.push_str(&html[kopiert..start]);
+            weiter = Some(
+                if selbst_zu || LEER.iter().any(|l| name.eq_ignore_ascii_case(l)) {
+                    tag_ende
+                } else {
+                    finde_block_ende(html, tag_ende, name).map_or(html.len(), |e| e.1)
+                },
+            );
+        }
+        match weiter {
+            Some(w) => {
+                i = w;
+                kopiert = w;
+            }
+            None => i = tag_ende,
+        }
+    }
+    out.push_str(&html[kopiert..]);
+    out
+}
+
+fn tex_annotation(math: &str) -> Option<String> {
+    let mut i = 0;
+    while let Some(rel) = math[i..].find('<') {
+        let start = i + rel;
+        let Some((tag_ende, schliessend, _, name)) = lese_tag(math, start) else {
+            i = start + 1;
+            continue;
+        };
+        if !schliessend
+            && name.eq_ignore_ascii_case("annotation")
+            && attribut(&math[start..tag_ende], "encoding")
+                .is_some_and(|e| e.eq_ignore_ascii_case("application/x-tex"))
+        {
+            let ende = math[tag_ende..]
+                .find("</")
+                .map_or(math.len(), |e| tag_ende + e);
+            return Some(math[tag_ende..ende].to_string());
+        }
+        i = tag_ende;
+    }
+    None
 }
 
 fn ist_ueberschrift_tag(name: &str) -> bool {
@@ -966,18 +1094,22 @@ mod tests {
                 WebAbschnitt {
                     art: WebAbschnittArt::Ueberschrift,
                     text: "Grundlagen der Wellenfunktion".into(),
+                    bild: None,
                 },
                 WebAbschnitt {
                     art: WebAbschnittArt::Absatz,
                     text: "Die Wellenfunktion beschreibt den Zustand eines Systems.".into(),
+                    bild: None,
                 },
                 WebAbschnitt {
                     art: WebAbschnittArt::Ueberschrift,
                     text: "Normierung".into(),
+                    bild: None,
                 },
                 WebAbschnitt {
                     art: WebAbschnittArt::Absatz,
                     text: "Das Integral über alle Orte ergibt 1.".into(),
+                    bild: None,
                 },
             ]
         );
@@ -1088,6 +1220,7 @@ mod tests {
             vec![WebAbschnitt {
                 art: WebAbschnittArt::Absatz,
                 text: "Inhalt".into(),
+                bild: None,
             }]
         );
     }
@@ -1109,24 +1242,98 @@ mod tests {
                 WebAbschnitt {
                     art: WebAbschnittArt::Ueberschrift,
                     text: "Titel".into(),
+                    bild: None,
                 },
                 WebAbschnitt {
                     art: WebAbschnittArt::Absatz,
                     text: "Erster Absatz mit Betonung".into(),
+                    bild: None,
                 },
                 WebAbschnitt {
                     art: WebAbschnittArt::Absatz,
                     text: "Zweiter Absatz".into(),
+                    bild: None,
                 },
                 WebAbschnitt {
                     art: WebAbschnittArt::Absatz,
                     text: "Punkt eins".into(),
+                    bild: None,
                 },
                 WebAbschnitt {
                     art: WebAbschnittArt::Absatz,
                     text: "Punkt zwei".into(),
+                    bild: None,
                 },
             ]
         );
+    }
+
+    #[test]
+    fn keeps_formulas_as_tex_and_images_as_blocks() {
+        let html = br#"<html><body><main>
+          <p>Energie ist <span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>E</mi></mrow><annotation encoding="application/x-tex">E=mc^2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span>E=mc2</span></span></span> genau.</p>
+          <p>Wiki <math alttext="{\displaystyle a&lt;b}"><mi>a</mi></math> Ende.</p>
+          <figure><img src="bilder/welle.png" alt="Welle &amp; Teilchen"></figure>
+          <img src="data:image/png;base64,AAAA" alt="weg">
+          <img src="http://127.0.0.1/x.png" alt="privat">
+          <img src="//cdn.example.org/b.jpg">
+          <img class="mwe-math-fallback-image-inline" aria-hidden="true" src="/m.svg" alt="E">
+        </main></body></html>"#;
+
+        let inhalt = extrahiere_webseite(
+            "https://physik.example.org/a/seite.html",
+            Some("text/html"),
+            html,
+        )
+        .unwrap();
+        assert_eq!(
+            inhalt.absaetze,
+            vec![
+                WebAbschnitt {
+                    art: WebAbschnittArt::Absatz,
+                    text: r"Energie ist \(E=mc^2\) genau.".into(),
+                    bild: None,
+                },
+                WebAbschnitt {
+                    art: WebAbschnittArt::Absatz,
+                    text: r"Wiki \({\displaystyle a<b}\) Ende.".into(),
+                    bild: None,
+                },
+                WebAbschnitt {
+                    art: WebAbschnittArt::Bild,
+                    text: "Welle & Teilchen".into(),
+                    bild: Some("https://physik.example.org/a/bilder/welle.png".into()),
+                },
+                WebAbschnitt {
+                    art: WebAbschnittArt::Bild,
+                    text: String::new(),
+                    bild: Some("https://cdn.example.org/b.jpg".into()),
+                },
+            ]
+        );
+        assert!(!inhalt.lesetext.contains("Welle"));
+    }
+
+    #[test]
+    fn resolves_image_urls_against_the_page() {
+        let seite = "https://h.example.org/a/b.html?x=1";
+        assert_eq!(
+            bild_url(seite, "/c.png").as_deref(),
+            Some("https://h.example.org/c.png")
+        );
+        assert_eq!(
+            bild_url(seite, "c.png").as_deref(),
+            Some("https://h.example.org/a/c.png")
+        );
+        assert_eq!(
+            bild_url(seite, "//o.example.org/c.png").as_deref(),
+            Some("https://o.example.org/c.png")
+        );
+        assert_eq!(
+            bild_url(seite, "http://o.example.org/c.png").as_deref(),
+            Some("http://o.example.org/c.png")
+        );
+        assert_eq!(bild_url(seite, "data:image/png;base64,AA"), None);
+        assert_eq!(bild_url(seite, "http://10.0.0.1/c.png"), None);
     }
 }

@@ -1,6 +1,11 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useContext, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useBildUrl } from "../../bild/Abbildung";
 import { linkOeffnen } from "../../link/oeffnen";
 import { webKachelLaden } from "../api";
+import { WEB_ABWURF, WEB_STELLE, type WebAbwurf } from "../flaeche";
+import { KACHEL_ZEIGEN } from "../geometrie";
+import { BrettKontext, Text } from "../karten";
 import type { BrettElement } from "../../../../typen/BrettElement";
 import type { WebInhalt } from "../../../../typen/WebInhalt";
 import "./web.css";
@@ -30,10 +35,41 @@ function domainFallback(url: string): string {
   }
 }
 
-export function WebKachel({ el, style }: { el: Extract<BrettElement, { art: "web" }>; style: CSSProperties }) {
+type WebEl = Extract<BrettElement, { art: "web" }>;
+type Auswahl = { auszug: string; stelle: number };
+
+/**
+ * What he marked in the reader (0.9, RW2): its text, every KaTeX formula touched taken whole and
+ * written back as `\(TeX\)` from its MathML annotation, and the block (`data-stelle`) it starts in.
+ */
+export function auswahlAuszug(range: Range, wurzel: HTMLElement): Auswahl | null {
+  if (range.collapsed || !wurzel.contains(range.commonAncestorContainer)) return null;
+  const r = range.cloneRange();
+  const element = (n: Node) => (n instanceof Element ? n : n.parentElement);
+  const formelAnfang = element(r.startContainer)?.closest(".katex");
+  const formelEnde = element(r.endContainer)?.closest(".katex");
+  if (formelAnfang) r.setStartBefore(formelAnfang);
+  if (formelEnde) r.setEndAfter(formelEnde);
+  const teil = r.cloneContents();
+  teil.querySelectorAll(".katex").forEach((k) => {
+    const tex = k.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+    k.replaceWith(tex ? `\\(${tex}\\)` : (k.textContent ?? ""));
+  });
+  const auszug = (teil.textContent ?? "").replace(/\s+/g, " ").trim();
+  if (!auszug) return null;
+  const block = element(r.startContainer)?.closest("[data-stelle]") ?? element(r.endContainer)?.closest("[data-stelle]");
+  return { auszug, stelle: Number(block?.getAttribute("data-stelle") ?? 0) };
+}
+
+export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const [inhalt, setInhalt] = useState<WebInhalt | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [versuch, setVersuch] = useState(0);
+  const [auswahl, setAuswahl] = useState<Auswahl | null>(null);
+  const [leuchtet, setLeuchtet] = useState<number | null>(null);
+  const [meldung, setMeldung] = useState<string | null>(null);
+  const kachel = useRef<HTMLElement>(null);
+  const leser = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let aktiv = true;
@@ -52,13 +88,48 @@ export function WebKachel({ el, style }: { el: Extract<BrettElement, { art: "web
     };
   }, [el.url, versuch]);
 
+  // Back from a cut-out (WebAusschnittKarte): the block it came from lights up and scrolls into the reader.
+  useEffect(() => {
+    const hin = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; stelle?: number }>).detail;
+      if (d.id === el.id) setLeuchtet(d.stelle ?? 0);
+    };
+    document.addEventListener(WEB_STELLE, hin);
+    return () => document.removeEventListener(WEB_STELLE, hin);
+  }, [el.id]);
+  useEffect(() => {
+    if (leuchtet === null || !inhalt) return;
+    const box = leser.current;
+    const ziel = box?.querySelector<HTMLElement>(`[data-stelle="${leuchtet}"]`);
+    // By hand, not scrollIntoView: that would also move the board around the tile.
+    if (box && ziel) box.scrollTop = ziel.offsetTop - box.clientHeight / 3;
+    const aus = setTimeout(() => setLeuchtet(null), 2500);
+    return () => clearTimeout(aus);
+  }, [leuchtet, inhalt]);
+
   const domain = inhalt?.domain || domainFallback(el.url);
   const titel = inhalt?.titel || el.titel || domain;
   const pdf = inhalt?.pdf_hinweis;
   const halt = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const ziehe = (d: Omit<WebAbwurf, "von" | "url" | "titel">) => {
+    const detail: WebAbwurf = { von: el.id, url: el.url, titel, ...d };
+    kachel.current?.dispatchEvent(new CustomEvent(WEB_ABWURF, { bubbles: true, detail }));
+    setAuswahl(null);
+  };
+  const merkeAuswahl = () => {
+    const s = window.getSelection();
+    setAuswahl(s && s.rangeCount && leser.current ? auswahlAuszug(s.getRangeAt(0), leser.current) : null);
+  };
+  const zieheBild = (url: string, alt: string, stelle: number) => {
+    setMeldung(null);
+    invoke<string>("web_bild_ablegen", { url }).then(
+      (bild) => ziehe({ bild, auszug: alt || undefined, stelle }),
+      (e) => setMeldung(`Bild ließ sich nicht übernehmen: ${String(e)}`),
+    );
+  };
 
   return (
-    <article className="brett-el brett-web" data-id={el.id} style={style}>
+    <article ref={kachel} className="brett-el brett-web" data-id={el.id} style={style}>
       <header className="brett-web-kopf">
         <div className="brett-web-meta">
           <h3 className="brett-web-titel" title={titel}>
@@ -71,6 +142,11 @@ export function WebKachel({ el, style }: { el: Extract<BrettElement, { art: "web
           </div>
         </div>
         <div className="brett-web-aktionen" onPointerDown={halt}>
+          {auswahl && (
+            <button type="button" className="brett-web-knopf brett-web-ziehen" title={auswahl.auszug} onClick={() => ziehe(auswahl)}>
+              Aufs Whiteboard ziehen
+            </button>
+          )}
           <button
             type="button"
             className="brett-web-knopf"
@@ -96,7 +172,12 @@ export function WebKachel({ el, style }: { el: Extract<BrettElement, { art: "web
         </div>
       )}
 
-      <div className="brett-web-inhalt" onPointerDown={halt} onWheel={halt}>
+      {meldung && (
+        <p role="alert" className="brett-web-status">
+          {meldung}
+        </p>
+      )}
+      <div ref={leser} className="brett-web-inhalt" onPointerDown={halt} onWheel={halt} onMouseUp={merkeAuswahl} onKeyUp={merkeAuswahl}>
         {fehler ? (
           <div role="alert" className="brett-web-status">
             <p>{fehler}</p>
@@ -114,9 +195,32 @@ export function WebKachel({ el, style }: { el: Extract<BrettElement, { art: "web
         ) : !inhalt ? (
           <p className="brett-web-status">Lädt Leseansicht …</p>
         ) : inhalt.absaetze.length > 0 ? (
-          inhalt.absaetze.map((a, i) =>
-            a.art === "ueberschrift" ? <h4 key={i}>{a.text}</h4> : <p key={i}>{a.text}</p>,
-          )
+          inhalt.absaetze.map((a, i) => {
+            const klasse = leuchtet === i ? "brett-web-leuchtet" : undefined;
+            if (a.art === "bild") {
+              const bild = a.bild;
+              // shortcut: the app's CSP keeps out pictures from the web, so the reader names them; show them once fetched like `web_bild_ablegen` if he misses them.
+              return (
+                <figure key={i} data-stelle={i} className={["brett-web-bild", klasse].filter(Boolean).join(" ")}>
+                  <figcaption>Bild{a.text ? `: ${a.text}` : ""}</figcaption>
+                  {bild && (
+                    <button type="button" className="brett-web-knopf" onClick={() => zieheBild(bild, a.text, i)}>
+                      Aufs Whiteboard ziehen
+                    </button>
+                  )}
+                </figure>
+              );
+            }
+            return a.art === "ueberschrift" ? (
+              <h4 key={i} data-stelle={i} className={klasse}>
+                <Text text={a.text} />
+              </h4>
+            ) : (
+              <p key={i} data-stelle={i} className={klasse}>
+                <Text text={a.text} />
+              </p>
+            );
+          })
         ) : pdf ? (
           <p className="brett-web-status">Direkter PDF-Link erkannt. Öffne das Dokument über „PDF öffnen“.</p>
         ) : (
@@ -124,5 +228,56 @@ export function WebKachel({ el, style }: { el: Extract<BrettElement, { art: "web
         )}
       </div>
     </article>
+  );
+}
+
+function datumDe(iso: string | undefined): string | undefined {
+  const m = iso && /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : iso;
+}
+
+function AuszugBild({ pfad, alt }: { pfad: string; alt: string }) {
+  const lage = useBildUrl(pfad);
+  return lage.art === "da" ? <img src={lage.url} alt={alt} draggable={false} /> : <p className="gedaempft">{lage.art === "laedt" ? "Bild lädt …" : "Bild fehlt"}</p>;
+}
+
+/**
+ * A cut-out pulled from a web tile (0.9, RW2): the text, formula or picture with a source line
+ * (title, domain, day taken) in the style of `AusschnittKarte`. The line leads back to the source
+ * tile and lights up the place; is the tile gone, it opens the page in the browser and says so.
+ */
+export function WebAusschnittKarte({ el, style }: { el: WebEl; style: CSSProperties }) {
+  const brett = useContext(BrettKontext);
+  const [meldung, setMeldung] = useState<string | null>(null);
+  const domain = domainFallback(el.url);
+  const quelle = [el.titel, domain, el.abgerufen && `abgerufen ${datumDe(el.abgerufen)}`].filter(Boolean).join(" · ");
+  const zurueck = () => {
+    if (el.von && brett?.elemente.some((x) => x.id === el.von)) {
+      setMeldung(null);
+      document.dispatchEvent(new CustomEvent(KACHEL_ZEIGEN, { detail: el.von }));
+      document.dispatchEvent(new CustomEvent(WEB_STELLE, { detail: { id: el.von, stelle: el.stelle } }));
+      return;
+    }
+    setMeldung("Die Web-Kachel liegt nicht mehr auf diesem Whiteboard, die Seite öffnet sich im Browser.");
+    void linkOeffnen(el.url).catch((e) => setMeldung(String(e instanceof Error ? e.message : e)));
+  };
+  return (
+    <div className="brett-el brett-ausschnitt brett-web-ausschnitt" data-id={el.id} style={style} role="figure" aria-label={`Ausschnitt: ${el.auszug ?? el.titel ?? domain}`}>
+      <div className="brett-ausschnitt-bild">
+        {el.bild ? (
+          <AuszugBild pfad={el.bild} alt={el.auszug ?? ""} />
+        ) : (
+          <p>
+            <Text text={el.auszug ?? ""} />
+          </p>
+        )}
+      </div>
+      <p className="brett-ausschnitt-quelle">
+        <button type="button" className="verweis" title={`${el.url}: zur Quelle`} onPointerDown={(e) => e.stopPropagation()} onClick={zurueck}>
+          {quelle}
+        </button>
+      </p>
+      {meldung && <p className="gedaempft">{meldung}</p>}
+    </div>
   );
 }

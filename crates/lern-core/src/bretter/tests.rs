@@ -3739,3 +3739,72 @@ fn a_card_takes_the_id_the_app_drew_it_under() {
     assert!(!drive.path().join("T3/Whiteboards/Neue Karte 2.md").exists());
     assert_eq!(lesen(&v, &wb.id).unwrap(), st);
 }
+
+#[test]
+fn web_ausschnitt_keeps_source_fields_and_rejects_bad_ones() {
+    let (_d, v) = beispiel();
+    let k = anlegen(&v, "Web-Ausschnitt", None, None, None).unwrap();
+    let quelle = crate::Id::new().to_string();
+    let lege = |id: &str, extra: Value| {
+        let mut el = json!({
+            "art": "web",
+            "id": id,
+            "url": "https://physik.example.org/welle",
+            "titel": "Wellen",
+            "x": 40,
+            "y": 4,
+            "b": 24,
+            "h": 10
+        });
+        el.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        anhaengen_und_lesen(
+            &v,
+            &k.id,
+            json!({ "art": "brett_lege", "wer": "ich", "element": el })
+                .as_object()
+                .unwrap()
+                .clone(),
+            jetzt(),
+        )
+    };
+
+    let id = crate::Id::new().to_string();
+    let s = lege(
+        &id,
+        json!({
+            "auszug": "Energie \\(E=mc^2\\)",
+            "bild": "anhang/wb/welle.png",
+            "stelle": 3,
+            "von": quelle,
+            "abgerufen": "2026-12-19"
+        }),
+    )
+    .unwrap();
+    let el = &s
+        .elemente
+        .iter()
+        .find(|e| e.element["id"] == id.as_str())
+        .unwrap()
+        .element;
+    assert_eq!(el["auszug"], "Energie \\(E=mc^2\\)");
+    assert_eq!(el["bild"], "anhang/wb/welle.png");
+    assert_eq!(el["stelle"], 3);
+    assert_eq!(el["von"], quelle.as_str());
+    assert_eq!(el["abgerufen"], "2026-12-19");
+
+    for falsch in [
+        json!({ "auszug": "" }),
+        json!({ "auszug": "x".repeat(MAX_WEB_AUSZUG + 1) }),
+        json!({ "bild": "https://example.org/b.png" }),
+        json!({ "von": "keine-id" }),
+        json!({ "abgerufen": "19.12.2026" }),
+        json!({ "stelle": -1 }),
+    ] {
+        assert!(
+            lege(&crate::Id::new().to_string(), falsch.clone()).is_err(),
+            "{falsch}"
+        );
+    }
+}
