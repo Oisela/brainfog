@@ -376,7 +376,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     let beginn = Instant::now();
     let mut runden = Vec::new();
     let mut warmer_praefix: u64 = 0;
-    let mut vorher_fehler = false;
+    let mut vorher_schreibend_ok = false;
     while runde < FREI_MAX_RUNDEN {
         // PA3: a skill fetched in the round before brings its tools from this one on.
         // Changed tools invalidate the prompt cache prefix.
@@ -390,10 +390,8 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         } else {
             Wahl::Parallel
         };
-        let puffern = !vorbereiten
-            && !gesamt.is_empty()
-            && !vorher_fehler
-            && lern_core::dialog::ist_substantiell(&gesamt);
+        let puffern =
+            !vorbereiten && vorher_schreibend_ok && lern_core::dialog::ist_substantiell(&gesamt);
         let mut runde_text = String::new();
         let mut neu = !gesamt.is_empty();
         let mut stueck = |d: &str| {
@@ -529,11 +527,16 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         } else {
             runde += 1;
         }
-        vorher_fehler = (0..teile.len()).any(|i| !gelungen(i));
+        let alle_gelungen = (0..teile.len()).all(gelungen);
+        let nur_schreibend = zug
+            .aufrufe
+            .iter()
+            .all(|a| skills::werkzeug(&a.name).is_some_and(|w| w.klasse != Klasse::Lesen));
+        vorher_schreibend_ok = alle_gelungen && !zug.aufrufe.is_empty() && nur_schreibend;
         if runde + 1 == FREI_MAX_RUNDEN {
             teile.push(Teil::Text(if vorbereiten {
                 VORBEREITEN_PLAN_NACHFRAGE.into()
-            } else if !gesamt.trim().is_empty() && !vorher_fehler {
+            } else if vorher_schreibend_ok && lern_core::dialog::ist_substantiell(&gesamt) {
                 LETZTE_RUNDE_FOLGE.into()
             } else {
                 LETZTE_RUNDE.into()

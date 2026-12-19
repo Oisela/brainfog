@@ -177,31 +177,72 @@ pub fn ist_wiederholung(bisher: &str, neu: &str) -> bool {
     if b.is_empty() || n.is_empty() {
         return false;
     }
-    let b_norm = woerter(b).join(" ");
-    let n_norm = woerter(n).join(" ");
-    if n_norm.is_empty() {
+    let b_woerter = woerter(b);
+    let n_woerter = woerter(n);
+    if n_woerter.is_empty() {
         return false;
     }
-    if b_norm == n_norm || (n.chars().count() >= 40 && b_norm.contains(&n_norm)) {
+    let b_norm = b_woerter.join(" ");
+    let n_norm = n_woerter.join(" ");
+    if b_norm == n_norm {
         return true;
     }
-    let b_inhalt: BTreeSet<String> = inhaltswoerter(b).into_iter().collect();
-    let n_inhalt = inhaltswoerter(n);
+    // Never suppress a correction that adds, drops or flips negation/reversal words.
+    if polaritaet(&b_woerter) != polaritaet(&n_woerter) {
+        return false;
+    }
+    if n.chars().count() >= 40 && b_norm.contains(&n_norm) {
+        return true;
+    }
+    let b_inhalt: BTreeSet<String> = inhaltswoerter_aus(&b_woerter).into_iter().collect();
+    let n_inhalt = inhaltswoerter_aus(&n_woerter);
     if n_inhalt.len() >= 5 && ueberlappung(&b_inhalt, &n_inhalt) >= 0.75 {
         return true;
     }
     // Same closing question with no substantial new explanation beside it.
     if let (Some(bq), Some(nq)) = (letzte_frage(b), letzte_frage(n)) {
-        let bq_set: BTreeSet<String> = inhaltswoerter(&bq).into_iter().collect();
-        let nq_list = inhaltswoerter(&nq);
+        let bq_set: BTreeSet<String> = inhaltswoerter_aus(&woerter(&bq)).into_iter().collect();
+        let nq_list = inhaltswoerter_aus(&woerter(&nq));
         if nq_list.len() >= 3 && ueberlappung(&bq_set, &nq_list) >= 0.75 {
             let neu_dazu = n_inhalt.iter().filter(|w| !b_inhalt.contains(*w)).count();
-            if neu_dazu <= 4 || ueberlappung(&b_inhalt, &n_inhalt) >= 0.75 {
+            if neu_dazu <= 4 {
                 return true;
             }
         }
     }
     false
+}
+
+fn polaritaet(woerter: &[String]) -> std::collections::BTreeSet<&str> {
+    const MARKER: &[&str] = &[
+        "aber",
+        "falsch",
+        "kein",
+        "keine",
+        "keinem",
+        "keinen",
+        "keiner",
+        "keines",
+        "korrektur",
+        "korrigiere",
+        "nein",
+        "nicht",
+        "nie",
+        "niemals",
+        "ohne",
+        "weder",
+        "doch",
+        "no",
+        "not",
+        "never",
+        "wrong",
+        "correction",
+    ];
+    woerter
+        .iter()
+        .map(String::as_str)
+        .filter(|w| MARKER.contains(w))
+        .collect()
 }
 
 fn woerter(text: &str) -> Vec<String> {
@@ -211,23 +252,23 @@ fn woerter(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn inhaltswoerter(text: &str) -> Vec<String> {
+fn inhaltswoerter_aus(alle: &[String]) -> Vec<String> {
     const STOPP: &[&str] = &[
-        "aber", "alle", "alles", "als", "am", "an", "auch", "auf", "aus", "bei", "bleibt", "dabei",
+        "alle", "alles", "als", "am", "an", "auch", "auf", "aus", "bei", "bleibt", "dabei",
         "damit", "dann", "das", "dass", "dem", "den", "der", "des", "die", "dir", "dort", "du",
         "ein", "eine", "einem", "einen", "einer", "eines", "einfach", "er", "es", "frage", "für",
-        "ganz", "habe", "hast", "hat", "hier", "ich", "ihr", "im", "in", "ist", "jetzt", "kein",
-        "keine", "kurz", "mal", "mein", "meine", "meinem", "meiner", "mir", "mit", "nach", "nicht",
-        "noch", "nun", "nur", "oder", "offen", "schon", "sich", "sie", "sind", "so", "und",
-        "unter", "vom", "von", "vor", "war", "was", "weil", "wenn", "wie", "wir", "wird", "zu",
-        "zum", "zur", "über", "and", "are", "for", "that", "the", "this", "with",
+        "ganz", "habe", "hast", "hat", "hier", "ich", "ihr", "im", "in", "ist", "jetzt", "kurz",
+        "mal", "mein", "meine", "meinem", "meiner", "mir", "mit", "nach", "noch", "nun", "nur",
+        "oder", "offen", "schon", "sich", "sie", "sind", "so", "und", "unter", "vom", "von", "vor",
+        "war", "was", "weil", "wenn", "wie", "wir", "wird", "zu", "zum", "zur", "über", "and",
+        "are", "for", "that", "the", "this", "with",
     ];
-    woerter(text)
-        .into_iter()
+    alle.iter()
         .filter(|w| {
             let kurz_buchstabe = w.chars().count() == 1 && w.chars().all(|c| c.is_alphabetic());
             !kurz_buchstabe && !STOPP.contains(&w.as_str())
         })
+        .cloned()
         .collect()
 }
 
@@ -307,5 +348,13 @@ mod tests {
         assert!(!ist_wiederholung(bisher, "Genau richtig."));
         assert!(!ist_wiederholung("", wiederholung));
         assert!(!ist_wiederholung(bisher, "   "));
+
+        // Negation/correction flipping polarity must never be suppressed (#2476 review).
+        let aussage = "Für den Grundzustand |0⟩ des harmonischen Oszillators hat die Energie den Wert E = ℏω/2. Ich prüfe das kurz in deinem Skript.";
+        let korrektur = "Korrektur: Für den Grundzustand |0⟩ des harmonischen Oszillators hat die Energie nicht den Wert ℏω/2.";
+        let nur_nicht = "Für den Grundzustand |0⟩ des harmonischen Oszillators hat die Energie nicht den Wert E = ℏω/2.";
+        assert!(!ist_wiederholung(aussage, korrektur));
+        assert!(!ist_wiederholung(aussage, nur_nicht));
+        assert!(!ist_wiederholung(nur_nicht, aussage));
     }
 }

@@ -497,4 +497,76 @@ async fn repeating_summary_after_brett_lege_is_suppressed_while_errors_and_new_t
     srv.await.unwrap();
     assert_eq!(a.text, format!("{einleitung}\n\n{erste}"));
     assert_eq!(gestreamt, a.text);
+
+    // 4. Substantial text + successful `brett_lege` + genuinely new follow-up -> buffered and
+    //    emitted once with `\n\n`.
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    let neu = "Auf der zweiten Kachel findest du dazu die Matrixdarstellung mit Normierungsbedingung und Eigenwerten.";
+    let (url, srv) = server(vec![
+        text_und_werkzeug_stream(erste, "brett_lege", json!({})),
+        text_stream(neu),
+    ])
+    .await;
+    let mut r = Registry::neu(modelle());
+    r.melde(
+        WerkzeugDef {
+            name: "brett_lege".into(),
+            beschreibung: "legt Kachel ab".into(),
+            schema: json!({"type": "object"}),
+        },
+        |_| Ergebnis::gut("abgelegt"),
+    );
+    let mut gestreamt = String::new();
+    let a = zug(
+        &v,
+        id,
+        &mut r,
+        "System",
+        1,
+        "Erklär mir den Vernichtungsoperator.",
+        client(&url),
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    srv.await.unwrap();
+    assert_eq!(a.text, format!("{erste}\n\n{neu}"));
+    assert_eq!(gestreamt, a.text);
+
+    // 5. Read tool (`faecher`) after substantial text -> confirmation kept even with high overlap.
+    let (_d, v) = vault();
+    let id = starte(&v, &modelle()).unwrap();
+    let vor_lesen = "Für das ideale Gas beschreibt die Gleichung den Zusammenhang zwischen Druck, Volumen, Stoffmenge und Temperatur. Ich schaue kurz nach.";
+    let bestaetigung = "Ja, in deiner Notiz steht der Zusammenhang zwischen Druck, Volumen, Stoffmenge und Temperatur.";
+    let (url, srv) = server(vec![
+        text_und_werkzeug_stream(vor_lesen, "faecher", json!({})),
+        text_stream(bestaetigung),
+    ])
+    .await;
+    let mut r = Registry::neu(modelle());
+    r.melde(
+        WerkzeugDef {
+            name: "faecher".into(),
+            beschreibung: "liest Fächer".into(),
+            schema: json!({"type": "object"}),
+        },
+        |_| Ergebnis::gut("ok"),
+    );
+    let mut gestreamt = String::new();
+    let a = zug(
+        &v,
+        id,
+        &mut r,
+        "System",
+        1,
+        "Stimmt das?",
+        client(&url),
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    srv.await.unwrap();
+    assert_eq!(a.text, format!("{vor_lesen}\n\n{bestaetigung}"));
+    assert_eq!(gestreamt, a.text);
 }

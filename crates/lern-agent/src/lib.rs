@@ -652,13 +652,12 @@ where
     let mut warnungen = Vec::new();
     let mut kosten_usd = 0.0;
     let mut ergebnis = Ok(Stop::Ende);
-    let mut vorher_fehler = false;
+    let mut vorher_schreibend_ok = false;
     for runde in 0..MAX_RUNDEN {
         if runde + 1 == MAX_RUNDEN {
             bitte.wahl = Wahl::Keine;
         }
-        let puffern =
-            !gesamt.is_empty() && !vorher_fehler && lern_core::dialog::ist_substantiell(&gesamt);
+        let puffern = vorher_schreibend_ok && lern_core::dialog::ist_substantiell(&gesamt);
         let mut runde_text = String::new();
         let mut neu = !gesamt.is_empty();
         let mut stueck = |d: &str| {
@@ -739,9 +738,14 @@ where
             ergebnis = Err(e);
             break;
         }
-        vorher_fehler = teile
+        let alle_ok = teile
             .iter()
-            .any(|t| matches!(t, Teil::Ergebnis { fehler: true, .. }));
+            .all(|t| matches!(t, Teil::Ergebnis { fehler: false, .. }));
+        let nur_schreibend = aufrufe.iter().all(|a| {
+            lern_core::skills::werkzeug(&a.name)
+                .is_some_and(|w| w.klasse != lern_core::skills::Klasse::Lesen)
+        });
+        vorher_schreibend_ok = alle_ok && !aufrufe.is_empty() && nur_schreibend;
         bitte.nachrichten.push(Nachricht {
             rolle: Rolle::Nutzer,
             teile,

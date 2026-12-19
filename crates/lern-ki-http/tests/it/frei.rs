@@ -1151,3 +1151,112 @@ async fn failed_tool_call_keeps_follow_up_text_even_after_substantial_text() {
     assert_eq!(r.text, format!("{erste}\n\n{fehler_hinweis}"));
     assert_eq!(gestreamt, r.text);
 }
+
+#[tokio::test]
+async fn buffered_new_follow_up_and_read_tool_follow_up_pass_through_once() {
+    let erste = "Die Kachel liegt auf einem neuen Whiteboard. Der Vernichtungsoperator a senkt den Zustand |n⟩ um eins ab. Wie wirkt a auf den Grundzustand |0⟩, und warum bricht die Leiter dort ab?";
+    let neu = "Auf der zweiten Kachel findest du dazu die Matrixdarstellung mit Normierungsbedingung und Eigenwerten.";
+
+    // 1. Substantial text + successful `brett_lege` + new follow-up -> emitted once with `\n\n`.
+    let (_d, v) = beispiel();
+    let a = Attrappe::neu(vec![
+        text_und_ruf(
+            erste,
+            "brett_lege",
+            json!({"elemente": [{"art": "text", "text": "Oszillator"}]}),
+        ),
+        wort(neu),
+    ]);
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let mut gestreamt = String::new();
+    let r = frei_zug(
+        &a,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Erklär mir den Vernichtungsoperator.",
+        None,
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.text, format!("{erste}\n\n{neu}"));
+    assert_eq!(gestreamt, r.text);
+
+    // 2. Read tool (`faecher`) after substantial text -> confirmation kept even with high overlap.
+    let (_d, v) = beispiel();
+    let vor_lesen = "Für das ideale Gas beschreibt die Gleichung den Zusammenhang zwischen Druck, Volumen, Stoffmenge und Temperatur. Ich schaue kurz nach.";
+    let bestaetigung = "Ja, in deiner Notiz steht der Zusammenhang zwischen Druck, Volumen, Stoffmenge und Temperatur.";
+    let a = Attrappe::neu(vec![
+        text_und_ruf(vor_lesen, "faecher", json!({})),
+        wort(bestaetigung),
+    ]);
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let mut gestreamt = String::new();
+    let r = frei_zug(
+        &a,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Stimmt das?",
+        None,
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.text, format!("{vor_lesen}\n\n{bestaetigung}"));
+    assert_eq!(gestreamt, r.text);
+}
+
+#[tokio::test]
+async fn short_intro_or_read_tool_on_penultimate_round_uses_mandatory_final_hint() {
+    let einleitung = "Ich schaue kurz im Skript nach.";
+    let antwort_text = "Hier ist die Antwort aus deinem Skript.";
+    let mut antworten: Vec<Antwort> = (2..FREI_MAX_RUNDEN)
+        .map(|_| ruf("faecher", json!({})))
+        .collect();
+    antworten.push(text_und_ruf(
+        einleitung,
+        "brett_lege",
+        json!({"elemente": [{"art": "text", "text": "Oszillator"}]}),
+    ));
+    antworten.push(wort(antwort_text));
+    let (_d, v) = beispiel();
+    let a = Attrappe::neu(antworten);
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let _ = frei_zug(&a, &v, &mut k, &wahl, "", &[], "Test", None, &mut |_| {})
+        .await
+        .unwrap();
+    let letzte = a.anfragen().last().unwrap().messages.last().unwrap()["content"].to_string();
+    assert!(
+        letzte.contains("Antworte jetzt in wenigen Sätzen"),
+        "short intro must not get LETZTE_RUNDE_FOLGE: {letzte}"
+    );
+
+    // Substantial text + read tool (`faecher`) on penultimate round also gets mandatory final hint.
+    let lang = "Für das ideale Gas beschreibt die Gleichung den Zusammenhang zwischen Druck, Volumen, Stoffmenge und Temperatur. Ich schaue kurz nach.";
+    let mut antworten: Vec<Antwort> = (2..FREI_MAX_RUNDEN)
+        .map(|_| ruf("faecher", json!({})))
+        .collect();
+    antworten.push(text_und_ruf(lang, "faecher", json!({})));
+    antworten.push(wort(antwort_text));
+    let (_d, v) = beispiel();
+    let a = Attrappe::neu(antworten);
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let _ = frei_zug(&a, &v, &mut k, &wahl, "", &[], "Test", None, &mut |_| {})
+        .await
+        .unwrap();
+    let letzte = a.anfragen().last().unwrap().messages.last().unwrap()["content"].to_string();
+    assert!(
+        letzte.contains("Antworte jetzt in wenigen Sätzen"),
+        "read tool must not get LETZTE_RUNDE_FOLGE: {letzte}"
+    );
+}
