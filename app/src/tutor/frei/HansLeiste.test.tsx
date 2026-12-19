@@ -2751,6 +2751,15 @@ describe("Hans' bar", () => {
         await Promise.resolve();
         await Promise.resolve();
       });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(satzEl()?.querySelector(".lesespur-wort-aktiv")).toBeNull();
+      expect(satzEl()?.querySelector(".lesespur-satz-aktiv")).toBeNull();
+
+      await act(async () => {
+        tauriEvents.handlers.get("stimme-ton")?.({ payload: undefined });
+      });
       expect(satzEl()?.querySelector(".lesespur-wort-aktiv")?.textContent).toBe("Erster");
       expect(satzEl()?.querySelector(".lesespur-satz-aktiv")?.textContent).toBe("Erster Satz.");
 

@@ -3,12 +3,25 @@ import { invoke } from "@tauri-apps/api/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { aktivesWortBei, aktivesWortIndexBei, byteZuUtf16, type WortMarke } from "./lesespur";
+import { STIMME_TON_EREIGNIS, aktivesWortBei, aktivesWortIndexBei, byteZuUtf16, type WortMarke } from "./lesespur";
 import { LesespurText, LesespurZeile } from "./LesespurText";
 
+const tauriEvents = vi.hoisted(() => ({
+  handlers: new Map<string, (ev: { payload: unknown }) => void>(),
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => null),
 }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (event: string, cb: (ev: { payload: unknown }) => void) => {
+    tauriEvents.handlers.set(event, cb);
+    return () => {
+      tauriEvents.handlers.delete(event);
+    };
+  }),
+}));
+
+const emitTon = () => tauriEvents.handlers.get(STIMME_TON_EREIGNIS)?.({ payload: undefined });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -190,7 +203,7 @@ describe("LesespurZeile", () => {
     expect(invokeMock).not.toHaveBeenCalled();
     expect(box.querySelector(".lesespur-wort-aktiv")).toBeNull();
 
-    // Start read-aloud -> calls backend and highlights first word & sentence
+    // Start read-aloud -> loads marks, stays unhighlighted until the first audio chunk arrives
     await act(async () => {
       root.render(<LesespurZeile text={text} aktiv={true} pausiert={false} tempo={1.25} />);
       await Promise.resolve();
@@ -198,6 +211,16 @@ describe("LesespurZeile", () => {
     });
     expect(invokeMock).toHaveBeenCalledWith("geschaetzte_dauer_ms", { text, tempo: 1.25 });
     expect(invokeMock).toHaveBeenCalledWith("lesespur_berechnen", { text, gesamtDauerMs: 1000, providerMarken: null });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(box.querySelector(".lesespur-wort-aktiv")).toBeNull();
+    expect(box.querySelector(".lesespur-satz-aktiv")).toBeNull();
+
+    // First audio event starts the clock at 0 ms
+    await act(async () => {
+      emitTon();
+    });
     expect(box.querySelector(".lesespur-wort-aktiv")?.textContent).toBe("Erster");
     expect(box.querySelector(".lesespur-satz-aktiv")?.textContent).toBe("Erster Satz.");
 
@@ -260,6 +283,9 @@ describe("LesespurZeile", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+    await act(async () => {
+      emitTon();
+    });
     expect(box.querySelector(".lesespur-wort-aktiv")?.textContent).toBe("Neu");
 
     await act(async () => {
@@ -273,7 +299,44 @@ describe("LesespurZeile", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+    await act(async () => {
+      emitTon();
+    });
     expect(box.textContent).toBe("Fehler");
     expect(box.querySelector(".lesespur-wort-aktiv")).toBeNull();
+  });
+
+  it("handles stimme-ton arriving before marks finish loading", async () => {
+    let resolveMarken!: (v: WortMarke[]) => void;
+    const marken: WortMarke[] = [
+      { text: "Eins", byte_start: 0, byte_ende: 4, satz_idx: 0, start_ms: 0, ende_ms: 200, ist_formel: false },
+      { text: "Zwei", byte_start: 5, byte_ende: 9, satz_idx: 0, start_ms: 200, ende_ms: 500, ist_formel: false },
+    ];
+    invokeMock.mockImplementation(async (cmd) => {
+      if (cmd === "geschaetzte_dauer_ms") return 500;
+      if (cmd === "lesespur_berechnen") {
+        return new Promise<WortMarke[]>((r) => {
+          resolveMarken = r;
+        });
+      }
+      return null;
+    });
+
+    await act(async () => {
+      root.render(<LesespurZeile text="Eins Zwei" aktiv={true} pausiert={false} />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      emitTon();
+    });
+    expect(box.querySelector(".lesespur-wort-aktiv")).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+      resolveMarken(marken);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(box.querySelector(".lesespur-wort-aktiv")?.textContent).toBe("Zwei");
   });
 });

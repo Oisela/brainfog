@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 
 /** Mirrors `WortMarke` in `crates/lern-core/src/lesespur.rs`. */
@@ -21,6 +22,9 @@ export interface ProviderMarke {
 
 /** Refresh interval for the estimated playback clock when no live audio position is reported. */
 export const LESESPUR_TICK_MS = 50;
+
+/** Emitted by `app/src-tauri/src/live.rs` when the first audio samples of a sentence reach the speaker. */
+export const STIMME_TON_EREIGNIS = "stimme-ton";
 
 /** Thin wrapper over `lern_core::lesespur::geschaetzte_dauer_ms`. */
 export function geschaetzteDauerMs(text: string, tempo = 1): Promise<number> {
@@ -100,17 +104,41 @@ export function useLesespur(
   tempo = 1,
 ): { marken: readonly WortMarke[]; posMs: number | null } {
   const [spur, setSpur] = useState<GeladeneSpur>(LEERE_SPUR);
+  const [tonStart, setTonStart] = useState<number | null>(null);
   const [posMs, setPosMs] = useState<number | null>(null);
   const elapsedRef = useRef(0);
   const runStartRef = useRef<number | null>(null);
-  // shortcut: tempo applies per spoken sentence; rescale in place once backend streams live audio posMs.
+  const startedRef = useRef(false);
+  const aktivRef = useRef(aktiv);
+  aktivRef.current = aktiv;
+  // shortcut: estimated clock after stimme-ton (tempo applies per sentence); switch to live audio posMs when streamed.
   const tempoRef = useRef(tempo);
   tempoRef.current = tempo;
 
   useEffect(() => {
-    elapsedRef.current = 0;
-    runStartRef.current = null;
+    let abgebrochen = false;
+    let unlisten: (() => void) | undefined;
+    void listen(STIMME_TON_EREIGNIS, () => {
+      if (!aktivRef.current) return;
+      setTonStart((prev) => (prev === null ? Date.now() : prev));
+    })
+      .then((fn) => {
+        if (abgebrochen) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      abgebrochen = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!aktiv || !text.trim()) {
+      elapsedRef.current = 0;
+      runStartRef.current = null;
+      startedRef.current = false;
+      setTonStart(null);
       setSpur(LEERE_SPUR);
       setPosMs(null);
       return;
@@ -126,10 +154,7 @@ export function useLesespur(
         const marken = await lesespurBerechnen(text, dauer, null);
         if (abgebrochen || !Array.isArray(marken) || marken.length === 0) return;
         const gesamt = Math.max(dauer, marken[marken.length - 1].ende_ms);
-        elapsedRef.current = 0;
-        runStartRef.current = null;
         setSpur({ text, marken, dauerMs: gesamt });
-        setPosMs(0);
       } catch {
         // Keep unmarked fallback text when IPC is unavailable or fails.
       }
@@ -137,11 +162,20 @@ export function useLesespur(
 
     return () => {
       abgebrochen = true;
+      elapsedRef.current = 0;
+      runStartRef.current = null;
+      startedRef.current = false;
+      setTonStart(null);
     };
   }, [text, aktiv]);
 
   useEffect(() => {
-    if (!aktiv || spur.text !== text || spur.marken.length === 0) return;
+    if (!aktiv || spur.text !== text || spur.marken.length === 0 || tonStart === null) return;
+    if (!startedRef.current) {
+      startedRef.current = true;
+      elapsedRef.current = Math.min(spur.dauerMs, Math.max(0, Date.now() - tonStart));
+      setPosMs(elapsedRef.current);
+    }
     if (pausiert) {
       if (runStartRef.current !== null) {
         elapsedRef.current = Math.min(spur.dauerMs, elapsedRef.current + Math.max(0, Date.now() - runStartRef.current));
@@ -174,9 +208,9 @@ export function useLesespur(
       }
       window.clearInterval(id);
     };
-  }, [aktiv, pausiert, spur, text]);
+  }, [aktiv, pausiert, spur, text, tonStart]);
 
-  if (!aktiv || spur.text !== text || spur.marken.length === 0) {
+  if (!aktiv || spur.text !== text || spur.marken.length === 0 || tonStart === null) {
     return { marken: [], posMs: null };
   }
   return { marken: spur.marken, posMs };
