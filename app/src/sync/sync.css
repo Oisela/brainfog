@@ -5,6 +5,8 @@
   top: calc(100% + var(--s2));
   right: 0;
   z-index: var(--z-schwebend);
+  isolation: isolate;
+  transform: translateZ(0);
   width: min(360px, calc(100vw - var(--s8)));
   max-height: min(70vh, 520px);
   overflow: auto;

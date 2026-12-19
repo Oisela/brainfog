@@ -11,6 +11,7 @@ import type { SyncV2KonfigAntwort, SyncV2KonfigEingabe } from "./befehle";
 let konfigAntwort: SyncV2KonfigAntwort;
 let lesenFehler: string | null = null;
 let letzteEingabe: SyncV2KonfigEingabe | null = null;
+let konflikteBeiAbgleich: unknown[] = [];
 let befehle: string[] = [];
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -39,7 +40,7 @@ vi.mock("@tauri-apps/api/core", () => ({
         lokal_geloescht: [],
         remote_geloescht: [],
         uebersprungen: [],
-        konflikte: [],
+        konflikte: konflikteBeiAbgleich,
         papierkorb_snapshots: [],
       };
     }
@@ -111,6 +112,7 @@ describe("SyncEinstellungen", () => {
     konfigAntwort = STANDARD_AUS;
     lesenFehler = null;
     letzteEingabe = null;
+    konflikteBeiAbgleich = [];
     befehle = [];
     ziel = document.createElement("div");
     document.body.appendChild(ziel);
@@ -190,5 +192,46 @@ describe("SyncEinstellungen", () => {
     expect(letzteEingabe?.konfig.ziel).toBe("aus");
     expect(letzteEingabe?.geheimnis_loeschen).toBe(true);
     expect(ziel.textContent).toContain("Noch nicht eingerichtet");
+  });
+
+  it("clears previous conflicts, files, timestamp, and pause state when disconnecting", async () => {
+    konfigAntwort = AKTIV_S3;
+    konflikteBeiAbgleich = [
+      {
+        pfad: "notizen/konflikt.md",
+        lokal: "L",
+        remote: "R",
+        markiert: "M",
+        bloecke: [],
+        ist_binaer: false,
+      },
+    ];
+    await act(async () => {
+      root.render(<SyncEinstellungen />);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    await act(async () => {
+      klickKnopf(ziel, "Jetzt abgleichen");
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(syncV2Store.zustand().stand).toBe("konflikt");
+    expect(syncV2Store.zustand().konflikte).toHaveLength(1);
+    expect(syncV2Store.zustand().letzteDateien).toHaveLength(1);
+    expect(syncV2Store.zustand().zuletzt).not.toBeNull();
+    await act(async () => klickKnopf(ziel, "Pause"));
+    expect(syncV2Store.zustand().pausiert).toBe(true);
+
+    await act(async () => klickKnopf(ziel, "Trennen"));
+    await act(async () => {
+      klickKnopf(ziel, "Wirklich trennen");
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(syncV2Store.zustand().stand).toBe("synchron");
+    expect(syncV2Store.zustand().fehler).toBeNull();
+    expect(syncV2Store.zustand().konflikte).toEqual([]);
+    expect(syncV2Store.zustand().letzteDateien).toEqual([]);
+    expect(syncV2Store.zustand().zuletzt).toBeNull();
+    expect(syncV2Store.zustand().pausiert).toBe(false);
+    expect(localStorage.getItem("lern.syncV2.pausiert")).toBe("0");
   });
 });

@@ -11,6 +11,7 @@ import {
   type SyncV2KonfigAntwort,
   type SyncV2Ziel,
 } from "./befehle";
+import { syncV2Store } from "./store";
 import { useNachVerzoegerung } from "./SyncPopover";
 import "./sync.css";
 
@@ -50,7 +51,13 @@ export function SyncAssistent({
   const [fehler, setFehler] = useState<string | null>(null);
   const [testErfolg, setTestErfolg] = useState(false);
   const hatGespeichertesGeheimnis = initial?.hat_geheimnis ?? false;
-  const hatGespeichertenSchluessel = initial?.hat_e2e_schluessel ?? false;
+  const [schluesselErzeugt, setSchluesselErzeugt] = useState(false);
+  const hatGespeichertenSchluessel = schluesselErzeugt || (initial?.hat_e2e_schluessel ?? false);
+  // Switching backend or WebDAV auth mode must not silently reuse the old credential from the keychain.
+  const geheimnisGesperrt =
+    ziel !== (initial?.konfig.ziel ?? "aus") ||
+    (ziel === "webdav" && webdavBearer !== (initial?.konfig.webdav_bearer ?? false));
+  const kannAltesGeheimnisBehalten = hatGespeichertesGeheimnis && !geheimnisGesperrt;
 
   function baueKonfig(): SyncV2Konfig {
     const parsedTakt = Number.parseInt(taktS, 10);
@@ -81,7 +88,7 @@ export function SyncAssistent({
       } else if (!webdavBearer && !zugang.trim()) {
         return "Bitte gib einen WebDAV-Benutzernamen an.";
       }
-      if (!geheimnis.trim() && !hatGespeichertesGeheimnis) {
+      if (!geheimnis.trim() && !kannAltesGeheimnisBehalten) {
         return ziel === "s3"
           ? "Bitte gib deinen Secret Access Key ein."
           : webdavBearer
@@ -92,6 +99,15 @@ export function SyncAssistent({
       if (!Number.isFinite(parsedTakt) || parsedTakt < 5) {
         return "Der Sync-Takt muss mindestens 5 Sekunden betragen.";
       }
+    }
+    if (
+      aktuell === 2 &&
+      e2eAktiv &&
+      !erzeugterSchluessel &&
+      !e2eEingabe.trim() &&
+      !hatGespeichertenSchluessel
+    ) {
+      return "Bitte erzeuge einen E2E-Schlüssel, gib einen vorhandenen Wiederherstellungs-Schlüssel ein oder schalte E2E aus.";
     }
     return null;
   }
@@ -114,6 +130,12 @@ export function SyncAssistent({
       setErzeugterSchluessel(neu);
       setE2eEingabe("");
       setKopiert(false);
+      setSchluesselErzeugt(true);
+      const aktuell = syncV2Store.zustand().konfigAntwort;
+      if (aktuell) {
+        syncV2Store.setzeKonfigAntwort({ ...aktuell, hat_e2e_schluessel: true });
+      }
+      void syncV2Store.konfigLaden();
     } catch (e) {
       setFehler(syncFehlerText(e));
     } finally {
@@ -132,6 +154,11 @@ export function SyncAssistent({
   }
 
   async function speichernUndOptionalTesten(testen: boolean) {
+    const problem = validiereSchritt(1) ?? validiereSchritt(2);
+    if (problem) {
+      setFehler(problem);
+      return;
+    }
     setLaeuft(true);
     setFehler(null);
     setTestErfolg(false);
@@ -322,7 +349,9 @@ export function SyncAssistent({
                 autoComplete="off"
                 value={geheimnis}
                 placeholder={
-                  hatGespeichertesGeheimnis ? "Im Schlüsselbund gespeichert (leer lassen zum Behalten)" : ""
+                  kannAltesGeheimnisBehalten
+                    ? "Im Schlüsselbund gespeichert (leer lassen zum Behalten)"
+                    : ""
                 }
                 onChange={(e) => setGeheimnis(e.target.value)}
               />
@@ -410,7 +439,7 @@ export function SyncAssistent({
             <dd>
               {geheimnis.trim()
                 ? "Wird beim Speichern im Schlüsselbund abgelegt"
-                : hatGespeichertesGeheimnis
+                : kannAltesGeheimnisBehalten
                   ? "Vorhandenes Geheimnis bleibt gespeichert"
                   : "Kein Geheimnis eingegeben"}
             </dd>

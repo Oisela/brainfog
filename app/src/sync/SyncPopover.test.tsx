@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SyncPopover } from "./SyncPopover";
+import { lokalZeitIso, syncV2Store } from "./store";
 import type { DateikonfliktDto, SyncDateieintrag } from "./befehle";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -70,7 +71,9 @@ describe("SyncPopover", () => {
     expect(onEinrichten).toHaveBeenCalledTimes(1);
   });
 
-  it("shows synchronized status, recent files, pause toggle, and triggers sync now", async () => {
+  it("shows synchronized status with local time, recent files, pause toggle, and triggers sync now", async () => {
+    vi.setSystemTime(new Date(2026, 11, 19, 10, 0, 0));
+    const zuletztLokal = lokalZeitIso(new Date(2026, 11, 19, 3, 15, 0));
     const onJetztAbgleichen = vi.fn();
     const onPauseToggle = vi.fn();
     await act(async () => {
@@ -82,7 +85,7 @@ describe("SyncPopover", () => {
           fortschritt={null}
           letzteDateien={DATEIEN}
           konflikte={[]}
-          zuletzt="2026-12-19T02:15:00Z"
+          zuletzt={zuletztLokal}
           fehler={null}
           onJetztAbgleichen={onJetztAbgleichen}
           onPauseToggle={onPauseToggle}
@@ -93,6 +96,7 @@ describe("SyncPopover", () => {
       );
     });
     expect(ziel.textContent).toContain("Synchron");
+    expect(ziel.textContent).toContain("Zuletzt abgeglichen: heute 03:15");
     expect(ziel.textContent).toContain("notizen/elektrodynamik.md");
     expect(ziel.textContent).toContain("Hochgeladen");
     expect(ziel.textContent).toContain("karten/thermo.md");
@@ -257,6 +261,44 @@ describe("SyncPopover", () => {
       retryKnopf!.click();
     });
     expect(onJetztAbgleichen).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows active Git auto-sync status instead of 'not configured' when Sync v2 is off", async () => {
+    const onEinrichten = vi.fn();
+    await act(async () => {
+      root.render(
+        <SyncPopover
+          eingerichtet={false}
+          gitStatus={{
+            text: "Abgeglichen heute 08:12",
+            titel: "Gleicht von selbst ab.",
+            art: "ruhig",
+          }}
+          stand="synchron"
+          pausiert={false}
+          fortschritt={null}
+          letzteDateien={[]}
+          konflikte={[]}
+          zuletzt={null}
+          fehler={null}
+          onJetztAbgleichen={vi.fn()}
+          onPauseToggle={vi.fn()}
+          onKonfliktLoesen={vi.fn()}
+          onEinrichten={onEinrichten}
+          onSchliessen={vi.fn()}
+        />,
+      );
+    });
+    expect(ziel.textContent).toContain("Git-Sync");
+    expect(ziel.textContent).toContain("Abgeglichen heute 08:12");
+    expect(ziel.textContent).not.toContain("Noch kein Sync eingerichtet");
+    expect(ziel.textContent).toContain("Sync v2 einrichten");
+  });
+
+  it("stores local time without UTC Z suffix when formatting sync timestamps", () => {
+    const d = new Date(2026, 11, 19, 3, 15, 0);
+    expect(lokalZeitIso(d)).toBe("2026-12-19T03:15");
+    expect(syncV2Store.zustand().zuletzt).toBeNull();
   });
 
   it("closes on Escape key", async () => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { autoSyncStand, beiAutoSync, type AutoStand } from "../api";
 import { meldeAppFehler } from "../feedback/konsole";
 import { KonfliktDialog } from "../sync/KonfliktDialog";
@@ -12,6 +13,7 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
   const [stand, setStand] = useState<AutoStand | null>(null);
   const v2 = useSyncExternalStore(syncV2Store.abonniere, syncV2Store.zustand);
   const [popoverOffen, setPopoverOffen] = useState(false);
+  const [popoverOrt, setPopoverOrt] = useState({ top: 48, right: 12 });
   const [assistentOffen, setAssistentOffen] = useState(false);
   const [konflikteOffen, setKonflikteOffen] = useState(false);
   const knopfRef = useRef<HTMLButtonElement>(null);
@@ -87,6 +89,18 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
     z = gitZeichen ?? { text: "Sync einrichten", titel: "Sync v2 einrichten.", art: "ruhig" };
   }
 
+  useEffect(() => {
+    if (!popoverOffen) return;
+    const platziere = () => {
+      const r = knopfRef.current?.getBoundingClientRect();
+      if (!r) return;
+      setPopoverOrt({ top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) });
+    };
+    platziere();
+    window.addEventListener("resize", platziere);
+    return () => window.removeEventListener("resize", platziere);
+  }, [popoverOffen]);
+
   function schliessePopover() {
     setPopoverOffen(false);
     knopfRef.current?.focus();
@@ -105,33 +119,40 @@ export function SyncZeichen({ schmal }: { schmal: boolean }) {
         data-testid="sync-zeichen"
         onClick={() => setPopoverOffen((o) => !o)}
       >
-        <span className="sync-punkt" aria-hidden="true" />
+        <svg className="sync-punkt" viewBox="0 0 10 10" width={9} height={9} aria-hidden="true">
+          <circle cx="5" cy="5" r="3.5" />
+        </svg>
         {!schmal && <span className="sync-text">{z.text}</span>}
       </button>
 
-      {popoverOffen && (
-        <SyncPopover
-          eingerichtet={v2Aktiv}
-          stand={v2.stand}
-          pausiert={v2.pausiert}
-          fortschritt={v2.fortschritt}
-          letzteDateien={v2.letzteDateien}
-          konflikte={v2.konflikte}
-          zuletzt={v2.zuletzt}
-          fehler={v2.fehler}
-          onJetztAbgleichen={() => void syncV2Store.jetztAbgleichen()}
-          onPauseToggle={() => syncV2Store.togglePause()}
-          onKonfliktLoesen={() => {
-            setPopoverOffen(false);
-            setKonflikteOffen(true);
-          }}
-          onEinrichten={() => {
-            setPopoverOffen(false);
-            setAssistentOffen(true);
-          }}
-          onSchliessen={schliessePopover}
-        />
-      )}
+      {popoverOffen &&
+        createPortal(
+          <SyncPopover
+            eingerichtet={v2Aktiv}
+            gitStatus={v2Aktiv ? null : gitZeichen}
+            style={{ top: popoverOrt.top, right: popoverOrt.right }}
+            stand={v2.stand}
+            pausiert={v2.pausiert}
+            fortschritt={v2.fortschritt}
+            letzteDateien={v2.letzteDateien}
+            konflikte={v2.konflikte}
+            zuletzt={v2.zuletzt}
+            fehler={v2.fehler}
+            onJetztAbgleichen={() => void syncV2Store.jetztAbgleichen()}
+            onPauseToggle={() => syncV2Store.togglePause()}
+            onKonfliktLoesen={() => {
+              setPopoverOffen(false);
+              setKonflikteOffen(true);
+            }}
+            onEinrichten={() => {
+              setPopoverOffen(false);
+              void syncV2Store.konfigLaden();
+              setAssistentOffen(true);
+            }}
+            onSchliessen={schliessePopover}
+          />,
+          document.body,
+        )}
 
       {assistentOffen && (
         <SyncAssistent

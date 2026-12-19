@@ -79,6 +79,7 @@ export function SyncEinstellungen() {
         konfig: standardKonfig(),
         geheimnis_loeschen: true,
       });
+      syncV2Store.laufzeitZuruecksetzen();
       syncV2Store.setzeKonfigAntwort(antwort);
       setLaden({ art: "da", antwort });
       setTrennenSicher(false);
@@ -89,7 +90,8 @@ export function SyncEinstellungen() {
     }
   }
 
-  const konfig = laden.art === "da" ? laden.antwort.konfig : null;
+  const aktuelleAntwort = laden.art === "da" ? (zustand.konfigAntwort ?? laden.antwort) : null;
+  const konfig = aktuelleAntwort?.konfig ?? null;
   const eingerichtet = konfig !== null && konfig.ziel !== "aus";
 
   return (
@@ -172,11 +174,11 @@ export function SyncEinstellungen() {
               </>
             )}
             <dt>Schlüsselbund</dt>
-            <dd>{laden.antwort.hat_geheimnis ? "Zugangsdaten gespeichert" : "Geheimnis fehlt"}</dd>
+            <dd>{aktuelleAntwort?.hat_geheimnis ? "Zugangsdaten gespeichert" : "Geheimnis fehlt"}</dd>
             <dt>E2E-Verschlüsselung</dt>
             <dd>
               {konfig.e2e_aktiv
-                ? laden.antwort.hat_e2e_schluessel
+                ? aktuelleAntwort?.hat_e2e_schluessel
                   ? "Aktiv (Schlüssel im Schlüsselbund)"
                   : "Aktiv (Schlüssel fehlt)"
                 : "Aus"}
@@ -305,7 +307,7 @@ export function SyncEinstellungen() {
 
       {assistentOffen && (
         <SyncAssistent
-          initial={laden.art === "da" ? laden.antwort : null}
+          initial={aktuelleAntwort}
           onGespeichert={(antwort) => {
             syncV2Store.setzeKonfigAntwort(antwort);
             setLaden({ art: "da", antwort });

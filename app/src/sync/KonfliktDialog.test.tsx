@@ -140,6 +140,72 @@ describe("KonfliktDialog", () => {
     expect(ziel.textContent).toContain("Schreibzugriff verweigert");
   });
 
+  it("resolves paragraph-by-paragraph with absatzweise_zusammenfuehren", async () => {
+    const mehrBlock: DateikonfliktDto = {
+      ...TEXT_KONFLIKT,
+      bloecke: [
+        { index: 0, basis: "B1", lokal: "L1", remote: "R1" },
+        { index: 1, basis: "B2", lokal: "L2", remote: "R2" },
+      ],
+    };
+    const onGeloest = vi.fn();
+    await act(async () => {
+      root.render(
+        <KonfliktDialog konflikte={[mehrBlock]} onGeloest={onGeloest} onSchliessen={vi.fn()} />,
+      );
+    });
+    await act(async () => klickKnopf(ziel, "Absatzweise zusammenführen"));
+    const gruppen = [...ziel.querySelectorAll<HTMLElement>('[role="group"]')];
+    expect(gruppen).toHaveLength(2);
+    await act(async () => {
+      klickKnopf(gruppen[0], "Remote");
+      klickKnopf(gruppen[1], "Beide");
+    });
+    await act(async () => {
+      klickKnopf(ziel, "Auswahl übernehmen");
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(letzteEingabe?.loesung).toEqual({
+      strategie: "absatzweise_zusammenfuehren",
+      wahlen: ["remote", "beide"],
+    });
+    expect(onGeloest).toHaveBeenCalledTimes(1);
+  });
+
+  it("navigates between multiple conflicts and clears previous error/notice", async () => {
+    const zweiter: DateikonfliktDto = {
+      ...TEXT_KONFLIKT,
+      pfad: "notizen/optik.md",
+      lokal: "Optik L",
+      remote: "Optik R",
+    };
+    loesenFehler = "Schreibzugriff verweigert";
+    await act(async () => {
+      root.render(
+        <KonfliktDialog
+          konflikte={[TEXT_KONFLIKT, zweiter]}
+          onGeloest={vi.fn()}
+          onSchliessen={vi.fn()}
+        />,
+      );
+    });
+    await act(async () => {
+      klickKnopf(ziel, "Lokal behalten");
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(ziel.textContent).toContain("Schreibzugriff verweigert");
+    expect(ziel.textContent).toContain("1 von 2");
+
+    await act(async () => klickKnopf(ziel, "Nächster"));
+    expect(ziel.textContent).toContain("notizen/optik.md");
+    expect(ziel.textContent).toContain("2 von 2");
+    expect(ziel.textContent).not.toContain("Schreibzugriff verweigert");
+
+    await act(async () => klickKnopf(ziel, "Vorheriger"));
+    expect(ziel.textContent).toContain("notizen/quanten.md");
+    expect(ziel.textContent).toContain("1 von 2");
+  });
+
   it("closes on Escape key", async () => {
     const onSchliessen = vi.fn();
     await act(async () => {

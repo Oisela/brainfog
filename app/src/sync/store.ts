@@ -13,6 +13,12 @@ import {
 
 const PAUSE_KEY = "lern.syncV2.pausiert";
 
+/** Local timestamp as `YYYY-MM-DDTHH:mm` so `zeitpunktText` shows local time without UTC shift. */
+export function lokalZeitIso(d: Date = new Date()): string {
+  const z = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`;
+}
+
 export interface SyncV2Zustand {
   stand: SyncV2Stand;
   pausiert: boolean;
@@ -92,7 +98,7 @@ export const syncV2Store = {
         stand: konflikte.length > 0 ? "konflikt" : "synchron",
         fortschritt: null,
         letzteDateien: letzteDateienAusBericht(bericht),
-        zuletzt: new Date().toISOString(),
+        zuletzt: lokalZeitIso(),
         konflikte,
         fehler: null,
       });
@@ -111,6 +117,20 @@ export const syncV2Store = {
     aktualisiere({
       konflikte: rest,
       stand: rest.length > 0 ? "konflikt" : zustand.stand === "konflikt" ? "synchron" : zustand.stand,
+    });
+  },
+
+  /** Clears runtime state, conflicts, errors, recent files, timestamp, and pause flag on disconnect. */
+  laufzeitZuruecksetzen() {
+    schreib(PAUSE_KEY, "0");
+    aktualisiere({
+      stand: "synchron",
+      pausiert: false,
+      fortschritt: null,
+      letzteDateien: [],
+      zuletzt: null,
+      fehler: null,
+      konflikte: [],
     });
   },
 

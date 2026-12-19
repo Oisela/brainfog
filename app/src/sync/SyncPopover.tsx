@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { zeitpunktText } from "../einstellungen/meldungen";
+import type { Zeichen, ZeichenArt } from "../layout/syncZeichenText";
 import type { DateikonfliktDto, SyncDateieintrag, SyncV2Stand } from "./befehle";
 import "./sync.css";
 
@@ -46,8 +47,18 @@ function statusAnzeige(stand: SyncV2Stand, pausiert: boolean, konfliktAnzahl: nu
   }
 }
 
+const GIT_STATUS_KLASSE: Record<ZeichenArt, string> = {
+  ruhig: "status status-offen",
+  laeuft: "status status-laeuft",
+  warnung: "status status-hilfe",
+  fehler: "status status-fehler",
+};
+
 export interface SyncPopoverProps {
   eingerichtet: boolean;
+  /** Active Git auto-sync sign shown while Sync v2 is not configured. */
+  gitStatus?: Zeichen | null;
+  style?: CSSProperties;
   stand: SyncV2Stand;
   pausiert: boolean;
   fortschritt: number | null;
@@ -64,6 +75,8 @@ export interface SyncPopoverProps {
 
 export function SyncPopover({
   eingerichtet,
+  gitStatus = null,
+  style,
   stand,
   pausiert,
   fortschritt,
@@ -111,21 +124,33 @@ export function SyncPopover({
       role="dialog"
       aria-label="Sync-Status"
       data-testid="sync-popover"
+      style={style}
     >
       <div className="sync-popover-kopf">
         <span className="sync-popover-titel">Sync</span>
-        {eingerichtet && <span className={status.klasse}>{status.label}</span>}
+        {eingerichtet ? (
+          <span className={status.klasse}>{status.label}</span>
+        ) : gitStatus ? (
+          <span className={GIT_STATUS_KLASSE[gitStatus.art]}>Git-Sync</span>
+        ) : null}
       </div>
 
       {!eingerichtet ? (
         <div className="stapel">
-          <p className="klein gedaempft">
-            Noch kein Sync eingerichtet. Verbinde S3/Cloudflare R2 oder WebDAV, um deinen Vault
-            optional Ende-zu-Ende verschlüsselt abzugleichen.
-          </p>
+          {gitStatus ? (
+            <>
+              <p className="klein">{gitStatus.text}</p>
+              <p className="klein gedaempft">{gitStatus.titel}</p>
+            </>
+          ) : (
+            <p className="klein gedaempft">
+              Noch kein Sync eingerichtet. Verbinde S3/Cloudflare R2 oder WebDAV, um deinen Vault
+              optional Ende-zu-Ende verschlüsselt abzugleichen.
+            </p>
+          )}
           <div className="sync-aktionen">
             <button type="button" className="primaer" onClick={onEinrichten}>
-              Sync einrichten
+              {gitStatus ? "Sync v2 einrichten" : "Sync einrichten"}
             </button>
           </div>
         </div>

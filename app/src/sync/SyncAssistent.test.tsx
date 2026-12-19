@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SyncAssistent } from "./SyncAssistent";
+import { syncV2Store } from "./store";
 import type { SyncV2KonfigAntwort, SyncV2KonfigEingabe } from "./befehle";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -11,11 +12,16 @@ let speichernAntwort: SyncV2KonfigAntwort | null = null;
 let gespeicherteEingabe: SyncV2KonfigEingabe | null = null;
 let testFehler: string | null = null;
 let schluesselFehler: string | null = null;
+let lesenAntwort: SyncV2KonfigAntwort | null = null;
 let befehle: string[] = [];
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (befehl: string, args?: { eingabe?: SyncV2KonfigEingabe }) => {
     befehle.push(befehl);
+    if (befehl === "sync_v2_konfig_lesen") {
+      if (lesenAntwort) return lesenAntwort;
+      throw `unbekannter Befehl ${befehl}`;
+    }
     if (befehl === "sync_v2_konfig_speichern") {
       gespeicherteEingabe = args?.eingabe ?? null;
       return (
@@ -62,7 +68,10 @@ describe("SyncAssistent", () => {
     gespeicherteEingabe = null;
     testFehler = null;
     schluesselFehler = null;
+    lesenAntwort = null;
     befehle = [];
+    localStorage.clear();
+    syncV2Store.resetFuerTest();
     ziel = document.createElement("div");
     document.body.appendChild(ziel);
     root = createRoot(ziel);
@@ -147,6 +156,129 @@ describe("SyncAssistent", () => {
     expect(gespeicherteEingabe?.konfig.webdav_bearer).toBe(true);
     expect(gespeicherteEingabe?.konfig.e2e_aktiv).toBe(false);
     expect(ziel.textContent).toContain("401 Unauthorized");
+  });
+
+  it("blocks step 2 when E2E is active without generated, entered, or stored key", async () => {
+    await act(async () => {
+      root.render(<SyncAssistent onGespeichert={vi.fn()} onSchliessen={vi.fn()} />);
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-endpoint")!, "https://acct.r2.cloudflarestorage.com");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-bucket")!, "mein-vault");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-zugang")!, "AKIA123");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-geheimnis")!, "SECRET456");
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+
+    // Try advancing from step 2 without creating/entering a key.
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    expect(ziel.textContent).toContain("Bitte erzeuge einen E2E-Schlüssel");
+    expect(ziel.querySelector('[aria-current="step"]')?.textContent).toContain("Verschlüsselung");
+  });
+
+  it("requires a new secret when switching target from S3 to WebDAV or toggling WebDAV auth", async () => {
+    const s3Initial: SyncV2KonfigAntwort = {
+      konfig: {
+        ziel: "s3",
+        endpoint: "https://acct.r2.cloudflarestorage.com",
+        bucket: "mein-vault",
+        region: "auto",
+        prefix: "",
+        zugang: "AKIA123",
+        webdav_bearer: false,
+        selektiv: {
+          logs: true,
+          notizen_latex: true,
+          pdfs: true,
+          podcasts_audio: true,
+          bilder: true,
+        },
+        e2e_aktiv: false,
+        takt_s: 30,
+      },
+      hat_geheimnis: true,
+      hat_e2e_schluessel: false,
+    };
+    await act(async () => {
+      root.render(
+        <SyncAssistent initial={s3Initial} onGespeichert={vi.fn()} onSchliessen={vi.fn()} />,
+      );
+    });
+    // Switch S3 -> WebDAV without entering a new secret.
+    await act(async () => klickKnopf(ziel, "WebDAV"));
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    expect(ziel.textContent).toContain("Bitte gib dein WebDAV-Passwort ein");
+  });
+
+  it("refreshes store keychain state when cancelled after generating an E2E key", async () => {
+    const initialAus: SyncV2KonfigAntwort = {
+      konfig: {
+        ziel: "aus",
+        endpoint: "",
+        bucket: "",
+        region: "auto",
+        prefix: "",
+        zugang: "",
+        webdav_bearer: false,
+        selektiv: {
+          logs: true,
+          notizen_latex: true,
+          pdfs: true,
+          podcasts_audio: true,
+          bilder: true,
+        },
+        e2e_aktiv: true,
+        takt_s: 30,
+      },
+      hat_geheimnis: false,
+      hat_e2e_schluessel: false,
+    };
+    lesenAntwort = { ...initialAus, hat_e2e_schluessel: true };
+    syncV2Store.setzeKonfigAntwort(initialAus);
+
+    await act(async () => {
+      root.render(
+        <SyncAssistent initial={initialAus} onGespeichert={vi.fn()} onSchliessen={vi.fn()} />,
+      );
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-endpoint")!, "https://acct.r2.cloudflarestorage.com");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-bucket")!, "mein-vault");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-zugang")!, "AKIA123");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-geheimnis")!, "SECRET456");
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      klickKnopf(ziel, "Schlüssel erzeugen");
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    expect(befehle).toContain("sync_v2_konfig_lesen");
+    expect(syncV2Store.zustand().konfigAntwort?.hat_e2e_schluessel).toBe(true);
+
+    // Reopen wizard with updated store state: must not offer "Schlüssel erzeugen" again.
+    await act(async () => {
+      root.render(
+        <SyncAssistent
+          key="reopen"
+          initial={syncV2Store.zustand().konfigAntwort}
+          onGespeichert={vi.fn()}
+          onSchliessen={vi.fn()}
+        />,
+      );
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    await act(async () => {
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-endpoint")!, "https://acct.r2.cloudflarestorage.com");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-bucket")!, "mein-vault");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-zugang")!, "AKIA123");
+      setzeWert(ziel.querySelector<HTMLInputElement>("#sync-geheimnis")!, "SECRET456");
+    });
+    await act(async () => klickKnopf(ziel, "Weiter"));
+    expect(ziel.textContent).toContain("bereits ein E2E-Schlüssel gespeichert");
+    expect(ziel.textContent).not.toContain("Schlüssel erzeugen");
   });
 
   it("closes on Escape key", async () => {

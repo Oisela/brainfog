@@ -39,6 +39,14 @@ export function KonfliktDialog({
     ? konflikt.bloecke.map((_, i) => wahlen[i] ?? "lokal")
     : [];
 
+  function wechsleIndex(neu: number) {
+    setIndex(neu);
+    setWahlen([]);
+    setAbsatzModus(false);
+    setHinweis(null);
+    setFehler(null);
+  }
+
   async function loese(loesung: KonfliktLoesungDto) {
     if (!konflikt) return;
     setLaeuft(true);
@@ -101,22 +109,14 @@ export function KonfliktDialog({
                 <button
                   type="button"
                   disabled={sicherIndex === 0 || laeuft}
-                  onClick={() => {
-                    setIndex((i) => Math.max(0, i - 1));
-                    setWahlen([]);
-                    setAbsatzModus(false);
-                  }}
+                  onClick={() => wechsleIndex(Math.max(0, sicherIndex - 1))}
                 >
                   Vorheriger
                 </button>
                 <button
                   type="button"
                   disabled={sicherIndex >= konflikte.length - 1 || laeuft}
-                  onClick={() => {
-                    setIndex((i) => Math.min(konflikte.length - 1, i + 1));
-                    setWahlen([]);
-                    setAbsatzModus(false);
-                  }}
+                  onClick={() => wechsleIndex(Math.min(konflikte.length - 1, sicherIndex + 1))}
                 >
                   Nächster
                 </button>
@@ -134,9 +134,11 @@ export function KonfliktDialog({
               {konflikt.bloecke.map((b, i) => {
                 const wahl = effektiveWahlen[i];
                 const setze = (w: BlockWahlDto) => {
-                  const neu = [...effektiveWahlen];
-                  neu[i] = w;
-                  setWahlen(neu);
+                  setWahlen((alt) => {
+                    const neu = konflikt.bloecke.map((_, j) => alt[j] ?? "lokal");
+                    neu[i] = w;
+                    return neu;
+                  });
                 };
                 return (
                   <div key={b.index} className="konflikt-block">
