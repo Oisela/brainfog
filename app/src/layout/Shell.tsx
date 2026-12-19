@@ -32,6 +32,7 @@ import { notizBestand } from "../notizen/bestand";
 import { notizWechsler, Schnellwechsler } from "../notizen/Schnellwechsler";
 import { notizTabs } from "../notizen/tabs";
 import { GedankeLeiste } from "../sprache/GedankeLeiste";
+import { PodcastMiniLeiste } from "../podcast/PodcastMiniLeiste";
 import { oeffneLektionEinstieg } from "../tutor/einstieg";
 import { HansLeiste } from "../tutor/frei/HansLeiste";
 import { NeuPopup } from "../neu/NeuPopup";
@@ -298,6 +299,14 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
         fallbackFokus={() => hauptRef.current}
       />
       <GedankeLeiste onOeffne={notizNavigation.oeffneNotiz} />
+      {!z.fokus && (
+        <PodcastMiniLeiste
+          onOeffne={(fach, slug) => {
+            setFachZiel({ fach, reiter: "podcasts", podcastSlug: slug });
+            setZ((s) => ({ ...s, ansicht: "faecher" }));
+          }}
+        />
+      )}
       <Schnellwechsler
         onOeffne={(id, neu) => {
           notizTabs.oeffne(id, neu);

@@ -14,7 +14,7 @@ export interface LernZiel {
 }
 
 /** Tabs of a subject: the four on top and the parts behind "Mehr" (0.8.20, S4). */
-export type FachReiter = "themen" | "probe" | "karten" | "stufen" | "aufgaben" | "applets" | "lesen" | "vorlesungen";
+export type FachReiter = "themen" | "probe" | "karten" | "stufen" | "aufgaben" | "applets" | "lesen" | "vorlesungen" | "podcasts";
 
 /**
  * The four tabs in their fixed order (Themen, Prüfung, Karten, Mehr). An empty one stays hidden and
@@ -35,6 +35,7 @@ export const MEHR_REITER: readonly { id: FachReiter; titel: string; titelEn: str
   { id: "applets", titel: "Applets", titelEn: "Applets" },
   { id: "lesen", titel: "Lesen", titelEn: "Reading" },
   { id: "vorlesungen", titel: "Vorlesungen", titelEn: "Lectures" },
+  { id: "podcasts", titel: "Podcasts", titelEn: "Podcasts" },
 ];
 
 /** A subject to show in "Cortex", optionally at a chapter and a topic (a grid cell). */
@@ -50,6 +51,8 @@ export interface FachZiel {
   thema?: string;
   /** Optional section inside the tab to jump to (e.g. "auswertung" on "probe"). */
   bereich?: "auswertung";
+  /** Optional podcast episode slug to open when switching to "podcasts". */
+  podcastSlug?: string;
 }
 
 /** The subject that is open, as the sidebar needs it. */

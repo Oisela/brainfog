@@ -239,7 +239,7 @@ describe("FachAnsicht", () => {
     await act(async () => {});
     expect(reiterNamen(wurzel)).toEqual(["Themen", "Prüfung", "Mehr"]);
     await act(async () => knopf(wurzel, "Mehr").click());
-    expect(mehrNamen(wurzel)).toEqual(["Stufen und Angaben", "Aufgaben"]);
+    expect(mehrNamen(wurzel)).toEqual(["Stufen und Angaben", "Aufgaben", "Podcasts"]);
     await act(async () => knopf(wurzel, "Aufgaben").click());
     expect(wurzel.querySelector(".chip")?.textContent).toBe("1.1 Gitter");
     expect(wurzel.querySelector(".nie-gefragt")?.textContent).toContain("1.2 Miller-Indizes");
@@ -302,7 +302,7 @@ describe("FachAnsicht", () => {
     await act(async () => {});
     expect(reiterNamen(wurzel)).toEqual(["Themen", "Prüfung", "Mehr"]);
     await act(async () => knopf(wurzel, "Mehr").click());
-    expect(mehrNamen(wurzel)).toEqual(["Stufen und Angaben", "Aufgaben", "Applets"]);
+    expect(mehrNamen(wurzel)).toEqual(["Stufen und Angaben", "Aufgaben", "Applets", "Podcasts"]);
     await act(async () => knopf(wurzel, "Applets").click());
     const koepfe = [...wurzel.querySelectorAll(".applet-gruppe .kapitel-titel")].map((x) => x.textContent);
     expect(koepfe).toEqual(["1Kristallstruktur1 Applet", "2Kapitel 21 Applet", "Ohne Thema1 Applet"]);

@@ -1,0 +1,1328 @@
+//! Tauri job runner and commands for Podcasts (`0.9 A2`).
+//! Reuses `lern_core::podcast` (data model, cost preview, WAV stitching, atomic storage)
+//! and `lern_ki_http::podcast_tts` (Gemini TTS & ElevenLabs Dialogue).
+//!
+//! All episode JSON and audio files live under `<vault>/.lern/podcasts/<fach_slug>/Podcasts/`
+//! so large binary audio never enters the vault git repository.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use chrono::Utc;
+use lern_core::podcast::{
+    eindeutiger_slug, lade_folge, liste_folgen, loesche_folge, pruefe_slug, schaetze_vorschau,
+    speicher::pruefe_audio_datei, speichere_folge, stiche_pcm_zu_wav, KostenVorschau,
+    PodcastAnbieter, PodcastFolge, PodcastFormat, PodcastKapitel, PodcastLaenge,
+    PodcastLesezeichen, PodcastTiefe, SprecherTurn, WavFormat, DRILL_STILLE_STANDARD_S, ORDNER,
+    SCHEMA_VERSION, STANDARD_KANAELE, STANDARD_SAMPLE_RATE,
+};
+use lern_core::slug::slug as slugify;
+use lern_core::verbindungen::{Tutor, ART_ELEVENLABS, ART_GOOGLE_API};
+use lern_core::{notiz, objekte, themenbloecke, Id, Vault};
+use lern_ki_http::podcast_tts::{
+    elevenlabs_dialogue_synthetisieren_bezahlt, DialogTurn, ElevenLabsDialogTurn, GeminiTtsClient,
+    GeminiTtsKonfig, SprecherStimme, GEMINI_TTS_STANDARD_STIMMEN,
+};
+use lern_ki_http::{bezahlt, ElevenLabs, ElevenLabsKonfig};
+use serde::{Deserialize, Serialize};
+use tauri::{Manager, State};
+
+use crate::sicherung::daten_ordner;
+use crate::{aktueller_vault, verbindungen, AppState};
+
+const LERN_ORDNER: &str = ".lern";
+const PODCASTS_CACHE_ORDNER: &str = "podcasts";
+const MAX_QUELLE_TEXT_ZEICHEN: usize = 1200;
+
+/// Shared state of the background podcast synthesis job.
+#[derive(Default)]
+pub struct PodcastState {
+    stand: Arc<Mutex<Option<PodcastJobStand>>>,
+    abbruch: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PodcastJobStatus {
+    Laeuft,
+    Fertig,
+    Abgebrochen,
+    Fehler,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PodcastJobStand {
+    pub status: PodcastJobStatus,
+    pub fach: String,
+    pub slug: String,
+    pub titel: String,
+    pub kapitel_fertig: usize,
+    pub kapitel_gesamt: usize,
+    pub meldung: String,
+    pub fehler: Option<String>,
+    pub kosten_usd: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KostenVorschauDto {
+    pub zeichen: usize,
+    pub stille_s: f64,
+    pub dauer_s: f64,
+    pub kosten_usd: f64,
+}
+
+impl From<KostenVorschau> for KostenVorschauDto {
+    fn from(v: KostenVorschau) -> Self {
+        Self {
+            zeichen: v.zeichen,
+            stille_s: v.stille_s,
+            dauer_s: v.dauer_s,
+            kosten_usd: v.kosten_usd,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PodcastQuelle {
+    pub id: String,
+    pub titel: String,
+    /// `"thema"`, `"notiz"`, `"lektion"` or `"pdf"`.
+    pub art: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SkriptAuftrag {
+    pub fach: String,
+    pub titel: Option<String>,
+    pub quellen: Vec<String>,
+    pub format: PodcastFormat,
+    pub laenge: PodcastLaenge,
+    pub tiefe: PodcastTiefe,
+    pub sprache: String,
+    pub anbieter: PodcastAnbieter,
+    pub wunsch: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SkriptEntwurfErgebnis {
+    pub folge: PodcastFolge,
+    pub vorschau: KostenVorschauDto,
+    pub hinweis: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExportErgebnis {
+    pub pfad: String,
+    pub format: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone)]
+struct QuellInhalt {
+    titel: String,
+    text: String,
+}
+
+/// Validates that `pfad` is not a symlink (missing paths are allowed).
+fn pruefe_kein_symlink(pfad: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(pfad) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "Symlinks sind im Podcast-Cache nicht erlaubt: {}",
+            pfad.display()
+        )),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Pfad nicht lesbar ({}): {e}", pfad.display())),
+    }
+}
+
+/// Produces a deterministic, collision-safe slug for a subject identifier inside `.lern/podcasts/`.
+pub fn fach_ordner_slug(fach: &str) -> Result<String, String> {
+    let trimmed = fach.trim();
+    if trimmed.is_empty() {
+        return Err("Kein Fach angegeben.".into());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if pruefe_slug(&lower).is_ok() {
+        return Ok(lower);
+    }
+    let basis = slugify(trimmed);
+    if pruefe_slug(&basis).is_ok() {
+        Ok(basis)
+    } else {
+        Err(format!("Ungültige Fach-ID für Podcasts: {fach:?}"))
+    }
+}
+
+/// Resolves `<vault_root>/.lern/podcasts/<fach_slug>` after verifying no symlinks exist.
+/// `lern_core::podcast::speicher` places `<slug>.podcast.json` inside its `Podcasts/` subfolder.
+pub fn podcast_basis_ordner(vault_root: &Path, fach: &str) -> Result<PathBuf, String> {
+    let fslug = fach_ordner_slug(fach)?;
+    let lern = vault_root.join(LERN_ORDNER);
+    let cache = lern.join(PODCASTS_CACHE_ORDNER);
+    let basis = cache.join(fslug);
+    pruefe_kein_symlink(&lern)?;
+    pruefe_kein_symlink(&cache)?;
+    pruefe_kein_symlink(&basis)?;
+    pruefe_kein_symlink(&basis.join(ORDNER))?;
+    Ok(basis)
+}
+
+fn folge_audio_pfad(basis: &Path, audio_datei: &str) -> Result<PathBuf, String> {
+    pruefe_audio_datei(audio_datei).map_err(|e| e.to_string())?;
+    let pfad = basis.join(ORDNER).join(audio_datei);
+    pruefe_kein_symlink(&pfad)?;
+    Ok(pfad)
+}
+
+/// Lists topics, topic notes, lessons and script PDFs of a subject as selectable podcast sources.
+fn quellen_fuer_fach(vault: &Vault, fach: &str) -> Result<Vec<PodcastQuelle>, String> {
+    let fach_id: Id = fach
+        .parse()
+        .map_err(|_| "Ungültige Fach-ID für Podcast-Quellen.".to_string())?;
+    let heute = chrono::Local::now().date_naive();
+    let bloecke =
+        themenbloecke::themen_bloecke(vault, fach_id, heute).map_err(|e| e.to_string())?;
+
+    let mut quellen = Vec::new();
+    for b in bloecke {
+        quellen.push(PodcastQuelle {
+            id: format!("thema:{}", b.id),
+            titel: b.titel.clone(),
+            art: "thema".into(),
+        });
+        if let Ok(tid) = b.id.parse::<Id>() {
+            if let Ok(Some(n)) = notiz::notiz_lesen(vault, tid) {
+                if !n.text.trim().is_empty() {
+                    quellen.push(PodcastQuelle {
+                        id: format!("notiz:{tid}"),
+                        titel: format!("Notiz: {}", b.titel),
+                        art: "notiz".into(),
+                    });
+                }
+            }
+        }
+        for a in b.aufgaben {
+            if let Some(lid) = a.lektion {
+                quellen.push(PodcastQuelle {
+                    id: format!("lektion:{lid}"),
+                    titel: a.titel,
+                    art: "lektion".into(),
+                });
+            }
+        }
+        for s in b.skript {
+            let label = match s.seiten.as_deref() {
+                Some(seiten) if !seiten.trim().is_empty() => format!("{} (S. {seiten})", s.titel),
+                _ => s.titel,
+            };
+            quellen.push(PodcastQuelle {
+                id: format!("pdf:{}", s.nr),
+                titel: label,
+                art: "pdf".into(),
+            });
+        }
+    }
+    Ok(quellen)
+}
+
+fn kuerze(text: &str, max_zeichen: usize) -> String {
+    let bereinigt = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if bereinigt.chars().count() <= max_zeichen {
+        return bereinigt;
+    }
+    let mut out: String = bereinigt.chars().take(max_zeichen).collect();
+    out.push('…');
+    out
+}
+
+fn lade_quell_inhalte(vault: &Vault, auftrag: &SkriptAuftrag) -> Vec<QuellInhalt> {
+    let mut inhalte = Vec::new();
+    let verfuegbar = quellen_fuer_fach(vault, &auftrag.fach).unwrap_or_default();
+
+    for qid in &auftrag.quellen {
+        let titel = verfuegbar
+            .iter()
+            .find(|q| q.id == *qid)
+            .map(|q| q.titel.clone())
+            .unwrap_or_else(|| qid.clone());
+
+        let text = if let Some(rest) = qid.strip_prefix("thema:") {
+            rest.parse::<Id>()
+                .ok()
+                .and_then(|id| notiz::notiz_lesen(vault, id).ok().flatten())
+                .map(|n| kuerze(&n.text, MAX_QUELLE_TEXT_ZEICHEN))
+                .unwrap_or_default()
+        } else if let Some(rest) = qid.strip_prefix("notiz:") {
+            rest.parse::<Id>()
+                .ok()
+                .and_then(|id| notiz::notiz_lesen(vault, id).ok().flatten())
+                .map(|n| kuerze(&n.text, MAX_QUELLE_TEXT_ZEICHEN))
+                .unwrap_or_default()
+        } else if let Some(rest) = qid.strip_prefix("lektion:") {
+            rest.parse::<Id>()
+                .ok()
+                .and_then(|id| objekte::find(vault, id).ok().flatten())
+                .map(|o| kuerze(&o.doc.body, MAX_QUELLE_TEXT_ZEICHEN))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        inhalte.push(QuellInhalt { titel, text });
+    }
+    inhalte
+}
+
+/// Builds a deterministic, honest podcast script draft directly from the selected source titles/excerpts.
+fn entwurf_lokal(auftrag: &SkriptAuftrag, inhalte: &[QuellInhalt]) -> PodcastFolge {
+    let id = Id::new();
+    let fallback_titel = match inhalte.first() {
+        Some(q) => q.titel.clone(),
+        None => "Neue Podcast-Folge".into(),
+    };
+    let titel = auftrag
+        .titel
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or(fallback_titel);
+    let slug = eindeutiger_slug(&id, &titel);
+
+    let quellen: Vec<QuellInhalt> = if inhalte.is_empty() {
+        vec![QuellInhalt {
+            titel: titel.clone(),
+            text: "Ergänze hier die wichtigsten Kernpunkte vor dem Vertonen.".into(),
+        }]
+    } else {
+        inhalte.to_vec()
+    };
+
+    let kapitel: Vec<PodcastKapitel> = quellen
+        .iter()
+        .map(|q| {
+            let kern = if q.text.is_empty() {
+                format!("Schauen wir uns die Grundlagen zu {} an.", q.titel)
+            } else {
+                q.text.clone()
+            };
+            let wunsch_zusatz = auftrag
+                .wunsch
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|w| format!(" Fokus dabei: {w}."))
+                .unwrap_or_default();
+
+            let turns = match auftrag.format {
+                PodcastFormat::Gespraech => vec![
+                    SprecherTurn {
+                        sprecher: "Moderator".into(),
+                        text: format!("Worum geht es bei {}{wunsch_zusatz}?", q.titel),
+                        start_s: 0.0,
+                        ende_s: 0.0,
+                        pause_nach_s: None,
+                    },
+                    SprecherTurn {
+                        sprecher: "Erklaerer".into(),
+                        text: kern,
+                        start_s: 0.0,
+                        ende_s: 0.0,
+                        pause_nach_s: None,
+                    },
+                ],
+                PodcastFormat::Briefing => vec![SprecherTurn {
+                    sprecher: "Briefing".into(),
+                    text: format!("{}: {kern}{wunsch_zusatz}", q.titel),
+                    start_s: 0.0,
+                    ende_s: 0.0,
+                    pause_nach_s: None,
+                }],
+                PodcastFormat::PruefungsDrill => vec![
+                    SprecherTurn {
+                        sprecher: "Pruefer".into(),
+                        text: format!("Erkläre in eigenen Worten: {}!", q.titel),
+                        start_s: 0.0,
+                        ende_s: 0.0,
+                        pause_nach_s: Some(DRILL_STILLE_STANDARD_S),
+                    },
+                    SprecherTurn {
+                        sprecher: "Erklaerer".into(),
+                        text: kern,
+                        start_s: 0.0,
+                        ende_s: 0.0,
+                        pause_nach_s: None,
+                    },
+                ],
+            };
+            PodcastKapitel {
+                titel: q.titel.clone(),
+                start_s: 0.0,
+                ende_s: 0.0,
+                turns,
+            }
+        })
+        .collect();
+
+    let vorschau = schaetze_vorschau(&kapitel, auftrag.anbieter, 1.0);
+    PodcastFolge {
+        schema: SCHEMA_VERSION,
+        id,
+        slug,
+        titel,
+        format: auftrag.format,
+        laenge: auftrag.laenge,
+        tiefe: auftrag.tiefe,
+        sprache: if auftrag.sprache.trim().is_empty() {
+            "de".into()
+        } else {
+            auftrag.sprache.trim().to_string()
+        },
+        anbieter: auftrag.anbieter,
+        quellen: auftrag.quellen.clone(),
+        audio_datei: None,
+        dauer_s: vorschau.dauer_s,
+        gehoert_s: 0.0,
+        erstellt_am: Utc::now(),
+        kapitel,
+        lesezeichen: Vec::new(),
+    }
+}
+
+/// Parses a JSON array of `PodcastKapitel` (raw or wrapped in markdown code fences).
+pub fn parse_skript_antwort(roh: &str) -> Result<Vec<PodcastKapitel>, String> {
+    let bereinigt = roh
+        .trim()
+        .strip_prefix("```json")
+        .or_else(|| roh.trim().strip_prefix("```"))
+        .and_then(|s| s.strip_suffix("```"))
+        .unwrap_or(roh)
+        .trim();
+    let kapitel: Vec<PodcastKapitel> = serde_json::from_str(bereinigt)
+        .map_err(|e| format!("KI-Antwort enthält kein gültiges Kapitel-JSON: {e}"))?;
+    if kapitel.is_empty() || kapitel.iter().all(|k| k.turns.is_empty()) {
+        return Err("KI-Antwort enthält keine gesprochenen Abschnitte.".into());
+    }
+    Ok(kapitel)
+}
+
+/// Updates listening position safely inside `<basis>/Podcasts/<slug>.podcast.json`.
+pub fn fortschritt_aktualisieren(
+    basis: &Path,
+    slug: &str,
+    gehoert_s: f64,
+) -> Result<PodcastFolge, String> {
+    if !gehoert_s.is_finite() || gehoert_s < 0.0 {
+        return Err("Ungültige Hörposition.".into());
+    }
+    let mut folge = lade_folge(basis, slug).map_err(|e| e.to_string())?;
+    folge.gehoert_s = if folge.dauer_s > 0.0 {
+        gehoert_s.min(folge.dauer_s)
+    } else {
+        gehoert_s
+    };
+    speichere_folge(basis, &folge).map_err(|e| e.to_string())?;
+    Ok(folge)
+}
+
+/// Appends a bookmark ("Stelle merken") to `<basis>/Podcasts/<slug>.podcast.json`.
+pub fn lesezeichen_hinzufuegen_in(
+    basis: &Path,
+    slug: &str,
+    zeit_s: f64,
+    zitat: &str,
+    frage: Option<&str>,
+) -> Result<PodcastFolge, String> {
+    if !zeit_s.is_finite() || zeit_s < 0.0 {
+        return Err("Ungültiger Zeitstempel für das Lesezeichen.".into());
+    }
+    let mut folge = lade_folge(basis, slug).map_err(|e| e.to_string())?;
+    let frage = frage
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    folge.lesezeichen.push(PodcastLesezeichen {
+        id: Id::new(),
+        zeit_s,
+        zitat: zitat.trim().to_string(),
+        frage,
+        erstellt_am: Utc::now(),
+    });
+    speichere_folge(basis, &folge).map_err(|e| e.to_string())?;
+    Ok(folge)
+}
+
+/// Removes a bookmark by ID from `<basis>/Podcasts/<slug>.podcast.json`.
+pub fn lesezeichen_loeschen_in(
+    basis: &Path,
+    slug: &str,
+    lesezeichen_id: &str,
+) -> Result<PodcastFolge, String> {
+    let zid: Id = lesezeichen_id
+        .parse()
+        .map_err(|_| "Ungültige Lesezeichen-ID.".to_string())?;
+    let mut folge = lade_folge(basis, slug).map_err(|e| e.to_string())?;
+    folge.lesezeichen.retain(|lz| lz.id != zid);
+    speichere_folge(basis, &folge).map_err(|e| e.to_string())?;
+    Ok(folge)
+}
+
+/// Deletes an episode's JSON file and its audio file (if present).
+pub fn loesche_folge_und_audio(basis: &Path, slug: &str) -> Result<(), String> {
+    pruefe_slug(slug).map_err(|e| e.to_string())?;
+    if let Ok(folge) = lade_folge(basis, slug) {
+        if let Some(audio) = folge.audio_datei.as_deref() {
+            if let Ok(apfad) = folge_audio_pfad(basis, audio) {
+                let _ = std::fs::remove_file(apfad);
+            }
+        }
+    }
+    loesche_folge(basis, slug).map_err(|e| e.to_string())
+}
+
+/// Copies the validated episode audio file atomically to `ziel_pfad`, never spoofing WAV as MP3.
+pub fn exportiere_audio(
+    basis: &Path,
+    slug: &str,
+    ziel_pfad: &Path,
+) -> Result<ExportErgebnis, String> {
+    if ziel_pfad.as_os_str().is_empty() || ziel_pfad.to_string_lossy().contains('\0') {
+        return Err("Ungültiger Export-Pfad.".into());
+    }
+    pruefe_kein_symlink(ziel_pfad)?;
+    let folge = lade_folge(basis, slug).map_err(|e| e.to_string())?;
+    let audio_name = folge
+        .audio_datei
+        .as_deref()
+        .ok_or_else(|| "Für diese Folge wurde noch kein Audio erzeugt.".to_string())?;
+    let quelle = folge_audio_pfad(basis, audio_name)?;
+    if !quelle.is_file() {
+        return Err("Die Audio-Datei dieser Folge fehlt im Cache.".into());
+    }
+    if let Some(eltern) = ziel_pfad.parent() {
+        if !eltern.as_os_str().is_empty() {
+            std::fs::create_dir_all(eltern)
+                .map_err(|e| format!("Export-Ordner nicht anlegbar: {e}"))?;
+        }
+    }
+    let tmp = ziel_pfad.with_extension("tmp-export");
+    let bytes = std::fs::copy(&quelle, &tmp)
+        .map_err(|e| format!("Audio konnte nicht exportiert werden: {e}"))?;
+    std::fs::rename(&tmp, ziel_pfad).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Export-Datei konnte nicht gespeichert werden: {e}")
+    })?;
+    let format = Path::new(audio_name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("wav")
+        .to_ascii_lowercase();
+    Ok(ExportErgebnis {
+        pfad: ziel_pfad.display().to_string(),
+        format,
+        bytes,
+    })
+}
+
+/// Abstracted single-turn TTS synthesis so the job runner is unit-testable without API keys.
+struct TurnAudio {
+    pcm: Vec<u8>,
+    sample_rate: u32,
+    kosten_usd: f64,
+}
+
+async fn synthetisiere_folge_mit<F, Fut>(
+    basis: &Path,
+    fach: &str,
+    mut folge: PodcastFolge,
+    abbruch: Arc<AtomicBool>,
+    stand: Arc<Mutex<Option<PodcastJobStand>>>,
+    mut synth: F,
+) -> Result<PodcastFolge, String>
+where
+    F: FnMut(usize, &SprecherTurn) -> Fut,
+    Fut: std::future::Future<Output = Result<TurnAudio, String>>,
+{
+    pruefe_slug(&folge.slug).map_err(|e| e.to_string())?;
+    // Persist script first so it stays readable even if synthesis fails or is cancelled.
+    speichere_folge(basis, &folge).map_err(|e| e.to_string())?;
+
+    let kapitel_gesamt = folge.kapitel.len();
+    let mut gesamt_kosten = 0.0f64;
+    let mut turn_chunks = Vec::new();
+    let mut sample_rate = STANDARD_SAMPLE_RATE;
+    let mut rate_gesetzt = false;
+
+    for (kap_idx, kap) in folge.kapitel.iter().enumerate() {
+        if abbruch.load(Ordering::Relaxed) {
+            setze_stand(
+                &stand,
+                PodcastJobStand {
+                    status: PodcastJobStatus::Abgebrochen,
+                    fach: fach.into(),
+                    slug: folge.slug.clone(),
+                    titel: folge.titel.clone(),
+                    kapitel_fertig: kap_idx,
+                    kapitel_gesamt,
+                    meldung: "Vertonung abgebrochen.".into(),
+                    fehler: None,
+                    kosten_usd: gesamt_kosten,
+                },
+            );
+            return Err("Vertonung abgebrochen.".into());
+        }
+
+        setze_stand(
+            &stand,
+            PodcastJobStand {
+                status: PodcastJobStatus::Laeuft,
+                fach: fach.into(),
+                slug: folge.slug.clone(),
+                titel: folge.titel.clone(),
+                kapitel_fertig: kap_idx,
+                kapitel_gesamt,
+                meldung: format!("Vertont Kapitel {}/{kapitel_gesamt} …", kap_idx + 1),
+                fehler: None,
+                kosten_usd: gesamt_kosten,
+            },
+        );
+
+        for (turn_idx, turn) in kap.turns.iter().enumerate() {
+            if abbruch.load(Ordering::Relaxed) {
+                setze_stand(
+                    &stand,
+                    PodcastJobStand {
+                        status: PodcastJobStatus::Abgebrochen,
+                        fach: fach.into(),
+                        slug: folge.slug.clone(),
+                        titel: folge.titel.clone(),
+                        kapitel_fertig: kap_idx,
+                        kapitel_gesamt,
+                        meldung: "Vertonung abgebrochen.".into(),
+                        fehler: None,
+                        kosten_usd: gesamt_kosten,
+                    },
+                );
+                return Err("Vertonung abgebrochen.".into());
+            }
+            let audio = match synth(turn_idx, turn).await {
+                Ok(a) => a,
+                Err(e) => {
+                    setze_stand(
+                        &stand,
+                        PodcastJobStand {
+                            status: PodcastJobStatus::Fehler,
+                            fach: fach.into(),
+                            slug: folge.slug.clone(),
+                            titel: folge.titel.clone(),
+                            kapitel_fertig: kap_idx,
+                            kapitel_gesamt,
+                            meldung: "Vertonung fehlgeschlagen.".into(),
+                            fehler: Some(e.clone()),
+                            kosten_usd: gesamt_kosten,
+                        },
+                    );
+                    return Err(e);
+                }
+            };
+            if !rate_gesetzt {
+                sample_rate = audio.sample_rate;
+                rate_gesetzt = true;
+            } else if audio.sample_rate != sample_rate {
+                let err = format!(
+                    "Abweichende Audio-Abtastrate ({} Hz statt {sample_rate} Hz).",
+                    audio.sample_rate
+                );
+                setze_stand(
+                    &stand,
+                    PodcastJobStand {
+                        status: PodcastJobStatus::Fehler,
+                        fach: fach.into(),
+                        slug: folge.slug.clone(),
+                        titel: folge.titel.clone(),
+                        kapitel_fertig: kap_idx,
+                        kapitel_gesamt,
+                        meldung: "Vertonung fehlgeschlagen.".into(),
+                        fehler: Some(err.clone()),
+                        kosten_usd: gesamt_kosten,
+                    },
+                );
+                return Err(err);
+            }
+            gesamt_kosten += audio.kosten_usd;
+            turn_chunks.push(audio.pcm);
+        }
+    }
+
+    let wav_fmt = WavFormat {
+        sample_rate,
+        channels: STANDARD_KANAELE,
+    };
+    let wav = stiche_pcm_zu_wav(&mut folge.kapitel, &turn_chunks, wav_fmt).map_err(|e| {
+        let msg = e.to_string();
+        setze_stand(
+            &stand,
+            PodcastJobStand {
+                status: PodcastJobStatus::Fehler,
+                fach: fach.into(),
+                slug: folge.slug.clone(),
+                titel: folge.titel.clone(),
+                kapitel_fertig: kapitel_gesamt,
+                kapitel_gesamt,
+                meldung: "Audio-Zusammenbau fehlgeschlagen.".into(),
+                fehler: Some(msg.clone()),
+                kosten_usd: gesamt_kosten,
+            },
+        );
+        msg
+    })?;
+
+    let audio_datei = format!("{}.wav", folge.slug);
+    let audio_pfad = folge_audio_pfad(basis, &audio_datei)?;
+    if let Some(eltern) = audio_pfad.parent() {
+        std::fs::create_dir_all(eltern)
+            .map_err(|e| format!("Podcast-Ordner konnte nicht angelegt werden: {e}"))?;
+    }
+    let tmp = audio_pfad.with_extension("wav.tmp");
+    std::fs::write(&tmp, &wav)
+        .map_err(|e| format!("Podcast-Audio konnte nicht geschrieben werden: {e}"))?;
+    std::fs::rename(&tmp, &audio_pfad).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Podcast-Audio konnte nicht gespeichert werden: {e}")
+    })?;
+
+    folge.audio_datei = Some(audio_datei);
+    folge.dauer_s = folge.kapitel.last().map(|k| k.ende_s).unwrap_or(0.0);
+    speichere_folge(basis, &folge).map_err(|e| e.to_string())?;
+
+    setze_stand(
+        &stand,
+        PodcastJobStand {
+            status: PodcastJobStatus::Fertig,
+            fach: fach.into(),
+            slug: folge.slug.clone(),
+            titel: folge.titel.clone(),
+            kapitel_fertig: kapitel_gesamt,
+            kapitel_gesamt,
+            meldung: "Podcast-Folge fertig.".into(),
+            fehler: None,
+            kosten_usd: gesamt_kosten,
+        },
+    );
+    Ok(folge)
+}
+
+fn setze_stand(stand: &Arc<Mutex<Option<PodcastJobStand>>>, wert: PodcastJobStand) {
+    *stand.lock().unwrap_or_else(|e| e.into_inner()) = Some(wert);
+}
+
+async fn gemini_key(app: &tauri::AppHandle) -> Result<String, String> {
+    let alle = verbindungen::lade_aus(&daten_ordner(app)?)?;
+    for v in alle.verbindungen.iter().filter(|v| v.art == ART_GOOGLE_API) {
+        if let Some(k) = verbindungen::key(v, false).await? {
+            if !k.trim().is_empty() {
+                return Ok(k);
+            }
+        }
+    }
+    Err("Kein Gemini-API-Schlüssel hinterlegt. Bitte unter Einstellungen › Verbindungen & MCP eintragen.".into())
+}
+
+async fn elevenlabs_client(app: &tauri::AppHandle) -> Result<ElevenLabs, String> {
+    let alle = verbindungen::lade_aus(&daten_ordner(app)?)?;
+    let v = alle
+        .verbindungen
+        .into_iter()
+        .find(|v| v.art == ART_ELEVENLABS)
+        .ok_or_else(|| {
+            "Kein ElevenLabs-Zugang hinterlegt. Bitte unter Einstellungen › Verbindungen & MCP eintragen."
+                .to_string()
+        })?;
+    let key = verbindungen::key(&v, false)
+        .await?
+        .filter(|k| !k.trim().is_empty())
+        .ok_or_else(|| "Für ElevenLabs liegt kein API-Schlüssel im Schlüsselbund.".to_string())?;
+    ElevenLabs::neu(&key, ElevenLabsKonfig::default()).map_err(|e| e.to_string())
+}
+
+/// Optional LLM pass for Stage 1 script drafting when a text model connection exists.
+/// Returns `Ok(None)` when no model connection is configured so callers fall back cleanly.
+async fn versuche_ki_skript(
+    app: &tauri::AppHandle,
+    vault: &Vault,
+    tutor: &crate::tutor::TutorState,
+    auftrag: &SkriptAuftrag,
+    inhalte: &[QuellInhalt],
+) -> Result<Vec<PodcastKapitel>, String> {
+    let v = verbindungen::fuer(app, Tutor::Gefuehrt)?;
+    let modell = if v.modelle.schnell.trim().is_empty() {
+        v.modelle.normal.clone()
+    } else {
+        v.modelle.schnell.clone()
+    };
+    let motor = verbindungen::motor_fuer(app, tutor, &v, modell, "low", 4000, false).await?;
+    let quellen_text = inhalte
+        .iter()
+        .enumerate()
+        .map(|(i, q)| format!("{}. {}: {}", i + 1, q.titel, q.text))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let pause_hinweis = if auftrag.format == PodcastFormat::PruefungsDrill {
+        "Setze nach jedem Frage-Turn `\"pause_nach_s\": 7.0`."
+    } else {
+        "Nutze `\"pause_nach_s\": null` oder lass es weg."
+    };
+    let prompt = format!(
+        "Erstelle ein strukturiertes Podcast-Skript auf Sprache `{}` im Format `{:?}` \
+         (Länge `{:?}`, Tiefe `{:?}`).\n\
+         Antworte ausschließlich mit einem JSON-Array von Kapiteln:\n\
+         [{{\"titel\":\"...\",\"turns\":[{{\"sprecher\":\"Moderator\",\"text\":\"...\",\"pause_nach_s\":null}}]}}]\n\
+         {pause_hinweis}\n\
+         Wunsch: {}\n\
+         Quellen:\n{quellen_text}",
+        auftrag.sprache,
+        auftrag.format,
+        auftrag.laenge,
+        auftrag.tiefe,
+        auftrag.wunsch.as_deref().unwrap_or("—")
+    );
+    let mut text = String::new();
+    let mut warnungen = Vec::new();
+    let bitte = lern_core::dialog::Bitte {
+        system: "Du bist Redakteur für ruhige, klare Lern-Podcasts. Antworte nur mit validem JSON."
+            .into(),
+        nachrichten: vec![lern_core::dialog::Nachricht::nutzer(prompt)],
+        werkzeuge: Vec::new(),
+        wahl: lern_core::dialog::Wahl::Auto,
+    };
+    bezahlt(
+        &motor,
+        vault,
+        "podcast_skript",
+        1,
+        None,
+        &bitte,
+        &mut |teil: &str| text.push_str(teil),
+        &mut warnungen,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    parse_skript_antwort(&text)
+}
+
+#[tauri::command]
+pub async fn podcast_folgen_liste(
+    state: State<'_, AppState>,
+    fach: String,
+) -> Result<Vec<PodcastFolge>, String> {
+    let vault = aktueller_vault(&state)?;
+    let basis = podcast_basis_ordner(vault.root(), &fach)?;
+    liste_folgen(&basis).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn podcast_folge_laden(
+    state: State<'_, AppState>,
+    fach: String,
+    slug: String,
+) -> Result<PodcastFolge, String> {
+    let vault = aktueller_vault(&state)?;
+    let basis = podcast_basis_ordner(vault.root(), &fach)?;
+    lade_folge(&basis, &slug).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn podcast_quellen_liste(
+    state: State<'_, AppState>,
+    fach: String,
+) -> Result<Vec<PodcastQuelle>, String> {
+    let vault = aktueller_vault(&state)?;
+    quellen_fuer_fach(&vault, &fach)
+}
+
+#[tauri::command]
+pub async fn podcast_skript_entwurf(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, crate::tutor::TutorState>,
+    auftrag: SkriptAuftrag,
+) -> Result<SkriptEntwurfErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let basis = podcast_basis_ordner(vault.root(), &auftrag.fach)?;
+    let inhalte = lade_quell_inhalte(&vault, &auftrag);
+    let mut folge = entwurf_lokal(&auftrag, &inhalte);
+
+    let hinweis = match versuche_ki_skript(&app, &vault, &tutor, &auftrag, &inhalte).await {
+        Ok(kapitel) => {
+            folge.kapitel = kapitel;
+            None
+        }
+        Err(_) => Some(
+            "Kein KI-Modell verbunden oder Antwort unlesbar — lokaler Entwurf aus deinen Quellen erstellt. Du kannst jeden Abschnitt bearbeiten."
+                .into(),
+        ),
+    };
+
+    let vorschau = schaetze_vorschau(&folge.kapitel, folge.anbieter, 1.0);
+    folge.dauer_s = vorschau.dauer_s;
+    speichere_folge(&basis, &folge).map_err(|e| e.to_string())?;
+
+    Ok(SkriptEntwurfErgebnis {
+        folge,
+        vorschau: vorschau.into(),
+        hinweis,
+    })
+}
+
+#[tauri::command]
+pub async fn podcast_vorschau_berechnen(
+    kapitel: Vec<PodcastKapitel>,
+    anbieter: PodcastAnbieter,
+) -> Result<KostenVorschauDto, String> {
+    Ok(schaetze_vorschau(&kapitel, anbieter, 1.0).into())
+}
+
+#[tauri::command]
+pub async fn podcast_audio_starten(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    podcast_state: State<'_, PodcastState>,
+    fach: String,
+    folge: PodcastFolge,
+) -> Result<PodcastJobStand, String> {
+    let vault = aktueller_vault(&state)?;
+    let basis = podcast_basis_ordner(vault.root(), &fach)?;
+    pruefe_slug(&folge.slug).map_err(|e| e.to_string())?;
+    // Save script right away so it stays readable even if key check fails.
+    speichere_folge(&basis, &folge).map_err(|e| e.to_string())?;
+
+    // Check credentials before spawning so missing keys return an immediate actionable error.
+    let gemini = match folge.anbieter {
+        PodcastAnbieter::GeminiTts => Some(
+            GeminiTtsClient::neu(&gemini_key(&app).await?, GeminiTtsKonfig::default())
+                .map_err(|e| e.to_string())?,
+        ),
+        PodcastAnbieter::ElevenLabs => None,
+    };
+    let elevenlabs = match folge.anbieter {
+        PodcastAnbieter::ElevenLabs => Some(elevenlabs_client(&app).await?),
+        PodcastAnbieter::GeminiTts => None,
+    };
+
+    let abbruch = Arc::new(AtomicBool::new(false));
+    {
+        let mut guard = podcast_state
+            .abbruch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(alt) = guard.replace(abbruch.clone()) {
+            alt.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let kapitel_gesamt = folge.kapitel.len();
+    let start_stand = PodcastJobStand {
+        status: PodcastJobStatus::Laeuft,
+        fach: fach.clone(),
+        slug: folge.slug.clone(),
+        titel: folge.titel.clone(),
+        kapitel_fertig: 0,
+        kapitel_gesamt,
+        meldung: "Vertonung startet …".into(),
+        fehler: None,
+        kosten_usd: 0.0,
+    };
+    setze_stand(&podcast_state.stand, start_stand.clone());
+
+    let stand_arc = podcast_state.stand.clone();
+    let sprache = folge.sprache.clone();
+    let el_voices = [
+        std::env::var("BRAINFOG_ELEVENLABS_VOICE_A")
+            .unwrap_or_else(|_| "21m00Tcm4TlvDq8ikWAM".into()),
+        std::env::var("BRAINFOG_ELEVENLABS_VOICE_B")
+            .unwrap_or_else(|_| "AZnzlk1XvdvUeBnXmlld".into()),
+    ];
+
+    tokio::spawn(async move {
+        let _ = synthetisiere_folge_mit(
+            &basis,
+            &fach,
+            folge,
+            abbruch,
+            stand_arc,
+            move |turn_idx, turn| {
+                let gemini = gemini.clone();
+                let elevenlabs = elevenlabs.clone();
+                let vault = vault.clone();
+                let sprache = sprache.clone();
+                let el_voices = el_voices.clone();
+                let sprecher = turn.sprecher.clone();
+                let text = turn.text.clone();
+                async move {
+                    if let Some(client) = gemini {
+                        let stimme = GEMINI_TTS_STANDARD_STIMMEN[turn_idx % 2];
+                        let audio = client
+                            .synthetisiere_bezahlt(
+                                &vault,
+                                &[DialogTurn {
+                                    sprecher: sprecher.clone(),
+                                    text,
+                                }],
+                                &[SprecherStimme {
+                                    sprecher,
+                                    stimme: stimme.into(),
+                                }],
+                            )
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Ok(TurnAudio {
+                            pcm: audio.bytes,
+                            sample_rate: audio.sample_rate.unwrap_or(STANDARD_SAMPLE_RATE),
+                            kosten_usd: audio.kosten_usd,
+                        })
+                    } else if let Some(client) = elevenlabs {
+                        let voice_id = el_voices[turn_idx % 2].clone();
+                        let audio = elevenlabs_dialogue_synthetisieren_bezahlt(
+                            &client,
+                            &vault,
+                            &[ElevenLabsDialogTurn {
+                                text,
+                                voice_id,
+                                faktor: 1.0,
+                            }],
+                            &sprache,
+                        )
+                        .await
+                        .map_err(|e| e.to_string())?;
+                        Ok(TurnAudio {
+                            pcm: audio.bytes,
+                            sample_rate: audio.sample_rate.unwrap_or(STANDARD_SAMPLE_RATE),
+                            kosten_usd: audio.kosten_usd,
+                        })
+                    } else {
+                        Err("Kein TTS-Anbieter konfiguriert.".into())
+                    }
+                }
+            },
+        )
+        .await;
+    });
+
+    Ok(start_stand)
+}
+
+#[tauri::command]
+pub async fn podcast_job_stand(
+    podcast_state: State<'_, PodcastState>,
+) -> Result<Option<PodcastJobStand>, String> {
+    Ok(podcast_state
+        .stand
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone())
+}
+
+#[tauri::command]
+pub async fn podcast_job_abbrechen(podcast_state: State<'_, PodcastState>) -> Result<(), String> {
+    if let Some(flag) = podcast_state
+        .abbruch
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        flag.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn podcast_fortschritt_speichern(
+    state: State<'_, AppState>,
+    fach: String,
+    slug: String,
+    gehoert_s: f64,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    let basis = podcast_basis_ordner(vault.root(), &fach)?;
+    fortschritt_aktualisieren(&basis, &slug, gehoert_s)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn podcast_lesezeichen_hinzufuegen(
+    state: State<'_, AppState>,
+    fach: String,
+    slug: String,
+    zeit_s: f64,
+    zitat: String,
+    frage: Option<String>,
+) -> Result<PodcastFolge, String> {
+    let vault = aktueller_vault(&state)?;
+    let basis = podcast_basis_ordner(vault.root(), &fach)?;
+    lesezeichen_hinzufuegen_in(&basis, &slug, zeit_s, &zitat, frage.as_deref())
+}
+
+#[tauri::command]
+pub async fn podcast_lesezeichen_loeschen(
+    state: State<'_, AppState>,
+    fach: String,
+    slug: String,
+    lesezeichen_id: String,
+) -> Result<PodcastFolge, String> {
+    let vault = aktueller_vault(&state)?;
+    let basis = podcast_basis_ordner(vault.root(), &fach)?;
+    lesezeichen_loeschen_in(&basis, &slug, &lesezeichen_id)
+}
+
+#[tauri::command]
+pub async fn podcast_audio_pfad(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    fach: String,
+    slug: String,
+) -> Result<Option<String>, String> {
+    let vault = aktueller_vault(&state)?;
+    let basis = podcast_basis_ordner(vault.root(), &fach)?;
+    let folge = lade_folge(&basis, &slug).map_err(|e| e.to_string())?;
+    let Some(audio) = folge.audio_datei.as_deref() else {
+        return Ok(None);
+    };
+    let pfad = folge_audio_pfad(&basis, audio)?;
+    if !pfad.is_file() {
+        return Ok(None);
+    }
+    app.asset_protocol_scope()
+        .allow_file(&pfad)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(pfad.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub async fn podcast_exportieren(
+    state: State<'_, AppState>,
+    fach: String,
+    slug: String,
+    ziel_pfad: String,
+) -> Result<ExportErgebnis, String> {
+    let vault = aktueller_vault(&state)?;
+    let basis = podcast_basis_ordner(vault.root(), &fach)?;
+    exportiere_audio(&basis, &slug, Path::new(&ziel_pfad))
+}
+
+#[tauri::command]
+pub async fn podcast_loeschen(
+    state: State<'_, AppState>,
+    fach: String,
+    slug: String,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    let basis = podcast_basis_ordner(vault.root(), &fach)?;
+    loesche_folge_und_audio(&basis, &slug)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn auftrag(format: PodcastFormat) -> SkriptAuftrag {
+        SkriptAuftrag {
+            fach: "optik-1".into(),
+            titel: Some("Beugung".into()),
+            quellen: vec!["thema:1".into()],
+            format,
+            laenge: PodcastLaenge::Kurz,
+            tiefe: PodcastTiefe::Pruefungsniveau,
+            sprache: "de".into(),
+            anbieter: PodcastAnbieter::GeminiTts,
+            wunsch: Some("anschaulich".into()),
+        }
+    }
+
+    fn pcm_ton(frames: usize, wert: i16) -> Vec<u8> {
+        let mut out = Vec::with_capacity(frames * 2);
+        for _ in 0..frames {
+            out.extend_from_slice(&wert.to_le_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn basis_ordner_stays_under_lern_podcasts_and_rejects_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = podcast_basis_ordner(dir.path(), "Optik_1").unwrap();
+        assert!(pfad.ends_with(".lern/podcasts/optik_1"));
+        assert!(podcast_basis_ordner(dir.path(), "   ").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn basis_ordner_rejects_symlinked_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(LERN_ORDNER)).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path(),
+            dir.path().join(LERN_ORDNER).join(PODCASTS_CACHE_ORDNER),
+        )
+        .unwrap();
+        assert!(podcast_basis_ordner(dir.path(), "optik").is_err());
+    }
+
+    #[test]
+    fn entwurf_lokal_supports_all_formats_and_sets_drill_silence() {
+        let inhalte = vec![QuellInhalt {
+            titel: "Einzelspalt".into(),
+            text: "Minimum bei b sin alpha = n lambda.".into(),
+        }];
+
+        let g = entwurf_lokal(&auftrag(PodcastFormat::Gespraech), &inhalte);
+        assert_eq!(g.kapitel[0].turns.len(), 2);
+        assert_eq!(g.kapitel[0].turns[0].pause_nach_s, None);
+
+        let b = entwurf_lokal(&auftrag(PodcastFormat::Briefing), &inhalte);
+        assert_eq!(b.kapitel[0].turns.len(), 1);
+
+        let d = entwurf_lokal(&auftrag(PodcastFormat::PruefungsDrill), &inhalte);
+        assert_eq!(d.kapitel[0].turns.len(), 2);
+        assert_eq!(
+            d.kapitel[0].turns[0].pause_nach_s,
+            Some(DRILL_STILLE_STANDARD_S)
+        );
+        let v = schaetze_vorschau(&d.kapitel, PodcastAnbieter::GeminiTts, 1.0);
+        assert!((v.stille_s - DRILL_STILLE_STANDARD_S).abs() < 1e-9);
+    }
+
+    #[test]
+    fn parse_skript_antwort_accepts_fenced_json_and_rejects_empty() {
+        let json = "```json\n[{\"titel\":\"K1\",\"turns\":[{\"sprecher\":\"A\",\"text\":\"Hallo\"}]}]\n```";
+        let kap = parse_skript_antwort(json).unwrap();
+        assert_eq!(kap.len(), 1);
+        assert_eq!(kap[0].turns[0].text, "Hallo");
+        assert!(parse_skript_antwort("[]").is_err());
+        assert!(parse_skript_antwort("kein json").is_err());
+    }
+
+    #[tokio::test]
+    async fn synthetisiere_folge_mit_stitches_wav_with_silence_and_updates_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let basis = podcast_basis_ordner(dir.path(), "optik").unwrap();
+        let folge = entwurf_lokal(
+            &auftrag(PodcastFormat::PruefungsDrill),
+            &[QuellInhalt {
+                titel: "Einzelspalt".into(),
+                text: "Antworttext.".into(),
+            }],
+        );
+        let stand = Arc::new(Mutex::new(None));
+        let abbruch = Arc::new(AtomicBool::new(false));
+
+        let fertig = synthetisiere_folge_mit(
+            &basis,
+            "optik",
+            folge.clone(),
+            abbruch,
+            stand.clone(),
+            |_idx, _turn| async {
+                Ok(TurnAudio {
+                    pcm: pcm_ton(1_000, 123),
+                    sample_rate: 1_000,
+                    kosten_usd: 0.001,
+                })
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(fertig.audio_datei.is_some());
+        // 1.0 s + 7.0 s drill silence + 1.0 s = 9.0 s
+        assert!((fertig.dauer_s - 9.0).abs() < 1e-9);
+        assert!((fertig.kapitel[0].turns[0].start_s - 0.0).abs() < 1e-9);
+        assert!((fertig.kapitel[0].turns[0].ende_s - 1.0).abs() < 1e-9);
+        assert!((fertig.kapitel[0].turns[1].start_s - 8.0).abs() < 1e-9);
+        assert!((fertig.kapitel[0].turns[1].ende_s - 9.0).abs() < 1e-9);
+
+        let st = stand.lock().unwrap().clone().unwrap();
+        assert_eq!(st.status, PodcastJobStatus::Fertig);
+        assert!((st.kosten_usd - 0.002).abs() < 1e-9);
+
+        // Progress & bookmarks persist
+        let f2 = fortschritt_aktualisieren(&basis, &fertig.slug, 4.5).unwrap();
+        assert!((f2.gehoert_s - 4.5).abs() < 1e-9);
+        let f3 =
+            lesezeichen_hinzufuegen_in(&basis, &fertig.slug, 4.5, "Zitat", Some("Frage?")).unwrap();
+        assert_eq!(f3.lesezeichen.len(), 1);
+        let lz_id = f3.lesezeichen[0].id.to_string();
+        let f4 = lesezeichen_loeschen_in(&basis, &fertig.slug, &lz_id).unwrap();
+        assert!(f4.lesezeichen.is_empty());
+
+        // Export copies real WAV file
+        let export_ziel = dir.path().join("export").join("folge.wav");
+        let exp = exportiere_audio(&basis, &fertig.slug, &export_ziel).unwrap();
+        assert_eq!(exp.format, "wav");
+        assert!(export_ziel.is_file());
+        assert_eq!(std::fs::metadata(&export_ziel).unwrap().len(), exp.bytes);
+
+        // Delete removes both metadata and audio
+        let audio_pfad = basis.join(ORDNER).join(fertig.audio_datei.unwrap());
+        assert!(audio_pfad.is_file());
+        loesche_folge_und_audio(&basis, &fertig.slug).unwrap();
+        assert!(!audio_pfad.exists());
+        assert!(liste_folgen(&basis).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn synthetisiere_folge_mit_preserves_script_on_error_and_cancellation() {
+        let dir = tempfile::tempdir().unwrap();
+        let basis = podcast_basis_ordner(dir.path(), "optik").unwrap();
+        let folge = entwurf_lokal(
+            &auftrag(PodcastFormat::Briefing),
+            &[QuellInhalt {
+                titel: "Test".into(),
+                text: "Text".into(),
+            }],
+        );
+        let stand = Arc::new(Mutex::new(None));
+
+        // 1. Error preserves script JSON without audio
+        let res = synthetisiere_folge_mit(
+            &basis,
+            "optik",
+            folge.clone(),
+            Arc::new(AtomicBool::new(false)),
+            stand.clone(),
+            |_idx, _turn| async { Err("Kein TTS-Key".into()) },
+        )
+        .await;
+        assert!(res.is_err());
+        let st = stand.lock().unwrap().clone().unwrap();
+        assert_eq!(st.status, PodcastJobStatus::Fehler);
+        assert!(lade_folge(&basis, &folge.slug)
+            .unwrap()
+            .audio_datei
+            .is_none());
+
+        // 2. Cancelled before start
+        let res_cancel = synthetisiere_folge_mit(
+            &basis,
+            "optik",
+            folge.clone(),
+            Arc::new(AtomicBool::new(true)),
+            stand.clone(),
+            |_idx, _turn| async {
+                Ok(TurnAudio {
+                    pcm: pcm_ton(10, 0),
+                    sample_rate: 1_000,
+                    kosten_usd: 0.0,
+                })
+            },
+        )
+        .await;
+        assert!(res_cancel.is_err());
+        assert_eq!(
+            stand.lock().unwrap().clone().unwrap().status,
+            PodcastJobStatus::Abgebrochen
+        );
+    }
+}

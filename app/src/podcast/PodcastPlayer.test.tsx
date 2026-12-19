@@ -1,0 +1,141 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PodcastPlayer } from "./PodcastPlayer";
+import { PodcastMiniLeiste } from "./PodcastMiniLeiste";
+import * as api from "./api";
+import { podcastPlayer } from "./playerStore";
+import type { PodcastFolge } from "./typen";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock("./api", async (original) => ({
+  ...(await original<typeof import("./api")>()),
+  podcastLesezeichenHinzufuegen: vi.fn(),
+  podcastLesezeichenLoeschen: vi.fn(async () => ({})),
+  podcastFortschrittSpeichern: vi.fn(async () => {}),
+  podcastExportieren: vi.fn(),
+}));
+
+const testFolge: PodcastFolge = {
+  schema: 1,
+  id: "01P",
+  slug: "optik-player-01",
+  titel: "Wellenoptik Wiederholung",
+  format: "gespraech",
+  laenge: "kurz",
+  tiefe: "ueberblick",
+  sprache: "de",
+  anbieter: "gemini_tts",
+  quellen: [],
+  audio_datei: "optik-player-01.wav",
+  dauer_s: 120,
+  gehoert_s: 30,
+  erstellt_am: "2026-12-19T00:00:00Z",
+  kapitel: [
+    {
+      titel: "Grundlagen",
+      start_s: 0,
+      ende_s: 60,
+      turns: [{ sprecher: "Moderator", text: "Was sind Elementarwellen?", start_s: 0, ende_s: 60 }],
+    },
+    {
+      titel: "Einzelspalt",
+      start_s: 60,
+      ende_s: 120,
+      turns: [{ sprecher: "Erklaerer", text: "Jeder Punkt im Spalt sendet.", start_s: 60, ende_s: 120 }],
+    },
+  ],
+  lesezeichen: [],
+};
+
+describe("PodcastPlayer and PodcastMiniLeiste", () => {
+  let el: HTMLDivElement;
+  let root: Root;
+
+  afterEach(() => {
+    vi.resetAllMocks();
+    act(() => {
+      podcastPlayer.schliessen();
+      if (root) root.unmount();
+    });
+    el?.remove();
+  });
+
+  it("renders chapters, transcript, tempo selector and adds a bookmark", async () => {
+    const mitLesezeichen: PodcastFolge = {
+      ...testFolge,
+      lesezeichen: [
+        {
+          id: "LZ1",
+          zeit_s: 30,
+          zitat: "Was sind Elementarwellen?",
+          frage: "Nochmal nachlesen",
+          erstellt_am: "2026-12-19T00:01:00Z",
+        },
+      ],
+    };
+    vi.mocked(api.podcastLesezeichenHinzufuegen).mockResolvedValueOnce(mitLesezeichen);
+
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+    await act(async () => {
+      root.render(
+        <PodcastPlayer
+          fachId="optik"
+          folge={testFolge}
+          audioUrl={null}
+          onZurueck={() => {}}
+          onAktualisiert={() => {}}
+        />,
+      );
+    });
+
+    expect(el.textContent).toContain("Wellenoptik Wiederholung");
+    expect(el.textContent).toContain("Grundlagen");
+    expect(el.textContent).toContain("Einzelspalt");
+    expect(el.textContent).toContain("Was sind Elementarwellen?");
+    expect(el.textContent).toContain("Stelle merken");
+
+    const merken = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Stelle merken"),
+    );
+    await act(async () => {
+      merken!.click();
+    });
+    expect(api.podcastLesezeichenHinzufuegen).toHaveBeenCalledTimes(1);
+    expect(el.textContent).toContain("Nochmal nachlesen");
+  });
+
+  it("renders mini player only when an episode is active and supports opening/closing", async () => {
+    const oeffnenSpy = vi.fn();
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+
+    await act(async () => {
+      root.render(<PodcastMiniLeiste onOeffne={oeffnenSpy} />);
+    });
+    expect(el.querySelector('[data-testid="podcast-mini-leiste"]')).toBeNull();
+
+    await act(async () => {
+      await podcastPlayer.oeffnen("optik", testFolge, null, false);
+    });
+    expect(el.querySelector('[data-testid="podcast-mini-leiste"]')).toBeTruthy();
+    expect(el.textContent).toContain("Wellenoptik Wiederholung");
+
+    const openBtn = el.querySelector<HTMLButtonElement>('[data-testid="podcast-mini-oeffnen"]');
+    await act(async () => {
+      openBtn!.click();
+    });
+    expect(oeffnenSpy).toHaveBeenCalledWith("optik", "optik-player-01");
+
+    const closeBtn = el.querySelector<HTMLButtonElement>('[data-testid="podcast-mini-schliessen"]');
+    await act(async () => {
+      closeBtn!.click();
+    });
+    expect(el.querySelector('[data-testid="podcast-mini-leiste"]')).toBeNull();
+  });
+});

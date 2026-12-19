@@ -90,6 +90,7 @@ mod einsortieren;
 mod fach_pruefung;
 mod nachrichten;
 mod neu;
+mod podcast;
 
 mod gehirn;
 mod pruefungsbereich;
@@ -2050,6 +2051,7 @@ pub fn run() {
         .manage(sprache::SpracheState::default())
         .manage(vorlesung_aufnahme::VorlesungState::default())
         .manage(vorlesung_text::TextState::default())
+        .manage(podcast::PodcastState::default())
         .manage(live::LiveState::default())
         .manage(SelbsttestState(selbsttest))
         .manage(sicherung::AutoSync::default())
@@ -2463,6 +2465,20 @@ pub fn run() {
             vorlesung_text::vorlesung_text_quittieren,
             vorlesung_text::vorlesung_text_offen,
             vorlesung_text::vorlesung_scribe_preis,
+            podcast::podcast_folgen_liste,
+            podcast::podcast_folge_laden,
+            podcast::podcast_quellen_liste,
+            podcast::podcast_skript_entwurf,
+            podcast::podcast_vorschau_berechnen,
+            podcast::podcast_audio_starten,
+            podcast::podcast_job_stand,
+            podcast::podcast_job_abbrechen,
+            podcast::podcast_fortschritt_speichern,
+            podcast::podcast_lesezeichen_hinzufuegen,
+            podcast::podcast_lesezeichen_loeschen,
+            podcast::podcast_audio_pfad,
+            podcast::podcast_exportieren,
+            podcast::podcast_loeschen,
             sprache::sprachfeedback_start,
             sprache::sprachfeedback_schnitt,
             sprache::sprachfeedback_stopp,

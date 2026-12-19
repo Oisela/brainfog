@@ -37,7 +37,7 @@ describe("app CSP", () => {
     expect(konfig.app.security.assetProtocol).toEqual({
       enable: true,
       // The flac files are read by the lecture view ("Stelle anhören").
-      scope: ["**/applets/*/applet.js", "**/tafeln/*/tafel.js", "**/vorlesungen/*.flac"],
+      scope: ["**/applets/*/applet.js", "**/tafeln/*/tafel.js", "**/vorlesungen/*.flac", "**/Podcasts/*.wav", "**/Podcasts/*.mp3", "**/podcasts/*.wav", "**/podcasts/*.mp3"],
     });
   });
 

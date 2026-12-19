@@ -53,6 +53,7 @@ import { Blaetter, BlattNeu, FachSchalter } from "./Blaetter";
 import { JetztZeile } from "./JetztZeile";
 import { LeseplanListe } from "./Leseplan";
 import { Vorlesungen } from "./Vorlesungen";
+import { PodcastMediathek } from "../podcast/PodcastMediathek";
 import type { LektionKurz } from "../lernen/typen";
 import { Bearbeitfeld } from "./Bearbeiten";
 import { AppletBuehne } from "../lernen/AppletBuehne";
@@ -474,6 +475,7 @@ export function FachAnsicht({
     applets: appletListe.length > 0,
     lesen: (plan?.abschnitte.length ?? 0) > 0 || planFehler !== null,
     vorlesungen: vorlesungen > 0,
+    podcasts: true,
   };
   const sichtbar = FACH_REITER.filter((r) => belegt[r.id]);
   const zeigeReiter = belegt[fachReiter] ? fachReiter : "themen";
@@ -777,6 +779,8 @@ export function FachAnsicht({
         </div>
       ) : zeigeReiter === "vorlesungen" ? (
         <Vorlesungen fachId={fach.id} />
+      ) : zeigeReiter === "podcasts" ? (
+        <PodcastMediathek fachId={fach.id} fachTitel={fach.titel} startSlug={start.podcastSlug ?? null} />
       ) : zeigeReiter === "aufgaben" ? (
         <div role="tabpanel" aria-label="Aufgaben" className="stapel">
           {!fach.gebiet && (
