@@ -479,18 +479,16 @@ impl Strom {
                         self.neuer_block = true;
                         let index = e["index"].as_u64().unwrap_or(0);
                         let runde = &self.aufrufe[self.runde_ab..];
-                        let nach_fehler = runde.iter().any(|(_, _, a)| a.abgelehnt);
+                        let hatte_fehler = self.aufrufe.iter().any(|(_, _, a)| a.abgelehnt);
                         let nach_schreiben = !runde.is_empty()
                             && runde.iter().all(|(_, _, a)| {
                                 !a.abgelehnt
                                     && skills::werkzeug(&a.werkzeug)
                                         .is_some_and(|w| w.klasse != Klasse::Lesen)
                             });
-                        let nach_retry_schreiben =
-                            nach_schreiben && self.aufrufe.iter().any(|(_, _, a)| a.abgelehnt);
                         let pruefe_wiederholung =
                             nach_schreiben && lern_core::dialog::ist_substantiell(&self.text);
-                        if nach_fehler || nach_retry_schreiben || pruefe_wiederholung {
+                        if hatte_fehler || pruefe_wiederholung {
                             self.puffer = Some((index, pruefe_wiederholung, String::new()));
                         }
                     }
@@ -2905,5 +2903,65 @@ mod tests {
         let (r, live) = laufen(&s);
         assert_eq!(r.unwrap().text, "");
         assert!(!live.contains("weitere_schritte"), "{live}");
+
+        // 7. Mixed retry round (`brett_lesen` + `brett_lege`) after an error still strips leaks,
+        // while a non-leak read confirmation is still kept (no repetition suppression).
+        let read_use = |idx: u64, id: &str| {
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_start", "index": idx, "content_block": {"type": "tool_use", "id": id, "name": "mcp__lern__brett_lesen"}
+            }})
+            .to_string()
+        };
+        let gemischter_retry_leak =
+            "Ich habe `brett_lege` erneut mit `weitere_schritte` auf der obersten Ebene geschickt.";
+        let mut s = Strom::default();
+        let mut out = String::new();
+        let mut emit = |t: &str| out.push_str(t);
+        for z in [
+            block_start(0),
+            block_delta(0, erklaerung),
+            block_stop(0),
+            tool_use(1, "tu_m1"),
+            block_stop(1),
+            tool_res("tu_m1", true),
+            read_use(0, "tu_m2r"),
+            block_stop(0),
+            tool_use(1, "tu_m2w"),
+            block_stop(1),
+            tool_res("tu_m2r", false),
+            tool_res("tu_m2w", false),
+            block_start(0),
+            block_delta(0, gemischter_retry_leak),
+            block_stop(0),
+        ] {
+            s.zeile(&z, &mut emit).unwrap();
+        }
+        assert_eq!(s.text, erklaerung);
+        assert!(!out.contains("weitere_schritte"), "{out}");
+
+        let mut s = Strom::default();
+        let mut out = String::new();
+        let mut emit = |t: &str| out.push_str(t);
+        for z in [
+            block_start(0),
+            block_delta(0, erklaerung),
+            block_stop(0),
+            tool_use(1, "tu_mc1"),
+            block_stop(1),
+            tool_res("tu_mc1", true),
+            read_use(0, "tu_mc2r"),
+            block_stop(0),
+            tool_use(1, "tu_mc2w"),
+            block_stop(1),
+            tool_res("tu_mc2r", false),
+            tool_res("tu_mc2w", false),
+            block_start(0),
+            block_delta(0, wrap_up),
+            block_stop(0),
+        ] {
+            s.zeile(&z, &mut emit).unwrap();
+        }
+        assert_eq!(s.text, format!("{erklaerung}\n\n{wrap_up}"));
+        assert!(out.contains(wrap_up), "{out}");
     }
 }
