@@ -382,6 +382,10 @@ struct Strom {
     modell: Option<String>,
     cache_treffer: Option<u64>,
     thinking_tokens: Option<u64>,
+    /// Buffered follow-up text block `(stream_index, text)` to suppress self-repetition (#2476).
+    puffer: Option<(u64, String)>,
+    /// Index into `aufrufe` where the current tool round started.
+    runde_ab: usize,
 }
 
 impl Strom {
@@ -396,6 +400,14 @@ impl Strom {
         if let Some((_, _, a)) = self.aufrufe.last_mut() {
             let jetzt = Instant::now();
             a.vorab.resize(schritte.max(a.vorab.len()), jetzt);
+        }
+    }
+
+    fn puffer_leeren(&mut self, stueck: &mut dyn FnMut(&str)) {
+        if let Some((_, buf)) = self.puffer.take() {
+            if !buf.trim().is_empty() && !lern_core::dialog::ist_wiederholung(&self.text, &buf) {
+                self.anhaengen(&buf, true, stueck);
+            }
         }
     }
 
@@ -456,10 +468,24 @@ impl Strom {
                 match e["type"].as_str() {
                     Some("message_start") => self.merke_modell(&e["message"]["model"]),
                     Some("content_block_start") if e["content_block"]["type"] == "text" => {
+                        self.puffer_leeren(stueck);
                         self.neuer_block = true;
+                        let index = e["index"].as_u64().unwrap_or(0);
+                        let runde = &self.aufrufe[self.runde_ab..];
+                        let nach_schreiben = !runde.is_empty()
+                            && runde.iter().all(|(_, _, a)| {
+                                !a.abgelehnt
+                                    && skills::werkzeug(&a.werkzeug)
+                                        .is_some_and(|w| w.klasse != Klasse::Lesen)
+                            });
+                        self.runde_ab = self.aufrufe.len();
+                        if nach_schreiben && lern_core::dialog::ist_substantiell(&self.text) {
+                            self.puffer = Some((index, String::new()));
+                        }
                     }
                     // Writes need no click here, so every call stands in the window as its own line.
                     Some("content_block_start") if e["content_block"]["type"] == "tool_use" => {
+                        self.puffer_leeren(stueck);
                         let n = e["content_block"]["name"].as_str().unwrap_or("");
                         let n: String = n
                             .strip_prefix("mcp__lern__")
@@ -493,7 +519,13 @@ impl Strom {
                         self.neuer_block = true;
                     }
                     Some("content_block_delta") if e["delta"]["type"] == "text_delta" => {
-                        self.anhaengen(e["delta"]["text"].as_str().unwrap_or(""), true, stueck);
+                        let d = e["delta"]["text"].as_str().unwrap_or("");
+                        let index = e["index"].as_u64().unwrap_or(0);
+                        if let Some((_, buf)) = self.puffer.as_mut().filter(|(i, _)| *i == index) {
+                            buf.push_str(d);
+                        } else {
+                            self.anhaengen(d, true, stueck);
+                        }
                     }
                     Some("content_block_delta") if e["delta"]["type"] == "input_json_delta" => {
                         if let Some((id, json, gespielt)) = &mut self.block_aufruf {
@@ -512,6 +544,13 @@ impl Strom {
                         self.werkzeug_runden += 1;
                     }
                     Some("content_block_stop") => {
+                        if self
+                            .puffer
+                            .as_ref()
+                            .is_some_and(|(i, _)| Some(*i) == e["index"].as_u64())
+                        {
+                            self.puffer_leeren(stueck);
+                        }
                         if let Some((_, i, a)) = self.aufrufe.last_mut() {
                             if Some(*i) == e["index"].as_u64() && a.fertig.is_none() {
                                 a.fertig = Some(Instant::now());
@@ -535,6 +574,7 @@ impl Strom {
                 }
             }
             Some("result") => {
+                self.puffer_leeren(stueck);
                 let r = v["result"].as_str().or(v["subtype"].as_str()).unwrap_or("");
                 self.ende = Some((v["is_error"].as_bool().unwrap_or(false), r.to_string()));
                 self.strukturiert = v.get("structured_output").cloned().filter(Value::is_object);
@@ -785,6 +825,9 @@ fn lauf_innen(
         let _ = t.join();
     }
     let fehlerzeile = fehler.join().ok().flatten();
+    if kaputt.is_none() {
+        strom.puffer_leeren(stueck);
+    }
     if let Some(z) = strom.ansage.take() {
         let (_, rest) = z.ende();
         strom.text.push_str(&rest);
@@ -2501,5 +2544,150 @@ mod tests {
         s.zeile(&zeile, &mut stueck).unwrap();
         assert_eq!(s.cache_treffer, Some(18_500));
         assert_eq!(s.thinking_tokens, Some(210));
+    }
+
+    #[test]
+    fn strom_suppresses_repeating_text_block_after_tool_use_but_keeps_errors() {
+        let erste = "Die Kachel liegt auf einem neuen Whiteboard. Der Vernichtungsoperator a senkt den Zustand |n⟩ um eins ab. Wie wirkt a auf den Grundzustand |0⟩, und warum bricht die Leiter dort ab?";
+        let wiederholung = "Das war alles: Die Kachel liegt auf dem neuen Whiteboard. Der Vernichtungsoperator a senkt |n⟩ ab. Offen ist nur meine Frage: Wie wirkt a auf |0⟩, und warum bricht die Leiter dort ab?";
+        let fehler_text = "Das Ablegen hat leider nicht geklappt, weil das Board gesperrt ist.";
+
+        let block_start = |idx: u64| {
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_start", "index": idx, "content_block": {"type": "text", "text": ""}
+            }})
+            .to_string()
+        };
+        let block_delta = |idx: u64, text: &str| {
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_delta", "index": idx, "delta": {"type": "text_delta", "text": text}
+            }})
+            .to_string()
+        };
+        let block_stop = |idx: u64| {
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_stop", "index": idx
+            }})
+            .to_string()
+        };
+        let tool_use = |id: &str| {
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": id, "name": "mcp__lern__brett_lege"}
+            }})
+            .to_string()
+        };
+        let tool_res = |id: &str, is_error: bool| {
+            json!({"type": "user", "parent_tool_use_id": null, "message": {
+                "content": [{"type": "tool_result", "tool_use_id": id, "is_error": is_error}]
+            }})
+            .to_string()
+        };
+
+        // 1. Successful tool call + repeating recap -> suppressed from both `text` and stream.
+        let mut s = Strom::default();
+        let mut out = String::new();
+        let mut emit = |t: &str| out.push_str(t);
+        for z in [
+            block_start(0),
+            block_delta(0, erste),
+            block_stop(0),
+            tool_use("tu_1"),
+            tool_res("tu_1", false),
+            block_start(2),
+            block_delta(2, wiederholung),
+            block_stop(2),
+        ] {
+            s.zeile(&z, &mut emit).unwrap();
+        }
+        assert_eq!(s.text, erste);
+        assert!(!out.contains("Das war alles"), "{out}");
+
+        // 2. Failed tool call -> follow-up text is kept.
+        let mut s = Strom::default();
+        let mut out = String::new();
+        let mut emit = |t: &str| out.push_str(t);
+        for z in [
+            block_start(0),
+            block_delta(0, erste),
+            block_stop(0),
+            tool_use("tu_2"),
+            tool_res("tu_2", true),
+            block_start(2),
+            block_delta(2, fehler_text),
+            block_stop(2),
+        ] {
+            s.zeile(&z, &mut emit).unwrap();
+        }
+        assert_eq!(s.text, format!("{erste}\n\n{fehler_text}"));
+        assert!(out.contains(fehler_text), "{out}");
+
+        // 3. Successful write tool + genuinely new follow-up -> buffered and emitted once with `\n\n`.
+        let neu = "Auf der zweiten Kachel findest du dazu die Matrixdarstellung mit Normierungsbedingung und Eigenwerten.";
+        let mut s = Strom::default();
+        let mut out = String::new();
+        let mut emit = |t: &str| out.push_str(t);
+        for z in [
+            block_start(0),
+            block_delta(0, erste),
+            block_stop(0),
+            tool_use("tu_3"),
+            tool_res("tu_3", false),
+            block_start(2),
+            block_delta(2, neu),
+            block_stop(2),
+        ] {
+            s.zeile(&z, &mut emit).unwrap();
+        }
+        assert_eq!(s.text, format!("{erste}\n\n{neu}"));
+        assert!(out.ends_with(&format!("\n\n{neu}")), "{out}");
+        assert_eq!(out.matches(neu).count(), 1, "{out}");
+
+        // 4. Read tool (`faecher`) after substantial text -> confirmation kept even with high overlap.
+        let vor_lesen = "Für das ideale Gas beschreibt die Gleichung den Zusammenhang zwischen Druck, Volumen, Stoffmenge und Temperatur. Ich schaue kurz nach.";
+        let bestaetigung = "Ja, in deiner Notiz steht der Zusammenhang zwischen Druck, Volumen, Stoffmenge und Temperatur.";
+        let read_use = |id: &str| {
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": id, "name": "mcp__lern__faecher"}
+            }})
+            .to_string()
+        };
+        let mut s = Strom::default();
+        let mut out = String::new();
+        let mut emit = |t: &str| out.push_str(t);
+        for z in [
+            block_start(0),
+            block_delta(0, vor_lesen),
+            block_stop(0),
+            read_use("tu_4"),
+            tool_res("tu_4", false),
+            block_start(2),
+            block_delta(2, bestaetigung),
+            block_stop(2),
+        ] {
+            s.zeile(&z, &mut emit).unwrap();
+        }
+        assert_eq!(s.text, format!("{vor_lesen}\n\n{bestaetigung}"));
+        assert!(out.contains(bestaetigung), "{out}");
+
+        // 5. Mixed round (`brett_lege` + `faecher`) -> follow-up kept.
+        let mut s = Strom::default();
+        let mut out = String::new();
+        let mut emit = |t: &str| out.push_str(t);
+        for z in [
+            block_start(0),
+            block_delta(0, vor_lesen),
+            block_stop(0),
+            tool_use("tu_5a"),
+            read_use("tu_5b"),
+            tool_res("tu_5a", false),
+            tool_res("tu_5b", false),
+            block_start(2),
+            block_delta(2, bestaetigung),
+            block_stop(2),
+        ] {
+            s.zeile(&z, &mut emit).unwrap();
+        }
+        assert_eq!(s.text, format!("{vor_lesen}\n\n{bestaetigung}"));
+        assert!(out.contains(bestaetigung), "{out}");
     }
 }

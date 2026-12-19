@@ -652,12 +652,19 @@ where
     let mut warnungen = Vec::new();
     let mut kosten_usd = 0.0;
     let mut ergebnis = Ok(Stop::Ende);
+    let mut vorher_schreibend_ok = false;
     for runde in 0..MAX_RUNDEN {
         if runde + 1 == MAX_RUNDEN {
             bitte.wahl = Wahl::Keine;
         }
+        let puffern = vorher_schreibend_ok && lern_core::dialog::ist_substantiell(&gesamt);
+        let mut runde_text = String::new();
         let mut neu = !gesamt.is_empty();
         let mut stueck = |d: &str| {
+            if puffern {
+                runde_text.push_str(d);
+                return;
+            }
             if std::mem::take(&mut neu) {
                 gesamt.push_str("\n\n");
                 text("\n\n");
@@ -676,6 +683,7 @@ where
             &mut warnungen,
         )
         .await;
+        drop(stueck);
         let (z, k) = match antwort {
             Ok(a) => a,
             Err(e) => {
@@ -683,6 +691,15 @@ where
                 break;
             }
         };
+        if puffern
+            && !runde_text.trim().is_empty()
+            && !lern_core::dialog::ist_wiederholung(&gesamt, &runde_text)
+        {
+            gesamt.push_str("\n\n");
+            gesamt.push_str(&runde_text);
+            text("\n\n");
+            text(&runde_text);
+        }
         kosten_usd += k;
         turn_log.schritte.push(z.verbrauch);
         let stop = z.stop.clone();
@@ -721,6 +738,14 @@ where
             ergebnis = Err(e);
             break;
         }
+        let alle_ok = teile
+            .iter()
+            .all(|t| matches!(t, Teil::Ergebnis { fehler: false, .. }));
+        let nur_schreibend = aufrufe.iter().all(|a| {
+            lern_core::skills::werkzeug(&a.name)
+                .is_some_and(|w| w.klasse != lern_core::skills::Klasse::Lesen)
+        });
+        vorher_schreibend_ok = alle_ok && !aufrufe.is_empty() && nur_schreibend;
         bitte.nachrichten.push(Nachricht {
             rolle: Rolle::Nutzer,
             teile,
