@@ -1,147 +1,579 @@
 <!doctype html>
-<html lang="en" data-lang="en">
+<html lang="de" data-lang="de">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Brain Fog – a study app that makes you think first</title>
-<meta name="description" content="Brain Fog is an open study app with a tutor that asks before it tells. Built by a physics student, local-first, and honest about being unfinished.">
-<meta property="og:title" content="Brain Fog – a study app that makes you think first">
-<meta property="og:description" content="A tutor that asks before it tells, a whiteboard that builds the explanation step by step, and your data as plain files.">
-<meta property="og:image" content="https://oisela.github.io/brainfog/media/board.png">
+<meta name="theme-color" content="#0b1220">
+<title>Brainfog – Lokale Lernplattform mit Whiteboard, Live-Tutor &amp; Cortex</title>
+<meta name="description" content="Brainfog ist eine lokale, offline-first Lernplattform mit Whiteboard, Live-Tutor, Gedächtnis/Cortex, LaTeX/Schreib-Coach sowie PDF- und Web-Recherche – alles lokal in deinem eigenen Vault.">
+<meta property="og:title" content="Brainfog – Lokale Lernplattform, die dich zuerst selbst denken lässt">
+<meta property="og:description" content="Whiteboard, Live-Tutor, Cortex-Gedächtnis, LaTeX/Schreib-Coach sowie PDF- &amp; Web-Recherche – lokal im eigenen Vault.">
+<meta property="og:image" content="https://oisela.github.io/brainfog/media/brain.gif">
 <link rel="icon" href="media/icon.svg" type="image/svg+xml">
 <style>
 @font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap; src: url(media/fonts/inter.woff2) format("woff2"); }
 @font-face { font-family: "STIX Two Text"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(media/fonts/stix.woff2) format("woff2"); }
 @font-face { font-family: "STIX Two Text"; font-style: italic; font-weight: 400 700; font-display: swap; src: url(media/fonts/stix-italic.woff2) format("woff2"); }
 
-/* The app's own notebook tokens (app/src/design/tokens.css): paper with fine dots, ink, one muted green. */
 :root {
-  color-scheme: light dark;
-  --paper: #f2f3f3; --sheet: #fbfcfc; --faint: #e7e9ea; --rule: #cdd1d5; --rule-stark: #aeb4bb;
-  --ink: #1a1d23; --muted: #5c636e; --accent: #4a5d4e; --accent-soft: #e3e9e4; --on-accent: #fff; --due: #984a25;
+  color-scheme: dark;
+  --bg: #0b1220;
+  --bg-deep: #070d18;
+  --surface: #111b30;
+  --surface-2: #16223a;
+  --rule: #223250;
+  --rule-strong: #32466e;
+  --ink: #eef2f8;
+  --muted: #9eb0cc;
+  --subtle: #7c90b0;
+  --accent: #f5c542;
+  --accent-hover: #fbbf24;
+  --accent-soft: rgba(245, 197, 66, 0.11);
+  --accent-border: rgba(245, 197, 66, 0.34);
+  --on-accent: #0b1220;
+  --ok: #6ee7b7;
+  --info: #7ab8f5;
+  --warn: #f6b26b;
   --sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   --serif: "STIX Two Text", Georgia, serif;
-  --max: 1120px;
+  --max: 1140px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
 }
-@media (prefers-color-scheme: dark) {
-  :root { --paper: #16181a; --sheet: #1e2123; --faint: #272b2e; --rule: #3b4147; --rule-stark: #555c63;
-    --ink: #e6e8ea; --muted: #9ea5ae; --accent: #a7c0ab; --accent-soft: #2a332d; --on-accent: #16181a; --due: #dc9a70; }
-}
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; background: var(--bg); }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
 body {
-  margin: 0; color: var(--ink); font: 17px/1.55 var(--sans);
-  background: var(--paper) radial-gradient(var(--rule) 1px, transparent 1.2px) 0 0 / 22px 22px;
+  margin: 0;
+  color: var(--ink);
+  font: 16px/1.6 var(--sans);
+  background:
+    radial-gradient(900px 460px at 50% -120px, rgba(35, 62, 112, 0.48), transparent 72%),
+    radial-gradient(640px 320px at 85% 60px, rgba(245, 197, 66, 0.06), transparent 70%),
+    var(--bg);
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
-html[data-lang="en"] [lang="de"], html[data-lang="de"] [lang="en"] { display: none; }
+
+html[data-lang="en"] [lang="de"],
+html[data-lang="de"] [lang="en"] { display: none; }
+
 a { color: var(--accent); text-underline-offset: 3px; }
+a:hover { color: var(--accent-hover); }
 a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 img { max-width: 100%; height: auto; display: block; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 1px 6px;
+  color: var(--ink);
+}
+
 .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
 
 /* Header */
-header.top { position: sticky; top: 0; z-index: 5; background: var(--sheet); border-bottom: 1px solid var(--rule); }
-header.top .wrap { display: flex; align-items: center; gap: 16px; height: 56px; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 650; color: var(--ink); text-decoration: none; }
+header.top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: rgba(11, 18, 32, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--rule);
+}
+header.top .wrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 60px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 650;
+  font-size: 16px;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.brand:hover { color: var(--ink); }
 .brand img { width: 28px; height: 28px; border-radius: 6px; }
-.chip { font-size: 13px; color: var(--due); border: 1px solid currentColor; border-radius: 4px; padding: 1px 8px; white-space: nowrap; }
-.top nav { margin-left: auto; display: flex; align-items: center; gap: 16px; font-size: 15px; }
-.top nav a { color: var(--muted); text-decoration: none; }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 4px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.top nav {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font-size: 14.5px;
+}
+.top nav a {
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 140ms ease;
+}
 .top nav a:hover { color: var(--ink); }
-.lang { display: inline-flex; border: 1px solid var(--rule-stark); border-radius: 6px; overflow: hidden; }
-.lang button { font: inherit; font-size: 13px; padding: 4px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
-.lang button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.lang {
+  display: inline-flex;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.lang button {
+  font: 600 12.5px/1 var(--sans);
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.lang button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
 
 /* Buttons */
-.btn { display: inline-flex; align-items: center; gap: 8px; font: 600 15px/1 var(--sans); padding: 13px 18px; border-radius: 6px; text-decoration: none; border: 1px solid var(--rule-stark); color: var(--ink); background: var(--sheet); }
-.btn:hover { border-color: var(--ink); }
-.btn.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.btn.main:hover { filter: brightness(1.08); }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font: 600 14.5px/1 var(--sans);
+  padding: 13px 18px;
+  border-radius: var(--r-sm);
+  text-decoration: none;
+  border: 1px solid var(--rule-strong);
+  color: var(--ink);
+  background: var(--surface);
+  white-space: nowrap;
+  transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+.btn:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+  border-color: var(--accent-border);
+}
+.btn:active { transform: translateY(1px); }
+.btn.main {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.btn.main:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--on-accent);
+}
+.btn.ghost {
+  background: transparent;
+  border-color: var(--rule);
+  color: var(--muted);
+}
+.btn.ghost:hover {
+  color: var(--ink);
+  border-color: var(--rule-strong);
+  background: rgba(22, 34, 58, 0.55);
+}
+.btn svg { width: 17px; height: 17px; flex-shrink: 0; }
+.btn .meta {
+  font-weight: 500;
+  font-size: 12.5px;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
 
 /* Hero */
-.hero { padding: 72px 0 40px; }
-.hero h1 { font: 650 clamp(36px, 6vw, 60px)/1.08 var(--sans); letter-spacing: -0.02em; margin: 0 0 20px; max-width: 20ch; }
-.hero h1 em { font-family: var(--serif); font-style: italic; font-weight: 600; color: var(--accent); letter-spacing: 0; }
-.hero p.lead { font-size: 20px; color: var(--muted); max-width: 56ch; margin: 0 0 28px; }
-.cta { display: flex; flex-wrap: wrap; gap: 12px; }
-.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 24px; align-items: end; }
-.hans { width: 150px; }
-@media (max-width: 720px) { .hero-grid { grid-template-columns: 1fr; } .hans { display: none; } .hero { padding-top: 44px; } }
+.hero { padding: 64px 0 36px; }
+.hero-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px;
+  gap: 28px;
+  align-items: end;
+}
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent);
+  margin-bottom: 18px;
+}
+.eyebrow::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(245, 197, 66, 0.65);
+}
+.hero h1 {
+  font: 650 clamp(34px, 5.4vw, 56px)/1.08 var(--sans);
+  letter-spacing: -0.025em;
+  margin: 0 0 18px;
+  max-width: 19ch;
+}
+.hero h1 em {
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 600;
+  color: var(--accent);
+  letter-spacing: 0;
+}
+.hero p.lead {
+  font-size: clamp(17px, 2vw, 19.5px);
+  line-height: 1.55;
+  color: var(--muted);
+  max-width: 58ch;
+  margin: 0 0 28px;
+}
+.cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.cta-note {
+  margin: 14px 0 0;
+  font-size: 13.5px;
+  color: var(--subtle);
+}
+.hans {
+  width: 128px;
+  filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.45));
+}
 
-/* A picture in a frame drawn by hand, like the week box in the app */
-.frame { margin: 36px 0 0; background: var(--sheet); border: 1.5px solid var(--ink); border-radius: 8px 10px 7px 11px / 10px 7px 11px 8px; padding: 6px; }
-.frame img { border-radius: 4px; width: 100%; }
+/* App window frame */
+.window {
+  background: var(--bg-deep);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  box-shadow: 0 18px 46px rgba(3, 7, 15, 0.55);
+}
+.window-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--rule-strong); }
+.dot.gold { background: var(--accent); }
+.window-bar .wlabel { margin-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.window-bar .wtag {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 4px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+.window-bar .wtag.light {
+  color: var(--muted);
+  background: var(--surface-2);
+  border-color: var(--rule);
+}
+.window img { width: 100%; height: auto; display: block; }
+.hero-showcase { margin-top: 38px; }
 figure { margin: 0; }
-figcaption { font-size: 14px; color: var(--muted); margin-top: 10px; }
-
-/* Notice */
-.notice { margin: 40px 0 0; border-left: 3px solid var(--due); background: var(--sheet); border-radius: 0 8px 8px 0; padding: 16px 20px; }
-.notice strong { color: var(--due); }
-.notice p { margin: 0; max-width: 78ch; }
+figcaption {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin-top: 10px;
+}
+figcaption strong { color: var(--ink); font-weight: 600; }
 
 /* Sections */
-section { padding: 72px 0 0; }
-h2 { font: 650 32px/1.15 var(--sans); letter-spacing: -0.015em; margin: 0 0 12px; }
-h2 em { font-family: var(--serif); font-style: italic; font-weight: 600; color: var(--accent); }
-.sub { color: var(--muted); max-width: 62ch; margin: 0 0 32px; }
-h3 { font: 600 20px/1.25 var(--sans); margin: 0 0 6px; }
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
-.card { background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; padding: 20px; }
-.card p { margin: 0; color: var(--muted); font-size: 15.5px; }
-.card p + p { margin-top: 10px; }
-.num { font: 600 44px/1 var(--serif); font-variant-numeric: tabular-nums; margin-bottom: 12px; color: var(--ink); }
-.num small { font: 500 15px var(--sans); color: var(--muted); margin-left: 6px; }
-.src { font-size: 13px; }
+section { padding: 78px 0 0; }
+.sec-head { margin-bottom: 30px; }
+.sec-line {
+  display: inline-block;
+  width: 32px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+  margin-bottom: 12px;
+}
+h2 {
+  font: 650 clamp(26px, 3.6vw, 34px)/1.16 var(--sans);
+  letter-spacing: -0.02em;
+  margin: 0 0 10px;
+}
+h2 em {
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 600;
+  color: var(--accent);
+}
+.sub { color: var(--muted); max-width: 64ch; margin: 0; font-size: 16.5px; }
+h3 { font: 600 18.5px/1.3 var(--sans); margin: 0 0 8px; color: var(--ink); }
 
-/* Steps */
-ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0; border-top: 1px solid var(--rule-stark); }
-ol.steps li { counter-increment: s; padding: 20px 20px 4px 0; }
-ol.steps li::before { content: counter(s); display: block; font: 600 28px/1 var(--serif); color: var(--accent); margin-bottom: 10px; }
-ol.steps p { margin: 0; color: var(--muted); font-size: 15.5px; }
+/* Feature cards (2x2) */
+.features {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: 24px;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.card:hover {
+  border-color: var(--rule-strong);
+  background: var(--surface-2);
+}
+.icon-box {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  margin-bottom: 16px;
+}
+.icon-box svg { width: 20px; height: 20px; }
+.card p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.58; }
+.card p + p { margin-top: 10px; }
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 14px;
+}
+.tag {
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 2px 8px;
+}
 
 /* Gallery */
-.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; }
-.shots img, .plain img { border: 1px solid var(--rule-stark); border-radius: 8px; background: var(--sheet); }
-.wide { margin-bottom: 24px; }
-.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 24px; align-items: start; }
-.wip { border: 1px dashed var(--rule-stark); border-radius: 8px; padding: 20px; background: color-mix(in srgb, var(--sheet) 70%, transparent); }
-.wip h3 { font-size: 17px; margin-top: 14px; }
-.wip h3:first-of-type { margin-top: 0; }
-.wip p { margin: 0; color: var(--muted); font-size: 15.5px; }
+.gallery-sub {
+  margin: 34px 0 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.gallery-sub .pill-note {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  border-radius: 4px;
+  padding: 2px 8px;
+}
+.gallery-sub .pill-note.dark {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.tri {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 20px;
+}
+.wide { margin-bottom: 20px; }
 
-/* Design section */
-.stamp { display: inline-block; font-size: 13px; color: var(--due); border: 1px dashed currentColor; border-radius: 4px; padding: 1px 8px; margin-bottom: 14px; }
-.design { border: 1px dashed var(--rule-stark); border-radius: 8px; padding: 28px; background: color-mix(in srgb, var(--sheet) 70%, transparent); }
-.design .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 24px; margin-top: 24px; }
-@media (max-width: 560px) { .design { padding: 16px; } .chip, .top nav a { display: none; } .brand { white-space: nowrap; } }
+/* Evidence + steps */
+.cols-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.num {
+  font: 600 42px/1 var(--serif);
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  margin-bottom: 12px;
+}
+.src { font-size: 13px; margin-top: 10px; }
+ol.steps {
+  list-style: none;
+  counter-reset: s;
+  padding: 0;
+  margin: 28px 0 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+  border-top: 1px solid var(--rule);
+}
+ol.steps li { counter-increment: s; padding-top: 18px; min-width: 0; }
+ol.steps li::before {
+  content: "0" counter(s);
+  display: block;
+  font: 600 13px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  margin-bottom: 8px;
+  letter-spacing: 0.04em;
+}
+ol.steps h3 { font-size: 16px; margin-bottom: 5px; }
+ol.steps p { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.5; }
 
-/* Status lists */
+/* Download panel */
+.dl-panel {
+  background: linear-gradient(180deg, var(--surface-2) 0%, var(--surface) 100%);
+  border: 1px solid var(--rule-strong);
+  border-top: 2px solid var(--accent);
+  border-radius: var(--r-md);
+  padding: 28px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: center;
+}
+.dl-panel h2 { margin-bottom: 8px; }
+.dl-panel p { margin: 0; color: var(--muted); font-size: 15px; max-width: 56ch; }
+.dl-actions { display: flex; flex-direction: column; gap: 10px; }
+.dl-actions .btn { width: 100%; justify-content: space-between; }
+.dl-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13.5px;
+  margin-top: 6px;
+}
+.dl-hint { margin-top: 14px; font-size: 13px; color: var(--subtle); }
+
+/* Status list */
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 22px;
+}
 ul.list { list-style: none; padding: 0; margin: 12px 0 0; }
-ul.list li { position: relative; padding: 7px 0 7px 22px; border-top: 1px solid var(--rule); font-size: 15.5px; }
-ul.list li::before { content: ""; position: absolute; left: 2px; top: 15px; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--accent); }
-.ist ul.list li::before { background: var(--accent); }
-.plan ul.list li::before { border-style: dashed; border-color: var(--due); }
-.ziel ul.list li::before { border-color: var(--ink); border-radius: 2px; }
+ul.list li {
+  position: relative;
+  padding: 8px 0 8px 20px;
+  border-top: 1px solid var(--rule);
+  font-size: 14.5px;
+  color: var(--muted);
+}
+ul.list li::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 16px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+}
+.ist ul.list li::before { background: var(--ok); border-color: var(--ok); }
+.plan ul.list li::before { border-style: dashed; border-color: var(--accent); }
+.ziel ul.list li::before { border-color: var(--info); border-radius: 2px; }
 
-footer { margin-top: 88px; border-top: 1px solid var(--rule); background: var(--sheet); padding: 28px 0 40px; font-size: 15px; color: var(--muted); }
-footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; }
+/* Footer */
+footer {
+  margin-top: 84px;
+  border-top: 1px solid var(--rule);
+  background: var(--bg-deep);
+  padding: 28px 0 38px;
+  font-size: 14px;
+  color: var(--muted);
+}
+footer .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 26px;
+  align-items: center;
+}
 footer .grow { flex: 1 1 320px; }
+footer a { color: var(--muted); text-decoration: none; }
+footer a:hover { color: var(--accent); }
+
+/* Responsive */
+@media (max-width: 960px) {
+  .dl-panel { grid-template-columns: 1fr; }
+  .tri { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  ol.steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .status-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .top nav a.hide-sm { display: none; }
+  .hero { padding-top: 42px; }
+  .hero-top { grid-template-columns: 1fr; }
+  .hans { display: none; }
+  .features, .pair, .cols-3, .tri { grid-template-columns: 1fr; }
+  section { padding-top: 58px; }
+  .dl-panel { padding: 20px; }
+}
+@media (max-width: 480px) {
+  .wrap { padding: 0 16px; }
+  header.top .wrap { gap: 10px; }
+  .badge { display: none; }
+  .top nav { gap: 12px; }
+  .cta { flex-direction: column; align-items: stretch; }
+  .cta .btn { width: 100%; }
+  ol.steps { grid-template-columns: 1fr; }
+  .window-bar .wtag { display: none; }
+}
 </style>
 </head>
 <body>
 
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="#top"><img src="media/icon.svg" alt="" width="28" height="28">Brain Fog</a>
-    <span class="chip"><span lang="en">0.8 · in progress</span><span lang="de">0.8 · in Arbeit</span></span>
-    <nav>
+    <a class="brand" href="#top">
+      <img src="media/icon.svg" alt="" width="28" height="28">
+      <span>Brainfog</span>
+    </a>
+    <span class="badge" data-release-badge>v0.9 · Beta</span>
+    <nav aria-label="Navigation">
+      <a class="hide-sm" href="#features"><span lang="de">Funktionen</span><span lang="en">Features</span></a>
+      <a class="hide-sm" href="#einblicke"><span lang="de">Einblicke</span><span lang="en">Preview</span></a>
+      <a class="hide-sm" href="#download">Download</a>
       <a href="demo/">Demo</a>
       <a href="https://github.com/Oisela/brainfog">GitHub</a>
-      <span class="lang" role="group" aria-label="Language">
-        <button type="button" data-set="en" aria-pressed="true">EN</button>
-        <button type="button" data-set="de" aria-pressed="false">DE</button>
+      <span class="lang" role="group" aria-label="Sprache / Language">
+        <button type="button" data-set="de" aria-pressed="true">DE</button>
+        <button type="button" data-set="en" aria-pressed="false">EN</button>
       </span>
     </nav>
   </div>
@@ -151,199 +583,343 @@ footer .grow { flex: 1 1 320px; }
 <div class="wrap">
 
   <div class="hero">
-    <div class="hero-grid">
+    <div class="hero-top">
       <div>
+        <div class="eyebrow">
+          <span lang="de">Lokal · Offline-first · Open Source</span>
+          <span lang="en">Local · Offline-first · Open Source</span>
+        </div>
         <h1>
-          <span lang="en">A study app that makes you <em>think first.</em></span>
-          <span lang="de">Eine Lern-App, die dich <em>zuerst selbst denken</em> lässt.</span>
+          <span lang="de">Die Lernplattform, die dich <em>zuerst denken</em> lässt.</span>
+          <span lang="en">The study platform that makes you <em>think first.</em></span>
         </h1>
         <p class="lead">
-          <span lang="en">A tutor that asks before it tells. A whiteboard that builds the explanation step by step. All your data as plain files on your own machine.</span>
-          <span lang="de">Ein Tutor, der fragt, bevor er erklärt. Ein Whiteboard, auf dem die Erklärung Schritt für Schritt entsteht. Alle Daten als lesbare Dateien auf deinem Gerät.</span>
+          <span lang="de">Whiteboard, Live-Tutor, Gedächtnis/Cortex, LaTeX/Schreib-Coach sowie PDF- &amp; Web-Recherche – alles lokal in deinem eigenen Vault.</span>
+          <span lang="en">Whiteboard, live tutor, memory/Cortex, LaTeX writing coach, and PDF &amp; web research – everything local inside your own vault.</span>
         </p>
         <div class="cta">
-          <a class="btn main" href="demo/"><span lang="en">Open the interactive demo</span><span lang="de">Interaktive Demo öffnen</span> →</a>
-          <a class="btn" href="https://github.com/Oisela/brainfog"><span lang="en">Code on GitHub</span><span lang="de">Code auf GitHub</span></a>
+          <a class="btn main" data-dl="linux" href="https://github.com/Oisela/brainfog/releases/latest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+            <span><span lang="de">Linux herunterladen</span><span lang="en">Download for Linux</span></span>
+            <span class="meta" data-meta="linux">.AppImage</span>
+          </a>
+          <a class="btn" data-dl="windows" href="https://github.com/Oisela/brainfog/releases/latest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
+            <span><span lang="de">Windows herunterladen</span><span lang="en">Download for Windows</span></span>
+            <span class="meta" data-meta="windows">.exe</span>
+          </a>
+          <a class="btn ghost" href="demo/">
+            <span lang="de">Interaktive Demo öffnen</span>
+            <span lang="en">Open interactive demo</span> →
+          </a>
         </div>
+        <p class="cta-note" data-release-note>
+          <span lang="de">Direktlink auf das neueste GitHub-Release · Keine Cloud, kein Konto · Linux &amp; Windows</span>
+          <span lang="en">Direct link to the latest GitHub release · No cloud, no account · Linux &amp; Windows</span>
+        </p>
       </div>
       <img class="hans" src="media/zeigt.webp" width="357" height="400" alt="">
     </div>
 
-    <figure class="frame">
-      <img src="media/lesson.gif" width="960" height="600"
-           alt="A lesson in the app: the tutor walks through the Brewster angle with a graph, a derivation and a check question">
+    <figure class="hero-showcase">
+      <div class="window">
+        <div class="window-bar">
+          <span class="dot gold"></span><span class="dot"></span><span class="dot"></span>
+          <span class="wlabel"><span lang="de">Gehirn &amp; Cortex · 3D-Ansicht (Nachtblau)</span><span lang="en">Brain &amp; Cortex · 3D view (Night Blue)</span></span>
+          <span class="wtag"><span lang="de">Neu · Nachtblau-Demo</span><span lang="en">New · Night-blue demo</span></span>
+        </div>
+        <img src="media/brain.gif" width="680" height="351" alt="Animierte 3D-Ansicht des Brainfog-Cortex im Nachtblau-Dunkelmodus mit den Gedächtnissen G1 bis G6">
+      </div>
+      <figcaption>
+        <span lang="de"><strong>Echte UI-Aufnahme im Nachtblau-Modus</strong> (Beispieldaten aus <code>demo/</code>): Der Cortex bündelt Lehrregeln (G1), Vorlagen (G2), deinen Stil (G3), Fach-Regeln (G4), Themen-Stand (G5) und Pflege-Vorschläge (G6).</span>
+        <span lang="en"><strong>Real UI recording in night-blue dark mode</strong> (sample data from <code>demo/</code>): Cortex combines teaching rules (G1), templates (G2), your style (G3), subject rules (G4), topic state (G5), and review suggestions (G6).</span>
+      </figcaption>
     </figure>
-    <figcaption>
-      <span lang="en">The real app on example data: a short lesson on the Brewster angle. The interface is German for now.</span>
-      <span lang="de">Die echte App mit Beispieldaten: eine kurze Lektion zum Brewster-Winkel.</span>
-    </figcaption>
-
-    <div class="notice">
-      <p>
-        <span lang="en"><strong>Not ready for you yet.</strong> Brain Fog runs every day, but for one person on one setup, and it changes every week. <strong>1.0 is the first version meant for other people</strong>, with a much simpler start. Until then: look around, try the demo, come back later.</span>
-        <span lang="de"><strong>Noch nicht für dich gedacht.</strong> Brain Fog läuft jeden Tag, aber für eine Person auf einem Rechner, und jede Woche ändert sich etwas. <strong>1.0 ist die erste Version für andere</strong>, mit einem viel einfacheren Einstieg. Bis dahin: umsehen, die Demo ausprobieren, später wiederkommen.</span>
-      </p>
-    </div>
   </div>
 
-  <section id="why">
-    <h2><span lang="en">An answer feels like learning. <em>Mostly it is not.</em></span><span lang="de">Eine Lösung fühlt sich nach Lernen an. <em>Meistens ist es keins.</em></span></h2>
-    <p class="sub">
-      <span lang="en">Three studies behind the one rule of this app: your attempt comes first.</span>
-      <span lang="de">Drei Studien hinter der einen Regel dieser App: Dein eigener Versuch kommt zuerst.</span>
-    </p>
-    <div class="cols">
+  <section id="features">
+    <div class="sec-head">
+      <span class="sec-line" aria-hidden="true"></span>
+      <h2><span lang="de">Alles, was du fürs <em>tiefe Lernen</em> brauchst</span><span lang="en">Everything you need for <em>deep study</em></span></h2>
+      <p class="sub">
+        <span lang="de">Kein Chat-Fenster, das dir fertige Antworten hinkippt – sondern ein ruhiger Arbeitsplatz auf deinen eigenen Dateien.</span>
+        <span lang="en">Not a chat box dumping answers – a calm workspace built directly on top of your own files.</span>
+      </p>
+    </div>
+
+    <div class="features">
+      <article class="card">
+        <span class="icon-box" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 10h4M7 14h10"/></svg>
+        </span>
+        <h3><span lang="de">Whiteboard &amp; Kacheln</span><span lang="en">Whiteboard &amp; Tiles</span></h3>
+        <p>
+          <span lang="de">Merksätze, Graphen mit Reglern, Herleitungen Zeile für Zeile, 3D-Ansichten und Kontrollfragen liegen als Kacheln auf einem ruhigen Arbeitsblatt, das du jederzeit weiterführen kannst.</span>
+          <span lang="en">Key takeaways, graphs with sliders, line-by-line derivations, 3D views, and check questions live as tiles on a calm board you can revisit anytime.</span>
+        </p>
+        <div class="tags">
+          <span class="tag"><span lang="de">Interaktive Regler</span><span lang="en">Interactive sliders</span></span>
+          <span class="tag"><span lang="de">Herleitungen</span><span lang="en">Derivations</span></span>
+          <span class="tag"><span lang="de">Ausschnitte</span><span lang="en">Snippets</span></span>
+        </div>
+      </article>
+
+      <article class="card">
+        <span class="icon-box" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/></svg>
+        </span>
+        <h3><span lang="de">Live-Tutor &amp; Lösungsblatt</span><span lang="en">Live Tutor &amp; Solution Sheet</span></h3>
+        <p>
+          <span lang="de">Die Reihenfolge steht im Code: erst dein Versuch, dann Hilfe in Stufen (Skriptum, Theorie, Leitfrage, erster Schritt). Mit LaTeX/Schreib-Coach direkt am Whiteboard und Lösungsblatt mit Herkunft je Zeile.</span>
+          <span lang="en">The order is enforced in code: your attempt first, then stepped hints (script, theory, guiding question, first step). Includes a LaTeX writing coach and a solution sheet tracking the origin of each line.</span>
+        </p>
+        <div class="tags">
+          <span class="tag"><span lang="de">Stufen-Hilfe</span><span lang="en">Stepped hints</span></span>
+          <span class="tag"><span lang="de">LaTeX/Schreib-Coach</span><span lang="en">LaTeX coach</span></span>
+          <span class="tag"><span lang="de">Lösungsblatt</span><span lang="en">Solution sheet</span></span>
+        </div>
+      </article>
+
+      <article class="card">
+        <span class="icon-box" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></svg>
+        </span>
+        <h3><span lang="de">Gehirn / Cortex &amp; Wiederholen</span><span lang="en">Brain / Cortex &amp; Review</span></h3>
+        <p>
+          <span lang="de">Wiederholen mit FSRS-Karteikarten und Multiple Choice. Fortschritt wird nie überschrieben, sondern aus append-only Logs berechnet. Fach-Regeln und der Cortex zeigen dir, wo es sitzt und wo es hakt.</span>
+          <span lang="en">Spaced repetition with FSRS flashcards and multiple choice. Progress is computed from append-only logs, while subject rules and Cortex show what sticks and where you get stuck.</span>
+        </p>
+        <div class="tags">
+          <span class="tag">FSRS</span>
+          <span class="tag"><span lang="de">Append-only Logs</span><span lang="en">Append-only logs</span></span>
+          <span class="tag"><span lang="de">Wochenplan</span><span lang="en">Weekly plan</span></span>
+        </div>
+      </article>
+
+      <article class="card">
+        <span class="icon-box" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>
+        </span>
+        <h3><span lang="de">PDF-/Web-Recherche &amp; Notizen</span><span lang="en">PDF / Web Research &amp; Notes</span></h3>
+        <p>
+          <span lang="de">Eigene PDFs, Markdown-Notizen mit LaTeX und Web-Kacheln durchsuchen, Ausschnitte direkt mit Rücksprung-Quelle aufs Whiteboard ziehen und über den lokalen MCP-Server mit anderen Tools verbinden.</span>
+          <span lang="en">Search your PDFs, Markdown notes with LaTeX, and web tiles. Pull snippets with back-links straight onto the whiteboard, and connect external tools via the local MCP server.</span>
+        </p>
+        <div class="tags">
+          <span class="tag"><span lang="de">Lokaler Vault</span><span lang="en">Local vault</span></span>
+          <span class="tag">Markdown &amp; PDF</span>
+          <span class="tag">MCP-Server</span>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section id="einblicke">
+    <div class="sec-head">
+      <span class="sec-line" aria-hidden="true"></span>
+      <h2><span lang="de">Echte <em>Einblicke</em> in die App</span><span lang="en">Real <em>glimpses</em> of the app</span></h2>
+      <p class="sub">
+        <span lang="de">Alle Aufnahmen nutzen erfundene Beispieldaten – keine privaten Notizen, keine echten Lerndaten.</span>
+        <span lang="en">All captures use invented example data – no private notes, no real study logs.</span>
+      </p>
+    </div>
+
+    <div class="gallery-sub">
+      <span><span lang="de">Nachtblau-Entwurf aus der Live-Demo</span><span lang="en">Night-blue design from the live demo</span></span>
+      <span class="pill-note dark"><span lang="de">Neu aufgenommen · Nachtblau-Modus</span><span lang="en">Newly captured · night theme</span></span>
+    </div>
+    <div class="pair">
+      <figure>
+        <div class="window">
+          <div class="window-bar">
+            <span class="dot gold"></span><span class="dot"></span><span class="dot"></span>
+            <span class="wlabel"><span lang="de">Cortex-Architektur · 6 Gedächtnisse</span><span lang="en">Cortex architecture · 6 memories</span></span>
+          </div>
+          <img src="media/workshop.png" width="1312" height="479" loading="lazy" alt="Dunkle Architektur-Ansicht der Cortex-Werkstatt: 6 Gedächtnisse, Rust-Assembler, Tutor und Hintergrund-Pflege">
+        </div>
+        <figcaption><span lang="de"><strong>Code vor KI:</strong> Der Rust-Kern stellt aus sechs Gedächtnissen ein schlankes Paket zusammen, bevor das Modell etwas sieht.</span><span lang="en"><strong>Code before AI:</strong> The Rust core assembles a compact briefing from six memories before the model sees anything.</span></figcaption>
+      </figure>
+      <figure>
+        <div class="window">
+          <div class="window-bar">
+            <span class="dot gold"></span><span class="dot"></span><span class="dot"></span>
+            <span class="wlabel"><span lang="de">Interaktive Kachel · Funktion mit Reglern</span><span lang="en">Interactive tile · Function with sliders</span></span>
+          </div>
+          <img src="media/tiles.png" width="1312" height="598" loading="lazy" alt="Dunkle Vorschau einer interaktiven Erklär-Kachel mit Funktionsgraph, LaTeX-Formel, Reglern und Vorhersage-Stopp">
+        </div>
+        <figcaption><span lang="de"><strong>Vorlagen-Katalog (21 Muster):</strong> Interaktive Kachel mit Formel, Tangente, Reglern und Vorhersage-Stopp (heute nutzt der echte Tutor 6 Vorlagen).</span><span lang="en"><strong>Template catalog (21 patterns):</strong> Interactive tile with equation, tangent, sliders, and prediction stop (the real tutor uses 6 templates today).</span></figcaption>
+      </figure>
+    </div>
+
+    <div class="gallery-sub">
+      <span><span lang="de">Bestehende Aufnahmen der Desktop-App</span><span lang="en">Existing captures of the desktop app</span></span>
+      <span class="pill-note"><span lang="de">Vorhandene App-Clips (helles Design)</span><span lang="en">Existing app clips (light theme)</span></span>
+    </div>
+    <figure class="wide">
+      <div class="window">
+        <div class="window-bar">
+          <span class="dot gold"></span><span class="dot"></span><span class="dot"></span>
+          <span class="wlabel"><span lang="de">Lektion · Brewster-Winkel auf dem Whiteboard</span><span lang="en">Lesson · Brewster angle on the whiteboard</span></span>
+          <span class="wtag light"><span lang="de">App-Clip</span><span lang="en">App clip</span></span>
+        </div>
+        <img src="media/lesson.gif" width="960" height="600" loading="lazy" alt="Eine Lektion in der App: Der Tutor führt auf dem Whiteboard durch den Brewster-Winkel mit Graph, Herleitung und Kontrollfrage">
+      </div>
+      <figcaption><span lang="de"><strong>Whiteboard in Aktion:</strong> Der Tutor legt Merksatz, Graph mit Regler, Herleitung und Kontrollfrage Schritt für Schritt ab.</span><span lang="en"><strong>Whiteboard in action:</strong> The tutor lays down takeaway, graph with slider, derivation, and check question step by step.</span></figcaption>
+    </figure>
+
+    <div class="pair">
+      <figure>
+        <div class="window">
+          <div class="window-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="wlabel"><span lang="de">Mehrere Hebel, ein Ziel</span><span lang="en">Several levers, one goal</span></span>
+          </div>
+          <img src="media/levers.gif" width="900" height="317" loading="lazy" alt="Graph mit zwei Reglern wird auf die Nullstelle bei 60 Grad eingestellt, danach folgt die Kontrollfrage">
+        </div>
+        <figcaption><span lang="de"><strong>Interaktiv statt nur zuschauen:</strong> Erst stellst du das Ziel ein und legst dich fest, dann folgt die Erklärung.</span><span lang="en"><strong>Active, not passive:</strong> You adjust the levers and commit to an answer before the explanation appears.</span></figcaption>
+      </figure>
+      <figure>
+        <div class="window">
+          <div class="window-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="wlabel"><span lang="de">Herleitung Zeile für Zeile</span><span lang="en">Line-by-line derivation</span></span>
+          </div>
+          <img src="media/math.gif" width="600" height="320" loading="lazy" alt="Eine Herleitung entsteht Zeile für Zeile mit sichtbarer Umformung an Ort und Stelle">
+        </div>
+        <figcaption><span lang="de"><strong>Mathe in Bewegung:</strong> Jede neue Zeile baut auf der vorigen auf – sichtbar, was wegfällt und was neu dazu kommt.</span><span lang="en"><strong>Math in motion:</strong> Each line transforms the previous one in place so you see what cancels and what changes.</span></figcaption>
+      </figure>
+    </div>
+
+    <div class="tri">
+      <figure>
+        <div class="window">
+          <div class="window-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wlabel"><span lang="de">Whiteboard</span><span lang="en">Whiteboard</span></span></div>
+          <img src="media/board.png" width="1280" height="800" loading="lazy" alt="Komplettes Whiteboard einer Lektion mit Merksatz, Graph, Herleitung und Kontrollfrage">
+        </div>
+        <figcaption><span lang="de"><strong>Gesamtes Brett</strong> mit allen Kacheln.</span><span lang="en"><strong>Full board</strong> with every tile.</span></figcaption>
+      </figure>
+      <figure>
+        <div class="window">
+          <div class="window-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wlabel"><span lang="de">Wochenplan</span><span lang="en">Weekly plan</span></span></div>
+          <img src="media/home.png" width="1280" height="800" loading="lazy" alt="Startseite mit Wochenplan als Kette kleiner Schritte, Fristen und Prüfungen">
+        </div>
+        <figcaption><span lang="de"><strong>Deine Woche</strong> mit Fristen &amp; Prüfungen.</span><span lang="en"><strong>Your week</strong> with deadlines &amp; exams.</span></figcaption>
+      </figure>
+      <figure>
+        <div class="window">
+          <div class="window-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="wlabel"><span lang="de">Wiederholen (FSRS)</span><span lang="en">Review (FSRS)</span></span></div>
+          <img src="media/review.png" width="1280" height="800" loading="lazy" alt="Karteikarte mit Formel und drei Bewertungen">
+        </div>
+        <figcaption><span lang="de"><strong>Wiederholen</strong> per FSRS-Intervall.</span><span lang="en"><strong>Review</strong> with FSRS scheduling.</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="warum">
+    <div class="sec-head">
+      <span class="sec-line" aria-hidden="true"></span>
+      <h2><span lang="de">Eine Lösung fühlt sich nach Lernen an. <em>Meistens ist es keins.</em></span><span lang="en">An answer feels like learning. <em>Mostly it is not.</em></span></h2>
+      <p class="sub">
+        <span lang="de">Drei Studien hinter der festen Regel im Kern: erst dein eigener Versuch, dann gestufte Hilfe.</span>
+        <span lang="en">Three studies behind the hard rule in the core: your attempt first, stepped hints second.</span>
+      </p>
+    </div>
+    <div class="cols-3">
       <div class="card">
         <div class="num">−17&thinsp;%</div>
-        <p><span lang="en">Students who practised with plain GPT-4 did 48 % better while practising. On the exam without it they scored 17 % below those who never had it. A tutor that only gave hints avoided the damage.</span>
-           <span lang="de">Wer mit normalem GPT-4 übte, war beim Üben 48 % besser. In der Prüfung ohne KI lag er 17 % unter denen, die nie eine hatten. Ein Tutor, der nur Hinweise gab, vermied den Schaden.</span></p>
+        <p><span lang="de">Mit normalem GPT-4 waren Lernende beim Üben 48 % besser, in der Prüfung ohne KI aber 17 % schlechter. Ein Hinweis-Tutor vermied diesen Schaden.</span><span lang="en">Students using plain GPT-4 scored 48 % better in practice, yet 17 % worse on the exam without AI. A hint-only tutor avoided the harm.</span></p>
         <p class="src"><a href="https://doi.org/10.1073/pnas.2422633122">Bastani et al., PNAS 122 (2025)</a></p>
       </div>
       <div class="card">
         <div class="num">2&thinsp;×</div>
-        <p><span lang="en">In a university physics course, a guided AI tutor more than doubled the median learning gain of an active-learning class, in less time.</span>
-           <span lang="de">In einer Physik-Vorlesung an der Uni brachte ein geführter KI-Tutor mehr als den doppelten Lernzuwachs einer aktiven Präsenzübung, in kürzerer Zeit.</span></p>
+        <p><span lang="de">In einer Physik-Vorlesung brachte ein geführter KI-Tutor mehr als den doppelten Lernzuwachs einer aktiven Präsenzübung – in kürzerer Zeit.</span><span lang="en">In a university physics course, a guided AI tutor more than doubled the median learning gain of an active-learning class, in less time.</span></p>
         <p class="src"><a href="https://doi.org/10.1038/s41598-025-97652-6">Kestin et al., Sci. Rep. 15 (2025)</a></p>
       </div>
       <div class="card">
         <div class="num">≠</div>
-        <p><span lang="en">Students in a passive lecture felt they learned more, and learned less. Effort feels worse than it is.</span>
-           <span lang="de">In der passiven Vorlesung hatten Studierende das Gefühl, mehr zu lernen, und lernten weniger. Anstrengung fühlt sich schlechter an, als sie ist.</span></p>
+        <p><span lang="de">In der passiven Vorlesung fühlten sich Studierende sicherer und lernten weniger. Anstrengung fühlt sich schlechter an, als sie wirkt.</span><span lang="en">In passive lectures students felt they learned more, yet learned less. Productive effort feels worse than it is.</span></p>
         <p class="src"><a href="https://doi.org/10.1073/pnas.1821936116">Deslauriers et al., PNAS 116 (2019)</a></p>
       </div>
     </div>
-  </section>
 
-  <section id="how">
-    <h2><span lang="en">How a session goes</span><span lang="de">So läuft eine Lernstunde</span></h2>
-    <p class="sub">
-      <span lang="en">The order is fixed in code. The model cannot skip it, however nicely you ask.</span>
-      <span lang="de">Die Reihenfolge steht im Code. Das Modell kann sie nicht überspringen, egal wie nett du fragst.</span>
-    </p>
     <ol class="steps">
-      <li><h3><span lang="en">You try first</span><span lang="de">Erst dein Versuch</span></h3>
-          <p><span lang="en">The tutor asks, you write, sketch or say what you think. Before that there is no solution to look at.</span><span lang="de">Der Tutor fragt, du schreibst, skizzierst oder sagst, was du denkst. Vorher gibt es keine Lösung zu sehen.</span></p></li>
-      <li><h3><span lang="en">Help in steps</span><span lang="de">Hilfe in Stufen</span></h3>
-          <p><span lang="en">The place in your script, then the theory, then a leading question, then the first step. One at a time.</span><span lang="de">Die Stelle im Skriptum, dann die Theorie, dann eine Leitfrage, dann der erste Schritt. Immer nur eine Stufe.</span></p></li>
-      <li><h3><span lang="en">Shown, not just told</span><span lang="de">Zeigen statt nur sagen</span></h3>
-          <p><span lang="en">Graphs with sliders, derivations line by line and check questions land on a whiteboard you keep.</span><span lang="de">Graphen mit Reglern, Herleitungen Zeile für Zeile und Kontrollfragen landen auf einem Whiteboard, das dir bleibt.</span></p></li>
-      <li><h3><span lang="en">It remembers</span><span lang="de">Die App merkt es sich</span></h3>
-          <p><span lang="en">Where you got stuck and what helped is read from the logs, so the next session starts there.</span><span lang="de">Wo es hakte und was geholfen hat, wird aus den Logs gelesen. Dort setzt die nächste Stunde an.</span></p></li>
+      <li>
+        <h3><span lang="de">Erst dein Versuch</span><span lang="en">You try first</span></h3>
+        <p><span lang="de">Schreiben, skizzieren oder sprechen – vorher bleibt die Lösung gesperrt.</span><span lang="en">Write, sketch, or speak – the solution stays locked until you try.</span></p>
+      </li>
+      <li>
+        <h3><span lang="de">Hilfe in Stufen</span><span lang="en">Help in steps</span></h3>
+        <p><span lang="de">Skriptum-Stelle, Theorie, Leitfrage, erster Schritt – immer eine Stufe.</span><span lang="en">Script excerpt, theory, guiding question, first step – one at a time.</span></p>
+      </li>
+      <li>
+        <h3><span lang="de">Zeigen statt sagen</span><span lang="en">Show, don't dump</span></h3>
+        <p><span lang="de">Graphen, Herleitungen und Kontrollfragen bleiben auf deinem Whiteboard.</span><span lang="en">Graphs, derivations, and check questions stay on your whiteboard.</span></p>
+      </li>
+      <li>
+        <h3><span lang="de">Lokal gemerkt</span><span lang="en">Remembered locally</span></h3>
+        <p><span lang="de">Hänger und Erfolge stehen in Klartext-Logs in deinem eigenen Vault.</span><span lang="en">Stumbling blocks and wins live as plain-text logs in your own vault.</span></p>
+      </li>
     </ol>
   </section>
 
-  <section id="interactive">
-    <h2><span lang="en">Not one slider to play with. <em>Several, and a reason.</em></span><span lang="de">Nicht ein Regler zum Spielen. <em>Mehrere, und ein Warum.</em></span></h2>
-    <p class="sub">
-      <span lang="en">Pushing a slider back and forth teaches little. Here you get several levers and a goal, and you have to find out what to set, how, and why it works. Both clips are the real app.</span>
-      <span lang="de">Einen Regler hin und her schieben bringt wenig. Hier bekommst du mehrere Hebel und ein Ziel und musst herausfinden, was du wie einstellst und warum das klappt. Beide Clips zeigen die echte App.</span>
-    </p>
-    <figure class="plain wide">
-      <img src="media/levers.gif" width="900" height="317" loading="lazy" alt="A graph with two sliders is set so that the zero of a curve lands at 60 degrees, then a question is answered">
-      <figcaption><span lang="en"><strong>Several levers, one goal.</strong> The tutor asks: put the zero of the curve at 60°. From air, one slider does it. From water it takes both, and you see that only the ratio counts. You commit to an answer first. Then comes the explanation.</span><span lang="de"><strong>Mehrere Hebel, ein Ziel.</strong> Der Tutor fragt: Leg die Nullstelle der Kurve auf 60°. Von Luft aus reicht ein Regler. Von Wasser aus brauchst du beide und siehst, dass nur das Verhältnis zählt. Erst legst du dich fest. Dann kommt die Erklärung.</span></figcaption>
-    </figure>
-    <div class="pair">
-      <figure class="plain">
-        <img src="media/math.gif" width="600" height="320" loading="lazy" alt="A derivation is written line by line with a cursor; each new line starts as the line above and is changed in place">
-        <figcaption><span lang="en"><strong>Math that is written, not dumped.</strong> A cursor types the first line. Every next line starts as the one above and is changed in place, so you see what goes away and what is new. The app works that out from the two lines. The tutor only writes them.</span><span lang="de"><strong>Mathe, die geschrieben wird, statt einfach dazustehen.</strong> Ein Cursor tippt die erste Zeile. Jede weitere beginnt als die Zeile darüber und wird an Ort und Stelle umgeformt. So siehst du, was wegfällt und was neu ist. Das rechnet die App aus den zwei Zeilen aus. Der Tutor schreibt nur die Zeilen.</span></figcaption>
-      </figure>
-      <div class="wip">
-        <span class="stamp"><span lang="en">In progress</span><span lang="de">In Arbeit</span></span>
-        <h3><span lang="en">The tile checks the goal itself</span><span lang="de">Die Kachel prüft das Ziel selbst</span></h3>
-        <p><span lang="en">Today the tutor can set the sliders of its explanation tiles and read what you set, and it checks you with a question. A tile that says "reached" on its own is not built yet.</span><span lang="de">Heute kann der Tutor die Regler seiner Erklärkacheln stellen und ablesen, was du eingestellt hast, und er prüft dich mit einer Frage. Eine Kachel, die von selbst „erreicht“ sagt, ist noch nicht gebaut.</span></p>
-        <h3><span lang="en">Richer tiles</span><span lang="de">Reichere Kacheln</span></h3>
-        <p><span lang="en">The tutor has six simple templates today. A larger set with linked views, counter-examples and limiting cases is being built.</span><span lang="de">Der Tutor hat heute sechs einfache Vorlagen. Ein größerer Satz mit gekoppelten Ansichten, Gegenbeispielen und Grenzfällen wird gerade gebaut.</span></p>
-        <h3><span lang="en">Smoother math</span><span lang="de">Flüssigere Mathe</span></h3>
-        <p><span lang="en">The writing is not as smooth as it should be yet. It is being reworked together with the tiles.</span><span lang="de">Das Schreiben läuft noch nicht so flüssig, wie es soll. Es wird zusammen mit den Kacheln überarbeitet.</span></p>
+  <section id="download">
+    <div class="dl-panel">
+      <div>
+        <span class="sec-line" aria-hidden="true"></span>
+        <h2><span lang="de">Brainfog <em>herunterladen</em></span><span lang="en">Download <em>Brainfog</em></span></h2>
+        <p>
+          <span lang="de">Lokal installieren, eigenen Vault-Ordner wählen und loslegen. Whiteboard, Wiederholen, Wochenplan, PDFs und Notizen funktionieren komplett offline; einen KI-Zugang (API-Schlüssel oder MCP) bindest du optional selbst an.</span>
+          <span lang="en">Install locally, pick your vault folder, and start. Whiteboard, review, weekly plan, PDFs, and notes work fully offline; bring your own AI access (API key or MCP) whenever you want it.</span>
+        </p>
+        <p class="dl-hint">
+          <span lang="de">Linux: <code>chmod +x</code> ausführen und starten · Windows: x64-Installer · Signierte Updates über GitHub Releases</span>
+          <span lang="en">Linux: mark executable (<code>chmod +x</code>) and launch · Windows: x64 installer · Signed updates via GitHub Releases</span>
+        </p>
+      </div>
+      <div class="dl-actions">
+        <a class="btn main" data-dl="linux" href="https://github.com/Oisela/brainfog/releases/latest">
+          <span><span lang="de">Linux (AppImage)</span><span lang="en">Linux (AppImage)</span></span>
+          <span class="meta" data-meta="linux">.AppImage</span>
+        </a>
+        <a class="btn" data-dl="windows" href="https://github.com/Oisela/brainfog/releases/latest">
+          <span><span lang="de">Windows (Installer)</span><span lang="en">Windows (Installer)</span></span>
+          <span class="meta" data-meta="windows">.exe</span>
+        </a>
+        <div class="dl-links">
+          <a href="https://github.com/Oisela/brainfog/releases/latest" data-release-page><span lang="de">Release-Details</span><span lang="en">Release notes</span></a>
+          <a href="https://github.com/Oisela/brainfog/releases"><span lang="de">Alle Versionen</span><span lang="en">All releases</span></a>
+          <a href="demo/"><span lang="de">Web-Demo</span><span lang="en">Web demo</span></a>
+        </div>
       </div>
     </div>
-  </section>
 
-  <section id="look">
-    <h2><span lang="en">What it looks like today</span><span lang="de">Wie es heute aussieht</span></h2>
-    <p class="sub">
-      <span lang="en">Screenshots of the real app, built from the current code, on the invented example data from the repository.</span>
-      <span lang="de">Bilder der echten App, gebaut aus dem aktuellen Code, mit den erfundenen Beispieldaten aus dem Repository.</span>
-    </p>
-    <figure class="plain wide">
-      <img src="media/board.png" width="1280" height="800" loading="lazy" alt="A whole lesson board: a statement, a graph with a slider, a derivation and a check question">
-      <figcaption><span lang="en"><strong>A lesson is a whiteboard.</strong> The tutor lays tile after tile. You can write on it, ask in between and come back later.</span><span lang="de"><strong>Eine Lektion ist ein Whiteboard.</strong> Der Tutor legt Kachel für Kachel. Du kannst darauf schreiben, zwischendurch fragen und später zurückkommen.</span></figcaption>
-    </figure>
-    <div class="shots">
-      <figure>
-        <img src="media/home.png" width="1280" height="800" loading="lazy" alt="The home page with the week as a chain of steps, deadlines and exams">
-        <figcaption><span lang="en"><strong>Your week</strong> as a chain of small steps, with deadlines and exam countdowns.</span><span lang="de"><strong>Deine Woche</strong> als Kette kleiner Schritte, mit Fristen und Prüfungen.</span></figcaption>
-      </figure>
-      <figure>
-        <img src="media/review.png" width="1280" height="800" loading="lazy" alt="A flashcard with a formula and three ways to grade yourself">
-        <figcaption><span lang="en"><strong>Review</strong> with spaced repetition (FSRS). You grade yourself, the app schedules.</span><span lang="de"><strong>Wiederholen</strong> mit FSRS. Du bewertest dich selbst, die App plant.</span></figcaption>
-      </figure>
-    </div>
-  </section>
-
-  <section id="design">
-    <h2><span lang="en">Where it is going: <em>the brain behind it</em></span><span lang="de">Wohin es geht: <em>das Gehirn dahinter</em></span></h2>
-    <p class="sub">
-      <span lang="en">A tutor should learn how you learn, and show you what it has learned. This part is a design you can click through. It runs on fixed sample data and is not connected to the real tutor yet.</span>
-      <span lang="de">Ein Tutor soll lernen, wie du lernst, und dir zeigen, was er gelernt hat. Dieser Teil ist ein Entwurf zum Durchklicken. Er läuft mit festen Beispieldaten und ist noch nicht mit dem echten Tutor verbunden.</span>
-    </p>
-    <div class="design">
-      <span class="stamp"><span lang="en">Design · sample data</span><span lang="de">Entwurf · Beispieldaten</span></span>
-      <figure class="plain">
-        <img src="media/brain.gif" width="900" height="433" loading="lazy" alt="Design: a 3D brain that shows what the tutor has learned, with six memories">
-        <figcaption><span lang="en">Six memories, from fixed teaching rules to your personal style. Two of them already exist in the core: the rules per subject and the state per topic, computed from the logs.</span><span lang="de">Sechs Gedächtnisse, von festen Lehrregeln bis zu deinem persönlichen Stil. Zwei davon gibt es im Kern schon: die Regeln je Fach und den Stand je Thema, berechnet aus den Logs.</span></figcaption>
-      </figure>
-      <div class="two">
-        <figure class="plain">
-          <img src="media/workshop.png" width="1400" height="505" loading="lazy" alt="Design: how the Cortex is meant to work as a system">
-          <figcaption><span lang="en">Code picks what matters before the AI sees anything. A background reviewer proposes small changes, and you confirm them.</span><span lang="de">Code wählt aus, was zählt, bevor die KI etwas sieht. Eine Hintergrund-Prüfung schlägt kleine Änderungen vor, und du bestätigst sie.</span></figcaption>
-        </figure>
-        <figure class="plain">
-          <img src="media/tiles.png" width="1100" height="1055" loading="lazy" alt="Design: a catalog of 21 tile patterns for explanations">
-          <figcaption><span lang="en">A catalog of 21 tile patterns. The real tutor has 6 templates today.</span><span lang="de">Ein Katalog mit 21 Kachel-Mustern. Der echte Tutor hat heute 6 Vorlagen.</span></figcaption>
-        </figure>
-      </div>
-      <p style="margin: 24px 0 0"><a class="btn main" href="demo/"><span lang="en">Click through the design</span><span lang="de">Den Entwurf durchklicken</span> →</a></p>
-    </div>
-  </section>
-
-  <section id="status">
-    <h2><span lang="en">Honest status</span><span lang="de">Ehrlicher Stand</span></h2>
-    <p class="sub">
-      <span lang="en">Version 0.8, Linux and Windows, German interface. You bring your own AI access.</span>
-      <span lang="de">Version 0.8, Linux und Windows. Den KI-Zugang bringst du selbst mit.</span>
-    </p>
-    <div class="cols">
+    <div class="status-grid">
       <div class="card ist">
-        <h3><span lang="en">Works today</span><span lang="de">Geht heute</span></h3>
+        <h3><span lang="de">Geht heute</span><span lang="en">Works today</span></h3>
         <ul class="list">
-          <li><span lang="en">Guided tutor, solution locked until you try</span><span lang="de">Geführter Tutor, Lösung gesperrt bis zum Versuch</span></li>
-          <li><span lang="en">Lessons and exercises on a whiteboard</span><span lang="de">Lektionen und Übungen auf dem Whiteboard</span></li>
-          <li><span lang="en">Review with FSRS, progress computed from logs</span><span lang="de">Wiederholen mit FSRS, Fortschritt aus Logs berechnet</span></li>
-          <li><span lang="en">Weekly plan, deadlines, exams</span><span lang="de">Wochenplan, Fristen, Prüfungen</span></li>
-          <li><span lang="en">Your PDFs and notes, rules per subject</span><span lang="de">Deine PDFs und Notizen, Regeln je Fach</span></li>
-          <li><span lang="en">Lecture recorder with markers</span><span lang="de">Vorlesung aufnehmen, mit Markern</span></li>
-          <li><span lang="en">MCP server for Claude and other tools</span><span lang="de">MCP-Server für Claude und andere Werkzeuge</span></li>
-          <li><span lang="en">Plain files, sync through your own git repo</span><span lang="de">Lesbare Dateien, Sync über dein eigenes Git-Repo</span></li>
+          <li><span lang="de">Geführter Live-Tutor, Lösung erst nach Versuch</span><span lang="en">Guided live tutor, solution locked until attempt</span></li>
+          <li><span lang="de">Whiteboard, Kacheln &amp; LaTeX/Schreib-Coach</span><span lang="en">Whiteboard, tiles &amp; LaTeX writing coach</span></li>
+          <li><span lang="de">FSRS-Wiederholen &amp; append-only Logs</span><span lang="en">FSRS review &amp; append-only logs</span></li>
+          <li><span lang="de">PDF-/Web-Kacheln, Notizen &amp; MCP-Server</span><span lang="en">PDF / web tiles, notes &amp; MCP server</span></li>
+          <li><span lang="de">Lokaler Vault mit optionalem Git-Sync</span><span lang="en">Local vault with optional Git sync</span></li>
         </ul>
       </div>
       <div class="card plan">
-        <h3><span lang="en">Still a design</span><span lang="de">Noch ein Entwurf</span></h3>
+        <h3><span lang="de">In Arbeit &amp; Entwurf</span><span lang="en">In progress &amp; design</span></h3>
         <ul class="list">
-          <li><span lang="en">The 3D brain page</span><span lang="de">Die Gehirn-Seite in 3D</span></li>
-          <li><span lang="en">The assembler that briefs the tutor</span><span lang="de">Der Assembler, der den Tutor brieft</span></li>
-          <li><span lang="en">21 tile patterns with a top-three pick</span><span lang="de">21 Kachel-Muster mit Auswahl der besten drei</span></li>
-          <li><span lang="en">A/B training that changes the tutor</span><span lang="de">A/B-Training, das den Tutor verändert</span></li>
-          <li><span lang="en">Background reviewer with undo</span><span lang="de">Hintergrund-Prüfung mit Rückgängig</span></li>
+          <li><span lang="de">3D-Gehirn-Ansicht am echten Tutor anbinden</span><span lang="en">Wire 3D brain view to the live tutor</span></li>
+          <li><span lang="de">21 Kachel-Muster mit Top-3-Router</span><span lang="en">21 tile patterns with top-three router</span></li>
+          <li><span lang="de">A/B-Training für deinen Erklärstil</span><span lang="en">A/B training for your explanation style</span></li>
+          <li><span lang="de">Hintergrund-Prüfung mit 1-Klick-Undo</span><span lang="en">Background reviewer with one-click undo</span></li>
         </ul>
       </div>
       <div class="card ziel">
-        <h3><span lang="en">What 1.0 means</span><span lang="de">Was 1.0 heißt</span></h3>
+        <h3><span lang="de">Was 1.0 bedeutet</span><span lang="en">What 1.0 means</span></h3>
         <ul class="list">
-          <li><span lang="en">A first start in minutes, not an evening</span><span lang="de">Ein erster Start in Minuten, nicht an einem Abend</span></li>
-          <li><span lang="en">Far fewer switches and views</span><span lang="de">Viel weniger Schalter und Ansichten</span></li>
-          <li><span lang="en">The designs are either real or gone</span><span lang="de">Die Entwürfe sind echt oder weg</span></li>
-          <li><span lang="en">No date. It is done when it works.</span><span lang="de">Kein Datum. Fertig ist es, wenn es funktioniert.</span></li>
+          <li><span lang="de">Erster Start in Minuten statt an einem Abend</span><span lang="en">First launch in minutes, not an evening</span></li>
+          <li><span lang="de">Ruhige, schlanke Oberfläche ohne Ballast</span><span lang="en">Calm, streamlined UI without clutter</span></li>
+          <li><span lang="de">Entwürfe sind dann echt – oder gestrichen</span><span lang="en">Designs are either real or removed</span></li>
+          <li><span lang="de">Kein festes Datum: fertig, wenn es trägt</span><span lang="en">No fixed date: ready when it holds up</span></li>
         </ul>
       </div>
     </div>
@@ -355,28 +931,90 @@ footer .grow { flex: 1 1 320px; }
 <footer>
   <div class="wrap">
     <span class="grow">
-      <span lang="en">Built by a physics student, for a physics degree. Open under the PolyForm Noncommercial license.</span>
-      <span lang="de">Gebaut von einem Physikstudenten für das eigene Studium. Offen unter der Lizenz PolyForm Noncommercial.</span>
+      <span lang="de">Brainfog · Offene Lernplattform unter der Lizenz PolyForm Noncommercial 1.0.0.</span>
+      <span lang="en">Brainfog · Open study platform licensed under PolyForm Noncommercial 1.0.0.</span>
     </span>
     <a href="demo/">Demo</a>
     <a href="https://github.com/Oisela/brainfog">GitHub</a>
     <a href="https://github.com/Oisela/brainfog/releases">Releases</a>
+    <a href="https://github.com/Oisela/brainfog/blob/main/LICENSE"><span lang="de">Lizenz</span><span lang="en">License</span></a>
   </div>
 </footer>
 
 <script>
-// Language: the visitor's choice wins, otherwise German browsers get German.
 (function () {
-  var root = document.documentElement, key = "brainfog.lang";
-  function set(l) {
-    root.dataset.lang = l; root.lang = l;
-    document.querySelectorAll(".lang button").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.set === l)); });
+  var root = document.documentElement;
+  var key = "brainfog.lang";
+  var releaseFallback = "https://github.com/Oisela/brainfog/releases/latest";
+
+  function setLang(l) {
+    var next = l === "en" ? "en" : "de";
+    root.dataset.lang = next;
+    root.lang = next;
+    document.querySelectorAll(".lang button").forEach(function (b) {
+      b.setAttribute("aria-pressed", String(b.dataset.set === next));
+    });
   }
-  var saved = null; try { saved = localStorage.getItem(key); } catch (e) {}
-  set(saved || (/^de/i.test(navigator.language || "") ? "de" : "en"));
+
+  var saved = null;
+  try { saved = localStorage.getItem(key); } catch (e) {}
+  setLang(saved || (/^en/i.test(navigator.language || "") ? "en" : "de"));
   document.querySelectorAll(".lang button").forEach(function (b) {
-    b.addEventListener("click", function () { set(b.dataset.set); try { localStorage.setItem(key, b.dataset.set); } catch (e) {} });
+    b.addEventListener("click", function () {
+      setLang(b.dataset.set);
+      try { localStorage.setItem(key, b.dataset.set); } catch (e) {}
+    });
   });
+
+  function formatSize(bytes) {
+    if (!bytes || typeof bytes !== "number") return "";
+    return Math.round(bytes / (1024 * 1024)) + " MB";
+  }
+
+  fetch("https://api.github.com/repos/Oisela/brainfog/releases/latest", {
+    headers: { "Accept": "application/vnd.github+json" }
+  })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (rel) {
+      if (!rel || !Array.isArray(rel.assets)) return;
+      var tag = rel.tag_name || "";
+      var htmlUrl = rel.html_url || releaseFallback;
+      var linux = rel.assets.find(function (a) { return /\.AppImage$/i.test(a.name || ""); });
+      var win = rel.assets.find(function (a) { return /\.exe$/i.test(a.name || ""); });
+
+      if (tag) {
+        document.querySelectorAll("[data-release-badge]").forEach(function (el) {
+          el.textContent = tag + " · Beta";
+        });
+        document.querySelectorAll("[data-release-note]").forEach(function (el) {
+          var de = document.createElement("span");
+          de.setAttribute("lang", "de");
+          de.textContent = "Aktuelles Release " + tag + " · Keine Cloud, kein Konto · Linux & Windows";
+          var en = document.createElement("span");
+          en.setAttribute("lang", "en");
+          en.textContent = "Latest release " + tag + " · No cloud, no account · Linux & Windows";
+          el.replaceChildren(de, en);
+        });
+      }
+      document.querySelectorAll("[data-release-page]").forEach(function (a) {
+        a.href = htmlUrl;
+      });
+      if (linux && linux.browser_download_url) {
+        document.querySelectorAll('[data-dl="linux"]').forEach(function (a) { a.href = linux.browser_download_url; });
+        document.querySelectorAll('[data-meta="linux"]').forEach(function (el) {
+          var s = formatSize(linux.size);
+          el.textContent = ".AppImage" + (s ? " · " + s : "");
+        });
+      }
+      if (win && win.browser_download_url) {
+        document.querySelectorAll('[data-dl="windows"]').forEach(function (a) { a.href = win.browser_download_url; });
+        document.querySelectorAll('[data-meta="windows"]').forEach(function (el) {
+          var s = formatSize(win.size);
+          el.textContent = ".exe" + (s ? " · " + s : "");
+        });
+      }
+    })
+    .catch(function () {});
 })();
 </script>
 </body>
