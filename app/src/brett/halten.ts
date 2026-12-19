@@ -68,7 +68,7 @@ const spieltSchon = (brett: string) => {
 export const halten = {
   zustand: (): Halt | null => jetzt,
   /** The board's answer waits: while the round runs and until „Start“. */
-  haelt: (brett: string): boolean => jetzt?.brett === brett,
+  haelt: (brett: string): boolean => jetzt?.brett === brett && (jetzt.art === "laeuft" || jetzt.art === "fertig"),
   abonniere(fn: () => void): () => void {
     hoerer.add(fn);
     return () => {

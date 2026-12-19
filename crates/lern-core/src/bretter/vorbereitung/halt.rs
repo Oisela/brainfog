@@ -134,12 +134,12 @@ pub fn offen(vault: &Vault, prozess: &str, jetzt: DateTime<FixedOffset>) -> Resu
     }
     Ok(offene
         .into_values()
-        .filter(|(h, p, jung, _)| {
+        .filter(|(h, _, jung, _)| {
             if !*jung {
                 return false;
             }
-            // A ready, failed, or interrupted halt without a newer wb_block on a board that already has one has nothing to hold.
-            if h.art != Art::Laeuft || p != prozess {
+            // A ready halt without a newer wb_block on a board that already has one has nothing to hold.
+            if h.art == Art::Bereit {
                 if let (Some(&block_t), Ok(seit)) = (
                     letzter_block.get(&h.brett),
                     DateTime::parse_from_rfc3339(&h.seit),
@@ -287,10 +287,24 @@ mod tests {
         .unwrap();
         let h = offen(&v, "p2", um(5)).unwrap().unwrap();
         assert_eq!((h.id.as_str(), h.art), (halt.as_str(), Art::Bereit));
+
+        // Same second, strictly after `newer`: must still not hold the existing block.
+        let halt2 = Id::new().to_string();
+        beginne(
+            &v,
+            &halt2,
+            "B1",
+            "p1",
+            um(2) + Duration::milliseconds(500),
+            um(2) + Duration::milliseconds(500),
+        )
+        .unwrap();
+        ende(&v, &halt2, None, um(6)).unwrap();
+        assert_eq!(offen(&v, "p2", um(7)).unwrap(), None);
     }
 
     #[test]
-    fn interrupted_and_failed_halts_without_newer_wb_block_do_not_hold_existing_block() {
+    fn interrupted_and_failed_halts_without_newer_wb_block_stay_visible() {
         let (_d, v) = vault();
         let block = Id::new().to_string();
         let halt = Id::new().to_string();
@@ -306,7 +320,7 @@ mod tests {
             um(2),
         )
         .unwrap();
-        // Same second, strictly before `seit`: must not count as a newer wb_block.
+        // Same second, strictly before `seit`: no newer wb_block arrived.
         beginne(
             &v,
             &halt,
@@ -318,12 +332,17 @@ mod tests {
         .unwrap();
         // Still running in the same process stays visible.
         assert_eq!(offen(&v, "p1", um(3)).unwrap().unwrap().art, Art::Laeuft);
-        // After restart (different process) without a newer wb_block, it must not hide the old block.
-        assert_eq!(offen(&v, "p2", um(3)).unwrap(), None);
+        // After restart (different process) without a newer wb_block, it must stay visible as interrupted.
+        let h = offen(&v, "p2", um(3)).unwrap().unwrap();
+        assert_eq!((h.id.as_str(), h.art), (halt.as_str(), Art::Unterbrochen));
 
-        // A failed halt without a newer wb_block must not hide the old block either.
+        // A failed halt without a newer wb_block must stay visible with its message too.
         ende(&v, &halt, Some("Kein Netz."), um(4)).unwrap();
-        assert_eq!(offen(&v, "p2", um(5)).unwrap(), None);
+        let h = offen(&v, "p2", um(5)).unwrap().unwrap();
+        assert_eq!(
+            (h.id.as_str(), h.art, h.fehler.as_deref()),
+            (halt.as_str(), Art::Fehler, Some("Kein Netz."))
+        );
 
         // With a newer wb_block after `seit`, an interrupted halt still comes back.
         let halt2 = Id::new().to_string();
