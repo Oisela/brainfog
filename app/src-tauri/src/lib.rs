@@ -40,6 +40,7 @@ mod baustand;
 mod blatt;
 mod cortex;
 mod dateien;
+mod kamera;
 mod kette;
 mod latex;
 mod lektionen_archiv;
@@ -93,6 +94,7 @@ mod fach_pruefung;
 mod nachrichten;
 mod neu;
 mod podcast;
+mod pruefung;
 
 mod gehirn;
 mod pruefungsbereich;
@@ -2054,6 +2056,7 @@ pub fn run() {
         .manage(vorlesung_aufnahme::VorlesungState::default())
         .manage(vorlesung_text::TextState::default())
         .manage(podcast::PodcastState::default())
+        .manage(kamera::KameraState::default())
         .manage(live::LiveState::default())
         .manage(SelbsttestState(selbsttest))
         .manage(sicherung::AutoSync::default())
@@ -2091,6 +2094,8 @@ pub fn run() {
                 .build()?;
             #[cfg(target_os = "linux")]
             recover_web_process(&_window)?;
+            #[cfg(target_os = "linux")]
+            kamera::berechtigung_einrichten(&_window)?;
             #[cfg(target_os = "linux")]
             startsymbol_pflegen();
             // A test build opens the vault it is started with (scripts/testbuild-starten.sh), so it
@@ -2650,6 +2655,18 @@ pub fn run() {
             fach_pruefung::karten_zum_verbessern,
             fach_pruefung::karten_vorschlaege_lesen,
             fach_pruefung::karte_verbessern_entscheiden,
+            pruefung::altpruefung_import_vorschau,
+            pruefung::altpruefung_import_speichern,
+            pruefung::ausblick_mit_luecken,
+            pruefung::muendlich_prompt,
+            pruefung::muendlich_starten,
+            pruefung::muendlich_frage_eintragen,
+            pruefung::muendlich_ergebnis_eintragen,
+            pruefung::muendlich_protokolle,
+            pruefung::muendlich_ki_zug,
+            pruefung::probe_entwurf_speichern,
+            pruefung::probe_entwurf_laden,
+            pruefung::probe_entwurf_loeschen,
             blatt::blaetter,
             blatt::alle_blaetter,
             blatt::blatt_neu,
@@ -2690,6 +2707,12 @@ pub fn run() {
             latex::latex_pdf_lesen,
             latex::latex_synctex_vorwaerts,
             latex::latex_synctex_rueckwaerts,
+            kamera::kamera_freigabe_setzen,
+            kamera::kamera_kalibrierung_laden,
+            kamera::kamera_kalibrierung_speichern,
+            kamera::kamera_frame_verarbeiten,
+            kamera::kamera_foto_speichern,
+            kamera::kamera_filter_zuruecksetzen,
             liveblick::liveblick_quellen,
             liveblick::liveblick_starten,
             liveblick::liveblick_stoppen,

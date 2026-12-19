@@ -198,7 +198,15 @@ export function FachPruefung({
       <Pruefungsangaben fach={fach} onGeaendert={onGeaendert} immerOffen />
       <Anmeldung fach={fach} onGeaendert={onGeaendert} />
       <Lernmittel fachId={fach.id} />
-      <Altpruefungen fachId={fach.id} onProbe={onProbe} version={version} blattZiel={blattZiel} zielTick={zielTick} />
+      <Altpruefungen
+        fachId={fach.id}
+        fachTitel={fach.titel}
+        themen={fach.themen?.map((t) => t.titel) ?? []}
+        onProbe={onProbe}
+        version={version}
+        blattZiel={blattZiel}
+        zielTick={zielTick}
+      />
     </div>
   );
 }

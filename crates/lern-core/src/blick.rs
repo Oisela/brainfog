@@ -12,13 +12,14 @@ use std::path::PathBuf;
 use chrono::{DateTime, Duration, FixedOffset, SecondsFormat};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
-use image::{ImageFormat, Rgb, RgbImage};
+pub use image::RgbImage;
+use image::{ImageFormat, ImageReader, Limits, Rgb};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::atomic::write_atomic;
 use crate::error::{Error, Result};
-use crate::handschrift::MAX_KANTE;
+use crate::handschrift::{MAX_BYTES, MAX_KANTE};
 use crate::log;
 use crate::vault::{Vault, LOCAL_DIR};
 
@@ -715,6 +716,80 @@ pub fn vorschau_speichern(vault: &Vault, png_bytes: &[u8]) -> Result<PathBuf> {
     Ok(pfad)
 }
 
+/// Decodes PNG or JPEG bytes into an RGB image with strict size and dimension limits.
+pub fn dekodieren(bytes: &[u8]) -> Result<RgbImage> {
+    if bytes.is_empty() {
+        return Err(Error::Rejected("Leere Bilddaten.".into()));
+    }
+    if bytes.len() > MAX_BYTES {
+        return Err(Error::Rejected("Kamerabild ist größer als 20 MB.".into()));
+    }
+    let mut leser = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| Error::Rejected(format!("Bildformat nicht erkennbar ({e}).")))?;
+    if !matches!(leser.format(), Some(ImageFormat::Png | ImageFormat::Jpeg)) {
+        return Err(Error::Rejected(
+            "Nur PNG- oder JPEG-Bilder werden unterstützt.".into(),
+        ));
+    }
+    let mut grenzen = Limits::default();
+    grenzen.max_image_width = Some(MAX_ZIEL_KANTE);
+    grenzen.max_image_height = Some(MAX_ZIEL_KANTE);
+    leser.limits(grenzen);
+    let bild = leser
+        .decode()
+        .map_err(|e| Error::Rejected(format!("Kein lesbares PNG oder JPEG ({e}).")))?;
+    Ok(bild.to_rgb8())
+}
+
+/// Converts normalized corners (`0.0..=1.0`, TL/TR/BR/BL) into pixel coordinates and checks
+/// that they describe a convex, non-degenerate quadrilateral.
+pub fn normierte_ecken_zu_pixel(normiert: Ecken, breite: u32, hoehe: u32) -> Result<Ecken> {
+    if breite < 2 || hoehe < 2 {
+        return Err(Error::Rejected("Quellbild ist zu klein.".into()));
+    }
+    for [x, y] in normiert {
+        if !x.is_finite()
+            || !y.is_finite()
+            || !(0.0..=1.0).contains(&x)
+            || !(0.0..=1.0).contains(&y)
+        {
+            return Err(Error::Rejected(
+                "Rahmen-Ecken müssen normiert zwischen 0 und 1 liegen.".into(),
+            ));
+        }
+    }
+    let max_x = f64::from(breite - 1);
+    let max_y = f64::from(hoehe - 1);
+    let px: Ecken = normiert.map(|[x, y]| [x * max_x, y * max_y]);
+    if einheitsquadrat_zu_viereck(px).is_none() {
+        return Err(Error::Rejected(
+            "Die vier Rahmen-Ecken müssen ein konvexes Viereck ohne Überschneidung bilden.".into(),
+        ));
+    }
+    Ok(px)
+}
+
+/// Applies clockwise rotation (`0`, `90`, `180`, `270`) and optional horizontal mirroring.
+pub fn transformieren(bild: RgbImage, drehung_grad: u16, spiegeln: bool) -> Result<RgbImage> {
+    let gedreht = match drehung_grad {
+        0 => bild,
+        90 => imageops::rotate90(&bild),
+        180 => imageops::rotate180(&bild),
+        270 => imageops::rotate270(&bild),
+        _ => {
+            return Err(Error::Rejected(
+                "Drehung muss 0, 90, 180 oder 270 Grad sein.".into(),
+            ));
+        }
+    };
+    Ok(if spiegeln {
+        imageops::flip_horizontal(&gedreht)
+    } else {
+        gedreht
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1106,5 +1181,62 @@ mod tests {
         w.verbuchen(t, -5.0);
         assert_eq!(w.verbraucht_usd(), 0.0);
         assert_eq!(w.pruefen(t, 0.5), TaktEntscheidung::Erlaubt);
+    }
+
+    #[test]
+    fn dekodieren_reads_png_and_jpeg_and_rejects_corrupt_or_empty() {
+        let mut bild = weiss_bild(16, 12);
+        rechteck_malen(&mut bild, 4, 3, 6, 4, [20, 40, 200]);
+        let png = als_png(&bild).unwrap();
+        let jpg = als_jpeg(&bild, 90).unwrap();
+
+        assert_eq!(dekodieren(&png).unwrap().dimensions(), (16, 12));
+        assert_eq!(dekodieren(&jpg).unwrap().dimensions(), (16, 12));
+        assert!(matches!(dekodieren(&[]), Err(Error::Rejected(_))));
+        assert!(matches!(
+            dekodieren(b"not an image"),
+            Err(Error::Rejected(_))
+        ));
+        // Valid GIF header must still be rejected because only PNG/JPEG are allowed.
+        let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+        assert!(matches!(dekodieren(gif), Err(Error::Rejected(_))));
+    }
+
+    #[test]
+    fn normierte_ecken_zu_pixel_scales_and_rejects_invalid_quads() {
+        let ecken: Ecken = [[0.1, 0.2], [0.9, 0.2], [0.9, 0.8], [0.1, 0.8]];
+        let px = normierte_ecken_zu_pixel(ecken, 101, 51).unwrap();
+        assert!((px[0][0] - 10.0).abs() < 1e-9 && (px[0][1] - 10.0).abs() < 1e-9);
+        assert!((px[2][0] - 90.0).abs() < 1e-9 && (px[2][1] - 40.0).abs() < 1e-9);
+
+        let ausserhalb: Ecken = [[-0.1, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        assert!(matches!(
+            normierte_ecken_zu_pixel(ausserhalb, 100, 100),
+            Err(Error::Rejected(_))
+        ));
+
+        let gekreuzt: Ecken = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
+        assert!(matches!(
+            normierte_ecken_zu_pixel(gekreuzt, 100, 100),
+            Err(Error::Rejected(_))
+        ));
+    }
+
+    #[test]
+    fn transformieren_rotates_and_mirrors_and_rejects_invalid_angle() {
+        let mut bild = weiss_bild(4, 2);
+        bild.put_pixel(0, 0, Rgb([200, 0, 0]));
+
+        let r90 = transformieren(bild.clone(), 90, false).unwrap();
+        assert_eq!(r90.dimensions(), (2, 4));
+        assert_eq!(r90.get_pixel(1, 0).0, [200, 0, 0]);
+
+        let gespiegelt = transformieren(bild.clone(), 0, true).unwrap();
+        assert_eq!(gespiegelt.get_pixel(3, 0).0, [200, 0, 0]);
+
+        assert!(matches!(
+            transformieren(bild, 45, false),
+            Err(Error::Rejected(_))
+        ));
     }
 }
