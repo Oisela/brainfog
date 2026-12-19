@@ -42,6 +42,16 @@ pub trait Anbieter {
         bitte: &Bitte,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send;
+    /// Like [`sende_bitte`], with an optional per-request effort override (`low`, `medium`, `high`).
+    fn sende_bitte_mit_aufwand(
+        &self,
+        bitte: &Bitte,
+        aufwand: Option<&str>,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+        let _ = aufwand;
+        self.sende_bitte(bitte, text)
+    }
 }
 
 fn inhalt(n: &Nachricht) -> Vec<Value> {
@@ -184,6 +194,20 @@ impl<T: Transport + Sync> Anbieter for T {
         let anfrage = anfrage_aus(bitte);
         async move { self.sende(&anfrage, text).await.map(zug_aus) }
     }
+
+    fn sende_bitte_mit_aufwand(
+        &self,
+        bitte: &Bitte,
+        aufwand: Option<&str>,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+        let anfrage = anfrage_aus(bitte);
+        async move {
+            self.sende_mit_aufwand(&anfrage, aufwand, text)
+                .await
+                .map(zug_aus)
+        }
+    }
 }
 
 /// A paid call whose future is dropped before its end (a question in between, "Abbrechen"): closes
@@ -241,6 +265,35 @@ pub async fn bezahlt<A: Anbieter>(
     .await
 }
 
+/// Like [`bezahlt`], with an optional per-request reasoning effort (`low`, `medium`, `high`).
+#[allow(clippy::too_many_arguments)]
+pub async fn bezahlt_mit_aufwand<A: Anbieter>(
+    anbieter: &A,
+    vault: &Vault,
+    zweck: &str,
+    version: u32,
+    sitzung: Option<Id>,
+    bitte: &Bitte,
+    aufwand: Option<&str>,
+    text: &mut (dyn FnMut(&str) + Send),
+    warnungen: &mut Vec<String>,
+) -> Result<(Zug, f64), TutorFehler> {
+    bezahlt_mit_kern(
+        anbieter,
+        vault,
+        &mut OhneLektion::default(),
+        zweck,
+        version,
+        sitzung,
+        bitte,
+        0,
+        aufwand,
+        text,
+        warnungen,
+    )
+    .await
+}
+
 /// Like [`bezahlt`], with `warmer_praefix` tokens proven cached by an earlier round of the same
 /// turn so an aborted follow-up round does not book a full uncached phantom charge (#2028).
 #[allow(clippy::too_many_arguments)]
@@ -264,6 +317,7 @@ pub(crate) async fn bezahlt_mit_praefix<A: Anbieter>(
         sitzung,
         bitte,
         warmer_praefix,
+        None,
         text,
         warnungen,
     )
@@ -281,11 +335,17 @@ pub(crate) async fn bezahlt_mit_kern<A: Anbieter, K: TutorKern>(
     sitzung: Option<Id>,
     bitte: &Bitte,
     warmer_praefix: u64,
+    aufwand: Option<&str>,
     text: &mut (dyn FnMut(&str) + Send),
     warnungen: &mut Vec<String>,
 ) -> Result<(Zug, f64), TutorFehler> {
     if !anbieter.kostet() {
-        return Ok((anbieter.sende_bitte(bitte, text).await?, 0.0));
+        return Ok((
+            anbieter
+                .sende_bitte_mit_aufwand(bitte, aufwand, text)
+                .await?,
+            0.0,
+        ));
     }
     let modell = anbieter.modell_name().to_string();
     let geschaetzt = anbieter.schaetze_bitte(bitte);
@@ -320,7 +380,9 @@ pub(crate) async fn bezahlt_mit_kern<A: Anbieter, K: TutorKern>(
         offen.gestreamt += t.len() as u64;
         text(t);
     };
-    let ergebnis = anbieter.sende_bitte(bitte, &mut zaehlen).await;
+    let ergebnis = anbieter
+        .sende_bitte_mit_aufwand(bitte, aufwand, &mut zaehlen)
+        .await;
     offen.reserviert = None;
     // A provider that names no model is priced as the one asked for.
     let gemeldet = ergebnis.as_ref().map(|z| {

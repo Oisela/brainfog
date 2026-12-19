@@ -42,7 +42,7 @@ pub mod sync_transport;
 mod vorlesung;
 
 pub use abruf::{hole, hole_api, lade_datei, AbrufFehler};
-pub use anbieter::{anfrage_aus, bezahlt, zug_aus, Anbieter};
+pub use anbieter::{anfrage_aus, bezahlt, bezahlt_mit_aufwand, zug_aus, Anbieter};
 pub use bau::{arbeite_ab, Ausgang};
 pub use benchmark::{messe_benchmark_zug, BENCHMARK_MAX_TOKENS};
 pub use blatt::{
@@ -236,6 +236,16 @@ pub trait Transport {
         anfrage: &Anfrage,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> impl Future<Output = Result<Antwort, HttpFehler>> + Send;
+    /// Like [`sende`], with an optional per-request effort override (`low`, `medium`, `high`).
+    fn sende_mit_aufwand(
+        &self,
+        anfrage: &Anfrage,
+        aufwand: Option<&str>,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Antwort, HttpFehler>> + Send {
+        let _ = aufwand;
+        self.sende(anfrage, text)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -326,13 +336,21 @@ impl Client {
     /// 2026-10-21) and no prefill. A call without tools is one of a kind and is not cached:
     /// writing the cache costs a quarter more.
     pub fn body(&self, anfrage: &Anfrage) -> Value {
+        self.body_mit_aufwand(anfrage, None)
+    }
+
+    /// Like [`body`], overriding `output_config.effort` for this request when `aufwand` is valid.
+    pub fn body_mit_aufwand(&self, anfrage: &Anfrage, aufwand: Option<&str>) -> Value {
+        let aufwand = aufwand
+            .filter(|a| AUFWAENDE.contains(a))
+            .unwrap_or(&self.konfig.aufwand);
         let mut b = json!({
             "model": self.konfig.modell,
             "max_tokens": self.konfig.max_tokens,
             "system": anfrage.system,
             "messages": anfrage.messages,
             "stream": true,
-            "output_config": {"effort": self.konfig.aufwand},
+            "output_config": {"effort": aufwand},
         });
         if let Some(t) = &anfrage.tools {
             b["tools"] = t.clone();
@@ -371,9 +389,10 @@ impl Client {
         b
     }
 
-    async fn senden(
+    async fn senden_mit_aufwand(
         &self,
         anfrage: &Anfrage,
+        aufwand: Option<&str>,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Antwort, HttpFehler> {
         let url = format!(
@@ -386,7 +405,7 @@ impl Client {
             .header("x-api-key", self.key_header()?)
             .header("anthropic-version", API_VERSION)
             .header("content-type", "application/json")
-            .body(self.body(anfrage).to_string())
+            .body(self.body_mit_aufwand(anfrage, aufwand).to_string())
             .send()
             .await
             .map_err(netzfehler)?;
@@ -579,7 +598,16 @@ impl Transport for Client {
         anfrage: &Anfrage,
         text: &mut (dyn FnMut(&str) + Send),
     ) -> impl Future<Output = Result<Antwort, HttpFehler>> + Send {
-        self.senden(anfrage, text)
+        self.senden_mit_aufwand(anfrage, None, text)
+    }
+
+    fn sende_mit_aufwand(
+        &self,
+        anfrage: &Anfrage,
+        aufwand: Option<&str>,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Antwort, HttpFehler>> + Send {
+        self.senden_mit_aufwand(anfrage, aufwand, text)
     }
 }
 

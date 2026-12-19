@@ -7,7 +7,10 @@
 //! them from the logged tokens when read. Format: `docs/format/agent.md`.
 
 pub mod ace;
+pub mod aufwand;
 pub mod kacheln;
+
+pub use aufwand::{klassifiziere_aufwand, klassifiziere_zug, teile_cache_prefix, Aufwand};
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -20,7 +23,7 @@ use lern_core::ki::{self, Verbrauch};
 pub use lern_core::korrektur::{bild_anhaenge_pruefen, BildAnhang, Foto, MAX_BILD_ANHAENGE};
 use lern_core::log::{self, Event};
 use lern_core::{Id, Vault};
-use lern_ki_http::{bezahlt, budget_stopp, gesagt, Anbieter, HttpFehler, TutorFehler};
+use lern_ki_http::{bezahlt_mit_aufwand, budget_stopp, gesagt, Anbieter, HttpFehler, TutorFehler};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -585,6 +588,8 @@ where
     } else {
         eingabe.trim()
     };
+    let aufwand = aufwand::klassifiziere_zug(eingabe, !bilder.is_empty());
+    let (system_stabil, ansicht) = aufwand::teile_cache_prefix(system);
     let mut eingabe = Nachricht::nutzer(nutzer_text);
     for b in bilder {
         eingabe.teile.push(Teil::Bild {
@@ -592,8 +597,12 @@ where
             daten: b.daten.clone(),
         });
     }
-    // Save first: if this fails, no model runs.
+    // Save first: if this fails, no model runs. Transient view context stays out of the log so
+    // earlier turns never carry stale view snapshots or pollute the cached history prefix.
     let nachricht = schreibe_nachricht(vault, sitzung, &eingabe)?;
+    if let Some(a) = ansicht {
+        eingabe.teile.push(Teil::Text(a));
+    }
     s.nachrichten.push(eingabe);
     let nachrichten = ordne(s.nachrichten);
 
@@ -635,7 +644,7 @@ where
     }
 
     let mut bitte = Bitte {
-        system: system.to_string(),
+        system: system_stabil.to_string(),
         nachrichten,
         werkzeuge: registry.werkzeuge(),
         wahl: Wahl::Auto,
@@ -672,13 +681,14 @@ where
             gesamt.push_str(d);
             text(d);
         };
-        let antwort = bezahlt(
+        let antwort = bezahlt_mit_aufwand(
             &anbieter,
             vault,
             ZWECK,
             prompt_version,
             Some(sitzung),
             &bitte,
+            Some(aufwand.as_str()),
             &mut stueck,
             &mut warnungen,
         )

@@ -470,16 +470,11 @@ async fn the_budget_is_checked_before_every_round() {
         let a = Attrappe::neu(vec![wort("nur messen")]);
         frage(&a, &v, "Los").await.0.unwrap();
         let x = a.anfragen().remove(0);
-        // The system text carries the section „Redemenge“, whose last sentence is longer in about
-        // one turn in twelve (the die of `redemenge::witz_erlaubt` rolls on the clock). The
-        // request measured here and the one the test sends can differ in that sentence; counting
-        // the longer one in both makes this the real upper bound, not a number that fails for a
-        // dice roll (FT1: 8 of 60 runs).
-        let witz_mehr = {
-            let r = lern_core::redemenge::Redemenge::default();
-            ki::schaetze_tokens(&r.abschnitt(true))
-                .saturating_sub(ki::schaetze_tokens(&r.abschnitt(false)))
-        };
+        // The one-turn joke roll (~1 in 8, `redemenge::witz_erlaubt`) now rides behind the cached
+        // `system` prefix as a short user message part instead of changing `system`. Reserve an
+        // upper bound for that JSON-framed hint so the request measured here and the one the test
+        // sends cannot diverge on a dice roll (FT1: 8 of 60 runs).
+        let witz_mehr = 110;
         let tokens = ki::schaetze_tokens(&x.system)
             + witz_mehr
             + ki::schaetze_tokens(&Value::from(x.messages).to_string())
@@ -847,7 +842,7 @@ async fn a_free_turn_with_a_picture_attaches_it_to_the_last_user_message() {
         "earlier messages stay text only"
     );
     let letzte = anfrage.messages[2]["content"].as_array().unwrap();
-    assert_eq!(letzte.len(), 3);
+    assert!(letzte.len() == 3 || letzte.len() == 4, "{letzte:?}");
     assert_eq!(letzte[0], json!({"type": "text", "text": "Stimmt das?"}));
     assert_eq!(
         letzte[1],
@@ -860,6 +855,10 @@ async fn a_free_turn_with_a_picture_attaches_it_to_the_last_user_message() {
         .as_str()
         .unwrap()
         .contains("Stift des Nutzers"));
+    // About 1 in 8 turns appends the per-turn joke override behind the cached prefix.
+    if let Some(witz) = letzte.get(3) {
+        assert!(witz["text"].as_str().unwrap().contains("kleinen Witz"));
+    }
 }
 
 /// Z4-K, item 2 (Z-E6): `gespraech` omits tool calls from earlier turns; when `verlauf` is
@@ -906,6 +905,40 @@ async fn api_turn_with_history_notes_that_earlier_tool_calls_are_omitted() {
         sys.contains("Hinweis zum Chatverlauf") && sys.contains("widerrufe"),
         "{sys}"
     );
+}
+
+#[tokio::test]
+async fn frei_system_prefix_is_deterministic_without_clock_jitter() {
+    let (_d, v) = beispiel();
+    let wahl = skills::waehle(FREI);
+    let jetzt = DateTime::parse_from_rfc3339("2026-11-21T10:00:00+01:00").unwrap();
+    let erwartet_redemenge = lern_core::redemenge::lies(&v).abschnitt(false);
+    let mut vorher = None;
+    for i in 0..40 {
+        let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt).unwrap();
+        let a = Attrappe::neu(vec![wort("Ok.")]);
+        let mut still = |_: &str| {};
+        frei_zug(
+            &a,
+            &v,
+            &mut k,
+            &wahl,
+            &format!("Ansicht {i}"),
+            &[],
+            "Erklär mir Beugung",
+            None,
+            &mut still,
+        )
+        .await
+        .unwrap();
+        let sys = a.anfragen()[0].system.clone();
+        assert!(sys.contains(&erwartet_redemenge), "{sys}");
+        assert!(!sys.contains("kleinen Witz"), "{sys}");
+        if let Some(prev) = &vorher {
+            assert_eq!(&sys, prev, "system prefix changed on iteration {i}");
+        }
+        vorher = Some(sys);
+    }
 }
 
 /// #2028: the changing view is attached once to the turn's question message in `frei_zug`, so
