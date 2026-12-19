@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../design/Dialog";
 import { lies, schreib } from "../einstellungen/speicher";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
-import { MARKER_WORT, uhr, vorlesungAufnahme, type MarkerWas } from "./aufnahme";
+import { MARKER_WORT, uhr, vorlesungAufnahme, type MarkerWas, type PcTonStand } from "./aufnahme";
 import "./vorlesung.css";
 
 /** Set once he has read the notice about the lecturer's consent; it never comes again (VL5). */
@@ -29,7 +29,8 @@ export function VorlesungAufnehmen({
   const [offen, setOffen] = useState(false);
   const [gelesen, setGelesen] = useState(() => lies(EINVERSTAENDNIS_KEY) === "ja");
   const [titel, setTitel] = useState<string | null>(null);
-  const [quelle, setQuelle] = useState<"mikro" | "datei">("mikro");
+  const [quelle, setQuelle] = useState<"mikro" | "pc" | "datei">("mikro");
+  const [pcTon, setPcTon] = useState<PcTonStand | null>(null);
   const [startet, setStartet] = useState(false);
 
   useEffect(() => {
@@ -37,14 +38,24 @@ export function VorlesungAufnehmen({
     let da = true;
     setTitel(null);
     setQuelle("mikro");
+    setPcTon(null);
     vorlesungAufnahme.vorschlag(fach).then(
       (t) => da && setTitel(t),
       () => {},
     );
+    vorlesungAufnahme.pcTonStand().then((s) => da && setPcTon(s));
     return () => {
       da = false;
     };
   }, [offen, fach]);
+
+  const pcVerfuegbar = pcTon?.verfuegbar === true;
+  const pcHinweis =
+    pcTon === null
+      ? "Wird geprüft …"
+      : pcTon.verfuegbar
+        ? "Moodle, Browser"
+        : pcTon.grund || "PC-Ton ist auf diesem System nicht verfügbar.";
 
   async function starte() {
     if (quelle === "datei" && onDatei) {
@@ -53,7 +64,7 @@ export function VorlesungAufnehmen({
       return;
     }
     setStartet(true);
-    await vorlesungAufnahme.start(fach);
+    await vorlesungAufnahme.start(fach, quelle === "pc" ? "pc" : "mikro");
     setStartet(false);
     // A failure stands in the status bar; the window of the recording opens itself.
     setOffen(false);
@@ -102,12 +113,17 @@ export function VorlesungAufnehmen({
                 <span className="gedaempft klein">im Hörsaal</span>
               </span>
             </label>
-            {/* PC-Ton follows with its own card; Datei opens the existing file picker when wired. */}
-            <label className="vl-quelle" aria-disabled="true">
-              <input type="radio" name="vl-quelle" disabled />
+            <label className="vl-quelle" aria-disabled={!pcVerfuegbar || undefined}>
+              <input
+                type="radio"
+                name="vl-quelle"
+                disabled={!pcVerfuegbar}
+                checked={quelle === "pc"}
+                onChange={() => pcVerfuegbar && setQuelle("pc")}
+              />
               <span>
                 <b>PC-Ton</b>
-                <span className="gedaempft klein">Moodle, Browser · kommt noch</span>
+                <span className="gedaempft klein">{pcHinweis}</span>
               </span>
             </label>
             <label className="vl-quelle" aria-disabled={!onDatei || undefined}>
@@ -124,6 +140,11 @@ export function VorlesungAufnehmen({
               </span>
             </label>
           </fieldset>
+          {quelle === "pc" && (
+            <p className="gedaempft klein vl-hinweis" role="note" data-testid="vl-pc-hinweis">
+              Hinweis: Bei PC-Ton läuft alles mit, was der PC abspielt.
+            </p>
+          )}
           <div className="vl-fuss">
             <button type="button" onClick={() => setOffen(false)}>
               Abbrechen

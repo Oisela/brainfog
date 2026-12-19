@@ -142,6 +142,30 @@ fn pause_wird_nicht_aufgenommen_und_stopp_beendet() {
 }
 
 #[test]
+fn aufnehmen_fallbar_bricht_bei_quellenfehler_ab_ohne_umzubenennen() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Id::new();
+    let s = TonSchreiber::neu(dir.path(), id).unwrap();
+    let st = Steuerung::default();
+    let mut runde = 0;
+    let ergebnis = aufnehmen_fallbar(s, &st, Duration::ZERO, || {
+        runde += 1;
+        if runde == 1 {
+            Ok(ton(0, RATE as usize))
+        } else {
+            Err(crate::Error::Rejected("Quelle abgebrochen".into()))
+        }
+    });
+    assert!(ergebnis
+        .unwrap_err()
+        .to_string()
+        .contains("Quelle abgebrochen"));
+    assert_eq!(st.sekunden(), 1);
+    assert!(teil_pfad(dir.path(), id).exists());
+    assert!(!fertig_pfad(dir.path(), id).exists());
+}
+
+#[test]
 fn leser_gibt_den_ton_in_fenstern_zurueck() {
     let dir = tempfile::tempdir().unwrap();
     let id = Id::new();

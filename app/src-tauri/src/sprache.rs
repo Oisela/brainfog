@@ -79,6 +79,10 @@ pub trait Aufnahme: Send {
     fn beende(self: Box<Self>) -> Aufgenommen;
     /// What came in since the last call, while the recording goes on (the live mode, 0.6.5).
     fn nimm(&mut self) -> Aufgenommen;
+    /// If the source ended on its own (e.g. an audio helper crashed or hit EOF), says why.
+    fn fehler(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Where speech recognition runs on this device: locally, via ElevenLabs Scribe, or Gemini Transcribe.

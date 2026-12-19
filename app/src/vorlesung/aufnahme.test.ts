@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bauVorlesungAufnahme, uhr, type AufnahmeStand, type Marker, type MarkerWas } from "./aufnahme";
+import { bauVorlesungAufnahme, uhr, type AufnahmeQuelle, type AufnahmeStand, type Marker, type MarkerWas, type PcTonStand } from "./aufnahme";
 
 const stand = (s: Partial<AufnahmeStand> = {}): AufnahmeStand => ({
   id: "01M6", titel: "VO 03 · 07.12.", sekunden: 0, pausiert: false, abgebrochen: false, ...s,
@@ -8,7 +8,8 @@ const stand = (s: Partial<AufnahmeStand> = {}): AufnahmeStand => ({
 function api() {
   const a = {
     sek: 0,
-    start: vi.fn(async (_fach: string) => stand()),
+    start: vi.fn(async (_fach: string, _quelle?: AufnahmeQuelle) => stand()),
+    pcTonStand: vi.fn(async (): Promise<PcTonStand> => ({ verfuegbar: true, grund: null })),
     stand: vi.fn(async (): Promise<AufnahmeStand | null> => stand({ sekunden: a.sek })),
     pause: vi.fn(async (an: boolean) => stand({ sekunden: a.sek, pausiert: an })),
     stopp: vi.fn(async (): Promise<{ id: string } | null> => ({ id: "01M6" })),
@@ -36,7 +37,7 @@ describe("vorlesungAufnahme", () => {
     const nach = vi.fn();
     const v = bauVorlesungAufnahme(a, 1000, nach);
     await v.start("F1");
-    expect(a.start).toHaveBeenCalledWith("F1");
+    expect(a.start).toHaveBeenCalledWith("F1", "mikro");
     a.sek = 2;
     await vi.advanceTimersByTimeAsync(1000);
     expect(v.zustand().stand?.sekunden).toBe(2);
@@ -123,5 +124,19 @@ describe("vorlesungAufnahme", () => {
     const calls = a.stand.mock.calls.length;
     await vi.advanceTimersByTimeAsync(3000);
     expect(a.stand.mock.calls.length).toBe(calls);
+  });
+
+  it("VL7: starts with PC-Ton and falls back cleanly when availability check fails", async () => {
+    const a = api();
+    const v = bauVorlesungAufnahme(a, 1000, vi.fn());
+    expect(await v.pcTonStand()).toEqual({ verfuegbar: true, grund: null });
+    await v.start("F1", "pc");
+    expect(a.start).toHaveBeenCalledWith("F1", "pc");
+    expect(v.zustand().fenster).toBe(true);
+
+    a.pcTonStand.mockRejectedValueOnce(new Error("no tauri"));
+    const stand = await v.pcTonStand();
+    expect(stand.verfuegbar).toBe(false);
+    expect(stand.grund).toBeTruthy();
   });
 });

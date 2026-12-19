@@ -7,6 +7,14 @@ import { gemerkterTextWeg, vorlesungText } from "./text";
  * reload of the window: `pruefe` asks the shell what runs and what a crash left behind.
  */
 
+export type AufnahmeQuelle = "mikro" | "pc";
+
+export interface PcTonStand {
+  verfuegbar: boolean;
+  /** One-sentence reason when `verfuegbar` is false. */
+  grund: string | null;
+}
+
 export interface AufnahmeStand {
   id: string;
   titel: string;
@@ -43,7 +51,8 @@ export interface Marker {
 }
 
 export interface VorlesungApi {
-  start(fach: string): Promise<AufnahmeStand>;
+  start(fach: string, quelle?: AufnahmeQuelle): Promise<AufnahmeStand>;
+  pcTonStand(): Promise<PcTonStand>;
   stand(): Promise<AufnahmeStand | null>;
   pause(an: boolean): Promise<AufnahmeStand>;
   /** Gives the lecture: its ID starts the text. */
@@ -56,7 +65,8 @@ export interface VorlesungApi {
 }
 
 export const tauriVorlesungApi: VorlesungApi = {
-  start: (fach) => invoke("vorlesung_aufnahme_start", { fach }),
+  start: (fach, quelle = "mikro") => invoke("vorlesung_aufnahme_start", { fach, quelle }),
+  pcTonStand: () => invoke("vorlesung_pc_ton_stand"),
   stand: () => invoke("vorlesung_aufnahme_stand"),
   pause: (an) => invoke("vorlesung_aufnahme_pause", { an }),
   stopp: () => invoke("vorlesung_aufnahme_stopp"),
@@ -146,16 +156,21 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
         /* no shell: nothing records */
       }
     },
-    async start(fach: string) {
+    async start(fach: string, quelle: AufnahmeQuelle = "mikro") {
       const g = ++gen;
       try {
         setze({ meldung: null, marker: [] });
-        mitStand(await api.start(fach), g);
+        mitStand(await api.start(fach, quelle), g);
         if (g === gen) setze({ fenster: true });
       } catch (e) {
         setze({ meldung: text(e) });
       }
     },
+    pcTonStand: (): Promise<PcTonStand> =>
+      api.pcTonStand().catch(() => ({
+        verfuegbar: false,
+        grund: "PC-Ton konnte auf diesem System nicht geprüft werden.",
+      })),
     async pause(an: boolean) {
       const g = gen;
       try {

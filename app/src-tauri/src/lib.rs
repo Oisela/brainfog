@@ -2439,6 +2439,7 @@ pub fn run() {
             sprache::sprache_stopp,
             sprache::sprache_abbruch,
             vorlesung_aufnahme::vorlesung_aufnahme_start,
+            vorlesung_aufnahme::vorlesung_pc_ton_stand,
             vorlesung_aufnahme::vorlesung_aufnahme_stand,
             vorlesung_aufnahme::vorlesung_aufnahme_pause,
             vorlesung_aufnahme::vorlesung_aufnahme_stopp,

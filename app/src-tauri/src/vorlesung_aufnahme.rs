@@ -110,7 +110,70 @@ pub fn beim_start(app: &tauri::AppHandle) {
     }
 }
 
-/// Starts recording a lecture of `fach` from the microphone.
+/// Whether system audio ("PC-Ton") can be recorded on this machine.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PcTonStand {
+    pub verfuegbar: bool,
+    pub grund: Option<String>,
+}
+
+/// Accepts microphone or system audio for live recording; files go through the file import.
+pub fn pruefe_aufnahme_quelle(
+    quelle: Option<vorlesung::Quelle>,
+) -> Result<vorlesung::Quelle, String> {
+    match quelle.unwrap_or(vorlesung::Quelle::Mikro) {
+        q @ (vorlesung::Quelle::Mikro | vorlesung::Quelle::Pc) => Ok(q),
+        vorlesung::Quelle::Datei => Err("Dateien werden über den Datei-Import hinzugefügt.".into()),
+    }
+}
+
+#[cfg(feature = "sprache")]
+pub fn pc_ton_stand_lesen() -> PcTonStand {
+    let s = crate::mikrofon::pc_ton_stand();
+    PcTonStand {
+        verfuegbar: s.verfuegbar,
+        grund: s.grund,
+    }
+}
+
+#[cfg(feature = "sprache")]
+#[tauri::command]
+pub async fn vorlesung_pc_ton_stand() -> Result<PcTonStand, String> {
+    tauri::async_runtime::spawn_blocking(pc_ton_stand_lesen)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(feature = "sprache"))]
+#[tauri::command]
+pub async fn vorlesung_pc_ton_stand() -> Result<PcTonStand, String> {
+    Ok(PcTonStand {
+        verfuegbar: false,
+        grund: Some(crate::sprache::NICHT_EINGEBAUT.to_string()),
+    })
+}
+
+#[cfg(feature = "sprache")]
+fn starte_aufnahme_faden(
+    mut aufnahme: Box<dyn crate::sprache::Aufnahme>,
+    schreiber: ton::TonSchreiber,
+    steuerung: Arc<ton::Steuerung>,
+) -> JoinHandle<Ergebnis> {
+    std::thread::spawn(move || {
+        ton::aufnehmen_fallbar(schreiber, &steuerung, TAKT, || {
+            let a = aufnahme.nimm();
+            if !a.mono.is_empty() {
+                return Ok(lern_sprache::audio::auf_16k(&a.mono, a.rate));
+            }
+            if let Some(e) = aufnahme.fehler() {
+                return Err(lern_core::Error::Rejected(e));
+            }
+            Ok(Vec::new())
+        })
+    })
+}
+
+/// Starts recording a lecture of `fach` from the microphone or system audio ("PC-Ton").
 #[cfg(feature = "sprache")]
 #[tauri::command]
 pub async fn vorlesung_aufnahme_start(
@@ -119,29 +182,35 @@ pub async fn vorlesung_aufnahme_start(
     sprache: State<'_, crate::sprache::SpracheState>,
     state: State<'_, VorlesungState>,
     fach: String,
+    quelle: Option<vorlesung::Quelle>,
 ) -> Result<AufnahmeStand, String> {
+    let quelle = pruefe_aufnahme_quelle(quelle)?;
     let vault = aktueller_vault(&app_state)?;
     let ordner = ton_ordner(&app)?;
+    if !matches!(*sperre(&state.laufend), AufnahmeSlot::Frei) {
+        return Err("Es läuft schon eine Vorlesungsaufnahme.".into());
+    }
+    // Open the audio source first: if it fails, nothing is left in the vault.
+    // PC-Ton spawns external checks (pactl/parec) and verifies startup, so run it off the async thread.
+    let aufnahme = match quelle {
+        vorlesung::Quelle::Mikro => sprache.mikrofon.starte()?,
+        vorlesung::Quelle::Pc => {
+            tauri::async_runtime::spawn_blocking(crate::mikrofon::pc_ton_starte)
+                .await
+                .map_err(|e| e.to_string())??
+        }
+        vorlesung::Quelle::Datei => unreachable!("checked by pruefe_aufnahme_quelle"),
+    };
     let mut laufend = sperre(&state.laufend);
     if !matches!(*laufend, AufnahmeSlot::Frei) {
         return Err("Es läuft schon eine Vorlesungsaufnahme.".into());
     }
-    // The microphone first: if it fails, nothing is left in the vault.
-    let mut aufnahme = sprache.mikrofon.starte()?;
     let heute = chrono::Local::now().date_naive();
-    let v = vorlesung::aufnahme_beginnen(&vault, &fach, vorlesung::Quelle::Mikro, heute)
-        .map_err(|e| e.to_string())?;
+    let v =
+        vorlesung::aufnahme_beginnen(&vault, &fach, quelle, heute).map_err(|e| e.to_string())?;
     let schreiber = ton::TonSchreiber::neu(&ordner, v.id).map_err(|e| e.to_string())?;
     let steuerung = Arc::new(ton::Steuerung::default());
-    let faden = std::thread::spawn({
-        let steuerung = Arc::clone(&steuerung);
-        move || {
-            ton::aufnehmen(schreiber, &steuerung, TAKT, || {
-                let a = aufnahme.nimm();
-                lern_sprache::audio::auf_16k(&a.mono, a.rate)
-            })
-        }
-    });
+    let faden = starte_aufnahme_faden(aufnahme, schreiber, Arc::clone(&steuerung));
     let l = Laufend {
         vorlesung: v,
         steuerung,
@@ -154,7 +223,10 @@ pub async fn vorlesung_aufnahme_start(
 
 #[cfg(not(feature = "sprache"))]
 #[tauri::command]
-pub async fn vorlesung_aufnahme_start(_fach: String) -> Result<AufnahmeStand, String> {
+pub async fn vorlesung_aufnahme_start(
+    _fach: String,
+    _quelle: Option<vorlesung::Quelle>,
+) -> Result<AufnahmeStand, String> {
     Err(crate::sprache::NICHT_EINGEBAUT.to_string())
 }
 
@@ -327,5 +399,77 @@ mod tests {
         std::fs::write(&neu, b"x").unwrap();
         aufraeumen_in(daten.path(), jetzt).unwrap();
         assert!(!alt.exists() && neu.exists());
+    }
+
+    #[test]
+    fn aufnahme_quelle_laesst_nur_mikro_und_pc_zu() {
+        assert_eq!(
+            pruefe_aufnahme_quelle(None).unwrap(),
+            vorlesung::Quelle::Mikro
+        );
+        assert_eq!(
+            pruefe_aufnahme_quelle(Some(vorlesung::Quelle::Mikro)).unwrap(),
+            vorlesung::Quelle::Mikro
+        );
+        assert_eq!(
+            pruefe_aufnahme_quelle(Some(vorlesung::Quelle::Pc)).unwrap(),
+            vorlesung::Quelle::Pc
+        );
+        assert!(pruefe_aufnahme_quelle(Some(vorlesung::Quelle::Datei)).is_err());
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn pc_ton_stand_meldet_grund_wenn_nicht_verfuegbar() {
+        let stand = pc_ton_stand_lesen();
+        if !stand.verfuegbar {
+            let grund = stand.grund.expect("Grund fehlt");
+            assert!(!grund.trim().is_empty());
+        } else {
+            assert!(stand.grund.is_none());
+        }
+    }
+
+    #[cfg(feature = "sprache")]
+    #[test]
+    fn aufnahme_faden_meldet_eof_fehler_nach_letzten_proben() {
+        struct EofAufnahme {
+            geliefert: bool,
+        }
+        impl crate::sprache::Aufnahme for EofAufnahme {
+            fn beende(self: Box<Self>) -> crate::sprache::Aufgenommen {
+                crate::sprache::Aufgenommen {
+                    mono: Vec::new(),
+                    rate: 16_000,
+                }
+            }
+            fn nimm(&mut self) -> crate::sprache::Aufgenommen {
+                let mono = if self.geliefert {
+                    Vec::new()
+                } else {
+                    self.geliefert = true;
+                    vec![0.1; 16_000]
+                };
+                crate::sprache::Aufgenommen { mono, rate: 16_000 }
+            }
+            fn fehler(&self) -> Option<String> {
+                self.geliefert
+                    .then(|| "PC-Ton wurde unerwartet beendet: pipe kaputt".to_string())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let id = Id::new();
+        let schreiber = ton::TonSchreiber::neu(dir.path(), id).unwrap();
+        let steuerung = Arc::new(ton::Steuerung::default());
+        let faden = starte_aufnahme_faden(
+            Box::new(EofAufnahme { geliefert: false }),
+            schreiber,
+            Arc::clone(&steuerung),
+        );
+        let err = faden.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("pipe kaputt"), "{err}");
+        assert_eq!(steuerung.sekunden(), 1);
+        assert!(ton::teil_pfad(dir.path(), id).exists());
+        assert!(!ton::fertig_pfad(dir.path(), id).exists());
     }
 }

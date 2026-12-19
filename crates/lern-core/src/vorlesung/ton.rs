@@ -206,13 +206,23 @@ impl Steuerung {
 /// so nothing piles up and the pause is not recorded later. Gives what [`TonSchreiber::beende`]
 /// gives.
 pub fn aufnehmen(
-    mut schreiber: TonSchreiber,
+    schreiber: TonSchreiber,
     steuerung: &Steuerung,
     takt: Duration,
     mut nimm: impl FnMut() -> Vec<f32>,
 ) -> Result<(PathBuf, u32)> {
+    aufnehmen_fallbar(schreiber, steuerung, takt, || Ok(nimm()))
+}
+
+/// Like [`aufnehmen`], but aborts with an error without finishing the file when `nimm` fails.
+pub fn aufnehmen_fallbar(
+    mut schreiber: TonSchreiber,
+    steuerung: &Steuerung,
+    takt: Duration,
+    mut nimm: impl FnMut() -> Result<Vec<f32>>,
+) -> Result<(PathBuf, u32)> {
     loop {
-        let proben = nimm();
+        let proben = nimm()?;
         // Read after taking: what came in up to the stop is the end of the lecture.
         let ende = steuerung.stopp.load(Ordering::Relaxed);
         if !steuerung.pausiert() {
