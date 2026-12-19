@@ -166,6 +166,7 @@ pub fn mcp_konfig(
     auftrag: &str,
     seit_ms: Option<i64>,
     ohne_buehne: bool,
+    kein_zeige_pdf: bool,
 ) -> String {
     let mut args: Vec<String> = vec![
         "--vault".into(),
@@ -188,6 +189,8 @@ pub fn mcp_konfig(
     }
     if ohne_buehne {
         args.push("--ohne-buehne".into());
+    } else if kein_zeige_pdf {
+        args.push("--kein-zeige-pdf".into());
     }
     json!({"mcpServers": {SERVER: {
         "command": lern_mcp.to_string_lossy(),
@@ -880,6 +883,7 @@ pub async fn frage(
     kanal: Channel<TutorStueck>,
     beginn: Instant,
     zweck: crate::tutor_frei::Zweck,
+    kein_zeige_pdf: bool,
 ) -> Result<FreiErgebnis, String> {
     let bauen = zweck == crate::tutor_frei::Zweck::Bauen;
     let ohne_buehne = zweck != crate::tutor_frei::Zweck::Gespraech;
@@ -912,6 +916,7 @@ pub async fn frage(
             auftrag,
             Some(seit.timestamp_millis()),
             ohne_buehne,
+            kein_zeige_pdf,
         ),
         wahl,
         &kontext,
@@ -1693,6 +1698,7 @@ mod tests {
             "Danke, passt.",
             None,
             false,
+            false,
         );
         let v: Value = serde_json::from_str(&mcp).unwrap();
         assert_eq!(v["mcpServers"]["lern"]["command"], "/opt/lern-mcp");
@@ -1701,6 +1707,20 @@ mod tests {
             v["mcpServers"]["lern"]["args"],
             json!(["--vault", "/v ault", "--rolle", "tutor"])
         );
+        // Active whiteboard without explicit PDF request passes `--kein-zeige-pdf`.
+        let brett_mcp = mcp_konfig(
+            &PathBuf::from("/opt/lern-mcp"),
+            &PathBuf::from("/v"),
+            "wie würdest du diese Hausaufgabe aufbauen?",
+            None,
+            false,
+            true,
+        );
+        let vb: Value = serde_json::from_str(&brett_mcp).unwrap();
+        assert_eq!(
+            vb["mcpServers"]["lern"]["args"],
+            json!(["--vault", "/v", "--rolle", "tutor", "--kein-zeige-pdf"])
+        );
         // The kind of his question goes to the role, which holds it for the first block (#566),
         // and how exact it asks for (Z1d-K, review finding 6).
         let mit = mcp_konfig(
@@ -1708,6 +1728,7 @@ mod tests {
             &PathBuf::from("/v"),
             "Was ist der Unterschied zwischen Spin und Bahndrehimpuls, kurz?",
             Some(1_700_000_000_000),
+            true,
             true,
         );
         let v: Value = serde_json::from_str(&mit).unwrap();

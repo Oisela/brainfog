@@ -59,6 +59,9 @@ struct Cli {
     /// Keine Bühnen-Werkzeuge und kein automatisches Öffnen von PDFs bei der Suche (nur mit `--rolle`)
     #[arg(long, requires = "rolle")]
     ohne_buehne: bool,
+    /// Kein `zeige_pdf` und kein automatisches Öffnen von PDFs bei der Suche (nur mit `--rolle`)
+    #[arg(long, requires = "rolle")]
+    kein_zeige_pdf: bool,
 }
 
 fn main() -> ExitCode {
@@ -86,6 +89,7 @@ fn main() -> ExitCode {
                 genauigkeit: cli.genauigkeit,
                 seit_ms: cli.seit,
                 ohne_buehne: cli.ohne_buehne,
+                kein_zeige_pdf: cli.kein_zeige_pdf,
                 ..Runde::default()
             },
         ),

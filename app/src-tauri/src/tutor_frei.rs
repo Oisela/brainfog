@@ -44,6 +44,21 @@ const MAX_KARTE_LISTE: usize = 12;
 /// The newest elements of the open board that go along with each question.
 // shortcut: the last few elements stand for the last blocks; upgrade if blocks get long.
 const BRETT_ZULETZT: usize = 8;
+/// Maximum image tiles attached as Vision inputs from the open whiteboard (#2453).
+const MAX_BRETT_BILDER: usize = 3;
+/// Maximum raw bytes per attached whiteboard image tile (matches `bruecke::MAX_BILD`).
+const MAX_BRETT_BILD_BYTES: usize = lern_core::bruecke::MAX_BILD;
+/// Total raw byte budget across all attached whiteboard image tiles so payloads stay fast.
+const MAX_BRETT_BILDER_GESAMT_BYTES: usize = 3 * 1024 * 1024;
+/// Maximum content tiles (`notiz`, `pdf`, `ausschnitt`) preloaded into the first turn (#2452).
+const MAX_BRETT_KONTEXT_KACHELN: usize = 6;
+/// Maximum characters preloaded per note tile.
+const MAX_KACHEL_TEXT_ZEICHEN: usize = 3_000;
+/// Maximum pages and characters preloaded per PDF tile (targeted excerpt, not the whole file).
+const MAX_KACHEL_PDF_SEITEN: usize = 3;
+const MAX_KACHEL_PDF_ZEICHEN: usize = 4_000;
+/// Total character budget across all preloaded tile contents on the open whiteboard.
+const MAX_BRETT_KONTEXT_ZEICHEN: usize = 10_000;
 
 /// Unsent pen strokes of the open whiteboard (0.6, A7).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -112,20 +127,823 @@ fn stift_foto(k: &FreiKontext) -> Result<Option<korrektur::Foto>, String> {
         .transpose()
 }
 
+fn foto_roh_bytes(f: &korrektur::Foto) -> usize {
+    let mut zeichen = 0usize;
+    let mut pad = 0usize;
+    for b in f.daten.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        zeichen += 1;
+        if b == b'=' {
+            pad += 1;
+        }
+    }
+    (zeichen / 4).saturating_mul(3).saturating_sub(pad.min(2))
+}
+
 /// On „schau“ the picture he pasted last onto the open board, picked and logged by the core
 /// (0.8.21, T1b). Unsent strokes go first: they are what he just wrote. A picture that cannot be
 /// read leaves the question as it is.
+fn schau_foto_mit_pfad(
+    vault: &Vault,
+    k: &FreiKontext,
+    frage: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Option<(String, korrektur::Foto)> {
+    let brett = &k.brett.as_ref()?.id;
+    let datei = bretter::schau::bild(vault, brett, frage, jetzt).ok()??;
+    let rel = datei
+        .strip_prefix(vault.root())
+        .ok()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let bytes = std::fs::read(&datei).ok()?;
+    let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
+    Some((rel, korrektur::foto_pruefen(&b64).ok()?))
+}
+
+#[cfg(test)]
 fn schau_foto(
     vault: &Vault,
     k: &FreiKontext,
     frage: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> Option<korrektur::Foto> {
-    let brett = &k.brett.as_ref()?.id;
-    let datei = bretter::schau::bild(vault, brett, frage, jetzt).ok()??;
-    let bytes = std::fs::read(datei).ok()?;
-    let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
-    korrektur::foto_pruefen(&b64).ok()
+    schau_foto_mit_pfad(vault, k, frage, jetzt).map(|(_, f)| f)
+}
+
+fn brett_bild_pruefen(
+    vault: &Vault,
+    pfad: &str,
+    mit_foto: bool,
+) -> Result<(Option<korrektur::Foto>, usize), &'static str> {
+    let Ok(datei) = lern_core::sync_v2::manifest::lokalen_pfad_pruefen(vault.root(), pfad) else {
+        return Err("ungültiger Pfad");
+    };
+    let Ok(meta) = std::fs::symlink_metadata(&datei) else {
+        return Err("Datei fehlt");
+    };
+    if !meta.file_type().is_file() {
+        return Err("keine reguläre Datei");
+    }
+    let groesse = usize::try_from(meta.len()).unwrap_or(usize::MAX);
+    if groesse > MAX_BRETT_BILD_BYTES {
+        return Err("Datei größer als 2 MB");
+    }
+    let Ok(bytes) = std::fs::read(&datei) else {
+        return Err("nicht lesbar");
+    };
+    if bytes.len() > MAX_BRETT_BILD_BYTES {
+        return Err("Datei größer als 2 MB");
+    }
+    let (endung, medientyp) = match bytes.as_slice() {
+        [0xFF, 0xD8, ..] => ("jpg", "image/jpeg"),
+        [0x89, b'P', b'N', b'G', ..] => ("png", "image/png"),
+        [b'R', b'I', b'F', b'F', ..] => ("webp", "image/webp"),
+        _ => return Err("Format kein PNG/JPEG/WebP"),
+    };
+    if lern_core::bruecke::pruefe_bild(&format!("foto.{endung}"), &bytes).is_err() {
+        return Err("Format kein PNG/JPEG/WebP");
+    }
+    let foto = mit_foto.then(|| korrektur::Foto {
+        medientyp: medientyp.to_string(),
+        daten: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
+    });
+    Ok((foto, bytes.len()))
+}
+
+type BrettBildStatus = std::collections::HashMap<String, Result<usize, &'static str>>;
+
+/// Evaluates image tiles on `st` in priority order (newest user-pasted images first, then other
+/// image tiles newest first), respecting count, size, deduplication, and path safety limits
+/// (#2453). `schon` accounts for an image already attached by `schau_foto` (`(path, 1-based nr)`);
+/// `bild_offset` and `schon_bytes` account for all images already in `bilder` (pasted screenshots,
+/// unsent pen strokes, or `schau_foto`). Returns attached `(path, Foto)` pairs (when `mit_foto`)
+/// and per-tile status (`Ok(1-based nr)` or `Err(why)`).
+fn brett_bilder_aus_stand(
+    vault: &Vault,
+    st: &bretter::BrettStand,
+    schon: Option<(&str, usize)>,
+    bild_offset: usize,
+    schon_bytes: usize,
+    max_anhaenge: usize,
+    mit_foto: bool,
+) -> (Vec<(String, korrektur::Foto)>, BrettBildStatus) {
+    let mut kandidaten: Vec<&bretter::Liegend> = st
+        .elemente
+        .iter()
+        .rev()
+        .filter(|l| {
+            l.wer == bretter::Wer::Ich
+                && l.element.get("art").and_then(serde_json::Value::as_str) == Some("bild")
+        })
+        .collect();
+    kandidaten.extend(st.elemente.iter().rev().filter(|l| {
+        l.wer != bretter::Wer::Ich
+            && l.element.get("art").and_then(serde_json::Value::as_str) == Some("bild")
+    }));
+
+    let mut geladen = Vec::new();
+    let mut anzahl = 0usize;
+    let mut status = BrettBildStatus::new();
+    let mut gesehen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut gesamt_bytes = schon_bytes;
+    if let Some((pfad, nr)) = schon.filter(|(p, _)| !p.is_empty()) {
+        gesehen.insert(pfad.to_string(), nr);
+    }
+
+    for l in kandidaten {
+        let id = l
+            .element
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let Some(pfad) = l.element.get("pfad").and_then(serde_json::Value::as_str) else {
+            status.insert(id, Err("ohne Pfad"));
+            continue;
+        };
+        if let Some(&nr) = gesehen.get(pfad) {
+            status.insert(id, Ok(nr));
+            continue;
+        }
+        if bild_offset + anzahl >= max_anhaenge {
+            status.insert(id, Err("Anhang-Limit erreicht"));
+            continue;
+        }
+        match brett_bild_pruefen(vault, pfad, mit_foto) {
+            Ok((foto, bytes)) => {
+                if gesamt_bytes.saturating_add(bytes) > MAX_BRETT_BILDER_GESAMT_BYTES {
+                    status.insert(id, Err("Gesamtgrößen-Limit erreicht"));
+                    continue;
+                }
+                gesamt_bytes = gesamt_bytes.saturating_add(bytes);
+                anzahl += 1;
+                let nr = bild_offset + anzahl;
+                gesehen.insert(pfad.to_string(), nr);
+                if let Some(foto) = foto {
+                    geladen.push((pfad.to_string(), foto));
+                }
+                status.insert(id, Ok(nr));
+            }
+            Err(grund) => {
+                status.insert(id, Err(grund));
+            }
+        }
+    }
+    (geladen, status)
+}
+
+/// Loads Vision image attachments and per-tile status for all readable image tiles on the active
+/// whiteboard in one pass (#2453).
+fn brett_bilder_laden(
+    vault: &Vault,
+    k: &FreiKontext,
+    schon: Option<(&str, usize)>,
+    bild_offset: usize,
+    schon_bytes: usize,
+) -> (Vec<(String, korrektur::Foto)>, BrettBildStatus) {
+    let Some(b) = &k.brett else {
+        return (Vec::new(), BrettBildStatus::new());
+    };
+    let Ok(kopf) = bretter::fuer_tutor(vault, &b.id) else {
+        return (Vec::new(), BrettBildStatus::new());
+    };
+    let Ok(st) = bretter::lesen(vault, &kopf.id) else {
+        return (Vec::new(), BrettBildStatus::new());
+    };
+    brett_bilder_aus_stand(
+        vault,
+        &st,
+        schon,
+        bild_offset,
+        schon_bytes,
+        MAX_BRETT_BILDER,
+        true,
+    )
+}
+
+fn kuerze_text(text: &str, max: usize) -> (String, bool) {
+    let mut out: String = text.chars().take(max).collect();
+    let gekuerzt = text.chars().count() > max;
+    if gekuerzt {
+        out.push('…');
+    }
+    (out, gekuerzt)
+}
+
+/// Preloads visible note, PDF (targeted pages only), excerpt, and image tiles of the open
+/// whiteboard into the first-turn context (#2452, #2453) so the tutor can answer without
+/// sequential `brett_lesen` + `datei_lesen` + `zeige_pdf` loops. Respects folder `lesen`
+/// switches and held-back exams (`dateien::tutor::lesen`, `pdf::fund_in`, `pdftext::lesen`).
+fn brett_kachel_inhalte(
+    vault: &Vault,
+    st: &bretter::BrettStand,
+    vorgegeben_bild_status: Option<&BrettBildStatus>,
+    bild_offset: usize,
+    ohne_bilder: bool,
+) -> Option<String> {
+    use lern_core::dateien::tutor::{self as datei_tutor, Inhalt};
+    use serde_json::Value;
+
+    let inhalts_indizes: Vec<usize> = st
+        .elemente
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| {
+            matches!(
+                l.element.get("art").and_then(Value::as_str),
+                Some("notiz" | "pdf" | "ausschnitt")
+            )
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let hat_bilder = st
+        .elemente
+        .iter()
+        .any(|l| l.element.get("art").and_then(Value::as_str) == Some("bild"));
+    if inhalts_indizes.is_empty() && !hat_bilder {
+        return None;
+    }
+
+    let berechneter_status = if hat_bilder && vorgegeben_bild_status.is_none() && !ohne_bilder {
+        Some(brett_bilder_aus_stand(vault, st, None, bild_offset, 0, MAX_BRETT_BILDER, false).1)
+    } else {
+        None
+    };
+    let bild_status = vorgegeben_bild_status.or(berechneter_status.as_ref());
+
+    // Keep the newest content tiles if there are more than MAX_BRETT_KONTEXT_KACHELN.
+    let uebersprungen = inhalts_indizes
+        .len()
+        .saturating_sub(MAX_BRETT_KONTEXT_KACHELN);
+    let ausgewaehlt: std::collections::HashSet<usize> = inhalts_indizes
+        .iter()
+        .skip(uebersprungen)
+        .copied()
+        .collect();
+
+    // Lazily walk external PDF folders at most once across all PDF and excerpt tiles.
+    let mut pdf_bestand: Option<Vec<lern_core::pdf::Fund>> = None;
+    let mut bestand_geladen = false;
+    let mut finde_pdf = |quelle: &str| -> Option<lern_core::pdf::Fund> {
+        if !bestand_geladen {
+            if let Ok(Some(f)) = lern_core::pdf::fund_in(vault, quelle, &[]) {
+                return Some(f);
+            }
+            bestand_geladen = true;
+            pdf_bestand = lern_core::pdf::bestand(vault).ok();
+        }
+        let funde = pdf_bestand.as_deref().unwrap_or(&[]);
+        lern_core::pdf::fund_in(vault, quelle, funde).ok().flatten()
+    };
+
+    let mut eintraege = String::new();
+    let mut budget_genutzt = 0usize;
+    let mut vollstaendig = uebersprungen == 0;
+    let mut hat_bild_anhang = false;
+
+    for (idx, l) in st.elemente.iter().enumerate() {
+        let el = &l.element;
+        let art = el.get("art").and_then(Value::as_str).unwrap_or_default();
+        let id = el.get("id").and_then(Value::as_str).unwrap_or_default();
+        match art {
+            "notiz" if ausgewaehlt.contains(&idx) => {
+                let Some(ziel) = el.get("ziel").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Ok(datei_id) = ziel.parse::<Id>() else {
+                    continue;
+                };
+                let Ok(g) = datei_tutor::lesen(vault, datei_id) else {
+                    continue;
+                };
+                let Inhalt::Text { text, gekuerzt } = g.inhalt else {
+                    continue;
+                };
+                let pfad = g.fund.datei.pfad;
+                let getrimmt = text.trim();
+                if getrimmt.is_empty() {
+                    eintraege.push_str(&format!(
+                        "- Notiz-Kachel {id} ({pfad}, Kennung {ziel}): (leer)\n"
+                    ));
+                    continue;
+                }
+                let rest = MAX_BRETT_KONTEXT_ZEICHEN.saturating_sub(budget_genutzt);
+                if rest == 0 {
+                    vollstaendig = false;
+                    eintraege.push_str(&format!(
+                        "- Notiz-Kachel {id} ({pfad}, Kennung {ziel}): (Budget erschöpft — bei Bedarf still mit `datei_lesen` lesen)\n"
+                    ));
+                    continue;
+                }
+                let (auszug, abgeschnitten) =
+                    kuerze_text(getrimmt, MAX_KACHEL_TEXT_ZEICHEN.min(rest));
+                budget_genutzt += auszug.chars().count();
+                if abgeschnitten || gekuerzt {
+                    vollstaendig = false;
+                    eintraege.push_str(&format!(
+                        "- Notiz-Kachel {id} ({pfad}, Kennung {ziel}, Auszug — mehr still mit `datei_lesen`):\n{auszug}\n"
+                    ));
+                } else {
+                    eintraege.push_str(&format!(
+                        "- Notiz-Kachel {id} ({pfad}, Kennung {ziel}, vollständig):\n{auszug}\n"
+                    ));
+                }
+            }
+            "pdf" if ausgewaehlt.contains(&idx) => {
+                let Some(ziel) = el.get("ziel").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Ok(datei_id) = ziel.parse::<Id>() else {
+                    continue;
+                };
+                let Ok(g) = datei_tutor::lesen(vault, datei_id) else {
+                    continue;
+                };
+                let Inhalt::Pdf { pfad: platte } = g.inhalt else {
+                    continue;
+                };
+                let echt = |p: &std::path::Path| p.canonicalize().ok();
+                let Some(fund) =
+                    finde_pdf(&g.fund.datei.pfad).filter(|f| echt(&f.pfad) == echt(&platte))
+                else {
+                    vollstaendig = false;
+                    continue;
+                };
+                let ab = el
+                    .get("seite")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(1)
+                    .max(1);
+                let gelesen = match lern_core::pdftext::lesen(vault, &fund.quelle) {
+                    Ok(Some(t)) => Some(t),
+                    Ok(None) => {
+                        lern_core::pdftext::sofort(vault, &fund.quelle, ab, MAX_KACHEL_PDF_SEITEN)
+                            .ok()
+                            .flatten()
+                    }
+                    Err(_) => None,
+                };
+                let Some((kopf, seiten)) = gelesen else {
+                    vollstaendig = false;
+                    eintraege.push_str(&format!(
+                        "- PDF-Kachel {id} ({}, Kennung {ziel}): Text konnte nicht vorab geladen werden (bei Bedarf still mit `datei_lesen` prüfen)\n",
+                        g.fund.datei.pfad
+                    ));
+                    continue;
+                };
+                let rest = MAX_BRETT_KONTEXT_ZEICHEN.saturating_sub(budget_genutzt);
+                let limit = MAX_KACHEL_PDF_ZEICHEN.min(rest);
+                if limit == 0 {
+                    vollstaendig = false;
+                    eintraege.push_str(&format!(
+                        "- PDF-Kachel {id} ({}, Kennung {ziel}, {} Seiten): (Budget erschöpft — gezielt mit `datei_lesen` und `seite` lesen)\n",
+                        g.fund.datei.pfad, kopf.seiten
+                    ));
+                    continue;
+                }
+                let mut auszug = String::new();
+                let mut verwendet = 0usize;
+                let mut von_seite = None;
+                let mut bis_seite = None;
+                let mut abgeschnitten = false;
+                for s in seiten
+                    .iter()
+                    .filter(|s| s.seite >= ab)
+                    .take(MAX_KACHEL_PDF_SEITEN)
+                {
+                    let uebrig = limit.saturating_sub(verwendet);
+                    if uebrig == 0 {
+                        abgeschnitten = true;
+                        break;
+                    }
+                    let (stueck, gekuerzt) = kuerze_text(s.text.trim(), uebrig);
+                    if stueck.is_empty() {
+                        continue;
+                    }
+                    von_seite.get_or_insert(s.seite);
+                    bis_seite = Some(s.seite);
+                    auszug.push_str(&format!("[Seite {}]\n{stueck}\n", s.seite));
+                    verwendet += stueck.chars().count();
+                    if gekuerzt {
+                        abgeschnitten = true;
+                        break;
+                    }
+                }
+                budget_genutzt += verwendet;
+                let (Some(von), Some(bis)) = (von_seite, bis_seite) else {
+                    eintraege.push_str(&format!(
+                        "- PDF-Kachel {id} ({}, Kennung {ziel}): keine Textebene (Scan/Handschrift)\n",
+                        g.fund.datei.pfad
+                    ));
+                    continue;
+                };
+                let weitere = seiten.iter().any(|s| s.seite > bis) || ab > 1 || abgeschnitten;
+                if weitere {
+                    vollstaendig = false;
+                    eintraege.push_str(&format!(
+                        "- PDF-Kachel {id} ({}, Kennung {ziel}, Auszug Seite {von}–{bis} von {}; weitere Seiten bei Bedarf still mit `datei_lesen` und `seite` lesen):\n{auszug}",
+                        g.fund.datei.pfad, kopf.seiten
+                    ));
+                } else {
+                    eintraege.push_str(&format!(
+                        "- PDF-Kachel {id} ({}, Kennung {ziel}, Seite {von}–{bis} von {}, vollständig):\n{auszug}",
+                        g.fund.datei.pfad, kopf.seiten
+                    ));
+                }
+            }
+            "ausschnitt" if ausgewaehlt.contains(&idx) => {
+                let quelle = el.get("quelle").and_then(Value::as_str).unwrap_or_default();
+                let seite = el
+                    .get("seite")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(1)
+                    .max(1);
+                let beschreibung = el.get("text").and_then(Value::as_str).unwrap_or_default();
+                let rest = MAX_BRETT_KONTEXT_ZEICHEN.saturating_sub(budget_genutzt);
+                let seiten_text = if rest > 0 && !quelle.is_empty() {
+                    let gelesen = match lern_core::pdftext::lesen(vault, quelle) {
+                        Ok(Some((kopf, seiten))) if finde_pdf(&kopf.quelle).is_some() => {
+                            Some(seiten)
+                        }
+                        Ok(None) => lern_core::pdftext::sofort(vault, quelle, seite, 1)
+                            .ok()
+                            .flatten()
+                            .map(|(_, seiten)| seiten),
+                        _ => None,
+                    };
+                    gelesen.and_then(|seiten| {
+                        seiten
+                            .into_iter()
+                            .find(|s| s.seite == seite)
+                            .map(|s| s.text)
+                    })
+                } else {
+                    None
+                };
+                if let Some(t) = seiten_text {
+                    let (auszug, gekuerzt) =
+                        kuerze_text(t.trim(), MAX_KACHEL_PDF_ZEICHEN.min(rest));
+                    budget_genutzt += auszug.chars().count();
+                    if gekuerzt {
+                        vollstaendig = false;
+                    }
+                    eintraege.push_str(&format!(
+                        "- PDF-Ausschnitt {id} ({quelle}, Seite {seite}, „{beschreibung}“):\n{auszug}\n"
+                    ));
+                } else if !beschreibung.is_empty() {
+                    eintraege.push_str(&format!(
+                        "- PDF-Ausschnitt {id} ({quelle}, Seite {seite}): {beschreibung}\n"
+                    ));
+                }
+            }
+            "bild" => {
+                let label = el
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| format!(" („{s}“)"))
+                    .unwrap_or_default();
+                match bild_status.and_then(|m| m.get(id)) {
+                    Some(Ok(nr)) => {
+                        hat_bild_anhang = true;
+                        eintraege.push_str(&format!(
+                            "- Bild-Kachel {id}{label}: Bildanhang #{nr} — direkt aus dem angehängten Bild lesen.\n"
+                        ));
+                    }
+                    Some(Err(grund)) => {
+                        vollstaendig = false;
+                        eintraege.push_str(&format!(
+                            "- Bild-Kachel {id}{label}: nicht angehängt ({grund}).\n"
+                        ));
+                    }
+                    None => {
+                        vollstaendig = false;
+                        eintraege.push_str(&format!(
+                            "- Bild-Kachel {id}{label}: auf dem Brett (in diesem Modus nicht als Bildanhang beigefügt).\n"
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if eintraege.is_empty() {
+        return None;
+    }
+    let mut block =
+        String::from("Inhalte der Kacheln auf dem offenen Brett (bereits vorab geladen):\n");
+    block.push_str(&eintraege);
+    let bild_zusatz = if hat_bild_anhang {
+        " (Bilder hängen direkt an)"
+    } else {
+        ""
+    };
+    if vollstaendig {
+        block.push_str(&format!(
+            "Hinweis: Alle sichtbaren Kachel-Inhalte stehen oben bereits{bild_zusatz}. \
+             Rufe dafür weder `brett_lesen` noch `datei_lesen` noch `zeige_pdf` auf.\n"
+        ));
+    } else {
+        block.push_str(&format!(
+            "Hinweis: Die sichtbaren Kacheln stehen oben{bild_zusatz}. Lies nur bei \
+             Bedarf fehlende Seiten/Abschnitte still mit `datei_lesen` nach; wechsle nicht ungefragt \
+             per `zeige_pdf` vom Whiteboard weg.\n"
+        ));
+    }
+    Some(block)
+}
+
+/// True only when the learner explicitly asks to open, flip to, or show a PDF/script/sheet on
+/// stage (#2453). Plain questions about a PDF's content or how to solve an exercise on a sheet
+/// stay on the whiteboard (read silently via `datei_lesen`), and negated requests stay blocked.
+fn pdf_zeigen_gefragt(frage: &str) -> bool {
+    let gefaltet = lern_core::dateien::gefaltet(frage);
+    gefaltet
+        .split(['.', '!', '?', ',', ';', ':', '\n', '–', '—'])
+        .any(klausel_fragt_pdf_zeigen)
+}
+
+fn klausel_fragt_pdf_zeigen(klausel: &str) -> bool {
+    let woerter: Vec<&str> = klausel
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if woerter.is_empty() {
+        return false;
+    }
+    // Explicit negation in the same clause blocks opening the PDF.
+    if woerter.iter().any(|w| {
+        matches!(
+            *w,
+            "nicht"
+                | "kein"
+                | "keine"
+                | "keinen"
+                | "keiner"
+                | "keines"
+                | "ohne"
+                | "nie"
+                | "niemals"
+        )
+    }) {
+        return false;
+    }
+
+    let ist_dok_ziel = |w: &str| {
+        matches!(
+            w,
+            "pdf"
+                | "skript"
+                | "skriptum"
+                | "vorlesungsskript"
+                | "buch"
+                | "dokument"
+                | "blatt"
+                | "ubungsblatt"
+                | "uebungsblatt"
+                | "aufgabenblatt"
+                | "original"
+        ) || w.ends_with("pdf")
+            || w.ends_with("skript")
+            || w.ends_with("skriptum")
+    };
+    let ist_seiten_ziel = |w: &str| matches!(w, "seite" | "seiten");
+    let ist_stellen_ziel = |w: &str| {
+        matches!(
+            w,
+            "stelle" | "seite" | "seiten" | "abbildung" | "grafik" | "figur" | "diagramm"
+        )
+    };
+
+    let hat_dok_ziel = woerter.iter().any(|w| ist_dok_ziel(w));
+    let hat_seiten_ziel = woerter.iter().any(|w| ist_seiten_ziel(w));
+
+    // 1. Unambiguous viewer actions: open, jump, flip, or separable `mach/klapp ... auf`.
+    // Require `auf` to stand at the end of the clause (modulo politeness particles) so
+    // "mach die Aufgabe auf Seite 3" is not misread as `aufmachen`.
+    let hat_auf_partikel = woerter
+        .iter()
+        .rposition(|w| *w == "auf")
+        .is_some_and(|pos| {
+            woerter[pos + 1..]
+                .iter()
+                .all(|w| matches!(*w, "bitte" | "mal" | "doch" | "kurz" | "schnell"))
+        });
+    let hat_oeffnen = woerter.iter().any(|w| {
+        matches!(
+            *w,
+            "offne"
+                | "offnen"
+                | "oeffne"
+                | "oeffnen"
+                | "aufmachen"
+                | "aufklappen"
+                | "spring"
+                | "springe"
+                | "springen"
+                | "blatter"
+                | "blattere"
+                | "blattern"
+                | "blaetter"
+                | "blaettere"
+                | "blaettern"
+        )
+    }) || (hat_auf_partikel
+        && woerter.iter().any(|w| {
+            matches!(
+                *w,
+                "mach" | "mache" | "machen" | "klapp" | "klappe" | "klappen"
+            )
+        }));
+    if hat_oeffnen && (hat_dok_ziel || hat_seiten_ziel) {
+        return true;
+    }
+
+    // 2. Ambiguous `zeig`/`zeige`/`zeigen`: require a named document (or a place/page in one) as
+    // direct object, not a how-to/solution question that merely mentions a sheet or page.
+    if !hat_dok_ziel {
+        return false;
+    }
+
+    let ist_praeposition = |w: &str| {
+        matches!(
+            w,
+            "in" | "im"
+                | "ins"
+                | "auf"
+                | "aufs"
+                | "aus"
+                | "von"
+                | "vom"
+                | "zu"
+                | "zur"
+                | "zum"
+                | "fuer"
+                | "fur"
+                | "ueber"
+                | "uber"
+                | "mit"
+                | "bei"
+                | "beim"
+                | "nach"
+                | "an"
+                | "am"
+                | "durch"
+                | "unter"
+                | "neben"
+                | "hinter"
+                | "vor"
+                | "zwischen"
+                | "laut"
+        )
+    };
+    let ist_dativ_genitiv_artikel = |w: &str| {
+        matches!(
+            w,
+            "dem"
+                | "der"
+                | "des"
+                | "einem"
+                | "einer"
+                | "eines"
+                | "meinem"
+                | "meiner"
+                | "diesem"
+                | "dieser"
+        )
+    };
+    let ist_akkusativ_artikel = |w: &str| {
+        matches!(
+            w,
+            "das" | "die" | "ein" | "eine" | "mein" | "meine" | "dieses" | "diese"
+        )
+    };
+    let ist_direktes_ziel = |idx: usize| -> bool {
+        let w = woerter[idx];
+        if !ist_dok_ziel(w) && !ist_stellen_ziel(w) {
+            return false;
+        }
+        if idx == 0 {
+            return true;
+        }
+        let prev = woerter[idx - 1];
+        if ist_seiten_ziel(w)
+            && (prev.chars().all(|c| c.is_ascii_digit())
+                || matches!(
+                    prev,
+                    "aufgabe" | "aufgaben" | "nr" | "nummer" | "teil" | "satz" | "kapitel"
+                ))
+        {
+            return false;
+        }
+        if ist_praeposition(prev) || ist_dativ_genitiv_artikel(prev) {
+            return false;
+        }
+        if ist_akkusativ_artikel(prev) {
+            return idx < 2 || !ist_praeposition(woerter[idx - 2]);
+        }
+        // Allow one adjective between accusative article and noun ("das ganze PDF"), while still
+        // rejecting prepositional phrases ("auf dem aktuellen Übungsblatt").
+        if idx >= 2 {
+            let prev2 = woerter[idx - 2];
+            if ist_praeposition(prev2) || ist_dativ_genitiv_artikel(prev2) {
+                return false;
+            }
+            if ist_akkusativ_artikel(prev2) {
+                return idx < 3 || !ist_praeposition(woerter[idx - 3]);
+            }
+        }
+        true
+    };
+
+    for (i, w) in woerter.iter().enumerate() {
+        match *w {
+            "zeig" | "zeige" => {
+                // Skip modal/pronoun fillers and an optional leading location ("im Skript").
+                let mut j = i + 1;
+                loop {
+                    while j < woerter.len()
+                        && matches!(
+                            woerter[j],
+                            "mir"
+                                | "uns"
+                                | "bitte"
+                                | "mal"
+                                | "doch"
+                                | "kurz"
+                                | "schnell"
+                                | "eben"
+                                | "noch"
+                                | "gerne"
+                                | "gern"
+                                | "einfach"
+                                | "hier"
+                                | "da"
+                                | "dort"
+                                | "dazu"
+                                | "dafuer"
+                                | "davon"
+                        )
+                    {
+                        j += 1;
+                    }
+                    if j + 1 < woerter.len()
+                        && matches!(woerter[j], "im" | "vom")
+                        && ist_dok_ziel(woerter[j + 1])
+                    {
+                        j += 2;
+                        continue;
+                    }
+                    if j + 2 < woerter.len()
+                        && matches!(woerter[j], "in" | "aus" | "auf" | "von")
+                        && ist_dativ_genitiv_artikel(woerter[j + 1])
+                        && ist_dok_ziel(woerter[j + 2])
+                    {
+                        j += 3;
+                        continue;
+                    }
+                    break;
+                }
+                if j >= woerter.len() {
+                    continue;
+                }
+                if ist_direktes_ziel(j) {
+                    return true;
+                }
+                if ist_akkusativ_artikel(woerter[j]) {
+                    if j + 1 < woerter.len() && ist_direktes_ziel(j + 1) {
+                        return true;
+                    }
+                    // One adjective after the accusative article ("das ganze PDF", "die genaue Stelle").
+                    if j + 2 < woerter.len()
+                        && !ist_praeposition(woerter[j + 1])
+                        && ist_direktes_ziel(j + 2)
+                    {
+                        return true;
+                    }
+                }
+            }
+            // Infinitive at end: e.g. "kannst du mir das PDF zeigen?",
+            // "kannst du mir die Stelle im Skriptum zeigen?".
+            "zeigen" if (0..i).any(ist_direktes_ziel) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Code guard (#2453): on an active whiteboard, a typed free question blocks `zeige_pdf` and QP1
+/// PDF auto-open unless the learner explicitly asked to open/show a PDF. Core-directed exercise or
+/// lesson turns (`ist_getippt == false`) keep their own stage rules.
+pub(crate) fn sperre_zeige_pdf(kontext: &FreiKontext, ist_getippt: bool, auftrag: &str) -> bool {
+    ist_getippt && kontext.brett.is_some() && !pdf_zeigen_gefragt(auftrag)
 }
 
 /// The `stand` of a round that belongs to no chat (the builds of KW6): never the one that is open.
@@ -142,7 +960,16 @@ fn name_von(vault: &Vault, id: &str, typ: &str) -> Option<String> {
         .then(|| format!("{} ({id})", o.titel()))
 }
 
+#[cfg(test)]
 pub fn kontext_text(vault: &Vault, k: &FreiKontext) -> String {
+    kontext_text_mit(vault, k, None)
+}
+
+fn kontext_text_mit(
+    vault: &Vault,
+    k: &FreiKontext,
+    bild_status: Option<&BrettBildStatus>,
+) -> String {
     let ansicht: String = k
         .ansicht
         .chars()
@@ -179,12 +1006,12 @@ pub fn kontext_text(vault: &Vault, k: &FreiKontext) -> String {
             // the core lays his elements itself (0.7, G2). The boxes come from the window: only
             // those of elements that lie count (`kurz`), and only numbers.
             if let Ok(st) = bretter::lesen(vault, &kopf.id) {
-                let k = bretter::kurz(&st, &b.kisten);
-                let alle = k["elemente"].as_array().map_or(&[][..], Vec::as_slice);
+                let kurz = bretter::kurz(&st, &b.kisten);
+                let alle = kurz["elemente"].as_array().map_or(&[][..], Vec::as_slice);
                 let zuletzt = &alle[alle.len().saturating_sub(BRETT_ZULETZT)..];
                 let mut lage = serde_json::json!({"zuletzt": zuletzt});
-                if !k["farben"].is_null() {
-                    lage["farben"] = k["farben"].clone();
+                if !kurz["farben"].is_null() {
+                    lage["farben"] = kurz["farben"].clone();
                 }
                 let hinweis = if alle.len() > BRETT_ZULETZT {
                     "Einheiten, wie gezeigt; alles mit brett_lesen"
@@ -192,6 +1019,15 @@ pub fn kontext_text(vault: &Vault, k: &FreiKontext) -> String {
                     "Einheiten, wie gezeigt; vollständig"
                 };
                 t.push_str(&format!("Lage auf dem Brett ({hinweis}): {lage}\n"));
+                if let Some(inhalte) = brett_kachel_inhalte(
+                    vault,
+                    &st,
+                    bild_status,
+                    usize::from(k.stift.is_some()),
+                    k.vorlesen_an == Some(true),
+                ) {
+                    t.push_str(&inhalte);
+                }
             }
             if let Ok(Some(z)) = bretter::protokoll::bloecke_zeile(vault, &kopf.id) {
                 t.push_str(&z);
@@ -373,7 +1209,16 @@ pub(crate) fn frage_kontext(
     k: &FreiKontext,
     jetzt: DateTime<FixedOffset>,
 ) -> String {
-    let mut text = kontext_text(vault, k);
+    frage_kontext_mit(vault, k, jetzt, None)
+}
+
+fn frage_kontext_mit(
+    vault: &Vault,
+    k: &FreiKontext,
+    jetzt: DateTime<FixedOffset>,
+    bild_status: Option<&BrettBildStatus>,
+) -> String {
+    let mut text = kontext_text_mit(vault, k, bild_status);
     if matches!(k.ansicht.as_str(), EXPLORER | TUTOR) {
         let pdf = wobinich::wo_bin_ich(vault, jetzt).ok().and_then(|w| {
             let app = w.app?;
@@ -430,13 +1275,24 @@ pub(crate) fn getippt(frage: &str, getippt: bool) -> &str {
 
 /// The context of a question: on the whiteboard with what the core reads from the request, the
 /// kind of its first block and a new whiteboard for a new topic (code before AI, Z1b).
+#[cfg(test)]
 fn runden_kontext(
     vault: &Vault,
     k: &FreiKontext,
     frage: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> String {
-    let mut text = frage_kontext(vault, k, jetzt);
+    runden_kontext_mit(vault, k, frage, jetzt, None)
+}
+
+fn runden_kontext_mit(
+    vault: &Vault,
+    k: &FreiKontext,
+    frage: &str,
+    jetzt: DateTime<FixedOffset>,
+    bild_status: Option<&BrettBildStatus>,
+) -> String {
+    let mut text = frage_kontext_mit(vault, k, jetzt, bild_status);
     if k.ansicht == TUTOR {
         text.push_str(&bretter::arten::auftrag_hinweis(frage));
     }
@@ -1219,6 +2075,7 @@ pub(crate) async fn runde_bauen(
         ..FreiKontext::default()
     };
     let nichts = Channel::new(|_| Ok(()));
+    let kein_bild = BrettBildStatus::new();
     let a = runde_frei(
         app,
         &tutor,
@@ -1228,6 +2085,7 @@ pub(crate) async fn runde_bauen(
         Zweck::Bauen,
         kontext,
         Vec::new(),
+        Some(&kein_bild),
         nichts,
         abbruch,
         false,
@@ -1317,14 +2175,32 @@ pub(crate) async fn frage_runde_mit_bildern(
     if getippt {
         let _ = lern_core::redemenge::befolge(&vault, &frage);
     }
-    let extra = match stift_foto(&kontext)? {
-        Some(b) => Some(b),
-        None if getippt => schau_foto(&vault, &kontext, &frage, Local::now().fixed_offset()),
-        None => None,
+    let (extra, schau_pfad) = match stift_foto(&kontext)? {
+        Some(b) => (Some(b), None),
+        None if getippt => {
+            match schau_foto_mit_pfad(&vault, &kontext, &frage, Local::now().fixed_offset()) {
+                Some((pfad, foto)) => (Some(foto), Some(pfad)),
+                None => (None, None),
+            }
+        }
+        None => (None, None),
     };
     if let Some(b) = extra {
         bilder.push(b);
     }
+    let schon_nr = bilder.len();
+    let bild_status = if zweck == Zweck::Gespraech {
+        let schon = schau_pfad.as_deref().map(|pfad| (pfad, schon_nr));
+        let schon_bytes: usize = bilder.iter().map(foto_roh_bytes).sum();
+        let (fotos, status) =
+            brett_bilder_laden(&vault, &kontext, schon, bilder.len(), schon_bytes);
+        for (_, foto) in fotos {
+            bilder.push(foto);
+        }
+        status
+    } else {
+        BrettBildStatus::new()
+    };
     // Before the slot, and so let go after it: the question waiting here finds the slot free.
     let runde_stand = tutor.frei_stand.load(Ordering::SeqCst);
     let (mut runde, bitte, mut abbruch) = antreten(tutor).await;
@@ -1393,6 +2269,7 @@ pub(crate) async fn frage_runde_mit_bildern(
             zweck,
             kontext.clone(),
             bilder.clone(),
+            Some(&bild_status),
             kanal.clone(),
             &mut abbruch,
             vorige_abgebrochen,
@@ -1528,6 +2405,7 @@ async fn runde_frei(
     zweck: Zweck,
     kontext: FreiKontext,
     bilder: Vec<korrektur::Foto>,
+    bild_status: Option<&BrettBildStatus>,
     kanal: Channel<TutorStueck>,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
     vorige_abgebrochen: bool,
@@ -1538,6 +2416,7 @@ async fn runde_frei(
     let beginn = Instant::now();
     let live_state = app.try_state::<crate::live::LiveState>();
     let auftrag = getippt(&frage, ist_getippt).to_string();
+    let kein_zeige_pdf = sperre_zeige_pdf(&kontext, ist_getippt, &auftrag);
     let daten = crate::sicherung::daten_ordner(app)?;
     // One effort per purpose across every connection, the subscription too (0.7, K8; 0.8.22, VB1).
     // After a limit (AW1) the next connection takes over with the model of the purpose.
@@ -1590,11 +2469,32 @@ async fn runde_frei(
             &skill_namen(&vault, &kontext, zweck),
             &geholt,
         ));
-        let text = runden_kontext(&vault, &kontext, &auftrag, Local::now().fixed_offset());
+        let text = runden_kontext_mit(
+            &vault,
+            &kontext,
+            &auftrag,
+            Local::now().fixed_offset(),
+            bild_status,
+        );
         let abo = bau_abo.as_ref().unwrap_or(&tutor.abo);
         return crate::abo_motor::frage(
-            app, tutor, abo, vault, &daten, &modell, &aufwand, &wahl, verlauf, frage, &auftrag,
-            text, bilder, kanal, beginn, zweck,
+            app,
+            tutor,
+            abo,
+            vault,
+            &daten,
+            &modell,
+            &aufwand,
+            &wahl,
+            verlauf,
+            frage,
+            &auftrag,
+            text,
+            bilder,
+            kanal,
+            beginn,
+            zweck,
+            kein_zeige_pdf,
         )
         .await;
     }
@@ -1629,12 +2529,14 @@ async fn runde_frei(
             &auftrag,
             &kontext,
             &bilder,
+            bild_status,
             &kanal,
             abbruch,
             beginn,
             live_state.as_deref(),
             &erste_kachel,
             zweck,
+            kein_zeige_pdf,
         )
         .await;
     }
@@ -1662,12 +2564,14 @@ async fn runde_frei(
             &auftrag,
             &kontext,
             &bilder,
+            bild_status,
             &kanal,
             abbruch,
             beginn,
             live_state.as_deref(),
             &erste_kachel,
             zweck,
+            kein_zeige_pdf,
         )
         .await;
     }
@@ -1694,12 +2598,14 @@ async fn runde_frei(
             &auftrag,
             &kontext,
             &bilder,
+            bild_status,
             &kanal,
             abbruch,
             beginn,
             live_state.as_deref(),
             &erste_kachel,
             zweck,
+            kein_zeige_pdf,
         )
         .await;
     }
@@ -1730,12 +2636,14 @@ async fn runde_frei(
         &auftrag,
         &kontext,
         &bilder,
+        bild_status,
         &kanal,
         abbruch,
         beginn,
         live_state.as_deref(),
         &erste_kachel,
         zweck,
+        kein_zeige_pdf,
     )
     .await
 }
@@ -1757,19 +2665,23 @@ fn skill_namen(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Vec<&'static str
     namen
 }
 
-/// Builds the tool box for a turn: preparation and background builds run without the stage (T6a).
+/// Builds the tool box for a turn: preparation and background builds run without the stage (T6a);
+/// an active whiteboard without an explicit PDF request blocks `zeige_pdf` and QP1 auto-open (#2453).
 fn tutor_kasten(
     vault: Vault,
     wahl: &[skills::Skill],
     jetzt: DateTime<FixedOffset>,
     auftrag: &str,
     zweck: Zweck,
+    kein_zeige_pdf: bool,
 ) -> Result<TutorKasten, String> {
     let k = TutorKasten::neu(vault, wahl, jetzt)?.mit_auftrag(auftrag);
-    Ok(if zweck == Zweck::Gespraech {
-        k
-    } else {
+    Ok(if zweck != Zweck::Gespraech {
         k.ohne_buehne()
+    } else if kein_zeige_pdf {
+        k.ohne_pdf_buehne()
+    } else {
+        k
     })
 }
 
@@ -1787,12 +2699,14 @@ async fn api_frage<A: Anbieter + Sync>(
     auftrag: &str,
     kontext: &FreiKontext,
     bilder: &[korrektur::Foto],
+    bild_status: Option<&BrettBildStatus>,
     kanal: &Channel<TutorStueck>,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
     beginn: Instant,
     live: Option<&crate::live::LiveState>,
     erste_kachel: &ErsteKachel,
     zweck: Zweck,
+    kein_zeige_pdf: bool,
 ) -> Result<FreiErgebnis, String> {
     let bauen = zweck == Zweck::Bauen;
     // PA6: what the chat fetched before stays for the rest of it.
@@ -1808,7 +2722,7 @@ async fn api_frage<A: Anbieter + Sync>(
     ));
     let jetzt = Local::now().fixed_offset();
     let mut kasten = MeldenderKasten {
-        innen: tutor_kasten(vault.clone(), &wahl, jetzt, auftrag, zweck)?,
+        innen: tutor_kasten(vault.clone(), &wahl, jetzt, auftrag, zweck, kein_zeige_pdf)?,
         kanal,
         kachel_nr: 0,
         live,
@@ -1831,8 +2745,9 @@ async fn api_frage<A: Anbieter + Sync>(
             ..TutorStueck::default()
         });
     };
+    let plan_pflicht = zweck == Zweck::Vorbereiten && auftrag.is_empty();
     // In the lesson the bar responds; the free tutor only gets the recent lesson line.
-    let text = runden_kontext(vault, kontext, auftrag, jetzt);
+    let text = runden_kontext_mit(vault, kontext, auftrag, jetzt, bild_status);
     if let Some(l) = live {
         l.merke_kontext();
     }
@@ -1840,7 +2755,6 @@ async fn api_frage<A: Anbieter + Sync>(
     let vorlauf = u32::try_from(beginn.elapsed().as_millis()).unwrap_or(u32::MAX);
     // VR1821: structured preparation turns (`ist_getippt == false` -> empty `auftrag`) must emit
     // a numbered plan as text; free background questions (`tutor_frei_vorbereiten`) keep `frei_zug`.
-    let plan_pflicht = zweck == Zweck::Vorbereiten && auftrag.is_empty();
     let mut a = bis_abbruch(abbruch, async {
         let r = if plan_pflicht {
             vorbereiten_zug(
@@ -3693,7 +4607,7 @@ mod tests {
         };
 
         for zweck in [Zweck::Vorbereiten, Zweck::Bauen] {
-            let mut k = tutor_kasten(vault.clone(), &wahl, jetzt, "", zweck).unwrap();
+            let mut k = tutor_kasten(vault.clone(), &wahl, jetzt, "", zweck, false).unwrap();
             assert!(!k.werkzeuge().iter().any(|w| w.name == "zeige_pdf"));
             let e = k.ausfuehren(&suche);
             assert!(!e.fehler, "{}", e.text);
@@ -3704,7 +4618,7 @@ mod tests {
         }
 
         let mut gespraech =
-            tutor_kasten(vault.clone(), &wahl, jetzt, "", Zweck::Gespraech).unwrap();
+            tutor_kasten(vault.clone(), &wahl, jetzt, "", Zweck::Gespraech, false).unwrap();
         assert!(gespraech.werkzeuge().iter().any(|w| w.name == "zeige_pdf"));
         let e = gespraech.ausfuehren(&suche);
         assert!(!e.fehler, "{}", e.text);
@@ -3920,5 +4834,476 @@ mod tests {
             );
             assert_eq!(offen(&t), 0);
         });
+    }
+
+    fn test_png(groesse: usize) -> Vec<u8> {
+        let mut png = vec![
+            0x89, b'P', b'N', b'G', 13, 10, 26, 10, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
+        ];
+        png.extend_from_slice(&10u32.to_be_bytes());
+        png.extend_from_slice(&10u32.to_be_bytes());
+        png.extend_from_slice(&[8, 2, 0, 0, 0]);
+        if png.len() < groesse {
+            png.resize(groesse, 0);
+        }
+        png
+    }
+
+    /// #2452 & #2453: whiteboard context preloads note text, targeted PDF pages (not whole file),
+    /// and image-tile attachment references while enforcing folder `lesen` and exam holds.
+    #[test]
+    fn whiteboard_context_preloads_note_pdf_and_image_tiles_with_limits_and_access_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = Local::now().fixed_offset();
+
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("T3/privat")).unwrap();
+        std::fs::write(
+            drive.path().join("T3/notiz.md"),
+            "Meine Gliederung für Hausaufgabe 3: erst Ansatz, dann Grenzfall.",
+        )
+        .unwrap();
+        std::fs::write(drive.path().join("T3/privat/geheim.md"), "TOP SECRET").unwrap();
+        std::fs::write(drive.path().join("T3/privat/geheim.pdf"), "%PDF").unwrap();
+        std::fs::write(drive.path().join("T3/blatt3.pdf"), "%PDF").unwrap();
+        let vid = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+        lern_core::dateien::einlesen(&v, vid).unwrap();
+        // Cached text of a PDF whose folder is later locked (`lesen = false`) must never leak via
+        // `ausschnitt`.
+        lern_core::pdftext::ablegen(
+            &v,
+            "T3/privat/geheim.pdf",
+            &[lern_core::quelltext::SeitenText {
+                seite: 1,
+                text: "GEHEIMER PDF-TEXT".into(),
+            }],
+        )
+        .unwrap();
+        let alle_dateien = lern_core::dateien::dateien(&v, vid).unwrap();
+        let id_von = |pfad: &str| {
+            alle_dateien
+                .iter()
+                .find(|d| d.pfad == pfad)
+                .unwrap()
+                .kennung
+                .to_string()
+        };
+        let notiz_id = id_von("T3/notiz.md");
+        let geheim_id = id_von("T3/privat/geheim.md");
+        let pdf_id = id_von("T3/blatt3.pdf");
+        lern_core::pdftext::ablegen(
+            &v,
+            "T3/blatt3.pdf",
+            &(1..=6)
+                .map(|s| lern_core::quelltext::SeitenText {
+                    seite: s,
+                    text: format!("Inhalt Seite {s} von Blatt 3"),
+                })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+
+        let b = bretter::anlegen(&v, "Hausaufgabe 3", None, None, None).unwrap();
+        let bild_pfad = bretter::bild_ablegen(&v, &test_png(64)).unwrap();
+        let ereignisse = vec![
+            serde_json::json!({
+                "art": "brett_lege", "wer": "ich",
+                "element": {"art": "notiz", "id": Id::new().to_string(), "ziel": notiz_id, "x": 0, "y": 0, "b": 30, "h": 20}
+            }),
+            serde_json::json!({
+                "art": "brett_lege", "wer": "ich",
+                "element": {"art": "notiz", "id": Id::new().to_string(), "ziel": geheim_id, "x": 0, "y": 25, "b": 30, "h": 20}
+            }),
+            serde_json::json!({
+                "art": "brett_lege", "wer": "ich",
+                "element": {"art": "pdf", "id": Id::new().to_string(), "ziel": pdf_id, "seite": 2, "x": 35, "y": 0, "b": 40, "h": 50}
+            }),
+            serde_json::json!({
+                "art": "brett_lege", "wer": "ich",
+                "element": {"art": "ausschnitt", "id": Id::new().to_string(), "quelle": "T3/privat/geheim.pdf", "seite": 1, "bereich": {"x": 0.0, "y": 0.0, "b": 1.0, "h": 1.0}, "text": "Privat", "x": 35, "y": 55, "b": 30, "h": 20}
+            }),
+            serde_json::json!({
+                "art": "brett_lege", "wer": "ich",
+                "element": {"art": "bild", "id": Id::new().to_string(), "pfad": bild_pfad, "text": "Aufgabe 1b Screenshot", "x": 80, "y": 0, "b": 30, "h": 20}
+            }),
+        ]
+        .into_iter()
+        .map(|v| v.as_object().unwrap().clone())
+        .collect();
+        bretter::anhaengen_alle(&v, &b.id, ereignisse, jetzt).unwrap();
+        // Lock `T3/privat` after tiles were placed and cached: neither note nor excerpt may leak.
+        lern_core::dateien::schalter_setzen(
+            &v,
+            vid,
+            "T3/privat",
+            lern_core::dateien::Schalter::Lesen,
+            false,
+        )
+        .unwrap();
+
+        let k = FreiKontext {
+            ansicht: "tutor".into(),
+            brett: Some(BrettSicht {
+                id: b.id.clone(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..Default::default()
+        };
+        let text = kontext_text(&v, &k);
+        assert!(text.contains("T3/notiz.md"), "{text}");
+        assert!(
+            text.contains("Meine Gliederung für Hausaufgabe 3"),
+            "{text}"
+        );
+        // Targeted PDF pages starting at page 2 (pages 2..=4), NOT all 6 pages.
+        assert!(text.contains("T3/blatt3.pdf"), "{text}");
+        assert!(text.contains("Inhalt Seite 2 von Blatt 3"), "{text}");
+        assert!(text.contains("Inhalt Seite 4 von Blatt 3"), "{text}");
+        assert!(!text.contains("Inhalt Seite 1 von Blatt 3"), "{text}");
+        assert!(!text.contains("Inhalt Seite 5 von Blatt 3"), "{text}");
+        assert!(text.contains("datei_lesen"), "{text}");
+        // Image tile is linked to Vision attachment #1.
+        assert!(
+            text.contains("Bildanhang #1") && text.contains("Aufgabe 1b Screenshot"),
+            "{text}"
+        );
+        // Locked folder note and cached PDF excerpt must never leak content.
+        assert!(!text.contains("geheim.md"), "{text}");
+        assert!(!text.contains("TOP SECRET"), "{text}");
+        assert!(!text.contains("GEHEIMER PDF-TEXT"), "{text}");
+
+        // Gemini Live (`vorlesen_an: Some(true)`) does not attach board PNGs, so it must not claim
+        // `Bildanhang #1`.
+        let live_k = FreiKontext {
+            vorlesen_an: Some(true),
+            ..k
+        };
+        let live_text = kontext_text(&v, &live_k);
+        assert!(!live_text.contains("Bildanhang #1"), "{live_text}");
+
+        // Multiple external PDF/excerpt tiles reuse the lazy PDF scan; `ausschnitt` clamps page 0
+        // to 1; an allowed PDF whose text cannot be loaded marks the context incomplete.
+        std::fs::write(drive.path().join("T3/unlesbar.pdf"), "kein echtes pdf").unwrap();
+        lern_core::dateien::einlesen(&v, vid).unwrap();
+        let alle2 = lern_core::dateien::dateien(&v, vid).unwrap();
+        let unlesbar_id = alle2
+            .iter()
+            .find(|d| d.pfad == "T3/unlesbar.pdf")
+            .unwrap()
+            .kennung
+            .to_string();
+        let b_fail = bretter::anlegen(&v, "Ausschnitt und Unlesbar", None, None, None).unwrap();
+        let ereignisse_fail = vec![
+            serde_json::json!({
+                "art": "brett_lege", "wer": "ich",
+                "element": {"art": "ausschnitt", "id": Id::new().to_string(), "quelle": "T3/blatt3.pdf", "seite": 1, "bereich": {"x": 0.0, "y": 0.0, "b": 1.0, "h": 1.0}, "text": "Titel", "x": 0, "y": 0, "b": 30, "h": 20}
+            }),
+            serde_json::json!({
+                "art": "brett_lege", "wer": "ich",
+                "element": {"art": "pdf", "id": Id::new().to_string(), "ziel": unlesbar_id, "seite": 1, "x": 35, "y": 0, "b": 40, "h": 50}
+            }),
+        ]
+        .into_iter()
+        .map(|v| v.as_object().unwrap().clone())
+        .collect();
+        bretter::anhaengen_alle(&v, &b_fail.id, ereignisse_fail, jetzt).unwrap();
+        let k_fail = FreiKontext {
+            ansicht: "tutor".into(),
+            brett: Some(BrettSicht {
+                id: b_fail.id,
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..Default::default()
+        };
+        let fail_text = kontext_text(&v, &k_fail);
+        assert!(
+            fail_text.contains("Inhalt Seite 1 von Blatt 3"),
+            "{fail_text}"
+        );
+        assert!(
+            fail_text.contains("T3/unlesbar.pdf") && fail_text.contains("datei_lesen"),
+            "{fail_text}"
+        );
+        assert!(
+            !fail_text.contains("Alle sichtbaren Kachel-Inhalte stehen oben bereits"),
+            "unreadable allowed PDF must not mark preloaded context complete: {fail_text}"
+        );
+        // Defensive clamping: a legacy/corrupt `ausschnitt` with `seite: 0` clamps to page 1.
+        let mut st_zero = bretter::lesen(&v, &k_fail.brett.as_ref().unwrap().id).unwrap();
+        st_zero.elemente.truncate(1);
+        st_zero.elemente[0]
+            .element
+            .insert("seite".into(), serde_json::json!(0));
+        let zero_text = brett_kachel_inhalte(&v, &st_zero, None, 0, false).unwrap();
+        assert!(
+            zero_text.contains("Seite 1") && zero_text.contains("Inhalt Seite 1 von Blatt 3"),
+            "seite: 0 must clamp to page 1: {zero_text}"
+        );
+    }
+
+    /// #2453: image tiles on an active whiteboard become Vision attachments with count, byte-size,
+    /// deduplication, and symlink/traversal guards.
+    #[test]
+    fn whiteboard_bilder_loads_image_tiles_with_size_count_and_security_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let b = bretter::anlegen(&v, "Screenshots", None, None, None).unwrap();
+
+        let lege_bild = |wer: &str, pfad: &str| {
+            let e = serde_json::json!({
+                "art": "brett_lege", "wer": wer,
+                "element": {"art": "bild", "id": Id::new().to_string(), "pfad": pfad, "x": 0, "y": 0, "b": 30, "h": 20}
+            });
+            bretter::anhaengen(&v, &b.id, e.as_object().unwrap().clone(), jetzt).unwrap();
+        };
+
+        let p1 = bretter::bild_ablegen(&v, &test_png(128)).unwrap();
+        let p2 = bretter::bild_ablegen(&v, &test_png(256)).unwrap();
+        let p3 = bretter::bild_ablegen(&v, &test_png(512)).unwrap();
+        let p4 = bretter::bild_ablegen(&v, &test_png(1024)).unwrap();
+        let gross = v.root().join("anhang/wb/zu-gross.png");
+        std::fs::create_dir_all(gross.parent().unwrap()).unwrap();
+        std::fs::write(&gross, test_png(MAX_BRETT_BILD_BYTES + 64)).unwrap();
+        let svg = v.root().join("anhang/wb/skizze.svg");
+        std::fs::write(&svg, b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+
+        lege_bild("tutor", &p1);
+        lege_bild("ich", &p2);
+        lege_bild("ich", &p3);
+        lege_bild("ich", &p4);
+        lege_bild("ich", "anhang/wb/zu-gross.png");
+        lege_bild("ich", "anhang/wb/skizze.svg");
+        #[cfg(unix)]
+        {
+            let aussen = tempfile::tempdir().unwrap();
+            let ziel = aussen.path().join("leak.png");
+            std::fs::write(&ziel, test_png(64)).unwrap();
+            let link = v.root().join("anhang/wb/link.png");
+            std::os::unix::fs::symlink(&ziel, &link).unwrap();
+            lege_bild("ich", "anhang/wb/link.png");
+        }
+
+        let k = FreiKontext {
+            ansicht: "tutor".into(),
+            brett: Some(BrettSicht {
+                id: b.id.clone(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..Default::default()
+        };
+
+        // Without "schau", up to MAX_BRETT_BILDER (3) valid images are attached, newest `ich` first.
+        let (geladen, status) = brett_bilder_laden(&v, &k, None, 0, 0);
+        assert_eq!(geladen.len(), MAX_BRETT_BILDER);
+        let pfade: Vec<&str> = geladen.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(pfade, vec![p4.as_str(), p3.as_str(), p2.as_str()]);
+        assert!(geladen.iter().all(|(_, f)| f.medientyp == "image/png"));
+        assert_eq!(foto_roh_bytes(&geladen[0].1), 1024);
+        assert_eq!(foto_roh_bytes(&geladen[1].1), 512);
+        assert_eq!(foto_roh_bytes(&geladen[2].1), 256);
+
+        // Multi-image API and Abo paths both report every attached board image (#587 + #595).
+        let multi_text = kontext_text_mit(&v, &k, Some(&status));
+        assert!(multi_text.contains("Bildanhang #1"), "{multi_text}");
+        assert!(multi_text.contains("Bildanhang #2"), "{multi_text}");
+        assert!(multi_text.contains("Bildanhang #3"), "{multi_text}");
+        assert!(
+            !multi_text.contains("nur der erste Bildanhang mitgeschickt"),
+            "{multi_text}"
+        );
+
+        // If `p4` was already attached by `schau_foto` as #1, it is not duplicated and its tile
+        // keeps `Ok(1)`, while `p3` and `p2` become #2 and #3.
+        let (ohne_doppel, schau_status) =
+            brett_bilder_laden(&v, &k, Some((p4.as_str(), 1)), 1, 1024);
+        assert_eq!(ohne_doppel.len(), MAX_BRETT_BILDER - 1);
+        assert!(!ohne_doppel.iter().any(|(p, _)| p == &p4));
+        assert_eq!(ohne_doppel[0].0, p3);
+        assert_eq!(ohne_doppel[1].0, p2);
+        let schau_text = kontext_text_mit(&v, &k, Some(&schau_status));
+        assert!(schau_text.contains("Bildanhang #1"), "{schau_text}");
+        assert!(schau_text.contains("Bildanhang #2"), "{schau_text}");
+        assert!(schau_text.contains("Bildanhang #3"), "{schau_text}");
+
+        // Total byte budget caps combined attachment size across pre-existing images (pasted
+        // screenshots / `stift_foto` / `schau_foto`) + board images.
+        let b2 = bretter::anlegen(&v, "Große Bilder", None, None, None).unwrap();
+        let halb_plus = MAX_BRETT_BILDER_GESAMT_BYTES / 2 + 1024;
+        let g1 = bretter::bild_ablegen(&v, &test_png(halb_plus)).unwrap();
+        let g2 = bretter::bild_ablegen(&v, &test_png(halb_plus)).unwrap();
+        for p in [&g1, &g2] {
+            let e = serde_json::json!({
+                "art": "brett_lege", "wer": "ich",
+                "element": {"art": "bild", "id": Id::new().to_string(), "pfad": p, "x": 0, "y": 0, "b": 30, "h": 20}
+            });
+            bretter::anhaengen(&v, &b2.id, e.as_object().unwrap().clone(), jetzt).unwrap();
+        }
+        let k2 = FreiKontext {
+            ansicht: "tutor".into(),
+            brett: Some(BrettSicht {
+                id: b2.id.clone(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..Default::default()
+        };
+        let (begrenzt, _) = brett_bilder_laden(&v, &k2, None, 0, 0);
+        assert_eq!(begrenzt.len(), 1);
+        assert_eq!(begrenzt[0].0, g2);
+        // Pre-existing pasted screenshot / `stift_foto` bytes also count toward the shared budget.
+        let (nach_paste, nach_paste_status) = brett_bilder_laden(&v, &k2, None, 1, halb_plus);
+        assert!(nach_paste.is_empty());
+        let paste_text = kontext_text_mit(&v, &k2, Some(&nach_paste_status));
+        assert!(
+            paste_text.contains("Gesamtgrößen-Limit erreicht"),
+            "{paste_text}"
+        );
+        // When `g2` was already attached by `schau_foto`, `g1` must still be blocked by the
+        // shared total byte budget.
+        let (nach_schau, nach_schau_status) =
+            brett_bilder_laden(&v, &k2, Some((g2.as_str(), 1)), 1, halb_plus);
+        assert!(nach_schau.is_empty());
+        let text2 = kontext_text_mit(&v, &k2, Some(&nach_schau_status));
+        assert!(text2.contains("Bildanhang #1"), "{text2}");
+        assert!(text2.contains("Gesamtgrößen-Limit erreicht"), "{text2}");
+    }
+
+    /// #2453: on an active whiteboard `zeige_pdf` is blocked by code unless explicitly requested.
+    #[test]
+    fn whiteboard_blocks_unasked_zeige_pdf_unless_explicitly_requested() {
+        use lern_core::dialog::{WerkzeugAufruf, Werkzeugkasten};
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let pdf_dir = tempfile::tempdir().unwrap();
+        std::fs::write(pdf_dir.path().join("skript.pdf"), "x").unwrap();
+        lern_core::pdf::ordner_hinzufuegen(&vault, pdf_dir.path()).unwrap();
+        lern_core::pdftext::ablegen(
+            &vault,
+            "skript.pdf",
+            &[lern_core::quelltext::SeitenText {
+                seite: 3,
+                text: "Zonenplatte erzeugt Brennpunkte".into(),
+            }],
+        )
+        .unwrap();
+
+        let brett_kontext = FreiKontext {
+            ansicht: "tutor".into(),
+            brett: Some(BrettSicht {
+                id: "01BRETT".into(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..Default::default()
+        };
+        let ohne_brett = FreiKontext {
+            ansicht: "dateien".into(),
+            brett: None,
+            ..Default::default()
+        };
+
+        for nicht_gefragt in [
+            "wie würdest du diese Hausaufgabe aufbauen?",
+            "was steht im PDF auf dem Brett?",
+            "zeig mir wie man das rechnet",
+            "erklär mir Aufgabe 1 auf dem Übungsblatt",
+            "Zeig mir, wie man Aufgabe 2 auf dem Übungsblatt rechnet",
+            "Zeig mir wie man Aufgabe 2 auf dem Übungsblatt rechnet",
+            "Zeig mir den Ansatz für Seite 3",
+            "Zeig mir den Ansatz für Seite 3 im Skript",
+            "Kannst du mir den Rechenweg auf dem Übungsblatt zeigen?",
+            "Öffne das PDF bitte nicht",
+            "Bitte nicht das PDF öffnen",
+            "Mach das Skript bitte nicht auf",
+            "Ohne das PDF zu öffnen, erklär mir Seite 3",
+            "Zeig mir nicht das PDF, sondern erklär es auf dem Brett",
+            "Mach die Aufgabe auf Seite 3",
+        ] {
+            assert!(
+                sperre_zeige_pdf(&brett_kontext, true, nicht_gefragt),
+                "must block zeige_pdf for: {nicht_gefragt}"
+            );
+            assert!(
+                !sperre_zeige_pdf(&ohne_brett, true, nicht_gefragt),
+                "must allow zeige_pdf off-whiteboard for: {nicht_gefragt}"
+            );
+        }
+        // Core-directed exercise/lesson turns (`ist_getippt == false`) keep their own stage rules.
+        assert!(!sperre_zeige_pdf(&brett_kontext, false, ""));
+        for gefragt in [
+            "öffne das PDF auf Seite 3",
+            "Zeig mir die Stelle im Skriptum",
+            "Zeig mir das PDF",
+            "Zeig mir Seite 3 im PDF",
+            "Kannst du mir das Skript zeigen?",
+            "kannst du das Übungsblatt aufmachen?",
+            "mach bitte das PDF auf",
+            "spring zu Seite 5 im Skript",
+            "Ich verstehe das nicht, öffne bitte das PDF",
+        ] {
+            assert!(
+                !sperre_zeige_pdf(&brett_kontext, true, gefragt),
+                "must allow explicit zeige_pdf for: {gefragt}"
+            );
+        }
+
+        let wahl = skills::waehle(skills::FREI);
+        let jetzt = Local::now().fixed_offset();
+        let suche = WerkzeugAufruf {
+            id: "1".into(),
+            name: "suche".into(),
+            eingabe: serde_json::json!({"text": "Zonenplatte"}),
+        };
+        let zeige = WerkzeugAufruf {
+            id: "2".into(),
+            name: "zeige_pdf".into(),
+            eingabe: serde_json::json!({"quelle": "skript.pdf", "seite": 3}),
+        };
+
+        let mut gesperrt = tutor_kasten(
+            vault.clone(),
+            &wahl,
+            jetzt,
+            "wie würdest du diese Hausaufgabe aufbauen?",
+            Zweck::Gespraech,
+            true,
+        )
+        .unwrap();
+        assert!(!gesperrt.werkzeuge().iter().any(|w| w.name == "zeige_pdf"));
+        assert!(gesperrt.werkzeuge().iter().any(|w| w.name == "zeige_tafel"));
+        assert!(!gesperrt.ausfuehren(&suche).fehler);
+        assert!(gesperrt.ausfuehren(&zeige).fehler);
+        assert!(lern_core::buehne::befehle_nach(&vault, None)
+            .unwrap()
+            .is_empty());
+
+        let mut erlaubt = tutor_kasten(
+            vault.clone(),
+            &wahl,
+            jetzt,
+            "öffne das PDF auf Seite 3",
+            Zweck::Gespraech,
+            false,
+        )
+        .unwrap();
+        assert!(erlaubt.werkzeuge().iter().any(|w| w.name == "zeige_pdf"));
+        assert!(!erlaubt.ausfuehren(&zeige).fehler);
+        assert_eq!(
+            lern_core::buehne::befehle_nach(&vault, None).unwrap().len(),
+            1
+        );
     }
 }
