@@ -311,6 +311,15 @@ pub async fn web_kachel_laden(url: String) -> Result<lern_core::web_kachel::WebI
     .await
 }
 
+/// A picture of a web tile pulled onto the board (0.9, RW2): fetched SSRF-checked like the page,
+/// stored like a pasted picture (`bretter::bild_ablegen`: PNG, JPG or WebP, 2 MB); returns its path.
+#[tauri::command]
+pub async fn web_bild_ablegen(state: State<'_, AppState>, url: String) -> Result<String, String> {
+    let sauber = lern_core::web_kachel::pruefe_url(&url).map_err(|e| e.to_string())?;
+    let abruf = web_kachel_abrufen(&sauber, 2 * 1024 * 1024, false).await?;
+    bretter::bild_ablegen(&aktueller_vault(&state)?, &abruf.bytes).map_err(|e| e.to_string())
+}
+
 /// The PDF of an `ausschnitt` card (BRETT-K2); its bytes come through `pdf_lesen` like every PDF.
 #[tauri::command]
 pub async fn brett_ausschnitt_pdf(

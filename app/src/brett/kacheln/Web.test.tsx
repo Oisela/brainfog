@@ -2,7 +2,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { leereWebCache, WebKachel } from "./Web";
+import { leereWebCache, WebAusschnittKarte, WebKachel } from "./Web";
+import { BrettKontext } from "../karten";
+import { WEB_ABWURF, WEB_STELLE, type WebAbwurf } from "../flaeche";
+import { KACHEL_ZEIGEN } from "../geometrie";
+import { renderFormel } from "../../markdown/render";
+import type { BrettStand } from "../../../../typen/BrettStand";
 import type { BrettElement } from "../../../../typen/BrettElement";
 import type { WebInhalt } from "../../../../typen/WebInhalt";
 
@@ -112,5 +117,128 @@ describe("WebKachel", () => {
 
     expect(box.querySelector('[role="alert"]')).toBeNull();
     expect(box.querySelector(".brett-web-inhalt p")?.textContent).toBe("Inhalt da.");
+  });
+});
+
+describe("Aus der Web-Kachel aufs Whiteboard ziehen (0.9, RW2)", () => {
+  let box: HTMLDivElement;
+  let root: Root;
+  const STIL = { left: 0, top: 0, width: 320, height: 240 };
+  const INHALT: WebInhalt = {
+    url: WEB_EL.url,
+    domain: "arxiv.org",
+    titel: "Wellen",
+    absaetze: [
+      { art: "ueberschrift", text: "Einleitung" },
+      { art: "absatz", text: "Energie ist \\(E=mc^2\\) genau." },
+      { art: "bild", text: "Welle", bild: "https://arxiv.org/welle.png" },
+    ],
+    lesetext: "",
+  };
+
+  beforeEach(() => {
+    befehl.mockReset();
+    leereWebCache();
+    box = document.createElement("div");
+    document.body.appendChild(box);
+    root = createRoot(box);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    box.remove();
+  });
+
+  const abwuerfe = () => {
+    const liste: WebAbwurf[] = [];
+    box.addEventListener(WEB_ABWURF, (e) => liste.push((e as CustomEvent<WebAbwurf>).detail));
+    return liste;
+  };
+
+  it("offers the marked text with its formula as TeX and sends it with the place it came from", async () => {
+    befehl.mockImplementation(async (cmd) => (cmd === "web_kachel_laden" ? INHALT : null));
+    const liste = abwuerfe();
+    await act(async () => root.render(<WebKachel el={WEB_EL} style={STIL} />));
+    expect(box.querySelector(".brett-web-kopf")!.textContent).not.toContain("Aufs Whiteboard ziehen");
+
+    const absatz = box.querySelector('[data-stelle="1"]')!;
+    expect(absatz.querySelector(".katex")).not.toBeNull();
+    const r = document.createRange();
+    r.selectNodeContents(absatz);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(r);
+    await act(async () => void box.querySelector(".brett-web-inhalt")!.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })));
+
+    const knopf = [...box.querySelectorAll<HTMLButtonElement>(".brett-web-kopf button")].find((b) => b.textContent === "Aufs Whiteboard ziehen")!;
+    await act(async () => knopf.click());
+    expect(liste).toEqual([{ von: "W1", url: WEB_EL.url, titel: "Wellen", auszug: "Energie ist \\(E=mc^2\\) genau.", stelle: 1 }]);
+  });
+
+  it("stores a picture through the shell and sends its local path with the alt text", async () => {
+    befehl.mockImplementation(async (cmd) => (cmd === "web_kachel_laden" ? INHALT : cmd === "web_bild_ablegen" ? "anhang/wb/X.png" : null));
+    const liste = abwuerfe();
+    await act(async () => root.render(<WebKachel el={WEB_EL} style={STIL} />));
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-stelle="2"] button')!.click());
+    expect(befehl).toHaveBeenCalledWith("web_bild_ablegen", { url: "https://arxiv.org/welle.png" });
+    expect(liste).toEqual([{ von: "W1", url: WEB_EL.url, titel: "Wellen", auszug: "Welle", bild: "anhang/wb/X.png", stelle: 2 }]);
+  });
+
+  it("stores no picture on a read-only board", async () => {
+    befehl.mockImplementation(async (cmd) => (cmd === "web_kachel_laden" ? INHALT : null));
+    box.classList.add("brett-raum");
+    const liste = abwuerfe();
+    await act(async () => root.render(<WebKachel el={WEB_EL} style={STIL} />));
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-stelle="2"] button')!.click());
+    expect(befehl).not.toHaveBeenCalledWith("web_bild_ablegen", expect.anything());
+    expect(liste).toEqual([]);
+  });
+
+  it("lights up the place a cut-out came from", async () => {
+    befehl.mockImplementation(async (cmd) => (cmd === "web_kachel_laden" ? INHALT : null));
+    await act(async () => root.render(<WebKachel el={WEB_EL} style={STIL} />));
+    await act(async () => void document.dispatchEvent(new CustomEvent(WEB_STELLE, { detail: { id: "W1", stelle: 1 } })));
+    expect(box.querySelector('[data-stelle="1"]')!.classList.contains("brett-web-leuchtet")).toBe(true);
+    expect(box.querySelector('[data-stelle="0"]')!.classList.contains("brett-web-leuchtet")).toBe(false);
+  });
+
+  const AUSSCHNITT = { ...WEB_EL, id: "A1", titel: "Wellen", auszug: "Energie \\(E=mc^2\\)", stelle: 1, von: "W1", abgerufen: "2026-12-19", b: 24, h: 10 };
+  const stand = (elemente: BrettStand["elemente"]) => ({ id: "B", titel: "B", elemente }) as unknown as BrettStand;
+
+  it("shows the cut-out with title, domain and date, and jumps back to its source tile", async () => {
+    const gezeigt: unknown[] = [];
+    const stellen: unknown[] = [];
+    const zeige = (e: Event) => gezeigt.push((e as CustomEvent).detail);
+    const stelle = (e: Event) => stellen.push((e as CustomEvent).detail);
+    document.addEventListener(KACHEL_ZEIGEN, zeige);
+    document.addEventListener(WEB_STELLE, stelle);
+    await act(async () =>
+      root.render(
+        <BrettKontext.Provider value={stand([WEB_EL, AUSSCHNITT] as BrettStand["elemente"])}>
+          <WebAusschnittKarte el={AUSSCHNITT} style={STIL} />
+        </BrettKontext.Provider>,
+      ),
+    );
+    expect(box.innerHTML).toContain(renderFormel("E=mc^2", false, "keins"));
+    const quelle = box.querySelector<HTMLButtonElement>(".brett-ausschnitt-quelle button")!;
+    expect(quelle.textContent).toBe("Wellen · arxiv.org · abgerufen 19.12.2026");
+    await act(async () => quelle.click());
+    document.removeEventListener(KACHEL_ZEIGEN, zeige);
+    document.removeEventListener(WEB_STELLE, stelle);
+    expect(gezeigt).toEqual(["W1"]);
+    expect(stellen).toEqual([{ id: "W1", stelle: 1 }]);
+    expect(befehl).not.toHaveBeenCalledWith("buehne_link_oeffnen", expect.anything());
+  });
+
+  it("opens the page and says so when the source tile is gone", async () => {
+    await act(async () =>
+      root.render(
+        <BrettKontext.Provider value={stand([AUSSCHNITT] as BrettStand["elemente"])}>
+          <WebAusschnittKarte el={AUSSCHNITT} style={STIL} />
+        </BrettKontext.Provider>,
+      ),
+    );
+    await act(async () => box.querySelector<HTMLButtonElement>(".brett-ausschnitt-quelle button")!.click());
+    expect(befehl).toHaveBeenCalledWith("buehne_link_oeffnen", { url: WEB_EL.url });
+    expect(box.textContent).toContain("Die Web-Kachel liegt nicht mehr auf diesem Whiteboard");
   });
 });

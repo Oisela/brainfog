@@ -3,4 +3,4 @@
 /**
  * Kind of a reader-mode text block.
  */
-export type WebAbschnittArt = "ueberschrift" | "absatz";
+export type WebAbschnittArt = "ueberschrift" | "absatz" | "bild";

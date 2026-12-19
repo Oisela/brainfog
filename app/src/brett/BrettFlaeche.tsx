@@ -27,7 +27,7 @@ import { tempo } from "./tempo";
 import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen } from "./ausweichen";
-import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, webKachel, type GruppeEl } from "./flaeche";
+import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
 import type { Datei } from "../../../typen/Datei";
@@ -939,6 +939,20 @@ export function BrettFlaeche({
     const lege = (e: Event) => abwurf.current((e as CustomEvent<PdfAbwurf>).detail);
     r.addEventListener(PDF_ABWURF, lege);
     return () => r.removeEventListener(PDF_ABWURF, lege);
+  }, [schreibbar]);
+  // A cut-out pulled from a web tile (0.9, RW2) lands beside it, giving way like a dropped tile.
+  const webAbwurf = useRef((_: WebAbwurf) => {});
+  webAbwurf.current = (d) => {
+    const andere = elemente.flatMap((x) => (liegtFrei(x) ? [] : (kisten.get(x.id) ?? [])));
+    // Swedish dates are ISO (`YYYY-MM-DD`), in local time like the day he sees.
+    schreibe(webAusschnitt(d, kisten.get(d.von), andere, neueId(), new Date().toLocaleDateString("sv-SE")));
+  };
+  useEffect(() => {
+    const r = raum.current;
+    if (!r || !schreibbar) return;
+    const lege = (e: Event) => webAbwurf.current((e as CustomEvent<WebAbwurf>).detail);
+    r.addEventListener(WEB_ABWURF, lege);
+    return () => r.removeEventListener(WEB_ABWURF, lege);
   }, [schreibbar]);
   // Strg+V with a picture (0.7, I4): scaled like a feedback picture, stored by the core under
   // `anhang/wb/`, laid in the middle of the view. A ref for the same reason as `abwurf`.

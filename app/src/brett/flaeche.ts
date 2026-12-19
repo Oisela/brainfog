@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BrettEreignis } from "./api";
+import { ausweichen } from "./ausweichen";
 import { EINHEIT, huelle, type Kiste } from "./geometrie";
 import type { Datei } from "../../../typen/Datei";
 import type { Farbe } from "../../../typen/Farbe";
@@ -89,6 +90,47 @@ export function webKachel(roh: string, px: number, py: number, id: string): Bret
   const url = roh.trim();
   if (!/^https?:\/\/\S+$/i.test(url)) return null;
   return { art: "brett_lege", wer: "ich", element: { art: "web", id, url, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b: 40, h: 30 } };
+}
+
+/** A cut-out pulled from a web tile (0.9, RW2), sent from the tile to the board's plane (bubbles). */
+export const WEB_ABWURF = "lern:web-ausschnitt";
+/** Back from a cut-out to its source (0.9, RW2): the web tile `id` lights up block `stelle`. */
+export const WEB_STELLE = "lern:web-stelle";
+export interface WebAbwurf {
+  von: string;
+  url: string;
+  titel?: string;
+  auszug?: string;
+  bild?: string;
+  stelle: number;
+}
+
+/**
+ * The web cut-out `d` as a tile with `wer: ich`, right of its source tile `quelle` (world pixels) and
+ * giving way to `andere` like a dropped tile; `heute` is the day it was taken (`YYYY-MM-DD`).
+ */
+export function webAusschnitt(d: WebAbwurf, quelle: Kiste | undefined, andere: readonly Kiste[], id: string, heute: string): BrettEreignis {
+  const [b, h] = d.bild ? [24, 20] : [24, 10];
+  const k = { x: quelle ? quelle.x + quelle.b + 2 * EINHEIT : 0, y: quelle?.y ?? 0, b: b * EINHEIT, h: h * EINHEIT };
+  const [dx, dy] = ausweichen(k, andere, EINHEIT, EINHEIT);
+  // By characters, not UTF-16 units; the core takes a title of 60 and a cut-out of 2000.
+  const kurz = (t: string | undefined, n: number) => (t ? [...t].slice(0, n).join("") : undefined);
+  const element = {
+    art: "web",
+    id,
+    url: d.url,
+    titel: kurz(d.titel, 60),
+    auszug: kurz(d.auszug, 2000),
+    bild: d.bild,
+    stelle: d.stelle,
+    von: d.von,
+    abgerufen: heute,
+    x: Math.round((k.x + dx) / EINHEIT),
+    y: Math.round((k.y + dy) / EINHEIT),
+    b,
+    h,
+  };
+  return { art: "brett_lege", wer: "ich", element: Object.fromEntries(Object.entries(element).filter(([, v]) => v !== undefined && v !== "")) };
 }
 
 /** The dot grid of the plane, in world pixels (`BrettFlaeche`, `raster`). */

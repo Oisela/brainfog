@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { dateiKachel, einrasten, gruppeLegen, istVorbereitetesBlatt, mitglieder, titelNeu, webKachel, type GruppeEl } from "./flaeche";
+import { dateiKachel, einrasten, gruppeLegen, istVorbereitetesBlatt, mitglieder, titelNeu, webAusschnitt, webKachel, type GruppeEl } from "./flaeche";
+import { EINHEIT } from "./geometrie";
 
 describe("Gruppen und Einrasten (0.8.9, A6)", () => {
   it("counts a tile wholly inside the frame as part of the group, never the group itself", () => {
@@ -70,5 +71,31 @@ describe("Gruppen und Einrasten (0.8.9, A6)", () => {
     expect(istVorbereitetesBlatt({ aufgabe: "1", angabe: "a) Berechne …" }, knoten(".lb-titel"))).toBe(false);
     expect(istVorbereitetesBlatt({ aufgabe: "1" }, knoten(".lb-titel", "[data-schicht]"))).toBe(true);
     expect(istVorbereitetesBlatt({}, knoten(".lb-titel", "[data-schicht]"))).toBe(true);
+  });
+});
+
+describe("webAusschnitt (0.9, RW2)", () => {
+  const quelle = { x: 0, y: 0, b: 40 * EINHEIT, h: 30 * EINHEIT };
+  const d = { von: "W1", url: "https://physik.example.org/welle", titel: "Wellen".repeat(20), auszug: "Energie \\(E=mc^2\\)", stelle: 3 };
+
+  it("lays a web cut-out with its source right beside the source tile", () => {
+    const ev = webAusschnitt(d, quelle, [quelle], "A", "2026-12-19");
+    expect(ev).toEqual({
+      art: "brett_lege",
+      wer: "ich",
+      element: { art: "web", id: "A", url: d.url, titel: "Wellen".repeat(10), auszug: d.auszug, stelle: 3, von: "W1", abgerufen: "2026-12-19", x: 42, y: 0, b: 24, h: 10 },
+    });
+  });
+
+  it("gives way to a tile already beside the source and keeps a picture's path", () => {
+    const daneben = { x: 42 * EINHEIT, y: 0, b: 24 * EINHEIT, h: 10 * EINHEIT };
+    const ev = webAusschnitt({ von: "W1", url: d.url, bild: "anhang/wb/b.png", stelle: 0 }, quelle, [quelle, daneben], "B", "2026-12-19");
+    const el = ev.element as { x: number; y: number; b: number; h: number; bild?: string; auszug?: string };
+    expect(el.bild).toBe("anhang/wb/b.png");
+    expect(el.auszug).toBeUndefined();
+    const k = { x: el.x * EINHEIT, y: el.y * EINHEIT, b: el.b * EINHEIT, h: el.h * EINHEIT };
+    for (const a of [quelle, daneben]) {
+      expect(k.x + k.b <= a.x || a.x + a.b <= k.x || k.y + k.h <= a.y || a.y + a.h <= k.y).toBe(true);
+    }
   });
 });

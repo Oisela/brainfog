@@ -4,4 +4,8 @@ import type { WebAbschnittArt } from "./WebAbschnittArt";
 /**
  * One structured block of reader text (heading or paragraph), always plain text without markup.
  */
-export type WebAbschnitt = { art: WebAbschnittArt, text: string, };
+export type WebAbschnitt = { art: WebAbschnittArt, 
+/**
+ * Plain text; a formula of the page stands in it as `\(TeX\)` (0.9, RW2).
+ */
+text: string, bild?: string, };

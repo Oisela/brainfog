@@ -50,6 +50,8 @@ pub const MAX_KASTEN_TITEL: usize = 60;
 pub const MAX_PFEIL_TEXT: usize = 80;
 pub const MAX_PFAD: usize = 5_000;
 pub const MAX_SATZ: usize = 300;
+/// Longest text cut out of a web tile (0.9, RW2): a paragraph or two.
+pub const MAX_WEB_AUSZUG: usize = 2000;
 pub const MAX_VERBINDUNG_TEXT: usize = 200;
 pub const MAX_FRAGE: usize = 500;
 pub const MAX_ANTWORT: usize = 200;
@@ -81,7 +83,19 @@ fn felder_der_art(art: &str) -> Option<&'static [&'static str]> {
             "ausschnitte",
         ],
         "pdf" => &["x", "y", "b", "h", "ziel", "seite", "markiere"],
-        "web" => &["x", "y", "b", "h", "url", "titel"],
+        "web" => &[
+            "x",
+            "y",
+            "b",
+            "h",
+            "url",
+            "titel",
+            "auszug",
+            "bild",
+            "stelle",
+            "von",
+            "abgerufen",
+        ],
         "gruppe" => &["x", "y", "b", "h", "titel"],
         "ausschnitt" => &["x", "y", "b", "h", "quelle", "seite", "bereich", "text"],
         "bild" => &["x", "y", "b", "h", "pfad", "text"],
@@ -432,12 +446,29 @@ pub enum Form {
         rahmen: Rahmen,
     },
     /// A web page in reader mode on the board (0.9, RW1): `url` is a public http(s) address;
-    /// optional `titel` is shown immediately before or without a fetch.
+    /// optional `titel` is shown immediately before or without a fetch. With `auszug` or `bild`
+    /// it is a cut-out pulled from a web tile (0.9, RW2): `stelle` is the block index in the
+    /// reader text, `von` the source tile, `abgerufen` the day it was taken (`YYYY-MM-DD`).
     Web {
         url: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         titel: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        auszug: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        bild: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        stelle: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        von: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        abgerufen: Option<String>,
         #[serde(flatten)]
         rahmen: Rahmen,
     },
@@ -1412,12 +1443,33 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
         Form::Web {
             url,
             titel,
+            auszug,
+            bild,
+            von,
+            abgerufen,
             rahmen: r,
+            ..
         } => {
             rahmen(r)?;
             crate::web_kachel::pruefe_url(url).map_err(|e| e.to_string())?;
             if let Some(t) = titel {
                 laenge("titel", t, 0, MAX_KASTEN_TITEL)?;
+            }
+            if let Some(t) = auszug {
+                laenge("auszug", t, 1, MAX_WEB_AUSZUG)?;
+            }
+            if let Some(p) = bild {
+                crate::lektion::anhang::pruefe_pfad(p).map_err(|f| format!("`bild` „{p}“: {f}"))?;
+            }
+            if let Some(v) = von {
+                if v.parse::<Id>().is_err() {
+                    return Err(format!("`von` „{v}“ ist keine ID (ULID)."));
+                }
+            }
+            if let Some(d) = abgerufen {
+                if chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_err() {
+                    return Err(format!("`abgerufen` „{d}“ ist kein Datum (JJJJ-MM-TT)."));
+                }
             }
         }
         Form::Gruppe { titel, rahmen: r } => {
