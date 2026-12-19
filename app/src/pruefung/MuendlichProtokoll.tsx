@@ -1,0 +1,169 @@
+import { useState } from "react";
+import {
+  muendlichErgebnisEintragen,
+  type MuendlichStand,
+  type ThemaBewertung,
+} from "./api";
+import "./pruefung.css";
+
+const STAENDE: { wert: MuendlichStand; text: string }[] = [
+  { wert: "sitzt", text: "Sitzt" },
+  { wert: "wacklig", text: "Wacklig" },
+  { wert: "nicht", text: "Lücke" },
+];
+
+/**
+ * Closing protocol for an oral exam: displays ratings, unlocked sample answers,
+ * skipped topics (`haenger`), allows correcting each topic rating and commits
+ * the final result into the append-only session log for the brain.
+ */
+export function MuendlichProtokollAnsicht({
+  sitzungId,
+  fachId,
+  dauerS,
+  haenger,
+  startBewertungen,
+  fazitStart = "",
+  nurLesen = false,
+  onGespeichert,
+  onZurueck,
+}: {
+  sitzungId: string;
+  fachId: string;
+  dauerS: number;
+  haenger: string[];
+  startBewertungen: ThemaBewertung[];
+  fazitStart?: string;
+  nurLesen?: boolean;
+  onGespeichert: () => void;
+  onZurueck: () => void;
+}) {
+  const [bewertungen, setBewertungen] = useState<ThemaBewertung[]>(startBewertungen);
+  const [fazit, setFazit] = useState(fazitStart);
+  const [speichert, setSpeichert] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [erfolg, setErfolg] = useState(false);
+
+  const minuten = Math.floor(dauerS / 60);
+  const sekunden = String(dauerS % 60).padStart(2, "0");
+
+  function setzeStand(index: number, stand: MuendlichStand) {
+    setBewertungen((liste) => liste.map((b, i) => (i === index ? { ...b, stand } : b)));
+    setErfolg(false);
+  }
+
+  async function speichern() {
+    if (speichert) return;
+    setSpeichert(true);
+    setFehler(null);
+    try {
+      await muendlichErgebnisEintragen(
+        sitzungId,
+        fachId,
+        dauerS,
+        bewertungen,
+        fazit.trim() || null,
+      );
+      setErfolg(true);
+      onGespeichert();
+    } catch (e) {
+      setFehler(String(e));
+    } finally {
+      setSpeichert(false);
+    }
+  }
+
+  return (
+    <div className="stapel" aria-label="Abschluss-Protokoll">
+      <div className="pruefung-zeile-abstand">
+        <strong>Protokoll</strong>
+        <span className="klein gedaempft mono">Dauer: {minuten}:{sekunden}</span>
+      </div>
+
+      {haenger.length > 0 && (
+        <div className="pruefung-hinweis">
+          <span className="klein">Offene Themen / Hänger: {haenger.join(", ")}</span>
+        </div>
+      )}
+
+      {bewertungen.length === 0 ? (
+        <p className="gedaempft klein">Keine Bewertungen vorhanden.</p>
+      ) : (
+        <div className="stapel">
+          {bewertungen.map((b, idx) => (
+            <div key={`${b.thema}-${idx}`} className="muendlich-bewertung">
+              <div className="pruefung-zeile-abstand">
+                <strong>{b.thema}</strong>
+                {nurLesen ? (
+                  <span className={`pruefung-chip-stand ${b.stand}`}>
+                    {STAENDE.find((s) => s.wert === b.stand)?.text ?? b.stand}
+                  </span>
+                ) : (
+                  <select
+                    data-testid={`protokoll-stand-${idx}`}
+                    aria-label={`Einschätzung für ${b.thema}`}
+                    value={b.stand}
+                    onChange={(e) => setzeStand(idx, e.target.value as MuendlichStand)}
+                  >
+                    {STAENDE.map((s) => (
+                      <option key={s.wert} value={s.wert}>
+                        {s.text}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <p className="klein gedaempft">{b.grund}</p>
+              {b.muster_antwort && (
+                <p className="klein">
+                  <strong>Muster-Antwort:</strong> {b.muster_antwort}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!nurLesen && (
+        <label className="pruefung-feld">
+          <span>Fazit (optional)</span>
+          <textarea
+            rows={2}
+            placeholder="Kurze Notiz für die nächste Wiederholung …"
+            value={fazit}
+            onChange={(e) => setFazit(e.target.value)}
+          />
+        </label>
+      )}
+
+      {fehler && (
+        <div className="pruefung-fehler-box" role="alert">
+          <span>{fehler}</span>
+        </div>
+      )}
+
+      {erfolg && (
+        <div className="pruefung-hinweis" role="status">
+          Ergebnis wurde im Protokoll gespeichert und ins Gehirn übernommen.
+        </div>
+      )}
+
+      <div className="pruefung-zeile-abstand">
+        <button type="button" onClick={onZurueck}>
+          Zurück
+        </button>
+        {!nurLesen && (
+          <button
+            type="button"
+            className="primaer"
+            data-testid="protokoll-speichern"
+            disabled={speichert || bewertungen.length === 0}
+            onClick={() => void speichern()}
+          >
+            {speichert ? "Wird gespeichert …" : "Ins Gehirn übernehmen"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

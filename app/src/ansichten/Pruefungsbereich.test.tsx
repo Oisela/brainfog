@@ -147,7 +147,7 @@ describe("the PDF of the exam", () => {
     expect(wurzel.textContent).toContain("alt.pdf liegt nicht auf diesem Gerät");
     expect(wurzel.textContent).toContain("Leite her.");
     expect(wurzel.querySelector(".pdf-fenster")).toBeNull();
-    expect(wurzel.querySelector(".auswahl")).toBeNull();
+    expect(wurzel.querySelector('.auswahl[aria-label="Aufgaben ansehen als"]')).toBeNull();
 
     stand.pdf = { ...stand.pdf, vorhanden: true };
     await act(async () => knopf(wurzel, "Ordner wählen").click());

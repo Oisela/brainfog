@@ -31,6 +31,7 @@ import { Markdown } from "../markdown/Markdown";
 import { steuerungProbe, type SteuerLage } from "../steuerung/api";
 import { lies, schreib } from "../einstellungen/speicher";
 import { WasDran } from "../steuerung/WasDran";
+import { ProbeSchreibAnsicht } from "../pruefung/ProbeSchreibAnsicht";
 import type { ProbeZiel } from "./Altpruefungen";
 import { KorrekturTutor } from "./KorrekturTutor";
 import { Nachuebung } from "./Nachuebung";
@@ -522,6 +523,7 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
   const [pdfFehler, setPdfFehler] = useState<string | null>(null);
   const [pdfStandNr, setPdfStandNr] = useState(0);
   const [als, setAls] = useState(lies(ANSICHT_SCHLUESSEL) === "pdf" ? "pdf" : "text");
+  const [schreibModus, setSchreibModus] = useState(false);
   const [sprung, setSprung] = useState<PdfSprung | null>(null);
   const [teilSeiten, setTeilSeiten] = useState<ReadonlyMap<string, TeilOrt>>(new Map());
   // With cut-outs the parts show only their tasks; the whole PDF is one click away (PP1).
@@ -970,8 +972,22 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
               </p>
             )}
             <div className="probe-rechnen-kopf">
-              <p className="gedaempft klein">{pausiert ? "Pausiert. Die Uhr steht still." : "Rechne auf Papier. Die Uhr läuft."}</p>
-              {pdfDa && hatText && (
+              <p className="gedaempft klein">
+                {pausiert
+                  ? "Pausiert. Die Uhr steht still."
+                  : schreibModus
+                    ? "Schreibe direkt in der App. Entwürfe werden laufend gesichert."
+                    : "Rechne auf Papier. Die Uhr läuft."}
+              </p>
+              <span className="auswahl" role="group" aria-label="Arbeitsmodus">
+                <button type="button" aria-pressed={!schreibModus} onClick={() => setSchreibModus(false)}>
+                  Papier
+                </button>
+                <button type="button" aria-pressed={schreibModus} onClick={() => setSchreibModus(true)}>
+                  In der App schreiben
+                </button>
+              </span>
+              {!schreibModus && pdfDa && hatText && (
                 <span className="auswahl" role="group" aria-label="Aufgaben ansehen als">
                   {(["text", "pdf"] as const).map((a) => (
                     <button
@@ -987,13 +1003,30 @@ export function Probepruefung({ ziel, onEnde }: { ziel: ProbeZiel; onEnde: () =>
                   ))}
                 </span>
               )}
-              {zeigePdf && mitAusschnitt(teile, teilSeiten) && (
+              {!schreibModus && zeigePdf && mitAusschnitt(teile, teilSeiten) && (
                 <button className="verweis klein" onClick={() => setGanz((g) => !g)}>
                   {ganz ? "Nur die Aufgaben" : "Ganzes PDF"}
                 </button>
               )}
             </div>
-            {pdfBereich}
+            {schreibModus && probe ? (
+              <ProbeSchreibAnsicht
+                probeId={probe}
+                teile={teile ?? []}
+                restText={uhr ? (pausiert ? `${restText(uhr.rest_s)} · pausiert` : restText(uhr.rest_s)) : "…"}
+                linksInhalt={zeigePdf ? (
+                  <PdfFenster
+                    datei={pdf.datei}
+                    seite={pdf.seite ?? 1}
+                    sprung={sprung}
+                    onFehler={setPdfFehler}
+                  />
+                ) : undefined}
+                onAbgeben={() => gibAb()}
+              />
+            ) : (
+              pdfBereich
+            )}
           </div>
         )}
 

@@ -1,0 +1,120 @@
+import { useEffect, useId, useState } from "react";
+import { Dialog } from "../design/Dialog";
+import { tauriVerbindungenApi } from "../tutor/verbindungen";
+import type { MuendlichKonfig, MuendlichProtokoll } from "./api";
+import { MuendlichProtokollAnsicht } from "./MuendlichProtokoll";
+import { MuendlichSitzung, type MuendlichAbschluss } from "./MuendlichSitzung";
+import { MuendlichStart } from "./MuendlichStart";
+import "./pruefung.css";
+
+type Schritt =
+  | { art: "start" }
+  | { art: "sitzung"; sitzungId: string; konfig: MuendlichKonfig }
+  | { art: "protokoll"; sitzungId: string; abschluss: MuendlichAbschluss }
+  | { art: "archiv"; protokoll: MuendlichProtokoll };
+
+function hatKiZugang(stand: Awaited<ReturnType<typeof tauriVerbindungenApi.lesen>> | null): boolean {
+  if (!stand || stand.kaputt) return false;
+  if (stand.abo_angemeldet) return true;
+  return Object.values(stand.schluessel_da).some(Boolean);
+}
+
+function mikrofonVorhanden(): boolean {
+  return typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+}
+
+/**
+ * Modal host connecting MuendlichStart → MuendlichSitzung → MuendlichProtokollAnsicht.
+ */
+export function MuendlichDialog({
+  fachId,
+  fachTitel,
+  themen,
+  onSchliessen,
+}: {
+  fachId: string;
+  fachTitel: string;
+  themen: string[];
+  onSchliessen: () => void;
+}) {
+  const titelId = useId();
+  const [schritt, setSchritt] = useState<Schritt>({ art: "start" });
+  const [kiBereit, setKiBereit] = useState(true);
+  const [mikrofonDa] = useState(mikrofonVorhanden);
+
+  useEffect(() => {
+    let lebt = true;
+    tauriVerbindungenApi
+      .lesen()
+      .then((s) => lebt && setKiBereit(hatKiZugang(s)))
+      .catch(() => lebt && setKiBereit(false));
+    return () => {
+      lebt = false;
+    };
+  }, []);
+
+  return (
+    <Dialog className="pruefung-dialog" aria-labelledby={titelId} onSchliessen={onSchliessen} portal>
+      <div className="pruefung-dialog-kopf">
+        <div>
+          <h2 id={titelId}>Mündliche Prüfung · {fachTitel}</h2>
+          <p className="gedaempft klein">Feynman-Prüfer-Modus ohne Hilfe während der laufenden Runde.</p>
+        </div>
+        <button type="button" onClick={onSchliessen}>
+          Schließen
+        </button>
+      </div>
+
+      {schritt.art === "start" && (
+        <MuendlichStart
+          fachId={fachId}
+          fachTitel={fachTitel}
+          themen={themen}
+          kiBereit={kiBereit}
+          mikrofonDa={mikrofonDa}
+          onGestartet={({ sitzungId, konfig }) =>
+            setSchritt({ art: "sitzung", sitzungId, konfig })
+          }
+          onProtokollOeffnen={(protokoll) => setSchritt({ art: "archiv", protokoll })}
+        />
+      )}
+
+      {schritt.art === "sitzung" && (
+        <MuendlichSitzung
+          sitzungId={schritt.sitzungId}
+          konfig={schritt.konfig}
+          mikrofonDa={mikrofonDa}
+          onBeenden={(abschluss) =>
+            setSchritt({ art: "protokoll", sitzungId: schritt.sitzungId, abschluss })
+          }
+        />
+      )}
+
+      {schritt.art === "protokoll" && (
+        <MuendlichProtokollAnsicht
+          sitzungId={schritt.sitzungId}
+          fachId={fachId}
+          dauerS={schritt.abschluss.dauerS}
+          haenger={schritt.abschluss.haenger}
+          startBewertungen={schritt.abschluss.bewertungen}
+          onGespeichert={() => {}}
+          onZurueck={() => setSchritt({ art: "start" })}
+        />
+      )}
+
+      {schritt.art === "archiv" && (
+        <MuendlichProtokollAnsicht
+          sitzungId={schritt.protokoll.id}
+          fachId={fachId}
+          dauerS={schritt.protokoll.dauer_s ?? 0}
+          haenger={schritt.protokoll.haenger}
+          startBewertungen={schritt.protokoll.bewertungen}
+          fazitStart={schritt.protokoll.fazit ?? ""}
+          nurLesen={schritt.protokoll.abgeschlossen_am !== null}
+          onGespeichert={() => setSchritt({ art: "start" })}
+          onZurueck={() => setSchritt({ art: "start" })}
+        />
+      )}
+    </Dialog>
+  );
+}
