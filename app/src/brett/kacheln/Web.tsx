@@ -111,7 +111,10 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const titel = inhalt?.titel || el.titel || domain;
   const pdf = inhalt?.pdf_hinweis;
   const halt = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  // Only a writable board listens for WEB_ABWURF; elsewhere a picture would land in the vault with no tile.
+  const nurLesen = () => !!kachel.current?.closest(".brett-raum:not(.schreibbar)");
   const ziehe = (d: Omit<WebAbwurf, "von" | "url" | "titel">) => {
+    if (nurLesen()) return;
     const detail: WebAbwurf = { von: el.id, url: el.url, titel, ...d };
     kachel.current?.dispatchEvent(new CustomEvent(WEB_ABWURF, { bubbles: true, detail }));
     setAuswahl(null);
@@ -121,6 +124,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     setAuswahl(s && s.rangeCount && leser.current ? auswahlAuszug(s.getRangeAt(0), leser.current) : null);
   };
   const zieheBild = (url: string, alt: string, stelle: number) => {
+    if (nurLesen()) return;
     setMeldung(null);
     invoke<string>("web_bild_ablegen", { url }).then(
       (bild) => ziehe({ bild, auszug: alt || undefined, stelle }),
@@ -204,7 +208,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
                 <figure key={i} data-stelle={i} className={["brett-web-bild", klasse].filter(Boolean).join(" ")}>
                   <figcaption>Bild{a.text ? `: ${a.text}` : ""}</figcaption>
                   {bild && (
-                    <button type="button" className="brett-web-knopf" onClick={() => zieheBild(bild, a.text, i)}>
+                    <button type="button" className="brett-web-knopf brett-web-ziehen" onClick={() => zieheBild(bild, a.text, i)}>
                       Aufs Whiteboard ziehen
                     </button>
                   )}

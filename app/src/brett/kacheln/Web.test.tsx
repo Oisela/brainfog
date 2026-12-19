@@ -183,6 +183,16 @@ describe("Aus der Web-Kachel aufs Whiteboard ziehen (0.9, RW2)", () => {
     expect(liste).toEqual([{ von: "W1", url: WEB_EL.url, titel: "Wellen", auszug: "Welle", bild: "anhang/wb/X.png", stelle: 2 }]);
   });
 
+  it("stores no picture on a read-only board", async () => {
+    befehl.mockImplementation(async (cmd) => (cmd === "web_kachel_laden" ? INHALT : null));
+    box.classList.add("brett-raum");
+    const liste = abwuerfe();
+    await act(async () => root.render(<WebKachel el={WEB_EL} style={STIL} />));
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-stelle="2"] button')!.click());
+    expect(befehl).not.toHaveBeenCalledWith("web_bild_ablegen", expect.anything());
+    expect(liste).toEqual([]);
+  });
+
   it("lights up the place a cut-out came from", async () => {
     befehl.mockImplementation(async (cmd) => (cmd === "web_kachel_laden" ? INHALT : null));
     await act(async () => root.render(<WebKachel el={WEB_EL} style={STIL} />));

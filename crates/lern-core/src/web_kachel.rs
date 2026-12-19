@@ -285,7 +285,7 @@ pub fn extrahiere_webseite(
         .or_else(|| meta_wert(&ohne_kommentare, "name", "description"))
         .map(|s| kuerze(&s, MAX_META_ZEICHEN));
 
-    let bereinigt = entferne_rauschen(&formeln_als_tex(&ohne_kommentare));
+    let bereinigt = formeln_als_tex(&entferne_rauschen(&ohne_kommentare));
     let haupt = hauptbereich(&bereinigt);
     let absaetze = extrahiere_absaetze(haupt, &sauber_url);
     let erste_h1 = absaetze
@@ -1312,6 +1312,15 @@ mod tests {
             ]
         );
         assert!(!inhalt.lesetext.contains("Welle"));
+    }
+
+    #[test]
+    fn formula_tags_inside_scripts_do_not_cut_off_the_page() {
+        let html = br#"<html><head><script>const s = "<div aria-hidden=\"true\"><math alttext=\"a\">";</script></head>
+          <body><main><p>Der Text bleibt da.</p></main></body></html>"#;
+        let inhalt = extrahiere_webseite("https://example.org/", Some("text/html"), html).unwrap();
+        assert_eq!(inhalt.absaetze.len(), 1);
+        assert_eq!(inhalt.absaetze[0].text, "Der Text bleibt da.");
     }
 
     #[test]

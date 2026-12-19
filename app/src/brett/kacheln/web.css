@@ -153,3 +153,18 @@
   max-height: 100%;
   object-fit: contain;
 }
+
+.brett-raum:not(.schreibbar) .brett-web-ziehen {
+  display: none;
+}
+
+.brett-web-ausschnitt .brett-ausschnitt-quelle > button {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
