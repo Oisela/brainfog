@@ -5,7 +5,6 @@ import type {
   FotoErgebnis,
   FrameAuftrag,
   FrameErgebnis,
-  KameraFehlerHinweis,
   KameraKalibrierungStand,
   KameraProfil,
 } from "./typen";
@@ -50,8 +49,4 @@ export function kameraFotoSpeichern(optionen?: {
 
 export function kameraFilterZuruecksetzen(): Promise<void> {
   return invoke<void>("kamera_filter_zuruecksetzen");
-}
-
-export function kameraFehlerHinweis(fehlerCode: string): Promise<KameraFehlerHinweis> {
-  return invoke<KameraFehlerHinweis>("kamera_fehler_hinweis", { fehlerCode });
 }

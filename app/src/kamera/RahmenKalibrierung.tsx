@@ -1,7 +1,9 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
@@ -55,10 +57,22 @@ export function RahmenKalibrierung({
   onAbbrechen,
 }: RahmenKalibrierungProps) {
   const [entwurf, setEntwurf] = useState<Ecken>(() => kopiereEcken(ecken));
+  const [medienGroesse, setMedienGroesse] = useState<{ breite: number; hoehe: number } | null>(
+    null,
+  );
   const entwurfRef = useRef<Ecken>(kopiereEcken(ecken));
   const buehneRef = useRef<HTMLDivElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const bildElRef = useRef<HTMLImageElement | null>(null);
   const ziehIndex = useRef<number | null>(null);
+
+  const uebernehmeGroesse = useCallback((breite: number, hoehe: number) => {
+    if (breite > 0 && hoehe > 0) {
+      setMedienGroesse((alt) =>
+        alt && alt.breite === breite && alt.hoehe === hoehe ? alt : { breite, hoehe },
+      );
+    }
+  }, []);
 
   useEffect(() => {
     const frisch = kopiereEcken(ecken);
@@ -66,13 +80,41 @@ export function RahmenKalibrierung({
     setEntwurf(frisch);
   }, [ecken]);
 
+  const bindeVideo = useCallback(
+    (video: HTMLVideoElement | null) => {
+      if (videoElRef.current && videoElRef.current !== video && "srcObject" in videoElRef.current) {
+        videoElRef.current.srcObject = null;
+      }
+      videoElRef.current = video;
+      if (video && "srcObject" in video) {
+        video.srcObject = videoStream ?? null;
+      }
+    },
+    [videoStream],
+  );
+
+  // Sync stage aspect ratio with the active video/image so overlay and pointer coordinates
+  // always map 1:1 to the real frame pixels without letterbox offset.
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    if ("srcObject" in video) {
-      video.srcObject = videoStream ?? null;
+    const video = videoElRef.current;
+    if (videoStream && video && video.videoWidth > 0 && video.videoHeight > 0) {
+      uebernehmeGroesse(video.videoWidth, video.videoHeight);
+      return;
     }
-  }, [videoStream]);
+    const bild = bildElRef.current;
+    if (
+      !videoStream &&
+      bildUrl &&
+      bild &&
+      bild.complete &&
+      bild.naturalWidth > 0 &&
+      bild.naturalHeight > 0
+    ) {
+      uebernehmeGroesse(bild.naturalWidth, bild.naturalHeight);
+      return;
+    }
+    setMedienGroesse(null);
+  }, [videoStream, bildUrl, uebernehmeGroesse]);
 
   const gueltig = istGueltigesViereck(entwurf);
 
@@ -177,6 +219,12 @@ export function RahmenKalibrierung({
   const maskenPfad = `M 0 0 H 100 V 100 H 0 Z M ${entwurf
     .map(([x, y]) => `${x * 100} ${y * 100}`)
     .join(" L ")} Z`;
+  const buehnenStil: CSSProperties | undefined = medienGroesse
+    ? ({
+        aspectRatio: `${medienGroesse.breite} / ${medienGroesse.hoehe}`,
+        "--kamera-verhaeltnis": String(medienGroesse.breite / medienGroesse.hoehe),
+      } as CSSProperties)
+    : undefined;
 
   return (
     <div className="kamera-rahmen" onKeyDown={onRahmenTaste}>
@@ -185,65 +233,78 @@ export function RahmenKalibrierung({
         (Umschalt für größere Schritte). Alles außerhalb wird abgeschnitten.
       </p>
 
-      <div
-        ref={buehneRef}
-        className="kamera-rahmen-buehne"
-        data-testid="kamera-rahmen-buehne"
-      >
-        {videoStream ? (
-          <video
-            ref={videoRef}
-            className="kamera-vorschau-video"
-            autoPlay
-            muted
-            playsInline
-          />
-        ) : bildUrl ? (
-          <img
-            src={bildUrl}
-            alt="Kamerabild zum Ausrichten der vier Whiteboard-Ecken"
-            className="kamera-vorschau-bild"
-          />
-        ) : (
-          <span className="kamera-vorschau-leer">
-            Whiteboard-Rahmen ausrichten (normierte Fläche 0–100 %)
-          </span>
-        )}
-
-        <svg
-          className="kamera-rahmen-svg"
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          aria-hidden="true"
+      <div className="kamera-rahmen-feld">
+        <div
+          ref={buehneRef}
+          className="kamera-rahmen-buehne"
+          style={buehnenStil}
+          data-testid="kamera-rahmen-buehne"
         >
-          <path d={maskenPfad} className="kamera-rahmen-maske" />
-          <polygon
-            points={punkteSvg}
-            className={
-              gueltig
-                ? "kamera-rahmen-linie"
-                : "kamera-rahmen-linie kamera-rahmen-linie-fehler"
-            }
-          />
-        </svg>
+          {videoStream ? (
+            <video
+              ref={bindeVideo}
+              className="kamera-vorschau-video"
+              autoPlay
+              muted
+              playsInline
+              onLoadedMetadata={(e) =>
+                uebernehmeGroesse(e.currentTarget.videoWidth, e.currentTarget.videoHeight)
+              }
+              onResize={(e) =>
+                uebernehmeGroesse(e.currentTarget.videoWidth, e.currentTarget.videoHeight)
+              }
+            />
+          ) : bildUrl ? (
+            <img
+              ref={bildElRef}
+              src={bildUrl}
+              alt="Kamerabild zum Ausrichten der vier Whiteboard-Ecken"
+              className="kamera-vorschau-bild"
+              onLoad={(e) =>
+                uebernehmeGroesse(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)
+              }
+            />
+          ) : (
+            <span className="kamera-vorschau-leer">
+              Whiteboard-Rahmen ausrichten (normierte Fläche 0–100 %)
+            </span>
+          )}
 
-        {entwurf.map(([x, y], index) => (
-          <button
-            key={ECKEN_NAMEN[index]}
-            type="button"
-            data-ecke={index}
-            className="kamera-ecke-griff"
-            style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
-            aria-label={`Ecke ${ECKEN_NAMEN[index]} (${prozent(x)} %, ${prozent(y)} %)`}
-            onPointerDown={(e) => onPointerDown(index, e)}
-            onPointerMove={(e) => onPointerMove(index, e)}
-            onPointerUp={(e) => onPointerUp(index, e)}
-            onPointerCancel={(e) => onPointerUp(index, e)}
-            onKeyDown={(e) => onGriffTaste(index, e)}
+          <svg
+            className="kamera-rahmen-svg"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
           >
-            {index + 1}
-          </button>
-        ))}
+            <path d={maskenPfad} className="kamera-rahmen-maske" />
+            <polygon
+              points={punkteSvg}
+              className={
+                gueltig
+                  ? "kamera-rahmen-linie"
+                  : "kamera-rahmen-linie kamera-rahmen-linie-fehler"
+              }
+            />
+          </svg>
+
+          {entwurf.map(([x, y], index) => (
+            <button
+              key={ECKEN_NAMEN[index]}
+              type="button"
+              data-ecke={index}
+              className="kamera-ecke-griff"
+              style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+              aria-label={`Ecke ${ECKEN_NAMEN[index]} (${prozent(x)} %, ${prozent(y)} %)`}
+              onPointerDown={(e) => onPointerDown(index, e)}
+              onPointerMove={(e) => onPointerMove(index, e)}
+              onPointerUp={(e) => onPointerUp(index, e)}
+              onPointerCancel={(e) => onPointerUp(index, e)}
+              onKeyDown={(e) => onGriffTaste(index, e)}
+            >
+              {index + 1}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="kamera-rahmen-koordinaten">

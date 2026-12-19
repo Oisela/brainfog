@@ -2697,8 +2697,7 @@ pub fn run() {
             kamera::kamera_kalibrierung_speichern,
             kamera::kamera_frame_verarbeiten,
             kamera::kamera_foto_speichern,
-            kamera::kamera_filter_zuruecksetzen,
-            kamera::kamera_fehler_hinweis
+            kamera::kamera_filter_zuruecksetzen
         ]))
         .build(tauri::generate_context!())
         .expect("Tauri runtime failed to start")

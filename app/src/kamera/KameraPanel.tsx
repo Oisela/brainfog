@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
+import { useNachVerzoegerung } from "../sync/SyncPopover";
 import { RahmenKalibrierung } from "./RahmenKalibrierung";
 import {
   statusAnzeige,
@@ -12,20 +13,6 @@ import {
   type KameraStatus,
 } from "./typen";
 import "./kamera.css";
-
-/** Shows a loading hint only after `ms` (D12), so quick transitions never flicker. */
-function useNachVerzoegerung(aktiv: boolean, ms = 200): boolean {
-  const [sichtbar, setSichtbar] = useState(false);
-  useEffect(() => {
-    if (!aktiv) {
-      setSichtbar(false);
-      return;
-    }
-    const id = window.setTimeout(() => setSichtbar(true), ms);
-    return () => window.clearTimeout(id);
-  }, [aktiv, ms]);
-  return sichtbar;
-}
 
 const MODI: ReadonlyArray<{ wert: KameraModus; label: string }> = [
   { wert: "manuell", label: "Manuell" },
@@ -105,17 +92,24 @@ export function KameraPanel({
 }: KameraPanelProps) {
   const [kalibrieren, setKalibrieren] = useState(false);
   const [zeigeLetztes, setZeigeLetztes] = useState(true);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
   const zeigeLaden = useNachVerzoegerung(laedt, 200);
   const anzeige = statusAnzeige(status, gesendetVorS);
 
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    if ("srcObject" in video) {
-      video.srcObject = videoStream ?? null;
-    }
-  }, [videoStream]);
+  // Ref callback re-attaches `srcObject` whenever `<video>` remounts (e.g. after leaving
+  // calibration or finishing a loading/error state) without requiring `videoStream` to change.
+  const bindeVideo = useCallback(
+    (video: HTMLVideoElement | null) => {
+      if (videoElRef.current && videoElRef.current !== video && "srcObject" in videoElRef.current) {
+        videoElRef.current.srcObject = null;
+      }
+      videoElRef.current = video;
+      if (video && "srcObject" in video) {
+        video.srcObject = videoStream ?? null;
+      }
+    },
+    [videoStream],
+  );
 
   // Leave calibration mode automatically if the camera turns off or errors out.
   useEffect(() => {
@@ -207,7 +201,7 @@ export function KameraPanel({
       ) : kalibrieren ? (
         <RahmenKalibrierung
           ecken={ecken}
-          bildUrl={liveBildUrl ?? letztesBildUrl}
+          bildUrl={liveBildUrl}
           videoStream={videoStream}
           onSpeichern={(neueEcken) => {
             onEckenSpeichern(neueEcken);
@@ -228,7 +222,7 @@ export function KameraPanel({
           <div className="kamera-vorschau-feld">
             {videoStream ? (
               <video
-                ref={videoRef}
+                ref={bindeVideo}
                 className="kamera-vorschau-video"
                 autoPlay
                 muted

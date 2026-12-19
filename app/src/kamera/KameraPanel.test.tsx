@@ -219,4 +219,83 @@ describe("KameraPanel", () => {
     expect(onEckenSpeichern).toHaveBeenCalledTimes(1);
     expect(ziel.querySelectorAll("button[data-ecke]")).toHaveLength(0);
   });
+
+  it("does not fall back to the already-cropped letztesBildUrl inside calibration", async () => {
+    await act(async () => {
+      root.render(
+        <KameraPanel
+          {...basisProps({
+            liveBildUrl: null,
+            videoStream: null,
+            letztesBildUrl: "data:image/png;base64,CROPPED",
+          })}
+        />,
+      );
+    });
+
+    const kalibrierenKnopf = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Rahmen kalibrieren"),
+    )!;
+    await act(async () => {
+      kalibrierenKnopf.click();
+    });
+
+    expect(ziel.querySelector("img")).toBeNull();
+    expect(ziel.textContent).toContain("normierte Fläche 0–100 %");
+  });
+
+  it("re-attaches videoStream srcObject when video remounts after calibration or loading", async () => {
+    const fakeStream = new MediaStream();
+
+    await act(async () => {
+      root.render(<KameraPanel {...basisProps({ videoStream: fakeStream, laedt: true })} />);
+    });
+    expect(ziel.querySelector("video")).toBeNull();
+
+    // Finishing loading mounts <video> for the first time while videoStream is unchanged.
+    await act(async () => {
+      root.render(<KameraPanel {...basisProps({ videoStream: fakeStream, laedt: false })} />);
+    });
+    const videoVorher = ziel.querySelector<HTMLVideoElement>("video")!;
+    expect(videoVorher).not.toBeNull();
+    expect(videoVorher.srcObject).toBe(fakeStream);
+
+    // Entering calibration mounts calibration's <video> with the same stream.
+    const kalibrierenKnopf = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Rahmen kalibrieren"),
+    )!;
+    await act(async () => {
+      kalibrierenKnopf.click();
+    });
+    const kalVideo = ziel.querySelector<HTMLVideoElement>("video")!;
+    expect(kalVideo.srcObject).toBe(fakeStream);
+
+    // Leaving calibration via Abbrechen remounts preview <video> and must keep srcObject.
+    const abbrechenKnopf = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Abbrechen"),
+    )!;
+    await act(async () => {
+      abbrechenKnopf.click();
+    });
+    const videoNachAbbruch = ziel.querySelector<HTMLVideoElement>("video")!;
+    expect(videoNachAbbruch).not.toBeNull();
+    expect(videoNachAbbruch.srcObject).toBe(fakeStream);
+
+    // Entering calibration again and leaving via Ecken speichern must also keep srcObject.
+    const kalibrierenKnopf2 = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Rahmen kalibrieren"),
+    )!;
+    await act(async () => {
+      kalibrierenKnopf2.click();
+    });
+    const speichernKnopf = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Ecken speichern"),
+    )!;
+    await act(async () => {
+      speichernKnopf.click();
+    });
+    const videoNachSpeichern = ziel.querySelector<HTMLVideoElement>("video")!;
+    expect(videoNachSpeichern).not.toBeNull();
+    expect(videoNachSpeichern.srcObject).toBe(fakeStream);
+  });
 });

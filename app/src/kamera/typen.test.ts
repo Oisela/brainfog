@@ -87,5 +87,14 @@ describe("kamera/typen", () => {
 
     const busy = kameraFehlerAusAusnahme({ name: "NotReadableError" });
     expect(busy.meldung).toContain("anderen App");
+
+    const overconstrained = kameraFehlerAusAusnahme("OverconstrainedError");
+    expect(overconstrained.meldung).toContain("Auflösung");
+
+    const unsupported = kameraFehlerAusAusnahme("NichtUnterstuetzt");
+    expect(unsupported.hinweis).toContain("PipeWire");
+
+    const fallback = kameraFehlerAusAusnahme({ name: "UnknownError" });
+    expect(fallback.hinweis).toContain("Erneut prüfen");
   });
 });

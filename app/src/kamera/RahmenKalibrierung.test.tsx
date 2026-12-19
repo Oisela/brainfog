@@ -150,4 +150,51 @@ describe("RahmenKalibrierung", () => {
     });
     expect(onAbbrechen).toHaveBeenCalledTimes(1);
   });
+
+  it("adapts the stage aspect ratio to the real image or video dimensions", async () => {
+    const onSpeichern = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <RahmenKalibrierung
+          ecken={STANDARD_ECKEN}
+          bildUrl="data:image/png;base64,iVBORw0KGgo="
+          onSpeichern={onSpeichern}
+        />,
+      );
+    });
+
+    const img = ziel.querySelector<HTMLImageElement>("img")!;
+    Object.defineProperty(img, "naturalWidth", { value: 640, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 480, configurable: true });
+    await act(async () => {
+      img.dispatchEvent(new Event("load", { bubbles: true }));
+    });
+
+    const buehne = ziel.querySelector<HTMLDivElement>('[data-testid="kamera-rahmen-buehne"]')!;
+    expect(buehne.style.aspectRatio).toBe("640 / 480");
+    expect(Number(buehne.style.getPropertyValue("--kamera-verhaeltnis"))).toBeCloseTo(4 / 3, 4);
+
+    // Switch to a portrait 9:16 live video stream and ensure metadata/resize updates the stage.
+    const fakeStream = new MediaStream();
+    await act(async () => {
+      root.render(
+        <RahmenKalibrierung
+          ecken={STANDARD_ECKEN}
+          videoStream={fakeStream}
+          onSpeichern={onSpeichern}
+        />,
+      );
+    });
+
+    const video = ziel.querySelector<HTMLVideoElement>("video")!;
+    Object.defineProperty(video, "videoWidth", { value: 720, configurable: true });
+    Object.defineProperty(video, "videoHeight", { value: 1280, configurable: true });
+    await act(async () => {
+      video.dispatchEvent(new Event("loadedmetadata", { bubbles: true }));
+    });
+
+    expect(buehne.style.aspectRatio).toBe("720 / 1280");
+    expect(Number(buehne.style.getPropertyValue("--kamera-verhaeltnis"))).toBeCloseTo(9 / 16, 4);
+  });
 });

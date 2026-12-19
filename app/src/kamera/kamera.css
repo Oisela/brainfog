@@ -166,14 +166,24 @@
   min-width: 0;
 }
 
-.kamera-rahmen-buehne {
-  position: relative;
+.kamera-rahmen-feld {
   width: 100%;
-  aspect-ratio: 16 / 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--faint);
   border: 1px solid var(--rule-stark);
   border-radius: var(--r-md);
   overflow: hidden;
+}
+
+.kamera-rahmen-buehne {
+  position: relative;
+  width: min(100%, calc(420px * var(--kamera-verhaeltnis, 1.6)));
+  aspect-ratio: 16 / 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   user-select: none;
   touch-action: none;
 }

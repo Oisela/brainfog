@@ -98,7 +98,7 @@ pub struct FrameAuftrag {
     /// `true` for manual "Jetzt schauen" (bypasses stability wait and rate guard).
     #[serde(default)]
     pub erzwingen: bool,
-    /// Optional: also persist the rectified whiteboard PNG under `.lern/kamera/fotos/`.
+    /// Optional: persist the rectified whiteboard PNG under `.lern/kamera/fotos/` when this frame is sent.
     #[serde(default)]
     pub als_foto_speichern: bool,
     #[serde(default)]
@@ -130,13 +130,6 @@ pub struct FotoErgebnis {
     pub pfad: String,
     pub breite: u32,
     pub hoehe: u32,
-}
-
-/// Structured German error text + recovery hint for WebKitGTK/system camera failures.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KameraFehlerHinweis {
-    pub meldung: String,
-    pub hinweis: String,
 }
 
 struct KameraSitzung {
@@ -265,37 +258,6 @@ pub fn berechtigung_einrichten(window: &tauri::WebviewWindow) -> tauri::Result<(
     })
 }
 
-/// Maps browser/WebKitGTK/OS camera error codes into clear German guidance with recovery steps.
-pub fn fehler_hinweis_fuer(code: &str) -> KameraFehlerHinweis {
-    match code.trim() {
-        "NotAllowedError" | "PermissionDeniedError" | "SecurityError" => KameraFehlerHinweis {
-            meldung: "Kamera-Zugriff wurde verweigert oder ist vom System gesperrt.".into(),
-            hinweis: "Erlaube den Kamera-Zugriff in den System-Berechtigungen (unter Linux: Desktop-Portal / Kamera-Freigabe) und klicke anschließend auf „Erneut prüfen“.".into(),
-        },
-        "NotFoundError" | "DevicesNotFoundError" => KameraFehlerHinweis {
-            meldung: "Keine Kamera gefunden.".into(),
-            hinweis: "Schließe eine Webcam oder virtuelle Handy-Kamera (z. B. DroidCam/OBS) an und klicke auf „Erneut prüfen“.".into(),
-        },
-        "NotReadableError" | "TrackStartError" => KameraFehlerHinweis {
-            meldung: "Die Kamera wird bereits von einer anderen App verwendet oder antwortet nicht."
-                .into(),
-            hinweis: "Schließe andere Video-Apps, stecke die Kamera bei Bedarf neu an und klicke auf „Erneut prüfen“.".into(),
-        },
-        "OverconstrainedError" => KameraFehlerHinweis {
-            meldung: "Die gewählte Kamera unterstützt die angeforderte Auflösung nicht.".into(),
-            hinweis: "Wähle eine andere Kamera aus oder klicke auf „Erneut prüfen“.".into(),
-        },
-        "NichtUnterstuetzt" => KameraFehlerHinweis {
-            meldung: "Diese Umgebung unterstützt keinen direkten Kamera-Zugriff im WebView.".into(),
-            hinweis: "Prüfe die System-Unterstützung für WebRTC/MediaStream (unter Linux: PipeWire und xdg-desktop-portal) und klicke auf „Erneut prüfen“.".into(),
-        },
-        _ => KameraFehlerHinweis {
-            meldung: "Kamera konnte nicht gestartet werden.".into(),
-            hinweis: "Prüfe Anschluss und System-Berechtigung der Kamera und klicke auf „Erneut prüfen“.".into(),
-        },
-    }
-}
-
 fn kalibrierung_pfad(vault: &Vault) -> PathBuf {
     vault
         .root()
@@ -378,17 +340,18 @@ fn bild_entzerren(
 ) -> Result<RgbImage, String> {
     let bytes = base64_bild_dekodieren(bild_base64)?;
     let roh = blick::dekodieren(&bytes).map_err(|e| e.to_string())?;
-    let ausgerichtet =
-        blick::transformieren(roh, drehung_grad, spiegeln).map_err(|e| e.to_string())?;
-    let (b, h) = ausgerichtet.dimensions();
+    let (b, h) = roh.dimensions();
+    // Rectify on raw-frame corners first, then rotate/mirror the cropped result so saved
+    // calibration corners always match the raw feed and stay valid when orientation changes.
     let px_ecken = blick::normierte_ecken_zu_pixel(ecken, b, h).map_err(|e| e.to_string())?;
     let (ziel_b, ziel_h) = blick::zielgroesse(px_ecken, MAX_KANTE).map_err(|e| e.to_string())?;
-    let entzerrt =
-        blick::entzerren(&ausgerichtet, px_ecken, ziel_b, ziel_h).map_err(|e| e.to_string())?;
+    let entzerrt = blick::entzerren(&roh, px_ecken, ziel_b, ziel_h).map_err(|e| e.to_string())?;
+    let ausgerichtet =
+        blick::transformieren(entzerrt, drehung_grad, spiegeln).map_err(|e| e.to_string())?;
     Ok(if kontrast_an {
-        blick::weissabgleich(&entzerrt)
+        blick::weissabgleich(&ausgerichtet)
     } else {
-        entzerrt
+        ausgerichtet
     })
 }
 
@@ -532,26 +495,18 @@ fn verarbeite_frame(
             foto_pfad: None,
             hinweis: Some(format!("Warte auf Ruhe ({ruhig_seit}/{noetig}) …")),
         }),
-        FilterZustand::Unveraendert { diff } => {
-            let foto_pfad = if auftrag.als_foto_speichern {
-                let png = blick::als_png(&entzerrt).map_err(|e| e.to_string())?;
-                Some(foto_ablegen(vault, &png, auftrag.fach.as_deref(), jetzt)?)
-            } else {
-                None
-            };
-            Ok(FrameErgebnis {
-                status: KameraStatus::Bereit,
-                gesendet: false,
-                breite,
-                hoehe,
-                diff_anteil: diff,
-                bereich: "unverändert".into(),
-                vorschau_data_url: None,
-                jpeg_base64: None,
-                foto_pfad,
-                hinweis: None,
-            })
-        }
+        FilterZustand::Unveraendert { diff } => Ok(FrameErgebnis {
+            status: KameraStatus::Bereit,
+            gesendet: false,
+            breite,
+            hoehe,
+            diff_anteil: diff,
+            bereich: "unverändert".into(),
+            vorschau_data_url: None,
+            jpeg_base64: None,
+            foto_pfad: None,
+            hinweis: None,
+        }),
         FilterZustand::Bereit { diff, bereich } => {
             let bereich_label = blick::bereich_text(bereich, hoehe).to_string();
             if auftrag.modus == KameraModus::Manuell {
@@ -697,6 +652,56 @@ pub async fn kamera_frame_verarbeiten(
     .await
 }
 
+struct FotoAuftrag {
+    bild_base64: Option<String>,
+    ecken: Option<Ecken>,
+    kontrast_an: Option<bool>,
+    drehung_grad: Option<u16>,
+    spiegeln: Option<bool>,
+    fach: Option<String>,
+}
+
+fn foto_speichern_in(
+    vault: &Vault,
+    sitzung: &Mutex<KameraSitzung>,
+    auftrag: FotoAuftrag,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<FotoErgebnis, String> {
+    let (png, breite, hoehe) = match auftrag.bild_base64 {
+        Some(ref b64) if !b64.trim().is_empty() => {
+            let bild = bild_entzerren(
+                b64,
+                auftrag.ecken.unwrap_or(STANDARD_ECKEN),
+                auftrag.kontrast_an.unwrap_or(false),
+                auftrag.drehung_grad.unwrap_or(0),
+                auftrag.spiegeln.unwrap_or(false),
+            )?;
+            let (b, h) = bild.dimensions();
+            let bytes = blick::als_png(&bild).map_err(|e| e.to_string())?;
+            (bytes, b, h)
+        }
+        _ => {
+            let guard = sperre(sitzung);
+            let bild = guard
+                .letztes_entzerrt
+                .as_ref()
+                .ok_or("Noch kein Whiteboard-Bild zum Speichern vorhanden.")?;
+            let bytes = match &guard.letztes_png {
+                Some(p) => p.clone(),
+                None => blick::als_png(bild).map_err(|e| e.to_string())?,
+            };
+            let (b, h) = bild.dimensions();
+            (bytes, b, h)
+        }
+    };
+    let pfad = foto_ablegen(vault, &png, auftrag.fach.as_deref(), jetzt)?;
+    Ok(FotoErgebnis {
+        pfad,
+        breite,
+        hoehe,
+    })
+}
+
 /// Saves either the last rectified frame or a freshly rectified frame as PNG under
 /// `<vault>/.lern/kamera/fotos/` (never inside Vault Git).
 #[tauri::command]
@@ -714,42 +719,15 @@ pub async fn kamera_foto_speichern(
     let vault = aktueller_vault(&app_state)?;
     let sitzung = Arc::clone(&state.sitzung);
     let jetzt = Local::now().fixed_offset();
-    blockierend(move || {
-        let (png, breite, hoehe) = match bild_base64 {
-            Some(ref b64) if !b64.trim().is_empty() => {
-                let bild = bild_entzerren(
-                    b64,
-                    ecken.unwrap_or(STANDARD_ECKEN),
-                    kontrast_an.unwrap_or(false),
-                    drehung_grad.unwrap_or(0),
-                    spiegeln.unwrap_or(false),
-                )?;
-                let (b, h) = bild.dimensions();
-                let bytes = blick::als_png(&bild).map_err(|e| e.to_string())?;
-                (bytes, b, h)
-            }
-            _ => {
-                let guard = sperre(&sitzung);
-                let bild = guard
-                    .letztes_entzerrt
-                    .as_ref()
-                    .ok_or("Noch kein Whiteboard-Bild zum Speichern vorhanden.")?;
-                let bytes = match &guard.letztes_png {
-                    Some(p) => p.clone(),
-                    None => blick::als_png(bild).map_err(|e| e.to_string())?,
-                };
-                let (b, h) = bild.dimensions();
-                (bytes, b, h)
-            }
-        };
-        let pfad = foto_ablegen(&vault, &png, fach.as_deref(), jetzt)?;
-        Ok(FotoErgebnis {
-            pfad,
-            breite,
-            hoehe,
-        })
-    })
-    .await
+    let auftrag = FotoAuftrag {
+        bild_base64,
+        ecken,
+        kontrast_an,
+        drehung_grad,
+        spiegeln,
+        fach,
+    };
+    blockierend(move || foto_speichern_in(&vault, &sitzung, auftrag, jetzt)).await
 }
 
 /// Resets the motion/stability baseline (e.g. after switching camera or changing corners).
@@ -757,12 +735,6 @@ pub async fn kamera_foto_speichern(
 pub async fn kamera_filter_zuruecksetzen(state: State<'_, KameraState>) -> Result<(), String> {
     sperre(&state.sitzung).zuruecksetzen();
     Ok(())
-}
-
-/// Maps a WebView/OS camera error code to a German message and actionable recovery hint.
-#[tauri::command]
-pub async fn kamera_fehler_hinweis(fehler_code: String) -> Result<KameraFehlerHinweis, String> {
-    Ok(fehler_hinweis_fuer(&fehler_code))
 }
 
 #[cfg(test)]
@@ -907,16 +879,17 @@ mod tests {
         assert!(r2.jpeg_base64.is_some());
         assert!(vault.root().join(".lern/blick/zuletzt.png").is_file());
 
-        // Same frame again -> Bereit (unchanged), nothing sent.
+        // Same frame again with als_foto_speichern=true -> Bereit (unchanged), nothing sent or saved.
         let r3 = verarbeite_frame(
             &vault,
             &mut sitzung,
-            auftrag(&leer_brett, KameraModus::Auto, false, false),
+            auftrag(&leer_brett, KameraModus::Auto, false, true),
             t0 + Duration::seconds(4),
         )
         .unwrap();
         assert_eq!(r3.status, KameraStatus::Bereit);
         assert!(!r3.gesendet);
+        assert!(r3.foto_pfad.is_none());
 
         // Moving hand enters frame -> Bewegung, nothing sent.
         let mut hand = leer_brett.clone();
@@ -1023,18 +996,109 @@ mod tests {
     }
 
     #[test]
-    fn fehler_hinweis_maps_permission_and_device_errors_to_german_guidance() {
-        let denied = fehler_hinweis_fuer("NotAllowedError");
-        assert!(denied.meldung.contains("verweigert"));
-        assert!(denied.hinweis.contains("Erneut prüfen"));
+    fn bild_entzerren_crops_raw_corners_before_rotation_and_mirror() {
+        // Place a red marker in the top-left quadrant of the raw frame (blue dot in its top-left corner).
+        let mut roh = RgbImage::new(100, 100);
+        rechteck_malen(&mut roh, 0, 0, 100, 100, [250, 250, 250]);
+        rechteck_malen(&mut roh, 0, 0, 50, 50, [220, 30, 30]);
+        rechteck_malen(&mut roh, 0, 0, 16, 16, [20, 40, 230]);
 
-        let missing = fehler_hinweis_fuer("NotFoundError");
-        assert!(missing.meldung.contains("Keine Kamera"));
+        let ecken_tl: Ecken = [[0.0, 0.0], [0.49, 0.0], [0.49, 0.49], [0.0, 0.49]];
+        let b64 = png_base64(&roh);
 
-        let busy = fehler_hinweis_fuer("NotReadableError");
-        assert!(busy.meldung.contains("anderen App"));
+        // Rotating 180° must still crop the raw top-left red quadrant (not the white bottom-right!)
+        // and place the blue corner at bottom-right of the rectified result.
+        let gedreht = bild_entzerren(&b64, ecken_tl, false, 180, false).unwrap();
+        let (b, h) = gedreht.dimensions();
+        let mitte = gedreht.get_pixel(b / 2, h / 2).0;
+        assert!(
+            mitte[0] > 180 && mitte[1] < 80 && mitte[2] < 80,
+            "expected red crop center, got {mitte:?}"
+        );
+        let unten_rechts = gedreht.get_pixel(b - 4, h - 4).0;
+        assert!(
+            unten_rechts[2] > 180 && unten_rechts[0] < 80,
+            "expected rotated blue marker at bottom-right, got {unten_rechts:?}"
+        );
 
-        let fallback = fehler_hinweis_fuer("UnknownCode");
-        assert!(fallback.hinweis.contains("Erneut prüfen"));
+        // Mirroring horizontally must also crop raw top-left first and place the blue marker at top-right.
+        let gespiegelt = bild_entzerren(&b64, ecken_tl, false, 0, true).unwrap();
+        let (sb, _) = gespiegelt.dimensions();
+        let oben_rechts = gespiegelt.get_pixel(sb - 4, 4).0;
+        assert!(
+            oben_rechts[2] > 180 && oben_rechts[0] < 80,
+            "expected mirrored blue marker at top-right, got {oben_rechts:?}"
+        );
+    }
+
+    #[test]
+    fn foto_speichern_uses_cached_last_frame_or_fails_when_empty() {
+        let (_dir, vault) = test_vault();
+        let sitzung = Mutex::new(KameraSitzung::default());
+        let t0 = zeit("2026-12-19T11:00:00+01:00");
+
+        // Without bild_base64 and before any frame was processed, saving must fail clearly.
+        let leer_fehler = foto_speichern_in(
+            &vault,
+            &sitzung,
+            FotoAuftrag {
+                bild_base64: None,
+                ecken: None,
+                kontrast_an: None,
+                drehung_grad: None,
+                spiegeln: None,
+                fach: Some("Mechanik".into()),
+            },
+            t0,
+        )
+        .unwrap_err();
+        assert!(leer_fehler.contains("Noch kein Whiteboard-Bild"));
+
+        // Process one forced frame so the session caches the last rectified PNG.
+        let mut bild = RgbImage::new(80, 60);
+        rechteck_malen(&mut bild, 0, 0, 80, 60, [240, 240, 240]);
+        rechteck_malen(&mut bild, 10, 10, 30, 20, [20, 30, 180]);
+        let gesendet = {
+            let mut guard = sperre(&sitzung);
+            verarbeite_frame(
+                &vault,
+                &mut guard,
+                FrameAuftrag {
+                    bild_base64: png_base64(&bild),
+                    ecken: STANDARD_ECKEN,
+                    modus: KameraModus::Manuell,
+                    kontrast_an: false,
+                    drehung_grad: 0,
+                    spiegeln: false,
+                    erzwingen: true,
+                    als_foto_speichern: false,
+                    fach: Some("Mechanik".into()),
+                },
+                t0,
+            )
+            .unwrap()
+        };
+
+        // Saving without bild_base64 now persists the cached rectified frame under .lern/kamera/fotos/.
+        let gespeichert = foto_speichern_in(
+            &vault,
+            &sitzung,
+            FotoAuftrag {
+                bild_base64: None,
+                ecken: None,
+                kontrast_an: None,
+                drehung_grad: None,
+                spiegeln: None,
+                fach: Some("Mechanik".into()),
+            },
+            t0 + Duration::seconds(1),
+        )
+        .unwrap();
+        assert_eq!(gespeichert.breite, gesendet.breite);
+        assert_eq!(gespeichert.hoehe, gesendet.hoehe);
+        assert!(gespeichert
+            .pfad
+            .starts_with(".lern/kamera/fotos/mechanik/whiteboard-"));
+        assert!(vault.root().join(&gespeichert.pfad).is_file());
     }
 }

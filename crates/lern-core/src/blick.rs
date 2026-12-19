@@ -727,6 +727,11 @@ pub fn dekodieren(bytes: &[u8]) -> Result<RgbImage> {
     let mut leser = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| Error::Rejected(format!("Bildformat nicht erkennbar ({e}).")))?;
+    if !matches!(leser.format(), Some(ImageFormat::Png | ImageFormat::Jpeg)) {
+        return Err(Error::Rejected(
+            "Nur PNG- oder JPEG-Bilder werden unterstützt.".into(),
+        ));
+    }
     let mut grenzen = Limits::default();
     grenzen.max_image_width = Some(MAX_ZIEL_KANTE);
     grenzen.max_image_height = Some(MAX_ZIEL_KANTE);
@@ -1192,6 +1197,9 @@ mod tests {
             dekodieren(b"not an image"),
             Err(Error::Rejected(_))
         ));
+        // Valid GIF header must still be rejected because only PNG/JPEG are allowed.
+        let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+        assert!(matches!(dekodieren(gif), Err(Error::Rejected(_))));
     }
 
     #[test]
