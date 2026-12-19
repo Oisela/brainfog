@@ -69,6 +69,23 @@
   font-weight: 600;
   color: var(--accent);
 }
+.feedback-antworten-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.feedback-antworten-zeile button {
+  min-height: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+  border-radius: var(--r-xs);
+}
+.feedback-antwort-marke {
+  margin-right: var(--s1);
+  color: var(--accent);
+}
 .feedback-antworten-liste {
   list-style: none;
   margin: 0;

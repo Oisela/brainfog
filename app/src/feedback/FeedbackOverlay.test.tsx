@@ -8,7 +8,7 @@ import { feedbackSenden } from "../api";
 import { Dialog, obersterDialog } from "../design/Dialog";
 import { tauriAufnahmeApi } from "../sprache/api";
 import { fordereFeedbackAn, setzeAnfragenZurueck } from "./anfrage";
-import { setzeAntwortenFuerTest, setzeAntwortenZurueck } from "./antworten";
+import { setzeAntwortenFuerTest, setzeAntwortenZurueck, ungeleseneAntwortenStand } from "./antworten";
 import { FeedbackOverlay, baueAnhang, bildText, feedbackText, kannFeedbackSenden } from "./FeedbackOverlay";
 import { FeedbackSymbol } from "./FeedbackSymbol";
 import type { Markierung } from "./markierung";
@@ -687,7 +687,7 @@ describe("dialog and round button", () => {
       erstellt: "2026-12-10T11:00:00+01:00",
       ansicht: "heute",
       status: "erledigt" as const,
-      antwort: "Behoben in v0.8.46",
+      antwort: "Behoben in v0.8.46. Passt es so bei dir?",
       antwort_am: "2026-12-11T10:00:00+01:00",
     };
     setzeAntwortenFuerTest([a, b]);
@@ -711,11 +711,16 @@ describe("dialog and round button", () => {
     expect(sektion()).not.toBeNull();
     const eintraege = () => [...document.querySelectorAll<HTMLLIElement>(".feedback-antwort-eintrag")];
     expect(eintraege()).toHaveLength(2);
-    expect(eintraege()[0].textContent).toContain("Tastenkürzel fehlt");
-    expect(eintraege()[0].textContent).toContain("Geht schon mit Strg+M");
+    // Questions to the learner come first and are marked; routine answers follow unmarked.
+    expect(eintraege()[0].textContent).toContain("Schrift abgeschnitten");
+    expect(eintraege()[0].hasAttribute("data-rueckfrage")).toBe(true);
+    expect(eintraege()[1].textContent).toContain("Tastenkürzel fehlt");
+    expect(eintraege()[1].textContent).toContain("Geht schon mit Strg+M");
+    expect(eintraege()[1].hasAttribute("data-rueckfrage")).toBe(false);
+    expect(sektion()!.textContent).toContain("1 braucht dich");
 
     // „Direkt nachhaken“ focuses the textarea and pre-fills the reference to the old feedback.
-    const nachhaken = eintraege()[0].querySelector<HTMLButtonElement>('[data-aktion="nachhaken"]')!;
+    const nachhaken = eintraege()[1].querySelector<HTMLButtonElement>('[data-aktion="nachhaken"]')!;
     await act(async () => nachhaken.click());
     const feld = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
     expect(document.activeElement).toBe(feld);
@@ -731,6 +736,32 @@ describe("dialog and round button", () => {
     // Close dialog and verify the button indicator is gone.
     await act(async () => document.querySelector<HTMLButtonElement>(".feedback-kopf-zu")!.click());
     expect(symbol()?.hasAttribute("data-ungelesen")).toBe(false);
+    await act(async () => setzeAntwortenZurueck());
+    localStorage.clear();
+  });
+
+  it("hakt mit „Alle passt“ alle ungelesenen Antworten in einem Klick ab (FB2497)", async () => {
+    localStorage.clear();
+    setzeAntwortenZurueck();
+    const basis = {
+      titel: "Routine",
+      art: null,
+      erstellt: "2026-12-10T10:00:00+01:00",
+      ansicht: "heute",
+      status: "erledigt" as const,
+      antwort_am: "2026-12-11T09:00:00+01:00",
+    };
+    const liste = Array.from({ length: 5 }, (_, i) => ({ ...basis, id: `fb-${i}`, antwort: `Erledigt ${i}` }));
+    liste.push({ ...basis, id: "fb-frage", antwort: "Meinst du die linke Leiste?" });
+    setzeAntwortenFuerTest(liste);
+
+    await act(async () => root.render(<FeedbackOverlay offen onOeffne={() => {}} onSchliesse={() => {}} aufnahme={aufnahme} />));
+    expect(document.querySelectorAll(".feedback-antwort-eintrag")).toHaveLength(6);
+    const alle = document.querySelector<HTMLButtonElement>('[data-aktion="alle-abhaken"]')!;
+    expect(alle.textContent).toContain("Alle passt");
+    await act(async () => alle.click());
+    expect(document.querySelector('[data-testid="feedback-antworten"]')).toBeNull();
+    expect(ungeleseneAntwortenStand()).toEqual([]);
     await act(async () => setzeAntwortenZurueck());
     localStorage.clear();
   });

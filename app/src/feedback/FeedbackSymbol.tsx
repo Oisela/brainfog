@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
 import { beobachteFeedback, feedbackLage, fordereFeedbackAn } from "./anfrage";
-import { antwortenHinweis, beobachteAntworten, ungeleseneAntwortenStand } from "./antworten";
+import { antwortenHinweis, beobachteAntworten, brauchtDich, ungeleseneAntwortenStand } from "./antworten";
 import { auswahlAktionenFuer } from "./auswahl-aktionen";
 import { FEEDBACK_UI, OHNE_AUSWAHL_LEISTE, rahmenAus, zielAusAuswahl, type Rahmen } from "./markierung";
 import { beobachteTutorAnfragen, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
@@ -98,7 +98,7 @@ export function FeedbackSymbol() {
 
   const ui = { [FEEDBACK_UI]: "" };
   const aktionen = auswahl ? auswahlAktionenFuer(auswahl.um) : null;
-  const antwortHinweis = antwortenHinweis(ungelesen.length);
+  const antwortHinweis = antwortenHinweis(ungelesen.filter(brauchtDich).length);
 
   function druecken(e: React.PointerEvent) {
     if (e.button !== 0) return;

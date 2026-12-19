@@ -55,12 +55,20 @@ function aktualisiereStand(gelesen: Readonly<GelesenKarte> = liesGelesen()) {
   const neu = ungeleseneAntworten(alle, gelesen);
   if (
     neu.length === stand.length &&
-    neu.every((e, i) => e.id === stand[i].id && e.antwort === stand[i].antwort && e.antwort_am === stand[i].antwort_am)
+    neu.every((e, i) => e.id === stand[i].id && e.status === stand[i].status && e.antwort === stand[i].antwort && e.antwort_am === stand[i].antwort_am)
   ) {
     return;
   }
   stand = neu;
   melde();
+}
+
+/**
+ * Needs the learner (FB2497): the lead asks back (a "?" in the answer) or answered without
+ * settling the point (status still `neu`). Everything else is a routine note and makes no noise.
+ */
+export function brauchtDich(e: Pick<FeedbackEintrag, "status" | "antwort">): boolean {
+  return e.status === "neu" || (e.antwort ?? "").includes("?");
 }
 
 /** Prefills a follow-up reference to an earlier feedback without losing an existing draft. */
@@ -70,11 +78,11 @@ export function nachhakenText(e: Pick<FeedbackEintrag, "id" | "titel">, bisher: 
   return bisher.trim() ? `${bezug}${bisher}` : bezug;
 }
 
-/** Short label suffix for the feedback buttons when unread answers are waiting. */
+/** Short label suffix for the feedback buttons when unread questions to the learner are waiting. */
 export function antwortenHinweis(anzahl: number, englisch = false): string | null {
   if (anzahl <= 0) return null;
-  if (englisch) return anzahl === 1 ? "1 new reply" : `${anzahl} new replies`;
-  return anzahl === 1 ? "1 neue Antwort" : `${anzahl} neue Antworten`;
+  if (englisch) return anzahl === 1 ? "1 question" : `${anzahl} questions`;
+  return anzahl === 1 ? "1 Rückfrage" : `${anzahl} Rückfragen`;
 }
 
 /** Loads all feedback entries via the existing Tauri command and updates the unread snapshot. */
@@ -94,6 +102,14 @@ export function hakeAntwortAb(e: Pick<FeedbackEintrag, "id" | "antwort" | "antwo
   if (!sig) return;
   const karte = liesGelesen();
   karte[e.id] = sig;
+  schreibGelesen(karte);
+  aktualisiereStand(karte);
+}
+
+/** "Alle passt": ticks off every unread answer at once. */
+export function hakeAlleAntwortenAb(): void {
+  const karte = liesGelesen();
+  for (const e of stand) karte[e.id] = antwortSignatur(e)!;
   schreibGelesen(karte);
   aktualisiereStand(karte);
 }

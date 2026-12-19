@@ -6,6 +6,8 @@ import { beiAutoSync, feedbackSenden, hoereBildAbwurf, type FeedbackAnhang } fro
 import { hoereFeedbackAnfragen, setzeFeedbackOffen, type FeedbackAnfrage } from "./anfrage";
 import {
   beobachteAntworten,
+  brauchtDich,
+  hakeAlleAntwortenAb,
   hakeAntwortAb,
   ladeFeedbackAntworten,
   nachhakenText,
@@ -140,6 +142,9 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   const [zieht, setZieht] = useState(false);
   const [bildBestaetigt, setBildBestaetigt] = useState(false);
   const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
+  // Questions to the learner first; routine notes below (FB2497).
+  const rueckfragen = ungelesen.filter(brauchtDich);
+  const sortiert = [...rueckfragen, ...ungelesen.filter((e) => !brauchtDich(e))];
   const feld = useRef<HTMLTextAreaElement>(null);
   const sendeKnopf = useRef<HTMLButtonElement>(null);
   const dateiwahl = useRef<HTMLInputElement>(null);
@@ -500,13 +505,30 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
 
       {ungelesen.length > 0 && (
         <section className="feedback-antworten" data-testid="feedback-antworten" aria-label="Neue Antworten">
-          <p className="feedback-antworten-kopf">
-            {ungelesen.length === 1 ? "Neue Antwort" : `${ungelesen.length} neue Antworten`}
-          </p>
+          <div className="feedback-antworten-zeile">
+            <p className="feedback-antworten-kopf">
+              {ungelesen.length === 1 ? "Neue Antwort" : `${ungelesen.length} neue Antworten`}
+              {rueckfragen.length > 0 && ` · ${rueckfragen.length} braucht dich`}
+            </p>
+            <button
+              type="button"
+              data-aktion="alle-abhaken"
+              title="Alle Antworten als gelesen abhaken"
+              onClick={() => {
+                hakeAlleAntwortenAb();
+                feld.current?.focus();
+              }}
+            >
+              Alle passt
+            </button>
+          </div>
           <ul className="feedback-antworten-liste">
-            {ungelesen.map((e) => (
-              <li key={e.id} className="feedback-antwort-eintrag">
-                <p className="feedback-antwort-titel">{e.titel}</p>
+            {sortiert.map((e) => (
+              <li key={e.id} className="feedback-antwort-eintrag" data-rueckfrage={brauchtDich(e) ? "" : undefined}>
+                <p className="feedback-antwort-titel">
+                  {brauchtDich(e) && <span className="feedback-antwort-marke">Rückfrage</span>}
+                  {e.titel}
+                </p>
                 <p className="feedback-antwort-text">{e.antwort}</p>
                 <div className="feedback-antwort-aktionen">
                   <button

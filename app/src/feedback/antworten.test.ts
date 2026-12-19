@@ -3,8 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedbackEintrag } from "../einstellungen/befehle";
 import { feedbackListe } from "../einstellungen/befehle";
 import {
+  antwortenHinweis,
   antwortSignatur,
   beobachteAntworten,
+  brauchtDich,
+  hakeAlleAntwortenAb,
   hakeAntwortAb,
   ladeFeedbackAntworten,
   nachhakenText,
@@ -103,5 +106,37 @@ describe("feedback/antworten", () => {
     expect(mitEntwurf).toContain("Klappt im Fokus-Modus nicht");
 
     expect(nachhakenText(alt, mitEntwurf)).toBe(mitEntwurf);
+  });
+
+  it("unterscheidet Rückfragen (Status neu oder Fragezeichen) von Routine-Antworten (FB2497)", () => {
+    expect(brauchtDich(eintrag({ status: "erledigt", antwort: "Behoben in v0.8.46" }))).toBe(false);
+    expect(brauchtDich(eintrag({ status: "in-arbeit", antwort: "Kommt in 0.8.50" }))).toBe(false);
+    expect(brauchtDich(eintrag({ status: "verworfen", antwort: "Passt nicht ins Konzept" }))).toBe(false);
+    expect(brauchtDich(eintrag({ status: "erledigt", antwort: "Behoben. Passt es so?" }))).toBe(true);
+    expect(brauchtDich(eintrag({ status: "neu", antwort: "Kann ich nicht nachstellen" }))).toBe(true);
+    expect(antwortenHinweis(0)).toBeNull();
+    expect(antwortenHinweis(1)).toBe("1 Rückfrage");
+    expect(antwortenHinweis(3)).toBe("3 Rückfragen");
+    expect(antwortenHinweis(2, true)).toBe("2 questions");
+  });
+
+  it("hakt mit einem Aufruf alle ungelesenen Antworten ab und meldet einmal", async () => {
+    const liste = Array.from({ length: 89 }, (_, i) => eintrag({ id: `fb-${i}`, antwort: `Erledigt ${i}` }));
+    vi.mocked(feedbackListe).mockResolvedValue(liste);
+    await ladeFeedbackAntworten();
+    expect(ungeleseneAntwortenStand()).toHaveLength(89);
+
+    const melde = vi.fn();
+    const stopp = beobachteAntworten(melde);
+    try {
+      hakeAlleAntwortenAb();
+      expect(ungeleseneAntwortenStand()).toEqual([]);
+      expect(melde).toHaveBeenCalledOnce();
+      setzeAntwortenFuerTest([]);
+      await ladeFeedbackAntworten();
+      expect(ungeleseneAntwortenStand()).toEqual([]);
+    } finally {
+      stopp();
+    }
   });
 });
