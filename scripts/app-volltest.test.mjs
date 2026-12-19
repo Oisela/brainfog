@@ -16,12 +16,16 @@ import {
   gruppiereKontaktboegen,
   klappeDateibaumAuf,
   KONTAKTBOGEN_SCRIPT,
+  OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT,
   pruefeNullGelb,
   pruefeZiehbaresFenster,
   SCHLIESSE_NEU_POPUP_SCRIPT,
   schliesseNeuPopupFallsOffen,
+  VOLLTEST_LEKTION_TITEL,
+  VOLLTEST_UEBUNG_TITEL,
   VORLAGE_DETAIL_PRUEF_SCRIPT,
   VORLAGE_WAEHLEN_SCRIPT,
+  befuelleVolltestBretter,
   wechsleAufLoesungsblattSpalte,
   WECHSLE_LOESUNGSBLATT_SCRIPT,
 } from "./app-volltest.mjs";
@@ -271,5 +275,108 @@ test("Start: schliesseNeuPopupFallsOffen klickt sichtbaren Schließen-Knopf weg"
     async () => {},
   );
   assert.equal(nichtOffen, false);
+});
+
+test("B1–B3: befuelleVolltestBretter legt 5-Spalten-Lektion, Übung mit Lösungsblatt und gültige Logs an", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "volltest-seed-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const dateiId = "01M80000000000000000000099";
+  const jetzt = new Date("2026-12-19T08:00:00.000Z");
+  const info = befuelleVolltestBretter(dir, { dateiId, jetzt });
+
+  assert.equal(info.lektionTitel, VOLLTEST_LEKTION_TITEL);
+  assert.equal(info.uebungTitel, VOLLTEST_UEBUNG_TITEL);
+
+  const bretterOrdner = fs.readdirSync(path.join(dir, "bretter")).sort();
+  assert.equal(bretterOrdner.length, 2);
+
+  const lektionMd = fs.readFileSync(path.join(dir, "bretter", bretterOrdner[0], "brett.md"), "utf8");
+  assert.match(lektionMd, /typ: brett/);
+  assert.match(lektionMd, /cortex: 09-Theoretische Physik III/);
+
+  const blattDateien = fs.readdirSync(path.join(dir, "loesungsblaetter"));
+  assert.equal(blattDateien.length, 1);
+  const blatt = JSON.parse(fs.readFileSync(path.join(dir, "loesungsblaetter", blattDateien[0]), "utf8"));
+  assert.equal(blatt.typ, "loesungsblatt");
+  assert.equal(blatt.schema, 1);
+  assert.equal(blatt.fassung, 1);
+  assert.equal(blatt.sprache, "de");
+  assert.equal(blatt.datei, dateiId);
+  assert.equal(blatt.brett, info.uebungId);
+  assert.ok(Array.isArray(blatt.abschnitte) && blatt.abschnitte.length >= 2);
+
+  const logPfad = path.join(dir, "sitzungen", "testvault-2026-12.jsonl");
+  const zeilen = fs.readFileSync(logPfad, "utf8").trim().split("\n").map((z) => JSON.parse(z));
+  const plaene = zeilen.filter((e) => e.art === "wb_plan");
+  assert.equal(plaene.length, 2);
+  const lektionPlan = plaene.find((p) => p.ablauf === "lektion");
+  const uebungPlan = plaene.find((p) => p.ablauf === "uebung");
+  assert.equal(lektionPlan.schritte.length, 5);
+  assert.equal(uebungPlan.theorie_zuerst, true);
+  assert.ok(uebungPlan.schritte.length >= 1);
+
+  const lektionMaxT = Math.max(...zeilen.filter((e) => e.brett === info.lektionId).map((e) => Date.parse(e.t)));
+  const uebungMaxT = Math.max(...zeilen.filter((e) => e.brett === info.uebungId).map((e) => Date.parse(e.t)));
+  assert.ok(lektionMaxT > uebungMaxT);
+
+  const neben = zeilen.find((e) => e.art === "wb_nebenkachel" && e.brett === info.lektionId);
+  assert.equal(neben.schritt, 2);
+  assert.ok(neben.kachel);
+
+  // Calling seed a second time is idempotent and does not duplicate events.
+  befuelleVolltestBretter(dir, { dateiId, jetzt });
+  const zeilen2 = fs.readFileSync(logPfad, "utf8").trim().split("\n");
+  assert.equal(zeilen2.length, zeilen.length);
+
+  // Existing newer sitzungen events never push the seeded lesson/exercise out of the top 2 recent boards,
+  // including lexicographic RFC3339 sorting (localeCompare) used by TutorSeite for mixed-offset logs.
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "volltest-seed-neu-"));
+  t.after(() => fs.rmSync(dir2, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir2, "sitzungen"), { recursive: true });
+  const spaeter = new Date(jetzt.getTime() + 5 * 60_000);
+  const off = -spaeter.getTimezoneOffset();
+  const absOff = Math.abs(off);
+  const p2 = (n) => String(n).padStart(2, "0");
+  const spaeterIso =
+    `${spaeter.getFullYear()}-${p2(spaeter.getMonth() + 1)}-${p2(spaeter.getDate())}` +
+    `T${p2(spaeter.getHours())}:${p2(spaeter.getMinutes())}:${p2(spaeter.getSeconds())}` +
+    `${off >= 0 ? "+" : "-"}${p2(Math.floor(absOff / 60))}:${p2(absOff % 60)}`;
+  const monat2 = `${spaeter.getFullYear()}-${p2(spaeter.getMonth() + 1)}`;
+  fs.writeFileSync(
+    path.join(dir2, "sitzungen", `testvault-${monat2}.jsonl`),
+    JSON.stringify({ art: "wb_angelegt", brett: "01M70000000000000000000001", geraet: "testvault", t: spaeterIso, titel: "Alt" }) + "\n",
+  );
+  const info2 = befuelleVolltestBretter(dir2, { dateiId, jetzt });
+  const zeilenNeu = fs.readFileSync(path.join(dir2, "sitzungen", `testvault-${monat2}.jsonl`), "utf8").trim().split("\n").map((z) => JSON.parse(z));
+  const maxStr = (id) => zeilenNeu.filter((e) => e.brett === id).map((e) => e.t).sort().at(-1);
+  const uebungStr = maxStr(info2.uebungId);
+  const lektionStr = maxStr(info2.lektionId);
+  assert.ok(Date.parse(uebungStr) > Date.parse(spaeterIso));
+  assert.ok(Date.parse(lektionStr) > Date.parse(uebungStr));
+  assert.ok(uebungStr.localeCompare(spaeterIso) > 0, `${uebungStr} <= ${spaeterIso}`);
+  assert.ok(lektionStr.localeCompare(uebungStr) > 0, `${lektionStr} <= ${uebungStr}`);
+});
+
+test("B2/B3: OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT klickt gezielt die gespeicherte Übung aus tutor-start-zuletzt", () => {
+  assert.doesNotThrow(() => new Function(OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT));
+  assert.match(OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT, /tutor-start-zuletzt/);
+
+  const geklickt = [];
+  const knopf = (text) => ({
+    disabled: false,
+    textContent: text,
+    scrollIntoView: () => {},
+    click: () => geklickt.push(text),
+  });
+  const fakeDoc = {
+    querySelectorAll: () => [knopf("Brewster-Winkel (Lektion)"), knopf(VOLLTEST_UEBUNG_TITEL)],
+  };
+  const ok = new Function("document", "arguments", OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT)(fakeDoc, [VOLLTEST_UEBUNG_TITEL]);
+  assert.equal(ok, true);
+  assert.deepEqual(geklickt, [VOLLTEST_UEBUNG_TITEL]);
+
+  const fehlt = new Function("document", "arguments", OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT)(fakeDoc, ["Nicht vorhanden"]);
+  assert.equal(fehlt, false);
 });
 
