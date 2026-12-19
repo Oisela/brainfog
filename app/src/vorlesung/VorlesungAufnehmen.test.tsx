@@ -93,7 +93,7 @@ describe("Vorlesung aufnehmen (VL5)", () => {
   });
 
   it("leads back to the running recording instead of starting a second", async () => {
-    vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({ ...leer, stand: { id: "A", titel: "VO 14 · 06.12.", sekunden: 5, pausiert: false, abgebrochen: false } });
+    vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({ ...leer, stand: { id: "A", titel: "VO 14 · 06.12.", sekunden: 5, audio_ms: 5000, pausiert: false, abgebrochen: false } });
     const zeige = vi.spyOn(vorlesungAufnahme, "zeige").mockImplementation(() => {});
     await act(async () => root.render(<VorlesungAufnehmen fach="F1" fachTitel="T4" />));
     expect(q('[data-testid="vorlesung-aufnehmen"]')!.textContent).toBe("Zur Aufnahme");
@@ -102,7 +102,7 @@ describe("Vorlesung aufnehmen (VL5)", () => {
   });
 
   it("the window of the recording: clock, four buttons that set a marker with one tap, a line for note, todo or idea, the list with the minute", async () => {
-    const stand = { id: "A", titel: "VO 14 · 06.12.", sekunden: 2832, pausiert: false, abgebrochen: false };
+    const stand = { id: "A", titel: "VO 14 · 06.12.", sekunden: 2832, audio_ms: 2832000, pausiert: false, abgebrochen: false };
     const zustand = vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({
       ...leer,
       stand,
@@ -137,15 +137,6 @@ describe("Vorlesung aufnehmen (VL5)", () => {
     await klick(knopf("Setzen"));
     expect(marker).toHaveBeenLastCalledWith("todo", "Blatt 5 abgeben");
     expect(feld.value).toBe("");
-
-    // FL10A: optional handwriting/page reference goes along with the note.
-    const refFeld = q<HTMLInputElement>('input[aria-label="Referenz (optional)"]')!;
-    await setze(wahl, "notiz");
-    await setze(feld, " Herleitung ");
-    await setze(refFeld, " Boox S. 3 ");
-    await klick(knopf("Setzen"));
-    expect(marker).toHaveBeenLastCalledWith("notiz", "Herleitung", "Boox S. 3");
-    expect(refFeld.value).toBe("");
 
     // Closing leaves the recording running; without the window nothing is drawn.
     await klick(knopf("Schließen"));

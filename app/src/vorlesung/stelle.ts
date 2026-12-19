@@ -46,39 +46,3 @@ export function minute(sekunde: number): string {
   const s = sekunde % 60;
   return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
-
-export interface ZeitmarkeStelle {
-  sekunde: number;
-  ton_ms?: number;
-}
-
-/** Exact second on the sound track from a marker (FL10A); `null` on negative or invalid values. */
-export function sekundeAusZeitmarke(m: ZeitmarkeStelle): number | null {
-  if (m.ton_ms !== undefined) {
-    if (!Number.isInteger(m.ton_ms) || m.ton_ms < 0) return null;
-    return m.ton_ms / 1000;
-  }
-  if (!Number.isFinite(m.sekunde) || m.sekunde < 0) return null;
-  return m.sekunde;
-}
-
-/** Formats a marker timestamp as `h:mm:ss`, adding `.mmm` when millisecond precision is set. */
-export function zeitmarkeLabel(m: ZeitmarkeStelle): string {
-  const sek = sekundeAusZeitmarke(m);
-  if (sek === null) return "";
-  const ganz = Math.floor(sek);
-  if (m.ton_ms === undefined) return minute(ganz);
-  const rest = Math.round(m.ton_ms - ganz * 1000);
-  return rest === 0 ? minute(ganz) : `${minute(ganz)}.${String(rest).padStart(3, "0")}`;
-}
-
-/** Exact jump window for a linked marker (`ton_ms` or `sekunde`, without the 30 s lead-in). */
-export function sprungStelle(
-  m: ZeitmarkeStelle,
-  dauer: number,
-): { von: number; bis: number } | null {
-  const von = sekundeAusZeitmarke(m);
-  if (von === null || !Number.isFinite(dauer) || dauer < 0) return null;
-  if (dauer > 0 && von > dauer) return null;
-  return { von, bis: dauer > 0 ? Math.min(dauer, von + 60) : von + 60 };
-}

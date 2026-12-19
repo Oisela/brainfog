@@ -17,8 +17,6 @@ import { freiSteuerung } from "../tutor/frei/steuerung";
 import {
   minute,
   spieleStelle,
-  sprungStelle,
-  zeitmarkeLabel,
   type Lauf,
   type SpielerBauer,
 } from "../vorlesung/stelle";
@@ -144,7 +142,6 @@ function Eine({
   const [markerBei, setMarkerBei] = useState<number | null>(null);
   const [markerArt, setMarkerArt] = useState("nicht_verstanden");
   const [markerText, setMarkerText] = useState("");
-  const [markerReferenz, setMarkerReferenz] = useState("");
   const lauf = useRef<Lauf | null>(null);
   const aktivRef = useRef(true);
   const suchNrRef = useRef(0);
@@ -177,44 +174,15 @@ function Eine({
     lauf.current = spieleStelle(convertFileSrc(s.pfad), s.von, s.bis, spieler);
   }
 
-  async function abMarke(m: { sekunde: number; ton_ms?: number }) {
-    if (!a) return;
-    const sprung = sprungStelle(m, a.zeile.dauer);
-    if (!sprung) {
-      setFehler("Ungültige Zeitmarke.");
-      return;
-    }
-    const nr = ++tonNrRef.current;
-    lauf.current?.stopp();
-    const s = await vorlesungStelle(id, Math.floor(sprung.von)).catch(() => null);
-    if (!aktivRef.current || tonNrRef.current !== nr) return;
-    if (!s) {
-      setMeldung("Der Ton dieser Vorlesung ist gelöscht.");
-      return;
-    }
-    setMeldung(null);
-    setFehler(null);
-    lauf.current = spieleStelle(
-      convertFileSrc(s.pfad),
-      sprung.von,
-      Math.max(sprung.von, sprung.bis, s.bis),
-      spieler,
-    );
-  }
-
   async function markerSetzen() {
     if (markerBei === null) return;
     try {
-      const ref = markerReferenz.trim();
-      await (ref
-        ? vorlesungMarkerSetzen(id, markerArt, markerBei, markerText, { referenz: ref })
-        : vorlesungMarkerSetzen(id, markerArt, markerBei, markerText));
+      await vorlesungMarkerSetzen(id, markerArt, markerBei, markerText);
       setMeldung(
         `${MARKER_NAMEN[markerArt] ?? markerArt} bei ${minute(markerBei)} gesetzt.`,
       );
       setMarkerBei(null);
       setMarkerText("");
-      setMarkerReferenz("");
       setFehler(null);
       laden();
     } catch (e) {
@@ -375,21 +343,9 @@ function Eine({
           {ab.marker.map((m) => (
             <p key={m.id} className="vorlesungen-marker">
               <strong>{MARKER_NAMEN[m.was] ?? m.was}</strong> bei{" "}
-              {zeitmarkeLabel(m) || minute(m.sekunde)}
+              {minute(m.sekunde)}
               {m.text ? `: ${m.text}` : ""}
-              {m.referenz ? ` · ${m.referenz}` : ""}
               {m.erledigt ? " (erledigt)" : ""}{" "}
-              {(m.ton_ms !== undefined || m.referenz !== undefined) && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void abMarke(m)}
-                    disabled={!zeile.ton}
-                  >
-                    Ab Marke
-                  </button>{" "}
-                </>
-              )}
               <button
                 type="button"
                 onClick={() => void anhoeren(m.sekunde)}
@@ -439,15 +395,6 @@ function Eine({
                     placeholder="Kurz, was war hier?"
                     value={markerText}
                     onChange={(e) => setMarkerText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void markerSetzen();
-                    }}
-                  />
-                  <input
-                    aria-label="Referenz (optional)"
-                    placeholder="z. B. Skript S. 4, Notiz"
-                    value={markerReferenz}
-                    onChange={(e) => setMarkerReferenz(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") void markerSetzen();
                     }}

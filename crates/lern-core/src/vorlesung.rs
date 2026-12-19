@@ -31,7 +31,6 @@ pub const ORDNER: &str = "vorlesungen";
 /// Markers belong to the time spent learning, like the ticks of a reading plan.
 const LOG_DIR: &str = "sitzungen";
 const ART_MARKER: &str = "vo_marker";
-const MAX_REFERENZ: usize = 500;
 /// Days the sound is kept, counted from the start of the recording (decision of 6. 12.).
 pub const TON_TAGE: i64 = 7;
 
@@ -628,37 +627,9 @@ pub struct Marker {
     pub sekunde: u32,
     pub text: String,
     pub erledigt: bool,
-    /// Exact position on the sound track in milliseconds (FL10A), optional for older entries.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ton_ms: Option<u64>,
-    /// Optional handwriting, file, or page reference linked to this timestamp (FL10A).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub referenz: Option<String>,
-}
-
-fn saubere_referenz(referenz: Option<&str>) -> Result<Option<String>> {
-    let Some(t) = referenz.map(str::trim).filter(|t| !t.is_empty()) else {
-        return Ok(None);
-    };
-    if t.contains(char::is_control) {
-        return Err(abgelehnt(
-            "Die Referenz darf keine Steuerzeichen enthalten.",
-        ));
-    }
-    if t.chars().count() > MAX_REFERENZ {
-        return Err(abgelehnt(format!(
-            "Die Referenz ist länger als {MAX_REFERENZ} Zeichen."
-        )));
-    }
-    Ok(Some(t.to_string()))
 }
 
 impl Marker {
-    /// Millisecond position on the sound track, falling back to whole seconds for older entries.
-    pub fn zeit_ms(&self) -> u64 {
-        self.ton_ms.unwrap_or(u64::from(self.sekunde) * 1000)
-    }
-
     fn event(&self) -> Event {
         let mut e = Event::new();
         e.insert("art".into(), ART_MARKER.into());
@@ -668,12 +639,6 @@ impl Marker {
         e.insert("sekunde".into(), self.sekunde.into());
         e.insert("text".into(), self.text.as_str().into());
         e.insert("erledigt".into(), self.erledigt.into());
-        if let Some(ms) = self.ton_ms {
-            e.insert("ton_ms".into(), ms.into());
-        }
-        if let Some(r) = &self.referenz {
-            e.insert("referenz".into(), r.as_str().into());
-        }
         e
     }
 
@@ -682,31 +647,13 @@ impl Marker {
             return None;
         }
         let id = |k: &str| e.get(k)?.as_str()?.parse().ok();
-        let sekunde = u32::try_from(e.get("sekunde")?.as_u64()?).ok()?;
-        let ton_ms = match e.get("ton_ms") {
-            None | Some(serde_json::Value::Null) => None,
-            Some(v) => {
-                let ms = v.as_u64()?;
-                // Reject inconsistent or overflowing millisecond values.
-                if u32::try_from(ms / 1000).ok()? != sekunde {
-                    return None;
-                }
-                Some(ms)
-            }
-        };
-        let referenz = match e.get("referenz") {
-            None | Some(serde_json::Value::Null) => None,
-            Some(v) => saubere_referenz(Some(v.as_str()?)).ok()?,
-        };
         Some(Marker {
             id: id("marker")?,
             vorlesung: id("vorlesung")?,
             was: serde_json::from_value(e.get("was")?.clone()).ok()?,
-            sekunde,
+            sekunde: u32::try_from(e.get("sekunde")?.as_u64()?).ok()?,
             text: e.get("text")?.as_str()?.to_string(),
             erledigt: e.get("erledigt")?.as_bool()?,
-            ton_ms,
-            referenz,
         })
     }
 }
@@ -732,34 +679,6 @@ pub fn marker_setzen(
         sekunde,
         text: text.trim().to_string(),
         erledigt: false,
-        ton_ms: None,
-        referenz: None,
-    };
-    anhaengen(vault, &m)?;
-    Ok(m)
-}
-
-/// Sets a marker linked to an exact millisecond position on the sound track and an optional
-/// handwriting, file, or page reference (FL10A). Works during a live recording too.
-pub fn zeitmarke_setzen(
-    vault: &Vault,
-    vorlesung: Id,
-    was: Was,
-    ton_ms: u64,
-    text: &str,
-    referenz: Option<&str>,
-) -> Result<Marker> {
-    let sekunde = u32::try_from(ton_ms / 1000)
-        .map_err(|_| abgelehnt("Die Zeitmarke liegt außerhalb des gültigen Bereichs."))?;
-    let m = Marker {
-        id: Id::new(),
-        vorlesung,
-        was,
-        sekunde,
-        text: text.trim().to_string(),
-        erledigt: false,
-        ton_ms: Some(ton_ms),
-        referenz: saubere_referenz(referenz)?,
     };
     anhaengen(vault, &m)?;
     Ok(m)
@@ -781,26 +700,6 @@ pub fn marker_an_stelle(
         return Err(abgelehnt("Diese Stelle liegt nach dem Ende der Vorlesung."));
     }
     marker_setzen(vault, vorlesung, was, sekunde, text)
-}
-
-/// Sets a time-linked marker inside a finished lecture (FL10A): `ton_ms` must lie within
-/// `v.dauer`. Only a line is appended to the log; the lecture file is not touched.
-pub fn zeitmarke_an_stelle(
-    vault: &Vault,
-    vorlesung: Id,
-    was: Was,
-    ton_ms: u64,
-    text: &str,
-    referenz: Option<&str>,
-) -> Result<Marker> {
-    let (_, v) =
-        finden(vault, vorlesung)?.ok_or_else(|| abgelehnt("Diese Vorlesung gibt es nicht."))?;
-    if ton_ms > u64::from(v.dauer) * 1000 {
-        return Err(abgelehnt(
-            "Diese Zeitmarke liegt nach dem Ende der Vorlesung.",
-        ));
-    }
-    zeitmarke_setzen(vault, vorlesung, was, ton_ms, text, referenz)
 }
 
 /// Ticks a marker off (or back on) by appending its line again.
@@ -835,7 +734,7 @@ fn marker_aus(events: &[Event], vorlesung: Id) -> Vec<Marker> {
         }
     }
     let mut out: Vec<Marker> = stand.into_values().collect();
-    out.sort_by_key(|m| (m.zeit_ms(), m.id));
+    out.sort_by_key(|m| (m.sekunde, m.id));
     out
 }
 

@@ -1265,21 +1265,8 @@ export function vorlesungStelle(id: string, sekunde: number): Promise<Stelle | n
 }
 
 /** VL8: a marker at a place of a finished lecture; only a line is added to the log. */
-export function vorlesungMarkerSetzen(
-  id: string,
-  was: string,
-  sekunde: number,
-  text: string,
-  optionen?: { ton_ms?: number; referenz?: string },
-): Promise<void> {
-  return invoke<void>("vorlesung_marker_an_stelle", {
-    id,
-    was,
-    sekunde,
-    text,
-    ...(optionen?.ton_ms !== undefined ? { ton_ms: optionen.ton_ms } : {}),
-    ...(optionen?.referenz !== undefined ? { referenz: optionen.referenz } : {}),
-  });
+export function vorlesungMarkerSetzen(id: string, was: string, sekunde: number, text: string): Promise<void> {
+  return invoke<void>("vorlesung_marker_an_stelle", { id, was, sekunde, text });
 }
 
 /** One call of the model, only on a click. */

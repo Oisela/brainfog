@@ -80,17 +80,15 @@ kandidaten:
 ## Marker
 Marker stehen nicht in der Datei, sondern als Zeilen im Log `sitzungen/`, nur angehängt:
 
-`{art:"vo_marker", vorlesung, marker, was, sekunde, text, erledigt, ton_ms?, referenz?}`
+`{art:"vo_marker", vorlesung, marker, was, sekunde, text, erledigt}`
 
 - `vorlesung`: ID der Vorlesung. `marker`: ID des Markers (ULID).
 - `was`: `nicht_verstanden`, `nachdenken`, `spaeter_pruefen`, `merken`, `notiz`, `todo` oder `idee`.
 - `sekunde`: Stelle in der Aufnahme. `text`: frei, darf leer sein. `erledigt`: `true` oder `false`.
-- `ton_ms` (optional, additiv seit 0.9, keine Versionserhöhung): exakte Stelle auf der Tonspur in Millisekunden (ganze Zahl ≥ 0, `floor(ton_ms / 1000) == sekunde`, bei fertiger Vorlesung höchstens `dauer * 1000`). Negative, nicht-ganzzahlige, überlaufende oder zu `sekunde` widersprüchliche Werte werden beim Lesen verworfen. Fehlt das Feld oder ist es `null`, gilt `sekunde` wie bisher.
-- `referenz` (optional, additiv seit 0.9, keine Versionserhöhung): einzeilige Handschrift-, Datei- oder Seiten-Referenz (z. B. `Skript S. 4`), höchstens 500 Zeichen, ohne Steuerzeichen; leer oder nur Leerzeichen wird als nicht gesetzt behandelt.
 
-Abhaken heißt: dieselbe Zeile noch einmal anhängen, mit `erledigt: true` (bestehende `ton_ms` und `referenz` bleiben erhalten). Es zählt die jüngste Zeile je `marker`. Sortiert wird nach effektiver Zeit (`ton_ms`, sonst `sekunde * 1000`) und ID. Ohne `sitzung`, wie beim Leseplan. Bestehende Zeilen ohne `ton_ms`/`referenz` bleiben voll gültig; ältere Leser übergehen unbekannte Felder.
+Abhaken heißt: dieselbe Zeile noch einmal anhängen, mit `erledigt: true`. Es zählt die jüngste Zeile je `marker`. Ohne `sitzung`, wie beim Leseplan.
 
-**Nachträglich setzen (VL8):** In der Ansicht „Vorlesungen“ hat jedes Stück Text den Knopf „Marker hier“: Art wählen, ein paar Worte, optional eine Referenz, „Marker setzen“. Das hängt nur eine Zeile `vo_marker` mit der Sekunde des Stücks an (`vorlesung::marker_an_stelle` bzw. `vorlesung::zeitmarke_an_stelle` mit `ton_ms` und/oder `referenz`, die Stelle muss in der Vorlesung liegen); die Datei der Vorlesung bleibt, wie sie ist. So geht es auch bei einem Text aus einer Datei, wo es keine Live-Aufnahme gab. Bei verknüpften Markern springt „Ab Marke“ direkt an die exakte Stelle (`ton_ms / 1000` bzw. `sekunde`, ohne 30 s Vorlauf).
+**Nachträglich setzen (VL8):** In der Ansicht „Vorlesungen“ hat jedes Stück Text den Knopf „Marker hier“: Art wählen, ein paar Worte, „Marker setzen“. Das hängt nur eine Zeile `vo_marker` mit der Sekunde des Stücks an (`vorlesung::marker_an_stelle`, die Stelle muss in der Vorlesung liegen); die Datei der Vorlesung bleibt, wie sie ist. So geht es auch bei einem Text aus einer Datei, wo es keine Live-Aufnahme gab.
 
 ## Ton
 Der Ton gehört nicht in den Vault. Er liegt im Datenordner der App auf dem Gerät, in `vorlesungen/`, als `<id der Vorlesung>.flac`, und synchronisiert sich nie. Code löscht ihn 7 Tage nach der Aufnahme, beim Start der App und nach jeder Aufnahme; die Zeit der Aufnahme ist die Zeit in der ID (ULID). Dateien, deren Name keine ID ist, bleiben liegen.

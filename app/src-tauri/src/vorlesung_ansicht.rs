@@ -112,7 +112,6 @@ pub async fn vorlesung_stelle(
 }
 
 /// Sets a marker at a place of a lecture that is finished (VL8). Only a line is appended to the log.
-/// When `ton_ms` or a non-empty `referenz` is given (FL10A), `ton_ms` takes precedence over `sekunde`.
 #[tauri::command]
 pub async fn vorlesung_marker_an_stelle(
     state: State<'_, AppState>,
@@ -120,18 +119,12 @@ pub async fn vorlesung_marker_an_stelle(
     was: vorlesung::Was,
     sekunde: u32,
     text: String,
-    ton_ms: Option<u64>,
-    referenz: Option<String>,
 ) -> Result<(), String> {
     let id = id_von(&id)?;
     let vault = aktueller_vault(&state)?;
-    let res = if ton_ms.is_some() || referenz.as_deref().is_some_and(|r| !r.trim().is_empty()) {
-        let ms = ton_ms.unwrap_or(u64::from(sekunde) * 1000);
-        vorlesung::zeitmarke_an_stelle(&vault, id, was, ms, &text, referenz.as_deref())
-    } else {
-        vorlesung::marker_an_stelle(&vault, id, was, sekunde, &text)
-    };
-    res.map(|_| ()).map_err(|e| e.to_string())
+    vorlesung::marker_an_stelle(&vault, id, was, sekunde, &text)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Cuts a lecture into sections: one call of the fast model of the guided tutor, on its slot so

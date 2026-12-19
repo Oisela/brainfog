@@ -36,6 +36,7 @@ fn schreiben_und_wieder_lesen() {
         s.schreibe(stueck).unwrap();
     }
     assert_eq!(s.sekunden(), 3);
+    assert_eq!(s.audio_ms(), 3007);
     let (pfad, sekunden) = s.beende().unwrap();
     assert_eq!((pfad.clone(), sekunden), (fertig_pfad(dir.path(), id), 3));
     assert!(!teil_pfad(dir.path(), id).exists());
@@ -138,7 +139,33 @@ fn pause_wird_nicht_aufgenommen_und_stopp_beendet() {
     assert_eq!(runde, 6);
     assert_eq!(sekunden, 4);
     assert_eq!(st.sekunden(), 4);
+    assert_eq!(st.audio_ms(), 4000);
     assert_eq!(lies(&pfad).len(), 4 * RATE as usize);
+}
+
+#[test]
+fn audio_ms_tracks_subseconds_and_ignores_pauses() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Id::new();
+    let s = TonSchreiber::neu(dir.path(), id).unwrap();
+    let st = Steuerung::default();
+    let mut runde = 0;
+    let viertel = ton(0, RATE as usize / 4);
+    let (_, sekunden) = aufnehmen(s, &st, Duration::ZERO, || {
+        runde += 1;
+        match runde {
+            2 => st.pause(true),
+            3 => st.pause(false),
+            4 => st.stopp(),
+            _ => {}
+        }
+        viertel.clone()
+    })
+    .unwrap();
+    assert_eq!(runde, 4);
+    assert_eq!(sekunden, 0);
+    assert_eq!(st.sekunden(), 0);
+    assert_eq!(st.audio_ms(), 750);
 }
 
 #[test]

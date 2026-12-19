@@ -159,23 +159,3 @@ fn the_file_of_a_lecture_counts_as_its_sound_and_is_never_deleted() {
     std::fs::remove_file(&datei_pfad).unwrap();
     assert!(!ton_da(f.ton.path(), f.vo.id));
 }
-
-#[test]
-fn ansicht_uebernimmt_zeitmarke_und_referenz() {
-    let f = fix();
-    vorlesung::zeitmarke_an_stelle(
-        &f.v,
-        f.vo.id,
-        Was::Notiz,
-        500_400,
-        "Linse",
-        Some("Notiz S. 2"),
-    )
-    .unwrap();
-    let a = ansicht(&f.v, f.vo.id, f.ton.path()).unwrap();
-    assert_eq!(a.abschnitte[0].marker[0].ton_ms, Some(500_400));
-    assert_eq!(
-        a.abschnitte[0].marker[0].referenz.as_deref(),
-        Some("Notiz S. 2")
-    );
-}

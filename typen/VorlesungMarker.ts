@@ -4,12 +4,4 @@ export type VorlesungMarker = { id: string,
 /**
  * `nicht_verstanden`, `nachdenken`, `spaeter_pruefen`, `merken`, `notiz`, `todo`, `idee`.
  */
-was: string, sekunde: number, text: string, erledigt: boolean, 
-/**
- * Exact position on the sound track in milliseconds (FL10A), if recorded.
- */
-ton_ms?: number, 
-/**
- * Optional handwriting, file, or page reference linked to this timestamp (FL10A).
- */
-referenz?: string, };
+was: string, sekunde: number, text: string, erledigt: boolean, };

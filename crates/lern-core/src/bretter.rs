@@ -118,7 +118,7 @@ fn felder_der_art(art: &str) -> Option<&'static [&'static str]> {
         "dreid" => &[
             "x", "y", "b", "h", "titel", "koerper", "pfeile", "feld", "bereich", "regler",
         ],
-        "strich" => &["punkte", "breite"],
+        "strich" => &["punkte", "breite", "tonspur_id", "audio_ms"],
         _ => return None,
     })
 }
@@ -432,11 +432,18 @@ pub enum Form {
         #[serde(flatten)]
         rahmen: Rahmen,
     },
-    /// One freehand stroke, its points in board units.
+    /// One freehand stroke, its points in board units. With `tonspur_id` and `audio_ms`
+    /// (FL10K/FL10A) it points into a lecture recording.
     Strich {
         punkte: Vec<[f64; 2]>,
         #[cfg_attr(feature = "ts", ts(optional))]
         breite: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        tonspur_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional, type = "number"))]
+        audio_ms: Option<u64>,
     },
     /// A Markdown file of a Datei-Vault, shown and edited on the board (0.8.9): `ziel` is its
     /// fixed ID, so renaming or filing the file keeps the tile.
@@ -2900,6 +2907,36 @@ pub fn pruefe(vault: &Vault) -> Result<(Vec<PathBuf>, Befunde)> {
         }
     }
     Ok((dateien, befunde))
+}
+
+/// Board strokes as FL10K [`crate::handschrift::Strich`] values.
+pub fn striche(stand: &BrettStand) -> Vec<crate::handschrift::Strich> {
+    stand
+        .elemente
+        .iter()
+        .filter(|l| l.element.get("art").and_then(Value::as_str) == Some("strich"))
+        .filter_map(|l| serde_json::from_value(Value::Object(l.element.clone())).ok())
+        .collect()
+}
+
+/// FL10K/FL10A: recording place of the nearest time-linked stroke within `radius` board units.
+pub fn tonstelle_fuer_punkt(
+    vault: &Vault,
+    brett: &str,
+    x: f64,
+    y: f64,
+    radius: f64,
+) -> Result<Option<crate::handschrift::Tonstelle>> {
+    if !(x.is_finite() && y.is_finite() && radius.is_finite() && radius >= 0.0) {
+        return Ok(None);
+    }
+    let stand = lesen(vault, brett)?;
+    Ok(crate::handschrift::tonstelle_fuer_punkt(
+        &striche(&stand),
+        x,
+        y,
+        radius,
+    ))
 }
 
 pub mod abschluss;

@@ -77,7 +77,7 @@ Der Wortschatz ist der der Vorlage `whiteboard` ([Tafeln](tafeln.md)), bis auf d
 | `graph` | `x`, `y`, `b`, `h`, `funktionen` (1–5 je `{ausdruck, name?, farbe?}`), `x_achse`, `y_achse` (je `{von, bis, name?, einheit?}`) | `titel`, `variable`, `regler` (höchstens 3 je `{name, von, bis, wert, schritt?}`), `groesse` (`klein`, `normal`, `gross`) |
 | `tabelle` | `x`, `y`, `b`, `h`, `spalten` (1–8 je `{name, einheit?}`), `zeilen` (1–50, je eine Liste mit einer Zelle je Spalte) | `titel`, `graph` (ID einer Graph-Kachel) |
 | `dreid` | `x`, `y`, `b`, `h`, dazu mindestens eines von `koerper`, `pfeile`, `feld` | `titel`, `koerper` (höchstens 20), `pfeile` (höchstens 200), `feld`, `bereich`, `regler` |
-| `strich` | `punkte` (1–2 000 je `[x, y]`) | `breite` (0,1 bis 10 Brett-Einheiten) |
+| `strich` | `punkte` (1–2 000 je `[x, y]`) | `breite` (0,1 bis 10 Brett-Einheiten), `tonspur_id` (ULID der Vorlesung), `audio_ms` (ms ab Aufnahmebeginn; beide gemeinsam, FL10K/FL10A) |
 
 - **Texte und Formeln** (alles kommt auch vom Modell):
 
@@ -130,7 +130,7 @@ Gebaut im Kern mit F1 (`bretter::kacheln`), in der App liegen sie als Platzhalte
   - `feld` `{x, y, z, gitter?}`: drei Rechenausdrücke (wie `graph.ausdruck`) in `x`, `y`, `z` und den Reglern; die App zeichnet die Pfeile auf einem Gitter mit `gitter` Punkten je Achse (2 bis 9, ohne Angabe 5).
   - `bereich` ist die halbe Kantenlänge des gezeigten Würfels (größer als 0, ohne Angabe 5), `regler` wie bei `graph`.
   - Die App zeichnet mit three.js, z zeigt nach oben, Feldpfeile auf 0,9 Gitterabstände skaliert, Reglerwerte nur in der App (kein Log).
-- **`strich`** ist ein Freihand-Strich: eine Punkteliste in Brett-Einheiten (Koordinaten wie überall −10 000 bis 10 000), ein Element je Strich. 2 000 Punkte bleiben unter den 64 KB einer Zeile. Verschieben ersetzt `punkte` als Ganzes.
+- **`strich`** ist ein Freihand-Strich: eine Punkteliste in Brett-Einheiten (Koordinaten wie überall −10 000 bis 10 000), ein Element je Strich. 2 000 Punkte bleiben unter den 64 KB einer Zeile. Verschieben ersetzt `punkte` als Ganzes. Optional zeigen `tonspur_id` (ULID der Vorlesungsaufnahme) und `audio_ms` (Millisekunden ab Aufnahmebeginn, immer zusammen gesetzt) auf die Tonstelle, die beim Ansetzen des Stifts lief (`handschrift::Strich`, FL10K/FL10A; Verschieben erhält beide Felder). Ein Tipp ruft `handschrift::tonstelle_fuer_punkt` auf und springt exakt an `audio_ms`. Keine Schema-Erhöhung: bestehende Striche ohne die Felder bleiben gültig, und bei `None` werden sie nicht geschrieben.
 
 ### Kacheln für eigene Übersichten (0.8.9)
 Gebaut im Kern mit 0.8.9 G1 (`bretter::kacheln`, `bretter::platz::kreis`), die App zeichnet sie ab A2 bis A6. der Nutzer baut damit eigene Übersichten wie in Obsidian Canvas ([Abnahmeliste](../nachbau/obsidian-canvas.md)). Ältere Versionen führen die vier Arten unter `fremde`.
@@ -180,7 +180,7 @@ type BrettElement = Basis & (
   | ({ art: "dreid"; titel?: string; koerper?: { form: "kugel" | "quader" | "zylinder"; ort: Punkt3; mass: Punkt3; farbe?: Farbe }[];
        pfeile?: { von: Punkt3; nach: Punkt3; farbe?: Farbe; text?: string }[]; feld?: { x: string; y: string; z: string; gitter?: number };
        bereich?: number; regler?: Regler[] } & Rahmen)
-  | { art: "strich"; punkte: [number, number][]; breite?: number }
+  | { art: "strich"; punkte: [number, number][]; breite?: number; tonspur_id?: string; audio_ms?: number }
 );
 type Achse = { von: number; bis: number; name?: string; einheit?: string };
 type Regler = { name: string; von: number; bis: number; wert: number; schritt?: number };

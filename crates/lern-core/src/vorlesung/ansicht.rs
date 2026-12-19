@@ -54,14 +54,6 @@ pub struct VorlesungMarker {
     pub sekunde: u32,
     pub text: String,
     pub erledigt: bool,
-    /// Exact position on the sound track in milliseconds (FL10A), if recorded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional, type = "number"))]
-    pub ton_ms: Option<u64>,
-    /// Optional handwriting, file, or page reference linked to this timestamp (FL10A).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub referenz: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -176,8 +168,6 @@ pub fn ansicht(vault: &Vault, id: Id, ton_ordner: &Path) -> Result<VorlesungAnsi
             sekunde: m.sekunde,
             text: m.text.clone(),
             erledigt: m.erledigt,
-            ton_ms: m.ton_ms,
-            referenz: m.referenz.clone(),
         });
     }
     Ok(VorlesungAnsicht {

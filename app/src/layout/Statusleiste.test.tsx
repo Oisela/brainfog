@@ -87,7 +87,7 @@ describe("Statusleiste", () => {
     const stopp = vi.spyOn(vorlesungAufnahme, "stopp").mockResolvedValue();
     const retten = vi.spyOn(vorlesungAufnahme, "retten").mockResolvedValue();
     const pruefe = vi.spyOn(vorlesungAufnahme, "pruefe").mockResolvedValue();
-    const stand = { id: "A", titel: "VO 03 · 07.12.", sekunden: 3723, pausiert: false, abgebrochen: false };
+    const stand = { id: "A", titel: "VO 03 · 07.12.", sekunden: 3723, audio_ms: 3723000, pausiert: false, abgebrochen: false };
     const zustand = vi.spyOn(vorlesungAufnahme, "zustand").mockReturnValue({ stand, angefangene: [], meldung: null, marker: [], fenster: false });
     await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
     expect(pruefe).toHaveBeenCalled();

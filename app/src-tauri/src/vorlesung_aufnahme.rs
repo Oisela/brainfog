@@ -73,6 +73,7 @@ pub struct AufnahmeStand {
     pub id: String,
     pub titel: String,
     pub sekunden: u32,
+    pub audio_ms: u64,
     pub pausiert: bool,
     /// The thread ended on its own (a full disk, say): stopping says why.
     pub abgebrochen: bool,
@@ -84,6 +85,7 @@ impl Laufend {
             id: self.vorlesung.id.to_string(),
             titel: self.vorlesung.titel.clone(),
             sekunden: self.steuerung.sekunden(),
+            audio_ms: self.steuerung.audio_ms(),
             pausiert: self.steuerung.pausiert(),
             abgebrochen: self.faden.is_finished(),
         }
@@ -255,7 +257,6 @@ pub async fn vorlesung_marker_setzen(
     state: State<'_, VorlesungState>,
     was: vorlesung::Was,
     text: Option<String>,
-    referenz: Option<String>,
 ) -> Result<vorlesung::Marker, String> {
     let (id, sekunde) = {
         let laufend = sperre(&state.laufend);
@@ -263,20 +264,8 @@ pub async fn vorlesung_marker_setzen(
         (l.vorlesung.id, l.steuerung.sekunden())
     };
     let vault = aktueller_vault(&app_state)?;
-    let text = text.as_deref().unwrap_or("");
-    if referenz.as_deref().is_some_and(|r| !r.trim().is_empty()) {
-        vorlesung::zeitmarke_setzen(
-            &vault,
-            id,
-            was,
-            u64::from(sekunde) * 1000,
-            text,
-            referenz.as_deref(),
-        )
-    } else {
-        vorlesung::marker_setzen(&vault, id, was, sekunde, text)
-    }
-    .map_err(|e| e.to_string())
+    vorlesung::marker_setzen(&vault, id, was, sekunde, text.as_deref().unwrap_or(""))
+        .map_err(|e| e.to_string())
 }
 
 /// The markers of the running recording, by second; none without a recording.
@@ -482,6 +471,7 @@ mod tests {
         let err = faden.join().unwrap().unwrap_err().to_string();
         assert!(err.contains("pipe kaputt"), "{err}");
         assert_eq!(steuerung.sekunden(), 1);
+        assert_eq!(steuerung.audio_ms(), 1000);
         assert!(ton::teil_pfad(dir.path(), id).exists());
         assert!(!ton::fertig_pfad(dir.path(), id).exists());
     }
