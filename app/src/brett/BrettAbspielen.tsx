@@ -19,7 +19,9 @@ import { REGLER_DAUER } from "./fuehrung";
 import { meldeBrett } from "../buehne/zustand";
 import { stillGewuenscht } from "../heute-himmel/bewegung";
 import { beobachteTutorAnfragen, legeVor, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
+import { trenneWerkzeuge } from "../tutor/TutorAntwort";
 import { freiSteuerung } from "../tutor/frei/steuerung";
+import { istVerdeckteRunde } from "../tutor/frei/verdeckt";
 import type { Block } from "../../../typen/Block";
 import type { BrettStand } from "../../../typen/BrettStand";
 
@@ -430,14 +432,36 @@ export function BrettAbspielen({
   const frei = (fertig || angehalten) && !legt && hoert;
   // A block that ends without a question goes on by itself (LA1): it stops only at a question to him or
   // when he stopped it. Once per block; "Weiter" by hand sets the same mark.
+  const letzteAntwort = useSyncExternalStore(
+    freiSteuerung.abonniere,
+    () =>
+      freiSteuerung
+        .zustand()
+        .stand?.verlauf?.filter((e) => !istVerdeckteRunde(e.frage))
+        .at(-1)?.antwort ?? "",
+  );
+  const letzteAntwortBrett = useSyncExternalStore(
+    freiSteuerung.abonniere,
+    () => freiSteuerung.zustand().letzteAntwortBrett ?? null,
+  );
   const selbst = useRef<string | null>(null);
   useEffect(() => {
-    if (!block || bestaetigt || !fertig || legt || !hoert || halt || fragtAnsatz || planFertig || istBrettGestoppt(echt.id)) return;
+    if (!block || bestaetigt || !fertig || legt || laeuft || !hoert || halt || fragtAnsatz || planFertig || istBrettGestoppt(echt.id)) return;
     if (selbst.current === block.id || geschrieben.current === block.id) return;
     if (chat.zustand().frage || rahmen.current?.querySelector(".brett-el[data-offen]")) return;
+    const antwortFuerDiesesBrett = letzteAntwortBrett === null || letzteAntwortBrett === echt.id;
+    if (
+      antwortFuerDiesesBrett &&
+      trenneWerkzeuge(letzteAntwort)
+        .text.trim()
+        .replace(/[*_“”"’'«»)\]]+$/, "")
+        .endsWith("?")
+    ) {
+      return;
+    }
     selbst.current = block.id;
     weiterJetzt.current();
-  }, [echt.id, block?.id, bestaetigt, fertig, legt, hoert, halt, fragtAnsatz, planFertig]);
+  }, [echt.id, block?.id, bestaetigt, fertig, legt, laeuft, hoert, halt, fragtAnsatz, planFertig, letzteAntwort, letzteAntwortBrett]);
   useEffect(() => {
     const titel = angehalten && !fertig ? "Weiter abspielen" : !fertig ? "Der Tutor zeigt noch" : hoert ? "Der Tutor zeigt den nächsten Block" : "Kein Tutor verbunden";
     chat.setze({

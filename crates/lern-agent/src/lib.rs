@@ -695,6 +695,34 @@ where
     // Save first: if this fails, no model runs. Transient view context stays out of the log so
     // earlier turns never carry stale view snapshots or pollute the cached history prefix.
     let nachricht = schreibe_nachricht(vault, sitzung, &eingabe)?;
+    let weiter_block = lern_core::dialog::ist_weiter_block_auftrag(nutzer_text);
+    let vorher_antwort = if weiter_block {
+        s.nachrichten
+            .iter()
+            .rev()
+            .find(|n| n.rolle == Rolle::Modell)
+            .map(|n| {
+                n.teile
+                    .iter()
+                    .filter_map(|t| match t {
+                        Teil::Text(s) => Some(s.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut formel_referenz = if weiter_block {
+        lern_core::dialog::brett_formel_referenz_aus_kontext(
+            vault,
+            ansicht.as_deref().unwrap_or(system),
+        )
+    } else {
+        String::new()
+    };
     if let Some(a) = ansicht {
         eingabe.teile.push(Teil::Text(a));
     }
@@ -761,7 +789,10 @@ where
         if runde + 1 == MAX_RUNDEN {
             bitte.wahl = Wahl::Keine;
         }
-        let puffern = vorher_schreibend_ok && lern_core::dialog::ist_substantiell(&gesamt);
+        let pruefe_weiter_block =
+            runde == 0 && gesamt.trim().is_empty() && !vorher_antwort.trim().is_empty();
+        let puffern = pruefe_weiter_block
+            || (vorher_schreibend_ok && lern_core::dialog::ist_substantiell(&gesamt));
         let mut runde_text = String::new();
         let mut neu = !gesamt.is_empty();
         let mut stueck = |d: &str| {
@@ -796,25 +827,46 @@ where
                 break;
             }
         };
-        if puffern
-            && !runde_text.trim().is_empty()
-            && !lern_core::dialog::ist_wiederholung(&gesamt, &runde_text)
-        {
-            gesamt.push_str("\n\n");
-            gesamt.push_str(&runde_text);
-            text("\n\n");
-            text(&runde_text);
+        let mut unterdrueckt = false;
+        if puffern && !runde_text.trim().is_empty() {
+            let basis = if pruefe_weiter_block {
+                vorher_antwort.as_str()
+            } else {
+                gesamt.as_str()
+            };
+            if lern_core::dialog::ist_wiederholung_mit_referenz(
+                basis,
+                &formel_referenz,
+                &runde_text,
+            ) {
+                unterdrueckt = true;
+            } else {
+                if !gesamt.is_empty() {
+                    gesamt.push_str("\n\n");
+                    text("\n\n");
+                }
+                gesamt.push_str(&runde_text);
+                text(&runde_text);
+            }
         }
         kosten_usd += k;
         turn_log.schritte.push(z.verbrauch);
         let stop = z.stop.clone();
         let aufrufe = z.aufrufe.clone();
-        let gesagt = gesagt(z);
-        if let Err(e) = schreibe_nachricht(vault, sitzung, &gesagt) {
-            ergebnis = Err(e);
-            break;
+        let mut gesagt = gesagt(z);
+        if unterdrueckt {
+            gesagt.teile.retain(|t| !matches!(t, Teil::Text(_)));
+            if gesagt.teile.is_empty() {
+                gesagt.roh = None;
+            }
         }
-        bitte.nachrichten.push(gesagt);
+        if !gesagt.teile.is_empty() {
+            if let Err(e) = schreibe_nachricht(vault, sitzung, &gesagt) {
+                ergebnis = Err(e);
+                break;
+            }
+            bitte.nachrichten.push(gesagt);
+        }
         if stop != Stop::Werkzeug || aufrufe.is_empty() {
             ergebnis = Ok(stop);
             break;
@@ -866,6 +918,19 @@ where
             lern_core::skills::werkzeug(&a.name)
                 .is_some_and(|w| w.klasse != lern_core::skills::Klasse::Lesen)
         });
+        for (t, a) in teile.iter().zip(&aufrufe) {
+            if matches!(t, Teil::Ergebnis { fehler: false, .. })
+                && lern_core::dialog::ist_brett_schreibwerkzeug(&a.name)
+            {
+                let r = lern_core::dialog::json_formel_referenz(&a.eingabe);
+                if !r.is_empty() {
+                    if !formel_referenz.is_empty() {
+                        formel_referenz.push('\0');
+                    }
+                    formel_referenz.push_str(&r);
+                }
+            }
+        }
         vorher_schreibend_ok = alle_ok && !aufrufe.is_empty() && nur_schreibend;
         bitte.nachrichten.push(Nachricht {
             rolle: Rolle::Nutzer,
@@ -1300,5 +1365,146 @@ mod tests {
             .iter()
             .flat_map(|n| n.teile.iter())
             .all(|t| !matches!(t, Teil::Bild { .. })));
+    }
+
+    #[tokio::test]
+    async fn suppressed_text_with_tool_call_keeps_provider_roh() {
+        use std::collections::VecDeque;
+        use std::sync::{Arc, Mutex};
+
+        struct SeqAnbieter {
+            antworten: Arc<Mutex<VecDeque<lern_core::dialog::Zug>>>,
+            gesehen: Arc<Mutex<Vec<Vec<Nachricht>>>>,
+        }
+
+        impl Anbieter for SeqAnbieter {
+            fn modell_name(&self) -> &str {
+                "test-thinking"
+            }
+
+            fn antwort_grenze(&self) -> u32 {
+                1024
+            }
+
+            fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+                100
+            }
+
+            async fn sende_bitte(
+                &self,
+                bitte: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> std::result::Result<lern_core::dialog::Zug, HttpFehler> {
+                self.gesehen.lock().unwrap().push(bitte.nachrichten.clone());
+                let z = self.antworten.lock().unwrap().pop_front().unwrap();
+                if !z.text.is_empty() {
+                    text(&z.text);
+                }
+                Ok(z)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let modelle = Modelle {
+            stark: Some("test-thinking".into()),
+            ..Modelle::default()
+        };
+        let sitzung = starte(&v, &modelle).unwrap();
+        let mut reg = Registry::neu(modelle);
+        reg.melde(
+            WerkzeugDef {
+                name: "brett_lege".into(),
+                beschreibung: "legt Kacheln".into(),
+                schema: json!({"type": "object"}),
+            },
+            |_| Ergebnis::gut("ok"),
+        );
+        let vorher = "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ ab: $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. Wie wirkt $a$ auf den Grundzustand $|0\\rangle$?";
+        let wrap_up = "Das war es: Kommutator, Erzeugen, Vernichten und der Spezialfall $a|0\\rangle = 0$ liegen alle auf dem Brett.";
+        let ende = "Weiter geht es mit den Eigenwerten.";
+        let roh = json!([{"type": "thinking", "thinking": "check", "signature": "sig-123"}]);
+        let antworten = Arc::new(Mutex::new(VecDeque::from(vec![
+            lern_core::dialog::Zug {
+                text: vorher.into(),
+                aufrufe: vec![WerkzeugAufruf {
+                    id: "c1".into(),
+                    name: "brett_lege".into(),
+                    eingabe: json!({"elemente": [{"art": "formel", "formel": "$a|0\\rangle = 0$"}]}),
+                }],
+                stop: Stop::Werkzeug,
+                verbrauch: Verbrauch::default(),
+                modell: "test-thinking".into(),
+                roh: None,
+            },
+            lern_core::dialog::Zug {
+                text: wrap_up.into(),
+                aufrufe: vec![WerkzeugAufruf {
+                    id: "c2".into(),
+                    name: "brett_lege".into(),
+                    eingabe: json!({}),
+                }],
+                stop: Stop::Werkzeug,
+                verbrauch: Verbrauch::default(),
+                modell: "test-thinking".into(),
+                roh: Some(roh.clone()),
+            },
+            lern_core::dialog::Zug {
+                text: ende.into(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: Verbrauch::default(),
+                modell: "test-thinking".into(),
+                roh: None,
+            },
+        ])));
+        let gesehen = Arc::new(Mutex::new(Vec::new()));
+        let mut out = String::new();
+        let antwort = zug(
+            &v,
+            sitzung,
+            &mut reg,
+            "sys",
+            1,
+            "Erklär mir die Leiteroperatoren.",
+            |_| {
+                Ok(SeqAnbieter {
+                    antworten: Arc::clone(&antworten),
+                    gesehen: Arc::clone(&gesehen),
+                })
+            },
+            &mut |d| out.push_str(d),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(antwort.text, format!("{vorher}\n\n{ende}"));
+        assert_eq!(out, antwort.text);
+
+        let r3 = &gesehen.lock().unwrap()[2];
+        let m_c2 = r3
+            .iter()
+            .find(|n| {
+                n.teile
+                    .iter()
+                    .any(|t| matches!(t, Teil::Aufruf(a) if a.id == "c2"))
+            })
+            .expect("round 2 tool call sent back in round 3");
+        assert!(m_c2.teile.iter().all(|t| !matches!(t, Teil::Text(_))));
+        assert_eq!(m_c2.roh.as_ref(), Some(&roh));
+
+        let geladen = lade(&v, sitzung).unwrap();
+        let log_c2 = geladen
+            .nachrichten
+            .iter()
+            .find(|n| {
+                n.teile
+                    .iter()
+                    .any(|t| matches!(t, Teil::Aufruf(a) if a.id == "c2"))
+            })
+            .expect("round 2 tool call persisted in log");
+        assert!(log_c2.teile.iter().all(|t| !matches!(t, Teil::Text(_))));
+        assert_eq!(log_c2.roh.as_ref(), Some(&roh));
     }
 }

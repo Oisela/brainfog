@@ -483,6 +483,18 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     let mut runden = Vec::new();
     let mut warmer_praefix: u64 = 0;
     let mut vorher_schreibend_ok = false;
+    let weiter_block = !vorbereiten && lern_core::dialog::ist_weiter_block_auftrag(frage_text);
+    let vorher_antwort = if weiter_block {
+        verlauf.last().map(|a| a.antwort.as_str()).unwrap_or("")
+    } else {
+        ""
+    };
+    let mut formel_referenz = if weiter_block {
+        lern_core::dialog::brett_formel_referenz_aus_kontext(vault, kontext)
+    } else {
+        String::new()
+    };
+    let mut wiederholung_unterdrueckt = false;
     while runde < FREI_MAX_RUNDEN {
         // PA3: a skill fetched in the round before brings its tools from this one on.
         // Changed tools invalidate the prompt cache prefix.
@@ -496,8 +508,14 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         } else {
             Wahl::Parallel
         };
-        let puffern =
-            !vorbereiten && vorher_schreibend_ok && lern_core::dialog::ist_substantiell(&gesamt);
+        let pruefe_weiter_block = runde == 0
+            && werkzeug_runden == 0
+            && gesamt.trim().is_empty()
+            && !vorher_antwort.trim().is_empty();
+        let puffern = pruefe_weiter_block
+            || (!vorbereiten
+                && vorher_schreibend_ok
+                && lern_core::dialog::ist_substantiell(&gesamt));
         let mut runde_text = String::new();
         let mut neu = !gesamt.is_empty();
         let mut stueck = |d: &str| {
@@ -545,17 +563,31 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                 break;
             }
         };
-        if puffern
-            && !runde_text.trim().is_empty()
-            && !lern_core::dialog::ist_wiederholung(&gesamt, &runde_text)
-        {
-            let d = format!("\n\n{runde_text}");
-            let d = match ansage.as_mut() {
-                Some(z) => z.stueck(&d),
-                None => d,
+        if puffern && !runde_text.trim().is_empty() {
+            let basis = if pruefe_weiter_block {
+                vorher_antwort
+            } else {
+                gesamt.as_str()
             };
-            gesamt.push_str(&d);
-            text(&d);
+            if lern_core::dialog::ist_wiederholung_mit_referenz(
+                basis,
+                &formel_referenz,
+                &runde_text,
+            ) {
+                wiederholung_unterdrueckt = true;
+            } else {
+                let d = if gesamt.is_empty() {
+                    runde_text
+                } else {
+                    format!("\n\n{runde_text}")
+                };
+                let d = match ansage.as_mut() {
+                    Some(z) => z.stueck(&d),
+                    None => d,
+                };
+                gesamt.push_str(&d);
+                text(&d);
+            }
         }
         kosten_usd += k;
         let v = zug.verbrauch;
@@ -666,6 +698,17 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             .aufrufe
             .iter()
             .all(|a| skills::werkzeug(&a.name).is_some_and(|w| w.klasse != Klasse::Lesen));
+        for (i, a) in zug.aufrufe.iter().enumerate() {
+            if gelungen(i) && lern_core::dialog::ist_brett_schreibwerkzeug(&a.name) {
+                let r = lern_core::dialog::json_formel_referenz(&a.eingabe);
+                if !r.is_empty() {
+                    if !formel_referenz.is_empty() {
+                        formel_referenz.push('\0');
+                    }
+                    formel_referenz.push_str(&r);
+                }
+            }
+        }
         vorher_schreibend_ok = alle_gelungen && !zug.aufrufe.is_empty() && nur_schreibend;
         if runde + 1 == FREI_MAX_RUNDEN {
             teile.push(Teil::Text(if vorbereiten {
@@ -784,7 +827,12 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     // The model may end a turn without a word, even the last round without tools; a blank answer
     // would look finished with nothing on the screen. A turn that wrote something (a block on the
     // whiteboard needs no sentence) is no break; a turn that only looked is.
-    if !vorbereiten && gesamt.trim().is_empty() && !abgelehnt && !geschrieben {
+    if !vorbereiten
+        && gesamt.trim().is_empty()
+        && !abgelehnt
+        && !geschrieben
+        && !wiederholung_unterdrueckt
+    {
         gesamt = FREI_OHNE_ANTWORT.to_string();
         text(FREI_OHNE_ANTWORT);
     }

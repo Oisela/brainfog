@@ -1295,6 +1295,109 @@ async fn short_intro_or_read_tool_on_penultimate_round_uses_mandatory_final_hint
 }
 
 #[tokio::test]
+async fn weiter_block_zero_tool_wrap_up_is_suppressed_with_board_formulas_and_keeps_errors() {
+    let (_d, v) = beispiel();
+    let kopf =
+        lern_core::bretter::anlegen(&v, "Harmonischer Oszillator", None, None, None).unwrap();
+    let ev = json!({
+        "art": "brett_lege",
+        "wer": "tutor",
+        "element": {
+            "id": lern_core::Id::new().to_string(),
+            "art": "formel",
+            "x": 0,
+            "y": 0,
+            "formel": "$a|0\\rangle = 0$"
+        }
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    lern_core::bretter::anhaengen(&v, &kopf.id, ev, jetzt()).unwrap();
+    let kontext = format!(
+        "Ansicht: tutor\nOffenes Brett: Harmonischer Oszillator ({}), ohne Schritte, alles zu sehen\n",
+        kopf.id
+    );
+    let verlauf = vec![Austausch {
+        frage: "Erklär mir die Leiteroperatoren.".into(),
+        antwort: "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ ab: $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. Wie wirkt $a$ auf den Grundzustand $|0\\rangle$?".into(),
+    }];
+    let weiter_block = "Weiter: Zeig den nächsten Block, wenn noch etwas fehlt; sonst sag in einem Satz, dass es das war.";
+    let wrap_up = "Das war es: Kommutator, Erzeugen, Vernichten und der Spezialfall $a|0\\rangle = 0$ liegen alle auf dem Brett.";
+
+    // 1. WEITER_BLOCK with 0 tool rounds and a pure meta wrap-up -> suppressed, no FREI_OHNE_ANTWORT.
+    let a = Attrappe::neu(vec![wort(wrap_up)]);
+    let wahl = skills::waehle(FREI);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let mut gestreamt = String::new();
+    let r = frei_zug(
+        &a,
+        &v,
+        &mut k,
+        &wahl,
+        &kontext,
+        &verlauf,
+        weiter_block,
+        None,
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.werkzeug_runden, 0);
+    assert_eq!(r.text, "");
+    assert_eq!(gestreamt, "");
+
+    // 2. WEITER_BLOCK with 0 tool rounds and a sign error / unknown formula -> kept without leading \n\n.
+    let falsch = "Das war es: Auf dem Brett steht $a|n\\rangle = \\sqrt{n}|n+1\\rangle$.";
+    let a = Attrappe::neu(vec![wort(falsch)]);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let mut gestreamt = String::new();
+    let r = frei_zug(
+        &a,
+        &v,
+        &mut k,
+        &wahl,
+        &kontext,
+        &verlauf,
+        weiter_block,
+        None,
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.text, falsch);
+    assert_eq!(gestreamt, falsch);
+
+    // 3. Same-turn `brett_lege` carrying $a|0\rangle = 0$ supplies formula reference for wrap-up.
+    let erste = "Der Vernichtungsoperator $a$ senkt den Zustand $|n\\rangle$ ab: $a|n\\rangle = \\sqrt{n}|n-1\\rangle$. Wie wirkt $a$ auf den Grundzustand $|0\\rangle$?";
+    let a = Attrappe::neu(vec![
+        text_und_ruf(
+            erste,
+            "brett_lege",
+            json!({"elemente": [{"art": "formel", "formel": "$a|0\\rangle = 0$", "herkunft": "hergeleitet"}]}),
+        ),
+        wort(wrap_up),
+    ]);
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+    let mut gestreamt = String::new();
+    let r = frei_zug(
+        &a,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Erklär mir die Leiteroperatoren.",
+        None,
+        &mut |d: &str| gestreamt.push_str(d),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.text, erste);
+    assert_eq!(gestreamt, erste);
+}
+
+#[tokio::test]
 async fn frei_zug_mit_optionen_forwards_effort_guardrails_and_zusatz_werkzeug() {
     use lern_core::dialog::{Ergebnis, Stop, WerkzeugDef, Zug};
     use lern_ki_http::{frei_zug_mit_optionen, Anbieter, FreiOptionen, ZusatzWerkzeug};
