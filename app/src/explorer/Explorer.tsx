@@ -20,6 +20,9 @@ import { appOrdnerArt, ArtZeichen, artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./api";
 import { baueBaum, ordnerVon, type Knoten } from "./baum";
 import { BildDatei, istBildEndung, istVisionBildEndung } from "./BildDatei";
+import { DokumentDatei, dokumentTypLabel, endung, istOfficeEndung, istTextEndung } from "./DokumentDatei";
+
+export { endung };
 import { LektionDatei } from "./LektionDatei";
 import { CortexEinrichten } from "./CortexEinrichten";
 import { KontextMenue } from "./KontextMenue";
@@ -66,12 +69,6 @@ function gemerkt(): Gemerkt {
 const schluessel = (o: Ort) => `${o.vault}\0${o.pfad}`;
 const verbinde = (ordner: string, name: string) => (ordner ? `${ordner}/${name}` : name);
 const nameVon = (pfad: string) => pfad.slice(pfad.lastIndexOf("/") + 1);
-/** File extension of the basename without leading dot; `""` for extensionless or dotfiles (#1807). */
-export function endung(pfad: string): string {
-  const n = nameVon(pfad);
-  const i = n.lastIndexOf(".");
-  return i > 0 ? n.slice(i + 1).toLowerCase() : "";
-}
 const mitMd = (name: string) => (endung(name) === "md" ? name : `${name}.md`);
 const GOOGLE_DOKUMENTE = new Set(["gdoc", "gsheet", "gslides"]);
 const istGoogleDokument = (pfad: string) => GOOGLE_DOKUMENTE.has(endung(pfad));
@@ -832,38 +829,54 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           {/* Known, but Drive has not brought it yet: grey; Google Docs can be fetched as PDF directly. */}
           {(() => {
             const gdoc = !d.da && istGoogleDokument(d.pfad);
+            const typ = dokumentTypLabel(endung(d.pfad));
             const fehltText = gdoc
               ? t("Google-Dokument · Jetzt laden als PDF", "Google Doc · Download as PDF")
               : t("kommt noch", "pending");
             return (
-              <button
-                className="baum-notiz"
-                title={[name, d.da ? d.art && artWort(d.art) : gdoc ? fehltText : "kommt noch", d.da && d.herkunft].filter(Boolean).join(" · ")}
-                aria-current={gewaehlt ? "page" : undefined}
-                data-kommt-noch={d.da ? undefined : ""}
-                draggable={!!d.da}
-                onDragStart={(e) => {
-                  gezogen.current = { vault, datei: d };
-                  // WebKit starts no drag without data.
-                  e.dataTransfer?.setData("text/plain", name);
-                  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-                }}
-                onDragEnd={zugEnde}
-                onClick={() => {
-                  oeffne(vault, d);
-                  if (gdoc) void herunterladen(vault, d);
-                }}
-                onDoubleClick={() =>
-                  d.da &&
-                  (d.art === "whiteboard" || d.pfad.toLowerCase().endsWith(".whiteboard")) &&
-                  void brettOeffnen(vault, d)
-                }
-              >
-                <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
-                {name}
-                {!d.da && <span className="gedaempft"> {fehltText}</span>}
-                {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
-              </button>
+              <>
+                <button
+                  className="baum-notiz"
+                  title={[name, d.da ? d.art && artWort(d.art) : gdoc ? fehltText : "kommt noch", d.da && d.herkunft].filter(Boolean).join(" · ")}
+                  aria-current={gewaehlt ? "page" : undefined}
+                  data-kommt-noch={d.da ? undefined : ""}
+                  draggable={!!d.da}
+                  onDragStart={(e) => {
+                    gezogen.current = { vault, datei: d };
+                    // WebKit starts no drag without data.
+                    e.dataTransfer?.setData("text/plain", name);
+                    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragEnd={zugEnde}
+                  onClick={() => {
+                    oeffne(vault, d);
+                    if (gdoc) void herunterladen(vault, d);
+                  }}
+                  onDoubleClick={() =>
+                    d.da &&
+                    (d.art === "whiteboard" || d.pfad.toLowerCase().endsWith(".whiteboard")) &&
+                    void brettOeffnen(vault, d)
+                  }
+                >
+                  <span className="explorer-art">{d.da && d.art && <ArtZeichen art={d.art} />}</span>
+                  {name}
+                  {!d.da && <span className="gedaempft"> {fehltText}</span>}
+                  {d.da && d.herkunft && <span className="gedaempft"> {d.herkunft}</span>}
+                </button>
+                {typ && (
+                  <span
+                    className="explorer-typ-badge"
+                    data-typ={typ}
+                    aria-hidden="true"
+                    onClick={() => {
+                      oeffne(vault, d);
+                      if (gdoc) void herunterladen(vault, d);
+                    }}
+                  >
+                    {typ}
+                  </span>
+                )}
+              </>
             );
           })()}
         </div>
@@ -1211,10 +1224,42 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         />
       );
     }
+    const externOeffnen = () => {
+      setAnzeigeFehler(null);
+      void api.externOeffnen(vault, datei.kennung).catch((e) => setAnzeigeFehler(String(e)));
+    };
     if (istBildEndung(art)) {
-      return <BildDatei key={datei.kennung} api={api} vault={vault} datei={datei} kopf={kopf} />;
+      return (
+        <BildDatei
+          key={datei.kennung}
+          api={api}
+          vault={vault}
+          datei={datei}
+          kopf={kopf}
+          onExternOeffnen={externOeffnen}
+        />
+      );
     }
-    return <p className="gedaempft explorer-leer">{t("Diese Art Datei kann die App noch nicht zeigen.", "This file type cannot be displayed yet.")}</p>;
+    if (istOfficeEndung(art) || istTextEndung(art)) {
+      return (
+        <DokumentDatei
+          key={datei.kennung}
+          api={api}
+          vault={vault}
+          datei={datei}
+          onExternOeffnen={externOeffnen}
+        />
+      );
+    }
+    return (
+      <div className="explorer-leer">
+        <p className="gedaempft">{t("Diese Art Datei kann die App noch nicht zeigen.", "This file type cannot be displayed yet.")}</p>
+        <button type="button" className="mit-symbol" onClick={externOeffnen}>
+          <SymbolBild name="oeffnen" />
+          {t("In anderem Programm öffnen", "Open in another app")}
+        </button>
+      </div>
+    );
   }
 
   let baum;

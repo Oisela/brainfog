@@ -790,3 +790,154 @@
   height: auto;
   margin: auto;
 }
+/* Quiet lowercase file-type badges in the tree (0.9, FB2416). */
+.explorer-typ-badge {
+  margin-right: var(--s1);
+}
+.explorer-typ-badge,
+.explorer-dokument-badge {
+  display: inline-block;
+  flex: none;
+  margin-left: var(--s1);
+  padding: 0 var(--s1);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--faint);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  font-weight: 400;
+  line-height: 1.4;
+}
+/* Read-only document & code preview (DOCX, PPTX, TXT, code; 0.9, FB2416). */
+.explorer-inhalt:has(> .explorer-dokument) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.explorer-inhalt:has(> .explorer-dokument) > .explorer-fehler {
+  flex: none;
+  margin: var(--s3) var(--s4) 0;
+}
+.explorer-dokument {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.explorer-dokument-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  background: var(--sheet);
+}
+.explorer-dokument-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--t-s);
+  font-weight: 600;
+}
+.explorer-dokument-meta {
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+}
+.explorer-dokument-aktionen {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  margin-left: auto;
+}
+.explorer-dokument-aktionen button {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-xs);
+}
+.explorer-dokument-buehne {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: var(--s4);
+  background: var(--paper);
+}
+.explorer-dokument-code,
+.explorer-dokument-txt {
+  margin: 0;
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-s);
+  line-height: 1.5;
+}
+.explorer-dokument-code {
+  overflow-x: auto;
+  font-family: var(--mono);
+  white-space: pre;
+}
+.explorer-dokument-txt {
+  max-width: var(--zeile-max);
+  font-family: var(--lesefont);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.explorer-dokument-fliesstext {
+  max-width: var(--zeile-max);
+  color: var(--ink);
+  font-family: var(--lesefont);
+  font-size: var(--lesetext);
+  line-height: 1.6;
+}
+.explorer-dokument-fliesstext > h3,
+.explorer-dokument-fliesstext > h4,
+.explorer-dokument-fliesstext > h5 {
+  margin: var(--s5) 0 var(--s2);
+  font-family: var(--sans);
+  font-weight: 600;
+}
+.explorer-dokument-fliesstext > h3:first-child,
+.explorer-dokument-fliesstext > h4:first-child,
+.explorer-dokument-fliesstext > h5:first-child {
+  margin-top: 0;
+}
+.explorer-dokument-fliesstext > p {
+  margin: 0 0 var(--s3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.explorer-folien {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  max-width: 820px;
+}
+.explorer-folie {
+  padding: var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+}
+.explorer-folie-titel {
+  margin: 0 0 var(--s2);
+  padding-bottom: var(--s2);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--muted);
+}
+.explorer-folie > p {
+  margin: 0 0 var(--s2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.explorer-folie > p:last-child {
+  margin-bottom: 0;
+}

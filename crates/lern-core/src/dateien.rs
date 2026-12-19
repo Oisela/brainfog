@@ -17,6 +17,7 @@ use crate::log::{self, Event};
 use crate::vault::LOCAL_DIR;
 use crate::{Id, Vault};
 
+pub mod dokument;
 pub mod tutor;
 
 /// Log folder of the memory in the Git vault.
@@ -2341,13 +2342,21 @@ fn ist_whiteboard(pfad: &str) -> bool {
     pfad.to_lowercase().ends_with(".whiteboard")
 }
 
-/// The text of a known Markdown or `.whiteboard` file, as it is: a file without frontmatter stays without.
+/// The text of a known Markdown, `.whiteboard`, plain-text/code, or read-only Office file
+/// (`.docx`, `.pptx`, 0.9 FB2416). A file without frontmatter stays without.
 pub fn text_lesen(v: &Vault, vault: Id, datei: Id) -> Result<String> {
     let (pfad, rel, meta) = auf_platte_mit_meta(v, vault, datei)?;
-    if !ist_md(&rel) && !ist_whiteboard(&rel) {
+    if dokument::ist_office_endung(&rel) {
+        return dokument::extrahiere_office_pfad(&pfad, &rel, &meta);
+    }
+    let erlaubt = ist_md(&rel) || ist_whiteboard(&rel) || dokument::ist_text_endung(&rel);
+    if !erlaubt {
         return Err(abgelehnt(format!(
-            "{rel} ist keine Markdown- oder Whiteboard-Datei"
+            "{rel} ist keine lesbare Text- oder Dokumentdatei"
         )));
+    }
+    if dokument::ist_text_endung(&rel) && meta.len() > dokument::MAX_TEXT_BYTES {
+        return Err(abgelehnt(format!("{rel} ist zu groß, um es hier zu lesen")));
     }
     // Not lossy: a file that is not UTF-8 would be damaged by saving it back.
     String::from_utf8(crate::datei_cache::lies_bytes(&pfad, &meta)?)
