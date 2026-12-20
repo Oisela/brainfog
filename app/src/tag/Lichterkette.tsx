@@ -119,7 +119,7 @@ export function Lichterkette({
   /** Reads what a point is about, for its card. */
   info?: (id: string) => Promise<LichtInfo | null>;
 }) {
-  const [offen, setOffen] = useState<string | null>(() => hier ?? null);
+  const [offen, setOffen] = useState<string | null>(null);
   const [gelesen, setGelesen] = useState<{ id: string; info: LichtInfo } | null>(null);
   useEffect(() => {
     if (!offen || !info || offen.startsWith("fest:")) return;

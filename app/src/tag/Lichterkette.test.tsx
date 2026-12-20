@@ -53,11 +53,42 @@ it("gives the ISO calendar week of a day", async () => {
   expect(kwNr("2027-01-04")).toBe(1);
 });
 
+it("does not pre-select or open the first or hier point on mount until clicked (FB2530)", async () => {
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  const info = vi.fn(async () => ({ was: "Details lesen" }));
+  try {
+    await act(async () =>
+      root.render(
+        <Lichterkette
+          lichter={[licht("a"), licht("b")]}
+          hier="a"
+          info={info}
+          onOeffne={vi.fn()}
+        />,
+      ),
+    );
+    expect(box.querySelector(".lk-karte")).toBeNull();
+    expect(box.querySelectorAll(".lk-licht[data-offen]")).toHaveLength(0);
+    expect(box.querySelectorAll(".lk-licht[data-hier]")).toHaveLength(1);
+    expect(info).not.toHaveBeenCalled();
+
+    await act(async () => box.querySelectorAll<SVGGElement>(".lk-licht")[0].dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(box.querySelector(".lk-karte")?.textContent).toContain("a");
+    expect(box.querySelectorAll(".lk-licht[data-offen]")).toHaveLength(1);
+    expect(info).toHaveBeenCalledWith("a");
+  } finally {
+    act(() => root.unmount());
+    box.remove();
+  }
+});
+
 it("places the popup card below the counter line in the year view (NO5b)", async () => {
   const box = document.body.appendChild(document.createElement("div"));
   const root = createRoot(box);
   const woche = licht("2026-11-30", { titel: "KW 49 · 30. 11. – 6. 12.", marke: "KW 49", stand: "0 von 10 geschafft", gewicht: 0.5 });
   await act(async () => root.render(<Lichterkette lichter={[woche]} hier={woche.id} onOeffne={vi.fn()} />));
+  await act(async () => box.querySelector<SVGGElement>(".lk-licht")!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   const svg = box.querySelector("svg")!;
   const hoehe = Number(svg.getAttribute("viewBox")!.split(" ")[3]);
   const textY = Number(box.querySelector(".lk-marke")!.getAttribute("y"));
@@ -117,6 +148,7 @@ it("clamps the popover card horizontally so the leftmost and rightmost nodes sta
   try {
     const acht = Array.from({ length: 8 }, (_, i) => licht(`l-${i}`));
     await act(async () => root.render(<Lichterkette lichter={acht} hier="l-0" onOeffne={vi.fn()} />));
+    await act(async () => box.querySelectorAll<SVGGElement>(".lk-licht")[0].dispatchEvent(new MouseEvent("click", { bubbles: true })));
     const karteLinks = box.querySelector<HTMLElement>(".lk-karte")!;
     // First dot sits at x = 90 inside 768px width: unshifted card [-55..235] shifts by +63px -> [8..298].
     expect(parseFloat(karteLinks.style.getPropertyValue("--lk-schub"))).toBe(63);
@@ -157,6 +189,7 @@ it("clamps the right edge against the enclosing Home column container instead of
   try {
     const fuenf = Array.from({ length: 5 }, (_, i) => licht(`w-${i}`));
     await act(async () => root.render(<Lichterkette lichter={fuenf} hier="w-4" onOeffne={vi.fn()} />));
+    await act(async () => homeLinks.querySelectorAll<SVGGElement>(".lk-licht")[4].dispatchEvent(new MouseEvent("click", { bubbles: true })));
     const karte = homeLinks.querySelector<HTMLElement>(".lk-karte")!;
     // Point 4 (weite = 90*2 + 4*84 = 516, goX = 426) maps to punktX = 172 + (426/516)*388 = 492.3;
     // unshifted card right = 492.3 + 145 = 637.3 -> clamped against homeLinks.right - 8 = 552 -> ~ -85.3 px.
@@ -223,8 +256,10 @@ it("renders centered non-stretched node symbols, distinct today/done/open/fixed 
     expect(hierWort).not.toBeNull();
     expect(Number(hierWort!.getAttribute("y"))).toBeGreaterThanOrEqual(12);
 
-    // Escape ignores already-handled events, text inputs, and open modal dialogs, and otherwise
-    // closes only the card while consuming the key (D15, prevents closing focus mode simultaneously).
+    // Card starts closed even with `hier` set; opening it lets Escape close only the card while
+    // consuming the key (D15, prevents closing focus mode simultaneously).
+    expect(box.querySelector(".lk-karte")).toBeNull();
+    act(() => punkte[1].dispatchEvent(new MouseEvent("click", { bubbles: true })));
     expect(box.querySelector(".lk-karte")).not.toBeNull();
     const bereitsVerarbeitet = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     bereitsVerarbeitet.preventDefault();
