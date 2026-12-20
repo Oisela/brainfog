@@ -366,6 +366,9 @@ function Fenster({ o }: { o: OffeneMessung }) {
                       </span>
                     </div>
                     {u && <p className="messen-check-hinweis">{u.rueckmeldung}</p>}
+                    {u && pruefung?.konsens?.strittig.includes(f.id) && (
+                      <p className="messen-check-hinweis">Strittige Bewertung — bitte kurz prüfen.</p>
+                    )}
                     {u && u.stand !== "gekonnt" && u.nachfrage && (
                       <div className="messen-unterfrage">
                         <span className="messen-unterfrage-label">↳ Nachfrage: {u.nachfrage}</span>
@@ -416,7 +419,9 @@ function Fenster({ o }: { o: OffeneMessung }) {
                     ? "Prüfe inhaltlich …"
                     : pruefung
                       ? pruefung.mit_ki
-                        ? "KI-Prüfung"
+                        ? pruefung.konsens
+                          ? `KI-Prüfung · ${Math.round(pruefung.konsens.konfidenz * 100)} % sicher`
+                          : "KI-Prüfung"
                         : "Nicht bewertet (ohne KI)"
                       : "Noch nicht geprüft"}
                 </span>

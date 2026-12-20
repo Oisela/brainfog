@@ -17,7 +17,9 @@ pub struct RubrikPunkt {
 }
 
 /// The counted result of one set of judgments; the id lists follow the rubric order.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "RubrikErgebnis.ts"))]
 pub struct RubrikErgebnis {
     /// `erreicht / maximal`, in `0.0..=1.0`.
     pub score: f64,
@@ -28,7 +30,9 @@ pub struct RubrikErgebnis {
 }
 
 /// The majority over several runs, with how sure it is.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "KonsensErgebnis.ts"))]
 pub struct KonsensErgebnis {
     pub ergebnis: RubrikErgebnis,
     /// Mean share of runs that agree with the majority, per criterion; 1.0 = all agree.
@@ -226,5 +230,20 @@ mod tests {
         assert_eq!(k.ergebnis.fehlend, ["ansatz"]);
         assert!(konsens_rubrik(&rubrik(), &[]).is_err());
         assert!(konsens_rubrik(&rubrik(), &[vec![("ansatz", true)]]).is_err());
+    }
+
+    #[cfg(feature = "ts")]
+    #[test]
+    fn ts_bindings_use_numbers_not_bigint() {
+        use ts_rs::{Config, TS};
+        let cfg = Config::from_env();
+        let erg = RubrikErgebnis::decl(&cfg);
+        assert!(erg.contains("score: number"), "{erg}");
+        assert!(erg.contains("erreicht: number"), "{erg}");
+        assert!(erg.contains("maximal: number"), "{erg}");
+        assert!(!erg.contains("bigint"), "{erg}");
+        let kons = KonsensErgebnis::decl(&cfg);
+        assert!(kons.contains("konfidenz: number"), "{kons}");
+        assert!(kons.contains("strittig: Array<string>"), "{kons}");
     }
 }

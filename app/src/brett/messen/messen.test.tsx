@@ -134,6 +134,11 @@ describe("Messen (NO7)", () => {
       ],
       zusammenfassung: "0 von 1 Prüfpunkten sitzen, 1 noch ergänzen.",
       mit_ki: true,
+      konsens: {
+        ergebnis: { score: 0, erreicht: 0, maximal: 1, erfuellt: [], fehlend: ["aufgabe:L#s-1"] },
+        konfidenz: 2 / 3,
+        strittig: ["aufgabe:L#s-1"],
+      },
     };
     invoke.mockImplementation((befehl: string) =>
       befehl === "tutor_messen_feynman_pruefen" ? Promise.resolve(pruefungFehlt) : new Promise(() => {}),
@@ -156,6 +161,8 @@ describe("Messen (NO7)", () => {
       }),
     );
     expect(box.querySelectorAll(".messen-check-item.z-fehlt")).toHaveLength(1);
+    expect(box.textContent).toContain("67 % sicher");
+    expect(box.textContent).toContain("Strittige Bewertung");
     expect(box.textContent).toContain("Auf welcher Seite der Sammellinse entsteht das reelle Bild?");
 
     // Now the learner answers concisely with the actual domain fact (< 16 words!) and submits.

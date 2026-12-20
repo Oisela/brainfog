@@ -23,6 +23,7 @@ use crate::error::Error;
 use crate::gehirn::Koennen;
 use crate::karten::KartenOption;
 use crate::objekte::{self, Typ};
+use crate::rubrik::{self, KonsensErgebnis, RubrikPunkt};
 use crate::{dateien, log, pdftext, Id, Result, Vault};
 
 const MESSUNG: &str = "vb_messung";
@@ -284,6 +285,10 @@ pub struct MessZeile {
     pub ergebnis: Einschaetzung,
     pub knoten: Vec<Id>,
     pub t: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub konfidenz: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strittig: Option<bool>,
 }
 
 /// A topic node available to ground generated check questions in the vault's knowledge graph.
@@ -347,6 +352,10 @@ pub struct FeynmanPruefung {
     pub zusammenfassung: String,
     /// True when checked by the fast AI model; false when checked locally against key concepts.
     pub mit_ki: bool,
+    /// Rubric majority consensus across independent judge runs (FL10B).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub konsens: Option<KonsensErgebnis>,
 }
 
 /// The rule of NO7 + KT1830: lessons always measure prior knowledge via MC/Feynman; exercises
@@ -1029,13 +1038,21 @@ pub fn feynman_bitte(thema: &str, punkte: &[FeynmanPunkt], erklaerung: &str) -> 
     }
 }
 
-/// Validates and normalizes an AI Feynman evaluation against the expected checkpoints.
-pub fn feynman_annehmen(punkte: &[FeynmanPunkt], eingabe: &Value) -> Result<FeynmanPruefung> {
-    if punkte.is_empty() {
-        return Err(Error::Rejected(
-            "Es gibt keine fachlichen Prüfpunkte für die Feynman-Auswertung.".into(),
-        ));
-    }
+fn rubrik_aus_feynman(punkte: &[FeynmanPunkt]) -> Vec<RubrikPunkt> {
+    punkte
+        .iter()
+        .map(|p| RubrikPunkt {
+            id: p.id.clone(),
+            beschreibung: p.frage.clone(),
+            gewicht: 1,
+        })
+        .collect()
+}
+
+fn feynman_lauf_lesen(
+    punkte: &[FeynmanPunkt],
+    eingabe: &Value,
+) -> Result<(Vec<FeynmanPunktUrteil>, Option<String>)> {
     let mut je_id: BTreeMap<String, FeynmanPunktUrteil> = BTreeMap::new();
     for e in eingabe["punkte"].as_array().into_iter().flatten() {
         let id = e["frage"].as_str().map(str::trim).unwrap_or("");
@@ -1073,29 +1090,115 @@ pub fn feynman_annehmen(punkte: &[FeynmanPunkt], eingabe: &Value) -> Result<Feyn
             "Das Modell hat keine gültige Feynman-Bewertung abgegeben.".into(),
         ));
     }
-    let geordnet: Vec<FeynmanPunktUrteil> = punkte
-        .iter()
-        .map(|p| {
-            je_id.remove(&p.id).unwrap_or_else(|| FeynmanPunktUrteil {
-                frage: p.id.clone(),
-                stand: FeynmanStand::Fehlt,
-                rueckmeldung: "Dieser fachliche Punkt wurde in der Erklärung nicht abgedeckt."
-                    .into(),
-                nachfrage: Some(p.frage.clone()),
-            })
-        })
-        .collect();
+    let mut geordnet = Vec::with_capacity(punkte.len());
+    for p in punkte {
+        let u = je_id.remove(&p.id).unwrap_or_else(|| FeynmanPunktUrteil {
+            frage: p.id.clone(),
+            stand: FeynmanStand::Fehlt,
+            rueckmeldung: "Dieser fachliche Punkt wurde in der Erklärung nicht abgedeckt.".into(),
+            nachfrage: Some(p.frage.clone()),
+        });
+        geordnet.push(u);
+    }
     let zusammenfassung = eingabe["zusammenfassung"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| s.chars().take(300).collect())
-        .unwrap_or_else(|| fasse_urteile_zusammen(&geordnet));
+        .map(|s| s.chars().take(300).collect());
+    Ok((geordnet, zusammenfassung))
+}
+
+/// Validates 1..n AI Feynman judge runs and merges them with [`rubrik::konsens_rubrik`].
+/// Malformed runs are skipped as long as at least one valid run remains. `konsens` is only set
+/// when at least two valid runs exist, because a single run cannot measure agreement.
+pub fn feynman_konsens(punkte: &[FeynmanPunkt], eingaben: &[Value]) -> Result<FeynmanPruefung> {
+    if punkte.is_empty() {
+        return Err(Error::Rejected(
+            "Es gibt keine fachlichen Prüfpunkte für die Feynman-Auswertung.".into(),
+        ));
+    }
+    let mut laeufe = Vec::new();
+    let mut erste_zusammenfassung = None;
+    let mut letzter_fehler = None;
+    for eingabe in eingaben {
+        match feynman_lauf_lesen(punkte, eingabe) {
+            Ok((urteile, sum)) => {
+                if erste_zusammenfassung.is_none() {
+                    erste_zusammenfassung = sum;
+                }
+                laeufe.push(urteile);
+            }
+            Err(e) => letzter_fehler = Some(e),
+        }
+    }
+    if laeufe.is_empty() {
+        return Err(letzter_fehler.unwrap_or_else(|| {
+            Error::Rejected("Das Modell hat keine gültige Feynman-Bewertung abgegeben.".into())
+        }));
+    }
+    let durchlaeufe: Vec<Vec<(&str, bool)>> = laeufe
+        .iter()
+        .map(|l| {
+            l.iter()
+                .map(|u| (u.frage.as_str(), u.stand == FeynmanStand::Gekonnt))
+                .collect()
+        })
+        .collect();
+    let konsens = rubrik::konsens_rubrik(&rubrik_aus_feynman(punkte), &durchlaeufe)?;
+    let erfuellt: BTreeSet<&str> = konsens
+        .ergebnis
+        .erfuellt
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let geordnet: Vec<FeynmanPunktUrteil> = punkte
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if erfuellt.contains(p.id.as_str()) {
+                return laeufe
+                    .iter()
+                    .find(|l| l[i].stand == FeynmanStand::Gekonnt)
+                    .expect("majority fulfilled has at least one gekonnt run")[i]
+                    .clone();
+            }
+            let teilweise = laeufe
+                .iter()
+                .filter(|l| l[i].stand == FeynmanStand::Teilweise)
+                .count();
+            let fehlt = laeufe
+                .iter()
+                .filter(|l| l[i].stand == FeynmanStand::Fehlt)
+                .count();
+            // Ties among non-passing verdicts stay conservative (fehlt).
+            let ziel = if teilweise > fehlt {
+                FeynmanStand::Teilweise
+            } else {
+                FeynmanStand::Fehlt
+            };
+            laeufe
+                .iter()
+                .find(|l| l[i].stand == ziel)
+                .expect("majority unfulfilled has matching run")[i]
+                .clone()
+        })
+        .collect();
+    let zusammenfassung = if konsens.strittig.is_empty() {
+        erste_zusammenfassung.unwrap_or_else(|| fasse_urteile_zusammen(&geordnet))
+    } else {
+        fasse_urteile_zusammen(&geordnet)
+    };
     Ok(FeynmanPruefung {
         punkte: geordnet,
         zusammenfassung,
         mit_ki: true,
+        konsens: (laeufe.len() > 1).then_some(konsens),
     })
+}
+
+/// Validates and normalizes a single AI Feynman evaluation against the expected checkpoints.
+pub fn feynman_annehmen(punkte: &[FeynmanPunkt], eingabe: &Value) -> Result<FeynmanPruefung> {
+    feynman_konsens(punkte, std::slice::from_ref(eingabe))
 }
 
 pub(super) fn extrahiere_kernbegriffe(text: &str) -> Vec<String> {
@@ -1244,6 +1347,7 @@ pub fn feynman_pruefen_lokal(punkte: &[FeynmanPunkt], erklaerung: &str) -> Feynm
         punkte: urteile,
         zusammenfassung,
         mit_ki: false,
+        konsens: None,
     }
 }
 
@@ -1501,6 +1605,11 @@ pub fn abgeben_feynman(
             "Ohne Erklärung und Prüfpunkte gibt es nichts zu messen.".into(),
         ));
     }
+    if let Some(k) = &pruefung.konsens {
+        if !k.konfidenz.is_finite() || !(0.0..=1.0).contains(&k.konfidenz) {
+            return Err(Error::Rejected("Ungültige Konsens-Konfidenz.".into()));
+        }
+    }
     let mut zeilen = Vec::new();
     let mut fragen = Vec::new();
     let mut knoten_stand: BTreeMap<Id, bool> = BTreeMap::new();
@@ -1529,11 +1638,18 @@ pub fn abgeben_feynman(
             richtig,
             loesung: f.antwort.clone(),
         });
-        zeilen.push(json!({
+        let mut zeile = json!({
             "art": MESSUNG, "vorbereitung": vorbereitung, "thema": thema,
             "frage": f.id, "text": f.frage, "antwort": sauber,
             "richtig": richtig, "ergebnis": ergebnis, "knoten": f.knoten,
-        }));
+        });
+        if let (true, Some(k)) = (pruefung.mit_ki, &pruefung.konsens) {
+            zeile["konfidenz"] = json!(k.konfidenz);
+            if k.strittig.contains(&u.frage) {
+                zeile["strittig"] = json!(true);
+            }
+        }
+        zeilen.push(zeile);
     }
     schreibe_messung(vault, zeilen, jetzt)?;
     let fehlt_ids: BTreeSet<Id> = knoten_stand
