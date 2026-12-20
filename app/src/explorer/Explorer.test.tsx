@@ -13,6 +13,7 @@ import { Explorer, endung } from "./Explorer";
 import { offeneDatei } from "../tutor/frei/api";
 import { lektionFenster } from "../brett/lektion";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
+import { setzeAppSprache } from "../einstellungen/appSprache";
 // The editor comes in lazily; loaded here, with the file, it does not eat into one test's 5 s on a busy PC.
 import "../notizen/SeitenEditor";
 
@@ -135,6 +136,7 @@ function api(texte: Record<string, string> = {}) {
     }),
     geoeffnet: vi.fn(async () => {}),
     externOeffnen: vi.fn(async () => {}),
+    imOrdnerAnzeigen: vi.fn(async () => {}),
     abgleichen: vi.fn(async (): Promise<Abgleich> => {
       // The test's Drive brings a new file.
       baum.dateien = [...baum.dateien.filter((d) => d.pfad !== "00_Inbox/Blatt 5.pdf"), datei("00_Inbox/Blatt 5.pdf")];
@@ -2058,6 +2060,53 @@ describe("Explorer", () => {
     await klick(knopfNochmal);
     await warte(10);
     expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("Kein Programm zugeordnet");
+  });
+
+  it("offers 'Im Ordner anzeigen' directly below 'In anderem Programm öffnen' on files (not folders), adapts to Windows and EN, and reports errors (FB2549)", async () => {
+    const uaSpy = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+    try {
+      const a = api();
+      await render(a);
+
+      // Folders must not show reveal entries.
+      const ordnerMenue = await rechtsklick("00_Inbox");
+      expect(ordnerMenue.textContent).not.toContain("Im Ordner anzeigen");
+      expect(ordnerMenue.textContent).not.toContain("Im Explorer anzeigen");
+
+      await klick(knopf("T3"));
+      const dateiMenue = await rechtsklick("Blatt 5.pdf");
+      const items = [...dateiMenue.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+      const externIdx = items.findIndex((b) => b.textContent?.includes("In anderem Programm öffnen"));
+      const ordnerIdx = items.findIndex((b) => b.textContent?.includes("Im Ordner anzeigen"));
+      expect(externIdx).toBeGreaterThanOrEqual(0);
+      expect(ordnerIdx).toBe(externIdx + 1);
+      await klick(items[ordnerIdx]);
+      expect(a.imOrdnerAnzeigen).toHaveBeenCalledWith("a", "id-T3/Blatt 5.pdf");
+      expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
+
+      // If revealing fails, the dismissible error banner shows the error.
+      a.imOrdnerAnzeigen.mockRejectedValueOnce(new Error("Dateimanager nicht gefunden"));
+      const nochmal = await rechtsklick("Blatt 5.pdf");
+      const knopfNochmal = [...nochmal.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((b) =>
+        b.textContent?.includes("Im Ordner anzeigen"),
+      )!;
+      await klick(knopfNochmal);
+      await warte(10);
+      expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("Dateimanager nicht gefunden");
+
+      // Windows shows "Im Explorer anzeigen" in German.
+      uaSpy.mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+      const winMenue = await rechtsklick("Blatt 5.pdf");
+      expect([...winMenue.querySelectorAll("[role=menuitem]")].some((b) => b.textContent?.includes("Im Explorer anzeigen"))).toBe(true);
+
+      // English shows "Show in folder".
+      await act(async () => setzeAppSprache("en"));
+      const enMenue = await rechtsklick("Blatt 5.pdf");
+      expect([...enMenue.querySelectorAll("[role=menuitem]")].some((b) => b.textContent?.includes("Show in folder"))).toBe(true);
+    } finally {
+      setzeAppSprache("de");
+      uaSpy.mockRestore();
+    }
   });
 
   it("shows file-type badges in the tree and previews DOCX, PPTX and code files (FB2416)", async () => {
