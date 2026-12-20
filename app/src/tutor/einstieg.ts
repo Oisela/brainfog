@@ -1,10 +1,12 @@
+import type { Datei } from "../../../typen/Datei";
 import type { Whiteboard } from "../../../typen/Whiteboard";
-import { blaetter } from "../api";
+import { altpruefungen, blaetter, pdfStand } from "../api";
 import { whiteboardOeffnen, whiteboardsListe } from "../brett/api";
 import { chat } from "../brett/chat";
 import { halteBrett, ladeAbspiel, lektionApi, lektionFenster, plan, planWeiter, starteBrett } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
-import { blattDatei, blattWhiteboard } from "../cortex/aufgaben";
+import { blattWhiteboard } from "../cortex/aufgaben";
+import { explorerApi } from "../explorer/api";
 import type { AnsichtId } from "../layout/ansichten";
 import { hansKachelBus } from "./frei/hansKachelBus";
 import { freiSteuerung } from "./frei/steuerung";
@@ -62,6 +64,102 @@ export async function oeffneGespeichertesBrett(
   }
 }
 
+function normalisiereCortex(name: string): string {
+  return name.trim().toLowerCase().replace(/^\d+[\s._-]+/, "").replace(/\s+/g, " ");
+}
+
+function cortexPasst(d: Pick<Datei, "cortex" | "pfad">, namen: readonly string[]): boolean {
+  const ordner = d.cortex || (d.pfad.includes("/") ? d.pfad.split("/")[0] : "");
+  const ro = ordner.trim().toLowerCase();
+  const no = normalisiereCortex(ordner);
+  if (!ro) return false;
+  return namen.some((n) => {
+    const rn = n.trim().toLowerCase();
+    const nn = normalisiereCortex(n);
+    if (!rn) return false;
+    if (ro === rn || no === nn) return true;
+    if (no.length >= 4 && nn.length >= 4 && (no.includes(nn) || nn.includes(no))) return true;
+    return nn.startsWith(`${no} `) || no.startsWith(`${nn} `);
+  });
+}
+
+function blattNummerAus(titel?: string | null, nr?: string | null): string | null {
+  const m = titel?.match(/(?:übungs?blatt|uebungs?blatt|blatt|übung|uebung|sheet)\s*0*(\d+)\b/i);
+  if (m) return String(Number(m[1]));
+  const teil = nr?.trim().match(/^0*(\d+)\.\d/);
+  return teil ? String(Number(teil[1])) : null;
+}
+
+function waehleEindeutig(treffer: readonly Datei[], fachNamen: readonly string[]): Datei | null {
+  if (treffer.length === 0) return null;
+  if (treffer.length === 1) return treffer[0];
+  const basis = fachNamen.length ? treffer.filter((d) => cortexPasst(d, fachNamen)) : treffer;
+  if (basis.length === 1) return basis[0];
+  const uebungen = basis.filter((d) => d.art === "uebungsblatt" || d.art === "altpruefung");
+  return uebungen.length === 1 ? uebungen[0] : null;
+}
+
+async function ladeAlleVaultDateien(): Promise<Datei[]> {
+  try {
+    const vaults = (await explorerApi.vaults()).filter((v) => v.pfad);
+    const baeume = await Promise.all(vaults.map((v) => explorerApi.baum(v.id).catch(() => null)));
+    return baeume.flatMap((b) => b?.dateien ?? []).filter((d) => d.da);
+  } catch {
+    return [];
+  }
+}
+
+function findeDateiNachLink(dateien: readonly Datei[], link: string, fachNamen: readonly string[]): string | null {
+  const pfad = link.split("#", 1)[0].trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!pfad || /^https?:\/\//i.test(pfad)) return null;
+  const klein = pfad.toLowerCase();
+  const stufen: Datei[][] = [
+    dateien.filter((d) => d.kennung === pfad),
+    dateien.filter((d) => d.pfad === pfad || d.pfad.toLowerCase() === klein),
+    pfad.includes("/")
+      ? dateien.filter((d) => d.pfad.toLowerCase().endsWith(`/${klein}`))
+      : dateien.filter((d) => d.pfad.split("/").at(-1)?.toLowerCase() === klein),
+  ];
+  for (const treffer of stufen) {
+    const fund = waehleEindeutig(treffer, fachNamen);
+    if (fund) return fund.kennung;
+  }
+  return null;
+}
+
+function findeDateiNachPlan(
+  dateien: readonly Datei[],
+  fachNamen: readonly string[],
+  blattTitel?: string | null,
+  optsTitel?: string | null,
+  nr?: string | null,
+): string | null {
+  if (!fachNamen.length) return null;
+  const imFach = dateien.filter((d) => /\.(pdf|md)$/i.test(d.pfad) && cortexPasst(d, fachNamen));
+  if (!imFach.length) return null;
+
+  const blattNr = blattNummerAus(blattTitel, nr) ?? blattNummerAus(optsTitel, nr);
+  if (blattNr) {
+    const suchtLoesung = /l[öo]sung|solution/i.test(`${blattTitel ?? ""} ${optsTitel ?? ""}`);
+    const nrRe = new RegExp(`(?:^|[^a-zäöüß])(?:übungs?blatt|uebungs?blatt|blatt|übung|uebung|üb|ueb|ue|b|sheet)[\\s._-]*0*${blattNr}(?!\\d)`, "i");
+    const treffer = imFach.filter((d) => {
+      const name = (d.pfad.split("/").at(-1) ?? "").replace(/\.(pdf|md)$/i, "");
+      if (!nrRe.test(name)) return false;
+      return suchtLoesung || !/l[öo]sung|solution/i.test(name);
+    });
+    const fund = waehleEindeutig(treffer, fachNamen);
+    if (fund) return fund.kennung;
+  }
+
+  const gesucht = normalisiereTitel(blattTitel ?? "");
+  if (gesucht.length >= 4) {
+    const exakt = imFach.filter((d) => normalisiereTitel((d.pfad.split("/").at(-1) ?? "").replace(/\.(pdf|md)$/i, "")) === gesucht);
+    const fund = waehleEindeutig(exakt, fachNamen);
+    if (fund) return fund.kennung;
+  }
+  return null;
+}
+
 /**
  * H5 entry point for exercises (from Home `Zur Aufgabe →` or Cortex `Themen > ...`):
  * opens an existing Vault exercise board in StrukturArbeitsflaeche, otherwise opens the
@@ -71,8 +169,10 @@ export async function oeffneUebungEinstieg(opts: {
   titel?: string;
   fachId?: string | null;
   cortex?: string | null;
+  fachTitel?: string | null;
   pruefung?: string | null;
   nr?: string | null;
+  datei?: string | null;
   geheZu?: (ansicht: AnsichtId) => void;
 }): Promise<void> {
   const signal = new AbortController().signal;
@@ -91,14 +191,54 @@ export async function oeffneUebungEinstieg(opts: {
     // Fall through to real preparation dialog if board lookup fails.
   }
 
-  let datei: string | undefined;
-  if (opts.fachId && opts.pruefung) {
+  let datei: string | undefined = opts.datei ?? undefined;
+  if (!datei && opts.fachId && opts.pruefung) {
     try {
-      const liste = await blaetter(opts.fachId);
+      const fachNamen = [opts.cortex, opts.fachTitel].filter((n): n is string => Boolean(n?.trim()));
+      const links: string[] = [];
+      let blattTitel: string | null = null;
+      const merkeLink = (l?: string | null) => {
+        if (l?.trim() && !links.includes(l.trim())) links.push(l.trim());
+      };
+
+      const liste = await blaetter(opts.fachId).catch(() => []);
       const blatt = liste.find((b) => b.id === opts.pruefung);
-      if (blatt?.link) {
-        const quelle = await blattDatei(blatt.link).catch(() => null);
-        if (quelle?.datei.kennung) datei = quelle.datei.kennung;
+      if (blatt) {
+        blattTitel = blatt.titel;
+        const teile = blatt.teile ?? [];
+        if (opts.nr) merkeLink(teile.find((t) => t.nr === opts.nr)?.link);
+        merkeLink(blatt.link);
+        for (const t of teile) merkeLink(t.link);
+      } else {
+        const ap = await altpruefungen(opts.fachId).catch(() => null);
+        const pruefung = ap?.pruefungen.find((p) => p.id === opts.pruefung);
+        if (pruefung) {
+          blattTitel = pruefung.titel;
+          if (opts.nr) merkeLink(pruefung.teilaufgaben?.find((t) => t.nr === opts.nr)?.link);
+          merkeLink(pruefung.link);
+          for (const t of pruefung.teilaufgaben ?? []) merkeLink(t.link);
+        }
+      }
+
+      const alle = await ladeAlleVaultDateien();
+      for (const link of links) {
+        const fund = findeDateiNachLink(alle, link, fachNamen);
+        if (fund) {
+          datei = fund;
+          break;
+        }
+      }
+      if (!datei) {
+        for (const link of links) {
+          const s = await pdfStand(link).catch(() => null);
+          if (s?.vorhanden && s.datei) {
+            datei = s.datei;
+            break;
+          }
+        }
+      }
+      if (!datei) {
+        datei = findeDateiNachPlan(alle, fachNamen, blattTitel, opts.titel, opts.nr) ?? undefined;
       }
     } catch {
       // Optional PDF pre-selection; dialog still lets the learner pick or confirm.
@@ -109,6 +249,7 @@ export async function oeffneUebungEinstieg(opts: {
     uebung: true,
     cortex: opts.cortex ?? null,
     ...(datei ? { datei } : {}),
+    ...(opts.pruefung ? { pruefung: opts.pruefung } : {}),
     ...(opts.titel ? { was: opts.titel } : {}),
     ...(opts.nr ? { aufgabe: opts.nr } : {}),
   });

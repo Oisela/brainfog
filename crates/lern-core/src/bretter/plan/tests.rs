@@ -107,6 +107,34 @@ fn a_lesson_on_a_file_offers_its_cortex_with_that_file_ticked() {
     assert!(angebot(&v, None, None).unwrap().quellen.is_empty());
 }
 
+#[test]
+fn angebot_includes_non_hidden_vault_pdf_when_started_from_sheet_link() {
+    let (_d, _dr, v, _vid) = vault();
+    std::fs::create_dir_all(v.path("quellen/dateien")).unwrap();
+    std::fs::write(v.path("quellen/dateien/blatt-5.pdf"), b"%PDF-1.4\n").unwrap();
+    std::fs::write(v.path("quellen/dateien/geheim.pdf"), b"%PDF-1.4\n").unwrap();
+    let fach = crate::Id::new();
+    let pruefung = crate::Id::new();
+    std::fs::create_dir_all(v.path("faecher/f/pruefungen")).unwrap();
+    std::fs::write(
+        v.path("faecher/f/fach.md"),
+        format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: T3\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        v.path("faecher/f/pruefungen/geheim.md"),
+        format!("---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Geheim\nfach: {fach}\nart: pruefung\nunberuehrt: true\nlink: geheim.pdf\nteilaufgaben: []\n---\n"),
+    )
+    .unwrap();
+
+    let a = angebot(&v, Some("blatt-5.pdf"), Some("T3")).unwrap();
+    assert_eq!(a.quellen[0].datei, "blatt-5.pdf");
+    assert!(a.quellen[0].gewaehlt);
+
+    let versteckt = angebot(&v, Some("geheim.pdf"), Some("T3")).unwrap();
+    assert!(!versteckt.quellen.iter().any(|q| q.datei == "geheim.pdf"));
+}
+
 /// Test point 2, before Go: preparing reads the pages that fit „Kapitel 2, Gaußsches Gesetz“
 /// and the note, says so line by line, and the tutor's outline becomes the plan.
 #[test]

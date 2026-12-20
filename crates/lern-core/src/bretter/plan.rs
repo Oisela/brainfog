@@ -468,7 +468,7 @@ pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Resu
     let cortex = gestartet
         .and_then(|(_, c)| c.clone())
         .or_else(|| cortex.map(str::to_string));
-    let quellen = alle
+    let mut quellen: Vec<LektionQuelle> = alle
         .iter()
         .filter(|(d, c)| {
             gestartet.is_some_and(|(g, _)| g.kennung == d.kennung)
@@ -481,6 +481,25 @@ pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Resu
             dateiart: d.art.clone(),
         })
         .collect();
+    // Mirror `datei_von`: a non-hidden vault PDF in `quellen/dateien/` can also be pre-selected.
+    if gestartet.is_none() {
+        if let Some(id) = datei.filter(|id| id.to_lowercase().ends_with(".pdf")) {
+            if let Some(f) = crate::pdf::fund(vault, id)? {
+                let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
+                if !crate::steuerung::pdf_verdeckt(&verdeckt, &f.quelle) {
+                    quellen.insert(
+                        0,
+                        LektionQuelle {
+                            datei: f.quelle.clone(),
+                            pfad: f.quelle,
+                            gewaehlt: true,
+                            dateiart: None,
+                        },
+                    );
+                }
+            }
+        }
+    }
     Ok(LektionAngebot { cortex, quellen })
 }
 

@@ -36,6 +36,10 @@ export function inTagen(tage: number): string {
   return `in ${tage} Tagen`;
 }
 
+function aufgabeAusTitel(titel: string): string | undefined {
+  return titel.match(/aufgabe\s*(\d+(?:\.\d+)*[a-z]?)/i)?.[1] ?? titel.match(/\b(\d+\.\d+[a-z]?)\b/)?.[1];
+}
+
 /** Opens what a point leads to; `false` when there is nothing to open (a to-do, free text). */
 export function oeffneZiel(
   nav: Pick<Navigation, "oeffneFach" | "lernpfad" | "geheZu">,
@@ -44,6 +48,7 @@ export function oeffneZiel(
 ): boolean {
   const z = p.ziel;
   const fach = p.fach;
+  const fachZeile = fach ? faecher.find((f) => f.id === fach) : undefined;
   const cortex = fachVon(faecher, fach ?? null)?.name ?? null;
   if (z.art === "todo") return false;
   if (z.pruefung && fach) {
@@ -51,8 +56,21 @@ export function oeffneZiel(
       titel: p.titel,
       fachId: fach,
       cortex,
+      fachTitel: fachZeile?.titel ?? null,
       pruefung: z.pruefung,
       nr: z.nr ?? undefined,
+      geheZu: nav.geheZu,
+    });
+    return true;
+  }
+  if (z.art === "posten" && z.datei && !z.seite && /übung|blatt|aufgabe/i.test(p.titel)) {
+    void oeffneUebungEinstieg({
+      titel: p.titel,
+      fachId: fach ?? null,
+      cortex,
+      fachTitel: fachZeile?.titel ?? null,
+      datei: z.datei,
+      nr: aufgabeAusTitel(p.titel),
       geheZu: nav.geheZu,
     });
     return true;

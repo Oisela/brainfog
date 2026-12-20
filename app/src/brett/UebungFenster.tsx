@@ -193,10 +193,12 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [fachFehler, setFachFehler] = useState<string | null>(null);
   const [fachVersuch, setFachVersuch] = useState(0);
   const [blatt, setBlatt] = useState<string | null>(wiederWunsch?.blatt ?? wo.datei ?? null);
+  const [blattGeaendert, setBlattGeaendert] = useState(false);
   const [skriptWahl, setSkriptWahl] = useState<"erzeugen" | "blatt" | null>(
     wiederWunsch?.erzeugen ? "erzeugen" : null,
   );
   const waehleBlatt = (id: string) => {
+    if (id !== blatt) setBlattGeaendert(true);
     setBlatt(id);
     setSkriptWahl(null);
   };
@@ -231,7 +233,11 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       setAusAllen(a.quellen.length === 0);
       setListe(dateien);
       // Started at a sheet, that one; the lesson would tick every source of the Cortex, a sheet is one.
-      setBlatt((alt) => alt ?? wo.datei ?? null);
+      const gewaehlt = dateien.find((q) => q.gewaehlt)?.datei;
+      setBlatt((alt) => {
+        if (alt && dateien.some((q) => q.datei === alt)) return alt;
+        return gewaehlt ?? alt ?? wo.datei ?? null;
+      });
     })().catch((e) => aus || setFehler(String(e)));
     return () => {
       aus = true;
@@ -324,8 +330,18 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const aufgaben = !erzeugen && diese.trim() ? nummern(diese) : [];
   const gueltig = blatt && blattName && (!keinBlatt || erzeugen) && (erzeugen || !diese.trim() || aufgaben.length > 0);
   const vorwissen = theorie ? vorwissenText.trim() : "";
+  const pruefung = (wiederWunsch?.pruefung ?? wo.pruefung) || undefined;
+  const pruefungFuerWunsch = pruefung && (!wo.datei || !blattGeaendert) ? pruefung : undefined;
   const basisWunsch: UebungWunsch | null = gueltig
-    ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst, ...(erzeugen ? { erzeugen: true } : {}) }
+    ? {
+        cortex,
+        blatt,
+        aufgaben,
+        theorie_zuerst: theorie,
+        selbst,
+        ...(pruefungFuerWunsch ? { pruefung: pruefungFuerWunsch } : {}),
+        ...(erzeugen ? { erzeugen: true } : {}),
+      }
     : null;
   const wunsch: UebungWunsch | null = basisWunsch
     ? { ...basisWunsch, ...(vorwissen ? { vorwissen } : {}) }

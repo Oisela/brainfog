@@ -2289,4 +2289,38 @@ describe("Vorwissen-Zwischenschritt vor der Theorie-Vorbereitung (VW1983)", () =
     expect(primaer.textContent?.trim()).toBe("Los");
     expect(document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')).toBeNull();
   });
+
+  it("pre-selects the planned sheet and forwards pruefung in UebungWunsch unless the learner picks another sheet (FB2522)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D-B5", pfad: "T3/Blatt 5.pdf", gewaehlt: true, dateiart: "uebungsblatt" },
+        { datei: "D-B6", pfad: "T3/Blatt 6.pdf", gewaehlt: false, dateiart: "uebungsblatt" },
+      ],
+    });
+    await act(async () =>
+      root.render(<UebungFenster wo={{ datei: "D-B5", cortex: "T3", pruefung: "P-B5", aufgabe: "5.1", uebung: true }} />),
+    );
+    expect(document.querySelector(".uebung-gewaehlt-name")?.textContent).toContain("Blatt 5");
+    expect(document.querySelector<HTMLInputElement>("#uebung-diese")?.value).toBe("5.1");
+    await klick("Los");
+    const erster = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect(erster.args?.wunsch).toMatchObject({ blatt: "D-B5", aufgaben: [1], pruefung: "P-B5" });
+
+    // Switching to another sheet clears the original pruefung ID so the new sheet is not mis-linked.
+    act(() => root.unmount());
+    root = createRoot(ziel);
+    rufe = [];
+    await act(async () =>
+      root.render(<UebungFenster wo={{ datei: "D-B5", cortex: "T3", pruefung: "P-B5", aufgabe: "5.1", uebung: true }} />),
+    );
+    const radioB6 = [...document.querySelectorAll<HTMLLabelElement>(".lektion-quelle")]
+      .find((el) => el.textContent?.includes("Blatt 6"))!
+      .querySelector<HTMLInputElement>('input[type="radio"]')!;
+    await act(async () => radioB6.click());
+    await klick("Los");
+    const zweiter = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect(zweiter.args?.wunsch).toMatchObject({ blatt: "D-B6", aufgaben: [1] });
+    expect("pruefung" in (zweiter.args?.wunsch as Record<string, unknown>)).toBe(false);
+  });
 });
