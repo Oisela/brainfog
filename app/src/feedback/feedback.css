@@ -275,6 +275,16 @@
   font-size: var(--t-xs);
   color: var(--muted);
 }
+.feedback-oeffentlich-hinweis {
+  margin: 0;
+  padding: var(--s2);
+  border: 1px solid var(--due);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+}
 
 /* Straight aligned footer: status left, compact buttons right. */
 .feedback-fuss {

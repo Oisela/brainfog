@@ -19,6 +19,7 @@ import { feedbackTaste, kannSenden } from "./eingabe";
 import { leseFehler, mitKonsolenfehlern, vergissFehler } from "./konsole";
 import { baueKontextAbschnitt, mitKontext } from "./ringpuffer";
 import { sprachFeedback } from "./sprachFeedback";
+import { feedbackTeilenAn } from "./teilen";
 import { entwurfKontext, leseKontext, type FeedbackKontext } from "./kontext";
 import { MarkierEbene } from "./MarkierEbene";
 import { FEEDBACK_UI, MARKIERUNGEN_MAX, entferne, fuegeHinzu, setzeText, type Markierung } from "./markierung";
@@ -133,6 +134,8 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   const [text, setText] = useState("");
   const [art, setArt] = useState<FeedbackArt | null>(null);
   const [sperrt, setSperrt] = useState(false);
+  const [teilenErlaubt, setTeilenErlaubt] = useState(feedbackTeilenAn);
+  const [istExtern, setIstExtern] = useState(false);
   const [mitBild, setMitBild] = useState(true);
   const [markierungen, setMarkierungen] = useState<Markierung[]>([]);
   const [markieren, setMarkieren] = useState(false);
@@ -158,8 +161,8 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   // The novelty the draft is about, if it was opened from "Feedback dazu".
   const neuerung = useRef<string | null>(null);
   const debug = useRef<DebugInfo | null>(null);
-  const zustand = useRef({ text, art, sperrt, mitBild, markierungen, offen, anhaenge, nimmtBilder: true });
-  zustand.current = { text, art, sperrt, mitBild, markierungen, offen, anhaenge, nimmtBilder: !markieren };
+  const zustand = useRef({ text, art, sperrt, istExtern, mitBild, markierungen, offen, anhaenge, nimmtBilder: true });
+  zustand.current = { text, art, sperrt, istExtern, mitBild, markierungen, offen, anhaenge, nimmtBilder: !markieren };
   const oeffne = useRef(onOeffne);
   oeffne.current = onOeffne;
   const nimm = useRef(aufnahme ?? nimmBildschirm);
@@ -210,6 +213,9 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   useEffect(() => {
     setzeFeedbackOffen(offen);
     setBildBestaetigt(false);
+    const erlaubt = feedbackTeilenAn();
+    setTeilenErlaubt(erlaubt);
+    if (!erlaubt) setIstExtern(false);
     if (!offen) return;
     if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) void ladeFeedbackAntworten();
     if (leer() || !kontext.current) neuerEntwurf();
@@ -351,10 +357,12 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       wartet.current = false;
     }
     const aktuell = zustand.current;
+    const istOeffentlich = feedbackTeilenAn() && aktuell.istExtern;
     const entwurf = {
       text: aktuell.text,
       art: aktuell.art,
       sperrt: aktuell.sperrt,
+      istExtern: istOeffentlich,
       markierungen: aktuell.markierungen,
       anhaenge: aktuell.anhaenge,
     };
@@ -373,11 +381,12 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
     kontext.current = null;
     neuerung.current = null;
     debug.current = null;
-    zustand.current = { ...zustand.current, text: "", art: null, sperrt: false, markierungen: [] };
+    zustand.current = { ...zustand.current, text: "", art: null, sperrt: false, istExtern: false, markierungen: [] };
     setFehler(null);
     setText("");
     setArt(null);
     setSperrt(false);
+    setIstExtern(false);
     setMarkierungen([]);
     setzeAnhaenge([]);
     setBildFehler(null);
@@ -387,6 +396,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       try {
         const jetzt = await bildP;
         const anhang = await baueAnhang(entwurf.art, bildWunsch, jetzt, entwurf.markierungen);
+        if (entwurf.istExtern) anhang.extern = true;
         if (entwurf.anhaenge.length > 0) anhang.anhaenge = entwurf.anhaenge.map((a) => ohnePrefix(a.dataUrl));
         const mitBilddaten = !!anhang.screenshot || !!anhang.anhaenge?.some(Boolean);
         if (!kannFeedbackSenden(entwurf.text, entwurf.markierungen, false, mitBilddaten)) {
@@ -407,7 +417,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
 
   /** Saving failed: the draft is back in the dialog (before a newer one, if there is one). */
   function bringZurueck(
-    entwurf: { text: string; art: FeedbackArt | null; sperrt: boolean; markierungen: Markierung[]; anhaenge: Anhang[] },
+    entwurf: { text: string; art: FeedbackArt | null; sperrt: boolean; istExtern: boolean; markierungen: Markierung[]; anhaenge: Anhang[] },
     vor: { kontext: FeedbackKontext | null; neuerung: string | null; debug: DebugInfo | null },
     grund: string,
   ) {
@@ -417,16 +427,19 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
     const neueMarkierungen = [...entwurf.markierungen, ...jetzt.markierungen]
       .slice(0, MARKIERUNGEN_MAX)
       .map((m, i) => ({ ...m, nr: i + 1 }));
+    const externBleibt = feedbackTeilenAn() && (jetzt.istExtern || entwurf.istExtern);
     zustand.current = {
       ...jetzt,
       text: neuerText,
       art: neuerLeer ? entwurf.art : jetzt.art,
       sperrt: jetzt.sperrt || entwurf.sperrt,
+      istExtern: externBleibt,
       markierungen: neueMarkierungen,
     };
     setText(neuerText);
     if (neuerLeer) setArt(entwurf.art);
     setSperrt((s) => s || entwurf.sperrt);
+    setIstExtern(externBleibt);
     setMarkierungen(neueMarkierungen);
     setzeAnhaenge([...entwurf.anhaenge, ...jetzt.anhaenge].slice(0, ANHAENGE_MAX));
     kontext.current ??= vor.kontext;
@@ -679,6 +692,18 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
             Sperrt das Lernen
           </Schalter>
         </div>
+        {teilenErlaubt && (
+          <div className="feedback-sperrt" data-testid="feedback-extern-schalter">
+            <Schalter an={istExtern} onWechsel={setIstExtern}>
+              Öffentlich auf GitHub teilen
+            </Schalter>
+          </div>
+        )}
+        {teilenErlaubt && istExtern && (
+          <p className="feedback-oeffentlich-hinweis" data-testid="feedback-oeffentlich-hinweis" role="note">
+            Öffentlich auf GitHub: Der Text wird öffentlich auf GitHub gepostet. Bitte bleib anonym und hänge keine privaten Daten oder Notizen an.
+          </p>
+        )}
       </div>
 
       <div className="feedback-fuss">

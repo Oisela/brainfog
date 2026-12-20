@@ -381,6 +381,8 @@ export interface FeedbackAnhang {
   anhaenge?: string[];
   /** Voice feedback (SF1): transcript and trace, saved as `quelle: sprache`. */
   sprache?: FeedbackSprache;
+  /** Opt-in flag: true when marked for public sharing (`extern: true`). */
+  extern?: boolean;
 }
 
 /** Saves a feedback in the vault and resolves with the path of the new file. */

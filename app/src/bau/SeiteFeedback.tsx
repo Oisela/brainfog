@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
+import { Schalter } from "../design/Schalter";
+import { Zeile } from "../einstellungen/Zeile";
+import { feedbackTeilenAn, setzeFeedbackTeilen } from "../feedback/teilen";
 import { ANSICHTEN } from "../layout/ansichten";
 import { feedbackListe, type FeedbackEintrag } from "../einstellungen/befehle";
 import { ansichtText, ART_NAME, fehlerText, STATUS, teileFeedbacks, zeitpunktText } from "../einstellungen/meldungen";
@@ -37,7 +40,9 @@ function FeedbackZeile({ f, jetzt }: { f: FeedbackEintrag; jetzt: Date }) {
       <td className="bau-text">
         <details>
           <summary>
-            {f.art && <span className="art-chip">{ART_NAME[f.art] ?? f.art}</span>} {f.titel}
+            {f.art && <span className="art-chip">{ART_NAME[f.art] ?? f.art}</span>}{" "}
+            {f.extern && <span className="art-chip">Öffentlich</span>}{" "}
+            {f.titel}
           </summary>
           <p>{f.text ?? f.titel}</p>
         </details>
@@ -125,6 +130,28 @@ export function FeedbackListe({ liste, jetzt }: { liste: readonly FeedbackEintra
   );
 }
 
+/** Device-local opt-in setting for public feedback sharing (off by default). */
+export function FeedbackTeilenEinstellung() {
+  const [teilen, setTeilen] = useState(feedbackTeilenAn);
+  function wechseln(an: boolean) {
+    setzeFeedbackTeilen(an);
+    setTeilen(an);
+  }
+  return (
+    <section aria-labelledby="h-feedback-teilen">
+      <h2 id="h-feedback-teilen">Teilen</h2>
+      <Zeile
+        name="Feedback mit Entwicklern teilen"
+        hilfe="Aus (Standard): Alles bleibt lokal in deinem Vault, nichts geht nach außen. An: Du kannst im Feedback-Dialog einzelne Meldungen mit deutlichem Hinweis öffentlich auf GitHub markieren — bitte bleib anonym und hänge keine privaten Daten oder Notizen an."
+      >
+        <Schalter an={teilen} onWechsel={wechseln}>
+          Mit Entwicklern teilen
+        </Schalter>
+      </Zeile>
+    </section>
+  );
+}
+
 type Stand = { art: "laedt" } | { art: "fehler"; text: string } | { art: "da"; liste: FeedbackEintrag[] };
 
 export function SeiteFeedback() {
@@ -143,22 +170,25 @@ export function SeiteFeedback() {
 
   const offen = stand.art === "da" ? teileFeedbacks(stand.liste).offen.length : null;
   return (
-    <section aria-labelledby="h-feedback">
-      <h2 id="h-feedback" className="mit-aktion">
-        <Hilfe
-          name="Meine Feedbacks"
-          text="Die Leitung trägt Status und Antwort beim Abarbeiten ein; nach einem Sync stehen sie hier. Abgehakte wandern ins Archiv."
-        >
-          Meine Feedbacks
-        </Hilfe>
-        {offen !== null && <span className="anzahl">{offen} offen</span>}
-        <button type="button" className="verweis" onClick={() => void lade()}>
-          Neu lesen
-        </button>
-      </h2>
-      {stand.art === "laedt" && <p className="gedaempft">Feedbacks werden gelesen …</p>}
-      {stand.art === "fehler" && <p className="fehler">{stand.text}</p>}
-      {stand.art === "da" && <FeedbackListe liste={stand.liste} jetzt={new Date()} />}
-    </section>
+    <>
+      <FeedbackTeilenEinstellung />
+      <section aria-labelledby="h-feedback">
+        <h2 id="h-feedback" className="mit-aktion">
+          <Hilfe
+            name="Meine Feedbacks"
+            text="Die Leitung trägt Status und Antwort beim Abarbeiten ein; nach einem Sync stehen sie hier. Abgehakte wandern ins Archiv."
+          >
+            Meine Feedbacks
+          </Hilfe>
+          {offen !== null && <span className="anzahl">{offen} offen</span>}
+          <button type="button" className="verweis" onClick={() => void lade()}>
+            Neu lesen
+          </button>
+        </h2>
+        {stand.art === "laedt" && <p className="gedaempft">Feedbacks werden gelesen …</p>}
+        {stand.art === "fehler" && <p className="fehler">{stand.text}</p>}
+        {stand.art === "da" && <FeedbackListe liste={stand.liste} jetzt={new Date()} />}
+      </section>
+    </>
   );
 }
