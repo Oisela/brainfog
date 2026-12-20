@@ -1059,7 +1059,7 @@ describe("Block abspielen", () => {
     expect(da()).toEqual(["ALT", "R1"]);
   });
 
-  it("leaves the bar to an answer in words only, until the next step speaks (test finding 2)", async () => {
+  it("leaves the bar to an answer in words only (test finding 2)", async () => {
     let runde = 0;
     const hoerer = new Set<() => void>();
     vi.spyOn(freiSteuerung, "abonniere").mockImplementation((l) => {
