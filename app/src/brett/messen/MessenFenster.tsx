@@ -3,7 +3,7 @@ import { Dialog } from "../../design/Dialog";
 import { SynapseVerknuepfung } from "../../design/SynapseVerknuepfung";
 import { DiktatKnopf } from "../../sprache/DiktatKnopf";
 import { Text } from "../karten";
-import { feynmanPunkteAus, messen, messenApi, type OffeneMessung } from "./messen";
+import { feynmanPunkteAus, messen, messenApi, stichwortAnkerAus, type OffeneMessung } from "./messen";
 import type { EinstufungsAntwort } from "../../../../typen/EinstufungsAntwort";
 import type { EinstufungsFrage } from "../../../../typen/EinstufungsFrage";
 import type { FeynmanPruefung } from "../../../../typen/FeynmanPruefung";
@@ -11,7 +11,7 @@ import type { FeynmanStand } from "../../../../typen/FeynmanStand";
 import "./messen.css";
 
 type Antworten = Record<string, { gewaehlt?: number[]; eingabe?: string; geraten?: boolean; weissNicht?: boolean }>;
-type MessenModus = "mc" | "feynman";
+type MessenModus = "mc" | "feynman" | "explain_draw";
 type PunktAnzeige = "ok" | "frage" | "fehlt" | "offen";
 
 const BUCHSTABEN = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -160,6 +160,8 @@ interface MessenEntwurf {
   modus: MessenModus;
   antworten: Antworten;
   feynmanText: string;
+  skizzeText: string;
+  ankerOffen: boolean;
   unterantworten: Record<string, string>;
   pruefung: FeynmanPruefung | null;
   gepruefterText: string;
@@ -175,6 +177,8 @@ function Fenster({ o }: { o: OffeneMessung }) {
   const [modus, setModus] = useState<MessenModus>(gespeichert?.modus ?? "mc");
   const [antworten, setAntworten] = useState<Antworten>(gespeichert?.antworten ?? {});
   const [feynmanText, setFeynmanText] = useState(gespeichert?.feynmanText ?? "");
+  const [skizzeText, setSkizzeText] = useState(gespeichert?.skizzeText ?? "");
+  const [ankerOffen, setAnkerOffen] = useState(gespeichert?.ankerOffen ?? false);
   const [unterantworten, setUnterantworten] = useState<Record<string, string>>(gespeichert?.unterantworten ?? {});
   const [pruefung, setPruefung] = useState<FeynmanPruefung | null>(gespeichert?.pruefung ?? null);
   const [gepruefterText, setGepruefterText] = useState<string>(gespeichert?.gepruefterText ?? "");
@@ -185,10 +189,22 @@ function Fenster({ o }: { o: OffeneMessung }) {
   const feldRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    entwuerfe.set(eKey, { modus, antworten, feynmanText, unterantworten, pruefung, gepruefterText, g5Verbunden });
-  }, [eKey, modus, antworten, feynmanText, unterantworten, pruefung, gepruefterText, g5Verbunden]);
+    entwuerfe.set(eKey, {
+      modus,
+      antworten,
+      feynmanText,
+      skizzeText,
+      ankerOffen,
+      unterantworten,
+      pruefung,
+      gepruefterText,
+      g5Verbunden,
+    });
+  }, [eKey, modus, antworten, feynmanText, skizzeText, ankerOffen, unterantworten, pruefung, gepruefterText, g5Verbunden]);
 
   const feynmanPunkte = useMemo(() => feynmanPunkteAus(o.messung.fragen), [o.messung.fragen]);
+  const stichwortAnker = useMemo(() => stichwortAnkerAus(o.messung.fragen), [o.messung.fragen]);
+  const istFeynman = modus === "feynman" || modus === "explain_draw";
   const mcFertig = o.messung.fragen.length > 0 && o.messung.fragen.every((f) => beantwortet(f, antworten[f.id]));
   const gesamtText = useMemo(() => {
     const zusatz = Object.values(unterantworten)
@@ -197,16 +213,19 @@ function Fenster({ o }: { o: OffeneMessung }) {
       .join(" ");
     return [feynmanText.trim(), zusatz].filter(Boolean).join(" ").trim();
   }, [feynmanText, unterantworten]);
+  const aktiveSkizze = modus === "explain_draw" ? skizzeText.trim() : "";
+  const hatAntwort = Boolean(gesamtText || aktiveSkizze);
+  const pruefSchluessel = `${gesamtText}\0${aktiveSkizze}`;
 
   const g5Aktiv =
     g5Verbunden ||
     (modus === "mc" && mcFertig) ||
-    (modus === "feynman" && !!pruefung && pruefung.punkte.some((p) => p.stand === "gekonnt"));
+    (istFeynman && !!pruefung && pruefung.punkte.some((p) => p.stand === "gekonnt"));
 
   const urteilFuer = (frageId: string) => pruefung?.punkte.find((u) => u.frage === frageId);
 
   const pruefeInhaltlich = async (): Promise<FeynmanPruefung | null> => {
-    if (!gesamtText) return null;
+    if (!hatAntwort) return null;
     setPrueft(true);
     setFehler(null);
     try {
@@ -215,9 +234,10 @@ function Fenster({ o }: { o: OffeneMessung }) {
         o.messung.thema.titel,
         feynmanPunkte,
         gesamtText,
+        aktiveSkizze || undefined,
       );
       setPruefung(r);
-      setGepruefterText(gesamtText);
+      setGepruefterText(pruefSchluessel);
       return r;
     } catch (e) {
       setFehler(String(e));
@@ -252,17 +272,17 @@ function Fenster({ o }: { o: OffeneMessung }) {
   };
 
   const abgebenFeynman = async () => {
-    if (!gesamtText) return;
+    if (!hatAntwort) return;
     setSendet(true);
     setFehler(null);
     try {
-      const aktuell = pruefung && gepruefterText === gesamtText ? pruefung : await pruefeInhaltlich();
+      const aktuell = pruefung && gepruefterText === pruefSchluessel ? pruefung : await pruefeInhaltlich();
       if (!aktuell) {
         setSendet(false);
         return;
       }
       setG5Verbunden(true);
-      await messen.abgebenFeynman(o.key, gesamtText, aktuell);
+      await messen.abgebenFeynman(o.key, gesamtText, aktuell, aktiveSkizze || undefined);
     } catch (e) {
       setFehler(String(e));
       setSendet(false);
@@ -271,7 +291,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
 
   return (
     <Dialog
-      className={`messen-fenster${modus === "feynman" ? " feynman-breit" : ""}`}
+      className={`messen-fenster${istFeynman ? " feynman-breit" : ""}`}
       label="Messen"
       portal
       onSchliessen={() => messen.zeige(o.key, false)}
@@ -322,6 +342,15 @@ function Fenster({ o }: { o: OffeneMessung }) {
             onClick={() => setModus("feynman")}
           >
             Feynman-Modus (schnell)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={modus === "explain_draw"}
+            className={`messen-modus-knopf${modus === "explain_draw" ? " aktiv" : ""}`}
+            onClick={() => setModus("explain_draw")}
+          >
+            Erklären &amp; Skizzieren
           </button>
         </div>
       </div>
@@ -411,6 +440,58 @@ function Fenster({ o }: { o: OffeneMessung }) {
               onChange={(e) => setFeynmanText(e.target.value)}
             />
 
+            {modus === "explain_draw" && (
+              <>
+                <div className="messen-skizze">
+                  <label className="messen-spalten-titel" htmlFor={`messen-skizze-${o.key}`}>
+                    Skizze / Handschrift (optional)
+                  </label>
+                  <textarea
+                    id={`messen-skizze-${o.key}`}
+                    className="messen-skizze-feld"
+                    rows={3}
+                    aria-label="Skizze oder Handschrift beschreiben"
+                    placeholder="Beschreibe kurz deine Skizze oder füge erkannte Handschrift ein …"
+                    value={skizzeText}
+                    onChange={(e) => setSkizzeText(e.target.value)}
+                  />
+                  <p className="messen-skizze-hinweis">
+                    Erklärung und Skizze werden gemeinsam gegen die Prüfpunkte ausgewertet.
+                  </p>
+                </div>
+
+                <div className="messen-anker">
+                  <button
+                    type="button"
+                    className="messen-anker-knopf"
+                    aria-expanded={ankerOffen}
+                    onClick={() => setAnkerOffen((alt) => !alt)}
+                  >
+                    {ankerOffen ? "Stichwort-Anker ausblenden" : "Stichwort-Anker anzeigen"}
+                  </button>
+                  {ankerOffen && (
+                    stichwortAnker.length > 0 ? (
+                      <ul
+                        className="messen-anker-liste"
+                        data-testid="messen-anker-liste"
+                        aria-label="Stichwort-Anker ohne Lösung"
+                      >
+                        {stichwortAnker.map((wort) => (
+                          <li key={wort} className="messen-anker-chip">
+                            {wort}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="messen-anker-leer" data-testid="messen-anker-liste">
+                        Keine Stichworte ohne Spoiler verfügbar.
+                      </p>
+                    )
+                  )}
+                </div>
+              </>
+            )}
+
             <div className="messen-zusammenfassung" aria-live="polite">
               <div className="messen-zusammenfassung-kopf">
                 <strong>Inhaltliche Auswertung</strong>
@@ -446,7 +527,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
             <div className="messen-fuss">
               <button
                 type="button"
-                disabled={!gesamtText || prueft || sendet}
+                disabled={!hatAntwort || prueft || sendet}
                 onClick={() => void pruefeInhaltlich()}
               >
                 Inhaltlich prüfen
@@ -454,7 +535,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
               <button
                 type="button"
                 className="primaer"
-                disabled={!gesamtText || prueft || sendet}
+                disabled={!hatAntwort || prueft || sendet}
                 onClick={() => void abgebenFeynman()}
               >
                 Auswerten &amp; mit G5 verbinden

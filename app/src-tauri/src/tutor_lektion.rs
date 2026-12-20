@@ -666,6 +666,7 @@ pub async fn tutor_messen_abgeben(
 /// MS1803: evaluates a Feynman explanation on factual content against the concrete checkpoints
 /// via the fast model, falling back to local domain-concept checking when offline/unconfigured.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn tutor_messen_feynman_pruefen(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -674,9 +675,14 @@ pub async fn tutor_messen_feynman_pruefen(
     thema_titel: String,
     punkte: Vec<vorbereitung::messen::FeynmanPunkt>,
     erklaerung: String,
+    skizze: Option<String>,
 ) -> Result<vorbereitung::messen::FeynmanPruefung, String> {
     let vault = aktueller_vault(&state)?;
     let jetzt = Local::now().fixed_offset();
+    let kombiniert = vorbereitung::explain_draw::kombiniere_erklaerung_und_skizze(
+        &erklaerung,
+        skizze.as_deref(),
+    );
     let ids: Vec<&str> = punkte.iter().map(|p| p.id.as_str()).collect();
     let autoritativ = if !ids.is_empty()
         && ids
@@ -705,14 +711,14 @@ pub async fn tutor_messen_feynman_pruefen(
         &vault,
         &thema_titel,
         &gepruefte_punkte,
-        &erklaerung,
+        &kombiniert,
     )
     .await
     {
         Ok(r) => Ok(r),
         Err(_) => Ok(vorbereitung::messen::feynman_pruefen_lokal(
             &gepruefte_punkte,
-            &erklaerung,
+            &kombiniert,
         )),
     }
 }
@@ -725,9 +731,14 @@ pub async fn tutor_messen_feynman_abgeben(
     thema: String,
     erklaerung: String,
     pruefung: vorbereitung::messen::FeynmanPruefung,
+    skizze: Option<String>,
 ) -> Result<vorbereitung::messen::MessErgebnis, String> {
     let vault = aktueller_vault(&state)?;
     let jetzt = Local::now().fixed_offset();
+    let kombiniert = vorbereitung::explain_draw::kombiniere_erklaerung_und_skizze(
+        &erklaerung,
+        skizze.as_deref(),
+    );
     let ids: Vec<&str> = pruefung.punkte.iter().map(|p| p.frage.as_str()).collect();
     let vorlagen = if !ids.is_empty()
         && ids
@@ -745,7 +756,7 @@ pub async fn tutor_messen_feynman_abgeben(
         &id,
         &thema,
         &vorlagen,
-        &erklaerung,
+        &kombiniert,
         &pruefung,
         jetzt,
     )

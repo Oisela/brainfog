@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lektionFenster } from "../lektion";
 import { Kopfzeile } from "../../layout/Kopfzeile";
-import { messen, messenZusammenfassung } from "./messen";
+import { messen, messenApi, messenZusammenfassung, stichwortAnkerAus } from "./messen";
 import type { Messung } from "../../../../typen/Messung";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -473,6 +473,197 @@ describe("Messen (NO7)", () => {
     const banner = document.body.querySelector(".kopf-plan-messen")?.textContent ?? "";
     expect(banner).toBe("Vorwissen übernommen: 3 Themen werden zuerst erklärt.");
     expect(banner).not.toContain("$");
+    act(() => messen.weg(a));
+  });
+
+  it("FL7B: stichwortAnkerAus extracts only spoiler-free cue words from question texts", () => {
+    const fragen: Messung["fragen"] = [
+      {
+        id: "f1",
+        knoten: [],
+        frage: "Warum fällt die Amplitude einer Kugelwelle $e^{ikR}/R$ mit $1/R$ ab?",
+        optionen: [
+          { index: 0, text: "Energieerhaltung" },
+          { index: 1, text: "Reibung" },
+        ],
+        richtig: [0],
+        eingabe: false,
+        antwort: "Energieerhaltung im Raumwinkel.",
+      },
+      {
+        id: "f2",
+        knoten: [],
+        frage: "Wie lautet die Formel für den Brewster-Winkel zwischen reflektiertem und gebrochenem Strahl?",
+        optionen: [
+          { index: 0, text: "tan(alpha_B) = n2 / n1" },
+          { index: 1, text: "sin(alpha_B) = n2 / n1" },
+        ],
+        richtig: [0],
+        eingabe: false,
+        antwort: "Beim Brewster-Winkel 90 Grad.",
+      },
+    ];
+    const anker = stichwortAnkerAus(fragen);
+    expect(anker).toContain("Amplitude");
+    expect(anker).toContain("Kugelwelle");
+    expect(anker).toContain("Brewster-Winkel");
+    // No formulas, numbers, or solutions/answer options may leak into cue words.
+    const joined = anker.join(" ").toLowerCase();
+    expect(joined).not.toContain("energieerhaltung");
+    expect(joined).not.toContain("raumwinkel");
+    expect(joined).not.toContain("tan");
+    expect(joined).not.toContain("n2");
+    expect(joined).not.toContain("90");
+    expect(joined).not.toContain("$");
+    expect(joined).not.toContain("formel");
+    // Case-insensitive deduplication.
+    expect(
+      stichwortAnkerAus([
+        { ...fragen[0], id: "d1", frage: "Was zeigt die Amplitude und amplitude?" },
+      ]),
+    ).toEqual(["Amplitude"]);
+  });
+
+  it("FL7B: Erklären & Skizzieren sends optional sketch separately, ignores empty sketch, and toggles spoiler-free Stichwort-Anker", async () => {
+    const setzeTextarea = (el: HTMLTextAreaElement, wert: string) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, wert);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    // API helper omits `skizze` when empty/whitespace and passes trimmed value when given.
+    invoke.mockResolvedValue({ punkte: [], zusammenfassung: "", mit_ki: false });
+    await messenApi.feynmanPruefen("01THEMA", "Linsen", [], "Nur Text", "   ");
+    expect(invoke).toHaveBeenLastCalledWith("tutor_messen_feynman_pruefen", {
+      thema: "01THEMA",
+      themaTitel: "Linsen",
+      punkte: [],
+      erklaerung: "Nur Text",
+    });
+    await messenApi.feynmanPruefen("01THEMA", "Linsen", [], "Text", "  Skizze mit Pfeil  ");
+    expect(invoke).toHaveBeenLastCalledWith("tutor_messen_feynman_pruefen", {
+      thema: "01THEMA",
+      themaTitel: "Linsen",
+      punkte: [],
+      erklaerung: "Text",
+      skizze: "Skizze mit Pfeil",
+    });
+    await messenApi.feynmanAbgeben("01ID", "01THEMA", "Nur Text", { punkte: [], zusammenfassung: "", mit_ki: false }, "");
+    expect(invoke).toHaveBeenLastCalledWith("tutor_messen_feynman_abgeben", {
+      id: "01ID",
+      thema: "01THEMA",
+      erklaerung: "Nur Text",
+      pruefung: { punkte: [], zusammenfassung: "", mit_ki: false },
+    });
+
+    invoke.mockReset();
+    invoke.mockImplementation(() => new Promise(() => {}));
+
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01ED", MESSUNG);
+      messen.zeige(a, true);
+    });
+
+    const edTab = [...fenster()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) =>
+      b.textContent?.includes("Erklären & Skizzieren"),
+    )!;
+    expect(edTab).not.toBeUndefined();
+    act(() => edTab.click());
+
+    // Stichwort-Anker is collapsed by default (no spoiler shown).
+    const ankerBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Stichwort-Anker"),
+    )!;
+    expect(ankerBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(fenster()!.querySelector('[data-testid="messen-anker-liste"]')).toBeNull();
+
+    // Expanding shows only spoiler-free cue word "Bild", never the answer "hinter der Linse".
+    act(() => ankerBtn.click());
+    expect(ankerBtn.getAttribute("aria-expanded")).toBe("true");
+    const ankerListe = fenster()!.querySelector('[data-testid="messen-anker-liste"]')!;
+    expect(ankerListe.textContent).toContain("Bild");
+    expect(ankerListe.textContent?.toLowerCase()).not.toContain("hinter");
+    expect(ankerListe.textContent?.toLowerCase()).not.toContain("linse");
+
+    const pruefenBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Inhaltlich prüfen"),
+    )!;
+    const abgebenBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Auswerten"),
+    )!;
+    const erklaerFeld = fenster()!.querySelector<HTMLTextAreaElement>("textarea.messen-feynman-feld")!;
+    const skizzeFeld = fenster()!.querySelector<HTMLTextAreaElement>("textarea.messen-skizze-feld")!;
+
+    // Sketch-only input unlocks check and submit.
+    expect(pruefenBtn.disabled).toBe(true);
+    act(() => setzeTextarea(skizzeFeld, "Strahl schneidet hinter der Linse"));
+    expect(pruefenBtn.disabled).toBe(false);
+
+    // Check with explanation + sketch, then edit sketch -> submit must re-check.
+    act(() => setzeTextarea(erklaerFeld, "Das Bild ist reell."));
+    const pruefungOk = {
+      punkte: [{ frage: "aufgabe:L#s-1", stand: "gekonnt" as const, rueckmeldung: "Sitzt." }],
+      zusammenfassung: "Alles sitzt.",
+      mit_ki: true,
+    };
+    const ergebnis = {
+      fragen: [{ frage: "aufgabe:L#s-1", richtig: true, loesung: "Hinter der Linse." }],
+      fehlt: [],
+      sitzt: [],
+    };
+    invoke.mockImplementation((befehl: string) => {
+      if (befehl === "tutor_messen_feynman_pruefen") return Promise.resolve(pruefungOk);
+      if (befehl === "tutor_messen_feynman_abgeben") return Promise.resolve(ergebnis);
+      return new Promise(() => {});
+    });
+
+    await act(async () => pruefenBtn.click());
+    expect(invoke).toHaveBeenCalledWith(
+      "tutor_messen_feynman_pruefen",
+      expect.objectContaining({
+        erklaerung: "Das Bild ist reell.",
+        skizze: "Strahl schneidet hinter der Linse",
+      }),
+    );
+
+    // Switching back to plain Feynman mode must not send the hidden sketch draft.
+    const feynmanTab = [...fenster()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) =>
+      b.textContent?.includes("Feynman-Modus"),
+    )!;
+    act(() => feynmanTab.click());
+    expect(feynmanTab.getAttribute("aria-selected")).toBe("true");
+    expect(fenster()!.querySelector("textarea.messen-skizze-feld")).toBeNull();
+    await act(async () => pruefenBtn.click());
+    expect(invoke).toHaveBeenLastCalledWith("tutor_messen_feynman_pruefen", {
+      thema: "01THEMA",
+      themaTitel: "Linsen",
+      punkte: expect.any(Array),
+      erklaerung: "Das Bild ist reell.",
+    });
+    expect(invoke.mock.calls[1]?.[1]).not.toHaveProperty("skizze");
+
+    // Switch back to Erklären & Skizzieren, re-query newly mounted textarea, update sketch, submit.
+    act(() => edTab.click());
+    const skizzeFeldNeu = fenster()!.querySelector<HTMLTextAreaElement>("textarea.messen-skizze-feld")!;
+    act(() => setzeTextarea(skizzeFeldNeu, "Strahl schneidet hinter der Linse, umgekehrt."));
+    await act(async () => abgebenBtn.click());
+    expect(invoke).toHaveBeenCalledWith(
+      "tutor_messen_feynman_pruefen",
+      expect.objectContaining({
+        erklaerung: "Das Bild ist reell.",
+        skizze: "Strahl schneidet hinter der Linse, umgekehrt.",
+      }),
+    );
+    expect(invoke).toHaveBeenCalledWith("tutor_messen_feynman_abgeben", {
+      id: "01ED",
+      thema: "01THEMA",
+      erklaerung: "Das Bild ist reell.",
+      pruefung: pruefungOk,
+      skizze: "Strahl schneidet hinter der Linse, umgekehrt.",
+    });
+    expect(fenster()).toBeNull();
     act(() => messen.weg(a));
   });
 });

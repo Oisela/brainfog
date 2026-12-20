@@ -65,6 +65,7 @@
 }
 .messen-modus {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: var(--s-fein);
   padding: var(--s-fein);
   border: 1px solid var(--rule);
@@ -461,7 +462,8 @@
   border-color: var(--accent);
   background: var(--accent-soft);
 }
-.messen-feynman-feld {
+.messen-feynman-feld,
+.messen-skizze-feld {
   width: 100%;
   box-sizing: border-box;
   padding: var(--s2);
@@ -472,6 +474,63 @@
   font: inherit;
   font-size: var(--t-s);
   resize: vertical;
+}
+.messen-skizze {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+.messen-skizze-hinweis,
+.messen-anker-leer {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+  line-height: 1.35;
+}
+.messen-anker {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  min-width: 0;
+}
+.messen-anker-knopf {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+.messen-anker-knopf:hover {
+  border-color: var(--rule-stark);
+  background: var(--faint);
+}
+.messen-anker-knopf:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.messen-anker-liste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.messen-anker-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--s6);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--faint);
+  color: var(--ink);
+  font-size: var(--t-xs);
 }
 .messen-zusammenfassung {
   display: flex;
