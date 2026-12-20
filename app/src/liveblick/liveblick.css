@@ -245,6 +245,11 @@
   gap: var(--s2);
 }
 
+/* Reserve the floating collapse button strip in the tutor side column so Live-Blick never slides under it when tall or scrolled. */
+.shell:has(> .hans-unten.hans-seite) > .hans-unten:not(.hans-spalte-zu):has(> .hans-liveblick-fach):not(:has(> .hans-kontext-leiste)):not(:has(> .hans-kachel-buehne)) {
+  padding-top: calc(var(--knopf-h) + 2 * var(--s2));
+}
+
 .liveblick-fenster {
   box-sizing: border-box;
   min-height: 100vh;
