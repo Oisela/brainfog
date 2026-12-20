@@ -192,4 +192,22 @@ describe("SeiteMcp", () => {
     const css = readFileSync("src/ansichten/einstellungen.css", "utf8");
     expect(css).toMatch(/\.mcp-text\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/);
   });
+
+  it("strips Windows verbatim prefixes from the vault path", async () => {
+    await act(async () => {
+      root.render(
+        <VaultContext.Provider
+          value={{
+            vault: { root: "\\\\?\\G:\\Vault", id: "v", schema: 1, device: "pc", devices: [], stats: {} },
+            wechsle: () => {},
+            fehler: null,
+          }}
+        >
+          <SeiteMcp />
+        </VaultContext.Provider>,
+      );
+    });
+    expect(ziel.textContent).toContain("G:\\Vault");
+    expect(ziel.textContent).not.toContain("\\\\?\\");
+  });
 });

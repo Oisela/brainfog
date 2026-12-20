@@ -8,6 +8,7 @@ import {
   groesseText,
   lernzeitAnteil,
   lernzeitText,
+  ohneVerbatim,
   syncErgebnisText,
   syncMeldung,
   teileFeedbacks,
@@ -211,5 +212,18 @@ describe("Meine Feedbacks", () => {
     const titel = (id: string) => ({ einstellungen: "Einstellungen", feedback: "Feedback" })[id];
     expect(ansichtText("einstellungen/feedback", titel)).toBe("Einstellungen / Feedback");
     expect(ansichtText("lernen", titel)).toBe("lernen");
+  });
+});
+
+describe("ohneVerbatim", () => {
+  it("strips Windows verbatim prefixes for drive and UNC paths and leaves normal paths untouched", () => {
+    expect(ohneVerbatim("\\\\?\\G:\\Ordner")).toBe("G:\\Ordner");
+    expect(ohneVerbatim("\\\\?\\G:\\")).toBe("G:\\");
+    expect(ohneVerbatim("\\\\?\\UNC\\server\\share")).toBe("\\\\server\\share");
+    expect(ohneVerbatim("\\\\?\\unc\\server\\share\\unter")).toBe("\\\\server\\share\\unter");
+    expect(ohneVerbatim("G:\\Ordner")).toBe("G:\\Ordner");
+    expect(ohneVerbatim("\\\\server\\share")).toBe("\\\\server\\share");
+    expect(ohneVerbatim("/home/user/vault")).toBe("/home/user/vault");
+    expect(ohneVerbatim("")).toBe("");
   });
 });

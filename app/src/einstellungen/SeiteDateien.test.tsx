@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OrdnerSchalter } from "../../../typen/OrdnerSchalter";
+import type { Platform } from "../update/release";
 import type { EinstellungenDateienApi } from "./dateien";
 import { SeiteDateien } from "./SeiteDateien";
 
@@ -48,8 +49,8 @@ function api() {
   return a as typeof a & EinstellungenDateienApi;
 }
 
-async function zeige(a: EinstellungenDateienApi) {
-  await act(async () => root.render(<SeiteDateien api={a} />));
+async function zeige(a: EinstellungenDateienApi, os: Platform = "linux") {
+  await act(async () => root.render(<SeiteDateien api={a} os={os} />));
 }
 
 const knopf = (text: string) =>
@@ -177,5 +178,62 @@ describe("Einstellungen › Dateien", () => {
     await klick("Alle bestätigen");
     expect(a.einordnenBestaetigen).toHaveBeenLastCalledWith("a", "k2", "altpruefung", null, true);
     expect(wurzel.textContent).toContain("2 eingetragen.");
+  });
+
+  it("strips Windows verbatim prefixes from displayed vault paths", async () => {
+    const a = api();
+    a.vaults.mockResolvedValue([
+      { id: "a", name: "Drive", pfad: "\\\\?\\G:\\Ordner" },
+      { id: "b", name: "Netz", pfad: "\\\\?\\UNC\\server\\share" },
+    ]);
+    await zeige(a, "windows");
+    const pfade = [...wurzel.querySelectorAll(".pdf-ordner-liste .pfad")].map((el) => el.textContent);
+    expect(pfade).toEqual(["G:\\Ordner", "\\\\server\\share"]);
+  });
+
+  it("disables the empty Drive command on Windows and notes Google Drive for Desktop", async () => {
+    const a = api();
+    a.driveBefehl.mockResolvedValue([]);
+    await zeige(a, "windows");
+    const feld = wurzel.querySelector<HTMLInputElement>("#drive-befehl")!;
+    expect(feld.value).toBe("");
+    expect(feld.disabled).toBe(true);
+    expect(wurzel.textContent).toContain("Google Drive für Desktop");
+    const zeichen = wurzel.querySelector('button[aria-label="Erklärung zu „Abgleich mit Google Drive“"]')!;
+    const hilfe = document.getElementById(zeichen.getAttribute("aria-describedby")!)!.textContent!;
+    expect(hilfe).toContain("Google Drive für Desktop");
+    expect(hilfe).not.toContain("systemctl");
+  });
+
+  it("hides and disables a stale Linux systemd default on Windows", async () => {
+    const a = api();
+    await zeige(a, "windows");
+    const feld = wurzel.querySelector<HTMLInputElement>("#drive-befehl")!;
+    expect(feld.value).toBe("");
+    expect(feld.disabled).toBe(true);
+    await act(async () => {
+      feld.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(a.driveBefehlSetzen).not.toHaveBeenCalled();
+  });
+
+  it("keeps an explicit Windows rclone command visible and editable", async () => {
+    const a = api();
+    a.driveBefehl.mockResolvedValue(["rclone.exe", "sync", "gdrive:Uni", "G:\\Uni"]);
+    await zeige(a, "windows");
+    const feld = wurzel.querySelector<HTMLInputElement>("#drive-befehl")!;
+    expect(feld.value).toBe("rclone.exe sync gdrive:Uni G:\\Uni");
+    expect(feld.disabled).toBe(false);
+    expect(wurzel.textContent).toContain("Google Drive für Desktop");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(feld.disabled).toBe(false);
+    await act(async () => {
+      feld.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(a.driveBefehlSetzen).toHaveBeenLastCalledWith([]);
+    expect(feld.disabled).toBe(true);
   });
 });

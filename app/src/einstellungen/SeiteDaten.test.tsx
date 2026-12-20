@@ -22,6 +22,7 @@ let sync = MIT_REMOTE;
 let auto = true;
 let bilderSync = false;
 let uncommitted: number | null = 0;
+let backupOrdner = "C:/b";
 let setzenFehler: string | null = null;
 let bilderSyncFehler: string | null = null;
 const befehle: string[] = [];
@@ -42,7 +43,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       bilderSync = args?.an === true;
       return bilderSync;
     }
-    if (befehl === "backup_status") return { ordner: "C:/b", letztes: null, anzahl: 0, warnung: false, uncommitted };
+    if (befehl === "backup_status") return { ordner: backupOrdner, letztes: null, anzahl: 0, warnung: false, uncommitted };
     if (befehl === "backups_liste") return [];
     if (befehl === "start_bericht") return null;
     if (befehl === "backup_jetzt") return { eintrag: { groesse: 100 }, uncommitted: 0, aufgeraeumt: 0 };
@@ -187,6 +188,7 @@ describe("SeiteDaten: Update und Backups", () => {
   beforeEach(() => {
     befehle.length = 0;
     uncommitted = 0;
+    backupOrdner = "C:/b";
     ziel = document.createElement("div");
     document.body.appendChild(ziel);
     root = createRoot(ziel);
@@ -318,5 +320,32 @@ describe("SeiteDaten: Update und Backups", () => {
       sichernKnopf!.click();
     });
     expect(befehle).not.toContain("backup_jetzt");
+  });
+
+  it("renders Sync v2 alongside Git sync and strips verbatim prefixes from displayed paths", async () => {
+    backupOrdner = "\\\\?\\G:\\Backups";
+    await act(async () =>
+      root.render(
+        <VaultContext.Provider
+          value={{
+            vault: { root: "\\\\?\\G:\\Vault", id: "v1", schema: 1, device: "g", devices: ["g"], stats: {} },
+            wechsle: vi.fn(),
+            fehler: null,
+            setVault: vi.fn(),
+          }}
+        >
+          <SeiteDaten />
+        </VaultContext.Provider>,
+      ),
+    );
+    expect(ziel.querySelector("#e-sync-v2")).not.toBeNull();
+    expect(ziel.querySelector("#h-sync-v2")?.textContent).toContain("Sync v2");
+    expect(ziel.textContent).toContain("Sync einrichten");
+    expect(ziel.querySelector("#h-sync")?.textContent).toContain("Sync");
+    expect(befehle).toContain("sync_v2_konfig_lesen");
+    expect(befehle).toContain("sync_status");
+    expect(ziel.querySelector("#e-vault .pfad")?.textContent).toBe("G:\\Vault");
+    expect(ziel.textContent).toContain("G:\\Backups");
+    expect(ziel.textContent).not.toContain("\\\\?\\");
   });
 });

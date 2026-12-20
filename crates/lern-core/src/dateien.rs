@@ -567,6 +567,7 @@ fn gefundene(
     wurzel: &Path,
     unter: Option<&str>,
     melde: &mut dyn FnMut(usize, usize),
+    mit_dateien: bool,
 ) -> Result<Gefunden> {
     let mut dateien = Vec::new();
     let mut ordner = Vec::new();
@@ -608,32 +609,35 @@ fn gefundene(
             };
             if typ.is_dir() {
                 offen.push((entry.path(), pfad));
-            } else if typ.is_file() {
+            } else if mit_dateien && typ.is_file() {
                 dateien.push((pfad, entry.path()));
             }
         }
     }
-    let gesamt = dateien.len();
-    melde(0, gesamt);
-    let mut out = Vec::with_capacity(gesamt);
-    for (i, (pfad, ort)) in dateien.into_iter().enumerate() {
-        // Gone or locked between listing and reading (a sync or Windows program): the next scan sees it.
-        // `symlink_metadata` as `DirEntry::metadata` did: never follows a link.
-        match std::fs::symlink_metadata(&ort) {
-            Err(e) if ueberspringbarer_scan_fehler(&e) => {}
-            r => {
-                let m = r.map_err(io(&ort))?;
-                let geaendert = m
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_secs() as i64);
-                out.push((pfad, m.len(), geaendert));
+    let mut out = Vec::new();
+    if mit_dateien {
+        let gesamt = dateien.len();
+        melde(0, gesamt);
+        out.reserve(gesamt);
+        for (i, (pfad, ort)) in dateien.into_iter().enumerate() {
+            // Gone or locked between listing and reading (a sync or Windows program): the next scan sees it.
+            // `symlink_metadata` as `DirEntry::metadata` did: never follows a link.
+            match std::fs::symlink_metadata(&ort) {
+                Err(e) if ueberspringbarer_scan_fehler(&e) => {}
+                r => {
+                    let m = r.map_err(io(&ort))?;
+                    let geaendert = m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_secs() as i64);
+                    out.push((pfad, m.len(), geaendert));
+                }
             }
+            melde(i + 1, gesamt);
         }
-        melde(i + 1, gesamt);
+        out.sort();
     }
-    out.sort();
     ordner.sort();
     Ok((out, ordner))
 }
@@ -664,7 +668,7 @@ fn einlesen_gefiltert(
         .map(|o| o.trim_matches('/'))
         .filter(|o| !o.is_empty());
     let s = stand_von(v, vault)?;
-    let (gefunden, _) = gefundene(&wurzel, unter, melde)?;
+    let (gefunden, _) = gefundene(&wurzel, unter, melde, true)?;
     let bekannt = s.nach_pfad();
     let praefix = unter.map(|o| format!("{o}/"));
     let da: HashSet<&str> = gefunden.iter().map(|(p, _, _)| p.as_str()).collect();
@@ -2185,7 +2189,7 @@ pub fn geoeffnet(v: &Vault, vault: Id, datei: Id) -> Result<()> {
 /// Every folder below the Datei-Vault on this device, sorted, also the empty ones the memory
 /// cannot know (it only holds files). Hidden names and symlinks are left out, as in [`einlesen`].
 pub fn ordner_liste(v: &Vault, vault: Id) -> Result<Vec<String>> {
-    Ok(gefundene(&wurzel(v, vault)?, None, &mut |_, _| {})?.1)
+    Ok(gefundene(&wurzel(v, vault)?, None, &mut |_, _| {}, false)?.1)
 }
 
 /// Where a known file lies on this device; "kommt noch" if Drive has not brought it yet.
@@ -4971,5 +4975,18 @@ ExecStart=/usr/bin/rclone bisync \\
         );
         assert_eq!(gcm_auth.ursache, AbgleichUrsache::AnmeldungAbgelaufen);
         assert!(gcm_auth.schritt_danach.contains("Einstellungen › Daten"));
+    }
+
+    #[test]
+    fn ordner_liste_skips_hidden_partial_and_files_and_keeps_empty_nested_folders() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "T3/Skript.pdf", "pdf");
+        datei(drive.path(), "lose.md", "text");
+        std::fs::create_dir_all(drive.path().join("leer/tief")).unwrap();
+        std::fs::create_dir_all(drive.path().join(".versteckt/innen")).unwrap();
+        std::fs::create_dir_all(drive.path().join("sync.partial/innen")).unwrap();
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        assert_eq!(ordner_liste(&v, id).unwrap(), ["T3", "leer", "leer/tief"]);
     }
 }
