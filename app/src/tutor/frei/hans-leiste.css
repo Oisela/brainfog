@@ -1201,6 +1201,18 @@
 .shell:has(> .hans-unten.hans-seite) .hans-karte .hans-karte-inhalt > :first-child {
   margin-top: auto;
 }
+/* Keep an open check question compact and scrollable in the side column so the chat above stays readable. */
+.shell:has(> .hans-unten.hans-seite) .hans-rechts > .chat-frage {
+  min-height: 0;
+  max-height: 28dvh;
+  overflow-y: auto;
+  gap: var(--s1);
+  padding: var(--s1) var(--s3);
+}
+.shell:has(> .hans-unten.hans-seite) .chat-frage-knopf {
+  min-height: var(--knopf-h-klein);
+  padding: var(--s1) var(--s2);
+}
 .hans-spalte-griff {
   background: linear-gradient(var(--rule), var(--rule)) left / 2px 100% no-repeat;
 }

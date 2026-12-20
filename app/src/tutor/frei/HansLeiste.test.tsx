@@ -2805,4 +2805,131 @@ describe("Hans' bar", () => {
       invokeMock.mockImplementation(prevImpl ?? (async () => null));
     }
   });
+
+  it("keeps .hans-karte-inhalt scrolled to the latest question and reply when a KONTROLLFRAGE is open and shrinks the chat (AT2521)", async () => {
+    const css = readFileSync("src/tutor/frei/hans-leiste.css", "utf8");
+    const chatFrageRegel = css.match(/\.shell:has\(> \.hans-unten\.hans-seite\) \.hans-rechts > \.chat-frage\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(chatFrageRegel).toContain("max-height: 28dvh;");
+    expect(chatFrageRegel).toContain("overflow-y: auto;");
+    expect(chatFrageRegel).toContain("min-height: 0;");
+
+    const origRo = globalThis.ResizeObserver;
+    const roCallbacks: Array<() => void> = [];
+    globalThis.ResizeObserver = class {
+      constructor(private cb: ResizeObserverCallback) {
+        roCallbacks.push(() => this.cb([], this as unknown as ResizeObserver));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    const abonnenten = new Set<() => void>();
+    vi.spyOn(freiSteuerung, "abonniere").mockImplementation((fn) => {
+      abonnenten.add(fn);
+      return () => abonnenten.delete(fn);
+    });
+    const setzeFrei = (neu: FreiZustand) => {
+      zustand = neu;
+      for (const fn of abonnenten) fn();
+    };
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockImplementation(async (text) => {
+      setzeFrei({ ...zustand, frage: text, live: "" });
+      return true;
+    });
+
+    try {
+      zustand = {
+        ...LEER,
+        stand: {
+          ...STAND,
+          verlauf: [
+            { frage: "Frage 1", antwort: "Antwort 1" },
+            { frage: "Frage 2", antwort: "Antwort 2" },
+            { frage: "Frage 3", antwort: "Antwort 3" },
+          ],
+        },
+      };
+      await zeige(null, "tutor");
+      const liste = box.querySelector<HTMLOListElement>("ol.tutor-verlauf.hans-karte-inhalt")!;
+      let hoehe = 300;
+      let gesamt = 500;
+      Object.defineProperty(liste, "clientHeight", { configurable: true, get: () => hoehe });
+      Object.defineProperty(liste, "scrollHeight", { configurable: true, get: () => gesamt });
+      liste.scrollTop = 200;
+      await act(async () => liste.dispatchEvent(new Event("scroll")));
+
+      // KONTROLLFRAGE opens and shrinks the scroll container; even if scroll fires first, amEnde stays true and follows bottom.
+      await act(async () => {
+        hoehe = 120;
+        liste.dispatchEvent(new Event("scroll"));
+        chat.setze({
+          frage: {
+            brett: "B1",
+            frage: "K1",
+            text: "Welcher Zusammenhang gilt?",
+            form: "kontrollfrage",
+            optionen: [{ text: "A" }, { text: "B" }],
+          },
+        });
+      });
+      expect(box.querySelector('[data-testid="chat-frage"]')).not.toBeNull();
+      expect(liste.scrollTop).toBe(500);
+
+      // ResizeObserver also keeps bottom visible if .chat-frage grows later (e.g. wrong-try hint).
+      gesamt = 620;
+      hoehe = 90;
+      await act(async () => {
+        for (const cb of roCallbacks) cb();
+      });
+      expect(liste.scrollTop).toBe(620);
+
+      // If the user explicitly scrolls up while reading back, incoming stream chunks do not jump.
+      liste.scrollTop = 40;
+      await act(async () => liste.dispatchEvent(new Event("scroll")));
+      gesamt = 680;
+      await act(async () => setzeFrei({ ...zustand, frage: "Vorige Frage", live: "Erster Teil" }));
+      liste.scrollTop = 40;
+      await act(async () => liste.dispatchEvent(new Event("scroll")));
+      await act(async () => setzeFrei({ ...zustand, frage: "Vorige Frage", live: "Erster Teil und mehr" }));
+      expect(liste.scrollTop).toBe(40);
+
+      // Submitting a new follow-up question while KONTROLLFRAGE is open scrolls to the question, streaming reply, and final answer.
+      await act(async () => setzeFrei({ ...zustand, frage: null, live: null }));
+      await tippe("Kurze Zwischenfrage?");
+      gesamt = 760;
+      await act(async () => {
+        box.querySelector<HTMLButtonElement>('[data-tat="senden"]')!.click();
+      });
+      expect(frageSpy).toHaveBeenCalledWith("Kurze Zwischenfrage?", expect.any(Object));
+      expect(liste.scrollTop).toBe(760);
+
+      gesamt = 840;
+      await act(async () => setzeFrei({ ...zustand, frage: "Kurze Zwischenfrage?", live: "Direkte Antwort." }));
+      expect(liste.scrollTop).toBe(840);
+
+      gesamt = 900;
+      await act(async () => {
+        setzeFrei({
+          ...zustand,
+          frage: null,
+          live: null,
+          stand: {
+            ...zustand.stand!,
+            verlauf: [...zustand.stand!.verlauf, { frage: "Kurze Zwischenfrage?", antwort: "Direkte Antwort." }],
+          },
+        });
+      });
+      expect(liste.scrollTop).toBe(900);
+
+      // A direct visible z.frage update (e.g. voice input) also scrolls even after reading back.
+      liste.scrollTop = 20;
+      await act(async () => liste.dispatchEvent(new Event("scroll")));
+      gesamt = 980;
+      await act(async () => setzeFrei({ ...zustand, frage: "Noch eine Frage?", live: "" }));
+      expect(liste.scrollTop).toBe(980);
+    } finally {
+      globalThis.ResizeObserver = origRo;
+    }
+  });
 });
