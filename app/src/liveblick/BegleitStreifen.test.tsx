@@ -175,4 +175,81 @@ describe("BegleitStreifen", () => {
       stil.remove();
     }
   });
+
+  it("reserves room for the floating tutor collapse button when Live-Blick sits in the side column", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = [
+      "../design/tokens.css",
+      "../design/base.css",
+      "../tutor/frei/hans-leiste.css",
+      "../layout/reiter-links.css",
+      "./liveblick.css",
+    ]
+      .map((pfad) => readFileSync(resolve(import.meta.dirname, pfad), "utf8"))
+      .join("\n");
+    document.head.append(stil);
+    const schale = document.createElement("div");
+    schale.className = "shell";
+    schale.innerHTML =
+      `<nav class="reiter-links"></nav>` +
+      `<main class="hauptbereich"></main>` +
+      `<div class="hans-unten hans-seite">` +
+      `<button type="button" class="hans-spalte-knopf" aria-label="Tutor einklappen"></button>` +
+      `<div class="hans-liveblick-fach" data-testid="hans-liveblick-fach"></div>` +
+      `</div>`;
+    document.body.append(schale);
+    const spalte = schale.querySelector<HTMLElement>(".hans-unten")!;
+    const knopfEl = schale.querySelector<HTMLElement>(".hans-spalte-knopf")!;
+    const fach = schale.querySelector<HTMLElement>(".hans-liveblick-fach")!;
+    const fachRoot = createRoot(fach);
+    const vorherDichte = document.documentElement.getAttribute("data-dichte");
+    const parsePx = (wert: string) => {
+      const zahlen = wert.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+      if (wert.startsWith("calc(") && zahlen.length === 3) return zahlen[0] + zahlen[1] * zahlen[2];
+      return Number.parseFloat(wert);
+    };
+    try {
+      await act(async () => fachRoot.render(<BegleitStreifen {...props({ onLoesen: vi.fn() })} />));
+
+      const spalteStil = getComputedStyle(spalte);
+      const klappStil = getComputedStyle(knopfEl);
+      const knopfUnten = parsePx(klappStil.top) + parsePx(klappStil.height);
+      expect(parsePx(spalteStil.paddingTop)).toBeGreaterThan(knopfUnten);
+
+      // Compact density keeps the 30px rail collapse button clear too.
+      document.documentElement.setAttribute("data-dichte", "kompakt");
+      const kompaktUnten = parsePx(getComputedStyle(knopfEl).top) + parsePx(getComputedStyle(knopfEl).height);
+      expect(parsePx(getComputedStyle(spalte).paddingTop)).toBeGreaterThan(kompaktUnten);
+      document.documentElement.removeAttribute("data-dichte");
+
+      // Collapsed side column stays untouched.
+      spalte.classList.add("hans-spalte-zu");
+      expect(parsePx(getComputedStyle(spalte).paddingTop)).toBe(0);
+      spalte.classList.remove("hans-spalte-zu");
+
+      // No extra top padding when Live-Blick is closed.
+      fach.classList.remove("hans-liveblick-fach");
+      expect(parsePx(getComputedStyle(spalte).paddingTop)).toBe(0);
+      fach.classList.add("hans-liveblick-fach");
+
+      // No double spacing when a context bar or tile stage already occupies the top edge.
+      const kontext = document.createElement("div");
+      kontext.className = "hans-kontext-leiste";
+      spalte.insertBefore(kontext, fach);
+      expect(parsePx(getComputedStyle(spalte).paddingTop)).toBe(0);
+      kontext.remove();
+
+      const buehne = document.createElement("div");
+      buehne.className = "hans-kachel-buehne";
+      spalte.insertBefore(buehne, fach);
+      expect(parsePx(getComputedStyle(spalte).paddingTop)).toBe(0);
+      buehne.remove();
+    } finally {
+      if (vorherDichte === null) document.documentElement.removeAttribute("data-dichte");
+      else document.documentElement.setAttribute("data-dichte", vorherDichte);
+      act(() => fachRoot.unmount());
+      schale.remove();
+      stil.remove();
+    }
+  });
 });
