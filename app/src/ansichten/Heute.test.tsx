@@ -898,4 +898,84 @@ describe("Home: Lichterkette-Fokus & Prüfungs-Sprungziel (#1754)", () => {
     expect(wurzel.querySelector('[data-testid="schluss-fuer-heute"]')).toBeNull();
     expect(wurzel.textContent).toContain("Schau, was du geschafft hast.");
   });
+
+  it("pre-selects the planned sheet and task when clicking 'Zur Aufgabe' in Lichterkette (FB2522)", async () => {
+    const apiMod = await import("../api");
+    const explorerMod = await import("../explorer/api");
+    const brettMod = await import("../brett/api");
+    const blaetterSpy = vi.spyOn(apiMod, "blaetter").mockResolvedValue([
+      {
+        id: "B-5",
+        titel: "Blatt 5",
+        fach: "F-T3",
+        abgabe: null,
+        abgabe_ab: null,
+        link: "Blatt 5.pdf",
+        zweck: "koennen",
+        frist: null,
+        teile: [],
+        offen: 1,
+        allein: 0,
+        hilfe: 0,
+      },
+    ]);
+    const vaultsSpy = vi.spyOn(explorerMod.explorerApi, "vaults").mockResolvedValue([{ id: "V1", name: "Uni", pfad: "/uni" }]);
+    const baumSpy = vi.spyOn(explorerMod.explorerApi, "baum").mockResolvedValue({
+      dateien: [
+        { kennung: "D-T3-B5", pfad: "T3/Übungen/Blatt 5.pdf", art: "uebungsblatt", cortex: "T3", herkunft: null, da: true },
+        { kennung: "D-T4-B5", pfad: "T4/Übungen/Blatt 5.pdf", art: "uebungsblatt", cortex: "T4", herkunft: null, da: true },
+      ],
+      ordner: [],
+      cortex: ["T3", "T4"],
+      verschieben: [],
+    });
+    const wbSpy = vi.spyOn(brettMod, "whiteboardsListe").mockResolvedValue([]);
+    try {
+      basisZustand();
+      mitPlan();
+      zustand.ziele["P-2"] = {
+        punkt_id: "P-2",
+        grund: "dein_tag",
+        titel: "Blatt 5 · 5.1",
+        erklaerung: "",
+        fach: "F-T3",
+        ziel: { art: "posten", plan: "P", posten: "P-2", pruefung: "B-5", nr: "5.1" },
+      };
+      await zeige();
+      await act(async () => licht("Blatt 3 · 3.1").dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
+      await act(async () => {});
+      expect(lektionFenster.zustand()).toMatchObject({
+        uebung: true,
+        cortex: "T3",
+        datei: "D-T3-B5",
+        pruefung: "B-5",
+        aufgabe: "5.1",
+      });
+
+      // Plan posten pointing directly at an exercise sheet file (`ziel.datei` without `seite`) also pre-selects it.
+      lektionFenster.leere();
+      zustand.ziele["P-2"] = {
+        punkt_id: "P-2",
+        grund: "dein_tag",
+        titel: "Aufgabe 5.1 auf Blatt 5 rechnen",
+        erklaerung: "",
+        fach: "F-T3",
+        ziel: { art: "posten", plan: "P", posten: "P-2", datei: "D-T3-B5" },
+      };
+      await act(async () => knopfIn(wurzel.querySelector<HTMLElement>(".lk-karte")!, "Zur Aufgabe").click());
+      await act(async () => {});
+      expect(lektionFenster.zustand()).toMatchObject({
+        uebung: true,
+        cortex: "T3",
+        datei: "D-T3-B5",
+        aufgabe: "5.1",
+      });
+    } finally {
+      blaetterSpy.mockRestore();
+      vaultsSpy.mockRestore();
+      baumSpy.mockRestore();
+      wbSpy.mockRestore();
+    }
+  });
 });

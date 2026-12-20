@@ -107,6 +107,91 @@ fn a_lesson_on_a_file_offers_its_cortex_with_that_file_ticked() {
     assert!(angebot(&v, None, None).unwrap().quellen.is_empty());
 }
 
+#[test]
+fn angebot_includes_non_hidden_vault_pdf_when_started_from_sheet_link() {
+    let (_d, _dr, v, _vid) = vault();
+    std::fs::create_dir_all(v.path("quellen/dateien")).unwrap();
+    std::fs::write(v.path("quellen/dateien/blatt-5.pdf"), b"%PDF-1.4\n").unwrap();
+    std::fs::write(v.path("quellen/dateien/geheim.pdf"), b"%PDF-1.4\n").unwrap();
+    let fach = crate::Id::new();
+    let pruefung = crate::Id::new();
+    std::fs::create_dir_all(v.path("faecher/f/pruefungen")).unwrap();
+    std::fs::write(
+        v.path("faecher/f/fach.md"),
+        format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: T3\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        v.path("faecher/f/pruefungen/geheim.md"),
+        format!("---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Geheim\nfach: {fach}\nart: pruefung\nunberuehrt: true\nlink: geheim.pdf\nteilaufgaben: []\n---\n"),
+    )
+    .unwrap();
+
+    let a = angebot(&v, Some("blatt-5.pdf"), Some("T3")).unwrap();
+    assert_eq!(a.quellen[0].datei, "blatt-5.pdf");
+    assert!(a.quellen[0].gewaehlt);
+
+    let versteckt = angebot(&v, Some("geheim.pdf"), Some("T3")).unwrap();
+    assert!(!versteckt.quellen.iter().any(|q| q.datei == "geheim.pdf"));
+}
+
+#[test]
+fn angebot_reuses_datei_vault_entry_without_duplicates_and_ignores_ambiguous_pdf_name() {
+    let (_d, drive, v, vid) = vault();
+    let blatt_id = kennung(&v, vid, "T3/Blatt 5.pdf");
+
+    // Pre-selecting a Datei-Vault PDF by filename reuses its Kennung entry, fills its Cortex, and never duplicates it.
+    let a = angebot(&v, Some("Blatt 5.pdf"), None).unwrap();
+    assert_eq!(a.cortex.as_deref(), Some("T3"));
+    let blatt_treffer: Vec<_> = a
+        .quellen
+        .iter()
+        .filter(|q| q.pfad.ends_with("Blatt 5.pdf"))
+        .collect();
+    assert_eq!(blatt_treffer.len(), 1);
+    assert_eq!(blatt_treffer[0].datei, blatt_id);
+    assert!(blatt_treffer[0].gewaehlt);
+
+    // Same Cortex keeps pre-selection; a plain filename from another Cortex must never override the requested Cortex.
+    let gleich = angebot(&v, Some("Blatt 5.pdf"), Some("T3")).unwrap();
+    assert_eq!(gleich.cortex.as_deref(), Some("T3"));
+    assert!(gleich
+        .quellen
+        .iter()
+        .any(|q| q.datei == blatt_id && q.gewaehlt));
+
+    std::fs::create_dir_all(drive.path().join("T2")).unwrap();
+    std::fs::write(drive.path().join("T2/Blatt 9.pdf"), "%PDF").unwrap();
+    dateien::schalter_setzen(&v, vid, "T2", Schalter::Cortex, true).unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    let blatt9_id = kennung(&v, vid, "T2/Blatt 9.pdf");
+    let fremd = angebot(&v, Some("Blatt 9.pdf"), Some("T3")).unwrap();
+    assert_eq!(fremd.cortex.as_deref(), Some("T3"));
+    assert!(fremd.quellen.iter().all(|q| !q.gewaehlt));
+    assert!(!fremd.quellen.iter().any(|q| q.datei == blatt9_id));
+
+    // An explicit path including its Cortex still selects that file.
+    let explizit = angebot(&v, Some("T2/Blatt 9.pdf"), Some("T3")).unwrap();
+    assert_eq!(explizit.cortex.as_deref(), Some("T2"));
+    assert!(explizit
+        .quellen
+        .iter()
+        .any(|q| q.datei == blatt9_id && q.gewaehlt));
+
+    // Ambiguous PDF filename across two folders (`pdf::fund` -> Err) must not fail `angebot`; it just skips pre-selection.
+    std::fs::write(drive.path().join("Anderes/Blatt 5.pdf"), "%PDF").unwrap();
+    let mehrdeutig = angebot(&v, Some("Blatt 5.pdf"), Some("T3")).unwrap();
+    assert!(mehrdeutig.quellen.iter().all(|q| !q.gewaehlt));
+    assert_eq!(
+        mehrdeutig
+            .quellen
+            .iter()
+            .filter(|q| q.pfad.ends_with("Blatt 5.pdf"))
+            .count(),
+        1
+    );
+}
+
 /// Test point 2, before Go: preparing reads the pages that fit „Kapitel 2, Gaußsches Gesetz“
 /// and the note, says so line by line, and the tutor's outline becomes the plan.
 #[test]

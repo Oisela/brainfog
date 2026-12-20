@@ -425,12 +425,14 @@ pub struct Begonnen {
     pub plan: String,
 }
 
-fn dateien_mit_cortex(vault: &Vault) -> Result<Vec<(dateien::Datei, Option<String>)>> {
+fn dateien_mit_cortex(
+    vault: &Vault,
+) -> Result<Vec<(dateien::Datei, Option<String>, std::path::PathBuf)>> {
     let mut alle = Vec::new();
     for dv in dateien::vaults(vault)? {
-        if dv.pfad.is_none() {
+        let Some(wurzel) = dv.pfad else {
             continue;
-        }
+        };
         let cortexe = dateien::cortexe(vault, dv.id)?;
         for d in dateien::dateien(vault, dv.id)? {
             let c = cortexe
@@ -438,7 +440,8 @@ fn dateien_mit_cortex(vault: &Vault) -> Result<Vec<(dateien::Datei, Option<Strin
                 .find(|c| d.pfad.starts_with(&format!("{c}/")))
                 .or_else(|| d.cortex.as_ref().filter(|c| cortexe.contains(c)))
                 .cloned();
-            alle.push((d, c));
+            let ort = std::path::Path::new(&wurzel).join(&d.pfad);
+            alle.push((d, c, ort));
         }
     }
     Ok(alle)
@@ -450,8 +453,8 @@ fn cortex_fuer_wunsch(vault: &Vault, w: &LektionWunsch) -> Result<Option<String>
         // Selection order decides which source supplies the subject when files span subjects.
         let quelle = w.quellen.iter().find_map(|id| {
             alle.iter()
-                .find(|(d, _)| d.da && d.kennung.to_string() == *id)
-                .and_then(|(_, c)| c.clone())
+                .find(|(d, _, _)| d.da && d.kennung.to_string() == *id)
+                .and_then(|(_, c, _)| c.clone())
         });
         if quelle.is_some() {
             return Ok(quelle);
@@ -460,27 +463,94 @@ fn cortex_fuer_wunsch(vault: &Vault, w: &LektionWunsch) -> Result<Option<String>
     Ok(w.cortex.clone())
 }
 
+fn cortex_normalisiert(name: &str) -> String {
+    let klein = name.trim().to_lowercase();
+    let ohne_nr = klein.trim_start_matches(|c: char| c.is_ascii_digit());
+    let rest = if ohne_nr.len() < klein.len() {
+        let trimmed =
+            ohne_nr.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-'));
+        if trimmed.len() < ohne_nr.len() && !trimmed.is_empty() {
+            trimmed
+        } else {
+            &klein
+        }
+    } else {
+        &klein
+    };
+    rest.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn cortex_passt(gewuenscht: &str, gefunden: &str) -> bool {
+    let g = gewuenscht.trim();
+    let f = gefunden.trim();
+    if g.is_empty() || f.is_empty() {
+        return false;
+    }
+    g.eq_ignore_ascii_case(f) || cortex_normalisiert(g) == cortex_normalisiert(f)
+}
+
 /// The window on a file of a Cortex (`datei`) or on a Cortex: its PDFs and notes, the file
 /// itself ticked. Neither gives an empty offer; the window's search list fills it then.
 pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Result<LektionAngebot> {
     let alle = dateien_mit_cortex(vault)?;
-    let gestartet = datei.and_then(|id| alle.iter().find(|(d, _)| d.kennung.to_string() == id));
+    let mut gestartet =
+        datei.and_then(|id| alle.iter().find(|(d, _, _)| d.kennung.to_string() == id));
+    let mut vault_pdf: Option<String> = None;
+    // Mirror `datei_von`: a non-hidden PDF from `quellen/dateien/` or a Datei-Vault can also be pre-selected.
+    if gestartet.is_none() {
+        if let Some(id) = datei.filter(|id| id.to_lowercase().ends_with(".pdf")) {
+            if let Ok(Some(f)) = crate::pdf::fund(vault, id) {
+                let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
+                if !crate::steuerung::pdf_verdeckt(&verdeckt, &f.quelle) {
+                    let fund_echt = f.pfad.canonicalize().unwrap_or_else(|_| f.pfad.clone());
+                    if let Some(vorhanden) = alle.iter().find(|(d, _, ort)| {
+                        d.da && ort.canonicalize().unwrap_or_else(|_| ort.clone()) == fund_echt
+                    }) {
+                        // A plain filename fallback must never hijack a requested Cortex with another Cortex's file.
+                        let fremder_cortex = !id.contains('/')
+                            && cortex.is_some_and(|gewuenscht| {
+                                vorhanden
+                                    .1
+                                    .as_deref()
+                                    .is_some_and(|gefunden| !cortex_passt(gewuenscht, gefunden))
+                            });
+                        if !fremder_cortex {
+                            gestartet = Some(vorhanden);
+                        }
+                    } else {
+                        vault_pdf = Some(f.quelle);
+                    }
+                }
+            }
+        }
+    }
     let cortex = gestartet
-        .and_then(|(_, c)| c.clone())
+        .and_then(|(_, c, _)| c.clone())
         .or_else(|| cortex.map(str::to_string));
-    let quellen = alle
+    let mut quellen: Vec<LektionQuelle> = alle
         .iter()
-        .filter(|(d, c)| {
-            gestartet.is_some_and(|(g, _)| g.kennung == d.kennung)
+        .filter(|(d, c, _)| {
+            gestartet.is_some_and(|(g, _, _)| g.kennung == d.kennung)
                 || (d.da && cortex.is_some() && *c == cortex && lesbar(&d.pfad))
         })
-        .map(|(d, _)| LektionQuelle {
+        .map(|(d, _, _)| LektionQuelle {
             datei: d.kennung.to_string(),
             pfad: d.pfad.clone(),
-            gewaehlt: gestartet.is_some_and(|(g, _)| g.kennung == d.kennung),
+            gewaehlt: gestartet.is_some_and(|(g, _, _)| g.kennung == d.kennung),
             dateiart: d.art.clone(),
         })
         .collect();
+    if let Some(quelle) = vault_pdf {
+        quellen.insert(
+            0,
+            LektionQuelle {
+                datei: quelle.clone(),
+                pfad: quelle,
+                gewaehlt: true,
+                dateiart: None,
+            },
+        );
+    }
     Ok(LektionAngebot { cortex, quellen })
 }
 

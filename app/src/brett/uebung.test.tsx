@@ -2289,4 +2289,92 @@ describe("Vorwissen-Zwischenschritt vor der Theorie-Vorbereitung (VW1983)", () =
     expect(primaer.textContent?.trim()).toBe("Los");
     expect(document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')).toBeNull();
   });
+
+  it("pre-selects the planned sheet and forwards pruefung in UebungWunsch unless the learner picks another sheet (FB2522)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D-B5", pfad: "T3/Blatt 5.pdf", gewaehlt: true, dateiart: "uebungsblatt" },
+        { datei: "D-B6", pfad: "T3/Blatt 6.pdf", gewaehlt: false, dateiart: "uebungsblatt" },
+      ],
+    });
+    await act(async () =>
+      root.render(<UebungFenster wo={{ datei: "D-B5", cortex: "T3", pruefung: "P-B5", aufgabe: "5.1", uebung: true }} />),
+    );
+    expect(document.querySelector(".uebung-gewaehlt-name")?.textContent).toContain("Blatt 5");
+    expect(document.querySelector<HTMLInputElement>("#uebung-diese")?.value).toBe("5.1");
+    await klick("Los");
+    const erster = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect(erster.args?.wunsch).toMatchObject({ blatt: "D-B5", aufgaben: [1], pruefung: "P-B5" });
+
+    // Switching to another sheet clears the original pruefung ID so the new sheet is not mis-linked.
+    act(() => root.unmount());
+    root = createRoot(ziel);
+    rufe = [];
+    await act(async () =>
+      root.render(<UebungFenster wo={{ datei: "D-B5", cortex: "T3", pruefung: "P-B5", aufgabe: "5.1", uebung: true }} />),
+    );
+    const radioB6 = [...document.querySelectorAll<HTMLLabelElement>(".lektion-quelle")]
+      .find((el) => el.textContent?.includes("Blatt 6"))!
+      .querySelector<HTMLInputElement>('input[type="radio"]')!;
+    await act(async () => radioB6.click());
+    await klick("Los");
+    const zweiter = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect(zweiter.args?.wunsch).toMatchObject({ blatt: "D-B6", aufgaben: [1] });
+    expect("pruefung" in (zweiter.args?.wunsch as Record<string, unknown>)).toBe(false);
+
+    // Switching B5 -> B6 -> B5 restores pruefung because the original sheet is chosen again.
+    act(() => root.unmount());
+    root = createRoot(ziel);
+    rufe = [];
+    await act(async () =>
+      root.render(<UebungFenster wo={{ datei: "D-B5", cortex: "T3", pruefung: "P-B5", aufgabe: "5.1", uebung: true }} />),
+    );
+    const radio = (text: string) =>
+      [...document.querySelectorAll<HTMLLabelElement>(".lektion-quelle")]
+        .find((el) => el.textContent?.includes(text))!
+        .querySelector<HTMLInputElement>('input[type="radio"]')!;
+    await act(async () => radio("Blatt 6").click());
+    await act(async () => radio("Blatt 5").click());
+    await klick("Los");
+    const zurueck = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect(zurueck.args?.wunsch).toMatchObject({ blatt: "D-B5", aufgaben: [1], pruefung: "P-B5" });
+
+    // Without wo.datei, picking another sheet manually must never attach pruefung to that unrelated sheet.
+    act(() => root.unmount());
+    root = createRoot(ziel);
+    rufe = [];
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [
+        { datei: "D-B8", pfad: "T3/Blatt 8.pdf", gewaehlt: false, dateiart: "uebungsblatt" },
+        { datei: "D-SKRIPT", pfad: "T3/Skriptum.pdf", gewaehlt: false, dateiart: "skript" },
+      ],
+    });
+    await act(async () =>
+      root.render(<UebungFenster wo={{ cortex: "T3", pruefung: "P-B5", aufgabe: "5.1", uebung: true }} />),
+    );
+    await act(async () => radio("Blatt 8").click());
+    await klick("Los");
+    const ohneStart = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect(ohneStart.args?.wunsch).toMatchObject({ blatt: "D-B8", aufgaben: [1] });
+    expect("pruefung" in (ohneStart.args?.wunsch as Record<string, unknown>)).toBe(false);
+
+    // Generating exercises from a script (erzeugen: true) must never attach pruefung.
+    act(() => root.unmount());
+    root = createRoot(ziel);
+    rufe = [];
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D-SKRIPT", pfad: "T3/Skriptum.pdf", gewaehlt: true, dateiart: "skript" }],
+    });
+    await act(async () =>
+      root.render(<UebungFenster wo={{ datei: "D-SKRIPT", cortex: "T3", pruefung: "P-B5", uebung: true }} />),
+    );
+    await klick("Übungsaufgaben dazu erzeugen");
+    await klick("Los");
+    const erzeugt = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect(erzeugt.args?.wunsch).toMatchObject({ blatt: "D-SKRIPT", erzeugen: true });
+    expect("pruefung" in (erzeugt.args?.wunsch as Record<string, unknown>)).toBe(false);
+  });
 });

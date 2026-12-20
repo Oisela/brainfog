@@ -193,6 +193,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [fachFehler, setFachFehler] = useState<string | null>(null);
   const [fachVersuch, setFachVersuch] = useState(0);
   const [blatt, setBlatt] = useState<string | null>(wiederWunsch?.blatt ?? wo.datei ?? null);
+  const [ursprungBlatt, setUrsprungBlatt] = useState<string | null>(wiederWunsch?.blatt ?? wo.datei ?? null);
   const [skriptWahl, setSkriptWahl] = useState<"erzeugen" | "blatt" | null>(
     wiederWunsch?.erzeugen ? "erzeugen" : null,
   );
@@ -223,6 +224,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   );
   useEffect(() => {
     let aus = false;
+    const startBlatt = wiederWunsch?.blatt ?? wo.datei ?? null;
+    setUrsprungBlatt(startBlatt);
     (async () => {
       const a = await lektionApi.start(wo);
       const dateien = a.quellen.length ? a.quellen : await alleDateien();
@@ -231,7 +234,14 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       setAusAllen(a.quellen.length === 0);
       setListe(dateien);
       // Started at a sheet, that one; the lesson would tick every source of the Cortex, a sheet is one.
-      setBlatt((alt) => alt ?? wo.datei ?? null);
+      const gewaehlt = dateien.find((q) => q.gewaehlt)?.datei;
+      if (startBlatt && gewaehlt && !dateien.some((q) => q.datei === startBlatt)) {
+        setUrsprungBlatt(gewaehlt);
+      }
+      setBlatt((alt) => {
+        if (alt && dateien.some((q) => q.datei === alt)) return alt;
+        return gewaehlt ?? alt ?? wo.datei ?? null;
+      });
     })().catch((e) => aus || setFehler(String(e)));
     return () => {
       aus = true;
@@ -324,8 +334,19 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const aufgaben = !erzeugen && diese.trim() ? nummern(diese) : [];
   const gueltig = blatt && blattName && (!keinBlatt || erzeugen) && (erzeugen || !diese.trim() || aufgaben.length > 0);
   const vorwissen = theorie ? vorwissenText.trim() : "";
+  const pruefung = (wiederWunsch?.pruefung ?? wo.pruefung) || undefined;
+  const pruefungFuerWunsch =
+    pruefung && !erzeugen && ursprungBlatt !== null && blatt === ursprungBlatt ? pruefung : undefined;
   const basisWunsch: UebungWunsch | null = gueltig
-    ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst, ...(erzeugen ? { erzeugen: true } : {}) }
+    ? {
+        cortex,
+        blatt,
+        aufgaben,
+        theorie_zuerst: theorie,
+        selbst,
+        ...(pruefungFuerWunsch ? { pruefung: pruefungFuerWunsch } : {}),
+        ...(erzeugen ? { erzeugen: true } : {}),
+      }
     : null;
   const wunsch: UebungWunsch | null = basisWunsch
     ? { ...basisWunsch, ...(vorwissen ? { vorwissen } : {}) }

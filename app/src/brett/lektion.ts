@@ -184,11 +184,12 @@ export async function vorbereitungZurueck(): Promise<void> {
   for (const v of [...alle].reverse()) {
     if (v.was !== "lektion" && v.was !== "uebung") continue;
     if (lektionFenster.fenster().some((f) => f.wo.wieder?.id === v.id)) continue;
-    const w = (v.wunsch ?? {}) as { cortex?: string | null; quellen?: string[]; was?: string; blatt?: string };
+    const w = (v.wunsch ?? {}) as { cortex?: string | null; quellen?: string[]; was?: string; blatt?: string; pruefung?: string };
     lektionFenster.oeffne({
       cortex: w.cortex ?? null,
       dateien: w.quellen,
       datei: w.blatt,
+      pruefung: w.pruefung,
       was: w.was,
       seite: "start",
       uebung: v.was === "uebung",
@@ -212,6 +213,8 @@ export interface LektionWo {
   /** Started in the chat (0.7, A9): the sources the core found ticked, "Was daraus?" filled, on that page. */
   dateien?: string[];
   was?: string;
+  /** Optional exercise sheet / past exam ID (`typ: pruefung`) when started from Home or Cortex. */
+  pruefung?: string | null;
   /** Optional task number pre-filled in "Übung starten" (e.g. "3.1", "1a"). */
   aufgabe?: string;
   seite?: "start" | "quellen";
