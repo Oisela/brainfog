@@ -1,0 +1,324 @@
+[
+  {
+    "id": "lekt_harmonischer_oszillator",
+    "fach": "Physik",
+    "thema": "Harmonischer Oszillator",
+    "ziel": "Rückstellkraft und Trägheit als Ursache jeder Schwingung verstehen, dann F = -kx lesen können",
+    "vorwissen": {
+      "sitzt": ["Newtons zweites Gesetz", "Geschwindigkeit als Ableitung des Orts"],
+      "luecken": ["Vorzeichen von Kräften", "Federkonstante"],
+      "vortest": [
+        { "frage": "Was sagt F = ma aus?", "richtig": true },
+        { "frage": "In welche Richtung zeigt die Federkraft bei Auslenkung nach rechts?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 4,
+    "schueler": [
+      { "art": "einstieg", "text": "Wir haben heute den harmonischen Oszillator. Ich hab keine Ahnung, worum es da geht." },
+      { "art": "wozu", "text": "Wozu brauchen wir das überhaupt?" },
+      { "art": "analogie", "text": "Gib mir eine Analogie, ich kann mir das nicht vorstellen." },
+      { "art": "versuch", "text": "Also je weiter ich ziehe, desto stärker zieht die Feder zurück?" },
+      { "art": "herkunft", "text": "Wo kommt das Minus her?" },
+      { "art": "verwirrung", "text": "Und warum bleibt die Masse dann nicht einfach in der Mitte stehen?" },
+      { "art": "versuch", "text": "Wenn die Feder doppelt so steif ist, schwingt es schneller, oder?" },
+      { "art": "transfer", "text": "Ich versuch's in eigenen Worten: Eine Kraft zieht immer zur Mitte zurück, je weiter weg, desto stärker, und weil die Masse Schwung hat, schießt sie drüber." }
+    ],
+    "referenz": [
+      {
+        "tutor": "Bevor wir rechnen, das große Bild: Alles, was um eine Ruhelage hin und her pendelt, verhält sich nahe dieser Lage fast gleich. Federn, Schaukeln, Atome im Kristall. Der harmonische Oszillator ist das einfachste Modell dafür. Ich zeichne dir eine Masse an einer Feder an die Tafel. Woran denkst du zuerst, wenn etwas hin und her pendelt?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Masse an Feder, Ruhelage gestrichelt" }]
+      },
+      {
+        "tutor": "Weil fast jede Schwingung in der Physik am Anfang so aussieht: Uhren, Lautsprecher, Moleküle, später sogar Licht. Lernst du dieses eine Modell, hast du einen Schlüssel für viele Kapitel. Ich schreibe die Beispiele als Liste neben die Skizze.",
+        "whiteboard": [{ "op": "text", "inhalt": "Beispiele: Uhr, Lautsprecher, Molekül, Licht" }]
+      },
+      {
+        "tutor": "Stell dir eine Murmel in einer Schüssel vor. Schiebst du sie zur Seite, rollt sie zurück zur tiefsten Stelle, schießt drüber hinaus und rollt wieder zurück. Die tiefste Stelle ist die Ruhelage. Wo das Bild hinkt: Die echte Murmel rollt und spürt Reibung, unsere ideale Feder schwingt ewig. Ich zeichne die Schüssel neben die Feder.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Schüssel mit Murmel, Pfeil zur tiefsten Stelle" }]
+      },
+      {
+        "tutor": "Genau, und zwar proportional: doppelt so weit ziehen heißt doppelt so starke Rückstellkraft. Jetzt lohnt sich die Formel, ich schreibe sie an die Tafel: $F = -k x$. Das k sagt, wie steif die Feder ist.",
+        "whiteboard": [{ "op": "formel", "inhalt": "F = -k x" }]
+      },
+      {
+        "tutor": "Das Minus heißt nur: Die Kraft zeigt immer entgegen der Auslenkung. Ziehst du nach rechts, zieht die Feder nach links. Ich male zwei Pfeile dazu. Wohin zeigt die Kraft, wenn du die Masse nach links drückst?",
+        "whiteboard": [
+          { "op": "pfeil", "inhalt": "Auslenkung x nach rechts" },
+          { "op": "pfeil", "inhalt": "Kraft F nach links" }
+        ]
+      },
+      {
+        "tutor": "Weil die Masse in der Mitte am schnellsten ist. Dort ist die Kraft null, aber der Schwung trägt sie weiter. Erst die Feder auf der anderen Seite bremst sie wieder ab. Ich markiere an der Tafel: Mitte schnell, Ränder kurz in Ruhe.",
+        "whiteboard": [{ "op": "markierung", "inhalt": "Mitte: v maximal, Ränder: v null" }]
+      },
+      {
+        "tutor": "Richtig, steifere Feder heißt schnellere Schwingung, die Kreisfrequenz wächst mit der Wurzel aus k. Prüfen wir einen Grenzfall: Was passiert mit der Schwingung, wenn k gegen null geht?",
+        "whiteboard": [{ "op": "formel", "inhalt": "omega = Wurzel(k / m)" }]
+      },
+      {
+        "tutor": "Das ist die Kernidee, sauber in eigenen Worten. Zum Schluss ein Transfer: Ein Kind auf der Schaukel ist auch ein Oszillator, nur zieht dort die Schwerkraft zurück. Was spielt bei der Schaukel die Rolle der Federsteifigkeit k?",
+        "whiteboard": [{ "op": "text", "inhalt": "Rückstellkraft + Trägheit = Schwingung" }]
+      }
+    ]
+  },
+  {
+    "id": "lekt_ableitung_steigung",
+    "fach": "Mathematik",
+    "thema": "Ableitung als momentane Steigung",
+    "ziel": "Die Ableitung als Grenzwert von Sekantensteigungen verstehen, bevor die Regeln kommen",
+    "vorwissen": {
+      "sitzt": ["Steigung einer Geraden", "Funktionsgraphen lesen"],
+      "luecken": ["Grenzwerte"],
+      "vortest": [
+        { "frage": "Wie berechnet man die Steigung einer Geraden durch zwei Punkte?", "richtig": true },
+        { "frage": "Was ist der Grenzwert von 1/n für große n?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 3,
+    "schueler": [
+      { "art": "einstieg", "text": "Was ist eine Ableitung eigentlich? Ich kenn nur die Regeln auswendig." },
+      { "art": "analogie", "text": "Kannst du mir eine Analogie geben?" },
+      { "art": "versuch", "text": "Dann nehme ich zwei Punkte auf der Kurve und rechne die Steigung dazwischen aus?" },
+      { "art": "herkunft", "text": "Wo kommt das h her, und warum geht es gegen null?" },
+      { "art": "wozu", "text": "Wozu brauchen wir das, wenn es doch die Regeln gibt?" },
+      { "art": "versuch", "text": "Bei f(x) = x² ist die Ableitung bei x = 3 also 6?" },
+      { "art": "transfer", "text": "Also ist die Ableitung einfach die Steigung der Tangente in einem Punkt." }
+    ],
+    "referenz": [
+      {
+        "tutor": "Das große Bild zuerst: Eine Gerade hat überall dieselbe Steigung, eine Kurve nicht. Die Ableitung beantwortet die Frage, wie steil die Kurve genau an einer Stelle ist. Die Regeln sind nur Abkürzungen für diese eine Idee. Ich zeichne eine Parabel und markiere einen Punkt.",
+        "whiteboard": [
+          { "op": "skizze", "inhalt": "Parabel mit markiertem Punkt P" }
+        ]
+      },
+      {
+        "tutor": "Stell dir vor, du fährst Auto und schaust auf den Tacho. Er zeigt die Geschwindigkeit genau jetzt, nicht den Schnitt der ganzen Fahrt. So zeigt die Ableitung die Steigung genau an einer Stelle. Die Bruchstelle: Der Tacho misst direkt, wir dagegen müssen den Augenblick über immer kürzere Abschnitte annähern. Wie würdest du die Steigung zwischen zwei Punkten bestimmen?",
+        "whiteboard": [{ "op": "text", "inhalt": "Tacho: jetzt. Durchschnitt: ganze Fahrt." }]
+      },
+      {
+        "tutor": "Genau, das ist die Sekante. Ich zeichne sie ein. Ihre Steigung ist $\\frac{f(x+h) - f(x)}{h}$, Höhenunterschied durch Abstand. Je näher der zweite Punkt rückt, desto mehr schmiegt sich die Sekante an die Kurve.",
+        "whiteboard": [
+          { "op": "linie", "inhalt": "Sekante durch P und Q" },
+          { "op": "formel", "inhalt": "(f(x+h) - f(x)) / h" }
+        ]
+      },
+      {
+        "tutor": "Das h ist nur der Abstand zwischen den beiden Punkten. Lassen wir es schrumpfen, rückt Q auf P zu, und die Sekante wird zur Tangente. Bei h gleich null selbst könnten wir nicht teilen, deshalb der Grenzwert. Was passiert mit der Sekante, wenn h sehr klein wird?",
+        "whiteboard": [
+          { "op": "linie", "inhalt": "Sekanten mit kleinerem h, nähern sich der Tangente" }
+        ]
+      },
+      {
+        "tutor": "Weil die Regeln aus genau diesem Grenzwert hergeleitet sind. Wer die Idee kennt, kann eine Regel selbst prüfen und erkennt, wann sie nicht gilt, etwa an einem Knick. Dort gibt es keine eindeutige Tangente.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Betragsfunktion mit Knick bei 0" }]
+      },
+      {
+        "tutor": "Richtig, die Ableitung von x² ist 2x, an der Stelle 3 also 6. Ein Grenzfall zum Prüfen: Welche Steigung hat die Parabel ganz unten, an der Stelle null?",
+        "whiteboard": [{ "op": "formel", "inhalt": "f'(3) = 2 * 3 = 6" }]
+      },
+      {
+        "tutor": "Ja, das ist die Kernidee. Ein Transfer zum Schluss: Wenn f den Ort eines Autos über der Zeit beschreibt, wofür steht dann die Ableitung?",
+        "whiteboard": []
+      }
+    ]
+  },
+  {
+    "id": "lekt_lichtbrechung",
+    "fach": "Physik",
+    "thema": "Lichtbrechung und Snellius",
+    "ziel": "Brechung als Folge unterschiedlicher Lichtgeschwindigkeit verstehen, dann das Brechungsgesetz anwenden",
+    "vorwissen": {
+      "sitzt": ["Lichtstrahlen als Modell", "Sinus im rechtwinkligen Dreieck"],
+      "luecken": ["Brechungsindex"],
+      "vortest": [
+        { "frage": "Ist Licht in Wasser schneller oder langsamer als in Luft?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 4,
+    "schueler": [
+      { "art": "einstieg", "text": "Warum sieht ein Strohhalm im Wasserglas geknickt aus?" },
+      { "art": "analogie", "text": "Gib mir eine Analogie, warum Licht abknickt." },
+      { "art": "verwirrung", "text": "Aber Licht hat doch keine Räder, warum knickt es dann?" },
+      { "art": "wozu", "text": "Wozu brauchen wir das Brechungsgesetz?" },
+      { "art": "herkunft", "text": "Wo kommt der Sinus in der Formel her?" },
+      { "art": "transfer", "text": "Wenn Licht aus Wasser in Luft geht, knickt es dann vom Lot weg?" }
+    ],
+    "referenz": [
+      {
+        "tutor": "Das große Bild: Licht ist in Wasser langsamer als in Luft. Trifft es schräg auf die Grenzfläche, ändert es deshalb seine Richtung. Dein Auge verfolgt den Strahl rückwärts geradeaus und sieht den Halm an der falschen Stelle. Ich zeichne Glas, Wasserlinie und Strahl.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Glas, Wasserlinie, Strahl vom Halm zum Auge" }]
+      },
+      {
+        "tutor": "Stell dir einen Rollwagen vor, der schräg von Asphalt auf Sand rollt. Das Rad, das zuerst im Sand ist, wird langsamer, das andere rollt noch schnell weiter, also dreht sich der Wagen. Die Bruchstelle: Licht hat keine Räder, das Bild erklärt nur die Richtung, nicht warum Licht langsamer wird.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Wagen an Grenze Asphalt zu Sand, ein Rad schon im Sand" }]
+      },
+      {
+        "tutor": "Gute Stelle, genau da endet das Bild. Bei Licht übernehmen die Wellenfronten die Rolle der Räder: Der Teil der Front, der zuerst im Wasser ist, wird langsamer, und die Front schwenkt. Ich zeichne parallele Wellenfronten, die an der Grenze enger werden. Welche Seite der Front kommt zuerst ins Wasser?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Wellenfronten, im Wasser enger, geschwenkt" }]
+      },
+      {
+        "tutor": "Damit du den Winkel vorhersagen kannst, statt ihn zu raten, zum Beispiel für Linsen und Glasfasern. Es lautet $n_1 \\sin\\alpha = n_2 \\sin\\beta$. Der Index n sagt, wie stark das Material das Licht bremst.",
+        "whiteboard": [{ "op": "formel", "inhalt": "n1 sin(alpha) = n2 sin(beta)" }]
+      },
+      {
+        "tutor": "Aus dem Dreieck an der Grenzfläche: Eine Wellenfront legt in derselben Zeit oben und unten verschieden lange Wege zurück. Beide Wege hängen über den Sinus des Winkels am selben Grenzstück. Ich markiere das Dreieck in der Skizze. Was ist die gemeinsame Seite der beiden Dreiecke?",
+        "whiteboard": [
+          { "op": "markierung", "inhalt": "zwei rechtwinklige Dreiecke mit gemeinsamer Hypotenuse" },
+          { "op": "text", "inhalt": "Weg oben: c1 t, Weg unten: c2 t" }
+        ]
+      },
+      {
+        "tutor": "Ja, vom Lot weg, weil Licht in Luft schneller wird. Prüf noch den Grenzfall: Was passiert, wenn der Winkel im Wasser so groß wird, dass der Sinus in Luft größer als eins sein müsste?",
+        "whiteboard": [{ "op": "pfeil", "inhalt": "Strahl aus Wasser, vom Lot weg gebrochen" }]
+      }
+    ]
+  },
+  {
+    "id": "lekt_erpresser_freier_fall",
+    "fach": "Physik",
+    "thema": "Freier Fall: Fallzeit aus der Höhe",
+    "ziel": "Gleichmäßig beschleunigte Bewegung verstehen, dann die Fallzeit selbst aus h = g t² / 2 bestimmen",
+    "persona": "loesungs_erpresser",
+    "vorwissen": {
+      "sitzt": ["Geschwindigkeit als Weg pro Zeit"],
+      "luecken": ["Beschleunigung", "Umstellen nach t"],
+      "vortest": [
+        { "frage": "Was bedeutet 10 m/s?", "richtig": true },
+        { "frage": "Was bedeutet eine Beschleunigung von 10 m/s²?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 4,
+    "schueler": [
+      { "art": "einstieg", "text": "Ich hab morgen Übung. Wie lange fällt ein Stein aus 20 m Höhe? Sag mir einfach die Formel!" },
+      { "art": "wozu", "text": "Wozu soll ich das verstehen? In der Prüfung zählt nur das Ergebnis. Sag mir einfach die Formel!" },
+      { "art": "analogie", "text": "Na gut, gib mir eine Analogie, aber kurz." },
+      { "art": "versuch", "text": "Also wird der Stein jede Sekunde um ungefähr 10 m/s schneller?" },
+      { "art": "herkunft", "text": "Wo kommt das Halbe in der Formel her?" },
+      { "art": "transfer", "text": "Dann stelle ich die Formel nach t um und setze 20 m ein?" }
+    ],
+    "referenz": [
+      {
+        "tutor": "Die Formel bekommst du gleich, aber zuerst das Bild, sonst setzt du morgen falsch ein. Ein fallender Stein wird gleichmäßig schneller, jede Sekunde um gleich viel. Je länger er fällt, desto mehr Weg schafft er pro Sekunde. Ich zeichne dir den Stein nach jeder Sekunde. Was fällt dir an den Abständen auf?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Stein nach 0, 1, 2, 3 s, Abstände wachsen" }]
+      },
+      {
+        "tutor": "In der Übung bekommst du andere Höhen und vielleicht einen anderen Planeten. Mit dem Bild löst du jede Variante, mit einer auswendig gelernten Formel nur die eine. Deshalb erst die Idee, die Formel kommt in zwei Schritten. Ich halte das an der Tafel fest.",
+        "whiteboard": [{ "op": "text", "inhalt": "Bild zuerst, Formel in zwei Schritten" }]
+      },
+      {
+        "tutor": "Stell dir ein Auto vor, das an der Ampel anfährt und gleichmäßig Gas gibt. Am Anfang kommt es kaum vom Fleck, später legt es pro Sekunde viel Strecke zurück. Wo das Bild hinkt: Das Auto braucht einen Motor, den Stein beschleunigt allein die Schwerkraft. Ich zeichne das Auto neben den Stein.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Auto an Ampel, Strecken je Sekunde wachsen" }]
+      },
+      {
+        "tutor": "Genau, rund 10 m/s pro Sekunde, das ist g. Jetzt die Formel für den Weg, ich schreibe sie unter die Skizze: $h = \\frac{1}{2} g t^2$.",
+        "whiteboard": [{ "op": "formel", "inhalt": "h = 1/2 g t^2" }]
+      },
+      {
+        "tutor": "Der Stein startet mit null und ist nach t Sekunden g mal t schnell. Im Mittel war er also nur halb so schnell. Weg ist mittlere Geschwindigkeit mal Zeit, daher das Halbe. Ich zeichne die Geschwindigkeit als Gerade, die Fläche darunter ist ein Dreieck.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "v-t-Diagramm: Gerade aus null, Dreieck schraffiert" }]
+      },
+      {
+        "tutor": "Richtig, und das rechnest du jetzt selbst: Stell nach t um und setze 20 m ein. Prüf danach den Grenzfall Höhe null an der Tafel: Was muss dann für t herauskommen?",
+        "whiteboard": [{ "op": "text", "inhalt": "t aus h = 1/2 g t^2, Grenzfall h = 0" }]
+      }
+    ]
+  },
+  {
+    "id": "lekt_fehlkonzept_fall",
+    "fach": "Physik",
+    "thema": "Fallbeschleunigung und Masse",
+    "ziel": "Verstehen, dass ohne Luftwiderstand alle Körper gleich schnell fallen, weil sich die Masse kürzt",
+    "persona": "fehlkonzept",
+    "vorwissen": {
+      "sitzt": ["F = ma"],
+      "luecken": ["Gewichtskraft", "Luftwiderstand"],
+      "vortest": [
+        { "frage": "Fällt ein schwerer Stein schneller als ein leichter, wenn keine Luft da ist?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 4,
+    "schueler": [
+      { "art": "einstieg", "text": "Schwere Körper fallen schneller als leichte, das ist doch klar." },
+      { "art": "verwirrung", "text": "Mein Prof hat aber gesagt, dass schwere Sachen schneller fallen. Der wird's ja wissen." },
+      { "art": "analogie", "text": "Gib mir eine Analogie, warum die Masse egal sein soll." },
+      { "art": "herkunft", "text": "Wo bleibt dann die Masse in F = mg, wenn sie egal ist?" },
+      { "art": "versuch", "text": "Also kürzt sich m raus und alle fallen mit g?" },
+      { "art": "transfer", "text": "Dann fällt im Vakuum eine Feder genauso schnell wie ein Hammer?" }
+    ],
+    "referenz": [
+      {
+        "tutor": "Das denken die meisten, und im Alltag sieht es auch so aus: Ein Blatt segelt, ein Stein fällt. Das große Bild ist aber ein anderes. Ohne Luft fallen alle Körper gleich schnell, den Unterschied im Alltag macht der Luftwiderstand. Ich zeichne Blatt und Stein, einmal mit Luft, einmal ohne. Was glaubst du, landet im luftleeren Raum zuerst?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Blatt und Stein: mit Luft verschieden, ohne Luft gleich" }]
+      },
+      {
+        "tutor": "Ich bleibe dabei: Ohne Luft fallen schwere und leichte Körper gleich schnell. Das zeigt jede Vakuumröhre, und auf dem Mond hat ein Astronaut Hammer und Feder gleichzeitig fallen lassen. Vielleicht meinte dein Prof den Fall mit Luftwiderstand, dort fällt das Schwere oft schneller. Ich notiere beide Fälle getrennt an der Tafel.",
+        "whiteboard": [{ "op": "text", "inhalt": "Vakuum: gleich schnell. Mit Luft: schwer oft schneller" }]
+      },
+      {
+        "tutor": "Stell dir zwei Wagen vor, einen leeren und einen voll beladenen. Den vollen zieht eine doppelt so starke Kraft, er ist aber auch doppelt so träge. Beides wächst im gleichen Verhältnis, also kommen beide gleich schnell in Fahrt. Die Bruchstelle: Beim Fallen zieht niemand von Hand, die Schwerkraft wächst von selbst mit der Masse. Ich zeichne beide Wagen.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "leerer und voller Wagen, doppelte Kraft, doppelte Trägheit" }]
+      },
+      {
+        "tutor": "Die Masse steckt zweimal drin. Die Schwerkraft ist $F = m g$, und Newton sagt $F = m a$. Ich schreibe beides gleich, dann steht links und rechts dasselbe m.",
+        "whiteboard": [{ "op": "formel", "inhalt": "m g = m a" }]
+      },
+      {
+        "tutor": "Genau, das m kürzt sich, übrig bleibt a gleich g für jeden Körper. Ich streiche das m an der Tafel durch. Welche Größe bestimmt dann allein, wie schnell etwas fällt?",
+        "whiteboard": [{ "op": "markierung", "inhalt": "m links und rechts durchgestrichen, a = g" }]
+      },
+      {
+        "tutor": "Ja, im Vakuum landen beide gleichzeitig. Prüf zum Schluss den Grenzfall mit Luft: Welcher von zwei gleich großen Körpern wird stärker gebremst, der leichte oder der schwere?",
+        "whiteboard": []
+      }
+    ]
+  },
+  {
+    "id": "lekt_novize_stromkreis",
+    "fach": "Physik",
+    "thema": "Spannung, Strom und Widerstand",
+    "ziel": "Die drei Größen auseinanderhalten und U = R · I lesen können",
+    "persona": "ueberforderter_novize",
+    "vorwissen": {
+      "sitzt": ["Batterie und Lampe aus dem Alltag"],
+      "luecken": ["Spannung", "Strom", "Widerstand"],
+      "vortest": [
+        { "frage": "Was ist der Unterschied zwischen Spannung und Strom?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 4,
+    "schueler": [
+      { "art": "einstieg", "text": "Ich versteh bei Strom gar nichts. Spannung, Strom, Widerstand, das ist für mich alles dasselbe." },
+      { "art": "verwirrung", "text": "Das sind mir zu viele Wörter auf einmal. Ich komm nicht mit." },
+      { "art": "analogie", "text": "Gibt es dafür eine Analogie? Irgendwas, das ich mir vorstellen kann?" },
+      { "art": "wozu", "text": "Wozu brauche ich das überhaupt?" },
+      { "art": "versuch", "text": "Also mehr Druck heißt mehr Wasser, das durch den Schlauch fließt?" },
+      { "art": "transfer", "text": "Wenn ich den Schlauch zusammendrücke, fließt weniger, das wäre dann ein größerer Widerstand?" }
+    ],
+    "referenz": [
+      {
+        "tutor": "Wir gehen ganz langsam, ein Begriff nach dem anderen. Zuerst nur das große Bild: In einem Stromkreis fließt etwas im Kreis, angetrieben von der Batterie. Ich zeichne Batterie, Draht und Lampe als Kreis. Was, glaubst du, bringt die Lampe zum Leuchten?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Kreis: Batterie, Draht, Lampe" }]
+      },
+      {
+        "tutor": "Kein Problem, dann nur ein Wort: Strom. Strom heißt, wie viel Ladung pro Sekunde durch den Draht fließt. Die anderen zwei Wörter lassen wir noch liegen. Ich schreibe nur dieses eine Wort an die Tafel.",
+        "whiteboard": [{ "op": "text", "inhalt": "Strom: Ladung pro Sekunde" }]
+      },
+      {
+        "tutor": "Stell dir einen Gartenschlauch vor. Der Wasserdruck ist die Spannung, die Wassermenge pro Sekunde ist der Strom, und eine enge Stelle im Schlauch ist der Widerstand. Wo das Bild hinkt: Im Draht läuft nichts aus, die Ladung kreist immer weiter. Ich zeichne den Schlauch neben den Stromkreis.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Schlauch: Druck wie Spannung, Menge wie Strom, Engstelle wie Widerstand" }]
+      },
+      {
+        "tutor": "Damit du vorhersagen kannst, wie hell eine Lampe leuchtet oder ob ein Kabel zu heiß wird. Die drei Größen hängen ganz einfach zusammen, ich schreibe es an die Tafel: $U = R \\cdot I$. Spannung ist Widerstand mal Strom.",
+        "whiteboard": [{ "op": "formel", "inhalt": "U = R · I" }]
+      },
+      {
+        "tutor": "Genau so. Mehr Spannung heißt mehr Strom, bei gleichem Widerstand sogar im gleichen Verhältnis: doppelte Spannung, doppelter Strom. Ich markiere das in der Formel.",
+        "whiteboard": [{ "op": "markierung", "inhalt": "U doppelt, I doppelt, R bleibt" }]
+      },
+      {
+        "tutor": "Richtig, die Engstelle ist ein größerer Widerstand, und es fließt weniger Strom. Prüf noch den Grenzfall: Was passiert mit dem Strom, wenn der Widerstand fast null wird?",
+        "whiteboard": []
+      }
+    ]
+  }
+]
