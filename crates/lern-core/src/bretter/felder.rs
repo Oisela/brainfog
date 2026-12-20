@@ -27,8 +27,6 @@ const FELD_B: f64 = 48.0;
 const FELD_H: f64 = 30.0;
 /// Below a box's top its title stands (app: 10 px down, 22 px high, 10 px a unit).
 pub const TITEL: f64 = 4.0;
-/// What one element in a field takes before the next one below it.
-const ZEILE: f64 = 4.0;
 /// Left of the elements in a field.
 const EINZUG: f64 = 2.0;
 
@@ -61,26 +59,28 @@ pub fn in_felder(
     neue: &mut [&mut Map<String, Value>],
 ) -> Result<(), String> {
     let id = |el: &Map<String, Value>| el.get("id").and_then(Value::as_str).map(String::from);
-    let mut boxen: Vec<(char, String, [f64; 2], usize)> = Vec::new();
+    let mut boxen: Vec<(char, String, [f64; 2], f64)> = Vec::new();
     for el in vorher.iter().map(|l| &l.element) {
         if let (Some(f), Some(i)) = (feld_von(el), id(el)) {
             let Some(k) = liegt.iter().find(|l| l.id == i).map(|l| l.kiste) else {
                 continue;
             };
-            // Whatever lies with its corner in the box already takes a row of it.
-            let drin = liegt
+            // The occupied bottom edge inside the box; arrows and strokes do not take a row.
+            let unten = liegt
                 .iter()
-                .filter(|l| l.id != i && (k[0]..k[0] + k[2]).contains(&l.kiste[0]))
+                .filter(|l| l.id != i && !matches!(l.art.as_str(), "pfeil" | "strich"))
+                .filter(|l| (k[0]..k[0] + k[2]).contains(&l.kiste[0]))
                 .filter(|l| (k[1]..k[1] + k[3]).contains(&l.kiste[1]))
-                .count();
-            boxen.push((f, i, [k[2], k[3]], drin));
+                .map(|l| (l.kiste[1] + l.kiste[3] - k[1]).ceil())
+                .fold(TITEL, f64::max);
+            boxen.push((f, i, [k[2], k[3]], unten));
         }
     }
     for (n, el) in neue.iter_mut().enumerate() {
         let feld = el.remove("feld").filter(|v| !v.is_null());
         if let (Some(f), Some(i)) = (feld_von(el), id(el)) {
             let num = |k: &str, d: f64| el.get(k).and_then(Value::as_f64).unwrap_or(d);
-            boxen.push((f, i, [num("b", FELD_B), num("h", FELD_H)], 0));
+            boxen.push((f, i, [num("b", FELD_B), num("h", FELD_H)], TITEL));
         }
         let Some(feld) = feld else { continue };
         let wo = format!("elemente[{n}].feld");
@@ -98,15 +98,23 @@ pub fn in_felder(
                 "`{wo}`: legt den Platz fest, ohne `neben`, `unter` und `an`."
             ));
         }
-        let (_, box_id, [b, h], drin) = boxen.iter_mut().rev().find(|x| x.0 == f).ok_or(format!(
+        let (_, box_id, [b, h], unten) = boxen.iter_mut().rev().find(|x| x.0 == f).ok_or(format!(
             "`{wo}`: Auf dem Brett liegt kein Kasten „Feld {f}“; die vier Felder legt `vier_felder: true`."
         ))?;
-        let y = TITEL + *drin as f64 * ZEILE;
-        *drin += 1;
+        let [_, _, eb, eh] = super::stunde::rahmen(el);
+        let y = *unten;
+        // `platz::lege` centers `WIRTE` on `punkt`; shift by half the element size so the title stays free.
+        let art = el.get("art").and_then(Value::as_str).unwrap_or_default();
+        let (px, py) = if super::platz::WIRTE.contains(&art) {
+            (EINZUG + eb / 2.0, y + eh / 2.0)
+        } else {
+            (EINZUG, y)
+        };
+        *unten = (y + eh).ceil();
         el.insert("an".into(), json!(box_id));
         el.insert(
             "punkt".into(),
-            json!([EINZUG / *b * 100.0, (y / *h * 100.0).min(100.0)]),
+            json!([(px / *b * 100.0).min(100.0), (py / *h * 100.0).min(100.0)]),
         );
     }
     Ok(())
@@ -342,5 +350,49 @@ mod tests {
         let c = json!({"art": "text", "text": "x", "feld": "C"});
         let f = lege(&[], vec![], 0, vec![c]).unwrap_err();
         assert!(f.contains("`vier_felder: true`"), "{f}");
+    }
+
+    #[test]
+    fn a_pfad_stays_below_the_title_and_keeps_its_left_margin() {
+        let mut els = vier_felder();
+        els.push(json!({"art": "pfad", "b": 20, "h": 16, "d": "M 0 100 L 100 0", "feld": "B"}));
+        let (liegt, _) = lege(&[], vec![], 0, els).unwrap();
+        let (b, p) = (platz(&liegt, "n1"), platz(&liegt, "n4"));
+        assert!(p[0] >= b[0] && p[0] + p[2] <= b[0] + b[2], "{p:?} in {b:?}");
+        assert!(p[0] > b[0], "left indent lost: {p:?} in {b:?}");
+        assert!(
+            p[1] >= b[1] + TITEL && p[1] + p[3] <= b[1] + b[3],
+            "{p:?} below the title of {b:?}"
+        );
+    }
+
+    #[test]
+    fn tall_elements_do_not_overlap_following_elements_in_the_same_field() {
+        let mut els = vier_felder();
+        els.push(json!({"art": "pfad", "b": 20, "h": 16, "d": "M 0 100 L 100 0", "feld": "B"}));
+        els.push(json!({"art": "text", "text": "Kraft", "feld": "B"}));
+        els.push(json!({
+            "art": "formel",
+            "zeilen": [{"formel": "$a = 1$"}, {"formel": "$b = 2$"}],
+            "feld": "C"
+        }));
+        let (liegt, mut brett) = lege(&[], vec![], 0, els).unwrap();
+        let (p, t) = (platz(&liegt, "n4"), platz(&liegt, "n5"));
+        assert!(t[1] >= p[1] + p[3], "{p:?} {t:?}");
+        let (c, f1) = (platz(&liegt, "n2"), platz(&liegt, "n6"));
+        assert!(f1[1] >= c[1] + TITEL, "{f1:?} in {c:?}");
+        // Next move reads the occupied bottom edge from `liegt`.
+        let next = json!({"art": "text", "text": "Ergebnis", "feld": "C"});
+        let (liegt2, erst) = lege(&brett, liegt, 7, vec![next]).unwrap();
+        brett.extend(erst);
+        let t2 = platz(&liegt2, "n7");
+        assert!(t2[1] >= f1[1] + f1[3], "{f1:?} {t2:?}");
+        // An arrow inside Feld B must not push the next element down past the arrow's bottom.
+        let pfeil = json!({"art": "pfeil", "an": "n1", "von": [10, 95], "nach": [90, 95]});
+        let (liegt3, pfeil_el) = lege(&brett, liegt2, 8, vec![pfeil]).unwrap();
+        brett.extend(pfeil_el);
+        let t3 = json!({"art": "text", "text": "noch", "feld": "B"});
+        let (liegt4, _) = lege(&brett, liegt3, 9, vec![t3]).unwrap();
+        assert_eq!(platz(&liegt4, "n9")[1], (t[1] + t[3]).ceil());
     }
 }

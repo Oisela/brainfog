@@ -1065,6 +1065,16 @@ fn the_tutor_lays_the_four_fields_and_a_label_in_field_b() {
         n(t, "y") >= n(b, "y") + lern_core::bretter::felder::TITEL,
         "{t:?} {b:?}"
     );
+    let schlecht = rufe(
+        &mut k,
+        "brett_lege",
+        json!({"lektion": LEKTION, "vier_felder": true, "elemente": "Text"}),
+    );
+    assert!(
+        schlecht.fehler && schlecht.text.contains("elemente"),
+        "{}",
+        schlecht.text
+    );
 }
 
 fn bretter_zahl(d: &Path) -> usize {

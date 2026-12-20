@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import { BrettFlaeche } from "./BrettFlaeche";
@@ -32,6 +32,18 @@ describe("Signalling and fields on the board (0.8.55, D2)", () => {
     delete neu.dataset.signal;
     await act(async () => alt.replaceWith(neu));
     expect(an("A1")).toBe("aktiv");
+    // Mutations outside `.brett-welt` or text-only nodes inside it do not scan the board.
+    const raum = box.querySelector<HTMLElement>(".brett-raum")!;
+    const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+    const scan = vi.spyOn(welt, "querySelectorAll");
+    const aussen = document.createElement("div");
+    await act(async () => {
+      raum.appendChild(aussen);
+      welt.appendChild(document.createTextNode(" "));
+    });
+    expect(scan).not.toHaveBeenCalled();
+    aussen.remove();
+    scan.mockRestore();
     await act(async () => root.unmount());
     box.remove();
   });

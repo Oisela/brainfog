@@ -351,7 +351,7 @@ impl Werkzeuge {
         let mut e = e.clone();
         if e["vier_felder"].as_bool() == Some(true) {
             let mut els = bretter::felder::vier_felder();
-            els.extend(e["elemente"].as_array().cloned().unwrap_or_default());
+            els.extend(liste(&e, "elemente")?.iter().cloned());
             e["elemente"] = els.into();
         }
         let e = &e;

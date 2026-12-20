@@ -60,7 +60,7 @@ const RAND: f64 = 2.0;
 /// A note on the whiteboard, counted without its formulas; more is said in the `satz` (rule 8).
 pub const MAX_MERKSATZ: usize = 80;
 /// Kinds a label or a part of a sketch may sit on: drawings, which the surface never pushes apart.
-const WIRTE: &[&str] = &["pfad", "kasten", "bild"];
+pub(super) const WIRTE: &[&str] = &["pfad", "kasten", "bild"];
 
 /// An element that lies: its box, kind, number of lines (of a `rechnung` or `tabelle`), for
 /// a `zeile` the calculation it belongs to, for a `pfeil` its line `[x0, y0, x1, y1]`, and whether

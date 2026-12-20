@@ -1497,19 +1497,27 @@ export function BrettFlaeche({
     [elemente, blick?.id, blickMit],
   );
   useLayoutEffect(() => {
-    const welt = raum.current;
-    if (!welt || !aktiv.size) return;
-    const setze = () => {
-      for (const el of welt.querySelectorAll<HTMLElement>(".brett-el[data-id]")) {
-        if (aktiv.has(el.dataset.id!) && el.dataset.signal !== "aktiv") el.dataset.signal = "aktiv";
-      }
+    const wurzel = welt.current;
+    if (!wurzel || !aktiv.size) return;
+    const markiere = (el: Element) => {
+      if (el instanceof HTMLElement && aktiv.has(el.dataset.id!) && el.dataset.signal !== "aktiv") el.dataset.signal = "aktiv";
     };
-    setze();
-    const beobachter = new MutationObserver(setze);
-    beobachter.observe(welt, { childList: true, subtree: true });
+    for (const id of aktiv) {
+      for (const el of wurzel.querySelectorAll(`.brett-el[data-id="${CSS.escape(id)}"]`)) markiere(el);
+    }
+    const beobachter = new MutationObserver((liste) => {
+      for (const m of liste) {
+        for (const n of m.addedNodes) {
+          if (!(n instanceof Element)) continue;
+          if (n.matches(".brett-el[data-id]")) markiere(n);
+          for (const el of n.querySelectorAll(".brett-el[data-id]")) markiere(el);
+        }
+      }
+    });
+    beobachter.observe(wurzel, { childList: true, subtree: true });
     return () => {
       beobachter.disconnect();
-      welt.querySelectorAll<HTMLElement>("[data-signal]").forEach((el) => delete el.dataset.signal);
+      wurzel.querySelectorAll<HTMLElement>("[data-signal]").forEach((el) => delete el.dataset.signal);
     };
   }, [aktiv]);
   const entferne = (el: BrettLiegend) => {

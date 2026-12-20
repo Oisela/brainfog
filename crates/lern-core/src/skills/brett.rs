@@ -82,7 +82,7 @@ fn schema_brett_lege() -> Value {
                 },
             },
             "weg": {"type": "array", "items": {"type": "string"}, "description": "IDs"},
-            "vier_felder": {"type": "boolean", "description": "Kästen Feld A–D zuerst"},
+            "vier_felder": {"type": "boolean", "description": "Feld A–D zuerst (Nr. 1–4)"},
             "trocken": trocken(),
         },
     })
