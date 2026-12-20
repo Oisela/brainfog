@@ -19,6 +19,7 @@ import { tauriWiederholenApi } from "../wiederholen/api";
 import { BisMorgen, Checkout } from "../tag/Checkout";
 import { Checkin } from "../tag/Checkin";
 import { HomeHeute } from "../tag/Home";
+import { PlanUpdateHinweis } from "../plan-wizard/PlanUpdateHinweis";
 import { PlanWizardKnopf } from "../plan-wizard/PlanWizard";
 import { PlanSeite } from "../tag/Plan";
 import { schlussSignal } from "../tag/schlussSignal";
@@ -239,6 +240,15 @@ export function Heute() {
           <span id="home-kw-platz" />
         </span>
       </header>
+      {Boolean(daten) && !fehler && !inRuhe && !abendOffen && !heute?.checkin_faellig && (
+        <PlanUpdateHinweis
+          version={planStand}
+          onGeschlossen={() => {
+            setPlanStand((n) => n + 1);
+            neuLesen();
+          }}
+        />
+      )}
       {inhalt}
     </section>
   );

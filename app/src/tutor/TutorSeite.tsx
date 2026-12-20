@@ -24,6 +24,7 @@ import { findeOffenenTutorVorschlag, oeffneGespeichertesBrett } from "./einstieg
 import { freiSteuerung } from "./frei/steuerung";
 import { PdfLeiste } from "./PdfLeiste";
 import { StrukturArbeitsflaeche } from "./StrukturArbeitsflaeche";
+import { PlanUpdateHinweis } from "../plan-wizard/PlanUpdateHinweis";
 import { oeffneStrukturFuerPlan, strukturBus } from "./strukturBus";
 import "./tutor-seite.css";
 
@@ -306,6 +307,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
                 </button>
               )}
             </div>
+            <PlanUpdateHinweis />
             {zuletztBretter.length > 0 && (
               <section
                 className="wb-zuletzt tutor-start-zuletzt"

@@ -15,11 +15,18 @@ use crate::lektion::{Befund, Schwere};
 use crate::log::{self, Event};
 use crate::{checkin, heute, objekte, pause, slug, todo, Id, Vault};
 
+pub mod aenderungen;
 pub mod auslastung;
 pub mod bearbeiten;
 pub mod fortschritt;
 pub mod regeln;
 pub mod vorschlag;
+
+pub use aenderungen::{
+    abgleich_merken, aenderungen, snooze_setzen, PlanAenderungen, PlanAenderungsArt,
+    PlanAenderungsGrund, ART_PLAN_ABGLEICH, ART_PLAN_HINWEIS_SNOOZE, PLAN_ALT_TAGE,
+    PRUEFUNG_NAH_TAGE, VERSCHOBENE_SCHWELLE,
+};
 
 pub use auslastung::{
     auslastung, vergleichen, wochen_auslastung, AuslastungsLage, FachAnteil, FachDelta,
@@ -695,6 +702,7 @@ fn journal_fehler(e: &Event) -> Option<String> {
         ART_POSTEN_NOTIZ | ART_WOCHE_ERLEDIGT | ART_WOCHE_OFFEN | ART_WOCHE_NOTIZ => {
             bearbeiten::journal_fehler(e)
         }
+        ART_PLAN_ABGLEICH | ART_PLAN_HINWEIS_SNOOZE => aenderungen::journal_fehler(e),
         _ => None,
     }
 }

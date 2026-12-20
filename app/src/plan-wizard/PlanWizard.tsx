@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
 import type { FachZeile, Prio, TutorBrainUebersicht } from "../api";
 import { Pruefungsangaben } from "../ansichten/Pruefungsangaben";
 import { LernzeitJeTag, QuellenPriorisierung } from "../cortex/CortexEinstellungen";
@@ -6,6 +7,7 @@ import type { Entscheidung, LernmittelZeile } from "../cortex/fachApi";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { lies, schreib } from "../einstellungen/speicher";
+import { FeldDiktat } from "../sprache/DiktatKnopf";
 import type { PlanSeiteDaten } from "../tag/planApi";
 import { wochenText } from "../tag/teile";
 import { tauriPlanWizardApi, type PlanWizardApi } from "./api";
@@ -23,11 +25,20 @@ import {
   type FachKontext,
   type Modus,
 } from "./logik";
+import {
+  lokaleVorschlaege,
+  parseTutorAntwort,
+  wizardTutorAuftrag,
+  type WizardAenderung,
+  type WizardTutorKontext,
+  type WizardVorschlagEintrag,
+} from "./tutor";
 import "./plan-wizard.css";
 
-// Guided plan wizard (0.8.56, P1): choose "neu" or "update", five steps, and only "Plan übernehmen"
-// writes the plan. Settings in steps 1-4 save at once through the existing commands, like
-// everywhere else in the app.
+// Guided plan wizard (0.8.56, P1 + P2): choose "neu" or "update", five steps, optional narrow
+// tutor sidebar (free text/dictation -> diff preview -> 1-click apply, never silent overwrite),
+// and only "Plan übernehmen" writes the plan. Settings in steps 1-4 save at once through the
+// existing commands, like everywhere else in the app.
 
 /** IDs of the rules and memories known when the wizard last took a plan; a setting of this device, not vault content. */
 // shortcut: per device only, move into the vault if "neu seit" must hold across devices.
@@ -51,6 +62,12 @@ interface Daten {
   faecher: FachZeile[];
   brain: TutorBrainUebersicht;
   seite: PlanSeiteDaten;
+  aenderungen: PlanAenderungen | null;
+}
+
+interface TutorNachricht {
+  von: "ich" | "tutor";
+  text: string;
 }
 
 const name = (f: FachZeile) => f.kurz ?? f.titel;
@@ -62,9 +79,21 @@ function aktuelleBudgets(seite: PlanSeiteDaten): Record<string, string> {
   return Object.fromEntries((woche?.faecher ?? []).map((f) => [f.fach, String(f.lerntage)]));
 }
 
-export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: PlanWizardApi; onSchliessen: (uebernommen: boolean) => void }) {
-  const [modus, setModus] = useState<Modus | null>(null);
-  const [schritt, setSchritt] = useState(0);
+export function PlanWizard({
+  api = tauriPlanWizardApi,
+  startModus = null,
+  startSchritt = 0,
+  geaenderteSchritte = [],
+  onSchliessen,
+}: {
+  api?: PlanWizardApi;
+  startModus?: Modus | null;
+  startSchritt?: number;
+  geaenderteSchritte?: readonly number[];
+  onSchliessen: (uebernommen: boolean) => void;
+}) {
+  const [modus, setModus] = useState<Modus | null>(startModus);
+  const [schritt, setSchritt] = useState(() => Math.max(0, Math.min(SCHRITTE.length - 1, startSchritt)));
   const [daten, setDaten] = useState<Daten | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [budget, setBudget] = useState<Record<string, string>>({});
@@ -75,11 +104,27 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
   const [regelCortex, setRegelCortex] = useState("");
   const [neueRegel, setNeueRegel] = useState("");
   const [schwerpunkt, setSchwerpunkt] = useState<Record<string, string>>({});
+  const [tutorOffen, setTutorOffen] = useState(false);
+  const [tutorEingabe, setTutorEingabe] = useState("");
+  const [tutorVerlauf, setTutorVerlauf] = useState<TutorNachricht[]>([]);
+  const [tutorVorschlaege, setTutorVorschlaege] = useState<WizardVorschlagEintrag[]>([]);
+  const [tutorLaeuft, setTutorLaeuft] = useState(false);
+  const tutorFeldRef = useRef<HTMLInputElement>(null);
+  const budgetVorgefuellt = useRef(false);
 
   const laden = useCallback(async () => {
-    const [faecher, brain, seite] = await Promise.all([api.faecher(), api.brain(), api.plan()]);
-    setDaten({ faecher, brain, seite });
-  }, [api]);
+    const [faecher, brain, seite, aenderungen] = await Promise.all([
+      api.faecher(),
+      api.brain(),
+      api.plan(),
+      api.aenderungen().catch(() => null),
+    ]);
+    setDaten({ faecher, brain, seite, aenderungen });
+    if (startModus === "update" && !budgetVorgefuellt.current) {
+      budgetVorgefuellt.current = true;
+      setBudget(aktuelleBudgets(seite));
+    }
+  }, [api, startModus]);
 
   useEffect(() => {
     laden().catch((e) => setFehler(String(e)));
@@ -88,11 +133,11 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
   const aktive = daten?.faecher.filter((f) => !f.pausiert) ?? [];
   const aktiveIds = aktive.map((f) => f.id).join(" ");
   useEffect(() => {
-    if (schritt !== 2) return;
+    if (schritt !== 2 && !tutorOffen) return;
     for (const id of aktiveIds.split(" ").filter(Boolean)) {
       api.lernmittel(id).then((l) => setQuellen((alt) => ({ ...alt, [id]: l })), (e) => setFehler(String(e)));
     }
-  }, [schritt, aktiveIds, api]);
+  }, [schritt, tutorOffen, aktiveIds, api]);
 
   /** Runs one existing command, then reads everything anew. */
   async function tue(befehl: () => Promise<unknown>) {
@@ -110,6 +155,7 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
 
   function starte(m: Modus) {
     setModus(m);
+    budgetVorgefuellt.current = true;
     setBudget(m === "update" && daten ? aktuelleBudgets(daten.seite) : {});
   }
 
@@ -120,6 +166,132 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
   const regelnVon = (f: FachZeile) => g?.cortex_lernregeln[cortexVon(f, bekannte)] ?? [];
   const modusVon = (f: FachZeile) => lernmodusVon(regelnVon(f))?.text.slice(MODUS_PRAEFIX.length) ?? null;
   const vorschlag = daten?.seite.vorschlaege.at(-1) ?? null;
+  const markiert = new Set(geaenderteSchritte.length ? geaenderteSchritte : (daten?.aenderungen?.schritte ?? []));
+
+  /** Loads missing sources of active subjects so both Step 5 and Tutor diff proposals see them. */
+  async function alleQuellenLaden(): Promise<Record<string, LernmittelZeile[]>> {
+    const fehlend = aktive.filter((f) => !quellen[f.id]);
+    if (fehlend.length === 0) return quellen;
+    const geladen = Object.fromEntries(await Promise.all(fehlend.map(async (f) => [f.id, await api.lernmittel(f.id)] as const)));
+    const alle = { ...quellen, ...geladen };
+    setQuellen(alle);
+    return alle;
+  }
+
+  function tutorKontext(alleQuellen: Record<string, LernmittelZeile[]>): WizardTutorKontext {
+    return {
+      faecher: daten!.faecher,
+      budget,
+      quellen: alleQuellen,
+      modi: Object.fromEntries(daten!.faecher.map((f) => [f.id, modusVon(f)])),
+      bekannteCortices: bekannte,
+      heute: daten!.seite.tag,
+    };
+  }
+
+  async function tutorFragen(e: FormEvent) {
+    e.preventDefault();
+    const frage = tutorEingabe.trim();
+    if (!frage || !daten || tutorLaeuft) return;
+    setTutorEingabe("");
+    setTutorLaeuft(true);
+    setTutorVerlauf((alt) => [...alt, { von: "ich", text: frage }]);
+    try {
+      const alleQuellen = await alleQuellenLaden();
+      const k = tutorKontext(alleQuellen);
+      let roh = "";
+      let fehlerText: string | null = null;
+      try {
+        roh = await api.tutorFragen(wizardTutorAuftrag(frage, k));
+      } catch (err) {
+        fehlerText = String(err);
+      }
+      const parsed = roh ? parseTutorAntwort(roh, k) : { text: "", vorschlaege: [] };
+      const diff = parsed.vorschlaege.length > 0 ? parsed.vorschlaege : lokaleVorschlaege(frage, k);
+      if (parsed.text) {
+        setTutorVerlauf((alt) => [...alt, { von: "tutor", text: parsed.text }]);
+      } else if (diff.length > 0) {
+        setTutorVerlauf((alt) => [
+          ...alt,
+          {
+            von: "tutor",
+            text: fehlerText
+              ? "Ich habe deine Änderung lokal als Vorschlag vorbereitet — bitte prüfe sie vor dem Übernehmen."
+              : "Hier ist der Vorschlag zur Prüfung. Erst mit „Übernehmen“ wird etwas geändert.",
+          },
+        ]);
+      } else if (fehlerText) {
+        setFehler(fehlerText);
+      }
+      if (diff.length > 0) {
+        setTutorVorschlaege((alt) => {
+          const ids = new Set(alt.map((x) => x.id));
+          return [...alt, ...diff.filter((x) => !ids.has(x.id))];
+        });
+      }
+    } finally {
+      setTutorLaeuft(false);
+    }
+  }
+
+  async function wendeAenderungAn(a: WizardAenderung) {
+    switch (a.art) {
+      case "datum":
+        await api.pruefungsdatumSetzen(a.fachId, a.nachher);
+        return;
+      case "prio":
+        await api.prioSetzen(a.fachId, a.nachher);
+        return;
+      case "pause":
+        await api.pauseSetzen(a.fachId, a.nachher);
+        return;
+      case "budget":
+        setBudget((alt) => ({ ...alt, [a.fachId]: a.nachher }));
+        return;
+      case "quelle":
+        await api.lernmittelSetzen(a.fachId, a.datei, a.nachher);
+        setQuellen((alt) => ({
+          ...alt,
+          [a.fachId]: (alt[a.fachId] ?? []).map((z) => (z.datei === a.datei ? { ...z, entscheidung: a.nachher } : z)),
+        }));
+        return;
+      case "lernmodus": {
+        const f = daten?.faecher.find((x) => x.id === a.fachId);
+        if (!f) return;
+        const cortex = cortexVon(f, bekannte);
+        for (const r of regelnVon(f).filter((r) => r.text.startsWith(MODUS_PRAEFIX))) await api.regelEntfernen(r.id);
+        await api.regelSpeichern(cortex, MODUS_PRAEFIX + a.nachher, QUELLE);
+        return;
+      }
+      case "schwerpunkt": {
+        const f = daten?.faecher.find((x) => x.id === a.fachId);
+        if (!f) return;
+        await api.regelSpeichern(cortexVon(f, bekannte), SCHWERPUNKT_PRAEFIX + a.text, QUELLE);
+        return;
+      }
+      case "regel":
+        await api.regelSpeichern(a.cortex, a.text, QUELLE);
+        return;
+    }
+  }
+
+  async function vorschlagUebernehmen(eintrag: WizardVorschlagEintrag) {
+    await tue(async () => {
+      await wendeAenderungAn(eintrag.aenderung);
+      setTutorVorschlaege((alt) => alt.filter((x) => x.id !== eintrag.id));
+    });
+  }
+
+  async function alleVorschlaegeUebernehmen() {
+    const liste = [...tutorVorschlaege];
+    if (liste.length === 0) return;
+    await tue(async () => {
+      for (const eintrag of liste) {
+        await wendeAenderungAn(eintrag.aenderung);
+      }
+      setTutorVorschlaege([]);
+    });
+  }
 
   let inhalt;
   if (fehler && !daten) {
@@ -142,9 +314,37 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
   } else {
     inhalt = (
       <>
-        <p className="klein gedaempft">
-          {modus === "neu" ? "Alles neu planen" : "Bestehenden Stand updaten"} · Schritt {schritt + 1} von {SCHRITTE.length}
-        </p>
+        <div className="plan-wizard-kopf">
+          <p className="klein gedaempft">
+            {modus === "neu" ? "Alles neu planen" : "Bestehenden Stand updaten"} · Schritt {schritt + 1} von {SCHRITTE.length}
+          </p>
+          <button
+            type="button"
+            className="verweis"
+            aria-expanded={tutorOffen}
+            data-testid="plan-wizard-tutor-knopf"
+            onClick={() => setTutorOffen((an) => !an)}
+          >
+            Tutor-Begleitung
+          </button>
+        </div>
+        {modus === "update" && markiert.size > 0 && (
+          <nav className="plan-wizard-schritte" aria-label="Geänderte Schritte">
+            {SCHRITTE.map((sTitel, i) =>
+              markiert.has(i) ? (
+                <button
+                  key={sTitel}
+                  type="button"
+                  className={i === schritt ? "chip aktiv" : "chip"}
+                  data-testid={`plan-wizard-geaendert-${i}`}
+                  onClick={() => setSchritt(i)}
+                >
+                  {i + 1}. geändert
+                </button>
+              ) : null,
+            )}
+          </nav>
+        )}
         <h2>{SCHRITTE[schritt]}</h2>
         {schritt === 0 && schrittWissen()}
         {schritt === 1 && schrittFaecher()}
@@ -161,13 +361,15 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
     const neueRegeln = neuSeit(regelnAlle, zuletzt).length;
     const neueErinnerungen = neuSeit(erinnerungen, zuletzt).length;
     const offen = daten!.seite.vorschlaege.length;
+    const aend = daten!.aenderungen;
     function merken(e: FormEvent) {
       e.preventDefault();
       const text = neueRegel.trim();
-      if (text) void tue(async () => {
-        await api.regelSpeichern(cortex, text, QUELLE);
-        setNeueRegel("");
-      });
+      if (text)
+        void tue(async () => {
+          await api.regelSpeichern(cortex, text, QUELLE);
+          setNeueRegel("");
+        });
     }
     return (
       <div className="plan-wizard-abschnitte">
@@ -183,6 +385,14 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
                   .join(" · ") || "Seit dem letzten Abgleich ist nichts dazugekommen."
               : "Erster Abgleich: es gibt noch keinen Vergleichsstand."}
           </p>
+        )}
+        {aend?.gesnoozt && aend.snooze_bis && (
+          <div className="plan-wizard-zeile" data-testid="plan-wizard-snooze">
+            <span className="klein gedaempft">Plan-Hinweis bis {aend.snooze_bis} zurückgestellt.</span>
+            <button type="button" className="verweis" disabled={laeuft} onClick={() => void tue(() => api.snoozeSetzen(null))}>
+              Wieder anzeigen
+            </button>
+          </div>
         )}
         <section>
           <h3>Lernprofil</h3>
@@ -392,10 +602,7 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
 
   /** Asks the tutor with everything from steps 1-4; sources of a skipped step 3 are read first. */
   async function vorschlagHolen() {
-    const fehlend = aktive.filter((f) => !quellen[f.id]);
-    const geladen = Object.fromEntries(await Promise.all(fehlend.map(async (f) => [f.id, await api.lernmittel(f.id)] as const)));
-    const alle = { ...quellen, ...geladen };
-    setQuellen(alle);
+    const alle = await alleQuellenLaden();
     const kontext: Record<string, FachKontext> = Object.fromEntries(aktive.map((f) => [f.id, { regeln: regelnVon(f), quellen: alle[f.id] ?? [] }]));
     setAntwort(await api.tutorFragen(planAuftrag(modus!, daten!.faecher, budget, kontext, g?.profil_vorschau)));
   }
@@ -465,6 +672,81 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
     );
   }
 
+  function tutorSeitenleiste() {
+    return (
+      <aside className="plan-wizard-tutor" aria-label="Tutor-Begleitung">
+        <div className="plan-wizard-tutor-kopf">
+          <h3>Tutor-Begleitung</h3>
+          <button type="button" className="verweis" onClick={() => setTutorOffen(false)}>
+            Ausblenden
+          </button>
+        </div>
+        <div className="plan-wizard-tutor-verlauf" role="log" aria-live="polite">
+          {tutorVerlauf.length === 0 && (
+            <p className="klein gedaempft">
+              Schreib oder sprich, was sich geändert hat — z. B. „Prüfung verschoben“, „Skript Kap. 4 ist jetzt Prio 1“ oder „mehr Altklausuren rechnen“.
+            </p>
+          )}
+          {tutorVerlauf.map((n, i) => (
+            <p key={i} className={`plan-wizard-blase plan-wizard-blase-${n.von}`}>
+              {n.text}
+            </p>
+          ))}
+        </div>
+        {tutorVorschlaege.length > 0 && (
+          <div className="plan-wizard-diffs">
+            <div className="plan-wizard-tutor-kopf">
+              <span className="klein">
+                <b>Vorgeschlagene Änderungen</b>
+              </span>
+              {tutorVorschlaege.length > 1 && (
+                <button type="button" className="verweis" disabled={laeuft} onClick={() => void alleVorschlaegeUebernehmen()}>
+                  Alle übernehmen
+                </button>
+              )}
+            </div>
+            {tutorVorschlaege.map((e) => (
+              <div key={e.id} className="plan-wizard-diff" data-testid="plan-wizard-diff">
+                <span className="klein gedaempft">Schritt {e.schritt + 1}</span>
+                <b>{e.label}</b>
+                <span className="klein plan-wizard-diff-werte">
+                  <del>{e.vorherText}</del> → <ins>{e.nachherText}</ins>
+                </span>
+                <div className="plan-wizard-diff-knoepfe">
+                  <button type="button" className="diff-uebernehmen" disabled={laeuft} onClick={() => void vorschlagUebernehmen(e)}>
+                    Übernehmen
+                  </button>
+                  <button
+                    type="button"
+                    className="verweis"
+                    disabled={laeuft}
+                    onClick={() => setTutorVorschlaege((alt) => alt.filter((x) => x.id !== e.id))}
+                  >
+                    Verwerfen
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <form className="plan-wizard-tutor-form" onSubmit={(e) => void tutorFragen(e)}>
+          <input
+            ref={tutorFeldRef}
+            aria-label="Nachricht an Tutor-Begleitung"
+            placeholder="Was soll angepasst werden?"
+            value={tutorEingabe}
+            onChange={(e) => setTutorEingabe(e.target.value)}
+            disabled={tutorLaeuft}
+          />
+          <FeldDiktat feld={tutorFeldRef} wert={tutorEingabe} onWert={setTutorEingabe} deaktiviert={tutorLaeuft} />
+          <button type="submit" disabled={tutorLaeuft || !tutorEingabe.trim()}>
+            Fragen
+          </button>
+        </form>
+      </aside>
+    );
+  }
+
   async function uebernehmen() {
     if (!vorschlag) return;
     setLaeuft(true);
@@ -479,34 +761,46 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
   }
 
   return (
-    <Dialog portal label="Plan-Assistent" className="plan-wizard" data-testid="plan-wizard" onSchliessen={() => onSchliessen(false)} groesseMerken="plan-wizard">
-      {inhalt}
-      {fehler && daten && (
-        <p className="klein fehler" role="alert">
-          {fehler}
-        </p>
-      )}
-      {modus && (
-        <div className="plan-wizard-fuss">
-          <button type="button" onClick={() => (schritt === 0 ? setModus(null) : setSchritt(schritt - 1))}>
-            Zurück
-          </button>
-          {schritt < SCHRITTE.length - 1 ? (
-            <>
-              <button type="button" className="verweis" onClick={() => setSchritt(schritt + 1)}>
-                Überspringen
+    <Dialog
+      portal
+      label="Plan-Assistent"
+      className={tutorOffen && modus ? "plan-wizard mit-tutor" : "plan-wizard"}
+      data-testid="plan-wizard"
+      onSchliessen={() => onSchliessen(false)}
+      groesseMerken="plan-wizard"
+    >
+      <div className={tutorOffen && modus ? "plan-wizard-raster" : undefined}>
+        <div className="plan-wizard-haupt">
+          {inhalt}
+          {fehler && daten && (
+            <p className="klein fehler" role="alert">
+              {fehler}
+            </p>
+          )}
+          {modus && (
+            <div className="plan-wizard-fuss">
+              <button type="button" onClick={() => (schritt === 0 ? setModus(null) : setSchritt(schritt - 1))}>
+                Zurück
               </button>
-              <button type="button" className="primaer" onClick={() => setSchritt(schritt + 1)}>
-                Weiter
-              </button>
-            </>
-          ) : (
-            <button type="button" className="primaer" disabled={!vorschlag || laeuft} onClick={() => void uebernehmen()}>
-              Plan übernehmen
-            </button>
+              {schritt < SCHRITTE.length - 1 ? (
+                <>
+                  <button type="button" className="verweis" onClick={() => setSchritt(schritt + 1)}>
+                    Überspringen
+                  </button>
+                  <button type="button" className="primaer" onClick={() => setSchritt(schritt + 1)}>
+                    Weiter
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="primaer" disabled={!vorschlag || laeuft} onClick={() => void uebernehmen()}>
+                  Plan übernehmen
+                </button>
+              )}
+            </div>
           )}
         </div>
-      )}
+        {tutorOffen && modus && daten && tutorSeitenleiste()}
+      </div>
     </Dialog>
   );
 }

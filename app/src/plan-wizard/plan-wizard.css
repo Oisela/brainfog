@@ -1,4 +1,4 @@
-/* Plan wizard (0.8.56, P1): a wider dialog that still fits 800 px; only tokens. */
+/* Plan wizard (0.8.56, P1 + P2): wider dialog with optional narrow tutor sidebar; only tokens. */
 .dialog.plan-wizard {
   width: min(760px, calc(100vw - 2 * var(--s4)));
   max-width: min(760px, calc(100vw - 2 * var(--s4)));
@@ -6,6 +6,47 @@
   flex-direction: column;
   gap: var(--s3);
   scrollbar-gutter: stable;
+}
+.dialog.plan-wizard.mit-tutor {
+  width: min(1060px, calc(100vw - 2 * var(--s4)));
+  max-width: min(1060px, calc(100vw - 2 * var(--s4)));
+}
+.plan-wizard-raster {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 300px);
+  gap: var(--s4);
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .plan-wizard-raster {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.plan-wizard-haupt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+}
+.plan-wizard-kopf,
+.plan-wizard-tutor-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.plan-wizard-kopf p {
+  margin: 0;
+}
+.plan-wizard-schritte {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.plan-wizard-schritte .chip.aktiv {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 .plan-wizard h2 {
   margin: 0;
@@ -17,7 +58,8 @@
 }
 .plan-wizard-wahl,
 .plan-wizard-zeile,
-.plan-wizard-fuss {
+.plan-wizard-fuss,
+.plan-wizard-diff-knoepfe {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -88,4 +130,104 @@
 .plan-wizard-block {
   flex-direction: column;
   align-items: flex-start;
+}
+
+/* Optional narrow tutor sidebar inside the wizard (P2). */
+.plan-wizard-tutor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+  border-left: 1px solid var(--rule);
+  padding-left: var(--s4);
+}
+@media (max-width: 760px) {
+  .plan-wizard-tutor {
+    border-left: 0;
+    border-top: 1px solid var(--rule);
+    padding-left: 0;
+    padding-top: var(--s3);
+  }
+}
+.plan-wizard-tutor-verlauf {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  max-height: 16rem;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.plan-wizard-blase {
+  margin: 0;
+  padding: var(--s2);
+  border-radius: var(--r-sm);
+  font-size: var(--t-s);
+  overflow-wrap: anywhere;
+}
+.plan-wizard-blase-ich {
+  background: var(--accent-soft);
+}
+.plan-wizard-blase-tutor {
+  background: var(--faint);
+}
+.plan-wizard-diffs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.plan-wizard-diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  min-width: 0;
+}
+.plan-wizard-diff-werte del {
+  color: var(--muted);
+}
+.plan-wizard-diff-werte ins {
+  text-decoration: none;
+  font-weight: 600;
+  color: var(--ink);
+}
+.plan-wizard-tutor-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}
+.plan-wizard-tutor-form input {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+/* Proactive update prompt on Home and Tutor entry card (P2). */
+.plan-update-hinweis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
+  margin: var(--s2) 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  min-width: 0;
+}
+.plan-update-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+.plan-update-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
 }

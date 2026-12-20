@@ -77,7 +77,8 @@ pub fn entscheiden_in(state: &AppState, id: &str, uebernehmen: bool) -> Result<(
         .map_err(|_| format!("Ungültige Vorschlags-ID: {id}"))?;
     with_vault(state, |v| {
         if uebernehmen {
-            plan::vorschlag_uebernehmen(v, id).map(|_| ())
+            plan::vorschlag_uebernehmen(v, id)?;
+            plan::abgleich_merken(v, lerntag())
         } else {
             plan::vorschlag_lassen(v, id)
         }
@@ -211,6 +212,41 @@ pub fn woche_notiz_schreiben_in(
     let pid = id_opt(plan_id, "Plan-ID")?;
     let w_tag = datum_parsen(woche)?;
     with_vault(state, |v| plan::woche_notiz_schreiben(v, pid, w_tag, text))
+}
+
+pub fn aenderungen_am(state: &AppState, tag: NaiveDate) -> Result<plan::PlanAenderungen, String> {
+    with_vault(state, |v| plan::aenderungen(v, tag))
+}
+
+pub fn abgleich_merken_am(state: &AppState, tag: NaiveDate) -> Result<(), String> {
+    with_vault(state, |v| plan::abgleich_merken(v, tag))
+}
+
+pub fn snooze_am(state: &AppState, tag: NaiveDate, tage: Option<i64>) -> Result<(), String> {
+    let bis = match tage {
+        None => None,
+        Some(t) if (1..=365).contains(&t) => Some(tag + chrono::Duration::days(t)),
+        Some(_) => return Err("Snooze-Dauer muss zwischen 1 und 365 Tagen liegen.".into()),
+    };
+    with_vault(state, |v| plan::snooze_setzen(v, bis))
+}
+
+#[tauri::command]
+pub async fn plan_aenderungen(state: State<'_, AppState>) -> Result<plan::PlanAenderungen, String> {
+    aenderungen_am(&state, lerntag())
+}
+
+#[tauri::command]
+pub async fn plan_abgleich_merken(state: State<'_, AppState>) -> Result<(), String> {
+    abgleich_merken_am(&state, lerntag())
+}
+
+#[tauri::command]
+pub async fn plan_hinweis_snooze(
+    state: State<'_, AppState>,
+    tage: Option<i64>,
+) -> Result<(), String> {
+    snooze_am(&state, lerntag(), tage)
 }
 
 #[tauri::command]
@@ -568,5 +604,44 @@ mod tests {
         // Reject invalid inputs cleanly.
         assert!(punkt_notiz_lesen_in(&state, None, "kaputt").is_err());
         assert!(woche_notiz_lesen_in(&state, None, "kein-datum").is_err());
+    }
+
+    #[test]
+    fn aenderungen_snooze_and_abgleich_roundtrip() {
+        let (_d, state, _vault, plan, montag) = aufbau();
+        abgleich_merken_am(&state, montag).unwrap();
+        let ruhig = aenderungen_am(&state, montag).unwrap();
+        assert!(!ruhig.hinweis);
+
+        let alt = aenderungen_am(&state, montag + chrono::Duration::days(20)).unwrap();
+        assert!(alt.hinweis);
+        assert_eq!(alt.schritte, vec![4]);
+
+        assert!(snooze_am(&state, montag, Some(0)).is_err());
+        assert!(snooze_am(&state, montag, Some(400)).is_err());
+        snooze_am(&state, montag + chrono::Duration::days(20), Some(7)).unwrap();
+        let gesnoozt = aenderungen_am(&state, montag + chrono::Duration::days(21)).unwrap();
+        assert!(!gesnoozt.hinweis);
+        assert!(gesnoozt.gesnoozt);
+        assert_eq!(
+            gesnoozt.snooze_bis,
+            Some(montag + chrono::Duration::days(27))
+        );
+
+        snooze_am(&state, montag + chrono::Duration::days(21), None).unwrap();
+        let reset = aenderungen_am(&state, montag + chrono::Duration::days(21)).unwrap();
+        assert!(reset.hinweis);
+        assert!(!reset.gesnoozt);
+
+        // Accepting a proposal records a fresh baseline.
+        let mut nachher = plan.clone();
+        nachher.wochen[0].faecher[0].posten.push(posten("Neu"));
+        let v = plan::vorschlagen(
+            &_vault,
+            &plan::VorschlagEingabe::neu(nachher, Some("tutor")),
+        )
+        .unwrap();
+        entscheiden_in(&state, &v.id.to_string(), true).unwrap();
+        assert!(!aenderungen_am(&state, lerntag()).unwrap().hinweis);
     }
 }

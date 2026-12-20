@@ -743,6 +743,25 @@ pub fn dateien(v: &Vault, vault: Id) -> Result<Vec<Datei>> {
     dateien_gefiltert(v, vault, None)
 }
 
+/// Every file recorded in `dateien/` for `vault` without requiring a local folder link (`da: false`).
+pub(crate) fn bekannte_dateien(v: &Vault, vault: Id) -> Result<Vec<Datei>> {
+    let s = stand_von(v, vault)?;
+    Ok(s.nach_pfad()
+        .iter()
+        .map(|(pfad, &id)| {
+            let d = &s.dateien[&id];
+            Datei {
+                kennung: id,
+                pfad: pfad.clone(),
+                art: d.art.clone(),
+                cortex: d.cortex.clone(),
+                herkunft: d.herkunft.clone(),
+                da: false,
+            }
+        })
+        .collect())
+}
+
 /// Like [`dateien`], limited to one folder (`ordner/…`) so callers avoid `stat`ing the whole vault.
 pub(crate) fn dateien_im_ordner(v: &Vault, vault: Id, ordner: &str) -> Result<Vec<Datei>> {
     dateien_gefiltert(v, vault, Some(ordner))
