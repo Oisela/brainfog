@@ -275,9 +275,9 @@ fn ist_eigenstaendig_pruefbar(s: &str) -> bool {
             }
             continue;
         }
-        if chars[i].is_ascii_alphabetic() {
+        if chars[i].is_alphabetic() {
             let start = i;
-            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+            while i < chars.len() && chars[i].is_alphabetic() {
                 i += 1;
             }
             let ident: String = chars[start..i].iter().collect();
@@ -1221,5 +1221,22 @@ mod tests {
                 .is_some_and(|s| s.contains("Einheiten")),
             "{mech_out}"
         );
+    }
+
+    #[test]
+    fn griechische_variablen_mit_index_ergeben_ungeprueft() {
+        for formel in [
+            r"$\omega_0^2 = D / m$",
+            r"$\omega_0 = \sqrt{D/m}$",
+            r"$\epsilon_0 E = \sigma$",
+            r"$\theta_B = \arctan(n_2/n_1)$",
+            "$ω_0 = 5$",
+        ] {
+            let siegel = pruefe_rechenschritt_pflicht(&[formel], None);
+            assert!(
+                matches!(siegel, PruefSiegel::Ungeprueft { .. }),
+                "{formel}: {siegel:?}"
+            );
+        }
     }
 }
