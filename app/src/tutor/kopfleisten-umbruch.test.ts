@@ -47,4 +47,36 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     expect(stil(css, html, "#arten").maxWidth).toBe("100%");
     expect(stil(css, html, "#sonst").flexWrap).not.toBe("wrap");
   });
+
+  it("offsets and scrolls the Tutor start card below the wrapped head bar at 800 × 720 (0.8.52, AT2513)", () => {
+    const css = `${lies("../design/tokens.css")}\n${lies("./tutor-seite.css")}`;
+    const messe = (breite: number, hoehe: number, kopfHoehe?: string) => {
+      const win = new Window({ innerWidth: breite, innerHeight: hoehe });
+      const s = win.document.createElement("style");
+      s.textContent = css;
+      win.document.head.appendChild(s);
+      const stilAttr = kopfHoehe ? ` style="--wb-kopf-h: ${kopfHoehe}"` : "";
+      win.document.body.innerHTML =
+        `<section class="tutor-whiteboard"${stilAttr}>` +
+        `<div class="tutor-start-mitte"><div class="tutor-start-karte"><span class="tutor-start-eyebrow">Vorschlag für jetzt</span></div></div>` +
+        `</section>`;
+      return {
+        mitte: win.getComputedStyle(win.document.querySelector(".tutor-start-mitte")!),
+        karte: win.getComputedStyle(win.document.querySelector(".tutor-start-karte")!),
+      };
+    };
+
+    const schmal = messe(800, 720, "72px");
+    expect(schmal.mitte.paddingTop).toBe("calc(12px + 72px + 16px)");
+    expect(schmal.mitte.overflowY).toBe("auto");
+    expect(schmal.mitte.scrollbarGutter).toBe("stable");
+    expect(schmal.mitte.display).toBe("flex");
+    expect(schmal.mitte.flexDirection).toBe("column");
+    expect(schmal.karte.flexShrink).toBe("0");
+    expect(schmal.karte.marginTop).toBe("auto");
+    expect(schmal.karte.marginBottom).toBe("auto");
+
+    expect(messe(1280, 860, "34px").mitte.paddingTop).toBe("calc(12px + 34px + 16px)");
+    expect(messe(800, 720).mitte.paddingTop).toBe("calc(12px + 48px + 16px)");
+  });
 });
