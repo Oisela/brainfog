@@ -1119,7 +1119,7 @@ fn kontext_text_mit(
     if ansicht == "tutor" {
         if let Some(ul) = &k.uebung_liveblick {
             if let Some(quelle) = ul.quelle {
-                if k.brett.as_ref().is_none_or(|b| b.id == ul.brett) {
+                if k.brett.as_ref().is_some_and(|b| b.id == ul.brett) {
                     if let Ok(kopf) = bretter::fuer_tutor(vault, &ul.brett) {
                         let quelle_name = match quelle {
                             crate::liveblick::Quelle::Blatt => "Schreibblatt",
@@ -5062,6 +5062,22 @@ mod tests {
             "{falsche_ansicht}"
         );
 
+        let ohne_brett = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                brett: None,
+                uebung_liveblick: Some(UebungLiveBlickKontext {
+                    brett: kopf.id.clone(),
+                    aufgabe: Some("2".into()),
+                    titel: None,
+                    quelle: Some(crate::liveblick::Quelle::Boox),
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(!ohne_brett.contains("Stift-Übungsmodus"), "{ohne_brett}");
+
         let falsches_brett = kontext_text(
             &vault,
             &FreiKontext {
@@ -5090,6 +5106,12 @@ mod tests {
             &vault,
             &FreiKontext {
                 ansicht: "tutor".into(),
+                brett: Some(BrettSicht {
+                    id: "nicht-vorhanden".into(),
+                    schritt: None,
+                    schritte: 0,
+                    kisten: Default::default(),
+                }),
                 uebung_liveblick: Some(UebungLiveBlickKontext {
                     brett: "nicht-vorhanden".into(),
                     aufgabe: Some("2".into()),

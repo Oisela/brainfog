@@ -155,6 +155,8 @@ export function LiveBlickAnschluss({
   apiRef.current = api;
   const quelleRef = useRef(quelle);
   quelleRef.current = quelle;
+  const abgeloestRef = useRef(abgeloest);
+  abgeloestRef.current = abgeloest;
   const pausiertRef = useRef(pausiert);
   pausiertRef.current = pausiert;
   const modusRef = useRef(modus);
@@ -236,7 +238,13 @@ export function LiveBlickAnschluss({
     return uebungLiveBlick.registriereHost(() => {
       if (quelleRef.current !== null) {
         uebungLiveBlick.bindeQuelle(quelleRef.current);
-        onQuelleWechselRef.current?.(quelleRef.current);
+        if (abgeloestRef.current) {
+          void apiRef.current.fensterOeffnen("liveblick").catch((e) => {
+            if (lebtRef.current) setFehler(fehlerText(e));
+          });
+        } else {
+          onQuelleWechselRef.current?.(quelleRef.current);
+        }
       } else {
         onWahlOeffnenRef.current();
       }

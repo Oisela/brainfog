@@ -39,7 +39,9 @@ export function uebungAufgabeAusPlan(
   const i = s.schritte.findIndex((p) => p.stand === "aktuell");
   if (i < 0) return null;
   const schritt = s.schritte[i];
-  const aufgabe = schritt.titel.match(/\d+/)?.[0] ?? String(i + 1);
+  const m = schritt.titel.match(/(\d+)(?:\.(\d+))?/);
+  const nach = m?.[2] ? Number(m[2]) : 0;
+  const aufgabe = !m ? String(i + 1) : nach > 0 ? String(nach) : String(Number(m[1]));
   const teil = schritt.teile?.find((t) => t.stand === "aktuell")?.titel?.trim();
   const haupt = schritt.titel.trim();
   const titel = teil ? (haupt ? `${haupt} · ${teil}` : teil) : haupt || null;
@@ -63,7 +65,13 @@ export const uebungLiveBlick = {
   registriereHost(h: HostHandler): () => void {
     host = h;
     return () => {
-      if (host === h) host = null;
+      if (host !== h) return;
+      host = null;
+      vorgemerkt = null;
+      if (aktiv !== null) {
+        aktiv = null;
+        melde();
+      }
     };
   },
 

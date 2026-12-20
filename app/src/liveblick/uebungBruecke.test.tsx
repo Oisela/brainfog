@@ -180,6 +180,25 @@ describe("uebungLiveBlick bridge (0.9, SW1889)", () => {
       expect(uebungLiveBlick.stand()).not.toBeNull();
       uebungLiveBlick.loeseUebung("B1");
       expect(uebungLiveBlick.stand()).toBeNull();
+
+      // Unregistering a superseded host leaves the active host and its binding untouched.
+      uebungLiveBlick.oeffne({ brett: "B1", aufgabe: "2", titel: "Aufgabe 2: Reflexionsgrad" });
+      uebungLiveBlick.bindeQuelle("blatt");
+      const neuerHost = vi.fn();
+      const wegNeu = uebungLiveBlick.registriereHost(neuerHost);
+      weg();
+      expect(uebungLiveBlick.stand()?.brett).toBe("B1");
+
+      // Unregistering the active host clears both pending and active state.
+      const lauscher = vi.fn();
+      const abmelden = uebungLiveBlick.abonniere(lauscher);
+      uebungLiveBlick.oeffne({ brett: "B1", aufgabe: "3", titel: "Aufgabe 3: Brewster" });
+      wegNeu();
+      abmelden();
+      expect(uebungLiveBlick.stand()).toBeNull();
+      expect(lauscher).toHaveBeenCalledTimes(1);
+      uebungLiveBlick.bindeQuelle("blatt");
+      expect(uebungLiveBlick.stand()).toBeNull();
     } finally {
       weg();
     }
@@ -193,6 +212,26 @@ describe("uebungLiveBlick bridge (0.9, SW1889)", () => {
     expect(uebungAufgabeAusPlan(uebungPlan(true))).toEqual({
       aufgabe: "2",
       titel: "Aufgabe 2: Reflexionsgrad · a) Grenzfall",
+    });
+    expect(uebungAufgabeAusPlan(uebungPlan(true, false, "Aufgabe 9.1: Potentialtopf", ""))).toEqual({
+      aufgabe: "1",
+      titel: "Aufgabe 9.1: Potentialtopf",
+    });
+    expect(uebungAufgabeAusPlan(uebungPlan(true, false, "Aufgabe 1.3: Kommutator", ""))).toEqual({
+      aufgabe: "3",
+      titel: "Aufgabe 1.3: Kommutator",
+    });
+    expect(uebungAufgabeAusPlan(uebungPlan(true, false, "Aufgabe 9.0: Wiederholung", ""))).toEqual({
+      aufgabe: "9",
+      titel: "Aufgabe 9.0: Wiederholung",
+    });
+    expect(uebungAufgabeAusPlan(uebungPlan(true, false, "Aufgabe 01.03: Kommutator", ""))).toEqual({
+      aufgabe: "3",
+      titel: "Aufgabe 01.03: Kommutator",
+    });
+    expect(uebungAufgabeAusPlan(uebungPlan(true, false, "Freie Übung", ""))).toEqual({
+      aufgabe: "2",
+      titel: "Freie Übung",
     });
   });
 
@@ -354,6 +393,107 @@ describe("uebungLiveBlick bridge (0.9, SW1889)", () => {
           "aria-pressed",
         ),
       ).toBe("false");
+    } finally {
+      act(() => root.unmount());
+      el.remove();
+    }
+  });
+
+  it("clears exercise binding on host unmount (focus mode) and refocuses detached window without reclaiming strip", async () => {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root: Root = createRoot(el);
+
+    try {
+      tutorBrett.setze({ art: "brett", brett: "B1", titel: "Blatt 3" });
+      ruf.mockImplementation(async (cmd) =>
+        cmd === "tutor_lektion_stand" ? uebungPlan(true) : undefined,
+      );
+      await act(async () => plan.lies("B1"));
+
+      const api = fakeApi();
+      const onQuelleWechsel = vi.fn();
+      function Schale({
+        mitHost,
+        abgeloest = false,
+      }: {
+        mitHost: boolean;
+        abgeloest?: boolean;
+      }) {
+        const [wahlOffen, setWahlOffen] = useState(false);
+        const [streifenOffen, setStreifenOffen] = useState(false);
+        return (
+          <>
+            <UebungKopfKnoepfe brett="B1" />
+            {mitHost && (
+              <LiveBlickAnschluss
+                api={api}
+                wahlOffen={wahlOffen}
+                streifenOffen={streifenOffen}
+                abgeloest={abgeloest}
+                onWahlOeffnen={() => setWahlOffen(true)}
+                onWahlSchliessen={() => setWahlOffen(false)}
+                onQuelleWechsel={(q) => {
+                  onQuelleWechsel(q);
+                  if (!abgeloest) setStreifenOffen(q !== null);
+                }}
+                onBeendet={() => setStreifenOffen(false)}
+              />
+            )}
+          </>
+        );
+      }
+
+      await act(async () => root.render(<Schale mitHost />));
+      await act(async () => {
+        el.querySelector<HTMLButtonElement>('[data-testid="uebung-stift-liveblick"]')!.click();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        knopf(document.body, "Brainfog-Schreibblatt")!.click();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(uebungLiveBlick.stand()?.quelle).toBe("blatt");
+
+      // Re-clicking while detached (#liveblick) binds the exercise and focuses the window without reclaiming the strip.
+      await act(async () => root.render(<Schale mitHost abgeloest />));
+      onQuelleWechsel.mockClear();
+      vi.mocked(api.fensterOeffnen).mockClear();
+      await act(async () => uebungLiveBlick.loeseUebung("B1"));
+      await act(async () => {
+        el.querySelector<HTMLButtonElement>('[data-testid="uebung-stift-liveblick"]')!.click();
+      });
+      expect(uebungLiveBlick.stand()?.quelle).toBe("blatt");
+      expect(api.fensterOeffnen).toHaveBeenCalledWith("liveblick");
+      expect(onQuelleWechsel).not.toHaveBeenCalled();
+
+      // Unmounting LiveBlickAnschluss (e.g. entering focus mode) clears the stale binding immediately.
+      await act(async () => root.render(<Schale mitHost={false} />));
+      expect(uebungLiveBlick.stand()).toBeNull();
+      expect("uebung_liveblick" in kontext("B1")).toBe(false);
+      expect(
+        el.querySelector<HTMLButtonElement>('[data-testid="uebung-stift-liveblick"]')!.getAttribute(
+          "aria-pressed",
+        ),
+      ).toBe("false");
+
+      // Remounting LiveBlickAnschluss with quelle=null stays in sync: click opens dialog, cancel keeps it off.
+      await act(async () => root.render(<Schale mitHost />));
+      await act(async () => {
+        el.querySelector<HTMLButtonElement>('[data-testid="uebung-stift-liveblick"]')!.click();
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(document.body.textContent).toContain("Was soll der Tutor sehen?");
+      await act(async () => {
+        knopf(document.body, "Abbrechen")!.click();
+      });
+      expect(uebungLiveBlick.stand()).toBeNull();
     } finally {
       act(() => root.unmount());
       el.remove();
