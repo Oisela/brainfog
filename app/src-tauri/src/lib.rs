@@ -2681,6 +2681,7 @@ pub fn run() {
             wiederholen::karte_bild_verdeckung_speichern,
             wiederholen::karten_liste,
             wiederholen::karten_kalibrierung,
+            wiederholen::karte_notenvorschlag,
             fach_pruefung::taschenrechner_setzen,
             fach_pruefung::uebung_zweck_setzen,
             fach_pruefung::notation_setzen,

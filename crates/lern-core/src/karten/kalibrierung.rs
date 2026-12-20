@@ -25,6 +25,8 @@ const EPS: f64 = 1e-9;
 
 /// One checkpoint (idea-unit) on the back of a card.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Rueckseitenpunkt.ts"))]
 pub struct Rueckseitenpunkt {
     pub text: String,
     pub erfuellt: bool,

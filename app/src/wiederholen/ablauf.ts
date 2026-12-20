@@ -1,5 +1,5 @@
 import { istAltGr, type Taste } from "../layout/tastatur";
-import type { KalibrierungsSpiegel, Karte, SitzungsWirkung } from "./api";
+import type { KalibrierungsSpiegel, Karte, Rueckseitenpunkt, SitzungsWirkung } from "./api";
 
 /** A card rated „Wusste ich nicht“ comes back this often within a round, then it waits for the next one. */
 export const MAX_RUECKKEHR = 2;
@@ -124,4 +124,16 @@ export function kalibrierungSatz(s: KalibrierungsSpiegel): string | null {
     return `Kalibrierung: In Probeprüfungen warst du stärker als bei deinen Karten ${daten}.`;
   }
   return `Kalibrierung: Deine Selbstbewertung passt zu den Probeprüfungen ${daten}.`;
+}
+
+/** Back-side checkpoints are only shown when at least two exist; fewer leave the view unchanged. */
+export function kartenPruefpunkte(k: Karte): Rueckseitenpunkt[] {
+  return k.pruefpunkte && k.pruefpunkte.length >= 2 ? k.pruefpunkte : [];
+}
+
+/** Maps a core grade (`1..=4`) onto the three existing UI rating buttons (`1..=3`). */
+export function vorschlagNote(note: number | null | undefined): 1 | 2 | 3 | null {
+  if (note === 1 || note === 2 || note === 3) return note;
+  if (note === 4) return 3;
+  return null;
 }

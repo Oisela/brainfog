@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { Taste } from "../layout/tastatur";
 import {
   kalibrierungSatz,
+  kartenPruefpunkte,
   MAX_RUECKKEHR,
   nachNote,
   neueRunde,
   rundenTaste,
+  vorschlagNote,
   waehle,
   wirkungSatz,
   type Phase,
@@ -186,5 +188,35 @@ describe("kalibrierungSatz", () => {
     ).toBe(
       "Kalibrierung: Deine Selbstbewertung passt zu den Probeprüfungen (80 % vs. 72 %, 10 Bewertungen · 2 Probeprüfungen).",
     );
+  });
+});
+
+describe("Pruefpunkte-Helfer (FL5B)", () => {
+  it("liefert erst ab zwei Pruefpunkten eine Checkliste", () => {
+    expect(kartenPruefpunkte(karte("a"))).toEqual([]);
+    expect(kartenPruefpunkte({ ...karte("a"), pruefpunkte: [] })).toEqual([]);
+    expect(
+      kartenPruefpunkte({
+        ...karte("a"),
+        pruefpunkte: [{ text: "Nur einer", erfuellt: false, pflicht: false, gewicht: 1 }],
+      }),
+    ).toEqual([]);
+    const punkte = [
+      { text: "Formel exakt", erfuellt: false, pflicht: false, gewicht: 1 },
+      { text: "Gültigkeitsbereich", erfuellt: false, pflicht: false, gewicht: 1 },
+    ];
+    expect(kartenPruefpunkte({ ...karte("a"), pruefpunkte: punkte })).toEqual(punkte);
+  });
+
+  it("bildet Kernstufen 1..=4 auf die drei UI-Tasten 1..=3 ab", () => {
+    expect(vorschlagNote(1)).toBe(1);
+    expect(vorschlagNote(2)).toBe(2);
+    expect(vorschlagNote(3)).toBe(3);
+    expect(vorschlagNote(4)).toBe(3);
+    expect(vorschlagNote(null)).toBeNull();
+    expect(vorschlagNote(undefined)).toBeNull();
+    expect(vorschlagNote(0)).toBeNull();
+    expect(vorschlagNote(5)).toBeNull();
+    expect(vorschlagNote(2.5)).toBeNull();
   });
 });

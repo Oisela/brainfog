@@ -10,10 +10,12 @@ import { meldeOffeneKarte } from "../tutor/frei/api";
 import { useVault } from "../vault";
 import {
   kalibrierungSatz,
+  kartenPruefpunkte,
   nachNote,
   neueRunde,
   rundeZahlen,
   rundenTaste,
+  vorschlagNote,
   waehle,
   wirkungSatz,
   type Runde,
@@ -121,6 +123,8 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const [nurMc, setNurMc] = useState(false);
   const [eingabe, setEingabe] = useState("");
   const [getippt, setGetippt] = useState<Getippt | null>(null);
+  const [abgehakt, setAbgehakt] = useState<boolean[]>([]);
+  const [vorschlag, setVorschlag] = useState<1 | 2 | 3 | null>(null);
   const [kalibrierung, setKalibrierung] = useState<KalibrierungsSpiegel | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   // The card is open for editing: the keys of the round rest, nothing about the round changes.
@@ -254,6 +258,33 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     };
   }, [lage.art, vault.root, api]);
 
+  useEffect(() => {
+    setAbgehakt([]);
+    setVorschlag(null);
+  }, [karte?.id, runde.phase, karte?.pruefpunkte]);
+
+  useEffect(() => {
+    if (runde.phase !== "antwort" || !api.notenvorschlag || !karte) {
+      setVorschlag(null);
+      return;
+    }
+    const punkte = kartenPruefpunkte(karte);
+    if (punkte.length < 2) {
+      setVorschlag(null);
+      return;
+    }
+    let aktiv = true;
+    api
+      .notenvorschlag(punkte.map((p, i) => ({ ...p, erfuellt: abgehakt[i] ?? false })))
+      .then(
+        (n) => aktiv && setVorschlag(vorschlagNote(n)),
+        () => aktiv && setVorschlag(null),
+      );
+    return () => {
+      aktiv = false;
+    };
+  }, [karte, runde.phase, abgehakt, api]);
+
   async function beende() {
     const id = sitzung.current;
     sitzung.current = null;
@@ -295,6 +326,8 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     setErgebnis(null);
     setEingabe("");
     setGetippt(null);
+    setAbgehakt([]);
+    setVorschlag(null);
     setGrund(null);
     setSchlechtSicher(false);
     if (neu.schlange.length === 0) void beende();
@@ -643,6 +676,8 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const rueckseite = runde.phase === "antwort" || runde.phase === "ergebnis";
   const zeigeOptionen = runde.phase === "optionen" || runde.phase === "ergebnis";
   const istErgebnis = runde.phase === "ergebnis";
+  const pruefpunkte = kartenPruefpunkte(karte);
+  const hatPruefpunkte = runde.phase === "antwort" && pruefpunkte.length >= 2;
 
   return (
     <section className="wiederholen" aria-label="Wiederholen" ref={flaeche}>
@@ -837,23 +872,68 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
             {karte.antwort && <Markdown text={karte.antwort} />}
             <Zusatz karte={karte} />
             {karte.quelle && <p className="gedaempft klein">Quelle: {karte.quelle}</p>}
+            {hatPruefpunkte && (
+              <fieldset className="karte-pruefpunkte" data-testid="pruefpunkte">
+                <legend className="etikett">Prüfpunkte</legend>
+                <ul>
+                  {pruefpunkte.map((p, i) => {
+                    const checkId = `pruefpunkt-${i}`;
+                    return (
+                      <li key={`${karte.id}-${i}`}>
+                        <input
+                          id={checkId}
+                          type="checkbox"
+                          checked={abgehakt[i] ?? false}
+                          onChange={() =>
+                            setAbgehakt((prev) =>
+                              pruefpunkte.map((_, j) => (j === i ? !prev[j] : (prev[j] ?? false))),
+                            )
+                          }
+                        />
+                        <label htmlFor={checkId} className="karte-pruefpunkt-label">
+                          <Markdown text={p.text} />
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </fieldset>
+            )}
           </div>
         )}
 
         {runde.phase === "antwort" && (
           <div className="wiederholen-knoepfe wiederholen-haftend">
             <div className="wiederholen-knoepfe" role="group" aria-label="Wie gut saß die Antwort?">
-              {BEWERTUNGEN.map((b) => (
-                <button
-                  key={b.note}
-                  className={b.note === 3 ? "primaer" : undefined}
-                  title={b.hilfe}
-                  onClick={() => bewerte(b.note)}
-                >
-                  {b.name} <kbd>{b.note}</kbd>
-                </button>
-              ))}
+              {BEWERTUNGEN.map((b) => {
+                const vorgeschlagen = hatPruefpunkte && vorschlag === b.note;
+                const klassen = [b.note === 3 ? "primaer" : null, vorgeschlagen ? "wiederholen-vorschlag" : null]
+                  .filter(Boolean)
+                  .join(" ");
+                return (
+                  <button
+                    key={b.note}
+                    className={klassen || undefined}
+                    data-vorschlag={vorgeschlagen ? "true" : undefined}
+                    aria-describedby={vorgeschlagen ? "pruefpunkte-vorschlag" : undefined}
+                    title={b.hilfe}
+                    onClick={() => bewerte(b.note)}
+                  >
+                    {b.name} <kbd>{b.note}</kbd>
+                  </button>
+                );
+              })}
             </div>
+            {hatPruefpunkte && vorschlag !== null && (
+              <p
+                id="pruefpunkte-vorschlag"
+                className="gedaempft klein wiederholen-vorschlag-hinweis"
+                role="status"
+                data-testid="pruefpunkte-vorschlag"
+              >
+                Vorschlag: {BEWERTUNGEN.find((b) => b.note === vorschlag)?.name} ({vorschlag})
+              </p>
+            )}
             {schlechtKnopf}
             {verbessernKnopf}
           </div>
