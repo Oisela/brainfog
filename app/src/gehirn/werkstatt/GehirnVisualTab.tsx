@@ -1344,15 +1344,24 @@ export function GehirnVisualTab({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [animAus, setAnimAus] = useState<boolean>(() => isAnimDisabled());
 
+  const uebernommeneAuswahlRef = useRef<string | null>(null);
   useEffect(() => {
-    if (auswahlId && alleNodeById[`g5_k_${auswahlId}`]) {
-      setSelectedId(`g5_k_${auswahlId}`);
+    if (!auswahlId) {
+      uebernommeneAuswahlRef.current = null;
       return;
     }
+    const zielId = `g5_k_${auswahlId}`;
+    if (uebernommeneAuswahlRef.current !== auswahlId && alleNodeById[zielId]) {
+      uebernommeneAuswahlRef.current = auswahlId;
+      setSelectedId(zielId);
+    }
+  }, [auswahlId, alleNodeById]);
+
+  useEffect(() => {
     if (!selectedId || !alleNodeById[selectedId]) {
       setSelectedId(standardAuswahl);
     }
-  }, [auswahlId, alleNodeById, selectedId, standardAuswahl]);
+  }, [alleNodeById, selectedId, standardAuswahl]);
 
   const neusterAbschlussId = echteAbschluesse.find((a) => a.status !== "weg")?.id;
   useEffect(() => {

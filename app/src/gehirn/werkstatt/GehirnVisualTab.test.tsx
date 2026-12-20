@@ -357,4 +357,81 @@ describe("GehirnVisualTab echte Vault- & Cortex-Daten (AT2525)", () => {
     expect(onOeffneNotiz).toHaveBeenCalledWith("N-42");
     expect(onAlleDetails).toHaveBeenCalledWith("K-MINI");
   });
+
+  it("lässt nach gesetzter auswahlId Regionen, Regeln und andere auswahlId-Wechsel frei auswählen", async () => {
+    const { gehirn, brain, chronik } = echteVaultDaten();
+    const titel = () => host.querySelector("aside .cw-c3d-inspector-title")?.textContent;
+
+    await act(async () => {
+      root.render(
+        <GehirnVisualTab
+          gehirnDaten={gehirn}
+          brainDaten={brain}
+          chronikDaten={chronik}
+          auswahlId="K-BEUG"
+        />,
+      );
+    });
+    expect(titel()).toBe("Beugungsbedingung");
+
+    const g3Btn = Array.from(host.querySelectorAll("button")).find((b) => /G3 Stil/.test(b.textContent ?? ""))!;
+    await act(async () => g3Btn.click());
+    expect(titel()).toBe("Persönliches Lernprofil");
+
+    const expBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      /Erst Skizze, dann Formel/.test(b.textContent ?? ""),
+    )!;
+    await act(async () => expBtn.click());
+    expect(titel()).toBe("Erst Skizze, dann Formel");
+    const undoBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("aside button")).find((b) =>
+      /1-Klick-Undo/.test(b.textContent ?? ""),
+    );
+    expect(undoBtn).toBeTruthy();
+
+    await act(async () => {
+      root.render(
+        <GehirnVisualTab
+          gehirnDaten={gehirn}
+          brainDaten={brain}
+          chronikDaten={chronik}
+          auswahlId="K-LAUE"
+        />,
+      );
+    });
+    expect(titel()).toBe("Laue-Gleichung");
+  });
+
+  it("übernimmt auswahlId erst, sobald der Knoten in den Daten vorhanden ist", async () => {
+    const { gehirn, brain, chronik } = echteVaultDaten();
+    const ohneBeug: GehirnAnsicht = {
+      ...gehirn,
+      knoten: gehirn.knoten.filter((k) => k.id !== "K-BEUG"),
+      kanten: [],
+    };
+    const titel = () => host.querySelector("aside .cw-c3d-inspector-title")?.textContent;
+
+    await act(async () => {
+      root.render(
+        <GehirnVisualTab
+          gehirnDaten={ohneBeug}
+          brainDaten={brain}
+          chronikDaten={chronik}
+          auswahlId="K-BEUG"
+        />,
+      );
+    });
+    expect(titel()).toBe("Laue-Gleichung");
+
+    await act(async () => {
+      root.render(
+        <GehirnVisualTab
+          gehirnDaten={gehirn}
+          brainDaten={brain}
+          chronikDaten={chronik}
+          auswahlId="K-BEUG"
+        />,
+      );
+    });
+    expect(titel()).toBe("Beugungsbedingung");
+  });
 });
