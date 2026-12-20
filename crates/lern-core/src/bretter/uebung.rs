@@ -55,10 +55,10 @@ pub struct UebungWunsch {
 }
 
 /// Maximum length kept from an optional prior-knowledge answer before exercise preparation.
-pub const MAX_VORWISSEN_ZEICHEN: usize = 2_000;
+const MAX_VORWISSEN_ZEICHEN: usize = 2_000;
 
 /// Trims and bounds optional prior-knowledge text; returns `None` when blank.
-pub fn bereinige_vorwissen(text: Option<&str>) -> Option<String> {
+fn bereinige_vorwissen(text: Option<&str>) -> Option<String> {
     let trimmed = text?.trim();
     if trimmed.is_empty() {
         return None;

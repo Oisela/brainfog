@@ -904,11 +904,51 @@ button.plan-schritt:hover {
 .lektion-ordner > .lektion-quellen {
   padding-left: var(--s4);
 }
-/* Optional prior-knowledge step before exercise preparation (VW1983). */
+/* Prior-knowledge step before theory-first exercise preparation (VW1983). */
+.dialog.lektion-fenster:has(.uebung-vorwissen) {
+  width: min(820px, calc(100vw - 2 * var(--s6)));
+}
 .uebung-vorwissen {
   display: flex;
   flex-direction: column;
   gap: var(--s2);
+}
+.uebung-vorwissen-rumpf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s4);
+}
+.uebung-vorwissen-vorschau {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.uebung-vorwissen-eingabe {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.uebung-blatt-text {
+  box-sizing: border-box;
+  max-height: 22rem;
+  overflow: auto;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  white-space: pre-wrap;
+}
+.uebung-blatt-bild {
+  display: block;
+  max-width: 100%;
+  max-height: 22rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
 }
 .uebung-vorwissen-kopf {
   display: flex;
