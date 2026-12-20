@@ -6,6 +6,7 @@ import { folgeSystemThema, ladeDarstellung, wendeDarstellungAn } from "./einstel
 import { fangeKonsolenfehler } from "./feedback/konsole";
 import { starteSpur } from "./feedback/ringpuffer";
 import { geraeteAnwenden } from "./sprache/api";
+import { detectPlatform } from "./update/release";
 import { startOk } from "./update/sicherheit";
 import "./design/schriften/schriften.css";
 import "./design/tokens.css";
@@ -24,7 +25,8 @@ const SchreibblattDetached = lazy(() =>
   import("./liveblick/LiveBlickFenster").then((m) => ({ default: m.SchreibblattDetached })),
 );
 
-// Apply the look and UI language before the first render so nothing flashes.
+// Apply the platform marker, look and UI language before the first render so nothing flashes.
+document.documentElement.dataset.platform = detectPlatform(navigator.userAgent);
 wendeDarstellungAn(ladeDarstellung());
 wendeAppSpracheAn();
 folgeSystemThema();

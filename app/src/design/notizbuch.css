@@ -303,14 +303,22 @@ h1 > .logo {
 :root:has(.startbild) .home-aufbau,
 :root:has(.startbild) .ansicht,
 :root:has(.startbild) .testvault-streifen,
-:root:has(.startbild) .shell * {
+:root:has(.startbild) .shell *,
+:root:has(.startbild) .dialog-schleier,
+:root:has(.startbild) .dialog-schleier * {
   scrollbar-width: none;
 }
 :root:has(.startbild) .hauptbereich::-webkit-scrollbar,
 :root:has(.startbild) .home-aufbau::-webkit-scrollbar,
 :root:has(.startbild) .testvault-streifen::-webkit-scrollbar,
-:root:has(.startbild) .shell *::-webkit-scrollbar {
+:root:has(.startbild) .shell *::-webkit-scrollbar,
+:root:has(.startbild) .dialog-schleier::-webkit-scrollbar,
+:root:has(.startbild) .dialog-schleier *::-webkit-scrollbar {
   display: none;
+}
+/* Also hide native GTK/WebKit resize grips on portalled dialogs while the start overlay covers the app. */
+:root:has(.startbild) .dialog {
+  resize: none;
 }
 :root:has(.startbild:not(.oeffnet)) .shell,
 :root:has(.startbild:not(.oeffnet)) .mit-baendern {
