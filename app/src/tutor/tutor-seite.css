@@ -1243,6 +1243,40 @@
     display: none;
   }
 }
+/* AT2534: at <= 960 px with an open Tutor side column, a side-by-side PDF column crushes the
+   whiteboard (~140 px) and clips .wb-kopf/.wb-werkzeuge. Open .wb-pdf as an overlay drawer below
+   .wb-kopf so the board keeps its full width (>= 360 px) and all tools stay visible, while wider
+   windows (1024/1280 px) keep the unchanged side-by-side layout. */
+@media (max-width: 960px) {
+  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen > :is(.brett-abspielen, .brett, .sf-seite) {
+    left: 0;
+    right: 0;
+  }
+  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen > .wb-kopf {
+    left: var(--s4);
+    right: var(--s4);
+  }
+  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen.pdf-rechts > .wb-rand,
+  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen > .wb-rand:not(:has(> .zettel-zu)) {
+    display: none;
+  }
+  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen > .wb-pdf {
+    z-index: calc(var(--z-leiste) + 1);
+    width: min(var(--wb-pdf), 300px);
+    max-width: calc(100% - var(--s4));
+    box-shadow: var(--schatten-menue);
+  }
+  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen:has(> .wb-kopf) > .wb-pdf {
+    top: calc(var(--s3) + var(--wb-kopf-h, calc(2 * var(--knopf-h-klein) + var(--s3) + var(--s1))) + var(--s2));
+    border-top: 1px solid var(--rule);
+  }
+  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen.pdf-rechts:has(> .wb-kopf) > .wb-pdf {
+    border-top-left-radius: var(--r-md);
+  }
+  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen.pdf-links:has(> .wb-kopf) > .wb-pdf {
+    border-top-right-radius: var(--r-md);
+  }
+}
 /* A notice of the board stands centred below the tools, never behind the head (3. 12.). */
 .tutor-whiteboard > .brett-hinweis,
 .tutor-whiteboard .brett > .brett-hinweis,
