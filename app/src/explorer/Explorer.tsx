@@ -289,6 +289,20 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   }, [offen]);
 
   const ladeNr = useRef(0);
+  const artStatus = useRef(
+    new Map<
+      string,
+      {
+        neuesteNr: number;
+        angezeigtNr: number;
+        offen: number;
+        bestaetigtNr: number;
+        bestaetigt: { art: string | null; cortex: string | null };
+      }
+    >(),
+  );
+  const offeneEinordnungen = useRef(0);
+  const offeneVaults = useRef(new Set<string>());
   const lebt = useRef(true);
 
   useEffect(() => {
@@ -654,13 +668,75 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     });
   }
 
-  /** Updates the kind of an already filed file, keeping its Cortex if still valid. */
+  function setzeDateiArt(vault: string, kennung: string, art: string | null, cortex: string | null) {
+    aktualisiereBaumLokal(vault, (alt) => {
+      const datei = alt.dateien.find((x) => x.kennung === kennung);
+      if (!datei || (datei.art === art && datei.cortex === cortex)) return alt;
+      return { ...alt, dateien: alt.dateien.map((x) => (x.kennung === kennung ? { ...x, art, cortex } : x)) };
+    });
+    setOffen((o) => (o?.vault === vault && o.datei.kennung === kennung ? { vault, datei: { ...o.datei, art, cortex } } : o));
+  }
+
+  /** Updates the kind of an already filed file optimistically and rolls back on backend error. */
   function ordneEin(vault: string, d: Datei, art: string, cortex: string | null) {
     if (art === d.art) return;
-    void tue(async () => {
-      await api.einordnen(vault, d.kennung, art, cortex);
-      setOffen((o) => (o?.vault === vault && o.datei.kennung === d.kennung ? { vault, datei: { ...o.datei, art, cortex } } : o));
-    });
+    const key = schluessel({ vault, pfad: d.kennung });
+    const bestehend = artStatus.current.get(key);
+    const status = bestehend ?? {
+      neuesteNr: 0,
+      angezeigtNr: 0,
+      offen: 0,
+      bestaetigtNr: 0,
+      bestaetigt: { art: d.art, cortex: d.cortex },
+    };
+    if (!bestehend) artStatus.current.set(key, status);
+    const nr = ++status.neuesteNr;
+    status.angezeigtNr = nr;
+    status.offen += 1;
+    offeneEinordnungen.current += 1;
+    offeneVaults.current.add(vault);
+    setAnzeigeFehler(null);
+    setzeDateiArt(vault, d.kennung, art, cortex);
+    void api
+      .einordnen(vault, d.kennung, art, cortex)
+      .then(
+        () => {
+          if (nr > status.bestaetigtNr) {
+            status.bestaetigtNr = nr;
+            status.bestaetigt = { art, cortex };
+            if (lebt.current && status.angezeigtNr < nr) {
+              status.angezeigtNr = nr;
+              setzeDateiArt(vault, d.kennung, art, cortex);
+            }
+          }
+        },
+        (e) => {
+          if (!lebt.current) return;
+          setAnzeigeFehler(String(e));
+          if (status.angezeigtNr === nr) {
+            status.angezeigtNr = status.bestaetigtNr;
+            setzeDateiArt(vault, d.kennung, status.bestaetigt.art, status.bestaetigt.cortex);
+          }
+        },
+      )
+      .finally(() => {
+        status.offen -= 1;
+        if (status.offen === 0) {
+          artStatus.current.delete(key);
+        }
+        offeneEinordnungen.current -= 1;
+        if (offeneEinordnungen.current === 0) {
+          const vaultsZumAbgleich = [...offeneVaults.current];
+          offeneVaults.current.clear();
+          if (lebt.current) {
+            if (vaultsZumAbgleich.length === 1) {
+              void aktualisiereVault(vaultsZumAbgleich[0]);
+            } else if (vaultsZumAbgleich.length > 1) {
+              void laden(true);
+            }
+          }
+        }
+      });
   }
 
   /** Where a dragged file would land: a folder of its own vault. */
