@@ -2944,6 +2944,7 @@ pub mod arten;
 pub mod bau;
 pub mod block;
 pub mod chat_formel;
+pub mod felder;
 pub mod formel;
 mod fortschreiben;
 pub mod kacheln;

@@ -347,6 +347,14 @@ impl Werkzeuge {
     }
 
     pub fn brett_lege(&self, e: &Value, w: &Wunsch) -> ToolResult {
+        // D2 (0.8.55): the four field boxes first, so the numbers 1–4 are Feld A–D.
+        let mut e = e.clone();
+        if e["vier_felder"].as_bool() == Some(true) {
+            let mut els = bretter::felder::vier_felder();
+            els.extend(liste(&e, "elemente")?.iter().cloned());
+            e["elemente"] = els.into();
+        }
+        let e = &e;
         let (ereignisse, elemente, verbindungen) = ereignisse(e)?;
         self.brett_schreiben(e, w, ereignisse, elemente, verbindungen, None, None)
     }
@@ -704,13 +712,21 @@ impl Werkzeuge {
                 ereignisse = neu;
             }
         }
-        let neue = ereignisse
+        let mut neue = ereignisse
             .iter_mut()
             .filter(|ev| ev.get("art").and_then(Value::as_str) == Some("brett_lege"))
             .filter_map(|ev| ev.get_mut("element").and_then(Value::as_object_mut))
             .collect::<Vec<_>>();
+        let lag = vorher.as_ref().map_or(&[][..], |st| &st.elemente[..]);
+        bretter::felder::in_felder(lag, &liegt, &mut neue).map_err(|f| format!("Fehler: {f}"))?;
         let neue_ref: Vec<&serde_json::Map<String, Value>> = neue.iter().map(|m| &**m).collect();
         block::pruefe_skizze(&neue_ref).map_err(|f| format!("Fehler: {f}"))?;
+        // D2 (0.8.55): a hint, the move is written anyway; a fetched tile is no drawing of his.
+        let didaktik = if erinnerung.is_none() {
+            bretter::felder::zug_hinweise(&neue_ref)
+        } else {
+            Vec::new()
+        };
         match anker {
             Some(platz) => platz::lege_am(liegt, neue, platz),
             None => platz::lege(liegt, neue),
@@ -914,6 +930,9 @@ impl Werkzeuge {
                     a["hinweis"] = "Diese Formeln stehen jetzt als Zeilen in einer Rechnung. `brett_lesen` zeigt die Kachel.".into();
                 }
             }
+        }
+        if !didaktik.is_empty() {
+            a["didaktik"] = json!(didaktik);
         }
         if let Some(b) = block {
             a["block"] = b.id.into();
