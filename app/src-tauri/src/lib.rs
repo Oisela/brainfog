@@ -770,6 +770,9 @@ pub struct FeedbackAnhang {
     pub anhaenge: Vec<String>,
     /// Voice feedback (SF1): transcript and trace, saved as `quelle: sprache`.
     pub sprache: Option<feedback::Sprachaufnahme>,
+    /// Opt-in flag: true when marked for public sharing (`extern: true` in frontmatter).
+    #[serde(rename = "extern")]
+    pub ist_extern: bool,
 }
 
 /// Base64 from the UI to bytes; a broken string only costs the picture, with a reason.
@@ -850,6 +853,7 @@ pub fn sende_feedback(
             })
             .collect(),
         sprache: anhang.sprache,
+        ist_extern: anhang.ist_extern,
     };
     match feedback::speichere(vault, &fb) {
         Ok(path) => Ok(path.display().to_string()),
@@ -3993,6 +3997,38 @@ mod tests {
         assert_eq!(k.lektion, None);
         let a: FeedbackAnhang = serde_json::from_str("{}").unwrap();
         assert_eq!(a, FeedbackAnhang::default());
+        assert!(!a.ist_extern);
+    }
+
+    #[test]
+    fn feedback_extern_flag_is_written_only_when_opted_in() {
+        let dir = tempfile::tempdir().unwrap();
+        Vault::init(dir.path()).unwrap();
+        let state = AppState::default();
+        open_vault(&state, dir.path()).unwrap();
+
+        let privat_pfad = sende_feedback(
+            &state,
+            "Privat",
+            false,
+            kontext(),
+            FeedbackAnhang::default(),
+            "1.0.0",
+        )
+        .unwrap();
+        let privat_doc = lern_core::frontmatter::read(Path::new(&privat_pfad)).unwrap();
+        assert!(!privat_doc.meta.contains_key("extern"));
+
+        let anhang: FeedbackAnhang =
+            serde_json::from_value(serde_json::json!({ "extern": true })).unwrap();
+        assert!(anhang.ist_extern);
+        let extern_pfad =
+            sende_feedback(&state, "Oeffentlich", false, kontext(), anhang, "1.0.0").unwrap();
+        let extern_doc = lern_core::frontmatter::read(Path::new(&extern_pfad)).unwrap();
+        assert_eq!(
+            extern_doc.meta.get("extern").and_then(|v| v.as_bool()),
+            Some(true)
+        );
     }
 
     #[test]

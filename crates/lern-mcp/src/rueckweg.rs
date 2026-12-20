@@ -43,6 +43,9 @@ fn feedback_json(e: &FeedbackEintrag) -> Value {
             v[key] = json!(w);
         }
     }
+    if e.ist_extern {
+        v["extern"] = json!(true);
+    }
     v
 }
 
@@ -320,6 +323,28 @@ mod tests {
             (Some("brett"), Some("abspielen"))
         );
         assert_eq!(f["text"], "Knopf zu hoch");
+    }
+
+    #[test]
+    fn extern_feedback_is_marked_in_list() {
+        let (d, w) = beispiel();
+        let extern_id = "01JD0000000000000000000002";
+        schreibe(
+            d.path(),
+            &format!("eingang/feedback/{ID}-privat.md"),
+            &feedback_text(ID),
+        );
+        schreibe(
+            d.path(),
+            &format!("eingang/feedback/{extern_id}-extern.md"),
+            &feedback_text(extern_id).replace("art: aussehen\n", "art: aussehen\nextern: true\n"),
+        );
+        let liste = json(&w.feedback_liste(false, None).unwrap());
+        let eintraege = liste["feedback"].as_array().unwrap();
+        let privat = eintraege.iter().find(|e| e["id"] == ID).unwrap();
+        let extern_e = eintraege.iter().find(|e| e["id"] == extern_id).unwrap();
+        assert!(privat.get("extern").is_none());
+        assert_eq!(extern_e["extern"], true);
     }
 
     #[test]

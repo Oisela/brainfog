@@ -765,4 +765,47 @@ describe("dialog and round button", () => {
     await act(async () => setzeAntwortenZurueck());
     localStorage.clear();
   });
+
+  it("shows no public GitHub toggle or notice while opt-in is off (default)", async () => {
+    localStorage.clear();
+    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    expect(document.querySelector('[data-testid="feedback-extern-schalter"]')).toBeNull();
+    expect(document.querySelector('[data-testid="feedback-oeffentlich-hinweis"]')).toBeNull();
+
+    const feld = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Privat");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
+    expect(vi.mocked(feedbackSenden).mock.calls[0][3]?.extern).toBeUndefined();
+  });
+
+  it("shows a clear public GitHub notice and sends extern: true only when opted in", async () => {
+    localStorage.setItem("lern.feedbackTeilen", "1");
+    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    const externSchalter = document.querySelector<HTMLButtonElement>('[data-testid="feedback-extern-schalter"] [role="switch"]')!;
+    expect(externSchalter).not.toBeNull();
+    expect(externSchalter.getAttribute("aria-checked")).toBe("false");
+    expect(document.querySelector('[data-testid="feedback-oeffentlich-hinweis"]')).toBeNull();
+
+    await act(async () => externSchalter.click());
+    expect(externSchalter.getAttribute("aria-checked")).toBe("true");
+    const hinweis = document.querySelector('[data-testid="feedback-oeffentlich-hinweis"]')!;
+    expect(hinweis).not.toBeNull();
+    expect(hinweis.textContent).toContain("öffentlich auf GitHub");
+    expect(hinweis.textContent).toContain("anonym");
+    expect(hinweis.textContent).toContain("privaten Daten");
+
+    const feld = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Oeffentliche Meldung");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
+    expect(vi.mocked(feedbackSenden).mock.calls[0][3]?.extern).toBe(true);
+    localStorage.clear();
+  });
 });

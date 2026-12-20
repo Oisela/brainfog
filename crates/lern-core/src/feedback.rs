@@ -174,6 +174,9 @@ pub struct Feedback {
     /// Voice feedback (SF1): raw transcript plus trace, written as `quelle: sprache` with the
     /// sections "Transkript" and "Spur". No AI in the app; the lead splits it when fetching.
     pub sprache: Option<Sprachaufnahme>,
+    /// Opt-in flag: true when marked for public sharing (written as `extern: true` in frontmatter).
+    /// False by default so local/private feedback stays unchanged.
+    pub ist_extern: bool,
 }
 
 /// Longest voice feedback in seconds: the app stops by itself after 30 minutes.
@@ -333,6 +336,9 @@ fn speichere_als(vault: &Vault, fb: &Feedback, id: Id) -> Result<PathBuf> {
     }
     if sprache.is_some() {
         doc.set("quelle", "sprache");
+    }
+    if fb.ist_extern {
+        doc.set("extern", true);
     }
 
     let k = &fb.kontext;
@@ -792,6 +798,10 @@ pub struct FeedbackEintrag {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub text: Option<String>,
+    /// True when marked for public sharing (`extern: true`). Absent or false means private/local.
+    #[serde(rename = "extern", skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(rename = "extern", as = "Option<bool>", optional))]
+    pub ist_extern: bool,
 }
 
 /// All feedback files in `eingang/feedback/`, newest first (by `erstellt`, then id). A missing
@@ -859,6 +869,11 @@ fn eintrag_aus(pfad: &Path) -> Option<FeedbackEintrag> {
         feature: text("feature"),
         unterpunkt: text("unterpunkt"),
         neuerung: text("neuerung"),
+        ist_extern: doc
+            .meta
+            .get("extern")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 
@@ -2496,5 +2511,65 @@ mod tests {
             uebrig.is_empty(),
             "no unignored images may remain on disk after sichere_ignore fails"
         );
+    }
+
+    #[test]
+    fn extern_flag_defaults_to_false_and_separates_public_from_private() {
+        let (_d, v) = vault();
+        let privat_pfad = speichere(&v, &fb("Nur lokal")).unwrap();
+        let privat_doc = frontmatter::read(&privat_pfad).unwrap();
+        assert!(!privat_doc.meta.contains_key("extern"));
+
+        let mut oeffentlich = fb("Fuer GitHub");
+        oeffentlich.ist_extern = true;
+        let extern_pfad = speichere(&v, &oeffentlich).unwrap();
+        let extern_doc = frontmatter::read(&extern_pfad).unwrap();
+        assert_eq!(
+            extern_doc.meta.get("extern").and_then(Value::as_bool),
+            Some(true)
+        );
+
+        let liste = feedback_liste(&v).unwrap();
+        let e_privat = liste.iter().find(|e| e.titel == "Nur lokal").unwrap();
+        let e_extern = liste.iter().find(|e| e.titel == "Fuer GitHub").unwrap();
+        assert!(!e_privat.ist_extern);
+        assert!(e_extern.ist_extern);
+
+        // JSON omits `extern` for private entries and keeps `extern: true` for public ones.
+        let privat_json = serde_json::to_value(e_privat).unwrap();
+        assert!(privat_json.get("extern").is_none());
+        let extern_json = serde_json::to_value(e_extern).unwrap();
+        assert_eq!(
+            extern_json
+                .get("extern")
+                .and_then(serde_json::Value::as_bool),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn feedback_liste_reads_old_markdown_without_extern_as_private() {
+        let (_d, v) = vault();
+        schreibe_md(
+            &v,
+            "01JD0000000000000000000010-alt.md",
+            "---\nid: 01JD0000000000000000000010\ntyp: feedback\nschema: 1\ntitel: Alt ohne extern\n---\nText\n",
+        );
+        schreibe_md(
+            &v,
+            "01JD0000000000000000000011-ext.md",
+            "---\nid: 01JD0000000000000000000011\ntyp: feedback\nschema: 1\ntitel: Mit extern\nextern: true\nquelle: sprache\n---\nText\n",
+        );
+        let liste = feedback_liste(&v).unwrap();
+        let alt = liste
+            .iter()
+            .find(|e| e.id == "01JD0000000000000000000010")
+            .unwrap();
+        let ext = liste
+            .iter()
+            .find(|e| e.id == "01JD0000000000000000000011")
+            .unwrap();
+        assert!(!alt.ist_extern);
+        assert!(ext.ist_extern);
     }
 }
