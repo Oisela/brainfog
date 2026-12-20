@@ -71,6 +71,39 @@ export function stichwortAnkerAus(fragen: EinstufungsFrage[]): string[] {
   return out;
 }
 
+export const SKIZZE_BILD_TYPEN = ["image/png", "image/jpeg", "image/webp"] as const;
+/** Matches `lern_core::bruecke::MAX_BILD` (2 MiB). */
+export const SKIZZE_BILD_MAX_BYTES = 2 * 1024 * 1024;
+const SKIZZE_BILD_ENDUNG = /\.(png|jpe?g|webp)$/i;
+
+/** Validates file type (falls back to extension when the picker omits MIME) and byte limit. */
+export function pruefeSkizzeBild(datei: Pick<File, "name" | "type" | "size">): string | null {
+  const typOk = datei.type
+    ? (SKIZZE_BILD_TYPEN as readonly string[]).includes(datei.type.toLowerCase())
+    : SKIZZE_BILD_ENDUNG.test(datei.name);
+  if (!typOk) return "Nur PNG, JPEG oder WebP sind erlaubt.";
+  if (datei.size <= 0) return "Die Bilddatei ist leer.";
+  if (datei.size > SKIZZE_BILD_MAX_BYTES) return "Das Bild ist zu groß (höchstens 2 MB).";
+  return null;
+}
+
+export function leseSkizzeBildBase64(datei: File): Promise<string> {
+  return new Promise((fertig, fehler) => {
+    const leser = new FileReader();
+    leser.onload = () => {
+      const ergebnis = typeof leser.result === "string" ? leser.result : "";
+      const komma = ergebnis.indexOf(",");
+      if (komma < 0) {
+        fehler(new Error("Bild nicht lesbar."));
+        return;
+      }
+      fertig(ergebnis.slice(komma + 1));
+    };
+    leser.onerror = () => fehler(new Error("Bild nicht lesbar."));
+    leser.readAsDataURL(datei);
+  });
+}
+
 function skizzeFeld(skizze?: string): { skizze: string } | object {
   const sauber = skizze?.trim();
   return sauber ? { skizze: sauber } : {};
@@ -97,6 +130,8 @@ export const messenApi = {
     }),
   feynmanAbgeben: (id: string, thema: string, erklaerung: string, pruefung: FeynmanPruefung, skizze?: string) =>
     invoke<MessErgebnis>("tutor_messen_feynman_abgeben", { id, thema, erklaerung, pruefung, ...skizzeFeld(skizze) }),
+  handschriftErkennen: (titel: string, bild: string) =>
+    invoke<string>("handschrift_erkennen", { titel, bild }),
 };
 
 /** Questions of one run waiting for him: `key` of its window, `id` of the run in the core's log. */

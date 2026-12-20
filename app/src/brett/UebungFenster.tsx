@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { bytesZuBase64 } from "../api";
+import { explorerApi } from "../explorer/api";
+import { Vorschau } from "./Kapitelwahl";
+import { Text } from "./karten";
 import { lektionApi, lektionFenster, type LektionVorbereitet, type LektionWo } from "./lektion";
 import { alleDateien, art, geplant, name, Schritt, useVorbereiten, Wahl } from "./LektionFenster";
 import { ProbeLaeufer } from "./kacheln/Erklaer";
@@ -10,6 +14,7 @@ import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { hashFuer } from "../einstellungen/seiten";
 import { useNavigation } from "../layout/navigation";
+import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
 import type { LektionQuelle } from "../../../typen/LektionQuelle";
 import type { UebungWunsch } from "../../../typen/UebungWunsch";
@@ -66,6 +71,98 @@ function Weg({ modus }: { modus: "blatt" | "kette" }) {
 const anzahl = (n: number) => (n === 1 ? "1 Aufgabe" : `${n} Aufgaben`);
 const istUebungsdatei = (q: LektionQuelle) => q.dateiart === "uebungsblatt" || q.dateiart === "altpruefung";
 const istKeinBlatt = (q: LektionQuelle | undefined) => !!q?.dateiart && !istUebungsdatei(q);
+const MAX_VORSCHAU_ZEICHEN = 4000;
+const BLATT_VORSCHAU_BREITE = 400;
+
+const bildMime = (pfad: string) => {
+  const ext = pfad.toLowerCase().split(".").pop();
+  return ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/png";
+};
+
+type VorschauInhalt =
+  | { art: "laedt" }
+  | { art: "pdf"; quelle: string; seiten: number }
+  | { art: "text"; text: string }
+  | { art: "bild"; url: string }
+  | { art: "fehler"; grund: string };
+
+/** Looks up the chosen file across configured Datei-Vaults for note and image previews. */
+async function findeVaultDatei(datei: string, pfad: string): Promise<{ vault: string; kennung: string } | null> {
+  const vaults = (await explorerApi.vaults()).filter((v) => v.pfad);
+  for (const v of vaults) {
+    const baum = await explorerApi.baum(v.id);
+    const fund = baum.dateien.find((d) => d.kennung === datei || d.pfad === pfad);
+    if (fund) return { vault: v.id, kennung: fund.kennung };
+  }
+  return null;
+}
+
+/** Shows the actual exercise sheet page, note text, or image inside the prior-knowledge step (VW1983). */
+function BlattVorschau({ datei, pfad }: { datei: string; pfad: string }) {
+  const [inhalt, setInhalt] = useState<VorschauInhalt>({ art: "laedt" });
+  useEffect(() => {
+    let aus = false;
+    setInhalt({ art: "laedt" });
+    (async () => {
+      if (/\.pdf$/i.test(pfad)) {
+        const g = await lektionApi.gliederung(datei);
+        if (aus) return;
+        setInhalt(
+          g && g.seiten > 0
+            ? { art: "pdf", quelle: g.quelle, seiten: g.seiten }
+            : { art: "fehler", grund: "Vorschau des Blatts konnte nicht geladen werden." },
+        );
+        return;
+      }
+      const fund = await findeVaultDatei(datei, pfad);
+      if (aus) return;
+      if (!fund) {
+        setInhalt({ art: "fehler", grund: "Vorschau des Blatts konnte nicht geladen werden." });
+        return;
+      }
+      if (/\.(png|jpe?g|webp)$/i.test(pfad)) {
+        const daten = await explorerApi.lesen(fund.vault, fund.kennung);
+        if (aus) return;
+        setInhalt({ art: "bild", url: `data:${bildMime(pfad)};base64,${bytesZuBase64(new Uint8Array(daten))}` });
+        return;
+      }
+      const text = await explorerApi.textLesen(fund.vault, fund.kennung);
+      if (aus) return;
+      if (!text.trim()) {
+        setInhalt({ art: "fehler", grund: "Die Datei enthält keinen lesbaren Text." });
+        return;
+      }
+      const zeichen = [...text];
+      const auszug = zeichen.length > MAX_VORSCHAU_ZEICHEN ? `${zeichen.slice(0, MAX_VORSCHAU_ZEICHEN).join("")}\n…` : text;
+      setInhalt({ art: "text", text: auszug });
+    })().catch(() => {
+      if (!aus) setInhalt({ art: "fehler", grund: "Vorschau des Blatts konnte nicht geladen werden." });
+    });
+    return () => {
+      aus = true;
+    };
+  }, [datei, pfad]);
+
+  if (inhalt.art === "laedt") return <p className="gedaempft uebung-vorwissen-hinweis">Blatt wird geladen …</p>;
+  if (inhalt.art === "fehler") return <p className="gedaempft uebung-vorwissen-hinweis" role="status">{inhalt.grund}</p>;
+  if (inhalt.art === "pdf") {
+    return (
+      <Vorschau
+        quelle={inhalt.quelle}
+        seiten={inhalt.seiten}
+        ab={1}
+        breite={BLATT_VORSCHAU_BREITE}
+        onFehler={() => setInhalt({ art: "fehler", grund: "Vorschau des Blatts konnte nicht geladen werden." })}
+      />
+    );
+  }
+  if (inhalt.art === "bild") return <img className="uebung-blatt-bild" src={inhalt.url} alt={`Vorschau von ${name(pfad)}`} />;
+  return (
+    <div className="uebung-blatt-text" aria-label={`Vorschau von ${name(pfad)}`}>
+      <Text text={inhalt.text} />
+    </div>
+  );
+}
 
 /** "1, 3", "1 und 3" or "9.1, 9.2" (sheet.task) → [1, 3] / [1, 2]: the numbers of the tasks on the sheet. */
 export const nummern = (text: string): number[] => [
@@ -107,6 +204,9 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [ordnerBaum, setOrdnerBaum] = useState(false);
   const [diese, setDiese] = useState(wiederWunsch?.aufgaben?.length ? wiederWunsch.aufgaben.join(", ") : (wo.aufgabe ?? ""));
   const [theorie, setTheorie] = useState(wiederWunsch?.theorie_zuerst ?? wo.theorie ?? false);
+  const [vorwissenText, setVorwissenText] = useState(wiederWunsch?.vorwissen ?? "");
+  const [imVorwissen, setImVorwissen] = useState(false);
+  const vorwissenRef = useRef<HTMLTextAreaElement>(null);
   const [selbst, setSelbst] = useState(wiederWunsch?.selbst ?? true);
   const still = useStillerModus();
   const [schreibort, setSchreibort] = useState<"papier" | "app">(() =>
@@ -223,8 +323,12 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   // Template (8. 12.): one field only, empty means all.
   const aufgaben = !erzeugen && diese.trim() ? nummern(diese) : [];
   const gueltig = blatt && blattName && (!keinBlatt || erzeugen) && (erzeugen || !diese.trim() || aufgaben.length > 0);
-  const wunsch: UebungWunsch | null = gueltig
+  const vorwissen = theorie ? vorwissenText.trim() : "";
+  const basisWunsch: UebungWunsch | null = gueltig
     ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst, ...(erzeugen ? { erzeugen: true } : {}) }
+    : null;
+  const wunsch: UebungWunsch | null = basisWunsch
+    ? { ...basisWunsch, ...(vorwissen ? { vorwissen } : {}) }
     : null;
 
   const liest = lauf?.art === "liest" || lauf?.art === "go";
@@ -245,7 +349,22 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       : lauf?.art === "liest"
         ? // MN1: while it runs, the button says it may go into the background.
           { text: "Minimieren", aus: false, tu: ablegen }
-        : { text: theorieFehler ? "Theorie erneut bauen" : fehler ? "Neu versuchen" : "Los", aus: liest || !wunschLos, tu: () => void los(wunschLos!) };
+        : !lauf && imVorwissen
+          ? {
+              text: "Los",
+              aus: !wunsch,
+              tu: () => {
+                setImVorwissen(false);
+                void los(wunsch!);
+              },
+            }
+          : !lauf && !fehler && theorie
+            ? {
+                text: "Weiter",
+                aus: !wunsch,
+                tu: () => setImVorwissen(true),
+              }
+            : { text: theorieFehler ? "Theorie erneut bauen" : fehler ? "Neu versuchen" : "Los", aus: liest || !wunschLos, tu: () => void los(wunschLos!) };
 
   // NO2: ready, the header's „Los“ does what Go here does.
   const losImKopf = lauf?.art === "bereit" && !hatSchrittFehler ? haupt.tu : null;
@@ -260,11 +379,13 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
     lektionFenster.setzeModellWechsel(schluessel, hatFehler ? () => { abbrechen(); setFehler(null); lektionFenster.setzeKlein(false, schluessel); } : null);
   });
 
+  const aufgabenText = erzeugen ? "Aufgaben erzeugen" : aufgaben.length ? `Aufgabe ${aufgaben.join(", ")}` : "alle Aufgaben";
+  const auswahlText = [blattName ? name(blattName.pfad) : "", aufgabenText].filter(Boolean).join(" · ");
   const zusammen = [
-    blattName ? name(blattName.pfad) : "",
-    erzeugen ? "Aufgaben erzeugen" : aufgaben.length ? `Aufgabe ${aufgaben.join(", ")}` : "alle Aufgaben",
+    auswahlText,
     DAVOR[theorie ? 1 : 0][1],
     RECHNEN[selbst ? 0 : 1][1],
+    wunschLos?.vorwissen ? "Vorwissen angegeben" : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -299,7 +420,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
           <button type="button" aria-pressed={modus === "blatt"} disabled={liest || startetKette} onClick={() => setModus("blatt")}>
             Blatt rechnen
           </button>
-          <button type="button" aria-pressed={modus === "kette"} disabled={liest || startetKette} onClick={() => setModus("kette")}>
+          <button type="button" aria-pressed={modus === "kette"} disabled={liest || startetKette} onClick={() => { setImVorwissen(false); setModus("kette"); }}>
             Thema mit Karten
           </button>
         </div>
@@ -370,7 +491,44 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
         <>
       <div className="lektion-rumpf">
         <div className="lektion-seite">
-          {!lauf ? (
+          {!lauf && imVorwissen ? (
+            <div className="uebung-vorwissen" role="region" aria-label="Vorwissen-Zwischenschritt">
+              <div className="uebung-gewaehlt" aria-label="Ausgewählt">
+                <p className="lektion-titel">Aufgabe kurz im Blick</p>
+                <p className="uebung-gewaehlt-name" title={blattName?.pfad ?? blatt ?? undefined}>
+                  {auswahlText || blatt}
+                </p>
+              </div>
+              <div className="uebung-vorwissen-rumpf">
+                <div className="uebung-vorwissen-vorschau">
+                  {blatt && blattName && <BlattVorschau datei={blatt} pfad={blattName.pfad} />}
+                </div>
+                <div className="uebung-vorwissen-eingabe">
+                  <div className="uebung-vorwissen-kopf">
+                    <label className="lektion-titel" htmlFor="uebung-vorwissen-text">
+                      Was kennst du schon — und was ist noch unklar?
+                    </label>
+                    <FeldDiktat feld={vorwissenRef} wert={vorwissenText} onWert={setVorwissenText} deaktiviert={liest} />
+                  </div>
+                  <p className="gedaempft uebung-vorwissen-hinweis">
+                    Frei sprechen oder kurz schreiben — der Tutor richtet die Theorie-Vorbereitung danach aus.
+                  </p>
+                  <textarea
+                    id="uebung-vorwissen-text"
+                    ref={vorwissenRef}
+                    className="uebung-vorwissen-feld"
+                    rows={4}
+                    aria-label="Dein Vorwissen"
+                    placeholder="z. B. Gaußsches Gesetz sitzt, Potential ist noch unklar …"
+                    value={vorwissenText}
+                    onChange={(e) => setVorwissenText(e.target.value)}
+                    maxLength={2000}
+                    autoFocus
+                  />
+                </div>
+              </div>
+            </div>
+          ) : !lauf ? (
             <>
               {/* 7. 12.: first what is chosen, plain; changing it is optional and comes below. */}
               {blatt && (
@@ -654,8 +812,26 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
         </div>
       </div>
       <footer className="lektion-fuss">
+        {!lauf && imVorwissen && (
+          <>
+            <button type="button" className="lektion-abbrechen" onClick={() => setImVorwissen(false)}>
+              Zurück
+            </button>
+            <button
+              type="button"
+              disabled={!basisWunsch}
+              onClick={() => {
+                setImVorwissen(false);
+                setVorwissenText("");
+                void los(basisWunsch!);
+              }}
+            >
+              Überspringen
+            </button>
+          </>
+        )}
         {/* The cross only puts the window away while he prepares; this stops or dismisses it. */}
-        {(lauf || fehler) && (
+        {(lauf || (fehler && !imVorwissen)) && (
           <button type="button" className="lektion-abbrechen" disabled={lauf?.art === "go"} onClick={lauf?.art === "liest" ? abbrechen : zu}>
             Abbrechen
           </button>

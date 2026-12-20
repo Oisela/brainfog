@@ -1,5 +1,5 @@
 import { istAltGr, type Taste } from "../layout/tastatur";
-import type { Karte, SitzungsWirkung } from "./api";
+import type { KalibrierungsSpiegel, Karte, Rueckseitenpunkt, SitzungsWirkung } from "./api";
 
 /** A card rated „Wusste ich nicht“ comes back this often within a round, then it waits for the next one. */
 export const MAX_RUECKKEHR = 2;
@@ -108,4 +108,32 @@ export function rundeZahlen(w: SitzungsWirkung): { zahlen: string; hakte: string
 /** The one sentence after a round: an effect, never „gelernt“, no score. */
 export function wirkungSatz(w: SitzungsWirkung): string {
   return w.haelt_tage <= 1 ? "Das hält bis morgen." : `Das hält jetzt rund ${dauer(w.haelt_tage)}.`;
+}
+
+/** Calibration mirror sentence comparing self-graded cards against completed mock exams; `null` while data is insufficient. */
+export function kalibrierungSatz(s: KalibrierungsSpiegel): string | null {
+  if (s.einordnung === "zu_wenig_daten") return null;
+  const selbst = Math.round(s.selbst_quote * 100);
+  const pruefung = Math.round(s.pruefung_quote * 100);
+  const proben = s.pruefungen === 1 ? "1 Probeprüfung" : `${s.pruefungen} Probeprüfungen`;
+  const daten = `(${selbst} % vs. ${pruefung} %, ${s.reviews} Bewertungen · ${proben})`;
+  if (s.einordnung === "ueberschaetzt") {
+    return `Kalibrierung: Du schätzt dich bei Karten höher ein als in Probeprüfungen ${daten}.`;
+  }
+  if (s.einordnung === "unterschaetzt") {
+    return `Kalibrierung: In Probeprüfungen warst du stärker als bei deinen Karten ${daten}.`;
+  }
+  return `Kalibrierung: Deine Selbstbewertung passt zu den Probeprüfungen ${daten}.`;
+}
+
+/** Back-side checkpoints are only shown when at least two exist; fewer leave the view unchanged. */
+export function kartenPruefpunkte(k: Karte): Rueckseitenpunkt[] {
+  return k.pruefpunkte && k.pruefpunkte.length >= 2 ? k.pruefpunkte : [];
+}
+
+/** Maps a core grade (`1..=4`) onto the three existing UI rating buttons (`1..=3`). */
+export function vorschlagNote(note: number | null | undefined): 1 | 2 | 3 | null {
+  if (note === 1 || note === 2 || note === 3) return note;
+  if (note === 4) return 3;
+  return null;
 }

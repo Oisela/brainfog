@@ -2,6 +2,7 @@
 import type { BildVerdeckung } from "./BildVerdeckung";
 import type { KartenArt } from "./KartenArt";
 import type { KartenOption } from "./KartenOption";
+import type { Rueckseitenpunkt } from "./Rueckseitenpunkt";
 
 /**
  * A card as the app shows it. Texts are Markdown with `$…$`.
@@ -51,4 +52,8 @@ eintippen: boolean,
 /**
  * Fields hidden on a picture (`bild_verdeckung`); only a valid one, else left out.
  */
-bild_verdeckung?: BildVerdeckung, };
+bild_verdeckung?: BildVerdeckung, 
+/**
+ * Checkpoints (idea-units) parsed from the back text when at least two exist.
+ */
+pruefpunkte?: Array<Rueckseitenpunkt>, };

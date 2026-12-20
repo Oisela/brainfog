@@ -1,6 +1,7 @@
 import { createContext, Fragment, lazy, memo, Suspense, useContext, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { formelTeile, type Vertrauen } from "../markdown/render";
 import { gesetzt, innen } from "./formel/umformung";
+import { FormelNavigation } from "./formel/FormelNavigation";
 import { Herkunft } from "./formel/Herkunft";
 import type { BrettElement } from "../../../typen/BrettElement";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -213,11 +214,12 @@ export const RahmenKontext = createContext<ReadonlyMap<string, string>>(new Map(
  * `formel` and `zeile.formel` are exactly one `$…$`; anything else shows as plain text. What KaTeX
  * cannot set never shows as an error (0.6): the formula engine checks it first.
  */
-function Formel({ quelle, vertrauen }: { quelle: string; vertrauen: Vertrauen }) {
+function Formel({ quelle, vertrauen, mitNavigation }: { quelle: string; vertrauen: Vertrauen; mitNavigation?: boolean }) {
   const tex = innen(quelle);
   if (tex === null) return <>{quelle}</>;
   const html = gesetzt("\\displaystyle " + tex, vertrauen);
   if (html === null) return <span className="brett-formel-kaputt">Diese Formel lässt sich nicht setzen.</span>;
+  if (mitNavigation) return <FormelNavigation tex={tex} html={html} vertrauen={vertrauen} />;
   return <span dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
@@ -264,7 +266,7 @@ export const KARTEN: Karten = {
           // FG1: formulas explained together, one row each; `data-zeile` lets pointers find a row.
           el.zeilen.map((z, i) => (
             <div key={i} className="brett-formelzeile" data-zeile={i}>
-              <Formel quelle={z.formel} vertrauen="keins" />
+              <Formel quelle={z.formel} vertrauen="keins" mitNavigation />
               {z.text && (
                 <span className="brett-warum">
                   <Text text={z.text} />
@@ -275,7 +277,7 @@ export const KARTEN: Karten = {
           ))
         ) : (
           <>
-            <Formel quelle={el.formel ?? ""} vertrauen="keins" />
+            <Formel quelle={el.formel ?? ""} vertrauen="keins" mitNavigation />
             <Herkunft kachel={el.id} herkunft={el.herkunft} marke={el.marke} />
           </>
         )}

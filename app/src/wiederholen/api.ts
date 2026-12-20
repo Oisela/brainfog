@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BildVerdeckung } from "../../../typen/BildVerdeckung";
 import type { Getippt } from "../../../typen/Getippt";
+import type { KalibrierungEinordnung } from "../../../typen/KalibrierungEinordnung";
+import type { KalibrierungsSpiegel } from "../../../typen/KalibrierungsSpiegel";
 import type { Karte } from "../../../typen/Karte";
 import type { KarteGespeichert } from "../../../typen/KarteGespeichert";
 import type { KartenEntwurf } from "../../../typen/KartenEntwurf";
@@ -8,6 +10,7 @@ import type { KartenFeld } from "../../../typen/KartenFeld";
 import type { KartenOption } from "../../../typen/KartenOption";
 import type { KartenZeile } from "../../../typen/KartenZeile";
 import type { McErgebnis } from "../../../typen/McErgebnis";
+import type { Rueckseitenpunkt } from "../../../typen/Rueckseitenpunkt";
 import type { SitzungsWirkung } from "../../../typen/SitzungsWirkung";
 import type { VerdeckFeld } from "../../../typen/VerdeckFeld";
 import type { Wiederholen } from "../../../typen/Wiederholen";
@@ -15,6 +18,8 @@ import type { Wiederholen } from "../../../typen/Wiederholen";
 export type {
   BildVerdeckung,
   Getippt,
+  KalibrierungEinordnung,
+  KalibrierungsSpiegel,
   Karte,
   KarteGespeichert,
   KartenEntwurf,
@@ -22,6 +27,7 @@ export type {
   KartenOption,
   KartenZeile,
   McErgebnis,
+  Rueckseitenpunkt,
   SitzungsWirkung,
   VerdeckFeld,
   Wiederholen,
@@ -60,6 +66,10 @@ export interface WiederholenApi {
     stand: string,
     bildVerdeckung: BildVerdeckung | null,
   ): Promise<KarteGespeichert>;
+  /** Calibration mirror: self-graded cards vs. completed mock-exam scores (`FL5A`). */
+  kalibrierung?(): Promise<KalibrierungsSpiegel>;
+  /** Calm 1..=3 grade suggestion derived from checked back-side checkpoints (`FL5B`). */
+  notenvorschlag?(punkte: Rueckseitenpunkt[]): Promise<number | null>;
 }
 
 /** All cards of a subject, locked ones too. Reading them frees nothing. */
@@ -90,4 +100,6 @@ export const tauriWiederholenApi: WiederholenApi = {
   speichern: (karte, stand, felder) => invoke<KarteGespeichert>("karte_speichern", { karte, stand, felder }),
   bildVerdeckungSpeichern: (karte, stand, bildVerdeckung) =>
     invoke<KarteGespeichert>("karte_bild_verdeckung_speichern", { karte, stand, bildVerdeckung }),
+  kalibrierung: () => invoke<KalibrierungsSpiegel>("karten_kalibrierung"),
+  notenvorschlag: (punkte) => invoke<number | null>("karte_notenvorschlag", { punkte }),
 };

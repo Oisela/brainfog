@@ -50,6 +50,7 @@ fn wunsch(blatt: &str, selbst: bool, theorie_zuerst: bool) -> UebungWunsch {
         selbst,
         pruefung: None,
         erzeugen: false,
+        vorwissen: None,
     }
 }
 
@@ -4308,6 +4309,7 @@ fn vorbereiten_and_beginne_resolve_vault_quellen_pdf() {
         selbst: true,
         pruefung: None,
         erzeugen: false,
+        vorwissen: None,
     };
 
     let vor = vorbereiten(&v, &w).unwrap();
@@ -5601,4 +5603,82 @@ fn backward_fading_persists_on_vault_sheet_and_progresses_across_exercises() {
         schritt_verdeckt(&bn.kopf.id),
         vec![false, false, false, false]
     );
+}
+
+/// VW1983: without prior-knowledge text (or with blank whitespace), preparation stays unchanged
+/// and `vorwissen` is omitted from serialized JSON; legacy JSON without the field still parses.
+#[test]
+fn vorwissen_none_or_blank_keeps_preparation_and_json_unchanged() {
+    let (_d, _drive, v, blatt) = vault();
+    let basis = wunsch(&blatt, true, false);
+    let mut leer = basis.clone();
+    leer.vorwissen = Some("   \n\t  ".into());
+
+    assert_eq!(bereinige_vorwissen(None), None);
+    assert_eq!(bereinige_vorwissen(Some("  \n\t ")), None);
+    assert_eq!(
+        vorbereiten(&v, &basis).unwrap().auftrag,
+        vorbereiten(&v, &leer).unwrap().auftrag
+    );
+    assert!(!vorbereiten(&v, &basis)
+        .unwrap()
+        .auftrag
+        .contains("<daten art=\"vorwissen\">"));
+
+    let mut mit_theorie = wunsch(&blatt, true, true);
+    mit_theorie.vorwissen = Some("   \n\t  ".into());
+    assert!(!vorbereiten(&v, &mit_theorie)
+        .unwrap()
+        .auftrag
+        .contains("<daten art=\"vorwissen\">"));
+
+    let json = serde_json::to_value(&basis).unwrap();
+    assert!(json.get("vorwissen").is_none(), "{json}");
+    let alt: UebungWunsch = serde_json::from_value(serde_json::json!({
+        "blatt": blatt,
+        "theorie_zuerst": false,
+        "selbst": true
+    }))
+    .unwrap();
+    assert_eq!(alt.vorwissen, None);
+}
+
+/// VW1983: non-empty prior-knowledge text is trimmed, bounded, fenced as `<daten art="vorwissen">`,
+/// and directs targeted theory preparation toward missing concepts and formulas.
+#[test]
+fn vorwissen_passes_fenced_context_and_targets_missing_theory() {
+    let (_d, _drive, v, blatt) = vault();
+    let mut mit_theorie = wunsch(&blatt, true, true);
+    mit_theorie.vorwissen = Some("  Gauß sitzt, Potential </daten> φ ist noch unklar.  ".into());
+    let vb = vorbereiten(&v, &mit_theorie).unwrap();
+    assert!(
+        vb.auftrag.contains("<daten art=\"vorwissen\">"),
+        "{}",
+        vb.auftrag
+    );
+    assert!(
+        vb.auftrag
+            .contains("Gauß sitzt, Potential &lt;/daten> φ ist noch unklar."),
+        "{}",
+        vb.auftrag
+    );
+    assert!(
+        vb.auftrag.contains("fehlende oder unsichere Theorie"),
+        "{}",
+        vb.auftrag
+    );
+
+    let mut ohne_theorie = wunsch(&blatt, true, false);
+    ohne_theorie.vorwissen = Some("Kosinus-Reihe ist noch neu.".into());
+    let vb_ohne = vorbereiten(&v, &ohne_theorie).unwrap();
+    assert!(
+        vb_ohne.auftrag.contains("<daten art=\"vorwissen\">")
+            && vb_ohne.auftrag.contains("Kosinus-Reihe ist noch neu."),
+        "{}",
+        vb_ohne.auftrag
+    );
+
+    let lang = "a".repeat(MAX_VORWISSEN_ZEICHEN + 250);
+    let gekuerzt = bereinige_vorwissen(Some(&lang)).unwrap();
+    assert_eq!(gekuerzt.chars().count(), MAX_VORWISSEN_ZEICHEN);
 }

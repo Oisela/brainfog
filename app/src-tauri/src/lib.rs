@@ -92,6 +92,7 @@ mod einblick;
 mod eingang;
 mod einsortieren;
 mod fach_pruefung;
+mod formel;
 mod nachrichten;
 mod neu;
 mod podcast;
@@ -2167,6 +2168,7 @@ pub fn run() {
             ab_training::physik_benchmark_laden,
             ab_training::physik_benchmark_laufen,
             abschliessen::brett_aufraeumen,
+            abschliessen::handschrift_erkennen,
             abschliessen::brett_alte_anordnung,
             abschliessen::brett_mindmap,
             abschliessen::abschluss_vorschlag,
@@ -2542,6 +2544,7 @@ pub fn run() {
             live::stimme_vorladen,
             lesespur::geschaetzte_dauer_ms,
             lesespur::lesespur_berechnen,
+            formel::formel_teilstuecke,
             live::stimmen_liste,
             meine_feedbacks::feedback_liste,
             meine_feedbacks::feedback_bilder_sync_an,
@@ -2680,6 +2683,8 @@ pub fn run() {
             wiederholen::karte_speichern,
             wiederholen::karte_bild_verdeckung_speichern,
             wiederholen::karten_liste,
+            wiederholen::karten_kalibrierung,
+            wiederholen::karte_notenvorschlag,
             fach_pruefung::taschenrechner_setzen,
             fach_pruefung::uebung_zweck_setzen,
             fach_pruefung::notation_setzen,

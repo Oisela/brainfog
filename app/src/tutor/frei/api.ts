@@ -6,8 +6,9 @@ import type { KlickKarte } from "../../../../typen/KlickKarte";
 import type { Modellmeldung, PanelStand } from "../typen";
 import { einrichten } from "../verbindungen";
 import { stueckOderVorschau, type Vorschau } from "../../brett/vorschau";
+import { mitUebungLiveBlick, type UebungLiveBlickKontext } from "../../liveblick/uebungBruecke";
 
-export type { BlattVorschau, BlattWahl, KlickKarte };
+export type { BlattVorschau, BlattWahl, KlickKarte, UebungLiveBlickKontext };
 
 /** Mirrors `lern_mcp::tutor::Vorhaben`: a write that waits for a click. */
 export interface Vorhaben {
@@ -54,6 +55,8 @@ export interface FreiKontext {
   vorlesen_an?: boolean;
   /** Active flashcard in "Wiederholen" (`null`/`undefined` outside or when cleared). */
   karte?: OffeneKarte | null;
+  /** Active exercise bound to a running Live-Blick session (0.9, SW1889). */
+  uebung_liveblick?: UebungLiveBlickKontext | null;
 }
 
 /** Card currently shown in "Wiederholen", forwarded only while that view is active. */
@@ -98,6 +101,10 @@ function mitOffenerKarte(kontext: FreiKontext): FreiKontext {
     return kontext;
   }
   return { ...kontext, karte: karteOffen };
+}
+
+function mitLaufendemKontext(kontext: FreiKontext): FreiKontext {
+  return mitUebungLiveBlick(mitOffenerKarte(kontext));
 }
 
 export interface FreiErgebnis {
@@ -162,7 +169,7 @@ export const tauriFreiApi: FreiApi = {
   frage: (frage, kontext, stueck, bilder) => {
     const kanal = new Channel<{ text: string; vorschau?: Vorschau }>();
     kanal.onmessage = (m) => stueckOderVorschau(m, stueck);
-    const args: Record<string, unknown> = { frage, kontext: mitOffenerKarte(kontext), kanal };
+    const args: Record<string, unknown> = { frage, kontext: mitLaufendemKontext(kontext), kanal };
     if (bilder && bilder.length > 0) args.bilder = bilder;
     return invoke<FreiErgebnis>("tutor_frei_frage", args);
   },
@@ -170,7 +177,7 @@ export const tauriFreiApi: FreiApi = {
   vorbereiten: (id, frage, kontext) =>
     invoke<FreiErgebnis>("tutor_frei_vorbereiten", {
       frage,
-      kontext: mitOffenerKarte(kontext),
+      kontext: mitLaufendemKontext(kontext),
       kanal: new Channel(),
       vorbereitung: id,
     }),

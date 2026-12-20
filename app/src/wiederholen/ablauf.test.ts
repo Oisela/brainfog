@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Taste } from "../layout/tastatur";
-import { MAX_RUECKKEHR, nachNote, neueRunde, rundenTaste, waehle, wirkungSatz, type Phase } from "./ablauf";
+import {
+  kalibrierungSatz,
+  kartenPruefpunkte,
+  MAX_RUECKKEHR,
+  nachNote,
+  neueRunde,
+  rundenTaste,
+  vorschlagNote,
+  waehle,
+  wirkungSatz,
+  type Phase,
+} from "./ablauf";
 import type { Karte } from "./api";
 
 function karte(id: string, mc = false): Karte {
@@ -126,5 +137,86 @@ describe("wirkungSatz", () => {
     expect(satz(21)).toBe("Das hält jetzt rund 3 Wochen.");
     expect(satz(30)).toBe("Das hält jetzt rund einen Monat.");
     expect(satz(90)).toBe("Das hält jetzt rund 3 Monate.");
+  });
+});
+
+describe("kalibrierungSatz", () => {
+  it("stays silent without enough data and classifies with rounded percentages", () => {
+    expect(
+      kalibrierungSatz({
+        selbst_quote: 1,
+        pruefung_quote: 0,
+        abweichung: 1,
+        reviews: 4,
+        pruefungen: 0,
+        einordnung: "zu_wenig_daten",
+      }),
+    ).toBeNull();
+    expect(
+      kalibrierungSatz({
+        selbst_quote: 1,
+        pruefung_quote: 0.5,
+        abweichung: 0.5,
+        reviews: 5,
+        pruefungen: 1,
+        einordnung: "ueberschaetzt",
+      }),
+    ).toBe(
+      "Kalibrierung: Du schätzt dich bei Karten höher ein als in Probeprüfungen (100 % vs. 50 %, 5 Bewertungen · 1 Probeprüfung).",
+    );
+    expect(
+      kalibrierungSatz({
+        selbst_quote: 0.4,
+        pruefung_quote: 0.85,
+        abweichung: -0.45,
+        reviews: 5,
+        pruefungen: 2,
+        einordnung: "unterschaetzt",
+      }),
+    ).toBe(
+      "Kalibrierung: In Probeprüfungen warst du stärker als bei deinen Karten (40 % vs. 85 %, 5 Bewertungen · 2 Probeprüfungen).",
+    );
+    expect(
+      kalibrierungSatz({
+        selbst_quote: 0.8,
+        pruefung_quote: 0.72,
+        abweichung: 0.08,
+        reviews: 10,
+        pruefungen: 2,
+        einordnung: "passend",
+      }),
+    ).toBe(
+      "Kalibrierung: Deine Selbstbewertung passt zu den Probeprüfungen (80 % vs. 72 %, 10 Bewertungen · 2 Probeprüfungen).",
+    );
+  });
+});
+
+describe("Pruefpunkte-Helfer (FL5B)", () => {
+  it("liefert erst ab zwei Pruefpunkten eine Checkliste", () => {
+    expect(kartenPruefpunkte(karte("a"))).toEqual([]);
+    expect(kartenPruefpunkte({ ...karte("a"), pruefpunkte: [] })).toEqual([]);
+    expect(
+      kartenPruefpunkte({
+        ...karte("a"),
+        pruefpunkte: [{ text: "Nur einer", erfuellt: false, pflicht: false, gewicht: 1 }],
+      }),
+    ).toEqual([]);
+    const punkte = [
+      { text: "Formel exakt", erfuellt: false, pflicht: false, gewicht: 1 },
+      { text: "Gültigkeitsbereich", erfuellt: false, pflicht: false, gewicht: 1 },
+    ];
+    expect(kartenPruefpunkte({ ...karte("a"), pruefpunkte: punkte })).toEqual(punkte);
+  });
+
+  it("bildet Kernstufen 1..=4 auf die drei UI-Tasten 1..=3 ab", () => {
+    expect(vorschlagNote(1)).toBe(1);
+    expect(vorschlagNote(2)).toBe(2);
+    expect(vorschlagNote(3)).toBe(3);
+    expect(vorschlagNote(4)).toBe(3);
+    expect(vorschlagNote(null)).toBeNull();
+    expect(vorschlagNote(undefined)).toBeNull();
+    expect(vorschlagNote(0)).toBeNull();
+    expect(vorschlagNote(5)).toBeNull();
+    expect(vorschlagNote(2.5)).toBeNull();
   });
 });

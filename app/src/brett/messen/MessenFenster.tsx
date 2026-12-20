@@ -3,7 +3,16 @@ import { Dialog } from "../../design/Dialog";
 import { SynapseVerknuepfung } from "../../design/SynapseVerknuepfung";
 import { DiktatKnopf } from "../../sprache/DiktatKnopf";
 import { Text } from "../karten";
-import { feynmanPunkteAus, messen, messenApi, stichwortAnkerAus, type OffeneMessung } from "./messen";
+import {
+  feynmanPunkteAus,
+  leseSkizzeBildBase64,
+  messen,
+  messenApi,
+  pruefeSkizzeBild,
+  SKIZZE_BILD_TYPEN,
+  stichwortAnkerAus,
+  type OffeneMessung,
+} from "./messen";
 import type { EinstufungsAntwort } from "../../../../typen/EinstufungsAntwort";
 import type { EinstufungsFrage } from "../../../../typen/EinstufungsFrage";
 import type { FeynmanPruefung } from "../../../../typen/FeynmanPruefung";
@@ -185,8 +194,11 @@ function Fenster({ o }: { o: OffeneMessung }) {
   const [prueft, setPrueft] = useState(false);
   const [g5Verbunden, setG5Verbunden] = useState(gespeichert?.g5Verbunden ?? false);
   const [fehler, setFehler] = useState<string | null>(null);
+  const [skizzeFehler, setSkizzeFehler] = useState<string | null>(null);
+  const [erkenntBild, setErkenntBild] = useState(false);
   const [sendet, setSendet] = useState(false);
   const feldRef = useRef<HTMLTextAreaElement | null>(null);
+  const skizzeDateiRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     entwuerfe.set(eKey, {
@@ -244,6 +256,30 @@ function Fenster({ o }: { o: OffeneMessung }) {
       return null;
     } finally {
       setPrueft(false);
+    }
+  };
+
+  const erkenneSkizzeBild = async (datei: File | undefined) => {
+    if (!datei) return;
+    setSkizzeFehler(null);
+    const problem = pruefeSkizzeBild(datei);
+    if (problem) {
+      setSkizzeFehler(problem);
+      return;
+    }
+    setErkenntBild(true);
+    try {
+      const bild = await leseSkizzeBildBase64(datei);
+      const erkannt = (await messenApi.handschriftErkennen(o.messung.thema.titel, bild)).trim();
+      if (!erkannt) {
+        setSkizzeFehler("Keine lesbare Handschrift oder Formel im Bild erkannt.");
+        return;
+      }
+      setSkizzeText((alt) => (alt.trim() ? `${alt.trim()}\n${erkannt}` : erkannt));
+    } catch (e) {
+      setSkizzeFehler(e instanceof Error ? e.message : String(e));
+    } finally {
+      setErkenntBild(false);
     }
   };
 
@@ -443,9 +479,33 @@ function Fenster({ o }: { o: OffeneMessung }) {
             {modus === "explain_draw" && (
               <>
                 <div className="messen-skizze">
-                  <label className="messen-spalten-titel" htmlFor={`messen-skizze-${o.key}`}>
-                    Skizze / Handschrift (optional)
-                  </label>
+                  <div className="messen-skizze-kopf">
+                    <label className="messen-spalten-titel" htmlFor={`messen-skizze-${o.key}`}>
+                      Skizze / Handschrift (optional)
+                    </label>
+                    <input
+                      ref={skizzeDateiRef}
+                      type="file"
+                      className="messen-input"
+                      data-testid="messen-skizze-datei"
+                      accept={SKIZZE_BILD_TYPEN.join(",")}
+                      aria-label="Skizzen-Bild auswählen"
+                      disabled={sendet || prueft || erkenntBild}
+                      onChange={(e) => {
+                        const datei = e.target.files?.[0];
+                        e.target.value = "";
+                        void erkenneSkizzeBild(datei);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="messen-anker-knopf"
+                      disabled={sendet || prueft || erkenntBild}
+                      onClick={() => skizzeDateiRef.current?.click()}
+                    >
+                      {erkenntBild ? "Erkenne Bild …" : "Skizze / Bild erkennen"}
+                    </button>
+                  </div>
                   <textarea
                     id={`messen-skizze-${o.key}`}
                     className="messen-skizze-feld"
@@ -455,6 +515,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
                     value={skizzeText}
                     onChange={(e) => setSkizzeText(e.target.value)}
                   />
+                  {skizzeFehler && <p role="alert" className="messen-fehler">{skizzeFehler}</p>}
                   <p className="messen-skizze-hinweis">
                     Erklärung und Skizze werden gemeinsam gegen die Prüfpunkte ausgewertet.
                   </p>
@@ -527,7 +588,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
             <div className="messen-fuss">
               <button
                 type="button"
-                disabled={!hatAntwort || prueft || sendet}
+                disabled={!hatAntwort || prueft || sendet || erkenntBild}
                 onClick={() => void pruefeInhaltlich()}
               >
                 Inhaltlich prüfen
@@ -535,7 +596,7 @@ function Fenster({ o }: { o: OffeneMessung }) {
               <button
                 type="button"
                 className="primaer"
-                disabled={!hatAntwort || prueft || sendet}
+                disabled={!hatAntwort || prueft || sendet || erkenntBild}
                 onClick={() => void abgebenFeynman()}
               >
                 Auswerten &amp; mit G5 verbinden
