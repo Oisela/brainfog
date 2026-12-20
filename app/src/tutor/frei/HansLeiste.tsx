@@ -1128,7 +1128,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const hatZahnrad = ansicht === "tutor" || gefuellt("zahnrad");
   // The button shows what plays (VP1): an answer read aloud while the board is held (a question in
   // between) or without a board is the voice's, so it pauses the voice instead of showing "Weiter".
-  const nurStimme = (c.stimme === "spricht" || stimmePausiert) && !laeuft && (c.angehalten || !c.satz);
+  const nurStimme = (c.stimme === "spricht" || stimmePausiert) && !laeuft && (c.angehalten || !(c.satz || c.spielt));
   const zeigtWeiter = nurStimme ? stimmePausiert : c.angehalten;
 
   const frageFeld = c.frage && (

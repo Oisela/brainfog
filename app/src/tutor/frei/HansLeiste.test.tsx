@@ -1042,6 +1042,19 @@ describe("Hans' bar", () => {
     expect(box.querySelector<HTMLButtonElement>('button[aria-label="Weiter abspielen"]')?.disabled).toBe(false);
   });
 
+  it("pauses the playing block instead of only the voice when subtitle is cleared (AT2517)", async () => {
+    const pausiere = vi.spyOn(leiste, "pausiere").mockImplementation(() => {});
+    zustand = { ...LEER, stand: STAND };
+    chat.setze({ satz: null, spielt: { brett: "B1", block: "BL1", kachel: "K1" }, angehalten: false, stimme: "spricht" });
+    await zeige(null, "tutor");
+    const pause = box.querySelector<HTMLButtonElement>('button[aria-label="Tutor anhalten"]')!;
+    expect(pause.disabled).toBe(false);
+    await act(async () => pause.click());
+    expect(pausiere).not.toHaveBeenCalled();
+    expect(chat.zustand().angehalten).toBe(true);
+    expect(freiSteuerung.gestoppt).toBe(freiSteuerung.runde());
+  });
+
   it("sends a question into a running round from the field: Senden and dictation stay open (0.6, K3)", async () => {
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     zustand = { ...LEER, stand: STAND, frage: "Zeig mir Gauß", live: "" };
