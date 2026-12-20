@@ -63,13 +63,14 @@ function normBudget(raw: string): string | null {
 function schluesselVon(a: WizardAenderung): string {
   switch (a.art) {
     case "quelle":
-      return `quelle:${a.fachId}:${a.datei}:${a.nachher}`;
+      return `quelle:${a.fachId}:${a.datei}`;
     case "schwerpunkt":
       return `schwerpunkt:${a.fachId}:${a.text.toLowerCase()}`;
     case "regel":
       return `regel:${a.cortex.toLowerCase()}:${a.text.toLowerCase()}`;
     default:
-      return `${a.art}:${a.fachId}:${String(a.nachher)}`;
+      // Single-value fields keep at most one open proposal per (art, fachId) so rules never duplicate.
+      return `${a.art}:${a.fachId}`;
   }
 }
 
@@ -165,23 +166,16 @@ function pruefeRoh(raw: unknown, k: WizardTutorKontext): WizardVorschlagEintrag 
   }
 }
 
-function dedupe(liste: WizardVorschlagEintrag[]): WizardVorschlagEintrag[] {
-  const seen = new Set<string>();
-  return liste.filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true)));
+/** Keeps at most one proposal per target key; newer entries replace older ones in place. */
+export function dedupeVorschlaege(liste: WizardVorschlagEintrag[]): WizardVorschlagEintrag[] {
+  const map = new Map<string, WizardVorschlagEintrag>();
+  for (const e of liste) map.set(e.id, e);
+  return [...map.values()];
 }
 
-/** Prompt for the free tutor inside the wizard sidebar; asks for prose plus an optional diff JSON block. */
+/** User message for the tool-less wizard sidebar; system instructions live in Rust. */
 export function wizardTutorAuftrag(frage: string, k: WizardTutorKontext): string {
-  const zeilen = [
-    "Du begleitest den Lernenden im Plan-Assistenten (5 Schritte). Ändere nichts stillschweigend.",
-    "Antworte kurz auf Deutsch. Wenn der Lernende Wizard-Felder ändern will, hänge genau einen Block an:",
-    "```wizard-vorschlag",
-    '[{"art":"datum|prio|pause|budget|quelle|lernmodus|schwerpunkt|regel","fachId":"...","nachher":"..."}]',
-    "```",
-    "Für `quelle` braucht es zusätzlich `datei`, für `schwerpunkt` `fachId` + `text`, für `regel` `cortex` + `text`.",
-    "Erlaubte Werte: prio = hoch|mittel|niedrig, quelle = durcharbeiten|nachschlagen|nicht, lernmodus = Übungen|Altklausuren|Skript-Theorie|Mix, datum = JJJJ-MM-TT.",
-    "Aktueller Stand:",
-  ];
+  const zeilen = ["Aktueller Stand:"];
   for (const f of k.faecher) {
     const quellen = (k.quellen[f.id] ?? []).map((q) => `${q.datei} („${q.titel}“: ${q.entscheidung ?? "offen"})`).join(", ");
     zeilen.push(
@@ -210,7 +204,7 @@ export function parseTutorAntwort(antwort: string, k: WizardTutorKontext): { tex
   }
   FENCE_RE.lastIndex = 0;
   const text = antwort.replace(FENCE_RE, "").trim();
-  return { text, vorschlaege: dedupe(gefunden) };
+  return { text, vorschlaege: dedupeVorschlaege(gefunden) };
 }
 
 function findeFach(text: string, k: WizardTutorKontext, nurAktiv: boolean): FachZeile | null {
@@ -242,8 +236,9 @@ function leseDatum(text: string, heute: string): string | null {
   return istGueltigesDatum(naechstes) ? naechstes : null;
 }
 
-/** Lightweight local matcher for unambiguous German requests when the tutor returned no JSON block. */
+/** Lightweight offline matcher for unambiguous affirmative German requests when the tutor call failed. */
 export function lokaleVorschlaege(eingabe: string, k: WizardTutorKontext): WizardVorschlagEintrag[] {
+  if (eingabe.includes("?") || /\b(?:nicht|kein(?:e[nrsm]?)?|nie|niemals)\b/i.test(eingabe)) return [];
   const low = eingabe.toLowerCase();
   const aus: WizardVorschlagEintrag[] = [];
 
@@ -323,9 +318,9 @@ export function lokaleVorschlaege(eingabe: string, k: WizardTutorKontext): Wizar
     }
   }
 
-  // 6. Weekly budget ("T3 3,5 Lerntage").
-  const budgetMatch = /\b(\d+(?:[.,]\d+)?)\s*(?:lern)?tage?\b/i.exec(eingabe);
-  if (budgetMatch) {
+  // 6. Weekly budget ("T3 3,5 Lerntage" or "T3 3 Tage/Woche"), ignoring countdowns ("noch 3 Tage").
+  const budgetMatch = /\b(\d+(?:[.,]\d+)?)\s*(?:lerntage?|tage?\s*(?:\/|pro|je)\s*woche)\b/i.exec(eingabe);
+  if (budgetMatch && !(budgetMatch.index > 0 && /\bnoch\s+$/i.test(eingabe.slice(0, budgetMatch.index)))) {
     const nachher = normBudget(budgetMatch[1]);
     const f = findeFach(eingabe, k, true);
     if (nachher && f) {
@@ -334,5 +329,5 @@ export function lokaleVorschlaege(eingabe: string, k: WizardTutorKontext): Wizar
     }
   }
 
-  return dedupe(aus);
+  return dedupeVorschlaege(aus);
 }

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, NaiveDate};
+use chrono::{DateTime, Duration, NaiveDate};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -29,7 +29,7 @@ pub const PLAN_ALT_TAGE: i64 = 14;
 /// Number of moved blocks since the last check that triggers a heads-up.
 pub const VERSCHOBENE_SCHWELLE: usize = 2;
 
-const QUELLEN_ARTEN: [&str; 5] = ["skript", "uebungsblatt", "altpruefung", "loesung", "buch"];
+const QUELLEN_ARTEN: [&str; 4] = ["skript", "uebungsblatt", "altpruefung", "buch"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -120,10 +120,10 @@ fn relevante_datei(d: &Datei) -> bool {
     }
 }
 
-fn sammel_quellen(vault: &Vault, faecher: &[FachZeile]) -> Result<Vec<Quelle>> {
+fn sammel_quellen(vault: &Vault, faecher: &[FachZeile], nur_aktive: bool) -> Result<Vec<Quelle>> {
     let mut aus = Vec::new();
     let mut gesehen = BTreeSet::new();
-    for f in faecher.iter().filter(|f| !f.pausiert) {
+    for f in faecher.iter().filter(|f| !nur_aktive || !f.pausiert) {
         let Some(dir) = uebersicht::fach_verzeichnis(vault, &f.id)? else {
             continue;
         };
@@ -153,7 +153,7 @@ fn sammel_quellen(vault: &Vault, faecher: &[FachZeile]) -> Result<Vec<Quelle>> {
                     continue;
                 }
                 let fach = d.cortex.as_deref().and_then(|c| match_fach(faecher, c));
-                if fach.is_some_and(|f| f.pausiert) {
+                if nur_aktive && fach.is_some_and(|f| f.pausiert) {
                     continue;
                 }
                 let id = d.kennung.to_string();
@@ -241,7 +241,7 @@ pub fn abgleich_merken(vault: &Vault, tag: NaiveDate) -> Result<()> {
             Some((f.id.clone(), t.format("%Y-%m-%d").to_string().into()))
         })
         .collect();
-    let quellen: Vec<Value> = sammel_quellen(vault, &faecher)?
+    let quellen: Vec<Value> = sammel_quellen(vault, &faecher, false)?
         .into_iter()
         .map(|q| q.id.into())
         .collect();
@@ -304,7 +304,7 @@ pub fn aenderungen(vault: &Vault, tag: NaiveDate) -> Result<PlanAenderungen> {
     if let Some(ab) = &abgleich {
         if let Some(bekannt) = &ab.quellen {
             let mut je_fach: BTreeMap<Option<String>, usize> = BTreeMap::new();
-            for q in sammel_quellen(vault, &faecher)? {
+            for q in sammel_quellen(vault, &faecher, true)? {
                 if !bekannt.contains(&q.id) {
                     *je_fach.entry(q.fach).or_default() += 1;
                 }
@@ -356,17 +356,23 @@ pub fn aenderungen(vault: &Vault, tag: NaiveDate) -> Result<PlanAenderungen> {
         }
         if let Some(tage) = f.tage_bis {
             if (0..PRUEFUNG_NAH_TAGE).contains(&tage) {
-                let wann = match tage {
-                    0 => "heute".into(),
-                    1 => "morgen".into(),
-                    n => format!("in {n} Tagen"),
-                };
-                gruende.push(PlanAenderungsGrund {
-                    art: PlanAenderungsArt::PruefungNah,
-                    schritt: 3,
-                    fach: Some(f.id.clone()),
-                    titel: format!("Prüfung in {} {wann}", fach_name(f)),
+                let abgedeckt = f.termin.zip(abgleich.as_ref()).is_some_and(|(termin, ab)| {
+                    ab.termine.get(&f.id).copied() == Some(termin)
+                        && ab.tag >= termin - Duration::days(PRUEFUNG_NAH_TAGE - 1)
                 });
+                if !abgedeckt {
+                    let wann = match tage {
+                        0 => "heute".into(),
+                        1 => "morgen".into(),
+                        n => format!("in {n} Tagen"),
+                    };
+                    gruende.push(PlanAenderungsGrund {
+                        art: PlanAenderungsArt::PruefungNah,
+                        schritt: 3,
+                        fach: Some(f.id.clone()),
+                        titel: format!("Prüfung in {} {wann}", fach_name(f)),
+                    });
+                }
             }
         }
     }

@@ -28,14 +28,15 @@ export interface PlanWizardApi {
   pruefungsdatumSetzen(fach: string, datum: string): Promise<void>;
   lernmittel(fach: string): Promise<LernmittelZeile[]>;
   lernmittelSetzen(fach: string, datei: string, entscheidung: Entscheidung): Promise<void>;
-  /** Asks the tutor; it may leave a plan proposal. */
+  /** Asks the tutor; it may leave a plan proposal (Step 5). */
   tutorFragen(text: string): Promise<string>;
+  /** Tool-less, history-free sidebar call that only proposes diffs (`KEIN_CHAT`). */
+  tutorBeraten(text: string): Promise<string>;
   /** The end-of-week rest as a proposal, without AI. */
   restVorschlagen(): Promise<string>;
   entscheiden(id: string, uebernehmen: boolean): Promise<void>;
   /** Deterministic change check against the last plan check (`lern-core`). */
   aenderungen(): Promise<PlanAenderungen>;
-  abgleichMerken(): Promise<void>;
   /** Snoozes the update hint for `tage` days; `null` resets the snooze. */
   snoozeSetzen(tage: number | null): Promise<void>;
 }
@@ -54,9 +55,9 @@ export const tauriPlanWizardApi: PlanWizardApi = {
   lernmittel: (fach) => lernmittelListe(fach),
   lernmittelSetzen: (fach, datei, e) => lernmittelSetzen(fach, datei, e, null),
   tutorFragen: async (text) => (await tauriFreiApi.frage(text, { ansicht: "plan", fach: null, blatt: null }, () => {})).text,
+  tutorBeraten: (text) => invoke<string>("plan_wizard_tutor_fragen", { frage: text }),
   restVorschlagen: () => tauriPlanApi.restVorschlagen("verschieben"),
   entscheiden: (id, uebernehmen) => tauriPlanApi.entscheiden(id, uebernehmen),
   aenderungen: () => invoke<PlanAenderungen>("plan_aenderungen"),
-  abgleichMerken: () => invoke<void>("plan_abgleich_merken"),
   snoozeSetzen: (tage) => invoke<void>("plan_hinweis_snooze", { tage }),
 };

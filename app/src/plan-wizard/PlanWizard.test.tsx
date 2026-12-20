@@ -65,6 +65,8 @@ function fake(
     vorschlaege?: PlanVorschlag[];
     rest?: PlanSeiteDaten["rest"];
     tutorAntwort?: string;
+    tutorBeratenFehler?: string;
+    lernmittelFehler?: string;
     aenderungen?: Awaited<ReturnType<PlanWizardApi["aenderungen"]>>;
   } = {},
 ) {
@@ -115,12 +117,19 @@ function fake(
             { datei: "blatt1.pdf", titel: "Blatt 1", art: "blatt", entscheidung: "nicht", text: null },
           ]
         : [],
-    lernmittelSetzen: async (f, d, e) => void log.push(`lernmittel ${f} ${d} ${e}`),
+    lernmittelSetzen: async (f, d, e) => {
+      if (start.lernmittelFehler) throw new Error(start.lernmittelFehler);
+      log.push(`lernmittel ${f} ${d} ${e}`);
+    },
     tutorFragen: async (text) => {
       log.push(`tutor ${text}`);
-      if (start.tutorAntwort !== undefined) return start.tutorAntwort;
       vorschlaege = [VORSCHLAG];
       return "Ich habe einen Vorschlag hinterlegt.";
+    },
+    tutorBeraten: async (text) => {
+      log.push(`beraten ${text}`);
+      if (start.tutorBeratenFehler) throw new Error(start.tutorBeratenFehler);
+      return start.tutorAntwort ?? "Verstanden.";
     },
     restVorschlagen: async () => {
       vorschlaege = [{ ...VORSCHLAG, id: "V2", quelle: "app" }];
@@ -128,7 +137,6 @@ function fake(
     },
     entscheiden: async (id, ja) => void log.push(`entscheiden ${id} ${ja}`),
     aenderungen: async () => structuredClone(aenderungenStand),
-    abgleichMerken: async () => void log.push("abgleich"),
     snoozeSetzen: async (tage) => {
       log.push(`snooze ${tage}`);
       aenderungenStand = { ...aenderungenStand, gesnoozt: tage !== null, snooze_bis: tage === null ? null : "2026-12-27", hinweis: tage === null && aenderungenStand.gruende.length > 0 };
@@ -329,6 +337,62 @@ describe("PlanWizard", () => {
     await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-diff'] button.diff-uebernehmen")!.click());
     expect(log).toContain("lernmittel F-T3 skript.pdf durcharbeiten");
     expect(document.querySelectorAll("[data-testid='plan-wizard-diff']")).toHaveLength(0);
+    // Sidebar uses the tool-less beraten command, never the free tutor command.
+    expect(log.some((l) => l.startsWith("beraten "))).toBe(true);
+    expect(log.some((l) => l.startsWith("tutor "))).toBe(false);
+  });
+
+  it("does not run local fallback matcher when the tutor replied without a JSON block", async () => {
+    const { api, log } = fake({ tutorAntwort: "Soll ich T3 oder OP pausieren?" });
+    await oeffne(api);
+    await klick("Bestehenden Stand updaten");
+    await klick("Tutor-Begleitung");
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Nachricht an Tutor-Begleitung']")!;
+    await waehle(feld, "OP pausieren");
+    await klick("Fragen");
+    expect(document.querySelectorAll("[data-testid='plan-wizard-diff']")).toHaveLength(0);
+    expect(document.body.textContent).toContain("Soll ich T3 oder OP pausieren?");
+    expect(log.some((l) => l.startsWith("pause "))).toBe(false);
+  });
+
+  it("falls back to local matcher only when the tutor call fails", async () => {
+    const { api } = fake({ tutorBeratenFehler: "offline" });
+    await oeffne(api);
+    await klick("Bestehenden Stand updaten");
+    await klick("Tutor-Begleitung");
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Nachricht an Tutor-Begleitung']")!;
+    await waehle(feld, "T3 Priorität niedrig");
+    await klick("Fragen");
+    const diffs = document.querySelectorAll("[data-testid='plan-wizard-diff']");
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0].textContent).toContain("niedrig");
+  });
+
+  it("removes already applied proposals immediately when Alle übernehmen fails partway through", async () => {
+    const antwort = [
+      "Zwei Änderungen.",
+      "```wizard-vorschlag",
+      JSON.stringify([
+        { art: "regel", cortex: "T3", text: "Erst rechnen" },
+        { art: "quelle", fachId: "F-T3", datei: "skript.pdf", nachher: "durcharbeiten" },
+      ]),
+      "```",
+    ].join("\n");
+    const { api, log } = fake({ tutorAntwort: antwort, lernmittelFehler: "Platte voll" });
+    await oeffne(api);
+    await klick("Bestehenden Stand updaten");
+    await klick("Tutor-Begleitung");
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Nachricht an Tutor-Begleitung']")!;
+    await waehle(feld, "Regel und Skript");
+    await klick("Fragen");
+    expect(document.querySelectorAll("[data-testid='plan-wizard-diff']")).toHaveLength(2);
+    await klick("Alle übernehmen");
+    expect(log).toContain("regel+ T3 Erst rechnen (Plan-Assistent)");
+    // First proposal is gone; only the failing second proposal stays visible.
+    const rest = document.querySelectorAll("[data-testid='plan-wizard-diff']");
+    expect(rest).toHaveLength(1);
+    expect(rest[0].textContent).toContain("Skript");
+    expect(document.body.textContent).toContain("Platte voll");
   });
 
   it("opens directly on changed steps in update mode and resets snooze cleanly", async () => {

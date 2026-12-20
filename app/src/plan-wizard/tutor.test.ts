@@ -20,11 +20,10 @@ const KONTEXT: WizardTutorKontext = {
 };
 
 describe("wizardTutorAuftrag", () => {
-  it("includes current subjects, sources, modes and the diff-only JSON instructions", () => {
+  it("includes current subjects, sources, modes and the learner request", () => {
     const prompt = wizardTutorAuftrag("Prüfung T3 verschoben", KONTEXT);
     expect(prompt).toContain("F-T3");
     expect(prompt).toContain("Skript Kap. 4");
-    expect(prompt).toContain("wizard-vorschlag");
     expect(prompt).toContain("Prüfung T3 verschoben");
   });
 });
@@ -78,6 +77,25 @@ describe("parseTutorAntwort", () => {
     const { vorschlaege } = parseTutorAntwort(raw, KONTEXT);
     expect(vorschlaege).toEqual([]);
   });
+
+  it("keeps only one proposal per single-value target and per source file", () => {
+    const raw = [
+      "Test",
+      "```wizard-vorschlag",
+      JSON.stringify([
+        { art: "lernmodus", fachId: "F-T3", nachher: "Altklausuren" },
+        { art: "lernmodus", fachId: "F-T3", nachher: "Übungen" },
+        { art: "quelle", fachId: "F-T3", datei: "skript-4", nachher: "durcharbeiten" },
+        { art: "quelle", fachId: "F-T3", datei: "skript-4", nachher: "nicht" },
+        { art: "datum", fachId: "F-T3", nachher: "2027-02-10" },
+        { art: "datum", fachId: "F-T3", nachher: "2027-02-15" },
+      ]),
+      "```",
+    ].join("\n");
+    const { vorschlaege } = parseTutorAntwort(raw, KONTEXT);
+    expect(vorschlaege).toHaveLength(3);
+    expect(vorschlaege.map((v) => v.nachherText)).toEqual(["Übungen", "Ignorieren", "2027-02-15"]);
+  });
 });
 
 describe("lokaleVorschlaege", () => {
@@ -110,5 +128,15 @@ describe("lokaleVorschlaege", () => {
     expect(lokaleVorschlaege("T3 Priorität hoch", KONTEXT)[0]).toMatchObject({ schritt: 1, nachherText: "hoch" });
     expect(lokaleVorschlaege("OP pausieren", KONTEXT)[0]).toMatchObject({ schritt: 1, nachherText: "pausiert" });
     expect(lokaleVorschlaege("T3 3,5 Lerntage", KONTEXT)[0]).toMatchObject({ schritt: 1, nachherText: "3.5 Lerntage" });
+    expect(lokaleVorschlaege("T3 2,5 Tage/Woche", KONTEXT)[0]).toMatchObject({ schritt: 1, nachherText: "2.5 Lerntage" });
+  });
+
+  it("ignores questions, negations and countdown phrasing", () => {
+    expect(lokaleVorschlaege("Skript Kap. 4 ist nicht mehr Prio 1", KONTEXT)).toEqual([]);
+    expect(lokaleVorschlaege("Nicht OP pausieren!", KONTEXT)).toEqual([]);
+    expect(lokaleVorschlaege("Soll ich OP pausieren?", KONTEXT)).toEqual([]);
+    expect(lokaleVorschlaege("Für T3 kein Fokus auf Altklausuren", KONTEXT)).toEqual([]);
+    expect(lokaleVorschlaege("Für T3 habe ich noch 3 Tage", KONTEXT)).toEqual([]);
+    expect(lokaleVorschlaege("Für T3 habe ich noch 3 Lerntage", KONTEXT)).toEqual([]);
   });
 });

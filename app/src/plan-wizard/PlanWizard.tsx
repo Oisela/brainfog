@@ -26,6 +26,7 @@ import {
   type Modus,
 } from "./logik";
 import {
+  dedupeVorschlaege,
   lokaleVorschlaege,
   parseTutorAntwort,
   wizardTutorAuftrag,
@@ -202,12 +203,12 @@ export function PlanWizard({
       let roh = "";
       let fehlerText: string | null = null;
       try {
-        roh = await api.tutorFragen(wizardTutorAuftrag(frage, k));
+        roh = await api.tutorBeraten(wizardTutorAuftrag(frage, k));
       } catch (err) {
         fehlerText = String(err);
       }
       const parsed = roh ? parseTutorAntwort(roh, k) : { text: "", vorschlaege: [] };
-      const diff = parsed.vorschlaege.length > 0 ? parsed.vorschlaege : lokaleVorschlaege(frage, k);
+      const diff = fehlerText !== null ? lokaleVorschlaege(frage, k) : parsed.vorschlaege;
       if (parsed.text) {
         setTutorVerlauf((alt) => [...alt, { von: "tutor", text: parsed.text }]);
       } else if (diff.length > 0) {
@@ -215,19 +216,14 @@ export function PlanWizard({
           ...alt,
           {
             von: "tutor",
-            text: fehlerText
-              ? "Ich habe deine Änderung lokal als Vorschlag vorbereitet — bitte prüfe sie vor dem Übernehmen."
-              : "Hier ist der Vorschlag zur Prüfung. Erst mit „Übernehmen“ wird etwas geändert.",
+            text: "Ich habe deine Änderung lokal als Vorschlag vorbereitet — bitte prüfe sie vor dem Übernehmen.",
           },
         ]);
       } else if (fehlerText) {
         setFehler(fehlerText);
       }
       if (diff.length > 0) {
-        setTutorVorschlaege((alt) => {
-          const ids = new Set(alt.map((x) => x.id));
-          return [...alt, ...diff.filter((x) => !ids.has(x.id))];
-        });
+        setTutorVorschlaege((alt) => dedupeVorschlaege([...alt, ...diff]));
       }
     } finally {
       setTutorLaeuft(false);
@@ -285,12 +281,31 @@ export function PlanWizard({
   async function alleVorschlaegeUebernehmen() {
     const liste = [...tutorVorschlaege];
     if (liste.length === 0) return;
-    await tue(async () => {
+    setLaeuft(true);
+    let angewendet = 0;
+    let fehlerText: string | null = null;
+    try {
       for (const eintrag of liste) {
-        await wendeAenderungAn(eintrag.aenderung);
+        try {
+          await wendeAenderungAn(eintrag.aenderung);
+          angewendet += 1;
+          setTutorVorschlaege((alt) => alt.filter((x) => x.id !== eintrag.id));
+        } catch (e) {
+          fehlerText = String(e);
+          break;
+        }
       }
-      setTutorVorschlaege([]);
-    });
+      setFehler(fehlerText);
+    } finally {
+      if (angewendet > 0) {
+        try {
+          await laden();
+        } catch (e) {
+          setFehler((alt) => alt ?? String(e));
+        }
+      }
+      setLaeuft(false);
+    }
   }
 
   let inhalt;

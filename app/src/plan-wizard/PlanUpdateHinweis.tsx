@@ -44,7 +44,6 @@ export function PlanUpdateHinweis({
     try {
       await api.snoozeSetzen(SNOOZE_TAGE);
       setStand((alt) => (alt ? { ...alt, hinweis: false, gesnoozt: true } : alt));
-      onGeschlossen?.();
     } catch {
       // Leave the prompt quietly in place if persisting failed.
     } finally {

@@ -304,3 +304,57 @@ fn snooze_persistiert_laeuft_ab_und_ist_ruecksetzbar() {
     assert!(!reset.gesnoozt);
     assert_eq!(reset.snooze_bis, None);
 }
+
+#[test]
+fn pruefung_nah_verstummt_nach_abgleich_im_fenster() {
+    let (_dir, v) = vault();
+    let t3 = fach(&v, "Theoretische Physik 3", "T3", Some("2026-12-30"));
+    let p = basis_plan(t3, posten("A"), posten("B"));
+    plan::schreiben(&v, &p, None).unwrap();
+
+    // Baseline taken one day before entering the 14-day window (tage_bis = 14).
+    abgleich_merken(&v, tag("2026-12-16")).unwrap();
+    assert!(!aenderungen(&v, tag("2026-12-16")).unwrap().hinweis);
+
+    // Entering the window (tage_bis = 13) triggers PruefungNah.
+    let eintritt = aenderungen(&v, tag("2026-12-17")).unwrap();
+    assert!(eintritt.hinweis);
+    assert!(eintritt
+        .gruende
+        .iter()
+        .any(|g| g.art == PlanAenderungsArt::PruefungNah));
+
+    // Re-checking inside the window (tage_bis = 10) silences PruefungNah immediately.
+    abgleich_merken(&v, tag("2026-12-20")).unwrap();
+    let danach = aenderungen(&v, tag("2026-12-20")).unwrap();
+    assert!(!danach.hinweis);
+    assert!(!danach
+        .gruende
+        .iter()
+        .any(|g| g.art == PlanAenderungsArt::PruefungNah));
+}
+
+#[test]
+fn fortgesetztes_fach_meldet_alte_dateien_nicht_als_neu() {
+    let (_dir, v) = vault();
+    let t3 = fach(&v, "Theoretische Physik 3", "T3", Some("2027-03-01"));
+    let op = fach(&v, "Optik", "OP", Some("2027-03-10"));
+    schreibe_pruefung(&v, &format!("{op}-OP"), "Altes Blatt", "uebung");
+    pause::pausieren(&v, op, tag("2026-12-01"), None).unwrap();
+    let p = basis_plan(t3, posten("A"), posten("B"));
+    plan::schreiben(&v, &p, None).unwrap();
+
+    abgleich_merken(&v, tag("2026-12-20")).unwrap();
+    pause::fortsetzen(&v, op, tag("2026-12-20"), None).unwrap();
+    assert!(!aenderungen(&v, tag("2026-12-20")).unwrap().hinweis);
+
+    schreibe_pruefung(&v, &format!("{op}-OP"), "Neues Blatt", "uebung");
+    let a = aenderungen(&v, tag("2026-12-20")).unwrap();
+    assert!(a.hinweis);
+    let q = a
+        .gruende
+        .iter()
+        .find(|g| g.art == PlanAenderungsArt::NeueQuellen)
+        .expect("neue_quellen expected");
+    assert!(q.titel.contains("1 neue Quelle"), "got: {}", q.titel);
+}

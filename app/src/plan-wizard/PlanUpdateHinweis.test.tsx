@@ -49,12 +49,10 @@ function fakeApi(start: PlanAenderungen = AENDERUNGEN) {
     lernmittel: async () => [],
     lernmittelSetzen: async () => {},
     tutorFragen: async () => "",
+    tutorBeraten: async () => "",
     restVorschlagen: async () => "",
     entscheiden: async () => {},
     aenderungen: async () => structuredClone(aktuell),
-    abgleichMerken: async () => {
-      log.push("abgleich");
-    },
     snoozeSetzen: async (tage) => {
       log.push(`snooze:${tage}`);
       aktuell = { ...aktuell, hinweis: tage === null, gesnoozt: tage !== null, snooze_bis: tage === null ? null : "2026-12-27" };
@@ -92,7 +90,7 @@ describe("PlanUpdateHinweis", () => {
     expect(document.body.textContent).toContain("Schritt 3 von 5");
   });
 
-  it("persists snooze via Später and hides the banner", async () => {
+  it("persists snooze via Später and hides the banner without reloading Home", async () => {
     const { api, log } = fakeApi();
     const onGeaendert = vi.fn();
     wurzel = document.createElement("div");
@@ -103,6 +101,6 @@ describe("PlanUpdateHinweis", () => {
     await act(async () => knopf("Später")!.click());
     expect(log).toEqual(["snooze:7"]);
     expect(document.querySelector("[data-testid='plan-update-hinweis']")).toBeNull();
-    expect(onGeaendert).toHaveBeenCalled();
+    expect(onGeaendert).not.toHaveBeenCalled();
   });
 });
