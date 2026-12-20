@@ -64,28 +64,80 @@ export async function oeffneGespeichertesBrett(
   }
 }
 
+const FOLGE_NUMMER_RE = /^(?:i{1,3}|iv|vi{0,3}|ix|x|\d+)(?:$|[^a-zäöüß0-9])/i;
+const KURS_SUFFIX_RE = /^(.{4,}?)(?:[\s\-–—]+(i{1,3}|iv|vi{0,3}|ix|x|\d+))?$/i;
+const BLATT_WORT_NR_RE = /(?:^|[^a-zäöüß])(?:[a-zäöüß]*(?:blatt|zettel|übung|uebung|serie|sheet))[\s._-]*0*(\d+)(?!\d)/i;
+const IST_LOESUNG_RE = /l(?:ö|oe|o)sung|solution/i;
+
 function normalisiereCortex(name: string): string {
   return name.trim().toLowerCase().replace(/^\d+[\s._-]+/, "").replace(/\s+/g, " ");
 }
 
-function cortexPasst(d: Pick<Datei, "cortex" | "pfad">, namen: readonly string[]): boolean {
-  const ordner = d.cortex || (d.pfad.includes("/") ? d.pfad.split("/")[0] : "");
+function istSichererPraefix(kurz: string, lang: string): boolean {
+  if (kurz.length < 2 || !lang.startsWith(kurz) || lang.length === kurz.length) return false;
+  const rest = lang.slice(kurz.length);
+  if (!/^[\s\-–—:(_/]/.test(rest)) return false;
+  const danach = rest.replace(/^[\s\-–—:(_/]+/, "");
+  if (!danach) return true;
+  return !FOLGE_NUMMER_RE.test(danach);
+}
+
+function cortexOrdner(d: Pick<Datei, "cortex" | "pfad">): string {
+  return d.cortex || (d.pfad.includes("/") ? d.pfad.split("/")[0] : "");
+}
+
+function cortexGuete(d: Pick<Datei, "cortex" | "pfad">, namen: readonly string[]): 0 | 1 | 2 {
+  const ordner = cortexOrdner(d);
   const ro = ordner.trim().toLowerCase();
   const no = normalisiereCortex(ordner);
-  if (!ro) return false;
-  return namen.some((n) => {
+  if (!ro) return 0;
+  let beste: 0 | 1 | 2 = 0;
+  for (const n of namen) {
     const rn = n.trim().toLowerCase();
     const nn = normalisiereCortex(n);
-    if (!rn) return false;
-    if (ro === rn || no === nn) return true;
-    if (no.length >= 4 && nn.length >= 4 && (no.includes(nn) || nn.includes(no))) return true;
-    return nn.startsWith(`${no} `) || no.startsWith(`${nn} `);
+    if (!rn) continue;
+    if (ro === rn || no === nn) return 2;
+    if (istSichererPraefix(no, nn) || istSichererPraefix(nn, no)) beste = 1;
+  }
+  return beste;
+}
+
+function istAnderesFolgefach(d: Pick<Datei, "cortex" | "pfad">, namen: readonly string[]): boolean {
+  const no = normalisiereCortex(cortexOrdner(d));
+  const mo = no.match(KURS_SUFFIX_RE);
+  if (!mo) return false;
+  const [, basisO, nrO = ""] = mo;
+  return namen.some((n) => {
+    const mn = normalisiereCortex(n).match(KURS_SUFFIX_RE);
+    if (!mn) return false;
+    const [, basisN, nrN = ""] = mn;
+    return basisO === basisN && nrO !== nrN;
   });
 }
 
-function blattNummerAus(titel?: string | null, nr?: string | null): string | null {
-  const m = titel?.match(/(?:übungs?blatt|uebungs?blatt|blatt|übung|uebung|sheet)\s*0*(\d+)\b/i);
+function filtereNachFach(dateien: readonly Datei[], fachNamen: readonly string[]): Datei[] {
+  if (!fachNamen.length) return [];
+  const exakt = dateien.filter((d) => cortexGuete(d, fachNamen) === 2);
+  if (exakt.length > 0) return exakt;
+  return dateien.filter((d) => cortexGuete(d, fachNamen) > 0);
+}
+
+function pfadUnterCortex(d: Pick<Datei, "cortex" | "pfad">): string {
+  const pfad = d.pfad.replace(/\\/g, "/");
+  if (d.cortex) {
+    const prefix = `${d.cortex.replace(/\\/g, "/").replace(/\/+$/, "")}/`;
+    if (pfad.toLowerCase().startsWith(prefix.toLowerCase())) {
+      return pfad.slice(prefix.length);
+    }
+  }
+  const idx = pfad.indexOf("/");
+  return idx >= 0 ? pfad.slice(idx + 1) : pfad;
+}
+
+function blattNummerAus(titel?: string | null, nr?: string | null, erlaubeNrRueckfall = false): string | null {
+  const m = titel?.match(BLATT_WORT_NR_RE);
   if (m) return String(Number(m[1]));
+  if (!erlaubeNrRueckfall) return null;
   const teil = nr?.trim().match(/^0*(\d+)\.\d/);
   return teil ? String(Number(teil[1])) : null;
 }
@@ -93,7 +145,7 @@ function blattNummerAus(titel?: string | null, nr?: string | null): string | nul
 function waehleEindeutig(treffer: readonly Datei[], fachNamen: readonly string[]): Datei | null {
   if (treffer.length === 0) return null;
   if (treffer.length === 1) return treffer[0];
-  const basis = fachNamen.length ? treffer.filter((d) => cortexPasst(d, fachNamen)) : treffer;
+  const basis = fachNamen.length ? filtereNachFach(treffer, fachNamen) : treffer;
   if (basis.length === 1) return basis[0];
   const uebungen = basis.filter((d) => d.art === "uebungsblatt" || d.art === "altpruefung");
   return uebungen.length === 1 ? uebungen[0] : null;
@@ -113,12 +165,16 @@ function findeDateiNachLink(dateien: readonly Datei[], link: string, fachNamen: 
   const pfad = link.split("#", 1)[0].trim().replace(/\\/g, "/").replace(/^\.\//, "");
   if (!pfad || /^https?:\/\//i.test(pfad)) return null;
   const klein = pfad.toLowerCase();
+  const hatFachCortex = fachNamen.length > 0 && dateien.some((d) => cortexGuete(d, fachNamen) > 0);
+  const relativTreffer = (
+    pfad.includes("/")
+      ? dateien.filter((d) => d.pfad.toLowerCase().endsWith(`/${klein}`))
+      : dateien.filter((d) => d.pfad.split("/").at(-1)?.toLowerCase() === klein)
+  ).filter((d) => !istAnderesFolgefach(d, fachNamen));
   const stufen: Datei[][] = [
     dateien.filter((d) => d.kennung === pfad),
     dateien.filter((d) => d.pfad === pfad || d.pfad.toLowerCase() === klein),
-    pfad.includes("/")
-      ? dateien.filter((d) => d.pfad.toLowerCase().endsWith(`/${klein}`))
-      : dateien.filter((d) => d.pfad.split("/").at(-1)?.toLowerCase() === klein),
+    hatFachCortex ? filtereNachFach(relativTreffer, fachNamen) : relativTreffer,
   ];
   for (const treffer of stufen) {
     const fund = waehleEindeutig(treffer, fachNamen);
@@ -133,19 +189,31 @@ function findeDateiNachPlan(
   blattTitel?: string | null,
   optsTitel?: string | null,
   nr?: string | null,
+  istBlatt = false,
 ): string | null {
   if (!fachNamen.length) return null;
-  const imFach = dateien.filter((d) => /\.(pdf|md)$/i.test(d.pfad) && cortexPasst(d, fachNamen));
+  const imFach = filtereNachFach(
+    dateien.filter((d) => /\.(pdf|md)$/i.test(d.pfad)),
+    fachNamen,
+  );
   if (!imFach.length) return null;
 
-  const blattNr = blattNummerAus(blattTitel, nr) ?? blattNummerAus(optsTitel, nr);
+  const suchtLoesung = IST_LOESUNG_RE.test(`${blattTitel ?? ""} ${optsTitel ?? ""}`);
+  const kandidaten = suchtLoesung ? imFach : imFach.filter((d) => !IST_LOESUNG_RE.test(pfadUnterCortex(d)));
+  if (!kandidaten.length) return null;
+
+  const blattNr =
+    blattNummerAus(blattTitel) ??
+    blattNummerAus(optsTitel) ??
+    (istBlatt ? blattNummerAus(null, nr, true) : null);
   if (blattNr) {
-    const suchtLoesung = /l[öo]sung|solution/i.test(`${blattTitel ?? ""} ${optsTitel ?? ""}`);
-    const nrRe = new RegExp(`(?:^|[^a-zäöüß])(?:übungs?blatt|uebungs?blatt|blatt|übung|uebung|üb|ueb|ue|b|sheet)[\\s._-]*0*${blattNr}(?!\\d)`, "i");
-    const treffer = imFach.filter((d) => {
+    const nrRe = new RegExp(
+      `(?:^|[^a-zäöüß])(?:[a-zäöüß]*(?:blatt|zettel|übung|uebung|serie|sheet))[\\s._-]*0*${blattNr}(?!\\d)`,
+      "i",
+    );
+    const treffer = kandidaten.filter((d) => {
       const name = (d.pfad.split("/").at(-1) ?? "").replace(/\.(pdf|md)$/i, "");
-      if (!nrRe.test(name)) return false;
-      return suchtLoesung || !/l[öo]sung|solution/i.test(name);
+      return nrRe.test(name);
     });
     const fund = waehleEindeutig(treffer, fachNamen);
     if (fund) return fund.kennung;
@@ -153,7 +221,9 @@ function findeDateiNachPlan(
 
   const gesucht = normalisiereTitel(blattTitel ?? "");
   if (gesucht.length >= 4) {
-    const exakt = imFach.filter((d) => normalisiereTitel((d.pfad.split("/").at(-1) ?? "").replace(/\.(pdf|md)$/i, "")) === gesucht);
+    const exakt = kandidaten.filter(
+      (d) => normalisiereTitel((d.pfad.split("/").at(-1) ?? "").replace(/\.(pdf|md)$/i, "")) === gesucht,
+    );
     const fund = waehleEindeutig(exakt, fachNamen);
     if (fund) return fund.kennung;
   }
@@ -176,14 +246,17 @@ export async function oeffneUebungEinstieg(opts: {
   geheZu?: (ansicht: AnsichtId) => void;
 }): Promise<void> {
   const signal = new AbortController().signal;
+  const oeffneBrett = async (brett: Whiteboard) => {
+    await oeffneGespeichertesBrett(
+      { id: brett.id, titel: brett.titel, cortex: brett.cortex || opts.cortex || null },
+      opts.geheZu ? () => opts.geheZu!("tutor") : undefined,
+    );
+  };
   try {
-    if (opts.pruefung) {
-      const brett = await blattWhiteboard([], signal, opts.pruefung);
+    if (opts.pruefung || opts.datei) {
+      const brett = await blattWhiteboard(opts.datei ? [opts.datei] : [], signal, opts.pruefung ?? undefined);
       if (brett) {
-        await oeffneGespeichertesBrett(
-          { id: brett.id, titel: brett.titel, cortex: brett.cortex || opts.cortex || null },
-          opts.geheZu ? () => opts.geheZu!("tutor") : undefined,
-        );
+        await oeffneBrett(brett);
         return;
       }
     }
@@ -197,6 +270,8 @@ export async function oeffneUebungEinstieg(opts: {
       const fachNamen = [opts.cortex, opts.fachTitel].filter((n): n is string => Boolean(n?.trim()));
       const links: string[] = [];
       let blattTitel: string | null = null;
+      let istBlatt = false;
+      let verdeckt = false;
       const merkeLink = (l?: string | null) => {
         if (l?.trim() && !links.includes(l.trim())) links.push(l.trim());
       };
@@ -204,6 +279,7 @@ export async function oeffneUebungEinstieg(opts: {
       const liste = await blaetter(opts.fachId).catch(() => []);
       const blatt = liste.find((b) => b.id === opts.pruefung);
       if (blatt) {
+        istBlatt = true;
         blattTitel = blatt.titel;
         const teile = blatt.teile ?? [];
         if (opts.nr) merkeLink(teile.find((t) => t.nr === opts.nr)?.link);
@@ -212,7 +288,10 @@ export async function oeffneUebungEinstieg(opts: {
       } else {
         const ap = await altpruefungen(opts.fachId).catch(() => null);
         const pruefung = ap?.pruefungen.find((p) => p.id === opts.pruefung);
-        if (pruefung) {
+        if (pruefung?.unberuehrt) {
+          verdeckt = true;
+        } else if (pruefung) {
+          istBlatt = pruefung.art === "uebung";
           blattTitel = pruefung.titel;
           if (opts.nr) merkeLink(pruefung.teilaufgaben?.find((t) => t.nr === opts.nr)?.link);
           merkeLink(pruefung.link);
@@ -220,28 +299,42 @@ export async function oeffneUebungEinstieg(opts: {
         }
       }
 
-      const alle = await ladeAlleVaultDateien();
-      for (const link of links) {
-        const fund = findeDateiNachLink(alle, link, fachNamen);
-        if (fund) {
-          datei = fund;
-          break;
-        }
-      }
-      if (!datei) {
+      if (!verdeckt) {
+        const alle = await ladeAlleVaultDateien();
         for (const link of links) {
-          const s = await pdfStand(link).catch(() => null);
-          if (s?.vorhanden && s.datei) {
-            datei = s.datei;
+          const fund = findeDateiNachLink(alle, link, fachNamen);
+          if (fund) {
+            datei = fund;
             break;
           }
         }
-      }
-      if (!datei) {
-        datei = findeDateiNachPlan(alle, fachNamen, blattTitel, opts.titel, opts.nr) ?? undefined;
+        if (!datei) {
+          for (const link of links) {
+            const s = await pdfStand(link).catch(() => null);
+            if (s?.vorhanden && s.datei) {
+              datei = s.datei;
+              break;
+            }
+          }
+        }
+        if (!datei) {
+          datei = findeDateiNachPlan(alle, fachNamen, blattTitel, opts.titel, opts.nr, istBlatt) ?? undefined;
+        }
       }
     } catch {
       // Optional PDF pre-selection; dialog still lets the learner pick or confirm.
+    }
+  }
+
+  if (datei && datei !== opts.datei) {
+    try {
+      const brett = await blattWhiteboard([datei], signal);
+      if (brett) {
+        await oeffneBrett(brett);
+        return;
+      }
+    } catch {
+      // Fall through to real preparation dialog if board lookup fails.
     }
   }
 

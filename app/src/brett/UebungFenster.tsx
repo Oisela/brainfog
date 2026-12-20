@@ -193,12 +193,11 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [fachFehler, setFachFehler] = useState<string | null>(null);
   const [fachVersuch, setFachVersuch] = useState(0);
   const [blatt, setBlatt] = useState<string | null>(wiederWunsch?.blatt ?? wo.datei ?? null);
-  const [blattGeaendert, setBlattGeaendert] = useState(false);
+  const [ursprungBlatt, setUrsprungBlatt] = useState<string | null>(wiederWunsch?.blatt ?? wo.datei ?? null);
   const [skriptWahl, setSkriptWahl] = useState<"erzeugen" | "blatt" | null>(
     wiederWunsch?.erzeugen ? "erzeugen" : null,
   );
   const waehleBlatt = (id: string) => {
-    if (id !== blatt) setBlattGeaendert(true);
     setBlatt(id);
     setSkriptWahl(null);
   };
@@ -225,6 +224,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   );
   useEffect(() => {
     let aus = false;
+    const startBlatt = wiederWunsch?.blatt ?? wo.datei ?? null;
+    setUrsprungBlatt(startBlatt);
     (async () => {
       const a = await lektionApi.start(wo);
       const dateien = a.quellen.length ? a.quellen : await alleDateien();
@@ -234,6 +235,9 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       setListe(dateien);
       // Started at a sheet, that one; the lesson would tick every source of the Cortex, a sheet is one.
       const gewaehlt = dateien.find((q) => q.gewaehlt)?.datei;
+      if (startBlatt && gewaehlt && !dateien.some((q) => q.datei === startBlatt)) {
+        setUrsprungBlatt(gewaehlt);
+      }
       setBlatt((alt) => {
         if (alt && dateien.some((q) => q.datei === alt)) return alt;
         return gewaehlt ?? alt ?? wo.datei ?? null;
@@ -331,7 +335,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const gueltig = blatt && blattName && (!keinBlatt || erzeugen) && (erzeugen || !diese.trim() || aufgaben.length > 0);
   const vorwissen = theorie ? vorwissenText.trim() : "";
   const pruefung = (wiederWunsch?.pruefung ?? wo.pruefung) || undefined;
-  const pruefungFuerWunsch = pruefung && (!wo.datei || !blattGeaendert) ? pruefung : undefined;
+  const pruefungFuerWunsch =
+    pruefung && !erzeugen && ursprungBlatt !== null && blatt === ursprungBlatt ? pruefung : undefined;
   const basisWunsch: UebungWunsch | null = gueltig
     ? {
         cortex,

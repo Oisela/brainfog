@@ -135,6 +135,37 @@ fn angebot_includes_non_hidden_vault_pdf_when_started_from_sheet_link() {
     assert!(!versteckt.quellen.iter().any(|q| q.datei == "geheim.pdf"));
 }
 
+#[test]
+fn angebot_reuses_datei_vault_entry_without_duplicates_and_ignores_ambiguous_pdf_name() {
+    let (_d, drive, v, vid) = vault();
+    let blatt_id = kennung(&v, vid, "T3/Blatt 5.pdf");
+
+    // Pre-selecting a Datei-Vault PDF by filename reuses its Kennung entry, fills its Cortex, and never duplicates it.
+    let a = angebot(&v, Some("Blatt 5.pdf"), None).unwrap();
+    assert_eq!(a.cortex.as_deref(), Some("T3"));
+    let blatt_treffer: Vec<_> = a
+        .quellen
+        .iter()
+        .filter(|q| q.pfad.ends_with("Blatt 5.pdf"))
+        .collect();
+    assert_eq!(blatt_treffer.len(), 1);
+    assert_eq!(blatt_treffer[0].datei, blatt_id);
+    assert!(blatt_treffer[0].gewaehlt);
+
+    // Ambiguous PDF filename across two folders (`pdf::fund` -> Err) must not fail `angebot`; it just skips pre-selection.
+    std::fs::write(drive.path().join("Anderes/Blatt 5.pdf"), "%PDF").unwrap();
+    let mehrdeutig = angebot(&v, Some("Blatt 5.pdf"), Some("T3")).unwrap();
+    assert!(mehrdeutig.quellen.iter().all(|q| !q.gewaehlt));
+    assert_eq!(
+        mehrdeutig
+            .quellen
+            .iter()
+            .filter(|q| q.pfad.ends_with("Blatt 5.pdf"))
+            .count(),
+        1
+    );
+}
+
 /// Test point 2, before Go: preparing reads the pages that fit „Kapitel 2, Gaußsches Gesetz“
 /// and the note, says so line by line, and the tutor's outline becomes the plan.
 #[test]
