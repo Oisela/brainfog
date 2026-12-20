@@ -1212,6 +1212,12 @@ fn dimension_ausdruck(
             if ist_null_literal(a) || ist_null_literal(b) {
                 return Ok(None);
             }
+            // In `number * unit` (e.g. `3 s`), recognize SI units missing from `kontext`.
+            // shortcut: treats `number * s` as a unit if `s` is omitted from `kontext`; upgrade when the parser distinguishes units from variables.
+            let db = match (a.as_ref(), b.as_ref(), db) {
+                (Expr::Zahl(_), Expr::Var(u), None) => einzel_einheit(u),
+                _ => db,
+            };
             Ok(match (da, db) {
                 (Some(x), Some(y)) => x.checked_mul(y),
                 _ => None,
@@ -1570,13 +1576,19 @@ mod tests {
             }
             other => panic!("expected Einheit error, got {other:?}"),
         }
-        // Adding incompatible units directly also triggers Einheit.
-        match pruefe_kette(&["5 m + 3 s"], None) {
-            PruefUrteil::Fehler(b) => {
-                assert_eq!(b.schritt_index, 0);
-                assert_eq!(b.fehlerklasse, Fehlerklasse::Einheit);
+        // Adding incompatible units directly also triggers Einheit (with and without context).
+        for (expr, k) in [
+            ("5 m + 3 s", None),
+            ("5 m + 3 s = 8 m", Some(&ctx)),
+            ("2 s = 4", Some(&ctx)),
+        ] {
+            match pruefe_kette(&[expr], k) {
+                PruefUrteil::Fehler(b) => {
+                    assert_eq!(b.schritt_index, 0);
+                    assert_eq!(b.fehlerklasse, Fehlerklasse::Einheit);
+                }
+                other => panic!("expected Einheit error for {expr}, got {other:?}"),
             }
-            other => panic!("expected Einheit error for m + s, got {other:?}"),
         }
     }
 
