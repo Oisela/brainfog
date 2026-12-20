@@ -385,9 +385,11 @@
   z-index: var(--z-schwebend);
   display: flex;
   flex-direction: column;
-  gap: var(--s2);
+  gap: var(--s1);
+  box-sizing: border-box;
+  max-width: calc(100% - var(--s6));
   margin: 0;
-  padding: var(--s3);
+  padding: var(--s2) var(--s3);
   list-style: none;
   background: var(--sheet);
   border: 1px solid var(--rule);
@@ -399,7 +401,8 @@
   display: flex;
   align-items: center;
   gap: var(--s2);
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .lk-legende i {
@@ -407,9 +410,26 @@
   display: inline-block;
   width: 11px;
   height: 11px;
+  margin: 0 var(--s-fein);
   border-radius: 50%;
   box-sizing: border-box;
   font-style: normal;
+}
+
+.lk-legende .lk-l-symbol {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+
+.lk-legende .lk-l-trenn {
+  margin-top: var(--s1);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
 }
 
 .lk-legende .lk-l-offen {
@@ -430,6 +450,7 @@
 .lk-legende .lk-l-gross {
   width: 15px;
   height: 15px;
+  margin: 0;
   background: var(--sheet);
   border: 1.5px solid color-mix(in srgb, var(--muted) 55%, var(--rule-stark));
 }

@@ -431,6 +431,24 @@ export function Lichterkette({
           <li>
             <i className="lk-l-fest" /> fixer Termin
           </li>
+          <li className="lk-l-trenn">
+            <span className="lk-l-symbol">
+              <SymbolBild name="aufgaben" groesse={14} />
+            </span>
+            Übung / Blatt / Aufgabe
+          </li>
+          <li>
+            <span className="lk-l-symbol">
+              <SymbolBild name="buch" groesse={14} />
+            </span>
+            Vorlesung / Lektion / Kapitel / Skript
+          </li>
+          <li>
+            <span className="lk-l-symbol">
+              <SymbolBild name="kopieren" groesse={14} />
+            </span>
+            Karte / Wiederholung
+          </li>
         </ul>
       )}
     </figure>
