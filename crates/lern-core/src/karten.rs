@@ -175,6 +175,10 @@ pub struct Karte {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub bild_verdeckung: Option<bild_verdeckung::BildVerdeckung>,
+    /// Checkpoints (idea-units) parsed from the back text when at least two exist.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pruefpunkte: Option<Vec<Rueckseitenpunkt>>,
 }
 
 /// Is recognizing enough, or does the learner have to produce it? `tiefe` in the frontmatter of
@@ -712,6 +716,7 @@ impl Umfeld {
     /// Puts the card of `doc` into the form that is due.
     fn in_form(&self, mut karte: Karte, doc: &Document, heute: NaiveDate) -> Karte {
         karte.bild_verdeckung = bild_verdeckung::von(doc);
+        karte.pruefpunkte = pruefpunkte_fuer_karte(&karte.antwort);
         let mc = mc_fassung(doc);
         let luecke = luecke_von(doc);
         let stand = self.tiefe.get(&karte.id).copied().unwrap_or_default();
@@ -755,9 +760,15 @@ impl Umfeld {
         // After the options a multiple choice file shows its explanation and nothing else.
         if karte.art == KartenArt::Mc || !mc.erklaerung.is_empty() {
             karte.antwort = mc.erklaerung;
+            karte.pruefpunkte = pruefpunkte_fuer_karte(&karte.antwort);
         }
         karte
     }
+}
+
+fn pruefpunkte_fuer_karte(antwort: &str) -> Option<Vec<Rueckseitenpunkt>> {
+    let punkte = pruefpunkte_aus_text(antwort);
+    (punkte.len() >= 2).then_some(punkte)
 }
 
 /// What a multiple choice card asks for before the options.
@@ -854,6 +865,7 @@ fn knoten_eintraege(knoten: &[Objekt], u: &Umfeld, heute: NaiveDate) -> Vec<Eint
             thema: thema.map(str::to_string),
             eintippen: false,
             bild_verdeckung: None,
+            pruefpunkte: None,
         };
         out.push(Eintrag {
             karte: u.in_form(karte, doc, heute),
@@ -893,19 +905,21 @@ fn verwechslung_eintraege(knoten: &[Objekt], u: &Umfeld) -> Vec<Eintrag> {
         // Telling two things apart needs both: one known side is not enough.
         let frei = |o: &Objekt| u.thema(u.knoten_thema(&liste(&o.doc, "themen"))).frei;
         let schwach = |o: &Objekt| u.ist_schwach(&liste(&o.doc, "themen"));
+        let antwort = format!(
+            "**{}:** {}\n\n**{}:** {}",
+            oa.titel(),
+            satz(oa),
+            ob.titel(),
+            satz(ob)
+        );
+        let pruefpunkte = pruefpunkte_fuer_karte(&antwort);
         out.push(Eintrag {
             karte: Karte {
                 id: format!("v-{a}-{b}"),
                 art: KartenArt::Verwechslung,
                 frage: vorderseite::paar(oa.titel(), ob.titel()),
                 auftrag: String::new(),
-                antwort: format!(
-                    "**{}:** {}\n\n**{}:** {}",
-                    oa.titel(),
-                    satz(oa),
-                    ob.titel(),
-                    satz(ob)
-                ),
+                antwort,
                 gueltig_wenn: None,
                 grenzfaelle: Vec::new(),
                 fallen: u.fallen_oder(Vec::new(), thema),
@@ -919,6 +933,7 @@ fn verwechslung_eintraege(knoten: &[Objekt], u: &Umfeld) -> Vec<Eintrag> {
                 thema: thema.map(str::to_string),
                 eintippen: false,
                 bild_verdeckung: None,
+                pruefpunkte,
             },
             fach: text(&oa.doc, "fach"),
             klasse: 1,
@@ -979,6 +994,7 @@ fn datei_eintrag(o: &Objekt, inhalt: DateiInhalt, u: &Umfeld, heute: NaiveDate) 
         thema: thema.clone(),
         eintippen: false,
         bild_verdeckung: None,
+        pruefpunkte: None,
     };
     let schwach = thema.as_ref().is_some_and(|t| u.schwach.contains(t));
     Some(Eintrag {

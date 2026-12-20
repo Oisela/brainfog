@@ -871,3 +871,145 @@ describe("Kalibrierungs-Spiegel (FL5A)", () => {
     expect(wurzel.querySelector('[data-testid="kalibrierung"]')).toBeNull();
   });
 });
+
+describe("Prüfpunkte auf der Rückseite (FL5B)", () => {
+  const PUNKTE = [
+    { text: "Formel exakt", erfuellt: false, pflicht: false, gewicht: 1 },
+    { text: "Gültigkeitsbereich", erfuellt: false, pflicht: false, gewicht: 1 },
+    { text: "Einheiten geprüft", erfuellt: false, pflicht: false, gewicht: 1 },
+  ];
+
+  const MIT_PUNKTEN: Karte = {
+    ...SCHNELL,
+    id: "KP1",
+    antwort: "- Formel exakt\n- Gültigkeitsbereich\n- Einheiten geprüft",
+    pruefpunkte: PUNKTE,
+  };
+
+  function vorschlagMock(punkte: { erfuellt: boolean }[], alleNote = 3) {
+    const anzahl = punkte.filter((p) => p.erfuellt).length;
+    if (anzahl === 0) return 1;
+    if (anzahl === punkte.length) return alleNote;
+    return anzahl / punkte.length >= 0.75 ? 3 : 2;
+  }
+
+  it("lässt Karten ohne oder mit nur einem Prüfpunkt exakt unverändert", async () => {
+    const nurEiner: Karte = {
+      ...SCHNELL,
+      id: "KP0",
+      pruefpunkte: [PUNKTE[0]],
+    };
+    const notenvorschlag = vi.fn(async () => 2);
+    const a = { ...api(runde([SCHNELL, nurEiner])), notenvorschlag };
+    await zeige(<Wiederholen api={a} />);
+    await taste(" ");
+
+    expect(wurzel.querySelector('[data-testid="pruefpunkte"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="pruefpunkte-vorschlag"]')).toBeNull();
+    expect(wurzel.querySelector("[data-vorschlag]")).toBeNull();
+    expect(wurzel.querySelector('[role="group"][aria-label="Wie gut saß die Antwort?"] [aria-describedby]')).toBeNull();
+    expect(notenvorschlag).not.toHaveBeenCalled();
+
+    await taste("3");
+    await taste(" ");
+    expect(wurzel.querySelector('[data-testid="pruefpunkte"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="pruefpunkte-vorschlag"]')).toBeNull();
+    expect(notenvorschlag).not.toHaveBeenCalled();
+  });
+
+  it("zeigt nach dem Aufdecken abhakbare Prüfpunkte, aktualisiert den Notenvorschlag ohne Auto-Submit und bildet 4 auf 3 ab", async () => {
+    const notenvorschlag = vi.fn(async (punkte: { erfuellt: boolean }[]) => vorschlagMock(punkte, 4));
+    const a = { ...api(runde([MIT_PUNKTEN])), notenvorschlag };
+    await zeige(<Wiederholen api={a} />);
+
+    // Vor dem Aufdecken nicht sichtbar.
+    expect(wurzel.querySelector('[data-testid="pruefpunkte"]')).toBeNull();
+
+    await taste(" ");
+    await act(async () => {});
+
+    const gruppe = wurzel.querySelector('[role="group"][aria-label="Wie gut saß die Antwort?"]')!;
+    const bewertungsKnoepfe = [...gruppe.querySelectorAll("button")];
+    expect(bewertungsKnoepfe).toHaveLength(3);
+    expect(bewertungsKnoepfe.filter((b) => b.classList.contains("primaer"))).toHaveLength(1);
+    expect(bewertungsKnoepfe[2].classList.contains("primaer")).toBe(true);
+
+    const boxen = [...wurzel.querySelectorAll<HTMLInputElement>('[data-testid="pruefpunkte"] input[type="checkbox"]')];
+    expect(boxen).toHaveLength(3);
+    expect(boxen.every((b) => !b.checked)).toBe(true);
+
+    // 0 Häkchen -> Taste 1.
+    expect(bewertungsKnoepfe[0].getAttribute("data-vorschlag")).toBe("true");
+    expect(bewertungsKnoepfe[0].getAttribute("aria-describedby")).toBe("pruefpunkte-vorschlag");
+    expect(bewertungsKnoepfe[1].getAttribute("data-vorschlag")).toBeNull();
+    expect(bewertungsKnoepfe[2].getAttribute("data-vorschlag")).toBeNull();
+    expect(wurzel.querySelector('[data-testid="pruefpunkte-vorschlag"]')?.textContent).toBe(
+      "Vorschlag: Wusste ich nicht (1)",
+    );
+
+    // 1 Häkchen -> Taste 2.
+    await act(async () => boxen[0].click());
+    await act(async () => {});
+    expect(bewertungsKnoepfe[0].getAttribute("data-vorschlag")).toBeNull();
+    expect(bewertungsKnoepfe[1].getAttribute("data-vorschlag")).toBe("true");
+    expect(bewertungsKnoepfe[1].getAttribute("aria-describedby")).toBe("pruefpunkte-vorschlag");
+    expect(wurzel.querySelector('[data-testid="pruefpunkte-vorschlag"]')?.textContent).toBe(
+      "Vorschlag: Mit Mühe (2)",
+    );
+
+    // Alle Häkchen -> Kern-Stufe 4 sauber auf Taste 3 abgebildet.
+    await act(async () => boxen[1].click());
+    await act(async () => boxen[2].click());
+    await act(async () => {});
+    expect(bewertungsKnoepfe[2].getAttribute("data-vorschlag")).toBe("true");
+    expect(bewertungsKnoepfe[2].getAttribute("aria-describedby")).toBe("pruefpunkte-vorschlag");
+    expect(wurzel.querySelector('[data-testid="pruefpunkte-vorschlag"]')?.textContent).toBe(
+      "Vorschlag: Sofort gewusst (3)",
+    );
+
+    // Kein Auto-Submit: erst der Klick bzw. die Taste bewertet die Karte.
+    expect(a.bewerten).not.toHaveBeenCalled();
+
+    // Fokus auf Checkbox lässt Tastaturbedienung intakt; Leertaste bewertet nicht.
+    boxen[0].focus();
+    await taste(" ");
+    expect(a.bewerten).not.toHaveBeenCalled();
+
+    // Nach Bewertung 1 kommt dieselbe Karte zurück: alle Häkchen wieder leer.
+    await act(async () => bewertungsKnoepfe[0].click());
+    expect(a.bewerten).toHaveBeenCalledWith("S", "KP1", 1);
+    await taste(" ");
+    await act(async () => {});
+    const boxenNeu = [
+      ...wurzel.querySelectorAll<HTMLInputElement>('[data-testid="pruefpunkte"] input[type="checkbox"]'),
+    ];
+    expect(boxenNeu).toHaveLength(3);
+    expect(boxenNeu.every((b) => !b.checked)).toBe(true);
+    expect(wurzel.querySelector('[data-testid="pruefpunkte-vorschlag"]')?.textContent).toBe(
+      "Vorschlag: Wusste ich nicht (1)",
+    );
+  });
+
+  it("bleibt ohne optionale notenvorschlag-API stabil und blendet Prüfpunkte in der MC-Ergebnisphase aus", async () => {
+    const a = api(runde([MIT_PUNKTEN]));
+    await zeige(<Wiederholen api={a} />);
+    await taste(" ");
+    await act(async () => {});
+    expect(wurzel.querySelector('[data-testid="pruefpunkte"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="pruefpunkte-vorschlag"]')).toBeNull();
+    expect(wurzel.querySelector("[data-vorschlag]")).toBeNull();
+
+    await act(async () => root!.unmount());
+    wurzel.remove();
+
+    const mcMitPunkten: Karte = { ...MC, id: "KMP", pruefpunkte: PUNKTE };
+    const notenvorschlag = vi.fn(async () => 2);
+    const b = { ...api(runde([{ ...mcMitPunkten, stichworte_zuerst: false }])), notenvorschlag };
+    await zeige(<Wiederholen api={b} />);
+    await act(async () => wurzel.querySelector<HTMLButtonElement>(".karte-option")!.click());
+    await act(async () => knopf("Prüfen").click());
+    await act(async () => {});
+    expect(wurzel.querySelector('[data-testid="pruefpunkte"]')).toBeNull();
+    expect(notenvorschlag).not.toHaveBeenCalled();
+  });
+});

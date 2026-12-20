@@ -551,6 +551,7 @@ fn faellig(neu: bool, stichworte: bool) -> Faellig {
             thema: None,
             eintippen: false,
             bild_verdeckung: None,
+            pruefpunkte: None,
         },
         neu,
         schwach: false,
@@ -1768,4 +1769,63 @@ fn correcting_a_wrong_typed_answer_does_not_penalize_fsrs_stability() {
     let s = stand(&f.v).unwrap();
     assert_eq!(s[&korrigiert].gedaechtnis, s[&direkt].gedaechtnis);
     assert_eq!(s[&korrigiert].wiederholungen, s[&direkt].wiederholungen);
+}
+
+#[test]
+fn cards_expose_pruefpunkte_only_with_at_least_two_items() {
+    let f = fix(None);
+    let keine = f.knoten("Ohne", "begriff", "aussage: 'Nur ein Satz.'\n", "");
+    let einer = f.knoten("Einer", "begriff", "", "- Nur ein Punkt");
+    let drei = f.knoten(
+        "Drei",
+        "begriff",
+        "",
+        "Vorwort.\n\n- [x] Formel exakt\n- [ ] Gültigkeitsbereich\n* Einheiten geprüft",
+    );
+
+    let k_keine = f.karte(keine);
+    assert_eq!(k_keine.pruefpunkte, None);
+    let json_keine = serde_json::to_value(&k_keine).unwrap();
+    assert!(json_keine.get("pruefpunkte").is_none(), "{json_keine}");
+
+    let k_einer = f.karte(einer);
+    assert_eq!(k_einer.pruefpunkte, None);
+    let json_einer = serde_json::to_value(&k_einer).unwrap();
+    assert!(json_einer.get("pruefpunkte").is_none(), "{json_einer}");
+
+    let k_drei = f.karte(drei);
+    assert_eq!(
+        k_drei.pruefpunkte,
+        Some(vec![
+            Rueckseitenpunkt::neu("Formel exakt", false),
+            Rueckseitenpunkt::neu("Gültigkeitsbereich", false),
+            Rueckseitenpunkt::neu("Einheiten geprüft", false),
+        ])
+    );
+    let json_drei = serde_json::to_value(&k_drei).unwrap();
+    assert_eq!(json_drei["pruefpunkte"].as_array().unwrap().len(), 3);
+
+    // MC card shown with options uses its explanation (here no bullets -> empty);
+    // once free of options (`ohne_optionen`) its back lists the right options -> 2 checkpoints.
+    let mc_neu = NeueKarte {
+        loesung: Some("Kurze Erklärung.".into()),
+        ..f.neue(
+            "mc",
+            "Was stimmt?\n\n- [x] Erstens\n- [x] Zweitens\n- [ ] Falsch",
+        )
+    };
+    let mc_id = anlegen(&f.v, &mc_neu, None).unwrap();
+    f.setze(mc_id, "tiefe", "koennen");
+    let mc = f.karte(mc_id);
+    assert_eq!(mc.pruefpunkte, None);
+    f.review(&mc_id.to_string(), 3, um("2026-11-01", "10:00"));
+    let mc_frei = f.karte(mc_id);
+    assert!(mc_frei.ohne_optionen);
+    assert_eq!(
+        mc_frei.pruefpunkte,
+        Some(vec![
+            Rueckseitenpunkt::neu("Erstens", false),
+            Rueckseitenpunkt::neu("Zweitens", false),
+        ])
+    );
 }
