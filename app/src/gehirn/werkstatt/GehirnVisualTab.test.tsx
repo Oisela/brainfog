@@ -2,7 +2,25 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChronikEintrag } from "../../../../typen/ChronikEintrag";
+import type { GehirnAnsicht } from "../../../../typen/GehirnAnsicht";
+import { tutorBrainErfahrungZurueck, type TutorBrainUebersicht } from "../../api";
+import { abschlussBus } from "../abschlussBus";
+import { ansicht, FACH1, knoten, stand } from "../testdaten";
 import { GehirnVisualTab } from "./GehirnVisualTab";
+
+vi.mock("../../api", async (original) => ({
+  ...(await original<typeof import("../../api")>()),
+  gehirnAnsicht: vi.fn(async () => ansicht([], [])),
+  gehirnChronik: vi.fn(async () => []),
+  tutorBrainUebersicht: vi.fn(async () => null),
+  tutorBrainErfahrungZurueck: vi.fn(async () => ({
+    id: "exp-1",
+    regel: "Erst Skizze, dann Formel",
+    grund: "Nutzerfeedback",
+    seit: "2026-12-18",
+  })),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -44,11 +62,133 @@ function erstelleCanvas2dStub(): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D;
 }
 
+function echteVaultDaten(): {
+  gehirn: GehirnAnsicht;
+  brain: TutorBrainUebersicht;
+  chronik: ChronikEintrag[];
+} {
+  const heute = new Date().toISOString().slice(0, 10);
+  const gehirn: GehirnAnsicht = {
+    ...ansicht(
+      [
+        knoten("K-BEUG", {
+          titel: "Beugungsbedingung",
+          aussage: "Gangdifferenz entspricht Vielfachem der Wellenlänge.",
+          fach: "F1",
+          thema: "T11",
+          beherrschung: "allein",
+          stand: stand({ staerke: 0.9, koennen: "sitzt", belege: 4, tage: 2, zuletzt: heute }),
+          verweise: [{ art: "lektion", lektion: "L-BEUG", lektion_titel: "Beugung Grundlagen", thema: "T11" }],
+          notizen: [{ id: "N-1", titel: "Eigene Herleitung" }],
+          haengt_an: ["K-LAUE"],
+        }),
+        knoten("K-LAUE", {
+          titel: "Laue-Gleichung",
+          fach: "F1",
+          thema: "T12",
+          beherrschung: "mit_hilfe",
+          stand: stand({ staerke: 0.45, koennen: "wackelig", belege: 2, tage: 1, zuletzt: heute }),
+          folgt_aus: [["K-BEUG"]],
+        }),
+      ],
+      [FACH1],
+    ),
+    kanten: [
+      {
+        von: "K-BEUG",
+        nach: "K-LAUE",
+        art: "folgt",
+        staerke: 0.65,
+        gemeinsam: 2,
+        seit: heute,
+        zuletzt: heute,
+        frische: "neu",
+      },
+    ],
+    themen: [
+      {
+        thema: "T11",
+        staerke: 0.9,
+        vertrauen: 0.85,
+        knoten: 1,
+        kaum: 0,
+        wackelig: 0,
+        sitzt: 1,
+        schwaechste: ["K-BEUG"],
+        anfang: { allein: 2, mit_hilfe: 0, gesamt: 2, staerke: 0.9, zuletzt: heute },
+        durchgerechnet: { allein: 1, mit_hilfe: 0, gesamt: 1, staerke: 0.8, zuletzt: heute },
+        wirkt: {
+          arten: [
+            {
+              art: "skizze",
+              titel: "Skizze",
+              fragen_allein: 2,
+              fragen_gesamt: 2,
+              daumen_hoch: 1,
+              daumen_runter: 0,
+            },
+          ],
+          zeile: "Skizze",
+        },
+      },
+    ],
+  };
+
+  const brain: TutorBrainUebersicht = {
+    haupt_brain: {
+      begleitung_version: 3,
+      begleitung_ueberschrieben: false,
+      didaktik_module: ["Eigener Versuch zuerst", "Hilfeleiter"],
+      skills_version: 5,
+      modus_prompts: ["lektion", "uebung"],
+    },
+    nutzer_gedaechtnis: {
+      profil_vorhanden: true,
+      profil_vorschau: "Lernt gern mit kurzen Zwischenfragen.",
+      globale_erfahrungen: [
+        {
+          id: "exp-1",
+          regel: "Erst Skizze, dann Formel",
+          grund: "Nutzerfeedback",
+          seit: heute,
+        },
+      ],
+      cortex_erfahrungen: {},
+      cortex_lernregeln: {
+        E4: [
+          {
+            id: "cx-1",
+            cortex: "E4",
+            text: "Wellenvektor immer fett markieren",
+            quelle: "Chat",
+            seit: heute,
+          },
+        ],
+      },
+      max_regeln_je_bereich: 15,
+    },
+  };
+
+  const chronik: ChronikEintrag[] = [
+    {
+      t: new Date().toISOString(),
+      art: "lektion",
+      titel: "Beugung Grundlagen",
+      anzahl: 1,
+      aktion: null,
+      wer: null,
+      ziel: { art: "fach", fach: "F1", thema: "T11", probe: false },
+    },
+  ];
+
+  return { gehirn, brain, chronik };
+}
+
 let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  abschlussBus.leere();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => erstelleCanvas2dStub());
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -60,32 +200,32 @@ afterEach(async () => {
     root.unmount();
   });
   host.remove();
+  abschlussBus.leere();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
 describe("GehirnVisualTab Render-Loop (#2093)", () => {
   it("löst im Leerlauf nach dem Initial-Frame keine weiteren requestAnimationFrame-Calls aus", async () => {
+    vi.useFakeTimers();
     const rafSpy = vi.spyOn(window, "requestAnimationFrame");
+    const { gehirn, brain, chronik } = echteVaultDaten();
 
     await act(async () => {
-      root.render(<GehirnVisualTab />);
+      root.render(<GehirnVisualTab gehirnDaten={gehirn} brainDaten={brain} chronikDaten={chronik} />);
     });
 
-    // Initial-Frame abarbeiten
     await act(async () => {
       vi.advanceTimersByTime(50);
     });
     const nachInitial = rafSpy.mock.calls.length;
     expect(nachInitial).toBeGreaterThanOrEqual(1);
 
-    // 2 Sekunden Leerlauf: kein 16-FPS-Interval, keine weiteren rAF-Calls
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });
     expect(rafSpy.mock.calls.length).toBe(nachInitial);
 
-    // Interaktion (Region-Fokus) löst Kamera-Animation per rAF aus und ruht danach wieder
     const g2Btn = Array.from(host.querySelectorAll("button")).find((b) =>
       /G2 Vorlagen/.test(b.textContent ?? ""),
     );
@@ -99,10 +239,199 @@ describe("GehirnVisualTab Render-Loop (#2093)", () => {
     const nachKamera = rafSpy.mock.calls.length;
     expect(nachKamera).toBeGreaterThan(nachInitial);
 
-    // Nach abgeschlossener Kamera-Animation bleibt es im Leerlauf ruhig
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });
     expect(rafSpy.mock.calls.length).toBe(nachKamera);
+  });
+});
+
+describe("GehirnVisualTab echte Vault- & Cortex-Daten (AT2525)", () => {
+  it("zeigt echte Vault-Knoten, Cortex-Lernregeln, Lernprofil und Chronik ohne Demo-Strings", async () => {
+    const { gehirn, brain, chronik } = echteVaultDaten();
+    await act(async () => {
+      root.render(<GehirnVisualTab gehirnDaten={gehirn} brainDaten={brain} chronikDaten={chronik} />);
+    });
+
+    const text = host.textContent ?? "";
+    expect(text).toContain("Beugungsbedingung");
+    expect(text).toContain("Wellenvektor immer fett markieren");
+    expect(text).toContain("Erst Skizze, dann Formel");
+    expect(text).toContain("Lernt gern mit kurzen Zwischenfragen.");
+    expect(text).toContain("Beugung Grundlagen");
+    expect(text).not.toContain("Lindner");
+    expect(text).not.toContain("Optik-Skript");
+    expect(text).not.toContain("Brewster");
+    expect(text).not.toContain("Residuensatz");
+    expect(text).not.toContain("Potentialtopf");
+  });
+
+  it("zeigt im leeren Vault einen ruhigen Leerzustand ohne Canvas oder Fake-Knoten", async () => {
+    await act(async () => {
+      root.render(<GehirnVisualTab gehirnDaten={ansicht([], [])} brainDaten={null} chronikDaten={[]} />);
+    });
+
+    const leer = host.querySelector('[data-testid="gehirn-leer"]');
+    expect(leer).not.toBeNull();
+    expect(host.querySelector('[data-testid="gehirn-3d-canvas"]')).toBeNull();
+    expect(host.textContent).not.toContain("Lindner");
+    expect(host.textContent).not.toContain("Optik-Skript");
+    expect(host.textContent).not.toContain("Brewster");
+    expect(host.textContent).not.toContain("Residuensatz");
+  });
+
+  it("führt echtes 1-Klick-Undo nur für Vault-Erfahrungen aus und schützt G1", async () => {
+    const { gehirn, brain, chronik } = echteVaultDaten();
+    const onBrainNeu = vi.fn();
+    await act(async () => {
+      root.render(
+        <GehirnVisualTab
+          gehirnDaten={gehirn}
+          brainDaten={brain}
+          chronikDaten={chronik}
+          onBrainGeaendert={onBrainNeu}
+        />,
+      );
+    });
+
+    const g1Btn = Array.from(host.querySelectorAll("button")).find((b) => /G1 Gold-Kern/.test(b.textContent ?? ""))!;
+    await act(async () => g1Btn.click());
+    expect(host.textContent).toContain("Gold-Kern geschützt");
+
+    const g3Btn = Array.from(host.querySelectorAll("button")).find((b) => /G3 Stil/.test(b.textContent ?? ""))!;
+    await act(async () => g3Btn.click());
+    expect(host.textContent).toContain("Persönliches Lernprofil");
+    expect(host.textContent).toContain("Im Vault geschützt");
+
+    const expBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      /Erst Skizze, dann Formel/.test(b.textContent ?? ""),
+    )!;
+    expect(expBtn).toBeTruthy();
+    await act(async () => expBtn.click());
+    const undoBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("aside button")).find((b) =>
+      /1-Klick-Undo/.test(b.textContent ?? ""),
+    )!;
+    expect(undoBtn).toBeTruthy();
+    await act(async () => undoBtn.click());
+    expect(tutorBrainErfahrungZurueck).toHaveBeenCalledWith("exp-1");
+    expect(onBrainNeu).toHaveBeenCalled();
+  });
+
+  it("bietet im Inspektor echte Sprünge zu Fach, Notiz und Alle Details und verträgt Mini-Vaults", async () => {
+    const onOeffneFach = vi.fn();
+    const onOeffneNotiz = vi.fn();
+    const onAlleDetails = vi.fn();
+    const mini = ansicht(
+      [
+        knoten("K-MINI", {
+          titel: "Einzelknoten",
+          fach: "F1",
+          thema: "T11",
+          notizen: [{ id: "N-42", titel: "Kurznotiz" }],
+        }),
+      ],
+      [FACH1],
+    );
+    await act(async () => {
+      root.render(
+        <GehirnVisualTab
+          gehirnDaten={mini}
+          brainDaten={null}
+          chronikDaten={[]}
+          auswahlId="K-MINI"
+          onOeffneFach={onOeffneFach}
+          onOeffneNotiz={onOeffneNotiz}
+          onAlleDetails={onAlleDetails}
+        />,
+      );
+    });
+
+    expect(host.textContent).toContain("Einzelknoten");
+    const fachBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("aside button")).find((b) => /Fach öffnen/.test(b.textContent ?? ""))!;
+    const notizBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("aside button")).find((b) => /Kurznotiz/.test(b.textContent ?? ""))!;
+    const detailsBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("aside button")).find((b) => /Alle Details/.test(b.textContent ?? ""))!;
+    await act(async () => fachBtn.click());
+    await act(async () => notizBtn.click());
+    await act(async () => detailsBtn.click());
+    expect(onOeffneFach).toHaveBeenCalledWith({ fach: "F1", thema: "T11" });
+    expect(onOeffneNotiz).toHaveBeenCalledWith("N-42");
+    expect(onAlleDetails).toHaveBeenCalledWith("K-MINI");
+  });
+
+  it("lässt nach gesetzter auswahlId Regionen, Regeln und andere auswahlId-Wechsel frei auswählen", async () => {
+    const { gehirn, brain, chronik } = echteVaultDaten();
+    const titel = () => host.querySelector("aside .cw-c3d-inspector-title")?.textContent;
+
+    await act(async () => {
+      root.render(
+        <GehirnVisualTab
+          gehirnDaten={gehirn}
+          brainDaten={brain}
+          chronikDaten={chronik}
+          auswahlId="K-BEUG"
+        />,
+      );
+    });
+    expect(titel()).toBe("Beugungsbedingung");
+
+    const g3Btn = Array.from(host.querySelectorAll("button")).find((b) => /G3 Stil/.test(b.textContent ?? ""))!;
+    await act(async () => g3Btn.click());
+    expect(titel()).toBe("Persönliches Lernprofil");
+
+    const expBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      /Erst Skizze, dann Formel/.test(b.textContent ?? ""),
+    )!;
+    await act(async () => expBtn.click());
+    expect(titel()).toBe("Erst Skizze, dann Formel");
+    const undoBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("aside button")).find((b) =>
+      /1-Klick-Undo/.test(b.textContent ?? ""),
+    );
+    expect(undoBtn).toBeTruthy();
+
+    await act(async () => {
+      root.render(
+        <GehirnVisualTab
+          gehirnDaten={gehirn}
+          brainDaten={brain}
+          chronikDaten={chronik}
+          auswahlId="K-LAUE"
+        />,
+      );
+    });
+    expect(titel()).toBe("Laue-Gleichung");
+  });
+
+  it("übernimmt auswahlId erst, sobald der Knoten in den Daten vorhanden ist", async () => {
+    const { gehirn, brain, chronik } = echteVaultDaten();
+    const ohneBeug: GehirnAnsicht = {
+      ...gehirn,
+      knoten: gehirn.knoten.filter((k) => k.id !== "K-BEUG"),
+      kanten: [],
+    };
+    const titel = () => host.querySelector("aside .cw-c3d-inspector-title")?.textContent;
+
+    await act(async () => {
+      root.render(
+        <GehirnVisualTab
+          gehirnDaten={ohneBeug}
+          brainDaten={brain}
+          chronikDaten={chronik}
+          auswahlId="K-BEUG"
+        />,
+      );
+    });
+    expect(titel()).toBe("Laue-Gleichung");
+
+    await act(async () => {
+      root.render(
+        <GehirnVisualTab
+          gehirnDaten={gehirn}
+          brainDaten={brain}
+          chronikDaten={chronik}
+          auswahlId="K-BEUG"
+        />,
+      );
+    });
+    expect(titel()).toBe("Beugungsbedingung");
   });
 });

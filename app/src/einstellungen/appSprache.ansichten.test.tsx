@@ -9,6 +9,8 @@ import { grussText } from "../heute-himmel/szene";
 import { inTagen } from "../tag/Home";
 import { wochenName } from "../tag/Plan";
 import { GehirnVisualTab } from "../gehirn/werkstatt/GehirnVisualTab";
+import { abschlussBus } from "../gehirn/abschlussBus";
+import { ansicht, FACH1, knoten } from "../gehirn/testdaten";
 import { CortexUebersicht } from "../cortex/CortexUebersicht";
 import { FachKopf, FachThemen } from "../cortex/FachThemen";
 import { Explorer } from "../explorer/Explorer";
@@ -113,21 +115,53 @@ describe("appSprache English UI coverage (AT1731)", () => {
   });
 
   it("renders Brain (GehirnVisualTab) headings, region chips, open completions and connected neurons in English", async () => {
-    await act(async () => {
-      root.render(createElement(GehirnVisualTab));
+    abschlussBus.melde({
+      brettId: "B-EN-1",
+      titel: "Wave optics · Interference",
+      cortex: "E4",
+      art: "lektion",
+      zusammenfassung: "2 steps completed",
     });
-    const text = ziel.textContent ?? "";
-    expect(text).toContain("OPEN COMPLETIONS");
-    expect(text).toContain("CONNECTED NEURONS");
-    expect(text).toContain("What has my Brain / Cortex just learned from me?");
-    expect(text).toContain("G1 Gold Core");
-    expect(text).toContain("G2 Templates");
-    expect(text).toContain("G3 Style");
-    expect(text).toContain("G4 Subjects");
-    expect(text).toContain("G5 Mastery");
-    expect(text).toContain("G6 Curation");
-    expect(text).not.toContain("OFFENE ABSCHLÜSSE");
-    expect(text).not.toContain("VERKNÜPFTE NEURONEN");
+    const daten = {
+      ...ansicht(
+        [
+          knoten("K-EN-1", { titel: "Interference", fach: "F1", thema: "T11", haengt_an: ["K-EN-2"] }),
+          knoten("K-EN-2", { titel: "Coherence", fach: "F1", thema: "T11", folgt_aus: [["K-EN-1"]] }),
+        ],
+        [FACH1],
+      ),
+      kanten: [
+        {
+          von: "K-EN-1",
+          nach: "K-EN-2",
+          art: "folgt" as const,
+          staerke: 0.7,
+          gemeinsam: 1,
+          seit: null,
+          zuletzt: null,
+          frische: "neu" as const,
+        },
+      ],
+    };
+    try {
+      await act(async () => {
+        root.render(createElement(GehirnVisualTab, { gehirnDaten: daten, brainDaten: null, chronikDaten: [], auswahlId: "K-EN-1" }));
+      });
+      const text = ziel.textContent ?? "";
+      expect(text).toContain("OPEN COMPLETIONS");
+      expect(text).toContain("CONNECTED NEURONS");
+      expect(text).toContain("What has my Brain / Cortex just learned from me?");
+      expect(text).toContain("G1 Gold Core");
+      expect(text).toContain("G2 Templates");
+      expect(text).toContain("G3 Style");
+      expect(text).toContain("G4 Subjects");
+      expect(text).toContain("G5 Mastery");
+      expect(text).toContain("G6 Curation");
+      expect(text).not.toContain("OFFENE ABSCHLÜSSE");
+      expect(text).not.toContain("VERKNÜPFTE NEURONEN");
+    } finally {
+      abschlussBus.leere();
+    }
   });
 
   it("renders Cortex overview column headers and paused state in English", async () => {

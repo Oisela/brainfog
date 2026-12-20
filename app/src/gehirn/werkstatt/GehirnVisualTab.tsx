@@ -1,7 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import type { ChronikEintrag } from "../../../../typen/ChronikEintrag";
+import type { ChronikZiel } from "../../../../typen/ChronikZiel";
+import type { GehirnAnsicht } from "../../../../typen/GehirnAnsicht";
+import type { GehirnEintrag } from "../../../../typen/GehirnEintrag";
+import type { GehirnKnoten } from "../../../../typen/GehirnKnoten";
+import type { GehirnNotiz } from "../../../../typen/GehirnNotiz";
+import type { GehirnVerweis } from "../../../../typen/GehirnVerweis";
+import {
+  gehirnAnsicht,
+  gehirnChronik,
+  tutorBrainErfahrungZurueck,
+  tutorBrainUebersicht,
+  type TutorBrainUebersicht,
+  type TutorErfahrung,
+} from "../../api";
 import { uebersetze, useAppSprache, type AppSprache } from "../../einstellungen/appSprache";
+import type { FachZiel } from "../../layout/navigation";
 import { abschlussBus, type EchterAbschluss } from "../abschlussBus";
+import { chronikSatz, uhrzeit } from "../chronik-text";
+import { artWort, KOENNEN, ortVon, prozent, tagKurz } from "../darstellung";
 
 type RegionId = "G1" | "G2" | "G3" | "G4" | "G5" | "G6";
 type Timeframe = "last" | "7d" | "all";
@@ -12,7 +30,8 @@ interface RegionMeta {
   shortNameEn: string;
   lobe: string;
   lobeEn: string;
-  mainNodeId: string;
+  badgeDe: string;
+  badgeEn: string;
   centroid: [number, number, number];
   pillPos: [number, number, number];
   rgb: [number, number, number];
@@ -31,20 +50,26 @@ interface CortexNode {
   main: boolean;
   isNew?: boolean;
   isWarn?: boolean;
+  isProtected?: boolean;
   color: string;
   label: string;
   sub: string;
-  subSim?: string;
   badge: string;
   score: string;
-  scoreSim?: string;
   title: string;
   body: string;
-  bodySim?: string;
   links: string;
   impact: string;
-  impactSim?: string;
-  timeframeTag: Timeframe;
+  dateIso: string | null;
+  vaultKnotenId?: string;
+  fachId?: string | null;
+  themaId?: string | null;
+  verweise?: readonly GehirnVerweis[];
+  notizen?: readonly GehirnNotiz[];
+  eintraege?: readonly GehirnEintrag[];
+  erfahrungId?: string;
+  chronikZiel?: ChronikZiel;
+  abschluss?: EchterAbschluss;
 }
 
 interface VolPuff {
@@ -100,9 +125,22 @@ export interface PlatzierteBeschriftung extends LabelKandidat3D {
 
 type EdgeDef = readonly [string, string, string, boolean];
 
+interface GrowthPhase {
+  label: string;
+  region: RegionId;
+  nodeId: string;
+  fromId: string;
+  toId: string;
+  color: string;
+}
+
 const CANVAS_W = 760;
 const CANVAS_H = 400;
 const DEFAULT_CAMERA = { yaw: 0.26, pitch: 0.14, zoom: 1.04, panX: 0, panY: -4 };
+const GROWTH_DURATION_MS = 2600;
+const INNER_CLOUD_FIT = 0.88;
+const MAX_G1_MODULE = 6;
+const MAX_G6_CHRONIK = 6;
 
 const REGIONS: readonly RegionMeta[] = [
   {
@@ -111,7 +149,8 @@ const REGIONS: readonly RegionMeta[] = [
     shortNameEn: "Gold Core",
     lobe: "Stammhirn",
     lobeEn: "Brainstem",
-    mainNodeId: "g1_loop",
+    badgeDe: "G1 · GOLD-KERN",
+    badgeEn: "G1 · GOLD CORE",
     centroid: [0, 12, 0],
     pillPos: [0, 38, 8],
     rgb: [250, 204, 21],
@@ -125,7 +164,8 @@ const REGIONS: readonly RegionMeta[] = [
     shortNameEn: "Templates",
     lobe: "Okzipitallappen",
     lobeEn: "Occipital lobe",
-    mainNodeId: "g2_strahl",
+    badgeDe: "G2 · OKZIPITALLAPPEN",
+    badgeEn: "G2 · OCCIPITAL LOBE",
     centroid: [120, 4, -5],
     pillPos: [148, -14, -14],
     rgb: [167, 139, 250],
@@ -139,7 +179,8 @@ const REGIONS: readonly RegionMeta[] = [
     shortNameEn: "Style",
     lobe: "Frontallappen",
     lobeEn: "Frontal lobe",
-    mainNodeId: "g3_bild",
+    badgeDe: "G3 · FRONTALLAPPEN",
+    badgeEn: "G3 · FRONTAL LOBE",
     centroid: [-106, -8, 12],
     pillPos: [-144, -26, 8],
     rgb: [34, 211, 238],
@@ -153,7 +194,8 @@ const REGIONS: readonly RegionMeta[] = [
     shortNameEn: "Subjects",
     lobe: "Parietallappen",
     lobeEn: "Parietal lobe",
-    mainNodeId: "g4_optik",
+    badgeDe: "G4 · PARIETALLAPPEN",
+    badgeEn: "G4 · PARIETAL LOBE",
     centroid: [10, -68, 2],
     pillPos: [6, -104, -6],
     rgb: [96, 165, 250],
@@ -167,7 +209,8 @@ const REGIONS: readonly RegionMeta[] = [
     shortNameEn: "Mastery",
     lobe: "Temporallappen",
     lobeEn: "Temporal lobe",
-    mainNodeId: "g5_brew",
+    badgeDe: "G5 · TEMPORALLAPPEN",
+    badgeEn: "G5 · TEMPORAL LOBE",
     centroid: [-38, 56, -27],
     pillPos: [-70, 88, -42],
     rgb: [52, 211, 153],
@@ -181,7 +224,8 @@ const REGIONS: readonly RegionMeta[] = [
     shortNameEn: "Curation",
     lobe: "Kleinhirn",
     lobeEn: "Cerebellum",
-    mainNodeId: "g6_cur",
+    badgeDe: "G6 · KLEINHIRN",
+    badgeEn: "G6 · CEREBELLUM",
     centroid: [104, 82, 2],
     pillPos: [132, 102, 6],
     rgb: [251, 146, 60],
@@ -195,471 +239,573 @@ const REGION_BY_ID: Record<RegionId, RegionMeta> = Object.fromEntries(
   REGIONS.map((r) => [r.id, r]),
 ) as Record<RegionId, RegionMeta>;
 
-const NODES: readonly CortexNode[] = [
-  {
-    id: "g1_loop",
-    region: "G1",
-    x: 0,
-    y: 8,
-    z: 0,
-    r: 10,
-    main: true,
-    color: "#FACC15",
-    label: "5-Fragen-Schleife",
-    sub: "G1 · Geschützt",
-    badge: "G1 · GOLD-KERN",
-    score: "100 % geschützt",
-    title: "5-Fragen-Denkschleife",
-    body: "Diagnose → Führung → Repräsentation → Minimaler Zug → Aktiver Zug. Ändert sich niemals automatisch.",
-    links: "5 Schichten",
-    impact: "Unverändert",
-    timeframeTag: "all",
-  },
-  {
-    id: "g1_try",
-    region: "G1",
-    x: -34,
-    y: 12,
-    z: -22,
-    r: 6,
-    main: false,
-    color: "#FACC15",
-    label: "Eigener Versuch",
-    sub: "G1 · Pflicht",
-    badge: "G1 · GOLD-KERN",
-    score: "Geschützt",
-    title: "Eigener Versuch zuerst",
-    body: "Kein Vorsagen vor eigenem Versuch — fester Bestandteil des Gold-Kerns.",
-    links: "2 aktiv",
-    impact: "Unverändert",
-    timeframeTag: "all",
-  },
-  {
-    id: "g1_help",
-    region: "G1",
-    x: 34,
-    y: 12,
-    z: 22,
-    r: 6,
-    main: false,
-    color: "#FACC15",
-    label: "Hilfeleiter",
-    sub: "G1 · Stabil",
-    badge: "G1 · GOLD-KERN",
-    score: "Geschützt",
-    title: "Abgestufte Hilfeleiter",
-    body: "Stufe 1 Impuls bis Stufe 3 Lösung — verhindert zu frühes Auflösen.",
-    links: "2 aktiv",
-    impact: "Unverändert",
-    timeframeTag: "all",
-  },
-  {
-    id: "g3_bild",
-    region: "G3",
-    x: -112,
-    y: -18,
-    z: -38,
-    r: 9,
-    main: true,
-    isNew: true,
-    color: "#22D3EE",
-    label: "Erst Bild → Formel",
-    sub: "11× hilfreich",
-    subSim: "NEU · 12× hilfreich",
-    badge: "G3 · FRONTALLAPPEN",
-    score: "92 % Treffer",
-    scoreSim: "Bestätigt (+1)",
-    title: "Erst Bild, dann kompakte Formel",
-    body: "In 11 von 12 Sitzungen hilfreich. Aktiv in Optik & Quantenmechanik.",
-    bodySim: "Nach Brewster-Lektion bestätigt: Zähler auf 12× hilfreich erhöht. Aktiv in Optik & QM.",
-    links: "4 aktiv",
-    impact: "11× hilfreich",
-    impactSim: "12× hilfreich",
-    timeframeTag: "last",
-  },
-  {
-    id: "g3_ziel",
-    region: "G3",
-    x: -95,
-    y: 22,
-    z: 42,
-    r: 6,
-    main: false,
-    color: "#67E8F9",
-    label: "Zielformel oben",
-    sub: "Kalibrierbar",
-    badge: "G3 · FRONTALLAPPEN",
-    score: "A/B bereit",
-    title: "Zielformel oben bei Herleitung",
-    body: "Wird für Analysis III per 60-Sek-A/B-Training verfeinert.",
-    links: "2 aktiv",
-    impact: "4× hilfreich",
-    timeframeTag: "7d",
-  },
-  {
-    id: "g3_regler",
-    region: "G3",
-    x: -128,
-    y: 14,
-    z: 12,
-    r: 5,
-    main: false,
-    color: "#67E8F9",
-    label: "Max. 2 Regler",
-    sub: "G3 · Budget",
-    badge: "G3 · FRONTALLAPPEN",
-    score: "Aktiv",
-    title: "Höchstens 2 Regler gleichzeitig",
-    body: "Verhindert kognitive Überlastung in interaktiven Erklärkacheln.",
-    links: "2 aktiv",
-    impact: "8× hilfreich",
-    timeframeTag: "all",
-  },
-  {
-    id: "g3_claude",
-    region: "G3",
-    x: -85,
-    y: -44,
-    z: 32,
-    r: 5,
-    main: false,
-    color: "#67E8F9",
-    label: "Modell-Zusatz",
-    sub: "Sonnet / Pro",
-    badge: "G3 · FRONTALLAPPEN",
-    score: "Feintuning",
-    title: "KI-Modell-Zusatz",
-    body: "Kompakte Prompt-Anpassung je Modellversion im Vault.",
-    links: "2 aktiv",
-    impact: "Stabil",
-    timeframeTag: "all",
-  },
-  {
-    id: "g4_optik",
-    region: "G4",
-    x: -15,
-    y: -74,
-    z: -48,
-    r: 10,
-    main: true,
-    isNew: true,
-    color: "#FACC15",
-    label: "Optik (+1 Regel)",
-    sub: "p-/s-Polarisation",
-    subSim: "NEU · Optik +1",
-    badge: "G4 · PARIETALLAPPEN",
-    score: "94 % Sicherheit",
-    scoreSim: "Optik +1 · 94 %",
-    title: "Optik · +1 neue Fachregel",
-    body: "p-/s-Polarisation direkt am Strahl markieren (Winkel im Bogenmaß).",
-    bodySim:
-      "Gerade gelernt (Optik +1): 90°-Winkel + p-/s-Polarisation direkt am Strahl kodieren (Winkel im Bogenmaß).",
-    links: "4 aktiv",
-    impact: "12× hilfreich",
-    impactSim: "Optik +1 heute",
-    timeframeTag: "last",
-  },
-  {
-    id: "g4_rad",
-    region: "G4",
-    x: -45,
-    y: -82,
-    z: 18,
-    r: 5,
-    main: false,
-    color: "#60A5FA",
-    label: "Winkel Bogenmaß",
-    sub: "Optik-Regel",
-    badge: "G4 · PARIETALLAPPEN",
-    score: "Aktiv",
-    title: "Winkel im Bogenmaß",
-    body: "Standard-Notation (π) für Optik-Aufgaben im Vault.",
-    links: "2 aktiv",
-    impact: "Aktiv",
-    timeframeTag: "7d",
-  },
-  {
-    id: "g4_ana",
-    region: "G4",
-    x: 38,
-    y: -72,
-    z: 46,
-    r: 8,
-    main: true,
-    isWarn: true,
-    color: "#FB923C",
-    label: "Analysis III",
-    sub: "Polstellen ×",
-    badge: "G4 · PARIETALLAPPEN",
-    score: "54 % Sicherheit",
-    title: "Analysis III · Fachregeln",
-    body: "Polstellen als × mit Umlaufsinn. Herleitung hakt bei Schritt 3.",
-    links: "3 aktiv",
-    impact: "3× Hänger",
-    timeframeTag: "7d",
-  },
-  {
-    id: "g4_qm",
-    region: "G4",
-    x: 14,
-    y: -46,
-    z: -26,
-    r: 6,
-    main: false,
-    color: "#60A5FA",
-    label: "Quantenmechanik",
-    sub: "Skript Kap. 4",
-    badge: "G4 · PARIETALLAPPEN",
-    score: "88 %",
-    title: "Quantenmechanik · Vault",
-    body: "Randbedingungen vor Normierung prüfen; V(x) und E gemeinsam zeichnen.",
-    links: "2 aktiv",
-    impact: "Stabil",
-    timeframeTag: "all",
-  },
-  {
-    id: "g4_alt",
-    region: "G4",
-    x: 64,
-    y: -48,
-    z: 24,
-    r: 5,
-    main: false,
-    color: "#60A5FA",
-    label: "Altklausur-Gewicht",
-    sub: "G4 · Fokus",
-    badge: "G4 · PARIETALLAPPEN",
-    score: "Hoch",
-    title: "Altklausur-Gewichtung",
-    body: "Priorisiert prüfungsrelevante Herleitungen im Assembler.",
-    links: "2 aktiv",
-    impact: "Aktiv",
-    timeframeTag: "all",
-  },
-  {
-    id: "g2_strahl",
-    region: "G2",
-    x: 118,
-    y: -22,
-    z: -36,
-    r: 8,
-    main: true,
-    color: "#A78BFA",
-    label: "Top-3 Vorlagen",
-    sub: "aus 21 aktiv",
-    badge: "G2 · OKZIPITALLAPPEN",
-    score: "Router aktiv",
-    title: "Vorlagen-Router (G2)",
-    body: "Strahlengang, Komplexe Ebene & Herleitung-Fluss aus 21 geprüften Kacheln.",
-    links: "3 aktiv",
-    impact: "Geprüft",
-    timeframeTag: "7d",
-  },
-  {
-    id: "g2_komplex",
-    region: "G2",
-    x: 136,
-    y: 12,
-    z: 32,
-    r: 5,
-    main: false,
-    color: "#A78BFA",
-    label: "Komplexe Ebene",
-    sub: "Vorlage #7",
-    badge: "G2 · OKZIPITALLAPPEN",
-    score: "Aktiv",
-    title: "Kachel: Komplexe Ebene",
-    body: "Visualisiert Polstellen & Umlaufintegrale für Analysis III.",
-    links: "2 aktiv",
-    impact: "Aktiv",
-    timeframeTag: "7d",
-  },
-  {
-    id: "g2_herl",
-    region: "G2",
-    x: 108,
-    y: 24,
-    z: -12,
-    r: 5,
-    main: false,
-    color: "#A78BFA",
-    label: "Herleitung-Fluss",
-    sub: "Vorlage #11",
-    badge: "G2 · OKZIPITALLAPPEN",
-    score: "Aktiv",
-    title: "Kachel: Herleitung-Fluss",
-    body: "Schrittweise Umformungen mit Vorhersage-Stopps.",
-    links: "2 aktiv",
-    impact: "Aktiv",
-    timeframeTag: "all",
-  },
-  {
-    id: "g5_brew",
-    region: "G5",
-    x: -64,
-    y: 58,
-    z: -64,
-    r: 10,
-    main: true,
-    isNew: true,
-    color: "#34D399",
-    label: "Brewster-Winkel",
-    sub: "94 % sitzt",
-    subSim: "NEU · 94 % sitzt",
-    badge: "G5 · TEMPORALLAPPEN",
-    score: "unsicher → sitzt",
-    scoreSim: "94 % sitzt (+28 %)",
-    title: "Brewster-Winkel gemeistert",
-    body: "Gerade nach Regler-Aufgabe von unsicher auf 94 % aktualisiert.",
-    bodySim: "Live-Update aus sitzungen/: Regler-Aufgabe im 1. Versuch gelöst → von unsicher auf 94 % gestiegen.",
-    links: "3 Quellen",
-    impact: "+28 % heute",
-    impactSim: "unsicher → sitzt",
-    timeframeTag: "last",
-  },
-  {
-    id: "g5_snell",
-    region: "G5",
-    x: -98,
-    y: 46,
-    z: -48,
-    r: 5,
-    main: false,
-    color: "#34D399",
-    label: "Snellius",
-    sub: "92 % sitzt",
-    badge: "G5 · TEMPORALLAPPEN",
-    score: "92 %",
-    title: "Brechungsgesetz (Snellius)",
-    body: "Langzeit-Stand sitzt sicher im Hippocampus-Log.",
-    links: "1 Quelle",
-    impact: "Stabil",
-    timeframeTag: "all",
-  },
-  {
-    id: "g5_qm",
-    region: "G5",
-    x: -16,
-    y: 66,
-    z: 62,
-    r: 7,
-    main: false,
-    color: "#34D399",
-    label: "Potentialtopf",
-    sub: "88 % stabil",
-    badge: "G5 · TEMPORALLAPPEN",
-    score: "88 %",
-    title: "Potentialtopf & Eigenwerte",
-    body: "Aus Wochen-Reaktivierung bestätigt — Randbedingungen stabil.",
-    links: "2 Quellen",
-    impact: "Stabil",
-    timeframeTag: "7d",
-  },
-  {
-    id: "g5_res",
-    region: "G5",
-    x: 26,
-    y: 54,
-    z: -58,
-    r: 9,
-    main: true,
-    isWarn: true,
-    color: "#FB923C",
-    label: "Residuensatz",
-    sub: "3× Hänger",
-    badge: "G5 · TEMPORALLAPPEN",
-    score: "3× Hänger",
-    title: "Residuensatz-Herleitung hakt",
-    body: "3× Abbruch bei Schritt 3. 60-Sek-A/B-Training empfohlen.",
-    links: "A/B bereit",
-    impact: "Priorität Hoch",
-    timeframeTag: "7d",
-  },
-  {
-    id: "g6_cur",
-    region: "G6",
-    x: 96,
-    y: 88,
-    z: -28,
-    r: 9,
-    main: true,
-    isNew: true,
-    color: "#FB923C",
-    label: "Reflector & Undo",
-    sub: "vor 4 Min.",
-    subSim: "NEU · 3 Bereiche",
-    badge: "G6 · KLEINHIRN",
-    score: "Aktiv",
-    scoreSim: "3 Bereiche · Undo",
-    title: "Curator-Protokoll (G6)",
-    body: "Protokolliert persönliche Updates leise im Hintergrund. 1-Klick-Undo jederzeit bereit.",
-    bodySim: "Hat 3 Auto-Updates (G3 Stil, G4 Optik +1, G5 Stand) protokolliert · 0 Gold-Rückfragen nötig.",
-    links: "3 Deltas",
-    impact: "1-Klick-Undo",
-    timeframeTag: "last",
-  },
-  {
-    id: "g6_ab",
-    region: "G6",
-    x: 118,
-    y: 78,
-    z: 32,
-    r: 5,
-    main: false,
-    color: "#FDBA74",
-    label: "A/B-Verlauf",
-    sub: "G6 · Archiv",
-    badge: "G6 · KLEINHIRN",
-    score: "Bereit",
-    title: "A/B-Kalibrierungsverlauf",
-    body: "Speichert gewonnene Vergleichs-Tests für deinen Lernstil.",
-    links: "1 aktiv",
-    impact: "Bereit",
-    timeframeTag: "all",
-  },
-];
+/** Returns true when neither the vault nor Cortex rules, chronicle or live completions have data. */
+export function istGehirnLeer(
+  gehirn: GehirnAnsicht | null,
+  brain: TutorBrainUebersicht | null,
+  chronik: readonly ChronikEintrag[],
+  abschluesse: readonly EchterAbschluss[],
+): boolean {
+  const hatVault =
+    (gehirn?.knoten.length ?? 0) > 0 ||
+    (gehirn?.faecher.some((f) => f.themen.length > 0) ?? false) ||
+    (gehirn?.themen.length ?? 0) > 0 ||
+    (gehirn?.eintraege.length ?? 0) > 0;
+  const g = brain?.nutzer_gedaechtnis;
+  const hatBrain =
+    !!g &&
+    (g.profil_vorhanden ||
+      g.globale_erfahrungen.length > 0 ||
+      Object.values(g.cortex_erfahrungen).some((l) => l.length > 0) ||
+      Object.values(g.cortex_lernregeln).some((l) => l.length > 0));
+  const hatAbschluss = abschluesse.some((a) => a.status !== "weg");
+  return !hatVault && !hatBrain && chronik.length === 0 && !hatAbschluss;
+}
 
+function kuerze(text: string, max = 26): string {
+  const clean = text.trim();
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`;
+}
 
-const EDGES: readonly EdgeDef[] = [
-  ["g1_loop", "g1_try", "#FACC15", false],
-  ["g1_loop", "g1_help", "#FACC15", false],
-  ["g1_loop", "g3_bild", "#22D3EE", true],
-  ["g1_loop", "g4_optik", "#FACC15", true],
-  ["g1_loop", "g2_strahl", "#A78BFA", true],
-  ["g3_bild", "g3_regler", "#22D3EE", false],
-  ["g3_bild", "g3_claude", "#22D3EE", false],
-  ["g3_bild", "g4_optik", "#FACC15", true],
-  ["g3_bild", "g4_qm", "#60A5FA", false],
-  ["g3_ziel", "g4_ana", "#FB923C", true],
-  ["g4_optik", "g4_rad", "#60A5FA", false],
-  ["g4_optik", "g5_brew", "#34D399", true],
-  ["g4_optik", "g5_snell", "#34D399", false],
-  ["g4_ana", "g4_alt", "#60A5FA", false],
-  ["g4_ana", "g5_res", "#FB923C", true],
-  ["g4_qm", "g5_qm", "#34D399", false],
-  ["g2_strahl", "g2_komplex", "#A78BFA", false],
-  ["g2_strahl", "g2_herl", "#A78BFA", false],
-  ["g2_strahl", "g4_optik", "#A78BFA", true],
-  ["g2_komplex", "g4_ana", "#A78BFA", false],
-  ["g5_brew", "g6_cur", "#34D399", true],
-  ["g5_res", "g6_ab", "#FB923C", true],
-  ["g6_cur", "g6_ab", "#FB923C", false],
-];
+function punktImLappen(
+  center: readonly [number, number, number],
+  spread: readonly [number, number, number],
+  idx: number,
+  total: number,
+): [number, number, number] {
+  if (total <= 1) return [center[0], center[1], center[2]];
+  const golden = idx * 2.399963229728653;
+  const ring = Math.sqrt((idx + 0.5) / total);
+  const elev = ((idx % 5) - 2) * 0.42;
+  return [
+    center[0] + Math.cos(golden) * spread[0] * ring,
+    center[1] + elev * spread[1] * 0.55,
+    center[2] + Math.sin(golden) * spread[2] * ring,
+  ];
+}
 
-const SIM_UPDATED_IDS = new Set(["g4_optik", "g5_brew", "g3_bild", "g6_cur"]);
+function isoTag(wert: string | null | undefined): string | null {
+  if (!wert) return null;
+  const tag = wert.slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(tag) ? tag : null;
+}
 
-function classifyLobe(x: number, y: number, z: number): RegionId {
-  if (Math.hypot(x, y - 12, z) < 42) return "G1";
-  if (x < -46 && y < 38) return "G3";
-  if (x > 64 && y < 52) return "G2";
-  if (y >= 24) return "G5";
-  return "G4";
+function knotenFarbe(k: GehirnKnoten): { color: string; isWarn: boolean } {
+  if (k.stand.koennen === "sitzt" || k.beherrschung === "allein") return { color: "#34D399", isWarn: false };
+  if (k.stand.koennen === "wackelig" || k.beherrschung === "mit_hilfe" || k.beherrschung === "gesehen") {
+    return { color: k.stand.staerke < 0.4 && k.stand.belege > 0 ? "#FB923C" : "#FACC15", isWarn: k.stand.staerke < 0.4 && k.stand.belege > 0 };
+  }
+  if (k.stand.belege > 0) return { color: "#FB923C", isWarn: true };
+  return { color: "#94A3B8", isWarn: false };
+}
+
+function baueEchtesGehirn(
+  gehirn: GehirnAnsicht | null,
+  brain: TutorBrainUebersicht | null,
+  chronik: readonly ChronikEintrag[],
+  abschluesse: readonly EchterAbschluss[],
+  sprache: AppSprache,
+): { nodes: CortexNode[]; edges: EdgeDef[]; growthSteps: GrowthPhase[] } {
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const badge = (id: RegionId) => (sprache === "en" ? REGION_BY_ID[id].badgeEn : REGION_BY_ID[id].badgeDe);
+  const nodes: CortexNode[] = [];
+  const edges: EdgeDef[] = [];
+  const edgeKeys = new Set<string>();
+  const addEdge = (a: string, b: string, color: string, primary: boolean) => {
+    const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+    if (edgeKeys.has(key) || a === b) return;
+    edgeKeys.add(key);
+    edges.push([a, b, color, primary]);
+  };
+
+  // G1: App-core main brain (protected)
+  let g1MainId: string | null = null;
+  if (brain) {
+    const hb = brain.haupt_brain;
+    g1MainId = "g1_kern";
+    nodes.push({
+      id: g1MainId,
+      region: "G1",
+      x: 0,
+      y: 8,
+      z: 0,
+      r: 10,
+      main: true,
+      isProtected: true,
+      color: "#FACC15",
+      label: t(`Haupt-Brain v${hb.begleitung_version}`, `Core brain v${hb.begleitung_version}`),
+      sub: t("G1 · Geschützt", "G1 · Protected"),
+      badge: badge("G1"),
+      score: t("App-Kern", "App core"),
+      title: t(`Haupt-Brain (Version ${hb.begleitung_version})`, `Core brain (version ${hb.begleitung_version})`),
+      body: t(
+        `Didaktik-Module: ${hb.didaktik_module.length} · Modi: ${hb.modus_prompts.join(", ") || "—"} · Skills v${hb.skills_version}${hb.begleitung_ueberschrieben ? " (im Vault überschrieben)" : ""}.`,
+        `Didactic modules: ${hb.didaktik_module.length} · Modes: ${hb.modus_prompts.join(", ") || "—"} · Skills v${hb.skills_version}${hb.begleitung_ueberschrieben ? " (overridden in vault)" : ""}.`,
+      ),
+      links: t(`${hb.didaktik_module.length} Module`, `${hb.didaktik_module.length} modules`),
+      impact: t("Geschützt", "Protected"),
+      dateIso: null,
+    });
+    const moduleListe = hb.didaktik_module.slice(0, MAX_G1_MODULE);
+    moduleListe.forEach((mod, i) => {
+      const [x, y, z] = punktImLappen([0, 12, 0], [42, 18, 28], i, moduleListe.length);
+      const id = `g1_mod_${i}`;
+      nodes.push({
+        id,
+        region: "G1",
+        x,
+        y,
+        z,
+        r: 5.5,
+        main: false,
+        isProtected: true,
+        color: "#FACC15",
+        label: kuerze(mod, 22),
+        sub: t("G1 · Modul", "G1 · Module"),
+        badge: badge("G1"),
+        score: t("Geschützt", "Protected"),
+        title: mod,
+        body: t(
+          "Fester Bestandteil des zentralen Haupt-Brains. Wird nur durch App-Releases geändert.",
+          "Fixed part of the core brain. Only updated with app releases.",
+        ),
+        links: t("App-Kern", "App core"),
+        impact: t("Unverändert", "Unchanged"),
+        dateIso: null,
+      });
+      addEdge(g1MainId!, id, "#FACC15", false);
+    });
+  }
+
+  // G4: Subjects from gehirnAnsicht()
+  const fachNodeByKey = new Map<string, string>();
+  const faecher = gehirn?.faecher ?? [];
+  const knotenCountByFach = new Map<string, number>();
+  for (const k of gehirn?.knoten ?? []) {
+    if (k.fach) knotenCountByFach.set(k.fach, (knotenCountByFach.get(k.fach) ?? 0) + 1);
+  }
+  const cx1Liste = Object.values(brain?.nutzer_gedaechtnis.cortex_lernregeln ?? {}).flat();
+  const cxExpListe = Object.values(brain?.nutzer_gedaechtnis.cortex_erfahrungen ?? {}).flat();
+  const totalG4 = faecher.length + cx1Liste.length + cxExpListe.length;
+  let g4Idx = 0;
+
+  for (const f of faecher) {
+    const [x, y, z] = punktImLappen(REGION_BY_ID.G4.centroid, [58, 30, 44], g4Idx++, totalG4);
+    const id = `g4_fach_${f.id}`;
+    const knAnzahl = knotenCountByFach.get(f.id) ?? 0;
+    nodes.push({
+      id,
+      region: "G4",
+      x,
+      y,
+      z,
+      r: 8.5,
+      main: true,
+      color: "#60A5FA",
+      label: kuerze(f.kurz ?? f.titel, 22),
+      sub: t(`${f.themen.length} Themen · ${knAnzahl} Knoten`, `${f.themen.length} topics · ${knAnzahl} nodes`),
+      badge: badge("G4"),
+      score: t(`${knAnzahl} Knoten`, `${knAnzahl} nodes`),
+      title: f.titel,
+      body: t(
+        f.themen.length > 0
+          ? `${f.themen.length} Themen im Vault angelegt (${knAnzahl} Wissensknoten).`
+          : "Fach im Vault angelegt, noch ohne Themen.",
+        f.themen.length > 0
+          ? `${f.themen.length} topics in vault (${knAnzahl} knowledge nodes).`
+          : "Subject in vault without topics yet.",
+      ),
+      links: t(`${f.themen.length} Themen`, `${f.themen.length} topics`),
+      impact: t("Vault-Fach", "Vault subject"),
+      dateIso: null,
+      fachId: f.id,
+    });
+    fachNodeByKey.set(f.id.toLowerCase(), id);
+    fachNodeByKey.set(f.titel.toLowerCase(), id);
+    if (f.kurz) fachNodeByKey.set(f.kurz.toLowerCase(), id);
+    if (g1MainId) addEdge(g1MainId, id, "#60A5FA", true);
+  }
+
+  for (const r of cx1Liste) {
+    const [x, y, z] = punktImLappen(REGION_BY_ID.G4.centroid, [66, 36, 48], g4Idx++, totalG4);
+    const id = `g4_cx1_${r.id}`;
+    const fachNodeId = fachNodeByKey.get(r.cortex.toLowerCase());
+    const fachMatch = faecher.find(
+      (f) => f.id.toLowerCase() === r.cortex.toLowerCase() || f.titel.toLowerCase() === r.cortex.toLowerCase() || f.kurz?.toLowerCase() === r.cortex.toLowerCase(),
+    );
+    const rTag = isoTag(r.seit);
+    nodes.push({
+      id,
+      region: "G4",
+      x,
+      y,
+      z,
+      r: 6,
+      main: false,
+      color: "#60A5FA",
+      label: kuerze(r.text, 24),
+      sub: `${r.cortex} · ${rTag ? tagKurz(rTag) : r.seit}`,
+      badge: badge("G4"),
+      score: t("Lernregel", "Rule"),
+      title: r.text,
+      body: t(
+        `Dauerhafte Cortex-Lernregel für ${r.cortex}${r.quelle ? ` (Quelle: ${r.quelle})` : ""}.`,
+        `Persistent Cortex learning rule for ${r.cortex}${r.quelle ? ` (source: ${r.quelle})` : ""}.`,
+      ),
+      links: r.cortex,
+      impact: t(`Seit ${r.seit}`, `Since ${r.seit}`),
+      dateIso: isoTag(r.seit),
+      fachId: fachMatch?.id ?? null,
+    });
+    if (fachNodeId) addEdge(fachNodeId, id, "#60A5FA", false);
+    else if (g1MainId) addEdge(g1MainId, id, "#60A5FA", false);
+  }
+
+  for (const e of cxExpListe) {
+    const [x, y, z] = punktImLappen(REGION_BY_ID.G4.centroid, [66, 36, 48], g4Idx++, totalG4);
+    const id = `g4_exp_${e.id}`;
+    const scope = e.cortex ?? "Cortex";
+    const fachNodeId = fachNodeByKey.get(scope.toLowerCase());
+    nodes.push({
+      id,
+      region: "G4",
+      x,
+      y,
+      z,
+      r: 6,
+      main: false,
+      color: "#60A5FA",
+      label: kuerze(e.regel, 24),
+      sub: t(`${scope} · Undo möglich`, `${scope} · Undoable`),
+      badge: badge("G4"),
+      score: t("Erfahrung", "Experience"),
+      title: e.regel,
+      body: `${e.grund} (${scope}, ${e.seit}).`,
+      links: scope,
+      impact: t("Per Undo rücknehmbar", "Undo available"),
+      dateIso: isoTag(e.seit),
+      erfahrungId: e.id,
+    });
+    if (fachNodeId) addEdge(fachNodeId, id, "#60A5FA", false);
+    else if (g1MainId) addEdge(g1MainId, id, "#60A5FA", false);
+  }
+
+  // G3: Onboarding/learning profile & global personal experiences
+  const gMem = brain?.nutzer_gedaechtnis;
+  const globExp = gMem?.globale_erfahrungen ?? [];
+  const totalG3 = (gMem?.profil_vorhanden ? 1 : 0) + globExp.length;
+  let g3Idx = 0;
+  let g3MainId: string | null = null;
+  if (gMem?.profil_vorhanden) {
+    const [x, y, z] = punktImLappen(REGION_BY_ID.G3.centroid, [42, 26, 36], g3Idx++, totalG3);
+    g3MainId = "g3_profil";
+    nodes.push({
+      id: g3MainId,
+      region: "G3",
+      x,
+      y,
+      z,
+      r: 8.5,
+      main: true,
+      isProtected: true,
+      color: "#22D3EE",
+      label: t("Lernprofil", "Learning profile"),
+      sub: t("profil/lernprofil.md", "profil/lernprofil.md"),
+      badge: badge("G3"),
+      score: t("Aktiv", "Active"),
+      title: t("Persönliches Lernprofil", "Personal learning profile"),
+      body: gMem.profil_vorschau?.trim() || t("Hinterlegt in profil/lernprofil.md.", "Stored in profil/lernprofil.md."),
+      links: t(`${globExp.length} Stil-Regeln`, `${globExp.length} style rules`),
+      impact: t("Onboarding-Profil", "Onboarding profile"),
+      dateIso: null,
+    });
+    if (g1MainId) addEdge(g1MainId, g3MainId, "#22D3EE", true);
+  }
+  globExp.forEach((e, i) => {
+    const [x, y, z] = punktImLappen(REGION_BY_ID.G3.centroid, [52, 30, 40], g3Idx++, totalG3);
+    const id = `g3_exp_${e.id}`;
+    if (!g3MainId && i === 0) g3MainId = id;
+    nodes.push({
+      id,
+      region: "G3",
+      x,
+      y,
+      z,
+      r: i === 0 && !gMem?.profil_vorhanden ? 8.5 : 6,
+      main: i === 0 && !gMem?.profil_vorhanden,
+      color: "#22D3EE",
+      label: kuerze(e.regel, 24),
+      sub: e.erklaerart ? `${e.erklaerart} · ${e.seit}` : e.seit,
+      badge: badge("G3"),
+      score: t("Stil-Regel", "Style rule"),
+      title: e.regel,
+      body: `${e.grund}${e.erklaerart ? ` · ${e.erklaerart}` : ""} (${e.seit}).`,
+      links: t("Globaler Stil", "Global style"),
+      impact: t("Per Undo rücknehmbar", "Undo available"),
+      dateIso: isoTag(e.seit),
+      erfahrungId: e.id,
+    });
+    if (g3MainId && id !== g3MainId) addEdge(g3MainId, id, "#22D3EE", false);
+    else if (g1MainId) addEdge(g1MainId, id, "#22D3EE", true);
+  });
+
+  // G2: Explanation kinds that actually worked across topics in this vault
+  const wirktMap = new Map<string, { art: string; titel: string; allein: number; gesamt: number; hoch: number; runter: number }>();
+  for (const th of gehirn?.themen ?? []) {
+    for (const a of th.wirkt.arten) {
+      const alt = wirktMap.get(a.art) ?? { art: a.art, titel: a.titel, allein: 0, gesamt: 0, hoch: 0, runter: 0 };
+      alt.allein += a.fragen_allein;
+      alt.gesamt += a.fragen_gesamt;
+      alt.hoch += a.daumen_hoch;
+      alt.runter += a.daumen_runter;
+      wirktMap.set(a.art, alt);
+    }
+  }
+  const wirktListe = [...wirktMap.values()];
+  wirktListe.forEach((w, i) => {
+    const [x, y, z] = punktImLappen(REGION_BY_ID.G2.centroid, [44, 28, 34], i, wirktListe.length);
+    const id = `g2_art_${w.art}`;
+    nodes.push({
+      id,
+      region: "G2",
+      x,
+      y,
+      z,
+      r: i === 0 ? 8.5 : 6,
+      main: i === 0,
+      color: "#A78BFA",
+      label: kuerze(w.titel, 22),
+      sub: t(`${w.allein}/${w.gesamt} allein`, `${w.allein}/${w.gesamt} solo`),
+      badge: badge("G2"),
+      score: t(`${w.hoch}↑ / ${w.runter}↓`, `${w.hoch}↑ / ${w.runter}↓`),
+      title: w.titel,
+      body: t(
+        `Aus deinen Logs: ${w.allein} von ${w.gesamt} Fragen allein beantwortet (${w.hoch} hilfreich, ${w.runter} nicht hilfreich).`,
+        `From your logs: ${w.allein} of ${w.gesamt} questions solved solo (${w.hoch} helpful, ${w.runter} not helpful).`,
+      ),
+      links: t(`${w.gesamt} Belege`, `${w.gesamt} records`),
+      impact: t("Was bei dir wirkt", "What works for you"),
+      dateIso: null,
+    });
+    if (g1MainId) addEdge(g1MainId, id, "#A78BFA", i === 0);
+  });
+
+  // G5: Real knowledge nodes, topic stars with evidence, and live abschlussBus completions
+  const realKnoten = gehirn?.knoten ?? [];
+  const eintraegeByThema = new Map<string, GehirnEintrag[]>();
+  for (const e of gehirn?.eintraege ?? []) {
+    if (!e.thema) continue;
+    const l = eintraegeByThema.get(e.thema) ?? [];
+    l.push(e);
+    eintraegeByThema.set(e.thema, l);
+  }
+  const themenMitKnoten = new Set(realKnoten.flatMap((k) => (k.thema ? [k.thema] : [])));
+  const themenMitBelegen = (gehirn?.themen ?? []).filter(
+    (th) => !themenMitKnoten.has(th.thema) && th.anfang.gesamt + th.durchgerechnet.gesamt > 0,
+  );
+  const sichtbareAbschluesse = abschluesse.filter((a) => a.status !== "weg");
+  const totalG5 = realKnoten.length + themenMitBelegen.length + sichtbareAbschluesse.length;
+  let g5Idx = 0;
+  const vaultNodeTo3dId = new Map<string, string>();
+  const themaFachMap = new Map<string, { fachId: string; titel: string }>();
+  for (const f of faecher) {
+    for (const th of f.themen) themaFachMap.set(th.id, { fachId: f.id, titel: th.titel });
+  }
+
+  for (const k of realKnoten) {
+    const [x, y, z] = punktImLappen(REGION_BY_ID.G5.centroid, [72, 34, 54], g5Idx++, totalG5);
+    const id = `g5_k_${k.id}`;
+    vaultNodeTo3dId.set(k.id, id);
+    const { color, isWarn } = knotenFarbe(k);
+    const standMeta = KOENNEN[k.stand.koennen];
+    const ort = gehirn ? ortVon(k, gehirn) : null;
+    nodes.push({
+      id,
+      region: "G5",
+      x,
+      y,
+      z,
+      r: k.wissen ? 7.5 : 5.5,
+      main: k.wissen && g5Idx <= 4,
+      isWarn,
+      color,
+      label: kuerze(k.titel, 24),
+      sub: `${standMeta.wort} · ${prozent(k.stand.staerke)} %`,
+      badge: `${artWort(k.art).toUpperCase()} · G5`,
+      score: `${standMeta.wort} (${prozent(k.stand.staerke)} %)`,
+      title: k.titel,
+      body:
+        k.aussage?.trim() ||
+        t(
+          ort ? `Im Vault unter ${ort}.` : "Ohne Aussagetext im Vault gespeichert.",
+          ort ? `Stored in vault under ${ort}.` : "Stored in vault without statement text.",
+        ),
+      links: t(
+        `${k.verweise.length} Verweise · ${k.notizen.length} Notizen`,
+        `${k.verweise.length} links · ${k.notizen.length} notes`,
+      ),
+      impact:
+        k.stand.belege === 0
+          ? t("Noch keine Belege", "No evidence yet")
+          : t(`${k.stand.belege} Belege`, `${k.stand.belege} records`),
+      dateIso: isoTag(k.stand.zuletzt ?? k.stand.seit),
+      vaultKnotenId: k.id,
+      fachId: k.fach,
+      themaId: k.thema,
+      verweise: k.verweise,
+      notizen: k.notizen,
+      eintraege: k.thema ? (eintraegeByThema.get(k.thema) ?? []) : [],
+    });
+    const fachNodeId = k.fach ? fachNodeByKey.get(k.fach.toLowerCase()) : undefined;
+    if (fachNodeId) addEdge(fachNodeId, id, color, true);
+  }
+
+  for (const th of themenMitBelegen) {
+    const [x, y, z] = punktImLappen(REGION_BY_ID.G5.centroid, [72, 34, 54], g5Idx++, totalG5);
+    const id = `g5_thema_${th.thema}`;
+    const info = themaFachMap.get(th.thema);
+    const belege = th.anfang.gesamt + th.durchgerechnet.gesamt;
+    const allein = th.anfang.allein + th.durchgerechnet.allein;
+    const color = allein > 0 && allein >= belege - allein ? "#34D399" : "#FACC15";
+    nodes.push({
+      id,
+      region: "G5",
+      x,
+      y,
+      z,
+      r: 7,
+      main: false,
+      color,
+      label: kuerze(info?.titel ?? th.thema, 24),
+      sub: t(`${belege} Whiteboard-Belege`, `${belege} board records`),
+      badge: badge("G5"),
+      score: t(`${allein} von ${belege} allein`, `${allein} of ${belege} solo`),
+      title: info?.titel ?? th.thema,
+      body: t(
+        `Aus Whiteboard-Logs: ${th.anfang.allein}/${th.anfang.gesamt} Anfang allein, ${th.durchgerechnet.allein}/${th.durchgerechnet.gesamt} durchgerechnet.`,
+        `From board logs: ${th.anfang.allein}/${th.anfang.gesamt} started solo, ${th.durchgerechnet.allein}/${th.durchgerechnet.gesamt} completed solo.`,
+      ),
+      links: t(`${belege} Belege`, `${belege} records`),
+      impact: t("Aus Sitzungen berechnet", "Computed from sessions"),
+      dateIso: isoTag(th.anfang.zuletzt ?? th.durchgerechnet.zuletzt),
+      fachId: info?.fachId ?? null,
+      themaId: th.thema,
+      eintraege: eintraegeByThema.get(th.thema) ?? [],
+    });
+    const fachNodeId = info ? fachNodeByKey.get(info.fachId.toLowerCase()) : undefined;
+    if (fachNodeId) addEdge(fachNodeId, id, color, true);
+  }
+
+  for (const a of sichtbareAbschluesse) {
+    const [x, y, z] = punktImLappen(REGION_BY_ID.G5.centroid, [58, 30, 44], g5Idx++, totalG5);
+    const id = `g5_echt_${a.id}`;
+    nodes.push({
+      id,
+      region: "G5",
+      x,
+      y,
+      z,
+      r: 8,
+      main: true,
+      isNew: true,
+      color: "#34D399",
+      label: kuerze(a.titel, 24),
+      sub:
+        a.status === "bestaetigt"
+          ? t("Übernommen", "Applied")
+          : t("Offener Abschluss", "Open completion"),
+      badge: a.art === "uebung" ? t("ÜBUNG · LIVE", "EXERCISE · LIVE") : t("LEKTION · LIVE", "LESSON · LIVE"),
+      score:
+        a.status === "bestaetigt"
+          ? t("Im Gehirn verknüpft", "Linked in brain")
+          : t("Bereit zum Übernehmen", "Ready to apply"),
+      title: a.titel,
+      body: a.zusammenfassung,
+      links: a.cortex ? `Cortex · ${a.cortex}` : t("Live-Abschluss", "Live completion"),
+      impact: a.status === "bestaetigt" ? t("Übernommen", "Applied") : t("Wartet auf Bestätigung", "Awaiting confirmation"),
+      dateIso: isoTag(a.erstellt),
+      abschluss: a,
+    });
+    const fachNodeId = a.cortex ? fachNodeByKey.get(a.cortex.toLowerCase()) : undefined;
+    if (fachNodeId) addEdge(fachNodeId, id, "#34D399", true);
+    else if (g1MainId) addEdge(g1MainId, id, "#34D399", true);
+  }
+
+  // Real graph edges from gehirnAnsicht().kanten
+  for (const kante of gehirn?.kanten ?? []) {
+    const a = vaultNodeTo3dId.get(kante.von);
+    const b = vaultNodeTo3dId.get(kante.nach);
+    if (!a || !b) continue;
+    addEdge(a, b, kante.art === "verwechselbar" ? "#FB923C" : "#34D399", kante.staerke >= 0.4);
+  }
+
+  // G6: Newest real chronicle entries
+  const chronikListe = chronik.slice(0, MAX_G6_CHRONIK);
+  chronikListe.forEach((c, i) => {
+    const [x, y, z] = punktImLappen(REGION_BY_ID.G6.centroid, [38, 22, 34], i, chronikListe.length);
+    const id = `g6_c_${i}`;
+    const satz = chronikSatz(c);
+    const cTag = isoTag(c.t);
+    nodes.push({
+      id,
+      region: "G6",
+      x,
+      y,
+      z,
+      r: i === 0 ? 8 : 5.5,
+      main: i === 0,
+      color: "#FB923C",
+      label: kuerze(c.titel || satz, 22),
+      sub: `${cTag ? tagKurz(cTag) : ""} ${uhrzeit(c.t)}`.trim(),
+      badge: badge("G6"),
+      score: t("Chronik", "Timeline"),
+      title: c.titel || satz,
+      body: `${satz}${c.wer ? ` · ${c.wer}` : ""}`,
+      links: c.ziel.art === "keins" ? t("Verlauf", "History") : t("Direktsprung", "Jump link"),
+      impact: isoTag(c.t) ?? c.t,
+      dateIso: isoTag(c.t),
+      chronikZiel: c.ziel,
+    });
+    if (c.ziel.art === "knoten") {
+      const target = vaultNodeTo3dId.get(c.ziel.id);
+      if (target) addEdge(target, id, "#FB923C", false);
+    } else if (c.ziel.art === "fach") {
+      const target = fachNodeByKey.get(c.ziel.fach.toLowerCase());
+      if (target) addEdge(target, id, "#FB923C", false);
+    } else if (g1MainId && i === 0) {
+      addEdge(g1MainId, id, "#FB923C", false);
+    }
+  });
+
+  // Growth playback walks only existing nodes in this vault
+  const chainCandidates = (["G5", "G6", "G4", "G3", "G2", "G1"] as const)
+    .map((reg) => nodes.find((n) => n.region === reg))
+    .filter((n): n is CortexNode => Boolean(n));
+  const growthSteps: GrowthPhase[] = chainCandidates.map((n, idx) => {
+    const next = chainCandidates[Math.min(chainCandidates.length - 1, idx + 1)];
+    return {
+      label: `${idx + 1}/${chainCandidates.length} · ${n.region}: ${n.title}`,
+      region: n.region,
+      nodeId: n.id,
+      fromId: n.id,
+      toId: next.id,
+      color: REGION_BY_ID[n.region].hex,
+    };
+  });
+
+  return { nodes, edges, growthSteps };
 }
 
 function buildVolumetricPuffs(): VolPuff[] {
   const puffs: VolPuff[] = [];
+  const classifyLobe = (x: number, y: number, z: number): RegionId => {
+    if (Math.hypot(x, y - 12, z) < 42) return "G1";
+    if (x < -46 && y < 38) return "G3";
+    if (x > 64 && y < 52) return "G2";
+    if (y >= 24) return "G5";
+    return "G4";
+  };
 
-  // Left & right cerebral hemispheres (lean count with pre-rendered soft glow sprites)
   for (let i = 0; i < 64; i++) {
     const u = (i * 0.61803398875) % 1;
     const v = i / 64;
@@ -672,17 +818,8 @@ function buildVolumetricPuffs(): VolPuff[] {
     const x = sx * 144;
     const y = sy * 84 - (sx < -0.15 ? 4 : 10);
     const z = sz * 74 + hemi * 12;
-    puffs.push({
-      x,
-      y,
-      z,
-      rad: 38 + (i % 4) * 4,
-      region: classifyLobe(x, y, z),
-      alpha: 0.14,
-    });
+    puffs.push({ x, y, z, rad: 38 + (i % 4) * 4, region: classifyLobe(x, y, z), alpha: 0.14 });
   }
-
-  // Cerebellum (G6)
   for (let i = 0; i < 14; i++) {
     const a = (i / 14) * Math.PI * 2;
     const b = (((i * 5) % 11) / 11) * Math.PI;
@@ -695,23 +832,12 @@ function buildVolumetricPuffs(): VolPuff[] {
       alpha: 0.16,
     });
   }
-
-  // Brainstem (G1)
   for (let i = 0; i < 6; i++) {
     const t = i / 5;
-    puffs.push({
-      x: 28 + t * 18,
-      y: 46 + t * 88,
-      z: 0,
-      rad: 21 - t * 6,
-      region: "G1",
-      alpha: 0.16,
-    });
+    puffs.push({ x: 28 + t * 18, y: 46 + t * 88, z: 0, rad: 21 - t * 6, region: "G1", alpha: 0.16 });
   }
-
-  // Dedicated lobe centroid glows so all 6 regions (G1–G6) read clearly in 3D space
   for (const reg of REGIONS) {
-    if (reg.id === "G1") continue; // Keep center clean (no big yellow smudge in the middle)
+    if (reg.id === "G1") continue;
     puffs.push({
       x: reg.centroid[0],
       y: reg.centroid[1],
@@ -722,9 +848,10 @@ function buildVolumetricPuffs(): VolPuff[] {
       isCore: true,
     });
   }
-
   return puffs;
 }
+
+const VOL_PUFFS = buildVolumetricPuffs();
 
 interface BrainVolumeLobe {
   cx: number;
@@ -748,32 +875,19 @@ interface ProjectedLobe {
   strength: number;
 }
 
-/**
- * Continuous anatomical 3D brain lobes (left/right cerebral hemispheres, frontal crown, temporal belly,
- * cerebellum, brainstem). Analytical 3D-ellipsoid projection rotates smoothly in 3D with ZERO flickering.
- */
 const BRAIN_VOLUME_LOBES: readonly BrainVolumeLobe[] = [
-  // Left & right main cerebral hemispheres
   { cx: -4, cy: -12, cz: -34, ax: 146, ay: 80, az: 56, rgb: [147, 197, 253], strength: 0.92 },
   { cx: -4, cy: -12, cz: 34, ax: 146, ay: 80, az: 56, rgb: [147, 197, 253], strength: 0.92 },
-  // Left & right frontal-parietal upper domes (sculpted crown)
   { cx: -50, cy: -26, cz: -28, ax: 96, ay: 68, az: 46, rgb: [165, 212, 255], strength: 0.7 },
   { cx: -50, cy: -26, cz: 28, ax: 96, ay: 68, az: 46, rgb: [165, 212, 255], strength: 0.7 },
-  // Left & right temporal lobes (lower side curves)
   { cx: -22, cy: 36, cz: -48, ax: 82, ay: 42, az: 38, rgb: [147, 197, 253], strength: 0.65 },
   { cx: -22, cy: 36, cz: 48, ax: 82, ay: 42, az: 38, rgb: [147, 197, 253], strength: 0.65 },
-  // Left & right cerebellum lobes (G6, rear-bottom)
   { cx: 88, cy: 74, cz: -26, ax: 48, ay: 32, az: 36, rgb: [251, 146, 60], strength: 0.78 },
   { cx: 88, cy: 74, cz: 26, ax: 48, ay: 32, az: 36, rgb: [251, 146, 60], strength: 0.78 },
-  // Brainstem descending (G1)
   { cx: 28, cy: 68, cz: 0, ax: 24, ay: 36, az: 22, rgb: [148, 179, 214], strength: 0.7 },
   { cx: 38, cy: 108, cz: 0, ax: 18, ay: 32, az: 18, rgb: [148, 179, 214], strength: 0.62 },
 ];
 
-/**
- * Exact analytical projection of a 3D axis-aligned ellipsoid into a smooth 2D ellipse.
- * Pure continuous trigonometry — never snaps across sectors, so 0% flickering at any angle.
- */
 function projectLobe3D(
   lobe: BrainVolumeLobe,
   yaw: number,
@@ -789,57 +903,40 @@ function projectLobe3D(
   const sy = Math.sin(yaw);
   const cp = Math.cos(pitch);
   const sp = Math.sin(pitch);
-
   const rot = (x: number, y: number, z: number) => {
     const x1 = x * cy - z * sy;
     const z1 = x * sy + z * cy;
-    const y2 = y * cp - z1 * sp;
-    const z2 = y * sp + z1 * cp;
-    return { x: x1, y: y2, z: z2 };
+    return { x: x1, y: y * cp - z1 * sp, z: y * sp + z1 * cp };
   };
-
   const c = rot(lobe.cx, lobe.cy, lobe.cz);
-  const fov = 460;
-  const scale = (fov / (fov + c.z)) * zoom * fsBoost;
-
+  const scale = (460 / (460 + c.z)) * zoom * fsBoost;
   const u = rot(lobe.ax, 0, 0);
   const v = rot(0, lobe.ay, 0);
   const w = rot(0, 0, lobe.az);
-
   const ux = u.x * scale;
   const uy = u.y * scale;
   const vx = v.x * scale;
   const vy = v.y * scale;
   const wx = w.x * scale;
   const wy = w.y * scale;
-
   const mxx = ux * ux + vx * vx + wx * wx;
   const myy = uy * uy + vy * vy + wy * wy;
   const mxy = ux * uy + vx * vy + wx * wy;
-
   const trace = mxx + myy;
   const diff = mxx - myy;
   const disc = Math.hypot(diff, 2 * mxy);
-  const rMajor = Math.sqrt(Math.max(4, (trace + disc) * 0.5));
-  const rMinor = Math.sqrt(Math.max(4, (trace - disc) * 0.5));
-  const angle = 0.5 * Math.atan2(2 * mxy, diff);
-
   return {
     sx: centerX + panX + c.x * scale,
     sy: centerY + panY + c.y * scale,
     pz: c.z,
-    rMajor,
-    rMinor,
-    angle,
+    rMajor: Math.sqrt(Math.max(4, (trace + disc) * 0.5)),
+    rMinor: Math.sqrt(Math.max(4, (trace - disc) * 0.5)),
+    angle: 0.5 * Math.atan2(2 * mxy, diff),
     rgb: lobe.rgb,
     strength: lobe.strength,
   };
 }
 
-/**
- * Draws the translucent 3D Fresnel glass brain volume with a soft feathered outer edge
- * (no harsh cookie-cutter border; gently fades out around the glass shell).
- */
 function drawVolumetricGlassShell(
   ctx: CanvasRenderingContext2D,
   lobes: readonly ProjectedLobe[],
@@ -851,9 +948,7 @@ function drawVolumetricGlassShell(
     ctx.translate(l.sx, l.sy);
     ctx.rotate(l.angle);
     ctx.scale(l.rMajor, l.rMinor);
-
     if (pass === "back") {
-      // Translucent 3D volume: nearly clear core, gentle Fresnel grazing rim, softly fading out past 1.0
       const grad = ctx.createRadialGradient(-0.18, -0.22, 0.06, 0, 0, 1.08);
       grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${(0.018 * l.strength).toFixed(3)})`);
       grad.addColorStop(0.58, `rgba(${r}, ${g}, ${b}, ${(0.055 * l.strength).toFixed(3)})`);
@@ -865,7 +960,6 @@ function drawVolumetricGlassShell(
       ctx.arc(0, 0, 1.08, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Subtle top-left 3D glass dome specular highlight so neurons unmistakably sit INSIDE the volume
       const glint = ctx.createRadialGradient(-0.34, -0.36, 0.02, -0.24, -0.26, 0.72);
       glint.addColorStop(0, `rgba(226, 240, 255, ${(0.085 * l.strength).toFixed(3)})`);
       glint.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, ${(0.025 * l.strength).toFixed(3)})`);
@@ -879,10 +973,6 @@ function drawVolumetricGlassShell(
   }
 }
 
-/**
- * Draws the soft feathered 3D brain volume alpha mask (used with `destination-in` on the glow layer)
- * so lobe auras and growth ripples gently fade out across the 3D shell instead of hard-clipping.
- */
 function drawFeatheredVolumeMask(ctx: CanvasRenderingContext2D, lobes: readonly ProjectedLobe[]) {
   ctx.save();
   ctx.globalCompositeOperation = "source-over";
@@ -905,9 +995,6 @@ function drawFeatheredVolumeMask(ctx: CanvasRenderingContext2D, lobes: readonly 
   ctx.restore();
 }
 
-const VOL_PUFFS = buildVolumetricPuffs();
-const INNER_CLOUD_FIT = 0.88;
-
 export function projiziere3dPunkt(
   x: number,
   y: number,
@@ -929,10 +1016,8 @@ export function projiziere3dPunkt(
   const z1 = fx * sy + fz * cy;
   const y2 = fy * cp - z1 * sp;
   const z2 = fy * sp + z1 * cp;
-  const fov = 460;
   const fsBoost = isFullscreen ? Math.min(1.45, Math.min(viewW / 860, viewH / 460)) : 1;
-  const scale = (fov / (fov + z2)) * cam.zoom * fsBoost;
-  // In fullscreen, shift brain slightly left so it sits cleanly centered beside the slim right Inspector.
+  const scale = (460 / (460 + z2)) * cam.zoom * fsBoost;
   const centerX = isFullscreen ? (viewW - 260) / 2 : viewW / 2;
   return {
     sx: centerX + cam.panX + x1 * scale,
@@ -963,19 +1048,8 @@ function begrenzeBox(cx: number, cy: number, w: number, h: number, b: Rechteck2D
 }
 
 const PILL_VERSATZ: ReadonlyArray<readonly [number, number]> = [
-  [0, 0],
-  [0, -24],
-  [0, 24],
-  [-40, 0],
-  [40, 0],
-  [0, -48],
-  [0, 48],
-  [-64, -24],
-  [64, -24],
-  [-64, 24],
-  [64, 24],
-  [0, -72],
-  [0, 72],
+  [0, 0], [0, -24], [0, 24], [-40, 0], [40, 0], [0, -48], [0, 48],
+  [-64, -24], [64, -24], [-64, 24], [64, 24], [0, -72], [0, 72],
 ];
 
 /**
@@ -998,7 +1072,6 @@ export function platziere3dOverlays<P extends { region: { id: RegionId }; sx: nu
     y1: d.y + d.dotR + 2,
   }));
 
-  // 1. Place region pills (focused region and front-most first)
   const pillOrder = [...pills].sort((a, b) => {
     const af = a.region.id === activeRegion ? 0 : 1;
     const bf = b.region.id === activeRegion ? 0 : 1;
@@ -1026,7 +1099,6 @@ export function platziere3dOverlays<P extends { region: { id: RegionId }; sx: nu
     belegtText.push({ x0: bestBox.x0 - 3, y0: bestBox.y0 - 3, x1: bestBox.x1 + 3, y1: bestBox.y1 + 3 });
   }
 
-  // 2. Place neuron labels around their dots (mustShow and front-most first)
   const labelOrder = [...labels].sort((a, b) => {
     const am = a.mustShow ? 0 : 1;
     const bm = b.mustShow ? 0 : 1;
@@ -1037,35 +1109,25 @@ export function platziere3dOverlays<P extends { region: { id: RegionId }; sx: nu
 
   const placedLabels: PlatzierteBeschriftung[] = [];
   for (const lbl of labelOrder) {
-    const titleW = measureText(lbl.label, '600 9.5px Inter, system-ui, sans-serif');
-    const subW = lbl.subText ? measureText(lbl.subText, '500 8.5px ui-monospace, monospace') : 0;
+    const titleW = measureText(lbl.label, "600 9.5px Inter, system-ui, sans-serif");
+    const subW = lbl.subText ? measureText(lbl.subText, "500 8.5px ui-monospace, monospace") : 0;
     const w = Math.max(titleW, subW) + 6;
     const h = lbl.subText ? 22 : 13;
     const hw = w / 2;
     const hh = h / 2;
     const { x, y, dotR } = lbl;
-
     const kandidaten: ReadonlyArray<readonly [number, number]> = [
-      [x, y - dotR - 4 - hh],
-      [x, y + dotR + 4 + hh],
-      [x + dotR + 6 + hw, y],
-      [x - dotR - 6 - hw, y],
-      [x + dotR + 6 + hw, y - dotR - 2 - hh],
-      [x - dotR - 6 - hw, y - dotR - 2 - hh],
-      [x + dotR + 6 + hw, y + dotR + 2 + hh],
-      [x - dotR - 6 - hw, y + dotR + 2 + hh],
-      [x, y - dotR - 18 - hh],
-      [x, y + dotR + 18 + hh],
-      [x + 28, y - dotR - 16 - hh],
-      [x - 28, y - dotR - 16 - hh],
-      [x + 28, y + dotR + 16 + hh],
-      [x - 28, y + dotR + 16 + hh],
+      [x, y - dotR - 4 - hh], [x, y + dotR + 4 + hh],
+      [x + dotR + 6 + hw, y], [x - dotR - 6 - hw, y],
+      [x + dotR + 6 + hw, y - dotR - 2 - hh], [x - dotR - 6 - hw, y - dotR - 2 - hh],
+      [x + dotR + 6 + hw, y + dotR + 2 + hh], [x - dotR - 6 - hw, y + dotR + 2 + hh],
+      [x, y - dotR - 18 - hh], [x, y + dotR + 18 + hh],
+      [x + 28, y - dotR - 16 - hh], [x - 28, y - dotR - 16 - hh],
+      [x + 28, y + dotR + 16 + hh], [x - 28, y + dotR + 16 + hh],
     ];
-
     let chosen: Rechteck2D | null = null;
     let bestFallback: Rechteck2D | null = null;
     let bestScore = Infinity;
-
     for (const [cx, cy] of kandidaten) {
       const box = begrenzeBox(cx, cy, w, h, bounds);
       const textHit = gesamtUeberlappung(box, belegtText);
@@ -1080,72 +1142,13 @@ export function platziere3dOverlays<P extends { region: { id: RegionId }; sx: nu
         bestFallback = box;
       }
     }
-
     if (!chosen && lbl.mustShow) chosen = bestFallback;
     if (!chosen) continue;
-
     belegtText.push({ x0: chosen.x0 - 3, y0: chosen.y0 - 2, x1: chosen.x1 + 3, y1: chosen.y1 + 2 });
     placedLabels.push({ ...lbl, box: chosen });
   }
-
   return { pills, labels: placedLabels };
 }
-
-const GROWTH_DURATION_MS = 2600;
-
-interface GrowthPhase {
-  step: number;
-  label: string;
-  labelEn: string;
-  region: RegionId;
-  nodeId: string;
-  fromId: string;
-  toId: string;
-  color: string;
-}
-
-const GROWTH_PHASES: readonly GrowthPhase[] = [
-  {
-    step: 1,
-    label: "1/4 · G5 Stand: Brewster-Winkel gelöst (unsicher → 94 % sitzt)",
-    labelEn: "1/4 · G5 Mastery: Brewster angle solved (shaky → 94% solid)",
-    region: "G5",
-    nodeId: "g5_brew",
-    fromId: "g5_brew",
-    toId: "g6_cur",
-    color: "#34D399",
-  },
-  {
-    step: 2,
-    label: "2/4 · G6 Reflector: wertet Sitzung & Hänger im Hintergrund aus",
-    labelEn: "2/4 · G6 Reflector: evaluates session & blockers in the background",
-    region: "G6",
-    nodeId: "g6_cur",
-    fromId: "g6_cur",
-    toId: "g4_optik",
-    color: "#FB923C",
-  },
-  {
-    step: 3,
-    label: "3/4 · G4 Fach-Cortex: +1 neue Optik-Regel (p-/s-Polarisation am Strahl)",
-    labelEn: "3/4 · G4 Subject Cortex: +1 new Optics rule (p-/s-polarization on ray)",
-    region: "G4",
-    nodeId: "g4_optik",
-    fromId: "g4_optik",
-    toId: "g3_bild",
-    color: "#FACC15",
-  },
-  {
-    step: 4,
-    label: "4/4 · G3 Stil: ‚Erst Bild → Formel‘ bestätigt (12×) · G1 Gold-Kern 🔒 unverändert",
-    labelEn: "4/4 · G3 Style: 'Visual → formula' confirmed (12×) · G1 Gold Core 🔒 unchanged",
-    region: "G3",
-    nodeId: "g3_bild",
-    fromId: "g3_bild",
-    toId: "g1_loop",
-    color: "#22D3EE",
-  },
-];
 
 function zoomStufeLabel(zoom: number, sprache: AppSprache = "de"): string {
   if (zoom < 0.95) return sprache === "en" ? "Overview" : "Überblick";
@@ -1171,18 +1174,10 @@ function makeGlowSprite(rgb: [number, number, number], size = 64): HTMLCanvasEle
 }
 
 function isAnimDisabled(): boolean {
-  if (typeof document === "undefined") return false;
-  return document.documentElement.dataset.anim === "aus";
+  return typeof document !== "undefined" && document.documentElement.dataset.anim === "aus";
 }
 
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-) {
+function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   const rr = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
   ctx.moveTo(x + rr, y);
@@ -1205,7 +1200,7 @@ function shortestAngleDiff(from: number, to: number): number {
   return diff;
 }
 
-function Icon({ name }: { name: "replay" | "spin" | "reset" | "minus" | "plus" | "fs" | "fsClose" | "undo" | "lock" | "compare" | "play" }) {
+function Icon({ name }: { name: "replay" | "reset" | "minus" | "plus" | "fs" | "fsClose" | "undo" | "lock" | "compare" }) {
   const props = {
     width: 15,
     height: 15,
@@ -1218,183 +1213,168 @@ function Icon({ name }: { name: "replay" | "spin" | "reset" | "minus" | "plus" |
     "aria-hidden": true,
     className: "cw-c3d-ico",
   };
-
   switch (name) {
-    case "play":
-      return (
-        <svg {...props}>
-          <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none" />
-        </svg>
-      );
     case "replay":
-      return (
-        <svg {...props}>
-          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-          <path d="M3 3v5h5" />
-        </svg>
-      );
-    case "spin":
-      return (
-        <svg {...props}>
-          <path d="M21 12a9 9 0 0 1-15.5 6.4" />
-          <path d="M3 12a9 9 0 0 1 15.5-6.4" />
-          <polyline points="17 2 19 6 15 7" />
-        </svg>
-      );
+      return <svg {...props}><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>;
     case "reset":
-      return (
-        <svg {...props}>
-          <circle cx="12" cy="12" r="3" />
-          <path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4" />
-        </svg>
-      );
+      return <svg {...props}><circle cx="12" cy="12" r="3" /><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4" /></svg>;
     case "minus":
-      return (
-        <svg {...props}>
-          <line x1="5" y1="12" x2="19" y2="12" />
-        </svg>
-      );
+      return <svg {...props}><line x1="5" y1="12" x2="19" y2="12" /></svg>;
     case "plus":
-      return (
-        <svg {...props}>
-          <line x1="12" y1="5" x2="12" y2="19" />
-          <line x1="5" y1="12" x2="19" y2="12" />
-        </svg>
-      );
+      return <svg {...props}><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>;
     case "fs":
-      return (
-        <svg {...props}>
-          <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />
-        </svg>
-      );
+      return <svg {...props}><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" /></svg>;
     case "fsClose":
-      return (
-        <svg {...props}>
-          <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
-        </svg>
-      );
+      return <svg {...props}><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" /></svg>;
     case "undo":
-      return (
-        <svg {...props}>
-          <path d="M9 14 4 9l5-5" />
-          <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
-        </svg>
-      );
+      return <svg {...props}><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>;
     case "lock":
-      return (
-        <svg {...props}>
-          <rect x="5" y="11" width="14" height="10" rx="2" />
-          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-        </svg>
-      );
+      return <svg {...props}><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>;
     case "compare":
-      return (
-        <svg {...props}>
-          <rect x="3" y="4" width="7" height="16" rx="1.5" />
-          <rect x="14" y="4" width="7" height="16" rx="1.5" />
-        </svg>
-      );
+      return <svg {...props}><rect x="3" y="4" width="7" height="16" rx="1.5" /><rect x="14" y="4" width="7" height="16" rx="1.5" /></svg>;
   }
 }
 
 export interface GehirnVisualTabProps {
+  /** Real vault graph data; when omitted, fetched via `gehirnAnsicht()`. */
+  gehirnDaten?: GehirnAnsicht | null;
+  /** Real 2-layer tutor brain & Cortex rules; when omitted, fetched via `tutorBrainUebersicht()`. */
+  brainDaten?: TutorBrainUebersicht | null;
+  /** Real session/chronicle entries; when omitted, fetched via `gehirnChronik()`. */
+  chronikDaten?: readonly ChronikEintrag[];
+  /** Currently selected vault node ID (controlled from `Gehirn.tsx`). */
+  auswahlId?: string | null;
+  onWaehleKnoten?: (id: string) => void;
+  onOeffneFach?: (ziel: FachZiel) => void;
+  onOeffneNotiz?: (id: string) => void;
+  onSpringe?: (v: GehirnVerweis) => void;
+  onAlleDetails?: (id: string) => void;
+  onChronikZiel?: (z: ChronikZiel) => void;
+  onOeffneListe?: () => void;
+  onOeffneChronik?: () => void;
   onOeffneWerkstatt?: () => void;
   onStartAb?: () => void;
+  onBrainGeaendert?: () => void;
 }
 
-interface OffenerAbschluss {
-  id: string;
-  titel: string;
-  titelEn?: string;
-  zusammenfassung: string;
-  zusammenfassungEn?: string;
-  simuliertGehirn?: boolean;
-  echt?: boolean;
-  status?: EchterAbschluss["status"];
-}
-
-function knotenAusAbschluss(a: EchterAbschluss, idx: number): CortexNode {
-  const winkel = idx * 1.3;
-  return {
-    id: `g5_echt_${a.id}`,
-    region: "G5",
-    x: -36 + Math.cos(winkel) * 18,
-    y: 52 + Math.sin(winkel) * 14,
-    z: -24 + (idx % 3) * 10,
-    r: 8,
-    main: false,
-    isNew: true,
-    color: "#34D399",
-    label: a.titel,
-    sub: a.status === "bestaetigt" ? "Übernommen" : "Offener Abschluss",
-    badge: a.art === "uebung" ? "ÜBUNG · ABGESCHLOSSEN" : "LEKTION · ABGESCHLOSSEN",
-    score: a.status === "bestaetigt" ? "Im Gehirn verknüpft" : "Bereit zum Übernehmen",
-    title: a.titel,
-    body: a.zusammenfassung,
-    links: a.cortex ? `Cortex · ${a.cortex}` : "Abgeschlossene Sitzung",
-    impact: a.status === "bestaetigt" ? "Ins Gehirn übernommen" : "Wartet auf Bestätigung",
-    timeframeTag: "last",
-  };
-}
-
-const OFFENE_ABSCHLUESSE: readonly (OffenerAbschluss & { titelEn: string; zusammenfassungEn: string })[] = [
-  {
-    id: "optik-brewster",
-    titel: "Optik · Brewster-Winkel",
-    titelEn: "Optics · Brewster angle",
-    zusammenfassung: "G5 94 % sitzt · G4 Optik +1 · G3 Erst Bild → Formel",
-    zusammenfassungEn: "G5 94% solid · G4 Optics +1 · G3 Visual → formula",
-    simuliertGehirn: true,
-  },
-  {
-    id: "ana3-residuensatz",
-    titel: "Analysis III · Residuensatz",
-    titelEn: "Analysis III · Residue theorem",
-    zusammenfassung: "G5 Polstellen-Check · G4 Analysis III +1",
-    zusammenfassungEn: "G5 Pole check · G4 Analysis III +1",
-  },
-];
-
-export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTabProps = {}) {
+export function GehirnVisualTab({
+  gehirnDaten,
+  brainDaten,
+  chronikDaten,
+  auswahlId,
+  onWaehleKnoten,
+  onOeffneFach,
+  onOeffneNotiz,
+  onSpringe,
+  onAlleDetails,
+  onChronikZiel,
+  onOeffneListe,
+  onOeffneChronik,
+  onOeffneWerkstatt,
+  onStartAb,
+  onBrainGeaendert,
+}: GehirnVisualTabProps) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const spracheRef = useRef<AppSprache>(sprache);
   spracheRef.current = sprache;
+
+  const [eigenGehirn, setEigenGehirn] = useState<GehirnAnsicht | null>(null);
+  const [eigenBrain, setEigenBrain] = useState<TutorBrainUebersicht | null>(null);
+  const [eigenChronik, setEigenChronik] = useState<ChronikEintrag[]>([]);
+  const [undoFehler, setUndoFehler] = useState<string | null>(null);
+  const [undoAktiv, setUndoAktiv] = useState<string | null>(null);
+
+  const ladeEigenBrain = useCallback(() => {
+    void tutorBrainUebersicht()
+      .then((b) => setEigenBrain(b))
+      .catch(() => setEigenBrain(null));
+  }, []);
+
+  useEffect(() => {
+    let aktiv = true;
+    if (gehirnDaten === undefined) {
+      void gehirnAnsicht()
+        .then((g) => { if (aktiv) setEigenGehirn(g); })
+        .catch(() => { if (aktiv) setEigenGehirn(null); });
+    }
+    if (brainDaten === undefined) {
+      void tutorBrainUebersicht()
+        .then((b) => { if (aktiv) setEigenBrain(b); })
+        .catch(() => { if (aktiv) setEigenBrain(null); });
+    }
+    if (chronikDaten === undefined) {
+      void gehirnChronik()
+        .then((c) => { if (aktiv) setEigenChronik(c); })
+        .catch(() => { if (aktiv) setEigenChronik([]); });
+    }
+    return () => {
+      aktiv = false;
+    };
+  }, [gehirnDaten, brainDaten, chronikDaten]);
+
+  const gehirn = gehirnDaten !== undefined ? gehirnDaten : eigenGehirn;
+  const brain = brainDaten !== undefined ? brainDaten : eigenBrain;
+  const chronik = chronikDaten !== undefined ? chronikDaten : eigenChronik;
   const echteAbschluesse = useSyncExternalStore(abschlussBus.abonniere, abschlussBus.liste, abschlussBus.liste);
-  const echteKnoten = useMemo(
-    () => echteAbschluesse.filter((a) => a.status !== "weg").map((a, idx) => knotenAusAbschluss(a, idx)),
-    [echteAbschluesse],
+
+  const istLeer = istGehirnLeer(gehirn, brain, chronik, echteAbschluesse);
+
+  const { nodes: alleNodes, edges, growthSteps } = useMemo(
+    () => (istLeer ? { nodes: [], edges: [], growthSteps: [] } : baueEchtesGehirn(gehirn, brain, chronik, echteAbschluesse, sprache)),
+    [istLeer, gehirn, brain, chronik, echteAbschluesse, sprache],
   );
-  const alleNodes = useMemo(() => [...NODES, ...echteKnoten], [echteKnoten]);
-  const alleNodeById = useMemo(() => Object.fromEntries(alleNodes.map((n) => [n.id, n])) as Record<string, CortexNode>, [alleNodes]);
-  const [selectedId, setSelectedId] = useState<string>(() => (echteKnoten[0] ? echteKnoten[0].id : "g4_optik"));
+  const alleNodeById = useMemo(
+    () => Object.fromEntries(alleNodes.map((n) => [n.id, n])) as Record<string, CortexNode>,
+    [alleNodes],
+  );
+
+  const standardAuswahl = useMemo(() => {
+    const abschluss = alleNodes.find((n) => n.id.startsWith("g5_echt_"));
+    const wissen = alleNodes.find((n) => n.id.startsWith("g5_k_"));
+    const fach = alleNodes.find((n) => n.id.startsWith("g4_fach_"));
+    return abschluss?.id ?? wissen?.id ?? fach?.id ?? alleNodes[0]?.id ?? "";
+  }, [alleNodes]);
+
+  const [selectedId, setSelectedId] = useState<string>(standardAuswahl);
   const [activeRegion, setActiveRegion] = useState<RegionId | "all">("all");
-  const [timeframe, setTimeframe] = useState<Timeframe>("last");
-  const [simuliert, setSimuliert] = useState<boolean>(false);
-  const [abschlussStand, setAbschlussStand] = useState<Record<string, "offen" | "bestaetigt" | "weg">>({
-    "optik-brewster": "offen",
-    "ana3-residuensatz": "offen",
-  });
-  const [undoneIds, setUndoneIds] = useState<Set<string>>(() => new Set());
+  const [timeframe, setTimeframe] = useState<Timeframe>("all");
   const [zoomPct, setZoomPct] = useState<number>(Math.round(DEFAULT_CAMERA.zoom * 100));
   const [growthPhaseIdx, setGrowthPhaseIdx] = useState<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [abFallbackOpen, setAbFallbackOpen] = useState<boolean>(false);
-  const [abNote, setAbNote] = useState<string | null>(null);
-  const [curatorEntscheid, setCuratorEntscheid] = useState<Record<string, "ok" | "nein">>({});
   const [animAus, setAnimAus] = useState<boolean>(() => isAnimDisabled());
 
+  const uebernommeneAuswahlRef = useRef<string | null>(null);
   useEffect(() => {
-    const neu = echteKnoten[0];
-    if (neu) setSelectedId(neu.id);
-  }, [echteKnoten[0]?.id]);
+    if (!auswahlId) {
+      uebernommeneAuswahlRef.current = null;
+      return;
+    }
+    const zielId = `g5_k_${auswahlId}`;
+    if (uebernommeneAuswahlRef.current !== auswahlId && alleNodeById[zielId]) {
+      uebernommeneAuswahlRef.current = auswahlId;
+      setSelectedId(zielId);
+    }
+  }, [auswahlId, alleNodeById]);
+
+  useEffect(() => {
+    if (!selectedId || !alleNodeById[selectedId]) {
+      setSelectedId(standardAuswahl);
+    }
+  }, [alleNodeById, selectedId, standardAuswahl]);
+
+  const neusterAbschlussId = echteAbschluesse.find((a) => a.status !== "weg")?.id;
+  useEffect(() => {
+    if (neusterAbschlussId && alleNodeById[`g5_echt_${neusterAbschlussId}`]) {
+      setSelectedId(`g5_echt_${neusterAbschlussId}`);
+    }
+  }, [neusterAbschlussId, alleNodeById]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const angleRef = useRef<HTMLSpanElement | null>(null);
   const scheduleRenderRef = useRef<() => void>(() => {});
   const growthPhaseRef = useRef<number | null>(null);
 
-  // Mutable 3D camera + interaction state for smooth 60fps rendering without React churn
   const camRef = useRef({
     yaw: DEFAULT_CAMERA.yaw,
     pitch: DEFAULT_CAMERA.pitch,
@@ -1413,27 +1393,33 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     projectedPills: [] as ProjectedPill[],
   });
 
-  // Keep latest reactive values accessible to the rAF draw loop
+  const datumsGrenzen = useMemo(() => {
+    const alleDaten = alleNodes.map((n) => n.dateIso).filter((d): d is string => Boolean(d)).sort();
+    const letztes = alleDaten.at(-1) ?? null;
+    const siebenTage = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10);
+    return { letztes, siebenTage };
+  }, [alleNodes]);
+
   const stateRef = useRef({
     selectedId,
     activeRegion,
     timeframe,
-    simuliert,
-    undoneIds,
     animAus,
     alleNodes,
+    edges,
+    growthSteps,
+    datumsGrenzen,
   });
   stateRef.current = {
     selectedId,
     activeRegion,
     timeframe,
-    simuliert,
-    undoneIds,
     animAus,
     alleNodes,
+    edges,
+    growthSteps,
+    datumsGrenzen,
   };
-
-  const renderFrameRef = useRef<(now: number) => void>(() => {});
 
   const aimCameraAt = useCallback((yaw: number, pitch: number) => {
     const cam = camRef.current;
@@ -1457,10 +1443,14 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         return;
       }
       const meta = REGION_BY_ID[region];
-      setSelectedId(meta.mainNodeId);
+      const treffer = stateRef.current.alleNodes.find((n) => n.region === region && n.main) ?? stateRef.current.alleNodes.find((n) => n.region === region);
+      if (treffer) {
+        setSelectedId(treffer.id);
+        if (treffer.vaultKnotenId && onWaehleKnoten) onWaehleKnoten(treffer.vaultKnotenId);
+      }
       aimCameraAt(meta.camera.yaw, meta.camera.pitch);
     },
-    [aimCameraAt],
+    [aimCameraAt, onWaehleKnoten],
   );
 
   const selectNode = useCallback(
@@ -1468,51 +1458,25 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       const node = alleNodeById[id];
       if (!node) return;
       setSelectedId(id);
-      if (focusItsRegion) {
-        setActiveRegion(node.region);
-      }
+      if (node.vaultKnotenId && onWaehleKnoten) onWaehleKnoten(node.vaultKnotenId);
+      if (focusItsRegion) setActiveRegion(node.region);
       const meta = REGION_BY_ID[node.region];
       aimCameraAt(meta.camera.yaw, meta.camera.pitch);
     },
-    [aimCameraAt, alleNodeById],
+    [aimCameraAt, alleNodeById, onWaehleKnoten],
   );
 
   const replayGrowth = useCallback(() => {
+    const steps = stateRef.current.growthSteps;
+    if (steps.length === 0) return;
     setActiveRegion("all");
     camRef.current.growthStart = performance.now();
     growthPhaseRef.current = 0;
     setGrowthPhaseIdx(0);
-    setSelectedId(GROWTH_PHASES[0].nodeId);
+    setSelectedId(steps[0].nodeId);
     aimCameraAt(DEFAULT_CAMERA.yaw, DEFAULT_CAMERA.pitch);
     scheduleRenderRef.current();
   }, [aimCameraAt]);
-
-  const toggleSimulation = useCallback(() => {
-    setSimuliert((prev) => {
-      const next = !prev;
-      if (next) {
-        setUndoneIds(new Set());
-        setSelectedId("g4_optik");
-        setActiveRegion("all");
-        camRef.current.growthStart = performance.now();
-        aimCameraAt(REGION_BY_ID.G4.camera.yaw, REGION_BY_ID.G4.camera.pitch);
-      } else {
-        setUndoneIds(new Set());
-      }
-      return next;
-    });
-  }, [aimCameraAt]);
-
-  const toggleUndoNode = useCallback((nodeId: string) => {
-    const node = alleNodeById[nodeId];
-    if (!node || node.region === "G1") return;
-    setUndoneIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(nodeId)) next.delete(nodeId);
-      else next.add(nodeId);
-      return next;
-    });
-  }, [alleNodeById]);
 
   const adjustZoom = useCallback((delta: number) => {
     const cam = camRef.current;
@@ -1535,48 +1499,41 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     scheduleRenderRef.current();
   }, []);
 
-  // Watch :root[data-anim="aus"]
   useEffect(() => {
     if (typeof MutationObserver === "undefined" || typeof document === "undefined") return;
-    const obs = new MutationObserver(() => {
-      const off = isAnimDisabled();
-      setAnimAus(off);
-    });
+    const obs = new MutationObserver(() => setAnimAus(isAnimDisabled()));
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-anim"] });
     return () => obs.disconnect();
   }, []);
 
-  // Escape key closes fullscreen or fallback modal
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
-        setIsFullscreen(false);
-        setAbFallbackOpen(false);
-      }
+      if (ev.key === "Escape") setIsFullscreen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // 3D Canvas renderer (on-demand rendering = 0% CPU when idle, pre-rendered glow sprites, dynamic fullscreen size)
   useEffect(() => {
+    if (istLeer) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return; // Safe guard for happy-dom / JSDOM
+    if (!ctx) return;
 
-    // Build pre-rendered glow sprites once per region (avoids 100+ radial gradients per frame!)
     const sprites = new Map<RegionId, HTMLCanvasElement>();
     for (const reg of REGIONS) {
-      const r = Math.round(reg.rgb[0] * 0.78 + 52 * 0.22);
-      const g = Math.round(reg.rgb[1] * 0.78 + 112 * 0.22);
-      const b = Math.round(reg.rgb[2] * 0.78 + 225 * 0.22);
-      const sp = makeGlowSprite([r, g, b], 64);
+      const sp = makeGlowSprite(
+        [
+          Math.round(reg.rgb[0] * 0.78 + 52 * 0.22),
+          Math.round(reg.rgb[1] * 0.78 + 112 * 0.22),
+          Math.round(reg.rgb[2] * 0.78 + 225 * 0.22),
+        ],
+        64,
+      );
       if (sp) sprites.set(reg.id, sp);
     }
     const coreSprite = makeGlowSprite([250, 204, 21], 64);
-
-    // Offscreen layers for soft feathered glow masking (unioned 3D volume mask — no hard clip border!)
     const glowCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
     const glowCtx = glowCanvas?.getContext("2d") ?? null;
     const maskCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
@@ -1588,25 +1545,14 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
     const syncSize = () => {
       dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      if (isFullscreen) {
-        viewW = Math.max(640, window.innerWidth || CANVAS_W);
-        viewH = Math.max(420, window.innerHeight || CANVAS_H);
-      } else {
-        viewW = CANVAS_W;
-        viewH = CANVAS_H;
-      }
+      viewW = isFullscreen ? Math.max(640, window.innerWidth || CANVAS_W) : CANVAS_W;
+      viewH = isFullscreen ? Math.max(420, window.innerHeight || CANVAS_H) : CANVAS_H;
       const pw = Math.round(viewW * dpr);
       const ph = Math.round(viewH * dpr);
       canvas.width = pw;
       canvas.height = ph;
-      if (glowCanvas) {
-        glowCanvas.width = pw;
-        glowCanvas.height = ph;
-      }
-      if (maskCanvas) {
-        maskCanvas.width = pw;
-        maskCanvas.height = ph;
-      }
+      if (glowCanvas) { glowCanvas.width = pw; glowCanvas.height = ph; }
+      if (maskCanvas) { maskCanvas.width = pw; maskCanvas.height = ph; }
     };
     syncSize();
 
@@ -1620,7 +1566,6 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       const st = stateRef.current;
       let needsNext = false;
 
-      // Smoothly rotate camera toward target lobe when clicked
       if (cam.targetYaw !== null && cam.targetPitch !== null && !cam.isDragging) {
         const dyaw = shortestAngleDiff(cam.yaw, cam.targetYaw);
         const dpitch = cam.targetPitch - cam.pitch;
@@ -1643,21 +1588,18 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      // Deep black/observatory background (crisp in both Light & Dark Brainfog themes)
       ctx.fillStyle = "#050912";
       ctx.fillRect(0, 0, viewW, viewH);
 
-      // 4-Phase Growth playback (4.8s total: G5 → G6 → G4 → G3, while G1 stays protected)
-      const growthRaw = cam.growthStart > 0 ? (now - cam.growthStart) / GROWTH_DURATION_MS : 2;
-      const growthActive = !st.animAus && growthRaw >= 0 && growthRaw <= 1;
+      const growthRaw = cam.growthStart > 0 && st.growthSteps.length > 0 ? (now - cam.growthStart) / GROWTH_DURATION_MS : 2;
+      const growthActive = !st.animAus && growthRaw >= 0 && growthRaw <= 1 && st.growthSteps.length > 0;
       let activeGrowthPhase: GrowthPhase | null = null;
       let phaseProgress = 0;
       if (growthActive) {
         needsNext = true;
-        const pIdx = Math.min(GROWTH_PHASES.length - 1, Math.floor(growthRaw * GROWTH_PHASES.length));
-        activeGrowthPhase = GROWTH_PHASES[pIdx];
-        phaseProgress = (growthRaw * GROWTH_PHASES.length) - pIdx;
+        const pIdx = Math.min(st.growthSteps.length - 1, Math.floor(growthRaw * st.growthSteps.length));
+        activeGrowthPhase = st.growthSteps[pIdx];
+        phaseProgress = growthRaw * st.growthSteps.length - pIdx;
         if (growthPhaseRef.current !== pIdx) {
           growthPhaseRef.current = pIdx;
           setGrowthPhaseIdx(pIdx);
@@ -1668,13 +1610,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         setGrowthPhaseIdx(null);
       }
 
-      // Semantic Zoom Level of Detail (LOD):
-      // 0 = Überblick (<0.95): lobes + G1–G6 pills + quiet skeleton
-      // 1 = Themen (0.95..1.35): main neurons + selected labels
-      // 2 = Detail (>=1.35): all 21 neurons + sublabels & metrics
       const lod: 0 | 1 | 2 = cam.zoom < 0.95 ? 0 : cam.zoom < 1.35 ? 1 : 2;
-
-      // 1. Continuous analytical 3D volumetric glass brain (true 3D volume, 0% flickering, soft feathered edge)
       const fsBoost = isFullscreen ? Math.min(1.45, Math.min(viewW / 860, viewH / 460)) : 1;
       const centerX = isFullscreen ? (viewW - 260) / 2 : viewW / 2;
       const centerY = viewH / 2;
@@ -1684,23 +1620,16 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
       drawVolumetricGlassShell(ctx, projectedLobes, "back");
 
-      // 3. Project all neurons (including real completed lessons) inside the 3D volume
-      const projectedNodes: ProjectedNode[] = st.alleNodes.map((n) => ({
-        ...n,
-        ...project3D(n.x, n.y, n.z),
-      }));
+      const projectedNodes: ProjectedNode[] = st.alleNodes.map((n) => ({ ...n, ...project3D(n.x, n.y, n.z) }));
       cam.projectedNodes = projectedNodes;
       const projMap: Record<string, ProjectedNode> = Object.fromEntries(projectedNodes.map((n) => [n.id, n]));
 
-      // 2. Soft regional lobe aura + growth ripples rendered onto offscreen layer and soft-feathered
-      // against the unioned 3D brain volume (gently fades out across the 3D boundary — no harsh clip cut!)
       const targetGlow = glowCtx ?? ctx;
       if (glowCtx && glowCanvas && maskCtx && maskCanvas) {
         glowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         glowCtx.globalCompositeOperation = "source-over";
         glowCtx.globalAlpha = 1;
         glowCtx.clearRect(0, 0, viewW, viewH);
-
         maskCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         maskCtx.globalCompositeOperation = "source-over";
         maskCtx.globalAlpha = 1;
@@ -1715,41 +1644,29 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         const isFocusRegion = st.activeRegion === "all" || st.activeRegion === p.region;
         const isSelectedLobe = st.activeRegion === p.region;
         const isGrowthLobe = activeGrowthPhase?.region === p.region;
-
         const rr = Math.max(6, p.rad * 0.78 * p.scale);
         let alpha = p.alpha;
         if (isGrowthLobe) alpha *= 1.65 + 0.45 * Math.sin(phaseProgress * Math.PI);
         else if (isSelectedLobe) alpha *= 1.42;
         else if (growthActive) alpha *= 0.35;
         else if (!isFocusRegion) alpha *= 0.22;
-
         targetGlow.globalAlpha = Math.min(0.55, alpha);
         targetGlow.drawImage(sprite, p.sx - rr, p.sy - rr, rr * 2, rr * 2);
       }
 
-      // Growth ripple rings also go through the soft feathered 3D volume mask
       if (activeGrowthPhase) {
         const activeN = projMap[activeGrowthPhase.nodeId];
         if (activeN) {
           const [rr, rg, rb] = hexToRgbTuple(activeGrowthPhase.color);
-          const ring1 = (10 + phaseProgress * 46) * activeN.scale;
-          const ring2 = (4 + phaseProgress * 26) * activeN.scale;
           targetGlow.globalAlpha = 1;
           targetGlow.strokeStyle = `rgba(${rr}, ${rg}, ${rb}, ${(1 - phaseProgress) * 0.95})`;
           targetGlow.lineWidth = 2.6;
           targetGlow.beginPath();
-          targetGlow.arc(activeN.sx, activeN.sy, ring1, 0, Math.PI * 2);
-          targetGlow.stroke();
-
-          targetGlow.strokeStyle = `rgba(${rr}, ${rg}, ${rb}, ${(1 - phaseProgress * 0.7) * 0.65})`;
-          targetGlow.lineWidth = 1.6;
-          targetGlow.beginPath();
-          targetGlow.arc(activeN.sx, activeN.sy, ring2, 0, Math.PI * 2);
+          targetGlow.arc(activeN.sx, activeN.sy, (10 + phaseProgress * 46) * activeN.scale, 0, Math.PI * 2);
           targetGlow.stroke();
         }
       }
 
-      // Selected / growth neuron glow halos also fade softly inside the 3D volume mask
       const sortedNodes = [...projectedNodes].sort((a, b) => b.pz - a.pz);
       for (const n of sortedNodes) {
         const isSelected = n.id === st.selectedId;
@@ -1773,69 +1690,30 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         ctx.drawImage(glowCanvas, 0, 0, viewW, viewH);
       }
 
-      // 4. Synaptic edges + gentle living neural pulses ("wabernde Verbindungen")
-      EDGES.forEach(([fromId, toId, edgeColor, isPrimary], edgeIdx) => {
+      st.edges.forEach(([fromId, toId, edgeColor, isPrimary]) => {
         const a = projMap[fromId];
         const b = projMap[toId];
         if (!a || !b) return;
-
         const touchesSelected = fromId === st.selectedId || toId === st.selectedId;
-        const inActiveRegion =
-          st.activeRegion !== "all" && (a.region === st.activeRegion || b.region === st.activeRegion);
+        const inActiveRegion = st.activeRegion !== "all" && (a.region === st.activeRegion || b.region === st.activeRegion);
         const isGrowthEdge =
           activeGrowthPhase !== null &&
           ((fromId === activeGrowthPhase.fromId && toId === activeGrowthPhase.toId) ||
             (fromId === activeGrowthPhase.toId && toId === activeGrowthPhase.fromId));
-
         if (lod === 0 && !isPrimary && !touchesSelected && !inActiveRegion && !isGrowthEdge) return;
-
         const highlighted = touchesSelected || inActiveRegion || isGrowthEdge;
         const dimmed = (st.activeRegion !== "all" && !inActiveRegion && !touchesSelected) || (growthActive && !isGrowthEdge);
-
         const [er, eg, eb] = hexToRgbTuple(edgeColor);
-        const shimmer = !st.animAus && !dimmed ? 0.06 * Math.sin(now * 0.0018 + edgeIdx * 1.1) : 0;
-        const baseAlpha = Math.max(
-          0.05,
-          (isGrowthEdge ? 0.92 : dimmed ? 0.08 : highlighted ? 0.72 : isPrimary ? 0.3 : 0.16) + shimmer,
-        );
-
+        const baseAlpha = Math.max(0.05, isGrowthEdge ? 0.92 : dimmed ? 0.08 : highlighted ? 0.72 : isPrimary ? 0.3 : 0.16);
         ctx.strokeStyle = `rgba(${er}, ${eg}, ${eb}, ${baseAlpha})`;
         ctx.lineWidth = isGrowthEdge ? 2.4 : highlighted ? 1.35 : 0.85;
         ctx.beginPath();
         ctx.moveTo(a.sx, a.sy);
         ctx.lineTo(b.sx, b.sy);
         ctx.stroke();
-
-        // Subtle gliding energy spark on primary/highlighted connections so the network feels alive
-        if (!st.animAus && !dimmed && !growthActive && (isPrimary || highlighted)) {
-          const t = (now * 0.00024 + edgeIdx * 0.19) % 1;
-          const px = a.sx + (b.sx - a.sx) * t;
-          const py = a.sy + (b.sy - a.sy) * t;
-          const pulseAlpha = Math.sin(t * Math.PI) * (highlighted ? 0.85 : 0.52);
-          ctx.fillStyle = `rgba(${er}, ${eg}, ${eb}, ${pulseAlpha})`;
-          ctx.beginPath();
-          ctx.arc(px, py, highlighted ? 2.2 : 1.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
       });
 
-      // Cumulative growing synapse trail during 4-phase Growth playback
       if (activeGrowthPhase) {
-        const activeIdx = GROWTH_PHASES.indexOf(activeGrowthPhase);
-        // Keep all already-grown edges lit so you literally watch the synapse chain grow G5 → G6 → G4 → G3!
-        for (let k = 0; k < activeIdx; k++) {
-          const prevP = GROWTH_PHASES[k];
-          const pSrc = projMap[prevP.fromId];
-          const pDst = projMap[prevP.toId];
-          if (pSrc && pDst) {
-            ctx.strokeStyle = prevP.color;
-            ctx.lineWidth = 2.6;
-            ctx.beginPath();
-            ctx.moveTo(pSrc.sx, pSrc.sy);
-            ctx.lineTo(pDst.sx, pDst.sy);
-            ctx.stroke();
-          }
-        }
         const src = projMap[activeGrowthPhase.fromId];
         const dst = projMap[activeGrowthPhase.toId];
         if (src && dst) {
@@ -1847,12 +1725,6 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
           ctx.moveTo(src.sx, src.sy);
           ctx.lineTo(ix, iy);
           ctx.stroke();
-
-          if (coreSprite) {
-            ctx.globalAlpha = 0.96;
-            ctx.drawImage(coreSprite, ix - 16, iy - 16, 32, 32);
-            ctx.globalAlpha = 1;
-          }
           ctx.fillStyle = "#FFFFFF";
           ctx.beginPath();
           ctx.arc(ix, iy, 4.6, 0, Math.PI * 2);
@@ -1860,22 +1732,19 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         }
       }
 
-      // 5. Render delicate core neurons inside the 3D glass volume
       const pendingLabels: LabelKandidat3D[] = [];
       const visibleDots: Array<{ x: number; y: number; dotR: number }> = [];
 
       for (const n of sortedNodes) {
         const isSelected = n.id === st.selectedId;
         const isGrowthNode = activeGrowthPhase?.nodeId === n.id;
-        const isUndone = st.undoneIds.has(n.id);
-        const isPulsingNew = !isUndone && ((st.simuliert && SIM_UPDATED_IDS.has(n.id)) || (st.timeframe === "last" && n.isNew));
         const inRegion = st.activeRegion === "all" || st.activeRegion === n.region;
         const tfMatch =
           st.timeframe === "all" ||
-          (st.timeframe === "7d" && n.timeframeTag !== "all") ||
-          (st.timeframe === "last" && n.timeframeTag === "last");
+          n.isNew ||
+          (st.timeframe === "7d" && n.dateIso !== null && n.dateIso >= st.datumsGrenzen.siebenTage) ||
+          (st.timeframe === "last" && st.datumsGrenzen.letztes !== null && n.dateIso === st.datumsGrenzen.letztes);
 
-        // In Überblick LOD (zoom < 0.95), hide secondary neurons unless selected or focused
         if (lod === 0 && !n.main && !isSelected && !isGrowthNode && st.activeRegion !== n.region) continue;
 
         const baseSize = lod === 0 ? (n.main ? 2.4 : 1.4) : n.main ? 3.2 : 1.9;
@@ -1883,17 +1752,14 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         let depthAlpha = Math.max(0.35, Math.min(1, 0.9 - n.pz / 340));
         if (growthActive && !isGrowthNode) depthAlpha *= 0.4;
         else if (!inRegion && !isSelected) depthAlpha *= 0.25;
-        else if (!tfMatch && !isSelected && st.activeRegion === "all") depthAlpha *= 0.65;
+        else if (!tfMatch && !isSelected && st.activeRegion === "all") depthAlpha *= 0.35;
 
         ctx.globalAlpha = depthAlpha;
         visibleDots.push({ x: n.sx, y: n.sy, dotR });
-
-        // Delicate core neuron dot
         ctx.beginPath();
         ctx.arc(n.sx, n.sy, dotR, 0, Math.PI * 2);
-        ctx.fillStyle = isUndone ? "#94A3B8" : n.color;
+        ctx.fillStyle = n.color;
         ctx.fill();
-
         if (isSelected || isGrowthNode) {
           ctx.strokeStyle = "#F8FAFC";
           ctx.lineWidth = 1.3;
@@ -1905,11 +1771,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
           (lod === 0 && isSelected && st.activeRegion !== "all") ||
           (lod === 1 && (isSelected || (n.main && n.pz < 40 && inRegion) || (st.activeRegion === n.region && n.main))) ||
           (lod === 2 && inRegion && n.pz < 130);
-
-        const showSub =
-          isGrowthNode ||
-          (lod === 2 && inRegion && n.pz < 110) ||
-          (lod === 1 && isSelected);
+        const showSub = isGrowthNode || (lod === 2 && inRegion && n.pz < 110) || (lod === 1 && isSelected);
 
         if (showTitle) {
           pendingLabels.push({
@@ -1920,32 +1782,22 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
             dotR,
             depthAlpha,
             label: n.label,
-            subText: showSub ? (isUndone ? "Rückgängig" : st.simuliert && n.subSim ? n.subSim : n.sub) : null,
-            subColor: isUndone ? "#94A3B8" : isPulsingNew || isGrowthNode ? "#FACC15" : n.color,
+            subText: showSub ? n.sub : null,
+            subColor: n.isNew || isGrowthNode ? "#FACC15" : n.color,
             mustShow: isSelected || isGrowthNode,
             main: n.main,
           });
         }
       }
 
-      // Subtle front 3D glass sheen over the front-most lobes so neurons clearly sit INSIDE a 3D volume
       ctx.globalAlpha = 1;
       drawVolumetricGlassShell(ctx, projectedLobes.slice(-4), "front");
 
-      // 6. Floating 3D Region Pills (G1–G6) & collision-free 2D label placement
       const pillsToDraw: ProjectedPill[] = REGIONS.map((reg) => {
         const p = project3D(reg.pillPos[0], reg.pillPos[1], reg.pillPos[2], 1);
         const text = `${reg.id} ${spracheRef.current === "en" ? reg.shortNameEn : reg.shortName}`;
-        ctx.font = '600 9.5px ui-monospace, monospace';
-        const textW = ctx.measureText(text).width;
-        return {
-          region: reg,
-          sx: p.sx,
-          sy: p.sy,
-          pz: p.pz,
-          w: textW + 20,
-          h: 20,
-        };
+        ctx.font = "600 9.5px ui-monospace, monospace";
+        return { region: reg, sx: p.sx, sy: p.sy, pz: p.pz, w: ctx.measureText(text).width + 20, h: 20 };
       }).sort((a, b) => b.pz - a.pz);
 
       const overlayBounds: Rechteck2D = {
@@ -1969,8 +1821,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       for (const lbl of placedLabels) {
         const cx = (lbl.box.x0 + lbl.box.x1) / 2;
         const cy = (lbl.box.y0 + lbl.box.y1) / 2;
-        const dist = Math.hypot(cx - lbl.x, cy - lbl.y);
-        if (dist > lbl.dotR + 18) {
+        if (Math.hypot(cx - lbl.x, cy - lbl.y) > lbl.dotR + 18) {
           ctx.save();
           ctx.globalAlpha = lbl.depthAlpha * 0.45;
           ctx.strokeStyle = "#CBD5E1";
@@ -1986,20 +1837,19 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         ctx.lineJoin = "round";
         ctx.lineWidth = 3;
         ctx.strokeStyle = "rgba(5, 9, 18, 0.85)";
-        ctx.font = '600 9.5px Inter, system-ui, sans-serif';
+        ctx.font = "600 9.5px Inter, system-ui, sans-serif";
         const titleY = lbl.subText ? lbl.box.y0 + 9 : lbl.box.y0 + 10;
         ctx.strokeText(lbl.label, cx, titleY);
         ctx.fillStyle = "#F3F6FC";
         ctx.fillText(lbl.label, cx, titleY);
         if (lbl.subText) {
-          ctx.font = '500 8.5px ui-monospace, monospace';
+          ctx.font = "500 8.5px ui-monospace, monospace";
           ctx.strokeText(lbl.subText, cx, lbl.box.y0 + 20);
           ctx.fillStyle = lbl.subColor;
           ctx.fillText(lbl.subText, cx, lbl.box.y0 + 20);
         }
       }
       ctx.globalAlpha = 1;
-
       cam.projectedPills = pillsToDraw;
 
       for (const pill of pillsToDraw) {
@@ -2008,10 +1858,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         const isFocused = st.activeRegion === reg.id;
         const isDimmed = st.activeRegion !== "all" && !isFocused;
         const [rr, rg, rb] = reg.rgb;
-
         ctx.save();
         ctx.globalAlpha = isDimmed ? 0.34 : 0.96;
-
         ctx.strokeStyle = `rgba(${rr}, ${rg}, ${rb}, ${isFocused ? 0.68 : 0.32})`;
         ctx.lineWidth = isFocused ? 1.25 : 0.9;
         ctx.setLineDash([3, 3]);
@@ -2020,7 +1868,6 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         ctx.lineTo(pill.sx, pill.sy);
         ctx.stroke();
         ctx.setLineDash([]);
-
         const px = pill.sx - pill.w / 2;
         const py = pill.sy - pill.h / 2;
         drawRoundedRect(ctx, px, py, pill.w, pill.h, 10);
@@ -2029,13 +1876,11 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         ctx.strokeStyle = isFocused ? reg.hex : `rgba(${rr}, ${rg}, ${rb}, 0.58)`;
         ctx.lineWidth = isFocused ? 1.5 : 1;
         ctx.stroke();
-
         ctx.fillStyle = reg.hex;
         ctx.beginPath();
         ctx.arc(px + 9, pill.sy, 2.8, 0, Math.PI * 2);
         ctx.fill();
-
-        ctx.font = '600 9.5px ui-monospace, monospace';
+        ctx.font = "600 9.5px ui-monospace, monospace";
         ctx.fillStyle = "#F3F6FC";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
@@ -2048,23 +1893,12 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
     const tick = (now: number) => {
       rafId = 0;
-      const more = draw(now);
-      if (more) {
-        rafId = window.requestAnimationFrame(tick);
-      }
+      if (draw(now)) rafId = window.requestAnimationFrame(tick);
     };
-
     const scheduleRender = () => {
-      if (rafId) return;
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    renderFrameRef.current = (now: number) => {
-      draw(now);
+      if (!rafId) rafId = window.requestAnimationFrame(tick);
     };
     scheduleRenderRef.current = scheduleRender;
-
-    // Initial single crisp frame (further frames only on interaction or active camera/growth animation)
     scheduleRender();
 
     const onResize = () => {
@@ -2072,7 +1906,6 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       syncSize();
       scheduleRender();
     };
-
     const onMouseDown = (ev: MouseEvent) => {
       const cam = camRef.current;
       cam.isDragging = true;
@@ -2083,11 +1916,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       cam.targetYaw = null;
       cam.targetPitch = null;
     };
-
-    const onContextMenu = (ev: MouseEvent) => {
-      ev.preventDefault();
-    };
-
+    const onContextMenu = (ev: MouseEvent) => ev.preventDefault();
     const onMouseMove = (ev: MouseEvent) => {
       const cam = camRef.current;
       if (!cam.isDragging) return;
@@ -2105,36 +1934,27 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       cam.lastMY = ev.clientY;
       scheduleRender();
     };
-
     const onMouseUp = (ev: MouseEvent) => {
       const cam = camRef.current;
       if (!cam.isDragging) return;
       cam.isDragging = false;
       if (cam.dragMoved) return;
-
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const cx = ((ev.clientX - rect.left) / rect.width) * viewW;
       const cy = ((ev.clientY - rect.top) / rect.height) * viewH;
-
-      // Hit-test floating 3D region pills first
-      const frontPills = [...cam.projectedPills].sort((a, b) => a.pz - b.pz);
-      const pillHit = frontPills.find(
-        (p) => Math.abs(cx - p.sx) <= p.w / 2 + 4 && Math.abs(cy - p.sy) <= p.h / 2 + 4,
-      );
+      const pillHit = [...cam.projectedPills]
+        .sort((a, b) => a.pz - b.pz)
+        .find((p) => Math.abs(cx - p.sx) <= p.w / 2 + 4 && Math.abs(cy - p.sy) <= p.h / 2 + 4);
       if (pillHit) {
         focusRegion(pillHit.region.id);
         return;
       }
-
-      // Hit-test 3D neurons front-to-back
-      const frontNodes = [...cam.projectedNodes].sort((a, b) => a.pz - b.pz);
-      const hit = frontNodes.find((n) => Math.hypot(cx - n.sx, cy - n.sy) <= 14);
-      if (hit) {
-        selectNode(hit.id, false);
-      }
+      const hit = [...cam.projectedNodes]
+        .sort((a, b) => a.pz - b.pz)
+        .find((n) => Math.hypot(cx - n.sx, cy - n.sy) <= 14);
+      if (hit) selectNode(hit.id, false);
     };
-
     const onWheel = (ev: WheelEvent) => {
       ev.preventDefault();
       adjustZoom(ev.deltaY < 0 ? 0.14 : -0.14);
@@ -2146,7 +1966,6 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
     window.addEventListener("resize", onResize);
-
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       canvas.removeEventListener("mousedown", onMouseDown);
@@ -2156,131 +1975,93 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       window.removeEventListener("mouseup", onMouseUp);
       window.removeEventListener("resize", onResize);
     };
-  }, [adjustZoom, focusRegion, isFullscreen, selectNode]);
+  }, [adjustZoom, focusRegion, isFullscreen, istLeer, selectNode]);
 
-  // Redraw immediately on any reactive state change (0% CPU when idle!)
   useEffect(() => {
-    scheduleRenderRef.current();
-  }, [activeRegion, alleNodes, animAus, isFullscreen, selectedId, simuliert, timeframe, undoneIds]);
+    if (!istLeer) scheduleRenderRef.current();
+  }, [activeRegion, alleNodes, animAus, isFullscreen, istLeer, selectedId, timeframe]);
 
-  const selectedNode = alleNodeById[selectedId] ?? alleNodes[7];
-  const selectedRegion = REGION_BY_ID[selectedNode.region];
-  const isSelectedUndone = undoneIds.has(selectedNode.id);
+  const selectedNode = alleNodeById[selectedId] ?? alleNodes[0] ?? null;
 
   const linkedNodes = useMemo(() => {
-    return EDGES.filter((e) => e[0] === selectedNode.id || e[1] === selectedNode.id)
+    if (!selectedNode) return [];
+    const seen = new Set<string>();
+    return edges
+      .filter((e) => e[0] === selectedNode.id || e[1] === selectedNode.id)
       .map((e) => alleNodeById[e[0] === selectedNode.id ? e[1] : e[0]])
-      .filter((n): n is CortexNode => Boolean(n));
-  }, [alleNodeById, selectedNode.id]);
+      .filter((n): n is CortexNode => {
+        if (!n || seen.has(n.id)) return false;
+        seen.add(n.id);
+        return true;
+      });
+  }, [alleNodeById, edges, selectedNode]);
 
-  // Number of active simulated areas (G3, G4, G5 — decreases if undone)
-  const activeUpdatedRegionsCount = useMemo(() => {
-    if (!simuliert) return 0;
-    let count = 0;
-    if (!undoneIds.has("g3_bild")) count += 1;
-    if (!undoneIds.has("g4_optik")) count += 1;
-    if (!undoneIds.has("g5_brew")) count += 1;
-    return count;
-  }, [simuliert, undoneIds]);
-
-  const protocolItems = useMemo(
-    () => [
-      {
-        nodeId: "g4_optik",
-        title: simuliert ? t("+1 Fachregel Optik (Optik +1)", "+1 Optics rule (Optics +1)") : t("+1 Fachregel Optik", "+1 Optics rule"),
-        sub: t("p-/s-Polarisation am Strahl", "p-/s-polarization on ray"),
-      },
-      {
-        nodeId: "g3_bild",
-        title: t("Erst Bild, dann Formel", "Visual first, then formula"),
-        sub: simuliert ? t("12× hilfreich (+1 bestätigt)", "12× helpful (+1 confirmed)") : t("11× hilfreich", "11× helpful"),
-      },
-      ...(simuliert
-        ? [
-            {
-              nodeId: "g5_brew",
-              title: t("Brewster-Winkel: unsicher → sitzt", "Brewster angle: shaky → solid"),
-              sub: t("94 % · Regler-Aufgabe im 1. Versuch", "94% · Slider task on 1st try"),
-            },
-          ]
-        : []),
-    ],
-    [simuliert, sprache],
-  );
-
-  const inspectorScore = isSelectedUndone
-    ? t("Rückgängig", "Undone")
-    : simuliert && selectedNode.scoreSim
-      ? selectedNode.scoreSim
-      : selectedNode.score;
-  const inspectorBody =
-    simuliert && selectedNode.bodySim && !isSelectedUndone ? selectedNode.bodySim : selectedNode.body;
-  const inspectorImpact = isSelectedUndone
-    ? t("Zurückgenommen", "Reverted")
-    : simuliert && selectedNode.impactSim
-      ? selectedNode.impactSim
-      : selectedNode.impact;
-
-  function handleStartAb() {
-    if (onStartAb) {
-      onStartAb();
-    } else {
-      setAbFallbackOpen(true);
+  async function nimmErfahrungZurueck(id: string) {
+    setUndoFehler(null);
+    setUndoAktiv(id);
+    try {
+      await tutorBrainErfahrungZurueck(id);
+      if (onBrainGeaendert) onBrainGeaendert();
+      else ladeEigenBrain();
+    } catch (e) {
+      setUndoFehler(String(e));
+    } finally {
+      setUndoAktiv(null);
     }
   }
 
-  const aktuelleZoomStufe = zoomStufeLabel(zoomPct / 100, sprache);
-  const aktiveGrowthPhase = growthPhaseIdx !== null ? GROWTH_PHASES[growthPhaseIdx] : null;
+  const echteSichtbar = echteAbschluesse.filter((a) => a.status !== "weg");
+  const alleErfahrungen: TutorErfahrung[] = useMemo(() => {
+    const g = brain?.nutzer_gedaechtnis;
+    if (!g) return [];
+    return [...g.globale_erfahrungen, ...Object.values(g.cortex_erfahrungen).flat()];
+  }, [brain]);
+  const alleLernregeln = useMemo(
+    () => Object.values(brain?.nutzer_gedaechtnis.cortex_lernregeln ?? {}).flat(),
+    [brain],
+  );
 
-  // PDF-Stil Zoom-Leiste: − · 100 % · + · Zurücksetzen · Vollbild (ohne Drehung!)
+  if (istLeer) {
+    return (
+      <div className="karte stapel gehirn-leer-karte" data-testid="gehirn-leer">
+        <p>{t("Hier wächst dein 3D-Gehirn, sobald dein Vault Inhalte hat.", "Your 3D Brain grows here once your vault has content.")}</p>
+        <p className="klein gedaempft">
+          {t(
+            "Lege ein Fach an oder starte eine Lektion — Knoten, Verbindungen, Lernregeln und Sitzungen erscheinen dann automatisch hier.",
+            "Create a subject or start a lesson — nodes, connections, learning rules and sessions will appear here automatically.",
+          )}
+        </p>
+      </div>
+    );
+  }
+
+  const selectedRegion = selectedNode ? REGION_BY_ID[selectedNode.region] : REGION_BY_ID.G5;
+  const aktiveGrowthPhase = growthPhaseIdx !== null ? (growthSteps[growthPhaseIdx] ?? null) : null;
+  const knotenZahl = gehirn?.knoten.length ?? 0;
+  const fachZahl = gehirn?.faecher.length ?? 0;
+  const kantenZahl = gehirn?.kanten.length ?? 0;
+  const aktuelleZoomStufe = zoomStufeLabel(zoomPct / 100, sprache);
+
   const camBar = (
     <div className="cw-c3d-cam-bar">
       <span className="cw-c3d-lod-pille" title={t("Zoom-Stufe (Überblick → Themen → Detail)", "Zoom level (Overview → Topics → Detail)")}>
         {aktuelleZoomStufe}
       </span>
       <span className="cw-c3d-pdf-zoom" role="group" aria-label="Zoom">
-        <button
-          type="button"
-          className="cw-c3d-tool-btn cw-c3d-ico-only"
-          onClick={() => adjustZoom(-0.25)}
-          aria-label={t("Herauszoomen", "Zoom out")}
-          title={t("Herauszoomen", "Zoom out")}
-        >
+        <button type="button" className="cw-c3d-tool-btn cw-c3d-ico-only" onClick={() => adjustZoom(-0.25)} aria-label={t("Herauszoomen", "Zoom out")} title={t("Herauszoomen", "Zoom out")}>
           <Icon name="minus" />
         </button>
-        <button
-          type="button"
-          className="cw-c3d-tool-btn cw-c3d-zoom-btn"
-          onClick={resetCamera}
-          title={t("Ansicht & Zoom zurücksetzen", "Reset view & zoom")}
-          aria-label={t("Ansicht zurücksetzen", "Reset view")}
-        >
+        <button type="button" className="cw-c3d-tool-btn cw-c3d-zoom-btn" onClick={resetCamera} aria-label={t("Ansicht zurücksetzen", "Reset view")} title={t("Ansicht & Zoom zurücksetzen", "Reset view & zoom")}>
           {zoomPct} %
         </button>
-        <button
-          type="button"
-          className="cw-c3d-tool-btn cw-c3d-ico-only"
-          onClick={() => adjustZoom(0.25)}
-          aria-label={t("Hineinzoomen", "Zoom in")}
-          title={t("Hineinzoomen", "Zoom in")}
-        >
+        <button type="button" className="cw-c3d-tool-btn cw-c3d-ico-only" onClick={() => adjustZoom(0.25)} aria-label={t("Hineinzoomen", "Zoom in")} title={t("Hineinzoomen", "Zoom in")}>
           <Icon name="plus" />
         </button>
       </span>
-      <button
-        type="button"
-        className="cw-c3d-tool-btn cw-c3d-ico-only"
-        onClick={resetCamera}
-        title={t("Kamera zurücksetzen", "Reset camera")}
-        aria-label={t("Kamera zurücksetzen", "Reset camera")}
-      >
+      <button type="button" className="cw-c3d-tool-btn cw-c3d-ico-only" onClick={resetCamera} aria-label={t("Kamera zurücksetzen", "Reset camera")} title={t("Kamera zurücksetzen", "Reset camera")}>
         <Icon name="reset" />
       </button>
-      <button
-        type="button"
-        className={`cw-c3d-tool-btn${isFullscreen ? " primaer" : ""}`}
-        onClick={() => setIsFullscreen((f) => !f)}
-      >
+      <button type="button" className={`cw-c3d-tool-btn${isFullscreen ? " primaer" : ""}`} onClick={() => setIsFullscreen((f) => !f)}>
         <Icon name={isFullscreen ? "fsClose" : "fs"} />
         <span>{isFullscreen ? t("Schließen", "Close") : t("Vollbild", "Fullscreen")}</span>
       </button>
@@ -2289,14 +2070,14 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
   const zeitraumUndWachstum = (
     <div className="cw-c3d-cam-bar">
-      <button type="button" className="cw-c3d-tool-btn" onClick={replayGrowth}>
+      <button type="button" className="cw-c3d-tool-btn" onClick={replayGrowth} disabled={growthSteps.length === 0}>
         <Icon name="replay" />
         <span>{t("Wachstum abspielen", "Replay growth")}</span>
       </button>
       <div role="tablist" aria-label={t("Zeitraum", "Timeframe")} className="cw-c3d-seg">
         {(
           [
-            ["last", t("Letzte Lektion", "Last lesson")],
+            ["last", t("Letzter Stand", "Latest")],
             ["7d", t("7 Tage", "7 days")],
             ["all", t("Gesamt", "All time")],
           ] as const
@@ -2307,10 +2088,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
             role="tab"
             aria-selected={timeframe === id}
             className={`cw-c3d-seg-btn${timeframe === id ? " aktiv" : ""}`}
-            onClick={() => {
-              setTimeframe(id);
-              replayGrowth();
-            }}
+            onClick={() => setTimeframe(id)}
           >
             {label}
           </button>
@@ -2321,29 +2099,28 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
 
   const regionBar = (
     <div className="cw-c3d-region-bar" role="group" aria-label={t("Gehirn-Regionen G1 bis G6 fokussieren", "Focus brain regions G1 to G6")}>
-      <button
-        type="button"
-        className={`cw-c3d-region-chip${activeRegion === "all" ? " aktiv" : ""}`}
-        aria-pressed={activeRegion === "all"}
-        onClick={() => focusRegion("all")}
-      >
+      <button type="button" className={`cw-c3d-region-chip${activeRegion === "all" ? " aktiv" : ""}`} aria-pressed={activeRegion === "all"} onClick={() => focusRegion("all")}>
         {t("Alle", "All")}
       </button>
-      {REGIONS.map((reg) => (
-        <button
-          key={reg.id}
-          type="button"
-          className={`cw-c3d-region-chip cw-c3d-reg-${reg.cssKey}${activeRegion === reg.id ? " aktiv" : ""}`}
-          aria-pressed={activeRegion === reg.id}
-          title={sprache === "en" ? reg.lobeEn : reg.lobe}
-          onClick={() => focusRegion(reg.id)}
-        >
-          <span className={`cw-c3d-dot cw-c3d-dot-${reg.cssKey}`} aria-hidden="true" />
-          <span>
-            {reg.id} {sprache === "en" ? reg.shortNameEn : reg.shortName}
-          </span>
-        </button>
-      ))}
+      {REGIONS.map((reg) => {
+        const anzahl = alleNodes.filter((n) => n.region === reg.id).length;
+        return (
+          <button
+            key={reg.id}
+            type="button"
+            className={`cw-c3d-region-chip cw-c3d-reg-${reg.cssKey}${activeRegion === reg.id ? " aktiv" : ""}`}
+            aria-pressed={activeRegion === reg.id}
+            title={sprache === "en" ? reg.lobeEn : reg.lobe}
+            onClick={() => focusRegion(reg.id)}
+          >
+            <span className={`cw-c3d-dot cw-c3d-dot-${reg.cssKey}`} aria-hidden="true" />
+            <span>
+              {reg.id} {sprache === "en" ? reg.shortNameEn : reg.shortName}
+              {anzahl > 0 ? ` (${anzahl})` : ""}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 
@@ -2352,80 +2129,155 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       className={`cw-karte cw-c3d-inspector${isFullscreen ? " cw-c3d-inspector-fs" : ""}`}
       aria-label={t("Neuron-Inspektor", "Neuron inspector")}
     >
-      <div className="cw-c3d-inspector-body">
-        <div className="cw-zeile-abstand">
-          <span className={`cw-pille cw-c3d-badge-${selectedRegion.cssKey}`}>{selectedNode.badge}</span>
-          <span
-            className={`cw-c3d-mono ${
-              selectedNode.isWarn ? "cw-text-warn" : isSelectedUndone ? "cw-muted" : "cw-text-ok"
-            }`}
-          >
-            {inspectorScore}
-          </span>
-        </div>
+      {selectedNode ? (
+        <>
+          <div className="cw-c3d-inspector-body">
+            <div className="cw-zeile-abstand">
+              <span className={`cw-pille cw-c3d-badge-${selectedRegion.cssKey}`}>{selectedNode.badge}</span>
+              <span className={`cw-c3d-mono ${selectedNode.isWarn ? "cw-text-warn" : "cw-text-ok"}`}>
+                {selectedNode.score}
+              </span>
+            </div>
 
-        <h4 className="cw-c3d-inspector-title">{selectedNode.title}</h4>
-        <p className="cw-klein cw-muted cw-c3d-inspector-desc">{inspectorBody}</p>
+            <h4 className="cw-c3d-inspector-title">{selectedNode.title}</h4>
+            <p className="cw-klein cw-muted cw-c3d-inspector-desc">{selectedNode.body}</p>
 
-        <div className="cw-c3d-stats">
-          <div>
-            <span className="cw-c3d-stat-label">{t("VERKNÜPFUNGEN", "CONNECTIONS")}</span>
-            <strong className="cw-c3d-stat-val">{selectedNode.links}</strong>
-          </div>
-          <div>
-            <span className="cw-c3d-stat-label">{t("WIRKUNG", "IMPACT")}</span>
-            <strong className={`cw-c3d-stat-val ${selectedNode.isWarn ? "cw-text-warn" : "cw-text-ok"}`}>
-              {inspectorImpact}
-            </strong>
-          </div>
-        </div>
+            <div className="cw-c3d-stats">
+              <div>
+                <span className="cw-c3d-stat-label">{t("VERKNÜPFUNGEN", "CONNECTIONS")}</span>
+                <strong className="cw-c3d-stat-val">{selectedNode.links}</strong>
+              </div>
+              <div>
+                <span className="cw-c3d-stat-label">{t("WIRKUNG", "IMPACT")}</span>
+                <strong className={`cw-c3d-stat-val ${selectedNode.isWarn ? "cw-text-warn" : "cw-text-ok"}`}>
+                  {selectedNode.impact}
+                </strong>
+              </div>
+            </div>
 
-        <div className="cw-c3d-links-wrap">
-          <div className="cw-zeile-abstand">
-            <span className="cw-c3d-stat-label">{t("VERKNÜPFTE NEURONEN", "CONNECTED NEURONS")}</span>
-            <span className="cw-c3d-mono cw-c3d-accent-txt">{t("Klick springt", "Click to jump")}</span>
-          </div>
-          <div className="cw-c3d-links-list">
-            {linkedNodes.map((ln) => {
-              const lnReg = REGION_BY_ID[ln.region];
-              return (
-                <button
-                  key={ln.id}
-                  type="button"
-                  className="cw-c3d-link-btn"
-                  onClick={() => selectNode(ln.id, false)}
-                >
-                  <span className="cw-c3d-link-left">
-                    <span className={`cw-c3d-dot cw-c3d-dot-${lnReg.cssKey}`} aria-hidden="true" />
-                    <span>{ln.label}</span>
-                  </span>
-                  <span className="cw-c3d-mono cw-muted">
-                    {simuliert && ln.subSim ? ln.subSim : ln.sub} →
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
+            {(selectedNode.fachId && onOeffneFach) ||
+            (selectedNode.notizen && selectedNode.notizen.length > 0 && onOeffneNotiz) ||
+            (selectedNode.verweise && selectedNode.verweise.length > 0 && onSpringe) ||
+            (selectedNode.chronikZiel && selectedNode.chronikZiel.art !== "keins" && onChronikZiel) ||
+            (selectedNode.vaultKnotenId && onAlleDetails) ? (
+              <div className="cw-c3d-links-wrap">
+                <span className="cw-c3d-stat-label">{t("SPRÜNGE", "JUMPS")}</span>
+                <div className="cw-c3d-links-list">
+                  {selectedNode.fachId && onOeffneFach && (
+                    <button
+                      type="button"
+                      className="cw-c3d-link-btn"
+                      onClick={() => onOeffneFach({ fach: selectedNode.fachId!, thema: selectedNode.themaId ?? undefined })}
+                    >
+                      <span>{t("Fach öffnen", "Open subject")}</span>
+                      <span className="cw-c3d-mono cw-muted">→</span>
+                    </button>
+                  )}
+                  {selectedNode.notizen?.map((nz) =>
+                    onOeffneNotiz ? (
+                      <button key={nz.id} type="button" className="cw-c3d-link-btn" onClick={() => onOeffneNotiz(nz.id)}>
+                        <span>{nz.titel || t("Notiz öffnen", "Open note")}</span>
+                        <span className="cw-c3d-mono cw-muted">{t("Notiz →", "Note →")}</span>
+                      </button>
+                    ) : null,
+                  )}
+                  {selectedNode.verweise?.map((v, i) => {
+                    if (v.art === "herkunft" || (v.art === "seite" && !v.datei) || !onSpringe) return null;
+                    const label = v.art === "schritt" ? v.schritt_titel || v.schritt : v.art === "lektion" ? v.lektion_titel : `${v.titel ?? t("Quelle", "Source")}, S. ${v.seite}`;
+                    return (
+                      <button key={i} type="button" className="cw-c3d-link-btn" onClick={() => onSpringe(v)}>
+                        <span>{label}</span>
+                        <span className="cw-c3d-mono cw-muted">→</span>
+                      </button>
+                    );
+                  })}
+                  {selectedNode.chronikZiel && selectedNode.chronikZiel.art !== "keins" && onChronikZiel && (
+                    <button type="button" className="cw-c3d-link-btn" onClick={() => onChronikZiel(selectedNode.chronikZiel!)}>
+                      <span>{t("Zum Eintrag springen", "Open entry")}</span>
+                      <span className="cw-c3d-mono cw-muted">→</span>
+                    </button>
+                  )}
+                  {selectedNode.vaultKnotenId && onAlleDetails && (
+                    <button type="button" className="cw-c3d-link-btn" onClick={() => onAlleDetails(selectedNode.vaultKnotenId!)}>
+                      <span>{t("Alle Details", "All details")}</span>
+                      <span className="cw-c3d-mono cw-muted">→</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : null}
 
-      <div className="cw-c3d-inspector-foot">
-        {selectedNode.region === "G1" ? (
-          <span className="cw-pille cw-pille-warn">
-            <Icon name="lock" /> {t("Gold-Kern geschützt", "Gold Core protected")}
-          </span>
-        ) : (
-          <button
-            type="button"
-            className="cw-c3d-tool-btn"
-            onClick={() => toggleUndoNode(selectedNode.id)}
-          >
-            <Icon name="undo" />
-            <span>{isSelectedUndone ? t("Wiederherstellen", "Restore") : t("1-Klick-Undo", "1-click undo")}</span>
-          </button>
-        )}
-        <span className="cw-c3d-mono cw-muted">G6 · Vault</span>
-      </div>
+            {selectedNode.eintraege && selectedNode.eintraege.length > 0 && (
+              <div className="cw-c3d-links-wrap">
+                <span className="cw-c3d-stat-label">{t("WHITEBOARDS / QUELLEN", "BOARDS / SOURCES")}</span>
+                <div className="cw-c3d-links-list">
+                  {selectedNode.eintraege.slice(0, 4).map((e) => (
+                    <div key={e.plan} className="cw-c3d-link-btn">
+                      <span>{e.quellen.length > 0 ? e.quellen.join(" · ") : e.titel}</span>
+                      <span className="cw-c3d-mono cw-muted">{e.datum}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="cw-c3d-links-wrap">
+              <div className="cw-zeile-abstand">
+                <span className="cw-c3d-stat-label">{t("VERKNÜPFTE NEURONEN", "CONNECTED NEURONS")}</span>
+                {linkedNodes.length > 0 && <span className="cw-c3d-mono cw-c3d-accent-txt">{t("Klick springt", "Click to jump")}</span>}
+              </div>
+              {linkedNodes.length === 0 ? (
+                <p className="cw-klein cw-muted cw-c3d-inspector-desc">
+                  {t("Keine direkten Verbindungen im aktuellen Filter.", "No direct connections in the current filter.")}
+                </p>
+              ) : (
+                <div className="cw-c3d-links-list">
+                  {linkedNodes.map((ln) => {
+                    const lnReg = REGION_BY_ID[ln.region];
+                    return (
+                      <button key={ln.id} type="button" className="cw-c3d-link-btn" onClick={() => selectNode(ln.id, false)}>
+                        <span className="cw-c3d-link-left">
+                          <span className={`cw-c3d-dot cw-c3d-dot-${lnReg.cssKey}`} aria-hidden="true" />
+                          <span>{ln.label}</span>
+                        </span>
+                        <span className="cw-c3d-mono cw-muted">{ln.sub} →</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            {undoFehler && (
+              <p className="fehler cw-klein" role="alert">
+                {undoFehler}
+              </p>
+            )}
+          </div>
+
+          <div className="cw-c3d-inspector-foot">
+            {selectedNode.isProtected ? (
+              <span className="cw-pille cw-pille-warn">
+                <Icon name="lock" /> {selectedNode.region === "G1" ? t("Gold-Kern geschützt", "Gold Core protected") : t("Im Vault geschützt", "Stored in vault")}
+              </span>
+            ) : selectedNode.erfahrungId ? (
+              <button
+                type="button"
+                className="cw-c3d-tool-btn"
+                disabled={undoAktiv === selectedNode.erfahrungId}
+                onClick={() => void nimmErfahrungZurueck(selectedNode.erfahrungId!)}
+              >
+                <Icon name="undo" />
+                <span>{t("1-Klick-Undo", "1-click undo")}</span>
+              </button>
+            ) : (
+              <span className="cw-klein cw-muted">{selectedNode.region} · {t("Echte Vault-Daten", "Real vault data")}</span>
+            )}
+            <span className="cw-c3d-mono cw-muted">{selectedNode.dateIso ?? "Vault"}</span>
+          </div>
+        </>
+      ) : (
+        <p className="cw-klein cw-muted">{t("Wähle einen Punkt im 3D-Gehirn.", "Select a node in the 3D Brain.")}</p>
+      )}
     </aside>
   );
 
@@ -2438,8 +2290,8 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
       className={isFullscreen ? "cw-c3d-canvas-fs" : "cw-c3d-canvas"}
       role="img"
       aria-label={t(
-        "Interaktiver 3D-Kortex mit den 6 Gedächtnis-Regionen G1 bis G6 und 21 Neuronen",
-        "Interactive 3D cortex with 6 memory regions G1 to G6 and 21 neurons",
+        `Interaktiver 3D-Kortex mit ${alleNodes.length} echten Vault- und Cortex-Knoten`,
+        `Interactive 3D cortex with ${alleNodes.length} real vault and Cortex nodes`,
       )}
     />
   );
@@ -2457,62 +2309,22 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
             {inspectorCard}
             <div className="cw-c3d-fs-fuss">
               <span>{t("Ziehen = 3D drehen · Shift+Ziehen = verschieben · Mausrad = Zoom · Esc = Schließen", "Drag = rotate 3D · Shift+Drag = pan · Wheel = zoom · Esc = close")}</span>
-              <span ref={angleRef} className="cw-c3d-mono">
-                {t("3D-Winkel: 15° / 8°", "3D angle: 15° / 8°")}
-              </span>
+              <span ref={angleRef} className="cw-c3d-mono">{t("3D-Winkel: 15° / 8°", "3D angle: 15° / 8°")}</span>
             </div>
           </div>,
           document.body,
         )
       : null;
 
-  const echteSichtbar: OffenerAbschluss[] = echteAbschluesse
-    .filter((a) => a.status !== "weg")
-    .map((a) => ({
-      id: a.id,
-      titel: a.titel,
-      zusammenfassung: a.zusammenfassung,
-      echt: true,
-      status: a.status,
-    }));
-  const sichtbareAbschluesse =
-    echteSichtbar.length > 0
-      ? echteSichtbar
-      : OFFENE_ABSCHLUESSE.filter((a) => abschlussStand[a.id] !== "weg");
-
-  function bestaetigeAbschluss(a: OffenerAbschluss) {
-    if (a.echt) {
-      abschlussBus.setzeStatus(a.id, "bestaetigt");
-      setSelectedId(`g5_echt_${a.id}`);
-      replayGrowth();
-      return;
-    }
-    setAbschlussStand((prev) => ({ ...prev, [a.id]: "bestaetigt" }));
-    if (a.simuliertGehirn && !simuliert) {
-      toggleSimulation();
-    } else {
-      replayGrowth();
-    }
-  }
-
-  function entferneAbschluss(a: OffenerAbschluss) {
-    if (a.echt) {
-      abschlussBus.setzeStatus(a.id, "weg");
-      return;
-    }
-    setAbschlussStand((prev) => ({ ...prev, [a.id]: "weg" }));
-  }
-
   return (
-    <div className="cw-stapel">
-      {/* Kompakte Abschluss-Leiste (1 Zeile pro fertiger Lektion, feste Höhe ohne Layout-Sprung) */}
-      {sichtbareAbschluesse.length > 0 && (
+    <div className="cw-stapel" data-testid="gehirn-3d">
+      {echteSichtbar.length > 0 && (
         <section className="cw-karte cw-c3d-header-card" aria-label={t("Offene Lektions-Abschlüsse", "Open lesson completions")}>
           <div className="cw-c3d-abschluss-kopf">
             <span className="cw-c3d-eyebrow">
               {t(
-                `OFFENE ABSCHLÜSSE (${sichtbareAbschluesse.length}) · INS GEHIRN ÜBERNEHMEN`,
-                `OPEN COMPLETIONS (${sichtbareAbschluesse.length}) · APPLY TO BRAIN`,
+                `OFFENE ABSCHLÜSSE (${echteSichtbar.length}) · INS GEHIRN ÜBERNEHMEN`,
+                `OPEN COMPLETIONS (${echteSichtbar.length}) · APPLY TO BRAIN`,
               )}
             </span>
             {onOeffneWerkstatt && (
@@ -2522,21 +2334,13 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
             )}
           </div>
           <div className="cw-c3d-abschluss-liste">
-            {sichtbareAbschluesse.map((a) => {
-              const istBestaetigt = a.echt ? a.status === "bestaetigt" : abschlussStand[a.id] === "bestaetigt";
-              const aTitel = sprache === "en" ? (a.titelEn ?? a.titel) : a.titel;
-              const aMeta = sprache === "en" ? (a.zusammenfassungEn ?? a.zusammenfassung) : a.zusammenfassung;
+            {echteSichtbar.map((a) => {
+              const istBestaetigt = a.status === "bestaetigt";
               return (
-                <div
-                  key={a.id}
-                  className={`cw-c3d-abschluss-zeile${istBestaetigt ? " bestaetigt" : ""}`}
-                >
+                <div key={a.id} className={`cw-c3d-abschluss-zeile${istBestaetigt ? " bestaetigt" : ""}`}>
                   <div className="cw-c3d-abschluss-info">
-                    <strong>
-                      {istBestaetigt ? "✓ " : ""}
-                      {aTitel}
-                    </strong>
-                    <span className="cw-c3d-abschluss-meta">{aMeta}</span>
+                    <strong>{istBestaetigt ? "✓ " : ""}{a.titel}</strong>
+                    <span className="cw-c3d-abschluss-meta">{a.zusammenfassung}</span>
                   </div>
                   <div className="cw-c3d-abschluss-aktionen">
                     {!istBestaetigt ? (
@@ -2544,25 +2348,21 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                         <button
                           type="button"
                           className="cw-mini-knopf aktiv"
-                          aria-label={t(`Lektion „${aTitel}“ abschließen`, `Complete lesson "${aTitel}"`)}
-                          onClick={() => bestaetigeAbschluss(a)}
+                          aria-label={t(`Lektion „${a.titel}“ abschließen`, `Complete lesson "${a.titel}"`)}
+                          onClick={() => {
+                            abschlussBus.setzeStatus(a.id, "bestaetigt");
+                            setSelectedId(`g5_echt_${a.id}`);
+                            replayGrowth();
+                          }}
                         >
                           {t("Abschließen", "Complete")}
                         </button>
-                        <button
-                          type="button"
-                          className="cw-mini-knopf"
-                          onClick={() => entferneAbschluss(a)}
-                        >
+                        <button type="button" className="cw-mini-knopf" onClick={() => abschlussBus.setzeStatus(a.id, "weg")}>
                           {t("Später", "Later")}
                         </button>
                       </>
                     ) : (
-                      <button
-                        type="button"
-                        className="cw-mini-knopf aktiv"
-                        onClick={() => entferneAbschluss(a)}
-                      >
+                      <button type="button" className="cw-mini-knopf aktiv" onClick={() => abschlussBus.setzeStatus(a.id, "weg")}>
                         {t("Fertig ✓", "Done ✓")}
                       </button>
                     )}
@@ -2574,25 +2374,18 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         </section>
       )}
 
-      {/* Hero 12-Col Grid (inline when not fullscreen; full-app portal overlay when fullscreen) */}
       {fullscreenOverlay ?? (
         <section className="cw-c3d-hero" aria-label={t("3D Cortex und Neuron-Inspektor", "3D Cortex and Neuron Inspector")}>
           <div className="cw-karte cw-c3d-brain-card">
             <div className="cw-c3d-toolbar">
               <div className="cw-tags">
                 <strong className="cw-klein">{t("Was hat mein Gehirn / Cortex gerade von mir gelernt?", "What has my Brain / Cortex just learned from me?")}</strong>
-                {simuliert ? (
-                  <>
-                    <span className="cw-pille cw-pille-ok">{t("Optik +1", "Optics +1")}</span>
-                    <span className="cw-pille cw-pille-ok">{t(`${activeUpdatedRegionsCount} Bereiche`, `${activeUpdatedRegionsCount} regions`)}</span>
-                    <span className="cw-pille cw-pille-ok">{t("Brewster: 94 % sitzt", "Brewster: 94% solid")}</span>
-                  </>
-                ) : (
-                  <span className="cw-pille cw-pille-ok">{t("Brewster: 94 % sitzt", "Brewster: 94% solid")}</span>
+                <span className="cw-pille cw-pille-neutral">{t(`${fachZahl} Fächer`, `${fachZahl} subjects`)}</span>
+                <span className="cw-pille cw-pille-ok">{t(`${knotenZahl} Knoten`, `${knotenZahl} nodes`)}</span>
+                {alleLernregeln.length > 0 && (
+                  <span className="cw-pille cw-pille-info">{t(`${alleLernregeln.length} Lernregeln`, `${alleLernregeln.length} rules`)}</span>
                 )}
-                <span className="cw-pille cw-pille-warn">{t("Analysis III: 3× Hänger", "Analysis III: 3× stuck")}</span>
               </div>
-
               {camBar}
             </div>
 
@@ -2602,7 +2395,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
               {canvasElement}
               {aktiveGrowthPhase && (
                 <div className="cw-c3d-growth-hud" role="status">
-                  <strong>{t("▶ Wachstum:", "▶ Growth:")}</strong> {sprache === "en" ? aktiveGrowthPhase.labelEn : aktiveGrowthPhase.label}
+                  <strong>{t("▶ Wachstum:", "▶ Growth:")}</strong> {aktiveGrowthPhase.label}
                 </div>
               )}
               <div className="cw-c3d-hint" aria-hidden="true">
@@ -2618,7 +2411,7 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
               <div className="cw-c3d-legend">
                 <span className="cw-c3d-legend-item">
                   <span className="cw-c3d-dot cw-c3d-dot-g1" aria-hidden="true" />
-                  {t("NEU / Gold-Kern", "NEW / Gold Core")}
+                  {t("Gold-Kern / Teilweise", "Gold Core / Partial")}
                 </span>
                 <span className="cw-c3d-legend-item">
                   <span className="cw-c3d-dot cw-c3d-dot-g5" aria-hidden="true" />
@@ -2626,12 +2419,10 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
                 </span>
                 <span className="cw-c3d-legend-item">
                   <span className="cw-c3d-dot cw-c3d-dot-g6" aria-hidden="true" />
-                  {t("Hänger", "Stuck")}
+                  {t("Üben / Chronik", "Practice / Timeline")}
                 </span>
               </div>
-              <span ref={angleRef} className="cw-c3d-mono cw-muted">
-                {t("3D-Winkel: 15° / 8°", "3D angle: 15° / 8°")}
-              </span>
+              <span ref={angleRef} className="cw-c3d-mono cw-muted">{t("3D-Winkel: 15° / 8°", "3D angle: 15° / 8°")}</span>
             </div>
           </div>
 
@@ -2639,215 +2430,137 @@ export function GehirnVisualTab({ onOeffneWerkstatt, onStartAb }: GehirnVisualTa
         </section>
       )}
 
-      {/* Bottom 3-Card Row */}
-      <section className="cw-c3d-bottom-grid" aria-label={t("Was sich geändert hat, Curator-Freigaben und A/B-Training", "What changed, Curator approvals and A/B training")}>
-        {/* Card 1: Was sich geändert hat (automatische Updates mit 1-Klick-Undo) */}
+      <section className="cw-c3d-bottom-grid" aria-label={t("Aktivität, Lernregeln und Schnellzugriff", "Activity, learning rules and quick access")}>
         <article className="cw-karte cw-c3d-bottom-card">
           <header className="cw-zeile-abstand">
-            <h4 className="cw-c3d-card-h">{t("Was sich geändert hat", "What changed")}</h4>
+            <h4 className="cw-c3d-card-h">{t("Aktivität & Erfahrungen", "Activity & experiences")}</h4>
             <span className="cw-c3d-mono cw-muted">
-              {simuliert ? t(`Auto · ${activeUpdatedRegionsCount} Bereiche`, `Auto · ${activeUpdatedRegionsCount} regions`) : "Auto · G3–G5"}
+              {chronik.length + alleErfahrungen.length > 0 ? `${chronik.length + alleErfahrungen.length}` : t("Leer", "Empty")}
             </span>
           </header>
           <div className="cw-stapel-eng">
-            {protocolItems.map((item) => {
-              const undone = undoneIds.has(item.nodeId);
-              return (
-                <div key={item.nodeId} className={`cw-c3d-proto-row${undone ? " undone" : ""}`}>
-                  <button
-                    type="button"
-                    className={`cw-c3d-row-btn${selectedId === item.nodeId ? " aktiv" : ""}`}
-                    onClick={() => selectNode(item.nodeId, true)}
-                  >
-                    <div>
-                      <strong className="cw-klein">{item.title}</strong>
-                      <div className="cw-klein cw-muted">{undone ? t("Zurückgenommen", "Reverted") : item.sub}</div>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    className="cw-mini-knopf cw-c3d-undo-link"
-                    onClick={() => toggleUndoNode(item.nodeId)}
-                  >
-                    {undone ? t("Wiederherstellen", "Restore") : "Undo"}
-                  </button>
-                </div>
-              );
-            })}
-
-            <button
-              type="button"
-              className={`cw-c3d-row-btn${selectedId === "g5_res" ? " aktiv" : ""}`}
-              onClick={() => selectNode("g5_res", true)}
-            >
-              <div>
-                <strong>{t("Analysis III · Residuensatz", "Analysis III · Residue theorem")}</strong>
-                <div className="cw-klein cw-muted">{t("Hakt bei Schritt 3", "Stuck at step 3")}</div>
-              </div>
-              <span className="cw-pille cw-pille-warn">{t("3× Hänger", "3× stuck")}</span>
-            </button>
-          </div>
-        </article>
-
-        {/* Card 2: Curator · Dein OK nötig (nur geschützte G1/G2-Vorschläge) */}
-        <article className="cw-karte cw-c3d-bottom-card">
-          <header className="cw-zeile-abstand">
-            <h4 className="cw-c3d-card-h">{t("Curator · Dein OK nötig", "Curator · Your OK needed")}</h4>
-            <span className="cw-c3d-mono cw-muted">
-              {curatorEntscheid["g2-herleitung"] ? t("0 offen", "0 open") : t("1 offen · G1/G2", "1 open · G1/G2")}
-            </span>
-          </header>
-          <div className="cw-stapel-eng">
-            {!curatorEntscheid["g2-herleitung"] ? (
-              <div className="cw-c3d-proto-row">
-                <div>
-                  <strong className="cw-klein">{t("G2 Vorlage · Herleitung-Fluss", "G2 Template · Derivation flow")}</strong>
-                  <div className="cw-klein cw-muted">
-                    {t(
-                      "Zielformel oben + 3 Schritte als Vorlage schärfen (geschützter Bereich)",
-                      "Sharpen target formula on top + 3 steps as template (protected area)",
-                    )}
+            {alleErfahrungen.slice(0, 3).map((e) => (
+              <div key={e.id} className="cw-c3d-proto-row">
+                <button type="button" className="cw-c3d-row-btn" onClick={() => selectNode(e.cortex ? `g4_exp_${e.id}` : `g3_exp_${e.id}`, true)}>
+                  <div>
+                    <strong className="cw-klein">{e.regel}</strong>
+                    <div className="cw-klein cw-muted">{e.cortex ?? t("Global", "Global")} · {e.seit}</div>
                   </div>
-                </div>
-                <div className="cw-zeile-eng">
-                  <button
-                    type="button"
-                    className="cw-mini-knopf cw-knopf-primaer"
-                    onClick={() => {
-                      setCuratorEntscheid((p) => ({ ...p, "g2-herleitung": "ok" }));
-                      selectNode("g2_herl", true);
-                    }}
-                  >
-                    {t("Übernehmen", "Apply")}
-                  </button>
-                  <button
-                    type="button"
-                    className="cw-mini-knopf"
-                    onClick={() => setCuratorEntscheid((p) => ({ ...p, "g2-herleitung": "nein" }))}
-                  >
-                    {t("Ablehnen", "Decline")}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="cw-c3d-proto-row">
-                <div>
-                  <strong className="cw-klein">{t("✓ Nichts offen", "✓ Nothing open")}</strong>
-                  <div className="cw-klein cw-muted">
-                    {curatorEntscheid["g2-herleitung"] === "ok"
-                      ? t("G2-Vorlage übernommen · Persönliches (G3–G5) läuft automatisch.", "G2 template applied · Personal (G3–G5) runs automatically.")
-                      : t("Vorschlag abgelehnt · Persönliches (G3–G5) läuft automatisch.", "Proposal declined · Personal (G3–G5) runs automatically.")}
-                  </div>
-                </div>
+                </button>
                 <button
                   type="button"
                   className="cw-mini-knopf cw-c3d-undo-link"
-                  onClick={() =>
-                    setCuratorEntscheid((p) => {
-                      const next = { ...p };
-                      delete next["g2-herleitung"];
-                      return next;
-                    })
-                  }
+                  disabled={undoAktiv === e.id}
+                  onClick={() => void nimmErfahrungZurueck(e.id)}
                 >
                   Undo
                 </button>
               </div>
-            )}
-
-            <div className="cw-c3d-gold-row">
-              <span className="cw-klein">{t("G1 Gold-Kern geschützt · fragt nur bei Änderung", "G1 Gold Core protected · asks only on change")}</span>
-              <Icon name="lock" />
-            </div>
-          </div>
-        </article>
-
-        {/* Card 3: 60-Sek-A/B-Training */}
-        <article className="cw-karte cw-c3d-bottom-card cw-c3d-ab-card">
-          <div className="cw-stapel-eng">
-            <div>
-              <span className="cw-pille cw-pille-warn">{t("Empfohlen", "Recommended")}</span>
-            </div>
-            <h4 className="cw-c3d-card-h">{t("60-Sek-A/B-Training", "60-sec A/B training")}</h4>
-            <p className="cw-klein cw-muted cw-c3d-inspector-desc">
-              {t("3× Hänger bei Herleitungen. Stile in 60 Sek. kalibrieren.", "3× stuck on derivations. Calibrate styles in 60 sec.")}
-            </p>
-            {abNote && (
-              <p className="cw-klein cw-text-ok" role="status">
-                {abNote}
+            ))}
+            {chronik.slice(0, 3).map((c, i) => (
+              <button
+                key={`${c.t}-${c.art}-${i}`}
+                type="button"
+                className="cw-c3d-row-btn"
+                onClick={() => {
+                  if (c.ziel.art !== "keins" && onChronikZiel) onChronikZiel(c.ziel);
+                  else selectNode(`g6_c_${i}`, true);
+                }}
+              >
+                <div>
+                  <strong className="cw-klein">{c.titel || chronikSatz(c)}</strong>
+                  <div className="cw-klein cw-muted">{chronikSatz(c)} · {uhrzeit(c.t)}</div>
+                </div>
+              </button>
+            ))}
+            {alleErfahrungen.length === 0 && chronik.length === 0 && (
+              <p className="cw-klein cw-muted cw-c3d-inspector-desc">
+                {t("Noch keine Sitzungen oder Erfahrungen protokolliert.", "No sessions or experiences recorded yet.")}
               </p>
             )}
           </div>
-
-          <button
-            type="button"
-            className="cw-knopf cw-knopf-primaer cw-c3d-ab-btn"
-            onClick={handleStartAb}
-          >
-            <Icon name="compare" />
-            <span>{t("60-Sek-A/B starten", "Start 60-sec A/B")}</span>
-          </button>
         </article>
-      </section>
 
-      {/* Fallback Quick A/B Dialog when GehirnVisualTab is mounted standalone without onStartAb */}
-      {abFallbackOpen && (
-        <div className="cw-c3d-modal-backdrop" role="dialog" aria-modal="true" aria-label={t("60-Sek-A/B Herleitungen", "60-sec A/B derivations")}>
-          <div className="cw-karte cw-c3d-modal">
-            <div className="cw-zeile-abstand">
-              <h4 className="cw-c3d-card-h">{t("60-Sek-A/B · Herleitungen", "60-sec A/B · Derivations")}</h4>
-              <button
-                type="button"
-                className="cw-mini-knopf"
-                onClick={() => setAbFallbackOpen(false)}
-                aria-label={t("Dialog schließen", "Close dialog")}
-              >
-                ✕
+        <article className="cw-karte cw-c3d-bottom-card">
+          <header className="cw-zeile-abstand">
+            <h4 className="cw-c3d-card-h">{t("Lernregeln & Profil", "Learning rules & profile")}</h4>
+            <span className="cw-c3d-mono cw-muted">{alleLernregeln.length}</span>
+          </header>
+          <div className="cw-stapel-eng">
+            {brain?.nutzer_gedaechtnis.profil_vorhanden ? (
+              <button type="button" className="cw-c3d-row-btn" onClick={() => selectNode("g3_profil", true)}>
+                <div>
+                  <strong className="cw-klein">{t("Lernprofil aktiv", "Learning profile active")}</strong>
+                  <div className="cw-klein cw-muted">{brain.nutzer_gedaechtnis.profil_vorschau || "profil/lernprofil.md"}</div>
+                </div>
               </button>
-            </div>
-            <p className="cw-klein cw-muted">
+            ) : (
+              <p className="cw-klein cw-muted cw-c3d-inspector-desc">
+                {t("Noch kein Lernprofil (profil/lernprofil.md) hinterlegt.", "No learning profile (profil/lernprofil.md) saved yet.")}
+              </p>
+            )}
+            {alleLernregeln.slice(0, 3).map((r) => (
+              <button key={r.id} type="button" className="cw-c3d-row-btn" onClick={() => selectNode(`g4_cx1_${r.id}`, true)}>
+                <div>
+                  <strong className="cw-klein">{r.text}</strong>
+                  <div className="cw-klein cw-muted">{r.cortex} · {r.seit}</div>
+                </div>
+              </button>
+            ))}
+            {alleLernregeln.length === 0 && (
+              <p className="cw-klein cw-muted cw-c3d-inspector-desc">
+                {t("Noch keine Cortex-Lernregeln gespeichert.", "No Cortex learning rules saved yet.")}
+              </p>
+            )}
+            {brain && (
+              <div className="cw-c3d-gold-row">
+                <span className="cw-klein">
+                  {t(
+                    `G1 Gold-Kern v${brain.haupt_brain.begleitung_version} geschützt`,
+                    `G1 Gold Core v${brain.haupt_brain.begleitung_version} protected`,
+                  )}
+                </span>
+                <Icon name="lock" />
+              </div>
+            )}
+          </div>
+        </article>
+
+        <article className="cw-karte cw-c3d-bottom-card cw-c3d-ab-card">
+          <div className="cw-stapel-eng">
+            <h4 className="cw-c3d-card-h">{t("Überblick & Wechsel", "Overview & views")}</h4>
+            <p className="cw-klein cw-muted cw-c3d-inspector-desc">
               {t(
-                "Welche Darstellung hilft dir bei Analysis-III-Herleitungen schneller über Schritt 3?",
-                "Which layout helps you get past step 3 faster in Analysis III derivations?",
+                `${fachZahl} Fächer · ${knotenZahl} Knoten · ${kantenZahl} Verbindungen`,
+                `${fachZahl} subjects · ${knotenZahl} nodes · ${kantenZahl} connections`,
               )}
             </p>
-            <div className="cw-c3d-modal-grid">
-              <button
-                type="button"
-                className="cw-c3d-row-btn"
-                onClick={() => {
-                  setAbFallbackOpen(false);
-                  selectNode("g3_ziel", true);
-                  setAbNote(t("Variante A (Schritt-für-Schritt-Fluss) für G3 vorgemerkt.", "Variant A (Step-by-step flow) queued for G3."));
-                }}
-              >
-                <div>
-                  <span className="cw-c3d-mono">{t("VARIANTE A", "VARIANT A")}</span>
-                  <div>
-                    <strong>{t("Schritt-für-Schritt-Fluss", "Step-by-step flow")}</strong>
-                  </div>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="cw-c3d-row-btn"
-                onClick={() => {
-                  setAbFallbackOpen(false);
-                  selectNode("g3_ziel", true);
-                  setAbNote(t("Variante B (Zielformel oben + 3 Schritte) für G3 vorgemerkt.", "Variant B (Target formula on top + 3 steps) queued for G3."));
-                }}
-              >
-                <div>
-                  <span className="cw-c3d-mono">{t("VARIANTE B", "VARIANT B")}</span>
-                  <div>
-                    <strong>{t("Zielformel oben + 3 Schritte", "Target formula on top + 3 steps")}</strong>
-                  </div>
-                </div>
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+          <div className="cw-stapel-eng">
+            {onOeffneListe && (
+              <button type="button" className="cw-c3d-tool-btn cw-c3d-ab-btn" onClick={onOeffneListe}>
+                {t("Zur Liste", "Open list")}
+              </button>
+            )}
+            {onOeffneChronik && (
+              <button type="button" className="cw-c3d-tool-btn cw-c3d-ab-btn" onClick={onOeffneChronik}>
+                {t("Was ist passiert", "Activity log")}
+              </button>
+            )}
+            {onStartAb && (
+              <button type="button" className="cw-knopf cw-knopf-primaer cw-c3d-ab-btn" onClick={onStartAb}>
+                <Icon name="compare" />
+                <span>{t("A/B-Training öffnen", "Open A/B training")}</span>
+              </button>
+            )}
+            {!onStartAb && onOeffneWerkstatt && (
+              <button type="button" className="cw-knopf cw-knopf-primaer cw-c3d-ab-btn" onClick={onOeffneWerkstatt}>
+                <span>{t("Tutor-Werkstatt öffnen", "Open Tutor Workshop")}</span>
+              </button>
+            )}
+          </div>
+        </article>
+      </section>
     </div>
   );
 }

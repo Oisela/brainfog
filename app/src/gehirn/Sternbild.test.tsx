@@ -2,16 +2,170 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
+import { gehirnAnsicht, gehirnThemaAendern } from "../api";
+import { themaNummer } from "../ansichten/faecher-darstellung";
 import { STANDARD, wendeDarstellungAn } from "../einstellungen/darstellung";
 import { ansichtCache } from "../layout/ansichtCache";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { VaultContext } from "../vault";
-import { Gehirn } from "./Gehirn";
+import {
+  istThemaStern,
+  ortVon,
+  STERN_FARBE,
+  STERN_STUFEN,
+  sternFarbeVon,
+  themaSterneVon,
+  themaSternFarbe,
+  themenWahlFuer,
+  zaehleSterne,
+} from "./darstellung";
+import { GehirnDetails } from "./GehirnDetails";
 import { HeuteBrain } from "./HeuteBrain";
+import { ALLE, OHNE_FACH } from "./layout";
+import { Sternbild } from "./Sternbild";
+import { OhneThemaTafel } from "./SternbildTafel";
 import { heuteTag } from "./sternbild-regeln";
 import { orteVon } from "./sternbild-lage";
 import { ansicht, FACH1, FACH2, knoten, stand } from "./testdaten";
+
+/** Minimal test host around `Sternbild` (now that `Gehirn` defaults to the 3D volume brain). */
+function SternbildTestHost() {
+  const [daten, setDaten] = useState<GehirnAnsicht | null>(null);
+  const [fach, setFach] = useState(ALLE);
+  const [thema, setThema] = useState(ALLE);
+  const [auswahl, setAuswahl] = useState<string | null>(null);
+  const [alles, setAlles] = useState(false);
+  const [ohneThemaOffen, setOhneThemaOffen] = useState(false);
+  const flaeche = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let aktiv = true;
+    void gehirnAnsicht().then((a) => {
+      if (aktiv) setDaten(a);
+    });
+    return () => {
+      aktiv = false;
+    };
+  }, []);
+
+  const themenStand = useMemo(() => new Map(daten?.themen.map((t) => [t.thema, t])), [daten]);
+  const faecher = useMemo(() => {
+    if (!daten) return [];
+    const da = new Set(daten.knoten.map((k) => k.fach ?? OHNE_FACH));
+    return daten.faecher.filter((f) => da.has(f.id) || f.themen.length > 0);
+  }, [daten]);
+  const themen = useMemo(() => {
+    if (!daten) return [];
+    const da = new Set(daten.knoten.map((k) => k.thema));
+    return daten.faecher
+      .filter((f) => fach === ALLE || f.id === fach)
+      .flatMap((f) =>
+        f.themen.filter((t) => da.has(t.id)).map((t) => ({ id: t.id, name: `${themaNummer(t)} ${t.titel}`.trim() })),
+      );
+  }, [daten, fach]);
+
+  if (!daten) return null;
+  const sichtbar = daten.knoten.filter((k) => k.wissen && (fach === ALLE || k.fach === fach) && (thema === ALLE || k.thema === thema));
+  const vorhandene = new Set(sichtbar.flatMap((k) => (k.thema ? [k.thema] : [])));
+  const sterne = [...sichtbar, ...themaSterneVon(daten, fach, thema, vorhandene, ALLE)];
+  const sternZahlen = zaehleSterne(
+    sterne.map((k) => {
+      const ts = k.thema ? themenStand.get(k.thema) : null;
+      return istThemaStern(k.id) ? themaSternFarbe(ts) : sternFarbeVon(k, ts);
+    }),
+  );
+  const ohneThema = daten.eintraege.filter((e) => !e.thema);
+  const alle = new Map(daten.knoten.map((k) => [k.id, k]));
+  const gewaehlt = auswahl ? (alle.get(auswahl) ?? null) : null;
+  const wahlFuer = (f: string | null) => themenWahlFuer(daten, f);
+
+  if (sterne.length === 0) {
+    return (
+      <div className="gehirn-flaeche gehirn-leer" data-testid="gehirn-keine-aussagen">
+        <p className="gedaempft">In dieser Auswahl gibt es noch keine Aussagen.</p>
+      </div>
+    );
+  }
+
+  return (
+    <section>
+      <div className="auswahl">
+        <button onClick={() => { setFach(ALLE); setThema(ALLE); }}>Alle</button>
+        {faecher.map((f) => (
+          <button
+            key={f.id}
+            onClick={() => {
+              setFach(f.id);
+              setThema(ALLE);
+              const k = auswahl ? alle.get(auswahl) : null;
+              if (k && k.fach !== f.id) setAuswahl(null);
+            }}
+          >
+            {f.kurz ?? f.titel}
+          </button>
+        ))}
+      </div>
+      {themen.length > 0 && (
+        <select aria-label="Thema" value={thema} onChange={(e) => setThema(e.target.value)}>
+          <option value={ALLE}>Alle Themen</option>
+          {themen.map((t) => (
+            <option key={t.id} value={t.id}>{t.name}</option>
+          ))}
+        </select>
+      )}
+      {ohneThema.length > 0 && (
+        <button data-testid="gehirn-ohne-thema" onClick={() => setOhneThemaOffen((o) => !o)}>
+          Ohne Thema ({ohneThema.length})
+        </button>
+      )}
+      <Sternbild
+        daten={daten}
+        knoten={sterne}
+        auswahl={auswahl}
+        onWaehle={(id) => { setAlles(false); setAuswahl(id); }}
+        flaeche={flaeche}
+        ohneTafel={alles}
+        mehr={{ text: "Alle Details", onKlick: () => setAlles(true) }}
+        onThemaAendern={(plan, t) => void gehirnThemaAendern(plan, t)}
+      />
+      {ohneThemaOffen && (
+        <OhneThemaTafel
+          eintraege={ohneThema}
+          themenWahlFuer={wahlFuer}
+          onThemaAendern={(plan, t) => void gehirnThemaAendern(plan, t)}
+          fehler={null}
+          onSchliesse={() => setOhneThemaOffen(false)}
+        />
+      )}
+      {gewaehlt && alles && (
+        <GehirnDetails
+          knoten={gewaehlt}
+          ort={ortVon(gewaehlt, daten)}
+          alle={alle}
+          kanten={daten.kanten.filter((l) => l.von === gewaehlt.id || l.nach === gewaehlt.id)}
+          themaStand={gewaehlt.thema ? (themenStand.get(gewaehlt.thema) ?? null) : null}
+          eintraege={gewaehlt.thema ? daten.eintraege.filter((e) => e.thema === gewaehlt.thema) : []}
+          themenWahlFuer={wahlFuer}
+          onThemaAendern={(plan, t) => void gehirnThemaAendern(plan, t)}
+          fehler={null}
+          onWaehle={setAuswahl}
+          onSpringe={() => {}}
+          onNotiz={() => {}}
+          onSchliesse={() => setAuswahl(null)}
+        />
+      )}
+      <ul>
+        {STERN_STUFEN.map((s) => (
+          <li key={s} data-testid={`stern-${s}`}>
+            {STERN_FARBE[s].wort} <b>{sternZahlen[s]}</b>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 const daten = vi.hoisted(() => ({ aktuell: null as unknown, vorschlaege: [] as unknown[], tutor: { stand: { bereit: false } } }));
 
@@ -93,7 +247,7 @@ describe("Gehirn as a constellation", () => {
     });
   }
 
-  async function zeige(ansichtElement: ReactNode = <Gehirn />, teil: Partial<Navigation> = {}) {
+  async function zeige(ansichtElement: ReactNode = <SternbildTestHost />, teil: Partial<Navigation> = {}) {
     const nav: Navigation = {
       lernpfad: vi.fn(),
       lernZiel: null,
@@ -153,17 +307,6 @@ describe("Gehirn as a constellation", () => {
     expect(qs('[data-testid="stern-offen"]')!.textContent).toBe("könntest du noch lernen 2");
     expect(qs('[data-testid="gehirn-wuchs"]')).toBeNull();
     expect(qs('canvas [data-thema-stern="T21"]')?.textContent).toContain("Phononen");
-  });
-
-  it("keeps the list as a second tab and remembers the choice", async () => {
-    await zeige();
-    await klicke(knopf("Liste"));
-    expect(qs("canvas")).toBeNull();
-    expect(qs("svg")).not.toBeNull();
-    expect(ziel.querySelectorAll("svg [data-knoten]")).toHaveLength(4);
-    expect(localStorage.getItem("lern.gehirn.reiter")).toBe("liste");
-    await klicke(knopf("Sternbild"));
-    expect(qs("canvas")).not.toBeNull();
   });
 
   it("keeps all of a node one click behind the panel", async () => {
@@ -541,7 +684,7 @@ describe("Gehirn as a constellation", () => {
     it("shows the state, the day, the reasons and only real jumps", async () => {
       daten.aktuell = brain();
       const nav = { lernpfad: vi.fn(), geheZu: vi.fn() };
-      await zeige(<Gehirn />, nav);
+      await zeige(<SternbildTestHost />, nav);
       await klicke(qs('canvas [data-knoten="a"]')!);
       const t = tafel()!;
       expect(t.textContent).toContain("Sitzt");
@@ -580,7 +723,7 @@ describe("Gehirn as a constellation", () => {
       daten.aktuell = brain();
       daten.tutor = { stand: { bereit: true } };
       const geheZu = vi.fn();
-      await zeige(<Gehirn />, { geheZu });
+      await zeige(<SternbildTestHost />, { geheZu });
       await klicke(qs('canvas [data-knoten="c"]')!);
       await klicke(knopf("Zum Tutor"));
       expect(geheZu).toHaveBeenCalledWith("tutor");
@@ -590,7 +733,7 @@ describe("Gehirn as a constellation", () => {
       daten.aktuell = brain();
       daten.vorschlaege = [{ id: "V1", titel: "Reziprokes Gitter", themen: [{ id: "T11", titel: "Gitter" }] }];
       const geheZu = vi.fn();
-      await zeige(<Gehirn />, { geheZu });
+      await zeige(<SternbildTestHost />, { geheZu });
       await klicke(qs('canvas [data-knoten="a"]')!);
       const block = qs('[data-testid="sternbild-vorschlaege"]')!;
       expect(block.textContent).toContain("Reziprokes Gitter");
