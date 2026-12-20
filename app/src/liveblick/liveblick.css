@@ -235,7 +235,6 @@
 
 .hans-liveblick-fach {
   box-sizing: border-box;
-  flex: 0 1 auto;
   width: min(100%, 560px);
   max-height: min(65vh, 560px);
   overflow-y: auto;
@@ -256,10 +255,18 @@
   padding-top: 0;
 }
 
-/* Keep the chat card above Live-Blick scrollable without letting long chat history crush the strip (AT2519). */
+/* Keep the chat card above Live-Blick scrollable without letting long chat history crush the strip (AT2519).
+   124 px covers a 2-row wrapped header (~76 px) + 16 px bottom padding + >1 chat line and stays >= 110 px for
+   normal .hans-kachel-buehne while leaving Beenden un-scrolled in the default 800x720 strip; when Live-Blick
+   grows with an answer or preview, .hans-liveblick-fach scrolls internally via overflow-y: auto. */
 .shell:has(> .hans-unten.hans-seite) > .hans-unten:has(> .hans-liveblick-fach):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte {
   flex: 1 1 0;
-  min-height: 84px;
+  min-height: 124px;
+}
+
+/* At 260 px width with both .hans-hilfen and .hans-schild, .hans-karte-kopf wraps to 3 rows (~112 px); keep header + 1 line visible. */
+.shell:has(> .hans-unten.hans-seite) > .hans-unten:has(> .hans-liveblick-fach):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte:has(> .hans-karte-kopf > .hans-hilfen):has(> .hans-karte-kopf > .hans-schild) {
+  min-height: 152px;
 }
 
 .liveblick-fenster {

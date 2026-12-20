@@ -56,6 +56,12 @@ const knopf = (name: string) =>
     (b) => b.textContent?.trim().startsWith(name) || b.getAttribute("aria-label") === name,
   )!;
 
+const parsePx = (wert: string) => {
+  const zahlen = wert.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  if (wert.startsWith("calc(") && zahlen.length === 3) return zahlen[0] + zahlen[1] * zahlen[2];
+  return Number.parseFloat(wert);
+};
+
 describe("BegleitStreifen", () => {
   it("empty: no source yet, one way to choose", async () => {
     const p = props({ quelle: null });
@@ -203,11 +209,6 @@ describe("BegleitStreifen", () => {
     const fach = schale.querySelector<HTMLElement>(".hans-liveblick-fach")!;
     const fachRoot = createRoot(fach);
     const vorherDichte = document.documentElement.getAttribute("data-dichte");
-    const parsePx = (wert: string) => {
-      const zahlen = wert.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
-      if (wert.startsWith("calc(") && zahlen.length === 3) return zahlen[0] + zahlen[1] * zahlen[2];
-      return Number.parseFloat(wert);
-    };
     try {
       await act(async () => fachRoot.render(<BegleitStreifen {...props({ onLoesen: vi.fn() })} />));
 
@@ -280,11 +281,7 @@ describe("BegleitStreifen", () => {
       schalen.push(s);
       return s;
     };
-    const parsePx = (wert: string) => {
-      const zahlen = wert.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
-      if (wert.startsWith("calc(") && zahlen.length === 3) return zahlen[0] + zahlen[1] * zahlen[2];
-      return Number.parseFloat(wert);
-    };
+    const vorherDichte = document.documentElement.getAttribute("data-dichte");
     const schale = baueSchale(
       "",
       `<section class="hans-karte" data-testid="hans-karte">` +
@@ -301,21 +298,35 @@ describe("BegleitStreifen", () => {
     try {
       await act(async () => fachRoot.render(<BegleitStreifen {...props({ onLoesen: vi.fn() })} />));
 
-      // Chat card uses flex-basis 0 + positive floor so long history yields instead of shrinking .hans-liveblick-fach to a slit.
+      // Chat card uses flex-basis 0 + floor covering wrapped 2-row headers (76 px + 16 px bottom padding + >=1 line)
+      // so long history yields without hiding chat text or dropping below the 110 px tile-stage floor.
       const karteStil = getComputedStyle(karte);
       expect(karteStil.flexGrow).toBe("1");
       expect(karteStil.flexShrink).toBe("1");
       expect(parsePx(karteStil.flexBasis)).toBe(0);
-      expect(parsePx(karteStil.minHeight)).toBeGreaterThanOrEqual(80);
+      expect(parsePx(karteStil.minHeight)).toBeGreaterThanOrEqual(120);
 
-      // Live-Blick keeps its intrinsic height when space allows and scrolls internally only as an emergency brake.
+      // With both .hans-hilfen and .hans-schild the header can wrap to 3 rows (~112 px at 260 px width);
+      // raise the floor so neither header nor the last chat line gets clipped.
+      const dreizeiligKarte = baueSchale(
+        "",
+        `<section class="hans-karte">` +
+          `<header class="hans-karte-kopf"><h2>Tutor</h2><span class="hans-hilfen"></span><span class="hans-schild z-denkt">denkt</span></header>` +
+          `<ol class="tutor-verlauf hans-karte-inhalt"><li><p>Antwort</p></li></ol>` +
+          `</section>` +
+          `<div class="hans-liveblick-fach"></div>`,
+      ).querySelector<HTMLElement>(".hans-karte")!;
+      expect(parsePx(getComputedStyle(dreizeiligKarte).minHeight)).toBeGreaterThanOrEqual(150);
+
+      // Live-Blick scrolls internally only as an emergency brake when tall (answer/preview) or tight.
       const fachStil = getComputedStyle(fach);
-      expect(fachStil.flexGrow).toBe("0");
-      expect(fachStil.flexShrink).toBe("1");
       expect(fachStil.overflowY).toBe("auto");
 
-      // Visible chat card already clears .hans-spalte-knopf via .hans-karte-kopf, so no redundant top band wastes height.
+      // Visible chat card already clears .hans-spalte-knopf via .hans-karte-kopf in both densities.
       expect(parsePx(getComputedStyle(spalte).paddingTop)).toBe(0);
+      document.documentElement.setAttribute("data-dichte", "kompakt");
+      expect(parsePx(getComputedStyle(spalte).paddingTop)).toBe(0);
+      document.documentElement.removeAttribute("data-dichte");
       const knopfUnten = parsePx(getComputedStyle(knopfEl).top) + parsePx(getComputedStyle(knopfEl).height);
 
       // On .tutor-seite the chat card is display:none; top clearance for .hans-spalte-knopf must remain active (#2514).
@@ -339,6 +350,14 @@ describe("BegleitStreifen", () => {
       ).querySelector<HTMLElement>(".hans-unten")!;
       expect(parsePx(getComputedStyle(zettelSpalte).paddingTop)).toBeGreaterThan(knopfUnten);
 
+      // Normal tile stage + Live-Blick keeps flex-basis 0 and never drops below the 110 px floor of hans-leiste.css.
+      const buehneKarte = baueSchale(
+        "",
+        `<section class="hans-kachel-buehne"></section><section class="hans-karte"></section><div class="hans-liveblick-fach"></div>`,
+      ).querySelector<HTMLElement>(".hans-karte")!;
+      expect(parsePx(getComputedStyle(buehneKarte).flexBasis)).toBe(0);
+      expect(parsePx(getComputedStyle(buehneKarte).minHeight)).toBeGreaterThanOrEqual(110);
+
       // Focus tile stage keeps its slim chat strip override untouched.
       const fokusKarte = baueSchale(
         "",
@@ -352,6 +371,8 @@ describe("BegleitStreifen", () => {
       expect(getComputedStyle(ohneLiveKarte).flexBasis).toBe("auto");
       expect(parsePx(getComputedStyle(ohneLiveKarte).minHeight)).toBe(0);
     } finally {
+      if (vorherDichte === null) document.documentElement.removeAttribute("data-dichte");
+      else document.documentElement.setAttribute("data-dichte", vorherDichte);
       act(() => fachRoot.unmount());
       for (const s of schalen) s.remove();
       stil.remove();
