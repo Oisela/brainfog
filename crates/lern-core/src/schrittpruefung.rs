@@ -660,7 +660,7 @@ fn erweitere_wurzeln(text: &str) -> Result<String, ParseFehler> {
     Ok(s)
 }
 
-fn glatte_indizes(text: &str) -> String {
+pub(crate) fn glatte_indizes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -708,7 +708,7 @@ fn ist_funktion(name: &str) -> bool {
     )
 }
 
-fn griechisch_zu_name(ch: char) -> Option<&'static str> {
+pub(crate) fn griechisch_zu_name(ch: char) -> Option<&'static str> {
     match ch {
         'π' => Some("pi"),
         'ℏ' => Some("hbar"),
@@ -887,6 +887,12 @@ fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>
             '(' => roh.push(Token::Auf),
             ')' => roh.push(Token::Zu),
             '=' => roh.push(Token::Gleich),
+            // Non-Level-1 notation (commutators, multi-arg calls, bra-ket, derivatives) stays undecidable.
+            '[' | ']' | ',' | ';' | '|' | '⟨' | '⟩' | '\'' | '′' => {
+                return Err(ParseFehler::Unentscheidbar(format!(
+                    "Zeichen `{c}` gehört nicht zu Stufe 1."
+                )));
+            }
             _ => return Err(ParseFehler::Syntax),
         }
         i += 1;
@@ -1131,6 +1137,10 @@ fn dimension_symbol(name: &str, kontext: Option<&MatheKontext>) -> Option<Dimens
     }
     if name == "pi" || name == "e" {
         return Some(Dimension::DIMENSIONSLOS);
+    }
+    // With a context, unknown names are variables, never same-named units (e.g. `s`, `t`, `m`).
+    if kontext.is_some() {
+        return None;
     }
     einzel_einheit(name)
 }
@@ -1560,13 +1570,15 @@ mod tests {
             }
             other => panic!("expected Einheit error, got {other:?}"),
         }
-        // Adding incompatible units directly also triggers Einheit.
-        match pruefe_kette(&["5 m + 3 s"], None) {
-            PruefUrteil::Fehler(b) => {
-                assert_eq!(b.schritt_index, 0);
-                assert_eq!(b.fehlerklasse, Fehlerklasse::Einheit);
+        // Adding incompatible units directly also triggers Einheit without a context.
+        for expr in ["5 m + 3 s", "5 m + 3 s = 8 m"] {
+            match pruefe_kette(&[expr], None) {
+                PruefUrteil::Fehler(b) => {
+                    assert_eq!(b.schritt_index, 0);
+                    assert_eq!(b.fehlerklasse, Fehlerklasse::Einheit);
+                }
+                other => panic!("expected Einheit error for {expr}, got {other:?}"),
             }
-            other => panic!("expected Einheit error for m + s, got {other:?}"),
         }
     }
 
@@ -1768,5 +1780,96 @@ mod tests {
             }
             other => panic!("expected Aequivalenz error, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn unsupported_notation_is_unentscheidbar_never_error() {
+        for expr in [
+            r"[x, p] = i * hbar",
+            r"f(x, y) = x + y",
+            r"⟨ψ|H|ψ⟩ = E",
+            r"x = a; b",
+            r"\left[a + b\right] = a + b",
+            r"x' = v",
+            r"x′ = v",
+        ] {
+            let urteil = pruefe_kette(&[expr], None);
+            assert!(
+                matches!(urteil, PruefUrteil::Unentscheidbar { .. }),
+                "{expr} must be Unentscheidbar, got {urteil:?}"
+            );
+        }
+        // `\sqrt[n]{...}` is normalized before tokenising and must keep working.
+        assert_eq!(
+            pruefe_kette(&[r"\sqrt[3]{x^3}", "x"], None),
+            PruefUrteil::Korrekt
+        );
+    }
+
+    #[test]
+    fn partial_context_does_not_interpret_unknown_variables_as_units() {
+        let mut ctx = MatheKontext::default();
+        ctx.symbole.insert(
+            "v".into(),
+            SymbolBedeutung::groesse("Geschwindigkeit", "m/s", Dimension::GESCHWINDIGKEIT),
+        );
+        ctx.symbole.insert(
+            "t".into(),
+            SymbolBedeutung::groesse("Zeit", "s", Dimension::ZEIT),
+        );
+
+        assert_eq!(pruefe_kette(&["s = v*t"], Some(&ctx)), PruefUrteil::Korrekt);
+        assert_eq!(pruefe_kette(&["v = s/t"], Some(&ctx)), PruefUrteil::Korrekt);
+        assert_eq!(
+            pruefe_kette(&["s = v*t", "v = s/t"], Some(&ctx)),
+            PruefUrteil::Korrekt
+        );
+        assert!(matches!(
+            pruefe_kette(&["v = t"], Some(&ctx)),
+            PruefUrteil::Fehler(SchrittBefund {
+                fehlerklasse: Fehlerklasse::Einheit,
+                ..
+            })
+        ));
+
+        let mut nur_v = MatheKontext::default();
+        nur_v.symbole.insert(
+            "v".into(),
+            SymbolBedeutung::groesse("Geschwindigkeit", "m/s", Dimension::GESCHWINDIGKEIT),
+        );
+        assert_eq!(
+            pruefe_kette(&["v = s/t"], Some(&nur_v)),
+            PruefUrteil::Korrekt
+        );
+
+        // `number * var` must not fall back to same-named single-letter units when a context is set.
+        assert_eq!(
+            pruefe_kette(&["s = v*t", "2 s = 2 v*t"], Some(&ctx)),
+            PruefUrteil::Korrekt
+        );
+
+        let mut s_und_t = MatheKontext::default();
+        s_und_t.symbole.insert(
+            "s".into(),
+            SymbolBedeutung::groesse("Strecke", "m", Dimension::LAENGE),
+        );
+        s_und_t.symbole.insert(
+            "t".into(),
+            SymbolBedeutung::groesse("Zeit", "s", Dimension::ZEIT),
+        );
+        assert_eq!(
+            pruefe_kette(&["s = 0.5 g t^2"], Some(&s_und_t)),
+            PruefUrteil::Korrekt
+        );
+
+        let leer = MatheKontext::default();
+        assert_eq!(
+            pruefe_kette(&["2 m + 4 = 10", "m = 3"], Some(&leer)),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(&["2 s + 4 = 10", "s = 3"], Some(&leer)),
+            PruefUrteil::Korrekt
+        );
     }
 }

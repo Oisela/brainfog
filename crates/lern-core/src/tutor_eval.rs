@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::atomic::write_atomic;
+use crate::cortex::mathe::einzel_einheit;
 use crate::error::{io, Error, Result};
 use crate::feedback;
 use crate::schrittpruefung::{pruefe_kette, MatheKontext, PruefUrteil};
@@ -625,6 +626,48 @@ fn formeln(text: &str) -> Vec<&str> {
     formeln
 }
 
+/// True when every symbol in `gleichung` is a known unit immediately following a numeric literal
+/// (no free variables) and at least two incompatible unit dimensions appear.
+fn ist_inkompatible_einheiten_gleichung(gleichung: &str) -> bool {
+    let mut rest = gleichung;
+    let mut nach_zahl = false;
+    let mut erste_dim = None;
+    let mut inkompatibel = false;
+
+    while let Some(ch) = rest.chars().next() {
+        if ch.is_ascii_digit() {
+            let ende = rest
+                .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+                .unwrap_or(rest.len());
+            rest = &rest[ende..];
+            nach_zahl = true;
+        } else if ch.is_whitespace() {
+            rest = &rest[ch.len_utf8()..];
+        } else if ch.is_alphabetic() || ch == '_' {
+            if !nach_zahl {
+                return false;
+            }
+            let ende = rest
+                .find(|c: char| !c.is_alphabetic() && c != '_')
+                .unwrap_or(rest.len());
+            let Some(dim) = einzel_einheit(&rest[..ende]) else {
+                return false;
+            };
+            match erste_dim {
+                None => erste_dim = Some(dim),
+                Some(d) if d != dim => inkompatibel = true,
+                Some(_) => {}
+            }
+            rest = &rest[ende..];
+            nach_zahl = false;
+        } else {
+            rest = &rest[ch.len_utf8()..];
+            nach_zahl = false;
+        }
+    }
+    inkompatibel
+}
+
 /// Arithmetic/units: every `$…$` or `$$…$$` formula (SI units except in Mathematik) with `=` goes through the Level-1 step checker; each
 /// neighbouring pair of a chain `a = b = c` is checked on its own.
 pub fn pruefe_rechnung(k: &TutorKontext, a: &TutorAntwort) -> EvalBefund {
@@ -640,6 +683,16 @@ pub fn pruefe_rechnung(k: &TutorKontext, a: &TutorAntwort) -> EvalBefund {
         })
         .find_map(|gleichung| match pruefe_kette(&[&gleichung], si.as_ref()) {
             PruefUrteil::Fehler(b) => Some(format!("`{gleichung}`: {}", b.hinweis)),
+            // With a context, unknown unit names like `s` stay variables; retry without context
+            // only for pure `number * unit` equations containing incompatible dimensions.
+            PruefUrteil::Korrekt
+                if si.is_some() && ist_inkompatible_einheiten_gleichung(&gleichung) =>
+            {
+                match pruefe_kette(&[&gleichung], None) {
+                    PruefUrteil::Fehler(b) => Some(format!("`{gleichung}`: {}", b.hinweis)),
+                    _ => None,
+                }
+            }
             // Undecidable is no finding: Level 1 only flags what it can prove wrong.
             _ => None,
         });
@@ -842,6 +895,35 @@ mod tests {
             formeln("a $x = 1$ b\n$$2 = 3$$ c $offen"),
             vec!["x = 1", "2 = 3"]
         );
+    }
+
+    #[test]
+    fn rechnung_einheiten_fallback_nur_ohne_freie_variablen() {
+        let k = TutorKontext {
+            fach: "Physik".into(),
+            modus: Modus::Erklaeren,
+            sprachmodus: false,
+            letzter_nutzerzug: String::new(),
+            werkzeuge: vec![],
+            loesung_freigegeben: false,
+            endergebnis: None,
+            hinweis_stufe: 0,
+        };
+        let pruef = |text: &str| {
+            pruefe_rechnung(
+                &k,
+                &TutorAntwort {
+                    text: text.into(),
+                    tool_aufrufe: vec![],
+                },
+            )
+            .bestanden
+        };
+        assert!(!pruef("$5 m + 3 s = 8 m$"));
+        assert!(pruef("$2 s = 4$"));
+        assert!(pruef("$2 s + 4 = 10$"));
+        assert!(pruef("$5 m + 3 s = x$"));
+        assert!(pruef("$5 m_1 + 3 s = 8 m$"));
     }
 
     #[test]

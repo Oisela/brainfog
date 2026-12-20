@@ -324,6 +324,40 @@ impl Loesungsblatt {
             .find(|z| z.id == id)
     }
 
+    /// Derives a [`crate::cortex::MatheKontext`] from `basis`'s unit system and operators (if any)
+    /// plus sheet symbols whose units parse as SI dimensions. All symbols come only from the
+    /// sheet; unknown units are skipped so they never cause false errors.
+    pub fn mathe_kontext(
+        &self,
+        basis: Option<&crate::cortex::MatheKontext>,
+    ) -> Option<crate::cortex::MatheKontext> {
+        use crate::cortex::{Dimension, MatheKontext, SymbolBedeutung};
+
+        let mut ctx = basis.map(basis_kontext);
+        for s in &self.symbole {
+            let Some(einheit) = s
+                .einheit
+                .as_deref()
+                .map(|e| e.trim().trim_matches('$').trim())
+                .filter(|e| !e.is_empty())
+            else {
+                continue;
+            };
+            let Some(dim) = Dimension::aus_einheit(einheit) else {
+                continue;
+            };
+            let Some(name) = normalisiere_symbol_name(&s.zeichen) else {
+                continue;
+            };
+            let ziel = ctx.get_or_insert_with(MatheKontext::default);
+            ziel.symbole.insert(
+                name,
+                SymbolBedeutung::groesse(s.bedeutung.clone(), einheit, dim),
+            );
+        }
+        ctx
+    }
+
     /// Every rule of the format on its own, without the vault.
     pub fn pruefe(&self) -> Pruefung {
         if self.typ != TYP {
@@ -706,6 +740,38 @@ pub fn verdecke_letzte_schritte(
             z.verdeckt = verdeckt && z.schicht.is_some();
         }
     }
+}
+
+/// Keeps only unit system and operators from a Cortex context so preset quantities and constants
+/// (e.g. `x`, `a`, `p`, `c`, `g`) never clash with unknowns on sheet formulas.
+pub(crate) fn basis_kontext(basis: &crate::cortex::MatheKontext) -> crate::cortex::MatheKontext {
+    crate::cortex::MatheKontext {
+        einheitensystem: basis.einheitensystem,
+        symbole: Default::default(),
+        operatoren: basis.operatoren.clone(),
+    }
+}
+
+fn normalisiere_symbol_name(roh: &str) -> Option<String> {
+    let geglaettet = crate::schrittpruefung::glatte_indizes(roh.trim().trim_matches('$').trim());
+    let name = if let Some(cmd) = geglaettet.strip_prefix('\\') {
+        match cmd {
+            "varepsilon" => "epsilon".to_string(),
+            "varphi" => "phi".to_string(),
+            _ => cmd.to_string(),
+        }
+    } else if geglaettet.chars().count() == 1 {
+        let ch = geglaettet.chars().next()?;
+        crate::schrittpruefung::griechisch_zu_name(ch)
+            .map(str::to_string)
+            .unwrap_or(geglaettet)
+    } else {
+        geglaettet
+    };
+    let mut chars = name.chars();
+    let ok = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    ok.then_some(name)
 }
 
 pub mod kern;

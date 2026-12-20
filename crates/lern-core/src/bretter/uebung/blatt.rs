@@ -287,6 +287,30 @@ pub fn hinweis(
     kern::notiz(vault, b.id, Wer::Tutor, anker, text)
 }
 
+/// Subject and sheet math context for deterministic step checking: keeps only the board's active
+/// Cortex unit system and operators, then applies SI dimensions from sheet symbols.
+pub fn mathe_kontext(
+    vault: &Vault,
+    brett: &str,
+    blatt: Option<&Loesungsblatt>,
+) -> Option<crate::cortex::MatheKontext> {
+    let basis = crate::bretter::finde(vault, brett)
+        .ok()
+        .and_then(|(_, kopf)| kopf.cortex)
+        .and_then(|name| {
+            crate::cortex::alle(vault).ok()?.into_iter().find(|c| {
+                c.ordner == name
+                    && crate::dateien::schalter(vault, c.datei_vault, &c.ordner)
+                        .is_ok_and(|s| s.cortex)
+            })
+        })
+        .and_then(|c| c.angaben.mathe_kontext);
+    match blatt {
+        Some(b) => b.mathe_kontext(basis.as_ref()),
+        None => basis.as_ref().map(crate::loesungsblatt::basis_kontext),
+    }
+}
+
 /// The exercise open now, for `wo_bin_ich`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OffeneUebung {
