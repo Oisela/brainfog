@@ -44,8 +44,8 @@ pub mod verbessern;
 mod vorderseite;
 
 pub use kalibrierung::{
-    kalibrierung_spiegel, notenvorschlag_aus_pruefpunkten, pruefpunkte_aus_text,
-    KalibrierungEinordnung, KalibrierungsSpiegel, Rueckseitenpunkt,
+    kalibrierung_im_vault, kalibrierung_spiegel, notenvorschlag_aus_pruefpunkten,
+    pruefpunkte_aus_text, KalibrierungEinordnung, KalibrierungsSpiegel, Rueckseitenpunkt,
 };
 
 const LOG_DIR: &str = "reviews";

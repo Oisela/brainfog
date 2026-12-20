@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, FixedOffset, Local};
 use lern_core::karten::bearbeiten::{self, KarteGespeichert, KartenEntwurf};
 use lern_core::karten::bild_verdeckung::BildVerdeckung;
+use lern_core::karten::kalibrierung::KalibrierungsSpiegel;
 use lern_core::karten::liste::{self, KartenZeile};
 use lern_core::karten::{
     self, Getippt, Karte, McAntwort, McErgebnis, SitzungsWirkung, Wiederholen,
@@ -95,6 +96,11 @@ pub fn liste_von(
 ) -> Result<Vec<KartenZeile>, String> {
     let vault = aktueller_vault(state)?;
     liste::liste(&vault, fach_id, jetzt.date_naive()).map_err(|e| e.to_string())
+}
+
+pub fn kalibrierung_von(state: &AppState) -> Result<KalibrierungsSpiegel, String> {
+    let vault = aktueller_vault(state)?;
+    karten::kalibrierung_im_vault(&vault).map_err(|e| e.to_string())
 }
 
 // async: each of these reads all logs and every card of the vault.
@@ -253,10 +259,19 @@ pub async fn karten_liste(
     liste_von(&state, &fach_id, jetzt())
 }
 
+/// Calibration mirror: card self-grading vs. completed mock-exam scores (`lern_core::karten::kalibrierung`).
+#[tauri::command]
+pub async fn karten_kalibrierung(
+    state: State<'_, AppState>,
+) -> Result<KalibrierungsSpiegel, String> {
+    kalibrierung_von(&state)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::open_vault;
+    use lern_core::karten::kalibrierung::KalibrierungEinordnung;
     use lern_core::objekte::{self, Typ};
     use lern_core::Vault;
 
@@ -265,6 +280,7 @@ mod tests {
         let state = AppState::default();
         let t = jetzt();
         assert!(runde_von(&state, t).is_err());
+        assert!(kalibrierung_von(&state).is_err());
 
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
@@ -283,6 +299,11 @@ mod tests {
         schreibe("Leitfähigkeit", "formel");
         schreibe("Methode", "methode");
         open_vault(&state, dir.path()).unwrap();
+
+        let spiegel = kalibrierung_von(&state).unwrap();
+        assert_eq!(spiegel.einordnung, KalibrierungEinordnung::ZuWenigDaten);
+        assert_eq!(spiegel.reviews, 0);
+        assert_eq!(spiegel.pruefungen, 0);
 
         // Cards come at every stage of their topic (0.8.5, K3). The list has them.
         let zeilen = liste_von(&state, &fach.id().unwrap().to_string(), t).unwrap();

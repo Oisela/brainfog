@@ -259,6 +259,10 @@ button.karten-zeile .lesetext p {
 .wiederholen-zeile {
   margin-top: var(--s2);
 }
+.wiederholen-kalibrierung {
+  margin-top: var(--s2);
+  font-variant-numeric: tabular-nums;
+}
 
 /* Image occlusion ("Bild verdecken", 0.8.38 FL5UI): responsive image with normalized masks. */
 .bild-verdeckung {

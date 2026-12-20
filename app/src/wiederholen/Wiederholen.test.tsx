@@ -806,3 +806,68 @@ describe("Spoiler- und Dialog-Schutz (GR4-04)", () => {
     expect(offeneKarte()?.aufgedeckt).toBe(false);
   });
 });
+
+describe("Kalibrierungs-Spiegel (FL5A)", () => {
+  it("zeigt die Einordnung nach dem Rundenende und auf der leeren Ansicht", async () => {
+    const a = {
+      ...api(runde([SCHNELL])),
+      kalibrierung: vi.fn(async () => ({
+        selbst_quote: 1,
+        pruefung_quote: 0.5,
+        abweichung: 0.5,
+        reviews: 6,
+        pruefungen: 1,
+        einordnung: "ueberschaetzt" as const,
+      })),
+    };
+    await zeige(<Wiederholen api={a} />);
+    await taste(" ");
+    await taste("3");
+    await act(async () => {});
+
+    expect(a.kalibrierung).toHaveBeenCalledTimes(1);
+    expect(wurzel.querySelector('[data-testid="kalibrierung"]')?.textContent).toBe(
+      "Kalibrierung: Du schätzt dich bei Karten höher ein als in Probeprüfungen (100 % vs. 50 %, 6 Bewertungen · 1 Probeprüfung).",
+    );
+
+    await act(async () => root!.unmount());
+    wurzel.remove();
+    const leer = {
+      ...api(runde([])),
+      kalibrierung: vi.fn(async () => ({
+        selbst_quote: 0.8,
+        pruefung_quote: 0.75,
+        abweichung: 0.05,
+        reviews: 8,
+        pruefungen: 2,
+        einordnung: "passend" as const,
+      })),
+    };
+    await zeige(<Wiederholen api={leer} />);
+    expect(leer.kalibrierung).toHaveBeenCalledTimes(1);
+    expect(wurzel.querySelector('[data-testid="kalibrierung"]')?.textContent).toBe(
+      "Kalibrierung: Deine Selbstbewertung passt zu den Probeprüfungen (80 % vs. 75 %, 8 Bewertungen · 2 Probeprüfungen).",
+    );
+  });
+
+  it("bleibt still bei zu wenig Daten oder ohne Kalibrierungs-API", async () => {
+    const wenig = {
+      ...api(runde([])),
+      kalibrierung: vi.fn(async () => ({
+        selbst_quote: 0,
+        pruefung_quote: 0,
+        abweichung: 0,
+        reviews: 2,
+        pruefungen: 0,
+        einordnung: "zu_wenig_daten" as const,
+      })),
+    };
+    await zeige(<Wiederholen api={wenig} />);
+    expect(wurzel.querySelector('[data-testid="kalibrierung"]')).toBeNull();
+
+    await act(async () => root!.unmount());
+    wurzel.remove();
+    await zeige(<Wiederholen api={api(runde([]))} />);
+    expect(wurzel.querySelector('[data-testid="kalibrierung"]')).toBeNull();
+  });
+});
