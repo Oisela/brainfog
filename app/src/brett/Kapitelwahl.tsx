@@ -171,12 +171,16 @@ export function Vorschau({
   quelle,
   seiten,
   ab,
+  breite = VORSCHAU_KLEIN,
   oeffnen = oeffnePdf,
+  onFehler,
 }: {
   quelle: string;
   seiten: number;
   ab: number;
+  breite?: number;
   oeffnen?: (quelle: string) => Promise<PdfDokument>;
+  onFehler?: () => void;
 }) {
   const [seite, setSeite] = useState(ab);
   const [gross, setGross] = useState(false);
@@ -185,29 +189,33 @@ export function Vorschau({
   const grossLeinwand = useRef<HTMLCanvasElement>(null);
   const dok = useRef<Promise<PdfDokument> | null>(null);
   useEffect(() => setSeite(ab), [ab]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    setFehlt(false);
+    return () => {
       dok.current?.then(
         (d) => d.schliesse(),
         () => {},
       );
       dok.current = null;
-    },
-    [quelle],
-  );
+    };
+  }, [quelle]);
   useEffect(() => {
     let aus = false;
     const ziel = gross ? grossLeinwand.current : leinwand.current;
-    const breite = gross ? VORSCHAU_GROSS : VORSCHAU_KLEIN;
+    const zielBreite = gross ? VORSCHAU_GROSS : breite;
     dok.current ??= oeffnen(quelle);
     dok.current
-      .then((d) => (aus || !ziel ? undefined : d.zeichne(seite, ziel, breite)))
+      .then((d) => (aus || !ziel ? undefined : d.zeichne(seite, ziel, zielBreite)))
       // No preview is no reason to stop: the pages can still be ticked.
-      .catch(() => aus || setFehlt(true));
+      .catch(() => {
+        if (aus) return;
+        setFehlt(true);
+        onFehler?.();
+      });
     return () => {
       aus = true;
     };
-  }, [quelle, seite, gross]);
+  }, [quelle, seite, gross, breite]);
   if (fehlt) return null;
   return (
     <figure className="lektion-vorschau">

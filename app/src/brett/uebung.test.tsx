@@ -45,6 +45,11 @@ vi.mock("@tauri-apps/api/core", () => ({
     onmessage?: (m: unknown) => void;
   },
 }));
+const pdfZeichne = vi.fn(async () => {});
+const pdfSchliesse = vi.fn();
+vi.mock("../ansichten/pdf-laden", () => ({
+  ladePdf: vi.fn(async () => ({ seiten: 2, zeichne: pdfZeichne, stuecke: async () => [], schliesse: pdfSchliesse })),
+}));
 vi.mock("../ansichten/PdfFenster", () => ({
   PdfFenster: ({ datei, kopf }: { datei: string; kopf?: React.ReactNode }) => (
     <>
@@ -163,6 +168,7 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     expect(knopf("Los").disabled).toBe(false);
     await waehle("Theorie davor?", 1);
     await waehle("Wer rechnet?", 1);
+    await klick("Weiter");
     await klick("Los");
     expect(document.body.textContent).toContain("Übungsblatt 5 · Aufgabe 1, 3 · 📖 Erst kurz die Theorie dazu · 👁 Der Tutor rechnet vor");
     expect(aufrufe("tutor_uebung_vorbereiten")[0].wunsch).toEqual({ cortex: "T3", blatt: "D5", aufgaben: [1, 3], theorie_zuerst: true, selbst: false });
@@ -859,6 +865,7 @@ describe("Angaben und Hinweis der Übung bleiben sichtbar (0.7, Z3-A, test point
         : new Promise(() => {});
     await act(async () => root.render(<UebungFenster wo={{ datei: "D5", cortex: "T3", uebung: true, theorie: true }} />));
     await act(async () => {});
+    await klick("Weiter");
     const losKnopf = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Los")!;
     await act(async () => losKnopf.click());
     await act(async () => {});
@@ -2083,5 +2090,203 @@ describe("Stiller Rechen-Modus in Übungen (0.9, SM1990)", () => {
     expect(knopf("Ich erkläre den Schritt selbst")).toBeUndefined();
     await renderSlots([lehre, schritt(), fertig, erklaert]);
     expect(document.querySelector('[data-testid="uebung-feynman"]')).toBeNull();
+  });
+});
+
+describe("Vorwissen-Zwischenschritt vor der Theorie-Vorbereitung (VW1983)", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+  let befehle: Record<string, (args?: Record<string, unknown>) => unknown>;
+  let rufe: { cmd: string; args?: Record<string, unknown> }[];
+
+  beforeEach(() => {
+    rufe = [];
+    pdfZeichne.mockClear();
+    pdfSchliesse.mockClear();
+    befehle = {
+      tutor_lektion_start: () => ({
+        cortex: "E4",
+        quellen: [{ datei: "D1", pfad: "E4/Blatt 1.pdf", gewaehlt: true, dateiart: "uebungsblatt" }],
+      }),
+      tutor_lektion_gliederung: () => ({
+        quelle: "E4/Blatt 1.pdf",
+        seiten: 2,
+        kapitel: [],
+        herkunft: "keine",
+      }),
+      pdf_lesen: () => new ArrayBuffer(4),
+      tutor_uebung_vorbereiten: () => ({
+        plan: { titel: "Blatt 1", schritte: [{ titel: "Aufgabe 1" }] },
+        gelesen: ["Blatt 1.pdf gelesen"],
+        antwort: ergebnis("Titel: Blatt 1"),
+        chat: "C1",
+      }),
+      tutor_vorbereitung_beginne: () => undefined,
+      tutor_vorbereitung_ende: () => undefined,
+      tutor_vorbereitung_stand: () => null,
+      tutor_vorbereitung_offen: () => [],
+      verbindungen_liste: () => [],
+      tutor_uebung_im_chat: () => null,
+    };
+    vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) => {
+      rufe.push({ cmd, args: args as Record<string, unknown> | undefined });
+      return Promise.resolve(befehle[cmd]?.(args as Record<string, unknown> | undefined));
+    });
+    ziel = document.createElement("div");
+    document.body.appendChild(ziel);
+    root = createRoot(ziel);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    ziel.remove();
+    localStorage.clear();
+  });
+
+  const knopf = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
+  const klick = async (text: string) => {
+    await act(async () => knopf(text)!.click());
+  };
+  const tippe = async (el: HTMLInputElement | HTMLTextAreaElement, wert: string) => {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, wert);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const waehleTheorie = async (index: number) => {
+    await act(async () => [...document.querySelectorAll<HTMLInputElement>('input[name="Theorie davor?"]')][index].click());
+  };
+
+  it("has no extra toggle and starts directly without vorwissen when theory-first is off", async () => {
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true }} />));
+    expect(document.body.textContent).not.toContain("Vorwissen kurz abfragen");
+    expect(document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')).toBeNull();
+    await klick("Los");
+    const call = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect(call.args?.wunsch).toEqual({ cortex: "E4", blatt: "D1", aufgaben: [], theorie_zuerst: false, selbst: true });
+    expect("vorwissen" in (call.args?.wunsch as Record<string, unknown>)).toBe(false);
+  });
+
+  it("opens automatically for theory-first with a real PDF preview and dictation, preserves text on Back, and passes trimmed vorwissen", async () => {
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
+    await tippe(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!, "1");
+    await klick("Weiter");
+    expect(rufe.some((r) => r.cmd === "tutor_uebung_vorbereiten")).toBe(false);
+
+    const bereich = document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')!;
+    expect(bereich.textContent).toContain("Blatt 1 · Aufgabe 1");
+    expect(bereich.textContent).toContain("Seite 1 von 2");
+    expect(bereich.querySelector('canvas[aria-label="Vorschau Seite 1"]')).not.toBeNull();
+    expect(pdfZeichne).toHaveBeenCalledWith(1, expect.any(HTMLCanvasElement), 400);
+    expect(bereich.textContent).toContain("Was kennst du schon — und was ist noch unklar?");
+    expect(bereich.querySelector('[data-testid="diktat-knopf"]')).not.toBeNull();
+
+    const feld = bereich.querySelector<HTMLTextAreaElement>('textarea[aria-label="Dein Vorwissen"]')!;
+    await tippe(feld, "  Gauß sitzt, Potential ist noch unklar.  ");
+    await klick("Zurück");
+    expect(document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')).toBeNull();
+    await klick("Weiter");
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Dein Vorwissen"]')!.value).toBe(
+      "  Gauß sitzt, Potential ist noch unklar.  ",
+    );
+    await klick("Los");
+
+    const call = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect(call.args?.wunsch).toEqual({
+      cortex: "E4",
+      blatt: "D1",
+      aufgaben: [1],
+      theorie_zuerst: true,
+      selbst: true,
+      vorwissen: "Gauß sitzt, Potential ist noch unklar.",
+    });
+    expect(document.body.textContent).toContain("Vorwissen angegeben");
+  });
+
+  it("shows markdown sheet text and a fallback message when a PDF preview cannot load", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "E4",
+      quellen: [{ datei: "M1", pfad: "E4/Blatt 2.md", gewaehlt: true, dateiart: "uebungsblatt" }],
+    });
+    befehle.dateien_vaults = () => [{ id: "v1", name: "Studium", pfad: "/vault" }];
+    befehle.dateien_baum = () => ({
+      dateien: [{ kennung: "M1", pfad: "E4/Blatt 2.md", art: "uebungsblatt", cortex: "E4", herkunft: null, da: true }],
+      ordner: ["E4"],
+      cortex: ["E4"],
+      verschieben: [],
+    });
+    befehle.dateien_text_lesen = () => "Aufgabe 1: Berechne das Feld $E(r)$.";
+    await act(async () => root.render(<UebungFenster wo={{ datei: "M1", uebung: true, theorie: true }} />));
+    await klick("Weiter");
+    const vorschau = document.querySelector('[aria-label="Vorschau von Blatt 2"]')!;
+    expect(vorschau.textContent).toContain("Aufgabe 1: Berechne das Feld");
+    expect(vorschau.querySelector(".katex")).not.toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(ziel);
+    befehle.tutor_lektion_start = () => ({
+      cortex: "E4",
+      quellen: [{ datei: "D1", pfad: "E4/Blatt 1.pdf", gewaehlt: true, dateiart: "uebungsblatt" }],
+    });
+    befehle.tutor_lektion_gliederung = () => null;
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
+    await klick("Weiter");
+    expect(document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')?.textContent).toContain(
+      "Vorschau des Blatts konnte nicht geladen werden.",
+    );
+  });
+
+  it("omits vorwissen for blank text, after switching theory-first off, and on retry after Überspringen", async () => {
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
+    await klick("Weiter");
+    await tippe(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Dein Vorwissen"]')!, "   \n  ");
+    await klick("Los");
+    const leerCall = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect("vorwissen" in (leerCall.args?.wunsch as Record<string, unknown>)).toBe(false);
+
+    act(() => root.unmount());
+    root = createRoot(ziel);
+    rufe = [];
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
+    await klick("Weiter");
+    await tippe(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Dein Vorwissen"]')!, "Nur für Theorie");
+    await klick("Zurück");
+    await waehleTheorie(0);
+    await klick("Los");
+    const ohneTheorie = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect("vorwissen" in (ohneTheorie.args?.wunsch as Record<string, unknown>)).toBe(false);
+
+    act(() => root.unmount());
+    root = createRoot(ziel);
+    rufe = [];
+    let versuch = 0;
+    befehle.tutor_uebung_vorbereiten = () =>
+      ++versuch === 1 ? Promise.reject("Netzwerkfehler") : new Promise(() => {});
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
+    await klick("Weiter");
+    await tippe(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Dein Vorwissen"]')!, "Doch überspringen");
+    await klick("Überspringen");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Netzwerkfehler");
+    await klick("Neu versuchen");
+
+    const vorbereitungCalls = rufe.filter((r) => r.cmd === "tutor_uebung_vorbereiten");
+    expect(vorbereitungCalls).toHaveLength(2);
+    expect("vorwissen" in (vorbereitungCalls[0].args?.wunsch as Record<string, unknown>)).toBe(false);
+    expect("vorwissen" in (vorbereitungCalls[1].args?.wunsch as Record<string, unknown>)).toBe(false);
+  });
+
+  it("keeps the primary button disabled and not labeled Weiter while Go is running with theory-first", async () => {
+    befehle.tutor_uebung_go = () => new Promise(() => {});
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
+    await klick("Weiter");
+    await klick("Los");
+    await klick("Go");
+
+    const primaer = document.querySelector<HTMLButtonElement>(".lektion-fuss button.primaer")!;
+    expect(primaer.disabled).toBe(true);
+    expect(primaer.textContent?.trim()).not.toBe("Weiter");
+    expect(primaer.textContent?.trim()).toBe("Los");
+    expect(document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')).toBeNull();
   });
 });

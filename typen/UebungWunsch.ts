@@ -32,4 +32,8 @@ pruefung?: string,
 /**
  * Source is a script (no exercise sheet): generate fitting practice tasks from it (LV1974).
  */
-erzeugen?: boolean, };
+erzeugen?: boolean, 
+/**
+ * Optional short prior-knowledge answer (typed or dictated) before preparing targeted theory (VW1983).
+ */
+vorwissen?: string, };
