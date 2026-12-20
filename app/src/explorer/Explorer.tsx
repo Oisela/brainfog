@@ -15,6 +15,7 @@ import { NameFeld } from "../notizen/NotizBaum";
 import { Zeichen } from "../notizen/Zeichen";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { hashFuer } from "../einstellungen/seiten";
+import { detectPlatform } from "../update/release";
 import { abgleichen, abgleichStand, abgleichText, ARTEN, beiAbgleich, einstellungenZiel } from "./abgleich";
 import { appOrdnerArt, ArtZeichen, artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./api";
@@ -1091,6 +1092,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     const { d } = kontext;
     const cortex = d.cortex && baeume[vault]?.cortex.includes(d.cortex) ? d.cortex : null;
     const fehlt = d.da ? undefined : t("Diese Datei ist noch nicht auf diesem Gerät", "This file is not on this device yet");
+    const istWindows = detectPlatform(typeof navigator !== "undefined" ? navigator.userAgent : "") === "windows";
     return (
       <KontextMenue x={x} y={y} ariaLabel={t(`Menü für ${nameVon(d.pfad)}`, `Menu for ${nameVon(d.pfad)}`)}>
         <button type="button" role="menuitem" onClick={tu(() => oeffne(vault, d))}>
@@ -1107,6 +1109,18 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           })}
         >
           <SymbolBild name="oeffnen" /> {t("In anderem Programm öffnen", "Open in another app")}
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!d.da}
+          title={fehlt}
+          onClick={tu(() => {
+            setAnzeigeFehler(null);
+            void api.imOrdnerAnzeigen(vault, d.kennung).catch((e) => setAnzeigeFehler(String(e)));
+          })}
+        >
+          <SymbolBild name="ordner" /> {t(istWindows ? "Im Explorer anzeigen" : "Im Ordner anzeigen", "Show in folder")}
         </button>
         <hr />
         <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex }); })}>

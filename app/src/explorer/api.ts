@@ -64,6 +64,8 @@ export const explorerApi = {
   geoeffnet: (vault: string, datei: string) => invoke<void>("dateien_geoeffnet", { vault, datei }),
   /** Opens a known local file inside the Datei-Vault in the OS default application (#2417). */
   externOeffnen: (vault: string, datei: string) => invoke<void>("dateien_extern_oeffnen", { vault, datei }),
+  /** Reveals a known local file inside the Datei-Vault in the OS file manager (FB2549). */
+  imOrdnerAnzeigen: (vault: string, datei: string) => invoke<void>("dateien_im_ordner_anzeigen", { vault, datei }),
   /** `beimStart`: nobody watches, the core checks `sync::auto_sperre` before the memory step. */
   abgleichen: (beimStart: boolean, stand: (s: AbgleichSchritt) => void = () => {}) => {
     const kanal = new Channel<AbgleichSchritt>();
