@@ -1212,12 +1212,6 @@ fn dimension_ausdruck(
             if ist_null_literal(a) || ist_null_literal(b) {
                 return Ok(None);
             }
-            // In `number * unit` (e.g. `3 s`), recognize SI units missing from `kontext`.
-            // shortcut: treats `number * s` as a unit if `s` is omitted from `kontext`; upgrade when the parser distinguishes units from variables.
-            let db = match (a.as_ref(), b.as_ref(), db) {
-                (Expr::Zahl(_), Expr::Var(u), None) => einzel_einheit(u),
-                _ => db,
-            };
             Ok(match (da, db) {
                 (Some(x), Some(y)) => x.checked_mul(y),
                 _ => None,
@@ -1576,13 +1570,9 @@ mod tests {
             }
             other => panic!("expected Einheit error, got {other:?}"),
         }
-        // Adding incompatible units directly also triggers Einheit (with and without context).
-        for (expr, k) in [
-            ("5 m + 3 s", None),
-            ("5 m + 3 s = 8 m", Some(&ctx)),
-            ("2 s = 4", Some(&ctx)),
-        ] {
-            match pruefe_kette(&[expr], k) {
+        // Adding incompatible units directly also triggers Einheit without a context.
+        for expr in ["5 m + 3 s", "5 m + 3 s = 8 m"] {
+            match pruefe_kette(&[expr], None) {
                 PruefUrteil::Fehler(b) => {
                     assert_eq!(b.schritt_index, 0);
                     assert_eq!(b.fehlerklasse, Fehlerklasse::Einheit);
@@ -1849,6 +1839,36 @@ mod tests {
         );
         assert_eq!(
             pruefe_kette(&["v = s/t"], Some(&nur_v)),
+            PruefUrteil::Korrekt
+        );
+
+        // `number * var` must not fall back to same-named single-letter units when a context is set.
+        assert_eq!(
+            pruefe_kette(&["s = v*t", "2 s = 2 v*t"], Some(&ctx)),
+            PruefUrteil::Korrekt
+        );
+
+        let mut s_und_t = MatheKontext::default();
+        s_und_t.symbole.insert(
+            "s".into(),
+            SymbolBedeutung::groesse("Strecke", "m", Dimension::LAENGE),
+        );
+        s_und_t.symbole.insert(
+            "t".into(),
+            SymbolBedeutung::groesse("Zeit", "s", Dimension::ZEIT),
+        );
+        assert_eq!(
+            pruefe_kette(&["s = 0.5 g t^2"], Some(&s_und_t)),
+            PruefUrteil::Korrekt
+        );
+
+        let leer = MatheKontext::default();
+        assert_eq!(
+            pruefe_kette(&["2 m + 4 = 10", "m = 3"], Some(&leer)),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(&["2 s + 4 = 10", "s = 3"], Some(&leer)),
             PruefUrteil::Korrekt
         );
     }
