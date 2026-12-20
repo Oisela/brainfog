@@ -1,5 +1,5 @@
 import { istBauSeite, merkeBauSeite, type BauSeiteId } from "../bau/seiten";
-import { lies, schreib } from "../einstellungen/speicher";
+import { lies, loesche, schreib } from "../einstellungen/speicher";
 import { merkeSeite, normalisiereSeite, type SeiteId } from "../einstellungen/seiten";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { zielAusElement } from "../feedback/markierung";
@@ -15,6 +15,21 @@ export interface Ausgabe {
   eintraege: readonly Neuigkeit[];
 }
 
+export interface PopupNeuigkeit extends Neuigkeit {
+  version: string;
+}
+
+export interface PopupAusgabe {
+  version: string;
+  versionen: string[];
+  eintraege: PopupNeuigkeit[];
+}
+
+export interface PopupOptionen {
+  vorUpdate?: string | null;
+  bestandsspur?: boolean;
+}
+
 type Daten = Readonly<Record<string, readonly Neuigkeit[]>>;
 
 /**
@@ -25,6 +40,9 @@ export const OFFEN_KEY = "lern.neuOffen";
 
 /** Per device: the newest app version whose automatic "Was ist neu" popup was already dismissed. */
 export const GESEHEN_KEY = "lern.neuGesehenVersion";
+
+/** Per device: the running version saved right before an in-app update installs. */
+export const VOR_UPDATE_KEY = "lern.neuVorUpdateVersion";
 
 export function gemerktOffen(): boolean {
   return lies(OFFEN_KEY) === "1";
@@ -42,30 +60,110 @@ export function merkeGeseheneVersion(version: string): void {
   schreib(GESEHEN_KEY, version);
 }
 
+export function vorUpdateVersion(): string | null {
+  return lies(VOR_UPDATE_KEY);
+}
+
+export function merkeVorUpdateVersion(version: string): void {
+  schreib(VOR_UPDATE_KEY, version);
+}
+
+export function loescheVorUpdateVersion(): void {
+  loesche(VOR_UPDATE_KEY);
+}
+
+/** True when device storage already has other `lern.*` keys, distinguishing upgrades from fresh installs. */
+export function hatBestandsspur(): boolean {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith("lern.") && key !== GESEHEN_KEY && key !== VOR_UPDATE_KEY) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+const popupHoerer = new Set<() => void>();
+
+/** Opens the "Was ist neu" popup manually with all releases (newest first). */
+export function fordereNeuPopupAn(): void {
+  popupHoerer.forEach((h) => h());
+}
+
+export function hoereNeuPopupAnfragen(h: () => void): () => void {
+  popupHoerer.add(h);
+  return () => {
+    popupHoerer.delete(h);
+  };
+}
+
+function bauePopupAusgabe(version: string, ausgaben: readonly Ausgabe[]): PopupAusgabe | null {
+  const gesehenIds = new Set<string>();
+  const versionen: string[] = [];
+  const eintraege: PopupNeuigkeit[] = [];
+  for (const a of ausgaben) {
+    const neu = a.eintraege.filter((n) => {
+      if (gesehenIds.has(n.id)) return false;
+      gesehenIds.add(n.id);
+      return true;
+    });
+    if (neu.length === 0) continue;
+    versionen.push(a.version);
+    for (const n of neu) eintraege.push({ ...n, version: a.version });
+  }
+  return eintraege.length > 0 ? { version, versionen, eintraege } : null;
+}
+
 /**
- * Returns the release to show in the automatic update popup, or `null` if no prior version is
- * known yet (fresh install), this version was already seen, is not newer than the last seen one,
- * or has no bundled entries.
+ * Returns the release entries to show in the automatic update popup, newest first, collecting
+ * every release with `basis < v <= aktuell`. Falls back to only `aktuell` for existing installs
+ * missing `GESEHEN_KEY`; returns `null` for empty fresh installs or when nothing newer has entries.
  */
 export function sollPopupZeigen(
   aktuell: string | null,
   gesehen: string | null,
   daten: Daten = NEUIGKEITEN,
-): Ausgabe | null {
+  optionen: PopupOptionen = {},
+): PopupAusgabe | null {
   if (!aktuell || parseVersion(aktuell) === null) return null;
-  if (gesehen === null) return null;
-  const eintraege = daten[aktuell];
-  if (!eintraege || eintraege.length === 0) return null;
-  if (gesehen === aktuell) return null;
-  const cmp = compareVersions(aktuell, gesehen);
-  if (cmp !== null && cmp <= 0) return null;
-  return { version: aktuell, eintraege };
+  const gueltigGesehen = gesehen && parseVersion(gesehen) !== null ? gesehen : null;
+  const gueltigVor = optionen.vorUpdate && parseVersion(optionen.vorUpdate) !== null ? optionen.vorUpdate : null;
+  // Pick the older valid marker so an in-app update never hides earlier unseen releases.
+  const basis =
+    gueltigGesehen && gueltigVor
+      ? (compareVersions(gueltigGesehen, gueltigVor) ?? 0) <= 0
+        ? gueltigGesehen
+        : gueltigVor
+      : (gueltigGesehen ?? gueltigVor);
+
+  if (basis === null) {
+    if (!optionen.bestandsspur) return null;
+    const eintraege = daten[aktuell];
+    return eintraege && eintraege.length > 0 ? bauePopupAusgabe(aktuell, [{ version: aktuell, eintraege }]) : null;
+  }
+
+  const cmpAktuell = compareVersions(aktuell, basis);
+  if (cmpAktuell === null || cmpAktuell <= 0) return null;
+  const ausgaben = alleAusgaben(daten).filter((a) => {
+    const nachBasis = compareVersions(a.version, basis);
+    const bisAktuell = compareVersions(a.version, aktuell);
+    return nachBasis !== null && nachBasis > 0 && bisAktuell !== null && bisAktuell <= 0;
+  });
+  return bauePopupAusgabe(aktuell, ausgaben);
+}
+
+/** All bundled releases flattened newest first for the manual "Was ist neu" popup. */
+export function allePopupAusgabe(daten: Daten = NEUIGKEITEN): PopupAusgabe | null {
+  const ausgaben = alleAusgaben(daten);
+  return ausgaben.length > 0 ? bauePopupAusgabe(ausgaben[0].version, ausgaben) : null;
 }
 
 /** Splits release entries into highlighted features (including legacy entries without `art`) and bug fixes. */
-export function teileNachArt(eintraege: readonly Neuigkeit[]): { features: Neuigkeit[]; bugs: Neuigkeit[] } {
-  const features: Neuigkeit[] = [];
-  const bugs: Neuigkeit[] = [];
+export function teileNachArt<T extends Neuigkeit>(eintraege: readonly T[]): { features: T[]; bugs: T[] } {
+  const features: T[] = [];
+  const bugs: T[] = [];
   for (const n of eintraege) {
     if (n.art === "bug") bugs.push(n);
     else features.push(n);
