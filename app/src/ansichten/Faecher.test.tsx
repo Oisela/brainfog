@@ -110,6 +110,15 @@ vi.mock("../tag/api", async (original) => ({
 }));
 
 const kartenDaten = vi.hoisted(() => ({ zeilen: [] as unknown[] }));
+// P1: both ways in open the same wizard; its own tests cover the steps.
+vi.mock("../plan-wizard/api", () => ({
+  tauriPlanWizardApi: {
+    faecher: async () => [],
+    brain: async () => ({ nutzer_gedaechtnis: { cortex_lernregeln: {}, globale_erfahrungen: [], cortex_erfahrungen: {} } }),
+    plan: async () => ({ tag: "2026-12-11", plan: null, vorschlaege: [], titel: {} }),
+  },
+}));
+
 vi.mock("../wiederholen/api", async (original) => ({
   ...(await original<typeof import("../wiederholen/api")>()),
   kartenListe: vi.fn(async () => kartenDaten.zeilen),
@@ -1171,4 +1180,13 @@ describe("Welle 9A: fachFarbe WCAG-AA, Themen-Überblick & Aufgabensprung (#1759
       wurzel.remove();
     }
   });
+});
+
+it("opens the same guided plan wizard from the Cortex header as Home (0.8.56, P1)", async () => {
+  const { wurzel, ende } = await zeige(<Faecher />);
+  await act(async () => wurzel.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-oeffnen']")!.click());
+  const dialog = document.querySelector<HTMLElement>("[data-testid='plan-wizard']")!;
+  expect(knopf(dialog, "Alles neu planen")).toBeTruthy();
+  expect(knopf(dialog, "Bestehenden Stand updaten")).toBeTruthy();
+  await ende();
 });

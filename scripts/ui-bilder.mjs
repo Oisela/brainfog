@@ -206,6 +206,15 @@ async function durchgang(thema) {
       await befehleBild(n("1e-dateien-befehle"), "dateien-befehle", breite, thema);
       await zeige("Cortex");
       await bild(n("2-faecher"), "faecher", breite, thema);
+      // P1 (0.8.56): the plan wizard from the Cortex header (Home opens the same), step 1 of "update".
+      const updaten = `[...document.querySelectorAll('[data-testid="plan-wizard"] button')].find((b) => b.textContent === "Bestehenden Stand updaten")`;
+      await js(`document.querySelector('[data-testid="plan-wizard-oeffnen"]').click();`);
+      await warte(updaten, "Plan-Assistent");
+      await js(`${updaten}.click();`);
+      await pause(800);
+      await bild(n("2b-plan-assistent"), "plan-assistent", breite, thema, ".plan-wizard");
+      await js(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));`);
+      await warte(`!document.querySelector('[data-testid="plan-wizard"]')`, "Plan-Assistent geschlossen");
       await zeige("Bau");
       // The pages of Bau; it remembers the page, so Stand is clicked first, too.
       for (const [seite, name] of [["stand", "9-bau"], ["neuerungen", "9e-bau-neuerungen"], ["ideen", "9b-bau-ideen"], ["feedback", "9c-bau-feedback"], ["einblick", "9d-bau-einblick"]]) {
