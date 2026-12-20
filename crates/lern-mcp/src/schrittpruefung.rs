@@ -275,9 +275,9 @@ fn ist_eigenstaendig_pruefbar(s: &str) -> bool {
             }
             continue;
         }
-        if chars[i].is_ascii_alphabetic() {
+        if chars[i].is_alphabetic() {
             let start = i;
-            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+            while i < chars.len() && chars[i].is_alphabetic() {
                 i += 1;
             }
             let ident: String = chars[start..i].iter().collect();
@@ -294,7 +294,7 @@ fn ist_eigenstaendig_pruefbar(s: &str) -> bool {
 fn ist_bekannte_konstante_oder_funktion(ident: &str) -> bool {
     matches!(
         ident,
-        "pi" | "e" | "sin" | "cos" | "tan" | "exp" | "ln" | "log" | "sqrt" | "abs"
+        "pi" | "π" | "e" | "sin" | "cos" | "tan" | "exp" | "ln" | "log" | "sqrt" | "abs"
     )
 }
 
@@ -1220,6 +1220,34 @@ mod tests {
                 .as_str()
                 .is_some_and(|s| s.contains("Einheiten")),
             "{mech_out}"
+        );
+    }
+
+    #[test]
+    fn griechische_variablen_mit_index_ergeben_ungeprueft() {
+        for formel in [
+            r"$\omega_0^2 = D / m$",
+            r"$\omega_0 = \sqrt{D/m}$",
+            r"$\epsilon_0 E = \sigma$",
+            r"$\theta_B = \arctan(n_2/n_1)$",
+            "$ω_0 = 5$",
+            "$2 ℏ = 1$",
+        ] {
+            let siegel = pruefe_rechenschritt_pflicht(&[formel], None);
+            assert!(
+                matches!(siegel, PruefSiegel::Ungeprueft { .. }),
+                "{formel}: {siegel:?}"
+            );
+        }
+
+        // Unicode π maps to the numeric constant `pi` in `lern-core` and keeps its seal.
+        assert_eq!(
+            pruefe_rechenschritt_pflicht(&[r"$\sin(π/2) = 1$"], None),
+            PruefSiegel::GeprueftRichtig
+        );
+        assert_eq!(
+            pruefe_rechenschritt_pflicht(&["$2 π = 6.2831853$"], None),
+            PruefSiegel::GeprueftRichtig
         );
     }
 }

@@ -766,6 +766,17 @@ fn ist_bekannter_latex_name(name: &str) -> bool {
         )
 }
 
+fn lies_index(chars: &[char], i: &mut usize, name: &mut String) {
+    if *i < chars.len() && chars[*i] == '_' {
+        name.push('_');
+        *i += 1;
+        while *i < chars.len() && chars[*i].is_ascii_alphanumeric() {
+            name.push(chars[*i]);
+            *i += 1;
+        }
+    }
+}
+
 fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>, ParseFehler> {
     let mut roh = Vec::new();
     let chars: Vec<char> = input.chars().collect();
@@ -787,13 +798,16 @@ fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>
                 return Err(ParseFehler::Syntax);
             }
             let name: String = chars[start..i].iter().collect();
-            let kanonisch = match name.as_str() {
+            let mut kanonisch = match name.as_str() {
                 "varepsilon" => "epsilon".to_string(),
                 "varphi" => "phi".to_string(),
                 _ => name,
             };
-            let bekannt = ist_bekannter_latex_name(&kanonisch)
+            let basis_bekannt = ist_bekannter_latex_name(&kanonisch)
                 || kontext.is_some_and(|k| k.symbole.contains_key(&kanonisch));
+            lies_index(&chars, &mut i, &mut kanonisch);
+            let bekannt =
+                basis_bekannt || kontext.is_some_and(|k| k.symbole.contains_key(&kanonisch));
             if !bekannt {
                 return Err(ParseFehler::Unentscheidbar(format!(
                     "Unbekannter LaTeX-Befehl `\\{kanonisch}`."
@@ -803,8 +817,10 @@ fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>
             continue;
         }
         if let Some(name) = griechisch_zu_name(c) {
-            roh.push(Token::Name(name.into()));
+            let mut name = name.to_string();
             i += 1;
+            lies_index(&chars, &mut i, &mut name);
+            roh.push(Token::Name(name));
             continue;
         }
         if c.is_ascii_digit() || (c == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit())
@@ -844,17 +860,11 @@ fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>
         }
         if c.is_ascii_alphabetic() {
             let start = i;
-            while i < chars.len() && (chars[i].is_ascii_alphabetic() || chars[i] == '_') {
-                if chars[i] == '_' {
-                    i += 1;
-                    while i < chars.len() && chars[i].is_ascii_alphanumeric() {
-                        i += 1;
-                    }
-                    break;
-                }
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
                 i += 1;
             }
-            let wort: String = chars[start..i].iter().collect();
+            let mut wort: String = chars[start..i].iter().collect();
+            lies_index(&chars, &mut i, &mut wort);
             // Split juxtaposed known context symbols like `mc` -> `m`, `c` only when every single
             // letter is a known symbol and the combined word is not a function/symbol/unit itself.
             let nicht_aufteilen = wort.len() == 1
@@ -1871,5 +1881,47 @@ mod tests {
             pruefe_kette(&["2 s + 4 = 10", "s = 3"], Some(&leer)),
             PruefUrteil::Korrekt
         );
+    }
+
+    #[test]
+    fn greek_variables_with_subscripts_parse_and_chain_cleanly() {
+        for expr in [
+            r"$\omega_0^2 = D / m$",
+            r"$\omega_0 = \sqrt{D/m}$",
+            r"$\omega_{0}^2 = D / m$",
+            r"$\epsilon_0 E = \sigma$",
+            r"$\varepsilon_{0} E = \sigma$",
+            r"$ω_0 = 5$",
+            r"$ω_{0} = 5$",
+        ] {
+            assert_eq!(pruefe_kette(&[expr], None), PruefUrteil::Korrekt, "{expr}");
+        }
+
+        // `\arctan` is not a Level-1 function yet, so it stays `Unentscheidbar` instead of `Syntax`.
+        assert!(matches!(
+            pruefe_kette(&[r"$\theta_B = \arctan(n_2/n_1)$"], None),
+            PruefUrteil::Unentscheidbar { .. }
+        ));
+
+        // LaTeX and Unicode Greek subscripts normalize to the same symbol name in a chain.
+        assert_eq!(
+            pruefe_kette(&[r"$\omega_0^2 = D / m$", r"$ω_0 = \sqrt{D / m}$"], None),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(
+                &[r"$\varepsilon_0 E = \sigma$", r"$\epsilon_0 E = \sigma$"],
+                None
+            ),
+            PruefUrteil::Korrekt
+        );
+        assert!(matches!(
+            pruefe_kette(&[r"$\omega_0^2 = D / m$", r"$\omega_0^2 = 2 D / m$"], None),
+            PruefUrteil::Fehler(SchrittBefund {
+                schritt_index: 1,
+                fehlerklasse: Fehlerklasse::Faktor,
+                ..
+            })
+        ));
     }
 }
