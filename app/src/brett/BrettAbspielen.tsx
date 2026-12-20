@@ -30,7 +30,7 @@ import type { BrettStand } from "../../../typen/BrettStand";
  * stays played and does not start over, so a question then is not one in between. Only while the
  * app runs, like the view; a confirmed block (`wb_weiter`) stays done from the log anyway.
  */
-export const gespielteBloecke = new Map<string, { n: number; ruht: boolean }>();
+export const gespielteBloecke = new Map<string, { n: number; ruht: boolean; runde?: number }>();
 const bisher = (b: Block | null) => ({ id: b?.id, ...weiterBeiMehr((b && gespielteBloecke.get(b.id)) ?? { n: 1, ruht: false }, b) });
 /** A block that has more steps than where it rested goes on with the next (0.8, S5: a growing preview, the real block after it). */
 function weiterBeiMehr<T extends { n: number; ruht: boolean }>(g: T, b: Block | null): T {
@@ -198,6 +198,21 @@ export function BrettAbspielen({
   useEffect(() => {
     if (istBrettGestoppt(echt.id)) chat.setze({ angehalten: true, halt: true });
   }, [echt.id]);
+  // A question asked after this block began is newer than its sentences (test finding 2): the bar
+  // is the round's again, so an answer in words only does not stay hidden behind what the block
+  // says. A block that comes within a round keeps its sentences.
+  const runden = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.runde);
+  // Read once per block (not per step), so a later step never slips under a newer reply.
+  const beimBlock = useRef(new Map<string, number>());
+  const gemerkt = akt ? gespielteBloecke.get(akt.id) : undefined;
+  const startRunde = akt ? (gemerkt?.runde ?? beimBlock.current.get(akt.id) ?? runden) : runden;
+  if (akt && !beimBlock.current.has(akt.id)) beimBlock.current.set(akt.id, startRunde);
+  useEffect(() => {
+    if (!akt || bestaetigt || gespielteBloecke.get(akt.id)?.runde !== undefined) return;
+    const alt = gespielteBloecke.get(akt.id);
+    gespielteBloecke.set(akt.id, { n: alt?.n ?? spiel.n, ruht: alt?.ruht ?? spiel.ruht, runde: startRunde });
+  }, [akt?.id, bestaetigt, startRunde]);
+  const ueberholt = !!akt && runden > startRunde;
   useEffect(() => {
     if (!akt || spiel.ruht || angehalten || gehalten || istBrettGestoppt(echt.id)) return;
     // The step stands until its sentence is said (`spricht`: the voice, or the time to read it) and
@@ -215,7 +230,7 @@ export function BrettAbspielen({
       .then(() => {
         if (ende.signal.aborted) return;
         const neu = amEnde ? { id: akt.id, n: spiel.n, ruht: true } : { id: akt.id, n: spiel.n + 1, ruht: false };
-        gespielteBloecke.set(akt.id, neu);
+        gespielteBloecke.set(akt.id, { ...neu, runde: startRunde });
         if (dran) setRest({ block: dran.block, n: neu.n, ruht: neu.ruht });
         else setGespielt(neu);
       });
@@ -234,13 +249,6 @@ export function BrettAbspielen({
   }, [ganz, stand]);
   // What he said last stays below while a step without a sentence plays; once confirmed the bar is the round's again.
   const gesagt = akt?.schritte.slice(0, spiel.n).reduce<string | undefined>((satz, s) => s.satz ?? satz, undefined);
-  // A question asked after this step began is newer than its sentence (test finding 2): the bar
-  // is the round's again, so an answer in words only does not stay hidden behind what the block
-  // said last. A block that comes within a round keeps its sentences.
-  const runden = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.runde);
-  // Read once per step, on purpose: the count when the step began.
-  const beimSchritt = useMemo(() => runden, [akt?.id, spiel.n]);
-  const ueberholt = runden > beimSchritt;
   useEffect(() => {
     chat.setze({ satz: block && !bestaetigt && !ueberholt && !gehalten ? (gesagt ?? null) : null });
   }, [block, bestaetigt, gesagt, ueberholt, gehalten]);
