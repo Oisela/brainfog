@@ -64,13 +64,45 @@ export async function oeffneGespeichertesBrett(
   }
 }
 
-const FOLGE_NUMMER_RE = /^(?:i{1,3}|iv|vi{0,3}|ix|x|\d+)(?:$|[^a-zäöüß0-9])/i;
-const KURS_SUFFIX_RE = /^(.{4,}?)(?:[\s\-–—]+(i{1,3}|iv|vi{0,3}|ix|x|\d+))?$/i;
+const ROEMISCH_ZU_NR: Record<string, string> = {
+  i: "1",
+  ii: "2",
+  iii: "3",
+  iv: "4",
+  v: "5",
+  vi: "6",
+  vii: "7",
+  viii: "8",
+  ix: "9",
+  x: "10",
+};
+const FOLGE_NUMMER_RE = /^(?:i{1,3}|iv|vi{0,3}|ix|x|\d{1,2})(?:$|[^a-zäöüß0-9])/i;
+const KURS_TRENNER_NR_RE = /^([a-zäöüß][a-zäöüß0-9\s\-–—]*?)[\s\-–—]+(i{1,3}|iv|vi{0,3}|ix|x|0*\d{1,2})(?:$|[\s\-–—:(_/])/i;
+const KURS_KURZ_NR_RE = /^([a-zäöüß]{1,12})0*(\d{1,2})(?:$|[\s\-–—:(_/])/i;
 const BLATT_WORT_NR_RE = /(?:^|[^a-zäöüß])(?:[a-zäöüß]*(?:blatt|zettel|übung|uebung|serie|sheet))[\s._-]*0*(\d+)(?!\d)/i;
 const IST_LOESUNG_RE = /l(?:ö|oe|o)sung|solution/i;
 
 function normalisiereCortex(name: string): string {
   return name.trim().toLowerCase().replace(/^\d+[\s._-]+/, "").replace(/\s+/g, " ");
+}
+
+function normalisiereKursNr(roh: string): string {
+  const klein = roh.toLowerCase();
+  return ROEMISCH_ZU_NR[klein] ?? String(Number(klein));
+}
+
+function zerlegeKurs(name: string): { basis: string; nr: string } | null {
+  const n = normalisiereCortex(name);
+  if (!n) return null;
+  const mitTrenner = n.match(KURS_TRENNER_NR_RE);
+  if (mitTrenner) {
+    return { basis: mitTrenner[1].trim(), nr: normalisiereKursNr(mitTrenner[2]) };
+  }
+  const kurz = n.match(KURS_KURZ_NR_RE);
+  if (kurz) {
+    return { basis: kurz[1], nr: String(Number(kurz[2])) };
+  }
+  return { basis: n, nr: "" };
 }
 
 function istSichererPraefix(kurz: string, lang: string): boolean {
@@ -103,15 +135,11 @@ function cortexGuete(d: Pick<Datei, "cortex" | "pfad">, namen: readonly string[]
 }
 
 function istAnderesFolgefach(d: Pick<Datei, "cortex" | "pfad">, namen: readonly string[]): boolean {
-  const no = normalisiereCortex(cortexOrdner(d));
-  const mo = no.match(KURS_SUFFIX_RE);
-  if (!mo) return false;
-  const [, basisO, nrO = ""] = mo;
+  const kursO = zerlegeKurs(cortexOrdner(d));
+  if (!kursO) return false;
   return namen.some((n) => {
-    const mn = normalisiereCortex(n).match(KURS_SUFFIX_RE);
-    if (!mn) return false;
-    const [, basisN, nrN = ""] = mn;
-    return basisO === basisN && nrO !== nrN;
+    const kursN = zerlegeKurs(n);
+    return kursN !== null && kursO.basis === kursN.basis && kursO.nr !== kursN.nr;
   });
 }
 
@@ -161,19 +189,42 @@ async function ladeAlleVaultDateien(): Promise<Datei[]> {
   }
 }
 
-function findeDateiNachLink(dateien: readonly Datei[], link: string, fachNamen: readonly string[]): string | null {
+function normalisiereLinkPfad(link: string): string | null {
   const pfad = link.split("#", 1)[0].trim().replace(/\\/g, "/").replace(/^\.\//, "");
   if (!pfad || /^https?:\/\//i.test(pfad)) return null;
+  return pfad;
+}
+
+function linkKandidaten(
+  dateien: readonly Datei[],
+  pfad: string,
+): { kennung: Datei[]; exakt: Datei[]; relativ: Datei[] } {
   const klein = pfad.toLowerCase();
-  const hatFachCortex = fachNamen.length > 0 && dateien.some((d) => cortexGuete(d, fachNamen) > 0);
-  const relativTreffer = (
-    pfad.includes("/")
+  return {
+    kennung: dateien.filter((d) => d.kennung === pfad),
+    exakt: dateien.filter((d) => d.pfad === pfad || d.pfad.toLowerCase() === klein),
+    relativ: pfad.includes("/")
       ? dateien.filter((d) => d.pfad.toLowerCase().endsWith(`/${klein}`))
-      : dateien.filter((d) => d.pfad.split("/").at(-1)?.toLowerCase() === klein)
-  ).filter((d) => !istAnderesFolgefach(d, fachNamen));
+      : dateien.filter((d) => d.pfad.split("/").at(-1)?.toLowerCase() === klein),
+  };
+}
+
+function hatLinkKandidaten(dateien: readonly Datei[], link: string): boolean {
+  const pfad = normalisiereLinkPfad(link);
+  if (!pfad) return false;
+  const { kennung, exakt, relativ } = linkKandidaten(dateien, pfad);
+  return kennung.length > 0 || exakt.length > 0 || relativ.length > 0;
+}
+
+function findeDateiNachLink(dateien: readonly Datei[], link: string, fachNamen: readonly string[]): string | null {
+  const pfad = normalisiereLinkPfad(link);
+  if (!pfad) return null;
+  const hatFachCortex = fachNamen.length > 0 && dateien.some((d) => cortexGuete(d, fachNamen) > 0);
+  const { kennung, exakt, relativ } = linkKandidaten(dateien, pfad);
+  const relativTreffer = relativ.filter((d) => !istAnderesFolgefach(d, fachNamen));
   const stufen: Datei[][] = [
-    dateien.filter((d) => d.kennung === pfad),
-    dateien.filter((d) => d.pfad === pfad || d.pfad.toLowerCase() === klein),
+    kennung,
+    exakt,
     hatFachCortex ? filtereNachFach(relativTreffer, fachNamen) : relativTreffer,
   ];
   for (const treffer of stufen) {
@@ -310,6 +361,7 @@ export async function oeffneUebungEinstieg(opts: {
         }
         if (!datei) {
           for (const link of links) {
+            if (hatLinkKandidaten(alle, link)) continue;
             const s = await pdfStand(link).catch(() => null);
             if (s?.vorhanden && s.datei) {
               datei = s.datei;

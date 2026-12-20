@@ -463,6 +463,32 @@ fn cortex_fuer_wunsch(vault: &Vault, w: &LektionWunsch) -> Result<Option<String>
     Ok(w.cortex.clone())
 }
 
+fn cortex_normalisiert(name: &str) -> String {
+    let klein = name.trim().to_lowercase();
+    let ohne_nr = klein.trim_start_matches(|c: char| c.is_ascii_digit());
+    let rest = if ohne_nr.len() < klein.len() {
+        let trimmed =
+            ohne_nr.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-'));
+        if trimmed.len() < ohne_nr.len() && !trimmed.is_empty() {
+            trimmed
+        } else {
+            &klein
+        }
+    } else {
+        &klein
+    };
+    rest.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn cortex_passt(gewuenscht: &str, gefunden: &str) -> bool {
+    let g = gewuenscht.trim();
+    let f = gefunden.trim();
+    if g.is_empty() || f.is_empty() {
+        return false;
+    }
+    g.eq_ignore_ascii_case(f) || cortex_normalisiert(g) == cortex_normalisiert(f)
+}
+
 /// The window on a file of a Cortex (`datei`) or on a Cortex: its PDFs and notes, the file
 /// itself ticked. Neither gives an empty offer; the window's search list fills it then.
 pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Result<LektionAngebot> {
@@ -480,7 +506,17 @@ pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Resu
                     if let Some(vorhanden) = alle.iter().find(|(d, _, ort)| {
                         d.da && ort.canonicalize().unwrap_or_else(|_| ort.clone()) == fund_echt
                     }) {
-                        gestartet = Some(vorhanden);
+                        // A plain filename fallback must never hijack a requested Cortex with another Cortex's file.
+                        let fremder_cortex = !id.contains('/')
+                            && cortex.is_some_and(|gewuenscht| {
+                                vorhanden
+                                    .1
+                                    .as_deref()
+                                    .is_some_and(|gefunden| !cortex_passt(gewuenscht, gefunden))
+                            });
+                        if !fremder_cortex {
+                            gestartet = Some(vorhanden);
+                        }
                     } else {
                         vault_pdf = Some(f.quelle);
                     }

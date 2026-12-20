@@ -332,7 +332,8 @@ describe("H5 Einstiegswege & Verlauf-Wechsel (AT1877)", () => {
     });
     expect(lektionFenster.zustand()).toMatchObject({ datei: "D-T1-B5", pruefung: "P-T1-B5" });
 
-    // 1b) Muss 1: If Blatt 5.pdf is missing in I and only exists in II, never steal II's sheet (neither by link nor by plan fallback).
+    // 1b) Muss 1: If Blatt 5.pdf is missing in I and only exists in II (or T1 has Skript.pdf and Blatt 5.pdf is only in T2),
+    // never steal the other subject's sheet — even when pdf_stand realistically reports global availability.
     for (const link of [null, "Blatt 5.pdf"]) {
       lektionFenster.leere();
       vi.mocked(invoke).mockImplementation(async (cmd: string) => {
@@ -351,6 +352,9 @@ describe("H5 Einstiegswege & Verlauf-Wechsel (AT1877)", () => {
             verschieben: [],
           };
         }
+        if (cmd === "pdf_stand") {
+          return { datei: "Blatt 5.pdf", seite: null, vorhanden: true, ordner: null, hinweis: null };
+        }
         return null;
       });
       await oeffneUebungEinstieg({
@@ -363,6 +367,106 @@ describe("H5 Einstiegswege & Verlauf-Wechsel (AT1877)", () => {
       });
       expect(lektionFenster.zustand()?.datei).toBeUndefined();
     }
+
+    // 1b-ii) Muss 1: T1 has Skript.pdf in its own Cortex, Blatt 5.pdf only exists in T2/, pdf_stand reports global hit.
+    lektionFenster.leere();
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "whiteboards_liste") return [];
+      if (cmd === "blaetter") {
+        return [{ id: "P-T1-B5", titel: "Blatt 5", fach: "F-T1", link: "Blatt 5.pdf", teile: [] }];
+      }
+      if (cmd === "dateien_vaults") return [{ id: "V1", name: "Uni", pfad: "/uni" }];
+      if (cmd === "dateien_baum") {
+        return {
+          dateien: [
+            { kennung: "D-T1-SKRIPT", pfad: "T1/Skript.pdf", art: "skript", cortex: "T1", herkunft: null, da: true },
+            { kennung: "D-T2-B5", pfad: "T2/Blatt 5.pdf", art: "uebungsblatt", cortex: "T2", herkunft: null, da: true },
+          ],
+          ordner: [],
+          cortex: ["T1", "T2"],
+          verschieben: [],
+        };
+      }
+      if (cmd === "pdf_stand") {
+        return { datei: "Blatt 5.pdf", seite: null, vorhanden: true, ordner: null, hinweis: null };
+      }
+      return null;
+    });
+    await oeffneUebungEinstieg({
+      titel: "Blatt 5 · 5.1",
+      fachId: "F-T1",
+      cortex: "T1",
+      pruefung: "P-T1-B5",
+      nr: "5.1",
+    });
+    expect(lektionFenster.zustand()?.datei).toBeUndefined();
+
+    // 1d) Soll 2: Short follow-up course codes (T3/T4, EX1/EX2, Ana1/Ana2) are separated even without an own Cortex folder,
+    // while unrelated folder names (ED -> Elektrodynamik) remain allowed.
+    for (const [cortex, fremd] of [
+      ["T3", "T4"],
+      ["EX1", "EX2"],
+      ["Ana1", "Ana2"],
+    ] as const) {
+      lektionFenster.leere();
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === "whiteboards_liste") return [];
+        if (cmd === "blaetter") {
+          return [{ id: `P-${cortex}-B5`, titel: "Blatt 5", fach: `F-${cortex}`, link: "Blatt 5.pdf", teile: [] }];
+        }
+        if (cmd === "dateien_vaults") return [{ id: "V1", name: "Uni", pfad: "/uni" }];
+        if (cmd === "dateien_baum") {
+          return {
+            dateien: [
+              { kennung: `D-${fremd}-B5`, pfad: `${fremd}/Übungen/Blatt 5.pdf`, art: "uebungsblatt", cortex: fremd, herkunft: null, da: true },
+            ],
+            ordner: [],
+            cortex: [fremd],
+            verschieben: [],
+          };
+        }
+        if (cmd === "pdf_stand") {
+          return { datei: "Blatt 5.pdf", seite: null, vorhanden: true, ordner: null, hinweis: null };
+        }
+        return null;
+      });
+      await oeffneUebungEinstieg({
+        titel: "Blatt 5 · 5.1",
+        fachId: `F-${cortex}`,
+        cortex,
+        pruefung: `P-${cortex}-B5`,
+        nr: "5.1",
+      });
+      expect(lektionFenster.zustand()?.datei).toBeUndefined();
+    }
+
+    lektionFenster.leere();
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "whiteboards_liste") return [];
+      if (cmd === "blaetter") {
+        return [{ id: "P-ED-B5", titel: "Blatt 5", fach: "F-ED", link: "Blatt 5.pdf", teile: [] }];
+      }
+      if (cmd === "dateien_vaults") return [{ id: "V1", name: "Uni", pfad: "/uni" }];
+      if (cmd === "dateien_baum") {
+        return {
+          dateien: [
+            { kennung: "D-ED-B5", pfad: "Elektrodynamik/Übungen/Blatt 5.pdf", art: "uebungsblatt", cortex: "Elektrodynamik", herkunft: null, da: true },
+          ],
+          ordner: [],
+          cortex: ["Elektrodynamik"],
+          verschieben: [],
+        };
+      }
+      return null;
+    });
+    await oeffneUebungEinstieg({
+      titel: "Blatt 5 · 5.1",
+      fachId: "F-ED",
+      cortex: "ED",
+      pruefung: "P-ED-B5",
+      nr: "5.1",
+    });
+    expect(lektionFenster.zustand()).toMatchObject({ datei: "D-ED-B5", pruefung: "P-ED-B5" });
 
     // 1c) Muss 1: "Physik" must not match "Physik II", and exact match wins over qualified prefix.
     lektionFenster.leere();

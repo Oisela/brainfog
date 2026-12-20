@@ -152,6 +152,32 @@ fn angebot_reuses_datei_vault_entry_without_duplicates_and_ignores_ambiguous_pdf
     assert_eq!(blatt_treffer[0].datei, blatt_id);
     assert!(blatt_treffer[0].gewaehlt);
 
+    // Same Cortex keeps pre-selection; a plain filename from another Cortex must never override the requested Cortex.
+    let gleich = angebot(&v, Some("Blatt 5.pdf"), Some("T3")).unwrap();
+    assert_eq!(gleich.cortex.as_deref(), Some("T3"));
+    assert!(gleich
+        .quellen
+        .iter()
+        .any(|q| q.datei == blatt_id && q.gewaehlt));
+
+    std::fs::create_dir_all(drive.path().join("T2")).unwrap();
+    std::fs::write(drive.path().join("T2/Blatt 9.pdf"), "%PDF").unwrap();
+    dateien::schalter_setzen(&v, vid, "T2", Schalter::Cortex, true).unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    let blatt9_id = kennung(&v, vid, "T2/Blatt 9.pdf");
+    let fremd = angebot(&v, Some("Blatt 9.pdf"), Some("T3")).unwrap();
+    assert_eq!(fremd.cortex.as_deref(), Some("T3"));
+    assert!(fremd.quellen.iter().all(|q| !q.gewaehlt));
+    assert!(!fremd.quellen.iter().any(|q| q.datei == blatt9_id));
+
+    // An explicit path including its Cortex still selects that file.
+    let explizit = angebot(&v, Some("T2/Blatt 9.pdf"), Some("T3")).unwrap();
+    assert_eq!(explizit.cortex.as_deref(), Some("T2"));
+    assert!(explizit
+        .quellen
+        .iter()
+        .any(|q| q.datei == blatt9_id && q.gewaehlt));
+
     // Ambiguous PDF filename across two folders (`pdf::fund` -> Err) must not fail `angebot`; it just skips pre-selection.
     std::fs::write(drive.path().join("Anderes/Blatt 5.pdf"), "%PDF").unwrap();
     let mehrdeutig = angebot(&v, Some("Blatt 5.pdf"), Some("T3")).unwrap();
