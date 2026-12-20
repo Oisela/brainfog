@@ -1059,7 +1059,7 @@ describe("Block abspielen", () => {
     expect(da()).toEqual(["ALT", "R1"]);
   });
 
-  it("leaves the bar to an answer in words only, until the next step speaks (test finding 2)", async () => {
+  it("leaves the bar to an answer in words only (test finding 2)", async () => {
     let runde = 0;
     const hoerer = new Set<() => void>();
     vi.spyOn(freiSteuerung, "abonniere").mockImplementation((l) => {
@@ -1082,6 +1082,60 @@ describe("Block abspielen", () => {
     await frage();
     await zeige({ id: "BL2", kacheln: [], schritte: [{ kachel: "R2", satz: "Neu." }] });
     expect(satz()).toBe("Neu.");
+  });
+
+  it("keeps chat.satz empty on later steps, resumed rest and remount after a newer round (AT2517)", async () => {
+    let runde = 0;
+    const hoerer = new Set<() => void>();
+    vi.spyOn(freiSteuerung, "abonniere").mockImplementation((l) => {
+      hoerer.add(l);
+      return () => hoerer.delete(l);
+    });
+    vi.spyOn(freiSteuerung, "runde").mockImplementation(() => runde);
+    const frage = () =>
+      act(async () => {
+        runde++;
+        for (const l of hoerer) l();
+      });
+
+    // 1. Plain-text answer in a newer round: later steps of the playing block must not overwrite chat.satz.
+    await zeige();
+    expect(satz()).toBe("Wir starten bei Gauß.");
+    await act(async () => chat.setze({ angehalten: true }));
+    await frage();
+    expect(satz()).toBeNull();
+    await act(async () => chat.setze({ angehalten: false }));
+    await vor(s(0));
+    expect(satz()).toBeNull();
+    await vor(s(1));
+    expect(satz()).toBeNull();
+    await vor(s(2));
+    expect(satz()).toBeNull();
+
+    // 2. Remount of the same block after a newer round still remembers its origin round.
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    await zeige();
+    expect(satz()).toBeNull();
+
+    // 3. Interrupting block in a newer round shows its own sentence, then resumed old block stays silent.
+    await act(async () => root.unmount());
+    gespielteBloecke.clear();
+    root = createRoot(box);
+    await zeige();
+    expect(satz()).toBe("Wir starten bei Gauß.");
+    await act(async () => chat.setze({ angehalten: true }));
+    await frage();
+    const antwort: Block = { id: "BL_NEU", kacheln: [], schritte: [{ kachel: "ALT", satz: "Harmonischer Oszillator." }] };
+    await zeige(antwort);
+    await act(async () => chat.setze({ angehalten: false }));
+    expect(satz()).toBe("Harmonischer Oszillator.");
+    await vor(lesezeit(antwort.schritte[0].satz, 1));
+    expect(satz()).toBeNull();
+    await vor(s(0));
+    expect(satz()).toBeNull();
+    await vor(s(1));
+    expect(satz()).toBeNull();
   });
 
   it("takes Enter from the empty chat field and from nowhere, not from a field with something to send (test finding 5)", async () => {

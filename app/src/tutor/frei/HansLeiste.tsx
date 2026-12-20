@@ -1122,12 +1122,13 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const schild = schildVon(z, c);
   const weiterDran = gewaehlt < 0 && !eingabe.trim() && !neueStriche && bilder.length === 0 ? c.weiter : null;
   // A plain answer read aloud has no sentence of a board (Dateien, 0.8.13, L11): the voice counts too.
-  const kannAnhalten = ((laeuft || hintergrundLaeuft) && !!stand?.abbrechbar) || !!c.satz || c.angehalten || c.stimme === "spricht";
+  // A block whose subtitle was cleared by a newer round still plays (`c.spielt`, AT2517).
+  const kannAnhalten = ((laeuft || hintergrundLaeuft) && !!stand?.abbrechbar) || !!c.satz || !!c.spielt || c.angehalten || c.stimme === "spricht";
   // The tempo belongs to the whiteboard; elsewhere the gear shows only once a piece fills it.
   const hatZahnrad = ansicht === "tutor" || gefuellt("zahnrad");
   // The button shows what plays (VP1): an answer read aloud while the board is held (a question in
   // between) or without a board is the voice's, so it pauses the voice instead of showing "Weiter".
-  const nurStimme = (c.stimme === "spricht" || stimmePausiert) && !laeuft && (c.angehalten || !c.satz);
+  const nurStimme = (c.stimme === "spricht" || stimmePausiert) && !laeuft && (c.angehalten || !(c.satz || c.spielt));
   const zeigtWeiter = nurStimme ? stimmePausiert : c.angehalten;
 
   const frageFeld = c.frage && (
