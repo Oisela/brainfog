@@ -349,7 +349,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       : lauf?.art === "liest"
         ? // MN1: while it runs, the button says it may go into the background.
           { text: "Minimieren", aus: false, tu: ablegen }
-        : imVorwissen
+        : !lauf && imVorwissen
           ? {
               text: "Los",
               aus: !wunsch,
@@ -358,7 +358,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                 void los(wunsch!);
               },
             }
-          : !fehler && theorie
+          : !lauf && !fehler && theorie
             ? {
                 text: "Weiter",
                 aus: !wunsch,

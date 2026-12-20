@@ -2275,4 +2275,18 @@ describe("Vorwissen-Zwischenschritt vor der Theorie-Vorbereitung (VW1983)", () =
     expect("vorwissen" in (vorbereitungCalls[0].args?.wunsch as Record<string, unknown>)).toBe(false);
     expect("vorwissen" in (vorbereitungCalls[1].args?.wunsch as Record<string, unknown>)).toBe(false);
   });
+
+  it("keeps the primary button disabled and not labeled Weiter while Go is running with theory-first", async () => {
+    befehle.tutor_uebung_go = () => new Promise(() => {});
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
+    await klick("Weiter");
+    await klick("Los");
+    await klick("Go");
+
+    const primaer = document.querySelector<HTMLButtonElement>(".lektion-fuss button.primaer")!;
+    expect(primaer.disabled).toBe(true);
+    expect(primaer.textContent?.trim()).not.toBe("Weiter");
+    expect(primaer.textContent?.trim()).toBe("Los");
+    expect(document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')).toBeNull();
+  });
 });
