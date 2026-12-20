@@ -219,7 +219,7 @@ function Formel({ quelle, vertrauen, mitNavigation }: { quelle: string; vertraue
   if (tex === null) return <>{quelle}</>;
   const html = gesetzt("\\displaystyle " + tex, vertrauen);
   if (html === null) return <span className="brett-formel-kaputt">Diese Formel lässt sich nicht setzen.</span>;
-  if (mitNavigation) return <FormelNavigation quelle={quelle} vertrauen={vertrauen} />;
+  if (mitNavigation) return <FormelNavigation tex={tex} html={html} vertrauen={vertrauen} />;
   return <span dangerouslySetInnerHTML={{ __html: html }} />;
 }
 

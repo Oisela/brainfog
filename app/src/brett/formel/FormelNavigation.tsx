@@ -1,16 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import type { FormelTeil } from "../../../../typen/FormelTeil";
 import type { Vertrauen } from "../../markdown/render";
-import { gesetzt, innen } from "./umformung";
-import {
-  formelTeilstuecke,
-  geschwisterIndizes,
-  hineinTeil,
-  hinausTeil,
-  naechsterTeil,
-  startTeilIndex,
-  vorigerTeil,
-  type FormelTeil,
-} from "./navigation";
+import { gesetzt } from "./umformung";
 import "./formel.css";
 
 interface GeladeneTeile {
@@ -25,39 +17,47 @@ function teilHtml(latex: string, vertrauen: Vertrauen): string | null {
   return gesetzt("\\displaystyle " + latex, vertrauen);
 }
 
+/** Collects the sibling chain containing `aktuell` by following `vor` and `nach` from `lern-core`. */
+function geschwisterKette(teile: readonly FormelTeil[], aktuell: number): number[] {
+  if (aktuell < 0 || aktuell >= teile.length) return [];
+  let start = aktuell;
+  for (let n = 0; n < teile.length; n++) {
+    const prev = teile[start].vor;
+    if (prev === null || prev < 0 || prev >= teile.length) break;
+    start = prev;
+  }
+  const kette: number[] = [];
+  for (let c: number | null = start; c !== null && c >= 0 && c < teile.length && kette.length < teile.length; c = teile[c].nach) {
+    kette.push(c);
+  }
+  return kette;
+}
+
 /**
  * Step-by-step navigation over the pieces of one LaTeX formula (0.9, FL3C), backed by
  * `lern_core::formel::formel_teilstuecke` and FS2 German spoken text.
  *
- * When `aktiv={false}` (controlled idle state), it renders only the plain KaTeX formula with zero
- * IPC calls and zero extra markup. In uncontrolled mode (`aktiv` omitted), a subtle hover/focus
- * trigger opens the navigation in place without altering the idle layout.
+ * Expects the caller's already rendered KaTeX `html` for the idle state so formulas are only set
+ * once and zero IPC calls happen until the user opens the navigation via "Teile" or double-click.
  */
 export function FormelNavigation({
-  quelle,
-  vertrauen = "keins",
-  aktiv,
-  onSchliessen,
+  tex,
+  html,
+  vertrauen,
 }: {
-  quelle: string;
-  vertrauen?: Vertrauen;
-  aktiv?: boolean;
-  onSchliessen?: () => void;
+  tex: string;
+  html: string;
+  vertrauen: Vertrauen;
 }) {
-  const kontrolliert = aktiv !== undefined;
   const [offen, setOffen] = useState(false);
-  const istAktiv = kontrolliert ? aktiv : offen;
   const [geladen, setGeladen] = useState<GeladeneTeile>(LEER);
   const [aktuell, setAktuell] = useState(-1);
   const navRef = useRef<HTMLDivElement>(null);
   const oeffnenRef = useRef<HTMLButtonElement>(null);
   const fokusZurueckRef = useRef(false);
 
-  const tex = innen(quelle) ?? quelle.trim();
-  const ruheHtml = useMemo(() => (tex ? teilHtml(tex, vertrauen) : null), [tex, vertrauen]);
-
   useEffect(() => {
-    if (!istAktiv) {
+    if (!offen) {
       setGeladen(LEER);
       setAktuell(-1);
       if (fokusZurueckRef.current) {
@@ -66,18 +66,13 @@ export function FormelNavigation({
       }
       return;
     }
-    if (!tex) {
-      setGeladen({ tex, teile: [], fehler: false });
-      setAktuell(-1);
-      return;
-    }
     let abgebrochen = false;
-    void formelTeilstuecke(tex)
+    void invoke<FormelTeil[]>("formel_teilstuecke", { latex: tex })
       .then((teile) => {
         if (abgebrochen) return;
         const liste = Array.isArray(teile) ? teile : [];
         setGeladen({ tex, teile: liste, fehler: false });
-        setAktuell(startTeilIndex(liste));
+        setAktuell(liste.length > 0 ? (liste[0].hinein ?? 0) : -1);
       })
       .catch(() => {
         if (abgebrochen) return;
@@ -87,30 +82,22 @@ export function FormelNavigation({
     return () => {
       abgebrochen = true;
     };
-  }, [istAktiv, tex]);
+  }, [offen, tex]);
 
   useEffect(() => {
-    if (istAktiv && geladen.tex === tex && geladen.teile.length > 0) {
+    if (offen && geladen.tex === tex && geladen.teile.length > 0) {
       navRef.current?.focus();
     }
-  }, [istAktiv, geladen.tex, geladen.teile.length, tex]);
+  }, [offen, geladen.tex, geladen.teile.length, tex]);
 
   function schliesse() {
-    if (!kontrolliert) {
-      fokusZurueckRef.current = true;
-      setOffen(false);
-    }
-    onSchliessen?.();
+    fokusZurueckRef.current = true;
+    setOffen(false);
   }
 
-  function ruheKnoten() {
-    if (!tex) return null;
-    if (ruheHtml === null) return <span className="brett-formel-kaputt">Diese Formel lässt sich nicht setzen.</span>;
-    return <span dangerouslySetInnerHTML={{ __html: ruheHtml }} />;
-  }
+  const ruheKnoten = <span dangerouslySetInnerHTML={{ __html: html }} />;
 
-  if (!istAktiv) {
-    if (kontrolliert) return ruheKnoten();
+  if (!offen) {
     return (
       <span
         className="formel-nav-anker"
@@ -119,7 +106,7 @@ export function FormelNavigation({
           setOffen(true);
         }}
       >
-        {ruheKnoten()}
+        {ruheKnoten}
         <button
           ref={oeffnenRef}
           type="button"
@@ -138,7 +125,7 @@ export function FormelNavigation({
   }
 
   if (geladen.tex !== tex) {
-    return ruheKnoten();
+    return ruheKnoten;
   }
   const teile = geladen.teile;
   const teil = aktuell >= 0 && aktuell < teile.length ? teile[aktuell] : null;
@@ -159,27 +146,25 @@ export function FormelNavigation({
           }
         }}
       >
-        {ruheKnoten()}
+        {ruheKnoten}
         <div className="formel-nav-leiste">
           <span className="formel-nav-lesart" role="status">
             Keine Teilausdrücke verfügbar.
           </span>
-          {(onSchliessen || !kontrolliert) && (
-            <button type="button" aria-label="Teilnavigation schließen" onClick={schliesse}>
-              Schließen
-            </button>
-          )}
+          <button type="button" aria-label="Teilnavigation schließen" onClick={schliesse}>
+            Schließen
+          </button>
         </div>
       </div>
     );
   }
 
-  const geschwister = geschwisterIndizes(teile, aktuell);
+  const geschwister = geschwisterKette(teile, aktuell);
   const posNr = Math.max(1, geschwister.indexOf(aktuell) + 1);
-  const vorher = vorigerTeil(teile, aktuell);
-  const naechster = naechsterTeil(teile, aktuell);
-  const tiefer = hineinTeil(teile, aktuell);
-  const hoeher = hinausTeil(teile, aktuell);
+  const vorher = teil.vor;
+  const naechster = teil.nach;
+  const tiefer = teil.hinein;
+  const hoeher = teil.hinaus;
   const zeigeEbenen = teile.length > 1;
   const lesartText = teil.sprechtext || "Keine Vorlese-Lesart";
 
@@ -224,7 +209,7 @@ export function FormelNavigation({
         {geschwister.map((idx) => {
           const eintrag = teile[idx];
           const istDieser = idx === aktuell;
-          const html = teilHtml(eintrag.latex, vertrauen);
+          const teilGesetzt = teilHtml(eintrag.latex, vertrauen);
           return (
             <button
               key={eintrag.id}
@@ -234,7 +219,7 @@ export function FormelNavigation({
               aria-label={eintrag.sprechtext || eintrag.latex}
               onClick={() => setAktuell(idx)}
             >
-              {html === null ? <span>{eintrag.latex}</span> : <span dangerouslySetInnerHTML={{ __html: html }} />}
+              {teilGesetzt === null ? <span>{eintrag.latex}</span> : <span dangerouslySetInnerHTML={{ __html: teilGesetzt }} />}
             </button>
           );
         })}
@@ -279,11 +264,9 @@ export function FormelNavigation({
             </button>
           </>
         )}
-        {(onSchliessen || !kontrolliert) && (
-          <button type="button" aria-label="Teilnavigation schließen" onClick={schliesse}>
-            Schließen
-          </button>
-        )}
+        <button type="button" aria-label="Teilnavigation schließen" onClick={schliesse}>
+          Schließen
+        </button>
       </div>
     </div>
   );

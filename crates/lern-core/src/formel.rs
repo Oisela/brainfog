@@ -14,12 +14,19 @@ const MAX_TIEFE: usize = 32;
 
 /// One navigable piece of a LaTeX formula.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "FormelTeil.ts"))]
 pub struct FormelTeil {
     pub id: String,
     pub latex: String,
     /// German spoken text from FS2, or empty if this piece cannot be read aloud.
     pub sprechtext: String,
     pub tiefe: usize,
+    /// Neighbor indices filled by [`formel_teilstuecke`] so callers do not recompute navigation.
+    pub vor: Option<usize>,
+    pub nach: Option<usize>,
+    pub hinein: Option<usize>,
+    pub hinaus: Option<usize>,
 }
 
 struct Knoten {
@@ -36,6 +43,12 @@ pub fn formel_teilstuecke(latex: &str) -> Vec<FormelTeil> {
     let baum = parse_ausdruck(kern, 0);
     let mut aus = Vec::new();
     flachklopfen(&baum, "0", 0, &mut aus);
+    for i in 0..aus.len() {
+        aus[i].vor = voriger_teil(&aus, i);
+        aus[i].nach = naechster_teil(&aus, i);
+        aus[i].hinein = hinein(&aus, i);
+        aus[i].hinaus = hinaus(&aus, i);
+    }
     aus
 }
 
@@ -119,6 +132,10 @@ fn flachklopfen(k: &Knoten, id: &str, tiefe: usize, aus: &mut Vec<FormelTeil>) {
         latex: k.latex.clone(),
         sprechtext,
         tiefe,
+        vor: None,
+        nach: None,
+        hinein: None,
+        hinaus: None,
     });
     for (idx, kind) in k.kinder.iter().enumerate() {
         let kind_id = format!("{id}.{idx}");
@@ -1025,5 +1042,14 @@ mod tests {
         let inner_body = hinein(&klammern, inner_group).expect("b + c");
         assert_eq!(klammern[inner_body].latex, "b + c");
         assert_eq!(hinaus(&klammern, inner_body), Some(inner_group));
+
+        for teile in [&eq, &klammern] {
+            for (i, teil) in teile.iter().enumerate() {
+                assert_eq!(teil.vor, voriger_teil(teile, i));
+                assert_eq!(teil.nach, naechster_teil(teile, i));
+                assert_eq!(teil.hinein, hinein(teile, i));
+                assert_eq!(teil.hinaus, hinaus(teile, i));
+            }
+        }
     }
 }

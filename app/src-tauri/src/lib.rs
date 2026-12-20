@@ -2544,7 +2544,6 @@ pub fn run() {
             lesespur::geschaetzte_dauer_ms,
             lesespur::lesespur_berechnen,
             formel::formel_teilstuecke,
-            formel::formel_sprechtext,
             live::stimmen_liste,
             meine_feedbacks::feedback_liste,
             meine_feedbacks::feedback_bilder_sync_an,
