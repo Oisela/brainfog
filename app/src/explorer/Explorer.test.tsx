@@ -1002,10 +1002,12 @@ describe("Explorer", () => {
 
     await render(a);
     await klick(knopf("T3"));
+    await klick(knopf("Blatt 5.pdf"));
     const m = await rechtsklick("Blatt 5.pdf");
     const buch = [...m.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Buch"))!;
     await klick(buch);
     expect(knopf("Blatt 5.pdf").querySelector("[data-art=buch]")?.getAttribute("aria-label")).toBe("Buch");
+    expect(JSON.parse(sessionStorage.getItem("lern.explorer")!).offen.datei.art).toBe("buch");
 
     await act(async () => {
       scheitern(new Error("Speichern fehlgeschlagen"));
@@ -1013,6 +1015,7 @@ describe("Explorer", () => {
     });
     expect(knopf("Blatt 5.pdf").querySelector("[data-art=skript]")?.getAttribute("aria-label")).toBe("Skript");
     expect(knopf("Blatt 5.pdf").title).toBe("Blatt 5.pdf · Skript");
+    expect(JSON.parse(sessionStorage.getItem("lern.explorer")!).offen.datei.art).toBe("skript");
     expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("Speichern fehlgeschlagen");
   });
 
@@ -1062,6 +1065,193 @@ describe("Explorer", () => {
       await Promise.resolve();
     });
     expect(knopf("Blatt 5.pdf").querySelector("[data-art=notiz]")?.getAttribute("aria-label")).toBe("Notiz");
+  });
+
+  it("rolls back to the last confirmed kind when both overlapping requests fail (first then second)", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = b.dateien.map((d) => (d.pfad === "T3/Blatt 5.pdf" ? { ...d, art: "skript", cortex: "T3" } : d));
+    a.baum.mockResolvedValue(b);
+    let scheiternErster!: (e: Error) => void;
+    let scheiternZweiter!: (e: Error) => void;
+    a.einordnen
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => (scheiternErster = reject)))
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => (scheiternZweiter = reject)));
+
+    await render(a);
+    await klick(knopf("T3"));
+    a.baum.mockRejectedValue(new Error("baum weg"));
+    const m1 = await rechtsklick("Blatt 5.pdf");
+    await klick([...m1.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Buch"))!);
+    const m2 = await rechtsklick("Blatt 5.pdf");
+    await klick([...m2.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Notiz"))!);
+
+    await act(async () => {
+      scheiternErster(new Error("erster Fehler"));
+      await Promise.resolve();
+    });
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=notiz]")?.getAttribute("aria-label")).toBe("Notiz");
+
+    await act(async () => {
+      scheiternZweiter(new Error("zweiter Fehler"));
+      await Promise.resolve();
+    });
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=skript]")?.getAttribute("aria-label")).toBe("Skript");
+    expect(knopf("Blatt 5.pdf").title).toBe("Blatt 5.pdf · Skript");
+    expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("zweiter Fehler");
+  });
+
+  it("rolls back to the last confirmed kind when the newer overlapping request fails first", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = b.dateien.map((d) => (d.pfad === "T3/Blatt 5.pdf" ? { ...d, art: "skript", cortex: "T3" } : d));
+    a.baum.mockResolvedValue(b);
+    let scheiternErster!: (e: Error) => void;
+    let scheiternZweiter!: (e: Error) => void;
+    a.einordnen
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => (scheiternErster = reject)))
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => (scheiternZweiter = reject)));
+
+    await render(a);
+    await klick(knopf("T3"));
+    a.baum.mockRejectedValue(new Error("baum weg"));
+    const m1 = await rechtsklick("Blatt 5.pdf");
+    await klick([...m1.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Buch"))!);
+    const m2 = await rechtsklick("Blatt 5.pdf");
+    await klick([...m2.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Notiz"))!);
+
+    await act(async () => {
+      scheiternZweiter(new Error("zweiter Fehler"));
+      await Promise.resolve();
+    });
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=skript]")?.getAttribute("aria-label")).toBe("Skript");
+
+    await act(async () => {
+      scheiternErster(new Error("erster Fehler"));
+      await Promise.resolve();
+    });
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=skript]")?.getAttribute("aria-label")).toBe("Skript");
+  });
+
+  it("rolls back to the newly confirmed kind when an earlier overlapping request succeeded", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = b.dateien.map((d) => (d.pfad === "T3/Blatt 5.pdf" ? { ...d, art: "skript", cortex: "T3" } : d));
+    a.baum.mockResolvedValue(b);
+    let fertigErster!: () => void;
+    let scheiternZweiter!: (e: Error) => void;
+    a.einordnen
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (fertigErster = resolve)))
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => (scheiternZweiter = reject)));
+
+    await render(a);
+    await klick(knopf("T3"));
+    a.baum.mockRejectedValue(new Error("baum weg"));
+    const m1 = await rechtsklick("Blatt 5.pdf");
+    await klick([...m1.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Buch"))!);
+    const m2 = await rechtsklick("Blatt 5.pdf");
+    await klick([...m2.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Notiz"))!);
+
+    await act(async () => {
+      fertigErster();
+      await Promise.resolve();
+    });
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=notiz]")?.getAttribute("aria-label")).toBe("Notiz");
+
+    await act(async () => {
+      scheiternZweiter(new Error("zweiter Fehler"));
+      await Promise.resolve();
+    });
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=buch]")?.getAttribute("aria-label")).toBe("Buch");
+  });
+
+  it("shows the confirmed earlier kind if the newer request failed first and background refresh fails", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = b.dateien.map((d) => (d.pfad === "T3/Blatt 5.pdf" ? { ...d, art: "skript", cortex: "T3" } : d));
+    a.baum.mockResolvedValue(b);
+    let fertigErster!: () => void;
+    let scheiternZweiter!: (e: Error) => void;
+    a.einordnen
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (fertigErster = resolve)))
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => (scheiternZweiter = reject)));
+
+    await render(a);
+    await klick(knopf("T3"));
+    a.baum.mockRejectedValue(new Error("baum weg"));
+    const m1 = await rechtsklick("Blatt 5.pdf");
+    await klick([...m1.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Buch"))!);
+    const m2 = await rechtsklick("Blatt 5.pdf");
+    await klick([...m2.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Notiz"))!);
+
+    await act(async () => {
+      scheiternZweiter(new Error("zweiter Fehler"));
+      await Promise.resolve();
+    });
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=skript]")?.getAttribute("aria-label")).toBe("Skript");
+
+    await act(async () => {
+      fertigErster();
+      await Promise.resolve();
+    });
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=buch]")?.getAttribute("aria-label")).toBe("Buch");
+  });
+
+  it("reconciles all affected vaults when overlapping kind changes span multiple vaults", async () => {
+    const a = api();
+    a.vaults.mockResolvedValue([
+      { id: "a", name: "Vault-A", pfad: "/a" },
+      { id: "b", name: "Vault-B", pfad: "/b" },
+    ]);
+    const baeumeDaten: Record<string, Baum> = {
+      a: { dateien: [{ kennung: "id-a", pfad: "A.pdf", art: "skript", cortex: null, herkunft: null, da: true }], ordner: [], cortex: [], verschieben: [] },
+      b: { dateien: [{ kennung: "id-b", pfad: "B.pdf", art: "skript", cortex: null, herkunft: null, da: true }], ordner: [], cortex: [], verschieben: [] },
+    };
+    a.baum.mockImplementation(async (vault?: string): Promise<Baum> => baeumeDaten[vault ?? "a"]);
+    let fertigA!: () => void;
+    let fertigB!: () => void;
+    a.einordnen
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            fertigA = () => {
+              // Backend reports a different final state for vault A to prove it is reconciled.
+              baeumeDaten.a = { ...baeumeDaten.a, dateien: [{ ...baeumeDaten.a.dateien[0], art: "uebungsblatt" }] };
+              resolve();
+            };
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            fertigB = () => {
+              baeumeDaten.b = { ...baeumeDaten.b, dateien: [{ ...baeumeDaten.b.dateien[0], art: "notiz" }] };
+              resolve();
+            };
+          }),
+      );
+
+    await render(a);
+    const baumVorher = a.baum.mock.calls.length;
+    const mA = await rechtsklick("A.pdf");
+    await klick([...mA.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Buch"))!);
+    const mB = await rechtsklick("B.pdf");
+    await klick([...mB.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Notiz"))!);
+
+    await act(async () => {
+      fertigA();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+    expect(a.baum.mock.calls.length).toBe(baumVorher);
+
+    await act(async () => {
+      fertigB();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    const nachherAufrufe = (a.baum.mock.calls as unknown as [string][]).slice(baumVorher).map((c) => c[0]);
+    expect(nachherAufrufe).toEqual(expect.arrayContaining(["a", "b"]));
+    expect(knopf("A.pdf").querySelector("[data-art=uebungsblatt]")?.getAttribute("aria-label")).toBe("Übung");
+    expect(knopf("B.pdf").querySelector("[data-art=notiz]")?.getAttribute("aria-label")).toBe("Notiz");
   });
 
   it("names a file with its kind and origin in the tooltip, as long names are cut", async () => {

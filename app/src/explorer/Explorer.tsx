@@ -289,8 +289,20 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   }, [offen]);
 
   const ladeNr = useRef(0);
-  const artAenderungNr = useRef(new Map<string, number>());
+  const artStatus = useRef(
+    new Map<
+      string,
+      {
+        neuesteNr: number;
+        angezeigtNr: number;
+        offen: number;
+        bestaetigtNr: number;
+        bestaetigt: { art: string | null; cortex: string | null };
+      }
+    >(),
+  );
   const offeneEinordnungen = useRef(0);
+  const offeneVaults = useRef(new Set<string>());
   const lebt = useRef(true);
 
   useEffect(() => {
@@ -669,25 +681,60 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   function ordneEin(vault: string, d: Datei, art: string, cortex: string | null) {
     if (art === d.art) return;
     const key = schluessel({ vault, pfad: d.kennung });
-    const vorher = { art: d.art, cortex: d.cortex };
-    const nr = (artAenderungNr.current.get(key) ?? 0) + 1;
-    artAenderungNr.current.set(key, nr);
+    const bestehend = artStatus.current.get(key);
+    const status = bestehend ?? {
+      neuesteNr: 0,
+      angezeigtNr: 0,
+      offen: 0,
+      bestaetigtNr: 0,
+      bestaetigt: { art: d.art, cortex: d.cortex },
+    };
+    if (!bestehend) artStatus.current.set(key, status);
+    const nr = ++status.neuesteNr;
+    status.angezeigtNr = nr;
+    status.offen += 1;
     offeneEinordnungen.current += 1;
+    offeneVaults.current.add(vault);
     setAnzeigeFehler(null);
     setzeDateiArt(vault, d.kennung, art, cortex);
     void api
       .einordnen(vault, d.kennung, art, cortex)
-      .catch((e) => {
-        if (!lebt.current) return;
-        setAnzeigeFehler(String(e));
-        if (artAenderungNr.current.get(key) === nr) {
-          setzeDateiArt(vault, d.kennung, vorher.art, vorher.cortex);
-        }
-      })
+      .then(
+        () => {
+          if (nr > status.bestaetigtNr) {
+            status.bestaetigtNr = nr;
+            status.bestaetigt = { art, cortex };
+            if (lebt.current && status.angezeigtNr < nr) {
+              status.angezeigtNr = nr;
+              setzeDateiArt(vault, d.kennung, art, cortex);
+            }
+          }
+        },
+        (e) => {
+          if (!lebt.current) return;
+          setAnzeigeFehler(String(e));
+          if (status.angezeigtNr === nr) {
+            status.angezeigtNr = status.bestaetigtNr;
+            setzeDateiArt(vault, d.kennung, status.bestaetigt.art, status.bestaetigt.cortex);
+          }
+        },
+      )
       .finally(() => {
+        status.offen -= 1;
+        if (status.offen === 0) {
+          artStatus.current.delete(key);
+        }
         offeneEinordnungen.current -= 1;
-        if (lebt.current && offeneEinordnungen.current === 0) {
-          void aktualisiereVault(vault);
+        if (offeneEinordnungen.current === 0) {
+          const vaultsZumAbgleich = [...offeneVaults.current];
+          offeneVaults.current.clear();
+          if (lebt.current) {
+            if (vaultsZumAbgleich.length === 1) {
+              void aktualisiereVault(vaultsZumAbgleich[0]);
+            } else if (vaultsZumAbgleich.length > 1) {
+              void laden(true);
+            }
+          }
         }
       });
   }
