@@ -232,16 +232,29 @@ describe("NeuPopup", () => {
     });
   }
 
+  it("mounts the dialog via portal directly under document.body outside the view container", async () => {
+    localStorage.setItem(GESEHEN_KEY, "0.8.46");
+    await zeige();
+
+    expect(box.querySelector(".neu-popup")).toBeNull();
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+
+    const dialog = document.body.querySelector<HTMLElement>(".neu-popup");
+    expect(dialog).not.toBeNull();
+    expect(box.contains(dialog)).toBe(false);
+    expect(dialog?.closest(".dialog-schleier")?.parentElement).toBe(document.body);
+  });
+
   it("shows the update popup on first start after update with features separated from bugs", async () => {
     localStorage.setItem(GESEHEN_KEY, "0.8.46");
     await zeige();
 
-    const dialog = box.querySelector('[role="dialog"]');
+    const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain("Neu in v0.8.47");
 
-    const features = box.querySelector('[data-testid="neu-popup-features"]');
-    const bugs = box.querySelector('[data-testid="neu-popup-bugs"]');
+    const features = document.body.querySelector('[data-testid="neu-popup-features"]');
+    const bugs = document.body.querySelector('[data-testid="neu-popup-bugs"]');
     expect(features?.textContent).toContain("Update-Vorschau");
     expect(features?.textContent).toContain("Animierte Demo");
     expect(features?.textContent).not.toContain("Fokus nach Dialog-Schließen");
@@ -257,12 +270,12 @@ describe("NeuPopup", () => {
   it("does not show again on second start with the same version", async () => {
     localStorage.setItem(GESEHEN_KEY, "0.8.47");
     await zeige();
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("suppresses the popup on fresh install without prior version and remembers it for the next update", async () => {
     await zeige();
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
 
     // Simulate a subsequent update to 0.8.48.
@@ -270,7 +283,7 @@ describe("NeuPopup", () => {
     root = createRoot(box);
     app.version = "0.8.48";
     await zeige();
-    const dialog = box.querySelector('[role="dialog"]');
+    const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain("Neu in v0.8.48");
   });
@@ -278,25 +291,25 @@ describe("NeuPopup", () => {
   it("closes cleanly via Schließen button and stores the seen version", async () => {
     localStorage.setItem(GESEHEN_KEY, "0.8.46");
     await zeige();
-    expect(box.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
 
-    const knopf = box.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!;
+    const knopf = document.body.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!;
     await act(async () => knopf.click());
 
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
   });
 
   it("closes cleanly via Escape and stores the seen version", async () => {
     localStorage.setItem(GESEHEN_KEY, "0.8.46");
     await zeige();
-    expect(box.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
 
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
   });
 
@@ -306,17 +319,19 @@ describe("NeuPopup", () => {
     const abbestellen = hoereFeedbackAnfragen((a) => anfragen.push(a));
     await zeige();
 
-    const fb = box.querySelector<HTMLButtonElement>('button[aria-label="Feedback zu: Update-Vorschau"]')!;
+    const fb = document.body.querySelector<HTMLButtonElement>('button[aria-label="Feedback zu: Update-Vorschau"]')!;
     await act(async () => fb.click());
     expect(anfragen).toHaveLength(1);
     expect(anfragen[0].neuerung).toBe("feature-mit-art");
 
-    const probier = box.querySelector<HTMLButtonElement>('button[aria-label="Probier das: Update-Vorschau"]')!;
+    const probier = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Probier das: Update-Vorschau"]',
+    )!;
     expect(probier.textContent).toBe("Probier das");
     await act(async () => probier.click());
 
     expect(geheZu).toHaveBeenCalledWith("einstellungen");
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
     abbestellen();
   });
@@ -327,45 +342,47 @@ describe("NeuPopup", () => {
     await zeige();
 
     // Static PNG still shows, animated GIF is paused behind a button.
-    expect(box.querySelector('img[src="/neu/vorschau.png"]')).not.toBeNull();
-    expect(box.querySelector('img[src="/neu/demo.gif"]')).toBeNull();
-    const platzhalter = box.querySelector<HTMLButtonElement>('[data-testid="neu-medien-platzhalter-feature-legacy-gif"]');
+    expect(document.body.querySelector('img[src="/neu/vorschau.png"]')).not.toBeNull();
+    expect(document.body.querySelector('img[src="/neu/demo.gif"]')).toBeNull();
+    const platzhalter = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="neu-medien-platzhalter-feature-legacy-gif"]',
+    );
     expect(platzhalter).not.toBeNull();
 
     await act(async () => platzhalter!.click());
-    expect(box.querySelector('img[src="/neu/demo.gif"]')).not.toBeNull();
+    expect(document.body.querySelector('img[src="/neu/demo.gif"]')).not.toBeNull();
   });
 
   it("does not overlay focus mode while gesperrt is true", async () => {
     await zeige({ gesperrt: true });
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(localStorage.getItem(GESEHEN_KEY)).toBeNull();
   });
 
   it("records the baseline silently on erststart even when lern.letzterVault is already set", async () => {
     localStorage.setItem("lern.letzterVault", "/vault");
     await zeige({ erststart: true });
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
 
     // Second start on the same version stays silent despite lern.letzterVault.
     act(() => root.unmount());
     root = createRoot(box);
     await zeige();
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
 
     // A later update still triggers the popup.
     act(() => root.unmount());
     root = createRoot(box);
     app.version = "0.8.48";
     await zeige();
-    expect(box.querySelector('[role="dialog"]')?.textContent).toContain("Neu in v0.8.48");
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain("Neu in v0.8.48");
   });
 
   it("preserves an existing pre-update marker during erststart without writing a baseline", async () => {
     localStorage.setItem(VOR_UPDATE_KEY, "0.8.46");
     await zeige({ erststart: true });
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(localStorage.getItem(VOR_UPDATE_KEY)).toBe("0.8.46");
     expect(localStorage.getItem(GESEHEN_KEY)).toBeNull();
   });
@@ -374,11 +391,13 @@ describe("NeuPopup", () => {
     localStorage.setItem("lern.letzterVault", "/vault");
     await zeige();
 
-    const dialog = box.querySelector('[role="dialog"]');
+    const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain("Neu in v0.8.47");
 
-    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click());
+    await act(async () =>
+      document.body.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click(),
+    );
     expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
   });
 
@@ -386,11 +405,13 @@ describe("NeuPopup", () => {
     localStorage.setItem(VOR_UPDATE_KEY, "0.8.46");
     await zeige();
 
-    const dialog = box.querySelector('[role="dialog"]');
+    const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain("Neu in v0.8.47");
 
-    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click());
+    await act(async () =>
+      document.body.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click(),
+    );
     expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
     expect(localStorage.getItem(VOR_UPDATE_KEY)).toBeNull();
   });
@@ -399,7 +420,7 @@ describe("NeuPopup", () => {
     localStorage.setItem(VOR_UPDATE_KEY, "0.8.47");
     await zeige();
 
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(localStorage.getItem(VOR_UPDATE_KEY)).toBeNull();
   });
 
@@ -411,30 +432,32 @@ describe("NeuPopup", () => {
     const abbestellen = hoereFeedbackAnfragen((a) => anfragen.push(a));
     await zeige({ daten: SPRUNG_DATEN });
 
-    const dialog = box.querySelector('[role="dialog"]');
+    const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.51 – v0.8.52");
 
-    const featureIds = [...box.querySelectorAll('[data-testid="neu-popup-features"] li')].map((el) =>
+    const featureIds = [...document.body.querySelectorAll('[data-testid="neu-popup-features"] li')].map((el) =>
       el.getAttribute("data-id"),
     );
     expect(featureIds).toEqual(["feat-0852", "dup-id", "feat-0851"]);
-    const bugIds = [...box.querySelectorAll('[data-testid="neu-popup-bugs"] li')].map((el) =>
+    const bugIds = [...document.body.querySelectorAll('[data-testid="neu-popup-bugs"] li')].map((el) =>
       el.getAttribute("data-id"),
     );
     expect(bugIds).toEqual(["bug-0852", "bug-0851"]);
 
-    expect(box.querySelector('[data-testid="neu-popup-version-feat-0852"]')?.textContent).toBe("v0.8.52");
-    expect(box.querySelector('[data-testid="neu-popup-version-feat-0851"]')?.textContent).toBe("v0.8.51");
-    expect(box.querySelector('[data-testid="neu-popup-version-bug-0852"]')?.textContent).toBe("v0.8.52");
-    expect(box.querySelector('[data-testid="neu-popup-version-bug-0851"]')?.textContent).toBe("v0.8.51");
+    expect(document.body.querySelector('[data-testid="neu-popup-version-feat-0852"]')?.textContent).toBe("v0.8.52");
+    expect(document.body.querySelector('[data-testid="neu-popup-version-feat-0851"]')?.textContent).toBe("v0.8.51");
+    expect(document.body.querySelector('[data-testid="neu-popup-version-bug-0852"]')?.textContent).toBe("v0.8.52");
+    expect(document.body.querySelector('[data-testid="neu-popup-version-bug-0851"]')?.textContent).toBe("v0.8.51");
 
     await act(async () => {
-      box.querySelector<HTMLButtonElement>('button[aria-label="Feedback zu: Feature 51"]')!.click();
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="Feedback zu: Feature 51"]')!.click();
     });
     expect(anfragen[0].markierung?.zitat).toContain("Neu in v0.8.51: Feature 51");
 
-    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click());
+    await act(async () =>
+      document.body.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click(),
+    );
     expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.53");
     expect(localStorage.getItem(VOR_UPDATE_KEY)).toBeNull();
     abbestellen();
@@ -444,25 +467,27 @@ describe("NeuPopup", () => {
     app.version = "0.8.53";
     localStorage.setItem(GESEHEN_KEY, "0.8.53");
     await zeige({ daten: SPRUNG_DATEN });
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
 
     await act(async () => fordereNeuPopupAn());
-    const dialog = box.querySelector('[role="dialog"]');
+    const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.50 – v0.8.52");
 
-    const featureIds = [...box.querySelectorAll('[data-testid="neu-popup-features"] li')].map((el) =>
+    const featureIds = [...document.body.querySelectorAll('[data-testid="neu-popup-features"] li')].map((el) =>
       el.getAttribute("data-id"),
     );
     expect(featureIds).toEqual(["feat-0852", "dup-id", "feat-0851", "alt-0850"]);
-    const bugIds = [...box.querySelectorAll('[data-testid="neu-popup-bugs"] li')].map((el) =>
+    const bugIds = [...document.body.querySelectorAll('[data-testid="neu-popup-bugs"] li')].map((el) =>
       el.getAttribute("data-id"),
     );
     expect(bugIds).toEqual(["bug-0852", "bug-0851"]);
-    expect(box.querySelector('[data-testid="neu-popup-version-alt-0850"]')?.textContent).toBe("v0.8.50");
+    expect(document.body.querySelector('[data-testid="neu-popup-version-alt-0850"]')?.textContent).toBe("v0.8.50");
 
-    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click());
-    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    await act(async () =>
+      document.body.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click(),
+    );
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.53");
   });
 
@@ -473,12 +498,14 @@ describe("NeuPopup", () => {
     await zeige({ daten: SPRUNG_DATEN });
 
     await act(async () => fordereNeuPopupAn());
-    expect(box.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.50 – v0.8.52");
+    expect(document.body.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.50 – v0.8.52");
 
-    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click());
+    await act(async () =>
+      document.body.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click(),
+    );
     expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.50");
     expect(localStorage.getItem(VOR_UPDATE_KEY)).toBe("0.8.51");
     // The pending automatic update popup stays active until dismissed itself.
-    expect(box.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.51 – v0.8.52");
+    expect(document.body.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.51 – v0.8.52");
   });
 });

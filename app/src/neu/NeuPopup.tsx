@@ -176,6 +176,7 @@ export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEI
       aria-labelledby={titelId}
       onSchliessen={schliesse}
       data-testid="neu-popup"
+      portal
     >
       <header className="neu-popup-kopf">
         <h2 id={titelId} className="neu-popup-titel">
