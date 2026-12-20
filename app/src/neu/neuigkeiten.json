@@ -1,4 +1,146 @@
 {
+  "0.8.54": [
+    {
+      "id": "gehirn-3d-live-0854",
+      "titel": "3D-Volumen-Gehirn mit echten Vault- und Cortex-Daten",
+      "satz": "Die Gehirn-Ansicht startet jetzt direkt im 3D-Gehirn mit deinen echten Themen, Regionen (G1–G4, G6), Lernregeln, Profil- und Chronik-Daten aus Vault und Cortex — inklusive Fach-, Notiz- und Lektions-Sprüngen, leerem Vault-Zustand sowie 1-Klick-Undo im Inspektor.",
+      "ziel": "gehirn",
+      "probier": "Öffne die Ansicht Gehirn und wähle im 3D-Gehirn ein Thema, eine Region oder einen Chronik-Eintrag aus."
+    },
+    {
+      "id": "neu-popup-version-0854",
+      "titel": "Was-ist-neu-Popup nach Updates & Versionsklick in der Kopfzeile",
+      "satz": "Nach einem Update (auch über übersprungene Zwischenversionen hinweg) zeigt das Was-ist-neu-Popup alle neuen Releases gesammelt an, und ein Klick auf die Versionsnummer oben in der Kopfzeile öffnet jederzeit die gesamte Historie; dank Portal unter document.body, Compositor-Isolation und auf Linux begrenztem Scrollbar-Schutz bleibt das Popup auch über Home und der Start-Animation sauber lesbar.",
+      "ziel": "einstellungen/ueber",
+      "probier": "Klicke oben in der Kopfzeile auf die Versionsnummer, um alle Releases im Was-ist-neu-Popup durchzugehen."
+    },
+    {
+      "id": "formel-teilnavigation-0854",
+      "titel": "Fokussierbare Formel-Teilnavigation per Tastatur",
+      "satz": "Über den „Teile“-Knopf kannst du Formeln Schritt für Schritt nach links, rechts, hinein und hinaus per Tastatur ansteuern und hervorheben — inklusive passender Vorlese-Lesart in aria-live; im Ruhezustand bleibt die Darstellung unverändert.",
+      "ziel": "tutor",
+      "probier": "Klicke bei einer dargestellten Formel auf „Teile“ und navigiere mit der Tastatur durch die Teilausdrücke."
+    },
+    {
+      "id": "schrittpruefung-loesungsblatt-0854",
+      "titel": "Verbesserte Schrittprüfung & sauberes Formel-Parsing",
+      "satz": "Die deterministische Schrittprüfung für Lösungsblätter und Rechenfehler nutzt Einheitensystem und Operatoren aus deinem Fach-Cortex (Blatt-Symbole haben Vorrang, freie Unbekannte wie c bleiben unberührt und lösen bei Teilkontexten keinen Einheiten-Fehlalarm aus) und prüft Zahl*Einheit-Gemische getrennt in tutor_eval; griechische Indizes (auch Unicode), Komplex-Konjugation (^*) und Schreibweisen wie ^2_0 werden sauber verarbeitet statt als Syntaxfehler gewertet.",
+      "ziel": "tutor",
+      "probier": "Prüfe im Tutor einen Rechenschritt oder ein Lösungsblatt mit griechischen Indizes, ^2_0 oder Komplex-Konjugation."
+    },
+    {
+      "id": "kalibrierung-spiegel-0854",
+      "titel": "Kalibrierungs-Spiegel in der Wiederholen-Ansicht",
+      "satz": "Sobald genügend Daten aus Reviews, Sitzungen und abgegebenen Probeprüfungen im Vault vorliegen, zeigt die fertige und leere Wiederholen-Ansicht ruhig an, wie gut deine Selbsteinschätzung zur Trefferquote passt.",
+      "ziel": "wiederholen",
+      "probier": "Öffne Wiederholen nach dem Abarbeiten deiner fälligen Karten und achte auf die ruhige Kalibrierungs-Zeile."
+    },
+    {
+      "id": "pruefpunkte-notenvorschlag-0854",
+      "titel": "Abhakbare Prüfpunkte & Notenvorschlag auf Karten-Rückseiten",
+      "satz": "Bei Karten mit mindestens zwei Prüfpunkten kannst du auf der Rückseite jeden Punkt abhaken und erhältst einen ruhigen Notenvorschlag für die drei bestehenden Bewertungstasten — ganz ohne automatisches Absenden.",
+      "ziel": "wiederholen",
+      "probier": "Drehe in Wiederholen eine Karte mit mehreren Prüfpunkten um, hake sie ab und prüfe den Vorschlag an den Bewertungstasten."
+    },
+    {
+      "id": "skizze-bild-erkennen-0854",
+      "titel": "Skizzen- & Bild-Upload im Reiter „Erklären & Skizzieren“",
+      "satz": "Du kannst jetzt direkt im Reiter „Erklären & Skizzieren“ eine PNG-, JPEG- oder WebP-Skizze bis 2 MiB hochladen und per Handschrift-Erkennung übernehmen — inklusive Magic-Bytes-Typprüfung und sauberer Meldung bei Fehlern oder leerer Erkennung.",
+      "ziel": "tutor",
+      "probier": "Öffne im Feynman-Check den Reiter „Erklären & Skizzieren“ und klicke auf „Skizze / Bild erkennen“."
+    },
+    {
+      "id": "liveblick-fach-mindesthoehe-0854",
+      "titel": "Behoben: Live-Blick-Fach und Chat-Verlauf bei 800×720 erhalten",
+      "satz": "Ein langer Chat-Verlauf drückt das offene Live-Blick-Fach bei 800×720 nicht mehr zusammen, und die Kopfzeile behält je nach 1-/2- oder 3-zeiligem Umbruch ausreichend Mindesthöhe.",
+      "ziel": "tutor",
+      "probier": "Öffne bei schmalem Fenster (800×720) Live-Blick zusammen mit einem längeren Tutor-Chat."
+    },
+    {
+      "id": "kachel-leiste-zoom-0854",
+      "titel": "Behoben: Schwebende Kachel-Leiste nach Zoom bleibt sichtbar",
+      "satz": "Nach „Auf die Kachel zoomen“ wird die schwebende Aktionsleiste über der Kachel nicht mehr von der oberen Whiteboard-Werkzeugleiste verdeckt.",
+      "ziel": "tutor",
+      "probier": "Zoome auf dem Whiteboard auf eine Kachel und prüfe den Abstand der schwebenden Aktionsleiste zur Werkzeugleiste."
+    },
+    {
+      "id": "kontrollfrage-scroll-0854",
+      "titel": "Behoben: Folgefrage und Antwort bei offener Kontrollfrage sichtbar halten",
+      "satz": "Bei einer offenen Kontrollfrage in der Tutor-Seitenspalte bleibt die Box in der Höhe begrenzt und der Chat scrollt automatisch zu deiner Folgefrage und der Tutor-Antwort weiter, ohne beim bewussten Hochscrollen wegzuspringen.",
+      "ziel": "tutor",
+      "probier": "Stelle bei geöffneter Kontrollfrage eine Rückfrage im Tutor und beobachte den Verlauf."
+    },
+    {
+      "id": "einstellungen-reiter-klein-0854",
+      "titel": "Behoben: Einstellungen-Reiterleiste bei 800×720 in DE und EN sauber ausgerichtet",
+      "satz": "Bei schmalen Fenstern brechen alle Einstellungs-Reiter in Deutsch und Englisch gleichmäßig und unbeschnitten um, ohne vom linken Aufklapp-Knopf überlappt zu werden.",
+      "ziel": "einstellungen",
+      "probier": "Verkleinere das Fenster auf 800×720 und klappe in den Einstellungen die linke Leiste ein."
+    },
+    {
+      "id": "sync-dialog-layout-0854",
+      "titel": "Behoben: Dialog „Sync einrichten“ ohne Textüberlauf und größer auf Desktop",
+      "satz": "Der Einrichtungsdialog für Sync rendert per Portal ohne abgeschnittene oder überlaufende Zeilen und nutzt auf großen Fenstern eine großzügigere Breite und angenehmere Abstände.",
+      "ziel": "einstellungen/daten",
+      "probier": "Öffne Einstellungen › Dateien & Daten und starte den Dialog „Sync einrichten“."
+    },
+    {
+      "id": "wiederholen-schmal-umbruch-0854",
+      "titel": "Behoben: Wiederholen-Kopf und Bewertungstasten bei schmaler Spalte umbrechen",
+      "satz": "Bei 800×720 mit offener Tutor-Spalte brechen Kopfzeile und die drei Bewertungstasten in Wiederholen sauber um, sodass nichts abgeschnitten wird und keine waagrechte Scrollleiste entsteht.",
+      "ziel": "wiederholen",
+      "probier": "Öffne Wiederholen bei 800×720 neben der offenen Tutor-Seitenspalte."
+    },
+    {
+      "id": "vault-suchfragen-chat-0854",
+      "titel": "Behoben: Reine Vault-Suchfragen bleiben direkt im Chat",
+      "satz": "Fragen wie „Was gibt es in meinem Vault?“ werden direkt im Chat beantwortet statt versehentlich einen Hintergrundbau zu starten — echte Bau- und Erklär-Aufträge laufen weiter wie gewohnt.",
+      "ziel": "tutor",
+      "probier": "Frage den Tutor im freien Chat, welche Themen oder Unterlagen zu einem Begriff in deinem Vault liegen."
+    },
+    {
+      "id": "heute-zur-aufgabe-blatt-0854",
+      "titel": "Behoben: Geplantes Blatt beim Klick auf „Zur Aufgabe“ vorwählen",
+      "satz": "Ein Klick auf „Zur Aufgabe“ in der Lichterkette wählt im Übungsdialog jetzt zuverlässig das geplante Übungsblatt aus und verwechselt keine gleichnamigen Blätter aus anderen Fächern oder Folgefächern.",
+      "ziel": "heute",
+      "probier": "Klicke auf Home in der Lichterkette bei einer geplanten Übungsaufgabe auf „Zur Aufgabe“."
+    },
+    {
+      "id": "whiteboard-klein-pdf-0854",
+      "titel": "Behoben: Whiteboard bei 800×720 mit offenem PDF und Tutor bedienbar halten",
+      "satz": "Bei schmalem Fenster mit offener Tutor-Seitenspalte öffnet das PDF als begrenztes Überlagerungs-Fach, damit Whiteboard-Fläche, Titel, Zoom und Werkzeuge nutzbar bleiben.",
+      "ziel": "tutor",
+      "probier": "Öffne bei 800×720 ein Whiteboard samt PDF und geöffneter Tutor-Seitenspalte."
+    },
+    {
+      "id": "lichterkette-symbole-0854",
+      "titel": "Behoben: Symbole in der Lichterketten-Erklärung ergänzt",
+      "satz": "In der Legende „Was die Zeichen bedeuten“ werden jetzt auch die drei inneren Knoten-Symbole (Aufgaben, Buch und Kopieren) übersichtlich erklärt.",
+      "ziel": "heute",
+      "probier": "Öffne auf Home die Legende der Lichterkette unter der Wochen- oder Jahresplanung."
+    },
+    {
+      "id": "sync-knopf-zentriert-0854",
+      "titel": "Behoben: Punkt im schmalen Sync-Knopf der Kopfzeile zentriert",
+      "satz": "Der Status-Punkt sitzt im kompakten 24×24-Sync-Knopf der Kopfzeile jetzt sauber mittig statt linksbündig.",
+      "ziel": "heute",
+      "probier": "Achte oben rechts in der Kopfzeile auf die Position des Punkts im Sync-Knopf."
+    },
+    {
+      "id": "home-keine-vorauswahl-0854",
+      "titel": "Behoben: Kein automatisches Aufklappen des ersten Elements auf Home",
+      "satz": "Beim Öffnen von Home bleibt die Lichterkette zunächst ruhig geschlossen — die „hier weiter“-Markierung zeigt den Stand an, und die Detailkarte öffnet erst nach Klick oder Tastaturwahl.",
+      "ziel": "heute",
+      "probier": "Wechsle auf Home und prüfe, dass sich kein Lichterketten-Eintrag ungefragt öffnet."
+    },
+    {
+      "id": "obere-leiste-ruhiger-0854",
+      "titel": "Behoben: Obere Tutor-Leiste ruhiger als Text mit rahmenlosem Ausklapp-Symbol",
+      "satz": "Die Einträge in der oberen Tutor-Kopfzeile erscheinen jetzt ruhig als Text ohne Kästchen, und der Ein-/Ausklapp-Knopf nutzt ein kleineres, rahmenloses Symbol bei voller Klickfläche.",
+      "ziel": "tutor",
+      "probier": "Öffne die Tutor-Seitenspalte und achte auf die ruhigere Kopfzeile und das Ausklapp-Symbol."
+    }
+  ],
   "0.8.53": [
     {
       "id": "vorwissen-uebung-0853",
