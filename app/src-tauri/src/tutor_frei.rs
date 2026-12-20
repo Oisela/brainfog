@@ -121,6 +121,9 @@ pub struct FreiKontext {
     pub bezug: Option<String>,
     /// Active structured Tutor workspace location (Lektion column, Übung Lösungsblatt, or Whiteboard).
     pub struktur: Option<String>,
+    /// One-shot diagnostic steering signal for the next free tutor turn (D3). Set here, never by the window.
+    #[serde(skip)]
+    pub didaktik_signal: Option<String>,
     /// Whether the temporary Tafel at the top of the Tutor column is currently open or closed.
     pub tafel_offen: Option<bool>,
     /// Whether Vorlesen (voice/live mode) is currently active so the tutor places formulas on the Tafel.
@@ -1104,6 +1107,17 @@ fn kontext_text_mit(
             t.push_str(&format!("Struktur-Ansicht: {s}\n"));
         }
     }
+    if let Some(d) = &k.didaktik_signal {
+        let d: String = d
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_STIFT_ORT)
+            .collect();
+        let d = d.trim();
+        if !d.is_empty() {
+            t.push_str(&format!("Didaktik-Steuersignal (nächster Zug): {d}\n"));
+        }
+    }
     if let Some(offen) = k.tafel_offen {
         t.push_str(&format!(
             "Tafel (oben in der Tutor-Spalte rechts): {}\n",
@@ -1650,6 +1664,8 @@ pub struct FreiStand {
     pub verbindung: Option<String>,
     /// The running question can be ended (0.6, K3: on every connection).
     pub abbrechbar: bool,
+    /// Stable ID of the active free chat in the log (`None` before its first persisted exchange).
+    pub chat_id: Option<String>,
     /// Which model answered each exchange of `verlauf`, from the log (MA2), so every answer shows
     /// it again after a restart; none for one written before the log had it.
     pub meldungen: Vec<Option<Modellmeldung>>,
@@ -1685,15 +1701,17 @@ pub async fn tutor_frei_stand(
             FREI_MAX_TOKENS,
         ),
     };
-    let (verlauf, meldungen) = {
+    let (chat_id, verlauf, meldungen) = {
         let chat = tutor.frei.lock().unwrap_or_else(|e| e.into_inner());
         (
+            chat.id().map(|id| id.to_string()),
             austausch(chat.verlauf()),
             chat.verlauf().iter().map(|a| a.meldung.clone()).collect(),
         )
     };
     panel.verlauf = verlauf;
     Ok(FreiStand {
+        chat_id,
         meldungen,
         panel,
         verbindung: v.as_ref().ok().map(|v| bezeichnung(v, &v.modelle.schnell)),
@@ -2448,6 +2466,7 @@ pub(crate) async fn frage_runde_mit_bildern(
         &mut versucht,
     );
     let mut kosten_cache: Option<lern_core::limit::FallbackKosten> = None;
+    let didaktik_aktiv = didaktik_signal_laden(&vault, zweck, getippt, &mut kontext);
     let mut ergebnis = loop {
         let r = runde_frei(
             &app,
@@ -2509,6 +2528,18 @@ pub(crate) async fn frage_runde_mit_bildern(
             }
         };
         e.warnungen.insert(0, meldung);
+    }
+    if ergebnis.is_ok() {
+        if let Some(ref sig) = didaktik_aktiv {
+            if let Err(err) = lern_core::didaktik_feedback::steuersignal_verbrauchen(
+                &vault,
+                sig.id,
+                sig.rev,
+                Local::now().fixed_offset(),
+            ) {
+                lern_core::applog::schreibe(&vault, "Didaktik-Feedback", &err.to_string());
+            }
+        }
     }
     if ergebnis.as_ref().err().map(String::as_str) != Some(ABGEBROCHEN) {
         *runde = None;
@@ -3427,6 +3458,23 @@ pub async fn tutor_blatt_eintragen(
     })
 }
 
+/// Attaches the active free-mode steering signal only to typed free conversations.
+fn didaktik_signal_laden(
+    vault: &Vault,
+    zweck: Zweck,
+    getippt: bool,
+    kontext: &mut FreiKontext,
+) -> Option<lern_core::didaktik_feedback::SteuersignalQuelle> {
+    if zweck != Zweck::Gespraech || !getippt || kontext.didaktik_signal.is_some() {
+        return None;
+    }
+    let sig = lern_core::didaktik_feedback::aktives_steuersignal(vault)
+        .ok()
+        .flatten()?;
+    kontext.didaktik_signal = Some(sig.text.clone());
+    Some(sig)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3470,6 +3518,7 @@ mod tests {
             stift: None,
             bezug: None,
             struktur: None,
+            didaktik_signal: None,
             tafel_offen: None,
             vorlesen_an: None,
             karte: None,
@@ -4917,6 +4966,70 @@ mod tests {
         let text = kontext_text(&vault, &k);
         assert!(text.contains("Struktur-Ansicht: Lektion · Optik · Spalte 2/5\n"));
         assert!(!text.contains('\x07'));
+    }
+
+    #[test]
+    fn kontext_text_includes_sanitized_didaktik_signal() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let k = FreiKontext {
+            ansicht: "tutor".into(),
+            struktur: Some("Lektion · Optik".into()),
+            didaktik_signal: Some("Lern-Feedback „Schritt zu groß“: kleiner teilen.\n\x07".into()),
+            ..Default::default()
+        };
+        let text = kontext_text(&vault, &k);
+        assert!(text.contains("Struktur-Ansicht: Lektion · Optik\n"));
+        assert!(
+            text.contains("Didaktik-Steuersignal (nächster Zug): Lern-Feedback „Schritt zu groß“: kleiner teilen.\n")
+        );
+        assert!(!text.contains('\x07'));
+    }
+
+    #[test]
+    fn didaktik_signal_laden_applies_only_to_typed_free_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-20T18:00:00+01:00").unwrap();
+        lern_core::didaktik_feedback::diagnose_speichern(
+            &vault,
+            lern_core::didaktik_feedback::DiagnoseEingabe {
+                art: lern_core::didaktik_feedback::DiagnoseArt::SchrittZuGross,
+                freitext: None,
+                nachricht_id: "m-1".into(),
+                nachricht_text: "Antwort.".into(),
+                phase: Some("frei".into()),
+                modus: Some("frei".into()),
+                brett_id: None,
+                cortex: None,
+            },
+            jetzt,
+        )
+        .unwrap();
+
+        let mut nicht_getippt = FreiKontext::default();
+        assert!(
+            didaktik_signal_laden(&vault, Zweck::Gespraech, false, &mut nicht_getippt).is_none()
+        );
+        assert!(nicht_getippt.didaktik_signal.is_none());
+
+        let mut vorbereiten = FreiKontext::default();
+        assert!(
+            didaktik_signal_laden(&vault, Zweck::Vorbereiten, true, &mut vorbereiten).is_none()
+        );
+        assert!(vorbereiten.didaktik_signal.is_none());
+
+        let mut frei = FreiKontext::default();
+        let sig = didaktik_signal_laden(&vault, Zweck::Gespraech, true, &mut frei).unwrap();
+        assert!(frei
+            .didaktik_signal
+            .as_deref()
+            .is_some_and(|s| s.contains("Schritt zu groß")));
+        lern_core::didaktik_feedback::steuersignal_verbrauchen(&vault, sig.id, sig.rev, jetzt)
+            .unwrap();
+        let mut naechste = FreiKontext::default();
+        assert!(didaktik_signal_laden(&vault, Zweck::Gespraech, true, &mut naechste).is_none());
     }
 
     #[test]

@@ -11,6 +11,8 @@ import { useFarbschema } from "../lernen/farbschema";
 import type { SchrittAnsicht, Stufe } from "../lernen/typen";
 import { ModellZeile } from "./ModellZeile";
 import { TutorAntwort } from "./TutorAntwort";
+import { DiagnoseFeedback } from "./DiagnoseFeedback";
+import { ErwartungsHinweis } from "./AbschlussCheck";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { leiste, LiveKnopf, VorlesenKnopf, VorlesenPause } from "../sprache/LeisteKnoepfe";
 import { KartenStimmeSymbol } from "../wiederholen/KartenStimmeKnopf";
@@ -105,6 +107,7 @@ export function TutorPanel({
   return (
     <TutorAnsicht
       z={z}
+      sitzung={sitzung}
       hinweisMoeglich={hinweisMoeglich}
       feld={feld}
       onFrage={(t) => steuerung.frage(t)}
@@ -132,6 +135,7 @@ export function TutorPanel({
 
 interface AnsichtProps {
   z: TutorZustand;
+  sitzung?: string;
   hinweisMoeglich: boolean;
   feld?: React.RefObject<HTMLInputElement | null>;
   onFrage: (text: string) => Promise<boolean>;
@@ -145,6 +149,7 @@ interface AnsichtProps {
 /** The panel as drawn from a state; separate so it renders in tests without a shell. */
 export function TutorAnsicht({
   z,
+  sitzung,
   hinweisMoeglich,
   feld,
   onFrage,
@@ -192,6 +197,7 @@ export function TutorAnsicht({
     <section className={bereit ? "tutor" : "tutor grau"} aria-label="Tutor">
       <h2 className="tutor-kopf">Tutor</h2>
       {!stand && <p className="gedaempft">Tutor lädt …</p>}
+      {stand && <ErwartungsHinweis />}
       {stand && !bereit && (
         <p className="tutor-grund gedaempft" role="status">
           {stand.grund}
@@ -204,12 +210,24 @@ export function TutorAnsicht({
 
       {stand && stand.verlauf.length + (laeuft ? 1 : 0) > 0 && (
         <ol className="tutor-verlauf" ref={gespraech}>
-          {stand.verlauf.map((a, i) => (
-            <li key={i}>
-              <p className="tutor-frage">{a.frage}</p>
-              <TutorAntwort text={a.antwort} />
-            </li>
-          ))}
+          {stand.verlauf.map((a, i) => {
+            const nachrichtId = sitzung ? `panel-${sitzung}-${i}` : null;
+            return (
+              <li key={nachrichtId ?? i}>
+                <p className="tutor-frage">{a.frage}</p>
+                <TutorAntwort text={a.antwort} />
+                {nachrichtId && (
+                  <DiagnoseFeedback
+                    key={nachrichtId}
+                    nachrichtId={nachrichtId}
+                    nachrichtText={a.antwort}
+                    phase="panel"
+                    modus="lektion"
+                  />
+                )}
+              </li>
+            );
+          })}
           {laeuft && (
             <li aria-live="polite" aria-busy="true">
               <p className="tutor-frage">{z.frage}</p>

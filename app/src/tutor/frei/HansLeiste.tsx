@@ -37,6 +37,9 @@ import { listen } from "@tauri-apps/api/event";
 import { istAltGr, istLiveBlickMikroTaste, istLiveBlickSchauTaste, istLiveBlickStartTaste, istTextfeld, istTutorTaste } from "../../layout/tastatur";
 import { ModellZeile } from "../ModellZeile";
 import { trenneWerkzeuge, TutorAntwort } from "../TutorAntwort";
+import { DiagnoseFeedback } from "../DiagnoseFeedback";
+import { ErwartungsHinweis } from "../AbschlussCheck";
+import { freieNachrichtId } from "../didaktikFeedback";
 import { notizWechsler } from "../../notizen/Schnellwechsler";
 import { sprachAufnahme } from "../../sprache/aufnahme";
 import { FeldDiktat } from "../../sprache/DiktatKnopf";
@@ -473,7 +476,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const liste = treffer(eingabe);
   const gewaehlt = liste.length ? Math.min(wahl, liste.length - 1) : -1;
   const verlauf = (stand?.verlauf ?? [])
-    .map((e, i) => ({ ...e, meldung: stand?.meldungen?.[i] ?? null }))
+    .map((e, origIdx) => ({ ...e, origIdx, meldung: stand?.meldungen?.[origIdx] ?? null }))
     .filter((e) => !istVerdeckteRunde(e.frage))
     .filter(
       (e, i, arr) =>
@@ -1299,6 +1302,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               {t("Einklappen", "Collapse")}
             </button>
           </header>
+          <ErwartungsHinweis />
           <ol
             ref={verlaufListe}
             onScroll={(e) => {
@@ -1314,13 +1318,27 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           >
             {voll ? (
               <>
-                {verlauf.map((e, i) => (
-                  <li key={i}>
-                    {/* "Weiter" sends the app's order; it is no question of his (test Z1b). */}
-                    {e.frage !== WEITER_BLOCK && chatFrage(e.frage) && <p className="tutor-frage">{chatFrage(e.frage)}</p>}
-                    <TutorAntwort text={e.antwort} />
-                  </li>
-                ))}
+                {verlauf.map((e) => {
+                  const nachrichtId = freieNachrichtId(stand?.chat_id, e.origIdx);
+                  return (
+                    <li key={nachrichtId ?? e.origIdx}>
+                      {/* "Weiter" sends the app's order; it is no question of his (test Z1b). */}
+                      {e.frage !== WEITER_BLOCK && chatFrage(e.frage) && <p className="tutor-frage">{chatFrage(e.frage)}</p>}
+                      <TutorAntwort text={e.antwort} />
+                      {nachrichtId && (
+                        <DiagnoseFeedback
+                          key={nachrichtId}
+                          nachrichtId={nachrichtId}
+                          nachrichtText={e.antwort}
+                          phase={strukturStand.modus ?? "chat"}
+                          modus="frei"
+                          brettId={brettDa}
+                          cortex={strukturStand.cortex ?? null}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
                 {laeuft && (
                   <li>
                     {z.frage !== WEITER_BLOCK && z.frage && chatFrage(z.frage) && <p className="tutor-frage">{chatFrage(z.frage)}</p>}
@@ -1347,12 +1365,26 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 {z.live ? <TutorAntwort text={z.live} /> : <p className="gedaempft">…</p>}
               </li>
             ) : (
-              letzte && (
-                <li>
-                  {chatFrage(letzte.frage) && <p className="tutor-frage">{chatFrage(letzte.frage)}</p>}
-                  <TutorAntwort text={letzte.antwort} />
-                </li>
-              )
+              letzte && (() => {
+                const nachrichtId = freieNachrichtId(stand?.chat_id, letzte.origIdx);
+                return (
+                  <li>
+                    {chatFrage(letzte.frage) && <p className="tutor-frage">{chatFrage(letzte.frage)}</p>}
+                    <TutorAntwort text={letzte.antwort} />
+                    {nachrichtId && (
+                      <DiagnoseFeedback
+                        key={nachrichtId}
+                        nachrichtId={nachrichtId}
+                        nachrichtText={letzte.antwort}
+                        phase={strukturStand.modus ?? "chat"}
+                        modus="frei"
+                        brettId={brettDa}
+                        cortex={strukturStand.cortex ?? null}
+                      />
+                    )}
+                  </li>
+                );
+              })()
             )}
             {!laeuft && <ModellZeile meldung={z.meldung ?? verlauf.at(-1)?.meldung} />}
             <Angebote steuerung={freiSteuerung} />
