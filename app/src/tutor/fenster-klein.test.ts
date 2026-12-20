@@ -277,16 +277,31 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     expect(engTutorLinks.stil(".brett").right).toBe("0px");
     expect(engTutorLinks.stil(".wb-kopf").right).toBe("16px");
 
-    // 3. Collapsed vs open Zettel drawer at 800 × 720: only an open Zettel offsets .brett/.wb-kopf, never --wb-pdf.
-    const engZettelZu = baue(800, 720, { zettel: "zu" });
-    expect(engZettelZu.stil(".brett").right).toBe("0px");
-    expect(engZettelZu.stil(".wb-kopf").right).toBe("16px");
-    expect(engZettelZu.stil(".wb-rand").right).toBe("16px");
+    // 3. With overlay PDF at <= 960 px, hide open Zettel drawers (both pdf-rechts and pdf-links) and
+    // any right-edge .wb-rand under pdf-rechts so neither covers the other nor shrinks .brett/.wb-kopf;
+    // a collapsed Zettel tab on the opposite side of pdf-links remains visible.
+    const engZettelZuRechts = baue(800, 720, { pdfSeite: "rechts", zettel: "zu" });
+    expect(engZettelZuRechts.stil(".brett").right).toBe("0px");
+    expect(engZettelZuRechts.stil(".wb-kopf").right).toBe("16px");
+    expect(engZettelZuRechts.stil(".wb-rand").display).toBe("none");
 
-    const engZettelOffen = baue(800, 720, { zettel: "offen" });
-    expect(engZettelOffen.stil(".brett").right).toBe("270px");
-    expect(engZettelOffen.stil(".wb-kopf").right).toBe("calc(270px + 16px)");
-    expect(engZettelOffen.stil(".wb-rand").right).toBe("0px");
+    const engZettelOffenRechts = baue(800, 720, { pdfSeite: "rechts", zettel: "offen" });
+    expect(engZettelOffenRechts.stil(".brett").right).toBe("0px");
+    expect(engZettelOffenRechts.stil(".wb-kopf").right).toBe("16px");
+    expect(engZettelOffenRechts.stil(".wb-rand").display).toBe("none");
+
+    const engZettelOffenLinks = baue(800, 720, { pdfSeite: "links", zettel: "offen" });
+    expect(engZettelOffenLinks.stil(".brett").left).toBe("0px");
+    expect(engZettelOffenLinks.stil(".brett").right).toBe("0px");
+    expect(engZettelOffenLinks.stil(".wb-kopf").left).toBe("16px");
+    expect(engZettelOffenLinks.stil(".wb-kopf").right).toBe("16px");
+    expect(engZettelOffenLinks.stil(".wb-rand").display).toBe("none");
+
+    const engZettelZuLinks = baue(800, 720, { pdfSeite: "links", zettel: "zu" });
+    expect(engZettelZuLinks.stil(".brett").right).toBe("0px");
+    expect(engZettelZuLinks.stil(".wb-kopf").right).toBe("16px");
+    expect(engZettelZuLinks.stil(".wb-rand").display).toBe("flex");
+    expect(engZettelZuLinks.stil(".wb-rand").right).toBe("16px");
 
     // 4. Structured exercise without .wb-kopf: .sf-seite keeps full width and .wb-pdf stays at top: 0.
     const engStruktur = baue(800, 720, { struktur: true });
@@ -302,7 +317,7 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
       expect(ohneSpalte.stil(".wb-pdf").top).toBe("0px");
     }
 
-    // 6. At 1024 × 900, 1280 × 720 and 1280 × 860, side-by-side Whiteboard + PDF + Tutor stays completely unchanged.
+    // 6. At 1024 × 900, 1280 × 720 and 1280 × 860, side-by-side Whiteboard + PDF + Tutor (and open Zettel) stays completely unchanged.
     for (const [b, h] of [
       [1024, 900],
       [1280, 720],
@@ -314,5 +329,9 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
       expect(breit.stil(".wb-pdf").top).toBe("0px");
       expect(breit.stil(".wb-pdf").width).toBe("346px");
     }
+    const breitZettelOffen = baue(1280, 860, { reiterZu: false, zettel: "offen" });
+    expect(breitZettelOffen.stil(".wb-rand").display).toBe("flex");
+    expect(breitZettelOffen.stil(".brett").right).toBe("calc(346px + 270px)");
+    expect(breitZettelOffen.stil(".wb-kopf").right).toBe("calc(346px + 270px + 16px)");
   });
 });

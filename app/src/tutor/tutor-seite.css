@@ -1256,20 +1256,9 @@
     left: var(--s4);
     right: var(--s4);
   }
-  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen.pdf-links > .wb-werkzeuge {
-    left: var(--s4);
-  }
-  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen.pdf-rechts > .wb-rand {
-    right: 0;
-  }
-  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen.pdf-rechts > .wb-rand:has(> .zettel-zu) {
-    right: var(--s4);
-  }
-  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen:has(> .wb-rand:not(:empty)):not(:has(.zettel-zu)) > :is(.brett-abspielen, .brett) {
-    right: var(--wb-rand);
-  }
-  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen:has(> .wb-rand:not(:empty)):not(:has(.zettel-zu)) > .wb-kopf {
-    right: calc(var(--wb-rand) + var(--s4));
+  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen.pdf-rechts > .wb-rand,
+  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen > .wb-rand:not(:has(> .zettel-zu)) {
+    display: none;
   }
   .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen > .wb-pdf {
     z-index: calc(var(--z-leiste) + 1);
