@@ -12,7 +12,7 @@ const leer: BrettStand = { id: "D2", titel: "Brett", elemente: [], fremde: [], v
 const text = (id: string, schritt: number, x = 0): BrettLiegend => ({ art: "text", id, text: id, wer: "tutor", schritt, x, y: 0 });
 
 describe("Signalling and fields on the board (0.8.55, D2)", () => {
-  it("highlights the newest step, marks older ones, follows the step played back, and marks a field box", async () => {
+  it("highlights the newest step, follows the step played back, and marks a field box", async () => {
     const box = document.createElement("div");
     document.body.appendChild(box);
     const root = createRoot(box);
@@ -21,12 +21,17 @@ describe("Signalling and fields on the board (0.8.55, D2)", () => {
     const an = (id: string) => box.querySelector<HTMLElement>(`.brett-el[data-id="${id}"]`)!.dataset.signal;
     await act(async () => root.render(<BrettFlaeche stand={stand} />));
     expect(an("A2")).toBe("aktiv");
-    expect(an("A1")).toBe("alt");
-    expect(an("FB")).toBe("alt");
+    expect(an("A1")).toBeUndefined();
+    expect(an("FB")).toBeUndefined();
     expect(box.querySelector<HTMLElement>('.brett-kasten[data-id="FB"]')!.dataset.feld).toBe("B");
     await act(async () => root.render(<BrettFlaeche stand={stand} schritt={1} />));
     expect(an("A1")).toBe("aktiv");
-    expect(box.querySelector('.brett-el[data-signal="alt"]')).toBeNull();
+    // A lazy tile swaps its placeholder for the real node: the new node keeps the mark.
+    const alt = box.querySelector<HTMLElement>('.brett-el[data-id="A1"]')!;
+    const neu = alt.cloneNode(true) as HTMLElement;
+    delete neu.dataset.signal;
+    await act(async () => alt.replaceWith(neu));
+    expect(an("A1")).toBe("aktiv");
     await act(async () => root.unmount());
     box.remove();
   });

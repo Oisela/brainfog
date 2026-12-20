@@ -1034,6 +1034,39 @@ fn schritt(lektion: &str) -> Value {
     })
 }
 
+/// D2 (0.8.55): `vier_felder` lays the four fields 2 × 2, `feld` puts a label below the title of
+/// its box, and the boxes are no part of the move: only the long label gets a hint.
+#[test]
+fn the_tutor_lays_the_four_fields_and_a_label_in_field_b() {
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let mut k = kasten(&w, FREI);
+    let lang = "a b c d e f g h i j k l m n o p";
+    let e = rufe(
+        &mut k,
+        "brett_lege",
+        json!({"lektion": LEKTION, "schritt": 1, "vier_felder": true,
+            "elemente": [{"art": "text", "text": lang, "feld": "B"}]}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let a = parse(&e.text);
+    assert_eq!(a["didaktik"].as_array().unwrap().len(), 1, "{a}");
+    assert!(a["didaktik"][0].as_str().unwrap().contains("16 Wörter"));
+    let st = lern_core::bretter::lesen(w.vault(), a["brett"].as_str().unwrap()).unwrap();
+    let n = |el: &serde_json::Map<String, Value>, k: &str| el[k].as_f64().unwrap();
+    let (b, t) = (&st.elemente[1].element, &st.elemente[4].element);
+    assert_eq!(b["titel"], lern_core::bretter::felder::FELDER[1]);
+    assert!(t.get("feld").is_none(), "{t:?}");
+    assert!(
+        n(t, "x") >= n(b, "x") && n(t, "x") < n(b, "x") + n(b, "b"),
+        "{t:?} {b:?}"
+    );
+    assert!(
+        n(t, "y") >= n(b, "y") + lern_core::bretter::felder::TITEL,
+        "{t:?} {b:?}"
+    );
+}
+
 fn bretter_zahl(d: &Path) -> usize {
     std::fs::read_dir(d.join("bretter")).unwrap().count()
 }
@@ -2082,10 +2115,16 @@ fn fields_of_the_block_written_outside_it_are_taken() {
         &mut k,
         "brett_block",
         json!({"lektion": LEKTION, "art": "frei", "genauigkeit": "kurz",
-            "elemente": [{"art": "text", "text": "a"}],
+            "elemente": [{"art": "text", "text": "a b c d e f g h i j k l m n o p"}],
             "block": {"schritte": [{"kachel": 1, "satz": "Hier a."}]}}),
     );
     assert!(!e.fehler, "{}", e.text);
+    // D2 (0.8.55): a block gets the hints too, and is written.
+    let a = parse(&e.text);
+    assert!(
+        a["didaktik"][0].as_str().unwrap().contains("16 Wörter"),
+        "{a}"
+    );
     // Anything else outside is still named.
     let e = rufe(
         &mut k,

@@ -17,12 +17,11 @@ export function feldVon(titel: string | undefined): Feld | undefined {
 }
 
 /**
- * Which tutor elements to highlight and which are older: the one he looks at (`blick`, also a
- * tile of a block, which has no step), else the newest step, of it at most the last `MAX_AKTIV`
- * (segmenting). Older means an earlier step; his own writing and boards without steps stay as
- * they are.
+ * Which tutor elements to highlight: the one he looks at (`blick`, also a tile of a block, which
+ * has no step), else the newest step, of it at most the last `MAX_AKTIV` (segmenting). Older ones
+ * stay as they are: dimmed text would fall below 4.5 : 1 (DESIGN.md D17).
  */
-export function signal(elemente: BrettLiegend[], blick?: { id: string; mit?: string[] }): { aktiv: string[]; alt: string[] } {
+export function signal(elemente: BrettLiegend[], blick?: { id: string; mit?: string[] }): string[] {
   const seine = elemente.filter((e) => e.wer === "tutor");
   const mitSchritt = seine.filter((e) => e.schritt !== undefined);
   const neuester = Math.max(...mitSchritt.map((e) => e.schritt!));
@@ -31,5 +30,5 @@ export function signal(elemente: BrettLiegend[], blick?: { id: string; mit?: str
       ? [blick.id, ...(blick.mit ?? [])]
       : mitSchritt.filter((e) => e.schritt === neuester).slice(-MAX_AKTIV).map((e) => e.id),
   );
-  return { aktiv: seine.filter((e) => aktiv.has(e.id)).map((e) => e.id), alt: mitSchritt.filter((e) => !aktiv.has(e.id)).map((e) => e.id) };
+  return seine.filter((e) => aktiv.has(e.id)).map((e) => e.id);
 }

@@ -1,6 +1,6 @@
 /* Dual coding on the board (0.8.55, D2, felder.ts). Signalling: the newest piece of the tutor
-   carries the accent frame. Older ones (`data-signal="alt"`) are not dimmed: faded text would
-   fall below 4.5 : 1 (DESIGN.md D17). Once, never blinking (DESIGN.md, Bewegung). */
+   carries the accent frame. Older ones are not dimmed: faded text would fall below 4.5 : 1
+   (DESIGN.md D17). Once, never blinking (DESIGN.md, Bewegung). */
 .brett-el[data-signal="aktiv"]:not(.brett-pfeil, .brett-pfad) {
   outline: 2px solid var(--accent);
   outline-offset: var(--s1);

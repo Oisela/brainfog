@@ -1488,20 +1488,30 @@ export function BrettFlaeche({
     for (const el of els) el.setAttribute("data-vorn", "");
     return () => els.forEach((el) => el.removeAttribute("data-vorn"));
   }, [vorn, elemente]);
-  // Signalling (0.8.55, D2): the newest piece stands out. A mark on the DOM like `data-vorn`.
+  // Signalling (0.8.55, D2): the newest piece stands out. A mark on the DOM like `data-vorn`, set
+  // again when a lazy tile (notiz, brett, dreid) swaps its placeholder for the real node.
   const blickMit = blick?.mit?.join(" ");
-  const signale = useMemo(() => {
-    const s = signal(elemente, blick && { id: blick.id, mit: blickMit ? blickMit.split(" ") : undefined });
-    return new Map([...s.aktiv.map((id) => [id, "aktiv"] as const), ...s.alt.map((id) => [id, "alt"] as const)]);
+  const aktiv = useMemo(
+    () => new Set(signal(elemente, blick && { id: blick.id, mit: blickMit ? blickMit.split(" ") : undefined })),
     // `blick` is a new object each render; its id and `mit` are what count.
-  }, [elemente, blick?.id, blickMit]);
+    [elemente, blick?.id, blickMit],
+  );
   useLayoutEffect(() => {
     const welt = raum.current;
-    if (!welt || !signale.size) return;
-    const els = [...welt.querySelectorAll<HTMLElement>(".brett-el[data-id]")].filter((el) => signale.has(el.dataset.id!));
-    for (const el of els) el.dataset.signal = signale.get(el.dataset.id!);
-    return () => els.forEach((el) => delete el.dataset.signal);
-  }, [signale]);
+    if (!welt || !aktiv.size) return;
+    const setze = () => {
+      for (const el of welt.querySelectorAll<HTMLElement>(".brett-el[data-id]")) {
+        if (aktiv.has(el.dataset.id!) && el.dataset.signal !== "aktiv") el.dataset.signal = "aktiv";
+      }
+    };
+    setze();
+    const beobachter = new MutationObserver(setze);
+    beobachter.observe(welt, { childList: true, subtree: true });
+    return () => {
+      beobachter.disconnect();
+      welt.querySelectorAll<HTMLElement>("[data-signal]").forEach((el) => delete el.dataset.signal);
+    };
+  }, [aktiv]);
   const entferne = (el: BrettLiegend) => {
     if (el.wer !== "ich") return setHinweis(NUR_EIGENES);
     setWahl(null);

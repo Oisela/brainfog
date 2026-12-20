@@ -31,7 +31,7 @@ pub(super) const GROESSEN: &[&str] = &["klein", "normal", "gross"];
 
 fn schema_brett_lege() -> Value {
     let elemente = [
-            "Ohne `id` und ohne Koordinaten: den Platz bestimmt das Programm. Ohne Angabe liegt das erste unter allem, jedes weitere rechts daneben (ab rund 100 Einheiten neue Reihe). Sonst genau eines von: `neben` (rechts neben diesem Element; mit `zeile` auf Höhe dieser Zeile einer rechnung: Nebenrechnung), `unter` (darunter), `an` (an einer Zeichnung, also pfad, kasten oder bild: Beschriftung oder weiterer Teil der Skizze; `punkt`: [x, y] in ihrem Feld 0–100, ein pfad, kasten oder bild sitzt mit seiner Mitte darauf, alles andere mit seiner linken oberen Ecke; ohne: rechts daneben), je ID oder Nummer eines früheren Elements dieses Aufrufs (1 = erstes). `b`, `h` in Brett-Einheiten (zu sehen rund 100 × 50). Arten: text {text,groesse?,b?} (Merksatz, höchstens 80 Zeichen ohne Formeln), formel {formel (genau eine $…$),herkunft,marke?} oder {zeilen:[{formel,text? (zwei, drei Wörter),herkunft,marke?}] 2–8} (zusammen erklärte Formeln in einer Kachel), zeile {rechnung (Kürzel aus a-z, 0-9 und -, gleich für alle Zeilen einer Rechnung),formel,warum?,herkunft,marke?}, kasten {b,h,titel?}, pfeil {an,von:[x,y],nach:[x,y] (im Feld 0–100 der Zeichnung `an`),text?}, pfad {b,h,d (SVG-Pfad im Feld 0–100, gestreckt auf b × h; Kreis mit b = h: M 50 2 A 48 48 0 1 1 49.9 2 Z),gestrichelt?,fuellen?}, tafel, applet, lektion {b,h,ziel (ID aus suche/lies)}, notiz, pdf {b,h,ziel (Kennung aus datei_finden)}, brett {b,h,ziel (ID eines anderen Whiteboards)}, loesungsblatt {b,h,ziel (ID eines Lösungsblatts)}, web {b,h,url (http(s)-Adresse),titel?}, gruppe {b,h,titel?} (Rahmen), ausschnitt {b,h,quelle (ID unter quellen/ oder PDF-Pfad),seite,bereich:{x,y,b,h} in Anteilen der Seite,text (Ersatz)}, bild {b,h,pfad (Bild unter anhang/ im Vault: png, jpg, webp, svg),text? (was es zeigt)}, frage {b,h,text,optionen:[{text,erklaerung?}] 2–5,richtig:[Index ab 0]}, rechnung {zeilen:[{links,rechts,zeichen? (eines von ",
+            "Ohne `id` und ohne Koordinaten: den Platz bestimmt das Programm. Ohne Angabe liegt das erste unter allem, jedes weitere rechts daneben (ab rund 100 Einheiten neue Reihe). Sonst genau eines von: `neben` (rechts neben diesem Element; mit `zeile` auf Höhe dieser Zeile einer rechnung: Nebenrechnung), `unter` (darunter), `an` (an einer Zeichnung, also pfad, kasten oder bild: Beschriftung oder weiterer Teil der Skizze; `punkt`: [x, y] in ihrem Feld 0–100, ein pfad, kasten oder bild sitzt mit seiner Mitte darauf, alles andere mit seiner linken oberen Ecke; ohne: rechts daneben), je ID oder Nummer eines früheren Elements dieses Aufrufs (1 = erstes). `feld` A–D. `b`, `h` in Brett-Einheiten (zu sehen rund 100 × 50). Arten: text {text,groesse?,b?} (Merksatz, höchstens 80 Zeichen ohne Formeln), formel {formel (genau eine $…$),herkunft,marke?} oder {zeilen:[{formel,text? (zwei, drei Wörter),herkunft,marke?}] 2–8} (zusammen erklärte Formeln in einer Kachel), zeile {rechnung (Kürzel aus a-z, 0-9 und -, gleich für alle Zeilen einer Rechnung),formel,warum?,herkunft,marke?}, kasten {b,h,titel?}, pfeil {an,von:[x,y],nach:[x,y] (im Feld 0–100 der Zeichnung `an`),text?}, pfad {b,h,d (SVG-Pfad im Feld 0–100, gestreckt auf b × h; Kreis mit b = h: M 50 2 A 48 48 0 1 1 49.9 2 Z),gestrichelt?,fuellen?}, tafel, applet, lektion {b,h,ziel (ID aus suche/lies)}, notiz, pdf {b,h,ziel (Kennung aus datei_finden)}, brett {b,h,ziel (ID eines anderen Whiteboards)}, loesungsblatt {b,h,ziel (ID eines Lösungsblatts)}, web {b,h,url (http(s)-Adresse),titel?}, gruppe {b,h,titel?} (Rahmen), ausschnitt {b,h,quelle (ID unter quellen/ oder PDF-Pfad),seite,bereich:{x,y,b,h} in Anteilen der Seite,text (Ersatz)}, bild {b,h,pfad (Bild unter anhang/ im Vault: png, jpg, webp, svg),text? (was es zeigt)}, frage {b,h,text,optionen:[{text,erklaerung?}] 2–5,richtig:[Index ab 0]}, rechnung {zeilen:[{links,rechts,zeichen? (eines von ",
             &ZEICHEN.join(" "),
             "; ohne: =),warum? (zwei, drei Wörter),ausfuehrlich? (true: Zwischenschritt, den die Detailstufe „kurz“ weglässt),einsetzen? (ID oder Nummer der Nebenformel),herkunft,marke?}] (links und rechts je genau ein $…$, neue Zeile = aendere mit der ganzen Liste),titel?,b?}, ", "graph {b,h,funktionen:[{ausdruck (Rechenausdruck aus `variable`, `regler`-Namen, Zahlen, + - * / ^ ( ) und nur ",
             &FEST.join(" "),
@@ -82,6 +82,7 @@ fn schema_brett_lege() -> Value {
                 },
             },
             "weg": {"type": "array", "items": {"type": "string"}, "description": "IDs"},
+            "vier_felder": {"type": "boolean", "description": "Kästen Feld A–D zuerst"},
             "trocken": trocken(),
         },
     })
@@ -181,6 +182,7 @@ fn schema_brett_block() -> Value {
     // PA3: the long texts stand once. The elements are those of `brett_lege`, which every skill
     // with `brett_block` names too (test); a later step is a step like the first.
     p["elemente"]["description"] = json!("wie bei `brett_lege`");
+    p.remove("vier_felder");
     p.insert(
         "weitere_schritte".into(),
         json!({
@@ -366,7 +368,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
                        PDFs oder Whiteboards als Kacheln ohne `schritt` und `satz`, `ziel` aus \
                        `datei_finden` oder `brett_finden`. Ohne `brett` das offene, sonst das der \
                        Stunde (eins je Lektion, sonst je Thema und Tag; zeigt die App keines, ein \
-                       neues), angelegt, wenn es fehlt.",
+                       neues), angelegt, wenn es fehlt. `didaktik`: nur Hinweis, gespeichert.",
         schema: schema_brett_lege,
     },
     Werkzeug {
@@ -378,7 +380,7 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
                        Zeiger. Reihenfolge: Ziel (`neues_whiteboard`), Änderungen (`aendere`, \
                        `weg`, `verbinde`, `feedback`), `block` mit nur dem ersten Schritt, \
                        `elemente` mit dessen Kachel zuerst, `weitere_schritte`. So spielt die App \
-                       schon beim Schreiben.",
+                       schon beim Schreiben. `didaktik`: nur Hinweis, gespeichert.",
         schema: schema_brett_block,
     },
     Werkzeug {
