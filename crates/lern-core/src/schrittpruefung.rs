@@ -1138,6 +1138,10 @@ fn dimension_symbol(name: &str, kontext: Option<&MatheKontext>) -> Option<Dimens
     if name == "pi" || name == "e" {
         return Some(Dimension::DIMENSIONSLOS);
     }
+    // With a context, unknown names are variables, never same-named units (e.g. `s`, `t`, `m`).
+    if kontext.is_some() {
+        return None;
+    }
     einzel_einheit(name)
 }
 
@@ -1796,6 +1800,43 @@ mod tests {
         // `\sqrt[n]{...}` is normalized before tokenising and must keep working.
         assert_eq!(
             pruefe_kette(&[r"\sqrt[3]{x^3}", "x"], None),
+            PruefUrteil::Korrekt
+        );
+    }
+
+    #[test]
+    fn partial_context_does_not_interpret_unknown_variables_as_units() {
+        let mut ctx = MatheKontext::default();
+        ctx.symbole.insert(
+            "v".into(),
+            SymbolBedeutung::groesse("Geschwindigkeit", "m/s", Dimension::GESCHWINDIGKEIT),
+        );
+        ctx.symbole.insert(
+            "t".into(),
+            SymbolBedeutung::groesse("Zeit", "s", Dimension::ZEIT),
+        );
+
+        assert_eq!(pruefe_kette(&["s = v*t"], Some(&ctx)), PruefUrteil::Korrekt);
+        assert_eq!(pruefe_kette(&["v = s/t"], Some(&ctx)), PruefUrteil::Korrekt);
+        assert_eq!(
+            pruefe_kette(&["s = v*t", "v = s/t"], Some(&ctx)),
+            PruefUrteil::Korrekt
+        );
+        assert!(matches!(
+            pruefe_kette(&["v = t"], Some(&ctx)),
+            PruefUrteil::Fehler(SchrittBefund {
+                fehlerklasse: Fehlerklasse::Einheit,
+                ..
+            })
+        ));
+
+        let mut nur_v = MatheKontext::default();
+        nur_v.symbole.insert(
+            "v".into(),
+            SymbolBedeutung::groesse("Geschwindigkeit", "m/s", Dimension::GESCHWINDIGKEIT),
+        );
+        assert_eq!(
+            pruefe_kette(&["v = s/t"], Some(&nur_v)),
             PruefUrteil::Korrekt
         );
     }
