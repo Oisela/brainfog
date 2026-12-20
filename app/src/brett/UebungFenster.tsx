@@ -10,6 +10,7 @@ import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { hashFuer } from "../einstellungen/seiten";
 import { useNavigation } from "../layout/navigation";
+import { DiktatKnopf } from "../sprache/DiktatKnopf";
 import { LektionModellwahl, type LektionModell } from "../tutor/frei/modellwahl.platz";
 import type { LektionQuelle } from "../../../typen/LektionQuelle";
 import type { UebungWunsch } from "../../../typen/UebungWunsch";
@@ -107,6 +108,10 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [ordnerBaum, setOrdnerBaum] = useState(false);
   const [diese, setDiese] = useState(wiederWunsch?.aufgaben?.length ? wiederWunsch.aufgaben.join(", ") : (wo.aufgabe ?? ""));
   const [theorie, setTheorie] = useState(wiederWunsch?.theorie_zuerst ?? wo.theorie ?? false);
+  const [vorwissenSchritt, setVorwissenSchritt] = useState(Boolean(wiederWunsch?.vorwissen));
+  const [vorwissenText, setVorwissenText] = useState(wiederWunsch?.vorwissen ?? "");
+  const [imVorwissen, setImVorwissen] = useState(false);
+  const vorwissenRef = useRef<HTMLTextAreaElement>(null);
   const [selbst, setSelbst] = useState(wiederWunsch?.selbst ?? true);
   const still = useStillerModus();
   const [schreibort, setSchreibort] = useState<"papier" | "app">(() =>
@@ -223,8 +228,12 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   // Template (8. 12.): one field only, empty means all.
   const aufgaben = !erzeugen && diese.trim() ? nummern(diese) : [];
   const gueltig = blatt && blattName && (!keinBlatt || erzeugen) && (erzeugen || !diese.trim() || aufgaben.length > 0);
-  const wunsch: UebungWunsch | null = gueltig
+  const vorwissen = vorwissenSchritt ? vorwissenText.trim() : "";
+  const basisWunsch: UebungWunsch | null = gueltig
     ? { cortex, blatt, aufgaben, theorie_zuerst: theorie, selbst, ...(erzeugen ? { erzeugen: true } : {}) }
+    : null;
+  const wunsch: UebungWunsch | null = basisWunsch
+    ? { ...basisWunsch, ...(vorwissen ? { vorwissen } : {}) }
     : null;
 
   const liest = lauf?.art === "liest" || lauf?.art === "go";
@@ -245,7 +254,22 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
       : lauf?.art === "liest"
         ? // MN1: while it runs, the button says it may go into the background.
           { text: "Minimieren", aus: false, tu: ablegen }
-        : { text: theorieFehler ? "Theorie erneut bauen" : fehler ? "Neu versuchen" : "Los", aus: liest || !wunschLos, tu: () => void los(wunschLos!) };
+        : imVorwissen
+          ? {
+              text: "Los",
+              aus: !wunsch,
+              tu: () => {
+                setImVorwissen(false);
+                void los(wunsch!);
+              },
+            }
+          : !fehler && vorwissenSchritt
+            ? {
+                text: "Weiter",
+                aus: !wunsch,
+                tu: () => setImVorwissen(true),
+              }
+            : { text: theorieFehler ? "Theorie erneut bauen" : fehler ? "Neu versuchen" : "Los", aus: liest || !wunschLos, tu: () => void los(wunschLos!) };
 
   // NO2: ready, the header's „Los“ does what Go here does.
   const losImKopf = lauf?.art === "bereit" && !hatSchrittFehler ? haupt.tu : null;
@@ -260,11 +284,13 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
     lektionFenster.setzeModellWechsel(schluessel, hatFehler ? () => { abbrechen(); setFehler(null); lektionFenster.setzeKlein(false, schluessel); } : null);
   });
 
+  const aufgabenText = erzeugen ? "Aufgaben erzeugen" : aufgaben.length ? `Aufgabe ${aufgaben.join(", ")}` : "alle Aufgaben";
+  const auswahlText = [blattName ? name(blattName.pfad) : "", aufgabenText].filter(Boolean).join(" · ");
   const zusammen = [
-    blattName ? name(blattName.pfad) : "",
-    erzeugen ? "Aufgaben erzeugen" : aufgaben.length ? `Aufgabe ${aufgaben.join(", ")}` : "alle Aufgaben",
+    auswahlText,
     DAVOR[theorie ? 1 : 0][1],
     RECHNEN[selbst ? 0 : 1][1],
+    wunschLos?.vorwissen ? "Vorwissen angegeben" : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -299,7 +325,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
           <button type="button" aria-pressed={modus === "blatt"} disabled={liest || startetKette} onClick={() => setModus("blatt")}>
             Blatt rechnen
           </button>
-          <button type="button" aria-pressed={modus === "kette"} disabled={liest || startetKette} onClick={() => setModus("kette")}>
+          <button type="button" aria-pressed={modus === "kette"} disabled={liest || startetKette} onClick={() => { setImVorwissen(false); setModus("kette"); }}>
             Thema mit Karten
           </button>
         </div>
@@ -370,7 +396,45 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
         <>
       <div className="lektion-rumpf">
         <div className="lektion-seite">
-          {!lauf ? (
+          {!lauf && imVorwissen ? (
+            <div className="uebung-vorwissen" role="region" aria-label="Vorwissen-Zwischenschritt">
+              <div className="uebung-gewaehlt" aria-label="Ausgewählt">
+                <p className="lektion-titel">Aufgabe kurz im Blick</p>
+                <p className="uebung-gewaehlt-name" title={blattName?.pfad ?? blatt ?? undefined}>
+                  {auswahlText || blatt}
+                </p>
+              </div>
+              <div className="uebung-vorwissen-kopf">
+                <label className="lektion-titel" htmlFor="uebung-vorwissen-text">
+                  Was kennst du schon — und was ist noch unklar?
+                </label>
+                <DiktatKnopf
+                  onText={(t) => {
+                    const rein = t.trim();
+                    if (!rein) return;
+                    setVorwissenText((alt) => (alt.trim() ? `${alt.trim()} ${rein}` : rein));
+                  }}
+                  ziel={() => vorwissenRef.current}
+                  deaktiviert={liest}
+                />
+              </div>
+              <p className="gedaempft uebung-vorwissen-hinweis">
+                Frei sprechen oder kurz schreiben — der Tutor richtet die Theorie-Vorbereitung danach aus.
+              </p>
+              <textarea
+                id="uebung-vorwissen-text"
+                ref={vorwissenRef}
+                className="uebung-vorwissen-feld"
+                rows={4}
+                aria-label="Dein Vorwissen"
+                placeholder="z. B. Gaußsches Gesetz sitzt, Potential ist noch unklar …"
+                value={vorwissenText}
+                onChange={(e) => setVorwissenText(e.target.value)}
+                maxLength={2000}
+                autoFocus
+              />
+            </div>
+          ) : !lauf ? (
             <>
               {/* 7. 12.: first what is chosen, plain; changing it is optional and comes below. */}
               {blatt && (
@@ -516,6 +580,11 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                   </p>
                 )}
               </fieldset>
+              <fieldset className="lektion-wahl">
+                <Schalter an={vorwissenSchritt} onWechsel={setVorwissenSchritt}>
+                  Vorwissen kurz abfragen
+                </Schalter>
+              </fieldset>
               {import.meta.env.DEV && (
                 <Wahl
                   titel="Wo schreibst du?"
@@ -654,8 +723,25 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
         </div>
       </div>
       <footer className="lektion-fuss">
+        {!lauf && imVorwissen && (
+          <>
+            <button type="button" className="lektion-abbrechen" onClick={() => setImVorwissen(false)}>
+              Zurück
+            </button>
+            <button
+              type="button"
+              disabled={!basisWunsch}
+              onClick={() => {
+                setImVorwissen(false);
+                void los(basisWunsch!);
+              }}
+            >
+              Überspringen
+            </button>
+          </>
+        )}
         {/* The cross only puts the window away while he prepares; this stops or dismisses it. */}
-        {(lauf || fehler) && (
+        {(lauf || (fehler && !imVorwissen)) && (
           <button type="button" className="lektion-abbrechen" disabled={lauf?.art === "go"} onClick={lauf?.art === "liest" ? abbrechen : zu}>
             Abbrechen
           </button>

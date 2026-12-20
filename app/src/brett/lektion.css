@@ -904,3 +904,43 @@ button.plan-schritt:hover {
 .lektion-ordner > .lektion-quellen {
   padding-left: var(--s4);
 }
+/* Optional prior-knowledge step before exercise preparation (VW1983). */
+.uebung-vorwissen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.uebung-vorwissen-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.uebung-vorwissen-kopf .lektion-titel {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--t-s);
+  font-weight: 500;
+}
+.uebung-vorwissen-hinweis {
+  margin: 0;
+  font-size: var(--t-xs);
+}
+.uebung-vorwissen-feld {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  resize: vertical;
+}
+.uebung-vorwissen-feld:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

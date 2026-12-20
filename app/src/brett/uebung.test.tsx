@@ -2085,3 +2085,127 @@ describe("Stiller Rechen-Modus in Übungen (0.9, SM1990)", () => {
     expect(document.querySelector('[data-testid="uebung-feynman"]')).toBeNull();
   });
 });
+
+describe("Vorwissen-Zwischenschritt vor der Theorie-Vorbereitung (VW1983)", () => {
+  let ziel: HTMLDivElement;
+  let root: Root;
+  let befehle: Record<string, (args?: Record<string, unknown>) => unknown>;
+  let rufe: { cmd: string; args?: Record<string, unknown> }[];
+
+  beforeEach(() => {
+    rufe = [];
+    befehle = {
+      tutor_lektion_start: () => ({
+        cortex: "E4",
+        quellen: [{ datei: "D1", pfad: "E4/Blatt 1.pdf", gewaehlt: true, dateiart: "uebungsblatt" }],
+      }),
+      tutor_uebung_vorbereiten: () => ({
+        plan: { titel: "Blatt 1", schritte: [{ titel: "Aufgabe 1" }] },
+        gelesen: ["Blatt 1.pdf gelesen"],
+        antwort: ergebnis("Titel: Blatt 1"),
+        chat: "C1",
+      }),
+      tutor_vorbereitung_beginne: () => undefined,
+      tutor_vorbereitung_ende: () => undefined,
+      tutor_vorbereitung_stand: () => null,
+      tutor_vorbereitung_offen: () => [],
+      verbindungen_liste: () => [],
+      tutor_uebung_im_chat: () => null,
+    };
+    vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) => {
+      rufe.push({ cmd, args: args as Record<string, unknown> | undefined });
+      return Promise.resolve(befehle[cmd]?.(args as Record<string, unknown> | undefined));
+    });
+    ziel = document.createElement("div");
+    document.body.appendChild(ziel);
+    root = createRoot(ziel);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    ziel.remove();
+    localStorage.clear();
+  });
+
+  const knopf = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
+  const klick = async (text: string) => {
+    await act(async () => knopf(text)!.click());
+  };
+  const tippe = async (el: HTMLInputElement | HTMLTextAreaElement, wert: string) => {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, wert);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const vorwissenSchalter = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('button[role="switch"]')].find((b) =>
+      b.parentElement?.textContent?.includes("Vorwissen kurz abfragen"),
+    )!;
+
+  it("stays off by default and sends no vorwissen field when starting directly", async () => {
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true }} />));
+    expect(vorwissenSchalter().getAttribute("aria-checked")).toBe("false");
+    expect(document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')).toBeNull();
+    await klick("Los");
+    const call = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect(call.args?.wunsch).toEqual({ cortex: "E4", blatt: "D1", aufgaben: [], theorie_zuerst: false, selbst: true });
+    expect("vorwissen" in (call.args?.wunsch as Record<string, unknown>)).toBe(false);
+  });
+
+  it("opens the optional step with sheet summary and dictation, supports Back, and passes trimmed vorwissen", async () => {
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
+    await tippe(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!, "1");
+    await act(async () => vorwissenSchalter().click());
+    expect(vorwissenSchalter().getAttribute("aria-checked")).toBe("true");
+    await klick("Weiter");
+    expect(rufe.some((r) => r.cmd === "tutor_uebung_vorbereiten")).toBe(false);
+
+    const bereich = document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')!;
+    expect(bereich.textContent).toContain("Blatt 1 · Aufgabe 1");
+    expect(bereich.textContent).toContain("Was kennst du schon — und was ist noch unklar?");
+    expect(bereich.querySelector('[data-testid="diktat-knopf"]')).not.toBeNull();
+
+    const feld = bereich.querySelector<HTMLTextAreaElement>('textarea[aria-label="Dein Vorwissen"]')!;
+    await tippe(feld, "  Gauß sitzt, Potential ist noch unklar.  ");
+    await klick("Zurück");
+    expect(document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')).toBeNull();
+    await klick("Weiter");
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Dein Vorwissen"]')!.value).toBe(
+      "  Gauß sitzt, Potential ist noch unklar.  ",
+    );
+    await klick("Los");
+
+    const call = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect(call.args?.wunsch).toEqual({
+      cortex: "E4",
+      blatt: "D1",
+      aufgaben: [1],
+      theorie_zuerst: true,
+      selbst: true,
+      vorwissen: "Gauß sitzt, Potential ist noch unklar.",
+    });
+    expect(document.body.textContent).toContain("Vorwissen angegeben");
+  });
+
+  it("omits vorwissen cleanly for blank text and when clicking Überspringen", async () => {
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
+    await act(async () => vorwissenSchalter().click());
+    await klick("Weiter");
+    await tippe(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Dein Vorwissen"]')!, "   \n  ");
+    await klick("Los");
+    const leerCall = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect("vorwissen" in (leerCall.args?.wunsch as Record<string, unknown>)).toBe(false);
+
+    act(() => root.unmount());
+    root = createRoot(ziel);
+    rufe = [];
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
+    await act(async () => vorwissenSchalter().click());
+    await klick("Weiter");
+    await tippe(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Dein Vorwissen"]')!, "Doch überspringen");
+    await klick("Überspringen");
+    const skipCall = rufe.find((r) => r.cmd === "tutor_uebung_vorbereiten")!;
+    expect("vorwissen" in (skipCall.args?.wunsch as Record<string, unknown>)).toBe(false);
+  });
+});
