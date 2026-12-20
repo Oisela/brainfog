@@ -9,6 +9,9 @@
   gap: var(--s1);
   cursor: default;
 }
+.kachel-leiste.unterhalb {
+  transform: translate(-50%, 0);
+}
 .kachel-leiste-knoepfe,
 .kachel-farben {
   display: flex;

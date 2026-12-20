@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL } from "./beispiel";
 import { BrettAbspielen } from "./BrettAbspielen";
-import { dateiname, ueberDemNamen } from "./KachelLeiste";
+import { dateiname, leistePlatz, ueberDemNamen } from "./KachelLeiste";
 import { faerbe, textNeu, werkzeug } from "./werkzeug";
 import { setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -64,6 +64,17 @@ describe("Farbe und Text als Ereignis", () => {
       }
       expect(ueberDemNamen(GRAPH, k)).toBe(0);
     }
+  });
+
+  it("places .kachel-leiste clear of floating top bars, flipping below short tiles and clamping tall ones (#2520)", () => {
+    expect(leistePlatz({ oben: 100, kachelOben: 100, kachelUnten: 300, minOben: 0, maxUnten: 720 })).toEqual({ oben: 100, unterhalb: false });
+    expect(leistePlatz({ oben: 250, kachelOben: 250, kachelUnten: 450, minOben: 143, maxUnten: 720 })).toEqual({ oben: 250, unterhalb: false });
+    // Short tile right under .wb-werkzeuge flips cleanly below itself.
+    expect(leistePlatz({ oben: 160, kachelOben: 160, kachelUnten: 360, minOben: 143, maxUnten: 720 })).toEqual({ oben: 368, unterhalb: true });
+    // Tall zoomed solution sheet (bottom off-screen) sits just below .lb-kopf (tile top edge).
+    expect(leistePlatz({ oben: 166, kachelOben: 207, kachelUnten: 1565, minOben: 143, maxUnten: 860 })).toEqual({ oben: 211, unterhalb: true });
+    // Scrolled past the top edge keeps the bar below .wb-werkzeuge and the top fade mask.
+    expect(leistePlatz({ oben: 80, kachelOben: 80, kachelUnten: 1400, minOben: 143, maxUnten: 860 })).toEqual({ oben: 143, unterhalb: true });
   });
 });
 
@@ -281,6 +292,76 @@ describe("Leiste über der gewählten Kachel", () => {
         if (d) Object.defineProperty(HTMLElement.prototype, k, d);
         else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
       }
+    }
+  });
+
+  it("keeps the floating bar clear of .wb-werkzeuge on normal selection and flips below short tiles (#2520)", async () => {
+    const wb = document.createElement("div");
+    wb.className = "tutor-whiteboard";
+    const wbKopf = document.createElement("div");
+    wbKopf.className = "wb-kopf";
+    const wbWerkzeuge = document.createElement("div");
+    wbWerkzeuge.className = "wb-werkzeuge";
+    wbKopf.append(wbWerkzeuge);
+    const host = document.createElement("div");
+    wb.append(wbKopf, host);
+    document.body.append(wb);
+    const wbRoot = createRoot(host);
+
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    const origW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    const origH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    const zahl = (n: HTMLElement, k: "left" | "top") => parseFloat(n.style[k]) || 0;
+    const masse = {
+      offsetLeft: (n: HTMLElement) => zahl(n, "left"),
+      offsetTop: (n: HTMLElement) => zahl(n, "top"),
+      offsetWidth: () => 300,
+      offsetHeight: () => 200,
+    };
+    const vorher = Object.keys(masse).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(masse)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("brett-raum") ? 1000 : 0; } });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("brett-raum") ? 720 : 0; } });
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+      if (this.classList?.contains("wb-kopf")) return { top: 0, bottom: 127, left: 0, right: 1000, width: 1000, height: 127, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      if (this.classList?.contains("wb-werkzeuge")) return { top: 93, bottom: 127, left: 357, right: 643, width: 286, height: 34, x: 357, y: 93, toJSON: () => ({}) } as DOMRect;
+      if (this.classList?.contains("brett-raum")) return { top: 0, bottom: 720, left: 0, right: 1000, width: 1000, height: 720, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      return origRect.call(this);
+    };
+
+    try {
+      const nah: BrettLiegend = { ...GRAPH, id: "NAH", x: 35, y: 0 };
+      const unten: BrettLiegend = { ...GRAPH, id: "UNTEN", x: 35, y: 40 };
+      const stand: BrettStand = { ...STAND, id: "AT2520-KURZ", elemente: [nah, unten] };
+      await act(async () => wbRoot.render(<BrettAbspielen stand={stand} aendern={aendern} />));
+      await tippe(wb.querySelector<HTMLElement>('[data-id="NAH"]')!);
+
+      const bar = wb.querySelector<HTMLElement>(".kachel-leiste")!;
+      const oben = parseFloat(bar.style.top);
+      const visTop = bar.classList.contains("unterhalb") ? oben : oben - 24 - 30;
+      const visBottom = visTop + 30;
+      const [, y, k] = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([\d.]+)\)/.exec(wb.querySelector<HTMLElement>(".brett-welt")!.style.transform)!.slice(1).map(Number);
+      // Precondition: NAH really sits close enough to .wb-werkzeuge that above-placement would overlap it.
+      expect(y - 24 - 30).toBeLessThan(139);
+      // Must clear .wb-werkzeuge (bottom 127) and the top fade mask (127 + 12 = 139).
+      expect(visTop).toBeGreaterThanOrEqual(139);
+      expect(visBottom).toBeLessThanOrEqual(720);
+      // Short tile fits cleanly below itself instead of overlapping its top edge.
+      expect(visTop).toBeGreaterThanOrEqual(200 * k + y);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+      for (const [k, d] of vorher) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+      if (origW) Object.defineProperty(HTMLElement.prototype, "clientWidth", origW);
+      else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      if (origH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origH);
+      else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+      await act(async () => wbRoot.unmount());
+      wb.remove();
     }
   });
 });

@@ -9,7 +9,7 @@ import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rahmeGruppe, rahmenRand, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
-import { dateiname, KachelLeiste, mitRahmen, ueberDemNamen } from "./KachelLeiste";
+import { dateiname, KachelLeiste, leistePlatz, mitRahmen, ueberDemNamen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
@@ -305,6 +305,28 @@ export function BrettFlaeche({
     return n && n.offsetWidth > 0 ? { x: n.offsetLeft, y: n.offsetTop, b: n.offsetWidth, h: n.offsetHeight } : null;
   };
 
+  // World-px height of `.lb-kopf` above a solution sheet (shared by camera framing and `.kachel-leiste` clearance).
+  const lbKopfHoehe = (kopf: HTMLElement | undefined, box: Kiste): number => {
+    const kr = kopf?.getBoundingClientRect();
+    const r = kr && kopf?.parentElement?.getBoundingClientRect();
+    if (!kr || !r || !(r.width > 0) || !(kr.height > 0)) return 0;
+    return Math.max(0, (r.top - kr.top) * (box.b / r.width));
+  };
+  const lbKopfVon = (id: string): HTMLElement | undefined => {
+    for (const kopf of welt.current?.querySelectorAll<HTMLElement>(":scope > .brett-loesungsblatt > .lb-kopf") ?? []) {
+      if (kopf.parentElement?.dataset.id === id) return kopf;
+    }
+    return undefined;
+  };
+  const leisteGrenzen = () => {
+    const frei = groesse();
+    const r = raum.current?.getBoundingClientRect();
+    const wz = raum.current?.closest(".tutor-whiteboard")?.querySelector(".wb-kopf .wb-werkzeuge")?.getBoundingClientRect();
+    const kopfUnten = Math.max(frei.y, r && wz ? wz.bottom - r.top : 0);
+    // Clear `.tutor-whiteboard .brett-raum`'s top fade mask (--s3 = 12 px) with 4 px air.
+    return { minOben: kopfUnten > 0 ? kopfUnten + 16 : 0, maxUnten: frei.y + frei.h };
+  };
+
   const zeige = useCallback(
     (ids: Iterable<string> | null, gleitend = true, k = kisten, kamera = rahme) => {
       const liste = ids ? [...ids] : null;
@@ -315,11 +337,7 @@ export function BrettFlaeche({
         if (id) koepfe.set(id, kopf);
       }
       const mitKopf = (id: string, box: Kiste): Kiste => {
-        const kopf = koepfe.get(id);
-        const kr = kopf?.getBoundingClientRect();
-        const r = kr && kopf?.parentElement?.getBoundingClientRect();
-        if (!kr || !r || !(r.width > 0) || !(kr.height > 0)) return box;
-        const ueber = Math.max(0, (r.top - kr.top) * (box.b / r.width));
+        const ueber = lbKopfHoehe(koepfe.get(id), box);
         return ueber > 0 ? { ...box, y: box.y - ueber, h: box.h + ueber } : box;
       };
       const auswahl = liste
@@ -2069,57 +2087,75 @@ export function BrettFlaeche({
             );
           })()}
         </div>
-        {verbindung && verbindungsLeisteBei && (
-          <KachelLeiste
-            key={verbindung.id}
-            el={verbindung}
-            art="Verbindung"
-            gesperrt={verbindung.wer !== "ich"}
-            links={verbindungsLeisteBei.x * kam.k + kam.x}
-            oben={verbindungsLeisteBei.y * kam.k + kam.y}
-            entferne={loescheVerbindung}
-            zoome={() => {
-              folge(false);
-              zeige([verbindung.von, verbindung.nach]);
-            }}
-            faerbe={(f) => schreibe(faerbe(verbindung, f))}
-          >
-            <button type="button" aria-label="Beschriftung bearbeiten" onClick={() => bearbeiteVerbindung(verbindung.id)} disabled={verbindung.wer !== "ich"}><SymbolBild name="stift" /></button>
-            <select aria-label="Richtung" value={verbindung.richtung ?? "ziel"} disabled={verbindung.wer !== "ich"}
-              onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { richtung: e.currentTarget.value } })}>
-              <option value="ohne">Ohne Pfeil</option>
-              <option value="ziel">Ein Pfeil</option>
-              <option value="beide">Zwei Pfeile</option>
-            </select>
-            <select aria-label="Andockpunkt" value={verbindung.seite ?? ""} disabled={verbindung.wer !== "ich"}
-              onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { seite: e.currentTarget.value || null } })}>
-              <option value="">Automatisch</option>
-              <option value="oben">Oben</option>
-              <option value="rechts">Rechts</option>
-              <option value="unten">Unten</option>
-              <option value="links">Links</option>
-            </select>
-          </KachelLeiste>
-        )}
-        {kachel && leisteBei && (
-          <KachelLeiste
-            key={kachel.id}
-            el={kachel}
-            links={(leisteBei.x + leisteBei.b / 2) * kam.k + kam.x}
-            // The file name above the tile grows with the zoom, the bar does not: it steps above the name.
-            oben={(skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste).y : leisteBei.y) * kam.k + kam.y - ueberDemNamen(kachel, kam.k)}
-            entferne={() => entferne(kachel)}
-            zoome={() => {
-              folge(false);
-              zeige([kachel.id], true, kisten, passeKachel);
-            }}
-            faerbe={(f) => schreibe(faerbe(kachel, f))}
-            bearbeite={istGruppe(kachel) ? () => benenne(kachel as unknown as GruppeEl)
-              : kachel.art === "notiz" ? () => setNotizEdit(kachel.id)
-              : kachel.art === "text" && kachel.wer === "ich" ? () => setEntwurf({ x: kachel.x * EINHEIT, y: kachel.y * EINHEIT, text: kachel.text, id: kachel.id })
-              : undefined}
-          />
-        )}
+        {verbindung && verbindungsLeisteBei && (() => {
+          const oben = verbindungsLeisteBei.y * kam.k + kam.y;
+          const lage = leistePlatz({ oben, kachelOben: oben, kachelUnten: oben, ...leisteGrenzen() });
+          return (
+            <KachelLeiste
+              key={verbindung.id}
+              el={verbindung}
+              art="Verbindung"
+              gesperrt={verbindung.wer !== "ich"}
+              links={verbindungsLeisteBei.x * kam.k + kam.x}
+              oben={lage.oben}
+              unterhalb={lage.unterhalb}
+              entferne={loescheVerbindung}
+              zoome={() => {
+                folge(false);
+                zeige([verbindung.von, verbindung.nach]);
+              }}
+              faerbe={(f) => schreibe(faerbe(verbindung, f))}
+            >
+              <button type="button" aria-label="Beschriftung bearbeiten" onClick={() => bearbeiteVerbindung(verbindung.id)} disabled={verbindung.wer !== "ich"}><SymbolBild name="stift" /></button>
+              <select aria-label="Richtung" value={verbindung.richtung ?? "ziel"} disabled={verbindung.wer !== "ich"}
+                onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { richtung: e.currentTarget.value } })}>
+                <option value="ohne">Ohne Pfeil</option>
+                <option value="ziel">Ein Pfeil</option>
+                <option value="beide">Zwei Pfeile</option>
+              </select>
+              <select aria-label="Andockpunkt" value={verbindung.seite ?? ""} disabled={verbindung.wer !== "ich"}
+                onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { seite: e.currentTarget.value || null } })}>
+                <option value="">Automatisch</option>
+                <option value="oben">Oben</option>
+                <option value="rechts">Rechts</option>
+                <option value="unten">Unten</option>
+                <option value="links">Links</option>
+              </select>
+            </KachelLeiste>
+          );
+        })()}
+        {kachel && leisteBei && (() => {
+          const skizzeBox = skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste) : undefined;
+          const kachelOben = (skizzeBox ? skizzeBox.y : leisteBei.y) * kam.k + kam.y;
+          const kachelUnten = (skizzeBox ? skizzeBox.y + skizzeBox.h : leisteBei.y + leisteBei.h) * kam.k + kam.y;
+          const kopfH = kachel.art === "loesungsblatt" ? lbKopfHoehe(lbKopfVon(kachel.id), leisteBei) * kam.k : 0;
+          // The file name / `.lb-kopf` above the tile grows with the zoom, the bar does not: it steps above them.
+          const lage = leistePlatz({
+            oben: kachelOben - Math.max(ueberDemNamen(kachel, kam.k), kopfH > 0 ? kopfH - 16 : 0),
+            kachelOben,
+            kachelUnten,
+            ...leisteGrenzen(),
+          });
+          return (
+            <KachelLeiste
+              key={kachel.id}
+              el={kachel}
+              links={(leisteBei.x + leisteBei.b / 2) * kam.k + kam.x}
+              oben={lage.oben}
+              unterhalb={lage.unterhalb}
+              entferne={() => entferne(kachel)}
+              zoome={() => {
+                folge(false);
+                zeige([kachel.id], true, kisten, passeKachel);
+              }}
+              faerbe={(f) => schreibe(faerbe(kachel, f))}
+              bearbeite={istGruppe(kachel) ? () => benenne(kachel as unknown as GruppeEl)
+                : kachel.art === "notiz" ? () => setNotizEdit(kachel.id)
+                : kachel.art === "text" && kachel.wer === "ich" ? () => setEntwurf({ x: kachel.x * EINHEIT, y: kachel.y * EINHEIT, text: kachel.text, id: kachel.id })
+                : undefined}
+            />
+          );
+        })()}
         {menue && <FlaechenMenue links={menue.links} oben={menue.oben} inhalt={menue.inhalt} zu={zuMenue} />}
       </div>
       {angabenDraussen.length > 0 && (
