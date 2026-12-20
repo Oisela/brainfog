@@ -40,6 +40,7 @@ mod baustand;
 mod blatt;
 mod cortex;
 mod dateien;
+mod didaktik_feedback;
 mod kamera;
 mod kette;
 mod latex;
@@ -2590,6 +2591,10 @@ pub fn run() {
             dateien::cortex_lernregeln,
             dateien::cortex_lernregel_speichern,
             dateien::cortex_lernregel_entfernen,
+            didaktik_feedback::didaktik_diagnose_speichern,
+            didaktik_feedback::didaktik_diagnose_freitext_setzen,
+            didaktik_feedback::didaktik_regel_uebernehmen,
+            didaktik_feedback::didaktik_abschluss_speichern,
             dateien::tutor_brain_uebersicht,
             dateien::tutor_brain_erfahrung_zurueck,
             dateien::tutor_brain_bereich_leeren,

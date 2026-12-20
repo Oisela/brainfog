@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
 import {
   DIAGNOSE_CHIPS,
@@ -19,6 +19,12 @@ interface Props {
   cortex?: string | null;
 }
 
+function fehlerText(e: unknown, fallback: string): string {
+  if (typeof e === "string" && e.trim()) return e;
+  if (e instanceof Error && e.message.trim()) return e.message;
+  return fallback;
+}
+
 /** Subtle 1-click diagnostic feedback trigger attached to a finished tutor message. */
 export function DiagnoseFeedback({
   nachrichtId,
@@ -32,37 +38,57 @@ export function DiagnoseFeedback({
   const [eintrag, setEintrag] = useState<DiagnoseEintrag | null>(null);
   const [freitext, setFreitext] = useState("");
   const [regelStatus, setRegelStatus] = useState<string | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const laufRef = useRef(0);
 
-  function waehleChip(art: DiagnoseArt) {
-    const neu = speichereDiagnose({
-      art,
-      freitext: freitext.trim() || null,
-      nachrichtId,
-      nachrichtText,
-      phase,
-      modus,
-      brettId,
-      cortex,
-    });
-    setEintrag(neu);
+  async function waehleChip(art: DiagnoseArt) {
+    const lauf = ++laufRef.current;
+    setFehler(null);
     setRegelStatus(null);
+    try {
+      const neu = await speichereDiagnose({
+        art,
+        freitext: freitext.trim() || null,
+        nachricht_id: nachrichtId,
+        nachricht_text: nachrichtText,
+        phase,
+        modus,
+        brett_id: brettId,
+        cortex,
+      });
+      if (laufRef.current === lauf) setEintrag(neu);
+    } catch (e) {
+      if (laufRef.current === lauf) setFehler(fehlerText(e, "Rückmeldung konnte nicht gespeichert werden."));
+    }
   }
 
-  function ergaenzeFreitext(e: FormEvent) {
+  async function ergaenzeFreitext(e: FormEvent) {
     e.preventDefault();
     if (!eintrag) return;
-    const aktualisiert = aktualisiereDiagnoseFreitext(eintrag.id, freitext);
-    if (aktualisiert) setEintrag(aktualisiert);
+    const lauf = ++laufRef.current;
+    setFehler(null);
+    try {
+      const aktualisiert = await aktualisiereDiagnoseFreitext(eintrag.id, freitext);
+      if (laufRef.current === lauf) setEintrag(aktualisiert);
+    } catch (err) {
+      if (laufRef.current === lauf) setFehler(fehlerText(err, "Notiz konnte nicht gespeichert werden."));
+    }
   }
 
   async function merkeAlsRegel() {
     if (!eintrag) return;
-    const erg = await uebernimmAlsCortexRegel(eintrag);
-    if (erg.ok) {
-      setEintrag({ ...eintrag, alsRegelUebernommen: true });
-      setRegelStatus("Als Cortex-Lernregel gespeichert.");
-    } else {
-      setRegelStatus(erg.fehler ?? "Lernregel konnte nicht gespeichert werden.");
+    const lauf = ++laufRef.current;
+    setFehler(null);
+    try {
+      const aktualisiert = await uebernimmAlsCortexRegel(eintrag.id);
+      if (laufRef.current === lauf) {
+        setEintrag(aktualisiert);
+        setRegelStatus("Als Cortex-Lernregel gespeichert.");
+      }
+    } catch (e) {
+      if (laufRef.current === lauf) {
+        setRegelStatus(fehlerText(e, "Lernregel konnte nicht gespeichert werden."));
+      }
     }
   }
 
@@ -103,13 +129,13 @@ export function DiagnoseFeedback({
                 className="df-chip"
                 data-diagnose={chip.art}
                 aria-pressed={eintrag?.art === chip.art}
-                onClick={() => waehleChip(chip.art)}
+                onClick={() => void waehleChip(chip.art)}
               >
                 {chip.label}
               </button>
             ))}
           </div>
-          <form className="df-form" data-testid="diagnose-form" onSubmit={ergaenzeFreitext}>
+          <form className="df-form" data-testid="diagnose-form" onSubmit={(e) => void ergaenzeFreitext(e)}>
             <input
               type="text"
               className="df-freitext"
@@ -125,10 +151,15 @@ export function DiagnoseFeedback({
               </button>
             )}
           </form>
+          {fehler && (
+            <p className="df-rueckmeldung df-fehler" role="alert" data-testid="diagnose-fehler">
+              {fehler}
+            </p>
+          )}
           {eintrag && (
             <p className="df-rueckmeldung" role="status" data-testid="diagnose-rueckmeldung">
-              <span>{`Nächster Zug: ${eintrag.steuersignal}`}</span>
-              {eintrag.cortex && !eintrag.alsRegelUebernommen && (
+              <span>{eintrag.steuersignal ? `Nächster Zug: ${eintrag.steuersignal}` : "Gespeichert."}</span>
+              {eintrag.cortex && !eintrag.als_regel_uebernommen && (
                 <button type="button" className="df-regel-knopf" onClick={() => void merkeAlsRegel()}>
                   Als Lernregel merken
                 </button>

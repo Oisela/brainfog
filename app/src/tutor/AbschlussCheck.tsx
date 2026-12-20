@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { SymbolBild } from "../design/SymbolBild";
 import {
   ONBOARDING_HINWEIS_TEXT,
   PASSUNG_OPTIONEN,
+  abonniereOnboardingHinweis,
   erzeugeTransferFrage,
   istOnboardingHinweisGesehen,
   schliesseOnboardingHinweis,
   speichereAbschlussSignal,
+  type AbschlussModus,
   type AbschlussSignal,
   type TempoPassung,
 } from "./didaktikFeedback";
@@ -15,10 +17,20 @@ import "./didaktik-feedback.css";
 const TRANSFER_SEKUNDEN = 60;
 const ZUTRAUEN_STUFEN = [1, 2, 3, 4, 5] as const;
 
-/** One-time expectation inoculation banner shown until dismissed locally. */
+function fehlerText(e: unknown): string {
+  if (typeof e === "string" && e.trim()) return e;
+  if (e instanceof Error && e.message.trim()) return e.message;
+  return "Check konnte nicht gespeichert werden.";
+}
+
+/** One-time expectation inoculation banner synchronized across all mounted tutor views. */
 export function ErwartungsHinweis() {
-  const [sichtbar, setSichtbar] = useState(() => !istOnboardingHinweisGesehen());
-  if (!sichtbar) return null;
+  const gesehen = useSyncExternalStore(
+    abonniereOnboardingHinweis,
+    istOnboardingHinweisGesehen,
+    istOnboardingHinweisGesehen,
+  );
+  if (gesehen) return null;
   return (
     <aside className="eh-banner" data-testid="erwartungs-hinweis" role="note" aria-label="Lernhinweis">
       <p className="eh-text">{ONBOARDING_HINWEIS_TEXT}</p>
@@ -27,10 +39,7 @@ export function ErwartungsHinweis() {
         className="eh-zu"
         data-testid="erwartungs-hinweis-zu"
         aria-label="Lernhinweis schließen"
-        onClick={() => {
-          schliesseOnboardingHinweis();
-          setSichtbar(false);
-        }}
+        onClick={schliesseOnboardingHinweis}
       >
         <SymbolBild name="schliessen" groesse={13} />
         <span>Verstanden</span>
@@ -44,7 +53,7 @@ interface AbschlussCheckProps {
   titel: string;
   kern?: string | null;
   cortex?: string | null;
-  modus: "lektion" | "uebung" | "sitzung";
+  modus: AbschlussModus;
   onFertig?: (signal: AbschlussSignal) => void;
 }
 
@@ -56,6 +65,8 @@ export function AbschlussCheck({ brettId, titel, kern = null, cortex = null, mod
   const [passung, setPassung] = useState<TempoPassung | null>(null);
   const [zutrauen, setZutrauen] = useState<number | null>(null);
   const [gespeichert, setGespeichert] = useState<AbschlussSignal | null>(null);
+  const [speichert, setSpeichert] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
 
   useEffect(() => {
     if (gespeichert || restSek <= 0) return;
@@ -65,21 +76,29 @@ export function AbschlussCheck({ brettId, titel, kern = null, cortex = null, mod
     return () => window.clearInterval(uhr);
   }, [gespeichert, restSek]);
 
-  function speichern() {
-    const signal = speichereAbschlussSignal({
-      brettId,
-      titel,
-      kern,
-      cortex,
-      modus,
-      transferFrage: frage,
-      transferAntwort: antwort,
-      dauerSek: TRANSFER_SEKUNDEN - restSek,
-      passung,
-      erklaerZutrauen: zutrauen,
-    });
-    setGespeichert(signal);
-    onFertig?.(signal);
+  async function speichern() {
+    if (speichert || gespeichert) return;
+    setSpeichert(true);
+    setFehler(null);
+    try {
+      const signal = await speichereAbschlussSignal({
+        brett_id: brettId,
+        titel,
+        cortex,
+        modus,
+        transfer_frage: frage,
+        transfer_antwort: antwort,
+        dauer_sek: TRANSFER_SEKUNDEN - restSek,
+        passung,
+        erklaer_zutrauen: zutrauen,
+      });
+      setGespeichert(signal);
+      onFertig?.(signal);
+    } catch (e) {
+      setFehler(fehlerText(e));
+    } finally {
+      setSpeichert(false);
+    }
   }
 
   return (
@@ -96,7 +115,7 @@ export function AbschlussCheck({ brettId, titel, kern = null, cortex = null, mod
         data-testid="transfer-antwort"
         aria-label="Deine kurze Antwort ohne Hilfe"
         rows={2}
-        disabled={Boolean(gespeichert)}
+        disabled={Boolean(gespeichert) || speichert}
         placeholder="Kurze Vorhersage oder Grenzfall in 1–2 Sätzen …"
         value={antwort}
         onChange={(e) => setAntwort(e.target.value)}
@@ -110,7 +129,7 @@ export function AbschlussCheck({ brettId, titel, kern = null, cortex = null, mod
               type="button"
               className="ac-wahl"
               aria-pressed={passung === opt.wert}
-              disabled={Boolean(gespeichert)}
+              disabled={Boolean(gespeichert) || speichert}
               onClick={() => setPassung(opt.wert)}
             >
               {opt.label}
@@ -126,7 +145,7 @@ export function AbschlussCheck({ brettId, titel, kern = null, cortex = null, mod
               className="ac-wahl"
               aria-label={`Erklär-Zutrauen ${n} von 5`}
               aria-pressed={zutrauen === n}
-              disabled={Boolean(gespeichert)}
+              disabled={Boolean(gespeichert) || speichert}
               onClick={() => setZutrauen(n)}
             >
               {n}
@@ -135,20 +154,24 @@ export function AbschlussCheck({ brettId, titel, kern = null, cortex = null, mod
         </div>
       </div>
       <div className="ac-fuss">
+        {fehler && (
+          <p className="df-rueckmeldung df-fehler" role="alert" data-testid="abschluss-check-fehler">
+            {fehler}
+          </p>
+        )}
         {!gespeichert ? (
           <button
             type="button"
             className="df-speichern"
             data-testid="abschluss-check-speichern"
-            onClick={speichern}
+            disabled={speichert}
+            onClick={() => void speichern()}
           >
-            Check speichern
+            {speichert ? "Speichert …" : "Check speichern"}
           </button>
         ) : (
           <p className="ac-hinweis" role="status" data-testid="abschluss-check-status">
-            {gespeichert.steuersignal
-              ? `Gespeichert. ${gespeichert.steuersignal}`
-              : "Gespeichert."}
+            {gespeichert.steuersignal ? `Gespeichert. ${gespeichert.steuersignal}` : "Gespeichert."}
           </p>
         )}
       </div>
