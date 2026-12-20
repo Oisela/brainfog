@@ -1488,10 +1488,10 @@ export function BrettFlaeche({
     for (const el of els) el.setAttribute("data-vorn", "");
     return () => els.forEach((el) => el.removeAttribute("data-vorn"));
   }, [vorn, elemente]);
-  // Signalling (0.8.55, D2): the newest piece stands out, older ones step back. A mark on the DOM like `data-vorn`.
+  // Signalling (0.8.55, D2): the newest piece stands out. A mark on the DOM like `data-vorn`.
   const blickMit = blick?.mit?.join(" ");
   const signale = useMemo(() => {
-    const s = signal(elemente, blick && { id: blick.id, mit: blickMit?.split(" ") });
+    const s = signal(elemente, blick && { id: blick.id, mit: blickMit ? blickMit.split(" ") : undefined });
     return new Map([...s.aktiv.map((id) => [id, "aktiv"] as const), ...s.alt.map((id) => [id, "alt"] as const)]);
     // `blick` is a new object each render; its id and `mit` are what count.
   }, [elemente, blick?.id, blickMit]);

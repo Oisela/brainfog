@@ -711,6 +711,12 @@ impl Werkzeuge {
             .collect::<Vec<_>>();
         let neue_ref: Vec<&serde_json::Map<String, Value>> = neue.iter().map(|m| &**m).collect();
         block::pruefe_skizze(&neue_ref).map_err(|f| format!("Fehler: {f}"))?;
+        // D2 (0.8.55): a hint, the move is written anyway; a fetched tile is no drawing of his.
+        let didaktik = if erinnerung.is_none() {
+            bretter::felder::zug_hinweise(&neue_ref)
+        } else {
+            Vec::new()
+        };
         match anker {
             Some(platz) => platz::lege_am(liegt, neue, platz),
             None => platz::lege(liegt, neue),
@@ -914,6 +920,9 @@ impl Werkzeuge {
                     a["hinweis"] = "Diese Formeln stehen jetzt als Zeilen in einer Rechnung. `brett_lesen` zeigt die Kachel.".into();
                 }
             }
+        }
+        if !didaktik.is_empty() {
+            a["didaktik"] = json!(didaktik);
         }
         if let Some(b) = block {
             a["block"] = b.id.into();

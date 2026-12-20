@@ -1050,6 +1050,11 @@ fn the_tutor_writes_a_step_on_the_board_of_the_lesson_without_a_click() {
     let a = parse(&e.text);
     assert_eq!(a["neu"], true);
     assert_eq!(a["elemente"].as_array().unwrap().len(), 3);
+    // D2 (0.8.55): three in one move is written, with a hint to draw less at a time.
+    assert!(a["didaktik"][0]
+        .as_str()
+        .unwrap()
+        .contains("Höchstens 2 neue Elemente je Zug"));
     let id = a["brett"].as_str().unwrap().to_string();
     let st = lern_core::bretter::lesen(w.vault(), &id).unwrap();
     assert_eq!(st.elemente.len(), 3);

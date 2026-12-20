@@ -12,7 +12,7 @@ const leer: BrettStand = { id: "D2", titel: "Brett", elemente: [], fremde: [], v
 const text = (id: string, schritt: number, x = 0): BrettLiegend => ({ art: "text", id, text: id, wer: "tutor", schritt, x, y: 0 });
 
 describe("Signalling and fields on the board (0.8.55, D2)", () => {
-  it("highlights the newest step, dims older ones, follows the step played back, and marks a field box", async () => {
+  it("highlights the newest step, marks older ones, follows the step played back, and marks a field box", async () => {
     const box = document.createElement("div");
     document.body.appendChild(box);
     const root = createRoot(box);
