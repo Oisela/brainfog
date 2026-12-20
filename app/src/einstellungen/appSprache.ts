@@ -3,6 +3,7 @@ import type { SeiteId } from "./seiten";
 import { lies, schreib } from "./speicher";
 
 export type AppSprache = "de" | "en";
+export type OberflaechenSprache = AppSprache;
 
 export const APP_SPRACHE_KEY = "lern.appSprache";
 
@@ -22,8 +23,9 @@ export function wendeAppSpracheAn(sprache: AppSprache = leseAppSprache()): void 
 
 /** Persists the UI language, updates `<html lang>`, and notifies active subscribers. */
 export function setzeAppSprache(sprache: AppSprache): void {
-  schreib(APP_SPRACHE_KEY, sprache);
-  wendeAppSpracheAn(sprache);
+  const ziel: AppSprache = sprache === "en" ? "en" : "de";
+  schreib(APP_SPRACHE_KEY, ziel);
+  wendeAppSpracheAn(ziel);
   for (const fn of zuhoerer) fn();
 }
 
@@ -90,36 +92,104 @@ export const GRUPPEN_TITEL = {
   app: { de: "App-Info", en: "App Info" },
 } as const;
 
-/** English labels for navigation places and key header/rail actions. */
-export const ORTE_EN: Record<string, string> = {
-  heute: "Home",
+/** Typed German base dictionary for shared navigation and UI terms (fallback for missing EN entries). */
+export const WOERTERBUCH_DE = {
+  startseite: "Startseite",
+  tutor: "Tutor",
+  gehirn: "Gehirn",
+  cortex: "Cortex",
+  dateien: "Dateien",
+  tafel: "Tafel",
+  einstellungen: "Einstellungen",
+  wiederholen: "Wiederholen",
+  schluss: "Schluss für heute",
+  feedback: "Feedback",
+  speichern: "Speichern",
+  abbrechen: "Abbrechen",
+  zurueck: "Zurück",
+  schliessen: "Schließen",
+  suchen: "Suchen",
+  keineTreffer: "Keine Treffer",
+  verlauf: "Tutor-Verlauf",
+  laedt: "Lädt …",
+  schrittVon: "Schritt {nr} von {gesamt}",
+} as const;
+
+export type I18nSchluessel = keyof typeof WOERTERBUCH_DE;
+
+export type I18nParams = Record<string, string | number>;
+
+/** Optional English entries; missing or empty values fall back to `WOERTERBUCH_DE`. */
+export const WOERTERBUCH_EN = {
+  startseite: "Home",
   tutor: "Tutor",
   gehirn: "Brain",
-  faecher: "Cortex",
+  cortex: "Cortex",
   dateien: "Files",
   tafel: "Board",
   einstellungen: "Settings",
   wiederholen: "Review",
   schluss: "Done for today",
   feedback: "Feedback",
+  speichern: "Save",
+  abbrechen: "Cancel",
+  zurueck: "Back",
+  schliessen: "Close",
+  suchen: "Search",
+  keineTreffer: "No matches",
+  verlauf: "Tutor history",
+  laedt: "Loading …",
+  schrittVon: "Step {nr} of {gesamt}",
+} as const satisfies Partial<Record<I18nSchluessel, string>>;
+
+const WOERTERBUCH_EN_LOOKUP: Partial<Record<I18nSchluessel, string>> = WOERTERBUCH_EN;
+
+/** Looks up a typed dictionary key with German fallback and `{name}` placeholder interpolation. */
+export function t(
+  schluessel: I18nSchluessel,
+  params?: I18nParams,
+  sprache: OberflaechenSprache = leseAppSprache(),
+): string {
+  const vorlage =
+    sprache === "en"
+      ? WOERTERBUCH_EN_LOOKUP[schluessel] || WOERTERBUCH_DE[schluessel]
+      : WOERTERBUCH_DE[schluessel];
+  if (!params) return vorlage;
+  return vorlage.replace(/\{([a-zA-Z0-9_]+)\}/g, (treffer, name: string) =>
+    Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : treffer,
+  );
+}
+
+/** English labels for navigation places and key header/rail actions. */
+export const ORTE_EN: Record<string, string> = {
+  heute: WOERTERBUCH_EN.startseite,
+  tutor: WOERTERBUCH_EN.tutor,
+  gehirn: WOERTERBUCH_EN.gehirn,
+  faecher: WOERTERBUCH_EN.cortex,
+  dateien: WOERTERBUCH_EN.dateien,
+  tafel: WOERTERBUCH_EN.tafel,
+  einstellungen: WOERTERBUCH_EN.einstellungen,
+  wiederholen: WOERTERBUCH_EN.wiederholen,
+  schluss: WOERTERBUCH_EN.schluss,
+  feedback: WOERTERBUCH_EN.feedback,
 };
 
 /** Central dictionary for shared UI strings across shell, settings, and workshop. */
 export const APP_WOERTERBUCH = {
   einstellungen: {
-    de: "Einstellungen",
-    en: "Settings",
+    de: WOERTERBUCH_DE.einstellungen,
+    en: WOERTERBUCH_EN.einstellungen,
   },
   suchen: {
-    de: "Suchen",
-    en: "Search",
+    de: WOERTERBUCH_DE.suchen,
+    en: WOERTERBUCH_EN.suchen,
   },
   keineTreffer: {
-    de: "Keine Treffer",
-    en: "No matches",
+    de: WOERTERBUCH_DE.keineTreffer,
+    en: WOERTERBUCH_EN.keineTreffer,
   },
   verlauf: {
-    de: "Tutor-Verlauf",
-    en: "Tutor history",
+    de: WOERTERBUCH_DE.verlauf,
+    en: WOERTERBUCH_EN.verlauf,
   },
 } as const;
