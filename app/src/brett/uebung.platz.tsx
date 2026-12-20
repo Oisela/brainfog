@@ -15,6 +15,7 @@ import { fuelle, Steckplatz, type Plaetze } from "../design/steckplatz";
 import { fokussiereTutorFeld } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { strukturBus } from "../tutor/strukturBus";
+import { uebungAufgabeAusPlan, uebungLiveBlick } from "../liveblick/uebungBruecke";
 import "./uebung.css";
 
 /** The chain of the exercise, mounted in the head slot; its window stands in the shell (`StartFenster`). */
@@ -28,6 +29,64 @@ export function UebungKopfKnoepfe(_: Plaetze["kopf"]) {
     <>
       <UebungZeitdruck ansicht="tutor" />
       <UebungVonVorn ansicht="tutor" />
+      <UebungStiftLiveBlick ansicht="tutor" />
+    </>
+  );
+}
+
+/** One-click entry from a running exercise into the existing Live-Blick / writing sheet flow (0.9, SW1889). */
+export function UebungStiftLiveBlick({ ansicht }: Plaetze["rechts"]) {
+  const aktiverBoard = useSyncExternalStore(tutorBrett.abonniere, brettId);
+  const stand = useSyncExternalStore(plan.abonniere, () => plan.stand(aktiverBoard));
+  const laeuftUebung = useSyncExternalStore(plan.abonniere, () => uebungLaeuft(aktiverBoard));
+  const liveStand = useSyncExternalStore(uebungLiveBlick.abonniere, uebungLiveBlick.stand, uebungLiveBlick.stand);
+  const [nichtVerfuegbar, setNichtVerfuegbar] = useState(false);
+
+  const aufgabe = uebungAufgabeAusPlan(stand);
+  const aufgabeNr = aufgabe?.aufgabe ?? null;
+  const aufgabeTitel = aufgabe?.titel ?? null;
+
+  useEffect(() => {
+    setNichtVerfuegbar(false);
+  }, [aktiverBoard]);
+
+  useEffect(() => {
+    if (ansicht !== "tutor" || !aktiverBoard) return;
+    if (stand !== null && !laeuftUebung) {
+      uebungLiveBlick.loeseUebung(aktiverBoard);
+      return;
+    }
+    if (laeuftUebung) {
+      uebungLiveBlick.aktualisiereUebung(aktiverBoard, aufgabeNr, aufgabeTitel);
+    }
+  }, [ansicht, aktiverBoard, stand, laeuftUebung, aufgabeNr, aufgabeTitel]);
+
+  if (ansicht !== "tutor" || !aktiverBoard || !laeuftUebung) return null;
+  const aktivFuerBrett = liveStand?.brett === aktiverBoard;
+
+  return (
+    <>
+      <button
+        type="button"
+        className="hans-knopf-leise uebung-stift-liveblick"
+        data-testid="uebung-stift-liveblick"
+        aria-pressed={aktivFuerBrett}
+        onClick={() => {
+          const ok = uebungLiveBlick.oeffne({
+            brett: aktiverBoard,
+            aufgabe: aufgabeNr,
+            titel: aufgabeTitel,
+          });
+          setNichtVerfuegbar(!ok);
+        }}
+      >
+        Mit Stift bearbeiten (Live-Blick)
+      </button>
+      {nichtVerfuegbar && (
+        <span className="uebung-still-status" role="status">
+          Live-Blick ist hier gerade nicht verfügbar.
+        </span>
+      )}
     </>
   );
 }

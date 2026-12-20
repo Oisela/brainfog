@@ -180,6 +180,12 @@
   color: var(--muted);
   font-size: var(--t-s);
 }
+.uebung-stift-liveblick[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 500;
+}
 
 /* UE6: „Lies die Aufgabe durch, dann Weiter“ while a new task is read, before any question. */
 .uebung-lesen {
