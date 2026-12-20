@@ -18,6 +18,15 @@ pub const HANDSCHRIFT_MAX_TOKENS: u32 = 2048;
 /// Images per call so a board with many notes stays within provider image limits.
 pub const MAX_NOTIZEN_JE_AUFRUF: usize = 8;
 
+/// Matches JPEG/WebP magic bytes and falls back to PNG for rendered whiteboard notes.
+fn bild_medientyp(bytes: &[u8]) -> &'static str {
+    match bytes {
+        [0xFF, 0xD8, ..] => "image/jpeg",
+        b if b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" => "image/webp",
+        _ => "image/png",
+    }
+}
+
 /// Builds the vision request for one batch of handwritten notes.
 pub fn handschrift_bitte(titel: &str, notizen: &[HandschriftNotiz]) -> Bitte {
     let mut teile = Vec::with_capacity(notizen.len() * 2 + 2);
@@ -27,7 +36,7 @@ pub fn handschrift_bitte(titel: &str, notizen: &[HandschriftNotiz]) -> Bitte {
     for (i, n) in notizen.iter().enumerate() {
         teile.push(Teil::Text(format!("Notiz {}:", i + 1)));
         teile.push(Teil::Bild {
-            medientyp: "image/png".into(),
+            medientyp: bild_medientyp(&n.png).into(),
             daten: STANDARD.encode(&n.png),
         });
     }
@@ -227,6 +236,15 @@ mod tests {
                 STANDARD.encode([1, 2, 3])
             ]
         );
+        let medientypen: Vec<&str> = bitte.nachrichten[0]
+            .teile
+            .iter()
+            .filter_map(|t| match t {
+                Teil::Bild { medientyp, .. } => Some(medientyp.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(medientypen, ["image/png", "image/png"]);
 
         let a = FakeAnbieter::mit_werkzeug(json!({
             "notizen": [
@@ -303,5 +321,33 @@ mod tests {
             .unwrap();
         assert_eq!(r.len(), 1);
         assert_eq!(u, vec!["S2", "S3"]);
+    }
+
+    #[test]
+    fn handschrift_bitte_detects_jpeg_and_webp_media_types() {
+        let notizen = vec![
+            HandschriftNotiz {
+                ids: vec!["J".into()],
+                png: vec![0xFF, 0xD8, 0xFF, 0xE0],
+            },
+            HandschriftNotiz {
+                ids: vec!["W".into()],
+                png: b"RIFF\x00\x00\x00\x00WEBPVP8 ".to_vec(),
+            },
+            HandschriftNotiz {
+                ids: vec!["P".into()],
+                png: vec![0x89, b'P', b'N', b'G'],
+            },
+        ];
+        let bitte = handschrift_bitte("Optik", &notizen);
+        let medientypen: Vec<&str> = bitte.nachrichten[0]
+            .teile
+            .iter()
+            .filter_map(|t| match t {
+                Teil::Bild { medientyp, .. } => Some(medientyp.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(medientypen, ["image/jpeg", "image/webp", "image/png"]);
     }
 }

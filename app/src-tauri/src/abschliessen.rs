@@ -15,8 +15,7 @@ use lern_core::verbindungen::{
 };
 use lern_core::{Id, Vault};
 use lern_ki_http::{
-    handschrift_erkennen, Client, Gemini, GeminiKonfig, Konfig, OpenAi, OpenAiKonfig,
-    HANDSCHRIFT_MAX_TOKENS, OHNE_KEY,
+    Client, Gemini, GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, HANDSCHRIFT_MAX_TOKENS, OHNE_KEY,
 };
 use tauri::State;
 
@@ -96,7 +95,7 @@ async fn erkenne_handschrift_aus(
         ART_ABO => {
             let transport =
                 crate::abo_motor::AboTransport::neu(&modell, "low", daten, Arc::clone(&tutor.abo));
-            handschrift_erkennen(&transport, vault, titel, notizen)
+            lern_ki_http::handschrift_erkennen(&transport, vault, titel, notizen)
                 .await
                 .map_err(|e| e.to_string())
         }
@@ -114,7 +113,7 @@ async fn erkenne_handschrift_aus(
             let client = OpenAi::neu(&token, konfig)
                 .map_err(|e| e.to_string())?
                 .mit_verbindung(Some(v.id.clone()));
-            handschrift_erkennen(&client, vault, titel, notizen)
+            lern_ki_http::handschrift_erkennen(&client, vault, titel, notizen)
                 .await
                 .map_err(|e| e.to_string())
         }
@@ -129,7 +128,7 @@ async fn erkenne_handschrift_aus(
             let client = OpenAi::neu(&key, konfig)
                 .map_err(|e| e.to_string())?
                 .mit_verbindung(Some(v.id.clone()));
-            handschrift_erkennen(&client, vault, titel, notizen)
+            lern_ki_http::handschrift_erkennen(&client, vault, titel, notizen)
                 .await
                 .map_err(|e| e.to_string())
         }
@@ -143,7 +142,7 @@ async fn erkenne_handschrift_aus(
             let client = OpenAi::openrouter(&key, konfig)
                 .map_err(|e| e.to_string())?
                 .mit_verbindung(Some(v.id.clone()));
-            handschrift_erkennen(&client, vault, titel, notizen)
+            lern_ki_http::handschrift_erkennen(&client, vault, titel, notizen)
                 .await
                 .map_err(|e| e.to_string())
         }
@@ -158,7 +157,7 @@ async fn erkenne_handschrift_aus(
             let client = Gemini::neu(&key, konfig)
                 .map_err(|e| e.to_string())?
                 .mit_verbindung(Some(v.id.clone()));
-            handschrift_erkennen(&client, vault, titel, notizen)
+            lern_ki_http::handschrift_erkennen(&client, vault, titel, notizen)
                 .await
                 .map_err(|e| e.to_string())
         }
@@ -173,7 +172,7 @@ async fn erkenne_handschrift_aus(
             let client = Client::neu(&key, konfig)
                 .map_err(|e| e.to_string())?
                 .mit_verbindung(Some(v.id.clone()));
-            handschrift_erkennen(&client, vault, titel, notizen)
+            lern_ki_http::handschrift_erkennen(&client, vault, titel, notizen)
                 .await
                 .map_err(|e| e.to_string())
         }
@@ -182,6 +181,61 @@ async fn erkenne_handschrift_aus(
             v.name
         )),
     }
+}
+
+/// Validates a user-selected sketch image (base64, PNG/JPEG/WebP, within `MAX_BILD` and max
+/// edge) before touching the vault or any vision provider.
+fn pruefe_handschrift_bild(b64: &str) -> Result<Vec<u8>, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use lern_core::bruecke::{pruefe_bild, MAX_BILD};
+
+    if b64.is_empty() {
+        return Err("Das Bild ist leer.".into());
+    }
+    if b64.len() > MAX_BILD.div_ceil(3) * 4 {
+        return Err("Das Bild ist zu groß (höchstens 2 MB).".into());
+    }
+    let bytes = STANDARD
+        .decode(b64)
+        .map_err(|_| "Bild nicht lesbar.".to_string())?;
+    if bytes.is_empty() {
+        return Err("Das Bild ist leer.".into());
+    }
+    if bytes.len() > MAX_BILD {
+        return Err("Das Bild ist zu groß (höchstens 2 MB).".into());
+    }
+    let endung = match bytes.as_slice() {
+        [0xFF, 0xD8, ..] => "jpg",
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [b'R', b'I', b'F', b'F', ..] => "webp",
+        _ => return Err("Nur PNG, JPEG oder WebP sind erlaubt.".into()),
+    };
+    pruefe_bild(&format!("skizze.{endung}"), &bytes)?;
+    Ok(bytes)
+}
+
+/// FL7C: recognizes handwriting/formulas from a single chosen PNG/JPEG/WebP image through the
+/// existing `handschrift_erkennen` bridge (`Tutor::Frei`, fast model, low effort).
+#[tauri::command]
+pub async fn handschrift_erkennen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    titel: String,
+    bild: String,
+) -> Result<String, String> {
+    let bytes = pruefe_handschrift_bild(&bild)?;
+    let vault = aktueller_vault(&state)?;
+    let notiz = HandschriftNotiz {
+        ids: vec!["skizze".into()],
+        png: bytes,
+    };
+    let (erkannt, _) = erkenne_handschrift(&app, &tutor, &vault, &titel, &[notiz]).await?;
+    let texte: Vec<String> = erkannt.into_iter().map(|n| n.inhalt).collect();
+    if texte.is_empty() {
+        return Err("Keine lesbare Handschrift oder Formel im Bild erkannt.".into());
+    }
+    Ok(texte.join("\n"))
 }
 
 /// Typesets unrecognized handwriting (when a connection is available) and moves the branches on
@@ -377,5 +431,64 @@ mod tests {
                 .unwrap_err();
             assert_eq!(err, lern_ki_http::TutorFehler::Beschaeftigt.to_string());
         });
+    }
+
+    fn test_png(breite: u32, hoehe: u32) -> Vec<u8> {
+        let img = image::GrayImage::from_pixel(breite, hoehe, image::Luma([255]));
+        let mut out = Vec::new();
+        image::DynamicImage::ImageLuma8(img)
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    fn test_jpeg(breite: u32, hoehe: u32) -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(breite, hoehe, image::Rgb([255, 255, 255]));
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut out),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        out
+    }
+
+    fn test_webp_vp8l(breite: u32, hoehe: u32) -> Vec<u8> {
+        let bits = (breite - 1) | ((hoehe - 1) << 14);
+        let mut out = b"RIFF\x00\x00\x00\x00WEBPVP8L\x05\x00\x00\x00\x2f".to_vec();
+        out.extend_from_slice(&bits.to_le_bytes());
+        let len = (out.len() as u32) - 8;
+        out[4..8].copy_from_slice(&len.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn pruefe_handschrift_bild_validiert_typ_und_groesse() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+
+        let png = test_png(16, 12);
+        let jpg = test_jpeg(16, 12);
+        let webp = test_webp_vp8l(16, 12);
+        assert_eq!(
+            pruefe_handschrift_bild(&STANDARD.encode(&png)).unwrap(),
+            png
+        );
+        assert_eq!(
+            pruefe_handschrift_bild(&STANDARD.encode(&jpg)).unwrap(),
+            jpg
+        );
+        assert_eq!(
+            pruefe_handschrift_bild(&STANDARD.encode(&webp)).unwrap(),
+            webp
+        );
+
+        assert!(pruefe_handschrift_bild("").is_err());
+        assert!(pruefe_handschrift_bild("kein-base64!!!").is_err());
+        assert!(pruefe_handschrift_bild(&STANDARD.encode(b"GIF89a...")).is_err());
+        assert!(pruefe_handschrift_bild(&STANDARD.encode(b"<svg></svg>")).is_err());
+        assert!(pruefe_handschrift_bild(&STANDARD.encode(b"RIFFxxxxWAVEfmt ")).is_err());
+        let zu_gross = vec![0u8; lern_core::bruecke::MAX_BILD + 1];
+        assert!(pruefe_handschrift_bild(&STANDARD.encode(&zu_gross)).is_err());
     }
 }

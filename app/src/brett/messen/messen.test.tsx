@@ -4,7 +4,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lektionFenster } from "../lektion";
 import { Kopfzeile } from "../../layout/Kopfzeile";
-import { messen, messenApi, messenZusammenfassung, stichwortAnkerAus } from "./messen";
+import {
+  messen,
+  messenApi,
+  messenZusammenfassung,
+  pruefeSkizzeBild,
+  SKIZZE_BILD_MAX_BYTES,
+  stichwortAnkerAus,
+} from "./messen";
 import type { Messung } from "../../../../typen/Messung";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -664,6 +671,134 @@ describe("Messen (NO7)", () => {
       skizze: "Strahl schneidet hinter der Linse, umgekehrt.",
     });
     expect(fenster()).toBeNull();
+    act(() => messen.weg(a));
+  });
+
+  it("FL7C: validates sketch image type and size and keeps Feynman-Modus (schnell) unchanged", async () => {
+    expect(pruefeSkizzeBild({ name: "a.png", type: "image/png", size: 100 })).toBeNull();
+    expect(pruefeSkizzeBild({ name: "a.jpg", type: "image/jpeg", size: 100 })).toBeNull();
+    expect(pruefeSkizzeBild({ name: "a.webp", type: "image/webp", size: 100 })).toBeNull();
+    expect(pruefeSkizzeBild({ name: "a.webp", type: "", size: 100 })).toBeNull();
+    expect(pruefeSkizzeBild({ name: "a.gif", type: "image/gif", size: 100 })).toMatch(/PNG, JPEG oder WebP/);
+    expect(pruefeSkizzeBild({ name: "a.svg", type: "image/svg+xml", size: 100 })).toMatch(/PNG, JPEG oder WebP/);
+    expect(pruefeSkizzeBild({ name: "a.txt", type: "", size: 100 })).toMatch(/PNG, JPEG oder WebP/);
+    expect(pruefeSkizzeBild({ name: "a.png", type: "image/png", size: 0 })).toMatch(/leer/);
+    expect(
+      pruefeSkizzeBild({ name: "a.png", type: "image/png", size: SKIZZE_BILD_MAX_BYTES + 1 }),
+    ).toMatch(/2 MB/);
+
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01FL7C-TAB", MESSUNG);
+      messen.zeige(a, true);
+    });
+
+    // Plain Feynman tab stays completely unchanged (no sketch input or image button).
+    const feynmanTab = [...fenster()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) =>
+      b.textContent?.includes("Feynman-Modus (schnell)"),
+    )!;
+    act(() => feynmanTab.click());
+    expect(fenster()!.querySelector("textarea.messen-skizze-feld")).toBeNull();
+    expect(fenster()!.querySelector('[data-testid="messen-skizze-datei"]')).toBeNull();
+    expect(fenster()!.textContent).not.toContain("Skizze / Bild erkennen");
+    act(() => messen.weg(a));
+  });
+
+  it("FL7C: loads chosen sketch image via handschrift_erkennen into sketch field and keeps prior text on error", async () => {
+    const waehleDatei = async (input: HTMLInputElement, datei: File) => {
+      Object.defineProperty(input, "files", { configurable: true, value: [datei] });
+      await act(async () => {
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 20));
+      });
+    };
+    const setzeTextarea = (el: HTMLTextAreaElement, wert: string) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, wert);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01FL7C", MESSUNG);
+      messen.zeige(a, true);
+    });
+    const edTab = [...fenster()!.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) =>
+      b.textContent?.includes("Erklären & Skizzieren"),
+    )!;
+    act(() => edTab.click());
+
+    const dateiInput = fenster()!.querySelector<HTMLInputElement>('[data-testid="messen-skizze-datei"]')!;
+    const skizzeFeld = fenster()!.querySelector<HTMLTextAreaElement>("textarea.messen-skizze-feld")!;
+    const erkennenBtn = [...fenster()!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Skizze / Bild erkennen"),
+    )!;
+    expect(dateiInput).not.toBeNull();
+    expect(erkennenBtn).not.toBeUndefined();
+
+    // 1. Valid image writes recognized text into the empty sketch field.
+    const pngDatei = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "skizze.png", {
+      type: "image/png",
+    });
+    invoke.mockImplementation((befehl: string) =>
+      befehl === "handschrift_erkennen" ? Promise.resolve("$f = 1/B$") : new Promise(() => {}),
+    );
+    await waehleDatei(dateiInput, pngDatei);
+    expect(invoke).toHaveBeenCalledWith("handschrift_erkennen", {
+      titel: "Linsen",
+      bild: btoa("\x89PNG"),
+    });
+    expect(skizzeFeld.value).toBe("$f = 1/B$");
+
+    // 2. Second recognized image appends without losing existing sketch notes.
+    invoke.mockImplementation((befehl: string) =>
+      befehl === "handschrift_erkennen" ? Promise.resolve("Bild hinter der Linse") : new Promise(() => {}),
+    );
+    const webpDatei = new File([new Uint8Array([0x52, 0x49, 0x46, 0x46])], "notiz.webp", {
+      type: "image/webp",
+    });
+    await waehleDatei(dateiInput, webpDatei);
+    expect(skizzeFeld.value).toBe("$f = 1/B$\nBild hinter der Linse");
+
+    // 3. Invalid file type shows error, skips invoke, and keeps existing text.
+    invoke.mockClear();
+    const gifDatei = new File([new Uint8Array([1, 2, 3])], "anim.gif", { type: "image/gif" });
+    await waehleDatei(dateiInput, gifDatei);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(fenster()!.querySelector('[role="alert"]')?.textContent).toMatch(/PNG, JPEG oder WebP/);
+    expect(skizzeFeld.value).toBe("$f = 1/B$\nBild hinter der Linse");
+
+    // 4. Oversized file shows error, skips invoke, and keeps existing text.
+    const zuGross = new File([new Uint8Array(SKIZZE_BILD_MAX_BYTES + 1)], "riesig.png", {
+      type: "image/png",
+    });
+    await waehleDatei(dateiInput, zuGross);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(fenster()!.querySelector('[role="alert"]')?.textContent).toMatch(/2 MB/);
+    expect(skizzeFeld.value).toBe("$f = 1/B$\nBild hinter der Linse");
+
+    // 5. Missing AI connection / backend failure shows alert and preserves previous text.
+    act(() => setzeTextarea(skizzeFeld, "Eigene Skizzennotiz"));
+    invoke.mockImplementation((befehl: string) =>
+      befehl === "handschrift_erkennen"
+        ? Promise.reject("Keine KI-Verbindung aktiv.")
+        : new Promise(() => {}),
+    );
+    await waehleDatei(dateiInput, pngDatei);
+    expect(fenster()!.querySelector('[role="alert"]')?.textContent).toContain("Keine KI-Verbindung aktiv.");
+    expect(skizzeFeld.value).toBe("Eigene Skizzennotiz");
+
+    // 6. Empty recognition result shows a clear message and preserves previous text.
+    invoke.mockImplementation((befehl: string) =>
+      befehl === "handschrift_erkennen" ? Promise.resolve("   ") : new Promise(() => {}),
+    );
+    await waehleDatei(dateiInput, pngDatei);
+    expect(fenster()!.querySelector('[role="alert"]')?.textContent).toMatch(/Keine lesbare Handschrift/);
+    expect(skizzeFeld.value).toBe("Eigene Skizzennotiz");
+
     act(() => messen.weg(a));
   });
 });

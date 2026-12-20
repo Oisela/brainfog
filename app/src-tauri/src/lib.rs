@@ -2167,6 +2167,7 @@ pub fn run() {
             ab_training::physik_benchmark_laden,
             ab_training::physik_benchmark_laufen,
             abschliessen::brett_aufraeumen,
+            abschliessen::handschrift_erkennen,
             abschliessen::brett_alte_anordnung,
             abschliessen::brett_mindmap,
             abschliessen::abschluss_vorschlag,
