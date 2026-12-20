@@ -1,4 +1,57 @@
 {
+  "0.8.52": [
+    {
+      "id": "vorlesen-lesespur-0852",
+      "titel": "Mitlaufende Wort- und Satz-Markierung beim Vorlesen",
+      "satz": "Beim Vorlesen in der Tutor-Leiste werden das aktive Wort und der laufende Satz synchron zum Ton hervorgehoben — die Uhr startet erst mit dem ersten echten Audio-Chunk samt Puffer-Vorlauf und pausiert auch während des Vorlaufs sauber.",
+      "ziel": "tutor",
+      "probier": "Lass dir im Tutor eine Antwort vorlesen und achte in der Tutor-Leiste auf die mitlaufende Markierung."
+    },
+    {
+      "id": "rubrik-konsens-feynman-0852",
+      "titel": "Ja/Nein-Rubrik & Konsens-Konfidenz im Feynman-Check",
+      "satz": "Bei einer KI-Prüfung im Feynman-Check laufen bis zu drei unabhängige Bewertungen (bei Einigkeit der ersten beiden wird der dritte Lauf gespart); ab zwei gültigen Läufen siehst du die Konsens-Konfidenz in Prozent sowie Hinweise auf strittige Prüfpunkte.",
+      "ziel": "tutor",
+      "probier": "Starte vor einer Lektion oder Übung den Feynman-Check mit aktiver KI-Verbindung und prüfe die Anzeige unter dem Ergebnis."
+    },
+    {
+      "id": "windows-pfad-drive-sync-0852",
+      "titel": "Saubere Windows-Pfade, Drive-Hinweis & schnelleres Ordner-Listen",
+      "satz": "Unter Windows werden \\\\?\\- und \\\\?\\UNC\\-Präfixe vor der Anzeige und in MCP-Schnipseln entfernt, das Drive-Befehlsfeld blendet leere oder veraltete Linux-Standards mit Hinweis auf Google Drive für Desktop aus (eigene Befehle bleiben bearbeitbar), Sync-v2 rendert zuverlässig neben Git-Sync und das Auflisten von Ordnern spart unnötige Metadaten-Abfragen pro Datei.",
+      "ziel": "einstellungen/dateien",
+      "probier": "Öffne Einstellungen › Dateien & Daten und prüfe deine Vault-Pfade, den Bereich „Abgleich mit Google Drive“ und die Sync-Einstellungen."
+    },
+    {
+      "id": "loesungsblatt-zoom-kopf-0852",
+      "titel": "Behoben: Lösungsblatt-Zoom hält Stilwahl und PDF-Knopf frei",
+      "satz": "Beim Zoomen auf eine Lösungsblatt-Kachel wird der Kopf mit Stilwahl und PDF-Knopf über der oberen Blattkante mit eingerahmt, damit er nicht unter der Werkzeugleiste verschwindet — die gespeicherten Kachelmaße bleiben unverändert.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "tutor-wb-untertitel-0852",
+      "titel": "Behoben: Verspätete Whiteboard-Untertitel nicht in fremde Antwort hängen",
+      "satz": "Die Ursprungsrunde eines Whiteboard-Blocks bleibt über Schritte und Remounts hinweg gespeichert, sodass verspätete Untertitel nie unter einer neueren Antwort erscheinen; läuft der Block ohne Untertitel weiter, bleibt die Pause-Taste aktiv und stoppt den Block statt nur die Stimme zu pausieren.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "liveblick-einklapp-abstand-0852",
+      "titel": "Behoben: Live-Blick BegleitStreifen lässt bei 800×720 Platz für den Einklapp-Knopf",
+      "satz": "Bei offenem Live-Blick ohne Kontext-Leiste oder Kachel-Bühne reserviert die Tutor-Seitenspalte oben Platz für den Einklapp-Knopf, damit der BegleitStreifen auch bei 800×720 und beim Scrollen nie überdeckt wird.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "tutor-startkarte-abstand-0852",
+      "titel": "Behoben: Tutor-Startkarte hält bei 800×720 Abstand unter der Werkzeugleiste",
+      "satz": "Die Tutor-Startkarte reserviert nach oben den Platz für die ein- oder zweizeilige Werkzeugleiste und scrollt bei geringer Höhe intern, damit das Badge auch bei 800×720 frei sichtbar bleibt.",
+      "ziel": "tutor"
+    },
+    {
+      "id": "suche-whiteboard-rang-0852",
+      "titel": "Behoben: Whiteboard-Treffer verdrängen Fachinhalte nicht mehr aus der Tutor-Suche",
+      "satz": "Im Suchindex werden Whiteboard-Dateien jetzt in SQL vor dem Kandidaten-Limit, in der Nachsortierung und im Titel-Fallback hinter Themen, Lektionen und Notizen einsortiert — Whiteboards bleiben weiter auffindbar, wenn keine anderen Treffer passen.",
+      "ziel": "tutor"
+    }
+  ],
   "0.8.51": [
     {
       "id": "openrouter-anbieter-0851",
