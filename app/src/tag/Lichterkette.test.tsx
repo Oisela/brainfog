@@ -258,15 +258,33 @@ it("renders centered non-stretched node symbols, distinct today/done/open/fixed 
     act(() => punkte[2].dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })));
     expect(box.querySelector(".lk-karte")?.textContent).toContain("Karten wiederholen");
 
-    // Info button uses SymbolBild and opens the legend including "heute".
+    // Info button uses SymbolBild and opens the legend including states and inner node symbols (FB2531).
     const infoKnopf = box.querySelector<HTMLButtonElement>(".lk-info")!;
     expect(infoKnopf.querySelector('svg.symbol[data-symbol="info"]')).not.toBeNull();
     act(() => infoKnopf.click());
     const legende = box.querySelector(".lk-legende")!;
+    const eintraege = [...legende.querySelectorAll("li")];
     expect(legende.textContent).toContain("offen");
     expect(legende.textContent).toContain("heute");
     expect(legende.textContent).toContain("geschafft");
+    expect(legende.textContent).toContain("groß = viel Aufwand");
     expect(legende.textContent).toContain("fixer Termin");
+
+    const erwarteteSymbole: [string, string][] = [
+      ["aufgaben", "Übung / Blatt / Aufgabe"],
+      ["buch", "Vorlesung / Lektion / Kapitel / Skript"],
+      ["kopieren", "Karte / Wiederholung"],
+    ];
+    for (const [symbol, beschriftung] of erwarteteSymbole) {
+      const zeile = eintraege.find((li) => li.textContent?.trim() === beschriftung);
+      expect(zeile).toBeDefined();
+      const icon = zeile!.querySelector<SVGSVGElement>(`svg.symbol[data-symbol="${symbol}"]`);
+      expect(icon).not.toBeNull();
+      expect(icon!.getAttribute("width")).toBe("14");
+      expect(icon!.getAttribute("height")).toBe("14");
+    }
+    const trenn = legende.querySelector("li.lk-l-trenn");
+    expect(trenn?.textContent?.trim()).toBe("Übung / Blatt / Aufgabe");
 
     // CSS stays calm, token-only, without blanket svg width:100%, infinite loops, or neon/thick-dash clutter.
     const css = readFileSync("src/tag/lichterkette.css", "utf8");
@@ -275,6 +293,9 @@ it("renders centered non-stretched node symbols, distinct today/done/open/fixed 
     expect(css).not.toContain("--pdf-marke");
     expect(css).not.toMatch(/stroke-width:\s*7\b/);
     expect(css).not.toMatch(/box-shadow:\s*0\s+0/);
+    expect(css).toMatch(/\.lk-legende\s*\{[^}]*box-sizing:\s*border-box;[^}]*max-width:\s*calc\(100%\s*-\s*var\(--s6\)\);/s);
+    expect(css).toMatch(/\.lk-legende\s+\.lk-l-trenn\s*\{[^}]*border-top:\s*1px solid var\(--rule\);/s);
+    expect(css).not.toMatch(/\.lk-legende\s+li\s*\{[^}]*white-space:\s*nowrap;/s);
   } finally {
     act(() => root.unmount());
     box.remove();
