@@ -27,6 +27,7 @@ import { RechnungKachel } from "./kacheln/Rechnung";
 import { StrichKachel } from "./kacheln/Strich";
 import { TabelleKachel } from "./kacheln/Tabelle";
 import { WebAusschnittKarte, WebKachel } from "./kacheln/Web";
+import { feldVon } from "./felder";
 
 // The card table: one row per element art. A new art is one row here plus one component; an art
 // missing here (from a newer version) comes in `fremde` and is only counted on the board.
@@ -303,6 +304,7 @@ export const KARTEN: Karten = {
     <div
       className="brett-el brett-kasten"
       data-id={el.id}
+      data-feld={feldVon(el.titel)}
       style={lage(el, { width: px(el.b), height: px(el.h), borderColor: farbe(el.farbe) })}
     >
       {el.titel && (

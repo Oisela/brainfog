@@ -27,6 +27,7 @@ import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilde
 import { ladeBild, ohnePrefix } from "../feedback/screenshot";
 import { tempo } from "./tempo";
 import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
+import { signal } from "./felder";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen } from "./ausweichen";
 import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
@@ -42,6 +43,7 @@ import type { BrettStand } from "../../../typen/BrettStand";
 import type { Stelle } from "../../../typen/Stelle";
 import "./brett.css";
 import "./ebene.css";
+import "./felder.css";
 
 /** Idle delay before wheel pan/zoom syncs React state (`--kam-k`, `.fern`, overlays; 0.9, WBA1). */
 const KAM_SYNC_MS = 120;
@@ -1486,6 +1488,38 @@ export function BrettFlaeche({
     for (const el of els) el.setAttribute("data-vorn", "");
     return () => els.forEach((el) => el.removeAttribute("data-vorn"));
   }, [vorn, elemente]);
+  // Signalling (0.8.55, D2): the newest piece stands out. A mark on the DOM like `data-vorn`, set
+  // again when a lazy tile (notiz, brett, dreid) swaps its placeholder for the real node.
+  const blickMit = blick?.mit?.join(" ");
+  const aktiv = useMemo(
+    () => new Set(signal(elemente, blick && { id: blick.id, mit: blickMit ? blickMit.split(" ") : undefined })),
+    // `blick` is a new object each render; its id and `mit` are what count.
+    [elemente, blick?.id, blickMit],
+  );
+  useLayoutEffect(() => {
+    const wurzel = welt.current;
+    if (!wurzel || !aktiv.size) return;
+    const markiere = (el: Element) => {
+      if (el instanceof HTMLElement && aktiv.has(el.dataset.id!) && el.dataset.signal !== "aktiv") el.dataset.signal = "aktiv";
+    };
+    for (const id of aktiv) {
+      for (const el of wurzel.querySelectorAll(`.brett-el[data-id="${CSS.escape(id)}"]`)) markiere(el);
+    }
+    const beobachter = new MutationObserver((liste) => {
+      for (const m of liste) {
+        for (const n of m.addedNodes) {
+          if (!(n instanceof Element)) continue;
+          if (n.matches(".brett-el[data-id]")) markiere(n);
+          for (const el of n.querySelectorAll(".brett-el[data-id]")) markiere(el);
+        }
+      }
+    });
+    beobachter.observe(wurzel, { childList: true, subtree: true });
+    return () => {
+      beobachter.disconnect();
+      wurzel.querySelectorAll<HTMLElement>("[data-signal]").forEach((el) => delete el.dataset.signal);
+    };
+  }, [aktiv]);
   const entferne = (el: BrettLiegend) => {
     if (el.wer !== "ich") return setHinweis(NUR_EIGENES);
     setWahl(null);

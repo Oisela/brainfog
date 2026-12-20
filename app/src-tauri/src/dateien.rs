@@ -619,6 +619,70 @@ pub async fn dateien_extern_oeffnen(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+fn zeige_mit_fallback<E: std::fmt::Display>(
+    pfad: &std::path::Path,
+    reveal: impl FnOnce(&std::path::Path) -> Result<(), E>,
+    open_dir: impl FnOnce(&std::path::Path) -> Result<(), E>,
+) -> Result<(), String> {
+    match reveal(pfad) {
+        Ok(()) => Ok(()),
+        Err(e) => match pfad.parent().filter(|p| !p.as_os_str().is_empty()) {
+            Some(ordner) => open_dir(ordner).map_err(|e2| e2.to_string()),
+            None => Err(e.to_string()),
+        },
+    }
+}
+
+/// Reveals a known regular file inside a Datei-Vault in the system file manager (FB2549).
+/// Uses `tauri-plugin-opener` (no shell invocation); path checks stay on the Rust side.
+#[tauri::command]
+pub async fn dateien_im_ordner_anzeigen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+) -> Result<(), String> {
+    let pfad = datei_pfad_von(&state, vault, datei)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        ))]
+        {
+            // Fall back to opening the parent folder when D-Bus FileManager1/portal is unavailable.
+            zeige_mit_fallback(
+                &pfad,
+                |p| app.opener().reveal_item_in_dir(p),
+                |dir| app.opener().open_path(dir.to_string_lossy(), None::<&str>),
+            )
+        }
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        )))]
+        {
+            app.opener()
+                .reveal_item_in_dir(&pfad)
+                .map_err(|e| e.to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn dateien_schalter(
     state: State<'_, AppState>,
@@ -1037,6 +1101,52 @@ mod tests {
 
         std::fs::remove_file(ordner.join("T3/Blatt.pdf")).unwrap();
         assert!(datei_pfad_von(&state, vault, datei).is_err());
+    }
+
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    ))]
+    #[test]
+    fn zeige_mit_fallback_opens_parent_only_when_reveal_fails() {
+        let pfad = std::path::Path::new("/tmp/uni/Blatt.pdf");
+        let mut fallback = None;
+        zeige_mit_fallback(
+            pfad,
+            |_| Ok::<(), &str>(()),
+            |dir| {
+                fallback = Some(dir.to_path_buf());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(fallback.is_none());
+
+        zeige_mit_fallback(
+            pfad,
+            |_| Err("kein dbus"),
+            |dir| {
+                fallback = Some(dir.to_path_buf());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(fallback.as_deref(), Some(std::path::Path::new("/tmp/uni")));
+
+        let err =
+            zeige_mit_fallback(pfad, |_| Err("kein dbus"), |_| Err("kein xdg-open")).unwrap_err();
+        assert_eq!(err, "kein xdg-open");
+
+        let root_err = zeige_mit_fallback(
+            std::path::Path::new("/"),
+            |_| Err("kein dbus"),
+            |_| Err("darf nicht laufen"),
+        )
+        .unwrap_err();
+        assert_eq!(root_err, "kein dbus");
     }
 }
 
