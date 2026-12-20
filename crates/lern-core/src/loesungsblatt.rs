@@ -324,10 +324,9 @@ impl Loesungsblatt {
             .find(|z| z.id == id)
     }
 
-    /// Derives a [`crate::cortex::MatheKontext`] from `basis`'s unit system, operators and
-    /// constants (if any) plus sheet symbols whose units parse as SI dimensions. Quantities come
-    /// only from the sheet and override `basis` entries with the same name; unknown units are
-    /// skipped so they never cause false errors.
+    /// Derives a [`crate::cortex::MatheKontext`] from `basis`'s unit system and operators (if any)
+    /// plus sheet symbols whose units parse as SI dimensions. All symbols come only from the
+    /// sheet; unknown units are skipped so they never cause false errors.
     pub fn mathe_kontext(
         &self,
         basis: Option<&crate::cortex::MatheKontext>,
@@ -743,17 +742,12 @@ pub fn verdecke_letzte_schritte(
     }
 }
 
-/// Keeps only unit system, operators and constants from a Cortex context so generic preset
-/// quantities (e.g. `x`, `a`, `p`) never clash with sheet formulas.
+/// Keeps only unit system and operators from a Cortex context so preset quantities and constants
+/// (e.g. `x`, `a`, `p`, `c`, `g`) never clash with unknowns on sheet formulas.
 pub(crate) fn basis_kontext(basis: &crate::cortex::MatheKontext) -> crate::cortex::MatheKontext {
     crate::cortex::MatheKontext {
         einheitensystem: basis.einheitensystem,
-        symbole: basis
-            .symbole
-            .iter()
-            .filter(|(_, s)| s.ist_konstante)
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
+        symbole: Default::default(),
         operatoren: basis.operatoren.clone(),
     }
 }

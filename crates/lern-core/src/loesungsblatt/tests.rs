@@ -575,28 +575,33 @@ fn mathe_kontext_derives_si_dimensions_from_sheet_symbols_and_keeps_basis() {
         PruefUrteil::Fehler(befund) if befund.fehlerklasse == Fehlerklasse::Einheit
     ));
 
-    // A subject Cortex basis contributes only its unit system, operators and constants;
-    // generic preset quantities never leak in, and sheet symbols override even same-named entries.
+    // A subject Cortex basis contributes only its unit system and operators;
+    // preset quantities and constants never leak in, so unknowns like `c` stay unrestricted.
     let si = MatheKontext::standard_si();
     let mut leer = b.clone();
     leer.symbole.clear();
     let nur_basis = leer.mathe_kontext(Some(&si)).expect("filtered SI basis");
     assert_eq!(nur_basis.einheitensystem, Einheitensystem::Si);
     assert!(nur_basis.operatoren.contains_key("\\nabla"));
-    assert!(nur_basis.symbole.contains_key("g"));
-    assert!(nur_basis.symbole.contains_key("c"));
-    for groesse in ["x", "a", "p", "m", "v", "F", "E", "P", "t"] {
-        assert!(
-            !nur_basis.symbole.contains_key(groesse),
-            "preset quantity `{groesse}` must not leak from Cortex"
-        );
-    }
+    assert!(
+        nur_basis.symbole.is_empty(),
+        "Cortex symbols and constants must not leak in: {:?}",
+        nur_basis.symbole
+    );
     assert_eq!(
         pruefe_kette(&["2 x + 4 = 10", "x = 3"], Some(&nur_basis)),
         PruefUrteil::Korrekt
     );
     assert_eq!(
         pruefe_kette(&["x^2 - 4 = 0"], Some(&nur_basis)),
+        PruefUrteil::Korrekt
+    );
+    assert_eq!(
+        pruefe_kette(&["2 c + 4 = 10", "c = 3"], Some(&nur_basis)),
+        PruefUrteil::Korrekt
+    );
+    assert_eq!(
+        pruefe_kette(&["x + c = 5", "x = 5 - c"], Some(&nur_basis)),
         PruefUrteil::Korrekt
     );
 
@@ -633,11 +638,26 @@ fn mathe_kontext_derives_si_dimensions_from_sheet_symbols_and_keeps_basis() {
     );
 
     let basis = MatheKontext::natuerlich_hbar_c();
+    let nur_nat = leer.mathe_kontext(Some(&basis)).unwrap();
+    assert_eq!(nur_nat.einheitensystem, Einheitensystem::NatuerlichHbarC);
+    assert!(
+        nur_nat.symbole.is_empty(),
+        "natural-unit constants must not leak in: {:?}",
+        nur_nat.symbole
+    );
+    assert_eq!(
+        pruefe_kette(&["2 c + 4 = 10", "c = 3"], Some(&nur_nat)),
+        PruefUrteil::Korrekt
+    );
+    assert_eq!(
+        pruefe_kette(&["x + c = 5", "x = 5 - c"], Some(&nur_nat)),
+        PruefUrteil::Korrekt
+    );
     let merged = b.mathe_kontext(Some(&basis)).unwrap();
     assert_eq!(merged.einheitensystem, Einheitensystem::NatuerlichHbarC);
     assert!(merged.operatoren.contains_key("\\hat{H}"));
-    assert_eq!(merged.symbole["c"].wert, basis.symbole["c"].wert);
-    assert_eq!(merged.symbole["hbar"].wert, basis.symbole["hbar"].wert);
+    assert!(!merged.symbole.contains_key("c"));
+    assert!(!merged.symbole.contains_key("hbar"));
     assert!(!merged.symbole.contains_key("x"));
     assert_eq!(merged.dimension_fuer("omega"), Some(Dimension::FREQUENZ));
 }
