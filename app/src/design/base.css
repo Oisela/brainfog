@@ -698,18 +698,13 @@ button.hilfe-zeichen:active:not(:disabled) {
   align-items: center;
   justify-content: center;
 }
-/* WebKitGTK paints native GTK overlay scrollbars from .shell scrollers (e.g. .home-aufbau)
-   above fixed modal portals even with compositor isolation; suppress them while a modal is open (AT2536). */
-:root:has(.dialog-schleier:not([hidden])) .hauptbereich,
-:root:has(.dialog-schleier:not([hidden])) .home-aufbau,
-:root:has(.dialog-schleier:not([hidden])) .ansicht,
-:root:has(.dialog-schleier:not([hidden])) .shell *:not(.dialog):not(.dialog *) {
+/* WebKitGTK on Linux paints native GTK overlay scrollbars from .shell scrollers (e.g. .home-aufbau)
+   above fixed modal portals even with compositor isolation; suppress them on Linux while a modal
+   is open so Windows/WebView2 keeps classic scrollbar gutters without layout shifts (AT2536). */
+:root[data-platform="linux"]:has(.dialog-schleier:not([hidden])) .shell *:not(.dialog):not(.dialog *) {
   scrollbar-width: none;
 }
-:root:has(.dialog-schleier:not([hidden])) .hauptbereich::-webkit-scrollbar,
-:root:has(.dialog-schleier:not([hidden])) .home-aufbau::-webkit-scrollbar,
-:root:has(.dialog-schleier:not([hidden])) .ansicht::-webkit-scrollbar,
-:root:has(.dialog-schleier:not([hidden])) .shell *:not(.dialog):not(.dialog *)::-webkit-scrollbar {
+:root[data-platform="linux"]:has(.dialog-schleier:not([hidden])) .shell *:not(.dialog):not(.dialog *)::-webkit-scrollbar {
   display: none;
 }
 /* The veil is a flex box, so `hidden` needs a rule of its own (Dialog, `versteckt`). */
