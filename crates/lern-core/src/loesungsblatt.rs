@@ -324,16 +324,17 @@ impl Loesungsblatt {
             .find(|z| z.id == id)
     }
 
-    /// Derives a [`crate::cortex::MatheKontext`] from `basis` (if any) plus sheet symbols whose
-    /// units parse as SI dimensions. Existing entries from `basis` stay authoritative; unknown
-    /// units are skipped so they never cause false errors.
+    /// Derives a [`crate::cortex::MatheKontext`] from `basis`'s unit system, operators and
+    /// constants (if any) plus sheet symbols whose units parse as SI dimensions. Quantities come
+    /// only from the sheet and override `basis` entries with the same name; unknown units are
+    /// skipped so they never cause false errors.
     pub fn mathe_kontext(
         &self,
         basis: Option<&crate::cortex::MatheKontext>,
     ) -> Option<crate::cortex::MatheKontext> {
         use crate::cortex::{Dimension, MatheKontext, SymbolBedeutung};
 
-        let mut ctx = basis.cloned();
+        let mut ctx = basis.map(basis_kontext);
         for s in &self.symbole {
             let Some(einheit) = s
                 .einheit
@@ -350,9 +351,10 @@ impl Loesungsblatt {
                 continue;
             };
             let ziel = ctx.get_or_insert_with(MatheKontext::default);
-            ziel.symbole
-                .entry(name)
-                .or_insert_with(|| SymbolBedeutung::groesse(s.bedeutung.clone(), einheit, dim));
+            ziel.symbole.insert(
+                name,
+                SymbolBedeutung::groesse(s.bedeutung.clone(), einheit, dim),
+            );
         }
         ctx
     }
@@ -738,6 +740,21 @@ pub fn verdecke_letzte_schritte(
         for z in &mut abschnitte[idx].zeilen {
             z.verdeckt = verdeckt && z.schicht.is_some();
         }
+    }
+}
+
+/// Keeps only unit system, operators and constants from a Cortex context so generic preset
+/// quantities (e.g. `x`, `a`, `p`) never clash with sheet formulas.
+pub(crate) fn basis_kontext(basis: &crate::cortex::MatheKontext) -> crate::cortex::MatheKontext {
+    crate::cortex::MatheKontext {
+        einheitensystem: basis.einheitensystem,
+        symbole: basis
+            .symbole
+            .iter()
+            .filter(|(_, s)| s.ist_konstante)
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        operatoren: basis.operatoren.clone(),
     }
 }
 

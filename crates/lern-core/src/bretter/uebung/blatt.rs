@@ -287,9 +287,9 @@ pub fn hinweis(
     kern::notiz(vault, b.id, Wer::Tutor, anker, text)
 }
 
-/// Subject and sheet math context for deterministic step checking: starts from the board's active
-/// Cortex `mathe_kontext` (keeping unit system, constants and operators) and adds any sheet symbol
-/// units not yet defined there.
+/// Subject and sheet math context for deterministic step checking: keeps only the board's active
+/// Cortex unit system, operators and constants, then applies SI dimensions from sheet symbols
+/// (sheet symbols override Cortex entries with the same name).
 pub fn mathe_kontext(
     vault: &Vault,
     brett: &str,
@@ -308,7 +308,7 @@ pub fn mathe_kontext(
         .and_then(|c| c.angaben.mathe_kontext);
     match blatt {
         Some(b) => b.mathe_kontext(basis.as_ref()),
-        None => basis,
+        None => basis.as_ref().map(crate::loesungsblatt::basis_kontext),
     }
 }
 

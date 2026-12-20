@@ -35,15 +35,6 @@ impl PruefSiegel {
             _ => None,
         }
     }
-
-    /// Short German seal label for display without treating undecidable steps as errors.
-    pub fn marke(&self) -> &'static str {
-        match self {
-            Self::GeprueftRichtig => "geprüft",
-            Self::GeprueftFalsch { .. } => "Widerspruch",
-            Self::Ungeprueft { .. } => "nicht prüfbar",
-        }
-    }
 }
 
 /// Mandatory deterministic check for one calculation line or a chain of transformations (`von` → `nach`).
@@ -824,25 +815,6 @@ mod tests {
     }
 
     #[test]
-    fn pruef_siegel_marke_labels() {
-        assert_eq!(PruefSiegel::GeprueftRichtig.marke(), "geprüft");
-        assert_eq!(
-            PruefSiegel::GeprueftFalsch {
-                grund: "Vorzeichen".into()
-            }
-            .marke(),
-            "Widerspruch"
-        );
-        assert_eq!(
-            PruefSiegel::Ungeprueft {
-                grund: "offen".into()
-            }
-            .marke(),
-            "nicht prüfbar"
-        );
-    }
-
-    #[test]
     fn nicht_pruefbare_notation_ergibt_ungeprueft_niemals_falsch() {
         for expr in [
             r"[x, p] = i * hbar",
@@ -855,7 +827,6 @@ mod tests {
                 matches!(s, PruefSiegel::Ungeprueft { .. }),
                 "{expr} darf niemals als falsch gelten: {s:?}"
             );
-            assert_eq!(s.marke(), "nicht prüfbar");
         }
     }
 
@@ -1106,15 +1077,53 @@ mod tests {
         };
         let wu = Wunsch::default();
 
-        // Im QFT-Cortex (ħ = c = 1) ist E = m kein Dimensionsfehler.
+        // Im QFT-Cortex (ħ = c = 1) ist E = m selbst mit Blatt-Symbolen kein Dimensionsfehler.
         let qft = starte("QFT");
+        w.zeile_angesagt(&j!({"brett": qft, "satz": "2 x + 4 = 10, x = 3"}), &wu)
+            .unwrap();
+        let qft_start = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": qft,
+                    "sprache": "de",
+                    "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Start"},
+                    "zeile": {
+                        "art": "kette",
+                        "formeln": ["$2 x + 4 = 10$", "$x = 3$"],
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            qft_start["pruef_siegel"]["status"], "geprueft_richtig",
+            "{qft_start}"
+        );
+        let qft_blatt = qft_start["loesungsblatt"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        for (zeichen, bedeutung, einheit) in [("$E$", "Energie", "J"), ("$m$", "Masse", "kg")] {
+            lern_core::loesungsblatt::kern::symbol(
+                w.vault(),
+                qft_blatt,
+                lern_core::loesungsblatt::Symbol {
+                    zeichen: zeichen.into(),
+                    bedeutung: bedeutung.into(),
+                    einheit: Some(einheit.into()),
+                },
+            )
+            .unwrap();
+        }
         w.zeile_angesagt(&j!({"brett": qft, "satz": "E = m"}), &wu)
             .unwrap();
         let qft_out = json(
             &w.loesungsblatt_schreiben(
                 &j!({
                     "brett": qft,
-                    "sprache": "de",
                     "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "QFT"},
                     "zeile": {"art": "formel", "formel": "$E = m$", "herkunft": "angesagt"}
                 }),
@@ -1125,15 +1134,76 @@ mod tests {
         assert_eq!(qft_out["pruef_siegel"]["status"], "ungeprueft", "{qft_out}");
         assert!(qft_out["warnung"].is_null(), "{qft_out}");
 
-        // Im SI-Cortex (Mechanik) ist E = m ein Dimensionsfehler.
+        // Im SI-Cortex (Mechanik) ohne Blatt-Symbole bleibt reine Algebra geprueft_richtig.
         let mech = starte("Mechanik");
+        w.zeile_angesagt(&j!({"brett": mech, "satz": "2 x + 4 = 10, x = 3"}), &wu)
+            .unwrap();
+        let mech_alg = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": mech,
+                    "sprache": "de",
+                    "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Algebra"},
+                    "zeile": {
+                        "art": "kette",
+                        "formeln": ["$2 x + 4 = 10$", "$x = 3$"],
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            mech_alg["pruef_siegel"]["status"], "geprueft_richtig",
+            "{mech_alg}"
+        );
+
+        // Blatt-Symbole überschreiben den Cortex: Gitterkonstante `a` [m] statt Beschleunigung.
+        let mech_blatt = mech_alg["loesungsblatt"].as_str().unwrap().parse().unwrap();
+        for (zeichen, bedeutung, einheit) in [
+            ("$a$", "Gitterkonstante", "m"),
+            ("$k$", "Wellenzahl", "1/m"),
+            ("$E$", "Energie", "J"),
+            ("$m$", "Masse", "kg"),
+        ] {
+            lern_core::loesungsblatt::kern::symbol(
+                w.vault(),
+                mech_blatt,
+                lern_core::loesungsblatt::Symbol {
+                    zeichen: zeichen.into(),
+                    bedeutung: bedeutung.into(),
+                    einheit: Some(einheit.into()),
+                },
+            )
+            .unwrap();
+        }
+        w.zeile_angesagt(&j!({"brett": mech, "satz": "k = 2 pi / a"}), &wu)
+            .unwrap();
+        let mech_gitter = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": mech,
+                    "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Gitter"},
+                    "zeile": {"art": "formel", "formel": r"$k = 2 \pi / a$", "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_ne!(
+            mech_gitter["pruef_siegel"]["status"], "geprueft_falsch",
+            "{mech_gitter}"
+        );
+        assert!(mech_gitter["warnung"].is_null(), "{mech_gitter}");
+
+        // Im SI-Cortex (Mechanik) mit E [J] und m [kg] auf dem Blatt ist E = m ein Dimensionsfehler.
         w.zeile_angesagt(&j!({"brett": mech, "satz": "E = m"}), &wu)
             .unwrap();
         let mech_out = json(
             &w.loesungsblatt_schreiben(
                 &j!({
                     "brett": mech,
-                    "sprache": "de",
                     "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "SI"},
                     "zeile": {"art": "formel", "formel": "$E = m$", "herkunft": "angesagt"}
                 }),

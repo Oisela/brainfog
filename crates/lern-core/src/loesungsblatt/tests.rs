@@ -575,11 +575,69 @@ fn mathe_kontext_derives_si_dimensions_from_sheet_symbols_and_keeps_basis() {
         PruefUrteil::Fehler(befund) if befund.fehlerklasse == Fehlerklasse::Einheit
     ));
 
-    // A subject Cortex basis stays authoritative (unit system, constants, operators).
+    // A subject Cortex basis contributes only its unit system, operators and constants;
+    // generic preset quantities never leak in, and sheet symbols override even same-named entries.
+    let si = MatheKontext::standard_si();
+    let mut leer = b.clone();
+    leer.symbole.clear();
+    let nur_basis = leer.mathe_kontext(Some(&si)).expect("filtered SI basis");
+    assert_eq!(nur_basis.einheitensystem, Einheitensystem::Si);
+    assert!(nur_basis.operatoren.contains_key("\\nabla"));
+    assert!(nur_basis.symbole.contains_key("g"));
+    assert!(nur_basis.symbole.contains_key("c"));
+    for groesse in ["x", "a", "p", "m", "v", "F", "E", "P", "t"] {
+        assert!(
+            !nur_basis.symbole.contains_key(groesse),
+            "preset quantity `{groesse}` must not leak from Cortex"
+        );
+    }
+    assert_eq!(
+        pruefe_kette(&["2 x + 4 = 10", "x = 3"], Some(&nur_basis)),
+        PruefUrteil::Korrekt
+    );
+    assert_eq!(
+        pruefe_kette(&["x^2 - 4 = 0"], Some(&nur_basis)),
+        PruefUrteil::Korrekt
+    );
+
+    let mut gitter = b.clone();
+    gitter.symbole = vec![
+        Symbol {
+            zeichen: "$a$".into(),
+            bedeutung: "Gitterkonstante".into(),
+            einheit: Some("m".into()),
+        },
+        Symbol {
+            zeichen: "$k$".into(),
+            bedeutung: "Wellenzahl".into(),
+            einheit: Some("1/m".into()),
+        },
+        Symbol {
+            zeichen: "$c$".into(),
+            bedeutung: "Hilfslaenge".into(),
+            einheit: Some("m".into()),
+        },
+    ];
+    let gitter_ctx = gitter.mathe_kontext(Some(&si)).unwrap();
+    assert_eq!(gitter_ctx.dimension_fuer("a"), Some(Dimension::LAENGE));
+    assert_eq!(
+        gitter_ctx.dimension_fuer("k"),
+        Some(Dimension::neu(0, -1, 0, 0, 0))
+    );
+    assert_eq!(gitter_ctx.dimension_fuer("c"), Some(Dimension::LAENGE));
+    assert!(!gitter_ctx.symbole["c"].ist_konstante);
+    assert_eq!(gitter_ctx.symbole["c"].wert, None);
+    assert_eq!(
+        pruefe_kette(&[r"k = 2 \pi / a"], Some(&gitter_ctx)),
+        PruefUrteil::Korrekt
+    );
+
     let basis = MatheKontext::natuerlich_hbar_c();
     let merged = b.mathe_kontext(Some(&basis)).unwrap();
     assert_eq!(merged.einheitensystem, Einheitensystem::NatuerlichHbarC);
     assert!(merged.operatoren.contains_key("\\hat{H}"));
-    assert_eq!(merged.symbole["m"].wert, basis.symbole["m"].wert);
+    assert_eq!(merged.symbole["c"].wert, basis.symbole["c"].wert);
+    assert_eq!(merged.symbole["hbar"].wert, basis.symbole["hbar"].wert);
+    assert!(!merged.symbole.contains_key("x"));
     assert_eq!(merged.dimension_fuer("omega"), Some(Dimension::FREQUENZ));
 }

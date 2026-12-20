@@ -62,17 +62,6 @@ pub enum PruefUrteil {
     Unentscheidbar { schritt_index: usize, grund: String },
 }
 
-impl PruefUrteil {
-    /// Short German seal label for display without treating undecidable steps as errors.
-    pub fn marke(&self) -> &'static str {
-        match self {
-            Self::Korrekt => "geprüft",
-            Self::Fehler(_) => "Widerspruch",
-            Self::Unentscheidbar { .. } => "nicht prüfbar",
-        }
-    }
-}
-
 fn befund(schritt_index: usize, fehlerklasse: Fehlerklasse) -> PruefUrteil {
     let hinweis = match fehlerklasse {
         Fehlerklasse::Einheit => {
@@ -1803,26 +1792,11 @@ mod tests {
                 matches!(urteil, PruefUrteil::Unentscheidbar { .. }),
                 "{expr} must be Unentscheidbar, got {urteil:?}"
             );
-            assert_eq!(urteil.marke(), "nicht prüfbar");
         }
         // `\sqrt[n]{...}` is normalized before tokenising and must keep working.
         assert_eq!(
             pruefe_kette(&[r"\sqrt[3]{x^3}", "x"], None),
             PruefUrteil::Korrekt
-        );
-    }
-
-    #[test]
-    fn pruef_urteil_marke_labels() {
-        assert_eq!(PruefUrteil::Korrekt.marke(), "geprüft");
-        assert_eq!(befund(0, Fehlerklasse::Vorzeichen).marke(), "Widerspruch");
-        assert_eq!(
-            PruefUrteil::Unentscheidbar {
-                schritt_index: 0,
-                grund: "offen".into(),
-            }
-            .marke(),
-            "nicht prüfbar"
         );
     }
 }
