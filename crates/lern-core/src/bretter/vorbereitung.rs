@@ -44,6 +44,61 @@ const GROSS_WOERTE: &[&str] = &[
 ];
 const GROSS_PHRASEN: &[&str] = &["mehrere kacheln", "schritt für schritt"];
 
+/// Phrases indicating a pure vault/inventory lookup rather than a request to build new content.
+const SUCH_PHRASEN: &[&str] = &[
+    "hast du",
+    "habe ich",
+    "was steht",
+    "gibt es",
+    "unterlagen",
+    "im vault",
+    "meinem vault",
+    "wo finde ich",
+    "steht etwas",
+];
+
+/// Explicit build or explanation verbs that override lookup phrases when paired with a big request.
+const BAU_WOERTER: &[&str] = &[
+    "erstell",
+    "erstelle",
+    "erstellen",
+    "bau",
+    "baue",
+    "bauen",
+    "schreib",
+    "schreibe",
+    "schreiben",
+    "mach",
+    "mache",
+    "machen",
+    "zeichne",
+    "zeichnen",
+    "entwirf",
+    "entwerfe",
+    "entwerfen",
+    "generier",
+    "generiere",
+    "generieren",
+    "erzeuge",
+    "erzeugen",
+    "erklär",
+    "erkläre",
+    "erklären",
+    "erklaer",
+    "erklaere",
+    "erklaeren",
+    "rechne",
+    "berechne",
+];
+
+/// Whether a lowercased question is a pure vault/inventory lookup without an explicit build order.
+fn ist_suchfrage(klein: &str) -> bool {
+    SUCH_PHRASEN.iter().any(|p| klein.contains(p))
+        && !klein
+            .split(|c: char| !c.is_alphabetic())
+            .any(|w| BAU_WOERTER.contains(&w))
+}
+
 /// What the tutor says when he takes a bigger question into the background (BG2): the same
 /// sentence for every such question, so the app writes none.
 pub const HINTERGRUND_ANSAGE: &str =
@@ -52,12 +107,25 @@ pub const HINTERGRUND_ANSAGE: &str =
 /// Whether a free question asks for something bigger by its words.
 pub fn gross_gefragt(frage: &str) -> bool {
     let klein = frage.to_lowercase();
+    if ist_suchfrage(&klein) {
+        return false;
+    }
     GROSS_PHRASEN.iter().any(|p| klein.contains(p))
-        || klein.split(|c: char| !c.is_alphabetic()).any(|w| {
-            GROSS_WOERTE
-                .iter()
-                .any(|g| w.starts_with(g) && w.len() <= g.len() + 3)
-        })
+        || klein
+            .split(|c: char| !c.is_alphabetic() && c != '-')
+            .any(|tok| {
+                // Hyphenated compounds like "BCS-Theorie" name a topic, not a request for theory.
+                tok.split('-')
+                    .filter(|p| !p.is_empty())
+                    .enumerate()
+                    .any(|(i, w)| {
+                        GROSS_WOERTE.iter().any(|g| {
+                            !(i > 0 && *g == "theorie")
+                                && w.starts_with(g)
+                                && w.len() <= g.len() + 3
+                        })
+                    })
+            })
 }
 
 /// The tutor's announcement for a free question that goes to the background, `None` for one that
@@ -542,6 +610,12 @@ mod tests {
             "Bau ein Applet dazu",
             "Mach das bitte ausführlich",
             "Rechne es Schritt für Schritt vor",
+            "Erstelle eine Lektion zur Quantenmechanik",
+            "Baue ein Applet zum Pendel",
+            "Mach eine neue Tafel zur Optik",
+            "Große Tafel zum Pendel",
+            "Erstelle mir eine Lektion aus meinen Unterlagen im Vault",
+            "Erklär mir die Theorie zu Supraleitung",
         ] {
             assert!(gross_gefragt(f), "{f}");
         }
@@ -550,6 +624,15 @@ mod tests {
             "Was ist hier gemeint?",
             "Wie spät ist es?",
             "Such das im Tafelwerk",
+            "Hast du zu Supraleitung und BCS-Theorie Unterlagen in meinem Vault?",
+            "Habe ich Unterlagen zur Störungstheorie?",
+            "Gibt es schon eine Lektion zu X?",
+            "Was steht in meinem Vault zu Supraleitung und BCS-Theorie?",
+            "Wo finde ich meine Tafel zum Pendel?",
+            "Steht etwas zur Herleitung in meinen Unterlagen?",
+            "Hast du schon eine Lektion erstellt?",
+            "Was ist die BCS-Theorie?",
+            "Ginzburg-Landau-Theorie",
         ] {
             assert!(!gross_gefragt(f), "{f}");
         }
@@ -559,6 +642,12 @@ mod tests {
             Some(HINTERGRUND_ANSAGE)
         );
         assert_eq!(hintergrund_ansage("Weiter"), None);
+        assert_eq!(
+            hintergrund_ansage(
+                "Hast du zu Supraleitung und BCS-Theorie Unterlagen in meinem Vault?"
+            ),
+            None
+        );
     }
 
     #[test]
