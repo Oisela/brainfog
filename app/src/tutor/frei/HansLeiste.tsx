@@ -12,6 +12,7 @@ import { tutorBrett } from "../../brett/seite";
 import { abonniereStift, hatNeueStriche, merkeStricheGesendet, stiftVorbereiten } from "../../brett/stift-bild";
 import { WEITER_BLOCK } from "../../brett/stand";
 import { TempoRegler } from "../../brett/TempoRegler";
+import { tempo } from "../../brett/tempo";
 import { chatFrage, istAnsatzRunde, uebungFrage, useAnsatz } from "../../brett/uebung";
 import { bild } from "../../brett/werkzeug";
 import { istVerdeckteRunde } from "./verdeckt";
@@ -40,6 +41,7 @@ import { notizWechsler } from "../../notizen/Schnellwechsler";
 import { sprachAufnahme } from "../../sprache/aufnahme";
 import { FeldDiktat } from "../../sprache/DiktatKnopf";
 import { leiste } from "../../sprache/LeisteKnoepfe";
+import { LesespurZeile } from "../../sprache/LesespurText";
 import { liveModus } from "../../sprache/live";
 import { MeldungsPlatz } from "../../sprache/meldung";
 import { stundeStart, type Stunde } from "../../steuerung/api";
@@ -293,6 +295,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const kartenPlatz = useKartenPlatz(c.frage?.frage);
   const pausiert = () => leiste.zustand().pausiert;
   const stimmePausiert = useSyncExternalStore(leiste.abonniere, pausiert, pausiert);
+  const tempoWert = useSyncExternalStore(tempo.abonniere, tempo.wert, tempo.wert);
   const neueStriche = useSyncExternalStore(abonniereStift, hatNeueStriche, hatNeueStriche);
   useFreiStand(freiSteuerung);
   const belegt = useTutorBelegt();
@@ -1304,7 +1307,13 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 {!laeuft && imVerlauf && c.satz && (
                   <li className="hans-verlauf-satz">
                     <p>
-                      <Zeile text={c.satz} />
+                      <LesespurZeile
+                        text={c.satz}
+                        aktiv={c.stimme === "spricht"}
+                        pausiert={stimmePausiert}
+                        tempo={tempoWert}
+                        fallback={<Zeile text={c.satz} />}
+                      />
                     </p>
                   </li>
                 )}

@@ -38,7 +38,7 @@ use lern_sprache::live::{self, Erkennung, Meldung, Ohr, OhrSchritt, Regeln};
 use lern_sprache::{audio, aufschreiben, Erkenner};
 use tauri::ipc::Channel;
 #[cfg(feature = "sprache")]
-use tauri::State;
+use tauri::{Emitter, State};
 
 #[cfg(feature = "sprache")]
 use crate::lautsprecher::{PcmUmrechner, Wiedergabe};
@@ -62,6 +62,9 @@ pub const MIKROFON_WEG: &str =
     "Das Mikrofon liefert keinen Ton mehr. Prüfe, ob es noch angeschlossen ist, und schalte den Live-Modus wieder ein.";
 #[cfg(feature = "sprache")]
 const OHNE_STIMME: &str = "Für die Stimme fehlt eine Verbindung zu ElevenLabs. Lege sie unter Einstellungen › Verbindungen an.";
+/// Event emitted once when the first audio samples of a spoken sentence are queued; payload is the delay (ms) until audible (0.9, FL3B).
+#[cfg(feature = "sprache")]
+pub const STIMME_TON_EREIGNIS: &str = "stimme-ton";
 
 /// One sentence of the voice; setting it stops that sentence at once.
 #[cfg(feature = "sprache")]
@@ -1272,13 +1275,15 @@ pub async fn stimme_sprich(
     let (wahl, code) = stimme_und_code(sprache.as_deref(), stimmen.as_ref());
     let name = schluessel(&wahl);
     let beginn = std::time::Instant::now();
-    let mut gemessen = seit_ms.map(|ms| (ms, satz.clone()));
+    let gemessen = seit_ms.map(|ms| (ms, satz.clone()));
     let messung = Arc::clone(&state.messung);
     // Into the app log, so a release build (no console) can send it.
     let log_vault = crate::aktueller_vault(&app_state).ok();
-    let mut erster_ton = move || {
+    let ton_app = app.clone();
+    let erster_ton = move |verzug_ms: u64| {
         messung.ton_hoerbar(quittung);
-        if let (Some((ms, satz)), Some(v)) = (gemessen.take(), &log_vault) {
+        let _ = ton_app.emit(STIMME_TON_EREIGNIS, verzug_ms);
+        if let (Some((ms, satz)), Some(v)) = (gemessen, &log_vault) {
             lern_core::applog::schreibe(v, "Live", &erster_ton_zeile(ms, beginn.elapsed(), &satz));
         }
     };
@@ -1307,12 +1312,11 @@ pub async fn stimme_sprich(
         }
     }
     if let Some(pcm) = gemacht {
-        return sprich_mit(
+        return sprich_mit_ton(
             &state.satz,
             satz.clone(),
             oeffne,
             move |mut ton, rate| async move {
-                erster_ton();
                 let mut umr = PcmUmrechner::neu(STIMME_RATE, rate);
                 ton(&umr.verarbeite(&pcm));
                 let rest = umr.beende();
@@ -1321,13 +1325,14 @@ pub async fn stimme_sprich(
                 }
                 Ok(())
             },
+            erster_ton,
         )
         .await;
     }
     let vault = crate::aktueller_vault(&app_state)?;
     let client = elevenlabs(&app).await?;
     let stimme = stimme_fertig(&client, &state, &wahl).await?;
-    sprich_mit(
+    sprich_mit_ton(
         &state.satz,
         satz.clone(),
         oeffne,
@@ -1336,7 +1341,6 @@ pub async fn stimme_sprich(
             let mut bytes = |b: &[u8]| {
                 let s = umr.verarbeite(b);
                 if !s.is_empty() {
-                    erster_ton();
                     ton(&s);
                 }
             };
@@ -1346,11 +1350,11 @@ pub async fn stimme_sprich(
                 .map_err(|e| e.to_string())?;
             let rest = umr.beende();
             if !rest.is_empty() {
-                erster_ton();
                 ton(&rest);
             }
             Ok(())
         },
+        erster_ton,
     )
     .await
 }
@@ -1728,12 +1732,28 @@ fn warte_mit(
 /// One sentence: takes the place of the sentence before, lets `sprich` fill the speakers (it gets
 /// the samples' way in and the device's rate) and returns once only [`UEBERGABE`] is left to hear.
 /// Keeps `satz_text` on the slot so echoed words never interrupt.
-#[cfg(feature = "sprache")]
+#[cfg(all(test, feature = "sprache"))]
 pub async fn sprich_mit<F>(
     slot: &Satz,
     satz_text: String,
     oeffne: impl FnOnce() -> Result<Arc<dyn Ausgabe>, String>,
     sprich: impl FnOnce(Ton, u32) -> F,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+{
+    sprich_mit_ton(slot, satz_text, oeffne, sprich, |_| {}).await
+}
+
+/// Like [`sprich_mit`], calling `erster_ton` once with the queued delay (ms) right before the
+/// first non-empty, non-aborted chunk reaches `ausgabe`.
+#[cfg(feature = "sprache")]
+async fn sprich_mit_ton<F>(
+    slot: &Satz,
+    satz_text: String,
+    oeffne: impl FnOnce() -> Result<Arc<dyn Ausgabe>, String>,
+    sprich: impl FnOnce(Ton, u32) -> F,
+    erster_ton: impl FnOnce(u64) + Send + 'static,
 ) -> Result<(), String>
 where
     F: std::future::Future<Output = Result<(), String>> + Send + 'static,
@@ -1765,11 +1785,18 @@ where
     };
     // Raw chunks go straight to the speaker buffer; playback applies `sprech_tempo()` lazily on
     // every audio callback so a slider move works immediately mid-sentence.
+    let mut erster_ton = Some(erster_ton);
     let ton: Ton = {
         let ausgabe = Arc::clone(&ausgabe);
         let abbruch = Arc::clone(&abbruch);
         Box::new(move |pcm: &[f32]| {
             if !abbruch.gesetzt() && !pcm.is_empty() {
+                if let Some(f) = erster_ton.take() {
+                    // Remaining audio from the previous sentence plays ahead of this chunk on the shared stream.
+                    let rate = u64::from(ausgabe.rate().max(1));
+                    let verzug_ms = (ausgabe.uebrig() as u64).saturating_mul(1000) / rate;
+                    f(verzug_ms);
+                }
                 ausgabe.gib(pcm);
             }
         })
@@ -2067,21 +2094,30 @@ mod tests {
     struct Probe {
         gegeben: Mutex<Vec<f32>>,
         abrufen: bool,
+        vorlauf: std::sync::atomic::AtomicUsize,
+        rate: u32,
     }
 
     impl Ausgabe for Probe {
         fn gib(&self, pcm: &[f32]) {
             sperre(&self.gegeben).extend_from_slice(pcm);
         }
+        fn freigeben(&self) {
+            self.vorlauf.store(0, Ordering::SeqCst);
+        }
         fn uebrig(&self) -> usize {
             if self.abrufen {
-                0
+                self.vorlauf.load(Ordering::SeqCst)
             } else {
                 sperre(&self.gegeben).len()
             }
         }
         fn rate(&self) -> u32 {
-            1_000
+            if self.rate == 0 {
+                1_000
+            } else {
+                self.rate
+            }
         }
         fn still(&self) {}
     }
@@ -2126,6 +2162,95 @@ mod tests {
         los.send(()).unwrap();
         warte_auf(ist_gebucht).expect("the call ran to its end");
         assert!(sperre(&ausgabe.gegeben).is_empty());
+    }
+
+    #[test]
+    fn first_tone_callback_fires_once_and_never_after_abort() {
+        let slot: Satz = Arc::default();
+        let ausgabe = Arc::new(Probe {
+            abrufen: true,
+            ..Probe::default()
+        });
+        let hits = Arc::new(AtomicU64::new(0));
+        let delays = Arc::new(Mutex::new(Vec::new()));
+        let h = Arc::clone(&hits);
+        let d = Arc::clone(&delays);
+        let a = Arc::clone(&ausgabe);
+        let r = warte_auf(sprich_mit_ton(
+            &slot,
+            "Hallo.".into(),
+            move || Ok(a as Arc<dyn Ausgabe>),
+            |mut ton, _| async move {
+                ton(&[]);
+                ton(&[0.25; 4]);
+                ton(&[0.5; 4]);
+                Ok(())
+            },
+            move |verzug_ms| {
+                h.fetch_add(1, Ordering::SeqCst);
+                sperre(&d).push(verzug_ms);
+            },
+        ));
+        assert_eq!(r, Ok(()));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(*sperre(&delays), vec![0]);
+
+        let queued = Arc::new(Probe {
+            abrufen: true,
+            vorlauf: std::sync::atomic::AtomicUsize::new(1_400),
+            rate: 2_000,
+            ..Probe::default()
+        });
+        let queued_delays = Arc::new(Mutex::new(Vec::new()));
+        let qd = Arc::clone(&queued_delays);
+        let q = Arc::clone(&queued);
+        let r_queued = warte_auf(sprich_mit_ton(
+            &slot,
+            "Zweiter.".into(),
+            move || Ok(q as Arc<dyn Ausgabe>),
+            |mut ton, _| async move {
+                ton(&[0.25; 4]);
+                ton(&[0.5; 4]);
+                Ok(())
+            },
+            move |verzug_ms| {
+                sperre(&qd).push(verzug_ms);
+            },
+        ));
+        assert_eq!(r_queued, Ok(()));
+        assert_eq!(*sperre(&queued_delays), vec![700]);
+
+        let hits_abort = Arc::new(AtomicU64::new(0));
+        let h2 = Arc::clone(&hits_abort);
+        let a2 = Arc::clone(&ausgabe);
+        let (los, freigabe) = tokio::sync::oneshot::channel::<()>();
+        let (fertig, ist_fertig) = tokio::sync::oneshot::channel::<()>();
+        let slot_lauf = Arc::clone(&slot);
+        let lauf = tauri::async_runtime::spawn(async move {
+            sprich_mit_ton(
+                &slot_lauf,
+                String::new(),
+                move || Ok(a2 as Arc<dyn Ausgabe>),
+                |mut ton, _| async move {
+                    let _ = freigabe.await;
+                    ton(&[0.5; 4]);
+                    let _ = fertig.send(());
+                    Ok(())
+                },
+                move |_| {
+                    h2.fetch_add(1, Ordering::SeqCst);
+                },
+            )
+            .await
+        });
+        while !spricht(&slot) {
+            std::thread::yield_now();
+        }
+        verstumme(&slot);
+        assert_eq!(warte_auf(lauf).unwrap(), Ok(()));
+        los.send(()).unwrap();
+        warte_auf(ist_fertig).unwrap();
+        assert_eq!(hits_abort.load(Ordering::SeqCst), 0);
     }
 
     #[test]

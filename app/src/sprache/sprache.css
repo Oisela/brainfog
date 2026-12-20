@@ -167,3 +167,22 @@ button.tutor-symbol.live-knopf[data-live-zustand="verarbeitet"] {
     opacity: 0.3;
   }
 }
+
+/* Synchronized read-aloud sentence and word highlighting (0.9, FL3B). */
+.lesespur-satz-aktiv {
+  background-color: var(--faint);
+  border-radius: var(--r-xs);
+  transition: background-color 150ms ease;
+}
+.lesespur-wort {
+  border-radius: var(--r-xs);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.lesespur-wort-aktiv {
+  background-color: var(--accent-soft);
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
