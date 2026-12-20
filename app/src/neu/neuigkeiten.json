@@ -1,4 +1,27 @@
 {
+  "0.8.53": [
+    {
+      "id": "vorwissen-uebung-0853",
+      "titel": "Vorwissen-Zwischenschritt vor der Theorie-Vorbereitung",
+      "satz": "Wenn du bei einer Übung „Erst die Theorie“ wählst, kannst du im Zwischenschritt „Aufgabe kurz im Blick“ vorab per Textfeld oder Diktat festhalten, was schon sitzt und was noch unklar ist — direkt neben der echten Vorschau deines Blatts (PDF, Bild oder Text), mit Zurück, Überspringen und Los.",
+      "ziel": "tutor",
+      "probier": "Starte im Tutor eine Übung, aktiviere „Erst die Theorie“ und klicke auf „Weiter“, um die Blattvorschau und das Vorwissen-Feld auszuprobieren."
+    },
+    {
+      "id": "feedback-optin-0853",
+      "titel": "Opt-in für öffentliches Feedback mit GitHub-Hinweis",
+      "satz": "Standardmäßig bleibt dein Feedback rein lokal in deinem Vault; erst wenn du unter Feedback › Teilen „Feedback mit Entwicklern teilen“ einschaltest, erscheint im Feedback-Dialog der zunächst ausgeschaltete Schalter „Öffentlich auf GitHub teilen“ samt Hinweis, anonym zu bleiben und keine privaten Daten anzuhängen, und markierte Einträge tragen das Badge „Öffentlich“.",
+      "ziel": "bau/feedback",
+      "probier": "Öffne Bau › Feedback und prüfe im Bereich „Teilen“ den standardmäßig ausgeschalteten Schalter „Mit Entwicklern teilen“."
+    },
+    {
+      "id": "uebung-stift-liveblick-0853",
+      "titel": "Mit Stift bearbeiten (Live-Blick) direkt aus laufender Übung",
+      "satz": "In der Kopfzeile einer laufenden Übung führt der neue Knopf „Mit Stift bearbeiten (Live-Blick)“ mit einem Klick in den Live-Blick- oder Schreibblatt-Ablauf (oder fokussiert ein bereits abgelöstes Zweitfenster) und gibt dem Tutor Quelle, Brett, Aufgabennummer und Titel mit.",
+      "ziel": "tutor",
+      "probier": "Öffne im Tutor eine laufende Übung und klicke oben auf „Mit Stift bearbeiten (Live-Blick)“."
+    }
+  ],
   "0.8.52": [
     {
       "id": "vorlesen-lesespur-0852",
