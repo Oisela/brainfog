@@ -162,12 +162,13 @@ export function Heute() {
 
   // The ring, the due cards and the plan follow what is learned beside Home, not only the next
   // visit (PF1). Reads again without touching the evening state of the effect above.
-  useNachVerlauf(() => {
+  const neuLesen = () => {
     faecherUebersicht().then(setDaten, () => {});
     heuteLaden().then(setHeute, () => {});
     faecherBereit().then(setBereit, () => {});
     tauriWiederholenApi.heute().then((r) => setKarten(r.karten.length), () => {});
-  });
+  };
+  useNachVerlauf(neuLesen);
 
   // From six in the evening: five minutes of what was forgotten (KW14b). The tutor runs the way
   // `vergessen` gives him; the core chooses the topics and tiles.
@@ -199,7 +200,12 @@ export function Heute() {
           {/* UI3: the evening's buttons stand together on the right, not one adrift in the middle. */}
           {/* P1 (0.8.56): the plan wizard, the same one Cortex opens. */}
           <div className="heute-kopf-knoepfe">
-            <PlanWizardKnopf onUebernommen={() => setPlanStand((n) => n + 1)} />
+            <PlanWizardKnopf
+              onGeschlossen={() => {
+                setPlanStand((n) => n + 1);
+                neuLesen();
+              }}
+            />
             {zeigeVergessenKnopf && (
               <button type="button" className="heute-schluss-knopf" data-testid="vergessenes-holen" onClick={holeVergessenes}>
                 {t(

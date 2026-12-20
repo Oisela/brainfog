@@ -60,7 +60,7 @@ function seite(vorschlaege: PlanVorschlag[] = []): PlanSeiteDaten {
   };
 }
 
-function fake(start: { vorschlaege?: PlanVorschlag[] } = {}) {
+function fake(start: { vorschlaege?: PlanVorschlag[]; rest?: PlanSeiteDaten["rest"] } = {}) {
   const log: string[] = [];
   let vorschlaege = start.vorschlaege ?? [];
   const brain: TutorBrainUebersicht = {
@@ -68,12 +68,13 @@ function fake(start: { vorschlaege?: PlanVorschlag[] } = {}) {
     nutzer_gedaechtnis: {
       profil_vorhanden: true,
       profil_vorschau: "Lernt am liebsten mit Skizzen.",
-      globale_erfahrungen: [{ id: "E1", regel: "Kurze Schritte", grund: "zu lang", seit: "2026-12-10T10:00:00+01:00" }],
+      globale_erfahrungen: [{ id: "E1", regel: "Kurze Schritte", grund: "zu lang", seit: "2026-12-20" }],
       cortex_erfahrungen: {},
       cortex_lernregeln: {
         T3: [
-          { id: "R1", cortex: "T3", text: "Erst Skizze, dann Formel", seit: "2026-12-01T10:00:00+01:00" },
-          { id: "R2", cortex: "T3", text: "Lernmodus: Altklausuren", seit: "2026-12-02T10:00:00+01:00" },
+          { id: "R1", cortex: "T3", text: "Erst Skizze, dann Formel", seit: "2026-12-01" },
+          { id: "R2", cortex: "T3", text: "Lernmodus: Mix", seit: "2026-12-20" },
+          { id: "R3", cortex: "T3", text: "Lernmodus: Altklausuren", seit: "2026-12-20" },
         ],
       },
       max_regeln_je_bereich: 20,
@@ -82,20 +83,25 @@ function fake(start: { vorschlaege?: PlanVorschlag[] } = {}) {
   const api: PlanWizardApi = {
     faecher: async () => [T3, OPTIK],
     brain: async () => brain,
-    plan: async () => seite(vorschlaege),
+    plan: async () => ({ ...seite(vorschlaege), rest: start.rest ?? null }),
     regelSpeichern: async (cortex, text, quelle) => {
       log.push(`regel+ ${cortex} ${text} (${quelle})`);
-      return { id: "R9", cortex, text, seit: "2026-12-20T10:00:00+01:00" };
+      return { id: "R9", cortex, text, seit: "2026-12-20" };
     },
     regelEntfernen: async (id) => log.push(`regel- ${id}`),
     erfahrungZurueck: async (id) => log.push(`erfahrung- ${id}`),
     pauseSetzen: async (f, an) => void log.push(`pause ${f} ${an}`),
     prioSetzen: async (f, p) => void log.push(`prio ${f} ${p}`),
     lernmittel: async (f) =>
-      f === "F-T3" ? [{ datei: "skript.pdf", titel: "Skript", art: "datei", entscheidung: null, text: null }] : [],
+            f === "F-T3"
+        ? [
+            { datei: "skript.pdf", titel: "Skript", art: "datei", entscheidung: null, text: null },
+            { datei: "blatt1.pdf", titel: "Blatt 1", art: "blatt", entscheidung: "nicht", text: null },
+          ]
+        : [],
     lernmittelSetzen: async (f, d, e) => void log.push(`lernmittel ${f} ${d} ${e}`),
     tutorFragen: async (text) => {
-      log.push(`tutor ${text.split("\n")[0]}`);
+      log.push(`tutor ${text}`);
       vorschlaege = [VORSCHLAG];
       return "Ich habe einen Vorschlag hinterlegt.";
     },
@@ -170,11 +176,13 @@ describe("PlanWizard", () => {
   });
 
   it("update mode marks what is new since the last check and prefills the week budget", async () => {
-    localStorage.setItem(ABGLEICH_KEY, "2026-12-05T00:00:00+01:00");
+    // R3 and E1 came today, after the check: only the IDs tell, `seit` is a bare date.
+    localStorage.setItem(ABGLEICH_KEY, JSON.stringify(["R1", "R2"]));
     const { api } = fake({ vorschlaege: [VORSCHLAG] });
     await oeffne(api);
     await klick("Bestehenden Stand updaten");
     const neu = document.querySelector("[data-testid='plan-wizard-neu']")!.textContent!;
+    expect(neu).toContain("1 neue Lernregel");
     expect(neu).toContain("1 neue Erinnerung");
     expect(neu).toContain("1 offener Plan-Vorschlag");
     await klick("Weiter");
@@ -215,7 +223,7 @@ describe("PlanWizard", () => {
     const feld = document.querySelector<HTMLInputElement>("[aria-label='Prüfer-Schwerpunkt T3']")!;
     await waehle(feld, "Fourier-Optik");
     await klick("Schwerpunkt merken");
-    expect(log).toEqual(["regel- R2", "regel+ T3 Lernmodus: Übungen (Plan-Assistent)", "regel+ T3 Prüfer-Schwerpunkt: Fourier-Optik (Plan-Assistent)"]);
+    expect(log).toEqual(["regel- R2", "regel- R3", "regel+ T3 Lernmodus: Übungen (Plan-Assistent)", "regel+ T3 Prüfer-Schwerpunkt: Fourier-Optik (Plan-Assistent)"]);
     expect(document.body.textContent).toContain("Prüfungstermin");
     await waehle(document.querySelector<HTMLSelectElement>("[aria-label='Form der Prüfung']")!, "muendlich");
     expect(invokes.some(([c]) => c === "form_setzen")).toBe(true);
@@ -230,6 +238,9 @@ describe("PlanWizard", () => {
     expect(knopf("Plan übernehmen")!.disabled).toBe(true);
     await klick("Vorschlag holen");
     expect(log.at(-1)).toContain("ganz neuen Plan");
+    // Step 3 was skipped: the sources are read now and go along with the rules.
+    expect(log.at(-1)).toContain("Regeln: Erst Skizze, dann Formel");
+    expect(log.at(-1)).toContain("Ignorieren: Blatt 1");
     const text = document.body.textContent!;
     expect(text).toContain("Blatt 3");
     expect(text).toContain("Prüfung in 12 Tagen · Priorität hoch · Lernmodus Altklausuren");
@@ -237,12 +248,20 @@ describe("PlanWizard", () => {
     expect(log.some((l) => l.startsWith("entscheiden"))).toBe(false);
     await klick("Plan übernehmen");
     expect(log.at(-1)).toBe("entscheiden V1 true");
-    expect(localStorage.getItem(ABGLEICH_KEY)).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(ABGLEICH_KEY)!)).toEqual(["R1", "R2", "R3", "E1"]);
     expect(zu).toHaveBeenCalled();
   });
 
+  it("update mode offers moving the rest only when there is a rest proposal", async () => {
+    const { api } = fake();
+    await oeffne(api);
+    await klick("Bestehenden Stand updaten");
+    for (let i = 0; i < 4; i++) await klick("Weiter");
+    expect(knopf("Rest der Woche verschieben")).toBeUndefined();
+  });
+
   it("update mode can move the rest of the week without AI", async () => {
-    const { api, log } = fake();
+    const { api, log } = fake({ rest: { woche: "2026-12-14", rest_lerntage: 1, faecher: [], empfehlung: "verschieben", verschieben: {} } });
     await oeffne(api);
     await klick("Bestehenden Stand updaten");
     for (let i = 0; i < 4; i++) await klick("Weiter");

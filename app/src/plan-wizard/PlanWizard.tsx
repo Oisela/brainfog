@@ -10,6 +10,7 @@ import type { PlanSeiteDaten } from "../tag/planApi";
 import { wochenText } from "../tag/teile";
 import { tauriPlanWizardApi, type PlanWizardApi } from "./api";
 import {
+  bekannteIds,
   cortexVon,
   LERNMODI,
   lernmodusVon,
@@ -19,6 +20,7 @@ import {
   QUELLE,
   SCHWERPUNKT_PRAEFIX,
   wiesoText,
+  type FachKontext,
   type Modus,
 } from "./logik";
 import "./plan-wizard.css";
@@ -27,7 +29,7 @@ import "./plan-wizard.css";
 // writes the plan. Settings in steps 1-4 save at once through the existing commands, like
 // everywhere else in the app.
 
-/** When the wizard last took a plan; a setting of this device, not vault content. */
+/** IDs of the rules and memories known when the wizard last took a plan; a setting of this device, not vault content. */
 // shortcut: per device only, move into the vault if "neu seit" must hold across devices.
 export const ABGLEICH_KEY = "lern.plan-wizard.abgleich";
 
@@ -69,7 +71,7 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
   const [quellen, setQuellen] = useState<Record<string, LernmittelZeile[]>>({});
   const [antwort, setAntwort] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
-  const [zuletzt] = useState(() => lies(ABGLEICH_KEY));
+  const [zuletzt] = useState(() => bekannteIds(lies(ABGLEICH_KEY)));
   const [regelCortex, setRegelCortex] = useState("");
   const [neueRegel, setNeueRegel] = useState("");
   const [schwerpunkt, setSchwerpunkt] = useState<Record<string, string>>({});
@@ -193,7 +195,7 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
             {regelnAlle.map((r) => (
               <li key={r.id}>
                 <span className="chip">{r.cortex}</span>
-                <span>{r.text}</span>
+                <span className="plan-wizard-text">{r.text}</span>
                 <button type="button" aria-label={`Lernregel „${r.text}“ löschen`} disabled={laeuft} onClick={() => void tue(() => api.regelEntfernen(r.id))}>
                   Löschen
                 </button>
@@ -221,7 +223,7 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
             {erinnerungen.map((e) => (
               <li key={e.id}>
                 {e.cortex && <span className="chip">{e.cortex}</span>}
-                <span>
+                <span className="plan-wizard-text">
                   {e.regel} <span className="klein gedaempft">({e.grund})</span>
                 </span>
                 <button type="button" aria-label={`Erinnerung „${e.regel}“ löschen`} disabled={laeuft} onClick={() => void tue(() => api.erfahrungZurueck(e.id))}>
@@ -292,7 +294,7 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
               <ul className="plan-wizard-liste">
                 {quellen[f.id].map((q) => (
                   <li key={q.datei}>
-                    <span>{q.titel}</span>
+                    <span className="plan-wizard-text">{q.titel}</span>
                     <span className="klein gedaempft">{{ blatt: "Übungsblatt", altpruefung: "Altklausur", datei: "Skript/PDF" }[q.art]}</span>
                     <select
                       aria-label={q.titel}
@@ -330,7 +332,6 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
         {aktive.length === 0 && <p className="gedaempft">Kein aktives Fach.</p>}
         {aktive.map((f) => {
           const cortex = cortexVon(f, bekannte);
-          const alt = lernmodusVon(regelnVon(f));
           const jetzt = modusVon(f);
           const schwerpunkte = regelnVon(f).filter((r) => r.text.startsWith(SCHWERPUNKT_PRAEFIX));
           return (
@@ -346,7 +347,8 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
                     onClick={() =>
                       jetzt !== m &&
                       void tue(async () => {
-                        if (alt) await api.regelEntfernen(alt.id);
+                        // Every mode rule goes, not only the shown one, so no contradicting duplicate stays.
+                        for (const r of regelnVon(f).filter((r) => r.text.startsWith(MODUS_PRAEFIX))) await api.regelEntfernen(r.id);
                         await api.regelSpeichern(cortex, MODUS_PRAEFIX + m, QUELLE);
                       })
                     }
@@ -388,6 +390,16 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
     );
   }
 
+  /** Asks the tutor with everything from steps 1-4; sources of a skipped step 3 are read first. */
+  async function vorschlagHolen() {
+    const fehlend = aktive.filter((f) => !quellen[f.id]);
+    const geladen = Object.fromEntries(await Promise.all(fehlend.map(async (f) => [f.id, await api.lernmittel(f.id)] as const)));
+    const alle = { ...quellen, ...geladen };
+    setQuellen(alle);
+    const kontext: Record<string, FachKontext> = Object.fromEntries(aktive.map((f) => [f.id, { regeln: regelnVon(f), quellen: alle[f.id] ?? [] }]));
+    setAntwort(await api.tutorFragen(planAuftrag(modus!, daten!.faecher, budget, kontext, g?.profil_vorschau)));
+  }
+
   function schrittVorschau() {
     const v = vorschlag;
     const fach = (id: string) => daten!.faecher.find((f) => f.id === id);
@@ -395,10 +407,10 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
     return (
       <div className="plan-wizard-abschnitte">
         <div className="plan-wizard-zeile">
-          <button type="button" disabled={laeuft} onClick={() => void tue(async () => setAntwort(await api.tutorFragen(planAuftrag(modus!, daten!.faecher, budget))))}>
+          <button type="button" disabled={laeuft} onClick={() => void tue(vorschlagHolen)}>
             Vorschlag holen
           </button>
-          {modus === "update" && (
+          {modus === "update" && daten!.seite.rest?.verschieben != null && (
             <button type="button" disabled={laeuft} onClick={() => void tue(() => api.restVorschlagen())}>
               Rest der Woche verschieben
             </button>
@@ -458,7 +470,7 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
     setLaeuft(true);
     try {
       await api.entscheiden(vorschlag.id, true);
-      schreib(ABGLEICH_KEY, new Date().toISOString());
+      schreib(ABGLEICH_KEY, JSON.stringify([...regelnAlle, ...erinnerungen].map((e) => e.id)));
       onSchliessen(true);
     } catch (e) {
       setFehler(String(e));
@@ -499,8 +511,9 @@ export function PlanWizard({ api = tauriPlanWizardApi, onSchliessen }: { api?: P
   );
 }
 
-/** The one way in, used by Home and Cortex alike (Einstiegsweg-Invarianz). */
-export function PlanWizardKnopf({ onUebernommen }: { onUebernommen?: () => void }) {
+/** The one way in, used by Home and Cortex alike (Einstiegsweg-Invarianz). Steps 1-4 save at once,
+ *  so the caller reads anew on every close, not only after "Plan übernehmen". */
+export function PlanWizardKnopf({ onGeschlossen }: { onGeschlossen?: () => void }) {
   const [offen, setOffen] = useState(false);
   return (
     <>
@@ -509,9 +522,9 @@ export function PlanWizardKnopf({ onUebernommen }: { onUebernommen?: () => void 
       </button>
       {offen && (
         <PlanWizard
-          onSchliessen={(uebernommen) => {
+          onSchliessen={() => {
             setOffen(false);
-            if (uebernommen) onUebernommen?.();
+            onGeschlossen?.();
           }}
         />
       )}

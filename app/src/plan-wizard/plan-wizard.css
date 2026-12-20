@@ -72,7 +72,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.plan-wizard-liste > li > span:nth-last-child(2):not(.chip) {
+.plan-wizard-liste .plan-wizard-text {
   flex: 1 1 10rem;
 }
 .plan-wizard-name {

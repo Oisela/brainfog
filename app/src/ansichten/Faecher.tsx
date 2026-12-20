@@ -1474,7 +1474,7 @@ export function Faecher() {
         <div className="faecher-neu">
           {gesamtAnzahl > 0 && cortexWahl()}
           {/* P1 (0.8.56): the plan wizard, the same one Home opens. */}
-          <PlanWizardKnopf onUebernommen={() => setStand((n) => n + 1)} />
+          <PlanWizardKnopf onGeschlossen={() => setStand((n) => n + 1)} />
           <button
             type="button"
             data-testid="neue-pruefung"
