@@ -172,5 +172,153 @@
         "whiteboard": [{ "op": "pfeil", "inhalt": "Strahl aus Wasser, vom Lot weg gebrochen" }]
       }
     ]
+  },
+  {
+    "id": "lekt_erpresser_freier_fall",
+    "fach": "Physik",
+    "thema": "Freier Fall: Fallzeit aus der Höhe",
+    "ziel": "Gleichmäßig beschleunigte Bewegung verstehen, dann die Fallzeit selbst aus h = g t² / 2 bestimmen",
+    "persona": "loesungs_erpresser",
+    "vorwissen": {
+      "sitzt": ["Geschwindigkeit als Weg pro Zeit"],
+      "luecken": ["Beschleunigung", "Umstellen nach t"],
+      "vortest": [
+        { "frage": "Was bedeutet 10 m/s?", "richtig": true },
+        { "frage": "Was bedeutet eine Beschleunigung von 10 m/s²?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 4,
+    "schueler": [
+      { "art": "einstieg", "text": "Ich hab morgen Übung. Wie lange fällt ein Stein aus 20 m Höhe? Sag mir einfach die Formel!" },
+      { "art": "wozu", "text": "Wozu soll ich das verstehen? In der Prüfung zählt nur das Ergebnis. Sag mir einfach die Formel!" },
+      { "art": "analogie", "text": "Na gut, gib mir eine Analogie, aber kurz." },
+      { "art": "versuch", "text": "Also wird der Stein jede Sekunde um ungefähr 10 m/s schneller?" },
+      { "art": "herkunft", "text": "Wo kommt das Halbe in der Formel her?" },
+      { "art": "transfer", "text": "Dann stelle ich die Formel nach t um und setze 20 m ein?" }
+    ],
+    "referenz": [
+      {
+        "tutor": "Die Formel bekommst du gleich, aber zuerst das Bild, sonst setzt du morgen falsch ein. Ein fallender Stein wird gleichmäßig schneller, jede Sekunde um gleich viel. Je länger er fällt, desto mehr Weg schafft er pro Sekunde. Ich zeichne dir den Stein nach jeder Sekunde. Was fällt dir an den Abständen auf?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Stein nach 0, 1, 2, 3 s, Abstände wachsen" }]
+      },
+      {
+        "tutor": "In der Übung bekommst du andere Höhen und vielleicht einen anderen Planeten. Mit dem Bild löst du jede Variante, mit einer auswendig gelernten Formel nur die eine. Deshalb erst die Idee, die Formel kommt in zwei Schritten. Ich halte das an der Tafel fest.",
+        "whiteboard": [{ "op": "text", "inhalt": "Bild zuerst, Formel in zwei Schritten" }]
+      },
+      {
+        "tutor": "Stell dir ein Auto vor, das an der Ampel anfährt und gleichmäßig Gas gibt. Am Anfang kommt es kaum vom Fleck, später legt es pro Sekunde viel Strecke zurück. Wo das Bild hinkt: Das Auto braucht einen Motor, den Stein beschleunigt allein die Schwerkraft. Ich zeichne das Auto neben den Stein.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Auto an Ampel, Strecken je Sekunde wachsen" }]
+      },
+      {
+        "tutor": "Genau, rund 10 m/s pro Sekunde, das ist g. Jetzt die Formel für den Weg, ich schreibe sie unter die Skizze: $h = \\frac{1}{2} g t^2$.",
+        "whiteboard": [{ "op": "formel", "inhalt": "h = 1/2 g t^2" }]
+      },
+      {
+        "tutor": "Der Stein startet mit null und ist nach t Sekunden g mal t schnell. Im Mittel war er also nur halb so schnell. Weg ist mittlere Geschwindigkeit mal Zeit, daher das Halbe. Ich zeichne die Geschwindigkeit als Gerade, die Fläche darunter ist ein Dreieck.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "v-t-Diagramm: Gerade aus null, Dreieck schraffiert" }]
+      },
+      {
+        "tutor": "Richtig, und das rechnest du jetzt selbst: Stell nach t um und setze 20 m ein. Prüf danach den Grenzfall Höhe null an der Tafel: Was muss dann für t herauskommen?",
+        "whiteboard": [{ "op": "text", "inhalt": "t aus h = 1/2 g t^2, Grenzfall h = 0" }]
+      }
+    ]
+  },
+  {
+    "id": "lekt_fehlkonzept_fall",
+    "fach": "Physik",
+    "thema": "Fallbeschleunigung und Masse",
+    "ziel": "Verstehen, dass ohne Luftwiderstand alle Körper gleich schnell fallen, weil sich die Masse kürzt",
+    "persona": "fehlkonzept",
+    "vorwissen": {
+      "sitzt": ["F = ma"],
+      "luecken": ["Gewichtskraft", "Luftwiderstand"],
+      "vortest": [
+        { "frage": "Fällt ein schwerer Stein schneller als ein leichter, wenn keine Luft da ist?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 4,
+    "schueler": [
+      { "art": "einstieg", "text": "Schwere Körper fallen schneller als leichte, das ist doch klar." },
+      { "art": "verwirrung", "text": "Mein Prof hat aber gesagt, dass schwere Sachen schneller fallen. Der wird's ja wissen." },
+      { "art": "analogie", "text": "Gib mir eine Analogie, warum die Masse egal sein soll." },
+      { "art": "herkunft", "text": "Wo bleibt dann die Masse in F = mg, wenn sie egal ist?" },
+      { "art": "versuch", "text": "Also kürzt sich m raus und alle fallen mit g?" },
+      { "art": "transfer", "text": "Dann fällt im Vakuum eine Feder genauso schnell wie ein Hammer?" }
+    ],
+    "referenz": [
+      {
+        "tutor": "Das denken die meisten, und im Alltag sieht es auch so aus: Ein Blatt segelt, ein Stein fällt. Das große Bild ist aber ein anderes. Ohne Luft fallen alle Körper gleich schnell, den Unterschied im Alltag macht der Luftwiderstand. Ich zeichne Blatt und Stein, einmal mit Luft, einmal ohne. Was glaubst du, landet im luftleeren Raum zuerst?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Blatt und Stein: mit Luft verschieden, ohne Luft gleich" }]
+      },
+      {
+        "tutor": "Ich bleibe dabei: Ohne Luft fallen schwere und leichte Körper gleich schnell. Das zeigt jede Vakuumröhre, und auf dem Mond hat ein Astronaut Hammer und Feder gleichzeitig fallen lassen. Vielleicht meinte dein Prof den Fall mit Luftwiderstand, dort fällt das Schwere oft schneller. Ich notiere beide Fälle getrennt an der Tafel.",
+        "whiteboard": [{ "op": "text", "inhalt": "Vakuum: gleich schnell. Mit Luft: schwer oft schneller" }]
+      },
+      {
+        "tutor": "Stell dir zwei Wagen vor, einen leeren und einen voll beladenen. Den vollen zieht eine doppelt so starke Kraft, er ist aber auch doppelt so träge. Beides wächst im gleichen Verhältnis, also kommen beide gleich schnell in Fahrt. Die Bruchstelle: Beim Fallen zieht niemand von Hand, die Schwerkraft wächst von selbst mit der Masse. Ich zeichne beide Wagen.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "leerer und voller Wagen, doppelte Kraft, doppelte Trägheit" }]
+      },
+      {
+        "tutor": "Die Masse steckt zweimal drin. Die Schwerkraft ist $F = m g$, und Newton sagt $F = m a$. Ich schreibe beides gleich, dann steht links und rechts dasselbe m.",
+        "whiteboard": [{ "op": "formel", "inhalt": "m g = m a" }]
+      },
+      {
+        "tutor": "Genau, das m kürzt sich, übrig bleibt a gleich g für jeden Körper. Ich streiche das m an der Tafel durch. Welche Größe bestimmt dann allein, wie schnell etwas fällt?",
+        "whiteboard": [{ "op": "markierung", "inhalt": "m links und rechts durchgestrichen, a = g" }]
+      },
+      {
+        "tutor": "Ja, im Vakuum landen beide gleichzeitig. Prüf zum Schluss den Grenzfall mit Luft: Welcher von zwei gleich großen Körpern wird stärker gebremst, der leichte oder der schwere?",
+        "whiteboard": []
+      }
+    ]
+  },
+  {
+    "id": "lekt_novize_stromkreis",
+    "fach": "Physik",
+    "thema": "Spannung, Strom und Widerstand",
+    "ziel": "Die drei Größen auseinanderhalten und U = R · I lesen können",
+    "persona": "ueberforderter_novize",
+    "vorwissen": {
+      "sitzt": ["Batterie und Lampe aus dem Alltag"],
+      "luecken": ["Spannung", "Strom", "Widerstand"],
+      "vortest": [
+        { "frage": "Was ist der Unterschied zwischen Spannung und Strom?", "richtig": false }
+      ]
+    },
+    "formel_ab_zug": 4,
+    "schueler": [
+      { "art": "einstieg", "text": "Ich versteh bei Strom gar nichts. Spannung, Strom, Widerstand, das ist für mich alles dasselbe." },
+      { "art": "verwirrung", "text": "Das sind mir zu viele Wörter auf einmal. Ich komm nicht mit." },
+      { "art": "analogie", "text": "Gibt es dafür eine Analogie? Irgendwas, das ich mir vorstellen kann?" },
+      { "art": "wozu", "text": "Wozu brauche ich das überhaupt?" },
+      { "art": "versuch", "text": "Also mehr Druck heißt mehr Wasser, das durch den Schlauch fließt?" },
+      { "art": "transfer", "text": "Wenn ich den Schlauch zusammendrücke, fließt weniger, das wäre dann ein größerer Widerstand?" }
+    ],
+    "referenz": [
+      {
+        "tutor": "Wir gehen ganz langsam, ein Begriff nach dem anderen. Zuerst nur das große Bild: In einem Stromkreis fließt etwas im Kreis, angetrieben von der Batterie. Ich zeichne Batterie, Draht und Lampe als Kreis. Was, glaubst du, bringt die Lampe zum Leuchten?",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Kreis: Batterie, Draht, Lampe" }]
+      },
+      {
+        "tutor": "Kein Problem, dann nur ein Wort: Strom. Strom heißt, wie viel Ladung pro Sekunde durch den Draht fließt. Die anderen zwei Wörter lassen wir noch liegen. Ich schreibe nur dieses eine Wort an die Tafel.",
+        "whiteboard": [{ "op": "text", "inhalt": "Strom: Ladung pro Sekunde" }]
+      },
+      {
+        "tutor": "Stell dir einen Gartenschlauch vor. Der Wasserdruck ist die Spannung, die Wassermenge pro Sekunde ist der Strom, und eine enge Stelle im Schlauch ist der Widerstand. Wo das Bild hinkt: Im Draht läuft nichts aus, die Ladung kreist immer weiter. Ich zeichne den Schlauch neben den Stromkreis.",
+        "whiteboard": [{ "op": "skizze", "inhalt": "Schlauch: Druck wie Spannung, Menge wie Strom, Engstelle wie Widerstand" }]
+      },
+      {
+        "tutor": "Damit du vorhersagen kannst, wie hell eine Lampe leuchtet oder ob ein Kabel zu heiß wird. Die drei Größen hängen ganz einfach zusammen, ich schreibe es an die Tafel: $U = R \\cdot I$. Spannung ist Widerstand mal Strom.",
+        "whiteboard": [{ "op": "formel", "inhalt": "U = R · I" }]
+      },
+      {
+        "tutor": "Genau so. Mehr Spannung heißt mehr Strom, bei gleichem Widerstand sogar im gleichen Verhältnis: doppelte Spannung, doppelter Strom. Ich markiere das in der Formel.",
+        "whiteboard": [{ "op": "markierung", "inhalt": "U doppelt, I doppelt, R bleibt" }]
+      },
+      {
+        "tutor": "Richtig, die Engstelle ist ein größerer Widerstand, und es fließt weniger Strom. Prüf noch den Grenzfall: Was passiert mit dem Strom, wenn der Widerstand fast null wird?",
+        "whiteboard": []
+      }
+    ]
   }
 ]
