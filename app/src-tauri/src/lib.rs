@@ -92,6 +92,7 @@ mod einblick;
 mod eingang;
 mod einsortieren;
 mod fach_pruefung;
+mod formel;
 mod nachrichten;
 mod neu;
 mod podcast;
@@ -2542,6 +2543,8 @@ pub fn run() {
             live::stimme_vorladen,
             lesespur::geschaetzte_dauer_ms,
             lesespur::lesespur_berechnen,
+            formel::formel_teilstuecke,
+            formel::formel_sprechtext,
             live::stimmen_liste,
             meine_feedbacks::feedback_liste,
             meine_feedbacks::feedback_bilder_sync_an,
