@@ -60,6 +60,7 @@ pub async fn messen_fragen_erzeugen<A: Anbieter>(
 
 /// Evaluates a Feynman explanation against the concrete domain checkpoints via up to
 /// [`FEYNMAN_KONSENS_LAEUFE`] sequential calls to the fast model, merged by rubric consensus.
+/// Stops early before run 3 when the first two valid runs agree on every checkpoint.
 pub async fn messen_feynman_pruefen<A: Anbieter>(
     anbieter: &A,
     vault: &Vault,
@@ -120,6 +121,21 @@ pub async fn messen_feynman_pruefen<A: Anbieter>(
             }
         }
         eingaben.push(eingabe);
+        if eingaben.len() == 2 {
+            if let (Ok(r1), Ok(r2)) = (
+                messen::feynman_annehmen(punkte, &eingaben[0]),
+                messen::feynman_annehmen(punkte, &eingaben[1]),
+            ) {
+                if r1
+                    .punkte
+                    .iter()
+                    .zip(&r2.punkte)
+                    .all(|(a, b)| a.stand == b.stand)
+                {
+                    break;
+                }
+            }
+        }
     }
     messen::feynman_konsens(punkte, &eingaben).map_err(|e| TutorFehler::ProbeUngueltig {
         meldung: e.to_string(),
@@ -315,7 +331,7 @@ mod tests {
         assert!((k.konfidenz - 2.0 / 3.0).abs() < 1e-12);
         assert_eq!(k.strittig, vec!["fach:1"]);
 
-        // Second run fails after a valid first run: returns first run instead of losing it.
+        // Second run fails after a valid first run: returns first run without fake consensus.
         let teilausfall = FakeAnbieter {
             werkzeug: FEYNMAN_WERKZEUG,
             antworten: Mutex::new(VecDeque::from([
@@ -328,9 +344,24 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r2.punkte[0].stand, FeynmanStand::Gekonnt);
-        let k2 = r2.konsens.unwrap();
-        assert_eq!(k2.konfidenz, 1.0);
-        assert!(k2.strittig.is_empty());
+        assert!(r2.konsens.is_none());
         assert_eq!(teilausfall.antworten.lock().unwrap().len(), 1);
+
+        // Two agreeing runs stop early before paying for run 3.
+        let einig = FakeAnbieter {
+            werkzeug: FEYNMAN_WERKZEUG,
+            antworten: Mutex::new(VecDeque::from([
+                Ok(Some(urteil("gekonnt"))),
+                Ok(Some(urteil("gekonnt"))),
+                Ok(Some(urteil("fehlt"))),
+            ])),
+        };
+        let r3 = messen_feynman_pruefen(&einig, &v, "Brewster-Winkel", &punkte, "90 Grad.")
+            .await
+            .unwrap();
+        let k3 = r3.konsens.unwrap();
+        assert_eq!(k3.konfidenz, 1.0);
+        assert!(k3.strittig.is_empty());
+        assert_eq!(einig.antworten.lock().unwrap().len(), 1);
     }
 }

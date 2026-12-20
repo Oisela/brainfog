@@ -23,7 +23,7 @@ use crate::error::Error;
 use crate::gehirn::Koennen;
 use crate::karten::KartenOption;
 use crate::objekte::{self, Typ};
-use crate::rubrik::{self, KonsensErgebnis, RubrikPunkt, RubrikUrteil};
+use crate::rubrik::{self, KonsensErgebnis, RubrikPunkt};
 use crate::{dateien, log, pdftext, Id, Result, Vault};
 
 const MESSUNG: &str = "vb_messung";
@@ -1052,7 +1052,7 @@ fn rubrik_aus_feynman(punkte: &[FeynmanPunkt]) -> Vec<RubrikPunkt> {
 fn feynman_lauf_lesen(
     punkte: &[FeynmanPunkt],
     eingabe: &Value,
-) -> Result<(Vec<FeynmanPunktUrteil>, Vec<RubrikUrteil>, Option<String>)> {
+) -> Result<(Vec<FeynmanPunktUrteil>, Option<String>)> {
     let mut je_id: BTreeMap<String, FeynmanPunktUrteil> = BTreeMap::new();
     for e in eingabe["punkte"].as_array().into_iter().flatten() {
         let id = e["frage"].as_str().map(str::trim).unwrap_or("");
@@ -1091,17 +1091,12 @@ fn feynman_lauf_lesen(
         ));
     }
     let mut geordnet = Vec::with_capacity(punkte.len());
-    let mut urteile = Vec::with_capacity(punkte.len());
     for p in punkte {
         let u = je_id.remove(&p.id).unwrap_or_else(|| FeynmanPunktUrteil {
             frage: p.id.clone(),
             stand: FeynmanStand::Fehlt,
             rueckmeldung: "Dieser fachliche Punkt wurde in der Erklärung nicht abgedeckt.".into(),
             nachfrage: Some(p.frage.clone()),
-        });
-        urteile.push(RubrikUrteil {
-            id: p.id.clone(),
-            erfuellt: u.stand == FeynmanStand::Gekonnt,
         });
         geordnet.push(u);
     }
@@ -1110,11 +1105,12 @@ fn feynman_lauf_lesen(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.chars().take(300).collect());
-    Ok((geordnet, urteile, zusammenfassung))
+    Ok((geordnet, zusammenfassung))
 }
 
-/// Validates 1..n AI Feynman judge runs and merges them with [`rubrik::konsens_urteile`].
-/// Malformed runs are skipped as long as at least one valid run remains.
+/// Validates 1..n AI Feynman judge runs and merges them with [`rubrik::konsens_rubrik`].
+/// Malformed runs are skipped as long as at least one valid run remains. `konsens` is only set
+/// when at least two valid runs exist, because a single run cannot measure agreement.
 pub fn feynman_konsens(punkte: &[FeynmanPunkt], eingaben: &[Value]) -> Result<FeynmanPruefung> {
     if punkte.is_empty() {
         return Err(Error::Rejected(
@@ -1122,17 +1118,15 @@ pub fn feynman_konsens(punkte: &[FeynmanPunkt], eingaben: &[Value]) -> Result<Fe
         ));
     }
     let mut laeufe = Vec::new();
-    let mut durchlaeufe = Vec::new();
     let mut erste_zusammenfassung = None;
     let mut letzter_fehler = None;
     for eingabe in eingaben {
         match feynman_lauf_lesen(punkte, eingabe) {
-            Ok((urteile, rubrik_urteile, sum)) => {
+            Ok((urteile, sum)) => {
                 if erste_zusammenfassung.is_none() {
                     erste_zusammenfassung = sum;
                 }
                 laeufe.push(urteile);
-                durchlaeufe.push(rubrik_urteile);
             }
             Err(e) => letzter_fehler = Some(e),
         }
@@ -1142,7 +1136,15 @@ pub fn feynman_konsens(punkte: &[FeynmanPunkt], eingaben: &[Value]) -> Result<Fe
             Error::Rejected("Das Modell hat keine gültige Feynman-Bewertung abgegeben.".into())
         }));
     }
-    let konsens = rubrik::konsens_urteile(&rubrik_aus_feynman(punkte), &durchlaeufe)?;
+    let durchlaeufe: Vec<Vec<(&str, bool)>> = laeufe
+        .iter()
+        .map(|l| {
+            l.iter()
+                .map(|u| (u.frage.as_str(), u.stand == FeynmanStand::Gekonnt))
+                .collect()
+        })
+        .collect();
+    let konsens = rubrik::konsens_rubrik(&rubrik_aus_feynman(punkte), &durchlaeufe)?;
     let erfuellt: BTreeSet<&str> = konsens
         .ergebnis
         .erfuellt
@@ -1190,7 +1192,7 @@ pub fn feynman_konsens(punkte: &[FeynmanPunkt], eingaben: &[Value]) -> Result<Fe
         punkte: geordnet,
         zusammenfassung,
         mit_ki: true,
-        konsens: Some(konsens),
+        konsens: (laeufe.len() > 1).then_some(konsens),
     })
 }
 

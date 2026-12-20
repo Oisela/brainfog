@@ -16,13 +16,6 @@ pub struct RubrikPunkt {
     pub gewicht: u32,
 }
 
-/// One yes/no judgment for a single criterion (owned form for JSON and consensus evaluation).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RubrikUrteil {
-    pub id: String,
-    pub erfuellt: bool,
-}
-
 /// The counted result of one set of judgments; the id lists follow the rubric order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -155,19 +148,6 @@ pub fn konsens_rubrik(
     })
 }
 
-/// Owned form of [`konsens_rubrik`]: merges 1..n yes/no judgment runs by majority with
-/// confidence and disputed criteria.
-pub fn konsens_urteile(
-    rubrik: &[RubrikPunkt],
-    durchlaeufe: &[Vec<RubrikUrteil>],
-) -> Result<KonsensErgebnis> {
-    let laeufe: Vec<Vec<(&str, bool)>> = durchlaeufe
-        .iter()
-        .map(|lauf| lauf.iter().map(|u| (u.id.as_str(), u.erfuellt)).collect())
-        .collect();
-    konsens_rubrik(rubrik, &laeufe)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,65 +230,6 @@ mod tests {
         assert_eq!(k.ergebnis.fehlend, ["ansatz"]);
         assert!(konsens_rubrik(&rubrik(), &[]).is_err());
         assert!(konsens_rubrik(&rubrik(), &[vec![("ansatz", true)]]).is_err());
-    }
-
-    fn urteil(id: &str, erfuellt: bool) -> RubrikUrteil {
-        RubrikUrteil {
-            id: id.into(),
-            erfuellt,
-        }
-    }
-
-    #[test]
-    fn owned_consensus_handles_single_run_majority_tie_and_bad_ids() {
-        let ja = vec![
-            urteil("ansatz", true),
-            urteil("einheit", true),
-            urteil("ergebnis", true),
-        ];
-        let nein = vec![
-            urteil("ansatz", false),
-            urteil("einheit", true),
-            urteil("ergebnis", true),
-        ];
-        let einzeln = konsens_urteile(&rubrik(), std::slice::from_ref(&nein)).unwrap();
-        assert_eq!(einzeln.konfidenz, 1.0);
-        assert!(einzeln.strittig.is_empty());
-        assert_eq!(
-            einzeln.ergebnis,
-            bewerte_rubrik(
-                &rubrik(),
-                &[("ansatz", false), ("einheit", true), ("ergebnis", true)]
-            )
-            .unwrap()
-        );
-
-        let mehrheit = konsens_urteile(&rubrik(), &[ja.clone(), nein.clone(), ja.clone()]).unwrap();
-        assert_eq!(
-            mehrheit.ergebnis.erfuellt,
-            ["ansatz", "einheit", "ergebnis"]
-        );
-        assert_eq!(mehrheit.strittig, ["ansatz"]);
-        assert!((mehrheit.konfidenz - (2.0 / 3.0 + 1.0 + 1.0) / 3.0).abs() < 1e-12);
-        let back: KonsensErgebnis =
-            serde_json::from_value(serde_json::to_value(&mehrheit).unwrap()).unwrap();
-        assert_eq!(back, mehrheit);
-
-        let patt = konsens_urteile(&rubrik(), &[ja, nein]).unwrap();
-        assert_eq!(patt.ergebnis.fehlend, ["ansatz"]);
-        assert_eq!(patt.strittig, ["ansatz"]);
-        assert!((patt.konfidenz - (0.5 + 1.0 + 1.0) / 3.0).abs() < 1e-12);
-
-        assert!(konsens_urteile(&rubrik(), &[]).is_err());
-        assert!(konsens_urteile(
-            &rubrik(),
-            &[vec![
-                urteil("ansatz", true),
-                urteil("einheit", true),
-                urteil("unbekannt", true),
-            ]],
-        )
-        .is_err());
     }
 
     #[cfg(feature = "ts")]

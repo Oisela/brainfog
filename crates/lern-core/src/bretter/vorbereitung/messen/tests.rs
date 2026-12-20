@@ -591,6 +591,7 @@ fn feynman_ai_verdict_validation_and_logging_writes_vb_messung() {
     });
     let pruefung = feynman_annehmen(&punkte, &ki_eingabe).unwrap();
     assert!(pruefung.mit_ki);
+    assert!(pruefung.konsens.is_none());
     assert_eq!(pruefung.punkte[0].stand, FeynmanStand::Gekonnt);
     assert_eq!(pruefung.punkte[1].stand, FeynmanStand::Fehlt);
 
@@ -614,7 +615,7 @@ fn feynman_ai_verdict_validation_and_logging_writes_vb_messung() {
     assert_eq!(zeilen[0].ergebnis, Einschaetzung::Gekonnt);
     assert_eq!(zeilen[1].ergebnis, Einschaetzung::Fehlt);
     assert_eq!(zeilen[0].antwort, "Das Bild entsteht hinter der Linse.");
-    assert_eq!(zeilen[0].konfidenz, Some(1.0));
+    assert_eq!(zeilen[0].konfidenz, None);
     assert_eq!(zeilen[0].strittig, None);
 }
 
@@ -657,6 +658,18 @@ fn feynman_konsens_computes_majority_confidence_and_logs_disputes() {
         k.zusammenfassung,
         "1 von 2 Prüfpunkten sitzen, 1 noch ergänzen."
     );
+
+    // When only one valid run remains, consensus must stay unset (no fake 100% confidence).
+    let einzeln = feynman_konsens(
+        &punkte,
+        &[
+            json!({"punkte": []}),
+            lauf("gekonnt", "gekonnt", "Ok."),
+            json!({"punkte": []}),
+        ],
+    )
+    .unwrap();
+    assert!(einzeln.konsens.is_none());
 
     // Malformed run is skipped when valid runs remain; tie counts as not fulfilled.
     let patt = feynman_konsens(
