@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -411,6 +412,32 @@ describe("Kopfzeile", () => {
     expect(popover).not.toBeNull();
     expect(ziel.querySelector("header")?.contains(popover)).toBe(false);
     expect(popover.parentElement).toBe(document.body);
+  });
+
+  it("centers the sync dot horizontally and vertically inside the narrow header button (FB2527)", async () => {
+    const stil = document.createElement("style");
+    stil.textContent =
+      readFileSync("src/design/tokens.css", "utf8") +
+      "\n" +
+      readFileSync("src/design/base.css", "utf8") +
+      "\n" +
+      readFileSync("src/layout/layout.css", "utf8");
+    document.head.appendChild(stil);
+    try {
+      await zeige("dateien");
+      const syncKnopf = ziel.querySelector<HTMLButtonElement>('.kopf-rechts [data-testid="sync-zeichen"]')!;
+      expect(syncKnopf).not.toBeNull();
+      expect(syncKnopf.querySelector(".sync-text")).toBeNull();
+      expect(syncKnopf.querySelector("svg.sync-punkt")).not.toBeNull();
+      const cs = getComputedStyle(syncKnopf);
+      expect(cs.display).toBe("flex");
+      expect(cs.alignItems).toBe("center");
+      expect(cs.justifyContent).toBe("center");
+      expect(cs.paddingLeft).toBe("0px");
+      expect(cs.paddingRight).toBe("0px");
+    } finally {
+      stil.remove();
+    }
   });
 
   it("drops focus after mouse click on Wiederholen, Schluss für heute and Tafel schließen so Space belongs to the view (#1709)", async () => {
