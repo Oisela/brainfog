@@ -31,15 +31,72 @@ export function feynmanPunkteAus(fragen: EinstufungsFrage[]): FeynmanPunktEingab
   });
 }
 
+const ANKER_STOPP = new Set([
+  "aber", "alle", "also", "auch", "beim", "bereits", "bleibt", "dabei", "dadurch", "dafür",
+  "damit", "dann", "daran", "darauf", "daraus", "dass", "dazu", "dein", "deine", "dem", "den",
+  "denn", "der", "des", "deshalb", "dich", "die", "dies", "diese", "diesem", "diesen", "dieser",
+  "dieses", "doch", "dort", "durch", "ein", "eine", "einem", "einen", "einer", "eines", "entsteht",
+  "ergibt", "etwa", "etwas", "fällt", "folgt", "formel", "formeln", "frage", "für", "ganz",
+  "genau", "gibt", "gilt", "gleich", "gleichung", "groß", "gut", "haben", "hängt", "heißt",
+  "hier", "ich", "ihm", "ihn", "ihr", "ihre", "immer", "ist", "jedes", "jetzt", "kann", "kein",
+  "keine", "klar", "klein", "kurz", "lautet", "liegt", "man", "mehr", "mein", "meine", "mich",
+  "mir", "mit", "muss", "nach", "nicht", "nichts", "noch", "nur", "oder", "ohne", "sehr", "sein",
+  "seine", "sich", "sie", "sind", "sitzen", "sitzt", "sondern", "steht", "stehen", "thema",
+  "über", "und", "uns", "unter", "vom", "von", "vor", "wann", "war", "warum", "was", "weil",
+  "welche", "welcher", "welches", "wenn", "wer", "werden", "wie", "wieder", "wird", "wobei",
+  "zeigt", "zum", "zur", "zwar", "zwischen",
+]);
+const LATEX_BEREICH = /\$\$[\s\S]*?\$\$|\$[^$]*\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)/g;
+const FORMEL_ZEICHEN = /[\d=/^_\\<>+*(){}[\]]/;
+
+/**
+ * FL7B: Extracts up to 8 spoiler-free cue words strictly from question prompts — never from
+ * answer options, solutions, formulas, or numbers.
+ */
+export function stichwortAnkerAus(fragen: EinstufungsFrage[]): string[] {
+  const gesehen = new Set<string>();
+  const out: string[] = [];
+  for (const f of fragen) {
+    const ohneFormel = f.frage.replace(LATEX_BEREICH, " ");
+    for (const roh of ohneFormel.split(/\s+/)) {
+      const wort = roh.replace(/^[^\p{L}\p{N}-]+|[^\p{L}\p{N}-]+$/gu, "");
+      if (wort.length < 3 || FORMEL_ZEICHEN.test(wort)) continue;
+      const klein = wort.toLowerCase();
+      if (ANKER_STOPP.has(klein) || gesehen.has(klein)) continue;
+      gesehen.add(klein);
+      out.push(wort);
+      if (out.length >= 8) return out;
+    }
+  }
+  return out;
+}
+
+function skizzeFeld(skizze?: string): { skizze: string } | object {
+  const sauber = skizze?.trim();
+  return sauber ? { skizze: sauber } : {};
+}
+
 export const messenApi = {
   /** The core decides whether a run measures (NO7): vault cards first, otherwise fast AI domain MC. */
   fragen: (was: VorbereitungWas, wunsch: unknown) => invoke<Messung | null>("tutor_messen_fragen", { was, wunsch }),
   abgeben: (id: string, thema: string, antworten: EinstufungsAntwort[]) =>
     invoke<MessErgebnis>("tutor_messen_abgeben", { id, thema, antworten }),
-  feynmanPruefen: (thema: string, themaTitel: string, punkte: FeynmanPunktEingabe[], erklaerung: string) =>
-    invoke<FeynmanPruefung>("tutor_messen_feynman_pruefen", { thema, themaTitel, punkte, erklaerung }),
-  feynmanAbgeben: (id: string, thema: string, erklaerung: string, pruefung: FeynmanPruefung) =>
-    invoke<MessErgebnis>("tutor_messen_feynman_abgeben", { id, thema, erklaerung, pruefung }),
+  feynmanPruefen: (
+    thema: string,
+    themaTitel: string,
+    punkte: FeynmanPunktEingabe[],
+    erklaerung: string,
+    skizze?: string,
+  ) =>
+    invoke<FeynmanPruefung>("tutor_messen_feynman_pruefen", {
+      thema,
+      themaTitel,
+      punkte,
+      erklaerung,
+      ...skizzeFeld(skizze),
+    }),
+  feynmanAbgeben: (id: string, thema: string, erklaerung: string, pruefung: FeynmanPruefung, skizze?: string) =>
+    invoke<MessErgebnis>("tutor_messen_feynman_abgeben", { id, thema, erklaerung, pruefung, ...skizzeFeld(skizze) }),
 };
 
 /** Questions of one run waiting for him: `key` of its window, `id` of the run in the core's log. */
@@ -170,7 +227,7 @@ export const messen = {
     melde();
     return r;
   },
-  async abgebenFeynman(key: string, erklaerung: string, pruefung: FeynmanPruefung) {
+  async abgebenFeynman(key: string, erklaerung: string, pruefung: FeynmanPruefung, skizze?: string) {
     const o = offene.find((x) => x.key === key);
     if (!o) return null;
     if (import.meta.env.DEV && o.id.startsWith("dev-demo-")) {
@@ -181,7 +238,7 @@ export const messen = {
       melde();
       return r;
     }
-    const r = await messenApi.feynmanAbgeben(o.id, o.messung.thema.id, erklaerung, pruefung);
+    const r = await messenApi.feynmanAbgeben(o.id, o.messung.thema.id, erklaerung, pruefung, skizze);
     offene = offene.filter((x) => x.key !== key);
     abgegeben = new Set([...abgegeben, key]);
     zusammenfassungen = new Map([...zusammenfassungen, [key, messenZusammenfassung(o.messung, r)]]);

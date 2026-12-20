@@ -1021,3 +1021,65 @@ fn thema_knoten_loads_nested_folgt_aus_prerequisites() {
         assert!(ids.contains(&erwartet), "missing {erwartet} in {ids:?}");
     }
 }
+
+#[test]
+fn feynman_lokal_prueft_erklaerung_und_skizze_gemeinsam_ohne_marken_treffer() {
+    let punkte = vec![
+        FeynmanPunkt {
+            id: "fach:1".into(),
+            frage: "Was passiert bei Totalreflexion?".into(),
+            erwartet: "Grenzwinkel Brechungsindex".into(),
+        },
+        FeynmanPunkt {
+            id: "fach:2".into(),
+            frage: "Was gehört in die Darstellung?".into(),
+            erwartet: "Skizze Erklärung".into(),
+        },
+    ];
+    let kombiniert = super::super::explain_draw::kombiniere_erklaerung_und_skizze(
+        "Der Grenzwinkel hängt vom Material ab.",
+        Some("Brechungsindex n1 > n2 eingezeichnet."),
+    );
+    let r = feynman_pruefen_lokal(&punkte, &kombiniert);
+    assert_eq!(r.punkte[0].stand, FeynmanStand::Teilweise);
+    // Standalone section headers `[Erklärung]` / `[Skizze]` must not count as keyword hits.
+    assert_eq!(r.punkte[1].stand, FeynmanStand::Fehlt);
+
+    let system = feynman_system();
+    assert!(system.contains("[Erklärung]"));
+    assert!(system.contains("[Skizze]"));
+
+    // Combined explanation + sketch keeps FL10B consensus logging compatible.
+    let w = welt();
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    let fp = feynman_punkte(&m.fragen);
+    let lauf = |s: &str| {
+        json!({
+            "zusammenfassung": "Gemeinsam geprüft.",
+            "punkte": m.fragen.iter().map(|f| json!({
+                "frage": f.id,
+                "stand": s,
+                "rueckmeldung": "Passt."
+            })).collect::<Vec<_>>()
+        })
+    };
+    let pruefung = feynman_konsens(&fp, &[lauf("gekonnt"), lauf("gekonnt")]).unwrap();
+    let combined_log = super::super::explain_draw::kombiniere_erklaerung_und_skizze(
+        "Das Bild entsteht hinter der Linse.",
+        Some("Skizzenpfeil hinter dem Brennpunkt."),
+    );
+    let res = abgeben_feynman(
+        &w.v,
+        &Id::new().to_string(),
+        &w.thema,
+        &m.fragen,
+        &combined_log,
+        &pruefung,
+        jetzt(),
+    )
+    .unwrap();
+    assert!(res.fragen.iter().all(|f| f.richtig));
+    let zeilen = lesen(&w.v, Some(&w.thema)).unwrap();
+    assert_eq!(zeilen[0].antwort, combined_log);
+    assert_eq!(zeilen[0].konfidenz, Some(1.0));
+}

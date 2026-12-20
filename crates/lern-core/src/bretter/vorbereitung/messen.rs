@@ -981,6 +981,7 @@ pub fn feynman_system() -> &'static str {
      - `fehlt`: Der Prüfpunkt wurde fachlich nicht erklärt, verwechselt oder nur mit Fülltext/Selbsteinschätzung beantwortet.\n\
      Harte Regeln:\n\
      - Bewerte NIEMALS nach Wortzahl oder danach, ob jemand „unsicher“ schreibt.\n\
+     - Falls die Antwort in `[Erklärung]` und `[Skizze]` gegliedert ist, bewerte beide Teile gemeinsam als eine Antwort.\n\
      - Gib bei `teilweise` oder `fehlt` eine konkrete, kurze fachliche `nachfrage` zum fehlenden Konzept (nie eine Meta-Frage)."
 }
 
@@ -1278,11 +1279,19 @@ fn fasse_urteile_zusammen(punkte: &[FeynmanPunktUrteil]) -> String {
     }
 }
 
+fn entferne_bereichsmarken(text: &str) -> String {
+    text.lines()
+        .filter(|l| !matches!(l.trim(), "[Erklärung]" | "[Skizze]"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Deterministic offline fallback for Feynman mode: checks factual coverage of each checkpoint's
 /// expected domain concepts/formulas, never word count or uncertainty regexes.
 pub fn feynman_pruefen_lokal(punkte: &[FeynmanPunkt], erklaerung: &str) -> FeynmanPruefung {
-    let roh_klein = erklaerung.to_lowercase();
-    let erklaerung_begriffe = extrahiere_kernbegriffe(erklaerung);
+    let bereinigt = entferne_bereichsmarken(erklaerung);
+    let roh_klein = bereinigt.to_lowercase();
+    let erklaerung_begriffe = extrahiere_kernbegriffe(&bereinigt);
     let mut urteile = Vec::with_capacity(punkte.len());
 
     for p in punkte {

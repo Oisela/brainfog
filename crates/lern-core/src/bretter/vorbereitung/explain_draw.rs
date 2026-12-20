@@ -87,6 +87,20 @@ fn kommt_vor(ziele: &[String], begriffe: &[String], text: &str) -> bool {
     treffer > 0 && treffer * 2 >= ziele.len()
 }
 
+/// Combines spoken/typed explanation and optional sketch/handwriting description into one
+/// clearly tagged answer for Feynman evaluation. Returns the plain trimmed explanation when
+/// no sketch text is present so existing text/voice-only checks stay unchanged.
+pub fn kombiniere_erklaerung_und_skizze(erklaerung: &str, skizze: Option<&str>) -> String {
+    let e = erklaerung.trim();
+    let s = skizze.map(str::trim).filter(|s| !s.is_empty());
+    match (e.is_empty(), s) {
+        (true, None) => String::new(),
+        (false, None) => e.to_string(),
+        (true, Some(sk)) => format!("[Skizze]\n{sk}"),
+        (false, Some(sk)) => format!("[Erklärung]\n{e}\n\n[Skizze]\n{sk}"),
+    }
+}
+
 /// Deterministic pre-check: per key point speech, sketch, both or missing; used anchors.
 pub fn werte_explain_draw_vor(eingabe: &ExplainDrawEingabe) -> ExplainDrawBefund {
     let roh_skizze = eingabe.skizze_beschreibung.as_deref().unwrap_or("");
@@ -306,5 +320,32 @@ mod tests {
         let json = serde_json::to_string(&b).unwrap();
         assert!(json.contains("\"beide\"") || json.contains("\"sprache\""));
         assert_eq!(serde_json::from_str::<ExplainDrawBefund>(&json).unwrap(), b);
+    }
+
+    #[test]
+    fn kombiniere_erklaerung_und_skizze_sauber() {
+        assert_eq!(
+            kombiniere_erklaerung_und_skizze(
+                "  Lot steht senkrecht.  ",
+                Some("  Strahl bricht.  ")
+            ),
+            "[Erklärung]\nLot steht senkrecht.\n\n[Skizze]\nStrahl bricht."
+        );
+        // Explanation only stays byte-for-byte compatible without section markers.
+        assert_eq!(
+            kombiniere_erklaerung_und_skizze("  Lot steht senkrecht.  ", None),
+            "Lot steht senkrecht."
+        );
+        // Empty/whitespace sketch is ignored cleanly.
+        assert_eq!(
+            kombiniere_erklaerung_und_skizze("Lot steht senkrecht.", Some("   \n\t  ")),
+            "Lot steht senkrecht."
+        );
+        // Sketch only still passes cleanly tagged.
+        assert_eq!(
+            kombiniere_erklaerung_und_skizze("   ", Some("  Grenzwinkel markiert. ")),
+            "[Skizze]\nGrenzwinkel markiert."
+        );
+        assert_eq!(kombiniere_erklaerung_und_skizze("  ", Some("  ")), "");
     }
 }
