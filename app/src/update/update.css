@@ -40,11 +40,9 @@
   background: var(--faint);
   color: var(--ink);
 }
-.version-marke.live {
-  color: #b3261e;
-  font-weight: 700;
-}
+.version-marke.live,
 .version-marke.live:hover,
 .version-marke.live:focus-visible {
   color: #b3261e;
+  font-weight: 700;
 }

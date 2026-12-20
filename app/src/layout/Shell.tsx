@@ -288,7 +288,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       )}
       <NavigationKontext.Provider value={navigation}>
         <StartFenster />
-        <NeuPopup gesperrt={z.fokus || erststart} />
+        <NeuPopup gesperrt={z.fokus} erststart={erststart} />
       </NavigationKontext.Provider>
       {/* Hidden in focus mode: nothing should pull attention away from learning. */}
       {!z.fokus && <UpdateHinweis />}

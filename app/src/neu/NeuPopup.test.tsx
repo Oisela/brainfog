@@ -213,7 +213,13 @@ describe("NeuPopup", () => {
     box.remove();
   });
 
-  async function zeige(props: { gesperrt?: boolean; daten?: Readonly<Record<string, readonly Neuigkeit[]>> } = {}) {
+  async function zeige(
+    props: {
+      gesperrt?: boolean;
+      erststart?: boolean;
+      daten?: Readonly<Record<string, readonly Neuigkeit[]>>;
+    } = {},
+  ) {
     await act(async () => {
       root.render(
         <NavigationKontext.Provider value={nav}>
@@ -330,9 +336,37 @@ describe("NeuPopup", () => {
     expect(box.querySelector('img[src="/neu/demo.gif"]')).not.toBeNull();
   });
 
-  it("does not overlay first-time onboarding while gesperrt is true", async () => {
+  it("does not overlay focus mode while gesperrt is true", async () => {
     await zeige({ gesperrt: true });
     expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(localStorage.getItem(GESEHEN_KEY)).toBeNull();
+  });
+
+  it("records the baseline silently on erststart even when lern.letzterVault is already set", async () => {
+    localStorage.setItem("lern.letzterVault", "/vault");
+    await zeige({ erststart: true });
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
+
+    // Second start on the same version stays silent despite lern.letzterVault.
+    act(() => root.unmount());
+    root = createRoot(box);
+    await zeige();
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+
+    // A later update still triggers the popup.
+    act(() => root.unmount());
+    root = createRoot(box);
+    app.version = "0.8.48";
+    await zeige();
+    expect(box.querySelector('[role="dialog"]')?.textContent).toContain("Neu in v0.8.48");
+  });
+
+  it("preserves an existing pre-update marker during erststart without writing a baseline", async () => {
+    localStorage.setItem(VOR_UPDATE_KEY, "0.8.46");
+    await zeige({ erststart: true });
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(localStorage.getItem(VOR_UPDATE_KEY)).toBe("0.8.46");
     expect(localStorage.getItem(GESEHEN_KEY)).toBeNull();
   });
 

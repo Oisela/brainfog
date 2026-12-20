@@ -26,8 +26,10 @@ import { NEUIGKEITEN } from "./neuigkeiten";
 import "./neu.css";
 
 export interface NeuPopupProps {
-  /** Suppresses the popup while onboarding or focus mode is active. */
+  /** Suppresses the automatic popup while focus mode is active. */
   gesperrt?: boolean;
+  /** True right after first-start onboarding finished: hides the popup and silently stores the baseline version. */
+  erststart?: boolean;
   /** Optional override for tests; defaults to bundled NEUIGKEITEN. */
   daten?: Readonly<Record<string, readonly Neuigkeit[]>>;
 }
@@ -111,7 +113,7 @@ function FeatureKarte({
  * Automatic "Neu in vX.Y.Z" modal shown after updates (including skipped intermediate releases),
  * and manually openable from the header's version button with the full release history.
  */
-export function NeuPopup({ gesperrt = false, daten = NEUIGKEITEN }: NeuPopupProps) {
+export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEITEN }: NeuPopupProps) {
   const version = useAppVersion();
   const [gesehen, setGesehen] = useState<string | null>(geseheneVersion);
   const [vorUpdate, setVorUpdate] = useState<string | null>(vorUpdateVersion);
@@ -121,9 +123,18 @@ export function NeuPopup({ gesperrt = false, daten = NEUIGKEITEN }: NeuPopupProp
 
   useEffect(() => hoereNeuPopupAnfragen(() => setManuellOffen(true)), []);
 
-  // Silent baseline on truly fresh installs and cleanup for stale pre-update markers.
+  // Silent baseline on first start (before lern.letzterVault triggers bestandsspur on launch 2)
+  // and on truly fresh installs, plus cleanup for stale pre-update markers.
   useEffect(() => {
-    if (gesperrt || !version || parseVersion(version) === null) return;
+    if (!version || parseVersion(version) === null) return;
+    if (erststart) {
+      if (gesehen === null && vorUpdate === null) {
+        merkeGeseheneVersion(version);
+        setGesehen(version);
+      }
+      return;
+    }
+    if (gesperrt) return;
     if (sollPopupZeigen(version, gesehen, daten, { vorUpdate, bestandsspur })) return;
     if (vorUpdate !== null) {
       loescheVorUpdateVersion();
@@ -133,9 +144,9 @@ export function NeuPopup({ gesperrt = false, daten = NEUIGKEITEN }: NeuPopupProp
       merkeGeseheneVersion(version);
       setGesehen(version);
     }
-  }, [gesperrt, version, gesehen, vorUpdate, bestandsspur, daten]);
+  }, [gesperrt, erststart, version, gesehen, vorUpdate, bestandsspur, daten]);
 
-  if (!manuellOffen && gesperrt) return null;
+  if (!manuellOffen && (gesperrt || erststart)) return null;
   const ausgabe = manuellOffen
     ? allePopupAusgabe(daten)
     : sollPopupZeigen(version, gesehen, daten, { vorUpdate, bestandsspur });
