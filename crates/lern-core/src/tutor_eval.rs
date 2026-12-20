@@ -21,6 +21,7 @@ use crate::skills::werkzeug;
 use crate::Vault;
 
 pub mod benchmark;
+pub mod lektion_pruefstand;
 
 /// Spoken replies longer than this are a wall of text.
 const SPRACH_MAX_ZEICHEN: usize = 300;
