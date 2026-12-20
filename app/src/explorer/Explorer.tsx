@@ -289,6 +289,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   }, [offen]);
 
   const ladeNr = useRef(0);
+  const artAenderungNr = useRef(new Map<string, number>());
+  const offeneEinordnungen = useRef(0);
   const lebt = useRef(true);
 
   useEffect(() => {
@@ -654,13 +656,40 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     });
   }
 
-  /** Updates the kind of an already filed file, keeping its Cortex if still valid. */
+  function setzeDateiArt(vault: string, kennung: string, art: string | null, cortex: string | null) {
+    aktualisiereBaumLokal(vault, (alt) => {
+      const datei = alt.dateien.find((x) => x.kennung === kennung);
+      if (!datei || (datei.art === art && datei.cortex === cortex)) return alt;
+      return { ...alt, dateien: alt.dateien.map((x) => (x.kennung === kennung ? { ...x, art, cortex } : x)) };
+    });
+    setOffen((o) => (o?.vault === vault && o.datei.kennung === kennung ? { vault, datei: { ...o.datei, art, cortex } } : o));
+  }
+
+  /** Updates the kind of an already filed file optimistically and rolls back on backend error. */
   function ordneEin(vault: string, d: Datei, art: string, cortex: string | null) {
     if (art === d.art) return;
-    void tue(async () => {
-      await api.einordnen(vault, d.kennung, art, cortex);
-      setOffen((o) => (o?.vault === vault && o.datei.kennung === d.kennung ? { vault, datei: { ...o.datei, art, cortex } } : o));
-    });
+    const key = schluessel({ vault, pfad: d.kennung });
+    const vorher = { art: d.art, cortex: d.cortex };
+    const nr = (artAenderungNr.current.get(key) ?? 0) + 1;
+    artAenderungNr.current.set(key, nr);
+    offeneEinordnungen.current += 1;
+    setAnzeigeFehler(null);
+    setzeDateiArt(vault, d.kennung, art, cortex);
+    void api
+      .einordnen(vault, d.kennung, art, cortex)
+      .catch((e) => {
+        if (!lebt.current) return;
+        setAnzeigeFehler(String(e));
+        if (artAenderungNr.current.get(key) === nr) {
+          setzeDateiArt(vault, d.kennung, vorher.art, vorher.cortex);
+        }
+      })
+      .finally(() => {
+        offeneEinordnungen.current -= 1;
+        if (lebt.current && offeneEinordnungen.current === 0) {
+          void aktualisiereVault(vault);
+        }
+      });
   }
 
   /** Where a dragged file would land: a folder of its own vault. */

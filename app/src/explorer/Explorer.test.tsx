@@ -943,6 +943,127 @@ describe("Explorer", () => {
     expect(knopf("alt.md").querySelector("[data-art=skript]")?.getAttribute("aria-label")).toBe("Skript");
   });
 
+  it("shows a changed file kind immediately before the backend call resolves and skips full reloads", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = b.dateien.map((d) => (d.pfad === "T3/Blatt 5.pdf" ? { ...d, art: "skript", cortex: "T3" } : d));
+    a.baum.mockResolvedValue(b);
+    let fertig!: () => void;
+    a.einordnen.mockImplementation(
+      (_v: string, kennung: string, art: string, cortex: string | null) =>
+        new Promise<void>((resolve) => {
+          fertig = () => {
+            b.dateien = b.dateien.map((d) => (d.kennung === kennung ? { ...d, art, cortex } : d));
+            resolve();
+          };
+        }),
+    );
+
+    await render(a);
+    await klick(knopf("T3"));
+    const vaultsVorher = a.vaults.mock.calls.length;
+    const vorschlaegeVorher = a.vorschlaege.mock.calls.length;
+    const baumVorher = a.baum.mock.calls.length;
+
+    const m = await rechtsklick("Blatt 5.pdf");
+    const buch = [...m.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Buch"))!;
+    await klick(buch);
+
+    expect(a.einordnen).toHaveBeenCalledWith("a", "id-T3/Blatt 5.pdf", "buch", "T3");
+    expect(wurzel.querySelector(".explorer-kontext")).toBeNull();
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=buch]")?.getAttribute("aria-label")).toBe("Buch");
+    expect(knopf("Blatt 5.pdf").title).toBe("Blatt 5.pdf · Buch");
+    // Reopening the menu before the backend resolves already reflects the new kind.
+    const m2 = await rechtsklick("Blatt 5.pdf");
+    expect(m2.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toContain("Buch");
+
+    await act(async () => {
+      fertig();
+      await Promise.resolve();
+    });
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=buch]")?.getAttribute("aria-label")).toBe("Buch");
+    expect(a.baum.mock.calls.length).toBe(baumVorher + 1);
+    expect(a.vaults.mock.calls.length).toBe(vaultsVorher);
+    expect(a.vorschlaege.mock.calls.length).toBe(vorschlaegeVorher);
+  });
+
+  it("rolls back the file kind and shows an error when einordnen fails", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = b.dateien.map((d) => (d.pfad === "T3/Blatt 5.pdf" ? { ...d, art: "skript", cortex: "T3" } : d));
+    a.baum.mockResolvedValue(b);
+    let scheitern!: (e: Error) => void;
+    a.einordnen.mockImplementation(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          scheitern = reject;
+        }),
+    );
+
+    await render(a);
+    await klick(knopf("T3"));
+    const m = await rechtsklick("Blatt 5.pdf");
+    const buch = [...m.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Buch"))!;
+    await klick(buch);
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=buch]")?.getAttribute("aria-label")).toBe("Buch");
+
+    await act(async () => {
+      scheitern(new Error("Speichern fehlgeschlagen"));
+      await Promise.resolve();
+    });
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=skript]")?.getAttribute("aria-label")).toBe("Skript");
+    expect(knopf("Blatt 5.pdf").title).toBe("Blatt 5.pdf · Skript");
+    expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("Speichern fehlgeschlagen");
+  });
+
+  it("does not roll back a newer file kind when an earlier request fails", async () => {
+    const a = api();
+    const b = await a.baum("a");
+    b.dateien = b.dateien.map((d) => (d.pfad === "T3/Blatt 5.pdf" ? { ...d, art: "skript", cortex: "T3" } : d));
+    a.baum.mockResolvedValue(b);
+    let scheiternErster!: (e: Error) => void;
+    let fertigZweiter!: () => void;
+    a.einordnen
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            scheiternErster = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        (_v: string, kennung: string, art: string, cortex: string | null) =>
+          new Promise<void>((resolve) => {
+            fertigZweiter = () => {
+              b.dateien = b.dateien.map((d) => (d.kennung === kennung ? { ...d, art, cortex } : d));
+              resolve();
+            };
+          }),
+      );
+
+    await render(a);
+    await klick(knopf("T3"));
+    const m1 = await rechtsklick("Blatt 5.pdf");
+    await klick([...m1.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Buch"))!);
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=buch]")?.getAttribute("aria-label")).toBe("Buch");
+
+    const m2 = await rechtsklick("Blatt 5.pdf");
+    await klick([...m2.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")].find((x) => x.textContent?.includes("Notiz"))!);
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=notiz]")?.getAttribute("aria-label")).toBe("Notiz");
+
+    await act(async () => {
+      scheiternErster(new Error("alter Fehler"));
+      await Promise.resolve();
+    });
+    expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("alter Fehler");
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=notiz]")?.getAttribute("aria-label")).toBe("Notiz");
+
+    await act(async () => {
+      fertigZweiter();
+      await Promise.resolve();
+    });
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=notiz]")?.getAttribute("aria-label")).toBe("Notiz");
+  });
+
   it("names a file with its kind and origin in the tooltip, as long names are cut", async () => {
     const a = api();
     const b = await a.baum("a");
