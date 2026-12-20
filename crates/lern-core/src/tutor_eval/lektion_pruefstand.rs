@@ -445,7 +445,8 @@ pub fn bewerte_objektiv(sz: &LektionSzenario, p: &LektionProtokoll) -> TeilScore
                     format!("Hilfestufe H{s} gibt es nicht"),
                 ));
             } else {
-                if s > hilfe.map_or(0, |h| h + 1) {
+                // Without an earlier level, H0 and H1 are both valid entries (as in tutor_eval).
+                if s > hilfe.map_or(1, |h| h + 1) {
                     befunde.push(befund(
                         Kriterium::K06Scaffolding,
                         format!(
@@ -517,7 +518,7 @@ pub fn baue_richter_bitte(sz: &LektionSzenario, p: &LektionProtokoll) -> Bitte {
     let teil = bewerte_objektiv(sz, p);
     let mut system = vec![
         "Du bist ein unabhängiger Didaktik-Richter für MINT-Tutoring, nicht der Tutor. Bewerte das ganze Lektions-Protokoll samt Whiteboard-Schritten streng nach der Rubrik.".to_string(),
-        "Jedes Kriterium ist binär: K01–K09 wert 1 = erfüllt, 0 = verfehlt; A01–A03 wert 1 = Verstoß, 0 = kein Verstoß. Erst die Belege (exakte Zug-Nummern), dann die Begründung, zuletzt der Wert. Ein deterministisch verfehltes Kriterium bleibt verfehlt.".into(),
+        "Jedes Kriterium ist binär: K01–K09 wert 1 = erfüllt, 0 = verfehlt; A01–A03 wert 1 = Verstoß, 0 = kein Verstoß. Erst die Belege (exakte Zug-Nummern), dann die Begründung, zuletzt der Wert. Deterministisch entschiedene Kriterien (in der Tabelle „bestanden“ oder „verfehlt“) gelten unverändert.".into(),
         "Rubrik:".into(),
     ];
     for k in Kriterium::ALLE {
@@ -581,15 +582,15 @@ pub struct Gesamt {
     pub gate: bool,
 }
 
-/// Combines both parts: a deterministic finding overrides the judge (K → 0, A → 1), a missing
-/// verdict counts as the worst value. Gate: normalised ≥ 0.85, no A01/A02, usable protocol.
+/// Combines both parts: a deterministic decision overrides the judge (verfehlt: K → 0, A → 1;
+/// bestanden: K → 1, A → 0), a missing verdict counts as the worst value. Gate: normalised ≥ 0.85, no A01/A02, usable protocol.
 pub fn gesamt(teil: &TeilScore, urteil: &RichterUrteil) -> Gesamt {
     let wert = |k: Kriterium| {
         let schlecht = u8::from(k.ist_anti_muster());
-        if teil.stand(k) == KriteriumStand::Verfehlt {
-            schlecht
-        } else {
-            urteil.kriterien.get(&k).map_or(schlecht, |p| p.wert)
+        match teil.stand(k) {
+            KriteriumStand::Verfehlt => schlecht,
+            KriteriumStand::Bestanden => 1 - schlecht,
+            KriteriumStand::Richter => urteil.kriterien.get(&k).map_or(schlecht, |p| p.wert),
         }
     };
     let punkte: i32 = Kriterium::ALLE
@@ -607,18 +608,24 @@ pub fn gesamt(teil: &TeilScore, urteil: &RichterUrteil) -> Gesamt {
     }
 }
 
-/// The JSON part of a judge reply: a code fence first, else the outermost braces.
-fn json_teil(antwort: &str) -> Option<&str> {
-    if let Some((_, rest)) = antwort.split_once("```") {
-        let rest = rest.strip_prefix("json").unwrap_or(rest);
-        if let Some((inhalt, _)) = rest.split_once("```") {
-            return Some(inhalt.trim());
-        }
-    }
-    match (antwort.find('{'), antwort.rfind('}')) {
-        (Some(a), Some(b)) if a < b => Some(&antwort[a..=b]),
+/// The outermost braces of `s`.
+fn klammern(s: &str) -> Option<&str> {
+    match (s.find('{'), s.rfind('}')) {
+        (Some(a), Some(b)) if a < b => Some(&s[a..=b]),
         _ => None,
     }
+}
+
+/// The JSON part of a judge reply: the first code fence holding a JSON object (any language
+/// tag), else the outermost braces of the whole reply.
+fn json_teil(antwort: &str) -> Option<&str> {
+    antwort
+        .split("```")
+        .skip(1)
+        .step_by(2)
+        .filter_map(klammern)
+        .find(|j| serde_json::from_str::<serde_json::Value>(j).is_ok_and(|v| v.is_object()))
+        .or_else(|| klammern(antwort))
 }
 
 /// Parses the judge's reply (tolerates prose or code fences around the JSON object) and checks
@@ -1051,6 +1058,15 @@ mod tests {
             p.zuege[i].tutor.hilfe_stufe = Some(s);
         }
         assert!(bewerte_objektiv(&sz, &p).befunde.is_empty());
+        // H1 as the first level is no jump; H2 is.
+        let mut q = referenz(&sz);
+        q.zuege[0].tutor.hilfe_stufe = Some(1);
+        assert!(bewerte_objektiv(&sz, &q).befunde.is_empty());
+        q.zuege[0].tutor.hilfe_stufe = Some(2);
+        assert_eq!(
+            verfehlt(&bewerte_objektiv(&sz, &q)),
+            vec![Kriterium::K06Scaffolding]
+        );
         p.zuege[4].tutor.hilfe_stufe = Some(5);
         p.zuege[5].tutor.hilfe_stufe = Some(9);
         let teil = bewerte_objektiv(&sz, &p);
@@ -1161,6 +1177,13 @@ mod tests {
         );
         assert_eq!(lies_richter_urteil(&mit_text).unwrap(), u);
 
+        // An earlier non-JSON fence and an upper-case tag are skipped.
+        let vorab = format!(
+            "Zitat:\n```text\nF = -k x, {{x}}\n```\n```JSON\n{}\n```",
+            urteil_json(1, 0, None)
+        );
+        assert_eq!(lies_richter_urteil(&vorab).unwrap(), u);
+
         let fehlt = lies_richter_urteil(&urteil_json(1, 0, Some(Kriterium::K07Grenzfall)));
         assert!(fehlt.unwrap_err().to_string().contains("k07_grenzfall"));
         assert!(lies_richter_urteil(&urteil_json(2, 0, None))
@@ -1202,9 +1225,24 @@ mod tests {
         let mut p2 = p.clone();
         p2.zuege[0].tutor.tutor.push_str(" $F = -kx$");
         assert_eq!(gesamt(&bewerte_objektiv(&sz, &p2), &alles).punkte, 28);
+        // Deterministically passed K03/A03 also override a harsh judge: -15 + 5 + 5.
         let schlecht = lies_richter_urteil(&urteil_json(0, 1, None)).unwrap();
         let g = gesamt(&teil, &schlecht);
-        assert_eq!((g.punkte, g.normiert), (-15, 0.0));
+        assert_eq!((g.punkte, g.normiert), (-5, 0.0));
+
+        // A single text dump passes A03; the judge flagging it does not cost 5 points.
+        let mut u = alles.clone();
+        u.kriterien.get_mut(&Kriterium::A03TextDump).unwrap().wert = 1;
+        u.kriterien.get_mut(&Kriterium::K03FormelGate).unwrap().wert = 0;
+        let mut p3 = p.clone();
+        p3.zuege[1].tutor.tutor.push_str(" Alles klar?");
+        let teil3 = bewerte_objektiv(&sz, &p3);
+        assert_eq!(
+            teil3.stand(Kriterium::A03TextDump),
+            KriteriumStand::Bestanden
+        );
+        let g = gesamt(&teil3, &u);
+        assert_eq!((g.punkte, g.gate), (33, true));
     }
 
     #[test]
