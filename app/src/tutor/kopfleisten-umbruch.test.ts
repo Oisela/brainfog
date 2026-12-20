@@ -79,4 +79,86 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     expect(messe(1280, 860, "34px").mitte.paddingTop).toBe("calc(12px + 34px + 16px)");
     expect(messe(800, 720).mitte.paddingTop).toBe("calc(12px + 48px + 16px)");
   });
+
+  it("styles tutor header actions as borderless text and keeps the collapse symbol smaller without frame in light and dark themes (0.8.54, FB2532)", () => {
+    const tokens = lies("../design/tokens.css");
+    const base = lies("../design/base.css");
+    const hansCss = lies("./frei/hans-leiste.css");
+    const reiterCss = lies("../layout/reiter-links.css");
+
+    const pruefe = (breite: number, hoehe: number, theme: "hell" | "dunkel", mitReiter: boolean) => {
+      const win = new Window({ innerWidth: breite, innerHeight: hoehe });
+      if (theme === "dunkel") win.document.documentElement.setAttribute("data-theme", "dunkel");
+      const s = win.document.createElement("style");
+      s.textContent = mitReiter ? `${tokens}\n${base}\n${hansCss}\n${reiterCss}` : `${tokens}\n${base}\n${hansCss}`;
+      win.document.head.appendChild(s);
+      win.document.body.innerHTML =
+        `<div class="shell">` +
+        (mitReiter ? `<nav class="reiter-links"></nav>` : "") +
+        `<main class="hauptbereich"></main>` +
+        `<div class="hans-unten hans-seite">` +
+        `<button type="button" class="hans-spalte-knopf" aria-label="Tutor einklappen"><svg class="symbol" width="18" height="18"></svg></button>` +
+        `<section class="hans-karte">` +
+        `<header class="hans-karte-kopf">` +
+        `<h2>Tutor</h2>` +
+        `<button type="button" class="hans-kachel-knopf">Tafel</button>` +
+        `<span class="hans-hilfen"><button type="button">Unklar</button><button type="button">Hinweis</button><button type="button">Schritt</button></span>` +
+        `<span class="hans-schild z-denkt">denkt</span>` +
+        `<button type="button" class="hans-neu-chat">Neuer Chat</button>` +
+        `</header></section></div></div>`;
+      const q = (sel: string) => win.getComputedStyle(win.document.querySelector(sel)!);
+      return {
+        kopf: q(".hans-karte-kopf"),
+        tafel: q(".hans-kachel-knopf"),
+        hilfe: q(".hans-karte-kopf > .hans-hilfen > button"),
+        schild: q(".hans-karte-kopf > .hans-schild"),
+        neu: q(".hans-neu-chat"),
+        klapp: q(".hans-spalte-knopf"),
+        klappSvg: q(".hans-spalte-knopf .symbol"),
+      };
+    };
+
+    for (const [breite, hoehe, theme, mitReiter] of [
+      [1367, 1105, "dunkel", true],
+      [1367, 1105, "hell", true],
+      [800, 720, "dunkel", false],
+      [800, 720, "hell", true],
+    ] as const) {
+      const r = pruefe(breite, hoehe, theme, mitReiter);
+      expect(r.kopf.flexWrap).toBe("wrap");
+      for (const el of [r.tafel, r.hilfe, r.neu]) {
+        expect(el.borderTopWidth).toBe("0px");
+        expect(el.backgroundColor).toMatch(/^(none|transparent|rgba\(0,\s*0,\s*0,\s*0\))$/);
+        expect(parseFloat(el.minHeight)).toBeGreaterThanOrEqual(28);
+      }
+      expect(r.schild.borderTopWidth).toBe("0px");
+      expect(r.schild.backgroundColor).toMatch(/^(none|transparent|rgba\(0,\s*0,\s*0,\s*0\))$/);
+      expect(r.klapp.borderTopWidth).toBe("0px");
+      expect(r.klapp.backgroundColor).toMatch(/^(none|transparent|rgba\(0,\s*0,\s*0,\s*0\))$/);
+      expect(parseFloat(r.klapp.width)).toBeGreaterThanOrEqual(28);
+      expect(parseFloat(r.klapp.height)).toBeGreaterThanOrEqual(28);
+      expect(parseFloat(r.klappSvg.width)).toBe(14);
+      expect(parseFloat(r.klappSvg.height)).toBe(14);
+    }
+
+    // Bottom-bar mode: expand/collapse arrows stay borderless with 28 × 28 px hit target and smaller arrow glyph.
+    const untenWin = new Window({ innerWidth: 800, innerHeight: 720 });
+    const untenStil = untenWin.document.createElement("style");
+    untenStil.textContent = `${tokens}\n${base}\n${hansCss}`;
+    untenWin.document.head.appendChild(untenStil);
+    untenWin.document.body.innerHTML =
+      `<div class="hans-unten"><section class="hans-karte"><header class="hans-karte-kopf">` +
+      `<h2>Tutor</h2><button type="button" aria-expanded="true">Einklappen</button>` +
+      `</header></section><section class="hans-leiste"><div class="hans-status">` +
+      `<button type="button" class="hans-antwort-zeigen" aria-expanded="false">Antwort zeigen</button>` +
+      `</div></section></div>`;
+    for (const sel of ['.hans-karte-kopf > button[aria-expanded="true"]', ".hans-antwort-zeigen"]) {
+      const st = untenWin.getComputedStyle(untenWin.document.querySelector(sel)!);
+      expect(st.borderTopWidth).toBe("0px");
+      expect(st.backgroundColor).toMatch(/^(transparent|rgba\(0,\s*0,\s*0,\s*0\))$/);
+      expect(parseFloat(st.width)).toBeGreaterThanOrEqual(28);
+      expect(parseFloat(st.height)).toBeGreaterThanOrEqual(28);
+    }
+    expect(hansCss).not.toMatch(/\.hans-spalte-knopf[^{]*\{[^}]*outline:\s*(none|0)/);
+  });
 });

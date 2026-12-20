@@ -95,6 +95,9 @@
 }
 .hans-karte-kopf > .hans-schild {
   align-self: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 .hans-status .gefuehrt-budget-knopf,
 .hans-antwort-zeigen {
@@ -367,7 +370,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s2) var(--s3);
+  gap: var(--s1) var(--s2);
   min-height: calc(var(--knopf-h-klein) + 2 * var(--s2));
   padding: var(--s2) var(--s3) var(--s2) var(--s4);
 }
@@ -964,22 +967,36 @@
 :root[data-anim="aus"] .hans-feld.hans-feld-denkt::before {
   display: none;
 }
-/* "Antwort zeigen" and "Einklappen": one up, one down arrow, the same size (3. 12.). */
+/* "Antwort zeigen" and "Einklappen": calm borderless up/down arrow, compact glyph with >= 28 px hit target (FB2532). */
 .hans-antwort-zeigen,
 .hans-karte-kopf > button[aria-expanded="true"] {
-  width: 28px;
-  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  width: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  min-width: var(--knopf-h-klein);
   min-height: 0;
   padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
   font-size: 0;
+}
+.hans-antwort-zeigen:hover,
+.hans-antwort-zeigen:focus-visible,
+.hans-karte-kopf > button[aria-expanded="true"]:hover,
+.hans-karte-kopf > button[aria-expanded="true"]:focus-visible {
+  background: var(--faint);
+  color: var(--ink);
 }
 .hans-antwort-zeigen::before {
   content: "↑";
-  font-size: var(--t-m);
+  font-size: var(--t-xs);
 }
 .hans-karte-kopf > button[aria-expanded="true"]::before {
   content: "↓";
-  font-size: var(--t-m);
+  font-size: var(--t-xs);
 }
 
 /* Moved here from explorer.css (8. 12.): that file loads only with the page "Dateien" (lazy), so
@@ -1032,10 +1049,14 @@
   min-width: var(--knopf-h-klein);
   min-height: var(--knopf-h-klein);
   padding: 0;
-  border-radius: var(--r-sm);
-  background: var(--sheet);
-  border: 1px solid var(--rule);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
   color: var(--muted);
+}
+.shell:has(> .hans-unten.hans-seite) > .hans-unten > .hans-spalte-knopf .symbol {
+  width: 14px;
+  height: 14px;
 }
 .shell:has(> .hans-unten.hans-seite) > .hans-unten > .hans-spalte-knopf:hover,
 .shell:has(> .hans-unten.hans-seite) > .hans-unten > .hans-spalte-knopf:focus-visible {
@@ -1240,10 +1261,10 @@
   display: none;
 }
 
-/* The helps beside the title „Tutor“, on the right, as signs (8. 12.). */
+/* The helps beside the title „Tutor“, on the right, as calm borderless text actions (FB2532). */
 .hans-karte-kopf > .hans-hilfen {
   display: inline-flex;
-  /* .hans-hilfen wraps elsewhere; squeezed here its three signs stood in a column (#2435). */
+  /* .hans-hilfen wraps elsewhere; squeezed here its three items stood in a column (#2435). */
   flex: none;
   flex-wrap: nowrap;
   gap: var(--s1);
@@ -1252,27 +1273,36 @@
   border: 0;
 }
 .hans-karte-kopf > .hans-hilfen > button {
-  display: inline-grid;
-  place-items: center;
-  width: var(--knopf-h-klein);
-  height: var(--knopf-h-klein);
-  min-height: 0;
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s1);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.hans-karte-kopf > .hans-hilfen > button:hover:not(:disabled) {
+  background: var(--faint);
+  color: var(--ink);
 }
 
 /* ---- HTML-Kachel-Bühne directly inside the top half of the real Tutor side column ---- */
 .hans-kachel-knopf,
 .hans-neu-chat {
   flex: none;
-  min-height: 0;
-  height: 24px;
-  padding: 0 var(--s2);
-  border-radius: var(--r-sm);
-  border: 1px solid var(--rule);
-  background: var(--paper);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s1);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
   color: var(--muted);
   font-size: var(--t-xs);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -1280,12 +1310,13 @@
 .hans-kachel-knopf:hover,
 .hans-neu-chat:hover:not(:disabled) {
   color: var(--ink);
-  border-color: var(--accent);
+  background: var(--faint);
 }
 .hans-kachel-knopf.aktiv {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--ink);
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
 .hans-kachel-buehne {

@@ -2932,4 +2932,39 @@ describe("Hans' bar", () => {
       globalThis.ResizeObserver = origRo;
     }
   });
+
+  it("renders the tutor header entries as calm text without help icons while keeping the collapse symbol (0.8.54, FB2532)", async () => {
+    const frageSpy = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" });
+    try {
+      zustand = { ...LEER, stand: STAND };
+      chat.setze({ satz: null, spielt: null });
+      await zeige(null, "tutor");
+
+      const kopf = box.querySelector<HTMLElement>(".hans-karte-kopf")!;
+      expect(kopf).not.toBeNull();
+      // Header entries are text-only: no icons inside the top bar (.hans-karte-kopf).
+      expect(kopf.querySelectorAll("svg")).toHaveLength(0);
+
+      const hilfen = [...kopf.querySelectorAll<HTMLButtonElement>(".hans-hilfen button")];
+      expect(hilfen.map((b) => b.getAttribute("aria-label"))).toEqual([
+        "Verstehe ich nicht",
+        "Hinweis",
+        "Schritt vorrechnen",
+      ]);
+      expect(hilfen.map((b) => b.textContent?.trim())).toEqual(["Unklar", "Hinweis", "Schritt"]);
+
+      await act(async () => hilfen[0].click());
+      expect(frageSpy).toHaveBeenCalledWith("Verstehe ich nicht", expect.any(Object));
+
+      // The collapse/expand button keeps its symbol and toggles cleanly.
+      const klapp = box.querySelector<HTMLButtonElement>(".hans-spalte-knopf")!;
+      expect(klapp).not.toBeNull();
+      expect(klapp.querySelector("svg.symbol")).not.toBeNull();
+      expect(klapp.getAttribute("aria-expanded")).toBe("true");
+    } finally {
+      tutorBrett.setze(null);
+      frageSpy.mockRestore();
+    }
+  });
 });

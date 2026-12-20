@@ -1253,20 +1253,20 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 {t("Tafel", "Board")}
               </button>
             )}
-            {/* Concept 8. 12.: the helps stand beside the title, always in the same place, as signs, while a board is open. */}
+            {/* Concept 8. 12. / FB2532: the helps stand beside the title as calm text actions while a board is open. */}
             {spalte && brettDa && (
               <span className="hans-hilfen" role="group" aria-label={t("Hilfen", "Help")}>
                 {(
                   [
-                    ["Verstehe ich nicht", "I don't understand", "info"],
-                    ["Hinweis", "Hint", "idee"],
-                    ["Schritt vorrechnen", "Show next step", "formel"],
+                    ["Verstehe ich nicht", "I don't understand", "Unklar", "Unclear"],
+                    ["Hinweis", "Hint", "Hinweis", "Hint"],
+                    ["Schritt vorrechnen", "Show next step", "Schritt", "Step"],
                   ] as const
-                ).map(([hDe, hEn, symbol]) => {
+                ).map(([hDe, hEn, kurzDe, kurzEn]) => {
                   const label = t(hDe, hEn);
                   return (
-                    <button key={hDe} type="button" className="mit-symbol" title={label} aria-label={label} disabled={!bereit} onClick={() => sendeFrei(hDe)}>
-                      <SymbolBild name={symbol} />
+                    <button key={hDe} type="button" title={label} aria-label={label} disabled={!bereit} onClick={() => sendeFrei(hDe)}>
+                      {t(kurzDe, kurzEn)}
                     </button>
                   );
                 })}
