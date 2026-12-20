@@ -308,9 +308,26 @@ export function BrettFlaeche({
   const zeige = useCallback(
     (ids: Iterable<string> | null, gleitend = true, k = kisten, kamera = rahme) => {
       const liste = ids ? [...ids] : null;
+      // Include `.lb-kopf` (style picker + PDF button above the sheet) only when framing, not in tile bounds.
+      const koepfe = new Map<string, HTMLElement>();
+      for (const kopf of welt.current?.querySelectorAll<HTMLElement>(":scope > .brett-loesungsblatt > .lb-kopf") ?? []) {
+        const id = kopf.parentElement?.dataset.id;
+        if (id) koepfe.set(id, kopf);
+      }
+      const mitKopf = (id: string, box: Kiste): Kiste => {
+        const kopf = koepfe.get(id);
+        const kr = kopf?.getBoundingClientRect();
+        const r = kr && kopf?.parentElement?.getBoundingClientRect();
+        if (!kr || !r || !(r.width > 0) || !(kr.height > 0)) return box;
+        const ueber = Math.max(0, (r.top - kr.top) * (box.b / r.width));
+        return ueber > 0 ? { ...box, y: box.y - ueber, h: box.h + ueber } : box;
+      };
       const auswahl = liste
-        ? liste.map((id) => k.get(id) ?? (k === kisten ? gemessen.current.get(id) : undefined)).filter((x): x is Kiste => !!x)
-        : [...k.values(), ...(verdecktKiste() ? [verdecktKiste()!] : []), ...wegPlaetze(welt.current)];
+        ? liste.flatMap((id) => {
+            const box = k.get(id) ?? (k === kisten ? gemessen.current.get(id) : undefined);
+            return box ? [mitKopf(id, box)] : [];
+          })
+        : [...[...k].map(([id, box]) => mitKopf(id, box)), ...(verdecktKiste() ? [verdecktKiste()!] : []), ...wegPlaetze(welt.current)];
       // Never fall back to the whole board when specific tile IDs were requested (WB2: avoids jumping far out on step change).
       const ziel = liste ? huelle(auswahl) : (huelle(auswahl) ?? huelle(k.values()));
       const frei = groesse();
