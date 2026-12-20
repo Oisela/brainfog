@@ -279,11 +279,12 @@ impl Index {
             // Title weighs ten times as much as text. The full text comes along so that the
             // excerpt and the exact-match check need no second query per candidate.
             // `suche.titel` and `suche.text` hold the folded text; `anzeige` the original.
+            // Empty-body boards sort behind real content so they cannot fill the candidate limit.
             "SELECT d.pfad, d.id, d.typ, d.titel, suche.anzeige, suche.titel, suche.text,
                     bm25(suche, 10.0, 1.0, 0.0)
              FROM suche JOIN docs d ON d.rowid = suche.rowid
              WHERE suche MATCH ?1 AND (?3 IS NULL OR d.pfad = ?3)
-             ORDER BY bm25(suche, 10.0, 1.0, 0.0)
+             ORDER BY (COALESCE(d.typ, '') = 'brett'), bm25(suche, 10.0, 1.0, 0.0)
              LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![fts, candidates as i64, path], |r| {
@@ -335,8 +336,8 @@ impl Index {
         })?;
         let mut keyed = rows.collect::<std::result::Result<Vec<_>, _>>()?;
         keyed.retain(|(_, share, _)| *share >= MIN_TRIGRAM_SHARE);
-        // Stable sort: bm25 order is kept within each group.
-        keyed.sort_by_key(|(class, _, _)| *class);
+        // Stable sort: non-boards first, then match class; bm25 order is kept within each group.
+        keyed.sort_by_key(|(class, _, h)| (h.typ.as_deref() == Some("brett"), *class));
         Ok(keyed.into_iter().map(|(_, _, h)| h).take(limit).collect())
     }
 
@@ -396,7 +397,12 @@ impl Index {
                 hits.push(hit);
             }
         }
-        hits.sort_by_key(|h| !fold(&h.titel).starts_with(&needle));
+        hits.sort_by_key(|h| {
+            (
+                h.typ.as_deref() == Some("brett"),
+                !fold(&h.titel).starts_with(&needle),
+            )
+        });
         hits.truncate(limit);
         Ok(hits)
     }
@@ -2113,5 +2119,79 @@ umwandeln.";
             .path();
         idx.update_path(&datei).unwrap();
         assert_eq!(idx.search("Brewsterwinkel", 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn boards_rank_behind_real_content() {
+        let (_d, v) = vault();
+        for i in 0..35 {
+            put(
+                &v,
+                &format!("bretter/b{i:02}/brett.md"),
+                &format!("---\nid: b{i:02}\ntyp: brett\nschema: 1\ntitel: Interferenz\n---\n"),
+            );
+        }
+        put(
+            &v,
+            "bretter/spezial/brett.md",
+            "---\nid: spezial\ntyp: brett\nschema: 1\ntitel: Nurbrett\n---\n",
+        );
+        let langer_text = "Grundlagen der Wellenoptik und Überlagerung. ".repeat(20);
+        put(
+            &v,
+            "faecher/f/themen/t.md",
+            &format!(
+                "---\nid: t1\ntyp: thema\nschema: 1\ntitel: Interferenz\n---\n{langer_text}\n"
+            ),
+        );
+        put(
+            &v,
+            "faecher/f/lektionen/l.md",
+            &format!(
+                "---\nid: l1\ntyp: lektion\nschema: 1\ntitel: Beugung\n---\nInterferenz am Spalt. {langer_text}\n"
+            ),
+        );
+        put(&v, "notizen/n.md", &note("Interferenz", &langer_text));
+        put(
+            &v,
+            "notizen/ohne-kopf.md",
+            &format!("# Interferenz\n\n{langer_text}\n"),
+        );
+
+        let idx = built(&v);
+        let hits = idx.search("Interferenz", 10).unwrap();
+        let top4: HashSet<&str> = hits[..4].iter().map(|h| h.pfad.as_str()).collect();
+        assert_eq!(
+            top4,
+            HashSet::from([
+                "faecher/f/themen/t.md",
+                "faecher/f/lektionen/l.md",
+                "notizen/n.md",
+                "notizen/ohne-kopf.md",
+            ]),
+            "got: {:?}",
+            paths(&hits)
+        );
+        assert!(hits[4..].iter().all(|h| h.typ.as_deref() == Some("brett")));
+
+        // Title fallback (queries shorter than 3 chars) also keeps boards behind content.
+        let kurz = idx.search("In", 10).unwrap();
+        let kurz_top3: HashSet<&str> = kurz[..3].iter().map(|h| h.pfad.as_str()).collect();
+        assert_eq!(
+            kurz_top3,
+            HashSet::from([
+                "faecher/f/themen/t.md",
+                "notizen/n.md",
+                "notizen/ohne-kopf.md",
+            ]),
+            "got: {:?}",
+            paths(&kurz)
+        );
+
+        // Boards remain searchable when nothing else matches.
+        assert_eq!(
+            paths(&idx.search("Nurbrett", 5).unwrap()),
+            ["bretter/spezial/brett.md"]
+        );
     }
 }

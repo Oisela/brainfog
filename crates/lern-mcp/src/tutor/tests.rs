@@ -5139,3 +5139,69 @@ fn without_pdf_stage_blocks_zeige_pdf_and_qp1_but_keeps_other_stage_tools_and_si
     );
     assert!(buehne::befehle_nach(w.vault(), None).unwrap().is_empty());
 }
+
+#[test]
+fn boards_do_not_crowd_out_visible_hits_in_tutor_search() {
+    let (d, w) = beispiel();
+    for _ in 0..35 {
+        let id = Id::new();
+        schreibe(
+            d.path(),
+            &format!("bretter/{id}/brett.md"),
+            &format!("---\nid: {id}\ntyp: brett\nschema: 1\ntitel: Interferenz\n---\n"),
+        );
+    }
+    let langer_text = "Grundlagen der Wellenoptik und Überlagerung. ".repeat(20);
+    let thema_id = Id::new().to_string();
+    let lektion_id = Id::new().to_string();
+    let notiz_id = Id::new().to_string();
+    let geheim_id = Id::new().to_string();
+    schreibe(
+        d.path(),
+        &format!("{FACH_ORDNER}/themen/{thema_id}.md"),
+        &format!(
+            "---\nid: {thema_id}\ntyp: thema\nschema: 1\ntitel: Interferenz\nfach: {FACH}\n---\n{langer_text}\n"
+        ),
+    );
+    schreibe(
+        d.path(),
+        &format!("{FACH_ORDNER}/lektionen/{lektion_id}.md"),
+        &format!(
+            "---\nid: {lektion_id}\ntyp: lektion\nschema: 1\ntitel: Beugung\nfach: {FACH}\n---\nInterferenz am Doppelspalt. {langer_text}\n"
+        ),
+    );
+    schreibe(
+        d.path(),
+        &format!("notizen/{notiz_id}.md"),
+        &format!(
+            "---\nid: {notiz_id}\ntyp: notiz\nschema: 1\ntitel: Interferenz\n---\n{langer_text}\n"
+        ),
+    );
+    schreibe(
+        d.path(),
+        &format!("{FACH_ORDNER}/pruefungen/{geheim_id}-klausur.md"),
+        &format!(
+            "---\nid: {geheim_id}\ntyp: pruefung\nschema: 1\ntitel: Interferenz-Klausur\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 10\n---\nGeheime Aufgabe Interferenz.\n"
+        ),
+    );
+
+    let mut k = kasten(&w, FREI);
+    let e = rufe(&mut k, "suche", json!({"text": "Interferenz"}));
+    assert!(!e.fehler, "{}", e.text);
+    let t = parse(&e.text);
+    let treffer = t["treffer"].as_array().unwrap();
+    let ids: Vec<&str> = treffer.iter().filter_map(|h| h["id"].as_str()).collect();
+    assert!(ids.contains(&thema_id.as_str()), "{t}");
+    assert!(ids.contains(&lektion_id.as_str()), "{t}");
+    assert!(ids.contains(&notiz_id.as_str()), "{t}");
+    assert!(
+        treffer.iter().all(|h| h["typ"] != "brett"),
+        "boards must stay hidden from tutor: {t}"
+    );
+    assert!(!e.text.contains(&geheim_id), "withheld exam leaked: {t}");
+    let lektion_hit = treffer.iter().find(|h| h["id"] == lektion_id).unwrap();
+    assert!(
+        lektion_hit.get("ausschnitt").is_none(),
+        "lesson snippet must stay hidden: {lektion_hit}"
+    );
+}
