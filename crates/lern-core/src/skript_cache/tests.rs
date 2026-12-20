@@ -434,3 +434,43 @@ fn formel_register_extracts_validates_and_looks_up_without_full_scan() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn unnumbered_entries_on_same_page_are_kept_when_titles_differ() {
+    let (_d, v, _pfad) = vault_mit_skript(&crate::testvault::pdf("Skript", 10));
+    let seiten = vec![SeitenText {
+        seite: 5,
+        text: "Definition (Stetigkeit)\nDefinition (Grenzwert)\nDefinition (Stetigkeit)".into(),
+    }];
+    pdftext::ablegen(&v, "Optik/Skript.pdf", &seiten).unwrap();
+
+    let gefunden = formeln_aus_text(&seiten);
+    assert_eq!(gefunden.len(), 2, "{gefunden:?}");
+    assert_eq!(gefunden[0].titel, "(Stetigkeit)");
+    assert_eq!(gefunden[1].titel, "(Grenzwert)");
+
+    let a = auftrag(&v, "Optik/Skript.pdf").unwrap();
+    let c = annehmen(
+        &v,
+        &a,
+        &serde_json::json!({
+            "formeln": [
+                {"art": "definition", "titel": "(stetigkeit)", "seite": 5},
+                {"art": "definition", "titel": "(Differenzierbarkeit)", "seite": 5},
+                {"art": "definition", "titel": "(Integrierbarkeit)", "seite": 5},
+                {"art": "definition", "titel": "(integrierbarkeit)", "seite": 5},
+            ]
+        }),
+    )
+    .unwrap();
+    let titel: Vec<&str> = c.formeln.iter().map(|f| f.titel.as_str()).collect();
+    assert_eq!(
+        titel,
+        [
+            "(Stetigkeit)",
+            "(Grenzwert)",
+            "(Differenzierbarkeit)",
+            "(Integrierbarkeit)",
+        ]
+    );
+}

@@ -39,11 +39,11 @@ Was dran ist, rechnet das Programm. …
 
 | Skill | Wann | Werkzeuge |
 |---|---|---|
-| `frei` | freie Frage | `faehigkeit_holen`, `faecher`, `suche`, `lies`, `lernstand`, `verlauf`, `dateien_ordner`, `datei_finden`, `datei_lesen` |
+| `frei` | freie Frage | `faehigkeit_holen`, `faecher`, `suche`, `lies`, `lernstand`, `verlauf`, `dateien_ordner`, `datei_finden`, `datei_lesen`, `pdf_seiten` |
 | `jetzt` | freie Frage | `was_ist_dran`, `karte_zeigen` |
 | `entwurf` | freie Frage, nicht auf dem Whiteboard | `eingang_vorschlag`, `entwurf_schreiben` |
 | `schreiben-helfen` | freie Frage, nicht auf dem Whiteboard | `lies`, `suche`, `bauanleitung`, `notiz_vorschlaege`, `notiz_vorschlagen`, `notiz_kommentieren` |
-| `lernstunde` | freie Frage | `wo_bin_ich`, `tutor_anleitung`, `zeige_pdf`, `zeige_lektion`, `zeige_applet`, `zeige_link`, `zeige_tafel`, `tafeln`, `brett_lesen`, `brett_lege`, `brett_block`, `kachel_vorlagen`, `kachel_hole`, `vergessen`, `kachel_bauen`, `kachel_auftrag`, `schritt_einfuegen`, `whiteboard_umbenennen`, `frage_stellen`, `frage_offen`, `frage_bewerten`, `einstieg_festhalten`, `abschluss_festhalten`, `pdf_notiz`, `anleitung_aendern`, `anleitung_zurueck`, `beleg_melden`, `tutor_beleg_zurueck`, `aufgabe_stellen`, `hinweis_geben`, `schritt_vorrechnen`, `loesung_zeigen`, `blatt_stand`, `uebung_starten`, `ansatz_bewerten`, `loesungsblatt_schreiben`, `zeile_angesagt`, `uebung_hilfe`, `uebung_theorie`, `uebung_zeitdruck`, `uebung_erklaeren`, `uebung_teilaufgaben`, `rechnen`, `loesungsblatt_hinweis`, `lektion_starten`, `tutor_sitzung_eintragen` |
+| `lernstunde` | freie Frage | `wo_bin_ich`, `tutor_anleitung`, `zeige_pdf`, `zeige_lektion`, `zeige_applet`, `zeige_link`, `zeige_tafel`, `tafeln`, `brett_lesen`, `brett_lege`, `brett_block`, `kachel_vorlagen`, `kachel_hole`, `vergessen`, `kachel_bauen`, `kachel_auftrag`, `schritt_einfuegen`, `whiteboard_umbenennen`, `frage_stellen`, `frage_offen`, `frage_bewerten`, `einstieg_festhalten`, `abschluss_festhalten`, `pdf_notiz`, `pdf_seiten`, `anleitung_aendern`, `anleitung_zurueck`, `beleg_melden`, `tutor_beleg_zurueck`, `aufgabe_stellen`, `hinweis_geben`, `schritt_vorrechnen`, `loesung_zeigen`, `blatt_stand`, `uebung_starten`, `ansatz_bewerten`, `loesungsblatt_schreiben`, `zeile_angesagt`, `uebung_hilfe`, `uebung_theorie`, `uebung_zeitdruck`, `uebung_erklaeren`, `uebung_teilaufgaben`, `rechnen`, `loesungsblatt_hinweis`, `lektion_starten`, `tutor_sitzung_eintragen` |
 | `kacheln` | freie Frage | `datei_finden`, `datei_lesen`, `brett_finden`, `brett_lesen`, `brett_lege` |
 | `karten` | freie Frage | `wichtigkeiten`, `wichtigkeit_setzen`, `karte_anlegen`, `variante_anlegen`, `kette_bewerten`, `nachuebung_bewerten` |
 | `plan` | freie Frage, nicht auf dem Whiteboard | `todo_anlegen`, `plan_lesen`, `plan_vorschlagen`, `aufsparen_vorschlagen`, `zuruecksetzen_vorschlagen` |
@@ -75,6 +75,7 @@ Seit 0.7 (G1) steht jedes Werkzeug mit seinem Schema in der Datei seiner Gruppe 
 | `vorlesung_lesen` | lesen | wie die Brücke (VL10): Übersicht mit Abschnitten und Markern, oder der Text eines Abschnitts, zwei Minuten um einen Marker oder eine Sekunde |
 | `marker_erledigen` | stunde | wie die Brücke (VL10): Haken am Marker als weitere Zeile `vo_marker`, sonst nichts |
 | `dateien_ordner`, `datei_finden`, `datei_lesen` | lesen | wie die Brücke: seine eigenen Dateien in den Datei-Vaults (0.5, D8), durch `lern_core::dateien::tutor`; ein Ordner mit `lesen` aus fehlt ganz |
+| `pdf_seiten` | lesen | wie die Brücke (auch im Satz `lernen`, in `frei` und `lernstunde`): gezieltes, stempelgeprüftes Laden der PDF-Seiten `von`–`bis` über `pdftext::bereich_lesen`; ohne `eskalation` höchstens 10 Seiten, mit `eskalation: true` größere Bereiche in 40-Seiten-Abschnitten (`weiter_ab_seite`). Mit `ohne_buehne` oder `kein_zeige_pdf` entfallen `zeige_pdf`-Hinweise auch bei Seiten ohne Textebene. |
 | `verlauf` | lesen | eigene Versuche und Ansätze, nur Arten und Felder von einer Erlaubnisliste |
 | `was_ist_dran` | lesen | `steuerung`, nichts vom Modell |
 | `bauanleitung` | lesen | wie die Brücke, mit optionalem `art`, aber ohne `vorbild` aus dem Vault und ohne `schreiben_erlaubt` |

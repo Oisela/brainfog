@@ -440,10 +440,17 @@ fn erkenne_gleichung_nummer(zeile: &str) -> Option<(String, String)> {
         .then(|| (nr.to_string(), kuerze_chars(vorne, MAX_KURZ_ZEICHEN)))
 }
 
+fn formel_schluessel(e: &FormelEintrag) -> (FormelArt, Option<String>, Option<String>, u32) {
+    match e.nummer.as_deref() {
+        Some(nr) => (e.art, Some(nr.to_lowercase()), None, e.seite),
+        None => (e.art, None, Some(e.titel.trim().to_lowercase()), e.seite),
+    }
+}
+
 /// Deterministic extraction of definitions, theorems, and numbered equations from page text.
 pub fn formeln_aus_text(seiten: &[SeitenText]) -> Vec<FormelEintrag> {
     let mut out = Vec::new();
-    let mut gesehen: BTreeSet<(FormelArt, Option<String>, u32)> = BTreeSet::new();
+    let mut gesehen = BTreeSet::new();
     for s in seiten {
         for raw in s.text.lines() {
             let z = raw.trim();
@@ -483,7 +490,7 @@ pub fn formeln_aus_text(seiten: &[SeitenText]) -> Vec<FormelEintrag> {
             } else {
                 continue;
             };
-            if gesehen.insert((eintrag.art, eintrag.nummer.clone(), eintrag.seite)) {
+            if gesehen.insert(formel_schluessel(&eintrag)) {
                 out.push(eintrag);
                 if out.len() >= MAX_FORMELN {
                     return out;
@@ -647,7 +654,7 @@ fn filtere_toc(wert: &Value, seiten: u32) -> Vec<LektionKapitel> {
 
 fn filtere_formeln(wert: &Value, seiten: u32) -> Vec<FormelEintrag> {
     let mut out = Vec::new();
-    let mut gesehen: BTreeSet<(FormelArt, Option<String>, u32)> = BTreeSet::new();
+    let mut gesehen = BTreeSet::new();
     for e in wert.as_array().into_iter().flatten() {
         let art = match e["art"].as_str() {
             Some("formel") => FormelArt::Formel,
@@ -684,14 +691,15 @@ fn filtere_formeln(wert: &Value, seiten: u32) -> Vec<FormelEintrag> {
                     && !s.chars().any(char::is_control)
             })
             .map(str::to_string);
-        if gesehen.insert((art, nummer.clone(), seite)) {
-            out.push(FormelEintrag {
-                art,
-                nummer,
-                titel: titel.to_string(),
-                seite,
-                kurz,
-            });
+        let eintrag = FormelEintrag {
+            art,
+            nummer,
+            titel: titel.to_string(),
+            seite,
+            kurz,
+        };
+        if gesehen.insert(formel_schluessel(&eintrag)) {
+            out.push(eintrag);
             if out.len() >= MAX_FORMELN {
                 break;
             }
@@ -720,15 +728,12 @@ pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<Skr
         }
     };
     let mut formeln = auftrag.formeln_kandidaten.clone();
-    let mut gesehen: BTreeSet<(FormelArt, Option<String>, u32)> = formeln
-        .iter()
-        .map(|f| (f.art, f.nummer.clone(), f.seite))
-        .collect();
+    let mut gesehen: BTreeSet<_> = formeln.iter().map(formel_schluessel).collect();
     for eintrag in filtere_formeln(&eingabe["formeln"], auftrag.seiten) {
         if formeln.len() >= MAX_FORMELN {
             break;
         }
-        if gesehen.insert((eintrag.art, eintrag.nummer.clone(), eintrag.seite)) {
+        if gesehen.insert(formel_schluessel(&eintrag)) {
             formeln.push(eintrag);
         }
     }

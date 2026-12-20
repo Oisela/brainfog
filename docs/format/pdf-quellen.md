@@ -21,6 +21,12 @@ Skripte, Blätter und Handschrift liegen in Ordnern auf dem Gerät, typisch die 
 - **Windows:** Drive für Desktop hält Dateien oft nur online; beim Lesen lädt es jede Datei herunter, bei einem ganzen Uni-Ordner etwa 11 GB. Dort besser nur die gebrauchten Ordner wählen oder sie in Drive offline verfügbar machen.
 - Der Suchindex (`.lern/index.sqlite`) nimmt die Textdateien bei jedem Abgleich mit auf (`typ: pdf`). `suche` liefert dafür `quelle`, `titel`, `seite` (die passendste) und einen Ausschnitt; `lies{quelle, seite}` höchstens 10 Seiten oder 40 000 Zeichen im eigenen Feld `text_seiten`, mit `weiter_ab_seite`.
 - Ein Text, dessen PDF nicht mehr da ist, ist kein Treffer mehr.
+- **Gezieltes Seitenladen (`pdf_seiten`, `pdftext::bereich_lesen`):** Liest `von`–`bis` (ab 1, `bis` am PDF-Ende mit `bis_begrenzt: true` gekappt), ohne `eskalation` höchstens 10 Seiten, mit `eskalation: true` größere Bereiche in 40-Seiten-Abschnitten (`abgeschnitten`, `weiter_ab_seite`). Prüft den `stempel`: Ein veralteter Text-Cache wird nicht ausgeliefert, stattdessen liest `lopdf` frisch.
+
+## Skript-Cache (`.lern/skript-cache/`)
+- **Ort:** `.lern/skript-cache/<hash>.json` (derselbe 32-Zeichen-SHA-256-Hash der `quelle` wie bei `pdf-text`), nur lokal auf dem Gerät, nie in Git.
+- **Schema (`schema: 1`):** `quelle`, `stempel` (`size-mtime` aus `pdftext::stempel`), `seiten`, optional `notations_delta` (Liste einzeiliger Abweichungen ohne Steuerzeichen, höchstens 12 Zeilen und 760 formatierte Zeichen / unter 200 Tokens), optional `toc` (`LektionKapitel[]`, höchstens 300 Einträge; kompakte Prompt-Ausgabe bis 2048 Bytes) mit `toc_herkunft` (`lesezeichen`, `inhaltsverzeichnis`, `modell` oder `keine`), optional `formeln` (`FormelEintrag[]` mit `art` `formel`|`definition`|`satz`, optional `nummer`, `titel`, `seite`, optional `kurz`, höchstens 200 Einträge).
+- **Invalidierung und Sperren:** `aktuell`, solange `stempel` zur PDF-Datei passt; sonst `veraltet` (wird beim Lesen ignoriert) oder `fehlt`. Alle Lese-, Status- und Schreibpfade prüfen `pdf::gueltige_quelle` und `pdftext::nicht_verdeckt`.
 
 ## Gliederung (QE1)
 Die Kapitel einer PDF-Quelle werden **einmal erfasst** und im Vault gehalten, damit „Lektion erstellen“ sie auf jedem Gerät sofort zeigt (`bretter::plan::pdf_gliederung`, Logik in `bretter/plan/gliederung.rs`). Rein additiv: ältere Versionen lassen den Ordner liegen.

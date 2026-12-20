@@ -1230,10 +1230,12 @@ impl TutorKasten {
                     if let Ok(mut v) = serde_json::from_str::<Value>(&res) {
                         if let Some(h) = v.get("hinweis").and_then(Value::as_str) {
                             if h.contains("zeige_pdf") {
-                                v["hinweis"] = json!(h.replace(
-                                    "`zeige_pdf` mit `quelle` und `seite` öffnet die Stelle in der App.",
-                                    "Nur still gelesen.",
-                                ));
+                                v["hinweis"] = json!(h
+                                    .replace(
+                                        "Nur gelesen. `zeige_pdf` mit `quelle` und `seite` öffnet die Stelle in der App.",
+                                        "Nur still gelesen (kein automatischer Bühnenwechsel).",
+                                    )
+                                    .replace(" `zeige_pdf` öffnet es trotzdem.", ""));
                                 return pretty(&v);
                             }
                         }

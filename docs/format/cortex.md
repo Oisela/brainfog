@@ -18,6 +18,7 @@ Ein Cortex ist ein Ordner der obersten Ebene eines Datei-Vaults mit dem Schalter
 | `tiefe` | nein | `auswendig`, `herleiten` (verstehen und herleiten) oder `nachschauen` |
 | `relevant` | nein | Liste von Datei-Kennungen, die für die Prüfung zählen (je Datei; je Kapitel später) |
 | `altpruefungen` | nein | Liste, je Eintrag: `datei` (Kennung, Pflicht), `jahr`, `von` (`gleich`, `anders`, `unbekannt`; Standard `unbekannt`), `pruefer`, `aufgaben` (Liste von Nummern als Text; leer heißt alle), `anmerkung` (eine Zeile) |
+| `mathe_kontext` | nein | Rechen- und Notationskontext; optionales Feld `notations_delta` (Liste einzeiliger Abweichungen vom Standard ohne Steuerzeichen, höchstens 12 Zeilen und 760 formatierte Zeichen / unter 200 Tokens; `cortex::bereinigt` lehnt größere oder fehlerhafte Werte ab) |
 
 Bei `projekt` und `forschung` gelten `pruefer`, `form`, `hilfsmittel` und `altpruefungen` nicht: Das Schreiben lässt sie weg. Eine Altprüfung streichen heißt, sie aus der Liste zu nehmen; dazunehmen heißt, sie einzutragen. Unbekannte Felder bleiben beim Schreiben erhalten. Andere Werte als die genannten lehnt das Schreiben ab.
 
@@ -35,4 +36,4 @@ Bei `projekt` und `forschung` gelten `pruefer`, `form`, `hilfsmittel` und `altpr
 
 ## An den Tutor
 
-`cortex::fuer_tutor` gibt die Angaben als fertigen Text: Art, Prüfer und Form, Hilfsmittel als Regel (mit Taschenrechner kein Kopfrechnen verlangen, mit Formelsammlung oder Cheat Sheet keine Formeln abfragen), Tiefe, das Hauptskriptum mit Namen (Schreibweise und Formeln danach), die Altprüfungen nach Gewicht mit Anmerkung und genannten Aufgaben. Der Auftrag zum Vorbereiten einer Übung trägt ihn mit.
+`cortex::fuer_tutor` gibt die Angaben als fertigen Text: Art, Prüfer und Form, Hilfsmittel als Regel (mit Taschenrechner kein Kopfrechnen verlangen, mit Formelsammlung oder Cheat Sheet keine Formeln abfragen), Tiefe, das Hauptskriptum mit Namen (Schreibweise und Formeln danach), die Altprüfungen nach Gewicht mit Anmerkung und genannten Aufgaben. Der Auftrag zum Vorbereiten einer Übung trägt ihn mit. Liegt für das Hauptskriptum ein aktueller Skript-Cache (`.lern/skript-cache/`) vor, hängt `cortex::fuer_tutor_nach_name` zusätzlich das `notations_delta` (falls nicht schon in `mathe_kontext` gesetzt), das kompakte Inhaltsverzeichnis (bis 2048 Bytes, Hinweis auf `pdf_seiten`) und einen gekürzten Auszug aus dem Formel- und Satz-Register an. `cortex::notations_delta_setzen` aktualisiert nur `mathe_kontext.notations_delta` eines aktiven Cortex und lehnt fehlende oder abgeschaltete Cortexe ab.
