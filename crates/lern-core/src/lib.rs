@@ -30,6 +30,7 @@ pub mod datei_cache;
 pub mod dateien;
 pub mod dialog;
 pub mod didaktik_feedback;
+pub mod didaktik_policy;
 pub mod einblick;
 pub mod eingang;
 pub mod einordnen;

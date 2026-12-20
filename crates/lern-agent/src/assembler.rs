@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lern_core::dialog::datenblock;
+use lern_core::didaktik_policy::{DidaktikState, REGIE_KOPF};
 use lern_core::gehirn::{KontextRaster, RoutingStand};
 use lern_core::{Id, Vault};
 use serde_json::Value;
@@ -26,6 +27,8 @@ pub const G3_PRAEFERENZEN_DATEI: &str = "cortex/g3-ab-praeferenzen.json";
 pub const AB_KOPF: &str = "# A/B-Wahlen";
 /// Heading of the ACE-pruned active-rules block.
 pub const ACE_KOPF: &str = "# Gelernte Regeln";
+/// Heading of the deterministic didactic control block.
+pub const DIDAKTIK_KOPF: &str = REGIE_KOPF;
 
 /// Hard character caps (~4 chars/token) so prompt additions stay compact.
 pub const MAX_AB_BLOCK_ZEICHEN: usize = 900;
@@ -45,7 +48,7 @@ pub struct AktiveRegel {
     pub text: String,
 }
 
-/// Optional routing and ACE inputs for a single tutor turn.
+/// Optional routing, ACE, and didactic policy inputs for a single tutor turn.
 #[derive(Debug, Clone, Default)]
 pub struct ZugKontext<'a> {
     pub routing_stand: Option<&'a RoutingStand>,
@@ -53,6 +56,7 @@ pub struct ZugKontext<'a> {
     pub baseline: Option<f64>,
     pub seed: Option<u64>,
     pub ace_regeln: &'a [AktiveRegel],
+    pub didaktik: Option<&'a DidaktikState>,
 }
 
 /// Appends Top-3 routing, saved G2/G3 A/B choices, and pruned ACE rules to the stable `system`
@@ -91,6 +95,13 @@ pub fn baue_system(vault: &Vault, sitzung: Id, system: &str, kontext: &ZugKontex
         let budget = MAX_ACE_BLOCK_ZEICHEN.min(MAX_ZUSATZ_ZEICHEN.saturating_sub(genutzt + sep));
         if let Some(block) = ace_block(kontext.ace_regeln, budget) {
             haenge_an(&mut out, &block);
+        }
+    }
+
+    // Appended last so earlier cached blocks stay byte-identical and A/B rules cannot starve it.
+    if let Some(didaktik) = kontext.didaktik {
+        if !kacheln::hat_abschnitt(&out, DIDAKTIK_KOPF) {
+            haenge_an(&mut out, &didaktik.system_regie());
         }
     }
 
@@ -529,5 +540,66 @@ mod tests {
         assert_eq!(zeilen.len(), 2);
         assert!(zeilen[0].contains("Am neuesten mit ms"), "{zeilen:?}");
         assert!(zeilen[1].contains("Undatiert"), "{zeilen:?}");
+    }
+
+    #[test]
+    fn didaktik_regie_is_appended_after_cached_blocks_and_never_duplicated() {
+        use lern_core::didaktik_policy::{LernProfil, ZugEreignis};
+
+        let (_d, v) = vault();
+        let mut state = DidaktikState::neu(
+            "Impuls",
+            &LernProfil {
+                vortest_quote: Some(0.2),
+                cortex_beherrschung: Some(0.3),
+                ..LernProfil::default()
+            },
+        );
+        state.schritt(&ZugEreignis::default());
+        let regeln = vec![AktiveRegel {
+            meta: ace::Regel {
+                id: "r1".into(),
+                hilfreich: 4,
+                schaedlich: 0,
+                g1: false,
+            },
+            text: "Kurze Sätze.".into(),
+        }];
+        let ohne = baue_system(
+            &v,
+            Id::new(),
+            "Basis",
+            &ZugKontext {
+                ace_regeln: &regeln,
+                ..ZugKontext::default()
+            },
+        );
+        let mit = baue_system(
+            &v,
+            Id::new(),
+            "Basis",
+            &ZugKontext {
+                ace_regeln: &regeln,
+                didaktik: Some(&state),
+                ..ZugKontext::default()
+            },
+        );
+        assert!(mit.starts_with(&ohne), "prefix must stay cache-identical");
+        assert_eq!(mit.matches(DIDAKTIK_KOPF).count(), 1);
+        assert!(
+            mit.contains("Phase 1/5") && mit.contains("gesperrt"),
+            "{mit}"
+        );
+
+        let doppelt = baue_system(
+            &v,
+            Id::new(),
+            &mit,
+            &ZugKontext {
+                didaktik: Some(&state),
+                ..ZugKontext::default()
+            },
+        );
+        assert_eq!(doppelt.matches(DIDAKTIK_KOPF).count(), 1);
     }
 }

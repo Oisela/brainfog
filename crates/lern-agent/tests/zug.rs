@@ -1190,6 +1190,7 @@ async fn zug_wires_top3_routing_over_all_21_templates_deterministically() {
         baseline: Some(0.5),
         seed: Some(7),
         ace_regeln: &[],
+        ..ZugKontext::default()
     };
 
     let id = starte(&v, &modelle()).unwrap();

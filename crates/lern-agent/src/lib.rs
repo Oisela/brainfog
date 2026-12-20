@@ -12,7 +12,7 @@ pub mod aufwand;
 pub mod denker;
 pub mod kacheln;
 
-pub use assembler::{AktiveRegel, ZugKontext};
+pub use assembler::{AktiveRegel, ZugKontext, DIDAKTIK_KOPF};
 pub use aufwand::{klassifiziere_aufwand, klassifiziere_zug, teile_cache_prefix, Aufwand};
 pub use denker::{
     denker_modell_fuer, denker_werkzeug_def, frage_denker, DenkerWache, DENKER_AUFWAND,
@@ -785,13 +785,17 @@ where
     let mut kosten_usd = 0.0;
     let mut ergebnis = Ok(Stop::Ende);
     let mut vorher_schreibend_ok = false;
+    let mut nachbesserung_genutzt = false;
+    let mut didaktik_fallback: Option<(String, Vec<String>)> = None;
     for runde in 0..MAX_RUNDEN {
         if runde + 1 == MAX_RUNDEN {
             bitte.wahl = Wahl::Keine;
         }
         let pruefe_weiter_block =
             runde == 0 && gesamt.trim().is_empty() && !vorher_antwort.trim().is_empty();
-        let puffern = pruefe_weiter_block
+        let didaktik_aktiv = kontext.didaktik.is_some();
+        let puffern = didaktik_aktiv
+            || pruefe_weiter_block
             || (vorher_schreibend_ok && lern_core::dialog::ist_substantiell(&gesamt));
         let mut runde_text = String::new();
         let mut neu = !gesamt.is_empty();
@@ -828,37 +832,103 @@ where
             }
         };
         let mut unterdrueckt = false;
+        let stop = z.stop.clone();
+        let aufrufe = z.aufrufe.clone();
+        let ist_werkzeugrunde = stop == Stop::Werkzeug && !aufrufe.is_empty();
+        let mut ausgabe_text: Option<String> = None;
+        let mut ersetze_text_im_log: Option<String> = None;
         if puffern && !runde_text.trim().is_empty() {
             let basis = if pruefe_weiter_block {
                 vorher_antwort.as_str()
             } else {
                 gesamt.as_str()
             };
-            if lern_core::dialog::ist_wiederholung_mit_referenz(
-                basis,
-                &formel_referenz,
-                &runde_text,
-            ) {
+            if (pruefe_weiter_block
+                || (vorher_schreibend_ok && lern_core::dialog::ist_substantiell(&gesamt)))
+                && lern_core::dialog::ist_wiederholung_mit_referenz(
+                    basis,
+                    &formel_referenz,
+                    &runde_text,
+                )
+            {
                 unterdrueckt = true;
-            } else {
-                if !gesamt.is_empty() {
-                    gesamt.push_str("\n\n");
-                    text("\n\n");
+            } else if let Some(didaktik) = kontext.didaktik {
+                if ist_werkzeugrunde {
+                    let (sauber, entfernt) =
+                        lern_core::didaktik_policy::entferne_pseudofragen(&runde_text);
+                    if !entfernt.is_empty() {
+                        warnungen.push(format!(
+                            "Didaktik-Guardrail: Pseudofrage entfernt ({})",
+                            entfernt.join(" / ")
+                        ));
+                    }
+                    if !sauber.trim().is_empty() {
+                        ausgabe_text = Some(sauber);
+                    }
+                } else {
+                    let bericht = lern_core::didaktik_policy::pruefe_ausgabe(&runde_text, didaktik);
+                    if bericht.hat_nachbesserung()
+                        && !nachbesserung_genutzt
+                        && runde + 1 < MAX_RUNDEN
+                    {
+                        nachbesserung_genutzt = true;
+                        kosten_usd += k;
+                        turn_log.schritte.push(z.verbrauch);
+                        let hinweis = bericht.nachbesserung_hinweis().unwrap_or_else(|| {
+                            "Bitte überarbeite deine Antwort kurz nach den Didaktik-Regeln.".into()
+                        });
+                        didaktik_fallback = Some((
+                            bericht.bereinigter_text.clone(),
+                            didaktik_warnungen(&bericht),
+                        ));
+                        bitte.nachrichten.push(Nachricht::modell(&runde_text));
+                        bitte.nachrichten.push(Nachricht::nutzer(hinweis));
+                        bitte.wahl = Wahl::Keine;
+                        continue;
+                    }
+                    didaktik_fallback = None;
+                    warnungen.extend(didaktik_warnungen(&bericht));
+                    if bericht.bereinigter_text != runde_text {
+                        ersetze_text_im_log = Some(bericht.bereinigter_text.clone());
+                    }
+                    if !bericht.bereinigter_text.trim().is_empty() {
+                        ausgabe_text = Some(bericht.bereinigter_text);
+                    }
                 }
-                gesamt.push_str(&runde_text);
-                text(&runde_text);
+            } else {
+                ausgabe_text = Some(runde_text.clone());
             }
+        } else if !ist_werkzeugrunde {
+            if let Some((fb_text, fb_warn)) = didaktik_fallback.take() {
+                warnungen.extend(fb_warn);
+                ersetze_text_im_log = Some(fb_text.clone());
+                if !fb_text.trim().is_empty() {
+                    ausgabe_text = Some(fb_text);
+                }
+            }
+        }
+        if let Some(a) = ausgabe_text {
+            if !gesamt.is_empty() {
+                gesamt.push_str("\n\n");
+                text("\n\n");
+            }
+            gesamt.push_str(&a);
+            text(&a);
         }
         kosten_usd += k;
         turn_log.schritte.push(z.verbrauch);
-        let stop = z.stop.clone();
-        let aufrufe = z.aufrufe.clone();
         let mut gesagt = gesagt(z);
         if unterdrueckt {
             gesagt.teile.retain(|t| !matches!(t, Teil::Text(_)));
             if gesagt.teile.is_empty() {
                 gesagt.roh = None;
             }
+        } else if let Some(sauber) = ersetze_text_im_log {
+            gesagt.teile.retain(|t| !matches!(t, Teil::Text(_)));
+            if !sauber.trim().is_empty() {
+                gesagt.teile.insert(0, Teil::Text(sauber));
+            }
+            gesagt.roh = None;
         }
         if !gesagt.teile.is_empty() {
             if let Err(e) = schreibe_nachricht(vault, sitzung, &gesagt) {
@@ -867,7 +937,7 @@ where
             }
             bitte.nachrichten.push(gesagt);
         }
-        if stop != Stop::Werkzeug || aufrufe.is_empty() {
+        if !ist_werkzeugrunde {
             ergebnis = Ok(stop);
             break;
         }
@@ -946,6 +1016,49 @@ where
         kosten_usd,
         warnungen,
     })
+}
+
+fn didaktik_warnungen(bericht: &lern_core::didaktik_policy::GuardrailBericht) -> Vec<String> {
+    use lern_core::didaktik_policy::GuardrailBefund;
+    bericht
+        .befunde
+        .iter()
+        .map(|b| match b {
+            GuardrailBefund::WortBudgetKnapp { woerter } => {
+                format!("Didaktik-Hinweis: Antwort bei {woerter} Wörtern (Ziel max. 90).")
+            }
+            GuardrailBefund::WortBudgetUeberschritten { woerter, grenze } => {
+                format!("Didaktik-Guardrail: Wortlimit überschritten ({woerter}/{grenze}).")
+            }
+            GuardrailBefund::PseudofrageGefunden { fragen } => {
+                format!(
+                    "Didaktik-Guardrail: Pseudofrage entfernt ({}).",
+                    fragen.join(" / ")
+                )
+            }
+            GuardrailBefund::MehrereFragen { anzahl } => {
+                format!("Didaktik-Guardrail: {anzahl} Fragen statt genau 1.")
+            }
+            GuardrailBefund::FrageFehlt => {
+                "Didaktik-Guardrail: Konstruktive Rückfrage fehlt.".into()
+            }
+            GuardrailBefund::FormelGateVerletzt { treffer } => {
+                format!(
+                    "Didaktik-Guardrail: Formel trotz gesperrtem Gate ({}).",
+                    treffer.join(", ")
+                )
+            }
+            GuardrailBefund::SykophantieGefahr { muster } => {
+                format!(
+                    "Didaktik-Guardrail: Mögliche Sykophantie ({}).",
+                    muster.join(", ")
+                )
+            }
+            GuardrailBefund::GrundgesetzPruefungFehlt => {
+                "Didaktik-Guardrail: Prüfung über Grenzfall/Grundgesetz fehlt.".into()
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1506,5 +1619,237 @@ mod tests {
             .expect("round 2 tool call persisted in log");
         assert!(log_c2.teile.iter().all(|t| !matches!(t, Teil::Text(_))));
         assert_eq!(log_c2.roh.as_ref(), Some(&roh));
+    }
+
+    #[tokio::test]
+    async fn didaktik_retries_once_on_locked_formula_strips_pseudo_question_and_ignores_free_text_demand(
+    ) {
+        use lern_core::didaktik_policy::{
+            DidaktikState, FormelGate, HilfeStufe, LernProfil, ZugEreignis,
+        };
+        use std::collections::VecDeque;
+        use std::sync::{Arc, Mutex};
+
+        struct SeqAnbieter {
+            antworten: Arc<Mutex<VecDeque<lern_core::dialog::Zug>>>,
+            systeme: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Anbieter for SeqAnbieter {
+            fn modell_name(&self) -> &str {
+                "test-didaktik"
+            }
+
+            fn antwort_grenze(&self) -> u32 {
+                512
+            }
+
+            fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+                100
+            }
+
+            async fn sende_bitte(
+                &self,
+                bitte: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> std::result::Result<lern_core::dialog::Zug, HttpFehler> {
+                self.systeme.lock().unwrap().push(bitte.system.clone());
+                let z = self.antworten.lock().unwrap().pop_front().unwrap();
+                if !z.text.is_empty() {
+                    text(&z.text);
+                }
+                Ok(z)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let modelle = Modelle {
+            stark: Some("test-didaktik".into()),
+            ..Modelle::default()
+        };
+        let sitzung = starte(&v, &modelle).unwrap();
+        let mut reg = Registry::neu(modelle);
+
+        let mut state = DidaktikState::neu(
+            "Kraft",
+            &LernProfil {
+                vortest_quote: Some(0.2),
+                cortex_beherrschung: Some(0.2),
+                ..LernProfil::default()
+            },
+        );
+        state.schritt(&ZugEreignis::default()); // Phase 1, Locked, H2
+        assert_eq!(state.formel_gate, FormelGate::Locked);
+        assert_eq!(state.max_help_rung, HilfeStufe::H2);
+
+        let antworten = Arc::new(Mutex::new(VecDeque::from(vec![
+            lern_core::dialog::Zug {
+                text: "Es gilt $$F = m a$$. Alles klar?".into(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: Verbrauch::default(),
+                modell: "test-didaktik".into(),
+                roh: Some(json!([{"type": "text", "text": "draft"}])),
+            },
+            lern_core::dialog::Zug {
+                text: "Stell dir eine schwere Kiste auf Eis vor: Wenn du fester schiebst, beschleunigt sie stärker. Alles klar? Was ändert sich, wenn die Kiste doppelt so schwer ist?".into(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: Verbrauch::default(),
+                modell: "test-didaktik".into(),
+                roh: None,
+            },
+        ])));
+        let systeme = Arc::new(Mutex::new(Vec::new()));
+        let mut out = String::new();
+        let antwort = zug_mit_kontext(
+            &v,
+            sitzung,
+            &mut reg,
+            "Basis-System",
+            1,
+            "Sag mir die Formel sofort!",
+            &[],
+            |_| {
+                Ok(SeqAnbieter {
+                    antworten: Arc::clone(&antworten),
+                    systeme: Arc::clone(&systeme),
+                })
+            },
+            None::<fn(&str) -> std::result::Result<lern_ki_http::Client, HttpFehler>>,
+            &ZugKontext {
+                didaktik: Some(&state),
+                ..ZugKontext::default()
+            },
+            &mut |d| out.push_str(d),
+        )
+        .await
+        .unwrap();
+
+        // Free-text demand never changed trusted policy state.
+        assert_eq!(state.formel_gate, FormelGate::Locked);
+        assert_eq!(state.max_help_rung, HilfeStufe::H2);
+        // System prompt carried `# Didaktik-Regie`.
+        let sys = &systeme.lock().unwrap()[0];
+        assert!(sys.contains(DIDAKTIK_KOPF), "{sys}");
+        assert!(sys.contains("gesperrt"), "{sys}");
+        // Only the revised answer with pseudo-questions removed reached stream & log.
+        let erwartet = "Stell dir eine schwere Kiste auf Eis vor: Wenn du fester schiebst, beschleunigt sie stärker. Was ändert sich, wenn die Kiste doppelt so schwer ist?";
+        assert_eq!(antwort.text, erwartet);
+        assert_eq!(out, erwartet);
+        assert!(antwort
+            .warnungen
+            .iter()
+            .any(|w| w.contains("Pseudofrage entfernt")));
+
+        let geladen = lade(&v, sitzung).unwrap();
+        let modell_texte: Vec<&str> = geladen
+            .nachrichten
+            .iter()
+            .filter(|n| n.rolle == Rolle::Modell)
+            .flat_map(|n| n.teile.iter())
+            .filter_map(|t| match t {
+                Teil::Text(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(modell_texte, vec![erwartet]);
+        assert_eq!(turns(&v, sitzung).unwrap()[0].schritte.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn didaktik_falls_back_to_cleaned_first_draft_when_retry_is_empty() {
+        use lern_core::didaktik_policy::{DidaktikState, LernProfil, ZugEreignis};
+        use std::collections::VecDeque;
+        use std::sync::{Arc, Mutex};
+
+        struct SeqAnbieter {
+            antworten: Arc<Mutex<VecDeque<lern_core::dialog::Zug>>>,
+        }
+        impl Anbieter for SeqAnbieter {
+            fn modell_name(&self) -> &str {
+                "test-didaktik"
+            }
+            fn antwort_grenze(&self) -> u32 {
+                512
+            }
+            fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+                100
+            }
+            async fn sende_bitte(
+                &self,
+                _bitte: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> std::result::Result<lern_core::dialog::Zug, HttpFehler> {
+                let z = self.antworten.lock().unwrap().pop_front().unwrap();
+                if !z.text.is_empty() {
+                    text(&z.text);
+                }
+                Ok(z)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let modelle = Modelle {
+            stark: Some("test-didaktik".into()),
+            ..Modelle::default()
+        };
+        let sitzung = starte(&v, &modelle).unwrap();
+        let mut reg = Registry::neu(modelle);
+        let mut state = DidaktikState::neu("Kraft", &LernProfil::default());
+        state.schritt(&ZugEreignis::default());
+
+        let antworten = Arc::new(Mutex::new(VecDeque::from(vec![
+            lern_core::dialog::Zug {
+                text: "Es gilt F = m * a. Alles klar?".into(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: Verbrauch::default(),
+                modell: "test-didaktik".into(),
+                roh: None,
+            },
+            lern_core::dialog::Zug {
+                text: "   ".into(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: Verbrauch::default(),
+                modell: "test-didaktik".into(),
+                roh: None,
+            },
+        ])));
+        let mut out = String::new();
+        let antwort = zug_mit_kontext(
+            &v,
+            sitzung,
+            &mut reg,
+            "Basis",
+            1,
+            "Erklär mir Kraft.",
+            &[],
+            |_| {
+                Ok(SeqAnbieter {
+                    antworten: Arc::clone(&antworten),
+                })
+            },
+            None::<fn(&str) -> std::result::Result<lern_ki_http::Client, HttpFehler>>,
+            &ZugKontext {
+                didaktik: Some(&state),
+                ..ZugKontext::default()
+            },
+            &mut |d| out.push_str(d),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(antwort.text, "Es gilt F = m * a.");
+        assert_eq!(out, "Es gilt F = m * a.");
+        assert!(antwort
+            .warnungen
+            .iter()
+            .any(|w| w.contains("Formel trotz gesperrtem Gate")));
     }
 }
