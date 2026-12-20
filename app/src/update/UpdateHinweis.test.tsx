@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../link/oeffnen", () => ({ linkOeffnen: vi.fn(async () => undefined) }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.4.9") }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn(async () => undefined) }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
 vi.mock("./sicherung", () => ({ updateSichern: vi.fn(async () => ({})) }));
@@ -12,8 +13,10 @@ vi.mock("./useUpdateCheck", () => ({
   useUpdateCheck: () => ({ version: "0.5.0", url: "https://github.com/Oisela/lernplattform-releases/releases/x" }),
 }));
 
+import { getVersion } from "@tauri-apps/api/app";
 import { linkOeffnen } from "../link/oeffnen";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
+import { GESEHEN_KEY, VOR_UPDATE_KEY } from "../neu/logik";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { updateSichern } from "./sicherung";
@@ -22,6 +25,9 @@ import { UpdateKnopf, fehlerUebersetzen } from "./UpdateHinweis";
 const install = vi.fn(async () => undefined);
 
 beforeEach(() => {
+  localStorage.clear();
+  vi.mocked(getVersion).mockReset();
+  vi.mocked(getVersion).mockResolvedValue("0.4.9");
   vi.mocked(check).mockReset();
   vi.mocked(check).mockResolvedValue({ downloadAndInstall: install } as never);
   vi.mocked(updateSichern).mockReset();
@@ -124,6 +130,31 @@ describe("UpdateHinweis", () => {
     const b = await zeige();
     await klick(b);
     expect(b.title).toContain("Zeitüberschreitung: request timed out");
+  });
+
+  it("records the current version before downloadAndInstall when seen key is missing", async () => {
+    let vorInstall: string | null = null;
+    let gesehenInstall: string | null = null;
+    install.mockImplementationOnce(async () => {
+      vorInstall = localStorage.getItem(VOR_UPDATE_KEY);
+      gesehenInstall = localStorage.getItem(GESEHEN_KEY);
+    });
+    await klick(await zeige());
+    expect(vorInstall).toBe("0.4.9");
+    expect(gesehenInstall).toBe("0.4.9");
+  });
+
+  it("keeps an older seen version while still recording the pre-update marker", async () => {
+    localStorage.setItem(GESEHEN_KEY, "0.4.5");
+    await klick(await zeige());
+    expect(localStorage.getItem(VOR_UPDATE_KEY)).toBe("0.4.9");
+    expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.4.5");
+  });
+
+  it("clears the pre-update marker when downloadAndInstall fails", async () => {
+    install.mockRejectedValueOnce(new Error("failed to connect to host"));
+    await klick(await zeige());
+    expect(localStorage.getItem(VOR_UPDATE_KEY)).toBeNull();
   });
 });
 

@@ -113,6 +113,25 @@
   min-width: 0;
   max-width: var(--zeile-max);
 }
+.neu-popup-eintrag-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+.neu-popup-version {
+  display: inline-block;
+  padding: 0 var(--s1);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  font-weight: 400;
+  white-space: nowrap;
+}
 .neu-popup-satz,
 .neu-popup-probier {
   margin: 0;

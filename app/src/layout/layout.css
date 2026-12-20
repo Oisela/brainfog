@@ -108,10 +108,12 @@
   gap: var(--s2);
   min-width: 0;
 }
-.kopf-rechts .sync-zeichen,
-.kopf-rechts .version-marke {
+.kopf-rechts .sync-zeichen {
   margin: 0;
   padding: 0;
+}
+.kopf-rechts .version-marke {
+  margin: 0;
 }
 /* The preparations (LaufMarken, VH2): in the middle of the header, chips like the update notice
    (update.css). Running is quiet; ready turns green and fills, so he sees it from the side. */

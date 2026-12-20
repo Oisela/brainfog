@@ -66,8 +66,26 @@ describe("what the app shows", () => {
 
   it("sidebar: only the number in the installed app", async () => {
     const z = await zeige("./VersionMarke", false);
+    const knopf = z.querySelector("button.version-marke");
+    expect(knopf).not.toBeNull();
+    expect(knopf?.getAttribute("type")).toBe("button");
+    expect(knopf?.getAttribute("aria-label")).toBe("Was ist neu anzeigen");
     expect(z.textContent).toBe("v1.2.3");
     expect(z.querySelector(".version-marke.live")).toBeNull();
+  });
+
+  it("sidebar: triggers the manual changelog popup on click", async () => {
+    const { hoereNeuPopupAnfragen } = await import("../neu/logik");
+    const onOeffne = vi.fn();
+    const abbestellen = hoereNeuPopupAnfragen(onOeffne);
+    try {
+      const z = await zeige("./VersionMarke", false);
+      const knopf = z.querySelector<HTMLButtonElement>('button[data-testid="version-marke"]')!;
+      await act(async () => knopf.click());
+      expect(onOeffne).toHaveBeenCalledOnce();
+    } finally {
+      abbestellen();
+    }
   });
 
   it("sidebar: says LIVE in the live mode", async () => {

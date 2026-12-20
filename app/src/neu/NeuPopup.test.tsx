@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STANDARD, wendeDarstellungAn } from "../einstellungen/darstellung";
 import { hoereFeedbackAnfragen, setzeAnfragenZurueck, type FeedbackAnfrage } from "../feedback/anfrage";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
-import { GESEHEN_KEY, medienUrl, sollPopupZeigen, teileNachArt } from "./logik";
+import { GESEHEN_KEY, VOR_UPDATE_KEY, fordereNeuPopupAn, medienUrl, sollPopupZeigen, teileNachArt } from "./logik";
 import type { Neuigkeit } from "./neuigkeiten";
 import { NeuPopup } from "./NeuPopup";
 
@@ -50,6 +50,57 @@ const DATEN: Readonly<Record<string, readonly Neuigkeit[]>> = {
   ],
 };
 
+const SPRUNG_DATEN: Readonly<Record<string, readonly Neuigkeit[]>> = {
+  "0.8.53": [],
+  "0.8.52": [
+    {
+      id: "feat-0852",
+      titel: "Feature 52",
+      satz: "Neu in 0.8.52.",
+      art: "feature",
+    },
+    {
+      id: "bug-0852",
+      titel: "Bugfix 52",
+      satz: "Behoben in 0.8.52.",
+      art: "bug",
+    },
+    {
+      id: "dup-id",
+      titel: "Neuerer Eintrag",
+      satz: "Aus 0.8.52.",
+      art: "feature",
+    },
+  ],
+  "0.8.51": [
+    {
+      id: "feat-0851",
+      titel: "Feature 51",
+      satz: "Neu in 0.8.51.",
+      art: "feature",
+    },
+    {
+      id: "bug-0851",
+      titel: "Bugfix 51",
+      satz: "Behoben in 0.8.51.",
+      art: "bug",
+    },
+    {
+      id: "dup-id",
+      titel: "Älterer Eintrag",
+      satz: "Duplikat aus 0.8.51.",
+      art: "feature",
+    },
+  ],
+  "0.8.50": [
+    {
+      id: "alt-0850",
+      titel: "Alt 50",
+      satz: "Schon gesehen.",
+    },
+  ],
+};
+
 const app = vi.hoisted(() => ({ version: "0.8.47" as string | null }));
 vi.mock("@tauri-apps/api/app", () => ({
   getVersion: vi.fn(async () => {
@@ -69,8 +120,44 @@ describe("NeuPopup logik", () => {
     expect(sollPopupZeigen("0.8.47", "0.8.46", DATEN)?.version).toBe("0.8.47");
     expect(sollPopupZeigen("0.8.47", "0.8.47", DATEN)).toBeNull();
     expect(sollPopupZeigen("0.8.46", "0.8.47", DATEN)).toBeNull();
-    expect(sollPopupZeigen("0.8.99", "0.8.46", DATEN)).toBeNull();
+    expect(sollPopupZeigen("0.8.99", "0.8.46", DATEN)?.versionen).toEqual(["0.8.48", "0.8.47"]);
     expect(sollPopupZeigen(null, null, DATEN)).toBeNull();
+  });
+
+  it("shows running release for existing users without seen key, and never dumps history", () => {
+    const ausgabe = sollPopupZeigen("0.8.47", null, DATEN, { bestandsspur: true });
+    expect(ausgabe?.version).toBe("0.8.47");
+    expect(ausgabe?.versionen).toEqual(["0.8.47"]);
+    expect(ausgabe?.eintraege.map((n) => n.version)).toEqual(["0.8.47", "0.8.47", "0.8.47"]);
+    expect(sollPopupZeigen("0.8.99", null, DATEN, { bestandsspur: true })).toBeNull();
+  });
+
+  it("collects skipped releases newest first, deduplicates IDs, and includes empty target versions", () => {
+    const ausgabe = sollPopupZeigen("0.8.53", "0.8.50", SPRUNG_DATEN);
+    expect(ausgabe?.version).toBe("0.8.53");
+    expect(ausgabe?.versionen).toEqual(["0.8.52", "0.8.51"]);
+    expect(ausgabe?.eintraege.map((n) => `${n.version}:${n.id}`)).toEqual([
+      "0.8.52:feat-0852",
+      "0.8.52:bug-0852",
+      "0.8.52:dup-id",
+      "0.8.51:feat-0851",
+      "0.8.51:bug-0851",
+    ]);
+
+    const ueberMarker = sollPopupZeigen("0.8.53", null, SPRUNG_DATEN, { vorUpdate: "0.8.50" });
+    expect(ueberMarker?.versionen).toEqual(["0.8.52", "0.8.51"]);
+
+    // An older seen version takes precedence over a newer pre-update marker so unseen entries are not skipped.
+    const mitBeiden = sollPopupZeigen("0.8.53", "0.8.50", SPRUNG_DATEN, { vorUpdate: "0.8.52" });
+    expect(mitBeiden?.versionen).toEqual(["0.8.52", "0.8.51"]);
+
+    // Semver ordering rather than string ordering (0.8.9 < 0.8.10 < 0.8.11).
+    const semverDaten: Readonly<Record<string, readonly Neuigkeit[]>> = {
+      "0.8.9": [{ id: "v9", titel: "Neun", satz: "Alt." }],
+      "0.8.10": [{ id: "v10", titel: "Zehn", satz: "Mitte." }],
+      "0.8.11": [{ id: "v11", titel: "Elf", satz: "Neu." }],
+    };
+    expect(sollPopupZeigen("0.8.11", "0.8.9", semverDaten)?.versionen).toEqual(["0.8.11", "0.8.10"]);
   });
 
   it("splits features (explicit and legacy without art) from bugs", () => {
@@ -126,7 +213,13 @@ describe("NeuPopup", () => {
     box.remove();
   });
 
-  async function zeige(props: { gesperrt?: boolean } = {}) {
+  async function zeige(
+    props: {
+      gesperrt?: boolean;
+      erststart?: boolean;
+      daten?: Readonly<Record<string, readonly Neuigkeit[]>>;
+    } = {},
+  ) {
     await act(async () => {
       root.render(
         <NavigationKontext.Provider value={nav}>
@@ -155,9 +248,10 @@ describe("NeuPopup", () => {
     expect(bugs?.textContent).toContain("Fokus nach Dialog-Schließen");
     expect(bugs?.textContent).not.toContain("Update-Vorschau");
 
-    // Static preview image renders inside feature card.
+    // Static preview image renders inside feature card; single-version popup omits version chips.
     const img = features?.querySelector('img[src="/neu/vorschau.png"]');
     expect(img).not.toBeNull();
+    expect(dialog?.querySelector(".neu-popup-version")).toBeNull();
   });
 
   it("does not show again on second start with the same version", async () => {
@@ -242,9 +336,149 @@ describe("NeuPopup", () => {
     expect(box.querySelector('img[src="/neu/demo.gif"]')).not.toBeNull();
   });
 
-  it("does not overlay first-time onboarding while gesperrt is true", async () => {
+  it("does not overlay focus mode while gesperrt is true", async () => {
     await zeige({ gesperrt: true });
     expect(box.querySelector('[role="dialog"]')).toBeNull();
     expect(localStorage.getItem(GESEHEN_KEY)).toBeNull();
+  });
+
+  it("records the baseline silently on erststart even when lern.letzterVault is already set", async () => {
+    localStorage.setItem("lern.letzterVault", "/vault");
+    await zeige({ erststart: true });
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
+
+    // Second start on the same version stays silent despite lern.letzterVault.
+    act(() => root.unmount());
+    root = createRoot(box);
+    await zeige();
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+
+    // A later update still triggers the popup.
+    act(() => root.unmount());
+    root = createRoot(box);
+    app.version = "0.8.48";
+    await zeige();
+    expect(box.querySelector('[role="dialog"]')?.textContent).toContain("Neu in v0.8.48");
+  });
+
+  it("preserves an existing pre-update marker during erststart without writing a baseline", async () => {
+    localStorage.setItem(VOR_UPDATE_KEY, "0.8.46");
+    await zeige({ erststart: true });
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(localStorage.getItem(VOR_UPDATE_KEY)).toBe("0.8.46");
+    expect(localStorage.getItem(GESEHEN_KEY)).toBeNull();
+  });
+
+  it("shows popup for existing users without seen key when another lern.* key exists", async () => {
+    localStorage.setItem("lern.letzterVault", "/vault");
+    await zeige();
+
+    const dialog = box.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Neu in v0.8.47");
+
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click());
+    expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
+  });
+
+  it("shows popup when pre-update marker is set without seen key and clears marker on dismiss", async () => {
+    localStorage.setItem(VOR_UPDATE_KEY, "0.8.46");
+    await zeige();
+
+    const dialog = box.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Neu in v0.8.47");
+
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click());
+    expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.47");
+    expect(localStorage.getItem(VOR_UPDATE_KEY)).toBeNull();
+  });
+
+  it("clears stale pre-update marker when no newer entries exist", async () => {
+    localStorage.setItem(VOR_UPDATE_KEY, "0.8.47");
+    await zeige();
+
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(localStorage.getItem(VOR_UPDATE_KEY)).toBeNull();
+  });
+
+  it("renders skipped intermediate releases newest first with version chips and range heading", async () => {
+    app.version = "0.8.53";
+    localStorage.setItem(GESEHEN_KEY, "0.8.50");
+    localStorage.setItem(VOR_UPDATE_KEY, "0.8.50");
+    const anfragen: FeedbackAnfrage[] = [];
+    const abbestellen = hoereFeedbackAnfragen((a) => anfragen.push(a));
+    await zeige({ daten: SPRUNG_DATEN });
+
+    const dialog = box.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.51 – v0.8.52");
+
+    const featureIds = [...box.querySelectorAll('[data-testid="neu-popup-features"] li')].map((el) =>
+      el.getAttribute("data-id"),
+    );
+    expect(featureIds).toEqual(["feat-0852", "dup-id", "feat-0851"]);
+    const bugIds = [...box.querySelectorAll('[data-testid="neu-popup-bugs"] li')].map((el) =>
+      el.getAttribute("data-id"),
+    );
+    expect(bugIds).toEqual(["bug-0852", "bug-0851"]);
+
+    expect(box.querySelector('[data-testid="neu-popup-version-feat-0852"]')?.textContent).toBe("v0.8.52");
+    expect(box.querySelector('[data-testid="neu-popup-version-feat-0851"]')?.textContent).toBe("v0.8.51");
+    expect(box.querySelector('[data-testid="neu-popup-version-bug-0852"]')?.textContent).toBe("v0.8.52");
+    expect(box.querySelector('[data-testid="neu-popup-version-bug-0851"]')?.textContent).toBe("v0.8.51");
+
+    await act(async () => {
+      box.querySelector<HTMLButtonElement>('button[aria-label="Feedback zu: Feature 51"]')!.click();
+    });
+    expect(anfragen[0].markierung?.zitat).toContain("Neu in v0.8.51: Feature 51");
+
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click());
+    expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.53");
+    expect(localStorage.getItem(VOR_UPDATE_KEY)).toBeNull();
+    abbestellen();
+  });
+
+  it("opens all releases newest first on manual request and keeps seen version on close", async () => {
+    app.version = "0.8.53";
+    localStorage.setItem(GESEHEN_KEY, "0.8.53");
+    await zeige({ daten: SPRUNG_DATEN });
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+
+    await act(async () => fordereNeuPopupAn());
+    const dialog = box.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.50 – v0.8.52");
+
+    const featureIds = [...box.querySelectorAll('[data-testid="neu-popup-features"] li')].map((el) =>
+      el.getAttribute("data-id"),
+    );
+    expect(featureIds).toEqual(["feat-0852", "dup-id", "feat-0851", "alt-0850"]);
+    const bugIds = [...box.querySelectorAll('[data-testid="neu-popup-bugs"] li')].map((el) =>
+      el.getAttribute("data-id"),
+    );
+    expect(bugIds).toEqual(["bug-0852", "bug-0851"]);
+    expect(box.querySelector('[data-testid="neu-popup-version-alt-0850"]')?.textContent).toBe("v0.8.50");
+
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click());
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+    expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.53");
+  });
+
+  it("preserves pending update markers when closing a manually opened popup", async () => {
+    app.version = "0.8.53";
+    localStorage.setItem(GESEHEN_KEY, "0.8.50");
+    localStorage.setItem(VOR_UPDATE_KEY, "0.8.51");
+    await zeige({ daten: SPRUNG_DATEN });
+
+    await act(async () => fordereNeuPopupAn());
+    expect(box.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.50 – v0.8.52");
+
+    await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="neu-popup-schliessen"]')!.click());
+    expect(localStorage.getItem(GESEHEN_KEY)).toBe("0.8.50");
+    expect(localStorage.getItem(VOR_UPDATE_KEY)).toBe("0.8.51");
+    // The pending automatic update popup stays active until dismissed itself.
+    expect(box.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.51 – v0.8.52");
   });
 });

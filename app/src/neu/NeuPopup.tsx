@@ -5,35 +5,51 @@ import { useNavigation } from "../layout/navigation";
 import { useAppVersion } from "../update/appVersion";
 import { parseVersion } from "../update/version";
 import {
+  allePopupAusgabe,
   feedbackZu,
   geseheneVersion,
+  hatBestandsspur,
+  hoereNeuPopupAnfragen,
   istGif,
+  loescheVorUpdateVersion,
   medienUrl,
   merkeGeseheneVersion,
   sollPopupZeigen,
   teileNachArt,
+  vorUpdateVersion,
   zeige,
   zielAuf,
   type Neuigkeit,
+  type PopupNeuigkeit,
 } from "./logik";
 import { NEUIGKEITEN } from "./neuigkeiten";
 import "./neu.css";
 
 export interface NeuPopupProps {
-  /** Suppresses the popup while onboarding or focus mode is active. */
+  /** Suppresses the automatic popup while focus mode is active. */
   gesperrt?: boolean;
+  /** True right after first-start onboarding finished: hides the popup and silently stores the baseline version. */
+  erststart?: boolean;
   /** Optional override for tests; defaults to bundled NEUIGKEITEN. */
   daten?: Readonly<Record<string, readonly Neuigkeit[]>>;
 }
 
+function VersionsTag({ n }: { n: PopupNeuigkeit }) {
+  return (
+    <span className="neu-popup-version mono" data-testid={`neu-popup-version-${n.id}`}>
+      v{n.version}
+    </span>
+  );
+}
+
 function FeatureKarte({
   n,
-  version,
+  zeigeVersion,
   bewegungAus,
   onZeige,
 }: {
-  n: Neuigkeit;
-  version: string;
+  n: PopupNeuigkeit;
+  zeigeVersion: boolean;
   bewegungAus: boolean;
   onZeige: () => void;
 }) {
@@ -48,7 +64,10 @@ function FeatureKarte({
   return (
     <li ref={karteRef} className="neu-popup-karte" data-id={n.id}>
       <div className="neu-popup-karte-kopf">
-        <strong className="neu-titel">{n.titel}</strong>
+        <div className="neu-popup-eintrag-kopf">
+          <strong className="neu-titel">{n.titel}</strong>
+          {zeigeVersion && <VersionsTag n={n} />}
+        </div>
         <p className="klein gedaempft neu-popup-satz">{n.satz}</p>
         {n.probier && <p className="klein neu-popup-probier">{n.probier}</p>}
       </div>
@@ -81,7 +100,7 @@ function FeatureKarte({
         <button
           type="button"
           aria-label={`Feedback zu: ${n.titel}`}
-          onClick={() => feedbackZu(n, version, karteRef.current!)}
+          onClick={() => feedbackZu(n, n.version, karteRef.current!)}
         >
           Feedback
         </button>
@@ -91,32 +110,64 @@ function FeatureKarte({
 }
 
 /**
- * Automatic "Neu in vX.Y.Z" modal shown once after an update when the running version has entries
- * in `neuigkeiten.json`. Dismissing marks the version as seen in localStorage; all entries stay
- * reachable under Einstellungen › Über.
+ * Automatic "Neu in vX.Y.Z" modal shown after updates (including skipped intermediate releases),
+ * and manually openable from the header's version button with the full release history.
  */
-export function NeuPopup({ gesperrt = false, daten = NEUIGKEITEN }: NeuPopupProps) {
+export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEITEN }: NeuPopupProps) {
   const version = useAppVersion();
   const [gesehen, setGesehen] = useState<string | null>(geseheneVersion);
+  const [vorUpdate, setVorUpdate] = useState<string | null>(vorUpdateVersion);
+  const [manuellOffen, setManuellOffen] = useState(false);
   const titelId = useId();
+  const bestandsspur = gesehen === null && vorUpdate === null && hatBestandsspur();
 
-  // First start without a stored prior version: record the running version silently so only real updates pop up.
+  useEffect(() => hoereNeuPopupAnfragen(() => setManuellOffen(true)), []);
+
+  // Silent baseline on first start (before lern.letzterVault triggers bestandsspur on launch 2)
+  // and on truly fresh installs, plus cleanup for stale pre-update markers.
   useEffect(() => {
-    if (gesperrt || gesehen !== null || !version || parseVersion(version) === null) return;
-    merkeGeseheneVersion(version);
-    setGesehen(version);
-  }, [gesperrt, gesehen, version]);
+    if (!version || parseVersion(version) === null) return;
+    if (erststart) {
+      if (gesehen === null && vorUpdate === null) {
+        merkeGeseheneVersion(version);
+        setGesehen(version);
+      }
+      return;
+    }
+    if (gesperrt) return;
+    if (sollPopupZeigen(version, gesehen, daten, { vorUpdate, bestandsspur })) return;
+    if (vorUpdate !== null) {
+      loescheVorUpdateVersion();
+      setVorUpdate(null);
+    }
+    if (gesehen === null) {
+      merkeGeseheneVersion(version);
+      setGesehen(version);
+    }
+  }, [gesperrt, erststart, version, gesehen, vorUpdate, bestandsspur, daten]);
 
-  if (gesperrt) return null;
-  const ausgabe = sollPopupZeigen(version, gesehen, daten);
+  if (!manuellOffen && (gesperrt || erststart)) return null;
+  const ausgabe = manuellOffen
+    ? allePopupAusgabe(daten)
+    : sollPopupZeigen(version, gesehen, daten, { vorUpdate, bestandsspur });
   if (!ausgabe) return null;
 
+  const zeigeVersion = ausgabe.versionen.length > 1;
+  const kopfVersion = zeigeVersion
+    ? `v${ausgabe.versionen[ausgabe.versionen.length - 1]} – v${ausgabe.versionen[0]}`
+    : `v${ausgabe.versionen[0]}`;
   const { features, bugs } = teileNachArt(ausgabe.eintraege);
   const bewegungAus = wenigerBewegung();
 
   function schliesse() {
+    if (manuellOffen) {
+      setManuellOffen(false);
+      return;
+    }
     merkeGeseheneVersion(ausgabe!.version);
     setGesehen(ausgabe!.version);
+    loescheVorUpdateVersion();
+    setVorUpdate(null);
   }
 
   return (
@@ -128,7 +179,7 @@ export function NeuPopup({ gesperrt = false, daten = NEUIGKEITEN }: NeuPopupProp
     >
       <header className="neu-popup-kopf">
         <h2 id={titelId} className="neu-popup-titel">
-          Neu in <span className="mono">v{ausgabe.version}</span>
+          Neu in <span className="mono">{kopfVersion}</span>
         </h2>
         <button
           type="button"
@@ -149,7 +200,7 @@ export function NeuPopup({ gesperrt = false, daten = NEUIGKEITEN }: NeuPopupProp
                 <FeatureKarte
                   key={n.id}
                   n={n}
-                  version={ausgabe.version}
+                  zeigeVersion={zeigeVersion}
                   bewegungAus={bewegungAus}
                   onZeige={schliesse}
                 />
@@ -164,7 +215,10 @@ export function NeuPopup({ gesperrt = false, daten = NEUIGKEITEN }: NeuPopupProp
             <ul className="neu-popup-bugs">
               {bugs.map((n) => (
                 <li key={n.id} data-id={n.id}>
-                  <span className="neu-popup-bug-titel">{n.titel}</span>
+                  <div className="neu-popup-eintrag-kopf">
+                    <span className="neu-popup-bug-titel">{n.titel}</span>
+                    {zeigeVersion && <VersionsTag n={n} />}
+                  </div>
                   <span className="klein gedaempft">{n.satz}</span>
                 </li>
               ))}
