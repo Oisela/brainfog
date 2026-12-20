@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { istAltGr } from "../layout/tastatur";
 import {
@@ -8,8 +8,13 @@ import {
   grenzeTagSetzen,
   quellenRang,
   quellenRangSetzen,
+  skriptCacheLesen,
+  skriptCacheStatus,
+  skriptNotationsDeltaSetzen,
+  skriptVorverarbeiten,
   type Behaltensraten,
   type QuellenRang,
+  type SkriptVorverarbeitungStatus,
   type Wichtigkeit,
 } from "./befehle";
 import { rateAusEingabe, rateText, STUFEN, tagAusEingabe, WOCHENTAGE } from "./darstellung";
@@ -166,6 +171,166 @@ export function LernzeitJeTag() {
 const kurzQuelle = (pfad: string) => pfad.split("/").at(-1)?.trim().toLowerCase() ?? "";
 const dateiname = (pfad: string) => pfad.split("/").at(-1) ?? pfad;
 
+/** Status, preprocessing trigger, and compact notation-delta editor for the Prio-1 main script. */
+function SkriptCacheStand({ quelle, autoStartRef }: { quelle: string; autoStartRef: MutableRefObject<string | null> }) {
+  const deltaId = useId();
+  const aktivRef = useRef(true);
+  const [status, setStatus] = useState<SkriptVorverarbeitungStatus | null>(null);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+  const [offen, setOffen] = useState(false);
+  const [zeilenText, setZeilenText] = useState("");
+  const [speichert, setSpeichert] = useState(false);
+  const [meldung, setMeldung] = useState<Meldung>(null);
+
+  useEffect(() => {
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+    };
+  }, []);
+
+  async function vorverarbeiten(ziel: string, istAktiv: () => boolean) {
+    setLaeuft(true);
+    setMeldung(null);
+    setLadeFehler(null);
+    try {
+      const cache = await skriptVorverarbeiten(ziel);
+      if (!istAktiv()) return;
+      setZeilenText((cache.notations_delta ?? []).join("\n"));
+      const neu = await skriptCacheStatus(ziel);
+      if (!istAktiv()) return;
+      setStatus(neu);
+      setMeldung({ text: "Skript-Cache aktualisiert.", fehler: false });
+    } catch (e) {
+      if (istAktiv()) setMeldung({ text: String(e), fehler: true });
+    } finally {
+      if (istAktiv()) setLaeuft(false);
+    }
+  }
+
+  useEffect(() => {
+    let aktiv = true;
+    setStatus(null);
+    setLadeFehler(null);
+    setLaeuft(false);
+    setOffen(false);
+    setZeilenText("");
+    setMeldung(null);
+    const sollStarten = autoStartRef.current === quelle;
+    if (sollStarten) autoStartRef.current = null;
+    skriptCacheStatus(quelle)
+      .then(async (st) => {
+        if (!aktiv) return;
+        setStatus(st);
+        if (st.status === "aktuell") {
+          const cache = await skriptCacheLesen(quelle);
+          if (aktiv) setZeilenText((cache?.notations_delta ?? []).join("\n"));
+        } else if (sollStarten) {
+          await vorverarbeiten(quelle, () => aktiv);
+        }
+      })
+      .catch((e) => aktiv && setLadeFehler(String(e)));
+    return () => {
+      aktiv = false;
+    };
+  }, [quelle, autoStartRef]);
+
+  async function deltaSpeichern(e: FormEvent) {
+    e.preventDefault();
+    const zeilen = zeilenText
+      .split(/\r?\n/)
+      .map((z) => z.trim())
+      .filter(Boolean);
+    setSpeichert(true);
+    setMeldung(null);
+    try {
+      const sauber = await skriptNotationsDeltaSetzen(quelle, zeilen);
+      if (!aktivRef.current) return;
+      setZeilenText(sauber.join("\n"));
+      const neu = await skriptCacheStatus(quelle);
+      if (!aktivRef.current) return;
+      setStatus(neu);
+      setOffen(false);
+      setMeldung({ text: "Notations-Delta gespeichert.", fehler: false });
+    } catch (err) {
+      if (aktivRef.current) setMeldung({ text: String(err), fehler: true });
+    } finally {
+      if (aktivRef.current) setSpeichert(false);
+    }
+  }
+
+  const name = dateiname(quelle);
+  return (
+    <div className="stapel" data-testid="skript-cache-status">
+      <div className="zeile-knoepfe">
+        <span className="klein gedaempft" aria-live="polite">
+          {laeuft
+            ? `Skript-Cache (${name}): wird vorbereitet …`
+            : ladeFehler
+              ? `Skript-Cache (${name}): Status nicht lesbar`
+              : !status
+                ? `Skript-Cache (${name}): wird geprüft …`
+                : status.status === "aktuell"
+                  ? `Skript-Cache aktuell (${status.toc_eintraege} Kap., ${status.formeln_anzahl} Formeln)`
+                  : status.status === "veraltet"
+                    ? "Skript-Cache veraltet"
+                    : "Skript-Cache fehlt"}
+        </span>
+        <button type="button" disabled={laeuft || speichert} onClick={() => void vorverarbeiten(quelle, () => aktivRef.current)}>
+          {status?.status === "aktuell" ? "Neu analysieren" : "Vorbereiten"}
+        </button>
+        <button
+          type="button"
+          disabled={laeuft || speichert}
+          onClick={() => {
+            setOffen((alt) => !alt);
+            setMeldung(null);
+          }}
+        >
+          Notation korrigieren
+        </button>
+      </div>
+      {offen && (
+        <form className="stapel" onSubmit={(e) => void deltaSpeichern(e)}>
+          <label className="klein gedaempft" htmlFor={deltaId}>
+            Notations-Delta (eine Abweichung je Zeile, höchstens 12 Zeilen)
+          </label>
+          <textarea
+            id={deltaId}
+            rows={4}
+            value={zeilenText}
+            disabled={speichert}
+            placeholder="z. B. U statt V für Potential"
+            onChange={(e) => {
+              setZeilenText(e.target.value);
+              setMeldung(null);
+            }}
+          />
+          <div className="zeile-knoepfe">
+            <button type="submit" disabled={speichert}>
+              Notation speichern
+            </button>
+            <button type="button" disabled={speichert} onClick={() => setOffen(false)}>
+              Abbrechen
+            </button>
+          </div>
+        </form>
+      )}
+      {ladeFehler && (
+        <p className="klein fehler" role="alert">
+          {ladeFehler}
+        </p>
+      )}
+      {meldung && (
+        <p className={meldung.fehler ? "klein fehler" : "klein gedaempft"} role={meldung.fehler ? "alert" : undefined} aria-live={meldung.fehler ? undefined : "polite"}>
+          {meldung.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Orders the PDF sources of one subject (`rangfolge:` in `leseplan.md` and `hauptskriptum` in `fach.md`). */
 export function QuellenPriorisierung({ fachId, onGeaendert }: { fachId: string; onGeaendert?: () => void }) {
   const [daten, setDaten] = useState<QuellenRang | null>(null);
@@ -173,12 +338,14 @@ export function QuellenPriorisierung({ fachId, onGeaendert }: { fachId: string; 
   const [meldung, setMeldung] = useState<Meldung>(null);
   const [speichert, setSpeichert] = useState(false);
   const sperre = useRef(false);
+  const autoStartRef = useRef<string | null>(null);
 
   useEffect(() => {
     let aktiv = true;
     setDaten(null);
     setLadeFehler(null);
     setMeldung(null);
+    autoStartRef.current = null;
     quellenRang(fachId).then(
       (r) => aktiv && setDaten(r),
       (e) => aktiv && setLadeFehler(String(e)),
@@ -193,8 +360,11 @@ export function QuellenPriorisierung({ fachId, onGeaendert }: { fachId: string; 
     sperre.current = true;
     setSpeichert(true);
     setMeldung(null);
+    const altesHaupt = daten?.hauptskriptum ?? null;
     try {
       const stand = await quellenRangSetzen(fachId, neu, hauptskriptum);
+      // Only trigger automatic preprocessing when the Prio-1 main script actually changed.
+      autoStartRef.current = hauptskriptum !== null && hauptskriptum !== altesHaupt ? hauptskriptum : null;
       setDaten(stand);
       setMeldung({ text: erfolg, fehler: false });
       onGeaendert?.();
@@ -291,6 +461,7 @@ export function QuellenPriorisierung({ fachId, onGeaendert }: { fachId: string; 
           })}
         </ol>
       )}
+      {daten?.hauptskriptum && <SkriptCacheStand quelle={daten.hauptskriptum} autoStartRef={autoStartRef} />}
       {meldung && (
         <p className={meldung.fehler ? "klein fehler" : "klein gedaempft"} role={meldung.fehler ? "alert" : undefined} aria-live={meldung.fehler ? undefined : "polite"}>
           {meldung.text}

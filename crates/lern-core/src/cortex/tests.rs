@@ -903,3 +903,50 @@ fn notations_delta_in_mathe_kontext_and_script_cache_reach_tutor_prompt() {
     assert!(notations_delta_setzen(&v, vault, "T3", &["V statt Phi".into()]).is_err());
     assert!(!dateien::schalter(&v, vault, "T3").unwrap().cortex);
 }
+
+#[test]
+fn fuer_tutor_nach_name_uses_fach_md_hauptskriptum_when_cortex_has_none() {
+    let (_d, drive, v, vault) = geraet();
+    let pdf_pfad = drive.path().join("T3/Skriptum Optik.pdf");
+    std::fs::write(&pdf_pfad, crate::testvault::pdf("Optik", 6)).unwrap();
+    crate::pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+
+    // `fach.md` names the Prio-1 script; the Cortex setup leaves `hauptskriptum` unset.
+    let fach = objekte::create(&v, Typ::Fach, "T3", None).unwrap();
+    let fach_text = std::fs::read_to_string(&fach.path).unwrap();
+    std::fs::write(
+        &fach.path,
+        fach_text.replacen(
+            "\n---\n",
+            "\nhauptskriptum: T3/Skriptum Optik.pdf\n---\n",
+            1,
+        ),
+    )
+    .unwrap();
+    einrichten(&v, vault, "T3", Angaben::default()).unwrap();
+
+    crate::pdftext::ablegen(
+        &v,
+        "T3/Skriptum Optik.pdf",
+        &[crate::quelltext::SeitenText {
+            seite: 4,
+            text: "Satz 2.1: Snellius".into(),
+        }],
+    )
+    .unwrap();
+    let auftrag = crate::skript_cache::auftrag(&v, "T3/Skriptum Optik.pdf").unwrap();
+    crate::skript_cache::annehmen(
+        &v,
+        &auftrag,
+        &serde_json::json!({
+            "notations_delta": ["U statt V"],
+            "toc": [{"titel": "2 Brechung", "ebene": 1, "seite": 4}],
+        }),
+    )
+    .unwrap();
+
+    let text = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(text.contains("U statt V"), "{text}");
+    assert!(text.contains("2 Brechung"), "{text}");
+    assert!(text.contains("Snellius"), "{text}");
+}

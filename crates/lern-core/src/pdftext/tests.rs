@@ -264,6 +264,22 @@ fn bereich_lesen_validates_range_enforces_limits_and_escalates() {
     assert!(gekappt.bis_begrenzt);
     assert_eq!(gekappt.bis, 50);
 
+    // A single page exceeding `STANDARD_BEREICH_ZEICHEN` is cut and sets `abgeschnitten`.
+    let lang = vec![SeitenText {
+        seite: 1,
+        text: "x".repeat(STANDARD_BEREICH_ZEICHEN + 25),
+    }];
+    ablegen(&v, "Optik/Skript.pdf", &lang).unwrap();
+    let einzeln = bereich_lesen(&v, "Optik/Skript.pdf", 1, 1, false)
+        .unwrap()
+        .unwrap();
+    assert!(einzeln.abgeschnitten);
+    assert_eq!(einzeln.weiter_ab_seite, None);
+    assert_eq!(
+        einzeln.seiten[0].text.chars().count(),
+        STANDARD_BEREICH_ZEICHEN
+    );
+
     // Stale cache (size changed) is bypassed in favor of fresh lopdf read.
     let mut b = std::fs::read(&pdf_pfad).unwrap();
     b.extend_from_slice(b"\n% neu\n");

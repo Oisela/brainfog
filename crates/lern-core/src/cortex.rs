@@ -791,6 +791,35 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
     t
 }
 
+/// Resolves the Prio-1 main script path: `fach.md` via `quellenrang` first, then the Cortex
+/// setup's `hauptskriptum` file ID.
+pub(crate) fn hauptskriptum_pfad(
+    v: &Vault,
+    fach: Option<Id>,
+    ordner: Option<&str>,
+) -> Result<Option<String>> {
+    if let Some(f) = fach {
+        if let Some(pfad) = crate::quellenrang::hauptskriptum(v, &f.to_string())? {
+            return Ok(Some(pfad));
+        }
+    }
+    let Some(ordner) = ordner else {
+        return Ok(None);
+    };
+    let Some(c) = alle(v)?.into_iter().find(|x| x.ordner == ordner) else {
+        return Ok(None);
+    };
+    let liste = dateien::dateien(v, c.datei_vault).unwrap_or_default();
+    hauptskriptum_aus_eintrag(&c, &liste).map(Ok).transpose()
+}
+
+fn hauptskriptum_aus_eintrag(c: &Cortex, liste: &[Datei]) -> Option<String> {
+    c.angaben
+        .hauptskriptum
+        .and_then(|id| liste.iter().find(|d| d.kennung == id))
+        .map(|d| d.pfad.clone())
+}
+
 /// The tutor's text for the Cortex named `ordner` in any Datei-Vault, including its persistent
 /// learning rules (CX1); `None` without answers and without rules, or when the Cortex was taken
 /// away. Files of held-back exams are never named.
@@ -823,11 +852,14 @@ pub fn fuer_tutor_nach_name(v: &Vault, ordner: &str) -> Result<Option<String>> {
     };
     let jetzt = chrono::Datelike::year(&chrono::Local::now().date_naive());
     let mut text = fuer_tutor(&c, name, jetzt);
-    let haupt_pfad = c
-        .angaben
-        .hauptskriptum
-        .and_then(|id| liste.iter().find(|d| d.kennung == id))
-        .map(|d| d.pfad.clone());
+    let fach = crate::bretter::protokoll::fach_des_cortex(v, ordner)?;
+    let fach_haupt = match fach {
+        Some(f) => crate::quellenrang::hauptskriptum(v, &f.to_string())?,
+        None => None,
+    };
+    let haupt_pfad = fach_haupt
+        .or_else(|| hauptskriptum_aus_eintrag(&c, &liste))
+        .filter(|p| !crate::steuerung::pdf_verdeckt(&gesperrt, p));
     if let Some(pfad) = haupt_pfad {
         if let Ok(Some(cache)) = crate::skript_cache::lesen_aktuell(v, &pfad) {
             let hat_eigenes_delta = c

@@ -5682,3 +5682,66 @@ fn vorwissen_passes_fenced_context_and_targets_missing_theory() {
     let gekuerzt = bereinige_vorwissen(Some(&lang)).unwrap();
     assert_eq!(gekuerzt.chars().count(), MAX_VORWISSEN_ZEICHEN);
 }
+
+/// Canary (a) for PC1: the real exercise-preparation tutor prompt contains the notation delta
+/// (`U statt V`) and compact TOC from the Prio-1 script in `fach.md` (with no `hauptskriptum`
+/// set in the Cortex), and never embeds the full PDF body text.
+#[test]
+fn canary_a_main_script_delta_reaches_uebung_prompt_without_full_pdf_text() {
+    let (_d, drive, v, blatt) = vault();
+    let pdf_pfad = drive.path().join("T3/Skript.pdf");
+    std::fs::write(&pdf_pfad, crate::testvault::pdf("Skript", 8)).unwrap();
+    crate::pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+    let fach = crate::objekte::create(&v, crate::objekte::Typ::Fach, "T3", None).unwrap();
+    let fach_text = std::fs::read_to_string(&fach.path).unwrap();
+    std::fs::write(
+        &fach.path,
+        fach_text.replacen("\n---\n", "\nhauptskriptum: T3/Skript.pdf\n---\n", 1),
+    )
+    .unwrap();
+    let vid = dateien::vaults(&v).unwrap()[0].id;
+    dateien::einlesen(&v, vid).unwrap();
+    crate::cortex::einrichten(&v, vid, "T3", crate::cortex::Angaben::default()).unwrap();
+
+    pdftext::ablegen(
+        &v,
+        "T3/Skript.pdf",
+        &[
+            SeitenText {
+                seite: 1,
+                text: "TEXT_SEITE_1_EINLEITUNG".into(),
+            },
+            SeitenText {
+                seite: 6,
+                text: "GEHEIMER_VOLLTEXT_SEITE_6_NICHT_IM_KONTEXT\nSatz 3.1: Fermat".into(),
+            },
+        ],
+    )
+    .unwrap();
+    let auftrag = crate::skript_cache::auftrag(&v, "T3/Skript.pdf").unwrap();
+    crate::skript_cache::annehmen(
+        &v,
+        &auftrag,
+        &serde_json::json!({
+            "notations_delta": ["U statt V"],
+            "toc": [{"titel": "2 Wellenoptik", "ebene": 1, "seite": 6}],
+        }),
+    )
+    .unwrap();
+
+    let vb = vorbereiten(&v, &wunsch(&blatt, true, false)).unwrap();
+    assert!(vb.auftrag.contains("U statt V"), "{}", vb.auftrag);
+    assert!(vb.auftrag.contains("2 Wellenoptik"), "{}", vb.auftrag);
+    assert!(vb.auftrag.contains("pdf_seiten"), "{}", vb.auftrag);
+    assert!(
+        !vb.auftrag
+            .contains("GEHEIMER_VOLLTEXT_SEITE_6_NICHT_IM_KONTEXT"),
+        "{}",
+        vb.auftrag
+    );
+    assert!(
+        !vb.auftrag.contains("TEXT_SEITE_1_EINLEITUNG"),
+        "{}",
+        vb.auftrag
+    );
+}

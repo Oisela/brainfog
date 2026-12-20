@@ -476,6 +476,9 @@ pub fn bereich_lesen(
             naechste_seite = Some(s.seite);
             break;
         }
+        if laenge > max_zeichen {
+            wegen_zeichen_abgeschnitten = true;
+        }
         zeichen += laenge.min(max_zeichen);
         teil.push(SeitenText {
             seite: s.seite,
@@ -483,8 +486,8 @@ pub fn bereich_lesen(
         });
     }
     let abgeschnitten = fenster_bis < ziel_bis || wegen_zeichen_abgeschnitten;
-    let weiter_ab_seite = if wegen_zeichen_abgeschnitten {
-        naechste_seite
+    let weiter_ab_seite = if let Some(n) = naechste_seite {
+        Some(n)
     } else if fenster_bis < ziel_bis {
         Some(fenster_bis + 1)
     } else {

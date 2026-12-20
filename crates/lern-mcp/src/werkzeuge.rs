@@ -317,6 +317,7 @@ impl Werkzeuge {
         von: u32,
         bis: u32,
         eskalation: Option<bool>,
+        zeige_pdf: bool,
     ) -> ToolResult {
         let quelle = quelle.trim();
         let nicht = || {
@@ -329,13 +330,20 @@ impl Werkzeuge {
             pdftext::bereich_lesen(&self.vault, quelle, von, bis, eskalation.unwrap_or(false))
                 .map_err(fehler("PDF"))?
                 .ok_or_else(nicht)?;
-        let mut hinweis = if abruf.seiten.is_empty() {
-            format!(
+        let mut hinweis = match (abruf.seiten.is_empty(), zeige_pdf) {
+            (true, true) => format!(
                 "In den Seiten {}–{} liegt keine Textebene (Scan oder Handschrift). `zeige_pdf` öffnet es trotzdem.",
                 abruf.von, abruf.bis
-            )
-        } else {
-            "Nur gelesen. `zeige_pdf` mit `quelle` und `seite` öffnet die Stelle in der App.".into()
+            ),
+            (true, false) => format!(
+                "In den Seiten {}–{} liegt keine Textebene (Scan oder Handschrift).",
+                abruf.von, abruf.bis
+            ),
+            (false, true) => {
+                "Nur gelesen. `zeige_pdf` mit `quelle` und `seite` öffnet die Stelle in der App."
+                    .into()
+            }
+            (false, false) => "Nur still gelesen (kein automatischer Bühnenwechsel).".into(),
         };
         if abruf.bis_begrenzt {
             hinweis.push_str(&format!(
@@ -990,7 +998,7 @@ mod tests {
         pdftext::ablegen(&w.vault, "Optik/Skript.pdf", &seiten).unwrap();
 
         // Exact range without escalation.
-        let r = parse(&w.pdf_seiten("Optik/Skript.pdf", 3, 5, None).unwrap());
+        let r = parse(&w.pdf_seiten("Optik/Skript.pdf", 3, 5, None, true).unwrap());
         assert_eq!(r["von"], 3);
         assert_eq!(r["bis"], 5);
         assert_eq!(r["eskaliert"], false);
@@ -1004,19 +1012,29 @@ mod tests {
         assert_eq!(seiten_nr, [3, 4, 5]);
 
         // Validation errors.
-        assert!(w.pdf_seiten("Optik/Skript.pdf", 0, 2, None).is_err());
-        assert!(w.pdf_seiten("Optik/Skript.pdf", 5, 3, None).is_err());
-        let zu_viel = w.pdf_seiten("Optik/Skript.pdf", 1, 15, None).unwrap_err();
+        assert!(w.pdf_seiten("Optik/Skript.pdf", 0, 2, None, true).is_err());
+        assert!(w.pdf_seiten("Optik/Skript.pdf", 5, 3, None, true).is_err());
+        let zu_viel = w
+            .pdf_seiten("Optik/Skript.pdf", 1, 15, None, true)
+            .unwrap_err();
         assert!(zu_viel.contains("eskalation"), "{zu_viel}");
-        assert!(w.pdf_seiten("Optik/Skript.pdf", 50, 52, None).is_err());
+        assert!(w
+            .pdf_seiten("Optik/Skript.pdf", 50, 52, None, true)
+            .is_err());
 
         // Escalation allows >10 pages and paginates whole-PDF requests.
-        let esk = parse(&w.pdf_seiten("Optik/Skript.pdf", 1, 15, Some(true)).unwrap());
+        let esk = parse(
+            &w.pdf_seiten("Optik/Skript.pdf", 1, 15, Some(true), true)
+                .unwrap(),
+        );
         assert_eq!(esk["eskaliert"], true);
         assert_eq!(esk["abgeschnitten"], false);
         assert_eq!(esk["text_seiten"].as_array().unwrap().len(), 15);
 
-        let ganz = parse(&w.pdf_seiten("Optik/Skript.pdf", 1, 45, Some(true)).unwrap());
+        let ganz = parse(
+            &w.pdf_seiten("Optik/Skript.pdf", 1, 45, Some(true), true)
+                .unwrap(),
+        );
         assert_eq!(ganz["abgeschnitten"], true);
         assert_eq!(
             ganz["weiter_ab_seite"],
@@ -1024,7 +1042,10 @@ mod tests {
         );
 
         // `bis` beyond PDF end is clamped with a hint.
-        let gekappt = parse(&w.pdf_seiten("Optik/Skript.pdf", 44, 52, None).unwrap());
+        let gekappt = parse(
+            &w.pdf_seiten("Optik/Skript.pdf", 44, 52, None, true)
+                .unwrap(),
+        );
         assert_eq!(gekappt["bis"], 45);
         assert!(gekappt["hinweis"].as_str().unwrap().contains("45"));
 
@@ -1032,7 +1053,7 @@ mod tests {
         let mut bytes = fs::read(&pdf_pfad).unwrap();
         bytes.extend_from_slice(b"\n% neu\n");
         fs::write(&pdf_pfad, bytes).unwrap();
-        let frisch = parse(&w.pdf_seiten("Optik/Skript.pdf", 1, 2, None).unwrap());
+        let frisch = parse(&w.pdf_seiten("Optik/Skript.pdf", 1, 2, None, true).unwrap());
         assert!(
             !frisch["text_seiten"][0]["text"]
                 .as_str()
@@ -1056,7 +1077,7 @@ mod tests {
             ),
         );
         assert!(w
-            .pdf_seiten("Optik/Skript.pdf", 1, 2, None)
+            .pdf_seiten("Optik/Skript.pdf", 1, 2, None, true)
             .unwrap_err()
             .contains("bleibt verdeckt"));
     }

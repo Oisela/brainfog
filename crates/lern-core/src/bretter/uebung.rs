@@ -195,23 +195,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
     // UG1828: name the Prio-1 main script explicitly (from `fach.md` via `quellenrang`, else the
     // Cortex setup's `hauptskriptum`), bind its notation 1:1, and require source + page on script
     // formulas placed into `Given` / the solution sheet.
-    let hauptskriptum = match fach {
-        Some(f) => crate::quellenrang::hauptskriptum(vault, &f.to_string())?,
-        None => None,
-    }
-    .or_else(|| {
-        let c = cortex.as_deref()?;
-        let eintrag = crate::cortex::alle(vault)
-            .ok()?
-            .into_iter()
-            .find(|x| x.ordner == c)?;
-        let h_id = eintrag.angaben.hauptskriptum?;
-        dateien::dateien(vault, eintrag.datei_vault)
-            .ok()?
-            .into_iter()
-            .find(|d| d.kennung == h_id)
-            .map(|d| d.pfad)
-    });
+    let hauptskriptum = crate::cortex::hauptskriptum_pfad(vault, fach, cortex.as_deref())?;
     if let Some(pfad) = hauptskriptum {
         notation.push_str(&format!(
             "Prio-1-Hauptskriptum: `{pfad}`.\n\

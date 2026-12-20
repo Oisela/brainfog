@@ -1508,7 +1508,7 @@ impl LernServer {
         &self,
         Parameters(p): Parameters<PdfSeitenParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.run(move |w| w.pdf_seiten(&p.quelle, p.von, p.bis, p.eskalation))
+        self.run(move |w| w.pdf_seiten(&p.quelle, p.von, p.bis, p.eskalation, true))
             .await
     }
 

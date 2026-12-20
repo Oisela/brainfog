@@ -1,17 +1,25 @@
 //! Script preprocessing through a scripted cheap model (PC1): no network, no key.
 
 use std::future::Future;
+use std::sync::Mutex;
 
-use lern_core::dialog::{Bitte, Stop, WerkzeugAufruf, Zug};
+use chrono::DateTime;
+use lern_core::cortex::{self, Angaben};
+use lern_core::dateien::{self, Schalter};
+use lern_core::dialog::{Bitte, Stop, Teil, WerkzeugAufruf, Zug};
 use lern_core::ki::Verbrauch;
+use lern_core::objekte::{self, Typ};
 use lern_core::pdf;
 use lern_core::pdftext;
 use lern_core::quelltext::SeitenText;
+use lern_core::skills::{self, FREI};
 use lern_core::skript_cache::{self, CacheStatus, WERKZEUG};
 use lern_core::Vault;
 use lern_ki_http::{
-    skript_vorverarbeiten, Anbieter, HttpFehler, SKRIPT_VORVERARBEITUNG_MAX_TOKENS,
+    frei_zug_mit_optionen, skript_vorverarbeiten, Anbieter, FreiOptionen, HttpFehler,
+    SKRIPT_VORVERARBEITUNG_MAX_TOKENS,
 };
+use lern_mcp::tutor::TutorKasten;
 use serde_json::{json, Value};
 
 struct DirectAnbieter {
@@ -121,4 +129,202 @@ async fn script_preprocessing_stores_cache_and_reports_invalid_output() {
     // Direct invalid value fails cleanly with paid-call notice.
     let err = fehl.unwrap_err().to_string();
     assert!(err.contains('$'), "{err}");
+}
+
+/// Scripted tutor model for Canary (b): parses page X from the TOC inside `bitte.system`, calls
+/// `pdf_seiten(quelle, X, X)`, and verifies only page X came back.
+struct TocPdfAnbieter {
+    step: Mutex<usize>,
+    geladene_seite: Mutex<Option<u32>>,
+}
+
+impl Anbieter for TocPdfAnbieter {
+    fn modell_name(&self) -> &str {
+        "gemini-helium"
+    }
+
+    fn antwort_grenze(&self) -> u32 {
+        1024
+    }
+
+    fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+        100
+    }
+
+    fn sende_bitte(
+        &self,
+        bitte: &Bitte,
+        text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+        let mut step = self.step.lock().unwrap();
+        let nr = *step;
+        *step += 1;
+        drop(step);
+
+        let zug = if nr == 0 {
+            assert!(bitte.werkzeuge.iter().any(|w| w.name == "pdf_seiten"));
+            assert!(bitte.system.contains("U statt V"), "{}", bitte.system);
+            assert!(
+                !bitte.system.contains("FAKT_AUS_SEITE_4_FERMAT_42"),
+                "{}",
+                bitte.system
+            );
+            let zeile = bitte
+                .system
+                .lines()
+                .find(|l| l.contains("2 Fermat-Prinzip"))
+                .expect("TOC entry missing from tutor system prompt");
+            let seite: u32 = zeile
+                .split("(S. ")
+                .nth(1)
+                .and_then(|rest| rest.split(['-', ')']).next())
+                .and_then(|s| s.parse().ok())
+                .expect("page number missing from TOC line");
+            *self.geladene_seite.lock().unwrap() = Some(seite);
+            Zug {
+                modell: "gemini-helium".into(),
+                text: String::new(),
+                aufrufe: vec![WerkzeugAufruf {
+                    id: "p1".into(),
+                    name: "pdf_seiten".into(),
+                    eingabe: json!({"quelle": "T3/Skript.pdf", "von": seite, "bis": seite}),
+                }],
+                stop: Stop::Werkzeug,
+                verbrauch: Verbrauch {
+                    tokens_ein: 200,
+                    tokens_aus: 40,
+                    ..Verbrauch::default()
+                },
+                roh: None,
+            }
+        } else {
+            let ergebnis = bitte
+                .nachrichten
+                .last()
+                .and_then(|n| {
+                    n.teile.iter().find_map(|t| match t {
+                        Teil::Ergebnis {
+                            id,
+                            text,
+                            fehler: false,
+                        } if id == "p1" => Some(text.as_str()),
+                        _ => None,
+                    })
+                })
+                .expect("pdf_seiten tool result missing");
+            assert!(
+                ergebnis.contains("FAKT_AUS_SEITE_4_FERMAT_42"),
+                "{ergebnis}"
+            );
+            assert!(!ergebnis.contains("TEXT_SEITE_1"), "{ergebnis}");
+            assert!(!ergebnis.contains("TEXT_SEITE_5"), "{ergebnis}");
+            let out = "Fakt auf Seite 4 gefunden.".to_string();
+            text(&out);
+            Zug {
+                modell: "gemini-helium".into(),
+                text: out,
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: Verbrauch {
+                    tokens_ein: 250,
+                    tokens_aus: 20,
+                    ..Verbrauch::default()
+                },
+                roh: None,
+            }
+        };
+        async move { Ok(zug) }
+    }
+}
+
+/// Canary (b) for PC1: scripted model receives the compact TOC (from `fach.md`'s Prio-1 script),
+/// reads page X from that TOC, invokes `pdf_seiten(X, X)`, and receives only page X.
+#[tokio::test]
+async fn canary_b_scripted_model_reads_toc_and_loads_exact_page_via_pdf_seiten() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(&dir.path().join("v")).unwrap();
+    v.set_device("pc").unwrap();
+    let uni = dir.path().join("uni");
+    std::fs::create_dir_all(uni.join("T3")).unwrap();
+    std::fs::write(
+        uni.join("T3/Skript.pdf"),
+        lern_core::testvault::pdf("Skript", 6),
+    )
+    .unwrap();
+    let vid = dateien::einrichten(&v, &uni).unwrap().id;
+    dateien::schalter_setzen(&v, vid, "T3", Schalter::Cortex, true).unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    cortex::einrichten(&v, vid, "T3", Angaben::default()).unwrap();
+
+    let fach = objekte::create(&v, Typ::Fach, "T3", None).unwrap();
+    let fach_text = std::fs::read_to_string(&fach.path).unwrap();
+    std::fs::write(
+        &fach.path,
+        fach_text.replacen("\n---\n", "\nhauptskriptum: T3/Skript.pdf\n---\n", 1),
+    )
+    .unwrap();
+
+    let seiten: Vec<SeitenText> = (1..=6)
+        .map(|p| SeitenText {
+            seite: p,
+            text: if p == 4 {
+                "FAKT_AUS_SEITE_4_FERMAT_42".into()
+            } else {
+                format!("TEXT_SEITE_{p}")
+            },
+        })
+        .collect();
+    pdftext::ablegen(&v, "T3/Skript.pdf", &seiten).unwrap();
+
+    let auftrag = skript_cache::auftrag(&v, "T3/Skript.pdf").unwrap();
+    skript_vorverarbeiten(
+        &DirectAnbieter {
+            eingabe: json!({
+                "notations_delta": ["U statt V"],
+                "toc": [
+                    {"titel": "1 Grundlagen", "ebene": 1, "seite": 1},
+                    {"titel": "2 Fermat-Prinzip", "ebene": 1, "seite": 4},
+                ],
+            }),
+        },
+        &v,
+        &auftrag,
+    )
+    .await
+    .unwrap();
+
+    let cortex_text = cortex::fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    let system_zusatz = format!("\n\n{cortex_text}");
+    let wahl = skills::waehle(FREI);
+    let jetzt = DateTime::parse_from_rfc3339("2026-11-01T12:00:00+01:00").unwrap();
+    let mut k = TutorKasten::neu(v.clone(), &wahl, jetzt).unwrap();
+    let modell = TocPdfAnbieter {
+        step: Mutex::new(0),
+        geladene_seite: Mutex::new(None),
+    };
+
+    let r = frei_zug_mit_optionen(
+        &modell,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Was sagt das Fermat-Prinzip im Skript?",
+        &[],
+        FreiOptionen {
+            aufwand: None,
+            system_zusatz: &system_zusatz,
+            zusatz_werkzeug: None,
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(*modell.geladene_seite.lock().unwrap(), Some(4));
+    assert_eq!(r.runden.len(), 2);
+    assert_eq!(r.runden[0].werkzeuge[0].werkzeug, "pdf_seiten");
+    assert!(!r.runden[0].werkzeuge[0].abgelehnt);
+    assert_eq!(r.text, "Fakt auf Seite 4 gefunden.");
 }
