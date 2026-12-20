@@ -196,3 +196,104 @@ fn truncated_scan_keeps_cached_pdf_texts() {
         "held-back exam text must still be removed even on a truncated scan"
     );
 }
+
+#[test]
+fn bereich_lesen_validates_range_enforces_limits_and_escalates() {
+    let (_d, v, uni) = vault_mit_uni();
+    let pdf_pfad = uni.join("Optik/Skript.pdf");
+    std::fs::write(&pdf_pfad, crate::testvault::pdf("Skript", 50)).unwrap();
+
+    // Invalid bounds are rejected before touching the PDF.
+    assert!(bereich_lesen(&v, "Optik/Skript.pdf", 0, 2, false).is_err());
+    assert!(bereich_lesen(&v, "Optik/Skript.pdf", 1, 0, false).is_err());
+    assert!(bereich_lesen(&v, "Optik/Skript.pdf", 5, 3, false).is_err());
+    let zu_gross = bereich_lesen(
+        &v,
+        "Optik/Skript.pdf",
+        1,
+        STANDARD_BEREICH_SEITEN + 1,
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(zu_gross.contains("eskalation"), "{zu_gross}");
+
+    // Without cached text, reads directly via lopdf for the exact requested pages.
+    let roh = bereich_lesen(&v, "Optik/Skript.pdf", 2, 4, false)
+        .unwrap()
+        .unwrap();
+    assert!(!roh.aus_cache);
+    assert!(!roh.eskaliert);
+    assert!(!roh.abgeschnitten);
+    assert_eq!(roh.weiter_ab_seite, None);
+    assert_eq!(
+        roh.seiten.iter().map(|s| s.seite).collect::<Vec<_>>(),
+        [2, 3, 4]
+    );
+
+    // Store fresh cache and verify escalation + whole-PDF pagination.
+    let seiten: Vec<SeitenText> = (1..=50)
+        .map(|s| SeitenText {
+            seite: s,
+            text: format!("Cache-Seite {s}"),
+        })
+        .collect();
+    ablegen(&v, "Optik/Skript.pdf", &seiten).unwrap();
+
+    let teil = bereich_lesen(&v, "Optik/Skript.pdf", 1, 15, true)
+        .unwrap()
+        .unwrap();
+    assert!(teil.aus_cache);
+    assert!(teil.eskaliert);
+    assert!(!teil.abgeschnitten);
+    assert_eq!(teil.seiten.len(), 15);
+    assert!(teil.seiten[0].text.contains("Cache-Seite 1"));
+
+    let ganz = bereich_lesen(&v, "Optik/Skript.pdf", 1, 50, true)
+        .unwrap()
+        .unwrap();
+    assert!(ganz.abgeschnitten);
+    assert_eq!(ganz.seiten.len(), ESKALATION_BEREICH_SEITEN as usize);
+    assert_eq!(ganz.weiter_ab_seite, Some(ESKALATION_BEREICH_SEITEN + 1));
+
+    // Beyond end rejects; `bis` past end clamps with `bis_begrenzt`.
+    assert!(bereich_lesen(&v, "Optik/Skript.pdf", 51, 52, false).is_err());
+    let gekappt = bereich_lesen(&v, "Optik/Skript.pdf", 49, 55, false)
+        .unwrap()
+        .unwrap();
+    assert!(gekappt.bis_begrenzt);
+    assert_eq!(gekappt.bis, 50);
+
+    // A single page exceeding `STANDARD_BEREICH_ZEICHEN` is cut and sets `abgeschnitten`.
+    let lang = vec![SeitenText {
+        seite: 1,
+        text: "x".repeat(STANDARD_BEREICH_ZEICHEN + 25),
+    }];
+    ablegen(&v, "Optik/Skript.pdf", &lang).unwrap();
+    let einzeln = bereich_lesen(&v, "Optik/Skript.pdf", 1, 1, false)
+        .unwrap()
+        .unwrap();
+    assert!(einzeln.abgeschnitten);
+    assert_eq!(einzeln.weiter_ab_seite, None);
+    assert_eq!(
+        einzeln.seiten[0].text.chars().count(),
+        STANDARD_BEREICH_ZEICHEN
+    );
+
+    // Stale cache (size changed) is bypassed in favor of fresh lopdf read.
+    let mut b = std::fs::read(&pdf_pfad).unwrap();
+    b.extend_from_slice(b"\n% neu\n");
+    std::fs::write(&pdf_pfad, b).unwrap();
+    let frisch = bereich_lesen(&v, "Optik/Skript.pdf", 1, 2, false)
+        .unwrap()
+        .unwrap();
+    assert!(!frisch.aus_cache);
+    assert!(frisch.seiten[0].text.contains("Seite 1"));
+
+    // Held-back exam is refused; missing file returns None.
+    assert!(bereich_lesen(&v, "Optik/Fehlt.pdf", 1, 2, false)
+        .unwrap()
+        .is_none());
+    zurueckhalten(&v, "skript.pdf");
+    assert!(bereich_lesen(&v, "Optik/Skript.pdf", 1, 2, false).is_err());
+}

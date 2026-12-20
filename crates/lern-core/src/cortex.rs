@@ -211,6 +211,9 @@ pub fn bereinigt(mut a: Angaben) -> Result<Angaben> {
         a.hilfsmittel.clear();
         a.altpruefungen.clear();
     }
+    if let Some(mk) = &mut a.mathe_kontext {
+        mk.notations_delta = crate::skript_cache::bereinige_notations_delta(&mk.notations_delta)?;
+    }
     Ok(a)
 }
 
@@ -329,6 +332,28 @@ pub fn einrichten(v: &Vault, vault: Id, ordner: &str, angaben: Angaben) -> Resul
         ordner: ordner.to_string(),
         angaben,
     })
+}
+
+/// Updates only `mathe_kontext.notations_delta` of an active Cortex while preserving all other
+/// answers and math context fields. Refuses missing or disabled Cortices so it never turns the
+/// Cortex switch back on silently.
+pub fn notations_delta_setzen(
+    v: &Vault,
+    vault: Id,
+    ordner: &str,
+    zeilen: &[String],
+) -> Result<Vec<String>> {
+    let sauber = crate::skript_cache::bereinige_notations_delta(zeilen)?;
+    if !dateien::schalter(v, vault, ordner)?.cortex {
+        return Err(abgelehnt(format!("Kein aktiver Cortex für `{ordner}`.")));
+    }
+    let mut angaben = lesen(v, vault, ordner)?
+        .ok_or_else(|| abgelehnt(format!("Kein aktiver Cortex für `{ordner}`.")))?
+        .angaben;
+    let mk = angaben.mathe_kontext.get_or_insert_default();
+    mk.notations_delta = sauber.clone();
+    einrichten(v, vault, ordner, angaben)?;
+    Ok(sauber)
 }
 
 /// Takes the Cortex away: only the switch. Its answers, its files and the learning state stay.
@@ -726,6 +751,14 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
             "Hauptskriptum: {h}. Schreibweise und Formeln danach richten.\n"
         ));
     }
+    if let Some(mk) = &a.mathe_kontext {
+        if !mk.notations_delta.is_empty() {
+            t.push_str("Notations-Delta (Abweichungen vom Standard):\n");
+            for z in &mk.notations_delta {
+                t.push_str(&format!("- {z}\n"));
+            }
+        }
+    }
     if !a.verknuepft.is_empty() {
         t.push_str(&format!(
             "Verknüpfte Cortices: {}.\n",
@@ -756,6 +789,35 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
         }
     }
     t
+}
+
+/// Resolves the Prio-1 main script path: `fach.md` via `quellenrang` first, then the Cortex
+/// setup's `hauptskriptum` file ID.
+pub(crate) fn hauptskriptum_pfad(
+    v: &Vault,
+    fach: Option<Id>,
+    ordner: Option<&str>,
+) -> Result<Option<String>> {
+    if let Some(f) = fach {
+        if let Some(pfad) = crate::quellenrang::hauptskriptum(v, &f.to_string())? {
+            return Ok(Some(pfad));
+        }
+    }
+    let Some(ordner) = ordner else {
+        return Ok(None);
+    };
+    let Some(c) = alle(v)?.into_iter().find(|x| x.ordner == ordner) else {
+        return Ok(None);
+    };
+    let liste = dateien::dateien(v, c.datei_vault).unwrap_or_default();
+    hauptskriptum_aus_eintrag(&c, &liste).map(Ok).transpose()
+}
+
+fn hauptskriptum_aus_eintrag(c: &Cortex, liste: &[Datei]) -> Option<String> {
+    c.angaben
+        .hauptskriptum
+        .and_then(|id| liste.iter().find(|d| d.kennung == id))
+        .map(|d| d.pfad.clone())
 }
 
 /// The tutor's text for the Cortex named `ordner` in any Datei-Vault, including its persistent
@@ -790,6 +852,42 @@ pub fn fuer_tutor_nach_name(v: &Vault, ordner: &str) -> Result<Option<String>> {
     };
     let jetzt = chrono::Datelike::year(&chrono::Local::now().date_naive());
     let mut text = fuer_tutor(&c, name, jetzt);
+    let fach = crate::bretter::protokoll::fach_des_cortex(v, ordner)?;
+    let fach_haupt = match fach {
+        Some(f) => crate::quellenrang::hauptskriptum(v, &f.to_string())?,
+        None => None,
+    };
+    let haupt_pfad = fach_haupt
+        .or_else(|| hauptskriptum_aus_eintrag(&c, &liste))
+        .filter(|p| !crate::steuerung::pdf_verdeckt(&gesperrt, p));
+    if let Some(pfad) = haupt_pfad {
+        if let Ok(Some(cache)) = crate::skript_cache::lesen_aktuell(v, &pfad) {
+            let hat_eigenes_delta = c
+                .angaben
+                .mathe_kontext
+                .as_ref()
+                .is_some_and(|mk| !mk.notations_delta.is_empty());
+            if !hat_eigenes_delta && !cache.notations_delta.is_empty() {
+                text.push_str("Notations-Delta (Abweichungen vom Standard):\n");
+                for z in &cache.notations_delta {
+                    text.push_str(&format!("- {z}\n"));
+                }
+            }
+            if !cache.toc.is_empty() {
+                text.push_str(
+                    "Inhaltsverzeichnis (kompakt, PDF-Seiten; gezielt laden mit `pdf_seiten`):\n",
+                );
+                text.push_str(&crate::skript_cache::toc_kompakt(&cache.toc));
+            }
+            if !cache.formeln.is_empty() {
+                text.push_str("Formel- & Satz-Register (kompakt):\n");
+                text.push_str(&crate::skript_cache::formeln_kurz(
+                    &cache.formeln,
+                    crate::skript_cache::TUTOR_FORMELN_MAX_BYTES,
+                ));
+            }
+        }
+    }
     if let Some(r) = regeln {
         text.push_str(&r);
     }

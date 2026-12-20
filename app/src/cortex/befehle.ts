@@ -5,10 +5,20 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Behaltensraten } from "../../../typen/Behaltensraten";
 import type { Bereit } from "../../../typen/Bereit";
 import type { QuellenRang } from "../../../typen/QuellenRang";
+import type { SkriptCache } from "../../../typen/SkriptCache";
+import type { SkriptVorverarbeitungStatus } from "../../../typen/SkriptVorverarbeitungStatus";
 import type { ThemaWichtigkeit } from "../../../typen/ThemaWichtigkeit";
 import type { Wichtigkeit } from "../../../typen/Wichtigkeit";
 
-export type { Behaltensraten, Bereit, QuellenRang, ThemaWichtigkeit, Wichtigkeit };
+export type {
+  Behaltensraten,
+  Bereit,
+  QuellenRang,
+  SkriptCache,
+  SkriptVorverarbeitungStatus,
+  ThemaWichtigkeit,
+  Wichtigkeit,
+};
 
 /** Mirrors `CortexThema` in src-tauri/src/cortex.rs. */
 export type CortexThema = ThemaWichtigkeit & {
@@ -61,4 +71,38 @@ export function quellenRangSetzen(
   hauptskriptum: string | null,
 ): Promise<QuellenRang> {
   return invoke<QuellenRang>("quellen_rang_setzen", { fach, quellen, hauptskriptum });
+}
+
+export function skriptCacheStatus(quelle: string): Promise<SkriptVorverarbeitungStatus> {
+  return invoke<SkriptVorverarbeitungStatus>("skript_cache_status", { quelle });
+}
+
+export function skriptCacheLesen(quelle: string): Promise<SkriptCache | null> {
+  return invoke<SkriptCache | null>("skript_cache_lesen", { quelle });
+}
+
+export function skriptNotationsDeltaSetzen(
+  quelle: string,
+  zeilen: string[],
+  dateiVault?: string,
+  cortexOrdner?: string,
+): Promise<string[]> {
+  return invoke<string[]>("skript_notations_delta_setzen", {
+    quelle,
+    zeilen,
+    dateiVault,
+    cortexOrdner,
+  });
+}
+
+export function skriptVorverarbeiten(
+  quelle: string,
+  dateiVault?: string,
+  cortexOrdner?: string,
+): Promise<SkriptCache> {
+  return invoke<SkriptCache>("skript_vorverarbeiten", {
+    quelle,
+    dateiVault,
+    cortexOrdner,
+  });
 }

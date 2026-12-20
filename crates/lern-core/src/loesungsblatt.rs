@@ -749,6 +749,7 @@ pub(crate) fn basis_kontext(basis: &crate::cortex::MatheKontext) -> crate::corte
         einheitensystem: basis.einheitensystem,
         symbole: Default::default(),
         operatoren: basis.operatoren.clone(),
+        notations_delta: basis.notations_delta.clone(),
     }
 }
 

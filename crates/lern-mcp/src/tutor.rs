@@ -1209,6 +1209,24 @@ impl TutorKasten {
                 }
                 Ok(res)
             }
+            "pdf_seiten" => {
+                let von = e["von"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or("Fehler: `von` fehlt oder ist keine Seitenzahl.")?;
+                let bis = e["bis"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or("Fehler: `bis` fehlt oder ist keine Seitenzahl.")?;
+                let zeige_pdf = !(self.runde.ohne_buehne || self.runde.kein_zeige_pdf);
+                self.w.pdf_seiten(
+                    s("quelle").ok_or("Fehler: `quelle` fehlt.")?,
+                    von,
+                    bis,
+                    e["eskalation"].as_bool(),
+                    zeige_pdf,
+                )
+            }
             "verlauf" => self.verlauf(e),
             "was_ist_dran" => self.was_ist_dran(e),
             "bauanleitung" => self.bauanleitung(e),

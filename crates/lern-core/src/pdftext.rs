@@ -49,8 +49,12 @@ fn datei(vault: &Vault, quelle: &str) -> PathBuf {
 
 /// Vault-relative index path of a PDF source, with forward slashes on every platform.
 pub fn index_pfad(quelle: &str) -> String {
+    format!("{LOCAL_DIR}/{ORDNER}/{}.jsonl", quelle_hash(quelle))
+}
+
+pub(crate) fn quelle_hash(quelle: &str) -> String {
     let hash = format!("{:x}", Sha256::digest(quelle.as_bytes()));
-    format!("{LOCAL_DIR}/{ORDNER}/{}.jsonl", &hash[..32])
+    hash[..32].to_string()
 }
 
 /// Is `rel` (relative to the vault, with `/`) one of these text files? For the search index.
@@ -59,7 +63,7 @@ pub(crate) fn ist_textdatei(rel: &str) -> bool {
         .is_some_and(|name| !name.contains('/') && name.ends_with(".jsonl"))
 }
 
-fn stempel(pfad: &Path) -> Option<String> {
+pub(crate) fn stempel(pfad: &Path) -> Option<String> {
     let m = std::fs::metadata(pfad).ok()?;
     let zeit = m
         .modified()
@@ -342,6 +346,164 @@ pub fn aktuell_mit_kopf(vault: &Vault, quelle: &str) -> Result<Option<(Kopf, Vec
 /// since it changed (its pages may have moved). A page without text is missing.
 pub fn aktuell(vault: &Vault, quelle: &str) -> Result<Option<Vec<SeitenText>>> {
     Ok(aktuell_mit_kopf(vault, quelle)?.map(|(_, seiten)| seiten))
+}
+
+pub const STANDARD_BEREICH_SEITEN: u32 = 10;
+pub const ESKALATION_BEREICH_SEITEN: u32 = 40;
+pub const STANDARD_BEREICH_ZEICHEN: usize = 40_000;
+pub const ESKALATION_BEREICH_ZEICHEN: usize = 80_000;
+
+/// Result of a targeted, stamp-validated page-range read (`pdf_seiten`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeitenAbruf {
+    pub kopf: Kopf,
+    pub von: u32,
+    pub bis: u32,
+    pub eskaliert: bool,
+    pub abgeschnitten: bool,
+    pub weiter_ab_seite: Option<u32>,
+    pub bis_begrenzt: bool,
+    pub aus_cache: bool,
+    pub seiten: Vec<SeitenText>,
+}
+
+/// Reads pages `von..=bis` (1-indexed PDF pages) with strict bounds, freshness validation via
+/// `size-mtime`, and explicit escalation for larger or whole-PDF requests.
+pub fn bereich_lesen(
+    vault: &Vault,
+    quelle: &str,
+    von: u32,
+    bis: u32,
+    eskalation: bool,
+) -> Result<Option<SeitenAbruf>> {
+    let quelle = quelle.trim();
+    if von == 0 || bis == 0 {
+        return Err(Error::Rejected(
+            "Seitenzahlen beginnen bei 1 (`von` >= 1, `bis` >= 1).".into(),
+        ));
+    }
+    if von > bis {
+        return Err(Error::Rejected(format!(
+            "`von` ({von}) darf nicht größer als `bis` ({bis}) sein."
+        )));
+    }
+    let angefragt = bis - von + 1;
+    if !eskalation && angefragt > STANDARD_BEREICH_SEITEN {
+        return Err(Error::Rejected(format!(
+            "Angefragt sind {angefragt} Seiten (Grenze ohne Eskalation: {STANDARD_BEREICH_SEITEN}). \
+             Grenze den Bereich ein oder setze `eskalation: true`."
+        )));
+    }
+    nicht_verdeckt(vault, quelle)?;
+
+    let max_seiten = if eskalation {
+        ESKALATION_BEREICH_SEITEN
+    } else {
+        STANDARD_BEREICH_SEITEN
+    };
+    let max_zeichen = if eskalation {
+        ESKALATION_BEREICH_ZEICHEN
+    } else {
+        STANDARD_BEREICH_ZEICHEN
+    };
+
+    let grenzen = |seiten: u32| -> Result<(u32, bool, u32)> {
+        if seiten > 0 && von > seiten {
+            return Err(Error::Rejected(format!(
+                "Seite {von} liegt hinter dem Ende (das PDF hat nur {seiten} Seiten)."
+            )));
+        }
+        let ziel_bis = if seiten > 0 { bis.min(seiten) } else { bis };
+        let bis_begrenzt = seiten > 0 && bis > seiten;
+        let fenster_bis = ziel_bis.min(von.saturating_add(max_seiten - 1));
+        Ok((ziel_bis, bis_begrenzt, fenster_bis))
+    };
+
+    let (kopf, ziel_bis, bis_begrenzt, fenster_bis, aus_cache, roh_seiten) =
+        if let Some((kopf, cached)) = aktuell_mit_kopf(vault, quelle)? {
+            // Hidden folders (`lesen: false`) stay blocked even when cached text exists.
+            if pdf::fund(vault, &kopf.quelle)?.is_none() {
+                return Ok(None);
+            }
+            let (ziel_bis, bis_begrenzt, fenster_bis) = grenzen(kopf.seiten)?;
+            let seiten = cached
+                .into_iter()
+                .filter(|s| (von..=fenster_bis).contains(&s.seite))
+                .collect();
+            (kopf, ziel_bis, bis_begrenzt, fenster_bis, true, seiten)
+        } else {
+            let Some((f, doc)) = oeffnen(vault, quelle)? else {
+                return Ok(None);
+            };
+            let gesamt = doc.get_pages().len() as u32;
+            let (ziel_bis, bis_begrenzt, fenster_bis) = if gesamt == 0 {
+                (0, true, 0)
+            } else {
+                grenzen(gesamt)?
+            };
+            let seiten = if gesamt == 0 {
+                Vec::new()
+            } else {
+                (von..=fenster_bis)
+                    .filter_map(|s| {
+                        let raw = doc.extract_text(&[s]).ok()?;
+                        let text = raw.trim();
+                        (!text.is_empty()).then(|| SeitenText {
+                            seite: s,
+                            text: text.to_string(),
+                        })
+                    })
+                    .collect()
+            };
+            let kopf = Kopf {
+                titel: titel_von(&f.quelle),
+                stempel: stempel(&f.pfad).unwrap_or_default(),
+                seiten: gesamt,
+                quelle: f.quelle,
+                labels: Vec::new(),
+            };
+            (kopf, ziel_bis, bis_begrenzt, fenster_bis, false, seiten)
+        };
+
+    let mut teil = Vec::new();
+    let mut zeichen = 0usize;
+    let mut wegen_zeichen_abgeschnitten = false;
+    let mut naechste_seite = None;
+    for s in roh_seiten {
+        let laenge = s.text.chars().count();
+        if !teil.is_empty() && zeichen + laenge > max_zeichen {
+            wegen_zeichen_abgeschnitten = true;
+            naechste_seite = Some(s.seite);
+            break;
+        }
+        if laenge > max_zeichen {
+            wegen_zeichen_abgeschnitten = true;
+        }
+        zeichen += laenge.min(max_zeichen);
+        teil.push(SeitenText {
+            seite: s.seite,
+            text: s.text.chars().take(max_zeichen).collect(),
+        });
+    }
+    let abgeschnitten = fenster_bis < ziel_bis || wegen_zeichen_abgeschnitten;
+    let weiter_ab_seite = if let Some(n) = naechste_seite {
+        Some(n)
+    } else if fenster_bis < ziel_bis {
+        Some(fenster_bis + 1)
+    } else {
+        None
+    };
+    Ok(Some(SeitenAbruf {
+        kopf,
+        von,
+        bis: ziel_bis,
+        eskaliert: eskalation,
+        abgeschnitten,
+        weiter_ab_seite,
+        bis_begrenzt,
+        aus_cache,
+        seiten: teil,
+    }))
 }
 
 /// The head of the text file at `rel` (a search hit), to name its PDF.

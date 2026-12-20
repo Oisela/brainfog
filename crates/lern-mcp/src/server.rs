@@ -167,6 +167,19 @@ pub struct LiesParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct PdfSeitenParams {
+    #[schemars(description = "PDF-Quelle wie aus `suche`.")]
+    pub quelle: String,
+    #[schemars(description = "Ab Seite (>= 1).")]
+    pub von: u32,
+    #[schemars(description = "Bis Seite (>= von).")]
+    pub bis: u32,
+    #[schemars(description = "true: >10 Seiten (40er-Teile).")]
+    pub eskalation: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct VorschlagParams {
     #[schemars(description = "Titel des Vorschlags, eine Zeile, höchstens 200 Zeichen.")]
     pub titel: String,
@@ -1338,6 +1351,7 @@ pub const LERNEN: &[&str] = &[
     "lernstand",
     "suche",
     "lies",
+    "pdf_seiten",
     "datei_lesen",
     "zeige_pdf",
     "zeige_lektion",
@@ -1414,6 +1428,9 @@ impl LernServer {
                         .as_ref()
                         .map(|d| d.replace(SPLIT_VOLL, SPLIT_KURZ).into());
                 }
+                if let Some(a) = &mut r.attr.annotations {
+                    a.title = None;
+                }
                 let mut schema = (*r.attr.input_schema).clone();
                 schlank(&mut schema);
                 r.attr.input_schema = std::sync::Arc::new(schema);
@@ -1474,6 +1491,25 @@ impl LernServer {
             None => w.lies(p.id.as_deref(), p.pfad.as_deref()),
         })
         .await
+    }
+
+    #[tool(
+        name = "pdf_seiten",
+        description = "Lädt PDF-Seiten `von`–`bis` (ab 1, frisch). Ohne `eskalation` max. 10; mit `true` größere Bereiche in 40er-Teilen (`weiter_ab_seite`). Zurückgehaltene PDFs abgelehnt.",
+        annotations(
+            title = "PDF-Seiten laden",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn pdf_seiten(
+        &self,
+        Parameters(p): Parameters<PdfSeitenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| w.pdf_seiten(&p.quelle, p.von, p.bis, p.eskalation, true))
+            .await
     }
 
     #[tool(
@@ -3856,7 +3892,7 @@ impl LernServer {
 
     #[tool(
         name = "brett_lege",
-        description = "Schreibt einen ganzen Schritt aufs Whiteboard der Stunde, alles oder nichts: `elemente` mit gemeinsamem `schritt` und `satz` (Untertitel), dazu `verbinde` (`von`, `nach`, `text?`, `seite?`: `oben`, `rechts`, `unten` oder `links` der Zielkachel), `aendere` und `weg`, angewandt in der Reihenfolge aendere, weg, elemente, verbinde. Ohne `brett` das in der App offene, sonst das der Stunde (eins je Lektion, sonst je Thema und Tag; zeigt die App keines, ein neues, ohne App das freie von heute), fehlt es, wird es angelegt. Beim Erklären oder Vorrechnen genau ein Schritt, dann gibst du ab. Keine Koordinaten: den Platz bestimmt das Programm, nichts überlappt. Ein Fehler nennt Ereignis, Feld und Grenze, nichts ist geschrieben; die Antwort nennt die neuen IDs. Die App öffnet das Brett bei Schritt 1, er geht selbst mit „Weiter“; bis wohin er sieht, sagt `wo_bin_ich` (`app.brett.schritt`), `schritte` heißt nicht „gesehen“. Nur anhängen, nie ersetzen. `didaktik`: Hinweis, gespeichert. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
+        description = "Schreibt einen ganzen Schritt aufs Whiteboard der Stunde, alles oder nichts: `elemente` mit gemeinsamem `schritt` und `satz` (Untertitel), dazu `verbinde` (`von`, `nach`, `text?`, `seite?`: `oben`, `rechts`, `unten` oder `links` der Zielkachel), `aendere` und `weg` (Reihenfolge: aendere, weg, elemente, verbinde). Ohne `brett`: offenes, sonst das der Stunde (je Lektion bzw. Thema/Tag; ohne offenes neu, ohne App heutiges freies), fehlend angelegt. Beim Erklären oder Vorrechnen genau ein Schritt, dann gibst du ab. Keine Koordinaten: den Platz bestimmt das Programm, nichts überlappt. Ein Fehler nennt Ereignis, Feld und Grenze, nichts ist geschrieben; die Antwort nennt die neuen IDs. Die App öffnet das Brett bei Schritt 1, er geht selbst mit „Weiter“; bis wohin er sieht, sagt `wo_bin_ich` (`app.brett.schritt`), `schritte` heißt nicht „gesehen“. Nur anhängen, nie ersetzen. `didaktik`: Hinweis, gespeichert. Braucht die Freigabe des Nutzers; `trocken: true` prüft nur.",
         input_schema = uebe_schema("brett_lege"),
         annotations(
             title = "Aufs Brett schreiben",

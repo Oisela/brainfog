@@ -37,6 +37,7 @@ mod panel;
 pub mod podcast_tts;
 mod probe;
 mod schreiben;
+mod skript;
 mod sse;
 pub mod sync_transport;
 mod vorlesung;
@@ -102,6 +103,7 @@ pub use schreiben::{
     SCHREIBEN_PUNKTE_MAX_TOKENS, SCHREIBEN_SATZ_MAX_TOKENS, SCHREIBEN_UEBERDENKEN_MAX_TOKENS,
     SCHREIBEN_WOERTER_MAX_TOKENS,
 };
+pub use skript::{skript_vorverarbeiten, Vorverarbeitet, SKRIPT_VORVERARBEITUNG_MAX_TOKENS};
 pub use sse::{Lebenszeichen, Sammler, Vorab};
 pub use sync_transport::{
     sigv4_signieren, Geheimnis, S3Konfig, S3Speicher, SigV4Signatur, SyncTransportFehler,

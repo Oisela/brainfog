@@ -1406,7 +1406,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 56);
+        assert_eq!(waehle(&["frei"])[0].version, 57);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1490,7 +1490,7 @@ mod tests {
         // 0.8.21 T1a the tools of the solution sheet, UE5 `uebung_theorie`; KW14 `vergessen`, KW12 `vorlesung_heute`.
         // KW11 added `cortex_zettel` and `tutor_beobachtung`, KW6 `kachel_auftrag`, LK5 `schritt_einfuegen`.
         // PA3 moved the tools of a running exercise to the skill `uebung`; NO8 added `kachel_zeigen`, CX2 added `cortex_frage`.
-        assert_eq!(skill.version, 32);
+        assert_eq!(skill.version, 33);
         let namen: Vec<&str> = skill.werkzeuge.iter().map(String::as_str).collect();
         assert_eq!(
             namen,
@@ -1524,6 +1524,7 @@ mod tests {
                 "einstieg_festhalten",
                 "abschluss_festhalten",
                 "pdf_notiz",
+                "pdf_seiten",
                 "anleitung_aendern",
                 "anleitung_zurueck",
                 "beleg_melden",
@@ -1698,7 +1699,9 @@ mod tests {
     /// #2343 added the speak-first rule for Vorlesen AN to `grundsatz.md` and the checklist (~45 tokens).
     /// 0.8.38 FL1A added optional `rechenschritt` to `beleg_melden` (~25 tokens).
     /// 0.8.55 D2 added `vier_felder`, `feld` and the `didaktik` note to `brett_lege`/`brett_block` (~41 tokens).
-    const GRENZE_BRETT: usize = 18_826;
+    /// 0.8.56 PC1 added `pdf_seiten` to `frei` and `lernstunde` (134 tokens).
+    /// Combined measured value after merging D2a + PC1: 18 957 tokens.
+    const GRENZE_BRETT: usize = 18_958;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.

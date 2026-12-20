@@ -5195,6 +5195,95 @@ fn without_pdf_stage_blocks_zeige_pdf_and_qp1_but_keeps_other_stage_tools_and_si
 }
 
 #[test]
+fn pdf_seiten_works_in_tutor_kasten_and_drops_zeige_pdf_hints_without_stage() {
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::write(
+        drive.path().join("skript.pdf"),
+        lern_core::testvault::pdf("Skript", 3),
+    )
+    .unwrap();
+    let vid = lern_core::dateien::einrichten(w.vault(), drive.path())
+        .unwrap()
+        .id;
+    lern_core::dateien::einlesen(w.vault(), vid).unwrap();
+    lern_core::pdftext::ablegen(
+        w.vault(),
+        "skript.pdf",
+        &[
+            lern_core::quelltext::SeitenText {
+                seite: 1,
+                text: "Definition 1.1: Feld".into(),
+            },
+            lern_core::quelltext::SeitenText {
+                seite: 3,
+                text: "   ".into(),
+            },
+        ],
+    )
+    .unwrap();
+
+    // `pdf_seiten` is reachable on the board (`frei` + `lernstunde`), not only on the bridge.
+    let lage_skills = skills::fuer_lage(skills::Lage {
+        ansicht: "tutor",
+        uebung: false,
+    });
+    let mut k = kasten(&w, &lage_skills);
+    assert!(
+        k.werkzeuge().iter().any(|t| t.name == "pdf_seiten"),
+        "pdf_seiten missing from board tutor tools"
+    );
+    assert!(
+        kasten(&w, FREI)
+            .werkzeuge()
+            .iter()
+            .any(|t| t.name == "pdf_seiten"),
+        "pdf_seiten missing from FREI tutor tools"
+    );
+
+    let ok = rufe(
+        &mut k,
+        "pdf_seiten",
+        json!({"quelle": "skript.pdf", "von": 1, "bis": 2}),
+    );
+    assert!(!ok.fehler, "{}", ok.text);
+    assert_eq!(
+        parse(&ok.text)["text_seiten"][0]["text"],
+        "Definition 1.1: Feld"
+    );
+
+    // Without PDF stage, neither text pages nor empty (scan) pages mention `zeige_pdf`.
+    let mut ohne = kasten(&w, &lage_skills).ohne_pdf_buehne();
+    let mit_text = rufe(
+        &mut ohne,
+        "pdf_seiten",
+        json!({"quelle": "skript.pdf", "von": 1, "bis": 1}),
+    );
+    assert!(!mit_text.fehler, "{}", mit_text.text);
+    let h_text = parse(&mit_text.text)["hinweis"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(!h_text.contains("zeige_pdf"), "{h_text}");
+    assert!(h_text.contains("Nur still gelesen"), "{h_text}");
+    assert!(!h_text.contains("Nur gelesen."), "{h_text}");
+
+    let ohne_text = rufe(
+        &mut ohne,
+        "pdf_seiten",
+        json!({"quelle": "skript.pdf", "von": 2, "bis": 3}),
+    );
+    assert!(!ohne_text.fehler, "{}", ohne_text.text);
+    let j_leer = parse(&ohne_text.text);
+    assert!(j_leer["text_seiten"].as_array().unwrap().is_empty());
+    let h_leer = j_leer["hinweis"].as_str().unwrap_or_default();
+    assert!(!h_leer.contains("zeige_pdf"), "{h_leer}");
+    assert!(h_leer.contains("keine Textebene"), "{h_leer}");
+    assert!(buehne::befehle_nach(w.vault(), None).unwrap().is_empty());
+}
+
+#[test]
 fn boards_do_not_crowd_out_visible_hits_in_tutor_search() {
     let (d, w) = beispiel();
     for _ in 0..35 {

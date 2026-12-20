@@ -251,6 +251,9 @@ pub struct MatheKontext {
     pub symbole: BTreeMap<String, SymbolBedeutung>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub operatoren: BTreeMap<String, String>,
+    /// Compact notation deviations of the main script vs. standard physics notation (PC1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notations_delta: Vec<String>,
 }
 
 impl MatheKontext {
@@ -328,6 +331,7 @@ impl MatheKontext {
             einheitensystem: Einheitensystem::Si,
             symbole,
             operatoren,
+            notations_delta: Vec::new(),
         }
     }
 

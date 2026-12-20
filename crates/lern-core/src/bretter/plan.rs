@@ -3972,7 +3972,7 @@ fn gelegt(vault: &Vault, brett: &str) -> Result<Vec<(DateTime<FixedOffset>, Stri
 
 pub mod ab;
 pub mod gang;
-mod gliederung;
+pub(crate) mod gliederung;
 pub mod gliederung_modell;
 mod seiten;
 mod weg;

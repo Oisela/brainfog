@@ -56,6 +56,19 @@ fn schema_datei_lesen() -> Value {
     })
 }
 
+fn schema_pdf_seiten() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "quelle": {"type": "string", "description": "PDF-Quelle wie aus `suche`"},
+            "von": {"type": "integer", "minimum": 1, "description": "ab Seite (>= 1)"},
+            "bis": {"type": "integer", "minimum": 1, "description": "bis Seite (>= von)"},
+            "eskalation": {"type": "boolean", "description": "true: >10 Seiten (40er-Teile)"},
+        },
+        "required": ["quelle", "von", "bis"],
+    })
+}
+
 fn schema_lernstand() -> Value {
     json!({
         "type": "object",
@@ -246,6 +259,12 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Lesen,
         beschreibung: "Liest eine seiner Dateien über die `kennung`: Textdateien ganz, ein PDF seitenweise aus dem gelesenen Text.",
         schema: schema_datei_lesen,
+    },
+    Werkzeug {
+        name: "pdf_seiten",
+        klasse: Klasse::Lesen,
+        beschreibung: "Lädt gezielt die PDF-Seiten `von`–`bis` (frisch geprüft). Ohne `eskalation` max. 10; mit `eskalation: true` größere Bereiche in 40er-Abschnitten (`weiter_ab_seite`).",
+        schema: schema_pdf_seiten,
     },
     Werkzeug {
         name: "lernstand",

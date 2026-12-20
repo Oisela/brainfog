@@ -309,6 +309,69 @@ impl Werkzeuge {
         }))
     }
 
+    /// Targeted, stamp-validated page-range load (`pdf_seiten`) with explicit escalation for
+    /// larger or whole-PDF requests. Delegates all rules and bounds to `lern_core::pdftext`.
+    pub fn pdf_seiten(
+        &self,
+        quelle: &str,
+        von: u32,
+        bis: u32,
+        eskalation: Option<bool>,
+        zeige_pdf: bool,
+    ) -> ToolResult {
+        let quelle = quelle.trim();
+        let nicht = || {
+            format!(
+                "Fehler: PDF „{quelle}“ wurde nicht gefunden oder kann nicht gelesen werden. {}",
+                pdf::nicht_gefunden_hinweis(&self.vault)
+            )
+        };
+        let abruf =
+            pdftext::bereich_lesen(&self.vault, quelle, von, bis, eskalation.unwrap_or(false))
+                .map_err(fehler("PDF"))?
+                .ok_or_else(nicht)?;
+        let mut hinweis = match (abruf.seiten.is_empty(), zeige_pdf) {
+            (true, true) => format!(
+                "In den Seiten {}–{} liegt keine Textebene (Scan oder Handschrift). `zeige_pdf` öffnet es trotzdem.",
+                abruf.von, abruf.bis
+            ),
+            (true, false) => format!(
+                "In den Seiten {}–{} liegt keine Textebene (Scan oder Handschrift).",
+                abruf.von, abruf.bis
+            ),
+            (false, true) => {
+                "Nur gelesen. `zeige_pdf` mit `quelle` und `seite` öffnet die Stelle in der App."
+                    .into()
+            }
+            (false, false) => "Nur still gelesen (kein automatischer Bühnenwechsel).".into(),
+        };
+        if abruf.bis_begrenzt {
+            hinweis.push_str(&format!(
+                " Bereich auf das PDF-Ende begrenzt ({} Seiten).",
+                abruf.kopf.seiten
+            ));
+        }
+        if let Some(weiter) = abruf.weiter_ab_seite {
+            hinweis.push_str(&format!(
+                " Teilantwort abgeschnitten; weiter ab Seite {weiter} mit `eskalation: true`."
+            ));
+        }
+        pretty(&json!({
+            "quelle": abruf.kopf.quelle,
+            "titel": abruf.kopf.titel,
+            "seiten_gesamt": abruf.kopf.seiten,
+            "von": abruf.von,
+            "bis": abruf.bis,
+            "eskaliert": abruf.eskaliert,
+            "abgeschnitten": abruf.abgeschnitten,
+            "weiter_ab_seite": abruf.weiter_ab_seite,
+            "bis_begrenzt": abruf.bis_begrenzt,
+            "aus_cache": abruf.aus_cache,
+            "text_seiten": abruf.seiten,
+            "hinweis": hinweis,
+        }))
+    }
+
     pub fn lies(&self, id: Option<&str>, pfad: Option<&str>) -> ToolResult {
         let id = id.map(str::trim).filter(|s| !s.is_empty());
         let pfad = pfad.map(str::trim).filter(|s| !s.is_empty());
@@ -915,5 +978,107 @@ mod tests {
         assert!(out["git"]["geaendert"].as_u64().unwrap() > 0);
         // no remote branch: unknown, not zero
         assert!(out["git"]["voraus"].is_null());
+    }
+
+    #[test]
+    fn pdf_seiten_loads_targeted_ranges_validates_and_escalates() {
+        let (_d, w) = setup();
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        let pdf_pfad = drive.path().join("Optik/Skript.pdf");
+        fs::write(&pdf_pfad, lern_core::testvault::pdf("Skript", 45)).unwrap();
+        pdf::ordner_hinzufuegen(&w.vault, drive.path()).unwrap();
+
+        let seiten: Vec<quelltext::SeitenText> = (1..=45)
+            .map(|n| quelltext::SeitenText {
+                seite: n,
+                text: format!("Inhalt Seite {n}"),
+            })
+            .collect();
+        pdftext::ablegen(&w.vault, "Optik/Skript.pdf", &seiten).unwrap();
+
+        // Exact range without escalation.
+        let r = parse(&w.pdf_seiten("Optik/Skript.pdf", 3, 5, None, true).unwrap());
+        assert_eq!(r["von"], 3);
+        assert_eq!(r["bis"], 5);
+        assert_eq!(r["eskaliert"], false);
+        assert_eq!(r["abgeschnitten"], false);
+        let seiten_nr: Vec<u64> = r["text_seiten"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["seite"].as_u64().unwrap())
+            .collect();
+        assert_eq!(seiten_nr, [3, 4, 5]);
+
+        // Validation errors.
+        assert!(w.pdf_seiten("Optik/Skript.pdf", 0, 2, None, true).is_err());
+        assert!(w.pdf_seiten("Optik/Skript.pdf", 5, 3, None, true).is_err());
+        let zu_viel = w
+            .pdf_seiten("Optik/Skript.pdf", 1, 15, None, true)
+            .unwrap_err();
+        assert!(zu_viel.contains("eskalation"), "{zu_viel}");
+        assert!(w
+            .pdf_seiten("Optik/Skript.pdf", 50, 52, None, true)
+            .is_err());
+
+        // Escalation allows >10 pages and paginates whole-PDF requests.
+        let esk = parse(
+            &w.pdf_seiten("Optik/Skript.pdf", 1, 15, Some(true), true)
+                .unwrap(),
+        );
+        assert_eq!(esk["eskaliert"], true);
+        assert_eq!(esk["abgeschnitten"], false);
+        assert_eq!(esk["text_seiten"].as_array().unwrap().len(), 15);
+
+        let ganz = parse(
+            &w.pdf_seiten("Optik/Skript.pdf", 1, 45, Some(true), true)
+                .unwrap(),
+        );
+        assert_eq!(ganz["abgeschnitten"], true);
+        assert_eq!(
+            ganz["weiter_ab_seite"],
+            pdftext::ESKALATION_BEREICH_SEITEN + 1
+        );
+
+        // `bis` beyond PDF end is clamped with a hint.
+        let gekappt = parse(
+            &w.pdf_seiten("Optik/Skript.pdf", 44, 52, None, true)
+                .unwrap(),
+        );
+        assert_eq!(gekappt["bis"], 45);
+        assert!(gekappt["hinweis"].as_str().unwrap().contains("45"));
+
+        // Stale cache is bypassed (never returns old cached text).
+        let mut bytes = fs::read(&pdf_pfad).unwrap();
+        bytes.extend_from_slice(b"\n% neu\n");
+        fs::write(&pdf_pfad, bytes).unwrap();
+        let frisch = parse(&w.pdf_seiten("Optik/Skript.pdf", 1, 2, None, true).unwrap());
+        assert!(
+            !frisch["text_seiten"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Inhalt Seite 1"),
+            "{frisch}"
+        );
+
+        // Held-back exam is refused.
+        use crate::testhilfe::{schreibe, FACH, FACH_ORDNER};
+        schreibe(
+            w.vault.root(),
+            &format!("{FACH_ORDNER}/fach.md"),
+            &format!("---\nid: {FACH}\ntyp: fach\nschema: 1\ntitel: Optik\n---\n"),
+        );
+        schreibe(
+            w.vault.root(),
+            &format!("{FACH_ORDNER}/pruefungen/01M61H2E0000000000000000P9-wise.md"),
+            &format!(
+                "---\nid: 01M61H2E0000000000000000P9\ntyp: pruefung\nschema: 1\ntitel: WiSe\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nlink: Skript.pdf\nteilaufgaben: []\n---\n"
+            ),
+        );
+        assert!(w
+            .pdf_seiten("Optik/Skript.pdf", 1, 2, None, true)
+            .unwrap_err()
+            .contains("bleibt verdeckt"));
     }
 }
