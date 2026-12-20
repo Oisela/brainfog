@@ -6,9 +6,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{review_von, FORM_EINTIPPEN};
+use crate::error::Result;
 use crate::fsrs::{AGAIN, EASY, GOOD, HARD};
 use crate::log::Event;
-use crate::probepruefung;
+use crate::objekte::{self, Typ};
+use crate::zuruecksetzen::{self, Sicht};
+use crate::{altpruefung, probepruefung, Vault};
 
 /// Weighted fulfillment share required for [`GOOD`].
 pub const SCHWELLE_GUT: f64 = 0.75;
@@ -111,6 +114,8 @@ pub fn pruefpunkte_aus_text(text: &str) -> Vec<Rueckseitenpunkt> {
 /// Classification of self-grading vs. mock-exam accuracy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "KalibrierungEinordnung.ts"))]
 pub enum KalibrierungEinordnung {
     Ueberschaetzt,
     Passend,
@@ -120,6 +125,8 @@ pub enum KalibrierungEinordnung {
 
 /// Comparison of historical card self-grading against completed mock-exam scores.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "KalibrierungsSpiegel.ts"))]
 pub struct KalibrierungsSpiegel {
     pub selbst_quote: f64,
     pub pruefung_quote: f64,
@@ -198,6 +205,33 @@ pub fn kalibrierung_spiegel(
         pruefungen: anzahl_pruefungen,
         einordnung,
     }
+}
+
+/// Computes the calibration mirror for a vault from `reviews/`, `sitzungen/`, and mock exams.
+///
+/// Uses [`Sicht::Lernstand`] for both logs so a progress reset stays consistent across cards and
+/// mock exams. Unreadable exam folders are skipped, matching `gehirn::lernstand`.
+pub fn kalibrierung_im_vault(vault: &Vault) -> Result<KalibrierungsSpiegel> {
+    let reviews = super::reviews(vault)?;
+    let sitzungen = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Lernstand)?;
+    let proben = probepruefung::probe_ids(&sitzungen.events);
+    if proben.is_empty() {
+        return Ok(kalibrierung_spiegel(&reviews.events, &[]));
+    }
+    let mut pruefungen = Vec::new();
+    for f in objekte::list(vault, Typ::Fach)?.0 {
+        if let Some((p, _)) = f.path.parent().and_then(|o| altpruefung::lade_fach(o).ok()) {
+            pruefungen.extend(p);
+        }
+    }
+    let auswertungen: Vec<probepruefung::Auswertung> = proben
+        .into_iter()
+        .filter_map(|(probe, pruefung, _)| {
+            let p = pruefungen.iter().find(|p| p.id == pruefung)?;
+            probepruefung::auswerten(&sitzungen.events, probe, p).ok()
+        })
+        .collect();
+    Ok(kalibrierung_spiegel(&reviews.events, &auswertungen))
 }
 
 #[cfg(test)]
@@ -541,5 +575,87 @@ Normaler Absatz danach.";
         assert_eq!(spiegel.reviews, 5);
         assert!((spiegel.selbst_quote - 0.6).abs() < 1e-9);
         assert_eq!(spiegel.einordnung, KalibrierungEinordnung::Passend);
+    }
+
+    #[test]
+    fn kalibrierung_im_vault_leerer_vault_ist_zu_wenig_daten() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let spiegel = kalibrierung_im_vault(&vault).unwrap();
+        assert_eq!(spiegel.einordnung, KalibrierungEinordnung::ZuWenigDaten);
+        assert_eq!(spiegel.reviews, 0);
+        assert_eq!(spiegel.pruefungen, 0);
+        assert!((spiegel.selbst_quote - 0.0).abs() < 1e-9);
+        assert!((spiegel.pruefung_quote - 0.0).abs() < 1e-9);
+        assert!((spiegel.abweichung - 0.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn kalibrierung_im_vault_vergleicht_reviews_mit_abgegebener_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let fach = objekte::create(&vault, Typ::Fach, "Mechanik", None).unwrap();
+        let pruefungen_dir = fach.path.parent().unwrap().join("pruefungen");
+        std::fs::create_dir_all(&pruefungen_dir).unwrap();
+
+        let schreibe_pruefung = |name: &str| {
+            let id = Id::new();
+            let text = format!(
+                "---\nid: {id}\ntyp: pruefung\nschema: 1\ntitel: {name}\nart: pruefung\ndatum: 2026-06-01\nteilaufgaben:\n  - {{nr: '1', punkte: 10}}\n---\n"
+            );
+            std::fs::write(pruefungen_dir.join(format!("{name}.md")), text).unwrap();
+            altpruefung::lade_fach(fach.path.parent().unwrap())
+                .unwrap()
+                .0
+                .into_iter()
+                .find(|p| p.id == id)
+                .unwrap()
+        };
+
+        let abgegeben = schreibe_pruefung("abgegeben");
+        let offen = schreibe_pruefung("offen");
+
+        let probe_fertig = probepruefung::starte(&vault, &abgegeben, Some(60)).unwrap();
+        probepruefung::gib_ab(&vault, probe_fertig).unwrap();
+        probepruefung::korrigiere(&vault, probe_fertig, &abgegeben, "1", 5.0, None, None).unwrap();
+
+        // An unhanded-in mock exam must be ignored.
+        let _probe_offen = probepruefung::starte(&vault, &offen, Some(60)).unwrap();
+
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-11-01T10:00:00+01:00").unwrap();
+        for i in 0..5 {
+            super::super::anhaengen(
+                &vault,
+                jetzt,
+                serde_json::json!({
+                    "art": "review",
+                    "karte": format!("k{i}"),
+                    "note": GOOD,
+                }),
+            )
+            .unwrap();
+        }
+        // MC review must be excluded from self-grading calibration.
+        super::super::anhaengen(
+            &vault,
+            jetzt,
+            serde_json::json!({
+                "art": "review",
+                "karte": "mc1",
+                "note": AGAIN,
+                "gewaehlt": [0],
+                "richtig": false,
+            }),
+        )
+        .unwrap();
+
+        let spiegel = kalibrierung_im_vault(&vault).unwrap();
+        assert_eq!(spiegel.reviews, 5);
+        assert_eq!(spiegel.pruefungen, 1);
+        assert!((spiegel.selbst_quote - 1.0).abs() < 1e-9);
+        assert!((spiegel.pruefung_quote - 0.5).abs() < 1e-9);
+        assert!((spiegel.abweichung - 0.5).abs() < 1e-9);
+        assert_eq!(spiegel.einordnung, KalibrierungEinordnung::Ueberschaetzt);
     }
 }

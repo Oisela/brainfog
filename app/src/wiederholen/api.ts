@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BildVerdeckung } from "../../../typen/BildVerdeckung";
 import type { Getippt } from "../../../typen/Getippt";
+import type { KalibrierungEinordnung } from "../../../typen/KalibrierungEinordnung";
+import type { KalibrierungsSpiegel } from "../../../typen/KalibrierungsSpiegel";
 import type { Karte } from "../../../typen/Karte";
 import type { KarteGespeichert } from "../../../typen/KarteGespeichert";
 import type { KartenEntwurf } from "../../../typen/KartenEntwurf";
@@ -15,6 +17,8 @@ import type { Wiederholen } from "../../../typen/Wiederholen";
 export type {
   BildVerdeckung,
   Getippt,
+  KalibrierungEinordnung,
+  KalibrierungsSpiegel,
   Karte,
   KarteGespeichert,
   KartenEntwurf,
@@ -60,6 +64,8 @@ export interface WiederholenApi {
     stand: string,
     bildVerdeckung: BildVerdeckung | null,
   ): Promise<KarteGespeichert>;
+  /** Calibration mirror: self-graded cards vs. completed mock-exam scores (`FL5A`). */
+  kalibrierung?(): Promise<KalibrierungsSpiegel>;
 }
 
 /** All cards of a subject, locked ones too. Reading them frees nothing. */
@@ -90,4 +96,5 @@ export const tauriWiederholenApi: WiederholenApi = {
   speichern: (karte, stand, felder) => invoke<KarteGespeichert>("karte_speichern", { karte, stand, felder }),
   bildVerdeckungSpeichern: (karte, stand, bildVerdeckung) =>
     invoke<KarteGespeichert>("karte_bild_verdeckung_speichern", { karte, stand, bildVerdeckung }),
+  kalibrierung: () => invoke<KalibrierungsSpiegel>("karten_kalibrierung"),
 };
