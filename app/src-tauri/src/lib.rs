@@ -67,6 +67,7 @@ mod schreiben_auftrag;
 mod geraete;
 #[cfg(feature = "sprache")]
 mod lautsprecher;
+mod lesespur;
 mod live;
 mod liveblick;
 #[cfg(feature = "sprache")]
@@ -2535,6 +2536,8 @@ pub fn run() {
             live::stimme_pause,
             live::stimme_vorbereiten,
             live::stimme_vorladen,
+            lesespur::geschaetzte_dauer_ms,
+            lesespur::lesespur_berechnen,
             live::stimmen_liste,
             meine_feedbacks::feedback_liste,
             meine_feedbacks::feedback_bilder_sync_an,
