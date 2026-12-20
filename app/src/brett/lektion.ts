@@ -11,6 +11,7 @@ import type { ErklaerDrehbuchSchritt } from "../../../typen/ErklaerDrehbuchSchri
 import type { ErklaerVorbereitung } from "../../../typen/ErklaerVorbereitung";
 import { gezeigtesBrett } from "../buehne/zustand";
 import { offeneDatei, type FreiErgebnis, type FreiKontext } from "../tutor/frei/api";
+import { mitUebungLiveBlick } from "../liveblick/uebungBruecke";
 import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { strukturBus, strukturKontextText } from "../tutor/strukturBus";
@@ -586,7 +587,7 @@ export function abonniereDran(l: () => void): () => void {
 export function kontext(brett: string): FreiKontext {
   const sicht = gezeigtesBrett();
   const struktur = strukturKontextText(strukturBus.stand());
-  return {
+  return mitUebungLiveBlick({
     ansicht: "tutor",
     fach: null,
     blatt: null,
@@ -596,7 +597,7 @@ export function kontext(brett: string): FreiKontext {
     tafel_offen: hansKachelBus.standFuer("tutor").offen,
     vorlesen_an: leiste.zustand().vorlesen || liveModus.zustand().an,
     ...(struktur ? { struktur } : {}),
-  };
+  });
 }
 
 // ---- Playing a prepared lesson (0.8.9, H5) ----

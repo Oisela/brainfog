@@ -30,6 +30,7 @@ import {
   ladeLiveBlickEinstellungen,
   type LiveBlickNachricht,
 } from "./einstellungen";
+import { uebungLiveBlick } from "./uebungBruecke";
 
 export interface LiveBlickApi {
   quellen: typeof liveblickQuellen;
@@ -225,8 +226,31 @@ export function LiveBlickAnschluss({
     setVorschauBase64(null);
     setHinweisAntwort(null);
     setInlineBlatt(false);
+    if (!eigenesFenster) uebungLiveBlick.leere();
     onQuelleWechselRef.current?.(null);
-  }, [loescheStabilTimer]);
+  }, [eigenesFenster, loescheStabilTimer]);
+
+  // Register the main-window Live-Blick host so a running exercise can open or refocus it in one click.
+  useEffect(() => {
+    if (eigenesFenster) return;
+    return uebungLiveBlick.registriereHost(() => {
+      if (quelleRef.current !== null) {
+        uebungLiveBlick.bindeQuelle(quelleRef.current);
+        onQuelleWechselRef.current?.(quelleRef.current);
+      } else {
+        onWahlOeffnenRef.current();
+      }
+    });
+  }, [eigenesFenster]);
+
+  const warWahlOffenRef = useRef(wahlOffen);
+  useEffect(() => {
+    const warOffen = warWahlOffenRef.current;
+    warWahlOffenRef.current = wahlOffen;
+    if (!eigenesFenster && warOffen && !wahlOffen && quelleRef.current === null) {
+      uebungLiveBlick.verwerfeVorgemerkt();
+    }
+  }, [eigenesFenster, wahlOffen]);
 
   // Inside the detached strip window, restore the active backend session on mount.
   useEffect(() => {
@@ -262,6 +286,10 @@ export function LiveBlickAnschluss({
         setQuelle(msg.stand.quelle);
         setStatus(msg.stand.status);
         setPausiert(msg.stand.pausiert);
+        if (!eigenesFenster) {
+          if (msg.stand.quelle !== null) uebungLiveBlick.bindeQuelle(msg.stand.quelle);
+          else uebungLiveBlick.leere();
+        }
         if (msg.stand.quelle !== vorher) {
           onQuelleWechselRef.current?.(msg.stand.quelle, true);
         }
@@ -539,13 +567,15 @@ export function LiveBlickAnschluss({
       zurueckGesendetRef.current = false;
       loescheStabilTimer();
       autoGerufenRef.current = false;
-      setQuelle(stand.quelle ?? q);
+      const aktiveQuelle = stand.quelle ?? q;
+      setQuelle(aktiveQuelle);
       setStatus(stand.status);
       setPausiert(stand.pausiert);
       setVorschauBase64(null);
       setHinweisAntwort(null);
       setInlineBlatt(false);
-      onQuelleWechselRef.current?.(stand.quelle ?? q);
+      if (!eigenesFenster) uebungLiveBlick.bindeQuelle(aktiveQuelle);
+      onQuelleWechselRef.current?.(aktiveQuelle);
       if (eigenesFenster) {
         kanalRef.current?.postMessage({ art: "status", stand } satisfies LiveBlickNachricht);
       }

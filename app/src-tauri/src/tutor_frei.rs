@@ -90,6 +90,16 @@ pub struct OffeneKarte {
     pub aufgedeckt: bool,
 }
 
+/// Active exercise bound to a running Live-Blick session (0.9, SW1889).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct UebungLiveBlickKontext {
+    pub brett: String,
+    pub aufgabe: Option<String>,
+    pub titel: Option<String>,
+    pub quelle: Option<crate::liveblick::Quelle>,
+}
+
 /// What the panel knows about where the learner is. Comes from the window, so it is read like
 /// anything from outside: IDs are looked up, and only a plain word stays of the view.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -117,6 +127,8 @@ pub struct FreiKontext {
     pub vorlesen_an: Option<bool>,
     /// Active flashcard in "Wiederholen".
     pub karte: Option<OffeneKarte>,
+    /// Active exercise bound to a running Live-Blick session (0.9, SW1889).
+    pub uebung_liveblick: Option<UebungLiveBlickKontext>,
     /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
     #[serde(skip)]
     pub modell: Option<verbindungen::LektionModell>,
@@ -1103,6 +1115,46 @@ fn kontext_text_mit(
             "Vorlesen (Sprach-/Live-Modus): {}\n",
             if an { "an" } else { "aus" }
         ));
+    }
+    if ansicht == "tutor" {
+        if let Some(ul) = &k.uebung_liveblick {
+            if let Some(quelle) = ul.quelle {
+                if k.brett.as_ref().is_none_or(|b| b.id == ul.brett) {
+                    if let Ok(kopf) = bretter::fuer_tutor(vault, &ul.brett) {
+                        let quelle_name = match quelle {
+                            crate::liveblick::Quelle::Blatt => "Schreibblatt",
+                            crate::liveblick::Quelle::Boox => "Boox-Ordner",
+                            crate::liveblick::Quelle::Fenster => "App-Fenster",
+                            crate::liveblick::Quelle::Bereich => "Bildschirm-Ausschnitt",
+                        };
+                        let aufgabe = ul
+                            .aufgabe
+                            .as_deref()
+                            .map(|s| sauber_karte(s, 40))
+                            .unwrap_or_default();
+                        let titel = ul
+                            .titel
+                            .as_deref()
+                            .map(|s| sauber_karte(s, MAX_STIFT_ORT))
+                            .unwrap_or_default();
+                        let mut teile = vec![
+                            format!("Quelle: {quelle_name}"),
+                            format!("Brett: {}", kopf.id),
+                        ];
+                        match (aufgabe.is_empty(), titel.is_empty()) {
+                            (false, false) => teile.push(format!("Aufgabe: {aufgabe} – {titel}")),
+                            (false, true) => teile.push(format!("Aufgabe: {aufgabe}")),
+                            (true, false) => teile.push(format!("Aufgabe: {titel}")),
+                            (true, true) => {}
+                        }
+                        t.push_str(&format!(
+                            "Stift-Übungsmodus (Live-Blick): aktiv ({})\n",
+                            teile.join(", ")
+                        ));
+                    }
+                }
+            }
+        }
     }
     if ansicht == "wiederholen" {
         if let Some(karte) = &k.karte {
@@ -3421,6 +3473,7 @@ mod tests {
             tafel_offen: None,
             vorlesen_an: None,
             karte: None,
+            uebung_liveblick: None,
             modell: None,
         };
         let t = kontext_text(&v, &k);
@@ -4921,6 +4974,139 @@ mod tests {
             aus.contains("Vorlesen (Sprach-/Live-Modus): aus\n"),
             "{aus}"
         );
+    }
+
+    #[test]
+    fn kontext_text_includes_sanitized_uebung_liveblick_only_when_active_and_matching() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let kopf = bretter::anlegen(&vault, "Blatt 3", None, None, None).unwrap();
+        let anderes = bretter::anlegen(&vault, "Anderes Brett", None, None, None).unwrap();
+
+        // Backwards compatible: absent field emits nothing.
+        let ohne = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                brett: Some(BrettSicht {
+                    id: kopf.id.clone(),
+                    schritt: None,
+                    schritte: 0,
+                    kisten: Default::default(),
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(!ohne.contains("Stift-Übungsmodus"), "{ohne}");
+
+        // Active Schreibblatt session on matching readable board emits sanitized line.
+        let aktiv = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                brett: Some(BrettSicht {
+                    id: kopf.id.clone(),
+                    schritt: None,
+                    schritte: 0,
+                    kisten: Default::default(),
+                }),
+                uebung_liveblick: Some(UebungLiveBlickKontext {
+                    brett: kopf.id.clone(),
+                    aufgabe: Some("2\n\x07".into()),
+                    titel: Some("Aufgabe 2: Reflexionsgrad\t".into()),
+                    quelle: Some(crate::liveblick::Quelle::Blatt),
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(
+            aktiv.contains(&format!(
+                "Stift-Übungsmodus (Live-Blick): aktiv (Quelle: Schreibblatt, Brett: {}, Aufgabe: 2 – Aufgabe 2: Reflexionsgrad)\n",
+                kopf.id
+            )),
+            "{aktiv}"
+        );
+        assert!(!aktiv.contains('\x07'));
+
+        // Missing source, wrong view, mismatched board, or unreadable board omit the line.
+        let ohne_quelle = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                uebung_liveblick: Some(UebungLiveBlickKontext {
+                    brett: kopf.id.clone(),
+                    aufgabe: Some("2".into()),
+                    titel: None,
+                    quelle: None,
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(!ohne_quelle.contains("Stift-Übungsmodus"), "{ohne_quelle}");
+
+        let falsche_ansicht = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "dateien".into(),
+                uebung_liveblick: Some(UebungLiveBlickKontext {
+                    brett: kopf.id.clone(),
+                    aufgabe: Some("2".into()),
+                    titel: None,
+                    quelle: Some(crate::liveblick::Quelle::Boox),
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(
+            !falsche_ansicht.contains("Stift-Übungsmodus"),
+            "{falsche_ansicht}"
+        );
+
+        let falsches_brett = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                brett: Some(BrettSicht {
+                    id: anderes.id,
+                    schritt: None,
+                    schritte: 0,
+                    kisten: Default::default(),
+                }),
+                uebung_liveblick: Some(UebungLiveBlickKontext {
+                    brett: kopf.id,
+                    aufgabe: Some("2".into()),
+                    titel: None,
+                    quelle: Some(crate::liveblick::Quelle::Boox),
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(
+            !falsches_brett.contains("Stift-Übungsmodus"),
+            "{falsches_brett}"
+        );
+
+        let unbekanntes_brett = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                uebung_liveblick: Some(UebungLiveBlickKontext {
+                    brett: "nicht-vorhanden".into(),
+                    aufgabe: Some("2".into()),
+                    titel: None,
+                    quelle: Some(crate::liveblick::Quelle::Boox),
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(
+            !unbekanntes_brett.contains("Stift-Übungsmodus"),
+            "{unbekanntes_brett}"
+        );
+
+        // Partial JSON without `uebung_liveblick` still deserializes cleanly.
+        let parsed: FreiKontext = serde_json::from_str(r#"{"ansicht":"tutor"}"#).unwrap();
+        assert_eq!(parsed.uebung_liveblick, None);
     }
 
     #[test]
