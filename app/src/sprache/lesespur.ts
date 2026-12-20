@@ -23,8 +23,12 @@ export interface ProviderMarke {
 /** Refresh interval for the estimated playback clock when no live audio position is reported. */
 export const LESESPUR_TICK_MS = 50;
 
-/** Emitted by `app/src-tauri/src/live.rs` when the first audio samples of a sentence reach the speaker. */
+/** Emitted by `app/src-tauri/src/live.rs` with the queued delay (ms) until the sentence becomes audible. */
 export const STIMME_TON_EREIGNIS = "stimme-ton";
+
+function leseVerzugMs(payload: unknown): number {
+  return typeof payload === "number" && Number.isFinite(payload) && payload > 0 ? payload : 0;
+}
 
 /** Thin wrapper over `lern_core::lesespur::geschaetzte_dauer_ms`. */
 export function geschaetzteDauerMs(text: string, tempo = 1): Promise<number> {
@@ -109,6 +113,8 @@ export function useLesespur(
   const elapsedRef = useRef(0);
   const runStartRef = useRef<number | null>(null);
   const startedRef = useRef(false);
+  const pauseStartRef = useRef<number | null>(null);
+  const verzoegertRef = useRef(0);
   const aktivRef = useRef(aktiv);
   aktivRef.current = aktiv;
   // shortcut: estimated clock after stimme-ton (tempo applies per sentence); switch to live audio posMs when streamed.
@@ -118,9 +124,10 @@ export function useLesespur(
   useEffect(() => {
     let abgebrochen = false;
     let unlisten: (() => void) | undefined;
-    void listen(STIMME_TON_EREIGNIS, () => {
+    void listen<number | undefined>(STIMME_TON_EREIGNIS, (ev) => {
       if (!aktivRef.current) return;
-      setTonStart((prev) => (prev === null ? Date.now() : prev));
+      const verzug = leseVerzugMs(ev.payload);
+      setTonStart((prev) => (prev === null ? Date.now() + verzug : prev));
     })
       .then((fn) => {
         if (abgebrochen) fn();
@@ -138,6 +145,8 @@ export function useLesespur(
       elapsedRef.current = 0;
       runStartRef.current = null;
       startedRef.current = false;
+      pauseStartRef.current = null;
+      verzoegertRef.current = 0;
       setTonStart(null);
       setSpur(LEERE_SPUR);
       setPosMs(null);
@@ -165,48 +174,75 @@ export function useLesespur(
       elapsedRef.current = 0;
       runStartRef.current = null;
       startedRef.current = false;
+      pauseStartRef.current = null;
+      verzoegertRef.current = 0;
       setTonStart(null);
     };
   }, [text, aktiv]);
 
   useEffect(() => {
     if (!aktiv || spur.text !== text || spur.marken.length === 0 || tonStart === null) return;
-    if (!startedRef.current) {
-      startedRef.current = true;
-      elapsedRef.current = Math.min(spur.dauerMs, Math.max(0, Date.now() - tonStart));
-      setPosMs(elapsedRef.current);
-    }
-    if (pausiert) {
-      if (runStartRef.current !== null) {
-        elapsedRef.current = Math.min(spur.dauerMs, elapsedRef.current + Math.max(0, Date.now() - runStartRef.current));
-        runStartRef.current = null;
-      }
-      setPosMs(elapsedRef.current);
-      return;
-    }
-    if (spur.dauerMs <= 0 || elapsedRef.current >= spur.dauerMs) {
-      setPosMs(spur.dauerMs);
-      return;
-    }
+    let warteId: number | undefined;
+    let id: number | undefined;
 
-    runStartRef.current = Date.now();
-    const id = window.setInterval(() => {
-      if (runStartRef.current === null) return;
-      const next = Math.min(spur.dauerMs, elapsedRef.current + Math.max(0, Date.now() - runStartRef.current));
-      setPosMs(next);
-      if (next >= spur.dauerMs) {
-        elapsedRef.current = spur.dauerMs;
-        runStartRef.current = null;
-        window.clearInterval(id);
+    if (!startedRef.current) {
+      if (pausiert) {
+        if (pauseStartRef.current === null) pauseStartRef.current = Date.now();
+        return;
       }
-    }, LESESPUR_TICK_MS);
+      if (pauseStartRef.current !== null) {
+        verzoegertRef.current += Math.max(0, Date.now() - pauseStartRef.current);
+        pauseStartRef.current = null;
+      }
+    }
+    const effStart = tonStart + verzoegertRef.current;
+
+    const starteUhr = () => {
+      if (!startedRef.current) {
+        startedRef.current = true;
+        elapsedRef.current = Math.min(spur.dauerMs, Math.max(0, Date.now() - effStart));
+        setPosMs(elapsedRef.current);
+      }
+      if (pausiert) {
+        if (runStartRef.current !== null) {
+          elapsedRef.current = Math.min(spur.dauerMs, elapsedRef.current + Math.max(0, Date.now() - runStartRef.current));
+          runStartRef.current = null;
+        }
+        setPosMs(elapsedRef.current);
+        return;
+      }
+      if (spur.dauerMs <= 0 || elapsedRef.current >= spur.dauerMs) {
+        setPosMs(spur.dauerMs);
+        return;
+      }
+
+      runStartRef.current = Date.now();
+      id = window.setInterval(() => {
+        if (runStartRef.current === null) return;
+        const next = Math.min(spur.dauerMs, elapsedRef.current + Math.max(0, Date.now() - runStartRef.current));
+        setPosMs(next);
+        if (next >= spur.dauerMs) {
+          elapsedRef.current = spur.dauerMs;
+          runStartRef.current = null;
+          window.clearInterval(id);
+        }
+      }, LESESPUR_TICK_MS);
+    };
+
+    const warteMs = effStart - Date.now();
+    if (!startedRef.current && warteMs > 0) {
+      warteId = window.setTimeout(starteUhr, warteMs);
+    } else {
+      starteUhr();
+    }
 
     return () => {
+      if (warteId !== undefined) window.clearTimeout(warteId);
+      if (id !== undefined) window.clearInterval(id);
       if (runStartRef.current !== null) {
         elapsedRef.current = Math.min(spur.dauerMs, elapsedRef.current + Math.max(0, Date.now() - runStartRef.current));
         runStartRef.current = null;
       }
-      window.clearInterval(id);
     };
   }, [aktiv, pausiert, spur, text, tonStart]);
 

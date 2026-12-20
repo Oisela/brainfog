@@ -21,7 +21,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   }),
 }));
 
-const emitTon = () => tauriEvents.handlers.get(STIMME_TON_EREIGNIS)?.({ payload: undefined });
+const emitTon = (verzugMs?: number) => tauriEvents.handlers.get(STIMME_TON_EREIGNIS)?.({ payload: verzugMs });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -338,5 +338,81 @@ describe("LesespurZeile", () => {
       await Promise.resolve();
     });
     expect(box.querySelector(".lesespur-wort-aktiv")?.textContent).toBe("Zwei");
+  });
+
+  it("delays highlighting by the queued audio payload from stimme-ton and shifts on pause", async () => {
+    const text = "Erster Satz. Zweiter Satz.";
+    const marken: WortMarke[] = [
+      { text: "Erster", byte_start: 0, byte_ende: 6, satz_idx: 0, start_ms: 0, ende_ms: 250, ist_formel: false },
+      { text: "Satz.", byte_start: 7, byte_ende: 12, satz_idx: 0, start_ms: 250, ende_ms: 500, ist_formel: false },
+      { text: "Zweiter", byte_start: 13, byte_ende: 20, satz_idx: 1, start_ms: 500, ende_ms: 750, ist_formel: false },
+      { text: "Satz.", byte_start: 21, byte_ende: 26, satz_idx: 1, start_ms: 750, ende_ms: 1000, ist_formel: false },
+    ];
+    invokeMock.mockImplementation(async (cmd) => {
+      if (cmd === "geschaetzte_dauer_ms") return 1000;
+      if (cmd === "lesespur_berechnen") return marken;
+      return null;
+    });
+
+    await act(async () => {
+      root.render(<LesespurZeile text={text} aktiv={true} pausiert={false} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      emitTon(700);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(box.querySelector(".lesespur-wort-aktiv")).toBeNull();
+    expect(box.querySelector(".lesespur-satz-aktiv")).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(box.querySelector(".lesespur-wort-aktiv")?.textContent).toBe("Erster");
+    expect(box.querySelector(".lesespur-satz-aktiv")?.textContent).toBe("Erster Satz.");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(box.querySelector(".lesespur-wort-aktiv")?.textContent).toBe("Zweiter");
+
+    // Pause during queued delay shifts start without highlighting early
+    await act(async () => {
+      root.render(<LesespurZeile text={text} aktiv={false} pausiert={false} />);
+    });
+    await act(async () => {
+      root.render(<LesespurZeile text={text} aktiv={true} pausiert={false} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      emitTon(700);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    await act(async () => {
+      root.render(<LesespurZeile text={text} aktiv={true} pausiert={true} />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(box.querySelector(".lesespur-wort-aktiv")).toBeNull();
+
+    await act(async () => {
+      root.render(<LesespurZeile text={text} aktiv={true} pausiert={false} />);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(box.querySelector(".lesespur-wort-aktiv")).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(box.querySelector(".lesespur-wort-aktiv")?.textContent).toBe("Erster");
   });
 });
