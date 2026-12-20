@@ -473,6 +473,10 @@
 .shell:has(> .reiter-links.reiter-zu) .ansicht.heute > :is(.plan, .plan-tutor) {
   padding-left: calc(var(--reiter-klapp-breite) + var(--s2));
 }
+/* Keep the collapsed edge tab clear of Settings/Bau headings on narrow windows in both densities (AT2518). */
+.shell:has(> .reiter-links.reiter-zu) .ansicht.einstellungen {
+  padding-left: max(var(--seite-rand), calc(var(--reiter-klapp-breite) + var(--s2)));
+}
 .shell:has(> .reiter-links:not(.reiter-zu)):has(> .hans-unten.hans-seite.hans-links.hans-spalte-zu) {
   --reiter-klapp-breite: 24px;
 }
