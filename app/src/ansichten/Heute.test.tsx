@@ -109,6 +109,15 @@ vi.mock("../tag/planApi", () => ({
   },
 }));
 
+// P1: both ways in open the same wizard; its own tests cover the steps.
+vi.mock("../plan-wizard/api", () => ({
+  tauriPlanWizardApi: {
+    faecher: async () => [],
+    brain: async () => ({ nutzer_gedaechtnis: { cortex_lernregeln: {}, globale_erfahrungen: [], cortex_erfahrungen: {} } }),
+    plan: async () => ({ tag: "2026-12-11", plan: null, vorschlaege: [], titel: {} }),
+  },
+}));
+
 vi.mock("../wiederholen/api", () => ({
   tauriWiederholenApi: {
     heute: async () => ({
@@ -977,5 +986,17 @@ describe("Home: Lichterkette-Fokus & Prüfungs-Sprungziel (#1754)", () => {
       baumSpy.mockRestore();
       wbSpy.mockRestore();
     }
+  });
+});
+
+describe("Plan-Assistent von Home (0.8.56, P1)", () => {
+  it("opens the guided plan wizard from the header", async () => {
+    basisZustand();
+    await zeige();
+    await act(async () => abschnitt("plan-wizard-oeffnen").click());
+    const dialog = document.querySelector<HTMLElement>("[data-testid='plan-wizard']")!;
+    expect(dialog).toBeTruthy();
+    expect(knopfIn(dialog, "Alles neu planen")).toBeTruthy();
+    expect(knopfIn(dialog, "Bestehenden Stand updaten")).toBeTruthy();
   });
 });

@@ -19,6 +19,7 @@ import { tauriWiederholenApi } from "../wiederholen/api";
 import { BisMorgen, Checkout } from "../tag/Checkout";
 import { Checkin } from "../tag/Checkin";
 import { HomeHeute } from "../tag/Home";
+import { PlanWizardKnopf } from "../plan-wizard/PlanWizard";
 import { PlanSeite } from "../tag/Plan";
 import { schlussSignal } from "../tag/schlussSignal";
 import { useNachVerlauf } from "./nachVerlauf";
@@ -79,6 +80,7 @@ export function Heute() {
   const [fehler, setFehler] = useState<string | null>(null);
   const [heute, setHeute] = useState<HeuteDaten | null>(null);
   const [bereit, setBereit] = useState<Record<string, Bereit>>({});
+  const [planStand, setPlanStand] = useState(0);
   const [karten, setKarten] = useState(0);
   const [vorschlaege, setVorschlaege] = useState(0);
   const [abendOffen, setAbendOffen] = useState(false);
@@ -195,28 +197,28 @@ export function Heute() {
             <h1>{grussText(uhrStunde, sprache)}</h1>
           </div>
           {/* UI3: the evening's buttons stand together on the right, not one adrift in the middle. */}
-          {(zeigeVergessenKnopf || zeigeSchlussKnopf) && (
-            <div className="heute-kopf-knoepfe">
-              {zeigeVergessenKnopf && (
-                <button type="button" className="heute-schluss-knopf" data-testid="vergessenes-holen" onClick={holeVergessenes}>
-                  {t(
-                    `Vergessenes holen (${vergessen} ${vergessen === 1 ? "Thema" : "Themen"})`,
-                    `Refresh forgotten (${vergessen} ${vergessen === 1 ? "topic" : "topics"})`,
-                  )}
-                </button>
-              )}
-              {zeigeSchlussKnopf && (
-                <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" title={t("Schluss für heute", "Done for today")} onClick={() => setAbendOffen(true)}>
-                  <svg className="symbol" viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
-                    <path d="M16 4v2.5M14.75 5.25h2.5" strokeWidth="1.5" />
-                    <circle cx="19.5" cy="8.5" r="0.8" fill="currentColor" stroke="none" />
-                  </svg>
-                  {t("Schluss für heute", "Done for today")}
-                </button>
-              )}
-            </div>
-          )}
+          {/* P1 (0.8.56): the plan wizard, the same one Cortex opens. */}
+          <div className="heute-kopf-knoepfe">
+            <PlanWizardKnopf onUebernommen={() => setPlanStand((n) => n + 1)} />
+            {zeigeVergessenKnopf && (
+              <button type="button" className="heute-schluss-knopf" data-testid="vergessenes-holen" onClick={holeVergessenes}>
+                {t(
+                  `Vergessenes holen (${vergessen} ${vergessen === 1 ? "Thema" : "Themen"})`,
+                  `Refresh forgotten (${vergessen} ${vergessen === 1 ? "topic" : "topics"})`,
+                )}
+              </button>
+            )}
+            {zeigeSchlussKnopf && (
+              <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" title={t("Schluss für heute", "Done for today")} onClick={() => setAbendOffen(true)}>
+                <svg className="symbol" viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z" />
+                  <path d="M16 4v2.5M14.75 5.25h2.5" strokeWidth="1.5" />
+                  <circle cx="19.5" cy="8.5" r="0.8" fill="currentColor" stroke="none" />
+                </svg>
+                {t("Schluss für heute", "Done for today")}
+              </button>
+            )}
+          </div>
         </div>
         <div className="fach-reiter home-reiter" role="tablist" aria-label="Home">
           {(["heute", "monat", "plan"] as const).map((r) => (
@@ -300,11 +302,12 @@ export function Heute() {
     );
   }
 
-  if (reiter === "plan") return seite(<PlanSeite faecher={daten.faecher} fristen={heute?.fristen ?? []} bereit={bereit} />);
+  if (reiter === "plan") return seite(<PlanSeite key={planStand} faecher={daten.faecher} fristen={heute?.fristen ?? []} bereit={bereit} />);
   if (!heute) return seite(<p className="gedaempft">{t("Dein Stand wird gelesen …", "Loading your status …")}</p>);
 
   return seite(
     <HomeHeute
+      key={planStand}
       heute={heute}
       faecher={daten.faecher}
       bereit={bereit}

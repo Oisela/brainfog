@@ -71,6 +71,7 @@ import { CortexThemen } from "../cortex/CortexThemen";
 import { QuellenPriorisierung } from "../cortex/CortexEinstellungen";
 import { blattKapitel } from "../cortex/aufgaben";
 import { CortexUebersicht, type OrdnerCortex } from "../cortex/CortexUebersicht";
+import { PlanWizardKnopf } from "../plan-wizard/PlanWizard";
 import { DATEIEN_GEAENDERT, explorerApi } from "../explorer/api";
 import { lektionFenster } from "../brett/lektion";
 import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
@@ -1472,6 +1473,8 @@ export function Faecher() {
         </h1>
         <div className="faecher-neu">
           {gesamtAnzahl > 0 && cortexWahl()}
+          {/* P1 (0.8.56): the plan wizard, the same one Home opens. */}
+          <PlanWizardKnopf onUebernommen={() => setStand((n) => n + 1)} />
           <button
             type="button"
             data-testid="neue-pruefung"

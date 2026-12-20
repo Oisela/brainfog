@@ -1,0 +1,91 @@
+/* Plan wizard (0.8.56, P1): a wider dialog that still fits 800 px; only tokens. */
+.dialog.plan-wizard {
+  width: min(760px, calc(100vw - 2 * var(--s4)));
+  max-width: min(760px, calc(100vw - 2 * var(--s4)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  scrollbar-gutter: stable;
+}
+.plan-wizard h2 {
+  margin: 0;
+}
+.plan-wizard h3 {
+  margin: 0 0 var(--s2);
+  font-size: var(--t-m);
+  font-weight: 600;
+}
+.plan-wizard-wahl,
+.plan-wizard-zeile,
+.plan-wizard-fuss {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.plan-wizard-wahl p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.plan-wizard-zeile input:not([type]) {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.plan-wizard-fuss {
+  justify-content: flex-end;
+  border-top: 1px solid var(--rule);
+  padding-top: var(--s3);
+}
+.plan-wizard-abschnitte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+.plan-wizard-abschnitte section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+.plan-wizard-profil {
+  margin: 0;
+  max-width: var(--zeile-max);
+  white-space: pre-line;
+}
+.plan-wizard-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.plan-wizard-liste > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.plan-wizard-liste > li:hover {
+  background: var(--faint);
+}
+.plan-wizard-liste > li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-wizard-liste > li > span:nth-last-child(2):not(.chip) {
+  flex: 1 1 10rem;
+}
+.plan-wizard-name {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 10rem;
+}
+.plan-wizard-budget {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.plan-wizard-block {
+  flex-direction: column;
+  align-items: flex-start;
+}
