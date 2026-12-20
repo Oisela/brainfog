@@ -309,6 +309,7 @@ export function SyncEinstellungen() {
       {assistentOffen && (
         <SyncAssistent
           initial={aktuelleAntwort}
+          portal
           onGespeichert={(antwort) => {
             syncV2Store.setzeKonfigAntwort(antwort);
             setLaden({ art: "da", antwort });
@@ -320,6 +321,7 @@ export function SyncEinstellungen() {
       {konflikteOffen && (
         <KonfliktDialog
           konflikte={zustand.konflikte}
+          portal
           onGeloest={(pfad) => syncV2Store.konfliktAlsGeloestEntfernen(pfad)}
           onSchliessen={() => setKonflikteOffen(false)}
         />

@@ -124,14 +124,15 @@ describe("SyncEinstellungen", () => {
     ziel.remove();
   });
 
-  it("shows empty state and opens setup wizard when Sync v2 is off", async () => {
+  it("shows empty state and opens setup wizard portalled to document.body when Sync v2 is off", async () => {
     await act(async () => {
       root.render(<SyncEinstellungen />);
       for (let i = 0; i < 6; i++) await Promise.resolve();
     });
     expect(ziel.textContent).toContain("Noch nicht eingerichtet");
     await act(async () => klickKnopf(ziel, "Sync einrichten"));
-    expect(ziel.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(ziel.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("shows error state with retry button when reading config fails", async () => {

@@ -94,27 +94,63 @@
   flex-wrap: wrap;
   gap: var(--s2);
   align-items: center;
+  min-width: 0;
 }
 
 /* ---- SyncAssistent & KonfliktDialog (inside design/Dialog.tsx) ---- */
 
-.sync-dialog {
+.dialog.sync-dialog {
   width: min(640px, calc(100vw - 2 * var(--s4)));
+  max-width: calc(100vw - 2 * var(--s4));
   display: flex;
   flex-direction: column;
   gap: var(--s4);
   scrollbar-gutter: stable;
 }
 
-.sync-dialog-breit {
+.dialog.sync-dialog-breit {
   width: min(880px, calc(100vw - 2 * var(--s4)));
+}
+
+.sync-dialog > *,
+.sync-dialog .stapel {
+  min-width: 0;
+}
+
+.sync-dialog p,
+.sync-dialog h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sync-dialog .schalter {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.sync-dialog .auswahl {
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.sync-dialog .sync-popover-kopf {
+  flex-wrap: wrap;
+}
+
+.sync-dialog .sync-popover-kopf > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .sync-dialog-kopf {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--s3);
+  gap: var(--s2) var(--s3);
+  min-width: 0;
   border-bottom: 1px solid var(--rule);
   padding-bottom: var(--s2);
 }
@@ -146,12 +182,20 @@
   font-size: var(--t-s);
   line-height: var(--lh-s);
   font-weight: 500;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sync-feld > input {
+  width: 100%;
+  min-width: 0;
 }
 
 .sync-raster {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: var(--s3);
+  min-width: 0;
 }
 
 .sync-hinweis {
@@ -162,6 +206,8 @@
   font-size: var(--t-s);
   line-height: var(--lh-s);
   color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .sync-schluessel-box {
@@ -174,6 +220,13 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
+  min-width: 0;
+}
+
+.sync-schluessel-box > .mono {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .sync-dialog-fuss {
@@ -181,6 +234,7 @@
   flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--s2);
+  min-width: 0;
   border-top: 1px solid var(--rule);
   padding-top: var(--s3);
 }
@@ -189,8 +243,9 @@
 
 .sync-ziel-liste {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: var(--s3);
+  min-width: 0;
 }
 
 .sync-ziel-knopf {
@@ -203,7 +258,22 @@
   border: 1px solid var(--rule-stark);
   border-radius: var(--r-md);
   background: var(--sheet);
+  width: 100%;
+  min-width: 0;
   min-height: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Beats ancestor `.einstellungen-inhalt button:not(.verweis)` even when rendered without portal. */
+.dialog.sync-dialog .sync-ziel-knopf {
+  white-space: normal;
+}
+
+.sync-ziel-knopf > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .sync-ziel-knopf[aria-pressed="true"] {
@@ -273,7 +343,7 @@
 .sync-info-liste {
   margin: 0;
   display: grid;
-  grid-template-columns: minmax(140px, auto) 1fr;
+  grid-template-columns: minmax(min(140px, 40%), auto) minmax(0, 1fr);
   gap: var(--s1) var(--s3);
   font-size: var(--t-s);
   line-height: var(--lh-s);
@@ -282,6 +352,8 @@
 
 .sync-info-liste dt {
   color: var(--muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .sync-info-liste dd {
