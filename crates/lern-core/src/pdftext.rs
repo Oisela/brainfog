@@ -407,100 +407,79 @@ pub fn bereich_lesen(
         STANDARD_BEREICH_ZEICHEN
     };
 
-    if let Some((kopf, cached)) = aktuell_mit_kopf(vault, quelle)? {
-        // Hidden folders (`lesen: false`) stay blocked even when cached text exists.
-        if pdf::fund(vault, &kopf.quelle)?.is_none() {
-            return Ok(None);
-        }
-        if kopf.seiten > 0 && von > kopf.seiten {
+    let grenzen = |seiten: u32| -> Result<(u32, bool, u32)> {
+        if seiten > 0 && von > seiten {
             return Err(Error::Rejected(format!(
-                "Seite {von} liegt hinter dem Ende (das PDF hat nur {} Seiten).",
-                kopf.seiten
+                "Seite {von} liegt hinter dem Ende (das PDF hat nur {seiten} Seiten)."
             )));
         }
-        let ziel_bis = if kopf.seiten > 0 {
-            bis.min(kopf.seiten)
-        } else {
-            bis
-        };
-        let bis_begrenzt = kopf.seiten > 0 && bis > kopf.seiten;
+        let ziel_bis = if seiten > 0 { bis.min(seiten) } else { bis };
+        let bis_begrenzt = seiten > 0 && bis > seiten;
         let fenster_bis = ziel_bis.min(von.saturating_add(max_seiten - 1));
-        let mut teil = Vec::new();
-        let mut zeichen = 0usize;
-        let mut wegen_zeichen_abgeschnitten = false;
-        let mut naechste_seite = None;
-        for s in cached
-            .iter()
-            .filter(|s| (von..=fenster_bis).contains(&s.seite))
-        {
-            let laenge = s.text.chars().count();
-            if !teil.is_empty() && zeichen + laenge > max_zeichen {
-                wegen_zeichen_abgeschnitten = true;
-                naechste_seite = Some(s.seite);
-                break;
-            }
-            zeichen += laenge.min(max_zeichen);
-            let text: String = s.text.chars().take(max_zeichen).collect();
-            teil.push(SeitenText {
-                seite: s.seite,
-                text,
-            });
-        }
-        let abgeschnitten = fenster_bis < ziel_bis || wegen_zeichen_abgeschnitten;
-        let weiter_ab_seite = if wegen_zeichen_abgeschnitten {
-            naechste_seite
-        } else if fenster_bis < ziel_bis {
-            Some(fenster_bis + 1)
-        } else {
-            None
-        };
-        return Ok(Some(SeitenAbruf {
-            kopf,
-            von,
-            bis: ziel_bis,
-            eskaliert: eskalation,
-            abgeschnitten,
-            weiter_ab_seite,
-            bis_begrenzt,
-            aus_cache: true,
-            seiten: teil,
-        }));
-    }
-
-    let Some((f, doc)) = oeffnen(vault, quelle)? else {
-        return Ok(None);
+        Ok((ziel_bis, bis_begrenzt, fenster_bis))
     };
-    let gesamt = doc.get_pages().len() as u32;
-    if gesamt > 0 && von > gesamt {
-        return Err(Error::Rejected(format!(
-            "Seite {von} liegt hinter dem Ende (das PDF hat nur {gesamt} Seiten)."
-        )));
-    }
-    let ziel_bis = bis.min(gesamt);
-    let bis_begrenzt = bis > gesamt;
-    let fenster_bis = ziel_bis.min(von.saturating_add(max_seiten - 1));
+
+    let (kopf, ziel_bis, bis_begrenzt, fenster_bis, aus_cache, roh_seiten) =
+        if let Some((kopf, cached)) = aktuell_mit_kopf(vault, quelle)? {
+            // Hidden folders (`lesen: false`) stay blocked even when cached text exists.
+            if pdf::fund(vault, &kopf.quelle)?.is_none() {
+                return Ok(None);
+            }
+            let (ziel_bis, bis_begrenzt, fenster_bis) = grenzen(kopf.seiten)?;
+            let seiten = cached
+                .into_iter()
+                .filter(|s| (von..=fenster_bis).contains(&s.seite))
+                .collect();
+            (kopf, ziel_bis, bis_begrenzt, fenster_bis, true, seiten)
+        } else {
+            let Some((f, doc)) = oeffnen(vault, quelle)? else {
+                return Ok(None);
+            };
+            let gesamt = doc.get_pages().len() as u32;
+            let (ziel_bis, bis_begrenzt, fenster_bis) = if gesamt == 0 {
+                (0, true, 0)
+            } else {
+                grenzen(gesamt)?
+            };
+            let seiten = if gesamt == 0 {
+                Vec::new()
+            } else {
+                (von..=fenster_bis)
+                    .filter_map(|s| {
+                        let raw = doc.extract_text(&[s]).ok()?;
+                        let text = raw.trim();
+                        (!text.is_empty()).then(|| SeitenText {
+                            seite: s,
+                            text: text.to_string(),
+                        })
+                    })
+                    .collect()
+            };
+            let kopf = Kopf {
+                titel: titel_von(&f.quelle),
+                stempel: stempel(&f.pfad).unwrap_or_default(),
+                seiten: gesamt,
+                quelle: f.quelle,
+                labels: Vec::new(),
+            };
+            (kopf, ziel_bis, bis_begrenzt, fenster_bis, false, seiten)
+        };
+
     let mut teil = Vec::new();
     let mut zeichen = 0usize;
     let mut wegen_zeichen_abgeschnitten = false;
     let mut naechste_seite = None;
-    for s in von..=fenster_bis {
-        let Ok(raw) = doc.extract_text(&[s]) else {
-            continue;
-        };
-        let t = raw.trim();
-        if t.is_empty() {
-            continue;
-        }
-        let laenge = t.chars().count();
+    for s in roh_seiten {
+        let laenge = s.text.chars().count();
         if !teil.is_empty() && zeichen + laenge > max_zeichen {
             wegen_zeichen_abgeschnitten = true;
-            naechste_seite = Some(s);
+            naechste_seite = Some(s.seite);
             break;
         }
         zeichen += laenge.min(max_zeichen);
         teil.push(SeitenText {
-            seite: s,
-            text: t.chars().take(max_zeichen).collect(),
+            seite: s.seite,
+            text: s.text.chars().take(max_zeichen).collect(),
         });
     }
     let abgeschnitten = fenster_bis < ziel_bis || wegen_zeichen_abgeschnitten;
@@ -511,13 +490,6 @@ pub fn bereich_lesen(
     } else {
         None
     };
-    let kopf = Kopf {
-        titel: titel_von(&f.quelle),
-        stempel: stempel(&f.pfad).unwrap_or_default(),
-        seiten: gesamt,
-        quelle: f.quelle,
-        labels: Vec::new(),
-    };
     Ok(Some(SeitenAbruf {
         kopf,
         von,
@@ -526,7 +498,7 @@ pub fn bereich_lesen(
         abgeschnitten,
         weiter_ab_seite,
         bis_begrenzt,
-        aus_cache: false,
+        aus_cache,
         seiten: teil,
     }))
 }

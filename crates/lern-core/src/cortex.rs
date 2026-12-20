@@ -334,8 +334,9 @@ pub fn einrichten(v: &Vault, vault: Id, ordner: &str, angaben: Angaben) -> Resul
     })
 }
 
-/// Updates only `mathe_kontext.notations_delta` of a Cortex while preserving all other answers
-/// and math context fields.
+/// Updates only `mathe_kontext.notations_delta` of an active Cortex while preserving all other
+/// answers and math context fields. Refuses missing or disabled Cortices so it never turns the
+/// Cortex switch back on silently.
 pub fn notations_delta_setzen(
     v: &Vault,
     vault: Id,
@@ -343,9 +344,12 @@ pub fn notations_delta_setzen(
     zeilen: &[String],
 ) -> Result<Vec<String>> {
     let sauber = crate::skript_cache::bereinige_notations_delta(zeilen)?;
+    if !dateien::schalter(v, vault, ordner)?.cortex {
+        return Err(abgelehnt(format!("Kein aktiver Cortex für `{ordner}`.")));
+    }
     let mut angaben = lesen(v, vault, ordner)?
-        .map(|c| c.angaben)
-        .unwrap_or_default();
+        .ok_or_else(|| abgelehnt(format!("Kein aktiver Cortex für `{ordner}`.")))?
+        .angaben;
     let mk = angaben.mathe_kontext.get_or_insert_default();
     mk.notations_delta = sauber.clone();
     einrichten(v, vault, ordner, angaben)?;

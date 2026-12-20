@@ -103,7 +103,8 @@ async fn script_preprocessing_stores_cache_and_reports_invalid_output() {
     assert!(ok.kosten_usd > 0.0);
     assert_eq!(ok.cache.notations_delta.len(), 2);
     assert_eq!(ok.cache.toc.len(), 2);
-    assert_eq!(ok.cache.formeln.len(), 1);
+    // 8 pages * 2 deterministic candidates; model entry (formel, 1.1, p.1) shares an existing key.
+    assert_eq!(ok.cache.formeln.len(), 16);
     assert_eq!(
         skript_cache::status(&v, "Optik/Skript.pdf").unwrap().status,
         CacheStatus::Aktuell

@@ -894,4 +894,12 @@ fn notations_delta_in_mathe_kontext_and_script_cache_reach_tutor_prompt() {
     let text_stale = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
     assert!(text_stale.contains("Phi statt V"), "{text_stale}");
     assert!(!text_stale.contains("1 Strahlenoptik"), "{text_stale}");
+
+    // Refuses to create or silently re-enable a missing or removed Cortex.
+    assert!(notations_delta_setzen(&v, vault, "T4", &["U statt V".into()]).is_err());
+    assert!(!dateien::schalter(&v, vault, "T4").unwrap().cortex);
+    assert!(lesen(&v, vault, "T4").unwrap().is_none());
+    entfernen(&v, vault, "T3").unwrap();
+    assert!(notations_delta_setzen(&v, vault, "T3", &["V statt Phi".into()]).is_err());
+    assert!(!dateien::schalter(&v, vault, "T3").unwrap().cortex);
 }

@@ -336,7 +336,7 @@ fn toc_prefers_bookmarks_then_contents_then_model_fallback_and_caps_size() {
 
 #[test]
 fn formel_register_extracts_validates_and_looks_up_without_full_scan() {
-    let (_d, v, pfad) = vault_mit_skript(&crate::testvault::pdf("Skript", 10));
+    let (_d, v, pfad) = vault_mit_skript(&crate::testvault::pdf("Skript", 20));
     let seiten = vec![
         SeitenText {
             seite: 2,
@@ -347,19 +347,24 @@ fn formel_register_extracts_validates_and_looks_up_without_full_scan() {
             seite: 5,
             text: "Satz 2.1: Gaußsches Gesetz\ndiv E = rho / eps_0 (2.4)".into(),
         },
+        SeitenText {
+            seite: 18,
+            text: "Satz 7.3: Huygens-Prinzip".into(),
+        },
     ];
     pdftext::ablegen(&v, "Optik/Skript.pdf", &seiten).unwrap();
 
     let gefunden = formeln_aus_text(&seiten);
-    assert_eq!(gefunden.len(), 4, "{gefunden:?}");
+    assert_eq!(gefunden.len(), 5, "{gefunden:?}");
     assert_eq!(gefunden[0].art, FormelArt::Definition);
     assert_eq!(gefunden[0].nummer.as_deref(), Some("1.2"));
     assert_eq!(gefunden[1].art, FormelArt::Formel);
     assert_eq!(gefunden[1].nummer.as_deref(), Some("1.3"));
     assert_eq!(gefunden[2].art, FormelArt::Satz);
     assert_eq!(gefunden[3].nummer.as_deref(), Some("2.4"));
+    assert_eq!(gefunden[4].seite, 18);
 
-    // Model fallback with invalid entries keeps only valid ones.
+    // Non-empty model response keeps code candidates (including page > 15), adds only new valid entries.
     let a = auftrag(&v, "Optik/Skript.pdf").unwrap();
     let c = annehmen(
         &v,
@@ -367,6 +372,7 @@ fn formel_register_extracts_validates_and_looks_up_without_full_scan() {
         &serde_json::json!({
             "formeln": [
                 {"art": "formel", "nummer": "2.4", "titel": "Gauß differentiell", "seite": 5, "kurz": "div E = rho/eps_0"},
+                {"art": "satz", "nummer": "3.1", "titel": "Faradaysches Gesetz", "seite": 8},
                 {"art": "satz", "nummer": "9.9", "titel": "Hinter Ende", "seite": 99},
                 {"art": "definition", "titel": "", "seite": 2},
                 {"art": "satz", "titel": "Nullseite", "seite": 0},
@@ -374,7 +380,19 @@ fn formel_register_extracts_validates_and_looks_up_without_full_scan() {
         }),
     )
     .unwrap();
-    assert_eq!(c.formeln.len(), 1);
+    assert_eq!(c.formeln.len(), 6);
+    assert_eq!(
+        formel_nachschlagen(&v, "Optik/Skript.pdf", "7.3")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        formel_nachschlagen(&v, "Optik/Skript.pdf", "Faraday")
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(
         formel_nachschlagen(&v, "Optik/Skript.pdf", "2.4")
             .unwrap()
@@ -390,17 +408,23 @@ fn formel_register_extracts_validates_and_looks_up_without_full_scan() {
     assert!(formel_nachschlagen(&v, "Optik/Skript.pdf", "Lorentz")
         .unwrap()
         .is_empty());
+    assert!(formel_nachschlagen(&v, "Optik/Skript.pdf", "Hinter Ende")
+        .unwrap()
+        .is_empty());
+    assert!(formel_nachschlagen(&v, "Optik/Skript.pdf", "Nullseite")
+        .unwrap()
+        .is_empty());
 
-    // Empty model formeln falls back to deterministic extraction from cached text.
+    // Empty model formeln keeps deterministic extraction from cached text.
     let c_fallback = annehmen(&v, &a, &serde_json::json!({ "formeln": [] })).unwrap();
-    assert_eq!(c_fallback.formeln.len(), 4);
+    assert_eq!(c_fallback.formeln.len(), 5);
 
     // Manual delta update keeps TOC and formulas intact.
     let gesetzt = notations_delta_setzen(&v, "Optik/Skript.pdf", &["U statt V".into()]).unwrap();
     assert_eq!(gesetzt, vec!["U statt V"]);
     let nach = lesen_aktuell(&v, "Optik/Skript.pdf").unwrap().unwrap();
     assert_eq!(nach.notations_delta, vec!["U statt V"]);
-    assert_eq!(nach.formeln.len(), 4);
+    assert_eq!(nach.formeln.len(), 5);
 
     // Stale cache returns no formula hits.
     let mut b = std::fs::read(&pfad).unwrap();

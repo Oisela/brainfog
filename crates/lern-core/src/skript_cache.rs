@@ -700,8 +700,9 @@ fn filtere_formeln(wert: &Value, seiten: u32) -> Vec<FormelEintrag> {
     out
 }
 
-/// Validates the model's tool output, keeps code-extracted TOC priority, falls back to the
-/// deterministic formula candidates when empty, and writes the local cache atomically.
+/// Validates the model's tool output, keeps code-extracted TOC priority, retains the
+/// deterministic formula candidates while appending new valid model entries, and writes the
+/// local cache atomically.
 pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<SkriptCache> {
     pdftext::nicht_verdeckt(vault, &auftrag.quelle)?;
     if !eingabe.is_object() {
@@ -718,12 +719,19 @@ pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<Skr
             (modell_toc, GliederungHerkunft::Modell)
         }
     };
-    let modell_formeln = filtere_formeln(&eingabe["formeln"], auftrag.seiten);
-    let formeln = if modell_formeln.is_empty() {
-        auftrag.formeln_kandidaten.clone()
-    } else {
-        modell_formeln
-    };
+    let mut formeln = auftrag.formeln_kandidaten.clone();
+    let mut gesehen: BTreeSet<(FormelArt, Option<String>, u32)> = formeln
+        .iter()
+        .map(|f| (f.art, f.nummer.clone(), f.seite))
+        .collect();
+    for eintrag in filtere_formeln(&eingabe["formeln"], auftrag.seiten) {
+        if formeln.len() >= MAX_FORMELN {
+            break;
+        }
+        if gesehen.insert((eintrag.art, eintrag.nummer.clone(), eintrag.seite)) {
+            formeln.push(eintrag);
+        }
+    }
     let cache = SkriptCache {
         schema: SCHEMA,
         quelle: auftrag.quelle.clone(),

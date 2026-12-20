@@ -596,6 +596,8 @@ mod tests {
         let dv = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
         lern_core::dateien::einlesen(&v, dv).unwrap();
         lern_core::pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+        lern_core::cortex::einrichten(&v, dv, "Optik", lern_core::cortex::Angaben::default())
+            .unwrap();
         open_vault(&state, dir.path()).unwrap();
 
         let s0 = skript_cache_status_von(&state, "Optik/Skript.pdf").unwrap();
