@@ -294,7 +294,7 @@ fn ist_eigenstaendig_pruefbar(s: &str) -> bool {
 fn ist_bekannte_konstante_oder_funktion(ident: &str) -> bool {
     matches!(
         ident,
-        "pi" | "e" | "sin" | "cos" | "tan" | "exp" | "ln" | "log" | "sqrt" | "abs"
+        "pi" | "π" | "e" | "sin" | "cos" | "tan" | "exp" | "ln" | "log" | "sqrt" | "abs"
     )
 }
 
@@ -1231,6 +1231,7 @@ mod tests {
             r"$\epsilon_0 E = \sigma$",
             r"$\theta_B = \arctan(n_2/n_1)$",
             "$ω_0 = 5$",
+            "$2 ℏ = 1$",
         ] {
             let siegel = pruefe_rechenschritt_pflicht(&[formel], None);
             assert!(
@@ -1238,5 +1239,15 @@ mod tests {
                 "{formel}: {siegel:?}"
             );
         }
+
+        // Unicode π maps to the numeric constant `pi` in `lern-core` and keeps its seal.
+        assert_eq!(
+            pruefe_rechenschritt_pflicht(&[r"$\sin(π/2) = 1$"], None),
+            PruefSiegel::GeprueftRichtig
+        );
+        assert_eq!(
+            pruefe_rechenschritt_pflicht(&["$2 π = 6.2831853$"], None),
+            PruefSiegel::GeprueftRichtig
+        );
     }
 }
