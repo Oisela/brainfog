@@ -29,6 +29,7 @@ import type { TagesPunkt } from "../../typen/TagesPunkt";
 import type { Dazugekommen } from "../../typen/Dazugekommen";
 export type { AbendCheckout, Dazugekommen };
 import type { LernzeitHeute } from "../../typen/LernzeitHeute";
+import type { CortexLernregel } from "../../typen/CortexLernregel";
 import type { ChronikEintrag } from "../../typen/ChronikEintrag";
 import type { GehirnAnsicht } from "../../typen/GehirnAnsicht";
 import type { GehirnVerlauf } from "../../typen/GehirnVerlauf";
@@ -1142,6 +1143,44 @@ export function gehirnQuelleOeffnen(quelle: string): Promise<void> {
 /** Reassigns the topic of a whiteboard entry (`null` moves it to "Ohne Thema"). */
 export function gehirnThemaAendern(plan: string, thema: string | null): Promise<void> {
   return invoke<void>("gehirn_thema_aendern", { plan, thema });
+}
+
+export interface TutorErfahrung {
+  id: string;
+  regel: string;
+  grund: string;
+  seit: string;
+  ersetzt?: string;
+  erklaerart?: string;
+  cortex?: string;
+}
+
+export interface TutorBrainUebersicht {
+  haupt_brain: {
+    begleitung_version: number;
+    begleitung_ueberschrieben: boolean;
+    didaktik_module: string[];
+    skills_version: number;
+    modus_prompts: string[];
+  };
+  nutzer_gedaechtnis: {
+    profil_vorhanden: boolean;
+    profil_vorschau?: string;
+    globale_erfahrungen: TutorErfahrung[];
+    cortex_erfahrungen: Record<string, TutorErfahrung[]>;
+    cortex_lernregeln: Record<string, CortexLernregel[]>;
+    max_regeln_je_bereich: number;
+  };
+}
+
+/** 2-layer overview of the tutor brain (app core + vault user memory & Cortex rules). */
+export function tutorBrainUebersicht(cortex?: string): Promise<TutorBrainUebersicht> {
+  return invoke<TutorBrainUebersicht>("tutor_brain_uebersicht", { cortex: cortex ?? null });
+}
+
+/** Reverts one personal experience rule by ID (append-only). */
+export function tutorBrainErfahrungZurueck(id: string): Promise<TutorErfahrung> {
+  return invoke<TutorErfahrung>("tutor_brain_erfahrung_zurueck", { id });
 }
 
 // Suggestions and comments on a note over the MCP bridge (docs/format/notiz-vorschlaege.md).

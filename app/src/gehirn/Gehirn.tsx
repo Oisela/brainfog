@@ -1,51 +1,48 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import type { ChronikEintrag } from "../../../typen/ChronikEintrag";
 import type { ChronikZiel } from "../../../typen/ChronikZiel";
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
-import { gehirnAnsicht, gehirnThemaAendern } from "../api";
+import { gehirnAnsicht, gehirnChronik, gehirnThemaAendern, tutorBrainUebersicht, type TutorBrainUebersicht } from "../api";
 import { themaNummer } from "../ansichten/faecher-darstellung";
 import { Hilfe } from "../design/Hilfe";
+import { hashFuer } from "../einstellungen/seiten";
 import { lies, schreib } from "../einstellungen/speicher";
 import { ansichtCache } from "../layout/ansichtCache";
 import { useNavigation, useNotizNavigation } from "../layout/navigation";
 import { useVault } from "../vault";
+import { abschlussBus } from "./abschlussBus";
 import { Chronik } from "./Chronik";
 import {
   BEHERRSCHUNG,
-  istThemaStern,
   ortVon,
-  STERN_FARBE,
-  STERN_STUFEN,
-  sternFarbeVon,
   STUFEN,
-  themaSterneVon,
-  themaSternFarbe,
   themenWahlFuer,
   umfeldVon,
   zaehle,
-  zaehleSterne,
 } from "./darstellung";
 import { GehirnDetails } from "./GehirnDetails";
 import { GehirnGraph } from "./GehirnGraph";
 import { ALLE, OHNE_FACH, rechneLayout } from "./layout";
 import { useSprung } from "./sprung";
-import { Sternbild } from "./Sternbild";
 import { OhneThemaTafel } from "./SternbildTafel";
+import { GehirnVisualTab, istGehirnLeer } from "./werkstatt/GehirnVisualTab";
+import "./werkstatt/cortex-werkstatt.css";
 import "./gehirn.css";
 
 const FACH_KEY = "lern.gehirn.fach";
 const REITER_KEY = "lern.gehirn.reiter";
 
-type Reiter = "wolke" | "liste" | "zuletzt";
+type Reiter = "3d" | "liste" | "zuletzt";
 
 const REITER: readonly { id: Reiter; name: string }[] = [
-  { id: "wolke", name: "Sternbild" },
+  { id: "3d", name: "3D-Gehirn" },
   { id: "liste", name: "Liste" },
   { id: "zuletzt", name: "Was ist passiert" },
 ];
 
 function gemerkterReiter(): Reiter {
-  return REITER.find((r) => r.id === lies(REITER_KEY))?.id ?? "wolke";
+  return REITER.find((r) => r.id === lies(REITER_KEY))?.id ?? "3d";
 }
 
 interface FachWahl {
@@ -82,23 +79,32 @@ function themaWahl(a: GehirnAnsicht, fach: string): ThemaWahl[] {
 }
 
 /**
- * "Gehirn": real knowledge constellation backed by vault data (`gehirnAnsicht`),
- * graph, chronicle, and direct node navigation (`knotenZiel`).
- * The experimental Cortex-Werkstatt stays accessible under Einstellungen › Tutor-Werkstatt.
+ * "Gehirn": 3D volume brain (`GehirnVisualTab`), graph list, and chronicle backed 100% by real
+ * vault data (`gehirnAnsicht`, `tutorBrainUebersicht`, `gehirnChronik`, `abschlussBus`) and direct
+ * node navigation (`knotenZiel`).
  */
 export function Gehirn() {
   const { vault } = useVault();
   const cacheKey = `gehirn:${vault.id}:${vault.root}`;
+  const brainCacheKey = `gehirn-brain:${vault.id}:${vault.root}`;
+  const chronikCacheKey = `gehirn-chronik:${vault.root}`;
   const { lernpfad, geheZu, knotenZiel, oeffneFach } = useNavigation();
   const { oeffneNotiz } = useNotizNavigation();
   const { springe, fehler: sprungFehler, setFehler: setSprungFehler } = useSprung();
   const [daten, setDaten] = useState<GehirnAnsicht | null>(() => ansichtCache.lies<GehirnAnsicht>(cacheKey) ?? null);
+  const [brainDaten, setBrainDaten] = useState<TutorBrainUebersicht | null>(
+    () => ansichtCache.lies<TutorBrainUebersicht>(brainCacheKey) ?? null,
+  );
+  const [chronikDaten, setChronikDaten] = useState<ChronikEintrag[]>(
+    () => ansichtCache.lies<ChronikEintrag[]>(chronikCacheKey) ?? [],
+  );
+  const echteAbschluesse = useSyncExternalStore(abschlussBus.abonniere, abschlussBus.liste, abschlussBus.liste);
   const [fehler, setFehler] = useState<string | null>(null);
   const [gemerkt, setGemerkt] = useState(() => lies(FACH_KEY) ?? ALLE);
   const [thema, setThema] = useState(ALLE);
   const [reiter, setReiter] = useState<Reiter>(gemerkterReiter);
   const [auswahl, setAuswahl] = useState<string | null>(null);
-  /** All of a node over the constellation, beyond what its panel shows. */
+  /** Full node drawer (`GehirnDetails`) opened over 3D-Gehirn when requested or via `knotenZiel`. */
   const [alles, setAlles] = useState(false);
   const [ohneThemaOffen, setOhneThemaOffen] = useState(false);
   const [filterOffen, setFilterOffen] = useState(false);
@@ -106,6 +112,15 @@ export function Gehirn() {
   const flaeche = useRef<HTMLDivElement>(null);
   const filterWrap = useRef<HTMLDivElement>(null);
   const letzterKey = useRef(cacheKey);
+
+  const ladeBrain = useCallback(() => {
+    void tutorBrainUebersicht()
+      .then((b) => {
+        const { wert } = ansichtCache.speichere(brainCacheKey, b);
+        setBrainDaten((alt) => (alt === wert ? alt : wert));
+      })
+      .catch(() => {});
+  }, [brainCacheKey]);
 
   useEffect(() => {
     if (!filterOffen) return;
@@ -126,9 +141,13 @@ export function Gehirn() {
   useEffect(() => {
     let aktuell = true;
     const gecacht = ansichtCache.lies<GehirnAnsicht>(cacheKey) ?? null;
+    const gecachtBrain = ansichtCache.lies<TutorBrainUebersicht>(brainCacheKey) ?? null;
+    const gecachtChronik = ansichtCache.lies<ChronikEintrag[]>(chronikCacheKey) ?? [];
     if (letzterKey.current !== cacheKey) {
       letzterKey.current = cacheKey;
       setDaten(gecacht);
+      setBrainDaten(gecachtBrain);
+      setChronikDaten(gecachtChronik);
       setAuswahl(null);
       setOhneThemaOffen(false);
       setThemaFehler(null);
@@ -145,22 +164,39 @@ export function Gehirn() {
         if (aktuell && !hatStartDaten) setFehler(String(e));
       },
     );
+    tutorBrainUebersicht().then(
+      (b) => {
+        if (!aktuell) return;
+        const { wert } = ansichtCache.speichere(brainCacheKey, b);
+        setBrainDaten((alt) => (alt === wert ? alt : wert));
+      },
+      () => {},
+    );
+    gehirnChronik().then(
+      (l) => {
+        if (!aktuell) return;
+        const { wert } = ansichtCache.speichere(chronikCacheKey, l);
+        setChronikDaten((alt) => (alt === wert ? alt : wert));
+      },
+      () => {},
+    );
     return () => {
       aktuell = false;
     };
-  }, [cacheKey]);
+  }, [cacheKey, brainCacheKey, chronikCacheKey]);
 
-  // Opened for one node (a link in a note): no filter may hide it, and the cloud has no exercises.
+  // Opened for one node (a link in a note): no filter may hide it, and exercises live in the list.
   useEffect(() => {
     const k = knotenZiel && daten?.knoten.find((k) => k.id.toUpperCase() === knotenZiel.toUpperCase());
-    if (k) zeigeKnoten(k);
+    if (k) zeigeKnoten(k, true);
   }, [daten, knotenZiel]);
 
-  function zeigeKnoten(k: GehirnKnoten) {
+  function zeigeKnoten(k: GehirnKnoten, zeigeDetails = false) {
     setGemerkt((g) => (g === ALLE || g === (k.fach ?? OHNE_FACH) ? g : ALLE));
     setThema(ALLE);
-    setReiter((r) => (!k.wissen ? "liste" : r === "zuletzt" ? "wolke" : r));
+    setReiter((r) => (!k.wissen ? "liste" : r === "zuletzt" ? "3d" : r));
     waehle(k.id);
+    if (zeigeDetails) setAlles(true);
   }
 
   const faecher = useMemo(() => (daten ? fachWahl(daten) : []), [daten]);
@@ -180,26 +216,30 @@ export function Gehirn() {
     [daten, layout],
   );
   const zahlen = useMemo(() => zaehle(sichtbar), [sichtbar]);
-  // The cloud shows what is known, exercises stay in the list, plus pale/whiteboard topic stars.
-  const aussagen = useMemo(() => sichtbar.filter((k) => k.wissen), [sichtbar]);
   const themenStand = useMemo(() => new Map(daten?.themen.map((t) => [t.thema, t])), [daten]);
-  const sterne = useMemo(() => {
-    if (!daten) return [];
-    const vorhanden = new Set(aussagen.flatMap((k) => (k.thema ? [k.thema] : [])));
-    return [...aussagen, ...themaSterneVon(daten, fach, themaFilter, vorhanden, ALLE)];
-  }, [daten, aussagen, fach, themaFilter]);
-  const sternZahlen = useMemo(
-    () =>
-      zaehleSterne(
-        sterne.map((k) => {
-          const ts = k.thema ? themenStand.get(k.thema) : null;
-          return istThemaStern(k.id) ? themaSternFarbe(ts) : sternFarbeVon(k, ts);
-        }),
-      ),
-    [sterne, themenStand],
-  );
+  const datenFuer3d = useMemo<GehirnAnsicht | null>(() => {
+    if (!daten) return null;
+    if (fach === ALLE && themaFilter === ALLE) return daten;
+    const knoten = daten.knoten.filter((k) => {
+      const fMatch = fach === ALLE || (k.fach ?? OHNE_FACH) === fach;
+      const tMatch = themaFilter === ALLE || k.thema === themaFilter;
+      return fMatch && tMatch;
+    });
+    const knotenIds = new Set(knoten.map((k) => k.id));
+    const faecher = daten.faecher
+      .filter((f) => fach === ALLE || f.id === fach)
+      .map((f) => (themaFilter === ALLE ? f : { ...f, themen: f.themen.filter((t) => t.id === themaFilter) }));
+    const themaIds = new Set(faecher.flatMap((f) => f.themen.map((t) => t.id)));
+    return {
+      ...daten,
+      faecher,
+      knoten,
+      kanten: daten.kanten.filter((l) => knotenIds.has(l.von) && knotenIds.has(l.nach)),
+      themen: daten.themen.filter((t) => themaIds.has(t.thema)),
+      eintraege: daten.eintraege.filter((e) => (fach === ALLE || e.fach === fach) && (themaFilter === ALLE || e.thema === themaFilter)),
+    };
+  }, [daten, fach, themaFilter]);
   const wahlFuer = useMemo(() => (f: string | null) => (daten ? themenWahlFuer(daten, f) : []), [daten]);
-  const hatThemen = useMemo(() => daten?.faecher.some((f) => f.themen.length > 0) ?? false, [daten]);
   const ohneThema = useMemo(() => daten?.eintraege.filter((e) => !e.thema) ?? [], [daten]);
   const gewaehlt = auswahl ? (alle.get(auswahl) ?? null) : null;
   const gewaehltThemaStand = gewaehlt?.thema ? (themenStand.get(gewaehlt.thema) ?? null) : null;
@@ -258,14 +298,14 @@ export function Gehirn() {
     setReiter(r);
     schreib(REITER_KEY, r);
     setAlles(false);
-    if (r === "wolke" && gewaehlt && !gewaehlt.wissen) waehle(null);
+    if (r === "3d" && gewaehlt && !gewaehlt.wissen) waehle(null);
   }
 
-  /** A click in "Was ist passiert": everything there leads to the place of what happened. */
+  /** A click in "Was ist passiert" or the 3D inspector: leads to the real vault destination. */
   function folge(z: ChronikZiel) {
     if (z.art === "knoten") {
       const k = alle.get(z.id);
-      if (k) zeigeKnoten(k);
+      if (k) zeigeKnoten(k, true);
     } else if (z.art === "lektion") lernpfad({ thema: z.thema ?? "", titel: z.titel, lektion: z.lektion });
     else if (z.art === "notiz") oeffneNotiz(z.id);
     else if (z.art === "fach") {
@@ -307,7 +347,7 @@ export function Gehirn() {
       </section>
     );
   }
-  if (daten.knoten.length === 0 && !hatThemen && daten.eintraege.length === 0) {
+  if (istGehirnLeer(daten, brainDaten, chronikDaten, echteAbschluesse)) {
     return (
       <section className="ansicht" data-testid="gehirn-leer">
         <header className="ansicht-kopf">
@@ -316,14 +356,13 @@ export function Gehirn() {
         <div className="karte stapel gehirn-leer-karte">
           <p>Hier wächst dein Wissensgraph, sobald es Knoten gibt.</p>
           <p className="klein gedaempft">
-            Dieser Vault hat noch keine. Knoten entstehen aus Lektionen und Sitzungen; bestätigte Vorschläge erscheinen dann hier.
+            Dieser Vault hat noch keine Inhalte. Lege ein Fach an oder starte eine Lektion — Knoten, Lernregeln und Sitzungen erscheinen dann automatisch hier.
           </p>
         </div>
       </section>
     );
   }
 
-  const istNacht = reiter === "wolke" && sterne.length > 0;
   const aktiverFilter =
     fach !== ALLE
       ? faecher.find((f) => f.id === fach)?.name ?? null
@@ -333,7 +372,7 @@ export function Gehirn() {
   const hatFilter = fach !== ALLE || themaFilter !== ALLE;
 
   return (
-    <section className={`gehirn${istNacht ? " gehirn-nacht" : ""}`} onKeyDown={onTaste}>
+    <section className="gehirn" onKeyDown={onTaste}>
       <header className="gehirn-kopf">
         <div className="gehirn-kopf-links">
           <h1 className="gehirn-titel">Gehirn</h1>
@@ -436,22 +475,33 @@ export function Gehirn() {
           <Chronik onZiel={folge} />
         ) : reiter === "liste" ? (
           <GehirnGraph layout={layout} alle={alle} auswahl={auswahl} umfeld={umfeld} onWaehle={waehle} flaeche={flaeche} />
-        ) : sterne.length === 0 ? (
-          <div className="gehirn-flaeche gehirn-leer" data-testid="gehirn-keine-aussagen">
-            <p className="gedaempft">In dieser Auswahl gibt es noch keine Aussagen.</p>
-          </div>
         ) : (
-          <div className="gehirn-himmel">
-            <Sternbild
-              daten={daten}
-              knoten={sterne}
-              auswahl={auswahl}
-              onWaehle={waehle}
-              flaeche={flaeche}
-              ohneTafel={alles}
-              mehr={{ text: "Alle Details", onKlick: () => setAlles(true) }}
-              onThemaAendern={(plan, t) => void aendereThema(plan, t)}
-              themaFehler={themaFehler}
+          <div className="gehirn-3d-scroll" ref={flaeche} tabIndex={-1}>
+            <GehirnVisualTab
+              gehirnDaten={datenFuer3d}
+              brainDaten={brainDaten}
+              chronikDaten={chronikDaten}
+              auswahlId={auswahl}
+              onWaehleKnoten={(id) => {
+                setSprungFehler(null);
+                setThemaFehler(null);
+                setOhneThemaOffen(false);
+                setAuswahl(id);
+              }}
+              onOeffneFach={oeffneFach}
+              onOeffneNotiz={oeffneNotiz}
+              onSpringe={(v) => void springe(v)}
+              onAlleDetails={(id) => {
+                setAuswahl(id);
+                setAlles(true);
+              }}
+              onChronikZiel={folge}
+              onOeffneListe={() => waehleReiter("liste")}
+              onOeffneChronik={() => waehleReiter("zuletzt")}
+              onOeffneWerkstatt={() => {
+                if (typeof window !== "undefined") window.location.hash = hashFuer("werkstatt");
+              }}
+              onBrainGeaendert={ladeBrain}
             />
           </div>
         )}
@@ -464,7 +514,7 @@ export function Gehirn() {
             onSchliesse={() => setOhneThemaOffen(false)}
           />
         )}
-        {gewaehlt && (reiter !== "wolke" || alles) && (
+        {gewaehlt && (reiter !== "3d" || alles) && (
           <GehirnDetails
             knoten={gewaehlt}
             ort={ortVon(gewaehlt, daten)}
@@ -484,41 +534,23 @@ export function Gehirn() {
         )}
       </div>
 
-      {/* Floating bottom-right legend + help, calm and out of the way. */}
-      {reiter !== "zuletzt" && (
+      {/* Floating bottom-right legend + help for the list graph. */}
+      {reiter === "liste" && (
         <div className="gehirn-legende-schwebend">
-          {reiter === "wolke" ? (
-            <ul className="gehirn-legende" aria-label="Können">
-              {STERN_STUFEN.map((s) => (
-                <li key={s} className="gehirn-legende-punkt" data-testid={`stern-${s}`}>
-                  <i className={`gehirn-dot dot-${s}`} aria-hidden="true" />
-                  {STERN_FARBE[s].wort} <b>{sternZahlen[s]}</b>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <ul className="gehirn-legende" aria-label="Beherrschung">
-              {STUFEN.map((s) => (
-                <li key={s} className={`status ${BEHERRSCHUNG[s].status}`} data-testid={`legende-${s}`}>
-                  {BEHERRSCHUNG[s].wort} <b>{zahlen[s]}</b>
-                </li>
-              ))}
-            </ul>
-          )}
+          <ul className="gehirn-legende" aria-label="Beherrschung">
+            {STUFEN.map((s) => (
+              <li key={s} className={`status ${BEHERRSCHUNG[s].status}`} data-testid={`legende-${s}`}>
+                {BEHERRSCHUNG[s].wort} <b>{zahlen[s]}</b>
+              </li>
+            ))}
+          </ul>
           <Hilfe
             name="Bedienung"
             text={
-              reiter === "wolke" ? (
-                <>
-                  Größe: Zahl der Verbindungen · Hell: neu · Blass: lange nicht gesehen · Punkte lassen sich ziehen und bleiben dort liegen ·
-                  Rad oder <kbd>+</kbd> <kbd>−</kbd> zoomen · <kbd>0</kbd> alles · <kbd>Pfeile</kbd> von Punkt zu Punkt
-                </>
-              ) : (
-                <>
-                  Ziehen oder <kbd>Pfeile</kbd> verschieben · Rad oder <kbd>+</kbd> <kbd>−</kbd> zoomen · <kbd>0</kbd> alles ·{" "}
-                  <kbd>Umschalt</kbd>+<kbd>Pfeile</kbd> von Knoten zu Knoten
-                </>
-              )
+              <>
+                Ziehen oder <kbd>Pfeile</kbd> verschieben · Rad oder <kbd>+</kbd> <kbd>−</kbd> zoomen · <kbd>0</kbd> alles ·{" "}
+                <kbd>Umschalt</kbd>+<kbd>Pfeile</kbd> von Knoten zu Knoten
+              </>
             }
           >
             <span className="unsichtbar">Bedienung</span>

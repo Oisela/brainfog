@@ -21,7 +21,27 @@ import { renderVorlagenKachelA } from "./kacheln/VorlagenKachelnA";
 import { renderVorlagenKachelB } from "./kacheln/VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "./kacheln/VorlagenKachelnErweitert";
 import { abschlussBus } from "../abschlussBus";
+import { ansicht, FACH1, knoten, stand } from "../testdaten";
+import type { TutorBrainUebersicht } from "../../api";
 import { platziere3dOverlays, projiziere3dPunkt, type LabelKandidat3D, type Rechteck2D } from "./GehirnVisualTab";
+
+const mockGehirn = vi.hoisted(() => ({
+  ansicht: null as unknown,
+  brain: null as TutorBrainUebersicht | null,
+}));
+
+vi.mock("../../api", async (original) => ({
+  ...(await original<typeof import("../../api")>()),
+  gehirnAnsicht: vi.fn(async () => mockGehirn.ansicht),
+  gehirnChronik: vi.fn(async () => []),
+  tutorBrainUebersicht: vi.fn(async () => mockGehirn.brain),
+  tutorBrainErfahrungZurueck: vi.fn(async () => ({
+    id: "cw-exp-1",
+    regel: "Erst Bild, dann Formel",
+    grund: "Test",
+    seit: "2026-12-19",
+  })),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -30,6 +50,49 @@ let root: Root;
 
 beforeEach(() => {
   abschlussBus.leere();
+  const heute = new Date().toISOString().slice(0, 10);
+  mockGehirn.ansicht = {
+    ...ansicht(
+      [knoten("K-CW-1", { titel: "Bragg-Gesetz", fach: "F1", thema: "T11", stand: stand({ staerke: 0.85, koennen: "sitzt", belege: 3, zuletzt: heute }) })],
+      [FACH1],
+    ),
+    themen: [
+      {
+        thema: "T11",
+        staerke: 0.85,
+        vertrauen: 0.8,
+        knoten: 1,
+        kaum: 0,
+        wackelig: 0,
+        sitzt: 1,
+        schwaechste: ["K-CW-1"],
+        anfang: { allein: 1, mit_hilfe: 0, gesamt: 1, staerke: 0.85, zuletzt: heute },
+        durchgerechnet: { allein: 1, mit_hilfe: 0, gesamt: 1, staerke: 0.85, zuletzt: heute },
+        wirkt: {
+          arten: [
+            { art: "skizze", titel: "Skizze", fragen_allein: 1, fragen_gesamt: 1, daumen_hoch: 1, daumen_runter: 0 },
+          ],
+          zeile: "Skizze",
+        },
+      },
+    ],
+  };
+  mockGehirn.brain = {
+    haupt_brain: {
+      begleitung_version: 2,
+      begleitung_ueberschrieben: false,
+      didaktik_module: ["Hilfeleiter"],
+      skills_version: 4,
+      modus_prompts: ["lektion"],
+    },
+    nutzer_gedaechtnis: {
+      profil_vorhanden: false,
+      globale_erfahrungen: [{ id: "cw-exp-1", regel: "Erst Bild, dann Formel", grund: "Test", seit: heute }],
+      cortex_erfahrungen: {},
+      cortex_lernregeln: {},
+      max_regeln_je_bereich: 15,
+    },
+  };
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -53,22 +116,34 @@ const klickText = async (muster: RegExp) => {
 
 describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)", () => {
   it("zeigt im Gehirn die 4 Nutzer-Bereiche inkl. Live-Lern-Visualisierung, 1-Klick-Undo und verschiebbarem Flowchart", async () => {
+    abschlussBus.melde({
+      brettId: "B-CW-1",
+      titel: "Bragg-Gesetz · Herleitung",
+      cortex: "E4",
+      art: "lektion",
+      zusammenfassung: "Aus Test-Lektion",
+    });
     await act(async () => {
       root.render(<CortexWerkstatt bereich="gehirn" />);
     });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
     expect(host.querySelector('[data-testid="cortex-werkstatt"]')).toBeTruthy();
     expect(host.textContent).toContain("Was hat mein Gehirn / Cortex gerade von mir gelernt?");
+    expect(host.textContent).toContain("Bragg-Gesetz · Herleitung");
     await klickText(/^Abschließen$/);
-    expect(host.textContent).toContain("Optik +1");
-    expect(host.textContent).toContain("3 Bereiche");
     expect(host.textContent).toContain("Fertig ✓");
 
-    // 6-Region Focus Bar (G1–G6), Neuron-Inspektor, 1-Klick-Undo & Vollbild
+    // 6-Region Focus Bar (G1–G6), Neuron-Inspektor, echtes 1-Klick-Undo & Vollbild
     await klickText(/G2 Vorlagen/);
     expect(host.textContent).toContain("G2 · OKZIPITALLAPPEN");
-    expect(host.textContent).toContain("Vorlagen-Router (G2)");
+    expect(host.textContent).toContain("Skizze");
+    await klickText(/G3 Stil/);
     await klickText(/1-Klick-Undo/);
-    expect(host.textContent).toContain("Wiederherstellen");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
     await klickText(/^Vollbild$/);
     const fsSchliessen = Array.from(document.body.querySelectorAll("button")).find((b) =>
       /^Schließen$/.test(b.textContent ?? ""),
@@ -78,8 +153,8 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
       fsSchliessen!.click();
     });
 
-    // 60-Sek-A/B starten wechselt in den A/B-Training-Tab
-    await klickText(/60-Sek-A\/B starten/);
+    // A/B-Training wechseln
+    await klickText(/A\/B-Training öffnen|60-Sek-A\/B starten/);
     expect(host.textContent).toContain("Variante A hat mir mehr geholfen");
     await klickText(/^Gehirn$/);
 
@@ -668,6 +743,10 @@ describe("CortexWerkstatt — Gehirn (Alltag) & Tutor-Werkstatt (Einstellungen)"
       await act(async () => {
         root.render(<CortexWerkstatt bereich="gehirn" />);
       });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      await klickText(/G4 Fächer/);
       await klickText(/^Vollbild$/);
       const portal = document.body.querySelector<HTMLElement>(".cw-c3d-fs-portal")!;
       expect(portal).toBeTruthy();

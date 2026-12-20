@@ -561,13 +561,19 @@
   margin: 0;
 }
 
-/* "Was ist passiert": calm notebook list on --paper with hairline rows (DESIGN.md #5). */
+/* "Was ist passiert" & 3D-Gehirn scroll surfaces: calm notebook spacing on --paper. */
+.gehirn-3d-scroll,
 .chronik {
   flex: 1;
+  min-width: 0;
+  min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable;
   padding: var(--s6) var(--seite-rand) calc(var(--gehirn-unten, 0px) + var(--s8));
   background: var(--paper);
+}
+.gehirn-3d-scroll {
+  padding-top: var(--s4);
 }
 .chronik-innen {
   max-width: var(--seite-max);

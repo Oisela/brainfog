@@ -6,20 +6,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChronikEintrag } from "../../../typen/ChronikEintrag";
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import type { GehirnVerweis } from "../../../typen/GehirnVerweis";
-import { gehirnAnsicht, gehirnChronik, gehirnQuelleOeffnen, gehirnSchrittOeffnen } from "../api";
+import { gehirnAnsicht, gehirnChronik, gehirnQuelleOeffnen, gehirnSchrittOeffnen, tutorBrainUebersicht, type TutorBrainUebersicht } from "../api";
 import { ansichtCache } from "../layout/ansichtCache";
 import { NavigationKontext, NotizNavigationKontext, type Navigation } from "../layout/navigation";
 import { VaultContext } from "../vault";
+import { abschlussBus } from "./abschlussBus";
 import { Chronik } from "./Chronik";
 import { Gehirn } from "./Gehirn";
 import { ansicht, FACH1, FACH2, knoten } from "./testdaten";
 
-const daten = vi.hoisted(() => ({ aktuell: null as unknown }));
+const daten = vi.hoisted(() => ({
+  aktuell: null as unknown,
+  brain: null as TutorBrainUebersicht | null,
+  chronik: [] as ChronikEintrag[],
+}));
 
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   gehirnAnsicht: vi.fn(async () => daten.aktuell),
-  gehirnChronik: vi.fn(async () => []),
+  gehirnChronik: vi.fn(async () => daten.chronik),
+  tutorBrainUebersicht: vi.fn(async () => daten.brain),
   gehirnSchrittOeffnen: vi.fn(async () => true),
   gehirnQuelleOeffnen: vi.fn(async () => {}),
 }));
@@ -80,16 +86,21 @@ describe("Gehirn", () => {
 
   beforeEach(() => {
     ansichtCache.leere();
+    abschlussBus.leere();
     localStorage.removeItem("lern.gehirn.fach");
     localStorage.clear();
-    // Most of this is about the view around the drawing; `Wolke.test.tsx` covers the cloud.
+    // Most of this is about the view around the drawing; 3D tests below clear the tab choice.
     localStorage.setItem("lern.gehirn.reiter", "liste");
     vi.mocked(gehirnAnsicht).mockClear();
+    vi.mocked(tutorBrainUebersicht).mockClear();
+    vi.mocked(gehirnChronik).mockClear();
     vi.mocked(gehirnSchrittOeffnen).mockClear();
     vi.mocked(gehirnSchrittOeffnen).mockResolvedValue(true);
     vi.mocked(gehirnQuelleOeffnen).mockClear();
     vi.mocked(gehirnQuelleOeffnen).mockResolvedValue();
     daten.aktuell = graph();
+    daten.brain = null;
+    daten.chronik = [];
     nav = {
       lernpfad: vi.fn(),
       lernZiel: null,
@@ -108,6 +119,7 @@ describe("Gehirn", () => {
   afterEach(() => {
     act(() => root.unmount());
     ziel.remove();
+    abschlussBus.leere();
   });
 
   async function warte() {
@@ -611,5 +623,96 @@ describe("Gehirn", () => {
     await renderMitVault("C:/vault-b");
     expect(ziel.querySelector('[role="alert"]')?.textContent).toContain("Vault B kaputt");
     expect(ziel.textContent).not.toContain("Gehirn wird geladen");
+  });
+
+  it("opens on 3D-Gehirn by default with tabs 3D-Gehirn | Liste | Was ist passiert and migrates legacy wolke", async () => {
+    localStorage.removeItem("lern.gehirn.reiter");
+    await zeige();
+    const tabs = [...ziel.querySelectorAll('[role="tab"]')].map((el) => el.textContent);
+    expect(tabs.slice(0, 3)).toEqual(["3D-Gehirn", "Liste", "Was ist passiert"]);
+    expect(ziel.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("3D-Gehirn");
+    expect(qs('[data-testid="gehirn-3d-canvas"]')).not.toBeNull();
+    expect(qs('[data-testid="cortex-werkstatt"]')).toBeNull();
+    expect(ziel.textContent).not.toContain("Lindner");
+    expect(ziel.textContent).not.toContain("Optik-Skript");
+    expect(ziel.textContent).not.toContain("Brewster");
+    expect(ziel.textContent).not.toContain("Residuensatz");
+
+    await klicke(knopf("Liste"));
+    expect(qs("svg")).not.toBeNull();
+    expect(localStorage.getItem("lern.gehirn.reiter")).toBe("liste");
+
+    await klicke(knopf("Was ist passiert"));
+    expect(qs('[data-testid="gehirn-chronik"]')).not.toBeNull();
+    expect(localStorage.getItem("lern.gehirn.reiter")).toBe("zuletzt");
+
+    await klicke(knopf("3D-Gehirn"));
+    expect(qs('[data-testid="gehirn-3d-canvas"]')).not.toBeNull();
+    expect(localStorage.getItem("lern.gehirn.reiter")).toBe("3d");
+  });
+
+  it("resolves knotenZiel in 3D-Gehirn mode and exposes real Cortex rules and live abschlussBus entries", async () => {
+    localStorage.setItem("lern.gehirn.reiter", "wolke");
+    const heute = new Date().toISOString().slice(0, 10);
+    daten.brain = {
+      haupt_brain: {
+        begleitung_version: 2,
+        begleitung_ueberschrieben: false,
+        didaktik_module: ["Hilfeleiter"],
+        skills_version: 4,
+        modus_prompts: ["lektion"],
+      },
+      nutzer_gedaechtnis: {
+        profil_vorhanden: true,
+        profil_vorschau: "Präzise Skizzen bevorzugt.",
+        globale_erfahrungen: [],
+        cortex_erfahrungen: {},
+        cortex_lernregeln: {
+          E4: [{ id: "cx-1", cortex: "E4", text: "Einheiten immer prüfen", quelle: "Chat", seit: heute }],
+        },
+        max_regeln_je_bereich: 15,
+      },
+    };
+    abschlussBus.melde({
+      brettId: "B-LIVE-1",
+      titel: "Festkörper · Phonon-Dispersion",
+      cortex: "E4",
+      art: "lektion",
+      zusammenfassung: "Neu abgeschlossen",
+    });
+    nav = { ...nav, knotenZiel: "b" };
+    await zeige();
+
+    expect(ziel.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("3D-Gehirn");
+    expect(details()?.textContent).toContain("Basis");
+    expect(ziel.textContent).toContain("Einheiten immer prüfen");
+    expect(ziel.textContent).toContain("Präzise Skizzen bevorzugt.");
+    expect(ziel.textContent).toContain("Festkörper · Phonon-Dispersion");
+    expect(ziel.textContent).not.toContain("Lindner");
+    expect(ziel.textContent).not.toContain("Optik-Skript");
+  });
+
+  it("keeps empty vault calm in 3D-Gehirn and shows live abschlussBus items immediately", async () => {
+    localStorage.removeItem("lern.gehirn.reiter");
+    daten.aktuell = ansicht([], []);
+    await zeige();
+    expect(qs('[data-testid="gehirn-leer"]')).not.toBeNull();
+    expect(qs('[data-testid="gehirn-3d-canvas"]')).toBeNull();
+    expect(ziel.textContent).not.toContain("Lindner");
+    expect(ziel.textContent).not.toContain("Brewster");
+
+    await act(async () => {
+      abschlussBus.melde({
+        brettId: "B-EMPTY-1",
+        titel: "Erste echte Lektion",
+        cortex: null,
+        art: "lektion",
+        zusammenfassung: "Live aus Abschluss-Bus",
+      });
+    });
+    await warte();
+    expect(qs('[data-testid="gehirn-leer"]')).toBeNull();
+    expect(qs('[data-testid="gehirn-3d-canvas"]')).not.toBeNull();
+    expect(ziel.textContent).toContain("Erste echte Lektion");
   });
 });
