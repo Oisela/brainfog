@@ -115,6 +115,8 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 28px;
+  /* Explicit width keeps WebKitGTK from under-sizing auto-width flex tabs by 2 px (AT2518). */
+  width: 28px;
   height: 28px;
   border-radius: var(--r-sm);
   background: var(--faint);
@@ -567,10 +569,18 @@
   .einstellungen-index [role="tablist"] {
     flex-direction: row;
     flex-wrap: wrap;
+    align-items: stretch;
     gap: var(--s1);
+  }
+  .einstellungen-reiter-eintrag {
+    display: contents;
+  }
+  .einstellungen-gruppe-titel {
+    display: none;
   }
   .einstellungen-index [role="tab"] {
     width: auto;
+    white-space: nowrap;
   }
 }
 
