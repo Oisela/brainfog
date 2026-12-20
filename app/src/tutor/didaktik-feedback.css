@@ -1,0 +1,306 @@
+/* Diagnostic feedback chips, 60s transfer check, and one-time expectation hint (design tokens only). */
+.df-bereich {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin-top: var(--s1);
+  min-width: 0;
+}
+.df-ausloeser-zeile {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+button.df-ausloeser {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-width: 24px;
+  min-height: 24px;
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+button.df-ausloeser:hover:not(:disabled) {
+  background: var(--faint);
+  color: var(--ink);
+}
+button.df-ausloeser:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button.df-ausloeser[aria-expanded="true"],
+button.df-ausloeser[data-gesetzt="true"] {
+  color: var(--accent);
+}
+.df-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  min-width: 0;
+}
+.df-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+button.df-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+button.df-chip:hover:not(:disabled) {
+  background: var(--faint);
+  border-color: var(--rule-stark);
+}
+button.df-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button.df-chip[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 500;
+}
+.df-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+.df-freitext {
+  flex: 1 1 160px;
+  min-width: 0;
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-xs);
+}
+.df-freitext:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button.df-speichern {
+  min-height: 24px;
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+button.df-speichern:hover:not(:disabled) {
+  background: var(--faint);
+}
+button.df-speichern:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.df-rueckmeldung {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+button.df-regel-knopf {
+  min-height: 24px;
+  padding: 0 var(--s1);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+button.df-regel-knopf:hover:not(:disabled) {
+  background: var(--faint);
+}
+button.df-regel-knopf:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* One-time expectation hint */
+.eh-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  min-width: 0;
+}
+.eh-text {
+  margin: 0;
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: var(--zeile-max);
+  line-height: 1.4;
+}
+button.eh-zu {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 24px;
+  min-height: 24px;
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+button.eh-zu:hover {
+  background: var(--paper);
+}
+button.eh-zu:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Lightweight lesson completion: 60s transfer check + 2s fit check */
+.ac-karte {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  color: var(--ink);
+  min-width: 0;
+}
+.ac-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.ac-titel {
+  margin: 0;
+  font-size: var(--t-s);
+  font-weight: 600;
+}
+.ac-timer {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ac-frage {
+  margin: 0;
+  font-size: var(--t-s);
+  max-width: var(--zeile-max);
+  overflow-wrap: anywhere;
+}
+.ac-antwort {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-s);
+  resize: vertical;
+}
+.ac-antwort:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.ac-passung {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+.ac-gruppe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+.ac-etikett {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+button.ac-wahl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+button.ac-wahl:hover {
+  background: var(--faint);
+}
+button.ac-wahl:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button.ac-wahl[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 500;
+}
+.ac-fuss {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.ac-hinweis {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}

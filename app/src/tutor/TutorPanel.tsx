@@ -11,6 +11,8 @@ import { useFarbschema } from "../lernen/farbschema";
 import type { SchrittAnsicht, Stufe } from "../lernen/typen";
 import { ModellZeile } from "./ModellZeile";
 import { TutorAntwort } from "./TutorAntwort";
+import { DiagnoseFeedback } from "./DiagnoseFeedback";
+import { ErwartungsHinweis } from "./AbschlussCheck";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { leiste, LiveKnopf, VorlesenKnopf, VorlesenPause } from "../sprache/LeisteKnoepfe";
 import { KartenStimmeSymbol } from "../wiederholen/KartenStimmeKnopf";
@@ -192,6 +194,7 @@ export function TutorAnsicht({
     <section className={bereit ? "tutor" : "tutor grau"} aria-label="Tutor">
       <h2 className="tutor-kopf">Tutor</h2>
       {!stand && <p className="gedaempft">Tutor lädt …</p>}
+      {stand && <ErwartungsHinweis />}
       {stand && !bereit && (
         <p className="tutor-grund gedaempft" role="status">
           {stand.grund}
@@ -208,6 +211,12 @@ export function TutorAnsicht({
             <li key={i}>
               <p className="tutor-frage">{a.frage}</p>
               <TutorAntwort text={a.antwort} />
+              <DiagnoseFeedback
+                nachrichtId={`panel-${i}-${a.antwort.length}`}
+                nachrichtText={a.antwort}
+                phase="panel"
+                modus="lektion"
+              />
             </li>
           ))}
           {laeuft && (

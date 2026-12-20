@@ -37,6 +37,8 @@ import { listen } from "@tauri-apps/api/event";
 import { istAltGr, istLiveBlickMikroTaste, istLiveBlickSchauTaste, istLiveBlickStartTaste, istTextfeld, istTutorTaste } from "../../layout/tastatur";
 import { ModellZeile } from "../ModellZeile";
 import { trenneWerkzeuge, TutorAntwort } from "../TutorAntwort";
+import { DiagnoseFeedback } from "../DiagnoseFeedback";
+import { ErwartungsHinweis } from "../AbschlussCheck";
 import { notizWechsler } from "../../notizen/Schnellwechsler";
 import { sprachAufnahme } from "../../sprache/aufnahme";
 import { FeldDiktat } from "../../sprache/DiktatKnopf";
@@ -1299,6 +1301,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               {t("Einklappen", "Collapse")}
             </button>
           </header>
+          <ErwartungsHinweis />
           <ol
             ref={verlaufListe}
             onScroll={(e) => {
@@ -1319,6 +1322,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                     {/* "Weiter" sends the app's order; it is no question of his (test Z1b). */}
                     {e.frage !== WEITER_BLOCK && chatFrage(e.frage) && <p className="tutor-frage">{chatFrage(e.frage)}</p>}
                     <TutorAntwort text={e.antwort} />
+                    <DiagnoseFeedback
+                      nachrichtId={`hans-${i}-${e.antwort.length}`}
+                      nachrichtText={e.antwort}
+                      phase={strukturStand.modus ?? "chat"}
+                      modus="frei"
+                      brettId={brettDa}
+                      cortex={strukturStand.cortex ?? null}
+                    />
                   </li>
                 ))}
                 {laeuft && (
@@ -1351,6 +1362,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                 <li>
                   {chatFrage(letzte.frage) && <p className="tutor-frage">{chatFrage(letzte.frage)}</p>}
                   <TutorAntwort text={letzte.antwort} />
+                  <DiagnoseFeedback
+                    nachrichtId={`hans-${verlauf.length - 1}-${letzte.antwort.length}`}
+                    nachrichtText={letzte.antwort}
+                    phase={strukturStand.modus ?? "chat"}
+                    modus="frei"
+                    brettId={brettDa}
+                    cortex={strukturStand.cortex ?? null}
+                  />
                 </li>
               )
             )}

@@ -10,6 +10,8 @@ import { Denkfeld } from "../../lernen/Denkfeld";
 import { Markdown } from "../../markdown/Markdown";
 import { ModellZeile } from "../ModellZeile";
 import { TutorApplet } from "../TutorPanel";
+import { DiagnoseFeedback } from "../DiagnoseFeedback";
+import { AbschlussCheck, ErwartungsHinweis } from "../AbschlussCheck";
 import type { SitzungsAnsicht, TutorGehirnbild } from "./api";
 import { artVon } from "./arten";
 import { BudgetLink } from "./BudgetLink";
@@ -87,6 +89,7 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
       )}
       {a.pdf && <p className="klein gedaempft">{`Quelle: ${a.pdf.titel}`}</p>}
       {a.modus !== "quelle" && <GehirnAnzeige key={a.id} steuerung={steuerung} />}
+      <ErwartungsHinweis />
       {a.plan.length > 0 && (
         <ol className="gefuehrt-plan" aria-label="Plan">
           {a.plan.map((s, i) => (
@@ -107,7 +110,16 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
 
       <ol className="gefuehrt-verlauf">
         {a.nachrichten.map((n, i) => (
-          <Nachricht key={i} n={n} modus={a.modus} angebote={a.angebote.filter((x) => x.nach === i + 1)} onSeite={zeigeSeite} />
+          <Nachricht
+            key={i}
+            n={n}
+            nachrichtId={`sitzung-${a.id}-${i}`}
+            phase={a.phase}
+            modus={a.modus}
+            brettId={a.id}
+            angebote={a.angebote.filter((x) => x.nach === i + 1)}
+            onSeite={zeigeSeite}
+          />
         ))}
         {laeuft && (
           <li data-rolle="tutor" aria-live="polite" aria-busy="true">
@@ -179,12 +191,18 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
 
 function Nachricht({
   n,
+  nachrichtId,
+  phase,
   modus,
+  brettId,
   angebote,
   onSeite,
 }: {
   n: SitzungsAnsicht["nachrichten"][number];
+  nachrichtId: string;
+  phase: string;
   modus: SitzungsAnsicht["modus"];
+  brettId: string;
   angebote: TutorAngebot[];
   onSeite: (seite: number) => void;
 }) {
@@ -213,6 +231,13 @@ function Nachricht({
           {angebote.map((x) => (
             <AngebotKnopf key={x.ziel} angebot={x} />
           ))}
+          <DiagnoseFeedback
+            nachrichtId={nachrichtId}
+            nachrichtText={n.text}
+            phase={phase}
+            modus={modus}
+            brettId={brettId}
+          />
         </>
       )}
     </li>
@@ -516,6 +541,7 @@ function Abschluss({ ansicht: a, steuerung, laeuft }: { ansicht: SitzungsAnsicht
     <div className="karte stapel" data-testid="abschluss">
       <p className="etikett">{a.modus === "extern" ? "Zusammenfassung (Claude)" : "Deine Kernaussage"}</p>
       <Markdown text={a.kernaussage ?? ""} />
+      <AbschlussCheck brettId={a.id} titel={a.thema} kern={a.kernaussage} modus="sitzung" />
       {a.seite ? (
         <button onClick={() => oeffneNotiz(a.seite!.id)}>Seite in den Notizen öffnen</button>
       ) : (

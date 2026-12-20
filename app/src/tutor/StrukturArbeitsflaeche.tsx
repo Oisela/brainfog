@@ -40,6 +40,7 @@ import { useNavigation } from "../layout/navigation";
 import { leiste } from "../sprache/LeisteKnoepfe";
 import { liveModus } from "../sprache/live";
 import { fokussiereTutorFeld } from "./anfrage";
+import { AbschlussCheck } from "./AbschlussCheck";
 import { HansKachelBuehne, TafelKachelInhalt } from "./frei/HansKachelBuehne";
 import { hansKachelBus, type HansKachelArt } from "./frei/hansKachelBus";
 import { freiSteuerung } from "./frei/steuerung";
@@ -2646,6 +2647,13 @@ export function StrukturArbeitsflaeche({
                                 <strong>Feynman-Check:</strong> <Text text={plan.erklaer_auftrag} />
                               </p>
                             )}
+                            <AbschlussCheck
+                              brettId={brettId}
+                              titel={lektionTitel}
+                              kern={plan?.ziel ?? null}
+                              cortex={stand.cortex ?? null}
+                              modus="lektion"
+                            />
                             <div className="sf-aktionen">
                               <button
                                 type="button"

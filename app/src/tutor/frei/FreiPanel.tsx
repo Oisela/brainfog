@@ -2,6 +2,8 @@ import { Fragment, useEffect, useRef, useSyncExternalStore } from "react";
 import { Formeltext } from "../../markdown/Formeltext";
 import { ModellZeile } from "../ModellZeile";
 import { TutorAntwort } from "../TutorAntwort";
+import { DiagnoseFeedback } from "../DiagnoseFeedback";
+import { ErwartungsHinweis } from "../AbschlussCheck";
 import { useZielOeffnen, zielKnopf, zielName } from "../../steuerung/ziel";
 import { legeVor } from "../anfrage";
 import type { KlickKarte, Vorhaben } from "./api";
@@ -82,6 +84,7 @@ export function FreiPanel({ steuerung }: { steuerung: FreiSteuerung }) {
   return (
     <section className={`${bereit ? "tutor" : "tutor grau"} tutor-seite`} aria-label="Tutor frei fragen">
       {!stand && <p className="gedaempft">Tutor lädt …</p>}
+      {stand && <ErwartungsHinweis />}
       {stand && !hatWas && (
         <div className="tutor-start-info" data-testid="tutor-start-info">
           <p className="gedaempft klein">
@@ -109,6 +112,12 @@ export function FreiPanel({ steuerung }: { steuerung: FreiSteuerung }) {
               <li>
                 <p className="tutor-frage">{a.frage}</p>
                 <TutorAntwort text={a.antwort} />
+                <DiagnoseFeedback
+                  nachrichtId={`frei-${i}-${a.antwort.length}`}
+                  nachrichtText={a.antwort}
+                  phase="frei"
+                  modus="frei"
+                />
               </li>
               {/* MA2: every answer names its model, also after a restart; the newest one from this run if the log has none yet. */}
               <ModellZeile meldung={stand.meldungen?.[i] ?? (idx === sichtbar.length - 1 && i === stand.verlauf.length - 1 ? z.meldung : null)} />

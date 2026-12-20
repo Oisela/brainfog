@@ -6,6 +6,7 @@ import { tempo } from "../../brett/tempo";
 import { halten } from "../../brett/halten";
 import { meldeAppFehler } from "../../feedback/konsole";
 import { merkeNutzerEingabe, merkeTutorAufruf, merkeTutorNachricht } from "../../feedback/ringpuffer";
+import { holeAktivesSteuersignal, markiereSteuersignalVerbraucht, merkeMitSteuersignal } from "../didaktikFeedback";
 import type { Modellmeldung, PanelStand } from "../typen";
 import { istVerdeckteRunde } from "./verdeckt";
 import {
@@ -162,11 +163,20 @@ export class FreiSteuerung {
     // BG1: long without anything to show, the board reserves a frame and the answer waits for „Start“.
     // His own question is bigger by its words (the core said so); Theorie and Go mark their round themselves (`halten.gross`).
     halten.beginne(lauf, kontext.brett?.id ?? null, () => void this.frage(eingabe, kontext, eigenerRuf, bilder), !!ansage);
+    const steuerSignal = holeAktivesSteuersignal();
+    const kombinierteStruktur = steuerSignal
+      ? merkeMitSteuersignal(kontext.struktur, steuerSignal.text)
+      : kontext.struktur;
+    const sendeKontext =
+      steuerSignal && kombinierteStruktur !== kontext.struktur
+        ? { ...kontext, struktur: kombinierteStruktur }
+        : kontext;
     try {
       const stueckCb = (t: string) => {
         if (this.lauf === lauf) this.setze({ live: (this.z.live ?? "") + t });
       };
-      const a = await (hatBilder ? ruf(frage, kontext, stueckCb, bilder) : ruf(frage, kontext, stueckCb));
+      const a = await (hatBilder ? ruf(frage, sendeKontext, stueckCb, bilder) : ruf(frage, sendeKontext, stueckCb));
+      if (steuerSignal) markiereSteuersignalVerbraucht(steuerSignal.id);
       if (this.lauf !== lauf) {
         // Answered just before it was cut off: what it proposed still waits for its click.
         this.setze({ vorhaben: [...this.z.vorhaben, ...a.vorhaben] });
