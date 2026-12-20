@@ -10,14 +10,17 @@ import {
   ONBOARDING_HINWEIS_TEXT,
   PASSUNG_OPTIONEN,
   erzeugeTransferFrage,
+  freieNachrichtId,
   istOnboardingHinweisGesehen,
   schliesseOnboardingHinweis,
   type AbschlussSignal,
   type DiagnoseEintrag,
 } from "./didaktikFeedback";
+import { NavigationKontext, type Navigation } from "../layout/navigation";
+import { HansLeiste } from "./frei/HansLeiste";
+import { freiSteuerung, FreiSteuerung, type FreiZustand } from "./frei/steuerung";
 import type { FreiApi } from "./frei/api";
 import { FreiPanel } from "./frei/FreiPanel";
-import { FreiSteuerung } from "./frei/steuerung";
 import { Sitzung } from "./gefuehrt/Sitzung";
 import { GefuehrtSteuerung, type GefuehrtZustand } from "./gefuehrt/steuerung";
 import type { GefuehrtApi, SitzungsAnsicht } from "./gefuehrt/api";
@@ -281,6 +284,72 @@ describe("Diagnose-Feedback-UI & Tauri-Anbindung", () => {
     expect(host.querySelector('[data-testid="diagnose-fehler"]')?.textContent).toContain("Vault gesperrt");
     unmount();
   });
+
+  it("meldet Fehler beim Übernehmen als Lernregel sichtbar als role=alert", async () => {
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd === "didaktik_diagnose_speichern") return sampleDiagnose();
+      if (cmd === "didaktik_regel_uebernehmen") throw "Limit erreicht";
+      return null;
+    });
+    const { host, unmount } = mount(
+      <DiagnoseFeedback
+        nachrichtId="frei-chat-1-0"
+        nachrichtText="Erklärung"
+        phase="frei"
+        modus="frei"
+        cortex="Physik"
+      />,
+    );
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="diagnose-oeffnen"]')!.click());
+    act(() => host.querySelector<HTMLButtonElement>('button[data-diagnose="whiteboard_unklar"]')!.click());
+    await flush();
+    act(() => host.querySelector<HTMLButtonElement>(".df-regel-knopf")!.click());
+    await flush();
+    expect(host.querySelector('[data-testid="diagnose-fehler"]')?.getAttribute("role")).toBe("alert");
+    expect(host.querySelector('[data-testid="diagnose-fehler"]')?.textContent).toContain("Limit erreicht");
+    unmount();
+  });
+
+  it("setzt Zustand bei wechselnder nachrichtId auch unter gleichem React-Key={0} zurück", async () => {
+    const erster = sampleDiagnose({ id: "01JDF000000000000000000010", nachricht_id: "frei-c1-0", art: "schon_bekannt", label: "Schon bekannt" });
+    const zweiter = sampleDiagnose({ id: "01JDF000000000000000000020", nachricht_id: "frei-c1-1", art: "whiteboard_unklar", label: "Whiteboard unklar" });
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      const eingabe = (args as { eingabe?: { nachricht_id?: string } } | undefined)?.eingabe;
+      if (cmd === "didaktik_diagnose_speichern") return eingabe?.nachricht_id === "frei-c1-0" ? erster : zweiter;
+      return null;
+    });
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => {
+      root.render(
+        <DiagnoseFeedback key={0} nachrichtId="frei-c1-0" nachrichtText="Erste Antwort" phase="frei" modus="frei" />,
+      );
+    });
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="diagnose-oeffnen"]')!.click());
+    act(() => host.querySelector<HTMLButtonElement>('button[data-diagnose="schon_bekannt"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-testid="diagnose-oeffnen"]')?.getAttribute("data-gesetzt")).toBe("true");
+
+    act(() => {
+      root.render(
+        <DiagnoseFeedback key={0} nachrichtId="frei-c1-1" nachrichtText="Zweite Antwort" phase="frei" modus="frei" />,
+      );
+    });
+    expect(host.querySelector('[data-testid="diagnose-panel"]')).toBeNull();
+    expect(host.querySelector('[data-testid="diagnose-oeffnen"]')?.getAttribute("data-gesetzt")).toBeNull();
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="diagnose-oeffnen"]')!.click());
+    expect(host.querySelector('button[data-diagnose="schon_bekannt"]')?.getAttribute("aria-pressed")).toBe("false");
+    act(() => host.querySelector<HTMLButtonElement>('button[data-diagnose="whiteboard_unklar"]')!.click());
+    await flush();
+    expect(mockInvoke).toHaveBeenLastCalledWith("didaktik_diagnose_speichern", {
+      eingabe: expect.objectContaining({ nachricht_id: "frei-c1-1", art: "whiteboard_unklar" }),
+    });
+    act(() => root.unmount());
+    host.remove();
+  });
 });
 
 describe("60s Mini-Transfer-Check & 2s Passungs-Abfrage", () => {
@@ -385,8 +454,12 @@ describe("Einmaliger 1-Satz-Onboarding-Hinweis", () => {
 
 describe("Einbindung in Tutor-Ansichten", () => {
   it("zeigt Diagnose-Icon in TutorAnsicht, FreiPanel und Sitzung sowie AbschlussCheck am Sitzungsende", async () => {
+    expect(freieNachrichtId(null, 0)).toBeNull();
+    expect(freieNachrichtId("01JCHAT000000000000000001", 2)).toBe("frei-01JCHAT000000000000000001-2");
+
     const panel = mount(
       <TutorAnsicht
+        sitzung="s-panel-1"
         z={{
           stand: {
             bereit: true,
@@ -410,15 +483,27 @@ describe("Einbindung in Tutor-Ansichten", () => {
     );
     expect(panel.host.querySelector('[data-testid="diagnose-oeffnen"]')).not.toBeNull();
     expect(panel.host.querySelector('[data-testid="erwartungs-hinweis"]')).not.toBeNull();
+    mockInvoke.mockResolvedValueOnce(sampleDiagnose({ nachricht_id: "panel-s-panel-1-0", modus: "lektion", steuersignal: null }));
+    act(() => panel.host.querySelector<HTMLButtonElement>('[data-testid="diagnose-oeffnen"]')!.click());
+    act(() => panel.host.querySelector<HTMLButtonElement>('button[data-diagnose="schritt_zu_gross"]')!.click());
+    await flush();
+    expect(mockInvoke).toHaveBeenCalledWith("didaktik_diagnose_speichern", {
+      eingabe: expect.objectContaining({ nachricht_id: "panel-s-panel-1-0", modus: "lektion" }),
+    });
     panel.unmount();
 
+    const chatId = "01JCHAT000000000000000001";
     const freiSteu = new FreiSteuerung(
       fakeApi({
         stand: async () => ({
           bereit: true,
           grund: null,
           budget: null,
-          verlauf: [{ frage: "Erklär kurz", antwort: "Kurz erklärt." }],
+          chat_id: chatId,
+          verlauf: [
+            { frage: "Bereite eine Lektion vor: Optik", antwort: "Intern" },
+            { frage: "Erklär kurz", antwort: "Kurz erklärt." },
+          ],
           laeuft: false,
         }),
       }),
@@ -427,6 +512,13 @@ describe("Einbindung in Tutor-Ansichten", () => {
     const frei = mount(<FreiPanel steuerung={freiSteu} />);
     expect(frei.host.querySelector('[data-testid="diagnose-oeffnen"]')).not.toBeNull();
     expect(frei.host.querySelector('[data-testid="erwartungs-hinweis"]')).not.toBeNull();
+    mockInvoke.mockResolvedValueOnce(sampleDiagnose({ nachricht_id: `frei-${chatId}-1` }));
+    act(() => frei.host.querySelector<HTMLButtonElement>('[data-testid="diagnose-oeffnen"]')!.click());
+    act(() => frei.host.querySelector<HTMLButtonElement>('button[data-diagnose="schon_bekannt"]')!.click());
+    await flush();
+    expect(mockInvoke).toHaveBeenCalledWith("didaktik_diagnose_speichern", {
+      eingabe: expect.objectContaining({ nachricht_id: `frei-${chatId}-1`, modus: "frei" }),
+    });
     frei.unmount();
 
     const sitzungsAnsicht: SitzungsAnsicht = {
@@ -478,5 +570,82 @@ describe("Einbindung in Tutor-Ansichten", () => {
     expect(sitzung.host.querySelectorAll('[data-testid="diagnose-oeffnen"]')).toHaveLength(1);
     expect(sitzung.host.querySelector('[data-testid="abschluss-check"]')).not.toBeNull();
     sitzung.unmount();
+  });
+
+  it("trennt zwei Antworten in HansLeiste (!voll) über stabile chat_id-Keys und verdeckte Runden", async () => {
+    localStorage.setItem("lern.tutorSeite.notizen", "unten");
+    const chatId = "01JCHAT000000000000000002";
+    const lauscher = new Set<() => void>();
+    let zustand: FreiZustand = {
+      stand: {
+        bereit: true,
+        grund: null,
+        budget: null,
+        chat_id: chatId,
+        verlauf: [
+          { frage: "Bereite eine Lektion vor: Optik", antwort: "Intern" },
+          { frage: "Frage 1", antwort: "Antwort 1" },
+        ],
+        laeuft: false,
+      },
+      frage: null,
+      live: null,
+      karten: [],
+      vorhaben: [],
+      blatt: null,
+      zeile: null,
+    };
+    const spyZustand = vi.spyOn(freiSteuerung, "zustand").mockImplementation(() => zustand);
+    const spyAbo = vi.spyOn(freiSteuerung, "abonniere").mockImplementation((fn) => {
+      lauscher.add(fn);
+      return () => lauscher.delete(fn);
+    });
+    const spyLade = vi.spyOn(freiSteuerung, "lade").mockResolvedValue();
+    try {
+      const nav = { geheZu: vi.fn() } as unknown as Navigation;
+      const { host, unmount } = mount(
+        <NavigationKontext.Provider value={nav}>
+          <HansLeiste ansicht="notizen" fach="optik" blatt={null} />
+        </NavigationKontext.Provider>,
+      );
+      act(() => host.querySelector<HTMLButtonElement>(".hans-antwort-zeigen")!.click());
+      mockInvoke.mockResolvedValueOnce(
+        sampleDiagnose({ id: "01JDF000000000000000000030", nachricht_id: `frei-${chatId}-1`, art: "schon_bekannt", label: "Schon bekannt" }),
+      );
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="diagnose-oeffnen"]')!.click());
+      act(() => host.querySelector<HTMLButtonElement>('button[data-diagnose="schon_bekannt"]')!.click());
+      await flush();
+      expect(mockInvoke).toHaveBeenLastCalledWith("didaktik_diagnose_speichern", {
+        eingabe: expect.objectContaining({ nachricht_id: `frei-${chatId}-1`, art: "schon_bekannt" }),
+      });
+
+      zustand = {
+        ...zustand,
+        stand: {
+          ...zustand.stand!,
+          verlauf: [...zustand.stand!.verlauf, { frage: "Frage 2", antwort: "Antwort 2" }],
+        },
+      };
+      act(() => {
+        for (const fn of lauscher) fn();
+      });
+      expect(host.querySelector('[data-testid="diagnose-panel"]')).toBeNull();
+      expect(host.querySelector('[data-testid="diagnose-oeffnen"]')?.getAttribute("data-gesetzt")).toBeNull();
+
+      mockInvoke.mockResolvedValueOnce(
+        sampleDiagnose({ id: "01JDF000000000000000000040", nachricht_id: `frei-${chatId}-2`, art: "whiteboard_unklar", label: "Whiteboard unklar" }),
+      );
+      act(() => host.querySelector<HTMLButtonElement>('[data-testid="diagnose-oeffnen"]')!.click());
+      act(() => host.querySelector<HTMLButtonElement>('button[data-diagnose="whiteboard_unklar"]')!.click());
+      await flush();
+      expect(mockInvoke).toHaveBeenLastCalledWith("didaktik_diagnose_speichern", {
+        eingabe: expect.objectContaining({ nachricht_id: `frei-${chatId}-2`, art: "whiteboard_unklar" }),
+      });
+      unmount();
+    } finally {
+      spyZustand.mockRestore();
+      spyAbo.mockRestore();
+      spyLade.mockRestore();
+    }
   });
 });

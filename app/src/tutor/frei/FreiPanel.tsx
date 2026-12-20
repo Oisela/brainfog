@@ -4,6 +4,7 @@ import { ModellZeile } from "../ModellZeile";
 import { TutorAntwort } from "../TutorAntwort";
 import { DiagnoseFeedback } from "../DiagnoseFeedback";
 import { ErwartungsHinweis } from "../AbschlussCheck";
+import { freieNachrichtId } from "../didaktikFeedback";
 import { useZielOeffnen, zielKnopf, zielName } from "../../steuerung/ziel";
 import { legeVor } from "../anfrage";
 import type { KlickKarte, Vorhaben } from "./api";
@@ -107,22 +108,28 @@ export function FreiPanel({ steuerung }: { steuerung: FreiSteuerung }) {
       )}
       {stand && hatWas && (
         <ol className="tutor-verlauf" ref={gespraech}>
-          {sichtbar.map(({ a, i }, idx) => (
-            <Fragment key={i}>
-              <li>
-                <p className="tutor-frage">{a.frage}</p>
-                <TutorAntwort text={a.antwort} />
-                <DiagnoseFeedback
-                  nachrichtId={`frei-${i}-${a.antwort.length}`}
-                  nachrichtText={a.antwort}
-                  phase="frei"
-                  modus="frei"
-                />
-              </li>
-              {/* MA2: every answer names its model, also after a restart; the newest one from this run if the log has none yet. */}
-              <ModellZeile meldung={stand.meldungen?.[i] ?? (idx === sichtbar.length - 1 && i === stand.verlauf.length - 1 ? z.meldung : null)} />
-            </Fragment>
-          ))}
+          {sichtbar.map(({ a, i }, idx) => {
+            const nachrichtId = freieNachrichtId(stand.chat_id, i);
+            return (
+              <Fragment key={nachrichtId ?? i}>
+                <li>
+                  <p className="tutor-frage">{a.frage}</p>
+                  <TutorAntwort text={a.antwort} />
+                  {nachrichtId && (
+                    <DiagnoseFeedback
+                      key={nachrichtId}
+                      nachrichtId={nachrichtId}
+                      nachrichtText={a.antwort}
+                      phase="frei"
+                      modus="frei"
+                    />
+                  )}
+                </li>
+                {/* MA2: every answer names its model, also after a restart; the newest one from this run if the log has none yet. */}
+                <ModellZeile meldung={stand.meldungen?.[i] ?? (idx === sichtbar.length - 1 && i === stand.verlauf.length - 1 ? z.meldung : null)} />
+              </Fragment>
+            );
+          })}
           {laeuft && (
             <li aria-live="polite" aria-busy="true">
               <p className="tutor-frage">{z.frage}</p>

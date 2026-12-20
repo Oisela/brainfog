@@ -337,7 +337,7 @@ export class FreiSteuerung {
     this.selbstAngehalten = false;
     this.lauf++;
     this.setze({
-      stand: this.z.stand ? { ...this.z.stand, verlauf: [] } : null,
+      stand: this.z.stand ? { ...this.z.stand, chat_id: null, verlauf: [] } : null,
       frage: null,
       live: null,
       karten: [],

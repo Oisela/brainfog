@@ -576,6 +576,10 @@ pub fn diagnose_freitext_setzen(
         .into_iter()
         .find(|e| e.id == id)
         .ok_or_else(|| Error::Rejected(format!("Kein Diagnose-Eintrag mit der ID `{id}`.")))?;
+    // Avoid bumping rev and reopening a consumed steering signal when the note did not change.
+    if optional_einzeilig(Some(freitext), MAX_FREITEXT_ZEICHEN) == alt.freitext {
+        return Ok(alt);
+    }
     let eingabe = DiagnoseEingabe {
         art: alt.art,
         freitext: Some(freitext.to_string()),
@@ -614,13 +618,18 @@ pub fn regel_uebernehmen(
         .filter(|c| !c.is_empty())
         .ok_or_else(|| Error::Rejected("Kein Cortex zugeordnet.".into()))?;
     if !eintrag.als_regel_uebernommen {
-        lehrhinweise::regel_speichern(
-            vault,
-            cortex,
-            &eintrag.regel_kandidat,
-            Some("diagnose-feedback"),
-            jetzt,
-        )?;
+        let schon_da = lehrhinweise::regeln_laden(vault, cortex)?
+            .iter()
+            .any(|r| r.text.eq_ignore_ascii_case(&eintrag.regel_kandidat));
+        if !schon_da {
+            lehrhinweise::regel_speichern(
+                vault,
+                cortex,
+                &eintrag.regel_kandidat,
+                Some("diagnose-feedback"),
+                jetzt,
+            )?;
+        }
         let mut ev = log::Event::new();
         ev.insert("art".into(), ART_REGEL_UEBERNOMMEN.into());
         ev.insert("id".into(), id.to_string().into());
@@ -1055,5 +1064,65 @@ mod tests {
         .unwrap();
         let err = regel_uebernehmen(&v, e.id, zeit(1)).unwrap_err();
         assert!(err.to_string().contains("Kein Cortex"));
+    }
+
+    #[test]
+    fn unchanged_or_empty_freitext_does_not_reopen_consumed_signal() {
+        let (_d, v) = vault();
+        let e = diagnose_speichern(
+            &v,
+            diag(DiagnoseArt::SchonBekannt, "m-noop", Some("frei"), None),
+            zeit(0),
+        )
+        .unwrap();
+        steuersignal_verbrauchen(&v, e.id, e.rev, zeit(1)).unwrap();
+
+        let leer = diagnose_freitext_setzen(&v, e.id, "   ", zeit(2)).unwrap();
+        assert_eq!(leer.rev, 1);
+        assert!(leer.steuersignal_verbraucht);
+        assert!(aktives_steuersignal(&v).unwrap().is_none());
+
+        let mit_note = diagnose_freitext_setzen(&v, e.id, "Kurzer Hinweis", zeit(3)).unwrap();
+        assert_eq!(mit_note.rev, 2);
+        steuersignal_verbrauchen(&v, mit_note.id, mit_note.rev, zeit(4)).unwrap();
+
+        let gleich = diagnose_freitext_setzen(&v, e.id, "  Kurzer Hinweis  ", zeit(5)).unwrap();
+        assert_eq!(gleich.rev, 2);
+        assert!(gleich.steuersignal_verbraucht);
+        assert!(aktives_steuersignal(&v).unwrap().is_none());
+    }
+
+    #[test]
+    fn regel_uebernehmen_marks_entry_adopted_when_same_rule_exists_in_cortex() {
+        let (_d, v) = vault();
+        let a = diagnose_speichern(
+            &v,
+            diag(
+                DiagnoseArt::SchrittZuGross,
+                "chat-a-0",
+                Some("frei"),
+                Some("Optik"),
+            ),
+            zeit(0),
+        )
+        .unwrap();
+        let b = diagnose_speichern(
+            &v,
+            diag(
+                DiagnoseArt::SchrittZuGross,
+                "chat-b-0",
+                Some("frei"),
+                Some("Optik"),
+            ),
+            zeit(1),
+        )
+        .unwrap();
+        assert_ne!(a.id, b.id);
+
+        let a_done = regel_uebernehmen(&v, a.id, zeit(2)).unwrap();
+        assert!(a_done.als_regel_uebernommen);
+        let b_done = regel_uebernehmen(&v, b.id, zeit(3)).unwrap();
+        assert!(b_done.als_regel_uebernommen);
+        assert_eq!(lehrhinweise::regeln_laden(&v, "Optik").unwrap().len(), 1);
     }
 }

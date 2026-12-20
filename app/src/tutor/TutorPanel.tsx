@@ -107,6 +107,7 @@ export function TutorPanel({
   return (
     <TutorAnsicht
       z={z}
+      sitzung={sitzung}
       hinweisMoeglich={hinweisMoeglich}
       feld={feld}
       onFrage={(t) => steuerung.frage(t)}
@@ -134,6 +135,7 @@ export function TutorPanel({
 
 interface AnsichtProps {
   z: TutorZustand;
+  sitzung?: string;
   hinweisMoeglich: boolean;
   feld?: React.RefObject<HTMLInputElement | null>;
   onFrage: (text: string) => Promise<boolean>;
@@ -147,6 +149,7 @@ interface AnsichtProps {
 /** The panel as drawn from a state; separate so it renders in tests without a shell. */
 export function TutorAnsicht({
   z,
+  sitzung,
   hinweisMoeglich,
   feld,
   onFrage,
@@ -207,18 +210,24 @@ export function TutorAnsicht({
 
       {stand && stand.verlauf.length + (laeuft ? 1 : 0) > 0 && (
         <ol className="tutor-verlauf" ref={gespraech}>
-          {stand.verlauf.map((a, i) => (
-            <li key={i}>
-              <p className="tutor-frage">{a.frage}</p>
-              <TutorAntwort text={a.antwort} />
-              <DiagnoseFeedback
-                nachrichtId={`panel-${i}-${a.antwort.length}`}
-                nachrichtText={a.antwort}
-                phase="panel"
-                modus="lektion"
-              />
-            </li>
-          ))}
+          {stand.verlauf.map((a, i) => {
+            const nachrichtId = sitzung ? `panel-${sitzung}-${i}` : null;
+            return (
+              <li key={nachrichtId ?? i}>
+                <p className="tutor-frage">{a.frage}</p>
+                <TutorAntwort text={a.antwort} />
+                {nachrichtId && (
+                  <DiagnoseFeedback
+                    key={nachrichtId}
+                    nachrichtId={nachrichtId}
+                    nachrichtText={a.antwort}
+                    phase="panel"
+                    modus="lektion"
+                  />
+                )}
+              </li>
+            );
+          })}
           {laeuft && (
             <li aria-live="polite" aria-busy="true">
               <p className="tutor-frage">{z.frage}</p>

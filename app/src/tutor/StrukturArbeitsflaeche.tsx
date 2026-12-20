@@ -2648,6 +2648,7 @@ export function StrukturArbeitsflaeche({
                               </p>
                             )}
                             <AbschlussCheck
+                              key={brettId ?? lektionTitel}
                               brettId={brettId}
                               titel={lektionTitel}
                               kern={plan?.ziel ?? null}

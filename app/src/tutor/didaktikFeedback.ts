@@ -73,6 +73,11 @@ export function erzeugeTransferFrage(titel: string, kern?: string | null): strin
   return `Vorhersage-Check (ohne Hilfe): Welcher Grenzfall bei „${t}“ würde die Grundannahme brechen, und was erwartest du dann?`;
 }
 
+/** Shared message ID format for free chats so `FreiPanel` and `HansLeiste` target the same log entry. */
+export function freieNachrichtId(chatId: string | null | undefined, index: number): string | null {
+  return chatId ? `frei-${chatId}-${index}` : null;
+}
+
 export function speichereDiagnose(eingabe: DiagnoseEingabe): Promise<DiagnoseEintrag> {
   return invoke<DiagnoseEintrag>("didaktik_diagnose_speichern", { eingabe });
 }

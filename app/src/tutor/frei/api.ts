@@ -24,6 +24,8 @@ export interface FreiStand extends PanelStand {
   verbindung?: string | null;
   /** A running question can be ended (only on the subscription). */
   abbrechbar?: boolean;
+  /** Stable ID of the active free chat in the log (`null` before its first persisted exchange). */
+  chat_id?: string | null;
   /** MA2: which model answered each exchange of `verlauf`, from the log; `null` for one from before. */
   meldungen?: (Modellmeldung | null)[];
 }

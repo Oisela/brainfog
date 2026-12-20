@@ -1664,6 +1664,8 @@ pub struct FreiStand {
     pub verbindung: Option<String>,
     /// The running question can be ended (0.6, K3: on every connection).
     pub abbrechbar: bool,
+    /// Stable ID of the active free chat in the log (`None` before its first persisted exchange).
+    pub chat_id: Option<String>,
     /// Which model answered each exchange of `verlauf`, from the log (MA2), so every answer shows
     /// it again after a restart; none for one written before the log had it.
     pub meldungen: Vec<Option<Modellmeldung>>,
@@ -1699,15 +1701,17 @@ pub async fn tutor_frei_stand(
             FREI_MAX_TOKENS,
         ),
     };
-    let (verlauf, meldungen) = {
+    let (chat_id, verlauf, meldungen) = {
         let chat = tutor.frei.lock().unwrap_or_else(|e| e.into_inner());
         (
+            chat.id().map(|id| id.to_string()),
             austausch(chat.verlauf()),
             chat.verlauf().iter().map(|a| a.meldung.clone()).collect(),
         )
     };
     panel.verlauf = verlauf;
     Ok(FreiStand {
+        chat_id,
         meldungen,
         panel,
         verbindung: v.as_ref().ok().map(|v| bezeichnung(v, &v.modelle.schnell)),

@@ -111,7 +111,7 @@ export function Sitzung({ steuerung, z, ansicht: a, onZurueck }: Props) {
       <ol className="gefuehrt-verlauf">
         {a.nachrichten.map((n, i) => (
           <Nachricht
-            key={i}
+            key={`sitzung-${a.id}-${i}`}
             n={n}
             nachrichtId={`sitzung-${a.id}-${i}`}
             phase={a.phase}
@@ -232,6 +232,7 @@ function Nachricht({
             <AngebotKnopf key={x.ziel} angebot={x} />
           ))}
           <DiagnoseFeedback
+            key={nachrichtId}
             nachrichtId={nachrichtId}
             nachrichtText={n.text}
             phase={phase}
@@ -541,7 +542,7 @@ function Abschluss({ ansicht: a, steuerung, laeuft }: { ansicht: SitzungsAnsicht
     <div className="karte stapel" data-testid="abschluss">
       <p className="etikett">{a.modus === "extern" ? "Zusammenfassung (Claude)" : "Deine Kernaussage"}</p>
       <Markdown text={a.kernaussage ?? ""} />
-      <AbschlussCheck brettId={a.id} titel={a.thema} kern={a.kernaussage} modus="sitzung" />
+      <AbschlussCheck key={a.id} brettId={a.id} titel={a.thema} kern={a.kernaussage} modus="sitzung" />
       {a.seite ? (
         <button onClick={() => oeffneNotiz(a.seite!.id)}>Seite in den Notizen öffnen</button>
       ) : (

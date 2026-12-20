@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
 import {
   DIAGNOSE_CHIPS,
@@ -26,7 +26,11 @@ function fehlerText(e: unknown, fallback: string): string {
 }
 
 /** Subtle 1-click diagnostic feedback trigger attached to a finished tutor message. */
-export function DiagnoseFeedback({
+export function DiagnoseFeedback(props: Props) {
+  return <DiagnoseFeedbackInhalt key={props.nachrichtId} {...props} />;
+}
+
+function DiagnoseFeedbackInhalt({
   nachrichtId,
   nachrichtText,
   phase = null,
@@ -40,6 +44,10 @@ export function DiagnoseFeedback({
   const [regelStatus, setRegelStatus] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const laufRef = useRef(0);
+
+  useEffect(() => () => {
+    laufRef.current += 1;
+  }, []);
 
   async function waehleChip(art: DiagnoseArt) {
     const lauf = ++laufRef.current;
@@ -87,7 +95,7 @@ export function DiagnoseFeedback({
       }
     } catch (e) {
       if (laufRef.current === lauf) {
-        setRegelStatus(fehlerText(e, "Lernregel konnte nicht gespeichert werden."));
+        setFehler(fehlerText(e, "Lernregel konnte nicht gespeichert werden."));
       }
     }
   }
