@@ -690,10 +690,27 @@ button.hilfe-zeichen:active:not(:disabled) {
   position: fixed;
   inset: 0;
   z-index: var(--z-dialog);
+  /* Isolated compositor layer keeps modal stacking clear of underlying layers (#1756, AT2536). */
+  isolation: isolate;
+  transform: translateZ(0);
   background: color-mix(in srgb, var(--paper) 70%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
+}
+/* WebKitGTK paints native GTK overlay scrollbars from .shell scrollers (e.g. .home-aufbau)
+   above fixed modal portals even with compositor isolation; suppress them while a modal is open (AT2536). */
+:root:has(.dialog-schleier:not([hidden])) .hauptbereich,
+:root:has(.dialog-schleier:not([hidden])) .home-aufbau,
+:root:has(.dialog-schleier:not([hidden])) .ansicht,
+:root:has(.dialog-schleier:not([hidden])) .shell *:not(.dialog):not(.dialog *) {
+  scrollbar-width: none;
+}
+:root:has(.dialog-schleier:not([hidden])) .hauptbereich::-webkit-scrollbar,
+:root:has(.dialog-schleier:not([hidden])) .home-aufbau::-webkit-scrollbar,
+:root:has(.dialog-schleier:not([hidden])) .ansicht::-webkit-scrollbar,
+:root:has(.dialog-schleier:not([hidden])) .shell *:not(.dialog):not(.dialog *)::-webkit-scrollbar {
+  display: none;
 }
 /* The veil is a flex box, so `hidden` needs a rule of its own (Dialog, `versteckt`). */
 .dialog-schleier[hidden] {

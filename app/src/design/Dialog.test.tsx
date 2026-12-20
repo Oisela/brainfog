@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -371,6 +372,24 @@ describe("Dialog", () => {
     const imBody = document.body.querySelector(".dialog");
     expect(imBody).not.toBeNull();
     expect(imBody?.textContent).toContain("Im Body");
+  });
+
+  it("isolates .dialog-schleier and suppresses shell scrollbars while a modal dialog is open (AT2536)", () => {
+    const baseCss = readFileSync("src/design/base.css", "utf8");
+    const schleier = baseCss.match(/\.dialog-schleier\s*\{([^}]+)\}/);
+    expect(schleier).not.toBeNull();
+    expect(schleier![1]).toMatch(/\bisolation:\s*isolate;/);
+    expect(schleier![1]).toMatch(/\btransform:\s*translateZ\(0\);/);
+
+    const scrollbarBreite = baseCss.match(/(:root:has\(\.dialog-schleier:not\(\[hidden\]\)\)[^{}]+)\{\s*scrollbar-width:\s*none;\s*\}/);
+    expect(scrollbarBreite).not.toBeNull();
+    expect(scrollbarBreite![1]).toContain(".home-aufbau");
+    expect(scrollbarBreite![1]).toContain(".shell *:not(.dialog):not(.dialog *)");
+
+    const webkitScrollbar = baseCss.match(/(:root:has\(\.dialog-schleier:not\(\[hidden\]\)\)[^{}]+)\{\s*display:\s*none;\s*\}/);
+    expect(webkitScrollbar).not.toBeNull();
+    expect(webkitScrollbar![1]).toContain(".home-aufbau::-webkit-scrollbar");
+    expect(webkitScrollbar![1]).toContain(".shell *:not(.dialog):not(.dialog *)::-webkit-scrollbar");
   });
 
   it("stops all keys from bleeding through when fangTasten is true", async () => {

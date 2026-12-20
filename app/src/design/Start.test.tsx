@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -96,5 +97,20 @@ describe("Start (start animation, 0.8.20 A1)", () => {
     expect(text()).toBe(voll.slice(0, 1));
     for (let i = 1; i < voll.length; i++) await vor(45);
     expect(text()).toBe(voll);
+  });
+
+  it("suppresses native scrollbars on portalled dialogs while the start animation is mounted", () => {
+    const css = readFileSync("src/design/notizbuch.css", "utf8");
+    const scrollbarBreite = css.match(/(:root:has\(\.startbild\)[^{}]+)\{\s*scrollbar-width:\s*none;\s*\}/);
+    expect(scrollbarBreite).not.toBeNull();
+    expect(scrollbarBreite![1]).toContain(":root:has(.startbild) .dialog-schleier,");
+    expect(scrollbarBreite![1]).toContain(":root:has(.startbild) .dialog-schleier *");
+
+    const webkitScrollbar = css.match(/(:root:has\(\.startbild\)[^{}]+)\{\s*display:\s*none;\s*\}/);
+    expect(webkitScrollbar).not.toBeNull();
+    expect(webkitScrollbar![1]).toContain(":root:has(.startbild) .dialog-schleier::-webkit-scrollbar,");
+    expect(webkitScrollbar![1]).toContain(":root:has(.startbild) .dialog-schleier *::-webkit-scrollbar");
+
+    expect(css).toMatch(/:root:has\(\.startbild\)\s+\.dialog\s*\{\s*resize:\s*none;\s*\}/);
   });
 });
