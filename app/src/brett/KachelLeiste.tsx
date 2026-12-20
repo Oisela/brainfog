@@ -46,6 +46,31 @@ export function ueberDemNamen(el: BrettLiegend, k: number): number {
   return el.art === "notiz" || el.art === "pdf" || el.art === "loesungsblatt" || dateiname(el) ? Math.max(0, 36 * k - 16) : 0;
 }
 
+const LEISTE_H = 30;
+const LEISTE_ABSTAND = 24;
+const LEISTE_LUFT = 4;
+
+/** Keeps `.kachel-leiste` clear of floating top bars (`.wb-kopf`, `.wb-werkzeuge`, `.uebung-angaben`) and mask fade. */
+export function leistePlatz({
+  oben,
+  kachelOben,
+  kachelUnten,
+  minOben,
+  maxUnten,
+}: {
+  oben: number;
+  kachelOben: number;
+  kachelUnten: number;
+  minOben: number;
+  maxUnten: number;
+}): { oben: number; unterhalb: boolean } {
+  if (minOben <= 0 || oben - LEISTE_ABSTAND - LEISTE_H >= minOben) return { oben, unterhalb: false };
+  const unten = kachelUnten + 2 * LEISTE_LUFT;
+  if (unten >= minOben && unten + LEISTE_H <= maxUnten - LEISTE_LUFT) return { oben: unten, unterhalb: true };
+  // Tall tiles (e.g. A4 solution sheet) place the bar just below the top edge, never over `.lb-kopf` or `.wb-werkzeuge`.
+  return { oben: Math.max(minOben, kachelOben + LEISTE_LUFT), unterhalb: true };
+}
+
 /**
  * The floating bar, its middle at (`links`, `oben`) on screen, above the tile: remove, color, zoom,
  * and "Bearbeiten" when `bearbeite` is given. A connection (`art`) brings its own buttons as
@@ -55,6 +80,7 @@ export function KachelLeiste({
   el,
   links,
   oben,
+  unterhalb = false,
   entferne,
   zoome,
   faerbe,
@@ -66,6 +92,7 @@ export function KachelLeiste({
   el: Pick<BrettLiegend, "farbe">;
   links: number;
   oben: number;
+  unterhalb?: boolean;
   entferne: () => void;
   zoome: () => void;
   faerbe: (f: Farbe | null) => void;
@@ -79,7 +106,7 @@ export function KachelLeiste({
   const jetzt = farbe(el.farbe) ? el.farbe : null;
   const halt = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return (
-    <div className="kachel-leiste" style={{ left: links, top: oben }} onPointerDown={halt} onDoubleClick={halt}>
+    <div className={`kachel-leiste${unterhalb ? " unterhalb" : ""}`} style={{ left: links, top: oben }} onPointerDown={halt} onDoubleClick={halt}>
       <div role="toolbar" aria-label={art} className="kachel-leiste-knoepfe">
         <button type="button" aria-label="Entfernen" title="Entfernen" onClick={entferne} disabled={gesperrt}>
           <SymbolBild name="papierkorb" />

@@ -328,6 +328,126 @@ describe("Kachel loesungsblatt", () => {
       wb.remove();
     }
   });
+
+  it.each([
+    [1280, 860, 36],
+    [800, 720, 36],
+    [800, 720, 72],
+  ])("AT2520: after zooming onto a solution sheet at %ix%i, .kachel-leiste clears .wb-werkzeuge and .lb-kopf (%i world px)", async (vw, vh, kopfWeltH) => {
+    const wb = document.createElement("div");
+    wb.className = "tutor-whiteboard";
+    const wbKopf = document.createElement("div");
+    wbKopf.className = "wb-kopf";
+    const wbWerkzeuge = document.createElement("div");
+    wbWerkzeuge.className = "wb-werkzeuge";
+    const wbKopfBottom = 127;
+    wbKopf.append(wbWerkzeuge);
+    const host = document.createElement("div");
+    wb.append(wbKopf, host);
+    document.body.append(wb);
+    const wbRoot = createRoot(host);
+
+    const tileW = 600;
+    const tileH = 849;
+    const stand = {
+      id: `AT2520-${vw}-${vh}-${kopfWeltH}`,
+      titel: "Übung",
+      elemente: [{ ...el, b: 60, h: 85, wer: "tutor" }],
+      fremde: [],
+      verbindungen: [],
+      schritte: [],
+      gemeldet: [],
+    } as unknown as BrettStand;
+
+    const kam = () => {
+      const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(
+        wb.querySelector<HTMLElement>(".brett-welt")!.style.transform,
+      )!;
+      return { x: Number(m[1]), y: Number(m[2]), k: Number(m[3]) };
+    };
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    const origW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    const origH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    const offW = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList?.contains("brett-loesungsblatt") ? tileW : 0;
+    });
+    const offH = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList?.contains("brett-loesungsblatt") ? tileH : 0;
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList?.contains("brett-raum") ? vw : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList?.contains("brett-raum") ? vh : 0;
+      },
+    });
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+      if (this.classList?.contains("wb-kopf")) {
+        return { top: 0, bottom: wbKopfBottom, left: 0, right: vw, width: vw, height: wbKopfBottom, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.classList?.contains("wb-werkzeuge")) {
+        return { top: 93, bottom: wbKopfBottom, left: 357, right: 643, width: 286, height: 34, x: 357, y: 93, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.classList?.contains("brett-raum")) {
+        return { top: 0, bottom: vh, left: 0, right: vw, width: vw, height: vh, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.classList?.contains("brett-loesungsblatt")) {
+        const { x, y, k } = kam();
+        return { top: y, bottom: y + tileH * k, left: x, right: x + tileW * k, width: tileW * k, height: tileH * k, x, y, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.classList?.contains("lb-kopf")) {
+        const { x, y, k } = kam();
+        const top = y - kopfWeltH * k;
+        return { top, bottom: y, left: x, right: x + tileW * k, width: tileW * k, height: kopfWeltH * k, x, y: top, toJSON: () => ({}) } as DOMRect;
+      }
+      return origRect.call(this);
+    };
+
+    try {
+      act(() => wbRoot.render(<BrettFlaeche stand={stand} aendern={async () => stand} />));
+      await act(async () => {});
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+
+      const kachelEl = wb.querySelector<HTMLElement>(".brett-loesungsblatt")!;
+      await act(async () => {
+        kachelEl.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, pointerId: 1, clientX: 10, clientY: 10 }));
+        kachelEl.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, buttons: 1, pointerId: 1, clientX: 10, clientY: 10 }));
+      });
+      await act(async () => wb.querySelector<HTMLButtonElement>('button[aria-label="Auf die Kachel zoomen"]')!.click());
+
+      const { y, k } = kam();
+      const kopfTop = y - kopfWeltH * k;
+      // #2515 stays intact: .lb-kopf sits KACHEL_RAND below .wb-kopf/.wb-werkzeuge.
+      expect(kopfTop).toBeCloseTo(wbKopfBottom + KACHEL_RAND, 1);
+
+      const bar = wb.querySelector<HTMLElement>(".kachel-leiste")!;
+      const oben = parseFloat(bar.style.top);
+      const visTop = bar.classList.contains("unterhalb") ? oben : oben - 24 - 30;
+      const visBottom = visTop + 30;
+      // Clears .wb-werkzeuge (bottom 127) and the top fade mask (127 + 12 = 139).
+      expect(visTop).toBeGreaterThanOrEqual(wbKopfBottom + 12);
+      // Does not cover .lb-kopf (sits strictly above kopfTop or strictly below tile top y).
+      expect(visBottom <= kopfTop || visTop >= y).toBe(true);
+      expect(visBottom).toBeLessThanOrEqual(vh);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+      offW.mockRestore();
+      offH.mockRestore();
+      if (origW) Object.defineProperty(HTMLElement.prototype, "clientWidth", origW);
+      else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      if (origH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origH);
+      else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+      await act(async () => wbRoot.unmount());
+      wb.remove();
+    }
+  });
   const q = <T extends Element = HTMLElement>(s: string) => box.querySelector<T>(s)!;
   const alle = (s: string) => [...box.querySelectorAll<HTMLElement>(s)];
 
