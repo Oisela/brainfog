@@ -27,6 +27,7 @@ import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilde
 import { ladeBild, ohnePrefix } from "../feedback/screenshot";
 import { tempo } from "./tempo";
 import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
+import { signal } from "./felder";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen } from "./ausweichen";
 import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
@@ -42,6 +43,7 @@ import type { BrettStand } from "../../../typen/BrettStand";
 import type { Stelle } from "../../../typen/Stelle";
 import "./brett.css";
 import "./ebene.css";
+import "./felder.css";
 
 /** Idle delay before wheel pan/zoom syncs React state (`--kam-k`, `.fern`, overlays; 0.9, WBA1). */
 const KAM_SYNC_MS = 120;
@@ -1486,6 +1488,20 @@ export function BrettFlaeche({
     for (const el of els) el.setAttribute("data-vorn", "");
     return () => els.forEach((el) => el.removeAttribute("data-vorn"));
   }, [vorn, elemente]);
+  // Signalling (0.8.55, D2): the newest piece stands out, older ones step back. A mark on the DOM like `data-vorn`.
+  const blickMit = blick?.mit?.join(" ");
+  const signale = useMemo(() => {
+    const s = signal(elemente, blick && { id: blick.id, mit: blickMit?.split(" ") });
+    return new Map([...s.aktiv.map((id) => [id, "aktiv"] as const), ...s.alt.map((id) => [id, "alt"] as const)]);
+    // `blick` is a new object each render; its id and `mit` are what count.
+  }, [elemente, blick?.id, blickMit]);
+  useLayoutEffect(() => {
+    const welt = raum.current;
+    if (!welt || !signale.size) return;
+    const els = [...welt.querySelectorAll<HTMLElement>(".brett-el[data-id]")].filter((el) => signale.has(el.dataset.id!));
+    for (const el of els) el.dataset.signal = signale.get(el.dataset.id!);
+    return () => els.forEach((el) => delete el.dataset.signal);
+  }, [signale]);
   const entferne = (el: BrettLiegend) => {
     if (el.wer !== "ich") return setHinweis(NUR_EIGENES);
     setWahl(null);

@@ -1,0 +1,23 @@
+/* Dual coding on the board (0.8.55, D2, felder.ts). Signalling: the newest piece of the tutor
+   carries the accent frame, older ones step back. Once, never blinking (DESIGN.md, Bewegung). */
+.brett-el[data-signal] {
+  transition: opacity 150ms ease;
+}
+.brett-el[data-signal="aktiv"]:not(.brett-pfeil, .brett-pfad) {
+  outline: 2px solid var(--accent);
+  outline-offset: var(--s1);
+  border-radius: var(--r-md);
+}
+/* Dimmed, still readable: the learner looks back at what stands there. */
+.brett-el[data-signal="alt"] {
+  opacity: 0.65;
+}
+
+/* A box of the four fields („Feld A“ … „Feld D“): a firmer frame and its name in the accent, so
+   „schau auf Feld B“ in the chat finds it at a glance. */
+.brett-kasten[data-feld] {
+  border-color: var(--rule-stark);
+}
+.brett-kasten[data-feld] .brett-kasten-titel {
+  color: var(--accent);
+}
