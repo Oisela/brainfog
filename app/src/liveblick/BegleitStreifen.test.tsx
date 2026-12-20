@@ -252,4 +252,109 @@ describe("BegleitStreifen", () => {
       stil.remove();
     }
   });
+
+  it("prevents chat history from crushing Live-Blick in the side column while keeping both usable (AT2519)", async () => {
+    const stil = document.createElement("style");
+    stil.textContent = [
+      "../design/tokens.css",
+      "../design/base.css",
+      "../tutor/frei/hans-leiste.css",
+      "../layout/reiter-links.css",
+      "./liveblick.css",
+    ]
+      .map((pfad) => readFileSync(resolve(import.meta.dirname, pfad), "utf8"))
+      .join("\n");
+    document.head.append(stil);
+    const schalen: HTMLDivElement[] = [];
+    const baueSchale = (hauptHtml: string, spalteHtml: string) => {
+      const s = document.createElement("div");
+      s.className = "shell";
+      s.innerHTML =
+        `<nav class="reiter-links"></nav>` +
+        `<main class="hauptbereich">${hauptHtml}</main>` +
+        `<div class="hans-unten hans-seite">` +
+        `<button type="button" class="hans-spalte-knopf" aria-label="Tutor einklappen"></button>` +
+        spalteHtml +
+        `</div>`;
+      document.body.append(s);
+      schalen.push(s);
+      return s;
+    };
+    const parsePx = (wert: string) => {
+      const zahlen = wert.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+      if (wert.startsWith("calc(") && zahlen.length === 3) return zahlen[0] + zahlen[1] * zahlen[2];
+      return Number.parseFloat(wert);
+    };
+    const schale = baueSchale(
+      "",
+      `<section class="hans-karte" data-testid="hans-karte">` +
+        `<header class="hans-karte-kopf"><h2>Tutor</h2></header>` +
+        `<ol class="tutor-verlauf hans-karte-inhalt"><li><p>Antwort</p></li></ol>` +
+        `</section>` +
+        `<div class="hans-liveblick-fach" data-testid="hans-liveblick-fach"></div>`,
+    );
+    const spalte = schale.querySelector<HTMLElement>(".hans-unten")!;
+    const knopfEl = schale.querySelector<HTMLElement>(".hans-spalte-knopf")!;
+    const karte = schale.querySelector<HTMLElement>(".hans-karte")!;
+    const fach = schale.querySelector<HTMLElement>(".hans-liveblick-fach")!;
+    const fachRoot = createRoot(fach);
+    try {
+      await act(async () => fachRoot.render(<BegleitStreifen {...props({ onLoesen: vi.fn() })} />));
+
+      // Chat card uses flex-basis 0 + positive floor so long history yields instead of shrinking .hans-liveblick-fach to a slit.
+      const karteStil = getComputedStyle(karte);
+      expect(karteStil.flexGrow).toBe("1");
+      expect(karteStil.flexShrink).toBe("1");
+      expect(parsePx(karteStil.flexBasis)).toBe(0);
+      expect(parsePx(karteStil.minHeight)).toBeGreaterThanOrEqual(80);
+
+      // Live-Blick keeps its intrinsic height when space allows and scrolls internally only as an emergency brake.
+      const fachStil = getComputedStyle(fach);
+      expect(fachStil.flexGrow).toBe("0");
+      expect(fachStil.flexShrink).toBe("1");
+      expect(fachStil.overflowY).toBe("auto");
+
+      // Visible chat card already clears .hans-spalte-knopf via .hans-karte-kopf, so no redundant top band wastes height.
+      expect(parsePx(getComputedStyle(spalte).paddingTop)).toBe(0);
+      const knopfUnten = parsePx(getComputedStyle(knopfEl).top) + parsePx(getComputedStyle(knopfEl).height);
+
+      // On .tutor-seite the chat card is display:none; top clearance for .hans-spalte-knopf must remain active (#2514).
+      const tutorSpalte = baueSchale(
+        `<div class="tutor-seite"></div>`,
+        `<section class="hans-karte"></section><div class="hans-liveblick-fach"></div>`,
+      ).querySelector<HTMLElement>(".hans-unten")!;
+      expect(parsePx(getComputedStyle(tutorSpalte).paddingTop)).toBeGreaterThan(knopfUnten);
+
+      // Startkarte does not indent its header for the collapse button, so top clearance stays active.
+      const startSpalte = baueSchale(
+        "",
+        `<section class="hans-karte hans-start"></section><div class="hans-liveblick-fach"></div>`,
+      ).querySelector<HTMLElement>(".hans-unten")!;
+      expect(parsePx(getComputedStyle(startSpalte).paddingTop)).toBeGreaterThan(knopfUnten);
+
+      // Vorwissen slip sits above .hans-karte, so top clearance stays active when it is shown.
+      const zettelSpalte = baueSchale(
+        "",
+        `<section class="zettel-tutor"></section><section class="hans-karte"></section><div class="hans-liveblick-fach"></div>`,
+      ).querySelector<HTMLElement>(".hans-unten")!;
+      expect(parsePx(getComputedStyle(zettelSpalte).paddingTop)).toBeGreaterThan(knopfUnten);
+
+      // Focus tile stage keeps its slim chat strip override untouched.
+      const fokusKarte = baueSchale(
+        "",
+        `<section class="hans-kachel-buehne fokus"></section><section class="hans-karte"></section><div class="hans-liveblick-fach"></div>`,
+      ).querySelector<HTMLElement>(".hans-karte")!;
+      expect(getComputedStyle(fokusKarte).flexGrow).toBe("0");
+      expect(parsePx(getComputedStyle(fokusKarte).maxHeight)).toBe(86);
+
+      // Closing Live-Blick restores default chat card flex rules.
+      const ohneLiveKarte = baueSchale("", `<section class="hans-karte"></section>`).querySelector<HTMLElement>(".hans-karte")!;
+      expect(getComputedStyle(ohneLiveKarte).flexBasis).toBe("auto");
+      expect(parsePx(getComputedStyle(ohneLiveKarte).minHeight)).toBe(0);
+    } finally {
+      act(() => fachRoot.unmount());
+      for (const s of schalen) s.remove();
+      stil.remove();
+    }
+  });
 });

@@ -235,6 +235,7 @@
 
 .hans-liveblick-fach {
   box-sizing: border-box;
+  flex: 0 1 auto;
   width: min(100%, 560px);
   max-height: min(65vh, 560px);
   overflow-y: auto;
@@ -248,6 +249,17 @@
 /* Reserve the floating collapse button strip in the tutor side column so Live-Blick never slides under it when tall or scrolled. */
 .shell:has(> .hans-unten.hans-seite) > .hans-unten:not(.hans-spalte-zu):has(> .hans-liveblick-fach):not(:has(> .hans-kontext-leiste)):not(:has(> .hans-kachel-buehne)) {
   padding-top: calc(var(--knopf-h) + 2 * var(--s2));
+}
+
+/* A visible chat card already indents .hans-karte-kopf for the collapse button; keep that top height for Live-Blick and chat. */
+.shell:not(:has(.tutor-seite)):has(> .hans-unten.hans-seite) > .hans-unten:not(.hans-spalte-zu):has(> .hans-liveblick-fach):not(:has(> .zettel-tutor)):has(> .hans-karte:not(.hans-start)) {
+  padding-top: 0;
+}
+
+/* Keep the chat card above Live-Blick scrollable without letting long chat history crush the strip (AT2519). */
+.shell:has(> .hans-unten.hans-seite) > .hans-unten:has(> .hans-liveblick-fach):not(:has(> .hans-kachel-buehne.fokus)) > .hans-karte {
+  flex: 1 1 0;
+  min-height: 84px;
 }
 
 .liveblick-fenster {
