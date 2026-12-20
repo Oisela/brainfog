@@ -612,13 +612,31 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
 
   // New text follows only if the reader stood at the end; reading back during a block must not jump.
   const amEnde = useRef(true);
+  const letzteHoehe = useRef(0);
+  const vorherigeFrage = useRef<string | null>(null);
   useLayoutEffect(() => {
     amEnde.current = true;
   }, [voll, zeigeKarte]);
   useLayoutEffect(() => {
-    if (!voll || !verlaufListe.current || !amEnde.current) return;
-    verlaufListe.current.scrollTop = verlaufListe.current.scrollHeight;
-  }, [voll, zeigeKarte, stand?.verlauf.length, z.live, c.satz]);
+    const el = verlaufListe.current;
+    if (z.frage !== vorherigeFrage.current) {
+      vorherigeFrage.current = z.frage;
+      if (z.frage && z.frage !== WEITER_BLOCK && !istVerdeckteRunde(z.frage)) amEnde.current = true;
+    }
+    if (!voll || !el || !amEnde.current) return;
+    el.scrollTop = el.scrollHeight;
+    letzteHoehe.current = el.clientHeight;
+  }, [voll, zeigeKarte, stand?.verlauf.length, z.frage, z.live, c.satz, c.frage?.frage]);
+  useEffect(() => {
+    const el = verlaufListe.current;
+    if (!voll || !zeigeKarte || !el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (amEnde.current) el.scrollTop = el.scrollHeight;
+      letzteHoehe.current = el.clientHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [voll, zeigeKarte]);
 
   const platz = platzhalter(ansicht, bereit, !!ansatzBrett, sprache);
   const komponiert = useRef(false);
@@ -673,6 +691,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     if (akt.stimme === "spricht" || leiste.zustand().pausiert) leiste.schweige();
   }
   function sendeFrei(text: string, kennung?: string, anhaenge?: AngehaengtesBild[]) {
+    amEnde.current = true;
     if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);
     if (!freiSteuerung.laeuft() && ref.current.bereit && !chat.zustand().spielt) chat.setze({ angehalten: false });
     const stift = stiftVorbereiten();
@@ -1284,7 +1303,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
             ref={verlaufListe}
             onScroll={(e) => {
               const l = e.currentTarget;
-              amEnde.current = l.scrollHeight - l.scrollTop - l.clientHeight < 40;
+              if (l.scrollHeight - l.scrollTop - l.clientHeight < 40) amEnde.current = true;
+              // Shrinking (e.g. an open check question) must not be read as scrolling up.
+              else if (l.clientHeight >= letzteHoehe.current) amEnde.current = false;
+              letzteHoehe.current = l.clientHeight;
             }}
             className="tutor-verlauf hans-karte-inhalt"
             aria-live="polite"
