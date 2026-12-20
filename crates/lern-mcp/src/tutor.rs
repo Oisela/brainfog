@@ -1209,6 +1209,38 @@ impl TutorKasten {
                 }
                 Ok(res)
             }
+            "pdf_seiten" => {
+                let von = e["von"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or("Fehler: `von` fehlt oder ist keine Seitenzahl.")?;
+                let bis = e["bis"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or("Fehler: `bis` fehlt oder ist keine Seitenzahl.")?;
+                let res = self.w.pdf_seiten(
+                    s("quelle").ok_or("Fehler: `quelle` fehlt.")?,
+                    von,
+                    bis,
+                    e["eskalation"].as_bool(),
+                )?;
+                if (self.runde.ohne_buehne || self.runde.kein_zeige_pdf)
+                    && res.contains("zeige_pdf")
+                {
+                    if let Ok(mut v) = serde_json::from_str::<Value>(&res) {
+                        if let Some(h) = v.get("hinweis").and_then(Value::as_str) {
+                            if h.contains("zeige_pdf") {
+                                v["hinweis"] = json!(h.replace(
+                                    "`zeige_pdf` mit `quelle` und `seite` öffnet die Stelle in der App.",
+                                    "Nur still gelesen.",
+                                ));
+                                return pretty(&v);
+                            }
+                        }
+                    }
+                }
+                Ok(res)
+            }
             "verlauf" => self.verlauf(e),
             "was_ist_dran" => self.was_ist_dran(e),
             "bauanleitung" => self.bauanleitung(e),

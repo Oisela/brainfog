@@ -13,6 +13,7 @@ mod panel;
 mod probe;
 mod schreiben;
 mod server;
+mod skript;
 mod smoke;
 mod vorlesung_abschnitte;
 

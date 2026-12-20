@@ -816,3 +816,82 @@ fn mathe_kontext_roundtrips_through_cortex_file() {
     let geladen = lesen(&v, vault, "T3").unwrap().unwrap();
     assert_eq!(geladen.angaben.mathe_kontext.as_ref(), Some(&ctx));
 }
+
+#[test]
+fn notations_delta_in_mathe_kontext_and_script_cache_reach_tutor_prompt() {
+    let (_d, drive, v, vault) = geraet();
+    let haupt = kennung(&v, vault, "T3/Skriptum Optik.pdf");
+    let pdf_pfad = drive.path().join("T3/Skriptum Optik.pdf");
+    std::fs::write(&pdf_pfad, crate::testvault::pdf("Optik", 8)).unwrap();
+    crate::pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+
+    // Validation rejects oversized or multi-line deltas via `bereinigt`.
+    let zu_viele: Vec<String> = (1..=crate::skript_cache::MAX_DELTA_ZEILEN + 1)
+        .map(|i| format!("Delta {i}"))
+        .collect();
+    let mut bad = MatheKontext::standard_si();
+    bad.notations_delta = zu_viele;
+    assert!(bereinigt(Angaben {
+        mathe_kontext: Some(bad),
+        ..Angaben::default()
+    })
+    .is_err());
+
+    // Populate script cache with delta, TOC, and formula register.
+    let seiten = vec![crate::quelltext::SeitenText {
+        seite: 2,
+        text: "Satz 1.1: Fermat-Prinzip\nL = int n ds (1.1)".into(),
+    }];
+    crate::pdftext::ablegen(&v, "T3/Skriptum Optik.pdf", &seiten).unwrap();
+    let auftrag = crate::skript_cache::auftrag(&v, "T3/Skriptum Optik.pdf").unwrap();
+    crate::skript_cache::annehmen(
+        &v,
+        &auftrag,
+        &serde_json::json!({
+            "notations_delta": ["Gauß-Einheiten", "U statt V für Potential"],
+            "toc": [
+                {"titel": "1 Strahlenoptik", "ebene": 1, "seite": 1},
+                {"titel": "2 Wellenoptik", "ebene": 1, "seite": 5},
+            ],
+        }),
+    )
+    .unwrap();
+
+    // Cortex without explicit delta falls back to the fresh cache for `hauptskriptum`.
+    einrichten(
+        &v,
+        vault,
+        "T3",
+        Angaben {
+            hauptskriptum: Some(haupt),
+            mathe_kontext: Some(MatheKontext::standard_si()),
+            ..Angaben::default()
+        },
+    )
+    .unwrap();
+    let text = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(text.contains("Notations-Delta"), "{text}");
+    assert!(text.contains("U statt V für Potential"), "{text}");
+    assert!(text.contains("Inhaltsverzeichnis"), "{text}");
+    assert!(text.contains("1 Strahlenoptik"), "{text}");
+    assert!(text.contains("Fermat-Prinzip"), "{text}");
+
+    // Saving a corrected delta into `mathe_kontext` preserves existing fields and wins over cache.
+    notations_delta_setzen(&v, vault, "T3", &["Phi statt V".into()]).unwrap();
+    let neu = lesen(&v, vault, "T3").unwrap().unwrap();
+    let mk = neu.angaben.mathe_kontext.unwrap();
+    assert_eq!(mk.einheitensystem, Einheitensystem::Si);
+    assert!(mk.symbole.contains_key("m"));
+    assert_eq!(mk.notations_delta, vec!["Phi statt V"]);
+    let text_neu = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(text_neu.contains("Phi statt V"), "{text_neu}");
+    assert!(!text_neu.contains("U statt V für Potential"), "{text_neu}");
+
+    // Stale PDF cache disappears from the tutor text (while explicit `mathe_kontext` stays).
+    let mut b = std::fs::read(&pdf_pfad).unwrap();
+    b.extend_from_slice(b"% geaendert");
+    std::fs::write(&pdf_pfad, b).unwrap();
+    let text_stale = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(text_stale.contains("Phi statt V"), "{text_stale}");
+    assert!(!text_stale.contains("1 Strahlenoptik"), "{text_stale}");
+}

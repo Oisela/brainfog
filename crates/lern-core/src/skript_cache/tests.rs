@@ -1,0 +1,412 @@
+use super::*;
+use crate::quelltext::SeitenText;
+use crate::{pdf, steuerung, Id};
+use lopdf::{dictionary, Document, Object, Stream};
+
+const FACH: &str = "01M61H2CE45YKR6N0PCTWSMM3C";
+
+fn vault_mit_skript(pdf_bytes: &[u8]) -> (tempfile::TempDir, Vault, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(&dir.path().join("v")).unwrap();
+    v.set_device("pc").unwrap();
+    let uni = dir.path().join("uni");
+    std::fs::create_dir_all(uni.join("Optik")).unwrap();
+    let pfad = uni.join("Optik/Skript.pdf");
+    std::fs::write(&pfad, pdf_bytes).unwrap();
+    pdf::ordner_hinzufuegen(&v, &uni).unwrap();
+    (dir, v, pfad)
+}
+
+fn pdf_mit_lesezeichen(seiten: usize, marken: &[(&str, u32)]) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let mut page_ids = Vec::new();
+    for nr in 1..=seiten {
+        let content = format!("BT /F1 12 Tf 72 720 Td (Seite {nr}) Tj ET");
+        let cid = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+        let pid = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
+            "Contents" => cid,
+        });
+        page_ids.push(pid);
+    }
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => page_ids.iter().map(|id| Object::Reference(*id)).collect::<Vec<_>>(),
+            "Count" => page_ids.len() as i64,
+        }),
+    );
+    let outline_id = doc.new_object_id();
+    let mut item_ids = Vec::new();
+    for _ in marken {
+        item_ids.push(doc.new_object_id());
+    }
+    for (i, (titel, seite)) in marken.iter().enumerate() {
+        let mut dict = dictionary! {
+            "Title" => Object::string_literal(*titel),
+            "Parent" => outline_id,
+            "Dest" => vec![
+                Object::Reference(page_ids[*seite as usize - 1]),
+                "Fit".into(),
+            ],
+        };
+        if i > 0 {
+            dict.set("Prev", item_ids[i - 1]);
+        }
+        if i + 1 < item_ids.len() {
+            dict.set("Next", item_ids[i + 1]);
+        }
+        doc.objects.insert(item_ids[i], Object::Dictionary(dict));
+    }
+    doc.objects.insert(
+        outline_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Outlines",
+            "First" => *item_ids.first().unwrap(),
+            "Last" => *item_ids.last().unwrap(),
+            "Count" => item_ids.len() as i64,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+        "Outlines" => outline_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    let mut buf = Vec::new();
+    doc.save_to(&mut buf).unwrap();
+    buf
+}
+
+fn zurueckhalten(v: &Vault, link: &str) {
+    let fach = v.path("faecher").join(format!("{FACH}-optik"));
+    let ordner = fach.join("pruefungen");
+    std::fs::create_dir_all(&ordner).unwrap();
+    std::fs::write(
+        fach.join("fach.md"),
+        format!("---\nid: {FACH}\ntyp: fach\nschema: 1\ntitel: Optik\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        ordner.join("p.md"),
+        format!(
+            "---\nid: {}\ntyp: pruefung\nschema: 1\ntitel: WiSe\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nlink: {link}\nteilaufgaben: []\n---\n",
+            Id::new()
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn prompt_is_valid_and_loadable() {
+    let p = ki::lade_prompt_mit(
+        &Vault::init(tempfile::tempdir().unwrap().path()).unwrap(),
+        PROMPT_NAME,
+        STANDARD_PROMPT,
+    )
+    .unwrap();
+    assert_eq!(p.version, 1);
+    assert!(p.text.contains(WERKZEUG));
+}
+
+#[test]
+fn status_distinguishes_fehlt_aktuell_veraltet_by_size_and_mtime() {
+    let (_d, v, pfad) = vault_mit_skript(&crate::testvault::pdf("Skript", 8));
+    let quelle = "Optik/Skript.pdf";
+
+    let s0 = status(&v, quelle).unwrap();
+    assert_eq!(s0.status, CacheStatus::Fehlt);
+    assert!(!s0.hat_notations_delta);
+    assert!(!s0.hat_toc);
+    assert_eq!(s0.formeln_anzahl, 0);
+    assert!(lesen_aktuell(&v, quelle).unwrap().is_none());
+
+    let a = auftrag(&v, quelle).unwrap();
+    let eingabe = serde_json::json!({
+        "notations_delta": ["Gauß-Einheiten statt SI", "Metrik (+,-,-,-)"],
+        "toc": [
+            {"titel": "1 Einführung", "ebene": 1, "seite": 1},
+            {"titel": "2 Felder", "ebene": 1, "seite": 4},
+        ],
+        "formeln": [
+            {"art": "satz", "nummer": "2.1", "titel": "Gaußsches Gesetz", "seite": 4, "kurz": "div E = 4 pi rho"},
+        ],
+    });
+    let cache = annehmen(&v, &a, &eingabe).unwrap();
+    assert_eq!(cache.notations_delta.len(), 2);
+    assert_eq!(cache.toc.len(), 2);
+    assert_eq!(cache.formeln.len(), 1);
+
+    let s1 = status(&v, quelle).unwrap();
+    assert_eq!(s1.status, CacheStatus::Aktuell);
+    assert!(s1.hat_notations_delta);
+    assert!(s1.hat_toc);
+    assert_eq!(s1.toc_eintraege, 2);
+    assert_eq!(s1.formeln_anzahl, 1);
+    assert_eq!(s1.stempel_aktuell, s1.stempel_cache);
+    assert!(lesen_aktuell(&v, quelle).unwrap().is_some());
+
+    // Size change invalidates.
+    let mut groesser = std::fs::read(&pfad).unwrap();
+    let original = groesser.clone();
+    groesser.extend_from_slice(b"\n% geaendert\n");
+    std::fs::write(&pfad, &groesser).unwrap();
+    assert_eq!(status(&v, quelle).unwrap().status, CacheStatus::Veraltet);
+    assert!(lesen_aktuell(&v, quelle).unwrap().is_none());
+
+    // Same size with different mtime invalidates too.
+    std::fs::write(&pfad, &original).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&pfad).unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+        .unwrap();
+    drop(file);
+    assert_eq!(status(&v, quelle).unwrap().status, CacheStatus::Veraltet);
+    assert!(lesen_aktuell(&v, quelle).unwrap().is_none());
+
+    // Invalid traversal path and held-back exam are refused.
+    assert!(status(&v, "../evil.pdf").is_err());
+    zurueckhalten(&v, "skript.pdf");
+    assert!(steuerung::pdf_verdeckt(
+        &steuerung::zurueckgehaltene_pdfs(&v).unwrap(),
+        quelle
+    ));
+    assert!(status(&v, quelle).is_err());
+    assert!(auftrag(&v, quelle).is_err());
+    assert!(annehmen(&v, &a, &eingabe).is_err());
+    assert!(lesen_aktuell(&v, quelle).is_err());
+    assert!(notations_delta_setzen(&v, quelle, &["U statt V".into()]).is_err());
+}
+
+#[test]
+fn notations_delta_enforces_line_and_token_limits() {
+    assert!(bereinige_notations_delta(&[]).unwrap().is_empty());
+    let ok = vec!["  Gauß-Einheiten  ".into(), "".into(), "U statt V".into()];
+    assert_eq!(
+        bereinige_notations_delta(&ok).unwrap(),
+        vec!["Gauß-Einheiten", "U statt V"]
+    );
+
+    let zu_viele: Vec<String> = (1..=MAX_DELTA_ZEILEN + 1)
+        .map(|i| format!("Abweichung {i}"))
+        .collect();
+    assert!(bereinige_notations_delta(&zu_viele).is_err());
+
+    let zu_lang = vec!["x".repeat(MAX_DELTA_ZEICHEN)];
+    assert!(bereinige_notations_delta(&zu_lang).is_err());
+
+    let zeilenumbruch = vec!["erste\nzweite".into()];
+    assert!(bereinige_notations_delta(&zeilenumbruch).is_err());
+
+    // AI output is filtered & truncated strictly under the cap without losing the whole call.
+    let (_d, v, _pfad) = vault_mit_skript(&crate::testvault::pdf("Skript", 4));
+    let a = auftrag(&v, "Optik/Skript.pdf").unwrap();
+    let mut delta: Vec<serde_json::Value> = (1..=16)
+        .map(|i| {
+            serde_json::json!(format!(
+                "Punkt {i}: Abweichung mit Symbol {}",
+                "a".repeat(60)
+            ))
+        })
+        .collect();
+    delta.insert(0, serde_json::json!("mit\nSteuerzeichen"));
+    let cache = annehmen(&v, &a, &serde_json::json!({ "notations_delta": delta })).unwrap();
+    assert!(cache.notations_delta.len() <= MAX_DELTA_ZEILEN);
+    let gesamt: usize = cache
+        .notations_delta
+        .iter()
+        .map(|z| z.chars().count() + 3)
+        .sum();
+    assert!(gesamt <= MAX_DELTA_ZEICHEN, "gesamt={gesamt}");
+    assert!(gesamt / 4 < 200);
+    assert!(cache.notations_delta.iter().all(|z| !z.contains('\n')));
+}
+
+#[test]
+fn toc_prefers_bookmarks_then_contents_then_model_fallback_and_caps_size() {
+    // 1. Bookmarks win over model fallback.
+    let pdf_bm = pdf_mit_lesezeichen(10, &[("1 Grundlagen", 1), ("2 Maxwell", 5)]);
+    let (_d, v, _pfad) = vault_mit_skript(&pdf_bm);
+    let a = auftrag(&v, "Optik/Skript.pdf").unwrap();
+    assert!(a.toc_vorhanden);
+    let c = annehmen(
+        &v,
+        &a,
+        &serde_json::json!({
+            "toc": [
+                {"titel": "Falsch 1", "ebene": 1, "seite": 2},
+                {"titel": "Falsch 2", "ebene": 1, "seite": 7},
+            ]
+        }),
+    )
+    .unwrap();
+    assert_eq!(c.toc_herkunft, GliederungHerkunft::Lesezeichen);
+    assert_eq!(c.toc[0].titel, "1 Grundlagen");
+    assert_eq!(c.toc[1].von, 5);
+
+    // 2. Readable contents win over model fallback when no bookmarks exist.
+    let (_d2, v2, _p2) = vault_mit_skript(&crate::testvault::pdf("Skript", 10));
+    let seiten = vec![
+        SeitenText {
+            seite: 1,
+            text: "Inhaltsverzeichnis\n1 Coulomb ...... 1\n1.1 Ladung ...... 2\n2 Feld ...... 4"
+                .into(),
+        },
+        SeitenText {
+            seite: 2,
+            text: "1 Coulomb\nText\n1".into(),
+        },
+        SeitenText {
+            seite: 5,
+            text: "2 Feld\nText\n4".into(),
+        },
+    ];
+    pdftext::ablegen(&v2, "Optik/Skript.pdf", &seiten).unwrap();
+    let a2 = auftrag(&v2, "Optik/Skript.pdf").unwrap();
+    assert!(a2.toc_vorhanden);
+    let c2 = annehmen(
+        &v2,
+        &a2,
+        &serde_json::json!({
+            "toc": [{"titel": "Modell-TOC", "ebene": 1, "seite": 3}]
+        }),
+    )
+    .unwrap();
+    assert_eq!(c2.toc_herkunft, GliederungHerkunft::Inhaltsverzeichnis);
+    assert_eq!(c2.toc[0].titel, "1 Coulomb");
+    assert_eq!(c2.toc[0].von, 2);
+
+    // 3. Model fallback is used only when neither bookmarks nor contents exist.
+    let (_d3, v3, _p3) = vault_mit_skript(&crate::testvault::pdf("Skript", 10));
+    let a3 = auftrag(&v3, "Optik/Skript.pdf").unwrap();
+    assert!(!a3.toc_vorhanden);
+    let c3 = annehmen(
+        &v3,
+        &a3,
+        &serde_json::json!({
+            "toc": [
+                {"titel": "1 Start", "ebene": 1, "seite": 1},
+                {"titel": "Kaputt\nZeile", "ebene": 1, "seite": 2},
+                {"titel": "Zu weit", "ebene": 1, "seite": 99},
+                {"titel": "Zurueck", "ebene": 1, "seite": 1},
+                {"titel": "2 Hauptteil", "ebene": 1, "seite": 4},
+                {"titel": "2.1 Detail", "ebene": 9, "seite": 6},
+            ]
+        }),
+    )
+    .unwrap();
+    assert_eq!(c3.toc_herkunft, GliederungHerkunft::Modell);
+    let summary: Vec<_> = c3
+        .toc
+        .iter()
+        .map(|k| (k.titel.as_str(), k.ebene, k.von, k.bis))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("1 Start", 1, 1, 1),
+            ("Zurueck", 1, 1, 3),
+            ("2 Hauptteil", 1, 4, 10),
+            ("2.1 Detail", 4, 6, 10),
+        ]
+    );
+
+    // 4. Compact TOC output stays strictly <= TOC_MAX_BYTES on valid UTF-8 boundaries.
+    let lang: Vec<LektionKapitel> = (1..=80)
+        .map(|i| LektionKapitel {
+            titel: format!("{i} Übergänge und Wellenoptik im Medium Nr. {i}"),
+            ebene: (i % 3) + 1,
+            von: i,
+            bis: i + 1,
+        })
+        .collect();
+    let kompakt = toc_kompakt(&lang);
+    assert!(kompakt.len() <= TOC_MAX_BYTES, "len={}", kompakt.len());
+    assert!(kompakt.contains("gekürzt"), "{kompakt}");
+}
+
+#[test]
+fn formel_register_extracts_validates_and_looks_up_without_full_scan() {
+    let (_d, v, pfad) = vault_mit_skript(&crate::testvault::pdf("Skript", 10));
+    let seiten = vec![
+        SeitenText {
+            seite: 2,
+            text: "Definition 1.2: Elektrisches Feld\nVorlesung Wintersemester (2026)\nE = F / q (1.3)"
+                .into(),
+        },
+        SeitenText {
+            seite: 5,
+            text: "Satz 2.1: Gaußsches Gesetz\ndiv E = rho / eps_0 (2.4)".into(),
+        },
+    ];
+    pdftext::ablegen(&v, "Optik/Skript.pdf", &seiten).unwrap();
+
+    let gefunden = formeln_aus_text(&seiten);
+    assert_eq!(gefunden.len(), 4, "{gefunden:?}");
+    assert_eq!(gefunden[0].art, FormelArt::Definition);
+    assert_eq!(gefunden[0].nummer.as_deref(), Some("1.2"));
+    assert_eq!(gefunden[1].art, FormelArt::Formel);
+    assert_eq!(gefunden[1].nummer.as_deref(), Some("1.3"));
+    assert_eq!(gefunden[2].art, FormelArt::Satz);
+    assert_eq!(gefunden[3].nummer.as_deref(), Some("2.4"));
+
+    // Model fallback with invalid entries keeps only valid ones.
+    let a = auftrag(&v, "Optik/Skript.pdf").unwrap();
+    let c = annehmen(
+        &v,
+        &a,
+        &serde_json::json!({
+            "formeln": [
+                {"art": "formel", "nummer": "2.4", "titel": "Gauß differentiell", "seite": 5, "kurz": "div E = rho/eps_0"},
+                {"art": "satz", "nummer": "9.9", "titel": "Hinter Ende", "seite": 99},
+                {"art": "definition", "titel": "", "seite": 2},
+                {"art": "satz", "titel": "Nullseite", "seite": 0},
+            ]
+        }),
+    )
+    .unwrap();
+    assert_eq!(c.formeln.len(), 1);
+    assert_eq!(
+        formel_nachschlagen(&v, "Optik/Skript.pdf", "2.4")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        formel_nachschlagen(&v, "Optik/Skript.pdf", "gauß")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(formel_nachschlagen(&v, "Optik/Skript.pdf", "Lorentz")
+        .unwrap()
+        .is_empty());
+
+    // Empty model formeln falls back to deterministic extraction from cached text.
+    let c_fallback = annehmen(&v, &a, &serde_json::json!({ "formeln": [] })).unwrap();
+    assert_eq!(c_fallback.formeln.len(), 4);
+
+    // Manual delta update keeps TOC and formulas intact.
+    let gesetzt = notations_delta_setzen(&v, "Optik/Skript.pdf", &["U statt V".into()]).unwrap();
+    assert_eq!(gesetzt, vec!["U statt V"]);
+    let nach = lesen_aktuell(&v, "Optik/Skript.pdf").unwrap().unwrap();
+    assert_eq!(nach.notations_delta, vec!["U statt V"]);
+    assert_eq!(nach.formeln.len(), 4);
+
+    // Stale cache returns no formula hits.
+    let mut b = std::fs::read(&pfad).unwrap();
+    b.extend_from_slice(b"% stale");
+    std::fs::write(&pfad, b).unwrap();
+    assert!(formel_nachschlagen(&v, "Optik/Skript.pdf", "2.4")
+        .unwrap()
+        .is_empty());
+}

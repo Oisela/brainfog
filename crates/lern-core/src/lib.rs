@@ -105,6 +105,7 @@ pub mod rubrik;
 pub mod schreiben;
 pub mod schrittpruefung;
 pub mod skills;
+pub mod skript_cache;
 pub mod slug;
 pub mod sortieren;
 mod stand;

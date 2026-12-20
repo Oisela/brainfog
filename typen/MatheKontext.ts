@@ -5,4 +5,8 @@ import type { SymbolBedeutung } from "./SymbolBedeutung";
 /**
  * Math/physics context stored optionally on a Cortex so step checking respects subject conventions.
  */
-export type MatheKontext = { einheitensystem: Einheitensystem, symbole?: { [key in string]: SymbolBedeutung }, operatoren?: { [key in string]: string }, };
+export type MatheKontext = { einheitensystem: Einheitensystem, symbole?: { [key in string]: SymbolBedeutung }, operatoren?: { [key in string]: string }, 
+/**
+ * Compact notation deviations of the main script vs. standard physics notation (PC1).
+ */
+notations_delta?: Array<string>, };

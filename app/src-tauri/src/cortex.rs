@@ -8,13 +8,21 @@ use lern_core::lernzeit::{self, MAX_GRENZE_MIN};
 use lern_core::stufen::{
     self, Behaltensraten, Bereit, ThemaWichtigkeit, Wer, Wichtigkeit, MAX_RATE, MIN_RATE,
 };
+use lern_core::verbindungen::Tutor;
 use lern_core::Error;
 use lern_core::Id;
-use lern_core::{bearbeiten, heute, lehrhinweise, pause, quellenrang, themenbloecke, uebersicht};
+use lern_core::{
+    bearbeiten, cortex, heute, lehrhinweise, pause, quellenrang, skript_cache, themenbloecke,
+    uebersicht,
+};
+use lern_ki_http::{
+    skript_vorverarbeiten as ki_skript_vorverarbeiten, SKRIPT_VORVERARBEITUNG_MAX_TOKENS,
+};
 use serde::Serialize;
 use tauri::State;
 
-use crate::{aktueller_vault, AppState};
+use crate::tutor::TutorState;
+use crate::{aktueller_vault, verbindungen, AppState};
 
 /// A topic of the list with the start of its chain (formula and variant come with 0.8.5 K4).
 #[derive(Debug, Serialize)]
@@ -286,6 +294,132 @@ pub async fn quellen_rang_setzen(
     quellen_rang_setzen_von(&state, &fach, &quellen, hauptskriptum.as_deref())
 }
 
+pub fn skript_cache_status_von(
+    state: &AppState,
+    quelle: &str,
+) -> Result<skript_cache::SkriptVorverarbeitungStatus, String> {
+    let vault = aktueller_vault(state)?;
+    skript_cache::status(&vault, quelle).map_err(|e| e.to_string())
+}
+
+pub fn skript_cache_lesen_von(
+    state: &AppState,
+    quelle: &str,
+) -> Result<Option<skript_cache::SkriptCache>, String> {
+    let vault = aktueller_vault(state)?;
+    skript_cache::lesen_aktuell(&vault, quelle).map_err(|e| e.to_string())
+}
+
+pub fn skript_notations_delta_setzen_von(
+    state: &AppState,
+    quelle: &str,
+    zeilen: &[String],
+    datei_vault: Option<&str>,
+    cortex_ordner: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let vault = aktueller_vault(state)?;
+    let sauber =
+        skript_cache::notations_delta_setzen(&vault, quelle, zeilen).map_err(|e| e.to_string())?;
+    if let (Some(dv), Some(ordner)) = (
+        datei_vault.map(str::trim).filter(|s| !s.is_empty()),
+        cortex_ordner.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        let dv_id: Id = dv
+            .parse()
+            .map_err(|_| format!("Ungültige Datei-Vault-ID: {dv}"))?;
+        cortex::notations_delta_setzen(&vault, dv_id, ordner, &sauber)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(sauber)
+}
+
+#[tauri::command]
+pub async fn skript_cache_status(
+    state: State<'_, AppState>,
+    quelle: String,
+) -> Result<skript_cache::SkriptVorverarbeitungStatus, String> {
+    skript_cache_status_von(&state, &quelle)
+}
+
+#[tauri::command]
+pub async fn skript_cache_lesen(
+    state: State<'_, AppState>,
+    quelle: String,
+) -> Result<Option<skript_cache::SkriptCache>, String> {
+    skript_cache_lesen_von(&state, &quelle)
+}
+
+#[tauri::command]
+pub async fn skript_notations_delta_setzen(
+    state: State<'_, AppState>,
+    quelle: String,
+    zeilen: Vec<String>,
+    datei_vault: Option<String>,
+    cortex_ordner: Option<String>,
+) -> Result<Vec<String>, String> {
+    skript_notations_delta_setzen_von(
+        &state,
+        &quelle,
+        &zeilen,
+        datei_vault.as_deref(),
+        cortex_ordner.as_deref(),
+    )
+}
+
+/// Runs the one-shot cheap preprocessing call (notation delta, fallback TOC, formula register)
+/// and optionally syncs the resulting delta into the Cortex's `mathe_kontext`.
+#[tauri::command]
+pub async fn skript_vorverarbeiten(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, TutorState>,
+    quelle: String,
+    datei_vault: Option<String>,
+    cortex_ordner: Option<String>,
+) -> Result<skript_cache::SkriptCache, String> {
+    let vault = aktueller_vault(&state)?;
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let auftrag = skript_cache::auftrag(&vault, &quelle).map_err(|e| e.to_string())?;
+    let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+    let modell = if v.modelle.schnell.trim().is_empty() {
+        v.modelle.normal.clone()
+    } else {
+        v.modelle.schnell.clone()
+    };
+    let motor = verbindungen::motor_fuer(
+        &app,
+        &tutor,
+        &v,
+        modell,
+        "low",
+        SKRIPT_VORVERARBEITUNG_MAX_TOKENS,
+        false,
+    )
+    .await?;
+    let res = ki_skript_vorverarbeiten(&motor, &vault, &auftrag)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.cache.notations_delta.is_empty() {
+        if let (Some(dv), Some(ordner)) = (
+            datei_vault
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            cortex_ordner
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        ) {
+            let dv_id: Id = dv
+                .parse()
+                .map_err(|_| format!("Ungültige Datei-Vault-ID: {dv}"))?;
+            cortex::notations_delta_setzen(&vault, dv_id, ordner, &res.cache.notations_delta)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(res.cache)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,5 +578,49 @@ mod tests {
         assert_eq!(neu.quellen, ["folien.pdf", "haupt.pdf"]);
         assert_eq!(quellen_rang_von(&state, &fach_id).unwrap(), neu);
         assert!(quellen_rang_setzen_von(&state, &fach_id, &["../evil.pdf".into()], None).is_err());
+    }
+
+    #[test]
+    fn skript_cache_status_and_notations_delta_commands_roundtrip() {
+        let state = AppState::default();
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        std::fs::write(
+            drive.path().join("Optik/Skript.pdf"),
+            lern_core::testvault::pdf("Skript", 4),
+        )
+        .unwrap();
+        let dv = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+        lern_core::dateien::einlesen(&v, dv).unwrap();
+        lern_core::pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+        open_vault(&state, dir.path()).unwrap();
+
+        let s0 = skript_cache_status_von(&state, "Optik/Skript.pdf").unwrap();
+        assert_eq!(s0.status, lern_core::skript_cache::CacheStatus::Fehlt);
+        assert!(skript_cache_lesen_von(&state, "Optik/Skript.pdf")
+            .unwrap()
+            .is_none());
+
+        let gesetzt = skript_notations_delta_setzen_von(
+            &state,
+            "Optik/Skript.pdf",
+            &["Gauß-Einheiten".into(), "U statt V".into()],
+            Some(&dv.to_string()),
+            Some("Optik"),
+        )
+        .unwrap();
+        assert_eq!(gesetzt, vec!["Gauß-Einheiten", "U statt V"]);
+
+        let c = lern_core::cortex::lesen(&v, dv, "Optik").unwrap().unwrap();
+        assert_eq!(
+            c.angaben.mathe_kontext.unwrap().notations_delta,
+            vec!["Gauß-Einheiten", "U statt V"]
+        );
+        let s1 = skript_cache_status_von(&state, "Optik/Skript.pdf").unwrap();
+        assert_eq!(s1.status, lern_core::skript_cache::CacheStatus::Aktuell);
+        assert!(s1.hat_notations_delta);
     }
 }

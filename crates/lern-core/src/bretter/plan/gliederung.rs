@@ -98,7 +98,7 @@ pub(super) fn speichern(
 }
 
 /// Each mark from its page to the page before the next one of its level or above.
-pub(super) fn kapitel_aus(marken: &[Lesezeichen], seiten: u32) -> Vec<LektionKapitel> {
+pub(crate) fn kapitel_aus(marken: &[Lesezeichen], seiten: u32) -> Vec<LektionKapitel> {
     marken
         .iter()
         .enumerate()
@@ -495,7 +495,7 @@ fn kern(titel: &str) -> String {
 /// The table of contents in the first pages, its printed numbers put onto PDF pages: by the
 /// page labels, else the offset the printed numbers agree on, else the page where the first
 /// title appears. Empty if there is none or no number fits.
-pub(super) fn aus_inhaltsverzeichnis(
+pub(crate) fn aus_inhaltsverzeichnis(
     seiten: &[SeitenText],
     labels: &[String],
     gesamt: u32,
