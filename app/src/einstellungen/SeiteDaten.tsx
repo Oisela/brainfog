@@ -22,6 +22,7 @@ import {
   backupMeldungen,
   backupNeuText,
   fehlerText,
+  ohneVerbatim,
   syncErgebnisText,
   syncMeldung,
   type Meldung,
@@ -63,7 +64,7 @@ export function BackupAnzeige({ s, jetzt }: { s: BackupStatus; jetzt: Date }) {
     <>
       <Meldungen zeilen={backupMeldungen(s, jetzt)} />
       <p className="klein gedaempft">
-        Ordner: <span className="mono">{s.ordner}</span>
+        Ordner: <span className="mono">{ohneVerbatim(s.ordner)}</span>
       </p>
     </>
   );
@@ -306,7 +307,7 @@ export function SeiteDaten() {
         <Zeile name="Vault-Ordner" hilfe="Alles, was du lernst, liegt in diesem Ordner.">
           <button onClick={wechsle}>Anderen Vault öffnen</button>
         </Zeile>
-        <p className="mono pfad">{vault.root}</p>
+        <p className="mono pfad">{ohneVerbatim(vault.root)}</p>
         {fehler && <p className="fehler klein">{fehler}</p>}
       </section>
       <BackupAbschnitt />

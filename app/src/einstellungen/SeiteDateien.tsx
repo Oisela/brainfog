@@ -7,6 +7,7 @@ import { DATEIEN_GEAENDERT, type Baum } from "../explorer/api";
 import { ARTEN } from "../explorer/abgleich";
 import { textAbgleich } from "../pdfquellen/abgleich";
 import { PdfOrdner } from "../pdfquellen/PdfOrdner";
+import { detectPlatform, type Platform } from "../update/release";
 import {
   einstellungenDateienApi,
   SCHALTER,
@@ -15,16 +16,25 @@ import {
   type OrdnerSchalter,
 } from "./dateien";
 import { GespeichertMarke, useGespeichert } from "./gespeichert";
-import { fehlerText } from "./meldungen";
+import { fehlerText, ohneVerbatim } from "./meldungen";
 import { Zeile } from "./Zeile";
 
 const geaendert = () => window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
+const LINUX_DRIVE_STANDARD = ["systemctl", "--user", "start", "rclone-gdrive-bisync.service"];
+const istLinuxDriveStandard = (b: readonly string[]) =>
+  b.length === LINUX_DRIVE_STANDARD.length && b.every((t, i) => t === LINUX_DRIVE_STANDARD[i]);
 
 /**
  * Settings › Dateien: the Datei-Vaults, the four switches of each folder and "Ordner einordnen
  * lassen". The PDF folders went into the vaults; their text reading is shown below.
  */
-export function SeiteDateien({ api = einstellungenDateienApi }: { api?: EinstellungenDateienApi }) {
+export function SeiteDateien({
+  api = einstellungenDateienApi,
+  os = detectPlatform(typeof navigator !== "undefined" ? navigator.userAgent : ""),
+}: {
+  api?: EinstellungenDateienApi;
+  os?: Platform;
+}) {
   const [vaults, setVaults] = useState<DateiVault[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   // Removing goes from the shared log, so on every device: that takes a second click, as in the first start.
@@ -73,7 +83,7 @@ export function SeiteDateien({ api = einstellungenDateienApi }: { api?: Einstell
           <ul className="pdf-ordner-liste">
             {vaults.map((v) => (
               <li key={v.id}>
-                <b>{v.name}</b> <span className="mono pfad">{v.pfad ?? "auf diesem Gerät nicht eingerichtet"}</span>{" "}
+                <b>{v.name}</b> <span className="mono pfad">{v.pfad ? ohneVerbatim(v.pfad) : "auf diesem Gerät nicht eingerichtet"}</span>{" "}
                 {frage === v.id ? (
                   <>
                     <span className="klein">Es wird nichts gelöscht, weder Dateien noch was die App über sie weiß.</span>{" "}
@@ -97,7 +107,7 @@ export function SeiteDateien({ api = einstellungenDateienApi }: { api?: Einstell
           </ul>
         )}
         {fehler && <p className="fehler klein">{fehler}</p>}
-        <DriveBefehl api={api} />
+        <DriveBefehl api={api} os={os} />
       </section>
       {vaults
         ?.filter((v) => v.pfad)
@@ -110,20 +120,34 @@ export function SeiteDateien({ api = einstellungenDateienApi }: { api?: Einstell
 }
 
 /** The command that syncs Google Drive before the memory; stored when the field is left. */
-function DriveBefehl({ api }: { api: EinstellungenDateienApi }) {
+function DriveBefehl({ api, os }: { api: EinstellungenDateienApi; os: Platform }) {
+  const istWindows = os === "windows";
   const [text, setText] = useState<string | null>(null);
+  // Track the last loaded/saved emptiness separately so clearing an explicit command does not lock the field mid-edit.
+  const [gespeichertLeer, setGespeichertLeer] = useState(true);
   const [fehler, setFehler] = useState<string | null>(null);
   const { melde } = useGespeichert();
   useEffect(() => {
-    api.driveBefehl().then((b) => setText(b.join(" ")), (e) => setFehler(fehlerText(e)));
-  }, [api]);
+    api.driveBefehl().then(
+      (b) => {
+        const bereinigt = istWindows && istLinuxDriveStandard(b) ? [] : b;
+        setGespeichertLeer(bereinigt.length === 0);
+        setText(bereinigt.join(" "));
+      },
+      (e) => setFehler(fehlerText(e)),
+    );
+  }, [api, istWindows]);
+
+  const deaktiviert = text === null || (istWindows && gespeichertLeer);
 
   async function speichere() {
-    if (text === null) return;
+    if (deaktiviert || text === null) return;
     setFehler(null);
     try {
       // shortcut: split at spaces, so an argument cannot contain one; upgrade if a real command needs it.
-      await api.driveBefehlSetzen(text.split(/\s+/).filter(Boolean));
+      const teile = text.split(/\s+/).filter(Boolean);
+      await api.driveBefehlSetzen(teile);
+      setGespeichertLeer(teile.length === 0);
       melde("drive-befehl");
     } catch (e) {
       setFehler(fehlerText(e));
@@ -136,13 +160,19 @@ function DriveBefehl({ api }: { api: EinstellungenDateienApi }) {
         <span className="einstellung-name">
           <Hilfe
             name="Abgleich mit Google Drive"
-            text="Ein Klick auf das Abgleich-Symbol startet zuerst diesen Befehl, damit z. B. Google Drive neue Dateien auf den Rechner holt, z. B. systemctl --user start rclone-gdrive-bisync.service. Danach liest die App deine Vaults neu ein; ist das Feld leer, liest sie nur ein."
+            text={
+              istWindows
+                ? "Unter Windows übernimmt Google Drive für Desktop den Abgleich selbst. Ein Klick auf das Abgleich-Symbol liest deine Vaults nur neu ein; ein eigener Drive-Befehl ist nicht nötig."
+                : "Ein Klick auf das Abgleich-Symbol startet zuerst diesen Befehl, damit z. B. Google Drive neue Dateien auf den Rechner holt, z. B. systemctl --user start rclone-gdrive-bisync.service. Danach liest die App deine Vaults neu ein; ist das Feld leer, liest sie nur ein."
+            }
           >
             <label htmlFor="drive-befehl">Abgleich mit Google Drive</label>
           </Hilfe>
         </span>
         <span className="einstellung-beschreibung">
-          Der Befehl, den das Abgleich-Symbol zuerst startet: Programm und Argumente, ohne Shell. Leer: kein Drive-Schritt.
+          {istWindows
+            ? "Unter Windows übernimmt Google Drive für Desktop den Abgleich selbst. Leer: kein zusätzlicher Drive-Schritt."
+            : "Der Befehl, den das Abgleich-Symbol zuerst startet: Programm und Argumente, ohne Shell. Leer: kein Drive-Schritt."}
         </span>
         {fehler && <span className="fehler klein">{fehler}</span>}
       </div>
@@ -153,7 +183,7 @@ function DriveBefehl({ api }: { api: EinstellungenDateienApi }) {
           autoComplete="off"
           spellCheck={false}
           value={text ?? ""}
-          disabled={text === null}
+          disabled={deaktiviert}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => void speichere()}
         />

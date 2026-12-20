@@ -157,6 +157,13 @@ export function fehlerText(e: unknown): string {
   return text.trim() || "Unbekannter Fehler.";
 }
 
+/** Removes Windows `\\?\` verbatim prefixes (`\\?\G:\…`, `\\?\UNC\…`) for display. */
+export function ohneVerbatim(pfad: string): string {
+  if (/^\\\\\?\\UNC\\/i.test(pfad)) return `\\\\${pfad.slice(8)}`;
+  if (pfad.startsWith("\\\\?\\")) return pfad.slice(4);
+  return pfad;
+}
+
 // ---- Meine Feedbacks ----
 
 export const STATUS: Record<FeedbackStatus, { name: string; klasse: string }> = {

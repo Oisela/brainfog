@@ -6,7 +6,7 @@ import { useVault } from "../vault";
 import { kopiereInZwischenablage } from "../zwischenablage";
 import { mcpSchreibenSetzen, mcpStatus, type BrueckeStatus } from "./befehle";
 import { aktionText, eintraege, plattformName, type Eintrag } from "./mcp";
-import { fehlerText, zeitpunktText } from "./meldungen";
+import { fehlerText, ohneVerbatim, zeitpunktText } from "./meldungen";
 
 /** A copy button with feedback, failure message and timer cleanup. */
 export function KopierKnopf({
@@ -228,7 +228,7 @@ export function SeiteMcp() {
     <>
       {fehler && <p className="fehler klein">{fehler}</p>}
       {s ? (
-        <McpAnzeige s={s} vault={vault.root} jetzt={new Date()} laeuft={laeuft} onSchreiben={schalte} />
+        <McpAnzeige s={s} vault={ohneVerbatim(vault.root)} jetzt={new Date()} laeuft={laeuft} onSchreiben={schalte} />
       ) : (
         !fehler && <p className="gedaempft klein">Stand wird gelesen …</p>
       )}
