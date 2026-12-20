@@ -481,6 +481,13 @@
   gap: var(--s1);
   min-width: 0;
 }
+.messen-skizze-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
 .messen-skizze-hinweis,
 .messen-anker-leer {
   margin: 0;
@@ -512,6 +519,10 @@
 .messen-anker-knopf:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+.messen-anker-knopf:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 .messen-anker-liste {
   margin: 0;
