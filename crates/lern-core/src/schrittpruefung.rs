@@ -777,6 +777,53 @@ fn lies_index(chars: &[char], i: &mut usize, name: &mut String) {
     }
 }
 
+/// Moves a reversed LaTeX subscript after an exponent (e.g. `\omega^2_0` -> `\omega_0^2`)
+/// onto the preceding base name token when unambiguous.
+fn haenge_tiefstellung_vor_hoch(roh: &mut [Token], chars: &[char], i: &mut usize) -> bool {
+    let Some(last) = roh.len().checked_sub(1) else {
+        return false;
+    };
+    let exp_start = match &roh[last] {
+        Token::Zu => {
+            let mut tiefe = 0usize;
+            let mut j = last;
+            loop {
+                match roh[j] {
+                    Token::Zu => tiefe += 1,
+                    Token::Auf => {
+                        tiefe -= 1;
+                        if tiefe == 0 {
+                            break j;
+                        }
+                    }
+                    _ => {}
+                }
+                if j == 0 {
+                    return false;
+                }
+                j -= 1;
+            }
+        }
+        Token::Zahl(_) | Token::Name(_) => last,
+        _ => return false,
+    };
+    if exp_start < 2 || !matches!(roh[exp_start - 1], Token::Hoch) {
+        return false;
+    }
+    let Token::Name(basis) = &mut roh[exp_start - 2] else {
+        return false;
+    };
+    if basis.contains('_')
+        || !chars
+            .get(*i + 1)
+            .is_some_and(|ch| ch.is_ascii_alphanumeric())
+    {
+        return false;
+    }
+    lies_index(chars, i, basis);
+    true
+}
+
 fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>, ParseFehler> {
     let mut roh = Vec::new();
     let chars: Vec<char> = input.chars().collect();
@@ -897,6 +944,12 @@ fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>
             '(' => roh.push(Token::Auf),
             ')' => roh.push(Token::Zu),
             '=' => roh.push(Token::Gleich),
+            '_' => {
+                if !haenge_tiefstellung_vor_hoch(&mut roh, &chars, &mut i) {
+                    return Err(ParseFehler::Syntax);
+                }
+                continue;
+            }
             // Non-Level-1 notation (commutators, multi-arg calls, bra-ket, derivatives) stays undecidable.
             '[' | ']' | ',' | ';' | '|' | '⟨' | '⟩' | '\'' | '′' => {
                 return Err(ParseFehler::Unentscheidbar(format!(
@@ -906,6 +959,18 @@ fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>
             _ => return Err(ParseFehler::Syntax),
         }
         i += 1;
+    }
+
+    if roh
+        .windows(2)
+        .any(|w| matches!(w, [Token::Hoch, Token::Mal]))
+        || roh
+            .windows(4)
+            .any(|w| matches!(w, [Token::Hoch, Token::Auf, Token::Mal, Token::Zu]))
+    {
+        return Err(ParseFehler::Unentscheidbar(
+            "Komplex-Konjugation `^*` gehört nicht zu Stufe 1.".into(),
+        ));
     }
 
     // Insert implicit multiplication tokens (`2x`, `m v^2`, `(a+b)(c+d)`).
@@ -1923,5 +1988,78 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn complex_conjugation_is_unentscheidbar_never_syntax_error() {
+        for expr in [
+            r"$\psi_0^* \psi_0 = 1$",
+            r"$\psi^{*} \psi = 1$",
+            r"$\psi^{* } \psi = 1$",
+            r"$\psi_0^∗ \psi_0 = 1$",
+        ] {
+            let urteil = pruefe_kette(&[expr], None);
+            assert!(
+                matches!(urteil, PruefUrteil::Unentscheidbar { .. }),
+                "{expr} must be Unentscheidbar, got {urteil:?}"
+            );
+        }
+
+        // Real syntax errors involving `^` or `*` must remain `Syntax`.
+        for bad in [r"$\omega_0^ = 1$", r"$2 * * 3 = 6$", r"$\omega_0^(*2) = 1$"] {
+            assert!(
+                matches!(
+                    pruefe_kette(&[bad], None),
+                    PruefUrteil::Fehler(SchrittBefund {
+                        fehlerklasse: Fehlerklasse::Syntax,
+                        ..
+                    })
+                ),
+                "{bad} must stay Syntax"
+            );
+        }
+    }
+
+    #[test]
+    fn reversed_super_and_subscript_matches_standard_order() {
+        for expr in [
+            r"$\omega^2_0 = D / m$",
+            r"$\omega^{2}_{0} = D / m$",
+            r"$\omega^2_{eff} = D / m$",
+            r"$ω^2_0 = D / m$",
+            r"$\omega^{n+1}_0 = D / m$",
+        ] {
+            assert_eq!(pruefe_kette(&[expr], None), PruefUrteil::Korrekt, "{expr}");
+        }
+
+        assert_eq!(
+            pruefe_kette(&[r"$\omega^2_0 = D / m$", r"$\omega_0^2 = D / m$"], None),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(&[r"$\omega^2_0 = D / m$", r"$ω_0 = \sqrt{D / m}$"], None),
+            PruefUrteil::Korrekt
+        );
+        assert!(matches!(
+            pruefe_kette(&[r"$\omega^2_0 = D / m$", r"$\omega_0^2 = 2 D / m$"], None),
+            PruefUrteil::Fehler(SchrittBefund {
+                schritt_index: 1,
+                fehlerklasse: Fehlerklasse::Faktor,
+                ..
+            })
+        ));
+
+        for bad in [r"$2^3_0 = 8$", r"$\omega^2_ = 1$", r"$\omega_0^2_1 = 1$"] {
+            assert!(
+                matches!(
+                    pruefe_kette(&[bad], None),
+                    PruefUrteil::Fehler(SchrittBefund {
+                        fehlerklasse: Fehlerklasse::Syntax,
+                        ..
+                    })
+                ),
+                "{bad} must stay Syntax"
+            );
+        }
     }
 }
