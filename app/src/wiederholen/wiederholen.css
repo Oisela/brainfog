@@ -12,6 +12,7 @@
   scrollbar-gutter: stable;
   background: var(--paper);
   color: var(--ink);
+  container-type: inline-size;
 }
 .wiederholen-filter {
   display: flex;
@@ -47,20 +48,26 @@
 }
 .wiederholen-kopf {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--s4);
+  gap: var(--s2) var(--s4);
+}
+.wiederholen-kopf > .etikett {
+  min-width: 0;
 }
 .wiederholen-kopf button {
   color: var(--muted);
 }
 .wiederholen-kopf-knoepfe {
-  /* The title with the level may run long; the buttons keep their words on one line. */
+  /* The title with the level may run long; each button keeps its words on one line. */
   flex: none;
+  max-width: 100%;
   white-space: nowrap;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--s4);
+  gap: var(--s2) var(--s4);
 }
 .karte-frage,
 .karte-frage .lesetext {
@@ -207,7 +214,8 @@ button.primaer.wiederholen-vorschlag {
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
 }
-@media (max-width: 560px) {
+/* Stack when the column (not the window) is too narrow for three equal buttons plus padding. */
+@container (max-width: 580px) {
   .wiederholen-knoepfe[role="group"] {
     grid-auto-flow: row;
   }
