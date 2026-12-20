@@ -62,6 +62,17 @@ pub enum PruefUrteil {
     Unentscheidbar { schritt_index: usize, grund: String },
 }
 
+impl PruefUrteil {
+    /// Short German seal label for display without treating undecidable steps as errors.
+    pub fn marke(&self) -> &'static str {
+        match self {
+            Self::Korrekt => "geprüft",
+            Self::Fehler(_) => "Widerspruch",
+            Self::Unentscheidbar { .. } => "nicht prüfbar",
+        }
+    }
+}
+
 fn befund(schritt_index: usize, fehlerklasse: Fehlerklasse) -> PruefUrteil {
     let hinweis = match fehlerklasse {
         Fehlerklasse::Einheit => {
@@ -660,7 +671,7 @@ fn erweitere_wurzeln(text: &str) -> Result<String, ParseFehler> {
     Ok(s)
 }
 
-fn glatte_indizes(text: &str) -> String {
+pub(crate) fn glatte_indizes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -708,7 +719,7 @@ fn ist_funktion(name: &str) -> bool {
     )
 }
 
-fn griechisch_zu_name(ch: char) -> Option<&'static str> {
+pub(crate) fn griechisch_zu_name(ch: char) -> Option<&'static str> {
     match ch {
         'π' => Some("pi"),
         'ℏ' => Some("hbar"),
@@ -887,6 +898,12 @@ fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>
             '(' => roh.push(Token::Auf),
             ')' => roh.push(Token::Zu),
             '=' => roh.push(Token::Gleich),
+            // Non-Level-1 notation (commutators, multi-arg calls, bra-ket, derivatives) stays undecidable.
+            '[' | ']' | ',' | ';' | '|' | '⟨' | '⟩' | '\'' | '′' => {
+                return Err(ParseFehler::Unentscheidbar(format!(
+                    "Zeichen `{c}` gehört nicht zu Stufe 1."
+                )));
+            }
             _ => return Err(ParseFehler::Syntax),
         }
         i += 1;
@@ -1768,5 +1785,44 @@ mod tests {
             }
             other => panic!("expected Aequivalenz error, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn unsupported_notation_is_unentscheidbar_never_error() {
+        for expr in [
+            r"[x, p] = i * hbar",
+            r"f(x, y) = x + y",
+            r"⟨ψ|H|ψ⟩ = E",
+            r"x = a; b",
+            r"\left[a + b\right] = a + b",
+            r"x' = v",
+            r"x′ = v",
+        ] {
+            let urteil = pruefe_kette(&[expr], None);
+            assert!(
+                matches!(urteil, PruefUrteil::Unentscheidbar { .. }),
+                "{expr} must be Unentscheidbar, got {urteil:?}"
+            );
+            assert_eq!(urteil.marke(), "nicht prüfbar");
+        }
+        // `\sqrt[n]{...}` is normalized before tokenising and must keep working.
+        assert_eq!(
+            pruefe_kette(&[r"\sqrt[3]{x^3}", "x"], None),
+            PruefUrteil::Korrekt
+        );
+    }
+
+    #[test]
+    fn pruef_urteil_marke_labels() {
+        assert_eq!(PruefUrteil::Korrekt.marke(), "geprüft");
+        assert_eq!(befund(0, Fehlerklasse::Vorzeichen).marke(), "Widerspruch");
+        assert_eq!(
+            PruefUrteil::Unentscheidbar {
+                schritt_index: 0,
+                grund: "offen".into(),
+            }
+            .marke(),
+            "nicht prüfbar"
+        );
     }
 }

@@ -35,6 +35,15 @@ impl PruefSiegel {
             _ => None,
         }
     }
+
+    /// Short German seal label for display without treating undecidable steps as errors.
+    pub fn marke(&self) -> &'static str {
+        match self {
+            Self::GeprueftRichtig => "geprüft",
+            Self::GeprueftFalsch { .. } => "Widerspruch",
+            Self::Ungeprueft { .. } => "nicht prüfbar",
+        }
+    }
 }
 
 /// Mandatory deterministic check for one calculation line or a chain of transformations (`von` → `nach`).
@@ -811,6 +820,336 @@ mod tests {
                 .as_str()
                 .is_some_and(|s| s.contains("Zeile 1 dieser Teilaufgabe")),
             "Ansatz-Abweichung in Zeile 1 muss gemeldet werden: {out}"
+        );
+    }
+
+    #[test]
+    fn pruef_siegel_marke_labels() {
+        assert_eq!(PruefSiegel::GeprueftRichtig.marke(), "geprüft");
+        assert_eq!(
+            PruefSiegel::GeprueftFalsch {
+                grund: "Vorzeichen".into()
+            }
+            .marke(),
+            "Widerspruch"
+        );
+        assert_eq!(
+            PruefSiegel::Ungeprueft {
+                grund: "offen".into()
+            }
+            .marke(),
+            "nicht prüfbar"
+        );
+    }
+
+    #[test]
+    fn nicht_pruefbare_notation_ergibt_ungeprueft_niemals_falsch() {
+        for expr in [
+            r"[x, p] = i * hbar",
+            r"f(x, y) = x + y",
+            r"⟨ψ|H|ψ⟩ = E",
+            r"a = \mathcal{F}(b)",
+        ] {
+            let s = pruefe_rechenschritt_pflicht(&[expr], None);
+            assert!(
+                matches!(s, PruefSiegel::Ungeprueft { .. }),
+                "{expr} darf niemals als falsch gelten: {s:?}"
+            );
+            assert_eq!(s.marke(), "nicht prüfbar");
+        }
+    }
+
+    #[test]
+    fn loesungsblatt_schreiben_prueft_dimension_vorzeichen_konstante_und_nicht_pruefbar() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use lern_core::loesungsblatt::{self, Symbol};
+        use serde_json::json as j;
+
+        let (_d, w, brett) = offene_uebung();
+        let wu = Wunsch::default();
+
+        // Erstes Schreiben legt das Lösungsblatt an (korrekte Kette -> geprüft).
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "F = m * a, a = F / m"}), &wu)
+            .unwrap();
+        let start = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "sprache": "de",
+                    "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Mechanik"},
+                    "zeile": {
+                        "art": "kette",
+                        "formeln": ["$F = m \\cdot a$", "$a = F / m$"],
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            start["pruef_siegel"]["status"], "geprueft_richtig",
+            "{start}"
+        );
+
+        // Deklariere Symbole mit SI-Einheiten auf dem Blatt.
+        let blatt_id = start["loesungsblatt"].as_str().unwrap().parse().unwrap();
+        for (zeichen, bedeutung, einheit) in [
+            ("$F$", "Kraft", "N"),
+            ("$m$", "Masse", "kg"),
+            ("$a$", "Beschleunigung", "m/s^2"),
+            ("$v$", "Geschwindigkeit", "m/s"),
+            ("$E$", "Energie", "J"),
+        ] {
+            loesungsblatt::kern::symbol(
+                w.vault(),
+                blatt_id,
+                Symbol {
+                    zeichen: zeichen.into(),
+                    bedeutung: bedeutung.into(),
+                    einheit: Some(einheit.into()),
+                },
+            )
+            .unwrap();
+        }
+
+        // Dimensionsfehler in einer Einzelgleichung wird über Blatt-Symbole erkannt.
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "F = m * v"}), &wu)
+            .unwrap();
+        let dim_einzel = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Probe"},
+                    "zeile": {"art": "formel", "formel": "$F = m \\cdot v$", "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            dim_einzel["pruef_siegel"]["status"], "geprueft_falsch",
+            "{dim_einzel}"
+        );
+        assert!(
+            dim_einzel["pruef_siegel"]["grund"]
+                .as_str()
+                .is_some_and(|s| s.contains("Einheiten")),
+            "{dim_einzel}"
+        );
+
+        // Dimensionsfehler in Kette wird als Einheitenfehler gemeldet.
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "F = m * a, F = m * v"}), &wu)
+            .unwrap();
+        let dim_kette = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {
+                        "art": "kette",
+                        "formeln": ["$F = m \\cdot a$", "$F = m \\cdot v$"],
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            dim_kette["pruef_siegel"]["status"], "geprueft_falsch",
+            "{dim_kette}"
+        );
+        assert!(
+            dim_kette["pruef_siegel"]["grund"]
+                .as_str()
+                .is_some_and(|s| s.contains("Einheiten")),
+            "{dim_kette}"
+        );
+
+        // Vorzeichenfehler und falsche Konstante (Faktor 1/2 verloren).
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "F = m * a, a = -F / m"}), &wu)
+            .unwrap();
+        let vz = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {
+                        "art": "kette",
+                        "formeln": ["$F = m \\cdot a$", "$a = -F / m$"],
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(vz["pruef_siegel"]["status"], "geprueft_falsch", "{vz}");
+        assert!(
+            vz["pruef_siegel"]["grund"]
+                .as_str()
+                .is_some_and(|s| s.contains("Vorzeichen")),
+            "{vz}"
+        );
+
+        w.zeile_angesagt(
+            &j!({"brett": brett, "satz": "E = 1/2 m v^2, E = m v^2"}),
+            &wu,
+        )
+        .unwrap();
+        let konst = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {
+                        "art": "kette",
+                        "formeln": [r"$E = \frac{1}{2} m v^2$", "$E = m v^2$"],
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            konst["pruef_siegel"]["status"], "geprueft_falsch",
+            "{konst}"
+        );
+        assert!(
+            konst["pruef_siegel"]["grund"]
+                .as_str()
+                .is_some_and(|s| s.contains("Faktor")),
+            "{konst}"
+        );
+
+        // Nicht prüfbare Kommutator-Kette bleibt ungeprueft ohne Warnung.
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "[x, p] = i hbar"}), &wu)
+            .unwrap();
+        let komm = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {
+                        "art": "kette",
+                        "formeln": [r"$[x, p] = i \hbar$", r"$[p, x] = -i \hbar$"],
+                        "herkunft": "angesagt"
+                    }
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(komm["pruef_siegel"]["status"], "ungeprueft", "{komm}");
+        assert!(komm["warnung"].is_null(), "{komm}");
+    }
+
+    #[test]
+    fn loesungsblatt_schreiben_beachtet_cortex_einheitensystem() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use lern_core::bretter::{plan, uebung};
+        use lern_core::cortex::{Angaben, MatheKontext};
+        use serde_json::json as j;
+
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("QFT")).unwrap();
+        std::fs::create_dir_all(drive.path().join("Mechanik")).unwrap();
+        std::fs::write(drive.path().join("QFT/Blatt 1.pdf"), "%PDF").unwrap();
+        std::fs::write(drive.path().join("Mechanik/Blatt 1.pdf"), "%PDF").unwrap();
+        let vid = lern_core::dateien::einrichten(w.vault(), drive.path())
+            .unwrap()
+            .id;
+        lern_core::dateien::einlesen(w.vault(), vid).unwrap();
+        lern_core::cortex::einrichten(
+            w.vault(),
+            vid,
+            "QFT",
+            Angaben {
+                mathe_kontext: Some(MatheKontext::natuerlich_hbar_c()),
+                ..Angaben::default()
+            },
+        )
+        .unwrap();
+        lern_core::cortex::einrichten(
+            w.vault(),
+            vid,
+            "Mechanik",
+            Angaben {
+                mathe_kontext: Some(MatheKontext::standard_si()),
+                ..Angaben::default()
+            },
+        )
+        .unwrap();
+
+        let starte = |ordner: &str| {
+            let blatt = lern_core::dateien::dateien(w.vault(), vid)
+                .unwrap()
+                .into_iter()
+                .find(|d| d.pfad.starts_with(ordner))
+                .unwrap()
+                .kennung
+                .to_string();
+            let wunsch: uebung::UebungWunsch = serde_json::from_value(
+                j!({"blatt": blatt, "cortex": ordner, "theorie_zuerst": false, "selbst": true}),
+            )
+            .unwrap();
+            let jetzt = chrono::Local::now().fixed_offset();
+            let p = plan::plan_aus("Titel: Blatt 1\n1. Aufgabe 1: Test\n   - a) Prüfen").unwrap();
+            let brett = uebung::beginne(w.vault(), &wunsch, &p, jetzt)
+                .unwrap()
+                .kopf
+                .id;
+            uebung::weiter(w.vault(), &brett, jetzt).unwrap();
+            brett
+        };
+        let wu = Wunsch::default();
+
+        // Im QFT-Cortex (ħ = c = 1) ist E = m kein Dimensionsfehler.
+        let qft = starte("QFT");
+        w.zeile_angesagt(&j!({"brett": qft, "satz": "E = m"}), &wu)
+            .unwrap();
+        let qft_out = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": qft,
+                    "sprache": "de",
+                    "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "QFT"},
+                    "zeile": {"art": "formel", "formel": "$E = m$", "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(qft_out["pruef_siegel"]["status"], "ungeprueft", "{qft_out}");
+        assert!(qft_out["warnung"].is_null(), "{qft_out}");
+
+        // Im SI-Cortex (Mechanik) ist E = m ein Dimensionsfehler.
+        let mech = starte("Mechanik");
+        w.zeile_angesagt(&j!({"brett": mech, "satz": "E = m"}), &wu)
+            .unwrap();
+        let mech_out = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": mech,
+                    "sprache": "de",
+                    "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "SI"},
+                    "zeile": {"art": "formel", "formel": "$E = m$", "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            mech_out["pruef_siegel"]["status"], "geprueft_falsch",
+            "{mech_out}"
+        );
+        assert!(
+            mech_out["pruef_siegel"]["grund"]
+                .as_str()
+                .is_some_and(|s| s.contains("Einheiten")),
+            "{mech_out}"
         );
     }
 }

@@ -6,6 +6,7 @@
 
 use lern_core::bretter::uebung::{self, blatt};
 use lern_core::bruecke::{self, SpurNeu};
+use lern_core::cortex::MatheKontext;
 use lern_core::loesungsblatt::kern::Wohin;
 use lern_core::loesungsblatt::{AbschnittArt, Anker, Fassung, Inhalt, Schicht, Sprache};
 use lern_core::Id;
@@ -113,12 +114,12 @@ impl Werkzeuge {
         // The gate before the trail, under the lock: a refused line leaves no line behind.
         let ersetzt = matches!(tat, blatt::Tat::Ersetzen(_));
         uebung::pruefe_zeile(&self.vault, &brett, fassung.herkunft, ersetzt).map_err(fehler)?;
-        let vorher = if matches!(tat, blatt::Tat::Anhaengen(Wohin::Unten)) {
-            letzte_schritt_formel(&self.vault, &brett)
-        } else {
-            None
-        };
-        let siegel = pruefe_fassung(&fassung.inhalt, vorher.as_deref());
+        let (vorher, kontext) = loesungsblatt_kontext(
+            &self.vault,
+            &brett,
+            matches!(tat, blatt::Tat::Anhaengen(Wohin::Unten)),
+        );
+        let siegel = pruefe_fassung(&fassung.inhalt, vorher.as_deref(), kontext.as_ref());
         if w.trocken {
             let mut out = json!({
                 "gespeichert": false,
@@ -238,7 +239,8 @@ impl Werkzeuge {
         let brett = self.uebung_brett(e)?;
         let formeln: Vec<String> = feld(e, "formeln")?.ok_or("Fehler: `formeln` fehlt.")?;
         let refs: Vec<&str> = formeln.iter().map(String::as_str).collect();
-        let siegel = pruefe_rechenschritt_pflicht(&refs, None);
+        let (_, kontext) = loesungsblatt_kontext(&self.vault, &brett, false);
+        let siegel = pruefe_rechenschritt_pflicht(&refs, kontext.as_ref());
         if siegel.ist_richtig() && !uebung::hat_ansatz_abweichung(&self.vault, &brett, &formeln) {
             let hinweis =
                 "Deterministische Prüfung stuft den Schritt als äquivalent/richtig ein — \
@@ -366,33 +368,51 @@ fn auftrag_antwort(auftrag: Option<String>) -> ToolResult {
     }
 }
 
-/// Last visible formula in the current `Schritt` section of the board's sheet (if any),
-/// so appending a `Formel`/`Ergebnis` checks the transition `vorher` → `neu`.
-fn letzte_schritt_formel(vault: &lern_core::Vault, brett: &str) -> Option<String> {
-    let b = blatt::zum_brett(vault, brett).ok().flatten()?;
-    let abschnitt = b.abschnitte.last()?;
-    if abschnitt.art != AbschnittArt::Schritt {
-        return None;
-    }
-    let letzte = abschnitt.zeilen.iter().rev().find(|z| !z.verdeckt)?;
-    match &letzte.fassung.inhalt {
-        Inhalt::Formel { formel, .. } | Inhalt::Ergebnis { formel, .. } => Some(formel.clone()),
-        Inhalt::Kette { formeln } => formeln.last().cloned(),
-        Inhalt::Satz { .. } => None,
-    }
+/// Loads the math context (board Cortex + sheet symbols) and optionally the last visible formula
+/// in the current `Schritt` section in a single sheet read.
+fn loesungsblatt_kontext(
+    vault: &lern_core::Vault,
+    brett: &str,
+    mit_vorher: bool,
+) -> (Option<String>, Option<MatheKontext>) {
+    let b = blatt::zum_brett(vault, brett).ok().flatten();
+    let vorher = if mit_vorher {
+        b.as_ref().and_then(|b| {
+            let abschnitt = b.abschnitte.last()?;
+            if abschnitt.art != AbschnittArt::Schritt {
+                return None;
+            }
+            let letzte = abschnitt.zeilen.iter().rev().find(|z| !z.verdeckt)?;
+            match &letzte.fassung.inhalt {
+                Inhalt::Formel { formel, .. } | Inhalt::Ergebnis { formel, .. } => {
+                    Some(formel.clone())
+                }
+                Inhalt::Kette { formeln } => formeln.last().cloned(),
+                Inhalt::Satz { .. } => None,
+            }
+        })
+    } else {
+        None
+    };
+    let kontext = blatt::mathe_kontext(vault, brett, b.as_ref());
+    (vorher, kontext)
 }
 
-fn pruefe_fassung(inhalt: &Inhalt, vorher: Option<&str>) -> PruefSiegel {
+fn pruefe_fassung(
+    inhalt: &Inhalt,
+    vorher: Option<&str>,
+    kontext: Option<&MatheKontext>,
+) -> PruefSiegel {
     match inhalt {
         Inhalt::Kette { formeln } => {
             let refs: Vec<&str> = formeln.iter().map(String::as_str).collect();
-            pruefe_rechenschritt_pflicht(&refs, None)
+            pruefe_rechenschritt_pflicht(&refs, kontext)
         }
         Inhalt::Formel { formel, .. } | Inhalt::Ergebnis { formel, .. } => match vorher {
-            Some(v) => pruefe_rechenschritt_pflicht(&[v, formel.as_str()], None),
-            None => pruefe_rechenschritt_pflicht(&[formel.as_str()], None),
+            Some(v) => pruefe_rechenschritt_pflicht(&[v, formel.as_str()], kontext),
+            None => pruefe_rechenschritt_pflicht(&[formel.as_str()], kontext),
         },
-        Inhalt::Satz { text } => pruefe_rechenschritt_pflicht(&[text.as_str()], None),
+        Inhalt::Satz { text } => pruefe_rechenschritt_pflicht(&[text.as_str()], kontext),
     }
 }
 

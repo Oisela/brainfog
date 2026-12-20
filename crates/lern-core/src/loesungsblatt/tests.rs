@@ -518,3 +518,68 @@ fn conflict_copy_is_ignored_and_ambiguous_files_are_rejected() {
     assert!(e_schreiben.contains("mehrere Dateien"), "{e_schreiben}");
     assert!(echt.is_file() && doppelt.is_file());
 }
+
+#[test]
+fn mathe_kontext_derives_si_dimensions_from_sheet_symbols_and_keeps_basis() {
+    use crate::cortex::{Dimension, Einheitensystem, MatheKontext};
+    use crate::schrittpruefung::{pruefe_kette, Fehlerklasse, PruefUrteil};
+
+    let (_d, v) = vault();
+    let mut b = blatt(&v);
+    b.symbole.clear();
+    assert!(b.mathe_kontext(None).is_none());
+
+    b.symbole = vec![
+        Symbol {
+            zeichen: "$F$".into(),
+            bedeutung: "Kraft".into(),
+            einheit: Some("N".into()),
+        },
+        Symbol {
+            zeichen: "$m$".into(),
+            bedeutung: "Masse".into(),
+            einheit: Some("kg".into()),
+        },
+        Symbol {
+            zeichen: "$v$".into(),
+            bedeutung: "Geschwindigkeit".into(),
+            einheit: Some("$m/s$".into()),
+        },
+        Symbol {
+            zeichen: r"$\omega$".into(),
+            bedeutung: "Kreisfrequenz".into(),
+            einheit: Some("1/s".into()),
+        },
+        Symbol {
+            zeichen: "$x$".into(),
+            bedeutung: "unbekannte Einheit".into(),
+            einheit: Some("a.u.".into()),
+        },
+        Symbol {
+            zeichen: "$y$".into(),
+            bedeutung: "ohne Einheit".into(),
+            einheit: None,
+        },
+    ];
+
+    let ctx = b.mathe_kontext(None).expect("context from sheet symbols");
+    assert_eq!(ctx.einheitensystem, Einheitensystem::Si);
+    assert_eq!(ctx.dimension_fuer("F"), Some(Dimension::KRAFT));
+    assert_eq!(ctx.dimension_fuer("m"), Some(Dimension::MASSE));
+    assert_eq!(ctx.dimension_fuer("v"), Some(Dimension::GESCHWINDIGKEIT));
+    assert_eq!(ctx.dimension_fuer("omega"), Some(Dimension::FREQUENZ));
+    assert_eq!(ctx.dimension_fuer("x"), None);
+    assert_eq!(ctx.dimension_fuer("y"), None);
+    assert!(matches!(
+        pruefe_kette(&["F = m * v"], Some(&ctx)),
+        PruefUrteil::Fehler(befund) if befund.fehlerklasse == Fehlerklasse::Einheit
+    ));
+
+    // A subject Cortex basis stays authoritative (unit system, constants, operators).
+    let basis = MatheKontext::natuerlich_hbar_c();
+    let merged = b.mathe_kontext(Some(&basis)).unwrap();
+    assert_eq!(merged.einheitensystem, Einheitensystem::NatuerlichHbarC);
+    assert!(merged.operatoren.contains_key("\\hat{H}"));
+    assert_eq!(merged.symbole["m"].wert, basis.symbole["m"].wert);
+    assert_eq!(merged.dimension_fuer("omega"), Some(Dimension::FREQUENZ));
+}
