@@ -768,7 +768,7 @@ impl FeedbackStatus {
 
 /// One feedback as the settings list it ("Meine Feedbacks"). Read only: the app never
 /// changes these files after writing them.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export, export_to = "FeedbackEintrag.ts"))]
 pub struct FeedbackEintrag {
@@ -799,7 +799,7 @@ pub struct FeedbackEintrag {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub text: Option<String>,
     /// True when marked for public sharing (`extern: true`). Absent or false means private/local.
-    #[serde(rename = "extern", default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(rename = "extern", skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(rename = "extern", as = "Option<bool>", optional))]
     pub ist_extern: bool,
 }
@@ -2535,7 +2535,7 @@ mod tests {
         assert!(!e_privat.ist_extern);
         assert!(e_extern.ist_extern);
 
-        // JSON roundtrip keeps `extern` absent for private entries and backwards-compatible on read.
+        // JSON omits `extern` for private entries and keeps `extern: true` for public ones.
         let privat_json = serde_json::to_value(e_privat).unwrap();
         assert!(privat_json.get("extern").is_none());
         let extern_json = serde_json::to_value(e_extern).unwrap();
@@ -2545,19 +2545,6 @@ mod tests {
                 .and_then(serde_json::Value::as_bool),
             Some(true)
         );
-
-        let alt_json = serde_json::json!({
-            "id": "01JD0000000000000000000099",
-            "titel": "Altes Feedback",
-            "art": null,
-            "erstellt": null,
-            "ansicht": "heute",
-            "status": "neu",
-            "antwort": null,
-            "antwort_am": null
-        });
-        let alt: FeedbackEintrag = serde_json::from_value(alt_json).unwrap();
-        assert!(!alt.ist_extern);
     }
 
     #[test]
