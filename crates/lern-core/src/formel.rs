@@ -14,12 +14,19 @@ const MAX_TIEFE: usize = 32;
 
 /// One navigable piece of a LaTeX formula.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "FormelTeil.ts"))]
 pub struct FormelTeil {
     pub id: String,
     pub latex: String,
     /// German spoken text from FS2, or empty if this piece cannot be read aloud.
     pub sprechtext: String,
     pub tiefe: usize,
+    /// Neighbor indices filled by [`formel_teilstuecke`] so callers do not recompute navigation.
+    pub vor: Option<usize>,
+    pub nach: Option<usize>,
+    pub hinein: Option<usize>,
+    pub hinaus: Option<usize>,
 }
 
 struct Knoten {
@@ -36,6 +43,12 @@ pub fn formel_teilstuecke(latex: &str) -> Vec<FormelTeil> {
     let baum = parse_ausdruck(kern, 0);
     let mut aus = Vec::new();
     flachklopfen(&baum, "0", 0, &mut aus);
+    for i in 0..aus.len() {
+        aus[i].vor = voriger_teil(&aus, i);
+        aus[i].nach = naechster_teil(&aus, i);
+        aus[i].hinein = hinein(&aus, i);
+        aus[i].hinaus = hinaus(&aus, i);
+    }
     aus
 }
 
@@ -119,6 +132,10 @@ fn flachklopfen(k: &Knoten, id: &str, tiefe: usize, aus: &mut Vec<FormelTeil>) {
         latex: k.latex.clone(),
         sprechtext,
         tiefe,
+        vor: None,
+        nach: None,
+        hinein: None,
+        hinaus: None,
     });
     for (idx, kind) in k.kinder.iter().enumerate() {
         let kind_id = format!("{id}.{idx}");
@@ -988,5 +1005,51 @@ mod tests {
         assert_eq!(hinein(&teile, 99), None);
         assert_eq!(hinaus(&teile, 99), None);
         assert_eq!(hinein(&teile, 0), None);
+    }
+
+    #[test]
+    fn equation_sum_and_nested_parentheses_navigate_cleanly() {
+        // Equation `a + b = c`: top-level children are `a + b`, `=`, `c`.
+        let eq = formel_teilstuecke("a + b = c");
+        let lhs = hinein(&eq, 0).expect("lhs");
+        assert_eq!(eq[lhs].latex, "a + b");
+        assert_eq!(eq[lhs].sprechtext, "a plus b");
+        let op = naechster_teil(&eq, lhs).expect("=");
+        assert_eq!(eq[op].latex, "=");
+        let rhs = naechster_teil(&eq, op).expect("rhs");
+        assert_eq!(eq[rhs].latex, "c");
+        assert_eq!(naechster_teil(&eq, rhs), None);
+        assert_eq!(voriger_teil(&eq, lhs), None);
+
+        // Descend into `a + b`: `a`, `+`, `b`.
+        let a = hinein(&eq, lhs).expect("a");
+        assert_eq!(eq[a].latex, "a");
+        let plus = naechster_teil(&eq, a).expect("+");
+        assert_eq!(eq[plus].latex, "+");
+        let b = naechster_teil(&eq, plus).expect("b");
+        assert_eq!(eq[b].latex, "b");
+        assert_eq!(naechster_teil(&eq, b), None);
+
+        // Nested parentheses preserve inner structure without dropping pieces.
+        let klammern = formel_teilstuecke(r"\left(a + (b + c)\right)");
+        assert_eq!(klammern[0].sprechtext, "a plus b plus c");
+        let innen = hinein(&klammern, 0).expect("unwrapped body");
+        assert_eq!(klammern[innen].latex, "a + (b + c)");
+        let first = hinein(&klammern, innen).expect("a inside outer");
+        let plus2 = naechster_teil(&klammern, first).expect("+ inside outer");
+        let inner_group = naechster_teil(&klammern, plus2).expect("(b + c)");
+        assert_eq!(klammern[inner_group].latex, "(b + c)");
+        let inner_body = hinein(&klammern, inner_group).expect("b + c");
+        assert_eq!(klammern[inner_body].latex, "b + c");
+        assert_eq!(hinaus(&klammern, inner_body), Some(inner_group));
+
+        for teile in [&eq, &klammern] {
+            for (i, teil) in teile.iter().enumerate() {
+                assert_eq!(teil.vor, voriger_teil(teile, i));
+                assert_eq!(teil.nach, naechster_teil(teile, i));
+                assert_eq!(teil.hinein, hinein(teile, i));
+                assert_eq!(teil.hinaus, hinaus(teile, i));
+            }
+        }
     }
 }

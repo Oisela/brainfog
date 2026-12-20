@@ -275,3 +275,119 @@
   color: var(--farbe-formel);
   font-weight: 600;
 }
+
+/* Step-by-step formula piece navigation (0.9, FL3C). Motion follows :root[data-anim="aus"] in base.css. */
+.formel-nav-anker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.formel-nav-oeffnen {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: var(--z-schwebend);
+  min-width: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: var(--schatten-menue);
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+.formel-nav-anker:hover .formel-nav-oeffnen,
+.formel-nav-anker:focus-within .formel-nav-oeffnen,
+.formel-nav-oeffnen:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.formel-nav-oeffnen:hover {
+  background: var(--faint);
+}
+.formel-nav {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--s2);
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+}
+.formel-nav-glieder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}
+.formel-nav-teil {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--knopf-h-klein);
+  min-height: var(--knopf-h-klein);
+  padding: var(--s1) var(--s2);
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+.formel-nav-teil:hover {
+  background: var(--faint);
+}
+.formel-nav-aktiv {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  transform: scale(1.08);
+  transform-origin: center;
+}
+.formel-nav-leiste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}
+.formel-nav-leiste > button {
+  min-width: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+.formel-nav-leiste > button:hover:not(:disabled) {
+  background: var(--faint);
+}
+.formel-nav-leiste > button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.formel-nav-oeffnen:focus-visible,
+.formel-nav-teil:focus-visible,
+.formel-nav-leiste > button:focus-visible,
+.formel-nav:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.formel-nav-lesart {
+  font-size: var(--t-xs);
+  line-height: 1.4;
+  color: var(--muted);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
