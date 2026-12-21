@@ -342,11 +342,11 @@ export function FachThemen({
           ))}
         </p>
       </section>
-      {hatWhiteboards && (
+      {hatWhiteboards && onWhiteboard && (
         <CortexKachelUebersicht
           bloecke={bloecke}
           onAuswahl={(eintrag) => {
-            if (eintrag.art === "whiteboard") onWhiteboard?.(eintrag.id, eintrag.titel);
+            if (eintrag.art === "whiteboard") onWhiteboard(eintrag.id, eintrag.titel);
             else springe(eintrag.id);
           }}
         />

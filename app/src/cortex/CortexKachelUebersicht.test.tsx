@@ -78,10 +78,12 @@ describe("CortexKachelUebersicht pure helpers", () => {
     expect(gruppen[2].eintraege.map((e) => e.id)).toEqual(["wb-3"]);
   });
 
-  it("filters case-insensitively by title and by group name", () => {
+  it("filters case-insensitively by title and by group name (including fallback group)", () => {
     expect(filtereKacheln(BEISPIEL_EINTRAEGE, "  ")).toHaveLength(4);
     expect(filtereKacheln(BEISPIEL_EINTRAEGE, "interferenz").map((e) => e.id)).toEqual(["wb-2"]);
     expect(filtereKacheln(BEISPIEL_EINTRAEGE, "GEOMETRISCHE").map((e) => e.id)).toEqual(["wb-1", "th-1"]);
+    expect(filtereKacheln(BEISPIEL_EINTRAEGE, "ohne gruppe").map((e) => e.id)).toEqual(["wb-3"]);
+    expect(filtereKacheln(BEISPIEL_EINTRAEGE, "ungrouped", "Ungrouped").map((e) => e.id)).toEqual(["wb-3"]);
     expect(filtereKacheln(BEISPIEL_EINTRAEGE, "nicht-vorhanden")).toEqual([]);
   });
 
@@ -185,6 +187,10 @@ describe("CortexKachelUebersicht component", () => {
     expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).not.toBeNull();
     expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-2"]')).toBeNull();
 
+    await tippe(feld, "ohne gruppe");
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-3"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).toBeNull();
+
     await tippe(feld, "unbekanntes-thema");
     const leer = wurzel.querySelector('[data-testid="cortex-kachel-keine-treffer"]')!;
     expect(leer.textContent).toContain("Keine Treffer");
@@ -207,7 +213,7 @@ describe("CortexKachelUebersicht component", () => {
     await weg();
   });
 
-  it("integrates into FachThemen when blocks include whiteboards and forwards whiteboard selection", async () => {
+  it("integrates into FachThemen only when onWhiteboard is provided (no dead buttons)", async () => {
     const onWhiteboard = vi.fn();
     const bloecke: ThemenBlock[] = [
       {
@@ -224,7 +230,22 @@ describe("CortexKachelUebersicht component", () => {
         karten: 0,
       },
     ];
-    const { wurzel, weg } = await zeige(
+
+    const ohneCallback = await zeige(
+      <FachThemen
+        bloecke={bloecke}
+        onLernpfad={() => {}}
+        onAufgabe={() => {}}
+        onBlatt={() => {}}
+        onLesen={() => {}}
+        onKarten={() => {}}
+      />,
+    );
+    expect(ohneCallback.wurzel.querySelector('[data-testid="cortex-kachel-uebersicht"]')).toBeNull();
+    expect(ohneCallback.wurzel.querySelector('[data-testid="cortex-kachel-wb-linsen"]')).toBeNull();
+    await ohneCallback.weg();
+
+    const mitCallback = await zeige(
       <FachThemen
         bloecke={bloecke}
         onLernpfad={() => {}}
@@ -236,11 +257,11 @@ describe("CortexKachelUebersicht component", () => {
       />,
     );
 
-    const kachel = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-wb-linsen"]')!;
+    const kachel = mitCallback.wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-wb-linsen"]')!;
     expect(kachel).not.toBeNull();
     await act(async () => kachel.click());
     expect(onWhiteboard).toHaveBeenCalledWith("wb-linsen", "Strahlengang");
 
-    await weg();
+    await mitCallback.weg();
   });
 });

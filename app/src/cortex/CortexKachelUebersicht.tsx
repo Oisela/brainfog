@@ -58,13 +58,18 @@ export function gruppiereKacheln(
   return [...map.entries()].map(([name, liste]) => ({ name, eintraege: liste }));
 }
 
-/** Filters entries case-insensitively by title or group name. */
-export function filtereKacheln(eintraege: readonly CortexKachelEintrag[], suche: string): CortexKachelEintrag[] {
+/** Filters entries case-insensitively by title or effective group name (including fallback). */
+export function filtereKacheln(
+  eintraege: readonly CortexKachelEintrag[],
+  suche: string,
+  fallback = "Ohne Gruppe",
+): CortexKachelEintrag[] {
   const nadel = suche.trim().toLocaleLowerCase();
   if (!nadel) return [...eintraege];
-  return eintraege.filter(
-    (e) => e.titel.toLocaleLowerCase().includes(nadel) || e.gruppe.toLocaleLowerCase().includes(nadel),
-  );
+  return eintraege.filter((e) => {
+    const gruppe = e.gruppe.trim() || fallback;
+    return e.titel.toLocaleLowerCase().includes(nadel) || gruppe.toLocaleLowerCase().includes(nadel);
+  });
 }
 
 /** Returns the newest formatted `zuletzt` date across all entries, or `null` if none carry a date. */
@@ -145,15 +150,13 @@ export function CortexKachelUebersicht({
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [suche, setSuche] = useState("");
 
+  const ohneGruppe = t("Ohne Gruppe", "Ungrouped");
   const alle = useMemo(
     () => (eintraege ? [...eintraege] : eintraegeAusBloecken(bloecke ?? [], whiteboards ?? [], sprache)),
     [eintraege, bloecke, whiteboards, sprache],
   );
-  const gefiltert = useMemo(() => filtereKacheln(alle, suche), [alle, suche]);
-  const gruppen = useMemo(
-    () => gruppiereKacheln(gefiltert, t("Ohne Gruppe", "Ungrouped")),
-    [gefiltert, sprache],
-  );
+  const gefiltert = useMemo(() => filtereKacheln(alle, suche, ohneGruppe), [alle, suche, ohneGruppe]);
+  const gruppen = useMemo(() => gruppiereKacheln(gefiltert, ohneGruppe), [gefiltert, ohneGruppe]);
   const stand = useMemo(() => letzterStand(alle), [alle]);
   const aktivFilter = suche.trim().length > 0;
 
