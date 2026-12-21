@@ -1,4 +1,54 @@
 {
+  "0.8.59": [
+    {
+      "id": "absturz-erkennung-0859",
+      "titel": "Absturz-Erkennung & 1-Klick-Feedback",
+      "satz": "Ist die App unerwartet beendet worden, erkennt sie das beim nächsten Start und zeigt oben ein wegklickbares Band, mit dem du bereinigte Diagnose-Daten in einem Klick als Feedback meldest oder den Hinweis ignorierst.",
+      "probier": "Nach einem unerwarteten Beenden erscheint beim nächsten Start oben das Band mit „Absturz als Feedback melden“ und „Ignorieren“."
+    },
+    {
+      "id": "schreibblatt-sw2-sw3-0859",
+      "titel": "Schreibblatt & Stift: Raster, Mehrseiten und 1-Klick-Live-Blick",
+      "satz": "Das Schreibblatt im Lösungsblatt bietet umschaltbare Raster (kariert, liniert, punktiert, blanko), getrennte Ebenen für Raster und Tinte, mehrere Seiten und einen scharfen HiDPI-Export, und mit einem Klick startest du den Live-Blick direkt aus dem Schreibblatt.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Lösungsblatt, wechsle das Raster, lege eine zweite Seite an und starte den Live-Blick per Klick."
+    },
+    {
+      "id": "decision-router-0859",
+      "titel": "Schnellere Vorlagen-Wahl im Live-Tutor",
+      "satz": "Ein schlanker Decision-Model-Router wählt vor dem Live-Assembler die passende Vorlage aus einem festen Katalog (höchstens 800 ms, erst ab 70 % Konfidenz) und fällt bei Fehlern, ohne Schlüssel oder bei ausgeschaltetem Schalter sofort auf die bewährte Heuristik zurück.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Schalte in Einstellungen › Verbindungen den Decision-Router ein oder aus und stell dem Tutor eine Physik-Frage."
+    },
+    {
+      "id": "whiteboard-abdecken-0859",
+      "titel": "Whiteboard abdecken und aus dem Kopf abfragen",
+      "satz": "Im neuen Abdeck-Modus verdeckst du Teile eines Whiteboards und deckst sie nacheinander auf, um dich selbst aus dem Kopf abzufragen.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Whiteboard, starte den Abdeck-Modus und decke die Kacheln Schritt für Schritt auf."
+    },
+    {
+      "id": "wiederholen-abfragemodus-0859",
+      "titel": "Wiederholen: zwischen Auswahl und offener Frage wechseln",
+      "satz": "Bei Karten mit Auswahlantworten wechselst du zwischen „Auswahl (leicht)“, „Frei antworten (schwer)“ und „Auf & Ab“, das nach sicheren Antworten zur offenen Frage aufsteigt und bei Schwierigkeiten sanft zur Auswahl zurückgeht, alles auch per Tastatur.",
+      "ziel": "wiederholen",
+      "probier": "Starte Wiederholen mit einer Auswahlkarte und wechsle den Modus mit Alt+M bzw. Alt+A."
+    },
+    {
+      "id": "cortex-uebersicht-gruppiert-0859",
+      "titel": "Gruppierte Cortex-Übersicht mit Schnellfilter",
+      "satz": "Die Whiteboard- und Kachel-Übersicht eines Fachs ist jetzt gruppiert und lässt sich über einen Schnellfilter sofort eingrenzen.",
+      "ziel": "faecher",
+      "probier": "Öffne ein Fach und tippe in den Schnellfilter der Übersicht."
+    },
+    {
+      "id": "tempo-stabilitaet-0859",
+      "titel": "Schneller und stabiler: PDFs, Sprache und Suche",
+      "satz": "PDF-Seiten liegen in einem begrenzten Cache und unnötiges Rendern wird sauber abgebrochen, Audio- und Vorlese-Warteschlangen sind begrenzt und räumen beim Dazwischenreden zuverlässig auf, und Suche sowie Seitenleiste reagieren dank Entprellung und Memoisierung flüssiger.",
+      "ziel": "dateien",
+      "probier": "Blättere schnell durch ein großes PDF oder tippe zügig in die Dateisuche."
+    }
+  ],
   "0.8.58": [
     {
       "id": "stylus-engine-0858",
