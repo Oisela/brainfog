@@ -115,7 +115,10 @@ function canvasAlsJpeg(bild: HTMLCanvasElement): string {
   const leinwand = document.createElement("canvas");
   leinwand.width = zielB;
   leinwand.height = zielH;
-  const ctx = leinwand.getContext("2d")!;
+  const ctx = leinwand.getContext("2d");
+  if (!ctx) {
+    throw new Error("PDF-Seite konnte nicht gerendert werden: Canvas-Kontext nicht verfügbar.");
+  }
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, zielB, zielH);
   ctx.drawImage(bild, 0, 0, bild.width, bild.height, 0, 0, zielB, zielH);

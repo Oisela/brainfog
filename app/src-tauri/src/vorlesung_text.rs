@@ -92,6 +92,38 @@ fn ordner(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     Ok(vorlesung::ton_ordner(&daten_ordner(app)?))
 }
 
+/// Upper bound for a single Scribe upload: covers 2h FLAC/audio while preventing OOM on huge videos.
+#[cfg(feature = "sprache")]
+const MAX_SCRIBE_BYTES: u64 = 256 * 1024 * 1024;
+
+#[cfg(feature = "sprache")]
+fn zu_gross_fehler(grenze: u64) -> String {
+    let mb = grenze / (1024 * 1024);
+    if mb > 0 {
+        format!("Die Datei ist zu groß für Scribe (maximal {mb} MB).")
+    } else {
+        format!("Die Datei ist zu groß für Scribe (maximal {grenze} Bytes).")
+    }
+}
+
+#[cfg(feature = "sprache")]
+fn lies_begrenzt(pfad: &std::path::Path, grenze: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let datei = std::fs::File::open(pfad).map_err(|e| e.to_string())?;
+    if datei.metadata().map_err(|e| e.to_string())?.len() > grenze {
+        return Err(zu_gross_fehler(grenze));
+    }
+    let mut daten = Vec::new();
+    datei
+        .take(grenze.saturating_add(1))
+        .read_to_end(&mut daten)
+        .map_err(|e| e.to_string())?;
+    if daten.len() as u64 > grenze {
+        return Err(zu_gross_fehler(grenze));
+    }
+    Ok(daten)
+}
+
 /// What Scribe is sent: the recording, or the file the lecture was made from (as it is: Scribe
 /// takes video too, and nothing is decoded or copied here).
 #[cfg(feature = "sprache")]
@@ -108,7 +140,7 @@ fn scribe_bytes(ordner: &std::path::Path, id: Id) -> Result<(Vec<u8>, String), S
             .to_string();
         (p, format!("{id}.{ende}"))
     };
-    Ok((std::fs::read(pfad).map_err(|e| e.to_string())?, name))
+    Ok((lies_begrenzt(&pfad, MAX_SCRIBE_BYTES)?, name))
 }
 
 const KEIN_TON: &str = "Der Ton dieser Vorlesung ist nicht auf diesem Gerät (oder nach 7 Tagen gelöscht, oder die Datei ist weg).";
@@ -612,5 +644,31 @@ mod tests {
         let neu = vorlesung::finden(&vault, id).unwrap().unwrap().1;
         assert_eq!(neu.text_bis, Some(0));
         assert_eq!(neu.modell.as_deref(), Some(variante.name()));
+    }
+
+    #[test]
+    fn scribe_bytes_rejects_oversized_file_without_reading_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let ton_ordner = dir.path().join("ton");
+        std::fs::create_dir_all(&ton_ordner).unwrap();
+        let id = Id::new();
+        let flac = ton::fertig_pfad(&ton_ordner, id);
+        let f = std::fs::File::create(&flac).unwrap();
+        f.set_len(MAX_SCRIBE_BYTES + 1).unwrap();
+        drop(f);
+
+        let err = scribe_bytes(&ton_ordner, id).unwrap_err();
+        assert!(err.contains("zu groß"), "{err}");
+
+        // Small file within limit succeeds.
+        std::fs::write(&flac, b"fLaC-ok").unwrap();
+        let (bytes, name) = scribe_bytes(&ton_ordner, id).unwrap();
+        assert_eq!(bytes, b"fLaC-ok");
+        assert_eq!(name, format!("{id}.flac"));
+
+        // Exact boundary passes, one byte over fails.
+        assert_eq!(lies_begrenzt(&flac, 7).unwrap(), b"fLaC-ok");
+        let err = lies_begrenzt(&flac, 6).unwrap_err();
+        assert!(err.contains("zu groß"), "{err}");
     }
 }

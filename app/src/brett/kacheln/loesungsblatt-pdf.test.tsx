@@ -156,4 +156,18 @@ describe("loesungsblatt-pdf (#1960)", () => {
 
     expect(geseheneStile).toEqual(["standard", "kompakt", "ausfuehrlich"]);
   });
+
+  it("throws a clear error and cleans up DOM when canvas getContext('2d') returns null (#2611)", async () => {
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    // Return a 1x canvas so canvasAlsJpeg must rescale via a second canvas and call getContext('2d').
+    toCanvasMock.mockImplementationOnce(async () => {
+      const c = document.createElement("canvas");
+      c.width = A4_BREITE;
+      c.height = A4_HOEHE;
+      return c;
+    });
+
+    await expect(seitenAlsJpeg(erstelleMehrseitenBlatt())).rejects.toThrow(/Canvas-Kontext/i);
+    expect(document.querySelector(".lb-druck")).toBeNull();
+  });
 });
