@@ -206,3 +206,24 @@ describe("[[ link completion", () => {
     expect(v.state.doc.toString()).toBe(" davor [[01M7DJM3T4N2NVTBJAMWN5P507-gausssches-gesetz|Gaußsches Gesetz]] danach");
   });
 });
+
+describe("unterschied", () => {
+  it("computes the minimal changed middle range for insertions, deletions, replacements, and overlaps", async () => {
+    const { unterschied } = await import("./SeitenEditor");
+    const anwenden = (alt: string, neu: string) => {
+      const c = unterschied(alt, neu);
+      return alt.slice(0, c.from) + c.insert + alt.slice(c.to);
+    };
+
+    expect(unterschied("abc", "abc")).toEqual({ from: 3, to: 3, insert: "" });
+    expect(unterschied("abc", "aXYbc")).toEqual({ from: 1, to: 1, insert: "XY" });
+    expect(unterschied("aXYbc", "abc")).toEqual({ from: 1, to: 3, insert: "" });
+    expect(unterschied("Hallo Welt!", "Hallo Erde!")).toEqual({ from: 6, to: 10, insert: "Erde" });
+    // Prefix/suffix overlap must never produce from > to.
+    expect(unterschied("aa", "aaa")).toEqual({ from: 2, to: 2, insert: "a" });
+    expect(unterschied("aba", "aa")).toEqual({ from: 1, to: 2, insert: "" });
+    expect(anwenden("", "neu")).toBe("neu");
+    expect(anwenden("weg", "")).toBe("");
+  });
+});
+

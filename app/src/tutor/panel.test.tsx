@@ -257,6 +257,81 @@ describe("tutor panel", () => {
     expect(appletSchutz(true, [], schritt()).sperre).toBe(true);
     expect(appletSchutz(false, ["werte"], null)).toEqual({ sperre: false, ausblenden: ["werte"] });
   });
+
+  it("ignores stale lade() responses and turns grey when lade() rejects", async () => {
+    let resolveErste!: (s: PanelStand) => void;
+    let resolveZweite!: (s: PanelStand) => void;
+    const f = fakeApi(stand());
+    f.api.stand = vi
+      .fn<() => Promise<PanelStand>>()
+      .mockImplementationOnce(() => new Promise((r) => { resolveErste = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveZweite = r; }))
+      .mockRejectedValueOnce(new Error("Kern nicht erreichbar"));
+
+    const s = new TutorSteuerung(f.api);
+    const p1 = s.lade();
+    const p2 = s.lade();
+
+    resolveZweite(stand({ bereit: true, verlauf: [{ frage: "neu", antwort: "ok" }] }));
+    await p2;
+    resolveErste(stand({ bereit: false, grund: "Veraltet" }));
+    await p1;
+    expect(s.zustand().stand?.bereit).toBe(true);
+    expect(s.zustand().stand?.verlauf).toEqual([{ frage: "neu", antwort: "ok" }]);
+
+    await s.lade();
+    expect(s.zustand().stand).toMatchObject({ bereit: false, grund: "Kern nicht erreichbar" });
+  });
+
+  it("keeps typed input in TutorAnsicht when onFrage rejects (returns false) and clears on success", async () => {
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const onFrage = vi.fn<(text: string) => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+
+    const z: TutorZustand = { stand: stand(), frage: null, live: null, angebot: null, applet: null, zeile: null };
+    try {
+      await act(async () => {
+        root.render(
+          <TutorAnsicht
+            z={z}
+            hinweisMoeglich={false}
+            onFrage={onFrage}
+            onHinweis={() => {}}
+            onApplet={() => {}}
+            onAppletZu={() => {}}
+          />,
+        );
+      });
+
+      const input = box.querySelector<HTMLInputElement>('form.tutor-eingabe input[type="text"]')!;
+      const form = box.querySelector<HTMLFormElement>("form.tutor-eingabe")!;
+      const setzeWert = (v: string) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, v);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+
+      // Refused submission restores the typed text so nothing is lost.
+      act(() => setzeWert("Warum bleibt die Energie erhalten?"));
+      await act(async () => {
+        form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      expect(onFrage).toHaveBeenCalledWith("Warum bleibt die Energie erhalten?");
+      expect(input.value).toBe("Warum bleibt die Energie erhalten?");
+
+      // Accepted submission clears the input.
+      await act(async () => {
+        form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      expect(onFrage).toHaveBeenCalledTimes(2);
+      expect(input.value).toBe("");
+    } finally {
+      await act(async () => root.unmount());
+      box.remove();
+    }
+  });
 });
 
 describe("the bar beside the lesson", () => {
