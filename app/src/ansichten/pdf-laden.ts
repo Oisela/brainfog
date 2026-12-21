@@ -45,6 +45,8 @@ export interface PdfDokument {
   legeAuf?(daten: ArrayBuffer): Promise<Uint8Array>;
   /** Pre-renders a neighbor page offscreen into the document's page bitmap cache. */
   vorrendern?(seite: number, breite: number, aussenSkala?: number): Promise<void>;
+  /** Marks currently visible/viewport pages as protected from LRU bitmap-cache eviction (#2638). */
+  schuetzeSeiten?(seiten: Iterable<number>): void;
   /** Cancels any running foreground or background page render tasks. */
   abbrechen?(): void;
   /** Fires when annotations become modified (stroke/highlight added or changed). */
@@ -253,6 +255,7 @@ export interface PdfGecachtErgebnis {
 }
 
 interface GecachteSeite {
+  seite: number;
   canvas: HTMLCanvasElement;
   cssBreite: number;
 }
@@ -276,8 +279,19 @@ interface CacheEintrag {
 
 /** Keep up to 6 parsed PDFDocumentProxy instances in RAM across tab/file switches (#2579). */
 const MAX_CACHE_DOKUMENTE = 6;
-/** Keep up to 8 rendered full-page bitmaps per cached document for instant scroll/reopen (#2579). */
-const MAX_SEITEN_CACHE = 8;
+/** Keep up to 14 rendered full-page bitmaps per cached document around the viewport (#2579, #2638). */
+export const MAX_SEITEN_CACHE = 14;
+
+/** True for expected pdf.js / DOM cancellation errors when a superseded page render is aborted (#2638). */
+export function istAbbruchFehler(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const name = (e as { name?: unknown }).name;
+  return (
+    name === "RenderingCancelledException" ||
+    name === "AbortException" ||
+    name === "AbortError"
+  );
+}
 
 const dokCache = new Map<string, CacheEintrag>();
 
@@ -422,9 +436,11 @@ function seitenCacheSchluessel(seite: number, breite: number, dichte: number): s
 function speichereSeiteImCache(
   cache: Map<string, GecachteSeite>,
   schluessel: string,
+  seite: number,
   quelle: HTMLCanvasElement,
   cssBreite: number,
   kopieren: boolean,
+  geschuetzt?: ReadonlySet<number>,
 ) {
   let bild = quelle;
   if (kopieren) {
@@ -438,15 +454,27 @@ function speichereSeiteImCache(
     bild = kopie;
   }
   const alt = cache.get(schluessel);
-  if (alt && alt.canvas !== bild) alt.canvas.width = alt.canvas.height = 0;
+  if (alt && alt.canvas !== bild) {
+    alt.canvas.width = 0;
+    alt.canvas.height = 0;
+  }
   cache.delete(schluessel);
-  cache.set(schluessel, { canvas: bild, cssBreite });
+  cache.set(schluessel, { seite, canvas: bild, cssBreite });
   while (cache.size > MAX_SEITEN_CACHE) {
-    const aeltester = cache.keys().next().value;
-    if (aeltester === undefined) break;
-    const weg = cache.get(aeltester);
-    if (weg) weg.canvas.width = weg.canvas.height = 0;
-    cache.delete(aeltester);
+    let opfer: string | undefined;
+    for (const [k, s] of cache) {
+      if (k !== schluessel && !geschuetzt?.has(s.seite)) {
+        opfer = k;
+        break;
+      }
+    }
+    if (opfer === undefined) break;
+    const weg = cache.get(opfer);
+    if (weg) {
+      weg.canvas.width = 0;
+      weg.canvas.height = 0;
+    }
+    cache.delete(opfer);
   }
 }
 
@@ -463,6 +491,8 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
   // A canvas takes one render at a time: the running one is cancelled and awaited first.
   let laufend: { abbrechen: () => void; fertig: Promise<void> } | null = null;
   let vorrenderLaufend: { abbrechen: () => void; fertig: Promise<void> } | null = null;
+  let geschlossen = false;
+  let geschuetzteSeiten = new Set<number>();
   let aktuellesWerkzeug: PdfWerkzeug = "aus";
   let aktuelleMarkerFarbe: string | null = null;
   // "seite:werkzeug" already reported: each is logged once per opening, not with every save.
@@ -610,7 +640,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
     page: Awaited<ReturnType<typeof dokument.getPage>>,
     viewport: ReturnType<typeof page.getViewport>,
     basisBreite: number,
-    istAbgebrochen: () => boolean,
+    signal: AbortSignal,
   ) {
     for (const [s, eb] of [...ebenen]) {
       if (s === seite || eb.blatt === blatt) seiteEntfernen(s);
@@ -666,8 +696,14 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       container: textDiv,
       viewport,
     });
-    await textLayer.render();
-    if (istAbgebrochen()) {
+    const beiTextAbbruch = () => textLayer.cancel();
+    signal.addEventListener("abort", beiTextAbbruch, { once: true });
+    try {
+      await textLayer.render();
+    } finally {
+      signal.removeEventListener("abort", beiTextAbbruch);
+    }
+    if (signal.aborted) {
       textLayer.cancel();
       return;
     }
@@ -728,7 +764,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       enabled: aktuellesWerkzeug !== "aus",
     });
     await editorLayer.render({ viewport });
-    if (istAbgebrochen()) {
+    if (signal.aborted) {
       auswahlAbbruch.abort();
       editorLayer.destroy();
       drawLayer.destroy();
@@ -832,6 +868,9 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
     gliederung: () => gliederungAus(dokument as unknown as MitGliederung),
     links: async (seite) => linksAus(dokument as unknown as MitZiel & { numPages: number }, (await dokument.getPage(seite)) as unknown as MitLinks),
     abbrechen,
+    schuetzeSeiten(seiten) {
+      geschuetzteSeiten = new Set(seiten);
+    },
     beiAenderung(fn) {
       eigeneHoerer.add(fn);
       eintrag.aenderungHoerer.add(fn);
@@ -841,6 +880,8 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       };
     },
     schliesse() {
+      geschlossen = true;
+      geschuetzteSeiten.clear();
       abbrechen();
       for (const fn of eigeneHoerer) eintrag.aenderungHoerer.delete(fn);
       eigeneHoerer.clear();
@@ -875,12 +916,17 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       });
     },
     vorrendern(seite, breite, aussenSkala = 1) {
-      if (seite < 1 || seite > dokument.numPages || breite <= 0 || typeof document === "undefined") {
+      if (geschlossen || seite < 1 || seite > dokument.numPages || breite <= 0 || typeof document === "undefined") {
         return Promise.resolve();
       }
       const dichte = pdfRenderDichte(window.devicePixelRatio || 1, false, aussenSkala);
       const schluessel = seitenCacheSchluessel(seite, breite, dichte);
-      if (seitenCache.has(schluessel)) return Promise.resolve();
+      const vorhanden = seitenCache.get(schluessel);
+      if (vorhanden) {
+        seitenCache.delete(schluessel);
+        seitenCache.set(schluessel, vorhanden);
+        return Promise.resolve();
+      }
 
       vorrenderLaufend?.abbrechen();
       const vorher = Promise.all([
@@ -889,18 +935,22 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       ]);
       let abgebrochen = false;
       let render: { cancel: () => void } | null = null;
-      const offscreen = document.createElement("canvas");
+      let offscreen: HTMLCanvasElement | null = null;
+      const gibOffscreenFrei = () => {
+        if (!offscreen) return;
+        offscreen.width = 0;
+        offscreen.height = 0;
+        offscreen = null;
+      };
       const fertig = vorher
         .then(async () => {
-          if (abgebrochen || seitenCache.has(schluessel)) return;
+          if (abgebrochen || geschlossen || seitenCache.has(schluessel)) return;
           const page = await dokument.getPage(seite);
-          if (abgebrochen) return;
+          if (abgebrochen || geschlossen) return;
           const geo = seiteGeometrie(page, breite, undefined, aussenSkala);
           const geoSchluessel = seitenCacheSchluessel(seite, breite, geo.dichte);
-          if (seitenCache.has(geoSchluessel)) {
-            offscreen.width = offscreen.height = 0;
-            return;
-          }
+          if (seitenCache.has(geoSchluessel)) return;
+          offscreen = document.createElement("canvas");
           offscreen.width = geo.canvasBreite;
           offscreen.height = geo.canvasHoehe;
           const task = page.render({
@@ -910,15 +960,26 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
           });
           render = task;
           await task.promise;
-          if (abgebrochen) {
-            offscreen.width = offscreen.height = 0;
+          if (abgebrochen || geschlossen) {
+            gibOffscreenFrei();
             return;
           }
-          speichereSeiteImCache(seitenCache, geoSchluessel, offscreen, Math.ceil(geo.cssBreite), false);
+          const fertigCanvas = offscreen;
+          offscreen = null;
+          speichereSeiteImCache(
+            seitenCache,
+            geoSchluessel,
+            seite,
+            fertigCanvas,
+            Math.ceil(geo.cssBreite),
+            false,
+            geschuetzteSeiten,
+          );
         })
         .catch((e: unknown) => {
-          offscreen.width = offscreen.height = 0;
-          if ((e as { name?: string } | null)?.name !== "RenderingCancelledException") throw e;
+          gibOffscreenFrei();
+          if (abgebrochen || geschlossen || istAbbruchFehler(e)) return;
+          throw e;
         });
       vorrenderLaufend = {
         fertig,
@@ -930,17 +991,18 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       return fertig;
     },
     zeichne(seite, canvas, breite, bereich, aussenSkala = 1) {
+      if (geschlossen) return Promise.resolve();
       laufend?.abbrechen();
       vorrenderLaufend?.abbrechen();
       const vorher = laufend?.fertig ?? Promise.resolve();
-      let abgebrochen = false;
+      const abbruch = new AbortController();
       let render: { cancel: () => void } | null = null;
       const fertig = vorher
         .catch(() => {})
         .then(async () => {
-          if (abgebrochen) return;
+          if (abbruch.signal.aborted || geschlossen) return;
           const page = await dokument.getPage(seite);
-          if (abgebrochen) return;
+          if (abbruch.signal.aborted || geschlossen) return;
           const geo = seiteGeometrie(page, breite, bereich, aussenSkala);
           const cacheKey = !bereich ? seitenCacheSchluessel(seite, breite, geo.dichte) : null;
           const treffer = cacheKey ? seitenCache.get(cacheKey) : undefined;
@@ -964,24 +1026,34 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
             });
             render = task;
             await task.promise;
-            if (abgebrochen) return;
+            if (abbruch.signal.aborted || geschlossen) return;
             if (cacheKey) {
-              speichereSeiteImCache(seitenCache, cacheKey, canvas, Math.ceil(geo.cssBreite), true);
+              speichereSeiteImCache(
+                seitenCache,
+                cacheKey,
+                seite,
+                canvas,
+                Math.ceil(geo.cssBreite),
+                true,
+                geschuetzteSeiten,
+              );
             }
           }
-          if (abgebrochen) return;
+          if (abbruch.signal.aborted || geschlossen) return;
           const blatt = canvas.parentElement;
           if (blatt?.classList.contains("pdf-blatt")) {
-            await baueEbenen(seite, blatt, page, geo.cssViewport, geo.basis.width, () => abgebrochen);
+            await baueEbenen(seite, blatt, page, geo.cssViewport, geo.basis.width, abbruch.signal);
           }
         })
         .catch((e: unknown) => {
-          if ((e as { name?: string } | null)?.name !== "RenderingCancelledException") throw e;
+          if (abbruch.signal.aborted || geschlossen || istAbbruchFehler(e)) return;
+          throw e;
         });
       laufend = {
         fertig,
         abbrechen: () => {
-          abgebrochen = true;
+          if (abbruch.signal.aborted) return;
+          abbruch.abort();
           render?.cancel();
         },
       };

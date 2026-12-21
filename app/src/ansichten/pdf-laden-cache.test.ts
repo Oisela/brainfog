@@ -1,22 +1,32 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  istAbbruchFehler,
   ladePdf,
   leerePdfCache,
+  MAX_SEITEN_CACHE,
   oeffnePdfGecacht,
   pdfCacheUngueltig,
   unterstuetztModernesPdfJs,
 } from "./pdf-laden";
 
 const mockState = vi.hoisted(() => {
-  type RenderFn = (opts: { canvas: HTMLCanvasElement; viewport: unknown; transform?: number[] }) => {
+  type RenderFn = (
+    opts: { canvas: HTMLCanvasElement; viewport: unknown; transform?: number[] },
+    seite: number,
+  ) => {
     promise: Promise<void>;
     cancel: () => void;
+  };
+  type TextLayerHooks = {
+    render: (onCancel: (fn: () => void) => void) => Promise<void>;
   };
   let nextId = 1;
   const created: Array<{ id: number; destroy: ReturnType<typeof vi.fn>; renderCalls: number[] }> = [];
   let customRender: RenderFn | null = null;
   let customTextContent: { items: unknown[]; styles: Record<string, { fontFamily: string }> } | null = null;
+  let customTextLayer: TextLayerHooks | null = null;
+  const textLayerCancelSpy = vi.fn();
 
   const getDocument = vi.fn(() => {
     const id = nextId++;
@@ -38,7 +48,7 @@ const mockState = vi.hoisted(() => {
       }),
       render: (opts: { canvas: HTMLCanvasElement; viewport: unknown; transform?: number[] }) => {
         renderCalls.push(seite);
-        if (customRender) return customRender(opts);
+        if (customRender) return customRender(opts, seite);
         return { promise: Promise.resolve(), cancel: vi.fn() };
       },
       streamTextContent: () => ({}),
@@ -47,7 +57,7 @@ const mockState = vi.hoisted(() => {
 
     return {
       promise: Promise.resolve({
-        numPages: 5,
+        numPages: 30,
         annotationStorage: { onSetModified: null, onResetModified: null, serializable: { map: new Map() } },
         getPage: async (seite: number) => makePage(seite),
       }),
@@ -58,17 +68,24 @@ const mockState = vi.hoisted(() => {
   return {
     getDocument,
     created,
+    textLayerCancelSpy,
+    getCustomTextLayer: () => customTextLayer,
     setCustomRender(fn: RenderFn | null) {
       customRender = fn;
     },
     setCustomTextContent(content: { items: unknown[]; styles: Record<string, { fontFamily: string }> } | null) {
       customTextContent = content;
     },
+    setCustomTextLayer(hooks: TextLayerHooks | null) {
+      customTextLayer = hooks;
+    },
     reset() {
       nextId = 1;
       created.length = 0;
       customRender = null;
       customTextContent = null;
+      customTextLayer = null;
+      textLayerCancelSpy.mockClear();
       getDocument.mockClear();
     },
   };
@@ -80,8 +97,19 @@ vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   PixelsPerInch: { PDF_TO_CSS_UNITS: 96 / 72 },
   getDocument: mockState.getDocument,
   TextLayer: class {
-    async render() {}
-    cancel() {}
+    private onCancel: (() => void) | null = null;
+    async render() {
+      const hook = mockState.getCustomTextLayer();
+      if (hook) {
+        return hook.render((fn) => {
+          this.onCancel = fn;
+        });
+      }
+    }
+    cancel() {
+      mockState.textLayerCancelSpy();
+      this.onCancel?.();
+    }
   },
   DrawLayer: class {
     setParent() {}
@@ -313,3 +341,218 @@ describe("Seiten-Vorrendern, Bitmap-Cache & Render-Abbruch (#2579)", () => {
     }
   });
 });
+
+describe("LRU-Seiten-Canvas-Cap & Render-Cancel-Race-Safety (#2638)", () => {
+  it("evicts oldest cached page canvases beyond MAX_SEITEN_CACHE and releases width/height to 0", async () => {
+    const drawImage = vi.fn();
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ drawImage })) as unknown as typeof origGetContext;
+    const offscreenByPage = new Map<number, HTMLCanvasElement>();
+    mockState.setCustomRender(({ canvas }, seite) => {
+      offscreenByPage.set(seite, canvas);
+      return { promise: Promise.resolve(), cancel: vi.fn() };
+    });
+
+    try {
+      expect(MAX_SEITEN_CACHE).toBe(14);
+      const d = await ladePdf(new ArrayBuffer(8));
+      const total = MAX_SEITEN_CACHE + 4;
+      for (let p = 1; p <= total; p++) {
+        await d.vorrendern!(p, 500);
+      }
+
+      // Oldest 4 pages were evicted and their backing canvas memory explicitly released.
+      for (let p = 1; p <= 4; p++) {
+        const c = offscreenByPage.get(p)!;
+        expect(c.width).toBe(0);
+        expect(c.height).toBe(0);
+      }
+      // Newest MAX_SEITEN_CACHE pages stay allocated and hit the bitmap cache on zeichne().
+      for (let p = 5; p <= total; p++) {
+        const c = offscreenByPage.get(p)!;
+        expect(c.width).toBeGreaterThan(0);
+        expect(c.height).toBeGreaterThan(0);
+      }
+
+      const callsBefore = mockState.created[0].renderCalls.length;
+      const viewCanvas = document.createElement("canvas");
+      await d.zeichne(5, viewCanvas, 500);
+      expect(mockState.created[0].renderCalls.length).toBe(callsBefore);
+      expect(drawImage).toHaveBeenCalledTimes(1);
+
+      // Evicted page 1 misses the cache and re-renders.
+      await d.zeichne(1, viewCanvas, 500);
+      expect(mockState.created[0].renderCalls.length).toBe(callsBefore + 1);
+      d.schliesse();
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+    }
+  });
+
+  it("never evicts protected viewport pages from the LRU page cache", async () => {
+    const drawImage = vi.fn();
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ drawImage })) as unknown as typeof origGetContext;
+    const offscreenByPage = new Map<number, HTMLCanvasElement>();
+    mockState.setCustomRender(({ canvas }, seite) => {
+      offscreenByPage.set(seite, canvas);
+      return { promise: Promise.resolve(), cancel: vi.fn() };
+    });
+
+    try {
+      const d = await ladePdf(new ArrayBuffer(8));
+      d.schuetzeSeiten!([1, 2]);
+      for (let p = 1; p <= MAX_SEITEN_CACHE + 4; p++) {
+        await d.vorrendern!(p, 500);
+      }
+
+      // Protected pages 1 and 2 remain allocated despite being the oldest entries.
+      expect(offscreenByPage.get(1)!.width).toBeGreaterThan(0);
+      expect(offscreenByPage.get(1)!.height).toBeGreaterThan(0);
+      expect(offscreenByPage.get(2)!.width).toBeGreaterThan(0);
+      expect(offscreenByPage.get(2)!.height).toBeGreaterThan(0);
+
+      // Unprotected pages 3..6 were evicted in their place and freed.
+      for (let p = 3; p <= 6; p++) {
+        expect(offscreenByPage.get(p)!.width).toBe(0);
+        expect(offscreenByPage.get(p)!.height).toBe(0);
+      }
+
+      const callsBefore = mockState.created[0].renderCalls.length;
+      const viewCanvas = document.createElement("canvas");
+      await d.zeichne(1, viewCanvas, 500);
+      expect(mockState.created[0].renderCalls.length).toBe(callsBefore);
+      d.schliesse();
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+    }
+  });
+
+  it("cancels superseded renders during rapid page switching without race overwrites or error toasts", async () => {
+    const cancelledPages: number[] = [];
+    const resolvers = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
+    const started = new Map<number, () => void>();
+    const waitStarted = (seite: number) =>
+      new Promise<void>((r) => {
+        started.set(seite, r);
+      });
+
+    mockState.setCustomRender(({ canvas }, seite) => {
+      started.get(seite)?.();
+      if (seite === 1) {
+        return {
+          promise: new Promise<void>((resolve, reject) => {
+            resolvers.set(seite, { resolve, reject });
+          }),
+          cancel: () => {
+            cancelledPages.push(seite);
+            const err = new Error("render cancelled");
+            err.name = "RenderingCancelledException";
+            resolvers.get(seite)?.reject(err);
+          },
+        };
+      }
+      if (seite === 2) {
+        return {
+          promise: new Promise<void>((resolve, reject) => {
+            resolvers.set(seite, { resolve, reject });
+          }),
+          cancel: () => {
+            cancelledPages.push(seite);
+            // Simulate a stale task that resolves on the same tick instead of rejecting.
+            canvas.dataset.stale = "page2";
+            resolvers.get(seite)?.resolve();
+          },
+        };
+      }
+      if (seite === 3) {
+        return {
+          promise: new Promise<void>((resolve, reject) => {
+            resolvers.set(seite, { resolve, reject });
+          }),
+          cancel: () => {
+            cancelledPages.push(seite);
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            resolvers.get(seite)?.reject(err);
+          },
+        };
+      }
+      canvas.dataset.rendered = `page${seite}`;
+      return { promise: Promise.resolve(), cancel: vi.fn() };
+    });
+
+    const d = await ladePdf(new ArrayBuffer(8));
+    const canvas = document.createElement("canvas");
+
+    const p1Started = waitStarted(1);
+    const r1 = d.zeichne(1, canvas, 500);
+    await p1Started;
+
+    const p2Started = waitStarted(2);
+    const r2 = d.zeichne(2, canvas, 500);
+    await p2Started;
+
+    const p3Started = waitStarted(3);
+    const r3 = d.zeichne(3, canvas, 500);
+    await p3Started;
+
+    // Rapid jump past page 4 straight to page 5: page 4 never even reaches page.render().
+    const r4 = d.zeichne(4, canvas, 500);
+    const r5 = d.zeichne(5, canvas, 500);
+
+    await expect(Promise.all([r1, r2, r3, r4, r5])).resolves.toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(cancelledPages).toEqual([1, 2, 3]);
+    expect(mockState.created[0].renderCalls).toEqual([1, 2, 3, 5]);
+    expect(canvas.dataset.rendered).toBe("page5");
+    d.schliesse();
+  });
+
+  it("cancels in-flight TextLayer rendering immediately on page switch and swallows AbortException", async () => {
+    let textLayerStarted!: () => void;
+    const waitTextLayer = new Promise<void>((r) => {
+      textLayerStarted = r;
+    });
+    let firstTextLayer = true;
+    mockState.setCustomTextLayer({
+      render(onCancel) {
+        if (!firstTextLayer) return Promise.resolve();
+        firstTextLayer = false;
+        textLayerStarted();
+        return new Promise<void>((_resolve, reject) => {
+          onCancel(() => {
+            const err = new Error("text layer aborted");
+            err.name = "AbortException";
+            reject(err);
+          });
+        });
+      },
+    });
+
+    const d = await ladePdf(new ArrayBuffer(8));
+    const blatt = document.createElement("div");
+    blatt.className = "pdf-blatt";
+    const canvas = document.createElement("canvas");
+    blatt.append(canvas);
+
+    const first = d.zeichne(1, canvas, 500);
+    await waitTextLayer;
+
+    const second = d.zeichne(2, canvas, 500);
+    await expect(first).resolves.toBeUndefined();
+    await expect(second).resolves.toBeUndefined();
+    expect(mockState.textLayerCancelSpy).toHaveBeenCalledTimes(1);
+    expect(istAbbruchFehler({ name: "RenderingCancelledException" })).toBe(true);
+    expect(istAbbruchFehler({ name: "AbortException" })).toBe(true);
+    expect(istAbbruchFehler({ name: "AbortError" })).toBe(true);
+    expect(istAbbruchFehler(new Error("boom"))).toBe(false);
+    d.schliesse();
+  });
+});
+

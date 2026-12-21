@@ -143,6 +143,8 @@ const BLATT_MAX = 900;
 const AUTO_SPEICHER_MS = 600;
 /** Debounce delay before re-rendering canvases sharply after a zoom/resize settles. */
 const ZOOM_RUHE_MS = 150;
+/** Hard cap on simultaneously allocated DOM page canvases around the viewport (#2638). */
+const MAX_SEITEN_CANVASES = 14;
 
 function innerhalb(seite: number, seiten: number): number {
   return Math.min(Math.max(1, seite), Math.max(1, seiten));
@@ -841,11 +843,26 @@ export function PdfFenster({
     const el = flaeche.current;
     if (!dokument || !el || w <= 0) return;
     const fertig = gemalt.current;
-    // A drawn page holds megabytes: out of sight it gives them back and keeps its box.
-    for (const s of [...fertig.keys()].filter((s) => !nahe.has(s))) {
+    const aktuellSeite = seiteRef.current;
+    const reihenfolge = [...nahe]
+      .sort((a, b) => {
+        const da = Math.abs(a - aktuellSeite);
+        const db = Math.abs(b - aktuellSeite);
+        return da !== db ? da - db : b - a;
+      })
+      .slice(0, MAX_SEITEN_CANVASES);
+    const zielSeiten = new Set(reihenfolge);
+    const geschuetzt = new Set(zielSeiten);
+    if (aktuellSeite >= 1 && aktuellSeite <= dokument.seiten) geschuetzt.add(aktuellSeite);
+    dokument.schuetzeSeiten?.(geschuetzt);
+    // A drawn page holds megabytes: outside the viewport cap it gives them back and keeps its box (#2638).
+    for (const s of [...fertig.keys()].filter((s) => !zielSeiten.has(s))) {
       dokument.seiteEntfernen?.(s);
       const c = el.querySelector<HTMLCanvasElement>(`[data-seite="${s}"] canvas`);
-      if (c) c.width = c.height = 0;
+      if (c) {
+        c.width = 0;
+        c.height = 0;
+      }
       fertig.delete(s);
     }
     // Keep textLayer / annotationEditorLayer scale synced immediately during live zoom/resize (#2409).
@@ -859,17 +876,12 @@ export function PdfFenster({
     const male = () => {
       // One after the other: a document draws one page at a time (`zeichne` cancels the running one).
       (async () => {
-        const aktuellSeite = seiteRef.current;
-        const reihenfolge = [...nahe].sort((a, b) => {
-          const da = Math.abs(a - aktuellSeite);
-          const db = Math.abs(b - aktuellSeite);
-          return da !== db ? da - db : b - a;
-        });
         for (const s of reihenfolge) {
           const c = el.querySelector<HTMLCanvasElement>(`[data-seite="${s}"] canvas`);
           if (!c || fertig.get(s) === renderSchluessel) continue;
           await (renderSkala > 1 ? dokument.zeichne(s, c, w, undefined, renderSkala) : dokument.zeichne(s, c, w));
           if (!aktuell) return;
+          fertig.delete(s);
           fertig.set(s, renderSchluessel);
           setGezeichnet(s);
           const m = messungRef.current;
@@ -881,9 +893,11 @@ export function PdfFenster({
               `pdf_oeffnen_ms=${m.oeffnenMs} pdf_seite1_ms=${seite1Ms} pdf_cache_hit=${m.cacheHit}`,
             );
           }
-          const f = c.height / c.width;
-          // Only a shape other than the one assumed changes the boxes (and puts him back at his place).
-          if (f > 0) setFormate((alt) => ((alt[s] ?? Object.values(alt)[0]) === f ? alt : { ...alt, [s]: f }));
+          if (c.width > 0 && c.height > 0) {
+            const f = c.height / c.width;
+            // Only a shape other than the one assumed changes the boxes (and puts him back at his place).
+            if (f > 0) setFormate((alt) => ((alt[s] ?? Object.values(alt)[0]) === f ? alt : { ...alt, [s]: f }));
+          }
         }
         // Pre-render immediate neighbors (n+1, n-1) offscreen into the bitmap cache for instant paging (#2579).
         if (dokument.vorrendern) {
@@ -893,7 +907,16 @@ export function PdfFenster({
             await (renderSkala > 1 ? dokument.vorrendern(nachbar, w, renderSkala) : dokument.vorrendern(nachbar, w));
           }
         }
-      })().catch((e) => aktuell && fehlerMelden.current(String(e)));
+      })().catch((e) => {
+        const istAbbruch =
+          optionalExport<typeof pdfLadenMod.istAbbruchFehler>(pdfLadenMod, "istAbbruchFehler")?.(e) ??
+          (typeof e === "object" &&
+            e !== null &&
+            ((e as { name?: unknown }).name === "RenderingCancelledException" ||
+              (e as { name?: unknown }).name === "AbortException" ||
+              (e as { name?: unknown }).name === "AbortError"));
+        if (aktuell && !istAbbruch) fehlerMelden.current(String(e));
+      });
     };
     const uhr = warten ? window.setTimeout(male, ZOOM_RUHE_MS) : undefined;
     if (!warten) male();

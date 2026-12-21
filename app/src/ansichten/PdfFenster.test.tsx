@@ -1373,4 +1373,61 @@ describe("PdfFenster annotations", () => {
       vi.useRealTimers();
     }
   });
+
+  it("caps allocated DOM page canvases at 14 around the viewport and frees evicted canvases on jump (#2638)", async () => {
+    const schuetzeSeiten = vi.fn();
+    (dokument as unknown as { schuetzeSeiten?: (s: Iterable<number>) => void }).schuetzeSeiten = schuetzeSeiten;
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    try {
+      await act(async () =>
+        root.render(<PdfFenster datei="skript.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />),
+      );
+      // Even when 20 pages intersect (e.g. zoomed out on a tall screen), only the 14 closest are drawn.
+      await act(async () =>
+        nahe(Array.from({ length: 20 }, (_, i) => ({ target: blatt(i + 1), isIntersecting: true }))),
+      );
+      expect(dokument.zeichne).toHaveBeenCalledTimes(14);
+      expect(dokument.zeichne.mock.calls.map((c) => c[0])).toEqual([
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+      ]);
+      expect(schuetzeSeiten).toHaveBeenCalled();
+      const geschuetzt = [...(schuetzeSeiten.mock.calls.at(-1)?.[0] as Iterable<number>)];
+      expect(geschuetzt).toContain(1);
+      expect(geschuetzt.length).toBeLessThanOrEqual(14);
+
+      // Scrolling/jumping far away frees all previously drawn canvases (width = 0, height = 0).
+      await act(async () =>
+        nahe([
+          ...Array.from({ length: 20 }, (_, i) => ({ target: blatt(i + 1), isIntersecting: false })),
+          { target: blatt(22), isIntersecting: true },
+          { target: blatt(23), isIntersecting: true },
+        ]),
+      );
+      for (let p = 1; p <= 14; p++) {
+        const c = blatt(p).querySelector("canvas")!;
+        expect(c.width).toBe(0);
+        expect(c.height).toBe(0);
+      }
+      expect(dokument.seiteEntfernen).toHaveBeenCalledTimes(14);
+    } finally {
+      delete (dokument as unknown as { schuetzeSeiten?: (s: Iterable<number>) => void }).schuetzeSeiten;
+    }
+  });
+
+  it("swallows RenderingCancelledException and AbortError during fast paging without calling onFehler (#2638)", async () => {
+    const onFehler = vi.fn();
+    const cancelErr = Object.assign(new Error("cancelled"), { name: "RenderingCancelledException" });
+    dokument.zeichne.mockRejectedValueOnce(cancelErr);
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(<PdfFenster datei="skript.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={onFehler} />),
+    );
+    await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
+    expect(onFehler).not.toHaveBeenCalled();
+  });
 });
+
