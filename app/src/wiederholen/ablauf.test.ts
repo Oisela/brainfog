@@ -1,15 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { Taste } from "../layout/tastatur";
 import {
+  hatAuswahlOptionen,
   kalibrierungSatz,
   kartenPruefpunkte,
   MAX_RUECKKEHR,
   nachNote,
+  naechsterRhythmus,
   neueRunde,
+  RHYTHMUS_START,
+  rhythmusHinweisText,
   rundenTaste,
   vorschlagNote,
   waehle,
   wirkungSatz,
+  zielPhase,
   type Phase,
 } from "./ablauf";
 import type { Karte } from "./api";
@@ -220,3 +225,81 @@ describe("Pruefpunkte-Helfer (FL5B)", () => {
     expect(vorschlagNote(2.5)).toBeNull();
   });
 });
+
+describe("Abfrage-Modus & Auf-und-Ab-Rhythmus (#2641)", () => {
+  const mcMitOptionen = (id: string): Karte => ({
+    ...karte(id, true),
+    optionen: [
+      { index: 0, text: "A" },
+      { index: 1, text: "B" },
+    ],
+    richtig: [0],
+  });
+
+  it("recognizes MC-capable cards and computes target phase per mode", () => {
+    const mc = mcMitOptionen("m1");
+    expect(hatAuswahlOptionen(mc)).toBe(true);
+    expect(hatAuswahlOptionen(karte("f1"))).toBe(false);
+    expect(hatAuswahlOptionen({ ...mc, eintippen: true })).toBe(false);
+    expect(hatAuswahlOptionen({ ...mc, luecke: "$$x=1$$" })).toBe(false);
+
+    expect(zielPhase(mc, "standard", "auswahl")).toBe("stichworte");
+    expect(zielPhase(mc, "auswahl", "auswahl")).toBe("optionen");
+    expect(zielPhase(mc, "frei", "auswahl")).toBe("frage");
+    expect(zielPhase(mc, "rhythmus", "auswahl")).toBe("optionen");
+    expect(zielPhase(mc, "rhythmus", "frei")).toBe("frage");
+    // Cards without options stay on their native open question phase regardless of mode.
+    expect(zielPhase(karte("f1"), "auswahl", "auswahl")).toBe("frage");
+  });
+
+  it("escalates to open recall after a confident MC answer and drops back with Auswahl-Hilfe on struggles", () => {
+    const start = RHYTHMUS_START;
+    expect(start).toEqual({ stufe: "auswahl", hinweis: null });
+
+    const gesteigert = naechsterRhythmus(start, { art: "mc", richtig: true, weissNicht: false });
+    expect(gesteigert).toEqual({ stufe: "frei", hinweis: "gesteigert" });
+    expect(rhythmusHinweisText(gesteigert.hinweis, gesteigert.stufe)).toContain("frei aus dem Kopf");
+
+    // Clean open recall alternates gently back to Auswahl without a struggle hint.
+    const welleZurueck = naechsterRhythmus(gesteigert, { art: "frei", note: 3 });
+    expect(welleZurueck).toEqual({ stufe: "auswahl", hinweis: null });
+    expect(rhythmusHinweisText(welleZurueck.hinweis, welleZurueck.stufe)).toBeNull();
+
+    // Struggle (note 1 or 2) offers Auswahl-Hilfe.
+    const haenger = naechsterRhythmus(gesteigert, { art: "frei", note: 2 });
+    expect(haenger).toEqual({ stufe: "auswahl", hinweis: "auswahl_hilfe" });
+    expect(rhythmusHinweisText(haenger.hinweis, haenger.stufe)).toContain("Auswahl-Hilfe");
+
+    // Wrong or weissNicht MC stays on Auswahl with Auswahl-Hilfe.
+    expect(naechsterRhythmus(start, { art: "mc", richtig: false, weissNicht: false })).toEqual({
+      stufe: "auswahl",
+      hinweis: "auswahl_hilfe",
+    });
+    expect(naechsterRhythmus(start, { art: "mc", richtig: true, weissNicht: true })).toEqual({
+      stufe: "auswahl",
+      hinweis: "auswahl_hilfe",
+    });
+
+    // Direct Auswahl-Hilfe request drops immediately to Auswahl.
+    expect(naechsterRhythmus(gesteigert, { art: "auswahl_hilfe" })).toEqual({
+      stufe: "auswahl",
+      hinweis: "auswahl_hilfe",
+    });
+  });
+
+  it("handles arrow keys, Ctrl+Enter, Alt+A and Alt+M in rundenTaste", () => {
+    expect(rundenTaste(taste("ArrowDown"), lage("optionen"))).toEqual({ art: "option_fokus", richtung: 1 });
+    expect(rundenTaste(taste("ArrowUp"), lage("optionen"))).toEqual({ art: "option_fokus", richtung: -1 });
+    expect(rundenTaste(taste("ArrowDown"), lage("frage"))).toBeNull();
+    expect(rundenTaste(taste("Enter", { ctrlKey: true }), lage("optionen", { aufBedienelement: true }))).toEqual({
+      art: "weiter",
+    });
+    expect(rundenTaste(taste("a", { altKey: true }), lage("frage"))).toEqual({ art: "auswahl_hilfe" });
+    expect(rundenTaste(taste("a", { altKey: true }), lage("optionen"))).toBeNull();
+    expect(rundenTaste(taste("m", { altKey: true }), lage("frage"))).toEqual({ art: "modus_wechseln" });
+    expect(rundenTaste(taste("m", { altKey: true }), lage("optionen"))).toEqual({ art: "modus_wechseln" });
+    expect(rundenTaste(taste("m", { altKey: true }), lage("stichworte"))).toEqual({ art: "modus_wechseln" });
+    expect(rundenTaste(taste("m", { altKey: true }), lage("antwort"))).toBeNull();
+  });
+});
+

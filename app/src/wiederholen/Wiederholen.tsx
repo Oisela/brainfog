@@ -9,15 +9,23 @@ import { useLernt } from "../pomodoro/lernt";
 import { meldeOffeneKarte } from "../tutor/frei/api";
 import { useVault } from "../vault";
 import {
+  hatAuswahlOptionen,
   kalibrierungSatz,
   kartenPruefpunkte,
   nachNote,
+  naechsterRhythmus,
   neueRunde,
+  RHYTHMUS_START,
+  rhythmusHinweisText,
   rundeZahlen,
   rundenTaste,
   vorschlagNote,
   waehle,
   wirkungSatz,
+  zielPhase,
+  type AbfrageModus,
+  type RhythmusEreignis,
+  type RhythmusStand,
   type Runde,
 } from "./ablauf";
 import {
@@ -73,7 +81,8 @@ function istTextfeld(el: Element | null): boolean {
 }
 
 function istBedienelement(el: Element | null): boolean {
-  return !!el && (el.tagName === "BUTTON" || el.tagName === "INPUT");
+  if (!el || (el.tagName !== "BUTTON" && el.tagName !== "INPUT")) return false;
+  return !(el as HTMLButtonElement | HTMLInputElement).disabled;
 }
 
 /** Everything the back of a card adds to the answer. */
@@ -121,6 +130,17 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const [ergebnis, setErgebnis] = useState<McErgebnis | null>(null);
   // „Nur MC“ (unterwegs, PP6): only cards with a multiple choice form, without keywords first.
   const [nurMc, setNurMc] = useState(false);
+  // Transient query mode (#2641): switch between easy MC, hard open recall, and up-and-down rhythm.
+  const [abfrageModus, setAbfrageModus] = useState<AbfrageModus>("standard");
+  const [rhythmus, setRhythmus] = useState<RhythmusStand>(RHYTHMUS_START);
+  const [auswahlHilfe, setAuswahlHilfe] = useState(false);
+  const abfrageModusRef = useRef(abfrageModus);
+  abfrageModusRef.current = abfrageModus;
+  const rhythmusRef = useRef(rhythmus);
+  rhythmusRef.current = rhythmus;
+  const optionKnoepfe = useRef<(HTMLButtonElement | null)[]>([]);
+  const antwortZeigenRef = useRef<HTMLButtonElement>(null);
+  const fokusZiel = useRef<"option" | "frage" | null>(null);
   const [eingabe, setEingabe] = useState("");
   const [getippt, setGetippt] = useState<Getippt | null>(null);
   const [abgehakt, setAbgehakt] = useState<boolean[]>([]);
@@ -194,7 +214,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
           return;
         }
         sitzung.current = id;
-        setRunde(neueRunde(karten));
+        setRunde(neueRunde(karten, abfrageModusRef.current, rhythmusRef.current.stufe));
         setLage({ art: "laeuft", heute });
       })
       .catch((e) => aktiv && setLage({ art: "fehler", text: String(e) }));
@@ -240,6 +260,16 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   }, [lage.art, karte, runde.phase, stimme.an]);
 
   useEffect(() => {
+    const ziel = fokusZiel.current;
+    fokusZiel.current = null;
+    if (ziel === "option" && runde.phase === "optionen") {
+      optionKnoepfe.current[0]?.focus();
+      return;
+    }
+    if (ziel === "frage" && runde.phase === "frage") {
+      antwortZeigenRef.current?.focus();
+      return;
+    }
     if (runde.phase === "stichworte") feld.current?.focus();
   }, [runde.phase, karte?.id]);
 
@@ -317,11 +347,17 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     }
   }
 
-  function naechste(note: number, ersatz?: Karte | null) {
-    const neu = nachNote(runde, note, ersatz);
+  function naechste(note: number, ersatz?: Karte | null, ereignis?: RhythmusEreignis) {
+    const naechsterStand =
+      abfrageModus === "rhythmus" && ereignis && hatAuswahlOptionen(karte)
+        ? naechsterRhythmus(rhythmus, ereignis)
+        : rhythmus;
+    if (naechsterStand !== rhythmus) setRhythmus(naechsterStand);
+    const neu = nachNote(runde, note, ersatz, abfrageModus, naechsterStand.stufe);
     setRunde(neu);
     setStichworte("");
     setWeissNicht(false);
+    setAuswahlHilfe(false);
     setGewaehlt([]);
     setErgebnis(null);
     setEingabe("");
@@ -331,6 +367,46 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     setGrund(null);
     setSchlechtSicher(false);
     if (neu.schlange.length === 0) void beende();
+  }
+
+  /** Switches the transient query mode and updates the current card immediately if still open. */
+  function wechsleAbfrageModus(neu: AbfrageModus) {
+    const naechsterModus = neu === "rhythmus" && abfrageModus === "rhythmus" ? "standard" : neu;
+    setAbfrageModus(naechsterModus);
+    setRhythmus(RHYTHMUS_START);
+    setAuswahlHilfe(false);
+    if (hatAuswahlOptionen(karte) && runde.phase !== "antwort" && runde.phase !== "ergebnis") {
+      const phaseNeu = zielPhase(karte, naechsterModus, RHYTHMUS_START.stufe);
+      if (phaseNeu !== runde.phase) {
+        setGewaehlt([]);
+        setWeissNicht(false);
+        fokusZiel.current = phaseNeu === "optionen" ? "option" : phaseNeu === "frage" ? "frage" : null;
+        setRunde((r) => ({ ...r, phase: phaseNeu }));
+      }
+    }
+  }
+
+  /** Gentle choice help when stuck on an open question that also has multiple-choice options. */
+  function auswahlHilfeAnfordern() {
+    if (!hatAuswahlOptionen(karte) || runde.phase !== "frage") return;
+    setAuswahlHilfe(true);
+    setGewaehlt([]);
+    if (abfrageModus === "rhythmus") setRhythmus((s) => naechsterRhythmus(s, { art: "auswahl_hilfe" }));
+    fokusZiel.current = "option";
+    setRunde((r) => ({ ...r, phase: "optionen" }));
+  }
+
+  function modusUmschalten() {
+    if (!hatAuswahlOptionen(karte)) return;
+    wechsleAbfrageModus(runde.phase === "optionen" ? "frei" : "auswahl");
+  }
+
+  function fokusOption(richtung: 1 | -1) {
+    const liste = optionKnoepfe.current.filter((b): b is HTMLButtonElement => b !== null && !b.disabled);
+    if (liste.length === 0) return;
+    const aktuell = liste.indexOf(document.activeElement as HTMLButtonElement);
+    const ziel = aktuell < 0 ? (richtung > 0 ? 0 : liste.length - 1) : (aktuell + richtung + liste.length) % liste.length;
+    liste[ziel]?.focus();
   }
 
   /** The card as it is now, in its place in the round. The history hangs on the ID, not the text. */
@@ -364,7 +440,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     if (!karte) return;
     void schreibend(async (id) => {
       const ersatz = await api.bewerten(id, karte.id, note);
-      naechste(note, ersatz ?? null);
+      naechste(note, ersatz ?? null, { art: "frei", note });
     });
   }
 
@@ -493,17 +569,36 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
       if (karte?.eintippen) return;
       setRunde((r) => ({ ...r, phase: "antwort" }));
     } else if (runde.phase === "optionen") pruefe();
-    else if (runde.phase === "ergebnis" && ergebnis) naechste(ergebnis.note);
+    else if (runde.phase === "ergebnis" && ergebnis) {
+      naechste(
+        ergebnis.note,
+        null,
+        getippt ? undefined : { art: "mc", richtig: ergebnis.richtig, weissNicht: weissNicht || auswahlHilfe },
+      );
+    }
   }
 
   // The handler is registered once; it reads the latest state through this ref.
-  const aktion = useRef({ beende, bewerte, weiter, zuDenOptionen, setBearbeite, waehleNr: (_: number) => {} });
+  const aktion = useRef({
+    beende,
+    bewerte,
+    weiter,
+    zuDenOptionen,
+    setBearbeite,
+    auswahlHilfeAnfordern,
+    modusUmschalten,
+    fokusOption,
+    waehleNr: (_: number) => {},
+  });
   aktion.current = {
     beende,
     bewerte,
     weiter,
     zuDenOptionen,
     setBearbeite,
+    auswahlHilfeAnfordern,
+    modusUmschalten,
+    fokusOption,
     waehleNr: (nr) => {
       const o = karte?.optionen[nr];
       if (o) setGewaehlt((g) => waehle(g, o.index, mehrfach));
@@ -535,6 +630,9 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
       else if (taste.art === "weiter") a.weiter();
       else if (taste.art === "note") a.bewerte(taste.note);
       else if (taste.art === "option") a.waehleNr(taste.nr);
+      else if (taste.art === "option_fokus") a.fokusOption(taste.richtung);
+      else if (taste.art === "auswahl_hilfe") a.auswahlHilfeAnfordern();
+      else if (taste.art === "modus_wechseln") a.modusUmschalten();
       else if (taste.art === "bearbeiten") a.setBearbeite(true);
       else a.zuDenOptionen(true);
     }
@@ -678,6 +776,10 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const istErgebnis = runde.phase === "ergebnis";
   const pruefpunkte = kartenPruefpunkte(karte);
   const hatPruefpunkte = runde.phase === "antwort" && pruefpunkte.length >= 2;
+  const kannWechseln = hatAuswahlOptionen(karte);
+  const rhythmusHinweis =
+    abfrageModus === "rhythmus" ? rhythmusHinweisText(rhythmus.hinweis, rhythmus.stufe) : null;
+  optionKnoepfe.current.length = karte.optionen.length;
 
   return (
     <section className="wiederholen" aria-label="Wiederholen" ref={flaeche}>
@@ -711,6 +813,45 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
             </span>
           )}
         </header>
+
+        {!bearbeite && kannWechseln && (
+          <div className="wiederholen-modus-zeile">
+            <div className="auswahl" role="group" aria-label="Abfrage-Modus" data-testid="abfrage-modus">
+              <button
+                type="button"
+                aria-pressed={abfrageModus === "auswahl"}
+                aria-label="Auswahl (leicht): Antwort aus Optionen wählen"
+                title="Auswahlfrage (leicht): Antwort aus Optionen wählen (Alt+M zum Wechseln)"
+                onClick={() => wechsleAbfrageModus("auswahl")}
+              >
+                Auswahl (leicht)
+              </button>
+              <button
+                type="button"
+                aria-pressed={abfrageModus === "frei"}
+                aria-label="Frei antworten (schwer): Frei aus dem Kopf beantworten"
+                title="Offene Frage (schwer): Frei aus dem Kopf beantworten (Alt+M zum Wechseln)"
+                onClick={() => wechsleAbfrageModus("frei")}
+              >
+                Frei antworten (schwer)
+              </button>
+              <button
+                type="button"
+                aria-pressed={abfrageModus === "rhythmus"}
+                aria-label="Auf-und-Ab-Rhythmus umschalten"
+                title="Auf-und-Ab-Rhythmus: nach sicherer Auswahl steigern auf offene Frage, bei Hänger mit Auswahl-Hilfe"
+                onClick={() => wechsleAbfrageModus("rhythmus")}
+              >
+                Auf &amp; Ab
+              </button>
+            </div>
+            {rhythmusHinweis && (
+              <span className="gedaempft klein" role="status" data-testid="rhythmus-hinweis">
+                {rhythmusHinweis}
+              </span>
+            )}
+          </div>
+        )}
 
         {verstehe && !bearbeite && (
           <div className="karte-gespeichert klein" role="status" data-testid="verstehe">
@@ -787,9 +928,19 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
 
         {runde.phase === "frage" && !karte.eintippen && (
           <div className="wiederholen-knoepfe">
-            <button className="primaer" onClick={weiter}>
+            <button ref={antwortZeigenRef} className="primaer" onClick={weiter}>
               {karte.bild_verdeckung ? "Aufdecken" : "Antwort zeigen"} <kbd>Leertaste</kbd>
             </button>
+            {kannWechseln && (
+              <button
+                type="button"
+                title="Hänger? Optionen als sanfte Hilfe einblenden (Alt+A)"
+                aria-label="Auswahl-Hilfe: Optionen einblenden"
+                onClick={auswahlHilfeAnfordern}
+              >
+                Auswahl-Hilfe <kbd>Alt+A</kbd>
+              </button>
+            )}
           </div>
         )}
 
@@ -834,6 +985,9 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
                 return (
                   <li key={o.index}>
                     <button
+                      ref={(el) => {
+                        optionKnoepfe.current[i] = el;
+                      }}
                       className={klasse}
                       aria-pressed={gewaehlte}
                       disabled={istErgebnis}

@@ -17,21 +17,82 @@ export interface Runde {
   phase: Phase;
 }
 
+/** Transient exercise query mode (#2641): card default, easy MC, hard open recall, or up-and-down rhythm. */
+export type AbfrageModus = "standard" | "auswahl" | "frei" | "rhythmus";
+
+/** Current step of the up-and-down rhythm: starts on MC, escalates to open recall, drops back on struggles. */
+export interface RhythmusStand {
+  stufe: "auswahl" | "frei";
+  hinweis: "gesteigert" | "auswahl_hilfe" | null;
+}
+
+export type RhythmusEreignis =
+  | { art: "mc"; richtig: boolean; weissNicht: boolean }
+  | { art: "frei"; note: number }
+  | { art: "auswahl_hilfe" };
+
+export const RHYTHMUS_START: RhythmusStand = { stufe: "auswahl", hinweis: null };
+
+/** True when a card can switch between multiple choice and open recall without changing its format. */
+export function hatAuswahlOptionen(k: Karte | undefined): boolean {
+  return Boolean(k && k.optionen.length > 0 && !k.luecke && !k.eintippen && !k.bild_verdeckung);
+}
+
 /** Multiple choice without keywords first (the round on the way) starts at the options. */
 function startPhase(k: Karte | undefined): Phase {
   if (k?.stichworte_zuerst) return "stichworte";
   return k && k.optionen.length > 0 ? "optionen" : "frage";
 }
 
-export function neueRunde(karten: Karte[]): Runde {
-  return { schlange: karten, rueckkehr: {}, phase: startPhase(karten[0]) };
+/** Resolves the initial phase of a card for the active transient query mode. */
+export function zielPhase(
+  k: Karte | undefined,
+  modus: AbfrageModus = "standard",
+  rhythmusStufe: "auswahl" | "frei" = "auswahl",
+): Phase {
+  if (!hatAuswahlOptionen(k) || modus === "standard") return startPhase(k);
+  if (modus === "auswahl") return "optionen";
+  if (modus === "frei") return "frage";
+  return rhythmusStufe === "auswahl" ? "optionen" : "frage";
+}
+
+/** Advances the up-and-down rhythm: confident MC escalates to open recall, struggles offer choice help. */
+export function naechsterRhythmus(_stand: RhythmusStand, ereignis: RhythmusEreignis): RhythmusStand {
+  if (ereignis.art === "auswahl_hilfe") return { stufe: "auswahl", hinweis: "auswahl_hilfe" };
+  if (ereignis.art === "mc") {
+    return ereignis.richtig && !ereignis.weissNicht
+      ? { stufe: "frei", hinweis: "gesteigert" }
+      : { stufe: "auswahl", hinweis: "auswahl_hilfe" };
+  }
+  return ereignis.note >= 3 ? { stufe: "auswahl", hinweis: null } : { stufe: "auswahl", hinweis: "auswahl_hilfe" };
+}
+
+/** Calm German status sentence for rhythm transitions; null when no hint is needed. */
+export function rhythmusHinweisText(hinweis: RhythmusStand["hinweis"], stufe: RhythmusStand["stufe"]): string | null {
+  if (hinweis === "gesteigert" && stufe === "frei") return "Auf & Ab: Sicher gelöst – jetzt frei aus dem Kopf.";
+  if (hinweis === "auswahl_hilfe") return "Auf & Ab: Sanfte Auswahl-Hilfe aktiv.";
+  return null;
+}
+
+export function neueRunde(
+  karten: Karte[],
+  modus: AbfrageModus = "standard",
+  rhythmusStufe: "auswahl" | "frei" = "auswahl",
+): Runde {
+  return { schlange: karten, rueckkehr: {}, phase: zielPhase(karten[0], modus, rhythmusStufe) };
 }
 
 /**
  * The current card is done with this grade; 1 sends it to the back of the round, as `ersatz` if
  * the core says it comes in another form from now on.
  */
-export function nachNote(r: Runde, note: number, ersatz?: Karte | null): Runde {
+export function nachNote(
+  r: Runde,
+  note: number,
+  ersatz?: Karte | null,
+  modus: AbfrageModus = "standard",
+  rhythmusStufe: "auswahl" | "frei" = "auswahl",
+): Runde {
   const [karte, ...rest] = r.schlange;
   if (!karte) return r;
   const zurueck = r.rueckkehr[karte.id] ?? 0;
@@ -40,7 +101,7 @@ export function nachNote(r: Runde, note: number, ersatz?: Karte | null): Runde {
   return {
     schlange,
     rueckkehr: nochmal ? { ...r.rueckkehr, [karte.id]: zurueck + 1 } : r.rueckkehr,
-    phase: startPhase(schlange[0]),
+    phase: zielPhase(schlange[0], modus, rhythmusStufe),
   };
 }
 
@@ -49,6 +110,9 @@ export type RundenTaste =
   | { art: "weiter" }
   | { art: "note"; note: number }
   | { art: "option"; nr: number }
+  | { art: "option_fokus"; richtung: 1 | -1 }
+  | { art: "auswahl_hilfe" }
+  | { art: "modus_wechseln" }
   | { art: "weiss_nicht" }
   | { art: "bearbeiten" };
 
@@ -65,12 +129,26 @@ export function rundenTaste(t: Taste & { repeat?: boolean }, k: TastenLage): Run
   if (t.repeat || istAltGr(t)) return null;
   const strg = t.ctrlKey || t.metaKey;
   if (t.key === "Escape" && !strg && !t.altKey && !t.shiftKey) return { art: "ende" };
-  if (strg) return null;
-  if (t.altKey) return k.phase === "stichworte" && t.key.toLowerCase() === "w" ? { art: "weiss_nicht" } : null;
+  if (strg) {
+    return k.phase === "optionen" && t.key === "Enter" && !t.altKey && !t.shiftKey ? { art: "weiter" } : null;
+  }
+  if (t.altKey) {
+    const klein = t.key.toLowerCase();
+    if (k.phase === "stichworte" && klein === "w") return { art: "weiss_nicht" };
+    if (k.phase === "frage" && klein === "a") return { art: "auswahl_hilfe" };
+    if ((k.phase === "frage" || k.phase === "stichworte" || k.phase === "optionen") && klein === "m") {
+      return { art: "modus_wechseln" };
+    }
+    return null;
+  }
   if (k.imTextfeld || t.shiftKey) return null;
   if (t.key.toLowerCase() === "e") return { art: "bearbeiten" };
   if (k.phase === "antwort") return /^[123]$/.test(t.key) ? { art: "note", note: Number(t.key) } : null;
-  if (k.phase === "optionen" && /^[1-9]$/.test(t.key)) return { art: "option", nr: Number(t.key) - 1 };
+  if (k.phase === "optionen") {
+    if (t.key === "ArrowDown") return { art: "option_fokus", richtung: 1 };
+    if (t.key === "ArrowUp") return { art: "option_fokus", richtung: -1 };
+    if (/^[1-9]$/.test(t.key)) return { art: "option", nr: Number(t.key) - 1 };
+  }
   const weiter = (t.key === " " || t.key === "Enter") && !k.aufBedienelement;
   return weiter && k.phase !== "stichworte" ? { art: "weiter" } : null;
 }
