@@ -113,24 +113,24 @@ impl Leser<'_> {
         }
     }
 
-    /// The command name at `i` (after a `\`), without moving.
-    fn befehl_hier(&self) -> Option<String> {
-        if self.z.get(self.i) != Some(&'\\') {
+    /// Command name at `p` (after a `\`) and the index right after it, without moving.
+    fn befehl_bei(&self, p: usize) -> Option<(String, usize)> {
+        if self.z.get(p) != Some(&'\\') {
             return None;
         }
-        let ende = self.z[self.i + 1..]
+        let ende = self.z[p + 1..]
             .iter()
             .position(|c| !c.is_ascii_alphabetic())
-            .map_or(self.z.len(), |p| self.i + 1 + p);
-        Some(self.z[self.i + 1..ende].iter().collect())
+            .map_or(self.z.len(), |k| p + 1 + k);
+        Some((self.z[p + 1..ende].iter().collect(), ende))
     }
 
     /// Moves past the command `name` if it stands next.
     fn nimm_befehl(&mut self, namen: &[&str]) -> bool {
         self.leer();
-        match self.befehl_hier() {
-            Some(n) if namen.contains(&n.as_str()) => {
-                self.i += 1 + n.len();
+        match self.befehl_bei(self.i) {
+            Some((n, ende)) if namen.contains(&n.as_str()) => {
+                self.i = ende;
                 true
             }
             _ => false,
@@ -178,59 +178,52 @@ impl Leser<'_> {
             while self.z.get(p) == Some(&' ') {
                 p += 1;
             }
-            if self.z.get(p) != Some(&'\\') {
-                return p;
-            }
-            let ende = self.z[p + 1..]
-                .iter()
-                .position(|c| !c.is_ascii_alphabetic())
-                .map_or(self.z.len(), |k| p + 1 + k);
-            let name: String = self.z[p + 1..ende].iter().collect();
-            if matches!(
-                name.as_str(),
-                "left" | "right" | "big" | "Big" | "bigg" | "Bigg" | "middle"
-            ) {
-                p = ende;
-            } else {
-                return p;
+            match self.befehl_bei(p) {
+                Some((n, ende))
+                    if matches!(
+                        n.as_str(),
+                        "left" | "right" | "big" | "Big" | "bigg" | "Bigg" | "middle"
+                    ) =>
+                {
+                    p = ende;
+                }
+                _ => return p,
             }
         }
     }
 
-    /// If `p` stands at `⟩` or `\rangle` (optionally after `\right`/`\big`…), returns `(before, after)`.
-    fn rangle_bei(&self, p: usize) -> Option<(usize, usize)> {
+    /// If `p` stands at `zeichen` or `\<befehl>` (optionally after size prefixes), returns `(before, after)`.
+    fn trenner_bei(&self, p: usize, zeichen: char, befehl: &str) -> Option<(usize, usize)> {
         let q = self.ohne_groesse(p);
-        if self.z.get(q) == Some(&'⟩') {
+        if self.z.get(q) == Some(&zeichen) {
             return Some((p, q + 1));
         }
-        if self.z.get(q) == Some(&'\\') {
-            let ende = self.z[q + 1..]
-                .iter()
-                .position(|c| !c.is_ascii_alphabetic())
-                .map_or(self.z.len(), |k| q + 1 + k);
-            if ende - (q + 1) == 6 && self.z[q + 1..ende].iter().copied().eq("rangle".chars()) {
-                return Some((p, ende));
-            }
+        match self.befehl_bei(q) {
+            Some((n, ende)) if n == befehl => Some((p, ende)),
+            _ => None,
         }
-        None
     }
 
-    /// If `p` stands at `|` or `\vert` (optionally after `\middle`/`\big`…), returns `(before, after)`.
-    fn strich_bei(&self, p: usize) -> Option<(usize, usize)> {
-        let q = self.ohne_groesse(p);
-        if self.z.get(q) == Some(&'|') {
-            return Some((p, q + 1));
-        }
-        if self.z.get(q) == Some(&'\\') {
-            let ende = self.z[q + 1..]
-                .iter()
-                .position(|c| !c.is_ascii_alphabetic())
-                .map_or(self.z.len(), |k| q + 1 + k);
-            if ende - (q + 1) == 4 && self.z[q + 1..ende].iter().copied().eq("vert".chars()) {
-                return Some((p, ende));
+    /// Advances `p` past one token while tracking brace depth; returns `None` on an unmatched `}`.
+    fn schritt_ueber(&self, p: usize, tiefe: &mut usize) -> Option<usize> {
+        match self.z[p] {
+            '{' => {
+                *tiefe += 1;
+                Some(p + 1)
             }
+            '}' => {
+                *tiefe = tiefe.checked_sub(1)?;
+                Some(p + 1)
+            }
+            '\\' => {
+                let (_, mut ende) = self.befehl_bei(p)?;
+                if ende == p + 1 && ende < self.z.len() {
+                    ende += 1;
+                }
+                Some(ende)
+            }
+            _ => Some(p + 1),
         }
-        None
     }
 
     /// Reads the slice `z[von..bis]` with a fresh reader so Dirac parts can be compared and joined.
@@ -255,34 +248,16 @@ impl Leser<'_> {
         let mut tiefe = 0usize;
         while p < self.z.len() {
             if tiefe == 0 {
-                if let Some(hit) = self.rangle_bei(p) {
+                if let Some(hit) = self.trenner_bei(p, '⟩', "rangle") {
                     return (hit.0 > self.i).then_some(hit);
                 }
-                if self.strich_bei(p).is_some() || matches!(self.z[p], '=' | '<' | '>' | '⟨' | ';')
+                if self.trenner_bei(p, '|', "vert").is_some()
+                    || matches!(self.z[p], '=' | '<' | '>' | '⟨' | ';')
                 {
                     return None;
                 }
             }
-            match self.z[p] {
-                '{' => {
-                    tiefe += 1;
-                    p += 1;
-                }
-                '}' => {
-                    tiefe = tiefe.checked_sub(1)?;
-                    p += 1;
-                }
-                '\\' => {
-                    p += 1;
-                    while self.z.get(p).is_some_and(char::is_ascii_alphabetic) {
-                        p += 1;
-                    }
-                    if self.z.get(p - 1) == Some(&'\\') && p < self.z.len() {
-                        p += 1;
-                    }
-                }
-                _ => p += 1,
-            }
+            p = self.schritt_ueber(p, &mut tiefe)?;
         }
         None
     }
@@ -298,11 +273,11 @@ impl Leser<'_> {
         let mut rangle: Option<(usize, usize)> = None;
         while p < self.z.len() {
             if tiefe == 0 {
-                if let Some(hit) = self.rangle_bei(p) {
+                if let Some(hit) = self.trenner_bei(p, '⟩', "rangle") {
                     rangle = Some(hit);
                     break;
                 }
-                if let Some(bar) = self.strich_bei(p) {
+                if let Some(bar) = self.trenner_bei(p, '|', "vert") {
                     striche.push(bar);
                     p = bar.1;
                     continue;
@@ -311,29 +286,10 @@ impl Leser<'_> {
                     break;
                 }
             }
-            match self.z[p] {
-                '{' => {
-                    tiefe += 1;
-                    p += 1;
-                }
-                '}' => {
-                    if tiefe == 0 {
-                        break;
-                    }
-                    tiefe -= 1;
-                    p += 1;
-                }
-                '\\' => {
-                    p += 1;
-                    while self.z.get(p).is_some_and(char::is_ascii_alphabetic) {
-                        p += 1;
-                    }
-                    if self.z.get(p - 1) == Some(&'\\') && p < self.z.len() {
-                        p += 1;
-                    }
-                }
-                _ => p += 1,
-            }
+            let Some(weiter) = self.schritt_ueber(p, &mut tiefe) else {
+                break;
+            };
+            p = weiter;
         }
         if let Some((ende, nach)) = rangle {
             match striche.as_slice() {

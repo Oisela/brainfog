@@ -11,6 +11,33 @@ use crate::log::Event;
 /// What a formula carries into its row; anything else (a colour, a place of its own) keeps it a
 /// tile of its own.
 const ZEILE: &[&str] = &["art", "formel", "herkunft", "marke"];
+const ZEILEN_FELDER: &[&str] = &["formel", "herkunft", "marke"];
+
+/// Merges a run of formula objects into the first one as a `zeilen` array.
+fn zu_zeilen_kachel<'a>(
+    formeln: impl IntoIterator<Item = &'a Map<String, Value>>,
+) -> Map<String, Value> {
+    let mut iter = formeln.into_iter();
+    let Some(erste) = iter.next() else {
+        return Map::new();
+    };
+    let mut kachel = erste.clone();
+    for k in ZEILEN_FELDER {
+        kachel.remove(*k);
+    }
+    let zeilen: Vec<Value> = std::iter::once(erste)
+        .chain(iter)
+        .map(|m| {
+            let z: Map<String, Value> = ZEILEN_FELDER
+                .iter()
+                .filter_map(|&k| Some((k.into(), m.get(k)?.clone())))
+                .collect();
+            Value::Object(z)
+        })
+        .collect();
+    kachel.insert("zeilen".into(), zeilen.into());
+    kachel
+}
 
 fn nummer(v: &Value) -> Option<usize> {
     match v {
@@ -77,24 +104,7 @@ pub(super) fn formeln_sammeln(aufruf: &mut Map<String, Value>) {
             i += 1;
             continue;
         }
-        let zeilen: Vec<Value> = elemente[i..j]
-            .iter()
-            .filter_map(Value::as_object)
-            .map(|m| {
-                let mut z = Map::new();
-                for k in ["formel", "herkunft", "marke"] {
-                    if let Some(v) = m.get(k) {
-                        z.insert(k.into(), v.clone());
-                    }
-                }
-                Value::Object(z)
-            })
-            .collect();
-        let mut kachel = elemente[i].as_object().cloned().unwrap_or_default();
-        for k in ["formel", "herkunft", "marke"] {
-            kachel.remove(k);
-        }
-        kachel.insert("zeilen".into(), zeilen.into());
+        let kachel = zu_zeilen_kachel(elemente[i..j].iter().filter_map(Value::as_object));
         for z in 0..j - i {
             ziel.push((neu.len() + 1, Some(z)));
         }
@@ -242,23 +252,8 @@ pub fn formeln_falten(frei: bool, ereignisse: &[Event]) -> Option<Vec<Event>> {
                 i += n;
                 continue;
             }
-            let zeilen: Vec<Value> = formeln
-                .iter()
-                .map(|m| {
-                    let z: Map<String, Value> = ["formel", "herkunft", "marke"]
-                        .iter()
-                        .filter_map(|k| Some((k.to_string(), m.get(*k)?.clone())))
-                        .collect();
-                    Value::Object(z)
-                })
-                .collect();
-            let mut kachel = formeln[0].clone();
-            for k in ["formel", "herkunft", "marke"] {
-                kachel.remove(k);
-            }
-            kachel.insert("zeilen".into(), zeilen.into());
             let mut e = start.clone();
-            e.insert("element".into(), kachel.into());
+            e.insert("element".into(), zu_zeilen_kachel(formeln).into());
             aus.push(e);
             geaendert = true;
             i = j;

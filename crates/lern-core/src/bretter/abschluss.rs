@@ -576,6 +576,82 @@ pub fn aufraeumen(vault: &Vault, brett: &str, jetzt: DateTime<FixedOffset>) -> R
     aufraeumen_mit_handschrift(vault, brett, &[], &[], jetzt)
 }
 
+fn objekt(v: Value) -> Event {
+    match v {
+        Value::Object(m) => m,
+        _ => unreachable!("events are built as objects"),
+    }
+}
+
+/// Validates one recognized handwriting note and builds its typeset `text`/`formel` tile.
+fn notiz_als_kachel(
+    notiz: &ErkannteNotiz,
+    eigene_striche: &BTreeMap<&str, &Map<String, Value>>,
+    schon: &BTreeSet<String>,
+    extra_gesetzt: &BTreeSet<String>,
+) -> Option<(Id, Event, [f64; 2], Vec<Id>)> {
+    if notiz.striche.is_empty()
+        || !notiz.striche.iter().all(|id| {
+            eigene_striche.contains_key(id.as_str())
+                && !schon.contains(id)
+                && !extra_gesetzt.contains(id)
+        })
+    {
+        return None;
+    }
+    let strich_ids = notiz
+        .striche
+        .iter()
+        .map(|id| id.parse::<Id>())
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .ok()?;
+    let (art_name, inhalt) = match notiz.art {
+        GesetzteArt::Formel => ("formel", handschrift::richte_formel(&notiz.inhalt)?),
+        GesetzteArt::Text => ("text", handschrift::richte_text(&notiz.inhalt)?),
+    };
+    let kisten: Vec<Kiste> = notiz
+        .striche
+        .iter()
+        .map(|id| rahmen(eigene_striche[id.as_str()]))
+        .collect();
+    let [x, y, ..] = umfasst(&kisten)?;
+    let kachel_id = Id::new();
+    let el = objekt(json!({
+        "art": art_name,
+        "id": kachel_id.to_string(),
+        "x": zahl(x),
+        "y": zahl(y),
+        art_name: inhalt,
+    }));
+    Some((kachel_id, el, [x, y], strich_ids))
+}
+
+/// Reverts board moves and removes newly laid tiles when writing `wb_aufgeraeumt` fails on disk.
+fn rolle_aufraeumen_zurueck(
+    vault: &Vault,
+    brett: &str,
+    zuege: Vec<WbZug>,
+    neu_ids: &BTreeSet<String>,
+    jetzt: DateTime<FixedOffset>,
+) {
+    let zurueck: Vec<WbZug> = zuege.into_iter().map(gegen).collect();
+    let Ok(st) = super::lesen(vault, brett) else {
+        return;
+    };
+    let mut rueck = zuege_als_ereignisse(&st, &zurueck);
+    rueck.retain(|ev| {
+        ev.get("id")
+            .and_then(Value::as_str)
+            .is_none_or(|id| !neu_ids.contains(id))
+    });
+    for id in neu_ids {
+        rueck.push(objekt(json!({"art": "brett_weg", "id": id, "wer": "ich"})));
+    }
+    if !rueck.is_empty() {
+        let _ = super::anhaengen_alle(vault, &st.id, rueck, jetzt);
+    }
+}
+
 /// Like [`aufraeumen`], additionally laying clean `text` or `formel` tiles for `erkannt`
 /// (0.7, K5d) and recording stroke IDs in `ungelesen` that were attempted without a match.
 /// The original strokes stay on the board (never deleted) and are hidden in the mind map via
@@ -601,68 +677,21 @@ pub fn aufraeumen_mit_handschrift(
 
     let mut proj = st.clone();
     let mut extra_gesetzt: BTreeSet<String> = BTreeSet::new();
-    let mut neu_kacheln: Vec<(Id, Map<String, Value>, [f64; 2])> = Vec::new();
+    let mut neu_kacheln: Vec<(Id, Event, [f64; 2])> = Vec::new();
     let mut gesetzt: Vec<WbGesetzt> = Vec::new();
-
     for notiz in erkannt {
-        if notiz.striche.is_empty() {
-            continue;
-        }
-        if !notiz.striche.iter().all(|id| {
-            eigene_striche.contains_key(id.as_str())
-                && !schon.contains(id)
-                && !extra_gesetzt.contains(id)
-        }) {
-            continue;
-        }
-        let Ok(strich_ids) = notiz
-            .striche
-            .iter()
-            .map(|id| id.parse::<Id>())
-            .collect::<std::result::Result<Vec<_>, _>>()
+        let Some((kachel_id, el, pos, strich_ids)) =
+            notiz_als_kachel(notiz, &eigene_striche, &schon, &extra_gesetzt)
         else {
             continue;
         };
-        let (art_name, feld, inhalt) = match notiz.art {
-            GesetzteArt::Formel => {
-                let Some(f) = handschrift::richte_formel(&notiz.inhalt) else {
-                    continue;
-                };
-                ("formel", "formel", f)
-            }
-            GesetzteArt::Text => {
-                let Some(t) = handschrift::richte_text(&notiz.inhalt) else {
-                    continue;
-                };
-                ("text", "text", t)
-            }
-        };
-        let kisten: Vec<Kiste> = notiz
-            .striche
-            .iter()
-            .map(|id| rahmen(eigene_striche[id.as_str()]))
-            .collect();
-        let Some([x, y, ..]) = umfasst(&kisten) else {
-            continue;
-        };
-        let kachel_id = Id::new();
-        let el = json!({
-            "art": art_name,
-            "id": kachel_id.to_string(),
-            "x": zahl(x),
-            "y": zahl(y),
-            feld: inhalt,
-        })
-        .as_object()
-        .cloned()
-        .expect("object");
         extra_gesetzt.extend(notiz.striche.iter().cloned());
         proj.elemente.push(Liegend {
             element: el.clone(),
             wer: Wer::Ich,
             schritt: None,
         });
-        neu_kacheln.push((kachel_id, el, [x, y]));
+        neu_kacheln.push((kachel_id, el, pos));
         gesetzt.push(WbGesetzt {
             striche: strich_ids,
             kachel: kachel_id,
@@ -703,18 +732,12 @@ pub fn aufraeumen_mit_handschrift(
         })
         .collect();
 
-    let mut e = json!({"art": "wb_aufgeraeumt", "brett": st.id, "aeste": zuege})
-        .as_object()
-        .cloned()
-        .expect("object");
+    let mut e = objekt(json!({"art": "wb_aufgeraeumt", "brett": st.id, "aeste": zuege}));
     if !gesetzt.is_empty() {
         e.insert("gesetzt".into(), serde_json::to_value(&gesetzt)?);
     }
     let ungelesen_ev = (!ungelesen_ids.is_empty()).then(|| {
-        json!({"art": "wb_handschrift_ungelesen", "brett": st.id, "striche": ungelesen_ids})
-            .as_object()
-            .cloned()
-            .expect("object")
+        objekt(json!({"art": "wb_handschrift_ungelesen", "brett": st.id, "striche": ungelesen_ids}))
     });
 
     if zuege.is_empty() && gesetzt.is_empty() {
@@ -742,12 +765,9 @@ pub fn aufraeumen_mit_handschrift(
         let [dx, dy] = schub_neu.get(id_s.as_str()).copied().unwrap_or([0.0, 0.0]);
         el.insert("x".into(), zahl(x + dx));
         el.insert("y".into(), zahl(y + dy));
-        ereignisse.push(
-            json!({"art": "brett_lege", "wer": "ich", "element": el})
-                .as_object()
-                .cloned()
-                .expect("object"),
-        );
+        ereignisse.push(objekt(
+            json!({"art": "brett_lege", "wer": "ich", "element": el}),
+        ));
     }
     // `st` does not contain `neu_kacheln` yet, so they are skipped here (already laid shifted),
     // while their move stays in `zuege` so „Alte Anordnung“ moves them back to their strokes.
@@ -756,28 +776,7 @@ pub fn aufraeumen_mit_handschrift(
         super::anhaengen_alle(vault, &st.id, ereignisse, jetzt)?;
     }
     if let Err(f) = protokoll::schreibe(vault, e, jetzt) {
-        // Only a failing disk gets here; without its line the board goes back where it lay
-        // and the newly laid tiles (not yet linked by `gesetzt`) are removed again.
-        let zurueck: Vec<WbZug> = zuege.into_iter().map(gegen).collect();
-        if let Ok(st) = super::lesen(vault, brett) {
-            let mut rueck = zuege_als_ereignisse(&st, &zurueck);
-            rueck.retain(|ev| {
-                ev.get("id")
-                    .and_then(Value::as_str)
-                    .is_none_or(|id| !neu_ids.contains(id))
-            });
-            for id in &neu_ids {
-                rueck.push(
-                    json!({"art": "brett_weg", "id": id, "wer": "ich"})
-                        .as_object()
-                        .cloned()
-                        .expect("object"),
-                );
-            }
-            if !rueck.is_empty() {
-                let _ = super::anhaengen_alle(vault, &st.id, rueck, jetzt);
-            }
-        }
+        rolle_aufraeumen_zurueck(vault, brett, zuege, &neu_ids, jetzt);
         return Err(f);
     }
     if let Some(u) = ungelesen_ev {
