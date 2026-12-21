@@ -1,8 +1,12 @@
+import { useEffect, useRef, useState } from "react";
+import { SymbolBild } from "../design/SymbolBild";
 import { Markdown } from "../markdown/Markdown";
+import { kopiereInZwischenablage } from "../zwischenablage";
 import "./tutor.css";
 
 // The subscription path writes each tool call as its own paragraph (`abo_motor.rs`); the API path writes none.
 const AUFRUF = /^\*Werkzeug( schreibt)?: `([A-Za-z0-9_]*)`\*$/;
+const KOPIERT_MS = 1500;
 
 /** Splits the tool-call lines off an answer, so they can stand as one small line. */
 export function trenneWerkzeuge(text: string): { text: string; werkzeuge: string[] } {
@@ -15,7 +19,48 @@ export function trenneWerkzeuge(text: string): { text: string; werkzeuge: string
   return { text: rest.join("\n").replace(/\n{3,}/g, "\n\n").trim(), werkzeuge };
 }
 
-/** A tutor answer: the text, and the tools it used as one muted line that opens to their names. */
+/** Subtle copy button for a tutor answer: icon, brief confirmation, no unhandled rejection if clipboard fails. */
+export function AntwortKopierKnopf({ text }: { text: string }) {
+  const [kopiert, setKopiert] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (timer.current !== null) clearTimeout(timer.current);
+  }, []);
+
+  async function kopiere() {
+    try {
+      await kopiereInZwischenablage(text);
+      setKopiert(true);
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        setKopiert(false);
+        timer.current = null;
+      }, KOPIERT_MS);
+    } catch {
+      // Clipboard unavailable or denied: stay quiet without unhandled rejection.
+    }
+  }
+
+  const beschriftung = kopiert ? "Kopiert" : "Antwort kopieren";
+  return (
+    <div className="tutor-antwort-aktionen">
+      <button
+        type="button"
+        className="tutor-kopieren"
+        data-kopiert={kopiert ? "ja" : undefined}
+        aria-label={beschriftung}
+        title={beschriftung}
+        onClick={() => void kopiere()}
+      >
+        <SymbolBild name={kopiert ? "haken" : "kopieren"} groesse={15} />
+        {kopiert && <span>Kopiert</span>}
+      </button>
+    </div>
+  );
+}
+
+/** A tutor answer: the text, a quiet copy button, and the tools it used as one muted line. */
 export function TutorAntwort({ text }: { text: string }) {
   const t = trenneWerkzeuge(text);
   return (
@@ -26,7 +71,12 @@ export function TutorAntwort({ text }: { text: string }) {
           <span className="mono">{t.werkzeuge.join(", ")}</span>
         </details>
       )}
-      {t.text && <Markdown text={t.text} latexKlammern />}
+      {t.text && (
+        <>
+          <Markdown text={t.text} latexKlammern />
+          <AntwortKopierKnopf text={t.text} />
+        </>
+      )}
     </>
   );
 }

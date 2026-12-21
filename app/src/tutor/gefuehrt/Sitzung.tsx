@@ -9,6 +9,7 @@ import { useNotizNavigation } from "../../layout/navigation";
 import { Denkfeld } from "../../lernen/Denkfeld";
 import { Markdown } from "../../markdown/Markdown";
 import { ModellZeile } from "../ModellZeile";
+import { AntwortKopierKnopf } from "../TutorAntwort";
 import { TutorApplet } from "../TutorPanel";
 import { DiagnoseFeedback } from "../DiagnoseFeedback";
 import { AbschlussCheck, ErwartungsHinweis } from "../AbschlussCheck";
@@ -216,6 +217,7 @@ function Nachricht({
       ) : (
         <>
           <Markdown text={n.text} latexKlammern />
+          {n.text && <AntwortKopierKnopf text={n.text} />}
           {n.seiten.length > 0 && (
             <div className="gefuehrt-seiten">
               {n.seiten.map((s) => (
