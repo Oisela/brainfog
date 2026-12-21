@@ -138,4 +138,31 @@ describe("Signalling and fields on the board (0.8.55, D2)", () => {
     await act(async () => root.unmount());
     box.remove();
   });
+
+  it("sets data-signal on the two newest tutor content elements when a 4-field board has no step or gaze", async () => {
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const stand: BrettStand = {
+      ...leer,
+      id: "AT2561",
+      elemente: [
+        { art: "kasten", id: "FA", titel: "Feld A: Gegeben & Annahmen", wer: "tutor", x: 0, y: 0, b: 48, h: 30 },
+        { art: "kasten", id: "FB", titel: "Feld B: Skizze & Wirkmodell", wer: "tutor", x: 52, y: 0, b: 48, h: 30 },
+        { art: "kasten", id: "FC", titel: "Feld C: Schritte & Gleichungen", wer: "tutor", x: 0, y: 34, b: 48, h: 30 },
+        { art: "kasten", id: "FD", titel: "Feld D: Grenzfall & Fazit", wer: "tutor", x: 52, y: 34, b: 48, h: 30 },
+        { art: "text", id: "t1", text: "Start", wer: "tutor", x: 2, y: 6 },
+        { art: "text", id: "t2", text: "Ansatz", wer: "tutor", x: 2, y: 12 },
+        { art: "text", id: "t3", text: "Fazit", wer: "tutor", x: 54, y: 40 },
+        { art: "text", id: "m1", text: "Eigene Notiz", wer: "ich", x: 54, y: 46 },
+      ],
+    };
+    const an = (id: string) => box.querySelector<HTMLElement>(`.brett-el[data-id="${id}"]`)!.dataset.signal;
+    await act(async () => root.render(<BrettFlaeche stand={stand} />));
+    for (const id of ["FA", "FB", "FC", "FD", "t1", "m1"]) expect(an(id), id).toBeUndefined();
+    expect(an("t2")).toBe("aktiv");
+    expect(an("t3")).toBe("aktiv");
+    await act(async () => root.unmount());
+    box.remove();
+  });
 });
