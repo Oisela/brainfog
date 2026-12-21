@@ -1,5 +1,14 @@
-import { describe, expect, it } from "vitest";
-import { FORMEL_CACHE_MAX, formelCache, renderFormel, renderMarkdown } from "./render";
+import katex from "katex";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  FORMEL_CACHE_MAX,
+  formelCache,
+  formelFehler,
+  formelFehlerCache,
+  makrosHash,
+  renderFormel,
+  renderMarkdown,
+} from "./render";
 
 const FEHLER = "katex-error";
 
@@ -215,25 +224,130 @@ describe("Dollarzeichen und offene Formeln", () => {
 });
 
 describe("Formel-Cache", () => {
-  it("returns identical output and renders a formula only once", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
     formelCache.clear();
+    formelFehlerCache.clear();
+  });
+
+  it("returns identical output and calls katex.renderToString only once on cache hit", () => {
+    formelCache.clear();
+    const spy = vi.spyOn(katex, "renderToString");
     const a = renderMarkdown("$x^{17}$ und $x^{17}$");
     expect(formelCache.size).toBe(1);
+    expect(spy).toHaveBeenCalledTimes(1);
     expect(renderMarkdown("$x^{17}$ und $x^{17}$")).toBe(a);
     expect(formelCache.size).toBe(1);
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps inline and display versions apart", () => {
+  it("keeps inline and display versions apart and caches both", () => {
     formelCache.clear();
-    renderMarkdown("$x^{18}$ und $$x^{18}$$");
+    const spy = vi.spyOn(katex, "renderToString");
+    const inline = renderFormel("x^{18}", false);
+    const display = renderFormel("x^{18}", true);
+    expect(inline).not.toContain("katex-display");
+    expect(display).toContain("katex-display");
     expect(formelCache.size).toBe(2);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(renderFormel("x^{18}", false)).toBe(inline);
+    expect(renderFormel("x^{18}", true)).toBe(display);
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 
-  it("stays below its limit", () => {
+  it("evicts the least recently used entry and keeps entries refreshed on hit", () => {
     formelCache.clear();
-    const viele = Array.from({ length: FORMEL_CACHE_MAX + 20 }, (_, i) => `$a_{${i}}$`).join(" ");
-    renderMarkdown(viele);
+    const spy = vi.spyOn(katex, "renderToString").mockImplementation((tex) => `<span class="katex">${tex}</span>`);
+    for (let i = 0; i < FORMEL_CACHE_MAX; i++) {
+      renderFormel(`a_{${i}}`, false);
+    }
     expect(formelCache.size).toBe(FORMEL_CACHE_MAX);
+    expect(spy).toHaveBeenCalledTimes(FORMEL_CACHE_MAX);
+
+    // Hit on the oldest entry refreshes it; a_{1} becomes the LRU entry.
+    renderFormel("a_{0}", false);
+    expect(spy).toHaveBeenCalledTimes(FORMEL_CACHE_MAX);
+
+    // Inserting one more evicts a_{1}, not a_{0}.
+    renderFormel("a_{extra}", false);
+    expect(formelCache.size).toBe(FORMEL_CACHE_MAX);
+    expect(spy).toHaveBeenCalledTimes(FORMEL_CACHE_MAX + 1);
+
+    // a_{0} is still cached, while a_{1} must be rendered again.
+    renderFormel("a_{0}", false);
+    expect(spy).toHaveBeenCalledTimes(FORMEL_CACHE_MAX + 1);
+    renderFormel("a_{1}", false);
+    expect(spy).toHaveBeenCalledTimes(FORMEL_CACHE_MAX + 2);
+  });
+
+  it("separates cache entries by macro hash regardless of key order and without mutating input", () => {
+    formelCache.clear();
+    const spy = vi.spyOn(katex, "renderToString");
+    const m1 = { "\\foo": "x", "\\bar": "y" };
+    const m1Reordered = { "\\bar": "y", "\\foo": "x" };
+    const m2 = { "\\foo": "z", "\\bar": "y" };
+
+    expect(makrosHash(m1)).toBe(makrosHash(m1Reordered));
+    expect(makrosHash(m1)).not.toBe(makrosHash(m2));
+    expect(makrosHash({})).toBe("");
+
+    const out1 = renderFormel("\\foo + \\bar", false, "keins", m1);
+    const out1Again = renderFormel("\\foo + \\bar", false, "keins", m1Reordered);
+    const out2 = renderFormel("\\foo + \\bar", false, "keins", m2);
+
+    expect(out1Again).toBe(out1);
+    expect(out2).not.toBe(out1);
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    // KaTeX \def inside a formula must not mutate the caller's macro object.
+    renderFormel("\\def\\lokal{42}\\lokal + \\foo", false, "keins", m1);
+    expect(m1).toEqual({ "\\foo": "x", "\\bar": "y" });
+  });
+
+  it("handles invalid or circular macro objects safely without throwing", () => {
+    formelCache.clear();
+    const zyklisch: Record<string, unknown> = { "\\foo": "x" };
+    zyklisch.self = zyklisch;
+    expect(() => makrosHash(null as unknown as Record<string, unknown>)).not.toThrow();
+    expect(() => makrosHash(zyklisch)).not.toThrow();
+    const html = renderFormel("\\foo", false, "keins", zyklisch);
+    expect(html).toContain('class="katex"');
+    expect(html).not.toContain(FEHLER);
+  });
+
+  it("keeps trust: false for keins and escapes error fallbacks safely", () => {
+    formelCache.clear();
+    const spy = vi.spyOn(katex, "renderToString");
+    const untrusted = renderFormel("\\htmlClass{neu}{x}", false, "keins", { "\\x": "\\htmlClass{neu}{#1}" });
+    expect(untrusted).not.toMatch(/class="[^"]*\bneu\b/);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][1]?.trust).toBe(false);
+
+    spy.mockImplementationOnce(() => {
+      throw new Error("macro expansion limit");
+    });
+    const fallback = renderFormel("<script>alert(1)</script>", false, "keins");
+    expect(fallback).toBe('<span class="katex-error">&lt;script&gt;alert(1)&lt;/script&gt;</span>');
+    expect(fallback).not.toContain("<script>");
+    // Second call returns the cached safe fallback without invoking KaTeX again.
+    expect(renderFormel("<script>alert(1)</script>", false, "keins")).toBe(fallback);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("caches formelFehler for both valid (null) and invalid formulas", () => {
+    formelFehlerCache.clear();
+    const spy = vi.spyOn(katex, "renderToString");
+    expect(formelFehler("x^2 + 1", false)).toBeNull();
+    expect(formelFehler("x^2 + 1", false)).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    expect(formelFehler("x^2 + 1", true)).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    const err = formelFehler("\\frac{1}{", false);
+    expect(err).not.toBeNull();
+    expect(formelFehler("\\frac{1}{", false)).toBe(err);
+    expect(spy).toHaveBeenCalledTimes(3);
   });
 });
 

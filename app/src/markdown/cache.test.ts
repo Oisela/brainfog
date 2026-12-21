@@ -22,4 +22,14 @@ describe("LruCache", () => {
     expect(c.size).toBe(1);
     expect(c.get("a")).toBe("2");
   });
+
+  it("caches null values and refreshes them on hit", () => {
+    const c = new LruCache<string | null>(2);
+    c.set("ok", null);
+    c.set("err", "parse error");
+    expect(c.get("ok")).toBeNull();
+    c.set("other", "x");
+    expect(c.get("ok")).toBeNull();
+    expect(c.get("err")).toBeUndefined();
+  });
 });

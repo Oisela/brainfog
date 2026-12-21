@@ -28,18 +28,52 @@ function esc(s: string): string {
  * the model gets `keins` (nothing trusted), a board line `marken` (only its term marks `t-…`).
  * `\href`, `\url`, `\htmlStyle`, `\htmlId`, `\htmlData` and `\includegraphics` stay off.
  */
-export function renderFormel(quelle: string, anzeige: boolean, vertrauen: Vertrauen = "neu"): string {
-  // Switching views re-renders the same lesson; KaTeX is the slow part, so remember it.
-  const schluessel = vertrauen + (anzeige ? "D" : "I") + quelle;
+export function renderFormel(
+  quelle: string,
+  anzeige: boolean,
+  vertrauen: Vertrauen = "neu",
+  makros?: Record<string, unknown>,
+): string {
+  // Switching views, pan/zoom and chat streaming re-render the same formulas; KaTeX is the slow part.
+  const extra = bereinigeMakros(makros);
+  const schluessel = `${vertrauen}\0${anzeige ? "D" : "I"}\0${makrosHash(extra)}\0${quelle}`;
   const bekannt = formelCache.get(schluessel);
   if (bekannt !== undefined) return bekannt;
-  const html = renderFormelNeu(quelle, anzeige, vertrauen);
+  const html = renderFormelNeu(quelle, anzeige, vertrauen, extra);
   formelCache.set(schluessel, html);
   return html;
 }
 
 export const FORMEL_CACHE_MAX = 2000;
 export const formelCache = new LruCache<string>(FORMEL_CACHE_MAX);
+export const formelFehlerCache = new LruCache<string | null>(FORMEL_CACHE_MAX);
+
+/** Keeps only valid KaTeX macro entries (string or expander function) without mutating the caller's object. */
+function bereinigeMakros(makros: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!makros || typeof makros !== "object" || Array.isArray(makros)) return undefined;
+  const aus: Record<string, unknown> = {};
+  let hat = false;
+  for (const k of Object.keys(makros)) {
+    const v = makros[k];
+    if (typeof v === "string" || typeof v === "function") {
+      aus[k] = v;
+      hat = true;
+    }
+  }
+  return hat ? aus : undefined;
+}
+
+/** Deterministic cache key part for custom KaTeX macros; safe on invalid or circular objects. */
+export function makrosHash(makros?: Record<string, unknown>): string {
+  const sauber = bereinigeMakros(makros);
+  if (!sauber) return "";
+  const eintraege: [string, string][] = [];
+  for (const k of Object.keys(sauber).sort()) {
+    const v = sauber[k];
+    eintraege.push([k, typeof v === "string" ? "s:" + v : "f:" + String(v)]);
+  }
+  return JSON.stringify(eintraege);
+}
 
 // Term marks of a board line (`\htmlClass{t-<name>}`, docs/format/bretter.md), and nothing else.
 const MARKE = /^t-[a-z0-9-]+$/;
@@ -52,7 +86,12 @@ const TRAUT: Record<Vertrauen, (klasse: string) => boolean> = {
   umformung: (k) => MARKE.test(k) || ["f-weg", "f-neu", "f-sel", "f-del", "f-caret"].includes(k),
 };
 
-function katexOptionen(anzeige: boolean, werfen: boolean, vertrauen: Vertrauen = "neu"): KatexOptions {
+function katexOptionen(
+  anzeige: boolean,
+  werfen: boolean,
+  vertrauen: Vertrauen = "neu",
+  extraMakros?: Record<string, unknown>,
+): KatexOptions {
   return {
     displayMode: anzeige,
     throwOnError: werfen,
@@ -60,8 +99,8 @@ function katexOptionen(anzeige: boolean, werfen: boolean, vertrauen: Vertrauen =
     // not KaTeX's default red.
     errorColor: "var(--muted)",
     strict: "ignore",
-    trust: (ctx) => ctx.command === "\\htmlClass" && TRAUT[vertrauen](ctx.class),
-    macros: { ...MAKROS, ...(TRAUT[vertrauen]("neu") ? {} : { "\\neu": "{#1}" }) },
+    trust: vertrauen === "keins" ? false : (ctx) => ctx.command === "\\htmlClass" && TRAUT[vertrauen](ctx.class),
+    macros: { ...MAKROS, ...extraMakros, ...(TRAUT[vertrauen]("neu") ? {} : { "\\neu": "{#1}" }) },
     output: "htmlAndMathml",
   };
 }
@@ -70,13 +109,19 @@ function katexOptionen(anzeige: boolean, werfen: boolean, vertrauen: Vertrauen =
  * What KaTeX says is wrong with a formula, `null` if nothing. The rendered formula only shows
  * its source in muted color; the editor names the error while the formula is being typed.
  */
-export function formelFehler(quelle: string, anzeige: boolean): string | null {
+export function formelFehler(quelle: string, anzeige: boolean, makros?: Record<string, unknown>): string | null {
+  const extra = bereinigeMakros(makros);
+  const schluessel = `${anzeige ? "D" : "I"}\0${makrosHash(extra)}\0${quelle}`;
+  const bekannt = formelFehlerCache.get(schluessel);
+  if (bekannt !== undefined) return bekannt;
+  let ergebnis: string | null = null;
   try {
-    katex.renderToString(quelle, katexOptionen(anzeige, true));
-    return null;
+    katex.renderToString(quelle, katexOptionen(anzeige, true, "neu", extra));
   } catch (e) {
-    return e instanceof Error ? e.message : String(e);
+    ergebnis = e instanceof Error ? e.message : String(e);
   }
+  formelFehlerCache.set(schluessel, ergebnis);
+  return ergebnis;
 }
 
 /**
@@ -137,9 +182,17 @@ export function bereinigeHtmlClass(quelle: string, vertrauen: Vertrauen): string
   return aus;
 }
 
-function renderFormelNeu(quelle: string, anzeige: boolean, vertrauen: Vertrauen): string {
+function renderFormelNeu(
+  quelle: string,
+  anzeige: boolean,
+  vertrauen: Vertrauen,
+  extraMakros?: Record<string, unknown>,
+): string {
   try {
-    return katex.renderToString(bereinigeHtmlClass(vergleiche(quelle), vertrauen), katexOptionen(anzeige, false, vertrauen));
+    return katex.renderToString(
+      bereinigeHtmlClass(vergleiche(quelle), vertrauen),
+      katexOptionen(anzeige, false, vertrauen, extraMakros),
+    );
   } catch {
     // throwOnError:false covers parse errors; this catches the rest (e.g. too many
     // macro expansions) so a bad formula never takes the view down.
