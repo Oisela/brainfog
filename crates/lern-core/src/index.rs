@@ -37,6 +37,14 @@ const MIN_CANDIDATES: usize = 50;
 const MIN_TRIGRAM_SHARE: f64 = 0.5;
 /// Cap for `limit`; also keeps `limit * 5` far away from overflow and from SQLite's i64.
 const MAX_LIMIT: usize = 1000;
+/// Maximum directory depth walked during vault scanning (guards against pathological nesting).
+const MAX_SCAN_DEPTH: usize = 32;
+/// Maximum number of indexable files collected in a single scan.
+const MAX_SCAN_FILES: usize = 50_000;
+/// Skip files larger than this (4 MiB) before reading them into memory.
+const MAX_INDEX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+/// Prefix size inspected for NUL bytes to detect binary files disguised with a text extension.
+const BINARY_PROBE_BYTES: usize = 8 * 1024;
 /// How long a connection waits for another process holding the write lock.
 const BUSY_TIMEOUT: Duration = if cfg!(test) {
     Duration::from_millis(200)
@@ -227,7 +235,7 @@ impl Index {
         } else if !is_indexable(&rel) {
             Ok(())
         } else {
-            let Some(st) = stat(&abs) else {
+            let Some(st) = stat_from_meta(&meta) else {
                 return self.remove_path(path);
             };
             match read_doc(&self.root, &rel, &st) {
@@ -288,27 +296,23 @@ impl Index {
              LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![fts, candidates as i64, path], |r| {
+            let pfad: String = r.get(0)?;
+            let id: Option<String> = r.get(1)?;
+            let typ: Option<String> = r.get(2)?;
+            let titel: String = r.get(3)?;
             let text: String = r.get(4)?;
             let folded_titel: String = r.get(5)?;
             let folded_text: String = r.get(6)?;
-            let hit = Hit {
-                pfad: r.get(0)?,
-                id: r.get(1)?,
-                typ: r.get(2)?,
-                titel: r.get(3)?,
-                ausschnitt: excerpt(&text, &needles),
-                rang: r.get(7)?,
-            };
-            let plain_titel = fold_plain(&hit.titel);
-            let plain_text = fold_plain(&text);
+            let rang: f64 = r.get(7)?;
             // bm25 alone can rank a long note with the exact phrase below a short one with
             // most of its trigrams. An exact title hit, then an exact text hit, goes first.
             // Checked in both foldings (`ä` as `ae` and `ä` as `a`) so a query without umlauts
-            // ("Lange") ranks "Länge" in class 0/1 too.
-            let class: u8 = if folded_titel.contains(&needle) || plain_titel.contains(&needle_plain)
+            // ("Lange") ranks "Länge" in class 0/1 too; `fold_plain` runs only when needed.
+            let class: u8 = if folded_titel.contains(&needle)
+                || fold_plain(&titel).contains(&needle_plain)
             {
                 0
-            } else if folded_text.contains(&needle) || plain_text.contains(&needle_plain) {
+            } else if folded_text.contains(&needle) || fold_plain(&text).contains(&needle_plain) {
                 1
             } else {
                 2
@@ -321,8 +325,8 @@ impl Index {
             let share = if class < 2 {
                 1.0
             } else {
-                let doc_ae = pad_words(&hit.titel, &text, true);
-                let doc_plain = pad_words(&hit.titel, &text, false);
+                let doc_ae = pad_words(&titel, &text, true);
+                let doc_plain = pad_words(&titel, &text, false);
                 words
                     .iter()
                     .map(|(ae_grams, plain_grams)| {
@@ -332,13 +336,24 @@ impl Index {
                     })
                     .fold(0.0, f64::max)
             };
-            Ok((class, share, hit))
+            Ok((class, share, pfad, id, typ, titel, text, rang))
         })?;
         let mut keyed = rows.collect::<std::result::Result<Vec<_>, _>>()?;
-        keyed.retain(|(_, share, _)| *share >= MIN_TRIGRAM_SHARE);
+        keyed.retain(|(_, share, ..)| *share >= MIN_TRIGRAM_SHARE);
         // Stable sort: non-boards first, then match class; bm25 order is kept within each group.
-        keyed.sort_by_key(|(class, _, h)| (h.typ.as_deref() == Some("brett"), *class));
-        Ok(keyed.into_iter().map(|(_, _, h)| h).take(limit).collect())
+        keyed.sort_by_key(|(class, _, _, _, typ, ..)| (typ.as_deref() == Some("brett"), *class));
+        keyed.truncate(limit);
+        Ok(keyed
+            .into_iter()
+            .map(|(_, _, pfad, id, typ, titel, text, rang)| Hit {
+                pfad,
+                id,
+                typ,
+                titel,
+                ausschnitt: excerpt(&text, &needles),
+                rang,
+            })
+            .collect())
     }
 
     /// Vault-relative paths of all files carrying this ID, the authoritative one first.
@@ -380,31 +395,48 @@ impl Index {
              ORDER BY d.titel",
         )?;
         let rows = stmt.query_map(params![SNIPPET_CHARS as i64, path], |r| {
-            Ok(Hit {
-                pfad: r.get(0)?,
-                id: r.get(1)?,
-                typ: r.get(2)?,
-                titel: r.get(3)?,
-                ausschnitt: excerpt(&r.get::<_, String>(4)?, &[]),
-                rang: 0.0,
-            })
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
         })?;
         // Done in Rust because SQLite's LIKE only ignores case for ASCII, not for "Ä".
         let mut hits = Vec::new();
-        for hit in rows {
-            let hit = hit?;
-            if fold(&hit.titel).contains(&needle) {
-                hits.push(hit);
+        let mut best_count = 0usize;
+        for row in rows {
+            let (pfad, id, typ, titel, preview) = row?;
+            let folded_titel = fold(&titel);
+            if !folded_titel.contains(&needle) {
+                continue;
+            }
+            let is_brett = typ.as_deref() == Some("brett");
+            let starts = folded_titel.starts_with(&needle);
+            if !is_brett && starts {
+                best_count += 1;
+            }
+            hits.push((is_brett, !starts, pfad, id, typ, titel, preview));
+            // Rows arrive ordered by `d.titel`, so once `limit` non-board prefix hits are
+            // collected, no later row can outrank them.
+            if best_count >= limit {
+                break;
             }
         }
-        hits.sort_by_key(|h| {
-            (
-                h.typ.as_deref() == Some("brett"),
-                !fold(&h.titel).starts_with(&needle),
-            )
-        });
+        hits.sort_by_key(|(is_brett, not_starts, ..)| (*is_brett, *not_starts));
         hits.truncate(limit);
-        Ok(hits)
+        Ok(hits
+            .into_iter()
+            .map(|(_, _, pfad, id, typ, titel, preview)| Hit {
+                pfad,
+                id,
+                typ,
+                titel,
+                ausschnitt: excerpt(&preview, &[]),
+                rang: 0.0,
+            })
+            .collect())
     }
 
     /// Syncs the index with the files below `prefix` (`""` = whole vault).
@@ -710,11 +742,11 @@ fn is_markdown(rel: &str) -> bool {
             .is_some_and(|e| e.eq_ignore_ascii_case("md"))
 }
 
-/// Size and mtime of a regular file. Symlinks do not count: the scan skips them as well.
-fn stat(path: &Path) -> Option<FileStat> {
-    let meta = std::fs::symlink_metadata(path)
-        .ok()
-        .filter(|m| m.is_file())?;
+/// Size and mtime from already-fetched metadata of a regular file.
+fn stat_from_meta(meta: &std::fs::Metadata) -> Option<FileStat> {
+    if !meta.is_file() {
+        return None;
+    }
     let mtime = meta
         .modified()
         .ok()
@@ -728,9 +760,18 @@ fn stat(path: &Path) -> Option<FileStat> {
 
 /// All indexable files below `start` as (relative path with `/`, stat), sorted by path.
 fn scan(root: &Path, start: &Path) -> Result<Vec<(String, FileStat)>> {
+    scan_limited(root, start, MAX_SCAN_DEPTH, MAX_SCAN_FILES)
+}
+
+fn scan_limited(
+    root: &Path,
+    start: &Path,
+    max_depth: usize,
+    max_files: usize,
+) -> Result<Vec<(String, FileStat)>> {
     let mut out = Vec::new();
-    if start.is_dir() {
-        walk(root, start, true, &mut out)?;
+    if start.is_dir() && max_files > 0 {
+        walk(root, start, true, 0, max_depth, max_files, &mut out)?;
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
@@ -745,13 +786,27 @@ fn skippable(e: &std::io::Error) -> bool {
     )
 }
 
-fn walk(root: &Path, dir: &Path, top: bool, out: &mut Vec<(String, FileStat)>) -> Result<()> {
+fn walk(
+    root: &Path,
+    dir: &Path,
+    top: bool,
+    depth: usize,
+    max_depth: usize,
+    max_files: usize,
+    out: &mut Vec<(String, FileStat)>,
+) -> Result<()> {
+    if out.len() >= max_files {
+        return Ok(());
+    }
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if !top && skippable(&e) => return Ok(()),
         Err(e) => return Err(io(dir)(e)),
     };
     for entry in entries {
+        if out.len() >= max_files {
+            break;
+        }
         let entry = match entry {
             Ok(e) => e,
             Err(e) if skippable(&e) => continue,
@@ -765,9 +820,14 @@ fn walk(root: &Path, dir: &Path, top: bool, out: &mut Vec<(String, FileStat)>) -
         let Ok(kind) = entry.file_type() else {
             continue;
         };
+        if kind.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         if kind.is_dir() {
-            walk(root, &path, false, out)?;
+            if depth < max_depth {
+                walk(root, &path, false, depth + 1, max_depth, max_files, out)?;
+            }
         } else if kind.is_file() {
             let Ok(rel) = path.strip_prefix(root) else {
                 continue;
@@ -778,8 +838,11 @@ fn walk(root: &Path, dir: &Path, top: bool, out: &mut Vec<(String, FileStat)>) -
                 .collect::<Vec<_>>()
                 .join("/");
             if is_indexable(&rel) {
-                if let Some(st) = stat(&path) {
-                    out.push((rel, st));
+                // `DirEntry::metadata` does not follow symlinks and avoids a second open on Windows.
+                if let Some(st) = entry.metadata().ok().and_then(|m| stat_from_meta(&m)) {
+                    if st.size >= 0 && (st.size as u64) <= MAX_INDEX_FILE_BYTES {
+                        out.push((rel, st));
+                    }
                 }
             }
         }
@@ -787,10 +850,43 @@ fn walk(root: &Path, dir: &Path, top: bool, out: &mut Vec<(String, FileStat)>) -
     Ok(())
 }
 
-/// Reads one file for the index. Unreadable files are skipped (`None`) instead of failing
-/// the whole run; a file can vanish between scan and read.
+/// Reads up to `max_bytes` of a text file, skipping oversized files before opening and
+/// aborting after the first `BINARY_PROBE_BYTES` if a NUL byte indicates binary content.
+fn read_text_bytes(path: &Path, expected_size: i64, max_bytes: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+
+    if expected_size < 0 || (expected_size as u64) > max_bytes {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    // Guard against files that grew past the cap between stat and open.
+    if file.metadata().ok().is_some_and(|m| m.len() > max_bytes) {
+        return None;
+    }
+    let mut limited = file.take(max_bytes.saturating_add(1));
+    let probe_cap = BINARY_PROBE_BYTES.min(max_bytes as usize);
+    let mut bytes = Vec::with_capacity((expected_size as usize).min(probe_cap));
+    limited
+        .by_ref()
+        .take(probe_cap as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    if bytes.len() == probe_cap {
+        limited.read_to_end(&mut bytes).ok()?;
+    }
+    if (bytes.len() as u64) > max_bytes {
+        return None;
+    }
+    Some(bytes)
+}
+
+/// Reads one file for the index. Unreadable, binary or oversized files are skipped (`None`)
+/// instead of failing the whole run; a file can vanish between scan and read.
 fn read_doc(root: &Path, rel: &str, st: &FileStat) -> Option<Doc> {
-    let bytes = std::fs::read(root.join(rel)).ok()?;
+    let bytes = read_text_bytes(&root.join(rel), st.size, MAX_INDEX_FILE_BYTES)?;
     // Lossy: one stray byte in a hand-edited file must not hide the file from search.
     let raw = String::from_utf8_lossy(&bytes);
     if crate::pdftext::ist_textdatei(rel) {
@@ -864,54 +960,90 @@ fn first_heading(body: &str) -> Option<String> {
 /// Lowercase, `ä`/`ö`/`ü` as `ae`/`oe`/`ue`, `ß` as `ss`, other accents dropped. Index and
 /// query both go through this, so "Schroedinger" and "Schrödinger" are the same word.
 fn fold(s: &str) -> String {
-    fold_mapped(s, true).0.into_iter().collect()
+    let mut out = String::with_capacity(s.len());
+    fold_str_into(s, true, &mut out);
+    out
 }
 
 /// Like [`fold`], but `ä`/`ö`/`ü` become `a`/`o`/`u` so queries typed without umlauts ("Lange")
 /// match words with umlauts ("Länge").
 fn fold_plain(s: &str) -> String {
-    fold_mapped(s, false).0.into_iter().collect()
+    let mut out = String::with_capacity(s.len());
+    fold_str_into(s, false, &mut out);
+    out
+}
+
+trait FoldSink {
+    fn push_char(&mut self, c: char);
+    fn last_is_aou(&self) -> bool;
+}
+
+impl FoldSink for Vec<char> {
+    fn push_char(&mut self, c: char) {
+        self.push(c);
+    }
+    fn last_is_aou(&self) -> bool {
+        matches!(self.last(), Some('a' | 'o' | 'u'))
+    }
+}
+
+impl FoldSink for String {
+    fn push_char(&mut self, c: char) {
+        self.push(c);
+    }
+    fn last_is_aou(&self) -> bool {
+        matches!(self.as_bytes().last(), Some(b'a' | b'o' | b'u'))
+    }
+}
+
+fn fold_str_into(s: &str, umlaut_e: bool, out: &mut String) {
+    for c in s.chars() {
+        fold_char(c, umlaut_e, out);
+    }
 }
 
 /// Appends the folded form of one character (possibly several characters long).
 /// With `umlaut_e`, `ä`/`ö`/`ü` (and NFD `a`/`o`/`u` + U+0308) become `ae`/`oe`/`ue`;
 /// without it they become `a`/`o`/`u` so queries without umlauts match short words too.
-fn fold_char(c: char, umlaut_e: bool, out: &mut Vec<char>) {
+fn fold_char(c: char, umlaut_e: bool, out: &mut impl FoldSink) {
     for c in c.to_lowercase() {
         match c {
             'ä' => {
-                out.push('a');
+                out.push_char('a');
                 if umlaut_e {
-                    out.push('e');
+                    out.push_char('e');
                 }
             }
             'ö' => {
-                out.push('o');
+                out.push_char('o');
                 if umlaut_e {
-                    out.push('e');
+                    out.push_char('e');
                 }
             }
             'ü' => {
-                out.push('u');
+                out.push_char('u');
                 if umlaut_e {
-                    out.push('e');
+                    out.push_char('e');
                 }
             }
-            'ß' => out.extend(['s', 's']),
+            'ß' => {
+                out.push_char('s');
+                out.push_char('s');
+            }
             '\u{0308}' => {
-                if umlaut_e && matches!(out.last(), Some('a' | 'o' | 'u')) {
-                    out.push('e');
+                if umlaut_e && out.last_is_aou() {
+                    out.push_char('e');
                 }
             }
             '\u{0300}'..='\u{036f}' => {}
-            'à' | 'á' | 'â' | 'ã' | 'å' => out.push('a'),
-            'ò' | 'ó' | 'ô' | 'õ' => out.push('o'),
-            'ù' | 'ú' | 'û' => out.push('u'),
-            'è' | 'é' | 'ê' | 'ë' => out.push('e'),
-            'ì' | 'í' | 'î' | 'ï' => out.push('i'),
-            'ç' => out.push('c'),
-            'ñ' => out.push('n'),
-            _ => out.push(c),
+            'à' | 'á' | 'â' | 'ã' | 'å' => out.push_char('a'),
+            'ò' | 'ó' | 'ô' | 'õ' => out.push_char('o'),
+            'ù' | 'ú' | 'û' => out.push_char('u'),
+            'è' | 'é' | 'ê' | 'ë' => out.push_char('e'),
+            'ì' | 'í' | 'î' | 'ï' => out.push_char('i'),
+            'ç' => out.push_char('c'),
+            'ñ' => out.push_char('n'),
+            _ => out.push_char(c),
         }
     }
 }
@@ -930,11 +1062,19 @@ fn fold_mapped(s: &str, umlaut_e: bool) -> (Vec<char>, Vec<usize>) {
 }
 
 fn fold_chars(s: &str) -> Vec<char> {
-    fold_mapped(s, true).0
+    let mut out = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        fold_char(c, true, &mut out);
+    }
+    out
 }
 
 fn fold_plain_chars(s: &str) -> Vec<char> {
-    fold_mapped(s, false).0
+    let mut out = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        fold_char(c, false, &mut out);
+    }
+    out
 }
 
 /// Letters, digits and combining marks (`U+0300..=U+036F`), so an NFD umlaut (`a` + `U+0308`)
@@ -973,11 +1113,13 @@ fn pad_words(titel: &str, text: &str, umlaut_e: bool) -> Vec<String> {
         .split(|c: char| !is_word_char(c))
         .chain(text.split(|c: char| !is_word_char(c)))
     {
-        let chars = fold_mapped(word, umlaut_e).0;
-        if !chars.is_empty() {
-            let mut padded = String::with_capacity(chars.len() + 3);
-            padded.push_str("  ");
-            padded.extend(chars);
+        if word.is_empty() {
+            continue;
+        }
+        let mut padded = String::with_capacity(word.len() + 3);
+        padded.push_str("  ");
+        fold_str_into(word, umlaut_e, &mut padded);
+        if padded.len() > 2 {
             padded.push(' ');
             if seen.insert(padded.clone()) {
                 out.push(padded);
@@ -1052,15 +1194,27 @@ fn find_chars(hay: &[char], needle: &[char]) -> Option<usize> {
 /// newlines become spaces. (FTS5's own `snippet()` counts trigram tokens, which gives
 /// excerpts of a few letters.)
 fn excerpt(text: &str, needles: &[Vec<char>]) -> String {
+    if needles.is_empty() {
+        let chars: Vec<char> = text.chars().take(SNIPPET_CHARS + 1).collect();
+        let end = SNIPPET_CHARS.min(chars.len());
+        let window: String = chars[..end].iter().collect();
+        let mut out = tidy(&window);
+        if end < chars.len() {
+            out.push('…');
+        }
+        return out;
+    }
     let chars: Vec<char> = text.chars().collect();
     let (folded, origin) = fold_mapped(text, true);
-    let (plain, plain_origin) = fold_mapped(text, false);
+    let mut plain_cache: Option<(Vec<char>, Vec<usize>)> = None;
     let at = needles
         .iter()
         .find_map(|n| {
-            find_chars(&folded, n)
-                .map(|p| origin[p])
-                .or_else(|| find_chars(&plain, n).map(|p| plain_origin[p]))
+            find_chars(&folded, n).map(|p| origin[p]).or_else(|| {
+                let (plain, plain_origin) =
+                    plain_cache.get_or_insert_with(|| fold_mapped(text, false));
+                find_chars(plain, n).map(|p| plain_origin[p])
+            })
         })
         .unwrap_or(0);
     let start = at.saturating_sub(SNIPPET_LEAD);
@@ -2192,6 +2346,158 @@ umwandeln.";
         assert_eq!(
             paths(&idx.search("Nurbrett", 5).unwrap()),
             ["bretter/spezial/brett.md"]
+        );
+    }
+
+    #[test]
+    fn synthetic_150_file_vault_limits_skips_utf8_and_ranking() {
+        let (_d, v) = vault();
+
+        // 1) Exact title hit (highest priority).
+        put(
+            &v,
+            "faecher/physik/themen/000-quantenmechanik.md",
+            &note(
+                "Quantenmechanik",
+                "Grundlagen:\u{00A0}iℏ\u{2003}∂ψ/∂t\u{2009}=\u{00A0}Ĥψ\u{2003}mit\u{00A0}∫|ψ|²\u{2009}dx = 1.",
+            ),
+        );
+        // 2) Exact text hit with multi-byte whitespace, umlauts and formula symbols deep in text.
+        let utf8_body = format!(
+            "{} Übergang:\u{00A0}∑ₙ\u{2003}∇²ψ\u{2009}≈\u{00A0}Quantenmechanik\u{2003}→\u{00A0}ℝ⊕ℂ {}",
+            "äöüß\u{00A0}∫∂ℏ\u{2003}".repeat(40),
+            "ÄÖÜ\u{2009}ψ∇\u{00A0}".repeat(40)
+        );
+        put(
+            &v,
+            "notizen/001-utf8-formeln.md",
+            &note("Wellenfunktionen und Übergänge", &utf8_body),
+        );
+        // 3) Board with exact title (must still rank behind real content).
+        put(
+            &v,
+            "bretter/002-brett/brett.md",
+            "---\nid: b-qm\ntyp: brett\nschema: 1\ntitel: Quantenmechanik\n---\n",
+        );
+        // 4) Remaining 147 valid notes across subfolders -> 150 valid Markdown files total.
+        for i in 3..150 {
+            let folder = match i % 3 {
+                0 => "notizen/serie-a",
+                1 => "notizen/serie-b",
+                _ => "faecher/physik/lektionen",
+            };
+            let title = if i < 25 {
+                format!("Quantenmechanik Kapitel {i:03}")
+            } else {
+                format!("Notiz Nummer {i:03} über Überlagerung")
+            };
+            let body = if i < 40 {
+                format!(
+                    "Abschnitt {i}: Quantenmechanik mit Formel ∫\u{00A0}ψ_{i}(x)\u{2003}dx\u{2009}→\u{00A0}ℝ."
+                )
+            } else {
+                format!("Allgemeine Übungsnotiz {i} zu Größe, Länge und Wärme (∂E/∂t ≈ 0).")
+            };
+            put(&v, &format!("{folder}/doc-{i:03}.md"), &note(&title, &body));
+        }
+
+        // Binary files: known binary extensions AND a binary file disguised as `.md`.
+        fs::write(
+            v.root().join("notizen/bild.png"),
+            b"\x89PNG\r\n\x1a\n\x00\x00",
+        )
+        .unwrap();
+        fs::write(v.root().join("notizen/archiv.zip"), b"PK\x03\x04\x00\x00").unwrap();
+        fs::write(
+            v.root().join("notizen/bin_getarnt.md"),
+            b"# Geheimwort\n\x00\x01\x02binary payload Geheimwort",
+        )
+        .unwrap();
+
+        // Oversized Markdown file (> MAX_INDEX_FILE_BYTES).
+        let mut huge = b"---\ntitel: Riesendatei\n---\nRiesendatei ".to_vec();
+        huge.resize(MAX_INDEX_FILE_BYTES as usize + 1024, b'x');
+        fs::write(v.root().join("notizen/riesig.md"), &huge).unwrap();
+
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 150);
+
+        // Skipped files never enter the index, neither via rebuild nor update_path.
+        assert!(idx.search("Geheimwort", 10).unwrap().is_empty());
+        assert!(idx.search("Riesendatei", 10).unwrap().is_empty());
+        idx.update_path(Path::new("notizen/bin_getarnt.md"))
+            .unwrap();
+        idx.update_path(Path::new("notizen/riesig.md")).unwrap();
+        assert_eq!(count(&idx), 150);
+
+        // Hit limits on both FTS trigram search and short title fallback.
+        assert!(idx.search("Quantenmechanik", 0).unwrap().is_empty());
+        let top5 = idx.search("Quantenmechanik", 5).unwrap();
+        assert_eq!(top5.len(), 5);
+        assert_eq!(top5[0].pfad, "faecher/physik/themen/000-quantenmechanik.md");
+        assert!(top5.iter().all(|h| h.typ.as_deref() != Some("brett")));
+
+        let short5 = idx.search("Qu", 5).unwrap();
+        assert_eq!(short5.len(), 5);
+        assert!(short5.iter().all(|h| h.typ.as_deref() != Some("brett")));
+
+        // UTF-8 safety: multi-byte whitespace, umlauts and math symbols in excerpts.
+        let utf8_hits = idx.search("Übergang", 5).unwrap();
+        assert_eq!(utf8_hits[0].pfad, "notizen/001-utf8-formeln.md");
+        assert!(utf8_hits[0].ausschnitt.contains("Übergang"));
+        assert!(utf8_hits[0].ausschnitt.chars().count() <= SNIPPET_CHARS + 2);
+
+        // Refresh on unchanged 150-file vault stays stable.
+        idx.refresh().unwrap();
+        assert_eq!(count(&idx), 150);
+    }
+
+    #[test]
+    fn scan_caps_depth_and_file_count() {
+        let (_d, v) = vault();
+        put(&v, "notizen/d0.md", "# Ebene 0\n");
+        put(&v, "notizen/a/d1.md", "# Ebene 1\n");
+        put(&v, "notizen/a/b/d2.md", "# Ebene 2\n");
+        put(&v, "notizen/a/b/c/d3.md", "# Ebene 3\n");
+
+        // Depth cap 2: root(0) -> notizen(1) -> a(2), so `a/b` (depth 3) is not entered.
+        let shallow = scan_limited(v.root(), v.root(), 2, 100).unwrap();
+        let shallow_paths: Vec<&str> = shallow.iter().map(|(p, _)| p.as_str()).collect();
+        assert!(shallow_paths.contains(&"notizen/d0.md"));
+        assert!(shallow_paths.contains(&"notizen/a/d1.md"));
+        assert!(!shallow_paths.contains(&"notizen/a/b/d2.md"));
+        assert!(!shallow_paths.contains(&"notizen/a/b/c/d3.md"));
+
+        // File-count cap stops collection at the limit.
+        let capped = scan_limited(v.root(), v.root(), MAX_SCAN_DEPTH, 2).unwrap();
+        assert_eq!(capped.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_loop_in_vault_does_not_hang_or_index() {
+        let (_d, v) = vault();
+        put(
+            &v,
+            "notizen/ok.md",
+            &note("Schleifenfest", "Sicherer Text."),
+        );
+        fs::create_dir_all(v.root().join("notizen/a")).unwrap();
+        fs::create_dir_all(v.root().join("notizen/b")).unwrap();
+        // Direct self-loop and mutual A <-> B directory symlink cycle.
+        std::os::unix::fs::symlink(v.root().join("notizen"), v.root().join("notizen/self_loop"))
+            .unwrap();
+        std::os::unix::fs::symlink(v.root().join("notizen/b"), v.root().join("notizen/a/to_b"))
+            .unwrap();
+        std::os::unix::fs::symlink(v.root().join("notizen/a"), v.root().join("notizen/b/to_a"))
+            .unwrap();
+
+        let mut idx = Index::open(&v).unwrap();
+        assert_eq!(idx.rebuild().unwrap(), 1);
+        idx.refresh().unwrap();
+        assert_eq!(
+            paths(&idx.search("Schleifenfest", 5).unwrap()),
+            ["notizen/ok.md"]
         );
     }
 }
