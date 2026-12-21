@@ -27,7 +27,7 @@ import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilde
 import { ladeBild, ohnePrefix } from "../feedback/screenshot";
 import { tempo } from "./tempo";
 import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
-import { feldAnalyse, signal, UEBERSETZUNGEN } from "./felder";
+import { signal } from "./felder";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen } from "./ausweichen";
 import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
@@ -1502,7 +1502,7 @@ export function BrettFlaeche({
     // `blick` is a new object each render; its id and `mit` are what count.
     [elemente, blick?.id, blickMit],
   );
-  const analyse = useMemo(() => feldAnalyse(elemente), [elemente]);
+  const analyse = stand.feld_analyse;
   const [glossarOffen, setGlossarOffen] = useState(false);
   const [feldCVerdeckt, setFeldCVerdeckt] = useState(false);
   useEffect(() => {
@@ -1510,43 +1510,62 @@ export function BrettFlaeche({
     setFeldCVerdeckt(false);
   }, [stand.id]);
   // Keyed on value (like `rahmenSchluessel`) so moving one tile does not re-render every `kasten`.
-  const uebersetzungsSchluessel = analyse.uebersetzungen.map((u) => u.begriff).join("\0");
-  const uebersetzungen = useMemo(
-    () => (uebersetzungsSchluessel ? UEBERSETZUNGEN.filter((u) => uebersetzungsSchluessel.split("\0").includes(u.begriff)) : []),
-    [uebersetzungsSchluessel],
+  const feldA = analyse?.feld_a;
+  const feldC = analyse?.feld_c;
+  const paare = (s: string) =>
+    s
+      ? s.split("\n").map((z) => {
+          const [begriff, formel] = z.split("\t");
+          return { begriff, formel };
+        })
+      : [];
+  const uebersetzungsSchluessel = (analyse?.uebersetzungen ?? []).map((u) => `${u.begriff}\t${u.formel}`).join("\n");
+  const uebersetzungen = useMemo(() => paare(uebersetzungsSchluessel), [uebersetzungsSchluessel]);
+  const glossarSchluessel = (analyse?.glossar ?? []).map((u) => `${u.begriff}\t${u.formel}`).join("\n");
+  const glossar = useMemo(() => paare(glossarSchluessel), [glossarSchluessel]);
+  const bruchstellenSchluessel = (analyse?.bruchstellen ?? []).join("\0");
+  const bruchstellen = useMemo(
+    () => new Set(bruchstellenSchluessel ? bruchstellenSchluessel.split("\0") : []),
+    [bruchstellenSchluessel],
+  );
+  const feldCTutorSchluessel = (analyse?.feld_c_tutor_ids ?? []).join("\0");
+  const feldCTutorIds = useMemo(
+    () => new Set(feldCTutorSchluessel ? feldCTutorSchluessel.split("\0") : []),
+    [feldCTutorSchluessel],
   );
   const feldSteuerung = useMemo(
     () => ({
-      feldA: analyse.feldA,
+      feldA,
       uebersetzungen,
+      glossar,
       glossarOffen,
       setGlossarOffen,
-      feldC: analyse.feldC,
+      feldC,
       feldCVerdeckt,
       setFeldCVerdeckt,
     }),
-    [analyse.feldA, uebersetzungen, glossarOffen, analyse.feldC, feldCVerdeckt],
+    [feldA, uebersetzungen, glossar, glossarOffen, feldC, feldCVerdeckt],
   );
   const verdeckt = useMemo(
-    () => (feldCVerdeckt ? analyse.feldCTutorIds : new Set<string>()),
-    [feldCVerdeckt, analyse.feldCTutorIds],
+    () => (feldCVerdeckt ? feldCTutorIds : new Set<string>()),
+    [feldCVerdeckt, feldCTutorIds],
   );
   useLayoutEffect(() => {
     const wurzel = welt.current;
-    if (!wurzel || (!aktiv.size && !analyse.bruchstellen.size && !verdeckt.size)) return;
+    if (!wurzel || (!aktiv.size && !bruchstellen.size && !verdeckt.size)) return;
     const markiere = (el: Element) => {
       if (!(el instanceof HTMLElement)) return;
       const id = el.dataset.id;
       if (!id) return;
       if (aktiv.has(id) && el.dataset.signal !== "aktiv") el.dataset.signal = "aktiv";
-      if (analyse.bruchstellen.has(id) && el.dataset.bruchstelle !== "ja") el.dataset.bruchstelle = "ja";
+      if (bruchstellen.has(id) && el.dataset.bruchstelle !== "ja") el.dataset.bruchstelle = "ja";
       if (verdeckt.has(id) && el.dataset.verdeckt !== "ja") {
         el.dataset.verdeckt = "ja";
         el.setAttribute("aria-hidden", "true");
         el.setAttribute("inert", "");
       }
     };
-    const ids = new Set([...aktiv, ...analyse.bruchstellen, ...verdeckt]);
+    const ids = new Set([...aktiv, ...bruchstellen, ...verdeckt]);
     for (const id of ids) {
       for (const el of wurzel.querySelectorAll(`.brett-el[data-id="${CSS.escape(id)}"]`)) markiere(el);
     }
@@ -1570,7 +1589,7 @@ export function BrettFlaeche({
         el.removeAttribute("inert");
       });
     };
-  }, [aktiv, analyse.bruchstellen, verdeckt]);
+  }, [aktiv, bruchstellen, verdeckt]);
   const entferne = (el: BrettLiegend) => {
     if (el.wer !== "ich") return setHinweis(NUR_EIGENES);
     setWahl(null);

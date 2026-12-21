@@ -28,12 +28,14 @@ import { RechnungKachel } from "./kacheln/Rechnung";
 import { StrichKachel } from "./kacheln/Strich";
 import { TabelleKachel } from "./kacheln/Tabelle";
 import { WebAusschnittKarte, WebKachel } from "./kacheln/Web";
-import { feldVon, UEBERSETZUNGEN, type Uebersetzung } from "./felder";
+import type { Uebersetzung } from "../../../typen/Uebersetzung";
+import { feldVon } from "./felder";
 
-/** Controls and detected hints for Feld A (translation help) and Feld C (cover switch). */
+/** Controls and core-computed hints for Feld A (translation help) and Feld C (cover switch). */
 export interface FeldSteuerung {
   feldA?: string;
   uebersetzungen: readonly Uebersetzung[];
+  glossar: readonly Uebersetzung[];
   glossarOffen: boolean;
   setGlossarOffen: (offen: boolean) => void;
   feldC?: string;
@@ -365,7 +367,7 @@ export const KARTEN: Karten = {
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
               >
-                {UEBERSETZUNGEN.map((u) => {
+                {steuerung.glossar.map((u) => {
                   const treffer = steuerung.uebersetzungen.some((t) => t.begriff === u.begriff);
                   return (
                     <li key={u.begriff} data-treffer={treffer ? "ja" : undefined}>

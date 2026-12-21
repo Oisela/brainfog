@@ -429,5 +429,19 @@ pub fn kurz(st: &BrettStand, gezeigt: &BTreeMap<String, [i32; 4]>) -> Value {
     if !st.antworten.is_empty() {
         aus["antworten"] = json!(st.antworten);
     }
+    let fa = felder::feld_analyse(&st.elemente);
+    let mut felder_json = Map::new();
+    if !fa.uebersetzungen.is_empty() {
+        felder_json.insert("uebersetzungen".into(), json!(fa.uebersetzungen));
+    }
+    if !fa.bruchstellen.is_empty() {
+        felder_json.insert("bruchstellen".into(), json!(fa.bruchstellen));
+    }
+    if !fa.feld_c_tutor_ids.is_empty() {
+        felder_json.insert("feld_c_tutor_ids".into(), json!(fa.feld_c_tutor_ids));
+    }
+    if !felder_json.is_empty() {
+        aus["felder"] = felder_json.into();
+    }
     aus
 }

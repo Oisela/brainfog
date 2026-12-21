@@ -672,6 +672,10 @@ pub struct BrettStand {
     #[serde(skip)]
     #[cfg_attr(feature = "ts", ts(skip))]
     pub mit_art: bool,
+    /// Field helper analysis for „Feld A/B/C“ (0.8.56, D2b), computed by the core.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub feld_analyse: Option<felder::FeldAnalyse>,
 }
 
 /// An answer of the learner (`brett_antwort`), graded by the core against the `frage` as it lay
@@ -1813,6 +1817,8 @@ fn stand_aus(kopf: &BrettKopf, z: Zustand, gemeldet: Vec<Gemeldet>) -> BrettStan
         .flatten()
         .filter(|v| !weg.contains(&v.von) && !weg.contains(&v.nach))
         .collect();
+    let feld_analyse = felder::feld_analyse(&elemente);
+    let feld_analyse = (!feld_analyse.ist_leer()).then_some(feld_analyse);
     BrettStand {
         id: kopf.id.clone(),
         titel: kopf.titel.clone(),
@@ -1841,6 +1847,7 @@ fn stand_aus(kopf: &BrettKopf, z: Zustand, gemeldet: Vec<Gemeldet>) -> BrettStan
         gemeldet,
         antworten,
         mit_art: false,
+        feld_analyse,
     }
 }
 
@@ -1975,6 +1982,10 @@ fn verdeckte_weg(vault: &Vault, st: &mut BrettStand) -> Result<()> {
         .retain(|l| !weg.contains(l.element["id"].as_str().unwrap_or_default()));
     st.verbindungen
         .retain(|v| !weg.contains(&v.von) && !weg.contains(&v.nach));
+    if !weg.is_empty() {
+        let fa = felder::feld_analyse(&st.elemente);
+        st.feld_analyse = (!fa.ist_leer()).then_some(fa);
+    }
     st.gemeldet.extend(weg.into_iter().map(|id| Gemeldet {
         grund: "PDF oder Ausschnitt aus einer zurückgehaltenen Prüfung, nicht gezeigt.".into(),
         id: Some(id),

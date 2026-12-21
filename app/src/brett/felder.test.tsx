@@ -66,6 +66,22 @@ describe("Signalling and fields on the board (0.8.55, D2)", () => {
         { art: "text", id: "c2", text: "Eigener Versuch", wer: "ich", schritt: 3, x: 2, y: 48 },
         { art: "text", id: "out", text: "masselos", wer: "tutor", schritt: 3, x: 120, y: 80 },
       ],
+      feld_analyse: {
+        feld_a: "FA",
+        uebersetzungen: [
+          { begriff: "reibungsfrei", formel: "$\\mu = 0$" },
+          { begriff: "löst nicht ab", formel: "$N \\ge 0$" },
+        ],
+        bruchstellen: ["b1", "b2"],
+        feld_c: "FC",
+        feld_c_tutor_ids: ["c1"],
+        glossar: [
+          { begriff: "reibungsfrei", formel: "$\\mu = 0$" },
+          { begriff: "$v_{\\max}$", formel: "$dv/dt = 0$" },
+          { begriff: "löst nicht ab", formel: "$N \\ge 0$" },
+          { begriff: "aus der Ruhe", formel: "$v_0 = 0$" },
+        ],
+      },
     };
 
     await act(async () => root.render(<BrettFlaeche stand={stand} />));
