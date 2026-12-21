@@ -58,9 +58,31 @@ describe("Signalling: das Neueste hervorheben", () => {
     expect(signal([text("a", 1), text("b", 2)], { id: "a" })).toEqual(["a"]);
   });
 
-  it("leaves the learner's own writing and boards without steps alone", () => {
-    expect(signal([text("a", undefined), text("b", undefined)])).toEqual([]);
+  it("leaves the learner's own writing alone", () => {
     expect(signal([text("a", 1), text("m", 1, "meins", "ich"), text("b", 2)])).toEqual(["b"]);
+    expect(signal([text("a", undefined), text("m", undefined, "meins", "ich"), text("b", undefined)])).toEqual(["a", "b"]);
+  });
+
+  it("highlights up to the last two tutor content elements on a 4-field board without steps or gaze", () => {
+    const kasten = (id: string, titel: string, schritt?: number): BrettLiegend =>
+      ({ art: "kasten", id, wer: "tutor", schritt, x: 0, y: 0, b: 48, h: 30, titel }) as BrettLiegend;
+    const felder = [
+      kasten("FA", "Feld A: Gegeben & Annahmen"),
+      kasten("FB", "Feld B: Skizze & Wirkmodell"),
+      kasten("FC", "Feld C: Schritte & Gleichungen"),
+      kasten("FD", "Feld D: Grenzfall & Fazit"),
+    ];
+    expect(signal(felder)).toEqual([]);
+    expect(signal([...felder, text("t1", undefined)])).toEqual(["t1"]);
+    expect(signal([...felder, text("t1", undefined), text("t2", undefined)])).toEqual(["t1", "t2"]);
+    expect(signal([...felder, text("t1", undefined), text("t2", undefined), text("t3", undefined)])).toEqual(["t2", "t3"]);
+    expect(signal([...felder, text("t1", undefined), text("t2", undefined), text("m", undefined, "meins", "ich")])).toEqual(["t1", "t2"]);
+    // Field boxes are frame, not drawing, also when they carry the same step number as one element.
+    const felderMitSchritt = felder.map((f) => ({ ...f, schritt: 1 }));
+    expect(signal([...felderMitSchritt, text("t1", 1)])).toEqual(["t1"]);
+    expect(signal([...felderMitSchritt, text("t1", undefined)])).toEqual(["t1"]);
+    // Explicit gaze still targets a field box if requested.
+    expect(signal(felder, { id: "FB" })).toEqual(["FB"]);
   });
 
   it("follows the gaze to a block tile, which has no step, and not to an old step", () => {
