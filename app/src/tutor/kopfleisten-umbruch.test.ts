@@ -44,10 +44,13 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
       `<header class="sf-kopf"><div class="sf-kopf-links"><span class="sf-kopf-titel">Lektion · Lang</span>` +
       `<nav class="sf-spalten-leiste"><button class="sf-tab">1</button><button class="sf-tab">2</button></nav></div>` +
       `<div class="sf-kopf-rechts"><button class="sf-btn">◎ Zeigen</button><button class="sf-btn">Skript S. 1</button>` +
-      `<button class="sf-btn">Übersichts-Whiteboard</button><button class="sf-icon-btn">×</button></div></header>`;
+      `<button class="sf-btn">Übersichts-Whiteboard</button>` +
+      `<div class="sf-kopf-mehr-wrap"><button class="sf-icon-btn">⋯</button></div>` +
+      `<button class="sf-icon-btn">×</button></div></header>`;
     const kopf = stil(css, html, ".sf-kopf");
     const links = stil(css, html, ".sf-kopf-links");
     const rechts = stil(css, html, ".sf-kopf-rechts");
+    const mehr = stil(css, html, ".sf-kopf-mehr-wrap");
     expect(kopf.flexWrap).toBe("wrap");
     expect(links.minWidth).toBe("0");
     expect(links.flexBasis).toBe("12rem");
@@ -56,6 +59,7 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     expect(rechts.flexShrink).toBe("1");
     expect(rechts.minWidth).toBe("0");
     expect(rechts.maxWidth).toBe("100%");
+    expect(mehr.marginLeft).toBe("auto");
   });
 
   it("clamps and truncates the paused-spot return anchor button (#2424)", () => {
