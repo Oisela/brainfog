@@ -2323,10 +2323,20 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
         .filter(von_ihm)
         .find(|e| art(e, "wb_schritt"))
         .and_then(|e| {
-            Some((
-                e.get("schritt")?.as_u64()? as usize,
-                e.get("teil").and_then(Value::as_u64).map(|t| t as usize),
-            ))
+            let s = e
+                .get("schritt")?
+                .as_u64()
+                .and_then(|v| usize::try_from(v).ok())?;
+            let schritt = schritte.get(s)?;
+            let t = match e.get("teil") {
+                None | Some(Value::Null) => None,
+                Some(v) => {
+                    let t = v.as_u64().and_then(|v| usize::try_from(v).ok())?;
+                    schritt.teile.get(t)?;
+                    Some(t)
+                }
+            };
+            Some((s, t))
         });
     let lauf = Lauf {
         plan: plan.as_str().unwrap_or_default().to_string(),

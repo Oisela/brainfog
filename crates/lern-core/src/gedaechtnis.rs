@@ -104,7 +104,14 @@ pub(crate) fn kuerzen_auf(t: &str, max: usize) -> String {
     if t.len() <= max {
         return t.to_string();
     }
-    let mut ende = max - GEKUERZT.len();
+    if max < GEKUERZT.len() {
+        let mut ende = max;
+        while !t.is_char_boundary(ende) {
+            ende -= 1;
+        }
+        return t[..ende].to_string();
+    }
+    let mut ende = max.saturating_sub(GEKUERZT.len());
     while !t.is_char_boundary(ende) {
         ende -= 1;
     }
@@ -200,5 +207,22 @@ mod tests {
         let b = block(&v, heute()).unwrap();
         assert!(b.len() <= MAX, "{}", b.len());
         assert!(b.ends_with("… (gekürzt)") && b.starts_with("Ausdrücke:\n- Ausdruck 0"));
+    }
+
+    #[test]
+    fn kuerzen_auf_handles_tiny_limits_and_utf8_boundaries_without_panicking() {
+        let text = "äöü\nZeile zwei mit mehr Text als die Grenze";
+        for max in 0..=GEKUERZT.len() + 4 {
+            let cut = kuerzen_auf(text, max);
+            assert!(
+                cut.len() <= max,
+                "max={max}, got len={} ({cut:?})",
+                cut.len()
+            );
+        }
+        assert_eq!(kuerzen_auf(text, 0), "");
+        assert_eq!(kuerzen_auf("äöü", 1), "");
+        assert_eq!(kuerzen_auf("äöü", 2), "ä");
+        assert_eq!(kuerzen_auf(text, GEKUERZT.len()), GEKUERZT);
     }
 }

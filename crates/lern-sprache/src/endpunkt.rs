@@ -156,11 +156,18 @@ pub(crate) fn bereite_merkmale(pcm: &[f32], filter: &[f32]) -> Vec<f32> {
         suppress_tokens: Vec::new(),
     };
     let mel = whisper_audio::pcm_to_mel(&konfig, &audio, filter);
+    kopiere_mel(&mel)
+}
+
+fn kopiere_mel(mel: &[f32]) -> Vec<f32> {
     let gesamt_rahmen = mel.len() / SMART_TURN_BAENDER;
+    let kopiere = gesamt_rahmen.min(SMART_TURN_RAHMEN);
     let mut out = vec![0.0f32; SMART_TURN_BAENDER * SMART_TURN_RAHMEN];
     for b in 0..SMART_TURN_BAENDER {
-        let quelle = &mel[b * gesamt_rahmen..b * gesamt_rahmen + SMART_TURN_RAHMEN];
-        out[b * SMART_TURN_RAHMEN..(b + 1) * SMART_TURN_RAHMEN].copy_from_slice(quelle);
+        let start = b * gesamt_rahmen;
+        if let Some(quelle) = mel.get(start..start + kopiere) {
+            out[b * SMART_TURN_RAHMEN..b * SMART_TURN_RAHMEN + kopiere].copy_from_slice(quelle);
+        }
     }
     out
 }
@@ -213,8 +220,15 @@ impl SileroVad {
             ])
             .map_err(rechen_fehler)?;
 
-        let (_, p) = aus[0].try_extract_tensor::<f32>().map_err(rechen_fehler)?;
-        let (_, neuer_zustand) = aus[1].try_extract_tensor::<f32>().map_err(rechen_fehler)?;
+        let mut ausgaben = aus.values();
+        let aus0 = ausgaben
+            .next()
+            .ok_or_else(|| Fehler::Erkennung("Silero-Ausgabe 0 fehlt".into()))?;
+        let aus1 = ausgaben
+            .next()
+            .ok_or_else(|| Fehler::Erkennung("Silero-Ausgabe 1 fehlt".into()))?;
+        let (_, p) = aus0.try_extract_tensor::<f32>().map_err(rechen_fehler)?;
+        let (_, neuer_zustand) = aus1.try_extract_tensor::<f32>().map_err(rechen_fehler)?;
         if neuer_zustand.len() == SILERO_ZUSTAND {
             self.zustand.copy_from_slice(neuer_zustand);
         }
@@ -265,7 +279,11 @@ impl SmartTurnModell {
                 "input_features" => Tensor::from_array(([1, SMART_TURN_BAENDER, SMART_TURN_RAHMEN], merkmale)).map_err(rechen_fehler)?,
             ])
             .map_err(rechen_fehler)?;
-        let (_, werte) = aus[0].try_extract_tensor::<f32>().map_err(rechen_fehler)?;
+        let aus0 = aus
+            .values()
+            .next()
+            .ok_or_else(|| Fehler::Erkennung("Smart-Turn-Ausgabe 0 fehlt".into()))?;
+        let (_, werte) = aus0.try_extract_tensor::<f32>().map_err(rechen_fehler)?;
         Ok(werte.first().copied().unwrap_or(0.0).clamp(0.0, 1.0))
     }
 
@@ -337,6 +355,22 @@ mod tests {
         assert!(turn.is_none());
         let still = [0.0f32; crate::live::RAHMEN];
         assert!(!vad(&still));
+    }
+
+    #[test]
+    fn kopiere_mel_handles_empty_and_short_slices_without_panicking() {
+        let leer = kopiere_mel(&[]);
+        assert_eq!(leer.len(), SMART_TURN_BAENDER * SMART_TURN_RAHMEN);
+        assert!(leer.iter().all(|&v| v == 0.0));
+
+        let kurz = kopiere_mel(&[1.0f32; SMART_TURN_BAENDER * 4]);
+        assert_eq!(kurz.len(), SMART_TURN_BAENDER * SMART_TURN_RAHMEN);
+        assert_eq!(kurz[0], 1.0);
+        assert_eq!(kurz[4], 0.0);
+
+        let filter = mel_filter_80();
+        let aus_leer = bereite_merkmale(&[], &filter);
+        assert_eq!(aus_leer.len(), SMART_TURN_BAENDER * SMART_TURN_RAHMEN);
     }
 
     /// Smoke test against real ONNX files:

@@ -5817,3 +5817,37 @@ fn canary_a_main_script_delta_reaches_uebung_prompt_without_full_pdf_text() {
         vb.auftrag
     );
 }
+
+#[test]
+fn out_of_bounds_schritt_and_teil_in_uebung_do_not_panic() {
+    let (_d, _dr, v, blatt) = vault();
+    let b = begonnen(&v, &wunsch(&blatt, false, false));
+    let brett = b.kopf.id.as_str();
+    let l = plan::lauf(&v, brett).unwrap().unwrap();
+
+    // Direct `punkt_name` bounds check for OOB step and OOB part.
+    assert_eq!(punkt_name(&l, 99, None), "Aufgabe 100");
+    assert_eq!(punkt_name(&l, 0, Some(99)), l.schritte[0].titel);
+
+    let roh = |val: Value, t: &str| {
+        let mut e = val.as_object().unwrap().clone();
+        e.insert("brett".into(), brett.into());
+        e.insert("plan".into(), l.plan.clone().into());
+        e.insert("t".into(), t.into());
+        crate::log::append(&v.path(protokoll::ORDNER), "pc", e).unwrap();
+    };
+
+    // Out-of-bounds `schritt` in `wb_teilaufgabe` returns an error instead of panicking.
+    roh(
+        json!({"art": "wb_teilaufgabe", "schritt": 99}),
+        "2026-12-06T10:01:00+01:00",
+    );
+    assert!(erklaeren_auftrag(&v, brett).is_err());
+
+    // Valid `schritt` with out-of-bounds `teil` also returns an error instead of panicking.
+    roh(
+        json!({"art": "wb_teilaufgabe", "schritt": 0, "teil": 99}),
+        "2026-12-06T10:02:00+01:00",
+    );
+    assert!(erklaeren_auftrag(&v, brett).is_err());
+}
