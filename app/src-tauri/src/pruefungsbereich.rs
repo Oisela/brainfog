@@ -356,6 +356,20 @@ pub async fn pdf_lesen(
     pdf_bytes(&state, &datei).map(tauri::ipc::Response::new)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DateiMeta {
+    pub mtime_ms: u64,
+    pub groesse: u64,
+}
+
+#[tauri::command]
+pub async fn pdf_meta(state: State<'_, AppState>, datei: String) -> Result<DateiMeta, String> {
+    let vault = aktueller_vault(&state)?;
+    let (mtime_ms, groesse) = pdf::meta(&vault, &datei).map_err(|e| pdf_fehler(&datei, e))?;
+    Ok(DateiMeta { mtime_ms, groesse })
+}
+
 /// One header of a raw request, as base64 of its UTF-8: a header takes no umlauts (`koepfe` in `app/src/api.ts`).
 pub(crate) fn kopf(koepfe: &tauri::http::HeaderMap, name: &str) -> Result<String, String> {
     koepfe

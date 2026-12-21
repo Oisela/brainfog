@@ -515,6 +515,19 @@ pub fn lies(vault: &Vault, datei: &str) -> Result<Vec<u8>> {
     std::fs::read(&path).map_err(io(&path))
 }
 
+/// File modification time (Unix ms) and byte length of a PDF found by [`finde`], for cache validation.
+pub fn meta(vault: &Vault, datei: &str) -> Result<(u64, u64)> {
+    let path = finde(vault, datei)?
+        .ok_or_else(|| Error::InvalidObject(format!("no local PDF named {datei}")))?;
+    let m = std::fs::metadata(&path).map_err(io(&path))?;
+    let mtime_ms = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64);
+    Ok((mtime_ms, m.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -909,5 +922,23 @@ mod tests {
         let (alle, _, abgeschnitten_alle) = bestand_mit_limit(&vault, 20).unwrap();
         assert!(!abgeschnitten_alle);
         assert!(alle.iter().any(|f| f.quelle == "ziel.pdf"));
+    }
+
+    #[test]
+    fn meta_returns_mtime_and_size() {
+        let (dir, vault) = fixture();
+        let ordner = dir.path().join("skripten");
+        std::fs::create_dir_all(&ordner).unwrap();
+        let pfad = ordner.join("kap1.pdf");
+        std::fs::write(&pfad, b"%PDF-1.4\n12345").unwrap();
+        ordner_hinzufuegen(&vault, &ordner).unwrap();
+
+        let (mtime1, len1) = meta(&vault, "kap1.pdf").unwrap();
+        assert!(mtime1 > 0);
+        assert_eq!(len1, 14);
+
+        std::fs::write(&pfad, b"%PDF-1.4\n1234567890").unwrap();
+        let (_mtime2, len2) = meta(&vault, "kap1.pdf").unwrap();
+        assert_eq!(len2, 19);
     }
 }

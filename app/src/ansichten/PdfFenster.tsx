@@ -2,15 +2,28 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import type { Bereich } from "../../../typen/PdfBereich";
 import type { Markierung } from "../../../typen/PdfMarkierung";
 import type { Notiz as PdfNotiz } from "../../../typen/PdfNotiz";
-import { pdfLesen, pdfNotizBearbeiten, pdfNotizLoeschen, pdfNotizSetzen, pdfSchreiben, pdfVersion } from "../api";
+import * as apiMod from "../api";
+import { pdfLesen, pdfNotizBearbeiten, pdfNotizLoeschen, pdfNotizSetzen, pdfSchreiben, pdfVersion, type PdfDateiMeta } from "../api";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { protokolliere } from "../brett/api";
 import { meldePdf } from "../buehne/zustand";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { registriereAuswahlAktionen } from "../feedback/auswahl-aktionen";
+import { schreibeMessung } from "../layout/messung";
 import { istTextfeld } from "../layout/tastatur";
 import { notizOeffnen, offenesSchreiben } from "./notiz-offen";
+import * as pdfLadenMod from "./pdf-laden";
 import { ladePdf, type Gliederung, type PdfDokument, type PdfLink, type PdfWerkzeug } from "./pdf-laden";
+
+/** Safe lookup for optional exports so partial `vi.mock` modules in unrelated tests do not throw. */
+function optionalExport<T>(mod: object, name: string): T | undefined {
+  try {
+    const val = (mod as Record<string, unknown>)[name];
+    return typeof val === "function" ? (val as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Highlight colors configured in pdf.js's AnnotationEditorUIManager (`pdf-laden.ts`). */
 const PDF_MARKER_FARBEN = [
@@ -186,6 +199,8 @@ export function PdfFenster({
   onFehler,
   imFenster = false,
   lesen,
+  meta,
+  cacheSchluessel,
   schreiben,
   notizenLesen,
   notizSetzen,
@@ -208,6 +223,10 @@ export function PdfFenster({
   imFenster?: boolean | "links";
   /** Where the bytes come from: by default the PDF folders; the Explorer reads its own files. */
   lesen?: (datei: string) => Promise<ArrayBuffer>;
+  /** Lightweight mtime/size probe for the in-memory PDF document cache (#2579). */
+  meta?: () => Promise<PdfDateiMeta>;
+  /** Stable cache key for this PDF file (defaults to `pdf:${datei}` when using default `pdfLesen`). */
+  cacheSchluessel?: string;
   /**
    * Writes annotated PDF bytes back, made from the version `stand` (`pdfVersion`); custom `lesen`
    * without `schreiben` hides editing so nothing lands in the wrong place.
@@ -241,6 +260,9 @@ export function PdfFenster({
   arbeitsortMerken?: boolean;
 }) {
   const effektivLesen = lesen ?? pdfLesen;
+  const pdfMetaFn = optionalExport<typeof apiMod.pdfMeta>(apiMod, "pdfMeta");
+  const effektivMeta = meta ?? (lesen || !pdfMetaFn ? undefined : () => pdfMetaFn(datei));
+  const effektivCacheSchluessel = cacheSchluessel ?? (lesen ? undefined : `pdf:${datei}`);
   const effektivSchreiben = schreiben ?? (lesen ? undefined : pdfSchreiben);
   const kannSchreiben = effektivSchreiben !== undefined;
   const [dokument, setDokument] = useState<PdfDokument | null>(null);
@@ -277,6 +299,11 @@ export function PdfFenster({
   schreibenRef.current = effektivSchreiben;
   const lesenRef = useRef(effektivLesen);
   lesenRef.current = effektivLesen;
+  const metaRef = useRef(effektivMeta);
+  metaRef.current = effektivMeta;
+  const cacheSchluesselRef = useRef(effektivCacheSchluessel);
+  cacheSchluesselRef.current = effektivCacheSchluessel;
+  const messungRef = useRef<{ start: number; oeffnenMs: number; cacheHit: boolean; gemeldet: boolean } | null>(null);
   // Read when the file is written, not when it was opened: the whiteboard beside it can come later.
   const brettRef = useRef({});
   brettRef.current = { ...(cortex ? { cortex } : {}), ...(brett ? { brett } : {}) };
@@ -332,6 +359,7 @@ export function PdfFenster({
       throw e;
     }
     stand.wert = Promise.resolve(neuerStand);
+    optionalExport<typeof pdfLadenMod.pdfCacheUngueltig>(pdfLadenMod, "pdfCacheUngueltig")?.(cacheSchluesselRef.current);
     for (const { seite, werkzeug } of gespeichert.gezeichnet) {
       await protokolliere({
         art: "wb_pdf_gezeichnet",
@@ -378,6 +406,8 @@ export function PdfFenster({
     let zu: (() => void) | null = null;
     let abAenderung: (() => void) | null = null;
     let vorEntladen: (() => void) | null = null;
+    const oeffnenStart = performance.now();
+    messungRef.current = null;
     // Without a new mount (Sitzung) a new file must not keep the pictures and shapes of the old one.
     setDokument(null);
     gemalt.current.clear();
@@ -385,17 +415,41 @@ export function PdfFenster({
     setSeitenLinks({});
     setFormate({});
     setNahe(new Set());
-    effektivLesen(datei)
-      .then((daten) => {
-        // Hashed beside the opening, which need not wait; WebCrypto copies the bytes before pdf.js takes them.
-        stand.wert = pdfVersion(daten);
-        return ladePdf(daten);
-      })
-      .then((d) => {
+    const lade = async (): Promise<{ dokument: PdfDokument; cacheHit: boolean }> => {
+      const schluessel = cacheSchluesselRef.current;
+      const metaFn = metaRef.current;
+      const oeffneGecacht = optionalExport<typeof pdfLadenMod.oeffnePdfGecacht>(pdfLadenMod, "oeffnePdfGecacht");
+      if (schluessel && metaFn && oeffneGecacht) {
+        try {
+          const res = await oeffneGecacht({
+            schluessel,
+            meta: metaFn,
+            lesen: () => lesenRef.current(datei),
+            version: pdfVersion,
+          });
+          stand.wert = Promise.resolve(res.stand);
+          return { dokument: res.dokument, cacheHit: res.cacheHit };
+        } catch {
+          // Fall back to direct read so error messages and partial test mocks behave identically.
+        }
+      }
+      const daten = await lesenRef.current(datei);
+      // Hashed beside the opening, which need not wait; WebCrypto copies the bytes before pdf.js takes them.
+      stand.wert = pdfVersion(daten);
+      return { dokument: await ladePdf(daten), cacheHit: false };
+    };
+    lade()
+      .then(({ dokument: d, cacheHit }) => {
         if (!aktuell) {
           d.schliesse();
           return;
         }
+        messungRef.current = {
+          start: oeffnenStart,
+          oeffnenMs: Math.round(performance.now() - oeffnenStart),
+          cacheHit,
+          gemeldet: false,
+        };
         offen = d;
         // Registered like an open note, so closing the app waits for the write (`onCloseRequested`).
         if (schreibenRef.current) {
@@ -775,16 +829,39 @@ export function PdfFenster({
     const male = () => {
       // One after the other: a document draws one page at a time (`zeichne` cancels the running one).
       (async () => {
-        for (const s of [...nahe].sort((a, b) => a - b)) {
+        const aktuellSeite = seiteRef.current;
+        const reihenfolge = [...nahe].sort((a, b) => {
+          const da = Math.abs(a - aktuellSeite);
+          const db = Math.abs(b - aktuellSeite);
+          return da !== db ? da - db : b - a;
+        });
+        for (const s of reihenfolge) {
           const c = el.querySelector<HTMLCanvasElement>(`[data-seite="${s}"] canvas`);
           if (!c || fertig.get(s) === w) continue;
           await dokument.zeichne(s, c, w);
           if (!aktuell) return;
           fertig.set(s, w);
           setGezeichnet(s);
+          const m = messungRef.current;
+          if (m && !m.gemeldet) {
+            m.gemeldet = true;
+            const seite1Ms = Math.round(performance.now() - m.start);
+            void schreibeMessung(
+              "PDF",
+              `pdf_oeffnen_ms=${m.oeffnenMs} pdf_seite1_ms=${seite1Ms} pdf_cache_hit=${m.cacheHit}`,
+            );
+          }
           const f = c.height / c.width;
           // Only a shape other than the one assumed changes the boxes (and puts him back at his place).
           if (f > 0) setFormate((alt) => ((alt[s] ?? Object.values(alt)[0]) === f ? alt : { ...alt, [s]: f }));
+        }
+        // Pre-render immediate neighbors (n+1, n-1) offscreen into the bitmap cache for instant paging (#2579).
+        if (dokument.vorrendern) {
+          for (const nachbar of [aktuellSeite + 1, aktuellSeite - 1]) {
+            if (!aktuell) return;
+            if (nachbar < 1 || nachbar > dokument.seiten || fertig.get(nachbar) === w) continue;
+            await dokument.vorrendern(nachbar, w);
+          }
         }
       })().catch((e) => aktuell && fehlerMelden.current(String(e)));
     };
@@ -793,6 +870,7 @@ export function PdfFenster({
     return () => {
       aktuell = false;
       if (uhr !== undefined) window.clearTimeout(uhr);
+      dokument.abbrechen?.();
     };
   }, [dokument, nahe, w]);
 
