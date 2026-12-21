@@ -1406,7 +1406,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 57);
+        assert_eq!(waehle(&["frei"])[0].version, 58);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1436,6 +1436,8 @@ mod tests {
         assert!(WHITEBOARD.contains("Ein Merksatz nur, wenn es etwas zum Merken gibt"));
         assert!(!WHITEBOARD.contains("ist ein Merksatz"));
         assert!(WHITEBOARD.contains("Diktat sichtbar falsch verstanden"));
+        assert!(WHITEBOARD.contains("Verweis"));
+        assert!(WHITEBOARD.contains("Schau auf Feld B"));
     }
 
     #[test]

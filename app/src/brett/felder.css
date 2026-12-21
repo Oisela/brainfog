@@ -15,3 +15,183 @@
 .brett-kasten[data-feld] .brett-kasten-titel {
   color: var(--accent);
 }
+.brett-kasten[data-feld="A"] .brett-kasten-titel {
+  max-width: calc(100% - 140px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brett-kasten[data-feld="C"] .brett-kasten-titel {
+  max-width: calc(100% - 148px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Feld A: everyday → physics translation help (0.8.56, D2b). */
+.brett-feld-knopf {
+  position: absolute;
+  top: var(--s2);
+  right: var(--s3);
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  pointer-events: auto;
+}
+.brett-feld-knopf:hover {
+  background: var(--faint);
+}
+.brett-feld-uebersetzung {
+  position: absolute;
+  left: var(--s3);
+  right: var(--s3);
+  bottom: var(--s2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+  pointer-events: auto;
+}
+.brett-uebersetzungs-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s1);
+  padding: var(--s-fein) var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+}
+.brett-feld-glossar {
+  position: absolute;
+  top: var(--s12);
+  left: var(--s3);
+  right: var(--s3);
+  z-index: var(--z-leiste);
+  max-height: calc(100% - var(--s12) - var(--s2));
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  list-style: none;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  box-shadow: var(--schatten-menue);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  pointer-events: auto;
+}
+.brett-feld-glossar li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-width: 0;
+  padding: var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.brett-feld-glossar li:last-child {
+  border-bottom: none;
+}
+.brett-feld-glossar li[data-treffer="ja"] {
+  font-weight: 600;
+  color: var(--accent);
+}
+.brett-feld-treffer {
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+/* Feld B: high-contrast breaking-point marker for analogy mapping (Anker ↔ Ziel).
+   Color never stands alone: explicit „× Bruchstelle“ label and thicker left border (DESIGN.md D18). */
+.brett-el[data-bruchstelle="ja"]:not(.brett-pfeil, .brett-pfad) {
+  border: 1px solid var(--bad);
+  border-left: 4px solid var(--bad);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bad) 10%, var(--sheet));
+  color: var(--ink);
+}
+.brett-text[data-bruchstelle="ja"]:not(.brett-gerahmt) {
+  padding: var(--s6) var(--s3) var(--s2);
+}
+.brett-el[data-bruchstelle="ja"]:not(.brett-pfeil, .brett-pfad)::before {
+  content: "× Bruchstelle";
+  position: absolute;
+  left: var(--s2);
+  top: var(--s1);
+  color: var(--bad);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  line-height: var(--lh-xs);
+  white-space: nowrap;
+}
+.brett-kasten[data-bruchstelle="ja"]::before {
+  left: auto;
+  right: var(--s3);
+  top: var(--s2);
+}
+.brett-pfeil[data-bruchstelle="ja"] {
+  color: var(--bad);
+}
+.brett-pfeil[data-bruchstelle="ja"] .brett-pfeil-text {
+  padding: 0 var(--s1);
+  border: 1px solid var(--bad);
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--bad) 10%, var(--sheet));
+  color: var(--bad);
+  font-weight: 600;
+}
+.brett-pfeil[data-bruchstelle="ja"] .brett-pfeil-text::before {
+  content: "× ";
+}
+
+/* Feld C: Benjamin-Franklin cover switch for temporary self-reconstruction. */
+.brett-feld-aktion {
+  position: absolute;
+  top: var(--s1);
+  right: var(--s3);
+  pointer-events: auto;
+  font-size: var(--t-xs);
+}
+.brett-feld-status {
+  position: absolute;
+  left: var(--s3);
+  right: var(--s3);
+  bottom: var(--s2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--s1) var(--s2);
+  border: 1px dashed var(--rule-stark);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+}
+.brett-el[data-verdeckt="ja"] {
+  visibility: hidden;
+  user-select: none;
+}
+.brett-el[data-verdeckt="ja"]:not(.brett-pfeil)::after {
+  content: "Verdeckt";
+  position: absolute;
+  inset: 0;
+  visibility: visible;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+}

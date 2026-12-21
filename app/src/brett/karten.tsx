@@ -1,4 +1,4 @@
-import { createContext, Fragment, lazy, memo, Suspense, useContext, type ComponentType, type CSSProperties, type ReactNode } from "react";
+import { createContext, Fragment, lazy, memo, Suspense, useContext, useId, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { formelTeile, type Vertrauen } from "../markdown/render";
 import { gesetzt, innen } from "./formel/umformung";
 import { FormelNavigation } from "./formel/FormelNavigation";
@@ -8,6 +8,7 @@ import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { Farbe } from "../../../typen/Farbe";
 import { gefuellt, Steckplatz } from "../design/steckplatz";
+import { Schalter } from "../design/Schalter";
 import { wegStationen, ZUSAMMENFASSUNG } from "./abschluss";
 import { EINHEIT, huelle, skizzeVon, spitze, umSkizze, zeichnungVon, type Kiste } from "./geometrie";
 export { skizzeVon, zeichnungVon };
@@ -27,7 +28,19 @@ import { RechnungKachel } from "./kacheln/Rechnung";
 import { StrichKachel } from "./kacheln/Strich";
 import { TabelleKachel } from "./kacheln/Tabelle";
 import { WebAusschnittKarte, WebKachel } from "./kacheln/Web";
-import { feldVon } from "./felder";
+import { feldVon, UEBERSETZUNGEN, type Uebersetzung } from "./felder";
+
+/** Controls and detected hints for Feld A (translation help) and Feld C (cover switch). */
+export interface FeldSteuerung {
+  feldA?: string;
+  uebersetzungen: readonly Uebersetzung[];
+  glossarOffen: boolean;
+  setGlossarOffen: (offen: boolean) => void;
+  feldC?: string;
+  feldCVerdeckt: boolean;
+  setFeldCVerdeckt: (verdeckt: boolean) => void;
+}
+export const FeldKontext = createContext<FeldSteuerung | null>(null);
 
 // The card table: one row per element art. A new art is one row here plus one component; an art
 // missing here (from a newer version) comes in `fremde` and is only counted on the board.
@@ -300,20 +313,95 @@ export const KARTEN: Karten = {
       </div>
     );
   },
-  kasten: ({ el }) => (
-    <div
-      className="brett-el brett-kasten"
-      data-id={el.id}
-      data-feld={feldVon(el.titel)}
-      style={lage(el, { width: px(el.b), height: px(el.h), borderColor: farbe(el.farbe) })}
-    >
-      {el.titel && (
-        <span className="brett-kasten-titel">
-          <Text text={el.titel} />
-        </span>
-      )}
-    </div>
-  ),
+  kasten: ({ el }) => {
+    const feld = feldVon(el.titel);
+    const steuerung = useContext(FeldKontext);
+    const glossarId = useId();
+    const istFeldA = feld === "A" && steuerung?.feldA === el.id;
+    const istFeldC = feld === "C" && steuerung?.feldC === el.id;
+    return (
+      <div
+        className="brett-el brett-kasten"
+        data-id={el.id}
+        data-feld={feld}
+        style={lage(el, { width: px(el.b), height: px(el.h), borderColor: farbe(el.farbe) })}
+      >
+        {el.titel && (
+          <span className="brett-kasten-titel">
+            <Text text={el.titel} />
+          </span>
+        )}
+        {istFeldA && (
+          <>
+            <button
+              type="button"
+              className="brett-feld-knopf"
+              aria-expanded={steuerung.glossarOffen}
+              aria-controls={glossarId}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                steuerung.setGlossarOffen(!steuerung.glossarOffen);
+              }}
+            >
+              Übersetzung
+            </button>
+            {steuerung.uebersetzungen.length > 0 && (
+              <div className="brett-feld-uebersetzung" data-feld-hilfe="A" aria-label="Übersetzungshilfe">
+                {steuerung.uebersetzungen.map((u) => (
+                  <span key={u.begriff} className="brett-uebersetzungs-chip">
+                    <span>{u.begriff.includes("$") ? <Text text={u.begriff} /> : u.begriff} →</span>
+                    <Text text={u.formel} />
+                  </span>
+                ))}
+              </div>
+            )}
+            {steuerung.glossarOffen && (
+              <ul
+                id={glossarId}
+                className="brett-feld-glossar"
+                role="region"
+                aria-label="Übersetzungshilfe Normalsprache zu Physiksprache"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {UEBERSETZUNGEN.map((u) => {
+                  const treffer = steuerung.uebersetzungen.some((t) => t.begriff === u.begriff);
+                  return (
+                    <li key={u.begriff} data-treffer={treffer ? "ja" : undefined}>
+                      <span>
+                        {u.begriff.includes("$") ? <Text text={u.begriff} /> : u.begriff}
+                        {treffer && <span className="brett-feld-treffer"> (erkannt)</span>}
+                      </span>
+                      <Text text={u.formel} />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
+        )}
+        {istFeldC && (
+          <>
+            <div
+              className="brett-feld-aktion"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Schalter an={steuerung.feldCVerdeckt} onWechsel={steuerung.setFeldCVerdeckt}>
+                Zudecken
+              </Schalter>
+            </div>
+            {steuerung.feldCVerdeckt && (
+              <p className="brett-feld-status" role="status">
+                Herleitung verdeckt — erst selbst rekonstruieren, dann aufdecken.
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    );
+  },
   pfeil: ({ el }) => {
     const rand = 12;
     const x0 = Math.min(el.von[0], el.nach[0]), y0 = Math.min(el.von[1], el.nach[1]);
