@@ -260,10 +260,8 @@ fn hat_dateiendung(kern: &str) -> bool {
     };
     !stamm.is_empty()
         && (1..=5).contains(&ext.len())
-        && ext
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        && ext.bytes().any(|b| b.is_ascii_lowercase())
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        && ext.bytes().any(|b| b.is_ascii_alphabetic())
 }
 
 fn ist_neue_adresse_oder_pfad(kern: &str) -> bool {
@@ -1201,7 +1199,7 @@ mod tests {
             r#"Siehe C:\Users\Max Mustermann\Google Drive\a.pdf, "C:\Users\Max Mustermann\ordner mit leerzeichen\Mein Skript.pdf" und /home/Max Mustermann/Google Drive/physik.md offen (v = 20 m/s)."#
                 .into();
         eingabe.antwort.text =
-            r#"Öffne /Users/Anna Maria/Meine Dateien/blatt.pdf oder ~/Google Drive/c.pdf und file:///home/Max Mustermann/Google Drive/d.pdf. Danach pfad=C:\Users\Max Mustermann\Google Drive\e.pdf."#
+            r#"Öffne /Users/Anna Maria/Meine Dateien/blatt.pdf, C:\Users\Max Mustermann\Google Drive\Mein Skript.PDF. Oder ~/Google Drive/c.MD und file:///home/Max Mustermann/Google Drive/d.pdf. Danach pfad=C:\Users\Max Mustermann\Google Drive\e.pdf."#
                 .into();
         eingabe.antwort.tool_aufrufe = vec![ToolAufruf {
             name: "zeige_pdf".into(),
@@ -1221,12 +1219,13 @@ mod tests {
             "Google Drive",
             "ordner mit leerzeichen",
             "Mein Skript",
+            "Skript.PDF",
             "Meine Dateien",
             "Mein Fach",
             "a.pdf",
             "physik.md",
             "blatt.pdf",
-            "c.pdf",
+            "c.MD",
             "d.pdf",
             "e.pdf",
             "skript.pdf",

@@ -407,7 +407,10 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       try {
         const jetzt = await bildP;
         const anhang = await baueAnhang(entwurf.art, bildWunsch, jetzt, entwurf.markierungen);
-        if (entwurf.istExtern) anhang.extern = true;
+        if (entwurf.istExtern) {
+          anhang.extern = true;
+          anhang.markierungen = anhang.markierungen.map(({ zitat: _zitat, beschriftung: _beschriftung, ...m }) => m);
+        }
         if (entwurf.anhaenge.length > 0) anhang.anhaenge = entwurf.anhaenge.map((a) => ohnePrefix(a.dataUrl));
         const mitBilddaten = !!anhang.screenshot || !!anhang.anhaenge?.some(Boolean);
         if (!kannFeedbackSenden(entwurf.text, entwurf.markierungen, false, mitBilddaten)) {
@@ -705,7 +708,13 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
         </div>
         {teilenErlaubt && (
           <div className="feedback-sperrt" data-testid="feedback-extern-schalter">
-            <Schalter an={istExtern} onWechsel={setIstExtern}>
+            <Schalter
+              an={istExtern}
+              onWechsel={(an) => {
+                setIstExtern(an);
+                if (an) setMitBild(false);
+              }}
+            >
               Öffentlich auf GitHub teilen
             </Schalter>
           </div>

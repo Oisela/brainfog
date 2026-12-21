@@ -795,7 +795,16 @@ describe("dialog and round button", () => {
     merkeTutorNachricht("Private Tutor-Antwort");
     merkeSpur("Klick: #privat");
     setzeKontext({ ansicht: "tutor", lektion: "geheime-lektion", schritt: "s1", stufe: "2", letzte_eingabe: "Geheimtext" });
-    await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
+    await act(async () => void fordereFeedbackAn({
+      markierung: {
+        ziel: "#privat",
+        beschriftung: "Private Notiz",
+        zitat: "Geheimer Text aus der Notiz",
+        rahmen: { x: 1, y: 2, b: 3, h: 4 },
+      },
+    }));
+    const bildBox = document.querySelector<HTMLInputElement>(".feedback-bild input")!;
+    expect(bildBox.checked).toBe(true);
     const externSchalter = document.querySelector<HTMLButtonElement>('[data-testid="feedback-extern-schalter"] [role="switch"]')!;
     expect(externSchalter).not.toBeNull();
     expect(externSchalter.getAttribute("aria-checked")).toBe("false");
@@ -803,6 +812,7 @@ describe("dialog and round button", () => {
 
     await act(async () => externSchalter.click());
     expect(externSchalter.getAttribute("aria-checked")).toBe("true");
+    expect(bildBox.checked).toBe(false);
     const hinweis = document.querySelector('[data-testid="feedback-oeffentlich-hinweis"]')!;
     expect(hinweis).not.toBeNull();
     expect(hinweis.textContent).toContain("öffentlich auf GitHub");
@@ -818,7 +828,12 @@ describe("dialog and round button", () => {
     await act(async () => knopf("Senden").click());
     await bisAufruf(1);
     const [gesendeterText, , gesendeterOrt, gesendeterAnhang] = vi.mocked(feedbackSenden).mock.calls[0];
+    expect(aufnahme).not.toHaveBeenCalled();
     expect(gesendeterAnhang?.extern).toBe(true);
+    expect(gesendeterAnhang?.screenshot).toBeUndefined();
+    expect(gesendeterAnhang?.markierungen).toEqual([
+      { nr: 1, text: "", ziel: "#privat", rahmen: { x: 1, y: 2, b: 3, h: 4 } },
+    ]);
     expect(gesendeterText).toBe("Oeffentliche Meldung");
     for (const privat of ["## Kontext", "## Konsolenfehler", "## Debug", "Ich:", "Meine private Tutor-Frage", "Private Tutor-Antwort", "#privat", "vault.md"]) {
       expect(gesendeterText).not.toContain(privat);
