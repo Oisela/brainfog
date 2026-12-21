@@ -22,8 +22,8 @@ use crate::tutor_frei::{
     Zweck,
 };
 use crate::tutor_lektion::{
-    bis_frist, lauf_tutor, nimm_vorbereitung_mit, uebernimm_chat, vorbereitungs_chat, Lauf,
-    LektionVorbereitet, VORBEREITEN_FRIST,
+    bis_frist, lauf_tutor, nimm_vorbereitung_mit, uebernimm_chat, vorbereiten_worker,
+    vorbereitungs_chat, Lauf, LektionVorbereitet, VORBEREITEN_FRIST,
 };
 use crate::{aktueller_vault, AppState};
 
@@ -244,7 +244,12 @@ async fn uebung_vorbereiten(
         aktion: Some("Blatt lesen".into()),
         ..TutorStueck::default()
     });
-    let v = uebung::vorbereiten(vault, &wunsch).map_err(|e| e.to_string())?;
+    let vault_w = vault.clone();
+    let wunsch_w = wunsch.clone();
+    let v = vorbereiten_worker("uebung-vorbereiten", move || {
+        uebung::vorbereiten(&vault_w, &wunsch_w).map_err(|e| e.to_string())
+    })
+    .await?;
     for g in &v.gelesen {
         lauf.gelesen(vault, g);
         let _ = kanal.send(TutorStueck {
@@ -253,6 +258,10 @@ async fn uebung_vorbereiten(
         });
     }
     lauf.planen(vault, v.plan.as_deref());
+    let _ = kanal.send(TutorStueck {
+        aktion: Some("Aufgaben planen".into()),
+        ..TutorStueck::default()
+    });
     // Preparing draws nothing: no board in sight for this turn.
     kontext.brett = None;
     // UE3: when „Erst Theorie“ is chosen, the tutor builds theory explanation tiles (`erklaer_bauen`)
