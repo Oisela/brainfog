@@ -447,7 +447,8 @@ textarea.brett-eigen {
   overflow: visible;
 }
 .brett-strich path,
-.brett-spur polyline {
+.brett-spur polyline,
+.brett-spur path {
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
@@ -618,6 +619,34 @@ textarea.brett-eigen {
 .brett-steuerung button.brett-coach-schalter[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
   color: var(--accent);
+}
+.brett-stift-leiste {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+.brett-stift-leiste button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-size: var(--t-s);
+  border-radius: var(--r-sm);
+}
+.brett-stift-leiste button.brett-nur-stift[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.brett-symbol-vorwaerts {
+  display: inline-flex;
+  transform: scaleX(-1);
 }
 
 /* #580: far out (`fern`, fern.ts) or out of view (`data-weg`) a tile is a light box. Its content is

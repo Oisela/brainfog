@@ -23,7 +23,7 @@ export async function leereBrett(api: BrettApi, id: string, beiMerke?: () => voi
     const ids = new Set(weg.map((e) => e.id));
     const zurueck = leeren({ ...stand, elemente: weg, verbindungen: stand.verbindungen.filter((v) => ids.has(v.von) || ids.has(v.nach)) }, neueId);
     if (zurueck) {
-      werkzeug.merke(id, zurueck.gegenteil);
+      werkzeug.merke(id, zurueck.gegenteil, zurueck.ereignisse);
       beiMerke?.();
     }
   }

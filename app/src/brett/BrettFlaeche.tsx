@@ -37,6 +37,23 @@ import { explorerApi } from "../explorer/api";
 import { oeffneInDateien } from "../explorer/oeffnen";
 import type { Datei } from "../../../typen/Datei";
 import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, faerbe, gegenteil, gegenteilAlle, gezeigteStelle, strich, textNeu, verbindungsPfad, verbindungsText, werkzeug, type StrichTon } from "./werkzeug";
+import {
+  abonniereHandballen,
+  coalescedEvents,
+  extractWorldPoints,
+  handballenStand,
+  hasVariablePressure,
+  hitTestStrokes,
+  isStylusEraser,
+  meldeStiftErkannt,
+  setzeNurStift,
+  shouldIgnoreDrawingPointer,
+  smoothPressureSegments,
+  smoothSvgPath,
+  strokeBoardWidth,
+  verlaufKuerzel,
+  type StiftPunkt,
+} from "./stift";
 import { vorlesungAufnahme } from "../vorlesung/aufnahme";
 import { spieleStelle, type Lauf, type SpielerBauer } from "../vorlesung/stelle";
 import { BRETT_GELEERT } from "./leeren";
@@ -68,7 +85,7 @@ const NUR_EIGENES = "Das hat der Tutor gelegt. Radieren kannst du, was du selbst
 
 /** What he draws right now, in world pixels: a pen stroke, the circle of "Zeigen", the line of "Verbinden". */
 // `vonSeite`: the point of the start tile the arrow was drawn from (VA2), kept in the log as `von_seite`.
-type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [number, number][]; von?: string; vonSeite?: Seite; ziel?: string; rand?: boolean; fertig?: boolean; ton?: StrichTon };
+type Spur = { art: "stift" | "zeigen" | "verbinden"; zeiger: number; punkte: [number, number][]; stiftPunkte?: StiftPunkt[]; zeigerArt?: string; von?: string; vonSeite?: Seite; ziel?: string; rand?: boolean; fertig?: boolean; ton?: StrichTon };
 const echterSpieler: SpielerBauer = (url) => new Audio(url);
 /** Tap tolerance around a time-linked stroke in world pixels (matches `.brett-strich-griff`). */
 const TON_TAP_RADIUS_PX = 14;
@@ -809,6 +826,9 @@ export function BrettFlaeche({
   }, [entwurf]);
   // The tile he clicked (0.8.9, A1): only the view's, nothing of it is in a file.
   const gewaehlt = useSyncExternalStore(werkzeug.abonniere, werkzeug.wahl);
+  const undoTiefe = useSyncExternalStore(werkzeug.abonniere, () => werkzeug.tiefe(stand.id));
+  const redoTiefe = useSyncExternalStore(werkzeug.abonniere, () => werkzeug.redoTiefe(stand.id));
+  const handballen = useSyncExternalStore(abonniereHandballen, handballenStand, handballenStand);
   const [wahl, setWahl] = useState<string | null>(null);
   // More tiles chosen with Shift and a click, for "Gruppe erstellen" around them (point 36).
   const [mehr, setMehr] = useState<string[]>([]);
@@ -929,13 +949,21 @@ export function BrettFlaeche({
     setSpur(s);
   };
   // His finished strokes, until each comes back as an element: the next stroke must not wipe the one before (audit finding 5).
-  const [fertige, setFertige] = useState<{ id: string; punkte: [number, number][] }[]>([]);
+  const [fertige, setFertige] = useState<{ id: string; punkte: [number, number][]; stiftPunkte?: StiftPunkt[]; zeigerArt?: string }[]>([]);
   const verblasst = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(verblasst.current), []);
   // What he already erased, until the new state comes: rubbing over it writes once.
   const radiert = useRef(new Set<string>());
+  // Active stylus tail/side-button temporary erase gesture and toolbar eraser sweep.
+  const tempRadierer = useRef<{ zeiger: number; letzterPunkt: [number, number] } | null>(null);
+  const radierZug = useRef<{ zeiger: number; letzterPunkt: [number, number] } | null>(null);
   useEffect(() => {
     setVersatz(null);
+    for (const id of radiert.current) {
+      if (!stand.elemente.some((e) => e.id === id) && !stand.verbindungen.some((v) => v.id === id)) {
+        radiert.current.delete(id);
+      }
+    }
     setFertige((f) => {
       const offen = f.filter((x) => !stand.elemente.some((e) => e.id === x.id));
       return offen.length === f.length ? f : offen;
@@ -989,7 +1017,7 @@ export function BrettFlaeche({
         if (gelegt && !drin) {
           setWartend((w) => w.filter((e) => e.id !== gelegt.id));
         }
-        werkzeug.merke(brettId, zurueck);
+        werkzeug.merke(brettId, zurueck, [ev]);
         danach?.();
       },
       (f) => {
@@ -1017,9 +1045,9 @@ export function BrettFlaeche({
         durch.push(ev);
       }
     })().then(
-      () => werkzeug.merke(stand.id, gegenteilAlle(durch, stand, neueId)),
+      () => werkzeug.merke(stand.id, gegenteilAlle(durch, stand, neueId), durch),
       (f) => {
-        if (durch.length) werkzeug.merke(stand.id, gegenteilAlle(durch, stand, neueId));
+        if (durch.length) werkzeug.merke(stand.id, gegenteilAlle(durch, stand, neueId), durch);
         setVersatz(null);
         setFehler(String(f));
       },
@@ -1103,17 +1131,37 @@ export function BrettFlaeche({
     : e.target as Element;
 
   // The eraser takes what he laid himself; what the tutor laid stays his (and would come back as his own).
-  const radiere = (e: PointerEvent, sagen = false) => {
+  // Own strokes are additionally hit-tested geometrically along the swept eraser path so fast sweeps erase whole strokes cleanly.
+  const radiere = (e: PointerEvent, sagen = false, vonWelt?: [number, number], bisWelt?: [number, number]) => {
     const t = unter(e);
     const id = t?.closest("[data-verbindung]")?.getAttribute("data-verbindung") ?? t?.closest("[data-id]")?.getAttribute("data-id");
     const ding = verbindungen.find((v) => v.id === id) ?? elemente.find((x) => x.id === id);
-    if (!ding || radiert.current.has(ding.id)) return;
-    if (ding.wer !== "ich") {
-      if (sagen) setHinweis(NUR_EIGENES);
-      return;
+    if (ding && !radiert.current.has(ding.id)) {
+      if (ding.wer !== "ich") {
+        if (sagen) setHinweis(NUR_EIGENES);
+      } else {
+        radiert.current.add(ding.id);
+        schreibe({ art: "brett_weg", wer: "ich", id: ding.id }, () => radiert.current.delete(ding.id));
+      }
     }
-    radiert.current.add(ding.id);
-    schreibe({ art: "brett_weg", wer: "ich", id: ding.id }, () => radiert.current.delete(ding.id));
+    const von = vonWelt ?? inWelt(e.clientX, e.clientY);
+    const bis = bisWelt ?? von;
+    const eigeneStriche = elemente.filter(
+      (x): x is Extract<BrettLiegend, { art: "strich" }> => x.art === "strich" && x.wer === "ich" && !radiert.current.has(x.id),
+    );
+    if (eigeneStriche.length > 0) {
+      const toleranzBrett = Math.max(10 / kamRef.current.k, 6) / EINHEIT;
+      const getroffen = hitTestStrokes(
+        [von[0] / EINHEIT, von[1] / EINHEIT],
+        [bis[0] / EINHEIT, bis[1] / EINHEIT],
+        eigeneStriche,
+        toleranzBrett,
+      );
+      for (const s of getroffen) {
+        radiert.current.add(s.id);
+        schreibe({ art: "brett_weg", wer: "ich", id: s.id }, () => radiert.current.delete(s.id));
+      }
+    }
   };
 
   // "Zeigen": the topmost tile under the middle of his circle, and the place on it, from what the tile drew.
@@ -1187,6 +1235,7 @@ export function BrettFlaeche({
     }
   }
   const runter = (e: PointerEvent) => {
+    if (e.pointerType === "pen") meldeStiftErkannt();
     // Middle mouse button pans the surface and never triggers Linux primary-selection paste (0.7, Z5-A).
     if (e.button === 1) {
       e.preventDefault();
@@ -1194,8 +1243,20 @@ export function BrettFlaeche({
       zeiger.current.set(e.pointerId, [e.clientX, e.clientY]);
       return;
     }
+    // Windows Ink stylus tail eraser (button 5 / buttons & 32) or pen side button (buttons & 2) erases temporarily without changing the selected tool.
+    if (aendern && isStylusEraser(e)) {
+      if (e.pointerType === "pen" || e.button === 5 || ((e.buttons ?? 0) & 32) !== 0) meldeStiftErkannt();
+      e.preventDefault();
+      fangeZeiger(raum.current, e.pointerId);
+      const p = inWelt(e.clientX, e.clientY);
+      tempRadierer.current = { zeiger: e.pointerId, letzterPunkt: p };
+      radiere(e, true, p, p);
+      return;
+    }
     // Text and formula are laid by the click; a drag before it must not move the plane under it.
     if (e.button !== 0 || wz === "text" || wz === "formel") return;
+    // Palm rejection: ignore touch drawing/erasing once a pen was seen or "Nur Stift" is toggled on.
+    if ((wz === "stift" || wz === "radierer") && shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) return;
     const getroffen = e.target as Element;
     // Its scrollbar belongs to that line, not to the board.
     if (getroffen.closest(".lb-zu-breit")) return;
@@ -1232,7 +1293,12 @@ export function BrettFlaeche({
     const reihe = (e.target as Element).closest<HTMLElement>(".brett-rz[data-zeile]");
     const kachel = reihe?.closest<HTMLElement>(".brett-rechnung")?.dataset.id;
     tipp.current = tippe && reihe && kachel ? { zeiger: e.pointerId, x: e.clientX, y: e.clientY, kachel, zeile: Number(reihe.dataset.zeile) } : null;
-    if (wz === "radierer") return radiere(e, true);
+    if (wz === "radierer") {
+      fangeZeiger(raum.current, e.pointerId);
+      const p = inWelt(e.clientX, e.clientY);
+      radierZug.current = { zeiger: e.pointerId, letzterPunkt: p };
+      return radiere(e, true, p, p);
+    }
     const ziel = (e.target as Element).closest<HTMLElement>("[data-id]");
     // Keep a double click on a note, whiteboard, or image tile targeted at its tile, even while the pointer is captured.
     const fang = wz === "schieben" && ziel?.matches(".brett-notiz, .brett-whiteboard, .brett-bild") ? ziel : raum.current;
@@ -1246,13 +1312,18 @@ export function BrettFlaeche({
       // A second finger does not start a second stroke.
       if (spurJetzt.current && !spurJetzt.current.fertig) return;
       clearTimeout(verblasst.current);
+      if (wz === "stift") {
+        const stiftPunkte = extractWorldPoints(e.nativeEvent ?? e, inWelt);
+        const punkte: [number, number][] = stiftPunkte.map((pt) => [pt.x, pt.y]);
+        const aufn = vorlesungAufnahme.zustand().stand;
+        const ton =
+          aufn && !aufn.pausiert && !aufn.abgebrochen
+            ? { tonspur_id: aufn.id, audio_ms: aufn.audio_ms }
+            : undefined;
+        return male({ art: "stift", zeiger: e.pointerId, punkte, stiftPunkte, zeigerArt: e.pointerType, von: ziel?.dataset.id, ton });
+      }
       const p = inWelt(e.clientX, e.clientY);
-      const aufn = vorlesungAufnahme.zustand().stand;
-      const ton =
-        wz === "stift" && aufn && !aufn.pausiert && !aufn.abgebrochen
-          ? { tonspur_id: aufn.id, audio_ms: aufn.audio_ms }
-          : undefined;
-      return male({ art: wz, zeiger: e.pointerId, punkte: wz === "verbinden" ? [p, p] : [p], von: ziel?.dataset.id, ton });
+      return male({ art: wz, zeiger: e.pointerId, punkte: wz === "verbinden" ? [p, p] : [p], von: ziel?.dataset.id });
     }
     // Shift and a drag on the empty plane pulls a rectangle instead of moving the plane (BR2).
     if (wz === "schieben" && aendern && e.shiftKey && !ziel && zeiger.current.size === 0) {
@@ -1287,26 +1358,58 @@ export function BrettFlaeche({
     return einrasten(k, dx, dy, [...kisten].filter(([id]) => !mit.has(id)).map(([, k]) => k), ausrichten, 8 / sk);
   };
   // His stroke as one `strich`, shown until it lies in the state.
-  const legeStrich = (punkte: [number, number][], ton?: StrichTon) => {
+  const legeStrich = (punkte: [number, number][], ton?: StrichTon, stiftPunkte?: StiftPunkt[], zeigerArt?: string) => {
     male(null);
     const id = neueId();
-    const ev = strich(punkte, id, ton);
-    if (ev) setFertige((f) => [...f, { id, punkte }]);
+    const breite = stiftPunkte ? strokeBoardWidth(stiftPunkte, zeigerArt) : undefined;
+    const ev = strich(punkte, id, ton, breite);
+    if (ev) setFertige((f) => [...f, { id, punkte, stiftPunkte, zeigerArt }]);
     schreibe(ev, () => setFertige((f) => f.filter((x) => x.id !== id)));
   };
   const ziehen = (e: PointerEvent) => {
+    if (e.pointerType === "pen") meldeStiftErkannt();
+    const tr = tempRadierer.current;
+    if (tr?.zeiger === e.pointerId) {
+      if (!isStylusEraser(e) && !(e.buttons & 1)) {
+        tempRadierer.current = null;
+        return;
+      }
+      let prev = tr.letzterPunkt;
+      for (const sample of coalescedEvents(e.nativeEvent ?? e)) {
+        const next = inWelt(sample.clientX, sample.clientY);
+        radiere(e, false, prev, next);
+        prev = next;
+      }
+      tr.letzterPunkt = prev;
+      return;
+    }
     const s = spurJetzt.current;
     if (s && !s.fertig && s.zeiger === e.pointerId) {
       // Let go where the surface never heard it (feedback 1. 12., B5): without this the stroke drew on
       // under any tool, until the next release. It ends where it was last seen.
-      if (!(e.buttons & 1)) return s.art === "stift" ? legeStrich(s.punkte, s.ton) : male(null);
-      const p = inWelt(e.clientX, e.clientY);
+      if (!(e.buttons & 1)) return s.art === "stift" ? legeStrich(s.punkte, s.ton, s.stiftPunkte, s.zeigerArt) : male(null);
       if (s.art === "verbinden") {
+        const p = inWelt(e.clientX, e.clientY);
         // The tile under the pointer shows its four docking points (0.8.20).
         const id = unter(e)?.closest("[data-id]")?.getAttribute("data-id");
         const ziel = id && id !== s.von && kistenJetzt.has(id) ? id : undefined;
         return male({ ...s, punkte: [s.punkte[0], p], ziel });
       }
+      if (s.art === "stift") {
+        const samples = extractWorldPoints(e.nativeEvent ?? e, inWelt);
+        let geaendert = false;
+        const k = kamRef.current.k;
+        for (const pt of samples) {
+          const vor = s.punkte.at(-1)!;
+          if (Math.hypot(pt.x - vor[0], pt.y - vor[1]) * k < 1.5) continue;
+          s.punkte.push([pt.x, pt.y]);
+          s.stiftPunkte?.push(pt);
+          geaendert = true;
+        }
+        if (geaendert) return male({ ...s });
+        return;
+      }
+      const p = inWelt(e.clientX, e.clientY);
       const vor = s.punkte.at(-1)!;
       // Closer than two pixels on screen adds nothing to see.
       if (Math.hypot(p[0] - vor[0], p[1] - vor[1]) * kamRef.current.k < 2) return;
@@ -1314,7 +1417,17 @@ export function BrettFlaeche({
       return male({ ...s });
     }
     if (wz === "radierer") {
-      if (e.buttons & 1) radiere(e);
+      if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) return;
+      if (e.buttons & 1) {
+        const rz = radierZug.current;
+        let prev = rz?.zeiger === e.pointerId ? rz.letzterPunkt : inWelt(e.clientX, e.clientY);
+        for (const sample of coalescedEvents(e.nativeEvent ?? e)) {
+          const next = inWelt(sample.clientX, sample.clientY);
+          radiere(e, false, prev, next);
+          prev = next;
+        }
+        radierZug.current = { zeiger: e.pointerId, letzterPunkt: prev };
+      }
       return;
     }
     const au = auswahlRef.current;
@@ -1342,6 +1455,14 @@ export function BrettFlaeche({
     } else bewegeKam((k) => ({ ...k, x: k.x + e.clientX - alt[0], y: k.y + e.clientY - alt[1] }));
   };
   const los = (e: PointerEvent) => {
+    if (tempRadierer.current?.zeiger === e.pointerId) {
+      tempRadierer.current = null;
+      return;
+    }
+    if (radierZug.current?.zeiger === e.pointerId) {
+      radierZug.current = null;
+      return;
+    }
     const au = auswahlRef.current;
     if (au?.zeiger === e.pointerId) {
       auswahlRef.current = null;
@@ -1413,8 +1534,19 @@ export function BrettFlaeche({
         }
         return;
       }
+      if (s.art === "stift") {
+        const letzter = s.stiftPunkte?.at(-1);
+        const ende = inWelt(e.clientX, e.clientY);
+        s.punkte.push(ende);
+        // On stylus lift Windows Ink reports pressure 0; inherit the last sampled pressure to avoid a width spike.
+        const druckWert =
+          e.pointerType === "pen" && e.pressure === 0 && letzter
+            ? letzter.pressure
+            : extractWorldPoints(e.nativeEvent ?? e, inWelt).at(-1)?.pressure ?? 0.5;
+        s.stiftPunkte?.push({ x: ende[0], y: ende[1], pressure: druckWert });
+        return legeStrich(s.punkte, s.ton, s.stiftPunkte, s.zeigerArt);
+      }
       s.punkte.push(inWelt(e.clientX, e.clientY));
-      if (s.art === "stift") return legeStrich(s.punkte, s.ton);
       male({ ...s, fertig: true });
       // His circle is fleeting like the tutor's signs: it fades by itself and never lies on the board.
       verblasst.current = setTimeout(() => male(null), 2000 / tempo.wert());
@@ -1456,16 +1588,20 @@ export function BrettFlaeche({
     if (warKam && zeiger.current.size === 0) syncKam();
   };
 
-  // Ctrl+Z undoes even when focus is outside `.brett` (e.g. on a toolbar button like „Whiteboard leeren“, #1761).
+  // Ctrl+Z undoes and Ctrl+Y / Ctrl+Shift+Z redoes even when focus is outside `.brett` (e.g. on a toolbar button like „Whiteboard leeren“, #1761).
   const zurueckRef = useRef({ id: stand.id, aendern });
   zurueckRef.current = { id: stand.id, aendern };
   useEffect(() => {
     if (!aendern) return;
     const beimZurueck = (e: globalThis.KeyboardEvent) => {
-      if (e.defaultPrevented || istAltGr(e) || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "z") return;
+      if (e.defaultPrevented || istAltGr(e)) return;
+      const aktion = verlaufKuerzel(e);
+      if (!aktion) return;
       if (istTextfeld(e.target) || obersterDialog() || !raum.current?.isConnected) return;
       e.preventDefault();
-      werkzeug.zurueck(zurueckRef.current.id, zurueckRef.current.aendern!).catch((f) => setFehler(String(f)));
+      const { id, aendern: schreibeFn } = zurueckRef.current;
+      const lauf = aktion === "undo" ? werkzeug.zurueck(id, schreibeFn!) : werkzeug.vorwaerts(id, schreibeFn!);
+      lauf.catch((f) => setFehler(String(f)));
     };
     window.addEventListener("keydown", beimZurueck);
     return () => window.removeEventListener("keydown", beimZurueck);
@@ -1505,9 +1641,12 @@ export function BrettFlaeche({
       return kachel ? entferne(kachel) : loescheVerbindung();
     }
     if (istAltGr(e)) return;
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && aendern) {
+    const verlaufAktion = aendern ? verlaufKuerzel(e) : null;
+    if (verlaufAktion && aendern) {
       e.preventDefault();
-      werkzeug.zurueck(stand.id, aendern).catch((f) => setFehler(String(f)));
+      const lauf = verlaufAktion === "undo" ? werkzeug.zurueck(stand.id, aendern) : werkzeug.vorwaerts(stand.id, aendern);
+      lauf.catch((f) => setFehler(String(f)));
+      return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const schub = e.shiftKey ? 240 : 60;
@@ -1801,6 +1940,11 @@ export function BrettFlaeche({
   };
   // Right click (Teil 6): on the plane its menu, on a tile "Gruppe erstellen" around the chosen ones.
   const kontext = (e: MouseEvent) => {
+    const nativ = e.nativeEvent as unknown as { pointerType?: string };
+    if (tempRadierer.current || nativ.pointerType === "pen") {
+      e.preventDefault();
+      return;
+    }
     const ziel = e.target as Element;
     if (!aendernVon || wz !== "schieben" || ziel.closest("input, textarea, [contenteditable], .kachel-leiste")) return;
     e.preventDefault();
@@ -2130,14 +2274,24 @@ export function BrettFlaeche({
           </div>
           {fertige.map((f) => (
             <svg key={f.id} className="brett-spur stift" aria-hidden="true">
-              <polyline points={f.punkte.map((p) => p.join(",")).join(" ")} />
+              {f.stiftPunkte && hasVariablePressure(f.stiftPunkte, f.zeigerArt)
+                ? smoothPressureSegments(f.stiftPunkte, f.zeigerArt, 2).map((seg, i) => (
+                    <path key={i} d={seg.d} strokeWidth={seg.width} />
+                  ))
+                : <path d={smoothSvgPath(f.punkte)} strokeWidth={2} />}
             </svg>
           ))}
           {spur && (
             <svg className={`brett-spur ${spur.art}${spur.fertig && spur.art === "zeigen" ? " verblasst" : ""}`} aria-hidden="true">
               {spur.art === "verbinden"
                 ? <path d={verbindungsPfad(spur.punkte).d} stroke="currentColor" strokeWidth={2} fill="none" />
-                : <polyline points={spur.punkte.map((p) => p.join(",")).join(" ")} />}
+                : spur.art === "stift"
+                  ? spur.stiftPunkte && hasVariablePressure(spur.stiftPunkte, spur.zeigerArt)
+                    ? smoothPressureSegments(spur.stiftPunkte, spur.zeigerArt, 2).map((seg, i) => (
+                        <path key={i} d={seg.d} strokeWidth={seg.width} />
+                      ))
+                    : <path d={smoothSvgPath(spur.punkte)} strokeWidth={2} />
+                  : <polyline points={spur.punkte.map((p) => p.join(",")).join(" ")} />}
             </svg>
           )}
           {spur?.art === "verbinden" && spur.ziel && kistenJetzt.get(spur.ziel) && (
@@ -2362,6 +2516,45 @@ export function BrettFlaeche({
       )}
       <div className="brett-unten" ref={unten}>
         {leiste}
+        {aendern && (wz === "stift" || wz === "radierer" || handballen.nurStift || handballen.stiftErkannt || redoTiefe > 0) && (
+          <div className="brett-stift-leiste" role="toolbar" aria-label="Stift-Steuerung">
+            <button
+              type="button"
+              className="brett-nur-stift"
+              data-testid="brett-nur-stift"
+              aria-pressed={handballen.nurStift}
+              title={
+                handballen.nurStift
+                  ? "Nur Stift aktiv (Handballenerkennung): Touch-Eingaben beim Zeichnen ignorieren"
+                  : "Nur Stift (Handballenerkennung): Touch-Eingaben beim Zeichnen ignorieren"
+              }
+              onClick={() => setzeNurStift(!handballen.nurStift)}
+            >
+              <SymbolBild name="stift" />
+              <span>Nur Stift</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Rückgängig"
+              title="Rückgängig (Strg+Z)"
+              disabled={undoTiefe === 0}
+              onClick={() => void werkzeug.zurueck(stand.id, aendern).catch((f) => setFehler(String(f)))}
+            >
+              <SymbolBild name="zurueck" />
+            </button>
+            <button
+              type="button"
+              aria-label="Wiederherstellen"
+              title="Wiederherstellen (Strg+Y / Strg+Umschalt+Z)"
+              disabled={redoTiefe === 0}
+              onClick={() => void werkzeug.vorwaerts(stand.id, aendern).catch((f) => setFehler(String(f)))}
+            >
+              <span className="brett-symbol-vorwaerts">
+                <SymbolBild name="zurueck" />
+              </span>
+            </button>
+          </div>
+        )}
         {imKopf ? createPortal(steuerung, imKopf) : steuerung}
       </div>
     </div>
