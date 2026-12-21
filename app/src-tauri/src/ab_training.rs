@@ -8,6 +8,7 @@ use std::path::Path;
 #[cfg(feature = "abo-motor")]
 use std::sync::Arc;
 
+use lern_core::decision_router::{logge_entscheidung, Entscheidung};
 use lern_core::dialog::{datenblock, Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugDef};
 use lern_core::tutor_eval::benchmark::{
     erstelle_bericht, lade_benchmark_datei, physik_gold_faelle, speichere_benchmark_lauf,
@@ -19,8 +20,8 @@ use lern_core::verbindungen::{
 };
 use lern_core::Vault;
 use lern_ki_http::{
-    bezahlt, messe_benchmark_zug, Anbieter, Client, Gemini, GeminiKonfig, Konfig, OpenAi,
-    OpenAiKonfig, AUFWAENDE, BENCHMARK_MAX_TOKENS, OHNE_KEY,
+    bezahlt, messe_benchmark_zug, Anbieter, Client, DecisionRouter, DecisionRouterKonfig, Gemini,
+    GeminiKonfig, Konfig, OpenAi, OpenAiKonfig, AUFWAENDE, BENCHMARK_MAX_TOKENS, OHNE_KEY,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -764,6 +765,61 @@ pub async fn ab_varianten_erzeugen(
     let vault = aktueller_vault(&state)?;
     let daten = daten_ordner(&app)?;
     ab_varianten_aus(&daten, &vault, &tutor, &anfrage).await
+}
+
+/// Runs the fail-safe Decision-Model Router before the deterministic Live-Assembler (#2636).
+/// Without a Gemini API key, when disabled in settings, or on timeout/error it falls back
+/// silently to the deterministic heuristic and logs `vorlage`, `konfidenz`, `ms`, `quelle`
+/// to `.lern/app.log`.
+async fn decision_router_waehlen_aus(
+    daten: &Path,
+    vault: Option<&Vault>,
+    api_key: Option<&str>,
+    anfrage: &str,
+    basis_url: Option<&str>,
+) -> Entscheidung {
+    let aktiviert = verbindungen::lade_aus(daten)
+        .map(|alle| alle.decision_router_erlaubt())
+        .unwrap_or(true);
+    let mut konfig = DecisionRouterKonfig {
+        aktiviert,
+        ..DecisionRouterKonfig::default()
+    };
+    if let Some(url) = basis_url {
+        konfig.basis_url = url.to_string();
+    }
+    let router = DecisionRouter::mit_gemini_key(api_key, konfig);
+    let entscheidung = router.waehle(anfrage).await;
+    if let Some(v) = vault {
+        logge_entscheidung(v, &entscheidung);
+    }
+    entscheidung
+}
+
+/// Fast A2UI Decision-Model Router command invoked before the deterministic Live-Assembler (#2636).
+#[tauri::command]
+pub async fn decision_router_waehlen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    anfrage: String,
+) -> Result<Entscheidung, String> {
+    let vault = aktueller_vault(&state).ok();
+    let daten = daten_ordner(&app).ok();
+    let api_key = match daten.as_deref() {
+        Some(ordner) => match verbindungen::lade_aus(ordner) {
+            Ok(alle) if alle.decision_router_erlaubt() => match alle.google_api_verbindung() {
+                Some(v) => verbindungen::key(v, false).await.ok().flatten(),
+                None => None,
+            },
+            _ => None,
+        },
+        None => None,
+    };
+    let ordner = daten.as_deref().unwrap_or_else(|| Path::new(""));
+    Ok(
+        decision_router_waehlen_aus(ordner, vault.as_ref(), api_key.as_deref(), &anfrage, None)
+            .await,
+    )
 }
 
 /// Loads saved individual A/B preferences directly from the open Vault (`cortex/g3-ab-praeferenzen.json`).
@@ -1625,6 +1681,58 @@ mod tests {
                     _ => panic!("erwartete Abo-Client"),
                 }
             }
+        });
+    }
+
+    #[test]
+    fn decision_router_waehlen_respektiert_schalter_und_schreibt_applog() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let vault_dir = tempfile::tempdir().unwrap();
+            let vault = Vault::init(vault_dir.path()).unwrap();
+
+            // Default (no Gemini key): 0 ms heuristic fallback + telemetry line in app.log.
+            let ent = decision_router_waehlen_aus(
+                dir.path(),
+                Some(&vault),
+                None,
+                "Sammellinse Brennpunkt Strahlengang",
+                None,
+            )
+            .await;
+            assert_eq!(ent.vorlage, "strahlengang");
+            assert_eq!(
+                ent.quelle,
+                lern_core::decision_router::EntscheidungsQuelle::Heuristik
+            );
+            assert_eq!(ent.ms, 0);
+
+            let logs = lern_core::applog::letzte(&vault, 5);
+            assert_eq!(logs.len(), 1);
+            assert!(
+                logs[0].contains("Decision-Router: vorlage=strahlengang")
+                    && logs[0].contains("ms=0 quelle=heuristik"),
+                "{logs:?}"
+            );
+
+            // Switch explicitly off in verbindungen.json: stays on 0 ms heuristic even with a key.
+            let mut alle = verbindungen::lade_aus(dir.path()).unwrap();
+            alle.decision_router = Some(false);
+            alle.speichere(dir.path()).unwrap();
+            let aus = decision_router_waehlen_aus(
+                dir.path(),
+                Some(&vault),
+                Some("dummy-key"),
+                "Sammellinse Brennpunkt Strahlengang",
+                Some("http://127.0.0.1:9"),
+            )
+            .await;
+            assert_eq!(aus.vorlage, "strahlengang");
+            assert_eq!(
+                aus.quelle,
+                lern_core::decision_router::EntscheidungsQuelle::Heuristik
+            );
+            assert_eq!(aus.ms, 0);
         });
     }
 }

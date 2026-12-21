@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use lern_core::decision_router::Entscheidung;
 use lern_core::dialog::datenblock;
 use lern_core::didaktik_policy::{DidaktikState, REGIE_KOPF};
 use lern_core::gehirn::{KontextRaster, RoutingStand};
@@ -57,6 +58,8 @@ pub struct ZugKontext<'a> {
     pub seed: Option<u64>,
     pub ace_regeln: &'a [AktiveRegel],
     pub didaktik: Option<&'a DidaktikState>,
+    /// Optional pre-selected template from the fast Decision-Model Router (#2636).
+    pub vorlage_entscheidung: Option<&'a Entscheidung>,
 }
 
 /// Appends Top-3 routing, saved G2/G3 A/B choices, and pruned ACE rules to the stable `system`
@@ -69,8 +72,15 @@ pub fn baue_system(vault: &Vault, sitzung: Id, system: &str, kontext: &ZugKontex
         let seed = kontext
             .seed
             .unwrap_or_else(|| kacheln::sitzungs_seed(sitzung));
-        let nach_kacheln =
-            kacheln::system_mit_kacheln(&out, stand, kontext.kontext, baseline, seed);
+        let vorwahl = kontext.vorlage_entscheidung.map(|e| e.vorlage.as_str());
+        let nach_kacheln = kacheln::system_mit_kacheln_und_vorwahl(
+            &out,
+            stand,
+            kontext.kontext,
+            baseline,
+            seed,
+            vorwahl,
+        );
         let kachel_delta = nach_kacheln
             .chars()
             .count()
@@ -698,5 +708,115 @@ mod tests {
         std::fs::create_dir_all(&cortex).unwrap();
         std::os::unix::fs::symlink(&ziel, cortex.join("g3-ab-praeferenzen.json")).unwrap();
         assert_eq!(ab_block(&v, MAX_AB_BLOCK_ZEICHEN), None);
+    }
+
+    #[test]
+    fn decision_router_choice_prioritizes_valid_tile_respects_neutral_and_g1_guard() {
+        use lern_core::decision_router::{Entscheidung, EntscheidungsQuelle, NEUTRAL_ID};
+        use lern_core::gehirn::{verarbeite_logs, RoutingLogEintrag};
+
+        let (_d, v) = vault();
+        let kontext = KontextRaster::default();
+        let blocked_logs: Vec<RoutingLogEintrag> = (0..25)
+            .flat_map(|i| {
+                let id = format!("block-{i}");
+                [
+                    RoutingLogEintrag::Einsatz {
+                        ereignis_id: id.clone(),
+                        kachel_id: "welle-phase".into(),
+                        kontext,
+                        ab_praeferenz: Some(1.0),
+                    },
+                    RoutingLogEintrag::Wirkung {
+                        ereignis_id: id,
+                        retention_7t: Some(0.1),
+                        transfer: Some(0.1),
+                    },
+                ]
+            })
+            .collect();
+        let stand = verarbeite_logs(&blocked_logs);
+        let sitzung = Id::new();
+
+        let ohne = baue_system(
+            &v,
+            sitzung,
+            "Tutor",
+            &ZugKontext {
+                routing_stand: Some(&stand),
+                kontext,
+                seed: Some(7),
+                ..ZugKontext::default()
+            },
+        );
+
+        let neutral = Entscheidung {
+            vorlage: NEUTRAL_ID.into(),
+            konfidenz: 0.62,
+            ms: 85,
+            quelle: EntscheidungsQuelle::Decision,
+        };
+        let mit_neutral = baue_system(
+            &v,
+            sitzung,
+            "Tutor",
+            &ZugKontext {
+                routing_stand: Some(&stand),
+                kontext,
+                seed: Some(7),
+                vorlage_entscheidung: Some(&neutral),
+                ..ZugKontext::default()
+            },
+        );
+        assert_eq!(mit_neutral, ohne);
+
+        let gewaehlt = Entscheidung {
+            vorlage: "matrix-abbildung".into(),
+            konfidenz: 0.93,
+            ms: 110,
+            quelle: EntscheidungsQuelle::Decision,
+        };
+        let mit_wahl = baue_system(
+            &v,
+            sitzung,
+            "Tutor",
+            &ZugKontext {
+                routing_stand: Some(&stand),
+                kontext,
+                seed: Some(7),
+                vorlage_entscheidung: Some(&gewaehlt),
+                ..ZugKontext::default()
+            },
+        );
+        let erste_zeile = mit_wahl
+            .lines()
+            .find(|z| z.starts_with("- `"))
+            .unwrap_or_default();
+        assert!(
+            erste_zeile.starts_with("- `matrix-abbildung`"),
+            "{mit_wahl}"
+        );
+        assert_eq!(mit_wahl.matches("\n- `").count(), 3);
+
+        // G1-blocked tile must never be promoted even if suggested by the decision router.
+        let blockiert = Entscheidung {
+            vorlage: "welle-phase".into(),
+            konfidenz: 0.99,
+            ms: 90,
+            quelle: EntscheidungsQuelle::Decision,
+        };
+        let mit_block = baue_system(
+            &v,
+            sitzung,
+            "Tutor",
+            &ZugKontext {
+                routing_stand: Some(&stand),
+                kontext,
+                seed: Some(7),
+                vorlage_entscheidung: Some(&blockiert),
+                ..ZugKontext::default()
+            },
+        );
+        assert!(!mit_block.contains("welle-phase"), "{mit_block}");
     }
 }

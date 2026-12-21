@@ -3,9 +3,10 @@
 //! context `art × können × hakt` (2× exploitation + 1× exploration, G1-blocked tiles out). The
 //! block goes at the end of the system text, so the cached part before it stays the same.
 
+use lern_core::decision_router::NEUTRAL_ID;
 use lern_core::gehirn::{
-    waehle_top3, BetaPosterior, KachelStatistik, KontextRaster, RoutingAuswahl, RoutingGrund,
-    RoutingStand, GEWICHT_AB, GEWICHT_RETENTION_7T, GEWICHT_TRANSFER,
+    g1_pruefen, waehle_top3, BetaPosterior, G1Urteil, KachelStatistik, KontextRaster,
+    RoutingAuswahl, RoutingGrund, RoutingStand, GEWICHT_AB, GEWICHT_RETENTION_7T, GEWICHT_TRANSFER,
 };
 
 /// The 21 templates: `key`, title and when to use it, as in
@@ -78,10 +79,47 @@ pub fn system_mit_kacheln(
     baseline: f64,
     seed: u64,
 ) -> String {
+    system_mit_kacheln_und_vorwahl(system, stand, kontext, baseline, seed, None)
+}
+
+/// Like [`system_mit_kacheln`], optionally placing a valid, non-`neutral`, non-G1-blocked
+/// Decision-Model Router choice at slot 1 before the deterministic Top-3 candidates (#2636).
+pub fn system_mit_kacheln_und_vorwahl(
+    system: &str,
+    stand: &RoutingStand,
+    kontext: KontextRaster,
+    baseline: f64,
+    seed: u64,
+    vorwahl: Option<&str>,
+) -> String {
     if hat_abschnitt(system, KACHEL_KOPF) {
         return system.to_string();
     }
-    let auswahl = waehle(stand, kontext, baseline, seed);
+    let mut auswahl = waehle(stand, kontext, baseline, seed);
+    if let Some(key) = vorwahl
+        .map(str::trim)
+        .filter(|k| !k.is_empty() && *k != NEUTRAL_ID && VORLAGEN.iter().any(|v| v.0 == *k))
+    {
+        let g1_urteil = g1_pruefen(
+            stand
+                .statistik(kontext, key)
+                .and_then(KachelStatistik::g1_mittel),
+            baseline,
+        );
+        if g1_urteil != G1Urteil::Blockiert {
+            auswahl.retain(|a| a.kachel_id != key);
+            auswahl.insert(
+                0,
+                RoutingAuswahl {
+                    kachel_id: key.to_string(),
+                    grund: RoutingGrund::Exploitation,
+                    g1_urteil,
+                    sample: 1.0,
+                },
+            );
+            auswahl.truncate(3);
+        }
+    }
     if auswahl.is_empty() {
         return system.to_string();
     }
@@ -190,6 +228,13 @@ mod tests {
             .collect();
         assert_eq!(keys.len(), 21);
         assert_eq!(keys, VORLAGEN.map(|v| v.0).to_vec());
+        let core_keys: Vec<&str> = lern_core::decision_router::katalog_vorlagen()
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(
+            core_keys, keys,
+            "lern_core::decision_router::KATALOG must match VORLAGEN_KATALOG"
+        );
         assert_eq!(
             VORLAGEN.iter().map(|v| v.0).collect::<BTreeSet<_>>().len(),
             21

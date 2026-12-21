@@ -404,6 +404,7 @@ mod tests {
             ],
             tutoren: Tutoren::default(),
             fallback: Default::default(),
+            decision_router: None,
             rest: Default::default(),
         };
         let m: &[&str] = &["m"];
@@ -446,6 +447,7 @@ mod tests {
             ],
             tutoren: Tutoren::default(),
             fallback: Default::default(),
+            decision_router: None,
             rest: Default::default(),
         };
         let m: &[&str] = &["m"];
@@ -559,6 +561,7 @@ mod tests {
             ],
             tutoren: Tutoren::default(),
             fallback: Default::default(),
+            decision_router: None,
             rest: Default::default(),
         };
         alle.fallback.kostenpflichtig_erlauben = true;
