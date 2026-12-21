@@ -306,18 +306,30 @@ describe("closing and opening a note quickly", () => {
     expect(wurzel.querySelector('[data-testid="thema-notiz-konflikt"]')).not.toBeNull();
     expect(anlegen).not.toHaveBeenCalled();
 
-    // While an actual window close save is running, opening a note must not clear fensterSchliesst.
-    let fertig!: () => void;
-    const warte = new Promise<void>((ok) => { fertig = ok; });
-    const zuAktiv = notizOeffnen("T-CLOSE-LOCK", { sofort: () => warte });
-    const schliessen = fenster.beimSchliessen!();
-    expect(fensterSchliesst()).toBe(true);
-    const zuWaehrend = notizOeffnen("T-CLOSE-OTHER", { sofort: async () => {} });
-    expect(fensterSchliesst()).toBe(true);
-    fertig();
-    await schliessen;
-    zuAktiv();
-    zuWaehrend();
-    await allesSpeichern();
+    // While an actual window close save is running, lifecycle events and reopening must not clear fensterSchliesst.
+    const sicht = vi.spyOn(document, "visibilityState", "get");
+    sicht.mockReturnValue("visible");
+    try {
+      let fertig!: () => void;
+      const warte = new Promise<void>((ok) => { fertig = ok; });
+      const zuAktiv = notizOeffnen("T-CLOSE-LOCK", { sofort: () => warte });
+      const schliessen = fenster.beimSchliessen!();
+      expect(fensterSchliesst()).toBe(true);
+      const zuWaehrend = notizOeffnen("T-CLOSE-OTHER", { sofort: async () => {} });
+      expect(fensterSchliesst()).toBe(true);
+      window.dispatchEvent(new Event("pageshow"));
+      expect(fensterSchliesst()).toBe(true);
+      window.dispatchEvent(new Event("focus"));
+      expect(fensterSchliesst()).toBe(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(fensterSchliesst()).toBe(true);
+      fertig();
+      await schliessen;
+      zuAktiv();
+      zuWaehrend();
+      await allesSpeichern();
+    } finally {
+      sicht.mockRestore();
+    }
   });
 });

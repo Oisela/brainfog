@@ -214,6 +214,7 @@ export function PdfNotizen({
                   onKeyDown={(e) => {
                     if (e.key !== "Escape") return;
                     e.stopPropagation();
+                    if (laufendRef.current) return;
                     setBearbeiten(null);
                   }}
                 >
@@ -276,6 +277,7 @@ export function PdfNotizen({
           onKeyDown={(e) => {
             if (e.key !== "Escape") return;
             e.stopPropagation();
+            if (laufendRef.current) return;
             schliesse();
           }}
         >

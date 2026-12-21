@@ -247,6 +247,11 @@ describe("PdfNotizen", () => {
     expect(api.pdfNotizSetzen).toHaveBeenCalledTimes(1);
     expect(knopf("Speichern").disabled).toBe(true);
     expect(knopf("Abbrechen").disabled).toBe(true);
+    await act(async () => {
+      neuFeld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(wurzel.querySelector("form")).not.toBeNull();
+    expect(neuFeld.value).toBe("Einmal");
     await act(async () => loeseSetzen([{ ...FRAGE, notiz: "N2", text: "Einmal" }, null]));
     expect(wurzel.querySelector("form")).toBeNull();
 
@@ -265,6 +270,11 @@ describe("PdfNotizen", () => {
     expect(api.pdfNotizBearbeiten).toHaveBeenCalledTimes(1);
     expect(knopf("Speichern").disabled).toBe(true);
     expect(knopf("Abbrechen").disabled).toBe(true);
+    await act(async () => {
+      editFeld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(wurzel.querySelector("form")).not.toBeNull();
+    expect(editFeld.value).toBe("Geändert");
     await act(async () => loeseBearbeiten([{ ...FRAGE, notiz: "N2", text: "Geändert" }, null]));
 
     // 3) Delete double-click

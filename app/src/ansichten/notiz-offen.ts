@@ -81,14 +81,14 @@ function fensterSchuetzen() {
     void allesSpeichern();
   });
   window.addEventListener("pageshow", () => {
-    schliesst = false;
+    if (!schliessenAktiv) schliesst = false;
   });
   window.addEventListener("focus", () => {
-    schliesst = false;
+    if (!schliessenAktiv) schliesst = false;
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") void allesSpeichern();
-    else if (document.visibilityState === "visible") schliesst = false;
+    else if (document.visibilityState === "visible" && !schliessenAktiv) schliesst = false;
   });
   if (isTauri()) {
     getCurrentWindow()

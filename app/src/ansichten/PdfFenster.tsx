@@ -295,7 +295,6 @@ export function PdfFenster({
   const fensterRef = useRef<HTMLElement>(null);
   const fehlerMelden = useRef(onFehler);
   fehlerMelden.current = onFehler;
-  const dokLaufRef = useRef(0);
   const dokKontextRef = useRef<{ wert: object } | null>(null);
   const blaetterRef = useRef<(HTMLElement | null)[]>([]);
   const scrollRafRef = useRef<number | null>(null);
@@ -381,7 +380,6 @@ export function PdfFenster({
 
   useEffect(() => {
     let aktuell = true;
-    const dokId = ++dokLaufRef.current;
     // Bind target path, IO handlers, cache key and context to this opening so switching PDFs never writes cross-target.
     const ziel = datei;
     const schreiber = effektivSchreiben;
@@ -402,7 +400,7 @@ export function PdfFenster({
     const sichern = (d: PdfDokument) =>
       (speichern = speichern
         .then(async () => {
-          if ((await speichereDokument(d, ziel, wo, stand, gebunden)) === "aufgelegt" && aktuell && dokLaufRef.current === dokId) {
+          if ((await speichereDokument(d, ziel, wo, stand, gebunden)) === "aufgelegt" && aktuell) {
             setLadung((n) => n + 1);
           }
         })
@@ -419,7 +417,7 @@ export function PdfFenster({
       if (speicherUhr !== undefined) window.clearTimeout(speicherUhr);
       speicherUhr = window.setTimeout(() => {
         speicherUhr = undefined;
-        if (aktuell && dokLaufRef.current === dokId) void sichern(d);
+        if (aktuell) void sichern(d);
       }, AUTO_SPEICHER_MS);
     };
     let zu: (() => void) | null = null;
@@ -457,7 +455,7 @@ export function PdfFenster({
     };
     lade()
       .then(({ dokument: d, cacheHit }) => {
-        if (!aktuell || dokLaufRef.current !== dokId) {
+        if (!aktuell) {
           d.schliesse();
           return;
         }
@@ -483,9 +481,9 @@ export function PdfFenster({
         setDokument(d);
         setSeite((s) => innerhalb(s, d.seiten));
         // Without an outline the PDF just has no list; that is no error.
-        d.gliederung?.().then((g) => aktuell && dokLaufRef.current === dokId && setGliederung(g), () => {});
+        d.gliederung?.().then((g) => aktuell && setGliederung(g), () => {});
       })
-      .catch((e) => aktuell && dokLaufRef.current === dokId && fehlerMelden.current(String(e)));
+      .catch((e) => aktuell && fehlerMelden.current(String(e)));
     return () => {
       aktuell = false;
       if (dokKontextRef.current === dokKontext) dokKontextRef.current = null;
