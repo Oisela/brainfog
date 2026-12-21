@@ -66,11 +66,18 @@ export function useMikrofonPegel(
     }
     const pruefe = neuerPegelwaechter(jetzt(), KEIN_TON_SCHWELLE, KEIN_TON_NACH_MS, nurBisErstenTon);
     let lebt = true;
+    let laeuft = false;
     const uhr = setInterval(() => {
-      lies().then(
-        (p) => lebt && setStand(pruefe(p, jetzt(), stummRef.current)),
-        () => lebt && setStand(pruefe(0, jetzt(), stummRef.current)),
-      );
+      if (laeuft) return;
+      laeuft = true;
+      lies()
+        .then(
+          (p) => lebt && setStand(pruefe(p, jetzt(), stummRef.current)),
+          () => lebt && setStand(pruefe(0, jetzt(), stummRef.current)),
+        )
+        .finally(() => {
+          laeuft = false;
+        });
     }, PEGEL_MS);
     return () => {
       lebt = false;

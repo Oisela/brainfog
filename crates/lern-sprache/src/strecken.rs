@@ -12,6 +12,8 @@ const KORN_S: f64 = 0.03;
 const SUCHE_S: f64 = 0.01;
 /// Below this distance from 1 the tempo counts as normal and the samples pass untouched.
 const NORMAL: f64 = 0.02;
+/// Hard cap on buffered input seconds so oversized bursts cannot accumulate unbounded memory.
+pub const MAX_EIN_SEKUNDEN: usize = 10;
 
 pub struct Strecker {
     rate: u32,
@@ -73,8 +75,43 @@ impl Strecker {
             return pcm.to_vec();
         }
         self.im_gang = true;
-        self.ein.extend_from_slice(pcm);
+        let max_ein = (MAX_EIN_SEKUNDEN * self.rate as usize).max(2 * self.korn + 2 * self.suche);
+        if pcm.len() >= max_ein {
+            let weg = self.ein.len() + pcm.len() - max_ein;
+            self.ein.clear();
+            self.ein.extend_from_slice(&pcm[pcm.len() - max_ein..]);
+            self.basis = self.basis.saturating_add(weg);
+            if self.pos < self.basis as f64 {
+                self.pos = self.basis as f64;
+            }
+            if self.letzte.is_some_and(|l| l < self.basis) {
+                self.letzte = None;
+            }
+        } else {
+            self.ein.extend_from_slice(pcm);
+            let ueber = self.ein.len().saturating_sub(max_ein);
+            if ueber > 0 {
+                self.ein.drain(..ueber);
+                self.basis = self.basis.saturating_add(ueber);
+                if self.pos < self.basis as f64 {
+                    self.pos = self.basis as f64;
+                }
+                if self.letzte.is_some_and(|l| l < self.basis) {
+                    self.letzte = None;
+                }
+            }
+        }
         self.arbeite(tempo)
+    }
+
+    /// Discards all buffered input and overlap state immediately without flushing a tail (barge-in / stop).
+    pub fn abbrechen(&mut self) {
+        self.ein.clear();
+        self.basis = 0;
+        self.pos = 0.0;
+        self.letzte = None;
+        self.summe.fill(0.0);
+        self.im_gang = false;
     }
 
     /// The tail of the sentence; the state is empty again after it.
@@ -90,7 +127,7 @@ impl Strecker {
         // What the padding made is silence; leave the fade of the real end, not 60 ms of nothing.
         let stumm = aus.iter().rev().take_while(|s| s.abs() < 1e-4).count();
         aus.truncate(aus.len() - stumm.min(aus.len()));
-        *self = Self::neu(self.rate);
+        self.abbrechen();
         aus
     }
 
@@ -241,5 +278,27 @@ mod tests {
             let rest = s.beende(tempo);
             assert!(aus.len() + rest.len() > 0, "{tempo}");
         }
+    }
+
+    #[test]
+    fn abbrechen_discards_buffered_audio_immediately_on_barge_in() {
+        let mut s = Strecker::neu(RATE);
+        let _ = s.schiebe(&ton(220.0, 0.3), 1.5);
+        s.abbrechen();
+        // No tail audio leaks out after barge-in, and normal tempo passes through again.
+        assert!(s.beende(1.5).is_empty());
+        let pcm = ton(220.0, 0.1);
+        assert_eq!(s.schiebe(&pcm, 1.0), pcm);
+    }
+
+    #[test]
+    fn oversized_burst_is_capped_without_unbounded_growth() {
+        let mut s = Strecker::neu(RATE);
+        let riesig = ton(220.0, (MAX_EIN_SEKUNDEN + 4) as f64);
+        let aus = s.schiebe(&riesig, 1.5);
+        assert!(!aus.is_empty());
+        assert!(s.ein.len() <= MAX_EIN_SEKUNDEN * RATE as usize);
+        let rest = s.beende(1.5);
+        assert!(!rest.is_empty());
     }
 }
