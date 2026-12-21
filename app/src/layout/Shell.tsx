@@ -13,6 +13,7 @@ import { obersterDialog } from "../design/Dialog";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { bauSeiteAusHash } from "../bau/seiten";
 import { seiteAusHash } from "../einstellungen/seiten";
+import { AbsturzHinweis } from "../feedback/AbsturzHinweis";
 import { FeedbackOverlay } from "../feedback/FeedbackOverlay";
 import { loescheLektionKontext, setzeKontext } from "../feedback/kontext";
 import { textAbgleich } from "../pdfquellen/abgleich";
@@ -292,6 +293,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       </NavigationKontext.Provider>
       {/* Hidden in focus mode: nothing should pull attention away from learning. */}
       {!z.fokus && <UpdateHinweis />}
+      {!z.fokus && <AbsturzHinweis />}
       <FeedbackOverlay
         offen={z.feedback}
         onOeffne={() => setZ((s) => ({ ...s, feedback: true }))}

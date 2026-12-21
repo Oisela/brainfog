@@ -27,6 +27,9 @@ pub fn messung_von(state: &AppState, was: &str, text: &str) -> Result<(), String
         return Err(format!("Unbekannte Messung: {was}"));
     }
     let vault = aktueller_vault(state)?;
+    if was == "PDF" {
+        lern_core::absturz::setze_breadcrumb(&vault, "pdf_oeffnen");
+    }
     lern_core::applog::schreibe(&vault, was, text);
     Ok(())
 }

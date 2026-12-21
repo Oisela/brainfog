@@ -137,6 +137,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   const [teilenErlaubt, setTeilenErlaubt] = useState(feedbackTeilenAn);
   const [istExtern, setIstExtern] = useState(false);
   const [mitBild, setMitBild] = useState(true);
+  const [mitLog, setMitLog] = useState(false);
   const [markierungen, setMarkierungen] = useState<Markierung[]>([]);
   const [markieren, setMarkieren] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -160,9 +161,12 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   const kontext = useRef<FeedbackKontext | null>(null);
   // The novelty the draft is about, if it was opened from "Feedback dazu".
   const neuerung = useRef<string | null>(null);
+  // Pre-formatted redacted crash diagnosis and post-send callback when opened from AbsturzHinweis (CR2632).
+  const absturzDiagnose = useRef<string | null>(null);
+  const onGesendetRef = useRef<(() => void) | null>(null);
   const debug = useRef<DebugInfo | null>(null);
-  const zustand = useRef({ text, art, sperrt, istExtern, mitBild, markierungen, offen, anhaenge, nimmtBilder: true });
-  zustand.current = { text, art, sperrt, istExtern, mitBild, markierungen, offen, anhaenge, nimmtBilder: !markieren };
+  const zustand = useRef({ text, art, sperrt, istExtern, mitBild, mitLog, markierungen, offen, anhaenge, nimmtBilder: true });
+  zustand.current = { text, art, sperrt, istExtern, mitBild, mitLog, markierungen, offen, anhaenge, nimmtBilder: !markieren };
   const oeffne = useRef(onOeffne);
   oeffne.current = onOeffne;
   const nimm = useRef(aufnahme ?? nimmBildschirm);
@@ -286,8 +290,18 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
         if (!istOffen && leer()) {
           kontext.current = null;
           neuerung.current = null;
+          absturzDiagnose.current = null;
+          onGesendetRef.current = null;
         }
         if (a.neuerung) neuerung.current = a.neuerung;
+        if (a.art) setArt(a.art);
+        if (a.text !== undefined && zustand.current.text.trim() === "") setText(a.text);
+        if (a.mitLog !== undefined) setMitLog(a.mitLog);
+        if (a.absturzDiagnose) {
+          absturzDiagnose.current = a.absturzDiagnose;
+          setMitBild(false);
+        }
+        if (a.onGesendet) onGesendetRef.current = a.onGesendet;
         if (a.markierung) setMarkierungen(fuegeHinzu(alt, { ...a.markierung, lage: lage() }));
         if (a.markieren) setMarkieren(true);
         oeffne.current?.();
@@ -363,6 +377,9 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       art: aktuell.art,
       sperrt: aktuell.sperrt,
       istExtern: istOeffentlich,
+      mitLog: aktuell.mitLog,
+      absturzDiagnose: absturzDiagnose.current,
+      onGesendet: onGesendetRef.current,
       markierungen: aktuell.markierungen,
       anhaenge: aktuell.anhaenge,
     };
@@ -387,17 +404,34 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           darstellung: info!.darstellung || null,
           neuerung: neuerung.current,
         };
-    const vorOrt = { kontext: kontext.current, neuerung: neuerung.current, debug: debug.current };
+    const vorOrt = {
+      kontext: kontext.current,
+      neuerung: neuerung.current,
+      debug: debug.current,
+      absturzDiagnose: absturzDiagnose.current,
+      onGesendet: onGesendetRef.current,
+    };
     const bildWunsch = aktuell.mitBild;
     kontext.current = null;
     neuerung.current = null;
+    absturzDiagnose.current = null;
+    onGesendetRef.current = null;
     debug.current = null;
-    zustand.current = { ...zustand.current, text: "", art: null, sperrt: false, istExtern: false, markierungen: [] };
+    zustand.current = {
+      ...zustand.current,
+      text: "",
+      art: null,
+      sperrt: false,
+      istExtern: false,
+      mitLog: false,
+      markierungen: [],
+    };
     setFehler(null);
     setText("");
     setArt(null);
     setSperrt(false);
     setIstExtern(false);
+    setMitLog(false);
     setMarkierungen([]);
     setzeAnhaenge([]);
     setBildFehler(null);
@@ -416,12 +450,16 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
         if (!kannFeedbackSenden(entwurf.text, entwurf.markierungen, false, mitBilddaten)) {
           throw new Error(anhang.screenshot_hinweis || "Das Bild fehlt.");
         }
-        await feedbackSenden(
-          feedbackText(entwurf.text, entwurf.markierungen, fehlerListe, info, kontextAbschnitt),
-          entwurf.sperrt,
-          ort,
-          anhang,
-        );
+        let volltext = feedbackText(entwurf.text, entwurf.markierungen, fehlerListe, info, kontextAbschnitt);
+        if (entwurf.mitLog) {
+          if (entwurf.absturzDiagnose) {
+            volltext = volltext ? `${volltext.trimEnd()}\n\n${entwurf.absturzDiagnose}` : entwurf.absturzDiagnose;
+          } else {
+            anhang.mit_log = true;
+          }
+        }
+        await feedbackSenden(volltext, entwurf.sperrt, ort, anhang);
+        entwurf.onGesendet?.();
         if (fehlerListe.length > 0) vergissFehler(fehlerListe);
       } catch (e) {
         bringZurueck(entwurf, vorOrt, String(e));
@@ -431,8 +469,22 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
 
   /** Saving failed: the draft is back in the dialog (before a newer one, if there is one). */
   function bringZurueck(
-    entwurf: { text: string; art: FeedbackArt | null; sperrt: boolean; istExtern: boolean; markierungen: Markierung[]; anhaenge: Anhang[] },
-    vor: { kontext: FeedbackKontext | null; neuerung: string | null; debug: DebugInfo | null },
+    entwurf: {
+      text: string;
+      art: FeedbackArt | null;
+      sperrt: boolean;
+      istExtern: boolean;
+      mitLog: boolean;
+      markierungen: Markierung[];
+      anhaenge: Anhang[];
+    },
+    vor: {
+      kontext: FeedbackKontext | null;
+      neuerung: string | null;
+      debug: DebugInfo | null;
+      absturzDiagnose: string | null;
+      onGesendet: (() => void) | null;
+    },
     grund: string,
   ) {
     const neuerLeer = leer();
@@ -442,22 +494,27 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       .slice(0, MARKIERUNGEN_MAX)
       .map((m, i) => ({ ...m, nr: i + 1 }));
     const externBleibt = feedbackTeilenAn() && (jetzt.istExtern || entwurf.istExtern);
+    const logBleibt = jetzt.mitLog || entwurf.mitLog;
     zustand.current = {
       ...jetzt,
       text: neuerText,
       art: neuerLeer ? entwurf.art : jetzt.art,
       sperrt: jetzt.sperrt || entwurf.sperrt,
       istExtern: externBleibt,
+      mitLog: logBleibt,
       markierungen: neueMarkierungen,
     };
     setText(neuerText);
     if (neuerLeer) setArt(entwurf.art);
     setSperrt((s) => s || entwurf.sperrt);
     setIstExtern(externBleibt);
+    setMitLog(logBleibt);
     setMarkierungen(neueMarkierungen);
     setzeAnhaenge([...entwurf.anhaenge, ...jetzt.anhaenge].slice(0, ANHAENGE_MAX));
     kontext.current ??= vor.kontext;
     neuerung.current ??= vor.neuerung;
+    absturzDiagnose.current ??= vor.absturzDiagnose;
+    onGesendetRef.current ??= vor.onGesendet;
     debug.current ??= vor.debug;
     setFehler(grund);
     oeffne.current?.();
@@ -700,6 +757,10 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
         <label className="feedback-bild">
           <input type="checkbox" checked={mitBild} onChange={(e) => setMitBild(e.target.checked)} />
           <span>{bildText(markierungen.length > 0)}</span>
+        </label>
+        <label className="feedback-bild" data-testid="feedback-mit-log">
+          <input type="checkbox" checked={mitLog} onChange={(e) => setMitLog(e.target.checked)} />
+          <span>Technische Log-Zeilen anhängen (ohne Lerndaten)</span>
         </label>
         <div className="feedback-sperrt">
           <Schalter an={sperrt} onWechsel={setSperrt}>

@@ -29,7 +29,7 @@ pub(crate) fn installieren() {
 }
 
 /// Default log path matching Tauri's `app_data_dir()` and `LERN_APP_DATEN`.
-fn standard_pfad() -> Option<PathBuf> {
+pub(crate) fn standard_pfad() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(crate::sicherung::DATEN_VARIABLE).filter(|v| !v.is_empty())
     {
         return Some(PathBuf::from(dir).join(DATEINAME));

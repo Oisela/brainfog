@@ -40,7 +40,9 @@ pub fn liste_von(state: &AppState) -> Result<Vec<BrettKopf>, String> {
 }
 
 pub fn lesen_von(state: &AppState, id: &str) -> Result<BrettStand, String> {
-    bretter::lesen(&aktueller_vault(state)?, id).map_err(|e| e.to_string())
+    let vault = aktueller_vault(state)?;
+    lern_core::absturz::setze_breadcrumb(&vault, "whiteboard");
+    bretter::lesen(&vault, id).map_err(|e| e.to_string())
 }
 
 /// `fach`, `thema` and `lektion` are IDs; without all three it is a free board.
@@ -51,8 +53,9 @@ pub fn anlegen_von(
     thema: Option<&str>,
     lektion: Option<&str>,
 ) -> Result<BrettKopf, String> {
-    bretter::anlegen(&aktueller_vault(state)?, titel, fach, thema, lektion)
-        .map_err(|e| e.to_string())
+    let vault = aktueller_vault(state)?;
+    lern_core::absturz::setze_breadcrumb(&vault, "whiteboard");
+    bretter::anlegen(&vault, titel, fach, thema, lektion).map_err(|e| e.to_string())
 }
 
 /// Appends one event and gives the state after it, so the app needs not wait for the watch.

@@ -2387,6 +2387,9 @@ pub async fn tutor_frei_frage(
     kanal: Channel<TutorStueck>,
     bilder: Option<Vec<korrektur::BildAnhang>>,
 ) -> Result<FreiErgebnis, String> {
+    if let Ok(vault) = aktueller_vault(&state) {
+        lern_core::absturz::setze_breadcrumb(&vault, "tutor_runde");
+    }
     let fotos =
         korrektur::bild_anhaenge_pruefen(&bilder.unwrap_or_default()).map_err(|e| e.to_string())?;
     Box::pin(frage_runde_mit_bildern(
@@ -3331,6 +3334,7 @@ pub async fn whiteboard_anlegen(
     cortex: String,
 ) -> Result<bretter::BrettKopf, String> {
     let vault = aktueller_vault(&state)?;
+    lern_core::absturz::setze_breadcrumb(&vault, "whiteboard");
     whiteboard_anlegen_mit(&vault, &tutor, &cortex)
 }
 
@@ -3342,6 +3346,7 @@ pub async fn whiteboard_oeffnen(
     id: String,
 ) -> Result<bretter::BrettStand, String> {
     let vault = aktueller_vault(&state)?;
+    lern_core::absturz::setze_breadcrumb(&vault, "whiteboard");
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let chat = FreiChat::zum_brett(&vault, &id).map_err(|e| e.to_string())?;
     let stand = bretter::whiteboards::oeffnen(&vault, &id, Local::now().fixed_offset())

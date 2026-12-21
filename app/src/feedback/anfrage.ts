@@ -1,3 +1,4 @@
+import type { FeedbackArt } from "../../../typen/FeedbackArt";
 import type { MarkierungsZiel } from "./markierung";
 
 /**
@@ -13,6 +14,16 @@ export interface FeedbackAnfrage {
   markierung?: MarkierungsZiel;
   /** Id of the novelty the feedback is about (Bau › Neuerungen), saved as `neuerung`. */
   neuerung?: string;
+  /** Pre-selected feedback kind (e.g. `"fehler"` from the crash banner). */
+  art?: FeedbackArt;
+  /** Pre-filled feedback sentence (applied only when the current draft text is empty). */
+  text?: string;
+  /** Automatically tick "Technische Log-Zeilen anhängen (ohne Lerndaten)" (CR2632). */
+  mitLog?: boolean;
+  /** Pre-formatted, strictly redacted crash diagnosis Markdown (CR2632). */
+  absturzDiagnose?: string;
+  /** Called once the feedback has been saved (e.g. to dismiss the crash banner). */
+  onGesendet?: () => void;
 }
 
 type Hoerer = (a: FeedbackAnfrage) => void;

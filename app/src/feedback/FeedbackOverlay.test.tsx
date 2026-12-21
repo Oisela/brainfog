@@ -855,4 +855,71 @@ describe("dialog and round button", () => {
     setzeKontextZurueck();
     localStorage.clear();
   });
+
+  it("hält das Häkchen für technische Log-Zeilen standardmäßig aus und sendet mit_log nur bei Aktivierung (CR2632)", async () => {
+    await act(async () => void fordereFeedbackAn());
+    const logBox = document.querySelector<HTMLInputElement>('[data-testid="feedback-mit-log"] input')!;
+    expect(logBox).not.toBeNull();
+    expect(logBox.checked).toBe(false);
+    expect(document.querySelector('[data-testid="feedback-mit-log"]')?.textContent).toContain(
+      "Technische Log-Zeilen anhängen (ohne Lerndaten)",
+    );
+
+    // Normal feedback without ticking the checkbox: `mit_log` stays unset.
+    const feld = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld, "Normaler Hinweis");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
+    expect(vi.mocked(feedbackSenden).mock.calls[0][3]?.mit_log).toBeUndefined();
+
+    // Re-open, tick the checkbox, send: `mit_log: true` is passed to the backend.
+    await act(async () => {
+      fordereFeedbackAn();
+    });
+    const logBox2 = document.querySelector<HTMLInputElement>('[data-testid="feedback-mit-log"] input')!;
+    expect(logBox2.checked).toBe(false);
+    await act(async () => logBox2.click());
+    expect(logBox2.checked).toBe(true);
+    const feld2 = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feld2, "Mit Diagnose");
+      feld2.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => knopf("Senden").click());
+    await bisAufruf(2);
+    expect(vi.mocked(feedbackSenden).mock.calls[1][3]?.mit_log).toBe(true);
+  });
+
+  it("setzt das Log-Häkchen beim Absturz-Feedback automatisch an und hängt die Absturz-Diagnose an (CR2632)", async () => {
+    const onGesendet = vi.fn();
+    await act(async () => {
+      fordereFeedbackAn({
+        art: "fehler",
+        text: "Brainfog wurde beim letzten Mal unerwartet beendet.",
+        mitLog: true,
+        absturzDiagnose: "## Absturz-Diagnose (automatisch bereinigt)\n\n- Letzter Schritt: uebung_vorbereiten\n",
+        onGesendet,
+      });
+    });
+
+    const logBox = document.querySelector<HTMLInputElement>('[data-testid="feedback-mit-log"] input')!;
+    expect(logBox.checked).toBe(true);
+    const bildBox = document.querySelector<HTMLInputElement>(".feedback-bild input")!;
+    expect(bildBox.checked).toBe(false);
+    const feld = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
+    expect(feld.value).toBe("Brainfog wurde beim letzten Mal unerwartet beendet.");
+
+    await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
+    const [gesendeterText, , , gesendeterAnhang] = vi.mocked(feedbackSenden).mock.calls[0];
+    expect(gesendeterAnhang?.art).toBe("fehler");
+    // Crash diagnosis already embeds the redacted app.log lines, so `mit_log` stays unset to avoid duplication.
+    expect(gesendeterAnhang?.mit_log).toBeUndefined();
+    expect(gesendeterText).toContain("Brainfog wurde beim letzten Mal unerwartet beendet.");
+    expect(gesendeterText).toContain("## Absturz-Diagnose (automatisch bereinigt)");
+    expect(onGesendet).toHaveBeenCalledTimes(1);
+  });
 });
