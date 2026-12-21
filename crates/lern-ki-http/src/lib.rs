@@ -103,7 +103,11 @@ pub use schreiben::{
     SCHREIBEN_PUNKTE_MAX_TOKENS, SCHREIBEN_SATZ_MAX_TOKENS, SCHREIBEN_UEBERDENKEN_MAX_TOKENS,
     SCHREIBEN_WOERTER_MAX_TOKENS,
 };
-pub use skript::{skript_vorverarbeiten, Vorverarbeitet, SKRIPT_VORVERARBEITUNG_MAX_TOKENS};
+pub use skript::{
+    aufgaben_vorverarbeiten, kapitel_graph_verfeinern, sitzung_steckbrief_erstellen,
+    skript_vorverarbeiten, AufgabenVorverarbeitet, KapitelGraphErgebnis, SteckbriefErgebnis,
+    Vorverarbeitet, SKRIPT_VORVERARBEITUNG_MAX_TOKENS, STECKBRIEF_MAX_TOKENS,
+};
 pub use sse::{Lebenszeichen, Sammler, Vorab};
 pub use sync_transport::{
     sigv4_signieren, Geheimnis, S3Konfig, S3Speicher, SigV4Signatur, SyncTransportFehler,

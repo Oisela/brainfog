@@ -56,8 +56,15 @@ pub async fn abschluss_entscheiden<R: tauri::Runtime>(
         if !proposal.is_some_and(|p| p.plan == plan) {
             return Err("Der Abschluss gehört nicht mehr zur aktuellen Lektion.".into());
         }
-        merken::entscheiden(&vault, &brett, &entscheidung, Local::now().fixed_offset())
-            .map_err(|e| e.to_string())
+        let jetzt = Local::now().fixed_offset();
+        let ids =
+            merken::entscheiden(&vault, &brett, &entscheidung, jetzt).map_err(|e| e.to_string())?;
+        let cortex = lern_core::bretter::fuer_tutor(&vault, &brett)
+            .ok()
+            .and_then(|k| k.cortex);
+        let _ =
+            lern_core::sitzung_steckbrief::erstelle_lokal(&vault, cortex.as_deref(), &brett, jetzt);
+        Ok(ids)
     })
     .await
     .map_err(|e| e.to_string())?

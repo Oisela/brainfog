@@ -15,8 +15,10 @@ use lern_core::quelltext::SeitenText;
 use lern_core::skills::{self, FREI};
 use lern_core::skript_cache::{self, CacheStatus, WERKZEUG};
 use lern_core::Vault;
+use lern_core::{aufgaben_cache, kapitel_graph, sitzung_steckbrief};
 use lern_ki_http::{
-    frei_zug_mit_optionen, skript_vorverarbeiten, Anbieter, FreiOptionen, HttpFehler,
+    aufgaben_vorverarbeiten, frei_zug_mit_optionen, kapitel_graph_verfeinern,
+    sitzung_steckbrief_erstellen, skript_vorverarbeiten, Anbieter, FreiOptionen, HttpFehler,
     SKRIPT_VORVERARBEITUNG_MAX_TOKENS,
 };
 use lern_mcp::tutor::TutorKasten;
@@ -328,4 +330,171 @@ async fn canary_b_scripted_model_reads_toc_and_loads_exact_page_via_pdf_seiten()
     assert_eq!(r.runden[0].werkzeuge[0].werkzeug, "pdf_seiten");
     assert!(!r.runden[0].werkzeuge[0].abgelehnt);
     assert_eq!(r.text, "Fakt auf Seite 4 gefunden.");
+}
+
+struct ToolAnbieter {
+    name: &'static str,
+    eingabe: Value,
+}
+
+impl Anbieter for ToolAnbieter {
+    fn modell_name(&self) -> &str {
+        "gpt-6-luna"
+    }
+
+    fn antwort_grenze(&self) -> u32 {
+        SKRIPT_VORVERARBEITUNG_MAX_TOKENS
+    }
+
+    fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+        100
+    }
+
+    fn sende_bitte(
+        &self,
+        bitte: &Bitte,
+        _text: &mut (dyn FnMut(&str) + Send),
+    ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+        assert_eq!(bitte.werkzeuge.len(), 1);
+        assert_eq!(bitte.werkzeuge[0].name, self.name);
+        let name = self.name;
+        let eingabe = self.eingabe.clone();
+        async move {
+            Ok(Zug {
+                modell: "gpt-6-luna".into(),
+                text: String::new(),
+                aufrufe: vec![WerkzeugAufruf {
+                    id: "call-1".into(),
+                    name: name.into(),
+                    eingabe,
+                }],
+                stop: Stop::Werkzeug,
+                verbrauch: Verbrauch {
+                    tokens_ein: 50,
+                    tokens_aus: 40,
+                    ..Verbrauch::default()
+                },
+                roh: None,
+            })
+        }
+    }
+}
+
+#[tokio::test]
+async fn pc2_cheap_calls_populate_all_three_caches() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(&dir.path().join("v")).unwrap();
+    v.set_device("pc").unwrap();
+    let uni = dir.path().join("uni");
+    std::fs::create_dir_all(uni.join("Optik")).unwrap();
+    std::fs::write(
+        uni.join("Optik/Blatt1.pdf"),
+        lern_core::testvault::pdf("Blatt 1", 4),
+    )
+    .unwrap();
+    std::fs::write(
+        uni.join("Optik/Skript.pdf"),
+        lern_core::testvault::pdf("Skript", 6),
+    )
+    .unwrap();
+    pdf::ordner_hinzufuegen(&v, &uni).unwrap();
+
+    pdftext::ablegen(
+        &v,
+        "Optik/Blatt1.pdf",
+        &[SeitenText {
+            seite: 1,
+            text: "Aufgabe 1: Brechung (8 P.)\nNutzen Sie Snellius.".into(),
+        }],
+    )
+    .unwrap();
+    let a_auf = aufgaben_cache::auftrag(
+        &v,
+        "Optik/Blatt1.pdf",
+        aufgaben_cache::QuellenArt::Uebungsblatt,
+        &["Brechung".into()],
+    )
+    .unwrap();
+    let a_res = aufgaben_vorverarbeiten(
+        &ToolAnbieter {
+            name: aufgaben_cache::WERKZEUG,
+            eingabe: json!({
+                "aufgaben": [{
+                    "nr": "1",
+                    "seite": 1,
+                    "themen": ["Brechung"],
+                    "mentale_modelle": ["Fermat-Prinzip"],
+                    "mathe_werkzeuge": ["Trigonometrie"],
+                }]
+            }),
+        },
+        &v,
+        &a_auf,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        a_res.cache.aufgaben[0].mentale_modelle,
+        vec!["Fermat-Prinzip"]
+    );
+
+    pdftext::ablegen(
+        &v,
+        "Optik/Skript.pdf",
+        &[SeitenText {
+            seite: 1,
+            text: "Optik Skript".into(),
+        }],
+    )
+    .unwrap();
+    let s_auf = skript_cache::auftrag(&v, "Optik/Skript.pdf").unwrap();
+    skript_vorverarbeiten(
+        &DirectAnbieter {
+            eingabe: json!({
+                "notations_delta": [],
+                "toc": [
+                    {"titel": "1 Strahlenoptik", "ebene": 1, "seite": 1},
+                    {"titel": "2 Wellenoptik", "ebene": 1, "seite": 4},
+                ],
+            }),
+        },
+        &v,
+        &s_auf,
+    )
+    .await
+    .unwrap();
+    let g_auf = kapitel_graph::auftrag(&v, "Optik/Skript.pdf").unwrap();
+    let g_res = kapitel_graph_verfeinern(
+        &ToolAnbieter {
+            name: kapitel_graph::WERKZEUG,
+            eingabe: json!({
+                "kanten": [{"von": "k1", "nach": "k2", "grund": "Basis fuer Interferenz"}]
+            }),
+        },
+        &v,
+        &g_auf,
+    )
+    .await
+    .unwrap();
+    assert_eq!(g_res.graph.herkunft, kapitel_graph::GraphHerkunft::Modell);
+    assert_eq!(g_res.graph.kanten.len(), 1);
+
+    let jetzt = DateTime::parse_from_rfc3339("2026-12-21T10:00:00+01:00").unwrap();
+    let b_auf = sitzung_steckbrief::auftrag(&v, Some("Optik"), "b1", jetzt).unwrap();
+    let b_res = sitzung_steckbrief_erstellen(
+        &ToolAnbieter {
+            name: sitzung_steckbrief::WERKZEUG,
+            eingabe: json!({
+                "staerken": ["Snellius sicher"],
+                "luecken": ["Interferenzbedingungen"],
+                "fehler": ["Grenzfall vergessen"],
+            }),
+        },
+        &v,
+        &b_auf,
+    )
+    .await
+    .unwrap();
+    assert!(b_res.steckbrief.klartext.contains("Snellius sicher"));
+    assert!(b_res.steckbrief.klartext.contains("Grenzfall vergessen"));
 }

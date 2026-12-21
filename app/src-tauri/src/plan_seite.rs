@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
 use lern_core::dialog::{Bitte, Nachricht, Stop, Wahl};
-use lern_core::{heute, plan, Id, Vault};
+use lern_core::{aufgaben_cache, heute, plan, Id, Vault};
 use lern_ki_http::{bezahlt, Anbieter};
 use serde::Serialize;
 use tauri::State;
@@ -278,6 +278,28 @@ async fn wizard_tutor_fragen_mit<A: Anbieter>(
         return Err("Die Antwort wurde am Token-Limit abgeschnitten.".into());
     }
     Ok(text)
+}
+
+pub fn aufgaben_suchen_in(
+    state: &AppState,
+    fach: &str,
+    begriff: &str,
+    art: Option<aufgaben_cache::QuellenArt>,
+) -> Result<Vec<aufgaben_cache::AufgabenTreffer>, String> {
+    with_vault(state, |v| {
+        aufgaben_cache::finde_fuer_fach(v, fach, begriff, art)
+    })
+}
+
+/// Finds matching cached tasks for Plan-Wizard and exam mode without scanning PDFs.
+#[tauri::command]
+pub async fn aufgaben_suchen(
+    state: State<'_, AppState>,
+    fach: String,
+    begriff: String,
+    art: Option<aufgaben_cache::QuellenArt>,
+) -> Result<Vec<aufgaben_cache::AufgabenTreffer>, String> {
+    aufgaben_suchen_in(&state, &fach, &begriff, art)
 }
 
 #[tauri::command]
@@ -792,5 +814,54 @@ mod tests {
         assert!(lern_core::log::read_shared(&vault.path("tutor"))
             .map(|l| l.events.is_empty())
             .unwrap_or(true));
+    }
+
+    #[test]
+    fn aufgaben_suchen_returns_cached_tasks_without_pdf_scan() {
+        let (_d, state, vault, _plan, _montag) = aufbau();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("Mech")).unwrap();
+        std::fs::write(
+            drive.path().join("Mech/Blatt1.pdf"),
+            lern_core::testvault::pdf("Blatt 1", 3),
+        )
+        .unwrap();
+        lern_core::pdf::ordner_hinzufuegen(&vault, drive.path()).unwrap();
+        let fach = lern_core::objekte::create(&vault, lern_core::objekte::Typ::Fach, "Mech", None)
+            .unwrap();
+        let fach_id = fach.id().unwrap().to_string();
+        std::fs::write(
+            fach.path.parent().unwrap().join(lern_core::leseplan::DATEI),
+            format!(
+                "---\nid: 01M61H2CE45YKR6N0PCTWSMM3D\ntyp: leseplan\nschema: 1\ntitel: Plan\nfach: {fach_id}\nabschnitte:\n- nr: '1'\n  titel: Blatt 1\n  link: Mech/Blatt1.pdf#page=1\n---\n"
+            ),
+        )
+        .unwrap();
+        lern_core::pdftext::ablegen(
+            &vault,
+            "Mech/Blatt1.pdf",
+            &[lern_core::quelltext::SeitenText {
+                seite: 1,
+                text: "Aufgabe 1: Fourier-Analyse (10 P.)\nBerechnen Sie das Integral.".into(),
+            }],
+        )
+        .unwrap();
+        lern_core::aufgaben_cache::erstelle_lokal(
+            &vault,
+            "Mech/Blatt1.pdf",
+            aufgaben_cache::QuellenArt::Uebungsblatt,
+        )
+        .unwrap()
+        .unwrap();
+
+        let hits = aufgaben_suchen_in(
+            &state,
+            &fach_id,
+            "fourier",
+            Some(aufgaben_cache::QuellenArt::Uebungsblatt),
+        )
+        .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].aufgabe.nr, "1");
     }
 }

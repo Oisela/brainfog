@@ -335,8 +335,9 @@ pub fn einrichten(v: &Vault, vault: Id, ordner: &str, angaben: Angaben) -> Resul
 }
 
 /// Updates only `mathe_kontext.notations_delta` of an active Cortex while preserving all other
-/// answers and math context fields. Refuses missing or disabled Cortices so it never turns the
-/// Cortex switch back on silently.
+/// answers and math context fields. Explicit `mathe_kontext.notations_delta` values take
+/// precedence over auto-extracted script-cache deltas. Refuses missing or disabled Cortices so it
+/// never turns the Cortex switch back on silently.
 pub fn notations_delta_setzen(
     v: &Vault,
     vault: Id,
@@ -354,6 +355,33 @@ pub fn notations_delta_setzen(
     mk.notations_delta = sauber.clone();
     einrichten(v, vault, ordner, angaben)?;
     Ok(sauber)
+}
+
+/// Syncs an explicit notation correction from the subject view into `mathe_kontext.notations_delta`
+/// on every enabled Cortex whose Prio-1 main script resolves to `quelle`, so the correction always
+/// takes precedence over an older Cortex-level delta. Returns how many Cortices were updated.
+pub fn sync_notations_delta_fuer_hauptskriptum(
+    v: &Vault,
+    quelle: &str,
+    zeilen: &[String],
+) -> Result<usize> {
+    let sauber = crate::skript_cache::bereinige_notations_delta(zeilen)?;
+    let ziel = quelle.trim();
+    let mut aktualisiert = 0usize;
+    for c in alle(v)? {
+        if !dateien::schalter(v, c.datei_vault, &c.ordner).is_ok_and(|s| s.cortex) {
+            continue;
+        }
+        let fach = crate::bretter::protokoll::fach_des_cortex(v, &c.ordner)?;
+        if hauptskriptum_pfad(v, fach, Some(&c.ordner))?.as_deref() == Some(ziel) {
+            let mut angaben = c.angaben;
+            let mk = angaben.mathe_kontext.get_or_insert_default();
+            mk.notations_delta = sauber.clone();
+            einrichten(v, c.datei_vault, &c.ordner, angaben)?;
+            aktualisiert += 1;
+        }
+    }
+    Ok(aktualisiert)
 }
 
 /// Takes the Cortex away: only the switch. Its answers, its files and the learning state stay.
@@ -823,22 +851,17 @@ fn hauptskriptum_aus_eintrag(c: &Cortex, liste: &[Datei]) -> Option<String> {
 fn skript_cache_text(
     v: &Vault,
     ordner: &str,
-    c: &Cortex,
-    liste: &[Datei],
     gesperrt: &BTreeSet<String>,
     hat_eigenes_delta: bool,
 ) -> Result<String> {
     let fach = crate::bretter::protokoll::fach_des_cortex(v, ordner)?;
-    let fach_haupt = match fach {
-        Some(f) => crate::quellenrang::hauptskriptum(v, &f.to_string())?,
-        None => None,
-    };
-    let haupt_pfad = fach_haupt
-        .or_else(|| hauptskriptum_aus_eintrag(c, liste))
+    let haupt_pfad = hauptskriptum_pfad(v, fach, Some(ordner))?
         .filter(|p| !crate::steuerung::pdf_verdeckt(gesperrt, p));
     let mut text = String::new();
     if let Some(pfad) = haupt_pfad {
         if let Ok(Some(cache)) = crate::skript_cache::lesen_aktuell(v, &pfad) {
+            // Explicit `mathe_kontext.notations_delta` takes precedence over the auto-extracted
+            // script-cache delta (subject-view corrections sync into both).
             if !hat_eigenes_delta && !cache.notations_delta.is_empty() {
                 text.push_str("Notations-Delta (Abweichungen vom Standard):\n");
                 for z in &cache.notations_delta {
@@ -873,11 +896,6 @@ pub fn skript_hinweis_fuer_tutor(v: &Vault, ordner: &str) -> Result<Option<Strin
         return Ok(None);
     }
     let (gesperrt, _) = zurueckgehalten(v)?;
-    let liste: Vec<Datei> = dateien::dateien(v, c.datei_vault)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|d| !crate::steuerung::pdf_verdeckt(&gesperrt, &d.pfad))
-        .collect();
     let mut text = String::new();
     let mut hat_eigenes_delta = false;
     if let Some(mk) = &c.angaben.mathe_kontext {
@@ -889,14 +907,7 @@ pub fn skript_hinweis_fuer_tutor(v: &Vault, ordner: &str) -> Result<Option<Strin
             }
         }
     }
-    text.push_str(&skript_cache_text(
-        v,
-        ordner,
-        &c,
-        &liste,
-        &gesperrt,
-        hat_eigenes_delta,
-    )?);
+    text.push_str(&skript_cache_text(v, ordner, &gesperrt, hat_eigenes_delta)?);
     Ok((!text.is_empty()).then_some(text))
 }
 
@@ -937,14 +948,11 @@ pub fn fuer_tutor_nach_name(v: &Vault, ordner: &str) -> Result<Option<String>> {
         .mathe_kontext
         .as_ref()
         .is_some_and(|mk| !mk.notations_delta.is_empty());
-    text.push_str(&skript_cache_text(
-        v,
-        ordner,
-        &c,
-        &liste,
-        &gesperrt,
-        hat_eigenes_delta,
-    )?);
+    text.push_str(&skript_cache_text(v, ordner, &gesperrt, hat_eigenes_delta)?);
+    if let Some(brief) = crate::sitzung_steckbrief::klartext_fuer_tutor(v, Some(ordner)) {
+        text.push_str(&brief);
+        text.push('\n');
+    }
     if let Some(r) = regeln {
         text.push_str(&r);
     }

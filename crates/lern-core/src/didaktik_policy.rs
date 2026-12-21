@@ -21,7 +21,9 @@ pub const MASTERY_INTERMEDIATE_AB: f64 = 0.45;
 /// Minimum score for [`MasteryBand::Advanced`] (expertise-reversal threshold).
 pub const MASTERY_ADVANCED_AB: f64 = 0.75;
 /// Maximum number of recent error lines included in the Phase 0 plain-text brief.
-pub const MAX_STECKBRIEF_FEHLER: usize = 3;
+pub const MAX_STECKBRIEF_FEHLER: usize = 5;
+/// Maximum number of chapter prerequisites included in the Phase 0 plain-text brief.
+pub const MAX_STECKBRIEF_VORAUSSETZUNGEN: usize = 4;
 
 /// Appends `didaktik`'s [`REGIE_KOPF`] control block once when not already present.
 pub fn regie_anhaengen(system: &mut String, didaktik: Option<&DidaktikState>) {
@@ -33,6 +35,31 @@ pub fn regie_anhaengen(system: &mut String, didaktik: Option<&DidaktikState>) {
             system.push_str(&d.system_regie());
         }
     }
+}
+
+/// Builds the Phase-0 [`LernProfil`] from cached PC2 artifacts without scanning logs or PDFs:
+/// post-session typical errors from `sitzung_steckbrief` and chapter prerequisites from
+/// `kapitel_graph` for the Cortex's Prio-1 main script.
+pub fn profil_fuer_cortex(vault: &Vault, cortex: Option<&str>, thema: &str) -> LernProfil {
+    let mut profil = LernProfil::default();
+    if let Some(brief) = crate::sitzung_steckbrief::lesen(vault, cortex) {
+        profil.letzte_fehler = brief.fehler;
+    }
+    if let Some(ordner) = cortex.map(str::trim).filter(|s| !s.is_empty()) {
+        let fach = bretter::protokoll::fach_des_cortex(vault, ordner)
+            .ok()
+            .flatten();
+        if let Ok(Some(haupt)) = crate::cortex::hauptskriptum_pfad(vault, fach, Some(ordner)) {
+            if let Ok(Some(graph)) = crate::kapitel_graph::lesen_aktuell(vault, &haupt) {
+                profil.voraussetzungen = crate::kapitel_graph::vorbedingungen_fuer(&graph, thema)
+                    .into_iter()
+                    .map(|k| k.titel)
+                    .take(MAX_STECKBRIEF_VORAUSSETZUNGEN)
+                    .collect();
+            }
+        }
+    }
+    profil
 }
 
 /// Derives the deterministic D1 didactic policy state from a board session (active plan, board
@@ -49,8 +76,12 @@ pub fn zustand_fuer_brett(
         .map(|k| k.titel.as_str())
         .filter(|t| !t.trim().is_empty())
         .unwrap_or(thema);
-    // shortcut: uses default novice profile until Vault pretest/Cortex mastery feeds LernProfil.
-    let mut state = DidaktikState::neu(thema, &LernProfil::default());
+    let profil = profil_fuer_cortex(
+        vault,
+        brett_kopf.as_ref().and_then(|k| k.cortex.as_deref()),
+        thema,
+    );
+    let mut state = DidaktikState::neu(thema, &profil);
     let mut fehlversuche = 0u32;
     let mut plan_stand = None;
     if let Some(kopf) = &brett_kopf {
@@ -207,6 +238,9 @@ pub struct LernProfil {
     pub vorwissen_kurz: Option<String>,
     /// Recent concrete error notes (sanitized into plain text).
     pub letzte_fehler: Vec<String>,
+    /// Prerequisite chapters derived from the script TOC graph (Phase 0 check).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voraussetzungen: Vec<String>,
 }
 
 impl LernProfil {
@@ -244,6 +278,16 @@ impl LernProfil {
             .filter(|s| !s.is_empty())
         {
             teile.push(format!("Vorwissen: {vor}"));
+        }
+        let voraussetzungen: Vec<String> = self
+            .voraussetzungen
+            .iter()
+            .map(|v| bereinige_klartext(v, 80))
+            .filter(|v| !v.is_empty())
+            .take(MAX_STECKBRIEF_VORAUSSETZUNGEN)
+            .collect();
+        if !voraussetzungen.is_empty() {
+            teile.push(format!("Voraussetzungen: {}", voraussetzungen.join(", ")));
         }
         let fehler: Vec<String> = self
             .letzte_fehler
@@ -1524,8 +1568,11 @@ mod tests {
                 r#"{"fehler":"Vorzeichen vertauscht"}"#.into(),
                 "Einheit vergessen".into(),
                 "Grenzfall ignoriert".into(),
+                "Faktor 2 vergessen".into(),
+                "Winkel in Grad statt Rad".into(),
                 "Älterer Fehler außerhalb Limit".into(),
             ],
+            voraussetzungen: Vec::new(),
         }
     }
 
@@ -1535,6 +1582,7 @@ mod tests {
             cortex_beherrschung: Some(0.9),
             vorwissen_kurz: Some("Sicher in Impuls- und Energieerhaltung".into()),
             letzte_fehler: Vec::new(),
+            voraussetzungen: Vec::new(),
         }
     }
 
@@ -1547,7 +1595,7 @@ mod tests {
         assert!(brief.contains("Vortest 20 %"), "{brief}");
         assert!(brief.contains("Cortex 30 %"), "{brief}");
         assert!(brief.contains("Vorzeichen vertauscht"), "{brief}");
-        assert!(!brief.contains("Älterer Fehler"), "capped at 3: {brief}");
+        assert!(!brief.contains("Älterer Fehler"), "capped at 5: {brief}");
         assert!(
             !brief.contains('{') && !brief.contains('}') && !brief.contains('"'),
             "must never leak raw JSON: {brief}"
@@ -2103,6 +2151,98 @@ mod tests {
         assert_eq!(
             zustand_fuer_brett(&vault, Some(&brett.id), "", 0).fehlversuche_in_folge,
             0
+        );
+    }
+
+    #[test]
+    fn phase_0_loads_kapitel_graph_prerequisites_and_post_session_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(&dir.path().join("v")).unwrap();
+        vault.set_device("pc").unwrap();
+        let drive = dir.path().join("uni");
+        std::fs::create_dir_all(drive.join("EDyn")).unwrap();
+        std::fs::write(
+            drive.join("EDyn/Skript.pdf"),
+            crate::testvault::pdf("EDyn", 10),
+        )
+        .unwrap();
+        let dv = crate::dateien::einrichten(&vault, &drive).unwrap().id;
+        crate::dateien::einlesen(&vault, dv).unwrap();
+        crate::pdf::ordner_hinzufuegen(&vault, &drive).unwrap();
+        let haupt = crate::dateien::dateien(&vault, dv)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "EDyn/Skript.pdf")
+            .unwrap()
+            .kennung;
+        crate::cortex::einrichten(
+            &vault,
+            dv,
+            "EDyn",
+            crate::cortex::Angaben {
+                hauptskriptum: Some(haupt),
+                ..crate::cortex::Angaben::default()
+            },
+        )
+        .unwrap();
+        crate::pdftext::ablegen(
+            &vault,
+            "EDyn/Skript.pdf",
+            &[crate::quelltext::SeitenText {
+                seite: 1,
+                text: "Elektrodynamik".into(),
+            }],
+        )
+        .unwrap();
+        let auf = crate::skript_cache::auftrag(&vault, "EDyn/Skript.pdf").unwrap();
+        crate::skript_cache::annehmen(
+            &vault,
+            &auf,
+            &serde_json::json!({
+                "notations_delta": [],
+                "toc": [
+                    {"titel": "1 Vektoranalysis", "ebene": 1, "seite": 1},
+                    {"titel": "2 Elektrostatik", "ebene": 1, "seite": 5},
+                ],
+            }),
+        )
+        .unwrap();
+        crate::kapitel_graph::aus_skript_cache(&vault, "EDyn/Skript.pdf")
+            .unwrap()
+            .unwrap();
+
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-21T10:00:00+01:00").unwrap();
+        let brett =
+            bretter::whiteboards::anlegen_frei(&vault, "Elektrostatik", None, jetzt).unwrap();
+        bretter::whiteboards::einsortieren(&vault, &brett.id, "EDyn").unwrap();
+        let s_auf =
+            crate::sitzung_steckbrief::auftrag(&vault, Some("EDyn"), &brett.id, jetzt).unwrap();
+        crate::sitzung_steckbrief::annehmen(
+            &vault,
+            &s_auf,
+            &serde_json::json!({
+                "staerken": ["Divergenz sicher"],
+                "luecken": ["Gauss-Flaeche waehlen"],
+                "fehler": ["Vorzeichen im Potential vergessen"],
+            }),
+        )
+        .unwrap();
+
+        let d = zustand_fuer_brett(&vault, Some(&brett.id), "Elektrostatik", 0);
+        assert!(
+            d.steckbrief.contains("Voraussetzungen: 1 Vektoranalysis"),
+            "{}",
+            d.steckbrief
+        );
+        assert!(
+            d.steckbrief.contains("Vorzeichen im Potential vergessen"),
+            "{}",
+            d.steckbrief
+        );
+        assert!(
+            !d.steckbrief.contains('{') && !d.steckbrief.contains('"'),
+            "{}",
+            d.steckbrief
         );
     }
 }
