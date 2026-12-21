@@ -5,6 +5,7 @@ import type { BrettGemeldet } from "./BrettGemeldet";
 import type { BrettLiegend } from "./BrettLiegend";
 import type { BrettSchritt } from "./BrettSchritt";
 import type { BrettVerbindung } from "./BrettVerbindung";
+import type { FeldAnalyse } from "./FeldAnalyse";
 
 /**
  * Computed from the log, never saved.
@@ -25,4 +26,8 @@ schritte: Array<BrettSchritt>, gemeldet: Array<BrettGemeldet>,
 /**
  * The learner's answers to `frage` elements that lie, in log order.
  */
-antworten?: Array<BrettAntwort>, };
+antworten?: Array<BrettAntwort>, 
+/**
+ * Field helper analysis for „Feld A/B/C“ (0.8.56, D2b), computed by the core.
+ */
+feld_analyse?: FeldAnalyse, };

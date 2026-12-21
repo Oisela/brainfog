@@ -47,4 +47,95 @@ describe("Signalling and fields on the board (0.8.55, D2)", () => {
     await act(async () => root.unmount());
     box.remove();
   });
+
+  it("wires Feld A translation help, Feld B breaking-point marks, and Feld C cover switch", async () => {
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    const root = createRoot(box);
+    const stand: BrettStand = {
+      ...leer,
+      id: "D2b",
+      elemente: [
+        { art: "kasten", id: "FA", titel: "Feld A: Gegeben & Annahmen", wer: "tutor", schritt: 1, x: 0, y: 0, b: 48, h: 30 },
+        { art: "kasten", id: "FB", titel: "Feld B: Skizze & Wirkmodell", wer: "tutor", schritt: 1, x: 52, y: 0, b: 48, h: 30 },
+        { art: "kasten", id: "FC", titel: "Feld C: Schritte & Gleichungen", wer: "tutor", schritt: 1, x: 0, y: 34, b: 48, h: 30 },
+        { art: "text", id: "a1", text: "reibungsfrei, löst nicht ab", wer: "tutor", schritt: 1, x: 2, y: 6 },
+        { art: "text", id: "b1", text: "Bruchstelle: Licht hat keine Räder", wer: "tutor", schritt: 2, x: 54, y: 6 },
+        { art: "pfeil", id: "b2", text: "Bruchstelle: keine Masse", wer: "tutor", schritt: 2, von: [56, 14], nach: [76, 14] },
+        { art: "text", id: "c1", text: "Muster: F = m a", wer: "tutor", schritt: 3, x: 2, y: 40 },
+        { art: "text", id: "c2", text: "Eigener Versuch", wer: "ich", schritt: 3, x: 2, y: 48 },
+        { art: "text", id: "out", text: "masselos", wer: "tutor", schritt: 3, x: 120, y: 80 },
+      ],
+      feld_analyse: {
+        feld_a: "FA",
+        uebersetzungen: [
+          { begriff: "reibungsfrei", formel: "$\\mu = 0$" },
+          { begriff: "löst nicht ab", formel: "$N \\ge 0$" },
+        ],
+        bruchstellen: ["b1", "b2"],
+        feld_c: "FC",
+        feld_c_tutor_ids: ["c1"],
+        glossar: [
+          { begriff: "reibungsfrei", formel: "$\\mu = 0$" },
+          { begriff: "$v_{\\max}$", formel: "$dv/dt = 0$" },
+          { begriff: "löst nicht ab", formel: "$N \\ge 0$" },
+          { begriff: "aus der Ruhe", formel: "$v_0 = 0$" },
+        ],
+      },
+    };
+
+    await act(async () => root.render(<BrettFlaeche stand={stand} />));
+
+    // Feld A: automatic translation strip + accessible glossary toggle closed by Escape.
+    const hilfeA = box.querySelector<HTMLElement>('[data-feld-hilfe="A"]')!;
+    expect(hilfeA.textContent).toContain("reibungsfrei");
+    expect(hilfeA.textContent).toContain("löst nicht ab");
+    expect(hilfeA.textContent).not.toContain("masselos");
+    const knopfA = box.querySelector<HTMLButtonElement>('.brett-kasten[data-id="FA"] button.brett-feld-knopf')!;
+    expect(knopfA.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => knopfA.click());
+    expect(knopfA.getAttribute("aria-expanded")).toBe("true");
+    const glossar = box.querySelector<HTMLElement>(`#${CSS.escape(knopfA.getAttribute("aria-controls")!)}`)!;
+    expect(glossar.textContent).toContain("aus der Ruhe");
+    expect(glossar.querySelectorAll('[data-treffer="ja"]').length).toBe(2);
+    await act(async () => {
+      glossar.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(knopfA.getAttribute("aria-expanded")).toBe("false");
+
+    // Feld B: breaking-point text and arrow marked; elements outside Feld B untouched.
+    expect(box.querySelector<HTMLElement>('.brett-el[data-id="b1"]')!.dataset.bruchstelle).toBe("ja");
+    expect(box.querySelector<HTMLElement>('.brett-el[data-id="b2"]')!.dataset.bruchstelle).toBe("ja");
+    expect(box.querySelector<HTMLElement>('.brett-el[data-id="a1"]')!.dataset.bruchstelle).toBeUndefined();
+    expect(box.querySelector<HTMLElement>('.brett-el[data-id="out"]')!.dataset.bruchstelle).toBeUndefined();
+
+    // Feld C: Benjamin-Franklin cover switch hides tutor derivation only, keeps learner notes visible.
+    const schalter = box.querySelector<HTMLButtonElement>('.brett-kasten[data-id="FC"] [role="switch"]')!;
+    expect(schalter.getAttribute("aria-checked")).toBe("false");
+    const c1 = () => box.querySelector<HTMLElement>('.brett-el[data-id="c1"]')!;
+    const c2 = () => box.querySelector<HTMLElement>('.brett-el[data-id="c2"]')!;
+    expect(c1().dataset.verdeckt).toBeUndefined();
+    await act(async () => schalter.click());
+    expect(schalter.getAttribute("aria-checked")).toBe("true");
+    expect(c1().dataset.verdeckt).toBe("ja");
+    expect(c1().getAttribute("aria-hidden")).toBe("true");
+    expect(c1().hasAttribute("inert")).toBe(true);
+    expect(c2().dataset.verdeckt).toBeUndefined();
+    expect(box.querySelector<HTMLElement>('.brett-el[data-id="out"]')!.dataset.verdeckt).toBeUndefined();
+    expect(box.querySelector('[data-id="FC"] [role="status"]')?.textContent).toContain("rekonstruieren");
+    await act(async () => schalter.click());
+    expect(schalter.getAttribute("aria-checked")).toBe("false");
+    expect(c1().dataset.verdeckt).toBeUndefined();
+    expect(c1().getAttribute("aria-hidden")).toBeNull();
+    expect(c1().hasAttribute("inert")).toBe(false);
+    expect(box.querySelector('[data-id="FC"] [role="status"]')).toBeNull();
+
+    // Switching to another board resets cover and glossary state.
+    await act(async () => schalter.click());
+    await act(async () => root.render(<BrettFlaeche stand={{ ...stand, id: "D2b-2" }} />));
+    expect(box.querySelector<HTMLButtonElement>('.brett-kasten[data-id="FC"] [role="switch"]')!.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => root.unmount());
+    box.remove();
+  });
 });

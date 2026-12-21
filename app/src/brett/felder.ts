@@ -1,10 +1,10 @@
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 
 /**
- * Dual coding on the board (0.8.55, D2): a physics explanation in four fields („Feld A“ … „Feld D“,
- * boxes the tutor titles so), drawn a little at a time, the newest piece highlighted. The rules of
- * a move (at most 2 new elements, labels of at most 15 words) are the core's
- * (`lern_core::bretter::felder`).
+ * Dual coding on the board (0.8.55, D2; 0.8.56, D2b): a physics explanation in four fields
+ * („Feld A“ … „Feld D“, boxes the tutor titles so), drawn a little at a time, the newest piece
+ * highlighted. Translation rules, breaking points, and field membership live in the core
+ * (`lern_core::bretter::felder`) so app and MCP always agree.
  */
 export type Feld = "A" | "B" | "C" | "D";
 

@@ -8,7 +8,7 @@ import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rahmeGruppe, rahmenRand, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import type { Seite } from "../../../typen/Seite";
-import { AbgehaktKontext, BrettKontext, farbe, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
+import { AbgehaktKontext, BrettKontext, farbe, FeldKontext, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, leistePlatz, mitRahmen, ueberDemNamen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
@@ -1431,6 +1431,12 @@ export function BrettFlaeche({
   };
   const taste = (e: KeyboardEvent) => {
     if ((e.target as Element).closest("input, textarea, select")) return;
+    if (glossarOffen && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setGlossarOffen(false);
+      return;
+    }
     if (entwurf && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -1488,21 +1494,79 @@ export function BrettFlaeche({
     for (const el of els) el.setAttribute("data-vorn", "");
     return () => els.forEach((el) => el.removeAttribute("data-vorn"));
   }, [vorn, elemente]);
-  // Signalling (0.8.55, D2): the newest piece stands out. A mark on the DOM like `data-vorn`, set
-  // again when a lazy tile (notiz, brett, dreid) swaps its placeholder for the real node.
+  // Signalling (0.8.55, D2) and field marks (0.8.56, D2b): the newest piece, Feld B breaking
+  // points, and Feld C covered tutor elements. Set again when a lazy tile swaps in.
   const blickMit = blick?.mit?.join(" ");
   const aktiv = useMemo(
     () => new Set(signal(elemente, blick && { id: blick.id, mit: blickMit ? blickMit.split(" ") : undefined })),
     // `blick` is a new object each render; its id and `mit` are what count.
     [elemente, blick?.id, blickMit],
   );
+  const analyse = stand.feld_analyse;
+  const [glossarOffen, setGlossarOffen] = useState(false);
+  const [feldCVerdeckt, setFeldCVerdeckt] = useState(false);
+  useEffect(() => {
+    setGlossarOffen(false);
+    setFeldCVerdeckt(false);
+  }, [stand.id]);
+  // Keyed on value (like `rahmenSchluessel`) so moving one tile does not re-render every `kasten`.
+  const feldA = analyse?.feld_a;
+  const feldC = analyse?.feld_c;
+  const paare = (s: string) =>
+    s
+      ? s.split("\n").map((z) => {
+          const [begriff, formel] = z.split("\t");
+          return { begriff, formel };
+        })
+      : [];
+  const uebersetzungsSchluessel = (analyse?.uebersetzungen ?? []).map((u) => `${u.begriff}\t${u.formel}`).join("\n");
+  const uebersetzungen = useMemo(() => paare(uebersetzungsSchluessel), [uebersetzungsSchluessel]);
+  const glossarSchluessel = (analyse?.glossar ?? []).map((u) => `${u.begriff}\t${u.formel}`).join("\n");
+  const glossar = useMemo(() => paare(glossarSchluessel), [glossarSchluessel]);
+  const bruchstellenSchluessel = (analyse?.bruchstellen ?? []).join("\0");
+  const bruchstellen = useMemo(
+    () => new Set(bruchstellenSchluessel ? bruchstellenSchluessel.split("\0") : []),
+    [bruchstellenSchluessel],
+  );
+  const feldCTutorSchluessel = (analyse?.feld_c_tutor_ids ?? []).join("\0");
+  const feldCTutorIds = useMemo(
+    () => new Set(feldCTutorSchluessel ? feldCTutorSchluessel.split("\0") : []),
+    [feldCTutorSchluessel],
+  );
+  const feldSteuerung = useMemo(
+    () => ({
+      feldA,
+      uebersetzungen,
+      glossar,
+      glossarOffen,
+      setGlossarOffen,
+      feldC,
+      feldCVerdeckt,
+      setFeldCVerdeckt,
+    }),
+    [feldA, uebersetzungen, glossar, glossarOffen, feldC, feldCVerdeckt],
+  );
+  const verdeckt = useMemo(
+    () => (feldCVerdeckt ? feldCTutorIds : new Set<string>()),
+    [feldCVerdeckt, feldCTutorIds],
+  );
   useLayoutEffect(() => {
     const wurzel = welt.current;
-    if (!wurzel || !aktiv.size) return;
+    if (!wurzel || (!aktiv.size && !bruchstellen.size && !verdeckt.size)) return;
     const markiere = (el: Element) => {
-      if (el instanceof HTMLElement && aktiv.has(el.dataset.id!) && el.dataset.signal !== "aktiv") el.dataset.signal = "aktiv";
+      if (!(el instanceof HTMLElement)) return;
+      const id = el.dataset.id;
+      if (!id) return;
+      if (aktiv.has(id) && el.dataset.signal !== "aktiv") el.dataset.signal = "aktiv";
+      if (bruchstellen.has(id) && el.dataset.bruchstelle !== "ja") el.dataset.bruchstelle = "ja";
+      if (verdeckt.has(id) && el.dataset.verdeckt !== "ja") {
+        el.dataset.verdeckt = "ja";
+        el.setAttribute("aria-hidden", "true");
+        el.setAttribute("inert", "");
+      }
     };
-    for (const id of aktiv) {
+    const ids = new Set([...aktiv, ...bruchstellen, ...verdeckt]);
+    for (const id of ids) {
       for (const el of wurzel.querySelectorAll(`.brett-el[data-id="${CSS.escape(id)}"]`)) markiere(el);
     }
     const beobachter = new MutationObserver((liste) => {
@@ -1518,8 +1582,14 @@ export function BrettFlaeche({
     return () => {
       beobachter.disconnect();
       wurzel.querySelectorAll<HTMLElement>("[data-signal]").forEach((el) => delete el.dataset.signal);
+      wurzel.querySelectorAll<HTMLElement>("[data-bruchstelle]").forEach((el) => delete el.dataset.bruchstelle);
+      wurzel.querySelectorAll<HTMLElement>("[data-verdeckt]").forEach((el) => {
+        delete el.dataset.verdeckt;
+        el.removeAttribute("aria-hidden");
+        el.removeAttribute("inert");
+      });
     };
-  }, [aktiv]);
+  }, [aktiv, bruchstellen, verdeckt]);
   const entferne = (el: BrettLiegend) => {
     if (el.wer !== "ich") return setHinweis(NUR_EIGENES);
     setWahl(null);
@@ -1933,7 +2003,9 @@ export function BrettFlaeche({
           </svg>
           <BrettKontext.Provider value={stand}>
             <NotizKachelKontext.Provider value={notizKacheln}>
-              <RahmenKontext.Provider value={rahmen}>{ebene}</RahmenKontext.Provider>
+              <FeldKontext.Provider value={feldSteuerung}>
+                <RahmenKontext.Provider value={rahmen}>{ebene}</RahmenKontext.Provider>
+              </FeldKontext.Provider>
             </NotizKachelKontext.Provider>
           </BrettKontext.Provider>
           {strecken.map(({ v, ecke, zentrum }) => {

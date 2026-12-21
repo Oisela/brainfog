@@ -6,10 +6,327 @@
 //! The four fields of a physics explanation (#2541) are four boxes titled „Feld A“ … „Feld D“:
 //! `vier_felder: true` lays them, `feld: "B"` on an element puts it into its box, below the title.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::platz::Liegt;
-use super::Liegend;
+use super::{Liegend, Wer};
+
+/// Everyday wording translated to a physics condition in Feld A (0.8.56, D2b).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Uebersetzung.ts"))]
+pub struct Uebersetzung {
+    pub begriff: String,
+    pub formel: String,
+}
+
+/// Core-computed field helper state for „Feld A/B/C“ (0.8.56, D2b), shared by app and MCP.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "FeldAnalyse.ts"))]
+pub struct FeldAnalyse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub feld_a: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uebersetzungen: Vec<Uebersetzung>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bruchstellen: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub feld_c: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub feld_c_tutor_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub glossar: Vec<Uebersetzung>,
+}
+
+impl FeldAnalyse {
+    pub fn ist_leer(&self) -> bool {
+        self.feld_a.is_none()
+            && self.uebersetzungen.is_empty()
+            && self.bruchstellen.is_empty()
+            && self.feld_c.is_none()
+            && self.feld_c_tutor_ids.is_empty()
+    }
+}
+
+/// Canonical everyday-to-physics glossary for Feld A („Gegeben & Annahmen“).
+const UEBERSETZUNGEN: [(&str, &str); 8] = [
+    ("reibungsfrei", r"$\mu = 0$"),
+    (r"$v_{\max}$", r"$dv/dt = 0$"),
+    ("löst nicht ab", r"$N \ge 0$"),
+    ("aus der Ruhe", r"$v_0 = 0$"),
+    (
+        "konstante Geschwindigkeit",
+        r"$\vec a = 0$ (nur geradlinig)",
+    ),
+    ("im Gleichgewicht", r"$\sum F = 0$"),
+    ("masselos", r"$m = 0$"),
+    ("stationär", r"$\partial/\partial t = 0$"),
+];
+
+fn ist_wort(c: char) -> bool {
+    c.is_alphanumeric()
+}
+
+fn hat_grenze(s: &str, start: usize, end: usize, exakt_ende: bool) -> bool {
+    let davor_ok = s[..start].chars().next_back().is_none_or(|c| !ist_wort(c));
+    let danach_ok = !exakt_ende || s[end..].chars().next().is_none_or(|c| !ist_wort(c));
+    davor_ok && danach_ok
+}
+
+fn ist_verneint(s: &str, start: usize) -> bool {
+    s[..start]
+        .rsplit(|c: char| !ist_wort(c) && !c.is_whitespace())
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .rev()
+        .take(3)
+        .any(|w| w == "nicht" || w.starts_with("kein"))
+}
+
+fn enthaelt(s: &str, muster: &str, exakt_ende: bool) -> bool {
+    s.match_indices(muster)
+        .any(|(i, _)| hat_grenze(s, i, i + muster.len(), exakt_ende) && !ist_verneint(s, i))
+}
+
+fn ruht_ohne_nicht(s: &str) -> bool {
+    s.match_indices("ruht").any(|(i, _)| {
+        let end = i + "ruht".len();
+        hat_grenze(s, i, end, true)
+            && !ist_verneint(s, i)
+            && s[end..].trim_start().split(|c: char| !ist_wort(c)).next() != Some("nicht")
+    })
+}
+
+fn hat_v_max(s: &str) -> bool {
+    s.match_indices("v_{").any(|(i, _)| {
+        if !hat_grenze(s, i, i, false) {
+            return false;
+        }
+        let rest = &s[i + 3..];
+        let Some(zu) = rest.find('}') else {
+            return false;
+        };
+        let innen = rest[..zu].trim();
+        (innen == r"\max" || innen == "max") && hat_grenze(s, i, i + 3 + zu + 1, true)
+    })
+}
+
+fn trifft_uebersetzung(s: &str, idx: usize) -> bool {
+    match idx {
+        0 => enthaelt(s, "reibungsfrei", false) || enthaelt(s, "ohne reibung", true),
+        1 => {
+            hat_v_max(s)
+                || [
+                    "v_max",
+                    "maximalgeschwindigkeit",
+                    "maximale geschwindigkeit",
+                    "maximalen geschwindigkeit",
+                    "maximaler geschwindigkeit",
+                    "höchstgeschwindigkeit",
+                    "hochstgeschwindigkeit",
+                ]
+                .iter()
+                .any(|m| enthaelt(s, m, true))
+        }
+        2 => [
+            "löst nicht ab",
+            "löst sich nicht ab",
+            "lost nicht ab",
+            "lost sich nicht ab",
+            "ohne abzuheben",
+            "bleibt in kontakt",
+        ]
+        .iter()
+        .any(|m| enthaelt(s, m, true)),
+        3 => enthaelt(s, "aus der ruhe", true) || ruht_ohne_nicht(s),
+        4 => [
+            "konstante geschwindigkeit",
+            "konstanten geschwindigkeit",
+            "konstanter geschwindigkeit",
+        ]
+        .iter()
+        .any(|m| enthaelt(s, m, true)),
+        5 => [
+            "im gleichgewicht",
+            "kräftegleichgewicht",
+            "kraftegleichgewicht",
+        ]
+        .iter()
+        .any(|m| enthaelt(s, m, true)),
+        6 => enthaelt(s, "masselos", false),
+        7 => enthaelt(s, "stationär", false) || enthaelt(s, "stationar", false),
+        _ => false,
+    }
+}
+
+/// All glossary entries in canonical order.
+pub fn glossar() -> Vec<Uebersetzung> {
+    UEBERSETZUNGEN
+        .iter()
+        .map(|(begriff, formel)| Uebersetzung {
+            begriff: (*begriff).into(),
+            formel: (*formel).into(),
+        })
+        .collect()
+}
+
+/// Matches everyday physics wording in `text` in canonical order, each rule at most once.
+pub fn uebersetzungen_fuer_text(text: &str) -> Vec<Uebersetzung> {
+    let normalisiert = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    UEBERSETZUNGEN
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| trifft_uebersetzung(&normalisiert, *i))
+        .map(|(_, (begriff, formel))| Uebersetzung {
+            begriff: (*begriff).into(),
+            formel: (*formel).into(),
+        })
+        .collect()
+}
+
+fn punkt_in_box(x: f64, y: f64, k: [f64; 4]) -> bool {
+    (k[0]..k[0] + k[2]).contains(&x) && (k[1]..k[1] + k[3]).contains(&y)
+}
+
+/// Whether `el` belongs to field box `(k_id, k)`. Arrows count solely by their midpoint so an
+/// arrow crossing two fields never leaks into the other field.
+fn liegt_in_feld(el: &Map<String, Value>, k_id: &str, k: [f64; 4]) -> bool {
+    let art = el.get("art").and_then(Value::as_str).unwrap_or_default();
+    if el.get("id").and_then(Value::as_str) == Some(k_id) || art == "strich" {
+        return false;
+    }
+    if feld_von(el).is_some() {
+        return false;
+    }
+    if art == "pfeil" {
+        let p = |name: &str, i: usize| el.get(name).and_then(|v| v.get(i)).and_then(Value::as_f64);
+        let (Some(x0), Some(y0), Some(x1), Some(y1)) =
+            (p("von", 0), p("von", 1), p("nach", 0), p("nach", 1))
+        else {
+            return false;
+        };
+        return punkt_in_box((x0 + x1) / 2.0, (y0 + y1) / 2.0, k);
+    }
+    let (Some(x), Some(y)) = (
+        el.get("x").and_then(Value::as_f64),
+        el.get("y").and_then(Value::as_f64),
+    ) else {
+        return false;
+    };
+    punkt_in_box(x, y, k)
+}
+
+fn text_von(el: &Map<String, Value>) -> String {
+    let str_feld = |k: &str| el.get(k).and_then(Value::as_str).unwrap_or_default();
+    match el.get("art").and_then(Value::as_str).unwrap_or_default() {
+        "text" | "pfeil" | "frage" => str_feld("text").to_string(),
+        "kasten" => str_feld("titel").to_string(),
+        "formel" => {
+            let mut teile = vec![str_feld("formel")];
+            if let Some(zeilen) = el.get("zeilen").and_then(Value::as_array) {
+                for z in zeilen.iter().filter_map(Value::as_object) {
+                    if let Some(f) = z.get("formel").and_then(Value::as_str) {
+                        teile.push(f);
+                    }
+                    if let Some(t) = z.get("text").and_then(Value::as_str) {
+                        teile.push(t);
+                    }
+                }
+            }
+            teile.join(" ")
+        }
+        "zeile" => format!("{} {}", str_feld("formel"), str_feld("warum")),
+        "rechnung" => {
+            let mut teile = vec![str_feld("titel")];
+            if let Some(zeilen) = el.get("zeilen").and_then(Value::as_array) {
+                for z in zeilen.iter().filter_map(Value::as_object) {
+                    for k in ["links", "rechts", "warum"] {
+                        if let Some(v) = z.get(k).and_then(Value::as_str) {
+                            teile.push(v);
+                        }
+                    }
+                }
+            }
+            teile.join(" ")
+        }
+        _ => String::new(),
+    }
+}
+
+/// Finds the active fields (last box titled „Feld A/B/C“) and computes Feld A translations,
+/// Feld B analogy breaking points, and Feld C tutor element IDs for both app and MCP.
+pub fn feld_analyse(elemente: &[Liegend]) -> FeldAnalyse {
+    let finde = |f: char| -> Option<(&str, [f64; 4])> {
+        elemente.iter().rev().find_map(|l| {
+            if feld_von(&l.element) != Some(f) {
+                return None;
+            }
+            let id = l.element.get("id")?.as_str()?;
+            Some((id, super::stunde::rahmen(&l.element)))
+        })
+    };
+    let a = finde('A');
+    let b = finde('B');
+    let c = finde('C');
+    let uebersetzungen = match a {
+        Some((a_id, a_k)) => {
+            let a_text = elemente
+                .iter()
+                .filter(|l| liegt_in_feld(&l.element, a_id, a_k))
+                .map(|l| text_von(&l.element))
+                .collect::<Vec<_>>()
+                .join("\n");
+            uebersetzungen_fuer_text(&a_text)
+        }
+        None => Vec::new(),
+    };
+    let bruchstellen = match b {
+        Some((b_id, b_k)) => elemente
+            .iter()
+            .filter(|l| {
+                liegt_in_feld(&l.element, b_id, b_k)
+                    && text_von(&l.element).to_lowercase().contains("bruchstelle")
+            })
+            .filter_map(|l| {
+                l.element
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    let feld_c_tutor_ids = match c {
+        Some((c_id, c_k)) => elemente
+            .iter()
+            .filter(|l| l.wer == Wer::Tutor && liegt_in_feld(&l.element, c_id, c_k))
+            .filter_map(|l| {
+                l.element
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    FeldAnalyse {
+        feld_a: a.map(|(id, _)| id.to_string()),
+        uebersetzungen,
+        bruchstellen,
+        feld_c: c.map(|(id, _)| id.to_string()),
+        feld_c_tutor_ids,
+        glossar: if a.is_some() { glossar() } else { Vec::new() },
+    }
+}
 
 /// New elements of one move: more would be a poster to read, not a drawing to follow.
 pub const MAX_NEU_JE_ZUG: usize = 2;
@@ -69,8 +386,7 @@ pub fn in_felder(
             let unten = liegt
                 .iter()
                 .filter(|l| l.id != i && !matches!(l.art.as_str(), "pfeil" | "strich"))
-                .filter(|l| (k[0]..k[0] + k[2]).contains(&l.kiste[0]))
-                .filter(|l| (k[1]..k[1] + k[3]).contains(&l.kiste[1]))
+                .filter(|l| punkt_in_box(l.kiste[0], l.kiste[1], k))
                 .map(|l| (l.kiste[1] + l.kiste[3] - k[1]).ceil())
                 .fold(TITEL, f64::max);
             boxen.push((f, i, [k[2], k[3]], unten));
@@ -395,6 +711,199 @@ mod tests {
         let t3 = json!({"art": "text", "text": "noch", "feld": "B"});
         let (liegt4, _) = lege(&brett, liegt3, 9, vec![t3]).unwrap();
         assert_eq!(platz(&liegt4, "n9")[1], (t[1] + t[3]).ceil());
+    }
+
+    fn liegend(v: Value, wer: Wer) -> Liegend {
+        Liegend {
+            element: el(v),
+            wer,
+            schritt: Some(1),
+        }
+    }
+
+    #[test]
+    fn translates_everyday_physics_phrases_without_duplicates_or_false_positives() {
+        let treffer = uebersetzungen_fuer_text(
+            "Die Kugel gleitet reibungsfrei, erreicht $v_{\\max}$, löst nicht ab; reibungsfrei!",
+        );
+        let paare: Vec<(&str, &str)> = treffer
+            .iter()
+            .map(|u| (u.begriff.as_str(), u.formel.as_str()))
+            .collect();
+        assert_eq!(
+            paare,
+            vec![
+                ("reibungsfrei", r"$\mu = 0$"),
+                (r"$v_{\max}$", r"$dv/dt = 0$"),
+                ("löst nicht ab", r"$N \ge 0$"),
+            ]
+        );
+        let alle: Vec<String> = uebersetzungen_fuer_text(
+            "ohne\nReibung, v_{ \\max }, aus der Ruhe, konstante Geschwindigkeit, im Gleichgewicht, masselos, stationär",
+        )
+        .into_iter()
+        .map(|u| u.formel)
+        .collect();
+        assert_eq!(
+            alle,
+            vec![
+                r"$\mu = 0$",
+                r"$dv/dt = 0$",
+                r"$v_0 = 0$",
+                r"$\vec a = 0$ (nur geradlinig)",
+                r"$\sum F = 0$",
+                r"$m = 0$",
+                r"$\partial/\partial t = 0$",
+            ]
+        );
+        assert!(uebersetzungen_fuer_text("v_max").len() == 1);
+        assert!(uebersetzungen_fuer_text("Das Gesetz beruht auf Symmetrie.").is_empty());
+        assert!(uebersetzungen_fuer_text("av_max und v_{\\max}2").is_empty());
+
+        for falsch in [
+            "gleichförmig beschleunigt",
+            "gleichförmige Kreisbewegung",
+            "Die Ebene ist nicht reibungsfrei, μ = 0,2",
+            "Die Ebene ist nicht ganz reibungsfrei, μ = 0,1",
+            "Die Rolle ist nicht masselos",
+            "Das System ist nicht im Gleichgewicht",
+            "Das System ist nicht mehr im Gleichgewicht",
+            "keine konstante Geschwindigkeit",
+            "kein Kräftegleichgewicht",
+            "nicht ohne Reibung",
+            "nicht ohne abzuheben",
+        ] {
+            assert!(
+                uebersetzungen_fuer_text(falsch).is_empty(),
+                "unerwarteter Treffer für {falsch:?}"
+            );
+        }
+        assert_eq!(
+            uebersetzungen_fuer_text("Der Wagen fährt gleichförmig beschleunigt aus der Ruhe los.")
+                .iter()
+                .map(|u| u.begriff.as_str())
+                .collect::<Vec<_>>(),
+            vec!["aus der Ruhe"]
+        );
+        assert_eq!(
+            uebersetzungen_fuer_text("Die Rolle ist nicht masselos, das Seil ist masselos")
+                .iter()
+                .map(|u| u.begriff.as_str())
+                .collect::<Vec<_>>(),
+            vec!["masselos"]
+        );
+        assert_eq!(
+            uebersetzungen_fuer_text("Es ruht nicht. Im Gleichgewicht gilt das.")
+                .iter()
+                .map(|u| u.begriff.as_str())
+                .collect::<Vec<_>>(),
+            vec!["im Gleichgewicht"]
+        );
+    }
+
+    #[test]
+    fn scopes_analysis_to_fields_and_places_arrows_by_midpoint_only() {
+        let els = vec![
+            liegend(
+                json!({"art": "kasten", "id": "FA", "titel": "Feld A: Gegeben & Annahmen", "x": 0, "y": 0, "b": 48, "h": 30}),
+                Wer::Tutor,
+            ),
+            liegend(
+                json!({"art": "kasten", "id": "FB", "titel": "Feld B: Skizze & Wirkmodell", "x": 52, "y": 0, "b": 48, "h": 30}),
+                Wer::Tutor,
+            ),
+            liegend(
+                json!({"art": "kasten", "id": "FC", "titel": "Feld C: Schritte & Gleichungen", "x": 0, "y": 34, "b": 48, "h": 30}),
+                Wer::Tutor,
+            ),
+            liegend(
+                json!({"art": "text", "id": "a1", "x": 2, "y": 6, "text": "reibungsfrei, löst nicht ab"}),
+                Wer::Tutor,
+            ),
+            liegend(
+                json!({"art": "text", "id": "b1", "x": 54, "y": 6, "text": "Bruchstelle: Licht hat keine Räder"}),
+                Wer::Tutor,
+            ),
+            liegend(
+                json!({"art": "pfeil", "id": "b2", "von": [56, 12], "nach": [80, 12], "text": "Bruchstelle: keine Masse"}),
+                Wer::Tutor,
+            ),
+            // Arrow starting in A and ending in B with midpoint in B: belongs only to B.
+            liegend(
+                json!({"art": "pfeil", "id": "ab", "von": [40, 10], "nach": [90, 10], "text": "Bruchstelle: masselos"}),
+                Wer::Tutor,
+            ),
+            // Arrow from B to C with midpoint (56, 26) in B: must not be covered with Feld C.
+            liegend(
+                json!({"art": "pfeil", "id": "bc", "von": [72, 10], "nach": [40, 42], "text": "führt zu"}),
+                Wer::Tutor,
+            ),
+            // Arrow whose midpoint lies in the gap (x=50): belongs to neither field.
+            liegend(
+                json!({"art": "pfeil", "id": "gap", "von": [40, 20], "nach": [60, 20], "text": "Bruchstelle: stationär"}),
+                Wer::Tutor,
+            ),
+            liegend(
+                json!({"art": "text", "id": "c1", "x": 2, "y": 40, "text": "Schritt 1: F = m a"}),
+                Wer::Tutor,
+            ),
+            liegend(
+                json!({"art": "text", "id": "c2", "x": 2, "y": 48, "text": "Mein Versuch"}),
+                Wer::Ich,
+            ),
+            // Outside all fields: must not affect any helper.
+            liegend(
+                json!({"art": "text", "id": "x1", "x": 120, "y": 80, "text": "masselos, Bruchstelle außen"}),
+                Wer::Tutor,
+            ),
+        ];
+        let a = feld_analyse(&els);
+        assert_eq!(a.feld_a.as_deref(), Some("FA"));
+        assert_eq!(
+            a.uebersetzungen
+                .iter()
+                .map(|u| u.begriff.as_str())
+                .collect::<Vec<_>>(),
+            vec!["reibungsfrei", "löst nicht ab"]
+        );
+        assert_eq!(a.bruchstellen, vec!["b1", "b2", "ab"]);
+        assert_eq!(a.feld_c.as_deref(), Some("FC"));
+        assert_eq!(a.feld_c_tutor_ids, vec!["c1"]);
+        assert_eq!(a.glossar.len(), 8);
+        assert!(!a.ist_leer());
+
+        let ohne = feld_analyse(&els[11..]);
+        assert!(ohne.ist_leer());
+        assert!(ohne.glossar.is_empty());
+
+        let st = crate::bretter::BrettStand {
+            id: "D2b".into(),
+            titel: "Brett".into(),
+            fach: None,
+            thema: None,
+            lektion: None,
+            cortex: None,
+            elemente: els.clone(),
+            fremde: Vec::new(),
+            verbindungen: Vec::new(),
+            schritte: Vec::new(),
+            gemeldet: Vec::new(),
+            antworten: Vec::new(),
+            mit_art: false,
+            feld_analyse: Some(a.clone()),
+        };
+        let kurz = super::super::kurz(&st, &std::collections::BTreeMap::new());
+        assert_eq!(kurz["felder"]["uebersetzungen"], json!(a.uebersetzungen));
+        assert_eq!(kurz["felder"]["bruchstellen"], json!(["b1", "b2", "ab"]));
+        assert_eq!(kurz["felder"]["feld_c_tutor_ids"], json!(["c1"]));
+
+        // Keep `els` populated to verify `kurz` uses `st.feld_analyse` instead of recomputing.
+        let st_leer = crate::bretter::BrettStand {
+            feld_analyse: None,
+            ..st
+        };
+        let kurz_leer = super::super::kurz(&st_leer, &std::collections::BTreeMap::new());
+        assert!(kurz_leer.get("felder").is_none());
     }
 
     #[test]

@@ -2111,4 +2111,46 @@ mod tests {
             "{err_abgelehnt}"
         );
     }
+
+    #[test]
+    fn brett_lesen_reports_core_feld_analyse_matching_brett_stand() {
+        use crate::testhilfe::{beispiel, json as parse};
+
+        let (_dir, w) = beispiel();
+        let vault = w.vault();
+        vault.set_device("pc").unwrap();
+        let mut k = tutor(&w);
+        let laid = rufe(
+            &mut k,
+            "brett_lege",
+            json!({
+                "vier_felder": true,
+                "elemente": [
+                    {"art": "text", "text": "reibungsfrei, löst nicht ab", "feld": "A"},
+                    {"art": "text", "text": "Bruchstelle: keine Masse", "feld": "B"},
+                    {"art": "text", "text": "F = m a", "feld": "C"}
+                ]
+            }),
+        );
+        assert!(!laid.fehler, "{}", laid.text);
+        let id = parse(&laid.text)["brett"].as_str().unwrap().to_string();
+        let read = rufe(&mut k, "brett_lesen", json!({"brett": id}));
+        assert!(!read.fehler, "{}", read.text);
+        let gelesen = parse(&read.text);
+        let stand = bretter::lesen(vault, &id).unwrap();
+        let fa = stand.feld_analyse.expect("feld_analyse computed by core");
+        assert_eq!(
+            gelesen["felder"]["uebersetzungen"],
+            json!(fa.uebersetzungen)
+        );
+        assert_eq!(gelesen["felder"]["bruchstellen"], json!(fa.bruchstellen));
+        assert_eq!(
+            gelesen["felder"]["feld_c_tutor_ids"],
+            json!(fa.feld_c_tutor_ids)
+        );
+        assert_eq!(fa.uebersetzungen.len(), 2);
+        assert_eq!(fa.uebersetzungen[0].formel, r"$\mu = 0$");
+        assert_eq!(fa.bruchstellen.len(), 1);
+        assert_eq!(fa.feld_c_tutor_ids.len(), 1);
+    }
 }
