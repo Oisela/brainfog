@@ -69,6 +69,15 @@
   align-items: baseline;
   gap: var(--s2) var(--s4);
 }
+.wiederholen-modus-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.wiederholen-modus-zeile .auswahl {
+  flex-wrap: wrap;
+}
 .karte-frage,
 .karte-frage .lesetext {
   font-family: var(--serif);
