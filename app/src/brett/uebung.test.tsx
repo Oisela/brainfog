@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -2398,5 +2400,58 @@ describe("Vorwissen-Zwischenschritt vor der Theorie-Vorbereitung (VW1983)", () =
 
     await klick("×");
     expect(lektionFenster.zustand()).toBeNull();
+  });
+
+  it("shows a calm loading state without flashing raw PDF ID or partial form while sources load (#2574)", async () => {
+    let ladeFertig: (v: unknown) => void = () => {};
+    befehle.tutor_lektion_start = () => new Promise((ja) => (ladeFertig = ja));
+
+    await act(async () =>
+      root.render(<UebungFenster wo={{ datei: "01KDRAWPDFID99999999999999", uebung: true }} />),
+    );
+    expect(document.querySelector(".lektion-laden")?.textContent).toContain("Blätter werden geladen");
+    expect(document.body.textContent).not.toContain("01KDRAWPDFID99999999999999");
+    expect(document.querySelector(".uebung-gewaehlt")).toBeNull();
+    expect(document.querySelector('input[aria-label="Nummern der Aufgaben"]')).toBeNull();
+    expect(document.querySelector("fieldset.lektion-wahl")).toBeNull();
+
+    await act(async () =>
+      ladeFertig({
+        cortex: "T3",
+        quellen: [{ datei: "01KDRAWPDFID99999999999999", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }],
+      }),
+    );
+    expect(document.querySelector(".lektion-laden")).toBeNull();
+    expect(document.querySelector(".uebung-gewaehlt-name")?.textContent).toContain("Übungsblatt 5");
+    expect(document.querySelector("fieldset.lektion-wahl")).not.toBeNull();
+  });
+
+  it("uses the fast nurQuelle preview path on Blatt rechnen → Weiter and updates page count from pdf.js (#2577)", async () => {
+    befehle.tutor_lektion_gliederung = () => ({
+      quelle: "E4/Blatt 1.pdf",
+      seiten: 0,
+      kapitel: [],
+      herkunft: "keine",
+    });
+
+    await act(async () => root.render(<UebungFenster wo={{ datei: "D1", uebung: true, theorie: true }} />));
+    await klick("Weiter");
+
+    const gliederungAufruf = rufe.find((r) => r.cmd === "tutor_lektion_gliederung");
+    expect(gliederungAufruf?.args).toEqual({ datei: "D1", nurQuelle: true });
+    expect(document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')?.textContent).toContain("Seite 1 von 2");
+    expect(document.querySelector('[aria-label="Vorwissen-Zwischenschritt"]')?.textContent).not.toContain("von 0");
+  });
+
+  it("centers Stiller Modus, status text, and chips inside fieldset.lektion-wahl without undefined CSS tokens (#2574, #2576)", () => {
+    const css = readFileSync(resolve(__dirname, "lektion.css"), "utf8");
+    const wahl = css.match(/\.lektion-wahl\s*\{([^}]+)\}/)?.[1] ?? "";
+    expect(wahl).toContain("align-items: center;");
+    expect(css).toMatch(/\.lektion-wahl\s*>\s*\.schalter[\s\S]*?padding:\s*0;/);
+    expect(css).toMatch(/\.lektion-wahl\s*>\s*\.uebung-still-status[\s\S]*?margin:\s*0;/);
+    const chip = css.match(/\.lektion-chip\s*\{([^}]+)\}/)?.[1] ?? "";
+    expect(chip).toContain("justify-content: center;");
+    expect(css).not.toContain("var(--line)");
+    expect(css).not.toContain("var(--surface-2");
   });
 });

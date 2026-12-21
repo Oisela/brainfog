@@ -973,7 +973,12 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       <p className="lektion-erklaert">Der Tutor erklärt dir ein Thema aus deinen Quellen, Schritt für Schritt.</p>
       <div className="lektion-rumpf">
         <div className="lektion-seite">
-          {!lauf ? (
+          {!lauf && liste === null && !fehler ? (
+            <div className="lektion-laden" role="status">
+              <span className="dreht" aria-hidden="true" />
+              <span>Quellen werden geladen …</span>
+            </div>
+          ) : !lauf && liste === null ? null : !lauf ? (
             <>
               <div className="lektion-suche-zeile">
                 <input

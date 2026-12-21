@@ -80,8 +80,6 @@ export const farbe = (f: unknown) => (typeof f === "string" && Object.hasOwn(FAR
 
 /** The board the cards lie on: a `frage` answers to it and shows its answers (BRETT-K2). */
 export const BrettKontext = createContext<BrettStand | null>(null);
-/** Settled camera zoom so embedded PDF tiles re-render crisply without rebuilding `ebene` (#2600). */
-export const BrettZoomKontext = createContext(1);
 
 export const px = (einheiten: number) => einheiten * EINHEIT;
 

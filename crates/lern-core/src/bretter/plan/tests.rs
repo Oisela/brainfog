@@ -2559,6 +2559,25 @@ fn ticked_chapters_of_a_pdf_are_all_the_tutor_reads_of_it() {
         .unwrap()
         .is_none());
 
+    // Fast sheet-preview path resolves the path without invoking lopdf parsing.
+    let roh_pdf = dr.path().join("T3/Roh.pdf");
+    std::fs::write(&roh_pdf, b"kein gueltiges pdf").unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    let roh_id = kennung(&v, vid, "T3/Roh.pdf");
+    assert_eq!(
+        pdf_quelle(&v, &roh_id).unwrap().as_deref(),
+        Some("T3/Roh.pdf")
+    );
+    assert_eq!(
+        pdf_quelle(&v, &kennung(&v, vid, "T3/Notizen.md")).unwrap(),
+        None
+    );
+    assert_eq!(pdf_quelle(&v, "nicht-vorhanden").unwrap(), None);
+    // Locked folder stays hidden from pdf_quelle just like pdf_gliederung.
+    dateien::schalter_setzen(&v, vid, "T3", dateien::Schalter::Lesen, false).unwrap();
+    assert_eq!(pdf_quelle(&v, &roh_id).unwrap(), None);
+    dateien::schalter_setzen(&v, vid, "T3", dateien::Schalter::Lesen, true).unwrap();
+
     // Kapitel 2 ticked: pages 4 and 5 go along, read now with lopdf, nothing else of the file.
     let w = LektionWunsch {
         cortex: Some("T3".into()),
@@ -5803,4 +5822,38 @@ fn gezielter_wiedereinstieg_ab_kapitel_ueberspringt_erledigte_ohne_schnellvorlau
         "{a}"
     );
     assert!(a.contains("Schnellvorlauf"), "{a}");
+}
+
+#[test]
+fn lauf_ignores_out_of_bounds_schritt_and_teil_from_log() {
+    let l = Lektion::neu(
+        "Ziel: Z\nTitel: Optik\n\
+         1. Brechung\n   - a) Snellius",
+    );
+    let plan_id = lauf(&l.v, &l.brett).unwrap().unwrap().plan;
+    let schreibe_schritt = |e: Value, min: i64| {
+        let mut m = e.as_object().unwrap().clone();
+        m.insert("brett".into(), l.brett.clone().into());
+        m.insert("plan".into(), plan_id.clone().into());
+        m.insert(
+            "t".into(),
+            (um() + chrono::Duration::minutes(min)).to_rfc3339().into(),
+        );
+        crate::log::append(&l.v.path(protokoll::ORDNER), "pc", m).unwrap();
+    };
+
+    // Out-of-bounds `schritt` must yield `bei == None` instead of panicking later.
+    schreibe_schritt(json!({"art": "wb_schritt", "schritt": 99}), 1);
+    assert_eq!(lauf(&l.v, &l.brett).unwrap().unwrap().bei, None);
+
+    // Valid `schritt` with out-of-bounds `teil` must also yield `bei == None`.
+    schreibe_schritt(json!({"art": "wb_schritt", "schritt": 0, "teil": 99}), 2);
+    assert_eq!(lauf(&l.v, &l.brett).unwrap().unwrap().bei, None);
+
+    // Valid `schritt` and `teil` still work.
+    schreibe_schritt(json!({"art": "wb_schritt", "schritt": 0, "teil": 0}), 3);
+    assert_eq!(
+        lauf(&l.v, &l.brett).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
 }

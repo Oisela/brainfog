@@ -50,11 +50,14 @@ pub struct Gedaechtnis {
 }
 
 fn init_schwierigkeit_mit_w(note: u8, w: &[f64; 21]) -> f64 {
+    let note = note.clamp(AGAIN, EASY);
     w[4] - (f64::from(note - 1) * w[5]).exp() + 1.0
 }
 
-/// State after the first review of a card using custom FSRS-6 parameters `w`. `note` is 1 to 4.
+/// State after the first review of a card using custom FSRS-6 parameters `w`. `note` is 1 to 4
+/// (out-of-range values are clamped to `1..=4`).
 pub fn erste_mit_w(note: u8, w: &[f64; 21]) -> Gedaechtnis {
+    let note = note.clamp(AGAIN, EASY);
     Gedaechtnis {
         stabilitaet: w[usize::from(note - 1)].clamp(S_MIN, S_MAX),
         schwierigkeit: init_schwierigkeit_mit_w(note, w).clamp(1.0, 10.0),
@@ -377,5 +380,12 @@ mod tests {
         let frueher = s.weiter(d("2026-10-31"), GOOD);
         assert_eq!(frueher.letzter, d("2026-11-01"));
         assert_eq!(frueher.gedaechtnis, weiter(erste(GOOD), 0, GOOD));
+    }
+
+    #[test]
+    fn out_of_range_grades_in_erste_mit_w_clamp_without_panicking() {
+        assert_eq!(erste_mit_w(0, &W), erste_mit_w(AGAIN, &W));
+        assert_eq!(erste_mit_w(5, &W), erste_mit_w(EASY, &W));
+        assert_eq!(erste_mit_w(255, &W), erste_mit_w(EASY, &W));
     }
 }

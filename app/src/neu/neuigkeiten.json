@@ -1,4 +1,90 @@
 {
+  "0.8.56": [
+    {
+      "id": "pdf-ansicht-schneller-0856",
+      "titel": "Schnellere PDF-Ansicht mit Cache und Vorrendern",
+      "satz": "Ein In-Memory-LRU-Cache für geöffnete PDF-Dokumente und gerenderte Seiten, Hintergrund-Vorrendern der Nachbarseiten, sofortiger Abbruch veralteter Render-Tasks und der moderne pdf.js-Build (mit Legacy-Fallback für älteres WebKitGTK) sorgen für deutlich flüssigeres Öffnen und Blättern.",
+      "ziel": "dateien",
+      "probier": "Öffne in Dateien eine größere PDF und blättere zügig vor und zurück — bereits geladene Dokumente und Nachbarseiten erscheinen spürbar schneller."
+    },
+    {
+      "id": "tutor-kopier-knopf-0856",
+      "titel": "Kopier-Knopf für Tutor-Antworten und Code-Blöcke",
+      "satz": "Antworten im freien und geführten Tutor-Chat sowie dargestellte Markdown-Code-Blöcke haben jetzt einen dezenten Kopier-Knopf mit kurzer Bestätigung und sicherer Fehlerbehandlung für die Zwischenablage.",
+      "ziel": "tutor",
+      "probier": "Fahre im Tutor-Chat über eine Antwort oder einen Code-Block und klicke auf den Kopier-Knopf."
+    },
+    {
+      "id": "md-editor-zentriert-zoom-0856",
+      "titel": "Markdown-Editor zentriert mit Zoom (60–200 %)",
+      "satz": "Der Markdown-Editor im Datei-Explorer (inklusive A4-Ansicht) sitzt jetzt sauber zentriert in der verfügbaren Breite und lässt sich wie in Word zwischen 60 % und 200 % zoomen — per Knöpfen (−, 100 %, +) oder Strg/Cmd+Mausrad mit lokal gespeichertem Zoom-Wert.",
+      "ziel": "dateien",
+      "probier": "Öffne eine Markdown-Datei in Dateien und probiere −, 100 %, + oder Strg+Mausrad (macOS: Cmd+Mausrad)."
+    },
+    {
+      "id": "whiteboard-datei-oeffnen-0856",
+      "titel": "Whiteboard-Dateien direkt in Dateien öffnen",
+      "satz": "Auf PDF-Kacheln öffnet ein Klick auf den Dateinamen die Datei direkt in Dateien; Notiz-Kacheln haben dafür einen „Datei öffnen“-Knopf neben dem Namen (Doppelklick auf den Namen benennt weiter um), und die Kachel-Leiste bietet ebenfalls „Datei öffnen“.",
+      "ziel": "tutor",
+      "probier": "Klicke auf einem Whiteboard auf den Dateinamen einer PDF-Kachel oder in der Kachel-Leiste auf „Datei öffnen“."
+    },
+    {
+      "id": "uebung-worker-stabil-0856",
+      "titel": "Behoben: Übung & Lektion erstellen stabil unter Windows",
+      "satz": "PDF-Analyse sowie die synchrone Übungs- und Lektionsvorbereitung (inklusive Gliederung) laufen jetzt auf eigenen Worker-Threads mit 16-MB-Stack und Panic-Schutz — statt eines Absturzes durch Stack-Überlauf unter Windows bleibt die App stabil und bedienbar.",
+      "ziel": "tutor",
+      "probier": "Erstelle im Tutor eine Übung oder Lektion aus einer größeren PDF-Datei."
+    },
+    {
+      "id": "live-tutor-streaming-0856",
+      "titel": "Behoben: Live-Tutor streamt Antworten wieder sofort",
+      "satz": "Bei aktiver Didaktik wird die Ausgabe im Live-Tutor nicht mehr zwischengespeichert und es läuft keine stille zweite KI-Runde mehr; die Didaktik-Regeln bleiben im System-Prompt aktiv, die Nachprüfung erzeugt nur noch Telemetrie-Warnungen und Antworten erscheinen wieder Wort für Wort.",
+      "ziel": "tutor",
+      "probier": "Stelle im Live-Tutor eine Frage und achte darauf, dass die Antwort sofort Wort für Wort gestreamt wird."
+    },
+    {
+      "id": "dialog-schleier-drive-sync-0856",
+      "titel": "Behoben: Dialog-Schleier & Google-Drive-Umbenennungen",
+      "satz": "Ein versehentlicher Klick auf den Hintergrund schließt die Dialoge zum Erstellen von Lektionen und Übungen nicht mehr (×, Abbrechen und Escape funktionieren weiter), und der Datei-Abgleich erkennt eindeutige 1-zu-1-Umbenennungen und -Verschiebungen bei abweichender Änderungszeit nach Cloud-Sync (ohne Google-Docs-Stubs und erst ab 4 096 Bytes) ohne doppelte PDFs.",
+      "ziel": "dateien",
+      "probier": "Klicke in „Übung erstellen“ neben den Dialog (er bleibt offen) oder benenne eine PDF in einem Drive-Synchronordner um."
+    },
+    {
+      "id": "stimme-chat-checkin-0856",
+      "titel": "Behoben: Stimme, Chat-Eingabe & Check-in-Übersicht",
+      "satz": "Nach dem 300-ms-Nachhall-Fenster werden kurze Nutzer-Antworten im Live-Gespräch nicht mehr als Tutor-Echo verschluckt, Leer- und Eingabetaste werden in Chat-Textfeldern auch bei deaktiviertem Senden-Knopf nicht mehr vom Whiteboard abgefangen, und der Check-in zeigt offene Wochenfächer ehrlich als Übersicht statt eines Schein-Übernahme-Knopfs.",
+      "ziel": "tutor",
+      "probier": "Drücke bei leerem Tutor-Chat-Feld die Leertaste oder öffne morgens den Check-in."
+    },
+    {
+      "id": "pdf-notizen-locks-heute-0856",
+      "titel": "Behoben: PDF-/Notiz-Wettläufe, Datei-Sperren, Scroll & Heute-Uhr",
+      "satz": "Das Wechseln von PDFs, parallele Notiz-Aktionen und das Speichern beim Schließen sind sauber gegen Wettläufe abgesichert; Core-Schreibvorgänge nutzen Sperren und überschreiben parallele Ablagen nicht mehr, sehr lange PDFs blättern per Binärsuche und verzögerter Textmessung deutlich ruhiger, und die Heute-Uhr rendert nicht mehr die ganze Ansicht neu.",
+      "ziel": "dateien",
+      "probier": "Scrolle in Dateien durch eine sehr lange PDF oder bearbeite schnell hintereinander PDF-Notizen."
+    },
+    {
+      "id": "sicherheit-feedback-latex-0856",
+      "titel": "Behoben: Datenschutz, LaTeX-Schutz & Kamera-Stabilität",
+      "satz": "Öffentliches GitHub-Feedback deaktiviert den Screenshot automatisch und entfernt Zitate sowie Beschriftungen aus Markierungen; LaTeX-Läufe nutzen -norc sowie paranoiden Dateizugriff, URLs werden auf öffentliche Ziele geprüft, das PII-Gate erfasst auch Großbuchstaben-Endungen, der </daten>-Prompt-Schutz wirkt fallunabhängig, und Kamera-Bilder sind vor dem Dekodieren auf 16 MB Base64 begrenzt samt Schutz vor veralteten Streams.",
+      "ziel": "einstellungen/daten",
+      "probier": "Öffne bei aktiviertem öffentlichen Feedback das Feedback-Fenster und aktiviere „Öffentlich auf GitHub teilen“ — Screenshot wird automatisch deaktiviert."
+    },
+    {
+      "id": "speicher-grenzen-oom-0856",
+      "titel": "Behoben: Speichergrenzen bei Audio, PDF-JPEGs, SSE & Export",
+      "satz": "Scribe-Audiodateien (256 MB), FLAC-Puffer (2 MB), SSE-Streams (8 MB in linearer Zeit statt quadratischem Umbau) und JPEG-Maße im PDF-Export (ohne CMYK) sind sauber begrenzt, und der Lösungsblatt-PDF-Export meldet einen fehlenden Canvas-Kontext ordentlich statt abzustürzen.",
+      "ziel": "dateien",
+      "probier": "Öffne eine große Vorlesungs-Datei oder exportiere ein Lösungsblatt als PDF."
+    },
+    {
+      "id": "spoiler-und-werkzeugrunde-0856",
+      "titel": "Behoben: Kein Spoiler-Leak & Didaktik-Check in Werkzeugrunden",
+      "satz": "Zurückgehaltene Klausuren, gesperrte Ordner und verdeckte PDF-Ziele (inklusive Symlinks) bleiben jetzt auch in Import, Übung, Einordnung, Chronik, Karten-Zielen, geführter Sitzung und Leseplan konsequent ausgefiltert, und Werkzeugrunden im Live-Tutor prüfen die Ausgabe nach dem Streamen ohne Extra-Retry und speichern bereinigten Text ohne Pseudofragen.",
+      "ziel": "tutor",
+      "probier": "Suche im Tutor nach Themen aus einer zurückgehaltenen Altprüfung oder stelle eine Frage, bei der der Tutor ein Whiteboard-Werkzeug aufruft."
+    }
+  ],
   "0.8.55": [
     {
       "id": "didaktik-5-phasen-0855",

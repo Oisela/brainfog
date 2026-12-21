@@ -1960,4 +1960,25 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     await klick("×");
     expect(lektionFenster.zustand()).toBeNull();
   });
+
+  it("shows a calm loading state without flashing partial form controls while sources load (#2574)", async () => {
+    let ladeFertig: (v: unknown) => void = () => {};
+    befehle.tutor_lektion_start = () => new Promise((ja) => (ladeFertig = ja));
+
+    await act(async () => root.render(<LektionFenster wo={{ datei: "D2" }} />));
+    expect(document.querySelector(".lektion-laden")?.textContent).toContain("Quellen werden geladen");
+    expect(document.querySelector("#lektion-was")).toBeNull();
+    expect(document.querySelector("fieldset.lektion-wahl")).toBeNull();
+    expect(document.body.textContent).not.toContain("Deine Dateien");
+
+    await act(async () =>
+      ladeFertig({
+        cortex: "T3",
+        quellen: [{ datei: "D2", pfad: "T3/Notizen.md", gewaehlt: true }],
+      }),
+    );
+    expect(document.querySelector(".lektion-laden")).toBeNull();
+    expect(document.querySelector("#lektion-was")).not.toBeNull();
+    expect(document.querySelector("fieldset.lektion-wahl")).not.toBeNull();
+  });
 });

@@ -29,7 +29,7 @@ use crate::Vault;
 
 pub use auswahl::{auswaehlen, Brain, Kandidat, NachrichtenMeldung};
 pub(crate) use feed::klartext;
-pub use feed::{lies, sichere_adresse, Eintrag};
+pub use feed::{lies, oeffentlicher_host, sichere_adresse, Eintrag};
 
 const DATEI: &str = "nachrichten.json";
 const DATEI_STAND: &str = "nachrichten-stand.json";

@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::Result;
-use crate::log::{self, Event};
+use crate::log::Event;
 use crate::steuerung::Hakt;
+use crate::zuruecksetzen::{self, Sicht};
 use crate::{Id, Vault};
 
 /// Starting Elo rating for both node competence (`theta_knoten`) and task difficulty (`d_aufgabe`).
@@ -486,7 +487,7 @@ pub fn aus_events(events: &[Event]) -> DiagnostikStand {
 
 /// Loads all session logs from `vault` and derives the current diagnostic state.
 pub fn laden(vault: &Vault) -> Result<DiagnostikStand> {
-    let gelesen = log::read_shared(&vault.path("sitzungen"))?;
+    let gelesen = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Lernstand)?;
     Ok(aus_events(&gelesen.events))
 }
 
@@ -776,5 +777,39 @@ mod tests {
             muster[0].letzte_zeile.as_deref(),
             Some("Scheinkraft vergessen")
         );
+    }
+
+    #[test]
+    fn laden_respects_learning_state_reset() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let k_dir = v.path("knoten");
+        std::fs::create_dir_all(&k_dir).unwrap();
+        std::fs::write(
+            k_dir.join(format!("{K1}-energie.md")),
+            format!("---\nid: {K1}\ntyp: knoten\nschema: 1\ntitel: Energie\naussage: x\n---\n"),
+        )
+        .unwrap();
+
+        beleg_melden(
+            &v,
+            &Beleg {
+                knoten: vec![K1.into()],
+                ergebnis: "falsch".into(),
+                fehlkonzept: Some("vorzeichen".into()),
+                fehlkonzept_zeile: Some("Alt".into()),
+                ..Beleg::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(laden(&v).unwrap().knoten_muster(id(K1)).len(), 1);
+
+        let t_reset = chrono::Local::now().fixed_offset() + chrono::Duration::seconds(5);
+        zuruecksetzen::zuruecksetzen(&v, &zuruecksetzen::Auswahl::default(), t_reset).unwrap();
+
+        let nachher = laden(&v).unwrap();
+        assert!(nachher.knoten.is_empty());
+        assert!(nachher.knoten_muster(id(K1)).is_empty());
     }
 }

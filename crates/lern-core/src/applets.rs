@@ -61,34 +61,45 @@ struct Meta {
     knoten: Vec<String>,
 }
 
-fn lies_meta(ordner: &Path) -> std::result::Result<Meta, String> {
+/// Reads a regular UTF-8 file directly inside `ordner`, rejecting symlinks, escapes outside
+/// `ordner`, and files larger than `max` bytes.
+fn lies_datei(ordner: &Path, name: &str, max: u64) -> std::result::Result<String, String> {
     use std::io::Read;
-    let pfad = ordner.join("meta.json");
+    let pfad = ordner.join(name);
     let meta = match std::fs::symlink_metadata(&pfad) {
         Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err("meta.json fehlt".to_string())
-        }
-        Err(e) => return Err(format!("meta.json nicht lesbar: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(format!("{name} fehlt")),
+        Err(e) => return Err(format!("{name} nicht lesbar: {e}")),
     };
     if !meta.is_file() {
-        return Err("meta.json ist keine normale Datei".to_string());
+        return Err(format!("{name} ist keine normale Datei"));
     }
-    let max = crate::bruecke::MAX_META as u64;
+    let basis = ordner
+        .canonicalize()
+        .map_err(|e| format!("{name} nicht lesbar: {e}"))?;
+    let echt = pfad
+        .canonicalize()
+        .map_err(|e| format!("{name} nicht lesbar: {e}"))?;
+    if !echt.starts_with(&basis) {
+        return Err(format!("{name} liegt außerhalb des Applet-Ordners"));
+    }
     if meta.len() > max {
-        return Err(format!("meta.json ist größer als {max} Bytes"));
+        return Err(format!("{name} ist größer als {max} Bytes"));
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(&pfad)
-        .map_err(|e| format!("meta.json nicht lesbar: {e}"))?
+    std::fs::File::open(&echt)
+        .map_err(|e| format!("{name} nicht lesbar: {e}"))?
         .take(max + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("meta.json nicht lesbar: {e}"))?;
+        .map_err(|e| format!("{name} nicht lesbar: {e}"))?;
     if bytes.len() as u64 > max {
-        return Err(format!("meta.json ist größer als {max} Bytes"));
+        return Err(format!("{name} ist größer als {max} Bytes"));
     }
-    let text =
-        String::from_utf8(bytes).map_err(|e| format!("meta.json ist kein gültiges UTF-8: {e}"))?;
+    String::from_utf8(bytes).map_err(|e| format!("{name} ist kein gültiges UTF-8: {e}"))
+}
+
+fn lies_meta(ordner: &Path) -> std::result::Result<Meta, String> {
+    let text = lies_datei(ordner, "meta.json", crate::bruecke::MAX_META as u64)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let wert: Value =
         serde_json::from_str(text).map_err(|e| format!("meta.json ist kein gültiges JSON: {e}"))?;
@@ -122,12 +133,9 @@ fn lies_meta(ordner: &Path) -> std::result::Result<Meta, String> {
 /// Why an applet whose `meta.json` parsed would still not open (same checks as
 /// `lernen::applet_quelle`), or `None` if it opens.
 fn ladefehler(ordner: &Path) -> Option<String> {
-    let code = match std::fs::read_to_string(ordner.join("applet.js")) {
+    let code = match lies_datei(ordner, "applet.js", crate::bruecke::MAX_CODE as u64) {
         Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Some("applet.js fehlt".to_string())
-        }
-        Err(e) => return Some(format!("applet.js nicht lesbar: {e}")),
+        Err(grund) => return Some(grund),
     };
     if let Err(befunde) = lektion::lade_applet(ordner) {
         return Some(

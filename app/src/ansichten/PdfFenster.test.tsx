@@ -1332,4 +1332,45 @@ describe("PdfFenster annotations", () => {
       delete (dokument as unknown as { markerFarbe?: (f: string) => void }).markerFarbe;
     }
   });
+
+  it("re-renders sharply after debounce when aussenSkala increases, quantizing and capping at 3 (#2600)", async () => {
+    vi.useFakeTimers();
+    try {
+      wurzel = document.createElement("div");
+      document.body.append(wurzel);
+      root = createRoot(wurzel);
+      await act(async () =>
+        root.render(<PdfFenster datei="brett.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} aussenSkala={1} />),
+      );
+      await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
+      expect(dokument.zeichne).toHaveBeenCalledTimes(1);
+      expect(dokument.zeichne).toHaveBeenLastCalledWith(1, expect.any(HTMLCanvasElement), 600);
+
+      // Zooming out (< 1) keeps the 1x render without redundant re-rendering.
+      await act(async () =>
+        root.render(<PdfFenster datei="brett.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} aussenSkala={0.6} />),
+      );
+      await act(async () => vi.advanceTimersByTime(200));
+      expect(dokument.zeichne).toHaveBeenCalledTimes(1);
+
+      // Zooming in to 1.54 quantizes to 1.5 and waits for debounce before re-rendering.
+      await act(async () =>
+        root.render(<PdfFenster datei="brett.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} aussenSkala={1.54} />),
+      );
+      expect(dokument.zeichne).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTime(200));
+      expect(dokument.zeichne).toHaveBeenCalledTimes(2);
+      expect(dokument.zeichne).toHaveBeenLastCalledWith(1, expect.any(HTMLCanvasElement), 600, undefined, 1.5);
+
+      // Extreme board zoom (5x) is capped at 3x after debounce.
+      await act(async () =>
+        root.render(<PdfFenster datei="brett.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} aussenSkala={5} />),
+      );
+      await act(async () => vi.advanceTimersByTime(200));
+      expect(dokument.zeichne).toHaveBeenCalledTimes(3);
+      expect(dokument.zeichne).toHaveBeenLastCalledWith(1, expect.any(HTMLCanvasElement), 600, undefined, 3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

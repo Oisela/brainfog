@@ -6,7 +6,7 @@ import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
 import { explorerApi } from "../../explorer/api";
 import { oeffneInDateien } from "../../explorer/oeffnen";
 import { useNavigation } from "../../layout/navigation";
-import { BrettZoomKontext } from "../karten";
+import { KamSkalaKontext } from "../stand";
 import "../karten-k2.css";
 import "./pdf.css";
 
@@ -40,7 +40,7 @@ const basename = (pfad: string) => pfad.split("/").at(-1) ?? pfad;
  */
 export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
   const { geheZu } = useNavigation();
-  const brettZoom = useContext(BrettZoomKontext);
+  const kamSkala = useContext(KamSkalaKontext);
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
   const [aktiv, setAktiv] = useState(false);
   const aktivRef = useRef(aktiv);
@@ -194,7 +194,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
               kennung={lage.datei.kennung}
               cortex={lage.datei.cortex ?? undefined}
               melden={false}
-              aussenSkala={brettZoom}
+              aussenSkala={kamSkala}
               onFehler={onFehler}
             />
           )}

@@ -190,7 +190,7 @@ pub fn heute(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Heute> {
                 .map(str::to_string),
         });
 
-    let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+    let sitzungen_log = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Lernstand)?;
     let sitzungen = &sitzungen_log.events;
     let letzter_start = letzter_lernstart(sitzungen, None);
     let mut zuletzt_aktiv = None;
@@ -1316,5 +1316,35 @@ mod tests {
         // Withdrawing that evidence empties the day again.
         beleg_zurueck(&v, &id.to_string()).unwrap();
         assert_eq!(woche_geschafft(&v, now).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn heute_respects_learning_state_reset() {
+        let (_d, v) = vault();
+        let lektion = Id::new().to_string();
+        let sitzung = Id::new().to_string();
+        logge(
+            &v,
+            "sitzungen",
+            json!({
+                "art": "start",
+                "modus": "lern",
+                "sitzung": sitzung,
+                "lektion": lektion,
+                "t": "2026-11-20T10:00:00+01:00"
+            }),
+        );
+        let vorher = heute(&v, jetzt("2026-11-21T10:00:00+01:00")).unwrap();
+        assert!(vorher.letzte_sitzung.is_some());
+
+        zuruecksetzen::zuruecksetzen(
+            &v,
+            &zuruecksetzen::Auswahl::default(),
+            jetzt("2026-11-21T12:00:00+01:00"),
+        )
+        .unwrap();
+        let nachher = heute(&v, jetzt("2026-11-21T13:00:00+01:00")).unwrap();
+        assert!(nachher.letzte_sitzung.is_none());
+        assert!(nachher.weiter.is_none());
     }
 }

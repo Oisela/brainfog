@@ -15,8 +15,7 @@ export interface PdfDokument {
   seiten: number;
   /**
    * Draws a page into the canvas, `breite` CSS pixels wide. With `bereich` (shares of the page) the
-   * canvas holds only that cut-out of the page at this scale. Optional `aussenSkala` multiplies the
-   * pixel density (e.g. whiteboard camera zoom), capped against OOM. A new call replaces the running one.
+   * canvas holds only that cut-out of the page at this scale. A new call replaces the running one.
    */
   zeichne(seite: number, canvas: HTMLCanvasElement, breite: number, bereich?: Bereich, aussenSkala?: number): Promise<void>;
   /** The text runs of a page with their boxes, for pointing at a text (BUEHNE-9). */
@@ -133,19 +132,20 @@ export async function linksAus(dok: MitZiel & { numPages: number }, page: MitLin
 
 /** Sharper on HiDPI screens, but no huge canvases for a page that fills the window. */
 const MAX_DICHTE = 2;
-/** External zoom (e.g. whiteboard camera) scales DPR up to this cap; edge cap below prevents OOM. */
-const MAX_ZOOM_DICHTE = 4;
+/** Raised pixel density cap when an embedded page is scaled up by whiteboard camera zoom (#2600). */
+const MAX_ZOOM_DICHTE = 3;
 /** Cut-outs only allocate pixels for `bereich`, so supersample for HiDPI screens & board zoom. */
 const AUSSCHNITT_MIN_DICHTE = 2;
 const AUSSCHNITT_MAX_DICHTE = 3;
-const MAX_AUSSCHNITT_KANTE = 4096;
+/** Cap backing canvas edges within GPU texture limits on WebKitGTK/Chromium. */
+const MAX_KANTE = 4096;
 
-/** Pixel density for `zeichne`: includes optional external zoom (e.g. whiteboard camera), capped against OOM. */
-export function pdfRenderDichte(dpr: number, ausschnitt: boolean, zoom = 1): number {
+/** Pixel density for `zeichne`: accounts for HiDPI screens and external board zoom (`aussenSkala`). */
+export function pdfRenderDichte(dpr: number, ausschnitt: boolean, aussenSkala = 1): number {
   const basis = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
-  const faktor = Number.isFinite(zoom) && zoom > 1 ? zoom : 1;
-  if (!ausschnitt) return Math.min(basis * faktor, faktor > 1 ? MAX_ZOOM_DICHTE : MAX_DICHTE);
-  return Math.min(Math.max(basis * faktor * 1.5, AUSSCHNITT_MIN_DICHTE), AUSSCHNITT_MAX_DICHTE);
+  if (ausschnitt) return Math.min(Math.max(basis * 1.5, AUSSCHNITT_MIN_DICHTE), AUSSCHNITT_MAX_DICHTE);
+  const skala = Number.isFinite(aussenSkala) && aussenSkala > 1 ? aussenSkala : 1;
+  return Math.min(basis * skala, skala > 1 ? MAX_ZOOM_DICHTE : MAX_DICHTE);
 }
 
 type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -416,7 +416,7 @@ export function leerePdfCache(): void {
 }
 
 function seitenCacheSchluessel(seite: number, breite: number, dichte: number): string {
-  return `${seite}@${Math.round(breite * 10)}@${dichte}`;
+  return `${seite}@${Math.round(breite * 10)}@${Math.round(dichte * 100)}`;
 }
 
 function speichereSeiteImCache(
@@ -759,15 +759,15 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
     let dichte = pdfRenderDichte(window.devicePixelRatio || 1, !!bereich, aussenSkala);
     const cssBreite = basis.width * cssSkala * b;
     const cssHoehe = basis.height * cssSkala * h;
-    // Keep backing canvases within GPU texture limits on WebKitGTK/Chromium against OOM.
+    // Keep backing canvases within GPU texture limits on WebKitGTK/Chromium (cut-outs & zoomed board tiles).
     const maxKante = Math.max(cssBreite, cssHoehe) * dichte;
-    if (maxKante > MAX_AUSSCHNITT_KANTE) {
-      dichte = (dichte * MAX_AUSSCHNITT_KANTE) / maxKante;
+    if (maxKante > MAX_KANTE) {
+      dichte = (dichte * MAX_KANTE) / maxKante;
     }
     const cssViewport = page.getViewport({ scale: cssSkala });
     const viewport = bereich ? page.getViewport({ scale: cssSkala * dichte }) : cssViewport;
     // Only the cut-out gets pixels: a narrow one would otherwise hold a whole page at its zoom (audit 0.6, finding 11).
-    // round, not ceil: ceil can push a capped cut-out past MAX_AUSSCHNITT_KANTE; CSS width rounds up so nothing is cut (#1904).
+    // round, not ceil: ceil can push a capped canvas past MAX_KANTE; CSS width rounds up so nothing is cut (#1904).
     const canvasBreite = Math.max(1, Math.round(cssBreite * dichte));
     const canvasHoehe = Math.max(1, Math.round(cssHoehe * dichte));
     // For full pages, map CSS viewport exactly onto integer backing pixels so canvas and textLayer align at DPR 1.5 / zoom (#2409).
@@ -878,6 +878,10 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       if (seite < 1 || seite > dokument.numPages || breite <= 0 || typeof document === "undefined") {
         return Promise.resolve();
       }
+      const dichte = pdfRenderDichte(window.devicePixelRatio || 1, false, aussenSkala);
+      const schluessel = seitenCacheSchluessel(seite, breite, dichte);
+      if (seitenCache.has(schluessel)) return Promise.resolve();
+
       vorrenderLaufend?.abbrechen();
       const vorher = Promise.all([
         laufend?.fertig.catch(() => {}) ?? Promise.resolve(),
@@ -888,12 +892,15 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       const offscreen = document.createElement("canvas");
       const fertig = vorher
         .then(async () => {
-          if (abgebrochen) return;
+          if (abgebrochen || seitenCache.has(schluessel)) return;
           const page = await dokument.getPage(seite);
           if (abgebrochen) return;
           const geo = seiteGeometrie(page, breite, undefined, aussenSkala);
-          const schluessel = seitenCacheSchluessel(seite, breite, geo.dichte);
-          if (seitenCache.has(schluessel)) return;
+          const geoSchluessel = seitenCacheSchluessel(seite, breite, geo.dichte);
+          if (seitenCache.has(geoSchluessel)) {
+            offscreen.width = offscreen.height = 0;
+            return;
+          }
           offscreen.width = geo.canvasBreite;
           offscreen.height = geo.canvasHoehe;
           const task = page.render({
@@ -907,7 +914,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
             offscreen.width = offscreen.height = 0;
             return;
           }
-          speichereSeiteImCache(seitenCache, schluessel, offscreen, Math.ceil(geo.cssBreite), false);
+          speichereSeiteImCache(seitenCache, geoSchluessel, offscreen, Math.ceil(geo.cssBreite), false);
         })
         .catch((e: unknown) => {
           offscreen.width = offscreen.height = 0;

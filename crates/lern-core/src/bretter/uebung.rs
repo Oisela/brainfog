@@ -3469,10 +3469,12 @@ fn begonnen(l: &Lauf) -> Result<(usize, Option<usize>)> {
 
 /// The task's title (carrying its number on the sheet) and, if any, its part.
 fn punkt_name(l: &Lauf, s: usize, t: Option<usize>) -> String {
-    let aufgabe = &l.schritte[s];
-    let teil = t.map_or(String::new(), |t| {
-        format!(", Teilaufgabe „{}“", aufgabe.teile[t])
-    });
+    let Some(aufgabe) = l.schritte.get(s) else {
+        return format!("Aufgabe {}", s + 1);
+    };
+    let teil = t
+        .and_then(|t| aufgabe.teile.get(t))
+        .map_or(String::new(), |name| format!(", Teilaufgabe „{name}“"));
     format!("{}{teil}", aufgabe.titel)
 }
 
@@ -4115,11 +4117,21 @@ fn zu_erklaeren(vault: &Vault, brett: &str) -> Result<(Lauf, usize, Option<usize
             "Noch ist keine Teilaufgabe fertig, die er erklären könnte.",
         ));
     };
-    let s = fertig.get("schritt").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let t = fertig
-        .get("teil")
+    let s = fertig
+        .get("schritt")
         .and_then(Value::as_u64)
-        .map(|t| t as usize);
+        .and_then(|v| usize::try_from(v).ok())
+        .filter(|&s| s < l.schritte.len())
+        .ok_or_else(|| abgelehnt("Die fertige Teilaufgabe passt nicht mehr zum Plan."))?;
+    let t = match fertig.get("teil") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_u64()
+                .and_then(|v| usize::try_from(v).ok())
+                .filter(|&t| l.schritte.get(s).is_some_and(|a| t < a.teile.len()))
+                .ok_or_else(|| abgelehnt("Die fertige Teilaufgabe passt nicht mehr zum Plan."))?,
+        ),
+    };
     let gleich = |e: &&Event| {
         e.get("schritt").and_then(Value::as_u64) == Some(s as u64)
             && e.get("teil").and_then(Value::as_u64) == t.map(|t| t as u64)
@@ -4140,7 +4152,7 @@ fn zu_erklaeren(vault: &Vault, brett: &str) -> Result<(Lauf, usize, Option<usize
 /// him explain the part just done. Writes nothing; [`erklaeren`] logs how it went.
 pub fn erklaeren_auftrag(vault: &Vault, brett: &str) -> Result<String> {
     let (l, s, t) = zu_erklaeren(vault, brett)?;
-    let feynman = &l.schritte[s].feynman;
+    let feynman = l.schritte.get(s).map_or(&[][..], |a| a.feynman.as_slice());
     // NO9b: the points stay with the tutor; he ticks them, the app shows them as he says them.
     let punkte = if feynman.is_empty() {
         String::new()

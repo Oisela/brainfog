@@ -209,6 +209,14 @@ describe("Seiten-Vorrendern, Bitmap-Cache & Render-Abbruch (#2579)", () => {
       // Different zoom width misses cache and renders sharply.
       await d.zeichne(2, canvas, 750);
       expect(mockState.created[0].renderCalls).toEqual([2, 2]);
+
+      // External board zoom scale keys the bitmap cache separately and hits when pre-rendered (#2600).
+      await d.vorrendern!(3, 500, 2);
+      expect(mockState.created[0].renderCalls).toEqual([2, 2, 3]);
+      drawImage.mockClear();
+      await d.zeichne(3, canvas, 500, undefined, 2);
+      expect(mockState.created[0].renderCalls).toEqual([2, 2, 3]);
+      expect(drawImage).toHaveBeenCalledTimes(1);
       d.schliesse();
     } finally {
       HTMLCanvasElement.prototype.getContext = origGetContext;

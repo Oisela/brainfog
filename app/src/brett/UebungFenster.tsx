@@ -105,10 +105,10 @@ function BlattVorschau({ datei, pfad }: { datei: string; pfad: string }) {
     setInhalt({ art: "laedt" });
     (async () => {
       if (/\.pdf$/i.test(pfad)) {
-        const g = await lektionApi.gliederung(datei);
+        const g = await lektionApi.gliederung(datei, true);
         if (aus) return;
         setInhalt(
-          g && g.seiten > 0
+          g?.quelle
             ? { art: "pdf", quelle: g.quelle, seiten: g.seiten }
             : { art: "fehler", grund: "Vorschau des Blatts konnte nicht geladen werden." },
         );
@@ -549,15 +549,20 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                 </div>
               </div>
             </div>
-          ) : !lauf ? (
+          ) : !lauf && liste === null && !fehler ? (
+            <div className="lektion-laden" role="status">
+              <span className="dreht" aria-hidden="true" />
+              <span>Blätter werden geladen …</span>
+            </div>
+          ) : !lauf && liste === null ? null : !lauf ? (
             <>
               {/* 7. 12.: first what is chosen, plain; changing it is optional and comes below. */}
-              {blatt && (
+              {blatt && blattName && (
                 <div className="uebung-gewaehlt" aria-label="Ausgewählt">
                   <p className="lektion-titel">Ausgewählt</p>
-                  <p className="uebung-gewaehlt-name" title={blattName?.pfad ?? blatt}>
-                    {blattName ? name(blattName.pfad) : blatt}
-                    {blattName && <small> {art(blattName.pfad)}</small>}
+                  <p className="uebung-gewaehlt-name" title={blattName.pfad}>
+                    {name(blattName.pfad)}
+                    <small> {art(blattName.pfad)}</small>
                   </p>
                 </div>
               )}

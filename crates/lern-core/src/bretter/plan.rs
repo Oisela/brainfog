@@ -202,6 +202,16 @@ pub fn pdf_gliederung(vault: &Vault, id: &str) -> Result<Option<LektionGliederun
     Ok(Some(g))
 }
 
+/// Fast path for sheet previews: resolves the tutor-readable PDF path and enforces
+/// held-back exam protection without parsing bookmarks or extracting page text with lopdf.
+pub fn pdf_quelle(vault: &Vault, id: &str) -> Result<Option<String>> {
+    let Some((pfad, _ort)) = pdf_ort(vault, id)? else {
+        return Ok(None);
+    };
+    pdftext::nicht_verdeckt(vault, &pfad)?;
+    Ok(Some(pfad))
+}
+
 /// The chosen file `id` as a PDF the tutor may read: its path in the Datei-Vault and where it
 /// lies. `None` if it is no PDF here or the folder is kept from the tutor.
 pub(super) fn pdf_ort(vault: &Vault, id: &str) -> Result<Option<(String, std::path::PathBuf)>> {
@@ -1238,17 +1248,20 @@ pub(super) fn quelle_ort(q: &Quelle) -> Option<&str> {
 /// The file of a fixed ID on this device: its path in its Datei-Vault and where it lies,
 /// or a matching vault PDF in `quellen/dateien/` / PDF folders when `id` names a `.pdf`.
 pub(super) fn datei_von(vault: &Vault, id: &str) -> Result<Option<(String, std::path::PathBuf)>> {
-    for dv in dateien::vaults(vault)? {
-        let Some(wurzel) = dv.pfad.clone() else {
-            continue;
-        };
-        if let Some(d) = dateien::dateien(vault, dv.id)?
-            .into_iter()
-            .find(|d| d.kennung.to_string() == id && d.da)
-        {
-            let ort = std::path::Path::new(&wurzel).join(&d.pfad);
-            return Ok(Some((d.pfad, ort)));
+    if let Ok(kennung) = id.parse::<crate::Id>() {
+        if let Some((dv_id, d)) = dateien::datei_nach_kennung(vault, kennung)? {
+            if d.da {
+                if let Some(wurzel) = dateien::vaults(vault)?
+                    .into_iter()
+                    .find(|dv| dv.id == dv_id)
+                    .and_then(|dv| dv.pfad)
+                {
+                    let ort = std::path::Path::new(&wurzel).join(&d.pfad);
+                    return Ok(Some((d.pfad, ort)));
+                }
+            }
         }
+        return Ok(None);
     }
     if id.to_lowercase().ends_with(".pdf") {
         if let Some(f) = crate::pdf::fund(vault, id)? {
@@ -2323,10 +2336,20 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
         .filter(von_ihm)
         .find(|e| art(e, "wb_schritt"))
         .and_then(|e| {
-            Some((
-                e.get("schritt")?.as_u64()? as usize,
-                e.get("teil").and_then(Value::as_u64).map(|t| t as usize),
-            ))
+            let s = e
+                .get("schritt")?
+                .as_u64()
+                .and_then(|v| usize::try_from(v).ok())?;
+            let schritt = schritte.get(s)?;
+            let t = match e.get("teil") {
+                None | Some(Value::Null) => None,
+                Some(v) => {
+                    let t = v.as_u64().and_then(|v| usize::try_from(v).ok())?;
+                    schritt.teile.get(t)?;
+                    Some(t)
+                }
+            };
+            Some((s, t))
         });
     let lauf = Lauf {
         plan: plan.as_str().unwrap_or_default().to_string(),
