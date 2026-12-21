@@ -657,6 +657,15 @@ pub(crate) fn einlesen_im_ordner(v: &Vault, vault: Id, ordner: &str) -> Result<E
     einlesen_gefiltert(v, vault, Some(ordner), &mut |_, _| {})
 }
 
+fn ordner_und_endung(pfad: &str) -> (&str, String) {
+    let (ordner, name) = pfad.rsplit_once('/').unwrap_or(("", pfad));
+    let endung = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    (ordner, endung)
+}
+
 fn einlesen_gefiltert(
     v: &Vault,
     vault: Id,
@@ -672,21 +681,8 @@ fn einlesen_gefiltert(
     let bekannt = s.nach_pfad();
     let praefix = unter.map(|o| format!("{o}/"));
     let da: HashSet<&str> = gefunden.iter().map(|(p, _, _)| p.as_str()).collect();
-    let mut fehlend: HashMap<(u64, i64), Vec<Id>> = HashMap::new();
-    for (id, d) in &s.dateien {
-        if praefix.as_deref().is_some_and(|p| !d.pfad.starts_with(p)) {
-            continue;
-        }
-        if !da.contains(d.pfad.as_str()) {
-            fehlend
-                .entry((d.groesse, d.geaendert))
-                .or_default()
-                .push(*id);
-        }
-    }
     let mut events = Vec::new();
-    let mut neu = Vec::new();
-    let mut verschoben = 0;
+    let mut unbekannt: Vec<(&str, u64, i64)> = Vec::new();
     for (pfad, groesse, geaendert) in &gefunden {
         if let Some(id) = bekannt.get(pfad.as_str()) {
             // Keeps size and time current, else a later rename by hand is not recognised.
@@ -698,18 +694,106 @@ fn einlesen_gefiltert(
                     "datei": id.to_string(), "groesse": groesse, "geaendert": geaendert}),
                 ));
             }
-            continue;
+        } else {
+            unbekannt.push((pfad.as_str(), *groesse, *geaendert));
         }
-        let schluessel = (*groesse, *geaendert);
-        if let Some([id]) = fehlend.get(&schluessel).map(Vec::as_slice) {
-            let d = &s.dateien[id];
+    }
+
+    let mut zugeordnet: Vec<Option<Id>> = vec![None; unbekannt.len()];
+    if !unbekannt.is_empty() {
+        let vermisst: Vec<(Id, &Eintrag)> = bekannt
+            .iter()
+            .filter(|(pfad, _)| {
+                praefix.as_deref().is_none_or(|p| pfad.starts_with(p))
+                    && !da.contains(pfad.as_str())
+            })
+            .map(|(_, &id)| (id, &s.dateien[&id]))
+            .collect();
+        if !vermisst.is_empty() {
+            let mut verbraucht: HashSet<Id> = HashSet::new();
+
+            // Pass 1: exact (size, mtime) 1:1 match across the scan scope (moves and renames).
+            let mut fehlend_exakt: HashMap<(u64, i64), Vec<Id>> = HashMap::new();
+            for &(id, d) in &vermisst {
+                fehlend_exakt
+                    .entry((d.groesse, d.geaendert))
+                    .or_default()
+                    .push(id);
+            }
+            let mut neu_exakt: HashMap<(u64, i64), Vec<usize>> = HashMap::new();
+            for (idx, &(_, groesse, geaendert)) in unbekannt.iter().enumerate() {
+                neu_exakt.entry((groesse, geaendert)).or_default().push(idx);
+            }
+            for (idx, &(_, groesse, geaendert)) in unbekannt.iter().enumerate() {
+                let key = (groesse, geaendert);
+                if let (Some([id]), Some([einzig])) = (
+                    fehlend_exakt.get(&key).map(Vec::as_slice),
+                    neu_exakt.get(&key).map(Vec::as_slice),
+                ) {
+                    if *einzig == idx {
+                        zugeordnet[idx] = Some(*id);
+                        verbraucht.insert(*id);
+                    }
+                }
+            }
+
+            // Pass 2: same-folder rename when Drive/rclone updates mtime, strictly 1:1 on
+            // (folder, extension, non-zero size) so distinct or empty files never collide.
+            let mut fehlend_ordner: HashMap<(&str, String, u64), Vec<Id>> = HashMap::new();
+            for &(id, d) in &vermisst {
+                if d.groesse == 0 || verbraucht.contains(&id) {
+                    continue;
+                }
+                let (dir, ext) = ordner_und_endung(&d.pfad);
+                fehlend_ordner
+                    .entry((dir, ext, d.groesse))
+                    .or_default()
+                    .push(id);
+            }
+            let mut neu_ordner: HashMap<(&str, String, u64), Vec<usize>> = HashMap::new();
+            for (idx, &(pfad, groesse, _)) in unbekannt.iter().enumerate() {
+                if groesse == 0 || zugeordnet[idx].is_some() {
+                    continue;
+                }
+                let (dir, ext) = ordner_und_endung(pfad);
+                neu_ordner.entry((dir, ext, groesse)).or_default().push(idx);
+            }
+            for (idx, &(pfad, groesse, _)) in unbekannt.iter().enumerate() {
+                if groesse == 0 || zugeordnet[idx].is_some() {
+                    continue;
+                }
+                let (dir, ext) = ordner_und_endung(pfad);
+                let key = (dir, ext, groesse);
+                if let (Some([id]), Some([einzig])) = (
+                    fehlend_ordner.get(&key).map(Vec::as_slice),
+                    neu_ordner.get(&key).map(Vec::as_slice),
+                ) {
+                    if *einzig == idx {
+                        zugeordnet[idx] = Some(*id);
+                        verbraucht.insert(*id);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut neu = Vec::new();
+    let mut verschoben = 0;
+    for (idx, &(pfad, groesse, geaendert)) in unbekannt.iter().enumerate() {
+        if let Some(id) = zugeordnet[idx] {
+            let d = &s.dateien[&id];
             crate::datei_cache::ungueltig(&pfad_unter(&wurzel, &d.pfad));
             crate::datei_cache::ungueltig(&pfad_unter(&wurzel, pfad));
             events.push(ereignis(
                 json!({"art": "datei_verschoben", "vault": vault.to_string(),
                 "datei": id.to_string(), "von": d.pfad, "nach": pfad}),
             ));
-            fehlend.remove(&schluessel);
+            if (d.groesse, d.geaendert) != (groesse, geaendert) {
+                events.push(ereignis(
+                    json!({"art": "datei_geaendert", "vault": vault.to_string(),
+                    "datei": id.to_string(), "groesse": groesse, "geaendert": geaendert}),
+                ));
+            }
             verschoben += 1;
             continue;
         }
@@ -5007,5 +5091,120 @@ ExecStart=/usr/bin/rclone bisync \\
         std::fs::create_dir_all(drive.path().join("sync.partial/innen")).unwrap();
         let id = einrichten(&v, drive.path()).unwrap().id;
         assert_eq!(ordner_liste(&v, id).unwrap(), ["T3", "leer", "leer/tief"]);
+    }
+
+    #[test]
+    fn drive_rename_with_changed_mtime_deduplicates_and_keeps_id() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let pdf = "%PDF-1.4\n% Beispiel-Skript fuer Umbenennen in Drive\n";
+        datei(drive.path(), "T3/Alt.pdf", pdf);
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, id, "T3", Schalter::Cortex, true).unwrap();
+        einlesen(&v, id).unwrap();
+        let k = nach_pfad(&v, id)["T3/Alt.pdf"].kennung;
+        claude_uebernehmen(&v, id, k, "skript", Some("Vorlesungsskript"), false).unwrap();
+
+        // Google Drive / rclone sync removes the old path and writes the renamed file with a new mtime.
+        std::fs::remove_file(drive.path().join("T3/Alt.pdf")).unwrap();
+        let neu_pfad = drive.path().join("T3/Neu.pdf");
+        std::fs::write(&neu_pfad, pdf).unwrap();
+        let spaeter = std::time::SystemTime::now() + std::time::Duration::from_secs(120);
+        std::fs::File::options()
+            .write(true)
+            .open(&neu_pfad)
+            .unwrap()
+            .set_modified(spaeter)
+            .unwrap();
+
+        let r = einlesen(&v, id).unwrap();
+        assert_eq!((r.verschoben, r.neu.len()), (1, 0));
+        let liste = nach_pfad(&v, id);
+        assert_eq!(
+            liste.keys().collect::<Vec<_>>(),
+            ["T3/Neu.pdf"],
+            "old name must not remain as a duplicate entry"
+        );
+        let d = &liste["T3/Neu.pdf"];
+        assert!(d.da);
+        assert_eq!(
+            (
+                d.kennung,
+                d.art.as_deref(),
+                d.cortex.as_deref(),
+                d.herkunft.as_deref(),
+            ),
+            (k, Some("skript"), Some("T3"), Some("Vorlesungsskript"))
+        );
+
+        // The updated mtime is recorded too, so a subsequent cross-folder move is recognised.
+        std::fs::create_dir_all(drive.path().join("Archiv")).unwrap();
+        std::fs::rename(&neu_pfad, drive.path().join("Archiv/Neu.pdf")).unwrap();
+        let r2 = einlesen(&v, id).unwrap();
+        assert_eq!((r2.verschoben, r2.neu.len()), (1, 0));
+        assert_eq!(nach_pfad(&v, id)["Archiv/Neu.pdf"].kennung, k);
+    }
+
+    #[test]
+    fn drive_rename_fallback_never_merges_ambiguous_zero_byte_or_distinct_files() {
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let mtime_neu = std::time::SystemTime::now() + std::time::Duration::from_secs(120);
+        let schreibe_mit_zeit = |rel: &str, inhalt: &str| {
+            datei(drive.path(), rel, inhalt);
+            std::fs::File::options()
+                .write(true)
+                .open(drive.path().join(rel))
+                .unwrap()
+                .set_modified(mtime_neu)
+                .unwrap();
+        };
+
+        datei(drive.path(), "Leer/alt.md", "");
+        datei(drive.path(), "Doppelt/alt.pdf", "identische groesse pdf 1");
+        datei(drive.path(), "Endung/notiz.md", "gleiche groesse 12345");
+        datei(
+            drive.path(),
+            "OrdnerA/alt.pdf",
+            "ordnerwechsel mit anderer zeit",
+        );
+        datei(drive.path(), "Kopie/orig.pdf", "original bleibt liegen");
+
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, id).unwrap();
+
+        // 1. Zero-byte file replaced by another zero-byte file with different mtime.
+        std::fs::remove_file(drive.path().join("Leer/alt.md")).unwrap();
+        schreibe_mit_zeit("Leer/neu.md", "");
+
+        // 2. One missing PDF, two new PDFs of the same size in the same folder (ambiguous).
+        std::fs::remove_file(drive.path().join("Doppelt/alt.pdf")).unwrap();
+        schreibe_mit_zeit("Doppelt/neu1.pdf", "identische groesse pdf 1");
+        schreibe_mit_zeit("Doppelt/neu2.pdf", "identische groesse pdf 1");
+
+        // 3. Different extension in the same folder with same size.
+        std::fs::remove_file(drive.path().join("Endung/notiz.md")).unwrap();
+        schreibe_mit_zeit("Endung/kopie.pdf", "gleiche groesse 12345");
+
+        // 4. Different folder with same size and extension but different mtime.
+        std::fs::remove_file(drive.path().join("OrdnerA/alt.pdf")).unwrap();
+        schreibe_mit_zeit("OrdnerB/neu.pdf", "ordnerwechsel mit anderer zeit");
+
+        // 5. Original still on disk, plus a true copy of the same size in the same folder.
+        schreibe_mit_zeit("Kopie/kopie.pdf", "original bleibt liegen");
+
+        let r = einlesen(&v, id).unwrap();
+        assert_eq!(
+            r.verschoben, 0,
+            "none of these ambiguous/distinct cases may match"
+        );
+        assert_eq!(r.neu.len(), 6);
+        let liste = nach_pfad(&v, id);
+        assert!(liste["Kopie/orig.pdf"].da);
+        assert!(liste["Kopie/kopie.pdf"].da);
+        assert_ne!(
+            liste["Kopie/orig.pdf"].kennung,
+            liste["Kopie/kopie.pdf"].kennung
+        );
     }
 }
