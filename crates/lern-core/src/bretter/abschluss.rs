@@ -889,7 +889,7 @@ fn schiebe(
 
 /// `\htmlClass{t-…}{X}` becomes `X`: the marks are for pointing on the board, other Markdown
 /// readers do not know them.
-fn ohne_marken(s: &str) -> String {
+pub(super) fn ohne_marken(s: &str) -> String {
     const MARKE: &str = "\\htmlClass{";
     let mut out = String::new();
     let mut rest = s;

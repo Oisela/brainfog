@@ -1083,3 +1083,75 @@ fn feynman_lokal_prueft_erklaerung_und_skizze_gemeinsam_ohne_marken_treffer() {
     assert_eq!(zeilen[0].antwort, combined_log);
     assert_eq!(zeilen[0].konfidenz, Some(1.0));
 }
+
+#[test]
+fn duplicate_question_ids_are_rejected_without_writing_in_abgeben_and_abgeben_fragen() {
+    let w = welt();
+    let m = fragen(&w.v, &w.thema, jetzt()).unwrap();
+    let fa = &m.fragen[0];
+    let doppel_karte = vec![
+        EinstufungsAntwort {
+            frage: fa.id.clone(),
+            gewaehlt: Some(fa.richtig.clone()),
+            ..Default::default()
+        },
+        EinstufungsAntwort {
+            frage: fa.id.clone(),
+            gewaehlt: Some(fa.richtig.clone()),
+            ..Default::default()
+        },
+    ];
+    let err = abgeben(
+        &w.v,
+        &Id::new().to_string(),
+        &w.thema,
+        &doppel_karte,
+        jetzt(),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("doppelt"), "{err}");
+    assert!(lesen(&w.v, Some(&w.thema)).unwrap().is_empty());
+
+    let wunsch = json!({"cortex": "19-Optik", "was": "Brechung", "stil": {"sprache": "normal", "naehe": "genau", "genauigkeit": "normal"}});
+    let k = kontext_fuer(&w.v, Was::Lektion, &wunsch).unwrap().unwrap();
+    let eingabe = json!({
+        "fragen": [
+            {
+                "konzept": "Fresnel-Näherung",
+                "frage": "Für $z \\gg |x|$ gilt $r = \\sqrt{z^2 + x^2}$. Wie lautet die Näherung erster Ordnung?",
+                "optionen": [
+                    "$r \\approx z + \\frac{x^2}{2z}$",
+                    "$r \\approx z + x^2$",
+                    "$r \\approx \\frac{z^2}{2x^2}$"
+                ],
+                "richtig": 0,
+                "begruendung": "Mit $\\sqrt{1+\\varepsilon} \\approx 1 + \\varepsilon/2$ folgt $z + x^2/(2z)$."
+            }
+        ]
+    });
+    let fm = fragen_annehmen(&k, &eingabe).unwrap();
+    let f = &fm.fragen[0];
+    let doppel_ki = vec![
+        EinstufungsAntwort {
+            frage: f.id.clone(),
+            gewaehlt: Some(f.richtig.clone()),
+            ..Default::default()
+        },
+        EinstufungsAntwort {
+            frage: f.id.clone(),
+            einschaetzung: Some(Einschaetzung::Fehlt),
+            ..Default::default()
+        },
+    ];
+    let err = abgeben_fragen(
+        &w.v,
+        &Id::new().to_string(),
+        &fm.thema.id,
+        &fm.fragen,
+        &doppel_ki,
+        jetzt(),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("doppelt"), "{err}");
+    assert!(lesen(&w.v, Some(&fm.thema.id)).unwrap().is_empty());
+}

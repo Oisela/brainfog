@@ -186,12 +186,24 @@ static LAUFEND: Mutex<BTreeSet<Id>> = Mutex::new(BTreeSet::new());
 pub struct Sperre {
     sitzung: Id,
     datei: Option<std::fs::File>,
+    pfad: Option<std::path::PathBuf>,
 }
 
 impl Drop for Sperre {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(pfad) = self.pfad.take() {
+            // Remove while holding the lock; concurrent openers verify their inode matches the
+            // path after locking so an unlinked inode can never grant a second lock.
+            let _ = std::fs::remove_file(&pfad);
+        }
         if let Some(d) = self.datei.take() {
             let _ = d.unlock();
+            drop(d);
+        }
+        #[cfg(not(unix))]
+        if let Some(pfad) = self.pfad.take() {
+            let _ = std::fs::remove_file(&pfad);
         }
         LAUFEND
             .lock()
@@ -209,6 +221,7 @@ pub fn belege(sitzung: Id) -> Result<Sperre> {
     Ok(Sperre {
         sitzung,
         datei: None,
+        pfad: None,
     })
 }
 
@@ -228,27 +241,61 @@ pub fn belege_im_vault(vault: &Vault, sitzung: Id) -> Result<Sperre> {
             })
         })?;
     }
-    let datei = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&pfad)
-        .map_err(|source| {
-            AgentFehler::Kern(lern_core::Error::Io {
-                path: pfad.clone(),
-                source,
-            })
-        })?;
-    match datei.try_lock() {
-        Ok(()) => {
-            sperre.datei = Some(datei);
-            Ok(sperre)
+    loop {
+        let datei = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&pfad)
+            .map_err(|source| {
+                AgentFehler::Kern(lern_core::Error::Io {
+                    path: pfad.clone(),
+                    source,
+                })
+            })?;
+        match datei.try_lock() {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    let fd_meta = datei.metadata().map_err(|source| {
+                        let _ = datei.unlock();
+                        AgentFehler::Kern(lern_core::Error::Io {
+                            path: pfad.clone(),
+                            source,
+                        })
+                    })?;
+                    match std::fs::metadata(&pfad) {
+                        Ok(pm) if pm.dev() == fd_meta.dev() && pm.ino() == fd_meta.ino() => {}
+                        Ok(_) => {
+                            let _ = datei.unlock();
+                            continue;
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                            let _ = datei.unlock();
+                            continue;
+                        }
+                        Err(source) => {
+                            let _ = datei.unlock();
+                            return Err(AgentFehler::Kern(lern_core::Error::Io {
+                                path: pfad,
+                                source,
+                            }));
+                        }
+                    }
+                }
+                sperre.datei = Some(datei);
+                sperre.pfad = Some(pfad);
+                return Ok(sperre);
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Err(AgentFehler::LaeuftSchon),
+            Err(std::fs::TryLockError::Error(source)) => {
+                return Err(AgentFehler::Kern(lern_core::Error::Io {
+                    path: pfad,
+                    source,
+                }))
+            }
         }
-        Err(std::fs::TryLockError::WouldBlock) => Err(AgentFehler::LaeuftSchon),
-        Err(std::fs::TryLockError::Error(source)) => Err(AgentFehler::Kern(lern_core::Error::Io {
-            path: pfad,
-            source,
-        })),
     }
 }
 
@@ -1174,13 +1221,48 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         let id = Id::new();
+        let pfad = v.root().join(".lern").join(format!("agent-{id}.lock"));
         let s = belege_im_vault(&v, id).unwrap();
+        assert!(pfad.exists());
         assert!(matches!(
             belege_im_vault(&v, id),
             Err(AgentFehler::LaeuftSchon)
         ));
+        // A refused second holder must not remove the active lock file.
+        assert!(pfad.exists());
         drop(s);
-        assert!(belege_im_vault(&v, id).is_ok());
+        assert!(!pfad.exists());
+        let s2 = belege_im_vault(&v, id).unwrap();
+        assert!(pfad.exists());
+        drop(s2);
+        assert!(!pfad.exists());
+    }
+
+    #[test]
+    fn vault_lock_keeps_external_holders_file_when_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let id = Id::new();
+        let pfad = v.root().join(".lern").join(format!("agent-{id}.lock"));
+        std::fs::create_dir_all(pfad.parent().unwrap()).unwrap();
+        let externer_halter = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&pfad)
+            .unwrap();
+        externer_halter.try_lock().unwrap();
+        assert!(matches!(
+            belege_im_vault(&v, id),
+            Err(AgentFehler::LaeuftSchon)
+        ));
+        // Must leave the external holder's lock file intact.
+        assert!(pfad.exists());
+        drop(externer_halter);
+        let s = belege_im_vault(&v, id).unwrap();
+        assert!(pfad.exists());
+        drop(s);
+        assert!(!pfad.exists());
     }
 
     #[test]
