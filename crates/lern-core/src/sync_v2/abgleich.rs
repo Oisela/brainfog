@@ -829,7 +829,10 @@ fn ordner_sammeln(
             continue;
         };
         if meta.is_dir() {
-            if IGNORIERTE_ORDNER.contains(&name_str) {
+            if IGNORIERTE_ORDNER
+                .iter()
+                .any(|o| name_str.eq_ignore_ascii_case(o))
+            {
                 continue;
             }
             ordner_sammeln(wurzel, &pfad, basis_manifest_kanon, out)?;
@@ -1711,6 +1714,24 @@ mod tests {
         assert!(
             wrapper.sperre_frei_bei_transfer.load(Ordering::SeqCst),
             "vault lock was held during network I/O"
+        );
+    }
+
+    #[test]
+    fn ordner_sammeln_ignoriert_ordner_case_insensitiv() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".GIT")).unwrap();
+        std::fs::write(dir.path().join(".GIT/config"), "intern").unwrap();
+        std::fs::create_dir_all(dir.path().join(".Obsidian")).unwrap();
+        std::fs::write(dir.path().join(".Obsidian/workspace.json"), "{}").unwrap();
+        std::fs::create_dir_all(dir.path().join("notizen")).unwrap();
+        std::fs::write(dir.path().join("notizen/a.md"), "hallo").unwrap();
+
+        let mut out = BTreeMap::new();
+        ordner_sammeln(dir.path(), dir.path(), None, &mut out).unwrap();
+        assert_eq!(
+            out.keys().cloned().collect::<Vec<_>>(),
+            vec!["notizen/a.md"]
         );
     }
 }

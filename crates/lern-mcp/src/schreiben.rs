@@ -97,6 +97,7 @@ const FELDER_FACH: &[&str] = &[
     "termine",
     "taschenrechner",
     "form",
+    "farbe",
     // Switches of 0.8.21 (G2b); a change is logged as `schalter_geaendert`.
     "uebung_zweck",
     "notation",
@@ -113,7 +114,16 @@ const FELDER_THEMA: &[&str] = &[
     "applet",
     "quellen",
 ];
-const FELDER_KARTE: &[&str] = &["art", "fach", "thema"];
+const FELDER_KARTE: &[&str] = &[
+    "art",
+    "fach",
+    "thema",
+    "eintippen",
+    "tiefe",
+    "bearbeitet",
+    "bild_verdeckung",
+    "bezug",
+];
 const FELDER_NOTIZ: &[&str] = &["fach", "themen", "knoten", "seite", "erstellt"];
 const FELDER_KNOTEN: &[&str] = &[
     "art",
@@ -129,7 +139,7 @@ const FELDER_KNOTEN: &[&str] = &[
     "quellen",
     "herleitung",
 ];
-const FELDER_LESEPLAN: &[&str] = &["fach", "abschnitte", "notation"];
+const FELDER_LESEPLAN: &[&str] = &["fach", "abschnitte", "notation", "rangfolge"];
 const FELDER_IMMER: &[&str] = &[
     "id", "typ", "schema", "titel", "vorbild", "herkunft", "quelle",
 ];

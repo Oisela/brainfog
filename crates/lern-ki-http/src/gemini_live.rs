@@ -6,6 +6,7 @@
 //! (`ki::buche_stimme`). No audio is stored anywhere.
 
 use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
@@ -171,6 +172,47 @@ pub enum Live {
     },
 }
 
+/// Maximum wait for the server's `setupComplete` after sending the setup frame.
+const LIVE_SETUP_TIMEOUT: Duration = Duration::from_secs(15);
+/// Maximum wait for a single WebSocket send/close before treating the connection as stalled.
+const LIVE_SENDE_TIMEOUT: Duration = Duration::from_secs(15);
+
+async fn ws_sende(
+    senke: &mut WsSenke,
+    nachricht: Message,
+    frist: Duration,
+) -> Result<(), HttpFehler> {
+    tokio::time::timeout(frist, senke.send(nachricht))
+        .await
+        .map_err(|_| HttpFehler::Netz("Zeitüberschreitung beim Senden über WebSocket.".into()))?
+        .map_err(ws_netz)
+}
+
+async fn warte_setup_complete(quelle: &mut WsQuelle, frist: Duration) -> Result<(), TutorFehler> {
+    tokio::time::timeout(frist, async {
+        loop {
+            match quelle.next().await {
+                Some(Ok(m @ (Message::Text(_) | Message::Binary(_)))) => {
+                    let body: Value =
+                        serde_json::from_slice(&m.into_data()).map_err(|e| HttpFehler::Stream {
+                            meldung: e.to_string(),
+                            verbrauch: None,
+                        })?;
+                    if body.get("setupComplete").is_some() {
+                        return Ok(());
+                    }
+                }
+                Some(Ok(Message::Close(rahmen))) => return Err(geschlossen(rahmen.as_ref()).into()),
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(ws_netz(e).into()),
+                None => return Err(geschlossen(None).into()),
+            }
+        }
+    })
+    .await
+    .map_err(|_| HttpFehler::Netz("Zeitüberschreitung beim Warten auf setupComplete.".into()))?
+}
+
 impl GeminiLive {
     pub fn neu(api_key: &str, konfig: GeminiLiveKonfig) -> Self {
         GeminiLive {
@@ -204,6 +246,31 @@ impl GeminiLive {
         kontext: &str,
         verlauf: &[Austausch],
         didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
+    ) -> Result<(LiveSender, LiveEmpfaenger), TutorFehler> {
+        self.verbinde_mit_fristen(
+            vault,
+            kasten,
+            wahl,
+            kontext,
+            verlauf,
+            didaktik,
+            LIVE_SETUP_TIMEOUT,
+            LIVE_SENDE_TIMEOUT,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn verbinde_mit_fristen<K: Werkzeugkasten>(
+        &self,
+        vault: &Vault,
+        kasten: &K,
+        wahl: &[Skill],
+        kontext: &str,
+        verlauf: &[Austausch],
+        didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
+        setup_frist: Duration,
+        sende_frist: Duration,
     ) -> Result<(LiveSender, LiveEmpfaenger), TutorFehler> {
         ki::geraet(vault)?;
         ki::pruefe_stimme(vault, ki::ANBIETER_GEMINI_LIVE, 0.0)?;
@@ -247,40 +314,23 @@ impl GeminiLive {
         }
         let url = format!("{}{LIVE_PFAD}", self.konfig.basis_url.trim_end_matches('/'));
         let (mut senke, mut quelle) = ws_verbinde(&url, "x-goog-api-key", &self.api_key).await?;
-        senke
-            .send(Message::text(json!({ "setup": setup }).to_string()))
-            .await
-            .map_err(ws_netz)?;
-        loop {
-            match quelle.next().await {
-                Some(Ok(m @ (Message::Text(_) | Message::Binary(_)))) => {
-                    let body: Value =
-                        serde_json::from_slice(&m.into_data()).map_err(|e| HttpFehler::Stream {
-                            meldung: e.to_string(),
-                            verbrauch: None,
-                        })?;
-                    if body.get("setupComplete").is_some() {
-                        break;
-                    }
-                }
-                Some(Ok(Message::Close(rahmen))) => return Err(geschlossen(rahmen.as_ref()).into()),
-                Some(Ok(_)) => {}
-                Some(Err(e)) => return Err(ws_netz(e).into()),
-                None => return Err(geschlossen(None).into()),
-            }
-        }
+        ws_sende(
+            &mut senke,
+            Message::text(json!({ "setup": setup }).to_string()),
+            sende_frist,
+        )
+        .await?;
+        warte_setup_complete(&mut quelle, setup_frist).await?;
         let inhalte = &body["contents"];
         if inhalte.as_array().is_some_and(|a| !a.is_empty()) {
             let verlauf = json!({"clientContent": {"turns": inhalte, "turnComplete": false}});
-            senke
-                .send(Message::text(verlauf.to_string()))
-                .await
-                .map_err(ws_netz)?;
+            ws_sende(&mut senke, Message::text(verlauf.to_string()), sende_frist).await?;
         }
         Ok((
             LiveSender {
                 senke,
                 answered: HashMap::new(),
+                sende_frist,
             },
             LiveEmpfaenger {
                 quelle,
@@ -296,14 +346,17 @@ impl GeminiLive {
 pub struct LiveSender {
     answered: HashMap<String, Value>,
     senke: WsSenke,
+    sende_frist: Duration,
 }
 
 impl LiveSender {
     async fn sende(&mut self, nachricht: Value) -> Result<(), HttpFehler> {
-        self.senke
-            .send(Message::text(nachricht.to_string()))
-            .await
-            .map_err(ws_netz)
+        ws_sende(
+            &mut self.senke,
+            Message::text(nachricht.to_string()),
+            self.sende_frist,
+        )
+        .await
     }
 
     /// Mono sound at [`LIVE_EIN_RATE`]; Gemini Live decides itself when the user is done.
@@ -407,7 +460,12 @@ impl LiveSender {
     }
 
     pub async fn schliesse(mut self) -> Result<(), HttpFehler> {
-        self.senke.close().await.map_err(ws_netz)
+        tokio::time::timeout(self.sende_frist, self.senke.close())
+            .await
+            .map_err(|_| {
+                HttpFehler::Netz("Zeitüberschreitung beim Schließen des WebSockets.".into())
+            })?
+            .map_err(ws_netz)
     }
 }
 
@@ -1385,6 +1443,108 @@ mod tests {
             sys.contains("## Regeln für Cortex „Optik“")
                 && sys.contains("Erst ein Strahlendiagramm skizzieren."),
             "{sys}"
+        );
+    }
+
+    #[tokio::test]
+    async fn setup_complete_timeout_bricht_haenger_ab() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wahl = skills::waehle(FREI);
+        let kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+
+        let hoerer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = hoerer.local_addr().unwrap();
+        let (fertig_tx, fertig_rx) = tokio::sync::oneshot::channel::<()>();
+        let dienst = tokio::spawn(async move {
+            let (leitung, _) = crate::test_timeout("accept", hoerer.accept())
+                .await
+                .unwrap();
+            let mut ws =
+                crate::test_timeout("ws handshake", tokio_tungstenite::accept_async(leitung))
+                    .await
+                    .unwrap();
+            let _setup = json_von(&mut ws).await;
+            // Never send setupComplete; wait until the client times out.
+            let _ = fertig_rx.await;
+        });
+
+        let live = GeminiLive::neu(
+            "g-test",
+            GeminiLiveKonfig {
+                basis_url: format!("http://{adresse}"),
+                modell: "live-test".into(),
+                ..Default::default()
+            },
+        );
+        let err = live
+            .verbinde_mit_fristen(
+                &v,
+                &kasten,
+                &wahl,
+                "",
+                &[],
+                None,
+                Duration::from_millis(60),
+                Duration::from_secs(2),
+            )
+            .await
+            .err()
+            .expect("missing setupComplete must time out");
+        let _ = fertig_tx.send(());
+        let _ = dienst.await;
+        assert!(
+            matches!(err, TutorFehler::Http(HttpFehler::Netz(ref m)) if m.contains("setupComplete")),
+            "{err:?}"
+        );
+    }
+
+    struct HaengendeSenke;
+
+    impl futures_util::Sink<Message> for HaengendeSenke {
+        type Error = tokio_tungstenite::tungstenite::Error;
+
+        fn poll_ready(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Pending
+        }
+
+        fn start_send(self: std::pin::Pin<&mut Self>, _item: Message) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Pending
+        }
+
+        fn poll_close(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Result<(), Self::Error>> {
+            std::task::Poll::Pending
+        }
+    }
+
+    #[tokio::test]
+    async fn live_sender_sende_timeout_bricht_haenger_ab() {
+        let mut sender = LiveSender {
+            answered: HashMap::new(),
+            senke: Box::pin(HaengendeSenke),
+            sende_frist: Duration::from_millis(60),
+        };
+        let err = sender
+            .sende_text("hallo")
+            .await
+            .expect_err("stalled WebSocket send must time out");
+        assert!(
+            matches!(err, HttpFehler::Netz(ref m) if m.contains("Zeitüberschreitung")),
+            "{err:?}"
         );
     }
 }

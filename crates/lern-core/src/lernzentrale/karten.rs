@@ -262,9 +262,53 @@ pub(super) fn verwaiste_melden(
             if !trocken && !crate::karten::verwaist(&o.doc) {
                 let mut doc = o.doc.clone();
                 doc.set("verwaist", true);
-                crate::frontmatter::write(&vault.root().join(&o.path), &doc)?;
+                crate::frontmatter::write(&o.path, &doc)?;
             }
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Component, PathBuf};
+
+    fn relativer_pfad(ziel: &Path) -> PathBuf {
+        let cwd = std::env::current_dir().unwrap();
+        let mut rel = PathBuf::new();
+        for c in cwd.components() {
+            if matches!(c, Component::Normal(_)) {
+                rel.push("..");
+            }
+        }
+        for c in ziel.components() {
+            if let Component::Normal(s) = c {
+                rel.push(s);
+            }
+        }
+        rel
+    }
+
+    #[test]
+    fn verwaiste_melden_schreibt_bei_relativem_vault_pfad_ohne_doppeltes_join() {
+        let tmp = tempfile::tempdir().unwrap();
+        let abs_vault = crate::Vault::init(tmp.path()).unwrap();
+        let fach = crate::objekte::create(&abs_vault, Typ::Fach, "Optik", None).unwrap();
+        let karte =
+            crate::objekte::create(&abs_vault, Typ::Karte, "Alte Frage", fach.id()).unwrap();
+        let mut doc = karte.doc.clone();
+        doc.set("herkunft", "lernzentrale:optik/mc/1-abc");
+        crate::frontmatter::write(&karte.path, &doc).unwrap();
+
+        let rel_root = relativer_pfad(tmp.path());
+        assert!(rel_root.is_relative());
+        let rel_vault = crate::Vault::open(&rel_root).unwrap();
+
+        let mut bericht = Bericht::default();
+        verwaiste_melden(&rel_vault, "optik", &BTreeSet::new(), false, &mut bericht).unwrap();
+
+        let neu = crate::frontmatter::read(&karte.path).unwrap();
+        assert!(crate::karten::verwaist(&neu));
+    }
 }
