@@ -366,16 +366,27 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       markierungen: aktuell.markierungen,
       anhaenge: aktuell.anhaenge,
     };
-    const fehlerListe = leseFehler();
-    const info = debug.current ?? sammleDebug();
+    const fehlerListe = istOeffentlich ? [] : leseFehler();
+    const info = istOeffentlich ? null : (debug.current ?? sammleDebug());
     // Errors already go into ## Konsolenfehler above; omit them here to keep ## Kontext compact.
-    const kontextAbschnitt = baueKontextAbschnitt({ fehler: [] });
-    const ort = {
-      ...(kontext.current ?? leseKontext()),
-      fenster: info.fenster,
-      darstellung: info.darstellung || null,
-      neuerung: neuerung.current,
-    };
+    const kontextAbschnitt = istOeffentlich ? null : baueKontextAbschnitt({ fehler: [] });
+    const ort = istOeffentlich
+      ? {
+          ansicht: "",
+          lektion: null,
+          schritt: null,
+          stufe: null,
+          letzte_eingabe: null,
+          fenster: null,
+          darstellung: null,
+          neuerung: null,
+        }
+      : {
+          ...(kontext.current ?? leseKontext()),
+          fenster: info!.fenster,
+          darstellung: info!.darstellung || null,
+          neuerung: neuerung.current,
+        };
     const vorOrt = { kontext: kontext.current, neuerung: neuerung.current, debug: debug.current };
     const bildWunsch = aktuell.mitBild;
     kontext.current = null;
@@ -408,7 +419,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           ort,
           anhang,
         );
-        vergissFehler(fehlerListe);
+        if (fehlerListe.length > 0) vergissFehler(fehlerListe);
       } catch (e) {
         bringZurueck(entwurf, vorOrt, String(e));
       }
@@ -716,7 +727,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
                 ? bildFehler
                 : bildBestaetigt
                   ? "Nochmal Enter zum Absenden ohne Text"
-                  : fehlerZahl > 0
+                  : !istExtern && fehlerZahl > 0
                     ? `${fehlerZahl === 1 ? "1 Konsolenfehler wird" : `${fehlerZahl} Konsolenfehler werden`} angehängt.`
                     : "Esc schließt, Entwurf bleibt."}
         </p>

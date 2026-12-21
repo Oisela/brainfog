@@ -113,6 +113,7 @@ export function KameraAnschluss({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const anfrageRef = useRef(0);
   const laeuftFrame = useRef(false);
   const apiRef = useRef(api);
   apiRef.current = api;
@@ -181,6 +182,7 @@ export function KameraAnschluss({
 
   useEffect(
     () => () => {
+      anfrageRef.current += 1;
       stoppeStream(streamRef.current);
       streamRef.current = null;
       onAktivWechselRef.current?.(false);
@@ -221,21 +223,30 @@ export function KameraAnschluss({
         setFehler(kameraFehlerAusAusnahme("NichtUnterstuetzt"));
         return;
       }
+      const lauf = ++anfrageRef.current;
+      const veraltet = () => lauf !== anfrageRef.current;
       setFehler(null);
       setHinweis(null);
       setLaedt(true);
       try {
         await apiRef.current.freigabeSetzen(true);
+        if (veraltet()) return;
         const gewaehlt = (zielKameraId !== undefined ? zielKameraId : aktiveKamera)?.trim() || "";
         const video = gewaehlt ? { deviceId: { exact: gewaehlt } } : true;
         const stream = await mediaDevices.getUserMedia({ video, audio: false });
+        if (veraltet()) {
+          stoppeStream(stream);
+          return;
+        }
         stoppeStream(streamRef.current);
         streamRef.current = stream;
         setVideoStream(stream);
         setStatus("bereit");
         await ladeKameras();
+        if (veraltet()) return;
         await apiRef.current.filterZuruecksetzen().catch(() => {});
       } catch (e) {
+        if (veraltet()) return;
         stoppeStream(streamRef.current);
         streamRef.current = null;
         setVideoStream(null);
@@ -243,13 +254,15 @@ export function KameraAnschluss({
         setFehler(kameraFehlerAusAusnahme(e));
         await apiRef.current.freigabeSetzen(false).catch(() => {});
       } finally {
-        setLaedt(false);
+        if (!veraltet()) setLaedt(false);
       }
     },
     [aktiveKamera, ladeKameras, mediaDevices],
   );
 
   const stoppeKamera = useCallback(async () => {
+    anfrageRef.current += 1;
+    setLaedt(false);
     stoppeStream(streamRef.current);
     streamRef.current = null;
     setVideoStream(null);

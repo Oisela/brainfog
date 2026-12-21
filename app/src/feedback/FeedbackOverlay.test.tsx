@@ -9,6 +9,9 @@ import { Dialog, obersterDialog } from "../design/Dialog";
 import { tauriAufnahmeApi } from "../sprache/api";
 import { fordereFeedbackAn, setzeAnfragenZurueck } from "./anfrage";
 import { setzeAntwortenFuerTest, setzeAntwortenZurueck, ungeleseneAntwortenStand } from "./antworten";
+import { leseFehler, merkeFehler, setzeFehlerZurueck } from "./konsole";
+import { setzeKontext, setzeKontextZurueck } from "./kontext";
+import { merkeNutzerEingabe, merkeSpur, merkeTutorNachricht, setzeRingpufferZurueck } from "./ringpuffer";
 import { FeedbackOverlay, baueAnhang, bildText, feedbackText, kannFeedbackSenden } from "./FeedbackOverlay";
 import { FeedbackSymbol } from "./FeedbackSymbol";
 import type { Markierung } from "./markierung";
@@ -784,6 +787,14 @@ describe("dialog and round button", () => {
 
   it("shows a clear public GitHub notice and sends extern: true only when opted in", async () => {
     localStorage.setItem("lern.feedbackTeilen", "1");
+    setzeFehlerZurueck();
+    setzeRingpufferZurueck();
+    setzeKontextZurueck();
+    merkeFehler("Privater Fehler in /home/testperson/vault.md");
+    merkeNutzerEingabe("Meine private Tutor-Frage");
+    merkeTutorNachricht("Private Tutor-Antwort");
+    merkeSpur("Klick: #privat");
+    setzeKontext({ ansicht: "tutor", lektion: "geheime-lektion", schritt: "s1", stufe: "2", letzte_eingabe: "Geheimtext" });
     await act(async () => (document.querySelector(".feedback-symbol") as HTMLButtonElement).click());
     const externSchalter = document.querySelector<HTMLButtonElement>('[data-testid="feedback-extern-schalter"] [role="switch"]')!;
     expect(externSchalter).not.toBeNull();
@@ -797,6 +808,7 @@ describe("dialog and round button", () => {
     expect(hinweis.textContent).toContain("öffentlich auf GitHub");
     expect(hinweis.textContent).toContain("anonym");
     expect(hinweis.textContent).toContain("privaten Daten");
+    expect(document.querySelector('[data-testid="feedback-status"]')?.textContent).not.toContain("Konsolenfehler wird");
 
     const feld = document.querySelector<HTMLTextAreaElement>(".feedback textarea")!;
     await act(async () => {
@@ -805,7 +817,27 @@ describe("dialog and round button", () => {
     });
     await act(async () => knopf("Senden").click());
     await bisAufruf(1);
-    expect(vi.mocked(feedbackSenden).mock.calls[0][3]?.extern).toBe(true);
+    const [gesendeterText, , gesendeterOrt, gesendeterAnhang] = vi.mocked(feedbackSenden).mock.calls[0];
+    expect(gesendeterAnhang?.extern).toBe(true);
+    expect(gesendeterText).toBe("Oeffentliche Meldung");
+    for (const privat of ["## Kontext", "## Konsolenfehler", "## Debug", "Ich:", "Meine private Tutor-Frage", "Private Tutor-Antwort", "#privat", "vault.md"]) {
+      expect(gesendeterText).not.toContain(privat);
+    }
+    expect(gesendeterOrt).toEqual({
+      ansicht: "",
+      lektion: null,
+      schritt: null,
+      stufe: null,
+      letzte_eingabe: null,
+      fenster: null,
+      darstellung: null,
+      neuerung: null,
+    });
+    // Console errors were not sent publicly, so keep them for a later private report.
+    expect(leseFehler()).toHaveLength(1);
+    setzeFehlerZurueck();
+    setzeRingpufferZurueck();
+    setzeKontextZurueck();
     localStorage.clear();
   });
 });

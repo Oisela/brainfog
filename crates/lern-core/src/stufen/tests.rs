@@ -481,9 +481,8 @@ fn the_rings_of_all_subjects_equal_those_of_each_alone() {
 
 #[test]
 fn old_logs_with_the_former_value_of_wer_read_as_nutzer() {
-    // Logs before the rename carry the user's first name; they stay unchanged in the vault.
-    // Split so the name scan of the public code repo stays clean.
-    let alt = concat!("ales", "sio");
+    // Logs written before the rename may carry a legacy value; every value other than `tutor`
+    // reads as `nutzer`.
     let event = |objekt: &str, wer: Option<&str>| {
         let mut e = json!({"art": "wichtigkeit", "objekt": objekt, "wert": "muss",
             "t": "2026-11-26T12:00:00+01:00"});
@@ -493,7 +492,7 @@ fn old_logs_with_the_former_value_of_wer_read_as_nutzer() {
         e.as_object().unwrap().clone()
     };
     let events = [
-        event("a", Some(alt)),
+        event("a", Some("ehemaliger_wert")),
         event("b", Some("nutzer")),
         event("c", None),
         event("d", Some("tutor")),
