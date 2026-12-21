@@ -105,6 +105,10 @@
   font-weight: 600;
   color: var(--accent);
 }
+.brett-feld-glossar-formel {
+  text-align: right;
+  min-width: 0;
+}
 .brett-feld-treffer {
   color: var(--accent);
   white-space: nowrap;

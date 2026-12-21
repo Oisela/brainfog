@@ -182,3 +182,13 @@ button.cortex-stufe {
   align-items: center;
   gap: var(--s1);
 }
+.cortex-notations-delta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+.cortex-notations-delta textarea {
+  width: 100%;
+  box-sizing: border-box;
+}

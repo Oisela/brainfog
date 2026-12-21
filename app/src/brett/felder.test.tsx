@@ -80,6 +80,7 @@ describe("Signalling and fields on the board (0.8.55, D2)", () => {
           { begriff: "$v_{\\max}$", formel: "$dv/dt = 0$" },
           { begriff: "löst nicht ab", formel: "$N \\ge 0$" },
           { begriff: "aus der Ruhe", formel: "$v_0 = 0$" },
+          { begriff: "konstante Geschwindigkeit", formel: "$\\vec{a} = 0$ (nur geradlinig)" },
         ],
       },
     };
@@ -98,6 +99,15 @@ describe("Signalling and fields on the board (0.8.55, D2)", () => {
     const glossar = box.querySelector<HTMLElement>(`#${CSS.escape(knopfA.getAttribute("aria-controls")!)}`)!;
     expect(glossar.textContent).toContain("aus der Ruhe");
     expect(glossar.querySelectorAll('[data-treffer="ja"]').length).toBe(2);
+    for (const eintrag of glossar.querySelectorAll("li")) {
+      expect(eintrag.children).toHaveLength(2);
+      expect(eintrag.children[1].classList.contains("brett-feld-glossar-formel")).toBe(true);
+      const loseTextknoten = [...eintrag.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim().length > 0);
+      expect(loseTextknoten).toEqual([]);
+    }
+    const gemischt = [...glossar.querySelectorAll("li")].find((li) => li.textContent?.includes("konstante Geschwindigkeit"))!;
+    expect(gemischt.children[1].textContent).toContain("(nur geradlinig)");
+    expect(gemischt.children[1].querySelector(".katex")).not.toBeNull();
     await act(async () => {
       glossar.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });

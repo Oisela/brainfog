@@ -19,6 +19,7 @@ import {
   type Wichtigkeit,
 } from "./befehle";
 import { rateAusEingabe, rateText, STUFEN, tagAusEingabe, WOCHENTAGE } from "./darstellung";
+import "./cortex.css";
 
 type Meldung = { text: string; fehler: boolean } | null;
 
@@ -303,7 +304,7 @@ function SkriptCacheStand({ quelle, autoStartRef }: { quelle: string; autoStartR
         </button>
       </div>
       {offen && (
-        <form className="stapel" onSubmit={(e) => void deltaSpeichern(e)}>
+        <form className="cortex-notations-delta" onSubmit={(e) => void deltaSpeichern(e)}>
           <label className="klein gedaempft" htmlFor={deltaId}>
             Notations-Delta (eine Abweichung je Zeile, höchstens 12 Zeilen)
           </label>
