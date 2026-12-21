@@ -13,7 +13,7 @@ import { BrettKontext, Text } from "../karten";
 import { Steckplatz } from "../../design/steckplatz";
 import { lies, schreib } from "../../einstellungen/speicher";
 import { pdfLeiste } from "../pdf-leiste";
-import { abonniereHandballen, leseNurStift, setzeNurStift } from "../stift/eingabe";
+import { abonniereHandballen, handballenStand, nurStiftTooltip, setzeNurStift, type HandballenStand } from "../stift/eingabe";
 import type { Bereich } from "../../../../typen/PdfBereich";
 import type { AusblendStufe } from "../../../../typen/AusblendStufe";
 
@@ -116,8 +116,8 @@ function abonniereLoesungStil(fn: () => void): () => void {
 const useLoesungStil = (): LoesungStil =>
   useSyncExternalStore(abonniereLoesungStil, leseLoesungStil, leseLoesungStil);
 
-const useNurStift = (): boolean =>
-  useSyncExternalStore(abonniereHandballen, leseNurStift, leseNurStift);
+const useHandballen = (): HandballenStand =>
+  useSyncExternalStore(abonniereHandballen, handballenStand, handballenStand);
 
 /**
  * The line the button names (LZ1): the first of the stage the core would uncover next (`stufe`,
@@ -197,7 +197,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [deckt, setDeckt] = useState(false);
   const [stufe, setStufe] = useState<string[] | null>(null);
   const stil = useLoesungStil();
-  const nurStift = useNurStift();
+  const handballen = useHandballen();
   const brett = useContext(BrettKontext)?.id ?? null;
 
   const uebernehme = (blatt: Loesungsblatt, erzwingen = false) =>
@@ -407,13 +407,9 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
         <button
           type="button"
           className="lb-nur-stift"
-          aria-pressed={nurStift}
-          title={
-            nurStift
-              ? "Nur Stift aktiv (Handballenerkennung): Touch-Eingaben beim Zeichnen ignorieren"
-              : "Nur Stift (Handballenerkennung): Touch-Eingaben beim Zeichnen ignorieren"
-          }
-          onClick={() => setzeNurStift(!nurStift)}
+          aria-pressed={handballen.nurStift}
+          title={nurStiftTooltip(handballen)}
+          onClick={() => setzeNurStift(!handballen.nurStift)}
         >
           Nur Stift
         </button>

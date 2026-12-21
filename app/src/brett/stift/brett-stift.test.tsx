@@ -9,7 +9,7 @@ import { BrettFlaeche } from "../BrettFlaeche";
 import { leereBrett } from "../leeren";
 import { StrichKachel } from "../kacheln/Strich";
 import { LoesungsblattKachel, type Loesungsblatt } from "../kacheln/Loesungsblatt";
-import { werkzeug } from "../werkzeug";
+import { gegenteil, gegenteilAlle, strich, werkzeug } from "../werkzeug";
 import { NUR_STIFT_KEY, leereHandballenFuerTest } from "./eingabe";
 
 const invokeMock = vi.hoisted(() => vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => null));
@@ -454,5 +454,188 @@ describe("Windows Stylus Engine integration on BrettFlaeche, StrichKachel and Lo
     events.length = 0;
     await act(async () => werkzeug.vorwaerts(STAND.id, async (e) => void events.push(e)));
     expect(events).toEqual(restoredIds.map((id) => ({ art: "brett_weg", wer: "ich", id })));
+  });
+
+  it("preserves ersetzt chain across draw -> erase -> Undo x2 -> Redo x2 -> Undo x2 (and repeated rounds)", async () => {
+    const live = new Set<string>();
+    const seen = new Set<string>();
+    const apply = async (ev: Record<string, unknown>) => {
+      if (ev.art === "brett_lege") {
+        const id = (ev.element as { id: string }).id;
+        expect(seen.has(id)).toBe(false);
+        seen.add(id);
+        live.add(id);
+      } else if (ev.art === "brett_weg") {
+        const id = String(ev.id);
+        // Core refuses removing an ID that does not currently lie on the board.
+        expect(live.has(id)).toBe(true);
+        live.delete(id);
+      }
+    };
+
+    // 1. Draw S1.
+    const s1Ev = strich([[10, 10], [30, 10]], "S1")!;
+    await apply(s1Ev);
+    werkzeug.merke("CHAIN", gegenteil(s1Ev, { ...STAND, elemente: [] }, () => "UNUSED"), [s1Ev]);
+    expect([...live]).toEqual(["S1"]);
+
+    // 2. Erase S1.
+    const wegS1 = { art: "brett_weg", wer: "ich", id: "S1" };
+    const standWithS1: BrettStand = {
+      ...STAND,
+      elemente: [{ art: "strich", id: "S1", wer: "ich", punkte: [[1, 1], [3, 1]] }],
+    };
+    const gWeg = gegenteil(wegS1, standWithS1, () => "S2");
+    await apply(wegS1);
+    werkzeug.merke("CHAIN", gWeg, [wegS1]);
+    expect([...live]).toEqual([]);
+
+    // 3. Undo x2 -> restores S2, then removes S2.
+    await werkzeug.zurueck("CHAIN", apply);
+    expect([...live]).toEqual(["S2"]);
+    await werkzeug.zurueck("CHAIN", apply);
+    expect([...live]).toEqual([]);
+
+    // 4. Redo x2 -> lays S3, then removes S3.
+    await werkzeug.vorwaerts("CHAIN", apply);
+    expect(live.size).toBe(1);
+    const s3 = [...live][0];
+    expect(s3).not.toBe("S1");
+    expect(s3).not.toBe("S2");
+    await werkzeug.vorwaerts("CHAIN", apply);
+    expect([...live]).toEqual([]);
+
+    // 5. Undo x2 -> restores S4, then removes S4 (never tries stale S3!).
+    await werkzeug.zurueck("CHAIN", apply);
+    expect(live.size).toBe(1);
+    const s4 = [...live][0];
+    expect(s4).not.toBe(s3);
+    await werkzeug.zurueck("CHAIN", apply);
+    expect([...live]).toEqual([]);
+
+    // 6. Second round: Redo x2 -> Undo x2 stays consistent too.
+    await werkzeug.vorwaerts("CHAIN", apply);
+    expect(live.size).toBe(1);
+    await werkzeug.vorwaerts("CHAIN", apply);
+    expect([...live]).toEqual([]);
+    await werkzeug.zurueck("CHAIN", apply);
+    expect(live.size).toBe(1);
+    await werkzeug.zurueck("CHAIN", apply);
+    expect([...live]).toEqual([]);
+  });
+
+  it("keeps ersetzt mappings for already-written events on partial failure in vorwaerts() and undoes both cleanly after retry", async () => {
+    const live = new Set<string>();
+    const a1 = strich([[10, 10], [20, 10]], "A1")!;
+    const b1 = strich([[10, 20], [20, 20]], "B1")!;
+    live.add("A1");
+    live.add("B1");
+    werkzeug.merke("PARTIAL", gegenteilAlle([a1, b1], { ...STAND, elemente: [] }, () => "X"), [a1, b1]);
+
+    // Undo removes A1 and B1.
+    await werkzeug.zurueck("PARTIAL", async (ev) => {
+      expect(ev.art).toBe("brett_weg");
+      expect(live.delete(String(ev.id))).toBe(true);
+    });
+    expect([...live]).toEqual([]);
+
+    // Redo: 1st write (A2) succeeds, 2nd write fails.
+    const written: Record<string, unknown>[] = [];
+    let calls = 0;
+    await expect(
+      werkzeug.vorwaerts("PARTIAL", async (ev) => {
+        calls++;
+        if (calls === 2) throw new Error("write failed");
+        written.push(ev);
+        live.add((ev.element as { id: string }).id);
+      }),
+    ).rejects.toThrow("write failed");
+    expect(written).toHaveLength(1);
+    const a2 = (written[0].element as { id: string }).id;
+    expect(a2).not.toBe("A1");
+    expect([...live]).toEqual([a2]);
+
+    // Retry Redo: executes only the 2nd event (B3), does not re-write A.
+    const retried: Record<string, unknown>[] = [];
+    await werkzeug.vorwaerts("PARTIAL", async (ev) => {
+      retried.push(ev);
+      live.add((ev.element as { id: string }).id);
+    });
+    expect(retried).toHaveLength(1);
+    const b3 = (retried[0].element as { id: string }).id;
+    expect(b3).not.toBe("B1");
+    expect([...live]).toEqual([a2, b3]);
+
+    // Subsequent Undo removes A2 and B3 (never stale A1 or B1).
+    const undone: Record<string, unknown>[] = [];
+    await werkzeug.zurueck("PARTIAL", async (ev) => {
+      undone.push(ev);
+      expect(live.delete(String(ev.id))).toBe(true);
+    });
+    expect(undone).toEqual([
+      { art: "brett_weg", wer: "ich", id: a2 },
+      { art: "brett_weg", wer: "ich", id: b3 },
+    ]);
+    expect([...live]).toEqual([]);
+  });
+
+  it("allows normal pen contextmenu in schieben mode while suppressing contextmenu during/after pen side-button erasing", async () => {
+    await renderBoard();
+    await act(async () => werkzeug.setze("schieben"));
+
+    // 1. Normal pen contextmenu (e.g. long-press) opens the board menu.
+    const normalPenCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 80 });
+    Object.defineProperty(normalPenCtx, "pointerType", { value: "pen" });
+    await act(async () => void raum().dispatchEvent(normalPenCtx));
+    expect(host.querySelector('[role="menu"]')?.textContent).toContain("Text einfügen");
+
+    // Close menu via Escape.
+    await act(async () => void host.querySelector('[role="menu"]')!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" })));
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+
+    // 2. Pen side-button erase suppresses contextmenu both during drag and right after pointerup.
+    const efp = vi.spyOn(document, "elementFromPoint").mockReturnValue(raum());
+    try {
+      await act(async () => {
+        raum().dispatchEvent(
+          makePointer("pointerdown", { pointerType: "pen", button: 2, buttons: 2, clientX: 80, clientY: 80 }),
+        );
+      });
+      const duringCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 80 });
+      await act(async () => void raum().dispatchEvent(duringCtx));
+      expect(duringCtx.defaultPrevented).toBe(true);
+      expect(host.querySelector('[role="menu"]')).toBeNull();
+
+      await act(async () => {
+        raum().dispatchEvent(
+          makePointer("pointerup", { pointerType: "pen", button: 2, buttons: 0, clientX: 80, clientY: 80 }),
+        );
+      });
+      const afterCtx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 80 });
+      await act(async () => void raum().dispatchEvent(afterCtx));
+      expect(afterCtx.defaultPrevented).toBe(true);
+      expect(host.querySelector('[role="menu"]')).toBeNull();
+    } finally {
+      efp.mockRestore();
+    }
+  });
+
+  it("does not show the tutor-protected notice when erasing an own stroke over a tutor tile", async () => {
+    await renderBoard();
+    await act(async () => werkzeug.setze("radierer"));
+
+    const tutorEl = host.querySelector<HTMLElement>('[data-id="STRICH_T"]')!;
+    const [ax, ay] = worldToClient(150, 100);
+    const efp = vi.spyOn(document, "elementFromPoint").mockReturnValue(tutorEl);
+    try {
+      await act(async () => {
+        raum().dispatchEvent(makePointer("pointerdown", { button: 0, buttons: 1, clientX: ax, clientY: ay }));
+        raum().dispatchEvent(makePointer("pointerup", { button: 0, buttons: 0, clientX: ax, clientY: ay }));
+      });
+      expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_weg", wer: "ich", id: "STRICH_A" });
+      expect(host.querySelector('[role="status"].brett-hinweis')).toBeNull();
+    } finally {
+      efp.mockRestore();
+    }
   });
 });

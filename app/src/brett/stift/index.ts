@@ -10,6 +10,7 @@ export {
   leseNurStift,
   meldeStiftErkannt,
   normalizePressure,
+  nurStiftTooltip,
   pressureWidth,
   setzeNurStift,
   shouldIgnoreDrawingPointer,
@@ -30,15 +31,4 @@ export {
   type DruckSegment,
 } from "./glaettung";
 
-export {
-  STANDARD_VERLAUF_GRENZE,
-  kannVorwaerts,
-  kannZurueck,
-  leereVerlauf,
-  merkeZug,
-  neuerVerlauf,
-  schrittVorwaerts,
-  schrittZurueck,
-  verlaufKuerzel,
-  type VerlaufZustand,
-} from "./verlauf";
+export { STANDARD_VERLAUF_GRENZE, verlaufKuerzel } from "./verlauf";

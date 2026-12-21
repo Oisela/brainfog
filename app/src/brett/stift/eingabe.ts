@@ -174,6 +174,17 @@ export function abonniereHandballen(fn: () => void): () => void {
   };
 }
 
+/** Shared tooltip for "Nur Stift" buttons, noting automatic palm rejection after pen detection. */
+export function nurStiftTooltip(stand: HandballenStand): string {
+  if (stand.nurStift) {
+    return "Nur Stift aktiv (Handballenerkennung): Touch-Eingaben beim Zeichnen ignorieren";
+  }
+  if (stand.stiftErkannt) {
+    return "Nur Stift (Handballenerkennung): Stift erkannt – automatischer Handballenschutz bleibt für diese Sitzung aktiv";
+  }
+  return "Nur Stift (Handballenerkennung): Touch-Eingaben beim Zeichnen ignorieren (nach Stifterkennung automatisch aktiv)";
+}
+
 /** For tests only. */
 export function leereHandballenFuerTest(): void {
   stiftErkannt = false;

@@ -29,6 +29,9 @@ interface RedoEintrag {
   brett: string;
   vorwaerts: BrettEreignis[];
   zurueck: BrettEreignis[];
+  ersetzt?: [string, string][];
+  bereitsVorwaerts?: BrettEreignis[];
+  bereitsErsetzt?: [string, string][];
 }
 
 let wahl: Werkzeug = "schieben";
@@ -75,22 +78,33 @@ const heute = (id: unknown) => {
 function frischeIds(
   ereignisse: readonly BrettEreignis[],
   extra?: ReadonlyMap<string, string>,
-): { ereignisse: BrettEreignis[]; ersetzt: [string, string][]; lokal: Map<string, string> } {
+): {
+  ereignisse: BrettEreignis[];
+  ersetzt: [string, string][];
+  jeEreignis: ([string, string] | null)[];
+  lokal: Map<string, string>;
+} {
   const lokal = new Map<string, string>(extra);
   const paare: [string, string][] = [];
-  for (const e of ereignisse) {
+  const jeEreignis: ([string, string] | null)[] = ereignisse.map((e) => {
     if (e.art === "brett_lege" && e.element && typeof e.element === "object" && "id" in e.element) {
       const alt = String((e.element as { id: string }).id);
       const neu = neueZugId();
       lokal.set(alt, neu);
-      paare.push([alt, neu]);
-    } else if (e.art === "brett_verbinde" && typeof e.id === "string") {
+      const paar: [string, string] = [alt, neu];
+      paare.push(paar);
+      return paar;
+    }
+    if (e.art === "brett_verbinde" && typeof e.id === "string") {
       const alt = e.id;
       const neu = neueZugId();
       lokal.set(alt, neu);
-      paare.push([alt, neu]);
+      const paar: [string, string] = [alt, neu];
+      paare.push(paar);
+      return paar;
     }
-  }
+    return null;
+  });
   const mappe = (id: unknown) => {
     const s = String(id);
     return lokal.get(s) ?? heute(s);
@@ -104,7 +118,7 @@ function frischeIds(
     for (const k of ["id", "von", "nach"]) if (k in kopie) kopie[k] = mappe(kopie[k]);
     return kopie;
   });
-  return { ereignisse: neu, ersetzt: paare, lokal };
+  return { ereignisse: neu, ersetzt: paare, jeEreignis, lokal };
 }
 
 export const werkzeug = {
@@ -172,7 +186,12 @@ export const werkzeug = {
       if (eintrag.vorwaerts?.length) {
         redoStapel = [
           ...redoStapel,
-          { brett, vorwaerts: eintrag.vorwaerts, zurueck: eintrag.g.zurueck },
+          {
+            brett,
+            vorwaerts: eintrag.vorwaerts,
+            zurueck: eintrag.g.zurueck,
+            ...(eintrag.g.ersetzt?.length ? { ersetzt: eintrag.g.ersetzt } : {}),
+          },
         ].slice(-STANDARD_VERLAUF_GRENZE);
       }
       melde();
@@ -197,11 +216,20 @@ export const werkzeug = {
     if (i < 0) return;
     const eintrag = redoStapel[i];
     zurueckAktiv.add(brett);
-    const { ereignisse: ausfuehren, ersetzt: vorErsetzt, lokal } = frischeIds(eintrag.vorwaerts);
+    // Capture currently live IDs deleted by this redo before new mappings overwrite `ersetzt`.
+    const geloescht = (eintrag.ersetzt ?? []).map(([alt, neu]) => [heute(alt), neu] as const);
+    const { ereignisse: ausfuehren, jeEreignis, lokal } = frischeIds(eintrag.vorwaerts);
+    const geschriebenErsetzt: [string, string][] = [];
     let erledigt = 0;
     try {
-      for (const jetzt of ausfuehren) {
+      for (let idx = 0; idx < ausfuehren.length; idx++) {
+        const jetzt = ausfuehren[idx];
         await schreiben(jetzt);
+        const paar = jeEreignis[idx];
+        if (paar && paar[0] !== paar[1]) {
+          ersetzt.set(paar[0], paar[1]);
+          geschriebenErsetzt.push(paar);
+        }
         erledigt++;
         if (jetzt.art === "brett_weg" && typeof jetzt.id === "string") {
           for (const l of wegLauscher) l(brett, jetzt.id);
@@ -209,20 +237,42 @@ export const werkzeug = {
       }
       const pos = redoStapel.indexOf(eintrag);
       if (pos >= 0) redoStapel.splice(pos, 1);
-      for (const [alt, neu] of vorErsetzt) if (alt !== neu) ersetzt.set(alt, neu);
       const { ereignisse: zurueckNeu, ersetzt: rueckErsetzt } = frischeIds(eintrag.zurueck, lokal);
-      for (const [alt, neu] of rueckErsetzt) if (alt !== neu) ersetzt.set(alt, neu);
-      const alleErsetzt = [...vorErsetzt, ...rueckErsetzt];
+      const rueckMap = new Map(rueckErsetzt);
+      const alleMap = new Map<string, string>();
+      const merkePaar = (alt: string, neu: string) => {
+        if (alt !== neu) alleMap.set(alt, neu);
+      };
+      for (const [alt, neu] of eintrag.bereitsErsetzt ?? []) merkePaar(alt, neu);
+      for (const [alt, neu] of geschriebenErsetzt) merkePaar(alt, neu);
+      for (const [alt, neu] of rueckErsetzt) {
+        if (alt !== neu) ersetzt.set(alt, neu);
+        merkePaar(alt, neu);
+      }
+      for (const [gel, neu] of geloescht) {
+        const ziel = rueckMap.get(neu);
+        if (ziel && gel !== ziel) {
+          ersetzt.set(gel, ziel);
+          merkePaar(gel, ziel);
+        }
+      }
+      const alleErsetzt: [string, string][] = [...alleMap.entries()];
       const zug = neueZugId();
       const g: Gegenteil = { zurueck: zurueckNeu, ...(alleErsetzt.length ? { ersetzt: alleErsetzt } : {}) };
-      stapel = [...stapel, { brett, g, zug, vorwaerts: ausfuehren }].slice(-STANDARD_VERLAUF_GRENZE);
+      const volleVorwaerts = [...(eintrag.bereitsVorwaerts ?? []), ...ausfuehren];
+      stapel = [...stapel, { brett, g, zug, vorwaerts: volleVorwaerts }].slice(-STANDARD_VERLAUF_GRENZE);
       melde();
       eigeneZeile({ art: "wb_zug", brett, zug, zurueck: g.zurueck, ...(g.ersetzt?.length ? { ersetzt: g.ersetzt } : {}) });
     } catch (err) {
       if (erledigt > 0) {
         const pos = redoStapel.indexOf(eintrag);
         if (pos >= 0) {
-          redoStapel[pos] = { ...eintrag, vorwaerts: ausfuehren.slice(erledigt) };
+          redoStapel[pos] = {
+            ...eintrag,
+            vorwaerts: eintrag.vorwaerts.slice(erledigt),
+            bereitsVorwaerts: [...(eintrag.bereitsVorwaerts ?? []), ...ausfuehren.slice(0, erledigt)],
+            bereitsErsetzt: [...(eintrag.bereitsErsetzt ?? []), ...geschriebenErsetzt],
+          };
           melde();
         }
       }

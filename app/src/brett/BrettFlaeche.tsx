@@ -46,6 +46,7 @@ import {
   hitTestStrokes,
   isStylusEraser,
   meldeStiftErkannt,
+  nurStiftTooltip,
   setzeNurStift,
   shouldIgnoreDrawingPointer,
   smoothPressureSegments,
@@ -66,6 +67,8 @@ import "./felder.css";
 
 /** Idle delay before wheel pan/zoom syncs React state (`--kam-k`, `.fern`, overlays; 0.9, WBA1). */
 const KAM_SYNC_MS = 120;
+/** Suppress delayed `contextmenu` right after pen side-button erasing, without blocking normal pen menus. */
+const TEMP_RADIERER_KONTEXT_MS = 500;
 
 /** Dot grid spacing and phase for camera `k`: shared between render and live DOM-ref updates. */
 function rasterStil(k: Kamera) {
@@ -956,6 +959,7 @@ export function BrettFlaeche({
   const radiert = useRef(new Set<string>());
   // Active stylus tail/side-button temporary erase gesture and toolbar eraser sweep.
   const tempRadierer = useRef<{ zeiger: number; letzterPunkt: [number, number] } | null>(null);
+  const tempRadiererBis = useRef(0);
   const radierZug = useRef<{ zeiger: number; letzterPunkt: [number, number] } | null>(null);
   useEffect(() => {
     setVersatz(null);
@@ -1136,13 +1140,11 @@ export function BrettFlaeche({
     const t = unter(e);
     const id = t?.closest("[data-verbindung]")?.getAttribute("data-verbindung") ?? t?.closest("[data-id]")?.getAttribute("data-id");
     const ding = verbindungen.find((v) => v.id === id) ?? elemente.find((x) => x.id === id);
-    if (ding && !radiert.current.has(ding.id)) {
-      if (ding.wer !== "ich") {
-        if (sagen) setHinweis(NUR_EIGENES);
-      } else {
-        radiert.current.add(ding.id);
-        schreibe({ art: "brett_weg", wer: "ich", id: ding.id }, () => radiert.current.delete(ding.id));
-      }
+    let geloescht = false;
+    if (ding && !radiert.current.has(ding.id) && ding.wer === "ich") {
+      radiert.current.add(ding.id);
+      geloescht = true;
+      schreibe({ art: "brett_weg", wer: "ich", id: ding.id }, () => radiert.current.delete(ding.id));
     }
     const von = vonWelt ?? inWelt(e.clientX, e.clientY);
     const bis = bisWelt ?? von;
@@ -1159,8 +1161,12 @@ export function BrettFlaeche({
       );
       for (const s of getroffen) {
         radiert.current.add(s.id);
+        geloescht = true;
         schreibe({ art: "brett_weg", wer: "ich", id: s.id }, () => radiert.current.delete(s.id));
       }
+    }
+    if (!geloescht && sagen && ding && ding.wer !== "ich" && !radiert.current.has(ding.id)) {
+      setHinweis(NUR_EIGENES);
     }
   };
 
@@ -1372,6 +1378,7 @@ export function BrettFlaeche({
     if (tr?.zeiger === e.pointerId) {
       if (!isStylusEraser(e) && !(e.buttons & 1)) {
         tempRadierer.current = null;
+        tempRadiererBis.current = Date.now() + TEMP_RADIERER_KONTEXT_MS;
         return;
       }
       let prev = tr.letzterPunkt;
@@ -1457,6 +1464,7 @@ export function BrettFlaeche({
   const los = (e: PointerEvent) => {
     if (tempRadierer.current?.zeiger === e.pointerId) {
       tempRadierer.current = null;
+      tempRadiererBis.current = Date.now() + TEMP_RADIERER_KONTEXT_MS;
       return;
     }
     if (radierZug.current?.zeiger === e.pointerId) {
@@ -1940,8 +1948,7 @@ export function BrettFlaeche({
   };
   // Right click (Teil 6): on the plane its menu, on a tile "Gruppe erstellen" around the chosen ones.
   const kontext = (e: MouseEvent) => {
-    const nativ = e.nativeEvent as unknown as { pointerType?: string };
-    if (tempRadierer.current || nativ.pointerType === "pen") {
+    if (tempRadierer.current || Date.now() <= tempRadiererBis.current) {
       e.preventDefault();
       return;
     }
@@ -2523,11 +2530,7 @@ export function BrettFlaeche({
               className="brett-nur-stift"
               data-testid="brett-nur-stift"
               aria-pressed={handballen.nurStift}
-              title={
-                handballen.nurStift
-                  ? "Nur Stift aktiv (Handballenerkennung): Touch-Eingaben beim Zeichnen ignorieren"
-                  : "Nur Stift (Handballenerkennung): Touch-Eingaben beim Zeichnen ignorieren"
-              }
+              title={nurStiftTooltip(handballen)}
               onClick={() => setzeNurStift(!handballen.nurStift)}
             >
               <SymbolBild name="stift" />

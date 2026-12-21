@@ -12,6 +12,7 @@ import {
   leseNurStift,
   meldeStiftErkannt,
   normalizePressure,
+  nurStiftTooltip,
   pressureWidth,
   setzeNurStift,
   shouldIgnoreDrawingPointer,
@@ -27,16 +28,7 @@ import {
   smoothSvgPath,
   strokeHitTest,
 } from "./glaettung";
-import {
-  kannVorwaerts,
-  kannZurueck,
-  leereVerlauf,
-  merkeZug,
-  neuerVerlauf,
-  schrittVorwaerts,
-  schrittZurueck,
-  verlaufKuerzel,
-} from "./verlauf";
+import { verlaufKuerzel } from "./verlauf";
 
 describe("Stylus input: getCoalescedEvents, pressure curve, palm rejection, Windows Ink buttons", () => {
   beforeEach(() => {
@@ -136,6 +128,7 @@ describe("Stylus input: getCoalescedEvents, pressure curve, palm rejection, Wind
     expect(shouldIgnoreDrawingPointer("touch", handballenStand())).toBe(true);
     expect(shouldIgnoreDrawingPointer("pen", handballenStand())).toBe(false);
     expect(shouldIgnoreDrawingPointer("mouse", handballenStand())).toBe(false);
+    expect(nurStiftTooltip(handballenStand())).toContain("automatischer Handballenschutz");
 
     // Manual toggle persists to localStorage and works even before any pen was detected.
     leereHandballenFuerTest();
@@ -245,40 +238,7 @@ describe("Smoothing (quadratic Bézier / midpoint) & stroke hit-testing", () => 
   });
 });
 
-describe("Bounded Undo / Redo stack & keyboard shortcuts", () => {
-  it("supports undo, redo, branch truncation on new action, and respects max history limit", () => {
-    let s = neuerVerlauf<string>(3);
-    expect(kannZurueck(s)).toBe(false);
-    expect(kannVorwaerts(s)).toBe(false);
-
-    s = merkeZug(s, "a");
-    s = merkeZug(s, "b");
-    s = merkeZug(s, "c");
-    s = merkeZug(s, "d"); // drops "a" because limit is 3
-    expect(s.zurueck).toEqual(["b", "c", "d"]);
-
-    const u1 = schrittZurueck(s)!;
-    expect(u1.eintrag).toBe("d");
-    expect(kannVorwaerts(u1.stand)).toBe(true);
-
-    const u2 = schrittZurueck(u1.stand)!;
-    expect(u2.eintrag).toBe("c");
-
-    const r1 = schrittVorwaerts(u2.stand)!;
-    expect(r1.eintrag).toBe("c");
-    expect(r1.stand.zurueck).toEqual(["b", "c"]);
-    expect(r1.stand.vorwaerts).toEqual(["d"]);
-
-    // New action clears redo branch.
-    const branched = merkeZug(r1.stand, "e");
-    expect(kannVorwaerts(branched)).toBe(false);
-    expect(branched.zurueck).toEqual(["b", "c", "e"]);
-
-    const cleared = leereVerlauf(branched);
-    expect(kannZurueck(cleared)).toBe(false);
-    expect(kannVorwaerts(cleared)).toBe(false);
-  });
-
+describe("Undo / Redo keyboard shortcuts", () => {
   it("maps Ctrl/Cmd+Z to undo and Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z to redo", () => {
     const key = (k: string, mods: Partial<KeyboardEvent> = {}) =>
       verlaufKuerzel({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: k, ...mods });
