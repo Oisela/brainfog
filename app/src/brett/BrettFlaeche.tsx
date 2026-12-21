@@ -11,7 +11,7 @@ import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, FeldKontext, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, leistePlatz, mitRahmen, ueberDemNamen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
-import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
+import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, KamSkalaKontext, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
 import { abspiel, aktuelleAufgabeNr, lektionFenster, plan } from "./lektion";
 import { inTauschReihe } from "./gang";
@@ -2017,11 +2017,13 @@ export function BrettFlaeche({
             })}
           </svg>
           <BrettKontext.Provider value={stand}>
-            <NotizKachelKontext.Provider value={notizKacheln}>
-              <FeldKontext.Provider value={feldSteuerung}>
-                <RahmenKontext.Provider value={rahmen}>{ebene}</RahmenKontext.Provider>
-              </FeldKontext.Provider>
-            </NotizKachelKontext.Provider>
+            <KamSkalaKontext.Provider value={kam.k}>
+              <NotizKachelKontext.Provider value={notizKacheln}>
+                <FeldKontext.Provider value={feldSteuerung}>
+                  <RahmenKontext.Provider value={rahmen}>{ebene}</RahmenKontext.Provider>
+                </FeldKontext.Provider>
+              </NotizKachelKontext.Provider>
+            </KamSkalaKontext.Provider>
           </BrettKontext.Provider>
           {strecken.map(({ v, ecke, zentrum }) => {
             if (v.id === verbindungsEntwurf?.id && aendern && wz === "schieben") {
