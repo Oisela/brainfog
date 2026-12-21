@@ -29,7 +29,6 @@ export function Checkin({
   const [woche, setWoche] = useState<WocheStand | null>(null);
   const [gewaehlt, setGewaehlt] = useState<string[]>([]);
   const [schritt, setSchritt] = useState(0);
-  const [planBestaetigt, setPlanBestaetigt] = useState(false);
   const [speichert, setSpeichert] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
 
@@ -140,19 +139,15 @@ export function Checkin({
                 <Skizze name="sonne" />
               </div>
 
-              {/* Calm reassurance or gentle catch-up shift to lower morning mental load. */}
+              {/* Calm overview of what is still open this week, or reassurance when everything is done. */}
               {offeneFaecher.length > 0 ? (
-                <div className={`tag-plancheck${planBestaetigt ? " bestaetigt" : ""}`}>
+                <div className="tag-plancheck">
                   <div className="tag-plancheck-kopf">
                     <span className="tag-status-punkt" aria-hidden="true" />
-                    <strong>
-                      {planBestaetigt ? "Neuer Plan übernommen – alles wieder ruhig im Takt." : "Kurz nachjustieren – kein Stress"}
-                    </strong>
+                    <strong>Noch offen diese Woche</strong>
                   </div>
                   <p className="klein gedaempft">
-                    {planBestaetigt
-                      ? "Die offenen Stücke wandern entspannt in die nächsten Lerntage."
-                      : "Das blieb noch offen und wird ruhig in diese Woche mitgenommen:"}
+                    Diese Fächer haben diese Woche noch offene Lerntage – im nächsten Schritt wählst du aus, was heute dran ist.
                   </p>
                   <ul className="tag-schieben-liste">
                     {offeneFaecher.map((f) => {
@@ -169,13 +164,6 @@ export function Checkin({
                       );
                     })}
                   </ul>
-                  {!planBestaetigt && (
-                    <div className="tag-plancheck-aktion">
-                      <button type="button" onClick={() => setPlanBestaetigt(true)}>
-                        Macht Sinn, übernehmen
-                      </button>
-                    </div>
-                  )}
                 </div>
               ) : (
                 <div className="tag-ruhe-banner">

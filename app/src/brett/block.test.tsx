@@ -1138,7 +1138,7 @@ describe("Block abspielen", () => {
     expect(satz()).toBeNull();
   });
 
-  it("takes Enter from the empty chat field and from nowhere, not from a field with something to send (test finding 5)", async () => {
+  it("leaves Enter and Space to the chat field even when empty, and takes them from nowhere (#2613)", async () => {
     await zeige();
     chat.setze({ halt: true }); // by hand here: nothing goes on by itself
     for (let i = 0; i < 4; i++) await vor(s(i));
@@ -1148,17 +1148,21 @@ describe("Block abspielen", () => {
       leiste.innerHTML = `<form><${tag}></${tag}><button type="submit">Senden</button></form>`;
       document.body.appendChild(leiste);
       const feld = leiste.querySelector(tag)!;
-      const enter = (ziel: EventTarget) => act(async () => void ziel.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      const druecke = (ziel: EventTarget, key: string) =>
+        act(async () => void ziel.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
       const vorher = gesendet.length;
-      // Text or pen strokes wait to be sent: Enter is the field's.
-      await enter(feld);
+      // Text or pen strokes wait to be sent: Enter and Space stay in the field.
+      await druecke(feld, "Enter");
+      await druecke(feld, " ");
       expect(gesendet).toHaveLength(vorher);
-      // Nothing to send (where the focus is after every question): Enter is "Weiter".
+      // Even with a disabled submit button (empty field or tutor running), Enter and Space stay in the field.
       leiste.querySelector("button")!.disabled = true;
-      await enter(feld);
+      await druecke(feld, "Enter");
+      await druecke(feld, " ");
+      expect(gesendet).toHaveLength(vorher);
+      // Outside fields, Enter still triggers "Weiter".
+      await druecke(document.body, "Enter");
       expect(gesendet.slice(vorher).map((a) => a.text)).toEqual([WEITER_BLOCK]);
-      await enter(document.body);
-      expect(gesendet).toHaveLength(vorher + 2);
       leiste.remove();
     }
   });
