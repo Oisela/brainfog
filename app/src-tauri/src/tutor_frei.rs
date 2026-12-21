@@ -2140,33 +2140,22 @@ pub(crate) fn denker_modell_aus(v: &Verbindung, modell: &str, zweck: Zweck) -> O
     lern_agent::denker_modell_fuer(&modelle, modell).map(str::to_string)
 }
 
-/// Derives the deterministic D1 didactic policy state from the active session (board plan, board
-/// error streak, or chat turn count). Skipped for preparation, background builds, and Explorer.
+/// Forwards session context fields to [`lern_core::didaktik_policy::zustand_fuer_brett`].
+/// Skipped for preparation, background builds, and Explorer.
 pub(crate) fn didaktik_zustand(
     vault: &Vault,
     kontext: &FreiKontext,
     verlauf: &[Austausch],
     zweck: Zweck,
 ) -> Option<lern_core::didaktik_policy::DidaktikState> {
-    use lern_core::didaktik_policy::{berechne_max_help, DidaktikState, LernProfil, ZugEreignis};
-    use lern_core::gefuehrt::TutorPlanStand;
-
     if zweck != Zweck::Gespraech || kontext.ansicht == EXPLORER {
         return None;
     }
-    let brett_kopf = kontext
-        .brett
+    let brett_id = kontext.brett.as_ref().map(|b| b.id.as_str());
+    let thema = kontext
+        .karte
         .as_ref()
-        .and_then(|b| bretter::fuer_tutor(vault, &b.id).ok());
-    let thema = brett_kopf
-        .as_ref()
-        .map(|k| k.titel.clone())
-        .or_else(|| {
-            kontext
-                .karte
-                .as_ref()
-                .and_then(|k| k.thema_titel.clone().or_else(|| k.thema.clone()))
-        })
+        .and_then(|k| k.thema_titel.clone().or_else(|| k.thema.clone()))
         .or_else(|| {
             kontext
                 .fach
@@ -2175,104 +2164,12 @@ pub(crate) fn didaktik_zustand(
                 .map(|o| o.titel().to_string())
         })
         .unwrap_or_default();
-    // shortcut: uses default novice profile until Vault pretest/Cortex mastery feeds LernProfil.
-    let mut state = DidaktikState::neu(thema, &LernProfil::default());
-    let mut fehlversuche = 0u32;
-    let mut plan_stand = None;
-    if let Some(kopf) = &brett_kopf {
-        if let Ok(events) = bretter::protokoll::lesen(vault, Some(&kopf.id)) {
-            for e in events {
-                match e.get("art").and_then(serde_json::Value::as_str) {
-                    Some("wb_frage_beantwortet") => {
-                        match e.get("richtig").and_then(|v| v.as_bool()) {
-                            Some(false) => fehlversuche = fehlversuche.saturating_add(1),
-                            Some(true) => fehlversuche = 0,
-                            None => {}
-                        }
-                    }
-                    Some("wb_frage_bewertet") => match e.get("urteil").and_then(|v| v.as_str()) {
-                        Some("korrigiert") => fehlversuche = fehlversuche.saturating_add(1),
-                        Some("allein") => fehlversuche = 0,
-                        _ => {}
-                    },
-                    _ => {}
-                }
-            }
-        }
-        plan_stand = bretter::plan::stand(vault, &kopf.id).ok().flatten();
-    }
-
-    match plan_stand {
-        Some(ps) if ps.ablauf == "uebung" => {
-            for schritt in 0..4 {
-                let quali = schritt >= 3;
-                state.schritt(&ZugEreignis {
-                    kausalrichtung_korrekt: quali,
-                    systemgroessen_korrekt: quali,
-                    ..Default::default()
-                });
-            }
-            state.abgeschlossen = ps.fertig;
-        }
-        Some(ps) if !ps.schritte.is_empty() => {
-            let n = ps.schritte.len();
-            let ziel_zuege = if ps.fertig {
-                9
-            } else {
-                let idx = ps
-                    .schritte
-                    .iter()
-                    .position(|s| s.stand == TutorPlanStand::Aktuell)
-                    .unwrap_or_else(|| {
-                        ps.schritte
-                            .iter()
-                            .filter(|s| s.stand == TutorPlanStand::Besucht)
-                            .count()
-                            .min(n.saturating_sub(1))
-                    });
-                if idx == 0 {
-                    1
-                } else if idx == 1 && n >= 4 {
-                    2
-                } else if idx + 1 == n {
-                    9
-                } else if idx + 2 == n && n >= 4 {
-                    7
-                } else {
-                    4
-                }
-            };
-            for k in 1..=ziel_zuege {
-                state.schritt(&ZugEreignis {
-                    kausalrichtung_korrekt: k >= 4,
-                    systemgroessen_korrekt: k >= 4,
-                    grenzfall_geprueft: k >= 9,
-                    ..Default::default()
-                });
-            }
-            state.abgeschlossen = ps.fertig;
-        }
-        _ => {
-            let zug_nr = verlauf.len().saturating_add(1).min(10);
-            for k in 1..=zug_nr {
-                let quali = k >= 4;
-                state.schritt(&ZugEreignis {
-                    kausalrichtung_korrekt: quali,
-                    systemgroessen_korrekt: quali,
-                    grenzfall_geprueft: k >= 9,
-                    ..Default::default()
-                });
-            }
-        }
-    }
-
-    state.fehlversuche_in_folge = fehlversuche;
-    state.max_help_rung =
-        berechne_max_help(state.phase, state.mastery_band, state.fehlversuche_in_folge);
-    if state.max_help_rung >= lern_core::didaktik_policy::HilfeStufe::H5 {
-        state.formel_gate = lern_core::didaktik_policy::FormelGate::Unlocked;
-    }
-    Some(state)
+    Some(lern_core::didaktik_policy::zustand_fuer_brett(
+        vault,
+        brett_id,
+        &thema,
+        verlauf.len(),
+    ))
 }
 
 /// Deterministic model-pair guardrails appended to the stable system prompt (matching
@@ -6553,7 +6450,7 @@ mod tests {
             ..FreiKontext::default()
         };
 
-        // Non-teaching modes and Explorer skip Didaktik-Regie.
+        // Non-teaching modes and Explorer skip Didaktik-Regie; active board chat enables it.
         assert!(didaktik_zustand(&vault, &kontext, &[], Zweck::Vorbereiten).is_none());
         assert!(didaktik_zustand(&vault, &kontext, &[], Zweck::Bauen).is_none());
         let explorer = FreiKontext {
@@ -6562,93 +6459,11 @@ mod tests {
         };
         assert!(didaktik_zustand(&vault, &explorer, &[], Zweck::Gespraech).is_none());
 
-        // Turn 1 -> Phase 1 (locked Formel-Gate, H2); turns 2–3 -> Phase 2 (locked); turn 4 -> Phase 3 (unlocked).
         let d1 = didaktik_zustand(&vault, &kontext, &[], Zweck::Gespraech).unwrap();
+        assert_eq!(d1.thema, brett.titel);
         assert_eq!(d1.phase, Phase::Epitome);
         assert_eq!(d1.formel_gate, FormelGate::Locked);
         assert_eq!(d1.max_help_rung, HilfeStufe::H2);
-        let hist2 = vec![Austausch {
-            frage: "f1".into(),
-            antwort: "a1".into(),
-        }];
-        let d2 = didaktik_zustand(&vault, &kontext, &hist2, Zweck::Gespraech).unwrap();
-        assert_eq!(d2.phase, Phase::Intuition);
-        assert_eq!(d2.formel_gate, FormelGate::Locked);
-        let hist4 = (0..3)
-            .map(|i| Austausch {
-                frage: format!("f{i}"),
-                antwort: format!("a{i}"),
-            })
-            .collect::<Vec<_>>();
-        let d4 = didaktik_zustand(&vault, &kontext, &hist4, Zweck::Gespraech).unwrap();
-        assert_eq!(d4.phase, Phase::Formalisierung);
-        assert_eq!(d4.formel_gate, FormelGate::Unlocked);
-
-        // Two consecutive wrong MC answers on the board escalate Novice help to H5.
-        for i in 0..2 {
-            let fid = Id::new().to_string();
-            bretter::protokoll::schreibe(
-                &vault,
-                serde_json::json!({
-                    "art": "wb_frage",
-                    "brett": brett.id,
-                    "frage": fid,
-                    "text": format!("Frage {i}?"),
-                    "optionen": [{"text": "falsch"}, {"text": "richtig"}],
-                    "richtig": [1],
-                })
-                .as_object()
-                .unwrap()
-                .clone(),
-                jetzt,
-            )
-            .unwrap();
-            bretter::protokoll::schreibe(
-                &vault,
-                serde_json::json!({
-                    "art": "wb_frage_beantwortet",
-                    "brett": brett.id,
-                    "frage": fid,
-                    "gewaehlt": 0,
-                })
-                .as_object()
-                .unwrap()
-                .clone(),
-                jetzt,
-            )
-            .unwrap();
-        }
-        let d_err = didaktik_zustand(&vault, &kontext, &[], Zweck::Gespraech).unwrap();
-        assert_eq!(d_err.fehlversuche_in_folge, 2);
-        assert_eq!(d_err.max_help_rung, HilfeStufe::H5);
-        assert_eq!(d_err.formel_gate, FormelGate::Unlocked);
-        let d_err_4 = didaktik_zustand(&vault, &kontext, &hist4, Zweck::Gespraech).unwrap();
-        assert_eq!(d_err_4.phase, Phase::Formalisierung);
-        assert_eq!(d_err_4.formel_gate, FormelGate::Unlocked);
-        assert_eq!(d_err_4.fehlversuche_in_folge, 2);
-        assert_eq!(d_err_4.max_help_rung, HilfeStufe::H5);
-
-        // Exercise board enters Phase 3 (unlocked) so equations can be discussed, keeping H5 streak.
-        let plan_id = Id::new().to_string();
-        bretter::protokoll::schreibe(
-            &vault,
-            serde_json::json!({
-                "art": "wb_plan",
-                "brett": brett.id,
-                "plan": plan_id,
-                "ablauf": "uebung",
-                "schritte": [{"titel": "Aufgabe 1"}],
-            })
-            .as_object()
-            .unwrap()
-            .clone(),
-            jetzt,
-        )
-        .unwrap();
-        let d_ueb = didaktik_zustand(&vault, &kontext, &[], Zweck::Gespraech).unwrap();
-        assert_eq!(d_ueb.phase, Phase::Formalisierung);
-        assert_eq!(d_ueb.formel_gate, FormelGate::Unlocked);
-        assert_eq!(d_ueb.max_help_rung, HilfeStufe::H5);
 
         // Real `api_frage` call on a fresh Optik board proves D1 prompt, <=120 retry, and PC1 context/tool.
         let brett_live = bretter::whiteboards::anlegen(&vault, "Optik", jetzt).unwrap();

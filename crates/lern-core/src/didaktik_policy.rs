@@ -5,7 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::bretter;
+use crate::gefuehrt::TutorPlanStand;
 use crate::gehirn::handlung::AusblendStufe;
+use crate::Vault;
 
 /// Heading of the didactic control block injected into tutor system prompts.
 pub const REGIE_KOPF: &str = "# Didaktik-Regie";
@@ -30,6 +33,126 @@ pub fn regie_anhaengen(system: &mut String, didaktik: Option<&DidaktikState>) {
             system.push_str(&d.system_regie());
         }
     }
+}
+
+/// Derives the deterministic D1 didactic policy state from a board session (active plan, board
+/// error streak, or prior turn count `bisherige_zuege`, where `0` is the first turn).
+pub fn zustand_fuer_brett(
+    vault: &Vault,
+    brett_id: Option<&str>,
+    thema: &str,
+    bisherige_zuege: usize,
+) -> DidaktikState {
+    let brett_kopf = brett_id.and_then(|id| bretter::fuer_tutor(vault, id).ok());
+    let thema = brett_kopf
+        .as_ref()
+        .map(|k| k.titel.as_str())
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or(thema);
+    // shortcut: uses default novice profile until Vault pretest/Cortex mastery feeds LernProfil.
+    let mut state = DidaktikState::neu(thema, &LernProfil::default());
+    let mut fehlversuche = 0u32;
+    let mut plan_stand = None;
+    if let Some(kopf) = &brett_kopf {
+        if let Ok(events) = bretter::protokoll::lesen(vault, Some(&kopf.id)) {
+            for e in events {
+                match e.get("art").and_then(serde_json::Value::as_str) {
+                    Some("wb_frage_beantwortet") => {
+                        match e.get("richtig").and_then(serde_json::Value::as_bool) {
+                            Some(false) => fehlversuche = fehlversuche.saturating_add(1),
+                            Some(true) => fehlversuche = 0,
+                            None => {}
+                        }
+                    }
+                    Some("wb_frage_bewertet") => {
+                        match e.get("urteil").and_then(serde_json::Value::as_str) {
+                            Some("korrigiert") => fehlversuche = fehlversuche.saturating_add(1),
+                            Some("allein") => fehlversuche = 0,
+                            // `nachfrage` means solved with a hint (`HARD` in `gehirn::lernstand`,
+                            // `mit_hilfe` in `bretter::plan`), not a failed attempt; unlike
+                            // `gehirn::wirkt` (which tracks `allein`), it neither escalates nor
+                            // resets the failure streak.
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        plan_stand = bretter::plan::stand(vault, &kopf.id).ok().flatten();
+    }
+
+    match plan_stand {
+        Some(ps) if ps.ablauf == "uebung" => {
+            for schritt in 0..4 {
+                let quali = schritt >= 3;
+                state.schritt(&ZugEreignis {
+                    kausalrichtung_korrekt: quali,
+                    systemgroessen_korrekt: quali,
+                    ..Default::default()
+                });
+            }
+            state.abgeschlossen = ps.fertig;
+        }
+        Some(ps) if !ps.schritte.is_empty() => {
+            let n = ps.schritte.len();
+            let ziel_zuege = if ps.fertig {
+                9
+            } else {
+                let idx = ps
+                    .schritte
+                    .iter()
+                    .position(|s| s.stand == TutorPlanStand::Aktuell)
+                    .unwrap_or_else(|| {
+                        ps.schritte
+                            .iter()
+                            .filter(|s| s.stand == TutorPlanStand::Besucht)
+                            .count()
+                            .min(n.saturating_sub(1))
+                    });
+                if idx == 0 {
+                    1
+                } else if idx == 1 && n >= 4 {
+                    2
+                } else if idx + 1 == n {
+                    9
+                } else if idx + 2 == n && n >= 4 {
+                    7
+                } else {
+                    4
+                }
+            };
+            for k in 1..=ziel_zuege {
+                state.schritt(&ZugEreignis {
+                    kausalrichtung_korrekt: k >= 4,
+                    systemgroessen_korrekt: k >= 4,
+                    grenzfall_geprueft: k >= 9,
+                    ..Default::default()
+                });
+            }
+            state.abgeschlossen = ps.fertig;
+        }
+        _ => {
+            let zug_nr = bisherige_zuege.saturating_add(1).min(10);
+            for k in 1..=zug_nr {
+                let quali = k >= 4;
+                state.schritt(&ZugEreignis {
+                    kausalrichtung_korrekt: quali,
+                    systemgroessen_korrekt: quali,
+                    grenzfall_geprueft: k >= 9,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    state.fehlversuche_in_folge = fehlversuche;
+    state.max_help_rung =
+        berechne_max_help(state.phase, state.mastery_band, state.fehlversuche_in_folge);
+    if state.max_help_rung >= HilfeStufe::H5 {
+        state.formel_gate = FormelGate::Unlocked;
+    }
+    state
 }
 
 /// Learner mastery band computed from trusted pretest/Cortex signals.
@@ -1866,6 +1989,120 @@ mod tests {
             warn.iter()
                 .any(|w| w.contains("Konstruktive Rückfrage fehlt")),
             "{warn:?}"
+        );
+    }
+
+    #[test]
+    fn zustand_fuer_brett_derives_phases_error_streak_and_nachfrage_semantics() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("test").unwrap();
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-01T12:00:00+01:00").unwrap();
+        let brett = bretter::whiteboards::anlegen_frei(&vault, "Optik", None, jetzt).unwrap();
+
+        // Without a board, fallback theme is used and prior turn count maps to Phases 1–3.
+        let ohne = zustand_fuer_brett(&vault, None, "Mechanik", 0);
+        assert_eq!(ohne.thema, "Mechanik");
+        assert_eq!(ohne.phase, Phase::Epitome);
+        assert_eq!(ohne.formel_gate, FormelGate::Locked);
+        assert_eq!(ohne.max_help_rung, HilfeStufe::H2);
+
+        let d1 = zustand_fuer_brett(&vault, Some(&brett.id), "Fallback", 0);
+        assert_eq!(d1.thema, "Optik");
+        assert_eq!(d1.phase, Phase::Epitome);
+        assert_eq!(d1.formel_gate, FormelGate::Locked);
+        assert_eq!(d1.max_help_rung, HilfeStufe::H2);
+        let d2 = zustand_fuer_brett(&vault, Some(&brett.id), "Fallback", 1);
+        assert_eq!(d2.phase, Phase::Intuition);
+        assert_eq!(d2.formel_gate, FormelGate::Locked);
+        let d4 = zustand_fuer_brett(&vault, Some(&brett.id), "Fallback", 3);
+        assert_eq!(d4.phase, Phase::Formalisierung);
+        assert_eq!(d4.formel_gate, FormelGate::Unlocked);
+
+        // Two consecutive wrong MC answers escalate Novice help to H5 and unlock the formula gate.
+        let schreib = |obj: serde_json::Value| {
+            bretter::protokoll::schreibe(&vault, obj.as_object().unwrap().clone(), jetzt).unwrap();
+        };
+        for i in 0..2 {
+            let fid = crate::Id::new().to_string();
+            schreib(serde_json::json!({
+                "art": "wb_frage",
+                "brett": brett.id,
+                "frage": fid,
+                "text": format!("Frage {i}?"),
+                "optionen": [{"text": "falsch"}, {"text": "richtig"}],
+                "richtig": [1],
+            }));
+            schreib(serde_json::json!({
+                "art": "wb_frage_beantwortet",
+                "brett": brett.id,
+                "frage": fid,
+                "gewaehlt": 0,
+            }));
+        }
+        let d_err = zustand_fuer_brett(&vault, Some(&brett.id), "", 0);
+        assert_eq!(d_err.fehlversuche_in_folge, 2);
+        assert_eq!(d_err.max_help_rung, HilfeStufe::H5);
+        assert_eq!(d_err.formel_gate, FormelGate::Unlocked);
+        let d_err_4 = zustand_fuer_brett(&vault, Some(&brett.id), "", 3);
+        assert_eq!(d_err_4.phase, Phase::Formalisierung);
+        assert_eq!(d_err_4.formel_gate, FormelGate::Unlocked);
+        assert_eq!(d_err_4.fehlversuche_in_folge, 2);
+        assert_eq!(d_err_4.max_help_rung, HilfeStufe::H5);
+
+        // Exercise board enters Phase 3 (unlocked) so equations can be discussed, keeping H5 streak.
+        let plan_id = crate::Id::new().to_string();
+        schreib(serde_json::json!({
+            "art": "wb_plan",
+            "brett": brett.id,
+            "plan": plan_id,
+            "ablauf": "uebung",
+            "schritte": [{"titel": "Aufgabe 1"}],
+        }));
+        let d_ueb = zustand_fuer_brett(&vault, Some(&brett.id), "", 0);
+        assert_eq!(d_ueb.phase, Phase::Formalisierung);
+        assert_eq!(d_ueb.formel_gate, FormelGate::Unlocked);
+        assert_eq!(d_ueb.max_help_rung, HilfeStufe::H5);
+
+        // Open question judgements: `nachfrage` is neutral (hinted pass), `korrigiert` escalates,
+        // `allein` resets the streak.
+        let offen = crate::Id::new().to_string();
+        schreib(serde_json::json!({
+            "art": "wb_frage_offen",
+            "brett": brett.id,
+            "frage": offen,
+            "form": "feynman",
+            "text": "Warum wird der Strahl gebrochen?",
+        }));
+        schreib(serde_json::json!({
+            "art": "wb_frage_bewertet",
+            "brett": brett.id,
+            "frage": offen,
+            "urteil": "nachfrage",
+        }));
+        assert_eq!(
+            zustand_fuer_brett(&vault, Some(&brett.id), "", 0).fehlversuche_in_folge,
+            2
+        );
+        schreib(serde_json::json!({
+            "art": "wb_frage_bewertet",
+            "brett": brett.id,
+            "frage": offen,
+            "urteil": "korrigiert",
+        }));
+        assert_eq!(
+            zustand_fuer_brett(&vault, Some(&brett.id), "", 0).fehlversuche_in_folge,
+            3
+        );
+        schreib(serde_json::json!({
+            "art": "wb_frage_bewertet",
+            "brett": brett.id,
+            "frage": offen,
+            "urteil": "allein",
+        }));
+        assert_eq!(
+            zustand_fuer_brett(&vault, Some(&brett.id), "", 0).fehlversuche_in_folge,
+            0
         );
     }
 }

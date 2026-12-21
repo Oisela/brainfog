@@ -521,6 +521,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             && werkzeug_runden == 0
             && gesamt.trim().is_empty()
             && !vorher_antwort.trim().is_empty();
+        // Buffering keeps pseudoquestion stripping and one-shot retry atomic before streaming.
         let puffern = didaktik_aktiv
             || pruefe_weiter_block
             || (!vorbereiten
@@ -608,6 +609,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                 } else if zug.stop != Stop::Ablehnung && zug.stop != Stop::Laenge {
                     let bericht = didaktik_policy::pruefe_ausgabe(&runde_text, didaktik);
                     if bericht.hat_nachbesserung()
+                        && ansage.is_none()
                         && !nachbesserung_genutzt
                         && runde + 1 < FREI_MAX_RUNDEN
                     {

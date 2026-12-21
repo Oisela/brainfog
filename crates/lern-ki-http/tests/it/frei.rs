@@ -1803,4 +1803,45 @@ async fn frei_zug_mit_optionen_appends_didaktik_regie_and_retries_once_on_guardr
         .warnungen
         .iter()
         .any(|w| w.contains("Formel trotz gesperrtem Gate")));
+
+    // Action requests (RM1 `Aktion::Kurz`) skip corrective retries while still stripping
+    // pseudo-questions and reporting guardrail warnings.
+    let spion_aktion = Spion {
+        aufrufe: Mutex::new(Vec::new()),
+        antworten: Mutex::new(vec![Zug {
+            modell: "test-didaktik".into(),
+            text: "Skriptum ist offen. Alles klar?".into(),
+            aufrufe: Vec::new(),
+            stop: Stop::Ende,
+            verbrauch: verbrauch(),
+            roh: None,
+        }]),
+    };
+    let r_aktion = frei_zug_mit_optionen(
+        &spion_aktion,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Öffne das Skriptum",
+        &[],
+        FreiOptionen {
+            didaktik: Some(&state),
+            ..FreiOptionen::default()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r_aktion.text, "Skriptum ist offen.");
+    assert_eq!(spion_aktion.aufrufe.lock().unwrap().len(), 1);
+    assert!(r_aktion
+        .warnungen
+        .iter()
+        .any(|w| w.contains("Pseudofrage entfernt")));
+    assert!(r_aktion
+        .warnungen
+        .iter()
+        .any(|w| w.contains("Konstruktive Rückfrage fehlt")));
 }
