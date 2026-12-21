@@ -958,4 +958,42 @@ describe("Seite Tutor (0.6, A1)", () => {
       vi.mocked(invoke).mockImplementation(vorher);
     }
   });
+
+  it("marks tutor workspace restored only after whiteboardsListe() resolves while mounted (#2623)", async () => {
+    const { arbeitsort } = await import("../arbeitsort/arbeitsort");
+    const vorher = vi.mocked(invoke).getMockImplementation()!;
+    let loeseListe!: (v: unknown[]) => void;
+    vi.mocked(invoke).mockImplementation((befehl: string, args?: unknown) => {
+      if (befehl === "whiteboards_liste") return new Promise((r) => (loeseListe = r));
+      return vorher(befehl, args as never);
+    });
+    try {
+      act(() => root.unmount());
+      arbeitsort.loesche();
+      arbeitsort.setzeVault("/v-restore");
+      arbeitsort.aktualisiere({
+        ansicht: "tutor",
+        whiteboard: { id: "B-RESTORE", x: 0, y: 0, k: 1 },
+      });
+      arbeitsort.sofortSpeichern();
+      expect(arbeitsort.sollWiederherstellen("tutor")).toBe(true);
+
+      root = createRoot(ziel);
+      await act(async () => root.render(<TutorSeite />));
+      // Unmount while whiteboardsListe() is still pending: must NOT mark tutor as restored yet.
+      expect(arbeitsort.sollWiederherstellen("tutor")).toBe(true);
+      act(() => root.unmount());
+      await act(async () => loeseListe([]));
+      expect(arbeitsort.sollWiederherstellen("tutor")).toBe(true);
+
+      // Mount again and let whiteboardsListe() resolve while mounted: now it marks restored.
+      root = createRoot(ziel);
+      await act(async () => root.render(<TutorSeite />));
+      await act(async () => loeseListe([]));
+      expect(arbeitsort.sollWiederherstellen("tutor")).toBe(false);
+    } finally {
+      arbeitsort.loesche();
+      vi.mocked(invoke).mockImplementation(vorher);
+    }
+  });
 });

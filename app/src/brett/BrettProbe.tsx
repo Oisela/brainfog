@@ -14,22 +14,51 @@ export function BrettProbe({ api = tauriBrettApi }: { api?: BrettApi }) {
   const [bretter, setBretter] = useState<BrettKopf[] | null>(null);
   const [brett, setBrett] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
-  const laden = useCallback(() => api.liste().then(setBretter, (e) => setFehler(String(e))), [api]);
+  const [legtAn, setLegtAn] = useState(false);
+  const legtAnRef = useRef(false);
+  const aktiv = useRef(true);
+  useEffect(() => {
+    aktiv.current = true;
+    return () => {
+      aktiv.current = false;
+    };
+  }, []);
+  const laden = useCallback(
+    () =>
+      api.liste().then(
+        (l) => {
+          if (aktiv.current) setBretter(l);
+        },
+        (e) => {
+          if (aktiv.current) setFehler(String(e));
+        },
+      ),
+    [api],
+  );
   useEffect(() => void laden(), [laden]);
 
   const probeAnlegen = async () => {
+    if (legtAnRef.current) return;
+    legtAnRef.current = true;
+    setLegtAn(true);
     setFehler(null);
     try {
       const kopf = await api.anlegen("Probe-Brett");
+      if (!aktiv.current) return;
       await laden();
+      if (!aktiv.current) return;
       setBrett(kopf.id);
       // One line after another, so the open board shows each one arriving through the watch.
       for (const e of probeEreignisse()) {
         await new Promise((r) => setTimeout(r, PAUSE_MS));
+        if (!aktiv.current) return;
         await api.anhaengen(kopf.id, e);
       }
     } catch (e) {
-      setFehler(String(e));
+      if (aktiv.current) setFehler(String(e));
+    } finally {
+      legtAnRef.current = false;
+      if (aktiv.current) setLegtAn(false);
     }
   };
 
@@ -56,7 +85,7 @@ export function BrettProbe({ api = tauriBrettApi }: { api?: BrettApi }) {
           ))}
         </ul>
       )}
-      <button type="button" onClick={probeAnlegen}>
+      <button type="button" onClick={probeAnlegen} disabled={legtAn}>
         Probe-Brett anlegen
       </button>
       {fehler && (
@@ -125,15 +154,29 @@ function ProbeFenster({ onSchliessen }: { onSchliessen: () => void }) {
   // Time from the switch to the first painted frame, for the load measurement in the PR.
   const start = useRef(performance.now());
   const [ms, setMs] = useState<number | null>(null);
+  const aktiv = useRef(true);
+  useEffect(() => {
+    aktiv.current = true;
+    return () => {
+      aktiv.current = false;
+    };
+  }, []);
   useLayoutEffect(() => {
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
+    let f1 = 0;
+    let f2 = 0;
+    f1 = requestAnimationFrame(() => {
+      f2 = requestAnimationFrame(() => {
+        if (!aktiv.current) return;
         const dauer = performance.now() - start.current;
         setMs(Math.round(dauer));
         fertig.current?.(dauer);
         fertig.current = null;
-      }),
-    );
+      });
+    });
+    return () => {
+      cancelAnimationFrame(f1);
+      cancelAnimationFrame(f2);
+    };
   }, [stand]);
   const messen = async () => {
     setReihe("misst …");
@@ -144,6 +187,7 @@ function ProbeFenster({ onSchliessen }: { onSchliessen: () => void }) {
         setStufe(n);
       });
     });
+    if (!aktiv.current) return;
     setStufe(null);
     setReihe(text);
     void schreibeMessung("Brett-Probe", text);

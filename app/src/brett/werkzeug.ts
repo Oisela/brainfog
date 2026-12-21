@@ -293,7 +293,7 @@ export function strich(welt: [number, number][], id: string, ton?: StrichTon): B
 
 /** The formula he typed in LaTeX at world pixel (px, py): a `formel` with `wer: ich`; `null` for a blank one. */
 export function eigeneFormel(latex: string, px: number, py: number, id: string): BrettEreignis | null {
-  const t = latex.trim().replace(/^\$([^]*)\$$/, "$1").trim();
+  const t = latex.trim().replace(/^\$\$([^]*)\$\$$/, "$1").replace(/^\$([^]*)\$$/, "$1").trim();
   if (!t) return null;
   return { art: "brett_lege", wer: "ich", element: { art: "formel", id, formel: `$${t}$`, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT) } };
 }
@@ -390,9 +390,11 @@ const BILD_MAX_H = 48;
  * both width and height while keeping its aspect ratio, smaller ones at their own size.
  */
 export function bild(pfad: string, breite: number, hoehe: number, px: number, py: number, id: string): BrettEreignis {
-  const skala = Math.min(1, (AUSSCHNITT_B * EINHEIT) / breite, (BILD_MAX_H * EINHEIT) / hoehe);
-  const b = Math.max(1, Math.round((breite * skala) / EINHEIT));
-  const h = Math.max(1, Math.round((hoehe * skala) / EINHEIT));
+  const rohB = Number.isFinite(breite) && breite > 0 ? breite : AUSSCHNITT_B * EINHEIT;
+  const rohH = Number.isFinite(hoehe) && hoehe > 0 ? hoehe : BILD_MAX_H * EINHEIT;
+  const skala = Math.min(1, (AUSSCHNITT_B * EINHEIT) / rohB, (BILD_MAX_H * EINHEIT) / rohH);
+  const b = Math.max(1, Math.round((rohB * skala) / EINHEIT));
+  const h = Math.max(1, Math.round((rohH * skala) / EINHEIT));
   return {
     art: "brett_lege",
     wer: "ich",

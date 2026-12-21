@@ -183,6 +183,27 @@ describe("Aus der Web-Kachel aufs Whiteboard ziehen (0.9, RW2)", () => {
     expect(liste).toEqual([{ von: "W1", url: WEB_EL.url, titel: "Wellen", auszug: "Welle", bild: "anhang/wb/X.png", stelle: 2 }]);
   });
 
+  it("blocks double-click on image pull while web_bild_ablegen is in flight and ignores resolve after unmount (#2623)", async () => {
+    let fertig!: (pfad: string) => void;
+    befehl.mockImplementation((cmd) =>
+      cmd === "web_kachel_laden"
+        ? Promise.resolve(INHALT)
+        : cmd === "web_bild_ablegen"
+          ? new Promise<string>((r) => (fertig = r))
+          : Promise.resolve(null),
+    );
+    const liste = abwuerfe();
+    await act(async () => root.render(<WebKachel el={WEB_EL} style={STIL} />));
+    const btn = box.querySelector<HTMLButtonElement>('[data-stelle="2"] button')!;
+    await act(async () => btn.click());
+    expect(btn.disabled).toBe(true);
+    await act(async () => btn.click());
+    expect(befehl.mock.calls.filter((c) => c[0] === "web_bild_ablegen")).toHaveLength(1);
+    act(() => root.unmount());
+    await act(async () => fertig("anhang/wb/X.png"));
+    expect(liste).toEqual([]);
+  });
+
   it("stores no picture on a read-only board", async () => {
     befehl.mockImplementation(async (cmd) => (cmd === "web_kachel_laden" ? INHALT : null));
     box.classList.add("brett-raum");

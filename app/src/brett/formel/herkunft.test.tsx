@@ -142,4 +142,19 @@ describe("Herkunft als kleiner Punkt (0.8.9, R4)", () => {
     expect(host.querySelector(".brett-herkunft")).toBeNull();
     expect(host.querySelector(".brett-mit-herkunft")).toBeNull();
   });
+
+  it("disables mark menu items while brett_marke is in flight (#2623)", async () => {
+    let fertig!: () => void;
+    invoke.mockImplementationOnce(() => new Promise((r) => (fertig = () => r({}))));
+    await zeige({ id: "F1", art: "formel", x: 0, y: 0, formel: "$a$", herkunft: SKRIPT, marke: "auswendig" } as BrettLiegend);
+    await act(async () => punkt().click());
+    await act(async () => marken()[1].click());
+    expect(invoke).toHaveBeenCalledTimes(1);
+    await act(async () => punkt().click());
+    expect(marken().every((b) => b.disabled)).toBe(true);
+    await act(async () => marken()[2].click());
+    expect(invoke).toHaveBeenCalledTimes(1);
+    await act(async () => fertig());
+    expect(marken().every((b) => !b.disabled)).toBe(true);
+  });
 });

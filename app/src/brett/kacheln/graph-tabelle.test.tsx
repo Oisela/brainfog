@@ -289,4 +289,20 @@ describe("Graph und Tabelle (I1)", () => {
     expect(graphPunkt(graphBasis, [-1, 2])).toBeNull();
     expect(graphPunkt(graphBasis, [2, 5])).toBeNull();
   });
+
+  it("handles zero or inverted axis spans without NaN or Infinity in SVG (#2623)", async () => {
+    const flach: Extract<BrettLiegend, { art: "graph" }> = {
+      ...graphBasis,
+      x_achse: { von: 2, bis: 2, name: "x" },
+      y_achse: { von: 2, bis: 2, name: "y" },
+    };
+    const tab: BrettLiegend = { ...tabelleBasis, zeilen: [[2, 2]] };
+    expect(graphPunkt(flach, [2, 2])).toBeNull();
+    await zeige(brettMit([flach, tab]));
+    const t = box.querySelector<HTMLElement>(`[data-id="${tab.id}"]`)!;
+    await act(async () => t.querySelector<HTMLTableRowElement>("tbody tr")!.click());
+    const svg = box.querySelector<SVGSVGElement>(`[data-id="${flach.id}"] svg`)!;
+    expect(svg.innerHTML).not.toMatch(/NaN|Infinity/);
+    expect(svg.querySelector("circle.brett-graph-punkt")).toBeNull();
+  });
 });

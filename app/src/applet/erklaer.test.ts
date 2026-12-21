@@ -623,4 +623,29 @@ describe("getippte Zeilen", () => {
     expect(befunde.join("\n")).not.toContain("-2");
     expect(befunde.join("\n")).not.toContain("q1");
   });
+
+  it("stops the PULS_MS heartbeat interval when anhalten() triggers (#2623)", () => {
+    const { win } = kachel(
+      "<p>x</p>",
+      "",
+      `
+      window.__intervalId = null;
+      window.__cleared = [];
+      var origSet = window.setInterval;
+      window.setInterval = function (fn, ms) { window.__intervalId = origSet.call(window, fn, ms); return window.__intervalId; };
+      var origClear = window.clearInterval;
+      window.clearInterval = function (id) { window.__cleared.push(id); return origClear.call(window, id); };
+      var t = 0;
+      window.performance.now = function () { return t; };
+      window.__setNow = function (v) { t = v; };
+      `,
+    );
+    const w = win as unknown as { __intervalId: unknown; __cleared: unknown[]; __setNow: (v: number) => void; __erklaerTakt: () => void };
+    expect(w.__intervalId).not.toBeNull();
+    w.__setNow(0);
+    w.__erklaerTakt();
+    w.__setNow(250);
+    expect(() => w.__erklaerTakt()).toThrow(/rechnet zu lange/);
+    expect(w.__cleared).toContain(w.__intervalId);
+  });
 });

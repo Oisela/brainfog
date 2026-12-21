@@ -1319,11 +1319,19 @@ export function BrettFlaeche({
     }
     const au = auswahlRef.current;
     if (au?.zeiger === e.pointerId) {
+      if (!(e.buttons & 1)) {
+        auswahlRef.current = null;
+        return setAuswahl(null);
+      }
       auswahlRef.current = { ...au, b: inWelt(e.clientX, e.clientY) };
       return setAuswahl(auswahlRef.current);
     }
     const z = zug.current;
     if (z?.zeiger === e.pointerId) {
+      if (!(e.buttons & 1)) {
+        zug.current = null;
+        return setVersatz(null);
+      }
       const [dx, dy] = zugWeg(z, e);
       setVersatz({ id: z.el.id, dx, dy, groesse: z.groesse, seite: z.seite, box: z.box, mit: z.mit.map((m) => m.id) });
       return;

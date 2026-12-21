@@ -218,5 +218,8 @@ export function wegStationen(text: string): { text: string; sackgasse: boolean }
   roh.push(text.slice(start));
   const teile = roh.map((t) => t.trim());
   if (teile.length < 2 || teile.some((t) => !t)) return null;
-  return teile.map((t) => (t.startsWith("✗") ? { text: t.slice(1).trim(), sackgasse: true } : { text: t, sackgasse: false }));
+  const stationen = teile
+    .map((t) => (t.startsWith("✗") ? { text: t.slice(1).trim(), sackgasse: true } : { text: t, sackgasse: false }))
+    .filter((s) => s.text.length > 0);
+  return stationen.length >= 2 ? stationen : null;
 }

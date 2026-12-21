@@ -792,4 +792,17 @@ describe("Abspielen ohne Modell (Testpunkte 3, 5, 6)", () => {
     expect(aufrufe("tutor_lektion_abschnitt")).toHaveLength(1);
     expect(abspiel.tafel("B")).toBe(TAFEL);
   });
+
+  it("ignores non-finite or non-positive hoehe messages when auto-sizing (#2623)", async () => {
+    await act(async () => root.render(<TafelKarte el={{ id: "K1", ziel: TAFEL }} style={{ width: 600 }} autoHoehe />));
+    await warte();
+    const karte = ziel.querySelector<HTMLElement>(".brett-erklaer")!;
+    expect(karte.style.height).toBe("");
+    for (const hoehe of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0, -50]) {
+      await act(async () => letzteNachricht?.({ typ: "hoehe", hoehe }));
+      expect(karte.style.height).toBe("");
+    }
+    await act(async () => letzteNachricht?.({ typ: "hoehe", hoehe: 400 }));
+    expect(karte.style.height).toBe("402px");
+  });
 });

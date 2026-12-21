@@ -759,9 +759,14 @@
 
   // ---- time limit ----
   var hinweis = null;
+  var pulsTimer = null;
   function anhalten() {
     if (angehalten) return;
     angehalten = true;
+    if (pulsTimer !== null) {
+      clearInterval(pulsTimer);
+      pulsTimer = null;
+    }
     bilder = [];
     neuerZug();
     hinweis = document.createElement("div");
@@ -1262,7 +1267,7 @@
     }
   });
 
-  setInterval(function () {
+  pulsTimer = setInterval(function () {
     sende({ typ: "puls" });
   }, PULS_MS);
   sende({ typ: "puls" });
