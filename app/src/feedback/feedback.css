@@ -745,33 +745,30 @@
   opacity: 0.7;
 }
 
-/* Calm top banner after an unexpected shutdown (CR2632). */
+/* Calm top banner after an unexpected shutdown (CR2632). A row above the shell, never an overlay. */
 .absturz-hinweis {
-  position: fixed;
-  top: calc(var(--knopf-h) + var(--s2));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: var(--z-schwebend);
-  width: min(720px, calc(100vw - 2 * var(--s4)));
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--s2) var(--s3);
-  padding: var(--s2) var(--s3);
+  padding: var(--s1) var(--s4);
   background: var(--sheet);
   color: var(--ink);
-  border: 1px solid var(--due);
-  border-radius: var(--r-md);
-  box-shadow: var(--schatten-menue);
+  border-bottom: 1px solid var(--due);
   font-family: var(--sans);
   font-size: var(--t-s);
   line-height: var(--lh-s);
 }
+:root:has(.shell.fokus) .absturz-hinweis {
+  display: none;
+}
 .absturz-hinweis-text {
   display: flex;
-  flex-direction: column;
-  gap: var(--s-fein);
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
   min-width: 0;
   flex: 1 1 auto;
 }

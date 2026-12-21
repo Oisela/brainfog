@@ -921,5 +921,86 @@ describe("dialog and round button", () => {
     expect(gesendeterText).toContain("Brainfog wurde beim letzten Mal unerwartet beendet.");
     expect(gesendeterText).toContain("## Absturz-Diagnose (automatisch bereinigt)");
     expect(onGesendet).toHaveBeenCalledTimes(1);
+
+    // Subsequent normal feedback must restore the screenshot checkbox default (`true`).
+    await act(async () => void fordereFeedbackAn());
+    const bildBoxDanach = document.querySelector<HTMLInputElement>(".feedback-bild input")!;
+    expect(bildBoxDanach.checked).toBe(true);
+    const logBoxDanach = document.querySelector<HTMLInputElement>('[data-testid="feedback-mit-log"] input')!;
+    expect(logBoxDanach.checked).toBe(false);
+  });
+
+  it("sperrt Log-Zeilen und Absturz-Diagnose bei öffentlichem GitHub-Feedback (extern: true) (CR2632)", async () => {
+    localStorage.setItem("lern.feedbackTeilen", "1");
+    const onGesendet = vi.fn();
+    try {
+      await act(async () => {
+        fordereFeedbackAn({
+          art: "fehler",
+          text: "Öffentlicher Hinweis nach Absturz",
+          mitLog: true,
+          absturzDiagnose: "## Absturz-Diagnose (automatisch bereinigt)\n\n- OS: linux\n",
+          onGesendet,
+        });
+      });
+      const logBox = document.querySelector<HTMLInputElement>('[data-testid="feedback-mit-log"] input')!;
+      expect(logBox.checked).toBe(true);
+      expect(logBox.disabled).toBe(false);
+
+      const externSchalter = document.querySelector<HTMLButtonElement>('[data-testid="feedback-extern-schalter"] [role="switch"]')!;
+      await act(async () => externSchalter.click());
+      expect(logBox.checked).toBe(false);
+      expect(logBox.disabled).toBe(true);
+
+      await act(async () => knopf("Senden").click());
+      await bisAufruf(1);
+      const [gesendeterText, , , gesendeterAnhang] = vi.mocked(feedbackSenden).mock.calls[0];
+      expect(gesendeterAnhang?.extern).toBe(true);
+      expect(gesendeterAnhang?.mit_log).toBeUndefined();
+      expect(gesendeterText).toBe("Öffentlicher Hinweis nach Absturz");
+      expect(gesendeterText).not.toContain("Absturz-Diagnose");
+      // Crash diagnosis was not sent publicly, so the crash banner must not be dismissed.
+      expect(onGesendet).not.toHaveBeenCalled();
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("quittiert den Absturz nicht, wenn das Log-Häkchen abgewählt wurde, und setzt leere Entwürfe nach Esc zurück (CR2632)", async () => {
+    const onGesendet = vi.fn();
+    await act(async () => {
+      fordereFeedbackAn({
+        art: "fehler",
+        text: "Ohne Diagnose senden",
+        mitLog: true,
+        absturzDiagnose: "## Absturz-Diagnose (automatisch bereinigt)\n",
+        onGesendet,
+      });
+    });
+
+    const logBox = document.querySelector<HTMLInputElement>('[data-testid="feedback-mit-log"] input')!;
+    await act(async () => logBox.click());
+    expect(logBox.checked).toBe(false);
+
+    await act(async () => knopf("Senden").click());
+    await bisAufruf(1);
+    const [gesendeterText, , , gesendeterAnhang] = vi.mocked(feedbackSenden).mock.calls[0];
+    expect(gesendeterAnhang?.mit_log).toBeUndefined();
+    expect(gesendeterText).not.toContain("Absturz-Diagnose");
+    expect(onGesendet).not.toHaveBeenCalled();
+
+    // Ticking mitLog on an empty draft, closing via Esc, and reopening resets mitLog and mitBild.
+    await act(async () => void fordereFeedbackAn());
+    const logBoxLeer = document.querySelector<HTMLInputElement>('[data-testid="feedback-mit-log"] input')!;
+    const bildBoxLeer = document.querySelector<HTMLInputElement>(".feedback-bild input")!;
+    await act(async () => logBoxLeer.click());
+    await act(async () => bildBoxLeer.click());
+    expect(logBoxLeer.checked).toBe(true);
+    expect(bildBoxLeer.checked).toBe(false);
+
+    await act(async () => knopf("Schließen").click());
+    await act(async () => void fordereFeedbackAn());
+    expect(document.querySelector<HTMLInputElement>('[data-testid="feedback-mit-log"] input')!.checked).toBe(false);
+    expect(document.querySelector<HTMLInputElement>(".feedback-bild input")!.checked).toBe(true);
   });
 });

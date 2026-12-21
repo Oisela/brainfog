@@ -843,7 +843,7 @@ pub fn sende_feedback(
         || screenshot.is_some()
         || !anhang.anhaenge.is_empty()
         || ist_sprache;
-    let volltext = if anhang.mit_log && hat_inhalt {
+    let volltext = if anhang.mit_log && !anhang.ist_extern && hat_inhalt {
         let log_teil = lern_core::absturz::technischer_log_abschnitt(vault, app_version);
         if text.trim().is_empty() {
             log_teil
@@ -2147,14 +2147,10 @@ pub fn run() {
         .manage(brett::BrettState::default())
         .manage(schreiben::SchreibState::default())
         .manage(AbwurfPfade::default())
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 window.state::<AbwurfPfade>().merken(paths);
             }
-            tauri::WindowEvent::Destroyed if window.label() == "main" => {
-                absturz::beim_beenden(window.app_handle());
-            }
-            _ => {}
         })
         .setup(|app| {
             // Before the window: a start that crashes from here on counts (#1316).
@@ -2213,6 +2209,7 @@ pub fn run() {
             vault_open,
             absturz::absturz_befund,
             absturz::absturz_quittieren,
+            absturz::absturz_geplanter_neustart,
             fenster_farbe,
             buehne::buehne_zustand,
             buehne::buehne_heute,
@@ -4130,6 +4127,24 @@ mod tests {
         assert!(mit_inhalt.contains("C:\\Users\\<USER>\\datei.pdf"));
         assert!(!mit_inhalt.contains("geheim"));
         assert!(!mit_inhalt.contains("sk-proj-1234567890abcdef"));
+
+        // Public GitHub feedback (`extern: true`) must never attach app.log even when `mit_log` is true.
+        let extern_mit_log = sende_feedback(
+            &state,
+            "Oeffentlicher Fehler",
+            false,
+            kontext(),
+            FeedbackAnhang {
+                mit_log: true,
+                ist_extern: true,
+                ..FeedbackAnhang::default()
+            },
+            "0.8.58",
+        )
+        .unwrap();
+        let extern_inhalt = std::fs::read_to_string(&extern_mit_log).unwrap();
+        assert!(!extern_inhalt.contains("Technische Diagnose"));
+        assert!(!extern_inhalt.contains("App-Log"));
     }
 
     #[test]

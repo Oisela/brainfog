@@ -281,6 +281,8 @@ async function durchgang(thema) {
     }
   } finally {
     await wd("DELETE", `/session/${sid}`).catch(() => {});
+    // WebDriver ends the app process without a clean shutdown; clear the run marker so the next theme pass starts clean.
+    fs.rmSync(path.join(VAULT, ".lern", "lauf-marker.json"), { force: true });
   }
 }
 
@@ -314,6 +316,8 @@ async function selbsttest() {
     return gut && getrennt && innen && funde.length === Object.keys(GRUENDE).length + LEER_DETAILS.length - 1;
   } finally {
     await wd("DELETE", `/session/${sid}`).catch(() => {});
+    // WebDriver ends the app process without a clean shutdown; clear the run marker so the next theme pass starts clean.
+    fs.rmSync(path.join(VAULT, ".lern", "lauf-marker.json"), { force: true });
   }
 }
 

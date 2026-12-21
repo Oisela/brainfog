@@ -5,11 +5,12 @@
 //! Redaction guarantees that user paths, email addresses, vault paths, and secrets never
 //! leave the device in crash or technical feedback reports.
 
-use std::fs;
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
-use chrono::Local;
+use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -21,6 +22,8 @@ use crate::Vault;
 
 /// Run marker written on startup and removed on clean exit.
 pub const MARKER_DATEI: &str = "lauf-marker.json";
+/// Per-vault OS lock file preventing a second instance from raising false crash alerts.
+const LOCK_DATEI: &str = "lauf-marker.lock";
 /// Tracks the last acknowledged `panics.log` digest so the same panic is never reported twice.
 const QUITTIERT_DATEI: &str = "absturz-quittiert.json";
 /// Maximum number of recent `.lern/app.log` lines attached to diagnostic reports.
@@ -30,6 +33,11 @@ const PANIC_MAX_ZEILEN: usize = 80;
 const PANIC_MAX_BYTES: usize = 8 * 1024;
 
 static MARKER_SPERRE: Mutex<()> = Mutex::new(());
+static LAUF_SPERREN: OnceLock<Mutex<HashMap<PathBuf, File>>> = OnceLock::new();
+
+fn lauf_sperren() -> &'static Mutex<HashMap<PathBuf, File>> {
+    LAUF_SPERREN.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 /// Device-local marker stored at `<vault>/.lern/lauf-marker.json` while Brainfog is running.
 /// Field order is alphabetical so JSON output has sorted keys (`docs/FORMAT.md`).
@@ -105,6 +113,10 @@ pub fn marker_pfad(vault: &Vault) -> PathBuf {
     vault.root().join(LOCAL_DIR).join(MARKER_DATEI)
 }
 
+fn lock_pfad(vault: &Vault) -> PathBuf {
+    vault.root().join(LOCAL_DIR).join(LOCK_DATEI)
+}
+
 fn quittiert_pfad(vault: &Vault) -> PathBuf {
     vault.root().join(LOCAL_DIR).join(QUITTIERT_DATEI)
 }
@@ -121,8 +133,31 @@ pub fn lese_marker(vault: &Vault) -> Option<LaufMarker> {
 
 /// Records the start of a new app run in `<vault>/.lern/lauf-marker.json`.
 /// Returns any leftover marker from a previous run that did not exit cleanly.
+/// If another running instance already holds `<vault>/.lern/lauf-marker.lock`,
+/// leaves its marker untouched and returns `Ok(None)` to avoid false alarms.
 pub fn starte_lauf(vault: &Vault, version: &str) -> Result<Option<LaufMarker>> {
     let _guard = MARKER_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
+    let root = vault.root().to_path_buf();
+    let local_dir = root.join(LOCAL_DIR);
+    fs::create_dir_all(&local_dir).map_err(crate::error::io(&local_dir))?;
+
+    // Drop any previous handle held by this same process before acquiring a fresh lock.
+    lauf_sperren()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&root);
+
+    let lock_path = lock_pfad(vault);
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .map_err(crate::error::io(&lock_path))?;
+    if lock_file.try_lock().is_err() {
+        return Ok(None);
+    }
+
     let pfad = marker_pfad(vault);
     let alt = fs::read(&pfad)
         .ok()
@@ -138,13 +173,24 @@ pub fn starte_lauf(vault: &Vault, version: &str) -> Result<Option<LaufMarker>> {
         version: version.to_string(),
     };
     write_json(&pfad, &neu)?;
+    lauf_sperren()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(root, lock_file);
     Ok(alt)
 }
 
 /// Atomically updates and flushes the breadcrumb in `.lern/lauf-marker.json`.
-/// Best-effort: never fails or blocks the caller if the marker is missing or disk is full.
+/// Best-effort: never fails or blocks the caller if the marker is missing or owned by another instance.
 pub fn setze_breadcrumb(vault: &Vault, schritt: &str) {
     let _guard = MARKER_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
+    if !lauf_sperren()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(vault.root())
+    {
+        return;
+    }
     let pfad = marker_pfad(vault);
     let Ok(bytes) = fs::read(&pfad) else {
         return;
@@ -157,10 +203,16 @@ pub fn setze_breadcrumb(vault: &Vault, schritt: &str) {
     let _ = write_json(&pfad, &marker);
 }
 
-/// Removes `.lern/lauf-marker.json` on clean shutdown or vault switch.
+/// Removes `.lern/lauf-marker.json` on clean shutdown or vault switch if this instance owns the lock.
 pub fn beende_lauf(vault: &Vault) {
     let _guard = MARKER_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = fs::remove_file(marker_pfad(vault));
+    let gehalten = lauf_sperren()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(vault.root());
+    if gehalten.is_some() {
+        let _ = fs::remove_file(marker_pfad(vault));
+    }
 }
 
 /// Checks whether `panic_pfad` contains a panic entry not yet acknowledged for this vault.
@@ -310,12 +362,30 @@ pub fn technischer_log_abschnitt(vault: &Vault, app_version: &str) -> String {
         out.push_str("- App-Log: keine Einträge vorhanden\n");
     } else {
         out.push_str(&format!(
-            "\n### App-Log (letzte {} Zeilen, bereinigt)\n\n```text\n{}\n```\n",
+            "\n### App-Log (letzte {} Zeilen, bereinigt)\n\n{}",
             zeilen.len(),
-            zeilen.join("\n")
+            markdown_codeblock(&zeilen.join("\n"))
         ));
     }
     out
+}
+
+/// Wraps `inhalt` in a CommonMark code fence longer than any backtick run inside `inhalt`.
+fn markdown_codeblock(inhalt: &str) -> String {
+    let mut max_ticks = 0usize;
+    let mut lauf = 0usize;
+    for b in inhalt.bytes() {
+        if b == b'`' {
+            lauf += 1;
+            if lauf > max_ticks {
+                max_ticks = lauf;
+            }
+        } else {
+            lauf = 0;
+        }
+    }
+    let zaun = "`".repeat(max_ticks.max(2) + 1);
+    format!("{zaun}text\n{inhalt}\n{zaun}\n")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -364,15 +434,14 @@ fn format_absturz_markdown(
         }
     }
     if let Some(panic) = panic_auszug {
-        out.push_str("\n### Panic-Log (bereinigt)\n\n```text\n");
-        out.push_str(panic);
-        out.push_str("\n```\n");
+        out.push_str("\n### Panic-Log (bereinigt)\n\n");
+        out.push_str(&markdown_codeblock(panic));
     }
     if !app_log_zeilen.is_empty() {
         out.push_str(&format!(
-            "\n### App-Log (letzte {} Zeilen, bereinigt)\n\n```text\n{}\n```\n",
+            "\n### App-Log (letzte {} Zeilen, bereinigt)\n\n{}",
             app_log_zeilen.len(),
-            app_log_zeilen.join("\n")
+            markdown_codeblock(&app_log_zeilen.join("\n"))
         ));
     }
     out
@@ -406,10 +475,22 @@ fn dateiname_allein(pfad: &str) -> String {
 
 /// Parses the XML output of `wevtutil qe Application "/q:*[System[(EventID=1000)]]" /rd:true /f:xml`
 /// and returns the newest matching entry for `exe_name` without any file paths.
-pub fn parse_windows_event_1000_xml(xml: &str, exe_name: &str) -> Option<WindowsAbsturzEreignis> {
-    let wrapped = format!("<Events>{xml}</Events>");
+/// When `fruehestens` (RFC 3339 timestamp, e.g. `alter_marker.gestartet_am`) is provided,
+/// events older than that timestamp or without a valid `SystemTime` are discarded.
+pub fn parse_windows_event_1000_xml(
+    xml: &str,
+    exe_name: &str,
+    fruehestens: Option<&str>,
+) -> Option<WindowsAbsturzEreignis> {
+    // Discard any half-written trailing `<Event>` if stdout hit the byte cap.
+    let xml_vollstaendig = match xml.rfind("</Event>") {
+        Some(idx) => &xml[..idx + "</Event>".len()],
+        None => xml,
+    };
+    let wrapped = format!("<Events>{xml_vollstaendig}</Events>");
     let doc = roxmltree::Document::parse(&wrapped).ok()?;
     let ziel_exe = dateiname_allein(exe_name).to_ascii_lowercase();
+    let min_zeit = fruehestens.and_then(|s| DateTime::parse_from_rfc3339(s).ok());
 
     for event in doc
         .root_element()
@@ -427,6 +508,18 @@ pub fn parse_windows_event_1000_xml(xml: &str, exe_name: &str) -> Option<Windows
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(String::from);
+
+        if let Some(min_ts) = min_zeit {
+            let Some(event_ts) = zeitpunkt
+                .as_deref()
+                .and_then(|z| DateTime::parse_from_rfc3339(z).ok())
+            else {
+                continue;
+            };
+            if event_ts < min_ts {
+                continue;
+            }
+        }
 
         let Some(event_data) = event
             .children()
@@ -513,12 +606,61 @@ pub fn redaktiere_mit_vault(text: &str, vault_root: Option<&Path>) -> String {
             }
         }
     }
+    s = redaktiere_urls(&s);
     s = redaktiere_benutzerpfade(&s);
     s = redaktiere_emails(&s);
     s = redaktiere_auth_header(&s);
     s = redaktiere_schluessel_werte(&s);
     s = redaktiere_bekannte_tokens(&s);
     s
+}
+
+/// Redacts URLs (`scheme://...`, including credentials, private calendar links, and query secrets).
+fn redaktiere_urls(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+
+    while i < len {
+        let vor_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if vor_ok && bytes[i].is_ascii_alphabetic() {
+            let mut p = i + 1;
+            while p < len
+                && (bytes[p].is_ascii_alphanumeric() || matches!(bytes[p], b'+' | b'.' | b'-'))
+            {
+                p += 1;
+            }
+            if bytes.get(p..p + 3) == Some(b"://") {
+                let mut ende = p + 3;
+                while ende < len
+                    && !matches!(
+                        bytes[ende],
+                        b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b'<' | b'>' | b'\\'
+                    )
+                {
+                    ende += 1;
+                }
+                while ende > p + 3
+                    && matches!(
+                        bytes[ende - 1],
+                        b'.' | b',' | b';' | b')' | b']' | b'}' | b'!' | b'?'
+                    )
+                {
+                    ende -= 1;
+                }
+                if ende > p + 3 {
+                    out.push_str("<REDACTED>");
+                    i = ende;
+                    continue;
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn ist_pfad_ende(b: u8) -> bool {
@@ -787,8 +929,11 @@ const GEHEIM_SCHLUESSEL: &[&str] = &[
     "refresh_token",
     "access_token",
     "client_secret",
-    "auth_token",
+    "private_key",
     "secret_key",
+    "access_key",
+    "auth_token",
+    "xi-api-key",
     "x-api-key",
     "id_token",
     "password",
@@ -800,6 +945,12 @@ const GEHEIM_SCHLUESSEL: &[&str] = &[
     "token",
 ];
 
+enum WertQuote {
+    Keine,
+    Einfach(u8),
+    EscapedDoppelt,
+}
+
 fn redaktiere_schluessel_werte(input: &str) -> String {
     let bytes = input.as_bytes();
     let len = bytes.len();
@@ -807,21 +958,31 @@ fn redaktiere_schluessel_werte(input: &str) -> String {
     let mut i = 0;
 
     while i < len {
-        let vor_ok = i == 0
-            || !matches!(
-                bytes[i - 1],
-                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-'
-            );
+        // Allow `_` and `-` before secret suffixes (e.g. `openai_api_key`, `xi-api-key`, `user_password`).
+        let vor_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
         if vor_ok {
-            if let Some(key_len) = GEHEIM_SCHLUESSEL.iter().find_map(|k| {
-                bytes
-                    .get(i..i + k.len())
-                    .filter(|w| w.eq_ignore_ascii_case(k.as_bytes()))
-                    .map(|_| k.len())
-            }) {
-                let mut pos = i + key_len;
-                // Optional closing quote for JSON keys like `"api_key": "..."`.
-                if bytes.get(pos).is_some_and(|&b| b == b'"' || b == b'\'') {
+            let treffer = GEHEIM_SCHLUESSEL
+                .iter()
+                .find_map(|&k| {
+                    bytes
+                        .get(i..i + k.len())
+                        .filter(|w| w.eq_ignore_ascii_case(k.as_bytes()))
+                        .map(|_| k)
+                })
+                .or_else(|| {
+                    (i > 0
+                        && matches!(bytes[i - 1], b'?' | b'&')
+                        && bytes
+                            .get(i..i + 3)
+                            .is_some_and(|w| w.eq_ignore_ascii_case(b"key")))
+                    .then_some("key")
+                });
+            if let Some(key) = treffer {
+                let mut pos = i + key.len();
+                // Optional closing quote for JSON or escaped JSON keys (`"api_key":` / `\"api_key\":`).
+                if bytes.get(pos..pos + 2) == Some(b"\\\"") {
+                    pos += 2;
+                } else if bytes.get(pos).is_some_and(|&b| b == b'"' || b == b'\'') {
                     pos += 1;
                 }
                 while pos < len && bytes[pos] == b' ' {
@@ -832,41 +993,94 @@ fn redaktiere_schluessel_werte(input: &str) -> String {
                     while pos < len && bytes[pos] == b' ' {
                         pos += 1;
                     }
-                    let quote = bytes.get(pos).copied().filter(|&b| b == b'"' || b == b'\'');
-                    if quote.is_some() {
+                    let quote = if bytes.get(pos..pos + 2) == Some(b"\\\"") {
+                        pos += 2;
+                        WertQuote::EscapedDoppelt
+                    } else if let Some(&q) = bytes.get(pos).filter(|&&b| b == b'"' || b == b'\'') {
                         pos += 1;
-                    }
+                        WertQuote::Einfach(q)
+                    } else {
+                        WertQuote::Keine
+                    };
                     let val_start = pos;
                     let mut val_end = val_start;
-                    if let Some(q) = quote {
-                        while val_end < len && bytes[val_end] != q && bytes[val_end] != b'\n' {
-                            val_end += 1;
+                    let ist_auth = key.eq_ignore_ascii_case("authorization");
+                    match quote {
+                        WertQuote::EscapedDoppelt => {
+                            while val_end < len
+                                && bytes.get(val_end..val_end + 2) != Some(b"\\\"")
+                                && !matches!(bytes[val_end], b'"' | b'\r' | b'\n')
+                            {
+                                val_end += 1;
+                            }
                         }
-                    } else {
-                        while val_end < len
-                            && !matches!(
-                                bytes[val_end],
-                                b' ' | b'\t'
-                                    | b'\r'
-                                    | b'\n'
-                                    | b'"'
-                                    | b'\''
-                                    | b','
-                                    | b';'
-                                    | b'}'
-                                    | b']'
-                                    | b')'
-                                    | b'&'
-                            )
-                        {
-                            val_end += 1;
+                        WertQuote::Einfach(q) => {
+                            while val_end < len
+                                && bytes[val_end] != q
+                                && !matches!(bytes[val_end], b'\r' | b'\n')
+                            {
+                                if bytes[val_end] == b'\\' && val_end + 1 < len {
+                                    val_end += 2;
+                                } else {
+                                    val_end += 1;
+                                }
+                            }
+                        }
+                        WertQuote::Keine if ist_auth => {
+                            // Redact the full Authorization header value (e.g. `Token <secret>`) up to the delimiter.
+                            while val_end < len
+                                && !matches!(
+                                    bytes[val_end],
+                                    b'\r'
+                                        | b'\n'
+                                        | b'"'
+                                        | b'\''
+                                        | b','
+                                        | b';'
+                                        | b'}'
+                                        | b']'
+                                        | b')'
+                                        | b'\\'
+                                )
+                            {
+                                val_end += 1;
+                            }
+                            while val_end > val_start && bytes[val_end - 1] == b' ' {
+                                val_end -= 1;
+                            }
+                        }
+                        WertQuote::Keine => {
+                            while val_end < len
+                                && !matches!(
+                                    bytes[val_end],
+                                    b' ' | b'\t'
+                                        | b'\r'
+                                        | b'\n'
+                                        | b'"'
+                                        | b'\''
+                                        | b','
+                                        | b';'
+                                        | b'}'
+                                        | b']'
+                                        | b')'
+                                        | b'&'
+                                        | b'\\'
+                                )
+                            {
+                                val_end += 1;
+                            }
                         }
                     }
                     let wert = &input[val_start..val_end];
+                    let bereits_auth_redaktiert = ist_auth
+                        && (wert.eq_ignore_ascii_case("bearer <REDACTED>")
+                            || wert.eq_ignore_ascii_case("basic <REDACTED>"));
                     let ignorieren = wert.is_empty()
+                        || bereits_auth_redaktiert
                         || wert.eq_ignore_ascii_case("<REDACTED>")
-                        || wert.eq_ignore_ascii_case("bearer")
-                        || wert.eq_ignore_ascii_case("basic")
+                        || (!ist_auth
+                            && (wert.eq_ignore_ascii_case("bearer")
+                                || wert.eq_ignore_ascii_case("basic")))
                         || wert.eq_ignore_ascii_case("null")
                         || wert.eq_ignore_ascii_case("none")
                         || wert.eq_ignore_ascii_case("true")
@@ -936,7 +1150,8 @@ fn treffe_token(input: &str, bytes: &[u8], i: usize) -> Option<usize> {
         ("github_pat_", 12),
         ("sk-ant-", 8),
         ("sk-proj-", 8),
-        ("sk-", 12),
+        ("sk-", 8),
+        ("xi-", 8),
         ("AIza", 20),
         ("ghp_", 12),
         ("gho_", 12),
@@ -1141,6 +1356,51 @@ mod tests {
             redaktiere(r#"{"token": "topsecretvalue", "ok": true}"#),
             r#"{"token": "<REDACTED>", "ok": true}"#
         );
+
+        // Regression tests (CR2632 review): xi-api-key, xi- tokens, prefixed secret keys,
+        // URLs & URL credentials without TLD, escaped JSON, and Authorization: Token.
+        assert_eq!(
+            redaktiere("xi-api-key: xi-1234567890abcdef"),
+            "xi-api-key: <REDACTED>"
+        );
+        assert_eq!(
+            redaktiere("elevenlabs key xi-abcdef123456 failed"),
+            "elevenlabs key <REDACTED> failed"
+        );
+        assert_eq!(
+            redaktiere(
+                "openai_api_key=sk-1234567890 anthropic_api_key=my_secret user_password=hunter2"
+            ),
+            "openai_api_key=<REDACTED> anthropic_api_key=<REDACTED> user_password=<REDACTED>"
+        );
+        assert_eq!(
+            redaktiere("cal webcal://calendar.example/private/abc.ics."),
+            "cal <REDACTED>."
+        );
+        assert_eq!(
+            redaktiere("req https://server.example/api?key=secret failed"),
+            "req <REDACTED> failed"
+        );
+        assert_eq!(
+            redaktiere("proxy http://user:secret@localhost:8080/api error"),
+            "proxy <REDACTED> error"
+        );
+        assert_eq!(
+            redaktiere("GET /api?key=secretvalue&page=2"),
+            "GET /api?key=<REDACTED>&page=2"
+        );
+        assert_eq!(
+            redaktiere(r#"payload {\"api_key\":\"topsecretvalue\",\"ok\":true}"#),
+            r#"payload {\"api_key\":\"<REDACTED>\",\"ok\":true}"#
+        );
+        assert_eq!(
+            redaktiere("Authorization: Token supersecret12345"),
+            "Authorization: <REDACTED>"
+        );
+        assert_eq!(
+            redaktiere("Authorization: Token supersecret12345, Accept: */*"),
+            "Authorization: <REDACTED>, Accept: */*"
+        );
     }
 
     #[test]
@@ -1194,12 +1454,82 @@ mod tests {
 </Event>
 "#;
 
-        let e = parse_windows_event_1000_xml(xml, "lern-app.exe").expect("must match lern-app.exe");
+        let e = parse_windows_event_1000_xml(xml, "lern-app.exe", None)
+            .expect("must match lern-app.exe");
         assert_eq!(e.ausnahmecode, "0xc00000fd");
         assert_eq!(e.modul, "ntdll.dll");
         assert_eq!(e.modul_version.as_deref(), Some("10.0.22621.3880"));
         assert_eq!(e.offset, "0x00000000000456ab");
         assert_eq!(e.zeitpunkt.as_deref(), Some("2026-12-21T17:05:13.123Z"));
+
+        // Events after `gestartet_am` match (even across timezone offsets); older events are rejected.
+        let nach =
+            parse_windows_event_1000_xml(xml, "lern-app.exe", Some("2026-12-21T18:00:00+01:00"));
+        assert!(
+            nach.is_some(),
+            "17:05:13Z must match start at 18:00:00+01:00 (17:00:00Z)"
+        );
+        let vor = parse_windows_event_1000_xml(xml, "lern-app.exe", Some("2026-12-21T17:06:00Z"));
+        assert!(
+            vor.is_none(),
+            "stale event older than gestartet_am must be discarded"
+        );
+
+        // Truncated trailing `<Event>` (e.g. stdout byte cap hit) still yields earlier complete events.
+        let abgeschnitten = format!("{xml}<Event><System><EventID>1000");
+        let e2 = parse_windows_event_1000_xml(&abgeschnitten, "lern-app.exe", None)
+            .expect("complete event before truncation must still parse");
+        assert_eq!(e2.ausnahmecode, "0xc00000fd");
+    }
+
+    #[test]
+    fn zweite_instanz_meldet_keinen_fehlalarm_und_loescht_fremden_marker_nicht() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+
+        // Simulate an already running first instance holding `lauf-marker.lock` and a marker.
+        assert!(starte_lauf(&vault, "0.8.58").unwrap().is_none());
+        setze_breadcrumb(&vault, "whiteboard");
+        // Drop our process-local map entry and hold an independent OS lock file instead.
+        lauf_sperren()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(vault.root());
+        let fremd_lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock_pfad(&vault))
+            .unwrap();
+        fremd_lock.try_lock().unwrap();
+
+        // Second instance starts while first holds the lock: no crash reported, marker intact.
+        assert!(starte_lauf(&vault, "0.8.58").unwrap().is_none());
+        assert_eq!(lese_marker(&vault).unwrap().breadcrumb, "whiteboard");
+
+        // Second instance updates breadcrumb or exits: must not alter or remove first instance's marker.
+        setze_breadcrumb(&vault, "pdf_oeffnen");
+        assert_eq!(lese_marker(&vault).unwrap().breadcrumb, "whiteboard");
+        beende_lauf(&vault);
+        assert!(lese_marker(&vault).is_some());
+
+        // Once the first instance releases the lock (e.g. crashes), a new start detects the marker.
+        drop(fremd_lock);
+        let alt = starte_lauf(&vault, "0.8.58")
+            .unwrap()
+            .expect("leftover marker must be detected once lock is released");
+        assert_eq!(alt.breadcrumb, "whiteboard");
+        beende_lauf(&vault);
+    }
+
+    #[test]
+    fn markdown_zaun_waechst_bei_backticks_im_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        applog::schreibe(&vault, "Probe", "zeile mit ``` dreifach backticks");
+        let abschnitt = technischer_log_abschnitt(&vault, "0.8.58");
+        assert!(abschnitt.contains("````text\n"));
+        assert!(abschnitt.contains("\n````\n"));
     }
 
     #[test]

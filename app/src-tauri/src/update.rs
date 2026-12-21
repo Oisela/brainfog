@@ -512,10 +512,12 @@ pub async fn zurueck_zu(app: tauri::AppHandle, version: String) -> Result<(), St
         .ok_or_else(|| format!("v{version} ist für dieses System nicht installierbar."))?;
     // 30s suffices for the manifest check, but downloading the ~100 MB bundle on slow links needs 900s.
     update.timeout = Some(std::time::Duration::from_secs(900));
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(updater_err)?;
+    // Remove the run marker before the installer/restart terminates the app so rollback never triggers a crash banner.
+    crate::absturz::beim_beenden(&app);
+    if let Err(e) = update.download_and_install(|_, _| {}, || {}).await {
+        crate::absturz::marker_wiederherstellen(&app);
+        return Err(updater_err(e));
+    }
     app.restart()
 }
 

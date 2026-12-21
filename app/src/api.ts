@@ -401,6 +401,11 @@ export function absturzQuittieren(): Promise<void> {
   return invoke<void>("absturz_quittieren");
 }
 
+/** Removes the run marker before a planned restart (e.g. update installer) or re-arms it on failure. */
+export function absturzGeplanterNeustart(aktiv: boolean): Promise<void> {
+  return invoke<void>("absturz_geplanter_neustart", { aktiv });
+}
+
 /** Saves a feedback in the vault and resolves with the path of the new file. */
 export function feedbackSenden(
   text: string,

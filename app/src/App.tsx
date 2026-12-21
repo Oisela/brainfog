@@ -11,6 +11,7 @@ import { DATEIEN_GEAENDERT } from "./explorer/api";
 import { abgleichen } from "./explorer/abgleich";
 import { explorerApi } from "./explorer/api";
 import { Start } from "./design/Start";
+import { AbsturzHinweis } from "./feedback/AbsturzHinweis";
 import { wenigerBewegung } from "./einstellungen/darstellung";
 import { lies, loesche, schreib } from "./einstellungen/speicher";
 import type { AnsichtId } from "./layout/ansichten";
@@ -235,6 +236,7 @@ export default function App() {
         ) : (
           // shortcut: the bands stand above every page until D5 gives the Explorer its own place for them.
           <div className="mit-baendern">
+            <AbsturzHinweis key={vault.root} />
             {einlesen?.laeuft && (
               <div className="start-band" role="status" data-testid="einlesen-band">
                 {/* Without a total yet the bar has no value and shows that it is busy. */}
