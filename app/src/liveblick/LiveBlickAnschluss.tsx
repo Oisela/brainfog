@@ -232,23 +232,51 @@ export function LiveBlickAnschluss({
     onQuelleWechselRef.current?.(null);
   }, [eigenesFenster, loescheStabilTimer]);
 
-  // Register the main-window Live-Blick host so a running exercise can open or refocus it in one click.
+  const startenRef = useRef<(q: Quelle, opt?: { ohneFenster?: boolean }) => Promise<boolean>>(async () => false);
+  const sendeBlattFrameRef = useRef<(pngUrl: string) => Promise<void>>(async () => {});
+  const beendenRef = useRef<() => Promise<void>>(async () => {});
+
+  // Register the main-window Live-Blick host so a running exercise or embedded writing sheet can couple in one click.
   useEffect(() => {
     if (eigenesFenster) return;
-    return uebungLiveBlick.registriereHost(() => {
-      if (quelleRef.current !== null) {
-        uebungLiveBlick.bindeQuelle(quelleRef.current);
-        if (abgeloestRef.current) {
-          void apiRef.current.fensterOeffnen("liveblick").catch((e) => {
-            if (lebtRef.current) setFehler(fehlerText(e));
-          });
+    return uebungLiveBlick.registriereHost(
+      () => {
+        if (quelleRef.current !== null) {
+          uebungLiveBlick.bindeQuelle(quelleRef.current);
+          if (abgeloestRef.current) {
+            void apiRef.current.fensterOeffnen("liveblick").catch((e) => {
+              if (lebtRef.current) setFehler(fehlerText(e));
+            });
+          } else {
+            onQuelleWechselRef.current?.(quelleRef.current);
+          }
         } else {
-          onQuelleWechselRef.current?.(quelleRef.current);
+          onWahlOeffnenRef.current();
         }
-      } else {
-        onWahlOeffnenRef.current();
-      }
-    });
+      },
+      {
+        starten: async (_wunsch, initialFrameUrl) => {
+          const ok =
+            quelleRef.current === "blatt"
+              ? (uebungLiveBlick.bindeQuelle("blatt"), onQuelleWechselRef.current?.("blatt"), true)
+              : await startenRef.current("blatt", { ohneFenster: true });
+          if (!ok || !lebtRef.current) return false;
+          await sendeBlattFrameRef.current(initialFrameUrl);
+          return true;
+        },
+        frame: async (pngUrl) => {
+          if (quelleRef.current !== "blatt" || !lebtRef.current) return;
+          await sendeBlattFrameRef.current(pngUrl);
+        },
+        stoppen: async () => {
+          if (quelleRef.current !== "blatt") {
+            uebungLiveBlick.leere();
+            return;
+          }
+          await beendenRef.current();
+        },
+      },
+    );
   }, [eigenesFenster]);
 
   const warWahlOffenRef = useRef(wahlOffen);
@@ -565,17 +593,19 @@ export function LiveBlickAnschluss({
     await pruefe(false);
   }, [loescheStabilTimer]);
 
-  async function starten(q: Quelle) {
+  async function starten(q: Quelle, optionen?: { ohneFenster?: boolean }): Promise<boolean> {
     setWahlFehler(null);
     setFehler(null);
     try {
       const stand = await apiRef.current.starten(q);
-      if (!lebtRef.current) return;
+      if (!lebtRef.current) return false;
       beendetRef.current = false;
       zurueckGesendetRef.current = false;
       loescheStabilTimer();
       autoGerufenRef.current = false;
       const aktiveQuelle = stand.quelle ?? q;
+      quelleRef.current = aktiveQuelle;
+      pausiertRef.current = stand.pausiert;
       setQuelle(aktiveQuelle);
       setStatus(stand.status);
       setPausiert(stand.pausiert);
@@ -587,8 +617,8 @@ export function LiveBlickAnschluss({
       if (eigenesFenster) {
         kanalRef.current?.postMessage({ art: "status", stand } satisfies LiveBlickNachricht);
       }
-      onWahlSchliessen();
-      if (q === "blatt") {
+      if (!optionen?.ohneFenster || wahlOffenRef.current) onWahlSchliessen();
+      if (q === "blatt" && !optionen?.ohneFenster) {
         if (eigenesFenster) {
           kanalRef.current?.postMessage({ art: "schreibblatt_oeffnen" } satisfies LiveBlickNachricht);
         } else {
@@ -600,10 +630,16 @@ export function LiveBlickAnschluss({
           }
         }
       }
+      return true;
     } catch (e) {
       if (lebtRef.current) setWahlFehler(fehlerText(e));
+      return false;
     }
   }
+
+  startenRef.current = starten;
+  sendeBlattFrameRef.current = sendeBlattFrame;
+  beendenRef.current = beenden;
 
   function aendereModus(neu: Modus) {
     setModus(neu);

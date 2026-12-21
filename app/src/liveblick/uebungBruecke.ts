@@ -5,17 +5,26 @@ export interface UebungLiveBlickWunsch {
   brett: string;
   aufgabe: string | null;
   titel: string | null;
+  seite?: number | null;
 }
 
 export interface UebungLiveBlickKontext extends UebungLiveBlickWunsch {
   quelle: Quelle;
 }
 
+export interface DirektBlattHost {
+  starten: (wunsch: UebungLiveBlickWunsch, initialFrameUrl: string) => Promise<boolean>;
+  frame: (pngUrl: string) => Promise<void>;
+  stoppen: () => Promise<void>;
+}
+
 type HostHandler = (wunsch: UebungLiveBlickWunsch) => void;
 
 let vorgemerkt: UebungLiveBlickWunsch | null = null;
 let aktiv: UebungLiveBlickKontext | null = null;
+let aktivBlattId: string | null = null;
 let host: HostHandler | null = null;
+let direktHost: DirektBlattHost | null = null;
 const lauscher = new Set<() => void>();
 
 const melde = () => {
@@ -29,7 +38,19 @@ const gleichKontext = (a: UebungLiveBlickKontext | null, b: UebungLiveBlickKonte
     a.brett === b.brett &&
     a.aufgabe === b.aufgabe &&
     a.titel === b.titel &&
-    a.quelle === b.quelle);
+    a.quelle === b.quelle &&
+    (a.seite ?? null) === (b.seite ?? null));
+
+const baueKontext = (basis: UebungLiveBlickWunsch, quelle: Quelle): UebungLiveBlickKontext => {
+  const out: UebungLiveBlickKontext = {
+    brett: basis.brett,
+    aufgabe: basis.aufgabe,
+    titel: basis.titel,
+    quelle,
+  };
+  if (basis.seite != null) out.seite = basis.seite;
+  return out;
+};
 
 /** Extracts active task number and title (plus active part title if present) from a running exercise plan. */
 export function uebungAufgabeAusPlan(
@@ -49,11 +70,13 @@ export function uebungAufgabeAusPlan(
 }
 
 /**
- * Small reactive bridge connecting a running exercise whiteboard to the existing `LiveBlickAnschluss`
- * host without duplicating Live-Blick state or changing `HansLeiste.tsx`.
+ * Small reactive bridge connecting a running exercise whiteboard or embedded writing sheet to the
+ * existing `LiveBlickAnschluss` host without duplicating Live-Blick state or changing `HansLeiste.tsx`.
  */
 export const uebungLiveBlick = {
   stand: (): UebungLiveBlickKontext | null => aktiv,
+
+  aktivesBlatt: (): string | null => aktivBlattId,
 
   abonniere(l: () => void): () => void {
     lauscher.add(l);
@@ -62,16 +85,18 @@ export const uebungLiveBlick = {
     };
   },
 
-  registriereHost(h: HostHandler): () => void {
+  registriereHost(h: HostHandler, direkt?: DirektBlattHost): () => void {
     host = h;
+    direktHost = direkt ?? null;
     return () => {
       if (host !== h) return;
       host = null;
+      direktHost = null;
       vorgemerkt = null;
-      if (aktiv !== null) {
-        aktiv = null;
-        melde();
-      }
+      const geaendert = aktiv !== null || aktivBlattId !== null;
+      aktiv = null;
+      aktivBlattId = null;
+      if (geaendert) melde();
     };
   },
 
@@ -83,13 +108,87 @@ export const uebungLiveBlick = {
     return true;
   },
 
+  /**
+   * 1-click coupling for the embedded writing sheet: starts Live-Blick directly with source `"blatt"`
+   * (skipping the external window picker) and sends the initial page snapshot.
+   */
+  async starteBlatt(
+    blattId: string,
+    wunsch: UebungLiveBlickWunsch,
+    initialFrameUrl: string,
+  ): Promise<boolean> {
+    const ziel = direktHost;
+    if (!ziel) return false;
+    vorgemerkt = wunsch;
+    const ok = await ziel.starten(wunsch, initialFrameUrl);
+    if (!ok || direktHost !== ziel) {
+      if (vorgemerkt === wunsch) vorgemerkt = null;
+      return false;
+    }
+    const neu = baueKontext(wunsch, "blatt");
+    const geaendert = aktivBlattId !== blattId || !gleichKontext(aktiv, neu);
+    aktiv = neu;
+    aktivBlattId = blattId;
+    if (geaendert) melde();
+    return true;
+  },
+
+  /** Pushes a new snapshot from the currently coupled embedded writing sheet. */
+  async sendeBlattFrame(blattId: string, pngUrl: string): Promise<void> {
+    if (!direktHost || aktivBlattId !== blattId) return;
+    await direktHost.frame(pngUrl);
+  },
+
+  /** Updates page number (and optional task metadata) for the currently coupled writing sheet. */
+  aktualisiereBlattSeite(
+    blattId: string,
+    seite: number,
+    aufgabe?: string | null,
+    titel?: string | null,
+  ): void {
+    if (!aktiv || aktivBlattId !== blattId) return;
+    const neu = baueKontext(
+      {
+        brett: aktiv.brett,
+        aufgabe: aufgabe === undefined ? aktiv.aufgabe : aufgabe,
+        titel: titel === undefined ? aktiv.titel : titel,
+        seite,
+      },
+      aktiv.quelle,
+    );
+    if (!gleichKontext(aktiv, neu)) {
+      aktiv = neu;
+      melde();
+    }
+  },
+
+  /** Stops the embedded writing-sheet Live-Blick session when this sheet is the active source. */
+  async beendeBlatt(blattId: string): Promise<void> {
+    if (aktivBlattId !== blattId) return;
+    aktivBlattId = null;
+    if (direktHost) {
+      await direktHost.stoppen();
+    } else {
+      aktiv = null;
+      melde();
+    }
+  },
+
   /** Promotes a pending exercise request (or updates an already bound exercise) once a source is active. */
   bindeQuelle(quelle: Quelle): void {
     const basis = vorgemerkt ?? aktiv;
     vorgemerkt = null;
-    if (!basis) return;
-    const neu: UebungLiveBlickKontext = { ...basis, quelle };
-    if (!gleichKontext(aktiv, neu)) {
+    if (!basis) {
+      if (quelle !== "blatt" && aktivBlattId !== null) {
+        aktivBlattId = null;
+        melde();
+      }
+      return;
+    }
+    const neu = baueKontext(basis, quelle);
+    const blattWeg = quelle !== "blatt" && aktivBlattId !== null;
+    if (blattWeg) aktivBlattId = null;
+    if (!gleichKontext(aktiv, neu) || blattWeg) {
       aktiv = neu;
       melde();
     }
@@ -103,7 +202,7 @@ export const uebungLiveBlick = {
   /** Keeps task number and title aligned as the learner advances within the same exercise board. */
   aktualisiereUebung(brett: string, aufgabe: string | null, titel: string | null): void {
     if (!aktiv || aktiv.brett !== brett) return;
-    const neu: UebungLiveBlickKontext = { ...aktiv, aufgabe, titel };
+    const neu = baueKontext({ ...aktiv, aufgabe, titel }, aktiv.quelle);
     if (!gleichKontext(aktiv, neu)) {
       aktiv = neu;
       melde();
@@ -115,14 +214,16 @@ export const uebungLiveBlick = {
     if (vorgemerkt?.brett === brett) vorgemerkt = null;
     if (aktiv?.brett !== brett) return;
     aktiv = null;
+    aktivBlattId = null;
     melde();
   },
 
   /** Clears the exercise binding when Live-Blick stops. */
   leere(): void {
     vorgemerkt = null;
-    if (aktiv === null) return;
+    if (aktiv === null && aktivBlattId === null) return;
     aktiv = null;
+    aktivBlattId = null;
     melde();
   },
 };

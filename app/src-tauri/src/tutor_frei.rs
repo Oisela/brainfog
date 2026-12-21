@@ -98,6 +98,7 @@ pub struct UebungLiveBlickKontext {
     pub aufgabe: Option<String>,
     pub titel: Option<String>,
     pub quelle: Option<crate::liveblick::Quelle>,
+    pub seite: Option<u32>,
 }
 
 /// What the panel knows about where the learner is. Comes from the window, so it is read like
@@ -1160,6 +1161,9 @@ fn kontext_text_mit(
                             (false, true) => teile.push(format!("Aufgabe: {aufgabe}")),
                             (true, false) => teile.push(format!("Aufgabe: {titel}")),
                             (true, true) => {}
+                        }
+                        if let Some(seite) = ul.seite.filter(|&s| s > 0) {
+                            teile.push(format!("Seite: {seite}"));
                         }
                         t.push_str(&format!(
                             "Stift-Übungsmodus (Live-Blick): aktiv ({})\n",
@@ -5213,18 +5217,48 @@ mod tests {
                     aufgabe: Some("2\n\x07".into()),
                     titel: Some("Aufgabe 2: Reflexionsgrad\t".into()),
                     quelle: Some(crate::liveblick::Quelle::Blatt),
+                    seite: Some(2),
                 }),
                 ..Default::default()
             },
         );
         assert!(
             aktiv.contains(&format!(
-                "Stift-Übungsmodus (Live-Blick): aktiv (Quelle: Schreibblatt, Brett: {}, Aufgabe: 2 – Aufgabe 2: Reflexionsgrad)\n",
+                "Stift-Übungsmodus (Live-Blick): aktiv (Quelle: Schreibblatt, Brett: {}, Aufgabe: 2 – Aufgabe 2: Reflexionsgrad, Seite: 2)\n",
                 kopf.id
             )),
             "{aktiv}"
         );
         assert!(!aktiv.contains('\x07'));
+
+        // Page 0 or None omits the page fragment cleanly.
+        let ohne_seite = kontext_text(
+            &vault,
+            &FreiKontext {
+                ansicht: "tutor".into(),
+                brett: Some(BrettSicht {
+                    id: kopf.id.clone(),
+                    schritt: None,
+                    schritte: 0,
+                    kisten: Default::default(),
+                }),
+                uebung_liveblick: Some(UebungLiveBlickKontext {
+                    brett: kopf.id.clone(),
+                    aufgabe: Some("2".into()),
+                    titel: None,
+                    quelle: Some(crate::liveblick::Quelle::Blatt),
+                    seite: Some(0),
+                }),
+                ..Default::default()
+            },
+        );
+        assert!(
+            ohne_seite.contains(&format!(
+                "Stift-Übungsmodus (Live-Blick): aktiv (Quelle: Schreibblatt, Brett: {}, Aufgabe: 2)\n",
+                kopf.id
+            )),
+            "{ohne_seite}"
+        );
 
         // Missing source, wrong view, mismatched board, or unreadable board omit the line.
         let ohne_quelle = kontext_text(
@@ -5236,6 +5270,7 @@ mod tests {
                     aufgabe: Some("2".into()),
                     titel: None,
                     quelle: None,
+                    seite: None,
                 }),
                 ..Default::default()
             },
@@ -5251,6 +5286,7 @@ mod tests {
                     aufgabe: Some("2".into()),
                     titel: None,
                     quelle: Some(crate::liveblick::Quelle::Boox),
+                    seite: None,
                 }),
                 ..Default::default()
             },
@@ -5270,6 +5306,7 @@ mod tests {
                     aufgabe: Some("2".into()),
                     titel: None,
                     quelle: Some(crate::liveblick::Quelle::Boox),
+                    seite: None,
                 }),
                 ..Default::default()
             },
@@ -5291,6 +5328,7 @@ mod tests {
                     aufgabe: Some("2".into()),
                     titel: None,
                     quelle: Some(crate::liveblick::Quelle::Boox),
+                    seite: None,
                 }),
                 ..Default::default()
             },
@@ -5315,6 +5353,7 @@ mod tests {
                     aufgabe: Some("2".into()),
                     titel: None,
                     quelle: Some(crate::liveblick::Quelle::Boox),
+                    seite: None,
                 }),
                 ..Default::default()
             },
