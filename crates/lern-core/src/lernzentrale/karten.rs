@@ -272,27 +272,11 @@ pub(super) fn verwaiste_melden(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Component, PathBuf};
-
-    fn relativer_pfad(ziel: &Path) -> PathBuf {
-        let cwd = std::env::current_dir().unwrap();
-        let mut rel = PathBuf::new();
-        for c in cwd.components() {
-            if matches!(c, Component::Normal(_)) {
-                rel.push("..");
-            }
-        }
-        for c in ziel.components() {
-            if let Component::Normal(s) = c {
-                rel.push(s);
-            }
-        }
-        rel
-    }
+    use std::path::PathBuf;
 
     #[test]
     fn verwaiste_melden_schreibt_bei_relativem_vault_pfad_ohne_doppeltes_join() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
         let abs_vault = crate::Vault::init(tmp.path()).unwrap();
         let fach = crate::objekte::create(&abs_vault, Typ::Fach, "Optik", None).unwrap();
         let karte =
@@ -301,7 +285,7 @@ mod tests {
         doc.set("herkunft", "lernzentrale:optik/mc/1-abc");
         crate::frontmatter::write(&karte.path, &doc).unwrap();
 
-        let rel_root = relativer_pfad(tmp.path());
+        let rel_root = PathBuf::from(tmp.path().file_name().unwrap());
         assert!(rel_root.is_relative());
         let rel_vault = crate::Vault::open(&rel_root).unwrap();
 
