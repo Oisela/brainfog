@@ -745,6 +745,7 @@ pub async fn gefuehrt_zug(
     kanal: Channel<TutorStueck>,
 ) -> Result<GefuehrtZug, String> {
     let vault = aktueller_vault(&state)?;
+    lern_core::absturz::setze_breadcrumb(&vault, "tutor_runde");
     // Slot first: read before it, a second click would pay for a turn on an old state.
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let mut sitzung = TutorSitzung::lade(&vault, sitzungs_id(&id)?).map_err(|e| e.to_string())?;

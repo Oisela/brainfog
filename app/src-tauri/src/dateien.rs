@@ -470,7 +470,11 @@ pub async fn dateien_lesen(
     vault: Id,
     datei: Id,
 ) -> Result<tauri::ipc::Response, String> {
-    with_vault(&state, |v| dateien::lies(v, vault, datei)).map(tauri::ipc::Response::new)
+    with_vault(&state, |v| {
+        lern_core::absturz::setze_breadcrumb(v, "pdf_oeffnen");
+        dateien::lies(v, vault, datei)
+    })
+    .map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]

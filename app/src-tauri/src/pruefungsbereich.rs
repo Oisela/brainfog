@@ -355,6 +355,7 @@ pub async fn pdf_lesen(
     datei: String,
 ) -> Result<tauri::ipc::Response, String> {
     let vault = aktueller_vault(&state)?;
+    lern_core::absturz::setze_breadcrumb(&vault, "pdf_oeffnen");
     tokio::task::spawn_blocking(move || {
         pdf::lies(&vault, &datei).map_err(|e| pdf_fehler(&datei, e))
     })

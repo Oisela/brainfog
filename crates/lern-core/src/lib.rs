@@ -4,6 +4,7 @@
 pub mod abdeckung;
 pub mod ablage;
 pub mod ablauf;
+pub mod absturz;
 pub mod altpruefung;
 pub mod altpruefung_import;
 pub mod angaben;

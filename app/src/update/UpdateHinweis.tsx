@@ -2,6 +2,7 @@ import { useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
+import { absturzGeplanterNeustart } from "../api";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { linkOeffnen } from "../link/oeffnen";
 import {
@@ -51,10 +52,15 @@ async function installieren(): Promise<boolean> {
     markerGesetzt = true;
   }
   arbeitsort.sofortSpeichern();
+  const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  // Windows terminates the app during downloadAndInstall without firing RunEvent::Exit;
+  // clear the crash run marker beforehand so updates never trigger a false crash banner.
+  if (inTauri) await absturzGeplanterNeustart(true).catch(() => {});
   try {
     // 900s (15 min) timeout for downloading the bundle (~100 MB AppImage) on slow links.
     await update.downloadAndInstall(undefined, { timeout: 900_000 });
   } catch (e) {
+    if (inTauri) await absturzGeplanterNeustart(false).catch(() => {});
     if (markerGesetzt) loescheVorUpdateVersion();
     throw e;
   }

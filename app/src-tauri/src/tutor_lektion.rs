@@ -154,6 +154,7 @@ pub async fn tutor_lektion_vorbereiten(
     kontext.modell = modell;
     let _laeuft = Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
+    lern_core::absturz::setze_breadcrumb(&vault, "lektion_vorbereiten");
     let tutor = lauf_tutor(vorbereitung.as_deref());
     let lauf = Lauf::beginnt(&vault, vorbereitung, Was::Lektion, &wunsch)?;
     let r = Box::pin(lektion_vorbereiten(

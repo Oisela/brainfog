@@ -13,6 +13,7 @@ import type { Bereich as PdfBereich } from "../../typen/PdfBereich";
 import type { VorlesungAnsicht } from "../../typen/VorlesungAnsicht";
 import type { VorlesungTreffer } from "../../typen/VorlesungTreffer";
 import type { VorlesungZeile } from "../../typen/VorlesungZeile";
+import type { AbsturzBefund } from "../../typen/AbsturzBefund";
 import type { FeedbackArt } from "../../typen/FeedbackArt";
 import type { FeedbackMarkierung } from "../../typen/FeedbackMarkierung";
 import type { FeedbackSprache } from "../../typen/FeedbackSprache";
@@ -384,6 +385,25 @@ export interface FeedbackAnhang {
   sprache?: FeedbackSprache;
   /** Opt-in flag: true when marked for public sharing (`extern: true`). */
   extern?: boolean;
+  /** Opt-in flag (CR2632): appends strictly redacted technical log lines (no study data). */
+  mit_log?: boolean;
+}
+
+export type { AbsturzBefund };
+
+/** Returns the sanitized crash finding from the previous run, if Brainfog exited unexpectedly (CR2632). */
+export function absturzBefund(): Promise<AbsturzBefund | null> {
+  return invoke<AbsturzBefund | null>("absturz_befund");
+}
+
+/** Acknowledges/dismisses the pending crash finding so the restart banner disappears (CR2632). */
+export function absturzQuittieren(): Promise<void> {
+  return invoke<void>("absturz_quittieren");
+}
+
+/** Removes the run marker before a planned restart (e.g. update installer) or re-arms it on failure. */
+export function absturzGeplanterNeustart(aktiv: boolean): Promise<void> {
+  return invoke<void>("absturz_geplanter_neustart", { aktiv });
 }
 
 /** Saves a feedback in the vault and resolves with the path of the new file. */

@@ -62,6 +62,7 @@ pub async fn tutor_uebung_vorbereiten(
     kontext.modell = modell;
     let _laeuft = crate::tutor_lektion::Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
+    lern_core::absturz::setze_breadcrumb(&vault, "uebung_vorbereiten");
     uebung_schritt_log(
         &vault,
         "vorbereiten_start",

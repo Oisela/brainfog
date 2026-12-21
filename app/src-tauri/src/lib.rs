@@ -33,6 +33,7 @@ use crate::selbsttest::{Nachweis, Selbsttest};
 
 mod ab_training;
 mod ablage;
+mod absturz;
 mod anlegen;
 mod aussen;
 mod bauen;
@@ -285,8 +286,23 @@ fn oeffnen_und_wachen<R: tauri::Runtime>(
     path: &Path,
 ) -> Result<(VaultSummary, Vault), String> {
     let state = app.state::<AppState>();
+    let alter_vault = state
+        .vault
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     let summary = open_vault(&state, path).map_err(|e| e.to_string())?;
     let vault = aktueller_vault(&state)?;
+    let gewechselt = alter_vault.as_ref().map(|v| v.root()) != Some(vault.root());
+    if gewechselt {
+        if let Some(alt) = alter_vault.as_ref() {
+            absturz::beim_beenden_vault(alt);
+        }
+        if let Some(absturz_state) = app.try_state::<absturz::AbsturzState>() {
+            let version = app.package_info().version.to_string();
+            absturz::beim_vault_start(&absturz_state, &vault, &version);
+        }
+    }
     brett::wache_beenden(app);
     buehne::starten(app, vault.clone());
     Ok((summary, vault))
@@ -775,6 +791,8 @@ pub struct FeedbackAnhang {
     /// Opt-in flag: true when marked for public sharing (`extern: true` in frontmatter).
     #[serde(rename = "extern")]
     pub ist_extern: bool,
+    /// Opt-in flag (CR2632): appends strictly redacted technical log lines (no study data).
+    pub mit_log: bool,
 }
 
 /// Base64 from the UI to bytes; a broken string only costs the picture, with a reason.
@@ -817,8 +835,26 @@ pub fn sende_feedback(
         "Original ohne Markierungen",
         &mut hinweise,
     );
+    let hat_inhalt = !text.trim().is_empty()
+        || anhang
+            .markierungen
+            .iter()
+            .any(|m| !m.text.trim().is_empty())
+        || screenshot.is_some()
+        || !anhang.anhaenge.is_empty()
+        || ist_sprache;
+    let volltext = if anhang.mit_log && !anhang.ist_extern && hat_inhalt {
+        let log_teil = lern_core::absturz::technischer_log_abschnitt(vault, app_version);
+        if text.trim().is_empty() {
+            log_teil
+        } else {
+            format!("{}\n\n{log_teil}", text.trim_end())
+        }
+    } else {
+        text.to_string()
+    };
     let fb = Feedback {
-        text: text.to_string(),
+        text: volltext,
         sperrt_lernen,
         kontext: Kontext {
             ansicht: kontext.ansicht,
@@ -2096,6 +2132,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AppState::default())
+        .manage(absturz::AbsturzState::default())
         .manage(tutor::TutorState::default())
         .manage(bauen::BauState::default())
         .manage(sprache::SpracheState::default())
@@ -2170,6 +2207,9 @@ pub fn run() {
         })
         .invoke_handler(nur_hauptfenster(tauri::generate_handler![
             vault_open,
+            absturz::absturz_befund,
+            absturz::absturz_quittieren,
+            absturz::absturz_geplanter_neustart,
             fenster_farbe,
             buehne::buehne_zustand,
             buehne::buehne_heute,
@@ -2816,6 +2856,7 @@ pub fn run() {
                 // write after that sync.
                 hintergrund_stoppen(app);
                 sicherung::beim_beenden(app);
+                absturz::beim_beenden(app);
             }
         });
 }
@@ -4043,6 +4084,67 @@ mod tests {
         let a: FeedbackAnhang = serde_json::from_str("{}").unwrap();
         assert_eq!(a, FeedbackAnhang::default());
         assert!(!a.ist_extern);
+    }
+
+    #[test]
+    fn feedback_mit_log_haengt_bereinigte_app_log_zeilen_nur_bei_opt_in_an() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        lern_core::applog::schreibe(
+            &vault,
+            "Probe",
+            "pfad C:\\Users\\geheim\\datei.pdf token=sk-proj-1234567890abcdef",
+        );
+        let state = AppState::default();
+        open_vault(&state, dir.path()).unwrap();
+
+        let ohne = sende_feedback(
+            &state,
+            "Kleiner Fehler",
+            false,
+            kontext(),
+            FeedbackAnhang::default(),
+            "0.8.58",
+        )
+        .unwrap();
+        let ohne_inhalt = std::fs::read_to_string(&ohne).unwrap();
+        assert!(!ohne_inhalt.contains("Technische Diagnose"));
+
+        let mit = sende_feedback(
+            &state,
+            "Kleiner Fehler",
+            false,
+            kontext(),
+            FeedbackAnhang {
+                mit_log: true,
+                ..FeedbackAnhang::default()
+            },
+            "0.8.58",
+        )
+        .unwrap();
+        let mit_inhalt = std::fs::read_to_string(&mit).unwrap();
+        assert!(mit_inhalt.contains("Technische Diagnose"));
+        assert!(mit_inhalt.contains("C:\\Users\\<USER>\\datei.pdf"));
+        assert!(!mit_inhalt.contains("geheim"));
+        assert!(!mit_inhalt.contains("sk-proj-1234567890abcdef"));
+
+        // Public GitHub feedback (`extern: true`) must never attach app.log even when `mit_log` is true.
+        let extern_mit_log = sende_feedback(
+            &state,
+            "Oeffentlicher Fehler",
+            false,
+            kontext(),
+            FeedbackAnhang {
+                mit_log: true,
+                ist_extern: true,
+                ..FeedbackAnhang::default()
+            },
+            "0.8.58",
+        )
+        .unwrap();
+        let extern_inhalt = std::fs::read_to_string(&extern_mit_log).unwrap();
+        assert!(!extern_inhalt.contains("Technische Diagnose"));
+        assert!(!extern_inhalt.contains("App-Log"));
     }
 
     #[test]
