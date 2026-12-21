@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { EditorView } from "@codemirror/view";
@@ -93,8 +94,8 @@ let root: Root;
 let wurzel: HTMLElement;
 
 afterEach(() => {
-  act(() => root.unmount());
-  wurzel.remove();
+  if (root) act(() => root.unmount());
+  wurzel?.remove();
   sessionStorage.clear();
 });
 
@@ -2300,5 +2301,37 @@ describe("Explorer", () => {
     await warte(10);
     expect(sortieren.sortierenApi.rueckgaengig).toHaveBeenCalledWith("a", "lauf-undo-1");
     expect(wurzel.querySelector('[data-testid="sortieren-undo"]')?.textContent).toContain("rückgängig gemacht");
+  });
+});
+
+describe("Neue Dateien layout CSS", () => {
+  it("shares one subgrid across header and rows in the sync overview (#2618)", () => {
+    const stil = document.createElement("style");
+    stil.textContent = readFileSync("src/explorer/explorer.css", "utf8");
+    document.head.appendChild(stil);
+    const box = document.createElement("div");
+    box.innerHTML = `<section class="explorer-neu">
+      <div class="explorer-neu-koerper">
+        <div class="explorer-neu-spalten"></div>
+        <ul class="explorer-neu-liste">
+          <li class="explorer-neu-ordner"></li>
+          <li class="explorer-vorschlag"></li>
+        </ul>
+      </div>
+    </section>`;
+    document.body.appendChild(box);
+    try {
+      const stilVon = (s: string) => getComputedStyle(box.querySelector(s)!);
+      expect(stilVon(".explorer-neu").getPropertyValue("--neu-spalten").trim()).toMatch(/\bminmax\([^)]+,\s*auto\)$/);
+      expect(stilVon(".explorer-neu-koerper").display).toBe("grid");
+      for (const s of [".explorer-neu-spalten", ".explorer-neu-liste", ".explorer-vorschlag"]) {
+        expect(stilVon(s).gridTemplateColumns).toBe("subgrid");
+        expect(stilVon(s).gridColumn).toBe("1 / -1");
+      }
+      expect(stilVon(".explorer-neu-ordner").gridColumn).toBe("1 / -1");
+    } finally {
+      stil.remove();
+      box.remove();
+    }
   });
 });
