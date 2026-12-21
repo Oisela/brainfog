@@ -40,6 +40,7 @@ import {
   fuegeSeiteHinzu,
   fuegeStrichHinzu,
   ladeSchreibblatt,
+  registriereSchreibblattFlush,
   setzeAktiveSeitenStriche,
   setzeBlattRaster,
   speichereSchreibblatt,
@@ -125,7 +126,8 @@ export function SchreibLeinwand({
   const [groesse, setGroesse] = useState<{ b: number; h: number }>({ b: 400, h: 566 });
   const [exportFehler, setExportFehler] = useState<string | null>(null);
   const [verlaufStand, setVerlaufStand] = useState<{ undo: number; redo: number }>({ undo: 0, redo: 0 });
-  const [speicherStand, setSpeicherStand] = useState<"bereit" | "offen" | "gespeichert">("bereit");
+  const [speicherStand, setSpeicherStand] = useState<"bereit" | "offen" | "gespeichert" | "fehler">("bereit");
+  const [themaTakt, setThemaTakt] = useState(0);
 
   // Subscribe to shared SW1 palm-rejection state so automatic/manual pen-only mode stays synced.
   useSyncExternalStore(abonniereHandballen, handballenStand, handballenStand);
@@ -169,12 +171,13 @@ export function SchreibLeinwand({
 
   // Lossless debounced autosave buffer with synchronous flush on page switch, blattId change, and unmount.
   const montiertRef = useRef(true);
+  const speichereMitStatus = (wert: SchreibblattDaten) => {
+    const ok = speichereSchreibblatt(wert);
+    if (montiertRef.current) setSpeicherStand(ok ? "gespeichert" : "fehler");
+  };
   const autosaveRef = useRef<AutosavePuffer<SchreibblattDaten> | null>(null);
   if (!autosaveRef.current) {
-    autosaveRef.current = erstelleAutosave<SchreibblattDaten>((wert) => {
-      speichereSchreibblatt(wert);
-      if (montiertRef.current) setSpeicherStand("gespeichert");
-    }, autosaveMs);
+    autosaveRef.current = erstelleAutosave<SchreibblattDaten>(speichereMitStatus, autosaveMs);
   }
 
   // Recreate autosave buffer if debounce delay changes, flushing pending edits first.
@@ -183,10 +186,7 @@ export function SchreibLeinwand({
     if (autosaveMsRef.current === autosaveMs) return;
     autosaveMsRef.current = autosaveMs;
     autosaveRef.current?.beende();
-    autosaveRef.current = erstelleAutosave<SchreibblattDaten>((wert) => {
-      speichereSchreibblatt(wert);
-      if (montiertRef.current) setSpeicherStand("gespeichert");
-    }, autosaveMs);
+    autosaveRef.current = erstelleAutosave<SchreibblattDaten>(speichereMitStatus, autosaveMs);
   }, [autosaveMs]);
 
   const planeSpeichern = useCallback((neu: SchreibblattDaten, sofort = false) => {
@@ -218,6 +218,20 @@ export function SchreibLeinwand({
     };
   }, [flushRef]);
 
+  // Register this sheet's flush callback so multi-task PDF export flushes sibling task sheets too.
+  useEffect(() => registriereSchreibblattFlush(blattId, () => autosaveRef.current?.flush()), [blattId]);
+
+  // Redraw static base layer when theme or background surface attributes change live (e.g. OS dark-mode switch).
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+    const beobachter = new MutationObserver(() => setThemaTakt((n) => n + 1));
+    beobachter.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-grund-hell", "data-grund-dunkel"],
+    });
+    return () => beobachter.disconnect();
+  }, []);
+
   // Flush departing sheet before loading a different `blattId`.
   const vorherBlattIdRef = useRef(blattId);
   useEffect(() => {
@@ -238,14 +252,21 @@ export function SchreibLeinwand({
     syncVerlauf(geladen.seiten[geladen.aktiveSeite].id);
   }, [blattId, syncVerlauf]);
 
-  // Track canvas display dimensions via ResizeObserver so HiDPI backing store stays sharp on resize.
+  // Track untransformed CSS layout dimensions so ancestor `transform: scale(kam.k)` never double-scales HiDPI backing stores.
   useLayoutEffect(() => {
     const box = flaecheRef.current;
     if (!box) return;
     const miss = () => {
-      const r = box.getBoundingClientRect();
-      const b = Math.max(1, Math.round(r.width));
-      const h = Math.max(1, Math.round(r.height || (b * SEITE_HOEHE) / SEITE_BREITE));
+      let rohB = box.clientWidth;
+      let rohH = box.clientHeight;
+      if (rohB <= 0) {
+        const r = box.getBoundingClientRect();
+        rohB = r.width;
+        rohH = r.height;
+      }
+      if (rohB <= 0) return;
+      const b = Math.max(1, Math.round(rohB));
+      const h = Math.max(1, Math.round(rohH > 0 ? rohH : (b * SEITE_HOEHE) / SEITE_BREITE));
       setGroesse((alt) => (alt.b === b && alt.h === h ? alt : { b, h }));
     };
     miss();
@@ -283,7 +304,7 @@ export function SchreibLeinwand({
       tinteFarbe,
     });
     onBasisRedrawRef.current?.();
-  }, [aktiveSeiteObj.striche, daten.raster, daten.aktiveSeite, groesse.b, groesse.h, zoom]);
+  }, [aktiveSeiteObj.striche, daten.raster, daten.aktiveSeite, groesse.b, groesse.h, zoom, themaTakt]);
 
   // Keep Layer 2 backing store aligned on resize/zoom (preserving any active stroke if present).
   useLayoutEffect(() => {
@@ -327,6 +348,7 @@ export function SchreibLeinwand({
     const redo = redoMapRef.current.get(seite.id) ?? [];
     redoMapRef.current.set(seite.id, [...redo, seite.striche].slice(-STANDARD_VERLAUF_GRENZE));
     const neu = setzeAktiveSeitenStriche(aktuell, vorher);
+    datenRef.current = neu;
     setDaten(neu);
     planeSpeichern(neu);
     syncVerlauf(seite.id);
@@ -343,6 +365,7 @@ export function SchreibLeinwand({
     const undo = undoMapRef.current.get(seite.id) ?? [];
     undoMapRef.current.set(seite.id, [...undo, seite.striche].slice(-STANDARD_VERLAUF_GRENZE));
     const neu = setzeAktiveSeitenStriche(aktuell, naechster);
+    datenRef.current = neu;
     setDaten(neu);
     planeSpeichern(neu);
     syncVerlauf(seite.id);
@@ -388,6 +411,7 @@ export function SchreibLeinwand({
     if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) return;
 
     e.preventDefault();
+    wurzelRef.current?.focus({ preventScroll: true });
     fangeZeiger(liveRef.current, e.pointerId);
 
     const aktuell = datenRef.current;
@@ -691,8 +715,17 @@ export function SchreibLeinwand({
           + Neue Seite
         </button>
         {speicherStand !== "bereit" && (
-          <span className="sb-speicherstand" role="status">
-            {speicherStand === "offen" ? "Speichert …" : "Gespeichert"}
+          <span
+            className={
+              speicherStand === "fehler" ? "sb-speicherstand sb-speicherstand-fehler" : "sb-speicherstand"
+            }
+            role={speicherStand === "fehler" ? "alert" : "status"}
+          >
+            {speicherStand === "offen"
+              ? "Speichert …"
+              : speicherStand === "fehler"
+                ? "Speichern fehlgeschlagen (Speicher voll)"
+                : "Gespeichert"}
           </span>
         )}
       </div>

@@ -61,19 +61,41 @@ function makePointer(type: string, init: PointerEventInit = {}): PointerEvent {
 describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & Export", () => {
   let host: HTMLDivElement;
   let root: Root;
+  let rectZoom = 1;
   const origGetContext = HTMLCanvasElement.prototype.getContext;
   const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
   const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+  const origClientW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+  const origClientH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+  const origDpr = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
 
   beforeEach(() => {
+    rectZoom = 1;
     localStorage.clear();
     leereHandballenFuerTest();
     invokeMock.mockReset().mockResolvedValue(null);
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
     HTMLCanvasElement.prototype.getContext = vi.fn(() => makeCtx() as unknown as CanvasRenderingContext2D) as unknown as typeof HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.toDataURL = vi.fn((mime?: string) => `data:${mime ?? "image/png"};base64,EXPORT_PAGE`);
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList?.contains("sb-flaeche") || this.tagName === "CANVAS") return 400;
+        return origClientW?.get ? origClientW.get.call(this) : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList?.contains("sb-flaeche") || this.tagName === "CANVAS") return 566;
+        return origClientH?.get ? origClientH.get.call(this) : 0;
+      },
+    });
     HTMLElement.prototype.getBoundingClientRect = function () {
       if (this.classList?.contains("sb-flaeche") || this.tagName === "CANVAS") {
-        return { top: 0, left: 0, bottom: 566, right: 400, width: 400, height: 566, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+        const w = 400 * rectZoom;
+        const h = 566 * rectZoom;
+        return { top: 0, left: 0, bottom: h, right: w, width: w, height: h, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
       }
       return origGetRect.call(this);
     };
@@ -89,6 +111,15 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
     HTMLCanvasElement.prototype.getContext = origGetContext;
     HTMLCanvasElement.prototype.toDataURL = origToDataURL;
     HTMLElement.prototype.getBoundingClientRect = origGetRect;
+    if (origClientW) Object.defineProperty(HTMLElement.prototype, "clientWidth", origClientW);
+    else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    if (origClientH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientH);
+    else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    if (origDpr) Object.defineProperty(window, "devicePixelRatio", origDpr);
+    else Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
+    delete document.documentElement.dataset.theme;
+    delete document.documentElement.dataset.grundHell;
+    delete document.documentElement.dataset.grundDunkel;
     localStorage.clear();
     leereHandballenFuerTest();
   });
@@ -148,21 +179,48 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
     expect(punktiertBtn.getAttribute("aria-pressed")).toBe("true");
     expect(onBasisRedraw).toHaveBeenCalledTimes(initialBasisCalls + 4);
 
-    // Zoom / resize change -> redraws base canvas at higher HiDPI scale.
+    // Zoom / resize change -> redraws base canvas at higher HiDPI scale without double-scaling transformed rect.
+    rectZoom = 2;
     await act(async () =>
       root.render(
         <SchreibLeinwand blattId="SW2_LAYERS" zoom={2} onBasisRedraw={onBasisRedraw} onLiveRedraw={onLiveRedraw} />,
       ),
     );
     expect(onBasisRedraw).toHaveBeenCalledTimes(initialBasisCalls + 5);
+    expect(basisCanvas().width).toBe(800);
+    expect(basisCanvas().height).toBe(1132);
 
     // Stylus tail eraser sweeps over the committed stroke -> erases it and redraws base canvas.
     await act(async () => {
-      liveCanvas().dispatchEvent(makePointer("pointerdown", { button: 5, buttons: 32, clientX: 100, clientY: 60 }));
-      liveCanvas().dispatchEvent(makePointer("pointermove", { button: -1, buttons: 32, clientX: 100, clientY: 160 }));
-      liveCanvas().dispatchEvent(makePointer("pointerup", { button: 5, buttons: 0, clientX: 100, clientY: 160 }));
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { button: 5, buttons: 32, clientX: 200, clientY: 120 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { button: -1, buttons: 32, clientX: 200, clientY: 320 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { button: 5, buttons: 0, clientX: 200, clientY: 320 }));
     });
     expect(onBasisRedraw).toHaveBeenCalledTimes(initialBasisCalls + 6);
+  });
+
+  it("measures untransformed CSS layout size so overview zoom (0.25x) stays sharp and 2x zoom at DPR 2 respects MAX_CANVAS_DPR=4", async () => {
+    // (a) Opened at overview zoom (0.25x): transformed bounding rect is 100x141.5, layout is 400x566.
+    rectZoom = 0.25;
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
+    await act(async () => root.render(<SchreibLeinwand blattId="SW2_ZOOM" zoom={0.25} />));
+    expect(basisCanvas().width).toBe(400);
+    expect(basisCanvas().height).toBe(566);
+
+    // Zooming to 100% stays sharp without needing a ResizeObserver event.
+    rectZoom = 1;
+    await act(async () => root.render(<SchreibLeinwand blattId="SW2_ZOOM" zoom={1} />));
+    expect(basisCanvas().width).toBe(400);
+    expect(basisCanvas().height).toBe(566);
+
+    // (b) Zoomed 2x at DPR 2: transformed bounding rect is 800x1132, layout is 400x566 -> clamped at 4x = 1600x2264 (never 3200x4528).
+    rectZoom = 2;
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 2 });
+    await act(async () => root.render(<SchreibLeinwand blattId="SW2_ZOOM" zoom={2} />));
+    expect(basisCanvas().width).toBe(1600);
+    expect(basisCanvas().height).toBe(2264);
+    expect(liveCanvas().width).toBe(1600);
+    expect(liveCanvas().height).toBe(2264);
   });
 
   it("supports seamless multi-page adding/switching and flushes debounced autosave immediately on page switch and unmount", async () => {
@@ -307,22 +365,40 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
       liveCanvas().dispatchEvent(makePointer("pointerup", { pointerType: "touch", clientX: 80, clientY: 60 }));
     });
 
-    // Ctrl+Z undoes, Ctrl+Y redoes, Ctrl+Z undoes, Ctrl+Shift+Z redoes.
+    // Focus moved onto .sb-wurzel on pointerdown so Ctrl+Z targets the writing sheet (not the whiteboard).
     const wurzel = host.querySelector<HTMLElement>(".sb-wurzel")!;
-    await act(async () => {
-      wurzel.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "z" }));
-    });
+    expect(document.activeElement).toBe(wurzel);
+
+    const whiteboardUndo = vi.fn();
+    const fensterTaste = (e: globalThis.KeyboardEvent) => {
+      if (!e.defaultPrevented) whiteboardUndo();
+    };
+    window.addEventListener("keydown", fensterTaste);
+    try {
+      const ev = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "z" });
+      await act(async () => {
+        document.activeElement!.dispatchEvent(ev);
+      });
+      expect(ev.defaultPrevented).toBe(true);
+      expect(whiteboardUndo).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", fensterTaste);
+    }
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="Rückgängig"]')!.disabled).toBe(true);
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="Wiederherstellen"]')!.disabled).toBe(false);
 
     await act(async () => {
-      wurzel.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "y" }));
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "y" }),
+      );
     });
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="Rückgängig"]')!.disabled).toBe(false);
 
     await act(async () => {
-      wurzel.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "z" }));
-      wurzel.dispatchEvent(
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "z" }),
+      );
+      document.activeElement!.dispatchEvent(
         new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, shiftKey: true, key: "Z" }),
       );
     });
@@ -333,5 +409,183 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
     const savedA = ladeSchreibblatt("SW2_A");
     expect(savedA.seiten[0].striche).toHaveLength(1);
     expect(savedA.seiten[0].striche[0].farbe).toBe("ink");
+  });
+
+  it("preserves full undo/redo history on rapid back-to-back Ctrl+Z and Ctrl+Y in the same tick", async () => {
+    await act(async () => root.render(<SchreibLeinwand blattId="SW2_RAPID" autosaveMs={0} />));
+
+    // Draw stroke 1 and stroke 2.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 20, clientY: 20 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 80, clientY: 20 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 80, clientY: 20 }));
+    });
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 20, clientY: 80 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 80, clientY: 80 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 80, clientY: 80 }));
+    });
+    expect(ladeSchreibblatt("SW2_RAPID").seiten[0].striche.length).toBeLessThanOrEqual(2);
+
+    // Two immediate Ctrl+Z presses in the same tick undo both strokes without losing stroke 1 from redo stack.
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "z" }),
+      );
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "z" }),
+      );
+    });
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Rückgängig"]')!.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Wiederherstellen"]')!.disabled).toBe(false);
+
+    // Single Ctrl+Y restores ONLY stroke 1 (proving stroke 1 was not overwritten by [s1, s2]).
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "y" }),
+      );
+    });
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Rückgängig"]')!.disabled).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Wiederherstellen"]')!.disabled).toBe(false);
+
+    // Undo back to 0, then two immediate Ctrl+Y presses in the same tick restore both strokes.
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "z" }),
+      );
+    });
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "y" }),
+      );
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "y" }),
+      );
+    });
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Wiederherstellen"]')!.disabled).toBe(true);
+    await act(async () => root.unmount());
+    expect(ladeSchreibblatt("SW2_RAPID").seiten[0].striche).toHaveLength(2);
+    root = createRoot(host);
+  });
+
+  it("shows a visible storage error instead of 'Gespeichert' when localStorage throws QuotaExceededError", async () => {
+    vi.useFakeTimers();
+    await act(async () => root.render(<SchreibLeinwand blattId="SW2_QUOTA" autosaveMs={200} />));
+
+    const setSpy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    try {
+      await act(async () => {
+        liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 20, clientY: 20 }));
+        liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 80, clientY: 20 }));
+        liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 80, clientY: 20 }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+      });
+      const status = host.querySelector(".sb-speicherstand");
+      expect(status).not.toBeNull();
+      expect(status?.getAttribute("role")).toBe("alert");
+      expect(status?.textContent).toMatch(/fehlgeschlagen/i);
+      expect(status?.textContent).not.toMatch(/^Gespeichert$/);
+    } finally {
+      setSpy.mockRestore();
+    }
+  });
+
+  it("redraws the static base layer when theme or background surface attributes change live", async () => {
+    const onBasisRedraw = vi.fn();
+    await act(async () => root.render(<SchreibLeinwand blattId="SW2_THEME" onBasisRedraw={onBasisRedraw} />));
+    const startCalls = onBasisRedraw.mock.calls.length;
+
+    await act(async () => {
+      document.documentElement.dataset.theme = "dunkel";
+      await Promise.resolve();
+    });
+    expect(onBasisRedraw.mock.calls.length).toBeGreaterThan(startCalls);
+
+    const nachTheme = onBasisRedraw.mock.calls.length;
+    await act(async () => {
+      document.documentElement.dataset.grundDunkel = "schiefer";
+      await Promise.resolve();
+    });
+    expect(onBasisRedraw.mock.calls.length).toBeGreaterThan(nachTheme);
+  });
+
+  it("flushes and appends written pages from all task tiles in order on multi-task PDF export", async () => {
+    const multiBlatt: Loesungsblatt = {
+      id: "LB_MULTI",
+      titel: "Übung 4",
+      sprache: "de",
+      fassung: 1,
+      abschnitte: [
+        { id: "a1", art: "gegeben", aufgabe: "1", zeilen: [{ id: "z1", art: "satz", text: "Aufgabe 1", herkunft: "angesagt" }] },
+        { id: "a2", art: "gegeben", aufgabe: "2", zeilen: [{ id: "z2", art: "satz", text: "Aufgabe 2", herkunft: "angesagt" }] },
+      ],
+    };
+    invokeMock.mockImplementation(async (cmd) => {
+      if (cmd === "loesungsblatt_lesen") return multiBlatt;
+      if (cmd === "loesungsblatt_pdf_speichern") return "E/Multi.pdf";
+      return null;
+    });
+    let exportNr = 0;
+    HTMLCanvasElement.prototype.toDataURL = vi.fn((mime?: string) => {
+      exportNr += 1;
+      return `data:${mime ?? "image/png"};base64,PAGE_${exportNr}`;
+    });
+
+    await act(async () =>
+      root.render(
+        <>
+          <LoesungsblattKachel
+            el={{ art: "loesungsblatt", id: "L_1", ziel: "LB_MULTI", aufgabe: "1", x: 0, y: 0, b: 60, h: 40 }}
+            style={{ width: 600 }}
+          />
+          <LoesungsblattKachel
+            el={{ art: "loesungsblatt", id: "L_2", ziel: "LB_MULTI", aufgabe: "2", x: 70, y: 0, b: 60, h: 40 }}
+            style={{ width: 600 }}
+          />
+        </>,
+      ),
+    );
+    await vi.waitFor(() => expect(host.querySelectorAll(".lb-schreibblatt-knopf")).toHaveLength(2));
+
+    // Open Schreibblatt on both task tiles and draw un-flushed strokes (within 400ms debounce).
+    const schreibKnoepfe = [...host.querySelectorAll<HTMLButtonElement>(".lb-schreibblatt-knopf")];
+    await act(async () => {
+      schreibKnoepfe[0].click();
+      schreibKnoepfe[1].click();
+    });
+    const canvases = [...host.querySelectorAll<HTMLCanvasElement>('canvas[data-layer="live"]')];
+    expect(canvases).toHaveLength(2);
+
+    await act(async () => {
+      canvases[0].dispatchEvent(makePointer("pointerdown", { clientX: 20, clientY: 20 }));
+      canvases[0].dispatchEvent(makePointer("pointermove", { clientX: 90, clientY: 20 }));
+      canvases[0].dispatchEvent(makePointer("pointerup", { clientX: 90, clientY: 20 }));
+      canvases[1].dispatchEvent(makePointer("pointerdown", { clientX: 30, clientY: 40 }));
+      canvases[1].dispatchEvent(makePointer("pointermove", { clientX: 110, clientY: 40 }));
+      canvases[1].dispatchEvent(makePointer("pointerup", { clientX: 110, clientY: 40 }));
+    });
+
+    // Neither task's strokes have hit localStorage yet (debounced).
+    expect(ladeSchreibblatt("LB_MULTI::1").seiten[0].striche).toHaveLength(0);
+    expect(ladeSchreibblatt("LB_MULTI::2").seiten[0].striche).toHaveLength(0);
+
+    // Click ↓ PDF on Task 2 -> flushes Task 1 AND Task 2 and includes BOTH pages in order!
+    const pdfKnoepfe = [...host.querySelectorAll<HTMLButtonElement>(".lb-pdf")];
+    await act(async () => pdfKnoepfe[1].click());
+    await vi.waitFor(() => expect(host.querySelector(".lb-gespeichert")).not.toBeNull());
+
+    expect(ladeSchreibblatt("LB_MULTI::1").seiten[0].striche).toHaveLength(1);
+    expect(ladeSchreibblatt("LB_MULTI::2").seiten[0].striche).toHaveLength(1);
+    expect(invokeMock).toHaveBeenCalledWith(
+      "loesungsblatt_pdf_speichern",
+      expect.objectContaining({
+        id: "LB_MULTI",
+        seiten: ["LOESUNG_SEITE_1", "PAGE_1", "PAGE_2"],
+      }),
+    );
   });
 });

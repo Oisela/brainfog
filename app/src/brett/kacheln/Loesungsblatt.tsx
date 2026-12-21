@@ -18,6 +18,7 @@ import {
   SchreibLeinwand,
   abonniereHandballen,
   exportiereSeitenAlsBilder,
+  flusheSchreibblaetterFuerBlatt,
   handballenStand,
   hatSchreibblattInhalt,
   ladeSchreibblatt,
@@ -355,15 +356,16 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     setGespeichert({ art: "laeuft" });
     try {
       schreibFlushRef.current?.();
+      flusheSchreibblaetterFuerBlatt(blatt.id);
       const { seitenAlsJpeg } = await import("./loesungsblatt-pdf");
       const loesungSeiten = await seitenAlsJpeg(blatt, stil);
-      const schreibSeiten = schreibBlattId
-        ? exportiereSeitenAlsBilder(ladeSchreibblatt(schreibBlattId), {
-            format: "jpeg",
-            ohnePrefix: true,
-            nurMitStrichen: true,
-          })
-        : [];
+      const schreibSeiten = schreibBlattIdsFuerExport(blatt, schreibBlattId).flatMap((id) =>
+        exportiereSeitenAlsBilder(ladeSchreibblatt(id), {
+          format: "jpeg",
+          ohnePrefix: true,
+          nurMitStrichen: true,
+        }),
+      );
       const seiten = [...loesungSeiten, ...schreibSeiten];
       const pfad = await invoke<string>("loesungsblatt_pdf_speichern", { id: blatt.id, seiten, blatt: pdfLeiste.zustand().pdf?.kennung ?? null });
       setGespeichert({ art: "da", pfad });
@@ -552,6 +554,22 @@ function AufgabeAusschnittBild({ ausschnitt, breite, ersatz }: { ausschnitt: Auf
       )}
     </div>
   );
+}
+
+/**
+ * Collects all writing-sheet IDs belonging to `blatt` in stable task order so multi-task PDF
+ * exports include written pages from every task tile (and the base sheet ID when present).
+ */
+export function schreibBlattIdsFuerExport(
+  blatt: Pick<Loesungsblatt, "id" | "abschnitte">,
+  aktuellId?: string | null,
+): string[] {
+  const ids = new Set<string>([blatt.id]);
+  for (const a of blatt.abschnitte) {
+    if (a.aufgabe) ids.add(`${blatt.id}::${a.aufgabe}`);
+  }
+  if (aktuellId) ids.add(aktuellId);
+  return [...ids];
 }
 
 /**

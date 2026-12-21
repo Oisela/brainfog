@@ -1,4 +1,4 @@
-import { lies, loesche, schreib } from "../../einstellungen/speicher";
+import { lies, loesche } from "../../einstellungen/speicher";
 import type { StiftPunkt } from "./eingabe";
 import { istSeitenRaster, leseSeitenRaster, schreibeSeitenRaster, type SeitenRaster } from "./raster";
 
@@ -115,10 +115,43 @@ export function ladeSchreibblatt(blattId: string): SchreibblattDaten {
   }
 }
 
-export function speichereSchreibblatt(daten: SchreibblattDaten): void {
-  if (!daten.blattId) return;
+export function speichereSchreibblatt(daten: SchreibblattDaten): boolean {
+  if (!daten.blattId) return false;
   schreibeSeitenRaster(daten.blattId, daten.raster);
-  schreib(`${SCHREIBBLATT_KEY_PREFIX}${daten.blattId}`, JSON.stringify(daten));
+  try {
+    localStorage.setItem(`${SCHREIBBLATT_KEY_PREFIX}${daten.blattId}`, JSON.stringify(daten));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const aktiveFlusher = new Map<string, Set<() => void>>();
+
+/** Registers a mounted writing sheet's autosave flush callback so multi-task PDF export flushes sibling tiles too. */
+export function registriereSchreibblattFlush(blattId: string, flush: () => void): () => void {
+  if (!blattId) return () => {};
+  let menge = aktiveFlusher.get(blattId);
+  if (!menge) {
+    menge = new Set();
+    aktiveFlusher.set(blattId, menge);
+  }
+  menge.add(flush);
+  return () => {
+    menge.delete(flush);
+    if (menge.size === 0) aktiveFlusher.delete(blattId);
+  };
+}
+
+/** Synchronously flushes all mounted writing sheets matching `basisBlattId` or any `${basisBlattId}::*` task tile. */
+export function flusheSchreibblaetterFuerBlatt(basisBlattId: string): void {
+  if (!basisBlattId) return;
+  const praefix = `${basisBlattId}::`;
+  for (const [id, menge] of aktiveFlusher) {
+    if (id === basisBlattId || id.startsWith(praefix)) {
+      for (const fn of menge) fn();
+    }
+  }
 }
 
 export function loescheSchreibblatt(blattId: string): void {

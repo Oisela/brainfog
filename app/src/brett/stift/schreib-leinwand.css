@@ -107,6 +107,9 @@
   font: 400 var(--t-xs) var(--sans);
   color: var(--muted);
 }
+.sb-speicherstand-fehler {
+  color: var(--bad);
+}
 
 .sb-fehler {
   margin: 0;

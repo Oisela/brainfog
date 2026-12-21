@@ -19,11 +19,13 @@ import {
   entferneStriche,
   erstelleAutosave,
   erstelleSchreibblatt,
+  flusheSchreibblaetterFuerBlatt,
   fuegeSeiteHinzu,
   fuegeStrichHinzu,
   hatSchreibblattInhalt,
   ladeSchreibblatt,
   loescheSchreibblatt,
+  registriereSchreibblattFlush,
   setzeBlattRaster,
   speichereSchreibblatt,
   wechsleSeite,
@@ -229,7 +231,7 @@ describe("Mehrseiten-Persistenz & Autosave-Flush", () => {
     expect(ohneS2.seiten[1].striche).toHaveLength(0);
     expect(ohneS2.seiten[0].striche).toHaveLength(1);
 
-    speichereSchreibblatt(daten);
+    expect(speichereSchreibblatt(daten)).toBe(true);
     const geladen = ladeSchreibblatt("LB_1");
     expect(geladen.raster).toBe("punktiert");
     expect(geladen.seiten).toHaveLength(2);
@@ -281,6 +283,38 @@ describe("Mehrseiten-Persistenz & Autosave-Flush", () => {
     expect(autosave.beende()).toBe(true);
     expect(gespeichert).toEqual([3, 4, 5]);
     expect(autosave.beende()).toBe(false);
+  });
+
+  it("reports false on storage write failure (e.g. QuotaExceededError) and flushes sibling task sheets via registry", () => {
+    const daten = erstelleSchreibblatt("LB_QUOTA");
+    const setSpy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    try {
+      expect(speichereSchreibblatt(daten)).toBe(false);
+    } finally {
+      setSpy.mockRestore();
+    }
+
+    const geflusht: string[] = [];
+    const ausBasis = registriereSchreibblattFlush("LB_MULTI", () => geflusht.push("basis"));
+    const aus1 = registriereSchreibblattFlush("LB_MULTI::1", () => geflusht.push("1"));
+    const aus2 = registriereSchreibblattFlush("LB_MULTI::2", () => geflusht.push("2"));
+    const ausFremd = registriereSchreibblattFlush("LB_ANDERS::1", () => geflusht.push("fremd"));
+    try {
+      flusheSchreibblaetterFuerBlatt("LB_MULTI");
+      expect(geflusht).toEqual(["basis", "1", "2"]);
+
+      geflusht.length = 0;
+      aus1();
+      flusheSchreibblaetterFuerBlatt("LB_MULTI");
+      expect(geflusht).toEqual(["basis", "2"]);
+    } finally {
+      ausBasis();
+      aus1();
+      aus2();
+      ausFremd();
+    }
   });
 });
 
