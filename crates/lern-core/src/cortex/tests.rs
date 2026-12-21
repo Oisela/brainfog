@@ -949,4 +949,15 @@ fn fuer_tutor_nach_name_uses_fach_md_hauptskriptum_when_cortex_has_none() {
     assert!(text.contains("U statt V"), "{text}");
     assert!(text.contains("2 Brechung"), "{text}");
     assert!(text.contains("Snellius"), "{text}");
+
+    let skript = skript_hinweis_fuer_tutor(&v, "T3").unwrap().unwrap();
+    assert!(skript.contains("Notations-Delta"), "{skript}");
+    assert!(skript.contains("U statt V"), "{skript}");
+    assert!(skript.contains("pdf_seiten"), "{skript}");
+    assert!(skript.contains("2 Brechung"), "{skript}");
+    assert!(skript.contains("Snellius"), "{skript}");
+
+    // Disabled Cortex hides cached script hints as well.
+    entfernen(&v, vault, "T3").unwrap();
+    assert!(skript_hinweis_fuer_tutor(&v, "T3").unwrap().is_none());
 }

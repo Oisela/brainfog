@@ -63,8 +63,8 @@ pub const MAX_MERKSATZ: usize = 80;
 pub(super) const WIRTE: &[&str] = &["pfad", "kasten", "bild"];
 
 /// An element that lies: its box, kind, number of lines (of a `rechnung` or `tabelle`), for
-/// a `zeile` the calculation it belongs to, for a `pfeil` its line `[x0, y0, x1, y1]`, and whether
-/// the learner laid it.
+/// a `zeile` the calculation it belongs to, for a `pfeil` its line `[x0, y0, x1, y1]`, whether
+/// the learner laid it, and whether a `kasten` shows a title strip at its top.
 #[derive(Debug, Clone)]
 pub struct Liegt {
     pub id: String,
@@ -74,6 +74,7 @@ pub struct Liegt {
     pub rechnung: String,
     pub linie: Option<[f64; 4]>,
     pub ich: bool,
+    pub hat_titel: bool,
 }
 
 impl Liegt {
@@ -109,6 +110,14 @@ fn zeilen(el: &Map<String, Value>) -> usize {
         .map_or(0, Vec::len)
 }
 
+pub(super) fn hat_titel(el: &Map<String, Value>) -> bool {
+    art(el) == "kasten"
+        && el
+            .get("titel")
+            .and_then(Value::as_str)
+            .is_some_and(|t| !t.trim().is_empty())
+}
+
 /// What lies on `st`, each with the box the app shows (`gezeigt`), else the guessed one.
 pub fn liegt(st: &BrettStand, gezeigt: &BTreeMap<String, [i32; 4]>) -> Vec<Liegt> {
     st.elemente
@@ -125,6 +134,7 @@ pub fn liegt(st: &BrettStand, gezeigt: &BTreeMap<String, [i32; 4]>) -> Vec<Liegt
                 rechnung: rechnung(&l.element),
                 linie: linie(&l.element),
                 ich: l.wer == Wer::Ich,
+                hat_titel: hat_titel(&l.element),
             }
         })
         .collect()
@@ -480,9 +490,27 @@ fn lege_ab(
                             true => [x - b / 2.0, y - h / 2.0],
                             false => [x, y],
                         };
+                        // Keep a titled box's title strip clear when there is room below it.
+                        let mit_titel =
+                            w.art == "kasten" && w.hat_titel && wh > super::felder::TITEL;
+                        let oben = if mit_titel {
+                            wy + super::felder::TITEL
+                        } else {
+                            wy
+                        };
+                        let fh = wy + wh - oben;
+                        // Fit nested drawings below the title so they do not stick out at the bottom.
+                        let h = if mit_titel && WIRTE.contains(&art.as_str()) && h > fh && fh >= 1.0
+                        {
+                            let h = fh.floor();
+                            el.insert("h".into(), json!(h as i64));
+                            h
+                        } else {
+                            h
+                        };
                         let x = x.min(wx + wb - b).max(wx);
-                        let y = y.min(wy + wh - h).max(wy);
-                        ([x, y, b, h], Some(w.kiste))
+                        let y = y.min(wy + wh - h).max(oben);
+                        ([x, y, b, h], Some([wx, oben, wb, fh]))
                     }
                     None => ([wx + wb + 1.0, wy + (wh - h) / 2.0, b, h], None),
                 };
@@ -491,11 +519,11 @@ fn lege_ab(
                     (Some(f), "text") => neben_namen(k, f, &liegt),
                     _ => k,
                 };
-                // Whole units, without rounding out of the drawing again.
+                // Whole units, without rounding out of the drawing again; lower bound wins when wider/taller.
                 let [x, y] = match feld {
                     Some([fx, fy, fb, fh]) => [
-                        x.round().min((fx + fb - b).floor()),
-                        y.round().min((fy + fh - h).floor()),
+                        x.round().min((fx + fb - b).floor()).max(fx.ceil()),
+                        y.round().min((fy + fh - h).floor()).max(fy.ceil()),
                     ],
                     None => [x.round(), y.round()],
                 };
@@ -571,6 +599,7 @@ fn lege_ab(
             zeilen: zeilen(el),
             rechnung: rechnung(el),
             linie: linie(el),
+            hat_titel: hat_titel(el),
             art,
             ich: false,
         };
@@ -603,6 +632,7 @@ mod tests {
             rechnung: String::new(),
             linie: None,
             ich: false,
+            hat_titel: false,
         }
     }
 
@@ -664,6 +694,7 @@ mod tests {
                 rechnung: String::new(),
                 linie: None,
                 ich: false,
+                hat_titel: false,
             },
         ];
         let mut neu = vec![
@@ -720,6 +751,7 @@ mod tests {
                 rechnung: rechnung(e),
                 linie: None,
                 ich: false,
+                hat_titel: false,
             })
             .collect();
         liegt.push(alt("hoch", [60.0, 0.0, 20.0, 80.0]));
@@ -739,6 +771,7 @@ mod tests {
             rechnung: String::new(),
             linie: None,
             ich: false,
+            hat_titel: false,
         };
         let mut neu = vec![
             el(json!({"id": "1", "art": "text", "text": "Ladung", "an": "s"})),
@@ -1041,6 +1074,7 @@ mod tests {
             rechnung: String::new(),
             linie: None,
             ich: false,
+            hat_titel: false,
         };
         let mut neu = vec![
             // At the bottom edge it would hang out below the drawing.
@@ -1069,6 +1103,7 @@ mod tests {
             rechnung: String::new(),
             linie: None,
             ich: false,
+            hat_titel: false,
         };
         let name = |id: &str, text: &str, y: f64| {
             el(
@@ -1092,6 +1127,81 @@ mod tests {
         }
         // The first keeps the place it was given.
         assert_eq!((k[0][0], k[0][1]), (26.0, 26.0));
+    }
+
+    #[test]
+    fn oversized_element_on_a_drawing_clamps_to_left_and_top_edges() {
+        let skizze = Liegt {
+            id: "s".into(),
+            kiste: [10.0, 20.0, 20.0, 12.0],
+            art: "pfad".into(),
+            zeilen: 0,
+            rechnung: String::new(),
+            linie: None,
+            ich: false,
+            hat_titel: false,
+        };
+        let mut neu = vec![el(
+            json!({"id": "1", "art": "pfad", "b": 30, "h": 20, "d": "M 0 0 L 100 100", "an": "s", "punkt": [50, 50]}),
+        )];
+        let k = lege_alle(vec![skizze], &mut neu).unwrap();
+        assert_eq!((k[0][0], k[0][1]), (10.0, 20.0), "{k:?}");
+    }
+
+    #[test]
+    fn untitled_box_keeps_full_height_while_titled_box_protects_title() {
+        let block = Liegt {
+            id: "k".into(),
+            kiste: [10.0, 10.0, 5.0, 5.0],
+            art: "kasten".into(),
+            zeilen: 0,
+            rechnung: String::new(),
+            linie: None,
+            ich: false,
+            hat_titel: false,
+        };
+        let mut mitte = vec![el(
+            json!({"id": "1", "art": "text", "text": "m", "an": "k", "punkt": [50, 50]}),
+        )];
+        let km = lege_alle(vec![block], &mut mitte).unwrap();
+        assert_eq!(km[0][1], 12.0, "{km:?}");
+        assert!(km[0][1] + km[0][3] <= 15.0, "{km:?}");
+
+        let gross_ohne = Liegt {
+            id: "u".into(),
+            kiste: [10.0, 10.0, 20.0, 20.0],
+            art: "kasten".into(),
+            zeilen: 0,
+            rechnung: String::new(),
+            linie: None,
+            ich: false,
+            hat_titel: false,
+        };
+        let mut oben_ohne = vec![el(
+            json!({"id": "2", "art": "text", "text": "a", "an": "u", "punkt": [50, 0]}),
+        )];
+        let ko = lege_alle(vec![gross_ohne], &mut oben_ohne).unwrap();
+        assert_eq!(ko[0][1], 10.0, "{ko:?}");
+
+        let mut mit_titel = vec![
+            el(json!({"id": "t", "art": "kasten", "b": 48, "h": 30, "titel": "Feld B"})),
+            el(json!({"id": "3", "art": "text", "text": "a", "an": "t", "punkt": [50, 0]})),
+            el(
+                json!({"id": "4", "art": "pfad", "b": 30, "h": 30, "d": "M 0 0 L 100 100", "an": "t", "punkt": [50, 50]}),
+            ),
+        ];
+        let kt = lege_alle(vec![], &mut mit_titel).unwrap();
+        assert_eq!(kt[1][1], kt[0][1] + super::super::felder::TITEL, "{kt:?}");
+        assert_eq!(kt[2][1], kt[0][1] + super::super::felder::TITEL, "{kt:?}");
+        assert_eq!(kt[2][3], 26.0, "{kt:?}");
+        assert_eq!(mit_titel[2]["h"], json!(26));
+
+        let mut leer_titel = vec![
+            el(json!({"id": "e", "art": "kasten", "b": 20, "h": 20, "titel": "  "})),
+            el(json!({"id": "5", "art": "text", "text": "a", "an": "e", "punkt": [50, 0]})),
+        ];
+        let ke = lege_alle(vec![], &mut leer_titel).unwrap();
+        assert_eq!(ke[1][1], ke[0][1], "{ke:?}");
     }
 
     #[test]

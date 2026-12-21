@@ -877,17 +877,15 @@ where
                         let hinweis = bericht.nachbesserung_hinweis().unwrap_or_else(|| {
                             "Bitte überarbeite deine Antwort kurz nach den Didaktik-Regeln.".into()
                         });
-                        didaktik_fallback = Some((
-                            bericht.bereinigter_text.clone(),
-                            didaktik_warnungen(&bericht),
-                        ));
+                        didaktik_fallback =
+                            Some((bericht.bereinigter_text.clone(), bericht.warnungen()));
                         bitte.nachrichten.push(Nachricht::modell(&runde_text));
                         bitte.nachrichten.push(Nachricht::nutzer(hinweis));
                         bitte.wahl = Wahl::Keine;
                         continue;
                     }
                     didaktik_fallback = None;
-                    warnungen.extend(didaktik_warnungen(&bericht));
+                    warnungen.extend(bericht.warnungen());
                     if bericht.bereinigter_text != runde_text {
                         ersetze_text_im_log = Some(bericht.bereinigter_text.clone());
                     }
@@ -1016,49 +1014,6 @@ where
         kosten_usd,
         warnungen,
     })
-}
-
-fn didaktik_warnungen(bericht: &lern_core::didaktik_policy::GuardrailBericht) -> Vec<String> {
-    use lern_core::didaktik_policy::GuardrailBefund;
-    bericht
-        .befunde
-        .iter()
-        .map(|b| match b {
-            GuardrailBefund::WortBudgetKnapp { woerter } => {
-                format!("Didaktik-Hinweis: Antwort bei {woerter} Wörtern (Ziel max. 90).")
-            }
-            GuardrailBefund::WortBudgetUeberschritten { woerter, grenze } => {
-                format!("Didaktik-Guardrail: Wortlimit überschritten ({woerter}/{grenze}).")
-            }
-            GuardrailBefund::PseudofrageGefunden { fragen } => {
-                format!(
-                    "Didaktik-Guardrail: Pseudofrage entfernt ({}).",
-                    fragen.join(" / ")
-                )
-            }
-            GuardrailBefund::MehrereFragen { anzahl } => {
-                format!("Didaktik-Guardrail: {anzahl} Fragen statt genau 1.")
-            }
-            GuardrailBefund::FrageFehlt => {
-                "Didaktik-Guardrail: Konstruktive Rückfrage fehlt.".into()
-            }
-            GuardrailBefund::FormelGateVerletzt { treffer } => {
-                format!(
-                    "Didaktik-Guardrail: Formel trotz gesperrtem Gate ({}).",
-                    treffer.join(", ")
-                )
-            }
-            GuardrailBefund::SykophantieGefahr { muster } => {
-                format!(
-                    "Didaktik-Guardrail: Mögliche Sykophantie ({}).",
-                    muster.join(", ")
-                )
-            }
-            GuardrailBefund::GrundgesetzPruefungFehlt => {
-                "Didaktik-Guardrail: Prüfung über Grenzfall/Grundgesetz fehlt.".into()
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]

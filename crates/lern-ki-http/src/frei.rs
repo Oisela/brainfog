@@ -10,6 +10,7 @@ use lern_core::dialog::{
     datenblock, Bitte, Ergebnis, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugAufruf, WerkzeugDef,
     Werkzeugkasten, Zug,
 };
+use lern_core::didaktik_policy::{self, DidaktikState};
 use lern_core::gefuehrt::{Rundenzeit, Werkzeugdauer};
 use lern_core::ki::{self, OhneLektion};
 use lern_core::korrektur::Foto;
@@ -291,6 +292,9 @@ pub struct FreiOptionen<'a> {
     pub system_zusatz: &'a str,
     /// Optional guarded async tool exposed alongside `kasten`.
     pub zusatz_werkzeug: Option<&'a mut (dyn ZusatzWerkzeug + Send)>,
+    /// Optional deterministic didactic policy state (D1/D1b): appends `# Didaktik-Regie` last and
+    /// enforces output guardrails with at most one corrective retry.
+    pub didaktik: Option<&'a DidaktikState>,
 }
 
 fn sammle_werkzeuge<K: Werkzeugkasten>(
@@ -453,6 +457,8 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
     if !verlauf.is_empty() {
         system.push_str(VERLAUF_HINWEIS);
     }
+    // Appended last so earlier cached blocks stay byte-identical (matches lern-agent::assembler).
+    didaktik_policy::regie_anhaengen(&mut system, optionen.didaktik);
     let zusatz_def = optionen.zusatz_werkzeug.as_ref().map(|z| z.def());
     let mut bitte = Bitte {
         system,
@@ -495,6 +501,9 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         String::new()
     };
     let mut wiederholung_unterdrueckt = false;
+    let mut nachbesserung_genutzt = false;
+    let mut didaktik_fallback: Option<(String, Vec<String>)> = None;
+    let didaktik_aktiv = !vorbereiten && optionen.didaktik.is_some();
     while runde < FREI_MAX_RUNDEN {
         // PA3: a skill fetched in the round before brings its tools from this one on.
         // Changed tools invalidate the prompt cache prefix.
@@ -503,7 +512,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             warmer_praefix = 0;
         }
         bitte.werkzeuge = neue_werkzeuge;
-        bitte.wahl = if runde + 1 == FREI_MAX_RUNDEN {
+        bitte.wahl = if nachbesserung_genutzt || runde + 1 == FREI_MAX_RUNDEN {
             Wahl::Keine
         } else {
             Wahl::Parallel
@@ -512,7 +521,9 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             && werkzeug_runden == 0
             && gesamt.trim().is_empty()
             && !vorher_antwort.trim().is_empty();
-        let puffern = pruefe_weiter_block
+        // Buffering keeps pseudoquestion stripping and one-shot retry atomic before streaming.
+        let puffern = didaktik_aktiv
+            || pruefe_weiter_block
             || (!vorbereiten
                 && vorher_schreibend_ok
                 && lern_core::dialog::ist_substantiell(&gesamt));
@@ -563,30 +574,78 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
                 break;
             }
         };
+        let ist_werkzeugrunde = zug.stop == Stop::Werkzeug && !zug.aufrufe.is_empty();
+        let mut ausgabe_text: Option<String> = None;
+        let mut didaktik_retry: Option<String> = None;
         if puffern && !runde_text.trim().is_empty() {
             let basis = if pruefe_weiter_block {
                 vorher_antwort
             } else {
                 gesamt.as_str()
             };
-            if lern_core::dialog::ist_wiederholung_mit_referenz(
-                basis,
-                &formel_referenz,
-                &runde_text,
-            ) {
+            if (pruefe_weiter_block
+                || (!vorbereiten
+                    && vorher_schreibend_ok
+                    && lern_core::dialog::ist_substantiell(&gesamt)))
+                && lern_core::dialog::ist_wiederholung_mit_referenz(
+                    basis,
+                    &formel_referenz,
+                    &runde_text,
+                )
+            {
                 wiederholung_unterdrueckt = true;
-            } else {
-                let d = if gesamt.is_empty() {
-                    runde_text
+            } else if let Some(didaktik) = optionen.didaktik.filter(|_| didaktik_aktiv) {
+                if ist_werkzeugrunde {
+                    let (sauber, entfernt) = didaktik_policy::entferne_pseudofragen(&runde_text);
+                    if !entfernt.is_empty() {
+                        warnungen.push(format!(
+                            "Didaktik-Guardrail: Pseudofrage entfernt ({})",
+                            entfernt.join(" / ")
+                        ));
+                    }
+                    if !sauber.trim().is_empty() {
+                        ausgabe_text = Some(sauber);
+                    }
+                } else if zug.stop != Stop::Ablehnung && zug.stop != Stop::Laenge {
+                    let bericht = didaktik_policy::pruefe_ausgabe(&runde_text, didaktik);
+                    if bericht.hat_nachbesserung()
+                        && ansage.is_none()
+                        && !nachbesserung_genutzt
+                        && runde + 1 < FREI_MAX_RUNDEN
+                    {
+                        nachbesserung_genutzt = true;
+                        runde += 1;
+                        didaktik_fallback =
+                            Some((bericht.bereinigter_text.clone(), bericht.warnungen()));
+                        didaktik_retry =
+                            Some(bericht.nachbesserung_hinweis().unwrap_or_else(|| {
+                                "Bitte überarbeite deine Antwort kurz nach den Didaktik-Regeln."
+                                    .into()
+                            }));
+                    } else {
+                        didaktik_fallback = None;
+                        warnungen.extend(bericht.warnungen());
+                        if !bericht.bereinigter_text.trim().is_empty() {
+                            ausgabe_text = Some(bericht.bereinigter_text);
+                        }
+                    }
                 } else {
-                    format!("\n\n{runde_text}")
-                };
-                let d = match ansage.as_mut() {
-                    Some(z) => z.stueck(&d),
-                    None => d,
-                };
-                gesamt.push_str(&d);
-                text(&d);
+                    didaktik_fallback = None;
+                    ausgabe_text = Some(runde_text.clone());
+                }
+            } else {
+                ausgabe_text = Some(runde_text.clone());
+            }
+        } else if didaktik_aktiv
+            && !ist_werkzeugrunde
+            && zug.stop != Stop::Ablehnung
+            && zug.stop != Stop::Laenge
+        {
+            if let Some((fb_text, fb_warn)) = didaktik_fallback.take() {
+                warnungen.extend(fb_warn);
+                if !fb_text.trim().is_empty() {
+                    ausgabe_text = Some(fb_text);
+                }
             }
         }
         kosten_usd += k;
@@ -606,6 +665,27 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         // A round that names no model does not wipe out what an earlier one reported.
         modell = crate::gemeldet(&zug.modell).or(modell);
         letzter_stop = Some(zug.stop.clone());
+        if let Some(hinweis) = didaktik_retry {
+            bitte.nachrichten.push(Nachricht::modell(&runde_text));
+            bitte.nachrichten.push(Nachricht::nutzer(hinweis));
+            continue;
+        }
+        if zug.stop == Stop::Ablehnung {
+            didaktik_fallback = None;
+        }
+        if let Some(a) = ausgabe_text {
+            let d = if gesamt.is_empty() {
+                a
+            } else {
+                format!("\n\n{a}")
+            };
+            let d = match ansage.as_mut() {
+                Some(z) => z.stueck(&d),
+                None => d,
+            };
+            gesamt.push_str(&d);
+            text(&d);
+        }
         if zug.stop == Stop::Ablehnung {
             abgelehnt = true;
             abbruch = Some("stop_reason: refusal".into());

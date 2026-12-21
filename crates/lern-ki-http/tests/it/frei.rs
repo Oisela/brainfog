@@ -1541,6 +1541,7 @@ async fn frei_zug_mit_optionen_forwards_effort_guardrails_and_zusatz_werkzeug() 
             aufwand: Some("high"),
             system_zusatz: leitplanke,
             zusatz_werkzeug: Some(&mut zusatz),
+            ..FreiOptionen::default()
         },
         &mut |_| {},
     )
@@ -1612,4 +1613,235 @@ async fn frei_zug_mit_optionen_forwards_effort_guardrails_and_zusatz_werkzeug() 
         .werkzeuge
         .iter()
         .any(|w| w.name == "denker_fragen"));
+}
+
+#[tokio::test]
+async fn frei_zug_mit_optionen_appends_didaktik_regie_and_retries_once_on_guardrail_violation() {
+    use lern_core::dialog::{Stop, Wahl, Zug};
+    use lern_core::didaktik_policy::{DidaktikState, LernProfil, ZugEreignis, REGIE_KOPF};
+    use lern_ki_http::{frei_zug_mit_optionen, Anbieter, FreiOptionen, HttpFehler};
+    use std::future::Future;
+
+    struct Spion {
+        aufrufe: Mutex<Vec<Bitte>>,
+        antworten: Mutex<Vec<Zug>>,
+    }
+
+    impl Anbieter for Spion {
+        fn modell_name(&self) -> &str {
+            "test-didaktik"
+        }
+        fn antwort_grenze(&self) -> u32 {
+            1024
+        }
+        fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+            100
+        }
+        fn sende_bitte(
+            &self,
+            bitte: &Bitte,
+            text: &mut (dyn FnMut(&str) + Send),
+        ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+            self.aufrufe.lock().unwrap().push(bitte.clone());
+            let z = self.antworten.lock().unwrap().remove(0);
+            text(&z.text);
+            async move { Ok(z) }
+        }
+    }
+
+    let (_d, v) = beispiel();
+    let mut k = TutorKasten::neu(v.clone(), &skills::waehle(&["frei"]), jetzt()).unwrap();
+    let wahl = skills::waehle(&["frei"]);
+    let mut state = DidaktikState::neu("Impuls", &LernProfil::default());
+    state.schritt(&ZugEreignis::default()); // Phase 1, Locked, H2
+
+    let zu_lang = format!(
+        "{} Alles klar? Was passiert bei stärkerem Schub?",
+        vec!["Impuls"; 130].join(" ")
+    );
+    let kurz =
+        "Ein schwerer Wagen auf Eis wird bei stärkerem Schub schneller. Welche Größe bremst ihn?"
+            .to_string();
+    let spion = Spion {
+        aufrufe: Mutex::new(Vec::new()),
+        antworten: Mutex::new(vec![
+            Zug {
+                modell: "test-didaktik".into(),
+                text: zu_lang,
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: verbrauch(),
+                roh: None,
+            },
+            Zug {
+                modell: "test-didaktik".into(),
+                text: kurz.clone(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: verbrauch(),
+                roh: None,
+            },
+        ]),
+    };
+    let mut gestreamt = String::new();
+    let r = frei_zug_mit_optionen(
+        &spion,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Erkläre Impuls.",
+        &[],
+        FreiOptionen {
+            didaktik: Some(&state),
+            ..FreiOptionen::default()
+        },
+        &mut |t| gestreamt.push_str(t),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(r.text, kurz);
+    assert_eq!(gestreamt, kurz);
+    {
+        let aufrufe = spion.aufrufe.lock().unwrap();
+        assert_eq!(aufrufe.len(), 2);
+        assert_eq!(aufrufe[0].system.matches(REGIE_KOPF).count(), 1);
+        assert!(aufrufe[0].system.ends_with(&state.system_regie()));
+        assert_eq!(aufrufe[1].wahl, Wahl::Keine);
+    }
+
+    // Pre-existing `# Didaktik-Regie` in `system_zusatz` is never duplicated.
+    let doppelt = format!("\n\n{}", state.system_regie());
+    let spion_dup = Spion {
+        aufrufe: Mutex::new(Vec::new()),
+        antworten: Mutex::new(vec![Zug {
+            modell: "test-didaktik".into(),
+            text: "Alles klar? Welche Größe bleibt ohne Reibung konstant?".into(),
+            aufrufe: Vec::new(),
+            stop: Stop::Ende,
+            verbrauch: verbrauch(),
+            roh: None,
+        }]),
+    };
+    let r_dup = frei_zug_mit_optionen(
+        &spion_dup,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Weiter.",
+        &[],
+        FreiOptionen {
+            system_zusatz: &doppelt,
+            didaktik: Some(&state),
+            ..FreiOptionen::default()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r_dup.text, "Welche Größe bleibt ohne Reibung konstant?");
+    assert!(r_dup
+        .warnungen
+        .iter()
+        .any(|w| w.contains("Pseudofrage entfernt")));
+    assert_eq!(
+        spion_dup.aufrufe.lock().unwrap()[0]
+            .system
+            .matches(REGIE_KOPF)
+            .count(),
+        1
+    );
+
+    // Empty retry falls back to cleaned first draft instead of losing the turn.
+    let spion_fb = Spion {
+        aufrufe: Mutex::new(Vec::new()),
+        antworten: Mutex::new(vec![
+            Zug {
+                modell: "test-didaktik".into(),
+                text: "Hier gilt $$F = m a$$. Welche Rolle spielt die Masse?".into(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: verbrauch(),
+                roh: None,
+            },
+            Zug {
+                modell: "test-didaktik".into(),
+                text: String::new(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch: verbrauch(),
+                roh: None,
+            },
+        ]),
+    };
+    let r_fb = frei_zug_mit_optionen(
+        &spion_fb,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Weiter.",
+        &[],
+        FreiOptionen {
+            didaktik: Some(&state),
+            ..FreiOptionen::default()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        r_fb.text,
+        "Hier gilt $$F = m a$$. Welche Rolle spielt die Masse?"
+    );
+    assert!(r_fb
+        .warnungen
+        .iter()
+        .any(|w| w.contains("Formel trotz gesperrtem Gate")));
+
+    // Action requests (RM1 `Aktion::Kurz`) skip corrective retries while still stripping
+    // pseudo-questions and reporting guardrail warnings.
+    let spion_aktion = Spion {
+        aufrufe: Mutex::new(Vec::new()),
+        antworten: Mutex::new(vec![Zug {
+            modell: "test-didaktik".into(),
+            text: "Skriptum ist offen. Alles klar?".into(),
+            aufrufe: Vec::new(),
+            stop: Stop::Ende,
+            verbrauch: verbrauch(),
+            roh: None,
+        }]),
+    };
+    let r_aktion = frei_zug_mit_optionen(
+        &spion_aktion,
+        &v,
+        &mut k,
+        &wahl,
+        "",
+        &[],
+        "Öffne das Skriptum",
+        &[],
+        FreiOptionen {
+            didaktik: Some(&state),
+            ..FreiOptionen::default()
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(r_aktion.text, "Skriptum ist offen.");
+    assert_eq!(spion_aktion.aufrufe.lock().unwrap().len(), 1);
+    assert!(r_aktion
+        .warnungen
+        .iter()
+        .any(|w| w.contains("Pseudofrage entfernt")));
+    assert!(r_aktion
+        .warnungen
+        .iter()
+        .any(|w| w.contains("Konstruktive Rückfrage fehlt")));
 }

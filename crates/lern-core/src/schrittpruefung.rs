@@ -804,7 +804,7 @@ fn haenge_tiefstellung_vor_hoch(roh: &mut [Token], chars: &[char], i: &mut usize
                 j -= 1;
             }
         }
-        Token::Zahl(_) | Token::Name(_) => last,
+        Token::Zahl(_) | Token::Name(_) | Token::Mal => last,
         _ => return false,
     };
     if exp_start < 2 || !matches!(roh[exp_start - 1], Token::Hoch) {
@@ -824,7 +824,10 @@ fn haenge_tiefstellung_vor_hoch(roh: &mut [Token], chars: &[char], i: &mut usize
     true
 }
 
-fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>, ParseFehler> {
+fn tokenisiere(
+    input: &str,
+    kontext: Option<&MatheKontext>,
+) -> Result<(Vec<Token>, bool), ParseFehler> {
     let mut roh = Vec::new();
     let chars: Vec<char> = input.chars().collect();
     let mut i = 0;
@@ -961,21 +964,32 @@ fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>
         i += 1;
     }
 
-    if roh
-        .windows(2)
-        .any(|w| matches!(w, [Token::Hoch, Token::Mal]))
-        || roh
-            .windows(4)
-            .any(|w| matches!(w, [Token::Hoch, Token::Auf, Token::Mal, Token::Zu]))
-    {
-        return Err(ParseFehler::Unentscheidbar(
-            "Komplex-Konjugation `^*` gehört nicht zu Stufe 1.".into(),
-        ));
+    // Replace `^*` / `^{*}` with a dummy exponent `^1` so broken syntax (e.g. `\psi_0^* = `)
+    // still fails parsing as `Syntax` before returning `Unentscheidbar`.
+    let mut bereinigt = Vec::with_capacity(roh.len());
+    let mut hat_konjugation = false;
+    let mut j = 0;
+    while j < roh.len() {
+        if matches!(roh[j..], [Token::Hoch, Token::Mal, ..]) {
+            bereinigt.extend([Token::Hoch, Token::Zahl(1.0)]);
+            hat_konjugation = true;
+            j += 2;
+        } else if matches!(
+            roh[j..],
+            [Token::Hoch, Token::Auf, Token::Mal, Token::Zu, ..]
+        ) {
+            bereinigt.extend([Token::Hoch, Token::Zahl(1.0)]);
+            hat_konjugation = true;
+            j += 4;
+        } else {
+            bereinigt.push(roh[j].clone());
+            j += 1;
+        }
     }
 
     // Insert implicit multiplication tokens (`2x`, `m v^2`, `(a+b)(c+d)`).
-    let mut out = Vec::with_capacity(roh.len() * 2);
-    for tok in roh {
+    let mut out = Vec::with_capacity(bereinigt.len() * 2);
+    for tok in bereinigt {
         if let Some(prev) = out.last() {
             let implizit = match (prev, &tok) {
                 (Token::Zahl(_) | Token::Zu, Token::Name(_) | Token::Auf | Token::Zahl(_)) => true,
@@ -988,7 +1002,7 @@ fn tokenisiere(input: &str, kontext: Option<&MatheKontext>) -> Result<Vec<Token>
         }
         out.push(tok);
     }
-    Ok(out)
+    Ok((out, hat_konjugation))
 }
 
 #[derive(Debug, Clone)]
@@ -1178,7 +1192,7 @@ fn parse_schritt(roh: &str, kontext: Option<&MatheKontext>) -> Result<Schritt, P
             "Normalisierter Ausdruck überschreitet die maximale Länge für Stufe 1.".into(),
         ));
     }
-    let tokens = tokenisiere(&norm, kontext)?;
+    let (tokens, hat_konjugation) = tokenisiere(&norm, kontext)?;
     if tokens.len() > MAX_TOKENS {
         return Err(ParseFehler::Unentscheidbar(
             "Ausdruck enthält zu viele Token für Stufe 1.".into(),
@@ -1189,15 +1203,21 @@ fn parse_schritt(roh: &str, kontext: Option<&MatheKontext>) -> Result<Schritt, P
         .enumerate()
         .filter_map(|(i, t)| matches!(t, Token::Gleich).then_some(i))
         .collect();
-    match gleich_pos.as_slice() {
-        [] => Ok(Schritt::Ausdruck(parse_ausdruck_tokens(&tokens)?)),
+    let schritt = match gleich_pos.as_slice() {
+        [] => Schritt::Ausdruck(parse_ausdruck_tokens(&tokens)?),
         [pos] => {
             let l = parse_ausdruck_tokens(&tokens[..*pos])?;
             let r = parse_ausdruck_tokens(&tokens[*pos + 1..])?;
-            Ok(Schritt::Gleichung(l, r))
+            Schritt::Gleichung(l, r)
         }
-        _ => Err(ParseFehler::Syntax),
+        _ => return Err(ParseFehler::Syntax),
+    };
+    if hat_konjugation {
+        return Err(ParseFehler::Unentscheidbar(
+            "Komplex-Konjugation `^*` gehört nicht zu Stufe 1.".into(),
+        ));
     }
+    Ok(schritt)
 }
 
 // ---------------------------------------------------------------------------
@@ -1994,6 +2014,10 @@ mod tests {
     fn complex_conjugation_is_unentscheidbar_never_syntax_error() {
         for expr in [
             r"$\psi_0^* \psi_0 = 1$",
+            r"$\psi_0^{*} \psi_0 = 1$",
+            r"$\psi^*_0 \psi_0 = 1$",
+            r"$\psi^*_{0} \psi_0 = 1$",
+            r"$\psi^∗_0 \psi_0 = 1$",
             r"$\psi^{*} \psi = 1$",
             r"$\psi^{* } \psi = 1$",
             r"$\psi_0^∗ \psi_0 = 1$",
@@ -2006,7 +2030,23 @@ mod tests {
         }
 
         // Real syntax errors involving `^` or `*` must remain `Syntax`.
-        for bad in [r"$\omega_0^ = 1$", r"$2 * * 3 = 6$", r"$\omega_0^(*2) = 1$"] {
+        for bad in [
+            r"$\omega_0^ = 1$",
+            r"$2 * * 3 = 6$",
+            r"$\omega_0^(*2) = 1$",
+            r"$\psi_0^* = $",
+            r"$\psi_0^{*} = $",
+            r"$\psi^*_0 = $",
+            r"$ = \psi_0^*$",
+            r"$\psi_0^* + = 1$",
+            r"$(\psi_0^* = 1$",
+            r"$\psi_0^* = 1 = 2$",
+            r"$a \cdot ^* b = 1$",
+            r"$\psi_0^{**} = 1$",
+            r"$\psi^*_ = 1$",
+            r"$\psi_0^*_1 = 1$",
+            r"$2^*_0 = 1$",
+        ] {
             assert!(
                 matches!(
                     pruefe_kette(&[bad], None),
