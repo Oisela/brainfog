@@ -2377,4 +2377,26 @@ describe("Vorwissen-Zwischenschritt vor der Theorie-Vorbereitung (VW1983)", () =
     expect(erzeugt.args?.wunsch).toMatchObject({ blatt: "D-SKRIPT", erzeugen: true });
     expect("pruefung" in (erzeugt.args?.wunsch as Record<string, unknown>)).toBe(false);
   });
+
+  it("does not close on backdrop mousedown, keeping inputs intact until closed via Abbrechen or × (#2581)", async () => {
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D5", pfad: "T3/Übungsblatt 5.pdf", gewaehlt: true }],
+    });
+
+    lektionFenster.oeffne({ datei: "D5", uebung: true });
+    await act(async () => root.render(<StartFenster />));
+    const aufgabenFeld = document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')!;
+    await tippe(aufgabenFeld, "2, 4");
+
+    const schleier = document.querySelector<HTMLElement>('[data-testid="dialog-schleier"]')!;
+    await act(async () => {
+      schleier.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    expect(lektionFenster.zustand()).not.toBeNull();
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Nummern der Aufgaben"]')?.value).toBe("2, 4");
+
+    await klick("×");
+    expect(lektionFenster.zustand()).toBeNull();
+  });
 });

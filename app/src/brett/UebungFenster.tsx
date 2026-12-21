@@ -434,7 +434,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
     <>
       {/* Outside the window so minimizing never stops live probing of theory tiles (UE3 / #1807). */}
       {lauf?.art === "liest" && <ProbeLaeufer />}
-      <Dialog className="lektion-fenster" label="Übung starten" groesseMerken="uebung" onSchliessen={ablegen} versteckt={klein} portal>
+      <Dialog className="lektion-fenster" label="Übung starten" groesseMerken="uebung" onSchliessen={ablegen} schliessenBeiSchleier={false} versteckt={klein} portal>
       <header className="lektion-kopf">
         <h2>Übung starten</h2>
         <div className="auswahl uebung-modus" role="group" aria-label="Art der Übung">

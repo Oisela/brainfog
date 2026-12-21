@@ -336,7 +336,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
 
   // Closing unmounts the window; its cleanup above aborts and goes back.
   const zu = () => lektionFenster.schliesse(schluessel);
-  // The cross, Esc and a click beside the window: while a preparation runs, is ready or failed
+  // The cross and Esc: while a preparation runs, is ready or failed
   // they only put the window away, he gets it back from the header; "Abbrechen" stops it.
   const ablegen = () => {
     if (!lauf && !fehler) return zu();
@@ -955,6 +955,7 @@ export function LektionFenster({ wo, schluessel }: { wo: LektionWo; schluessel?:
       label="Lektion erstellen"
       groesseMerken="lektion"
       onSchliessen={ablegen}
+      schliessenBeiSchleier={false}
       versteckt={klein}
       portal
     >
