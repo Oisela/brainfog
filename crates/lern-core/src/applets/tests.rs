@@ -469,3 +469,35 @@ fn a_timer_loop_is_a_warning() {
     let b = pruefe_applet_code(ok);
     assert!(b.is_empty(), "{b:?}");
 }
+
+#[test]
+fn ladefehler_rejects_oversized_applet_js() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("meta.json"),
+        r#"{"titel":"Gross","version":1,"knoten":[]}"#,
+    )
+    .unwrap();
+    let gross = vec![b' '; crate::bruecke::MAX_CODE + 1];
+    std::fs::write(dir.path().join("applet.js"), gross).unwrap();
+    let fehler = ladefehler(dir.path()).expect("oversized applet.js must fail");
+    assert!(fehler.contains("größer"), "{fehler}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ladefehler_rejects_symlinked_applet_js() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let aussen = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("meta.json"),
+        r#"{"titel":"Link","version":1,"knoten":[]}"#,
+    )
+    .unwrap();
+    let ziel = aussen.path().join("geheim.js");
+    std::fs::write(&ziel, "Kit.start({ name: 'x', render() {} });").unwrap();
+    symlink(&ziel, dir.path().join("applet.js")).unwrap();
+    let fehler = ladefehler(dir.path()).expect("symlinked applet.js must fail");
+    assert!(fehler.contains("keine normale Datei"), "{fehler}");
+}

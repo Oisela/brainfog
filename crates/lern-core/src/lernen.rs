@@ -692,7 +692,7 @@ pub fn lektionen(vault: &Vault) -> Result<Vec<LektionKurz>> {
     let (liste, _warnungen) = objekte::list(vault, Typ::Lektion)?;
     let gelesen = zuruecksetzen::lesen(vault, "fortschritt", Sicht::Lernstand)?;
     let stand = fortschritt::stand(&gelesen.events, fortschritt::standard_abstand);
-    let sitzungen = log::read_shared(&vault.path("sitzungen"))?;
+    let sitzungen = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Lernstand)?;
     let zuletzt = zuletzt_bearbeitet(&sitzungen.events, &gelesen.events, &stand);
     let fertig = crate::heute::abgeschlossene(&sitzungen.events);
     let zurueck = crate::steuerung::zurueckgehaltene_lektionen(vault)?;

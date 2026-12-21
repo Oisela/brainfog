@@ -1174,3 +1174,46 @@ fn unsichere_voraussetzungen_hides_withheld_exam_lessons() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn lektionen_respects_learning_state_reset() {
+    let (_d, vault) = vault();
+    let sitzung_id = Id::new().to_string();
+    let t_start = "2026-11-20T10:00:00+01:00";
+    let t_ende = "2026-11-20T10:20:00+01:00";
+    for ev in [
+        serde_json::json!({
+            "art": "start",
+            "modus": "lern",
+            "sitzung": sitzung_id,
+            "lektion": LEKTION,
+            "t": t_start
+        }),
+        serde_json::json!({
+            "art": "ende",
+            "grund": "fertig",
+            "sitzung": sitzung_id,
+            "lektion": LEKTION,
+            "t": t_ende
+        }),
+    ] {
+        let serde_json::Value::Object(map) = ev else {
+            unreachable!()
+        };
+        crate::log::append(&vault.path("sitzungen"), "pc", map).unwrap();
+    }
+
+    let vorher = beispiel_lektion(&vault);
+    assert!(vorher.begonnen);
+    assert!(vorher.abgeschlossen);
+    assert!(vorher.zuletzt.is_some());
+
+    let t_reset = chrono::DateTime::parse_from_rfc3339("2026-11-21T12:00:00+01:00").unwrap();
+    crate::zuruecksetzen::zuruecksetzen(&vault, &crate::zuruecksetzen::Auswahl::default(), t_reset)
+        .unwrap();
+
+    let nachher = beispiel_lektion(&vault);
+    assert!(!nachher.begonnen);
+    assert!(!nachher.abgeschlossen);
+    assert!(nachher.zuletzt.is_none());
+}

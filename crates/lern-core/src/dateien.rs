@@ -2715,10 +2715,15 @@ pub fn verweis_ziel(v: &Vault, vault: Id, von: Id, ziel: &str) -> Result<Option<
 /// The Markdown files of the Datei-Vault whose links lead to `datei`; links in code do not count.
 /// Reads each one: there is no index of plain files.
 pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
+    use std::io::Read;
     let alle = dateien(v, vault)?;
     let Ok(root) = wurzel(v, vault) else {
         return Ok(Vec::new());
     };
+    let Ok(root_echt) = std::fs::canonicalize(&root) else {
+        return Ok(Vec::new());
+    };
+    let max = crate::lesen::MAX_BYTES;
     let namen = nach_link_name(&alle);
     Ok(alle
         .iter()
@@ -2727,15 +2732,30 @@ pub fn rueckverweise(v: &Vault, vault: Id, datei: Id) -> Result<Vec<Datei>> {
             let hier = ordner_teil(&d.pfad);
             // A file that cannot be read now links nowhere; the others still show.
             let pfad = pfad_unter(&root, &d.pfad);
-            pfad.is_file()
-                && std::fs::read(&pfad)
-                    .ok()
-                    .and_then(|b| String::from_utf8(b).ok())
-                    .is_some_and(|t| {
-                        crate::notizen::link_stellen(&t)
-                            .into_iter()
-                            .any(|r| ziel_in(&namen, hier, &t[r]) == Some(datei))
-                    })
+            let Ok(meta) = std::fs::symlink_metadata(&pfad) else {
+                return false;
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > max {
+                return false;
+            }
+            let Ok(pfad_echt) = std::fs::canonicalize(&pfad) else {
+                return false;
+            };
+            if !pfad_echt.starts_with(&root_echt) {
+                return false;
+            }
+            let Ok(handle) = std::fs::File::open(&pfad_echt) else {
+                return false;
+            };
+            let mut bytes = Vec::new();
+            if handle.take(max + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > max {
+                return false;
+            }
+            String::from_utf8(bytes).ok().is_some_and(|t| {
+                crate::notizen::link_stellen(&t)
+                    .into_iter()
+                    .any(|r| ziel_in(&namen, hier, &t[r]) == Some(datei))
+            })
         })
         .cloned()
         .collect())
@@ -5367,5 +5387,51 @@ ExecStart=/usr/bin/rclone bisync \\
         assert_eq!(nachher["T3/Pass1Exakt.pdf"].kennung, k_pass1);
         assert!(nachher.contains_key("T3/Pass1Anders.pdf"));
         assert_ne!(nachher["T3/Pass1Anders.pdf"].kennung, k_pass1);
+    }
+
+    #[test]
+    fn rueckverweise_skips_oversized_markdown_files() {
+        let (_d, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        datei(drive.path(), "Ziel.md", "# Ziel\n");
+        datei(drive.path(), "Klein.md", "Siehe [[Ziel]]\n");
+        let mut gross = "Siehe [[Ziel]]\n".to_string();
+        gross.push_str(&"a".repeat(crate::lesen::MAX_BYTES as usize));
+        datei(drive.path(), "Gross.md", &gross);
+
+        let vid = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, vid).unwrap();
+        let alle = nach_pfad(&v, vid);
+        let treffer = rueckverweise(&v, vid, alle["Ziel.md"].kennung).unwrap();
+        let pfade: Vec<&str> = treffer.iter().map(|d| d.pfad.as_str()).collect();
+        assert_eq!(pfade, vec!["Klein.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rueckverweise_ignores_symlinks_escaping_the_vault() {
+        use std::os::unix::fs::symlink;
+        let (_d, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let aussen = tempfile::tempdir().unwrap();
+        datei(drive.path(), "Ziel.md", "# Ziel\n");
+        datei(drive.path(), "Normal.md", "Siehe [[Ziel]]\n");
+        datei(drive.path(), "Getauscht.md", "Erst normal\n");
+        datei(aussen.path(), "geheim.md", "Siehe [[Ziel]]\n");
+
+        let vid = einrichten(&v, drive.path()).unwrap().id;
+        einlesen(&v, vid).unwrap();
+        // Replace a tracked regular file with a symlink pointing outside the Datei-Vault.
+        std::fs::remove_file(drive.path().join("Getauscht.md")).unwrap();
+        symlink(
+            aussen.path().join("geheim.md"),
+            drive.path().join("Getauscht.md"),
+        )
+        .unwrap();
+
+        let alle = nach_pfad(&v, vid);
+        let treffer = rueckverweise(&v, vid, alle["Ziel.md"].kennung).unwrap();
+        let pfade: Vec<&str> = treffer.iter().map(|d| d.pfad.as_str()).collect();
+        assert_eq!(pfade, vec!["Normal.md"]);
     }
 }

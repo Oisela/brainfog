@@ -802,12 +802,12 @@ fn ziel_text(vault: &Vault, ziel: &Ziel, text: Option<&str>) -> Result<(String, 
         Ziel::Notiz(notiz) => notiz_text(vault, *notiz),
         Ziel::Datei(pfad) => {
             let norm = pfad_normieren(pfad)?;
-            let roh = std::fs::read_to_string(vault.path(&norm)).map_err(|_| {
+            let gelesen = crate::lesen::read(vault, &norm).map_err(|_| {
                 Error::Rejected(format!(
                     "Text für Datei {norm} nicht verfügbar; bitte Editor-Text mitgeben."
                 ))
             })?;
-            let t = roh.replace("\r\n", "\n");
+            let t = gelesen.inhalt.replace("\r\n", "\n");
             let stand = stand_von(&t);
             Ok((t, stand))
         }
