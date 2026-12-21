@@ -100,3 +100,61 @@ test("runs as a script from any working directory", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("\\gdef in one formula does not leak into the next", () => {
+  const findings = checkText(`${kopf}$\\gdef\\leaked{42}\\leaked$ und $\\leaked$\n`);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].level, "Fehler");
+  assert.match(findings[0].message, /\\leaked/);
+});
+
+test("multi-backtick inline code and unclosed backticks are handled safely", () => {
+  const text = [
+    kopf,
+    "Inline ``$\\nope$`` und ``` `$\\nope$` ``` werden übersprungen.",
+    "Offenes `Backtick hindert $\\kaputt$ nicht.",
+  ].join("\n");
+  const findings = checkText(text);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].line, 6);
+  assert.match(findings[0].message, /\\kaputt/);
+});
+
+test("tilde code fences (3 and 4 tildes) skip formulas and keep line numbers", () => {
+  const text = [
+    kopf,
+    "~~~python",
+    "$\\nope$",
+    "~~~",
+    "~~~~md",
+    "~~~",
+    "$\\nope$",
+    "~~~~",
+    "$\\danach$",
+  ].join("\n");
+  const findings = checkText(text);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].line, 12);
+  assert.match(findings[0].message, /\\danach/);
+});
+
+test("unclosed display math $$ is reported at its opening line", () => {
+  const findings = checkText(`${kopf}Text\n$$\na + b\n`);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].line, 5);
+  assert.equal(findings[0].level, "Fehler");
+  assert.match(findings[0].message, /nicht geschlossenes \$\$/);
+});
+
+test("CLI returns exit 2 on missing arguments or nonexistent path", () => {
+  const script = fileURLToPath(new URL("./pruefe-katex.mjs", import.meta.url));
+  const noArgs = spawnSync(process.execPath, [script], { encoding: "utf8" });
+  assert.equal(noArgs.status, 2);
+  assert.match(noArgs.stderr, /Aufruf:/);
+
+  const missing = spawnSync(process.execPath, [script, "/tmp/gibt-es-nicht-katex-99999.md"], {
+    encoding: "utf8",
+  });
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /gibt es nicht/);
+});

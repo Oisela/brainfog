@@ -930,4 +930,112 @@ mod tests {
             .expect("redirect to private IP must be blocked");
         assert!(err.contains("blockiert"), "{err}");
     }
+
+    #[test]
+    fn id_von_and_missing_vault_or_board_paths_are_rejected() {
+        let valid = lern_core::Id::new();
+        assert_eq!(id_von(&valid.to_string()).unwrap(), valid);
+        assert!(id_von("keine-id").unwrap_err().contains("ist keine ID."));
+        assert!(id_von("").is_err());
+
+        let state = AppState::default();
+        assert_eq!(lesen_von(&state, "x").unwrap_err(), crate::NO_VAULT);
+        assert_eq!(
+            anlegen_von(&state, "Titel", None, None, None).unwrap_err(),
+            crate::NO_VAULT
+        );
+        assert_eq!(
+            dateien_von(&state, None, None, None).unwrap_err(),
+            crate::NO_VAULT
+        );
+        assert_eq!(verlauf_von(&state, "x").unwrap_err(), crate::NO_VAULT);
+        assert_eq!(
+            ueberarbeitung_von(&state, "nicht-leer").unwrap_err(),
+            crate::NO_VAULT
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        Vault::init(dir.path()).unwrap().set_device("pc").unwrap();
+        open_vault(&state, dir.path()).unwrap();
+        assert!(lesen_von(&state, "unbekanntes-brett").is_err());
+    }
+
+    #[tokio::test]
+    async fn web_kachel_laden_rejects_bad_scheme_and_falls_back_on_private_final_url() {
+        let mut aufgerufen = false;
+        assert!(web_kachel_laden_mit("file:///etc/passwd", |_| {
+            aufgerufen = true;
+            async { unreachable!() }
+        })
+        .await
+        .is_err());
+        assert!(!aufgerufen);
+
+        let err = web_kachel_laden_mit("https://example.org/fehler", |_| async {
+            Err("Netzwerkfehler".into())
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err, "Netzwerkfehler");
+
+        // If the fetcher reports an unsafe final URL, the validated original URL is kept.
+        let seite = web_kachel_laden_mit("https://example.org/artikel", |_| async {
+            Ok(WebAbruf {
+                url: "http://127.0.0.1/intern".into(),
+                content_type: Some("text/html".into()),
+                bytes: b"<html><head><title>Test</title></head><body><p>Hallo</p></body></html>"
+                    .to_vec(),
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(seite.url, "https://example.org/artikel");
+    }
+
+    #[tokio::test]
+    async fn web_kachel_abrufen_enforces_http_status_and_max_bytes() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        fn starte_server(antwort: String) -> String {
+            let hoerer = TcpListener::bind("127.0.0.1:0").unwrap();
+            let adresse = hoerer.local_addr().unwrap();
+            std::thread::spawn(move || {
+                if let Ok((mut leitung, _)) = hoerer.accept() {
+                    let mut buf = [0u8; 1024];
+                    let _ = leitung.read(&mut buf);
+                    let _ = leitung.write_all(antwort.as_bytes());
+                }
+            });
+            format!("http://{adresse}/")
+        }
+
+        // Non-2xx status code fails with status number.
+        let url_404 = starte_server(
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+        );
+        let err = web_kachel_abrufen(&url_404, 1024, true)
+            .await
+            .err()
+            .unwrap();
+        assert!(err.contains("Status 404"), "{err}");
+
+        // Declared Content-Length above max_bytes is rejected immediately.
+        let url_cl = starte_server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n".into(),
+        );
+        let err = web_kachel_abrufen(&url_cl, 100, true).await.err().unwrap();
+        assert!(err.contains("zu groß"), "{err}");
+
+        // Streamed body without Content-Length above max_bytes is also rejected.
+        let body = "x".repeat(200);
+        let url_stream = starte_server(format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}"
+        ));
+        let err = web_kachel_abrufen(&url_stream, 100, true)
+            .await
+            .err()
+            .unwrap();
+        assert!(err.contains("zu groß"), "{err}");
+    }
 }

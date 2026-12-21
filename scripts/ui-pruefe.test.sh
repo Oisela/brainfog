@@ -113,5 +113,70 @@ if ! "$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Selbsttest ui-pruefe.sh erfolgreich (Hex-Farben, Kommentare und position:fixed-Ausnahmen geprüft)."
+# 8. Fall: Alle übrigen CSS-Regeln (rgb/rgba multi, abstaende_px, schriftgroessen_px, z_index, outline_none, transition_all)
+rm -rf "$CSS_DIR"/*
+cat <<'EOF' > "$GRENZEN"
+farben_hex=0
+farben_rgb=0
+abstaende_px=0
+schriftgroessen_px=0
+z_index=0
+outline_none=0
+transition_all=0
+position_fixed=0
+EOF
+
+cat <<'EOF' > "$CSS_DIR/regeln.css"
+.r {
+  background: linear-gradient(rgb(1, 2, 3), rgba(0, 0, 0, 0.5));
+  padding-inline: 12.5px;
+  font-size: 14px;
+  z-index: 10;
+  outline: none;
+  transition: all 0.2s;
+}
+EOF
+if AUSGABE=$("$SKRIPT" --grenzen "$GRENZEN" "$CSS_DIR" 2>&1); then
+  echo "FEHLER: ui-pruefe.sh hätte bei 6 überschrittenen Regeln fehlschlagen müssen." >&2
+  exit 1
+fi
+for schluessel in farben_rgb abstaende_px schriftgroessen_px z_index outline_none transition_all; do
+  if ! grep -q "Grenze überschritten für $schluessel" <<< "$AUSGABE"; then
+    echo "FEHLER: ui-pruefe.sh hat Überschreitung für $schluessel nicht gemeldet." >&2
+    exit 1
+  fi
+done
+
+# Exakte Grenzen (farben_rgb=2 wegen multi-Zählung in einer Zeile) -> erfolgreich
+cat <<'EOF' > "$GRENZEN"
+farben_hex=0
+farben_rgb=2
+abstaende_px=1
+schriftgroessen_px=1
+z_index=1
+outline_none=1
+transition_all=1
+position_fixed=0
+EOF
+if ! "$SKRIPT" --grenzen "$GRENZEN" "$CSS_DIR" >/dev/null 2>&1; then
+  echo "FEHLER: ui-pruefe.sh hätte mit exakten Grenzen erfolgreich sein müssen." >&2
+  exit 1
+fi
+
+# 9. Fall: tokens.css wird beim Verzeichnis-Scan ausgeschlossen
+cat <<'EOF' > "$CSS_DIR/tokens.css"
+:root { --rot: #ff0000; }
+EOF
+if ! "$SKRIPT" --grenzen="$GRENZEN" "$CSS_DIR" >/dev/null 2>&1; then
+  echo "FEHLER: tokens.css hätte beim Verzeichnis-Scan ignoriert werden müssen." >&2
+  exit 1
+fi
+
+# 10. Fall: Fehlende Grenzendatei -> Exit 1
+if "$SKRIPT" --grenzen="$TMP_DIR/fehlt.grenzen" "$CSS_DIR" >/dev/null 2>&1; then
+  echo "FEHLER: fehlende Grenzendatei hätte fehlschlagen müssen." >&2
+  exit 1
+fi
+
+echo "Selbsttest ui-pruefe.sh erfolgreich (alle CSS-Regeln, Kommentare, tokens.css und position:fixed-Ausnahmen geprüft)."
 exit 0
