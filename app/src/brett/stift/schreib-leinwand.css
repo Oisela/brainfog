@@ -23,12 +23,14 @@
 }
 
 .sb-werkzeugwahl,
+.sb-linienwahl,
 .sb-staerkewahl,
 .sb-radierwahl,
 .sb-rasterwahl {
   flex-wrap: wrap;
 }
 .sb-werkzeugwahl > button,
+.sb-linienwahl > button,
 .sb-staerkewahl > button,
 .sb-radierwahl > button,
 .sb-rasterwahl > button {

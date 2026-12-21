@@ -22,7 +22,13 @@ import {
   shouldIgnoreDrawingPointer,
   type StiftPunkt,
 } from "./eingabe";
-import { hitTestStrokes, radierePunkteAusStrich } from "./glaettung";
+import {
+  WINKEL_SNAP_GRAD,
+  glaetteStiftPunkt,
+  hitTestStrokes,
+  radierePunkteAusStrich,
+  rasteGeradeAufWinkel,
+} from "./glaettung";
 import {
   EXPORT_SKALA,
   SEITE_BREITE,
@@ -60,7 +66,7 @@ import {
   staerkeZuBreite,
   type StiftFarbPalette,
 } from "./werkzeug";
-import { STANDARD_VERLAUF_GRENZE, verlaufKuerzel } from "./verlauf";
+import { STANDARD_VERLAUF_GRENZE, stiftWerkzeugKuerzel, verlaufKuerzel } from "./verlauf";
 import { uebungLiveBlick } from "../../liveblick/uebungBruecke";
 import { tutorBrett } from "../seite";
 import "./schreib-leinwand.css";
@@ -155,6 +161,8 @@ export function SchreibLeinwand({
 }: SchreibLeinwandProps) {
   const [daten, setDaten] = useState<SchreibblattDaten>(() => ladeSchreibblatt(blattId));
   const [tempRadiererAktiv, setTempRadiererAktiv] = useState(false);
+  const [geradeModus, setGeradeModus] = useState(false);
+  const [winkelSnap, setWinkelSnap] = useState(true);
   const [groesse, setGroesse] = useState<{ b: number; h: number }>({ b: 400, h: 566 });
   const [exportFehler, setExportFehler] = useState<string | null>(null);
   const [verlaufStand, setVerlaufStand] = useState<{ undo: number; redo: number }>({ undo: 0, redo: 0 });
@@ -168,6 +176,10 @@ export function SchreibLeinwand({
   const werkzeugStand = useSyncExternalStore(abonniereStiftWerkzeug, leseStiftWerkzeug, leseStiftWerkzeug);
   const werkzeugRef = useRef(werkzeugStand);
   werkzeugRef.current = werkzeugStand;
+  const geradeModusRef = useRef(geradeModus);
+  geradeModusRef.current = geradeModus;
+  const winkelSnapRef = useRef(winkelSnap);
+  winkelSnapRef.current = winkelSnap;
   const tempRadiererRef = useRef(false);
   const setzeTempRadierer = useCallback((an: boolean) => {
     if (tempRadiererRef.current === an) return;
@@ -272,7 +284,7 @@ export function SchreibLeinwand({
   }, [blattId, loescheLiveTimer]);
 
   // Active stroke lives strictly in refs so pointermove causes zero React re-renders and zero base redraws.
-  const aktivStrichRef = useRef<{ zeiger: number; strich: SchreibStrich } | null>(null);
+  const aktivStrichRef = useRef<{ zeiger: number; strich: SchreibStrich; start: StiftPunkt } | null>(null);
   const radierZugRef = useRef<{
     zeiger: number;
     temporaer: boolean;
@@ -637,7 +649,8 @@ export function SchreibLeinwand({
       farbe: wz.farbe,
       basisBreite: staerkeZuBreite(wz.staerke, art),
     };
-    aktivStrichRef.current = { zeiger: e.pointerId, strich };
+    const start = punkte[0];
+    aktivStrichRef.current = { zeiger: e.pointerId, strich, start };
     const live = liveRef.current;
     if (live) {
       const { b, h } = groesseRef.current;
@@ -712,11 +725,24 @@ export function SchreibLeinwand({
       }
       const samples = extractWorldPoints(e.nativeEvent ?? e, inSeite);
       let geaendert = false;
-      for (const pt of samples) {
-        const vor = aktiv.strich.punkte.at(-1);
-        if (vor && Math.hypot(pt.x - vor.x, pt.y - vor.y) < 1) continue;
-        aktiv.strich.punkte.push(pt);
-        geaendert = true;
+      if (e.shiftKey || geradeModusRef.current) {
+        const rohEnde = samples.at(-1);
+        if (rohEnde) {
+          const gerastet = winkelSnapRef.current ? rasteGeradeAufWinkel(aktiv.start, rohEnde, WINKEL_SNAP_GRAD) : rohEnde;
+          const ziel: StiftPunkt = { x: gerastet.x, y: gerastet.y, pressure: aktiv.start.pressure };
+          const vor = aktiv.strich.punkte.at(-1);
+          if (aktiv.strich.punkte.length !== 2 || !vor || vor.x !== ziel.x || vor.y !== ziel.y) {
+            aktiv.strich.punkte = [aktiv.start, ziel];
+            geaendert = true;
+          }
+        }
+      } else {
+        for (const pt of samples) {
+          const vor = aktiv.strich.punkte.at(-1);
+          if (vor && Math.hypot(pt.x - vor.x, pt.y - vor.y) < 1) continue;
+          aktiv.strich.punkte.push(vor ? glaetteStiftPunkt(vor, pt) : pt);
+          geaendert = true;
+        }
       }
       if (geaendert && liveRef.current) {
         const { b, h } = groesseRef.current;
@@ -767,7 +793,15 @@ export function SchreibLeinwand({
       e.pointerType === "pen" && e.pressure === 0 && letzter
         ? letzter.pressure
         : extractWorldPoints(e.nativeEvent ?? e, inSeite).at(-1)?.pressure ?? 0.5;
-    if (!letzter || Math.hypot(ende[0] - letzter.x, ende[1] - letzter.y) >= 0.5) {
+    if (e.shiftKey || geradeModusRef.current) {
+      const rohEnde: StiftPunkt = { x: ende[0], y: ende[1], pressure: aktiv.start.pressure };
+      const gerastet = winkelSnapRef.current ? rasteGeradeAufWinkel(aktiv.start, rohEnde, WINKEL_SNAP_GRAD) : rohEnde;
+      const ziel: StiftPunkt = { x: gerastet.x, y: gerastet.y, pressure: aktiv.start.pressure };
+      aktiv.strich.punkte =
+        Math.hypot(ziel.x - aktiv.start.x, ziel.y - aktiv.start.y) >= 0.5
+          ? [aktiv.start, ziel]
+          : [aktiv.start];
+    } else if (!letzter || Math.hypot(ende[0] - letzter.x, ende[1] - letzter.y) >= 0.5) {
       aktiv.strich.punkte.push({ x: ende[0], y: ende[1], pressure: druck });
     }
     schliesseAktivStrichAb(aktiv.strich);
@@ -877,12 +911,24 @@ export function SchreibLeinwand({
   };
 
   const beimTaste = (e: KeyboardEvent<HTMLDivElement>) => {
-    const aktion = verlaufKuerzel(e);
-    if (!aktion) return;
+    const verlaufAktion = verlaufKuerzel(e);
+    if (verlaufAktion) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (verlaufAktion === "undo") rueckgaengig();
+      else wiederherstellen();
+      return;
+    }
+    const kuerzel = stiftWerkzeugKuerzel(e);
+    if (!kuerzel) return;
     e.preventDefault();
     e.stopPropagation();
-    if (aktion === "undo") rueckgaengig();
-    else wiederherstellen();
+    if (kuerzel === "gerade") {
+      setGeradeModus((an) => !an);
+      return;
+    }
+    setzeTempRadierer(false);
+    setzeStiftWerkzeug({ werkzeug: kuerzel });
   };
 
   const seitenZahl = daten.seiten.length;
@@ -903,7 +949,8 @@ export function SchreibLeinwand({
           <button
             type="button"
             aria-pressed={effektivesWerkzeug === "stift"}
-            title="Stift zum Schreiben"
+            aria-keyshortcuts="S"
+            title="Stift zum Schreiben (S)"
             onClick={() => {
               setzeTempRadierer(false);
               setzeStiftWerkzeug({ werkzeug: "stift" });
@@ -914,7 +961,8 @@ export function SchreibLeinwand({
           <button
             type="button"
             aria-pressed={effektivesWerkzeug === "marker"}
-            title="Halbtransparenter Textmarker"
+            aria-keyshortcuts="M"
+            title="Halbtransparenter Textmarker (M)"
             onClick={() => {
               setzeTempRadierer(false);
               setzeStiftWerkzeug({ werkzeug: "marker" });
@@ -925,13 +973,35 @@ export function SchreibLeinwand({
           <button
             type="button"
             aria-pressed={effektivesWerkzeug === "radierer"}
-            title="Radierer (auch per Stift-Taste)"
+            aria-keyshortcuts="R"
+            title="Radierer (R, auch per Stift-Taste)"
             onClick={() => {
               setzeTempRadierer(false);
               setzeStiftWerkzeug({ werkzeug: "radierer" });
             }}
           >
             Radierer
+          </button>
+        </div>
+        <div className="auswahl sb-linienwahl" role="group" aria-label="Linienhilfe">
+          <button
+            type="button"
+            data-testid="sb-gerade-toggle"
+            aria-pressed={geradeModus}
+            aria-keyshortcuts="L"
+            title="Gerade Linie ziehen (L oder Shift halten beim Ziehen)"
+            onClick={() => setGeradeModus((an) => !an)}
+          >
+            Gerade <kbd>L</kbd>
+          </button>
+          <button
+            type="button"
+            data-testid="sb-snap-toggle"
+            aria-pressed={winkelSnap}
+            title="Winkel in 15°-Schritten einrasten (für Achsen, Kräftepfeile, Strahlen)"
+            onClick={() => setWinkelSnap((an) => !an)}
+          >
+            {WINKEL_SNAP_GRAD}°
           </button>
         </div>
         <div
@@ -1055,6 +1125,7 @@ export function SchreibLeinwand({
         data-raster={daten.raster}
         data-seite={seiteNr}
         data-werkzeug={effektivesWerkzeug}
+        data-gerade={geradeModus ? "true" : undefined}
         data-temp-radierer={tempRadiererAktiv ? "true" : undefined}
         data-radier-modus={werkzeugStand.radierModus}
       >

@@ -25,10 +25,15 @@ export {
 } from "./eingabe";
 
 export {
+  STANDARD_GLAETTUNG_ALPHA,
+  WINKEL_SNAP_GRAD,
+  glaetteStiftPunkt,
+  glaetteStrichPunkte,
   hasVariablePressure,
   hitTestStrokes,
   pointToSegmentDistance,
   radierePunkteAusStrich,
+  rasteGeradeAufWinkel,
   segmentToSegmentDistance,
   smoothPressureSegments,
   smoothSvgPath,
@@ -94,7 +99,12 @@ export {
 
 export { LIVEBLICK_PAUSE_MS, SchreibLeinwand, type SchreibLeinwandProps } from "./SchreibLeinwand";
 
-export { STANDARD_VERLAUF_GRENZE, verlaufKuerzel } from "./verlauf";
+export {
+  STANDARD_VERLAUF_GRENZE,
+  stiftWerkzeugKuerzel,
+  verlaufKuerzel,
+  type StiftKuerzelAktion,
+} from "./verlauf";
 
 export {
   RADIER_MODI,
