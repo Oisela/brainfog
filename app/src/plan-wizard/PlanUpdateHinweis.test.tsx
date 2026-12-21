@@ -57,6 +57,7 @@ function fakeApi(start: PlanAenderungen = AENDERUNGEN) {
       log.push(`snooze:${tage}`);
       aktuell = { ...aktuell, hinweis: tage === null, gesnoozt: tage !== null, snooze_bis: tage === null ? null : "2026-12-27" };
     },
+    aufgabenSuchen: async () => [],
   };
   return { api, log };
 }

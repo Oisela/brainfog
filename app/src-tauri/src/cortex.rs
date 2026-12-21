@@ -12,11 +12,15 @@ use lern_core::verbindungen::Tutor;
 use lern_core::Error;
 use lern_core::Id;
 use lern_core::{
-    bearbeiten, cortex, heute, kapitel_graph, lehrhinweise, pause, quellenrang, sitzung_steckbrief,
-    skript_cache, themenbloecke, uebersicht,
+    aufgaben_cache, bearbeiten, cortex, heute, kapitel_graph, lehrhinweise, objekte, pause,
+    quellenrang, sitzung_steckbrief, skript_cache, themenbloecke, uebersicht, Vault,
 };
 use lern_ki_http::{
+    aufgaben_vorverarbeiten as ki_aufgaben_vorverarbeiten,
+    kapitel_graph_verfeinern as ki_kapitel_graph_verfeinern,
+    sitzung_steckbrief_erstellen as ki_sitzung_steckbrief_erstellen,
     skript_vorverarbeiten as ki_skript_vorverarbeiten, SKRIPT_VORVERARBEITUNG_MAX_TOKENS,
+    STECKBRIEF_MAX_TOKENS,
 };
 use serde::Serialize;
 use tauri::State;
@@ -406,6 +410,118 @@ pub async fn skript_notations_delta_setzen(
     )
 }
 
+/// Builds a fast, low-effort provider engine on `Tutor::Gefuehrt` for cheap preprocessing.
+pub(crate) async fn schneller_motor_aus(
+    daten: &std::path::Path,
+    tutor: &TutorState,
+    max_tokens: u32,
+) -> Result<verbindungen::Motor, String> {
+    let v = verbindungen::fuer_aus(daten, Tutor::Gefuehrt)?;
+    let modell = if v.modelle.schnell.trim().is_empty() {
+        v.modelle.normal.clone()
+    } else {
+        v.modelle.schnell.clone()
+    };
+    verbindungen::motor_fuer_daten(daten, tutor, &v, modell, "low", max_tokens, false).await
+}
+
+fn themen_fuer_fach(vault: &Vault, fach: &str) -> Vec<String> {
+    let fach = fach.trim();
+    objekte::list(vault, objekte::Typ::Thema)
+        .map(|(liste, _)| {
+            liste
+                .into_iter()
+                .filter(|o| o.doc.get_str("fach") == Some(fach))
+                .map(|o| o.titel().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Runs the cheap task-brief enrichment in the background after adding a sheet or open past exam.
+/// Silently skips when no tutor engine is available or the slot is busy (deterministic cache stays).
+pub(crate) fn starte_aufgaben_vorverarbeitung<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    vault: Vault,
+    quelle: String,
+    art: aufgaben_cache::QuellenArt,
+    fach: String,
+) {
+    if tauri::Manager::try_state::<TutorState>(app).is_none() {
+        return;
+    }
+    let Ok(daten) = crate::sicherung::daten_ordner(app) else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let tutor = tauri::Manager::state::<TutorState>(&app);
+        let Ok(_belegt) = tutor.panel.belege() else {
+            return;
+        };
+        let themen = themen_fuer_fach(&vault, &fach);
+        let auftrag = match aufgaben_cache::auftrag(&vault, &quelle, art, &themen) {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("aufgaben_vorverarbeitung: {e}");
+                return;
+            }
+        };
+        let motor =
+            match schneller_motor_aus(&daten, &tutor, SKRIPT_VORVERARBEITUNG_MAX_TOKENS).await {
+                Ok(m) => m,
+                Err(e) => {
+                    eprintln!("aufgaben_vorverarbeitung: {e}");
+                    return;
+                }
+            };
+        if let Err(e) = ki_aufgaben_vorverarbeiten(&motor, &vault, &auftrag).await {
+            eprintln!("aufgaben_vorverarbeitung: {e}");
+        }
+    });
+}
+
+/// Runs the cheap post-session brief call in the background for one Cortex folder.
+/// The deterministic local brief is written first; single-writer ordering rejects stale writes.
+pub(crate) fn starte_sitzung_steckbrief<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    vault: Vault,
+    cortex: String,
+    brett_id: String,
+    jetzt: DateTime<FixedOffset>,
+) {
+    if tauri::Manager::try_state::<TutorState>(app).is_none() {
+        return;
+    }
+    let Ok(daten) = crate::sicherung::daten_ordner(app) else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let tutor = tauri::Manager::state::<TutorState>(&app);
+        let Ok(_belegt) = tutor.panel.belege() else {
+            return;
+        };
+        let auftrag = match sitzung_steckbrief::auftrag(&vault, Some(&cortex), &brett_id, jetzt) {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("sitzung_steckbrief: {e}");
+                return;
+            }
+        };
+        let motor = match schneller_motor_aus(&daten, &tutor, STECKBRIEF_MAX_TOKENS).await {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("sitzung_steckbrief: {e}");
+                return;
+            }
+        };
+        if let Err(e) = ki_sitzung_steckbrief_erstellen(&motor, &vault, &auftrag).await {
+            eprintln!("sitzung_steckbrief: {e}");
+        }
+    });
+}
+
 /// Runs the one-shot cheap preprocessing call (notation delta, fallback TOC, formula register)
 /// and optionally syncs the resulting delta into the Cortex's `mathe_kontext`.
 #[tauri::command]
@@ -420,26 +536,17 @@ pub async fn skript_vorverarbeiten(
     let vault = aktueller_vault(&state)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let auftrag = skript_cache::auftrag(&vault, &quelle).map_err(|e| e.to_string())?;
-    let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
-    let modell = if v.modelle.schnell.trim().is_empty() {
-        v.modelle.normal.clone()
-    } else {
-        v.modelle.schnell.clone()
-    };
-    let motor = verbindungen::motor_fuer(
-        &app,
-        &tutor,
-        &v,
-        modell,
-        "low",
-        SKRIPT_VORVERARBEITUNG_MAX_TOKENS,
-        false,
-    )
-    .await?;
+    let daten = crate::sicherung::daten_ordner(&app)?;
+    let motor = schneller_motor_aus(&daten, &tutor, SKRIPT_VORVERARBEITUNG_MAX_TOKENS).await?;
     let res = ki_skript_vorverarbeiten(&motor, &vault, &auftrag)
         .await
         .map_err(|e| e.to_string())?;
     let _ = kapitel_graph::aus_skript_cache(&vault, &quelle);
+    if let Ok(g_auf) = kapitel_graph::auftrag(&vault, &quelle) {
+        if let Err(e) = ki_kapitel_graph_verfeinern(&motor, &vault, &g_auf).await {
+            eprintln!("kapitel_voraussetzungen: {e}");
+        }
+    }
     if !res.cache.notations_delta.is_empty() {
         if let (Some(dv), Some(ordner)) = (
             datei_vault

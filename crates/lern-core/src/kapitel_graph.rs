@@ -411,7 +411,7 @@ pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<Kap
 }
 
 /// Returns all direct and transitive prerequisite chapters for the matching node ID or title
-/// substring, ordered by reading order. Used by Phase 0 prerequisite checks and Landkarte.
+/// substring in BFS order (nearest direct predecessors first). Used by Phase 0 and Landkarte.
 pub fn vorbedingungen_fuer(graph: &KapitelGraph, thema_oder_kapitel: &str) -> Vec<KapitelKnoten> {
     let gesucht = thema_oder_kapitel.trim().to_lowercase();
     if gesucht.is_empty() {
@@ -432,20 +432,22 @@ pub fn vorbedingungen_fuer(graph: &KapitelGraph, thema_oder_kapitel: &str) -> Ve
             .push(k.von.as_str());
     }
     let mut gefunden = BTreeSet::new();
+    let mut reihenfolge = Vec::new();
     let mut queue = VecDeque::new();
     queue.push_back(ziel.id.as_str());
     while let Some(cur) = queue.pop_front() {
         for &prev in vorgaenger.get(cur).into_iter().flatten() {
             if prev != ziel.id.as_str() && gefunden.insert(prev) {
+                reihenfolge.push(prev);
                 queue.push_back(prev);
             }
         }
     }
-    graph
-        .knoten
-        .iter()
-        .filter(|k| gefunden.contains(k.id.as_str()))
-        .cloned()
+    let nach_id: BTreeMap<&str, &KapitelKnoten> =
+        graph.knoten.iter().map(|k| (k.id.as_str(), k)).collect();
+    reihenfolge
+        .into_iter()
+        .filter_map(|id| nach_id.get(id).copied().cloned())
         .collect()
 }
 

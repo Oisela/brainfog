@@ -62,8 +62,11 @@ pub async fn abschluss_entscheiden<R: tauri::Runtime>(
         let cortex = lern_core::bretter::fuer_tutor(&vault, &brett)
             .ok()
             .and_then(|k| k.cortex);
-        let _ =
-            lern_core::sitzung_steckbrief::erstelle_lokal(&vault, cortex.as_deref(), &brett, jetzt);
+        if let Some(cortex) = cortex.as_deref() {
+            let _ =
+                lern_core::sitzung_steckbrief::erstelle_lokal(&vault, Some(cortex), &brett, jetzt);
+            crate::cortex::starte_sitzung_steckbrief(&app, vault, cortex.to_string(), brett, jetzt);
+        }
         Ok(ids)
     })
     .await

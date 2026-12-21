@@ -6,6 +6,7 @@ import {
   behaltensratenSetzen,
   grenzeJeTagLesen,
   grenzeTagSetzen,
+  kapitelGraphLesen,
   quellenRang,
   quellenRangSetzen,
   skriptCacheLesen,
@@ -176,6 +177,7 @@ function SkriptCacheStand({ quelle, autoStartRef }: { quelle: string; autoStartR
   const deltaId = useId();
   const aktivRef = useRef(true);
   const [status, setStatus] = useState<SkriptVorverarbeitungStatus | null>(null);
+  const [graphKanten, setGraphKanten] = useState(0);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
   const [offen, setOffen] = useState(false);
@@ -201,6 +203,10 @@ function SkriptCacheStand({ quelle, autoStartRef }: { quelle: string; autoStartR
       const neu = await skriptCacheStatus(ziel);
       if (!istAktiv()) return;
       setStatus(neu);
+      kapitelGraphLesen(ziel).then(
+        (g) => istAktiv() && setGraphKanten(g?.kanten?.length ?? 0),
+        () => {},
+      );
       setMeldung({ text: "Skript-Cache aktualisiert.", fehler: false });
     } catch (e) {
       if (istAktiv()) setMeldung({ text: String(e), fehler: true });
@@ -212,6 +218,7 @@ function SkriptCacheStand({ quelle, autoStartRef }: { quelle: string; autoStartR
   useEffect(() => {
     let aktiv = true;
     setStatus(null);
+    setGraphKanten(0);
     setLadeFehler(null);
     setLaeuft(false);
     setOffen(false);
@@ -226,6 +233,10 @@ function SkriptCacheStand({ quelle, autoStartRef }: { quelle: string; autoStartR
         if (st.status === "aktuell") {
           const cache = await skriptCacheLesen(quelle);
           if (aktiv) setZeilenText((cache?.notations_delta ?? []).join("\n"));
+          kapitelGraphLesen(quelle).then(
+            (g) => aktiv && setGraphKanten(g?.kanten?.length ?? 0),
+            () => {},
+          );
         } else if (sollStarten) {
           await vorverarbeiten(quelle, () => aktiv);
         }
@@ -272,7 +283,7 @@ function SkriptCacheStand({ quelle, autoStartRef }: { quelle: string; autoStartR
               : !status
                 ? `Skript-Cache (${name}): wird geprüft …`
                 : status.status === "aktuell"
-                  ? `Skript-Cache aktuell (${status.toc_eintraege} Kap., ${status.formeln_anzahl} Formeln)`
+                  ? `Skript-Cache aktuell (${status.toc_eintraege} Kap., ${status.formeln_anzahl} Formeln${graphKanten > 0 ? `, ${graphKanten} Voraussetzungen` : ""})`
                   : status.status === "veraltet"
                     ? "Skript-Cache veraltet"
                     : "Skript-Cache fehlt"}

@@ -123,10 +123,30 @@ pub async fn altpruefung_import_vorschau(entwurf: ImportEntwurf) -> Result<Impor
 
 #[tauri::command]
 pub async fn altpruefung_import_speichern(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     entwurf: ImportEntwurf,
 ) -> Result<ImportErgebnis, String> {
-    import_speichern_von(&state, &entwurf)
+    let res = import_speichern_von(&state, &entwurf)?;
+    if !entwurf.aufgespart {
+        if let Some(pdf_pfad) = entwurf
+            .pdf_pfad
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Ok(vault) = aktueller_vault(&state) {
+                crate::cortex::starte_aufgaben_vorverarbeitung(
+                    &app,
+                    vault,
+                    pdf_pfad.to_string(),
+                    lern_core::aufgaben_cache::QuellenArt::Altpruefung,
+                    entwurf.fach.clone(),
+                );
+            }
+        }
+    }
+    Ok(res)
 }
 
 #[tauri::command]

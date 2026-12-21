@@ -1306,13 +1306,13 @@ fn frage_kontext_mit(
                 text.push('\n');
                 text.push_str(&skript);
             }
-        }
-        if let Some(brief) =
-            lern_core::sitzung_steckbrief::klartext_fuer_tutor(vault, cortex.as_deref())
-        {
-            text.push('\n');
-            text.push_str(&brief);
-            text.push('\n');
+            if let Some(brief) =
+                lern_core::sitzung_steckbrief::klartext_fuer_tutor(vault, Some(cortex))
+            {
+                text.push('\n');
+                text.push_str(&brief);
+                text.push('\n');
+            }
         }
         let heute = lern_core::heute::heute(vault, jetzt).ok();
         if let Some(satz) = heute.as_ref().and_then(|h| h.startfrage.as_ref()) {

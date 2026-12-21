@@ -83,7 +83,9 @@ fn creates_reads_plain_text_without_json_and_enforces_single_writer_order() {
 
     // Deterministic creation caps typical errors at 5 and emits plain text with zero JSON braces.
     let t1 = ts("2026-12-20T18:00:00+01:00");
-    let s1 = erstelle_lokal(&v, Some("Optik"), &brett_id, t1).unwrap();
+    let s1 = erstelle_lokal(&v, Some("Optik"), &brett_id, t1)
+        .unwrap()
+        .unwrap();
     assert_eq!(s1.staerken.len(), 2);
     assert_eq!(s1.fehler.len(), MAX_TYPISCHE_FEHLER);
     assert!(s1.klartext.lines().count() <= MAX_ZEILEN);
@@ -139,17 +141,22 @@ fn creates_reads_plain_text_without_json_and_enforces_single_writer_order() {
         s2.aktualisiert
     );
 
-    // Global scope fallback works when no Cortex is set.
-    let sg = erstelle_lokal(&v, None, &brett_id, t2).unwrap();
-    assert_eq!(sg.cortex, GLOBAL_KEY);
-    assert!(klartext_fuer_tutor(&v, None).is_some());
+    // Without a Cortex, nothing is written or read so briefs never leak between subjects.
+    assert!(erstelle_lokal(&v, None, &brett_id, t2).unwrap().is_none());
+    assert!(erstelle_lokal(&v, Some("  "), &brett_id, t2)
+        .unwrap()
+        .is_none());
+    assert!(lesen(&v, None).is_none());
+    assert!(klartext_fuer_tutor(&v, None).is_none());
+    assert!(auftrag(&v, None, &brett_id, t2).is_err());
+    assert_eq!(status(&v, None, None).status, CacheStatus::Fehlt);
 }
 
 #[test]
 fn corrupt_brief_returns_none_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     let v = Vault::init(&dir.path().join("v")).unwrap();
-    let p = cache_datei(&v, Some("Optik"));
+    let p = cache_datei(&v, "Optik");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(&p, b"kaputt").unwrap();
     assert!(lesen(&v, Some("Optik")).is_none());

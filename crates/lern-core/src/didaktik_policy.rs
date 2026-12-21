@@ -42,10 +42,10 @@ pub fn regie_anhaengen(system: &mut String, didaktik: Option<&DidaktikState>) {
 /// `kapitel_graph` for the Cortex's Prio-1 main script.
 pub fn profil_fuer_cortex(vault: &Vault, cortex: Option<&str>, thema: &str) -> LernProfil {
     let mut profil = LernProfil::default();
-    if let Some(brief) = crate::sitzung_steckbrief::lesen(vault, cortex) {
-        profil.letzte_fehler = brief.fehler;
-    }
     if let Some(ordner) = cortex.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(brief) = crate::sitzung_steckbrief::lesen(vault, Some(ordner)) {
+            profil.letzte_fehler = brief.fehler;
+        }
         let fach = bretter::protokoll::fach_des_cortex(vault, ordner)
             .ok()
             .flatten();
@@ -2202,7 +2202,13 @@ mod tests {
                 "notations_delta": [],
                 "toc": [
                     {"titel": "1 Vektoranalysis", "ebene": 1, "seite": 1},
-                    {"titel": "2 Elektrostatik", "ebene": 1, "seite": 5},
+                    {"titel": "2 Elektrostatik", "ebene": 1, "seite": 2},
+                    {"titel": "3 Magnetostatik", "ebene": 1, "seite": 3},
+                    {"titel": "4 Induktion", "ebene": 1, "seite": 4},
+                    {"titel": "5 Maxwell", "ebene": 1, "seite": 5},
+                    {"titel": "6 Wellen", "ebene": 1, "seite": 6},
+                    {"titel": "7 Wellenleiter", "ebene": 1, "seite": 7},
+                    {"titel": "8 Strahlung", "ebene": 1, "seite": 8},
                 ],
             }),
         )
@@ -2212,8 +2218,7 @@ mod tests {
             .unwrap();
 
         let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-21T10:00:00+01:00").unwrap();
-        let brett =
-            bretter::whiteboards::anlegen_frei(&vault, "Elektrostatik", None, jetzt).unwrap();
+        let brett = bretter::whiteboards::anlegen_frei(&vault, "Strahlung", None, jetzt).unwrap();
         bretter::whiteboards::einsortieren(&vault, &brett.id, "EDyn").unwrap();
         let s_auf =
             crate::sitzung_steckbrief::auftrag(&vault, Some("EDyn"), &brett.id, jetzt).unwrap();
@@ -2228,9 +2233,16 @@ mod tests {
         )
         .unwrap();
 
-        let d = zustand_fuer_brett(&vault, Some(&brett.id), "Elektrostatik", 0);
+        let d = zustand_fuer_brett(&vault, Some(&brett.id), "Strahlung", 0);
+        // Nearest direct predecessors (7, 6, 5, 4) come first, not the oldest chapters (1..4).
         assert!(
-            d.steckbrief.contains("Voraussetzungen: 1 Vektoranalysis"),
+            d.steckbrief
+                .contains("Voraussetzungen: 7 Wellenleiter, 6 Wellen, 5 Maxwell, 4 Induktion"),
+            "{}",
+            d.steckbrief
+        );
+        assert!(
+            !d.steckbrief.contains("1 Vektoranalysis"),
             "{}",
             d.steckbrief
         );

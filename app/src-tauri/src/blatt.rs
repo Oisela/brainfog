@@ -166,10 +166,23 @@ pub async fn blatt_neu(
 // async: reads the PDF.
 #[tauri::command]
 pub async fn blatt_aus_pdf(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     eingabe: BlattAusPdf,
 ) -> Result<BlattAusPdfErgebnis, String> {
-    aus_pdf_von(&state, &eingabe, Local::now().date_naive())
+    let res = aus_pdf_von(&state, &eingabe, Local::now().date_naive())?;
+    if !eingabe.trocken && res.id.is_some() {
+        if let Ok(vault) = aktueller_vault(&state) {
+            crate::cortex::starte_aufgaben_vorverarbeitung(
+                &app,
+                vault,
+                res.link.clone(),
+                lern_core::aufgaben_cache::QuellenArt::Uebungsblatt,
+                eingabe.fach.clone(),
+            );
+        }
+    }
+    Ok(res)
 }
 
 #[tauri::command]

@@ -254,3 +254,60 @@ fn corrupt_cache_file_reads_as_missing_instead_of_panicking() {
     assert_eq!(status(&v, quelle).unwrap().status, CacheStatus::Fehlt);
     assert!(lesen_aktuell(&v, quelle).unwrap().is_none());
 }
+
+#[test]
+fn numbered_substeps_do_not_become_tasks_when_aufgabe_headers_exist() {
+    let seiten = [
+        SeitenText {
+            seite: 1,
+            text: "Aufgabe 3: Linse (8 P.)\n1. Berechnen Sie die Brennweite.\nAufgabe 1: Hinweis auf früheres Blatt".into(),
+        },
+        SeitenText {
+            seite: 2,
+            text: "2. Skizzieren Sie den Strahlengang.\nAufgabe 3: Linse".into(),
+        },
+        SeitenText {
+            seite: 3,
+            text: "Aufgabe 4: Beugung (12 P.)\nBestimmen Sie das Minimum.".into(),
+        },
+    ];
+    let aufgaben = aufgaben_aus_text(&seiten, 3);
+    let nummern: Vec<&str> = aufgaben.iter().map(|a| a.nr.as_str()).collect();
+    assert_eq!(nummern, vec!["3", "4"]);
+    assert_eq!((aufgaben[0].seite, aufgaben[0].seite_bis), (1, Some(2)));
+    assert_eq!((aufgaben[1].seite, aufgaben[1].seite_bis), (3, Some(3)));
+
+    // Fallback to numbered lines works only without word headers and with >= 2 sequential items.
+    let liste = aufgaben_aus_text(
+        &[SeitenText {
+            seite: 1,
+            text: "1. Brechung\n2. Totalreflexion".into(),
+        }],
+        1,
+    );
+    assert_eq!(
+        liste.iter().map(|a| a.nr.as_str()).collect::<Vec<_>>(),
+        vec!["1", "2"]
+    );
+    let einzeln = aufgaben_aus_text(
+        &[SeitenText {
+            seite: 1,
+            text: "1. Einzige Zeile".into(),
+        }],
+        1,
+    );
+    assert!(einzeln.is_empty());
+
+    // Distinct parts under the same task number (2a, 2b) remain separate entries.
+    let teile = aufgaben_aus_text(
+        &[SeitenText {
+            seite: 1,
+            text: "Aufgabe 2a: Teil A\nAufgabe 2b: Teil B\nAufgabe 3: Weiter".into(),
+        }],
+        1,
+    );
+    assert_eq!(
+        teile.iter().map(|a| a.nr.as_str()).collect::<Vec<_>>(),
+        vec!["2a", "2b", "3"]
+    );
+}

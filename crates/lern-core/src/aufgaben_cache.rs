@@ -268,50 +268,61 @@ fn titel_aus_kopf(zeile: &str) -> Option<String> {
     sauber_einzeilig(ohne_punkte, MAX_TITEL_ZEICHEN)
 }
 
-fn aufgabe_kopf_in_zeile(zeile: &str) -> Option<String> {
+fn aufgabe_kopf_in_zeile(zeile: &str, kopf: fn(&str) -> aus_pdf::Kopf) -> Option<(u32, String)> {
     let t = zeile.trim();
     if t.is_empty() || t.contains("...") || t.contains(". . .") {
         return None;
     }
-    let (nr, teil) = aus_pdf::kopf_nummer(t).or_else(|| aus_pdf::listen_nummer(t))?;
-    Some(match teil {
+    let (nr, teil) = kopf(t)?;
+    let label = match teil {
         Some(c) => format!("{nr}{c}"),
         None => nr.to_string(),
-    })
+    };
+    Some((nr, label))
 }
 
-/// Deterministic extraction of task numbers, page spans, points, and math tool hints from text.
-pub fn aufgaben_aus_text(seiten: &[SeitenText], gesamt_seiten: u32) -> Vec<AufgabeSteckbrief> {
-    let mut roh: Vec<(AufgabeSteckbrief, String)> = Vec::new();
+fn sammle_aufgaben(
+    seiten: &[SeitenText],
+    kopf: fn(&str) -> aus_pdf::Kopf,
+) -> Vec<(u32, AufgabeSteckbrief, String)> {
+    let mut roh: Vec<(u32, AufgabeSteckbrief, String)> = Vec::new();
     for s in seiten {
         for zeile in s.text.lines() {
             let t = zeile.trim();
             if t.is_empty() {
                 continue;
             }
-            if let Some(nr) = aufgabe_kopf_in_zeile(t) {
-                if roh
-                    .last()
-                    .is_none_or(|(last, _)| norm_nr(&last.nr) != norm_nr(&nr))
-                {
-                    if roh.len() >= MAX_AUFGABEN {
-                        break;
+            if let Some((num, nr)) = aufgabe_kopf_in_zeile(t, kopf) {
+                let neu = match roh.last() {
+                    None => true,
+                    Some((last_num, last, _)) => {
+                        last_num.checked_add(1) == Some(num)
+                            || (num == *last_num && norm_nr(&last.nr) != norm_nr(&nr))
                     }
-                    let eintrag = AufgabeSteckbrief {
-                        nr,
-                        seite: s.seite.max(1),
-                        seite_bis: None,
-                        titel: titel_aus_kopf(t),
-                        punkte: punkte_aus_zeile(t),
-                        themen: Vec::new(),
-                        mentale_modelle: Vec::new(),
-                        mathe_werkzeuge: Vec::new(),
-                    };
-                    roh.push((eintrag, t.to_string()));
+                };
+                if neu {
+                    if roh.len() < MAX_AUFGABEN {
+                        let eintrag = AufgabeSteckbrief {
+                            nr,
+                            seite: s.seite.max(1),
+                            seite_bis: None,
+                            titel: titel_aus_kopf(t),
+                            punkte: punkte_aus_zeile(t),
+                            themen: Vec::new(),
+                            mentale_modelle: Vec::new(),
+                            mathe_werkzeuge: Vec::new(),
+                        };
+                        roh.push((num, eintrag, t.to_string()));
+                    }
+                    continue;
+                }
+                if roh.last().is_some_and(|(last_num, last, _)| {
+                    num == *last_num && norm_nr(&last.nr) == norm_nr(&nr)
+                }) {
                     continue;
                 }
             }
-            if let Some((last, text)) = roh.last_mut() {
+            if let Some((_, last, text)) = roh.last_mut() {
                 if last.punkte.is_none() {
                     last.punkte = punkte_aus_zeile(t);
                 }
@@ -320,19 +331,33 @@ pub fn aufgaben_aus_text(seiten: &[SeitenText], gesamt_seiten: u32) -> Vec<Aufga
             }
         }
     }
+    roh
+}
+
+/// Deterministic extraction of task numbers, page spans, points, and math tool hints from text.
+/// Picks the header recognizer once for the whole text (like `blatt::aus_pdf::nummern_im_text`):
+/// word headers (`Aufgabe n`) first, else sequential numbered lines (`n.`) with at least 2 tasks.
+pub fn aufgaben_aus_text(seiten: &[SeitenText], gesamt_seiten: u32) -> Vec<AufgabeSteckbrief> {
+    let mut roh = sammle_aufgaben(seiten, aus_pdf::kopf_nummer);
+    if roh.is_empty() {
+        roh = sammle_aufgaben(seiten, aus_pdf::listen_nummer);
+        if roh.len() < 2 {
+            return Vec::new();
+        }
+    }
     let mut out = Vec::with_capacity(roh.len());
     for i in 0..roh.len() {
         let bis = if i + 1 < roh.len() {
-            let naechste = roh[i + 1].0.seite;
-            if naechste > roh[i].0.seite {
+            let naechste = roh[i + 1].1.seite;
+            if naechste > roh[i].1.seite {
                 naechste.saturating_sub(1)
             } else {
-                roh[i].0.seite
+                roh[i].1.seite
             }
         } else {
-            gesamt_seiten.max(roh[i].0.seite)
+            gesamt_seiten.max(roh[i].1.seite)
         };
-        let (mut eintrag, text) = roh[i].clone();
+        let (_, mut eintrag, text) = roh[i].clone();
         eintrag.seite_bis = Some(bis.max(eintrag.seite));
         eintrag.mathe_werkzeuge = mathe_werkzeuge_aus_text(&text);
         out.push(eintrag);

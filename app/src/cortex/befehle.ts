@@ -4,7 +4,9 @@ import { invoke } from "@tauri-apps/api/core";
 // from lern-core via ts-rs (typen/), type-only imports.
 import type { Behaltensraten } from "../../../typen/Behaltensraten";
 import type { Bereit } from "../../../typen/Bereit";
+import type { KapitelGraph } from "../../../typen/KapitelGraph";
 import type { QuellenRang } from "../../../typen/QuellenRang";
+import type { SitzungSteckbrief } from "../../../typen/SitzungSteckbrief";
 import type { SkriptCache } from "../../../typen/SkriptCache";
 import type { SkriptVorverarbeitungStatus } from "../../../typen/SkriptVorverarbeitungStatus";
 import type { ThemaWichtigkeit } from "../../../typen/ThemaWichtigkeit";
@@ -13,7 +15,9 @@ import type { Wichtigkeit } from "../../../typen/Wichtigkeit";
 export type {
   Behaltensraten,
   Bereit,
+  KapitelGraph,
   QuellenRang,
+  SitzungSteckbrief,
   SkriptCache,
   SkriptVorverarbeitungStatus,
   ThemaWichtigkeit,
@@ -105,4 +109,12 @@ export function skriptVorverarbeiten(
     dateiVault,
     cortexOrdner,
   });
+}
+
+export function kapitelGraphLesen(quelle: string): Promise<KapitelGraph | null> {
+  return invoke<KapitelGraph | null>("kapitel_graph_lesen", { quelle });
+}
+
+export function sitzungSteckbriefLesen(cortexOrdner: string): Promise<SitzungSteckbrief | null> {
+  return invoke<SitzungSteckbrief | null>("sitzung_steckbrief_lesen", { cortexOrdner });
 }

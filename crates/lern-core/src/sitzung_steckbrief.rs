@@ -21,8 +21,6 @@ use crate::{pdftext, Vault};
 
 pub(crate) const ORDNER: &str = "sitzung-steckbrief";
 pub const SCHEMA: u32 = 1;
-/// Fallback key when a session is not tied to a specific Cortex folder.
-pub const GLOBAL_KEY: &str = "_global";
 pub const MAX_STAERKEN: usize = 4;
 pub const MAX_LUECKEN: usize = 4;
 /// Exact cap for the last typical errors carried over across sessions.
@@ -86,21 +84,19 @@ pub struct Auftrag {
     pub kontext: String,
 }
 
-fn scope_key(cortex: Option<&str>) -> String {
+fn scope_key(cortex: Option<&str>) -> Option<String> {
     cortex
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(GLOBAL_KEY)
-        .to_string()
+        .map(str::to_string)
 }
 
-fn cache_datei(vault: &Vault, cortex: Option<&str>) -> PathBuf {
-    let key = scope_key(cortex);
+fn cache_datei(vault: &Vault, key: &str) -> PathBuf {
     vault
         .root()
         .join(LOCAL_DIR)
         .join(ORDNER)
-        .join(format!("{}.json", pdftext::quelle_hash(&key)))
+        .join(format!("{}.json", pdftext::quelle_hash(key)))
 }
 
 fn abgelehnt(text: impl Into<String>) -> Error {
@@ -196,10 +192,10 @@ pub fn formatiere_klartext(
 }
 
 /// Reads the single cached post-session brief directly from `.lern/sitzung-steckbrief/` (O(1),
-/// zero log scans). Returns `None` when missing or corrupt.
+/// zero log scans). Returns `None` without a Cortex scope, or when missing or corrupt.
 pub fn lesen(vault: &Vault, cortex: Option<&str>) -> Option<SitzungSteckbrief> {
-    let key = scope_key(cortex);
-    let text = std::fs::read_to_string(cache_datei(vault, cortex)).ok()?;
+    let key = scope_key(cortex)?;
+    let text = std::fs::read_to_string(cache_datei(vault, &key)).ok()?;
     let s: SitzungSteckbrief = serde_json::from_str(&text).ok()?;
     (s.schema == SCHEMA && s.cortex == key).then_some(s)
 }
@@ -218,8 +214,16 @@ pub fn status(
     cortex: Option<&str>,
     erwarteter_stempel: Option<&str>,
 ) -> SteckbriefStatus {
-    let key = scope_key(cortex);
-    match lesen(vault, cortex) {
+    let Some(key) = scope_key(cortex) else {
+        return SteckbriefStatus {
+            cortex: String::new(),
+            status: CacheStatus::Fehlt,
+            stempel_cache: None,
+            aktualisiert: None,
+            zeilen: 0,
+        };
+    };
+    match lesen(vault, Some(&key)) {
         None => SteckbriefStatus {
             cortex: key,
             status: CacheStatus::Fehlt,
@@ -288,13 +292,13 @@ fn schreibe_single_writer(vault: &Vault, neu: NeuerSteckbrief<'_>) -> Result<Sit
         klartext,
     };
     let wert = serde_json::to_value(&brief)?;
-    write_json(&cache_datei(vault, Some(neu.cortex)), &wert)?;
+    write_json(&cache_datei(vault, neu.cortex), &wert)?;
     Ok(brief)
 }
 
 fn sammle_sitzungsfakten(
     vault: &Vault,
-    cortex: Option<&str>,
+    cortex: &str,
     brett_id: &str,
 ) -> (usize, Vec<String>, Vec<String>, Vec<String>) {
     let events = protokoll::lesen(vault, Some(brett_id)).unwrap_or_default();
@@ -355,7 +359,7 @@ fn sammle_sitzungsfakten(
     }
     // Keep newest errors first, then carry over previous brief entries if space remains.
     fehler.reverse();
-    if let Some(alt) = lesen(vault, cortex) {
+    if let Some(alt) = lesen(vault, Some(cortex)) {
         fehler.extend(alt.fehler);
     }
     (
@@ -367,17 +371,19 @@ fn sammle_sitzungsfakten(
 }
 
 /// Builds and saves the deterministic plain-text brief atomically (offline / fallback / instant
-/// post-session update without waiting for a paid call).
+/// post-session update without waiting for a paid call). Without a Cortex, nothing is written.
 pub fn erstelle_lokal(
     vault: &Vault,
     cortex: Option<&str>,
     brett_id: &str,
     jetzt: DateTime<FixedOffset>,
-) -> Result<SitzungSteckbrief> {
-    let key = scope_key(cortex);
+) -> Result<Option<SitzungSteckbrief>> {
+    let Some(key) = scope_key(cortex) else {
+        return Ok(None);
+    };
     let aktualisiert = jetzt.to_rfc3339_opts(SecondsFormat::Secs, false);
     let datum = jetzt.date_naive().format("%Y-%m-%d").to_string();
-    let (anzahl, staerken, luecken, fehler) = sammle_sitzungsfakten(vault, cortex, brett_id);
+    let (anzahl, staerken, luecken, fehler) = sammle_sitzungsfakten(vault, &key, brett_id);
     let stempel = format!("{brett_id}:{anzahl}:{aktualisiert}");
     schreibe_single_writer(
         vault,
@@ -392,6 +398,7 @@ pub fn erstelle_lokal(
             fehler,
         },
     )
+    .map(Some)
 }
 
 /// Prepares compact plain-text input for one cheap post-session summarization model call.
@@ -401,14 +408,15 @@ pub fn auftrag(
     brett_id: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> ki::Result<Auftrag> {
-    let key = scope_key(cortex);
+    let key = scope_key(cortex)
+        .ok_or_else(|| abgelehnt("Ohne Cortex wird kein Sitzungs-Steckbrief erstellt."))?;
     let aktualisiert = jetzt.to_rfc3339_opts(SecondsFormat::Secs, false);
     let datum = jetzt.date_naive().format("%Y-%m-%d").to_string();
-    let (anzahl, staerken, luecken, fehler) = sammle_sitzungsfakten(vault, cortex, brett_id);
+    let (anzahl, staerken, luecken, fehler) = sammle_sitzungsfakten(vault, &key, brett_id);
     let stempel = format!("{brett_id}:{anzahl}:{aktualisiert}");
 
     let mut kontext = format!("Sitzung vom {datum} (Scope: {key}).\n");
-    if let Some(alt) = lesen(vault, cortex) {
+    if let Some(alt) = lesen(vault, Some(&key)) {
         kontext.push_str("\nBisheriger Steckbrief:\n");
         kontext.push_str(&alt.klartext);
         kontext.push('\n');

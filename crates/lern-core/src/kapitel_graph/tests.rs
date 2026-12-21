@@ -202,3 +202,30 @@ fn pruefe_dag_detects_cycles() {
     ];
     assert!(pruefe_dag(&knoten, &kanten).is_err());
 }
+
+#[test]
+fn vorbedingungen_fuer_returns_nearest_predecessors_first() {
+    let toc: Vec<LektionKapitel> = (1..=8)
+        .map(|i| LektionKapitel {
+            titel: format!("{i} Kapitel {i}"),
+            ebene: 1,
+            von: i,
+            bis: i,
+        })
+        .collect();
+    let graph = ableiten("Skript.pdf", "1-1", &toc);
+    let pre = vorbedingungen_fuer(&graph, "Kapitel 8");
+    let titel: Vec<&str> = pre.iter().map(|k| k.titel.as_str()).collect();
+    assert_eq!(
+        titel,
+        vec![
+            "7 Kapitel 7",
+            "6 Kapitel 6",
+            "5 Kapitel 5",
+            "4 Kapitel 4",
+            "3 Kapitel 3",
+            "2 Kapitel 2",
+            "1 Kapitel 1",
+        ]
+    );
+}
