@@ -12,6 +12,7 @@ export interface SchreibStrich {
   id: string;
   punkte: StiftPunkt[];
   zeigerArt?: string;
+  art?: "stift" | "marker";
   farbe: string;
   basisBreite: number;
 }
@@ -75,6 +76,7 @@ function bereinigeStrich(roh: unknown): SchreibStrich | null {
     id: s.id,
     punkte,
     ...(typeof s.zeigerArt === "string" ? { zeigerArt: s.zeigerArt } : {}),
+    ...(s.art === "marker" ? { art: "marker" as const } : {}),
     farbe: typeof s.farbe === "string" && s.farbe.trim() ? s.farbe : STANDARD_TINTE,
     basisBreite: typeof s.basisBreite === "number" && Number.isFinite(s.basisBreite) && s.basisBreite > 0 ? s.basisBreite : 2,
   };

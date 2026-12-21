@@ -1,7 +1,8 @@
 import { pressureWidth } from "./eingabe";
 import { hasVariablePressure } from "./glaettung";
 import { RASTER_ABSTAND_PX, skaliereCanvasHiDpi, zeichneSeitenRaster, type SeitenRaster } from "./raster";
-import { STANDARD_TINTE, type SchreibSeite, type SchreibStrich, type SchreibblattDaten } from "./seiten";
+import { type SchreibSeite, type SchreibStrich, type SchreibblattDaten } from "./seiten";
+import { TEXTMARKER_DECKKRAFT, loeseStrichFarbe, type StiftFarbPalette } from "./werkzeug";
 
 /** Canonical logical A4 page coordinates (96 DPI A4: 210 × 297 mm), matching `loesungsblatt-pdf.tsx`. */
 export const SEITE_BREITE = 794;
@@ -22,6 +23,7 @@ export interface BasisEbeneOptionen {
   rasterFarbe?: string;
   punktFarbe?: string;
   tinteFarbe?: string;
+  farbPalette?: StiftFarbPalette;
   abstand?: number;
 }
 
@@ -38,88 +40,104 @@ export interface ExportOptionen {
 }
 
 /**
- * Draws one stroke onto a 2D canvas using C1-continuous midpoint quadratic Bézier smoothing and
- * variable stylus pressure width when present.
+ * Draws one stroke onto a 2D canvas using C1-continuous midpoint quadratic Bézier smoothing,
+ * variable stylus pressure width when present, and single-pass translucency for highlighter strokes.
  */
 export function zeichneStrichAufCanvas(
   ctx: CanvasRenderingContext2D,
-  strich: Pick<SchreibStrich, "punkte" | "zeigerArt" | "farbe" | "basisBreite">,
+  strich: Pick<SchreibStrich, "punkte" | "zeigerArt" | "farbe" | "basisBreite" | "art">,
   tinteFarbe = EXPORT_TINTE,
+  farbPalette?: StiftFarbPalette,
 ): void {
   const pts = strich.punkte;
   const n = pts.length;
   if (n === 0) return;
 
-  const farbe = !strich.farbe || strich.farbe === STANDARD_TINTE ? tinteFarbe : strich.farbe;
+  const istMarker = strich.art === "marker";
+  const farbe = loeseStrichFarbe(
+    strich.farbe,
+    strich.art,
+    farbPalette ?? { ink: tinteFarbe },
+    !farbPalette && tinteFarbe === EXPORT_TINTE,
+  );
+  if (istMarker) {
+    ctx.save();
+    ctx.globalAlpha = TEXTMARKER_DECKKRAFT;
+  }
   ctx.strokeStyle = farbe;
   ctx.fillStyle = farbe;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
-  if (n === 1) {
-    const w = pressureWidth(pts[0].pressure, strich.zeigerArt, strich.basisBreite);
-    ctx.beginPath();
-    ctx.arc(pts[0].x, pts[0].y, w / 2, 0, Math.PI * 2);
-    ctx.fill();
-    return;
-  }
-
-  if (hasVariablePressure(pts, strich.zeigerArt)) {
-    const seg = (w: number, draw: () => void) => {
-      ctx.lineWidth = w;
+  try {
+    if (n === 1) {
+      const w = istMarker ? strich.basisBreite : pressureWidth(pts[0].pressure, strich.zeigerArt, strich.basisBreite);
       ctx.beginPath();
-      draw();
-      ctx.stroke();
-    };
-    const w = (p: number) => pressureWidth(p, strich.zeigerArt, strich.basisBreite);
-    if (n === 2) {
+      ctx.arc(pts[0].x, pts[0].y, w / 2, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    // Highlighter draws in a single path so translucent round caps never overlap into dark joints.
+    if (!istMarker && hasVariablePressure(pts, strich.zeigerArt)) {
+      const seg = (w: number, draw: () => void) => {
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        draw();
+        ctx.stroke();
+      };
+      const w = (p: number) => pressureWidth(p, strich.zeigerArt, strich.basisBreite);
+      if (n === 2) {
+        seg(w((pts[0].pressure + pts[1].pressure) / 2), () => {
+          ctx.moveTo(pts[0].x, pts[0].y);
+          ctx.lineTo(pts[1].x, pts[1].y);
+        });
+        return;
+      }
+      let prevMx = (pts[0].x + pts[1].x) / 2;
+      let prevMy = (pts[0].y + pts[1].y) / 2;
       seg(w((pts[0].pressure + pts[1].pressure) / 2), () => {
         ctx.moveTo(pts[0].x, pts[0].y);
-        ctx.lineTo(pts[1].x, pts[1].y);
+        ctx.lineTo(prevMx, prevMy);
+      });
+      for (let i = 1; i < n - 1; i++) {
+        const mx = (pts[i].x + pts[i + 1].x) / 2;
+        const my = (pts[i].y + pts[i + 1].y) / 2;
+        seg(w(pts[i].pressure), () => {
+          ctx.moveTo(prevMx, prevMy);
+          ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+        });
+        prevMx = mx;
+        prevMy = my;
+      }
+      seg(w((pts[n - 2].pressure + pts[n - 1].pressure) / 2), () => {
+        ctx.moveTo(prevMx, prevMy);
+        ctx.lineTo(pts[n - 1].x, pts[n - 1].y);
       });
       return;
     }
-    let prevMx = (pts[0].x + pts[1].x) / 2;
-    let prevMy = (pts[0].y + pts[1].y) / 2;
-    seg(w((pts[0].pressure + pts[1].pressure) / 2), () => {
-      ctx.moveTo(pts[0].x, pts[0].y);
-      ctx.lineTo(prevMx, prevMy);
-    });
-    for (let i = 1; i < n - 1; i++) {
-      const mx = (pts[i].x + pts[i + 1].x) / 2;
-      const my = (pts[i].y + pts[i + 1].y) / 2;
-      seg(w(pts[i].pressure), () => {
-        ctx.moveTo(prevMx, prevMy);
-        ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
-      });
-      prevMx = mx;
-      prevMy = my;
-    }
-    seg(w((pts[n - 2].pressure + pts[n - 1].pressure) / 2), () => {
-      ctx.moveTo(prevMx, prevMy);
-      ctx.lineTo(pts[n - 1].x, pts[n - 1].y);
-    });
-    return;
-  }
 
-  // Uniform-width path: one single stroke call keeps hundreds of strokes fast.
-  ctx.lineWidth = strich.basisBreite;
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  if (n === 2) {
-    ctx.lineTo(pts[1].x, pts[1].y);
-  } else if (n === 3) {
-    ctx.quadraticCurveTo(pts[1].x, pts[1].y, pts[2].x, pts[2].y);
-  } else {
-    ctx.lineTo((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
-    for (let i = 1; i < n - 1; i++) {
-      const mx = (pts[i].x + pts[i + 1].x) / 2;
-      const my = (pts[i].y + pts[i + 1].y) / 2;
-      ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+    // Uniform-width path: one single stroke call keeps hundreds of strokes fast and marker alpha uniform.
+    ctx.lineWidth = strich.basisBreite;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    if (n === 2) {
+      ctx.lineTo(pts[1].x, pts[1].y);
+    } else if (n === 3) {
+      ctx.quadraticCurveTo(pts[1].x, pts[1].y, pts[2].x, pts[2].y);
+    } else {
+      ctx.lineTo((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+      for (let i = 1; i < n - 1; i++) {
+        const mx = (pts[i].x + pts[i + 1].x) / 2;
+        const my = (pts[i].y + pts[i + 1].y) / 2;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+      }
+      ctx.lineTo(pts[n - 1].x, pts[n - 1].y);
     }
-    ctx.lineTo(pts[n - 1].x, pts[n - 1].y);
+    ctx.stroke();
+  } finally {
+    if (istMarker) ctx.restore();
   }
-  ctx.stroke();
 }
 
 /**
@@ -147,7 +165,7 @@ export function zeichneBasisEbene(canvas: HTMLCanvasElement, opt: BasisEbeneOpti
     dpr: effDpr,
   });
   const tinte = opt.tinteFarbe ?? EXPORT_TINTE;
-  for (const s of opt.striche) zeichneStrichAufCanvas(ctx, s, tinte);
+  for (const s of opt.striche) zeichneStrichAufCanvas(ctx, s, tinte, opt.farbPalette);
   return skala;
 }
 
@@ -177,12 +195,13 @@ export function zeichneLiveEbene(
   dpr?: number,
   zoom = 1,
   tinteFarbe = EXPORT_TINTE,
+  farbPalette?: StiftFarbPalette,
 ): void {
   skaliereCanvasHiDpi(canvas, cssBreite, cssHoehe, dpr, zoom, SEITE_BREITE, SEITE_HOEHE);
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.clearRect(0, 0, SEITE_BREITE, SEITE_HOEHE);
-  if (aktivStrich) zeichneStrichAufCanvas(ctx, aktivStrich, tinteFarbe);
+  if (aktivStrich) zeichneStrichAufCanvas(ctx, aktivStrich, tinteFarbe, farbPalette);
 }
 
 /**

@@ -217,3 +217,66 @@ export function hitTestStrokes<T extends { id: string; punkte: readonly [number,
     strokeHitTest(eraserFrom, eraserTo, s.punkte, baseTolerance + ((s.breite ?? 0.2) * widthScale) / 2),
   );
 }
+
+/**
+ * Vector point-eraser: removes only the portion of `strich` touched by the eraser sweep
+ * (`eraserFrom` -> `eraserTo`) within `baseTolerance + basisBreite / 2` and splits the remaining
+ * stroke into intact fragments. Untouched strokes are returned by reference without copying.
+ */
+export function radierePunkteAusStrich<
+  T extends { id: string; punkte: readonly StiftPunkt[]; basisBreite: number },
+>(
+  strich: T,
+  eraserFrom: readonly [number, number],
+  eraserTo: readonly [number, number],
+  baseTolerance: number,
+  neueId: () => string,
+): { geaendert: boolean; teile: T[] } {
+  const n = strich.punkte.length;
+  if (n === 0) return { geaendert: false, teile: [] };
+  const radius = baseTolerance + strich.basisBreite / 2;
+  const paare: [number, number][] = strich.punkte.map((p) => [p.x, p.y]);
+  if (!strokeHitTest(eraserFrom, eraserTo, paare, radius)) {
+    return { geaendert: false, teile: [strich] };
+  }
+  if (n === 1) return { geaendert: true, teile: [] };
+
+  // Subdivide long segments on hit strokes so erasing across a 2-point line cuts a clean gap.
+  const schritt = Math.max(4, radius / 2);
+  const dicht: StiftPunkt[] = [strich.punkte[0]];
+  for (let i = 0; i < n - 1; i++) {
+    const a = strich.punkte[i];
+    const b = strich.punkte[i + 1];
+    const dist = Math.hypot(b.x - a.x, b.y - a.y);
+    const teileZahl = Math.max(1, Math.ceil(dist / schritt));
+    for (let k = 1; k <= teileZahl; k++) {
+      const t = k / teileZahl;
+      dicht.push({
+        x: Math.round((a.x + (b.x - a.x) * t) * 10) / 10,
+        y: Math.round((a.y + (b.y - a.y) * t) * 10) / 10,
+        pressure: a.pressure + (b.pressure - a.pressure) * t,
+      });
+    }
+  }
+
+  const runs: StiftPunkt[][] = [];
+  let aktuell: StiftPunkt[] = [];
+  let entfernt = 0;
+  for (const pt of dicht) {
+    const abstand = pointToSegmentDistance(pt.x, pt.y, eraserFrom[0], eraserFrom[1], eraserTo[0], eraserTo[1]);
+    if (abstand <= radius) {
+      entfernt += 1;
+      if (aktuell.length >= 2) runs.push(aktuell);
+      aktuell = [];
+    } else {
+      aktuell.push(pt);
+    }
+  }
+  if (aktuell.length >= 2) runs.push(aktuell);
+  if (entfernt === 0) return { geaendert: false, teile: [strich] };
+
+  return {
+    geaendert: true,
+    teile: runs.map((punkte) => ({ ...strich, id: neueId(), punkte })),
+  };
+}

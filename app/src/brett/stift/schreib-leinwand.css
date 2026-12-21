@@ -23,12 +23,72 @@
 }
 
 .sb-werkzeugwahl,
+.sb-staerkewahl,
+.sb-radierwahl,
 .sb-rasterwahl {
   flex-wrap: wrap;
 }
 .sb-werkzeugwahl > button,
+.sb-staerkewahl > button,
+.sb-radierwahl > button,
 .sb-rasterwahl > button {
   white-space: nowrap;
+}
+
+.sb-farbwahl {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.sb-farbe-knopf {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  min-width: var(--knopf-h-klein);
+  min-height: var(--knopf-h-klein);
+  padding: 0;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  cursor: pointer;
+}
+.sb-farbe-knopf:hover {
+  background: var(--faint);
+}
+.sb-farbe-knopf[aria-pressed="true"] {
+  border-width: 2px;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.sb-farbe-knopf:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sb-farbe-punkt {
+  width: var(--s3);
+  height: var(--s3);
+  border-radius: 50%;
+  border: 1px solid var(--rule-stark);
+  background: var(--ink);
+}
+.sb-farbe-knopf[data-farbe="ink"] .sb-farbe-punkt {
+  background: var(--ink);
+}
+.sb-farbwahl[data-marker="true"] .sb-farbe-knopf[data-farbe="ink"] .sb-farbe-punkt {
+  background: var(--pdf-marke);
+}
+.sb-farbe-knopf[data-farbe="blau"] .sb-farbe-punkt {
+  background: var(--x1);
+}
+.sb-farbe-knopf[data-farbe="rot"] .sb-farbe-punkt {
+  background: var(--bad);
+}
+.sb-farbe-knopf[data-farbe="gruen"] .sb-farbe-punkt {
+  background: var(--ok);
 }
 
 .sb-aktionen {
@@ -93,6 +153,9 @@
 .sb-canvas-live {
   cursor: crosshair;
   touch-action: none;
+}
+.sb-flaeche[data-werkzeug="radierer"] .sb-canvas-live {
+  cursor: cell;
 }
 
 .sb-seite-anzeige {

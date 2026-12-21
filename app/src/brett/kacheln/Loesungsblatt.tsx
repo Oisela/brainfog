@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
 import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
 import { usePdfAusschnitt } from "../AusschnittKarte";
@@ -21,7 +21,10 @@ import {
   flusheSchreibblaetterFuerBlatt,
   handballenStand,
   hatSchreibblattInhalt,
+  istImHandballenCooldown,
   ladeSchreibblatt,
+  meldeStiftEnde,
+  meldeStiftKontakt,
   nurStiftTooltip,
   setzeNurStift,
   type HandballenStand,
@@ -211,6 +214,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [schreibOffen, setSchreibOffen] = useState(false);
   const schreibAutoGeprueft = useRef<string | null>(null);
   const schreibFlushRef = useRef<(() => void) | null>(null);
+  const blattStiftKontaktRef = useRef(false);
   const stil = useLoesungStil();
   const handballen = useHandballen();
   const brett = useContext(BrettKontext)?.id ?? null;
@@ -254,6 +258,25 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     schreibAutoGeprueft.current = schreibBlattId;
     setSchreibOffen(hatSchreibblattInhalt(ladeSchreibblatt(schreibBlattId)));
   }, [schreibBlattId]);
+  useEffect(() => {
+    if (!schreibOffen) return;
+    const beende = (e?: globalThis.PointerEvent) => {
+      if (!blattStiftKontaktRef.current) return;
+      if (e && e.pointerType !== "pen") return;
+      blattStiftKontaktRef.current = false;
+      meldeStiftEnde();
+    };
+    const beimBlur = () => beende();
+    window.addEventListener("pointerup", beende);
+    window.addEventListener("pointercancel", beende);
+    window.addEventListener("blur", beimBlur);
+    return () => {
+      window.removeEventListener("pointerup", beende);
+      window.removeEventListener("pointercancel", beende);
+      window.removeEventListener("blur", beimBlur);
+      beende();
+    };
+  }, [schreibOffen]);
   const anzeige = blatt
     ? el.aufgabe
       ? { ...blatt, titel: el.titel ?? `Aufgabe ${el.aufgabe}`, abschnitte: abschnitteFuerAufgabe(blatt.abschnitte, el.aufgabe) }
@@ -415,6 +438,31 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       )
       .finally(() => setDeckt(false));
   };
+  const schuetzeVorHandballen = (e: PointerEvent<HTMLDivElement>) => {
+    if (!schreibOffen) return;
+    if (e.pointerType === "pen") {
+      if (e.type === "pointerup" || e.type === "pointercancel") {
+        blattStiftKontaktRef.current = false;
+        meldeStiftEnde();
+      } else if (e.type === "pointerdown" || (e.buttons ?? 0) !== 0) {
+        blattStiftKontaktRef.current = true;
+        meldeStiftKontakt();
+      } else if (blattStiftKontaktRef.current) {
+        blattStiftKontaktRef.current = false;
+        meldeStiftEnde();
+      }
+      return;
+    }
+    if (e.pointerType === "touch" && (handballenStand().nurStift || istImHandballenCooldown())) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  const beimBlattVerlassen = (e: PointerEvent<HTMLDivElement>) => {
+    if (!schreibOffen || e.pointerType !== "pen" || !blattStiftKontaktRef.current) return;
+    blattStiftKontaktRef.current = false;
+    meldeStiftEnde();
+  };
   return (
     <div
       ref={flaeche}
@@ -422,11 +470,17 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       data-id={el.id}
       data-aufgabe={el.aufgabe}
       data-loesung-stil={stil}
+      data-stift-aktiv={schreibOffen ? "true" : undefined}
       // The sheet grows with its lines (7. 12.), by whole A4 pages (16. 12.), never a cut.
       style={{ ...style, height: seite ? seite.hoehe * seite.zahl : "auto", minHeight: seite ? undefined : style.height, ["--a4-seite" as string]: seite ? `${seite.hoehe}px` : undefined }}
       data-seiten={seite?.zahl}
       role="group"
       aria-label={`Lösungsblatt: ${anzeige.titel}`}
+      onPointerDown={schuetzeVorHandballen}
+      onPointerMove={schuetzeVorHandballen}
+      onPointerUp={schuetzeVorHandballen}
+      onPointerCancel={schuetzeVorHandballen}
+      onPointerLeave={beimBlattVerlassen}
     >
       <div className="lb-kopf" onPointerDown={(e) => e.stopPropagation()}>
         <div className="auswahl lb-stilwahl" role="group" aria-label="Stil des Lösungsblatts">
