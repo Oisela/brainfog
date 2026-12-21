@@ -13,6 +13,7 @@ import { BrettKontext, Text } from "../karten";
 import { Steckplatz } from "../../design/steckplatz";
 import { lies, schreib } from "../../einstellungen/speicher";
 import { pdfLeiste } from "../pdf-leiste";
+import { abonniereHandballen, handballenStand, nurStiftTooltip, setzeNurStift, type HandballenStand } from "../stift/eingabe";
 import type { Bereich } from "../../../../typen/PdfBereich";
 import type { AusblendStufe } from "../../../../typen/AusblendStufe";
 
@@ -115,6 +116,9 @@ function abonniereLoesungStil(fn: () => void): () => void {
 const useLoesungStil = (): LoesungStil =>
   useSyncExternalStore(abonniereLoesungStil, leseLoesungStil, leseLoesungStil);
 
+const useHandballen = (): HandballenStand =>
+  useSyncExternalStore(abonniereHandballen, handballenStand, handballenStand);
+
 /**
  * The line the button names (LZ1): the first of the stage the core would uncover next (`stufe`,
  * of the part the exercise is at), else the first covered line of the sheet; `null` when all are open.
@@ -193,6 +197,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [deckt, setDeckt] = useState(false);
   const [stufe, setStufe] = useState<string[] | null>(null);
   const stil = useLoesungStil();
+  const handballen = useHandballen();
   const brett = useContext(BrettKontext)?.id ?? null;
 
   const uebernehme = (blatt: Loesungsblatt, erzwingen = false) =>
@@ -399,6 +404,15 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className="lb-nur-stift"
+          aria-pressed={handballen.nurStift}
+          title={nurStiftTooltip(handballen)}
+          onClick={() => setzeNurStift(!handballen.nurStift)}
+        >
+          Nur Stift
+        </button>
         <button
           type="button"
           className="lb-pdf"

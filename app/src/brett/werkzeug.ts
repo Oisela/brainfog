@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { neueId as neueZugId, protokolliere, type BrettEreignis } from "./api";
 import { EINHEIT, type Kiste } from "./geometrie";
 import type { PdfAbwurf } from "./pdf-leiste";
+import { STANDARD_VERLAUF_GRENZE } from "./stift/verlauf";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { BrettVerbindung } from "../../../typen/BrettVerbindung";
@@ -17,14 +18,31 @@ export type Werkzeug = "schieben" | "zeigen" | "stift" | "text" | "formel" | "ve
 /** The events that take one of his events back; `ersetzt` pairs old with new ID for all that comes back under a new one. */
 export type Gegenteil = { zurueck: BrettEreignis[]; ersetzt?: [string, string][] };
 
+interface ZugEintrag {
+  brett: string;
+  g: Gegenteil;
+  zug: string;
+  vorwaerts?: BrettEreignis[];
+}
+
+interface RedoEintrag {
+  brett: string;
+  vorwaerts: BrettEreignis[];
+  zurueck: BrettEreignis[];
+  ersetzt?: [string, string][];
+  bereitsVorwaerts?: BrettEreignis[];
+  bereitsErsetzt?: [string, string][];
+}
+
 let wahl: Werkzeug = "schieben";
-let stapel: { brett: string; g: Gegenteil; zug: string }[] = [];
+let stapel: ZugEintrag[] = [];
+let redoStapel: RedoEintrag[] = [];
 // When his own `wb_zug` / `wb_zug_zurueck` lines were written: the log growing for them is no news.
 let eigene: number[] = [];
 const EIGENE_FRIST_MS = 3000;
 // The boards whose saved moves are read already.
 const geladen = new Set<string>();
-// Serializes undo operations per board against concurrent Ctrl+Z calls.
+// Serializes undo/redo operations per board against concurrent Ctrl+Z / Ctrl+Y calls.
 const zurueckAktiv = new Set<string>();
 // Persisting is a help: a refused or missing log line leaves "Rückgängig" in memory only. Its mark
 // goes again then, or a real message within three seconds (a block of the tutor) would be swallowed (KB5).
@@ -56,6 +74,53 @@ const heute = (id: unknown) => {
   return i;
 };
 
+/** Allocates fresh IDs for re-laid elements/connections (IDs are never reused) and remaps references. */
+function frischeIds(
+  ereignisse: readonly BrettEreignis[],
+  extra?: ReadonlyMap<string, string>,
+): {
+  ereignisse: BrettEreignis[];
+  ersetzt: [string, string][];
+  jeEreignis: ([string, string] | null)[];
+  lokal: Map<string, string>;
+} {
+  const lokal = new Map<string, string>(extra);
+  const paare: [string, string][] = [];
+  const jeEreignis: ([string, string] | null)[] = ereignisse.map((e) => {
+    if (e.art === "brett_lege" && e.element && typeof e.element === "object" && "id" in e.element) {
+      const alt = String((e.element as { id: string }).id);
+      const neu = neueZugId();
+      lokal.set(alt, neu);
+      const paar: [string, string] = [alt, neu];
+      paare.push(paar);
+      return paar;
+    }
+    if (e.art === "brett_verbinde" && typeof e.id === "string") {
+      const alt = e.id;
+      const neu = neueZugId();
+      lokal.set(alt, neu);
+      const paar: [string, string] = [alt, neu];
+      paare.push(paar);
+      return paar;
+    }
+    return null;
+  });
+  const mappe = (id: unknown) => {
+    const s = String(id);
+    return lokal.get(s) ?? heute(s);
+  };
+  const neu = ereignisse.map((e) => {
+    if (e.art === "brett_lege" && e.element && typeof e.element === "object" && "id" in e.element) {
+      const el = e.element as Record<string, unknown> & { id: string };
+      return { ...e, element: { ...el, id: lokal.get(el.id) ?? el.id } };
+    }
+    const kopie: BrettEreignis = { ...e };
+    for (const k of ["id", "von", "nach"]) if (k in kopie) kopie[k] = mappe(kopie[k]);
+    return kopie;
+  });
+  return { ereignisse: neu, ersetzt: paare, jeEreignis, lokal };
+}
+
 export const werkzeug = {
   wahl: () => wahl,
   abonniere(l: () => void) {
@@ -64,7 +129,7 @@ export const werkzeug = {
       lauscher.delete(l);
     };
   },
-  /** Called after an undo step deleted an element (`brett_weg`), so optimistic tiles drop immediately. */
+  /** Called after an undo/redo step deleted an element (`brett_weg`), so optimistic tiles drop immediately. */
   abonniereWeg(l: (brett: string, id: string) => void) {
     wegLauscher.add(l);
     return () => {
@@ -75,13 +140,15 @@ export const werkzeug = {
     wahl = w;
     melde();
   },
-  /** Remembers how to take back what he just did on board `brett`. */
-  merke(brett: string, g: Gegenteil | null) {
+  /** Remembers how to take back (and redo) what he just did on board `brett`. */
+  merke(brett: string, g: Gegenteil | null, vorwaerts?: BrettEreignis[]) {
     if (!g) return;
     for (const [alt, neu] of g.ersetzt ?? []) if (alt !== neu) ersetzt.set(alt, neu);
     // The last hundred are enough; an older one would rarely still apply.
     const zug = neueZugId();
-    stapel = [...stapel, { brett, g, zug }].slice(-100);
+    stapel = [...stapel, { brett, g, zug, vorwaerts }].slice(-STANDARD_VERLAUF_GRENZE);
+    // A new action clears the redo branch for this board.
+    redoStapel = redoStapel.filter((r) => r.brett !== brett);
     melde();
     eigeneZeile({ art: "wb_zug", brett, zug, zurueck: g.zurueck, ...(g.ersetzt?.length ? { ersetzt: g.ersetzt } : {}) });
   },
@@ -94,6 +161,8 @@ export const werkzeug = {
   },
   /** How many things he can take back on this board. */
   tiefe: (brett: string) => stapel.filter((s) => s.brett === brett).length,
+  /** How many undone steps he can redo on this board. */
+  redoTiefe: (brett: string) => redoStapel.filter((s) => s.brett === brett).length,
   /** Takes back the last thing he did on this board, through `schreiben`. A refused event rejects. */
   async zurueck(brett: string, schreiben: (e: BrettEreignis) => Promise<unknown>) {
     if (zurueckAktiv.has(brett)) return;
@@ -114,6 +183,17 @@ export const werkzeug = {
       }
       const pos = stapel.indexOf(eintrag);
       if (pos >= 0) stapel.splice(pos, 1);
+      if (eintrag.vorwaerts?.length) {
+        redoStapel = [
+          ...redoStapel,
+          {
+            brett,
+            vorwaerts: eintrag.vorwaerts,
+            zurueck: eintrag.g.zurueck,
+            ...(eintrag.g.ersetzt?.length ? { ersetzt: eintrag.g.ersetzt } : {}),
+          },
+        ].slice(-STANDARD_VERLAUF_GRENZE);
+      }
       melde();
       eigeneZeile({ art: "wb_zug_zurueck", brett, zug: eintrag.zug });
     } catch (err) {
@@ -121,6 +201,85 @@ export const werkzeug = {
         const pos = stapel.indexOf(eintrag);
         if (pos >= 0) {
           stapel[pos] = { ...eintrag, g: { ...eintrag.g, zurueck: eintrag.g.zurueck.slice(erledigt) } };
+          melde();
+        }
+      }
+      throw err;
+    } finally {
+      zurueckAktiv.delete(brett);
+    }
+  },
+  /** Re-applies the last undone step on this board with fresh IDs for re-laid items. */
+  async vorwaerts(brett: string, schreiben: (e: BrettEreignis) => Promise<unknown>) {
+    if (zurueckAktiv.has(brett)) return;
+    const i = redoStapel.map((s) => s.brett).lastIndexOf(brett);
+    if (i < 0) return;
+    const eintrag = redoStapel[i];
+    zurueckAktiv.add(brett);
+    // Capture currently live IDs deleted by this redo before new mappings extend `ersetzt`.
+    const geloescht = (eintrag.ersetzt ?? []).map(([alt, neu]) => [heute(alt), neu] as const);
+    const { ereignisse: ausfuehren, jeEreignis, lokal } = frischeIds(eintrag.vorwaerts);
+    const geschriebenErsetzt: [string, string][] = [];
+    // Always append at the chain tip so intermediate IDs stay linked to the newest ID.
+    const ketteErsetzt = (alt: string, neu: string): [string, string] | null => {
+      const tip = heute(alt);
+      if (tip === neu) return null;
+      ersetzt.set(tip, neu);
+      return [tip, neu];
+    };
+    let erledigt = 0;
+    try {
+      for (let idx = 0; idx < ausfuehren.length; idx++) {
+        const jetzt = ausfuehren[idx];
+        await schreiben(jetzt);
+        const paar = jeEreignis[idx];
+        if (paar) {
+          const eintragPaar = ketteErsetzt(paar[0], paar[1]);
+          if (eintragPaar) geschriebenErsetzt.push(eintragPaar);
+        }
+        erledigt++;
+        if (jetzt.art === "brett_weg" && typeof jetzt.id === "string") {
+          for (const l of wegLauscher) l(brett, jetzt.id);
+        }
+      }
+      const pos = redoStapel.indexOf(eintrag);
+      if (pos >= 0) redoStapel.splice(pos, 1);
+      const { ereignisse: zurueckNeu, ersetzt: rueckErsetzt } = frischeIds(eintrag.zurueck, lokal);
+      const rueckMap = new Map(rueckErsetzt);
+      const alleMap = new Map<string, string>();
+      const merkePaar = (alt: string, neu: string) => {
+        if (alt !== neu) alleMap.set(alt, neu);
+      };
+      for (const [alt, neu] of eintrag.bereitsErsetzt ?? []) merkePaar(alt, neu);
+      for (const [alt, neu] of geschriebenErsetzt) merkePaar(alt, neu);
+      for (const [alt, neu] of rueckErsetzt) {
+        const eintragPaar = ketteErsetzt(alt, neu);
+        if (eintragPaar) merkePaar(eintragPaar[0], eintragPaar[1]);
+      }
+      for (const [gel, neu] of geloescht) {
+        const ziel = rueckMap.get(neu);
+        if (ziel) {
+          const eintragPaar = ketteErsetzt(gel, ziel);
+          if (eintragPaar) merkePaar(eintragPaar[0], eintragPaar[1]);
+        }
+      }
+      const alleErsetzt: [string, string][] = [...alleMap.entries()];
+      const zug = neueZugId();
+      const g: Gegenteil = { zurueck: zurueckNeu, ...(alleErsetzt.length ? { ersetzt: alleErsetzt } : {}) };
+      const volleVorwaerts = [...(eintrag.bereitsVorwaerts ?? []), ...ausfuehren];
+      stapel = [...stapel, { brett, g, zug, vorwaerts: volleVorwaerts }].slice(-STANDARD_VERLAUF_GRENZE);
+      melde();
+      eigeneZeile({ art: "wb_zug", brett, zug, zurueck: g.zurueck, ...(g.ersetzt?.length ? { ersetzt: g.ersetzt } : {}) });
+    } catch (err) {
+      if (erledigt > 0) {
+        const pos = redoStapel.indexOf(eintrag);
+        if (pos >= 0) {
+          redoStapel[pos] = {
+            ...eintrag,
+            vorwaerts: eintrag.vorwaerts.slice(erledigt),
+            bereitsVorwaerts: [...(eintrag.bereitsVorwaerts ?? []), ...ausfuehren.slice(0, erledigt)],
+            bereitsErsetzt: [...(eintrag.bereitsErsetzt ?? []), ...geschriebenErsetzt],
+          };
           melde();
         }
       }
@@ -139,7 +298,7 @@ export const werkzeug = {
       const neu = (alt ?? []).filter((z) => !da.has(z.zug));
       for (const z of neu) for (const [a, b] of z.ersetzt) if (a !== b) ersetzt.set(a, b);
       if (!neu.length) return;
-      stapel = [...neu.map((z) => ({ brett, zug: z.zug, g: { zurueck: z.zurueck, ersetzt: z.ersetzt } })), ...stapel].slice(-100);
+      stapel = [...neu.map((z) => ({ brett, zug: z.zug, g: { zurueck: z.zurueck, ersetzt: z.ersetzt } })), ...stapel].slice(-STANDARD_VERLAUF_GRENZE);
       melde();
     } catch {
       geladen.delete(brett);
@@ -148,6 +307,7 @@ export const werkzeug = {
   /** For tests only. */
   leere() {
     stapel = [];
+    redoStapel = [];
     eigene = [];
     geladen.clear();
     ersetzt.clear();
@@ -268,7 +428,7 @@ export interface StrichTon {
  * The stroke he drew through these world pixels, as one `strich` with `wer: ich`: points in tenths
  * of a unit, repeats dropped, thinned until it fits the limit. `null` without a point.
  */
-export function strich(welt: [number, number][], id: string, ton?: StrichTon): BrettEreignis | null {
+export function strich(welt: [number, number][], id: string, ton?: StrichTon, breite?: number): BrettEreignis | null {
   const zehntel = (n: number) => Math.round((n / EINHEIT) * 10) / 10;
   let punkte: [number, number][] = [];
   for (const [x, y] of welt) {
@@ -279,6 +439,10 @@ export function strich(welt: [number, number][], id: string, ton?: StrichTon): B
   if (!punkte.length) return null;
   // Every second point goes, the ends stay.
   while (punkte.length > MAX_PUNKTE) punkte = punkte.filter((_, i) => i % 2 === 0 || i === punkte.length - 1);
+  const b =
+    breite !== undefined && Number.isFinite(breite)
+      ? Math.round(Math.min(10, Math.max(0.1, breite)) * 100) / 100
+      : undefined;
   return {
     art: "brett_lege",
     wer: "ich",
@@ -286,6 +450,7 @@ export function strich(welt: [number, number][], id: string, ton?: StrichTon): B
       art: "strich",
       id,
       punkte,
+      ...(b !== undefined ? { breite: b } : {}),
       ...(ton ? { tonspur_id: ton.tonspur_id, audio_ms: ton.audio_ms } : {}),
     },
   };
