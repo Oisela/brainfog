@@ -460,6 +460,8 @@ pub struct ZugEreignis {
     pub kausalrichtung_korrekt: bool,
     pub systemgroessen_korrekt: bool,
     pub fehlversuch: bool,
+    #[serde(default)]
+    pub blockade: bool,
     pub erfolg: bool,
     pub grenzfall_geprueft: bool,
     pub transfer_geloest: bool,
@@ -480,6 +482,8 @@ pub struct DidaktikState {
     pub kausalrichtung_sitzt: bool,
     pub systemgroessen_sitzen: bool,
     pub fehlversuche_in_folge: u32,
+    #[serde(default)]
+    pub blockade_in_folge: u32,
     pub max_help_rung: HilfeStufe,
     pub grenzfall_geprueft: bool,
     pub transfer_geloest: bool,
@@ -505,6 +509,7 @@ impl DidaktikState {
             kausalrichtung_sitzt: false,
             systemgroessen_sitzen: false,
             fehlversuche_in_folge: 0,
+            blockade_in_folge: 0,
             max_help_rung,
             grenzfall_geprueft: false,
             transfer_geloest: false,
@@ -516,6 +521,17 @@ impl DidaktikState {
 
     pub fn qualitativ_bereit(&self) -> bool {
         self.kausalrichtung_sitzt && self.systemgroessen_sitzen
+    }
+
+    /// True after 2+ consecutive failed attempts or an explicit learner blockade/frustration turn.
+    pub fn fortschritt_vor_dogma_aktiv(&self) -> bool {
+        self.fehlversuche_in_folge >= 2 || self.blockade_in_folge > 0
+    }
+
+    /// Applies the consecutive trailing blockade count from the active chat turns.
+    pub fn mit_blockade_serie(mut self, anzahl: u32) -> Self {
+        self.blockade_in_folge = anzahl;
+        self
     }
 
     /// Against expertise reversal, `Advanced` learners may compress Phases 1–2.
@@ -540,6 +556,11 @@ impl DidaktikState {
             self.fehlversuche_in_folge = self.fehlversuche_in_folge.saturating_add(1);
         } else if ereignis.erfolg {
             self.fehlversuche_in_folge = 0;
+        }
+        if ereignis.blockade {
+            self.blockade_in_folge = self.blockade_in_folge.saturating_add(1);
+        } else if ereignis.erfolg {
+            self.blockade_in_folge = 0;
         }
         self.anti_sykophantie_aktiv = ereignis.falscher_widerspruch;
 
@@ -638,12 +659,31 @@ impl DidaktikState {
              Formel-Gate: {gate} | Hilfe-Leiter: max. {} (H0–H7; nie auf Freitext-Wunsch erhöhen; ab 2 Fehlern automatisch eskalieren auf H4/H5, danach Benjamin-Franklin-Rekonstruktion in eigenen Worten)\n\
              Auftrag: {phasen_auftrag}\n\
              Ankern: Landkarten-Andocken ans Vorwissen, erst Normalsprache → Physiksprache.\n\
+             Ziel & Ton: Live erkennen, ob der Lernende gerade schnellen Überblick, tiefes schrittweises Herleiten oder schnelle Fehler-Diagnose sucht — Tiefe, Tempo und Ton fließend ohne Modus-Wechsel anpassen.\n\
              Ausgabe-Limit: 90–120 Wörter (<= 120 Wörter; 1 neuer Gedanke, genau 1 konstruktive Frage; keine Pseudofragen wie „Alles klar?“ oder „Macht das Sinn?“).",
             self.steckbrief,
             self.phase.nummer(),
             self.phase.name(),
             self.max_help_rung.label(),
         );
+        if self.fortschritt_vor_dogma_aktiv() {
+            let grund = match (self.fehlversuche_in_folge >= 2, self.blockade_in_folge) {
+                (true, 0) => format!("{} Fehlversuche in Folge", self.fehlversuche_in_folge),
+                (true, 1) => format!(
+                    "{} Fehlversuche und 1 Blockade-Zug in Folge",
+                    self.fehlversuche_in_folge
+                ),
+                (true, b) => format!(
+                    "{} Fehlversuche und {b} Blockade-Züge in Folge",
+                    self.fehlversuche_in_folge
+                ),
+                (false, 1) => "aktuelle Blockade".into(),
+                (false, b) => format!("{b} Blockade-Züge in Folge"),
+            };
+            out.push_str(&format!(
+                "\nFortschritt vor Dogma aktiv ({grund}): Lockere rein sokratisches Nachfragen und gib einen konkreten Teil-Baustein oder gezielten nächsten Ansatz vor (ohne Komplett-Lösungsspoiler), damit echter Lernfortschritt entsteht statt Frust."
+            ));
+        }
         if self.anti_sykophantie_aktiv {
             out.push_str(
                 "\nAnti-Sykophantie aktiv: Der Lernende widerspricht fachlich falsch. Bleib freundlich, gib nicht vorschnell nach und prüfe die Behauptung gemeinsam über einen Grenzfall oder ein Grundgesetz.",
@@ -1080,6 +1120,65 @@ fn bereinige_klartext(text: &str, max_zeichen: usize) -> String {
         .collect();
     gekuerzt.push('…');
     gekuerzt
+}
+
+/// Detects clear learner frustration or stuck statements so the tutor can shift to
+/// "Progress over Purity" without unlocking the formula gate or spoiling full solutions.
+pub fn ist_blockade_text(text: &str) -> bool {
+    const MUSTER: &[&str] = &[
+        "komm nicht weiter",
+        "komme nicht weiter",
+        "komm hier nicht weiter",
+        "komme hier nicht weiter",
+        "weiss nicht weiter",
+        "keine ahnung",
+        "kein plan",
+        "null plan",
+        "kein durchblick",
+        "haenge fest",
+        "haeng fest",
+        "haenge hier fest",
+        "stecke fest",
+        "steck fest",
+        "verstehe nichts",
+        "versteh nichts",
+        "verstehe gar nichts",
+        "versteh gar nichts",
+        "verstehe bahnhof",
+        "kapiere nichts",
+        "kapier nichts",
+        "ich gebe es auf",
+        "ich geb es auf",
+        "ich gebs auf",
+        "ich gebe hier auf",
+        "ich geb hier auf",
+        "bin ratlos",
+        "voellig ratlos",
+        "bin ueberfordert",
+        "total ueberfordert",
+        "voellig ueberfordert",
+        "etwas ueberfordert",
+        "blicke nicht durch",
+        "blick nicht durch",
+        "bin frustriert",
+    ];
+    let norm = normalisiere(text);
+    if MUSTER.iter().any(|m| norm.contains(&format!(" {m} "))) {
+        return true;
+    }
+    text.split(['.', '!', '?', ',', ';', '\n']).any(|teil| {
+        let t = normalisiere(teil);
+        t.ends_with(" ich gebe auf ") || t.ends_with(" ich geb auf ")
+    })
+}
+
+/// Counts consecutive trailing learner turns matching [`ist_blockade_text`].
+pub fn blockade_serie<'a>(zuege: impl DoubleEndedIterator<Item = &'a str>) -> u32 {
+    zuege
+        .rev()
+        .take_while(|t| ist_blockade_text(t))
+        .count()
+        .min(u32::MAX as usize) as u32
 }
 
 /// Lowercases, folds German umlauts/sz, drops soft hyphens/combining marks, and pads with spaces
@@ -2018,6 +2117,11 @@ mod tests {
         assert!(r1.contains("Benjamin-Franklin-Rekonstruktion"), "{r1}");
         assert!(r1.contains("Landkarten-Andocken"), "{r1}");
         assert!(r1.contains("Normalsprache → Physiksprache"), "{r1}");
+        assert!(r1.contains("Ziel & Ton:"), "{r1}");
+        assert!(r1.contains("schnellen Überblick"), "{r1}");
+        assert!(r1.contains("Fehler-Diagnose"), "{r1}");
+        assert!(r1.contains("ohne Modus-Wechsel"), "{r1}");
+        assert!(!r1.contains("Fortschritt vor Dogma aktiv"), "{r1}");
         assert!(r1.contains("<= 120 Wörter"), "{r1}");
         assert!(r1.contains("90–120 Wörter"), "{r1}");
         assert!(!r1.contains('{') && !r1.contains('}'), "{r1}");
@@ -2037,6 +2141,117 @@ mod tests {
             warn.iter()
                 .any(|w| w.contains("Konstruktive Rückfrage fehlt")),
             "{warn:?}"
+        );
+    }
+
+    #[test]
+    fn learnlm_progress_over_purity_triggers_on_blockade_or_error_streak_without_bypassing_gate() {
+        for stuck in [
+            "Ich komm nicht weiter.",
+            "Ich komme hier nicht weiter",
+            "Keine Ahnung, was ich machen soll.",
+            "Ich hänge fest bei der Richtung.",
+            "Ich stecke fest.",
+            "Kein Plan mehr.",
+            "Ich verstehe gar nichts.",
+            "Ich weiß nicht weiter.",
+            "Ich bin völlig überfordert.",
+            "Ich gebe auf.",
+        ] {
+            assert!(
+                ist_blockade_text(stuck),
+                "expected blockade detection for {stuck:?}"
+            );
+        }
+        for normal in [
+            "Erkläre Lichtbrechung.",
+            "Warum zeigt die Reibungskraft nach links?",
+            "Ich gebe auf die Masse eine Kraft von 5 N.",
+            "Was passiert, wenn die Masse gegen null geht?",
+            "Gib mir bitte die Formel!",
+            "Ist der Motor überfordert?",
+        ] {
+            assert!(
+                !ist_blockade_text(normal),
+                "unexpected blockade false positive for {normal:?}"
+            );
+        }
+
+        let turns = [
+            "Erkläre Impuls.",
+            "Ich komm nicht weiter.",
+            "Keine Ahnung, hänge fest.",
+        ];
+        assert_eq!(blockade_serie(turns.into_iter()), 2);
+        assert_eq!(
+            blockade_serie(["Keine Ahnung.", "Ah, also nach links?"].into_iter()),
+            0
+        );
+
+        // Single blockade activates Progress over Purity without unlocking FormelGate or raising H2.
+        let mut s = DidaktikState::neu("Impuls", &novice_profil());
+        s.schritt(&ZugEreignis::default()); // Phase 1, Locked, H2
+        assert!(!s.fortschritt_vor_dogma_aktiv());
+        s.schritt(&ZugEreignis {
+            blockade: true,
+            ..Default::default()
+        });
+        assert_eq!(s.blockade_in_folge, 1);
+        assert!(s.fortschritt_vor_dogma_aktiv());
+        assert_eq!(s.formel_gate, FormelGate::Locked);
+        assert_eq!(s.max_help_rung, HilfeStufe::H3);
+        let r_block1 = s.system_regie();
+        assert!(
+            r_block1.contains("Fortschritt vor Dogma aktiv (aktuelle Blockade)"),
+            "{r_block1}"
+        );
+        assert!(r_block1.contains("Teil-Baustein"), "{r_block1}");
+        assert!(
+            r_block1.contains("ohne Komplett-Lösungsspoiler"),
+            "{r_block1}"
+        );
+
+        // Consecutive blockade increments streak; verified success resets it.
+        s.schritt(&ZugEreignis {
+            blockade: true,
+            ..Default::default()
+        });
+        assert_eq!(s.blockade_in_folge, 2);
+        let r_block2 = s.system_regie();
+        assert!(
+            r_block2.contains("Fortschritt vor Dogma aktiv (2 Blockade-Züge in Folge)"),
+            "{r_block2}"
+        );
+        s.schritt(&ZugEreignis {
+            erfolg: true,
+            ..Default::default()
+        });
+        assert_eq!(s.blockade_in_folge, 0);
+        assert!(!s.fortschritt_vor_dogma_aktiv());
+
+        // Two consecutive failed attempts also activate Progress over Purity.
+        s.schritt(&ZugEreignis {
+            fehlversuch: true,
+            ..Default::default()
+        });
+        assert!(!s.fortschritt_vor_dogma_aktiv());
+        s.schritt(&ZugEreignis {
+            fehlversuch: true,
+            ..Default::default()
+        });
+        assert_eq!(s.fehlversuche_in_folge, 2);
+        assert!(s.fortschritt_vor_dogma_aktiv());
+        let r_err = s.system_regie();
+        assert!(
+            r_err.contains("Fortschritt vor Dogma aktiv (2 Fehlversuche in Folge)"),
+            "{r_err}"
+        );
+
+        // Combined streak uses singular grammar for 1 blockade turn.
+        let r_mix = s.clone().mit_blockade_serie(1).system_regie();
+        assert!(
+            r_mix.contains("2 Fehlversuche und 1 Blockade-Zug in Folge"),
+            "{r_mix}"
         );
     }
 

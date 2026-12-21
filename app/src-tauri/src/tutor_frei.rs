@@ -2171,6 +2171,7 @@ pub(crate) fn didaktik_zustand(
     vault: &Vault,
     kontext: &FreiKontext,
     verlauf: &[Austausch],
+    aktuelle_frage: &str,
     zweck: Zweck,
 ) -> Option<lern_core::didaktik_policy::DidaktikState> {
     if zweck != Zweck::Gespraech || kontext.ansicht == EXPLORER {
@@ -2189,12 +2190,15 @@ pub(crate) fn didaktik_zustand(
                 .map(|o| o.titel().to_string())
         })
         .unwrap_or_default();
-    Some(lern_core::didaktik_policy::zustand_fuer_brett(
-        vault,
-        brett_id,
-        &thema,
-        verlauf.len(),
-    ))
+    let zuege = verlauf
+        .iter()
+        .map(|a| a.frage.as_str())
+        .chain((!aktuelle_frage.trim().is_empty()).then_some(aktuelle_frage));
+    let blockaden = lern_core::didaktik_policy::blockade_serie(zuege);
+    Some(
+        lern_core::didaktik_policy::zustand_fuer_brett(vault, brett_id, &thema, verlauf.len())
+            .mit_blockade_serie(blockaden),
+    )
 }
 
 /// Deterministic model-pair guardrails appended to the stable system prompt (matching
@@ -2764,7 +2768,7 @@ async fn runde_frei(
         // shortcut: the subscription CLI runs tools through `lern-mcp` without API keys or a
         // callback server, so `denker_fragen` is only advertised on API connections.
         let leitplanken = leitplanken_fuer(&v, &modell, false);
-        let didaktik = didaktik_zustand(&vault, &kontext, &verlauf, zweck);
+        let didaktik = didaktik_zustand(&vault, &kontext, &verlauf, &frage, zweck);
         return crate::abo_motor::frage(
             app,
             tutor,
@@ -3108,7 +3112,7 @@ where
             live,
             _marker: std::marker::PhantomData,
         });
-    let didaktik = didaktik_zustand(vault, kontext, verlauf, zweck);
+    let didaktik = didaktik_zustand(vault, kontext, verlauf, frage, zweck);
     let mut a = bis_abbruch(abbruch, async {
         let r = if plan_pflicht {
             vorbereiten_zug(
@@ -6476,19 +6480,37 @@ mod tests {
         };
 
         // Non-teaching modes and Explorer skip Didaktik-Regie; active board chat enables it.
-        assert!(didaktik_zustand(&vault, &kontext, &[], Zweck::Vorbereiten).is_none());
-        assert!(didaktik_zustand(&vault, &kontext, &[], Zweck::Bauen).is_none());
+        assert!(didaktik_zustand(&vault, &kontext, &[], "", Zweck::Vorbereiten).is_none());
+        assert!(didaktik_zustand(&vault, &kontext, &[], "", Zweck::Bauen).is_none());
         let explorer = FreiKontext {
             ansicht: EXPLORER.into(),
             ..kontext.clone()
         };
-        assert!(didaktik_zustand(&vault, &explorer, &[], Zweck::Gespraech).is_none());
+        assert!(didaktik_zustand(&vault, &explorer, &[], "", Zweck::Gespraech).is_none());
 
-        let d1 = didaktik_zustand(&vault, &kontext, &[], Zweck::Gespraech).unwrap();
+        let d1 = didaktik_zustand(&vault, &kontext, &[], "", Zweck::Gespraech).unwrap();
         assert_eq!(d1.thema, brett.titel);
         assert_eq!(d1.phase, Phase::Epitome);
         assert_eq!(d1.formel_gate, FormelGate::Locked);
         assert_eq!(d1.max_help_rung, HilfeStufe::H2);
+        assert!(!d1.fortschritt_vor_dogma_aktiv());
+
+        let d_block = didaktik_zustand(
+            &vault,
+            &kontext,
+            &[lern_ki_http::Austausch {
+                frage: "Ich komm nicht weiter.".into(),
+                antwort: "Schau dir zuerst die Richtung an.".into(),
+            }],
+            "Keine Ahnung, hänge fest.",
+            Zweck::Gespraech,
+        )
+        .unwrap();
+        assert_eq!(d_block.blockade_in_folge, 2);
+        assert!(d_block.fortschritt_vor_dogma_aktiv());
+        assert!(d_block
+            .system_regie()
+            .contains("Fortschritt vor Dogma aktiv (2 Blockade-Züge in Folge)"));
 
         // Real `api_frage` call on a fresh Optik board proves D1 prompt, live streaming (no silent retry), and PC1 context/tool.
         let brett_live = bretter::whiteboards::anlegen(&vault, "Optik", jetzt).unwrap();
@@ -6528,17 +6550,28 @@ mod tests {
             "{} Was erwartest du beim Übergang in Glas?",
             vec!["Licht"; 156].join(" ")
         );
+        let block_antwort = "Lass uns beim ersten Schritt ansetzen: Der Strahl wird zum Lot gebrochen. Wohin knickt er beim Austritt ins dünnere Medium?";
         let log = Arc::new(Mutex::new(Vec::new()));
         let spy = SpyAnbieter {
             aufrufe: Arc::clone(&log),
-            antworten: Mutex::new(vec![Zug {
-                modell: "test-canary".into(),
-                text: lang_163.clone(),
-                aufrufe: Vec::new(),
-                stop: Stop::Ende,
-                verbrauch,
-                roh: None,
-            }]),
+            antworten: Mutex::new(vec![
+                Zug {
+                    modell: "test-canary".into(),
+                    text: lang_163.clone(),
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch,
+                    roh: None,
+                },
+                Zug {
+                    modell: "test-canary".into(),
+                    text: block_antwort.into(),
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch,
+                    roh: None,
+                },
+            ]),
         };
 
         let erg = tauri::async_runtime::block_on(api_frage(
@@ -6585,6 +6618,8 @@ mod tests {
             "Benjamin-Franklin-Rekonstruktion",
             "Landkarten-Andocken",
             "Normalsprache → Physiksprache",
+            "Ziel & Ton:",
+            "ohne Modus-Wechsel",
             "<= 120 Wörter",
             "Pseudofragen",
         ] {
@@ -6618,11 +6653,50 @@ mod tests {
                 "missing PC1 {marker:?} in {user_text}"
             );
         }
+        drop(aufrufe);
+
+        // Blockade turn wires Progress over Purity into the live prompt with 1 call and live streaming.
+        gestreamt.lock().unwrap().clear();
+        let erg_block = tauri::async_runtime::block_on(api_frage(
+            &spy,
+            &tutor,
+            &vault,
+            "test-canary",
+            "medium",
+            &[],
+            "Ich komm nicht weiter.",
+            "Ich komm nicht weiter.",
+            &kontext_live,
+            &[],
+            None,
+            &kanal,
+            &mut abbruch,
+            Instant::now(),
+            None,
+            &erste_kachel,
+            Zweck::Gespraech,
+            false,
+            "",
+            None,
+            None::<fn(&str) -> Result<SpyAnbieter, HttpFehler>>,
+        ))
+        .unwrap();
+        assert_eq!(erg_block.text, block_antwort);
+        assert_eq!(gestreamt.lock().unwrap().concat(), block_antwort);
+        assert_eq!(log.lock().unwrap().len(), 2, "still 1 call per turn");
+        assert!(
+            log.lock().unwrap()[1]
+                .system
+                .contains("Fortschritt vor Dogma aktiv (aktuelle Blockade)"),
+            "{}",
+            log.lock().unwrap()[1].system
+        );
 
         // Subscription CLI prompt builder receives `# Didaktik-Regie` and output guardrail runs.
         #[cfg(feature = "abo-motor")]
         {
-            let d_live = didaktik_zustand(&vault, &kontext_live, &[], Zweck::Gespraech).unwrap();
+            let d_live =
+                didaktik_zustand(&vault, &kontext_live, &[], "", Zweck::Gespraech).unwrap();
             let (args, _) = crate::abo_motor::vorbereitet_mit_zusatz(
                 "claude-sonnet-4-5",
                 "medium",

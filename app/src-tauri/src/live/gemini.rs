@@ -629,7 +629,7 @@ fn live_kontext_mit_didaktik(
         ..Default::default()
     };
     let text = frage_kontext(vault, &kontext, jetzt);
-    let didaktik = didaktik_zustand(vault, &kontext, verlauf, Zweck::Gespraech);
+    let didaktik = didaktik_zustand(vault, &kontext, verlauf, "", Zweck::Gespraech);
     (text, didaktik)
 }
 
@@ -961,6 +961,17 @@ mod tests {
         let d4 = d4.unwrap();
         assert_eq!(d4.phase, Phase::Formalisierung);
         assert_eq!(d4.formel_gate, FormelGate::Unlocked);
+        assert!(!d4.fortschritt_vor_dogma_aktiv());
+
+        let verlauf_block = [lern_ki_http::Austausch {
+            frage: "Ich komm nicht weiter.".into(),
+            antwort: "Lass uns einen Schritt zurückgehen.".into(),
+        }];
+        let (_, d_block) =
+            live_kontext_mit_didaktik(&v, Default::default(), None, &verlauf_block, jetzt);
+        let d_block = d_block.unwrap();
+        assert_eq!(d_block.blockade_in_folge, 1);
+        assert!(d_block.fortschritt_vor_dogma_aktiv());
 
         let explorer = lern_core::buehne::Zustand {
             ansicht: "dateien".into(),

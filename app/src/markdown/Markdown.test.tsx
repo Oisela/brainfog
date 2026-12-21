@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -92,6 +93,30 @@ describe("Markdown", () => {
       expect(writeText).toHaveBeenCalledWith("a + b");
       expect(knopf?.dataset.kopiert).toBeUndefined();
       expect(knopf?.getAttribute("aria-label")).toBe("Code kopieren");
+    });
+
+    it("reserves right padding outside scrolling pre so long lines do not pass behind the copy button", async () => {
+      const stil = document.createElement("style");
+      stil.textContent =
+        readFileSync("src/design/tokens.css", "utf8") + "\n" + readFileSync("src/markdown/markdown.css", "utf8");
+      document.head.appendChild(stil);
+      try {
+        await act(async () => {
+          root.render(<Markdown text={"```text\n" + "x".repeat(200) + "\n```"} />);
+        });
+        const block = box.querySelector<HTMLElement>(".code-block");
+        const pre = box.querySelector<HTMLElement>(".code-block pre");
+        expect(block).not.toBeNull();
+        expect(pre).not.toBeNull();
+        // happy-dom substitutes custom properties without evaluating calc().
+        expect(getComputedStyle(block!).paddingRight).toBe("calc(28px + 2 * 8px)");
+        expect(getComputedStyle(pre!).paddingRight).toBe("8px");
+        expect(getComputedStyle(block!).borderTopStyle).toBe("solid");
+        expect(getComputedStyle(pre!).borderTopStyle).toBe("none");
+        expect(getComputedStyle(pre!).overflowX).toBe("auto");
+      } finally {
+        stil.remove();
+      }
     });
   });
 });
