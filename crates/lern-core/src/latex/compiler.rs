@@ -938,6 +938,31 @@ pub fn synctex_vorwaerts(
     )
 }
 
+fn synctex_cli(
+    build_ordner: &Path,
+    projekt_ordner: &Path,
+    haupt_norm: &str,
+    path_env: Option<&OsStr>,
+    args: impl FnOnce(&str) -> Vec<String>,
+) -> Result<Option<String>> {
+    let Some(cli) = finde_im_path("synctex", path_env) else {
+        return Ok(None);
+    };
+    let stem = hauptdatei_stamm(haupt_norm)?;
+    let pdf = build_ordner.join(format!("{stem}.pdf"));
+    if !pdf.is_file() {
+        return Ok(None);
+    }
+    let mut cmd = Command::new(cli);
+    cmd.current_dir(projekt_ordner);
+    cmd.args(args(&pdf.to_string_lossy()));
+    ohne_konsole(&mut cmd);
+    let Ok(lauf) = prozess_ausfuehren(cmd, PROBE_TIMEOUT, None, 256 * 1024) else {
+        return Ok(None);
+    };
+    Ok(lauf.erfolgreich.then_some(lauf.stdout))
+}
+
 pub(crate) fn synctex_vorwaerts_mit_env(
     build_ordner: &Path,
     projekt_ordner: &Path,
@@ -960,31 +985,19 @@ pub(crate) fn synctex_vorwaerts_mit_env(
     }
 
     // Clean fallback when pure-Rust lookup found nothing: try `synctex` CLI if installed.
-    let Some(cli) = finde_im_path("synctex", path_env) else {
+    let Some(stdout) = synctex_cli(build_ordner, projekt_ordner, &haupt_norm, path_env, |pdf| {
+        vec![
+            "view".into(),
+            "-i".into(),
+            format!("{zeile}:0:{datei}"),
+            "-o".into(),
+            pdf.into(),
+        ]
+    })?
+    else {
         return Ok(None);
     };
-    let stem = hauptdatei_stamm(&haupt_norm)?;
-    let pdf = build_ordner.join(format!("{stem}.pdf"));
-    if !pdf.is_file() {
-        return Ok(None);
-    }
-    let mut cmd = Command::new(cli);
-    cmd.current_dir(projekt_ordner);
-    cmd.args([
-        "view",
-        "-i",
-        &format!("{zeile}:0:{datei}"),
-        "-o",
-        &pdf.to_string_lossy(),
-    ]);
-    ohne_konsole(&mut cmd);
-    let Ok(lauf) = prozess_ausfuehren(cmd, PROBE_TIMEOUT, None, 256 * 1024) else {
-        return Ok(None);
-    };
-    if !lauf.erfolgreich {
-        return Ok(None);
-    }
-    Ok(parse_synctex_view_ausgabe(&lauf.stdout))
+    Ok(parse_synctex_view_ausgabe(&stdout))
 }
 
 /// Inverse SyncTeX jump (`(1-based page, x_pt, y_pt) -> (project-relative file, 1-based line)`).
@@ -1036,34 +1049,20 @@ pub(crate) fn synctex_rueckwaerts_mit_env(
         }
     }
 
-    let Some(cli) = finde_im_path("synctex", path_env) else {
+    let Some(stdout) = synctex_cli(build_ordner, projekt_ordner, &haupt_norm, path_env, |pdf| {
+        vec![
+            "edit".into(),
+            "-o".into(),
+            format!("{seite}:{x:.2}:{y:.2}:{pdf}"),
+        ]
+    })?
+    else {
         return Ok(None);
     };
-    let stem = hauptdatei_stamm(&haupt_norm)?;
-    let pdf = build_ordner.join(format!("{stem}.pdf"));
-    if !pdf.is_file() {
-        return Ok(None);
-    }
-    let mut cmd = Command::new(cli);
-    cmd.current_dir(projekt_ordner);
-    cmd.args([
-        "edit",
-        "-o",
-        &format!("{seite}:{x:.2}:{y:.2}:{}", pdf.to_string_lossy()),
-    ]);
-    ohne_konsole(&mut cmd);
-    let Ok(lauf) = prozess_ausfuehren(cmd, PROBE_TIMEOUT, None, 256 * 1024) else {
-        return Ok(None);
-    };
-    if !lauf.erfolgreich {
-        return Ok(None);
-    }
-    Ok(
-        parse_synctex_edit_ausgabe(&lauf.stdout).map(|s| QuellStelle {
-            datei: relativ_zu_projekt(&s.datei, projekt_ordner),
-            zeile: s.zeile,
-        }),
-    )
+    Ok(parse_synctex_edit_ausgabe(&stdout).map(|s| QuellStelle {
+        datei: relativ_zu_projekt(&s.datei, projekt_ordner),
+        zeile: s.zeile,
+    }))
 }
 
 fn relativ_zu_projekt(datei: &str, projekt_ordner: &Path) -> String {

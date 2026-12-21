@@ -17,7 +17,7 @@ use chrono::{DateTime, Duration, FixedOffset, NaiveDateTime, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::atomic::write_atomic;
+use crate::atomic::{write_atomic, write_json};
 use crate::error::{io, Result};
 use crate::kalender::{self, KalenderTermin};
 use crate::vault::LOCAL_DIR;
@@ -203,19 +203,6 @@ fn lies_json_zum_aendern<T: Default + for<'a> Deserialize<'a>>(pfad: &Path) -> R
     }
 }
 
-fn schreib_bytes(pfad: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(ordner) = pfad.parent() {
-        std::fs::create_dir_all(ordner).map_err(io(ordner))?;
-    }
-    write_atomic(pfad, bytes)
-}
-
-pub(crate) fn schreib_json<T: Serialize>(pfad: &Path, wert: &T) -> Result<()> {
-    let mut json = serde_json::to_string_pretty(wert)?;
-    json.push('\n');
-    schreib_bytes(pfad, json.as_bytes())
-}
-
 pub(crate) fn entferne(pfad: &Path) -> Result<()> {
     match std::fs::remove_file(pfad) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(pfad)(e)),
@@ -252,11 +239,11 @@ pub fn ort_setzen(vault: &Vault, ort: Option<Ort>) -> Result<()> {
     let _sperre = sperre(vault)?;
     let mut e: Einstellungen = lies_json_zum_aendern(&pfad(vault, DATEI_EINSTELLUNG))?;
     e.wetter = ort;
-    schreib_json(&pfad(vault, DATEI_EINSTELLUNG), &e)?;
+    write_json(&pfad(vault, DATEI_EINSTELLUNG), &e)?;
     let mut z = zwischenstand(vault);
     z.wetter = None;
     z.wetter_versuch = None;
-    schreib_json(&pfad(vault, DATEI_ZWISCHENSTAND), &z)
+    write_json(&pfad(vault, DATEI_ZWISCHENSTAND), &z)
 }
 
 /// Sets the source or, with `None`, switches the calendar off. The copy of the old calendar is
@@ -265,12 +252,12 @@ pub fn kalender_setzen(vault: &Vault, quelle: Option<KalenderQuelle>) -> Result<
     let _sperre = sperre(vault)?;
     let mut e: Einstellungen = lies_json_zum_aendern(&pfad(vault, DATEI_EINSTELLUNG))?;
     e.kalender = quelle;
-    schreib_json(&pfad(vault, DATEI_EINSTELLUNG), &e)?;
+    write_json(&pfad(vault, DATEI_EINSTELLUNG), &e)?;
     entferne(&pfad(vault, DATEI_KALENDER))?;
     let mut z = zwischenstand(vault);
     z.kalender_abgerufen = None;
     z.kalender_versuch = None;
-    schreib_json(&pfad(vault, DATEI_ZWISCHENSTAND), &z)
+    write_json(&pfad(vault, DATEI_ZWISCHENSTAND), &z)
 }
 
 fn dateipfad_aus_eingabe<'a>(text: &'a str, klein: &str) -> &'a str {
@@ -521,7 +508,7 @@ pub fn wetter_merken(
     if let Some(neu) = antwort.and_then(|a| wetter_aus_antwort(a, jetzt.to_rfc3339())) {
         z.wetter = Some(neu);
     }
-    schreib_json(&pfad(vault, DATEI_ZWISCHENSTAND), &z)
+    write_json(&pfad(vault, DATEI_ZWISCHENSTAND), &z)
 }
 
 /// Takes the calendar. Only something that is one replaces the copy: a login page with status
@@ -540,10 +527,10 @@ pub fn kalender_merken(
     let mut z = zwischenstand(vault);
     z.kalender_versuch = Some(jetzt.to_rfc3339());
     if let Some(bytes) = antwort.filter(|b| ist_kalender(b)) {
-        schreib_bytes(&pfad(vault, DATEI_KALENDER), bytes)?;
+        write_atomic(&pfad(vault, DATEI_KALENDER), bytes)?;
         z.kalender_abgerufen = Some(jetzt.to_rfc3339());
     }
-    schreib_json(&pfad(vault, DATEI_ZWISCHENSTAND), &z)
+    write_json(&pfad(vault, DATEI_ZWISCHENSTAND), &z)
 }
 
 fn ist_kalender(bytes: &[u8]) -> bool {

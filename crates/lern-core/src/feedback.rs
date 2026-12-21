@@ -712,7 +712,9 @@ pub fn pruefe_png(png: &[u8]) -> std::result::Result<(), String> {
             SCREENSHOT_MAX_BYTES / 1024
         ));
     }
-    let breite = bild::png_breite(png).ok_or("kein PNG")?;
+    let breite = crate::bruecke::png_groesse(png)
+        .map(|(b, _)| b)
+        .ok_or("kein PNG")?;
     if breite == 0 || breite > SCREENSHOT_MAX_BREITE {
         return Err(format!(
             "{breite} px breit, höchstens {SCREENSHOT_MAX_BREITE} px"

@@ -55,11 +55,12 @@ impl Bildart {
     }
 
     fn breite(self, b: &[u8]) -> Option<u32> {
-        match self {
-            Self::Png => png_breite(b),
-            Self::Jpg => jpg_breite(b),
-            Self::Webp => webp_breite(b),
-        }
+        let groesse = match self {
+            Self::Png => crate::bruecke::png_groesse(b),
+            Self::Jpg => crate::bruecke::jpeg_groesse(b),
+            Self::Webp => crate::bruecke::webp_groesse(b),
+        };
+        groesse.map(|(w, _)| w)
     }
 }
 
@@ -101,77 +102,6 @@ pub fn lies_bilddatei(pfad: &Path) -> Result<(Bildart, Vec<u8>), String> {
     let bytes = std::fs::read(pfad).map_err(|_| "Datei nicht lesbar".to_string())?;
     let art = Bildart::aus_bytes(&bytes).ok_or(NICHT_ERLAUBT)?;
     Ok((art, bytes))
-}
-
-fn u16_be(b: &[u8], i: usize) -> Option<u32> {
-    Some(u32::from(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?])))
-}
-
-/// The first chunk of every PNG is IHDR: length (4), type (4), width (4), height (4).
-pub(super) fn png_breite(b: &[u8]) -> Option<u32> {
-    if b.len() < 24 || !b.starts_with(PNG_SIGNATURE) || &b[12..16] != b"IHDR" {
-        return None;
-    }
-    Some(u32::from_be_bytes([b[16], b[17], b[18], b[19]]))
-}
-
-/// Walks the JPEG segments up to the frame header (SOF), which holds the size.
-fn jpg_breite(b: &[u8]) -> Option<u32> {
-    let mut i = 2;
-    loop {
-        if *b.get(i)? != 0xFF {
-            return None;
-        }
-        // Any number of 0xFF may pad before a marker.
-        while *b.get(i + 1)? == 0xFF {
-            i += 1;
-        }
-        let marker = *b.get(i + 1)?;
-        i += 2;
-        match marker {
-            // Standalone markers have no length.
-            0x01 | 0xD0..=0xD8 => continue,
-            // End of image or start of the scan: no frame header came first.
-            0xD9 | 0xDA => return None,
-            // SOF0..SOF15, except DHT (C4), JPG (C8) and DAC (CC), which share the range.
-            0xC0..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC) => {
-                // Length (2), precision (1), height (2), width (2).
-                return u16_be(b, i + 5);
-            }
-            _ => {}
-        }
-        let laenge = u16_be(b, i)? as usize;
-        if laenge < 2 {
-            return None;
-        }
-        i += laenge;
-    }
-}
-
-/// The first chunk after the RIFF header tells the flavor; each keeps the width elsewhere.
-fn webp_breite(b: &[u8]) -> Option<u32> {
-    match b.get(12..16)? {
-        // Lossy: chunk header (8), frame tag (3), start code (3), 14 bits of width.
-        b"VP8 " => {
-            if b.get(23..26)? != [0x9D, 0x01, 0x2A] {
-                return None;
-            }
-            Some(u32::from(*b.get(26)?) | (u32::from(*b.get(27)?) & 0x3F) << 8)
-        }
-        // Lossless: chunk header (8), signature (1), 14 bits of width minus one.
-        b"VP8L" => {
-            if *b.get(20)? != 0x2F {
-                return None;
-            }
-            Some((u32::from(*b.get(21)?) | (u32::from(*b.get(22)?) & 0x3F) << 8) + 1)
-        }
-        // Extended: chunk header (8), flags (4), 24 bits of canvas width minus one.
-        b"VP8X" => {
-            let w = b.get(24..27)?;
-            Some((u32::from(w[0]) | u32::from(w[1]) << 8 | u32::from(w[2]) << 16) + 1)
-        }
-        _ => None,
-    }
 }
 
 #[cfg(test)]

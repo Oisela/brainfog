@@ -521,7 +521,7 @@ fn pruefe_svg_wert(name: &str, wert: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
-fn png_groesse(b: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn png_groesse(b: &[u8]) -> Option<(u32, u32)> {
     if !b.starts_with(b"\x89PNG\r\n\x1a\n") || b.get(12..16)? != b"IHDR" {
         return None;
     }
@@ -532,38 +532,46 @@ fn be32(b: &[u8]) -> u32 {
     b.iter().fold(0, |n, x| (n << 8) | u32::from(*x))
 }
 
-fn jpeg_groesse(b: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn jpeg_groesse(b: &[u8]) -> Option<(u32, u32)> {
     if !b.starts_with(&[0xff, 0xd8, 0xff]) {
         return None;
     }
     let mut i = 2;
-    while i + 3 < b.len() {
-        if b[i] != 0xff {
+    loop {
+        if *b.get(i)? != 0xff {
             return None;
         }
-        let marke = b[i + 1];
-        if marke == 0xff {
-            i += 1; // padding
-            continue;
+        // Any number of 0xFF may pad before a marker.
+        while *b.get(i + 1)? == 0xff {
+            i += 1;
         }
-        // Start of frame; C4, C8 and CC share the range but mean something else.
-        if matches!(marke, 0xc0..=0xcf) && !matches!(marke, 0xc4 | 0xc8 | 0xcc) {
-            return Some((be32(b.get(i + 7..i + 9)?), be32(b.get(i + 5..i + 7)?)));
+        let marke = *b.get(i + 1)?;
+        i += 2;
+        match marke {
+            // Standalone markers have no length.
+            0x01 | 0xd0..=0xd8 => continue,
+            // End of image or start of the scan: no frame header came first.
+            0xd9 | 0xda => return None,
+            // Start of frame; C4, C8 and CC share the range but mean something else.
+            0xc0..=0xcf if !matches!(marke, 0xc4 | 0xc8 | 0xcc) => {
+                // Length (2), precision (1), height (2), width (2).
+                return Some((be32(b.get(i + 5..i + 7)?), be32(b.get(i + 3..i + 5)?)));
+            }
+            _ => {}
         }
-        let laenge = be32(b.get(i + 2..i + 4)?) as usize;
+        let laenge = be32(b.get(i..i + 2)?) as usize;
         if laenge < 2 {
             return None;
         }
-        i += 2 + laenge;
+        i += laenge;
     }
-    None
 }
 
 fn le(b: &[u8]) -> u32 {
     b.iter().rev().fold(0, |n, x| (n << 8) | u32::from(*x))
 }
 
-fn webp_groesse(b: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn webp_groesse(b: &[u8]) -> Option<(u32, u32)> {
     if b.get(0..4)? != b"RIFF" || b.get(8..12)? != b"WEBP" {
         return None;
     }

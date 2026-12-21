@@ -512,17 +512,16 @@ pub fn punkt_abhaken(vault: &Vault, id: Id) -> Result<()> {
 
 pub fn punkt_abhaken_am(vault: &Vault, id: Id, jetzt: DateTime<FixedOffset>) -> Result<()> {
     let (plaene, _) = plan::alle(vault)?;
-    if let Some((_, p)) = plaene
+    if let Some((p, pos)) = plaene
         .iter()
         .rev()
-        .find(|(_, p)| p.posten().any(|x| x.id == id))
+        .find_map(|(_, p)| p.posten().find(|x| x.id == id).map(|pos| (p, pos)))
     {
-        if let Some(pid) = p.posten().find(|x| x.id == id).and_then(|pos| pos.pruefung) {
+        if let Some(pid) = pos.pruefung {
             if let Some(g) = crate::uebersicht::finde_pruefung(vault, pid)?
                 .filter(|g| g.pruefung.art == crate::altpruefung::Art::Uebung)
             {
-                let pos = p.posten().find(|x| x.id == id);
-                let nr_filter = pos.and_then(|x| x.nr.as_deref());
+                let nr_filter = pos.nr.as_deref();
                 let sitzungen_log = crate::zuruecksetzen::lesen(
                     vault,
                     "sitzungen",
@@ -613,6 +612,14 @@ impl<'a> Kontext<'a> {
         fach.is_some_and(|f| pause::pausiert(&self.pausen, f, self.heute_tag))
     }
 
+    fn finde_blatt(&self, id: Id) -> Option<(&str, &Blatt)> {
+        let id_str = id.to_string();
+        self.blaetter
+            .iter()
+            .find(|(_, b)| b.id == id_str)
+            .map(|(f, b)| (f.as_str(), b))
+    }
+
     /// Resolves one point ID in the format's order: plan posten -> to-do -> sheet.
     fn punkt(&self, id: Id) -> Option<TagesPunkt> {
         // 1. Plan posten (active plan first, then youngest to oldest).
@@ -630,8 +637,7 @@ impl<'a> Kontext<'a> {
             return Some(self.aus_todo(t));
         }
         // 3. Sheet.
-        let id_str = id.to_string();
-        if let Some((fach_titel, b)) = self.blaetter.iter().find(|(_, b)| b.id == id_str) {
+        if let Some((fach_titel, b)) = self.finde_blatt(id) {
             return self.aus_blatt(fach_titel, b);
         }
         None
@@ -675,18 +681,15 @@ impl<'a> Kontext<'a> {
     fn aus_posten(&self, plan_id: Id, fach: Id, pos: &Posten) -> TagesPunkt {
         let mut erledigt = self.abgehakt_posten.contains(&pos.id);
         if !erledigt {
-            if let Some(pid) = pos.pruefung {
-                let pid_str = pid.to_string();
-                if let Some((_, b)) = self.blaetter.iter().find(|(_, b)| b.id == pid_str) {
-                    erledigt = match &pos.nr {
-                        Some(nr) => b
-                            .teile
-                            .iter()
-                            .find(|t| t.nr == *nr)
-                            .is_some_and(|t| t.stand == TeilStand::Allein),
-                        None => blatt_fertig(b),
-                    };
-                }
+            if let Some((_, b)) = pos.pruefung.and_then(|pid| self.finde_blatt(pid)) {
+                erledigt = match &pos.nr {
+                    Some(nr) => b
+                        .teile
+                        .iter()
+                        .find(|t| t.nr == *nr)
+                        .is_some_and(|t| t.stand == TeilStand::Allein),
+                    None => blatt_fertig(b),
+                };
             }
         }
         TagesPunkt {
@@ -820,9 +823,7 @@ impl VorherStand {
                             self.blatt_teile.get(&(pid, nr.clone())) == Some(&TeilStand::Allein)
                         }
                         None => k
-                            .blaetter
-                            .iter()
-                            .find(|(_, b)| b.id == pid.to_string())
+                            .finde_blatt(pid)
                             .is_some_and(|(_, b)| self.blatt_fertig(pid, b)),
                     };
                 }
@@ -832,11 +833,8 @@ impl VorherStand {
         if k.todos.iter().any(|t| t.id == id) {
             return self.todos.contains(&id);
         }
-        let id_str = id.to_string();
-        if let Some((_, b)) = k.blaetter.iter().find(|(_, b)| b.id == id_str) {
-            return self.blatt_fertig(id, b);
-        }
-        false
+        k.finde_blatt(id)
+            .is_some_and(|(_, b)| self.blatt_fertig(id, b))
     }
 }
 

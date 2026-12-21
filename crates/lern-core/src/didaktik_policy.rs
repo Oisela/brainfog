@@ -958,7 +958,7 @@ pub fn entferne_pseudofragen(text: &str) -> (String, Vec<String>) {
     let mut entfernt = Vec::new();
     let mut absaetze = Vec::new();
     for absatz in text.split("\n\n") {
-        let spannen = satz_spannen(absatz);
+        let spannen = crate::dialog::saetze_spannen(absatz);
         if spannen.is_empty() {
             continue;
         }
@@ -1172,66 +1172,6 @@ fn normalisiere(text: &str) -> String {
         out.push(' ');
     }
     out
-}
-
-fn satz_spannen(absatz: &str) -> Vec<(usize, usize)> {
-    const ABK: &[&str] = &["z", "b", "d", "h", "nr", "gl", "abb", "vgl", "ca", "bzw"];
-    let mut spannen = Vec::new();
-    let chars: Vec<(usize, char)> = absatz.char_indices().collect();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    let mut in_tick = false;
-    let mut in_math = 0usize;
-
-    while i < chars.len() {
-        let (pos, ch) = chars[i];
-        if ch == '`' {
-            in_tick = !in_tick;
-            i += 1;
-            continue;
-        }
-        if !in_tick && ch == '$' {
-            let doppel = chars.get(i + 1).is_some_and(|&(_, c)| c == '$');
-            let n = if doppel { 2 } else { 1 };
-            if in_math == n {
-                in_math = 0;
-                i += n;
-                continue;
-            } else if in_math == 0 && absatz[pos + n..].contains(if doppel { "$$" } else { "$" }) {
-                in_math = n;
-                i += n;
-                continue;
-            }
-        }
-        if !in_tick && in_math == 0 && matches!(ch, '.' | '!' | '?' | '…') {
-            let ende = pos + ch.len_utf8();
-            let nach = chars.get(i + 1).map(|&(_, c)| c);
-            if nach.is_none_or(char::is_whitespace) {
-                let ist_abk = ch == '.' && {
-                    let vor = absatz[start..pos].trim();
-                    let letztes = vor
-                        .split(|c: char| !c.is_alphanumeric())
-                        .next_back()
-                        .unwrap_or("")
-                        .to_lowercase();
-                    !vor.is_empty()
-                        && (vor.chars().all(|c| c.is_ascii_digit())
-                            || ABK.contains(&letztes.as_str()))
-                };
-                if !ist_abk {
-                    if !absatz[start..ende].trim().is_empty() {
-                        spannen.push((start, ende));
-                    }
-                    start = ende;
-                }
-            }
-        }
-        i += 1;
-    }
-    if start < absatz.len() && !absatz[start..].trim().is_empty() {
-        spannen.push((start, absatz.len()));
-    }
-    spannen
 }
 
 fn ist_pseudofrage(satz: &str) -> bool {
