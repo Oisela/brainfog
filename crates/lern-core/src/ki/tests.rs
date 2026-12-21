@@ -238,6 +238,20 @@ fn gemini_models_have_their_own_safe_prices_and_dated_variants_match() {
         }
     );
     assert_eq!(
+        preis("gemini-decision-1"),
+        Preis {
+            ein: 0.10,
+            aus: 0.0
+        }
+    );
+    assert_eq!(
+        preis("gemini-decision-1-2026-12-01"),
+        Preis {
+            ein: 0.10,
+            aus: 0.0
+        }
+    );
+    assert_eq!(
         preis("gemini-helium"),
         Preis {
             ein: 1.50,

@@ -208,7 +208,10 @@ export function AssemblerTab({
           .join(" ") || `${briefing.thema.titel} ${briefing.thema.fachName}`;
       const routerWahl = await waehleDecisionRouterVorlage(routerAnfrage);
       const routerVorlage =
-        routerWahl && routerWahl.vorlage !== "neutral"
+        routerWahl &&
+        routerWahl.vorlage !== "neutral" &&
+        Number.isFinite(routerWahl.konfidenz) &&
+        routerWahl.konfidenz >= 0.7
           ? katalog.find((v) => v.key === routerWahl.vorlage)
           : undefined;
       const effektivesBriefing = routerVorlage

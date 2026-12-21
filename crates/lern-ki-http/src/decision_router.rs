@@ -34,7 +34,7 @@ use crate::{geheime_kopfzeile, http_client_mit, HttpFehler};
 const DECISION_MAX_OUTPUT_TOKENS: u32 = 256;
 /// Purpose label logged in `ausgaben/` for paid decision-router calls.
 pub const AUSGABEN_ZWECK: &str = "decision_router";
-/// Duration to skip a primary Decisions API endpoint in-process after HTTP 403/404/405/501.
+/// Duration to skip a primary Decisions API endpoint in-process after HTTP 404/405/501.
 const PRIMAER_AUSFALL_TTL: Duration = Duration::from_secs(600);
 const DECISIONS_ANWEISUNG: &str = "Wähle genau eine passende Live-Assembler-Vorlage für diese \
     Physik-Anfrage. Wähle 'neutral', wenn die Anfrage mehrdeutig, rein organisatorisch oder ohne \
@@ -159,7 +159,7 @@ fn ist_dauerhafter_endpunkt_fehler(err: &DecisionTransportFehler) -> bool {
     matches!(
         err,
         DecisionTransportFehler::Http {
-            status: 403 | 404 | 405 | 501
+            status: 404 | 405 | 501
         }
     )
 }
@@ -304,18 +304,51 @@ impl DecisionTransport for GeminiDecisionTransport {
 }
 
 fn verbrauch_aus_json(wert: &Value) -> Option<Verbrauch> {
-    let u = wert.get("usageMetadata").filter(|u| !u.is_null())?;
-    let prompt = u["promptTokenCount"].as_u64().unwrap_or(0);
-    let cached = u["cachedContentTokenCount"].as_u64();
-    let candidates = u["candidatesTokenCount"].as_u64().unwrap_or(0);
-    let thoughts = u["thoughtsTokenCount"].as_u64();
+    if let Some(u) = wert.get("usageMetadata").filter(|u| u.is_object()) {
+        let prompt = u["promptTokenCount"].as_u64().unwrap_or(0);
+        let cached = u["cachedContentTokenCount"].as_u64();
+        let candidates = u["candidatesTokenCount"].as_u64().unwrap_or(0);
+        let thoughts = u["thoughtsTokenCount"].as_u64();
+        return Some(Verbrauch {
+            tokens_ein: prompt.saturating_sub(cached.unwrap_or(0)),
+            tokens_aus: candidates.saturating_add(thoughts.unwrap_or(0)),
+            tokens_cache_lesen: cached,
+            tokens_cache_schreiben: None,
+            tokens_denken: thoughts,
+        });
+    }
+    let u = wert.get("usage").filter(|u| u.is_object())?;
+    let ein = u
+        .get("totalInputTokens")
+        .or_else(|| u.get("total_input_tokens"))
+        .and_then(Value::as_u64);
+    let aus = u
+        .get("totalOutputTokens")
+        .or_else(|| u.get("total_output_tokens"))
+        .and_then(Value::as_u64);
+    if ein.is_none() && aus.is_none() {
+        return None;
+    }
     Some(Verbrauch {
-        tokens_ein: prompt.saturating_sub(cached.unwrap_or(0)),
-        tokens_aus: candidates.saturating_add(thoughts.unwrap_or(0)),
-        tokens_cache_lesen: cached,
-        tokens_cache_schreiben: None,
-        tokens_denken: thoughts,
+        tokens_ein: ein.unwrap_or(0),
+        tokens_aus: aus.unwrap_or(0),
+        ..Verbrauch::default()
     })
+}
+
+fn max_output_tokens(endpunkt: DecisionEndpunkt) -> u64 {
+    match endpunkt {
+        // Google's Decisions API produces 0 output tokens.
+        DecisionEndpunkt::DecisionsApi => 0,
+        DecisionEndpunkt::FlashLite => u64::from(DECISION_MAX_OUTPUT_TOKENS),
+    }
+}
+
+fn fallback_output_tokens(endpunkt: DecisionEndpunkt) -> u64 {
+    match endpunkt {
+        DecisionEndpunkt::DecisionsApi => 0,
+        DecisionEndpunkt::FlashLite => 64,
+    }
 }
 
 /// Parses either a direct Decisions API JSON body (`answers.vorlage.{choice,confidence}`) or a
@@ -394,54 +427,17 @@ impl<T: DecisionTransport> DecisionRouter<T> {
     /// use [`waehle_mit_budget`](Self::waehle_mit_budget) or [`waehle_und_logge`](Self::waehle_und_logge)
     /// for production calls).
     pub async fn waehle(&self, anfrage: &str) -> Entscheidung {
-        let Some(transport) = self.transport.as_ref().filter(|_| self.konfig.aktiviert) else {
-            return heuristik_waehlen(anfrage);
-        };
-        if anfrage.trim().is_empty() {
-            return heuristik_waehlen(anfrage);
-        }
-
-        let start = Instant::now();
-        let schwelle = self.konfig.schwelle;
-        let endpunkte = self.endpunkte();
-        let ergebnis = tokio::time::timeout(self.konfig.timeout, async {
-            for endpunkt in endpunkte {
-                match transport.entscheide(endpunkt, anfrage).await {
-                    Ok(antwort) => {
-                        let ms = elapsed_ms(start);
-                        if let Some(ent) = normalisiere_decision(antwort.roh, schwelle, ms) {
-                            return Some(ent);
-                        }
-                    }
-                    Err(err) => {
-                        if endpunkt == DecisionEndpunkt::DecisionsApi
-                            && ist_dauerhafter_endpunkt_fehler(&err)
-                        {
-                            merke_primaer_ausfall(
-                                &self.konfig.basis_url,
-                                &self.konfig.decision_modell,
-                            );
-                        }
-                    }
-                }
-            }
-            None
-        })
-        .await;
-
-        if let Ok(Some(entscheidung)) = ergebnis {
-            return entscheidung;
-        }
-        let mut fallback = heuristik_waehlen(anfrage);
-        fallback.ms = elapsed_ms(start);
-        fallback.quelle = EntscheidungsQuelle::Heuristik;
-        fallback
+        self.waehle_intern(None, anfrage).await
     }
 
     /// Like [`waehle`](Self::waehle), enforcing KI-Budget via `ki::reserviere` before each paid
     /// remote attempt and settling actual usage in `ausgaben/` via `ki::schreibe_ausgabe`.
     /// When the budget blocks a call, falls back immediately with 0 ms overhead and no network call.
     pub async fn waehle_mit_budget(&self, vault: &Vault, anfrage: &str) -> Entscheidung {
+        self.waehle_intern(Some(vault), anfrage).await
+    }
+
+    async fn waehle_intern(&self, vault: Option<&Vault>, anfrage: &str) -> Entscheidung {
         let Some(transport) = self.transport.as_ref().filter(|_| self.konfig.aktiviert) else {
             return heuristik_waehlen(anfrage);
         };
@@ -451,42 +447,50 @@ impl<T: DecisionTransport> DecisionRouter<T> {
 
         let start = Instant::now();
         let schwelle = self.konfig.schwelle;
-        let geschaetzt_ein = schaetze_input_tokens(anfrage);
+        let geschaetzt_ein = vault.map_or(0, |_| schaetze_input_tokens(anfrage));
         let endpunkte = self.endpunkte();
         let mut netz_versucht = false;
 
         let ergebnis = tokio::time::timeout(self.konfig.timeout, async {
             for endpunkt in endpunkte {
                 let modell = self.modell_fuer(endpunkt);
-                let Ok(reservierung) = ki::reserviere(
-                    vault,
-                    AUSGABEN_ZWECK,
-                    modell,
-                    1,
-                    geschaetzt_ein,
-                    u64::from(DECISION_MAX_OUTPUT_TOKENS),
-                    None,
-                    self.konfig.verbindung.as_deref(),
-                ) else {
-                    // Budget (total or connection) or missing device: stop remote attempts at once.
-                    break;
+                let reservierung = match vault {
+                    Some(v) => {
+                        let Ok(id) = ki::reserviere(
+                            v,
+                            AUSGABEN_ZWECK,
+                            modell,
+                            1,
+                            geschaetzt_ein,
+                            max_output_tokens(endpunkt),
+                            None,
+                            self.konfig.verbindung.as_deref(),
+                        ) else {
+                            // Budget (total or connection) or missing device: stop remote attempts at once.
+                            break;
+                        };
+                        Some(id)
+                    }
+                    None => None,
                 };
                 netz_versucht = true;
                 match transport.entscheide(endpunkt, anfrage).await {
                     Ok(antwort) => {
-                        let aufruf = Aufruf {
-                            zweck: AUSGABEN_ZWECK.into(),
-                            modell: antwort.modell.unwrap_or_else(|| modell.to_string()),
-                            prompt_version: 1,
-                            verbrauch: antwort.verbrauch.unwrap_or(Verbrauch {
-                                tokens_ein: geschaetzt_ein,
-                                tokens_aus: 64,
-                                ..Verbrauch::default()
-                            }),
-                            sitzung: None,
-                            verbindung: self.konfig.verbindung.clone(),
-                        };
-                        let _ = ki::schreibe_ausgabe(vault, reservierung, &aufruf);
+                        if let (Some(v), Some(id)) = (vault, reservierung) {
+                            let aufruf = Aufruf {
+                                zweck: AUSGABEN_ZWECK.into(),
+                                modell: antwort.modell.unwrap_or_else(|| modell.to_string()),
+                                prompt_version: 1,
+                                verbrauch: antwort.verbrauch.unwrap_or(Verbrauch {
+                                    tokens_ein: geschaetzt_ein,
+                                    tokens_aus: fallback_output_tokens(endpunkt),
+                                    ..Verbrauch::default()
+                                }),
+                                sitzung: None,
+                                verbindung: self.konfig.verbindung.clone(),
+                            };
+                            let _ = ki::schreibe_ausgabe(v, id, &aufruf);
+                        }
                         let ms = elapsed_ms(start);
                         if let Some(ent) = normalisiere_decision(antwort.roh, schwelle, ms) {
                             return Some(ent);
@@ -501,25 +505,27 @@ impl<T: DecisionTransport> DecisionRouter<T> {
                                 &self.konfig.decision_modell,
                             );
                         }
-                        // Unparseable 200 OK still spent tokens; HTTP/network rejection did not.
-                        let verbrauch = match err {
-                            DecisionTransportFehler::UngueltigeAntwort(_) => Verbrauch {
-                                tokens_ein: geschaetzt_ein,
-                                tokens_aus: 64,
-                                ..Verbrauch::default()
-                            },
-                            DecisionTransportFehler::Http { .. }
-                            | DecisionTransportFehler::Netz(_) => Verbrauch::default(),
-                        };
-                        let aufruf = Aufruf {
-                            zweck: AUSGABEN_ZWECK.into(),
-                            modell: modell.to_string(),
-                            prompt_version: 1,
-                            verbrauch,
-                            sitzung: None,
-                            verbindung: self.konfig.verbindung.clone(),
-                        };
-                        let _ = ki::schreibe_ausgabe(vault, reservierung, &aufruf);
+                        if let (Some(v), Some(id)) = (vault, reservierung) {
+                            // Unparseable 200 OK still spent tokens; HTTP/network rejection did not.
+                            let verbrauch = match err {
+                                DecisionTransportFehler::UngueltigeAntwort(_) => Verbrauch {
+                                    tokens_ein: geschaetzt_ein,
+                                    tokens_aus: fallback_output_tokens(endpunkt),
+                                    ..Verbrauch::default()
+                                },
+                                DecisionTransportFehler::Http { .. }
+                                | DecisionTransportFehler::Netz(_) => Verbrauch::default(),
+                            };
+                            let aufruf = Aufruf {
+                                zweck: AUSGABEN_ZWECK.into(),
+                                modell: modell.to_string(),
+                                prompt_version: 1,
+                                verbrauch,
+                                sitzung: None,
+                                verbindung: self.konfig.verbindung.clone(),
+                            };
+                            let _ = ki::schreibe_ausgabe(v, id, &aufruf);
+                        }
                     }
                 }
             }
@@ -858,6 +864,10 @@ mod tests {
                             "neutral": 0.04
                         }
                     }
+                },
+                "usage": {
+                    "totalInputTokens": 420,
+                    "totalOutputTokens": 0
                 }
             })
             .to_string();
@@ -915,12 +925,75 @@ mod tests {
         assert!(kriterien.contains_key("neutral"));
         assert!(kriterien.contains_key("matrix-abbildung"));
 
-        // Cost booked into `ausgaben/` under connection `g1`.
-        assert!(ki::ausgegeben_usd(&v).unwrap() > 0.0);
+        // Exact Decisions API cost booked into `ausgaben/` under connection `g1` (0 output tokens).
+        let erwartet = Verbrauch {
+            tokens_ein: 420,
+            tokens_aus: 0,
+            ..Verbrauch::default()
+        }
+        .kosten_usd(STANDARD_DECISION_MODELL);
+        assert!((ki::ausgegeben_usd(&v).unwrap() - erwartet).abs() < 1e-12);
         let ausgaben = lern_core::log::read_all(&v.path(ki::ORDNER_AUSGABEN)).unwrap();
         assert!(ausgaben.events.iter().any(|e| {
-            e["zustand"] == "fertig" && e["zweck"] == AUSGABEN_ZWECK && e["verbindung"] == "g1"
+            e["zustand"] == "offen"
+                && e["zweck"] == AUSGABEN_ZWECK
+                && e["modell"] == STANDARD_DECISION_MODELL
+                && e["tokens_aus"] == 0
         }));
+        assert!(ausgaben.events.iter().any(|e| {
+            e["zustand"] == "fertig"
+                && e["zweck"] == AUSGABEN_ZWECK
+                && e["verbindung"] == "g1"
+                && e["tokens_ein"] == 420
+                && e["tokens_aus"] == 0
+        }));
+    }
+
+    #[test]
+    fn verbrauch_aus_json_parses_decisions_usage_camel_and_snake_case() {
+        let camel = verbrauch_aus_json(&json!({
+            "usage": { "totalInputTokens": 510, "totalOutputTokens": 0 }
+        }))
+        .unwrap();
+        assert_eq!(camel.tokens_ein, 510);
+        assert_eq!(camel.tokens_aus, 0);
+
+        let snake = verbrauch_aus_json(&json!({
+            "usage": { "total_input_tokens": 333, "total_output_tokens": 0 }
+        }))
+        .unwrap();
+        assert_eq!(snake.tokens_ein, 333);
+        assert_eq!(snake.tokens_aus, 0);
+
+        assert!(verbrauch_aus_json(&json!({ "usage": {} })).is_none());
+    }
+
+    #[tokio::test]
+    async fn primary_http_403_is_not_cached_across_calls() {
+        let anfrage = "Thermodynamische Potentiale: freie Energie";
+        let mut decisions = BTreeMap::new();
+        decisions.insert(
+            anfrage.to_string(),
+            Err(DecisionTransportFehler::Http { status: 403 }),
+        );
+        let mut flash = BTreeMap::new();
+        flash.insert(
+            anfrage.to_string(),
+            Ok(RohEntscheidung {
+                vorlage: "herleitung-fluss".into(),
+                konfidenz: 0.88,
+            }),
+        );
+        let mock = MockTransport::mit_antworten(decisions, flash, Duration::ZERO);
+        let zaehler = Arc::clone(&mock.aufrufe);
+        let router = DecisionRouter::neu(Some(mock), isolierte_konfig("primary-403-no-cache"));
+
+        let ent1 = router.waehle(anfrage).await;
+        let ent2 = router.waehle(anfrage).await;
+        assert_eq!(ent1.vorlage, "herleitung-fluss");
+        assert_eq!(ent2.vorlage, "herleitung-fluss");
+        // Both calls try DecisionsApi + FlashLite (403 is key-dependent, never cached globally).
+        assert_eq!(zaehler.load(Ordering::SeqCst), 4);
     }
 
     #[tokio::test]

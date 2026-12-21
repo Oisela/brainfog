@@ -823,10 +823,11 @@ pub fn telemetrie_zeile(e: &Entscheidung) -> String {
     )
 }
 
-/// Compact one-line recommendation for a live tutor turn; returns `None` for `neutral`
-/// or unknown catalog IDs so ambiguous queries never inject noise into the turn context.
+/// Compact one-line recommendation for a live tutor turn; returns `None` for `neutral`,
+/// decisions below [`KONFIDENZ_SCHWELLE`], or unknown catalog IDs so ambiguous or low-confidence
+/// heuristic matches never inject noise into the turn context.
 pub fn empfehlung_text(e: &Entscheidung) -> Option<String> {
-    if e.vorlage == NEUTRAL_ID {
+    if e.vorlage == NEUTRAL_ID || !e.konfidenz.is_finite() || e.konfidenz < KONFIDENZ_SCHWELLE {
         return None;
     }
     let eintrag = finde_eintrag(&e.vorlage)?;
@@ -1219,6 +1220,24 @@ mod tests {
             quelle: EntscheidungsQuelle::Heuristik,
         })
         .is_none());
+        // Low-confidence heuristic hits (< 0.70) must not leak into the live tutor context.
+        assert!(empfehlung_text(&Entscheidung {
+            vorlage: "herleitung-fluss".into(),
+            konfidenz: 0.69,
+            ms: 0,
+            quelle: EntscheidungsQuelle::Heuristik,
+        })
+        .is_none());
+        assert!(empfehlung_text(&Entscheidung {
+            vorlage: "herleitung-fluss".into(),
+            konfidenz: f64::NAN,
+            ms: 0,
+            quelle: EntscheidungsQuelle::Heuristik,
+        })
+        .is_none());
+        let schwach = heuristik_waehlen("Welche Formel gilt hier eigentlich?");
+        assert!(schwach.konfidenz < KONFIDENZ_SCHWELLE);
+        assert!(empfehlung_text(&schwach).is_none());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::path::Path;
 #[cfg(feature = "abo-motor")]
 use std::sync::Arc;
 
-use lern_core::decision_router::{heuristik_waehlen, logge_entscheidung, Entscheidung};
+use lern_core::decision_router::{heuristik_waehlen, Entscheidung};
 use lern_core::dialog::{datenblock, Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugDef};
 use lern_core::tutor_eval::benchmark::{
     erstelle_bericht, lade_benchmark_datei, physik_gold_faelle, speichere_benchmark_lauf,
@@ -772,27 +772,17 @@ pub async fn ab_varianten_erzeugen(
 /// the call, or on timeout/error it falls back silently to the deterministic heuristic and logs
 /// `vorlage`, `konfidenz`, `ms`, `quelle` to `.lern/app.log`.
 async fn decision_router_waehlen_aus(
-    daten: Option<&Path>,
+    aktiviert: bool,
     vault: Option<&Vault>,
     api_key: Option<&str>,
     verbindung: Option<String>,
     anfrage: &str,
     basis_url: Option<&str>,
 ) -> Entscheidung {
-    let Some(ordner) = daten else {
-        let ent = heuristik_waehlen(anfrage);
-        if let Some(v) = vault {
-            logge_entscheidung(v, &ent);
-        }
-        return ent;
-    };
     let Some(v) = vault else {
         // Without a vault we cannot enforce KI-Budget or book costs in `ausgaben/`.
         return heuristik_waehlen(anfrage);
     };
-    let aktiviert = verbindungen::lade_aus(ordner)
-        .map(|alle| alle.decision_router_erlaubt())
-        .unwrap_or(true);
     let mut konfig = DecisionRouterKonfig {
         aktiviert,
         verbindung,
@@ -832,18 +822,26 @@ pub(crate) async fn decision_router_fuer_anfrage(
     vault: Option<&Vault>,
     anfrage: &str,
 ) -> Entscheidung {
-    let (verbindung, api_key) = match daten {
+    let (aktiviert, verbindung, api_key) = match daten {
         Some(ordner) => match verbindungen::lade_aus(ordner) {
             Ok(alle) if alle.decision_router_erlaubt() => finde_gemini_key(&alle, |v| async move {
                 verbindungen::key(&v, false).await.ok().flatten()
             })
             .await
-            .map_or((None, None), |(id, key)| (Some(id), Some(key))),
-            _ => (None, None),
+            .map_or((true, None, None), |(id, key)| (true, Some(id), Some(key))),
+            _ => (false, None, None),
         },
-        None => (None, None),
+        None => (false, None, None),
     };
-    decision_router_waehlen_aus(daten, vault, api_key.as_deref(), verbindung, anfrage, None).await
+    decision_router_waehlen_aus(
+        aktiviert,
+        vault,
+        api_key.as_deref(),
+        verbindung,
+        anfrage,
+        None,
+    )
+    .await
 }
 
 /// Fast A2UI Decision-Model Router command invoked before the deterministic Live-Assembler (#2636).
@@ -1729,13 +1727,10 @@ mod tests {
             vault.set_device("pc").unwrap();
 
             // Missing app data dir (`None`): directly falls back to 0 ms heuristic without reading CWD.
-            let ohne_daten = decision_router_waehlen_aus(
+            let ohne_daten = decision_router_fuer_anfrage(
                 None,
                 Some(&vault),
-                Some("dummy-key"),
-                Some("g1".into()),
                 "Sammellinse Brennpunkt Strahlengang",
-                Some("http://127.0.0.1:9"),
             )
             .await;
             assert_eq!(ohne_daten.vorlage, "strahlengang");
@@ -1743,7 +1738,7 @@ mod tests {
 
             // Default (no Gemini key): 0 ms heuristic fallback + telemetry line in app.log.
             let ent = decision_router_waehlen_aus(
-                Some(dir.path()),
+                true,
                 Some(&vault),
                 None,
                 None,
@@ -1770,8 +1765,16 @@ mod tests {
             let mut alle = verbindungen::lade_aus(dir.path()).unwrap();
             alle.decision_router = Some(false);
             alle.speichere(dir.path()).unwrap();
-            let aus = decision_router_waehlen_aus(
+            let aus_ueber_datei = decision_router_fuer_anfrage(
                 Some(dir.path()),
+                Some(&vault),
+                "Sammellinse Brennpunkt Strahlengang",
+            )
+            .await;
+            assert_eq!(aus_ueber_datei.vorlage, "strahlengang");
+            assert_eq!(aus_ueber_datei.ms, 0);
+            let aus = decision_router_waehlen_aus(
+                false,
                 Some(&vault),
                 Some("dummy-key"),
                 Some("g1".into()),
