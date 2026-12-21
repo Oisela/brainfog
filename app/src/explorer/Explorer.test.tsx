@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { EditorView } from "@codemirror/view";
@@ -93,8 +94,8 @@ let root: Root;
 let wurzel: HTMLElement;
 
 afterEach(() => {
-  act(() => root.unmount());
-  wurzel.remove();
+  if (root) act(() => root.unmount());
+  wurzel?.remove();
   sessionStorage.clear();
 });
 
@@ -569,8 +570,18 @@ describe("Explorer", () => {
     // 4. 12.: the sync line only shows up on an error.
     expect(wurzel.querySelector("[data-testid=abgleich-zeile]")).toBeNull();
     const neu = wurzel.querySelector("[aria-label='Neue Dateien']")!;
-    expect(neu.textContent).toContain("Blatt 5.pdf");
-    expect(neu.textContent).toContain("in 00_Inbox → T3, Übung");
+    const spalten = neu.querySelector(".explorer-neu-spalten")!;
+    expect(spalten.textContent).toContain("Datei");
+    expect(spalten.textContent).toContain("Fach / Cortex");
+    expect(spalten.textContent).toContain("Typ");
+    const ordner = neu.querySelector(".explorer-neu-ordner")!;
+    expect(ordner.textContent).toContain("00_Inbox (1)");
+    const zeile = neu.querySelector(".explorer-vorschlag")!;
+    expect(zeile.querySelector(".explorer-vorschlag-name")?.textContent).toBe("Blatt 5.pdf");
+    expect(zeile.querySelector(".explorer-vorschlag-pfeil")?.textContent).toBe("→");
+    expect(zeile.querySelector(".explorer-vorschlag-fach")?.textContent).toBe("T3");
+    expect(zeile.querySelector(".explorer-vorschlag-typ")?.textContent).toBe("Übung");
+    expect(zeile.textContent).not.toContain("in 00_Inbox");
 
     await klick(knopf("Zustimmen"));
     expect(a.uebernehmen).toHaveBeenCalledWith("a", "id-00_Inbox/Blatt 5.pdf", "uebungsblatt", "T3");
@@ -579,6 +590,19 @@ describe("Explorer", () => {
     await klick(knopf("00_Inbox"));
     expect(knopf("Blatt 5.pdf").textContent).toBe("Blatt 5.pdf");
     expect(knopf("Blatt 5.pdf").querySelector("[data-art=uebungsblatt]")?.getAttribute("aria-label")).toBe("Übung");
+  });
+
+  it("marks unassigned proposals clearly as kein Cortex in the sync overview (#2618)", async () => {
+    const a = api();
+    a.vorschlaege.mockResolvedValue([
+      { vault: "a", kennung: "id-00_Inbox/frei.pdf", pfad: "00_Inbox/frei.pdf", art: "skript", cortex: null },
+    ]);
+    await render(a);
+    await klick(knopf("Neu (1)"));
+    const fach = wurzel.querySelector(".explorer-vorschlag-fach")!;
+    expect(fach.textContent).toBe("kein Cortex");
+    expect(fach.classList.contains("explorer-vorschlag-fach-leer")).toBe(true);
+    expect(wurzel.querySelector(".explorer-vorschlag-typ")?.textContent).toBe("Skript");
   });
 
   it("agrees to all proposals of one folder, or to all, and the dot goes", async () => {
@@ -2277,5 +2301,37 @@ describe("Explorer", () => {
     await warte(10);
     expect(sortieren.sortierenApi.rueckgaengig).toHaveBeenCalledWith("a", "lauf-undo-1");
     expect(wurzel.querySelector('[data-testid="sortieren-undo"]')?.textContent).toContain("rückgängig gemacht");
+  });
+});
+
+describe("Neue Dateien layout CSS", () => {
+  it("shares one subgrid across header and rows in the sync overview (#2618)", () => {
+    const stil = document.createElement("style");
+    stil.textContent = readFileSync("src/explorer/explorer.css", "utf8");
+    document.head.appendChild(stil);
+    const box = document.createElement("div");
+    box.innerHTML = `<section class="explorer-neu">
+      <div class="explorer-neu-koerper">
+        <div class="explorer-neu-spalten"></div>
+        <ul class="explorer-neu-liste">
+          <li class="explorer-neu-ordner"></li>
+          <li class="explorer-vorschlag"></li>
+        </ul>
+      </div>
+    </section>`;
+    document.body.appendChild(box);
+    try {
+      const stilVon = (s: string) => getComputedStyle(box.querySelector(s)!);
+      expect(stilVon(".explorer-neu").getPropertyValue("--neu-spalten").trim()).toMatch(/\bminmax\([^)]+,\s*auto\)$/);
+      expect(stilVon(".explorer-neu-koerper").display).toBe("grid");
+      for (const s of [".explorer-neu-spalten", ".explorer-neu-liste", ".explorer-vorschlag"]) {
+        expect(stilVon(s).gridTemplateColumns).toBe("subgrid");
+        expect(stilVon(s).gridColumn).toBe("1 / -1");
+      }
+      expect(stilVon(".explorer-neu-ordner").gridColumn).toBe("1 / -1");
+    } finally {
+      stil.remove();
+      box.remove();
+    }
   });
 });

@@ -170,73 +170,241 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* New files wait in a pop-up below the symbols, not in the tree (0.5, 11); as wide as the
-   tree, which would cut off anything wider. */
+/* New files wait in a centered dialog below the sync action (0.5, 11; clarified columns in #2618). */
 .explorer-neu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  left: 0;
+  --neu-spalten: minmax(0, 1fr) auto minmax(112px, 160px) minmax(88px, 120px) minmax(192px, auto);
+  position: fixed;
+  top: 50%;
+  left: 50%;
   z-index: var(--z-schwebend);
-  padding: var(--s2) var(--s3);
+  display: flex;
+  flex-direction: column;
+  width: min(840px, calc(100vw - var(--s8)));
+  max-height: 80vh;
+  padding: 0;
+  transform: translate(-50%, -50%);
   background: var(--sheet);
   border: 1px solid var(--rule);
-  border-radius: var(--r-xs);
+  border-radius: var(--r-md);
   box-shadow: var(--schatten-menue);
   text-align: left;
+  overflow: hidden;
 }
 .explorer-neu-kopf {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--rule);
+}
+.explorer-neu-titel {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-m);
   font-weight: 600;
 }
-.explorer-neu-liste {
-  max-height: 60vh;
-  margin: 0;
+.explorer-neu-hinweis {
+  margin: var(--s-fein) 0 0;
+  font-size: var(--t-xs);
+  font-weight: 400;
+  line-height: var(--lh-xs);
+}
+.explorer-neu-zu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  min-height: 0;
   padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  font-size: var(--t-xl);
+  line-height: 1;
+  color: var(--muted);
+}
+.explorer-neu-zu:hover:not(:disabled) {
+  background: var(--faint);
+  color: var(--ink);
+}
+.explorer-neu-koerper {
+  display: grid;
+  grid-template-columns: var(--neu-spalten);
+  column-gap: var(--s2);
+  align-content: start;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.explorer-neu-spalten {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: var(--z-inhalt);
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: var(--s2) var(--s4);
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+.explorer-neu-spalten > :last-child {
+  text-align: right;
+}
+.explorer-neu-liste {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-content: start;
+  margin: 0;
+  padding: 0 0 var(--s2);
   list-style: none;
 }
 .explorer-neu-ordner {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s1);
-  padding-top: var(--s2);
+  gap: var(--s2);
+  padding: var(--s2) var(--s4);
+  background: var(--faint);
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
   font-size: var(--t-xs);
+  font-weight: 600;
+}
+.explorer-neu-liste > .explorer-neu-ordner:first-child {
+  border-top: 0;
+}
+.explorer-neu-ordner-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.explorer-neu-ordner-name svg {
+  flex: none;
+  color: var(--muted);
 }
 .explorer-alle {
   flex: none;
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
-  font-size: var(--t-s);
+  border-radius: var(--r-sm);
+  font-size: var(--t-xs);
 }
 .explorer-vorschlag {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--s1) / 2);
-  padding: var(--s1) 0;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
   font-size: var(--t-s);
 }
+.explorer-vorschlag:hover {
+  background: var(--faint);
+}
+.explorer-vorschlag-datei {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.explorer-vorschlag-datei svg {
+  flex: none;
+  color: var(--muted);
+}
 .explorer-vorschlag-name {
+  min-width: 0;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
-.explorer-vorschlag > .gedaempft {
+.explorer-vorschlag-pfeil {
+  color: var(--muted);
+  text-align: center;
   font-size: var(--t-xs);
+}
+.explorer-vorschlag-fach,
+.explorer-vorschlag-typ {
+  justify-self: start;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.explorer-vorschlag-fach {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--rule));
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.explorer-vorschlag-fach-leer {
+  border-style: dashed;
+  border-color: var(--rule-stark);
+  background: var(--paper);
+  color: var(--muted);
+}
+.explorer-vorschlag-eingabe,
+.explorer-vorschlag-eingabe-typ > select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--knopf-h-klein);
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border-radius: var(--r-sm);
+  font-size: var(--t-xs);
+}
+.explorer-vorschlag-eingabe-typ {
+  min-width: 0;
 }
 .explorer-vorschlag-knoepfe {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
   gap: var(--s1);
 }
-.explorer-vorschlag-knoepfe > button,
-.explorer-vorschlag-knoepfe > select {
-  max-width: 100%;
+.explorer-vorschlag-knoepfe > button {
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
-  font-size: var(--t-s);
+  border-radius: var(--r-sm);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .explorer-neu {
+    width: calc(100vw - var(--s4));
+  }
+  .explorer-neu-koerper,
+  .explorer-neu-liste {
+    display: block;
+  }
+  .explorer-neu-spalten {
+    display: none;
+  }
+  .explorer-vorschlag {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s2);
+  }
+  .explorer-vorschlag-datei {
+    flex: 1 1 100%;
+  }
+  .explorer-vorschlag-eingabe,
+  .explorer-vorschlag-eingabe-typ {
+    flex: 1 1 120px;
+  }
+  .explorer-vorschlag-knoepfe {
+    flex-wrap: wrap;
+    margin-left: auto;
+  }
 }
 .explorer .baum-zeile[data-gewaehlt] {
   background: var(--accent-soft);
@@ -531,74 +699,6 @@
 .explorer-symbole > .explorer-neu-knopf {
   width: auto;
   padding: 0 var(--s1);
-}
-/* "Neu": a real pop-up in the middle, not a small box under the symbols (3. 12.).
-   The shadow dims the rest; a click there closes it (Explorer.tsx, pointerdown outside). */
-.explorer-symbole > .explorer-neu {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  right: auto;
-  width: min(680px, 90vw);
-  max-height: 80vh;
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  transform: translate(-50%, -50%);
-  border-radius: var(--r-sm);
-  box-shadow: var(--schatten-menue);
-}
-.explorer-neu > .explorer-neu-kopf {
-  padding: var(--s3) var(--s4);
-  border-bottom: 1px solid var(--rule);
-  font-size: var(--t-m, 1rem);
-}
-.explorer-neu-kopf > span {
-  flex: 1;
-}
-.explorer-neu-zu {
-  width: 28px;
-  height: 28px;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: var(--t-xl);
-  line-height: 1;
-  color: var(--muted);
-}
-.explorer-neu > .explorer-neu-liste {
-  flex: 1;
-  max-height: none;
-  padding: 0 var(--s4) var(--s3);
-}
-/* Folder as a heading with its line, each file one row: name and where on the left, buttons right. */
-.explorer-neu .explorer-neu-ordner {
-  margin-top: var(--s3);
-  padding: var(--s1) 0;
-  border-bottom: 1px solid var(--rule);
-  font-weight: 600;
-}
-.explorer-neu .explorer-vorschlag {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: var(--s3);
-  align-items: center;
-  padding: var(--s2) 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--rule) 50%, transparent);
-}
-.explorer-neu .explorer-vorschlag-wo {
-  grid-column: 1;
-  grid-row: 2;
-}
-.explorer-neu .explorer-vorschlag-knoepfe {
-  grid-column: 2;
-  grid-row: 1 / 3;
-  flex-wrap: nowrap;
-}
-.explorer-neu :is(.explorer-alle, .explorer-vorschlag-knoepfe > button, .explorer-vorschlag-knoepfe > select) {
-  min-height: 26px;
-  border-radius: var(--r-xs);
 }
 /* The right-click menu of a file (7. 12.): at the pointer, like Obsidian's, no dots on the row. */
 .explorer-kontext {

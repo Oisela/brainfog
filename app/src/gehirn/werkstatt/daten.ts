@@ -908,7 +908,20 @@ export const VORLAGEN_KATALOG: readonly VorlageGrundtyp[] = [
     gruppe: "Geometrie & Strahlen",
     skizze: "strahl",
     wann: "Linsen, Spiegel, Brennpunkte, Abbildungsgleichung, Fernrohr/Mikroskop",
-    stichwoerter: ["strahl", "linse", "optik", "brennpunkt", "bild", "abbildung", "spiegel", "gegenstandsweite"],
+    stichwoerter: [
+      "strahl",
+      "linse",
+      "optik",
+      "brennpunkt",
+      "brennweite",
+      "bildweite",
+      "abbildungsgleichung",
+      "optische abbildung",
+      "reelles bild",
+      "virtuelles bild",
+      "spiegel",
+      "gegenstandsweite",
+    ],
     kopplung: "Optische Achse + 3 Hauptstrahlen + g-Regler ↔ 1/f = 1/g + 1/b",
     reglerMax: 2,
     prinzipien: ["PhET: Live-Feedback", "Spatial Contiguity"],
@@ -1600,14 +1613,27 @@ export function routeTop3Vorlagen(
       const titelWannTokens = tokenisiere(`${v.titel} ${v.wann}`).filter(
         (t) => t.length >= 4 && !STOPPWOERTER.has(t),
       );
+      const einzeln = v.stichwoerter.filter((s) => !s.includes(" "));
+      const phrasen = v.stichwoerter.filter((s) => s.includes(" "));
       let score = 0;
       for (const w of woerter) {
-        if (v.stichwoerter.some((s) => wortPasst(w, s))) {
+        if (einzeln.some((s) => wortPasst(w, s))) {
           score += 30;
           if (!treffer.includes(w)) treffer.push(w);
         } else if (w.length >= 4 && !STOPPWOERTER.has(w) && titelWannTokens.some((t) => wortPasst(w, t))) {
           score += 14;
           if (!treffer.includes(w)) treffer.push(w);
+        }
+      }
+      // Match multi-word keywords (e.g. "optische abbildung") only as adjacent tokens.
+      for (const p of phrasen) {
+        const teile = tokenisiere(p);
+        if (
+          teile.length > 0 &&
+          woerter.some((_, i) => i + teile.length <= woerter.length && teile.every((t, j) => wortPasst(woerter[i + j], t)))
+        ) {
+          score += 30;
+          if (!treffer.includes(p)) treffer.push(p);
         }
       }
       // Quality tie-breaker: unmatched domain templates (e.g. strahlengang) never outrank neutral fallbacks.
