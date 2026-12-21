@@ -19,14 +19,7 @@
       "titel": "Diagnose-Chips & 60s-Mini-Transfer-Check",
       "satz": "Unter fertigen Tutor-Nachrichten findest du vier 1-Klick-Diagnose-Chips (Schritt zu groß, Schon bekannt, Whiteboard unklar, Fachlich zweifelhaft) samt optionalem Freitext und Cortex-Regelkandidat — ergänzt durch den 60-Sekunden-Mini-Transfer-Check, die kurze Passungs-Abfrage und den einmalig schließbaren Erwartungshinweis.",
       "ziel": "tutor",
-      "probier": "Klicke unter einer fertigen Tutor-Antwort auf einen Diagnose-Chip oder starte am Ende einer Sitzung den 60s-Transfer-Check."
-    },
-    {
-      "id": "lektions-pruefstand-0855",
-      "titel": "Lektions-Prüfstand mit 12-Kriterien-Rubrik",
-      "satz": "Im Hintergrund ergänzt ein 6–10-Züge-Lektions-Prüfstand (tutor-eval) drei Gold-Szenarien mit Adversarial-Personas, einen deterministischen Teil-Scorer, Richter-Prompt/-Parser auf Basis der gewichteten 12-Kriterien-Rubrik (K01–K09, A01–A03) sowie Markdown- und JSON-Export.",
-      "ziel": "tutor",
-      "probier": "Dieser Prüfstand läuft im Hintergrund in der Test- und Auswertungs-Pipeline (tutor_eval::lektion_pruefstand) und braucht in der App keine eigene Einstellung."
+      "probier": "Klicke unter einer fertigen Tutor-Antwort auf „Hakt etwas?“ und wähle einen Diagnose-Chip, oder starte am Ende einer Sitzung den 60s-Transfer-Check."
     },
     {
       "id": "plan-wizard-begleitung-0855",
