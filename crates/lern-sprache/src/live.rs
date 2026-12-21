@@ -456,7 +456,11 @@ impl Ohr {
                 ab += 1;
             }
             if let Some(leer) = self.tutor_echo[ab..].find(char::is_whitespace) {
-                let nach_leer = ab + leer + 1;
+                let ws_len = self.tutor_echo[ab + leer..]
+                    .chars()
+                    .next()
+                    .map_or(1, char::len_utf8);
+                let nach_leer = ab + leer + ws_len;
                 if nach_leer < self.tutor_echo.len() {
                     ab = nach_leer;
                 }
@@ -1485,6 +1489,20 @@ mod tests {
         );
         assert!(ohr.tutor_echo.contains("Übungsabschnitt_399"));
         assert!(!hat_eigenes_wort("Übungsabschnitt_399", &ohr.tutor_echo));
+    }
+
+    #[test]
+    fn tutor_echo_cap_handles_multibyte_whitespace_without_panicking() {
+        let mut ohr = Ohr::neu(regeln(), pegel_erkennung());
+        for i in 0..300 {
+            ohr.setze_tutor_text(&format!("9,81\u{00A0}m/s²\u{202F}Abschnitt_{i}"));
+        }
+        assert!(
+            ohr.tutor_echo.len() <= MAX_TUTOR_ECHO_BYTES,
+            "tutor_echo exceeded cap: {} > {MAX_TUTOR_ECHO_BYTES}",
+            ohr.tutor_echo.len()
+        );
+        assert!(ohr.tutor_echo.contains("Abschnitt_299"));
     }
 
     #[test]
