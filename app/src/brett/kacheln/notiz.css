@@ -22,13 +22,36 @@
   margin-inline: 0;
   border-bottom: 0;
 }
+.brett-notiz-kopf {
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  pointer-events: auto;
+}
 .brett-notiz-name {
+  cursor: text;
+}
+.brett-notiz-kopf .kachel-datei-oeffnen {
+  display: inline-grid;
+  place-items: center;
+  padding: var(--s-fein);
+  min-height: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+}
+.brett-notiz-kopf .kachel-datei-oeffnen:hover,
+.brett-notiz-kopf .kachel-datei-oeffnen:focus-visible {
+  color: var(--accent);
+  background: var(--faint);
+}
+.brett-notiz-name-feld {
   left: 0;
   top: 0;
   pointer-events: auto;
-  cursor: text;
-}
-.brett-notiz-name-feld {
   background: var(--sheet);
   color: var(--ink);
   border: 1px solid var(--accent);

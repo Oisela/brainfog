@@ -7,6 +7,8 @@ import { BEISPIEL } from "../beispiel";
 import "./Notiz";
 import "../../notizen/SeitenEditor";
 import { BrettAbspielen } from "../BrettAbspielen";
+import { DATEI_OEFFNEN } from "../../explorer/oeffnen";
+import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import { werkzeug } from "../werkzeug";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 
@@ -480,4 +482,50 @@ it("verwirft offene Reparatur-Hinweise bei Werkzeugwechsel auch während eines l
     vi.useRealTimers();
     localStorage.removeItem(`brett.coach.${STAND.id}`);
   }
+});
+
+it("öffnet die Notiz direkt in Dateien über den Öffnen-Knopf am Kachel-Kopf ohne Drag auszulösen (#2595)", async () => {
+  const geheZu = vi.fn();
+  const nav: Navigation = {
+    lernpfad: vi.fn(),
+    lernZiel: null,
+    alleLektionen: vi.fn(),
+    oeffneFach: vi.fn(),
+    fachZiel: null,
+    oeffneKnoten: vi.fn(),
+    knotenZiel: null,
+    geheZu,
+    leistenKlick: 0,
+  };
+  const geoeffnet: Array<{ vault: string; kennung: string }> = [];
+  const beimOeffnen = (e: Event) => geoeffnet.push((e as CustomEvent<{ vault: string; kennung: string }>).detail);
+  window.addEventListener(DATEI_OEFFNEN, beimOeffnen);
+  try {
+    await act(async () =>
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <BrettAbspielen key="oeffne-notiz" stand={STAND} aendern={aendern} />
+        </NavigationKontext.Provider>,
+      ),
+    );
+    const knopf = karte().querySelector<HTMLButtonElement>('button[aria-label="Datei öffnen: Notiz.md"]');
+    expect(knopf).not.toBeNull();
+    const runter = new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+    const gestoppt = vi.spyOn(runter, "stopPropagation");
+    await act(async () => void knopf!.dispatchEvent(runter));
+    expect(gestoppt).toHaveBeenCalled();
+
+    await act(async () => knopf!.click());
+    expect(geoeffnet).toEqual([{ vault: "vault", kennung: NOTIZ.kennung }]);
+    expect(geheZu).toHaveBeenCalledWith("dateien");
+  } finally {
+    window.removeEventListener(DATEI_OEFFNEN, beimOeffnen);
+  }
+});
+
+it("zeigt keinen Datei-öffnen-Knopf, wenn die Notiz-Kachel noch kein Dateiziel hat (#2595)", async () => {
+  const ohneZiel: BrettLiegend = { art: "notiz", id: "OhneZiel", ziel: "", x: 2, y: 2, b: 26, h: 14, wer: "ich" };
+  await act(async () => root.render(<BrettAbspielen key="ohne-ziel" stand={{ ...BEISPIEL, elemente: [ohneZiel] }} aendern={aendern} />));
+  const el = ort.querySelector<HTMLElement>('[data-id="OhneZiel"]')!;
+  expect(el.querySelector('button[aria-label^="Datei öffnen"]')).toBeNull();
 });

@@ -4,8 +4,11 @@ import type { BrettElement } from "../../../../typen/BrettElement";
 import type { Datei } from "../../../../typen/Datei";
 import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
+import { SymbolBild } from "../../design/SymbolBild";
 import { DATEIEN_GEAENDERT, explorerApi } from "../../explorer/api";
 import { MdDatei } from "../../explorer/MdDatei";
+import { oeffneInDateien } from "../../explorer/oeffnen";
+import { useNavigation } from "../../layout/navigation";
 import { vaultDateien } from "../flaeche";
 import { EINHEIT } from "../geometrie";
 import { pdfLeiste } from "../pdf-leiste";
@@ -14,6 +17,7 @@ import "./notiz.css";
 
 export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "notiz" }> }) {
   const { brett, wahl, bearbeitet, coach, bearbeite, fertig } = useContext(NotizKachelKontext);
+  const { geheZu } = useNavigation();
   const schreibt = bearbeitet === el.id;
   const karte = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -189,17 +193,38 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
       ) : (
         name && (
           <span
-            className="kachel-datei brett-notiz-name"
-            title={`${name}: Doppelklick zum Umbenennen`}
+            className="kachel-datei brett-notiz-kopf"
             onPointerDown={(e) => {
               if (e.button === 0) e.stopPropagation();
             }}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              startUmbenennen();
-            }}
           >
-            {name}
+            <span
+              className="brett-notiz-name"
+              title={`${name}: Doppelklick zum Umbenennen`}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                startUmbenennen();
+              }}
+            >
+              {name}
+            </span>
+            {inhalt && (
+              <button
+                type="button"
+                className="kachel-datei-oeffnen"
+                aria-label={`Datei öffnen: ${name}`}
+                title={`Datei öffnen: ${name}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  oeffneInDateien(inhalt.vault, inhalt.datei.kennung);
+                  geheZu("dateien");
+                }}
+              >
+                <SymbolBild name="oeffnen" groesse={13} />
+              </button>
+            )}
           </span>
         )
       )}

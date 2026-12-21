@@ -85,6 +85,7 @@ export function KachelLeiste({
   zoome,
   faerbe,
   bearbeite,
+  oeffneDatei,
   art = "Kachel",
   gesperrt = false,
   children,
@@ -97,6 +98,7 @@ export function KachelLeiste({
   zoome: () => void;
   faerbe: (f: Farbe | null) => void;
   bearbeite?: () => void;
+  oeffneDatei?: () => void;
   art?: "Kachel" | "Verbindung";
   gesperrt?: boolean;
   children?: ReactNode;
@@ -120,6 +122,11 @@ export function KachelLeiste({
         {bearbeite && (
           <button type="button" aria-label="Bearbeiten" title="Bearbeiten" onClick={bearbeite}>
             <SymbolBild name="stift" />
+          </button>
+        )}
+        {oeffneDatei && (
+          <button type="button" aria-label="Datei öffnen" title="Datei öffnen" onClick={oeffneDatei}>
+            <SymbolBild name="oeffnen" />
           </button>
         )}
         {children}
