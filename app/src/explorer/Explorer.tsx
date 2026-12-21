@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 import { DATEI_OEFFNEN, EXPLORER_GEMERKT, ohnePfad } from "./oeffnen";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
 import type { AbgleichFehler } from "../../../typen/AbgleichFehler";
@@ -24,6 +24,7 @@ import { BildDatei, istBildEndung, istVisionBildEndung } from "./BildDatei";
 import { DokumentDatei, dokumentTypLabel, endung, istOfficeEndung, istTextEndung } from "./DokumentDatei";
 
 export { endung };
+export const EXPLORER_SUCH_DEBOUNCE_MS = 120;
 import { LektionDatei } from "./LektionDatei";
 import { CortexEinrichten } from "./CortexEinrichten";
 import { KontextMenue } from "./KontextMenue";
@@ -199,6 +200,16 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [zeigeNeu, setZeigeNeu] = useState(false);
   // Filters the tree by file name; while it holds text every folder with a hit stands open.
   const [suche, setSuche] = useState("");
+  const [gefilterteSuche, setGefilterteSuche] = useState("");
+  useEffect(() => {
+    const trim = suche.trim().toLowerCase();
+    if (!trim) {
+      setGefilterteSuche("");
+      return;
+    }
+    const timer = setTimeout(() => setGefilterteSuche(trim), EXPLORER_SUCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [suche]);
   const [aenderung, setAenderung] = useState<Aenderung | null>(null);
   // The right-click menu of a file or folder (7. 12.), like Obsidian's: where it stands and for what.
   const [kontext, setKontext] = useState<({ vault: string; x: number; y: number } & ({ d: Datei } | { k: Knoten; lage?: CortexLage })) | null>(null);
@@ -802,7 +813,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     );
   }
 
-  function zeilen(vault: string, knoten: readonly Knoten[], ordner: string, cortex: readonly string[]) {
+  function zeilen(vault: string, knoten: readonly Knoten[], ordner: string, cortex: ReadonlySet<string>) {
     const hierNeu = neu && neu.vault === vault && neu.pfad === ordner ? neu : null;
     return (
       <ul className="baum-liste">
@@ -812,12 +823,13 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     );
   }
 
-  function ordnerZeile(vault: string, k: Knoten, cortex: readonly string[]) {
+  function ordnerZeile(vault: string, k: Knoten, cortex: ReadonlySet<string>) {
     const o = { vault, pfad: k.pfad };
     const id = schluessel(o);
-    const istAuf = auf.has(id) || suche.trim() !== "";
+    const istAuf = auf.has(id) || gefilterteSuche !== "";
     // The folders the app made and fills in a Cortex are no ordinary folders: they show their kind.
-    const appArt = cortex.includes(ordnerVon(k.pfad)) ? appOrdnerArt(k.name) : undefined;
+    const appArt = cortex.has(ordnerVon(k.pfad)) ? appOrdnerArt(k.name) : undefined;
+    const istCortex = cortex.has(k.pfad);
     const menueZu = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -845,7 +857,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           <button
             className="baum-ordner"
             aria-expanded={istAuf}
-            title={cortex.includes(k.pfad) ? `${k.name} · Cortex` : appArt ? `${k.name} · von der App verwaltet` : k.name}
+            title={istCortex ? `${k.name} · Cortex` : appArt ? `${k.name} · von der App verwaltet` : k.name}
             onClick={() => klappe(o)}
           >
             <span className="baum-pfeil" aria-hidden="true">
@@ -857,7 +869,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
               </span>
             )}
             <span className="baum-titel">{k.name}</span>
-            {cortex.includes(k.pfad) && <span className="gedaempft">Cortex</span>}
+            {istCortex && <span className="gedaempft">Cortex</span>}
             {appArt && <span className="gedaempft">App</span>}
           </button>
           <button
@@ -1451,6 +1463,41 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     );
   }
 
+  const volleBaeume = useMemo(() => {
+    const out: Record<string, Knoten[]> = {};
+    if (!vaults) return out;
+    for (const v of vaults) {
+      const b = baeume[v.id];
+      if (b) out[v.id] = baueBaum(b.dateien, b.ordner, b.cortex);
+    }
+    return out;
+  }, [vaults, baeume]);
+
+  const cortexSets = useMemo(() => {
+    const out: Record<string, ReadonlySet<string>> = {};
+    if (!vaults) return out;
+    for (const v of vaults) {
+      const b = baeume[v.id];
+      if (b) out[v.id] = new Set(b.cortex);
+    }
+    return out;
+  }, [vaults, baeume]);
+
+  const sichtbareBaeume = useMemo(() => {
+    if (!gefilterteSuche || !vaults) return volleBaeume;
+    const out: Record<string, Knoten[]> = {};
+    for (const v of vaults) {
+      const b = baeume[v.id];
+      if (!b) continue;
+      out[v.id] = baueBaum(
+        b.dateien.filter((d) => d.pfad.slice(d.pfad.lastIndexOf("/") + 1).toLowerCase().includes(gefilterteSuche)),
+        [],
+        b.cortex,
+      );
+    }
+    return out;
+  }, [vaults, baeume, volleBaeume, gefilterteSuche]);
+
   let baum;
   if (fehler) {
     baum = (
@@ -1465,8 +1512,9 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     baum = <p className="gedaempft">{t("Hier ist noch kein Ordner eingerichtet. Beim ersten Start wählst du deine Vaults.", "No folder configured yet. Choose your vaults on first start.")}</p>;
   } else {
     baum = vaults.map((v) => {
-      const b = baeume[v.id];
-      if (!b) return null;
+      const knoten = sichtbareBaeume[v.id];
+      const cortex = cortexSets[v.id];
+      if (!knoten || !cortex) return null;
       return (
         <section
           key={v.id}
@@ -1477,9 +1525,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           data-ablage-ziel={ueber === schluessel({ vault: v.id, pfad: "" }) ? "" : undefined}
         >
           <h2 className="explorer-vault-name">{v.name}</h2>
-          {suche.trim()
-            ? zeilen(v.id, baueBaum(b.dateien.filter((d) => d.pfad.slice(d.pfad.lastIndexOf("/") + 1).toLowerCase().includes(suche.trim().toLowerCase())), [], b.cortex), "", b.cortex)
-            : zeilen(v.id, baueBaum(b.dateien, b.ordner, b.cortex), "", b.cortex)}
+          {zeilen(v.id, knoten, "", cortex)}
         </section>
       );
     });

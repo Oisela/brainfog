@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FachZeile, NotizZeile } from "../api";
 import type { BaumOrdner } from "./baum";
-import { NotizBaum } from "./NotizBaum";
+import { NotizBaum, sammleTrefferOrdner } from "./NotizBaum";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -213,5 +213,50 @@ describe("NotizBaum", () => {
       filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
     expect(onSuche).toHaveBeenCalledTimes(2);
+  });
+
+  it("collects matching ancestor folders in one bottom-up pass for nested trees (#2642)", () => {
+    const tief: BaumOrdner = {
+      pfad: "",
+      titel: "",
+      fach: null,
+      notizen: [],
+      unter: [
+        {
+          pfad: "Physik",
+          titel: "Physik",
+          fach: null,
+          notizen: [],
+          unter: [
+            {
+              pfad: "Physik/Optik",
+              titel: "Optik",
+              fach: null,
+              notizen: [notiz("N1", "notizen/Physik/Optik/1.md", "Interferenz")],
+              unter: [],
+            },
+            {
+              pfad: "Physik/Thermo",
+              titel: "Thermo",
+              fach: null,
+              notizen: [notiz("N2", "notizen/Physik/Thermo/1.md", "Entropie")],
+              unter: [],
+            },
+          ],
+        },
+        {
+          pfad: "Mathe",
+          titel: "Mathe",
+          fach: null,
+          notizen: [notiz("N3", "notizen/Mathe/1.md", "Integrale")],
+          unter: [],
+        },
+      ],
+    };
+
+    const treffer = sammleTrefferOrdner(tief, "interferenz");
+    expect([...treffer].sort()).toEqual(["", "Physik", "Physik/Optik"]);
+    expect(treffer.has("Physik/Thermo")).toBe(false);
+    expect(treffer.has("Mathe")).toBe(false);
   });
 });

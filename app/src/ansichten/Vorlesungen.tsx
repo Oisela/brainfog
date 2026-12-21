@@ -120,6 +120,8 @@ export function Vorlesungen({
   );
 }
 
+export const SUCH_DEBOUNCE_MS = 150;
+
 function Eine({
   fachId,
   id,
@@ -145,6 +147,7 @@ function Eine({
   const lauf = useRef<Lauf | null>(null);
   const aktivRef = useRef(true);
   const suchNrRef = useRef(0);
+  const suchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tonNrRef = useRef(0);
   const laden = useCallback(() => {
     void vorlesungAnsicht(id).then(
@@ -157,6 +160,11 @@ function Eine({
     laden();
     return () => {
       aktivRef.current = false;
+      ++suchNrRef.current;
+      if (suchTimerRef.current !== null) {
+        clearTimeout(suchTimerRef.current);
+        suchTimerRef.current = null;
+      }
       lauf.current?.stopp();
     };
   }, [laden]);
@@ -190,15 +198,25 @@ function Eine({
     }
   }
 
-  async function suchen(text: string) {
+  function suchen(text: string) {
     setGesucht(text);
+    if (suchTimerRef.current !== null) {
+      clearTimeout(suchTimerRef.current);
+      suchTimerRef.current = null;
+    }
     const nr = ++suchNrRef.current;
     if (!text.trim()) {
       setTreffer([]);
       return;
     }
-    const erg = await vorlesungSuche(id, text).catch(() => []);
-    if (aktivRef.current && suchNrRef.current === nr) setTreffer(erg);
+    suchTimerRef.current = setTimeout(() => {
+      suchTimerRef.current = null;
+      void vorlesungSuche(id, text)
+        .catch(() => [])
+        .then((erg) => {
+          if (aktivRef.current && suchNrRef.current === nr) setTreffer(erg);
+        });
+    }, SUCH_DEBOUNCE_MS);
   }
 
   async function gliedern() {

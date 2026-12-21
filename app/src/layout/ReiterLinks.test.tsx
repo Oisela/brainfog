@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { setzeAntwortenFuerTest, setzeAntwortenZurueck } from "../feedback/antworten";
-import { ReiterLinks } from "./ReiterLinks";
+import { gruppiereVerlauf, ReiterLinks } from "./ReiterLinks";
 
 const liste = vi.fn();
 const oeffnen = vi.fn();
@@ -185,5 +185,28 @@ describe("ReiterLinks (NO1, 8. 12.)", () => {
       if (origW) Object.defineProperty(window, "innerWidth", origW);
       if (origH) Object.defineProperty(window, "innerHeight", origH);
     }
+  });
+
+  it("filters, pins, sorts, and groups history stably without mutating input (#2642)", () => {
+    const items = [
+      { id: "1", titel: "Quanten", zuletzt: "2026-12-09", cortex: "Physik" },
+      { id: "2", titel: "Freie Skizze", zuletzt: "2026-12-08", cortex: "" },
+      { id: "3", titel: "Optik Gitter", zuletzt: "2026-12-07", cortex: "Optik" },
+      { id: "4", titel: "Quanten Spin", zuletzt: "2026-12-06", cortex: "Physik" },
+    ];
+    const snapshot = items.map((x) => x.id);
+
+    // Pinned first, then Cortex groups alphabetically with "Frei" last.
+    const nachCortex = gruppiereVerlauf(items, new Set(["3"]), "", false, true, "de");
+    expect(nachCortex.map(([g, l]) => [g, l.map((w) => w.id)])).toEqual([
+      ["Angepinnt", ["3"]],
+      ["Physik", ["1", "4"]],
+      ["Frei", ["2"]],
+    ]);
+
+    // Oldest first + search query preserves input array order and filters case-insensitively.
+    const gefiltert = gruppiereVerlauf(items, new Set(), "quanten", true, false, "de");
+    expect(gefiltert.map(([g, l]) => [g, l.map((w) => w.id)])).toEqual([["", ["4", "1"]]]);
+    expect(items.map((x) => x.id)).toEqual(snapshot);
   });
 });

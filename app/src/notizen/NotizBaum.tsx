@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useContext, useMemo, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { FachZeile, NotizZeile } from "../api";
 import { SymbolBild } from "../design/SymbolBild";
 import { lies, schreib } from "../einstellungen/speicher";
@@ -30,6 +30,29 @@ export function umgeschaltet(zu: ReadonlySet<string>, pfad: string): Set<string>
   if (!neu.delete(pfad)) neu.add(pfad);
   schreib(ZU_KEY, JSON.stringify([...neu]));
   return neu;
+}
+
+/** Single O(N) bottom-up pass collecting every folder path matching `suchText` (already trimmed & lowercased). */
+export function sammleTrefferOrdner(wurzel: BaumOrdner, suchText: string): ReadonlySet<string> {
+  const treffer = new Set<string>();
+  const besuche = (o: BaumOrdner): boolean => {
+    let passt = o.titel.toLowerCase().includes(suchText);
+    if (!passt) {
+      for (const n of o.notizen) {
+        if ((n.titel || "Ohne Titel").toLowerCase().includes(suchText)) {
+          passt = true;
+          break;
+        }
+      }
+    }
+    for (const u of o.unter) {
+      if (besuche(u)) passt = true;
+    }
+    if (passt) treffer.add(o.pfad);
+    return passt;
+  };
+  besuche(wurzel);
+  return treffer;
 }
 
 /** The one small form of the tree: a name for a note or a folder. */
@@ -99,6 +122,114 @@ function neuerTab(e: MouseEvent): boolean {
   return e.button === 1 || e.ctrlKey || e.metaKey;
 }
 
+type GriffFn = ReturnType<typeof useNotizZiehen>["griff"];
+type ZielEintrag = ReturnType<typeof ziele>[number];
+
+/** Top-level memoized note row: stable component type keeps pointer drag intact and skips unaffected rows. */
+const NotizZeileReihe = memo(function NotizZeileReihe({
+  n,
+  schluessel,
+  istOffen,
+  ziehtDies,
+  menueAuf,
+  moegliche,
+  griff,
+  onOeffne,
+  onKontext,
+  onMenue,
+  onSchliesseMenue,
+  onVerschieben,
+}: {
+  n: NotizZeile;
+  schluessel: string;
+  istOffen: boolean;
+  ziehtDies: boolean;
+  menueAuf: boolean;
+  moegliche: readonly ZielEintrag[];
+  griff: GriffFn;
+  onOeffne: (id: string, neu: boolean) => void;
+  onKontext: (pfad: string, e: MouseEvent) => void;
+  onMenue: (pfad: string) => void;
+  onSchliesseMenue: () => void;
+  onVerschieben: (n: NotizZeile, ablage: string) => void;
+}) {
+  const titel = n.titel || "Ohne Titel";
+  return (
+    <li>
+      <div className={`baum-zeile${ziehtDies ? " zieht" : ""}`} onContextMenu={(e) => onKontext(schluessel, e)}>
+        <button
+          className="baum-notiz"
+          data-testid="baum-notiz"
+          aria-current={istOffen ? "page" : undefined}
+          title={titel}
+          onClick={(e) => onOeffne(n.id, neuerTab(e))}
+          // The middle button would start scrolling instead.
+          onMouseDown={(e) => {
+            if (e.button === 1) e.preventDefault();
+          }}
+          onAuxClick={(e) => {
+            if (e.button === 1) onOeffne(n.id, true);
+          }}
+        >
+          {titel}
+        </button>
+        <button
+          className="baum-griff"
+          aria-label={`${titel} verschieben`}
+          title="In einen Ordner ziehen"
+          data-testid="baum-griff"
+          {...griff(n.id)}
+        >
+          <SymbolBild name="griff" groesse={14} />
+        </button>
+        <button
+          className="baum-mehr"
+          aria-label={`Mehr zu ${titel}`}
+          aria-expanded={menueAuf}
+          data-testid="baum-mehr"
+          onClick={() => onMenue(schluessel)}
+        >
+          …
+        </button>
+      </div>
+      {menueAuf && (
+        <div className="baum-menue klein">
+          <button
+            className="verweis"
+            onClick={() => {
+              onSchliesseMenue();
+              onOeffne(n.id, true);
+            }}
+          >
+            In neuem Tab öffnen
+          </button>
+          <label>
+            <span className="etikett">Verschieben nach</span>
+            <select
+              aria-label="Verschieben nach"
+              data-testid="baum-verschieben"
+              value=""
+              onChange={(e) => {
+                // `notizen/` itself is the empty path, the value of the empty choice.
+                if (!e.target.value) return;
+                onSchliesseMenue();
+                onVerschieben(n, e.target.value.slice(ZIEL.length));
+              }}
+            >
+              <option value="">Ordner wählen</option>
+              {moegliche.map((o) => (
+                <option key={o.pfad} value={ZIEL + o.pfad}>
+                  {o.titel}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+    </li>
+  );
+});
+
 /**
  * The folders below `notizen/` with their notes, as in Obsidian, and among them the folders of
  * the subjects and fields: one tree. Matches docs/design/lichtbank/A-Notizen.dc.html.
@@ -115,6 +246,11 @@ export function NotizBaum(props: Props) {
 
   const moegliche = useMemo(() => ziele(wurzel), [wurzel]);
   const geordnet = useMemo(() => uniZuerst(faecher), [faecher]);
+  const fachInfo = useMemo(() => {
+    const m = new Map<string, { index: number; fach: FachZeile }>();
+    faecher.forEach((fach, index) => m.set(fach.id, { index, fach }));
+    return m;
+  }, [faecher]);
   const notizVon = useMemo(() => {
     const m = notizenIm(wurzel);
     for (const n of gedanken) m.set(n.id, n);
@@ -125,124 +261,64 @@ export function NotizBaum(props: Props) {
     if (n) onVerschieben(n, ablage);
   });
 
+  const suchText = suche.trim().toLowerCase();
+  const trefferOrdner = useMemo(
+    () => (suchText ? sammleTrefferOrdner(wurzel, suchText) : null),
+    [wurzel, suchText],
+  );
+
   function umschalten(pfad: string) {
     setZu((alt) => umgeschaltet(alt, pfad));
   }
 
-  function menue(pfad: string) {
+  const menue = useCallback((pfad: string) => {
     setAuf((a) => (a?.art === "menue" && a.pfad === pfad ? null : { art: "menue", pfad }));
-  }
+  }, []);
+
+  const schliesseMenue = useCallback(() => setAuf(null), []);
 
   /** The right mouse button opens the same menu as `…`. */
+  const kontextBei = useCallback((pfad: string, e: MouseEvent) => {
+    e.preventDefault();
+    setAuf({ art: "menue", pfad });
+  }, []);
+
   function kontext(pfad: string) {
-    return (e: MouseEvent) => {
-      e.preventDefault();
-      setAuf({ art: "menue", pfad });
-    };
+    return (e: MouseEvent) => kontextBei(pfad, e);
   }
 
-  function passtSuche(titel: string): boolean {
-    if (!suche.trim()) return true;
-    return titel.toLowerCase().includes(suche.trim().toLowerCase());
-  }
-
-  function ordnerHatTreffer(o: BaumOrdner): boolean {
-    if (!suche.trim()) return true;
-    if (passtSuche(o.titel)) return true;
-    if (o.notizen.some((n) => passtSuche(n.titel || "Ohne Titel"))) return true;
-    return o.unter.some(ordnerHatTreffer);
-  }
-
-  // Plain functions, no components: a component made here would be a new type on every render,
-  // and React would rebuild the rows under the pointer while a note is being dragged.
   function notizReihe(n: NotizZeile, gruppe: string) {
     const titel = n.titel || "Ohne Titel";
-    if (suche.trim() && !passtSuche(titel)) return null;
+    if (suchText && !titel.toLowerCase().includes(suchText)) return null;
 
     const schluessel = `${gruppe}:${n.id}:${n.pfad}`;
     const menueAuf = auf?.art === "menue" && auf.pfad === schluessel;
     return (
-      <li key={schluessel}>
-        <div className={`baum-zeile${ziehen.zieht === n.id ? " zieht" : ""}`} onContextMenu={kontext(schluessel)}>
-          <button
-            className="baum-notiz"
-            data-testid="baum-notiz"
-            aria-current={n.id === offen ? "page" : undefined}
-            title={titel}
-            onClick={(e) => onOeffne(n.id, neuerTab(e))}
-            // The middle button would start scrolling instead.
-            onMouseDown={(e) => {
-              if (e.button === 1) e.preventDefault();
-            }}
-            onAuxClick={(e) => {
-              if (e.button === 1) onOeffne(n.id, true);
-            }}
-          >
-            {titel}
-          </button>
-          <button
-            className="baum-griff"
-            aria-label={`${titel} verschieben`}
-            title="In einen Ordner ziehen"
-            data-testid="baum-griff"
-            {...ziehen.griff(n.id)}
-          >
-            <SymbolBild name="griff" groesse={14} />
-          </button>
-          <button
-            className="baum-mehr"
-            aria-label={`Mehr zu ${titel}`}
-            aria-expanded={menueAuf}
-            data-testid="baum-mehr"
-            onClick={() => menue(schluessel)}
-          >
-            …
-          </button>
-        </div>
-        {menueAuf && (
-          <div className="baum-menue klein">
-            <button
-              className="verweis"
-              onClick={() => {
-                setAuf(null);
-                onOeffne(n.id, true);
-              }}
-            >
-              In neuem Tab öffnen
-            </button>
-            <label>
-              <span className="etikett">Verschieben nach</span>
-              <select
-                aria-label="Verschieben nach"
-                data-testid="baum-verschieben"
-                value=""
-                onChange={(e) => {
-                  // `notizen/` itself is the empty path, the value of the empty choice.
-                  if (!e.target.value) return;
-                  setAuf(null);
-                  onVerschieben(n, e.target.value.slice(ZIEL.length));
-                }}
-              >
-                <option value="">Ordner wählen</option>
-                {moegliche.map((o) => (
-                  <option key={o.pfad} value={ZIEL + o.pfad}>
-                    {o.titel}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
-      </li>
+      <NotizZeileReihe
+        key={schluessel}
+        n={n}
+        schluessel={schluessel}
+        istOffen={n.id === offen}
+        ziehtDies={ziehen.zieht === n.id}
+        menueAuf={menueAuf}
+        moegliche={moegliche}
+        griff={ziehen.griff}
+        onOeffne={onOeffne}
+        onKontext={kontextBei}
+        onMenue={menue}
+        onSchliesseMenue={schliesseMenue}
+        onVerschieben={onVerschieben}
+      />
     );
   }
 
   function ordnerReihe(o: BaumOrdner) {
-    if (suche.trim() && !ordnerHatTreffer(o)) return null;
+    if (trefferOrdner && !trefferOrdner.has(o.pfad)) return null;
 
-    const geschlossen = zu.has(o.pfad) && !suche.trim();
-    const fachIndex = o.fach ? faecher.findIndex((f) => f.id === o.fach) : -1;
-    const fach = faecher.find((f) => f.id === o.fach);
+    const geschlossen = zu.has(o.pfad) && !suchText;
+    const eintrag = o.fach ? fachInfo.get(o.fach) : undefined;
+    const fachIndex = eintrag ? eintrag.index : -1;
+    const fach = eintrag?.fach;
     const fachName = fach ? (fach.kurz ?? fach.titel) : null;
     const reihe = auf?.pfad === o.pfad ? auf.art : null;
     const name = o.pfad.slice(o.pfad.lastIndexOf("/") + 1);

@@ -10,7 +10,7 @@ import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import type { Vorschlag } from "../../../typen/Vorschlag";
 import type { Baum, ExplorerApi } from "./api";
 import type { Sortierplan } from "./sortieren/api";
-import { Explorer, endung } from "./Explorer";
+import { Explorer, EXPLORER_SUCH_DEBOUNCE_MS, endung } from "./Explorer";
 import { offeneDatei } from "../tutor/frei/api";
 import { lektionFenster } from "../brett/lektion";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
@@ -2301,6 +2301,48 @@ describe("Explorer", () => {
     await warte(10);
     expect(sortieren.sortierenApi.rueckgaengig).toHaveBeenCalledWith("a", "lauf-undo-1");
     expect(wurzel.querySelector('[data-testid="sortieren-undo"]')?.textContent).toContain("rückgängig gemacht");
+  });
+
+  it("debounces rapid tree search typing and resets immediately when cleared (#2642)", async () => {
+    const a = api();
+    await render(a);
+    vi.useFakeTimers();
+    try {
+      const suche = wurzel.querySelector<HTMLInputElement>('input[aria-label="Dateien suchen"]')!;
+      const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      const zeilenTexte = () => [...wurzel.querySelectorAll(".explorer-baum .baum-titel, .explorer-baum .baum-notiz")].map((n) => n.textContent);
+
+      // Before debounce expires, rapid keystrokes do not refilter the tree yet.
+      await act(async () => {
+        setze.call(suche, "b");
+        suche.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(EXPLORER_SUCH_DEBOUNCE_MS - 30);
+      });
+      await act(async () => {
+        setze.call(suche, "blatt");
+        suche.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(zeilenTexte()).not.toContain("Blatt 5.pdf");
+
+      // After debounce expires, only matching files and their ancestor folders are shown.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(EXPLORER_SUCH_DEBOUNCE_MS);
+      });
+      expect(zeilenTexte()).toContain("Blatt 5.pdf");
+      expect(zeilenTexte()).not.toContain("Skript.pdf");
+
+      // Clearing resets immediately without waiting for the debounce timer.
+      await act(async () => {
+        setze.call(suche, "");
+        suche.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(zeilenTexte()).toContain("T3");
+      expect(zeilenTexte()).not.toContain("Blatt 5.pdf");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

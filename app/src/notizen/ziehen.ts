@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 
 // Pointer events instead of HTML drag and drop, for the reason in `ansichten/themen-ziehen.ts`:
 // on Windows, Tauri's window takes the drag events for file drops.
@@ -16,12 +16,14 @@ export function useNotizZiehen(onAbwurf: (id: string, ablage: string) => void) {
   const [zieht, setZieht] = useState<string | null>(null);
   const [abwurf, setAbwurf] = useState<string | null>(null);
   const stand = useRef<{ id: string; abwurf: string | null } | null>(null);
+  const onAbwurfRef = useRef(onAbwurf);
+  onAbwurfRef.current = onAbwurf;
 
-  function ende() {
+  const ende = useCallback(() => {
     stand.current = null;
     setZieht(null);
     setAbwurf(null);
-  }
+  }, []);
 
   useEffect(() => {
     if (!zieht) return;
@@ -33,29 +35,32 @@ export function useNotizZiehen(onAbwurf: (id: string, ablage: string) => void) {
     }
     window.addEventListener("keydown", onTaste, true);
     return () => window.removeEventListener("keydown", onTaste, true);
-  }, [zieht]);
+  }, [zieht, ende]);
 
-  const griff = (id: string) => ({
-    onPointerDown(e: PointerEvent<HTMLElement>) {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      e.currentTarget.setPointerCapture?.(e.pointerId);
-      stand.current = { id, abwurf: null };
-      setZieht(id);
-    },
-    onPointerMove(e: PointerEvent<HTMLElement>) {
-      if (!stand.current) return;
-      const a = abwurfBei(document.elementFromPoint(e.clientX, e.clientY));
-      stand.current.abwurf = a;
-      setAbwurf(a);
-    },
-    onPointerUp() {
-      const s = stand.current;
-      ende();
-      if (s && s.abwurf !== null) onAbwurf(s.id, s.abwurf);
-    },
-    onPointerCancel: ende,
-  });
+  const griff = useCallback(
+    (id: string) => ({
+      onPointerDown(e: PointerEvent<HTMLElement>) {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        stand.current = { id, abwurf: null };
+        setZieht(id);
+      },
+      onPointerMove(e: PointerEvent<HTMLElement>) {
+        if (!stand.current) return;
+        const a = abwurfBei(document.elementFromPoint(e.clientX, e.clientY));
+        stand.current.abwurf = a;
+        setAbwurf(a);
+      },
+      onPointerUp() {
+        const s = stand.current;
+        ende();
+        if (s && s.abwurf !== null) onAbwurfRef.current(s.id, s.abwurf);
+      },
+      onPointerCancel: ende,
+    }),
+    [ende],
+  );
 
   return { griff, zieht, abwurf };
 }

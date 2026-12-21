@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { whiteboardLoeschen, whiteboardUmbenennen, whiteboardsListe } from "../brett/api";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { tutorBrett } from "../brett/seite";
@@ -6,7 +6,7 @@ import { oeffneGespeichertesBrett } from "../tutor/einstieg";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { SymbolBild } from "../design/SymbolBild";
 import { ORTE, ortVon, type AnsichtId } from "./ansichten";
-import { APP_WOERTERBUCH, ORTE_EN, uebersetze, useAppSprache } from "../einstellungen/appSprache";
+import { APP_WOERTERBUCH, ORTE_EN, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { lies, schreib } from "../einstellungen/speicher";
 import { fordereFeedbackAn } from "../feedback/anfrage";
 import { antwortenHinweis, beobachteAntworten, brauchtDich, ungeleseneAntwortenStand } from "../feedback/antworten";
@@ -28,6 +28,86 @@ const PIN_KEY = "lern.verlauf.pins";
 const SORT_KEY = "lern.verlauf.nachCortex";
 const ALT_KEY = "lern.verlauf.altZuerst";
 const ZU_KEY = "lern.reiter.zu";
+
+export function gruppiereVerlauf(
+  verlauf: readonly Whiteboard[],
+  pinSet: ReadonlySet<string>,
+  anfrage: string,
+  altZuerst: boolean,
+  nachCortex: boolean,
+  sprache: AppSprache,
+): [string, Whiteboard[]][] {
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const quelle = altZuerst ? [...verlauf].reverse() : verlauf;
+  const fest: Whiteboard[] = [];
+  const rest: Whiteboard[] = [];
+  for (const w of quelle) {
+    if (anfrage && !w.titel.toLowerCase().includes(anfrage)) continue;
+    if (pinSet.has(w.id)) fest.push(w);
+    else rest.push(w);
+  }
+  // Without a search only the newest few: the rail is no archive.
+  const sichtbar = anfrage || nachCortex ? rest : rest.slice(0, 12);
+  const gruppen: [string, Whiteboard[]][] = fest.length ? [[t("Angepinnt", "Pinned"), fest]] : [];
+  if (nachCortex) {
+    const nachName = new Map<string, Whiteboard[]>();
+    for (const w of sichtbar) {
+      const k = w.cortex || "";
+      const liste = nachName.get(k);
+      if (liste) liste.push(w);
+      else nachName.set(k, [w]);
+    }
+    const namen = [...nachName.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+    for (const n of namen) gruppen.push([n || t("Frei", "Free"), nachName.get(n)!]);
+  } else if (sichtbar.length) {
+    gruppen.push([fest.length ? t("Zuletzt", "Recent") : "", sichtbar]);
+  }
+  return gruppen;
+}
+
+const VerlaufEintrag = memo(function VerlaufEintrag({
+  w,
+  angepinnt,
+  sprache,
+  onOeffne,
+  onKontext,
+  onPinne,
+}: {
+  w: Whiteboard;
+  angepinnt: boolean;
+  sprache: AppSprache;
+  onOeffne: (w: Whiteboard) => void;
+  onKontext: (w: Whiteboard, x: number, y: number) => void;
+  onPinne: (id: string) => void;
+}) {
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  return (
+    <li>
+      <button
+        type="button"
+        className="reiter-verlauf-eintrag"
+        title={w.titel}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onKontext(w, e.clientX, e.clientY);
+        }}
+        onClick={() => onOeffne(w)}
+      >
+        {w.titel}
+      </button>
+      <button
+        type="button"
+        className="reiter-pin"
+        aria-pressed={angepinnt}
+        aria-label={angepinnt ? t(`${w.titel} lösen`, `Unpin ${w.titel}`) : t(`${w.titel} anpinnen`, `Pin ${w.titel}`)}
+        title={angepinnt ? t("Lösen", "Unpin") : t("Anpinnen", "Pin")}
+        onClick={() => onPinne(w.id)}
+      >
+        <SymbolBild name="pin" />
+      </button>
+    </li>
+  );
+});
 
 /**
  * The rail on the left (NO1, 8. 12., concept „geführt“): the history, every whiteboard he had,
@@ -66,10 +146,10 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
   }, [aktiv, offen?.brett, offen?.titel]);
   // Pins and the sorting are his arrangement of the rail: settings, not vault content.
   const [, neu] = useState(0);
-  const merke = (key: string, wert: string) => {
+  const merke = useCallback((key: string, wert: string) => {
     schreib(key, wert);
     neu((n) => n + 1);
-  };
+  }, []);
   const [suche, setSuche] = useState("");
   // Right click on an entry: pin or delete; deleting asks once more in the same menu.
   const [menue, setMenue] = useState<{ w: Whiteboard; x: number; y: number; sicher?: boolean; name?: string } | null>(null);
@@ -79,13 +159,17 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
     window.addEventListener("pointerdown", zu);
     return () => window.removeEventListener("pointerdown", zu);
   }, [menue]);
-  let pins: string[] = [];
-  try {
-    const roh: unknown = JSON.parse(lies(PIN_KEY) ?? "[]");
-    if (Array.isArray(roh)) pins = roh.filter((p): p is string => typeof p === "string");
-  } catch {
-    // A broken entry counts as no pins.
-  }
+  const pinsRoh = lies(PIN_KEY) ?? "[]";
+  const { pins, pinSet } = useMemo(() => {
+    let liste: string[] = [];
+    try {
+      const roh: unknown = JSON.parse(pinsRoh);
+      if (Array.isArray(roh)) liste = roh.filter((p): p is string => typeof p === "string");
+    } catch {
+      // A broken entry counts as no pins.
+    }
+    return { pins: liste, pinSet: new Set(liste) };
+  }, [pinsRoh]);
   const nachCortex = lies(SORT_KEY) === "1";
   const altZuerst = lies(ALT_KEY) === "1";
   // Folded or not is kept per page: default open on Tutor and Tafel (AT1669), collapsed on Home/Gehirn/Cortex/Dateien.
@@ -99,7 +183,27 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
     (basisOrt !== "tutor" && basisOrt !== "tafel") ||
     (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches);
   const zu = zuWert ? zuWert === "1" : standardZu;
-  const pinne = (id: string) => merke(PIN_KEY, JSON.stringify(pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id]));
+  const pinne = useCallback(
+    (id: string) => merke(PIN_KEY, JSON.stringify(pinSet.has(id) ? pins.filter((p) => p !== id) : [...pins, id])),
+    [merke, pins, pinSet],
+  );
+  const oeffneEintrag = useCallback(
+    (w: Whiteboard) => {
+      void oeffneGespeichertesBrett(
+        { id: w.id, titel: w.titel, cortex: w.cortex || null },
+        () => onWaehle("tutor"),
+      );
+    },
+    [onWaehle],
+  );
+  const kontextEintrag = useCallback((w: Whiteboard, x: number, y: number) => {
+    setMenue({ w, x, y });
+  }, []);
+  const anfrage = suche.trim().toLowerCase();
+  const gruppen = useMemo(
+    () => (zu ? [] : gruppiereVerlauf(verlauf, pinSet, anfrage, altZuerst, nachCortex, sprache)),
+    [zu, verlauf, pinSet, anfrage, altZuerst, nachCortex, sprache],
+  );
   const orte = (
     <div className="reiter-unten">
       {ORTE.filter((o) => o.bereich === "werkstatt").map((o) => {
@@ -137,16 +241,6 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
         </button>
       </nav>
     );
-  const anfrage = suche.trim().toLowerCase();
-  const treffer = (altZuerst ? [...verlauf].reverse() : verlauf).filter((w) => !anfrage || w.titel.toLowerCase().includes(anfrage));
-  const fest = treffer.filter((w) => pins.includes(w.id));
-  // Without a search only the newest few: the rail is no archive.
-  const rest = treffer.filter((w) => !pins.includes(w.id)).slice(0, anfrage || nachCortex ? undefined : 12);
-  const gruppen: [string, Whiteboard[]][] = fest.length ? [[t("Angepinnt", "Pinned"), fest]] : [];
-  if (nachCortex) {
-    const namen = [...new Set(rest.map((w) => w.cortex || ""))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
-    for (const n of namen) gruppen.push([n || t("Frei", "Free"), rest.filter((w) => (w.cortex || "") === n)]);
-  } else if (rest.length) gruppen.push([fest.length ? t("Zuletzt", "Recent") : "", rest]);
   return (
     <nav className="reiter-links" aria-label={APP_WOERTERBUCH.verlauf[sprache]}>
       {/* He drags the rail wider or narrower; a double click sets it back. */}
@@ -198,35 +292,15 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
             {name && <h3>{name}</h3>}
             <ul>
               {liste.map((w) => (
-                <li key={w.id}>
-                  <button
-                    type="button"
-                    className="reiter-verlauf-eintrag"
-                    title={w.titel}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setMenue({ w, x: e.clientX, y: e.clientY });
-                    }}
-                    onClick={() => {
-                      void oeffneGespeichertesBrett(
-                        { id: w.id, titel: w.titel, cortex: w.cortex || null },
-                        () => onWaehle("tutor"),
-                      );
-                    }}
-                  >
-                    {w.titel}
-                  </button>
-                  <button
-                    type="button"
-                    className="reiter-pin"
-                    aria-pressed={pins.includes(w.id)}
-                    aria-label={pins.includes(w.id) ? t(`${w.titel} lösen`, `Unpin ${w.titel}`) : t(`${w.titel} anpinnen`, `Pin ${w.titel}`)}
-                    title={pins.includes(w.id) ? t("Lösen", "Unpin") : t("Anpinnen", "Pin")}
-                    onClick={() => pinne(w.id)}
-                  >
-                    <SymbolBild name="pin" />
-                  </button>
-                </li>
+                <VerlaufEintrag
+                  key={w.id}
+                  w={w}
+                  angepinnt={pinSet.has(w.id)}
+                  sprache={sprache}
+                  onOeffne={oeffneEintrag}
+                  onKontext={kontextEintrag}
+                  onPinne={pinne}
+                />
               ))}
             </ul>
           </section>
