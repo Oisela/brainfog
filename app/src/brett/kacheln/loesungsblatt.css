@@ -16,6 +16,9 @@
   aspect-ratio: 210 / 297;
   container-type: inline-size;
 }
+.brett-el.brett-loesungsblatt[data-stift-aktiv="true"] {
+  touch-action: none;
+}
 /* The page drawn for the PDF (A1b): paper, no frame of a tile, a margin as on paper; the dot to
    the script opens nothing there, so it is left out. */
 .brett-el.brett-loesungsblatt.lb-druck {

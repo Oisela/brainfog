@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
 import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
 import { usePdfAusschnitt } from "../AusschnittKarte";
@@ -21,7 +21,10 @@ import {
   flusheSchreibblaetterFuerBlatt,
   handballenStand,
   hatSchreibblattInhalt,
+  istImHandballenCooldown,
   ladeSchreibblatt,
+  meldeStiftEnde,
+  meldeStiftKontakt,
   nurStiftTooltip,
   setzeNurStift,
   type HandballenStand,
@@ -415,6 +418,18 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       )
       .finally(() => setDeckt(false));
   };
+  const schuetzeVorHandballen = (e: PointerEvent<HTMLDivElement>) => {
+    if (!schreibOffen) return;
+    if (e.pointerType === "pen") {
+      if (e.type === "pointerup" || e.type === "pointercancel") meldeStiftEnde();
+      else meldeStiftKontakt();
+      return;
+    }
+    if (e.pointerType === "touch" && (handballenStand().nurStift || istImHandballenCooldown())) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
   return (
     <div
       ref={flaeche}
@@ -422,11 +437,16 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       data-id={el.id}
       data-aufgabe={el.aufgabe}
       data-loesung-stil={stil}
+      data-stift-aktiv={schreibOffen ? "true" : undefined}
       // The sheet grows with its lines (7. 12.), by whole A4 pages (16. 12.), never a cut.
       style={{ ...style, height: seite ? seite.hoehe * seite.zahl : "auto", minHeight: seite ? undefined : style.height, ["--a4-seite" as string]: seite ? `${seite.hoehe}px` : undefined }}
       data-seiten={seite?.zahl}
       role="group"
       aria-label={`Lösungsblatt: ${anzeige.titel}`}
+      onPointerDown={schuetzeVorHandballen}
+      onPointerMove={schuetzeVorHandballen}
+      onPointerUp={schuetzeVorHandballen}
+      onPointerCancel={schuetzeVorHandballen}
     >
       <div className="lb-kopf" onPointerDown={(e) => e.stopPropagation()}>
         <div className="auswahl lb-stilwahl" role="group" aria-label="Stil des Lösungsblatts">

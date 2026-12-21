@@ -18,13 +18,16 @@ export interface ZeigerProbe {
   getCoalescedEvents?: () => readonly ZeigerProbe[];
 }
 
-/** Palm-rejection state: manual "Nur Stift" toggle plus automatic pen detection. */
+/** Palm-rejection state: manual "Nur Stift" toggle, session pen detection, and active/cooldown contact. */
 export interface HandballenStand {
   nurStift: boolean;
   stiftErkannt: boolean;
+  stiftAktiv?: boolean;
+  letzterStiftKontaktMs?: number;
 }
 
 export const NUR_STIFT_KEY = "brainfog.brett.nurStift";
+export const PALM_COOLDOWN_MS = 400;
 
 const FALLBACK_PRESSURE = 0.5;
 const MIN_PEN_PRESSURE = 0.01;
@@ -102,12 +105,24 @@ export function extractWorldPoints(
 }
 
 /**
- * Palm-rejection predicate for drawing/erasing tools: once a stylus was detected or "Nur Stift" is
- * toggled on, touch pointers are ignored so the resting palm never leaves marks.
+ * Palm-rejection predicate for drawing/erasing tools: ignores touch pointers while "Nur Stift" is
+ * toggled on, once a stylus was detected in this session, during active pen contact, or within
+ * `cooldownMs` (default 400 ms) after pen lift.
  */
-export function shouldIgnoreDrawingPointer(pointerType: string | undefined, state: HandballenStand): boolean {
+export function shouldIgnoreDrawingPointer(
+  pointerType: string | undefined,
+  state: HandballenStand,
+  jetzt = Date.now(),
+  cooldownMs = PALM_COOLDOWN_MS,
+): boolean {
   if (pointerType === "pen") return false;
-  return pointerType === "touch" && (state.nurStift || state.stiftErkannt);
+  if (pointerType !== "touch") return false;
+  if (state.nurStift || state.stiftErkannt || state.stiftAktiv) return true;
+  return (
+    typeof state.letzterStiftKontaktMs === "number" &&
+    state.letzterStiftKontaktMs > 0 &&
+    jetzt - state.letzterStiftKontaktMs < cooldownMs
+  );
 }
 
 /**
@@ -121,6 +136,8 @@ export function isStylusEraser(e: Pick<ZeigerProbe, "pointerType" | "button" | "
 }
 
 let stiftErkannt = false;
+let stiftAktiv = false;
+let letzterStiftKontaktMs = 0;
 let nurStiftCache: boolean | null = null;
 let snapshot: HandballenStand | null = null;
 const hoerer = new Set<() => void>();
@@ -158,6 +175,25 @@ export function meldeStiftErkannt(): void {
   melde();
 }
 
+/** Records active pen contact (pointerdown / moving with buttons) to engage palm rejection. */
+export function meldeStiftKontakt(jetzt = Date.now()): void {
+  stiftAktiv = true;
+  letzterStiftKontaktMs = jetzt;
+  meldeStiftErkannt();
+}
+
+/** Records pen lift (pointerup / pointercancel), starting the post-contact palm-rejection cooldown. */
+export function meldeStiftEnde(jetzt = Date.now()): void {
+  stiftAktiv = false;
+  letzterStiftKontaktMs = jetzt;
+}
+
+/** True while a pen is touching or within `cooldownMs` (default 400 ms) after pen lift. */
+export function istImHandballenCooldown(jetzt = Date.now(), cooldownMs = PALM_COOLDOWN_MS): boolean {
+  if (stiftAktiv) return true;
+  return letzterStiftKontaktMs > 0 && jetzt - letzterStiftKontaktMs < cooldownMs;
+}
+
 /** Stable snapshot for `useSyncExternalStore`. */
 export function handballenStand(): HandballenStand {
   const nurStift = leseNurStift();
@@ -188,6 +224,8 @@ export function nurStiftTooltip(stand: HandballenStand): string {
 /** For tests only. */
 export function leereHandballenFuerTest(): void {
   stiftErkannt = false;
+  stiftAktiv = false;
+  letzterStiftKontaktMs = 0;
   nurStiftCache = null;
   snapshot = null;
   loesche(NUR_STIFT_KEY);
