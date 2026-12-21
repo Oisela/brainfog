@@ -7,7 +7,7 @@ import type { VorlesungZeile } from "../../../typen/VorlesungZeile";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import type { Spieler } from "../vorlesung/stelle";
 import * as api from "../api";
-import { AUFARBEITEN_FRAGE, Vorlesungen } from "./Vorlesungen";
+import { AUFARBEITEN_FRAGE, SUCH_DEBOUNCE_MS, Vorlesungen } from "./Vorlesungen";
 
 const z = vi.hoisted(() => ({
   ton: true,
@@ -131,10 +131,16 @@ const knopf = (text: string) =>
   ) as HTMLButtonElement | undefined;
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root.unmount());
   wurzel.remove();
   vi.restoreAllMocks();
 });
+
+const tippe = (feld: HTMLInputElement, wert: string) => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, wert);
+  feld.dispatchEvent(new Event("input", { bubbles: true }));
+};
 
 describe("VL6: Vorlesungen", () => {
   it("shows the text in sections with the minute and the marker where it was set", async () => {
@@ -164,14 +170,11 @@ describe("VL6: Vorlesungen", () => {
 
   it("searches the text and plays a hit", async () => {
     await zeige();
+    vi.useFakeTimers();
     const feld = wurzel.querySelector("input[type=search]") as HTMLInputElement;
-    const setze = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!;
+    await act(async () => tippe(feld, "linsen"));
     await act(async () => {
-      setze.call(feld, "linsen");
-      feld.dispatchEvent(new Event("input", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(SUCH_DEBOUNCE_MS);
     });
     const treffer = wurzel.querySelector(
       "[aria-label=Treffer] button",
@@ -228,25 +231,95 @@ describe("VL6: Vorlesungen", () => {
 
   it("ignores stale search results and reports audio deletion errors", async () => {
     await zeige();
+    vi.useFakeTimers();
     let resolveAlt!: (v: { sekunde: number; abschnitt: number; auszug: string }[]) => void;
     vi.mocked(api.vorlesungSuche)
       .mockImplementationOnce(() => new Promise((r) => (resolveAlt = r)))
       .mockResolvedValueOnce([]);
     const feld = wurzel.querySelector("input[type=search]") as HTMLInputElement;
-    const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => tippe(feld, "alt"));
     await act(async () => {
-      setze.call(feld, "alt");
-      feld.dispatchEvent(new Event("input", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(SUCH_DEBOUNCE_MS);
     });
-    await act(async () => {
-      setze.call(feld, "");
-      feld.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await act(async () => tippe(feld, ""));
     await act(async () => resolveAlt([{ sekunde: 100, abschnitt: 1, auszug: "veraltet" }]));
     expect(wurzel.querySelector("[aria-label=Treffer]")).toBeNull();
 
+    vi.useRealTimers();
     vi.mocked(api.vorlesungTonLoeschen).mockRejectedValueOnce("Datei gesperrt");
     await act(async () => knopf("Ton jetzt löschen")!.click());
     expect(wurzel.querySelector("[role=alert]")?.textContent).toContain("Datei gesperrt");
+  });
+
+  it("debounces rapid search typing, discards out-of-order responses, and cleans up on clear/unmount (#2642)", async () => {
+    await zeige();
+    vi.useFakeTimers();
+    vi.mocked(api.vorlesungSuche).mockClear();
+    const feld = wurzel.querySelector("input[type=search]") as HTMLInputElement;
+
+    // Rapid typing coalesces into a single IPC search call after the debounce window.
+    await act(async () => tippe(feld, "l"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SUCH_DEBOUNCE_MS - 30);
+    });
+    await act(async () => tippe(feld, "li"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SUCH_DEBOUNCE_MS - 30);
+    });
+    await act(async () => tippe(feld, "linsen"));
+    expect(api.vorlesungSuche).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SUCH_DEBOUNCE_MS);
+    });
+    expect(api.vorlesungSuche).toHaveBeenCalledTimes(1);
+    expect(api.vorlesungSuche).toHaveBeenCalledWith("V1", "linsen");
+
+    // Out-of-order responses: slow older query must NOT overwrite faster newer query.
+    let resolveSlow!: (v: { sekunde: number; abschnitt: number; auszug: string }[]) => void;
+    let resolveFast!: (v: { sekunde: number; abschnitt: number; auszug: string }[]) => void;
+    vi.mocked(api.vorlesungSuche)
+      .mockImplementationOnce(() => new Promise((r) => (resolveSlow = r)))
+      .mockImplementationOnce(() => new Promise((r) => (resolveFast = r)));
+
+    await act(async () => tippe(feld, "langsam"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SUCH_DEBOUNCE_MS);
+    });
+    await act(async () => tippe(feld, "schnell"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SUCH_DEBOUNCE_MS);
+    });
+
+    // Newer query resolves first.
+    await act(async () => {
+      resolveFast([{ sekunde: 600, abschnitt: 2, auszug: "Aktueller Treffer" }]);
+    });
+    expect(wurzel.querySelector("[aria-label=Treffer]")?.textContent).toContain("Aktueller Treffer");
+
+    // Older slower query resolves later and must be discarded.
+    await act(async () => {
+      resolveSlow([{ sekunde: 120, abschnitt: 1, auszug: "Veralteter Treffer" }]);
+    });
+    expect(wurzel.querySelector("[aria-label=Treffer]")?.textContent).toContain("Aktueller Treffer");
+    expect(wurzel.querySelector("[aria-label=Treffer]")?.textContent).not.toContain("Veralteter Treffer");
+
+    // Clearing before debounce expires cancels the pending search and clears hits immediately.
+    vi.mocked(api.vorlesungSuche).mockClear();
+    await act(async () => tippe(feld, "abgebrochen"));
+    await act(async () => tippe(feld, ""));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SUCH_DEBOUNCE_MS * 2);
+    });
+    expect(api.vorlesungSuche).not.toHaveBeenCalled();
+    expect(wurzel.querySelector("[aria-label=Treffer]")).toBeNull();
+
+    // Unmounting before debounce expires cancels the pending timer cleanly.
+    await act(async () => tippe(feld, "unmount"));
+    act(() => root.unmount());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SUCH_DEBOUNCE_MS * 2);
+    });
+    expect(api.vorlesungSuche).not.toHaveBeenCalled();
   });
 });
