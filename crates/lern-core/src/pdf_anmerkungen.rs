@@ -301,4 +301,38 @@ mod tests {
         assert_eq!(pdf::namen(&vault).unwrap(), ["Klausur.pdf", "Skript.pdf"]);
         assert_eq!(pdf::finde(&vault, "Klausur.original.pdf").unwrap(), None);
     }
+
+    #[test]
+    fn case_insensitive_backup_suffix_is_rejected_by_schreibe_pfad() {
+        let (_dir, _vault, uni) = fixture();
+        let pfad = uni.join("BLATT.ORIGINAL.PDF");
+        let original = b"%PDF-1.4\nbackup\n";
+        std::fs::write(&pfad, original).unwrap();
+
+        let err = schreibe_pfad(
+            &pfad,
+            "BLATT.ORIGINAL.PDF",
+            b"%PDF-1.4\nneu\n",
+            &stand(original),
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::Rejected(_)), "{err:?}");
+        assert_eq!(std::fs::read(&pfad).unwrap(), original);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_target_is_rejected_by_schreibe_pfad() {
+        let (dir, _vault, uni) = fixture();
+        let echt = dir.path().join("echt.pdf");
+        let link = uni.join("link.pdf");
+        let original = b"%PDF-1.4\necht\n";
+        std::fs::write(&echt, original).unwrap();
+        std::os::unix::fs::symlink(&echt, &link).unwrap();
+
+        let err =
+            schreibe_pfad(&link, "link.pdf", b"%PDF-1.4\nneu\n", &stand(original)).unwrap_err();
+        assert!(matches!(err, Error::Rejected(_)), "{err:?}");
+        assert_eq!(std::fs::read(&echt).unwrap(), original);
+    }
 }

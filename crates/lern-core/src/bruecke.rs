@@ -1226,4 +1226,81 @@ mod tests {
         assert_ne!(stand(b"a"), stand(b"b"));
         assert_eq!(stand(b"a").len(), 16);
     }
+
+    #[test]
+    fn corrupt_raster_headers_are_rejected_without_panicking() {
+        // Truncated PNG and wrong first chunk type.
+        assert_eq!(png_groesse(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0"), None);
+        let mut kein_ihdr = png(10, 10);
+        kein_ihdr[12..16].copy_from_slice(b"IDAT");
+        assert_eq!(png_groesse(&kein_ihdr), None);
+        assert!(pruefe_bild("anhang/a.png", &png(10, 0)).is_err());
+
+        // JPEG with 0xFF padding before SOF must parse cleanly.
+        let mut jpeg_padded = vec![0xff, 0xd8, 0xff, 0xff, 0xff, 0xc0, 0, 11, 8];
+        jpeg_padded.extend(120u16.to_be_bytes());
+        jpeg_padded.extend(240u16.to_be_bytes());
+        jpeg_padded.extend([0, 0, 0]);
+        assert_eq!(jpeg_groesse(&jpeg_padded), Some((240, 120)));
+
+        // Corrupt JPEGs: length < 2 (must not infinite-loop), EOI/SOS before SOF, truncated SOF.
+        for kaputt in [
+            vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x00],
+            vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01],
+            vec![0xff, 0xd8, 0xff, 0xd9],
+            vec![0xff, 0xd8, 0xff, 0xda, 0x00, 0x02],
+            vec![0xff, 0xd8, 0xff, 0xc0, 0x00, 0x05, 0x08],
+            vec![0xff, 0xd8, 0xff, 0xe0, 0xff, 0xff, 0x00],
+            vec![0xff, 0xd8, 0x00, 0x00],
+        ] {
+            assert_eq!(jpeg_groesse(&kaputt), None, "{kaputt:?}");
+            assert!(pruefe_bild("anhang/a.jpg", &kaputt).is_err());
+        }
+
+        // Corrupt WebP variants: bad VP8 sync code, bad VP8L signature, truncated VP8X, unknown chunk.
+        let mut bad_vp8 = b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0\0\0\0\x00\x00\x00".to_vec();
+        bad_vp8.extend([10, 0, 10, 0]);
+        assert_eq!(webp_groesse(&bad_vp8), None);
+        let mut bad_vp8l = b"RIFF\0\0\0\0WEBPVP8L\0\0\0\0\x00".to_vec();
+        bad_vp8l.extend([0, 0, 0, 0]);
+        assert_eq!(webp_groesse(&bad_vp8l), None);
+        assert_eq!(
+            webp_groesse(b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x01"),
+            None
+        );
+        assert_eq!(webp_groesse(b"RIFF\0\0\0\0WEBPVP8?1234567890"), None);
+    }
+
+    #[test]
+    fn svg_namespace_mode_data_uris_and_url_fragments_are_enforced() {
+        // Without xmlns: rejected by strict mode, accepted when mit_ns = false, still blocks scripts.
+        let ohne_ns = b"<svg viewBox=\"0 0 10 10\"><rect width=\"5\" height=\"5\"/></svg>";
+        assert!(pruefe_svg_inhalt(ohne_ns, true).is_err());
+        assert!(pruefe_svg_inhalt(ohne_ns, false).is_ok());
+        assert!(pruefe_svg_inhalt(b"<svg><script>alert(1)</script></svg>", false).is_err());
+
+        // Allowed raster data URIs on <image>, disallowed MIME types rejected.
+        assert!(pruefe_bild(
+            "anhang/a.svg",
+            &svg("<image width=\"1\" height=\"1\" href=\"data:image/jpeg;base64,AAAA\"/>")
+        )
+        .is_ok());
+        assert!(pruefe_bild(
+            "anhang/a.svg",
+            &svg("<image width=\"1\" height=\"1\" href=\"data:image/webp;base64,AAAA\"/>")
+        )
+        .is_ok());
+        for verboten in [
+            "<image width=\"1\" height=\"1\" href=\"data:image/gif;base64,AAAA\"/>",
+            "<image width=\"1\" height=\"1\" href=\"data:text/html;base64,AAAA\"/>",
+            "<rect fill=\"url(#)\"/>",
+            "<rect fill=\"url(#a b)\"/>",
+            "<rect width=\"1\"",
+        ] {
+            assert!(
+                pruefe_bild("anhang/a.svg", &svg(verboten)).is_err(),
+                "{verboten}"
+            );
+        }
+    }
 }

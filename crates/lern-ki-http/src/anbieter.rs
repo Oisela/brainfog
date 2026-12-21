@@ -754,4 +754,33 @@ mod tests {
             .events
             .is_empty());
     }
+
+    #[tokio::test]
+    async fn paid_provider_is_blocked_before_call_when_budget_is_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        ki::setze_budget(&v, 0.0).unwrap();
+
+        let mut warnungen = Vec::new();
+        let res = bezahlt(
+            &Haengt,
+            &v,
+            "frei",
+            1,
+            None,
+            &bitte(Wahl::Auto),
+            &mut |_| panic!("provider must not stream when budget is exhausted"),
+            &mut warnungen,
+        )
+        .await;
+        assert!(matches!(
+            res,
+            Err(TutorFehler::Ki(ki::KiFehler::Budget { .. }))
+        ));
+        assert!(lern_core::log::read_all(&v.path("ausgaben"))
+            .unwrap()
+            .events
+            .is_empty());
+    }
 }

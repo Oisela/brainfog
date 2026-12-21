@@ -186,3 +186,121 @@ impl Werkzeuge {
         }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::schreiben::Wunsch;
+    use crate::testhilfe::{beispiel, json as parse};
+
+    #[test]
+    fn kette_bewerten_validates_args_respects_write_switch_and_dry_run() {
+        let (_d, w) = beispiel();
+        w.vault.set_device("pc").unwrap();
+        let echt = Wunsch::default();
+        let trocken = Wunsch {
+            trocken: true,
+            ..Wunsch::default()
+        };
+
+        // Missing schritt or invalid urteil is rejected before touching the vault.
+        assert!(w
+            .kette_bewerten(&json!({"urteil": "allein"}), &echt)
+            .is_err());
+        assert!(w
+            .kette_bewerten(&json!({"schritt": "s1", "urteil": "falsch"}), &echt)
+            .is_err());
+
+        // Write switch off -> refused.
+        lern_core::bruecke::schreiben_setzen(&w.vault, false).unwrap();
+        assert!(w
+            .kette_bewerten(&json!({"schritt": "s1", "urteil": "allein"}), &echt)
+            .is_err());
+
+        // Enable write switch: dry run does not save.
+        lern_core::bruecke::schreiben_setzen(&w.vault, true).unwrap();
+        let dry = parse(
+            &w.kette_bewerten(&json!({"schritt": "s1", "urteil": "allein"}), &trocken)
+                .unwrap(),
+        );
+        assert_eq!(dry["gespeichert"], false);
+        assert_eq!(dry["trocken"], true);
+
+        // Unknown step is rejected by core.
+        assert!(w
+            .kette_bewerten(
+                &json!({
+                    "schritt": "s-unbekannt",
+                    "urteil": "nachfrage",
+                    "brett": "b-1",
+                    "thema": crate::testhilfe::THEMA,
+                }),
+                &echt,
+            )
+            .is_err());
+
+        // Known formula node from the example vault is saved as a review.
+        let res = parse(
+            &w.kette_bewerten(
+                &json!({
+                    "schritt": "01M61H2D2M8Z9H78PY1GW8TQPM",
+                    "urteil": "nachfrage",
+                    "satz": "Kurz geholfen."
+                }),
+                &echt,
+            )
+            .unwrap(),
+        );
+        assert_eq!(res["gespeichert"], true);
+    }
+
+    #[test]
+    fn nachuebung_bewerten_validates_args_and_handles_dry_run_and_write_guard() {
+        let (_d, w) = beispiel();
+        let echt = Wunsch::default();
+        let trocken = Wunsch {
+            trocken: true,
+            ..Wunsch::default()
+        };
+        let probe_id = lern_core::Id::new().to_string();
+
+        // Invalid or missing probe/nr/urteil are rejected.
+        assert!(w
+            .nachuebung_bewerten(
+                &json!({"probe": "keine-ulid", "nr": "1", "urteil": "allein"}),
+                &echt
+            )
+            .is_err());
+        assert!(w
+            .nachuebung_bewerten(&json!({"probe": probe_id, "urteil": "allein"}), &echt)
+            .is_err());
+        assert!(w
+            .nachuebung_bewerten(
+                &json!({"probe": probe_id, "nr": "1", "urteil": "ungueltig"}),
+                &echt
+            )
+            .is_err());
+
+        // Write switch off -> refused.
+        lern_core::bruecke::schreiben_setzen(&w.vault, false).unwrap();
+        assert!(w
+            .nachuebung_bewerten(
+                &json!({"probe": probe_id, "nr": "1", "urteil": "allein"}),
+                &echt
+            )
+            .is_err());
+
+        // Write switch on: dry run succeeds without writing.
+        lern_core::bruecke::schreiben_setzen(&w.vault, true).unwrap();
+        let dry = parse(
+            &w.nachuebung_bewerten(
+                &json!({"probe": probe_id, "nr": "1", "urteil": "korrigiert"}),
+                &trocken,
+            )
+            .unwrap(),
+        );
+        assert_eq!(dry["gespeichert"], false);
+        assert_eq!(dry["trocken"], true);
+    }
+}

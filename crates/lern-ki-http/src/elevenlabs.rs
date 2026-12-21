@@ -1386,4 +1386,28 @@ mod tests {
         });
         assert_eq!(http.to_string(), msg);
     }
+
+    #[test]
+    fn pcm16_clamps_out_of_range_and_nan_samples_cleanly() {
+        let bytes = pcm16(&[-2.0, -1.0, 0.0, 1.0, 2.0, f32::NAN]);
+        let werte: Vec<i16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| i16::from_le_bytes(c))
+            .collect();
+        assert_eq!(werte, vec![-i16::MAX, -i16::MAX, 0, i16::MAX, i16::MAX, 0]);
+    }
+
+    #[test]
+    fn gehoert_aus_ignores_unknown_events_and_rejects_corrupt_json() {
+        assert_eq!(
+            gehoert_aus(r#"{"message_type":"session_started"}"#).unwrap(),
+            None
+        );
+        assert!(matches!(
+            gehoert_aus("{nicht-json"),
+            Err(HttpFehler::Stream { .. })
+        ));
+    }
 }

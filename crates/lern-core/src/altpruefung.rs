@@ -2256,4 +2256,34 @@ Text mit --- im Körper
         assert_eq!(fach("notenschluessel: [90, 87, 75, 63, 50]"), None);
         assert_eq!(fach("notenschluessel: gut"), None);
     }
+
+    #[test]
+    fn markiere_ki_geprueft_updates_only_generated_exams_and_refuses_real_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let ki_pfad = dir.path().join("ki.md");
+        std::fs::write(
+            &ki_pfad,
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1A\ntyp: pruefung\nschema: 1\ntitel: KI-Probe\nart: ki_probe\nki: ungeprueft\n---\nText bleibt.\n",
+        )
+        .unwrap();
+
+        markiere_ki_geprueft(&ki_pfad, KiBeleg::Rechnung).unwrap();
+        let doc = frontmatter::read(&ki_pfad).unwrap();
+        let p = Pruefung::from_document(&doc).unwrap();
+        assert_eq!(p.ki, Some(KiStand::Geprueft));
+        assert_eq!(p.ki_bestaetigt, Some(KiBeleg::Rechnung));
+        assert_eq!(doc.body.trim(), "Text bleibt.");
+
+        // Updating to Nutzer replaces ki_bestaetigt cleanly.
+        markiere_ki_geprueft(&ki_pfad, KiBeleg::Nutzer).unwrap();
+        let p2 = Pruefung::from_document(&frontmatter::read(&ki_pfad).unwrap()).unwrap();
+        assert_eq!(p2.ki_bestaetigt, Some(KiBeleg::Nutzer));
+
+        // Real exam is refused and left untouched.
+        let echt_pfad = dir.path().join("echt.md");
+        let echt_roh = "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1B\ntyp: pruefung\nschema: 1\ntitel: Echt\nart: pruefung\n---\n";
+        std::fs::write(&echt_pfad, echt_roh).unwrap();
+        assert!(markiere_ki_geprueft(&echt_pfad, KiBeleg::Nutzer).is_err());
+        assert_eq!(std::fs::read_to_string(&echt_pfad).unwrap(), echt_roh);
+    }
 }

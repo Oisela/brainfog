@@ -347,4 +347,123 @@ mod tests {
             SteuerZiel::Probe { pruefung, .. } if pruefung == offen
         ));
     }
+
+    #[test]
+    fn no_spoiler_blocks_withheld_lesson_untouched_sheet_and_wrong_probe_kinds() {
+        let (_d, v) = beispiel();
+        let fach = crate::objekte::list(&v, crate::objekte::Typ::Fach)
+            .unwrap()
+            .0
+            .into_iter()
+            .next()
+            .unwrap();
+        let fach_id = fach.id().unwrap();
+        let p_dir = fach.path.parent().unwrap().join("pruefungen");
+        std::fs::create_dir_all(&p_dir).unwrap();
+
+        // Withheld exam referencing LEKTION must block `karte("lektion", LEKTION)` (No-Spoiler).
+        let klausur = Id::new();
+        std::fs::write(
+            p_dir.join(format!("{klausur}-klausur.md")),
+            format!(
+                "---\nid: {klausur}\ntyp: pruefung\nschema: 1\ntitel: Geheime Klausur\nfach: {fach_id}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 10\n  lektionen:\n  - {LEKTION}\n---\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            karte(&v, jetzt(), "lektion", Some(LEKTION), None, None).unwrap(),
+            None
+        );
+
+        // Untouched exercise sheet is blocked; open exercise sheet works only for existing task nr.
+        let blatt_geheim = Id::new();
+        let blatt_offen = Id::new();
+        let altfragen = Id::new();
+        std::fs::write(
+            p_dir.join(format!("{blatt_geheim}-b1.md")),
+            format!(
+                "---\nid: {blatt_geheim}\ntyp: pruefung\nschema: 1\ntitel: Blatt Geheim\nfach: {fach_id}\nart: uebung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 5\n---\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            p_dir.join(format!("{blatt_offen}-b2.md")),
+            format!(
+                "---\nid: {blatt_offen}\ntyp: pruefung\nschema: 1\ntitel: Blatt Offen\nfach: {fach_id}\nart: uebung\nunberuehrt: false\nteilaufgaben:\n- nr: '1'\n  punkte: 5\n---\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            p_dir.join(format!("{altfragen}-af.md")),
+            format!(
+                "---\nid: {altfragen}\ntyp: pruefung\nschema: 1\ntitel: Altfragen\nfach: {fach_id}\nart: altfragen\nunberuehrt: false\nteilaufgaben: []\n---\n"
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(
+            karte(
+                &v,
+                jetzt(),
+                "blatt",
+                Some(&blatt_geheim.to_string()),
+                None,
+                None
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            karte(
+                &v,
+                jetzt(),
+                "blatt",
+                Some(&blatt_offen.to_string()),
+                None,
+                Some("99")
+            )
+            .unwrap(),
+            None
+        );
+        let ok_blatt = karte(
+            &v,
+            jetzt(),
+            "blatt",
+            Some(&blatt_offen.to_string()),
+            None,
+            Some("1"),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            ok_blatt.ziel,
+            SteuerZiel::Blatt { blatt, nr: Some(ref n), .. } if blatt == blatt_offen && n == "1"
+        ));
+
+        // Neither exercises nor altfragen collections qualify as mock exams (`probe`).
+        assert_eq!(
+            karte(
+                &v,
+                jetzt(),
+                "probe",
+                Some(&blatt_offen.to_string()),
+                None,
+                None
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(
+            karte(
+                &v,
+                jetzt(),
+                "probe",
+                Some(&altfragen.to_string()),
+                None,
+                None
+            )
+            .unwrap(),
+            None
+        );
+    }
 }

@@ -387,4 +387,68 @@ mod tests {
         assert!(extrahiere_pptx_mit_limits(&deck, 4096, 900, 10).is_err());
         assert!(extrahiere_pptx_mit_limits(&deck, 4096, 8192, 1).is_err());
     }
+
+    fn baue_zip_bytes(eintraege: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        {
+            let mut w = ZipWriter::new(Cursor::new(&mut buf));
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            for (name, inhalt) in eintraege {
+                w.start_file(*name, opts).unwrap();
+                w.write_all(inhalt).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        buf
+    }
+
+    #[test]
+    fn lehnt_dtd_non_utf8_unbekannte_endung_und_dateigroessenlimit_ab() {
+        // DTD / XXE payload in DOCX and PPTX must be rejected by roxmltree.
+        let dtd_docx = baue_zip(&[(
+            "word/document.xml",
+            "<!DOCTYPE doc [<!ENTITY x \"boom\">]><w:document><w:p><w:r><w:t>&x;</w:t></w:r></w:p></w:document>",
+        )]);
+        assert!(extrahiere_docx(&dtd_docx).is_err());
+        let dtd_pptx = baue_zip(&[(
+            "ppt/slides/slide1.xml",
+            "<!DOCTYPE sld><p:sld><a:p><a:r><a:t>x</a:t></a:r></a:p></p:sld>",
+        )]);
+        assert!(extrahiere_pptx(&dtd_pptx).is_err());
+
+        // Non-UTF-8 XML entry inside DOCX and PPTX must be rejected cleanly.
+        let bad_utf8_docx = baue_zip_bytes(&[("word/document.xml", &[0xff, 0xfe, 0x3c, 0x3e])]);
+        assert!(extrahiere_docx(&bad_utf8_docx)
+            .unwrap_err()
+            .to_string()
+            .contains("UTF-8"));
+        let bad_utf8_pptx = baue_zip_bytes(&[("ppt/slides/slide1.xml", &[0x80, 0xff])]);
+        assert!(extrahiere_pptx(&bad_utf8_pptx)
+            .unwrap_err()
+            .to_string()
+            .contains("UTF-8"));
+
+        // Unsupported extension is rejected by extrahiere_office.
+        assert!(extrahiere_office("skript.pdf", b"%PDF-1.4").is_err());
+
+        // Empty slide renders explicit placeholder instead of dropping slide numbering.
+        let leer_pptx = baue_zip(&[("ppt/slides/slide1.xml", "<p:sld xmlns:p=\"urn:p\"/>")]);
+        assert_eq!(
+            extrahiere_pptx(&leer_pptx).unwrap(),
+            "## Folie 1\n\n(ohne Text)"
+        );
+
+        // File size cap in extrahiere_office_pfad rejects files above MAX_OFFICE_DATEI_BYTES
+        // before reading them into memory (sparse file via set_len).
+        let dir = tempfile::tempdir().unwrap();
+        let riesig = dir.path().join("riesig.docx");
+        let f = std::fs::File::create(&riesig).unwrap();
+        f.set_len(MAX_OFFICE_DATEI_BYTES + 1).unwrap();
+        drop(f);
+        let meta = std::fs::metadata(&riesig).unwrap();
+        let err = extrahiere_office_pfad(&riesig, "riesig.docx", &meta)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("zu groß"), "{err}");
+    }
 }

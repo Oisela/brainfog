@@ -362,3 +362,111 @@ impl MatheKontext {
         ctx
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_compound_units_brackets_unicode_and_exponents() {
+        assert_eq!(
+            Dimension::aus_einheit("m/s"),
+            Some(Dimension::GESCHWINDIGKEIT)
+        );
+        assert_eq!(Dimension::aus_einheit("kg*m/s^2"), Some(Dimension::KRAFT));
+        assert_eq!(Dimension::aus_einheit("kg·m/s²"), Some(Dimension::KRAFT));
+        assert_eq!(Dimension::aus_einheit("[J]"), Some(Dimension::ENERGIE));
+        assert_eq!(
+            Dimension::aus_einheit("kg*m^2*s^{-2}"),
+            Some(Dimension::ENERGIE)
+        );
+        assert_eq!(
+            Dimension::aus_einheit("(kg*m)/(s^2)"),
+            Some(Dimension::KRAFT)
+        );
+        assert_eq!(
+            Dimension::aus_einheit("m/s/s"),
+            Some(Dimension::BESCHLEUNIGUNG)
+        );
+        assert_eq!(
+            Dimension::aus_einheit("m³"),
+            Some(Dimension::neu(0, 3, 0, 0, 0))
+        );
+        assert_eq!(
+            Dimension::aus_einheit("rad"),
+            Some(Dimension::DIMENSIONSLOS)
+        );
+        assert_eq!(Dimension::aus_einheit("1/s"), Some(Dimension::FREQUENZ));
+        assert_eq!(Dimension::aus_einheit("N*m"), Some(Dimension::ENERGIE));
+
+        for ungueltig in ["", "   ", "[]", "unbekannt", "m^abc", "m/", "/s", "m^200"] {
+            assert_eq!(Dimension::aus_einheit(ungueltig), None, "{ungueltig}");
+        }
+    }
+
+    #[test]
+    fn checked_arithmetic_and_parser_guard_against_i8_overflow() {
+        let max_l = Dimension::neu(0, i8::MAX, 0, 0, 0);
+        let min_l = Dimension::neu(0, i8::MIN, 0, 0, 0);
+
+        assert_eq!(max_l.checked_mul(Dimension::LAENGE), None);
+        assert_eq!(min_l.checked_div(Dimension::LAENGE), None);
+        assert_eq!(Dimension::ENERGIE.checked_pow(64), None);
+        assert_eq!(Dimension::neu(0, 2, 0, 0, 0).checked_pow(64), None);
+        assert_eq!(Dimension::neu(0, -1, 0, 0, 0).checked_pow(i8::MIN), None);
+
+        // Overflow via unit string parsing must return None instead of wrapping or panicking.
+        assert_eq!(Dimension::aus_einheit("m^127*m"), None);
+        assert_eq!(Dimension::aus_einheit("m^100*m^100"), None);
+        assert_eq!(Dimension::aus_einheit("J^100"), None);
+        assert_eq!(Dimension::aus_einheit("m^127/m^-1"), None);
+    }
+
+    #[test]
+    fn equivalence_respects_unit_system_and_non_mechanical_exponents() {
+        assert!(Dimension::ENERGIE.aequivalent_in(Dimension::ENERGIE, Einheitensystem::Si));
+        assert!(!Dimension::ENERGIE.aequivalent_in(Dimension::MASSE, Einheitensystem::Si));
+        assert!(!Dimension::ENERGIE.aequivalent_in(Dimension::MASSE, Einheitensystem::Cgs));
+
+        // Natural units (hbar = c = 1): [E] = [p] = [m] (effective mass dimension +1), [L] = [T] (-1).
+        assert!(
+            Dimension::ENERGIE.aequivalent_in(Dimension::MASSE, Einheitensystem::NatuerlichHbarC)
+        );
+        assert!(
+            Dimension::IMPULS.aequivalent_in(Dimension::ENERGIE, Einheitensystem::NatuerlichHbarC)
+        );
+        assert!(Dimension::LAENGE.aequivalent_in(Dimension::ZEIT, Einheitensystem::NatuerlichHbarC));
+        assert!(Dimension::GESCHWINDIGKEIT
+            .aequivalent_in(Dimension::DIMENSIONSLOS, Einheitensystem::NatuerlichHbarC));
+        // Electric current and temperature still must match in natural units.
+        assert!(!Dimension::STROM
+            .aequivalent_in(Dimension::DIMENSIONSLOS, Einheitensystem::NatuerlichHbarC));
+        assert!(!Dimension::TEMPERATUR
+            .aequivalent_in(Dimension::DIMENSIONSLOS, Einheitensystem::NatuerlichHbarC));
+
+        // Dimensionless mode accepts any pair.
+        assert!(Dimension::ENERGIE
+            .aequivalent_in(Dimension::TEMPERATUR, Einheitensystem::Dimensionslos));
+    }
+
+    #[test]
+    fn symbol_effective_dimension_prefers_explicit_and_falls_back_to_unit_string() {
+        let nur_einheit = SymbolBedeutung {
+            einheit: Some("kg*m/s^2".into()),
+            ..SymbolBedeutung::default()
+        };
+        assert_eq!(nur_einheit.effektive_dimension(), Some(Dimension::KRAFT));
+
+        let explizit = SymbolBedeutung {
+            einheit: Some("m".into()),
+            dimension: Some(Dimension::ZEIT),
+            ..SymbolBedeutung::default()
+        };
+        assert_eq!(explizit.effektive_dimension(), Some(Dimension::ZEIT));
+
+        let mut ctx = MatheKontext::standard_si();
+        ctx.symbole.insert("k".into(), nur_einheit);
+        assert_eq!(ctx.dimension_fuer("k"), Some(Dimension::KRAFT));
+        assert_eq!(ctx.dimension_fuer("unbekannt"), None);
+    }
+}

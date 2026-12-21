@@ -1627,4 +1627,78 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn cas_header_and_secret_debug_masking_behave_safely() {
+        assert_eq!(cas_header(None), Some((IF_NONE_MATCH, "*".to_string())));
+        assert_eq!(
+            cas_header(Some("\"etag-1\"")),
+            Some((IF_MATCH, "\"etag-1\"".to_string()))
+        );
+        assert_eq!(cas_header(Some("")), None);
+
+        let s3 = S3Konfig {
+            endpoint: "https://s3.example.com".into(),
+            bucket: "vault".into(),
+            region: "auto".into(),
+            prefix: String::new(),
+            access_key_id: "AKIA-TEST".into(),
+            secret_access_key: Geheimnis::neu("super-secret-s3-value"),
+        };
+        let s3_dbg = format!("{s3:?}");
+        assert!(!s3_dbg.contains("super-secret-s3-value"));
+        assert!(s3_dbg.contains("<verborgen>"));
+
+        let dav_basic = WebDavAuth::Basic {
+            benutzer: "user".into(),
+            passwort: Geheimnis::neu("super-secret-dav-pw"),
+        };
+        let dav_bearer = WebDavAuth::Bearer(Geheimnis::neu("super-secret-bearer"));
+        assert!(!format!("{dav_basic:?}").contains("super-secret-dav-pw"));
+        assert!(!format!("{dav_bearer:?}").contains("super-secret-bearer"));
+    }
+
+    #[test]
+    fn lese_antwort_begrenzt_enforces_size_limit_for_known_and_chunked_bodies() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let srv = tokio::spawn(async move {
+                for resp in [
+                    "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n12345678901234567890",
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n6\r\nabcdef\r\n6\r\nghijkm\r\n0\r\n\r\n",
+                    "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nokay",
+                ] {
+                    let (mut sock, _) = listener.accept().await.unwrap();
+                    let mut buf = [0u8; 512];
+                    let _ = sock.read(&mut buf).await;
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                }
+            });
+
+            let client = http_client_bauen(&format!("http://{addr}")).unwrap();
+            // 1. Declared Content-Length > limit (8) -> Format error.
+            let r1 = client.get(format!("http://{addr}/1")).send().await.unwrap();
+            assert!(matches!(
+                lese_antwort_begrenzt(r1, 8).await,
+                Err(SyncTransportFehler::Format(_))
+            ));
+            // 2. Chunked stream exceeding limit (8) -> Format error.
+            let r2 = client.get(format!("http://{addr}/2")).send().await.unwrap();
+            assert!(matches!(
+                lese_antwort_begrenzt(r2, 8).await,
+                Err(SyncTransportFehler::Format(_))
+            ));
+            // 3. Body within limit succeeds.
+            let r3 = client.get(format!("http://{addr}/3")).send().await.unwrap();
+            assert_eq!(lese_antwort_begrenzt(r3, 8).await.unwrap(), b"okay");
+
+            srv.await.unwrap();
+            Ok(())
+        })
+        .unwrap();
+    }
 }
