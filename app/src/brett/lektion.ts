@@ -70,7 +70,8 @@ export function kanal(
 /** The commands of `app/src-tauri/src/tutor_lektion.rs` (0.7, K4); the rules are in the core. */
 export const lektionApi = {
   start: (wo: LektionWo) => invoke<LektionAngebot>("tutor_lektion_start", { datei: wo.datei ?? null, cortex: wo.cortex ?? null }),
-  gliederung: (datei: string) => invoke<LektionGliederung | null>("tutor_lektion_gliederung", { datei }),
+  gliederung: (datei: string, nurQuelle = false) =>
+    invoke<LektionGliederung | null>("tutor_lektion_gliederung", nurQuelle ? { datei, nurQuelle: true } : { datei }),
   /** QE2: the model reads the first pages; only on a click, where neither bookmarks nor contents exist. */
   gliederungErkennen: (datei: string) => invoke<LektionGliederung>("tutor_lektion_gliederung_erkennen", { datei }),
   vorbereiten: (

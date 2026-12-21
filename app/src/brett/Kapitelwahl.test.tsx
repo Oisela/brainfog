@@ -2,7 +2,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { bereicheAus, Kapitelwahl, type KapitelWahl } from "./Kapitelwahl";
+import { invoke } from "@tauri-apps/api/core";
+import * as pdfLadenMod from "../ansichten/pdf-laden";
+import { bereicheAus, Kapitelwahl, Vorschau, type KapitelWahl } from "./Kapitelwahl";
 import type { LektionGliederung } from "../../../typen/LektionGliederung";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -288,4 +290,98 @@ it("VB1: adds hierarchical chapter numbers to unnumbered bookmarks while skippin
     "2 MagnetostatikS. 13–25",
     "LiteraturverzeichnisS. 26–30",
   ]);
+});
+
+it("zooms inline and dialog PDF previews with -, reset, and + and resets zoom on source change (#2582)", async () => {
+  const gezeichnet: Array<{ seite: number; breite: number }> = [];
+  const oeffnen = vi.fn(async () => ({
+    seiten: 6,
+    zeichne: async (s: number, _c: HTMLCanvasElement, breite: number) => void gezeichnet.push({ seite: s, breite }),
+    stuecke: async () => [],
+    schliesse: () => {},
+  }));
+
+  await act(async () =>
+    root.render(<Vorschau quelle="T3/Blatt 1.pdf" seiten={0} ab={1} breite={220} oeffnen={oeffnen} />),
+  );
+  // Real page count comes from pdf.js when seiten starts at 0 (#2577).
+  expect(host.textContent).toContain("Seite 1 von 6");
+  expect(host.textContent).not.toContain("von 0");
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 220 });
+
+  const rahmen = () => host.querySelector<HTMLElement>(".lektion-vorschau-rahmen")!;
+  const kleiner = () => host.querySelector<HTMLButtonElement>('[aria-label="Vorschau verkleinern"]')!;
+  const groesser = () => host.querySelector<HTMLButtonElement>('[aria-label="Vorschau heranzoomen"]')!;
+  const reset = () => host.querySelector<HTMLButtonElement>('[aria-label="Zoom zurücksetzen auf 100 %"]')!;
+
+  expect(reset().textContent?.trim()).toBe("100 %");
+  expect(rahmen().hasAttribute("data-gezoomt")).toBe(false);
+
+  await act(async () => groesser().click());
+  expect(reset().textContent?.trim()).toBe("125 %");
+  expect(rahmen().hasAttribute("data-gezoomt")).toBe(true);
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 275 });
+
+  await act(async () => reset().click());
+  expect(reset().textContent?.trim()).toBe("100 %");
+  expect(rahmen().hasAttribute("data-gezoomt")).toBe(false);
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 220 });
+
+  await act(async () => kleiner().click());
+  await act(async () => kleiner().click());
+  expect(reset().textContent?.trim()).toBe("50 %");
+  expect(kleiner().disabled).toBe(true);
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 110 });
+
+  // Open enlarged preview dialog and verify independent zoom controls.
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Vorschau vergrößern"]')!.click());
+  const dialog = document.querySelector<HTMLElement>(".lektion-vorschau-dialog")!;
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 720 });
+  const dialogGroesser = dialog.querySelector<HTMLButtonElement>('[aria-label="Vorschau heranzoomen"]')!;
+  const dialogReset = dialog.querySelector<HTMLButtonElement>('[aria-label="Zoom zurücksetzen auf 100 %"]')!;
+  await act(async () => dialogGroesser.click());
+  expect(dialogReset.textContent?.trim()).toBe("125 %");
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 900 });
+  await act(async () => dialogReset.click());
+  expect(dialogReset.textContent?.trim()).toBe("100 %");
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 720 });
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Vorschau schließen"]')!.click());
+
+  // Changing source resets inline zoom to 100 %.
+  await act(async () =>
+    root.render(<Vorschau quelle="T3/Blatt 2.pdf" seiten={3} ab={1} breite={220} oeffnen={oeffnen} />),
+  );
+  expect(reset().textContent?.trim()).toBe("100 %");
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 220 });
+});
+
+it("uses oeffnePdfGecacht when opening preview PDFs (#2577)", async () => {
+  const dok = {
+    seiten: 2,
+    zeichne: async () => {},
+    stuecke: async () => [],
+    schliesse: () => {},
+  };
+  const cacheSpy = vi.spyOn(pdfLadenMod, "oeffnePdfGecacht").mockResolvedValue({
+    dokument: dok,
+    stand: "s1",
+    cacheHit: true,
+  });
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "pdf_meta") return { mtimeMs: 1, groesse: 42 };
+    if (cmd === "pdf_lesen") return new ArrayBuffer(42);
+    return null;
+  });
+
+  try {
+    await act(async () =>
+      root.render(<Vorschau quelle="T3/Blatt 1.pdf" seiten={2} ab={1} breite={220} />),
+    );
+    expect(cacheSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ schluessel: "pdf:T3/Blatt 1.pdf" }),
+    );
+  } finally {
+    cacheSpy.mockRestore();
+    vi.mocked(invoke).mockReset();
+  }
 });

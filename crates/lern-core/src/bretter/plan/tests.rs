@@ -2559,6 +2559,25 @@ fn ticked_chapters_of_a_pdf_are_all_the_tutor_reads_of_it() {
         .unwrap()
         .is_none());
 
+    // Fast sheet-preview path resolves the path without invoking lopdf parsing.
+    let roh_pdf = dr.path().join("T3/Roh.pdf");
+    std::fs::write(&roh_pdf, b"kein gueltiges pdf").unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    let roh_id = kennung(&v, vid, "T3/Roh.pdf");
+    assert_eq!(
+        pdf_quelle(&v, &roh_id).unwrap().as_deref(),
+        Some("T3/Roh.pdf")
+    );
+    assert_eq!(
+        pdf_quelle(&v, &kennung(&v, vid, "T3/Notizen.md")).unwrap(),
+        None
+    );
+    assert_eq!(pdf_quelle(&v, "nicht-vorhanden").unwrap(), None);
+    // Locked folder stays hidden from pdf_quelle just like pdf_gliederung.
+    dateien::schalter_setzen(&v, vid, "T3", dateien::Schalter::Lesen, false).unwrap();
+    assert_eq!(pdf_quelle(&v, &roh_id).unwrap(), None);
+    dateien::schalter_setzen(&v, vid, "T3", dateien::Schalter::Lesen, true).unwrap();
+
     // Kapitel 2 ticked: pages 4 and 5 go along, read now with lopdf, nothing else of the file.
     let w = LektionWunsch {
         cortex: Some("T3".into()),

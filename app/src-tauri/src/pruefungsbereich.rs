@@ -137,6 +137,7 @@ fn pdf_fehler(datei: &str, e: lern_core::Error) -> String {
     }
 }
 
+#[cfg(test)]
 pub fn pdf_bytes(state: &AppState, datei: &str) -> Result<Vec<u8>, String> {
     let vault = aktueller_vault(state)?;
     pdf::lies(&vault, datei).map_err(|e| pdf_fehler(datei, e))
@@ -353,7 +354,13 @@ pub async fn pdf_lesen(
     state: State<'_, AppState>,
     datei: String,
 ) -> Result<tauri::ipc::Response, String> {
-    pdf_bytes(&state, &datei).map(tauri::ipc::Response::new)
+    let vault = aktueller_vault(&state)?;
+    tokio::task::spawn_blocking(move || {
+        pdf::lies(&vault, &datei).map_err(|e| pdf_fehler(&datei, e))
+    })
+    .await
+    .map_err(|_| "PDF-Lesen unerwartet beendet.".to_string())?
+    .map(tauri::ipc::Response::new)
 }
 
 #[derive(serde::Serialize)]
@@ -366,7 +373,11 @@ pub struct DateiMeta {
 #[tauri::command]
 pub async fn pdf_meta(state: State<'_, AppState>, datei: String) -> Result<DateiMeta, String> {
     let vault = aktueller_vault(&state)?;
-    let (mtime_ms, groesse) = pdf::meta(&vault, &datei).map_err(|e| pdf_fehler(&datei, e))?;
+    let (mtime_ms, groesse) = tokio::task::spawn_blocking(move || {
+        pdf::meta(&vault, &datei).map_err(|e| pdf_fehler(&datei, e))
+    })
+    .await
+    .map_err(|_| "PDF-Metadaten unerwartet beendet.".to_string())??;
     Ok(DateiMeta { mtime_ms, groesse })
 }
 
