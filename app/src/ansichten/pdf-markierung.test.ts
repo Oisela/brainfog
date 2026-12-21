@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { enden, finde, ohneUmbruch, stueckeAus, type TextStueck } from "./pdf-markierung";
+import { describe, expect, it, vi } from "vitest";
+import { cacheEnden, enden, finde, ohneUmbruch, stueckeAus, type TextStueck } from "./pdf-markierung";
 
 const stueck = (str: string, x: number, y: number, b = 0.4): TextStueck => ({ str, x, y, b, h: 0.02 });
 
@@ -60,5 +60,27 @@ describe("measured widths", () => {
     expect(box.x).toBeCloseTo(0.1);
     expect(box.b).toBeCloseTo(0.3);
     expect(enden(g, "", "serif")).toBeUndefined();
+  });
+
+  it("computes lazy enden only for matched partial runs and caches the result", () => {
+    const berechneA = vi.fn(() => [0.2, 0.8, 1]);
+    const berechneB = vi.fn(() => [0.5, 1]);
+    const sA = cacheEnden({ str: "aWb", x: 0, y: 0, b: 0.5, h: 0.1 }, berechneA);
+    const sB = cacheEnden({ str: "xy", x: 0, y: 0.2, b: 0.3, h: 0.1 }, berechneB);
+
+    // Whole-run match and unmatched run never measure widths.
+    const ganz = finde([sA, sB], "xy")!;
+    expect(ganz).toEqual([{ x: 0, y: 0.2, b: 0.3, h: 0.1 }]);
+    expect(berechneA).not.toHaveBeenCalled();
+    expect(berechneB).not.toHaveBeenCalled();
+
+    // Partial match measures only the matched run, and repeated searches hit the cache.
+    const [box1] = finde([sA, sB], "W")!;
+    const [box2] = finde([sA, sB], "W")!;
+    expect(box1.x).toBeCloseTo(0.1);
+    expect(box1.b).toBeCloseTo(0.3);
+    expect(box2).toEqual(box1);
+    expect(berechneA).toHaveBeenCalledTimes(1);
+    expect(berechneB).not.toHaveBeenCalled();
   });
 });

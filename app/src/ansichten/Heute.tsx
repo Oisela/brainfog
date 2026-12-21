@@ -69,6 +69,58 @@ const ABEND_AB = 18;
 /** What the button asks the tutor: the same as `/vergessen`; he picks the subject by what is due. */
 export const VERGESSEN_FRAGE = "5 Minuten: Hol mir Vergessenes zurück.";
 
+/** Isolated clock subscribers so hour changes never re-render the full Heute view. */
+function HeuteKopfUhr({ sprache }: { sprache: AppSprache }) {
+  const uhr = useUhr();
+  return (
+    <div>
+      <p className="heute-tag gedaempft">{heuteText(uhr, sprache)}</p>
+      <h1>{grussText(stundeVon(uhr), sprache)}</h1>
+    </div>
+  );
+}
+
+function HeuteDatum({ sprache }: { sprache: AppSprache }) {
+  const uhr = useUhr();
+  return <span>{heuteText(uhr, sprache)}</span>;
+}
+
+function VergessenKnopf({
+  sprache,
+  vaultRoot,
+  aktiv,
+}: {
+  sprache: AppSprache;
+  vaultRoot: string;
+  aktiv: boolean;
+}) {
+  const abend = stundeVon(useUhr()) >= ABEND_AB;
+  const [vergessen, setVergessen] = useState(0);
+  // The core says whether it has anything and how much; asked in the evening only, it reads the logs.
+  useNachVerlauf(() => {
+    if (abend) vergessenAnzahl().then(setVergessen, () => setVergessen(0));
+  });
+  useEffect(() => {
+    if (abend) vergessenAnzahl().then(setVergessen, () => setVergessen(0));
+  }, [abend, vaultRoot]);
+  if (!aktiv || !abend || vergessen <= 0) return null;
+  const holeVergessenes = () =>
+    void freiSteuerung.frage(VERGESSEN_FRAGE, { ansicht: "heute", fach: null, blatt: null, brett: null, datei: null, stift: null });
+  return (
+    <button type="button" className="heute-schluss-knopf" data-testid="vergessenes-holen" onClick={holeVergessenes}>
+      {uebersetze(
+        sprache,
+        `Vergessenes holen (${vergessen} ${vergessen === 1 ? "Thema" : "Themen"})`,
+        `Refresh forgotten (${vergessen} ${vergessen === 1 ? "topic" : "topics"})`,
+      )}
+    </button>
+  );
+}
+
+function AbendVorlesung() {
+  return stundeVon(useUhr()) >= ABEND_AB ? <VorlesungHeute /> : null;
+}
+
 /**
  * Home, tab "Heute" (0.8.20, S2): check-in while due, then Dein Tag, deadlines, this week and all
  * exams on one page; "Schluss für heute" leads to the check-out and the rest until tomorrow.
@@ -124,8 +176,6 @@ export function Heute() {
     window.addEventListener(TESTVAULT_TAG_EVENT, onTag);
     return () => window.removeEventListener(TESTVAULT_TAG_EVENT, onTag);
   }, [vault.test]);
-  const uhr = useUhr();
-  const uhrStunde = stundeVon(uhr);
   const vorigesVault = useRef(vault.root);
 
   useEffect(() => {
@@ -171,33 +221,15 @@ export function Heute() {
   };
   useNachVerlauf(neuLesen);
 
-  // From six in the evening: five minutes of what was forgotten (KW14b). The tutor runs the way
-  // `vergessen` gives him; the core chooses the topics and tiles.
-  const abend = uhrStunde >= ABEND_AB;
-  const [vergessen, setVergessen] = useState(0);
-  // The core says whether it has anything and how much; asked in the evening only, it reads the logs.
-  useNachVerlauf(() => {
-    if (abend) vergessenAnzahl().then(setVergessen, () => setVergessen(0));
-  });
-  useEffect(() => {
-    if (abend) vergessenAnzahl().then(setVergessen, () => setVergessen(0));
-  }, [abend, vault.root]);
-  const zeigeVergessenKnopf = abend && vergessen > 0 && Boolean(daten) && !fehler && !inRuhe && !abendOffen;
-  const holeVergessenes = () =>
-    void freiSteuerung.frage(VERGESSEN_FRAGE, { ansicht: "heute", fach: null, blatt: null, brett: null, datei: null, stift: null });
-
   const zeigeSchlussKnopf = Boolean(daten) && !fehler && !inRuhe && !abendOffen;
 
-  const vorlesung = uhrStunde >= ABEND_AB && !inRuhe ? <VorlesungHeute /> : null;
+  const vorlesung = !inRuhe ? <AbendVorlesung /> : null;
 
   const seite = (inhalt: ReactNode) => (
     <section className="ansicht heute">
       <header className="heute-kopf">
         <div className="heute-kopf-zeile">
-          <div>
-            <p className="heute-tag gedaempft">{heuteText(uhr, sprache)}</p>
-            <h1>{grussText(uhrStunde, sprache)}</h1>
-          </div>
+          <HeuteKopfUhr sprache={sprache} />
           {/* UI3: the evening's buttons stand together on the right, not one adrift in the middle. */}
           {/* P1 (0.8.56): the plan wizard, the same one Cortex opens. */}
           <div className="heute-kopf-knoepfe">
@@ -207,14 +239,7 @@ export function Heute() {
                 neuLesen();
               }}
             />
-            {zeigeVergessenKnopf && (
-              <button type="button" className="heute-schluss-knopf" data-testid="vergessenes-holen" onClick={holeVergessenes}>
-                {t(
-                  `Vergessenes holen (${vergessen} ${vergessen === 1 ? "Thema" : "Themen"})`,
-                  `Refresh forgotten (${vergessen} ${vergessen === 1 ? "topic" : "topics"})`,
-                )}
-              </button>
-            )}
+            <VergessenKnopf sprache={sprache} vaultRoot={vault.root} aktiv={zeigeSchlussKnopf} />
             {zeigeSchlussKnopf && (
               <button type="button" className="heute-schluss-knopf mit-symbol" data-testid="schluss-fuer-heute" title={t("Schluss für heute", "Done for today")} onClick={() => setAbendOffen(true)}>
                 <svg className="symbol" viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -236,7 +261,7 @@ export function Heute() {
         </div>
         {/* The tabs at the very top, beside them the date and the week to pick (Home fills the place; 8. 12.). */}
         <span className="home-kw-zeile">
-          <span>{heuteText(uhr, sprache)}</span>
+          <HeuteDatum sprache={sprache} />
           <span id="home-kw-platz" />
         </span>
       </header>
@@ -260,7 +285,7 @@ export function Heute() {
     return (
       <Checkin
         key={testTag.seq}
-        datum={heuteText(uhr, sprache)}
+        datum={heuteText(new Date(), sprache)}
         faecher={daten.faecher}
         onFertig={() => {
           schliesseTestTag();
@@ -274,7 +299,7 @@ export function Heute() {
     return (
       <Checkout
         key={testTag.seq}
-        datum={heuteText(uhr, sprache)}
+        datum={heuteText(new Date(), sprache)}
         faecher={daten.faecher}
         onAbbrechen={() => {
           schliesseTestTag();
@@ -293,7 +318,7 @@ export function Heute() {
   if (abendOffen) {
     return (
       <Checkout
-        datum={heuteText(uhr, sprache)}
+        datum={heuteText(new Date(), sprache)}
         faecher={daten.faecher}
         onAbbrechen={() => {
           setAbendOffen(false);
@@ -310,7 +335,7 @@ export function Heute() {
   if (heute?.checkin_faellig) {
     return (
       <Checkin
-        datum={heuteText(uhr, sprache)}
+        datum={heuteText(new Date(), sprache)}
         faecher={daten.faecher}
         // Read anew: the core now holds the chosen day.
         onFertig={() => void heuteLaden().then(setHeute, () => {})}

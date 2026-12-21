@@ -612,6 +612,13 @@ pub fn schreiben(
     mut blatt: Loesungsblatt,
     fassung: Option<u64>,
 ) -> Result<Loesungsblatt> {
+    let _sperre = crate::bruecke::sperre_an(
+        &vault
+            .root()
+            .join(crate::vault::LOCAL_DIR)
+            .join("loesungsblaetter.lock"),
+        crate::bruecke::SPERRE_WARTEN,
+    )?;
     let nein = |g: String| Error::Rejected(format!("Lösungsblatt abgelehnt: {g}"));
     let ordner = vault.path(ORDNER);
     let alt_pfad = datei_von(&ordner, blatt.id)?;
@@ -639,9 +646,15 @@ pub fn schreiben(
         crate::slug::slug(&blatt.titel)
     ));
     std::fs::create_dir_all(&ordner).map_err(io(&ordner))?;
-    crate::atomic::write_json(&pfad, &serde_json::to_value(&blatt)?)?;
-    if let Some(alt) = alt_pfad.filter(|a| *a != pfad) {
-        std::fs::remove_file(&alt).map_err(io(&alt))?;
+    let wert = serde_json::to_value(&blatt)?;
+    if let Some(alt) = alt_pfad.as_deref().filter(|a| *a != pfad) {
+        crate::atomic::rename(alt, &pfad)?;
+        if let Err(e) = crate::atomic::write_json(&pfad, &wert) {
+            let _ = crate::atomic::rename(&pfad, alt);
+            return Err(e);
+        }
+    } else {
+        crate::atomic::write_json(&pfad, &wert)?;
     }
     Ok(blatt)
 }

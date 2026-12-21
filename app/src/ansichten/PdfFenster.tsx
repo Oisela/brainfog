@@ -295,18 +295,18 @@ export function PdfFenster({
   const fensterRef = useRef<HTMLElement>(null);
   const fehlerMelden = useRef(onFehler);
   fehlerMelden.current = onFehler;
-  const schreibenRef = useRef(effektivSchreiben);
-  schreibenRef.current = effektivSchreiben;
-  const lesenRef = useRef(effektivLesen);
-  lesenRef.current = effektivLesen;
-  const metaRef = useRef(effektivMeta);
-  metaRef.current = effektivMeta;
-  const cacheSchluesselRef = useRef(effektivCacheSchluessel);
-  cacheSchluesselRef.current = effektivCacheSchluessel;
+  const dokKontextRef = useRef<{ wert: object } | null>(null);
+  const blaetterRef = useRef<(HTMLElement | null)[]>([]);
+  const scrollRafRef = useRef<number | null>(null);
   const messungRef = useRef<{ start: number; oeffnenMs: number; cacheHit: boolean; gemeldet: boolean } | null>(null);
   // Read when the file is written, not when it was opened: the whiteboard beside it can come later.
   const brettRef = useRef({});
   brettRef.current = { ...(cortex ? { cortex } : {}), ...(brett ? { brett } : {}) };
+  useEffect(() => {
+    if (dokKontextRef.current) dokKontextRef.current.wert = brettRef.current;
+  }, [cortex, brett]);
+  const scrollMetaRef = useRef({ arbeitsortMerken, datei, kennung, zoom, seiten: 0 });
+  scrollMetaRef.current = { arbeitsortMerken, datei, kennung, zoom, seiten: dokument?.seiten ?? 0 };
   const werkzeugRef = useRef(werkzeug);
   werkzeugRef.current = werkzeug;
   const sofortSichernRef = useRef<(() => Promise<void>) | null>(null);
@@ -329,8 +329,14 @@ export function PdfFenster({
     ziel: string,
     wo: object,
     stand: { wert: Promise<string> },
+    gebunden: {
+      schreiber: typeof effektivSchreiben;
+      leser: typeof effektivLesen;
+      cacheSchluessel: typeof effektivCacheSchluessel;
+      kontext: { wert: object };
+    },
   ): Promise<"nichts" | "gespeichert" | "aufgelegt"> {
-    const schreiber = schreibenRef.current;
+    const schreiber = gebunden.schreiber;
     if (!schreiber) return "nichts";
     const gespeichert = await d.speichere?.();
     if (!gespeichert) return "nichts";
@@ -345,7 +351,7 @@ export function PdfFenster({
       } catch (e) {
         // Someone else saved the file since it was read (0.7, C2): his strokes go onto that version.
         if (!String(e).includes("inzwischen geändert") || !d.legeAuf) throw e;
-        const frisch = await lesenRef.current(ziel);
+        const frisch = await gebunden.leser(ziel);
         // pdf.js takes the buffer over, so the version is named before.
         const frischerStand = await pdfVersion(frisch);
         daten = await d.legeAuf(frisch);
@@ -359,14 +365,14 @@ export function PdfFenster({
       throw e;
     }
     stand.wert = Promise.resolve(neuerStand);
-    optionalExport<typeof pdfLadenMod.pdfCacheUngueltig>(pdfLadenMod, "pdfCacheUngueltig")?.(cacheSchluesselRef.current);
+    optionalExport<typeof pdfLadenMod.pdfCacheUngueltig>(pdfLadenMod, "pdfCacheUngueltig")?.(gebunden.cacheSchluessel);
     for (const { seite, werkzeug } of gespeichert.gezeichnet) {
       await protokolliere({
         art: "wb_pdf_gezeichnet",
         seite,
         werkzeug: werkzeug === "marker" ? "textmarker" : werkzeug,
         ...wo,
-        ...brettRef.current,
+        ...gebunden.kontext.wert,
       });
     }
     return aufgelegt ? "aufgelegt" : "gespeichert";
@@ -374,18 +380,29 @@ export function PdfFenster({
 
   useEffect(() => {
     let aktuell = true;
+    // Bind target path, IO handlers, cache key and context to this opening so switching PDFs never writes cross-target.
+    const ziel = datei;
+    const schreiber = effektivSchreiben;
+    const leser = effektivLesen;
+    const metaFn = effektivMeta;
+    const cacheSchluessel = effektivCacheSchluessel;
+    const dokKontext = { wert: brettRef.current };
+    dokKontextRef.current = dokKontext;
+    const gebunden = { schreiber, leser, cacheSchluessel, kontext: dokKontext };
     let offen: PdfDokument | null = null;
     // One save after the other: closing the window and closing the view can ask at once.
     let speichern = Promise.resolve();
     let speicherUhr: number | undefined;
     // Taken when the file opens: on a switch of `datei` the save runs after the new render and must still name the old PDF.
-    const wo = kennung ? { datei: kennung } : { quelle: datei };
+    const wo = kennung ? { datei: kennung } : { quelle: ziel };
     const stand = { wert: Promise.resolve("") };
     // Only reload after a conflict merge so normal autosaves do not close the open document mid-edit.
     const sichern = (d: PdfDokument) =>
       (speichern = speichern
         .then(async () => {
-          if ((await speichereDokument(d, datei, wo, stand)) === "aufgelegt" && aktuell) setLadung((n) => n + 1);
+          if ((await speichereDokument(d, ziel, wo, stand, gebunden)) === "aufgelegt" && aktuell) {
+            setLadung((n) => n + 1);
+          }
         })
         .catch((e) => fehlerMelden.current(String(e))));
     const sofortSichern = (d: PdfDokument) => {
@@ -396,7 +413,7 @@ export function PdfFenster({
       return sichern(d);
     };
     const planeSpeichern = (d: PdfDokument) => {
-      if (!schreibenRef.current) return;
+      if (!schreiber) return;
       if (speicherUhr !== undefined) window.clearTimeout(speicherUhr);
       speicherUhr = window.setTimeout(() => {
         speicherUhr = undefined;
@@ -416,15 +433,13 @@ export function PdfFenster({
     setFormate({});
     setNahe(new Set());
     const lade = async (): Promise<{ dokument: PdfDokument; cacheHit: boolean }> => {
-      const schluessel = cacheSchluesselRef.current;
-      const metaFn = metaRef.current;
       const oeffneGecacht = optionalExport<typeof pdfLadenMod.oeffnePdfGecacht>(pdfLadenMod, "oeffnePdfGecacht");
-      if (schluessel && metaFn && oeffneGecacht) {
+      if (cacheSchluessel && metaFn && oeffneGecacht) {
         try {
           const res = await oeffneGecacht({
-            schluessel,
+            schluessel: cacheSchluessel,
             meta: metaFn,
-            lesen: () => lesenRef.current(datei),
+            lesen: () => leser(ziel),
             version: pdfVersion,
           });
           stand.wert = Promise.resolve(res.stand);
@@ -433,7 +448,7 @@ export function PdfFenster({
           // Fall back to direct read so error messages and partial test mocks behave identically.
         }
       }
-      const daten = await lesenRef.current(datei);
+      const daten = await leser(ziel);
       // Hashed beside the opening, which need not wait; WebCrypto copies the bytes before pdf.js takes them.
       stand.wert = pdfVersion(daten);
       return { dokument: await ladePdf(daten), cacheHit: false };
@@ -452,8 +467,8 @@ export function PdfFenster({
         };
         offen = d;
         // Registered like an open note, so closing the app waits for the write (`onCloseRequested`).
-        if (schreibenRef.current) {
-          zu = notizOeffnen(`pdf:${datei}`, { sofort: () => sofortSichern(d) });
+        if (schreiber) {
+          zu = notizOeffnen(`pdf:${ziel}`, { sofort: () => sofortSichern(d) });
           sofortSichernRef.current = () => sofortSichern(d);
           planeSpeichernRef.current = () => {
             if (speicherUhr !== undefined) planeSpeichern(d);
@@ -462,7 +477,7 @@ export function PdfFenster({
           vorEntladen = () => void sofortSichern(d);
           window.addEventListener("beforeunload", vorEntladen);
         }
-        d.werkzeug?.(schreibenRef.current ? werkzeugRef.current : "aus");
+        d.werkzeug?.(schreiber ? werkzeugRef.current : "aus");
         setDokument(d);
         setSeite((s) => innerhalb(s, d.seiten));
         // Without an outline the PDF just has no list; that is no error.
@@ -471,6 +486,11 @@ export function PdfFenster({
       .catch((e) => aktuell && fehlerMelden.current(String(e)));
     return () => {
       aktuell = false;
+      if (dokKontextRef.current === dokKontext) dokKontextRef.current = null;
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
       if (speicherUhr !== undefined) {
         window.clearTimeout(speicherUhr);
         speicherUhr = undefined;
@@ -481,9 +501,9 @@ export function PdfFenster({
       planeSpeichernRef.current = null;
       const zuSchliessen = offen;
       if (!zuSchliessen) return;
-      // `zu` queues the final save under `pdf:${datei}` (possibly after a prior close write).
+      // `zu` queues the final save under `pdf:${ziel}` (possibly after a prior close write).
       zu?.();
-      void Promise.all([speichern, offenesSchreiben(`pdf:${datei}`)]).finally(() => zuSchliessen.schliesse());
+      void Promise.all([speichern, offenesSchreiben(`pdf:${ziel}`)]).finally(() => zuSchliessen.schliesse());
     };
   }, [datei, ladung]);
 
@@ -704,7 +724,7 @@ export function PdfFenster({
     return () => beobachter.disconnect();
   }, []);
 
-  const blatt = (n: number) => flaeche.current?.querySelector<HTMLElement>(`.pdf-blatt[data-seite="${n}"]`) ?? null;
+  const blatt = (n: number) => blaetterRef.current[n - 1] ?? null;
   const gehe = (s: number) => {
     if (!dokument) return;
     const ziel = innerhalb(s, dokument.seiten);
@@ -904,30 +924,65 @@ export function PdfFenster({
     });
   }, [arbeitsortMerken, dokument, kennung, datei, seite, zoom]);
 
-  function folgeScroll() {
+  function berechneScroll() {
     const el = flaeche.current;
-    if (!el) return;
+    const blaetter = blaetterRef.current;
+    const meta = scrollMetaRef.current;
+    const anzahl = Math.min(blaetter.length, meta.seiten);
+    if (!el || !anzahl) return;
     const oben = el.scrollTop;
     const unten = oben + el.clientHeight;
-    const zuSehen = (b: HTMLElement) => Math.min(unten, b.offsetTop + b.offsetHeight) - Math.max(oben, b.offsetTop);
+    // Binary search for the first page whose bottom is below `oben`.
+    let links = 0;
+    let rechts = anzahl;
+    while (links < rechts) {
+      const mitte = (links + rechts) >> 1;
+      const b = blaetter[mitte];
+      if (b && b.offsetTop + b.offsetHeight <= oben) links = mitte + 1;
+      else rechts = mitte;
+    }
+    const zuSehen = (b: HTMLElement) => {
+      const top = b.offsetTop;
+      return Math.min(unten, top + b.offsetHeight) - Math.max(oben, top);
+    };
     // Starting from the page he went to: another takes over only with more of it in view.
-    const jetzt = blatt(seiteRef.current);
     let s = seiteRef.current;
+    const jetzt = blaetter[s - 1];
     let meist = jetzt ? zuSehen(jetzt) : -1;
-    let anker1: HTMLElement | undefined;
-    el.querySelectorAll<HTMLElement>(".pdf-blatt").forEach((b) => {
-      const sicht = zuSehen(b);
+    let anker1: HTMLElement | undefined =
+      links < anzahl && blaetter[links] && blaetter[links]!.offsetTop <= oben
+        ? blaetter[links]!
+        : links > 0
+          ? (blaetter[links - 1] ?? undefined)
+          : undefined;
+    for (let i = links; i < anzahl; i++) {
+      const b = blaetter[i];
+      if (!b) continue;
+      const top = b.offsetTop;
+      if (top >= unten) break;
+      const sicht = Math.min(unten, top + b.offsetHeight) - Math.max(oben, top);
       if (sicht > meist) {
         meist = sicht;
-        s = Number(b.dataset.seite);
+        s = i + 1;
       }
-      if (b.offsetTop <= oben) anker1 = b;
-    });
-    if (anker1) anker.current = { seite: Number(anker1.dataset.seite), anteil: (oben - anker1.offsetTop) / (anker1.offsetHeight || 1) };
-    setSeite(s);
-    if (arbeitsortMerken && scrollWiederhergestelltRef.current) {
-      arbeitsort.aktualisierePdf({ kennung, pfad: datei, seite: s, zoom, scrollTop: oben });
+      if (top <= oben) anker1 = b;
     }
+    if (anker1) {
+      const top = anker1.offsetTop;
+      anker.current = { seite: Number(anker1.dataset.seite), anteil: (oben - top) / (anker1.offsetHeight || 1) };
+    }
+    setSeite(s);
+    if (meta.arbeitsortMerken && scrollWiederhergestelltRef.current) {
+      arbeitsort.aktualisierePdf({ kennung: meta.kennung, pfad: meta.datei, seite: s, zoom: meta.zoom, scrollTop: oben });
+    }
+  }
+
+  function folgeScroll() {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      berechneScroll();
+    });
   }
 
   const seiten = dokument?.seiten ?? 0;
@@ -1050,7 +1105,15 @@ export function PdfFenster({
           // What lies on a page (marks, notes, the frame) is drawn on every page in view, over its canvas.
           const auf = dokument && (n === seite || nahe.has(n) || ((notieren || notizStart?.seite === n) && n === entwurfSeite));
           return (
-            <div key={i} className="pdf-blatt" data-seite={n} style={{ width: w, height: w * form(n) }}>
+            <div
+              key={i}
+              ref={(el) => {
+                blaetterRef.current[i] = el;
+              }}
+              className="pdf-blatt"
+              data-seite={n}
+              style={{ width: w, height: w * form(n) }}
+            >
               <canvas />
               {auf && (
                 <div className="pdf-auflage">

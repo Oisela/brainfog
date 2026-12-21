@@ -759,3 +759,36 @@ fn a_held_back_sheet_refuses_edits_and_answers() {
     assert!(stand_setzen(&f.v, &id, "1", TeilStand::Allein, um("2026-11-01")).is_err());
     assert!(ansatz_setzen(&f.v, &id, "1", "Idee", um("2026-11-01")).is_err());
 }
+
+#[test]
+fn blatt_schreiben_waits_for_its_file_lock() {
+    let f = fix();
+    let id = f.neu("Blatt", Some("2026-11-02"), &["1"]);
+    let sperr_pfad =
+        f.v.root()
+            .join(crate::vault::LOCAL_DIR)
+            .join("blaetter.lock");
+    let sperre = crate::bruecke::sperre_an(&sperr_pfad, std::time::Duration::from_secs(2)).unwrap();
+    let fertig = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fertig_t = std::sync::Arc::clone(&fertig);
+    let root = f.v.root().to_path_buf();
+    let fach = f.fach.clone();
+    let id_t = id.clone();
+    let t = std::thread::spawn(move || {
+        let v = Vault::open(&root).unwrap();
+        let edit = BlattEingabe {
+            id: Some(id_t),
+            fach,
+            titel: Some("Nach Sperre".into()),
+            ..Default::default()
+        };
+        blatt_schreiben(&v, &edit).unwrap();
+        fertig_t.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    assert!(!fertig.load(std::sync::atomic::Ordering::SeqCst));
+    drop(sperre);
+    t.join().unwrap();
+    assert!(fertig.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(f.eines("2026-11-10").titel, "Nach Sperre");
+}

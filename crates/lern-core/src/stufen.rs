@@ -157,6 +157,7 @@ pub fn setze_behaltensraten(vault: &Vault, r: Behaltensraten) -> Result<()> {
             "retention must not rise from muss over behalten to nicht_vergessen".into(),
         ));
     }
+    let _sperre = lernzeit::sperre(vault)?;
     let mut info = lernzeit::einstellungen_zum_aendern(vault)?;
     info.insert(FELD_MUSS.into(), r.muss.into());
     info.insert(FELD_BEHALTEN.into(), r.behalten.into());

@@ -374,6 +374,13 @@ fn teile_setzen(doc: &mut Document, teile: &[TeilEingabe]) -> Result<()> {
 /// a sheet has one set of rules however it comes in. What this does not name stays, also fields
 /// it does not know and everything below the frontmatter.
 pub fn blatt_schreiben(vault: &Vault, e: &BlattEingabe) -> Result<String> {
+    let _sperre = crate::bruecke::sperre_an(
+        &vault
+            .root()
+            .join(crate::vault::LOCAL_DIR)
+            .join("blaetter.lock"),
+        crate::bruecke::SPERRE_WARTEN,
+    )?;
     let id = e.id.as_deref().map(str::trim).filter(|i| !i.is_empty());
     let (mut doc, pfad, neu) = match id {
         Some(id) => {

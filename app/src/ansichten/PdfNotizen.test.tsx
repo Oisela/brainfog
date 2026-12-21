@@ -212,4 +212,81 @@ describe("PdfNotizen", () => {
     expect(api.pdfNotizLoeschen).toHaveBeenCalledWith("Skript.pdf", "N1");
     expect(wurzel.querySelector(".pdf-notiz-marke")).toBeNull();
   });
+
+  it("blocks duplicate parallel saves, edits, and deletes while a request is in flight", async () => {
+    let loeseSetzen!: (v: [Notiz, string | null]) => void;
+    let loeseBearbeiten!: (v: [Notiz, string | null]) => void;
+    let loeseLoeschen!: () => void;
+    api.pdfNotizen.mockResolvedValue([FRAGE]);
+    api.pdfNotizSetzen.mockImplementationOnce(
+      () => new Promise<[Notiz, string | null]>((ok) => { loeseSetzen = ok; }),
+    );
+    api.pdfNotizBearbeiten.mockImplementationOnce(
+      () => new Promise<[Notiz, string | null]>((ok) => { loeseBearbeiten = ok; }),
+    );
+    api.pdfNotizLoeschen.mockImplementationOnce(
+      () => new Promise<void>((ok) => { loeseLoeschen = ok; }),
+    );
+
+    const knopf = (name: string) =>
+      [...wurzel.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === name)!;
+
+    // 1) New note double-submit
+    await zeige(true);
+    await act(async () => wurzel.querySelector<HTMLElement>(".pdf-notiz-flaeche")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
+    const neuFeld = wurzel.querySelector<HTMLTextAreaElement>('[aria-label="Notiz"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(neuFeld, "Einmal");
+      neuFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const neuForm = wurzel.querySelector("form")!;
+    await act(async () => {
+      neuForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      neuForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(api.pdfNotizSetzen).toHaveBeenCalledTimes(1);
+    expect(knopf("Speichern").disabled).toBe(true);
+    expect(knopf("Abbrechen").disabled).toBe(true);
+    await act(async () => {
+      neuFeld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(wurzel.querySelector("form")).not.toBeNull();
+    expect(neuFeld.value).toBe("Einmal");
+    await act(async () => loeseSetzen([{ ...FRAGE, notiz: "N2", text: "Einmal" }, null]));
+    expect(wurzel.querySelector("form")).toBeNull();
+
+    // 2) Edit double-submit (N2 is already open)
+    await act(async () => knopf("Bearbeiten").click());
+    const editFeld = wurzel.querySelector<HTMLTextAreaElement>('[aria-label="Notiz bearbeiten"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editFeld, "Geändert");
+      editFeld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const editForm = wurzel.querySelector("form")!;
+    await act(async () => {
+      editForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      editForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(api.pdfNotizBearbeiten).toHaveBeenCalledTimes(1);
+    expect(knopf("Speichern").disabled).toBe(true);
+    expect(knopf("Abbrechen").disabled).toBe(true);
+    await act(async () => {
+      editFeld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(wurzel.querySelector("form")).not.toBeNull();
+    expect(editFeld.value).toBe("Geändert");
+    await act(async () => loeseBearbeiten([{ ...FRAGE, notiz: "N2", text: "Geändert" }, null]));
+
+    // 3) Delete double-click
+    const loeschKnopf = knopf("Löschen");
+    await act(async () => {
+      loeschKnopf.click();
+      loeschKnopf.click();
+    });
+    expect(api.pdfNotizLoeschen).toHaveBeenCalledTimes(1);
+    expect(loeschKnopf.disabled).toBe(true);
+    expect(knopf("Bearbeiten").disabled).toBe(true);
+    await act(async () => loeseLoeschen());
+    expect(wurzel.querySelector('[role="note"]')).toBeNull();
+  });
 });

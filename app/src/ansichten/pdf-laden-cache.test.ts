@@ -16,6 +16,7 @@ const mockState = vi.hoisted(() => {
   let nextId = 1;
   const created: Array<{ id: number; destroy: ReturnType<typeof vi.fn>; renderCalls: number[] }> = [];
   let customRender: RenderFn | null = null;
+  let customTextContent: { items: unknown[]; styles: Record<string, { fontFamily: string }> } | null = null;
 
   const getDocument = vi.fn(() => {
     const id = nextId++;
@@ -32,6 +33,7 @@ const mockState = vi.hoisted(() => {
         userUnit: 1,
         rotation: 0,
         rawDims: { pageWidth: 100, pageHeight: 140, pageX: 0, pageY: 0 },
+        convertToViewportPoint: (x: number, y: number) => [x * scale, (140 - y) * scale],
         clone: () => ({ width: 100 * scale, height: 140 * scale, scale }),
       }),
       render: (opts: { canvas: HTMLCanvasElement; viewport: unknown; transform?: number[] }) => {
@@ -40,7 +42,7 @@ const mockState = vi.hoisted(() => {
         return { promise: Promise.resolve(), cancel: vi.fn() };
       },
       streamTextContent: () => ({}),
-      getTextContent: async () => ({ items: [], styles: {} }),
+      getTextContent: async () => customTextContent ?? { items: [], styles: {} },
     });
 
     return {
@@ -59,10 +61,14 @@ const mockState = vi.hoisted(() => {
     setCustomRender(fn: RenderFn | null) {
       customRender = fn;
     },
+    setCustomTextContent(content: { items: unknown[]; styles: Record<string, { fontFamily: string }> } | null) {
+      customTextContent = content;
+    },
     reset() {
       nextId = 1;
       created.length = 0;
       customRender = null;
+      customTextContent = null;
       getDocument.mockClear();
     },
   };
@@ -252,5 +258,50 @@ describe("Seiten-Vorrendern, Bitmap-Cache & Render-Abbruch (#2579)", () => {
   it("detects modern vs. legacy pdf.js engine support via feature checks", () => {
     // Node/happy-dom lacks OffscreenCanvas and/or ES2025 Map/Uint8Array methods -> falls back to legacy.
     expect(unterstuetztModernesPdfJs()).toBe(false);
+  });
+
+  it("defers measureText in stuecke() until a partial match reads enden and caches per run", async () => {
+    const { finde } = await import("./pdf-markierung");
+    const measureText = vi.fn((t: string) => ({
+      width: [...t].reduce((sum, c) => sum + (c === "W" ? 30 : 10), 0),
+    }) as TextMetrics);
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const getContext = vi.fn(() => ({ font: "", measureText })) as unknown as typeof origGetContext;
+    HTMLCanvasElement.prototype.getContext = getContext;
+    mockState.setCustomTextContent({
+      items: [
+        { str: "aWb", transform: [1, 0, 0, 1, 10, 100], width: 50, height: 10, fontName: "f1" },
+        ...Array.from({ length: 50 }, (_, i) => ({
+          str: `Wort${i}`,
+          transform: [1, 0, 0, 1, 10, 90 - i],
+          width: 40,
+          height: 10,
+          fontName: "f1",
+        })),
+      ],
+      styles: { f1: { fontFamily: "serif" } },
+    });
+
+    try {
+      const d = await ladePdf(new ArrayBuffer(8));
+      const liste = await d.stuecke(1);
+      expect(liste).toHaveLength(51);
+      expect(getContext).not.toHaveBeenCalled();
+      expect(measureText).not.toHaveBeenCalled();
+
+      // Reading enden via finde() measures only the single matched run, and caches it across calls.
+      const [box] = finde(liste, "W")!;
+      expect(box.x).toBeCloseTo(0.2);
+      expect(box.b).toBeCloseTo(0.3);
+      const aufrufeNachErstem = measureText.mock.calls.length;
+      expect(aufrufeNachErstem).toBe(4); // whole string + 3 chars of "aWb"
+      expect(getContext).toHaveBeenCalledTimes(1);
+
+      expect(finde(liste, "W")).toEqual([box]);
+      expect(measureText).toHaveBeenCalledTimes(aufrufeNachErstem);
+      d.schliesse();
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+    }
   });
 });

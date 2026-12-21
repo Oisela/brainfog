@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::angaben::Hilfsmittel;
-use crate::atomic::{self, write_atomic};
+use crate::atomic::{self, write_atomic_new};
 use crate::error::{io, Error, Result};
 use crate::objekte::{self, Objekt, Typ};
 use crate::uebersicht::{self, FachZeile};
@@ -182,8 +182,17 @@ fn ablegen(vault: &Vault, name: &str, bytes: &[u8]) -> Result<(String, bool)> {
             Ok(da) if da == bytes => return Ok((kandidat, false)),
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                write_atomic(&ziel, bytes)?;
-                return Ok((kandidat, true));
+                match write_atomic_new(&ziel, bytes) {
+                    Ok(()) => return Ok((kandidat, true)),
+                    Err(Error::Io { source, .. })
+                        if source.kind() == std::io::ErrorKind::AlreadyExists =>
+                    {
+                        if std::fs::read(&ziel).map_err(io(&ziel))? == bytes {
+                            return Ok((kandidat, false));
+                        }
+                    }
+                    Err(e) => return Err(e),
+                }
             }
             Err(e) => return Err(io(&ziel)(e)),
         }
@@ -620,6 +629,34 @@ mod tests {
         );
         assert_eq!(pdf::lies(&w.v, "s.pdf").unwrap(), b"alt");
         assert_eq!(pdf::lies(&w.v, "s-2.pdf").unwrap(), b"neu");
+    }
+
+    #[test]
+    fn parallel_ablegen_with_same_name_never_overwrites() {
+        let w = welt();
+        let n = 8usize;
+        let barriere = std::sync::Arc::new(std::sync::Barrier::new(n));
+        let handles: Vec<_> = (0..n)
+            .map(|i| {
+                let pfad = w.v.root().to_path_buf();
+                let b = std::sync::Arc::clone(&barriere);
+                std::thread::spawn(move || {
+                    let v = Vault::open(&pfad).unwrap();
+                    let bytes = format!("pdf-{i}").into_bytes();
+                    b.wait();
+                    let (name, kopiert) = ablegen(&v, "gleich.pdf", &bytes).unwrap();
+                    (name, kopiert, bytes)
+                })
+            })
+            .collect();
+        let mut gesehen = std::collections::BTreeSet::new();
+        for h in handles {
+            let (name, kopiert, bytes) = h.join().unwrap();
+            assert!(kopiert);
+            assert!(gesehen.insert(name.clone()), "doppelter Dateiname {name}");
+            assert_eq!(pdf::lies(&w.v, &name).unwrap(), bytes);
+        }
+        assert_eq!(gesehen.len(), n);
     }
 
     #[test]
