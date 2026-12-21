@@ -421,6 +421,82 @@ describe("SW4 UI: SchreibLeinwand hardware eraser button, palm cooldown, toolbar
     });
     expect(flaeche().dataset.werkzeug).toBe("marker");
     expect(flaeche().dataset.tempRadierer).toBeUndefined();
+    expect(istImHandballenCooldown(Date.now() + PALM_COOLDOWN_MS + 50)).toBe(false);
+  });
+
+  it("releases canvas pen contact cleanly on hover release, pointerleave, blur, sheet switch, and unmount without restarting cooldown on plain hover", async () => {
+    vi.useFakeTimers();
+    await act(async () => root.render(<SchreibLeinwand blattId="SW4_CANVAS_HOVER" autosaveMs={0} />));
+
+    // Plain pen hover (buttons: 0) must not start palm cooldown.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointermove", { pointerType: "pen", button: -1, buttons: 0, clientX: 50, clientY: 50 }));
+      liveCanvas().dispatchEvent(makePointer("pointerout", { pointerType: "pen", button: -1, buttons: 0, clientX: 500, clientY: 50, relatedTarget: document.body }));
+    });
+    expect(istImHandballenCooldown()).toBe(false);
+
+    // (a) Barrel button pressed in hover (buttons: 32) and released in hover (buttons: 0).
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointermove", { pointerType: "pen", button: -1, buttons: 32, clientX: 60, clientY: 60 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { pointerType: "pen", button: -1, buttons: 0, clientX: 62, clientY: 60 }));
+    });
+    expect(istImHandballenCooldown()).toBe(true);
+    await act(async () => {
+      vi.advanceTimersByTime(PALM_COOLDOWN_MS + 50);
+    });
+    expect(istImHandballenCooldown()).toBe(false);
+
+    // Subsequent plain hover after cooldown expired must not restart cooldown.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointermove", { pointerType: "pen", button: -1, buttons: 0, clientX: 64, clientY: 60 }));
+    });
+    expect(istImHandballenCooldown()).toBe(false);
+
+    // (b) Barrel button held in hover (buttons: 2) and pen leaves canvas without releasing button.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointermove", { pointerType: "pen", button: -1, buttons: 2, clientX: 70, clientY: 70 }));
+    });
+    expect(flaeche().dataset.tempRadierer).toBe("true");
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerout", { pointerType: "pen", button: -1, buttons: 2, clientX: 500, clientY: 70, relatedTarget: document.body }));
+    });
+    expect(flaeche().dataset.tempRadierer).toBeUndefined();
+    await act(async () => {
+      vi.advanceTimersByTime(PALM_COOLDOWN_MS + 50);
+    });
+    expect(istImHandballenCooldown()).toBe(false);
+
+    // (c) Window blur during active canvas pen contact.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { pointerType: "pen", button: 0, buttons: 1, clientX: 80, clientY: 80 }));
+      window.dispatchEvent(new Event("blur"));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(PALM_COOLDOWN_MS + 50);
+    });
+    expect(istImHandballenCooldown()).toBe(false);
+
+    // (d) blattId switch during active canvas pen contact.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { pointerType: "pen", button: 0, buttons: 1, clientX: 80, clientY: 80 }));
+    });
+    await act(async () => root.render(<SchreibLeinwand blattId="SW4_CANVAS_HOVER_2" autosaveMs={0} />));
+    await act(async () => {
+      vi.advanceTimersByTime(PALM_COOLDOWN_MS + 50);
+    });
+    expect(istImHandballenCooldown()).toBe(false);
+
+    // (e) Unmount during active canvas pen contact.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { pointerType: "pen", button: 0, buttons: 1, clientX: 80, clientY: 80 }));
+    });
+    await act(async () => root.unmount());
+    await act(async () => {
+      vi.advanceTimersByTime(PALM_COOLDOWN_MS + 50);
+    });
+    expect(istImHandballenCooldown()).toBe(false);
+    // Re-create root so afterEach unmount stays clean.
+    root = createRoot(host);
   });
 
   it("exits temporary barrel-button eraser immediately when releasing barrel button while pen tip stays down (buttons 1 -> 3 -> 1)", async () => {

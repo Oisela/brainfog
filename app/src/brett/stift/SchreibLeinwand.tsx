@@ -103,7 +103,7 @@ function leseFarbPalette(el: HTMLElement | null): StiftFarbPalette {
   const palette: StiftFarbPalette = {};
   for (const opt of STIFT_FARBEN) {
     palette[opt.id] = leseCssFarbe(el, opt.cssVar, opt.exportHex);
-    if (opt.id === "ink") {
+    if (opt.id === "ink" && opt.markerCssVar) {
       palette.markerInk = leseCssFarbe(el, opt.markerCssVar, opt.markerExportHex);
     }
   }
@@ -173,6 +173,12 @@ export function SchreibLeinwand({
     if (tempRadiererRef.current === an) return;
     tempRadiererRef.current = an;
     setTempRadiererAktiv(an);
+  }, []);
+  const canvasStiftKontaktRef = useRef(false);
+  const beendeCanvasStiftKontakt = useCallback(() => {
+    if (!canvasStiftKontaktRef.current) return;
+    canvasStiftKontaktRef.current = false;
+    meldeStiftEnde();
   }, []);
   const liveBlattAktiv = useSyncExternalStore(
     uebungLiveBlick.abonniere,
@@ -349,11 +355,34 @@ export function SchreibLeinwand({
     return () => beobachter.disconnect();
   }, []);
 
+  // Release active canvas pen contact if focus is lost, pen lifts outside without capture, or sheet unmounts.
+  useEffect(() => {
+    const beendeBeiZeiger = (e: globalThis.PointerEvent) => {
+      if (e.pointerType !== "pen") return;
+      beendeCanvasStiftKontakt();
+    };
+    const beendeBeiBlur = () => {
+      beendeCanvasStiftKontakt();
+      setzeTempRadierer(false);
+    };
+    window.addEventListener("pointerup", beendeBeiZeiger);
+    window.addEventListener("pointercancel", beendeBeiZeiger);
+    window.addEventListener("blur", beendeBeiBlur);
+    return () => {
+      window.removeEventListener("pointerup", beendeBeiZeiger);
+      window.removeEventListener("pointercancel", beendeBeiZeiger);
+      window.removeEventListener("blur", beendeBeiBlur);
+      beendeCanvasStiftKontakt();
+    };
+  }, [beendeCanvasStiftKontakt, setzeTempRadierer]);
+
   // Flush departing sheet before loading a different `blattId`.
   const vorherBlattIdRef = useRef(blattId);
   useEffect(() => {
     if (vorherBlattIdRef.current === blattId) return;
     autosaveRef.current?.flush();
+    beendeCanvasStiftKontakt();
+    setzeTempRadierer(false);
     vorherBlattIdRef.current = blattId;
     aktivStrichRef.current = null;
     radierZugRef.current = null;
@@ -367,7 +396,7 @@ export function SchreibLeinwand({
     setDaten(geladen);
     setSpeicherStand("bereit");
     syncVerlauf(geladen.seiten[geladen.aktiveSeite].id);
-  }, [blattId, syncVerlauf]);
+  }, [blattId, beendeCanvasStiftKontakt, setzeTempRadierer, syncVerlauf]);
 
   // Track untransformed CSS layout dimensions so ancestor `transform: scale(kam.k)` never double-scales HiDPI backing stores.
   useLayoutEffect(() => {
@@ -561,7 +590,10 @@ export function SchreibLeinwand({
 
   const beimRunter = (e: PointerEvent<HTMLCanvasElement>) => {
     e.stopPropagation();
-    if (e.pointerType === "pen") meldeStiftKontakt();
+    if (e.pointerType === "pen") {
+      canvasStiftKontaktRef.current = true;
+      meldeStiftKontakt();
+    }
     if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) {
       e.preventDefault();
       return;
@@ -618,8 +650,13 @@ export function SchreibLeinwand({
   const beimZiehen = (e: PointerEvent<HTMLCanvasElement>) => {
     e.stopPropagation();
     if (e.pointerType === "pen") {
-      if ((e.buttons ?? 0) !== 0) meldeStiftKontakt();
-      else meldeStiftErkannt();
+      if ((e.buttons ?? 0) !== 0) {
+        canvasStiftKontaktRef.current = true;
+        meldeStiftKontakt();
+      } else {
+        beendeCanvasStiftKontakt();
+        meldeStiftErkannt();
+      }
     }
     if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) {
       e.preventDefault();
@@ -630,7 +667,6 @@ export function SchreibLeinwand({
     if (rz?.zeiger === e.pointerId) {
       if (rz.temporaer ? !isStylusEraser(e) : !(e.buttons & 1)) {
         radierZugRef.current = null;
-        if (e.pointerType === "pen" && (e.buttons ?? 0) === 0) meldeStiftEnde();
         if (rz.temporaer) {
           setzeTempRadierer(false);
           tempRadiererBisRef.current = Date.now() + TEMP_RADIERER_KONTEXT_MS;
@@ -699,7 +735,10 @@ export function SchreibLeinwand({
 
   const beimLos = (e: PointerEvent<HTMLCanvasElement>) => {
     e.stopPropagation();
-    if (e.pointerType === "pen") meldeStiftEnde();
+    if (e.pointerType === "pen") {
+      canvasStiftKontaktRef.current = false;
+      meldeStiftEnde();
+    }
     if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) {
       e.preventDefault();
       return;
@@ -1029,8 +1068,11 @@ export function SchreibLeinwand({
           onPointerMove={beimZiehen}
           onPointerUp={beimLos}
           onPointerCancel={beimLos}
-          onPointerLeave={() => {
-            if (!radierZugRef.current && !aktivStrichRef.current) setzeTempRadierer(false);
+          onPointerLeave={(e) => {
+            if (!radierZugRef.current && !aktivStrichRef.current) {
+              setzeTempRadierer(false);
+              if (e.pointerType === "pen") beendeCanvasStiftKontakt();
+            }
           }}
           onContextMenu={(e) => {
             if (radierZugRef.current?.temporaer || Date.now() <= tempRadiererBisRef.current) {

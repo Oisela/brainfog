@@ -10,7 +10,7 @@ export interface StiftFarbeOption {
   label: string;
   cssVar: string;
   exportHex: string;
-  markerCssVar: string;
+  markerCssVar?: string;
   markerExportHex: string;
 }
 
@@ -35,9 +35,9 @@ export const TEXTMARKER_BREITE_FAKTOR = 6;
 
 export const STIFT_FARBEN: readonly StiftFarbeOption[] = [
   { id: "ink", label: "Schwarz", cssVar: "--ink", exportHex: "#111827", markerCssVar: "--pdf-marke", markerExportHex: "#ffd400" },
-  { id: "blau", label: "Blau", cssVar: "--x1", exportHex: "#1d4ed8", markerCssVar: "--x1", markerExportHex: "#3b82f6" },
-  { id: "rot", label: "Rot", cssVar: "--bad", exportHex: "#b91c1c", markerCssVar: "--bad", markerExportHex: "#ef4444" },
-  { id: "gruen", label: "Grün", cssVar: "--ok", exportHex: "#15803d", markerCssVar: "--ok", markerExportHex: "#22c55e" },
+  { id: "blau", label: "Blau", cssVar: "--x1", exportHex: "#1d4ed8", markerExportHex: "#3b82f6" },
+  { id: "rot", label: "Rot", cssVar: "--bad", exportHex: "#b91c1c", markerExportHex: "#ef4444" },
+  { id: "gruen", label: "Grün", cssVar: "--ok", exportHex: "#15803d", markerExportHex: "#22c55e" },
 ];
 
 export const STIFT_STAERKEN: readonly StiftStaerkeOption[] = [
