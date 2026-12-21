@@ -657,6 +657,60 @@ pub(crate) fn einlesen_im_ordner(v: &Vault, vault: Id, ordner: &str) -> Result<E
     einlesen_gefiltert(v, vault, Some(ordner), &mut |_, _| {})
 }
 
+/// Minimum byte size for matching a cloud rename/move without a tight mtime window.
+const MIN_GROESSE_OHNE_ZEIT: u64 = 4096;
+
+fn datei_name(pfad: &str) -> &str {
+    pfad.rsplit_once('/').map_or(pfad, |(_, n)| n)
+}
+
+fn datei_endung(pfad: &str) -> &str {
+    datei_name(pfad).rsplit_once('.').map_or("", |(_, e)| e)
+}
+
+/// Fallback match when a cloud sync updates `mtime` on rename or move while byte size stays equal.
+fn passt_umbenennung(
+    alt_pfad: &str,
+    alt_zeit: i64,
+    neu_pfad: &str,
+    neu_zeit: i64,
+    groesse: u64,
+) -> bool {
+    if ist_google_dokument(alt_pfad)
+        || ist_google_dokument(neu_pfad)
+        || !datei_endung(alt_pfad).eq_ignore_ascii_case(datei_endung(neu_pfad))
+    {
+        return false;
+    }
+    alt_zeit.abs_diff(neu_zeit) <= 2
+        || (groesse >= MIN_GROESSE_OHNE_ZEIT
+            && (ordner_teil(alt_pfad) == ordner_teil(neu_pfad)
+                || datei_name(alt_pfad) == datei_name(neu_pfad)))
+}
+
+fn verschiebung_merken(
+    events: &mut Vec<Event>,
+    wurzel: &Path,
+    vault: Id,
+    id: Id,
+    d: &Eintrag,
+    pfad: &str,
+    (groesse, geaendert): (u64, i64),
+) {
+    crate::datei_cache::ungueltig(&pfad_unter(wurzel, &d.pfad));
+    crate::datei_cache::ungueltig(&pfad_unter(wurzel, pfad));
+    events.push(ereignis(
+        json!({"art": "datei_verschoben", "vault": vault.to_string(),
+        "datei": id.to_string(), "von": d.pfad, "nach": pfad}),
+    ));
+    if (d.groesse, d.geaendert) != (groesse, geaendert) {
+        events.push(ereignis(
+            json!({"art": "datei_geaendert", "vault": vault.to_string(),
+            "datei": id.to_string(), "groesse": groesse, "geaendert": geaendert}),
+        ));
+    }
+}
+
 fn einlesen_gefiltert(
     v: &Vault,
     vault: Id,
@@ -687,6 +741,7 @@ fn einlesen_gefiltert(
     let mut events = Vec::new();
     let mut neu = Vec::new();
     let mut verschoben = 0;
+    let mut offen_neu = Vec::new();
     for (pfad, groesse, geaendert) in &gefunden {
         if let Some(id) = bekannt.get(pfad.as_str()) {
             // Keeps size and time current, else a later rename by hand is not recognised.
@@ -702,16 +757,70 @@ fn einlesen_gefiltert(
         }
         let schluessel = (*groesse, *geaendert);
         if let Some([id]) = fehlend.get(&schluessel).map(Vec::as_slice) {
-            let d = &s.dateien[id];
-            crate::datei_cache::ungueltig(&pfad_unter(&wurzel, &d.pfad));
-            crate::datei_cache::ungueltig(&pfad_unter(&wurzel, pfad));
-            events.push(ereignis(
-                json!({"art": "datei_verschoben", "vault": vault.to_string(),
-                "datei": id.to_string(), "von": d.pfad, "nach": pfad}),
-            ));
+            verschiebung_merken(
+                &mut events,
+                &wurzel,
+                vault,
+                *id,
+                &s.dateien[id],
+                pfad,
+                (*groesse, *geaendert),
+            );
             fehlend.remove(&schluessel);
             verschoben += 1;
             continue;
+        }
+        offen_neu.push((pfad.as_str(), *groesse, *geaendert));
+    }
+    // Pass 2: unique 1-to-1 fallback for non-empty, non-Google-Doc files whose mtime drifted during cloud sync.
+    let mut fehlend_groesse: HashMap<u64, Vec<Id>> = HashMap::new();
+    if !offen_neu.is_empty() && !fehlend.is_empty() {
+        for (&(g, _), ids) in &fehlend {
+            if g > 0 {
+                for &id in ids {
+                    if !ist_google_dokument(&s.dateien[&id].pfad) {
+                        fehlend_groesse.entry(g).or_default().push(id);
+                    }
+                }
+            }
+        }
+    }
+    let kandidaten: Vec<Vec<Id>> = offen_neu
+        .iter()
+        .map(|&(pfad, groesse, geaendert)| {
+            let Some(ids) = fehlend_groesse.get(&groesse) else {
+                return Vec::new();
+            };
+            ids.iter()
+                .copied()
+                .filter(|id| {
+                    let d = &s.dateien[id];
+                    passt_umbenennung(&d.pfad, d.geaendert, pfad, geaendert, groesse)
+                })
+                .collect()
+        })
+        .collect();
+    let mut treffer_je_id: HashMap<Id, usize> = HashMap::new();
+    for ks in &kandidaten {
+        for &id in ks {
+            *treffer_je_id.entry(id).or_default() += 1;
+        }
+    }
+    for ((pfad, groesse, geaendert), ks) in offen_neu.into_iter().zip(kandidaten) {
+        if let [id] = ks.as_slice() {
+            if treffer_je_id.get(id) == Some(&1) {
+                verschiebung_merken(
+                    &mut events,
+                    &wurzel,
+                    vault,
+                    *id,
+                    &s.dateien[id],
+                    pfad,
+                    (groesse, geaendert),
+                );
+                verschoben += 1;
+                continue;
+            }
         }
         let abgeleitet = Id::from_parts(
             0,
@@ -5018,5 +5127,245 @@ ExecStart=/usr/bin/rclone bisync \\
         std::fs::create_dir_all(drive.path().join("sync.partial/innen")).unwrap();
         let id = einrichten(&v, drive.path()).unwrap().id;
         assert_eq!(ordner_liste(&v, id).unwrap(), ["T3", "leer", "leer/tief"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drive_rename_with_changed_mtime_updates_entry_without_duplicate() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let alt = drive.path().join("T3/Skript_alt.pdf");
+        let inhalt = format!("%PDF-1.4\n{}\n", "inhalt-skript-".repeat(300));
+        assert!(inhalt.len() >= 4096);
+        datei(drive.path(), "T3/Skript_alt.pdf", &inhalt);
+        std::fs::File::options()
+            .write(true)
+            .open(&alt)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+            .unwrap();
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        schalter_setzen(&v, id, "T3", Schalter::Cortex, true).unwrap();
+        einlesen(&v, id).unwrap();
+        let k = nach_pfad(&v, id)["T3/Skript_alt.pdf"].kennung;
+        claude_uebernehmen(&v, id, k, "skript", Some("Vorlesung"), false).unwrap();
+        assert!(lies(&v, id, k).is_ok());
+        assert!(crate::datei_cache::global_enthaelt(&alt));
+
+        // Simulate a Google Drive rename synced via rclone: old path removed, new path written
+        // with identical byte size and a newer modification timestamp (portable POSIX touch).
+        let bin_dir = tempfile::tempdir().unwrap();
+        let fake_drive = bin_dir.path().join("fake-drive");
+        std::fs::write(
+            &fake_drive,
+            format!(
+                "#!/bin/sh\n\
+                 set -eu\n\
+                 mv '{}' '{}'\n\
+                 touch '{}'\n",
+                alt.display(),
+                drive.path().join("T3/Skript_neu.pdf").display(),
+                drive.path().join("T3/Skript_neu.pdf").display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_drive, std::fs::Permissions::from_mode(0o755)).unwrap();
+        drive_befehl_setzen(&v, &[fake_drive.to_string_lossy().into_owned()]).unwrap();
+
+        let a = abgleichen(&v, None);
+        assert!(
+            a.neu.is_empty(),
+            "renamed PDF must not appear as new: {:?}",
+            a.neu
+        );
+        let liste = nach_pfad(&v, id);
+        assert_eq!(liste.len(), 1, "expected no duplicate entry: {liste:?}");
+        let d = &liste["T3/Skript_neu.pdf"];
+        assert!(d.da);
+        assert_eq!(d.kennung, k);
+        assert_eq!(d.art.as_deref(), Some("skript"));
+        assert_eq!(d.cortex.as_deref(), Some("T3"));
+        assert_eq!(d.herkunft.as_deref(), Some("Vorlesung"));
+        assert!(!crate::datei_cache::global_enthaelt(&alt));
+
+        // Updated mtime was persisted, so a follow-up scan records nothing.
+        assert_eq!(
+            einlesen(&v, id).unwrap(),
+            Einlesen {
+                gesamt: 1,
+                neu: vec![],
+                verschoben: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn drive_rename_preserves_local_edits_and_avoids_false_merges() {
+        let setze_zeit = |p: &Path, secs: i64| {
+            let t = UNIX_EPOCH + std::time::Duration::from_secs(secs as u64);
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        };
+        let gross = |tag: &str, pad: usize| format!("%PDF-1.4\n{tag}\n{}", "x".repeat(pad));
+        let lokal_alt = gross("alt-lokal1", 4100);
+        let blatt_inhalt = gross("blatt-move1", 4120);
+        let ambig_inhalt = gross("ambig-unique-1", 4140);
+        let pass1_inhalt = gross("pass1-exakt-001", 4160);
+        let gdoc_alt = r#"{"url":"https://docs.google.com/open?id=11111111111111111111111111111111111111111111","doc_id":"11111111111111111111111111111111111111111111","email":"a@b.invalid"}"#;
+        let gdoc_neu = r#"{"url":"https://docs.google.com/open?id=22222222222222222222222222222222222222222222","doc_id":"22222222222222222222222222222222222222222222","email":"a@b.invalid"}"#;
+        assert_eq!(gdoc_alt.len(), gdoc_neu.len());
+
+        let (_g, v) = geraet("pc");
+        let drive = tempfile::tempdir().unwrap();
+        let id = einrichten(&v, drive.path()).unwrap().id;
+        datei(drive.path(), "T3/Lokal.pdf", &lokal_alt);
+        datei(drive.path(), "T3/Blatt.pdf", &blatt_inhalt);
+        datei(drive.path(), "T3/Versch.pdf", "%PDF-1.4\nversch-round\n");
+        datei(drive.path(), "T3/LeerAlt.md", "");
+        datei(drive.path(), "T3/Doc.gdoc", "%PDF-1.4\ndoc-same-size\n");
+        datei(drive.path(), "T3/Alt.gdoc", gdoc_alt);
+        datei(drive.path(), "T3/Notiz1.md", "zwolf-byte-1");
+        datei(drive.path(), "T3/notiz.md", "dreizehn-by-1");
+        datei(drive.path(), "T3/Eindeutig.pdf", &ambig_inhalt);
+        datei(drive.path(), "T3/Pass1.pdf", &pass1_inhalt);
+        for rel in [
+            "T3/Lokal.pdf",
+            "T3/Blatt.pdf",
+            "T3/Versch.pdf",
+            "T3/LeerAlt.md",
+            "T3/Doc.gdoc",
+            "T3/Alt.gdoc",
+            "T3/Notiz1.md",
+            "T3/notiz.md",
+            "T3/Eindeutig.pdf",
+            "T3/Pass1.pdf",
+        ] {
+            setze_zeit(&drive.path().join(rel), 1_700_000_000);
+        }
+        einlesen(&v, id).unwrap();
+        let vorher = nach_pfad(&v, id);
+        let k_lokal = vorher["T3/Lokal.pdf"].kennung;
+        let k_blatt = vorher["T3/Blatt.pdf"].kennung;
+        let k_versch = vorher["T3/Versch.pdf"].kennung;
+        let k_pass1 = vorher["T3/Pass1.pdf"].kennung;
+
+        // 1. Local edits kept alongside a remote file with the old size: no data loss.
+        datei(drive.path(), "T3/Lokal.pdf", "%PDF-1.4\nlokal-geaendert!\n");
+        setze_zeit(&drive.path().join("T3/Lokal.pdf"), 1_700_000_200);
+        datei(drive.path(), "T3/RemoteNeu.pdf", &lokal_alt);
+        setze_zeit(&drive.path().join("T3/RemoteNeu.pdf"), 1_700_000_120);
+
+        // 2. Move of a >= 4096-byte PDF to another folder keeping the file name, weeks later.
+        std::fs::create_dir_all(drive.path().join("T4")).unwrap();
+        std::fs::rename(
+            drive.path().join("T3/Blatt.pdf"),
+            drive.path().join("T4/Blatt.pdf"),
+        )
+        .unwrap();
+        setze_zeit(
+            &drive.path().join("T4/Blatt.pdf"),
+            1_700_000_000 + 21 * 86_400,
+        );
+
+        // 3. Move + rename across folders with 1s timestamp rounding.
+        std::fs::rename(
+            drive.path().join("T3/Versch.pdf"),
+            drive.path().join("T4/Versch_final.pdf"),
+        )
+        .unwrap();
+        setze_zeit(&drive.path().join("T4/Versch_final.pdf"), 1_700_000_001);
+
+        // 4. Empty 0-byte files must not merge across different names and timestamps.
+        std::fs::remove_file(drive.path().join("T3/LeerAlt.md")).unwrap();
+        datei(drive.path(), "T3/LeerNeu.md", "");
+        setze_zeit(&drive.path().join("T3/LeerNeu.md"), 1_700_000_120);
+
+        // 5. Different extension with identical byte size must not merge.
+        std::fs::remove_file(drive.path().join("T3/Doc.gdoc")).unwrap();
+        datei(drive.path(), "T3/Doc.pdf", "%PDF-1.4\ndoc-same-size\n");
+        setze_zeit(&drive.path().join("T3/Doc.pdf"), 1_700_000_120);
+
+        // 6. Google Docs stubs with identical extension and byte size must not merge even within 1s.
+        std::fs::remove_file(drive.path().join("T3/Alt.gdoc")).unwrap();
+        datei(drive.path(), "T3/Neu.gdoc", gdoc_neu);
+        setze_zeit(&drive.path().join("T3/Neu.gdoc"), 1_700_000_001);
+
+        // 7. Small equal-sized .md notes created weeks apart (same folder or same name) stay separate.
+        std::fs::remove_file(drive.path().join("T3/Notiz1.md")).unwrap();
+        datei(drive.path(), "T3/Notiz2.md", "zwolf-byte-2");
+        setze_zeit(
+            &drive.path().join("T3/Notiz2.md"),
+            1_700_000_000 + 21 * 86_400,
+        );
+        std::fs::remove_file(drive.path().join("T3/notiz.md")).unwrap();
+        datei(drive.path(), "T4/notiz.md", "dreizehn-by-2");
+        setze_zeit(
+            &drive.path().join("T4/notiz.md"),
+            1_700_000_000 + 21 * 86_400,
+        );
+
+        // 8. Ambiguous (1 missing, 2 new files with same size) must not guess.
+        std::fs::remove_file(drive.path().join("T3/Eindeutig.pdf")).unwrap();
+        datei(drive.path(), "T3/EindA.pdf", &ambig_inhalt);
+        datei(drive.path(), "T3/EindB.pdf", &ambig_inhalt);
+        setze_zeit(&drive.path().join("T3/EindA.pdf"), 1_700_000_120);
+        setze_zeit(&drive.path().join("T3/EindB.pdf"), 1_700_000_121);
+
+        // 9. Exact (size, mtime) match wins over a second file with shifted mtime.
+        std::fs::rename(
+            drive.path().join("T3/Pass1.pdf"),
+            drive.path().join("T3/Pass1Exakt.pdf"),
+        )
+        .unwrap();
+        setze_zeit(&drive.path().join("T3/Pass1Exakt.pdf"), 1_700_000_000);
+        datei(drive.path(), "T3/Pass1Anders.pdf", &pass1_inhalt);
+        setze_zeit(&drive.path().join("T3/Pass1Anders.pdf"), 1_700_000_120);
+
+        let r = einlesen(&v, id).unwrap();
+        assert_eq!(r.verschoben, 3, "expected Blatt, Versch and Pass1");
+        let nachher = nach_pfad(&v, id);
+
+        // Local edits preserved untouched alongside remote file.
+        assert!(nachher["T3/Lokal.pdf"].da);
+        assert_eq!(nachher["T3/Lokal.pdf"].kennung, k_lokal);
+        assert_eq!(
+            std::fs::read_to_string(drive.path().join("T3/Lokal.pdf")).unwrap(),
+            "%PDF-1.4\nlokal-geaendert!\n"
+        );
+        assert!(nachher["T3/RemoteNeu.pdf"].da);
+        assert_ne!(nachher["T3/RemoteNeu.pdf"].kennung, k_lokal);
+
+        // Moves recognised cleanly with original IDs and no old ghost entries.
+        assert!(!nachher.contains_key("T3/Blatt.pdf"));
+        assert_eq!(nachher["T4/Blatt.pdf"].kennung, k_blatt);
+        assert!(!nachher.contains_key("T3/Versch.pdf"));
+        assert_eq!(nachher["T4/Versch_final.pdf"].kennung, k_versch);
+
+        // Empty files, different extensions, Google Docs stubs, small notes weeks apart,
+        // and ambiguous candidates stayed separate.
+        assert!(nachher.contains_key("T3/LeerAlt.md") && !nachher["T3/LeerAlt.md"].da);
+        assert!(nachher.contains_key("T3/LeerNeu.md") && nachher["T3/LeerNeu.md"].da);
+        assert!(nachher.contains_key("T3/Doc.gdoc") && !nachher["T3/Doc.gdoc"].da);
+        assert!(nachher.contains_key("T3/Doc.pdf") && nachher["T3/Doc.pdf"].da);
+        assert!(nachher.contains_key("T3/Alt.gdoc") && !nachher["T3/Alt.gdoc"].da);
+        assert!(nachher.contains_key("T3/Neu.gdoc") && nachher["T3/Neu.gdoc"].da);
+        assert!(nachher.contains_key("T3/Notiz1.md") && !nachher["T3/Notiz1.md"].da);
+        assert!(nachher.contains_key("T3/Notiz2.md") && nachher["T3/Notiz2.md"].da);
+        assert!(nachher.contains_key("T3/notiz.md") && !nachher["T3/notiz.md"].da);
+        assert!(nachher.contains_key("T4/notiz.md") && nachher["T4/notiz.md"].da);
+        assert!(nachher.contains_key("T3/Eindeutig.pdf") && !nachher["T3/Eindeutig.pdf"].da);
+        assert!(nachher.contains_key("T3/EindA.pdf") && nachher.contains_key("T3/EindB.pdf"));
+
+        // Exact Pass 1 match won.
+        assert!(!nachher.contains_key("T3/Pass1.pdf"));
+        assert_eq!(nachher["T3/Pass1Exakt.pdf"].kennung, k_pass1);
+        assert!(nachher.contains_key("T3/Pass1Anders.pdf"));
+        assert_ne!(nachher["T3/Pass1Anders.pdf"].kennung, k_pass1);
     }
 }
