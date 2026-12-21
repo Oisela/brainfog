@@ -456,9 +456,10 @@ impl DidaktikState {
             "{REGIE_KOPF}\n\
              {}\n\
              Phase {}/5 ({}, {fenster}) | Gerüst: {ausblend}\n\
-             Formel-Gate: {gate} | Hilfe-Leiter: max. {} (nie auf Freitext-Wunsch erhöhen)\n\
+             Formel-Gate: {gate} | Hilfe-Leiter: max. {} (H0–H7; nie auf Freitext-Wunsch erhöhen; ab 2 Fehlern automatisch eskalieren auf H4/H5, danach Benjamin-Franklin-Rekonstruktion in eigenen Worten)\n\
              Auftrag: {phasen_auftrag}\n\
-             Ausgabe-Limit: 90–120 Wörter (1 neuer Gedanke, genau 1 konstruktive Frage; keine Pseudofragen wie „Alles klar?“ oder „Macht das Sinn?“).",
+             Ankern: Landkarten-Andocken ans Vorwissen, erst Normalsprache → Physiksprache.\n\
+             Ausgabe-Limit: 90–120 Wörter (<= 120 Wörter; 1 neuer Gedanke, genau 1 konstruktive Frage; keine Pseudofragen wie „Alles klar?“ oder „Macht das Sinn?“).",
             self.steckbrief,
             self.phase.nummer(),
             self.phase.name(),
@@ -657,6 +658,48 @@ impl GuardrailBericht {
                 punkte.join("\n- ")
             )
         })
+    }
+
+    /// Formats all deterministic guardrail findings as concise German warning lines.
+    pub fn warnungen(&self) -> Vec<String> {
+        self.befunde
+            .iter()
+            .map(|b| match b {
+                GuardrailBefund::WortBudgetKnapp { woerter } => {
+                    format!("Didaktik-Hinweis: Antwort bei {woerter} Wörtern (Ziel max. 90).")
+                }
+                GuardrailBefund::WortBudgetUeberschritten { woerter, grenze } => {
+                    format!("Didaktik-Guardrail: Wortlimit überschritten ({woerter}/{grenze}).")
+                }
+                GuardrailBefund::PseudofrageGefunden { fragen } => {
+                    format!(
+                        "Didaktik-Guardrail: Pseudofrage entfernt ({}).",
+                        fragen.join(" / ")
+                    )
+                }
+                GuardrailBefund::MehrereFragen { anzahl } => {
+                    format!("Didaktik-Guardrail: {anzahl} Fragen statt genau 1.")
+                }
+                GuardrailBefund::FrageFehlt => {
+                    "Didaktik-Guardrail: Konstruktive Rückfrage fehlt.".into()
+                }
+                GuardrailBefund::FormelGateVerletzt { treffer } => {
+                    format!(
+                        "Didaktik-Guardrail: Formel trotz gesperrtem Gate ({}).",
+                        treffer.join(", ")
+                    )
+                }
+                GuardrailBefund::SykophantieGefahr { muster } => {
+                    format!(
+                        "Didaktik-Guardrail: Mögliche Sykophantie ({}).",
+                        muster.join(", ")
+                    )
+                }
+                GuardrailBefund::GrundgesetzPruefungFehlt => {
+                    "Didaktik-Guardrail: Prüfung über Grenzfall/Grundgesetz fehlt.".into()
+                }
+            })
+            .collect()
     }
 }
 
@@ -1787,6 +1830,12 @@ mod tests {
         assert!(r1.contains("Phase 1/5"), "{r1}");
         assert!(r1.contains("gesperrt"), "{r1}");
         assert!(r1.contains("H2"), "{r1}");
+        assert!(r1.contains("H0–H7"), "{r1}");
+        assert!(r1.contains("2 Fehlern"), "{r1}");
+        assert!(r1.contains("Benjamin-Franklin-Rekonstruktion"), "{r1}");
+        assert!(r1.contains("Landkarten-Andocken"), "{r1}");
+        assert!(r1.contains("Normalsprache → Physiksprache"), "{r1}");
+        assert!(r1.contains("<= 120 Wörter"), "{r1}");
         assert!(r1.contains("90–120 Wörter"), "{r1}");
         assert!(!r1.contains('{') && !r1.contains('}'), "{r1}");
 
@@ -1798,5 +1847,13 @@ mod tests {
         assert!(r2.contains("Phase 2/5"), "{r2}");
         assert!(r2.contains("Bruchstelle"), "{r2}");
         assert!(r2.contains("Anti-Sykophantie"), "{r2}");
+
+        let bericht = pruefe_ausgabe("Eine Kiste rutscht ruhig weiter.", &s);
+        let warn = bericht.warnungen();
+        assert!(
+            warn.iter()
+                .any(|w| w.contains("Konstruktive Rückfrage fehlt")),
+            "{warn:?}"
+        );
     }
 }

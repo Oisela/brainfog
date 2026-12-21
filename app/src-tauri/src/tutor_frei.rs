@@ -1300,6 +1300,12 @@ fn frage_kontext_mit(
         }
     }
     if k.ansicht != EXPLORER {
+        if let Some(cortex) = skills::cortex_aus_kontext(vault, &text) {
+            if let Ok(Some(skript)) = lern_core::cortex::skript_hinweis_fuer_tutor(vault, &cortex) {
+                text.push('\n');
+                text.push_str(&skript);
+            }
+        }
         let heute = lern_core::heute::heute(vault, jetzt).ok();
         if let Some(satz) = heute.as_ref().and_then(|h| h.startfrage.as_ref()) {
             text.push_str(&format!("Startfrage vom letzten Abschluss: {satz}\n"));
@@ -2134,6 +2140,154 @@ pub(crate) fn denker_modell_aus(v: &Verbindung, modell: &str, zweck: Zweck) -> O
     lern_agent::denker_modell_fuer(&modelle, modell).map(str::to_string)
 }
 
+/// Derives the deterministic D1 didactic policy state from the active session (board plan, board
+/// error streak, or chat turn count). Skipped for preparation, background builds, and Explorer.
+pub(crate) fn didaktik_zustand(
+    vault: &Vault,
+    kontext: &FreiKontext,
+    verlauf: &[Austausch],
+    zweck: Zweck,
+) -> Option<lern_core::didaktik_policy::DidaktikState> {
+    use lern_core::didaktik_policy::{berechne_max_help, DidaktikState, LernProfil, ZugEreignis};
+    use lern_core::gefuehrt::TutorPlanStand;
+
+    if zweck != Zweck::Gespraech || kontext.ansicht == EXPLORER {
+        return None;
+    }
+    let brett_kopf = kontext
+        .brett
+        .as_ref()
+        .and_then(|b| bretter::fuer_tutor(vault, &b.id).ok());
+    let thema = brett_kopf
+        .as_ref()
+        .map(|k| k.titel.clone())
+        .or_else(|| {
+            kontext
+                .karte
+                .as_ref()
+                .and_then(|k| k.thema_titel.clone().or_else(|| k.thema.clone()))
+        })
+        .or_else(|| {
+            kontext
+                .fach
+                .as_deref()
+                .and_then(|id| objekte::find(vault, id.parse().ok()?).ok().flatten())
+                .map(|o| o.titel().to_string())
+        })
+        .unwrap_or_default();
+    // shortcut: uses default novice profile until Vault pretest/Cortex mastery feeds LernProfil.
+    let mut state = DidaktikState::neu(thema, &LernProfil::default());
+    let mut fehlversuche = 0u32;
+    let mut plan_stand = None;
+    if let Some(kopf) = &brett_kopf {
+        if let Ok(events) = bretter::protokoll::lesen(vault, Some(&kopf.id)) {
+            for e in events {
+                match e.get("art").and_then(serde_json::Value::as_str) {
+                    Some("wb_frage_beantwortet") => {
+                        match e.get("richtig").and_then(|v| v.as_bool()) {
+                            Some(false) => fehlversuche = fehlversuche.saturating_add(1),
+                            Some(true) => fehlversuche = 0,
+                            None => {}
+                        }
+                    }
+                    Some("wb_frage_bewertet") => match e.get("urteil").and_then(|v| v.as_str()) {
+                        Some("korrigiert") => fehlversuche = fehlversuche.saturating_add(1),
+                        Some("allein") => fehlversuche = 0,
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+        }
+        plan_stand = bretter::plan::stand(vault, &kopf.id).ok().flatten();
+    }
+
+    match plan_stand {
+        Some(ps) if ps.ablauf == "uebung" => {
+            for schritt in 0..4 {
+                let quali = schritt >= 3;
+                state.schritt(&ZugEreignis {
+                    kausalrichtung_korrekt: quali,
+                    systemgroessen_korrekt: quali,
+                    ..Default::default()
+                });
+            }
+            state.abgeschlossen = ps.fertig;
+        }
+        Some(ps) if !ps.schritte.is_empty() => {
+            let n = ps.schritte.len();
+            let ziel_zuege = if ps.fertig {
+                9
+            } else {
+                let idx = ps
+                    .schritte
+                    .iter()
+                    .position(|s| s.stand == TutorPlanStand::Aktuell)
+                    .unwrap_or_else(|| {
+                        ps.schritte
+                            .iter()
+                            .filter(|s| s.stand == TutorPlanStand::Besucht)
+                            .count()
+                            .min(n.saturating_sub(1))
+                    });
+                if idx == 0 {
+                    1
+                } else if idx == 1 && n >= 4 {
+                    2
+                } else if idx + 1 == n {
+                    9
+                } else if idx + 2 == n && n >= 4 {
+                    7
+                } else {
+                    4
+                }
+            };
+            for k in 1..=ziel_zuege {
+                state.schritt(&ZugEreignis {
+                    kausalrichtung_korrekt: k >= 4,
+                    systemgroessen_korrekt: k >= 4,
+                    grenzfall_geprueft: k >= 9,
+                    ..Default::default()
+                });
+            }
+            state.abgeschlossen = ps.fertig;
+        }
+        _ => {
+            let zug_nr = verlauf.len().saturating_add(1).min(10);
+            for k in 1..=zug_nr {
+                let quali = k >= 4 && fehlversuche == 0;
+                state.schritt(&ZugEreignis {
+                    kausalrichtung_korrekt: quali,
+                    systemgroessen_korrekt: quali,
+                    grenzfall_geprueft: k >= 9 && fehlversuche == 0,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    state.fehlversuche_in_folge = fehlversuche;
+    state.max_help_rung =
+        berechne_max_help(state.phase, state.mastery_band, state.fehlversuche_in_folge);
+    Some(state)
+}
+
+#[cfg_attr(not(feature = "abo-motor"), allow(dead_code))]
+fn system_zusatz_mit_didaktik(
+    leitplanken: &str,
+    didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
+) -> String {
+    let Some(d) = didaktik else {
+        return leitplanken.to_string();
+    };
+    let mut out = leitplanken.to_string();
+    if !out.contains(lern_core::didaktik_policy::REGIE_KOPF) {
+        out.push_str("\n\n");
+        out.push_str(&d.system_regie());
+    }
+    out
+}
+
 /// Deterministic model-pair guardrails appended to the stable system prompt (matching
 /// `empfohleneProfile.ts`). Only names `denker_fragen` when the tool is actually offered.
 pub(crate) fn leitplanken_fuer(v: &Verbindung, modell: &str, mit_denker: bool) -> String {
@@ -2701,6 +2855,8 @@ async fn runde_frei(
         // shortcut: the subscription CLI runs tools through `lern-mcp` without API keys or a
         // callback server, so `denker_fragen` is only advertised on API connections.
         let leitplanken = leitplanken_fuer(&v, &modell, false);
+        let didaktik = didaktik_zustand(&vault, &kontext, &verlauf, zweck);
+        let system_zusatz = system_zusatz_mit_didaktik(&leitplanken, didaktik.as_ref());
         return crate::abo_motor::frage(
             app,
             tutor,
@@ -2714,7 +2870,7 @@ async fn runde_frei(
             frage,
             &auftrag,
             text,
-            &leitplanken,
+            &system_zusatz,
             bilder,
             kanal,
             beginn,
@@ -3043,6 +3199,7 @@ where
             live,
             _marker: std::marker::PhantomData,
         });
+    let didaktik = didaktik_zustand(vault, kontext, verlauf, zweck);
     let mut a = bis_abbruch(abbruch, async {
         let r = if plan_pflicht {
             vorbereiten_zug(
@@ -3073,6 +3230,7 @@ where
                     zusatz_werkzeug: denker
                         .as_mut()
                         .map(|d| d as &mut (dyn ZusatzWerkzeug + Send)),
+                    didaktik: didaktik.as_ref(),
                 },
                 &mut senden,
             )
@@ -6069,7 +6227,7 @@ mod tests {
                     },
                     Zug {
                         modell: "gemini-helium".into(),
-                        text: "Herleitung fertig.".into(),
+                        text: "Herleitung fertig. Was passiert bei großen Winkeln?".into(),
                         aufrufe: Vec::new(),
                         stop: Stop::Ende,
                         verbrauch,
@@ -6153,7 +6311,7 @@ mod tests {
                 aufrufe: Arc::clone(&log_low),
                 antworten: Mutex::new(vec![Zug {
                     modell: "gemini-helium".into(),
-                    text: "Weiter geht's.".into(),
+                    text: "Weiter geht's. Welchen Schritt willst du prüfen?".into(),
                     aufrufe: Vec::new(),
                     stop: Stop::Ende,
                     verbrauch,
@@ -6211,7 +6369,7 @@ mod tests {
                 aufrufe: Arc::clone(&log_med),
                 antworten: Mutex::new(vec![Zug {
                     modell: "gemini-helium".into(),
-                    text: "Kraft bewirkt Beschleunigung.".into(),
+                    text: "Kraft bewirkt Beschleunigung. Welche Richtung hat sie hier?".into(),
                     aufrufe: Vec::new(),
                     stop: Stop::Ende,
                     verbrauch,
@@ -6306,5 +6464,350 @@ mod tests {
         assert_eq!(tutor_calls[0]["aufwand"], "high");
         assert_eq!(tutor_calls[1]["aufwand"], "low");
         assert_eq!(tutor_calls[2]["aufwand"], "medium");
+    }
+
+    #[test]
+    fn canary_d1b_live_tutor_wires_didaktik_policy_guardrails_and_pc1_context() {
+        use lern_core::cortex::{self, Angaben};
+        use lern_core::dialog::{Bitte, Stop, Zug};
+        use lern_core::didaktik_policy::{FormelGate, HilfeStufe, Phase, REGIE_KOPF};
+        use lern_ki_http::{Anbieter, HttpFehler};
+        use std::future::Future;
+        use std::sync::{Arc, Mutex};
+
+        struct SpyAnbieter {
+            aufrufe: Arc<Mutex<Vec<Bitte>>>,
+            antworten: Mutex<Vec<Zug>>,
+        }
+
+        impl Anbieter for SpyAnbieter {
+            fn modell_name(&self) -> &str {
+                "test-canary"
+            }
+            fn antwort_grenze(&self) -> u32 {
+                1024
+            }
+            fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+                100
+            }
+            fn sende_bitte(
+                &self,
+                bitte: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
+                self.aufrufe.lock().unwrap().push(bitte.clone());
+                let z = self.antworten.lock().unwrap().remove(0);
+                text(&z.text);
+                async move { Ok(z) }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        std::fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        std::fs::write(
+            drive.path().join("Optik/Skript.pdf"),
+            lern_core::testvault::pdf("Optik", 6),
+        )
+        .unwrap();
+        let dv_id = lern_core::dateien::einrichten(&vault, drive.path())
+            .unwrap()
+            .id;
+        lern_core::dateien::einlesen(&vault, dv_id).unwrap();
+        lern_core::pdf::ordner_hinzufuegen(&vault, drive.path()).unwrap();
+        let datei_id = lern_core::dateien::dateien(&vault, dv_id)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "Optik/Skript.pdf")
+            .unwrap()
+            .kennung;
+        cortex::einrichten(
+            &vault,
+            dv_id,
+            "Optik",
+            Angaben {
+                hauptskriptum: Some(datei_id),
+                ..Angaben::default()
+            },
+        )
+        .unwrap();
+        lern_core::pdftext::ablegen(
+            &vault,
+            "Optik/Skript.pdf",
+            &[lern_core::quelltext::SeitenText {
+                seite: 4,
+                text: "Satz 2.1: Snellius".into(),
+            }],
+        )
+        .unwrap();
+        let auftrag = lern_core::skript_cache::auftrag(&vault, "Optik/Skript.pdf").unwrap();
+        lern_core::skript_cache::annehmen(
+            &vault,
+            &auftrag,
+            &serde_json::json!({
+                "notations_delta": ["U statt V"],
+                "toc": [{"titel": "2 Brechung", "ebene": 1, "seite": 4}],
+            }),
+        )
+        .unwrap();
+
+        let jetzt = Local::now().fixed_offset();
+        let brett = bretter::whiteboards::anlegen(&vault, "Optik", jetzt).unwrap();
+        let kontext = FreiKontext {
+            ansicht: TUTOR.into(),
+            brett: Some(BrettSicht {
+                id: brett.id.clone(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..FreiKontext::default()
+        };
+
+        // Non-teaching modes and Explorer skip Didaktik-Regie.
+        assert!(didaktik_zustand(&vault, &kontext, &[], Zweck::Vorbereiten).is_none());
+        assert!(didaktik_zustand(&vault, &kontext, &[], Zweck::Bauen).is_none());
+        let explorer = FreiKontext {
+            ansicht: EXPLORER.into(),
+            ..kontext.clone()
+        };
+        assert!(didaktik_zustand(&vault, &explorer, &[], Zweck::Gespraech).is_none());
+
+        // Turn 1 -> Phase 1 (locked Formel-Gate, H2); turns 2–3 -> Phase 2 (locked); turn 4 -> Phase 3 (unlocked).
+        let d1 = didaktik_zustand(&vault, &kontext, &[], Zweck::Gespraech).unwrap();
+        assert_eq!(d1.phase, Phase::Epitome);
+        assert_eq!(d1.formel_gate, FormelGate::Locked);
+        assert_eq!(d1.max_help_rung, HilfeStufe::H2);
+        let hist2 = vec![Austausch {
+            frage: "f1".into(),
+            antwort: "a1".into(),
+        }];
+        let d2 = didaktik_zustand(&vault, &kontext, &hist2, Zweck::Gespraech).unwrap();
+        assert_eq!(d2.phase, Phase::Intuition);
+        assert_eq!(d2.formel_gate, FormelGate::Locked);
+        let hist4 = (0..3)
+            .map(|i| Austausch {
+                frage: format!("f{i}"),
+                antwort: format!("a{i}"),
+            })
+            .collect::<Vec<_>>();
+        let d4 = didaktik_zustand(&vault, &kontext, &hist4, Zweck::Gespraech).unwrap();
+        assert_eq!(d4.phase, Phase::Formalisierung);
+        assert_eq!(d4.formel_gate, FormelGate::Unlocked);
+
+        // Two consecutive wrong MC answers on the board escalate Novice help to H5.
+        for i in 0..2 {
+            let fid = Id::new().to_string();
+            bretter::protokoll::schreibe(
+                &vault,
+                serde_json::json!({
+                    "art": "wb_frage",
+                    "brett": brett.id,
+                    "frage": fid,
+                    "text": format!("Frage {i}?"),
+                    "optionen": [{"text": "falsch"}, {"text": "richtig"}],
+                    "richtig": [1],
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+                jetzt,
+            )
+            .unwrap();
+            bretter::protokoll::schreibe(
+                &vault,
+                serde_json::json!({
+                    "art": "wb_frage_beantwortet",
+                    "brett": brett.id,
+                    "frage": fid,
+                    "gewaehlt": 0,
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+                jetzt,
+            )
+            .unwrap();
+        }
+        let d_err = didaktik_zustand(&vault, &kontext, &[], Zweck::Gespraech).unwrap();
+        assert_eq!(d_err.fehlversuche_in_folge, 2);
+        assert_eq!(d_err.max_help_rung, HilfeStufe::H5);
+
+        // Exercise board enters Phase 3 (unlocked) so equations can be discussed, keeping H5 streak.
+        let plan_id = Id::new().to_string();
+        bretter::protokoll::schreibe(
+            &vault,
+            serde_json::json!({
+                "art": "wb_plan",
+                "brett": brett.id,
+                "plan": plan_id,
+                "ablauf": "uebung",
+                "schritte": [{"titel": "Aufgabe 1"}],
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            jetzt,
+        )
+        .unwrap();
+        let d_ueb = didaktik_zustand(&vault, &kontext, &[], Zweck::Gespraech).unwrap();
+        assert_eq!(d_ueb.phase, Phase::Formalisierung);
+        assert_eq!(d_ueb.formel_gate, FormelGate::Unlocked);
+        assert_eq!(d_ueb.max_help_rung, HilfeStufe::H5);
+
+        // Real `api_frage` call on a fresh Optik board proves D1 prompt, <=120 retry, and PC1 context/tool.
+        let brett_live = bretter::whiteboards::anlegen(&vault, "Optik", jetzt).unwrap();
+        let kontext_live = FreiKontext {
+            ansicht: TUTOR.into(),
+            brett: Some(BrettSicht {
+                id: brett_live.id,
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..FreiKontext::default()
+        };
+        let tutor = TutorState::default();
+        let kanal = Channel::new(|_| Ok(()));
+        let (_tx, mut abbruch) = tokio::sync::watch::channel(());
+        let erste_kachel = ErsteKachel::default();
+        let verbrauch = lern_core::ki::Verbrauch {
+            tokens_ein: 100,
+            tokens_aus: 20,
+            ..Default::default()
+        };
+        let lang_163 = format!(
+            "{} Was erwartest du beim Übergang in Glas?",
+            vec!["Licht"; 156].join(" ")
+        );
+        let kurz =
+            "Wenn Licht schräg auf Glas trifft, knickt der Strahl ab. Welche Richtung erwartest du?"
+                .to_string();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let spy = SpyAnbieter {
+            aufrufe: Arc::clone(&log),
+            antworten: Mutex::new(vec![
+                Zug {
+                    modell: "test-canary".into(),
+                    text: lang_163,
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch,
+                    roh: None,
+                },
+                Zug {
+                    modell: "test-canary".into(),
+                    text: kurz.clone(),
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch,
+                    roh: None,
+                },
+            ]),
+        };
+
+        let erg = tauri::async_runtime::block_on(api_frage(
+            &spy,
+            &tutor,
+            &vault,
+            "test-canary",
+            "medium",
+            &[],
+            "Erkläre Lichtbrechung.",
+            "Erkläre Lichtbrechung.",
+            &kontext_live,
+            &[],
+            None,
+            &kanal,
+            &mut abbruch,
+            Instant::now(),
+            None,
+            &erste_kachel,
+            Zweck::Gespraech,
+            false,
+            "",
+            None,
+            None::<fn(&str) -> Result<SpyAnbieter, HttpFehler>>,
+        ))
+        .unwrap();
+
+        assert_eq!(erg.text, kurz);
+        assert!(
+            lern_core::didaktik_policy::zaehle_woerter(&erg.text) <= 120,
+            "{}",
+            erg.text
+        );
+        let aufrufe = log.lock().unwrap();
+        assert_eq!(aufrufe.len(), 2, "expected 1 guardrail retry");
+        let sys = &aufrufe[0].system;
+        for marker in [
+            REGIE_KOPF,
+            "Phase 1/5",
+            "Formel-Gate: gesperrt",
+            "H0–H7",
+            "2 Fehlern",
+            "Benjamin-Franklin-Rekonstruktion",
+            "Landkarten-Andocken",
+            "Normalsprache → Physiksprache",
+            "<= 120 Wörter",
+            "Pseudofragen",
+        ] {
+            assert!(sys.contains(marker), "missing {marker:?} in {sys}");
+        }
+        assert!(
+            aufrufe[0].werkzeuge.iter().any(|w| w.name == "pdf_seiten"),
+            "pdf_seiten tool must be active in live tutor"
+        );
+        let user_text = aufrufe[0]
+            .nachrichten
+            .last()
+            .unwrap()
+            .teile
+            .iter()
+            .filter_map(|t| match t {
+                lern_core::dialog::Teil::Text(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for marker in [
+            "Notations-Delta",
+            "U statt V",
+            "2 Brechung",
+            "pdf_seiten",
+            "Snellius",
+        ] {
+            assert!(
+                user_text.contains(marker),
+                "missing PC1 {marker:?} in {user_text}"
+            );
+        }
+
+        // Subscription CLI prompt builder receives the same `# Didaktik-Regie` block.
+        #[cfg(feature = "abo-motor")]
+        {
+            let d_live = didaktik_zustand(&vault, &kontext_live, &[], Zweck::Gespraech).unwrap();
+            let zusatz = system_zusatz_mit_didaktik("", Some(&d_live));
+            let (args, _) = crate::abo_motor::vorbereitet_mit_zusatz(
+                "claude-sonnet-4-5",
+                "medium",
+                "{}",
+                &skills::waehle(skills::FREI),
+                "",
+                &skills::NutzerGedaechtnis::default(),
+                "",
+                &zusatz,
+                &[],
+                "Erkläre Lichtbrechung.",
+                &[],
+            );
+            let sp_pos = args.iter().position(|a| a == "--system-prompt").unwrap();
+            let sp = &args[sp_pos + 1];
+            assert!(sp.contains(REGIE_KOPF), "{sp}");
+            assert!(sp.contains("Phase 1/5"), "{sp}");
+            assert!(sp.contains("<= 120 Wörter"), "{sp}");
+        }
     }
 }

@@ -820,6 +820,86 @@ fn hauptskriptum_aus_eintrag(c: &Cortex, liste: &[Datei]) -> Option<String> {
         .map(|d| d.pfad.clone())
 }
 
+fn skript_cache_text(
+    v: &Vault,
+    ordner: &str,
+    c: &Cortex,
+    liste: &[Datei],
+    gesperrt: &BTreeSet<String>,
+    hat_eigenes_delta: bool,
+) -> Result<String> {
+    let fach = crate::bretter::protokoll::fach_des_cortex(v, ordner)?;
+    let fach_haupt = match fach {
+        Some(f) => crate::quellenrang::hauptskriptum(v, &f.to_string())?,
+        None => None,
+    };
+    let haupt_pfad = fach_haupt
+        .or_else(|| hauptskriptum_aus_eintrag(c, liste))
+        .filter(|p| !crate::steuerung::pdf_verdeckt(gesperrt, p));
+    let mut text = String::new();
+    if let Some(pfad) = haupt_pfad {
+        if let Ok(Some(cache)) = crate::skript_cache::lesen_aktuell(v, &pfad) {
+            if !hat_eigenes_delta && !cache.notations_delta.is_empty() {
+                text.push_str("Notations-Delta (Abweichungen vom Standard):\n");
+                for z in &cache.notations_delta {
+                    text.push_str(&format!("- {z}\n"));
+                }
+            }
+            if !cache.toc.is_empty() {
+                text.push_str(
+                    "Inhaltsverzeichnis (kompakt, PDF-Seiten; gezielt laden mit `pdf_seiten`):\n",
+                );
+                text.push_str(&crate::skript_cache::toc_kompakt(&cache.toc));
+            }
+            if !cache.formeln.is_empty() {
+                text.push_str("Formel- & Satz-Register (kompakt):\n");
+                text.push_str(&crate::skript_cache::formeln_kurz(
+                    &cache.formeln,
+                    crate::skript_cache::TUTOR_FORMELN_MAX_BYTES,
+                ));
+            }
+        }
+    }
+    Ok(text)
+}
+
+/// Compact PC1 script context (notation delta, TOC with `pdf_seiten` hint, formula register) for
+/// live tutor turns on an enabled Cortex. Held-back PDFs and stale caches are omitted.
+pub fn skript_hinweis_fuer_tutor(v: &Vault, ordner: &str) -> Result<Option<String>> {
+    let Some(c) = alle(v)?.into_iter().find(|c| c.ordner == ordner) else {
+        return Ok(None);
+    };
+    if !dateien::schalter(v, c.datei_vault, &c.ordner).is_ok_and(|s| s.cortex) {
+        return Ok(None);
+    }
+    let (gesperrt, _) = zurueckgehalten(v)?;
+    let liste: Vec<Datei> = dateien::dateien(v, c.datei_vault)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| !crate::steuerung::pdf_verdeckt(&gesperrt, &d.pfad))
+        .collect();
+    let mut text = String::new();
+    let mut hat_eigenes_delta = false;
+    if let Some(mk) = &c.angaben.mathe_kontext {
+        if !mk.notations_delta.is_empty() {
+            hat_eigenes_delta = true;
+            text.push_str("Notations-Delta (Abweichungen vom Standard):\n");
+            for z in &mk.notations_delta {
+                text.push_str(&format!("- {z}\n"));
+            }
+        }
+    }
+    text.push_str(&skript_cache_text(
+        v,
+        ordner,
+        &c,
+        &liste,
+        &gesperrt,
+        hat_eigenes_delta,
+    )?);
+    Ok((!text.is_empty()).then_some(text))
+}
+
 /// The tutor's text for the Cortex named `ordner` in any Datei-Vault, including its persistent
 /// learning rules (CX1); `None` without answers and without rules, or when the Cortex was taken
 /// away. Files of held-back exams are never named.
@@ -852,42 +932,19 @@ pub fn fuer_tutor_nach_name(v: &Vault, ordner: &str) -> Result<Option<String>> {
     };
     let jetzt = chrono::Datelike::year(&chrono::Local::now().date_naive());
     let mut text = fuer_tutor(&c, name, jetzt);
-    let fach = crate::bretter::protokoll::fach_des_cortex(v, ordner)?;
-    let fach_haupt = match fach {
-        Some(f) => crate::quellenrang::hauptskriptum(v, &f.to_string())?,
-        None => None,
-    };
-    let haupt_pfad = fach_haupt
-        .or_else(|| hauptskriptum_aus_eintrag(&c, &liste))
-        .filter(|p| !crate::steuerung::pdf_verdeckt(&gesperrt, p));
-    if let Some(pfad) = haupt_pfad {
-        if let Ok(Some(cache)) = crate::skript_cache::lesen_aktuell(v, &pfad) {
-            let hat_eigenes_delta = c
-                .angaben
-                .mathe_kontext
-                .as_ref()
-                .is_some_and(|mk| !mk.notations_delta.is_empty());
-            if !hat_eigenes_delta && !cache.notations_delta.is_empty() {
-                text.push_str("Notations-Delta (Abweichungen vom Standard):\n");
-                for z in &cache.notations_delta {
-                    text.push_str(&format!("- {z}\n"));
-                }
-            }
-            if !cache.toc.is_empty() {
-                text.push_str(
-                    "Inhaltsverzeichnis (kompakt, PDF-Seiten; gezielt laden mit `pdf_seiten`):\n",
-                );
-                text.push_str(&crate::skript_cache::toc_kompakt(&cache.toc));
-            }
-            if !cache.formeln.is_empty() {
-                text.push_str("Formel- & Satz-Register (kompakt):\n");
-                text.push_str(&crate::skript_cache::formeln_kurz(
-                    &cache.formeln,
-                    crate::skript_cache::TUTOR_FORMELN_MAX_BYTES,
-                ));
-            }
-        }
-    }
+    let hat_eigenes_delta = c
+        .angaben
+        .mathe_kontext
+        .as_ref()
+        .is_some_and(|mk| !mk.notations_delta.is_empty());
+    text.push_str(&skript_cache_text(
+        v,
+        ordner,
+        &c,
+        &liste,
+        &gesperrt,
+        hat_eigenes_delta,
+    )?);
     if let Some(r) = regeln {
         text.push_str(&r);
     }
