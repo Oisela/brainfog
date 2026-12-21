@@ -211,19 +211,25 @@ const NIEMAND = "Der Tutor ist hier gerade nicht da.";
  */
 export const AUS_NACH_STILLE = "Live-Modus aus: lange nichts gehört.";
 
+/** Upper bound on queued follow-up text while a tutor turn is running so memory stays bounded. */
+export const MAX_WARTENDE_FRAGE_ZEICHEN = 2_000;
+
 /**
  * The voice as the `Sprecher` of the whiteboard (`meldeSprecher` in brett/chat.ts): a step waits
  * until its sentence is said, and a step cut off stops the voice. The sign shows "spricht" meanwhile.
+ * An epoch counter ensures a stale settled promise never clears a newer speech turn's status.
  */
 export function stimmeSprecher(api: LiveApi, danach: () => "hoert" | null): Sprecher {
+  let epoche = 0;
   return (satz, ende) => {
     if (ende?.aborted) return Promise.resolve();
+    const mein = ++epoche;
     const still = () => void api.still().catch(() => {});
-    ende?.addEventListener("abort", still);
+    ende?.addEventListener("abort", still, { once: true });
     chat.setze({ stimme: "spricht" });
     return api.sprich(satz).finally(() => {
       ende?.removeEventListener("abort", still);
-      if (chat.zustand().stimme === "spricht") chat.setze({ stimme: danach() });
+      if (mein === epoche && chat.zustand().stimme === "spricht") chat.setze({ stimme: danach() });
     });
   };
 }
@@ -243,6 +249,7 @@ export function neuerLive(
   let z = AUS;
   let chain = true;
   let lauf = 0;
+  let sprechEpoche = 0;
   let laeuftFn = laeuft;
   let abonniereZugFn = abonniereZug;
   /** The board was halted by us, so ours to let go when it was only noise. */
@@ -269,29 +276,49 @@ export function neuerLive(
   );
   let warte: ReturnType<typeof setTimeout> | null = null;
   let quittung: Promise<void> | null = null;
+  let quittungAbbruch: AbortController | null = null;
   let zuletzt = -1;
   const keineQuittung = () => {
     if (warte !== null) clearTimeout(warte);
     warte = null;
   };
+  /** Atomically cancels pending acknowledgement timer, active acknowledgement speech, and queued speech behind it. */
+  const brichQuittungAb = () => {
+    sprechEpoche++;
+    keineQuittung();
+    quittungAbbruch?.abort();
+    quittungAbbruch = null;
+    quittung = null;
+  };
   function quittiere() {
     warte = null;
-    if (quittung !== null) return;
+    if (!z.an || quittung !== null) return;
     // Never the same twice in a row.
     let i = Math.floor(Math.random() * (QUITTUNGEN.length - (zuletzt < 0 ? 0 : 1)));
     if (zuletzt >= 0 && i >= zuletzt) i++;
     zuletzt = i;
-    const q = stimme(QUITTUNGEN[i])
+    const ac = new AbortController();
+    quittungAbbruch = ac;
+    const q = stimme(QUITTUNGEN[i], ac.signal)
       .catch(() => {})
       .finally(() => {
         if (quittung === q) quittung = null;
+        if (quittungAbbruch === ac) quittungAbbruch = null;
       });
     quittung = q;
   }
-  // The answer's first word ends the wait; one that comes during the acknowledgement plays right behind it.
+  // The answer's first word ends the wait; one that comes during the acknowledgement plays right behind it,
+  // unless a barge-in or stop advanced the epoch in the meantime.
   const sprecher: Sprecher = (satz, ende) => {
+    const meinLauf = lauf;
+    const meineEpoche = sprechEpoche;
     keineQuittung();
-    return quittung ? quittung.then(() => stimme(satz, ende)) : stimme(satz, ende);
+    if (ende?.aborted) return Promise.resolve();
+    const los = () => {
+      if (meinLauf !== lauf || meineEpoche !== sprechEpoche || !z.an || ende?.aborted) return Promise.resolve();
+      return stimme(satz, ende);
+    };
+    return quittung ? quittung.then(los) : los();
   };
 
   function setze(neu: Partial<LiveZustand>) {
@@ -327,8 +354,8 @@ export function neuerLive(
 
   function beende(grund: LiveGrund, fehler: string | null = null) {
     lauf++;
-    keineQuittung();
-    quittung = null;
+    const hatteQuittung = quittungAbbruch !== null;
+    brichQuittungAb();
     wartendeFrage = null;
     zugAbo?.();
     zugAbo = null;
@@ -338,8 +365,8 @@ export function neuerLive(
     meldeSprecher(null);
     chat.setze({ stimme: null });
     setze({ an: false, grund, teil: null, fehler });
-    // Stop any running acknowledgement or speech immediately.
-    void api.still().catch(() => {});
+    // Stop any running speech immediately (brichQuittungAb already called still() if quittung was active).
+    if (!hatteQuittung) void api.still().catch(() => {});
   }
 
   function melde(m: LiveMeldung) {
@@ -351,8 +378,7 @@ export function neuerLive(
         if (laeuftFn() && m.text !== undefined && istKurzerFuelllaut(m.text)) {
           break;
         }
-        keineQuittung();
-        quittung = null;
+        brichQuittungAb();
         setze({ teil: null });
         chat.setze({ stimme: "nimmt_auf" });
         if (chat.zustand().spielt && !chat.zustand().angehalten) {
@@ -388,8 +414,12 @@ export function neuerLive(
             sendeTurn(m.text);
             break;
           }
-          // Lock while the previous turn is still finishing: queue and flush once it settles.
-          wartendeFrage = wartendeFrage ? `${wartendeFrage} ${m.text}` : m.text;
+          // Lock while the previous turn is still finishing: queue (bounded) and flush once it settles.
+          const vereint = wartendeFrage ? `${wartendeFrage} ${m.text}` : m.text;
+          wartendeFrage =
+            vereint.length > MAX_WARTENDE_FRAGE_ZEICHEN
+              ? vereint.slice(vereint.length - MAX_WARTENDE_FRAGE_ZEICHEN).trimStart()
+              : vereint;
           break;
         }
         sendeTurn(m.text);
@@ -430,7 +460,13 @@ export function neuerLive(
       meldeSprecher(chain ? sprecher : null);
       chat.setze({ stimme: "hoert" });
       try {
-        await api.start(regeln, melde, weg);
+        await api.start(
+          regeln,
+          (m) => {
+            if (mein === lauf) melde(m);
+          },
+          weg,
+        );
         // If aus() ran while api.start() was pending, close the backend stream unless a newer session is active.
         if (mein !== lauf || !z.an) {
           if (!z.an) await api.stopp().catch(() => {});

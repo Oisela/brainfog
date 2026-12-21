@@ -4,6 +4,7 @@ import { chat, meldeSprecher, spricht } from "../brett/chat";
 import {
   AUS_NACH_STILLE,
   LIVE_REGELN_KEY,
+  MAX_WARTENDE_FRAGE_ZEICHEN,
   QUITTUNG_KEY,
   QUITTUNGEN,
   QUITTUNG_NACH_MS,
@@ -12,6 +13,7 @@ import {
   merkeGespraechsweg,
   merkeRegeln,
   neuerLive,
+  stimmeSprecher,
   type LiveApi,
   type LiveMeldung,
 } from "./live";
@@ -453,5 +455,97 @@ describe("the acknowledgement while the tutor thinks (LF1)", () => {
     denkt = false;
     for (const f of hoerer) f();
     expect(gesendet).toEqual(["Was ist ein Eigenzustand?", "Und zeig bitte ein Beispiel."]);
+  });
+
+  it("#2640: rapid double barge-in aborts active acknowledgement and drops queued speech behind it", async () => {
+    const { api } = await bereit();
+    api.hoert({ art: "gehoert", text: "Was ist ein Feld?" });
+    vi.advanceTimersByTime(QUITTUNG_NACH_MS);
+    expect(api.gesprochen).toHaveLength(1);
+    expect(chat.zustand().stimme).toBe("spricht");
+
+    // An answer sentence queues right behind the running acknowledgement.
+    const antwortLauf = spricht("Veraltete Antwort.");
+    // Rapid double barge-in before the acknowledgement settles.
+    api.hoert({ art: "beginnt" });
+    api.hoert({ art: "beginnt" });
+    await vi.runAllTimersAsync();
+    await antwortLauf;
+
+    expect(api.still).toHaveBeenCalledTimes(1);
+    expect(api.gesprochen).toHaveLength(1);
+    expect(api.gesprochen).not.toContain("Veraltete Antwort.");
+    expect(chat.zustand().stimme).toBe("nimmt_auf");
+  });
+
+  it("#2640: stale settled speech promise never clobbers a newer speech turn's status", async () => {
+    const loeser: (() => void)[] = [];
+    const api = Object.assign(attrappe(), {
+      sprich: vi.fn((satz: string) => {
+        api.gesprochen.push(satz);
+        return new Promise<void>((r) => loeser.push(r));
+      }),
+    });
+    const sp = stimmeSprecher(api, () => "hoert");
+    const ac1 = new AbortController();
+    const p1 = sp("Alter Satz.", ac1.signal);
+    ac1.abort();
+    const p2 = sp("Neuer Satz.");
+    expect(chat.zustand().stimme).toBe("spricht");
+
+    // Old speech settles late: must not overwrite status of the newer speech.
+    loeser[0]();
+    await p1;
+    expect(chat.zustand().stimme).toBe("spricht");
+
+    // Newer speech settles: status transitions cleanly.
+    loeser[1]();
+    await p2;
+    expect(chat.zustand().stimme).toBe("hoert");
+  });
+
+  it("#2640: caps queued follow-up utterances at MAX_WARTENDE_FRAGE_ZEICHEN and ignores stale channel events", async () => {
+    const callbacks: ((m: LiveMeldung) => void)[] = [];
+    const api = Object.assign(attrappe(), {
+      start: vi.fn(async (_r: unknown, melde: (m: LiveMeldung) => void) => {
+        callbacks.push(melde);
+        api.hoert = melde;
+      }),
+    });
+    let denkt = false;
+    const hoerer = new Set<() => void>();
+    const gesendet: string[] = [];
+    const live = neuerLive(
+      api,
+      (t) => {
+        gesendet.push(t);
+        denkt = true;
+        return true;
+      },
+      () => denkt,
+      (f) => {
+        hoerer.add(f);
+        return () => hoerer.delete(f);
+      },
+    );
+    await live.ein();
+    const alterKanal = callbacks[0];
+    await live.aus();
+    await live.ein();
+
+    // Events from the old channel must be ignored after restart.
+    alterKanal({ art: "gehoert", text: "Alter Kanal" });
+    expect(gesendet).toEqual([]);
+
+    api.hoert({ art: "gehoert", text: "Erste Frage" });
+    for (let i = 0; i < 60; i++) {
+      api.hoert({ art: "gehoert", text: `Nachfrage-${i}-${"x".repeat(60)}` });
+    }
+    denkt = false;
+    for (const f of hoerer) f();
+    expect(gesendet).toHaveLength(2);
+    expect(gesendet[1].length).toBeLessThanOrEqual(MAX_WARTENDE_FRAGE_ZEICHEN);
+    expect(gesendet[1]).toContain("Nachfrage-59");
+    await live.aus();
   });
 });

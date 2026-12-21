@@ -68,6 +68,11 @@ const KURZ = 12;
 /** Abbreviations of three letters and more; shorter ones the rule of two letters catches. */
 const ABKUERZUNG = /(^|[\s(„"])(Abb|Aufg|Bsp|bspw|bzgl|bzw|etc|evtl|exkl|ggf|inkl|insb|Kap|Prof|resp|Tab|usw|vgl)\.$/i;
 
+/** Maximum queued TTS sentences waiting behind the active sentence so long answers never grow unboundedly. */
+export const MAX_TTS_WARTESCHLANGE = 32;
+/** Maximum remembered prefetched sentence keys per round. */
+export const MAX_VORGELADEN = 64;
+
 /**
  * The voice buttons of the tutor bar (0.6.5, S5a): "Vorlesen" on or off, remembered over a restart,
  * and the live mode beside dictation. Dictation and the live mode share the one microphone, so
@@ -116,9 +121,9 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     if (!live.zustand().an) meldeSprecher(z.vorlesen ? sprecher : null);
   };
   melde();
-  live.abonniere(melde);
+  const liveAbo = live.abonniere(melde);
 
-  aufnahme.abonniere(() => {
+  const aufnahmeAbo = aufnahme.abonniere(() => {
     const hoert = aufnahme.zustand().phase === "hoert";
     if (hoert && live.zustand().an) void live.aus();
     if (hoert) chat.setze({ stimme: "nimmt_auf" });
@@ -132,65 +137,114 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     laenge: number;
     block: string | null;
     neu: boolean;
+    abgebrochen: boolean;
     gesagt: number;
     lesen: AbortController | null;
     kette: Promise<void> | null;
     vorgeladen: Set<string>;
-    /** Queued sentences that have not started yet, in order. */
+    /** Queued sentences that have not started yet, in order (bounded by MAX_TTS_WARTESCHLANGE). */
     offen: string[];
     /** The turn began on the page Tutor: it is held back while he is on another page (SL2). */
     amBrett: boolean;
   };
   let runde: Runde | null = null;
+  let laufendeRunde: Runde | null = null;
   let lesen: AbortController | null = null;
   let aktuelleKette: Promise<void> | null = null;
+  let sprachEpoche = 0;
   let angehalten = chat.zustand().angehalten;
-  chat.abonniere(() => {
+
+  function brichRundeAb(r: Runde | null) {
+    if (!r) return;
+    if (r.lesen !== null || r.kette !== null || r.offen.length > 0) {
+      r.abgebrochen = true;
+    }
+    r.lesen?.abort();
+    r.lesen = null;
+    r.offen.length = 0;
+    r.vorgeladen.clear();
+    r.kette = null;
+  }
+
+  function brichLesenAb() {
+    sprachEpoche++;
+    lesen?.abort();
+    lesen = null;
+    brichRundeAb(runde);
+    if (laufendeRunde !== runde) brichRundeAb(laufendeRunde);
+    laufendeRunde = null;
+    if (aktuelleKette !== null) {
+      aktuelleKette = null;
+      meldeBereitschaft();
+    }
+  }
+
+  const chatAbo = chat.abonniere(() => {
     const c = chat.zustand();
     if (runde && c.spielt && c.spielt.block !== runde.block) runde.neu = true;
-    // Only the press of "Anhalten" or learner speaking into the tutor: drop remaining sentences.
-    if ((c.angehalten && !angehalten) || c.stimme === "nimmt_auf") lesen?.abort();
+    // Only the press of "Anhalten" or learner speaking into the tutor: drop remaining sentences atomically.
+    if ((c.angehalten && !angehalten) || c.stimme === "nimmt_auf") brichLesenAb();
     angehalten = c.angehalten;
     // A pause ends with the voice: a stopped or cut off sentence leaves nothing to go on with.
     if (z.pausiert && c.stimme !== "spricht") setze({ pausiert: false });
   });
-  /** Sentences one after another; a new block of the board or "Anhalten" drops what is left. */
+
+  // Only the sentence right behind the playing one is pre-synthesized: every pre-synthesis
+  // is paid for, and a dropped one would be paid for twice.
+  function vorladenFuer(r: Runde, signal: AbortSignal, satz: string) {
+    if (r.neu || r.abgebrochen || signal.aborted || r.vorgeladen.has(satz)) return;
+    if (r.vorgeladen.size >= MAX_VORGELADEN) r.vorgeladen.clear();
+    r.vorgeladen.add(satz);
+    void api.vorladen?.(satz).catch(() => {});
+  }
+
+  /** Sentences one after another with a bounded queue; a new block, "Anhalten" or barge-in drops what is left. */
   function sage(r: Runde, liste: string[]) {
-    for (const satz of liste) {
-      const signal = (r.lesen ??= lesen = new AbortController()).signal;
-      // Only the sentence right behind the playing one is pre-synthesized: every pre-synthesis
-      // is paid for, and a dropped one would be paid for twice.
-      const vorladen = (n: string) => {
-        if (r.neu || signal.aborted || r.vorgeladen.has(n)) return;
-        r.vorgeladen.add(n);
-        void api.vorladen?.(n).catch(() => {});
-      };
-      if (r.kette) {
-        r.offen.push(satz);
-        if (r.offen.length === 1) vorladen(satz);
+    if (liste.length === 0 || r.neu || r.abgebrochen) return;
+    const controller = (r.lesen ??= lesen = new AbortController());
+    const signal = controller.signal;
+    if (signal.aborted) return;
+
+    // Allow +1 slot when idle because the pump synchronously shifts the first sentence right below.
+    const cap = r.kette ? MAX_TTS_WARTESCHLANGE : MAX_TTS_WARTESCHLANGE + 1;
+    const frei = Math.max(0, cap - r.offen.length);
+    if (frei > 0) {
+      const vorher = r.offen.length;
+      r.offen.push(...liste.slice(0, frei));
+      if (r.kette && vorher === 0 && r.offen[0]) {
+        vorladenFuer(r, signal, r.offen[0]);
       }
-      const los = (): Promise<void> => {
-        if (r.neu || signal.aborted) return Promise.resolve();
-        if (r.offen[0] === satz) r.offen.shift();
-        if (r.offen[0]) vorladen(r.offen[0]);
+    }
+
+    if (r.kette || r.offen.length === 0) return;
+
+    const meineEpoche = sprachEpoche;
+    laufendeRunde = r;
+    const p = (async () => {
+      while (r.offen.length > 0) {
+        if (meineEpoche !== sprachEpoche || r.neu || r.abgebrochen || signal.aborted) break;
+        const satz = r.offen.shift()!;
+        if (r.offen[0]) vorladenFuer(r, signal, r.offen[0]);
         // Failures are already reported by `sprecher` in `z.fehler`; never freeze the chain.
         try {
-          return Promise.resolve(spricht(satz, signal)).catch(() => {});
+          await Promise.resolve(spricht(satz, signal)).catch(() => {});
         } catch {
-          return Promise.resolve();
+          // Ignore synchronous throw from custom test doubles.
         }
-      };
-      const p = r.kette ? r.kette.then(los, los) : los();
-      r.kette = p;
-      aktuelleKette = p;
-      void p.finally(() => {
-        if (r.kette === p) r.kette = null;
-        if (aktuelleKette === p) {
-          aktuelleKette = null;
-          meldeBereitschaft();
-        }
-      });
-    }
+      }
+    })().finally(() => {
+      r.vorgeladen.clear();
+      if (r.kette === p) r.kette = null;
+      if (laufendeRunde === r && (aktuelleKette === p || aktuelleKette === null)) {
+        laufendeRunde = null;
+      }
+      if (aktuelleKette === p) {
+        aktuelleKette = null;
+        meldeBereitschaft();
+      }
+    });
+    r.kette = p;
+    aktuelleKette = p;
   }
   const vorlesen = () => z.vorlesen || live.zustand().an;
   /** Every turn of the board waits, not only the first: nothing is said while he is away. */
@@ -204,13 +258,14 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     const s = steuerung.zustand();
     const verlauf = s.stand?.verlauf ?? [];
     if (s.frage !== null && (!runde || runde.frage !== s.frage)) {
-      lesen?.abort();
+      brichLesenAb();
       const block = chat.zustand().spielt?.block ?? null;
       runde = {
         frage: s.frage,
         laenge: verlauf.length,
         block,
         neu: false,
+        abgebrochen: false,
         gesagt: 0,
         lesen: null,
         kette: null,
@@ -222,7 +277,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     const r = runde;
     if (r) {
       if (s.frage !== null) {
-        if (s.live && !r.neu && vorlesen() && !abseits(r)) {
+        if (s.live && !r.neu && !r.abgebrochen && vorlesen() && !abseits(r)) {
           const neu = saetze(sprechbar(s.live, true)).fertig.slice(r.gesagt);
           r.gesagt += neu.length;
           sage(r, neu);
@@ -230,7 +285,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
       } else {
         runde = null;
         const text = verlauf.length > r.laenge ? sprechbar(verlauf.at(-1)!.antwort) : "";
-        if (text && !r.neu && vorlesen() && !abseits(r)) {
+        if (text && !r.neu && !r.abgebrochen && vorlesen() && !abseits(r)) {
           const { fertig, rest } = saetze(text);
           sage(r, [...fertig.slice(r.gesagt), ...(rest ? [rest] : [])]);
         }
@@ -242,6 +297,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
   let ab = steuerung.abonniere(beobachte);
   const wechsle = (s: Gespraech) => {
     ab();
+    brichLesenAb();
     runde = null;
     steuerung = s;
     ab = s.abonniere(beobachte);
@@ -256,6 +312,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     },
   );
   let knoepfe = 0;
+  let ausUhr: ReturnType<typeof setTimeout> | null = null;
 
   return {
     zustand: (): LeisteZustand => z,
@@ -270,7 +327,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
       setze({ vorlesen: an, fehler: null });
       melde();
       if (!an && !live.zustand().an) {
-        lesen?.abort();
+        brichLesenAb();
         void api.still().catch(() => {});
       }
     },
@@ -282,7 +339,7 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     },
     /** Stops an answer read aloud (Dateien, 0.8.13): without a board there is nothing to go on with. */
     schweige(): void {
-      lesen?.abort();
+      brichLesenAb();
       void api.still().catch(() => {});
     },
     vergissFehler(): void {
@@ -297,10 +354,19 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
     /** A live button is on screen; gives back its leaving. Without any, live mode could not be turned off. */
     zeige(): () => void {
       knoepfe++;
+      if (ausUhr !== null) {
+        clearTimeout(ausUhr);
+        ausUhr = null;
+      }
+      let weg = false;
       return () => {
-        knoepfe--;
+        if (weg) return;
+        weg = true;
+        knoepfe = Math.max(0, knoepfe - 1);
         // Later: a bar that takes over shows its button only after the other one left.
-        setTimeout(() => {
+        if (ausUhr !== null) clearTimeout(ausUhr);
+        ausUhr = setTimeout(() => {
+          ausUhr = null;
           if (!knoepfe && live.zustand().an) void live.aus();
         });
       };
@@ -309,6 +375,21 @@ export function neueLeiste({ api, live, aufnahme, steuerung: start }: Teile) {
       if (live.zustand().an) return live.aus();
       if (aufnahme.zustand().phase !== "ruhe") return;
       await live.ein(gemerkteRegeln());
+    },
+    /** Releases all store subscriptions, pending timers, and queued TTS sentences. */
+    zerstoere(): void {
+      if (ausUhr !== null) {
+        clearTimeout(ausUhr);
+        ausUhr = null;
+      }
+      brichLesenAb();
+      runde = null;
+      liveAbo();
+      aufnahmeAbo();
+      chatAbo();
+      ab();
+      hoerer.clear();
+      bereitschaft.clear();
     },
   };
 }

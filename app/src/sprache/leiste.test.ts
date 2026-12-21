@@ -4,7 +4,7 @@ import { chat, meldeSprecher, spricht } from "../brett/chat";
 import { ansichtStand } from "../layout/ansichtStand";
 import type { FreiZustand } from "../tutor/frei/steuerung";
 import { neueAufnahme } from "./aufnahme";
-import { neueLeiste, saetze, VORLESEN_KEY } from "./leiste";
+import { MAX_TTS_WARTESCHLANGE, neueLeiste, saetze, VORLESEN_KEY } from "./leiste";
 import { LIVE_REGELN_KEY, merkeRegeln, neuerLive, type LiveApi, type LiveMeldung } from "./live";
 
 /** The shell without speakers: `fertig` ends the sentence that is spoken. */
@@ -572,6 +572,90 @@ describe("an answer sentence by sentence (LF1)", () => {
       expect(unhandled).toEqual([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);
+      vi.useRealTimers();
+    }
+  });
+
+  it("#2640: caps queued TTS sentences at MAX_TTS_WARTESCHLANGE so long answers never grow unboundedly", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, leiste, steuerung } = baue();
+      leiste.schalteVorlesen();
+      const gesamt = MAX_TTS_WARTESCHLANGE + 20;
+      const text = Array.from({ length: gesamt }, (_, i) => `Dies ist Satz Nummer ${i + 1} hier.`).join(" ");
+      steuerung.fragt("Erklär das ausführlich.");
+      steuerung.antwortet(text);
+
+      // Drain every queued sentence one by one (including pauseNachStimme between sentences).
+      for (let i = 0; i < gesamt + 5; i++) {
+        api.fertig();
+        await vi.runAllTimersAsync();
+      }
+
+      expect(api.gesprochen.length).toBe(MAX_TTS_WARTESCHLANGE + 1);
+      expect(api.gesprochen[0]).toBe("Dies ist Satz Nummer 1 hier.");
+      expect(api.gesprochen.at(-1)).toBe(`Dies ist Satz Nummer ${MAX_TTS_WARTESCHLANGE + 1} hier.`);
+      leiste.zerstoere();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#2640: rapid double barge-in drops remaining sentences atomically even after antwortet() finished", async () => {
+    const { api, live, steuerung, leiste } = baue();
+    await live.ein();
+
+    steuerung.fragt("Frage eins");
+    steuerung.antwortet("Erster langer Satz eins. Zweiter langer Satz eins. Dritter langer Satz eins.");
+    await Promise.resolve();
+    expect(api.gesprochen).toEqual(["Erster langer Satz eins."]);
+
+    // First barge-in while sentence 1 is active and sentences 2 & 3 are queued.
+    api.hoert({ art: "beginnt" });
+    api.hoert({ art: "gehoert", text: "Zweite Frage" });
+    steuerung.fragt("Zweite Frage");
+    steuerung.schreibt("Antwort zwei Satz eins. Antwort zwei Satz zwei. Mehr");
+    await Promise.resolve();
+
+    // Second rapid barge-in immediately after.
+    api.hoert({ art: "beginnt" });
+    api.fertig();
+    await new Promise((r) => setTimeout(r));
+
+    expect(api.gesprochen).not.toContain("Zweiter langer Satz eins.");
+    expect(api.gesprochen).not.toContain("Dritter langer Satz eins.");
+    expect(api.gesprochen).not.toContain("Antwort zwei Satz zwei.");
+    leiste.zerstoere();
+    await live.aus();
+  });
+
+  it("#2640: zerstoere() and zeige() remount cancel pending timers and detach listeners cleanly", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, live, steuerung, leiste } = baue();
+      leiste.schalteVorlesen();
+      await leiste.schalteLive();
+
+      // Unmount then immediate remount cancels pending live.aus() timer; double-dispose is idempotent.
+      const weg1 = leiste.zeige();
+      weg1();
+      weg1();
+      const weg2 = leiste.zeige();
+      await vi.runAllTimersAsync();
+      expect(live.zustand().an).toBe(true);
+
+      // Unmount + zerstoere() cancels pending timer and stops reacting to store updates.
+      weg2();
+      leiste.zerstoere();
+      await vi.runAllTimersAsync();
+      expect(live.zustand().an).toBe(true);
+
+      steuerung.fragt("Nach Unmount");
+      steuerung.antwortet("Das darf nicht mehr vorgelesen werden.");
+      await Promise.resolve();
+      expect(api.gesprochen).toEqual([]);
+      await live.aus();
+    } finally {
       vi.useRealTimers();
     }
   });

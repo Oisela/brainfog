@@ -41,6 +41,8 @@ const WORTPROBE_AUDIO_MS: usize = 1500;
 /// Short acoustic reverb window after the tutor stops speaking during which residual echo
 /// is still filtered against `tutor_echo`.
 const ECHO_NACHHALL_MS: u64 = 300;
+/// Upper bound on buffered tutor echo text so long sessions never accumulate unbounded memory.
+pub const MAX_TUTOR_ECHO_BYTES: usize = 4_096;
 
 /// How long a pause ends his turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -325,14 +327,19 @@ impl EchoTor {
         }
     }
 
+    /// Resets the echo gate and clears buffered preroll immediately (barge-in / stop).
+    pub fn abbrechen(&mut self) {
+        self.glatt = 0.0;
+        self.laut_samples = 0;
+        self.offen = false;
+        self.vorlauf.clear();
+    }
+
     /// `pcm` at [`RATE`]; gives what may be sent (empty while the gate holds). Once open, the held
     /// start of his sentence goes out first, so the model hears the first syllable.
     pub fn durch(&mut self, pcm: &[f32], tutor_spricht: bool) -> Vec<f32> {
         if !tutor_spricht {
-            self.glatt = 0.0;
-            self.laut_samples = 0;
-            self.offen = false;
-            self.vorlauf.clear();
+            self.abbrechen();
             return pcm.to_vec();
         }
         if self.offen {
@@ -349,10 +356,15 @@ impl EchoTor {
         } else {
             0
         };
-        self.vorlauf.extend_from_slice(pcm);
         let halte = (VORLAUF_MS * u64::from(RATE) / 1000 + self.min_samples) as usize;
-        let weg = self.vorlauf.len().saturating_sub(halte);
-        self.vorlauf.drain(..weg);
+        if pcm.len() >= halte {
+            self.vorlauf.clear();
+            self.vorlauf.extend_from_slice(&pcm[pcm.len() - halte..]);
+        } else {
+            self.vorlauf.extend_from_slice(pcm);
+            let weg = self.vorlauf.len().saturating_sub(halte);
+            self.vorlauf.drain(..weg);
+        }
         if self.laut_samples >= self.min_samples {
             self.offen = true;
             return std::mem::take(&mut self.vorlauf);
@@ -438,6 +450,33 @@ impl Ohr {
             self.tutor_echo.push(' ');
             self.tutor_echo.push_str(text);
         }
+        if self.tutor_echo.len() > MAX_TUTOR_ECHO_BYTES {
+            let mut ab = self.tutor_echo.len() - MAX_TUTOR_ECHO_BYTES;
+            while ab < self.tutor_echo.len() && !self.tutor_echo.is_char_boundary(ab) {
+                ab += 1;
+            }
+            if let Some(leer) = self.tutor_echo[ab..].find(char::is_whitespace) {
+                let nach_leer = ab + leer + 1;
+                if nach_leer < self.tutor_echo.len() {
+                    ab = nach_leer;
+                }
+            }
+            self.tutor_echo.drain(..ab);
+        }
+    }
+
+    /// Atomically clears all open turn state and buffered audio/echo (barge-in / stop).
+    pub fn abbrechen(&mut self) {
+        self.zuhoerer.abbrechen();
+        self.zuhoerer.min_ms = MIN_REDE_MS;
+        self.rest.clear();
+        self.rede.clear();
+        self.bestaetigt = false;
+        self.naechste_probe = 0;
+        self.glatt = 0.0;
+        self.tutor_echo.clear();
+        self.tutor_stille_ms = 0;
+        self.turn_geprueft = false;
     }
 
     /// Smoothed input level in dBFS for interruption logs.
@@ -512,14 +551,7 @@ impl Ohr {
     /// Processes one frame of [`RAHMEN`] samples without running a recognizer.
     pub fn schritt(&mut self, rahmen: &[f32; RAHMEN], tutor_spricht: bool) -> OhrSchritt {
         if tutor_spricht && !self.zuhoerer.regeln.unterbrechen_erlaubt {
-            self.zuhoerer.abbrechen();
-            self.zuhoerer.min_ms = MIN_REDE_MS;
-            self.glatt = 0.0;
-            self.bestaetigt = false;
-            self.rede.clear();
-            self.tutor_echo.clear();
-            self.tutor_stille_ms = 0;
-            self.turn_geprueft = false;
+            self.abbrechen();
             return OhrSchritt::Still;
         }
         if tutor_spricht {
@@ -1438,5 +1470,79 @@ mod tests {
             meldungen.is_empty(),
             "echo within reverb tail must stay filtered: {meldungen:?}"
         );
+    }
+
+    #[test]
+    fn tutor_echo_buffer_is_capped_and_keeps_recent_words() {
+        let mut ohr = Ohr::neu(regeln(), pegel_erkennung());
+        for i in 0..400 {
+            ohr.setze_tutor_text(&format!("Übungsabschnitt_{i} mit Feldlinien und Fluss."));
+        }
+        assert!(
+            ohr.tutor_echo.len() <= MAX_TUTOR_ECHO_BYTES,
+            "tutor_echo exceeded cap: {} > {MAX_TUTOR_ECHO_BYTES}",
+            ohr.tutor_echo.len()
+        );
+        assert!(ohr.tutor_echo.contains("Übungsabschnitt_399"));
+        assert!(!hat_eigenes_wort("Übungsabschnitt_399", &ohr.tutor_echo));
+    }
+
+    #[test]
+    fn ohr_abbrechen_clears_buffers_cleanly_across_rapid_double_barge_in() {
+        let mut ohr = Ohr::neu(regeln(), pegel_erkennung());
+        // Feed partial frame + open a speech turn + record tutor echo.
+        let _ = ohr.nimm_rahmen(&[0.2; 100]);
+        let _ = ohr
+            .hoere_mit_echo(
+                &laut(400),
+                true,
+                "Erster Satz des Tutors",
+                &mut Transkript("Unterbrechung eins"),
+            )
+            .unwrap();
+        assert!(ohr.redet());
+        assert!(!ohr.rede().is_empty());
+
+        // First barge-in / stop: everything cleared atomically.
+        ohr.abbrechen();
+        assert!(!ohr.redet());
+        assert!(!ohr.bestaetigt());
+        assert!(ohr.rede().is_empty());
+        assert!(ohr.rest.is_empty());
+        assert!(ohr.tutor_echo.is_empty());
+
+        // Second rapid barge-in / turn right after: clean start with no leftover audio or echo.
+        let mut meldungen = Vec::new();
+        meldungen.extend(
+            ohr.hoere_mit_echo(&laut(400), false, "", &mut Transkript("Zweite Frage"))
+                .unwrap(),
+        );
+        meldungen.extend(
+            ohr.hoere_mit_echo(
+                &[0.0; 16 * 1100],
+                false,
+                "",
+                &mut Transkript("Zweite Frage"),
+            )
+            .unwrap(),
+        );
+        assert!(meldungen.contains(&Meldung::Gehoert {
+            text: "Zweite Frage".into()
+        }));
+    }
+
+    #[test]
+    fn echo_tor_abbrechen_and_oversized_burst_stay_bounded() {
+        let mut tor = EchoTor::neu(&regeln());
+        // Oversized quiet burst while tutor speaks must not grow vorlauf beyond halte.
+        let riesig = vec![0.02; RATE as usize * 5];
+        assert!(tor.durch(&riesig, true).is_empty());
+        let halte = ((VORLAUF_MS + MIN_REDE_MS) * u64::from(RATE) / 1000) as usize;
+        assert!(tor.vorlauf.len() <= halte);
+
+        tor.abbrechen();
+        assert!(tor.vorlauf.is_empty());
+        assert!(!tor.offen);
+        assert_eq!(tor.laut_samples, 0);
     }
 }
