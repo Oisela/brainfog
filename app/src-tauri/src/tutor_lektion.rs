@@ -41,16 +41,37 @@ pub async fn tutor_lektion_start(
     cortex: Option<String>,
 ) -> Result<LektionAngebot, String> {
     let vault = aktueller_vault(&state)?;
-    plan::angebot(&vault, datei.as_deref(), cortex.as_deref()).map_err(|e| e.to_string())
+    vorbereiten_worker("lektion-start", move || {
+        plan::angebot(&vault, datei.as_deref(), cortex.as_deref()).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// The bookmarks and page count of a chosen PDF (#1337), for ticking chapters on „Quellen“.
+/// When `nur_quelle` is true, only verifies visibility and returns the source path without
+/// parsing bookmarks or extracting page text with lopdf (fast sheet preview path).
 #[tauri::command]
 pub async fn tutor_lektion_gliederung(
     state: State<'_, AppState>,
     datei: String,
+    nur_quelle: Option<bool>,
 ) -> Result<Option<LektionGliederung>, String> {
     let vault = aktueller_vault(&state)?;
+    if nur_quelle.unwrap_or(false) {
+        return vorbereiten_worker("pdf-quelle", move || {
+            plan::pdf_quelle(&vault, &datei)
+                .map(|opt| {
+                    opt.map(|quelle| LektionGliederung {
+                        quelle,
+                        seiten: 0,
+                        kapitel: Vec::new(),
+                        herkunft: plan::GliederungHerkunft::Keine,
+                    })
+                })
+                .map_err(|e| e.to_string())
+        })
+        .await;
+    }
     vorbereiten_worker("pdf-gliederung", move || {
         plan::pdf_gliederung(&vault, &datei).map_err(|e| e.to_string())
     })
