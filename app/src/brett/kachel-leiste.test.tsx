@@ -78,6 +78,73 @@ describe("Farbe und Text als Ereignis", () => {
     // Scrolled past the top edge keeps the bar below .wb-werkzeuge and the top fade mask.
     expect(leistePlatz({ oben: 80, kachelOben: 80, kachelUnten: 1400, minOben: 143, maxUnten: 860 })).toEqual({ oben: 143, unterhalb: true });
   });
+
+  it("places .kachel-leiste beside a tall tile instead of over it when room exists, and clamps horizontally (#2602)", () => {
+    // Tall PDF tile: no room above or below, room on the right -> placed cleanly to the right.
+    expect(
+      leistePlatz({
+        oben: 166,
+        kachelOben: 207,
+        kachelUnten: 1565,
+        minOben: 143,
+        maxUnten: 860,
+        links: 640,
+        kachelLinks: 340,
+        kachelRechts: 940,
+        minLinks: 0,
+        maxRechts: 1280,
+      }),
+    ).toEqual({ oben: 211, unterhalb: true, links: 948, seite: "rechts" });
+
+    // Tall PDF tile near the right edge: right too narrow, room on the left -> placed cleanly to the left.
+    expect(
+      leistePlatz({
+        oben: 166,
+        kachelOben: 207,
+        kachelUnten: 1565,
+        minOben: 143,
+        maxUnten: 860,
+        links: 940,
+        kachelLinks: 640,
+        kachelRechts: 1240,
+        minLinks: 0,
+        maxRechts: 1280,
+      }),
+    ).toEqual({ oben: 211, unterhalb: true, links: 632, seite: "links" });
+
+    // Tall PDF tile filling all four sides: falls back inside top edge, clamped horizontally.
+    expect(
+      leistePlatz({
+        oben: 166,
+        kachelOben: 207,
+        kachelUnten: 1565,
+        minOben: 143,
+        maxUnten: 860,
+        links: 640,
+        kachelLinks: 20,
+        kachelRechts: 1260,
+        minLinks: 0,
+        maxRechts: 1280,
+      }),
+    ).toEqual({ oben: 211, unterhalb: true, links: 640 });
+
+    // Tile panned partly off the left viewport edge: above-bar is clamped inside the viewport.
+    expect(
+      leistePlatz({
+        oben: 300,
+        kachelOben: 300,
+        kachelUnten: 500,
+        minOben: 143,
+        maxUnten: 860,
+        links: 20,
+        kachelLinks: -180,
+        kachelRechts: 220,
+        minLinks: 0,
+        maxRechts: 1280,
+        breite: 160,
+      }),
+    ).toEqual({ oben: 300, unterhalb: false, links: 84 });
+  });
 });
 
 describe("Leiste über der gewählten Kachel", () => {
@@ -419,6 +486,137 @@ describe("Leiste über der gewählten Kachel", () => {
       window.removeEventListener(DATEI_OEFFNEN, beimOeffnen);
       protokoll.mockReset();
       protokoll.mockImplementation(async () => null);
+    }
+  });
+
+  it("moves .kachel-leiste synchronously during board pan, wheel zoom/pan and tile drag (#2601)", async () => {
+    const PDF = { art: "pdf", id: "PDF1", ziel: "P1", x: 10, y: 15, b: 26, h: 20, wer: "ich" } as unknown as BrettLiegend;
+    const zahl = (n: HTMLElement, k: "left" | "top" | "width" | "height") => parseFloat(n.style[k]) || 0;
+    const masse = {
+      offsetLeft: (n: HTMLElement) => zahl(n, "left"),
+      offsetTop: (n: HTMLElement) => zahl(n, "top"),
+      offsetWidth: (n: HTMLElement) => zahl(n, "width") || 260,
+      offsetHeight: (n: HTMLElement) => zahl(n, "height") || 200,
+    };
+    const vorher = Object.keys(masse).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(masse)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    try {
+      await zeige({ ...STAND, id: "AT2601-PDF", elemente: [PDF] });
+      await tippe(stueck("PDF1"));
+      const bar = leiste()!;
+      const l0 = parseFloat(bar.style.left);
+      const t0 = parseFloat(bar.style.top);
+
+      // 1) Board pan via pointer drag: .kachel-leiste must follow immediately BEFORE pointerup.
+      await zeiger(raum(), "pointerdown", 20, 20);
+      await zeiger(raum(), "pointermove", 110, 65);
+      expect(parseFloat(bar.style.left)).toBeCloseTo(l0 + 90, 1);
+      expect(parseFloat(bar.style.top)).toBeCloseTo(t0 + 45, 1);
+      await zeiger(raum(), "pointerup", 110, 65);
+
+      const l1 = parseFloat(bar.style.left);
+      const t1 = parseFloat(bar.style.top);
+      // 2) Wheel pan: .kachel-leiste must move immediately BEFORE the 120 ms KAM_SYNC_MS timer.
+      await act(async () => void raum().dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 40, deltaY: 30 })));
+      expect(parseFloat(bar.style.left)).toBeCloseTo(l1 - 40, 1);
+      expect(parseFloat(bar.style.top)).toBeCloseTo(t1 - 30, 1);
+
+      // 3) Dragging the PDF tile itself: .kachel-leiste moves live during pointermove.
+      const l2 = parseFloat(bar.style.left);
+      const t2 = parseFloat(bar.style.top);
+      await zeiger(stueck("PDF1"), "pointerdown", 100, 100);
+      await zeiger(raum(), "pointermove", 160, 130);
+      expect(parseFloat(bar.style.left)).toBeCloseTo(l2 + 60, 1);
+      expect(parseFloat(bar.style.top)).toBeCloseTo(t2 + 30, 1);
+      await zeiger(raum(), "pointerup", 160, 130);
+    } finally {
+      for (const [k, d] of vorher) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
+  });
+
+  it("places .kachel-leiste outside a tall PDF tile when space exists beside it (#2602)", async () => {
+    const wb = document.createElement("div");
+    wb.className = "tutor-whiteboard";
+    const wbKopf = document.createElement("div");
+    wbKopf.className = "wb-kopf";
+    const wbWerkzeuge = document.createElement("div");
+    wbWerkzeuge.className = "wb-werkzeuge";
+    wbKopf.append(wbWerkzeuge);
+    const host = document.createElement("div");
+    wb.append(wbKopf, host);
+    document.body.append(wb);
+    const wbRoot = createRoot(host);
+
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    const origW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    const origH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    const zahl = (n: HTMLElement, k: "left" | "top" | "width" | "height") => parseFloat(n.style[k]) || 0;
+    const masse = {
+      offsetLeft: (n: HTMLElement) => zahl(n, "left"),
+      offsetTop: (n: HTMLElement) => zahl(n, "top"),
+      offsetWidth: (n: HTMLElement) => (n.classList?.contains("kachel-leiste") ? 140 : zahl(n, "width") || 480),
+      offsetHeight: (n: HTMLElement) => zahl(n, "height") || 760,
+    };
+    const vorher = Object.keys(masse).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(masse)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("brett-raum") ? 1280 : 0; } });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("brett-raum") ? 720 : 0; } });
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+      if (this.classList?.contains("wb-kopf")) return { top: 0, bottom: 127, left: 0, right: 1280, width: 1280, height: 127, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      if (this.classList?.contains("wb-werkzeuge")) return { top: 93, bottom: 127, left: 497, right: 783, width: 286, height: 34, x: 497, y: 93, toJSON: () => ({}) } as DOMRect;
+      if (this.classList?.contains("brett-raum")) return { top: 0, bottom: 720, left: 0, right: 1280, width: 1280, height: 720, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      return origRect.call(this);
+    };
+
+    try {
+      const PDF = { art: "pdf", id: "PDF_HOCH", ziel: "P1", x: 0, y: 0, b: 48, h: 76, wer: "ich" } as unknown as BrettLiegend;
+      const stand: BrettStand = { ...STAND, id: "AT2602-PDF", elemente: [PDF] };
+      await act(async () => wbRoot.render(<BrettAbspielen stand={stand} aendern={aendern} />));
+      await tippe(wb.querySelector<HTMLElement>('[data-id="PDF_HOCH"]')!);
+      // Zoom onto the tall PDF so neither above nor below has room for the bar.
+      await act(async () => wb.querySelector<HTMLButtonElement>('button[aria-label="Auf die Kachel zoomen"]')!.click());
+
+      const bar = wb.querySelector<HTMLElement>(".kachel-leiste")!;
+      const [x, y, k] = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([\d.]+)\)/.exec(wb.querySelector<HTMLElement>(".brett-welt")!.style.transform)!.slice(1).map(Number);
+      const tileLeft = x;
+      const tileRight = x + 480 * k;
+      const tileTop = y;
+      const tileBottom = y + 760 * k;
+      const barLeftStyle = parseFloat(bar.style.left);
+      const barTopStyle = parseFloat(bar.style.top);
+      const barW = 140;
+      const barH = 30;
+      const visLeft = bar.classList.contains("rechts") ? barLeftStyle : bar.classList.contains("links") ? barLeftStyle - barW : barLeftStyle - barW / 2;
+      const visRight = visLeft + barW;
+      const visTop = bar.classList.contains("unterhalb") ? barTopStyle : barTopStyle - 24 - barH;
+      const visBottom = visTop + barH;
+
+      // Must be completely outside the PDF tile (no overlap with the PDF surface) and inside the viewport.
+      const ueberlappt = visRight > tileLeft && visLeft < tileRight && visBottom > tileTop && visTop < tileBottom;
+      expect(ueberlappt).toBe(false);
+      expect(visLeft).toBeGreaterThanOrEqual(0);
+      expect(visRight).toBeLessThanOrEqual(1280);
+      expect(visTop).toBeGreaterThanOrEqual(139);
+      expect(visBottom).toBeLessThanOrEqual(720);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+      for (const [k, d] of vorher) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+      if (origW) Object.defineProperty(HTMLElement.prototype, "clientWidth", origW);
+      else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      if (origH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origH);
+      else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+      await act(async () => wbRoot.unmount());
+      wb.remove();
     }
   });
 });

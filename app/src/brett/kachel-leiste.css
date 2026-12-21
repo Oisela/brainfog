@@ -12,6 +12,14 @@
 .kachel-leiste.unterhalb {
   transform: translate(-50%, 0);
 }
+.kachel-leiste.rechts {
+  transform: translate(0, 0);
+  align-items: flex-start;
+}
+.kachel-leiste.links {
+  transform: translate(-100%, 0);
+  align-items: flex-end;
+}
 .kachel-leiste-knoepfe,
 .kachel-farben {
   display: flex;

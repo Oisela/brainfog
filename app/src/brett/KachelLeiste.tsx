@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type Ref } from "react";
 import { SymbolBild } from "../design/SymbolBild";
 import { farbe } from "./karten";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
@@ -47,28 +47,59 @@ export function ueberDemNamen(el: BrettLiegend, k: number): number {
 }
 
 const LEISTE_H = 30;
+const LEISTE_B = 160;
 const LEISTE_ABSTAND = 24;
 const LEISTE_LUFT = 4;
 
-/** Keeps `.kachel-leiste` clear of floating top bars (`.wb-kopf`, `.wb-werkzeuge`, `.uebung-angaben`) and mask fade. */
+export type LeisteSeite = "links" | "rechts";
+
+/** Keeps `.kachel-leiste` outside the tile (above, below, or beside tall tiles) and clear of floating bars and viewport edges (#2520, #2602). */
 export function leistePlatz({
   oben,
   kachelOben,
   kachelUnten,
   minOben,
   maxUnten,
+  links,
+  kachelLinks,
+  kachelRechts,
+  minLinks,
+  maxRechts,
+  breite = LEISTE_B,
 }: {
   oben: number;
   kachelOben: number;
   kachelUnten: number;
   minOben: number;
   maxUnten: number;
-}): { oben: number; unterhalb: boolean } {
-  if (minOben <= 0 || oben - LEISTE_ABSTAND - LEISTE_H >= minOben) return { oben, unterhalb: false };
+  links?: number;
+  kachelLinks?: number;
+  kachelRechts?: number;
+  minLinks?: number;
+  maxRechts?: number;
+  breite?: number;
+}): { oben: number; unterhalb: boolean; links?: number; seite?: LeisteSeite } {
+  const klemmeX = (x: number) => {
+    if (minLinks === undefined || maxRechts === undefined || maxRechts - minLinks < breite + 2 * LEISTE_LUFT) return x;
+    return Math.max(minLinks + breite / 2 + LEISTE_LUFT, Math.min(x, maxRechts - breite / 2 - LEISTE_LUFT));
+  };
+  const mitLinks = links !== undefined ? { links: klemmeX(links) } : {};
+  if (minOben <= 0 || oben - LEISTE_ABSTAND - LEISTE_H >= minOben) return { oben, unterhalb: false, ...mitLinks };
   const unten = kachelUnten + 2 * LEISTE_LUFT;
-  if (unten >= minOben && unten + LEISTE_H <= maxUnten - LEISTE_LUFT) return { oben: unten, unterhalb: true };
-  // Tall tiles (e.g. A4 solution sheet) place the bar just below the top edge, never over `.lb-kopf` or `.wb-werkzeuge`.
-  return { oben: Math.max(minOben, kachelOben + LEISTE_LUFT), unterhalb: true };
+  if (unten >= minOben && unten + LEISTE_H <= maxUnten - LEISTE_LUFT) return { oben: unten, unterhalb: true, ...mitLinks };
+  const nebenY = Math.max(minOben, Math.min(Math.max(minOben, kachelOben + LEISTE_LUFT), maxUnten - LEISTE_H - LEISTE_LUFT));
+  if (kachelLinks !== undefined && kachelRechts !== undefined && minLinks !== undefined && maxRechts !== undefined) {
+    const rechts = kachelRechts + 2 * LEISTE_LUFT;
+    if (rechts >= minLinks + LEISTE_LUFT && rechts + breite <= maxRechts - LEISTE_LUFT) {
+      return { oben: nebenY, unterhalb: true, links: rechts, seite: "rechts" };
+    }
+    const linksKante = kachelLinks - 2 * LEISTE_LUFT;
+    if (linksKante - breite >= minLinks + LEISTE_LUFT && linksKante <= maxRechts - LEISTE_LUFT) {
+      return { oben: nebenY, unterhalb: true, links: linksKante, seite: "links" };
+    }
+  }
+  // All four sides blocked (tile fills viewport): place just below the top edge, never over `.lb-kopf` or `.wb-werkzeuge`.
+  return { oben: Math.max(minOben, kachelOben + LEISTE_LUFT), unterhalb: true, ...mitLinks };
 }
 
 /**
@@ -81,6 +112,8 @@ export function KachelLeiste({
   links,
   oben,
   unterhalb = false,
+  seite,
+  knotenRef,
   entferne,
   zoome,
   faerbe,
@@ -94,6 +127,8 @@ export function KachelLeiste({
   links: number;
   oben: number;
   unterhalb?: boolean;
+  seite?: LeisteSeite;
+  knotenRef?: Ref<HTMLDivElement>;
   entferne: () => void;
   zoome: () => void;
   faerbe: (f: Farbe | null) => void;
@@ -108,7 +143,13 @@ export function KachelLeiste({
   const jetzt = farbe(el.farbe) ? el.farbe : null;
   const halt = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return (
-    <div className={`kachel-leiste${unterhalb ? " unterhalb" : ""}`} style={{ left: links, top: oben }} onPointerDown={halt} onDoubleClick={halt}>
+    <div
+      ref={knotenRef}
+      className={`kachel-leiste${unterhalb ? " unterhalb" : ""}${seite ? ` ${seite}` : ""}`}
+      style={{ left: links, top: oben }}
+      onPointerDown={halt}
+      onDoubleClick={halt}
+    >
       <div role="toolbar" aria-label={art} className="kachel-leiste-knoepfe">
         <button type="button" aria-label="Entfernen" title="Entfernen" onClick={entferne} disabled={gesperrt}>
           <SymbolBild name="papierkorb" />

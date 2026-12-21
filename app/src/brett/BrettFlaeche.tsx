@@ -9,7 +9,7 @@ import { ZeileAntippen } from "./formel/Rechenzeile";
 import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rahmeGruppe, rahmenRand, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, FeldKontext, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
-import { dateiname, KachelLeiste, leistePlatz, mitRahmen, ueberDemNamen } from "./KachelLeiste";
+import { dateiname, KachelLeiste, leistePlatz, mitRahmen, ueberDemNamen, type LeisteSeite } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
 import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, KamSkalaKontext, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
@@ -187,6 +187,8 @@ export function BrettFlaeche({
   const welt = useRef<HTMLDivElement>(null);
   const rasterRef = useRef<HTMLDivElement>(null);
   const zoomTextRef = useRef<HTMLSpanElement>(null);
+  const leisteRef = useRef<HTMLDivElement>(null);
+  const leisteAnkerRef = useRef<((k: Kamera) => { links: number; oben: number; unterhalb: boolean; seite?: LeisteSeite }) | null>(null);
   const unten = useRef<HTMLDivElement>(null);
   // The head of the page "Tutor" takes the view controls (0.7, G3); it is there before any board mounts.
   const [imKopf, setImKopf] = useState<Element | null>(null);
@@ -213,6 +215,18 @@ export function BrettFlaeche({
     amBlatt.current = false;
   };
 
+  const stelleLeiste = useCallback((k: Kamera) => {
+    const l = leisteRef.current;
+    const rechne = leisteAnkerRef.current;
+    if (!l || !rechne) return;
+    const lage = rechne(k);
+    l.style.left = `${lage.links}px`;
+    l.style.top = `${lage.oben}px`;
+    l.classList.toggle("unterhalb", lage.unterhalb);
+    l.classList.toggle("links", lage.seite === "links");
+    l.classList.toggle("rechts", lage.seite === "rechts");
+  }, []);
+
   // Update only the composited transforms and zoom label via DOM refs while panning/zooming (0.9, WBA1):
   // skips React re-renders and avoids recalculating `--kam-k` / `.fern` across 4000+ DOM nodes per frame.
   const wendeKamAn = useCallback((k: Kamera, gleitend = false) => {
@@ -229,7 +243,14 @@ export function BrettFlaeche({
     }
     const z = zoomTextRef.current;
     if (z) z.textContent = `${Math.round(k.k * 100)} %`;
-  }, []);
+    // Keep the floating tile/connection bar locked to its anchor during ref-driven pan/zoom (#2601).
+    stelleLeiste(k);
+  }, [stelleLeiste]);
+
+  // Re-apply after React commits so style reconciliation cannot skip a coordinate mutated during wheel debounce (#2601).
+  useLayoutEffect(() => {
+    stelleLeiste(kamRef.current);
+  });
 
   const syncKam = useCallback(() => {
     if (syncTimer.current !== null) {
@@ -340,8 +361,13 @@ export function BrettFlaeche({
     const r = raum.current?.getBoundingClientRect();
     const wz = raum.current?.closest(".tutor-whiteboard")?.querySelector(".wb-kopf .wb-werkzeuge")?.getBoundingClientRect();
     const kopfUnten = Math.max(frei.y, r && wz ? wz.bottom - r.top : 0);
+    const hatBreite = (raum.current?.clientWidth ?? 0) > 0;
     // Clear `.tutor-whiteboard .brett-raum`'s top fade mask (--s3 = 12 px) with 4 px air.
-    return { minOben: kopfUnten > 0 ? kopfUnten + 16 : 0, maxUnten: frei.y + frei.h };
+    return {
+      minOben: kopfUnten > 0 ? kopfUnten + 16 : 0,
+      maxUnten: frei.y + frei.h,
+      ...(hatBreite ? { minLinks: frei.x, maxRechts: frei.x + frei.b } : {}),
+    };
   };
 
   const zeige = useCallback(
@@ -2210,79 +2236,114 @@ export function BrettFlaeche({
             );
           })()}
         </div>
-        {verbindung && verbindungsLeisteBei && (() => {
-          const oben = verbindungsLeisteBei.y * kam.k + kam.y;
-          const lage = leistePlatz({ oben, kachelOben: oben, kachelUnten: oben, ...leisteGrenzen() });
-          return (
-            <KachelLeiste
-              key={verbindung.id}
-              el={verbindung}
-              art="Verbindung"
-              gesperrt={verbindung.wer !== "ich"}
-              links={verbindungsLeisteBei.x * kam.k + kam.x}
-              oben={lage.oben}
-              unterhalb={lage.unterhalb}
-              entferne={loescheVerbindung}
-              zoome={() => {
-                folge(false);
-                zeige([verbindung.von, verbindung.nach]);
-              }}
-              faerbe={(f) => schreibe(faerbe(verbindung, f))}
-            >
-              <button type="button" aria-label="Beschriftung bearbeiten" onClick={() => bearbeiteVerbindung(verbindung.id)} disabled={verbindung.wer !== "ich"}><SymbolBild name="stift" /></button>
-              <select aria-label="Richtung" value={verbindung.richtung ?? "ziel"} disabled={verbindung.wer !== "ich"}
-                onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { richtung: e.currentTarget.value } })}>
-                <option value="ohne">Ohne Pfeil</option>
-                <option value="ziel">Ein Pfeil</option>
-                <option value="beide">Zwei Pfeile</option>
-              </select>
-              <select aria-label="Andockpunkt" value={verbindung.seite ?? ""} disabled={verbindung.wer !== "ich"}
-                onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { seite: e.currentTarget.value || null } })}>
-                <option value="">Automatisch</option>
-                <option value="oben">Oben</option>
-                <option value="rechts">Rechts</option>
-                <option value="unten">Unten</option>
-                <option value="links">Links</option>
-              </select>
-            </KachelLeiste>
-          );
-        })()}
-        {kachel && leisteBei && (() => {
-          const skizzeBox = skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste) : undefined;
-          const kachelOben = (skizzeBox ? skizzeBox.y : leisteBei.y) * kam.k + kam.y;
-          const kachelUnten = (skizzeBox ? skizzeBox.y + skizzeBox.h : leisteBei.y + leisteBei.h) * kam.k + kam.y;
-          const kopfH = kachel.art === "loesungsblatt" ? lbKopfHoehe(lbKopfVon(kachel.id), leisteBei) * kam.k : 0;
-          // The file name / `.lb-kopf` above the tile grows with the zoom, the bar does not: it steps above them.
-          const lage = leistePlatz({
-            oben: kachelOben - Math.max(ueberDemNamen(kachel, kam.k), kopfH > 0 ? kopfH - 16 : 0),
-            kachelOben,
-            kachelUnten,
-            ...leisteGrenzen(),
-          });
-          return (
-            <KachelLeiste
-              key={kachel.id}
-              el={kachel}
-              links={(leisteBei.x + leisteBei.b / 2) * kam.k + kam.x}
-              oben={lage.oben}
-              unterhalb={lage.unterhalb}
-              entferne={() => entferne(kachel)}
-              zoome={() => {
-                folge(false);
-                zeige([kachel.id], true, kisten, passeKachel);
-              }}
-              faerbe={(f) => schreibe(faerbe(kachel, f))}
-              bearbeite={istGruppe(kachel) ? () => benenne(kachel as unknown as GruppeEl)
-                : kachel.art === "notiz" ? () => setNotizEdit(kachel.id)
-                : kachel.art === "text" && kachel.wer === "ich" ? () => setEntwurf({ x: kachel.x * EINHEIT, y: kachel.y * EINHEIT, text: kachel.text, id: kachel.id })
-                : undefined}
-              oeffneDatei={
-                (kachel.art === "notiz" || kachel.art === "pdf") && kachel.ziel
-                  ? () => oeffneKachelDatei(kachel.ziel)
-                  : undefined
-              }
-            />
-          );
+        {(() => {
+          leisteAnkerRef.current = null;
+          if (verbindung && verbindungsLeisteBei) {
+            const rechne = (k: Kamera) => {
+              const oben = verbindungsLeisteBei.y * k.k + k.y;
+              const links = verbindungsLeisteBei.x * k.k + k.x;
+              const lage = leistePlatz({
+                oben,
+                kachelOben: oben,
+                kachelUnten: oben,
+                links,
+                breite: leisteRef.current?.offsetWidth || undefined,
+                ...leisteGrenzen(),
+              });
+              return { links: lage.links ?? links, oben: lage.oben, unterhalb: lage.unterhalb, seite: lage.seite };
+            };
+            leisteAnkerRef.current = rechne;
+            const lage = rechne(kamRef.current);
+            return (
+              <KachelLeiste
+                key={verbindung.id}
+                el={verbindung}
+                art="Verbindung"
+                gesperrt={verbindung.wer !== "ich"}
+                knotenRef={leisteRef}
+                links={lage.links}
+                oben={lage.oben}
+                unterhalb={lage.unterhalb}
+                seite={lage.seite}
+                entferne={loescheVerbindung}
+                zoome={() => {
+                  folge(false);
+                  zeige([verbindung.von, verbindung.nach]);
+                }}
+                faerbe={(f) => schreibe(faerbe(verbindung, f))}
+              >
+                <button type="button" aria-label="Beschriftung bearbeiten" onClick={() => bearbeiteVerbindung(verbindung.id)} disabled={verbindung.wer !== "ich"}><SymbolBild name="stift" /></button>
+                <select aria-label="Richtung" value={verbindung.richtung ?? "ziel"} disabled={verbindung.wer !== "ich"}
+                  onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { richtung: e.currentTarget.value } })}>
+                  <option value="ohne">Ohne Pfeil</option>
+                  <option value="ziel">Ein Pfeil</option>
+                  <option value="beide">Zwei Pfeile</option>
+                </select>
+                <select aria-label="Andockpunkt" value={verbindung.seite ?? ""} disabled={verbindung.wer !== "ich"}
+                  onChange={(e) => schreibe({ art: "brett_aendere", wer: "ich", id: verbindung.id, felder: { seite: e.currentTarget.value || null } })}>
+                  <option value="">Automatisch</option>
+                  <option value="oben">Oben</option>
+                  <option value="rechts">Rechts</option>
+                  <option value="unten">Unten</option>
+                  <option value="links">Links</option>
+                </select>
+              </KachelLeiste>
+            );
+          }
+          if (kachel && leisteBei) {
+            const skizzeBox = skizzeDerWahl ? umSkizze(skizzeDerWahl.kiste) : undefined;
+            const box = skizzeBox ?? leisteBei;
+            const kopfWeltH = kachel.art === "loesungsblatt" ? lbKopfHoehe(lbKopfVon(kachel.id), leisteBei) : 0;
+            const rechne = (k: Kamera) => {
+              const kachelOben = box.y * k.k + k.y;
+              const kachelUnten = (box.y + box.h) * k.k + k.y;
+              const kachelLinks = box.x * k.k + k.x;
+              const kachelRechts = (box.x + box.b) * k.k + k.x;
+              const links = (leisteBei.x + leisteBei.b / 2) * k.k + k.x;
+              const kopfH = kopfWeltH * k.k;
+              // The file name / `.lb-kopf` above the tile grows with the zoom, the bar does not: it steps above them.
+              const lage = leistePlatz({
+                oben: kachelOben - Math.max(ueberDemNamen(kachel, k.k), kopfH > 0 ? kopfH - 16 : 0),
+                kachelOben,
+                kachelUnten,
+                links,
+                kachelLinks,
+                kachelRechts,
+                breite: leisteRef.current?.offsetWidth || undefined,
+                ...leisteGrenzen(),
+              });
+              return { links: lage.links ?? links, oben: lage.oben, unterhalb: lage.unterhalb, seite: lage.seite };
+            };
+            leisteAnkerRef.current = rechne;
+            const lage = rechne(kamRef.current);
+            return (
+              <KachelLeiste
+                key={kachel.id}
+                el={kachel}
+                knotenRef={leisteRef}
+                links={lage.links}
+                oben={lage.oben}
+                unterhalb={lage.unterhalb}
+                seite={lage.seite}
+                entferne={() => entferne(kachel)}
+                zoome={() => {
+                  folge(false);
+                  zeige([kachel.id], true, kisten, passeKachel);
+                }}
+                faerbe={(f) => schreibe(faerbe(kachel, f))}
+                bearbeite={istGruppe(kachel) ? () => benenne(kachel as unknown as GruppeEl)
+                  : kachel.art === "notiz" ? () => setNotizEdit(kachel.id)
+                  : kachel.art === "text" && kachel.wer === "ich" ? () => setEntwurf({ x: kachel.x * EINHEIT, y: kachel.y * EINHEIT, text: kachel.text, id: kachel.id })
+                  : undefined}
+                oeffneDatei={
+                  (kachel.art === "notiz" || kachel.art === "pdf") && kachel.ziel
+                    ? () => oeffneKachelDatei(kachel.ziel)
+                    : undefined
+                }
+              />
+            );
+          }
+          return null;
         })()}
         {menue && <FlaechenMenue links={menue.links} oben={menue.oben} inhalt={menue.inhalt} zu={zuMenue} />}
       </div>
