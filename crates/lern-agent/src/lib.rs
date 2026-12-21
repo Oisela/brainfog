@@ -849,11 +849,14 @@ where
                 ausgabe_text = Some(runde_text.clone());
             }
         }
-        if !unterdrueckt && !ist_werkzeugrunde && !z.text.trim().is_empty() {
+        let mut ersetze_text_im_log: Option<String> = None;
+        if !unterdrueckt && !z.text.trim().is_empty() {
             if let Some(didaktik) = kontext.didaktik {
-                warnungen.extend(
-                    lern_core::didaktik_policy::pruefe_ausgabe(&z.text, didaktik).warnungen(),
-                );
+                let bericht = lern_core::didaktik_policy::pruefe_ausgabe(&z.text, didaktik);
+                warnungen.extend(bericht.warnungen());
+                if bericht.bereinigter_text != z.text {
+                    ersetze_text_im_log = Some(bericht.bereinigter_text);
+                }
             }
         }
         if let Some(a) = ausgabe_text {
@@ -870,6 +873,15 @@ where
         if unterdrueckt {
             gesagt.teile.retain(|t| !matches!(t, Teil::Text(_)));
             if gesagt.teile.is_empty() {
+                gesagt.roh = None;
+            }
+        } else if let Some(sauber) = ersetze_text_im_log {
+            gesagt.teile.retain(|t| !matches!(t, Teil::Text(_)));
+            if !sauber.trim().is_empty() {
+                gesagt.teile.insert(0, Teil::Text(sauber));
+            }
+            // Keep provider raw blocks on tool rounds so thinking signatures stay valid.
+            if !ist_werkzeugrunde {
                 gesagt.roh = None;
             }
         }
@@ -1664,7 +1676,193 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(modell_texte, vec![erwartet]);
+        assert_eq!(modell_texte, vec!["Es gilt $$F = m a$$."]);
         assert_eq!(turns(&v, sitzung).unwrap()[0].schritte.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn didaktik_checks_formula_gate_and_cleans_log_in_tool_round_while_streaming_live() {
+        use lern_core::didaktik_policy::{DidaktikState, FormelGate, LernProfil, ZugEreignis};
+        use std::collections::VecDeque;
+        use std::sync::{Arc, Mutex};
+
+        struct RundePlan {
+            chunks: Vec<String>,
+            aufrufe: Vec<WerkzeugAufruf>,
+            stop: Stop,
+        }
+
+        struct SeqChunkAnbieter {
+            runden: Arc<Mutex<VecDeque<RundePlan>>>,
+            aufruf_anzahl: Arc<Mutex<usize>>,
+            live_gesehen: Arc<Mutex<Vec<usize>>>,
+            empfangen: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Anbieter for SeqChunkAnbieter {
+            fn modell_name(&self) -> &str {
+                "test-didaktik"
+            }
+
+            fn antwort_grenze(&self) -> u32 {
+                512
+            }
+
+            fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+                100
+            }
+
+            async fn sende_bitte(
+                &self,
+                _bitte: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> std::result::Result<lern_core::dialog::Zug, HttpFehler> {
+                *self.aufruf_anzahl.lock().unwrap() += 1;
+                let plan = self.runden.lock().unwrap().pop_front().unwrap();
+                let mut voll = String::new();
+                for teil in &plan.chunks {
+                    text(teil);
+                    voll.push_str(teil);
+                    self.live_gesehen
+                        .lock()
+                        .unwrap()
+                        .push(self.empfangen.lock().unwrap().len());
+                }
+                Ok(lern_core::dialog::Zug {
+                    text: voll,
+                    aufrufe: plan.aufrufe,
+                    stop: plan.stop,
+                    verbrauch: Verbrauch::default(),
+                    modell: "test-didaktik".into(),
+                    roh: None,
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let modelle = Modelle {
+            stark: Some("test-didaktik".into()),
+            ..Modelle::default()
+        };
+        let sitzung = starte(&v, &modelle).unwrap();
+        let mut reg = Registry::neu(modelle);
+        reg.melde(
+            WerkzeugDef {
+                name: "notiz_lesen".into(),
+                beschreibung: "liest eine Notiz".into(),
+                schema: json!({"type": "object"}),
+            },
+            |_| Ergebnis::gut("ok"),
+        );
+
+        let mut state = DidaktikState::neu(
+            "Kraft",
+            &LernProfil {
+                vortest_quote: Some(0.2),
+                cortex_beherrschung: Some(0.2),
+                ..LernProfil::default()
+            },
+        );
+        state.schritt(&ZugEreignis::default()); // Phase 1, Locked
+        assert_eq!(state.formel_gate, FormelGate::Locked);
+
+        let runden = Arc::new(Mutex::new(VecDeque::from(vec![
+            RundePlan {
+                chunks: vec![
+                    "Es gilt ".to_string(),
+                    "$$F = m a$$. ".to_string(),
+                    "Alles klar?".to_string(),
+                ],
+                aufrufe: vec![WerkzeugAufruf {
+                    id: "c1".into(),
+                    name: "notiz_lesen".into(),
+                    eingabe: json!({}),
+                }],
+                stop: Stop::Werkzeug,
+            },
+            RundePlan {
+                chunks: vec!["Was passiert bei doppelter Masse?".to_string()],
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+            },
+        ])));
+        let aufruf_anzahl = Arc::new(Mutex::new(0));
+        let empfangen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let live_gesehen = Arc::new(Mutex::new(Vec::<usize>::new()));
+        let empfangen_cb = Arc::clone(&empfangen);
+
+        let antwort = zug_mit_kontext(
+            &v,
+            sitzung,
+            &mut reg,
+            "Basis-System",
+            1,
+            "Erklär mir Kraft!",
+            &[],
+            |_| {
+                Ok(SeqChunkAnbieter {
+                    runden: Arc::clone(&runden),
+                    aufruf_anzahl: Arc::clone(&aufruf_anzahl),
+                    live_gesehen: Arc::clone(&live_gesehen),
+                    empfangen: Arc::clone(&empfangen),
+                })
+            },
+            None::<fn(&str) -> std::result::Result<lern_ki_http::Client, HttpFehler>>,
+            &ZugKontext {
+                didaktik: Some(&state),
+                ..ZugKontext::default()
+            },
+            &mut move |d| empfangen_cb.lock().unwrap().push(d.to_string()),
+        )
+        .await
+        .unwrap();
+
+        // Exactly 1 model call per round (tool round + final round), no silent retry.
+        assert_eq!(*aufruf_anzahl.lock().unwrap(), 2);
+        assert_eq!(turns(&v, sitzung).unwrap()[0].schritte.len(), 2);
+        // Chunks streamed live in both rounds (separator "\n\n" precedes round 2).
+        assert_eq!(*live_gesehen.lock().unwrap(), vec![1, 2, 3, 5]);
+        assert_eq!(
+            *empfangen.lock().unwrap(),
+            vec![
+                "Es gilt ",
+                "$$F = m a$$. ",
+                "Alles klar?",
+                "\n\n",
+                "Was passiert bei doppelter Masse?",
+            ]
+        );
+        // Formula gate and pseudo-question warnings were recorded even for the tool round.
+        assert!(antwort
+            .warnungen
+            .iter()
+            .any(|w| w.contains("Formel trotz gesperrtem Gate")));
+        assert!(antwort
+            .warnungen
+            .iter()
+            .any(|w| w.contains("Pseudofrage entfernt")));
+
+        // Session log stores the cleaned text without the pseudo-question, keeping the tool call.
+        let geladen = lade(&v, sitzung).unwrap();
+        let modell_texte: Vec<&str> = geladen
+            .nachrichten
+            .iter()
+            .filter(|n| n.rolle == Rolle::Modell)
+            .flat_map(|n| n.teile.iter())
+            .filter_map(|t| match t {
+                Teil::Text(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            modell_texte,
+            vec!["Es gilt $$F = m a$$.", "Was passiert bei doppelter Masse?"]
+        );
+        assert!(geladen.nachrichten.iter().any(|n| n
+            .teile
+            .iter()
+            .any(|t| matches!(t, Teil::Aufruf(a) if a.id == "c1"))));
     }
 }
