@@ -25,30 +25,57 @@ enum Block {
     Andere,
 }
 
+/// Upper bounds for buffered SSE bytes and a single SSE event payload against OOM.
+const MAX_SSE_PUFFER: usize = 8 * 1024 * 1024;
+const MAX_SSE_EVENT: usize = 8 * 1024 * 1024;
+
 #[derive(Default)]
 pub(crate) struct SseLeser {
     puffer: Vec<u8>,
+    offset: usize,
     event: Option<String>,
     data: String,
 }
 
 impl SseLeser {
     pub(crate) fn leer(&self) -> bool {
-        self.puffer.is_empty()
+        self.offset == self.puffer.len()
     }
 
-    pub(crate) fn fuettern(&mut self, bytes: &[u8]) {
+    pub(crate) fn fuettern(&mut self, bytes: &[u8]) -> Result<(), &'static str> {
+        if self.offset == self.puffer.len() {
+            self.puffer.clear();
+            self.offset = 0;
+        } else if self.offset > 0
+            && (self.offset * 2 >= self.puffer.len()
+                || self.puffer.len().saturating_add(bytes.len()) > MAX_SSE_PUFFER)
+        {
+            self.puffer.drain(..self.offset);
+            self.offset = 0;
+        }
+        let rest = self.puffer.len() - self.offset;
+        if rest.saturating_add(bytes.len()) > MAX_SSE_PUFFER {
+            return Err("SSE-Puffer überschreitet das Limit");
+        }
         self.puffer.extend_from_slice(bytes);
+        Ok(())
     }
 
     pub(crate) fn naechstes(&mut self) -> Result<Option<(Option<String>, String)>, &'static str> {
-        while let Some(pos) = self.puffer.iter().position(|&b| b == b'\n') {
-            let zeile: Vec<u8> = self.puffer.drain(..=pos).collect();
-            let zeile = String::from_utf8(zeile).map_err(|_| "Zeile ist kein UTF-8")?;
-            let zeile = zeile.trim_end_matches(['\n', '\r']);
+        while let Some(rel) = self.puffer[self.offset..].iter().position(|&b| b == b'\n') {
+            let start = self.offset;
+            let ende = start + rel;
+            self.offset = ende + 1;
+            let zeile = std::str::from_utf8(&self.puffer[start..ende])
+                .map_err(|_| "Zeile ist kein UTF-8")?
+                .trim_end_matches('\r');
             if zeile.is_empty() {
                 let data = std::mem::take(&mut self.data);
                 let event = self.event.take();
+                if self.offset == self.puffer.len() {
+                    self.puffer.clear();
+                    self.offset = 0;
+                }
                 if !data.is_empty() {
                     return Ok(Some((event, data)));
                 }
@@ -56,8 +83,21 @@ impl SseLeser {
                 let (feld, wert) = zeile.split_once(':').unwrap_or((zeile, ""));
                 let wert = wert.strip_prefix(' ').unwrap_or(wert);
                 match feld {
-                    "event" => self.event = Some(wert.to_string()),
+                    "event" => {
+                        if wert.len() > MAX_SSE_EVENT {
+                            return Err("SSE-Event überschreitet das Limit");
+                        }
+                        self.event = Some(wert.to_string());
+                    }
                     "data" => {
+                        let neu = self
+                            .data
+                            .len()
+                            .saturating_add(usize::from(!self.data.is_empty()))
+                            .saturating_add(wert.len());
+                        if neu > MAX_SSE_EVENT {
+                            return Err("SSE-Event überschreitet das Limit");
+                        }
                         if !self.data.is_empty() {
                             self.data.push('\n');
                         }
@@ -66,6 +106,10 @@ impl SseLeser {
                     _ => {}
                 }
             }
+        }
+        if self.offset == self.puffer.len() {
+            self.puffer.clear();
+            self.offset = 0;
         }
         Ok(None)
     }
@@ -171,7 +215,7 @@ impl Sammler {
         bytes: &[u8],
         text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), HttpFehler> {
-        self.sse.fuettern(bytes);
+        self.sse.fuettern(bytes).map_err(|m| self.abbruch(m))?;
         while let Some((event, data)) = self.sse.naechstes().map_err(|m| self.abbruch(m))? {
             self.ereignis(event.as_deref(), &data, text)?;
             if let Some(l) = &self.lebenszeichen {
@@ -490,5 +534,59 @@ data: {"type":"content_block_start","index":1000000000,"content_block":{"type":"
 "#;
         let err = s.stueck(payload, &mut |_| {}).unwrap_err();
         assert!(matches!(err, HttpFehler::Stream { .. }), "{err:?}");
+    }
+
+    #[test]
+    fn sse_leser_handles_many_events_and_split_chunks_with_cursor() {
+        let mut leser = SseLeser::default();
+        let mut batch = Vec::new();
+        for i in 0..2000 {
+            batch.extend_from_slice(
+                format!("event: tick\r\ndata: {{\"n\":{i}}}\r\n\r\n").as_bytes(),
+            );
+        }
+        // Feed all 2000 events in one chunk plus a partial trailing event.
+        batch.extend_from_slice(b"event: tail\ndata: {\"a\":");
+        leser.fuettern(&batch).unwrap();
+
+        let mut count = 0;
+        while let Some((ev, data)) = leser.naechstes().unwrap() {
+            assert_eq!(ev.as_deref(), Some("tick"));
+            assert_eq!(data, format!("{{\"n\":{count}}}"));
+            count += 1;
+        }
+        assert_eq!(count, 2000);
+        assert!(!leser.leer());
+
+        // Complete the split trailing event.
+        leser.fuettern(b"1}\n\n").unwrap();
+        let (ev, data) = leser.naechstes().unwrap().unwrap();
+        assert_eq!(ev.as_deref(), Some("tail"));
+        assert_eq!(data, "{\"a\":1}");
+        assert!(leser.naechstes().unwrap().is_none());
+        assert!(leser.leer());
+    }
+
+    #[test]
+    fn sse_leser_enforces_buffer_and_event_size_limits() {
+        // Buffer limit: oversized chunk without newlines is rejected before allocation.
+        let mut leser = SseLeser::default();
+        let riesig = vec![b'a'; MAX_SSE_PUFFER + 1];
+        let err = leser.fuettern(&riesig).unwrap_err();
+        assert!(err.contains("SSE-Puffer"), "{err}");
+
+        // Event limit: many small data lines without blank line hit MAX_SSE_EVENT.
+        let mut leser = SseLeser::default();
+        let zeile = format!("data: {}\n", "x".repeat(64 * 1024));
+        let mut fehler = None;
+        for _ in 0..=(MAX_SSE_EVENT / (64 * 1024) + 2) {
+            leser.fuettern(zeile.as_bytes()).unwrap();
+            if let Err(e) = leser.naechstes() {
+                fehler = Some(e);
+                break;
+            }
+        }
+        let err = fehler.expect("expected event size limit error");
+        assert!(err.contains("SSE-Event"), "{err}");
     }
 }

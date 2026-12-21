@@ -764,9 +764,58 @@ pub(super) fn aus_markdown(md: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Most pages of a PDF from pictures, and bytes of one page: a solution sheet is a few pages.
+/// Most pages of a PDF from pictures, bytes of one page, and pixel bounds against JPEG bombs.
 const MAX_SEITEN: usize = 20;
 const MAX_BILD: usize = 8 * 1024 * 1024;
+const MAX_BILD_KANTE: u32 = 8192;
+const MAX_BILD_PIXEL: u64 = 32_000_000;
+const MAX_BILD_SPEICHER: u64 = 128 * 1024 * 1024;
+
+/// Reads `(width, height, components)` from the first JPEG Start-of-Frame marker without decoding
+/// pixel data, so oversized dimensions and CMYK (4-channel) JPEGs can be rejected up front.
+fn jpeg_sof_info(bytes: &[u8]) -> Option<(u32, u32, u8)> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2;
+    while i < bytes.len() {
+        if bytes[i] != 0xFF {
+            return None;
+        }
+        while i < bytes.len() && bytes[i] == 0xFF {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return None;
+        }
+        let marker = bytes[i];
+        i += 1;
+        if matches!(marker, 0xD9 | 0xDA) {
+            return None;
+        }
+        if matches!(marker, 0x00 | 0x01 | 0xD0..=0xD8) {
+            continue;
+        }
+        if i + 2 > bytes.len() {
+            return None;
+        }
+        let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            return None;
+        }
+        if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
+            if seg_len < 8 {
+                return None;
+            }
+            let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
+            let b = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+            let kanaele = bytes[i + 7];
+            return Some((b, h, kanaele));
+        }
+        i += seg_len;
+    }
+    None
+}
 
 /// A PDF with one A4 page per JPEG (0.8.21, A1b): each picture over the whole width of its page,
 /// from the top, its height by its own proportions. The app lays the pages out, so formulas, colours
@@ -787,14 +836,44 @@ pub fn aus_jpeg_seiten(seiten: &[Vec<u8>]) -> Result<Vec<u8>> {
         if jpeg.len() > MAX_BILD {
             return Err(nein(format!("Seite {nr} ist größer als 8 MB.")));
         }
-        let bild = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        let (b, h, kanaele) =
+            jpeg_sof_info(jpeg).ok_or_else(|| nein(format!("Seite {nr} ist kein JPEG.")))?;
+        if b == 0 || h == 0 {
+            return Err(nein(format!("Seite {nr} hat ungültige Maße ({b}×{h}).")));
+        }
+        if b > MAX_BILD_KANTE
+            || h > MAX_BILD_KANTE
+            || u64::from(b).saturating_mul(u64::from(h)) > MAX_BILD_PIXEL
+        {
+            return Err(nein(format!(
+                "Seite {nr} ist zu groß ({b}×{h}, maximal {MAX_BILD_KANTE} px Kante und {MAX_BILD_PIXEL} Pixel)."
+            )));
+        }
+        let farbraum = match kanaele {
+            1 => "DeviceGray",
+            3 => "DeviceRGB",
+            4 => {
+                return Err(nein(format!(
+                    "Seite {nr}: CMYK-JPEG wird nicht unterstützt."
+                )))
+            }
+            n => {
+                return Err(nein(format!(
+                    "Seite {nr}: nicht unterstützter JPEG-Farbraum ({n} Kanäle)."
+                )))
+            }
+        };
+        let mut leser =
+            image::ImageReader::with_format(std::io::Cursor::new(jpeg), image::ImageFormat::Jpeg);
+        let mut grenzen = image::Limits::default();
+        grenzen.max_image_width = Some(MAX_BILD_KANTE);
+        grenzen.max_image_height = Some(MAX_BILD_KANTE);
+        grenzen.max_alloc = Some(MAX_BILD_SPEICHER);
+        leser.limits(grenzen);
+        let bild = leser
+            .decode()
             .map_err(|e| nein(format!("Seite {nr} ist kein JPEG: {e}")))?;
         let (b, h) = (bild.width(), bild.height());
-        let farbraum = if bild.color().channel_count() == 1 {
-            "DeviceGray"
-        } else {
-            "DeviceRGB"
-        };
         let xobjekt = doc.add_object(Stream::new(
             dictionary! {
                 "Type" => "XObject", "Subtype" => "Image", "Width" => b as i64, "Height" => h as i64,
@@ -1053,5 +1132,63 @@ mod tests {
         let seite = doc.get_pages()[&1];
         let ops = Content::decode(&doc.get_page_content(seite)).unwrap();
         assert!(ops.operations.iter().any(|o| o.operator == "l"));
+    }
+
+    #[test]
+    fn jpeg_pages_reject_decompression_bombs_and_cmyk_and_accept_grayscale() {
+        let sof_jpeg = |b: u16, h: u16, kanaele: u8| -> Vec<u8> {
+            let mut v = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08];
+            v.extend_from_slice(&h.to_be_bytes());
+            v.extend_from_slice(&b.to_be_bytes());
+            v.push(kanaele);
+            v.extend_from_slice(&[0; 3]);
+            v.extend_from_slice(&[0xFF, 0xD9]);
+            v
+        };
+
+        // Edge limit exceeded (decompression bomb header).
+        let bomb_kante = sof_jpeg((MAX_BILD_KANTE + 1) as u16, 100, 3);
+        let err = aus_jpeg_seiten(&[bomb_kante]).unwrap_err().to_string();
+        assert!(err.contains("zu groß"), "{err}");
+
+        // Each edge within MAX_BILD_KANTE, but total pixels > MAX_BILD_PIXEL (6000*6000 = 36M > 32M).
+        let bomb_pixel = sof_jpeg(6000, 6000, 3);
+        let err = aus_jpeg_seiten(&[bomb_pixel]).unwrap_err().to_string();
+        assert!(err.contains("zu groß"), "{err}");
+
+        // Zero dimensions rejected.
+        let null_mass = sof_jpeg(0, 100, 3);
+        let err = aus_jpeg_seiten(&[null_mass]).unwrap_err().to_string();
+        assert!(err.contains("ungültige Maße"), "{err}");
+
+        // CMYK (4 components) rejected instead of embedding broken DeviceRGB PDF.
+        let cmyk = sof_jpeg(100, 100, 4);
+        let err = aus_jpeg_seiten(&[cmyk]).unwrap_err().to_string();
+        assert!(err.contains("CMYK"), "{err}");
+
+        // Valid grayscale JPEG is accepted with DeviceGray.
+        let mut grau = std::io::Cursor::new(Vec::new());
+        image::GrayImage::from_pixel(16, 16, image::Luma([128]))
+            .write_to(&mut grau, image::ImageFormat::Jpeg)
+            .unwrap();
+        let pdf = aus_jpeg_seiten(&[grau.into_inner()]).unwrap();
+        let doc = Document::load_mem(&pdf).unwrap();
+        let seite = doc.get_pages()[&1];
+        let (mittel, _) = doc.get_page_resources(seite).unwrap();
+        let bild_ref = mittel
+            .unwrap()
+            .get(b"XObject")
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(b"B")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let bild = doc.get_object(bild_ref).unwrap().as_stream().unwrap();
+        assert_eq!(
+            bild.dict.get(b"ColorSpace").unwrap().as_name().unwrap(),
+            b"DeviceGray"
+        );
     }
 }

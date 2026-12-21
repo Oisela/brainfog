@@ -264,6 +264,8 @@ pub struct Leser {
 }
 
 const LESEN: usize = 1 << 20;
+/// A valid 4096-sample mono frame is ~8 KB; cap buffer so corrupt input cannot grow it unboundedly.
+const MAX_PUFFER: usize = LESEN * 2;
 
 impl Leser {
     pub fn oeffnen(pfad: &Path) -> Result<Self> {
@@ -315,7 +317,14 @@ impl Leser {
                     self.position += frame.block_size();
                     return Ok(Some(frame));
                 }
-                Err(true) if self.nachladen()? => {}
+                Err(true) => {
+                    if self.puffer.len() >= MAX_PUFFER {
+                        return Err(fehler("FLAC-Block überschreitet das Pufferlimit."));
+                    }
+                    if !self.nachladen()? {
+                        return Ok(None);
+                    }
+                }
                 Err(_) => return Ok(None),
             }
         }
@@ -409,7 +418,7 @@ fn ganze_bloecke(
                 gut += gelesen as u64;
             }
             // A valid 4096-sample mono frame is ~8 KB; cap buffer so corrupt input cannot grow it.
-            Err(true) if !ende && puffer.len() < LESEN * 2 => {
+            Err(true) if !ende && puffer.len() < MAX_PUFFER => {
                 nachladen(&mut puffer, &mut ende)?;
             }
             Err(_) => break,

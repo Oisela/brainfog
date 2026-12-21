@@ -452,7 +452,7 @@ impl GeminiSammler {
         bytes: &[u8],
         text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), HttpFehler> {
-        self.sse.fuettern(bytes);
+        self.sse.fuettern(bytes).map_err(|m| self.abbruch(m))?;
         while let Some((_event, data)) = self.sse.naechstes().map_err(|m| self.abbruch(m))? {
             self.ereignis(&data, text)?;
             if let Some(l) = &self.lebenszeichen {

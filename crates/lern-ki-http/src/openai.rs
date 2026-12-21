@@ -471,7 +471,7 @@ impl OpenAiSammler {
         bytes: &[u8],
         text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<(), HttpFehler> {
-        self.sse.fuettern(bytes);
+        self.sse.fuettern(bytes).map_err(|m| self.abbruch(m))?;
         while let Some((event, data)) = self.sse.naechstes().map_err(|m| self.abbruch(m))? {
             self.ereignis(event.as_deref(), &data, text)?;
             if let Some(l) = &self.lebenszeichen {

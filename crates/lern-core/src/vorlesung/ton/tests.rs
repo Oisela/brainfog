@@ -251,3 +251,43 @@ fn retten_streamt_ueber_mehrere_lesebloecke() {
     assert_eq!(sekunden, (bloecke * BLOCK / RATE as usize) as u32);
     assert_eq!(lies(&pfad).len(), bloecke * BLOCK);
 }
+
+#[test]
+fn leser_bricht_bei_uebergrossem_unvollstaendigem_block_mit_fehler_ab() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = Id::new();
+    let mut s = TonSchreiber::neu(dir.path(), id).unwrap();
+    s.schreibe(&ton(0, BLOCK)).unwrap();
+    let (echt, _) = s.beende().unwrap();
+    let daten = std::fs::read(&echt).unwrap();
+    let kopf_len = kopf(0).unwrap().len();
+    let info = stream_info(0).unwrap();
+
+    // Find a prefix of a real frame that triggers `Incomplete` when padded with 0x00 (unary Rice zeros).
+    let frame = &daten[kopf_len..];
+    let mut kaputt = Vec::new();
+    for cut in 8..frame.len().min(64) {
+        let mut probe = frame[..cut].to_vec();
+        probe.resize(4096, 0x00);
+        if matches!(
+            parser::frame::<()>(&info, true)(&probe),
+            Err(nom::Err::Incomplete(_))
+        ) {
+            kaputt = frame[..cut].to_vec();
+            break;
+        }
+    }
+    assert!(!kaputt.is_empty(), "konnte kein Incomplete-Muster erzeugen");
+
+    let kaputt_pfad = dir.path().join("kaputt.flac");
+    let mut f = File::create(&kaputt_pfad).unwrap();
+    f.write_all(&daten[..kopf_len]).unwrap();
+    f.write_all(&kaputt).unwrap();
+    f.write_all(&vec![0x00; MAX_PUFFER + LESEN]).unwrap();
+    drop(f);
+
+    let mut l = Leser::oeffnen(&kaputt_pfad).unwrap();
+    let err = l.fenster(1).unwrap_err().to_string();
+    assert!(err.contains("Pufferlimit"), "{err}");
+    assert!(l.puffer.len() <= MAX_PUFFER + LESEN);
+}
