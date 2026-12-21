@@ -101,6 +101,13 @@ fn mit_stand<T>(
 ) -> Result<(T, Option<String>)> {
     pruefe_repo(vault_root)?;
     let _sperre = sync_sperre(vault_root, SPERRE_WARTEN)?;
+    mit_stand_gesperrt(vault_root, schritt)
+}
+
+fn mit_stand_gesperrt<T>(
+    vault_root: &Path,
+    schritt: impl FnOnce(&str) -> Result<T>,
+) -> Result<(T, Option<String>)> {
     let git = Git(vault_root);
     // Clean up an orphaned restore ref left by a previous crash before `bundle --all`.
     let _ = git.ok(&["update-ref", "-d", wiederherstellen::QUELLE_REF]);
@@ -446,10 +453,12 @@ pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
 /// Meant to run when the app starts (or by a scheduled `lern backup --auto`), so that at
 /// most one automatic backup per day accumulates however often the app is opened.
 pub fn auto_backup(vault_root: &Path, dir: &Path, heute: NaiveDate) -> Result<Option<BackupNeu>> {
+    pruefe_repo(vault_root)?;
+    let _sperre = sync_sperre(vault_root, SPERRE_WARTEN)?;
     if liste(dir)?.iter().any(|(e, _)| e.datum == heute) {
         return Ok(None);
     }
-    backup_jetzt(vault_root, dir, heute).map(Some)
+    backup_jetzt_gesperrt(vault_root, dir, heute, aufraeumen_ausser).map(Some)
 }
 
 /// [`auto_backup`] for today on this machine's clock (for the CLI and the app's start).
@@ -469,7 +478,18 @@ fn backup_jetzt_mit(
     heute: NaiveDate,
     raeumen: impl FnOnce(&Path, NaiveDate, Option<&std::ffi::OsStr>) -> Result<Vec<PathBuf>>,
 ) -> Result<BackupNeu> {
-    let (report, ohne_stand) = mit_stand(vault_root, |stand| {
+    pruefe_repo(vault_root)?;
+    let _sperre = sync_sperre(vault_root, SPERRE_WARTEN)?;
+    backup_jetzt_gesperrt(vault_root, dir, heute, raeumen)
+}
+
+fn backup_jetzt_gesperrt(
+    vault_root: &Path,
+    dir: &Path,
+    heute: NaiveDate,
+    raeumen: impl FnOnce(&Path, NaiveDate, Option<&std::ffi::OsStr>) -> Result<Vec<PathBuf>>,
+) -> Result<BackupNeu> {
+    let (report, ohne_stand) = mit_stand_gesperrt(vault_root, |stand| {
         backup_with(
             vault_root,
             dir,
@@ -1169,6 +1189,32 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("not a git repository"), "{err}");
+    }
+
+    #[test]
+    fn auto_backup_prueft_tagesstand_erst_nach_sync_sperre() {
+        let (tmp, vault) = repo();
+        let dir = tmp.path().join("auto");
+        let sperre = sync_sperre(&vault, std::time::Duration::from_secs(1)).unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let v_bg = vault.clone();
+        let d_bg = dir.clone();
+        let tag = heute();
+        let h = std::thread::spawn(move || {
+            tx.send(()).unwrap();
+            auto_backup(&v_bg, &d_bg, tag)
+        });
+
+        rx.recv().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        // Simulate a concurrent backup finishing before releasing the lock.
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("lern-{tag}.bundle")), "heute").unwrap();
+        drop(sperre);
+
+        assert_eq!(h.join().unwrap().unwrap(), None);
+        assert_eq!(leftovers(&dir).len(), 1);
     }
 
     #[test]

@@ -15,6 +15,7 @@ use crate::altpruefung::{Art, Pruefung};
 use crate::frontmatter::{self, Document};
 use crate::lektion::{self, Schritt};
 use crate::log::{self, Event};
+use crate::zuruecksetzen::{self, Sicht};
 use crate::{blatt, karten, probepruefung, steuerung, Id, Result, Vault};
 
 /// What one read may bring. Every turn pays for it.
@@ -100,16 +101,27 @@ fn versuche_lesen(sitzungen: &[Event]) -> BTreeSet<(String, String)> {
 
 impl Lage {
     pub fn laden(vault: &Vault, heute: NaiveDate) -> Result<Lage> {
-        let sitzungen_log = log::read_shared(&vault.path("sitzungen"))?;
+        let sitzungen_log = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Lernstand)?;
         let sitzungen = &sitzungen_log.events;
+        let alle_sitzungen_log = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Alles)?;
+        let alle_sitzungen = &alle_sitzungen_log.events;
         let mut abgegeben = BTreeSet::new();
+        for (probe, pruefung, _) in probepruefung::probe_ids(alle_sitzungen) {
+            if matches!(
+                probepruefung::stand(alle_sitzungen, probe, None).map(|s| s.phase),
+                Some(probepruefung::Phase::Abgegeben)
+            ) {
+                abgegeben.insert(pruefung);
+            }
+        }
         let mut laufend = BTreeSet::new();
         for (probe, pruefung, _) in probepruefung::probe_ids(sitzungen) {
-            match probepruefung::stand(sitzungen, probe, None).map(|s| s.phase) {
-                Some(probepruefung::Phase::Abgegeben) => abgegeben.insert(pruefung),
-                Some(_) => laufend.insert(pruefung),
-                None => false,
-            };
+            if matches!(
+                probepruefung::stand(sitzungen, probe, None).map(|s| s.phase),
+                Some(phase) if phase != probepruefung::Phase::Abgegeben
+            ) {
+                laufend.insert(pruefung);
+            }
         }
         Ok(Lage {
             versucht: versuche_lesen(sitzungen),
@@ -800,5 +812,57 @@ mod tests {
         lage.beantwortet.insert((id.to_string(), "2".into()));
         let ganz = lage.sicht("x/p.md", &ohne_abschnitte).unwrap();
         assert!(ganz.contains("Gemeinsamer-Text"), "{ganz}");
+    }
+
+    #[test]
+    fn lage_laden_respektiert_zuruecksetzen() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let fach = crate::objekte::create(&v, crate::objekte::Typ::Fach, "Optik", None).unwrap();
+        let lektion =
+            crate::objekte::create(&v, crate::objekte::Typ::Lektion, "Linsen", fach.id()).unwrap();
+        let lektion_id = lektion.id().unwrap();
+        let sitzung = Id::new().to_string();
+        log::append(
+            &v.path("sitzungen"),
+            "test",
+            serde_json::json!({
+                "t": "2026-11-01T10:00:00+00:00",
+                "art": "start",
+                "sitzung": sitzung,
+                "lektion": lektion_id.to_string(),
+                "modus": "lern",
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        )
+        .unwrap();
+        log::append(
+            &v.path("sitzungen"),
+            "test",
+            serde_json::json!({
+                "t": "2026-11-01T10:05:00+00:00",
+                "art": "versuch",
+                "sitzung": sitzung,
+                "schritt": "s-1",
+                "text": "Mein Versuch",
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        )
+        .unwrap();
+
+        let heute = NaiveDate::from_ymd_opt(2026, 11, 2).unwrap();
+        let vor_reset = Lage::laden(&v, heute).unwrap();
+        assert!(vor_reset.versucht(lektion_id, "s-1"));
+
+        let t_reset = chrono::DateTime::parse_from_rfc3339("2026-11-02T09:00:00+00:00").unwrap();
+        zuruecksetzen::zuruecksetzen(&v, &zuruecksetzen::Auswahl::default(), t_reset).unwrap();
+
+        let nach_reset = Lage::laden(&v, heute).unwrap();
+        assert!(!nach_reset.versucht(lektion_id, "s-1"));
     }
 }

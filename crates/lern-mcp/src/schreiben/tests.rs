@@ -2003,3 +2003,37 @@ fn fach_schreiben_logs_changed_switch_with_bruecke() {
     assert_eq!(zeile["nachher"], "eigen");
     assert_eq!(zeile["quelle"], "bruecke");
 }
+
+#[test]
+fn gueltige_felder_fuer_fach_karte_und_leseplan_ohne_warnung() {
+    let (_d, w) = beispiel();
+
+    let fach = "---\ntyp: fach\nschema: 1\ntitel: Optik\nfarbe: '#3a6ea5'\n---\n";
+    let out_fach = json(
+        &w.text_schreiben(Art::Fach, Ziel::Vault, fach, &trocken())
+            .unwrap(),
+    );
+    assert_eq!(out_fach["warnungen"], 0, "{out_fach}");
+
+    let karte = format!(
+        "---\ntyp: karte\nschema: 1\ntitel: Frage\nart: mc\nfach: {FACH}\nthema: {THEMA}\n\
+         eintippen: '42'\ntiefe: koennen\nbearbeitet: false\nbezug: {LEKTION}\n\
+         bild_verdeckung:\n  bild_pfad: anhang/skizze.svg\n  felder:\n  - id: f1\n    x: 0.1\n    y: 0.1\n    breite: 0.2\n    hoehe: 0.2\n    loesung: Brennweite\n---\n\
+         :::frage\nWas?\n\n- [ ] a\n- [x] b\n:::\n"
+    );
+    let out_karte = json(
+        &w.text_schreiben(Art::Karte, Ziel::Vault, &karte, &trocken())
+            .unwrap(),
+    );
+    assert_eq!(out_karte["warnungen"], 0, "{out_karte}");
+
+    let leseplan = format!(
+        "---\ntyp: leseplan\nschema: 1\ntitel: Skript\nfach: {FACH}\nrangfolge: [haupt.pdf]\n\
+         abschnitte:\n- nr: '1'\n  titel: Eins\n  themen: [{THEMA}]\n---\n"
+    );
+    let out_plan = json(
+        &w.text_schreiben(Art::Leseplan, Ziel::Vault, &leseplan, &trocken())
+            .unwrap(),
+    );
+    assert_eq!(out_plan["warnungen"], 0, "{out_plan}");
+}

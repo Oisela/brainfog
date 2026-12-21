@@ -12,9 +12,10 @@ use serde_json::{json, Value};
 
 use crate::bretter::uebung::blatt::{self as uebungsblatt, OffeneUebung};
 use crate::heute::{self, Einstieg};
-use crate::log::{self, Event};
+use crate::log::Event;
 use crate::tiefe::Tiefe;
 use crate::tutorsicht::{self, Lage};
+use crate::zuruecksetzen::{self, Sicht};
 use crate::{buehne, lektion, objekte, steuerung, Id, Result, Vault};
 
 /// A lesson without `ende` counts as open this long after its last event. The app writes no
@@ -275,7 +276,8 @@ pub fn wo_bin_ich(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<WoBinIc
 
 /// Only the open lesson, without the work of "Heute" when there is none.
 pub fn laufend(vault: &Vault, jetzt: DateTime<FixedOffset>) -> Result<Option<Laufend>> {
-    let sitzungen = &log::read_shared(&vault.path("sitzungen"))?.events;
+    let sitzungen_log = zuruecksetzen::lesen(vault, "sitzungen", Sicht::Lernstand)?;
+    let sitzungen = &sitzungen_log.events;
     let Some(start) = heute::letzter_lernstart(sitzungen, None) else {
         return Ok(None);
     };

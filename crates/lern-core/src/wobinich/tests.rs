@@ -3,6 +3,7 @@ use std::path::Path;
 use serde_json::json;
 
 use super::*;
+use crate::log;
 
 const LEKTION: &str = "01M61H2CRWABBTQCJQ6750P1X2";
 const FACH_ORDNER: &str = "faecher/01M61H2CE45YKR6N0PCTWSMM3C-testfach-mechanik";
@@ -248,12 +249,12 @@ fn an_attempt_of_an_earlier_session_opens_the_step() {
     assert!(s.geoeffnete_hinweise.is_empty());
 }
 
-/// The work stays bounded: with an open lesson nothing but the session files, the lesson, the
-/// exam files and the objects it names is read. Every other log is made unreadable here.
+/// The work stays bounded: with an open lesson nothing but the session files, the reset journal,
+/// the lesson, the exam files and the objects it names is read. Every other log is made unreadable.
 #[test]
 fn an_open_lesson_reads_only_the_session_files() {
     let (d, v) = beispiel();
-    for log in ["reviews", "fortschritt", "journal", "ausgaben"] {
+    for log in ["reviews", "fortschritt", "ausgaben"] {
         std::fs::write(d.path().join(log), "kein Ordner").unwrap();
     }
     assert!(log::read_all(&v.path("reviews")).is_err(), "the trap works");
@@ -648,4 +649,22 @@ fn laufend_clears_eingaben_when_lesson_is_withheld() {
         l.eingaben.is_empty(),
         "withheld lesson must not leak eingaben"
     );
+}
+
+#[test]
+fn laufend_ignoriert_zurueckgesetzte_sitzungen() {
+    let (_d, v) = beispiel();
+    schreibe(
+        &v,
+        &[
+            json!({"art": "start", "lektion": LEKTION, "modus": "lern"}),
+            json!({"art": "versuch", "schritt": "s-eins", "text": "Ansatz"}),
+        ],
+    );
+    assert!(laufend(&v, jetzt()).unwrap().is_some());
+
+    crate::zuruecksetzen::zuruecksetzen(&v, &crate::zuruecksetzen::Auswahl::default(), jetzt())
+        .unwrap();
+
+    assert!(laufend(&v, jetzt()).unwrap().is_none());
 }
