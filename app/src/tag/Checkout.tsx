@@ -147,7 +147,7 @@ export function Checkout({
           Zurück
         </button>
         <button type="button" disabled={speichert || erledigend.length > 0} onClick={() => void fertig()}>
-          Fertig, bis morgen
+          Tag abschließen
         </button>
       </>
     );

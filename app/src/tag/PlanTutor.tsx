@@ -148,7 +148,7 @@ export function PlanTutor({
     } catch (err) {
       setFehler(String(err));
       setEingabe((alt) => (alt ? alt : text));
-      setGespraech((g) => g.slice(0, -1));
+      setGespraech((g) => g.slice(0, -2));
     } finally {
       denktRef.current = false;
       setDenkt(false);

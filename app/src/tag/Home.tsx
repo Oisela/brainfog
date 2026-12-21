@@ -1020,7 +1020,10 @@ export function FristNeu({
     const gelesen = parseTodoEingabe(eingabe, lerntag);
     const text = gelesen.text;
     const bis = gelesen.bis ?? tag;
-    if (!text) return;
+    if (!text) {
+      setHinweis(t("Sag noch, was fällig ist, z. B. „Blatt 10 abgeben“.", "Add what is due, e.g. \"Submit sheet 10\"."));
+      return;
+    }
     if (!bis) {
       setHinweis(t("Sag noch, bis wann, z. B. „Blatt 10 abgeben bis 12. 1.“", "Add a due date, e.g. \"Submit sheet 10 by 12. 1.\""));
       return;

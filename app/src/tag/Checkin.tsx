@@ -12,7 +12,7 @@ const SCHRITTE = ["Überblick", "Heute wählen", "Dein Tag"] as const;
  * Morning check-in (0.8.20, S1): full-page calm start to lower mental load.
  * Step 0: reassurance ("alles im Plan" or calm catch-up shift), week & deadlines, yesterday's note.
  * Step 1: pick today's items (chosen always on top, grouped by Cortex, actions at the top).
- * Step 2: clear first-step anchor ("Als Erstes") + calm day plan + "Los".
+ * Step 2: clear first-step anchor ("Als Erstes") + calm day plan + "Tag starten".
  */
 export function Checkin({
   datum,
@@ -111,7 +111,7 @@ export function Checkin({
           Zurück
         </button>
         <button type="button" disabled={speichert} onClick={() => void los()}>
-          Los
+          Tag starten
         </button>
       </>
     );

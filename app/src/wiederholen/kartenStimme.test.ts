@@ -227,4 +227,20 @@ describe("a round of cards by voice", () => {
     await lauf2;
     expect(k.zustand()).toMatchObject({ an: false, phase: "aus" });
   });
+
+  it("stops cleanly without calling bewerten if naechste returns a card without a session id (#2622)", async () => {
+    const { api } = kern([karte(1)]);
+    (api.naechste as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => runde(karte(1), { sitzung: null }));
+    const ohr = attrappe();
+    const k = neueKartenStimme(api, ohr, { aus: async () => {} });
+    const lauf = k.schalte();
+    await tick();
+    ohr.hoert({ art: "gehoert", text: "Antwort." });
+    await tick();
+    ohr.hoert({ art: "gehoert", text: "gut" });
+    await tick();
+    await lauf;
+    expect(api.bewerten).not.toHaveBeenCalled();
+    expect(k.zustand()).toMatchObject({ an: false, phase: "aus", gemacht: 0 });
+  });
 });

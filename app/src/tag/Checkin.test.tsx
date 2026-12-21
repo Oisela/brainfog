@@ -74,7 +74,9 @@ describe("Check-in (0.8.20, S1)", () => {
     expect(tag.textContent).toContain("Blatt 4 · 4.2");
     expect(tag.textContent).not.toContain("Blatt 2");
 
-    await act(async () => knopf("Los").click());
+    const startKnoepfe = [...wurzel.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Tag starten");
+    expect(startKnoepfe).toHaveLength(2);
+    await act(async () => startKnoepfe[0].click());
     expect(geschrieben.checkin).toEqual([["B", "C"]]);
     expect(fertig).toBe(1);
   });
@@ -89,7 +91,7 @@ describe("Check-in (0.8.20, S1)", () => {
     await act(async () => knopf("Weiter").click());
     expect(wurzel.textContent).toContain("Diese Woche ist nichts offen.");
     await act(async () => knopf("Passt so").click());
-    await act(async () => knopf("Los").click());
+    await act(async () => knopf("Tag starten").click());
     expect(wurzel.querySelector('[role="alert"]')!.textContent).toContain("Vault nicht beschreibbar");
     expect(fertig).toBe(0);
   });

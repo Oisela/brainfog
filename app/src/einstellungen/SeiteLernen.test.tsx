@@ -65,6 +65,55 @@ describe("Karten-Grenzen", () => {
     await act(async () => root.unmount());
     wurzel.remove();
   });
+
+  it("serializes saves when tabbing quickly across fields while a save is still in flight (#2622)", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    const root = createRoot(wurzel);
+    await act(async () => root.render(<KartenGrenzenEinstellung />));
+
+    const minFeld = wurzel.querySelector<HTMLInputElement>("#karten-minuten")!;
+    const neueFeld = wurzel.querySelector<HTMLInputElement>("#karten-neue")!;
+    let frei!: () => void;
+    let laufend = 0;
+    let maxLaufend = 0;
+    const mockSetzen = vi.mocked(kartenGrenzenSetzen);
+    mockSetzen.mockClear();
+    mockSetzen.mockImplementationOnce(
+      () =>
+        new Promise<void>((r) => {
+          laufend++;
+          maxLaufend = Math.max(maxLaufend, laufend);
+          frei = () => {
+            laufend--;
+            r();
+          };
+        }),
+    );
+    mockSetzen.mockImplementationOnce(async () => {
+      laufend++;
+      maxLaufend = Math.max(maxLaufend, laufend);
+      laufend--;
+    });
+
+    // Edit minutes and blur: first save starts and stays pending.
+    await tippe(minFeld, "30");
+    expect(mockSetzen).toHaveBeenCalledTimes(1);
+    expect(mockSetzen).toHaveBeenNthCalledWith(1, { minuten: 30, neue: 15, mc_richtig: 2 });
+
+    // Edit new cards and blur while the first save is still in flight: second save must wait.
+    await tippe(neueFeld, "10");
+    expect(mockSetzen).toHaveBeenCalledTimes(1);
+
+    await act(async () => frei());
+    expect(maxLaufend).toBe(1);
+    expect(mockSetzen).toHaveBeenCalledTimes(2);
+    expect(mockSetzen).toHaveBeenNthCalledWith(2, { minuten: 30, neue: 10, mc_richtig: 2 });
+
+    await act(async () => root.unmount());
+    wurzel.remove();
+  });
 });
 
 describe("Pausen-Einstellung", () => {

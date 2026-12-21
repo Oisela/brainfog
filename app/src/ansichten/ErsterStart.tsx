@@ -156,6 +156,9 @@ export function ErsterStart({ seite: start = 1, onFertig, api = dateienApi, verb
       {seite === 2 && (
         <>
           <h1>Welche Ordner sind Cortex?</h1>
+          <p className="gedaempft klein">
+            Ein Cortex ist ein Lernordner, für den die App Themen, Lektionen und Karten anlegt; andere Ordner bleiben nur sichtbar.
+          </p>
           <p className="zeile-knoepfe">
             <button type="button" onClick={() => setCortex(new Set(alle))}>
               Alle

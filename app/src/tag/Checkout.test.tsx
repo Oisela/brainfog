@@ -84,7 +84,9 @@ describe("Check-out (0.8.20, S1)", () => {
       [...wurzel.querySelectorAll<HTMLLabelElement>("label")].find((l) => l.textContent?.includes(text))!.querySelector("input")!;
     await act(async () => kastenFuer("Blatt 4 · 4.2").click());
     await act(async () => kastenFuer("Energiefluktuationen").click());
-    await act(async () => knopf("Fertig, bis morgen").click());
+    const abschlussKnoepfe = [...wurzel.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === "Tag abschließen");
+    expect(abschlussKnoepfe).toHaveLength(2);
+    await act(async () => abschlussKnoepfe[0].click());
     expect(geschrieben.checkout).toEqual([["Kommutator ansehen", ["F", "E"]]]);
     expect(fertig).toBe(1);
   });
@@ -95,7 +97,7 @@ describe("Check-out (0.8.20, S1)", () => {
     await act(async () => knopf("Weiter").click());
     await act(async () => knopf("Weiter").click());
     expect(wurzel.textContent).toContain("Für morgen ist nichts offen.");
-    await act(async () => knopf("Fertig, bis morgen").click());
+    await act(async () => knopf("Tag abschließen").click());
     expect(geschrieben.checkout).toEqual([[null, []]]);
   });
 
@@ -135,7 +137,7 @@ describe("Check-out (0.8.20, S1)", () => {
     // Finishing sends only the remaining planned task for tomorrow.
     await act(async () => knopf("Weiter").click());
     await act(async () => knopf("Weiter").click());
-    await act(async () => knopf("Fertig, bis morgen").click());
+    await act(async () => knopf("Tag abschließen").click());
     expect(geschrieben.checkout).toEqual([[null, ["B"]]]);
   });
 

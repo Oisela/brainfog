@@ -70,6 +70,7 @@ describe("ErsterStart", () => {
     await render(<ErsterStart api={api({}, cortex)} verbindungen={verbindungen} onFertig={onFertig} />);
     await waehle(["/a", "/b"]);
     expect(wurzel.querySelector("[data-testid=erster-start-2]")).not.toBeNull();
+    expect(wurzel.textContent).toContain("Ein Cortex ist ein Lernordner");
     expect(wurzel.textContent).toContain("09-Theorie");
     expect(wurzel.textContent).toContain("Handschrift");
     expect(haken()).toEqual([false, false, false]);

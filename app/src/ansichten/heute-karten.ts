@@ -53,28 +53,28 @@ export function parseTodoEingabe(eingabe: string, heuteIso: string): { text: str
   if (!roh || !basis) return { text: roh, bis: null };
 
   const sauber = roh.replace(/[.!?]+$/, "").trim();
-  const rel = /^(.+?)\s+bis\s+(heute|morgen|übermorgen)$/i.exec(sauber);
+  const rel = /^(?:(.+?)\s+)?bis\s+(heute|morgen|übermorgen)$/i.exec(sauber);
   if (rel) {
     const wort = rel[2].toLowerCase();
     const offset = wort === "heute" ? 0 : wort === "morgen" ? 1 : 2;
-    return { text: rel[1].trim(), bis: formatIso(plusTage(basis, offset)) };
+    return { text: (rel[1] ?? "").trim(), bis: formatIso(plusTage(basis, offset)) };
   }
 
-  const wt = /^(.+?)\s+bis\s+(?:(nächsten|am)\s+)?(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)$/i.exec(sauber);
+  const wt = /^(?:(.+?)\s+)?bis\s+(?:(nächsten|am)\s+)?(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)$/i.exec(sauber);
   if (wt) {
     const ziel = WOCHENTAGE[wt[3].toLowerCase()];
     const aktuell = basis.getUTCDay();
     let diff = (ziel - aktuell + 7) % 7;
     if (diff === 0 && wt[2]?.toLowerCase() === "nächsten") diff = 7;
-    return { text: wt[1].trim(), bis: formatIso(plusTage(basis, diff)) };
+    return { text: (wt[1] ?? "").trim(), bis: formatIso(plusTage(basis, diff)) };
   }
 
-  const iso = /^(.+?)\s+bis\s+(\d{4}-\d{2}-\d{2})$/i.exec(sauber);
+  const iso = /^(?:(.+?)\s+)?bis\s+(\d{4}-\d{2}-\d{2})$/i.exec(sauber);
   if (iso && parseIso(iso[2])) {
-    return { text: iso[1].trim(), bis: iso[2] };
+    return { text: (iso[1] ?? "").trim(), bis: iso[2] };
   }
 
-  const de = /^(.+?)\s+bis\s+(\d{1,2})\.\s*(\d{1,2})\.(?:\s*(\d{4}))?\.?$/i.exec(roh.replace(/[!?]+$/, "").trim());
+  const de = /^(?:(.+?)\s+)?bis\s+(\d{1,2})\.\s*(\d{1,2})\.(?:\s*(\d{4}))?\.?$/i.exec(roh.replace(/[!?]+$/, "").trim());
   if (de) {
     const tag = Number(de[2]);
     const monat = Number(de[3]);
@@ -84,7 +84,7 @@ export function parseTodoEingabe(eingabe: string, heuteIso: string): { text: str
       jahr += 1;
       dt = parseIso(`${jahr}-${String(monat).padStart(2, "0")}-${String(tag).padStart(2, "0")}`);
     }
-    if (dt) return { text: de[1].trim(), bis: formatIso(dt) };
+    if (dt) return { text: (de[1] ?? "").trim(), bis: formatIso(dt) };
   }
 
   return { text: roh, bis: null };
