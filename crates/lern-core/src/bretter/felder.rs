@@ -395,4 +395,37 @@ mod tests {
         let (liegt4, _) = lege(&brett, liegt3, 9, vec![t3]).unwrap();
         assert_eq!(platz(&liegt4, "n9")[1], (t[1] + t[3]).ceil());
     }
+
+    #[test]
+    fn wide_formula_text_and_full_height_pfad_stay_inside_left_and_below_title() {
+        // MCP (#2560): 65-char text (guessed b = 52) below another element in Feld A (b = 48)
+        // rounded to x = -2. Live-Tutor: 70-char text (b = 56) rounded to x = -6, and a pfad with
+        // h = 30 in Feld B (h = 30) landed at y = 2 on top of the field title.
+        let f52 = format!("$E={}$", "a".repeat(61));
+        let f56 = format!("$E={}$", "a".repeat(66));
+        assert_eq!(f52.chars().count(), 65);
+        assert_eq!(f56.chars().count(), 70);
+        let mut els = vier_felder();
+        els.push(json!({"art": "text", "text": "Start", "feld": "A"}));
+        els.push(json!({"art": "text", "text": f52, "feld": "A"}));
+        els.push(json!({"art": "pfad", "b": 20, "h": 30, "d": "M 0 100 L 100 0", "feld": "B"}));
+        let (liegt, _) = lege(&[], vec![], 0, els).unwrap();
+        let (a, b, t52, p) = (
+            platz(&liegt, "n0"),
+            platz(&liegt, "n1"),
+            platz(&liegt, "n5"),
+            platz(&liegt, "n6"),
+        );
+        assert_eq!(t52[0], a[0], "wide text in Feld A: {t52:?} in {a:?}");
+        assert!(t52[1] >= a[1] + TITEL, "{t52:?} in {a:?}");
+        assert_eq!(p[0], 56.0, "pfad left indent in Feld B: {p:?} in {b:?}");
+        assert!(p[1] >= b[1] + TITEL, "pfad below title: {p:?} in {b:?}");
+
+        let mut els2 = vier_felder();
+        els2.push(json!({"art": "text", "text": f56, "feld": "A"}));
+        let (liegt2, _) = lege(&[], vec![], 0, els2).unwrap();
+        let (a2, t56) = (platz(&liegt2, "n0"), platz(&liegt2, "n4"));
+        assert_eq!(t56[0], a2[0], "very wide text in Feld A: {t56:?} in {a2:?}");
+        assert!(t56[1] >= a2[1] + TITEL, "{t56:?} in {a2:?}");
+    }
 }

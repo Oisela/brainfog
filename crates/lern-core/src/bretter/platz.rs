@@ -480,9 +480,15 @@ fn lege_ab(
                             true => [x - b / 2.0, y - h / 2.0],
                             false => [x, y],
                         };
+                        // Keep a box's title strip clear when there is room below it.
+                        let oben = if w.art == "kasten" && wh > super::felder::TITEL {
+                            wy + super::felder::TITEL
+                        } else {
+                            wy
+                        };
                         let x = x.min(wx + wb - b).max(wx);
-                        let y = y.min(wy + wh - h).max(wy);
-                        ([x, y, b, h], Some(w.kiste))
+                        let y = y.min(wy + wh - h).max(oben);
+                        ([x, y, b, h], Some([wx, oben, wb, wy + wh - oben]))
                     }
                     None => ([wx + wb + 1.0, wy + (wh - h) / 2.0, b, h], None),
                 };
@@ -491,11 +497,11 @@ fn lege_ab(
                     (Some(f), "text") => neben_namen(k, f, &liegt),
                     _ => k,
                 };
-                // Whole units, without rounding out of the drawing again.
+                // Whole units, without rounding out of the drawing again; lower bound wins when wider/taller.
                 let [x, y] = match feld {
                     Some([fx, fy, fb, fh]) => [
-                        x.round().min((fx + fb - b).floor()),
-                        y.round().min((fy + fh - h).floor()),
+                        x.round().min((fx + fb - b).floor()).max(fx.ceil()),
+                        y.round().min((fy + fh - h).floor()).max(fy.ceil()),
                     ],
                     None => [x.round(), y.round()],
                 };
@@ -1092,6 +1098,24 @@ mod tests {
         }
         // The first keeps the place it was given.
         assert_eq!((k[0][0], k[0][1]), (26.0, 26.0));
+    }
+
+    #[test]
+    fn oversized_element_on_a_drawing_clamps_to_left_and_top_edges() {
+        let skizze = Liegt {
+            id: "s".into(),
+            kiste: [10.0, 20.0, 20.0, 12.0],
+            art: "pfad".into(),
+            zeilen: 0,
+            rechnung: String::new(),
+            linie: None,
+            ich: false,
+        };
+        let mut neu = vec![el(
+            json!({"id": "1", "art": "pfad", "b": 30, "h": 20, "d": "M 0 0 L 100 100", "an": "s", "punkt": [50, 50]}),
+        )];
+        let k = lege_alle(vec![skizze], &mut neu).unwrap();
+        assert_eq!((k[0][0], k[0][1]), (10.0, 20.0), "{k:?}");
     }
 
     #[test]
