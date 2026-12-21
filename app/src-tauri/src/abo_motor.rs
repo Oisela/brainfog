@@ -254,11 +254,12 @@ pub fn vorbereitet(
     bilder: &[Foto],
 ) -> (Vec<String>, String) {
     vorbereitet_mit_zusatz(
-        modell, aufwand, mcp, wahl, kontext, nutzer, redemenge, "", verlauf, frage, bilder,
+        modell, aufwand, mcp, wahl, kontext, nutzer, redemenge, "", None, verlauf, frage, bilder,
     )
 }
 
-/// Like [`vorbereitet`], appending deterministic guardrails (`system_zusatz`) to `--system-prompt`.
+/// Like [`vorbereitet`], appending deterministic guardrails (`system_zusatz`) and an optional
+/// `# Didaktik-Regie` block to `--system-prompt`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn vorbereitet_mit_zusatz(
     modell: &str,
@@ -269,6 +270,7 @@ pub(crate) fn vorbereitet_mit_zusatz(
     nutzer: &skills::NutzerGedaechtnis,
     redemenge: &str,
     system_zusatz: &str,
+    didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
     verlauf: &[Austausch],
     frage: &str,
     bilder: &[Foto],
@@ -277,6 +279,7 @@ pub(crate) fn vorbereitet_mit_zusatz(
     if !system_zusatz.is_empty() {
         system.push_str(system_zusatz);
     }
+    lern_core::didaktik_policy::regie_anhaengen(&mut system, didaktik);
     let anfrage = anfrage_aus(&Bitte {
         system,
         nachrichten: gespraech(verlauf, frage),
@@ -1051,6 +1054,29 @@ pub fn stand(tutor: &TutorState, vault: Option<&Vault>) -> PanelStand {
     s
 }
 
+/// Applies deterministic D1 output guardrails to a finished subscription reply before saving.
+/// Pseudo-questions are removed (keeping non-empty text) and all warnings are returned.
+pub(crate) fn pruefe_abo_antwort(
+    antwort: &mut Antwort,
+    didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
+) -> Vec<String> {
+    let Some(d) = didaktik else {
+        return Vec::new();
+    };
+    if antwort.zu_lang
+        || (antwort.unterdrueckt && antwort.text.trim().is_empty())
+        || antwort.text.trim().is_empty()
+        || antwort.text == FREI_OHNE_ANTWORT
+    {
+        return Vec::new();
+    }
+    let bericht = lern_core::didaktik_policy::pruefe_ausgabe(&antwort.text, d);
+    if !bericht.bereinigter_text.trim().is_empty() && bericht.bereinigter_text != antwort.text {
+        antwort.text = bericht.bereinigter_text.clone();
+    }
+    bericht.warnungen()
+}
+
 /// One question on the subscription. Lands in the same chat as one on the API key, and `verlauf` is
 /// that chat: what was said over another connection goes along.
 #[allow(clippy::too_many_arguments)]
@@ -1068,6 +1094,7 @@ pub async fn frage(
     auftrag: &str,
     kontext: String,
     system_zusatz: &str,
+    didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
     bilder: Vec<Foto>,
     kanal: Channel<TutorStueck>,
     beginn: Instant,
@@ -1123,6 +1150,7 @@ pub async fn frage(
         &skills::gemerkt_fuer_kontext(&vault, &kontext),
         &lern_core::redemenge::abschnitt_jetzt(&vault),
         system_zusatz,
+        didaktik,
         &verlauf,
         &frage,
         &bilder,
@@ -1136,7 +1164,7 @@ pub async fn frage(
     let zustand = Arc::clone(abo);
     let werkzeuge = lern_mcp::Werkzeuge::new(vault.clone());
     let app_live = app.clone();
-    let a = tauri::async_runtime::spawn_blocking(move || {
+    let mut a = tauri::async_runtime::spawn_blocking(move || {
         let vorn = kanal.clone();
         // Checked and placed like the real call, written by nobody: what it would refuse never shows.
         let mut vorab = |id: String, aufruf: Value| {
@@ -1190,7 +1218,11 @@ pub async fn frage(
         }
         live.merke_verbrauch(a.cache_treffer, a.thinking_tokens);
     }
-    let mut warnungen = Vec::new();
+    let warnungen = pruefe_abo_antwort(&mut a, didaktik);
+    for w in &warnungen {
+        lern_core::applog::schreibe(&vault, "Didaktik-Guardrail", w);
+    }
+    let mut warnungen = warnungen;
     let name = format!("abo:{modell}");
     // No line in `ausgaben/` (it costs nothing): model, effort and prompt stand in the chat.
     let mut messung = gemessen(beginn, a.erstes_wort, a.werkzeug_runden);
@@ -2164,6 +2196,7 @@ mod tests {
                 &leer,
                 "",
                 zusatz,
+                None,
                 &[],
                 "Test",
                 &[],
@@ -2173,6 +2206,67 @@ mod tests {
             let s_idx = args.iter().position(|x| x == "--system-prompt").unwrap();
             assert!(args[s_idx + 1].ends_with(zusatz));
         }
+    }
+
+    #[test]
+    fn pruefe_abo_antwort_strips_pseudofragen_and_reports_guardrail_warnings() {
+        let mut d = lern_core::didaktik_policy::DidaktikState::neu(
+            "Optik",
+            &lern_core::didaktik_policy::LernProfil::default(),
+        );
+        d.schritt(&lern_core::didaktik_policy::ZugEreignis::default());
+        let lang = format!("{}. Alles klar?", vec!["Licht"; 161].join(" "));
+        let mut a = Antwort {
+            text: lang,
+            strukturiert: None,
+            geschrieben: false,
+            unterdrueckt: false,
+            zu_lang: false,
+            erstes_wort: None,
+            werkzeug_runden: 0,
+            aufrufe: Vec::new(),
+            modell: None,
+            cache_treffer: None,
+            thinking_tokens: None,
+        };
+        let warnungen = pruefe_abo_antwort(&mut a, Some(&d));
+        assert!(!a.text.contains("Alles klar?"), "{}", a.text);
+        assert!(
+            warnungen.iter().any(|w| w.contains("Pseudofrage entfernt")),
+            "{warnungen:?}"
+        );
+        assert!(
+            warnungen
+                .iter()
+                .any(|w| w.contains("Wortlimit überschritten")),
+            "{warnungen:?}"
+        );
+
+        let mut leer = Antwort {
+            text: FREI_OHNE_ANTWORT.into(),
+            ..a
+        };
+        assert!(pruefe_abo_antwort(&mut leer, Some(&d)).is_empty());
+        assert_eq!(leer.text, FREI_OHNE_ANTWORT);
+
+        let mut zu_lang = Antwort {
+            text: "Alles klar?".into(),
+            zu_lang: true,
+            ..leer
+        };
+        assert!(pruefe_abo_antwort(&mut zu_lang, Some(&d)).is_empty());
+
+        let mut nur_pseudo = Antwort {
+            text: "Alles klar?".into(),
+            zu_lang: false,
+            ..zu_lang
+        };
+        let warn_nur = pruefe_abo_antwort(&mut nur_pseudo, Some(&d));
+        assert_eq!(nur_pseudo.text, "Alles klar?");
+        assert!(
+            warn_nur.iter().any(|w| w.contains("Pseudofrage entfernt")),
+            "{warn_nur:?}"
+        );
     }
 
     #[test]

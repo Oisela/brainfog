@@ -20,6 +20,18 @@ pub const MASTERY_ADVANCED_AB: f64 = 0.75;
 /// Maximum number of recent error lines included in the Phase 0 plain-text brief.
 pub const MAX_STECKBRIEF_FEHLER: usize = 3;
 
+/// Appends `didaktik`'s [`REGIE_KOPF`] control block once when not already present.
+pub fn regie_anhaengen(system: &mut String, didaktik: Option<&DidaktikState>) {
+    if let Some(d) = didaktik {
+        if !system.contains(REGIE_KOPF) {
+            if !system.is_empty() {
+                system.push_str("\n\n");
+            }
+            system.push_str(&d.system_regie());
+        }
+    }
+}
+
 /// Learner mastery band computed from trusted pretest/Cortex signals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -24,7 +24,7 @@ use super::{
 use crate::lautsprecher::{PcmUmrechner, Wiedergabe};
 use crate::sprache::{Aufnahme, SpracheState};
 use crate::tutor::TutorState;
-use crate::tutor_frei::{frage_kontext, fuer_modell, merke, FreiKontext};
+use crate::tutor_frei::{didaktik_zustand, frage_kontext, fuer_modell, merke, FreiKontext, Zweck};
 use crate::AppState;
 use lern_core::gefuehrt::{LiveZug, Messung};
 
@@ -495,10 +495,18 @@ async fn conversation(
         .or_else(|| view.links.as_ref().and_then(|l| l.brett.as_ref()))
         .map(|b| b.id.clone())
         .or_else(|| chat_brett.clone());
-    let context = live_kontext(&vault, view, chat_brett.as_deref(), since);
+    let (context, didaktik) =
+        live_kontext_mit_didaktik(&vault, view, chat_brett.as_deref(), &history, since);
     let (mut sender, mut receiver) = tokio::time::timeout(
         Duration::from_secs(15),
-        client.verbinde(&vault, &tools, &skills, &context, &history),
+        client.verbinde_mit_didaktik(
+            &vault,
+            &tools,
+            &skills,
+            &context,
+            &history,
+            didaktik.as_ref(),
+        ),
     )
     .await
     .map_err(|_| GeminiEnde::Ausweichen)?
@@ -596,12 +604,13 @@ fn aktuelles_brett(
 /// What Gemini Live starts with, like a typed question of the chain (LW3): the view and the board
 /// on screen, else the board of the open chat (a lesson runs there even when the window has not
 /// reported it), and where the lesson on that board stands. The chat itself is the history.
-fn live_kontext(
+fn live_kontext_mit_didaktik(
     vault: &lern_core::Vault,
     view: lern_core::buehne::Zustand,
     chat_brett: Option<&str>,
+    verlauf: &[lern_ki_http::Austausch],
     jetzt: DateTime<FixedOffset>,
-) -> String {
+) -> (String, Option<lern_core::didaktik_policy::DidaktikState>) {
     let brett = view
         .brett
         .or_else(|| view.links.and_then(|left| left.brett))
@@ -613,16 +622,25 @@ fn live_kontext(
                 kisten: Default::default(),
             })
         });
-    frage_kontext(
-        vault,
-        &FreiKontext {
-            ansicht: view.ansicht,
-            brett,
-            vorlesen_an: Some(true),
-            ..Default::default()
-        },
-        jetzt,
-    )
+    let kontext = FreiKontext {
+        ansicht: view.ansicht,
+        brett,
+        vorlesen_an: Some(true),
+        ..Default::default()
+    };
+    let text = frage_kontext(vault, &kontext, jetzt);
+    let didaktik = didaktik_zustand(vault, &kontext, verlauf, Zweck::Gespraech);
+    (text, didaktik)
+}
+
+#[cfg(test)]
+fn live_kontext(
+    vault: &lern_core::Vault,
+    view: lern_core::buehne::Zustand,
+    chat_brett: Option<&str>,
+    jetzt: DateTime<FixedOffset>,
+) -> String {
+    live_kontext_mit_didaktik(vault, view, chat_brett, &[], jetzt).0
 }
 
 /// Runs a Gemini Live session and falls back via `lern_core::ki::ausweichen()` on Gemini failure.
@@ -919,6 +937,38 @@ mod tests {
             1,
             "stand_zeile must not be duplicated in live_kontext: {text}"
         );
+    }
+
+    #[test]
+    fn live_kontext_mit_didaktik_provides_regie_and_skips_explorer() {
+        use lern_core::didaktik_policy::{FormelGate, Phase, REGIE_KOPF};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let jetzt = Local::now().fixed_offset();
+
+        let (_, d1) = live_kontext_mit_didaktik(&v, Default::default(), None, &[], jetzt);
+        let regie = d1.unwrap().system_regie();
+        assert!(regie.contains(REGIE_KOPF), "{regie}");
+        assert!(regie.contains("Phase 1/5"), "{regie}");
+
+        let verlauf3: Vec<lern_ki_http::Austausch> = (0..3)
+            .map(|i| lern_ki_http::Austausch {
+                frage: format!("f{i}"),
+                antwort: format!("a{i}"),
+            })
+            .collect();
+        let (_, d4) = live_kontext_mit_didaktik(&v, Default::default(), None, &verlauf3, jetzt);
+        let d4 = d4.unwrap();
+        assert_eq!(d4.phase, Phase::Formalisierung);
+        assert_eq!(d4.formel_gate, FormelGate::Unlocked);
+
+        let explorer = lern_core::buehne::Zustand {
+            ansicht: "dateien".into(),
+            ..Default::default()
+        };
+        assert!(live_kontext_mit_didaktik(&v, explorer, None, &[], jetzt)
+            .1
+            .is_none());
     }
 
     #[test]

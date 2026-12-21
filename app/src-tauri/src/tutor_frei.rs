@@ -2255,11 +2255,11 @@ pub(crate) fn didaktik_zustand(
         _ => {
             let zug_nr = verlauf.len().saturating_add(1).min(10);
             for k in 1..=zug_nr {
-                let quali = k >= 4 && fehlversuche == 0;
+                let quali = k >= 4;
                 state.schritt(&ZugEreignis {
                     kausalrichtung_korrekt: quali,
                     systemgroessen_korrekt: quali,
-                    grenzfall_geprueft: k >= 9 && fehlversuche == 0,
+                    grenzfall_geprueft: k >= 9,
                     ..Default::default()
                 });
             }
@@ -2269,23 +2269,10 @@ pub(crate) fn didaktik_zustand(
     state.fehlversuche_in_folge = fehlversuche;
     state.max_help_rung =
         berechne_max_help(state.phase, state.mastery_band, state.fehlversuche_in_folge);
-    Some(state)
-}
-
-#[cfg_attr(not(feature = "abo-motor"), allow(dead_code))]
-fn system_zusatz_mit_didaktik(
-    leitplanken: &str,
-    didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
-) -> String {
-    let Some(d) = didaktik else {
-        return leitplanken.to_string();
-    };
-    let mut out = leitplanken.to_string();
-    if !out.contains(lern_core::didaktik_policy::REGIE_KOPF) {
-        out.push_str("\n\n");
-        out.push_str(&d.system_regie());
+    if state.max_help_rung >= lern_core::didaktik_policy::HilfeStufe::H5 {
+        state.formel_gate = lern_core::didaktik_policy::FormelGate::Unlocked;
     }
-    out
+    Some(state)
 }
 
 /// Deterministic model-pair guardrails appended to the stable system prompt (matching
@@ -2856,7 +2843,6 @@ async fn runde_frei(
         // callback server, so `denker_fragen` is only advertised on API connections.
         let leitplanken = leitplanken_fuer(&v, &modell, false);
         let didaktik = didaktik_zustand(&vault, &kontext, &verlauf, zweck);
-        let system_zusatz = system_zusatz_mit_didaktik(&leitplanken, didaktik.as_ref());
         return crate::abo_motor::frage(
             app,
             tutor,
@@ -2870,7 +2856,8 @@ async fn runde_frei(
             frage,
             &auftrag,
             text,
-            &system_zusatz,
+            &leitplanken,
+            didaktik.as_ref(),
             bilder,
             kanal,
             beginn,
@@ -6634,6 +6621,12 @@ mod tests {
         let d_err = didaktik_zustand(&vault, &kontext, &[], Zweck::Gespraech).unwrap();
         assert_eq!(d_err.fehlversuche_in_folge, 2);
         assert_eq!(d_err.max_help_rung, HilfeStufe::H5);
+        assert_eq!(d_err.formel_gate, FormelGate::Unlocked);
+        let d_err_4 = didaktik_zustand(&vault, &kontext, &hist4, Zweck::Gespraech).unwrap();
+        assert_eq!(d_err_4.phase, Phase::Formalisierung);
+        assert_eq!(d_err_4.formel_gate, FormelGate::Unlocked);
+        assert_eq!(d_err_4.fehlversuche_in_folge, 2);
+        assert_eq!(d_err_4.max_help_rung, HilfeStufe::H5);
 
         // Exercise board enters Phase 3 (unlocked) so equations can be discussed, keeping H5 streak.
         let plan_id = Id::new().to_string();
@@ -6785,11 +6778,10 @@ mod tests {
             );
         }
 
-        // Subscription CLI prompt builder receives the same `# Didaktik-Regie` block.
+        // Subscription CLI prompt builder receives `# Didaktik-Regie` and output guardrail runs.
         #[cfg(feature = "abo-motor")]
         {
             let d_live = didaktik_zustand(&vault, &kontext_live, &[], Zweck::Gespraech).unwrap();
-            let zusatz = system_zusatz_mit_didaktik("", Some(&d_live));
             let (args, _) = crate::abo_motor::vorbereitet_mit_zusatz(
                 "claude-sonnet-4-5",
                 "medium",
@@ -6798,7 +6790,8 @@ mod tests {
                 "",
                 &skills::NutzerGedaechtnis::default(),
                 "",
-                &zusatz,
+                "",
+                Some(&d_live),
                 &[],
                 "Erkläre Lichtbrechung.",
                 &[],
@@ -6808,6 +6801,24 @@ mod tests {
             assert!(sp.contains(REGIE_KOPF), "{sp}");
             assert!(sp.contains("Phase 1/5"), "{sp}");
             assert!(sp.contains("<= 120 Wörter"), "{sp}");
+
+            let mut abo_antwort = crate::abo_motor::Antwort {
+                text: format!("{}. Alles klar?", vec!["Licht"; 161].join(" ")),
+                strukturiert: None,
+                geschrieben: false,
+                unterdrueckt: false,
+                zu_lang: false,
+                erstes_wort: None,
+                werkzeug_runden: 0,
+                aufrufe: Vec::new(),
+                modell: None,
+                cache_treffer: None,
+                thinking_tokens: None,
+            };
+            let warn = crate::abo_motor::pruefe_abo_antwort(&mut abo_antwort, Some(&d_live));
+            assert!(!abo_antwort.text.contains("Alles klar?"));
+            assert!(warn.iter().any(|w| w.contains("Pseudofrage entfernt")));
+            assert!(warn.iter().any(|w| w.contains("Wortlimit überschritten")));
         }
     }
 }

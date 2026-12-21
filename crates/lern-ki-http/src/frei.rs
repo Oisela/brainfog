@@ -458,12 +458,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         system.push_str(VERLAUF_HINWEIS);
     }
     // Appended last so earlier cached blocks stay byte-identical (matches lern-agent::assembler).
-    if let Some(didaktik) = optionen.didaktik {
-        if !system.contains(didaktik_policy::REGIE_KOPF) {
-            system.push_str("\n\n");
-            system.push_str(&didaktik.system_regie());
-        }
-    }
+    didaktik_policy::regie_anhaengen(&mut system, optionen.didaktik);
     let zusatz_def = optionen.zusatz_werkzeug.as_ref().map(|z| z.def());
     let mut bitte = Bitte {
         system,

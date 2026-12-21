@@ -190,16 +190,33 @@ impl GeminiLive {
         kontext: &str,
         verlauf: &[Austausch],
     ) -> Result<(LiveSender, LiveEmpfaenger), TutorFehler> {
+        self.verbinde_mit_didaktik(vault, kasten, wahl, kontext, verlauf, None)
+            .await
+    }
+
+    /// Like [`Self::verbinde`], appending `didaktik`'s `# Didaktik-Regie` block at the end of
+    /// `systemInstruction` (outside the `<daten art="ansicht">` view block).
+    pub async fn verbinde_mit_didaktik<K: Werkzeugkasten>(
+        &self,
+        vault: &Vault,
+        kasten: &K,
+        wahl: &[Skill],
+        kontext: &str,
+        verlauf: &[Austausch],
+        didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
+    ) -> Result<(LiveSender, LiveEmpfaenger), TutorFehler> {
         ki::geraet(vault)?;
         ki::pruefe_stimme(vault, ki::ANBIETER_GEMINI_LIVE, 0.0)?;
         let mut nachrichten = gespraech(verlauf, "");
         nachrichten.pop();
         // The same translation as the Gemini brain: one list of tools, one schema.
         let nutzer = skills::gemerkt_fuer_kontext(vault, kontext);
+        let mut system = skills::system_text_schichten(wahl, kontext, &nutzer)
+            + &lern_core::redemenge::abschnitt_jetzt(vault);
+        lern_core::didaktik_policy::regie_anhaengen(&mut system, didaktik);
         let body = bitte_aus(
             &Bitte {
-                system: skills::system_text_schichten(wahl, kontext, &nutzer)
-                    + &lern_core::redemenge::abschnitt_jetzt(vault),
+                system,
                 nachrichten,
                 werkzeuge: kasten.werkzeuge(),
                 wahl: Wahl::Auto,
@@ -743,6 +760,69 @@ mod tests {
         sender.antworte(&mut sammler, &aufrufe).await.unwrap();
         assert_eq!(sammler.0, [r"h \cdot f", r"h \cdot f"]);
         let _ = dienst.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn verbinde_mit_didaktik_appends_regie_outside_ansicht_datenblock() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let wahl = skills::waehle(skills::FREI);
+        let kasten = TutorKasten::neu(v.clone(), &wahl, jetzt()).unwrap();
+        let mut d = lern_core::didaktik_policy::DidaktikState::neu(
+            "Optik",
+            &lern_core::didaktik_policy::LernProfil::default(),
+        );
+        d.schritt(&lern_core::didaktik_policy::ZugEreignis::default());
+
+        let horcher = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adresse = horcher.local_addr().unwrap();
+        let dienst = tokio::spawn(async move {
+            let (leitung, _) = crate::test_timeout("ws accept", horcher.accept())
+                .await
+                .unwrap();
+            let mut ws =
+                crate::test_timeout("ws handshake", tokio_tungstenite::accept_async(leitung))
+                    .await
+                    .unwrap();
+            let setup = json_von(&mut ws).await;
+            ws.send(Message::text(r#"{"setupComplete":{}}"#))
+                .await
+                .unwrap();
+            ws.close(None).await.unwrap();
+            setup
+        });
+
+        let live = GeminiLive::neu(
+            "g-test",
+            GeminiLiveKonfig {
+                basis_url: format!("http://{adresse}"),
+                modell: "live-test".into(),
+                ..Default::default()
+            },
+        );
+        let (_sender, _empfaenger) = live
+            .verbinde_mit_didaktik(&v, &kasten, &wahl, "Offenes Brett: Optik", &[], Some(&d))
+            .await
+            .unwrap();
+        let setup = dienst.await.unwrap();
+        let sys = setup["setup"]["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap();
+        let regie_pos = sys
+            .find(lern_core::didaktik_policy::REGIE_KOPF)
+            .expect("REGIE_KOPF missing in Gemini Live systemInstruction");
+        let daten_ende = sys
+            .rfind("</daten>")
+            .expect("</daten> missing for ansicht block");
+        assert!(
+            regie_pos > daten_ende,
+            "REGIE_KOPF must appear outside <daten art=\"ansicht\">: {sys}"
+        );
+        assert_eq!(
+            sys.matches(lern_core::didaktik_policy::REGIE_KOPF).count(),
+            1
+        );
     }
 
     async fn json_von(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) -> Value {
