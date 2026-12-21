@@ -51,6 +51,12 @@ describe("parseTodoEingabe", () => {
     });
   });
 
+  it("returns empty text with parsed date for date-only 'bis ...' inputs (#2622)", () => {
+    expect(parseTodoEingabe("bis 5. 12.", DO)).toEqual({ text: "", bis: "2026-12-05" });
+    expect(parseTodoEingabe("bis morgen", DO)).toEqual({ text: "", bis: "2026-11-27" });
+    expect(parseTodoEingabe("bis Freitag", DO)).toEqual({ text: "", bis: "2026-11-27" });
+  });
+
   it("formats a to-do date calmly in German", () => {
     expect(todoBisText("2026-11-27")).toBe("Fr, 27. 11.");
   });

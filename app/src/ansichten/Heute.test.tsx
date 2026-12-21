@@ -429,6 +429,11 @@ describe("Home, Reiter Geplant (0.8.20, S2; 4. 12.)", () => {
     const absenden = async () =>
       act(async () => feld.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
 
+    await tippe("bis 12. 1.");
+    await absenden();
+    expect(zustand.angelegt).toEqual([]);
+    expect(fristen.textContent).toContain("was fällig ist");
+
     await tippe("Blatt 10 abgeben");
     await absenden();
     expect(zustand.angelegt).toEqual([]);
@@ -562,7 +567,7 @@ describe("Heute: Check-in und Check-out (0.8.20, S1)", () => {
   const knopf = (text: string) =>
     [...wurzel.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
 
-  it("shows the check-in instead of Home while it is due, and Home after 'Los' (Testpunkte 2, 3)", async () => {
+  it("shows the check-in instead of Home while it is due, and Home after 'Tag starten' (Testpunkte 2, 3)", async () => {
     basisZustand();
     zustand.heute!.checkin_faellig = true;
     await zeige();
@@ -571,7 +576,7 @@ describe("Heute: Check-in und Check-out (0.8.20, S1)", () => {
 
     await act(async () => knopf("Weiter").click());
     await act(async () => knopf("Passt so").click());
-    await act(async () => knopf("Los").click());
+    await act(async () => knopf("Tag starten").click());
     expect(wurzel.querySelector('[data-testid="checkin"]')).toBeNull();
     expect(wurzel.querySelector('[data-testid="schluss-fuer-heute"]')).not.toBeNull();
   });
@@ -593,7 +598,7 @@ describe("Heute: Check-in und Check-out (0.8.20, S1)", () => {
     await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="schluss-fuer-heute"]')!.click());
     await act(async () => knopf("Weiter").click());
     await act(async () => knopf("Weiter").click());
-    await act(async () => knopf("Fertig, bis morgen").click());
+    await act(async () => knopf("Tag abschließen").click());
     expect(wurzel.querySelector('[data-testid="bis-morgen"]')).not.toBeNull();
     expect(wurzel.querySelector('[data-testid="home-tag"]')).toBeNull();
     await act(async () => knopf("Doch noch kurz rein").click());
@@ -627,7 +632,7 @@ describe("Heute: Check-in und Check-out (0.8.20, S1)", () => {
     await act(async () => knopf("Weiter").click());
     await act(async () => knopf("Weiter").click());
     await act(async () => wurzel.querySelector<HTMLButtonElement>('button[aria-label="„Notizen ordnen“ als erledigt abhaken"]')!.click());
-    await act(async () => knopf("Fertig, bis morgen").click());
+    await act(async () => knopf("Tag abschließen").click());
     await act(async () => knopf("Doch noch kurz rein").click());
     expect(zustand.geladen).toBeGreaterThan(geladenNachAbbruch);
     expect(licht("Notizen ordnen").hasAttribute("data-an")).toBe(true);

@@ -316,6 +316,15 @@ export function KartenGrenzenEinstellung() {
   const [neue, setNeue] = useState("");
   const [mcRichtig, setMcRichtig] = useState("");
   const [meldung, setMeldung] = useState<{ text: string; fehler: boolean } | null>(null);
+  const gRef = useRef<KartenGrenzen | null>(null);
+  gRef.current = g;
+  const minutenRef = useRef(minuten);
+  minutenRef.current = minuten;
+  const neueRef = useRef(neue);
+  neueRef.current = neue;
+  const mcRichtigRef = useRef(mcRichtig);
+  mcRichtigRef.current = mcRichtig;
+  const kette = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     let aktiv = true;
@@ -323,9 +332,13 @@ export function KartenGrenzenEinstellung() {
       (w) => {
         if (!aktiv) return;
         setG(w);
+        gRef.current = w;
         setMinuten(String(w.minuten));
+        minutenRef.current = String(w.minuten);
         setNeue(String(w.neue));
+        neueRef.current = String(w.neue);
         setMcRichtig(String(w.mc_richtig));
+        mcRichtigRef.current = String(w.mc_richtig);
       },
       (e) => aktiv && setMeldung({ text: fehlerText(e), fehler: true }),
     );
@@ -334,29 +347,35 @@ export function KartenGrenzenEinstellung() {
     };
   }, []);
 
-  async function speichere() {
-    if (!g) return;
-    // Number("") is 0, and 0 new cards is allowed: an empty field must not save it.
-    const zahl = (s: string) => (s.trim() === "" ? NaN : Number(s));
-    const m = zahl(minuten);
-    const n = zahl(neue);
-    const r = zahl(mcRichtig);
-    if (!Number.isInteger(m) || !Number.isInteger(n) || !Number.isInteger(r) || m < 1 || n < 0 || r < 1) {
-      setMeldung({
-        text: "Bitte ganze Zahlen eintragen: mindestens 1 Minute, neue Karten ab 0, mindestens 1 richtige Antwort.",
-        fehler: true,
-      });
-      return;
-    }
-    if (m === g.minuten && n === g.neue && r === g.mc_richtig) return;
-    try {
-      const neu = { minuten: m, neue: n, mc_richtig: r };
-      await kartenGrenzenSetzen(neu);
-      setG(neu);
-      setMeldung({ text: "Gespeichert.", fehler: false });
-    } catch (err) {
-      setMeldung({ text: fehlerText(err), fehler: true });
-    }
+  function speichere() {
+    const naechste = kette.current.catch(() => {}).then(async () => {
+      const basis = gRef.current;
+      if (!basis) return;
+      // Number("") is 0, and 0 new cards is allowed: an empty field must not save it.
+      const zahl = (s: string) => (s.trim() === "" ? NaN : Number(s));
+      const m = zahl(minutenRef.current);
+      const n = zahl(neueRef.current);
+      const r = zahl(mcRichtigRef.current);
+      if (!Number.isInteger(m) || !Number.isInteger(n) || !Number.isInteger(r) || m < 1 || n < 0 || r < 1) {
+        setMeldung({
+          text: "Bitte ganze Zahlen eintragen: mindestens 1 Minute, neue Karten ab 0, mindestens 1 richtige Antwort.",
+          fehler: true,
+        });
+        return;
+      }
+      if (m === basis.minuten && n === basis.neue && r === basis.mc_richtig) return;
+      try {
+        const neu = { minuten: m, neue: n, mc_richtig: r };
+        await kartenGrenzenSetzen(neu);
+        gRef.current = neu;
+        setG(neu);
+        setMeldung({ text: "Gespeichert.", fehler: false });
+      } catch (err) {
+        setMeldung({ text: fehlerText(err), fehler: true });
+      }
+    });
+    kette.current = naechste;
+    return naechste;
   }
 
   return (
@@ -377,7 +396,10 @@ export function KartenGrenzenEinstellung() {
               autoComplete="off"
               value={minuten}
               disabled={!g}
-              onChange={(e) => setMinuten(e.target.value)}
+              onChange={(e) => {
+                setMinuten(e.target.value);
+                minutenRef.current = e.target.value;
+              }}
               onBlur={() => void speichere()}
             />
           </span>
@@ -399,7 +421,10 @@ export function KartenGrenzenEinstellung() {
               autoComplete="off"
               value={neue}
               disabled={!g}
-              onChange={(e) => setNeue(e.target.value)}
+              onChange={(e) => {
+                setNeue(e.target.value);
+                neueRef.current = e.target.value;
+              }}
               onBlur={() => void speichere()}
             />
           </span>
@@ -421,7 +446,10 @@ export function KartenGrenzenEinstellung() {
               autoComplete="off"
               value={mcRichtig}
               disabled={!g}
-              onChange={(e) => setMcRichtig(e.target.value)}
+              onChange={(e) => {
+                setMcRichtig(e.target.value);
+                mcRichtigRef.current = e.target.value;
+              }}
               onBlur={() => void speichere()}
             />
           </span>

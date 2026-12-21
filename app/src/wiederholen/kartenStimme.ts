@@ -154,8 +154,8 @@ export function neueKartenStimme(
           if (note !== null || ende) break;
           await ohr.sprich("Das habe ich nicht verstanden. Nochmal, schwer, gut oder leicht?").catch(() => {});
         }
-        if (!gilt() || note === null || ende) break;
-        await api.bewerten(sitzung as string, k.id, note);
+        if (!gilt() || note === null || ende || sitzung === null) break;
+        await api.bewerten(sitzung, k.id, note);
         gemacht++;
         setze({ gemacht });
       }

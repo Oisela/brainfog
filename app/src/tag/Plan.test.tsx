@@ -243,6 +243,31 @@ describe("Seite Plan (0.8.20, S3)", () => {
     expect(wurzel.querySelector(".plan-leiste button[aria-label*='iktat'], .plan-leiste .diktat-knopf")).not.toBeNull();
   });
 
+  it("removes both the failed user and tutor bubbles on send error so retry does not duplicate messages (#2622)", async () => {
+    const { api } = fakePlanApi([daten(), daten()]);
+    const frage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Netzwerkfehler"))
+      .mockResolvedValueOnce({ text: "Klappt jetzt.", abgelehnt: false, kosten_usd: 0, warnungen: [], karten: [], vorhaben: [] });
+    await zeige(api, { frage });
+    await klick(knopf("Mit dem Tutor ändern"));
+    const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="plan-tutor-eingabe"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(feld, "Bitte Woche schieben");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await klick(knopf("Senden"));
+    expect(wurzel.querySelector('[role="alert"]')?.textContent).toContain("Netzwerkfehler");
+    expect(feld.value).toBe("Bitte Woche schieben");
+    expect(wurzel.querySelectorAll(".plan-blase")).toHaveLength(0);
+
+    await klick(knopf("Senden"));
+    expect(wurzel.querySelectorAll(".plan-blase-ich")).toHaveLength(1);
+    expect(wurzel.querySelectorAll(".plan-blase-er")).toHaveLength(1);
+    expect(wurzel.textContent).toContain("Klappt jetzt.");
+  });
+
   it("offers the rest of the week as a proposal, never drops it by itself (Testpunkt 14)", async () => {
     const rest = {
       woche: "2026-12-14",
