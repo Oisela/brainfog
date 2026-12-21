@@ -1439,7 +1439,14 @@ pub fn abgeben(
     let e = einstufung::fragen(vault, thema, jetzt)?;
     let mut zeilen = Vec::new();
     let mut fragen = Vec::new();
+    let mut gesehen = BTreeSet::new();
     for a in antworten {
+        if !gesehen.insert(a.frage.as_str()) {
+            return Err(Error::Rejected(format!(
+                "Die Frage „{}“ wurde doppelt abgegeben.",
+                a.frage
+            )));
+        }
         let f = e.fragen.iter().find(|f| f.id == a.frage).ok_or_else(|| {
             Error::Rejected(format!(
                 "Die Frage „{}“ gehört nicht zu diesem Thema.",
@@ -1524,7 +1531,14 @@ pub fn abgeben_fragen(
     let mut zeilen = Vec::new();
     let mut fragen = Vec::new();
     let mut knoten_stand: BTreeMap<Id, bool> = BTreeMap::new();
+    let mut gesehen = BTreeSet::new();
     for a in antworten {
+        if !gesehen.insert(a.frage.as_str()) {
+            return Err(Error::Rejected(format!(
+                "Die Frage „{}“ wurde doppelt abgegeben.",
+                a.frage
+            )));
+        }
         let f = vorlagen
             .iter()
             .find(|f| f.id == a.frage)

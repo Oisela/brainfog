@@ -65,7 +65,7 @@ pub fn grosse_formeln(text: &str) -> Vec<String> {
 
 /// A formula as compared: without spaces, braces, `$` and the tutor's term marks.
 fn vergleichbar(f: &str) -> String {
-    f.replace("\\htmlClass", "")
+    super::abschluss::ohne_marken(f)
         .chars()
         .filter(|c| !c.is_whitespace() && !"{}$".contains(*c))
         .collect()
@@ -119,9 +119,7 @@ pub fn auflegen(
     text: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<usize> {
-    let st = super::lesen(vault, brett)?;
-    let fehlt = fehlende(&st, text);
-    lege(vault, brett, &st, &fehlt, jetzt)
+    lege_aus(vault, brett, |st| fehlende(st, text), jetzt)
 }
 
 /// [`auflegen`] for what the tutor's voice said in Live (FW1, Folgestück): the transcript has no
@@ -134,51 +132,66 @@ pub fn auflegen_gesprochen(
     worte: &str,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<usize> {
-    let st = super::lesen(vault, brett)?;
-    let da: Vec<Vec<String>> = auf_dem_brett(&st).iter().map(|f| bausteine(f)).collect();
-    let fehlt: Vec<String> = gesprochene_formeln(worte)
-        .into_iter()
-        .filter(|f| {
-            let b = bausteine(&vergleichbar(f));
-            !da.iter().any(|d| enthaelt(d, &b))
-        })
-        .collect();
-    lege(vault, brett, &st, &fehlt, jetzt)
+    lege_aus(
+        vault,
+        brett,
+        |st| {
+            let da: Vec<Vec<String>> = auf_dem_brett(st).iter().map(|f| bausteine(f)).collect();
+            gesprochene_formeln(worte)
+                .into_iter()
+                .filter(|f| {
+                    let b = bausteine(&vergleichbar(f));
+                    !da.iter().any(|d| enthaelt(d, &b))
+                })
+                .collect()
+        },
+        jetzt,
+    )
 }
 
-fn lege(
+fn lege_aus(
     vault: &Vault,
     brett: &str,
-    st: &BrettStand,
-    formeln: &[String],
+    waehle: impl FnOnce(&BrettStand) -> Vec<String>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<usize> {
-    if formeln.is_empty() {
-        return Ok(0);
-    }
-    let mut liegt = platz::liegt(st, &super::gezeigt(vault, brett, jetzt));
-    // KW2: not where a lesson keeps room for a step to come.
-    liegt.extend(super::plan::freigehalten(vault, brett)?);
-    let mut els: Vec<Value> = formeln
-        .iter()
-        .map(|f| json!({"art": "formel", "id": Id::new().to_string(), "formel": format!("${f}$"), "x": 0, "y": 0}))
-        .collect();
-    platz::lege(
-        liegt,
-        els.iter_mut().filter_map(Value::as_object_mut).collect(),
-    )
-    .map_err(abgelehnt)?;
-    let ereignisse = els
-        .into_iter()
-        .map(
-            |el| match json!({"art": "brett_lege", "element": el, "wer": "tutor"}) {
-                Value::Object(e) => e,
-                _ => unreachable!(),
-            },
-        )
-        .collect();
-    super::anhaengen_alle(vault, brett, ereignisse, jetzt)?;
-    Ok(formeln.len())
+    let mut gelegt = 0;
+    // Read, deduplicate, place and append under the board's lock so concurrent writers cannot lay
+    // the same formula twice or pick overlapping coordinates.
+    super::anhaengen_mit_stand(
+        vault,
+        brett,
+        |st| {
+            let formeln = waehle(st);
+            if formeln.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut liegt = platz::liegt(st, &super::gezeigt(vault, brett, jetzt));
+            // KW2: not where a lesson keeps room for a step to come.
+            liegt.extend(super::plan::freigehalten(vault, brett)?);
+            let mut els: Vec<Value> = formeln
+                .iter()
+                .map(|f| json!({"art": "formel", "id": Id::new().to_string(), "formel": format!("${f}$"), "x": 0, "y": 0}))
+                .collect();
+            platz::lege(
+                liegt,
+                els.iter_mut().filter_map(Value::as_object_mut).collect(),
+            )
+            .map_err(abgelehnt)?;
+            gelegt = formeln.len();
+            Ok(els
+                .into_iter()
+                .map(
+                    |el| match json!({"art": "brett_lege", "element": el, "wer": "tutor"}) {
+                        Value::Object(e) => e,
+                        _ => unreachable!(),
+                    },
+                )
+                .collect())
+        },
+        jetzt,
+    )?;
+    Ok(gelegt)
 }
 
 /// The letters, Greek commands and numbers of a formula as compared, sorted.
@@ -536,5 +549,67 @@ mod tests {
             0
         );
         assert_eq!(super::super::lesen(&v, &id).unwrap().elemente.len(), 1);
+    }
+
+    #[test]
+    fn vergleichbar_strips_html_class_names_and_auflegen_uses_board_lock() {
+        assert_eq!(
+            vergleichbar(r"\htmlClass{t-force}{E} = \frac{\htmlClass{t-q}{Q}}{4\pi r^2}"),
+            vergleichbar(r"E = \frac{Q}{4\pi r^2}")
+        );
+        assert_eq!(
+            vergleichbar(r"\htmlClass{t-a}{\htmlClass{t-b}{c}} + d"),
+            vergleichbar(r"c + d")
+        );
+        assert_eq!(
+            vergleichbar(r"\htmlClass{t-f}{f = \left\{ x \right.}"),
+            vergleichbar(r"f = \left\{ x \right.")
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let id = super::super::anlegen(&v, "Frei", None, None, None)
+            .unwrap()
+            .id;
+        let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-05T15:00:00+01:00").unwrap();
+        let marked = r"$\htmlClass{t-e}{E} = \frac{\htmlClass{t-q}{Q}}{4\pi r^2}$";
+        let el = match json!({
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {"art": "zeile", "id": Id::new().to_string(), "rechnung": "r-1", "formel": marked, "warum": "Ansatz", "x": 0, "y": 0}
+        }) {
+            Value::Object(e) => e,
+            _ => unreachable!(),
+        };
+        super::super::anhaengen(&v, &id, el, jetzt).unwrap();
+        assert_eq!(
+            auflegen(&v, &id, r"Mit $E = \frac{Q}{4\pi r^2}$ folgt das.", jetzt).unwrap(),
+            0
+        );
+        assert_eq!(super::super::lesen(&v, &id).unwrap().elemente.len(), 1);
+
+        // Hold the board lock while another thread runs `auflegen`, append the formula meanwhile,
+        // and verify `auflegen` sees the new tile once unlocked instead of duplicating it.
+        let (ordner, _) = super::super::finde(&v, &id).unwrap();
+        let sperre = super::super::sperre(&v, id.parse().unwrap()).unwrap();
+        let v_bg = Vault::open(dir.path()).unwrap();
+        let id_bg = id.clone();
+        let handle = std::thread::spawn(move || {
+            auflegen(&v_bg, &id_bg, r"Neu: $F = \frac{m \cdot a}{2}$", jetzt)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let concurrent = match json!({
+            "art": "brett_lege",
+            "wer": "tutor",
+            "element": {"art": "formel", "id": Id::new().to_string(), "formel": r"$F = \frac{m \cdot a}{2}$", "x": 40, "y": 0}
+        }) {
+            Value::Object(e) => e,
+            _ => unreachable!(),
+        };
+        crate::log::append_many(&ordner, "pc", vec![concurrent]).unwrap();
+        drop(sperre);
+        assert_eq!(handle.join().unwrap().unwrap(), 0);
+        assert_eq!(super::super::lesen(&v, &id).unwrap().elemente.len(), 2);
     }
 }

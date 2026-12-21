@@ -400,12 +400,17 @@ pub fn in_felder(
         }
         let Some(feld) = feld else { continue };
         let wo = format!("elemente[{n}].feld");
-        let f = feld
+        let f = match feld
             .as_str()
-            .and_then(|s| s.trim().chars().next())
-            .map(|c| c.to_ascii_uppercase())
-            .filter(|c| ('A'..='D').contains(c))
-            .ok_or(format!("`{wo}`: A, B, C oder D."))?;
+            .map(|s| s.trim().to_ascii_uppercase())
+            .as_deref()
+        {
+            Some("A") => 'A',
+            Some("B") => 'B',
+            Some("C") => 'C',
+            Some("D") => 'D',
+            _ => return Err(format!("`{wo}`: A, B, C oder D.")),
+        };
         if ["neben", "unter", "an"]
             .iter()
             .any(|k| el.get(*k).is_some_and(|v| !v.is_null()))
@@ -941,5 +946,22 @@ mod tests {
         let (a2, t56) = (platz(&liegt2, "n0"), platz(&liegt2, "n4"));
         assert_eq!(t56[0], a2[0], "very wide text in Feld A: {t56:?} in {a2:?}");
         assert!(t56[1] >= a2[1] + TITEL, "{t56:?} in {a2:?}");
+    }
+
+    #[test]
+    fn in_felder_requires_exact_letter_a_to_d() {
+        let (liegt, brett) = lege(&[], vec![], 0, vier_felder()).unwrap();
+        for bad in ["Apfel", "AB", "B1", "Feld A", "", "   ", "E"] {
+            let e = json!({"art": "text", "text": "x", "feld": bad});
+            let f = lege(&brett, liegt.clone(), 4, vec![e]).unwrap_err();
+            assert!(f.contains("A, B, C oder D"), "{bad:?}: {f}");
+        }
+        let ok = vec![
+            json!({"art": "text", "text": "a", "feld": " a "}),
+            json!({"art": "text", "text": "b", "feld": "b"}),
+            json!({"art": "text", "text": "c", "feld": " C"}),
+            json!({"art": "text", "text": "d", "feld": "d "}),
+        ];
+        assert!(lege(&brett, liegt, 4, ok).is_ok());
     }
 }

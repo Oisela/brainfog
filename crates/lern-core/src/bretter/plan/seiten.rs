@@ -555,6 +555,17 @@ fn im_bereich<'a>(
             (nr(b.von), b.bis.map_or(alle, nr), false)
         }
     };
+    if von > alle {
+        let meldung = if alle == 0 {
+            "keine Seite mit Text, er sucht selbst".to_string()
+        } else {
+            format!("PDF-Seite {von} liegt hinter dem Ende ({alle} Seiten), er sucht selbst")
+        };
+        return Wahl {
+            seiten: Vec::new(),
+            meldung,
+        };
+    }
     let (von, bis) = (von.min(bis), von.max(bis));
     let im: Vec<&SeitenText> = seiten
         .iter()
@@ -758,5 +769,29 @@ mod tests {
         let w = waehle(&seiten, &[], "Drehimpuls", 100_000);
         assert_eq!(w.seiten.len(), 1);
         assert_eq!(w.meldung, "Seite 2 gelesen");
+    }
+
+    #[test]
+    fn range_starting_past_pdf_end_is_not_inverted() {
+        let seiten: Vec<_> = (1..=10).map(|p| s(p, "Text ohne Zahl")).collect();
+        let w = waehle(&seiten, &[], "ab Seite 50", 100_000);
+        assert!(w.seiten.is_empty(), "{:?}", w.meldung);
+        assert!(
+            w.meldung.contains("50") && w.meldung.contains("10"),
+            "{}",
+            w.meldung
+        );
+
+        let w = waehle(&seiten, &[], "Seite 50 bis 10", 100_000);
+        assert!(w.seiten.is_empty(), "{:?}", w.meldung);
+
+        let w = waehle(&[], &[], "ab Seite 1", 100_000);
+        assert!(w.seiten.is_empty());
+        assert_eq!(w.meldung, "keine Seite mit Text, er sucht selbst");
+
+        let lang: Vec<_> = (1..=30).map(|p| s(p, "Text ohne Zahl")).collect();
+        let w = waehle(&lang, &[], "Seite 20 bis 10", 100_000);
+        let nr: Vec<u32> = w.seiten.iter().map(|s| s.seite).collect();
+        assert_eq!(nr, (10..=20).collect::<Vec<_>>());
     }
 }

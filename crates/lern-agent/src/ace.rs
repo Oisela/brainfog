@@ -113,8 +113,12 @@ pub fn kontrast(sitzungen: &[Sitzungsbilanz]) -> (Vec<&Sitzungsbilanz>, Vec<&Sit
 }
 
 /// The prompt for the reviewer: both sides with their effect, and the answer format.
-pub fn kontrast_paket(sitzungen: &[Sitzungsbilanz]) -> String {
+/// Returns `None` when fewer than two sessions have a delayed measurement.
+pub fn kontrast_paket(sitzungen: &[Sitzungsbilanz]) -> Option<String> {
     let (beste, schlechte) = kontrast(sitzungen);
+    if beste.is_empty() || schlechte.is_empty() {
+        return None;
+    }
     let zeile = |s: &&Sitzungsbilanz| {
         let w = berechne_wirkung(&s.signal).unwrap_or_default();
         format!("- `{}` (Wirkung {:.0} %): {}\n", s.id, w * 100.0, s.kurz)
@@ -128,7 +132,7 @@ pub fn kontrast_paket(sitzungen: &[Sitzungsbilanz]) -> String {
     t.push_str(
         "\nAntworte nur mit einem JSON-Array. Jedes Element: {\"id\", \"geltungsbereich\" (eng: ein Fach, ein Modus oder eine Vorlage; nie alle), \"regel\" (ein Satz), \"hilfreich\", \"schaedlich\" (Zahlen), \"beleg_sitzungen\" (IDs von oben), \"aktion\": \"neu\" | \"verstaerken\" | \"ausmustern\"}. Die Grundregeln (eigener Versuch zuerst, Lösung erst danach) sind fest; ändere sie nie.\n",
     );
-    t
+    Some(t)
 }
 
 /// The deltas of a reviewer's answer: the JSON array in it, inside the first code fence if
@@ -332,7 +336,7 @@ mod tests {
         let ids = |v: &[&Sitzungsbilanz]| v.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&beste), ["s5", "s1", "s3"]);
         assert_eq!(ids(&schlechte), ["s4", "s2", "s6"]);
-        let t = kontrast_paket(&liste);
+        let t = kontrast_paket(&liste).unwrap();
         let (b, g) = (
             t.find("## Beste").unwrap(),
             t.find("## Gescheiterte").unwrap(),
@@ -342,9 +346,13 @@ mod tests {
         // Unmeasured sessions and the middle stay out.
         assert!(!t.contains("`s7`") && !t.contains("`s8`"));
         assert!(t.contains("\"aktion\": \"neu\" | \"verstaerken\" | \"ausmustern\""));
-        // Two sessions: one per side; one session: none.
+        // Two sessions: one per side; zero, one or only unmeasured sessions: None.
         assert_eq!(kontrast(&liste[..2]).0.len(), 1);
+        assert!(kontrast_paket(&liste[..2]).is_some());
         assert!(kontrast(&liste[..1]).0.is_empty());
+        assert_eq!(kontrast_paket(&[]), None);
+        assert_eq!(kontrast_paket(&liste[..1]), None);
+        assert_eq!(kontrast_paket(&liste[7..]), None);
     }
 
     #[test]

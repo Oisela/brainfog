@@ -2287,6 +2287,34 @@ fn anhaengen_aus(
     mache: impl FnOnce(&Zustand) -> Result<Vec<Event>>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<(Vec<PathBuf>, BrettStand)> {
+    anhaengen_kern(vault, brett, |_, z, _| mache(z), jetzt)
+}
+
+/// Like [`anhaengen_aus`], handing `mache` a [`BrettStand`] computed under the board's lock.
+/// Returning an empty event list writes nothing.
+pub(super) fn anhaengen_mit_stand(
+    vault: &Vault,
+    brett: &str,
+    mache: impl FnOnce(&BrettStand) -> Result<Vec<Event>>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<(Vec<PathBuf>, BrettStand)> {
+    anhaengen_kern(
+        vault,
+        brett,
+        |kopf, z, gemeldet| {
+            let st = stand_aus(kopf, z.clone(), gemeldet.to_vec());
+            mache(&st)
+        },
+        jetzt,
+    )
+}
+
+fn anhaengen_kern(
+    vault: &Vault,
+    brett: &str,
+    mache: impl FnOnce(&BrettKopf, &Zustand, &[Gemeldet]) -> Result<Vec<Event>>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<(Vec<PathBuf>, BrettStand)> {
     let geraet = vault.device()?.ok_or(Error::NoDevice)?;
     let (ordner, kopf) = finde(vault, brett)?;
     // Read, check and append under the board's lock: the app and the tutor are two processes.
@@ -2296,7 +2324,10 @@ fn anhaengen_aus(
         return Err(abgelehnt(format!("Kein Brett mit der ID „{brett}“.")));
     }
     let (mut zustand, gemeldet) = rechnen(&log_zeilen(&ordner)?);
-    let mut ereignisse = mache(&zustand)?;
+    let mut ereignisse = mache(&kopf, &zustand, &gemeldet)?;
+    if ereignisse.is_empty() {
+        return Ok((Vec::new(), stand_aus(&kopf, zustand, gemeldet)));
+    }
     // A free board grows in one tile (WB2); kept only if the folded events pass the same checks.
     if let Some(neu) = fortschreiben::zusammenfassen(&kopf, &zustand, &ereignisse) {
         let (mut probe, _) = rechnen(&log_zeilen(&ordner)?);

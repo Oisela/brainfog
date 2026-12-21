@@ -57,7 +57,10 @@ pub(crate) fn abkuerzung(satz: &str) -> bool {
         "usw", "vgl", "etc",
     ];
     let kurz = |w: &str| KURZ.contains(&w.trim_end_matches('.').to_lowercase().as_str());
-    let mut woerter = satz[..satz.len() - 1].rsplit(char::is_whitespace);
+    let Some(ohne_punkt) = satz.strip_suffix('.') else {
+        return false;
+    };
+    let mut woerter = ohne_punkt.rsplit(char::is_whitespace);
     let wort = woerter.next().unwrap_or_default();
     (wort.chars().count() == 1 && wort.chars().all(char::is_alphabetic))
         || kurz(wort)
@@ -808,5 +811,18 @@ mod tests {
             .collect::<Vec<_>>()
             .join("+");
         assert_eq!(formel_in_worten(&lang), None);
+    }
+
+    #[test]
+    fn abkuerzung_handles_empty_utf8_and_missing_dot_without_panic() {
+        assert!(!abkuerzung(""));
+        assert!(!abkuerzung("é"));
+        assert!(!abkuerzung("bzw"));
+        assert!(!abkuerzung("."));
+        assert!(!abkuerzung("Hallo."));
+        assert!(abkuerzung("bzw."));
+        assert!(abkuerzung("z. B."));
+        assert!(abkuerzung("Abb. 3."));
+        assert!(abkuerzung("ä."));
     }
 }
