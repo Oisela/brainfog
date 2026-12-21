@@ -488,4 +488,30 @@ describe("BrettAbspielen", () => {
       vi.useRealTimers();
     }
   });
+
+  it("does not intercept Space, Enter or Arrow keys inside the chat input (.hans-unten) even when submit is disabled (#2613)", async () => {
+    await zeige(BEISPIEL);
+    const leiste = document.createElement("div");
+    leiste.className = "hans-unten";
+    leiste.innerHTML = `<form><textarea></textarea><input type="text" /><div contenteditable="true"><span></span></div><button type="submit" disabled>Senden</button></form>`;
+    document.body.appendChild(leiste);
+    try {
+      const ziele = [
+        leiste.querySelector("textarea")!,
+        leiste.querySelector("input")!,
+        leiste.querySelector("[contenteditable]")!,
+        leiste.querySelector("[contenteditable] span")!,
+      ];
+      for (const ziel of ziele) {
+        for (const key of [" ", "Enter", "ArrowLeft", "ArrowRight"]) {
+          const ev = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+          await act(async () => void ziel.dispatchEvent(ev));
+          expect(ev.defaultPrevented, `${ziel.tagName} key=${JSON.stringify(key)}`).toBe(false);
+        }
+      }
+      expect(box.textContent).toContain("Schritt 1 von 4");
+    } finally {
+      leiste.remove();
+    }
+  });
 });

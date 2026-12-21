@@ -38,6 +38,9 @@ const GLAETTUNG_MS: f32 = 300.0;
 const WORTPROBE_NACH_MS: usize = 128;
 const WORTPROBE_ABSTAND_MS: usize = 500;
 const WORTPROBE_AUDIO_MS: usize = 1500;
+/// Short acoustic reverb window after the tutor stops speaking during which residual echo
+/// is still filtered against `tutor_echo`.
+const ECHO_NACHHALL_MS: u64 = 300;
 
 /// How long a pause ends his turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -386,6 +389,8 @@ pub struct Ohr {
     glatt: f32,
     /// Spoken tutor words heard during the current turn, so echo never interrupts him.
     tutor_echo: String,
+    /// Audio time elapsed since `tutor_spricht` was last `true`, in ms.
+    tutor_stille_ms: u64,
     /// Optional Stage 2 Smart-Turn classifier evaluated once per silence pause.
     turn_pruefer: Option<TurnPruefer>,
     /// Whether `turn_pruefer` already evaluated the current silence gap.
@@ -403,6 +408,7 @@ impl Ohr {
             naechste_probe: 0,
             glatt: 0.0,
             tutor_echo: String::new(),
+            tutor_stille_ms: 0,
             turn_pruefer: None,
             turn_geprueft: false,
         }
@@ -425,6 +431,7 @@ impl Ohr {
         if text.is_empty() {
             return;
         }
+        self.tutor_stille_ms = 0;
         if self.tutor_echo.is_empty() {
             self.tutor_echo.push_str(text);
         } else if !self.tutor_echo.contains(text) {
@@ -511,8 +518,14 @@ impl Ohr {
             self.bestaetigt = false;
             self.rede.clear();
             self.tutor_echo.clear();
+            self.tutor_stille_ms = 0;
             self.turn_geprueft = false;
             return OhrSchritt::Still;
+        }
+        if tutor_spricht {
+            self.tutor_stille_ms = 0;
+        } else {
+            self.tutor_stille_ms = self.tutor_stille_ms.saturating_add(RAHMEN_MS);
         }
         let (ab, min_ms) = self.zuhoerer.regeln.unterbrechen.schwelle();
         let p = pegel(rahmen);
@@ -520,6 +533,10 @@ impl Ohr {
         let spricht = (self.erkennung)(rahmen) && (!tutor_spricht || self.glatt.sqrt() >= ab);
         if spricht {
             self.turn_geprueft = false;
+            if !tutor_spricht && self.tutor_stille_ms >= ECHO_NACHHALL_MS {
+                // Speech after the tutor stopped and past the short reverb tail is the user, not echo.
+                self.tutor_echo.clear();
+            }
         }
         self.zuhoerer.min_ms = MIN_REDE_MS;
         if tutor_spricht {
@@ -562,7 +579,7 @@ impl Ohr {
         if !self.zuhoerer.redet() {
             self.kuerze_vorlauf();
             self.turn_geprueft = false;
-            if !tutor_spricht {
+            if !tutor_spricht && self.tutor_stille_ms >= ECHO_NACHHALL_MS {
                 self.tutor_echo.clear();
             }
         }
@@ -1363,5 +1380,63 @@ mod tests {
             })
         );
         assert!(!ohr.redet());
+    }
+
+    #[test]
+    fn short_user_answers_after_tutor_finishes_are_not_swallowed_as_echo() {
+        let tutor_text = "Ist die Energie erhalten? Sag Ja oder Nein, oder F = m a.";
+        for antwort in ["Ja", "Nein", "F = m a", "Energie"] {
+            let mut ohr = Ohr::neu(regeln(), pegel_erkennung());
+            // Echo opens a turn while the tutor is still speaking.
+            let m = ohr
+                .hoere_mit_echo(&laut(400), true, tutor_text, &mut Transkript(antwort))
+                .unwrap();
+            assert!(
+                m.is_empty(),
+                "{antwort}: echo while tutor speaks must not interrupt: {m:?}"
+            );
+            assert!(ohr.redet());
+
+            // Tutor finishes speaking; after the short reverb window the user answers.
+            let mut meldungen = Vec::new();
+            meldungen.extend(
+                ohr.hoere_mit_echo(&[0.0; 16 * 400], false, "", &mut Transkript(antwort))
+                    .unwrap(),
+            );
+            meldungen.extend(
+                ohr.hoere_mit_echo(&laut(400), false, "", &mut Transkript(antwort))
+                    .unwrap(),
+            );
+            meldungen.extend(
+                ohr.hoere_mit_echo(&[0.0; 16 * 1100], false, "", &mut Transkript(antwort))
+                    .unwrap(),
+            );
+            assert!(
+                meldungen.contains(&Meldung::Gehoert {
+                    text: antwort.into()
+                }),
+                "{antwort}: short answer after tutor stopped must not be swallowed: {meldungen:?}"
+            );
+        }
+
+        // Residual echo solely within the short reverb tail after tutor stops stays filtered.
+        let mut ohr = Ohr::neu(regeln(), pegel_erkennung());
+        let mut meldungen = Vec::new();
+        meldungen.extend(
+            ohr.hoere_mit_echo(&laut(400), true, tutor_text, &mut Transkript("Energie"))
+                .unwrap(),
+        );
+        meldungen.extend(
+            ohr.hoere_mit_echo(&laut(200), false, "", &mut Transkript("Energie"))
+                .unwrap(),
+        );
+        meldungen.extend(
+            ohr.hoere_mit_echo(&[0.0; 16 * 1100], false, "", &mut Transkript("Energie"))
+                .unwrap(),
+        );
+        assert!(
+            meldungen.is_empty(),
+            "echo within reverb tail must stay filtered: {meldungen:?}"
+        );
     }
 }

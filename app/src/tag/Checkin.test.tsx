@@ -93,4 +93,13 @@ describe("Check-in (0.8.20, S1)", () => {
     expect(wurzel.querySelector('[role="alert"]')!.textContent).toContain("Vault nicht beschreibbar");
     expect(fertig).toBe(0);
   });
+
+  it("shows open weekly subjects honestly without a placebo plan-accept button (#2613)", async () => {
+    const { api } = fakeApi();
+    await zeige(api);
+    expect(wurzel.textContent).toContain("T3");
+    expect(wurzel.textContent).toContain("1½ Tage offen");
+    expect(knopf("Macht Sinn, übernehmen")).toBeUndefined();
+    expect(wurzel.textContent).not.toContain("Neuer Plan übernommen");
+  });
 });

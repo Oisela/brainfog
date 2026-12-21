@@ -173,11 +173,6 @@
   flex-direction: column;
   gap: var(--s2);
   border-left: 3px solid var(--due);
-  transition: border-color 240ms, background 240ms;
-}
-.tag-plancheck.bestaetigt {
-  border-left-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 45%, var(--sheet));
 }
 .tag-plancheck-kopf {
   display: flex;
@@ -190,10 +185,6 @@
   border-radius: 50%;
   background: var(--due);
   flex: none;
-  transition: background 240ms;
-}
-.tag-plancheck.bestaetigt .tag-status-punkt {
-  background: var(--accent);
 }
 .tag-schieben-liste {
   list-style: none;
@@ -213,9 +204,6 @@
 .tag-pfeil {
   color: var(--accent);
   font-weight: 700;
-}
-.tag-plancheck-aktion {
-  padding-top: var(--s1);
 }
 
 /* Soft cards for week, deadlines and day summary. */
