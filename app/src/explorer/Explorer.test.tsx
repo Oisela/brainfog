@@ -569,8 +569,18 @@ describe("Explorer", () => {
     // 4. 12.: the sync line only shows up on an error.
     expect(wurzel.querySelector("[data-testid=abgleich-zeile]")).toBeNull();
     const neu = wurzel.querySelector("[aria-label='Neue Dateien']")!;
-    expect(neu.textContent).toContain("Blatt 5.pdf");
-    expect(neu.textContent).toContain("in 00_Inbox → T3, Übung");
+    const spalten = neu.querySelector(".explorer-neu-spalten")!;
+    expect(spalten.textContent).toContain("Datei");
+    expect(spalten.textContent).toContain("Fach / Cortex");
+    expect(spalten.textContent).toContain("Typ");
+    const ordner = neu.querySelector(".explorer-neu-ordner")!;
+    expect(ordner.textContent).toContain("00_Inbox (1)");
+    const zeile = neu.querySelector(".explorer-vorschlag")!;
+    expect(zeile.querySelector(".explorer-vorschlag-name")?.textContent).toBe("Blatt 5.pdf");
+    expect(zeile.querySelector(".explorer-vorschlag-pfeil")?.textContent).toBe("→");
+    expect(zeile.querySelector(".explorer-vorschlag-fach")?.textContent).toBe("T3");
+    expect(zeile.querySelector(".explorer-vorschlag-typ")?.textContent).toBe("Übung");
+    expect(zeile.textContent).not.toContain("in 00_Inbox");
 
     await klick(knopf("Zustimmen"));
     expect(a.uebernehmen).toHaveBeenCalledWith("a", "id-00_Inbox/Blatt 5.pdf", "uebungsblatt", "T3");
@@ -579,6 +589,19 @@ describe("Explorer", () => {
     await klick(knopf("00_Inbox"));
     expect(knopf("Blatt 5.pdf").textContent).toBe("Blatt 5.pdf");
     expect(knopf("Blatt 5.pdf").querySelector("[data-art=uebungsblatt]")?.getAttribute("aria-label")).toBe("Übung");
+  });
+
+  it("marks unassigned proposals clearly as kein Cortex in the sync overview (#2618)", async () => {
+    const a = api();
+    a.vorschlaege.mockResolvedValue([
+      { vault: "a", kennung: "id-00_Inbox/frei.pdf", pfad: "00_Inbox/frei.pdf", art: "skript", cortex: null },
+    ]);
+    await render(a);
+    await klick(knopf("Neu (1)"));
+    const fach = wurzel.querySelector(".explorer-vorschlag-fach")!;
+    expect(fach.textContent).toBe("kein Cortex");
+    expect(fach.classList.contains("explorer-vorschlag-fach-leer")).toBe(true);
+    expect(wurzel.querySelector(".explorer-vorschlag-typ")?.textContent).toBe("Skript");
   });
 
   it("agrees to all proposals of one folder, or to all, and the dot goes", async () => {

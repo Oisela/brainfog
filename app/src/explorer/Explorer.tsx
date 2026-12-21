@@ -1007,19 +1007,21 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
 
   function vorschlagZeile(p: Vorschlag) {
     const name = nameVon(p.pfad);
-    const wo = woVon(p);
     const a = aenderung?.kennung === p.kennung ? aenderung : null;
     const cortexe = [...new Set([...(baeume[p.vault]?.cortex ?? []), ...(p.cortex ? [p.cortex] : [])])];
     return (
       <li key={p.kennung} className="explorer-vorschlag">
-        <span className="explorer-vorschlag-name">{name}</span>
-        <span className="gedaempft explorer-vorschlag-wo">
-          in {wo} → {p.cortex ?? t("kein Cortex", "no Cortex")}, {ARTEN[p.art] ?? p.art}
+        <span className="explorer-vorschlag-datei">
+          <ArtZeichen art={p.art} />
+          <span className="explorer-vorschlag-name">{name}</span>
+        </span>
+        <span className="explorer-vorschlag-pfeil" aria-hidden="true">
+          →
         </span>
         {a ? (
-          <span className="explorer-vorschlag-knoepfe">
-            {artAuswahl(name, a.art, (art) => setAenderung({ ...a, art }))}
+          <>
             <select
+              className="explorer-vorschlag-eingabe"
               aria-label={t(`Cortex von ${name}`, `Cortex of ${name}`)}
               value={a.cortex ?? ""}
               onChange={(e) => setAenderung({ ...a, cortex: e.target.value || null })}
@@ -1031,14 +1033,31 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                 </option>
               ))}
             </select>
-            <button onClick={() => uebernimm(p, a.art, a.cortex)}>{t("Speichern", "Save")}</button>
-            <button onClick={() => setAenderung(null)}>{t("Abbrechen", "Cancel")}</button>
-          </span>
+            <span className="explorer-vorschlag-eingabe-typ">
+              {artAuswahl(name, a.art, (art) => setAenderung({ ...a, art }))}
+            </span>
+            <span className="explorer-vorschlag-knoepfe">
+              <button onClick={() => uebernimm(p, a.art, a.cortex)}>{t("Speichern", "Save")}</button>
+              <button onClick={() => setAenderung(null)}>{t("Abbrechen", "Cancel")}</button>
+            </span>
+          </>
         ) : (
-          <span className="explorer-vorschlag-knoepfe">
-            <button onClick={() => uebernimm(p, p.art, p.cortex)}>{t("Zustimmen", "Approve")}</button>
-            <button onClick={() => setAenderung({ kennung: p.kennung, art: p.art, cortex: p.cortex })}>{t("Ändern", "Edit")}</button>
-          </span>
+          <>
+            <span
+              className={
+                p.cortex
+                  ? "chip explorer-vorschlag-fach"
+                  : "chip explorer-vorschlag-fach explorer-vorschlag-fach-leer"
+              }
+            >
+              {p.cortex ?? t("kein Cortex", "no Cortex")}
+            </span>
+            <span className="chip explorer-vorschlag-typ">{ARTEN[p.art] ?? p.art}</span>
+            <span className="explorer-vorschlag-knoepfe">
+              <button onClick={() => uebernimm(p, p.art, p.cortex)}>{t("Zustimmen", "Approve")}</button>
+              <button onClick={() => setAenderung({ kennung: p.kennung, art: p.art, cortex: p.cortex })}>{t("Ändern", "Edit")}</button>
+            </span>
+          </>
         )}
       </li>
     );
@@ -1542,7 +1561,15 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
               aria-label={t("Neue Dateien", "New files")}
             >
               <div className="explorer-neu-kopf">
-                <span>{t(`Neue Dateien (${vorschlaege.length})`, `New files (${vorschlaege.length})`)}</span>
+                <div className="explorer-neu-titel">
+                  <span>{t(`Neue Dateien (${vorschlaege.length})`, `New files (${vorschlaege.length})`)}</span>
+                  <p className="explorer-neu-hinweis gedaempft">
+                    {t(
+                      "Ordner bleiben gleich — prüfe pro Datei Fach (Cortex) und Typ.",
+                      "Folders stay unchanged — check subject (Cortex) and type per file.",
+                    )}
+                  </p>
+                </div>
                 <button
                   className="explorer-alle"
                   aria-label={t("Allen neuen Dateien zustimmen", "Approve all new files")}
@@ -1555,27 +1582,39 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                   ×
                 </button>
               </div>
-              {/* shortcut: every proposal is rendered, thousands after the first read; "Alle zustimmen" per folder empties it fast. Upgrade to folded groups if it gets slow. */}
-              <ul className="explorer-neu-liste">
-                {gruppen().map(([k, ps]) => (
-                  <Fragment key={k}>
-                    <li className="explorer-neu-ordner">
-                      <span className="gedaempft">
-                        {woVon(ps[0])} ({ps.length})
-                      </span>
-                      <button
-                        className="explorer-alle"
-                        aria-label={t(`Alle in ${woVon(ps[0])} zustimmen`, `Approve all in ${woVon(ps[0])}`)}
-                        title={t(`Alle in ${woVon(ps[0])} zustimmen`, `Approve all in ${woVon(ps[0])}`)}
-                        onClick={() => alleZustimmen(ps[0].vault, ordnerVon(ps[0].pfad))}
-                      >
-                        {t("Alle zustimmen", "Approve all")}
-                      </button>
-                    </li>
-                    {ps.map(vorschlagZeile)}
-                  </Fragment>
-                ))}
-              </ul>
+              <div className="explorer-neu-koerper">
+                <div className="explorer-neu-spalten" aria-hidden="true">
+                  <span>{t("Datei", "File")}</span>
+                  <span />
+                  <span>{t("Fach / Cortex", "Subject / Cortex")}</span>
+                  <span>{t("Typ", "Type")}</span>
+                  <span>{t("Aktion", "Action")}</span>
+                </div>
+                {/* shortcut: every proposal is rendered, thousands after the first read; "Alle zustimmen" per folder empties it fast. Upgrade to folded groups if it gets slow. */}
+                <ul className="explorer-neu-liste">
+                  {gruppen().map(([k, ps]) => (
+                    <Fragment key={k}>
+                      <li className="explorer-neu-ordner">
+                        <span className="explorer-neu-ordner-name">
+                          <Zeichen name="ordner" groesse={14} />
+                          <span>
+                            {woVon(ps[0])} ({ps.length})
+                          </span>
+                        </span>
+                        <button
+                          className="explorer-alle"
+                          aria-label={t(`Alle in ${woVon(ps[0])} zustimmen`, `Approve all in ${woVon(ps[0])}`)}
+                          title={t(`Alle in ${woVon(ps[0])} zustimmen`, `Approve all in ${woVon(ps[0])}`)}
+                          onClick={() => alleZustimmen(ps[0].vault, ordnerVon(ps[0].pfad))}
+                        >
+                          {t("Alle zustimmen", "Approve all")}
+                        </button>
+                      </li>
+                      {ps.map(vorschlagZeile)}
+                    </Fragment>
+                  ))}
+                </ul>
+              </div>
             </section>
           )}
         </div>

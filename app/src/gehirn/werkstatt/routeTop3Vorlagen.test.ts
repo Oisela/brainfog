@@ -158,6 +158,12 @@ describe("routeTop3Vorlagen & assembleCortexBriefing (AT1851)", () => {
     const linse = routeTop3Vorlagen("Sammellinse Brennpunkt Strahlengang", VORLAGEN_KATALOG);
     expect(linse[0].vorlage.key).toBe("strahlengang");
 
+    const optischeAbbildung = routeTop3Vorlagen("Optische Abbildung", VORLAGEN_KATALOG);
+    expect(optischeAbbildung[0].vorlage.key).toBe("strahlengang");
+
+    const virtuellesBild = routeTop3Vorlagen("virtuellem Bild an einer Sammellinse", VORLAGEN_KATALOG);
+    expect(virtuellesBild[0].vorlage.key).toBe("strahlengang");
+
     const standardOptik = assembleCortexBriefing(
       {
         themaId: "optik-brewster",
@@ -170,5 +176,36 @@ describe("routeTop3Vorlagen & assembleCortexBriefing (AT1851)", () => {
       FAECHER_THEMEN,
     );
     expect(standardOptik.top3[0].vorlage.key).toBe("geometrie-schnitt");
+  });
+
+  it("routet Matrix-Abbildung, lineare Abbildung und bloßes Bild nicht auf strahlengang (#2425)", () => {
+    const mechanik = routeTop3Vorlagen("Eigenvektoren und Matrix-Abbildung in der Mechanik", VORLAGEN_KATALOG);
+    expect(mechanik[0].vorlage.key).toBe("matrix-abbildung");
+    expect(mechanik.map((r) => r.vorlage.key)).not.toContain("strahlengang");
+
+    const linear = routeTop3Vorlagen("lineare Abbildung", VORLAGEN_KATALOG);
+    expect(linear[0].vorlage.key).toBe("matrix-abbildung");
+    expect(linear.map((r) => r.vorlage.key)).not.toContain("strahlengang");
+
+    const matrixBild = routeTop3Vorlagen("Bild einer Matrix", VORLAGEN_KATALOG);
+    expect(matrixBild[0].vorlage.key).toBe("matrix-abbildung");
+    expect(matrixBild.map((r) => r.vorlage.key)).not.toContain("strahlengang");
+
+    const konform = routeTop3Vorlagen("konforme Abbildung", VORLAGEN_KATALOG);
+    expect(konform.map((r) => r.vorlage.key)).not.toContain("strahlengang");
+
+    const mitOptikThema = assembleCortexBriefing(
+      {
+        themaId: "optik-brewster",
+        modus: "lektion",
+        modell: "claude-sonnet",
+        wunsch: "Eigenvektoren und Matrix-Abbildung in der Mechanik",
+      },
+      INITIAL_BAUSTEINE,
+      VORLAGEN_KATALOG,
+      FAECHER_THEMEN,
+    );
+    expect(mitOptikThema.top3[0].vorlage.key).toBe("matrix-abbildung");
+    expect(mitOptikThema.top3.map((r) => r.vorlage.key)).not.toContain("strahlengang");
   });
 });
