@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Datei } from "../../../typen/Datei";
 import type { VerweisZiel } from "../api";
 import { istAnhangPfad, type BildLader } from "../bild/bild";
@@ -9,7 +9,17 @@ import { notizSpeicher, type NotizSpeicher, type SpeicherZustand } from "../ansi
 import { Markdown } from "../markdown/Markdown";
 import { NameFeld } from "../notizen/NotizBaum";
 import type { EditorGriff } from "../notizen/SeitenEditor";
-import { a4StandardLesen, a4StandardSetzen } from "../notizen/seitenLayout";
+import {
+  a4StandardLesen,
+  a4StandardSetzen,
+  MD_ZOOM_MAX,
+  MD_ZOOM_MIN,
+  MD_ZOOM_SCHRITT,
+  MD_ZOOM_STANDARD,
+  mdZoomKlemmen,
+  mdZoomLesen,
+  mdZoomSetzen,
+} from "../notizen/seitenLayout";
 import { Zeichen } from "../notizen/Zeichen";
 import { meldeOffeneDatei } from "../tutor/frei/api";
 import { artWort } from "./ArtZeichen";
@@ -100,11 +110,37 @@ export function MdDatei({
   const [quelltext, setQuelltext] = useState(false);
   const [a4Standard, setA4Standard] = useState(a4StandardLesen);
   const [a4, setA4] = useState(a4Standard);
+  const [zoom, setZoom] = useState(mdZoomLesen);
+  const artikelRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const std = a4StandardLesen();
     setA4Standard(std);
     setA4(std);
+    setZoom(mdZoomLesen());
   }, [datei.kennung]);
+  function aendereZoom(neu: number) {
+    const geklemmt = mdZoomKlemmen(neu);
+    mdZoomSetzen(geklemmt);
+    setZoom(geklemmt);
+  }
+  // Ctrl/Cmd+wheel zooms like in Word; plain wheel stays untouched so scrolling is never blocked (#2597).
+  useEffect(() => {
+    if (kachel) return;
+    const el = artikelRef.current;
+    if (!el) return;
+    const beimRad = (e: WheelEvent) => {
+      if ((!e.ctrlKey && !e.metaKey) || e.deltaY === 0) return;
+      e.preventDefault();
+      const schritt = e.deltaY < 0 ? MD_ZOOM_SCHRITT : -MD_ZOOM_SCHRITT;
+      setZoom((alt) => {
+        const neu = mdZoomKlemmen(alt + schritt);
+        mdZoomSetzen(neu);
+        return neu;
+      });
+    };
+    el.addEventListener("wheel", beimRad, { passive: false });
+    return () => el.removeEventListener("wheel", beimRad);
+  }, [kachel]);
   const [fehler, setFehler] = useState<string | null>(null);
   const [zustand, setZustand] = useState<SpeicherZustand>("ruhe");
   const kachelRef = useRef(kachel);
@@ -291,7 +327,14 @@ export function MdDatei({
   const name = nameVon(datei.pfad);
   const stamm = name.replace(/\.md$/i, "");
   return (
-    <article className="explorer-md" aria-label={name} data-a4={!kachel && a4 ? "" : undefined}>
+    <article
+      ref={artikelRef}
+      className="explorer-md"
+      aria-label={name}
+      data-a4={!kachel && a4 ? "" : undefined}
+      data-zoom={!kachel ? zoom : undefined}
+      style={!kachel ? ({ "--md-zoom": String(zoom / 100) } as CSSProperties) : undefined}
+    >
       {!kachel && (
         <header className="explorer-md-kopf">
           {benennt ? (
@@ -378,6 +421,37 @@ export function MdDatei({
                     Als Standard
                   </button>
                 )}
+              </span>
+              <span className="explorer-md-zoom" role="group" aria-label="Zoom">
+                <button
+                  type="button"
+                  className="klein"
+                  aria-label="Verkleinern"
+                  data-testid="md-zoom-kleiner"
+                  disabled={zoom <= MD_ZOOM_MIN}
+                  onClick={() => aendereZoom(zoom - MD_ZOOM_SCHRITT)}
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  className="klein explorer-md-zoom-wert"
+                  aria-label="Zoom zurücksetzen auf 100 %"
+                  data-testid="md-zoom-reset"
+                  onClick={() => aendereZoom(MD_ZOOM_STANDARD)}
+                >
+                  {zoom} %
+                </button>
+                <button
+                  type="button"
+                  className="klein"
+                  aria-label="Vergrößern"
+                  data-testid="md-zoom-groesser"
+                  disabled={zoom >= MD_ZOOM_MAX}
+                  onClick={() => aendereZoom(zoom + MD_ZOOM_SCHRITT)}
+                >
+                  +
+                </button>
               </span>
             </span>
           )}

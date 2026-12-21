@@ -205,4 +205,78 @@ describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
     expect(localStorage.getItem("lern.notizen.a4Standard")).toBe("0");
     expect(per("md-a4-standard")?.getAttribute("aria-pressed")).toBe("false");
   });
+
+  it("zooms via +, −, reset buttons, persists in localStorage, and enforces 60–200 % bounds (#2597)", async () => {
+    await oeffne("Essay.md");
+    const artikel = () => wurzel.querySelector<HTMLElement>("article.explorer-md")!;
+    const kleiner = () => per("md-zoom-kleiner") as HTMLButtonElement;
+    const reset = () => per("md-zoom-reset") as HTMLButtonElement;
+    const groesser = () => per("md-zoom-groesser") as HTMLButtonElement;
+
+    expect(reset().textContent?.trim()).toBe("100 %");
+    expect(artikel().getAttribute("data-zoom")).toBe("100");
+    expect(artikel().style.getPropertyValue("--md-zoom")).toBe("1");
+
+    await klick(groesser());
+    expect(reset().textContent?.trim()).toBe("110 %");
+    expect(artikel().style.getPropertyValue("--md-zoom")).toBe("1.1");
+    expect(localStorage.getItem("lern.notizen.mdZoom")).toBe("110");
+
+    // Switching to another file keeps the persisted zoom.
+    await klick(knopf("Leer.md"));
+    for (let i = 0; i < 50 && artikel().getAttribute("aria-label") !== "Leer.md"; i++) await warte(20);
+    expect(reset().textContent?.trim()).toBe("110 %");
+
+    // Clicking the percentage button resets to 100 %.
+    await klick(reset());
+    expect(reset().textContent?.trim()).toBe("100 %");
+    expect(localStorage.getItem("lern.notizen.mdZoom")).toBe("100");
+
+    // Step down to lower bound (60 %): button disables and stays clamped.
+    for (let i = 0; i < 6; i++) await klick(kleiner());
+    expect(reset().textContent?.trim()).toBe("60 %");
+    expect(kleiner().disabled).toBe(true);
+
+    // Step up to upper bound (200 %): button disables and stays clamped.
+    await klick(reset());
+    for (let i = 0; i < 12; i++) await klick(groesser());
+    expect(reset().textContent?.trim()).toBe("200 %");
+    expect(groesser().disabled).toBe(true);
+  });
+
+  it("zooms on Ctrl/Cmd+wheel without blocking plain scrolling (#2597)", async () => {
+    await oeffne("Essay.md");
+    const artikel = wurzel.querySelector<HTMLElement>("article.explorer-md")!;
+    const reset = () => per("md-zoom-reset") as HTMLButtonElement;
+    const rad = (mods: { ctrlKey?: boolean; metaKey?: boolean }, deltaY: number) => {
+      const e = new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true });
+      // happy-dom's WheelEvent drops modifier keys from its init.
+      Object.defineProperty(e, "ctrlKey", { value: Boolean(mods.ctrlKey) });
+      Object.defineProperty(e, "metaKey", { value: Boolean(mods.metaKey) });
+      act(() => void artikel.dispatchEvent(e));
+      return e;
+    };
+
+    // Plain wheel must not zoom and must not be prevented.
+    expect(rad({}, -100).defaultPrevented).toBe(false);
+    expect(reset().textContent?.trim()).toBe("100 %");
+
+    // Ctrl+wheel up zooms in by 10 % and prevents browser zoom.
+    expect(rad({ ctrlKey: true }, -100).defaultPrevented).toBe(true);
+    expect(reset().textContent?.trim()).toBe("110 %");
+
+    // Cmd+wheel down zooms out by 10 %.
+    expect(rad({ metaKey: true }, 100).defaultPrevented).toBe(true);
+    expect(reset().textContent?.trim()).toBe("100 %");
+  });
+
+  it("centers article.explorer-md and its A4 sheet horizontally in explorer.css (#2597)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const css = readFileSync(resolve(__dirname, "explorer.css"), "utf8");
+    expect(css).toMatch(/\.explorer-md\s*\{[^}]*margin-inline:\s*auto/);
+    expect(css).toMatch(/\.explorer-md:has\(>\s*\.explorer-md-coach\)\s*>\s*:not\(\.explorer-md-coach\)\s*\{[^}]*margin-inline:\s*auto/);
+    expect(css).toMatch(/\.explorer-md\[data-a4\]\s+\.explorer-md-editor[\s\S]*?width:\s*min\(calc\(720px \* var\(--md-zoom,\s*1\)\),\s*100%\)/);
+  });
 });
+
