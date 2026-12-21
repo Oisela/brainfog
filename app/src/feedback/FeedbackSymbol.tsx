@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 import { SymbolBild } from "../design/SymbolBild";
 import { beobachteFeedback, feedbackLage, fordereFeedbackAn } from "./anfrage";
 import { antwortenHinweis, beobachteAntworten, brauchtDich, ungeleseneAntwortenStand } from "./antworten";
-import { auswahlAktionenFuer } from "./auswahl-aktionen";
+import { schreib } from "../einstellungen/speicher";
+import { auswahlAktionenFuer, MARKER_FARBE_KEY, zuletztMarkerFarbe } from "./auswahl-aktionen";
 import { FEEDBACK_UI, OHNE_AUSWAHL_LEISTE, rahmenAus, zielAusAuswahl, type Rahmen } from "./markierung";
 import { beobachteTutorAnfragen, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
 
@@ -94,6 +95,26 @@ export function FeedbackSymbol() {
     };
   }, [unter, bereit, offen]);
 
+  useEffect(() => {
+    if (!auswahl || !bereit || offen) return;
+    const beiScroll = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest(`[${FEEDBACK_UI}]`)) return;
+      // Ignore unrelated auto-scrolling containers (e.g. tutor chat streaming); close only if the selection moved.
+      if (!(e.target === document || e.target === e.currentTarget || (e.target instanceof Node && auswahl.um && e.target.contains(auswahl.um)))) return;
+      schliesseAuswahl();
+    };
+    const beiRad = (e: WheelEvent) => {
+      if (e.target instanceof Element && e.target.closest(`[${FEEDBACK_UI}]`)) return;
+      if (e.ctrlKey || e.metaKey || auswahl.um?.closest(".brett-raum")) schliesseAuswahl();
+    };
+    window.addEventListener("scroll", beiScroll, true);
+    window.addEventListener("wheel", beiRad, true);
+    return () => {
+      window.removeEventListener("scroll", beiScroll, true);
+      window.removeEventListener("wheel", beiRad, true);
+    };
+  }, [auswahl, bereit, offen]);
+
   if (!bereit || offen) return null;
 
   const ui = { [FEEDBACK_UI]: "" };
@@ -176,45 +197,61 @@ export function FeedbackSymbol() {
             if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) e.preventDefault();
           }}
         >
-          {aktionen?.markiere && (
-            <div className="feedback-auswahl-punkt">
-              <button
-                type="button"
-                className="feedback-auswahl-symbol"
-                aria-label="Markieren"
-                title="Markieren"
-                aria-expanded={aktionen.farben?.length ? unter === "farben" : undefined}
-                onClick={() => {
-                  if (aktionen.farben?.length) {
-                    setUnter((u) => (u === "farben" ? null : "farben"));
-                  } else {
-                    aktionen.markiere?.(undefined);
+          {aktionen?.markiere && (() => {
+            const aktivFarbe = aktionen.farben?.length ? zuletztMarkerFarbe(aktionen.farben) : null;
+            return (
+              <div className="feedback-auswahl-punkt">
+                <button
+                  type="button"
+                  className="feedback-auswahl-symbol"
+                  aria-label="Markieren"
+                  title="Markieren"
+                  onClick={() => {
+                    aktionen.markiere?.(aktivFarbe?.hex);
                     schliesseAuswahl();
-                  }
-                }}
-              >
-                <SymbolBild name="textmarker" groesse={16} />
-              </button>
-              {unter === "farben" && aktionen.farben && (
-                <div className="feedback-farben-menue" role="group" aria-label="Markierungsfarbe">
-                  {aktionen.farben.map((f) => (
-                    <button
-                      key={f.hex}
-                      type="button"
-                      className="feedback-farbe"
-                      aria-label={`Markieren: ${f.name}`}
-                      title={f.name}
-                      style={{ "--marker-farbe": f.hex } as React.CSSProperties}
-                      onClick={() => {
-                        aktionen.markiere?.(f.hex);
-                        schliesseAuswahl();
-                      }}
+                  }}
+                >
+                  <SymbolBild name="textmarker" groesse={16} />
+                </button>
+                {aktivFarbe && aktionen.farben && (
+                  <button
+                    type="button"
+                    className="feedback-auswahl-symbol feedback-farbe-wahl"
+                    aria-label="Markierungsfarbe wählen"
+                    title={`Markierungsfarbe: ${aktivFarbe.name}`}
+                    aria-expanded={unter === "farben"}
+                    onClick={() => setUnter((u) => (u === "farben" ? null : "farben"))}
+                  >
+                    <span
+                      className="feedback-farbe-punkt"
+                      style={{ "--marker-farbe": aktivFarbe.hex } as React.CSSProperties}
+                      aria-hidden="true"
                     />
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+                  </button>
+                )}
+                {unter === "farben" && aktionen.farben && aktivFarbe && (
+                  <div className="feedback-farben-menue" role="group" aria-label="Markierungsfarbe">
+                    {aktionen.farben.map((f) => (
+                      <button
+                        key={f.hex}
+                        type="button"
+                        className="feedback-farbe"
+                        aria-label={`Markieren: ${f.name}`}
+                        aria-pressed={f.hex === aktivFarbe.hex}
+                        title={f.name}
+                        style={{ "--marker-farbe": f.hex } as React.CSSProperties}
+                        onClick={() => {
+                          schreib(MARKER_FARBE_KEY, f.hex);
+                          aktionen.markiere?.(f.hex);
+                          schliesseAuswahl();
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           {aktionen?.whiteboard && (
             <button
               type="button"

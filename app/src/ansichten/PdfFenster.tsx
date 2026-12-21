@@ -8,7 +8,8 @@ import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { protokolliere } from "../brett/api";
 import { meldePdf } from "../buehne/zustand";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
-import { registriereAuswahlAktionen } from "../feedback/auswahl-aktionen";
+import { schreib } from "../einstellungen/speicher";
+import { MARKER_FARBE_KEY, registriereAuswahlAktionen, zuletztMarkerFarbe } from "../feedback/auswahl-aktionen";
 import { schreibeMessung } from "../layout/messung";
 import { istTextfeld } from "../layout/tastatur";
 import { notizOeffnen, offenesSchreiben } from "./notiz-offen";
@@ -483,6 +484,7 @@ export function PdfFenster({
           vorEntladen = () => void sofortSichern(d);
           window.addEventListener("beforeunload", vorEntladen);
         }
+        d.markerFarbe?.(zuletztMarkerFarbe(PDF_MARKER_FARBEN).hex);
         d.werkzeug?.(schreiber ? werkzeugRef.current : "aus");
         setDokument(d);
         setSeite((s) => innerhalb(s, d.seiten));
@@ -528,6 +530,7 @@ export function PdfFenster({
   function waehleWerkzeug(ziel: "marker" | "stift") {
     const neu: PdfWerkzeug = werkzeug === ziel ? "aus" : ziel;
     setWerkzeug(neu);
+    if (neu === "marker") dokument?.markerFarbe?.(zuletztMarkerFarbe(PDF_MARKER_FARBEN).hex);
     dokument?.werkzeug?.(neu);
     void sofortSichernRef.current?.();
     if (neu !== "aus") {
@@ -565,6 +568,7 @@ export function PdfFenster({
       farben: PDF_MARKER_FARBEN,
       markiere: (farbe) => {
         if (!farbe) return;
+        schreib(MARKER_FARBE_KEY, farbe);
         void (async () => {
           await dokument?.markiereAuswahl?.(farbe);
           await sofortSichernRef.current?.();

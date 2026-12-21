@@ -354,11 +354,23 @@
   inset: 0;
   pointer-events: none;
 }
+/* Soften edges and prevent evenodd cutout holes where text highlight subpaths overlap (#2603). */
+.pdf-mal svg.highlight {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.85;
+}
+.pdf-mal svg.highlight:not(.free) {
+  fill-rule: nonzero;
+  border-radius: var(--r-xs);
+  overflow: hidden;
+}
 .pdf-marke {
   position: absolute;
   pointer-events: none;
   background: color-mix(in srgb, var(--pdf-marke) 60%, transparent);
   mix-blend-mode: multiply;
+  border-radius: var(--r-xs);
 }
 .pdf-rahmen {
   background: none;

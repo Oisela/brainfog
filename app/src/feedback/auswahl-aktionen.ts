@@ -1,8 +1,17 @@
+import { lies } from "../einstellungen/speicher";
 import type { Rahmen } from "./markierung";
+
+export const MARKER_FARBE_KEY = "lern.pdfMarkerFarbe";
 
 export interface MarkerFarbe {
   name: string;
   hex: string;
+}
+
+/** Returns the last-used highlight color from localStorage, falling back to the first palette entry (#2603). */
+export function zuletztMarkerFarbe(farben: readonly MarkerFarbe[]): MarkerFarbe {
+  const gespeichert = lies(MARKER_FARBE_KEY)?.toLowerCase();
+  return farben.find((f) => f.hex.toLowerCase() === gespeichert) ?? farben[0];
 }
 
 /**

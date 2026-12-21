@@ -6,6 +6,7 @@ import { BEISPIEL } from "./beispiel";
 import { DATEIEN_GEAENDERT } from "../explorer/api";
 import { leereDateienCache } from "./flaeche";
 import { BrettFlaeche } from "./BrettFlaeche";
+import { menuePlatz } from "./FlaechenMenue";
 import { werkzeug } from "./werkzeug";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -392,5 +393,107 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
         h: 30,
       }),
     });
+  });
+
+  it("closes FlaechenMenue on wheel pan/zoom and tile drag start (#2601)", async () => {
+    await rechts(raum());
+    expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+    await act(async () => void raum().dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 80 })));
+    expect(box.querySelector(".flaechen-menue")).toBeNull();
+
+    await rechts(raum());
+    expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+    // Simulate starting a drag on tile A directly (without relying on outside pointerdown closing the menu).
+    await zeiger(stueck("A"), "pointerdown", 10, 10);
+    await zeiger(raum(), "pointermove", 60, 10);
+    expect(box.querySelector(".flaechen-menue")).toBeNull();
+  });
+
+  it("keeps FlaechenMenue open when follow mode moves the camera for a new tutor tile (#2601)", async () => {
+    const t1: BrettLiegend = { art: "text", id: "T1", text: "Erster Schritt", wer: "tutor", x: 10, y: 10 };
+    const t2: BrettLiegend = { art: "text", id: "T2", text: "Neuer Schritt", wer: "tutor", x: 200, y: 120 };
+    await act(async () =>
+      root.render(
+        <BrettFlaeche stand={{ ...STAND, elemente: [t1] }} aendern={aendern} blick={{ id: "T1", schritt: "b1:1" }} />,
+      ),
+    );
+    await rechts(raum());
+    const transformVorher = box.querySelector<HTMLElement>(".brett-welt")!.style.transform;
+    expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+    // Tutor adds a new tile while follow mode is active -> `setze` moves the camera without closing the menu.
+    await act(async () =>
+      root.render(
+        <BrettFlaeche stand={{ ...STAND, elemente: [t1, t2] }} aendern={aendern} blick={{ id: "T2", schritt: "b1:2" }} />,
+      ),
+    );
+    expect(box.querySelector<HTMLElement>(".brett-welt")!.style.transform).not.toBe(transformVorher);
+    expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+  });
+
+  it("moves KachelLeiste live during wheel/drag pan before React state sync (#2601)", async () => {
+    await zeiger(stueck("A"), "pointerdown", 10, 10);
+    await zeiger(stueck("A"), "pointerup", 10, 10);
+    const leiste = () => box.querySelector<HTMLElement>(".kachel-leiste")!;
+    const linksVorher = parseFloat(leiste().style.left);
+    const obenVorher = parseFloat(leiste().style.top);
+    // Pan with middle mouse button without releasing (no React state sync yet).
+    await act(async () => void raum().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 1, buttons: 4, pointerId: 2, clientX: 100, clientY: 100 })));
+    await act(async () => void raum().dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 1, buttons: 4, pointerId: 2, clientX: 180, clientY: 140 })));
+    expect(parseFloat(leiste().style.left)).toBeCloseTo(linksVorher + 80, 1);
+    expect(parseFloat(leiste().style.top)).toBeCloseTo(obenVorher + 40, 1);
+    await act(async () => void raum().dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 1, buttons: 0, pointerId: 2, clientX: 180, clientY: 140 })));
+  });
+
+  it("menuePlatz keeps the menu outside .brett-pdf rects when space exists (#2602)", () => {
+    const pdf = { links: 250, oben: 100, breite: 500, hoehe: 400 };
+    // Right-click left of PDF whose width would jut into the PDF: shifts left cleanly.
+    expect(menuePlatz({ links: 150, oben: 120, breite: 240, hoehe: 300, flaecheB: 1000, flaecheH: 700, sperren: [pdf] })).toEqual({ links: 8, oben: 120 });
+    // Right-click inside the PDF itself stays at the pointer instead of jumping away (#2602).
+    expect(menuePlatz({ links: 300, oben: 120, breite: 240, hoehe: 300, flaecheB: 1200, flaecheH: 800, sperren: [pdf] })).toEqual({ links: 300, oben: 120 });
+    expect(menuePlatz({ links: 600, oben: 120, breite: 240, hoehe: 300, flaecheB: 1200, flaecheH: 800, sperren: [pdf] })).toEqual({ links: 600, oben: 120 });
+    // Already clear of PDF: unchanged.
+    expect(menuePlatz({ links: 780, oben: 120, breite: 200, hoehe: 300, flaecheB: 1200, flaecheH: 800, sperren: [pdf] })).toEqual({ links: 780, oben: 120 });
+    // Click inside PDF A still avoids an adjacent PDF B when the menu would overlap PDF B.
+    const pdfB = { links: 800, oben: 100, breite: 300, hoehe: 400 };
+    expect(menuePlatz({ links: 650, oben: 120, breite: 240, hoehe: 300, flaecheB: 1200, flaecheH: 800, sperren: [pdf, pdfB] })).toEqual({ links: 552, oben: 120 });
+    // Clicking outside a PDF covering the entire viewport falls back cleanly to clamped position.
+    expect(menuePlatz({ links: 100, oben: 100, breite: 240, hoehe: 300, flaecheB: 400, flaecheH: 400, sperren: [{ links: 0, oben: 0, breite: 90, hoehe: 400 }, { links: 110, oben: 0, breite: 290, hoehe: 400 }] })).toEqual({ links: 100, oben: 92 });
+  });
+
+  it("shifts FlaechenMenue outside a .brett-pdf tile on the whiteboard (#2602)", async () => {
+    const pdfEl = document.createElement("div");
+    pdfEl.className = "brett-pdf";
+    raum().append(pdfEl);
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    const origW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    const origH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    const origOffW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
+    const origOffH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    const origOffP = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetParent");
+    Object.defineProperty(HTMLElement.prototype, "offsetParent", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("flaechen-menue") ? this.parentElement : origOffP?.get?.call(this) ?? null; } });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("brett-raum") ? 1200 : 0; } });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("brett-raum") ? 800 : 0; } });
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("flaechen-menue") ? 240 : masse.offsetWidth(this); } });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get(this: HTMLElement) { return this.classList?.contains("flaechen-menue") ? 300 : masse.offsetHeight(this); } });
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
+      if (this.classList?.contains("brett-raum")) return { left: 0, top: 0, right: 1200, bottom: 800, width: 1200, height: 800, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      if (this.classList?.contains("brett-pdf")) return { left: 260, top: 100, right: 760, bottom: 500, width: 500, height: 400, x: 260, y: 100, toJSON: () => ({}) } as DOMRect;
+      return origRect.call(this);
+    };
+    try {
+      await act(async () => void raum().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 160, clientY: 120 })));
+      const menue = box.querySelector<HTMLElement>(".flaechen-menue")!;
+      const left = parseFloat(menue.style.left);
+      // Either strictly left of PDF (left + 240 <= 260) or strictly right of PDF (left >= 760).
+      expect(left + 240 <= 260 || left >= 760).toBe(true);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+      if (origOffP) Object.defineProperty(HTMLElement.prototype, "offsetParent", origOffP);
+      if (origW) Object.defineProperty(HTMLElement.prototype, "clientWidth", origW);
+      if (origH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origH);
+      if (origOffW) Object.defineProperty(HTMLElement.prototype, "offsetWidth", origOffW);
+      if (origOffH) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffH);
+      pdfEl.remove();
+    }
   });
 });

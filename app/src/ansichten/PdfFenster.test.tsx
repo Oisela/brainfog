@@ -1308,6 +1308,31 @@ describe("PdfFenster annotations", () => {
     }
   });
 
+  it("remembers the last-used highlight color and applies it when activating Textmarker (#2603)", async () => {
+    const { auswahlAktionenFuer } = await import("../feedback/auswahl-aktionen");
+    const markerFarbe = vi.fn();
+    (dokument as unknown as { markerFarbe?: (f: string) => void }).markerFarbe = markerFarbe;
+    localStorage.removeItem("lern.pdfMarkerFarbe");
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    try {
+      await act(async () =>
+        root.render(<PdfFenster datei="Skript.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} schreiben={async () => {}} onFehler={() => {}} />),
+      );
+      const aktionen = auswahlAktionenFuer(blatt(1)!);
+      await act(async () => aktionen?.markiere?.("#80EBFF"));
+      expect(localStorage.getItem("lern.pdfMarkerFarbe")).toBe("#80EBFF");
+      markerFarbe.mockClear();
+      await act(async () => (wurzel.querySelector("[aria-label='Textmarker']") as HTMLButtonElement).click());
+      expect(markerFarbe).toHaveBeenCalledWith("#80EBFF");
+      expect(dokument.werkzeug).toHaveBeenLastCalledWith("marker");
+    } finally {
+      localStorage.removeItem("lern.pdfMarkerFarbe");
+      delete (dokument as unknown as { markerFarbe?: (f: string) => void }).markerFarbe;
+    }
+  });
+
   it("re-renders sharply after debounce when aussenSkala increases, quantizing and capping at 3 (#2600)", async () => {
     vi.useFakeTimers();
     try {

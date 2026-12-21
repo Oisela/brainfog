@@ -22,6 +22,8 @@ export interface PdfDokument {
   stuecke(seite: number): Promise<TextStueck[]>;
   /** Switches the annotation tool (highlight, ink, or off). */
   werkzeug?(w: PdfWerkzeug): void;
+  /** Sets the active highlight color used by the Textmarker tool (hex). */
+  markerFarbe?(farbe: string): void;
   /** Highlights the current DOM text selection in `farbe` (hex) and returns to the previous tool. */
   markiereAuswahl?(farbe: string): Promise<void>;
   /**
@@ -462,6 +464,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
   let laufend: { abbrechen: () => void; fertig: Promise<void> } | null = null;
   let vorrenderLaufend: { abbrechen: () => void; fertig: Promise<void> } | null = null;
   let aktuellesWerkzeug: PdfWerkzeug = "aus";
+  let aktuelleMarkerFarbe: string | null = null;
   // "seite:werkzeug" already reported: each is logged once per opening, not with every save.
   const gemeldet = new Set<string>();
   const eigeneHoerer = new Set<() => void>();
@@ -645,6 +648,9 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       if (aktuellesWerkzeug !== "aus") {
         void manager.updateMode(editorModus(aktuellesWerkzeug), null, true);
       }
+      if (aktuelleMarkerFarbe) {
+        manager.updateParams?.(pdfjs.AnnotationEditorParamsType.HIGHLIGHT_COLOR, aktuelleMarkerFarbe);
+      }
     }
     const massstab = viewport.scale / pdfjs.PixelsPerInch.PDF_TO_CSS_UNITS;
     if (massstab !== letzterMassstab) {
@@ -777,7 +783,12 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       aktuellesWerkzeug = w;
       if (manager) void manager.updateMode(editorModus(w), null, true);
     },
+    markerFarbe(farbe) {
+      aktuelleMarkerFarbe = farbe;
+      manager?.updateParams?.(pdfjs.AnnotationEditorParamsType.HIGHLIGHT_COLOR, farbe);
+    },
     async markiereAuswahl(farbe) {
+      aktuelleMarkerFarbe = farbe;
       if (!manager) return;
       const vorher = aktuellesWerkzeug;
       if (vorher !== "marker") {
