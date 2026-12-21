@@ -5,13 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BEISPIEL } from "./beispiel";
 import { BrettAbspielen } from "./BrettAbspielen";
 import { dateiname, leistePlatz, ueberDemNamen } from "./KachelLeiste";
+import { DATEI_OEFFNEN } from "../explorer/oeffnen";
+import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { faerbe, textNeu, werkzeug } from "./werkzeug";
 import { setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 
 const protokoll = vi.hoisted(() => vi.fn(async (_befehl: string, _a?: unknown) => null));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: protokoll }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: protokoll, isTauri: () => false }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -362,6 +364,61 @@ describe("Leiste über der gewählten Kachel", () => {
       else delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
       await act(async () => wbRoot.unmount());
       wb.remove();
+    }
+  });
+
+  it("offers 'Datei öffnen' in KachelLeiste for note and pdf tiles with a file target, and opens it in Dateien (#2595)", async () => {
+    const geheZu = vi.fn();
+    const nav: Navigation = {
+      lernpfad: vi.fn(),
+      lernZiel: null,
+      alleLektionen: vi.fn(),
+      oeffneFach: vi.fn(),
+      fachZiel: null,
+      oeffneKnoten: vi.fn(),
+      knotenZiel: null,
+      geheZu,
+      leistenKlick: 0,
+    };
+    const NOTIZ: BrettLiegend = { art: "notiz", id: "N1", ziel: "01NOTIZ0000000000000000001", x: 10, y: 10, b: 26, h: 14, wer: "ich" };
+    const NOTIZ_LEER: BrettLiegend = { art: "notiz", id: "N0", ziel: "", x: 40, y: 10, b: 26, h: 14, wer: "ich" };
+    protokoll.mockImplementation(async (befehl: string, args?: unknown) => {
+      if (befehl === "brett_kachel_datei" && (args as { ziel?: string })?.ziel === NOTIZ.ziel) {
+        return ["v1", { kennung: NOTIZ.ziel, pfad: "Optik/Notiz.md", da: true, art: null, cortex: null, herkunft: null }] as never;
+      }
+      return null;
+    });
+    const geoeffnet: Array<{ vault: string; kennung: string }> = [];
+    const beimOeffnen = (e: Event) => geoeffnet.push((e as CustomEvent<{ vault: string; kennung: string }>).detail);
+    window.addEventListener(DATEI_OEFFNEN, beimOeffnen);
+    try {
+      const stand: BrettStand = { ...STAND, elemente: [GRAPH, NOTIZ, NOTIZ_LEER] };
+      await act(async () =>
+        root.render(
+          <NavigationKontext.Provider value={nav}>
+            <BrettAbspielen stand={stand} aendern={aendern} />
+          </NavigationKontext.Provider>,
+        ),
+      );
+
+      // Non-file tile and tile without target have no "Datei öffnen" button.
+      await tippe(stueck("GRAPH"));
+      expect(knopf("Datei öffnen")).toBeNull();
+      await tippe(stueck("N0"));
+      expect(knopf("Datei öffnen")).toBeNull();
+
+      // Note tile with target shows "Datei öffnen" in KachelLeiste and opens it in Dateien.
+      await tippe(stueck("N1"));
+      const oeffnen = knopf("Datei öffnen");
+      expect(oeffnen).not.toBeNull();
+      await klick(oeffnen!);
+      await act(async () => { await Promise.resolve(); });
+      expect(geoeffnet).toEqual([{ vault: "v1", kennung: NOTIZ.ziel }]);
+      expect(geheZu).toHaveBeenCalledWith("dateien");
+    } finally {
+      window.removeEventListener(DATEI_OEFFNEN, beimOeffnen);
+      protokoll.mockReset();
+      protokoll.mockImplementation(async () => null);
     }
   });
 });

@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrettFlaeche } from "../BrettFlaeche";
+import { DATEI_OEFFNEN } from "../../explorer/oeffnen";
+import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import type { Gliederung, PdfLink } from "../../ansichten/pdf-laden";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../../typen/BrettStand";
@@ -209,6 +211,50 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     expect(k("fehlt").textContent).toContain("Datei fehlt");
     expect(k("drive").textContent).toContain("Kommt noch");
     expect(name("drive")).toBe("Blatt3.pdf");
+    // Unavailable file stays a plain span, not a broken open button (#2595).
+    expect(box.querySelector('.kachel-datei[data-fuer="drive"]')?.tagName).toBe("SPAN");
     expect(k("sperr").textContent).toContain("PDF gesperrt");
+  });
+
+  it("opens the PDF in Dateien when clicking its .kachel-datei button without dragging the board (#2595)", async () => {
+    const geheZu = vi.fn();
+    const nav: Navigation = {
+      lernpfad: vi.fn(),
+      lernZiel: null,
+      alleLektionen: vi.fn(),
+      oeffneFach: vi.fn(),
+      fachZiel: null,
+      oeffneKnoten: vi.fn(),
+      knotenZiel: null,
+      geheZu,
+      leistenKlick: 0,
+    };
+    const geoeffnet: Array<{ vault: string; kennung: string }> = [];
+    const beimOeffnen = (e: Event) => geoeffnet.push((e as CustomEvent<{ vault: string; kennung: string }>).detail);
+    window.addEventListener(DATEI_OEFFNEN, beimOeffnen);
+    try {
+      await act(async () =>
+        root.render(
+          <NavigationKontext.Provider value={nav}>
+            <BrettFlaeche stand={brett([pdfKachel("p1", "01PDF000000000000000000001")])} aendern={async () => brett([])} />
+          </NavigationKontext.Provider>,
+        ),
+      );
+      const titel = box.querySelector<HTMLButtonElement>('button.kachel-datei[data-fuer="p1"]');
+      expect(titel).not.toBeNull();
+      expect(titel!.getAttribute("aria-label")).toBe("Datei öffnen: Skriptum Optik.pdf");
+      // Pointer down on the filename button must not start a board drag or activate the tile.
+      const runter = new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 20, clientY: 20 });
+      const gestoppt = vi.spyOn(runter, "stopPropagation");
+      await act(async () => void titel!.dispatchEvent(runter));
+      expect(gestoppt).toHaveBeenCalled();
+      expect(k("p1").classList.contains("aktiv")).toBe(false);
+
+      await act(async () => titel!.click());
+      expect(geoeffnet).toEqual([{ vault: "v1", kennung: "01PDF000000000000000000001" }]);
+      expect(geheZu).toHaveBeenCalledWith("dateien");
+    } finally {
+      window.removeEventListener(DATEI_OEFFNEN, beimOeffnen);
+    }
   });
 });

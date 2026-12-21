@@ -4,6 +4,8 @@ import type { Datei } from "../../../../typen/Datei";
 import type { Farbe } from "../../../../typen/Farbe";
 import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
 import { explorerApi } from "../../explorer/api";
+import { oeffneInDateien } from "../../explorer/oeffnen";
+import { useNavigation } from "../../layout/navigation";
 import "../karten-k2.css";
 import "./pdf.css";
 
@@ -36,6 +38,7 @@ const basename = (pfad: string) => pfad.split("/").at(-1) ?? pfad;
  * clicking into the tile activates it so the wheel scrolls the PDF until a click outside or Esc.
  */
 export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
+  const { geheZu } = useNavigation();
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
   const [aktiv, setAktiv] = useState(false);
   const aktivRef = useRef(aktiv);
@@ -121,11 +124,30 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
     <>
       {/* Beside the tile like A1's names (KachelLeiste `dateiname`), so the tile cannot clip it; the
           name comes only after the lookup, which `dateiname` cannot wait for. */}
-      {name && (
-        <span className="kachel-datei" data-fuer={el.id} style={{ left: style.left, top: style.top }}>
-          {name}
-        </span>
-      )}
+      {name &&
+        (lage.art === "da" ? (
+          <button
+            type="button"
+            className="kachel-datei kachel-datei-knopf"
+            data-fuer={el.id}
+            style={{ left: style.left, top: style.top }}
+            aria-label={`Datei öffnen: ${name}`}
+            title={`Datei öffnen: ${name}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              oeffneInDateien(vault, kennung);
+              geheZu("dateien");
+            }}
+          >
+            {name}
+          </button>
+        ) : (
+          <span className="kachel-datei" data-fuer={el.id} style={{ left: style.left, top: style.top }}>
+            {name}
+          </span>
+        ))}
       <div
         ref={wurzel}
         className={`brett-el brett-pdf${aktiv ? " aktiv" : ""}`}

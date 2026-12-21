@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { vorlesungStelle } from "../api";
 import { brettBildAblegen, brettKarteAnlegen, brettTonstelle, KARTE, neueId, whiteboardsListe, type BrettEreignis } from "./api";
@@ -21,6 +21,7 @@ import { meldeKisten } from "../buehne/zustand";
 import { obersterDialog } from "../design/Dialog";
 import { Steckplatz } from "../design/steckplatz";
 import { SymbolBild } from "../design/SymbolBild";
+import { useNavigation } from "../layout/navigation";
 import { istAltGr, istTextfeld } from "../layout/tastatur";
 import { legeVor } from "../tutor/anfrage";
 import { bilderAusAblage, holeAnhaenge, tauriBildLesen } from "../feedback/bilder";
@@ -33,6 +34,7 @@ import { ausweichen } from "./ausweichen";
 import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
+import { oeffneInDateien } from "../explorer/oeffnen";
 import type { Datei } from "../../../typen/Datei";
 import { ausschnitt, ausschnittGroesse, bild, eigeneFormel, faerbe, gegenteil, gegenteilAlle, gezeigteStelle, strich, textNeu, verbindungsPfad, verbindungsText, werkzeug, type StrichTon } from "./werkzeug";
 import { vorlesungAufnahme } from "../vorlesung/aufnahme";
@@ -141,6 +143,19 @@ export function BrettFlaeche({
   /** The whole state while a block plays only part of it: a calculation keeps room for all its lines. */
   ganz?: BrettStand;
 }) {
+  const { geheZu } = useNavigation();
+  const oeffneKachelDatei = useCallback(
+    (ziel: string) => {
+      void invoke<[string, Datei] | null>("brett_kachel_datei", { ziel })
+        .then((gefunden) => {
+          if (!gefunden?.[1].da) return;
+          oeffneInDateien(gefunden[0], gefunden[1].kennung);
+          geheZu("dateien");
+        })
+        .catch(() => {});
+    },
+    [geheZu],
+  );
   // Cards and tiles drawn before the core persisted them (#2439): shown at once, gone once the state has them or saving failed.
   const [wartend, setWartend] = useState<BrettLiegend[]>([]);
   const standIdRef = useRef(stand.id);
@@ -2259,6 +2274,11 @@ export function BrettFlaeche({
                 : kachel.art === "notiz" ? () => setNotizEdit(kachel.id)
                 : kachel.art === "text" && kachel.wer === "ich" ? () => setEntwurf({ x: kachel.x * EINHEIT, y: kachel.y * EINHEIT, text: kachel.text, id: kachel.id })
                 : undefined}
+              oeffneDatei={
+                (kachel.art === "notiz" || kachel.art === "pdf") && kachel.ziel
+                  ? () => oeffneKachelDatei(kachel.ziel)
+                  : undefined
+              }
             />
           );
         })()}
