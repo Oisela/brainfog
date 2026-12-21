@@ -23,6 +23,57 @@ export type Inhalt = { art: "zeilen"; gruppen: { name: string; zeilen: Zeile[] }
 
 /** At most this many hits stand in the list; typing narrows it. */
 const HOECHSTENS = 30;
+const MENUE_RAND = 8;
+
+export type Rechteck = { links: number; oben: number; breite: number; hoehe: number };
+
+const schneidet = (a: Rechteck, b: Rechteck) =>
+  a.links < b.links + b.breite && a.links + a.breite > b.links && a.oben < b.oben + b.hoehe && a.oben + a.hoehe > b.oben;
+
+/**
+ * Clamps the menu into its parent plane and shifts it outside `.brett-pdf` tiles when space allows,
+ * choosing the nearest non-overlapping edge (left, right, above, below) so PDF content stays clear (#2602).
+ */
+export function menuePlatz({
+  links,
+  oben,
+  breite,
+  hoehe,
+  flaecheB,
+  flaecheH,
+  sperren = [],
+}: {
+  links: number;
+  oben: number;
+  breite: number;
+  hoehe: number;
+  flaecheB: number;
+  flaecheH: number;
+  sperren?: Rechteck[];
+}): { links: number; oben: number } {
+  const klemme = (l: number, o: number): Rechteck => ({
+    links: Math.max(MENUE_RAND, Math.min(l, flaecheB - breite - MENUE_RAND)),
+    oben: Math.max(MENUE_RAND, Math.min(o, flaecheH - hoehe - MENUE_RAND)),
+    breite,
+    hoehe,
+  });
+  const wunsch = klemme(links, oben);
+  if (!sperren.some((s) => schneidet(wunsch, s))) return { links: wunsch.links, oben: wunsch.oben };
+  const kandidaten: Rechteck[] = [];
+  for (const s of sperren) {
+    if (!schneidet(wunsch, s)) continue;
+    kandidaten.push(
+      klemme(s.links - breite - MENUE_RAND, wunsch.oben),
+      klemme(s.links + s.breite + MENUE_RAND, wunsch.oben),
+      klemme(wunsch.links, s.oben - hoehe - MENUE_RAND),
+      klemme(wunsch.links, s.oben + s.hoehe + MENUE_RAND),
+    );
+  }
+  const frei = kandidaten.filter((k) => !sperren.some((s) => schneidet(k, s)));
+  if (!frei.length) return { links: wunsch.links, oben: wunsch.oben };
+  frei.sort((a, b) => Math.hypot(a.links - wunsch.links, a.oben - wunsch.oben) - Math.hypot(b.links - wunsch.links, b.oben - wunsch.oben));
+  return { links: frei[0].links, oben: frei[0].oben };
+}
 
 export function FlaechenMenue({ links, oben, inhalt, zu }: { links: number; oben: number; inhalt: Inhalt; zu: () => void }) {
   const huelle = useRef<HTMLDivElement>(null);
@@ -31,9 +82,15 @@ export function FlaechenMenue({ links, oben, inhalt, zu }: { links: number; oben
     const el = huelle.current;
     const p = el?.offsetParent as HTMLElement | null;
     if (!el || !p || !p.clientWidth || !p.clientHeight) return setOrt({ links, oben });
-    const l = Math.max(8, Math.min(links, p.clientWidth - el.offsetWidth - 8));
-    const o = Math.max(8, Math.min(oben, p.clientHeight - el.offsetHeight - 8));
-    setOrt({ links: l, oben: o });
+    const pr = p.getBoundingClientRect();
+    const sperren: Rechteck[] =
+      pr.width > 0 && pr.height > 0
+        ? [...p.querySelectorAll<HTMLElement>(".brett-pdf")].flatMap((pdf) => {
+            const r = pdf.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 ? [{ links: r.left - pr.left, oben: r.top - pr.top, breite: r.width, hoehe: r.height }] : [];
+          })
+        : [];
+    setOrt(menuePlatz({ links, oben, breite: el.offsetWidth, hoehe: el.offsetHeight, flaecheB: p.clientWidth, flaecheH: p.clientHeight, sperren }));
   }, [links, oben, inhalt.art]);
   useEffect(() => {
     const daneben = (e: PointerEvent) => {

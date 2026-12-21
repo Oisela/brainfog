@@ -15,13 +15,16 @@ export interface PdfDokument {
   seiten: number;
   /**
    * Draws a page into the canvas, `breite` CSS pixels wide. With `bereich` (shares of the page) the
-   * canvas holds only that cut-out of the page at this scale. A new call replaces the running one.
+   * canvas holds only that cut-out of the page at this scale. Optional `aussenSkala` multiplies the
+   * pixel density (e.g. whiteboard camera zoom), capped against OOM. A new call replaces the running one.
    */
-  zeichne(seite: number, canvas: HTMLCanvasElement, breite: number, bereich?: Bereich): Promise<void>;
+  zeichne(seite: number, canvas: HTMLCanvasElement, breite: number, bereich?: Bereich, aussenSkala?: number): Promise<void>;
   /** The text runs of a page with their boxes, for pointing at a text (BUEHNE-9). */
   stuecke(seite: number): Promise<TextStueck[]>;
   /** Switches the annotation tool (highlight, ink, or off). */
   werkzeug?(w: PdfWerkzeug): void;
+  /** Sets the active highlight color used by the Textmarker tool (hex). */
+  markerFarbe?(farbe: string): void;
   /** Highlights the current DOM text selection in `farbe` (hex) and returns to the previous tool. */
   markiereAuswahl?(farbe: string): Promise<void>;
   /**
@@ -42,7 +45,7 @@ export interface PdfDokument {
    */
   legeAuf?(daten: ArrayBuffer): Promise<Uint8Array>;
   /** Pre-renders a neighbor page offscreen into the document's page bitmap cache. */
-  vorrendern?(seite: number, breite: number): Promise<void>;
+  vorrendern?(seite: number, breite: number, aussenSkala?: number): Promise<void>;
   /** Cancels any running foreground or background page render tasks. */
   abbrechen?(): void;
   /** Fires when annotations become modified (stroke/highlight added or changed). */
@@ -130,16 +133,19 @@ export async function linksAus(dok: MitZiel & { numPages: number }, page: MitLin
 
 /** Sharper on HiDPI screens, but no huge canvases for a page that fills the window. */
 const MAX_DICHTE = 2;
+/** External zoom (e.g. whiteboard camera) scales DPR up to this cap; edge cap below prevents OOM. */
+const MAX_ZOOM_DICHTE = 4;
 /** Cut-outs only allocate pixels for `bereich`, so supersample for HiDPI screens & board zoom. */
 const AUSSCHNITT_MIN_DICHTE = 2;
 const AUSSCHNITT_MAX_DICHTE = 3;
 const MAX_AUSSCHNITT_KANTE = 4096;
 
-/** Pixel density for `zeichne`: cut-outs render sharper on HiDPI displays and zoomed boards. */
-export function pdfRenderDichte(dpr: number, ausschnitt: boolean): number {
+/** Pixel density for `zeichne`: includes optional external zoom (e.g. whiteboard camera), capped against OOM. */
+export function pdfRenderDichte(dpr: number, ausschnitt: boolean, zoom = 1): number {
   const basis = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
-  if (!ausschnitt) return Math.min(basis, MAX_DICHTE);
-  return Math.min(Math.max(basis * 1.5, AUSSCHNITT_MIN_DICHTE), AUSSCHNITT_MAX_DICHTE);
+  const faktor = Number.isFinite(zoom) && zoom > 1 ? zoom : 1;
+  if (!ausschnitt) return Math.min(basis * faktor, faktor > 1 ? MAX_ZOOM_DICHTE : MAX_DICHTE);
+  return Math.min(Math.max(basis * faktor * 1.5, AUSSCHNITT_MIN_DICHTE), AUSSCHNITT_MAX_DICHTE);
 }
 
 type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -458,6 +464,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
   let laufend: { abbrechen: () => void; fertig: Promise<void> } | null = null;
   let vorrenderLaufend: { abbrechen: () => void; fertig: Promise<void> } | null = null;
   let aktuellesWerkzeug: PdfWerkzeug = "aus";
+  let aktuelleMarkerFarbe: string | null = null;
   // "seite:werkzeug" already reported: each is logged once per opening, not with every save.
   const gemeldet = new Set<string>();
   const eigeneHoerer = new Set<() => void>();
@@ -641,6 +648,9 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       if (aktuellesWerkzeug !== "aus") {
         void manager.updateMode(editorModus(aktuellesWerkzeug), null, true);
       }
+      if (aktuelleMarkerFarbe) {
+        manager.updateParams?.(pdfjs.AnnotationEditorParamsType.HIGHLIGHT_COLOR, aktuelleMarkerFarbe);
+      }
     }
     const massstab = viewport.scale / pdfjs.PixelsPerInch.PDF_TO_CSS_UNITS;
     if (massstab !== letzterMassstab) {
@@ -741,19 +751,18 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
     page: Awaited<ReturnType<typeof dokument.getPage>>,
     breite: number,
     bereich?: Bereich,
+    aussenSkala = 1,
   ) {
     const basis = page.getViewport({ scale: 1 });
     const cssSkala = breite / basis.width;
     const { x, y, b, h } = bereich ?? { x: 0, y: 0, b: 1, h: 1 };
-    let dichte = pdfRenderDichte(window.devicePixelRatio || 1, !!bereich);
+    let dichte = pdfRenderDichte(window.devicePixelRatio || 1, !!bereich, aussenSkala);
     const cssBreite = basis.width * cssSkala * b;
     const cssHoehe = basis.height * cssSkala * h;
-    if (bereich) {
-      // Keep cut-out backing canvases within GPU texture limits on WebKitGTK/Chromium.
-      const maxKante = Math.max(cssBreite, cssHoehe) * dichte;
-      if (maxKante > MAX_AUSSCHNITT_KANTE) {
-        dichte = (dichte * MAX_AUSSCHNITT_KANTE) / maxKante;
-      }
+    // Keep backing canvases within GPU texture limits on WebKitGTK/Chromium against OOM.
+    const maxKante = Math.max(cssBreite, cssHoehe) * dichte;
+    if (maxKante > MAX_AUSSCHNITT_KANTE) {
+      dichte = (dichte * MAX_AUSSCHNITT_KANTE) / maxKante;
     }
     const cssViewport = page.getViewport({ scale: cssSkala });
     const viewport = bereich ? page.getViewport({ scale: cssSkala * dichte }) : cssViewport;
@@ -774,7 +783,12 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       aktuellesWerkzeug = w;
       if (manager) void manager.updateMode(editorModus(w), null, true);
     },
+    markerFarbe(farbe) {
+      aktuelleMarkerFarbe = farbe;
+      manager?.updateParams?.(pdfjs.AnnotationEditorParamsType.HIGHLIGHT_COLOR, farbe);
+    },
     async markiereAuswahl(farbe) {
+      aktuelleMarkerFarbe = farbe;
       if (!manager) return;
       const vorher = aktuellesWerkzeug;
       if (vorher !== "marker") {
@@ -860,14 +874,10 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
         });
       });
     },
-    vorrendern(seite, breite) {
+    vorrendern(seite, breite, aussenSkala = 1) {
       if (seite < 1 || seite > dokument.numPages || breite <= 0 || typeof document === "undefined") {
         return Promise.resolve();
       }
-      const dichte = pdfRenderDichte(window.devicePixelRatio || 1, false);
-      const schluessel = seitenCacheSchluessel(seite, breite, dichte);
-      if (seitenCache.has(schluessel)) return Promise.resolve();
-
       vorrenderLaufend?.abbrechen();
       const vorher = Promise.all([
         laufend?.fertig.catch(() => {}) ?? Promise.resolve(),
@@ -878,10 +888,12 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       const offscreen = document.createElement("canvas");
       const fertig = vorher
         .then(async () => {
-          if (abgebrochen || seitenCache.has(schluessel)) return;
+          if (abgebrochen) return;
           const page = await dokument.getPage(seite);
           if (abgebrochen) return;
-          const geo = seiteGeometrie(page, breite);
+          const geo = seiteGeometrie(page, breite, undefined, aussenSkala);
+          const schluessel = seitenCacheSchluessel(seite, breite, geo.dichte);
+          if (seitenCache.has(schluessel)) return;
           offscreen.width = geo.canvasBreite;
           offscreen.height = geo.canvasHoehe;
           const task = page.render({
@@ -910,7 +922,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       };
       return fertig;
     },
-    zeichne(seite, canvas, breite, bereich) {
+    zeichne(seite, canvas, breite, bereich, aussenSkala = 1) {
       laufend?.abbrechen();
       vorrenderLaufend?.abbrechen();
       const vorher = laufend?.fertig ?? Promise.resolve();
@@ -922,7 +934,7 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
           if (abgebrochen) return;
           const page = await dokument.getPage(seite);
           if (abgebrochen) return;
-          const geo = seiteGeometrie(page, breite, bereich);
+          const geo = seiteGeometrie(page, breite, bereich, aussenSkala);
           const cacheKey = !bereich ? seitenCacheSchluessel(seite, breite, geo.dichte) : null;
           const treffer = cacheKey ? seitenCache.get(cacheKey) : undefined;
           const zielCtx = treffer ? canvas.getContext("2d") : null;

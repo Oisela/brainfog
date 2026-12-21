@@ -98,7 +98,7 @@ describe("FeedbackSymbol text selection popup", () => {
     expect(box.querySelector(".feedback-auswahl")).toBeNull();
   });
 
-  it("highlights with chosen color in PDF and directly in note editor", async () => {
+  it("highlights directly with the last-used color (default fallback) and lets users switch color (#2603)", async () => {
     const markierePdf = vi.fn();
     const pdfBox = document.createElement("div");
     box.appendChild(pdfBox);
@@ -120,15 +120,40 @@ describe("FeedbackSymbol text selection popup", () => {
     try {
       await act(async () => root.render(<FeedbackSymbol />));
 
-      // PDF: clicking Markieren opens color swatches, picking one calls markiere(hex).
+      // No stored color: clicking Markieren directly highlights with default (first color: Gelb).
       await act(async () => {
         waehleText("Satz von Gauß", pdfBox);
       });
       await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="Markieren"]')!.click());
+      expect(markierePdf).toHaveBeenLastCalledWith("#FFFF98");
+      expect(box.querySelector(".feedback-auswahl")).toBeNull();
+
+      // Invalid stored color falls back safely to default.
+      localStorage.setItem("lern.pdfMarkerFarbe", "#000000");
+      await act(async () => {
+        waehleText("Faraday-Gesetz", pdfBox);
+      });
+      await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="Markieren"]')!.click());
+      expect(markierePdf).toHaveBeenLastCalledWith("#FFFF98");
+
+      // Color picker button opens swatches; choosing Blau highlights and persists it to localStorage.
+      await act(async () => {
+        waehleText("Ampère-Gesetz", pdfBox);
+      });
+      await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="Markierungsfarbe wählen"]')!.click());
       const blau = box.querySelector<HTMLButtonElement>('button[aria-label="Markieren: Blau"]')!;
       expect(blau).not.toBeNull();
       await act(async () => blau.click());
-      expect(markierePdf).toHaveBeenCalledWith("#80EBFF");
+      expect(markierePdf).toHaveBeenLastCalledWith("#80EBFF");
+      expect(localStorage.getItem("lern.pdfMarkerFarbe")).toBe("#80EBFF");
+      expect(box.querySelector(".feedback-auswahl")).toBeNull();
+
+      // Next click on Markieren directly applies the remembered color (Blau).
+      await act(async () => {
+        waehleText("Maxwell-Gleichung", pdfBox);
+      });
+      await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="Markieren"]')!.click());
+      expect(markierePdf).toHaveBeenLastCalledWith("#80EBFF");
       expect(box.querySelector(".feedback-auswahl")).toBeNull();
 
       // Note editor (.cm-content): selection is accepted and Markieren highlights directly.
@@ -141,6 +166,30 @@ describe("FeedbackSymbol text selection popup", () => {
     } finally {
       abPdf();
       abNotiz();
+    }
+  });
+
+  it("closes the selection toolbar on scroll or whiteboard wheel pan (#2601)", async () => {
+    const brett = document.createElement("div");
+    brett.className = "brett-raum";
+    document.body.appendChild(brett);
+    try {
+      await act(async () => root.render(<FeedbackSymbol />));
+      await act(async () => {
+        waehleText("Impulse im Raum", brett);
+      });
+      expect(box.querySelector(".feedback-auswahl")).not.toBeNull();
+      await act(async () => void brett.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 60 })));
+      expect(box.querySelector(".feedback-auswahl")).toBeNull();
+
+      await act(async () => {
+        waehleText("Drehimpuls", brett);
+      });
+      expect(box.querySelector(".feedback-auswahl")).not.toBeNull();
+      await act(async () => void window.dispatchEvent(new Event("scroll", { bubbles: false })));
+      expect(box.querySelector(".feedback-auswahl")).toBeNull();
+    } finally {
+      brett.remove();
     }
   });
 

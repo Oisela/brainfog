@@ -235,3 +235,34 @@ it("skips moving endOfContent during selectionchange on Chromium >= 148 (#2409)"
     if (altUa) Object.defineProperty(Navigator.prototype, "userAgent", altUa);
   }
 });
+
+it("scales full-page PDF render density with external zoom and caps backing canvas against OOM (#2600)", async () => {
+  expect(pdfRenderDichte(1.5, false, 1)).toBe(1.5);
+  expect(pdfRenderDichte(1.5, false, 0.5)).toBe(1.5);
+  expect(pdfRenderDichte(1.5, false, 1.5)).toBe(2.25);
+  expect(pdfRenderDichte(1.5, false, 2)).toBe(3);
+  expect(pdfRenderDichte(1.5, false, 3)).toBe(4);
+  expect(pdfRenderDichte(2, false, 4)).toBe(4);
+  expect(pdfRenderDichte(2, false, 1)).toBe(2);
+  expect(pdfRenderDichte(3, false, 1)).toBe(2);
+
+  const altDpr = window.devicePixelRatio;
+  Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1.5 });
+  try {
+    const canvas = document.createElement("canvas");
+    const d = await ladePdf(new ArrayBuffer(1));
+    await d.zeichne(1, canvas, 600, undefined, 2);
+    // Logical CSS width stays 600px while backing canvas renders at 1.5 × 2 = 3x (1800px).
+    expect(canvas.style.width).toBe("600px");
+    expect(canvas.width).toBe(1800);
+    expect(canvas.height).toBe(Math.round(140 * 6 * 3));
+
+    // Extreme zoomed full page stays capped at 4096px GPU texture edge against OOM.
+    await d.zeichne(1, canvas, 2400, undefined, 4);
+    expect(canvas.style.width).toBe("2400px");
+    expect(Math.max(canvas.width, canvas.height)).toBeLessThanOrEqual(4096);
+    d.schliesse();
+  } finally {
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: altDpr });
+  }
+});

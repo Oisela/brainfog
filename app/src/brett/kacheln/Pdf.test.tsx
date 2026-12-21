@@ -257,4 +257,42 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
       window.removeEventListener(DATEI_OEFFNEN, beimOeffnen);
     }
   });
+
+  it("re-renders embedded PDF with whiteboard camera zoom factor (#2600)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let meldeNahe: ((e: { target: Element; isIntersecting: boolean }[]) => void) | undefined;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: typeof meldeNahe) {
+          meldeNahe = cb;
+        }
+        observe(target: Element) {
+          if ((target as HTMLElement).dataset.seite === "1") meldeNahe?.([{ target, isIntersecting: true }]);
+        }
+        disconnect() {}
+      },
+    );
+    try {
+      await zeige([pdfKachel("p1", "01PDF000000000000000000001")]);
+      dokument.zeichne.mockClear();
+      const vergroessern = box.querySelector<HTMLButtonElement>('button[aria-label="Vergrößern"]')!;
+      // Click zoom in multiple times to push camera zoom clearly above 1.5x.
+      await act(async () => vergroessern.click());
+      await act(async () => vergroessern.click());
+      await act(async () => vergroessern.click());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(250);
+      });
+      const m = /scale\(([\d.]+)\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)!;
+      const kamK = Number(m[1]);
+      expect(kamK).toBeGreaterThan(1.5);
+      expect(dokument.zeichne).toHaveBeenCalled();
+      const letzterAufruf = dokument.zeichne.mock.calls.at(-1)! as unknown[];
+      expect(letzterAufruf[4]).toBeGreaterThanOrEqual(kamK);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 });

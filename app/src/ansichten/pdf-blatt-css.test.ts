@@ -94,4 +94,26 @@ describe("a PDF page clips pdf.js's layers, not the notes (Prüfer, Runde 2)", (
     expect(gedreht.maxWidth).toBe("none");
     expect(gedreht.maxHeight).toBe("none");
   });
+
+  it("softens PDF highlight corners and avoids evenodd overlap cutouts (#2603)", () => {
+    const stil = document.createElement("style");
+    stil.textContent = ["src/design/tokens.css", "src/ansichten/probepruefung.css"]
+      .map((f) => readFileSync(f, "utf8"))
+      .join("\n");
+    document.head.appendChild(stil);
+    document.body.innerHTML = `<div class="pdf-blatt">
+      <div class="canvasWrapper pdf-mal"><svg class="highlight"></svg><svg class="highlight free"></svg></div>
+      <div class="pdf-auflage"><div class="pdf-marke"></div></div>
+    </div>`;
+    const root = getComputedStyle(document.documentElement);
+    const rXs = root.getPropertyValue("--r-xs").trim();
+    const marke = getComputedStyle(document.querySelector(".pdf-marke")!);
+    const textHl = getComputedStyle(document.querySelector(".pdf-mal svg.highlight:not(.free)")!);
+    const freeHl = getComputedStyle(document.querySelector(".pdf-mal svg.highlight.free")!);
+    expect(marke.borderRadius).toBe(rXs);
+    expect(textHl.fillRule).toBe("nonzero");
+    expect(textHl.borderRadius).toBe(rXs);
+    expect(freeHl.strokeLinecap).toBe("round");
+    expect(freeHl.strokeLinejoin).toBe("round");
+  });
 });

@@ -526,6 +526,21 @@
   background: var(--marker-farbe);
   cursor: pointer;
 }
+.feedback-farbe-wahl {
+  width: 22px;
+  min-width: 22px;
+}
+.feedback-farbe-punkt {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent);
+  background: var(--marker-farbe);
+}
+.feedback-farbe[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .feedback-farbe:hover,
 .feedback-farbe:focus-visible {
   transform: scale(1.12);
