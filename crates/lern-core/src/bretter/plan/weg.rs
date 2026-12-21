@@ -666,6 +666,7 @@ pub fn freigehalten(vault: &Vault, brett: &str) -> Result<Vec<platz::Liegt>> {
             rechnung: String::new(),
             linie: None,
             ich: false,
+            hat_titel: false,
         })
         .collect())
 }
@@ -705,6 +706,7 @@ mod tests {
                 rechnung: String::new(),
                 linie: None,
                 ich: false,
+                hat_titel: false,
             },
         );
         let lebende = |_s: usize, _p: &PlanPunkt| -> Vec<String> {
