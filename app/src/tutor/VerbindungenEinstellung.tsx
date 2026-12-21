@@ -623,7 +623,7 @@ function VerbindungZeile({
                 </button>
               </span>
             ) : (
-              <button ref={loeschen} type="button" className="verweis klein" aria-label={`Verbindung „${v.name}“ löschen`} onClick={() => setFrage(true)}>
+              <button ref={loeschen} type="button" className="verweis klein" aria-label={`Verbindung „${v.name}“ löschen`} title={`Verbindung „${v.name}“ löschen`} onClick={() => setFrage(true)}>
                 Löschen …
               </button>
             )}

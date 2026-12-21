@@ -171,17 +171,17 @@ export function ReiterLinks({ aktiv, onWaehle }: { aktiv: AnsichtId; onWaehle: (
           </summary>
           <div className="reiter-sort-wahl">
             <span>{t("Sortieren", "Sort")}</span>
-            <button type="button" aria-pressed={!altZuerst} onClick={() => merke(ALT_KEY, "")}>
+            <button type="button" aria-pressed={!altZuerst} title={t("Neueste Einträge zuerst anzeigen", "Show newest entries first")} onClick={() => merke(ALT_KEY, "")}>
               {t("Neu zuerst", "Newest first")}
             </button>
-            <button type="button" aria-pressed={altZuerst} onClick={() => merke(ALT_KEY, "1")}>
+            <button type="button" aria-pressed={altZuerst} title={t("Älteste Einträge zuerst anzeigen", "Show oldest entries first")} onClick={() => merke(ALT_KEY, "1")}>
               {t("Alt zuerst", "Oldest first")}
             </button>
             <span>{t("Gruppieren", "Group")}</span>
-            <button type="button" aria-pressed={!nachCortex} onClick={() => merke(SORT_KEY, "")}>
+            <button type="button" aria-pressed={!nachCortex} title={t("Verlauf ohne Gruppierung anzeigen", "Show history without grouping")} onClick={() => merke(SORT_KEY, "")}>
               {t("Keine", "None")}
             </button>
-            <button type="button" aria-pressed={nachCortex} onClick={() => merke(SORT_KEY, "1")}>
+            <button type="button" aria-pressed={nachCortex} title={t("Verlauf nach Cortex gruppieren", "Group history by Cortex")} onClick={() => merke(SORT_KEY, "1")}>
               {t("Nach Cortex", "By Cortex")}
             </button>
           </div>

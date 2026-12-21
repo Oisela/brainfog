@@ -1527,6 +1527,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             className="explorer-aufraeumen-knopf"
             disabled={!vaults?.length}
             aria-pressed={Boolean(aufraeumen)}
+            title={t("Dateien im Ordner automatisch sortieren", "Automatically organize files in folder")}
             onClick={() => {
               const ziel = zielOrt();
               if (ziel) setAufraeumen(aufraeumen ? null : ziel);
@@ -1542,7 +1543,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             >
               <div className="explorer-neu-kopf">
                 <span>{t(`Neue Dateien (${vorschlaege.length})`, `New files (${vorschlaege.length})`)}</span>
-                <button className="explorer-alle" aria-label={t("Allen neuen Dateien zustimmen", "Approve all new files")} onClick={() => alleZustimmen(null, null)}>
+                <button
+                  className="explorer-alle"
+                  aria-label={t("Allen neuen Dateien zustimmen", "Approve all new files")}
+                  title={t("Allen neuen Dateien zustimmen", "Approve all new files")}
+                  onClick={() => alleZustimmen(null, null)}
+                >
                   {t("Alle zustimmen", "Approve all")}
                 </button>
                 <button className="explorer-neu-zu" aria-label={t("Schließen", "Close")} title={t("Schließen", "Close")} onClick={() => setZeigeNeu(false)}>
@@ -1560,6 +1566,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                       <button
                         className="explorer-alle"
                         aria-label={t(`Alle in ${woVon(ps[0])} zustimmen`, `Approve all in ${woVon(ps[0])}`)}
+                        title={t(`Alle in ${woVon(ps[0])} zustimmen`, `Approve all in ${woVon(ps[0])}`)}
                         onClick={() => alleZustimmen(ps[0].vault, ordnerVon(ps[0].pfad))}
                       >
                         {t("Alle zustimmen", "Approve all")}

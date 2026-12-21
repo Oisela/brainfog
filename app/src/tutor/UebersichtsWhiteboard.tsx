@@ -515,7 +515,7 @@ export function UebersichtsWhiteboard({
         <div className="sf-kopf-links">
           <span className="sf-pille">{titel}</span>
           <div className="sf-zoom-inline" aria-label="Whiteboard-Zoom">
-            <button type="button" className="sf-mini" aria-label="Verkleinern" onClick={() => zoomeUmFaktor(0.85)}>
+            <button type="button" className="sf-mini" aria-label="Verkleinern" title="Verkleinern" onClick={() => zoomeUmFaktor(0.85)}>
               −
             </button>
             <button
@@ -529,7 +529,7 @@ export function UebersichtsWhiteboard({
             >
               {zoomProzent} %
             </button>
-            <button type="button" className="sf-mini" aria-label="Vergrößern" onClick={() => zoomeUmFaktor(1.18)}>
+            <button type="button" className="sf-mini" aria-label="Vergrößern" title="Vergrößern" onClick={() => zoomeUmFaktor(1.18)}>
               +
             </button>
             <button type="button" className="sf-btn" title="Alle Kacheln komplett ins Bild einpassen" onClick={allesZeigen}>

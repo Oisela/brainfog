@@ -133,6 +133,7 @@ export function SeiteSchreiben() {
               <button
                 type="button"
                 aria-label={`${w} entfernen`}
+                title={`${w} entfernen`}
                 onClick={() => {
                   setEigene((l) => l.filter((x) => x !== w));
                   void schreibenEigenesWort(w, false).catch(() =>

@@ -566,6 +566,7 @@ export function HansKachelBuehne({
                 type="button"
                 className="hans-kachel-mini"
                 aria-label="Vorheriger Zeigepunkt"
+                title="Vorheriger Zeigepunkt"
                 onClick={() =>
                   hansKachelBus.setzeZeiger((stand.zeigerSchritt! - 1 + zeigerListe.length) % zeigerListe.length, kontext)
                 }
@@ -576,6 +577,7 @@ export function HansKachelBuehne({
                 type="button"
                 className="hans-kachel-mini"
                 aria-label="Nächster Zeigepunkt"
+                title="Nächster Zeigepunkt"
                 onClick={() => hansKachelBus.setzeZeiger((stand.zeigerSchritt! + 1) % zeigerListe.length, kontext)}
               >
                 ›

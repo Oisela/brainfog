@@ -343,6 +343,7 @@ export function UpdatePopupVorschau() {
                 type="button"
                 className="upv-schliessen"
                 aria-label="Schließen"
+                title="Schließen"
                 onClick={() => setOffen(false)}
               >
                 × Schließen

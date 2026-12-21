@@ -98,7 +98,7 @@ export function SeiteDateien({
                     <button onClick={() => setFrage(null)}>Behalten</button>
                   </>
                 ) : (
-                  <button aria-label={`${v.name} entfernen`} onClick={() => setFrage(v.id)}>
+                  <button aria-label={`${v.name} entfernen`} title={`${v.name} entfernen`} onClick={() => setFrage(v.id)}>
                     Entfernen
                   </button>
                 )}
@@ -380,7 +380,7 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
                     />
                   </td>
                   <td>
-                    <button type="button" aria-label={`${z.pfad} bestätigen`} onClick={() => void ja([z])}>
+                    <button type="button" aria-label={`${z.pfad} bestätigen`} title={`${z.pfad} bestätigen`} onClick={() => void ja([z])}>
                       Ja
                     </button>
                   </td>

@@ -87,6 +87,7 @@ export function BildDatei({
           <button
             type="button"
             aria-label={t("Verkleinern", "Zoom out")}
+            title={t("Verkleinern", "Zoom out")}
             disabled={zoom === ZOOM_STUFEN[0]}
             onClick={() => zoomSchritt(-1)}
           >
@@ -95,6 +96,7 @@ export function BildDatei({
           <button
             type="button"
             aria-label={t("Größe zurücksetzen", "Reset zoom")}
+            title={t("Größe zurücksetzen", "Reset zoom")}
             onClick={() => setZoom((z) => (z === null ? 100 : null))}
           >
             {zoom === null ? t("Einpassen", "Fit") : `${zoom}%`}
@@ -102,6 +104,7 @@ export function BildDatei({
           <button
             type="button"
             aria-label={t("Vergrößern", "Zoom in")}
+            title={t("Vergrößern", "Zoom in")}
             disabled={zoom === ZOOM_STUFEN[ZOOM_STUFEN.length - 1]}
             onClick={() => zoomSchritt(1)}
           >
@@ -112,7 +115,11 @@ export function BildDatei({
           <div className="explorer-bild-aktionen">
             {kopf}
             {onExternOeffnen && (
-              <button type="button" onClick={onExternOeffnen}>
+              <button
+                type="button"
+                title={t("Bild im Standardprogramm öffnen", "Open image in default app")}
+                onClick={onExternOeffnen}
+              >
                 {t("Extern öffnen", "Open externally")}
               </button>
             )}

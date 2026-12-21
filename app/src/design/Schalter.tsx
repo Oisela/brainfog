@@ -4,6 +4,7 @@ interface Props {
   an: boolean;
   onWechsel: (an: boolean) => void;
   disabled?: boolean;
+  title?: string;
   children: ReactNode;
 }
 
@@ -12,13 +13,15 @@ interface Props {
  * the knob position (readable without color) and in `aria-checked` for screen readers, so the
  * label never needs a trailing "ja/nein" that changes its width.
  */
-export function Schalter({ an, onWechsel, disabled, children }: Props) {
+export function Schalter({ an, onWechsel, disabled, title, children }: Props) {
+  const hinweis = title ?? (typeof children === "string" ? children : undefined);
   return (
     <button
       type="button"
       role="switch"
       aria-checked={an}
       className="schalter"
+      title={hinweis}
       disabled={disabled}
       onClick={() => onWechsel(!an)}
     >
