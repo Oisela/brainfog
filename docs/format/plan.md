@@ -120,9 +120,16 @@ Tutor und Brücke schreiben nie direkt in `plaene/`, sondern hängen einen Vorsc
 - **`farbe`** am Fach (`fach.md`), optional: `'#rrggbb'`, in Anführungszeichen (ein `#` ohne sie beginnt in YAML einen Kommentar). Fehlt sie, nimmt die App ihre eigene Farbe für das Fach.
 - **Im Kern:** `bearbeiten::setze_farbe(vault, fach, farbe?)` ändert nur diese Zeile, klein geschrieben; leer entfernt sie. Regel in `felder::fach_pruefen` (siehe [Feldregeln](felder.md)), auch an importierten Fächern erlaubt (wie `prio`).
 
+## Abgleich und Update-Hinweis (0.8.56, P2)
+
+Additiv in `journal/`, damit der Änderungs-Detektor (`plan::aenderungen`) ohne KI-Aufruf erkennt, ob sich seit dem letzten Abgleich Quellen, Prüfungstermine oder verschobene Blöcke geändert haben:
+
+- **`{art:"plan_abgleich", tag, termine, quellen}`:** Vergleichsstand nach einem übernommenen Plan (`tag` als `JJJJ-MM-TT`, `termine` als `{fach_id: iso}`, `quellen` als Liste bekannter Quellen-IDs).
+- **`{art:"plan_hinweis_snooze", bis}`:** Stellt den Update-Hinweis bis zum Tag `bis` (`JJJJ-MM-TT`, exklusiv) zurück; `bis: null` hebt die Rückstellung sofort auf.
+
 ## Prüfen
 
-`lern pruefe <vault>` prüft jede Datei in `plaene/` (`plan::pruefe`): lesbar, `typ: plan`, ID nur einmal, `ab` ein Montag, Wochen aufsteigend, Tage und `posten.tag` in ihrer Woche, jedes Fach je Woche einmal, `lerntage` in halben Tagen, Posten-IDs eindeutig, je Posten höchstens ein Ziel und die passenden Zusätze, `posten.farbe` (`#rrggbb`) und `posten.zeichen` (einzeilig bis 32 Zeichen), Meilensteine mit Titel, `streichen` nur mit Posten des Plans, und dass `fach`, `thema`, `lektion` und `pruefung` Objekte dieser Art im Vault sind (Fehler). Unbekannte Felder im Plan sind eine Warnung. Dazu jede `farbe` am Fach (Fehler) und die Zeilen dieses Formats in `journal/`, die ihr Leser überspringen würde (`plan_geaendert`, `plan_vorschlag`, `plan_vorschlag_uebernommen`, `plan_vorschlag_gelassen`, `posten_erledigt`, `posten_notiz`, `woche_erledigt`, `woche_offen`, `woche_notiz`, `checkin`, `checkout`, `fach_pausiert`, `fach_fortgesetzt`, `todo_geaendert`; Warnung).
+`lern pruefe <vault>` prüft jede Datei in `plaene/` (`plan::pruefe`): lesbar, `typ: plan`, ID nur einmal, `ab` ein Montag, Wochen aufsteigend, Tage und `posten.tag` in ihrer Woche, jedes Fach je Woche einmal, `lerntage` in halben Tagen, Posten-IDs eindeutig, je Posten höchstens ein Ziel und die passenden Zusätze, `posten.farbe` (`#rrggbb`) und `posten.zeichen` (einzeilig bis 32 Zeichen), Meilensteine mit Titel, `streichen` nur mit Posten des Plans, und dass `fach`, `thema`, `lektion` und `pruefung` Objekte dieser Art im Vault sind (Fehler). Unbekannte Felder im Plan sind eine Warnung. Dazu jede `farbe` am Fach (Fehler) und die Zeilen dieses Formats in `journal/`, die ihr Leser überspringen würde (`plan_geaendert`, `plan_vorschlag`, `plan_vorschlag_uebernommen`, `plan_vorschlag_gelassen`, `posten_erledigt`, `posten_notiz`, `woche_erledigt`, `woche_offen`, `woche_notiz`, `plan_abgleich`, `plan_hinweis_snooze`, `checkin`, `checkout`, `fach_pausiert`, `fach_fortgesetzt`, `todo_geaendert`; Warnung).
 
 ## Migration
 

@@ -5,11 +5,24 @@
 use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
-use lern_core::{heute, plan, Id};
+use lern_core::dialog::{Bitte, Nachricht, Stop, Wahl};
+use lern_core::{heute, plan, Id, Vault};
+use lern_ki_http::{bezahlt, Anbieter};
 use serde::Serialize;
 use tauri::State;
 
-use crate::{with_vault, AppState};
+use crate::{aktueller_vault, with_vault, AppState};
+
+const WIZARD_TUTOR_MAX_TOKENS: u32 = 4096;
+const WIZARD_TUTOR_SYSTEM: &str = "Du begleitest den Lernenden im Plan-Assistenten (5 Schritte). \
+Du hast keine Werkzeuge und änderst nichts direkt; der Lernende prüft jeden Vorschlag vorher als Diff.\n\
+Antworte kurz auf Deutsch. Wenn der Lernende Wizard-Felder ändern will, hänge genau einen Block an:\n\
+```wizard-vorschlag\n\
+[{\"art\":\"datum|prio|pause|budget|quelle|lernmodus|schwerpunkt|regel\",\"fachId\":\"...\",\"nachher\":\"...\"}]\n\
+```\n\
+Für `quelle` braucht es zusätzlich `datei`, für `schwerpunkt` `fachId` + `text`, für `regel` `cortex` + `text`.\n\
+Erlaubte Werte: prio = hoch|mittel|niedrig, quelle = durcharbeiten|nachschlagen|nicht, \
+lernmodus = Übungen|Altklausuren|Skript-Theorie|Mix, datum = JJJJ-MM-TT.";
 
 #[derive(Debug, Serialize)]
 pub struct PlanSeite {
@@ -77,7 +90,8 @@ pub fn entscheiden_in(state: &AppState, id: &str, uebernehmen: bool) -> Result<(
         .map_err(|_| format!("Ungültige Vorschlags-ID: {id}"))?;
     with_vault(state, |v| {
         if uebernehmen {
-            plan::vorschlag_uebernehmen(v, id).map(|_| ())
+            plan::vorschlag_uebernehmen(v, id)?;
+            plan::abgleich_merken(v, lerntag())
         } else {
             plan::vorschlag_lassen(v, id)
         }
@@ -211,6 +225,97 @@ pub fn woche_notiz_schreiben_in(
     let pid = id_opt(plan_id, "Plan-ID")?;
     let w_tag = datum_parsen(woche)?;
     with_vault(state, |v| plan::woche_notiz_schreiben(v, pid, w_tag, text))
+}
+
+pub fn aenderungen_am(state: &AppState, tag: NaiveDate) -> Result<plan::PlanAenderungen, String> {
+    with_vault(state, |v| plan::aenderungen(v, tag))
+}
+
+pub fn snooze_am(state: &AppState, tag: NaiveDate, tage: Option<i64>) -> Result<(), String> {
+    let bis = match tage {
+        None => None,
+        Some(t) if (1..=365).contains(&t) => Some(tag + chrono::Duration::days(t)),
+        Some(_) => return Err("Snooze-Dauer muss zwischen 1 und 365 Tagen liegen.".into()),
+    };
+    with_vault(state, |v| plan::snooze_setzen(v, bis))
+}
+
+/// One tool-less, history-free AI turn for the wizard sidebar so "never overwrite silently" is
+/// enforced in code rather than only in the prompt (no write/stage tools, no global chat entry).
+async fn wizard_tutor_fragen_mit<A: Anbieter>(
+    anbieter: &A,
+    vault: &Vault,
+    frage: &str,
+) -> Result<String, String> {
+    if frage.trim().is_empty() {
+        return Err("Bitte gib eine kurze Nachricht ein.".into());
+    }
+    let bitte = Bitte {
+        system: WIZARD_TUTOR_SYSTEM.into(),
+        nachrichten: vec![Nachricht::nutzer(frage.trim())],
+        werkzeuge: Vec::new(),
+        wahl: Wahl::Keine,
+    };
+    let mut warnungen = Vec::new();
+    let mut still = |_: &str| {};
+    let (zug, _) = bezahlt(
+        anbieter,
+        vault,
+        "plan_wizard_tutor",
+        1,
+        None,
+        &bitte,
+        &mut still,
+        &mut warnungen,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if matches!(zug.stop, Stop::Ablehnung) {
+        return Err("Das Modell hat die Anfrage abgelehnt.".into());
+    }
+    let text = zug.text.trim().to_string();
+    if text.is_empty() && matches!(zug.stop, Stop::Laenge) {
+        return Err("Die Antwort wurde am Token-Limit abgeschnitten.".into());
+    }
+    Ok(text)
+}
+
+#[tauri::command]
+pub async fn plan_aenderungen(state: State<'_, AppState>) -> Result<plan::PlanAenderungen, String> {
+    aenderungen_am(&state, lerntag())
+}
+
+#[tauri::command]
+pub async fn plan_hinweis_snooze(
+    state: State<'_, AppState>,
+    tage: Option<i64>,
+) -> Result<(), String> {
+    snooze_am(&state, lerntag(), tage)
+}
+
+#[tauri::command]
+pub async fn plan_wizard_tutor_fragen(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tutor: State<'_, crate::tutor::TutorState>,
+    frage: String,
+) -> Result<String, String> {
+    let vault = aktueller_vault(&state)?;
+    let daten = crate::sicherung::daten_ordner(&app)?;
+    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+    let (v, modell, _) =
+        crate::tutor_frei::lauf_aus(&daten, crate::tutor_frei::Zweck::Gespraech, None)?;
+    let motor = crate::verbindungen::motor_fuer_daten(
+        &daten,
+        &tutor,
+        &v,
+        modell,
+        "low",
+        WIZARD_TUTOR_MAX_TOKENS,
+        true,
+    )
+    .await?;
+    wizard_tutor_fragen_mit(&motor, &vault, &frage).await
 }
 
 #[tauri::command]
@@ -568,5 +673,124 @@ mod tests {
         // Reject invalid inputs cleanly.
         assert!(punkt_notiz_lesen_in(&state, None, "kaputt").is_err());
         assert!(woche_notiz_lesen_in(&state, None, "kein-datum").is_err());
+    }
+
+    #[test]
+    fn aenderungen_snooze_and_abgleich_roundtrip() {
+        let (_d, state, vault, plan, montag) = aufbau();
+        plan::abgleich_merken(&vault, montag).unwrap();
+        let ruhig = aenderungen_am(&state, montag).unwrap();
+        assert!(!ruhig.hinweis);
+
+        let alt = aenderungen_am(&state, montag + chrono::Duration::days(20)).unwrap();
+        assert!(alt.hinweis);
+        assert_eq!(alt.schritte, vec![4]);
+
+        assert!(snooze_am(&state, montag, Some(0)).is_err());
+        assert!(snooze_am(&state, montag, Some(400)).is_err());
+        snooze_am(&state, montag + chrono::Duration::days(20), Some(7)).unwrap();
+        let gesnoozt = aenderungen_am(&state, montag + chrono::Duration::days(21)).unwrap();
+        assert!(!gesnoozt.hinweis);
+        assert!(gesnoozt.gesnoozt);
+        assert_eq!(
+            gesnoozt.snooze_bis,
+            Some(montag + chrono::Duration::days(27))
+        );
+
+        snooze_am(&state, montag + chrono::Duration::days(21), None).unwrap();
+        let reset = aenderungen_am(&state, montag + chrono::Duration::days(21)).unwrap();
+        assert!(reset.hinweis);
+        assert!(!reset.gesnoozt);
+
+        // Accepting a proposal records a fresh baseline.
+        let mut nachher = plan.clone();
+        nachher.wochen[0].faecher[0].posten.push(posten("Neu"));
+        let v = plan::vorschlagen(&vault, &plan::VorschlagEingabe::neu(nachher, Some("tutor")))
+            .unwrap();
+        entscheiden_in(&state, &v.id.to_string(), true).unwrap();
+        assert!(!aenderungen_am(&state, lerntag()).unwrap().hinweis);
+    }
+
+    struct FakeAnbieter {
+        stop: Stop,
+        text: &'static str,
+    }
+
+    impl Anbieter for FakeAnbieter {
+        fn modell_name(&self) -> &str {
+            "fake"
+        }
+
+        fn antwort_grenze(&self) -> u32 {
+            1024
+        }
+
+        fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+            10
+        }
+
+        fn kostet(&self) -> bool {
+            false
+        }
+
+        async fn sende_bitte(
+            &self,
+            bitte: &Bitte,
+            _text: &mut (dyn FnMut(&str) + Send),
+        ) -> Result<lern_core::dialog::Zug, lern_ki_http::HttpFehler> {
+            assert!(bitte.werkzeuge.is_empty(), "wizard tutor must be tool-less");
+            assert_eq!(bitte.wahl, Wahl::Keine, "wizard tutor must forbid tools");
+            assert_eq!(bitte.nachrichten.len(), 1, "no global history attached");
+            Ok(lern_core::dialog::Zug {
+                modell: "fake".into(),
+                text: self.text.into(),
+                aufrufe: Vec::new(),
+                stop: self.stop.clone(),
+                verbrauch: Default::default(),
+                roh: None,
+            })
+        }
+    }
+
+    #[test]
+    fn wizard_tutor_runs_toolless_and_outside_chat() {
+        let (_d, _state, vault, _plan, _montag) = aufbau();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        let ok = FakeAnbieter {
+            stop: Stop::Ende,
+            text: "  Vorschlag bereit  ",
+        };
+        assert_eq!(
+            rt.block_on(wizard_tutor_fragen_mit(&ok, &vault, "OP pausieren"))
+                .unwrap(),
+            "Vorschlag bereit"
+        );
+        assert!(rt
+            .block_on(wizard_tutor_fragen_mit(&ok, &vault, "   "))
+            .is_err());
+
+        let abgelehnt = FakeAnbieter {
+            stop: Stop::Ablehnung,
+            text: "",
+        };
+        assert!(rt
+            .block_on(wizard_tutor_fragen_mit(&abgelehnt, &vault, "Frage"))
+            .is_err());
+
+        let abgeschnitten = FakeAnbieter {
+            stop: Stop::Laenge,
+            text: "",
+        };
+        assert!(rt
+            .block_on(wizard_tutor_fragen_mit(&abgeschnitten, &vault, "Frage"))
+            .is_err());
+
+        // No global chat entry written to the vault.
+        assert!(lern_core::log::read_shared(&vault.path("tutor"))
+            .map(|l| l.events.is_empty())
+            .unwrap_or(true));
     }
 }

@@ -21,6 +21,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (befehl: string) => {
     if (befehl === "brett_wache") return null;
     if (befehl === "whiteboards_liste") return [];
+    if (befehl === "plan_aenderungen")
+      return { hinweis: false, gruende: [], schritte: [], letzter_abgleich: null, snooze_bis: null, gesnoozt: false };
     if (befehl === "brett_lesen")
       return { id: "B1", titel: "Gauß", elemente: [{ art: "text", id: "a", text: "Fluss", schritt: 1, wer: "tutor", x: 0, y: 0 }], fremde: [], verbindungen: [], gemeldet: [], schritte: [{ nr: 1 }] };
     throw `unbekannter Befehl ${befehl}`;

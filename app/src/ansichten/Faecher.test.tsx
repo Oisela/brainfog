@@ -110,12 +110,14 @@ vi.mock("../tag/api", async (original) => ({
 }));
 
 const kartenDaten = vi.hoisted(() => ({ zeilen: [] as unknown[] }));
-// P1: both ways in open the same wizard; its own tests cover the steps.
+// P1 + P2: both ways in open the same wizard; its own tests cover the steps and prompt.
 vi.mock("../plan-wizard/api", () => ({
   tauriPlanWizardApi: {
     faecher: async () => [],
     brain: async () => ({ nutzer_gedaechtnis: { cortex_lernregeln: {}, globale_erfahrungen: [], cortex_erfahrungen: {} } }),
     plan: async () => ({ tag: "2026-12-11", plan: null, vorschlaege: [], titel: {} }),
+    aenderungen: async () => ({ hinweis: false, gruende: [], schritte: [], letzter_abgleich: null, snooze_bis: null, gesnoozt: false }),
+    snoozeSetzen: async () => {},
   },
 }));
 

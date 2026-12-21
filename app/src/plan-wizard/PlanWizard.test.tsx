@@ -60,9 +60,26 @@ function seite(vorschlaege: PlanVorschlag[] = []): PlanSeiteDaten {
   };
 }
 
-function fake(start: { vorschlaege?: PlanVorschlag[]; rest?: PlanSeiteDaten["rest"] } = {}) {
+function fake(
+  start: {
+    vorschlaege?: PlanVorschlag[];
+    rest?: PlanSeiteDaten["rest"];
+    tutorAntwort?: string;
+    tutorBeratenFehler?: string;
+    lernmittelFehler?: string;
+    aenderungen?: Awaited<ReturnType<PlanWizardApi["aenderungen"]>>;
+  } = {},
+) {
   const log: string[] = [];
   let vorschlaege = start.vorschlaege ?? [];
+  let aenderungenStand = start.aenderungen ?? {
+    hinweis: false,
+    gruende: [],
+    schritte: [],
+    letzter_abgleich: null,
+    snooze_bis: null,
+    gesnoozt: false,
+  };
   const brain: TutorBrainUebersicht = {
     haupt_brain: { begleitung_version: 1, begleitung_ueberschrieben: false, didaktik_module: [], skills_version: 1, modus_prompts: [] },
     nutzer_gedaechtnis: {
@@ -92,24 +109,38 @@ function fake(start: { vorschlaege?: PlanVorschlag[]; rest?: PlanSeiteDaten["res
     erfahrungZurueck: async (id) => log.push(`erfahrung- ${id}`),
     pauseSetzen: async (f, an) => void log.push(`pause ${f} ${an}`),
     prioSetzen: async (f, p) => void log.push(`prio ${f} ${p}`),
+    pruefungsdatumSetzen: async (f, d) => void log.push(`datum ${f} ${d}`),
     lernmittel: async (f) =>
-            f === "F-T3"
+      f === "F-T3"
         ? [
             { datei: "skript.pdf", titel: "Skript", art: "datei", entscheidung: null, text: null },
             { datei: "blatt1.pdf", titel: "Blatt 1", art: "blatt", entscheidung: "nicht", text: null },
           ]
         : [],
-    lernmittelSetzen: async (f, d, e) => void log.push(`lernmittel ${f} ${d} ${e}`),
+    lernmittelSetzen: async (f, d, e) => {
+      if (start.lernmittelFehler) throw new Error(start.lernmittelFehler);
+      log.push(`lernmittel ${f} ${d} ${e}`);
+    },
     tutorFragen: async (text) => {
       log.push(`tutor ${text}`);
       vorschlaege = [VORSCHLAG];
       return "Ich habe einen Vorschlag hinterlegt.";
+    },
+    tutorBeraten: async (text) => {
+      log.push(`beraten ${text}`);
+      if (start.tutorBeratenFehler) throw new Error(start.tutorBeratenFehler);
+      return start.tutorAntwort ?? "Verstanden.";
     },
     restVorschlagen: async () => {
       vorschlaege = [{ ...VORSCHLAG, id: "V2", quelle: "app" }];
       return "V2";
     },
     entscheiden: async (id, ja) => void log.push(`entscheiden ${id} ${ja}`),
+    aenderungen: async () => structuredClone(aenderungenStand),
+    snoozeSetzen: async (tage) => {
+      log.push(`snooze ${tage}`);
+      aenderungenStand = { ...aenderungenStand, gesnoozt: tage !== null, snooze_bis: tage === null ? null : "2026-12-27", hinweis: tage === null && aenderungenStand.gruende.length > 0 };
+    },
   };
   return { api, log };
 }
@@ -269,5 +300,125 @@ describe("PlanWizard", () => {
     expect(document.body.textContent).toContain("Vorschlag der App");
     await klick("Plan übernehmen");
     expect(log.at(-1)).toBe("entscheiden V2 true");
+  });
+
+  it("tutor sidebar proposes structured diffs and never overwrites silently", async () => {
+    const antwort = [
+      "Klar, ich schlage die neue Termin- und Prio-Wahl vor.",
+      "```wizard-vorschlag",
+      JSON.stringify([
+        { art: "datum", fachId: "F-T3", nachher: "2027-02-15" },
+        { art: "quelle", fachId: "F-T3", datei: "skript.pdf", nachher: "durcharbeiten" },
+      ]),
+      "```",
+    ].join("\n");
+    const { api, log } = fake({ tutorAntwort: antwort });
+    await oeffne(api);
+    await klick("Bestehenden Stand updaten");
+    await klick("Tutor-Begleitung");
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Nachricht an Tutor-Begleitung']")!;
+    await waehle(feld, "Prüfung T3 verschoben und Skript Prio 1");
+    await klick("Fragen");
+
+    // Nothing was written before explicit confirmation.
+    expect(log.some((l) => l.startsWith("datum") || l.startsWith("lernmittel"))).toBe(false);
+    const vorschlaege = [...document.querySelectorAll("[data-testid='plan-wizard-diff']")];
+    expect(vorschlaege).toHaveLength(2);
+    expect(vorschlaege[0].textContent).toContain("2027-01-27");
+    expect(vorschlaege[0].textContent).toContain("2027-02-15");
+    expect(vorschlaege[1].textContent).toContain("noch offen");
+    expect(vorschlaege[1].textContent).toContain("Prio 1");
+
+    // Dismissing the first proposal writes nothing.
+    await act(async () => vorschlaege[0].querySelector<HTMLButtonElement>("button.verweis")!.click());
+    expect(log.some((l) => l.startsWith("datum"))).toBe(false);
+
+    // One-click apply executes only the remaining proposal.
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-testid='plan-wizard-diff'] button.diff-uebernehmen")!.click());
+    expect(log).toContain("lernmittel F-T3 skript.pdf durcharbeiten");
+    expect(document.querySelectorAll("[data-testid='plan-wizard-diff']")).toHaveLength(0);
+    // Sidebar uses the tool-less beraten command, never the free tutor command.
+    expect(log.some((l) => l.startsWith("beraten "))).toBe(true);
+    expect(log.some((l) => l.startsWith("tutor "))).toBe(false);
+  });
+
+  it("does not run local fallback matcher when the tutor replied without a JSON block", async () => {
+    const { api, log } = fake({ tutorAntwort: "Soll ich T3 oder OP pausieren?" });
+    await oeffne(api);
+    await klick("Bestehenden Stand updaten");
+    await klick("Tutor-Begleitung");
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Nachricht an Tutor-Begleitung']")!;
+    await waehle(feld, "OP pausieren");
+    await klick("Fragen");
+    expect(document.querySelectorAll("[data-testid='plan-wizard-diff']")).toHaveLength(0);
+    expect(document.body.textContent).toContain("Soll ich T3 oder OP pausieren?");
+    expect(log.some((l) => l.startsWith("pause "))).toBe(false);
+  });
+
+  it("falls back to local matcher only when the tutor call fails", async () => {
+    const { api } = fake({ tutorBeratenFehler: "offline" });
+    await oeffne(api);
+    await klick("Bestehenden Stand updaten");
+    await klick("Tutor-Begleitung");
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Nachricht an Tutor-Begleitung']")!;
+    await waehle(feld, "T3 Priorität niedrig");
+    await klick("Fragen");
+    const diffs = document.querySelectorAll("[data-testid='plan-wizard-diff']");
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0].textContent).toContain("niedrig");
+  });
+
+  it("removes already applied proposals immediately when Alle übernehmen fails partway through", async () => {
+    const antwort = [
+      "Zwei Änderungen.",
+      "```wizard-vorschlag",
+      JSON.stringify([
+        { art: "regel", cortex: "T3", text: "Erst rechnen" },
+        { art: "quelle", fachId: "F-T3", datei: "skript.pdf", nachher: "durcharbeiten" },
+      ]),
+      "```",
+    ].join("\n");
+    const { api, log } = fake({ tutorAntwort: antwort, lernmittelFehler: "Platte voll" });
+    await oeffne(api);
+    await klick("Bestehenden Stand updaten");
+    await klick("Tutor-Begleitung");
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Nachricht an Tutor-Begleitung']")!;
+    await waehle(feld, "Regel und Skript");
+    await klick("Fragen");
+    expect(document.querySelectorAll("[data-testid='plan-wizard-diff']")).toHaveLength(2);
+    await klick("Alle übernehmen");
+    expect(log).toContain("regel+ T3 Erst rechnen (Plan-Assistent)");
+    // First proposal is gone; only the failing second proposal stays visible.
+    const rest = document.querySelectorAll("[data-testid='plan-wizard-diff']");
+    expect(rest).toHaveLength(1);
+    expect(rest[0].textContent).toContain("Skript");
+    expect(document.body.textContent).toContain("Platte voll");
+  });
+
+  it("opens directly on changed steps in update mode and resets snooze cleanly", async () => {
+    const { api, log } = fake({
+      aenderungen: {
+        hinweis: false,
+        gruende: [{ art: "neue_quellen", schritt: 2, fach: "F-T3", titel: "1 neue Quelle in T3" }],
+        schritte: [2],
+        letzter_abgleich: "2026-12-01",
+        snooze_bis: "2026-12-27",
+        gesnoozt: true,
+      },
+    });
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(<PlanWizard api={api} startModus="update" startSchritt={2} geaenderteSchritte={[2]} onSchliessen={() => {}} />),
+    );
+    expect(titel()).toContain("Quellen & Prio 1");
+    expect(document.querySelector("[data-testid='plan-wizard-geaendert-2']")).not.toBeNull();
+    // Jump back to Step 1 and reset the active snooze.
+    await klick("Zurück");
+    await klick("Zurück");
+    expect(document.body.textContent).toContain("2026-12-27");
+    await klick("Wieder anzeigen");
+    expect(log).toContain("snooze null");
   });
 });
