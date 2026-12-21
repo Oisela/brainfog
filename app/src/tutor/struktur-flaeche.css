@@ -19,7 +19,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   min-width: 0;
   padding: var(--s1) var(--s3);
   background: var(--sheet);
@@ -30,8 +30,9 @@
   display: flex;
   align-items: center;
   gap: var(--s2);
-  flex: 1 1 auto;
+  flex: 1 1 12rem;
   min-width: 0;
+  max-width: 100%;
   flex-wrap: nowrap;
   overflow: hidden;
 }
@@ -40,8 +41,10 @@
   display: flex;
   align-items: center;
   gap: var(--s1);
-  flex: none;
-  flex-wrap: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .sf-kopf-titel {
@@ -81,6 +84,7 @@
 .sf-kopf-mehr-wrap {
   position: relative;
   flex: none;
+  margin-left: auto;
 }
 
 .sf-kopf-mehr-menue {
@@ -1142,6 +1146,14 @@
 
 /* Return anchor pill when jumping back to a paused Übung/Lektion */
 .sf-btn.sf-ruecksprung {
+  display: inline-block;
+  max-width: min(14rem, 100%);
+  height: var(--knopf-h-klein);
+  line-height: calc(var(--knopf-h-klein) - 2px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
   border-color: var(--ok);
   background: color-mix(in srgb, var(--ok) 14%, var(--sheet));
   color: var(--ink);
@@ -1276,12 +1288,6 @@
 .sf-wb-echt-kopf .sf-kopf-rechts {
   flex-wrap: wrap;
   overflow: visible;
-}
-/* With `flex: none` the actions never wrapped and ran past the right edge at 1280 px (#2434). */
-.sf-wb-echt-kopf .sf-kopf-rechts {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
 }
 
 .sf-wb-werkzeuge {
