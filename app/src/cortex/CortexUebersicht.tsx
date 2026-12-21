@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import type { FachZeile } from "../api";
-import { fachFarbe } from "../ansichten/Faecher";
+import { fachFarbe } from "../ansichten/faecherHelfer";
 import { datumText } from "../ansichten/faecher-darstellung";
 import { hilfsmittelText } from "../ansichten/pruefungen-darstellung";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
