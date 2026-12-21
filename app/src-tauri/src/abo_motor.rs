@@ -1164,6 +1164,7 @@ pub async fn frage(
     let zustand = Arc::clone(abo);
     let werkzeuge = lern_mcp::Werkzeuge::new(vault.clone());
     let app_live = app.clone();
+    let vault_log = vault.clone();
     let mut a = tauri::async_runtime::spawn_blocking(move || {
         let vorn = kanal.clone();
         // Checked and placed like the real call, written by nobody: what it would refuse never shows.
@@ -1179,7 +1180,19 @@ pub async fn frage(
             .is_ok()
         };
         let mut gemeldet = false;
+        let mut erster_chunk_geloggt = false;
         let mut stueck = |t: &str| {
+            if zweck == crate::tutor_frei::Zweck::Vorbereiten
+                && !erster_chunk_geloggt
+                && !t.trim().is_empty()
+            {
+                erster_chunk_geloggt = true;
+                crate::tutor_uebung::uebung_schritt_log(
+                    &vault_log,
+                    "erster_chunk",
+                    &format!("quelle=abo bytes={}", t.len()),
+                );
+            }
             if !gemeldet && !t.trim().is_empty() && !t.trim_start().starts_with("*Werkzeug") {
                 gemeldet = true;
                 if let Some(live) = app_live.try_state::<crate::live::LiveState>() {

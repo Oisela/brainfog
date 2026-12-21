@@ -426,9 +426,12 @@ pub async fn tutor_frage(
             ..TutorStueck::default()
         });
     };
-    let antwort = tutor
-        .panel
-        .zug(&client, &vault, &mut kern, &prompt, &frage, &mut senden)
+    let antwort =
+        Box::pin(
+            tutor
+                .panel
+                .zug(&client, &vault, &mut kern, &prompt, &frage, &mut senden),
+        )
         .await
         .map_err(|e| e.to_string())?;
     Ok(PanelMeldung {
@@ -769,7 +772,7 @@ pub async fn gefuehrt_zug(
         true,
     )
     .await?;
-    let antwort = gefuehrter_zug(&motor, &mut sitzung, art, &mut senden)
+    let antwort = Box::pin(gefuehrter_zug(&motor, &mut sitzung, art, &mut senden))
         .await
         .map_err(|e| e.to_string())?;
     let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;

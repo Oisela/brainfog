@@ -60,13 +60,19 @@ fn schreibe_zeile(p: &std::path::Path, zeile: &str) -> std::io::Result<()> {
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let mut f = OpenOptions::new().create(true).append(true).open(p)?;
-                writeln!(f, "{zeile}")
+                writeln!(f, "{zeile}")?;
+                f.flush()?;
+                let _ = f.sync_data();
+                Ok(())
             }
             Err(e) => Err(e),
         }
     } else {
         let mut f = OpenOptions::new().create(true).append(true).open(p)?;
-        writeln!(f, "{zeile}")
+        writeln!(f, "{zeile}")?;
+        f.flush()?;
+        let _ = f.sync_data();
+        Ok(())
     };
     let _ = sperr_datei.unlock();
     ergebnis
@@ -171,5 +177,25 @@ mod tests {
             bytes,
             "existing app.log must not be wiped on read error"
         );
+    }
+
+    #[test]
+    fn schreibe_persists_every_line_immediately_in_order() {
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        for schritt in [
+            "vorbereiten_start",
+            "vorbereiten_ok",
+            "wache_start",
+            "runde_start",
+            "erster_chunk",
+        ] {
+            schreibe(&v, "Übung vorbereiten", schritt);
+            let raw = fs::read_to_string(pfad(&v)).unwrap();
+            assert!(
+                raw.lines().last().unwrap_or("").ends_with(schritt),
+                "expected `{schritt}` flushed immediately, got:\n{raw}"
+            );
+        }
     }
 }

@@ -2052,9 +2052,31 @@ fn webview_probe(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Stack size for Tokio worker and blocking threads: Windows defaults to 1–2 MB, which large
+/// async/IPC futures or nested parsing can overflow natively without hitting `panics.log` (#2627).
+pub(crate) const TOKIO_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+pub(crate) fn baue_tokio_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(TOKIO_STACK_BYTES)
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     panic_log::installieren();
+    // Before Tauri initializes its default runtime: keep `_tokio_runtime` alive for all of `run()`.
+    let _tokio_runtime = match baue_tokio_runtime() {
+        Ok(rt) => {
+            tauri::async_runtime::set(rt.handle().clone());
+            Some(rt)
+        }
+        Err(e) => {
+            eprintln!("Tokio-Runtime mit 16-MB-Stack fehlgeschlagen: {e}");
+            None
+        }
+    };
     // Before any thread and before GTK starts: GDK reads it once at startup.
     // shortcut: children (browser via the opener) inherit it too, drop it once Wayland input works.
     if gdk_x11_erzwingen(|n| std::env::var_os(n).is_some()) {
@@ -4581,5 +4603,26 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
             }
             assert!(gefunden > 0, "{datei}: Befehl `{name}` nicht gefunden");
         }
+    }
+
+    #[test]
+    fn tokio_runtime_provides_large_stack_on_workers_and_blocking_threads() {
+        // 4 MB of stack frames exceeds Windows' 1–2 MB default thread stack but fits easily in 16 MB.
+        fn tief(rest: usize) -> usize {
+            let mut puffer = [0u8; 64 * 1024];
+            puffer[0] = (rest & 0xff) as u8;
+            let wert = std::hint::black_box(puffer[0]) as usize;
+            if rest == 0 {
+                wert
+            } else {
+                wert.wrapping_add(tief(rest - 1))
+            }
+        }
+
+        let rt = baue_tokio_runtime().expect("16 MB Tokio runtime");
+        let worker_summe = rt.block_on(async { rt.spawn(async { tief(64) }).await.unwrap() });
+        let blocking_summe = rt.block_on(async { rt.spawn_blocking(|| tief(64)).await.unwrap() });
+        assert!(worker_summe > 0);
+        assert!(blocking_summe > 0);
     }
 }

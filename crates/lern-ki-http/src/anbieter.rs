@@ -341,9 +341,7 @@ pub(crate) async fn bezahlt_mit_kern<A: Anbieter, K: TutorKern>(
 ) -> Result<(Zug, f64), TutorFehler> {
     if !anbieter.kostet() {
         return Ok((
-            anbieter
-                .sende_bitte_mit_aufwand(bitte, aufwand, text)
-                .await?,
+            Box::pin(anbieter.sende_bitte_mit_aufwand(bitte, aufwand, text)).await?,
             0.0,
         ));
     }
@@ -380,9 +378,7 @@ pub(crate) async fn bezahlt_mit_kern<A: Anbieter, K: TutorKern>(
         offen.gestreamt += t.len() as u64;
         text(t);
     };
-    let ergebnis = anbieter
-        .sende_bitte_mit_aufwand(bitte, aufwand, &mut zaehlen)
-        .await;
+    let ergebnis = Box::pin(anbieter.sende_bitte_mit_aufwand(bitte, aufwand, &mut zaehlen)).await;
     offen.reserviert = None;
     // A provider that names no model is priced as the one asked for.
     let gemeldet = ergebnis.as_ref().map(|z| {

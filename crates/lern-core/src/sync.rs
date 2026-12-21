@@ -931,7 +931,19 @@ impl AutoTakt {
 /// [`lokal_offen`] asks git afterwards. `.git/` and `.lern/` do not count, or every sync (and
 /// every lock file) would set off the next one. Dropping it stops watching.
 pub struct AenderungsWache {
-    _watcher: RecommendedWatcher,
+    watcher: Option<RecommendedWatcher>,
+}
+
+impl Drop for AenderungsWache {
+    fn drop(&mut self) {
+        if let Some(watcher) = self.watcher.take() {
+            // notify's drop unwraps its shutdown channel send; catching unwinds avoids a
+            // panic-in-drop abort if the OS watcher thread already stopped (#2627).
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                drop(watcher);
+            }));
+        }
+    }
 }
 
 impl AenderungsWache {
@@ -944,33 +956,36 @@ impl AenderungsWache {
         }
         let mut watcher = RecommendedWatcher::new(
             move |res: notify::Result<Event>| {
-                // A failed event (lost events on Windows) may hide a change: count it.
-                let zaehlt = match res {
-                    Ok(e) => {
-                        let relevant = !matches!(e.kind, EventKind::Access(_));
-                        if relevant {
-                            if e.need_rescan() || e.paths.is_empty() {
-                                for w in &wurzeln {
-                                    crate::datei_cache::ungueltig_unter(w);
-                                }
-                            } else {
-                                for p in &e.paths {
-                                    crate::datei_cache::ungueltig(p);
+                // Never unwind on notify's background watcher thread (Windows ReadDirectoryChangesW / inotify).
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // A failed event (lost events on Windows) may hide a change: count it.
+                    let zaehlt = match res {
+                        Ok(e) => {
+                            let relevant = !matches!(e.kind, EventKind::Access(_));
+                            if relevant {
+                                if e.need_rescan() || e.paths.is_empty() {
+                                    for w in &wurzeln {
+                                        crate::datei_cache::ungueltig_unter(w);
+                                    }
+                                } else {
+                                    for p in &e.paths {
+                                        crate::datei_cache::ungueltig(p);
+                                    }
                                 }
                             }
+                            relevant && e.paths.iter().any(|p| zaehlt_fuer_sync(&wurzeln, p))
                         }
-                        relevant && e.paths.iter().any(|p| zaehlt_fuer_sync(&wurzeln, p))
-                    }
-                    Err(_) => {
-                        for w in &wurzeln {
-                            crate::datei_cache::ungueltig_unter(w);
+                        Err(_) => {
+                            for w in &wurzeln {
+                                crate::datei_cache::ungueltig_unter(w);
+                            }
+                            true
                         }
-                        true
+                    };
+                    if zaehlt {
+                        bei_aenderung();
                     }
-                };
-                if zaehlt {
-                    bei_aenderung();
-                }
+                }));
             },
             Config::default().with_follow_symlinks(false),
         )
@@ -978,7 +993,9 @@ impl AenderungsWache {
         watcher
             .watch(&root, RecursiveMode::Recursive)
             .map_err(|e| Error::Git(format!("file watcher: {e}")))?;
-        Ok(AenderungsWache { _watcher: watcher })
+        Ok(AenderungsWache {
+            watcher: Some(watcher),
+        })
     }
 }
 
@@ -1776,6 +1793,33 @@ mod tests {
         assert!(rx.try_recv().is_err(), "own files set nothing off");
         fs::write(tmp.path().join("notiz.md"), "neu\n").unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok());
+    }
+
+    #[test]
+    fn the_watch_survives_a_panicking_callback_and_rejects_missing_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fehlt = tmp.path().join("nicht-da");
+        assert!(AenderungsWache::start(&fehlt, || {}).is_err());
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let anzahl = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let zaehler = std::sync::Arc::clone(&anzahl);
+        let _wache = AenderungsWache::start(tmp.path(), move || {
+            let n = zaehler.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n == 0 {
+                panic!("erster Callback-Fehler darf Watcher nicht abbrechen");
+            }
+            let _ = tx.send(n);
+        })
+        .unwrap();
+
+        fs::write(tmp.path().join("eins.md"), "1\n").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        fs::write(tmp.path().join("zwei.md"), "2\n").unwrap();
+        assert!(
+            rx.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "watcher must keep delivering events after a callback panic"
+        );
     }
 
     #[test]

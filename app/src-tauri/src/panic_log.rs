@@ -150,7 +150,9 @@ fn anhaengen_begrenzt(pfad: &Path, eintrag: &[u8], max_bytes: usize) -> io::Resu
     if bestehend.saturating_add(eintrag.len() as u64) <= max_bytes as u64 {
         let mut datei = OpenOptions::new().create(true).append(true).open(pfad)?;
         datei.write_all(eintrag)?;
-        return datei.flush();
+        datei.flush()?;
+        let _ = datei.sync_data();
+        return Ok(());
     }
 
     // If a single entry exceeds the cap, keep its prefix (header + top frames) up to `max_bytes`.
@@ -162,7 +164,9 @@ fn anhaengen_begrenzt(pfad: &Path, eintrag: &[u8], max_bytes: usize) -> io::Resu
             .truncate(true)
             .open(pfad)?;
         datei.write_all(gekuerzt)?;
-        return datei.flush();
+        datei.flush()?;
+        let _ = datei.sync_data();
+        return Ok(());
     }
 
     // Keep at most half the cap (within the remaining budget) so subsequent panics do not
@@ -193,7 +197,9 @@ fn anhaengen_begrenzt(pfad: &Path, eintrag: &[u8], max_bytes: usize) -> io::Resu
         .open(pfad)?;
     datei.write_all(&rest)?;
     datei.write_all(eintrag)?;
-    datei.flush()
+    datei.flush()?;
+    let _ = datei.sync_data();
+    Ok(())
 }
 
 fn kuerze_utf8(bytes: &[u8], max_bytes: usize) -> &[u8] {

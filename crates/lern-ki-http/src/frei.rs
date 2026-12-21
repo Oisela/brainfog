@@ -545,7 +545,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             text(&d);
         };
         let start = Instant::now();
-        let antwort = bezahlt_mit_kern(
+        let antwort = Box::pin(bezahlt_mit_kern(
             anbieter,
             vault,
             &mut OhneLektion::default(),
@@ -557,7 +557,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             optionen.aufwand,
             &mut stueck,
             &mut warnungen,
-        )
+        ))
         .await;
         drop(stueck);
         let (zug, k) = match antwort {
@@ -784,7 +784,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             text(d);
         };
         let start = Instant::now();
-        match bezahlt_mit_kern(
+        match Box::pin(bezahlt_mit_kern(
             anbieter,
             vault,
             &mut OhneLektion::default(),
@@ -796,7 +796,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             optionen.aufwand,
             &mut stueck,
             &mut warnungen,
-        )
+        ))
         .await
         {
             Ok((zug, k)) => {
