@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { BrettRechenzeile } from "../../../../../typen/BrettRechenzeile";
 import { FORMEL_DAUER, Rechenzeile } from "../../../brett/formel/Rechenzeile";
 import { Text } from "../../../brett/karten";
-import type { KachelKontext } from "./VorlagenKachelnA";
+import { pfeilPolygon, stoppEvent, type KachelKontext } from "./VorlagenKachelnA";
 import { topfKnoten, topfPsi, topfZustand, topfZustandUnendlich } from "./topf";
 import { mitIndex } from "./tief";
 import { de, deTex } from "./zahl";
@@ -50,24 +50,6 @@ function clampParam(parameter: number | undefined, min: number, max: number, fal
   if (parameter === undefined || Number.isNaN(parameter)) return fallback;
   const norm = Math.max(0, Math.min(100, parameter)) / 100;
   return min + norm * (max - min);
-}
-
-function stoppEvent(e: React.SyntheticEvent) {
-  e.stopPropagation();
-}
-
-function pfeilPolygon(x1: number, y1: number, x2: number, y2: number, len = 6): string {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const d = Math.hypot(dx, dy) || 1;
-  const ux = dx / d;
-  const uy = dy / d;
-  const px = -uy;
-  const py = ux;
-  const bx = x2 - ux * len;
-  const by = y2 - uy * len;
-  const w = len * 0.45;
-  return `${x2.toFixed(1)},${y2.toFixed(1)} ${(bx + px * w).toFixed(1)},${(by + py * w).toFixed(1)} ${(bx - px * w).toFixed(1)},${(by - py * w).toFixed(1)}`;
 }
 
 /* ── 1. komplexe-ebene ───────────────────────────────────────────────────── */

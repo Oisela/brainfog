@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { VorlageGrundtyp } from "./daten";
+import { VORLAGE_GRUPPEN, type VorlageGrundtyp } from "./daten";
 
 export interface G2KalibrierEintrag {
   vorlageKey: string;
@@ -259,20 +259,9 @@ export function speichereNeueVorlage(
   });
 }
 
-const ERLAUBTE_GRUPPEN: readonly VorlageGrundtyp["gruppe"][] = [
-  "Funktionen & Änderung",
-  "Raum, Felder & Vektoren",
-  "Wellen, Phase & Komplexes",
-  "Geometrie & Strahlen",
-  "Herleitung & Struktur",
-  "Energie & Zustände",
-  "3D & Simulation",
-  "Abfrage & Überprüfen",
-];
-
 /** Converts a persisted custom template request into a catalog entry for UI & routing. */
 export function vorlageWunschZuGrundtyp(w: VorlageWunsch): VorlageGrundtyp {
-  const gruppe = ERLAUBTE_GRUPPEN.includes(w.gruppe as VorlageGrundtyp["gruppe"])
+  const gruppe = VORLAGE_GRUPPEN.includes(w.gruppe as VorlageGrundtyp["gruppe"])
     ? (w.gruppe as VorlageGrundtyp["gruppe"])
     : "3D & Simulation";
   const unter = Array.isArray(w.untertypen) ? w.untertypen.filter(Boolean) : [];

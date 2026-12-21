@@ -3,6 +3,7 @@ import type { AdminAbBereich } from "./AdminRegieDaten";
 import {
   berechneFuehrungsGrad,
   GEDAECHTNISSE,
+  VORLAGE_GRUPPEN,
   ZUGRIFFS_MATRIX,
   type CortexThemaStand,
   type DeltaBaustein,
@@ -10,17 +11,6 @@ import {
   type GedaechtnisInfo,
   type VorlageGrundtyp,
 } from "./daten";
-
-const GRUPPEN_REIHENFOLGE: readonly VorlageGrundtyp["gruppe"][] = [
-  "Funktionen & Änderung",
-  "Raum, Felder & Vektoren",
-  "Wellen, Phase & Komplexes",
-  "Geometrie & Strahlen",
-  "Herleitung & Struktur",
-  "Energie & Zustände",
-  "3D & Simulation",
-  "Abfrage & Überprüfen",
-];
 
 const PFEIL_INFOS: Record<string, string> = {
   "g-zu-assembler":
@@ -362,7 +352,7 @@ export function UebersichtTab({
           <div className="cw-subkarte">
             <h4>Kachel-Vorlagen nach kognitiver Funktion ({katalog.length} Grundmuster)</h4>
             <div className="cw-kat-grid">
-              {GRUPPEN_REIHENFOLGE.map((gruppe) => {
+              {VORLAGE_GRUPPEN.map((gruppe) => {
                 const anzahl = katalog.filter((v) => v.gruppe === gruppe).length;
                 return (
                   <button key={gruppe} type="button" className="cw-kat-chip" onClick={onOeffneVorlagen}>

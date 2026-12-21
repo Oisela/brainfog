@@ -4,10 +4,13 @@ import { resolve } from "node:path";
 import { Window as HappyWindow } from "happy-dom";
 import { describe, expect, it } from "vitest";
 
+const HAERTUNG_JS = readFileSync(resolve(__dirname, "../../public/applet/haertung.js"), "utf8");
 const KACHEL_JS = readFileSync(resolve(__dirname, "../../public/applet/kachel.js"), "utf8");
 
 function erstelleKachelFenster(opts: {
-  haertung?: unknown;
+  haertungOk?: unknown;
+  mitHaertung?: boolean;
+  festeGlobals?: string[];
   userAgent?: string;
 } = {}) {
   const win = new HappyWindow({
@@ -21,8 +24,13 @@ function erstelleKachelFenster(opts: {
   if (opts.userAgent !== undefined) {
     Object.defineProperty(win.navigator, "userAgent", { value: opts.userAgent, configurable: true });
   }
-  if ("haertung" in opts) {
-    (win as unknown as Record<string, unknown>).__LERN_HAERTUNG__ = opts.haertung;
+  for (const name of opts.festeGlobals ?? []) {
+    Object.defineProperty(win, name, { value: {} });
+  }
+  if (opts.mitHaertung) {
+    win.eval(HAERTUNG_JS);
+  } else if ("haertungOk" in opts) {
+    (win as unknown as Record<string, unknown>).__LERN_HAERTUNG_OK__ = opts.haertungOk;
   }
   win.document.body.innerHTML = '<div id="kachel-wurzel"></div>';
   return { win, gepostet };
@@ -33,9 +41,9 @@ function sende(win: HappyWindow, data: unknown, source: unknown = win.parent) {
 }
 
 describe("public/applet/kachel.js security & lifecycle", () => {
-  it("fails closed when __LERN_HAERTUNG__ is missing or malformed", () => {
-    for (const haertung of [undefined, null, {}]) {
-      const { win, gepostet } = erstelleKachelFenster({ haertung });
+  it("fails closed when __LERN_HAERTUNG_OK__ is missing, malformed, or false", () => {
+    for (const haertungOk of [undefined, null, {}, true, () => false]) {
+      const { win, gepostet } = erstelleKachelFenster({ haertungOk });
       win.eval(KACHEL_JS);
       expect(gepostet).toEqual([]);
       sende(win, { typ: "kachel-html", html: '<div id="x">da</div>' });
@@ -45,21 +53,24 @@ describe("public/applet/kachel.js security & lifecycle", () => {
 
   it("fails closed on non-removable globals on non-Windows and on unknown globals on Windows", () => {
     const linux = erstelleKachelFenster({
-      haertung: { nicht_entfernbar: ["__TAURI__"] },
+      mitHaertung: true,
+      festeGlobals: ["__TAURI__"],
       userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
     });
     linux.win.eval(KACHEL_JS);
     expect(linux.gepostet).toEqual([]);
 
     const winUnknown = erstelleKachelFenster({
-      haertung: { nicht_entfernbar: ["__TAURI__", "unbekanntesGlobal"] },
+      mitHaertung: true,
+      festeGlobals: ["__TAURI__", "__TAURI_UNBEKANNT__"],
       userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
     });
     winUnknown.win.eval(KACHEL_JS);
     expect(winUnknown.gepostet).toEqual([]);
 
     const winBekannt = erstelleKachelFenster({
-      haertung: { nicht_entfernbar: ["__TAURI__", "chrome.webview", "isTauri"] },
+      mitHaertung: true,
+      festeGlobals: ["__TAURI__", "ipc", "isTauri"],
       userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
     });
     winBekannt.win.eval(KACHEL_JS);
@@ -67,7 +78,7 @@ describe("public/applet/kachel.js security & lifecycle", () => {
   });
 
   it("ignores messages from non-parent sources and blocks external script src & non-JS script types", () => {
-    const { win } = erstelleKachelFenster({ haertung: { nicht_entfernbar: [] } });
+    const { win } = erstelleKachelFenster({ mitHaertung: true });
     win.eval(KACHEL_JS);
 
     // Foreign source must be ignored.
@@ -91,7 +102,7 @@ describe("public/applet/kachel.js security & lifecycle", () => {
   });
 
   it("handles assetsLaden race by rendering only the newest queued tile once scripts settle", () => {
-    const { win } = erstelleKachelFenster({ haertung: { nicht_entfernbar: [] } });
+    const { win } = erstelleKachelFenster({ mitHaertung: true });
     win.eval(KACHEL_JS);
 
     // First payload starts loading two library scripts; nothing is rendered yet.

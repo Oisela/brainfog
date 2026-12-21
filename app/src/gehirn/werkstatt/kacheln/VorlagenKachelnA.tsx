@@ -54,7 +54,7 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
-function useParamWert(
+export function useParamWert(
   parameter: number | undefined,
   standard: number,
   zuWert: (p01: number) => number,
@@ -78,11 +78,11 @@ function useParamWert(
   return [wert, setWert];
 }
 
-function stoppEvent(e: React.SyntheticEvent) {
+export function stoppEvent(e: React.SyntheticEvent) {
   e.stopPropagation();
 }
 
-function pfeilPolygon(x1: number, y1: number, x2: number, y2: number, len = 6.5): string {
+export function pfeilPolygon(x1: number, y1: number, x2: number, y2: number, len = 6.5): string {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const d = Math.hypot(dx, dy) || 1;
@@ -96,7 +96,7 @@ function pfeilPolygon(x1: number, y1: number, x2: number, y2: number, len = 6.5)
   return `${x2.toFixed(1)},${y2.toFixed(1)} ${(bx + px * w).toFixed(1)},${(by + py * w).toFixed(1)} ${(bx - px * w).toFixed(1)},${(by - py * w).toFixed(1)}`;
 }
 
-function ReglerFeld({
+export function ReglerFeld({
   label,
   value,
   min,
@@ -122,7 +122,10 @@ function ReglerFeld({
         value={value}
         onClick={stoppEvent}
         onPointerDown={stoppEvent}
-        onChange={(e) => onChange(Number(e.target.value))}
+        onChange={(e) => {
+          e.stopPropagation();
+          onChange(Number(e.target.value));
+        }}
       />
     </label>
   );

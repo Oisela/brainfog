@@ -6,6 +6,7 @@ import { zeigeImTutor } from "../buehne/lokal";
 import { obersterDialog } from "../design/Dialog";
 import { Hilfe } from "../design/Hilfe";
 import { useNavigation } from "../layout/navigation";
+import { istTextfeld } from "../layout/tastatur";
 import { tauriAblageApi, type AblageApi } from "./api";
 import { alleDinge, KEINE_DATEN, regal, REGAL, SPROSSEN, type Ding, type FachDaten } from "./regal";
 import "./ablage.css";
@@ -19,10 +20,6 @@ let zuletzt: { fach: string; thema: string | null } | null = null;
 /** The first topic not on A yet, or the first one; the whole subject when it has none. */
 function startThema(f: FachZeile): string | null {
   return (naechstesThema(f.themen) ?? f.themen[0])?.id ?? null;
-}
-
-function istTextfeld(el: EventTarget | null): boolean {
-  return el instanceof HTMLElement && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
 }
 
 /** ↑/↓ walk the buttons of one list (the topics, or one compartment with its parts). */

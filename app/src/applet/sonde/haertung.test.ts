@@ -111,4 +111,32 @@ describe("haertung.js", () => {
     expect(w.__TAURI_CUSTOM__).toBeUndefined();
     expect(proto.__TAURI_CUSTOM__).toBeUndefined();
   });
+
+  it("exposes a non-writable __LERN_HAERTUNG_OK__ guard with the Windows allowlist (WN1)", () => {
+    const ok = (w: Fenster) => (w.__LERN_HAERTUNG_OK__ as () => boolean)();
+    const clean: Fenster = {};
+    haerte(clean);
+    expect(ok(clean)).toBe(true);
+    expect(() => {
+      "use strict";
+      clean.__LERN_HAERTUNG_OK__ = () => false;
+    }).toThrow();
+
+    const linux: Fenster = { navigator: { userAgent: "Mozilla/5.0 (X11; Linux x86_64)" } };
+    Object.defineProperty(linux, "__TAURI_INTERNALS__", { value: {} });
+    haerte(linux);
+    expect(ok(linux)).toBe(false);
+
+    const winKnown: Fenster = { navigator: { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" } };
+    Object.defineProperty(winKnown, "__TAURI_INTERNALS__", { value: {} });
+    Object.defineProperty(winKnown, "ipc", { value: {} });
+    haerte(winKnown);
+    expect(ok(winKnown)).toBe(true);
+
+    const winUnknown: Fenster = { navigator: { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" } };
+    Object.defineProperty(winUnknown, "__TAURI_INTERNALS__", { value: {} });
+    Object.defineProperty(winUnknown, "__TAURI_FREMD__", { value: {} });
+    haerte(winUnknown);
+    expect(ok(winUnknown)).toBe(false);
+  });
 });

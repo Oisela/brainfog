@@ -5,13 +5,9 @@ import { Rechenzeile } from "../../../brett/formel/Rechenzeile";
 import { Text } from "../../../brett/karten";
 import type { AdminRegieVariante, RegieSchritt, RegieSzeneArt } from "../AdminRegieDaten";
 import type { AbVariante } from "../daten";
-import { renderVorlagenKachelA } from "./VorlagenKachelnA";
+import { renderVorlagenKachelA, stoppEvent } from "./VorlagenKachelnA";
 import { renderVorlagenKachelB } from "./VorlagenKachelnB";
 import { renderVorlagenKachelErweitert } from "./VorlagenKachelnErweitert";
-
-function stoppEvent(e: React.SyntheticEvent) {
-  e.stopPropagation();
-}
 
 const LOESUNG_1A_ZEILEN: readonly BrettRechenzeile[] = [
   {

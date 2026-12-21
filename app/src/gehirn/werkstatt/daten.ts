@@ -61,18 +61,21 @@ export interface DeltaBaustein {
   erstellt: string;
 }
 
+export const VORLAGE_GRUPPEN = [
+  "Funktionen & Änderung",
+  "Raum, Felder & Vektoren",
+  "Wellen, Phase & Komplexes",
+  "Geometrie & Strahlen",
+  "Herleitung & Struktur",
+  "Energie & Zustände",
+  "3D & Simulation",
+  "Abfrage & Überprüfen",
+] as const;
+
 export interface VorlageGrundtyp {
   key: string;
   titel: string;
-  gruppe:
-    | "Funktionen & Änderung"
-    | "Raum, Felder & Vektoren"
-    | "Wellen, Phase & Komplexes"
-    | "Geometrie & Strahlen"
-    | "Herleitung & Struktur"
-    | "Energie & Zustände"
-    | "3D & Simulation"
-    | "Abfrage & Überprüfen";
+  gruppe: (typeof VORLAGE_GRUPPEN)[number];
   /** Wachsende Untertypen innerhalb dieses Grundtyps (z. B. Bloch-Kugel, Poincaré-Kugel) */
   untertypen?: readonly string[];
   skizze: string;
