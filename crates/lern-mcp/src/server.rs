@@ -3868,7 +3868,7 @@ impl LernServer {
 
     #[tool(
         name = "brett_lesen",
-        description = "Was auf dem Brett liegt (ohne `brett` das in der App offene, sonst das der Stunde), kurz: Elemente mit `id`, `art`, `lage` [x, y, b, h] in Brett-Einheiten, Kurztext, Schritt und `wer: ich`, wenn er es gelegt hat; von `rechnung` und `tabelle` die `zeilen`, von `graph` und `dreid` `funktionen`, `variable`, `regler`, `feld`; seine Stiftstriche als ein Eintrag mit `anzahl` und `lage`. Dazu `schritte`, `verbindungen`, `antworten` (was er bei einer `frage` wählte) und `farben` (wofür jede Farbe hier schon steht). Vor jedem `brett_lege`. Ein Brett einer zurückgehaltenen Lektion bleibt zu.",
+        description = "Was auf dem Brett liegt (ohne `brett` das in der App offene, sonst das der Stunde), kurz: Elemente mit `id`, `art`, `lage` [x, y, b, h] in Brett-Einheiten, Kurztext, Schritt und `wer: ich`, wenn er es gelegt hat; von `rechnung` und `tabelle` die `zeilen`, von `graph` und `dreid` `funktionen`, `variable`, `regler`, `feld`; seine Stiftstriche als ein Eintrag mit `anzahl` und `lage`. Dazu `schritte`, `verbindungen`, `antworten` (was er bei einer `frage` wählte) und `farben` (wofür jede Farbe hier schon steht). Vor jedem `brett_lege`. Ein Brett einer zurückgehaltenen Lektion bleibt zu. `felder`: Hinweise aus Textmustern (`uebersetzungen`), IDs mit ‚Bruchstelle‘ in Feld B, Tutor-Elemente in Feld C; nicht geprüft und nicht, ob er gerade zudeckt.",
         input_schema = uebe_schema("brett_lesen"),
         annotations(
             title = "Brett lesen",

@@ -58,7 +58,10 @@ const UEBERSETZUNGEN: [(&str, &str); 8] = [
     (r"$v_{\max}$", r"$dv/dt = 0$"),
     ("löst nicht ab", r"$N \ge 0$"),
     ("aus der Ruhe", r"$v_0 = 0$"),
-    ("konstante Geschwindigkeit", r"$a = 0$"),
+    (
+        "konstante Geschwindigkeit",
+        r"$\vec a = 0$ (nur geradlinig)",
+    ),
     ("im Gleichgewicht", r"$\sum F = 0$"),
     ("masselos", r"$m = 0$"),
     ("stationär", r"$\partial/\partial t = 0$"),
@@ -75,14 +78,14 @@ fn hat_grenze(s: &str, start: usize, end: usize, exakt_ende: bool) -> bool {
 }
 
 fn ist_verneint(s: &str, start: usize) -> bool {
-    let davor = s[..start].trim_end();
-    let wort_start = davor.rfind(|c: char| !ist_wort(c)).map_or(0, |p| {
-        p + davor[p..].chars().next().map_or(0, char::len_utf8)
-    });
-    matches!(
-        &davor[wort_start..],
-        "nicht" | "kein" | "keine" | "keinen" | "keiner" | "keines" | "keinem"
-    )
+    s[..start]
+        .rsplit(|c: char| !ist_wort(c) && !c.is_whitespace())
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .rev()
+        .take(3)
+        .any(|w| w == "nicht" || w.starts_with("kein"))
 }
 
 fn enthaelt(s: &str, muster: &str, exakt_ende: bool) -> bool {
@@ -746,7 +749,7 @@ mod tests {
                 r"$\mu = 0$",
                 r"$dv/dt = 0$",
                 r"$v_0 = 0$",
-                r"$a = 0$",
+                r"$\vec a = 0$ (nur geradlinig)",
                 r"$\sum F = 0$",
                 r"$m = 0$",
                 r"$\partial/\partial t = 0$",
@@ -760,8 +763,10 @@ mod tests {
             "gleichförmig beschleunigt",
             "gleichförmige Kreisbewegung",
             "Die Ebene ist nicht reibungsfrei, μ = 0,2",
+            "Die Ebene ist nicht ganz reibungsfrei, μ = 0,1",
             "Die Rolle ist nicht masselos",
             "Das System ist nicht im Gleichgewicht",
+            "Das System ist nicht mehr im Gleichgewicht",
             "keine konstante Geschwindigkeit",
             "kein Kräftegleichgewicht",
             "nicht ohne Reibung",

@@ -1158,6 +1158,7 @@ mod tests {
         let da = werkzeuge_von(&waehle(FREI));
         for wort in t.split('`').skip(1).step_by(2) {
             let bekannt = wort == "Offenes Brett"
+                || wort == "Bruchstelle:"
                 || da
                     .iter()
                     .any(|w| w.name == wort || w.def().schema.to_string().contains(wort));
@@ -1406,7 +1407,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 58);
+        assert_eq!(waehle(&["frei"])[0].version, 59);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1438,6 +1439,8 @@ mod tests {
         assert!(WHITEBOARD.contains("Diktat sichtbar falsch verstanden"));
         assert!(WHITEBOARD.contains("Verweis"));
         assert!(WHITEBOARD.contains("Schau auf Feld B"));
+        assert!(WHITEBOARD.contains("Bruchstelle einer Analogie"));
+        assert!(WHITEBOARD.contains("eigener Text in Feld B, beginnend mit `Bruchstelle:`"));
     }
 
     #[test]
@@ -1703,7 +1706,8 @@ mod tests {
     /// 0.8.55 D2 added `vier_felder`, `feld` and the `didaktik` note to `brett_lege`/`brett_block` (~41 tokens).
     /// 0.8.56 PC1 added `pdf_seiten` to `frei` and `lernstunde` (134 tokens).
     /// Combined measured value after merging D2a + PC1: 18 957 tokens.
-    const GRENZE_BRETT: usize = 18_958;
+    /// 0.8.56 D2b-NB3 added the Feld B Bruchstelle marker rule to whiteboard.md (+20 tokens: 18 977).
+    const GRENZE_BRETT: usize = 18_978;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.
