@@ -492,7 +492,21 @@ fn cortex_passt(gewuenscht: &str, gefunden: &str) -> bool {
 /// The window on a file of a Cortex (`datei`) or on a Cortex: its PDFs and notes, the file
 /// itself ticked. Neither gives an empty offer; the window's search list fills it then.
 pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Result<LektionAngebot> {
-    let alle = dateien_mit_cortex(vault)?;
+    let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
+    let darf = dateien::tutor_darf(vault)?;
+    let erlaubt = |pfad: &str, ort: &std::path::Path| -> bool {
+        let echt = ort.canonicalize().unwrap_or_else(|_| ort.to_path_buf());
+        darf(ort)
+            && darf(&echt)
+            && !crate::steuerung::pdf_verdeckt(&verdeckt, pfad)
+            && !echt
+                .file_name()
+                .is_some_and(|n| crate::steuerung::pdf_verdeckt(&verdeckt, &n.to_string_lossy()))
+    };
+    let alle: Vec<_> = dateien_mit_cortex(vault)?
+        .into_iter()
+        .filter(|(d, _, ort)| erlaubt(&d.pfad, ort))
+        .collect();
     let mut gestartet =
         datei.and_then(|id| alle.iter().find(|(d, _, _)| d.kennung.to_string() == id));
     let mut vault_pdf: Option<String> = None;
@@ -500,8 +514,7 @@ pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Resu
     if gestartet.is_none() {
         if let Some(id) = datei.filter(|id| id.to_lowercase().ends_with(".pdf")) {
             if let Ok(Some(f)) = crate::pdf::fund(vault, id) {
-                let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
-                if !crate::steuerung::pdf_verdeckt(&verdeckt, &f.quelle) {
+                if erlaubt(&f.quelle, &f.pfad) {
                     let fund_echt = f.pfad.canonicalize().unwrap_or_else(|_| f.pfad.clone());
                     if let Some(vorhanden) = alle.iter().find(|(d, _, ort)| {
                         d.da && ort.canonicalize().unwrap_or_else(|_| ort.clone()) == fund_echt

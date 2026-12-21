@@ -299,9 +299,9 @@ fn today_done_names_no_task_of_an_exam_kept_back() {
         &v,
         json!({"art":"start","modus":"lern","lektion":l.to_string(),"sitzung":"S1","t":"2026-11-11T10:00:00+01:00"}),
     );
-    // The chronicle of the brain has it; the start package must not.
+    // Neither the chronicle of the brain nor the start package may leak a held-back exam lesson.
     let alle = chronik::chronik(&v, um("2026-11-11"), 10).unwrap();
-    assert_eq!(alle[0].titel, "Geheimaufgabe");
+    assert!(alle.is_empty(), "{alle:?}");
     let s = start(&v, um("2026-11-11"), None).unwrap();
     assert!(s.heute_gemacht.is_empty(), "{:?}", s.heute_gemacht);
 }

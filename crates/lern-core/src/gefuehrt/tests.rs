@@ -302,6 +302,36 @@ fn a_session_comes_back_from_the_log_as_it_was_left() {
 }
 
 #[test]
+fn lade_blocks_session_when_lesson_becomes_held_back() {
+    let (_d, v) = vault();
+    let s = ueben(&v);
+    assert!(TutorSitzung::lade(&v, s.id()).is_ok());
+
+    let fach = crate::objekte::list(&v, crate::objekte::Typ::Fach)
+        .unwrap()
+        .0
+        .into_iter()
+        .next()
+        .unwrap();
+    let fach_id = fach.id().unwrap();
+    let p_dir = fach.path.parent().unwrap().join("pruefungen");
+    std::fs::create_dir_all(&p_dir).unwrap();
+    let pruefung = Id::new();
+    std::fs::write(
+        p_dir.join(format!("{pruefung}-geheim.md")),
+        format!(
+            "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Geheim\nfach: {fach_id}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 10\n  lektionen: [{LEKTION}]\n---\n"
+        ),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        TutorSitzung::lade(&v, s.id()),
+        Err(GefuehrtFehler::Gesperrt(_))
+    ));
+}
+
+#[test]
 fn the_end_needs_own_words_and_proposals_land_in_the_inbox_only() {
     let (_d, v) = vault();
     let mut s = lehren(&v);

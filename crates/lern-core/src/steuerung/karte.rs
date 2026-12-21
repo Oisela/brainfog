@@ -111,6 +111,9 @@ fn blatt_ziel(vault: &Vault, id: Id, nr: Option<&str>) -> Result<Option<SteuerZi
 }
 
 fn probe_ziel(vault: &Vault, id: Id) -> Result<Option<SteuerZiel>> {
+    if super::zurueckgehaltene_pruefungen(vault)?.contains(&id) {
+        return Ok(None);
+    }
     let g = uebersicht::finde_pruefung(vault, id)?
         .filter(|g| g.pruefung.art != Art::Uebung && g.pruefung.art != Art::Altfragen);
     Ok(g.map(|g| SteuerZiel::Probe {
@@ -300,5 +303,48 @@ mod tests {
             .unwrap();
         assert_eq!(k.ziel, SteuerZiel::Karten);
         assert_eq!(k.stufe, None);
+    }
+
+    #[test]
+    fn probe_card_blocks_held_back_exam_and_allows_open_exam() {
+        let (_d, v) = beispiel();
+        let fach = crate::objekte::list(&v, crate::objekte::Typ::Fach)
+            .unwrap()
+            .0
+            .into_iter()
+            .next()
+            .unwrap();
+        let fach_id = fach.id().unwrap();
+        let p_dir = fach.path.parent().unwrap().join("pruefungen");
+        std::fs::create_dir_all(&p_dir).unwrap();
+
+        let geheim = Id::new();
+        let offen = Id::new();
+        std::fs::write(
+            p_dir.join(format!("{geheim}-geheim.md")),
+            format!(
+                "---\nid: {geheim}\ntyp: pruefung\nschema: 1\ntitel: Geheim\nfach: {fach_id}\nart: pruefung\nunberuehrt: true\nteilaufgaben: []\n---\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            p_dir.join(format!("{offen}-offen.md")),
+            format!(
+                "---\nid: {offen}\ntyp: pruefung\nschema: 1\ntitel: Offen\nfach: {fach_id}\nart: pruefung\nunberuehrt: false\nteilaufgaben: []\n---\n"
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(
+            karte(&v, jetzt(), "probe", Some(&geheim.to_string()), None, None).unwrap(),
+            None
+        );
+        let k = karte(&v, jetzt(), "probe", Some(&offen.to_string()), None, None)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            k.ziel,
+            SteuerZiel::Probe { pruefung, .. } if pruefung == offen
+        ));
     }
 }

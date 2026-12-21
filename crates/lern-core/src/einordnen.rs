@@ -54,14 +54,29 @@ pub fn auftrag(v: &Vault, vault: Id, ordner: &str) -> ki::Result<Auftrag> {
     let praefix = format!("{ordner}/");
     let mut dateien = Vec::new();
     let darf = dateien::lesen_erlaubt(v, vault)?;
+    let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(v)?;
+    let tutor_darf = dateien::tutor_darf(v)?;
+    let wurzel = dateien::wurzel(v, vault).ok();
     for d in dateien::dateien(v, vault)? {
         if !d.pfad.starts_with(&praefix) {
             continue;
         }
         let eltern = d.pfad.rsplit_once('/').map_or("", |(o, _)| o);
-        if darf(eltern) {
-            dateien.push(d);
+        if !darf(eltern) || crate::steuerung::pdf_verdeckt(&verdeckt, &d.pfad) {
+            continue;
         }
+        if let Some(ref w) = wurzel {
+            let ort = w.join(&d.pfad);
+            let echt = ort.canonicalize().unwrap_or(ort);
+            if !tutor_darf(&echt)
+                || echt.file_name().is_some_and(|n| {
+                    crate::steuerung::pdf_verdeckt(&verdeckt, &n.to_string_lossy())
+                })
+            {
+                continue;
+            }
+        }
+        dateien.push(d);
     }
     if dateien.is_empty() {
         return Err(
@@ -201,6 +216,42 @@ mod tests {
             "never the whole vault at once"
         );
         assert!(auftrag(&v, id, "T3/privat").is_err());
+    }
+
+    #[test]
+    fn auftrag_skips_held_back_exam_pdfs_and_locked_symlinks() {
+        let (_g, drive, v, id) = aufbau();
+        dateien::schalter_setzen(&v, id, "T3/privat", Schalter::Lesen, false).unwrap();
+        let geheim = drive.path().join("T3/Klausur_2025.pdf");
+        std::fs::write(&geheim, b"%PDF-1.4\n").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&geheim, drive.path().join("T3/Alias.pdf")).unwrap();
+            std::os::unix::fs::symlink(
+                drive.path().join("T3/privat/Tagebuch.md"),
+                drive.path().join("T3/Leck.md"),
+            )
+            .unwrap();
+        }
+        dateien::einlesen(&v, id).unwrap();
+
+        let fach = Id::new();
+        let pruefung = Id::new();
+        std::fs::create_dir_all(v.path("faecher/f/pruefungen")).unwrap();
+        std::fs::write(
+            v.path("faecher/f/fach.md"),
+            format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: T3\n---\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            v.path("faecher/f/pruefungen/geheim.md"),
+            format!("---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Geheim\nfach: {fach}\nart: pruefung\nunberuehrt: true\nlink: Klausur_2025.pdf\nteilaufgaben: []\n---\n"),
+        )
+        .unwrap();
+
+        let a = auftrag(&v, id, "T3").unwrap();
+        let pfade: Vec<&str> = a.dateien.iter().map(|(_, p)| p.as_str()).collect();
+        assert_eq!(pfade, ["T3/Blatt 1.pdf", "T3/Skript.pdf"]);
     }
 
     #[test]

@@ -525,6 +525,26 @@ fn pruefe_sicherheit(s: Option<u8>) -> Result<()> {
     Ok(())
 }
 
+fn pruefe_nicht_verdeckt(vault: &Vault, lektionen: &[Id], quelle: Option<Id>) -> Result<()> {
+    if !lektionen.is_empty() {
+        let verborgen = crate::steuerung::zurueckgehaltene_lektionen(vault)?;
+        if lektionen.iter().any(|l| verborgen.contains(l)) {
+            return gesperrt("Diese Lektion gehört zu einer zurückgehaltenen Prüfung.");
+        }
+    }
+    if let Some(q) = quelle {
+        let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
+        if crate::objekte::find(vault, q)?
+            .filter(|o| o.doc.get_str("typ") == Some(crate::objekte::Typ::Quelle.as_str()))
+            .and_then(|o| o.doc.get_str("datei").map(str::to_string))
+            .is_some_and(|d| crate::steuerung::pdf_verdeckt(&verdeckt, &d))
+        {
+            return gesperrt("Diese Quelle gehört zu einer zurückgehaltenen Prüfung.");
+        }
+    }
+    Ok(())
+}
+
 impl TutorSitzung {
     /// Writes the start event; no model call happens here.
     pub fn starte(vault: &Vault, start: Start) -> Result<Self> {
@@ -546,22 +566,7 @@ impl TutorSitzung {
             return gesperrt("Eine Sitzung außerhalb der App wird nur nachträglich eingetragen.");
         }
         ki::geraet(vault)?;
-        if !start.lektionen.is_empty() {
-            let verborgen = crate::steuerung::zurueckgehaltene_lektionen(vault)?;
-            if start.lektionen.iter().any(|l| verborgen.contains(l)) {
-                return gesperrt("Diese Lektion gehört zu einer zurückgehaltenen Prüfung.");
-            }
-        }
-        if let Some(q) = start.quelle {
-            let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
-            if crate::objekte::find(vault, q)?
-                .filter(|o| o.doc.get_str("typ") == Some(crate::objekte::Typ::Quelle.as_str()))
-                .and_then(|o| o.doc.get_str("datei").map(str::to_string))
-                .is_some_and(|d| crate::steuerung::pdf_verdeckt(&verdeckt, &d))
-            {
-                return gesperrt("Diese Quelle gehört zu einer zurückgehaltenen Prüfung.");
-            }
-        }
+        pruefe_nicht_verdeckt(vault, &start.lektionen, start.quelle)?;
         let mut s = Self::leer(vault, Id::new());
         s.trocken = trocken;
         if start.modus == TutorModus::Quelle {
@@ -597,6 +602,7 @@ impl TutorSitzung {
         if s.modus == TutorModus::Frei {
             return Err(GefuehrtFehler::Unbekannt);
         }
+        pruefe_nicht_verdeckt(vault, &s.lektionen, s.quelle)?;
         Ok(s)
     }
 

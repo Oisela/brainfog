@@ -310,6 +310,24 @@ fn baue_dokument(id: Id, fach_id: Id, entwurf: &ImportEntwurf) -> Document {
 /// `probepruefung` and `lern-mcp` apply immediately.
 pub fn import_speichern(vault: &Vault, entwurf: &ImportEntwurf) -> Result<ImportErgebnis> {
     entwurf_pruefen(entwurf)?;
+    if !entwurf.aufgespart {
+        if let Some(pdf_pfad) = entwurf
+            .pdf_pfad
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if crate::steuerung::pdf_verdeckt(
+                &crate::steuerung::zurueckgehaltene_pdfs(vault)?,
+                pdf_pfad,
+            ) {
+                return Err(Error::Rejected(
+                    "Dieses PDF gehört zu einer zurückgehaltenen Prüfung und bleibt verdeckt."
+                        .into(),
+                ));
+            }
+        }
+    }
     let fach_id: Id = entwurf
         .fach
         .trim()
@@ -320,7 +338,7 @@ pub fn import_speichern(vault: &Vault, entwurf: &ImportEntwurf) -> Result<Import
 
     let id = Id::new();
     let doc = baue_dokument(id, fach_id, entwurf);
-    let pruefung = Pruefung::from_document(&doc)?;
+    let mut pruefung = Pruefung::from_document(&doc)?;
     debug_assert_eq!(pruefung.art, Art::Pruefung);
 
     let pfad = fach_dir
@@ -335,6 +353,11 @@ pub fn import_speichern(vault: &Vault, entwurf: &ImportEntwurf) -> Result<Import
                 crate::aufgaben_cache::QuellenArt::Altpruefung,
             );
         }
+    } else {
+        // Keep the full exam on disk for mock exams, but never return task details or links.
+        pruefung.teilaufgaben.clear();
+        pruefung.link = None;
+        pruefung.quelle = None;
     }
 
     Ok(ImportErgebnis { id, pfad, pruefung })
@@ -686,6 +709,20 @@ mod tests {
             h: 0.3,
         };
         assert!(altpruefung::setze_ausschnitt(&erg_gesperrt.pfad, "1", 1, rahmen).is_err());
+
+        // Returned ImportErgebnis for an aufgespart exam must not leak task details or links
+        assert!(erg_gesperrt.pruefung.teilaufgaben.is_empty());
+        assert!(erg_gesperrt.pruefung.link.is_none());
+        assert!(erg_gesperrt.pruefung.quelle.is_none());
+
+        // Importing an open exam for a PDF already belonging to a held-back exam must be rejected
+        let mut reimport_offen = beispiel_entwurf(fach_id, false);
+        reimport_offen.titel = "Offener Reimport".to_string();
+        let err = import_speichern(&vault, &reimport_offen).unwrap_err();
+        assert!(
+            matches!(err, Error::Rejected(_)),
+            "expected Rejected, got {err:?}"
+        );
     }
 
     #[test]

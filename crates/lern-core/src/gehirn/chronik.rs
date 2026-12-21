@@ -151,7 +151,7 @@ fn lektions_ziel(g: &Gehirn, id: Id) -> Option<(String, bool, ChronikZiel)> {
 }
 
 /// A lesson once per session, at its last event. Build sessions are the author's, not learning.
-fn lektionen(events: &[Event], g: &Gehirn, out: &mut Vec<Roh>) {
+fn lektionen(events: &[Event], g: &Gehirn, verborgen: &BTreeSet<Id>, out: &mut Vec<Roh>) {
     let mut sitzungen: BTreeMap<&str, Vec<&Event>> = BTreeMap::new();
     for e in events {
         if let (Some(s), Some(a)) = (text(e, "sitzung"), text(e, "art")) {
@@ -170,6 +170,9 @@ fn lektionen(events: &[Event], g: &Gehirn, out: &mut Vec<Roh>) {
         let (Some(lektion), false) = (lektion, bau) else {
             continue;
         };
+        if verborgen.contains(&lektion) {
+            continue;
+        }
         let Some(t) = ereignisse.iter().filter_map(|e| zeit(e)).max() else {
             continue;
         };
@@ -272,13 +275,16 @@ fn proben(events: &[Event], pruefungen: &[Pruefung], out: &mut Vec<Roh>) {
 /// Where an object of the vault is shown, by its ID.
 type Orte = BTreeMap<String, (String, ChronikZiel)>;
 
-fn orte(vault: &Vault, g: &Gehirn) -> Result<Orte> {
+fn orte(vault: &Vault, g: &Gehirn, verborgen: &BTreeSet<Id>) -> Result<Orte> {
     let mut out = Orte::new();
     for k in g.knoten.values() {
         let ziel = ChronikZiel::Knoten { id: k.id };
         out.insert(k.id.to_string(), (k.titel.clone(), ziel));
     }
     for id in g.lektionen.keys() {
+        if verborgen.contains(id) {
+            continue;
+        }
         if let Some((titel, _, ziel)) = lektions_ziel(g, *id) {
             out.insert(id.to_string(), (titel, ziel));
         }
@@ -396,12 +402,13 @@ pub fn chronik(
     let gelesen = Gelesen::laden_mit(vault, Sicht::Verlauf)?;
     let spur = bruecke::spur_lesen(vault, usize::MAX)?;
 
+    let verborgen = crate::steuerung::zurueckgehaltene_lektionen(vault)?;
     let mut roh = Vec::new();
-    lektionen(&gelesen.sitzungen.events, &g, &mut roh);
+    lektionen(&gelesen.sitzungen.events, &g, &verborgen, &mut roh);
     tutor(&gelesen.sitzungen.events, &mut roh);
     karten(&gelesen.reviews.events, &mut roh);
     proben(&gelesen.sitzungen.events, &gelesen.pruefungen, &mut roh);
-    bruecke(&spur, &orte(vault, &g)?, &mut roh);
+    bruecke(&spur, &orte(vault, &g, &verborgen)?, &mut roh);
 
     // What the bridge made is on the list already, with who made it.
     let ueber_bruecke: BTreeSet<&str> = spur
@@ -876,5 +883,37 @@ mod tests {
         let l = chronik(&v, jetzt(), 10).unwrap();
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].anzahl, 1);
+    }
+
+    #[test]
+    fn chronik_hides_sessions_of_held_back_exam_lessons() {
+        let (_d, v) = vault();
+        inhalt(&v);
+        schreibe(
+            &v,
+            &format!("faecher/{FACH}-f/pruefungen/{PRUEFUNG}-p.md"),
+            &format!(
+                "---\nid: {PRUEFUNG}\ntyp: pruefung\nschema: 1\ntitel: Geheim\nfach: {FACH}\nart: pruefung\nunberuehrt: true\nteilaufgaben:\n- nr: '1'\n  punkte: 10\n  lektionen: [{AUFGABE}]\n---\n"
+            ),
+        );
+        logge(
+            &v,
+            "sitzungen",
+            json!({"art": "start", "sitzung": "S-OFFEN", "lektion": LEKTION, "t": "2026-11-20T10:00:00+01:00"}),
+        );
+        logge(
+            &v,
+            "sitzungen",
+            json!({"art": "start", "sitzung": "S-GEHEIM", "lektion": AUFGABE, "t": "2026-11-21T10:00:00+01:00"}),
+        );
+        let l = chronik(&v, jetzt(), 20).unwrap();
+        assert!(l.iter().any(|e| matches!(
+            e.ziel,
+            ChronikZiel::Lektion { lektion, .. } if lektion == LEKTION.parse().unwrap()
+        )));
+        assert!(!l.iter().any(|e| matches!(
+            e.ziel,
+            ChronikZiel::Lektion { lektion, .. } if lektion == AUFGABE.parse().unwrap()
+        )));
     }
 }
