@@ -12,6 +12,7 @@ import { tageText } from "../tag/teile";
 import type { Datei } from "../../../typen/Datei";
 import type { Frist } from "../../../typen/Frist";
 import { naechsteFrist, sitzenText } from "./bloecke";
+import { sitzungSteckbriefLesen, type SitzungSteckbrief } from "./befehle";
 import { fachFarbeSetzen, fachPauseSetzen, fristenLaden, themenBloecke, type ThemenBlock } from "./fachApi";
 import { KaestchenReihe } from "./FachThemen";
 import "./fach.css";
@@ -42,6 +43,7 @@ function Zeile({
   woche,
   frist,
   bloecke,
+  steckbrief,
   onOeffne,
   onGeaendert,
 }: {
@@ -50,6 +52,7 @@ function Zeile({
   woche: WocheStand | null;
   frist: Frist | null;
   bloecke: ThemenBlock[] | undefined;
+  steckbrief: SitzungSteckbrief | null | undefined;
   onOeffne: (ziel: FachZiel) => void;
   onGeaendert: () => void;
 }) {
@@ -90,6 +93,11 @@ function Zeile({
           <b>{name}</b>
         </button>
         <span className="klein gedaempft">{[fach.kurz ? fach.titel : null, fach.angaben?.prof].filter(Boolean).join(" · ")}</span>
+        {steckbrief && (
+          <span className="klein gedaempft" title={steckbrief.klartext}>
+            {t("Letzte Sitzung", "Last session")}: {steckbrief.aktualisiert.slice(0, 10)}
+          </span>
+        )}
       </div>
       {fach.pausiert ? (
         <>
@@ -173,10 +181,12 @@ export function CortexUebersicht({
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const vaultRoot = cacheSchluessel;
   const ids = faecher.map((f) => f.id).join(" ");
+  const cortexNamen = [...new Set([...faecher.filter((f) => !f.pausiert).map((f) => f.kurz ?? f.titel), ...ordnerCortexe.map((c) => c.ordner)].filter(Boolean))].join("\0");
   const wocheKey = `cortex-woche:${vaultRoot}`;
   const fristenKey = `cortex-fristen:${vaultRoot}`;
   const [woche, setWoche] = useState<WocheStand | null>(() => ansichtCache.lies<WocheStand | null>(wocheKey) ?? null);
   const [fristen, setFristen] = useState<Frist[]>(() => ansichtCache.lies<Frist[]>(fristenKey) ?? []);
+  const [steckbriefe, setSteckbriefe] = useState<Record<string, SitzungSteckbrief | null>>({});
   const [bloecke, setBloecke] = useState<Record<string, ThemenBlock[]>>(() => {
     const start: Record<string, ThemenBlock[]> = {};
     for (const id of ids.split(" ").filter(Boolean)) {
@@ -216,10 +226,16 @@ export function CortexUebersicht({
         () => {},
       );
     }
+    for (const name of cortexNamen.split("\0").filter(Boolean)) {
+      sitzungSteckbriefLesen(name).then(
+        (s) => lebt && setSteckbriefe((alt) => ({ ...alt, [name]: s ?? null })),
+        () => {},
+      );
+    }
     return () => {
       lebt = false;
     };
-  }, [ids, vaultRoot, wocheKey, fristenKey]);
+  }, [ids, cortexNamen, vaultRoot, wocheKey, fristenKey]);
 
   const reihe = [...faecher.filter((f) => !f.pausiert), ...faecher.filter((f) => f.pausiert)];
   return (
@@ -241,6 +257,7 @@ export function CortexUebersicht({
             woche={woche}
             frist={naechsteFrist(fristen, f.id)}
             bloecke={bloecke[f.id]}
+            steckbrief={steckbriefe[f.kurz ?? f.titel]}
             onOeffne={onOeffne}
             onGeaendert={onGeaendert}
           />
@@ -262,6 +279,11 @@ export function CortexUebersicht({
                 <span className="klein gedaempft">
                   Cortex · {c.dateien.length} {c.dateien.length === 1 ? "Datei" : "Dateien"}
                 </span>
+                {steckbriefe[c.ordner] && (
+                  <span className="klein gedaempft" title={steckbriefe[c.ordner]!.klartext}>
+                    {t("Letzte Sitzung", "Last session")}: {steckbriefe[c.ordner]!.aktualisiert.slice(0, 10)}
+                  </span>
+                )}
               </div>
               <div><span className="gedaempft">–</span></div>
               <div><span className="gedaempft">–</span></div>

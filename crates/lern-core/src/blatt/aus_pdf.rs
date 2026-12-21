@@ -52,7 +52,7 @@ pub struct BlattAusPdfErgebnis {
 /// The number of a task this line opens: „Aufgabe 3“, „Beispiel 2:“, „Problem 1 (Lens)“, with a
 /// part glued to it („Aufgabe 1a)“ is 1 and a). After the number comes nothing, a sign or a
 /// title; a lowercase word makes it a sentence („Beispiel 2 zeigt …“), no task.
-fn kopf_nummer(zeile: &str) -> Kopf {
+pub(crate) fn kopf_nummer(zeile: &str) -> Kopf {
     let t = zeile.trim();
     let ende = t.find(|c: char| !c.is_alphabetic()).unwrap_or(t.len());
     if !AUFGABE_WOERTER.contains(&dateien::gefaltet(&t[..ende]).as_str()) {
@@ -86,7 +86,7 @@ fn kopf_nummer(zeile: &str) -> Kopf {
 
 /// A numbered line without a word: „1. Brechung“, „2) Linse“. A digit after it is a value
 /// („1. 5 cm“), no task.
-fn listen_nummer(zeile: &str) -> Kopf {
+pub(crate) fn listen_nummer(zeile: &str) -> Kopf {
     let t = zeile.trim_start();
     let ziffern: String = t.chars().take_while(char::is_ascii_digit).collect();
     if ziffern.is_empty() || ziffern.len() > 2 {
@@ -133,7 +133,7 @@ fn teile_in_zeile(zeile: &str, naechster: &mut char, out: &mut Vec<char>) {
 /// own number (a continued page) or the next one; another number is a mention („wie in
 /// Aufgabe 1“), not a task.
 /// A task's number and a part glued to it, if the line opens one.
-type Kopf = Option<(u32, Option<char>)>;
+pub(crate) type Kopf = Option<(u32, Option<char>)>;
 
 fn aufgaben(text: &str, kopf: fn(&str) -> Kopf) -> Vec<(u32, Vec<char>)> {
     let mut out: Vec<(u32, Vec<char>)> = Vec::new();
@@ -296,6 +296,11 @@ pub fn anlegen(vault: &Vault, e: &BlattAusPdf, heute: NaiveDate) -> Result<Blatt
     let id = if e.trocken {
         None
     } else {
+        let _ = crate::aufgaben_cache::erstelle_lokal(
+            vault,
+            &link,
+            crate::aufgaben_cache::QuellenArt::Uebungsblatt,
+        );
         Some(blatt_schreiben(
             vault,
             &BlattEingabe {

@@ -141,6 +141,18 @@ function fake(
       log.push(`snooze ${tage}`);
       aenderungenStand = { ...aenderungenStand, gesnoozt: tage !== null, snooze_bis: tage === null ? null : "2026-12-27", hinweis: tage === null && aenderungenStand.gruende.length > 0 };
     },
+    aufgabenSuchen: async (fach, begriff) => {
+      log.push(`aufgaben ${fach} ${begriff}`);
+      return begriff.toLowerCase().includes("interferenz")
+        ? [
+            {
+              quelle: "Optik/Blatt2.pdf",
+              art: "uebungsblatt",
+              aufgabe: { nr: "3", seite: 2, titel: "Doppelspalt", themen: ["Interferenz"] },
+            },
+          ]
+        : [];
+    },
   };
   return { api, log };
 }
@@ -420,5 +432,23 @@ describe("PlanWizard", () => {
     expect(document.body.textContent).toContain("2026-12-27");
     await klick("Wieder anzeigen");
     expect(log).toContain("snooze null");
+  });
+
+  it("searches cached tasks in step 4 without scanning PDFs", async () => {
+    const { api, log } = fake();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(<PlanWizard api={api} startModus="update" startSchritt={3} onSchliessen={() => {}} />),
+    );
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Aufgaben suchen T3']")!;
+    await waehle(feld, "Interferenz");
+    await klick("Aufgaben suchen");
+    expect(log).toContain("aufgaben F-T3 Interferenz");
+    const treffer = document.querySelector("[data-testid='aufgaben-treffer-F-T3']");
+    expect(treffer?.textContent).toContain("Aufgabe 3");
+    expect(treffer?.textContent).toContain("Doppelspalt");
+    expect(treffer?.textContent).toContain("Optik/Blatt2.pdf, S. 2");
   });
 });

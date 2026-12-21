@@ -96,6 +96,16 @@ vi.mock("./befehle", async (original) => ({
     };
     return cache;
   }),
+  kapitelGraphLesen: vi.fn(async (quelle: string) => ({
+    schema: 1,
+    quelle,
+    stempel: "1-2",
+    toc_stempel: "abc",
+    herkunft: "toc_regel",
+    knoten: [],
+    kanten: [{ von: "k1", nach: "k2", grund: "vorheriges Hauptkapitel" }],
+  })),
+  sitzungSteckbriefLesen: vi.fn(async () => null),
 }));
 
 async function zeige(el: React.ReactElement) {
@@ -239,7 +249,7 @@ describe("QuellenPriorisierung", () => {
   it("shows script cache status, auto-triggers preprocessing on new Hauptskriptum, and saves corrected notation delta", async () => {
     const { wurzel, weg } = await zeige(<QuellenPriorisierung fachId="optik" />);
     expect(wurzel.querySelector('[data-testid="skript-cache-status"]')?.textContent).toContain(
-      "Skript-Cache aktuell (2 Kap., 1 Formeln)",
+      "Skript-Cache aktuell (2 Kap., 1 Formeln, 1 Voraussetzungen)",
     );
     expect(skriptVorverarbeiten).not.toHaveBeenCalled();
 
@@ -249,7 +259,7 @@ describe("QuellenPriorisierung", () => {
     await act(async () => setzen.click());
     expect(skriptVorverarbeiten).toHaveBeenCalledWith("Uebung.pdf");
     expect(wurzel.querySelector('[data-testid="skript-cache-status"]')?.textContent).toContain(
-      "Skript-Cache aktuell (1 Kap., 1 Formeln)",
+      "Skript-Cache aktuell (1 Kap., 1 Formeln, 1 Voraussetzungen)",
     );
 
     // Moving back to an already-current script does not re-run preprocessing.
@@ -300,7 +310,7 @@ describe("QuellenPriorisierung", () => {
     await act(async () => vorb.click());
     expect(skriptVorverarbeiten).toHaveBeenCalledWith("Optik/Kurs.pdf");
     expect(veraltet.wurzel.querySelector('[data-testid="skript-cache-status"]')?.textContent).toContain(
-      "Skript-Cache aktuell (1 Kap., 1 Formeln)",
+      "Skript-Cache aktuell (1 Kap., 1 Formeln, 1 Voraussetzungen)",
     );
     await veraltet.weg();
   });

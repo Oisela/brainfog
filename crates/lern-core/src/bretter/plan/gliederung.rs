@@ -188,7 +188,7 @@ fn norm(s: &str) -> String {
         .to_lowercase()
 }
 
-fn ist_rahmen_kapitel(titel: &str) -> bool {
+pub(crate) fn ist_rahmen_kapitel(titel: &str) -> bool {
     RAHMEN_KAPITEL.contains(&norm(titel).as_str())
 }
 

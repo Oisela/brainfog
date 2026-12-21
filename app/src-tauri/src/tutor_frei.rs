@@ -1300,10 +1300,18 @@ fn frage_kontext_mit(
         }
     }
     if k.ansicht != EXPLORER {
-        if let Some(cortex) = skills::cortex_aus_kontext(vault, &text) {
-            if let Ok(Some(skript)) = lern_core::cortex::skript_hinweis_fuer_tutor(vault, &cortex) {
+        let cortex = skills::cortex_aus_kontext(vault, &text);
+        if let Some(cortex) = cortex.as_deref() {
+            if let Ok(Some(skript)) = lern_core::cortex::skript_hinweis_fuer_tutor(vault, cortex) {
                 text.push('\n');
                 text.push_str(&skript);
+            }
+            if let Some(brief) =
+                lern_core::sitzung_steckbrief::klartext_fuer_tutor(vault, Some(cortex))
+            {
+                text.push('\n');
+                text.push_str(&brief);
+                text.push('\n');
             }
         }
         let heute = lern_core::heute::heute(vault, jetzt).ok();

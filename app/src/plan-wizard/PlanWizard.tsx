@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import type { AufgabenTreffer } from "../../../typen/AufgabenTreffer";
 import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
 import type { FachZeile, Prio, TutorBrainUebersicht } from "../api";
 import { Pruefungsangaben } from "../ansichten/Pruefungsangaben";
@@ -105,6 +106,8 @@ export function PlanWizard({
   const [regelCortex, setRegelCortex] = useState("");
   const [neueRegel, setNeueRegel] = useState("");
   const [schwerpunkt, setSchwerpunkt] = useState<Record<string, string>>({});
+  const [aufgabenSuche, setAufgabenSuche] = useState<Record<string, string>>({});
+  const [aufgabenTreffer, setAufgabenTreffer] = useState<Record<string, AufgabenTreffer[] | undefined>>({});
   const [tutorOffen, setTutorOffen] = useState(false);
   const [tutorEingabe, setTutorEingabe] = useState("");
   const [tutorVerlauf, setTutorVerlauf] = useState<TutorNachricht[]>([]);
@@ -607,6 +610,47 @@ export function PlanWizard({
                   Schwerpunkt merken
                 </button>
               </form>
+              <form
+                className="plan-wizard-zeile"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const begriff = aufgabenSuche[f.id]?.trim() ?? "";
+                  if (!begriff) return;
+                  void api
+                    .aufgabenSuchen(f.id, begriff)
+                    .then((treffer) => setAufgabenTreffer((alt) => ({ ...alt, [f.id]: treffer })))
+                    .catch((err) => setFehler(String(err)));
+                }}
+              >
+                <input
+                  aria-label={`Aufgaben suchen ${name(f)}`}
+                  placeholder="Aufgabe im Cache suchen (z. B. Interferenz)"
+                  value={aufgabenSuche[f.id] ?? ""}
+                  onChange={(e) => setAufgabenSuche((a) => ({ ...a, [f.id]: e.target.value }))}
+                />
+                <button type="submit" disabled={!aufgabenSuche[f.id]?.trim()}>
+                  Aufgaben suchen
+                </button>
+              </form>
+              {aufgabenTreffer[f.id] &&
+                (aufgabenTreffer[f.id]!.length === 0 ? (
+                  <p className="klein gedaempft">Keine gecachte Aufgabe gefunden.</p>
+                ) : (
+                  <ul className="plan-wizard-liste" data-testid={`aufgaben-treffer-${f.id}`}>
+                    {aufgabenTreffer[f.id]!.map((tr, i) => (
+                      <li key={`${tr.quelle}-${tr.aufgabe.nr}-${i}`}>
+                        <span className="plan-wizard-text">
+                          <b>Aufgabe {tr.aufgabe.nr}</b>
+                          {tr.aufgabe.titel ? ` — ${tr.aufgabe.titel}` : ""}{" "}
+                          <span className="klein gedaempft">
+                            ({tr.quelle}, S. {tr.aufgabe.seite}
+                            {tr.aufgabe.themen?.length ? ` · ${tr.aufgabe.themen.join(", ")}` : ""})
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ))}
               {!f.gebiet && <Pruefungsangaben fach={f} immerOffen onGeaendert={() => void tue(async () => {})} />}
             </section>
           );

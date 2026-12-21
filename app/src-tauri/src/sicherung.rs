@@ -88,7 +88,9 @@ fn daten_ordner_aus(
 }
 
 /// The app's data folder: `update-stand.json` and the backups live here, not in the vault.
-pub(crate) fn daten_ordner(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn daten_ordner<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Result<PathBuf, String> {
     daten_ordner_aus(std::env::var_os(DATEN_VARIABLE), || {
         app.path()
             .app_data_dir()

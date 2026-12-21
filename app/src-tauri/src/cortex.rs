@@ -12,11 +12,15 @@ use lern_core::verbindungen::Tutor;
 use lern_core::Error;
 use lern_core::Id;
 use lern_core::{
-    bearbeiten, cortex, heute, lehrhinweise, pause, quellenrang, skript_cache, themenbloecke,
-    uebersicht,
+    aufgaben_cache, bearbeiten, cortex, heute, kapitel_graph, lehrhinweise, objekte, pause,
+    quellenrang, sitzung_steckbrief, skript_cache, themenbloecke, uebersicht, Vault,
 };
 use lern_ki_http::{
+    aufgaben_vorverarbeiten as ki_aufgaben_vorverarbeiten,
+    kapitel_graph_verfeinern as ki_kapitel_graph_verfeinern,
+    sitzung_steckbrief_erstellen as ki_sitzung_steckbrief_erstellen,
     skript_vorverarbeiten as ki_skript_vorverarbeiten, SKRIPT_VORVERARBEITUNG_MAX_TOKENS,
+    STECKBRIEF_MAX_TOKENS,
 };
 use serde::Serialize;
 use tauri::State;
@@ -329,8 +333,48 @@ pub fn skript_notations_delta_setzen_von(
             .map_err(|_| format!("Ungültige Datei-Vault-ID: {dv}"))?;
         cortex::notations_delta_setzen(&vault, dv_id, ordner, &sauber)
             .map_err(|e| e.to_string())?;
+    } else {
+        // Explicit subject-view corrections also override any pre-existing Cortex delta for the
+        // same Prio-1 main script.
+        cortex::sync_notations_delta_fuer_hauptskriptum(&vault, quelle, &sauber)
+            .map_err(|e| e.to_string())?;
     }
     Ok(sauber)
+}
+
+pub fn kapitel_graph_lesen_von(
+    state: &AppState,
+    quelle: &str,
+) -> Result<Option<kapitel_graph::KapitelGraph>, String> {
+    let vault = aktueller_vault(state)?;
+    if let Some(g) = kapitel_graph::lesen_aktuell(&vault, quelle).map_err(|e| e.to_string())? {
+        return Ok(Some(g));
+    }
+    kapitel_graph::aus_skript_cache(&vault, quelle).map_err(|e| e.to_string())
+}
+
+pub fn sitzung_steckbrief_lesen_von(
+    state: &AppState,
+    cortex_ordner: Option<&str>,
+) -> Result<Option<sitzung_steckbrief::SitzungSteckbrief>, String> {
+    let vault = aktueller_vault(state)?;
+    Ok(sitzung_steckbrief::lesen(&vault, cortex_ordner))
+}
+
+#[tauri::command]
+pub async fn kapitel_graph_lesen(
+    state: State<'_, AppState>,
+    quelle: String,
+) -> Result<Option<kapitel_graph::KapitelGraph>, String> {
+    kapitel_graph_lesen_von(&state, &quelle)
+}
+
+#[tauri::command]
+pub async fn sitzung_steckbrief_lesen(
+    state: State<'_, AppState>,
+    cortex_ordner: Option<String>,
+) -> Result<Option<sitzung_steckbrief::SitzungSteckbrief>, String> {
+    sitzung_steckbrief_lesen_von(&state, cortex_ordner.as_deref())
 }
 
 #[tauri::command]
@@ -366,6 +410,118 @@ pub async fn skript_notations_delta_setzen(
     )
 }
 
+/// Builds a fast, low-effort provider engine on `Tutor::Gefuehrt` for cheap preprocessing.
+pub(crate) async fn schneller_motor_aus(
+    daten: &std::path::Path,
+    tutor: &TutorState,
+    max_tokens: u32,
+) -> Result<verbindungen::Motor, String> {
+    let v = verbindungen::fuer_aus(daten, Tutor::Gefuehrt)?;
+    let modell = if v.modelle.schnell.trim().is_empty() {
+        v.modelle.normal.clone()
+    } else {
+        v.modelle.schnell.clone()
+    };
+    verbindungen::motor_fuer_daten(daten, tutor, &v, modell, "low", max_tokens, false).await
+}
+
+fn themen_fuer_fach(vault: &Vault, fach: &str) -> Vec<String> {
+    let fach = fach.trim();
+    objekte::list(vault, objekte::Typ::Thema)
+        .map(|(liste, _)| {
+            liste
+                .into_iter()
+                .filter(|o| o.doc.get_str("fach") == Some(fach))
+                .map(|o| o.titel().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Runs the cheap task-brief enrichment in the background after adding a sheet or open past exam.
+/// Silently skips when no tutor engine is available or the slot is busy (deterministic cache stays).
+pub(crate) fn starte_aufgaben_vorverarbeitung<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    vault: Vault,
+    quelle: String,
+    art: aufgaben_cache::QuellenArt,
+    fach: String,
+) {
+    if tauri::Manager::try_state::<TutorState>(app).is_none() {
+        return;
+    }
+    let Ok(daten) = crate::sicherung::daten_ordner(app) else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let tutor = tauri::Manager::state::<TutorState>(&app);
+        let Ok(_belegt) = tutor.panel.belege() else {
+            return;
+        };
+        let themen = themen_fuer_fach(&vault, &fach);
+        let auftrag = match aufgaben_cache::auftrag(&vault, &quelle, art, &themen) {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("aufgaben_vorverarbeitung: {e}");
+                return;
+            }
+        };
+        let motor =
+            match schneller_motor_aus(&daten, &tutor, SKRIPT_VORVERARBEITUNG_MAX_TOKENS).await {
+                Ok(m) => m,
+                Err(e) => {
+                    eprintln!("aufgaben_vorverarbeitung: {e}");
+                    return;
+                }
+            };
+        if let Err(e) = ki_aufgaben_vorverarbeiten(&motor, &vault, &auftrag).await {
+            eprintln!("aufgaben_vorverarbeitung: {e}");
+        }
+    });
+}
+
+/// Runs the cheap post-session brief call in the background for one Cortex folder.
+/// The deterministic local brief is written first; single-writer ordering rejects stale writes.
+pub(crate) fn starte_sitzung_steckbrief<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    vault: Vault,
+    cortex: String,
+    brett_id: String,
+    jetzt: DateTime<FixedOffset>,
+) {
+    if tauri::Manager::try_state::<TutorState>(app).is_none() {
+        return;
+    }
+    let Ok(daten) = crate::sicherung::daten_ordner(app) else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let tutor = tauri::Manager::state::<TutorState>(&app);
+        let Ok(_belegt) = tutor.panel.belege() else {
+            return;
+        };
+        let auftrag = match sitzung_steckbrief::auftrag(&vault, Some(&cortex), &brett_id, jetzt) {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("sitzung_steckbrief: {e}");
+                return;
+            }
+        };
+        let motor = match schneller_motor_aus(&daten, &tutor, STECKBRIEF_MAX_TOKENS).await {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("sitzung_steckbrief: {e}");
+                return;
+            }
+        };
+        if let Err(e) = ki_sitzung_steckbrief_erstellen(&motor, &vault, &auftrag).await {
+            eprintln!("sitzung_steckbrief: {e}");
+        }
+    });
+}
+
 /// Runs the one-shot cheap preprocessing call (notation delta, fallback TOC, formula register)
 /// and optionally syncs the resulting delta into the Cortex's `mathe_kontext`.
 #[tauri::command]
@@ -380,25 +536,17 @@ pub async fn skript_vorverarbeiten(
     let vault = aktueller_vault(&state)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let auftrag = skript_cache::auftrag(&vault, &quelle).map_err(|e| e.to_string())?;
-    let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
-    let modell = if v.modelle.schnell.trim().is_empty() {
-        v.modelle.normal.clone()
-    } else {
-        v.modelle.schnell.clone()
-    };
-    let motor = verbindungen::motor_fuer(
-        &app,
-        &tutor,
-        &v,
-        modell,
-        "low",
-        SKRIPT_VORVERARBEITUNG_MAX_TOKENS,
-        false,
-    )
-    .await?;
+    let daten = crate::sicherung::daten_ordner(&app)?;
+    let motor = schneller_motor_aus(&daten, &tutor, SKRIPT_VORVERARBEITUNG_MAX_TOKENS).await?;
     let res = ki_skript_vorverarbeiten(&motor, &vault, &auftrag)
         .await
         .map_err(|e| e.to_string())?;
+    let _ = kapitel_graph::aus_skript_cache(&vault, &quelle);
+    if let Ok(g_auf) = kapitel_graph::auftrag(&vault, &quelle) {
+        if let Err(e) = ki_kapitel_graph_verfeinern(&motor, &vault, &g_auf).await {
+            eprintln!("kapitel_voraussetzungen: {e}");
+        }
+    }
     if !res.cache.notations_delta.is_empty() {
         if let (Some(dv), Some(ordner)) = (
             datei_vault
@@ -618,11 +766,92 @@ mod tests {
 
         let c = lern_core::cortex::lesen(&v, dv, "Optik").unwrap().unwrap();
         assert_eq!(
-            c.angaben.mathe_kontext.unwrap().notations_delta,
+            c.angaben.mathe_kontext.as_ref().unwrap().notations_delta,
             vec!["Gauß-Einheiten", "U statt V"]
         );
         let s1 = skript_cache_status_von(&state, "Optik/Skript.pdf").unwrap();
         assert_eq!(s1.status, lern_core::skript_cache::CacheStatus::Aktuell);
         assert!(s1.hat_notations_delta);
+
+        // Correction without explicit cortex args still replaces the pre-existing Cortex delta
+        // when the PDF is that Cortex's Prio-1 main script.
+        let optik_id = lern_core::dateien::dateien(&v, dv)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "Optik/Skript.pdf")
+            .unwrap()
+            .kennung;
+        lern_core::cortex::einrichten(
+            &v,
+            dv,
+            "Optik",
+            lern_core::cortex::Angaben {
+                hauptskriptum: Some(optik_id),
+                mathe_kontext: c.angaben.mathe_kontext,
+                ..lern_core::cortex::Angaben::default()
+            },
+        )
+        .unwrap();
+        skript_notations_delta_setzen_von(
+            &state,
+            "Optik/Skript.pdf",
+            &["Korrigiert statt Alt".into()],
+            None,
+            None,
+        )
+        .unwrap();
+        let c2 = lern_core::cortex::lesen(&v, dv, "Optik").unwrap().unwrap();
+        assert_eq!(
+            c2.angaben.mathe_kontext.unwrap().notations_delta,
+            vec!["Korrigiert statt Alt"]
+        );
+    }
+
+    #[test]
+    fn kapitel_graph_and_sitzung_steckbrief_commands_roundtrip() {
+        let state = AppState::default();
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(drive.path().join("Optik")).unwrap();
+        std::fs::write(
+            drive.path().join("Optik/Skript.pdf"),
+            lern_core::testvault::pdf("Skript", 8),
+        )
+        .unwrap();
+        lern_core::pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+        lern_core::pdftext::ablegen(
+            &v,
+            "Optik/Skript.pdf",
+            &[lern_core::quelltext::SeitenText {
+                seite: 1,
+                text: "Optik".into(),
+            }],
+        )
+        .unwrap();
+        let auf = lern_core::skript_cache::auftrag(&v, "Optik/Skript.pdf").unwrap();
+        lern_core::skript_cache::annehmen(
+            &v,
+            &auf,
+            &serde_json::json!({
+                "notations_delta": [],
+                "toc": [
+                    {"titel": "1 Strahlenoptik", "ebene": 1, "seite": 1},
+                    {"titel": "2 Wellenoptik", "ebene": 1, "seite": 5},
+                ],
+            }),
+        )
+        .unwrap();
+        open_vault(&state, dir.path()).unwrap();
+
+        let g = kapitel_graph_lesen_von(&state, "Optik/Skript.pdf")
+            .unwrap()
+            .unwrap();
+        assert_eq!(g.knoten.len(), 2);
+        assert_eq!(g.kanten.len(), 1);
+        assert!(sitzung_steckbrief_lesen_von(&state, Some("Optik"))
+            .unwrap()
+            .is_none());
     }
 }

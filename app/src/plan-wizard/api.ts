@@ -12,6 +12,8 @@ import {
 import { fachPauseSetzen, lernmittelListe, lernmittelSetzen, type Entscheidung, type LernmittelZeile } from "../cortex/fachApi";
 import { tauriPlanApi, type PlanSeiteDaten } from "../tag/planApi";
 import { tauriFreiApi } from "../tutor/frei/api";
+import type { QuellenArt as AufgabenQuellenArt } from "../../../typen/AufgabenQuellenArt";
+import type { AufgabenTreffer } from "../../../typen/AufgabenTreffer";
 import type { CortexLernregel } from "../../../typen/CortexLernregel";
 import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
 
@@ -39,6 +41,8 @@ export interface PlanWizardApi {
   aenderungen(): Promise<PlanAenderungen>;
   /** Snoozes the update hint for `tage` days; `null` resets the snooze. */
   snoozeSetzen(tage: number | null): Promise<void>;
+  /** Searches cached exercise-sheet and past-exam task briefs without scanning PDFs. */
+  aufgabenSuchen(fach: string, begriff: string, art?: AufgabenQuellenArt): Promise<AufgabenTreffer[]>;
 }
 
 // Every call resolves its import on use, so tests that mock one of these modules wholesale still load this.
@@ -60,4 +64,5 @@ export const tauriPlanWizardApi: PlanWizardApi = {
   entscheiden: (id, uebernehmen) => tauriPlanApi.entscheiden(id, uebernehmen),
   aenderungen: () => invoke<PlanAenderungen>("plan_aenderungen"),
   snoozeSetzen: (tage) => invoke<void>("plan_hinweis_snooze", { tage }),
+  aufgabenSuchen: (fach, begriff, art) => invoke<AufgabenTreffer[]>("aufgaben_suchen", { fach, begriff, art: art ?? null }),
 };

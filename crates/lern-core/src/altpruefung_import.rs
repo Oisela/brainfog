@@ -327,6 +327,15 @@ pub fn import_speichern(vault: &Vault, entwurf: &ImportEntwurf) -> Result<Import
         .join("pruefungen")
         .join(file_name(&id, entwurf.titel.trim()));
     write_atomic_new(&pfad, doc.render().as_bytes())?;
+    if !entwurf.aufgespart {
+        if let Some(pdf_pfad) = entwurf.pdf_pfad.as_deref() {
+            let _ = crate::aufgaben_cache::erstelle_lokal(
+                vault,
+                pdf_pfad,
+                crate::aufgaben_cache::QuellenArt::Altpruefung,
+            );
+        }
+    }
 
     Ok(ImportErgebnis { id, pfad, pruefung })
 }

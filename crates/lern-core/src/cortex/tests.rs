@@ -961,3 +961,64 @@ fn fuer_tutor_nach_name_uses_fach_md_hauptskriptum_when_cortex_has_none() {
     entfernen(&v, vault, "T3").unwrap();
     assert!(skript_hinweis_fuer_tutor(&v, "T3").unwrap().is_none());
 }
+
+#[test]
+fn subject_correction_syncs_over_existing_cortex_delta_and_brief_reaches_tutor() {
+    let (_d, drive, v, vault) = geraet();
+    let haupt = kennung(&v, vault, "T3/Skriptum Optik.pdf");
+    std::fs::write(
+        drive.path().join("T3/Skriptum Optik.pdf"),
+        crate::testvault::pdf("Optik", 4),
+    )
+    .unwrap();
+    crate::pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
+
+    let mut mk = MatheKontext::standard_si();
+    mk.notations_delta = vec!["Altes Cortex-Delta".into()];
+    einrichten(
+        &v,
+        vault,
+        "T3",
+        Angaben {
+            hauptskriptum: Some(haupt),
+            mathe_kontext: Some(mk),
+            ..Angaben::default()
+        },
+    )
+    .unwrap();
+
+    // Subject-view correction replaces the previously set Cortex delta immediately.
+    let updated = sync_notations_delta_fuer_hauptskriptum(
+        &v,
+        "T3/Skriptum Optik.pdf",
+        &["Neu statt Alt".into()],
+    )
+    .unwrap();
+    assert_eq!(updated, 1);
+    let text = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(text.contains("Neu statt Alt"), "{text}");
+    assert!(!text.contains("Altes Cortex-Delta"), "{text}");
+
+    // Post-session plain-text brief appears in the tutor prompt with zero log scans.
+    let jetzt = chrono::DateTime::parse_from_rfc3339("2026-12-21T10:00:00+01:00").unwrap();
+    let auf = crate::sitzung_steckbrief::auftrag(&v, Some("T3"), "b1", jetzt).unwrap();
+    crate::sitzung_steckbrief::annehmen(
+        &v,
+        &auf,
+        &serde_json::json!({
+            "staerken": ["Herleitung sitzt"],
+            "luecken": ["Grenzfall offen"],
+            "fehler": ["Faktor 2 vergessen"],
+        }),
+    )
+    .unwrap();
+    let text_mit_brief = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(
+        text_mit_brief.contains("Faktor 2 vergessen"),
+        "{text_mit_brief}"
+    );
+    assert!(
+        text_mit_brief.contains("Herleitung sitzt"),
+        "{text_mit_brief}"
+    );
+}
