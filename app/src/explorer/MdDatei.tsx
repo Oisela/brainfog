@@ -366,6 +366,7 @@ export function MdDatei({
                   type="button"
                   aria-pressed={!lesen && !quelltext}
                   data-testid="md-schreiben"
+                  title="Notiz bearbeiten"
                   onClick={() => {
                     setLesen(false);
                     setQuelltext(false);
@@ -377,6 +378,7 @@ export function MdDatei({
                   type="button"
                   aria-pressed={lesen}
                   data-testid="md-lesen"
+                  title="Leseansicht umschalten"
                   onClick={() => setLesen((l) => !l)}
                 >
                   Lesen
@@ -385,6 +387,7 @@ export function MdDatei({
                   type="button"
                   aria-pressed={!lesen && quelltext}
                   data-testid="md-quelltext"
+                  title="Markdown-Quelltext anzeigen"
                   onClick={() => {
                     if (lesen) {
                       setLesen(false);
@@ -427,6 +430,7 @@ export function MdDatei({
                   type="button"
                   className="klein"
                   aria-label="Verkleinern"
+                  title="Verkleinern"
                   data-testid="md-zoom-kleiner"
                   disabled={zoom <= MD_ZOOM_MIN}
                   onClick={() => aendereZoom(zoom - MD_ZOOM_SCHRITT)}
@@ -437,6 +441,7 @@ export function MdDatei({
                   type="button"
                   className="klein explorer-md-zoom-wert"
                   aria-label="Zoom zurücksetzen auf 100 %"
+                  title="Zoom zurücksetzen auf 100 %"
                   data-testid="md-zoom-reset"
                   onClick={() => aendereZoom(MD_ZOOM_STANDARD)}
                 >
@@ -446,6 +451,7 @@ export function MdDatei({
                   type="button"
                   className="klein"
                   aria-label="Vergrößern"
+                  title="Vergrößern"
                   data-testid="md-zoom-groesser"
                   disabled={zoom >= MD_ZOOM_MAX}
                   onClick={() => aendereZoom(zoom + MD_ZOOM_SCHRITT)}

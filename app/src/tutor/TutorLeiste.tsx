@@ -116,7 +116,7 @@ export function TutorLeiste(props: PanelProps) {
           aria-label="Tutor-Breite anpassen"
           {...griff}
         />
-        <button className="tutor-einklappen tutor-symbol" aria-label="Einklappen" aria-expanded={true} onClick={() => setze(false)}>
+        <button className="tutor-einklappen tutor-symbol" aria-label="Einklappen" title="Tutor-Leiste einklappen" aria-expanded={true} onClick={() => setze(false)}>
           <SymbolBild name="einklappen" />
         </button>
         {/* The field has to be visible before it can take the focus. */}

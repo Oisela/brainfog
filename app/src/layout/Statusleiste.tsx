@@ -142,6 +142,7 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
               data-art={art}
               data-warnung={hatWarnung ? "ja" : undefined}
               aria-label={`${titel} ${wo}`}
+              title={`${titel} ${wo}`}
               aria-expanded={sichtbar}
               onMouseEnter={(e) => zeigeNah(lauf.key, e.currentTarget)}
               onMouseLeave={lassNah}
@@ -773,6 +774,7 @@ function TutorFundStatus() {
         className="kopf-marke"
         data-art={alleFertig ? "bereit" : "laeuft"}
         aria-label={`${name} ${alleFertig ? "ist bereit" : "wird vorbereitet"}`}
+        title={`${name} ${alleFertig ? "ist bereit" : "wird vorbereitet"}`}
         aria-expanded={offen}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();

@@ -84,7 +84,7 @@ function Wahl<T extends string | boolean>({
   return (
     <span className="auswahl" role="group" aria-label={name}>
       {optionen.map((o) => (
-        <button key={String(o.wert)} aria-pressed={o.wert === wert} onClick={() => onWahl(o.wert)}>
+        <button key={String(o.wert)} aria-pressed={o.wert === wert} title={`${name}: ${o.titel}`} onClick={() => onWahl(o.wert)}>
           {o.titel}
         </button>
       ))}
@@ -285,6 +285,7 @@ function SeiteDarstellung() {
               type="button"
               className="grund-knopf"
               aria-pressed={d.grundDunkel === "optik" && d.akzentDunkel === "optik" && d.akzentHell === "optik"}
+              title={t("Farbthema Optik übernehmen", "Apply Optics color theme")}
               onClick={() => {
                 aendere({ ...OPTIK_THEMA, thema: "dunkel" });
                 setBearbeiteModus("dunkel");
@@ -321,6 +322,7 @@ function SeiteDarstellung() {
                 type="button"
                 className="grund-knopf"
                 aria-pressed={grundWert === g.id}
+                title={`${t("Hintergrund", "Background")}: ${sprache === "en" ? g.titelEn : g.titel}`}
                 onClick={() =>
                   aendere(bearbeiteModus === "dunkel" ? { grundDunkel: g.id as Darstellung["grundDunkel"] } : { grundHell: g.id as Darstellung["grundHell"] })
                 }
@@ -487,6 +489,7 @@ function SeiteDarstellung() {
         <Zeile name={t("Lese-Regler", "Reading sliders")}>
           <button
             aria-label={t("Lese-Regler auf Standard zurücksetzen", "Reset reading sliders to default")}
+            title={t("Lese-Regler auf Standard zurücksetzen", "Reset reading sliders to default")}
             disabled={
               d.lesetext === STANDARD.lesetext &&
               d.leseabstand === STANDARD.leseabstand &&
@@ -591,6 +594,7 @@ function SeiteDarstellung() {
         </details>
         <p className="zuruecksetzen">
           <button
+            title={t("Alle Darstellungs-Einstellungen auf Standard zurücksetzen", "Reset all appearance settings to defaults")}
             onClick={() => {
               aendere({ ...STANDARD });
               setBearbeiteModus(aufgeloestesThema(STANDARD.thema));

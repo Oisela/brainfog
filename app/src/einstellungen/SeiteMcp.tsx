@@ -37,7 +37,7 @@ export function KopierKnopf({
 
   return (
     <span className="kopier-spross">
-      <button type="button" aria-label={ariaLabel ?? beschriftung} onClick={kopiere}>
+      <button type="button" aria-label={ariaLabel ?? beschriftung} title={ariaLabel ?? beschriftung} onClick={kopiere}>
         {status === "kopiert" ? "Kopiert" : beschriftung}
       </button>
       <span aria-live="polite" className="kopier-status">

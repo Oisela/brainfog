@@ -1560,6 +1560,11 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                   ? t("Whiteboard-Kamera ausblenden", "Hide whiteboard camera")
                   : t("Whiteboard-Kamera einblenden", "Show whiteboard camera")
               }
+              title={
+                kameraOffen
+                  ? t("Whiteboard-Kamera ausblenden", "Hide whiteboard camera")
+                  : t("Whiteboard-Kamera einblenden", "Show whiteboard camera")
+              }
               aria-pressed={kameraOffen}
               onClick={() => setKameraOffen((v) => !v)}
             >
@@ -1573,6 +1578,13 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
               className={`tutor-symbol hans-liveblick-knopf${liveblickQuelle !== null ? " aktiv" : ""}`}
               data-testid="hans-liveblick-knopf"
               aria-label={
+                liveblickQuelle === null
+                  ? t("Live-Blick starten", "Start live view")
+                  : liveblickOffen
+                    ? t("Live-Blick ausblenden", "Hide live view")
+                    : t("Live-Blick einblenden", "Show live view")
+              }
+              title={
                 liveblickQuelle === null
                   ? t("Live-Blick starten", "Start live view")
                   : liveblickOffen

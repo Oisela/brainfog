@@ -129,6 +129,7 @@ export function FallbackEinstellung({
                 <button
                   type="button"
                   aria-label={`${v.name} nach oben`}
+                  title={`${v.name} nach oben`}
                   disabled={i === 0}
                   onClick={() => verschiebe(i, -1)}
                 >
@@ -137,6 +138,7 @@ export function FallbackEinstellung({
                 <button
                   type="button"
                   aria-label={`${v.name} nach unten`}
+                  title={`${v.name} nach unten`}
                   disabled={i === liste.length - 1}
                   onClick={() => verschiebe(i, 1)}
                 >
