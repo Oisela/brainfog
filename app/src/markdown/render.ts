@@ -305,6 +305,21 @@ export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
     extensions: [matheBlock, matheInline(latex), neuerBegriff, verweis(optionen.titelVon)],
     renderer: {
       html: ({ text: roh }) => esc(roh),
+      code({ text: quelltext, lang }: Tokens.Code) {
+        const sprache = (lang ?? "").match(/^\S*/)?.[0] ?? "";
+        const klasse = sprache ? ` class="language-${esc(sprache)}"` : "";
+        const svgAttr =
+          'width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+        const kopierSvg = `<svg ${svgAttr}><rect x="7" y="6.5" width="9" height="10.5" rx="1.2"/><path d="M4.5 13.5H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v.5"/></svg>`;
+        const hakenSvg = `<svg ${svgAttr}><path d="m4 10.5 4 4 8-9"/></svg>`;
+        return (
+          `<div class="code-block"><pre><code${klasse}>${esc(quelltext)}</code></pre>` +
+          `<button type="button" class="code-kopieren" aria-label="Code kopieren" title="Code kopieren">` +
+          `<span class="code-kopieren-symbol">${kopierSvg}</span>` +
+          `<span class="code-kopieren-ok">${hakenSvg}<span>Kopiert</span></span>` +
+          `</button></div>\n`
+        );
+      },
       link({ href, title, tokens }) {
         const inhalt = this.parser.parseInline(tokens);
         // Only web links become links, and none of them may navigate the webview.

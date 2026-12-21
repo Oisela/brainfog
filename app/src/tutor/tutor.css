@@ -351,3 +351,37 @@
   margin: var(--s1) 0 0;
   list-style: none;
 }
+.tutor-antwort-aktionen {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-top: var(--s1);
+}
+button.tutor-kopieren {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-width: 24px;
+  min-height: 24px;
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s1);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+button.tutor-kopieren:hover:not(:disabled) {
+  background: var(--faint);
+  color: var(--ink);
+}
+button.tutor-kopieren:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button.tutor-kopieren[data-kopiert="ja"] {
+  color: var(--ok);
+  padding: 0 var(--s2);
+}

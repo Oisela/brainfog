@@ -5,7 +5,10 @@ import { alsDataUrl, dateiname, lade, tinte } from "../bild/bild";
 import { BildDialog, BildKontext, bildKlasse } from "../bild/BildDialog";
 import { useFarbschema } from "../lernen/farbschema";
 import { linkOeffnen } from "../link/oeffnen";
+import { kopiereInZwischenablage } from "../zwischenablage";
 import { renderMarkdown, type RenderOptionen } from "./render";
+
+const KOPIERT_MS = 1500;
 
 interface Props extends RenderOptionen {
   text: string;
@@ -31,10 +34,19 @@ export function Markdown({ text, onLink, onExtern, titelVon, titelStand, latexKl
     [text, titelStand, latexKlammern],
   );
   const wurzel = useRef<HTMLDivElement>(null);
+  const kopierTimer = useRef<Map<HTMLButtonElement, ReturnType<typeof setTimeout>>>(new Map());
   const lader = useContext(BildKontext);
   const schema = useFarbschema();
   const [gross, setGross] = useState<{ url: string; alt: string; klasse: string } | null>(null);
   const [linkFehler, setLinkFehler] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = kopierTimer.current;
+    return () => {
+      for (const id of timer.values()) clearTimeout(id);
+      timer.clear();
+    };
+  }, [html]);
 
   // `![…](anhang/…)` renders as a placeholder; fill it with the image once it has loaded.
   // The theme is a dependency because SVGs carry the ink color in their data URL.
@@ -68,6 +80,31 @@ export function Markdown({ text, onLink, onExtern, titelVon, titelStand, latexKl
   }, [html, lader, schema]);
 
   function onClick(e: MouseEvent<HTMLDivElement>) {
+    const kopier = (e.target as Element).closest<HTMLButtonElement>("button.code-kopieren");
+    if (kopier) {
+      const block = kopier.closest(".code-block");
+      const quelltext = block?.querySelector("pre code")?.textContent ?? block?.querySelector("pre")?.textContent ?? "";
+      void kopiereInZwischenablage(quelltext).then(
+        () => {
+          kopier.dataset.kopiert = "ja";
+          kopier.setAttribute("aria-label", "Kopiert");
+          kopier.setAttribute("title", "Kopiert");
+          const alt = kopierTimer.current.get(kopier);
+          if (alt !== undefined) clearTimeout(alt);
+          const id = setTimeout(() => {
+            delete kopier.dataset.kopiert;
+            kopier.setAttribute("aria-label", "Code kopieren");
+            kopier.setAttribute("title", "Code kopieren");
+            kopierTimer.current.delete(kopier);
+          }, KOPIERT_MS);
+          kopierTimer.current.set(kopier, id);
+        },
+        () => {
+          // Clipboard unavailable or denied: stay quiet without unhandled rejection.
+        },
+      );
+      return;
+    }
     const bild = (e.target as Element).closest("img.anhang-img");
     if (bild instanceof HTMLImageElement) {
       const klasse = bild.classList.contains("bild-raster") ? "bild-raster" : "bild-svg";

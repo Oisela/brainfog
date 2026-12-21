@@ -89,6 +89,59 @@
   background: none;
   padding: 0;
 }
+.lesetext .code-block {
+  position: relative;
+}
+.lesetext .code-block pre {
+  margin: 0;
+  padding-right: var(--s12);
+}
+.lesetext .code-kopieren {
+  position: absolute;
+  top: var(--s2);
+  right: var(--s2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-width: 24px;
+  min-height: 24px;
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s1);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+.lesetext .code-kopieren:hover:not(:disabled) {
+  background: var(--faint);
+  color: var(--ink);
+}
+.lesetext .code-kopieren:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.lesetext .code-kopieren[data-kopiert="ja"] {
+  color: var(--ok);
+  border-color: var(--ok);
+  padding: 0 var(--s2);
+}
+.lesetext .code-kopieren-symbol {
+  display: inline-flex;
+  align-items: center;
+}
+.lesetext .code-kopieren-ok,
+.lesetext .code-kopieren[data-kopiert="ja"] .code-kopieren-symbol {
+  display: none;
+}
+.lesetext .code-kopieren[data-kopiert="ja"] .code-kopieren-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
 
 .lesetext hr {
   border: none;
