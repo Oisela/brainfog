@@ -78,6 +78,9 @@
 .sb-farbe-knopf[data-farbe="ink"] .sb-farbe-punkt {
   background: var(--ink);
 }
+.sb-farbwahl[data-marker="true"] .sb-farbe-knopf[data-farbe="ink"] .sb-farbe-punkt {
+  background: var(--pdf-marke);
+}
 .sb-farbe-knopf[data-farbe="blau"] .sb-farbe-punkt {
   background: var(--x1);
 }

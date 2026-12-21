@@ -259,6 +259,43 @@ describe("SW4 unit: palm-rejection cooldown, point eraser, highlighter rendering
       radierModus: "strich",
     });
   });
+
+  it("keeps session tool selection when localStorage.setItem throws QuotaExceededError", () => {
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    try {
+      setzeStiftWerkzeug({ werkzeug: "marker", farbe: "rot", staerke: "dick", radierModus: "punkt" });
+      expect(leseStiftWerkzeug()).toEqual({
+        werkzeug: "marker",
+        farbe: "rot",
+        staerke: "dick",
+        radierModus: "punkt",
+      });
+      // Second incremental update also preserves earlier session state instead of reverting.
+      setzeStiftWerkzeug({ farbe: "gruen" });
+      expect(leseStiftWerkzeug()).toEqual({
+        werkzeug: "marker",
+        farbe: "gruen",
+        staerke: "dick",
+        radierModus: "punkt",
+      });
+    } finally {
+      spy.mockRestore();
+    }
+
+    // Once storage becomes writable externally again, syncCache still detects real changes.
+    localStorage.setItem(
+      STIFT_WERKZEUG_KEY,
+      JSON.stringify({ werkzeug: "stift", farbe: "blau", staerke: "fein", radierModus: "strich" }),
+    );
+    expect(leseStiftWerkzeug()).toEqual({
+      werkzeug: "stift",
+      farbe: "blau",
+      staerke: "fein",
+      radierModus: "strich",
+    });
+  });
 });
 
 describe("SW4 UI: SchreibLeinwand hardware eraser button, palm cooldown, toolbar, highlighter, erasers & persistence", () => {
@@ -386,6 +423,52 @@ describe("SW4 UI: SchreibLeinwand hardware eraser button, palm cooldown, toolbar
     expect(flaeche().dataset.tempRadierer).toBeUndefined();
   });
 
+  it("exits temporary barrel-button eraser immediately when releasing barrel button while pen tip stays down (buttons 1 -> 3 -> 1)", async () => {
+    await act(async () => root.render(<SchreibLeinwand blattId="SW4_MIDSTROKE" autosaveMs={0} />));
+
+    // Draw two existing strokes: stroke A at y=100, stroke B at y=200.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 100 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 160, clientY: 100 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 160, clientY: 100 }));
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 200 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 160, clientY: 200 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 160, clientY: 200 }));
+    });
+    expect(ladeSchreibblatt("SW4_MIDSTROKE").seiten[0].striche).toHaveLength(2);
+
+    // Start a third stroke with tip down (buttons: 1) at y=300.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { pointerType: "pen", button: 0, buttons: 1, clientX: 40, clientY: 300 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { pointerType: "pen", button: -1, buttons: 1, clientX: 80, clientY: 300 }));
+    });
+
+    // Press barrel button mid-stroke (buttons: 3 = tip + barrel): commits stroke 3, switches to temp eraser, erases stroke A at y=100.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointermove", { pointerType: "pen", button: -1, buttons: 3, clientX: 100, clientY: 95 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { pointerType: "pen", button: -1, buttons: 3, clientX: 100, clientY: 105 }));
+    });
+    expect(flaeche().dataset.werkzeug).toBe("radierer");
+    expect(flaeche().dataset.tempRadierer).toBe("true");
+    // Stroke 3 committed (+1) and stroke A erased (-1) -> 2 strokes remain (stroke B + stroke 3).
+    expect(ladeSchreibblatt("SW4_MIDSTROKE").seiten[0].striche).toHaveLength(2);
+
+    // Release barrel button while pen tip stays on screen (buttons: 1) and move over stroke B at y=200.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointermove", { pointerType: "pen", button: -1, buttons: 1, clientX: 100, clientY: 195 }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { pointerType: "pen", button: -1, buttons: 1, clientX: 100, clientY: 205 }));
+    });
+    expect(flaeche().dataset.werkzeug).toBe("stift");
+    expect(flaeche().dataset.tempRadierer).toBeUndefined();
+    expect(toolBtn("Stift").getAttribute("aria-pressed")).toBe("true");
+    // Stroke B must NOT be erased!
+    expect(ladeSchreibblatt("SW4_MIDSTROKE").seiten[0].striche).toHaveLength(2);
+
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerup", { pointerType: "pen", button: 0, buttons: 0, clientX: 100, clientY: 205 }));
+    });
+  });
+
   it("exposes 4 pen colors, 3 stroke widths, highlighter, stroke/point eraser toggle, Ctrl+Z/Ctrl+Y, and persists tool choices across remount", async () => {
     await act(async () => root.render(<SchreibLeinwand blattId="SW4_BAR" autosaveMs={0} />));
 
@@ -460,9 +543,26 @@ describe("SW4 UI: SchreibLeinwand hardware eraser button, palm cooldown, toolbar
     root = createRoot(host);
     await act(async () => root.render(<SchreibLeinwand blattId="SW4_BAR_2" autosaveMs={0} />));
     expect(toolBtn("Marker").getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector(".sb-farbwahl")?.getAttribute("data-marker")).toBe("true");
+    expect(host.querySelector('.sb-farbwahl button[data-farbe="ink"]')?.getAttribute("aria-label")).toBe("Stiftfarbe: Gelb");
     expect(host.querySelector('.sb-farbwahl button[data-farbe="gruen"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('.sb-staerkewahl button[data-staerke="fein"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('.sb-radierwahl button[data-radier-modus="punkt"]')?.getAttribute("aria-pressed")).toBe("true");
+
+    // Clicking toolbar controls still updates React state even when localStorage.setItem fails.
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    try {
+      await act(async () => {
+        toolBtn("Stift").click();
+        host.querySelector<HTMLButtonElement>('.sb-farbwahl button[data-farbe="rot"]')!.click();
+      });
+      expect(toolBtn("Stift").getAttribute("aria-pressed")).toBe("true");
+      expect(host.querySelector('.sb-farbwahl button[data-farbe="rot"]')?.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("blocks touch pointers on canvas and parent Loesungsblatt during pen contact and 400 ms cooldown (no pan/zoom or stray strokes)", async () => {
@@ -524,6 +624,75 @@ describe("SW4 UI: SchreibLeinwand hardware eraser button, palm cooldown, toolbar
       tile.dispatchEvent(touchAfterCooldown);
     });
     expect(touchAfterCooldown.defaultPrevented).toBe(false);
+    expect(parentDown).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not lock touch pan/zoom on pen hover (buttons: 0) or pen drag-off without pointerup on Loesungsblatt", async () => {
+    vi.useFakeTimers();
+    const blatt: Loesungsblatt = { id: "LB_HOVER", titel: "Aufgabe 2", sprache: "de", fassung: 1, abschnitte: [] };
+    invokeMock.mockImplementation(async (cmd) => (cmd === "loesungsblatt_lesen" ? blatt : null));
+
+    const parentDown = vi.fn();
+    await act(async () =>
+      root.render(
+        <div onPointerDown={parentDown}>
+          <LoesungsblattKachel
+            el={{ art: "loesungsblatt", id: "L_HOVER", ziel: "LB_HOVER", x: 0, y: 0, b: 40, h: 60 }}
+            style={{ width: 400 }}
+          />
+        </div>,
+      ),
+    );
+    await vi.waitFor(() => expect(host.querySelector(".lb-schreibblatt-knopf")).not.toBeNull());
+    await act(async () => host.querySelector<HTMLButtonElement>(".lb-schreibblatt-knopf")!.click());
+    const tile = host.querySelector<HTMLDivElement>(".brett-loesungsblatt")!;
+
+    // (a) Pen hovers over HTML area of Loesungsblatt (buttons: 0) and moves away without touching down.
+    await act(async () => {
+      tile.dispatchEvent(makePointer("pointermove", { pointerType: "pen", button: -1, buttons: 0, clientX: 15, clientY: 15 }));
+      tile.dispatchEvent(makePointer("pointerout", { pointerType: "pen", button: -1, buttons: 0, clientX: 0, clientY: 0, relatedTarget: document.body }));
+    });
+    expect(istImHandballenCooldown()).toBe(false);
+    const touchAfterHover = makePointer("pointerdown", { pointerType: "touch", pointerId: 10, clientX: 15, clientY: 15 });
+    await act(async () => {
+      tile.dispatchEvent(touchAfterHover);
+    });
+    expect(touchAfterHover.defaultPrevented).toBe(false);
+    expect(parentDown).toHaveBeenCalledTimes(1);
+
+    // (b) Pen presses on HTML area of Loesungsblatt, drags off the tile (pointerout -> React onPointerLeave) and lifts outside.
+    await act(async () => {
+      tile.dispatchEvent(makePointer("pointerdown", { pointerType: "pen", button: 0, buttons: 1, clientX: 15, clientY: 15 }));
+      tile.dispatchEvent(makePointer("pointerout", { pointerType: "pen", button: -1, buttons: 1, clientX: 500, clientY: 15, relatedTarget: document.body }));
+    });
+    // Still within 400 ms cooldown right after leaving, then expires cleanly.
+    await act(async () => {
+      vi.advanceTimersByTime(PALM_COOLDOWN_MS + 50);
+    });
+    expect(istImHandballenCooldown()).toBe(false);
+    parentDown.mockClear();
+    const touchAfterLeave = makePointer("pointerdown", { pointerType: "touch", pointerId: 11, clientX: 15, clientY: 15 });
+    await act(async () => {
+      tile.dispatchEvent(touchAfterLeave);
+    });
+    expect(touchAfterLeave.defaultPrevented).toBe(false);
+    expect(parentDown).toHaveBeenCalledTimes(1);
+
+    // (c) Pen presses on HTML area and lifts on window without pointerleave firing on the tile.
+    await act(async () => {
+      tile.dispatchEvent(makePointer("pointerdown", { pointerType: "pen", button: 0, buttons: 1, clientX: 15, clientY: 15 }));
+      window.dispatchEvent(makePointer("pointerup", { pointerType: "pen", button: 0, buttons: 0, clientX: 500, clientY: 15 }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(PALM_COOLDOWN_MS + 50);
+    });
+    expect(istImHandballenCooldown()).toBe(false);
+    parentDown.mockClear();
+    const touchAfterWindowUp = makePointer("pointerdown", { pointerType: "touch", pointerId: 12, clientX: 15, clientY: 15 });
+    await act(async () => {
+      tile.dispatchEvent(touchAfterWindowUp);
+    });
+    expect(touchAfterWindowUp.defaultPrevented).toBe(false);
     expect(parentDown).toHaveBeenCalledTimes(1);
   });
 });

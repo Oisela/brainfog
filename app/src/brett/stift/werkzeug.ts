@@ -105,12 +105,8 @@ function syncCache(): StiftWerkzeugStand {
   return cacheStand;
 }
 
-export function leseStiftWerkzeug(): StiftWerkzeugStand {
-  return syncCache();
-}
-
 /** Stable snapshot for `useSyncExternalStore`; auto-syncs if `localStorage` changes externally. */
-export function stiftWerkzeugStand(): StiftWerkzeugStand {
+export function leseStiftWerkzeug(): StiftWerkzeugStand {
   return syncCache();
 }
 
@@ -133,9 +129,9 @@ export function setzeStiftWerkzeug(teil: Partial<StiftWerkzeugStand>): StiftWerk
     return alt;
   }
   const roh = JSON.stringify(neu);
-  cacheRoh = roh;
-  cacheStand = neu;
   schreib(STIFT_WERKZEUG_KEY, roh);
+  cacheRoh = lies(STIFT_WERKZEUG_KEY);
+  cacheStand = neu;
   for (const fn of hoerer) fn();
   return neu;
 }

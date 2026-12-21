@@ -110,7 +110,6 @@ export {
   loeseStrichFarbe,
   setzeStiftWerkzeug,
   staerkeZuBreite,
-  stiftWerkzeugStand,
   type RadierModus,
   type SchreibWerkzeug,
   type StiftFarbPalette,

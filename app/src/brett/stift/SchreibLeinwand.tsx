@@ -55,9 +55,9 @@ import {
   STIFT_FARBEN,
   STIFT_STAERKEN,
   abonniereStiftWerkzeug,
+  leseStiftWerkzeug,
   setzeStiftWerkzeug,
   staerkeZuBreite,
-  stiftWerkzeugStand,
   type StiftFarbPalette,
 } from "./werkzeug";
 import { STANDARD_VERLAUF_GRENZE, verlaufKuerzel } from "./verlauf";
@@ -100,13 +100,14 @@ function leseCssFarbe(el: HTMLElement | null, varName: string, fallback: string)
 }
 
 function leseFarbPalette(el: HTMLElement | null): StiftFarbPalette {
-  return {
-    ink: leseCssFarbe(el, "--ink", "#111827"),
-    blau: leseCssFarbe(el, "--x1", "#1d4ed8"),
-    rot: leseCssFarbe(el, "--bad", "#b91c1c"),
-    gruen: leseCssFarbe(el, "--ok", "#15803d"),
-    markerInk: leseCssFarbe(el, "--pdf-marke", "#ffd400"),
-  };
+  const palette: StiftFarbPalette = {};
+  for (const opt of STIFT_FARBEN) {
+    palette[opt.id] = leseCssFarbe(el, opt.cssVar, opt.exportHex);
+    if (opt.id === "ink") {
+      palette.markerInk = leseCssFarbe(el, opt.markerCssVar, opt.markerExportHex);
+    }
+  }
+  return palette;
 }
 
 export interface SchreibLeinwandProps {
@@ -164,7 +165,7 @@ export function SchreibLeinwand({
 
   // Subscribe to shared SW1 palm-rejection state and persistent per-user tool selection (SW4).
   useSyncExternalStore(abonniereHandballen, handballenStand, handballenStand);
-  const werkzeugStand = useSyncExternalStore(abonniereStiftWerkzeug, stiftWerkzeugStand, stiftWerkzeugStand);
+  const werkzeugStand = useSyncExternalStore(abonniereStiftWerkzeug, leseStiftWerkzeug, leseStiftWerkzeug);
   const werkzeugRef = useRef(werkzeugStand);
   werkzeugRef.current = werkzeugStand;
   const tempRadiererRef = useRef(false);
@@ -627,8 +628,9 @@ export function SchreibLeinwand({
 
     const rz = radierZugRef.current;
     if (rz?.zeiger === e.pointerId) {
-      if ((rz.temporaer && !isStylusEraser(e) && !(e.buttons & 1)) || (!rz.temporaer && !(e.buttons & 1))) {
+      if (rz.temporaer ? !isStylusEraser(e) : !(e.buttons & 1)) {
         radierZugRef.current = null;
+        if (e.pointerType === "pen" && (e.buttons ?? 0) === 0) meldeStiftEnde();
         if (rz.temporaer) {
           setzeTempRadierer(false);
           tempRadiererBisRef.current = Date.now() + TEMP_RADIERER_KONTEXT_MS;
@@ -893,21 +895,29 @@ export function SchreibLeinwand({
             Radierer
           </button>
         </div>
-        <div className="sb-farbwahl" role="group" aria-label="Stiftfarbe">
-          {STIFT_FARBEN.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className="sb-farbe-knopf"
-              data-farbe={opt.id}
-              aria-label={`Stiftfarbe: ${opt.label}`}
-              aria-pressed={werkzeugStand.farbe === opt.id}
-              title={`Farbe: ${opt.label}`}
-              onClick={() => setzeStiftWerkzeug({ farbe: opt.id })}
-            >
-              <span className="sb-farbe-punkt" aria-hidden="true" />
-            </button>
-          ))}
+        <div
+          className="sb-farbwahl"
+          role="group"
+          aria-label="Stiftfarbe"
+          data-marker={werkzeugStand.werkzeug === "marker" ? "true" : undefined}
+        >
+          {STIFT_FARBEN.map((opt) => {
+            const farbeLabel = werkzeugStand.werkzeug === "marker" && opt.id === "ink" ? "Gelb" : opt.label;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className="sb-farbe-knopf"
+                data-farbe={opt.id}
+                aria-label={`Stiftfarbe: ${farbeLabel}`}
+                aria-pressed={werkzeugStand.farbe === opt.id}
+                title={`Farbe: ${farbeLabel}`}
+                onClick={() => setzeStiftWerkzeug({ farbe: opt.id })}
+              >
+                <span className="sb-farbe-punkt" aria-hidden="true" />
+              </button>
+            );
+          })}
         </div>
         <div className="auswahl sb-staerkewahl" role="group" aria-label="Strichstärke">
           {STIFT_STAERKEN.map((opt) => (
