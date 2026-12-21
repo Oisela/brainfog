@@ -123,6 +123,34 @@ it("renders PDF cut-outs at raised HiDPI pixel density while keeping logical CSS
   }
 });
 
+it("scales full-page canvas resolution with external board zoom and HiDPI while enforcing caps (#2600)", async () => {
+  expect(pdfRenderDichte(1, false, 2)).toBe(2);
+  expect(pdfRenderDichte(1.5, false, 1.5)).toBe(2.25);
+  expect(pdfRenderDichte(1.5, false, 2)).toBe(3);
+  expect(pdfRenderDichte(2, false, 2)).toBe(3);
+  expect(pdfRenderDichte(1.5, false, 0.5)).toBe(1.5);
+
+  const altDpr = window.devicePixelRatio;
+  Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1.5 });
+  try {
+    const canvas = document.createElement("canvas");
+    const d = await ladePdf(new ArrayBuffer(1));
+    await d.zeichne(1, canvas, 600, undefined, 2);
+    // Logical CSS width stays 600px, backing store scales by min(1.5 * 2, 3) = 3 -> 1800px.
+    expect(canvas.style.width).toBe("600px");
+    expect(canvas.width).toBe(1800);
+    expect(canvas.height).toBe(Math.round(600 * 1.4 * 3));
+
+    // Extreme width + zoom stays capped at 4096px GPU texture edge while keeping logical CSS width.
+    await d.zeichne(1, canvas, 2000, undefined, 3);
+    expect(canvas.style.width).toBe("2000px");
+    expect(Math.max(canvas.width, canvas.height)).toBeLessThanOrEqual(4096);
+    d.schliesse();
+  } finally {
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: altDpr });
+  }
+});
+
 it("aligns textLayer scale, userUnit, canvas transform and selection state at DPR 1.5 and zoom (#2409)", async () => {
   const altDpr = window.devicePixelRatio;
   Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1.5 });

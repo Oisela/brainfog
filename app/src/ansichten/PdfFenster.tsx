@@ -214,6 +214,7 @@ export function PdfFenster({
   kopf,
   melden = true,
   arbeitsortMerken = false,
+  aussenSkala = 1,
 }: {
   datei: string;
   seite: number;
@@ -258,6 +259,8 @@ export function PdfFenster({
   melden?: boolean;
   /** True only for the main Explorer viewer so embedded PDFs do not overwrite `arbeitsort.datei`. */
   arbeitsortMerken?: boolean;
+  /** External CSS transform scale (e.g. whiteboard camera zoom), so canvases stay sharp when zoomed in (#2600). */
+  aussenSkala?: number;
 }) {
   const effektivLesen = lesen ?? pdfLesen;
   const pdfMetaFn = optionalExport<typeof apiMod.pdfMeta>(apiMod, "pdfMeta");
@@ -287,6 +290,9 @@ export function PdfFenster({
   const [werkzeug, setWerkzeug] = useState<PdfWerkzeug>("aus");
   const [breite, setBreite] = useState(0);
   const w = (Math.min(breite, BLATT_MAX) * zoom) / 100;
+  // Quantize external whiteboard camera zoom to 0.25 steps in [1, 3] so tiny wheel deltas never thrash the bitmap cache (#2600).
+  const renderSkala = Number.isFinite(aussenSkala) && aussenSkala > 1 ? Math.min(3, Math.round(aussenSkala * 4) / 4) : 1;
+  const renderSchluessel = `${w}@${renderSkala}`;
   const [marke, setMarke] = useState<Marke | null>(null);
   // The page last drawn: a mark scrolls into view only once its page has its size.
   const [gezeichnet, setGezeichnet] = useState(0);
@@ -311,12 +317,12 @@ export function PdfFenster({
   werkzeugRef.current = werkzeug;
   const sofortSichernRef = useRef<(() => Promise<void>) | null>(null);
   const planeSpeichernRef = useRef<(() => void) | null>(null);
-  // The pages near the view, the shape (height per width) of those drawn, and the width each canvas was drawn at.
+  // The pages near the view, the shape (height per width) of those drawn, and the width+scale each canvas was drawn at.
   const [nahe, setNahe] = useState<ReadonlySet<number>>(new Set());
   const [formate, setFormate] = useState<Record<number, number>>({});
   const [seitenLinks, setSeitenLinks] = useState<Record<number, PdfLink[]>>({});
   const linksGeladen = useRef(new Set<number>());
-  const gemalt = useRef(new Map<number, number>());
+  const gemalt = useRef(new Map<number, string>());
   // Where he reads: the page at the top of the view and how far down it. When a zoom or a page
   // drawn in its real shape moves the pages, the view stays there (WebKit has no scroll anchoring).
   const anker = useRef({ seite: startSeite, anteil: 0 });
@@ -845,7 +851,7 @@ export function PdfFenster({
     }
     let aktuell = true;
     // While zooming/resizing, keep already-drawn canvases scaled via CSS and re-render sharply once input settles.
-    const warten = [...fertig.values()].some((alt) => alt !== w);
+    const warten = [...fertig.values()].some((alt) => alt !== renderSchluessel);
     const male = () => {
       // One after the other: a document draws one page at a time (`zeichne` cancels the running one).
       (async () => {
@@ -857,10 +863,10 @@ export function PdfFenster({
         });
         for (const s of reihenfolge) {
           const c = el.querySelector<HTMLCanvasElement>(`[data-seite="${s}"] canvas`);
-          if (!c || fertig.get(s) === w) continue;
-          await dokument.zeichne(s, c, w);
+          if (!c || fertig.get(s) === renderSchluessel) continue;
+          await (renderSkala > 1 ? dokument.zeichne(s, c, w, undefined, renderSkala) : dokument.zeichne(s, c, w));
           if (!aktuell) return;
-          fertig.set(s, w);
+          fertig.set(s, renderSchluessel);
           setGezeichnet(s);
           const m = messungRef.current;
           if (m && !m.gemeldet) {
@@ -879,8 +885,8 @@ export function PdfFenster({
         if (dokument.vorrendern) {
           for (const nachbar of [aktuellSeite + 1, aktuellSeite - 1]) {
             if (!aktuell) return;
-            if (nachbar < 1 || nachbar > dokument.seiten || fertig.get(nachbar) === w) continue;
-            await dokument.vorrendern(nachbar, w);
+            if (nachbar < 1 || nachbar > dokument.seiten || fertig.get(nachbar) === renderSchluessel) continue;
+            await (renderSkala > 1 ? dokument.vorrendern(nachbar, w, renderSkala) : dokument.vorrendern(nachbar, w));
           }
         }
       })().catch((e) => aktuell && fehlerMelden.current(String(e)));
@@ -892,7 +898,7 @@ export function PdfFenster({
       if (uhr !== undefined) window.clearTimeout(uhr);
       dokument.abbrechen?.();
     };
-  }, [dokument, nahe, w]);
+  }, [dokument, nahe, w, renderSkala, renderSchluessel]);
 
   /**
    * The page being read is the one most of which is in view, as in pdf.js's viewer; of pages in view
