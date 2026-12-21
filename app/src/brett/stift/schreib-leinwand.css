@@ -1,0 +1,114 @@
+/* Multi-page 2-layer stylus writing sheet (SW2): grid switcher, base+live canvas, page navigation. */
+.sb-wurzel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin-top: var(--s4);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--rule);
+  font-family: var(--sans);
+}
+.sb-wurzel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
+}
+
+.sb-leiste,
+.sb-seitenleiste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.sb-werkzeugwahl,
+.sb-rasterwahl {
+  flex-wrap: wrap;
+}
+.sb-werkzeugwahl > button,
+.sb-rasterwahl > button {
+  white-space: nowrap;
+}
+
+.sb-aktionen {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-left: auto;
+}
+
+.sb-knopf {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font: 500 var(--t-xs) var(--sans);
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.sb-knopf:hover:not(:disabled) {
+  background: var(--faint);
+}
+.sb-knopf:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.sb-knopf:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sb-symbol-vorwaerts {
+  display: inline-flex;
+  transform: scaleX(-1);
+}
+
+.sb-flaeche {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 210 / 297;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  overflow: hidden;
+  touch-action: none;
+}
+
+.sb-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.sb-canvas-basis {
+  pointer-events: none;
+}
+.sb-canvas-live {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.sb-seite-anzeige {
+  font: 500 var(--t-xs) var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.sb-speicherstand {
+  margin-left: auto;
+  font: 400 var(--t-xs) var(--sans);
+  color: var(--muted);
+}
+
+.sb-fehler {
+  margin: 0;
+  font-size: var(--t-xs);
+}

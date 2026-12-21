@@ -55,7 +55,8 @@
   white-space: nowrap;
 }
 .lb-pdf,
-.lb-nur-stift {
+.lb-nur-stift,
+.lb-schreibblatt-knopf {
   font: 500 var(--t-xs) var(--sans);
   color: var(--muted);
   background: none;
@@ -64,12 +65,14 @@
   padding: 0 var(--s2);
   cursor: pointer;
 }
-.lb-nur-stift[aria-pressed="true"] {
+.lb-nur-stift[aria-pressed="true"],
+.lb-schreibblatt-knopf[aria-pressed="true"] {
   color: var(--accent);
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
 }
 .lb-nur-stift:focus-visible,
+.lb-schreibblatt-knopf:focus-visible,
 .lb-pdf:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

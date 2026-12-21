@@ -10,10 +10,21 @@ import { BLATT_ZEIGEN, EINHEIT } from "../geometrie";
 import { aktuelleAufgabeNr, plan } from "../lektion";
 import { OrtMarke } from "../loesungsort";
 import { BrettKontext, Text } from "../karten";
+import { KamSkalaKontext } from "../stand";
 import { Steckplatz } from "../../design/steckplatz";
 import { lies, schreib } from "../../einstellungen/speicher";
 import { pdfLeiste } from "../pdf-leiste";
-import { abonniereHandballen, handballenStand, nurStiftTooltip, setzeNurStift, type HandballenStand } from "../stift/eingabe";
+import {
+  SchreibLeinwand,
+  abonniereHandballen,
+  exportiereSeitenAlsBilder,
+  handballenStand,
+  hatSchreibblattInhalt,
+  ladeSchreibblatt,
+  nurStiftTooltip,
+  setzeNurStift,
+  type HandballenStand,
+} from "../stift";
 import type { Bereich } from "../../../../typen/PdfBereich";
 import type { AusblendStufe } from "../../../../typen/AusblendStufe";
 
@@ -196,9 +207,13 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [seite, setSeite] = useState<{ hoehe: number; zahl: number } | null>(null);
   const [deckt, setDeckt] = useState(false);
   const [stufe, setStufe] = useState<string[] | null>(null);
+  const [schreibOffen, setSchreibOffen] = useState(false);
+  const schreibAutoGeprueft = useRef<string | null>(null);
+  const schreibFlushRef = useRef<(() => void) | null>(null);
   const stil = useLoesungStil();
   const handballen = useHandballen();
   const brett = useContext(BrettKontext)?.id ?? null;
+  const kamZoom = useContext(KamSkalaKontext);
 
   const uebernehme = (blatt: Loesungsblatt, erzwingen = false) =>
     setLage((alt) =>
@@ -232,6 +247,12 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   }, [el.ziel]);
 
   const blatt = lage.art === "da" ? lage.blatt : null;
+  const schreibBlattId = blatt ? (el.aufgabe ? `${blatt.id}::${el.aufgabe}` : blatt.id) : null;
+  useEffect(() => {
+    if (!schreibBlattId || schreibAutoGeprueft.current === schreibBlattId) return;
+    schreibAutoGeprueft.current = schreibBlattId;
+    setSchreibOffen(hatSchreibblattInhalt(ladeSchreibblatt(schreibBlattId)));
+  }, [schreibBlattId]);
   const anzeige = blatt
     ? el.aufgabe
       ? { ...blatt, titel: el.titel ?? `Aufgabe ${el.aufgabe}`, abschnitte: abschnitteFuerAufgabe(blatt.abschnitte, el.aufgabe) }
@@ -289,7 +310,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     for (const c of wurzel.children) ro.observe(c);
     miss();
     return () => ro.disconnect();
-  }, [blatt, el.aufgabe, el.angabe, el.ausschnitte?.length, gespeichert?.art, pdfFehler, stil]);
+  }, [blatt, el.aufgabe, el.angabe, el.ausschnitte?.length, gespeichert?.art, pdfFehler, stil, schreibOffen]);
 
   // Again when the tile changes its width and once the fonts are there.
   useLayoutEffect(() => {
@@ -333,8 +354,17 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     setPdfFehler(null);
     setGespeichert({ art: "laeuft" });
     try {
+      schreibFlushRef.current?.();
       const { seitenAlsJpeg } = await import("./loesungsblatt-pdf");
-      const seiten = await seitenAlsJpeg(blatt, stil);
+      const loesungSeiten = await seitenAlsJpeg(blatt, stil);
+      const schreibSeiten = schreibBlattId
+        ? exportiereSeitenAlsBilder(ladeSchreibblatt(schreibBlattId), {
+            format: "jpeg",
+            ohnePrefix: true,
+            nurMitStrichen: true,
+          })
+        : [];
+      const seiten = [...loesungSeiten, ...schreibSeiten];
       const pfad = await invoke<string>("loesungsblatt_pdf_speichern", { id: blatt.id, seiten, blatt: pdfLeiste.zustand().pdf?.kennung ?? null });
       setGespeichert({ art: "da", pfad });
     } catch (e) {
@@ -415,6 +445,15 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
         </button>
         <button
           type="button"
+          className="lb-schreibblatt-knopf"
+          aria-pressed={schreibOffen}
+          title="Mehrseitiges Schreibblatt mit Raster und HiDPI-Export ein- oder ausblenden"
+          onClick={() => setSchreibOffen((an) => !an)}
+        >
+          Schreibblatt
+        </button>
+        <button
+          type="button"
           className="lb-pdf"
           title="Als PDF (A4) neben das Übungsblatt speichern"
           disabled={gespeichert?.art === "laeuft"}
@@ -455,6 +494,14 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
           aendern: (notiz, text) => loesungsblattNotizAendern(blatt.id, notiz, text).then((b) => uebernehme(b, true)),
         }}
       />
+      {schreibOffen && schreibBlattId && (
+        <SchreibLeinwand
+          blattId={schreibBlattId}
+          titel={anzeige.titel}
+          zoom={kamZoom}
+          flushRef={schreibFlushRef}
+        />
+      )}
       {/* UK1: the exercise's buttons (Hilfe, Theorie) sit on the active task's solution sheet. */}
       <div className="lb-uebung" onPointerDown={(e) => e.stopPropagation()}>
         {istAktuell && <OrtMarke art="fuss" brett={brett} />}
