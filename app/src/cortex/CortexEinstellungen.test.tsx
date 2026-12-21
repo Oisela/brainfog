@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -272,6 +273,12 @@ describe("QuellenPriorisierung", () => {
     // Open notation editor, edit lines, fail once, then succeed.
     const knopf = (text: string) => [...wurzel.querySelectorAll("button")].find((b) => b.textContent === text)!;
     await act(async () => knopf("Notation korrigieren").click());
+    const formular = wurzel.querySelector<HTMLFormElement>("form")!;
+    expect(formular.classList.contains("cortex-notations-delta")).toBe(true);
+    expect(formular.classList.contains("stapel")).toBe(false);
+    const cortexCss = readFileSync("src/cortex/cortex.css", "utf8");
+    expect(cortexCss).toMatch(/\.cortex-notations-delta\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/);
+    expect(cortexCss).toMatch(/\.cortex-notations-delta\s+textarea\s*\{[^}]*width:\s*100%;/);
     const feld = wurzel.querySelector<HTMLTextAreaElement>("textarea")!;
     expect(feld.value).toBe("Phi statt V");
     const tippe = async (wert: string) => {

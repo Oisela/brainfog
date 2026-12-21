@@ -1001,4 +1001,12 @@ describe("Plan-Assistent von Home (0.8.56, P1)", () => {
     expect(knopfIn(dialog, "Alles neu planen")).toBeTruthy();
     expect(knopfIn(dialog, "Bestehenden Stand updaten")).toBeTruthy();
   });
+
+  it("keeps .plan-update-hinweis compact and excluded from Home's stretching :not() rule (#2565)", () => {
+    const heuteCss = readFileSync("src/ansichten/heute.css", "utf8");
+    const ausschluss = heuteCss.match(/\.ansicht\.heute\s*>\s*:not\(([^)]*)\)/);
+    expect(ausschluss, ":not() selector in heute.css").toBeTruthy();
+    expect(ausschluss![1]).toContain(".plan-update-hinweis");
+    expect(heuteCss).toMatch(/\.ansicht\.heute\s*>\s*\.plan-update-hinweis\s*\{[^}]*flex:\s*none;/);
+  });
 });

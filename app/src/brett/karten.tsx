@@ -375,7 +375,9 @@ export const KARTEN: Karten = {
                         {u.begriff.includes("$") ? <Text text={u.begriff} /> : u.begriff}
                         {treffer && <span className="brett-feld-treffer"> (erkannt)</span>}
                       </span>
-                      <Text text={u.formel} />
+                      <span className="brett-feld-glossar-formel">
+                        <Text text={u.formel} />
+                      </span>
                     </li>
                   );
                 })}

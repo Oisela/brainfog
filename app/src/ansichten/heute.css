@@ -81,6 +81,12 @@
   margin-top: var(--s4);
 }
 
+.ansicht.heute > .plan-update-hinweis {
+  flex: none;
+  margin: var(--s3) var(--s6) 0;
+  box-sizing: border-box;
+}
+
 @media (max-width: 760px) {
   .heute-kopf {
     padding: var(--s4) var(--s4) 0;
@@ -89,6 +95,9 @@
   .ansicht.heute > .plan-tutor,
   .ansicht.heute > p {
     padding: var(--s4);
+  }
+  .ansicht.heute > .plan-update-hinweis {
+    margin: var(--s3) var(--s4) 0;
   }
 }
 
@@ -193,7 +202,7 @@
   min-height: 0;
   overflow: hidden;
 }
-.ansicht.heute > :not(.heute-kopf, .home-aufbau, .heute-vorlesung) {
+.ansicht.heute > :not(.heute-kopf, .home-aufbau, .heute-vorlesung, .plan-update-hinweis) {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
