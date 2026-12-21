@@ -110,6 +110,7 @@ describe("Seite Tutor (0.6, A1)", () => {
       "Vergrößern",
       "Ganzes Brett 0",
       "Zum Schritt Z",
+      "Abdecken",
     ]);
     expect(ziel.querySelector(".brett-unten .brett-steuerung")).toBeNull();
     expect(ziel.querySelectorAll(".brett-steuerung")).toHaveLength(1);

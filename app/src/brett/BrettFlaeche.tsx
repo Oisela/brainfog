@@ -58,6 +58,7 @@ import {
 import { vorlesungAufnahme } from "../vorlesung/aufnahme";
 import { spieleStelle, type Lauf, type SpielerBauer } from "../vorlesung/stelle";
 import { BRETT_GELEERT } from "./leeren";
+import { AbdeckEbene, AbdeckLeiste, useAbdeckModus } from "./abdecken/AbdeckModus";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { Stelle } from "../../../typen/Stelle";
@@ -203,6 +204,7 @@ export function BrettFlaeche({
             .map((e) => (e.art === "text" && hilfe1.koepfe.has(e.id) ? { ...e, text: hilfe1.koepfe.get(e.id)! } : e)),
     [rohElemente, hilfe1],
   );
+  const abdecken = useAbdeckModus(stand.id, elemente);
   const raum = useRef<HTMLDivElement>(null);
   const welt = useRef<HTMLDivElement>(null);
   const rasterRef = useRef<HTMLDivElement>(null);
@@ -1644,6 +1646,12 @@ export function BrettFlaeche({
       setFehler(null);
       return;
     }
+    if (abdecken.aktiv && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      abdecken.beenden();
+      return;
+    }
     if ((kachel || verbindung) && (e.key === "Escape" || e.key === "Delete")) {
       e.preventDefault();
       if (e.key === "Escape") return setWahl(null);
@@ -2121,6 +2129,25 @@ export function BrettFlaeche({
           <span className="brett-wort">Schreib-Coach</span>
         </button>
       )}
+      <button
+        type="button"
+        className="brett-abdecken-schalter"
+        aria-label="Abdecken"
+        aria-pressed={abdecken.aktiv}
+        disabled={abdecken.gesamt === 0 && !abdecken.aktiv}
+        title={
+          abdecken.gesamt === 0 && !abdecken.aktiv
+            ? "Keine abdeckbaren Kacheln auf diesem Brett"
+            : abdecken.aktiv
+              ? "Abdeck-Modus beenden"
+              : "Kacheln zum Abfragen abdecken"
+        }
+        data-testid="brett-abdecken-schalter"
+        onClick={abdecken.startenOderBeenden}
+      >
+        <SymbolBild name="liveblick" />
+        <span className="brett-wort">Abdecken</span>
+      </button>
       {/* Last, so appearing moves nothing under the pointer (F9). */}
       {(blick || hatFahrZiel) && !folgend && (
         <button
@@ -2286,6 +2313,14 @@ export function BrettFlaeche({
             })}
             {kachel && leisteBei && aendern && !teilEinerSkizze(kachel, elemente) &&
               griffe(kachel).map((s) => <div key={s} className="kachel-griff" data-ziehe={s} style={griffLage(s, leisteBei, 8 / kam.k)} />)}
+            {abdecken.aktiv && (
+              <AbdeckEbene
+                elemente={abdecken.abdeckbare}
+                kisten={kistenJetzt}
+                aufgedeckt={abdecken.aufgedeckt}
+                onUmschalten={abdecken.umschalten}
+              />
+            )}
           </div>
           {fertige.map((f) => (
             <svg key={f.id} className="brett-spur stift" aria-hidden="true">
@@ -2496,6 +2531,15 @@ export function BrettFlaeche({
         })()}
         {menue && <FlaechenMenue links={menue.links} oben={menue.oben} inhalt={menue.inhalt} zu={zuMenue} />}
       </div>
+      {abdecken.aktiv && (
+        <AbdeckLeiste
+          aufgedeckt={abdecken.anzahlAufgedeckt}
+          gesamt={abdecken.gesamt}
+          onAlleAbdecken={abdecken.alleAbdecken}
+          onAlleAufdecken={abdecken.alleAufdecken}
+          onBeenden={abdecken.beenden}
+        />
+      )}
       {angabenDraussen.length > 0 && (
         <aside className="uebung-angaben" aria-label="Angaben und Hinweis">
           <div className="uebung-angaben-kopf">
