@@ -465,6 +465,8 @@ pub struct ZugEreignis {
     pub transfer_geloest: bool,
     pub feynman_geloest: bool,
     pub falscher_widerspruch: bool,
+    #[serde(default)]
+    pub blockade_signal: bool,
 }
 
 /// Per-lesson deterministic didactic state.
@@ -485,6 +487,8 @@ pub struct DidaktikState {
     pub transfer_geloest: bool,
     pub feynman_geloest: bool,
     pub anti_sykophantie_aktiv: bool,
+    #[serde(default)]
+    pub blockade_aktiv: bool,
     pub abgeschlossen: bool,
 }
 
@@ -510,6 +514,7 @@ impl DidaktikState {
             transfer_geloest: false,
             feynman_geloest: false,
             anti_sykophantie_aktiv: false,
+            blockade_aktiv: false,
             abgeschlossen: false,
         }
     }
@@ -521,6 +526,36 @@ impl DidaktikState {
     /// Against expertise reversal, `Advanced` learners may compress Phases 1–2.
     pub fn darf_phasen_komprimieren(&self) -> bool {
         self.mastery_band == MasteryBand::Advanced
+    }
+
+    /// True when consecutive failed attempts (2+) or an active learner blockade/frustration cue
+    /// warrant loosening strict Socratic questioning in favor of a concrete partial scaffold.
+    pub fn fortschritt_vor_dogma_aktiv(&self) -> bool {
+        self.fehlversuche_in_folge >= 2 || self.blockade_aktiv
+    }
+
+    /// Updates [`Self::blockade_aktiv`] from recent learner utterances (oldest first, including
+    /// the current turn). Activates on an explicit frustration/blockade cue in the latest turn or
+    /// on two consecutive stalled/uncertain turns at the tail; never raises `max_help_rung` or
+    /// unlocks `formel_gate`.
+    pub fn pruefe_verlauf_blockade<'a, I>(&mut self, nutzer_zuege: I)
+    where
+        I: IntoIterator<Item = &'a str>,
+    {
+        let mut vorletzter: Option<&str> = None;
+        let mut letzter: Option<&str> = None;
+        for zug in nutzer_zuege {
+            let trimmed = zug.trim();
+            if !trimmed.is_empty() {
+                vorletzter = letzter;
+                letzter = Some(trimmed);
+            }
+        }
+        self.blockade_aktiv = match (vorletzter, letzter) {
+            (_, Some(akt)) if ist_blockade_signal(akt) => true,
+            (Some(vor), Some(akt)) if ist_unsicher_signal(vor) && ist_unsicher_signal(akt) => true,
+            _ => false,
+        };
     }
 
     pub fn ausblend_stufe(&self) -> AusblendStufe {
@@ -542,6 +577,7 @@ impl DidaktikState {
             self.fehlversuche_in_folge = 0;
         }
         self.anti_sykophantie_aktiv = ereignis.falscher_widerspruch;
+        self.blockade_aktiv = ereignis.blockade_signal;
 
         match self.phase {
             Phase::Steckbrief => {
@@ -638,12 +674,18 @@ impl DidaktikState {
              Formel-Gate: {gate} | Hilfe-Leiter: max. {} (H0–H7; nie auf Freitext-Wunsch erhöhen; ab 2 Fehlern automatisch eskalieren auf H4/H5, danach Benjamin-Franklin-Rekonstruktion in eigenen Worten)\n\
              Auftrag: {phasen_auftrag}\n\
              Ankern: Landkarten-Andocken ans Vorwissen, erst Normalsprache → Physiksprache.\n\
+             Ziel & Stimmung: Erkenne mitten im Gespräch fließend, ob schneller Überblick, tiefes schrittweises Herleiten oder schnelle Fehler-Diagnose gesucht ist, und passe Tiefe, Tempo und Ton ohne Modus-Wechsel automatisch an.\n\
              Ausgabe-Limit: 90–120 Wörter (<= 120 Wörter; 1 neuer Gedanke, genau 1 konstruktive Frage; keine Pseudofragen wie „Alles klar?“ oder „Macht das Sinn?“).",
             self.steckbrief,
             self.phase.nummer(),
             self.phase.name(),
             self.max_help_rung.label(),
         );
+        if self.fortschritt_vor_dogma_aktiv() {
+            out.push_str(
+                "\nFortschritt vor Dogma aktiv: Der Lernende hängt fest oder hatte mehrere Fehlversuche. Lockere das rein sokratische Nachfragen bewusst: gib einen konkreten Teil-Baustein oder gezielten nächsten Ansatz vor — weiterhin ohne Komplett-Lösungsspoiler — damit echter Lernfortschritt statt Frust entsteht.",
+            );
+        }
         if self.anti_sykophantie_aktiv {
             out.push_str(
                 "\nAnti-Sykophantie aktiv: Der Lernende widerspricht fachlich falsch. Bleib freundlich, gib nicht vorschnell nach und prüfe die Behauptung gemeinsam über einen Grenzfall oder ein Grundgesetz.",
@@ -1555,6 +1597,70 @@ fn hat_grundgesetz_pruefung(norm: &str) -> bool {
     MARKER.iter().any(|m| norm.contains(m))
 }
 
+/// Returns true when a learner utterance explicitly signals a stall or frustration
+/// (e.g. „ich komm nicht weiter“, „keine Ahnung“, „hänge fest“).
+pub fn ist_blockade_signal(text: &str) -> bool {
+    let norm = normalisiere(text);
+    const MUSTER: &[&str] = &[
+        " ich komm nicht weiter ",
+        " ich komme nicht weiter ",
+        " komm nicht weiter ",
+        " komme nicht weiter ",
+        " keine ahnung ",
+        " gar keine ahnung ",
+        " null ahnung ",
+        " haenge fest ",
+        " haeng fest ",
+        " stecke fest ",
+        " steck fest ",
+        " bleibe stecken ",
+        " bleib stecken ",
+        " weiss nicht weiter ",
+        " weis nicht weiter ",
+        " bin verloren ",
+        " komplett verloren ",
+        " blicke nicht durch ",
+        " blick nicht durch ",
+        " auf dem schlauch ",
+        " frustriert ",
+        " zu frustrierend ",
+        " versteh gar nichts ",
+        " verstehe gar nichts ",
+        " versteh nur bahnhof ",
+        " verstehe nur bahnhof ",
+        " check ich nicht ",
+        " checke ich nicht ",
+        " kapituliere ",
+    ];
+    MUSTER.iter().any(|m| norm.contains(m))
+}
+
+/// Softer uncertainty/stalled cue that only activates Progress-over-Purity when two consecutive
+/// learner turns at the tail of the conversation match.
+fn ist_unsicher_signal(text: &str) -> bool {
+    if ist_blockade_signal(text) {
+        return true;
+    }
+    let norm = normalisiere(text);
+    const MUSTER: &[&str] = &[
+        " weiss nicht ",
+        " weiss ich nicht ",
+        " weis nicht ",
+        " keine idee ",
+        " bin unsicher ",
+        " kein plan ",
+        " keine peilung ",
+        " keine vorstellung ",
+        " ratlos ",
+        " bin verwirrt ",
+        " verwirrt ",
+        " versteh ich nicht ",
+        " verstehe ich nicht ",
+        " hm ",
+    ];
+    MUSTER.iter().any(|m| norm.contains(m))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2256,5 +2362,95 @@ mod tests {
             "{}",
             d.steckbrief
         );
+    }
+
+    #[test]
+    fn blockade_signal_detects_explicit_stall_and_ignores_normal_turns() {
+        assert!(ist_blockade_signal(
+            "Ich komm nicht weiter bei dem Integral."
+        ));
+        assert!(ist_blockade_signal("Keine Ahnung, was hier passiert."));
+        assert!(ist_blockade_signal("Ich hänge fest an Schritt 2!"));
+        assert!(ist_blockade_signal("Stehe völlig auf dem Schlauch."));
+        assert!(!ist_blockade_signal(
+            "Was bedeutet der Impuls physikalisch?"
+        ));
+        assert!(!ist_blockade_signal(
+            "Ich glaube die Kraft zeigt nach unten."
+        ));
+        assert!(!ist_blockade_signal("Sag mir bitte einfach die Formel."));
+    }
+
+    #[test]
+    fn progress_over_purity_activates_on_error_streak_or_blockade_never_on_normal_turn() {
+        let mut s = DidaktikState::neu("Mechanik", &novice_profil());
+        s.schritt(&ZugEreignis::default());
+        assert!(!s.fortschritt_vor_dogma_aktiv());
+        let regie_normal = s.system_regie();
+        assert!(
+            !regie_normal.contains("Fortschritt vor Dogma aktiv"),
+            "{regie_normal}"
+        );
+        // Dynamic Intent & Tone is always anchored cleanly in system_regie.
+        assert!(regie_normal.contains("Ziel & Stimmung"), "{regie_normal}");
+        assert!(regie_normal.contains("Überblick"), "{regie_normal}");
+        assert!(regie_normal.contains("Herleiten"), "{regie_normal}");
+        assert!(regie_normal.contains("Fehler-Diagnose"), "{regie_normal}");
+        assert!(
+            regie_normal.contains("ohne Modus-Wechsel"),
+            "{regie_normal}"
+        );
+
+        // One failed attempt is not yet enough.
+        s.schritt(&ZugEreignis {
+            fehlversuch: true,
+            ..Default::default()
+        });
+        assert!(!s.fortschritt_vor_dogma_aktiv());
+
+        // Two consecutive failed attempts activate Progress-over-Purity without spoiling full solutions.
+        s.schritt(&ZugEreignis {
+            fehlversuch: true,
+            ..Default::default()
+        });
+        assert!(s.fortschritt_vor_dogma_aktiv());
+        let regie_fehler = s.system_regie();
+        assert!(
+            regie_fehler.contains("Fortschritt vor Dogma aktiv"),
+            "{regie_fehler}"
+        );
+        assert!(
+            regie_fehler.contains("ohne Komplett-Lösungsspoiler"),
+            "{regie_fehler}"
+        );
+
+        // A successful turn resets the error streak and clears Progress-over-Purity.
+        s.schritt(&ZugEreignis {
+            erfolg: true,
+            ..Default::default()
+        });
+        assert!(!s.fortschritt_vor_dogma_aktiv());
+
+        // Explicit frustration/blockade in the latest turn activates Progress-over-Purity
+        // without bypassing max_help_rung or formel_gate.
+        let gate_vorher = s.formel_gate;
+        let hilfe_vorher = s.max_help_rung;
+        s.pruefe_verlauf_blockade(["Was ist Energie?", "Ich komm nicht weiter, hänge fest."]);
+        assert!(s.fortschritt_vor_dogma_aktiv());
+        assert_eq!(s.formel_gate, gate_vorher);
+        assert_eq!(s.max_help_rung, hilfe_vorher);
+        assert!(s.system_regie().contains("Fortschritt vor Dogma aktiv"));
+
+        // Two consecutive softer uncertainty turns activate it; a normal follow-up clears it.
+        s.pruefe_verlauf_blockade(["weiß nicht"]);
+        assert!(!s.fortschritt_vor_dogma_aktiv());
+        s.pruefe_verlauf_blockade(["weiß nicht", "bin unsicher, keine Idee"]);
+        assert!(s.fortschritt_vor_dogma_aktiv());
+        s.pruefe_verlauf_blockade([
+            "weiß nicht",
+            "bin unsicher, keine Idee",
+            "Okay, dann ist die potentielle Energie am höchsten Punkt maximal.",
+        ]);
+        assert!(!s.fortschritt_vor_dogma_aktiv());
     }
 }

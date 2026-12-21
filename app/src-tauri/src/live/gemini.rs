@@ -629,7 +629,7 @@ fn live_kontext_mit_didaktik(
         ..Default::default()
     };
     let text = frage_kontext(vault, &kontext, jetzt);
-    let didaktik = didaktik_zustand(vault, &kontext, verlauf, Zweck::Gespraech);
+    let didaktik = didaktik_zustand(vault, &kontext, verlauf, None, Zweck::Gespraech);
     (text, didaktik)
 }
 

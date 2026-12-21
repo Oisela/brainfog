@@ -2171,6 +2171,7 @@ pub(crate) fn didaktik_zustand(
     vault: &Vault,
     kontext: &FreiKontext,
     verlauf: &[Austausch],
+    aktuelle_frage: Option<&str>,
     zweck: Zweck,
 ) -> Option<lern_core::didaktik_policy::DidaktikState> {
     if zweck != Zweck::Gespraech || kontext.ansicht == EXPLORER {
@@ -2189,12 +2190,15 @@ pub(crate) fn didaktik_zustand(
                 .map(|o| o.titel().to_string())
         })
         .unwrap_or_default();
-    Some(lern_core::didaktik_policy::zustand_fuer_brett(
-        vault,
-        brett_id,
-        &thema,
-        verlauf.len(),
-    ))
+    let mut state =
+        lern_core::didaktik_policy::zustand_fuer_brett(vault, brett_id, &thema, verlauf.len());
+    state.pruefe_verlauf_blockade(
+        verlauf
+            .iter()
+            .map(|a| a.frage.as_str())
+            .chain(aktuelle_frage),
+    );
+    Some(state)
 }
 
 /// Deterministic model-pair guardrails appended to the stable system prompt (matching
@@ -2764,7 +2768,7 @@ async fn runde_frei(
         // shortcut: the subscription CLI runs tools through `lern-mcp` without API keys or a
         // callback server, so `denker_fragen` is only advertised on API connections.
         let leitplanken = leitplanken_fuer(&v, &modell, false);
-        let didaktik = didaktik_zustand(&vault, &kontext, &verlauf, zweck);
+        let didaktik = didaktik_zustand(&vault, &kontext, &verlauf, Some(frage.as_str()), zweck);
         return crate::abo_motor::frage(
             app,
             tutor,
@@ -3108,7 +3112,7 @@ where
             live,
             _marker: std::marker::PhantomData,
         });
-    let didaktik = didaktik_zustand(vault, kontext, verlauf, zweck);
+    let didaktik = didaktik_zustand(vault, kontext, verlauf, Some(frage), zweck);
     let mut a = bis_abbruch(abbruch, async {
         let r = if plan_pflicht {
             vorbereiten_zug(
@@ -6476,15 +6480,15 @@ mod tests {
         };
 
         // Non-teaching modes and Explorer skip Didaktik-Regie; active board chat enables it.
-        assert!(didaktik_zustand(&vault, &kontext, &[], Zweck::Vorbereiten).is_none());
-        assert!(didaktik_zustand(&vault, &kontext, &[], Zweck::Bauen).is_none());
+        assert!(didaktik_zustand(&vault, &kontext, &[], None, Zweck::Vorbereiten).is_none());
+        assert!(didaktik_zustand(&vault, &kontext, &[], None, Zweck::Bauen).is_none());
         let explorer = FreiKontext {
             ansicht: EXPLORER.into(),
             ..kontext.clone()
         };
-        assert!(didaktik_zustand(&vault, &explorer, &[], Zweck::Gespraech).is_none());
+        assert!(didaktik_zustand(&vault, &explorer, &[], None, Zweck::Gespraech).is_none());
 
-        let d1 = didaktik_zustand(&vault, &kontext, &[], Zweck::Gespraech).unwrap();
+        let d1 = didaktik_zustand(&vault, &kontext, &[], None, Zweck::Gespraech).unwrap();
         assert_eq!(d1.thema, brett.titel);
         assert_eq!(d1.phase, Phase::Epitome);
         assert_eq!(d1.formel_gate, FormelGate::Locked);
@@ -6622,7 +6626,8 @@ mod tests {
         // Subscription CLI prompt builder receives `# Didaktik-Regie` and output guardrail runs.
         #[cfg(feature = "abo-motor")]
         {
-            let d_live = didaktik_zustand(&vault, &kontext_live, &[], Zweck::Gespraech).unwrap();
+            let d_live =
+                didaktik_zustand(&vault, &kontext_live, &[], None, Zweck::Gespraech).unwrap();
             let (args, _) = crate::abo_motor::vorbereitet_mit_zusatz(
                 "claude-sonnet-4-5",
                 "medium",
@@ -6661,5 +6666,56 @@ mod tests {
             assert!(warn.iter().any(|w| w.contains("Pseudofrage entfernt")));
             assert!(warn.iter().any(|w| w.contains("Wortlimit überschritten")));
         }
+    }
+
+    #[test]
+    fn fb2604_didaktik_zustand_wires_blockade_and_dynamic_tone() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let kontext = FreiKontext {
+            ansicht: TUTOR.into(),
+            ..FreiKontext::default()
+        };
+
+        let normal = didaktik_zustand(
+            &vault,
+            &kontext,
+            &[],
+            Some("Was bedeutet die Wellenlänge anschaulich?"),
+            Zweck::Gespraech,
+        )
+        .unwrap();
+        assert!(!normal.fortschritt_vor_dogma_aktiv());
+        let regie_normal = normal.system_regie();
+        assert!(!regie_normal.contains("Fortschritt vor Dogma aktiv"));
+        assert!(regie_normal.contains("Ziel & Stimmung"));
+
+        let blockiert = didaktik_zustand(
+            &vault,
+            &kontext,
+            &[],
+            Some("Ich komm nicht weiter, habe keine Ahnung."),
+            Zweck::Gespraech,
+        )
+        .unwrap();
+        assert!(blockiert.fortschritt_vor_dogma_aktiv());
+        assert!(blockiert
+            .system_regie()
+            .contains("Fortschritt vor Dogma aktiv"));
+
+        let verlauf_haenger = vec![Austausch {
+            frage: "Weiß nicht.".into(),
+            antwort: "Schau dir zuerst die Richtung an.".into(),
+        }];
+        let zwei_haenger = didaktik_zustand(
+            &vault,
+            &kontext,
+            &verlauf_haenger,
+            Some("Bin immer noch unsicher, keine Idee."),
+            Zweck::Gespraech,
+        )
+        .unwrap();
+        assert!(zwei_haenger.fortschritt_vor_dogma_aktiv());
     }
 }
