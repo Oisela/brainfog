@@ -53,6 +53,8 @@ export interface DialogProps extends HTMLAttributes<HTMLDivElement> {
   schliessenBeiEsc?: boolean | ((e: KeyboardEvent) => boolean);
   /** Whether to render a backdrop overlay (.dialog-schleier). Default: true. */
   schleier?: boolean;
+  /** Whether clicking the backdrop (.dialog-schleier) closes the dialog. Default: true. */
+  schliessenBeiSchleier?: boolean;
   /** Custom class name for the backdrop. */
   schleierKlasse?: string;
   /** Target ref to focus on open. Defaults to autofocus, first focusable, or container. */
@@ -84,6 +86,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
     label,
     schliessenBeiEsc = true,
     schleier = true,
+    schliessenBeiSchleier = true,
     schleierKlasse,
     fokusAuf,
     fallbackFokus,
@@ -272,7 +275,7 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
       data-testid="dialog-schleier"
       hidden={versteckt}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
+        if (schliessenBeiSchleier && e.target === e.currentTarget) {
           schliessenRef.current?.();
         }
       }}

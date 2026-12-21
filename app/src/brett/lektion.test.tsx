@@ -1930,4 +1930,34 @@ describe("Lektion im Chat starten (0.7, A9)", () => {
     await klick("Neu versuchen");
     expect(aufrufe("tutor_lektion_vorbereiten")[1].wunsch).toMatchObject({ quellen: [], was: "Nur Gauß" });
   });
+
+  it("does not close on backdrop mousedown, keeping inputs intact until closed via Abbrechen or × (#2581)", async () => {
+    const klick = (text: string) => act(async () => knopf(text).click());
+    const tippe = async (el: HTMLInputElement, wert: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setter.call(el, wert);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    befehle.tutor_lektion_start = () => ({
+      cortex: "T3",
+      quellen: [{ datei: "D2", pfad: "T3/Notizen.md", gewaehlt: true }],
+    });
+
+    lektionFenster.oeffne({ datei: "D2" });
+    await act(async () => root.render(<StartFenster />));
+    const feld = document.querySelector<HTMLInputElement>("#lektion-was")!;
+    await tippe(feld, "Maxwell-Gleichungen");
+
+    const schleier = document.querySelector<HTMLElement>('[data-testid="dialog-schleier"]')!;
+    await act(async () => {
+      schleier.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    expect(lektionFenster.zustand()).not.toBeNull();
+    expect(document.querySelector<HTMLInputElement>("#lektion-was")?.value).toBe("Maxwell-Gleichungen");
+
+    await klick("×");
+    expect(lektionFenster.zustand()).toBeNull();
+  });
 });

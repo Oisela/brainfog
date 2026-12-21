@@ -361,6 +361,24 @@ describe("Dialog", () => {
     expect(onSchliessen).toHaveBeenCalledTimes(1);
   });
 
+  it("does not close on backdrop mousedown when schliessenBeiSchleier is false, while Escape still closes", async () => {
+    const onSchliessen = vi.fn();
+    await zeige(
+      <Dialog label="Kein Schleier-Schliessen" onSchliessen={onSchliessen} schliessenBeiSchleier={false}>
+        <button type="button">Innen</button>
+      </Dialog>,
+    );
+
+    const schleier = box.querySelector<HTMLElement>(".dialog-schleier")!;
+    schleier.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(onSchliessen).not.toHaveBeenCalled();
+
+    await act(async () => {
+      taste("Escape");
+    });
+    expect(onSchliessen).toHaveBeenCalledTimes(1);
+  });
+
   it("renders into document.body when portal is true", async () => {
     await zeige(
       <Dialog portal label="Portal-Test">
