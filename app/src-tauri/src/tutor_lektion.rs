@@ -156,9 +156,9 @@ pub async fn tutor_lektion_vorbereiten(
     let vault = aktueller_vault(&state)?;
     let tutor = lauf_tutor(vorbereitung.as_deref());
     let lauf = Lauf::beginnt(&vault, vorbereitung, Was::Lektion, &wunsch)?;
-    let r = lektion_vorbereiten(
+    let r = Box::pin(lektion_vorbereiten(
         app, state, tutor, &vault, wunsch, kontext, kanal, rueckfrage, &lauf,
-    )
+    ))
     .await;
     lauf.ende(&vault, &r);
     r
@@ -361,7 +361,7 @@ async fn lektion_vorbereiten(
     });
     let bilder = v.bilder;
     let frage = |auftrag: String| {
-        frage_runde_mit_bildern(
+        Box::pin(frage_runde_mit_bildern(
             app.clone(),
             state.clone(),
             &tutor,
@@ -371,13 +371,19 @@ async fn lektion_vorbereiten(
             false,
             Zweck::Vorbereiten,
             bilder.clone(),
-        )
+        ))
     };
     let runde = async {
-        let (mut antwort, plan, hinweis) =
-            lektion_vorbereitungsrunde(&vault, &wunsch, v.plan.as_deref(), auftrag, &frage).await?;
+        let (mut antwort, plan, hinweis) = Box::pin(lektion_vorbereitungsrunde(
+            &vault,
+            &wunsch,
+            v.plan.as_deref(),
+            auftrag,
+            &frage,
+        ))
+        .await?;
         if let Some(plan_id) = v.plan.as_deref() {
-            lektion_abschnitte_nachbauen(
+            Box::pin(lektion_abschnitte_nachbauen(
                 &vault,
                 plan_id,
                 &plan,
@@ -390,13 +396,15 @@ async fn lektion_vorbereiten(
                     });
                 },
                 &frage,
-            )
+            ))
             .await?;
         }
         Ok((antwort, plan, hinweis))
     };
-    let (antwort, plan, hinweis) =
-        bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
+    let (antwort, plan, hinweis) = bis_frist(VORBEREITEN_FRIST, Box::pin(runde), || {
+        tutor.frei_abbrechen()
+    })
+    .await?;
     if let Some(h) = hinweis {
         // In the app log: a release build has no console to show it.
         lern_core::applog::schreibe(&vault, "Lektion vorbereiten", &h);

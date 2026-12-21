@@ -27,6 +27,25 @@ use crate::tutor_lektion::{
 };
 use crate::{aktueller_vault, AppState};
 
+/// Writes one immediately flushed/synced diagnostic step into `.lern/app.log` so even a hard
+/// native crash leaves the exact last reached preparation stage (#2627).
+pub(crate) fn uebung_schritt_log(vault: &Vault, schritt: &str, detail: &str) {
+    lern_core::applog::schreibe(vault, "Übung vorbereiten", &format!("{schritt}: {detail}"));
+}
+
+fn runde_ende_log<T>(vault: &Vault, ergebnis: &Result<T, String>) {
+    match ergebnis {
+        Ok(_) => uebung_schritt_log(vault, "runde_ok", "fertig"),
+        Err(e)
+            if e == crate::tutor_frei::ABGEBROCHEN
+                || e.contains("nicht fertig geworden; ich habe abgebrochen") =>
+        {
+            uebung_schritt_log(vault, "runde_abbruch", e);
+        }
+        Err(e) => uebung_schritt_log(vault, "runde_fehler", e),
+    }
+}
+
 /// „Los“: the core reads the sheet, the tutor prepares tasks and parts in a new, empty chat (his
 /// answer streams to `kanal`), the core reads the plan out of it. Then „Bereit“.
 #[tauri::command]
@@ -43,11 +62,28 @@ pub async fn tutor_uebung_vorbereiten(
     kontext.modell = modell;
     let _laeuft = crate::tutor_lektion::Vorbereitung::beginnt();
     let vault = aktueller_vault(&state)?;
+    uebung_schritt_log(
+        &vault,
+        "vorbereiten_start",
+        &format!(
+            "erzeugen={} theorie_zuerst={} selbst={}",
+            wunsch.erzeugen, wunsch.theorie_zuerst, wunsch.selbst
+        ),
+    );
     // VH2: a chat of its own, so it runs beside other preparations.
     let tutor = lauf_tutor(vorbereitung.as_deref());
     // VH1: logged like a lesson's, so the list and the way back come from the core.
-    let lauf = Lauf::beginnt(&vault, vorbereitung, Was::Uebung, &wunsch)?;
-    let r = uebung_vorbereiten(app, state, tutor, &vault, wunsch, kontext, kanal, &lauf).await;
+    let lauf = match Lauf::beginnt(&vault, vorbereitung, Was::Uebung, &wunsch) {
+        Ok(l) => l,
+        Err(e) => {
+            uebung_schritt_log(&vault, "vorbereiten_fehler", &e);
+            return Err(e);
+        }
+    };
+    let r = Box::pin(uebung_vorbereiten(
+        app, state, tutor, &vault, wunsch, kontext, kanal, &lauf,
+    ))
+    .await;
     lauf.ende(&vault, &r);
     r
 }
@@ -246,10 +282,27 @@ async fn uebung_vorbereiten(
     });
     let vault_w = vault.clone();
     let wunsch_w = wunsch.clone();
-    let v = vorbereiten_worker("uebung-vorbereiten", move || {
+    let v = match vorbereiten_worker("uebung-vorbereiten", move || {
         uebung::vorbereiten(&vault_w, &wunsch_w).map_err(|e| e.to_string())
     })
-    .await?;
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            uebung_schritt_log(vault, "vorbereiten_fehler", &e);
+            return Err(e);
+        }
+    };
+    uebung_schritt_log(
+        vault,
+        "vorbereiten_ok",
+        &format!(
+            "gelesen={} bilder={} plan={}",
+            v.gelesen.len(),
+            v.bilder.len(),
+            v.plan.is_some()
+        ),
+    );
     for g in &v.gelesen {
         lauf.gelesen(vault, g);
         let _ = kanal.send(TutorStueck {
@@ -269,18 +322,28 @@ async fn uebung_vorbereiten(
     let _wache = if v.plan.is_some() {
         let ordner = vault.path(lern_core::bretter::protokoll::ORDNER);
         let handle = app.clone();
-        std::fs::create_dir_all(&ordner).ok().and_then(|()| {
+        match std::fs::create_dir_all(&ordner).and_then(|()| {
             lern_core::sync::AenderungsWache::start(&ordner, move || {
                 let _ = handle.emit(crate::brett::VERLAUF_EREIGNIS, ());
             })
-            .ok()
-        })
+            .map_err(std::io::Error::other)
+        }) {
+            Ok(wache) => {
+                uebung_schritt_log(vault, "wache_start", "aktiv");
+                Some(wache)
+            }
+            Err(e) => {
+                uebung_schritt_log(vault, "wache_fehler", &e.to_string());
+                None
+            }
+        }
     } else {
+        uebung_schritt_log(vault, "wache_start", "uebersprungen");
         None
     };
     let bilder = v.bilder;
     let frage = |auftrag: String| {
-        frage_runde_mit_bildern(
+        Box::pin(frage_runde_mit_bildern(
             app.clone(),
             state.clone(),
             &tutor,
@@ -290,12 +353,18 @@ async fn uebung_vorbereiten(
             false,
             Zweck::Vorbereiten,
             bilder.clone(),
-        )
+        ))
     };
+    uebung_schritt_log(
+        vault,
+        "runde_start",
+        &format!("auftrag_bytes={}", v.auftrag.len()),
+    );
     let runde = async {
-        let (mut antwort, plan) = vorbereitungsrunde(vault, &wunsch, v.auftrag, &frage).await?;
+        let (mut antwort, plan) =
+            Box::pin(vorbereitungsrunde(vault, &wunsch, v.auftrag, &frage)).await?;
         if let Some(plan_id) = v.plan.as_deref() {
-            theorie_nachbauen(
+            Box::pin(theorie_nachbauen(
                 vault,
                 plan_id,
                 &plan,
@@ -308,12 +377,17 @@ async fn uebung_vorbereiten(
                     });
                 },
                 &frage,
-            )
+            ))
             .await?;
         }
         Ok((antwort, plan))
     };
-    let (antwort, plan) = bis_frist(VORBEREITEN_FRIST, runde, || tutor.frei_abbrechen()).await?;
+    let ergebnis = bis_frist(VORBEREITEN_FRIST, Box::pin(runde), || {
+        tutor.frei_abbrechen()
+    })
+    .await;
+    runde_ende_log(vault, &ergebnis);
+    let (antwort, plan) = ergebnis?;
     Ok(LektionVorbereitet {
         plan,
         gelesen: v.gelesen,
@@ -1165,5 +1239,84 @@ mod tests {
             .loesung
             .as_ref()
             .is_some_and(|l| !l.abschnitte.is_empty()));
+    }
+
+    #[test]
+    fn schritt_logging_flushes_stages_and_distinguishes_abort_from_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+
+        uebung_schritt_log(&vault, "vorbereiten_start", "erzeugen=false theorie=true");
+        uebung_schritt_log(&vault, "vorbereiten_ok", "gelesen=1 bilder=0 plan=true");
+        uebung_schritt_log(&vault, "wache_start", "aktiv");
+        uebung_schritt_log(&vault, "runde_start", "auftrag_bytes=120");
+        uebung_schritt_log(&vault, "erster_chunk", "quelle=api");
+        runde_ende_log(&vault, &Ok::<(), String>(()));
+        runde_ende_log(
+            &vault,
+            &Err::<(), String>(crate::tutor_frei::ABGEBROCHEN.to_string()),
+        );
+        runde_ende_log(
+            &vault,
+            &Err::<(), String>(
+                "Der Tutor ist nach 20 Minuten nicht fertig geworden; ich habe abgebrochen.".into(),
+            ),
+        );
+        runde_ende_log(&vault, &Err::<(), String>("Verbindungsfehler".into()));
+
+        let zeilen = lern_core::applog::letzte(&vault, 20);
+        assert_eq!(zeilen.len(), 9, "{zeilen:?}");
+        assert!(zeilen[0].contains("Übung vorbereiten: vorbereiten_start: erzeugen=false"));
+        assert!(zeilen[1].contains("Übung vorbereiten: vorbereiten_ok: gelesen=1"));
+        assert!(zeilen[2].contains("Übung vorbereiten: wache_start: aktiv"));
+        assert!(zeilen[3].contains("Übung vorbereiten: runde_start: auftrag_bytes=120"));
+        assert!(zeilen[4].contains("Übung vorbereiten: erster_chunk: quelle=api"));
+        assert!(zeilen[5].contains("Übung vorbereiten: runde_ok:"));
+        assert!(zeilen[6].contains("Übung vorbereiten: runde_abbruch:"));
+        assert!(zeilen[7].contains("Übung vorbereiten: runde_abbruch:"));
+        assert!(zeilen[8].contains("Übung vorbereiten: runde_fehler: Verbindungsfehler"));
+    }
+
+    #[test]
+    fn exercise_preparation_futures_stay_small_on_stack() {
+        fn dummy<T>() -> T {
+            unreachable!()
+        }
+        fn groesse<F: Future>(_: impl FnOnce() -> F) -> usize {
+            std::mem::size_of::<F>()
+        }
+        let max_bytes = 4096;
+
+        let g_cmd = groesse(|| {
+            tutor_uebung_vorbereiten(
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+            )
+        });
+        let g_inner = groesse(|| {
+            uebung_vorbereiten(
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+            )
+        });
+        assert!(
+            g_cmd <= max_bytes,
+            "tutor_uebung_vorbereiten future too large for Windows stack: {g_cmd} bytes (limit {max_bytes})"
+        );
+        assert!(
+            g_inner <= max_bytes,
+            "uebung_vorbereiten future too large for Windows stack: {g_inner} bytes (limit {max_bytes})"
+        );
     }
 }

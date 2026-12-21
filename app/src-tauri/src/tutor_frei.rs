@@ -2350,7 +2350,7 @@ pub(crate) async fn runde_bauen(
     };
     let nichts = Channel::new(|_| Ok(()));
     let kein_bild = BrettBildStatus::new();
-    let a = runde_frei(
+    let a = Box::pin(runde_frei(
         app,
         &tutor,
         vault,
@@ -2366,7 +2366,7 @@ pub(crate) async fn runde_bauen(
         None,
         #[cfg(feature = "abo-motor")]
         Some(abo),
-    )
+    ))
     .await?;
     if a.abgelehnt {
         return Err("Das Modell lehnte den Auftrag ab.".into());
@@ -2389,7 +2389,7 @@ pub async fn tutor_frei_frage(
 ) -> Result<FreiErgebnis, String> {
     let fotos =
         korrektur::bild_anhaenge_pruefen(&bilder.unwrap_or_default()).map_err(|e| e.to_string())?;
-    frage_runde_mit_bildern(
+    Box::pin(frage_runde_mit_bildern(
         app,
         state,
         &tutor,
@@ -2399,7 +2399,7 @@ pub async fn tutor_frei_frage(
         true,
         Zweck::Gespraech,
         fotos,
-    )
+    ))
     .await
 }
 
@@ -2415,7 +2415,7 @@ pub(crate) async fn frage_runde(
     getippt: bool,
     zweck: Zweck,
 ) -> Result<FreiErgebnis, String> {
-    frage_runde_mit_bildern(
+    Box::pin(frage_runde_mit_bildern(
         app,
         state,
         tutor,
@@ -2425,7 +2425,7 @@ pub(crate) async fn frage_runde(
         getippt,
         zweck,
         Vec::new(),
-    )
+    ))
     .await
 }
 
@@ -2535,7 +2535,7 @@ pub(crate) async fn frage_runde_mit_bildern(
     let mut kosten_cache: Option<lern_core::limit::FallbackKosten> = None;
     let didaktik_aktiv = didaktik_signal_laden(&vault, zweck, getippt, &mut kontext);
     let mut ergebnis = loop {
-        let r = runde_frei(
+        let r = Box::pin(runde_frei(
             &app,
             tutor,
             vault.clone(),
@@ -2551,7 +2551,7 @@ pub(crate) async fn frage_runde_mit_bildern(
             ersatz.as_ref().map(|e| e.id.as_str()),
             #[cfg(feature = "abo-motor")]
             None,
-        )
+        ))
         .await;
         let fehler = r.as_ref().err().cloned();
         let Some(fehler) = fehler else { break r };
@@ -2769,7 +2769,7 @@ async fn runde_frei(
         // callback server, so `denker_fragen` is only advertised on API connections.
         let leitplanken = leitplanken_fuer(&v, &modell, false);
         let didaktik = didaktik_zustand(&vault, &kontext, &verlauf, Some(frage.as_str()), zweck);
-        return crate::abo_motor::frage(
+        return Box::pin(crate::abo_motor::frage(
             app,
             tutor,
             abo,
@@ -2789,7 +2789,7 @@ async fn runde_frei(
             beginn,
             zweck,
             kein_zeige_pdf,
-        )
+        ))
         .await;
     }
     if let Some(l) = live_state.as_deref() {
@@ -2822,7 +2822,7 @@ async fn runde_frei(
         );
         let leitplanken = leitplanken_fuer(&v, &modell, denker_modell.is_some());
         drop(token);
-        return api_frage(
+        return Box::pin(api_frage(
             &client,
             tutor,
             &vault,
@@ -2844,7 +2844,7 @@ async fn runde_frei(
             &leitplanken,
             denker_modell.as_deref(),
             denker_bau,
-        )
+        ))
         .await;
     }
     let key = verbindungen::key(&v, retry).await?.ok_or(OHNE_KEY)?;
@@ -2879,7 +2879,7 @@ async fn runde_frei(
         .mit_verbindung(Some(v.id.clone()))
         .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
         drop(key);
-        return api_frage(
+        return Box::pin(api_frage(
             &client,
             tutor,
             &vault,
@@ -2901,7 +2901,7 @@ async fn runde_frei(
             &leitplanken,
             denker_modell.as_deref(),
             denker_bau,
-        )
+        ))
         .await;
     }
     if v.art == ART_GOOGLE_API {
@@ -2916,7 +2916,7 @@ async fn runde_frei(
             .mit_verbindung(Some(v.id.clone()))
             .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
         drop(key);
-        return api_frage(
+        return Box::pin(api_frage(
             &client,
             tutor,
             &vault,
@@ -2938,7 +2938,7 @@ async fn runde_frei(
             &leitplanken,
             denker_modell.as_deref(),
             denker_bau,
-        )
+        ))
         .await;
     }
     let konfig = Konfig {
@@ -2957,7 +2957,7 @@ async fn runde_frei(
         ))
         .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
     drop(key);
-    api_frage(
+    Box::pin(api_frage(
         &client,
         tutor,
         &vault,
@@ -2979,7 +2979,7 @@ async fn runde_frei(
         &leitplanken,
         denker_modell.as_deref(),
         denker_bau,
-    )
+    ))
     .await
 }
 
@@ -3075,8 +3075,17 @@ where
     // A build writes no exchange: a `stand` that is none makes `merke` skip it (KW6).
     let stand = if bauen { KEIN_CHAT } else { start_stand };
     let mut erstes_wort = None;
+    let mut erster_chunk_geloggt = false;
     let mut senden = |t: &str| {
         if !t.trim().is_empty() {
+            if zweck == Zweck::Vorbereiten && !erster_chunk_geloggt {
+                erster_chunk_geloggt = true;
+                crate::tutor_uebung::uebung_schritt_log(
+                    vault,
+                    "erster_chunk",
+                    &format!("quelle=api bytes={}", t.len()),
+                );
+            }
             if let Some(l) = live.filter(|_| erstes_wort.is_none()) {
                 l.merke_erstes_token();
             }
@@ -3115,7 +3124,7 @@ where
     let didaktik = didaktik_zustand(vault, kontext, verlauf, Some(frage), zweck);
     let mut a = bis_abbruch(abbruch, async {
         let r = if plan_pflicht {
-            vorbereiten_zug(
+            Box::pin(vorbereiten_zug(
                 anbieter,
                 vault,
                 &mut kasten,
@@ -3125,10 +3134,10 @@ where
                 frage,
                 bilder,
                 &mut senden,
-            )
+            ))
             .await
         } else {
-            frei_zug_mit_optionen(
+            Box::pin(frei_zug_mit_optionen(
                 anbieter,
                 vault,
                 &mut kasten,
@@ -3146,7 +3155,7 @@ where
                     didaktik: didaktik.as_ref(),
                 },
                 &mut senden,
-            )
+            ))
             .await
         };
         r.map_err(|e| e.to_string())
@@ -6717,5 +6726,161 @@ mod tests {
         )
         .unwrap();
         assert!(zwei_haenger.fortschritt_vor_dogma_aktiv());
+    }
+
+    #[test]
+    fn api_frage_logs_erster_chunk_once_during_preparation() {
+        use lern_core::dialog::{Bitte, Stop, Zug};
+        use lern_ki_http::HttpFehler;
+
+        struct ChunkAnbieter;
+        impl Anbieter for ChunkAnbieter {
+            fn modell_name(&self) -> &str {
+                "test-prep"
+            }
+            fn antwort_grenze(&self) -> u32 {
+                4096
+            }
+            fn schaetze_bitte(&self, _bitte: &Bitte) -> u64 {
+                100
+            }
+            fn kostet(&self) -> bool {
+                false
+            }
+            fn sende_bitte(
+                &self,
+                _bitte: &Bitte,
+                text: &mut (dyn FnMut(&str) + Send),
+            ) -> impl std::future::Future<Output = Result<Zug, HttpFehler>> + Send {
+                text("Titel: Blatt 1\n");
+                text("1. Aufgabe 1: Rechnen");
+                std::future::ready(Ok(Zug {
+                    modell: "test-prep".into(),
+                    text: "Titel: Blatt 1\n1. Aufgabe 1: Rechnen".into(),
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch: lern_core::ki::Verbrauch::default(),
+                    roh: None,
+                }))
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let tutor = TutorState::default();
+        let kontext = FreiKontext {
+            ansicht: TUTOR.into(),
+            ..FreiKontext::default()
+        };
+        let kanal = Channel::new(|_| Ok(()));
+        let (_tx, mut abbruch) = tokio::sync::watch::channel(());
+        let erste_kachel = ErsteKachel::default();
+
+        tauri::async_runtime::block_on(api_frage(
+            &ChunkAnbieter,
+            &tutor,
+            &vault,
+            "test-prep",
+            "medium",
+            &[],
+            "Blatt vorbereiten",
+            "",
+            &kontext,
+            &[],
+            None,
+            &kanal,
+            &mut abbruch,
+            Instant::now(),
+            None,
+            &erste_kachel,
+            Zweck::Vorbereiten,
+            false,
+            "",
+            None,
+            None::<fn(&str) -> Result<ChunkAnbieter, HttpFehler>>,
+        ))
+        .unwrap();
+
+        let zeilen = lern_core::applog::letzte(&vault, 20);
+        let treffer: Vec<&String> = zeilen
+            .iter()
+            .filter(|z| z.contains("erster_chunk"))
+            .collect();
+        assert_eq!(
+            treffer.len(),
+            1,
+            "expected exactly one erster_chunk entry in app.log, got {zeilen:?}"
+        );
+    }
+
+    #[test]
+    fn free_tutor_futures_stay_small_on_stack() {
+        fn dummy<T>() -> T {
+            unreachable!()
+        }
+        fn groesse<F: std::future::Future>(_: impl FnOnce() -> F) -> usize {
+            std::mem::size_of::<F>()
+        }
+        let max_bytes = 4096;
+
+        let g_frage = groesse(|| {
+            frage_runde_mit_bildern(
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                false,
+                Zweck::Vorbereiten,
+                Vec::new(),
+            )
+        });
+        #[cfg(feature = "abo-motor")]
+        let g_runde = groesse(|| {
+            runde_frei(
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                false,
+                Zweck::Vorbereiten,
+                dummy(),
+                Vec::new(),
+                None,
+                dummy(),
+                dummy(),
+                false,
+                None,
+                None,
+            )
+        });
+        #[cfg(not(feature = "abo-motor"))]
+        let g_runde = groesse(|| {
+            runde_frei(
+                dummy(),
+                dummy(),
+                dummy(),
+                dummy(),
+                false,
+                Zweck::Vorbereiten,
+                dummy(),
+                Vec::new(),
+                None,
+                dummy(),
+                dummy(),
+                false,
+                None,
+            )
+        });
+        assert!(
+            g_frage <= max_bytes,
+            "frage_runde_mit_bildern future too large for Windows stack: {g_frage} bytes (limit {max_bytes})"
+        );
+        assert!(
+            g_runde <= max_bytes,
+            "runde_frei future too large for Windows stack: {g_runde} bytes (limit {max_bytes})"
+        );
     }
 }
