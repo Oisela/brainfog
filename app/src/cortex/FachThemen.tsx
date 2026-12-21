@@ -10,6 +10,7 @@ import { tauriTagApi } from "../tag/api";
 import { tageText } from "../tag/teile";
 import type { Frist } from "../../../typen/Frist";
 import { alleinText, blaetterVon, kaestchenWort, skriptText } from "./bloecke";
+import { CortexKachelUebersicht } from "./CortexKachelUebersicht";
 import { fristenLaden, type BlockAufgabe, type Kaestchen, type ThemenBlock } from "./fachApi";
 import "./fach.css";
 
@@ -278,6 +279,7 @@ export function FachThemen({
   onBlatt,
   onLesen,
   onKarten,
+  onWhiteboard,
 }: {
   bloecke: readonly ThemenBlock[];
   /** The topic to open and show first (a cell elsewhere pointed to it). */
@@ -287,6 +289,8 @@ export function FachThemen({
   onBlatt: (pruefung: string) => void;
   onLesen: () => void;
   onKarten: () => void;
+  /** Optional direct jump callback when a whiteboard tile is selected (#2643). */
+  onWhiteboard?: (id: string, titel: string) => void;
 }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
@@ -316,6 +320,8 @@ export function FachThemen({
     });
   }
 
+  const hatWhiteboards = bloecke.some((b) => b.whiteboards.length > 0);
+
   if (bloecke.length === 0) return <p className="gedaempft">{t("In diesem Fach gibt es noch keine Themen.", "There are no topics in this subject yet.")}</p>;
   return (
     <div role="tabpanel" aria-label={t("Themen", "Topics")} className="fach-themen">
@@ -336,6 +342,15 @@ export function FachThemen({
           ))}
         </p>
       </section>
+      {hatWhiteboards && (
+        <CortexKachelUebersicht
+          bloecke={bloecke}
+          onAuswahl={(eintrag) => {
+            if (eintrag.art === "whiteboard") onWhiteboard?.(eintrag.id, eintrag.titel);
+            else springe(eintrag.id);
+          }}
+        />
+      )}
       {kapitelVon(bloecke).map((k) => (
         <section key={k.schluessel} className="fach-kapitel" aria-label={k.titel}>
           <h2>{k.nr !== null ? `${k.nr} · ${k.titel}` : k.titel}</h2>
