@@ -1916,7 +1916,24 @@ impl lern_core::dialog::Werkzeugkasten for MeldenderKasten<'_> {
             });
         }
         let start = Instant::now();
-        let ergebnis = self.innen.ausfuehren(aufruf);
+        let ergebnis = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.innen.ausfuehren(aufruf)
+        })) {
+            Ok(e) => e,
+            Err(payload) => {
+                let grund = if let Some(s) = payload.downcast_ref::<&str>() {
+                    (*s).to_string()
+                } else if let Some(s) = payload.downcast_ref::<String>() {
+                    s.clone()
+                } else {
+                    "unbekannter Fehler".to_string()
+                };
+                lern_core::dialog::Ergebnis {
+                    text: format!("Interner Werkzeugfehler in `{}`: {grund}", aufruf.name),
+                    fehler: true,
+                }
+            }
+        };
         if aufruf.name == "brett_block" && !ergebnis.fehler {
             self.erste_kachel
                 .lock()

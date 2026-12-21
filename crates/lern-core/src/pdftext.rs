@@ -218,6 +218,48 @@ pub fn lesen(vault: &Vault, quelle: &str) -> Result<Option<(Kopf, Vec<SeitenText
     }
 }
 
+/// Stack size for `lopdf` parsing/extraction: Windows worker threads default to 1–2 MB,
+/// which complex LaTeX PDFs can overflow (#2591).
+const PDF_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+fn panic_meldung(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unbekannter Fehler".to_string()
+    }
+}
+
+/// Runs `lopdf` work on a dedicated 16 MB-stack thread with `catch_unwind` so stack overflows on
+/// Windows and parser panics become a clean `Err` instead of aborting the app (#2591).
+pub(crate) fn mit_pdf_worker<T, F>(f: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    let handle = std::thread::Builder::new()
+        .name("pdf-worker".into())
+        .stack_size(PDF_STACK_BYTES)
+        .spawn(move || std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)))
+        .map_err(|e| {
+            Error::Rejected(format!(
+                "PDF-Verarbeitung konnte nicht gestartet werden: {e}"
+            ))
+        })?;
+    match handle.join() {
+        Ok(Ok(res)) => res,
+        Ok(Err(payload)) => Err(Error::Rejected(format!(
+            "PDF konnte nicht verarbeitet werden (interner Fehler: {})",
+            panic_meldung(&*payload)
+        ))),
+        Err(_) => Err(Error::Rejected(
+            "PDF konnte nicht verarbeitet werden (Worker-Thread abgebrochen)".into(),
+        )),
+    }
+}
+
 /// The pages with text of a PDF whose text the app has not read yet, from page `ab` on, read now
 /// with lopdf: `n` and one more, so the caller knows where to go on, as with a read text
 /// (test F41: the tutor gave up on „noch nicht eingelesen“). Not kept: lopdf reads rougher than
@@ -229,30 +271,35 @@ pub fn sofort(
     ab: u32,
     n: usize,
 ) -> Result<Option<(Kopf, Vec<SeitenText>)>> {
-    let Some((f, doc)) = oeffnen(vault, quelle)? else {
+    let Some(f) = pfad_pruefen(vault, quelle)? else {
         return Ok(None);
     };
-    let gesamt = doc.get_pages().len() as u32;
-    // Pages without text are skipped as in a read text: a scanned page between costs nothing.
-    let text = (ab..=gesamt)
-        .filter_map(|s| {
-            let t = doc.extract_text(&[s]).ok()?;
-            let t = t.trim();
-            (!t.is_empty()).then(|| SeitenText {
-                seite: s,
-                text: t.to_string(),
+    mit_pdf_worker(move || {
+        let Ok(doc) = lopdf::Document::load(&f.pfad) else {
+            return Ok(None);
+        };
+        let gesamt = doc.get_pages().len() as u32;
+        // Pages without text are skipped as in a read text: a scanned page between costs nothing.
+        let text = (ab..=gesamt)
+            .filter_map(|s| {
+                let t = doc.extract_text(&[s]).ok()?;
+                let t = t.trim();
+                (!t.is_empty()).then(|| SeitenText {
+                    seite: s,
+                    text: t.to_string(),
+                })
             })
-        })
-        .take(n.saturating_add(1))
-        .collect();
-    let kopf = Kopf {
-        titel: titel_von(&f.quelle),
-        stempel: stempel(&f.pfad).unwrap_or_default(),
-        seiten: gesamt,
-        quelle: f.quelle,
-        labels: Vec::new(),
-    };
-    Ok(Some((kopf, text)))
+            .take(n.saturating_add(1))
+            .collect();
+        let kopf = Kopf {
+            titel: titel_von(&f.quelle),
+            stempel: stempel(&f.pfad).unwrap_or_default(),
+            seiten: gesamt,
+            quelle: f.quelle,
+            labels: Vec::new(),
+        };
+        Ok(Some((kopf, text)))
+    })
 }
 
 /// Refuses the PDF of an exam kept back.
@@ -265,9 +312,8 @@ pub(crate) fn nicht_verdeckt(vault: &Vault, quelle: &str) -> Result<()> {
     Ok(())
 }
 
-/// The PDF opened with lopdf: `None` where there is no such PDF, it is over [`MAX_BYTES`] or
-/// lopdf cannot open it. Exams kept back are refused.
-fn oeffnen(vault: &Vault, quelle: &str) -> Result<Option<(pdf::Fund, lopdf::Document)>> {
+/// Checks visibility, existence and [`MAX_BYTES`] for a local PDF before opening it with lopdf.
+pub(crate) fn pfad_pruefen(vault: &Vault, quelle: &str) -> Result<Option<pdf::Fund>> {
     nicht_verdeckt(vault, quelle)?;
     let Some(f) = pdf::fund(vault, quelle)? else {
         return Ok(None);
@@ -275,7 +321,7 @@ fn oeffnen(vault: &Vault, quelle: &str) -> Result<Option<(pdf::Fund, lopdf::Docu
     if std::fs::metadata(&f.pfad).map_or(true, |m| m.len() > MAX_BYTES) {
         return Ok(None);
     }
-    Ok(lopdf::Document::load(&f.pfad).ok().map(|doc| (f, doc)))
+    Ok(Some(f))
 }
 
 /// The pages with text in `bereiche` (from, to; PDF pages from 1), read now with lopdf as in
@@ -285,22 +331,28 @@ pub fn seiten_jetzt(
     quelle: &str,
     bereiche: &[(u32, u32)],
 ) -> Result<Option<Vec<SeitenText>>> {
-    let Some((_, doc)) = oeffnen(vault, quelle)? else {
+    let Some(f) = pfad_pruefen(vault, quelle)? else {
         return Ok(None);
     };
-    let gesamt = doc.get_pages().len() as u32;
-    let text = (1..=gesamt)
-        .filter(|s| bereiche.iter().any(|(a, b)| (a..=b).contains(&s)))
-        .filter_map(|s| {
-            let t = doc.extract_text(&[s]).ok()?;
-            let t = t.trim();
-            (!t.is_empty()).then(|| SeitenText {
-                seite: s,
-                text: t.to_string(),
+    let bereiche = bereiche.to_vec();
+    mit_pdf_worker(move || {
+        let Ok(doc) = lopdf::Document::load(&f.pfad) else {
+            return Ok(None);
+        };
+        let gesamt = doc.get_pages().len() as u32;
+        let text = (1..=gesamt)
+            .filter(|s| bereiche.iter().any(|(a, b)| (a..=b).contains(&s)))
+            .filter_map(|s| {
+                let t = doc.extract_text(&[s]).ok()?;
+                let t = t.trim();
+                (!t.is_empty()).then(|| SeitenText {
+                    seite: s,
+                    text: t.to_string(),
+                })
             })
-        })
-        .collect();
-    Ok(Some(text))
+            .collect();
+        Ok(Some(text))
+    })
 }
 
 /// A bookmark: title, level (1 on top), page.
@@ -309,27 +361,32 @@ pub type Lesezeichen = (String, u32, u32);
 /// The bookmarks of a PDF (#1337): its page count and its bookmarks in order. No bookmarks: an
 /// empty list; `None` as in [`sofort`].
 pub fn lesezeichen(vault: &Vault, quelle: &str) -> Result<Option<(u32, Vec<Lesezeichen>)>> {
-    let Some((_, doc)) = oeffnen(vault, quelle)? else {
+    let Some(f) = pfad_pruefen(vault, quelle)? else {
         return Ok(None);
     };
-    let gesamt = doc.get_pages().len() as u32;
-    // A PDF without an outline is an error in lopdf; for us it is just no chapters.
-    let marken = doc.get_toc().map_or_else(
-        |_| Vec::new(),
-        |toc| {
-            toc.toc
-                .into_iter()
-                .filter_map(|t| {
-                    let titel = t.title.trim().to_string();
-                    let seite = u32::try_from(t.page).ok()?;
-                    let ebene = u32::try_from(t.level).ok()?;
-                    (!titel.is_empty() && (1..=gesamt).contains(&seite))
-                        .then_some((titel, ebene, seite))
-                })
-                .collect()
-        },
-    );
-    Ok(Some((gesamt, marken)))
+    mit_pdf_worker(move || {
+        let Ok(doc) = lopdf::Document::load(&f.pfad) else {
+            return Ok(None);
+        };
+        let gesamt = doc.get_pages().len() as u32;
+        // A PDF without an outline is an error in lopdf; for us it is just no chapters.
+        let marken = doc.get_toc().map_or_else(
+            |_| Vec::new(),
+            |toc| {
+                toc.toc
+                    .into_iter()
+                    .filter_map(|t| {
+                        let titel = t.title.trim().to_string();
+                        let seite = u32::try_from(t.page).ok()?;
+                        let ebene = u32::try_from(t.level).ok()?;
+                        (!titel.is_empty() && (1..=gesamt).contains(&seite))
+                            .then_some((titel, ebene, seite))
+                    })
+                    .collect()
+            },
+        );
+        Ok(Some((gesamt, marken)))
+    })
 }
 
 /// The header and pages of a PDF's text if it was read as the file is now: `None` if not read
@@ -407,7 +464,7 @@ pub fn bereich_lesen(
         STANDARD_BEREICH_ZEICHEN
     };
 
-    let grenzen = |seiten: u32| -> Result<(u32, bool, u32)> {
+    let grenzen = move |seiten: u32| -> Result<(u32, bool, u32)> {
         if seiten > 0 && von > seiten {
             return Err(Error::Rejected(format!(
                 "Seite {von} liegt hinter dem Ende (das PDF hat nur {seiten} Seiten)."
@@ -432,35 +489,45 @@ pub fn bereich_lesen(
                 .collect();
             (kopf, ziel_bis, bis_begrenzt, fenster_bis, true, seiten)
         } else {
-            let Some((f, doc)) = oeffnen(vault, quelle)? else {
+            let Some(f) = pfad_pruefen(vault, quelle)? else {
                 return Ok(None);
             };
-            let gesamt = doc.get_pages().len() as u32;
-            let (ziel_bis, bis_begrenzt, fenster_bis) = if gesamt == 0 {
-                (0, true, 0)
-            } else {
-                grenzen(gesamt)?
-            };
-            let seiten = if gesamt == 0 {
-                Vec::new()
-            } else {
-                (von..=fenster_bis)
-                    .filter_map(|s| {
-                        let raw = doc.extract_text(&[s]).ok()?;
-                        let text = raw.trim();
-                        (!text.is_empty()).then(|| SeitenText {
-                            seite: s,
-                            text: text.to_string(),
-                        })
-                    })
-                    .collect()
-            };
-            let kopf = Kopf {
-                titel: titel_von(&f.quelle),
-                stempel: stempel(&f.pfad).unwrap_or_default(),
-                seiten: gesamt,
-                quelle: f.quelle,
-                labels: Vec::new(),
+            let Some((kopf, ziel_bis, bis_begrenzt, fenster_bis, seiten)) =
+                mit_pdf_worker(move || {
+                    let Ok(doc) = lopdf::Document::load(&f.pfad) else {
+                        return Ok(None);
+                    };
+                    let gesamt = doc.get_pages().len() as u32;
+                    let (ziel_bis, bis_begrenzt, fenster_bis) = if gesamt == 0 {
+                        (0, true, 0)
+                    } else {
+                        grenzen(gesamt)?
+                    };
+                    let seiten = if gesamt == 0 {
+                        Vec::new()
+                    } else {
+                        (von..=fenster_bis)
+                            .filter_map(|s| {
+                                let raw = doc.extract_text(&[s]).ok()?;
+                                let text = raw.trim();
+                                (!text.is_empty()).then(|| SeitenText {
+                                    seite: s,
+                                    text: text.to_string(),
+                                })
+                            })
+                            .collect()
+                    };
+                    let kopf = Kopf {
+                        titel: titel_von(&f.quelle),
+                        stempel: stempel(&f.pfad).unwrap_or_default(),
+                        seiten: gesamt,
+                        quelle: f.quelle,
+                        labels: Vec::new(),
+                    };
+                    Ok(Some((kopf, ziel_bis, bis_begrenzt, fenster_bis, seiten)))
+                })?
+            else {
+                return Ok(None);
             };
             (kopf, ziel_bis, bis_begrenzt, fenster_bis, false, seiten)
         };

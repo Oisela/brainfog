@@ -297,3 +297,28 @@ fn bereich_lesen_validates_range_enforces_limits_and_escalates() {
     zurueckhalten(&v, "skript.pdf");
     assert!(bereich_lesen(&v, "Optik/Skript.pdf", 1, 2, false).is_err());
 }
+
+#[test]
+fn pdf_worker_catches_panic_as_error() {
+    let err = mit_pdf_worker::<(), _>(|| panic!("kaputter pdf-parser")).unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("PDF konnte nicht verarbeitet werden"));
+    assert!(text.contains("kaputter pdf-parser"));
+}
+
+#[test]
+fn pdf_worker_provides_large_stack_for_deep_parsing() {
+    // 4 MB of stack frames exceeds Windows' 1–2 MB default thread stack but fits easily in 16 MB.
+    fn tief(rest: usize) -> usize {
+        let mut puffer = [0u8; 64 * 1024];
+        puffer[0] = (rest & 0xff) as u8;
+        let wert = std::hint::black_box(puffer[0]) as usize;
+        if rest == 0 {
+            wert
+        } else {
+            wert.wrapping_add(tief(rest - 1))
+        }
+    }
+    let summe = mit_pdf_worker(|| Ok(tief(64))).unwrap();
+    assert!(summe > 0);
+}

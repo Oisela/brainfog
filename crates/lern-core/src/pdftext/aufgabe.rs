@@ -8,7 +8,7 @@
 
 use lopdf::{Document, Encoding, Object, ObjectId};
 
-use super::oeffnen;
+use super::{mit_pdf_worker, pfad_pruefen};
 use crate::buehne::Bereich;
 use crate::error::Result;
 use crate::Vault;
@@ -52,15 +52,20 @@ const WOERTER: &[&str] = &[
 /// PDF cannot be read here, has no text layer, or its heading is not found. Then the tutor
 /// chooses the frame as before.
 pub fn stellen(vault: &Vault, quelle: &str, nr: u32) -> Result<Option<Vec<Stelle>>> {
-    let Some((_, doc)) = oeffnen(vault, quelle)? else {
+    let Some(f) = pfad_pruefen(vault, quelle)? else {
         return Ok(None);
     };
-    let seiten: Vec<Seite> = doc
-        .get_pages()
-        .values()
-        .map(|&id| seite_lesen(&doc, id))
-        .collect();
-    Ok(rahmen(&seiten, nr))
+    mit_pdf_worker(move || {
+        let Ok(doc) = Document::load(&f.pfad) else {
+            return Ok(None);
+        };
+        let seiten: Vec<Seite> = doc
+            .get_pages()
+            .values()
+            .map(|&id| seite_lesen(&doc, id))
+            .collect();
+        Ok(rahmen(&seiten, nr))
+    })
 }
 
 /// The task's heading: its number and whether a word like „Aufgabe“ opens it.

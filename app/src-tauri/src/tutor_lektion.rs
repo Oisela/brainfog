@@ -51,7 +51,10 @@ pub async fn tutor_lektion_gliederung(
     datei: String,
 ) -> Result<Option<LektionGliederung>, String> {
     let vault = aktueller_vault(&state)?;
-    plan::pdf_gliederung(&vault, &datei).map_err(|e| e.to_string())
+    vorbereiten_worker("pdf-gliederung", move || {
+        plan::pdf_gliederung(&vault, &datei).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// „Gliederung erkennen lassen“ (QE2): the last way for a PDF with neither bookmarks nor a
@@ -301,15 +304,22 @@ async fn lektion_vorbereiten(
         aktion: Some("Quelle lesen".into()),
         ..TutorStueck::default()
     });
-    let v = plan::vorbereiten(&vault, &wunsch, Local::now().fixed_offset(), |z| {
-        lauf.gelesen(&vault, z);
-        // A closed window only loses the live line; the answer still carries all of them.
-        let _ = kanal.send(TutorStueck {
-            gelesen: Some(z.to_string()),
-            ..TutorStueck::default()
-        });
+    let vault_w = vault.clone();
+    let wunsch_w = wunsch.clone();
+    let lauf_w = lauf.clone();
+    let kanal_w = kanal.clone();
+    let v = vorbereiten_worker("lektion-vorbereiten", move || {
+        plan::vorbereiten(&vault_w, &wunsch_w, Local::now().fixed_offset(), |z| {
+            lauf_w.gelesen(&vault_w, z);
+            // A closed window only loses the live line; the answer still carries all of them.
+            let _ = kanal_w.send(TutorStueck {
+                gelesen: Some(z.to_string()),
+                ..TutorStueck::default()
+            });
+        })
+        .map_err(|e| e.to_string())
     })
-    .map_err(|e| e.to_string())?;
+    .await?;
     // LZ1, 9: his answer to the question the last round ended with goes into this round's order.
     let auftrag = match &rueckfrage {
         Some(r) => plan::auftrag_mit_antwort(&v.auftrag, &r.frage, &r.antwort),
@@ -464,8 +474,50 @@ fn prozess() -> &'static str {
     P.get_or_init(|| lern_core::Id::new().to_string())
 }
 
+/// Stack size for synchronous preparation/PDF work: Windows worker threads default to 1–2 MB,
+/// which complex PDFs can overflow (#2591).
+const VORBEREITEN_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unbekannter Fehler".to_string()
+    }
+}
+
+/// Runs synchronous preparation/PDF work on a dedicated 16 MB-stack thread with `catch_unwind`
+/// and awaits it via `tokio::sync::oneshot` so neither Tokio workers nor the UI thread block and
+/// panics become a clean `Err` instead of crashing the app (#2591).
+pub(crate) async fn vorbereiten_worker<T, F>(name: &'static str, f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name(name.into())
+        .stack_size(VORBEREITEN_STACK_BYTES)
+        .spawn(move || {
+            let ergebnis = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+                Ok(r) => r,
+                Err(payload) => Err(format!(
+                    "Vorbereitung fehlgeschlagen (interner Fehler: {})",
+                    panic_text(&*payload)
+                )),
+            };
+            let _ = tx.send(ergebnis);
+        })
+        .map_err(|e| format!("Vorbereitungs-Worker konnte nicht gestartet werden: {e}"))?;
+    rx.await
+        .map_err(|_| "Vorbereitungs-Worker unerwartet beendet.".to_string())?
+}
+
 /// The log of one preparation (VH1). Without an ID (an older window) nothing is logged. A line
 /// that cannot be written only costs the list and the way back; the preparation goes on.
+#[derive(Clone)]
 pub(crate) struct Lauf(Option<String>);
 
 impl Lauf {
@@ -2282,5 +2334,34 @@ mod tests {
             "{:?}",
             antwort.warnungen
         );
+    }
+
+    #[tokio::test]
+    async fn vorbereiten_worker_catches_panic_as_err() {
+        let err = vorbereiten_worker::<(), _>("test-panic", || {
+            panic!("unerwarteter vorbereitungs-panic")
+        })
+        .await
+        .unwrap_err();
+        assert!(err.contains("Vorbereitung fehlgeschlagen"), "{err}");
+        assert!(err.contains("unerwarteter vorbereitungs-panic"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn vorbereiten_worker_runs_with_large_stack_without_blocking() {
+        fn tief(rest: usize) -> usize {
+            let mut puffer = [0u8; 64 * 1024];
+            puffer[0] = (rest & 0xff) as u8;
+            let wert = std::hint::black_box(puffer[0]) as usize;
+            if rest == 0 {
+                wert
+            } else {
+                wert.wrapping_add(tief(rest - 1))
+            }
+        }
+        let ergebnis = vorbereiten_worker("test-stack", || Ok(tief(64)))
+            .await
+            .unwrap();
+        assert!(ergebnis > 0);
     }
 }
