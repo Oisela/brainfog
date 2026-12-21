@@ -501,8 +501,6 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         String::new()
     };
     let mut wiederholung_unterdrueckt = false;
-    let mut nachbesserung_genutzt = false;
-    let mut didaktik_fallback: Option<(String, Vec<String>)> = None;
     let didaktik_aktiv = !vorbereiten && optionen.didaktik.is_some();
     while runde < FREI_MAX_RUNDEN {
         // PA3: a skill fetched in the round before brings its tools from this one on.
@@ -512,7 +510,7 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             warmer_praefix = 0;
         }
         bitte.werkzeuge = neue_werkzeuge;
-        bitte.wahl = if nachbesserung_genutzt || runde + 1 == FREI_MAX_RUNDEN {
+        bitte.wahl = if runde + 1 == FREI_MAX_RUNDEN {
             Wahl::Keine
         } else {
             Wahl::Parallel
@@ -521,9 +519,8 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             && werkzeug_runden == 0
             && gesamt.trim().is_empty()
             && !vorher_antwort.trim().is_empty();
-        // Buffering keeps pseudoquestion stripping and one-shot retry atomic before streaming.
-        let puffern = didaktik_aktiv
-            || pruefe_weiter_block
+        // Only buffer repetition checks; active didactics must never block live streaming.
+        let puffern = pruefe_weiter_block
             || (!vorbereiten
                 && vorher_schreibend_ok
                 && lern_core::dialog::ist_substantiell(&gesamt));
@@ -576,76 +573,32 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         };
         let ist_werkzeugrunde = zug.stop == Stop::Werkzeug && !zug.aufrufe.is_empty();
         let mut ausgabe_text: Option<String> = None;
-        let mut didaktik_retry: Option<String> = None;
+        let mut runde_unterdrueckt = false;
         if puffern && !runde_text.trim().is_empty() {
             let basis = if pruefe_weiter_block {
                 vorher_antwort
             } else {
                 gesamt.as_str()
             };
-            if (pruefe_weiter_block
-                || (!vorbereiten
-                    && vorher_schreibend_ok
-                    && lern_core::dialog::ist_substantiell(&gesamt)))
-                && lern_core::dialog::ist_wiederholung_mit_referenz(
-                    basis,
-                    &formel_referenz,
-                    &runde_text,
-                )
-            {
+            if lern_core::dialog::ist_wiederholung_mit_referenz(
+                basis,
+                &formel_referenz,
+                &runde_text,
+            ) {
                 wiederholung_unterdrueckt = true;
-            } else if let Some(didaktik) = optionen.didaktik.filter(|_| didaktik_aktiv) {
-                if ist_werkzeugrunde {
-                    let (sauber, entfernt) = didaktik_policy::entferne_pseudofragen(&runde_text);
-                    if !entfernt.is_empty() {
-                        warnungen.push(format!(
-                            "Didaktik-Guardrail: Pseudofrage entfernt ({})",
-                            entfernt.join(" / ")
-                        ));
-                    }
-                    if !sauber.trim().is_empty() {
-                        ausgabe_text = Some(sauber);
-                    }
-                } else if zug.stop != Stop::Ablehnung && zug.stop != Stop::Laenge {
-                    let bericht = didaktik_policy::pruefe_ausgabe(&runde_text, didaktik);
-                    if bericht.hat_nachbesserung()
-                        && ansage.is_none()
-                        && !nachbesserung_genutzt
-                        && runde + 1 < FREI_MAX_RUNDEN
-                    {
-                        nachbesserung_genutzt = true;
-                        runde += 1;
-                        didaktik_fallback =
-                            Some((bericht.bereinigter_text.clone(), bericht.warnungen()));
-                        didaktik_retry =
-                            Some(bericht.nachbesserung_hinweis().unwrap_or_else(|| {
-                                "Bitte überarbeite deine Antwort kurz nach den Didaktik-Regeln."
-                                    .into()
-                            }));
-                    } else {
-                        didaktik_fallback = None;
-                        warnungen.extend(bericht.warnungen());
-                        if !bericht.bereinigter_text.trim().is_empty() {
-                            ausgabe_text = Some(bericht.bereinigter_text);
-                        }
-                    }
-                } else {
-                    didaktik_fallback = None;
-                    ausgabe_text = Some(runde_text.clone());
-                }
+                runde_unterdrueckt = true;
             } else {
                 ausgabe_text = Some(runde_text.clone());
             }
-        } else if didaktik_aktiv
+        }
+        if !runde_unterdrueckt
             && !ist_werkzeugrunde
             && zug.stop != Stop::Ablehnung
             && zug.stop != Stop::Laenge
+            && !zug.text.trim().is_empty()
         {
-            if let Some((fb_text, fb_warn)) = didaktik_fallback.take() {
-                warnungen.extend(fb_warn);
-                if !fb_text.trim().is_empty() {
-                    ausgabe_text = Some(fb_text);
-                }
+            if let Some(didaktik) = optionen.didaktik.filter(|_| didaktik_aktiv) {
+                warnungen.extend(didaktik_policy::pruefe_ausgabe(&zug.text, didaktik).warnungen());
             }
         }
         kosten_usd += k;
@@ -665,14 +618,6 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
         // A round that names no model does not wipe out what an earlier one reported.
         modell = crate::gemeldet(&zug.modell).or(modell);
         letzter_stop = Some(zug.stop.clone());
-        if let Some(hinweis) = didaktik_retry {
-            bitte.nachrichten.push(Nachricht::modell(&runde_text));
-            bitte.nachrichten.push(Nachricht::nutzer(hinweis));
-            continue;
-        }
-        if zug.stop == Stop::Ablehnung {
-            didaktik_fallback = None;
-        }
         if let Some(a) = ausgabe_text {
             let d = if gesamt.is_empty() {
                 a

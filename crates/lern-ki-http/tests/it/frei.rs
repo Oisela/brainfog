@@ -1616,18 +1616,21 @@ async fn frei_zug_mit_optionen_forwards_effort_guardrails_and_zusatz_werkzeug() 
 }
 
 #[tokio::test]
-async fn frei_zug_mit_optionen_appends_didaktik_regie_and_retries_once_on_guardrail_violation() {
-    use lern_core::dialog::{Stop, Wahl, Zug};
+async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_silently() {
+    use lern_core::dialog::{Stop, Zug};
     use lern_core::didaktik_policy::{DidaktikState, LernProfil, ZugEreignis, REGIE_KOPF};
     use lern_ki_http::{frei_zug_mit_optionen, Anbieter, FreiOptionen, HttpFehler};
     use std::future::Future;
+    use std::sync::{Arc, Mutex};
 
-    struct Spion {
+    struct ChunkSpion {
         aufrufe: Mutex<Vec<Bitte>>,
-        antworten: Mutex<Vec<Zug>>,
+        chunks: Mutex<Vec<Vec<String>>>,
+        live_gesehen: Arc<Mutex<Vec<usize>>>,
+        empfangen: Arc<Mutex<Vec<String>>>,
     }
 
-    impl Anbieter for Spion {
+    impl Anbieter for ChunkSpion {
         fn modell_name(&self) -> &str {
             "test-didaktik"
         }
@@ -1643,9 +1646,27 @@ async fn frei_zug_mit_optionen_appends_didaktik_regie_and_retries_once_on_guardr
             text: &mut (dyn FnMut(&str) + Send),
         ) -> impl Future<Output = Result<Zug, HttpFehler>> + Send {
             self.aufrufe.lock().unwrap().push(bitte.clone());
-            let z = self.antworten.lock().unwrap().remove(0);
-            text(&z.text);
-            async move { Ok(z) }
+            let teile = self.chunks.lock().unwrap().remove(0);
+            let mut voll = String::new();
+            for teil in &teile {
+                text(teil);
+                voll.push_str(teil);
+                // Record how many chunks reached the caller callback while streaming is in flight.
+                self.live_gesehen
+                    .lock()
+                    .unwrap()
+                    .push(self.empfangen.lock().unwrap().len());
+            }
+            async move {
+                Ok(Zug {
+                    modell: "test-didaktik".into(),
+                    text: voll,
+                    aufrufe: Vec::new(),
+                    stop: Stop::Ende,
+                    verbrauch: verbrauch(),
+                    roh: None,
+                })
+            }
         }
     }
 
@@ -1655,35 +1676,21 @@ async fn frei_zug_mit_optionen_appends_didaktik_regie_and_retries_once_on_guardr
     let mut state = DidaktikState::neu("Impuls", &LernProfil::default());
     state.schritt(&ZugEreignis::default()); // Phase 1, Locked, H2
 
-    let zu_lang = format!(
-        "{} Alles klar? Was passiert bei stärkerem Schub?",
-        vec!["Impuls"; 130].join(" ")
-    );
-    let kurz =
-        "Ein schwerer Wagen auf Eis wird bei stärkerem Schub schneller. Welche Größe bremst ihn?"
-            .to_string();
-    let spion = Spion {
+    // Intentionally violates >120 words, locked formula gate, and pseudo-question rules.
+    let teil1 = format!("{} ", vec!["Impuls"; 70].join(" "));
+    let teil2 = format!("{} ", vec!["Kraft"; 60].join(" "));
+    let teil3 = "Hier gilt $$F = m a$$. Alles klar? Was passiert bei stärkerem Schub?".to_string();
+    let erwartet = format!("{teil1}{teil2}{teil3}");
+
+    let empfangen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let live_gesehen = Arc::new(Mutex::new(Vec::<usize>::new()));
+    let spion = ChunkSpion {
         aufrufe: Mutex::new(Vec::new()),
-        antworten: Mutex::new(vec![
-            Zug {
-                modell: "test-didaktik".into(),
-                text: zu_lang,
-                aufrufe: Vec::new(),
-                stop: Stop::Ende,
-                verbrauch: verbrauch(),
-                roh: None,
-            },
-            Zug {
-                modell: "test-didaktik".into(),
-                text: kurz.clone(),
-                aufrufe: Vec::new(),
-                stop: Stop::Ende,
-                verbrauch: verbrauch(),
-                roh: None,
-            },
-        ]),
+        chunks: Mutex::new(vec![vec![teil1.clone(), teil2.clone(), teil3.clone()]]),
+        live_gesehen: Arc::clone(&live_gesehen),
+        empfangen: Arc::clone(&empfangen),
     };
-    let mut gestreamt = String::new();
+    let empfangen_cb = Arc::clone(&empfangen);
     let r = frei_zug_mit_optionen(
         &spion,
         &v,
@@ -1697,34 +1704,45 @@ async fn frei_zug_mit_optionen_appends_didaktik_regie_and_retries_once_on_guardr
             didaktik: Some(&state),
             ..FreiOptionen::default()
         },
-        &mut |t| gestreamt.push_str(t),
+        &mut move |t| empfangen_cb.lock().unwrap().push(t.to_string()),
     )
     .await
     .unwrap();
 
-    assert_eq!(r.text, kurz);
-    assert_eq!(gestreamt, kurz);
+    // Every chunk arrived live during the stream, not buffered until completion.
+    assert_eq!(*live_gesehen.lock().unwrap(), vec![1, 2, 3]);
+    assert_eq!(*empfangen.lock().unwrap(), vec![teil1, teil2, teil3]);
+    assert_eq!(r.text, erwartet);
+    // Exactly 1 model request — no silent 2nd round on guardrail findings.
     {
         let aufrufe = spion.aufrufe.lock().unwrap();
-        assert_eq!(aufrufe.len(), 2);
+        assert_eq!(aufrufe.len(), 1);
         assert_eq!(aufrufe[0].system.matches(REGIE_KOPF).count(), 1);
         assert!(aufrufe[0].system.ends_with(&state.system_regie()));
-        assert_eq!(aufrufe[1].wahl, Wahl::Keine);
     }
+    // Lightweight post-stream guardrail telemetry warnings are still recorded.
+    assert!(r
+        .warnungen
+        .iter()
+        .any(|w| w.contains("Formel trotz gesperrtem Gate")));
+    assert!(r
+        .warnungen
+        .iter()
+        .any(|w| w.contains("Pseudofrage entfernt")));
 
     // Pre-existing `# Didaktik-Regie` in `system_zusatz` is never duplicated.
     let doppelt = format!("\n\n{}", state.system_regie());
-    let spion_dup = Spion {
+    let empfangen_dup = Arc::new(Mutex::new(Vec::<String>::new()));
+    let spion_dup = ChunkSpion {
         aufrufe: Mutex::new(Vec::new()),
-        antworten: Mutex::new(vec![Zug {
-            modell: "test-didaktik".into(),
-            text: "Alles klar? Welche Größe bleibt ohne Reibung konstant?".into(),
-            aufrufe: Vec::new(),
-            stop: Stop::Ende,
-            verbrauch: verbrauch(),
-            roh: None,
-        }]),
+        chunks: Mutex::new(vec![vec![
+            "Alles klar? ".into(),
+            "Welche Größe bleibt ohne Reibung konstant?".into(),
+        ]]),
+        live_gesehen: Arc::new(Mutex::new(Vec::new())),
+        empfangen: Arc::clone(&empfangen_dup),
     };
+    let empfangen_dup_cb = Arc::clone(&empfangen_dup);
     let r_dup = frei_zug_mit_optionen(
         &spion_dup,
         &v,
@@ -1739,15 +1757,20 @@ async fn frei_zug_mit_optionen_appends_didaktik_regie_and_retries_once_on_guardr
             didaktik: Some(&state),
             ..FreiOptionen::default()
         },
-        &mut |_| {},
+        &mut move |t| empfangen_dup_cb.lock().unwrap().push(t.to_string()),
     )
     .await
     .unwrap();
-    assert_eq!(r_dup.text, "Welche Größe bleibt ohne Reibung konstant?");
+    assert_eq!(
+        r_dup.text,
+        "Alles klar? Welche Größe bleibt ohne Reibung konstant?"
+    );
+    assert_eq!(empfangen_dup.lock().unwrap().len(), 2);
     assert!(r_dup
         .warnungen
         .iter()
         .any(|w| w.contains("Pseudofrage entfernt")));
+    assert_eq!(spion_dup.aufrufe.lock().unwrap().len(), 1);
     assert_eq!(
         spion_dup.aufrufe.lock().unwrap()[0]
             .system
@@ -1755,93 +1778,4 @@ async fn frei_zug_mit_optionen_appends_didaktik_regie_and_retries_once_on_guardr
             .count(),
         1
     );
-
-    // Empty retry falls back to cleaned first draft instead of losing the turn.
-    let spion_fb = Spion {
-        aufrufe: Mutex::new(Vec::new()),
-        antworten: Mutex::new(vec![
-            Zug {
-                modell: "test-didaktik".into(),
-                text: "Hier gilt $$F = m a$$. Welche Rolle spielt die Masse?".into(),
-                aufrufe: Vec::new(),
-                stop: Stop::Ende,
-                verbrauch: verbrauch(),
-                roh: None,
-            },
-            Zug {
-                modell: "test-didaktik".into(),
-                text: String::new(),
-                aufrufe: Vec::new(),
-                stop: Stop::Ende,
-                verbrauch: verbrauch(),
-                roh: None,
-            },
-        ]),
-    };
-    let r_fb = frei_zug_mit_optionen(
-        &spion_fb,
-        &v,
-        &mut k,
-        &wahl,
-        "",
-        &[],
-        "Weiter.",
-        &[],
-        FreiOptionen {
-            didaktik: Some(&state),
-            ..FreiOptionen::default()
-        },
-        &mut |_| {},
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        r_fb.text,
-        "Hier gilt $$F = m a$$. Welche Rolle spielt die Masse?"
-    );
-    assert!(r_fb
-        .warnungen
-        .iter()
-        .any(|w| w.contains("Formel trotz gesperrtem Gate")));
-
-    // Action requests (RM1 `Aktion::Kurz`) skip corrective retries while still stripping
-    // pseudo-questions and reporting guardrail warnings.
-    let spion_aktion = Spion {
-        aufrufe: Mutex::new(Vec::new()),
-        antworten: Mutex::new(vec![Zug {
-            modell: "test-didaktik".into(),
-            text: "Skriptum ist offen. Alles klar?".into(),
-            aufrufe: Vec::new(),
-            stop: Stop::Ende,
-            verbrauch: verbrauch(),
-            roh: None,
-        }]),
-    };
-    let r_aktion = frei_zug_mit_optionen(
-        &spion_aktion,
-        &v,
-        &mut k,
-        &wahl,
-        "",
-        &[],
-        "Öffne das Skriptum",
-        &[],
-        FreiOptionen {
-            didaktik: Some(&state),
-            ..FreiOptionen::default()
-        },
-        &mut |_| {},
-    )
-    .await
-    .unwrap();
-    assert_eq!(r_aktion.text, "Skriptum ist offen.");
-    assert_eq!(spion_aktion.aufrufe.lock().unwrap().len(), 1);
-    assert!(r_aktion
-        .warnungen
-        .iter()
-        .any(|w| w.contains("Pseudofrage entfernt")));
-    assert!(r_aktion
-        .warnungen
-        .iter()
-        .any(|w| w.contains("Konstruktive Rückfrage fehlt")));
 }
