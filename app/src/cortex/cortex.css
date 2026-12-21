@@ -192,3 +192,111 @@ button.cortex-stufe {
   width: 100%;
   box-sizing: border-box;
 }
+
+/* Grouped whiteboard and topic tile overview per Cortex (#2643). */
+.cortex-kachel-uebersicht {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+.cortex-kachel-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+.cortex-kachel-titelzeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+  min-width: 0;
+}
+.cortex-kachel-titelzeile h3 {
+  margin: 0;
+  font-size: var(--t-m);
+  font-weight: 600;
+}
+.cortex-kachel-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  flex: 0 1 20em;
+  min-width: 0;
+}
+.cortex-kachel-filter input[type="search"] {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+.cortex-kachel-leerzeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.cortex-kachel-gruppen {
+  display: grid;
+  gap: var(--s4);
+  min-width: 0;
+}
+.cortex-kachel-gruppe {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+.cortex-kachel-gruppe-kopf {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: var(--s1);
+  min-width: 0;
+}
+.cortex-kachel-gruppe-kopf h4 {
+  margin: 0;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cortex-kachel-netz {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14em, 1fr));
+  gap: var(--s2);
+  min-width: 0;
+}
+button.cortex-kachel {
+  display: grid;
+  gap: var(--s1);
+  align-content: start;
+  justify-items: start;
+  text-align: left;
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  color: var(--ink);
+  min-width: 0;
+}
+button.cortex-kachel:hover {
+  background: var(--faint);
+  border-color: var(--rule-stark);
+}
+.cortex-kachel-art {
+  font-size: var(--t-xs);
+}
+.cortex-kachel-titel {
+  font-size: var(--t-s);
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cortex-kachel-meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+

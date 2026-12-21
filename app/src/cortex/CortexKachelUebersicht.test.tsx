@@ -1,0 +1,267 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
+import type { Whiteboard } from "../../../typen/Whiteboard";
+import {
+  CortexKachelUebersicht,
+  eintraegeAusBloecken,
+  filtereKacheln,
+  gruppiereKacheln,
+  letzterStand,
+  type CortexKachelEintrag,
+} from "./CortexKachelUebersicht";
+import { FachThemen } from "./FachThemen";
+import type { ThemenBlock } from "./fachApi";
+
+async function zeige(el: React.ReactElement) {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const wurzel = document.createElement("div");
+  document.body.appendChild(wurzel);
+  const root = createRoot(wurzel);
+  await act(async () => root.render(el));
+  return {
+    wurzel,
+    weg: async () => {
+      await act(async () => root.unmount());
+      wurzel.remove();
+    },
+  };
+}
+
+async function tippe(feld: HTMLInputElement, text: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, text);
+    feld.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const BEISPIEL_EINTRAEGE: CortexKachelEintrag[] = [
+  {
+    id: "wb-1",
+    titel: "Brechung an Linsen",
+    art: "whiteboard",
+    gruppe: "Geometrische Optik",
+    hinweis: "optik/linsen",
+    zuletzt: "2026-12-10T14:30:00Z",
+  },
+  {
+    id: "th-1",
+    titel: "Linsengleichung",
+    art: "thema",
+    gruppe: "Geometrische Optik",
+    hinweis: "sitzt (allein)",
+  },
+  {
+    id: "wb-2",
+    titel: "Blatt 3 – Interferenz",
+    art: "whiteboard",
+    gruppe: "Übungsblätter",
+    hinweis: "optik/blaetter",
+    zuletzt: "2026-12-18T09:15:00Z",
+  },
+  {
+    id: "wb-3",
+    titel: "Spickzettel Skizze",
+    art: "whiteboard",
+    gruppe: "   ",
+    zuletzt: "2026-12-05T08:00:00Z",
+  },
+];
+
+describe("CortexKachelUebersicht pure helpers", () => {
+  it("groups entries in insertion order and uses fallback for blank groups", () => {
+    const gruppen = gruppiereKacheln(BEISPIEL_EINTRAEGE);
+    expect(gruppen.map((g) => g.name)).toEqual(["Geometrische Optik", "Übungsblätter", "Ohne Gruppe"]);
+    expect(gruppen[0].eintraege.map((e) => e.id)).toEqual(["wb-1", "th-1"]);
+    expect(gruppen[1].eintraege.map((e) => e.id)).toEqual(["wb-2"]);
+    expect(gruppen[2].eintraege.map((e) => e.id)).toEqual(["wb-3"]);
+  });
+
+  it("filters case-insensitively by title and by group name (including fallback group)", () => {
+    expect(filtereKacheln(BEISPIEL_EINTRAEGE, "  ")).toHaveLength(4);
+    expect(filtereKacheln(BEISPIEL_EINTRAEGE, "interferenz").map((e) => e.id)).toEqual(["wb-2"]);
+    expect(filtereKacheln(BEISPIEL_EINTRAEGE, "GEOMETRISCHE").map((e) => e.id)).toEqual(["wb-1", "th-1"]);
+    expect(filtereKacheln(BEISPIEL_EINTRAEGE, "ohne gruppe").map((e) => e.id)).toEqual(["wb-3"]);
+    expect(filtereKacheln(BEISPIEL_EINTRAEGE, "ungrouped", "Ungrouped").map((e) => e.id)).toEqual(["wb-3"]);
+    expect(filtereKacheln(BEISPIEL_EINTRAEGE, "nicht-vorhanden")).toEqual([]);
+  });
+
+  it("determines the newest formatted date across entries", () => {
+    expect(letzterStand(BEISPIEL_EINTRAEGE)).toBe("18. 12. 2026");
+    expect(letzterStand([{ id: "th-1", titel: "A", art: "thema", gruppe: "G" }])).toBeNull();
+  });
+
+  it("builds read-only entries from ThemenBlock and Whiteboard arrays without duplicates", () => {
+    const bloecke: ThemenBlock[] = [
+      {
+        id: "t-1",
+        titel: "Brewster-Winkel",
+        kapitel: 1,
+        kapitel_titel: "Polarisation",
+        nr: "1.1",
+        stand: "mit_hilfe",
+        kaestchen: "mit_hilfe",
+        aufgaben: [],
+        skript: [],
+        whiteboards: [{ id: "wb-a", titel: "Polarisation Skizze", ordner: "optik/pol" }],
+        karten: 2,
+      },
+    ];
+    const whiteboards: Whiteboard[] = [
+      { id: "wb-a", titel: "Polarisation Skizze", cortex: "Optik", zuletzt: "2026-12-19T12:00:00Z" },
+      { id: "wb-b", titel: "Übungsblatt 4", cortex: "Optik", zuletzt: "2026-12-20T16:00:00Z" },
+    ];
+
+    const eintraege = eintraegeAusBloecken(bloecke, whiteboards);
+    expect(eintraege).toEqual([
+      {
+        id: "t-1",
+        titel: "Brewster-Winkel",
+        art: "thema",
+        gruppe: "1 · Polarisation",
+        hinweis: "mit Hilfe",
+      },
+      {
+        id: "wb-a",
+        titel: "Polarisation Skizze",
+        art: "whiteboard",
+        gruppe: "1 · Polarisation",
+        hinweis: "optik/pol",
+        zuletzt: "2026-12-19T12:00:00Z",
+      },
+      {
+        id: "wb-b",
+        titel: "Übungsblatt 4",
+        art: "whiteboard",
+        gruppe: "Weitere Whiteboards",
+        zuletzt: "2026-12-20T16:00:00Z",
+      },
+    ]);
+  });
+});
+
+describe("CortexKachelUebersicht component", () => {
+  it("renders grouped tiles with status summary and calls onAuswahl on click", async () => {
+    const onAuswahl = vi.fn();
+    const { wurzel, weg } = await zeige(
+      <CortexKachelUebersicht cortexTitel="Optik" eintraege={BEISPIEL_EINTRAEGE} onAuswahl={onAuswahl} />,
+    );
+
+    const gruppen = [...wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')];
+    expect(gruppen).toHaveLength(3);
+    expect(gruppen[0].getAttribute("aria-label")).toBe("Geometrische Optik");
+    expect(gruppen[1].getAttribute("aria-label")).toBe("Übungsblätter");
+    expect(gruppen[2].getAttribute("aria-label")).toBe("Ohne Gruppe");
+
+    const status = wurzel.querySelector('[data-testid="cortex-kachel-status"]')!.textContent ?? "";
+    expect(status).toContain("4 Kacheln");
+    expect(status).toContain("Letzter Stand: 18. 12. 2026");
+
+    // Every button exposes both aria-label and non-empty title tooltip.
+    for (const btn of wurzel.querySelectorAll("button")) {
+      expect(btn.getAttribute("aria-label")?.trim()).toBeTruthy();
+      expect(btn.getAttribute("title")?.trim()).toBeTruthy();
+    }
+
+    const kachel = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-wb-2"]')!;
+    await act(async () => kachel.click());
+    expect(onAuswahl).toHaveBeenCalledTimes(1);
+    expect(onAuswahl).toHaveBeenCalledWith(BEISPIEL_EINTRAEGE[2]);
+
+    await weg();
+  });
+
+  it("filters live by title and group (case-insensitive) and shows empty filter state with reset", async () => {
+    const onAuswahl = vi.fn();
+    const { wurzel, weg } = await zeige(
+      <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={onAuswahl} />,
+    );
+
+    const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-kachel-filter"]')!;
+    await tippe(feld, "ÜBUNGSBLÄTTER");
+    expect(wurzel.querySelectorAll('[data-testid^="cortex-kachel-wb-"], [data-testid^="cortex-kachel-th-"]')).toHaveLength(1);
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-status"]')!.textContent).toContain("1 von 4 Kacheln");
+
+    await tippe(feld, "linsengleichung");
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-2"]')).toBeNull();
+
+    await tippe(feld, "ohne gruppe");
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-3"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).toBeNull();
+
+    await tippe(feld, "unbekanntes-thema");
+    const leer = wurzel.querySelector('[data-testid="cortex-kachel-keine-treffer"]')!;
+    expect(leer.textContent).toContain("Keine Treffer");
+
+    // Reset button restores all tiles and carries tooltip attributes.
+    const reset = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-filter-reset"]')!;
+    expect(reset.getAttribute("title")?.trim()).toBeTruthy();
+    expect(reset.getAttribute("aria-label")?.trim()).toBeTruthy();
+    await act(async () => reset.click());
+    expect(feld.value).toBe("");
+    expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(3);
+
+    await weg();
+  });
+
+  it("shows calm empty state when the cortex has no entries yet", async () => {
+    const { wurzel, weg } = await zeige(<CortexKachelUebersicht eintraege={[]} onAuswahl={() => {}} />);
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-leer"]')!.textContent).toContain("Noch keine Whiteboards");
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-filter"]')).toBeNull();
+    await weg();
+  });
+
+  it("integrates into FachThemen only when onWhiteboard is provided (no dead buttons)", async () => {
+    const onWhiteboard = vi.fn();
+    const bloecke: ThemenBlock[] = [
+      {
+        id: "t-optik",
+        titel: "Linsen",
+        kapitel: 1,
+        kapitel_titel: "Geometrische Optik",
+        nr: "1.1",
+        stand: "offen",
+        kaestchen: "diese_woche",
+        aufgaben: [],
+        skript: [],
+        whiteboards: [{ id: "wb-linsen", titel: "Strahlengang", ordner: "optik" }],
+        karten: 0,
+      },
+    ];
+
+    const ohneCallback = await zeige(
+      <FachThemen
+        bloecke={bloecke}
+        onLernpfad={() => {}}
+        onAufgabe={() => {}}
+        onBlatt={() => {}}
+        onLesen={() => {}}
+        onKarten={() => {}}
+      />,
+    );
+    expect(ohneCallback.wurzel.querySelector('[data-testid="cortex-kachel-uebersicht"]')).toBeNull();
+    expect(ohneCallback.wurzel.querySelector('[data-testid="cortex-kachel-wb-linsen"]')).toBeNull();
+    await ohneCallback.weg();
+
+    const mitCallback = await zeige(
+      <FachThemen
+        bloecke={bloecke}
+        onLernpfad={() => {}}
+        onAufgabe={() => {}}
+        onBlatt={() => {}}
+        onLesen={() => {}}
+        onKarten={() => {}}
+        onWhiteboard={onWhiteboard}
+      />,
+    );
+
+    const kachel = mitCallback.wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-wb-linsen"]')!;
+    expect(kachel).not.toBeNull();
+    await act(async () => kachel.click());
+    expect(onWhiteboard).toHaveBeenCalledWith("wb-linsen", "Strahlengang");
+
+    await mitCallback.weg();
+  });
+});
