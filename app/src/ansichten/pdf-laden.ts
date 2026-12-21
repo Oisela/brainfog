@@ -468,6 +468,14 @@ function speichereSeiteImCache(
         break;
       }
     }
+    if (opfer === undefined) {
+      for (const k of cache.keys()) {
+        if (k !== schluessel) {
+          opfer = k;
+          break;
+        }
+      }
+    }
     if (opfer === undefined) break;
     const weg = cache.get(opfer);
     if (weg) {

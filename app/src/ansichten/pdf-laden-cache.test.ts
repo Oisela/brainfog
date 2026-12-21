@@ -428,6 +428,53 @@ describe("LRU-Seiten-Canvas-Cap & Render-Cancel-Race-Safety (#2638)", () => {
     }
   });
 
+  it("still enforces MAX_SEITEN_CACHE and frees oldest canvases when repeatedly zooming a protected page", async () => {
+    const drawImage = vi.fn();
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ drawImage })) as unknown as typeof origGetContext;
+    const offscreenCanvases: HTMLCanvasElement[] = [];
+    mockState.setCustomRender(({ canvas }) => {
+      offscreenCanvases.push(canvas);
+      return { promise: Promise.resolve(), cancel: vi.fn() };
+    });
+
+    try {
+      const d = await ladePdf(new ArrayBuffer(8));
+      d.schuetzeSeiten!([1]);
+      const extra = 5;
+      const total = MAX_SEITEN_CACHE + extra;
+      for (let i = 0; i < total; i++) {
+        await d.vorrendern!(1, 400 + i * 25);
+      }
+      expect(offscreenCanvases).toHaveLength(total);
+
+      // Oldest 5 zoom levels of protected page 1 were evicted and freed to 0x0.
+      for (let i = 0; i < extra; i++) {
+        expect(offscreenCanvases[i].width).toBe(0);
+        expect(offscreenCanvases[i].height).toBe(0);
+      }
+      // Newest MAX_SEITEN_CACHE zoom levels stay allocated in the cache.
+      for (let i = extra; i < total; i++) {
+        expect(offscreenCanvases[i].width).toBeGreaterThan(0);
+        expect(offscreenCanvases[i].height).toBeGreaterThan(0);
+      }
+
+      const callsBefore = mockState.created[0].renderCalls.length;
+      const viewCanvas = document.createElement("canvas");
+      // Newest kept zoom level hits cache without calling page.render().
+      await d.zeichne(1, viewCanvas, 400 + extra * 25);
+      expect(mockState.created[0].renderCalls.length).toBe(callsBefore);
+      expect(drawImage).toHaveBeenCalledTimes(1);
+
+      // Evicted zoom level misses cache and re-renders.
+      await d.zeichne(1, viewCanvas, 400);
+      expect(mockState.created[0].renderCalls.length).toBe(callsBefore + 1);
+      d.schliesse();
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+    }
+  });
+
   it("cancels superseded renders during rapid page switching without race overwrites or error toasts", async () => {
     const cancelledPages: number[] = [];
     const resolvers = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
