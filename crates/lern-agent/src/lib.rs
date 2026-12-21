@@ -685,6 +685,141 @@ where
     .await
 }
 
+struct TurnLog<'a> {
+    vault: &'a Vault,
+    sitzung: Id,
+    nachricht: Id,
+    modell: &'a str,
+    schritte: Vec<Verbrauch>,
+    geschrieben: bool,
+}
+
+impl TurnLog<'_> {
+    fn schreibe(&mut self, warnungen: &mut Vec<String>) {
+        if self.geschrieben {
+            return;
+        }
+        self.geschrieben = true;
+        let turn = json!({
+            "turn": Id::new().to_string(),
+            "nachricht": self.nachricht.to_string(),
+            "modell": self.modell,
+            "schritte": &self.schritte,
+        });
+        // The calls are paid and logged in `ausgaben/`; a lost usage line must not cost the answer.
+        if let Err(e) = schreibe(self.vault, self.sitzung, "agent_turn", turn) {
+            warnungen.push(format!("Verbrauch des Zugs nicht geschrieben: {e}"));
+        }
+    }
+}
+
+impl Drop for TurnLog<'_> {
+    fn drop(&mut self) {
+        if !self.geschrieben && !self.schritte.is_empty() {
+            let mut ignoriert = Vec::new();
+            self.schreibe(&mut ignoriert);
+        }
+    }
+}
+
+fn letzte_modellantwort(nachrichten: &[Nachricht]) -> String {
+    nachrichten
+        .iter()
+        .rev()
+        .find(|n| n.rolle == Rolle::Modell)
+        .map(|n| {
+            n.teile
+                .iter()
+                .filter_map(|t| match t {
+                    Teil::Text(s) => Some(s.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+/// Checks buffered text for repetition, runs the didactics policy on the model's answer, and
+/// updates `antwort` in place. Returns buffered text to emit to the caller, if any.
+#[allow(clippy::too_many_arguments)]
+fn bereinige_antwort(
+    antwort: &mut Nachricht,
+    roh_text: &str,
+    runde_text: &str,
+    wiederholung_basis: Option<&str>,
+    formel_referenz: &str,
+    didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
+    ist_werkzeugrunde: bool,
+    warnungen: &mut Vec<String>,
+) -> Option<String> {
+    let mut unterdrueckt = false;
+    let mut ausgabe_text = None;
+    if let Some(basis) = wiederholung_basis.filter(|_| !runde_text.trim().is_empty()) {
+        if lern_core::dialog::ist_wiederholung_mit_referenz(basis, formel_referenz, runde_text) {
+            unterdrueckt = true;
+        } else {
+            ausgabe_text = Some(runde_text.to_string());
+        }
+    }
+    if unterdrueckt {
+        antwort.teile.retain(|t| !matches!(t, Teil::Text(_)));
+        if antwort.teile.is_empty() {
+            antwort.roh = None;
+        }
+        return None;
+    }
+    if !roh_text.trim().is_empty() {
+        if let Some(policy) = didaktik {
+            let bericht = lern_core::didaktik_policy::pruefe_ausgabe(roh_text, policy);
+            warnungen.extend(bericht.warnungen());
+            if bericht.bereinigter_text != roh_text {
+                antwort.teile.retain(|t| !matches!(t, Teil::Text(_)));
+                if !bericht.bereinigter_text.trim().is_empty() {
+                    antwort
+                        .teile
+                        .insert(0, Teil::Text(bericht.bereinigter_text));
+                }
+                // Keep provider raw blocks on tool rounds so thinking signatures stay valid.
+                if !ist_werkzeugrunde {
+                    antwort.roh = None;
+                }
+            }
+        }
+    }
+    ausgabe_text
+}
+
+/// Records formula references from successful board writes and returns whether all calls in the
+/// round were successful non-read tools.
+fn aktualisiere_schreib_stand(
+    aufrufe: &[WerkzeugAufruf],
+    teile: &[Teil],
+    formel_referenz: &mut String,
+) -> bool {
+    for (t, a) in teile.iter().zip(aufrufe) {
+        if matches!(t, Teil::Ergebnis { fehler: false, .. })
+            && lern_core::dialog::ist_brett_schreibwerkzeug(&a.name)
+        {
+            let r = lern_core::dialog::json_formel_referenz(&a.eingabe);
+            if !r.is_empty() {
+                if !formel_referenz.is_empty() {
+                    formel_referenz.push('\0');
+                }
+                formel_referenz.push_str(&r);
+            }
+        }
+    }
+    !aufrufe.is_empty()
+        && teile
+            .iter()
+            .all(|t| matches!(t, Teil::Ergebnis { fehler: false, .. }))
+        && aufrufe.iter().all(|a| {
+            lern_core::skills::werkzeug(&a.name)
+                .is_some_and(|w| w.klasse != lern_core::skills::Klasse::Lesen)
+        })
+}
+
 /// Like [`zug_mit_denker`], passing explicit [`ZugKontext`] (Top-3 routing stand/context, seed,
 /// and active ACE rules) into [`assembler::baue_system`].
 #[allow(clippy::too_many_arguments)]
@@ -742,21 +877,7 @@ where
     let nachricht = schreibe_nachricht(vault, sitzung, &eingabe)?;
     let weiter_block = lern_core::dialog::ist_weiter_block_auftrag(nutzer_text);
     let vorher_antwort = if weiter_block {
-        s.nachrichten
-            .iter()
-            .rev()
-            .find(|n| n.rolle == Rolle::Modell)
-            .map(|n| {
-                n.teile
-                    .iter()
-                    .filter_map(|t| match t {
-                        Teil::Text(s) => Some(s.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default()
+        letzte_modellantwort(&s.nachrichten)
     } else {
         String::new()
     };
@@ -772,48 +893,10 @@ where
         eingabe.teile.push(Teil::Text(a));
     }
     s.nachrichten.push(eingabe);
-    let nachrichten = ordne(s.nachrichten);
-
-    struct TurnLog<'a> {
-        vault: &'a Vault,
-        sitzung: Id,
-        nachricht: Id,
-        modell: &'a str,
-        schritte: Vec<Verbrauch>,
-        geschrieben: bool,
-    }
-
-    impl TurnLog<'_> {
-        fn schreibe(&mut self, warnungen: &mut Vec<String>) {
-            if self.geschrieben {
-                return;
-            }
-            self.geschrieben = true;
-            let turn = json!({
-                "turn": Id::new().to_string(),
-                "nachricht": self.nachricht.to_string(),
-                "modell": self.modell,
-                "schritte": &self.schritte,
-            });
-            // The calls are paid and logged in `ausgaben/`; a lost usage line must not cost the answer.
-            if let Err(e) = schreibe(self.vault, self.sitzung, "agent_turn", turn) {
-                warnungen.push(format!("Verbrauch des Zugs nicht geschrieben: {e}"));
-            }
-        }
-    }
-
-    impl Drop for TurnLog<'_> {
-        fn drop(&mut self) {
-            if !self.geschrieben && !self.schritte.is_empty() {
-                let mut ignoriert = Vec::new();
-                self.schreibe(&mut ignoriert);
-            }
-        }
-    }
 
     let mut bitte = Bitte {
         system: system_stabil,
-        nachrichten,
+        nachrichten: ordne(s.nachrichten),
         werkzeuge,
         wahl: Wahl::Auto,
     };
@@ -830,6 +913,7 @@ where
     let mut kosten_usd = 0.0;
     let mut ergebnis = Ok(Stop::Ende);
     let mut vorher_schreibend_ok = false;
+
     for runde in 0..MAX_RUNDEN {
         if runde + 1 == MAX_RUNDEN {
             bitte.wahl = Wahl::Keine;
@@ -873,62 +957,34 @@ where
                 break;
             }
         };
-        let mut unterdrueckt = false;
         let stop = z.stop.clone();
         let aufrufe = z.aufrufe.clone();
         let ist_werkzeugrunde = stop == Stop::Werkzeug && !aufrufe.is_empty();
-        let mut ausgabe_text: Option<String> = None;
-        if puffern && !runde_text.trim().is_empty() {
-            let basis = if pruefe_weiter_block {
-                vorher_antwort.as_str()
-            } else {
-                gesamt.as_str()
-            };
-            if lern_core::dialog::ist_wiederholung_mit_referenz(
-                basis,
-                &formel_referenz,
-                &runde_text,
-            ) {
-                unterdrueckt = true;
-            } else {
-                ausgabe_text = Some(runde_text.clone());
-            }
-        }
-        let mut ersetze_text_im_log: Option<String> = None;
-        if !unterdrueckt && !z.text.trim().is_empty() {
-            if let Some(didaktik) = kontext.didaktik {
-                let bericht = lern_core::didaktik_policy::pruefe_ausgabe(&z.text, didaktik);
-                warnungen.extend(bericht.warnungen());
-                if bericht.bereinigter_text != z.text {
-                    ersetze_text_im_log = Some(bericht.bereinigter_text);
-                }
-            }
-        }
-        if let Some(a) = ausgabe_text {
+        let roh_text = z.text.clone();
+        kosten_usd += k;
+        turn_log.schritte.push(z.verbrauch);
+        let mut gesagt = gesagt(z);
+        let wiederholung_basis = puffern.then_some(if pruefe_weiter_block {
+            vorher_antwort.as_str()
+        } else {
+            gesamt.as_str()
+        });
+        if let Some(a) = bereinige_antwort(
+            &mut gesagt,
+            &roh_text,
+            &runde_text,
+            wiederholung_basis,
+            &formel_referenz,
+            kontext.didaktik,
+            ist_werkzeugrunde,
+            &mut warnungen,
+        ) {
             if !gesamt.is_empty() {
                 gesamt.push_str("\n\n");
                 text("\n\n");
             }
             gesamt.push_str(&a);
             text(&a);
-        }
-        kosten_usd += k;
-        turn_log.schritte.push(z.verbrauch);
-        let mut gesagt = gesagt(z);
-        if unterdrueckt {
-            gesagt.teile.retain(|t| !matches!(t, Teil::Text(_)));
-            if gesagt.teile.is_empty() {
-                gesagt.roh = None;
-            }
-        } else if let Some(sauber) = ersetze_text_im_log {
-            gesagt.teile.retain(|t| !matches!(t, Teil::Text(_)));
-            if !sauber.trim().is_empty() {
-                gesagt.teile.insert(0, Teil::Text(sauber));
-            }
-            // Keep provider raw blocks on tool rounds so thinking signatures stay valid.
-            if !ist_werkzeugrunde {
-                gesagt.roh = None;
-            }
         }
         if !gesagt.teile.is_empty() {
             if let Err(e) = schreibe_nachricht(vault, sitzung, &gesagt) {
@@ -981,27 +1037,7 @@ where
             ergebnis = Err(e);
             break;
         }
-        let alle_ok = teile
-            .iter()
-            .all(|t| matches!(t, Teil::Ergebnis { fehler: false, .. }));
-        let nur_schreibend = aufrufe.iter().all(|a| {
-            lern_core::skills::werkzeug(&a.name)
-                .is_some_and(|w| w.klasse != lern_core::skills::Klasse::Lesen)
-        });
-        for (t, a) in teile.iter().zip(&aufrufe) {
-            if matches!(t, Teil::Ergebnis { fehler: false, .. })
-                && lern_core::dialog::ist_brett_schreibwerkzeug(&a.name)
-            {
-                let r = lern_core::dialog::json_formel_referenz(&a.eingabe);
-                if !r.is_empty() {
-                    if !formel_referenz.is_empty() {
-                        formel_referenz.push('\0');
-                    }
-                    formel_referenz.push_str(&r);
-                }
-            }
-        }
-        vorher_schreibend_ok = alle_ok && !aufrufe.is_empty() && nur_schreibend;
+        vorher_schreibend_ok = aktualisiere_schreib_stand(&aufrufe, &teile, &mut formel_referenz);
         bitte.nachrichten.push(Nachricht {
             rolle: Rolle::Nutzer,
             teile,

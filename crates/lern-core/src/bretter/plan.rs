@@ -580,6 +580,45 @@ pub fn angebot(vault: &Vault, datei: Option<&str>, cortex: Option<&str>) -> Resu
 /// Most sources a lesson started in the chat names.
 const MAX_IM_CHAT: usize = 5;
 
+/// Tutor-readable files in `vault` (optionally limited to `cortex`), excluding held-back exams.
+fn chat_dateien(
+    vault: &Vault,
+    cortex: Option<&str>,
+) -> Result<Vec<(dateien::Datei, std::path::PathBuf)>> {
+    let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
+    let darf = dateien::tutor_darf(vault)?;
+    let mut out = Vec::new();
+    for dv in dateien::vaults(vault)? {
+        let Some(wurzel) = dv.pfad else {
+            continue;
+        };
+        let lesen = dateien::lesen_erlaubt(vault, dv.id)?;
+        for d in dateien::dateien(vault, dv.id)? {
+            let ordner = d.pfad.rsplit_once('/').map_or("", |(o, _)| o);
+            let ort = std::path::Path::new(&wurzel).join(&d.pfad);
+            if d.da
+                && lesbar(&d.pfad)
+                && !crate::steuerung::pdf_verdeckt(&verdeckt, &d.pfad)
+                && cortex.is_none_or(|c| d.pfad.starts_with(&format!("{c}/")))
+                && lesen(ordner)
+                && darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone()))
+            {
+                out.push((d, ort));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn als_lektion_quelle(d: dateien::Datei) -> LektionQuelle {
+    LektionQuelle {
+        datei: d.kennung.to_string(),
+        pfad: d.pfad,
+        gewaehlt: true,
+        dateiart: d.art,
+    }
+}
+
 /// The sources of a lesson started in the chat (Z2b-K, Z-E1): the PDFs and notes of the Cortex
 /// whose name or one page has half the words of `was`, those with it in the name first, then by
 /// their best page, at most [`MAX_IM_CHAT`]; without `cortex` only in the Cortex of the best one.
@@ -592,44 +631,27 @@ pub fn quellen_im_chat(
     was: &str,
 ) -> Result<Vec<LektionQuelle>> {
     let gesucht = woerter(was);
-    let darf = dateien::tutor_darf(vault)?;
     let mut funde = Vec::new();
-    for dv in dateien::vaults(vault)? {
-        let Some(wurzel) = dv.pfad.clone() else {
-            continue;
+    for (d, ort) in chat_dateien(vault, cortex)? {
+        let seiten = if d.pfad.to_lowercase().ends_with(".pdf") {
+            // An exam kept back refuses its text (`pdftext`): not offered at all.
+            match pdftext::aktuell(vault, &d.pfad) {
+                Err(_) => continue,
+                Ok(s) => s.unwrap_or_default().into_iter().map(|s| s.text).collect(),
+            }
+        } else if ist_bild_quelle(&d.pfad) {
+            Vec::new()
+        } else {
+            // shortcut: a note counts as one page; split it by headings if long notes win.
+            vec![std::fs::read_to_string(&ort).unwrap_or_default()]
         };
-        let lesen = dateien::lesen_erlaubt(vault, dv.id)?;
-        for d in dateien::dateien(vault, dv.id)? {
-            let ordner = d.pfad.rsplit_once('/').map_or("", |(o, _)| o);
-            let ort = std::path::Path::new(&wurzel).join(&d.pfad);
-            if !d.da
-                || !lesbar(&d.pfad)
-                || cortex.is_some_and(|c| !d.pfad.starts_with(&format!("{c}/")))
-                || !lesen(ordner)
-                || !darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone()))
-            {
-                continue;
-            }
-            let seiten = if d.pfad.to_lowercase().ends_with(".pdf") {
-                // An exam kept back refuses its text (`pdftext`): not offered at all.
-                match pdftext::aktuell(vault, &d.pfad) {
-                    Err(_) => continue,
-                    Ok(s) => s.unwrap_or_default().into_iter().map(|s| s.text).collect(),
-                }
-            } else if ist_bild_quelle(&d.pfad) {
-                Vec::new()
-            } else {
-                // shortcut: a note counts as one page; split it by headings if long notes win.
-                vec![std::fs::read_to_string(&ort).unwrap_or_default()]
-            };
-            let name = anteil(&gesucht, &d.pfad) >= MIN_ANTEIL;
-            let seite = seiten
-                .iter()
-                .map(|t| anteil(&gesucht, t))
-                .fold(0.0, f64::max);
-            if name || seite >= MIN_ANTEIL {
-                funde.push((name, seite, d));
-            }
+        let name = anteil(&gesucht, &d.pfad) >= MIN_ANTEIL;
+        let seite = seiten
+            .iter()
+            .map(|t| anteil(&gesucht, t))
+            .fold(0.0, f64::max);
+        if name || seite >= MIN_ANTEIL {
+            funde.push((name, seite, d));
         }
     }
     funde.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
@@ -645,12 +667,7 @@ pub fn quellen_im_chat(
                 .is_none_or(|c| d.pfad.starts_with(&format!("{c}/")))
         })
         .take(MAX_IM_CHAT)
-        .map(|(_, _, d)| LektionQuelle {
-            datei: d.kennung.to_string(),
-            pfad: d.pfad,
-            gewaehlt: true,
-            dateiart: d.art,
-        })
+        .map(|(_, _, d)| als_lektion_quelle(d))
         .collect())
 }
 
@@ -689,42 +706,18 @@ pub fn im_chat(
         Some(liste) => {
             let mut gewaehlt: Vec<LektionQuelle> = Vec::new();
             let mut alle_cache: Option<Vec<LektionQuelle>> = None;
-            let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
-            let darf = dateien::tutor_darf(vault)?;
             for w in liste {
                 let treffer = match finde_quelle(&gefunden, w) {
                     Some(q) => Some(q.clone()),
                     None => {
                         let alle = match alle_cache.as_ref() {
                             Some(v) => v,
-                            None => {
-                                let mut v = Vec::new();
-                                for dv in dateien::vaults(vault)? {
-                                    let Some(wurzel) = dv.pfad else { continue };
-                                    let lesen = dateien::lesen_erlaubt(vault, dv.id)?;
-                                    for d in dateien::dateien(vault, dv.id)? {
-                                        let ordner = d.pfad.rsplit_once('/').map_or("", |(o, _)| o);
-                                        let ort = std::path::Path::new(&wurzel).join(&d.pfad);
-                                        if d.da
-                                            && lesbar(&d.pfad)
-                                            && !crate::steuerung::pdf_verdeckt(&verdeckt, &d.pfad)
-                                            && cortex.is_none_or(|c| {
-                                                d.pfad.starts_with(&format!("{c}/"))
-                                            })
-                                            && lesen(ordner)
-                                            && darf(&ort.canonicalize().unwrap_or(ort))
-                                        {
-                                            v.push(LektionQuelle {
-                                                datei: d.kennung.to_string(),
-                                                pfad: d.pfad,
-                                                gewaehlt: true,
-                                                dateiart: d.art,
-                                            });
-                                        }
-                                    }
-                                }
-                                alle_cache.insert(v)
-                            }
+                            None => alle_cache.insert(
+                                chat_dateien(vault, cortex)?
+                                    .into_iter()
+                                    .map(|(d, _)| als_lektion_quelle(d))
+                                    .collect(),
+                            ),
                         };
                         finde_quelle(alle, w).cloned()
                     }
