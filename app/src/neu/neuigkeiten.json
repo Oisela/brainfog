@@ -1,4 +1,55 @@
 {
+  "0.8.57": [
+    {
+      "id": "learnlm-didaktik-0857",
+      "titel": "LearnLM-Didaktik im Live-Tutor",
+      "satz": "Bei Blockade, Frust oder wiederholten Fehlversuchen gibt dir der Live-Tutor gezielt den nächsten Teil-Baustein statt endlos nachzufragen und passt Tiefe, Tempo und Ton fließend an dein Ziel und deine Stimmung an — bei vollem Live-Streaming ohne Pufferung oder Extrarunde.",
+      "ziel": "tutor",
+      "probier": "Schreibe im Live-Tutor „Ich komm nicht weiter“ oder bitte zwischendurch um einen schnellen Überblick."
+    },
+    {
+      "id": "dialog-uebung-lektion-0857",
+      "titel": "Behoben: Dialog „Übung/Lektion erstellen“ überarbeitet",
+      "satz": "Beim Öffnen erscheint statt unfertigem Aufblitzen oder roher PDF-IDs eine ruhige Ladeanzeige, Auswahl-Chips und der „Stiller Modus“-Schalter sitzen sauber ausgerichtet, „Blatt rechnen“ wechselt ohne unnötiges Vorab-Parsing schneller zu „Weiter“, und die PDF-Vorschau bietet Zoom-Knöpfe von 50 % bis 250 %.",
+      "ziel": "tutor",
+      "probier": "Öffne „Übung erstellen“, wähle „Blatt rechnen“ und teste die neuen Zoom-Knöpfe in der PDF-Vorschau."
+    },
+    {
+      "id": "whiteboard-pdf-bedienung-0857",
+      "titel": "Behoben: Whiteboard-PDF schärfer & bessere Bedienung",
+      "satz": "Eingebettete PDF-Kacheln skalieren ihre Auflösung jetzt mit Kamera-Zoom und HiDPI (bis Faktor 3, maximal 4096 px Kantenlänge), die Kachel-Leiste zieht beim Verschieben und Zoomen flüssig mit, das Flächenmenü schließt beim Bewegen und weicht benachbarten PDFs aus, und die Auswahl-Leiste schließt beim passenden Scrollen oder Whiteboard-Zoomen.",
+      "ziel": "tutor",
+      "probier": "Zoome auf einem Whiteboard nah an eine PDF-Kachel heran und verschiebe anschließend die Ansicht mit ausgewählter Kachel."
+    },
+    {
+      "id": "pdf-markierfarbe-kanten-0857",
+      "titel": "Behoben: Text-Markieren merkt sich die Farbe & weichere Kanten",
+      "satz": "PDF-Textmarkierungen zeichnen jetzt sauberere, abgerundete Kanten ohne Aussparungs-Artefakte und merken sich deine zuletzt gewählte Farbe lokal, sodass ein Klick auf „Markieren“ oder den Textmarker sie direkt übernimmt (Farbwahl weiter über das Farbfeld daneben).",
+      "ziel": "dateien",
+      "probier": "Markiere in einer PDF eine Textstelle in einer Farbe deiner Wahl und markiere danach eine zweite Stelle direkt per Klick auf „Markieren“."
+    },
+    {
+      "id": "tooltips-kopierknopf-messung-0857",
+      "titel": "Behoben: Hover-Tooltips, Code-Kopierknopf & PDF-Messung",
+      "satz": "Fehlende Kurzinfos beim Überfahren von Steuer-, Schalter- und Einstellungs-Knöpfen sind ergänzt, lange Zeilen in Markdown-Code-Blöcken behalten rechts Platz für den Kopier-Knopf, und PDF-Ladezeitmessungen werden sauber im App-Log angenommen statt in der Wiederholungs-Warteschlange zu landen.",
+      "ziel": "tutor",
+      "probier": "Fahre über die Symbol- und Einstellungs-Knöpfe in der Oberfläche und scrolle im Tutor einen langen Code-Block nach rechts."
+    },
+    {
+      "id": "sicherheit-stabilitaet-0857",
+      "titel": "Behoben: Sicherheit & Stabilität im Kern und bei Sprache",
+      "satz": "SSRF-Prüfungen für HTTPS-Abrufe und Weiterleitungen, Symlink- und Dateigrößen-Grenzen sowie die Lernstand-Filterung nach einem Reset sind weiter gehärtet, und zusätzliche Bereichsprüfungen sowie ein Rekursionslimit schützen Kern und Spracherkennung vor Abstürzen.",
+      "ziel": "heute",
+      "probier": "Starte nach einem Lernstand-Reset die Heute-Ansicht und prüfe, dass keine zurückgesetzten Sitzungen mehr mitzählen."
+    },
+    {
+      "id": "dateien-abgleich-strahlengang-0857",
+      "titel": "Behoben: Dateien-Abgleich übersichtlicher & treffenderes Optik-Routing",
+      "satz": "„Neue Dateien“ im Dateien-Abgleich ordnet Datei, Fach/Cortex, Typ und Aktion jetzt in sauber ausgerichteten Spalten mit Ordner-Gruppenköpfen und klaren Chips (auch „kein Cortex“), und die Applet-Vorlage „strahlengang“ reagiert nur noch auf echte Optik-Begriffe statt auf „Matrix-Abbildung“ oder „Bild einer Matrix“.",
+      "ziel": "dateien",
+      "probier": "Öffne in Dateien den Abgleich („Neue Dateien“) bei neu gefundenen Dateien und vergleiche die Spalten und Typ-Chips."
+    }
+  ],
   "0.8.56": [
     {
       "id": "pdf-ansicht-schneller-0856",
