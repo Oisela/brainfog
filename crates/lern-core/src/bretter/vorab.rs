@@ -15,6 +15,7 @@ pub fn vorab(teil: &str) -> Option<Value> {
     let mut leser = Leser {
         b: teil.as_bytes(),
         i: 0,
+        tiefe: 0,
         offen: Vec::new(),
     };
     let (Value::Object(mut aufruf), ganz) = leser.wert()? else {
@@ -91,12 +92,16 @@ fn nummern(v: &Value) -> Vec<usize> {
     }
 }
 
+/// Depth limit for streaming JSON parsing, matching `serde_json`'s default.
+const MAX_TIEFE: usize = 128;
+
 /// Reads JSON that may stop anywhere. A list keeps its complete items, an object its complete
 /// members and, if it stops inside one, that member as far as it goes if it is a list or object.
 /// A value that is cut off is gone: a number or a string may still grow.
 struct Leser<'a> {
     b: &'a [u8],
     i: usize,
+    tiefe: usize,
     /// The members cut off, at any depth.
     offen: Vec<String>,
 }
@@ -110,15 +115,24 @@ impl Leser<'_> {
 
     /// The value here and whether it is complete; `None` for a value cut off before it is one.
     fn wert(&mut self) -> Option<(Value, bool)> {
+        if self.tiefe >= MAX_TIEFE {
+            return None;
+        }
         self.leer();
         match *self.b.get(self.i)? {
             b'{' => {
                 self.i += 1;
-                Some(self.objekt())
+                self.tiefe += 1;
+                let res = self.objekt();
+                self.tiefe -= 1;
+                Some(res)
             }
             b'[' => {
                 self.i += 1;
-                Some(self.liste())
+                self.tiefe += 1;
+                let res = self.liste();
+                self.tiefe -= 1;
+                Some(res)
             }
             b'"' => self.text().map(|t| (Value::String(t), true)),
             _ => self.einfach().map(|v| (v, true)),
@@ -312,6 +326,7 @@ mod tests {
         let mut l = Leser {
             b: br#"{"a": "x\"y\u00e4", "b": [1, 2.5, tru"#,
             i: 0,
+            tiefe: 0,
             offen: Vec::new(),
         };
         assert_eq!(
@@ -321,8 +336,25 @@ mod tests {
         let mut l = Leser {
             b: br#"[{"a": 1}, {"b": 2"#,
             i: 0,
+            tiefe: 0,
             offen: Vec::new(),
         };
         assert_eq!(l.wert(), Some((json!([{"a": 1}]), false)));
+    }
+
+    #[test]
+    fn deeply_nested_json_stops_at_max_depth_without_stack_overflow() {
+        let tief_liste = format!("{}1{}", "[".repeat(512), "]".repeat(512));
+        let mut l = Leser {
+            b: tief_liste.as_bytes(),
+            i: 0,
+            tiefe: 0,
+            offen: Vec::new(),
+        };
+        let res = l.wert();
+        assert!(matches!(res, Some((Value::Array(_), false))));
+
+        let tief_obj = format!("{}{}", r#"{"a":"#.repeat(512), "}".repeat(512));
+        assert_eq!(vorab(&tief_obj), None);
     }
 }

@@ -5804,3 +5804,37 @@ fn gezielter_wiedereinstieg_ab_kapitel_ueberspringt_erledigte_ohne_schnellvorlau
     );
     assert!(a.contains("Schnellvorlauf"), "{a}");
 }
+
+#[test]
+fn lauf_ignores_out_of_bounds_schritt_and_teil_from_log() {
+    let l = Lektion::neu(
+        "Ziel: Z\nTitel: Optik\n\
+         1. Brechung\n   - a) Snellius",
+    );
+    let plan_id = lauf(&l.v, &l.brett).unwrap().unwrap().plan;
+    let schreibe_schritt = |e: Value, min: i64| {
+        let mut m = e.as_object().unwrap().clone();
+        m.insert("brett".into(), l.brett.clone().into());
+        m.insert("plan".into(), plan_id.clone().into());
+        m.insert(
+            "t".into(),
+            (um() + chrono::Duration::minutes(min)).to_rfc3339().into(),
+        );
+        crate::log::append(&l.v.path(protokoll::ORDNER), "pc", m).unwrap();
+    };
+
+    // Out-of-bounds `schritt` must yield `bei == None` instead of panicking later.
+    schreibe_schritt(json!({"art": "wb_schritt", "schritt": 99}), 1);
+    assert_eq!(lauf(&l.v, &l.brett).unwrap().unwrap().bei, None);
+
+    // Valid `schritt` with out-of-bounds `teil` must also yield `bei == None`.
+    schreibe_schritt(json!({"art": "wb_schritt", "schritt": 0, "teil": 99}), 2);
+    assert_eq!(lauf(&l.v, &l.brett).unwrap().unwrap().bei, None);
+
+    // Valid `schritt` and `teil` still work.
+    schreibe_schritt(json!({"art": "wb_schritt", "schritt": 0, "teil": 0}), 3);
+    assert_eq!(
+        lauf(&l.v, &l.brett).unwrap().unwrap().bei,
+        Some((0, Some(0)))
+    );
+}
