@@ -50,6 +50,8 @@ import {
   type SchreibblattDaten,
 } from "./seiten";
 import { STANDARD_VERLAUF_GRENZE, verlaufKuerzel } from "./verlauf";
+import { uebungLiveBlick } from "../../liveblick/uebungBruecke";
+import { tutorBrett } from "../seite";
 import "./schreib-leinwand.css";
 
 type SchreibWerkzeug = "stift" | "radierer";
@@ -57,6 +59,8 @@ type SchreibWerkzeug = "stift" | "radierer";
 const BASIS_BREITE = 2;
 const RADIER_TOLERANZ = 14;
 const TEMP_RADIERER_KONTEXT_MS = 500;
+export const LIVEBLICK_PAUSE_MS = 2000;
+const LIVEBLICK_EXPORT_SKALA = 1;
 
 let strichZaehler = 0;
 
@@ -90,6 +94,10 @@ function leseCssFarbe(el: HTMLElement | null, varName: string, fallback: string)
 export interface SchreibLeinwandProps {
   blattId: string;
   titel?: string;
+  /** Optional board ID for coupling Tutor Live-Blick context (`uebung_liveblick`). */
+  brettId?: string | null;
+  /** Optional task number passed to `uebung_liveblick` (e.g. "2"). */
+  aufgabe?: string | null;
   /** Viewport/camera zoom scale for HiDPI-sharp canvas backing store. */
   zoom?: number;
   /** Optional ref populated with an imperative autosave flush callback (e.g. before PDF export). */
@@ -102,6 +110,8 @@ export interface SchreibLeinwandProps {
   onExportPng?: (dataUrl: string, seiteNr: number, dateiname: string) => void;
   /** Autosave debounce interval in milliseconds. */
   autosaveMs?: number;
+  /** Writing-pause debounce in milliseconds before pushing a new Live-Blick snapshot. */
+  liveBlickPauseMs?: number;
 }
 
 /**
@@ -114,12 +124,15 @@ export interface SchreibLeinwandProps {
 export function SchreibLeinwand({
   blattId,
   titel,
+  brettId,
+  aufgabe,
   zoom = 1,
   flushRef,
   onBasisRedraw,
   onLiveRedraw,
   onExportPng,
   autosaveMs = AUTOSAVE_DEBOUNCE_MS,
+  liveBlickPauseMs = LIVEBLICK_PAUSE_MS,
 }: SchreibLeinwandProps) {
   const [daten, setDaten] = useState<SchreibblattDaten>(() => ladeSchreibblatt(blattId));
   const [werkzeug, setWerkzeug] = useState<SchreibWerkzeug>("stift");
@@ -128,14 +141,23 @@ export function SchreibLeinwand({
   const [verlaufStand, setVerlaufStand] = useState<{ undo: number; redo: number }>({ undo: 0, redo: 0 });
   const [speicherStand, setSpeicherStand] = useState<"bereit" | "offen" | "gespeichert" | "fehler">("bereit");
   const [themaTakt, setThemaTakt] = useState(0);
+  const [liveStartet, setLiveStartet] = useState(false);
+  const [liveHinweis, setLiveHinweis] = useState<string | null>(null);
 
   // Subscribe to shared SW1 palm-rejection state so automatic/manual pen-only mode stays synced.
   useSyncExternalStore(abonniereHandballen, handballenStand, handballenStand);
+  const liveBlattAktiv = useSyncExternalStore(
+    uebungLiveBlick.abonniere,
+    () => uebungLiveBlick.aktivesBlatt() === blattId,
+    () => uebungLiveBlick.aktivesBlatt() === blattId,
+  );
 
   const wurzelRef = useRef<HTMLDivElement>(null);
   const flaecheRef = useRef<HTMLDivElement>(null);
   const basisRef = useRef<HTMLCanvasElement>(null);
   const liveRef = useRef<HTMLCanvasElement>(null);
+  const liveTimerRef = useRef<number | null>(null);
+  const liveStartetRef = useRef(false);
 
   const datenRef = useRef(daten);
   datenRef.current = daten;
@@ -147,6 +169,73 @@ export function SchreibLeinwand({
   onBasisRedrawRef.current = onBasisRedraw;
   const onLiveRedrawRef = useRef(onLiveRedraw);
   onLiveRedrawRef.current = onLiveRedraw;
+
+  const loescheLiveTimer = useCallback(() => {
+    if (liveTimerRef.current !== null) {
+      window.clearTimeout(liveTimerRef.current);
+      liveTimerRef.current = null;
+    }
+  }, []);
+
+  const erstelleLiveSnapshot = useCallback((stand: SchreibblattDaten): string | null => {
+    const seite = stand.seiten[stand.aktiveSeite];
+    if (!seite) return null;
+    return exportiereSeiteAlsDataUrl(seite, stand.raster, {
+      format: "png",
+      skala: LIVEBLICK_EXPORT_SKALA,
+    });
+  }, []);
+
+  const sendeLiveSnapshotJetzt = useCallback(
+    (stand = datenRef.current) => {
+      loescheLiveTimer();
+      if (uebungLiveBlick.aktivesBlatt() !== blattId) return;
+      try {
+        const pngUrl = erstelleLiveSnapshot(stand);
+        if (!pngUrl) return;
+        setLiveHinweis(null);
+        void uebungLiveBlick.sendeBlattFrame(blattId, pngUrl);
+      } catch (err) {
+        setLiveHinweis(err instanceof Error ? err.message : "Live-Snapshot fehlgeschlagen.");
+      }
+    },
+    [blattId, erstelleLiveSnapshot, loescheLiveTimer],
+  );
+
+  const planeLiveSnapshot = useCallback(() => {
+    loescheLiveTimer();
+    if (uebungLiveBlick.aktivesBlatt() !== blattId) return;
+    liveTimerRef.current = window.setTimeout(() => {
+      liveTimerRef.current = null;
+      sendeLiveSnapshotJetzt(datenRef.current);
+    }, Math.max(0, liveBlickPauseMs));
+  }, [blattId, liveBlickPauseMs, loescheLiveTimer, sendeLiveSnapshotJetzt]);
+
+  // Clear pending writing-pause timer whenever Live-Blick turns off externally.
+  useEffect(() => {
+    if (!liveBlattAktiv) loescheLiveTimer();
+  }, [liveBlattAktiv, loescheLiveTimer]);
+
+  // Keep Tutor context aligned if task number or title updates while Live-Blick is active.
+  useEffect(() => {
+    if (!liveBlattAktiv) return;
+    uebungLiveBlick.aktualisiereBlattSeite(
+      blattId,
+      datenRef.current.aktiveSeite + 1,
+      aufgabe ?? null,
+      titel ?? null,
+    );
+  }, [liveBlattAktiv, blattId, aufgabe, titel]);
+
+  // Clean up timer and detach Live-Blick cleanly when closing or switching sheets.
+  useEffect(() => {
+    return () => {
+      loescheLiveTimer();
+      if (uebungLiveBlick.aktivesBlatt() === blattId) {
+        void uebungLiveBlick.beendeBlatt(blattId);
+      }
+    };
+  }, [blattId, loescheLiveTimer]);
 
   // Active stroke lives strictly in refs so pointermove causes zero React re-renders and zero base redraws.
   const aktivStrichRef = useRef<{ zeiger: number; strich: SchreibStrich } | null>(null);
@@ -352,7 +441,8 @@ export function SchreibLeinwand({
     setDaten(neu);
     planeSpeichern(neu);
     syncVerlauf(seite.id);
-  }, [planeSpeichern, syncVerlauf]);
+    planeLiveSnapshot();
+  }, [planeLiveSnapshot, planeSpeichern, syncVerlauf]);
 
   const wiederherstellen = useCallback(() => {
     const aktuell = datenRef.current;
@@ -369,7 +459,8 @@ export function SchreibLeinwand({
     setDaten(neu);
     planeSpeichern(neu);
     syncVerlauf(seite.id);
-  }, [planeSpeichern, syncVerlauf]);
+    planeLiveSnapshot();
+  }, [planeLiveSnapshot, planeSpeichern, syncVerlauf]);
 
   const leereLive = useCallback(() => {
     const live = liveRef.current;
@@ -411,6 +502,8 @@ export function SchreibLeinwand({
     if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) return;
 
     e.preventDefault();
+    // Cancel any pending pause-snapshot timer as soon as the learner writes again.
+    loescheLiveTimer();
     wurzelRef.current?.focus({ preventScroll: true });
     fangeZeiger(liveRef.current, e.pointerId);
 
@@ -459,6 +552,7 @@ export function SchreibLeinwand({
       if ((rz.temporaer && !isStylusEraser(e) && !(e.buttons & 1)) || (!rz.temporaer && !(e.buttons & 1))) {
         radierZugRef.current = null;
         if (rz.temporaer) tempRadiererBisRef.current = Date.now() + TEMP_RADIERER_KONTEXT_MS;
+        if (rz.hatGeloescht) planeLiveSnapshot();
         return;
       }
       let prev = rz.letzter;
@@ -499,6 +593,7 @@ export function SchreibLeinwand({
     if (rz?.zeiger === e.pointerId) {
       if (rz.temporaer) tempRadiererBisRef.current = Date.now() + TEMP_RADIERER_KONTEXT_MS;
       radierZugRef.current = null;
+      if (rz.hatGeloescht) planeLiveSnapshot();
       return;
     }
 
@@ -526,6 +621,7 @@ export function SchreibLeinwand({
     datenRef.current = neu;
     setDaten(neu);
     planeSpeichern(neu);
+    planeLiveSnapshot();
   };
 
   const waehleRaster = (raster: SeitenRaster) => {
@@ -534,29 +630,84 @@ export function SchreibLeinwand({
     datenRef.current = neu;
     setDaten(neu);
     planeSpeichern(neu, true);
+    planeLiveSnapshot();
   };
 
   const wechsleAufSeite = (zielIndex: number) => {
     aktivStrichRef.current = null;
     radierZugRef.current = null;
     leereLive();
+    loescheLiveTimer();
     // Flush departing page synchronously so no buffered strokes are ever lost on page switch.
     autosaveRef.current?.flush();
     const neu = wechsleSeite(datenRef.current, zielIndex);
     datenRef.current = neu;
     setDaten(neu);
     planeSpeichern(neu, true);
+    if (uebungLiveBlick.aktivesBlatt() === blattId) {
+      uebungLiveBlick.aktualisiereBlattSeite(blattId, neu.aktiveSeite + 1, aufgabe ?? null, titel ?? null);
+      sendeLiveSnapshotJetzt(neu);
+    }
   };
 
   const neueSeiteAnfuegen = () => {
     aktivStrichRef.current = null;
     radierZugRef.current = null;
     leereLive();
+    loescheLiveTimer();
     autosaveRef.current?.flush();
     const neu = fuegeSeiteHinzu(datenRef.current);
     datenRef.current = neu;
     setDaten(neu);
     planeSpeichern(neu, true);
+    if (uebungLiveBlick.aktivesBlatt() === blattId) {
+      uebungLiveBlick.aktualisiereBlattSeite(blattId, neu.aktiveSeite + 1, aufgabe ?? null, titel ?? null);
+      sendeLiveSnapshotJetzt(neu);
+    }
+  };
+
+  const toggleLiveBlick = async () => {
+    if (liveStartetRef.current) return;
+    setLiveHinweis(null);
+    if (liveBlattAktiv) {
+      loescheLiveTimer();
+      await uebungLiveBlick.beendeBlatt(blattId);
+      return;
+    }
+    let pngUrl: string | null = null;
+    try {
+      pngUrl = erstelleLiveSnapshot(datenRef.current);
+    } catch (err) {
+      setLiveHinweis(err instanceof Error ? err.message : "Live-Snapshot fehlgeschlagen.");
+      return;
+    }
+    if (!pngUrl) return;
+    const zielBrett = brettId ?? tutorBrett.zustand()?.brett ?? "";
+    const zielBlattId = blattId;
+    liveStartetRef.current = true;
+    setLiveStartet(true);
+    try {
+      const ok = await uebungLiveBlick.starteBlatt(
+        zielBlattId,
+        {
+          brett: zielBrett,
+          aufgabe: aufgabe ?? null,
+          titel: titel ?? null,
+          seite: datenRef.current.aktiveSeite + 1,
+        },
+        pngUrl,
+      );
+      if (!montiertRef.current || vorherBlattIdRef.current !== zielBlattId) {
+        if (ok) void uebungLiveBlick.beendeBlatt(zielBlattId);
+        return;
+      }
+      if (!ok) {
+        setLiveHinweis("Live-Blick ist hier gerade nicht verfügbar.");
+      }
+    } finally {
+      liveStartetRef.current = false;
+      if (montiertRef.current) setLiveStartet(false);
+    }
   };
 
   const exportierePng = () => {
@@ -654,6 +805,21 @@ export function SchreibLeinwand({
           </button>
           <button
             type="button"
+            className="sb-knopf sb-liveblick-knopf"
+            data-testid="sb-liveblick-toggle"
+            aria-pressed={liveBlattAktiv}
+            disabled={liveStartet}
+            title={
+              liveBlattAktiv
+                ? "Live-Blick für dieses Schreibblatt beenden"
+                : "Tutor schaut auf diesem Schreibblatt live mit"
+            }
+            onClick={() => void toggleLiveBlick()}
+          >
+            Tutor schaut mit
+          </button>
+          <button
+            type="button"
             className="sb-knopf sb-export-png"
             title="Aktuelle Seite inkl. Raster als HiDPI-PNG exportieren"
             onClick={exportierePng}
@@ -714,6 +880,23 @@ export function SchreibLeinwand({
         >
           + Neue Seite
         </button>
+        {liveBlattAktiv && (
+          <span className="sb-live-gruppe">
+            <span className="sb-live-status" role="status" data-testid="sb-liveblick-status">
+              Tutor sieht Seite {seiteNr} mit
+            </span>
+            <button
+              type="button"
+              className="sb-knopf sb-live-aktualisieren"
+              data-testid="sb-liveblick-aktualisieren"
+              aria-label="Aktuelle Seite jetzt an Tutor senden"
+              title="Aktuelle Seite sofort an den Tutor senden"
+              onClick={() => sendeLiveSnapshotJetzt()}
+            >
+              Aktualisieren
+            </button>
+          </span>
+        )}
         {speicherStand !== "bereit" && (
           <span
             className={
@@ -729,6 +912,11 @@ export function SchreibLeinwand({
           </span>
         )}
       </div>
+      {liveHinweis && (
+        <p className="sb-live-hinweis" role="status" data-testid="sb-liveblick-hinweis">
+          {liveHinweis}
+        </p>
+      )}
       {exportFehler && (
         <p className="fehler sb-fehler" role="alert">
           {exportFehler}

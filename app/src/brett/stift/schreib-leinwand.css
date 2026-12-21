@@ -111,6 +111,30 @@
   color: var(--bad);
 }
 
+.sb-liveblick-knopf[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft, var(--faint));
+  color: var(--ink);
+}
+
+.sb-live-gruppe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.sb-live-status {
+  font: 500 var(--t-xs) var(--sans);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.sb-live-hinweis {
+  margin: 0;
+  font: 400 var(--t-xs) var(--sans);
+  color: var(--muted);
+}
+
 .sb-fehler {
   margin: 0;
   font-size: var(--t-xs);

@@ -500,6 +500,8 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
         <SchreibLeinwand
           blattId={schreibBlattId}
           titel={anzeige.titel}
+          brettId={brett}
+          aufgabe={el.aufgabe ?? aktuellNr}
           zoom={kamZoom}
           flushRef={schreibFlushRef}
         />

@@ -87,6 +87,6 @@ export {
   type ExportOptionen,
 } from "./leinwand";
 
-export { SchreibLeinwand, type SchreibLeinwandProps } from "./SchreibLeinwand";
+export { LIVEBLICK_PAUSE_MS, SchreibLeinwand, type SchreibLeinwandProps } from "./SchreibLeinwand";
 
 export { STANDARD_VERLAUF_GRENZE, verlaufKuerzel } from "./verlauf";

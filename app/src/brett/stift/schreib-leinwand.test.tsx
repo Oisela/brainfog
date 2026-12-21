@@ -4,8 +4,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { leereHandballenFuerTest } from "./eingabe";
 import { ladeSchreibblatt, speichereSchreibblatt, erstelleSchreibblatt, fuegeStrichHinzu } from "./seiten";
-import { SchreibLeinwand } from "./SchreibLeinwand";
+import { LIVEBLICK_PAUSE_MS, SchreibLeinwand } from "./SchreibLeinwand";
 import { LoesungsblattKachel, type Loesungsblatt } from "../kacheln/Loesungsblatt";
+import type { LiveStand, Quelle, QuelleInfo } from "../../liveblick/api";
+import { LiveBlickAnschluss, type LiveBlickApi } from "../../liveblick/LiveBlickAnschluss";
+import {
+  mitUebungLiveBlick,
+  uebungLiveBlick,
+  type UebungLiveBlickKontext,
+} from "../../liveblick/uebungBruecke";
 
 const invokeMock = vi.hoisted(() => vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => null));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -73,6 +80,7 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
     rectZoom = 1;
     localStorage.clear();
     leereHandballenFuerTest();
+    uebungLiveBlick.leere();
     invokeMock.mockReset().mockResolvedValue(null);
     Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1 });
     HTMLCanvasElement.prototype.getContext = vi.fn(() => makeCtx() as unknown as CanvasRenderingContext2D) as unknown as typeof HTMLCanvasElement.prototype.getContext;
@@ -587,5 +595,314 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
         seiten: ["LOESUNG_SEITE_1", "PAGE_1", "PAGE_2"],
       }),
     );
+  });
+
+  function fakeLiveBlickApi(mehr: Partial<LiveBlickApi> = {}): LiveBlickApi {
+    return {
+      quellen: vi.fn<() => Promise<QuelleInfo[]>>(async () => [
+        { quelle: "blatt", verfuegbar: true, hinweis: null },
+      ]),
+      starten: vi.fn<(quelle: Quelle) => Promise<LiveStand>>(async (quelle) => ({
+        quelle,
+        status: "still",
+        pausiert: false,
+      })),
+      stoppen: vi.fn<() => Promise<void>>(async () => {}),
+      status: vi.fn<() => Promise<LiveStand>>(async () => ({
+        quelle: "blatt",
+        status: "still",
+        pausiert: false,
+      })),
+      pause: vi.fn<(pausiert: boolean) => Promise<LiveStand>>(async (pausiert) => ({
+        quelle: "blatt",
+        status: pausiert ? "pause" : "still",
+        pausiert,
+      })),
+      frame: vi.fn<(pngBase64: string, vertikalDrehen?: boolean) => Promise<LiveStand>>(async () => ({
+        quelle: "blatt",
+        status: "neu_bereit",
+        pausiert: false,
+      })),
+      schauen: vi.fn(async () => ({ png_base64: "AAAA", zeile: "unten" })),
+      fensterOeffnen: vi.fn(async () => {}),
+      ...mehr,
+    };
+  }
+
+  it("SW3: couples 1-click 'Tutor schaut mit' directly to LiveBlickAnschluss without window picker and passes task+page context", async () => {
+    const api = fakeLiveBlickApi();
+    const onWahlOeffnen = vi.fn();
+    const onQuelleWechsel = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <>
+          <LiveBlickAnschluss
+            api={api}
+            wahlOffen={false}
+            streifenOffen={false}
+            onWahlOeffnen={onWahlOeffnen}
+            onWahlSchliessen={() => {}}
+            onQuelleWechsel={onQuelleWechsel}
+          />
+          <SchreibLeinwand
+            blattId="sw3-1"
+            brettId="B1"
+            aufgabe="2"
+            titel="Aufgabe 2: Reflexionsgrad"
+          />
+        </>,
+      ),
+    );
+
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="sb-liveblick-toggle"]')!;
+    expect(toggle).not.toBeNull();
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.title.trim().length).toBeGreaterThan(0);
+    expect(host.querySelector('[data-testid="sb-liveblick-status"]')).toBeNull();
+
+    // 1-click activation: starts source "blatt" directly without window picker or external sheet window.
+    await act(async () => {
+      toggle.click();
+    });
+
+    expect(onWahlOeffnen).not.toHaveBeenCalled();
+    expect(api.starten).toHaveBeenCalledTimes(1);
+    expect(api.starten).toHaveBeenCalledWith("blatt");
+    expect(api.fensterOeffnen).not.toHaveBeenCalled();
+    expect(api.frame).toHaveBeenCalledTimes(1);
+    expect(api.frame).toHaveBeenCalledWith("data:image/png;base64,EXPORT_PAGE", false);
+    expect(onQuelleWechsel).toHaveBeenCalledWith("blatt");
+
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[data-testid="sb-liveblick-status"]')?.textContent).toBe(
+      "Tutor sieht Seite 1 mit",
+    );
+    const aktualisieren = host.querySelector<HTMLButtonElement>('[data-testid="sb-liveblick-aktualisieren"]')!;
+    expect(aktualisieren).not.toBeNull();
+    expect(aktualisieren.title.trim().length).toBeGreaterThan(0);
+
+    // Tutor context carries board, task number, title, source, and page number.
+    const kontext: {
+      ansicht: string;
+      brett: { id: string };
+      uebung_liveblick?: UebungLiveBlickKontext | null;
+    } = {
+      ansicht: "tutor",
+      brett: { id: "B1" },
+    };
+    expect(mitUebungLiveBlick(kontext).uebung_liveblick).toEqual({
+      brett: "B1",
+      aufgabe: "2",
+      titel: "Aufgabe 2: Reflexionsgrad",
+      quelle: "blatt",
+      seite: 1,
+    });
+  });
+
+  it("SW3: shows calm hint when no LiveBlickAnschluss host is mounted", async () => {
+    await act(async () =>
+      root.render(<SchreibLeinwand blattId="sw3-no-host" brettId="B1" aufgabe="1" titel="Aufgabe 1" />),
+    );
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="sb-liveblick-toggle"]')!;
+    await act(async () => {
+      toggle.click();
+    });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(host.querySelector('[data-testid="sb-liveblick-hinweis"]')?.textContent).toContain(
+      "nicht verfügbar",
+    );
+    expect(uebungLiveBlick.stand()).toBeNull();
+  });
+
+  it("SW3: debounces live snapshots on writing pause (resets on next stroke, never sends while drawing) and supports manual refresh", async () => {
+    vi.useFakeTimers();
+    const api = fakeLiveBlickApi();
+
+    await act(async () =>
+      root.render(
+        <>
+          <LiveBlickAnschluss
+            api={api}
+            wahlOffen={false}
+            streifenOffen={false}
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+          />
+          <SchreibLeinwand blattId="sw3-debounce" brettId="B1" aufgabe="3" titel="Aufgabe 3" />
+        </>,
+      ),
+    );
+
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="sb-liveblick-toggle"]')!;
+    await act(async () => {
+      toggle.click();
+    });
+    expect(api.frame).toHaveBeenCalledTimes(1); // initial snapshot on activation
+
+    const live = host.querySelector<HTMLCanvasElement>('canvas[data-layer="live"]')!;
+
+    // Stroke 1: drawing itself sends zero frames.
+    await act(async () => {
+      live.dispatchEvent(makePointer("pointerdown", { clientX: 20, clientY: 20 }));
+      live.dispatchEvent(makePointer("pointermove", { clientX: 60, clientY: 30 }));
+      live.dispatchEvent(makePointer("pointermove", { clientX: 100, clientY: 40 }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LIVEBLICK_PAUSE_MS + 500);
+    });
+    expect(api.frame).toHaveBeenCalledTimes(1); // still drawing -> zero extra frames
+
+    // Lift pen: timer starts (2 s default), does not fire before pause completes.
+    await act(async () => {
+      live.dispatchEvent(makePointer("pointerup", { clientX: 100, clientY: 40 }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LIVEBLICK_PAUSE_MS - 400);
+    });
+    expect(api.frame).toHaveBeenCalledTimes(1);
+
+    // Stroke 2 starts before pause expires -> resets timer cleanly.
+    await act(async () => {
+      live.dispatchEvent(makePointer("pointerdown", { clientX: 30, clientY: 80 }));
+      live.dispatchEvent(makePointer("pointermove", { clientX: 90, clientY: 80 }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(api.frame).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      live.dispatchEvent(makePointer("pointerup", { clientX: 90, clientY: 80 }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LIVEBLICK_PAUSE_MS - 100);
+    });
+    expect(api.frame).toHaveBeenCalledTimes(1);
+
+    // Once the full writing pause elapses after the last pointerup, exactly one snapshot is sent.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(api.frame).toHaveBeenCalledTimes(2);
+
+    // Stroke 3 followed by immediate manual "Aktualisieren" sends immediately and clears the pending timer.
+    await act(async () => {
+      live.dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 120 }));
+      live.dispatchEvent(makePointer("pointerup", { clientX: 80, clientY: 120 }));
+    });
+    const aktualisieren = host.querySelector<HTMLButtonElement>('[data-testid="sb-liveblick-aktualisieren"]')!;
+    await act(async () => {
+      aktualisieren.click();
+    });
+    expect(api.frame).toHaveBeenCalledTimes(3);
+
+    // Advancing past debounce must NOT send a duplicate frame.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LIVEBLICK_PAUSE_MS + 500);
+    });
+    expect(api.frame).toHaveBeenCalledTimes(3);
+  });
+
+  it("SW3: updates page context and sends immediate snapshot on page switch, and cleans up timers/session on stop & unmount", async () => {
+    vi.useFakeTimers();
+    const api = fakeLiveBlickApi();
+
+    await act(async () =>
+      root.render(
+        <>
+          <LiveBlickAnschluss
+            api={api}
+            wahlOffen={false}
+            streifenOffen={false}
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+          />
+          <SchreibLeinwand blattId="sw3-pages" brettId="B9" aufgabe="4" titel="Aufgabe 4: Feld" />
+        </>,
+      ),
+    );
+
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="sb-liveblick-toggle"]')!;
+    await act(async () => {
+      toggle.click();
+    });
+    expect(api.frame).toHaveBeenCalledTimes(1);
+    expect(uebungLiveBlick.stand()?.seite).toBe(1);
+
+    // Adding a new page immediately updates status, uebung_liveblick.seite, and sends snapshot.
+    const neueSeite = host.querySelector<HTMLButtonElement>(".sb-neue-seite")!;
+    await act(async () => {
+      neueSeite.click();
+    });
+    expect(host.querySelector('[data-testid="sb-liveblick-status"]')?.textContent).toBe(
+      "Tutor sieht Seite 2 mit",
+    );
+    expect(uebungLiveBlick.stand()).toEqual({
+      brett: "B9",
+      aufgabe: "4",
+      titel: "Aufgabe 4: Feld",
+      quelle: "blatt",
+      seite: 2,
+    });
+    expect(api.frame).toHaveBeenCalledTimes(2);
+
+    // Switching back to page 1 updates context and sends immediately.
+    const zurueck = host.querySelector<HTMLButtonElement>('button[aria-label="Vorherige Seite"]')!;
+    await act(async () => {
+      zurueck.click();
+    });
+    expect(host.querySelector('[data-testid="sb-liveblick-status"]')?.textContent).toBe(
+      "Tutor sieht Seite 1 mit",
+    );
+    expect(uebungLiveBlick.stand()?.seite).toBe(1);
+    expect(api.frame).toHaveBeenCalledTimes(3);
+
+    // Draw a stroke (starts 2s timer), then click toggle again to stop -> cancels timer & stops backend.
+    const live = host.querySelector<HTMLCanvasElement>('canvas[data-layer="live"]')!;
+    await act(async () => {
+      live.dispatchEvent(makePointer("pointerdown", { clientX: 25, clientY: 25 }));
+      live.dispatchEvent(makePointer("pointerup", { clientX: 75, clientY: 25 }));
+    });
+    await act(async () => {
+      toggle.click();
+    });
+    expect(api.stoppen).toHaveBeenCalledTimes(1);
+    expect(uebungLiveBlick.stand()).toBeNull();
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LIVEBLICK_PAUSE_MS + 500);
+    });
+    expect(api.frame).toHaveBeenCalledTimes(3);
+
+    // Re-activate, start another debounce timer, then unmount SchreibLeinwand -> cleanly stops & cancels timer.
+    await act(async () => {
+      toggle.click();
+    });
+    expect(api.frame).toHaveBeenCalledTimes(4);
+    await act(async () => {
+      live.dispatchEvent(makePointer("pointerdown", { clientX: 30, clientY: 30 }));
+      live.dispatchEvent(makePointer("pointerup", { clientX: 80, clientY: 30 }));
+    });
+
+    // Unmount only SchreibLeinwand while LiveBlickAnschluss stays mounted.
+    await act(async () =>
+      root.render(
+        <LiveBlickAnschluss
+          api={api}
+          wahlOffen={false}
+          streifenOffen={false}
+          onWahlOeffnen={() => {}}
+          onWahlSchliessen={() => {}}
+        />,
+      ),
+    );
+    expect(api.stoppen).toHaveBeenCalledTimes(2);
+    expect(uebungLiveBlick.stand()).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LIVEBLICK_PAUSE_MS + 500);
+    });
+    expect(api.frame).toHaveBeenCalledTimes(4);
   });
 });
