@@ -30,9 +30,12 @@ export type Rechteck = { links: number; oben: number; breite: number; hoehe: num
 const schneidet = (a: Rechteck, b: Rechteck) =>
   a.links < b.links + b.breite && a.links + a.breite > b.links && a.oben < b.oben + b.hoehe && a.oben + a.hoehe > b.oben;
 
+const enthaelt = (r: Rechteck, links: number, oben: number) =>
+  links >= r.links && links <= r.links + r.breite && oben >= r.oben && oben <= r.oben + r.hoehe;
+
 /**
- * Clamps the menu into its parent plane and shifts it outside `.brett-pdf` tiles when space allows,
- * choosing the nearest non-overlapping edge (left, right, above, below) so PDF content stays clear (#2602).
+ * Clamps the menu into its parent plane and shifts it outside `.brett-pdf` tiles clicked from
+ * outside, choosing the nearest non-overlapping edge (left, right, above, below) (#2602).
  */
 export function menuePlatz({
   links,
@@ -58,9 +61,10 @@ export function menuePlatz({
     hoehe,
   });
   const wunsch = klemme(links, oben);
-  if (!sperren.some((s) => schneidet(wunsch, s))) return { links: wunsch.links, oben: wunsch.oben };
+  const aktivSperren = sperren.filter((s) => !enthaelt(s, links, oben));
+  if (!aktivSperren.some((s) => schneidet(wunsch, s))) return { links: wunsch.links, oben: wunsch.oben };
   const kandidaten: Rechteck[] = [];
-  for (const s of sperren) {
+  for (const s of aktivSperren) {
     if (!schneidet(wunsch, s)) continue;
     kandidaten.push(
       klemme(s.links - breite - MENUE_RAND, wunsch.oben),
@@ -69,7 +73,7 @@ export function menuePlatz({
       klemme(wunsch.links, s.oben + s.hoehe + MENUE_RAND),
     );
   }
-  const frei = kandidaten.filter((k) => !sperren.some((s) => schneidet(k, s)));
+  const frei = kandidaten.filter((k) => !aktivSperren.some((s) => schneidet(k, s)));
   if (!frei.length) return { links: wunsch.links, oben: wunsch.oben };
   frei.sort((a, b) => Math.hypot(a.links - wunsch.links, a.oben - wunsch.oben) - Math.hypot(b.links - wunsch.links, b.oben - wunsch.oben));
   return { links: frei[0].links, oben: frei[0].oben };

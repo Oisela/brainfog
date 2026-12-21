@@ -169,14 +169,28 @@ describe("FeedbackSymbol text selection popup", () => {
     }
   });
 
-  it("closes the selection toolbar on scroll or whiteboard wheel pan (#2601)", async () => {
+  it("closes the selection toolbar on ancestor/document scroll or whiteboard wheel, ignoring unrelated scrolls (#2601)", async () => {
     const brett = document.createElement("div");
     brett.className = "brett-raum";
-    document.body.appendChild(brett);
+    const fremd = document.createElement("div");
+    fremd.className = "hans-verlauf";
+    document.body.append(brett, fremd);
     try {
       await act(async () => root.render(<FeedbackSymbol />));
       await act(async () => {
         waehleText("Impulse im Raum", brett);
+      });
+      expect(box.querySelector(".feedback-auswahl")).not.toBeNull();
+      // Scrolling an unrelated container (e.g. tutor chat streaming) must keep the toolbar open.
+      await act(async () => void fremd.dispatchEvent(new Event("scroll", { bubbles: false })));
+      expect(box.querySelector(".feedback-auswahl")).not.toBeNull();
+
+      // Scrolling a container holding the selection closes the toolbar.
+      await act(async () => void brett.dispatchEvent(new Event("scroll", { bubbles: false })));
+      expect(box.querySelector(".feedback-auswahl")).toBeNull();
+
+      await act(async () => {
+        waehleText("Feldgleichung", brett);
       });
       expect(box.querySelector(".feedback-auswahl")).not.toBeNull();
       await act(async () => void brett.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 60 })));
@@ -190,6 +204,7 @@ describe("FeedbackSymbol text selection popup", () => {
       expect(box.querySelector(".feedback-auswahl")).toBeNull();
     } finally {
       brett.remove();
+      fremd.remove();
     }
   });
 

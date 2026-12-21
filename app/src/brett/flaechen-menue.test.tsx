@@ -409,6 +409,27 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(box.querySelector(".flaechen-menue")).toBeNull();
   });
 
+  it("keeps FlaechenMenue open when follow mode moves the camera for a new tutor tile (#2601)", async () => {
+    const t1: BrettLiegend = { art: "text", id: "T1", text: "Erster Schritt", wer: "tutor", x: 10, y: 10 };
+    const t2: BrettLiegend = { art: "text", id: "T2", text: "Neuer Schritt", wer: "tutor", x: 200, y: 120 };
+    await act(async () =>
+      root.render(
+        <BrettFlaeche stand={{ ...STAND, elemente: [t1] }} aendern={aendern} blick={{ id: "T1", schritt: "b1:1" }} />,
+      ),
+    );
+    await rechts(raum());
+    const transformVorher = box.querySelector<HTMLElement>(".brett-welt")!.style.transform;
+    expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+    // Tutor adds a new tile while follow mode is active -> `setze` moves the camera without closing the menu.
+    await act(async () =>
+      root.render(
+        <BrettFlaeche stand={{ ...STAND, elemente: [t1, t2] }} aendern={aendern} blick={{ id: "T2", schritt: "b1:2" }} />,
+      ),
+    );
+    expect(box.querySelector<HTMLElement>(".brett-welt")!.style.transform).not.toBe(transformVorher);
+    expect(box.querySelector(".flaechen-menue")).not.toBeNull();
+  });
+
   it("moves KachelLeiste live during wheel/drag pan before React state sync (#2601)", async () => {
     await zeiger(stueck("A"), "pointerdown", 10, 10);
     await zeiger(stueck("A"), "pointerup", 10, 10);
@@ -427,13 +448,16 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     const pdf = { links: 250, oben: 100, breite: 500, hoehe: 400 };
     // Right-click left of PDF whose width would jut into the PDF: shifts left cleanly.
     expect(menuePlatz({ links: 150, oben: 120, breite: 240, hoehe: 300, flaecheB: 1000, flaecheH: 700, sperren: [pdf] })).toEqual({ links: 8, oben: 120 });
-    // Right-click inside left half of PDF shifts outside left edge; right half shifts outside right edge.
-    expect(menuePlatz({ links: 300, oben: 120, breite: 240, hoehe: 300, flaecheB: 1200, flaecheH: 800, sperren: [pdf] })).toEqual({ links: 8, oben: 120 });
-    expect(menuePlatz({ links: 600, oben: 120, breite: 240, hoehe: 300, flaecheB: 1200, flaecheH: 800, sperren: [pdf] })).toEqual({ links: 758, oben: 120 });
+    // Right-click inside the PDF itself stays at the pointer instead of jumping away (#2602).
+    expect(menuePlatz({ links: 300, oben: 120, breite: 240, hoehe: 300, flaecheB: 1200, flaecheH: 800, sperren: [pdf] })).toEqual({ links: 300, oben: 120 });
+    expect(menuePlatz({ links: 600, oben: 120, breite: 240, hoehe: 300, flaecheB: 1200, flaecheH: 800, sperren: [pdf] })).toEqual({ links: 600, oben: 120 });
     // Already clear of PDF: unchanged.
     expect(menuePlatz({ links: 780, oben: 120, breite: 200, hoehe: 300, flaecheB: 1200, flaecheH: 800, sperren: [pdf] })).toEqual({ links: 780, oben: 120 });
-    // PDF covering entire viewport falls back cleanly to clamped position.
-    expect(menuePlatz({ links: 100, oben: 100, breite: 240, hoehe: 300, flaecheB: 400, flaecheH: 400, sperren: [{ links: 0, oben: 0, breite: 400, hoehe: 400 }] })).toEqual({ links: 100, oben: 92 });
+    // Click inside PDF A still avoids an adjacent PDF B when the menu would overlap PDF B.
+    const pdfB = { links: 800, oben: 100, breite: 300, hoehe: 400 };
+    expect(menuePlatz({ links: 650, oben: 120, breite: 240, hoehe: 300, flaecheB: 1200, flaecheH: 800, sperren: [pdf, pdfB] })).toEqual({ links: 552, oben: 120 });
+    // Clicking outside a PDF covering the entire viewport falls back cleanly to clamped position.
+    expect(menuePlatz({ links: 100, oben: 100, breite: 240, hoehe: 300, flaecheB: 400, flaecheH: 400, sperren: [{ links: 0, oben: 0, breite: 90, hoehe: 400 }, { links: 110, oben: 0, breite: 290, hoehe: 400 }] })).toEqual({ links: 100, oben: 92 });
   });
 
   it("shifts FlaechenMenue outside a .brett-pdf tile on the whiteboard (#2602)", async () => {

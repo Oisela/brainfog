@@ -297,7 +297,6 @@ export function BrettFlaeche({
         clearTimeout(syncTimer.current);
         syncTimer.current = null;
       }
-      if (menueRef.current) setMenue(null);
       const naechste = typeof neu === "function" ? neu(kamRef.current) : neu;
       kamRef.current = naechste;
       // Sync DOM immediately too so returning to the previous React `kam` after a ref-pan still updates the DOM.
@@ -1473,6 +1472,7 @@ export function BrettFlaeche({
   }, [!!aendern]);
 
   const zoomMitte = (f: number) => {
+    if (menueRef.current) setMenue(null);
     const { x, y, b, h } = groesse();
     setze((k) => zoomUm(k, f, x + b / 2, y + h / 2));
   };
@@ -1525,6 +1525,7 @@ export function BrettFlaeche({
     };
     if (!tat[e.key]) return;
     e.preventDefault();
+    if (menueRef.current) setMenue(null);
     folge(false);
     tat[e.key]();
   };
@@ -1904,6 +1905,7 @@ export function BrettFlaeche({
   const raster = rasterStil(kam);
 
   const zoomZurueck = () => {
+    if (menueRef.current) setMenue(null);
     const { x, y, b, h } = groesse();
     setze((k) => zoomUm(k, 1 / k.k, x + b / 2, y + h / 2));
   };

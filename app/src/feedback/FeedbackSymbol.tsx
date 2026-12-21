@@ -99,6 +99,8 @@ export function FeedbackSymbol() {
     if (!auswahl || !bereit || offen) return;
     const beiScroll = (e: Event) => {
       if (e.target instanceof Element && e.target.closest(`[${FEEDBACK_UI}]`)) return;
+      // Ignore unrelated auto-scrolling containers (e.g. tutor chat streaming); close only if the selection moved.
+      if (!(e.target === document || e.target === e.currentTarget || (e.target instanceof Node && auswahl.um && e.target.contains(auswahl.um)))) return;
       schliesseAuswahl();
     };
     const beiRad = (e: WheelEvent) => {
