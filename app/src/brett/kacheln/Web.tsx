@@ -68,8 +68,18 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
   const [auswahl, setAuswahl] = useState<Auswahl | null>(null);
   const [leuchtet, setLeuchtet] = useState<number | null>(null);
   const [meldung, setMeldung] = useState<string | null>(null);
+  const [ziehtBild, setZiehtBild] = useState(false);
+  const ziehtBildRef = useRef(false);
+  const aktiv = useRef(true);
   const kachel = useRef<HTMLElement>(null);
   const leser = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    aktiv.current = true;
+    return () => {
+      aktiv.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let aktiv = true;
@@ -124,12 +134,23 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
     setAuswahl(s && s.rangeCount && leser.current ? auswahlAuszug(s.getRangeAt(0), leser.current) : null);
   };
   const zieheBild = (url: string, alt: string, stelle: number) => {
-    if (nurLesen()) return;
+    if (nurLesen() || ziehtBildRef.current) return;
+    ziehtBildRef.current = true;
+    setZiehtBild(true);
     setMeldung(null);
-    invoke<string>("web_bild_ablegen", { url }).then(
-      (bild) => ziehe({ bild, auszug: alt || undefined, stelle }),
-      (e) => setMeldung(`Bild ließ sich nicht übernehmen: ${String(e)}`),
-    );
+    invoke<string>("web_bild_ablegen", { url })
+      .then(
+        (bild) => {
+          if (aktiv.current) ziehe({ bild, auszug: alt || undefined, stelle });
+        },
+        (e) => {
+          if (aktiv.current) setMeldung(`Bild ließ sich nicht übernehmen: ${String(e)}`);
+        },
+      )
+      .finally(() => {
+        ziehtBildRef.current = false;
+        if (aktiv.current) setZiehtBild(false);
+      });
   };
 
   return (
@@ -208,7 +229,7 @@ export function WebKachel({ el, style }: { el: WebEl; style: CSSProperties }) {
                 <figure key={i} data-stelle={i} className={["brett-web-bild", klasse].filter(Boolean).join(" ")}>
                   <figcaption>Bild{a.text ? `: ${a.text}` : ""}</figcaption>
                   {bild && (
-                    <button type="button" className="brett-web-knopf brett-web-ziehen" onClick={() => zieheBild(bild, a.text, i)}>
+                    <button type="button" className="brett-web-knopf brett-web-ziehen" disabled={ziehtBild} onClick={() => zieheBild(bild, a.text, i)}>
                       Aufs Whiteboard ziehen
                     </button>
                   )}

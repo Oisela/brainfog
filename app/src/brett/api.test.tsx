@@ -120,4 +120,25 @@ describe("BrettProbe mit echten Brettern", () => {
     }
     expect(document.querySelector("[role=alert]")?.textContent).toContain("`brett_lege` abgelehnt");
   });
+
+  it("blocks double-click on Probe-Brett anlegen while in flight and stops on unmount (#2623)", async () => {
+    const { api } = falscheHuelle();
+    let loese!: (v: { id: string; titel: string; ordner: string }) => void;
+    api.anlegen.mockImplementationOnce(() => new Promise((r) => (loese = r)));
+    vi.useFakeTimers();
+    try {
+      await act(async () => root.render(<BrettProbe api={api} />));
+      const btn = knopf("Probe-Brett anlegen");
+      await act(async () => btn.click());
+      expect(btn.disabled).toBe(true);
+      await act(async () => btn.click());
+      expect(api.anlegen).toHaveBeenCalledTimes(1);
+      await act(async () => loese({ id: "NEU", titel: "Probe-Brett", ordner: "" }));
+      act(() => root.unmount());
+      await act(async () => vi.advanceTimersByTimeAsync(10_000));
+      expect(api.anhaengen).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

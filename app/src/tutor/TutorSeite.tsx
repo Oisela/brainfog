@@ -107,10 +107,10 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
     const gemerkt = arbeitsort.sollWiederherstellen("tutor") ? arbeitsort.lese() : null;
     const warStartRestore = gemerkt ? arbeitsort.istStartWiederherstellung("tutor") : false;
     const gesuchteId = gemerkt?.lektion?.id ?? gemerkt?.whiteboard?.id ?? null;
-    if (gemerkt) arbeitsort.markiereWiederhergestellt("tutor");
     whiteboardsListe()
       .then((liste) => {
         if (!aktiv) return;
+        if (gemerkt) arbeitsort.markiereWiederhergestellt("tutor");
         if (gesuchteId) {
           const gefunden = liste.find((w) => w.id === gesuchteId);
           if (gefunden) {

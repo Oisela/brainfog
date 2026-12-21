@@ -111,9 +111,9 @@ it("captures the pointer on the card so the browser can deliver a real double cl
 it("moves the card by dragging, like a note", async () => {
   await render();
   const raum = host.querySelector<HTMLElement>(".brett-raum")!;
-  await act(async () => card().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 10, clientY: 10 })));
-  await act(async () => raum.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: 50, clientY: 10 })));
-  await act(async () => raum.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1, clientX: 50, clientY: 10 })));
+  await act(async () => card().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, pointerId: 1, clientX: 10, clientY: 10 })));
+  await act(async () => raum.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 1, pointerId: 1, clientX: 50, clientY: 10 })));
+  await act(async () => raum.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, buttons: 0, pointerId: 1, clientX: 50, clientY: 10 })));
   expect(aendern).toHaveBeenCalledWith(expect.objectContaining({ art: "brett_aendere", id: "K1" }));
 });
 

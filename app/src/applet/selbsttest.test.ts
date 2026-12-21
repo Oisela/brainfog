@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { baueMock, type MockOptionen } from "./mock-applet";
 import { pruefeApplet } from "./selbsttest";
 import { testFeder } from "./test-applet";
@@ -17,6 +17,18 @@ describe("pruefeApplet", () => {
     expect(presets).toEqual(Object.keys(testFeder.meta.presets));
     expect(mock.empfangen.filter((n) => n.typ === "szene")).toHaveLength(1);
     expect(mock.empfangen[0]).toMatchObject({ typ: "init" });
+  });
+
+  it("clears the bereit timeout once bereit arrives (#2623)", async () => {
+    vi.useFakeTimers();
+    try {
+      const mock = baueMock(testFeder.meta);
+      const r = await pruefeApplet(testFeder.meta, mock.bruecke, { bereitMs: 3000, wertMs: 1000 });
+      expect(r.ok).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("fails if there is no bereit within the time limit", async () => {

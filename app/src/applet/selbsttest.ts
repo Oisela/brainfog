@@ -103,9 +103,14 @@ export async function pruefeApplet(
   try {
     bruecke.init({ stufe: "C", farbschema: "dunkel", sprache: "de" });
     await new Promise<void>((resolve) => {
-      stand.aufBereit = resolve;
       if (stand.bereit) return resolve();
-      setTimeout(resolve, bereitMs);
+      const fertig = () => {
+        clearTimeout(timer);
+        stand.aufBereit = null;
+        resolve();
+      };
+      stand.aufBereit = fertig;
+      const timer = setTimeout(fertig, bereitMs);
     });
     const bereit = stand.bereit;
     if (!bereit) {

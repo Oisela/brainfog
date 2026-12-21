@@ -648,6 +648,11 @@ describe("Zusammenfassen wie im Entwurf (0.7, Z2a-S, Z-E7)", () => {
       { text: "$r → 0$", sackgasse: true },
       { text: "Ergebnis", sackgasse: false },
     ]);
+    expect(wegStationen("Ansatz → ✗ → Ergebnis")).toEqual([
+      { text: "Ansatz", sackgasse: false },
+      { text: "Ergebnis", sackgasse: false },
+    ]);
+    expect(wegStationen("Ansatz → ✗   ")).toBeNull();
   });
 
   it("draws the way as a line, the last station reached, the dead end apart", () => {

@@ -27,8 +27,17 @@ export function Herkunft({ kachel, zeile, herkunft, marke }: { kachel: string; z
   const [klick, setKlick] = useState<FormelMarke | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [offen, setOffen] = useState(false);
+  const [speichert, setSpeichert] = useState(false);
+  const speichertRef = useRef(false);
+  const aktiv = useRef(true);
   const huelle = useRef<HTMLSpanElement>(null);
   const knopf = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    aktiv.current = true;
+    return () => {
+      aktiv.current = false;
+    };
+  }, []);
   useEffect(() => setKlick(null), [marke]);
   const jetzt = klick ?? marke;
 
@@ -51,14 +60,21 @@ export function Herkunft({ kachel, zeile, herkunft, marke }: { kachel: string; z
 
   async function setze(neu: FormelMarke) {
     zu();
-    if (!brett || neu === jetzt) return;
+    if (!brett || neu === jetzt || speichertRef.current) return;
+    speichertRef.current = true;
+    setSpeichert(true);
     setKlick(neu);
     setFehler(null);
     try {
       await invoke("brett_marke", { id: brett.id, kachel, zeile, marke: neu });
     } catch (e) {
-      setKlick(null);
-      setFehler(String(e));
+      if (aktiv.current) {
+        setKlick(null);
+        setFehler(String(e));
+      }
+    } finally {
+      speichertRef.current = false;
+      if (aktiv.current) setSpeichert(false);
     }
   }
 
@@ -106,7 +122,7 @@ export function Herkunft({ kachel, zeile, herkunft, marke }: { kachel: string; z
             </span>
           )}
           {MARKEN.map(([m, n]) => (
-            <button key={m} type="button" role="menuitemradio" aria-checked={jetzt === m} disabled={!brett} onClick={() => void setze(m)}>
+            <button key={m} type="button" role="menuitemradio" aria-checked={jetzt === m} disabled={!brett || speichert} onClick={() => void setze(m)}>
               {n}
             </button>
           ))}

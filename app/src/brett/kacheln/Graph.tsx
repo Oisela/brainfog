@@ -67,8 +67,10 @@ function graphGeometrie(el: GraphEl) {
   const padB = 22;
   const plotW = Math.max(20, svgW - padL - padR);
   const plotH = Math.max(20, svgH - padT - padB);
-  const sx = (x: number) => padL + ((x - el.x_achse.von) / (el.x_achse.bis - el.x_achse.von)) * plotW;
-  const sy = (y: number) => padT + plotH - ((y - el.y_achse.von) / (el.y_achse.bis - el.y_achse.von)) * plotH;
+  const xSpan = el.x_achse.bis - el.x_achse.von;
+  const ySpan = el.y_achse.bis - el.y_achse.von;
+  const sx = (x: number) => (Number.isFinite(xSpan) && xSpan > 0 ? padL + ((x - el.x_achse.von) / xSpan) * plotW : padL + plotW / 2);
+  const sy = (y: number) => (Number.isFinite(ySpan) && ySpan > 0 ? padT + plotH - ((y - el.y_achse.von) / ySpan) * plotH : padT + plotH / 2);
   return { xLabel, yLabel, svgW, svgH, padL, padT, plotW, plotH, sx, sy };
 }
 
@@ -248,7 +250,14 @@ export function GraphKachel({ el, style }: { el: GraphEl; style: CSSProperties }
         : ersteFn
           ? ersteFn({ ...reglerWerte, [varName]: x })
           : NaN;
-    if (!Number.isFinite(y) || x < el.x_achse.von || x > el.x_achse.bis || y < el.y_achse.von || y > el.y_achse.bis) {
+    if (
+      !Number.isFinite(y) ||
+      !(el.x_achse.bis > el.x_achse.von && el.y_achse.bis > el.y_achse.von) ||
+      x < el.x_achse.von ||
+      x > el.x_achse.bis ||
+      y < el.y_achse.von ||
+      y > el.y_achse.bis
+    ) {
       return [];
     }
     return [{ id: tab.id, cx: sx(x), cy: sy(y) }];

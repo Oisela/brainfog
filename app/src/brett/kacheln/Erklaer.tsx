@@ -100,7 +100,7 @@ function ErklaerKachel({
             if (b) abspiel.kachel(tafel, b, el.id);
           }}
           onNachricht={(n) => {
-            if (!autoHoehe || n.typ !== "hoehe") return;
+            if (!autoHoehe || n.typ !== "hoehe" || !Number.isFinite(n.hoehe) || n.hoehe <= 0) return;
             // +2 px for the 1 px top/bottom border of `.brett-karte[data-lebt="1"]`.
             const begrenzt = Math.max(MIN_ERKLAER_HOEHE, Math.min(MAX_ERKLAER_HOEHE, Math.ceil(n.hoehe) + 2));
             setInhaltHoehe((alt) => (alt !== null && Math.abs(alt - begrenzt) <= 2 ? alt : begrenzt));

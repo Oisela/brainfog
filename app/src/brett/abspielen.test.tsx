@@ -324,7 +324,7 @@ describe("BrettAbspielen", () => {
     const schreibbar = () => act(async () => root.render(<BrettAbspielen stand={BEISPIEL} aendern={aendern} />));
     const zoom = () => Number(/scale\(([^)]+)\)/.exec(box.querySelector<HTMLElement>(".brett-welt")!.style.transform)![1]);
     const zeiger = (ziel: Element, typ: string, x: number, y = 0) =>
-      act(async () => void ziel.dispatchEvent(new PointerEvent(typ, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y })));
+      act(async () => void ziel.dispatchEvent(new PointerEvent(typ, { bubbles: true, button: 0, buttons: typ === "pointerup" ? 0 : 1, pointerId: 1, clientX: x, clientY: y })));
 
     it("moves an element by dragging, with one brett_aendere on release", async () => {
       await schreibbar();
@@ -352,6 +352,20 @@ describe("BrettAbspielen", () => {
       expect(aendern).toHaveBeenCalledTimes(1);
       expect(el.style.left).toBe(vorher);
       expect(box.querySelector('[role="alert"]')?.textContent).toContain("abgelehnt");
+    });
+
+    it("cancels a stuck tile drag when pointermove arrives without primary button pressed (#2623)", async () => {
+      await schreibbar();
+      const el = box.querySelector<HTMLElement>(`[data-id="${BEISPIEL.elemente[0].id}"]`)!;
+      const vorher = el.style.left;
+      const k = zoom();
+      await zeiger(el, "pointerdown", 10);
+      await zeiger(el, "pointermove", 10 + 200 * k);
+      expect(el.style.left).not.toBe(vorher);
+      await act(async () => void el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: -1, buttons: 0, pointerId: 1, clientX: 10 + 300 * k, clientY: 0 })));
+      expect(el.style.left).toBe(vorher);
+      await zeiger(el, "pointerup", 10 + 300 * k);
+      expect(aendern).not.toHaveBeenCalled();
     });
 
     it("pans, not moves, on the empty plane and on a box away from its title", async () => {

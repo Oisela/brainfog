@@ -72,8 +72,11 @@ describe("Stift, Formel und Schieben als Ereignis", () => {
     const formel = (f: string) => ({ art: "brett_lege", wer: "ich", element: { art: "formel", id: "F", formel: f, x: 12, y: -5 } });
     expect(eigeneFormel(" \\frac{a}{b} ", 123, -47, "F")).toEqual(formel("$\\frac{a}{b}$"));
     expect(eigeneFormel("$E = mc^2$", 123, -47, "F")).toEqual(formel("$E = mc^2$"));
+    expect(eigeneFormel("$$E = mc^2$$", 123, -47, "F")).toEqual(formel("$E = mc^2$"));
     expect(eigeneFormel("  ", 0, 0, "F")).toBeNull();
     expect(eigeneFormel("$$", 0, 0, "F")).toBeNull();
+    expect(eigeneFormel("$$$$", 0, 0, "F")).toBeNull();
+    expect(eigeneFormel("$$   $$", 0, 0, "F")).toBeNull();
   });
 
   it("lays a place from the PDF as his own cut-out, as high as the place needs (A8)", () => {
@@ -112,6 +115,13 @@ describe("Stift, Formel und Schieben als Ereignis", () => {
     expect(bild("anhang/wb/A.png", 120, 3, 0, 0, "B").element).toMatchObject({ b: 12, h: 1 });
     // A tall portrait picture is also bounded in height while keeping its aspect ratio (#2451).
     expect(bild("anhang/wb/H.png", 600, 1200, 500, 500, "H").element).toMatchObject({ b: 24, h: 48 });
+    // Zero, negative or non-finite image dimensions never divide by zero or yield NaN (#2623).
+    const leer = bild("anhang/wb/Z.png", 0, 0, 500, 300, "Z").element as { x: number; y: number; b: number; h: number };
+    expect(leer).toMatchObject({ b: 40, h: 48, x: 30, y: 6 });
+    const kaputt = bild("anhang/wb/N.png", -100, Number.NaN, 500, 300, "N").element as { x: number; y: number; b: number; h: number };
+    expect([kaputt.x, kaputt.y, kaputt.b, kaputt.h].every(Number.isFinite)).toBe(true);
+    expect(kaputt.b).toBeGreaterThan(0);
+    expect(kaputt.h).toBeGreaterThan(0);
   });
 
   it("resizes a cut-out at its corner: the place keeps its shape, the source line its room (T2, F38)", () => {
