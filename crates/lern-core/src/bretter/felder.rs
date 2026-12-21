@@ -288,6 +288,7 @@ mod tests {
             rechnung: String::new(),
             linie: None,
             ich: false,
+            hat_titel: super::super::platz::hat_titel(e),
         }));
         let gelegt = els
             .into_iter()
@@ -420,6 +421,10 @@ mod tests {
         assert!(t52[1] >= a[1] + TITEL, "{t52:?} in {a:?}");
         assert_eq!(p[0], 56.0, "pfad left indent in Feld B: {p:?} in {b:?}");
         assert!(p[1] >= b[1] + TITEL, "pfad below title: {p:?} in {b:?}");
+        assert!(
+            p[1] + p[3] <= b[1] + b[3],
+            "pfad stays inside bottom of Feld B: {p:?} in {b:?}"
+        );
 
         let mut els2 = vier_felder();
         els2.push(json!({"art": "text", "text": f56, "feld": "A"}));
