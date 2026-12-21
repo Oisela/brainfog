@@ -245,6 +245,8 @@ export default function NotizKachel({ el }: { el: Extract<BrettElement, { art: "
             seite={1}
             kennung={pdf.kennung}
             lesen={() => explorerApi.lesen(inhalt.vault, pdf.kennung)}
+            meta={() => explorerApi.meta(inhalt.vault, pdf.kennung)}
+            cacheSchluessel={`datei:${inhalt.vault}:${pdf.kennung}`}
             schreiben={(_datei, bytes, stand) => explorerApi.pdfSchreiben(inhalt.vault, pdf.kennung, bytes, stand)}
             onFehler={setPdfFehler}
           />

@@ -1327,6 +1327,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           datei={datei.pfad}
           seite={1}
           lesen={() => api.lesen(vault, datei.kennung)}
+          meta={api.meta ? () => api.meta(vault, datei.kennung) : undefined}
+          cacheSchluessel={`datei:${vault}:${datei.kennung}`}
           schreiben={(_d, daten, stand) => api.pdfSchreiben(vault, datei.kennung, daten, stand)}
           notizenLesen={() => api.pdfNotizen(vault, datei.kennung)}
           notizSetzen={(_d, s, x, y, t) => api.pdfNotizSetzen(vault, datei.kennung, s, x, y, t)}

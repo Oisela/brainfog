@@ -161,6 +161,8 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
               seite={el.seite ?? 1}
               sprung={sprung}
               lesen={lesen}
+              meta={() => explorerApi.meta(vault, kennung)}
+              cacheSchluessel={`datei:${vault}:${kennung}`}
               // As in Dateien (8. 12.): marker, pen and notes work on the tile too and land in the same file.
               schreiben={(_d, daten, stand) => explorerApi.pdfSchreiben(vault, kennung, daten, stand)}
               notizenLesen={() => explorerApi.pdfNotizen(vault, kennung)}

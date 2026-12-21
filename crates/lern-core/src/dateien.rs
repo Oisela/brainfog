@@ -2277,6 +2277,17 @@ pub fn lies(v: &Vault, vault: Id, datei: Id) -> Result<Vec<u8>> {
     crate::datei_cache::lies_bytes(&pfad, &meta)
 }
 
+/// File modification time (Unix ms) and byte length of a known file on disk, for PDF cache validation.
+pub fn meta(v: &Vault, vault: Id, datei: Id) -> Result<(u64, u64)> {
+    let (_, _, m) = auf_platte_mit_meta(v, vault, datei)?;
+    let mtime_ms = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64);
+    Ok((mtime_ms, m.len()))
+}
+
 /// Writes annotated PDF bytes of a known file back to disk, creating `<name>.original.pdf` once beforehand.
 /// `stand` as in [`crate::pdf_anmerkungen::schreibe`].
 pub fn pdf_schreiben(v: &Vault, vault: Id, datei: Id, bytes: &[u8], stand: &str) -> Result<()> {

@@ -474,6 +474,16 @@ pub async fn dateien_lesen(
 }
 
 #[tauri::command]
+pub async fn dateien_meta(
+    state: State<'_, AppState>,
+    vault: Id,
+    datei: Id,
+) -> Result<crate::pruefungsbereich::DateiMeta, String> {
+    let (mtime_ms, groesse) = with_vault(&state, |v| dateien::meta(v, vault, datei))?;
+    Ok(crate::pruefungsbereich::DateiMeta { mtime_ms, groesse })
+}
+
+#[tauri::command]
 pub async fn dateien_pdf_schreiben(
     state: State<'_, AppState>,
     request: tauri::ipc::Request<'_>,

@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { hoereBildAbwurf, koepfe } from "../api";
+import { hoereBildAbwurf, koepfe, type PdfDateiMeta } from "../api";
 import type { CortexAngaben } from "../../../typen/CortexAngaben";
 import type { CortexDurchsicht } from "../../../typen/CortexDurchsicht";
 import type { CortexLage } from "../../../typen/CortexLage";
@@ -40,6 +40,7 @@ export const explorerApi = {
   cortexe: () => invoke<string[]>("dateien_cortexe"),
   baum: (vault: string) => invoke<Baum>("dateien_baum", { vault }),
   lesen: (vault: string, datei: string) => invoke<ArrayBuffer>("dateien_lesen", { vault, datei }),
+  meta: (vault: string, datei: string) => invoke<PdfDateiMeta>("dateien_meta", { vault, datei }),
   /** `stand` as in `pdfSchreiben` of ../api. */
   pdfSchreiben: (vault: string, datei: string, daten: Uint8Array, stand: string) =>
     invoke<void>("dateien_pdf_schreiben", daten, { headers: koepfe({ vault, datei, stand }) }),

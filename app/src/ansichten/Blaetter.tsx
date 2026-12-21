@@ -764,6 +764,8 @@ function BlattKachel({
             seite={pdf.seite}
             kennung={pdfQuelle?.datei.kennung}
             lesen={pdfQuelle ? () => explorerApi.lesen(pdfQuelle.vault, pdfQuelle.datei.kennung) : undefined}
+            meta={pdfQuelle ? () => explorerApi.meta(pdfQuelle.vault, pdfQuelle.datei.kennung) : undefined}
+            cacheSchluessel={pdfQuelle ? `datei:${pdfQuelle.vault}:${pdfQuelle.datei.kennung}` : undefined}
             onFehler={(e) => {
               setPdf(null);
               setFehler(e);

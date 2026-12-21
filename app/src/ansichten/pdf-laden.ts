@@ -41,6 +41,10 @@ export interface PdfDokument {
    * saved meanwhile (0.7, C2): the bytes to save instead.
    */
   legeAuf?(daten: ArrayBuffer): Promise<Uint8Array>;
+  /** Pre-renders a neighbor page offscreen into the document's page bitmap cache. */
+  vorrendern?(seite: number, breite: number): Promise<void>;
+  /** Cancels any running foreground or background page render tasks. */
+  abbrechen?(): void;
   /** Fires when annotations become modified (stroke/highlight added or changed). */
   beiAenderung?(fn: () => void): () => void;
   schliesse(): void;
@@ -138,10 +142,47 @@ export function pdfRenderDichte(dpr: number, ausschnitt: boolean): number {
   return Math.min(Math.max(basis * 1.5, AUSSCHNITT_MIN_DICHTE), AUSSCHNITT_MAX_DICHTE);
 }
 
-type PdfJs = Awaited<ReturnType<typeof ladePdfJs>>;
+type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
 
-function ladePdfJs() {
-  return import("pdfjs-dist/legacy/build/pdf.mjs");
+/**
+ * True when the JS engine supports all ES/Web APIs required by pdfjs-dist's modern build
+ * (WebView2/Chromium/Firefox), avoiding legacy polyfill overhead; falls back to legacy on older WebKitGTK.
+ */
+export function unterstuetztModernesPdfJs(): boolean {
+  return (
+    typeof (Promise as unknown as { withResolvers?: unknown }).withResolvers === "function" &&
+    typeof (Promise as unknown as { try?: unknown }).try === "function" &&
+    typeof (Map.prototype as unknown as { getOrInsertComputed?: unknown }).getOrInsertComputed === "function" &&
+    typeof (Uint8Array as unknown as { fromBase64?: unknown }).fromBase64 === "function" &&
+    typeof (Uint8Array.prototype as unknown as { toBase64?: unknown }).toBase64 === "function" &&
+    typeof (Math as unknown as { sumPrecise?: unknown }).sumPrecise === "function" &&
+    typeof OffscreenCanvas !== "undefined"
+  );
+}
+
+let pdfJsBereit: Promise<PdfJs> | null = null;
+
+function ladePdfJsMitWorker(): Promise<PdfJs> {
+  if (!pdfJsBereit) {
+    pdfJsBereit = (async () => {
+      const modern = unterstuetztModernesPdfJs();
+      const [pdfjs, worker] = modern
+        ? await Promise.all([
+            import("pdfjs-dist"),
+            import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+          ])
+        : await Promise.all([
+            import("pdfjs-dist/legacy/build/pdf.mjs"),
+            import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url"),
+          ]);
+      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+      return pdfjs as unknown as PdfJs;
+    })().catch((e) => {
+      pdfJsBereit = null;
+      throw e;
+    });
+  }
+  return pdfJsBereit;
 }
 
 function ereignisBus() {
@@ -163,11 +204,7 @@ function ereignisBus() {
 }
 
 async function oeffne(daten: ArrayBuffer) {
-  const [pdfjs, worker] = await Promise.all([
-    ladePdfJs(),
-    import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url"),
-  ]);
-  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+  const pdfjs = await ladePdfJsMitWorker();
   const pfad = import.meta.env.DEV ? "/node_modules/pdfjs-dist/wasm/" : "/pdfjs-wasm/";
   const aufgabe = pdfjs.getDocument({
     data: new Uint8Array(daten),
@@ -198,29 +235,232 @@ export async function pdfTexte(daten: ArrayBuffer): Promise<{ seite: number; tex
   }
 }
 
-export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
-  const { pdfjs, aufgabe } = await oeffne(daten);
-  const dokument = await aufgabe.promise;
+export interface PdfDateiMeta {
+  mtimeMs: number;
+  groesse: number;
+}
 
-  // A canvas takes one render at a time: the running one is cancelled and awaited first.
-  let laufend: { abbrechen: () => void; fertig: Promise<void> } | null = null;
-  let aktuellesWerkzeug: PdfWerkzeug = "aus";
-  let geaendert = false;
-  // "seite:werkzeug" already reported: each is logged once per opening, not with every save.
-  const gemeldet = new Set<string>();
-  const aenderungHoerer = new Set<() => void>();
+export interface PdfGecachtErgebnis {
+  dokument: PdfDokument;
+  stand: string;
+  cacheHit: boolean;
+}
+
+interface GecachteSeite {
+  canvas: HTMLCanvasElement;
+  cssBreite: number;
+}
+
+type PdfAufgabe = Awaited<ReturnType<typeof oeffne>>["aufgabe"];
+type PdfJsDokument = Awaited<PdfAufgabe["promise"]>;
+
+interface CacheEintrag {
+  schluessel: string;
+  stempel: string;
+  pdfjs: PdfJs;
+  aufgabe: PdfAufgabe;
+  dokument: PdfJsDokument;
+  stand: string;
+  seitenCache: Map<string, GecachteSeite>;
+  aenderungHoerer: Set<() => void>;
+  geaendert: boolean;
+  aktiv: number;
+  veraltet: boolean;
+}
+
+/** Keep up to 6 parsed PDFDocumentProxy instances in RAM across tab/file switches (#2579). */
+const MAX_CACHE_DOKUMENTE = 6;
+/** Keep up to 8 rendered full-page bitmaps per cached document for instant scroll/reopen (#2579). */
+const MAX_SEITEN_CACHE = 8;
+
+const dokCache = new Map<string, CacheEintrag>();
+
+function leereSeitenCache(cache: Map<string, GecachteSeite>) {
+  for (const s of cache.values()) s.canvas.width = s.canvas.height = 0;
+  cache.clear();
+}
+
+function zerstoereEintrag(eintrag: CacheEintrag) {
+  eintrag.aenderungHoerer.clear();
+  leereSeitenCache(eintrag.seitenCache);
+  void eintrag.aufgabe.destroy();
+}
+
+function gebeFrei(eintrag: CacheEintrag) {
+  eintrag.aktiv = Math.max(0, eintrag.aktiv - 1);
+  if (eintrag.veraltet && eintrag.aktiv === 0) {
+    zerstoereEintrag(eintrag);
+  }
+}
+
+function verwerfeEintrag(eintrag: CacheEintrag) {
+  if (dokCache.get(eintrag.schluessel) === eintrag) dokCache.delete(eintrag.schluessel);
+  eintrag.veraltet = true;
+  if (eintrag.aktiv === 0) zerstoereEintrag(eintrag);
+}
+
+function verdraengeUeberschuss(max: number) {
+  while (dokCache.size > max) {
+    let opfer: CacheEintrag | undefined;
+    for (const e of dokCache.values()) {
+      if (e.aktiv === 0) {
+        opfer = e;
+        break;
+      }
+    }
+    if (!opfer) opfer = dokCache.values().next().value;
+    if (!opfer) break;
+    verwerfeEintrag(opfer);
+  }
+}
+
+function erstelleCacheEintrag(
+  schluessel: string,
+  stempel: string,
+  pdfjs: PdfJs,
+  aufgabe: PdfAufgabe,
+  dokument: PdfJsDokument,
+  stand: string,
+): CacheEintrag {
+  const eintrag: CacheEintrag = {
+    schluessel,
+    stempel,
+    pdfjs,
+    aufgabe,
+    dokument,
+    stand,
+    seitenCache: new Map(),
+    aenderungHoerer: new Set(),
+    geaendert: false,
+    aktiv: 1,
+    veraltet: false,
+  };
   // pdf.js types initialize these hooks as `null` instead of `(() => void) | null`.
   const ablage = dokument.annotationStorage as unknown as {
     onSetModified: (() => void) | null;
     onResetModified: (() => void) | null;
   };
-  ablage.onSetModified = () => {
-    geaendert = true;
-    for (const fn of [...aenderungHoerer]) fn();
+  if (ablage) {
+    ablage.onSetModified = () => {
+      eintrag.geaendert = true;
+      for (const fn of [...eintrag.aenderungHoerer]) fn();
+    };
+    ablage.onResetModified = () => {
+      eintrag.geaendert = false;
+    };
+  }
+  return eintrag;
+}
+
+/**
+ * Opens a PDF through the in-memory LRU document cache, validated against file `mtimeMs` and size.
+ * On cache hit, skips IPC byte transfer and pdf.js parsing completely (#2579).
+ */
+export async function oeffnePdfGecacht(opts: {
+  schluessel: string;
+  meta: () => Promise<PdfDateiMeta>;
+  lesen: () => Promise<ArrayBuffer>;
+  version?: (daten: ArrayBuffer) => Promise<string>;
+  maxEintraege?: number;
+}): Promise<PdfGecachtErgebnis> {
+  const m = await opts.meta();
+  const stempel = `${m.mtimeMs}:${m.groesse}`;
+  const treffer = dokCache.get(opts.schluessel);
+  if (treffer && !treffer.veraltet && treffer.stempel === stempel) {
+    dokCache.delete(opts.schluessel);
+    dokCache.set(opts.schluessel, treffer);
+    treffer.aktiv++;
+    return {
+      dokument: baueDokumentHandle(treffer, () => gebeFrei(treffer)),
+      stand: treffer.stand,
+      cacheHit: true,
+    };
+  }
+  if (treffer) verwerfeEintrag(treffer);
+
+  const daten = await opts.lesen();
+  // WebCrypto copies the bytes before pdf.js transfers them to the worker.
+  const standPromise = opts.version ? opts.version(daten) : Promise.resolve("");
+  const { pdfjs, aufgabe } = await oeffne(daten);
+  const [dokument, stand] = await Promise.all([aufgabe.promise, standPromise]);
+  const eintrag = erstelleCacheEintrag(opts.schluessel, stempel, pdfjs, aufgabe, dokument, stand);
+
+  const alt = dokCache.get(opts.schluessel);
+  if (alt) verwerfeEintrag(alt);
+  dokCache.set(opts.schluessel, eintrag);
+  verdraengeUeberschuss(opts.maxEintraege ?? MAX_CACHE_DOKUMENTE);
+
+  return {
+    dokument: baueDokumentHandle(eintrag, () => gebeFrei(eintrag)),
+    stand,
+    cacheHit: false,
   };
-  ablage.onResetModified = () => {
-    geaendert = false;
-  };
+}
+
+/** Invalidates one cached PDF document (e.g. after saving annotations). */
+export function pdfCacheUngueltig(schluessel?: string): void {
+  if (!schluessel) return;
+  const eintrag = dokCache.get(schluessel);
+  if (eintrag) verwerfeEintrag(eintrag);
+}
+
+/** Evicts and destroys all idle cached PDF documents (primarily for tests). */
+export function leerePdfCache(): void {
+  for (const eintrag of [...dokCache.values()]) verwerfeEintrag(eintrag);
+}
+
+function seitenCacheSchluessel(seite: number, breite: number, dichte: number): string {
+  return `${seite}@${Math.round(breite * 10)}@${dichte}`;
+}
+
+function speichereSeiteImCache(
+  cache: Map<string, GecachteSeite>,
+  schluessel: string,
+  quelle: HTMLCanvasElement,
+  cssBreite: number,
+  kopieren: boolean,
+) {
+  let bild = quelle;
+  if (kopieren) {
+    if (typeof document === "undefined" || quelle.width <= 0 || quelle.height <= 0) return;
+    const kopie = document.createElement("canvas");
+    const ctx = kopie.getContext("2d");
+    if (!ctx) return;
+    kopie.width = quelle.width;
+    kopie.height = quelle.height;
+    ctx.drawImage(quelle, 0, 0);
+    bild = kopie;
+  }
+  const alt = cache.get(schluessel);
+  if (alt && alt.canvas !== bild) alt.canvas.width = alt.canvas.height = 0;
+  cache.delete(schluessel);
+  cache.set(schluessel, { canvas: bild, cssBreite });
+  while (cache.size > MAX_SEITEN_CACHE) {
+    const aeltester = cache.keys().next().value;
+    if (aeltester === undefined) break;
+    const weg = cache.get(aeltester);
+    if (weg) weg.canvas.width = weg.canvas.height = 0;
+    cache.delete(aeltester);
+  }
+}
+
+export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
+  const { pdfjs, aufgabe } = await oeffne(daten);
+  const dokument = await aufgabe.promise;
+  const eintrag = erstelleCacheEintrag("", "", pdfjs, aufgabe, dokument, "");
+  return baueDokumentHandle(eintrag, () => zerstoereEintrag(eintrag));
+}
+
+function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): PdfDokument {
+  const { pdfjs, dokument, seitenCache } = eintrag;
+
+  // A canvas takes one render at a time: the running one is cancelled and awaited first.
+  let laufend: { abbrechen: () => void; fertig: Promise<void> } | null = null;
+  let vorrenderLaufend: { abbrechen: () => void; fertig: Promise<void> } | null = null;
+  let aktuellesWerkzeug: PdfWerkzeug = "aus";
+  // "seite:werkzeug" already reported: each is logged once per opening, not with every save.
+  const gemeldet = new Set<string>();
+  const eigeneHoerer = new Set<() => void>();
 
   type SeiteEbenen = {
     blatt: HTMLElement;
@@ -485,6 +725,42 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
     bus.dispatch("pagechanging", { pageNumber: seite });
   }
 
+  function abbrechen() {
+    laufend?.abbrechen();
+    vorrenderLaufend?.abbrechen();
+  }
+
+  function seiteGeometrie(
+    page: Awaited<ReturnType<typeof dokument.getPage>>,
+    breite: number,
+    bereich?: Bereich,
+  ) {
+    const basis = page.getViewport({ scale: 1 });
+    const cssSkala = breite / basis.width;
+    const { x, y, b, h } = bereich ?? { x: 0, y: 0, b: 1, h: 1 };
+    let dichte = pdfRenderDichte(window.devicePixelRatio || 1, !!bereich);
+    const cssBreite = basis.width * cssSkala * b;
+    const cssHoehe = basis.height * cssSkala * h;
+    if (bereich) {
+      // Keep cut-out backing canvases within GPU texture limits on WebKitGTK/Chromium.
+      const maxKante = Math.max(cssBreite, cssHoehe) * dichte;
+      if (maxKante > MAX_AUSSCHNITT_KANTE) {
+        dichte = (dichte * MAX_AUSSCHNITT_KANTE) / maxKante;
+      }
+    }
+    const cssViewport = page.getViewport({ scale: cssSkala });
+    const viewport = bereich ? page.getViewport({ scale: cssSkala * dichte }) : cssViewport;
+    // Only the cut-out gets pixels: a narrow one would otherwise hold a whole page at its zoom (audit 0.6, finding 11).
+    // round, not ceil: ceil can push a capped cut-out past MAX_AUSSCHNITT_KANTE; CSS width rounds up so nothing is cut (#1904).
+    const canvasBreite = Math.max(1, Math.round(cssBreite * dichte));
+    const canvasHoehe = Math.max(1, Math.round(cssHoehe * dichte));
+    // For full pages, map CSS viewport exactly onto integer backing pixels so canvas and textLayer align at DPR 1.5 / zoom (#2409).
+    const transform = bereich
+      ? [1, 0, 0, 1, -x * viewport.width, -y * viewport.height]
+      : [canvasBreite / cssBreite, 0, 0, canvasHoehe / cssHoehe, 0, 0];
+    return { basis, dichte, cssBreite, cssViewport, viewport, canvasBreite, canvasHoehe, transform };
+  }
+
   return {
     seiten: dokument.numPages,
     werkzeug(w) {
@@ -505,7 +781,7 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
     },
     async speichere() {
       manager?.endCurrentEditing();
-      if (!geaendert) return null;
+      if (!eintrag.geaendert) return null;
       const werte = (dokument.annotationStorage.serializable.map?.values() ?? []) as Iterable<{
         annotationType?: number;
         pageIndex?: number;
@@ -520,13 +796,13 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
         }
       }
       const daten = await dokument.saveDocument();
-      geaendert = false;
+      eintrag.geaendert = false;
       for (const k of neu.keys()) gemeldet.add(k);
       return {
         daten,
         gezeichnet: [...neu.values()],
         gescheitert() {
-          geaendert = true;
+          eintrag.geaendert = true;
           for (const k of neu.keys()) gemeldet.delete(k);
         },
       };
@@ -534,16 +810,23 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
     seiteEntfernen,
     gliederung: () => gliederungAus(dokument as unknown as MitGliederung),
     links: async (seite) => linksAus(dokument as unknown as MitZiel & { numPages: number }, (await dokument.getPage(seite)) as unknown as MitLinks),
+    abbrechen,
     beiAenderung(fn) {
-      aenderungHoerer.add(fn);
-      return () => void aenderungHoerer.delete(fn);
+      eigeneHoerer.add(fn);
+      eintrag.aenderungHoerer.add(fn);
+      return () => {
+        eigeneHoerer.delete(fn);
+        eintrag.aenderungHoerer.delete(fn);
+      };
     },
     schliesse() {
-      aenderungHoerer.clear();
+      abbrechen();
+      for (const fn of eigeneHoerer) eintrag.aenderungHoerer.delete(fn);
+      eigeneHoerer.clear();
       for (const s of [...ebenen.keys()]) seiteEntfernen(s);
       manager?.destroy();
       manager = null;
-      void aufgabe.destroy();
+      beiSchliessen();
     },
     async legeAuf(daten) {
       manager?.endCurrentEditing();
@@ -568,8 +851,59 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
         enden: g ? enden(g, s.str, inhalt.styles[items[i].fontName]?.fontFamily ?? "sans-serif") : undefined,
       }));
     },
+    vorrendern(seite, breite) {
+      if (seite < 1 || seite > dokument.numPages || breite <= 0 || typeof document === "undefined") {
+        return Promise.resolve();
+      }
+      const dichte = pdfRenderDichte(window.devicePixelRatio || 1, false);
+      const schluessel = seitenCacheSchluessel(seite, breite, dichte);
+      if (seitenCache.has(schluessel)) return Promise.resolve();
+
+      vorrenderLaufend?.abbrechen();
+      const vorher = Promise.all([
+        laufend?.fertig.catch(() => {}) ?? Promise.resolve(),
+        vorrenderLaufend?.fertig.catch(() => {}) ?? Promise.resolve(),
+      ]);
+      let abgebrochen = false;
+      let render: { cancel: () => void } | null = null;
+      const offscreen = document.createElement("canvas");
+      const fertig = vorher
+        .then(async () => {
+          if (abgebrochen || seitenCache.has(schluessel)) return;
+          const page = await dokument.getPage(seite);
+          if (abgebrochen) return;
+          const geo = seiteGeometrie(page, breite);
+          offscreen.width = geo.canvasBreite;
+          offscreen.height = geo.canvasHoehe;
+          const task = page.render({
+            canvas: offscreen,
+            viewport: geo.viewport,
+            transform: geo.transform,
+          });
+          render = task;
+          await task.promise;
+          if (abgebrochen) {
+            offscreen.width = offscreen.height = 0;
+            return;
+          }
+          speichereSeiteImCache(seitenCache, schluessel, offscreen, Math.ceil(geo.cssBreite), false);
+        })
+        .catch((e: unknown) => {
+          offscreen.width = offscreen.height = 0;
+          if ((e as { name?: string } | null)?.name !== "RenderingCancelledException") throw e;
+        });
+      vorrenderLaufend = {
+        fertig,
+        abbrechen: () => {
+          abgebrochen = true;
+          render?.cancel();
+        },
+      };
+      return fertig;
+    },
     zeichne(seite, canvas, breite, bereich) {
       laufend?.abbrechen();
+      vorrenderLaufend?.abbrechen();
       const vorher = laufend?.fertig ?? Promise.resolve();
       let abgebrochen = false;
       let render: { cancel: () => void } | null = null;
@@ -579,41 +913,38 @@ export async function ladePdf(daten: ArrayBuffer): Promise<PdfDokument> {
           if (abgebrochen) return;
           const page = await dokument.getPage(seite);
           if (abgebrochen) return;
-          const basis = page.getViewport({ scale: 1 });
-          const cssSkala = breite / basis.width;
-          const { x, y, b, h } = bereich ?? { x: 0, y: 0, b: 1, h: 1 };
-          let dichte = pdfRenderDichte(window.devicePixelRatio || 1, !!bereich);
-          const cssBreite = basis.width * cssSkala * b;
-          const cssHoehe = basis.height * cssSkala * h;
-          if (bereich) {
-            // Keep cut-out backing canvases within GPU texture limits on WebKitGTK/Chromium.
-            const maxKante = Math.max(cssBreite, cssHoehe) * dichte;
-            if (maxKante > MAX_AUSSCHNITT_KANTE) {
-              dichte = (dichte * MAX_AUSSCHNITT_KANTE) / maxKante;
+          const geo = seiteGeometrie(page, breite, bereich);
+          const cacheKey = !bereich ? seitenCacheSchluessel(seite, breite, geo.dichte) : null;
+          const treffer = cacheKey ? seitenCache.get(cacheKey) : undefined;
+          const zielCtx = treffer ? canvas.getContext("2d") : null;
+          if (treffer && zielCtx && cacheKey) {
+            // Touch LRU order and blit pre-rendered bitmap onto the visible canvas without re-rendering.
+            seitenCache.delete(cacheKey);
+            seitenCache.set(cacheKey, treffer);
+            canvas.width = treffer.canvas.width;
+            canvas.height = treffer.canvas.height;
+            canvas.style.width = `${treffer.cssBreite}px`;
+            zielCtx.drawImage(treffer.canvas, 0, 0);
+          } else {
+            canvas.width = geo.canvasBreite;
+            canvas.height = geo.canvasHoehe;
+            canvas.style.width = `${Math.ceil(geo.cssBreite)}px`;
+            const task = page.render({
+              canvas,
+              viewport: geo.viewport,
+              transform: geo.transform,
+            });
+            render = task;
+            await task.promise;
+            if (abgebrochen) return;
+            if (cacheKey) {
+              speichereSeiteImCache(seitenCache, cacheKey, canvas, Math.ceil(geo.cssBreite), true);
             }
           }
-          const cssViewport = page.getViewport({ scale: cssSkala });
-          const viewport = bereich ? page.getViewport({ scale: cssSkala * dichte }) : cssViewport;
-          // Only the cut-out gets pixels: a narrow one would otherwise hold a whole page at its zoom (audit 0.6, finding 11).
-          // round, not ceil: ceil can push a capped cut-out past MAX_AUSSCHNITT_KANTE; CSS width rounds up so nothing is cut (#1904).
-          canvas.width = Math.max(1, Math.round(cssBreite * dichte));
-          canvas.height = Math.max(1, Math.round(cssHoehe * dichte));
-          canvas.style.width = `${Math.ceil(cssBreite)}px`;
-          // For full pages, map CSS viewport exactly onto integer backing pixels so canvas and textLayer align at DPR 1.5 / zoom (#2409).
-          const transform = bereich
-            ? [1, 0, 0, 1, -x * viewport.width, -y * viewport.height]
-            : [canvas.width / cssBreite, 0, 0, canvas.height / cssHoehe, 0, 0];
-          const task = page.render({
-            canvas,
-            viewport,
-            transform,
-          });
-          render = task;
-          await task.promise;
           if (abgebrochen) return;
           const blatt = canvas.parentElement;
           if (blatt?.classList.contains("pdf-blatt")) {
-            await baueEbenen(seite, blatt, page, cssViewport, basis.width, () => abgebrochen);
+            await baueEbenen(seite, blatt, page, geo.cssViewport, geo.basis.width, () => abgebrochen);
           }
         })
         .catch((e: unknown) => {

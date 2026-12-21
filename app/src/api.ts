@@ -1001,6 +1001,16 @@ export function pdfLesen(datei: string): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("pdf_lesen", { datei });
 }
 
+export interface PdfDateiMeta {
+  mtimeMs: number;
+  groesse: number;
+}
+
+/** Lightweight mtime/size check so the PDF document cache can validate without transferring bytes. */
+export function pdfMeta(datei: string): Promise<PdfDateiMeta> {
+  return invoke<PdfDateiMeta>("pdf_meta", { datei });
+}
+
 export function bytesZuBase64(daten: Uint8Array): string {
   let bin = "";
   for (let i = 0; i < daten.length; i += 0x8000) {
