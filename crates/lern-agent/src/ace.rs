@@ -520,4 +520,49 @@ mod tests {
         assert_eq!(p.vorschlaege.len(), 1);
         assert_eq!(p.vorschlaege[0].delta.id, "r_weg");
     }
+
+    #[test]
+    fn prune_breaks_equal_effect_ties_by_evidence_and_blocks_all_g1_scopes() {
+        let r = |id: &str, h, s| Regel {
+            id: id.into(),
+            hilfreich: h,
+            schaedlich: s,
+            g1: false,
+        };
+        // Both have wirkung() == 0.5, but "mehr-belege" has 8 observations vs 0.
+        let (behalten, weg) = prune(vec![r("wenig", 0, 0), r("mehr-belege", 4, 4)], 1);
+        assert_eq!(behalten.len(), 1);
+        assert_eq!(behalten[0].id, "mehr-belege");
+        assert_eq!(weg.len(), 1);
+        assert_eq!(weg[0].id, "wenig");
+
+        // All forbidden G1 scopes (with whitespace/casing) are rejected.
+        let liste = sitzungen();
+        for scope in ["G1", " alle ", "GLOBAL", "*", "Gold-Kern", "Haupt-Brain"] {
+            let p = pruefe(
+                vec![delta("r", scope, "Gute Regel.", &["s5"], Aktion::Neu)],
+                &liste,
+                0.5,
+            );
+            assert_eq!(
+                p.verworfen,
+                [("r".to_string(), Verworfen::G1Bereich)],
+                "{scope}"
+            );
+        }
+
+        // Retiring with an explicit G1_GEGEN phrase is still refused as G1Regel.
+        let p = pruefe(
+            vec![delta(
+                "r_ret",
+                "optik",
+                "Gleich vorrechnen statt warten.",
+                &["s4"],
+                Aktion::Ausmustern,
+            )],
+            &liste,
+            0.5,
+        );
+        assert_eq!(p.verworfen, [("r_ret".to_string(), Verworfen::G1Regel)]);
+    }
 }

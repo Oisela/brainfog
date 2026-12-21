@@ -2153,4 +2153,73 @@ mod tests {
         assert_eq!(fa.bruchstellen.len(), 1);
         assert_eq!(fa.feld_c_tutor_ids.len(), 1);
     }
+
+    #[test]
+    fn kachel_zeigen_and_abschluss_vorschlagen_validate_inputs_and_dry_run() {
+        use crate::testhilfe::{beispiel, json as parse};
+
+        let (_d, w) = beispiel();
+        w.vault.set_device("pc").unwrap();
+        let echt = Wunsch::default();
+        let trocken = Wunsch {
+            trocken: true,
+            ..Wunsch::default()
+        };
+
+        // kachel_zeigen rejects missing nummer, write switch off, and missing board.
+        assert!(w.kachel_zeigen(&json!({}), &echt).is_err());
+        lern_core::bruecke::schreiben_setzen(&w.vault, false).unwrap();
+        assert!(w.kachel_zeigen(&json!({"nummer": 1}), &echt).is_err());
+        lern_core::bruecke::schreiben_setzen(&w.vault, true).unwrap();
+        let err = w.kachel_zeigen(&json!({"nummer": 1}), &echt).unwrap_err();
+        assert!(err.contains("Whiteboard"), "{err}");
+
+        // abschluss_vorschlagen rejects missing brett and malformed merken.
+        assert!(w.abschluss_vorschlagen(&json!({}), &echt).is_err());
+        assert!(w
+            .abschluss_vorschlagen(&json!({"brett": "b1", "merken": "kein-array"}), &echt)
+            .is_err());
+
+        // Create a board via brett_lege, then test abschluss_vorschlagen dry-run and real call.
+        let laid = parse(
+            &w.brett_lege(
+                &json!({
+                    "titel": "Mechanik Abschluss",
+                    "elemente": [{"art": "text", "text": "Energieerhaltung"}]
+                }),
+                &echt,
+            )
+            .unwrap(),
+        );
+        let brett_id = laid["brett"].as_str().unwrap();
+
+        let dry = parse(
+            &w.abschluss_vorschlagen(
+                &json!({
+                    "brett": brett_id,
+                    "merken": ["Energie bleibt in abgeschlossenen Systemen erhalten."],
+                    "karten": [],
+                    "formeln": []
+                }),
+                &trocken,
+            )
+            .unwrap(),
+        );
+        assert_eq!(dry["gespeichert"], false);
+        assert_eq!(dry["trocken"], true);
+
+        // Real call on a free board without a lesson is refused cleanly by the core.
+        let err = w
+            .abschluss_vorschlagen(
+                &json!({
+                    "brett": brett_id,
+                    "merken": ["Energie bleibt in abgeschlossenen Systemen erhalten."],
+                    "karten": [],
+                    "formeln": []
+                }),
+                &echt,
+            )
+            .unwrap_err();
+        assert!(err.contains("nur nach einer Lektion"), "{err}");
+    }
 }

@@ -491,3 +491,50 @@ fn single_subject_reset_forgets_blatt_and_vorlesung_events_of_that_subject_only(
     assert!(hat(&wieder.events, "vo_marker", "vorlesung", vo_o));
     assert!(hat(&wieder.events, "vo_karte", "vorlesung", vo_o));
 }
+
+#[test]
+fn aufheben_rejects_path_traversal_in_journal_without_writing_undo() {
+    let t = testvault();
+    let fake_id = Id::new();
+    for boese in ["../ausbruch.md", "/etc/passwd", "faecher/../../aussen.md"] {
+        let id = if boese == "../ausbruch.md" {
+            fake_id
+        } else {
+            Id::new()
+        };
+        logge(
+            &t.v,
+            "journal",
+            json!({
+                "art": ART,
+                "id": id.to_string(),
+                "t": "2026-12-05T10:00:00+01:00",
+                "bis": "2026-12-05T10:00:00+01:00",
+                "verlauf": false,
+                "karten": [boese],
+            }),
+        );
+        assert!(aufheben(&t.v, id, jetzt()).is_err(), "{boese}");
+    }
+    // No undo event was appended for the rejected traversal entries.
+    let journal = log::read_all(&t.v.path("journal")).unwrap();
+    assert!(!journal
+        .events
+        .iter()
+        .any(|e| text(e, "art") == Some(ART_AUFGEHOBEN)));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_in_trash_path_is_rejected_by_zuruecksetzen() {
+    let t = testvault();
+    let aussen = tempfile::tempdir().unwrap();
+    let korb_eltern = t.v.root().join("papierkorb");
+    fs::create_dir_all(&korb_eltern).unwrap();
+    std::os::unix::fs::symlink(aussen.path(), korb_eltern.join("karten")).unwrap();
+
+    let err = zuruecksetzen(&t.v, &alle_bis_heute(), jetzt()).unwrap_err();
+    assert!(err.to_string().contains("Symlink"), "{err}");
+    // Nothing was moved outside the vault.
+    assert_eq!(fs::read_dir(aussen.path()).unwrap().count(), 0);
+}

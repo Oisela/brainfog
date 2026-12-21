@@ -345,4 +345,212 @@ mod tests {
         .await;
         assert!(!ok.fehler && ok.text == "Zweitmeinung.");
     }
+
+    #[tokio::test]
+    async fn enforces_limit_reentrancy_guard_and_no_model_fallback() {
+        struct EchoAnbieter {
+            text: &'static str,
+            stop: Stop,
+            mit_aufruf: bool,
+        }
+        impl Anbieter for EchoAnbieter {
+            fn modell_name(&self) -> &str {
+                "claude-opus-5-5"
+            }
+            fn antwort_grenze(&self) -> u32 {
+                512
+            }
+            fn schaetze_bitte(&self, _: &Bitte) -> u64 {
+                10
+            }
+            async fn sende_bitte(
+                &self,
+                bitte: &Bitte,
+                _: &mut (dyn FnMut(&str) + Send),
+            ) -> std::result::Result<lern_core::dialog::Zug, HttpFehler> {
+                // Thinker must never receive tools.
+                assert!(bitte.werkzeuge.is_empty());
+                assert_eq!(bitte.wahl, Wahl::Keine);
+                let aufrufe = if self.mit_aufruf {
+                    vec![lern_core::dialog::WerkzeugAufruf {
+                        id: "call-1".into(),
+                        name: DENKER_WERKZEUG.into(),
+                        eingabe: json!({"problemstellung": "rekursiv"}),
+                    }]
+                } else {
+                    Vec::new()
+                };
+                Ok(lern_core::dialog::Zug {
+                    text: self.text.into(),
+                    aufrufe,
+                    stop: self.stop.clone(),
+                    verbrauch: lern_core::ki::Verbrauch::default(),
+                    modell: "claude-opus-5-5".into(),
+                    roh: None,
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let mut warnungen = Vec::new();
+
+        // 1. Missing model -> clean non-error fallback.
+        let wache_frei = DenkerWache::default();
+        let mut bau_frei = Some(|_: &str| {
+            Ok(EchoAnbieter {
+                text: "ok",
+                stop: Stop::Ende,
+                mit_aufruf: false,
+            })
+        });
+        let (kein_modell, k) = frage_denker(
+            &v,
+            None,
+            1,
+            &json!({"problemstellung": "Prüfe das"}),
+            None,
+            &wache_frei,
+            &mut bau_frei,
+            &mut warnungen,
+        )
+        .await;
+        assert!(!kein_modell.fehler && kein_modell.text == DENKER_KEIN_MODELL);
+        assert_eq!(k, 0.0);
+
+        // 2. Re-entrancy guard blocks when aktiv == true.
+        let wache_aktiv = DenkerWache::default();
+        wache_aktiv.aktiv.store(true, Ordering::SeqCst);
+        let (rek, _) = frage_denker(
+            &v,
+            None,
+            1,
+            &json!({"problemstellung": "Prüfe das"}),
+            Some("claude-opus-5-5"),
+            &wache_aktiv,
+            &mut bau_frei,
+            &mut warnungen,
+        )
+        .await;
+        assert!(rek.fehler && rek.text == DENKER_REKURSION_BLOCKIERT);
+
+        // 3. Second call in the same turn hits the 1-call limit.
+        let (erster, _) = frage_denker(
+            &v,
+            None,
+            1,
+            &json!({"problemstellung": "Erste Frage"}),
+            Some("claude-opus-5-5"),
+            &wache_frei,
+            &mut bau_frei,
+            &mut warnungen,
+        )
+        .await;
+        assert!(!erster.fehler);
+        let mut bau_zwei = Some(|_: &str| {
+            Ok(EchoAnbieter {
+                text: "nie",
+                stop: Stop::Ende,
+                mit_aufruf: false,
+            })
+        });
+        let (zweiter, _) = frage_denker(
+            &v,
+            None,
+            1,
+            &json!({"problemstellung": "Zweite Frage"}),
+            Some("claude-opus-5-5"),
+            &wache_frei,
+            &mut bau_zwei,
+            &mut warnungen,
+        )
+        .await;
+        assert!(zweiter.fehler && zweiter.text == DENKER_LIMIT_ERREICHT);
+
+        // 4. Nested tool call without text is blocked as error; with text returns text + note.
+        let wache_tool_leer = DenkerWache::default();
+        let mut bau_tool_leer = Some(|_: &str| {
+            Ok(EchoAnbieter {
+                text: "   ",
+                stop: Stop::Werkzeug,
+                mit_aufruf: true,
+            })
+        });
+        let (res_leer, _) = frage_denker(
+            &v,
+            None,
+            1,
+            &json!({"problemstellung": "Frage"}),
+            Some("claude-opus-5-5"),
+            &wache_tool_leer,
+            &mut bau_tool_leer,
+            &mut warnungen,
+        )
+        .await;
+        assert!(res_leer.fehler && res_leer.text == DENKER_REKURSION_BLOCKIERT);
+
+        let wache_tool_text = DenkerWache::default();
+        let mut bau_tool_text = Some(|_: &str| {
+            Ok(EchoAnbieter {
+                text: "Vorzeichen umdrehen.",
+                stop: Stop::Werkzeug,
+                mit_aufruf: true,
+            })
+        });
+        let (res_text, _) = frage_denker(
+            &v,
+            None,
+            1,
+            &json!({"problemstellung": "Frage"}),
+            Some("claude-opus-5-5"),
+            &wache_tool_text,
+            &mut bau_tool_text,
+            &mut warnungen,
+        )
+        .await;
+        assert!(!res_text.fehler);
+        assert!(res_text.text.contains("Vorzeichen umdrehen."));
+        assert!(res_text.text.contains("ignoriert"));
+
+        // 5. Empty text with Stop::Ende returns DENKER_LEERE_ANTWORT.
+        let wache_leer = DenkerWache::default();
+        let mut bau_leer = Some(|_: &str| {
+            Ok(EchoAnbieter {
+                text: "   ",
+                stop: Stop::Ende,
+                mit_aufruf: false,
+            })
+        });
+        let (res_empty, _) = frage_denker(
+            &v,
+            None,
+            1,
+            &json!({"problemstellung": "Frage"}),
+            Some("claude-opus-5-5"),
+            &wache_leer,
+            &mut bau_leer,
+            &mut warnungen,
+        )
+        .await;
+        assert!(!res_empty.fehler && res_empty.text == DENKER_LEERE_ANTWORT);
+
+        // 6. Provider construction failure returns clean error result.
+        let wache_err = DenkerWache::default();
+        let mut bau_err = Some(|_: &str| -> std::result::Result<EchoAnbieter, HttpFehler> {
+            Err(HttpFehler::Unberechtigt)
+        });
+        let (res_err, _) = frage_denker(
+            &v,
+            None,
+            1,
+            &json!({"problemstellung": "Frage"}),
+            Some("claude-opus-5-5"),
+            &wache_err,
+            &mut bau_err,
+            &mut warnungen,
+        )
+        .await;
+        assert!(res_err.fehler && res_err.text.contains("Denker-Modell nicht erreichbar"));
+    }
 }

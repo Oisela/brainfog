@@ -691,3 +691,58 @@ fn rollback_zuege_reports_failed_reverse_moves_in_error() {
     assert!(msg.contains("Rollback unvollständig"), "{msg}");
     assert!(msg.contains("Optik/Blatt.pdf"), "{msg}");
 }
+
+#[test]
+fn rueckgaengig_preflight_conflict_leaves_all_files_and_folders_untouched() {
+    let (_g, drive, v, id) = aufbau();
+    dateien::schalter_setzen(&v, id, "Eingang", Schalter::Verschieben, true).unwrap();
+    dateien::schalter_setzen(&v, id, "Optik", Schalter::Ablegen, true).unwrap();
+
+    let plan = plan_erstellen(
+        &v,
+        id,
+        &[
+            GeplanterZug {
+                quelle: "Eingang/bl4.pdf".into(),
+                ziel: "Optik/Batch/Blatt 04.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+            GeplanterZug {
+                quelle: "Eingang/skript_kap3.pdf".into(),
+                ziel: "Optik/Batch/Skript 03.pdf".into(),
+                art: None,
+                herkunft: None,
+                begruendung: None,
+            },
+        ],
+    )
+    .unwrap();
+    let res = anwenden(&v, &plan, None).unwrap();
+    let lauf = res.lauf_id.to_string();
+
+    // Place a new file at the original path of entry 0 (checked second in reverse order).
+    fs::write(drive.path().join("Eingang/bl4.pdf"), "neu-erstellt").unwrap();
+
+    let err = rueckgaengig(&v, id, &lauf).unwrap_err();
+    assert!(err.to_string().contains("bereits eine Datei"), "{err}");
+
+    // Atomicity: neither file was moved back, the new folder stays, and no undo event was logged.
+    assert!(drive.path().join("Optik/Batch/Blatt 04.pdf").is_file());
+    assert!(drive.path().join("Optik/Batch/Skript 03.pdf").is_file());
+    assert!(!drive.path().join("Eingang/skript_kap3.pdf").exists());
+    assert_eq!(
+        fs::read_to_string(drive.path().join("Eingang/bl4.pdf")).unwrap(),
+        "neu-erstellt"
+    );
+
+    // Once the blocking file is removed, undo succeeds cleanly for the entire run.
+    fs::remove_file(drive.path().join("Eingang/bl4.pdf")).unwrap();
+    let undo = rueckgaengig(&v, id, &lauf).unwrap();
+    assert_eq!(undo.zurueckgeschoben, 2);
+    assert_eq!(undo.entfernte_ordner, vec!["Optik/Batch"]);
+    assert!(drive.path().join("Eingang/bl4.pdf").is_file());
+    assert!(drive.path().join("Eingang/skript_kap3.pdf").is_file());
+    assert!(!drive.path().join("Optik/Batch").exists());
+}

@@ -521,3 +521,45 @@ fn an_uploaded_page_comes_back_as_an_image_from_the_tool() {
     // The stroke and its margin, not the empty page.
     assert_eq!((bild.width(), bild.height()), (240, 81));
 }
+
+#[test]
+fn mcp_body_over_4mb_is_refused_with_413_and_handschrift_rejects_bad_multipart() {
+    let dir = vault();
+    let server = Server::start(dir.path(), MIT_SEITE);
+
+    // 1. /mcp enforces the 4 MiB body cap (server may respond 413 and close before body finishes).
+    let zu_gross = vec![b' '; 4 * 1024 * 1024 + 1];
+    let mut s = TcpStream::connect(&server.adresse).unwrap();
+    s.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let kopf = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer geheim\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        server.adresse,
+        zu_gross.len()
+    );
+    let _ = s.write_all(kopf.as_bytes());
+    let _ = s.write_all(&zu_gross);
+    let mut roh = Vec::new();
+    s.read_to_end(&mut roh).unwrap();
+    let antwort = String::from_utf8(roh).unwrap();
+    assert!(antwort.starts_with("HTTP/1.1 413 "), "{antwort}");
+
+    // 2. /handschrift rejects wrong Content-Type (not multipart/form-data).
+    let (status, _, antwort) = server.anfrage(
+        "POST",
+        "/handschrift?token=boox",
+        &[("Content-Type", "application/json")],
+        br#"{"bild":"x"}"#,
+    );
+    assert_eq!(status, 400, "{antwort}");
+
+    // 3. /handschrift rejects multipart body without a file part.
+    let ohne_bild =
+        b"--grenze\r\nContent-Disposition: form-data; name=\"notiz\"\r\n\r\nhallo\r\n--grenze--\r\n";
+    let (status, _, antwort) = server.anfrage(
+        "POST",
+        "/handschrift?token=boox",
+        &[("Content-Type", "multipart/form-data; boundary=grenze")],
+        ohne_bild,
+    );
+    assert_eq!(status, 400, "{antwort}");
+}

@@ -1734,4 +1734,208 @@ mod tests {
             vec!["notizen/a.md"]
         );
     }
+
+    #[test]
+    fn toctou_local_edit_during_download_or_delete_aborts_without_data_loss() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct StoerSpeicher {
+            inner: SpeicherAttrappe,
+            ziel_pfad: PathBuf,
+            neuer_inhalt: Vec<u8>,
+            ausgeloest: AtomicBool,
+            bei_papierkorb: bool,
+        }
+
+        impl SyncSpeicher for StoerSpeicher {
+            fn manifest_roh_laden(
+                &self,
+            ) -> Result<Option<crate::sync_v2::speicher::ManifestRohStand>> {
+                self.inner.manifest_roh_laden()
+            }
+            fn manifest_roh_speichern(
+                &self,
+                daten: &[u8],
+                erwartete_revision: Option<&str>,
+            ) -> Result<String> {
+                self.inner.manifest_roh_speichern(daten, erwartete_revision)
+            }
+            fn blob_vorhanden(&self, schluessel: &str) -> Result<bool> {
+                self.inner.blob_vorhanden(schluessel)
+            }
+            fn blob_laden(&self, schluessel: &str) -> Result<Vec<u8>> {
+                let daten = self.inner.blob_laden(schluessel)?;
+                if !self.bei_papierkorb && !self.ausgeloest.swap(true, Ordering::SeqCst) {
+                    std::fs::write(&self.ziel_pfad, &self.neuer_inhalt).unwrap();
+                }
+                Ok(daten)
+            }
+            fn blob_speichern(&self, schluessel: &str, daten: &[u8]) -> Result<()> {
+                self.inner.blob_speichern(schluessel, daten)
+            }
+            fn papierkorb_sichern(
+                &self,
+                pfad: &str,
+                zeitstempel: chrono::DateTime<Utc>,
+                daten: &[u8],
+            ) -> Result<String> {
+                let res = self.inner.papierkorb_sichern(pfad, zeitstempel, daten)?;
+                if self.bei_papierkorb && !self.ausgeloest.swap(true, Ordering::SeqCst) {
+                    std::fs::write(&self.ziel_pfad, &self.neuer_inhalt).unwrap();
+                }
+                Ok(res)
+            }
+        }
+
+        // Case 1: Local file changes concurrently while a remote update is being downloaded.
+        let v_a = tempfile::tempdir().unwrap();
+        let v_b = tempfile::tempdir().unwrap();
+        let basis_a = v_a.path().join(".lern/sync-basis.json");
+        let basis_b = v_b.path().join(".lern/sync-basis.json");
+        let ram = SpeicherAttrappe::neu();
+
+        std::fs::create_dir_all(v_a.path().join("notizen")).unwrap();
+        std::fs::write(v_a.path().join("notizen/a.md"), "v1").unwrap();
+        abgleichen(v_a.path(), &basis_a, &ram, &AbgleichOptionen::neu("a", "A")).unwrap();
+        abgleichen(v_b.path(), &basis_b, &ram, &AbgleichOptionen::neu("b", "B")).unwrap();
+
+        // Device A updates notizen/a.md -> v2.
+        std::fs::write(v_a.path().join("notizen/a.md"), "v2-remote").unwrap();
+        abgleichen(v_a.path(), &basis_a, &ram, &AbgleichOptionen::neu("a", "A")).unwrap();
+
+        // While Device B downloads v2, a concurrent local write changes notizen/a.md on B.
+        let stoerer_dl = StoerSpeicher {
+            inner: ram,
+            ziel_pfad: v_b.path().join("notizen/a.md"),
+            neuer_inhalt: b"lokal-waehrend-download".to_vec(),
+            ausgeloest: AtomicBool::new(false),
+            bei_papierkorb: false,
+        };
+        let err = abgleichen(
+            v_b.path(),
+            &basis_b,
+            &stoerer_dl,
+            &AbgleichOptionen::neu("b", "B"),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("local file changed"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(v_b.path().join("notizen/a.md")).unwrap(),
+            "lokal-waehrend-download"
+        );
+
+        // Case 2: Local file changes concurrently before LokalLoeschen removes it.
+        let ram2 = stoerer_dl.inner;
+        std::fs::write(v_b.path().join("notizen/a.md"), "v2-remote").unwrap();
+        abgleichen(
+            v_b.path(),
+            &basis_b,
+            &ram2,
+            &AbgleichOptionen::neu("b", "B"),
+        )
+        .unwrap();
+        std::fs::remove_file(v_a.path().join("notizen/a.md")).unwrap();
+        abgleichen(
+            v_a.path(),
+            &basis_a,
+            &ram2,
+            &AbgleichOptionen::neu("a", "A"),
+        )
+        .unwrap();
+
+        let stoerer_del = StoerSpeicher {
+            inner: ram2,
+            ziel_pfad: v_b.path().join("notizen/a.md"),
+            neuer_inhalt: b"lokal-gerettet".to_vec(),
+            ausgeloest: AtomicBool::new(false),
+            bei_papierkorb: true,
+        };
+        let err = abgleichen(
+            v_b.path(),
+            &basis_b,
+            &stoerer_del,
+            &AbgleichOptionen::neu("b", "B"),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("local file changed"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(v_b.path().join("notizen/a.md")).unwrap(),
+            "lokal-gerettet"
+        );
+    }
+
+    #[test]
+    fn edit_vs_delete_preserves_live_edit_in_both_directions() {
+        let v_a = tempfile::tempdir().unwrap();
+        let v_b = tempfile::tempdir().unwrap();
+        let basis_a = v_a.path().join(".lern/sync-basis.json");
+        let basis_b = v_b.path().join(".lern/sync-basis.json");
+        let speicher = SpeicherAttrappe::neu();
+
+        std::fs::create_dir_all(v_a.path().join("notizen")).unwrap();
+        std::fs::write(v_a.path().join("notizen/eins.md"), "basis-1").unwrap();
+        std::fs::write(v_a.path().join("notizen/zwei.md"), "basis-2").unwrap();
+        abgleichen(
+            v_a.path(),
+            &basis_a,
+            &speicher,
+            &AbgleichOptionen::neu("a", "A"),
+        )
+        .unwrap();
+        abgleichen(
+            v_b.path(),
+            &basis_b,
+            &speicher,
+            &AbgleichOptionen::neu("b", "B"),
+        )
+        .unwrap();
+
+        // Device A deletes eins.md and edits zwei.md.
+        std::fs::remove_file(v_a.path().join("notizen/eins.md")).unwrap();
+        std::fs::write(v_a.path().join("notizen/zwei.md"), "a-edit-zwei").unwrap();
+        abgleichen(
+            v_a.path(),
+            &basis_a,
+            &speicher,
+            &AbgleichOptionen::neu("a", "A"),
+        )
+        .unwrap();
+
+        // Device B edits eins.md (local edit vs remote delete) and deletes zwei.md (local delete vs remote edit).
+        std::fs::write(v_b.path().join("notizen/eins.md"), "b-edit-eins").unwrap();
+        std::fs::remove_file(v_b.path().join("notizen/zwei.md")).unwrap();
+        let bericht = abgleichen(
+            v_b.path(),
+            &basis_b,
+            &speicher,
+            &AbgleichOptionen::neu("b", "B"),
+        )
+        .unwrap();
+
+        assert!(bericht.hochgeladen.contains(&"notizen/eins.md".to_string()));
+        assert!(bericht
+            .heruntergeladen
+            .contains(&"notizen/zwei.md".to_string()));
+        assert_eq!(
+            std::fs::read_to_string(v_b.path().join("notizen/eins.md")).unwrap(),
+            "b-edit-eins"
+        );
+        assert_eq!(
+            std::fs::read_to_string(v_b.path().join("notizen/zwei.md")).unwrap(),
+            "a-edit-zwei"
+        );
+
+        // Next sync on A receives B's preserved edit for eins.md.
+        abgleichen(
+            v_a.path(),
+            &basis_a,
+            &speicher,
+            &AbgleichOptionen::neu("a", "A"),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(v_a.path().join("notizen/eins.md")).unwrap(),
+            "b-edit-eins"
+        );
+    }
 }

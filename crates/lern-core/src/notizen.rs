@@ -2051,4 +2051,21 @@ mod tests {
         .unwrap();
         assert!(!verweis_ziele(&w.v).unwrap().iter().any(|z| z.id == lektion));
     }
+
+    #[test]
+    fn anlegen_in_and_verschieben_reject_traversal_and_hidden_folders() {
+        let w = welt();
+        let n = anlegen(&w.v, "Normale Notiz", None, &[], &[]).unwrap();
+        for boese in ["../ausbruch", "a/../../ausbruch", ".lern", "ordner/.hidden"] {
+            assert!(
+                anlegen_in(&w.v, "Test", boese, None, &[], &[]).is_err(),
+                "anlegen_in should reject {boese}"
+            );
+            assert!(
+                verschieben(&w.v, n.id, boese).is_err(),
+                "verschieben should reject {boese}"
+            );
+        }
+        assert!(lesen(&w.v, n.id).is_ok());
+    }
 }

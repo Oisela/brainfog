@@ -708,3 +708,20 @@ fn schreiben_waits_for_lock_and_handles_rename_failure_without_duplicates() {
     assert_eq!(anzahl(), 1);
     assert_eq!(lesen(&v, b.id).unwrap().unwrap().titel, "Neuer Titel");
 }
+
+#[test]
+fn lesen_returns_none_for_unknown_id_and_rejects_corrupt_json() {
+    let (_d, v) = vault();
+    let unbekannt = Id::new();
+    assert_eq!(lesen(&v, unbekannt).unwrap(), None);
+
+    // Corrupt JSON file matching the ID must return an error rather than None.
+    let ordner = v.path(ORDNER);
+    std::fs::create_dir_all(&ordner).unwrap();
+    std::fs::write(ordner.join(format!("{unbekannt}-kaputt.json")), "{kaputt").unwrap();
+    assert!(lesen(&v, unbekannt).is_err());
+
+    // Passing a non-None expected version for a brand-new sheet must be refused.
+    let neu = Loesungsblatt::neu("Neu", Id::new(), Sprache::De);
+    assert!(schreiben(&v, neu, Some(1)).is_err());
+}

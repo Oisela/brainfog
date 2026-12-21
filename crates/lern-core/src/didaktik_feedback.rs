@@ -1125,4 +1125,81 @@ mod tests {
         assert!(b_done.als_regel_uebernommen);
         assert_eq!(lehrhinweise::regeln_laden(&v, "Optik").unwrap().len(), 1);
     }
+
+    #[test]
+    fn multi_device_merge_consolidates_same_message_and_handles_clock_skew() {
+        let (_d, v) = vault();
+
+        // Device 1 ("pc") writes diagnostic feedback at t = +10s.
+        let id_pc = Id::new();
+        let mut ev_pc = log::Event::new();
+        ev_pc.insert("art".into(), ART_DIAGNOSE.into());
+        ev_pc.insert("id".into(), id_pc.to_string().into());
+        ev_pc.insert("rev".into(), 1.into());
+        ev_pc.insert("diagnose_art".into(), "schon_bekannt".into());
+        ev_pc.insert("nachricht_id".into(), "msg-shared".into());
+        ev_pc.insert("nachricht_auszug".into(), "Erste Fassung".into());
+        ev_pc.insert("modus".into(), "frei".into());
+        ev_pc.insert(
+            "t".into(),
+            zeit(10).to_rfc3339_opts(SecondsFormat::Secs, false).into(),
+        );
+        log::append(&v.path(ORDNER), "pc", ev_pc).unwrap();
+
+        // Device 2 ("laptop") writes a newer revision for the SAME message with a distinct ID.
+        let id_laptop = Id::new();
+        let mut ev_laptop = log::Event::new();
+        ev_laptop.insert("art".into(), ART_DIAGNOSE.into());
+        ev_laptop.insert("id".into(), id_laptop.to_string().into());
+        ev_laptop.insert("rev".into(), 1.into());
+        ev_laptop.insert("diagnose_art".into(), "schritt_zu_gross".into());
+        ev_laptop.insert("nachricht_id".into(), "msg-shared".into());
+        ev_laptop.insert("nachricht_auszug".into(), "Zweite Fassung".into());
+        ev_laptop.insert("modus".into(), "frei".into());
+        ev_laptop.insert(
+            "t".into(),
+            zeit(20).to_rfc3339_opts(SecondsFormat::Secs, false).into(),
+        );
+        log::append(&v.path(ORDNER), "laptop", ev_laptop).unwrap();
+
+        // Replay must consolidate both device events into one logical entry using the first ID.
+        let liste = diagnosen_laden(&v).unwrap();
+        assert_eq!(liste.len(), 1);
+        assert_eq!(liste[0].id, id_pc);
+        assert_eq!(liste[0].art, DiagnoseArt::SchrittZuGross);
+
+        // Device 2 consumes the signal with a skewed clock BEFORE t = +10s, referencing its own ID.
+        let mut ev_verbraucht = log::Event::new();
+        ev_verbraucht.insert("art".into(), ART_VERBRAUCHT.into());
+        ev_verbraucht.insert("id".into(), id_laptop.to_string().into());
+        ev_verbraucht.insert("rev".into(), 1.into());
+        ev_verbraucht.insert(
+            "t".into(),
+            zeit(1).to_rfc3339_opts(SecondsFormat::Secs, false).into(),
+        );
+        log::append(&v.path(ORDNER), "laptop", ev_verbraucht).unwrap();
+
+        // Second-pass cutoff by (id, rev) must still mark the signal consumed despite clock skew.
+        assert!(aktives_steuersignal(&v).unwrap().is_none());
+        let liste_danach = diagnosen_laden(&v).unwrap();
+        assert!(liste_danach[0].steuersignal_verbraucht);
+
+        // A later update (rev + 1) written after consumption stays open.
+        let neu = diagnose_speichern(
+            &v,
+            diag(
+                DiagnoseArt::WhiteboardUnklar,
+                "msg-shared",
+                Some("frei"),
+                None,
+            ),
+            zeit(30),
+        )
+        .unwrap();
+        assert_eq!(neu.id, id_pc);
+        assert!(!neu.steuersignal_verbraucht);
+        let aktiv = aktives_steuersignal(&v).unwrap().unwrap();
+        assert_eq!(aktiv.id, id_pc);
+        assert!(aktiv.text.contains("Whiteboard unklar"));
+    }
 }

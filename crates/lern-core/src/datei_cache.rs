@@ -524,4 +524,53 @@ mod tests {
         assert!(!cache.enthaelt(&echt_datei));
         assert_eq!(cache.len(), 0);
     }
+
+    #[test]
+    fn read_error_cleans_up_inflight_tracking() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join("weg.md");
+        write_atomic(&pfad, b"kurz").unwrap();
+        let meta = std::fs::metadata(&pfad).unwrap();
+        std::fs::remove_file(&pfad).unwrap();
+
+        let cache = DateiCache::neu(8, 1024, 512);
+        assert!(cache.lies_bytes(&pfad, &meta).is_err());
+        assert_eq!(cache.len(), 0);
+        let offen_len = cache
+            .kern
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .offen
+            .len();
+        assert_eq!(offen_len, 0, "failed read must not leak an in-flight entry");
+    }
+
+    #[test]
+    fn size_change_between_metadata_and_read_skips_caching_and_evicts_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join("wachsend.md");
+        write_atomic(&pfad, b"1234").unwrap();
+        let cache = DateiCache::neu(8, 1024, 512);
+
+        // Populate cache with the initial 4-byte file.
+        let kanon = std::fs::canonicalize(&pfad).unwrap();
+        let meta_alt = std::fs::metadata(&kanon).unwrap();
+        assert_eq!(cache.lies_bytes(&kanon, &meta_alt).unwrap(), b"1234");
+        assert_eq!(cache.gesamt_bytes(), 4);
+
+        // Overwrite file with a different length, then pass a fresh metadata snapshot whose length
+        // does not match the bytes on disk when `lies_bytes` reads (simulated concurrent write).
+        write_atomic(&pfad, b"1234567890").unwrap();
+        let pfad_klein = dir.path().join("klein.md");
+        write_atomic(&pfad_klein, b"ab").unwrap();
+        let fremd_meta = std::fs::metadata(&pfad_klein).unwrap();
+
+        let gelesen = cache.lies_bytes(&kanon, &fremd_meta).unwrap();
+        assert_eq!(gelesen, b"1234567890");
+        assert!(
+            !cache.enthaelt(&kanon),
+            "size mismatch must evict stale entry instead of caching"
+        );
+        assert_eq!(cache.gesamt_bytes(), 0);
+    }
 }

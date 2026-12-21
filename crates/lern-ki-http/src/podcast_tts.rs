@@ -685,4 +685,136 @@ mod tests {
         let res = elevenlabs_dialogue_synthetisieren(&client, &turns, "de").await;
         assert!(matches!(res, Err(HttpFehler::Unberechtigt)));
     }
+
+    #[test]
+    fn gemini_tts_validates_inputs_and_defaults_missing_mime_type() {
+        let stimme = vec![SprecherStimme {
+            sprecher: "Host".into(),
+            stimme: "Kore".into(),
+        }];
+        assert!(matches!(
+            gemini_tts_body(
+                &[DialogTurn {
+                    sprecher: "Host".into(),
+                    text: "   ".into(),
+                }],
+                &stimme
+            ),
+            Err(HttpFehler::Anfrage { status: 400, .. })
+        ));
+        assert!(matches!(
+            gemini_tts_body(
+                &[DialogTurn {
+                    sprecher: "Host".into(),
+                    text: "Hallo".into(),
+                }],
+                &[]
+            ),
+            Err(HttpFehler::Anfrage { status: 400, .. })
+        ));
+        assert!(matches!(
+            gemini_tts_body(
+                &[DialogTurn {
+                    sprecher: "Host".into(),
+                    text: "Hallo".into(),
+                }],
+                &[SprecherStimme {
+                    sprecher: " ".into(),
+                    stimme: "Kore".into(),
+                }]
+            ),
+            Err(HttpFehler::Anfrage { status: 400, .. })
+        ));
+
+        // Empty inlineData.data is rejected.
+        let leer = json!({
+            "candidates": [{ "content": { "parts": [{ "inlineData": { "data": "" } }] } }]
+        });
+        assert!(matches!(
+            gemini_tts_antwort_parsen(&leer),
+            Err(HttpFehler::Anfrage { .. })
+        ));
+
+        // Missing mimeType falls back to default PCM 24kHz.
+        let ohne_mime = json!({
+            "candidates": [{ "content": { "parts": [{ "inlineData": { "data": B64.encode(b"\x01\x02") } }] } }]
+        });
+        let (bytes, mime, rate) = gemini_tts_antwort_parsen(&ohne_mime).unwrap();
+        assert_eq!(bytes, b"\x01\x02");
+        assert_eq!(mime, "audio/L16;codec=pcm;rate=24000");
+        assert_eq!(rate, Some(24_000));
+    }
+
+    #[tokio::test]
+    async fn gemini_tts_synthesizes_via_http_and_respects_voice_budget() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload = json!({
+            "candidates": [{
+                "content": {
+                    "parts": [{
+                        "inlineData": {
+                            "mimeType": "audio/L16;codec=pcm;rate=24000",
+                            "data": B64.encode([0x10u8, 0x20, 0x30, 0x40]),
+                        }
+                    }]
+                }
+            }]
+        })
+        .to_string();
+        let srv = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                payload.len(),
+                payload
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+            let _ = sock.shutdown().await;
+            req
+        });
+
+        let client = GeminiTtsClient::neu(
+            "test-gemini-key",
+            GeminiTtsKonfig {
+                basis_url: format!("http://{addr}"),
+                modell: GEMINI_TTS_MODELL.into(),
+            },
+        )
+        .unwrap();
+        let turns = vec![DialogTurn {
+            sprecher: "Host".into(),
+            text: "Hallo Physik!".into(),
+        }];
+        let stimmen = vec![SprecherStimme {
+            sprecher: "Host".into(),
+            stimme: "Kore".into(),
+        }];
+
+        let audio = client.synthetisiere(&turns, &stimmen).await.unwrap();
+        assert_eq!(audio.bytes, vec![0x10, 0x20, 0x30, 0x40]);
+        assert_eq!(audio.sample_rate, Some(24_000));
+        assert_eq!(audio.zeichen, 13);
+        let req = srv.await.unwrap();
+        assert!(req.contains("x-goog-api-key: test-gemini-key"), "{req}");
+
+        // Zero voice budget blocks before any network call.
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        ki::setze_grenze_stimme(&v, ki::ANBIETER_GEMINI_LIVE, 0.0).unwrap();
+        let err = client
+            .synthetisiere_bezahlt(&v, &turns, &stimmen)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            TutorFehler::Ki(ki::KiFehler::StimmeGrenze { .. })
+        ));
+    }
 }

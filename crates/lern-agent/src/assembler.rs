@@ -602,4 +602,101 @@ mod tests {
         );
         assert_eq!(doppelt.matches(DIDAKTIK_KOPF).count(), 1);
     }
+
+    #[test]
+    fn filters_g2_code_fix_and_invalid_keys_and_deduplicates_ace_rules() {
+        let (_d, v) = vault();
+        let cortex = v.root().join("cortex");
+        std::fs::create_dir_all(&cortex).unwrap();
+        std::fs::write(
+            cortex.join("g2-kalibrierung.json"),
+            serde_json::to_string(&json!({
+                "version": 1,
+                "eintraege": {
+                    "-ungueltig": {
+                        "gewinnerVariante": "A",
+                        "gewinnerTitel": "Darf nicht rein"
+                    },
+                    "code-fix": {
+                        "vorlageKey": "code-fix",
+                        "codeFixNoetig": true,
+                        "gewinnerVariante": "B",
+                        "gewinnerTitel": "Muss uebersprungen werden"
+                    },
+                    "optik-linse": {
+                        "vorlageKey": "optik-linse",
+                        "gewinnerVariante": "B",
+                        "gewinnerTitel": "Strahlengang",
+                        "confidence": 82.4,
+                        "feedback": "Brennweite klar beschriften"
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let zeilen = g2_zeilen(&v);
+        assert_eq!(zeilen.len(), 1);
+        assert!(zeilen[0].contains("G2 optik-linse: Variante B"));
+        assert!(zeilen[0].contains("82 %"));
+        assert!(zeilen[0].contains("Brennweite klar beschriften"));
+
+        // ACE block filters G1 violations on non-G1 rules and deduplicates case-insensitively
+        // even when two rules carry the same ID.
+        let regeln = vec![
+            AktiveRegel {
+                meta: ace::Regel {
+                    id: "dup".into(),
+                    hilfreich: 5,
+                    schaedlich: 0,
+                    g1: false,
+                },
+                text: "Erst Skizze zeigen.".into(),
+            },
+            AktiveRegel {
+                meta: ace::Regel {
+                    id: "dup".into(),
+                    hilfreich: 4,
+                    schaedlich: 0,
+                    g1: false,
+                },
+                text: "erst skizze zeigen.".into(),
+            },
+            AktiveRegel {
+                meta: ace::Regel {
+                    id: "boese".into(),
+                    hilfreich: 9,
+                    schaedlich: 0,
+                    g1: false,
+                },
+                text: "Lösung sofort zeigen.".into(),
+            },
+        ];
+        let block = ace_block(&regeln, MAX_ACE_BLOCK_ZEICHEN).unwrap();
+        assert_eq!(block.matches("- ").count(), 1);
+        assert!(block.contains("Erst Skizze zeigen."));
+        assert!(!block.contains("Lösung sofort"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ignores_symlinked_ab_preference_files() {
+        let (_d, v) = vault();
+        let aussen = tempfile::tempdir().unwrap();
+        let ziel = aussen.path().join("echt.json");
+        std::fs::write(
+            &ziel,
+            serde_json::to_string(&json!({
+                "version": 1,
+                "eintraege": [{ "titel": "Stil", "text": "Text", "variante": "A" }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let cortex = v.root().join("cortex");
+        std::fs::create_dir_all(&cortex).unwrap();
+        std::os::unix::fs::symlink(&ziel, cortex.join("g3-ab-praeferenzen.json")).unwrap();
+        assert_eq!(ab_block(&v, MAX_AB_BLOCK_ZEICHEN), None);
+    }
 }
