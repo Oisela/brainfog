@@ -104,4 +104,32 @@ if WORTLISTE="$LISTE" PR_TEXT="$GROSSER_TEXT" "$SKRIPT" "$SAUBER" "$UMLAUT_KOPF"
   echo "FEHLER 10: Treffer in großem PR-Text (>100 KB) durch SIGPIPE übersehen"; exit 1
 fi
 
+# 11. Word list entries with surrounding whitespace or regex metacharacters still match literally.
+if WORTLISTE="  Geheimname  " PR_TITEL="Geheimnames Hinweis" "$SKRIPT" "$SAUBER" "$UMLAUT_KOPF" >/dev/null 2>&1; then
+  echo "FEHLER 11a: Wort mit Leerzeichen nicht erkannt"; exit 1
+fi
+if WORTLISTE="foo[bar" PR_TITEL="Hier steht foo[bar." "$SKRIPT" "$SAUBER" "$UMLAUT_KOPF" >/dev/null 2>&1; then
+  echo "FEHLER 11b: Wort mit Regex-Metazeichen nicht erkannt"; exit 1
+fi
+
+# 12. Failing awk (exit 2) must fail closed instead of looking like "no match".
+FAKE_BIN="$TMP_DIR/fake-bin"
+mkdir -p "$FAKE_BIN"
+printf '#!/bin/sh\nexit 2\n' >"$FAKE_BIN/awk"
+chmod +x "$FAKE_BIN/awk"
+if PATH="$FAKE_BIN:$PATH" WORTLISTE="$LISTE" PR_TITEL="harmlos" "$SKRIPT" "$SAUBER" "$UMLAUT_KOPF" >/dev/null 2>&1; then
+  echo "FEHLER 12a: awk-Fehler im PR-Modus gab 0 zurück (fail-open)"; exit 1
+fi
+if PATH="$FAKE_BIN:$PATH" WORTLISTE="$LISTE" "$SKRIPT" --alles >/dev/null 2>&1; then
+  echo "FEHLER 12b: awk-Fehler in --alles gab 0 zurück (fail-open)"; exit 1
+fi
+
+# 13. Unset or empty WORTLISTE fails closed.
+if env -u WORTLISTE "$SKRIPT" --alles >/dev/null 2>&1; then
+  echo "FEHLER 13a: fehlende WORTLISTE gab 0 zurück"; exit 1
+fi
+if WORTLISTE="" "$SKRIPT" --alles >/dev/null 2>&1; then
+  echo "FEHLER 13b: leere WORTLISTE gab 0 zurück"; exit 1
+fi
+
 echo "namen-pruefen: Selbsttest grün."

@@ -25,10 +25,26 @@ awk_basis='
     gsub(/Ä/, "ä", s); gsub(/Ö/, "ö", s); gsub(/Ü/, "ü", s)
     return s
   }
-  BEGIN { while ((getline w < liste) > 0) woerter[klein(w)] = 1 }
-  function trifft(text,   n, i, w, teile) {
-    n = split(klein(text), teile, /[^A-Za-z0-9äöüß]+/)
-    for (i = 1; i <= n; i++) for (w in woerter) if (index(teile[i], w) == 1) return 1
+  BEGIN {
+    while ((rc = (getline w < liste)) > 0) {
+      sub(/^[[:space:]]+/, "", w); sub(/[[:space:]]+$/, "", w)
+      w = klein(w)
+      if (w != "") { woerter[w] = 1; anzahl++ }
+    }
+    if (rc < 0) { fehler = 1; exit 2 }
+    close(liste)
+    if (anzahl == 0) { fehler = 1; exit 2 }
+  }
+  function trifft(text,   t, n, i, w, teile) {
+    t = klein(text)
+    n = split(t, teile, /[^A-Za-z0-9äöüß]+/)
+    for (w in woerter) {
+      if (w ~ /[^A-Za-z0-9äöüß]/) {
+        if (index(t, w) > 0) return 1
+      } else {
+        for (i = 1; i <= n; i++) if (index(teile[i], w) == 1) return 1
+      }
+    }
     return 0
   }
 '
@@ -36,7 +52,16 @@ trifft_text() {
   # Read to EOF instead of exiting early: otherwise pipefail turns SIGPIPE on >64 KB inputs into fail-open.
   awk -v liste="$liste" "$awk_basis"'
     !ok && trifft($0) { ok = 1 }
-    END { exit (ok ? 0 : 1) }'
+    END { if (fehler) exit 2; exit (ok ? 0 : 1) }'
+}
+pruefe_text() {
+  local ort="$1" text="$2" rc=0
+  printf '%s\n' "$text" | trifft_text || rc=$?
+  case "$rc" in
+    0) melde "$ort" ;;
+    1) ;;
+    *) echo "::error::Namensprüfung fehlgeschlagen (Exit $rc) in $ort"; exit 1 ;;
+  esac
 }
 if [ "${1:-}" = "--alles" ]; then
   ref="${2:-HEAD}"
@@ -45,21 +70,23 @@ if [ "${1:-}" = "--alles" ]; then
   diff_args=("$leer" "$ref")
 else
   basis="$1" kopf="$2"
-  printf '%s\n%s\n' "${PR_TITEL:-}" "${PR_TEXT:-}" | trifft_text && melde "Titel oder Text des PR"
+  pruefe_text "Titel oder Text des PR" "${PR_TITEL:-}"$'\n'"${PR_TEXT:-}"
   nachrichten="$(git log --format='%H %B' "$basis..$kopf")"
-  printf '%s\n' "$nachrichten" | trifft_text && melde "einer Commit-Nachricht"
+  pruefe_text "einer Commit-Nachricht" "$nachrichten"
   pfad_cmd=(git -c core.quotepath=false diff --name-only --diff-filter=d "$basis...$kopf")
   diff_args=("$basis...$kopf")
 fi
 # Check all affected paths directly from git so empty and binary files are covered too.
 pfad_funde="$("${pfad_cmd[@]}" | awk -v liste="$liste" "$awk_basis"'
-  { if (trifft($0)) print "einem Dateinamen" }')"
+  { if (trifft($0)) print "einem Dateinamen" }
+  END { if (fehler) exit 2 }')"
 melde_zeilen "$pfad_funde"
 # Check added lines; hide the path if the path itself matches a listed word.
 diff_funde="$(git -c core.quotepath=false diff --unified=0 --no-color "${diff_args[@]}" | awk -v liste="$liste" "$awk_basis"'
   /^\+\+\+ / { datei = substr($0, 7); anzeige = trifft(datei) ? "(Dateiname verborgen)" : datei; zeile = 0; next }
   /^@@/ { split($3, t, ","); zeile = substr(t[1], 2) - 1; next }
-  /^\+/ { zeile++; if (trifft(substr($0, 2))) print anzeige ":" zeile; next }')"
+  /^\+/ { zeile++; if (trifft(substr($0, 2))) print anzeige ":" zeile; next }
+  END { if (fehler) exit 2 }')"
 melde_zeilen "$diff_funde"
 [ "$funde" -eq 0 ] || { echo "$funde Fundstelle(n). Persönliches gehört in „Build Anything“, nicht in den Code."; exit 1; }
 echo "Keine gelisteten Wörter."

@@ -33,6 +33,8 @@ const KALIBRIERUNG_DATEI: &str = "kalibrierung.json";
 const FOTOS_ORDNER: &str = "fotos";
 const JPEG_QUALITAET: u8 = 85;
 const MAX_KAMERA_ID_LEN: usize = 200;
+/// Cap raw camera frame Base64 payloads before decoding to prevent OOM over IPC.
+const MAX_BILD_BASE64_BYTES: usize = 16 * 1024 * 1024;
 
 /// Default normalized 4-corner frame (TL, TR, BR, BL) leaving a calm margin around the edges.
 pub const STANDARD_ECKEN: Ecken = [[0.08, 0.08], [0.92, 0.08], [0.92, 0.92], [0.08, 0.92]];
@@ -366,16 +368,27 @@ pub(crate) fn kalibrierung_speichern_in(
 }
 
 fn base64_bild_dekodieren(eingabe: &str) -> Result<Vec<u8>, String> {
+    if eingabe.len() > MAX_BILD_BASE64_BYTES * 2 {
+        return Err("Bilddaten überschreiten das Größenlimit (max. 16 MB Base64).".into());
+    }
     let text = eingabe.trim();
     let payload = match text.split_once(";base64,") {
         Some((kopf, rest)) if kopf.starts_with("data:image/") => rest,
         _ => text,
     };
-    let bereinigt: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut bereinigt = Vec::new();
+    for b in payload.bytes() {
+        if !b.is_ascii_whitespace() {
+            if bereinigt.len() >= MAX_BILD_BASE64_BYTES {
+                return Err("Bilddaten überschreiten das Größenlimit (max. 16 MB Base64).".into());
+            }
+            bereinigt.push(b);
+        }
+    }
     if bereinigt.is_empty() {
         return Err("Leere Bilddaten erhalten.".into());
     }
-    B64.decode(bereinigt)
+    B64.decode(&bereinigt)
         .map_err(|_| "Ungültige Base64-Bilddaten.".into())
 }
 
@@ -1219,5 +1232,27 @@ mod tests {
         assert_eq!(rx_neu.try_recv().unwrap(), b"\xff\xd8\xff\xe0test-jpeg");
         drop(wache_neu);
         assert!(!state.versuche_live_bild_senden(&b64));
+    }
+
+    #[test]
+    fn base64_bild_dekodieren_rejects_oversized_and_empty_inputs_before_decode() {
+        assert!(base64_bild_dekodieren("   ").is_err());
+        assert_eq!(base64_bild_dekodieren("AQID").unwrap(), vec![1, 2, 3]);
+        assert_eq!(
+            base64_bild_dekodieren("data:image/png;base64, AQ\nID").unwrap(),
+            vec![1, 2, 3]
+        );
+        let zu_gross = "A".repeat(MAX_BILD_BASE64_BYTES + 1);
+        assert!(base64_bild_dekodieren(&zu_gross)
+            .unwrap_err()
+            .contains("Größenlimit"));
+        let mit_prefix = format!("data:image/png;base64,{zu_gross}");
+        assert!(base64_bild_dekodieren(&mit_prefix)
+            .unwrap_err()
+            .contains("Größenlimit"));
+        let nur_leer = " ".repeat(MAX_BILD_BASE64_BYTES * 2 + 1);
+        assert!(base64_bild_dekodieren(&nur_leer)
+            .unwrap_err()
+            .contains("Größenlimit"));
     }
 }

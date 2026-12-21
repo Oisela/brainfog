@@ -43,6 +43,59 @@ describe("Gruppen und Einrasten (0.8.9, A6)", () => {
     expect(webKachel("https://example.org", 0, 0, "U")).toMatchObject({ element: { art: "web", b: 40, h: 30 } });
   });
 
+  it("webKachel accepts only public http(s) URLs without credentials or local/private hosts", () => {
+    for (const ok of [
+      "https://example.org/artikel?id=1#top",
+      "http://123.example.org:8080/seite",
+      "http://93.184.216.34/",
+      "http://172.15.255.255/",
+      "http://172.32.0.1/",
+      "http://100.63.255.255/",
+      "http://100.128.0.1/",
+      "https://[2606:2800:220:1:248:1893:25c8:1946]/",
+    ]) {
+      expect(webKachel(ok, 0, 0, "U"), ok).not.toBeNull();
+    }
+    for (const bad of [
+      "",
+      "   ",
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "data:text/html,hi",
+      "ftp://example.org/a",
+      "https://user:pass@example.org/",
+      "https://user@example.org/",
+      "https://@example.org/",
+      "https://example.org\\@127.0.0.1/",
+      "http://localhost/",
+      "http://sub.localhost:1420/",
+      "http://router.local/",
+      "http://svc.internal/",
+      "http://127.0.0.1/admin",
+      "http://127.1/",
+      "http://2130706433/",
+      "http://0x7f000001/",
+      "http://[::1]/",
+      "http://[0:0:0:0:0:0:0:1]/",
+      "http://[::]/",
+      "http://[::ffff:127.0.0.1]/",
+      "http://[fc00::1]/",
+      "http://[fd12::1]/",
+      "http://[fe80::1]/",
+      "http://10.0.0.1/",
+      "http://172.16.0.1/",
+      "http://172.31.255.255/",
+      "http://192.168.1.1/",
+      "http://169.254.169.254/latest/meta-data",
+      "http://100.64.0.1/",
+      "http://0.0.0.0/",
+      "http://192.0.2.1/",
+      "http://224.0.0.1/",
+    ]) {
+      expect(webKachel(bad, 0, 0, "U"), bad).toBeNull();
+    }
+  });
+
   it("snaps to the grid, to the edges of other tiles first, or not at all", () => {
     const k = { x: 0, y: 0, b: 100, h: 50 };
     const aus = { raster: false, objekte: false };

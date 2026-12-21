@@ -230,9 +230,10 @@ fn ersetze_marker(text: &str, marker: &[String]) -> String {
 }
 
 fn ist_privater_pfad(kern: &str) -> bool {
+    let lower = kern.to_ascii_lowercase();
     const MUSTER: [&str; 8] = [
         "/home/",
-        "/Users/",
+        "/users/",
         "/mnt/",
         "/media/",
         "/run/media/",
@@ -240,7 +241,7 @@ fn ist_privater_pfad(kern: &str) -> bool {
         "file://",
         "~/",
     ];
-    if MUSTER.iter().any(|m| kern.contains(m)) {
+    if MUSTER.iter().any(|m| lower.contains(m)) {
         return true;
     }
     let bytes = kern.as_bytes();
@@ -250,6 +251,80 @@ fn ist_privater_pfad(kern: &str) -> bool {
             && matches!(w[2], b'\\' | b'/')
             && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
     })
+}
+
+fn hat_dateiendung(kern: &str) -> bool {
+    let name = kern.rsplit(['/', '\\']).next().unwrap_or(kern);
+    let Some((stamm, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    !stamm.is_empty()
+        && (1..=5).contains(&ext.len())
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        && ext.bytes().any(|b| b.is_ascii_alphabetic())
+}
+
+fn ist_neue_adresse_oder_pfad(kern: &str) -> bool {
+    let lower = kern.to_ascii_lowercase();
+    ist_privater_pfad(kern) || lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+fn hat_harten_trenner(token: &str) -> bool {
+    token.contains([
+        '(', ')', '[', ']', '{', '}', '"', '\'', '“', '”', '„', '<', '>', ';', ',', '=', '|', '?',
+        '!',
+    ])
+}
+
+/// Extends a detected path end across spaces when subsequent tokens belong to the same path
+/// (e.g. `C:\Users\Max Mustermann\Google Drive\Mein Skript.pdf`).
+fn erweitere_pfad_ende<'a>(
+    rest: &'a str,
+    mut pfad_bis: usize,
+    mut letzter_kern: &'a str,
+    hinten: &[char],
+) -> usize {
+    let mut scan = pfad_bis;
+    while rest[scan..].starts_with([' ', '\t']) {
+        let ws_len = rest[scan..]
+            .find(|c: char| c != ' ' && c != '\t')
+            .unwrap_or(rest[scan..].len());
+        let tok_start = scan + ws_len;
+        if tok_start >= rest.len() {
+            break;
+        }
+        let tok_len = rest[tok_start..]
+            .find(char::is_whitespace)
+            .unwrap_or(rest[tok_start..].len());
+        let tok = &rest[tok_start..tok_start + tok_len];
+        let kern = tok.trim_end_matches(hinten);
+        let hat_suffix = kern.len() < tok.len();
+        if hat_dateiendung(letzter_kern) || ist_neue_adresse_oder_pfad(kern) {
+            break;
+        }
+        if tok.starts_with(['(', '[', '{', '"', '\'', '„', '<']) {
+            break;
+        }
+        let trenner_pfad = kern.contains(['/', '\\']);
+        let datei_ende = hat_dateiendung(kern);
+        if trenner_pfad || datei_ende {
+            if hat_harten_trenner(kern) {
+                break;
+            }
+            pfad_bis = tok_start + kern.len();
+            letzter_kern = kern;
+            scan = tok_start + tok_len;
+            if hat_suffix || datei_ende {
+                break;
+            }
+            continue;
+        }
+        if hat_harten_trenner(tok) {
+            break;
+        }
+        scan = tok_start + tok_len;
+    }
+    pfad_bis
 }
 
 fn ist_email(kern: &str) -> bool {
@@ -287,7 +362,14 @@ fn bereinige_text(text: &str, marker: &[String]) -> String {
         let suffix = &ohne_vorne[kern.len()..];
         out.push_str(&token[..praefix_len]);
         if ist_privater_pfad(kern) {
+            let pfad_bis = if suffix.is_empty() {
+                erweitere_pfad_ende(rest, ende, kern, &HINTEN)
+            } else {
+                praefix_len + kern.len()
+            };
             out.push_str("[PFAD]");
+            i += pfad_bis;
+            continue;
         } else if ist_email(kern) {
             out.push_str("[EMAIL]");
         } else {
@@ -1108,6 +1190,56 @@ mod tests {
         assert!(json.contains("v = 20 m/s"), "{json}");
         assert!(json.contains("2 \\\\cdot 3 = 6"), "{json}");
         assert!(json.contains("https://beispiel.test/seite"), "{json}");
+    }
+
+    #[test]
+    fn bereinigung_entfernt_vollstaendige_pfade_mit_leerzeichen() {
+        let mut eingabe = beispiel_feedback("fb-clean-spaces", Some(false));
+        eingabe.letzter_nutzerzug =
+            r#"Siehe C:\Users\Max Mustermann\Google Drive\a.pdf, "C:\Users\Max Mustermann\ordner mit leerzeichen\Mein Skript.pdf" und /home/Max Mustermann/Google Drive/physik.md offen (v = 20 m/s)."#
+                .into();
+        eingabe.antwort.text =
+            r#"Öffne /Users/Anna Maria/Meine Dateien/blatt.pdf, C:\Users\Max Mustermann\Google Drive\Mein Skript.PDF. Oder ~/Google Drive/c.MD und file:///home/Max Mustermann/Google Drive/d.pdf. Danach pfad=C:\Users\Max Mustermann\Google Drive\e.pdf."#
+                .into();
+        eingabe.antwort.tool_aufrufe = vec![ToolAufruf {
+            name: "zeige_pdf".into(),
+            argumente: serde_json::json!({
+                "pfad": r"C:\Users\Max Mustermann\Google Drive\Mein Fach\skript.pdf"
+            }),
+        }];
+
+        let fall = feedback_zu_golden_fall(&eingabe);
+        let json = serde_json::to_string(&fall).expect("serialize");
+
+        for verboten in [
+            "Max",
+            "Mustermann",
+            "Anna",
+            "Maria",
+            "Google Drive",
+            "ordner mit leerzeichen",
+            "Mein Skript",
+            "Skript.PDF",
+            "Meine Dateien",
+            "Mein Fach",
+            "a.pdf",
+            "physik.md",
+            "blatt.pdf",
+            "c.MD",
+            "d.pdf",
+            "e.pdf",
+            "skript.pdf",
+            "Benutzer",
+        ] {
+            assert!(
+                !json.contains(verboten),
+                "darf `{verboten}` nicht enthalten: {json}"
+            );
+        }
+        assert!(json.contains("[PFAD]"), "{json}");
+        assert!(json.contains("v = 20 m/s"), "{json}");
+        assert!(json.contains("offen"), "{json}");
+        assert!(json.contains("Danach"), "{json}");
     }
 
     #[test]

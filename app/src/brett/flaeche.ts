@@ -85,10 +85,62 @@ export function dateiKachel(art: keyof typeof GROESSE, ziel: string, px: number,
   return { art: "brett_lege", wer: "ich", element: { art, id, ziel, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b, h } };
 }
 
-/** A web tile with `wer: ich` at world pixel (px, py) (0.9, RW1); `null` if blank or not http(s). */
+function istOeffentlicheIpv4(a: number, b: number, c: number): boolean {
+  if (a === 0 || a === 10 || a === 127) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if ((a === 192 && b === 0 && c === 2) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) {
+    return false;
+  }
+  return a < 224;
+}
+
+function istOeffentlicheUrl(roh: string): boolean {
+  if (!/^https?:\/\/\S+$/i.test(roh) || /["<>\\`^{}|]/.test(roh)) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(roh);
+  } catch {
+    return false;
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password) {
+    return false;
+  }
+  const rest = roh.slice(parsed.protocol.length + 2);
+  const authority = rest.split(/[/?#\\]/, 1)[0];
+  if (!authority || authority.includes("@")) return false;
+  const host = parsed.hostname.replace(/\.+$/, "").toLowerCase();
+  if (!host || host.includes("%")) return false;
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+    return false;
+  }
+  if (host.startsWith("[") && host.endsWith("]")) {
+    const ip = host.slice(1, -1);
+    if (ip === "::" || ip === "::1") return false;
+    const v4Mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);
+    if (v4Mapped) {
+      const hi = parseInt(v4Mapped[1], 16);
+      const lo = parseInt(v4Mapped[2], 16);
+      return istOeffentlicheIpv4((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff);
+    }
+    const first = parseInt(ip.split(":", 1)[0] || "0", 16);
+    return (first & 0xfe00) !== 0xfc00 && (first & 0xffc0) !== 0xfe80 && (first & 0xff00) !== 0xff00;
+  }
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const oct = [Number(v4[1]), Number(v4[2]), Number(v4[3]), Number(v4[4])];
+    return oct.every((n) => n >= 0 && n <= 255) && istOeffentlicheIpv4(oct[0], oct[1], oct[2]);
+  }
+  const labels = host.split(".");
+  return labels.every((l) => l.length > 0) && !labels.every((l) => /^(?:\d+|0x[0-9a-f]*)$/.test(l));
+}
+
+/** A web tile with `wer: ich` at world pixel (px, py) (0.9, RW1); `null` if blank or not a public http(s) URL. */
 export function webKachel(roh: string, px: number, py: number, id: string): BrettEreignis | null {
   const url = roh.trim();
-  if (!/^https?:\/\/\S+$/i.test(url)) return null;
+  if (!istOeffentlicheUrl(url)) return null;
   return { art: "brett_lege", wer: "ich", element: { art: "web", id, url, x: Math.round(px / EINHEIT), y: Math.round(py / EINHEIT), b: 40, h: 30 } };
 }
 

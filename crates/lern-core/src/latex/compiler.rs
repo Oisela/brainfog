@@ -395,6 +395,7 @@ pub fn compiler_argumente(art: CompilerArt, build_dir: &Path, hauptdatei: &str) 
             hauptdatei.into(),
         ],
         CompilerArt::Latexmk => vec![
+            "-norc".into(),
             "-pdf".into(),
             "-interaction=nonstopmode".into(),
             "-halt-on-error".into(),
@@ -529,13 +530,18 @@ pub(crate) fn kompilieren_mit_env(
     let log_pfad = build_dir.join(format!("{stem}.log"));
     let _ = std::fs::remove_file(&log_pfad);
 
-    let mut cmd = Command::new(&compiler_pfad);
-    cmd.current_dir(&projekt_canon);
-    cmd.args(compiler_argumente(compiler_art, &build_dir, &haupt_norm));
-    ohne_konsole(&mut cmd);
+    let baue_cmd = || {
+        let mut cmd = Command::new(&compiler_pfad);
+        cmd.current_dir(&projekt_canon);
+        cmd.args(compiler_argumente(compiler_art, &build_dir, &haupt_norm));
+        // Paranoid Kpathsea mode prevents TeX from reading or writing outside the project/build dirs.
+        cmd.env("openin_any", "p").env("openout_any", "p");
+        ohne_konsole(&mut cmd);
+        cmd
+    };
 
     let mut lauf = prozess_ausfuehren(
-        cmd,
+        baue_cmd(),
         optionen.timeout,
         optionen.abbruch.as_deref(),
         MAX_LOG_BYTES,
@@ -562,11 +568,8 @@ pub(crate) fn kompilieren_mit_env(
             .checked_sub(start.elapsed())
             .filter(|d| !d.is_zero())
         {
-            let mut retry_cmd = Command::new(&compiler_pfad);
-            retry_cmd.current_dir(&projekt_canon);
-            retry_cmd.args(compiler_argumente(compiler_art, &build_dir, &haupt_norm));
-            ohne_konsole(&mut retry_cmd);
-            lauf = prozess_ausfuehren(retry_cmd, rest, optionen.abbruch.as_deref(), MAX_LOG_BYTES)?;
+            lauf =
+                prozess_ausfuehren(baue_cmd(), rest, optionen.abbruch.as_deref(), MAX_LOG_BYTES)?;
         }
     }
     let dauer_ms = start.elapsed().as_millis() as u64;
@@ -1288,6 +1291,7 @@ mod tests {
         assert!(!tec.iter().any(|a| a.contains("shell-escape")));
 
         let lmk = compiler_argumente(CompilerArt::Latexmk, build, "main.tex");
+        assert!(lmk.iter().any(|a| a == "-norc"));
         assert!(lmk.iter().any(|a| a == "-no-shell-escape"));
         assert!(lmk.iter().any(|a| a == "-synctex=1"));
         assert!(lmk.iter().any(|a| a.starts_with("-outdir=")));
@@ -1949,6 +1953,77 @@ pdflatex: earlier error detail
             "{:?}",
             erg.meldungen
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tex_runs_and_latexmk_retry_enforce_norc_and_paranoid_file_access() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        let projekt = tmp.path().join("notizen").join("sec-env");
+        std::fs::create_dir_all(&projekt).unwrap();
+        std::fs::write(projekt.join("main.tex"), "\\documentclass{article}\n").unwrap();
+
+        let id = projekt_id(&projekt);
+        let build = build_ordner(&vault, &id).unwrap();
+        std::fs::create_dir_all(&build).unwrap();
+        let log_datei = tmp.path().join("calls.log");
+        let bin = tempfile::tempdir().unwrap();
+        let fake_skript = format!(
+            "#!/bin/sh\n\
+             printf '%s|%s|%s|%s\\n' \"$(basename \"$0\")\" \"$openin_any\" \"$openout_any\" \"$*\" >> \"{}\"\n\
+             outdir=\"\"\n\
+             for a in \"$@\"; do\n\
+               case \"$a\" in\n\
+                 -outdir=*) outdir=\"${{a#-outdir=}}\";;\n\
+                 -output-directory=*) outdir=\"${{a#-output-directory=}}\";;\n\
+               esac\n\
+             done\n\
+             if [ \"$(basename \"$0\")\" = \"latexmk\" ] && [ -f \"$outdir/main.fdb_latexmk\" ]; then\n\
+               echo \"pdflatex: gave an error in previous invocation of latexmk.\"\n\
+               exit 12\n\
+             fi\n\
+             printf '%%PDF-1.4\\nOK\\n%%%%EOF\\n' > \"$outdir/main.pdf\"\n\
+             exit 0\n",
+            log_datei.display()
+        );
+        schreibe_fake_binary(bin.path(), "latexmk", &fake_skript);
+        schreibe_fake_binary(bin.path(), "pdflatex", &fake_skript);
+        std::fs::write(build.join("main.fdb_latexmk"), "stale\n").unwrap();
+
+        let erg_lmk = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "main.tex",
+            &KompilierOptionen {
+                compiler: Some(CompilerArt::Latexmk),
+                ..Default::default()
+            },
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert!(erg_lmk.ok);
+
+        let erg_pdf = kompilieren_mit_env(
+            &vault,
+            &projekt,
+            "main.tex",
+            &KompilierOptionen {
+                compiler: Some(CompilerArt::Pdflatex),
+                ..Default::default()
+            },
+            Some(bin.path().as_os_str()),
+        )
+        .unwrap();
+        assert!(erg_pdf.ok);
+
+        let calls = std::fs::read_to_string(&log_datei).unwrap();
+        let zeilen: Vec<&str> = calls.lines().collect();
+        // 2 latexmk calls (initial + retry after dropping .fdb_latexmk) + 1 pdflatex call.
+        assert_eq!(zeilen.len(), 3, "{calls}");
+        assert!(zeilen[0].starts_with("latexmk|p|p|-norc "), "{}", zeilen[0]);
+        assert!(zeilen[1].starts_with("latexmk|p|p|-norc "), "{}", zeilen[1]);
+        assert!(zeilen[2].starts_with("pdflatex|p|p|"), "{}", zeilen[2]);
     }
 
     #[test]

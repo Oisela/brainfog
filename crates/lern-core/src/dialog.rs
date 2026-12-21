@@ -1416,7 +1416,7 @@ fn letzte_frage(text: &str) -> Option<String> {
 }
 
 /// What follows a `<` reads as the closing tag, whatever the case or the spacing.
-fn schliesst_daten(nach: &str) -> bool {
+pub fn schliesst_daten(nach: &str) -> bool {
     nach.trim_start()
         .strip_prefix('/')
         .and_then(|r| r.trim_start().get(..5))

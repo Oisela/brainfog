@@ -263,4 +263,69 @@ describe("KameraAnschluss", () => {
     expect(ziel.textContent).toContain("verweigert");
     expect(api.freigabeSetzen).toHaveBeenLastCalledWith(false);
   });
+
+  it("stops a late getUserMedia stream and skips stale requests after unmount", async () => {
+    const deferred = <T,>() => {
+      let resolve!: (v: T) => void;
+      const promise = new Promise<T>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    };
+
+    // 1. Unmount while getUserMedia is pending: late stream tracks must be stopped immediately.
+    const dStream = deferred<MediaStream>();
+    const stopTrack = vi.fn();
+    const lateStream = new MediaStream();
+    Object.defineProperty(lateStream, "getTracks", { value: () => [{ stop: stopTrack }] });
+    const media1 = {
+      enumerateDevices: vi.fn(async () => []),
+      getUserMedia: vi.fn(() => dStream.promise),
+    } as unknown as MediaDevices;
+    await act(async () => {
+      root.render(<KameraAnschluss api={fakeApi()} mediaDevices={media1} />);
+    });
+    const startBtn1 = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Kamera starten"),
+    )!;
+    await act(async () => {
+      startBtn1.click();
+    });
+    await act(async () => {
+      root.unmount();
+    });
+    await act(async () => {
+      dStream.resolve(lateStream);
+      await dStream.promise;
+    });
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+
+    // 2. Unmount while freigabeSetzen(true) is pending: getUserMedia must not be called at all.
+    root = createRoot(ziel);
+    const dFreigabe = deferred<boolean>();
+    const getUserMedia2 = vi.fn();
+    const api2 = fakeApi({ freigabeSetzen: vi.fn(() => dFreigabe.promise) });
+    const media2 = {
+      enumerateDevices: vi.fn(async () => []),
+      getUserMedia: getUserMedia2,
+    } as unknown as MediaDevices;
+    await act(async () => {
+      root.render(<KameraAnschluss api={api2} mediaDevices={media2} />);
+    });
+    const startBtn2 = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Kamera starten"),
+    )!;
+    await act(async () => {
+      startBtn2.click();
+    });
+    await act(async () => {
+      root.unmount();
+    });
+    await act(async () => {
+      dFreigabe.resolve(true);
+      await dFreigabe.promise;
+    });
+    expect(getUserMedia2).not.toHaveBeenCalled();
+    root = createRoot(ziel);
+  });
 });
