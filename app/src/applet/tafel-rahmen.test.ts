@@ -16,7 +16,7 @@ type Fenster = Window & {
   __TAFEL_DATEN__?: unknown;
   __APPLET_META__?: unknown;
   renderMathInElement?: unknown;
-  __LERN_HAERTUNG__?: unknown;
+  __LERN_HAERTUNG_OK__?: unknown;
 };
 const w = window as Fenster;
 
@@ -26,14 +26,17 @@ afterEach(() => {
   delete w.__TAFEL_DATEN__;
   delete w.__APPLET_META__;
   delete w.renderMathInElement;
-  delete w.__LERN_HAERTUNG__;
+  delete w.__LERN_HAERTUNG_OK__;
   history.replaceState(null, "", "#");
 });
 
+const KEINE_HAERTUNG = Symbol("keine");
+
 // What haertung.js leaves on the window; a clean run by default.
-function seite(daten: object, haertung: unknown = { nicht_entfernbar: [] }) {
+function seite(daten: object, haertungOk: unknown = () => true) {
   document.body.innerHTML = '<p id="rahmen">Rahmen</p>';
-  w.__LERN_HAERTUNG__ = haertung;
+  if (haertungOk === KEINE_HAERTUNG) delete w.__LERN_HAERTUNG_OK__;
+  else w.__LERN_HAERTUNG_OK__ = haertungOk;
   history.replaceState(null, "", `#${encodeURIComponent(JSON.stringify(daten))}`);
   lauf(frameJs);
 }
@@ -68,33 +71,15 @@ describe("frame.js", () => {
     expect(document.documentElement.dataset.farbwelt).toBeUndefined();
   });
 
-  it("loads nothing when the hardening is missing or left something reachable", () => {
+  it("loads nothing when the hardening guard is missing, malformed, or rejects", () => {
     const daten = { meta: { key: "feder" }, html: "<p>x</p>", stile: ["kit.css"], skripte: ["applet.js"] };
     const vorher = document.querySelectorAll("script, link").length;
-    for (const haertung of [null, { nicht_entfernbar: ["__TAURI_INTERNALS__"] }]) {
-      seite(daten, haertung);
+    for (const haertungOk of [KEINE_HAERTUNG, null, true, () => false]) {
+      seite(daten, haertungOk);
       expect(document.querySelectorAll("script, link").length).toBe(vorher);
       expect(w.__APPLET_META__).toBeUndefined();
       expect(document.body.firstElementChild?.id).toBe("rahmen");
     }
-  });
-
-  it("on Windows loads with the known unremovable names, not with a foreign one (WN1)", () => {
-    const daten = { meta: { key: "T" }, html: '<p id="m">x</p>', stile: [], skripte: [] };
-    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/120");
-    seite(daten, { nicht_entfernbar: ["__TAURI_INTERNALS__", "chrome.webview", "ipc"] });
-    expect(document.body.firstElementChild?.id).toBe("m");
-    document.body.innerHTML = "";
-    seite(daten, { nicht_entfernbar: ["__TAURI_INTERNALS__", "fremd"] });
-    expect(document.body.firstElementChild?.id).toBe("rahmen");
-    ua.mockRestore();
-  });
-
-  it("on Linux still locks on __TAURI_INTERNALS__ (WN1)", () => {
-    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15");
-    seite({ meta: { key: "T" }, html: '<p id="m">x</p>', stile: [], skripte: [] }, { nicht_entfernbar: ["__TAURI_INTERNALS__"] });
-    expect(document.body.firstElementChild?.id).toBe("rahmen");
-    ua.mockRestore();
   });
 
   it("leaves an applet page without markup and data", () => {

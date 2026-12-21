@@ -115,6 +115,29 @@
     (erreichbar(ziel) ? nichtEntfernbar : entfernt).push(ziel[0]);
   });
 
+  // Decision #1387 (way B): WebView2 injects these names into every frame and they cannot be
+  // removed there, so on Windows alone the frame still loads when exactly these remain. Mirrors
+  // `windows.erreichbar` in scripts/sandbox-bekannt.json. Only while applets come from the own
+  // vault; before foreign sources the frame needs its own webview again (way A'). Any other
+  // name, and every name on other platforms, still locks. The canary and the command guard
+  // do not depend on this list.
+  var WINDOWS_BEKANNT = [
+    "__TAURI_EVENT_PLUGIN_INTERNALS__",
+    "__TAURI_INTERNALS__",
+    "__TAURI__",
+    "chrome.webview",
+    "ipc",
+    "isTauri",
+  ];
+
+  function istErlaubt() {
+    var windows = /Windows/.test(String((window.navigator && window.navigator.userAgent) || ""));
+    for (var i = 0; i < nichtEntfernbar.length; i++) {
+      if (!windows || WINDOWS_BEKANNT.indexOf(nichtEntfernbar[i]) < 0) return false;
+    }
+    return true;
+  }
+
   Object.defineProperty(window, "__LERN_HAERTUNG__", {
     value: Object.freeze({
       vorher: Object.freeze(vorher),
@@ -122,4 +145,5 @@
       nicht_entfernbar: Object.freeze(nichtEntfernbar),
     }),
   });
+  Object.defineProperty(window, "__LERN_HAERTUNG_OK__", { value: istErlaubt });
 })();

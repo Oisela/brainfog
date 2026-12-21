@@ -23,7 +23,7 @@ it.each([true, false])("limits both kinds of canvas when the frame has a slot: %
   }
   const events = new EventTarget();
   runInNewContext(readFileSync("public/applet/frame.js", "utf8"), {
-    window: { __LERN_HAERTUNG__: { nicht_entfernbar: [] }, addEventListener: events.addEventListener.bind(events) },
+    window: { __LERN_HAERTUNG_OK__: () => true, addEventListener: events.addEventListener.bind(events) },
     location: { hash: `#${encodeURIComponent(JSON.stringify({ webgl }))}` },
     HTMLCanvasElement: Canvas,
     OffscreenCanvas,
@@ -44,7 +44,7 @@ it("holds back frames while the tile is out of sight and runs them when it shows
   const caf = vi.fn();
   const parent = {};
   const window = {
-    __LERN_HAERTUNG__: { nicht_entfernbar: [] },
+    __LERN_HAERTUNG_OK__: () => true,
     parent,
     addEventListener: events.addEventListener.bind(events),
     requestAnimationFrame: (cb: () => void) => (native.push(cb), ++id),

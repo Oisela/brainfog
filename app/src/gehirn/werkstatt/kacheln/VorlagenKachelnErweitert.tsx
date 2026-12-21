@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { Text } from "../../../brett/karten";
 import { EchteBloch3dBuehne } from "./Echte3dSzene";
-import type { KachelKontext } from "./VorlagenKachelnA";
+import { ReglerFeld, stoppEvent, useParamWert, type KachelKontext } from "./VorlagenKachelnA";
 import { de, deTex } from "./zahl";
 
 /**
@@ -34,75 +34,8 @@ interface KachelProps {
   kontext?: KachelKontext;
 }
 
-function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
-}
-
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
-}
-
-function useParamWert(
-  parameter: number | undefined,
-  standard: number,
-  zuWert: (p01: number) => number,
-): [number, React.Dispatch<React.SetStateAction<number>>] {
-  const [wert, setWert] = useState<number>(() =>
-    parameter !== undefined && !Number.isNaN(parameter)
-      ? zuWert(clamp01(parameter / 100))
-      : standard,
-  );
-  const prevParam = useRef<number | undefined>(parameter);
-  const zuWertRef = useRef(zuWert);
-  zuWertRef.current = zuWert;
-
-  useEffect(() => {
-    if (parameter !== undefined && !Number.isNaN(parameter) && parameter !== prevParam.current) {
-      prevParam.current = parameter;
-      setWert(zuWertRef.current(clamp01(parameter / 100)));
-    }
-  }, [parameter]);
-
-  return [wert, setWert];
-}
-
-function stoppEvent(e: React.SyntheticEvent) {
-  e.stopPropagation();
-}
-
-function ReglerFeld({
-  label,
-  value,
-  min,
-  max,
-  step,
-  onChange,
-}: {
-  label: React.ReactNode;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <label className="cw-feld" onClick={stoppEvent}>
-      <span className="cw-klein">{label}</span>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onClick={stoppEvent}
-        onPointerDown={stoppEvent}
-        onChange={(e) => {
-          e.stopPropagation();
-          onChange(Number(e.target.value));
-        }}
-      />
-    </label>
-  );
 }
 
 /* ── 1. bloch-poincare-3d ────────────────────────────────────────────────── */

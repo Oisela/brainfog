@@ -4,20 +4,8 @@
 (function () {
   "use strict";
 
-  var h = window.__LERN_HAERTUNG__;
-  if (!h || !h.nicht_entfernbar) return;
-  var WINDOWS_BEKANNT = [
-    "__TAURI_EVENT_PLUGIN_INTERNALS__",
-    "__TAURI_INTERNALS__",
-    "__TAURI__",
-    "chrome.webview",
-    "ipc",
-    "isTauri",
-  ];
-  var windows = /Windows/.test(String((window.navigator && window.navigator.userAgent) || ""));
-  for (var i = 0; i < h.nicht_entfernbar.length; i++) {
-    if (!windows || WINDOWS_BEKANNT.indexOf(h.nicht_entfernbar[i]) < 0) return;
-  }
+  // Fail closed: without a clean run of haertung.js the tile could reach the Tauri IPC.
+  if (typeof window.__LERN_HAERTUNG_OK__ !== "function" || !window.__LERN_HAERTUNG_OK__()) return;
 
   // Tile scripts injected after initial load may register DOMContentLoaded/load listeners.
   function rufeListener(fn) {
