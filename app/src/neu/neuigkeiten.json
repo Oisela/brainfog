@@ -1,4 +1,48 @@
 {
+  "0.8.58": [
+    {
+      "id": "stylus-engine-0858",
+      "titel": "Windows-Stylus-Engine für Whiteboard & Lösungsblatt",
+      "satz": "Beim Zeichnen mit dem Stift erhältst du hochauflösende Striche mit druckabhängiger Breite und weicher Bézier-Glättung, automatischen Handballenschutz samt „Nur Stift“-Schalter, temporäres Radieren über Stift-Rückseite oder Seitenknopf sowie einen Undo-/Redo-Verlauf für Striche, Radierer und das Leeren des Bretts.",
+      "ziel": "tutor",
+      "probier": "Zeichne auf einem Whiteboard oder Lösungsblatt mit Stift oder Maus und teste „Nur Stift“, die Radier-Funktion sowie Strg+Z und Strg+Y."
+    },
+    {
+      "id": "windows-stack-protokoll-0858",
+      "titel": "Behoben: Windows-Absturz beim Erstellen von Übungen",
+      "satz": "Unter Windows stehen für die App und die Tauri-Hintergrund-Laufzeit jetzt 16-MB-Stacks bereit, große Async-Futures liegen sicher auf dem Heap, Datei-Watcher-Callbacks sind per Catch-Unwind abgesichert, und Schritt- sowie Panic-Logs werden sofort auf die Platte geschrieben.",
+      "ziel": "tutor",
+      "probier": "Erstelle unter Windows eine Übung aus einer größeren PDF-Datei und öffne bei Bedarf Einstellungen › Einblick für das Schritt-Protokoll."
+    },
+    {
+      "id": "app-alltag-robustheit-0858",
+      "titel": "Behoben: Einstellungen, Tagesplan, Wiederholen & Erster Start",
+      "satz": "Schnelle Änderungen an den Kartengrenzen werden sauber nacheinander gespeichert, fehlgeschlagene Plan-Tutor-Nachrichten stellen deinen Entwurf ohne doppelte Blasen wieder her, reine Datums-Eingaben bei Aufgaben zeigen einen klaren Hinweis, das Sprach-Wiederholen prüft die aktive Sitzung sicher, der erste Start erklärt Cortex in einem Satz, und Check-in sowie Checkout benennen ihre Abschlussknöpfe einheitlich.",
+      "ziel": "heute",
+      "probier": "Lege auf Heute eine Aufgabe nur mit Datum an oder passe in Einstellungen › Lernen schnell die Kartengrenzen an."
+    },
+    {
+      "id": "whiteboard-kacheln-robustheit-0858",
+      "titel": "Behoben: Whiteboard, Kacheln, Applets & Tutor-Wiederherstellung",
+      "satz": "Fehlerhafte Höhenmeldungen in Erklär-Applets, leere Bildmaße, doppelte Formel-Delimiter, Divisionen durch null in Graphen und verlorene Pointer-Enden beim Ziehen werden sicher abgefangen, Doppelklicks in Probe-, Herkunfts- und Web-Kacheln sind gesperrt, Applet-Timer werden sauber beendet, und der Tutor merkt sich seinen Arbeitsort erst nach erfolgreichem Laden der Whiteboards.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Whiteboard mit Graph- oder Erklär-Kachel und wechsle zwischen Tutor und einer anderen Ansicht."
+    },
+    {
+      "id": "kern-sync-backup-robustheit-0858",
+      "titel": "Behoben: Pfade, Resets, Sync, Backups, Live-Verbindung & MCP",
+      "satz": "Verwaiste Karten nutzen den korrekten Dateipfad, die Tutor-Lage und „Wo bin ich“ berücksichtigen Lernstand-Resets durchgängig, Sync-V2 ignoriert Ordner unabhängig von Groß- und Kleinschreibung, tägliche Auto-Backups verhindern Doppelanlagen unter einer Sperre, Gemini-Live-WebSockets laufen mit Timeouts, und MCP erlaubt wieder alle gültigen Frontmatter-Felder.",
+      "ziel": "einstellungen/daten",
+      "probier": "Prüfe in Einstellungen › Daten deine Sync- und Backup-Einstellungen nach dem ersten Tagesstart."
+    },
+    {
+      "id": "bretter-agent-robustheit-0858",
+      "titel": "Behoben: Sprachausgabe, Seitenbereiche, Felder & Brett-Sperren",
+      "satz": "Abkürzungen in der Sprachausgabe nutzen sicheres UTF-8-Slicing, umgedrehte Seitenbereiche werden nicht mehr still invertiert, die Feld-Prüfung akzeptiert nur noch eindeutige Felder A–D, Formel-Ausgaben bereinigen interne Marken unter der Brett-Sperre, doppelte Mess-Frage-IDs werden abgewiesen, Kontrast-Pakete starten erst ab zwei Sitzungen, und Agent-Sperrdateien werden auf Unix sicher bereinigt.",
+      "ziel": "tutor",
+      "probier": "Starte eine Tutor-Sitzung und prüfe, dass Erklärungen mit Formeln und Seitenbereichen sauber und ohne doppelte Einträge laufen."
+    }
+  ],
   "0.8.57": [
     {
       "id": "learnlm-didaktik-0857",
