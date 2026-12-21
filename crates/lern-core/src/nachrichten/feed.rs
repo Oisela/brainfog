@@ -180,7 +180,7 @@ fn ist_numerisches_label(label: &str) -> bool {
     label.bytes().all(|b| b.is_ascii_digit())
 }
 
-pub(crate) fn oeffentlicher_host(host_port: &str) -> bool {
+pub fn oeffentlicher_host(host_port: &str) -> bool {
     let (host, in_klammern) = if let Some(rest) = host_port.strip_prefix('[') {
         let Some((ip, _)) = rest.split_once(']') else {
             return false;
@@ -221,6 +221,7 @@ pub(crate) fn oeffentlicher_host(host_port: &str) -> bool {
 fn oeffentliche_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => {
+            let octets = v4.octets();
             !v4.is_private()
                 && !v4.is_loopback()
                 && !v4.is_link_local()
@@ -228,20 +229,29 @@ fn oeffentliche_ip(ip: std::net::IpAddr) -> bool {
                 && !v4.is_documentation()
                 && !v4.is_unspecified()
                 && !v4.is_multicast()
+                // "This network" 0.0.0.0/8 (routes to loopback on some OSes)
+                && octets[0] != 0
                 // CGNAT 100.64.0.0/10
-                && !(v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+                && !(octets[0] == 100 && (octets[1] & 0b1100_0000) == 64)
         }
         std::net::IpAddr::V6(v6) => {
-            if let Some(mapped) = v6.to_ipv4_mapped() {
-                return oeffentliche_ip(std::net::IpAddr::V4(mapped));
+            // Covers both IPv4-mapped (::ffff:a.b.c.d) and deprecated IPv4-compatible (::a.b.c.d).
+            if let Some(v4) = v6.to_ipv4() {
+                return oeffentliche_ip(std::net::IpAddr::V4(v4));
             }
-            let seg0 = v6.segments()[0];
+            let segs = v6.segments();
+            let seg0 = segs[0];
+            let nat64_well_known = segs[..6] == [0x0064, 0xff9b, 0, 0, 0, 0];
+            let nat64_local = segs[..3] == [0x0064, 0xff9b, 0x0001];
             !v6.is_loopback()
                 && !v6.is_unspecified()
                 && !v6.is_multicast()
-                // Unique local (fc00::/7) and link-local unicast (fe80::/10)
+                && !nat64_well_known
+                && !nat64_local
+                // Unique local (fc00::/7), link-local unicast (fe80::/10), site-local (fec0::/10)
                 && (seg0 & 0xfe00) != 0xfc00
                 && (seg0 & 0xffc0) != 0xfe80
+                && (seg0 & 0xffc0) != 0xfec0
         }
     }
 }
@@ -638,6 +648,7 @@ Abstract: Something long.</description>
             "https://0xdeadbeef.example.com/feed.xml",
             "https://0x.org/feed.xml",
             "https://1.1.1.1/feed.xml",
+            "https://[2606:4700:4700::1111]/feed.xml",
         ] {
             assert_eq!(sichere_adresse(gut).as_deref(), Some(gut), "{gut}");
         }
@@ -664,9 +675,29 @@ Abstract: Something long.</description>
             "https://10.0.0.1/feed.xml",
             "https://192.168.1.1/feed.xml",
             "https://172.16.0.1/feed.xml",
+            // 0.0.0.0/8 ("this network")
+            "https://0.0.0.0/feed.xml",
+            "https://0.0.0.1/feed.xml",
+            "https://0.1.2.3/feed.xml",
+            // IPv6 loopback, link-local, unique-local, site-local (fec0::/10)
             "https://[::1]/feed.xml",
             "https://[fe80::1]/feed.xml",
             "https://[fc00::1]/feed.xml",
+            "https://[fec0::1]/feed.xml",
+            "https://[feff::1]/feed.xml",
+            // IPv4-mapped and deprecated IPv4-compatible IPv6
+            "https://[::ffff:127.0.0.1]/feed.xml",
+            "https://[::ffff:0.0.0.1]/feed.xml",
+            "https://[::127.0.0.1]/feed.xml",
+            "https://[::10.0.0.1]/feed.xml",
+            "https://[::169.254.169.254]/feed.xml",
+            "https://[::0.0.0.1]/feed.xml",
+            // NAT64 well-known (64:ff9b::/96) and local-use (64:ff9b:1::/48)
+            "https://[64:ff9b::127.0.0.1]/feed.xml",
+            "https://[64:ff9b::10.0.0.1]/feed.xml",
+            "https://[64:ff9b::1.1.1.1]/feed.xml",
+            "https://[64:ff9b:1::127.0.0.1]/feed.xml",
+            "https://[64:ff9b:1:abcd::1]/feed.xml",
             // Non-canonical IPv4 notations and zone-ID / percent-encoded hosts
             "https://2130706433/feed.xml",
             "https://0177.0.0.1/feed.xml",

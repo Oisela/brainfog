@@ -34,9 +34,13 @@ pub enum AbrufFehler {
     Abgebrochen,
 }
 
-/// Redirects are followed to https only, a few at most.
+/// Redirects are followed to public https hosts only, a few at most.
 fn auf_https(versuch: reqwest::redirect::Attempt) -> reqwest::redirect::Action {
-    let sicher = versuch.url().scheme() == "https";
+    let sicher = versuch.url().scheme() == "https"
+        && versuch
+            .url()
+            .host_str()
+            .is_some_and(lern_core::nachrichten::oeffentlicher_host);
     if sicher && versuch.previous().len() < MAX_WEITERLEITUNGEN {
         versuch.follow()
     } else {
@@ -47,11 +51,15 @@ fn auf_https(versuch: reqwest::redirect::Attempt) -> reqwest::redirect::Action {
 /// Upper bound for file downloads (`lade_datei`) to prevent unbounded disk exhaustion.
 const MAX_DATEI_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
-/// Rejects plaintext `http://` URLs to remote hosts (loopback is allowed for local mock servers).
+/// Allows `https://` to public hosts only (rejecting loopback, private, link-local, NAT64, and
+/// other non-public addresses) and plaintext `http://` only to loopback for local mock servers.
 fn pruefe_url(url: &str) -> Result<(), AbrufFehler> {
     let parsed = reqwest::Url::parse(url).map_err(|_| AbrufFehler::Netz)?;
     if parsed.scheme() == "https" {
-        return Ok(());
+        return match parsed.host_str() {
+            Some(host) if lern_core::nachrichten::oeffentlicher_host(host) => Ok(()),
+            _ => Err(AbrufFehler::Netz),
+        };
     }
     if parsed.scheme() == "http" && matches!(parsed.host_str(), Some("127.0.0.1" | "::1")) {
         return Ok(());
@@ -308,5 +316,38 @@ mod tests {
             .await,
             Err(AbrufFehler::Netz)
         );
+    }
+
+    #[test]
+    fn pruefe_url_rejects_non_public_https_hosts() {
+        for erlaubt in [
+            "https://example.org/feed.xml",
+            "https://1.1.1.1/api",
+            "https://[2606:4700:4700::1111]/api",
+            "http://127.0.0.1:8080/mock",
+        ] {
+            assert_eq!(pruefe_url(erlaubt), Ok(()), "{erlaubt}");
+        }
+        for verboten in [
+            "https://127.0.0.1/secret",
+            "https://[::1]/secret",
+            "https://localhost/secret",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/internal",
+            "https://192.168.1.1/router",
+            "https://172.16.0.1/internal",
+            "https://0.0.0.1/zero",
+            "https://[fe80::1]/link-local",
+            "https://[fc00::1]/ula",
+            "https://[fec0::1]/site-local",
+            "https://[::127.0.0.1]/v4compat",
+            "https://[::ffff:127.0.0.1]/v4mapped",
+            "https://[64:ff9b::127.0.0.1]/nat64",
+            "https://[64:ff9b:1::1]/nat64-local",
+            "http://10.0.0.1/plain",
+            "http://example.org/plain",
+        ] {
+            assert_eq!(pruefe_url(verboten), Err(AbrufFehler::Netz), "{verboten}");
+        }
     }
 }

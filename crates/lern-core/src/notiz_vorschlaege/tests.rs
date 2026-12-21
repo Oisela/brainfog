@@ -598,3 +598,23 @@ fn ziel_pfad_normierung_weist_ungueltige_pfade_ab_und_trennt_ids() {
     assert!(liste_fuer(&v, &Ziel::Datei("C:\\geheim\\x.md".into()), None).is_err());
     assert!(liste_fuer(&v, &Ziel::Datei("/etc/passwd.md".into()), None).is_err());
 }
+
+#[test]
+fn ziel_text_rejects_oversized_file() {
+    let (_d, v, _) = vault_mit_notiz(TEXT);
+    let pfad = v.path("notizen/gross.md");
+    std::fs::write(&pfad, vec![b'a'; crate::lesen::MAX_BYTES as usize + 1]).unwrap();
+    assert!(liste_fuer(&v, &Ziel::datei("notizen/gross.md").unwrap(), None).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn ziel_text_rejects_symlink_escaping_vault() {
+    use std::os::unix::fs::symlink;
+    let (_d, v, _) = vault_mit_notiz(TEXT);
+    let aussen = tempfile::tempdir().unwrap();
+    let geheim = aussen.path().join("geheim.md");
+    std::fs::write(&geheim, "geheimer Text\n").unwrap();
+    symlink(&geheim, v.path("notizen/raus.md")).unwrap();
+    assert!(liste_fuer(&v, &Ziel::datei("notizen/raus.md").unwrap(), None).is_err());
+}
