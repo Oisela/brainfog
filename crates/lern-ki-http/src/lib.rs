@@ -22,6 +22,7 @@ mod bau;
 mod benchmark;
 mod blatt;
 mod chatgpt_anmeldung;
+pub mod decision_router;
 mod einordnen;
 mod elevenlabs;
 mod frei;
@@ -54,6 +55,11 @@ pub use chatgpt_anmeldung::{
     anmelde_url, anmeldung_vorbereiten, challenge_fuer, code_tauschen, gueltiges_token,
     token_erneuern, CallbackErgebnis, ChatGptToken, Empfaenger, Pkce, ANMELDUNG_SCOPES,
     ANMELDUNG_TIMEOUT, AUTH_BASIS_URL, ERST_CLIENT_ID, NEU_ANMELDEN, PFLICHT_SCOPE,
+};
+pub use decision_router::{
+    fuehre_benchmark_aus, BenchmarkVergleich, DecisionEndpunkt, DecisionRouter,
+    DecisionRouterKonfig, DecisionTransport, DecisionTransportFehler, GeminiDecisionTransport,
+    TransportAntwort, AUSGABEN_ZWECK,
 };
 pub use einordnen::{einordnen_anfrage, einordnen_vorschlagen, Eingeordnet, EINORDNEN_MAX_TOKENS};
 pub use elevenlabs::{

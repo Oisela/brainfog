@@ -34,6 +34,8 @@ export interface Verbindungen {
     [weiter: string]: unknown;
   };
   fallback?: FallbackEinstellungen;
+  /** Toggle for the Gemini Decision-Model Router before the Live-Assembler (#2636). */
+  decision_router?: boolean;
   [weiter: string]: unknown;
 }
 

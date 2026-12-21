@@ -125,6 +125,9 @@ pub struct FreiKontext {
     /// One-shot diagnostic steering signal for the next free tutor turn (D3). Set here, never by the window.
     #[serde(skip)]
     pub didaktik_signal: Option<String>,
+    /// Pre-selected template hint from the fast Decision-Model Router (#2636). Set here, never by the window.
+    #[serde(skip)]
+    pub vorlage_empfehlung: Option<String>,
     /// Whether the temporary Tafel at the top of the Tutor column is currently open or closed.
     pub tafel_offen: Option<bool>,
     /// Whether Vorlesen (voice/live mode) is currently active so the tutor places formulas on the Tafel.
@@ -1117,6 +1120,17 @@ fn kontext_text_mit(
         let d = d.trim();
         if !d.is_empty() {
             t.push_str(&format!("Didaktik-Steuersignal (nächster Zug): {d}\n"));
+        }
+    }
+    if let Some(v) = &k.vorlage_empfehlung {
+        let v: String = v
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_STIFT_ORT)
+            .collect();
+        let v = v.trim();
+        if !v.is_empty() {
+            t.push_str(&format!("Vorlagen-Empfehlung (Decision-Router): {v}\n"));
         }
     }
     if let Some(offen) = k.tafel_offen {
@@ -2541,6 +2555,15 @@ pub(crate) async fn frage_runde_mit_bildern(
     );
     let mut kosten_cache: Option<lern_core::limit::FallbackKosten> = None;
     let didaktik_aktiv = didaktik_signal_laden(&vault, zweck, getippt, &mut kontext);
+    if zweck != Zweck::Bauen && !frage.trim().is_empty() && kontext.vorlage_empfehlung.is_none() {
+        let entscheidung = Box::pin(crate::ab_training::decision_router_fuer_anfrage(
+            Some(&daten),
+            Some(&vault),
+            &frage,
+        ))
+        .await;
+        kontext.vorlage_empfehlung = lern_core::decision_router::empfehlung_text(&entscheidung);
+    }
     let mut ergebnis = loop {
         let r = Box::pin(runde_frei(
             &app,
@@ -3608,6 +3631,7 @@ mod tests {
             bezug: None,
             struktur: None,
             didaktik_signal: None,
+            vorlage_empfehlung: None,
             tafel_offen: None,
             vorlesen_an: None,
             karte: None,
@@ -5065,6 +5089,7 @@ mod tests {
             ansicht: "tutor".into(),
             struktur: Some("Lektion · Optik".into()),
             didaktik_signal: Some("Lern-Feedback „Schritt zu groß“: kleiner teilen.\n\x07".into()),
+            vorlage_empfehlung: Some("`matrix-abbildung` (Konfidenz 94 %)\x07".into()),
             ..Default::default()
         };
         let text = kontext_text(&vault, &k);
@@ -5072,6 +5097,9 @@ mod tests {
         assert!(
             text.contains("Didaktik-Steuersignal (nächster Zug): Lern-Feedback „Schritt zu groß“: kleiner teilen.\n")
         );
+        assert!(text.contains(
+            "Vorlagen-Empfehlung (Decision-Router): `matrix-abbildung` (Konfidenz 94 %)\n"
+        ));
         assert!(!text.contains('\x07'));
     }
 

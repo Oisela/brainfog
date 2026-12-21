@@ -295,6 +295,13 @@ const PREISE: &[(&str, Preis)] = &[
             aus: 2.50,
         },
     ),
+    (
+        "gemini-decision-1",
+        Preis {
+            ein: 0.10,
+            aus: 0.0,
+        },
+    ),
 ];
 
 /// Models whose cache-read price per million tokens differs from the default 10 % of input.

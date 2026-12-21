@@ -111,6 +111,7 @@ export const SEITEN: readonly Seite[] = [
       "Google",
       "ElevenLabs",
       "Fallback",
+      "Decision-Router",
       "Budget",
       "Obergrenze",
       "MCP",

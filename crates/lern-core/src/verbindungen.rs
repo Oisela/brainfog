@@ -134,6 +134,10 @@ pub struct Verbindungen {
     pub tutoren: Tutoren,
     #[serde(default)]
     pub fallback: Fallback,
+    /// Toggle for the Gemini Decision-Model Router before the Live-Assembler (#2636).
+    /// `None` defaults to enabled whenever a Gemini API key is configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_router: Option<bool>,
     #[serde(flatten)]
     pub rest: BTreeMap<String, Value>,
 }
@@ -206,8 +210,24 @@ impl Verbindungen {
             verbindungen,
             tutoren,
             fallback: Fallback::default(),
+            decision_router: None,
             rest: BTreeMap::new(),
         }
+    }
+
+    /// Whether the Gemini Decision-Model Router is enabled by settings (default: on).
+    pub fn decision_router_erlaubt(&self) -> bool {
+        self.decision_router.unwrap_or(true)
+    }
+
+    /// All configured Google Gemini API connections in file order.
+    pub fn google_api_verbindungen(&self) -> impl Iterator<Item = &Verbindung> {
+        self.verbindungen.iter().filter(|v| v.art == ART_GOOGLE_API)
+    }
+
+    /// First configured Google Gemini API connection, if any.
+    pub fn google_api_verbindung(&self) -> Option<&Verbindung> {
+        self.google_api_verbindungen().next()
     }
 
     /// `None` when there is no file yet. A file this version cannot read is
@@ -759,6 +779,7 @@ mod tests {
                 ..Tutoren::default()
             },
             fallback: Fallback::default(),
+            decision_router: None,
             rest: BTreeMap::new(),
         };
         base().pruefe(arten).unwrap();
@@ -798,6 +819,7 @@ mod tests {
                 ..Tutoren::default()
             },
             fallback: Fallback::default(),
+            decision_router: None,
             rest: BTreeMap::new(),
         };
         v.pruefe(arten).unwrap();
@@ -828,6 +850,7 @@ mod tests {
                 ..Tutoren::default()
             },
             fallback: Fallback::default(),
+            decision_router: None,
             rest: BTreeMap::new(),
         };
         base().pruefe(arten).unwrap();
@@ -975,6 +998,7 @@ mod tests {
                 ..Tutoren::default()
             },
             fallback: Fallback::default(),
+            decision_router: None,
             rest: BTreeMap::new(),
         };
 
@@ -1030,5 +1054,52 @@ mod tests {
         let mut fremd_key = base();
         fremd_key.verbindungen[0].schluessel = Some(openai_konto_fuer("or1"));
         assert!(fremd_key.pruefe(arten).is_err());
+    }
+
+    #[test]
+    fn decision_router_setting_defaults_to_enabled_and_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = Verbindungen::aus_alt(&Alt::default(), false);
+        assert!(v.decision_router_erlaubt());
+        assert!(v.google_api_verbindung().is_none());
+
+        v.verbindungen.push(Verbindung {
+            id: "g1".into(),
+            name: "Gemini 1".into(),
+            art: ART_GOOGLE_API.into(),
+            modelle: Modelle {
+                normal: "gemini-4-argon".into(),
+                schnell: "gemini-3.5-flash-lite".into(),
+                rest: BTreeMap::new(),
+            },
+            schluessel: Some(google_konto_fuer("g1")),
+            rest: BTreeMap::new(),
+        });
+        v.verbindungen.push(Verbindung {
+            id: "g2".into(),
+            name: "Gemini 2".into(),
+            art: ART_GOOGLE_API.into(),
+            modelle: Modelle {
+                normal: "gemini-4-argon".into(),
+                schnell: "gemini-3.5-flash-lite".into(),
+                rest: BTreeMap::new(),
+            },
+            schluessel: Some(google_konto_fuer("g2")),
+            rest: BTreeMap::new(),
+        });
+        assert_eq!(v.google_api_verbindung().map(|g| g.id.as_str()), Some("g1"));
+        assert_eq!(
+            v.google_api_verbindungen()
+                .map(|g| g.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["g1", "g2"]
+        );
+
+        v.decision_router = Some(false);
+        assert!(!v.decision_router_erlaubt());
+        v.speichere(dir.path()).unwrap();
+        let geladen = Verbindungen::lade(dir.path()).unwrap().unwrap();
+        assert_eq!(geladen.decision_router, Some(false));
+        assert!(!geladen.decision_router_erlaubt());
     }
 }
