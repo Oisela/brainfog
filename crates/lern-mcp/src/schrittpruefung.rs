@@ -1250,4 +1250,83 @@ mod tests {
             PruefSiegel::GeprueftRichtig
         );
     }
+
+    #[test]
+    fn fuehrendes_gleich_ohne_vorgaenger_ist_geprueft_falsch() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use lern_core::bretter::uebung;
+        use serde_json::json as j;
+
+        let unzulaessig = [r"$ = \psi_0^*$", "$ = 5$", "$ = x$"];
+        for formel in unzulaessig {
+            let siegel = pruefe_rechenschritt_pflicht(&[formel], None);
+            assert!(
+                matches!(siegel, PruefSiegel::GeprueftFalsch { .. }),
+                "{formel} ohne Vorgängerschritt muss geprueft_falsch sein: {siegel:?}"
+            );
+        }
+
+        // Mit echtem Vorgängerschritt bleiben Fortsetzungszeilen gültig.
+        assert_eq!(
+            pruefe_rechenschritt_pflicht(&["2 + 3", "= 5"], None),
+            PruefSiegel::GeprueftRichtig
+        );
+        assert_eq!(
+            pruefe_rechenschritt_pflicht(&["$2 + 3$", "$= 5$"], None),
+            PruefSiegel::GeprueftRichtig
+        );
+        assert_eq!(
+            pruefe_rechenschritt_pflicht(&["$E = 0.5 m v^2$ -> $= m v^2 / 2$"], None),
+            PruefSiegel::GeprueftRichtig
+        );
+
+        // Auch über uebung_rechenfehler (mit vorbereitetem Lösungsblatt).
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::write(drive.path().join("Blatt 1.pdf"), "%PDF").unwrap();
+        let vid = lern_core::dateien::einrichten(w.vault(), drive.path())
+            .unwrap()
+            .id;
+        lern_core::dateien::einlesen(w.vault(), vid).unwrap();
+        let blatt = lern_core::dateien::dateien(w.vault(), vid).unwrap()[0]
+            .kennung
+            .to_string();
+        let wunsch: uebung::UebungWunsch =
+            serde_json::from_value(j!({"blatt": blatt, "theorie_zuerst": false, "selbst": false}))
+                .unwrap();
+        let jetzt = chrono::Local::now().fixed_offset();
+        let antwort = "Titel: Blatt 1\n\
+            1. Aufgabe 1: Mechanik\n   - a) Berechne a\n\n\
+            Aufgabe 1: F, m gegeben.\n\
+            ```loesung\n\
+            {\"sprache\": \"de\", \"abschnitte\": [\
+              {\"aufgabe\": \"1\", \"teil\": \"a\", \"art\": \"schritt\", \"titel\": \"Ansatz\", \"zeilen\": [\
+                {\"art\": \"formel\", \"formel\": \"$F = m \\\\cdot a$\", \"schicht\": \"ansatz\"},\
+                {\"art\": \"ergebnis\", \"formel\": \"$a = F / m$\", \"stufe\": \"schluss\", \"schicht\": \"ergebnis\"}\
+              ]}\
+            ]}\n\
+            ```\n";
+        let p = uebung::plan_fuer(w.vault(), &wunsch, antwort).unwrap();
+        let brett = uebung::beginne(w.vault(), &wunsch, &p, jetzt)
+            .unwrap()
+            .kopf
+            .id;
+        uebung::weiter(w.vault(), &brett, jetzt).unwrap();
+
+        for formel in unzulaessig {
+            let out = json(
+                &w.uebung_rechenfehler(
+                    &j!({"brett": brett, "formeln": [formel]}),
+                    &Wunsch::default(),
+                )
+                .unwrap(),
+            );
+            assert_eq!(
+                out["pruef_siegel"]["status"], "geprueft_falsch",
+                "{formel}: {out}"
+            );
+        }
+    }
 }

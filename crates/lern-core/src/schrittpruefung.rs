@@ -104,7 +104,7 @@ pub fn pruefe_kette(schritte: &[&str], kontext: Option<&MatheKontext>) -> PruefU
             };
         }
 
-        let fortsetzung = getrimmt.starts_with('=');
+        let fortsetzung = vorher.is_some() && getrimmt.starts_with('=');
         let inhalt = if fortsetzung {
             getrimmt.trim_start_matches('=').trim()
         } else {
@@ -2101,5 +2101,42 @@ mod tests {
                 "{bad} must stay Syntax"
             );
         }
+    }
+
+    #[test]
+    fn leading_equals_without_previous_step_is_syntax_error() {
+        for bad in [
+            r"= \psi_0^*",
+            r"$ = \psi_0^*$",
+            "= 5",
+            "$ = 5$",
+            "= x",
+            "$ = x$",
+        ] {
+            assert!(
+                matches!(
+                    pruefe_kette(&[bad], None),
+                    PruefUrteil::Fehler(SchrittBefund {
+                        schritt_index: 0,
+                        fehlerklasse: Fehlerklasse::Syntax,
+                        ..
+                    })
+                ),
+                "{bad} without previous step must be Syntax"
+            );
+        }
+        assert!(matches!(
+            pruefe_kette(&["", "= 5"], None),
+            PruefUrteil::Fehler(SchrittBefund {
+                schritt_index: 1,
+                fehlerklasse: Fehlerklasse::Syntax,
+                ..
+            })
+        ));
+        assert_eq!(pruefe_kette(&["2 + 3", "= 5"], None), PruefUrteil::Korrekt);
+        assert_eq!(
+            pruefe_kette(&["E = 0.5 * m * v^2", "= m * v^2 / 2"], None),
+            PruefUrteil::Korrekt
+        );
     }
 }
