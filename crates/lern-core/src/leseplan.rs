@@ -449,8 +449,13 @@ pub enum Ziel {
 }
 
 /// The file in `quellen/dateien/` or the folder chosen on this device, like the PDF of an exam.
-/// Checked on the resolved path, so a link in one of the folders cannot lead out of it.
-fn datei_finden(vault: &Vault, rel: &str) -> Result<Option<PathBuf>> {
+/// Checked on the resolved path, so a link in one of the folders cannot lead out of it or to a
+/// held-back exam PDF via symlink.
+fn datei_finden(
+    vault: &Vault,
+    rel: &str,
+    verdeckt: &std::collections::BTreeSet<String>,
+) -> Result<Option<PathBuf>> {
     for ort in pdf::orte(vault)? {
         let Ok(basis) = ort.canonicalize() else {
             continue;
@@ -465,6 +470,14 @@ fn datei_finden(vault: &Vault, rel: &str) -> Result<Option<PathBuf>> {
             .map(|e| e.to_string_lossy().to_ascii_lowercase());
         let erlaubt = endung.is_some_and(|e| ENDUNGEN.contains(&e.as_str()));
         if echt.starts_with(&basis) && echt.is_file() && erlaubt {
+            if echt
+                .file_name()
+                .is_some_and(|n| crate::steuerung::pdf_verdeckt(verdeckt, &n.to_string_lossy()))
+            {
+                return Err(abgelehnt(
+                    "Dieses PDF gehört zu einer zurückgehaltenen Prüfung.",
+                ));
+            }
             // Not `echt`: Windows writes that with `\\?\`, which programs do not all take.
             return Ok(Some(pfad));
         }
@@ -663,15 +676,13 @@ pub fn ziel(vault: &Vault, fach: &str, nr: &str) -> Result<Ziel> {
     match link_lesen(&link) {
         Some(Link::Web(adresse)) => Ok(Ziel::Web(adresse)),
         Some(Link::Datei(rel)) => {
-            if crate::steuerung::pdf_verdeckt(
-                &crate::steuerung::zurueckgehaltene_pdfs(vault)?,
-                &rel,
-            ) {
+            let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
+            if crate::steuerung::pdf_verdeckt(&verdeckt, &rel) {
                 return Err(abgelehnt(
                     "Dieses PDF gehört zu einer zurückgehaltenen Prüfung.",
                 ));
             }
-            datei_finden(vault, &rel)?
+            datei_finden(vault, &rel, &verdeckt)?
                 .map(Ziel::Datei)
                 .ok_or_else(|| abgelehnt(format!("{rel} liegt nicht auf diesem Gerät.")))
         }

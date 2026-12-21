@@ -1184,6 +1184,78 @@ fn exercise_help_prefers_the_configured_main_script() {
 }
 
 #[test]
+fn skriptum_zeigen_and_herkunft_stelle_block_held_back_and_locked_pdfs() {
+    let (_d, dr, v, blatt) = vault();
+    // Remove default script so the held-back PDF would be the sole candidate if not filtered.
+    let _ = std::fs::remove_file(dr.path().join("T3/Skript.pdf"));
+    std::fs::write(dr.path().join("T3/Geheim_Klausur.pdf"), "%PDF").unwrap();
+    std::fs::create_dir_all(dr.path().join("T3/privat")).unwrap();
+    std::fs::write(dr.path().join("T3/privat/Geheim_Skript.pdf"), "%PDF").unwrap();
+    let vid = dateien::vaults(&v).unwrap()[0].id;
+    dateien::einlesen(&v, vid).unwrap();
+    dateien::schalter_setzen(&v, vid, "T3/privat", dateien::Schalter::Lesen, false).unwrap();
+
+    let fach = crate::objekte::create(&v, crate::objekte::Typ::Fach, "T3", None).unwrap();
+    let fach_id = fach.id().unwrap();
+    let p_dir = fach.path.parent().unwrap().join("pruefungen");
+    std::fs::create_dir_all(&p_dir).unwrap();
+    let pruefung = Id::new();
+    std::fs::write(
+        p_dir.join(format!("{pruefung}-geheim.md")),
+        format!(
+            "---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Geheim\nfach: {fach_id}\nart: pruefung\nunberuehrt: true\nlink: Geheim_Klausur.pdf\nteilaufgaben: []\n---\n"
+        ),
+    )
+    .unwrap();
+
+    // Sheet names page 12 explicitly; without the filter skriptum_zeigen would open Geheim_Klausur.pdf.
+    pdftext::ablegen(
+        &v,
+        "T3/Blatt 5.pdf",
+        &[SeitenText {
+            seite: 1,
+            text: "Aufgabe 1\na) Siehe Skript S. 12".into(),
+        }],
+    )
+    .unwrap();
+    let b = begonnen(&v, &wunsch(&blatt, true, false));
+    let brett = b.kopf.id.as_str();
+    let l = plan::lauf(&v, brett).unwrap().unwrap();
+    assert!(skriptum_zeigen(&v, brett, &l, 0, Some(0))
+        .unwrap()
+        .is_none());
+
+    // Formula herkunft pointing to held-back or read-locked PDF must also be blocked.
+    for pdf in ["T3/Geheim_Klausur.pdf", "T3/privat/Geheim_Skript.pdf"] {
+        super::super::anhaengen(
+            &v,
+            brett,
+            json!({
+                "art": "brett_lege",
+                "wer": "tutor",
+                "element": {
+                    "id": Id::new().to_string(),
+                    "art": "formel",
+                    "x": 0,
+                    "y": 0,
+                    "formel": "$E = mc^2$",
+                    "herkunft": {"pdf": pdf, "seite": 1}
+                }
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            um(),
+        )
+        .unwrap();
+    }
+    let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(&v).unwrap();
+    assert!(herkunft_stelle(&v, brett, &l, 0, &[], &verdeckt)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
 fn exercise_help_finds_main_script_in_pdf_ordner_and_across_roots_and_for_sheet_pages() {
     // 1. Main script only in .lern/pdf-ordner (outside dateien::vaults), plus explicit sheet page.
     let (_d, dr, v, blatt) = vault();

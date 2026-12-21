@@ -3054,6 +3054,17 @@ struct SkriptGezeigt {
     fehler: Option<String>,
 }
 
+fn pdf_pfad_verdeckt(
+    verdeckt: &std::collections::BTreeSet<String>,
+    quelle: &str,
+    echt: &std::path::Path,
+) -> bool {
+    crate::steuerung::pdf_verdeckt(verdeckt, quelle)
+        || echt
+            .file_name()
+            .is_some_and(|n| crate::steuerung::pdf_verdeckt(verdeckt, &n.to_string_lossy()))
+}
+
 /// Formula origin (`herkunft`) on the board for the current task `s`, ignoring tiles from earlier
 /// tasks' blocks so task 1's formula never leaks into task 2.
 fn herkunft_stelle(
@@ -3062,6 +3073,7 @@ fn herkunft_stelle(
     l: &Lauf,
     s: usize,
     skripte: &[(String, Option<Vec<crate::quelltext::SeitenText>>, bool)],
+    verdeckt: &std::collections::BTreeSet<String>,
 ) -> Result<Option<SkriptStelle>> {
     let log = protokoll::lesen(vault, Some(brett))?;
     let mut fruehere = std::collections::HashSet::new();
@@ -3111,8 +3123,16 @@ fn herkunft_stelle(
             };
             let pfad = if let Some(did) = q.datei.as_deref() {
                 match plan::datei_von(vault, did)? {
-                    Some((p, ort)) if darf(&ort.canonicalize().unwrap_or_else(|_| ort.clone())) => {
-                        Some(p)
+                    Some((p, ort)) => {
+                        let ort_echt = ort.canonicalize().unwrap_or_else(|_| ort.clone());
+                        if darf(&ort)
+                            && darf(&ort_echt)
+                            && !pdf_pfad_verdeckt(verdeckt, &p, &ort_echt)
+                        {
+                            Some(p)
+                        } else {
+                            None
+                        }
                     }
                     _ => None,
                 }
@@ -3122,15 +3142,21 @@ fn herkunft_stelle(
                     .find(|(p, _, _)| p == pdf || name_von(p) == name_von(pdf))
                     .map(|(p, _, _)| p.clone())
                     .or_else(|| {
-                        crate::pdf::fund(vault, pdf)
-                            .ok()
-                            .flatten()
-                            .map(|f| f.quelle)
+                        crate::pdf::fund(vault, pdf).ok().flatten().and_then(|f| {
+                            let echt = f.pfad.canonicalize().unwrap_or_else(|_| f.pfad.clone());
+                            (darf(&f.pfad)
+                                && darf(&echt)
+                                && !pdf_pfad_verdeckt(verdeckt, &f.quelle, &echt))
+                            .then_some(f.quelle)
+                        })
                     })
             } else {
                 None
             };
             let Some(pfad) = pfad else { continue };
+            if crate::steuerung::pdf_verdeckt(verdeckt, &pfad) {
+                continue;
+            }
             let name = dateien::gefaltet(&name_von(&pfad));
             if !pfad.to_lowercase().ends_with(".pdf")
                 || BLATT_WOERTER
@@ -3246,6 +3272,7 @@ fn skriptum_zeigen(
     let bereich_prefix: Option<String> =
         cortex.as_deref().map(|c| format!("{c}/")).or(blatt_ordner);
     let darf = dateien::tutor_darf(vault)?;
+    let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(vault)?;
     let mut skripte = Vec::new();
     let mut haupt_gefunden = false;
     for dv in dateien::vaults(vault)? {
@@ -3255,7 +3282,7 @@ fn skriptum_zeigen(
         for d in dateien::dateien(vault, dv.id)? {
             let name = dateien::gefaltet(&name_von(&d.pfad));
             let ort = std::path::Path::new(&wurzel).join(&d.pfad);
-            let ort_echt = ort.canonicalize().unwrap_or(ort);
+            let ort_echt = ort.canonicalize().unwrap_or_else(|_| ort.clone());
             let ist_hauptskriptum = haupt_echt.as_ref().is_some_and(|h| h == &ort_echt);
             if !d.da
                 || !d.pfad.to_lowercase().ends_with(".pdf")
@@ -3267,7 +3294,9 @@ fn skriptum_zeigen(
                             .iter()
                             .chain(LOESUNG_WOERTER)
                             .any(|w| name.contains(w)))
+                || !darf(&ort)
                 || !darf(&ort_echt)
+                || pdf_pfad_verdeckt(&verdeckt, &d.pfad, &ort_echt)
             {
                 continue;
             }
@@ -3279,6 +3308,9 @@ fn skriptum_zeigen(
                 let quelle = hauptskriptum
                     .as_ref()
                     .map_or_else(|| d.pfad.clone(), |fund| fund.quelle.clone());
+                if pdf_pfad_verdeckt(&verdeckt, &quelle, &ort_echt) {
+                    continue;
+                }
                 let seiten = pdftext::aktuell(vault, &quelle)
                     .ok()
                     .flatten()
@@ -3292,7 +3324,7 @@ fn skriptum_zeigen(
     }
     if !haupt_gefunden {
         if let Some((fund, echt)) = hauptskriptum.as_ref().zip(haupt_echt.as_ref()) {
-            if darf(echt) {
+            if darf(&fund.pfad) && darf(echt) && !pdf_pfad_verdeckt(&verdeckt, &fund.quelle, echt) {
                 let seiten = pdftext::aktuell(vault, &fund.quelle).ok().flatten();
                 skripte.push((fund.quelle.clone(), seiten, true));
             }
@@ -3336,7 +3368,7 @@ fn skriptum_zeigen(
     // 2. Formula origin (`herkunft`) on the board for this task.
     let treffer = match treffer {
         Some(x) => Some(x),
-        None => herkunft_stelle(vault, brett, l, s, &skripte)?,
+        None => herkunft_stelle(vault, brett, l, s, &skripte, &verdeckt)?,
     };
 
     // 3. Text search across Cortex script PDFs (task title alone prevents prompt verbs from

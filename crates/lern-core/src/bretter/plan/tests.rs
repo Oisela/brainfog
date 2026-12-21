@@ -136,6 +136,47 @@ fn angebot_includes_non_hidden_vault_pdf_when_started_from_sheet_link() {
 }
 
 #[test]
+fn angebot_filters_held_back_pdfs_and_read_locked_folders() {
+    let (_d, drive, v, vid) = vault();
+    std::fs::write(drive.path().join("T3/Geheim.pdf"), b"%PDF-1.4\n").unwrap();
+    std::fs::create_dir_all(drive.path().join("T3/privat")).unwrap();
+    std::fs::write(drive.path().join("T3/privat/Notiz.md"), "privat").unwrap();
+    dateien::einlesen(&v, vid).unwrap();
+    dateien::schalter_setzen(&v, vid, "T3/privat", dateien::Schalter::Lesen, false).unwrap();
+
+    let fach = crate::Id::new();
+    let pruefung = crate::Id::new();
+    std::fs::create_dir_all(v.path("faecher/f/pruefungen")).unwrap();
+    std::fs::write(
+        v.path("faecher/f/fach.md"),
+        format!("---\nid: {fach}\ntyp: fach\nschema: 1\ntitel: T3\n---\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        v.path("faecher/f/pruefungen/geheim.md"),
+        format!("---\nid: {pruefung}\ntyp: pruefung\nschema: 1\ntitel: Geheim\nfach: {fach}\nart: pruefung\nunberuehrt: true\nlink: Geheim.pdf\nteilaufgaben: []\n---\n"),
+    )
+    .unwrap();
+
+    let geheim_id = kennung(&v, vid, "T3/Geheim.pdf");
+    let privat_id = kennung(&v, vid, "T3/privat/Notiz.md");
+
+    let a = angebot(&v, None, Some("T3")).unwrap();
+    assert!(a
+        .quellen
+        .iter()
+        .any(|q| q.pfad == "T3/Skriptum/Elektrostatik.pdf"));
+    assert!(!a.quellen.iter().any(|q| q.pfad == "T3/Geheim.pdf"));
+    assert!(!a.quellen.iter().any(|q| q.pfad == "T3/privat/Notiz.md"));
+
+    let direkt_geheim = angebot(&v, Some(&geheim_id), None).unwrap();
+    assert!(!direkt_geheim.quellen.iter().any(|q| q.datei == geheim_id));
+
+    let direkt_privat = angebot(&v, Some(&privat_id), None).unwrap();
+    assert!(!direkt_privat.quellen.iter().any(|q| q.datei == privat_id));
+}
+
+#[test]
 fn angebot_reuses_datei_vault_entry_without_duplicates_and_ignores_ambiguous_pdf_name() {
     let (_d, drive, v, vid) = vault();
     let blatt_id = kennung(&v, vid, "T3/Blatt 5.pdf");
