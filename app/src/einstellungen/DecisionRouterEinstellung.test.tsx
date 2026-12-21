@@ -4,7 +4,11 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Verbindungen } from "../tutor/verbindungen";
 import { GespeichertRahmen } from "./gespeichert";
-import { DecisionRouterEinstellung, hatAktivenGeminiKey } from "./DecisionRouterEinstellung";
+import {
+  DecisionRouterEinstellung,
+  geminiKeyStatus,
+  hatAktivenGeminiKey,
+} from "./DecisionRouterEinstellung";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,6 +59,7 @@ describe("DecisionRouterEinstellung", () => {
     const daten = datenMitGemini();
     expect(hatAktivenGeminiKey(daten, { g1: true })).toBe(true);
     expect(hatAktivenGeminiKey(daten, { g1: false })).toBe(false);
+    expect(geminiKeyStatus(daten, {})).toBe("ungeprueft");
 
     const { container, unmount } = render(daten, { g1: true }, onSpeichere);
     const schalter = container.querySelector("button[role='switch']") as HTMLButtonElement;
@@ -70,8 +75,14 @@ describe("DecisionRouterEinstellung", () => {
     unmount();
   });
 
-  it("meldet Heuristik-Fallback ohne Gemini-Schlüssel und im ausgeschalteten Zustand", () => {
+  it("unterscheidet ungeprüften Schlüssel nach Neustart, fehlenden Schlüssel und Aus-Zustand", () => {
     const onSpeichere = vi.fn();
+    const ungeprueft = render(datenMitGemini(), {}, onSpeichere);
+    expect(ungeprueft.container.querySelector("[data-testid='decision-router-status']")?.textContent).toContain(
+      "Schlüssel noch ungeprüft",
+    );
+    ungeprueft.unmount();
+
     const ohneKey = render(datenMitGemini(), { g1: false }, onSpeichere);
     expect(ohneKey.container.querySelector("[data-testid='decision-router-status']")?.textContent).toContain(
       "lokal auf Heuristik",

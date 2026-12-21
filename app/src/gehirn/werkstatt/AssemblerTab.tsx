@@ -27,6 +27,7 @@ import { KachelSkizze } from "./KachelSkizze";
 import {
   erzeugeLiveAbVarianten,
   hatTauriBackend,
+  waehleDecisionRouterVorlage,
   type LiveAbVariante,
 } from "./kalibrierungStore";
 import { renderVorlagenKachelA } from "./kacheln/VorlagenKachelnA";
@@ -201,9 +202,31 @@ export function AssemblerTab({
 
     setMinitestLaedt(true);
     try {
+      const routerAnfrage =
+        [effektiverAuftrag.freiesThema?.trim(), effektiverAuftrag.wunsch.trim()]
+          .filter(Boolean)
+          .join(" ") || `${briefing.thema.titel} ${briefing.thema.fachName}`;
+      const routerWahl = await waehleDecisionRouterVorlage(routerAnfrage);
+      const routerVorlage =
+        routerWahl && routerWahl.vorlage !== "neutral"
+          ? katalog.find((v) => v.key === routerWahl.vorlage)
+          : undefined;
+      const effektivesBriefing = routerVorlage
+        ? {
+            ...briefing,
+            top3: [
+              {
+                vorlage: routerVorlage,
+                score: Math.round(routerWahl!.konfidenz * 100),
+                treffer: [routerWahl!.quelle === "decision" ? "Decision-Router" : "Heuristik"],
+              },
+              ...briefing.top3.filter((r) => r.vorlage.key !== routerVorlage.key).slice(0, 2),
+            ],
+          }
+        : briefing;
       const anfrage = baueMinitestAnfrage({
         auftrag: effektiverAuftrag,
-        briefing,
+        briefing: effektivesBriefing,
         modell: aktModell,
         aufwand: freiWahl?.vorbereiten_aufwand || freiWahl?.aufwand || "mittel",
       });

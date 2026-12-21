@@ -3,37 +3,24 @@
 //! context `art × können × hakt` (2× exploitation + 1× exploration, G1-blocked tiles out). The
 //! block goes at the end of the system text, so the cached part before it stays the same.
 
-use lern_core::decision_router::NEUTRAL_ID;
+use lern_core::decision_router::{finde_eintrag, katalog_vorlagen, KATALOG, NEUTRAL_ID};
 use lern_core::gehirn::{
     g1_pruefen, waehle_top3, BetaPosterior, G1Urteil, KachelStatistik, KontextRaster,
     RoutingAuswahl, RoutingGrund, RoutingStand, GEWICHT_AB, GEWICHT_RETENTION_7T, GEWICHT_TRANSFER,
 };
 
-/// The 21 templates: `key`, title and when to use it, as in
-/// `app/src/gehirn/werkstatt/daten.ts` (`VORLAGEN_KATALOG`; a test keeps both in step).
-pub const VORLAGEN: [(&str, &str, &str); 21] = [
-    ("funktion-regler", "Funktion mit Reglern", "Abhängigkeiten, Skalierung, Parameter-Einfluss auf Kurven f(x)"),
-    ("ableitung-integral", "Ableitung & Integral gekoppelt", "Tangente/Steigung oder orientierte Fläche unter einer Kurve visuell koppeln"),
-    ("verteilung-grenzwert", "Verteilung & Grenzwert", "Wahrscheinlichkeitsdichten, Statistik, Konvergenz von Reihen oder N → ∞"),
-    ("vektoren-ebene", "Vektoren & Zerlegung (2D)", "Kräftezerlegung, Vektoraddition, Projektion, Skalar- und Kreuzprodukt"),
-    ("feldlinien-2d", "Feldlinien & Äquipotentiale", "Elektrische/magnetische Felder, Dipol, Quellen/Senken, Divergenz/Rotation"),
-    ("3d-feld", "3D-Raum & Flussfläche", "Drehbare 3D-Geometrie: Gauß-Zylinder, Kugel, Kreuzprodukt, Drehimpuls"),
-    ("koordinaten-element", "Koordinaten- & Volumenelement", "Zylinder-/Kugelkoordinaten, Jakobideterminante, dV = r² sin(θ) dr dθ dφ"),
-    ("welle-phase", "Welle, Phase & Überlagerung", "Interferenz, Gangunterschied, stehende Wellen, Gruppengeschwindigkeit"),
-    ("phasor-komplex", "Phasor ↔ Zeitverlauf gekoppelt", "Komplexe Darstellung z = r·e^(iφ), Zeigeraddition ↔ reale Schwingung"),
-    ("komplexe-ebene", "Komplexe Ebene & Konturintegral", "Polstellen, Residuensatz, Integrationswege, konforme Abbildungen"),
-    ("strahlengang", "Strahlengang & Optik-System", "Linsen, Spiegel, Brennpunkte, Abbildungsgleichung, Fernrohr/Mikroskop"),
-    ("geometrie-schnitt", "Grenzfläche & Winkel-Skizze", "Snellius, Brewster-Winkel, Totalreflexion, Randbedingungen an einer Fläche"),
-    ("herleitung-fluss", "Herleitung mit Term-Übergängen", "Mehrstufige Gleichungsumformungen, Beweise, Zielformel-Anker"),
-    ("vergleich-zwei-faelle", "2-Spalten-Vergleich / Grenzfälle", "Gegenüberstellung zweier Konzepte (z. B. p vs. s, klassisch vs. quanten, offen vs. geschlossen)"),
-    ("prozess-system", "Prozess-, Block- & Kausalbild", "Methoden-Entscheidungsbaum, Regelkreis, Experimentaufbau, Ursache → Wirkung"),
-    ("potential-niveaus", "Potentialtopf & Energieniveaus", "Quantenmechanik V(x), Eigenzustände ψ_n(x), Tunneleffekt, Bandstruktur"),
-    ("matrix-abbildung", "Matrix-Abbildung & Eigenvektoren", "Lineare Abbildungen, Eigenwerte, Basistransformation, Determinante als Fläche"),
-    ("bloch-poincare-3d", "3D Bloch- & Poincaré-Kugel", "Zweizustandssysteme in 3D: Qubit-Superposition, Spin-Präzession, Polarisationszustände (H/V/D/R/L)"),
-    ("abfrage-sortieren", "Abfrage · Schritte sortieren (Parsons)", "Überprüfen von Beweis-, Rechen- oder Prozess-Reihenfolgen ohne passives Auswendiglernen"),
-    ("abfrage-regler-abgleich", "Abfrage · Wellen-/Regler-Abgleich", "Aktives Abprüfen physikalischer Intuition: Parameter so einstellen, dass das System das Zielverhalten trifft"),
-    ("abfrage-fehler-finden", "Abfrage · Fehler in Herleitung finden", "Fehlkonzepte direkt aufdecken: 1 gezielt eingebauter Fehler in einer kurzen Rechnung muss angetippt werden"),
-];
+/// The 21 templates: `key`, title and when to use it, derived directly from
+/// `lern_core::decision_router::KATALOG` (kept in full sync with `VORLAGEN_KATALOG` by test).
+pub const VORLAGEN: [(&str, &str, &str); 21] = {
+    let mut out = [("", "", ""); 21];
+    let mut i = 0;
+    while i < 21 {
+        let e = KATALOG[i];
+        out[i] = (e.id, e.titel, e.wann);
+        i += 1;
+    }
+    out
+};
 
 /// Heading of the Top-3 routing block appended to the stable system prompt.
 pub const KACHEL_KOPF: &str = "# Kachel-Routing";
@@ -65,7 +52,7 @@ pub fn waehle(
     baseline: f64,
     seed: u64,
 ) -> Vec<RoutingAuswahl> {
-    let keys: Vec<&str> = VORLAGEN.iter().map(|v| v.0).collect();
+    let keys: Vec<&str> = katalog_vorlagen().map(|e| e.id).collect();
     waehle_top3(stand, kontext, &keys, baseline, seed)
 }
 
@@ -83,7 +70,7 @@ pub fn system_mit_kacheln(
 }
 
 /// Like [`system_mit_kacheln`], optionally placing a valid, non-`neutral`, non-G1-blocked
-/// Decision-Model Router choice at slot 1 before the deterministic Top-3 candidates (#2636).
+/// Decision-Model Router choice at slot 1 without displacing the Exploration slot (#2636).
 pub fn system_mit_kacheln_und_vorwahl(
     system: &str,
     stand: &RoutingStand,
@@ -96,9 +83,10 @@ pub fn system_mit_kacheln_und_vorwahl(
         return system.to_string();
     }
     let mut auswahl = waehle(stand, kontext, baseline, seed);
+    let mut router_vorwahl: Option<&str> = None;
     if let Some(key) = vorwahl
         .map(str::trim)
-        .filter(|k| !k.is_empty() && *k != NEUTRAL_ID && VORLAGEN.iter().any(|v| v.0 == *k))
+        .filter(|k| !k.is_empty() && *k != NEUTRAL_ID && finde_eintrag(k).is_some())
     {
         let g1_urteil = g1_pruefen(
             stand
@@ -107,17 +95,29 @@ pub fn system_mit_kacheln_und_vorwahl(
             baseline,
         );
         if g1_urteil != G1Urteil::Blockiert {
-            auswahl.retain(|a| a.kachel_id != key);
-            auswahl.insert(
-                0,
-                RoutingAuswahl {
-                    kachel_id: key.to_string(),
-                    grund: RoutingGrund::Exploitation,
-                    g1_urteil,
-                    sample: 1.0,
-                },
-            );
-            auswahl.truncate(3);
+            if let Some(pos) = auswahl.iter().position(|a| a.kachel_id == key) {
+                let eintrag = auswahl.remove(pos);
+                auswahl.insert(0, eintrag);
+            } else {
+                // Evict an Exploitation slot (never the Exploration slot at the end) to keep exploration alive.
+                if auswahl.len() >= 3 {
+                    let drop_idx = auswahl
+                        .iter()
+                        .rposition(|a| a.grund == RoutingGrund::Exploitation)
+                        .unwrap_or(auswahl.len() - 1);
+                    auswahl.remove(drop_idx);
+                }
+                auswahl.insert(
+                    0,
+                    RoutingAuswahl {
+                        kachel_id: key.to_string(),
+                        grund: RoutingGrund::Exploitation,
+                        g1_urteil,
+                        sample: 1.0,
+                    },
+                );
+            }
+            router_vorwahl = Some(key);
         }
     }
     if auswahl.is_empty() {
@@ -134,10 +134,8 @@ pub fn system_mit_kacheln_und_vorwahl(
     );
     let mut zeilen = 0usize;
     for a in &auswahl {
-        let (titel, wann) = VORLAGEN
-            .iter()
-            .find(|v| v.0 == a.kachel_id)
-            .map(|v| (v.1, v.2))
+        let (titel, wann) = finde_eintrag(&a.kachel_id)
+            .map(|e| (e.titel, e.wann))
             .unwrap_or_default();
         let stat = stand.statistik(kontext, &a.kachel_id);
         let mittel = stat
@@ -148,9 +146,13 @@ pub fn system_mit_kacheln_und_vorwahl(
             Some(g) => format!("G1 {:.0} %", g * 100.0),
             None => "G1 noch ungemessen".into(),
         };
-        let grund = match a.grund {
-            RoutingGrund::Exploitation if g1_mittel.is_some() => "bewährt",
-            _ => "ausprobieren",
+        let grund = if router_vorwahl == Some(a.kachel_id.as_str()) {
+            "Router-Vorwahl"
+        } else {
+            match a.grund {
+                RoutingGrund::Exploitation if g1_mittel.is_some() => "bewährt",
+                _ => "ausprobieren",
+            }
         };
         let zeile = format!(
             "- `{}` {titel} ({grund}; Wirkung {:.0} %, {g1}): {wann}\n",
@@ -216,25 +218,76 @@ mod tests {
             .collect()
     }
 
-    /// The catalogue is the workshop's: same 21 keys in the same order, none twice.
+    /// Parses `VORLAGEN_KATALOG` entries and `FACHNEUTRALE_FALLBACKS` from `daten.ts` so every
+    /// field (`key`, `titel`, `wann`, `stichwoerter`, `fachneutral`, `qualitaet`) stays in sync.
     #[test]
     fn catalogue_has_the_21_templates_of_the_workshop() {
         let ts = include_str!("../../../app/src/gehirn/werkstatt/daten.ts");
+
+        let fn_start = ts.find("const FACHNEUTRALE_FALLBACKS = new Set([").unwrap();
+        let fn_ende = fn_start + ts[fn_start..].find("]);").unwrap();
+        let fachneutral_ts: BTreeSet<&str> = ts[fn_start..fn_ende]
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix('"')?.strip_suffix("\","))
+            .collect();
+
         let start = ts.find("export const VORLAGEN_KATALOG").unwrap();
         let ende = start + ts[start..].find("\n];").unwrap();
-        let keys: Vec<&str> = ts[start..ende]
-            .lines()
-            .filter_map(|l| l.strip_prefix("    key: \"")?.strip_suffix("\","))
-            .collect();
-        assert_eq!(keys.len(), 21);
-        assert_eq!(keys, VORLAGEN.map(|v| v.0).to_vec());
-        let core_keys: Vec<&str> = lern_core::decision_router::katalog_vorlagen()
-            .map(|e| e.id)
-            .collect();
-        assert_eq!(
-            core_keys, keys,
-            "lern_core::decision_router::KATALOG must match VORLAGEN_KATALOG"
-        );
+        let mut ts_eintraege = Vec::new();
+        for block in ts[start..ende].split("\n  {\n").skip(1) {
+            let feld = |prefix: &str| -> String {
+                block
+                    .lines()
+                    .find_map(|l| l.trim().strip_prefix(prefix)?.strip_suffix("\","))
+                    .expect(prefix)
+                    .to_string()
+            };
+            let zahl = |prefix: &str| -> i32 {
+                block
+                    .lines()
+                    .find_map(|l| l.trim().strip_prefix(prefix)?.strip_suffix(','))
+                    .expect(prefix)
+                    .parse()
+                    .unwrap()
+            };
+            let key = feld("key: \"");
+            let titel = feld("titel: \"");
+            let wann = feld("wann: \"");
+            let sw_start = block.find("stichwoerter: [").unwrap();
+            let sw_ende = sw_start + block[sw_start..].find("],").unwrap();
+            let stichwoerter: Vec<String> = block[sw_start..sw_ende]
+                .split('"')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_string)
+                .collect();
+            let probe = zahl("probeQuote: ");
+            let gut = zahl("feedbackGut: ");
+            let admin = block.lines().any(|l| l.trim() == "adminKalibriert: true,");
+            let qualitaet =
+                ((probe + gut) as f64 / 25.0).round() as i32 + if admin { 3 } else { 0 };
+            ts_eintraege.push((key, titel, wann, stichwoerter, qualitaet));
+        }
+
+        assert_eq!(ts_eintraege.len(), 21);
+        let core: Vec<_> = katalog_vorlagen().collect();
+        assert_eq!(core.len(), 21);
+
+        for (i, ((key, titel, wann, sw, qual), c)) in ts_eintraege.iter().zip(&core).enumerate() {
+            assert_eq!(c.id, key.as_str(), "id mismatch at index {i}");
+            assert_eq!(c.titel, titel.as_str(), "titel mismatch for {key}");
+            assert_eq!(c.wann, wann.as_str(), "wann mismatch for {key}");
+            let core_sw: Vec<&str> = c.stichwoerter.to_vec();
+            let ts_sw: Vec<&str> = sw.iter().map(String::as_str).collect();
+            assert_eq!(core_sw, ts_sw, "stichwoerter mismatch for {key}");
+            assert_eq!(
+                c.fachneutral,
+                fachneutral_ts.contains(key.as_str()),
+                "fachneutral mismatch for {key}"
+            );
+            assert_eq!(c.qualitaet, *qual, "qualitaet mismatch for {key}");
+            assert_eq!(VORLAGEN[i], (c.id, c.titel, c.wann));
+        }
         assert_eq!(
             VORLAGEN.iter().map(|v| v.0).collect::<BTreeSet<_>>().len(),
             21
@@ -296,6 +349,45 @@ mod tests {
         assert!(t.contains("(ausprobieren;"), "{t}");
         assert!(!t.contains("welle-phase"), "{t}");
         assert_eq!(t.matches("\n- `").count(), 3);
+    }
+
+    /// Router pre-selection replaces an Exploitation slot instead of the Exploration slot and is
+    /// labeled separately from `bewährt` even when G1 data exists (#2636).
+    #[test]
+    fn router_vorwahl_preserves_exploration_slot_and_labels_separately() {
+        let mut logs = einsatz(100, "strahlengang", 0.95);
+        logs.extend(einsatz(100, "herleitung-fluss", 0.92));
+        logs.extend(einsatz(30, "matrix-abbildung", 0.55));
+        let stand = verarbeite_logs(&logs);
+
+        let basis = waehle(&stand, KONTEXT, 0.5, 7);
+        assert_eq!(basis.len(), 3);
+        let exploration_id = basis[2].kachel_id.clone();
+        assert_eq!(basis[2].grund, RoutingGrund::Exploration);
+        assert!(basis.iter().all(|x| x.kachel_id != "matrix-abbildung"));
+
+        let text = system_mit_kacheln_und_vorwahl(
+            "SYSTEM",
+            &stand,
+            KONTEXT,
+            0.5,
+            7,
+            Some("matrix-abbildung"),
+        );
+        let zeilen: Vec<&str> = text.lines().filter(|l| l.starts_with("- `")).collect();
+        assert_eq!(zeilen.len(), 3, "{text}");
+        assert!(
+            zeilen[0].contains("`matrix-abbildung`") && zeilen[0].contains("(Router-Vorwahl;"),
+            "slot 0 must be labeled Router-Vorwahl, not bewährt: {}",
+            zeilen[0]
+        );
+        assert!(!zeilen[0].contains("(bewährt;"));
+        assert!(
+            zeilen[2].contains(&format!("`{exploration_id}`"))
+                && zeilen[2].contains("(ausprobieren;"),
+            "slot 2 must keep the Exploration slot `{exploration_id}`: {}",
+            zeilen[2]
+        );
     }
 
     #[test]

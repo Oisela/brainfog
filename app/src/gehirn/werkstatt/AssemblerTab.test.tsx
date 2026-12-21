@@ -543,4 +543,84 @@ describe("Live-Assembler mit Vault-Cortexen, freiem Thema, Skripten & Minitest (
     expect(nachricht?.html).toContain("θ Polarwinkel");
     expect(nachricht?.html).toContain("<script>");
   });
+
+  it("fragt vor dem Live-Minitest den Decision-Router ab und übernimmt dessen Vorwahl (außer neutral)", async () => {
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    let aufgenommeneAnfrage: Record<string, unknown> | undefined;
+    const routerAufrufe: string[] = [];
+    mockStandardVault((anfrage) => {
+      aufgenommeneAnfrage = anfrage;
+      return {
+        variante_a: {
+          titel: "Matrix A",
+          html: "<div>Matrix A</div>",
+          merkmale: [],
+          kommentar: "",
+        },
+        variante_b: {
+          titel: "Matrix B",
+          html: "<div>Matrix B</div>",
+          merkmale: [],
+          kommentar: "",
+        },
+        modell: "claude-opus-4-6",
+        kosten_usd: 0.01,
+      };
+    });
+    const basisImpl = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "decision_router_waehlen") {
+        routerAufrufe.push(String(args?.anfrage ?? ""));
+        return {
+          vorlage: "matrix-abbildung",
+          konfidenz: 0.94,
+          ms: 85,
+          quelle: "decision",
+        };
+      }
+      return basisImpl(cmd, args);
+    });
+
+    let aktuellerAuftrag: AssemblerAuftrag = {
+      themaId: "fach-qm",
+      freiesThema: "Spiegelabbildung als orthogonale Matrix",
+      modus: "uebung",
+      modell: "claude-opus",
+      wunsch: "",
+      redemenge: "normal",
+    };
+
+    const renderTab = async () => {
+      await act(async () => {
+        root.render(
+          <AssemblerTab
+            auftrag={aktuellerAuftrag}
+            onAuftrag={(neu) => {
+              aktuellerAuftrag = neu;
+              void renderTab();
+            }}
+            bausteine={INITIAL_BAUSTEINE}
+            katalog={VORLAGEN_KATALOG}
+            themen={FAECHER_THEMEN}
+          />,
+        );
+      });
+    };
+
+    await renderTab();
+    await flushe();
+
+    const startBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      /Minitest starten/.test(b.textContent ?? ""),
+    )!;
+    await act(async () => {
+      startBtn.click();
+    });
+    await flushe();
+
+    expect(routerAufrufe).toHaveLength(1);
+    expect(routerAufrufe[0]).toContain("Spiegelabbildung");
+    expect(aufgenommeneAnfrage).toBeTruthy();
+    expect(aufgenommeneAnfrage!["vorlage_key"]).toBe("matrix-abbildung");
+  });
 });

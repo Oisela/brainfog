@@ -220,9 +220,14 @@ impl Verbindungen {
         self.decision_router.unwrap_or(true)
     }
 
+    /// All configured Google Gemini API connections in file order.
+    pub fn google_api_verbindungen(&self) -> impl Iterator<Item = &Verbindung> {
+        self.verbindungen.iter().filter(|v| v.art == ART_GOOGLE_API)
+    }
+
     /// First configured Google Gemini API connection, if any.
     pub fn google_api_verbindung(&self) -> Option<&Verbindung> {
-        self.verbindungen.iter().find(|v| v.art == ART_GOOGLE_API)
+        self.google_api_verbindungen().next()
     }
 
     /// `None` when there is no file yet. A file this version cannot read is
@@ -1070,7 +1075,25 @@ mod tests {
             schluessel: Some(google_konto_fuer("g1")),
             rest: BTreeMap::new(),
         });
+        v.verbindungen.push(Verbindung {
+            id: "g2".into(),
+            name: "Gemini 2".into(),
+            art: ART_GOOGLE_API.into(),
+            modelle: Modelle {
+                normal: "gemini-4-argon".into(),
+                schnell: "gemini-3.5-flash-lite".into(),
+                rest: BTreeMap::new(),
+            },
+            schluessel: Some(google_konto_fuer("g2")),
+            rest: BTreeMap::new(),
+        });
         assert_eq!(v.google_api_verbindung().map(|g| g.id.as_str()), Some("g1"));
+        assert_eq!(
+            v.google_api_verbindungen()
+                .map(|g| g.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["g1", "g2"]
+        );
 
         v.decision_router = Some(false);
         assert!(!v.decision_router_erlaubt());

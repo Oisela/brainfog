@@ -1,15 +1,19 @@
 //! Fast Gemini Decision-Model Router before the deterministic Live-Assembler (#2636).
 //!
-//! Primary path (when enabled and a Gemini API key is configured): Google's Decisions API
-//! (`gemini-decision-1`), cleanly falling back to a lightweight structured JSON classifier on
-//! Gemini Flash-Lite within a strict 800 ms total timeout and >= 0.70 confidence threshold.
+//! Primary path (when enabled, within KI-Budget, and a Gemini API key is configured): Google's
+//! Decisions API (`POST /v1beta/decisions`, `gemini-decision-1`), cleanly falling back to a
+//! lightweight structured JSON classifier on Gemini Flash-Lite (`thinkingLevel: "minimal"`)
+//! within a strict 800 ms total timeout and >= 0.70 confidence threshold.
 //!
-//! Fail-safe fallback (always): without an API key, when disabled, or on timeout / network /
-//! HTTP / parse errors, the router falls back silently to `lern_core::decision_router::heuristik_waehlen`
-//! (0 ms overhead when inactive), never blocking or slowing down the live tutor.
+//! Fail-safe fallback (always): without an API key, when disabled, when KI-Budget blocks the
+//! call, or on timeout / network / HTTP / parse errors, the router falls back silently to
+//! `lern_core::decision_router::heuristik_waehlen` (0 ms overhead when inactive or budget-blocked),
+//! never blocking or slowing down the live tutor.
 
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use lern_core::decision_router::{
@@ -18,19 +22,50 @@ use lern_core::decision_router::{
     EntscheidungsQuelle, RohEntscheidung, KATALOG, KONFIDENZ_SCHWELLE, STANDARD_DECISION_MODELL,
     STANDARD_FLASH_LITE_MODELL, STANDARD_TIMEOUT_MS,
 };
+use lern_core::ki::{self, Aufruf, Verbrauch};
 use lern_core::Vault;
 use serde_json::{json, Value};
 
 use crate::gemini::GEMINI_URL;
 use crate::{geheime_kopfzeile, http_client_mit, HttpFehler};
 
+/// Output token budget for the tiny structured JSON decision response (`thinkingLevel: "minimal"`
+/// may count minimal thinking tokens against `maxOutputTokens`).
+const DECISION_MAX_OUTPUT_TOKENS: u32 = 256;
+/// Purpose label logged in `ausgaben/` for paid decision-router calls.
+pub const AUSGABEN_ZWECK: &str = "decision_router";
+/// Duration to skip a primary Decisions API endpoint in-process after HTTP 403/404/405/501.
+const PRIMAER_AUSFALL_TTL: Duration = Duration::from_secs(600);
+const DECISIONS_ANWEISUNG: &str = "Wähle genau eine passende Live-Assembler-Vorlage für diese \
+    Physik-Anfrage. Wähle 'neutral', wenn die Anfrage mehrdeutig, rein organisatorisch oder ohne \
+    klare Vorlage ist. Achte auf den Fachkontext (z. B. Matrix-/lineare Abbildung != Optik-Strahlengang; \
+    thermodynamisches Potential/Phasenübergang != Quanten-Potentialtopf/Welle).";
+
 /// Endpoint tried by [`DecisionTransport`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecisionEndpunkt {
-    /// Primary Google Decisions API (`gemini-decision-1`).
+    /// Primary Google Decisions API (`POST /v1beta/decisions`, `gemini-decision-1`).
     DecisionsApi,
-    /// Fallback fast structured classifier on Gemini Flash-Lite.
+    /// Fallback fast structured classifier on Gemini Flash-Lite (`:generateContent`).
     FlashLite,
+}
+
+/// One remote decision response including optional provider token usage for `ausgaben/`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TransportAntwort {
+    pub roh: RohEntscheidung,
+    pub verbrauch: Option<Verbrauch>,
+    pub modell: Option<String>,
+}
+
+impl From<RohEntscheidung> for TransportAntwort {
+    fn from(roh: RohEntscheidung) -> Self {
+        Self {
+            roh,
+            verbrauch: None,
+            modell: None,
+        }
+    }
 }
 
 /// Transport error for one remote decision attempt; always handled by falling back cleanly.
@@ -59,6 +94,8 @@ pub struct DecisionRouterKonfig {
     pub schwelle: f64,
     /// Settings switch; when `false`, skips network immediately (0 ms).
     pub aktiviert: bool,
+    /// Connection `id` from `verbindungen.json` for per-connection KI-Budget & `ausgaben/` booking.
+    pub verbindung: Option<String>,
 }
 
 impl Default for DecisionRouterKonfig {
@@ -70,6 +107,7 @@ impl Default for DecisionRouterKonfig {
             timeout: Duration::from_millis(STANDARD_TIMEOUT_MS),
             schwelle: KONFIDENZ_SCHWELLE,
             aktiviert: true,
+            verbindung: None,
         }
     }
 }
@@ -80,7 +118,50 @@ pub trait DecisionTransport: Send + Sync {
         &'a self,
         endpunkt: DecisionEndpunkt,
         anfrage: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<RohEntscheidung, DecisionTransportFehler>> + Send + 'a>>;
+    ) -> Pin<Box<dyn Future<Output = Result<TransportAntwort, DecisionTransportFehler>> + Send + 'a>>;
+}
+
+fn primaer_ausfall_speicher() -> &'static Mutex<HashMap<(String, String), Instant>> {
+    static SPEICHER: OnceLock<Mutex<HashMap<(String, String), Instant>>> = OnceLock::new();
+    SPEICHER.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn primaer_pausiert(basis_url: &str, modell: &str) -> bool {
+    let schluessel = (
+        basis_url.trim_end_matches('/').to_string(),
+        modell.to_string(),
+    );
+    let mut map = primaer_ausfall_speicher()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match map.get(&schluessel).copied() {
+        Some(seit) if seit.elapsed() < PRIMAER_AUSFALL_TTL => true,
+        Some(_) => {
+            map.remove(&schluessel);
+            false
+        }
+        None => false,
+    }
+}
+
+fn merke_primaer_ausfall(basis_url: &str, modell: &str) {
+    let schluessel = (
+        basis_url.trim_end_matches('/').to_string(),
+        modell.to_string(),
+    );
+    primaer_ausfall_speicher()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(schluessel, Instant::now());
+}
+
+fn ist_dauerhafter_endpunkt_fehler(err: &DecisionTransportFehler) -> bool {
+    matches!(
+        err,
+        DecisionTransportFehler::Http {
+            status: 403 | 404 | 405 | 501
+        }
+    )
 }
 
 /// HTTP transport talking to Google's Decisions API with Gemini Flash-Lite structured fallback.
@@ -117,23 +198,26 @@ impl GeminiDecisionTransport {
         geheime_kopfzeile(&self.api_key).map_err(|e| DecisionTransportFehler::Netz(e.to_string()))
     }
 
+    /// Google Decisions API (`POST /v1beta/decisions`) request body with sorted criteria keys.
     fn decisions_body(&self, anfrage: &str) -> Value {
-        let optionen: Vec<Value> = KATALOG
+        let kriterien: BTreeMap<&str, String> = KATALOG
             .iter()
-            .map(|e| {
-                json!({
-                    "id": e.id,
-                    "description": format!("{}: {}", e.titel, e.wann),
-                })
-            })
+            .map(|e| (e.id, format!("{}: {}", e.titel, e.wann)))
             .collect();
         json!({
+            "model": self.konfig.decision_modell,
             "input": anfrage,
-            "options": optionen,
-            "confidenceThreshold": self.konfig.schwelle,
+            "questions": {
+                "vorlage": {
+                    "type": "choice",
+                    "instructions": DECISIONS_ANWEISUNG,
+                    "criteria": kriterien,
+                }
+            }
         })
     }
 
+    /// Gemini 3.5 Flash-Lite structured JSON classifier (`thinkingLevel: "minimal"`, no `thinkingBudget`).
     fn flash_lite_body(anfrage: &str) -> Value {
         let erlaubte_ids: Vec<&str> = KATALOG.iter().map(|e| e.id).collect();
         json!({
@@ -145,7 +229,7 @@ impl GeminiDecisionTransport {
             ],
             "generationConfig": {
                 "temperature": 0.0,
-                "maxOutputTokens": 48,
+                "maxOutputTokens": DECISION_MAX_OUTPUT_TOKENS,
                 "responseMimeType": "application/json",
                 "responseSchema": {
                     "type": "OBJECT",
@@ -161,7 +245,7 @@ impl GeminiDecisionTransport {
                     "required": ["vorlage", "konfidenz"]
                 },
                 "thinkingConfig": {
-                    "thinkingBudget": 0
+                    "thinkingLevel": "minimal"
                 }
             }
         })
@@ -171,7 +255,7 @@ impl GeminiDecisionTransport {
         &self,
         url: String,
         body: Value,
-    ) -> Result<RohEntscheidung, DecisionTransportFehler> {
+    ) -> Result<TransportAntwort, DecisionTransportFehler> {
         let antwort = self
             .http
             .post(url)
@@ -189,7 +273,7 @@ impl GeminiDecisionTransport {
             .text()
             .await
             .map_err(|e| DecisionTransportFehler::Netz(e.without_url().to_string()))?;
-        extrahiere_roh_entscheidung(&text)
+        extrahiere_transport_antwort(&text)
             .ok_or_else(|| DecisionTransportFehler::UngueltigeAntwort("nicht lesbar".into()))
     }
 }
@@ -199,15 +283,12 @@ impl DecisionTransport for GeminiDecisionTransport {
         &'a self,
         endpunkt: DecisionEndpunkt,
         anfrage: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<RohEntscheidung, DecisionTransportFehler>> + Send + 'a>>
+    ) -> Pin<Box<dyn Future<Output = Result<TransportAntwort, DecisionTransportFehler>> + Send + 'a>>
     {
         let basis = self.konfig.basis_url.trim_end_matches('/');
         let (url, body) = match endpunkt {
             DecisionEndpunkt::DecisionsApi => (
-                format!(
-                    "{basis}/v1beta/models/{}:generateDecision",
-                    self.konfig.decision_modell
-                ),
+                format!("{basis}/v1beta/decisions"),
                 self.decisions_body(anfrage),
             ),
             DecisionEndpunkt::FlashLite => (
@@ -222,12 +303,39 @@ impl DecisionTransport for GeminiDecisionTransport {
     }
 }
 
-/// Parses either a direct Decisions API JSON body or a Gemini `generateContent` candidate payload.
-fn extrahiere_roh_entscheidung(body: &str) -> Option<RohEntscheidung> {
-    if let Some(direkt) = parse_roh_antwort(body) {
-        return Some(direkt);
-    }
+fn verbrauch_aus_json(wert: &Value) -> Option<Verbrauch> {
+    let u = wert.get("usageMetadata").filter(|u| !u.is_null())?;
+    let prompt = u["promptTokenCount"].as_u64().unwrap_or(0);
+    let cached = u["cachedContentTokenCount"].as_u64();
+    let candidates = u["candidatesTokenCount"].as_u64().unwrap_or(0);
+    let thoughts = u["thoughtsTokenCount"].as_u64();
+    Some(Verbrauch {
+        tokens_ein: prompt.saturating_sub(cached.unwrap_or(0)),
+        tokens_aus: candidates.saturating_add(thoughts.unwrap_or(0)),
+        tokens_cache_lesen: cached,
+        tokens_cache_schreiben: None,
+        tokens_denken: thoughts,
+    })
+}
+
+/// Parses either a direct Decisions API JSON body (`answers.vorlage.{choice,confidence}`) or a
+/// Gemini `generateContent` candidate payload, skipping `thought: true` parts and extracting usage.
+fn extrahiere_transport_antwort(body: &str) -> Option<TransportAntwort> {
     let wert: Value = serde_json::from_str(body).ok()?;
+    let verbrauch = verbrauch_aus_json(&wert);
+    let modell = wert
+        .get("modelVersion")
+        .or_else(|| wert.get("model"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(direkt) = parse_roh_antwort(body) {
+        return Some(TransportAntwort {
+            roh: direkt,
+            verbrauch,
+            modell,
+        });
+    }
     let text = wert
         .get("candidates")?
         .get(0)?
@@ -235,10 +343,20 @@ fn extrahiere_roh_entscheidung(body: &str) -> Option<RohEntscheidung> {
         .get("parts")?
         .as_array()?
         .iter()
+        .filter(|p| p["thought"].as_bool() != Some(true))
         .filter_map(|p| p.get("text").and_then(Value::as_str))
         .collect::<Vec<_>>()
         .join("");
-    parse_roh_antwort(&text)
+    let roh = parse_roh_antwort(&text)?;
+    Some(TransportAntwort {
+        roh,
+        verbrauch,
+        modell,
+    })
+}
+
+fn schaetze_input_tokens(anfrage: &str) -> u64 {
+    (classifier_prompt(anfrage).len() as u64).div_ceil(4)
 }
 
 /// Fail-safe Decision-Model Router placed in front of the deterministic Live-Assembler.
@@ -257,8 +375,24 @@ impl<T: DecisionTransport> DecisionRouter<T> {
         self.konfig.aktiviert && self.transport.is_some()
     }
 
-    /// Selects a catalog ID + confidence before the Live-Assembler.
-    /// Never fails or blocks past `konfig.timeout`: falls back silently to the deterministic heuristic.
+    fn endpunkte(&self) -> Vec<DecisionEndpunkt> {
+        if primaer_pausiert(&self.konfig.basis_url, &self.konfig.decision_modell) {
+            vec![DecisionEndpunkt::FlashLite]
+        } else {
+            vec![DecisionEndpunkt::DecisionsApi, DecisionEndpunkt::FlashLite]
+        }
+    }
+
+    fn modell_fuer(&self, endpunkt: DecisionEndpunkt) -> &str {
+        match endpunkt {
+            DecisionEndpunkt::DecisionsApi => &self.konfig.decision_modell,
+            DecisionEndpunkt::FlashLite => &self.konfig.flash_lite_modell,
+        }
+    }
+
+    /// Selects a catalog ID + confidence before the Live-Assembler (without vault budget booking;
+    /// use [`waehle_mit_budget`](Self::waehle_mit_budget) or [`waehle_und_logge`](Self::waehle_und_logge)
+    /// for production calls).
     pub async fn waehle(&self, anfrage: &str) -> Entscheidung {
         let Some(transport) = self.transport.as_ref().filter(|_| self.konfig.aktiviert) else {
             return heuristik_waehlen(anfrage);
@@ -269,12 +403,25 @@ impl<T: DecisionTransport> DecisionRouter<T> {
 
         let start = Instant::now();
         let schwelle = self.konfig.schwelle;
+        let endpunkte = self.endpunkte();
         let ergebnis = tokio::time::timeout(self.konfig.timeout, async {
-            for endpunkt in [DecisionEndpunkt::DecisionsApi, DecisionEndpunkt::FlashLite] {
-                if let Ok(roh) = transport.entscheide(endpunkt, anfrage).await {
-                    let ms = elapsed_ms(start);
-                    if let Some(ent) = normalisiere_decision(roh, schwelle, ms) {
-                        return Some(ent);
+            for endpunkt in endpunkte {
+                match transport.entscheide(endpunkt, anfrage).await {
+                    Ok(antwort) => {
+                        let ms = elapsed_ms(start);
+                        if let Some(ent) = normalisiere_decision(antwort.roh, schwelle, ms) {
+                            return Some(ent);
+                        }
+                    }
+                    Err(err) => {
+                        if endpunkt == DecisionEndpunkt::DecisionsApi
+                            && ist_dauerhafter_endpunkt_fehler(&err)
+                        {
+                            merke_primaer_ausfall(
+                                &self.konfig.basis_url,
+                                &self.konfig.decision_modell,
+                            );
+                        }
                     }
                 }
             }
@@ -291,9 +438,107 @@ impl<T: DecisionTransport> DecisionRouter<T> {
         fallback
     }
 
-    /// Runs [`waehle`](Self::waehle) and appends a telemetry line to `.lern/app.log`.
+    /// Like [`waehle`](Self::waehle), enforcing KI-Budget via `ki::reserviere` before each paid
+    /// remote attempt and settling actual usage in `ausgaben/` via `ki::schreibe_ausgabe`.
+    /// When the budget blocks a call, falls back immediately with 0 ms overhead and no network call.
+    pub async fn waehle_mit_budget(&self, vault: &Vault, anfrage: &str) -> Entscheidung {
+        let Some(transport) = self.transport.as_ref().filter(|_| self.konfig.aktiviert) else {
+            return heuristik_waehlen(anfrage);
+        };
+        if anfrage.trim().is_empty() {
+            return heuristik_waehlen(anfrage);
+        }
+
+        let start = Instant::now();
+        let schwelle = self.konfig.schwelle;
+        let geschaetzt_ein = schaetze_input_tokens(anfrage);
+        let endpunkte = self.endpunkte();
+        let mut netz_versucht = false;
+
+        let ergebnis = tokio::time::timeout(self.konfig.timeout, async {
+            for endpunkt in endpunkte {
+                let modell = self.modell_fuer(endpunkt);
+                let Ok(reservierung) = ki::reserviere(
+                    vault,
+                    AUSGABEN_ZWECK,
+                    modell,
+                    1,
+                    geschaetzt_ein,
+                    u64::from(DECISION_MAX_OUTPUT_TOKENS),
+                    None,
+                    self.konfig.verbindung.as_deref(),
+                ) else {
+                    // Budget (total or connection) or missing device: stop remote attempts at once.
+                    break;
+                };
+                netz_versucht = true;
+                match transport.entscheide(endpunkt, anfrage).await {
+                    Ok(antwort) => {
+                        let aufruf = Aufruf {
+                            zweck: AUSGABEN_ZWECK.into(),
+                            modell: antwort.modell.unwrap_or_else(|| modell.to_string()),
+                            prompt_version: 1,
+                            verbrauch: antwort.verbrauch.unwrap_or(Verbrauch {
+                                tokens_ein: geschaetzt_ein,
+                                tokens_aus: 64,
+                                ..Verbrauch::default()
+                            }),
+                            sitzung: None,
+                            verbindung: self.konfig.verbindung.clone(),
+                        };
+                        let _ = ki::schreibe_ausgabe(vault, reservierung, &aufruf);
+                        let ms = elapsed_ms(start);
+                        if let Some(ent) = normalisiere_decision(antwort.roh, schwelle, ms) {
+                            return Some(ent);
+                        }
+                    }
+                    Err(err) => {
+                        if endpunkt == DecisionEndpunkt::DecisionsApi
+                            && ist_dauerhafter_endpunkt_fehler(&err)
+                        {
+                            merke_primaer_ausfall(
+                                &self.konfig.basis_url,
+                                &self.konfig.decision_modell,
+                            );
+                        }
+                        // Unparseable 200 OK still spent tokens; HTTP/network rejection did not.
+                        let verbrauch = match err {
+                            DecisionTransportFehler::UngueltigeAntwort(_) => Verbrauch {
+                                tokens_ein: geschaetzt_ein,
+                                tokens_aus: 64,
+                                ..Verbrauch::default()
+                            },
+                            DecisionTransportFehler::Http { .. }
+                            | DecisionTransportFehler::Netz(_) => Verbrauch::default(),
+                        };
+                        let aufruf = Aufruf {
+                            zweck: AUSGABEN_ZWECK.into(),
+                            modell: modell.to_string(),
+                            prompt_version: 1,
+                            verbrauch,
+                            sitzung: None,
+                            verbindung: self.konfig.verbindung.clone(),
+                        };
+                        let _ = ki::schreibe_ausgabe(vault, reservierung, &aufruf);
+                    }
+                }
+            }
+            None
+        })
+        .await;
+
+        if let Ok(Some(entscheidung)) = ergebnis {
+            return entscheidung;
+        }
+        let mut fallback = heuristik_waehlen(anfrage);
+        fallback.ms = if netz_versucht { elapsed_ms(start) } else { 0 };
+        fallback.quelle = EntscheidungsQuelle::Heuristik;
+        fallback
+    }
+
+    /// Runs [`waehle_mit_budget`](Self::waehle_mit_budget) and appends a telemetry line to `.lern/app.log`.
     pub async fn waehle_und_logge(&self, vault: &Vault, anfrage: &str) -> Entscheidung {
-        let entscheidung = self.waehle(anfrage).await;
+        let entscheidung = self.waehle_mit_budget(vault, anfrage).await;
         logge_entscheidung(vault, &entscheidung);
         entscheidung
     }
@@ -356,8 +601,8 @@ mod tests {
 
     struct MockTransport {
         delay: Duration,
-        decisions_antworten: BTreeMap<String, Result<RohEntscheidung, DecisionTransportFehler>>,
-        flash_antworten: BTreeMap<String, Result<RohEntscheidung, DecisionTransportFehler>>,
+        decisions_antworten: BTreeMap<String, Result<TransportAntwort, DecisionTransportFehler>>,
+        flash_antworten: BTreeMap<String, Result<TransportAntwort, DecisionTransportFehler>>,
         aufrufe: Arc<AtomicUsize>,
     }
 
@@ -369,8 +614,14 @@ mod tests {
         ) -> Self {
             Self {
                 delay,
-                decisions_antworten: decisions,
-                flash_antworten: flash,
+                decisions_antworten: decisions
+                    .into_iter()
+                    .map(|(k, v)| (k, v.map(TransportAntwort::from)))
+                    .collect(),
+                flash_antworten: flash
+                    .into_iter()
+                    .map(|(k, v)| (k, v.map(TransportAntwort::from)))
+                    .collect(),
                 aufrufe: Arc::new(AtomicUsize::new(0)),
             }
         }
@@ -382,7 +633,7 @@ mod tests {
             endpunkt: DecisionEndpunkt,
             anfrage: &'a str,
         ) -> Pin<
-            Box<dyn Future<Output = Result<RohEntscheidung, DecisionTransportFehler>> + Send + 'a>,
+            Box<dyn Future<Output = Result<TransportAntwort, DecisionTransportFehler>> + Send + 'a>,
         > {
             let delay = self.delay;
             let ergebnis = match endpunkt {
@@ -401,9 +652,16 @@ mod tests {
         }
     }
 
+    fn isolierte_konfig(tag: &str) -> DecisionRouterKonfig {
+        DecisionRouterKonfig {
+            basis_url: format!("http://mock-{tag}.invalid"),
+            ..DecisionRouterKonfig::default()
+        }
+    }
+
     #[tokio::test]
     async fn missing_api_key_falls_back_immediately_with_zero_ms_overhead() {
-        let router = DecisionRouter::mit_gemini_key(None, DecisionRouterKonfig::default());
+        let router = DecisionRouter::mit_gemini_key(None, isolierte_konfig("missing-key"));
         assert!(!router.ist_aktiv());
 
         let start = Instant::now();
@@ -413,7 +671,7 @@ mod tests {
         assert_eq!(ent.quelle, EntscheidungsQuelle::Heuristik);
         assert_eq!(ent.ms, 0);
 
-        let leer_key = DecisionRouter::mit_gemini_key(Some("   "), DecisionRouterKonfig::default());
+        let leer_key = DecisionRouter::mit_gemini_key(Some("   "), isolierte_konfig("empty-key"));
         assert!(!leer_key.ist_aktiv());
     }
 
@@ -423,7 +681,7 @@ mod tests {
         let zaehler = Arc::clone(&mock.aufrufe);
         let konfig = DecisionRouterKonfig {
             aktiviert: false,
-            ..DecisionRouterKonfig::default()
+            ..isolierte_konfig("disabled")
         };
         let router = DecisionRouter::neu(Some(mock), konfig);
         assert!(!router.ist_aktiv());
@@ -447,7 +705,7 @@ mod tests {
         );
         let mock =
             MockTransport::mit_antworten(antworten, BTreeMap::new(), Duration::from_millis(2_500));
-        let konfig = DecisionRouterKonfig::default();
+        let konfig = isolierte_konfig("timeout-800");
         assert_eq!(konfig.timeout, Duration::from_millis(800));
         let router = DecisionRouter::neu(Some(mock), konfig);
 
@@ -480,7 +738,7 @@ mod tests {
             }),
         );
         let mock = MockTransport::mit_antworten(antworten, BTreeMap::new(), Duration::ZERO);
-        let router = DecisionRouter::neu(Some(mock), DecisionRouterKonfig::default());
+        let router = DecisionRouter::neu(Some(mock), isolierte_konfig("conf-below-070"));
 
         let ent = router.waehle(anfrage).await;
         assert_eq!(ent.vorlage, NEUTRAL_ID);
@@ -506,12 +764,17 @@ mod tests {
         );
         let mock = MockTransport::mit_antworten(decisions, flash, Duration::ZERO);
         let zaehler = Arc::clone(&mock.aufrufe);
-        let router = DecisionRouter::neu(Some(mock), DecisionRouterKonfig::default());
+        let router = DecisionRouter::neu(Some(mock), isolierte_konfig("primary-404-cache"));
 
         let ent = router.waehle(anfrage).await;
         assert_eq!(zaehler.load(Ordering::SeqCst), 2);
         assert_eq!(ent.vorlage, "herleitung-fluss");
         assert_eq!(ent.quelle, EntscheidungsQuelle::Decision);
+
+        // Second call skips the cached-unavailable primary endpoint and goes straight to Flash-Lite.
+        let ent2 = router.waehle(anfrage).await;
+        assert_eq!(zaehler.load(Ordering::SeqCst), 3);
+        assert_eq!(ent2.vorlage, "herleitung-fluss");
 
         // When both endpoints return invalid catalog IDs or HTTP errors, heuristic fallback runs.
         let mut bad = BTreeMap::new();
@@ -523,7 +786,8 @@ mod tests {
             }),
         );
         let kaputt_mock = MockTransport::mit_antworten(bad, BTreeMap::new(), Duration::ZERO);
-        let kaputt_router = DecisionRouter::neu(Some(kaputt_mock), DecisionRouterKonfig::default());
+        let kaputt_router =
+            DecisionRouter::neu(Some(kaputt_mock), isolierte_konfig("double-failure"));
         let fallback = kaputt_router.waehle("Sammellinse Brennpunkt").await;
         assert_eq!(fallback.vorlage, "strahlengang");
         assert_eq!(fallback.quelle, EntscheidungsQuelle::Heuristik);
@@ -546,7 +810,7 @@ mod tests {
             );
         }
         let mock = MockTransport::mit_antworten(decisions, BTreeMap::new(), Duration::ZERO);
-        let router = DecisionRouter::neu(Some(mock), DecisionRouterKonfig::default());
+        let router = DecisionRouter::neu(Some(mock), isolierte_konfig("benchmark"));
 
         let vergleich = fuehre_benchmark_aus(&router, BENCHMARK_FAELLE).await;
         assert_eq!(vergleich.alt.gesamt, 19);
@@ -570,7 +834,98 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn http_transport_sends_key_header_and_falls_back_from_decisions_api_to_flash_lite() {
+    async fn http_transport_uses_google_decisions_api_schema_directly() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let gesehen: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let gesehen_srv = Arc::clone(&gesehen);
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 32 * 1024];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let erste_zeile = req.lines().next().unwrap_or_default().to_string();
+            gesehen_srv.lock().unwrap().push((erste_zeile, req));
+
+            let body = json!({
+                "answers": {
+                    "vorlage": {
+                        "choice": "matrix-abbildung",
+                        "confidence": 0.96,
+                        "probabilities": {
+                            "matrix-abbildung": 0.96,
+                            "neutral": 0.04
+                        }
+                    }
+                }
+            })
+            .to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let konfig = DecisionRouterKonfig {
+            basis_url: format!("http://{addr}"),
+            verbindung: Some("g1".into()),
+            ..DecisionRouterKonfig::default()
+        };
+        let router = DecisionRouter::mit_gemini_key(Some("test-gemini-secret"), konfig);
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+
+        let ent = router
+            .waehle_und_logge(
+                &v,
+                "Spiegelabbildung als orthogonale Matrix in der Mechanik",
+            )
+            .await;
+        server.await.unwrap();
+
+        assert_eq!(ent.vorlage, "matrix-abbildung");
+        assert!((ent.konfidenz - 0.96).abs() < 1e-9);
+        assert_eq!(ent.quelle, EntscheidungsQuelle::Decision);
+
+        let anfragen = gesehen.lock().unwrap();
+        assert_eq!(anfragen.len(), 1);
+        assert!(
+            anfragen[0].0.starts_with("POST /v1beta/decisions HTTP/"),
+            "{}",
+            anfragen[0].0
+        );
+        let (_, body_text) = anfragen[0].1.split_once("\r\n\r\n").unwrap();
+        let req_json: Value = serde_json::from_str(body_text).unwrap();
+        assert_eq!(req_json["model"], STANDARD_DECISION_MODELL);
+        assert_eq!(
+            req_json["input"],
+            "Spiegelabbildung als orthogonale Matrix in der Mechanik"
+        );
+        assert_eq!(req_json["questions"]["vorlage"]["type"], "choice");
+        assert!(req_json["questions"]["vorlage"]["instructions"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()));
+        let kriterien = req_json["questions"]["vorlage"]["criteria"]
+            .as_object()
+            .unwrap();
+        assert_eq!(kriterien.len(), KATALOG.len());
+        assert!(kriterien.contains_key("neutral"));
+        assert!(kriterien.contains_key("matrix-abbildung"));
+
+        // Cost booked into `ausgaben/` under connection `g1`.
+        assert!(ki::ausgegeben_usd(&v).unwrap() > 0.0);
+        let ausgaben = lern_core::log::read_all(&v.path(ki::ORDNER_AUSGABEN)).unwrap();
+        assert!(ausgaben.events.iter().any(|e| {
+            e["zustand"] == "fertig" && e["zweck"] == AUSGABEN_ZWECK && e["verbindung"] == "g1"
+        }));
+    }
+
+    #[tokio::test]
+    async fn http_transport_falls_back_to_flash_lite_with_thinking_level_skips_thoughts_and_books_usage(
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let gesehen: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
@@ -588,19 +943,31 @@ mod tests {
                     .unwrap()
                     .push((erste_zeile.clone(), req.clone()));
 
-                let (status, body) = if erste_zeile.contains(":generateDecision") {
+                let (status, body) = if erste_zeile.contains("/v1beta/decisions") {
                     ("404 Not Found", r#"{"error":{"code":404}}"#.to_string())
                 } else {
                     (
                         "200 OK",
                         json!({
+                            "modelVersion": "gemini-3.5-flash-lite",
                             "candidates": [{
                                 "content": {
-                                    "parts": [{
-                                        "text": r#"{"vorlage":"matrix-abbildung","konfidenz":0.94}"#
-                                    }]
+                                    "parts": [
+                                        {
+                                            "thought": true,
+                                            "text": "Nachdenken: nicht strahlengang, sondern matrix-abbildung {\"vorlage\":\"strahlengang\",\"konfidenz\":0.1}"
+                                        },
+                                        {
+                                            "text": r#"{"vorlage":"matrix-abbildung","konfidenz":0.94}"#
+                                        }
+                                    ]
                                 }
-                            }]
+                            }],
+                            "usageMetadata": {
+                                "promptTokenCount": 520,
+                                "candidatesTokenCount": 18,
+                                "thoughtsTokenCount": 12
+                            }
                         })
                         .to_string(),
                     )
@@ -615,11 +982,13 @@ mod tests {
 
         let konfig = DecisionRouterKonfig {
             basis_url: format!("http://{addr}"),
+            verbindung: Some("g-flash".into()),
             ..DecisionRouterKonfig::default()
         };
         let router = DecisionRouter::mit_gemini_key(Some("test-gemini-secret"), konfig);
         let d = tempfile::tempdir().unwrap();
         let v = Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
 
         let ent = router
             .waehle_und_logge(
@@ -643,9 +1012,7 @@ mod tests {
 
         let anfragen = gesehen.lock().unwrap();
         assert_eq!(anfragen.len(), 2);
-        assert!(anfragen[0]
-            .0
-            .contains("/v1beta/models/gemini-decision-1:generateDecision"));
+        assert!(anfragen[0].0.starts_with("POST /v1beta/decisions HTTP/"));
         assert!(anfragen[1]
             .0
             .contains("/v1beta/models/gemini-3.5-flash-lite:generateContent"));
@@ -657,14 +1024,59 @@ mod tests {
                 "missing x-goog-api-key header"
             );
         }
-        assert!(anfragen[1].1.contains("\"thinkingBudget\":0"));
+        assert!(
+            anfragen[1].1.contains("\"thinkingLevel\":\"minimal\""),
+            "Flash-Lite must use thinkingLevel, not thinkingBudget"
+        );
+        assert!(!anfragen[1].1.contains("thinkingBudget"));
         assert!(anfragen[1].1.contains("\"neutral\""));
+
+        // Exact Flash-Lite token usage booked into `ausgaben/` (404 primary closed at 0 cost).
+        let erwartet = Verbrauch {
+            tokens_ein: 520,
+            tokens_aus: 30,
+            tokens_denken: Some(12),
+            ..Verbrauch::default()
+        }
+        .kosten_usd("gemini-3.5-flash-lite");
+        assert!((ki::ausgegeben_usd(&v).unwrap() - erwartet).abs() < 1e-12);
 
         // Debug representation must redact the API key.
         let transport =
             GeminiDecisionTransport::neu("super-secret-key", DecisionRouterKonfig::default())
                 .unwrap();
         assert!(!format!("{transport:?}").contains("super-secret-key"));
+    }
+
+    #[tokio::test]
+    async fn exhausted_ki_budget_or_connection_limit_blocks_remote_call_with_zero_ms_heuristic() {
+        let mut antworten = BTreeMap::new();
+        antworten.insert(
+            "Sammellinse Brennpunkt".to_string(),
+            Ok(RohEntscheidung {
+                vorlage: "matrix-abbildung".into(),
+                konfidenz: 0.99,
+            }),
+        );
+        let mock = MockTransport::mit_antworten(antworten, BTreeMap::new(), Duration::ZERO);
+        let zaehler = Arc::clone(&mock.aufrufe);
+        let konfig = DecisionRouterKonfig {
+            verbindung: Some("g1".into()),
+            ..isolierte_konfig("budget-block")
+        };
+        let router = DecisionRouter::neu(Some(mock), konfig);
+
+        let d = tempfile::tempdir().unwrap();
+        let v = Vault::init(d.path()).unwrap();
+        v.set_device("pc").unwrap();
+        ki::setze_budget_verbindung(&v, "g1", Some(0.0)).unwrap();
+
+        let ent = router.waehle_und_logge(&v, "Sammellinse Brennpunkt").await;
+        assert_eq!(zaehler.load(Ordering::SeqCst), 0, "must not hit transport");
+        assert_eq!(ent.vorlage, "strahlengang");
+        assert_eq!(ent.quelle, EntscheidungsQuelle::Heuristik);
+        assert_eq!(ent.ms, 0);
+        assert_eq!(ki::ausgegeben_usd(&v).unwrap(), 0.0);
     }
 
     /// Optional live benchmark runner for real latency & hit-rate measurement with `GEMINI_API_KEY`.

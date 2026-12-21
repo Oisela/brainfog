@@ -8,7 +8,7 @@ use std::path::Path;
 #[cfg(feature = "abo-motor")]
 use std::sync::Arc;
 
-use lern_core::decision_router::{logge_entscheidung, Entscheidung};
+use lern_core::decision_router::{heuristik_waehlen, logge_entscheidung, Entscheidung};
 use lern_core::dialog::{datenblock, Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugDef};
 use lern_core::tutor_eval::benchmark::{
     erstelle_bericht, lade_benchmark_datei, physik_gold_faelle, speichere_benchmark_lauf,
@@ -768,32 +768,82 @@ pub async fn ab_varianten_erzeugen(
 }
 
 /// Runs the fail-safe Decision-Model Router before the deterministic Live-Assembler (#2636).
-/// Without a Gemini API key, when disabled in settings, or on timeout/error it falls back
-/// silently to the deterministic heuristic and logs `vorlage`, `konfidenz`, `ms`, `quelle`
-/// to `.lern/app.log`.
+/// Without a vault, without a Gemini API key, when disabled in settings, when KI-Budget blocks
+/// the call, or on timeout/error it falls back silently to the deterministic heuristic and logs
+/// `vorlage`, `konfidenz`, `ms`, `quelle` to `.lern/app.log`.
 async fn decision_router_waehlen_aus(
-    daten: &Path,
+    daten: Option<&Path>,
     vault: Option<&Vault>,
     api_key: Option<&str>,
+    verbindung: Option<String>,
     anfrage: &str,
     basis_url: Option<&str>,
 ) -> Entscheidung {
-    let aktiviert = verbindungen::lade_aus(daten)
+    let Some(ordner) = daten else {
+        let ent = heuristik_waehlen(anfrage);
+        if let Some(v) = vault {
+            logge_entscheidung(v, &ent);
+        }
+        return ent;
+    };
+    let Some(v) = vault else {
+        // Without a vault we cannot enforce KI-Budget or book costs in `ausgaben/`.
+        return heuristik_waehlen(anfrage);
+    };
+    let aktiviert = verbindungen::lade_aus(ordner)
         .map(|alle| alle.decision_router_erlaubt())
         .unwrap_or(true);
     let mut konfig = DecisionRouterKonfig {
         aktiviert,
+        verbindung,
         ..DecisionRouterKonfig::default()
     };
     if let Some(url) = basis_url {
         konfig.basis_url = url.to_string();
     }
     let router = DecisionRouter::mit_gemini_key(api_key, konfig);
-    let entscheidung = router.waehle(anfrage).await;
-    if let Some(v) = vault {
-        logge_entscheidung(v, &entscheidung);
+    router.waehle_und_logge(v, anfrage).await
+}
+
+/// Picks the first configured `google-api` connection that yields a non-empty key, returning
+/// `(verbindung_id, api_key)` so multi-connection setups match the Settings UI and budget booking.
+async fn finde_gemini_key<F, Fut>(
+    alle: &lern_core::verbindungen::Verbindungen,
+    mut lese_key: F,
+) -> Option<(String, String)>
+where
+    F: FnMut(lern_core::verbindungen::Verbindung) -> Fut,
+    Fut: std::future::Future<Output = Option<String>>,
+{
+    for v in alle.google_api_verbindungen() {
+        if let Some(k) = lese_key(v.clone()).await.map(|s| s.trim().to_string()) {
+            if !k.is_empty() {
+                return Some((v.id.clone(), k));
+            }
+        }
     }
-    entscheidung
+    None
+}
+
+/// Shared production entry point for both `decision_router_waehlen` (Live-Assembler) and
+/// `tutor_frei` (live tutor turns).
+pub(crate) async fn decision_router_fuer_anfrage(
+    daten: Option<&Path>,
+    vault: Option<&Vault>,
+    anfrage: &str,
+) -> Entscheidung {
+    let (verbindung, api_key) = match daten {
+        Some(ordner) => match verbindungen::lade_aus(ordner) {
+            Ok(alle) if alle.decision_router_erlaubt() => finde_gemini_key(&alle, |v| async move {
+                verbindungen::key(&v, false).await.ok().flatten()
+            })
+            .await
+            .map_or((None, None), |(id, key)| (Some(id), Some(key))),
+            _ => (None, None),
+        },
+        None => (None, None),
+    };
+    decision_router_waehlen_aus(daten, vault, api_key.as_deref(), verbindung, anfrage, None).await
 }
 
 /// Fast A2UI Decision-Model Router command invoked before the deterministic Live-Assembler (#2636).
@@ -805,21 +855,7 @@ pub async fn decision_router_waehlen(
 ) -> Result<Entscheidung, String> {
     let vault = aktueller_vault(&state).ok();
     let daten = daten_ordner(&app).ok();
-    let api_key = match daten.as_deref() {
-        Some(ordner) => match verbindungen::lade_aus(ordner) {
-            Ok(alle) if alle.decision_router_erlaubt() => match alle.google_api_verbindung() {
-                Some(v) => verbindungen::key(v, false).await.ok().flatten(),
-                None => None,
-            },
-            _ => None,
-        },
-        None => None,
-    };
-    let ordner = daten.as_deref().unwrap_or_else(|| Path::new(""));
-    Ok(
-        decision_router_waehlen_aus(ordner, vault.as_ref(), api_key.as_deref(), &anfrage, None)
-            .await,
-    )
+    Ok(decision_router_fuer_anfrage(daten.as_deref(), vault.as_ref(), &anfrage).await)
 }
 
 /// Loads saved individual A/B preferences directly from the open Vault (`cortex/g3-ab-praeferenzen.json`).
@@ -1685,16 +1721,31 @@ mod tests {
     }
 
     #[test]
-    fn decision_router_waehlen_respektiert_schalter_und_schreibt_applog() {
+    fn decision_router_waehlen_respektiert_schalter_daten_none_und_multi_gemini() {
         tauri::async_runtime::block_on(async {
             let dir = tempfile::tempdir().unwrap();
             let vault_dir = tempfile::tempdir().unwrap();
             let vault = Vault::init(vault_dir.path()).unwrap();
+            vault.set_device("pc").unwrap();
+
+            // Missing app data dir (`None`): directly falls back to 0 ms heuristic without reading CWD.
+            let ohne_daten = decision_router_waehlen_aus(
+                None,
+                Some(&vault),
+                Some("dummy-key"),
+                Some("g1".into()),
+                "Sammellinse Brennpunkt Strahlengang",
+                Some("http://127.0.0.1:9"),
+            )
+            .await;
+            assert_eq!(ohne_daten.vorlage, "strahlengang");
+            assert_eq!(ohne_daten.ms, 0);
 
             // Default (no Gemini key): 0 ms heuristic fallback + telemetry line in app.log.
             let ent = decision_router_waehlen_aus(
-                dir.path(),
+                Some(dir.path()),
                 Some(&vault),
+                None,
                 None,
                 "Sammellinse Brennpunkt Strahlengang",
                 None,
@@ -1708,10 +1759,10 @@ mod tests {
             assert_eq!(ent.ms, 0);
 
             let logs = lern_core::applog::letzte(&vault, 5);
-            assert_eq!(logs.len(), 1);
+            assert_eq!(logs.len(), 2);
             assert!(
-                logs[0].contains("Decision-Router: vorlage=strahlengang")
-                    && logs[0].contains("ms=0 quelle=heuristik"),
+                logs[1].contains("Decision-Router: vorlage=strahlengang")
+                    && logs[1].contains("ms=0 quelle=heuristik"),
                 "{logs:?}"
             );
 
@@ -1720,9 +1771,10 @@ mod tests {
             alle.decision_router = Some(false);
             alle.speichere(dir.path()).unwrap();
             let aus = decision_router_waehlen_aus(
-                dir.path(),
+                Some(dir.path()),
                 Some(&vault),
                 Some("dummy-key"),
+                Some("g1".into()),
                 "Sammellinse Brennpunkt Strahlengang",
                 Some("http://127.0.0.1:9"),
             )
@@ -1733,6 +1785,38 @@ mod tests {
                 lern_core::decision_router::EntscheidungsQuelle::Heuristik
             );
             assert_eq!(aus.ms, 0);
+
+            // Multiple google-api connections: skips first without key, picks second with key.
+            alle.verbindungen.push(lern_core::verbindungen::Verbindung {
+                id: "g1".into(),
+                name: "Gemini 1".into(),
+                art: lern_core::verbindungen::ART_GOOGLE_API.into(),
+                modelle: lern_core::verbindungen::Modelle {
+                    normal: "gemini-4-argon".into(),
+                    schnell: "gemini-3.5-flash-lite".into(),
+                    rest: Default::default(),
+                },
+                schluessel: Some(lern_core::verbindungen::google_konto_fuer("g1")),
+                rest: Default::default(),
+            });
+            alle.verbindungen.push(lern_core::verbindungen::Verbindung {
+                id: "g2".into(),
+                name: "Gemini 2".into(),
+                art: lern_core::verbindungen::ART_GOOGLE_API.into(),
+                modelle: lern_core::verbindungen::Modelle {
+                    normal: "gemini-4-argon".into(),
+                    schnell: "gemini-3.5-flash-lite".into(),
+                    rest: Default::default(),
+                },
+                schluessel: Some(lern_core::verbindungen::google_konto_fuer("g2")),
+                rest: Default::default(),
+            });
+            let gefunden = finde_gemini_key(&alle, |v| {
+                let id = v.id.clone();
+                async move { (id == "g2").then(|| "key-fuer-g2".to_string()) }
+            })
+            .await;
+            assert_eq!(gefunden, Some(("g2".into(), "key-fuer-g2".into())));
         });
     }
 }

@@ -63,6 +63,13 @@ export interface LiveAbAntwort {
   kosten_usd: number;
 }
 
+export interface DecisionRouterEntscheidung {
+  vorlage: string;
+  konfidenz: number;
+  ms: number;
+  quelle: "decision" | "heuristik";
+}
+
 export interface PersoenlichAbEintrag {
   titel: string;
   text: string;
@@ -104,6 +111,19 @@ function schreibeLokal(daten: G2KalibrierDatei): void {
 
 export async function erzeugeLiveAbVarianten(anfrage: LiveAbAnfrage): Promise<LiveAbAntwort> {
   return invoke<LiveAbAntwort>("ab_varianten_erzeugen", { anfrage });
+}
+
+/** Runs the fail-safe Decision-Model Router before the Live-Assembler; never throws. */
+export async function waehleDecisionRouterVorlage(
+  anfrage: string,
+): Promise<DecisionRouterEntscheidung | null> {
+  if (!hatTauriBackend() || !anfrage.trim()) return null;
+  try {
+    const erg = await invoke<DecisionRouterEntscheidung>("decision_router_waehlen", { anfrage });
+    return erg && typeof erg.vorlage === "string" ? erg : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function ladeG2VorlageHtml(key: string): Promise<string | null> {

@@ -746,20 +746,37 @@ pub fn normalisiere_decision(roh: RohEntscheidung, schwelle: f64, ms: u64) -> Op
     })
 }
 
-/// Parses a structured JSON answer (`vorlage`/`decision`/`choice`/`id` + `konfidenz`/`confidence`/`score`)
-/// from either the Decisions API or the Flash-Lite fallback classifier.
+/// Parses a structured JSON answer from either Google's Decisions API
+/// (`{"answers":{"vorlage":{"choice":"<id>","confidence":0.94,"probabilities":{...}}}}`)
+/// or the Flash-Lite fallback classifier (`{"vorlage":"<id>","konfidenz":0.94}`).
 pub fn parse_roh_antwort(text: &str) -> Option<RohEntscheidung> {
     let bereinigt = entferne_codezaun(text);
     let wert: serde_json::Value = serde_json::from_str(bereinigt).ok()?;
-    let obj = wert.as_object()?;
-    let vorlage = ["vorlage", "decision", "choice", "selected_option", "id"]
+    if let Some(antwort) = wert
+        .get("answers")
+        .and_then(|a| a.get("vorlage"))
+        .and_then(serde_json::Value::as_object)
+    {
+        return parse_roh_objekt(antwort);
+    }
+    parse_roh_objekt(wert.as_object()?)
+}
+
+fn parse_roh_objekt(obj: &serde_json::Map<String, serde_json::Value>) -> Option<RohEntscheidung> {
+    let vorlage = ["choice", "vorlage", "decision", "selected_option", "id"]
         .iter()
         .find_map(|k| obj.get(*k).and_then(serde_json::Value::as_str))?
         .trim()
         .to_string();
-    let konfidenz = ["konfidenz", "confidence", "score", "probability"]
+    let konfidenz = ["confidence", "konfidenz", "score", "probability"]
         .iter()
-        .find_map(|k| obj.get(*k).and_then(serde_json::Value::as_f64))?;
+        .find_map(|k| obj.get(*k).and_then(serde_json::Value::as_f64))
+        .or_else(|| {
+            obj.get("probabilities")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|p| p.get(&vorlage))
+                .and_then(serde_json::Value::as_f64)
+        })?;
     if !konfidenz.is_finite() || !(0.0..=1.0).contains(&konfidenz) {
         return None;
     }
@@ -804,6 +821,23 @@ pub fn telemetrie_zeile(e: &Entscheidung) -> String {
         e.ms,
         e.quelle.as_str()
     )
+}
+
+/// Compact one-line recommendation for a live tutor turn; returns `None` for `neutral`
+/// or unknown catalog IDs so ambiguous queries never inject noise into the turn context.
+pub fn empfehlung_text(e: &Entscheidung) -> Option<String> {
+    if e.vorlage == NEUTRAL_ID {
+        return None;
+    }
+    let eintrag = finde_eintrag(&e.vorlage)?;
+    Some(format!(
+        "`{}` ({} — {}; Konfidenz {:.0} %, Quelle: {})",
+        eintrag.id,
+        eintrag.titel,
+        eintrag.wann,
+        e.konfidenz * 100.0,
+        e.quelle.as_str()
+    ))
 }
 
 /// Appends the routing decision telemetry line to `.lern/app.log`.
@@ -1148,9 +1182,43 @@ mod tests {
         assert_eq!(b.vorlage, "neutral");
         assert!((b.konfidenz - 0.82).abs() < 1e-9);
 
+        // Google Decisions API nested response shape (`answers.vorlage.{choice,confidence,probabilities}`).
+        let c = parse_roh_antwort(
+            r#"{"answers":{"vorlage":{"choice":"matrix-abbildung","confidence":0.95,"probabilities":{"matrix-abbildung":0.95,"neutral":0.05}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(c.vorlage, "matrix-abbildung");
+        assert!((c.konfidenz - 0.95).abs() < 1e-9);
+
+        let d = parse_roh_antwort(
+            r#"{"answers":{"vorlage":{"choice":"strahlengang","probabilities":{"strahlengang":0.88,"neutral":0.12}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(d.vorlage, "strahlengang");
+        assert!((d.konfidenz - 0.88).abs() < 1e-9);
+
         assert!(parse_roh_antwort("kein json").is_none());
         assert!(parse_roh_antwort(r#"{"vorlage":"strahlengang"}"#).is_none());
         assert!(parse_roh_antwort(r#"{"vorlage":"strahlengang","konfidenz":-0.1}"#).is_none());
+        assert!(
+            parse_roh_antwort(r#"{"answers":{"vorlage":{"choice":"strahlengang"}}}"#).is_none()
+        );
+
+        let hinweis = empfehlung_text(&Entscheidung {
+            vorlage: "matrix-abbildung".into(),
+            konfidenz: 0.94,
+            ms: 120,
+            quelle: EntscheidungsQuelle::Decision,
+        })
+        .unwrap();
+        assert!(hinweis.contains("`matrix-abbildung`") && hinweis.contains("94 %"));
+        assert!(empfehlung_text(&Entscheidung {
+            vorlage: NEUTRAL_ID.into(),
+            konfidenz: 0.6,
+            ms: 0,
+            quelle: EntscheidungsQuelle::Heuristik,
+        })
+        .is_none());
     }
 
     #[test]

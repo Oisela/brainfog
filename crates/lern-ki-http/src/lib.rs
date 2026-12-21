@@ -59,6 +59,7 @@ pub use chatgpt_anmeldung::{
 pub use decision_router::{
     fuehre_benchmark_aus, BenchmarkVergleich, DecisionEndpunkt, DecisionRouter,
     DecisionRouterKonfig, DecisionTransport, DecisionTransportFehler, GeminiDecisionTransport,
+    TransportAntwort, AUSGABEN_ZWECK,
 };
 pub use einordnen::{einordnen_anfrage, einordnen_vorschlagen, Eingeordnet, EINORDNEN_MAX_TOKENS};
 pub use elevenlabs::{
