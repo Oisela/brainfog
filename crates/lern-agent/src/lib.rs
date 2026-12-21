@@ -186,6 +186,7 @@ static LAUFEND: Mutex<BTreeSet<Id>> = Mutex::new(BTreeSet::new());
 pub struct Sperre {
     sitzung: Id,
     datei: Option<std::fs::File>,
+    #[cfg(unix)]
     pfad: Option<std::path::PathBuf>,
 }
 
@@ -199,11 +200,6 @@ impl Drop for Sperre {
         }
         if let Some(d) = self.datei.take() {
             let _ = d.unlock();
-            drop(d);
-        }
-        #[cfg(not(unix))]
-        if let Some(pfad) = self.pfad.take() {
-            let _ = std::fs::remove_file(&pfad);
         }
         LAUFEND
             .lock()
@@ -221,6 +217,7 @@ pub fn belege(sitzung: Id) -> Result<Sperre> {
     Ok(Sperre {
         sitzung,
         datei: None,
+        #[cfg(unix)]
         pfad: None,
     })
 }
@@ -241,6 +238,7 @@ pub fn belege_im_vault(vault: &Vault, sitzung: Id) -> Result<Sperre> {
             })
         })?;
     }
+    #[cfg_attr(not(unix), allow(clippy::never_loop))]
     loop {
         let datei = std::fs::OpenOptions::new()
             .create(true)
@@ -283,9 +281,9 @@ pub fn belege_im_vault(vault: &Vault, sitzung: Id) -> Result<Sperre> {
                             }));
                         }
                     }
+                    sperre.pfad = Some(pfad);
                 }
                 sperre.datei = Some(datei);
-                sperre.pfad = Some(pfad);
                 return Ok(sperre);
             }
             Err(std::fs::TryLockError::WouldBlock) => return Err(AgentFehler::LaeuftSchon),
@@ -1231,10 +1229,12 @@ mod tests {
         // A refused second holder must not remove the active lock file.
         assert!(pfad.exists());
         drop(s);
+        #[cfg(unix)]
         assert!(!pfad.exists());
         let s2 = belege_im_vault(&v, id).unwrap();
         assert!(pfad.exists());
         drop(s2);
+        #[cfg(unix)]
         assert!(!pfad.exists());
     }
 
@@ -1262,6 +1262,7 @@ mod tests {
         let s = belege_im_vault(&v, id).unwrap();
         assert!(pfad.exists());
         drop(s);
+        #[cfg(unix)]
         assert!(!pfad.exists());
     }
 
