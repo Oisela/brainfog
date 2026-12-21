@@ -521,8 +521,7 @@ fn text<'a>(e: &'a Event, key: &str) -> Option<&'a str> {
 
 /// The calendar day in the event's own offset, like the days of FSRS and of the learning time.
 fn tag(e: &Event) -> Option<NaiveDate> {
-    let t = DateTime::parse_from_rfc3339(text(e, "t")?).ok()?;
-    Some(t.date_naive())
+    zeit_von(e).map(|t| t.date_naive())
 }
 
 pub(crate) fn wert_note(note: Note) -> f64 {
@@ -927,11 +926,8 @@ impl<'a> Zuordnung<'a> {
                 else {
                     continue;
                 };
-                let tag = text(n, "t")
-                    .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-                    .map(|t| t.date_naive());
                 let teil = p.teilaufgaben.iter().find(|t| t.nr == nr);
-                let (Some(teil), Some(tag)) = (teil, tag) else {
+                let (Some(teil), Some(tag)) = (teil, tag(n)) else {
                     continue;
                 };
                 let ziele = ziele_von(teil);
@@ -981,7 +977,7 @@ impl<'a> Zuordnung<'a> {
                 continue;
             };
             let genannt = e.get("knoten").and_then(Value::as_array);
-            let zeit = text(e, "t").and_then(|t| DateTime::parse_from_rfc3339(t).ok());
+            let zeit = zeit_von(e);
             let (Some(zeit), Some(genannt)) = (zeit, genannt) else {
                 continue;
             };
@@ -1056,7 +1052,7 @@ impl<'a> Zuordnung<'a> {
                 .iter()
                 .filter(|e| text(e, "art") == Some("tutor_extern"))
             {
-                let eintrag = text(e, "t").and_then(|t| DateTime::parse_from_rfc3339(t).ok());
+                let eintrag = zeit_von(e);
                 let schon_gemeldet = |k: Id| {
                     eintrag.is_some_and(|t| {
                         gemeldet.iter().any(|(g, z)| {
@@ -1954,10 +1950,7 @@ impl<'a> WbKontext<'a> {
 
     /// Fixed topic ID for a plan after any `wb_thema` override.
     pub(super) fn plan_thema(&self, plan: &str) -> Option<Id> {
-        if let Some((_, t)) = self.thema_override.get(plan) {
-            return *t;
-        }
-        self.plaene.get(plan).and_then(|p| p.thema)
+        self.thema_fuer_plan(Some(plan), None)
     }
 
     /// Fixed topic ID for an event (or `wb_block` on an active plan); a `wb_thema` override on
@@ -1997,6 +1990,15 @@ impl<'a> WbKontext<'a> {
         self.plaene.get(plan).is_none_or(|p| p.selbst)
     }
 
+    fn ansatz_hatte_hilfe(&self, e: &Event) -> bool {
+        text(e, "plan")
+            .zip(e.get("schritt").and_then(Value::as_u64))
+            .is_some_and(|(p, s)| {
+                self.ansatz_mit_hilfe
+                    .contains(&(p, s, e.get("teil").and_then(Value::as_u64)))
+            })
+    }
+
     pub(crate) fn teilaufgabe_wert(
         &self,
         e: &Event,
@@ -2004,14 +2006,8 @@ impl<'a> WbKontext<'a> {
     ) -> Option<(bool, f64)> {
         let hilfe = e.get("hilfe").and_then(Value::as_u64)?;
         let theorie = e.get("theorie").and_then(Value::as_bool).unwrap_or(false);
-        let plan = text(e, "plan");
-        let schritt = e.get("schritt").and_then(Value::as_u64);
-        let teil = e.get("teil").and_then(Value::as_u64);
-        let selbst = plan.is_none_or(|p| self.selbst_am(p, t));
-        let ansatz_hilfe = plan
-            .zip(schritt)
-            .is_some_and(|(p, s)| self.ansatz_mit_hilfe.contains(&(p, s, teil)));
-        let allein = hilfe == 0 && !theorie && selbst && !ansatz_hilfe;
+        let selbst = text(e, "plan").is_none_or(|p| self.selbst_am(p, t));
+        let allein = hilfe == 0 && !theorie && selbst && !self.ansatz_hatte_hilfe(e);
         let wert = if allein {
             WERT_GUT
         } else if !selbst {
@@ -2449,11 +2445,7 @@ pub(crate) fn versuche(sitzungen: &[Event]) -> BTreeMap<Id, Vec<Versuch>> {
         let schlechteste = [Note::Nochmal, Note::Schwer, Note::Gut]
             .into_iter()
             .find(|n| noten.contains(n));
-        let tag = ereignisse
-            .iter()
-            .rev()
-            .filter_map(|e| DateTime::parse_from_rfc3339(text(e, "t")?).ok())
-            .next();
+        let tag = ereignisse.iter().rev().find_map(zeit_von);
         if let (Some(note), Some(t)) = (schlechteste, tag) {
             out.entry(lektion).or_default().push(Versuch {
                 tag: t.date_naive(),
@@ -2520,17 +2512,8 @@ fn wb_wiederholungen(events: &[Event]) -> Vec<Wiederholung> {
                     continue;
                 };
                 let theorie = e.get("theorie").and_then(Value::as_bool) == Some(true);
-                let ansatz_hilfe = text(e, "plan")
-                    .zip(e.get("schritt").and_then(Value::as_u64))
-                    .is_some_and(|(p, s)| {
-                        ctx.ansatz_mit_hilfe.contains(&(
-                            p,
-                            s,
-                            e.get("teil").and_then(Value::as_u64),
-                        ))
-                    });
                 let note = match hilfe {
-                    0 if !theorie && !ansatz_hilfe => GOOD,
+                    0 if !theorie && !ctx.ansatz_hatte_hilfe(e) => GOOD,
                     0 | 1 => HARD,
                     _ => AGAIN,
                 };

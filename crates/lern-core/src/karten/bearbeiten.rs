@@ -349,13 +349,8 @@ fn import_markieren(o: &Objekt, neu: String) -> Result<String> {
     )
 }
 
-/// The file with what the fields say, without writing it; checks everything [`speichern`] checks.
-fn neue_fassung(
-    vault: &Vault,
-    karte: &str,
-    stand: &str,
-    felder: &BTreeMap<String, String>,
-) -> Result<(Objekt, String, String)> {
+/// Opens a card/node for editing and checks lock state and optimistic `stand`.
+fn oeffne(vault: &Vault, karte: &str, stand: &str) -> Result<(Objekt, String)> {
     let e = entwurf(vault, karte)?;
     if let Some(grund) = e.gesperrt {
         return Err(abgelehnt(grund));
@@ -369,35 +364,27 @@ fn neue_fassung(
         ));
     }
     let alt = std::fs::read_to_string(&o.path).map_err(crate::error::io(&o.path))?;
-    let neu = if ist_knoten(&o.doc) {
-        neuer_knoten(&o, &alt, felder)?
+    Ok((o, alt))
+}
+
+fn aendere_felder(o: &Objekt, alt: &str, felder: &BTreeMap<String, String>) -> Result<String> {
+    if ist_knoten(&o.doc) {
+        neuer_knoten(o, alt, felder)
     } else {
-        neue_datei(&o, &alt, felder)?
-    };
-    Ok((o, alt, neu))
+        neue_datei(o, alt, felder)
+    }
 }
 
-/// Whether [`speichern`] would take these fields now. Writes nothing.
-pub fn pruefen(
+fn speichern_mit(
     vault: &Vault,
     karte: &str,
     stand: &str,
-    felder: &BTreeMap<String, String>,
-) -> Result<()> {
-    neue_fassung(vault, karte, stand, felder).map(|_| ())
-}
-
-/// Saves what the fields say. Fields left out stay as they are. `stand` is what the app showed:
-/// the file may have changed meanwhile (a sync, the bridge), and then nothing is overwritten.
-pub fn speichern(
-    vault: &Vault,
-    karte: &str,
-    stand: &str,
-    felder: &BTreeMap<String, String>,
     heute: NaiveDate,
+    bauen: impl FnOnce(&Objekt, &str) -> Result<String>,
 ) -> Result<KarteGespeichert> {
     let sperre = bruecke::sperre_nehmen(vault)?;
-    let (o, alt, neu) = neue_fassung(vault, karte, stand, felder)?;
+    let (o, alt) = oeffne(vault, karte, stand)?;
+    let neu = bauen(&o, &alt)?;
     let neu = if neu == alt {
         neu
     } else {
@@ -413,6 +400,31 @@ pub fn speichern(
             .map(|e| e.karte)
             .find(|k| k.id == karte),
         stand: bruecke::stand(neu.as_bytes()),
+    })
+}
+
+/// Whether [`speichern`] would take these fields now. Writes nothing.
+pub fn pruefen(
+    vault: &Vault,
+    karte: &str,
+    stand: &str,
+    felder: &BTreeMap<String, String>,
+) -> Result<()> {
+    let (o, alt) = oeffne(vault, karte, stand)?;
+    aendere_felder(&o, &alt, felder).map(|_| ())
+}
+
+/// Saves what the fields say. Fields left out stay as they are. `stand` is what the app showed:
+/// the file may have changed meanwhile (a sync, the bridge), and then nothing is overwritten.
+pub fn speichern(
+    vault: &Vault,
+    karte: &str,
+    stand: &str,
+    felder: &BTreeMap<String, String>,
+    heute: NaiveDate,
+) -> Result<KarteGespeichert> {
+    speichern_mit(vault, karte, stand, heute, |o, alt| {
+        aendere_felder(o, alt, felder)
     })
 }
 
@@ -433,51 +445,23 @@ pub fn bild_verdeckung_speichern(
             )));
         }
     }
-    let sperre = bruecke::sperre_nehmen(vault)?;
-    let e = entwurf(vault, karte)?;
-    if let Some(grund) = e.gesperrt {
-        return Err(abgelehnt(grund));
-    }
-    let Some(o) = objekt_von(vault, karte)? else {
-        return Err(abgelehnt(GESPERRT_PAAR));
-    };
-    if e.stand != stand {
-        return Err(abgelehnt(
-            "Die Karte hat sich inzwischen geändert. Öffne sie noch einmal.",
-        ));
-    }
-    let alt = std::fs::read_to_string(&o.path).map_err(crate::error::io(&o.path))?;
-    let aenderung = match verdeckung {
-        Some(v) => {
-            let wert = serde_yaml::to_value(v).map_err(|e| abgelehnt(e.to_string()))?;
-            let block = serde_yaml::to_string(v).map_err(|e| abgelehnt(e.to_string()))?;
-            let mut eingerueckt = String::new();
-            for z in block.lines() {
-                eingerueckt.push('\n');
-                eingerueckt.push_str("  ");
-                eingerueckt.push_str(z);
+    speichern_mit(vault, karte, stand, heute, |o, alt| {
+        let aenderung = match verdeckung {
+            Some(v) => {
+                let wert = serde_yaml::to_value(v).map_err(|e| abgelehnt(e.to_string()))?;
+                let block = serde_yaml::to_string(v).map_err(|e| abgelehnt(e.to_string()))?;
+                let mut eingerueckt = String::new();
+                for z in block.lines() {
+                    eingerueckt.push('\n');
+                    eingerueckt.push_str("  ");
+                    eingerueckt.push_str(z);
+                }
+                ("bild_verdeckung", Some((eingerueckt, wert)))
             }
-            ("bild_verdeckung", Some((eingerueckt, wert)))
-        }
-        None => ("bild_verdeckung", None),
-    };
-    // Imported card files are editable and get `bearbeitet: true`; imported nodes were blocked above.
-    let neu = aendere_text(&o.path, &alt, &[aenderung], false, true)?;
-    let neu = if neu == alt {
-        neu
-    } else {
-        let neu = import_markieren(&o, neu)?;
-        write_atomic(&o.path, neu.as_bytes())?;
-        neu
-    };
-    drop(sperre);
-    let (eintraege, _) = alle_eintraege(vault, heute)?;
-    Ok(KarteGespeichert {
-        karte: eintraege
-            .into_iter()
-            .map(|e| e.karte)
-            .find(|k| k.id == karte),
-        stand: bruecke::stand(neu.as_bytes()),
+            None => ("bild_verdeckung", None),
+        };
+        // Imported card files are editable and get `bearbeitet: true`; imported nodes were blocked above.
+        aendere_text(&o.path, alt, &[aenderung], false, true)
     })
 }
 

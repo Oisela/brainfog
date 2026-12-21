@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::atomic::{read_json_object, write_json};
-use crate::aussen::{entferne, frisch, lies_json, pfad, schreib_json};
+use crate::aussen::{entferne, frisch, lies_json, pfad};
 use crate::error::{Error, Result};
 use crate::objekte::{self, Typ};
 use crate::Vault;
@@ -338,7 +338,7 @@ pub fn quelle_entfernen(vault: &Vault, adresse: &str) -> Result<()> {
     })?;
     let mut z = zwischenstand(vault);
     if z.quellen.remove(adresse).is_some() {
-        schreib_json(&stand_pfad(vault), &z)?;
+        write_json(&stand_pfad(vault), &z)?;
     }
     Ok(())
 }
@@ -400,7 +400,7 @@ pub fn merken(
         s.eintraege = eintraege;
         s.abgerufen = s.versuch.clone();
     }
-    schreib_json(&stand_pfad(vault), &z)
+    write_json(&stand_pfad(vault), &z)
 }
 
 /// Titles of nodes and topics. A vault that cannot be walked only means no reason on the line.

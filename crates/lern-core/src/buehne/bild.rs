@@ -23,6 +23,7 @@ const ART: &str = "bild";
 const ORDNER: &str = "buehne-bild";
 /// A picture nobody took (the tool gave up waiting) goes with a later request.
 const LIEGEN: Duration = Duration::from_secs(60);
+#[cfg(test)]
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 fn datei(vault: &Vault, anfrage: &str) -> Result<PathBuf> {
@@ -100,11 +101,12 @@ pub fn anfragen_nach(vault: &Vault, nach: Option<&str>) -> Result<Vec<Anfrage>> 
 /// Width and height of a PNG within [`KANTE`] and [`MAX_BYTES`]; anything else is refused.
 pub fn pruefe_png(png: &[u8]) -> Result<(u32, u32)> {
     let falsch = || abgelehnt("Das Bild ist kein PNG bis 1568 px und 8 MiB.");
-    if png.len() > MAX_BYTES || png.len() < 24 || !png.starts_with(PNG) || &png[12..16] != b"IHDR" {
+    if png.len() > MAX_BYTES {
         return Err(falsch());
     }
-    let zahl = |i: usize| u32::from_be_bytes([png[i], png[i + 1], png[i + 2], png[i + 3]]);
-    let (b, h) = (zahl(16), zahl(20));
+    let Some((b, h)) = crate::bruecke::png_groesse(png) else {
+        return Err(falsch());
+    };
     if b == 0 || h == 0 || b.max(h) > KANTE {
         return Err(falsch());
     }

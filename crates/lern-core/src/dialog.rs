@@ -419,7 +419,7 @@ fn finde_math_ende(chars: &[(usize, char)], from: usize, delim: usize) -> Option
     None
 }
 
-fn saetze_spannen(absatz: &str) -> Vec<(usize, usize)> {
+pub(crate) fn saetze_spannen(absatz: &str) -> Vec<(usize, usize)> {
     const ABKUERZUNGEN: &[&str] = &[
         "z", "b", "d", "h", "u", "nr", "gl", "abb", "vgl", "ca", "bzw", "evtl", "usw", "bspw",
         "zzgl", "inkl",

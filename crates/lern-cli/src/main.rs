@@ -598,9 +598,10 @@ fn run(cli: Cli) -> lern_core::Result<ExitCode> {
         }
         Command::Live { letzte, log } => live_auswertung(letzte, log),
         Command::TutorZeiten { letzte, vault } => {
-            let z = lern_core::gefuehrt::zeiten::auswerten(&Vault::open(&vault)?, letzte)?;
+            let v = Vault::open(&vault)?;
+            let z = lern_core::gefuehrt::zeiten::auswerten(&v, letzte)?;
             print!("{}", lern_core::gefuehrt::zeiten::tabelle(&z));
-            let nein = lern_core::gefuehrt::zeiten::ablehnungen(&Vault::open(&vault)?, 500)?;
+            let nein = lern_core::gefuehrt::zeiten::ablehnungen(&v, 500)?;
             print!("{}", lern_core::gefuehrt::zeiten::ablehnungen_text(&nein));
             Ok(())
         }
@@ -1020,68 +1021,29 @@ fn pruefe(pfad: &Path) -> lern_core::Result<ExitCode> {
         .filter_map(|p| p.canonicalize().ok())
         .collect();
     if let Some(v) = vault.as_ref().filter(|_| ordner) {
-        let (dateien, befunde) = karten::pruefe(v)?;
         let basis = pfad.canonicalize().map_err(io)?;
         // Shown below the path as typed, like the nodes above.
         let anzeige = |d: &Path| d.strip_prefix(&basis).ok().map(|r| pfad.join(r));
-        let zahl = dateien.iter().filter_map(|d| anzeige(d)).count();
-        for (datei, b) in &befunde {
-            if let Some(datei) = anzeige(datei) {
-                melde(&datei, b, &mut fehler, &mut warnungen);
+        type VaultPruefer = fn(&Vault) -> lern_core::Result<(Vec<PathBuf>, Vec<(PathBuf, Befund)>)>;
+        let pruefer: [(VaultPruefer, &str); 6] = [
+            (karten::pruefe, "Kartendatei(en)"),
+            (tafeln::pruefe, "Datei(en) von Tafeln und Vorlagen"),
+            (bretter::pruefe, "Brett(er)"),
+            (lern_core::loesungsblatt::pruefe, "Lösungsblatt/-blätter"),
+            (lern_core::plan::pruefe, "Plan/Pläne"),
+            (lern_core::vorlesung::pruefe, "Vorlesung(en)"),
+        ];
+        for (f, name) in pruefer {
+            let (dateien, befunde) = f(v)?;
+            for (datei, b) in &befunde {
+                if let Some(datei) = anzeige(datei) {
+                    melde(&datei, b, &mut fehler, &mut warnungen);
+                }
             }
-        }
-        if zahl > 0 {
-            println!("{zahl} Kartendatei(en) geprüft.");
-        }
-        let (dateien, befunde) = tafeln::pruefe(v)?;
-        for (datei, b) in &befunde {
-            if let Some(datei) = anzeige(datei) {
-                melde(&datei, b, &mut fehler, &mut warnungen);
+            let zahl = dateien.iter().filter_map(|d| anzeige(d)).count();
+            if zahl > 0 {
+                println!("{zahl} {name} geprüft.");
             }
-        }
-        let zahl = dateien.iter().filter_map(|d| anzeige(d)).count();
-        if zahl > 0 {
-            println!("{zahl} Datei(en) von Tafeln und Vorlagen geprüft.");
-        }
-        let (dateien, befunde) = bretter::pruefe(v)?;
-        for (datei, b) in &befunde {
-            if let Some(datei) = anzeige(datei) {
-                melde(&datei, b, &mut fehler, &mut warnungen);
-            }
-        }
-        let zahl = dateien.iter().filter_map(|d| anzeige(d)).count();
-        if zahl > 0 {
-            println!("{zahl} Brett(er) geprüft.");
-        }
-        let (dateien, befunde) = lern_core::loesungsblatt::pruefe(v)?;
-        for (datei, b) in &befunde {
-            if let Some(datei) = anzeige(datei) {
-                melde(&datei, b, &mut fehler, &mut warnungen);
-            }
-        }
-        let zahl = dateien.iter().filter_map(|d| anzeige(d)).count();
-        if zahl > 0 {
-            println!("{zahl} Lösungsblatt/-blätter geprüft.");
-        }
-        let (dateien, befunde) = lern_core::plan::pruefe(v)?;
-        for (datei, b) in &befunde {
-            if let Some(datei) = anzeige(datei) {
-                melde(&datei, b, &mut fehler, &mut warnungen);
-            }
-        }
-        let zahl = dateien.iter().filter_map(|d| anzeige(d)).count();
-        if zahl > 0 {
-            println!("{zahl} Plan/Pläne geprüft.");
-        }
-        let (dateien, befunde) = lern_core::vorlesung::pruefe(v)?;
-        for (datei, b) in &befunde {
-            if let Some(datei) = anzeige(datei) {
-                melde(&datei, b, &mut fehler, &mut warnungen);
-            }
-        }
-        let zahl = dateien.iter().filter_map(|d| anzeige(d)).count();
-        if zahl > 0 {
-            println!("{zahl} Vorlesung(en) geprüft.");
         }
         for (datei, b) in &lern_core::fachformat::pruefe(v)? {
             if let Some(datei) = anzeige(datei) {
