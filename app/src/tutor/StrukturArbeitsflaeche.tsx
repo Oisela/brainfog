@@ -2512,7 +2512,7 @@ export function StrukturArbeitsflaeche({
               <button
                 type="button"
                 className="sf-btn sf-ruecksprung"
-                title="Zurück an deine pausierte Stelle — dein Fortschritt und der Tutor-Verlauf bleiben erhalten"
+                title={`Zurück: ${stand.pausiert.titel} — dein Fortschritt und der Tutor-Verlauf bleiben erhalten`}
                 onClick={() => strukturBus.zurueckZumPausierten()}
               >
                 ↩ Zurück: {stand.pausiert.titel}

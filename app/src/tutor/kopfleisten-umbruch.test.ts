@@ -38,6 +38,37 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     expect(rechts.maxWidth).toBe("100%");
   });
 
+  it("lets the lesson and exercise header wrap cleanly at narrow width (#2423)", () => {
+    const css = lies("./struktur-flaeche.css");
+    const html =
+      `<header class="sf-kopf"><div class="sf-kopf-links"><span class="sf-kopf-titel">Lektion · Lang</span>` +
+      `<nav class="sf-spalten-leiste"><button class="sf-tab">1</button><button class="sf-tab">2</button></nav></div>` +
+      `<div class="sf-kopf-rechts"><button class="sf-btn">◎ Zeigen</button><button class="sf-btn">Skript S. 1</button>` +
+      `<button class="sf-btn">Übersichts-Whiteboard</button><button class="sf-icon-btn">×</button></div></header>`;
+    const kopf = stil(css, html, ".sf-kopf");
+    const links = stil(css, html, ".sf-kopf-links");
+    const rechts = stil(css, html, ".sf-kopf-rechts");
+    expect(kopf.flexWrap).toBe("wrap");
+    expect(links.minWidth).toBe("0");
+    expect(links.flexBasis).toBe("12rem");
+    expect(links.maxWidth).toBe("100%");
+    expect(rechts.flexWrap).toBe("wrap");
+    expect(rechts.flexShrink).toBe("1");
+    expect(rechts.minWidth).toBe("0");
+    expect(rechts.maxWidth).toBe("100%");
+  });
+
+  it("clamps and truncates the paused-spot return anchor button (#2424)", () => {
+    const css = lies("./struktur-flaeche.css");
+    const html = `<header class="sf-kopf"><div class="sf-kopf-rechts"><button class="sf-btn sf-ruecksprung">↩ Zurück: Sehr langer Übungstitel</button></div></header>`;
+    const btn = stil(css, html, ".sf-btn.sf-ruecksprung");
+    expect(btn.display).toBe("inline-block");
+    expect(btn.maxWidth).toBe("min(224px, 100%)");
+    expect(btn.overflow).toBe("hidden");
+    expect(btn.textOverflow).toBe("ellipsis");
+    expect(btn.whiteSpace).toBe("nowrap");
+  });
+
   it("wraps the kind buttons inside form.vneu without changing .auswahl elsewhere (0.8.51, AT2509)", () => {
     const css = `${lies("../design/base.css")}\n${lies("../ansichten/einstellungen.css")}`;
     const html =

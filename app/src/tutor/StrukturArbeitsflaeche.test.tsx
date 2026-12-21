@@ -1471,7 +1471,9 @@ describe("StrukturArbeitsflaeche — Übung mit 2 Spalten (Theorie + Lösungsbla
 
     expect(host.textContent).not.toContain("Lektions-Schritte werden aus dem Vault geladen");
     expect(host.textContent).toContain("Coulomb-Gesetz");
-    expect(host.textContent).toContain("Zurück:");
+    const ruecksprung = host.querySelector<HTMLButtonElement>(".sf-btn.sf-ruecksprung");
+    expect(ruecksprung?.textContent).toContain("Zurück:");
+    expect(ruecksprung?.getAttribute("title")).toContain(strukturBus.stand().pausiert!.titel);
 
     // Lektion erstellen öffnet den echten Lektions-Start-Flow
     const erstellenBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
