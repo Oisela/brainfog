@@ -278,5 +278,74 @@ describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
     expect(css).toMatch(/\.explorer-md:has\(>\s*\.explorer-md-coach\)\s*>\s*:not\(\.explorer-md-coach\)\s*\{[^}]*margin-inline:\s*auto/);
     expect(css).toMatch(/\.explorer-md\[data-a4\]\s+\.explorer-md-editor[\s\S]*?width:\s*min\(calc\(720px \* var\(--md-zoom,\s*1\)\),\s*100%\)/);
   });
+
+  it("builds link targets with unique stems and full relative paths for duplicate stems", async () => {
+    const { dateiVerweisZiele } = await import("./MdDatei");
+    const ziele = dateiVerweisZiele([
+      datei("Optik/Wellen.md"),
+      datei("Mechanik/wellen.md"),
+      datei("Quanten/Spin.md"),
+    ]);
+    expect(ziele.map((z) => [z.titel, z.link])).toEqual([
+      ["Wellen", "Optik/Wellen"],
+      ["wellen", "Mechanik/wellen"],
+      ["Spin", "Spin"],
+    ]);
+  });
+
+  it("bildLaderFuerVault rejects non-anhang paths and missing/absent files, and resolves case-insensitively", async () => {
+    const { bildLaderFuerVault } = await import("./MdDatei");
+    const daten = new Uint8Array([1, 2]).buffer;
+    const lesen = vi.fn(async () => daten);
+    const lader = bildLaderFuerVault({ lesen }, "v1", [
+      { ...datei("anhang/Skizze.PNG"), kennung: "K-BILD", da: true },
+      { ...datei("anhang/weg.png"), kennung: "K-WEG", da: false },
+    ]);
+
+    await expect(lader("../geheim.png")).rejects.toThrow("Kein Anhang-Bild");
+    await expect(lader("anhang/weg.png")).rejects.toThrow("Bild nicht im Vault");
+    await expect(lader("anhang/skizze.png")).resolves.toBe(daten);
+    expect(lesen).toHaveBeenCalledWith("v1", "K-BILD");
+  });
+
+  it("shows conflict UI on external change and lets the user keep own text or load the external version", async () => {
+    const { MdDatei } = await import("./MdDatei");
+    let platte = "Anfang.";
+    const schreibt = vi.fn(async (_v: string, _d: string, vorher: string, neu: string) => {
+      if (vorher !== platte) throw new Error("Geändert");
+      platte = neu;
+    });
+    const a = api();
+    a.textLesen = vi.fn(async () => platte);
+    a.textSchreiben = schreibt;
+
+    await act(async () => {
+      root.render(<MdDatei api={a} vault="a" datei={datei("T3/Essay.md")} onLink={async () => true} />);
+    });
+    for (let i = 0; i < 100 && !wurzel.querySelector(".cm-editor"); i++) await warte(20);
+
+    // Simulate external edit while user edits in app, then trigger save via Überdenken.
+    platte = "Extern geändert.";
+    const view = EditorView.findFromDOM(wurzel.querySelector(".cm-editor") as HTMLElement)!;
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "Eigene Fassung." } }));
+    await klick(knopf("Überdenken"));
+
+    expect(per("md-konflikt")).not.toBeNull();
+    // Choosing "Meine Fassung behalten" retries write with the external text as expected base.
+    await klick(knopf("Meine Fassung behalten"));
+    for (let i = 0; i < 20 && per("md-konflikt"); i++) await warte(10);
+    expect(per("md-konflikt")).toBeNull();
+    expect(platte).toBe("Eigene Fassung.");
+
+    // Trigger another external conflict and choose "Andere Fassung laden".
+    platte = "Von außen 2.";
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "Lokal 2." } }));
+    await klick(knopf("Überdenken"));
+    expect(per("md-konflikt")).not.toBeNull();
+    await klick(knopf("Andere Fassung laden"));
+    expect(per("md-konflikt")).toBeNull();
+    expect(view.state.doc.toString()).toBe("Von außen 2.");
+  });
 });
+
 

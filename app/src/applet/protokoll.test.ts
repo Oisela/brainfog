@@ -168,4 +168,56 @@ describe("Erklärkachel (0.8.9, H2)", () => {
     expect(p({ typ: "ereignis", name: "x".repeat(2001) })).toBeNull();
     expect(p({ typ: "ereignis", name: "gross", daten: { blob: "a".repeat(70_000) } })).toBeNull();
   });
+
+  it("validates taste, hoehe, probe.teile, probe_ende.bereiche and non-serializable ereignis", () => {
+    expect(p({ typ: "taste", taste: "Escape", extra: 1 })).toEqual({ typ: "taste", taste: "Escape" });
+    expect(p({ typ: "taste", taste: "Alt+T" })).toEqual({ typ: "taste", taste: "Alt+T" });
+    expect(p({ typ: "taste", taste: "Enter" })).toBeNull();
+    expect(p({ typ: "taste", taste: 27 })).toBeNull();
+
+    expect(p({ typ: "hoehe", hoehe: 420 })).toEqual({ typ: "hoehe", hoehe: 420 });
+    expect(p({ typ: "hoehe", hoehe: 10_000 })).toEqual({ typ: "hoehe", hoehe: 10_000 });
+    for (const bad of [0, -1, 10_001, NaN, Infinity, "420"]) {
+      expect(p({ typ: "hoehe", hoehe: bad })).toBeNull();
+    }
+
+    expect(p({ typ: "probe", nr: 1, schritt: 0, befunde: [], teile: ["teil-1"] })).toEqual({
+      typ: "probe",
+      nr: 1,
+      schritt: 0,
+      befunde: [],
+      teile: ["teil-1"],
+    });
+    expect(p({ typ: "probe", nr: 1, schritt: 0, befunde: [], teile: ["BAD_NAME"] })).toBeNull();
+    expect(p({ typ: "probe", nr: 1, schritt: 0, befunde: [], teile: Array(201).fill("a") })).toBeNull();
+
+    expect(
+      p({
+        typ: "probe_ende",
+        nr: 2,
+        schritte: 1,
+        teile: [],
+        regler: ["r1"],
+        bereiche: [{ name: "r1", von: 0, bis: 10, extra: "drop" }],
+      }),
+    ).toEqual({
+      typ: "probe_ende",
+      nr: 2,
+      schritte: 1,
+      teile: [],
+      regler: ["r1"],
+      bereiche: [{ name: "r1", von: 0, bis: 10 }],
+    });
+    expect(p({ typ: "probe_ende", nr: 2, schritte: 1, teile: [], regler: [], bereiche: [{ name: "r1", von: 5, bis: 5 }] })).toBeNull();
+    expect(p({ typ: "probe_ende", nr: 2, schritte: 1, teile: [], regler: [], bereiche: [{ name: "r1", von: 0, bis: Infinity }] })).toBeNull();
+    expect(p({ typ: "probe_ende", nr: 2, schritte: 1, teile: [], regler: [], bereiche: [{ name: "__proto__", von: 0, bis: 1 }] })).toBeNull();
+
+    const zyklisch: Record<string, unknown> = {};
+    zyklisch.self = zyklisch;
+    expect(p({ typ: "ereignis", name: "kreis", daten: zyklisch })).toBeNull();
+    expect(p({ typ: "ereignis", name: "fn", daten: () => {} })).toBeNull();
+    expect(parseAppletNachricht({ ...bereit, key: "k".repeat(2001) })).toBeNull();
+    expect(parseAppletNachricht({ ...bereit, parameter: Array(201).fill("p") })).toBeNull();
+  });
 });
+

@@ -3,12 +3,32 @@ import { loescheLektionKontext, setzeKontext } from "../feedback/kontext";
 import { Bruecke } from "../applet/bruecke";
 import { testFeder } from "../applet/test-applet";
 import { anmelden } from "./live";
-import { appZustand, meldeBuehne, meldeGeteilt, meldePdf, meldeSpieler, meldeStartseite } from "./zustand";
+import {
+  appZustand,
+  gezeigtesBrett,
+  meldeBrett,
+  meldeBuehne,
+  meldeGeteilt,
+  meldeKisten,
+  meldePdf,
+  meldeSeite,
+  meldeSpieler,
+  meldeStartseite,
+  meldeWartet,
+} from "./zustand";
 
 describe("appZustand", () => {
   afterEach(() => {
     meldeBuehne(null);
     meldeBuehne(null, true);
+    meldeSeite(null);
+    meldeBrett("B-FENSTER", null);
+    meldeBrett("B-LINKS", null);
+    meldeBrett("B-SEITE", null);
+    meldeKisten("B-FENSTER", null);
+    meldeKisten("B-SEITE", null);
+    meldeWartet(null);
+    meldeWartet(null, true);
     meldePdf(null);
     meldePdf(null, true);
     meldePdf(null, "links");
@@ -104,6 +124,41 @@ describe("appZustand", () => {
     });
     meldeBuehne(null, true);
     expect(appZustand()).toMatchObject({ pdf: { datei: "eigenes.pdf", seite: 1 }, links: null });
+  });
+
+  it("prioritizes gezeigtesBrett (buehne > links > seite), merges kisten, and hides seite when covered", () => {
+    const sicht = (id: string, schritt: number) => ({ id, schritt, schritte: 5 });
+    const kiste: Record<string, [number, number, number, number]> = { k1: [10, 20, 100, 50] };
+    meldeSeite({ art: "brett", brett: "B-SEITE", titel: "Seite" });
+    meldeBrett("B-SEITE", sicht("B-SEITE", 1));
+    meldeKisten("B-SEITE", kiste);
+    expect(gezeigtesBrett()).toEqual({ id: "B-SEITE", schritt: 1, schritte: 5, kisten: kiste });
+    expect(appZustand().brett).toEqual({ id: "B-SEITE", schritt: 1, schritte: 5, kisten: kiste });
+
+    // Opening a non-split stage hides seite.
+    meldeBuehne({ art: "applet", key: "gauss", titel: "Gauß" });
+    expect(gezeigtesBrett()).toBeNull();
+    // Split stage reveals seite again, unless left side covers it.
+    meldeGeteilt(true);
+    expect(gezeigtesBrett()?.id).toBe("B-SEITE");
+
+    meldeBuehne({ art: "brett", brett: "B-LINKS", titel: "Links" }, true);
+    meldeBrett("B-LINKS", sicht("B-LINKS", 2));
+    expect(gezeigtesBrett()?.id).toBe("B-LINKS");
+
+    meldeBuehne({ art: "brett", brett: "B-FENSTER", titel: "Fenster" });
+    meldeBrett("B-FENSTER", sicht("B-FENSTER", 3));
+    expect(gezeigtesBrett()?.id).toBe("B-FENSTER");
+  });
+
+  it("reports waiting commands on right and left sides even when links itself is null", () => {
+    const w = { befehl: { art: "applet", key: "gauss", titel: "Gauß" } as const, seit: "2026-12-21T17:00:00Z" };
+    meldeWartet(w);
+    meldeWartet(w, true);
+    expect(appZustand()).toMatchObject({
+      buehne_wartet: w,
+      links: { buehne: null, pdf: null, applet: null, buehne_wartet: w, brett: null },
+    });
   });
 });
 
