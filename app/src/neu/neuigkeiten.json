@@ -1,4 +1,69 @@
 {
+  "0.8.55": [
+    {
+      "id": "didaktik-5-phasen-0855",
+      "titel": "5-Phasen-Didaktik im Live-Tutor",
+      "satz": "Der Live-Tutor folgt jetzt einem 5-Phasen-Erklär-Drehbuch mit Formel-Gate, Hilfe-Leiter H0–H7 (inklusive 2-Fehler-Eskalation und Benjamin-Franklin-Rekonstruktion), Analogie-Protokoll, Wortbudget und Ausgabe-Guardrails — auch für Gemini Live und den Claude-Abo-Pfad.",
+      "ziel": "tutor",
+      "probier": "Starte eine freie Erklärung im Live-Tutor und bitte um schrittweise Hinweise statt der fertigen Lösung."
+    },
+    {
+      "id": "whiteboard-4-felder-0855",
+      "titel": "4-Felder-Dual-Coding-Whiteboard",
+      "satz": "Das Whiteboard ordnet Erklärungen in vier Felder (A Gegeben & Annahmen, B Skizze & Wirkmodell, C Schritte & Gleichungen, D Grenzfall & Fazit) mit Ops-/Wort-Hinweis, Signalling (auch ohne schritt-Angabe), Übersetzungs-Chips mit Glossar-Popover in Feld A, Bruchstellen-Marker in Feld B, Zudecken-Schalter in Feld C und kurzem Chat-Verweis aufs aktive Feld.",
+      "ziel": "tutor",
+      "probier": "Lass dir im Tutor eine Aufgabe auf dem 4-Felder-Whiteboard erklären und teste Glossar-Popover und Zudecken-Schalter."
+    },
+    {
+      "id": "diagnose-chips-transfer-0855",
+      "titel": "Diagnose-Chips & 60s-Mini-Transfer-Check",
+      "satz": "Unter fertigen Tutor-Nachrichten findest du vier 1-Klick-Diagnose-Chips (Schritt zu groß, Schon bekannt, Whiteboard unklar, Fachlich zweifelhaft) samt optionalem Freitext und Cortex-Regelkandidat — ergänzt durch den 60-Sekunden-Mini-Transfer-Check, die kurze Passungs-Abfrage und den einmalig schließbaren Erwartungshinweis.",
+      "ziel": "tutor",
+      "probier": "Klicke unter einer fertigen Tutor-Antwort auf einen Diagnose-Chip oder starte am Ende einer Sitzung den 60s-Transfer-Check."
+    },
+    {
+      "id": "lektions-pruefstand-0855",
+      "titel": "Lektions-Prüfstand mit 12-Kriterien-Rubrik",
+      "satz": "Im Hintergrund ergänzt ein 6–10-Züge-Lektions-Prüfstand (tutor-eval) drei Gold-Szenarien mit Adversarial-Personas, einen deterministischen Teil-Scorer, Richter-Prompt/-Parser auf Basis der gewichteten 12-Kriterien-Rubrik (K01–K09, A01–A03) sowie Markdown- und JSON-Export.",
+      "ziel": "tutor",
+      "probier": "Dieser Prüfstand läuft im Hintergrund in der Test- und Auswertungs-Pipeline (tutor_eval::lektion_pruefstand) und braucht in der App keine eigene Einstellung."
+    },
+    {
+      "id": "plan-wizard-begleitung-0855",
+      "titel": "Plan- & Onboarding-Wizard mit Tutor-Begleitung",
+      "satz": "Über „Plan anpassen“ auf Home und im Cortex öffnet ein geführtes 5-Schritte-Popup für Neuplanung oder Update mit optionaler Tutor-Seitenleiste (Text und Diktat), Diff-Vorschau ohne stillschweigendes Überschreiben sowie einem ruhigen Update-Hinweis auf Home und der Tutor-Startkarte.",
+      "ziel": "heute",
+      "probier": "Klicke auf Home auf „Plan anpassen“ und gehe die fünf Schritte für Neuplanung oder Update durch."
+    },
+    {
+      "id": "skript-vorverarbeitung-steckbriefe-0855",
+      "titel": "Skript-Vorverarbeitung & Steckbriefe",
+      "satz": "Neue oder geänderte Hauptskripte erzeugen automatisch Notations-Delta, TOC-Index, Formel-Register und gezielte Seitenabrufe (pdf_seiten) für den Live-Tutor; zusätzlich halten lokale Caches Aufgaben-Steckbriefe, den Kapitel-Graph und Post-Session-Steckbriefe je Fach aktuell.",
+      "ziel": "faecher",
+      "probier": "Öffne in einem Fach die Cortex-Einstellungen und prüfe Skript-Cache-Status und Notations-Delta."
+    },
+    {
+      "id": "explorer-art-und-ordner-0855",
+      "titel": "Behoben: Datei-Art sofort im Baum & „Im Ordner anzeigen“",
+      "satz": "Änderungen der Datei-Art im Explorer erscheinen sofort optimistisch im Baum samt Rollback auf den zuletzt bestätigten Stand bei Fehlern; zusätzlich findest du im Rechtsklick-Menü direkt „Im Ordner anzeigen“ (Windows: „Im Explorer anzeigen“).",
+      "ziel": "dateien",
+      "probier": "Ändere per Rechtsklick auf eine Datei ihre Art oder wähle „Im Ordner anzeigen“."
+    },
+    {
+      "id": "schrittpruefung-stern-gleich-0855",
+      "titel": "Behoben: ^*_0-Reihenfolge, Syntaxfehler bei ^* & führendes =",
+      "satz": "In der Schrittprüfung werden umgekehrte Tiefstellungen wie \\psi^*_0 als unentscheidbar statt als Syntaxfehler behandelt, echte Syntaxfehler bei ^* bleiben erkannt und ein führendes = ohne Vorgängerschritt wird als Syntaxfehler abgelehnt.",
+      "ziel": "tutor",
+      "probier": "Prüfe im Tutor einen Rechenschritt mit \\psi^*_0 oder eine einzelne Zeile mit führendem =."
+    },
+    {
+      "id": "layout-kopfleiste-feld-glossar-0855",
+      "titel": "Behoben: Feld-Klemmgrenze, Kopfleiste, Feld-A-Glossar & Formulare",
+      "satz": "Elemente bleiben innerhalb der unteren Feldgrenze und unterhalb von Kastentiteln, die Tutor-Kopfleiste bricht bei schmalen Fenstern sauber um (inkl. rechts verankertem ⋯-Menü und begrenztem Rücksprung-Anker), und Feld-A-Glossar, Plan-Update-Hinweis auf Home sowie das Notations-Delta-Formular sind sauber ausgerichtet.",
+      "ziel": "tutor",
+      "probier": "Öffne bei 800 px Breite ein 4-Felder-Whiteboard, die Tutor-Kopfleiste oder das Notations-Delta-Formular in den Cortex-Einstellungen."
+    }
+  ],
   "0.8.54": [
     {
       "id": "gehirn-3d-live-0854",
