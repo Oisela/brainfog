@@ -812,3 +812,51 @@ fn session_is_ready_only_after_start() {
     assert!(s.bereit().is_err());
     assert!(beispiel(Stufe::C).bereit().is_ok());
 }
+
+#[test]
+fn concurrent_ki_settings_updates_keep_all_keys() {
+    let (_dir, v) = vault();
+    let barriere = std::sync::Arc::new(std::sync::Barrier::new(5));
+    let root = v.root().to_path_buf();
+    let spawn = |f: fn(&Vault) -> Result<()>| {
+        let r = root.clone();
+        let b = std::sync::Arc::clone(&barriere);
+        std::thread::spawn(move || {
+            let v = Vault::open(&r).unwrap();
+            b.wait();
+            for _ in 0..10 {
+                f(&v).unwrap();
+            }
+        })
+    };
+    let handles = [
+        spawn(|v| setze_budget(v, 42.0)),
+        spawn(|v| setze_budget_verbindung(v, "api", Some(12.5))),
+        spawn(|v| setze_zeitraum(v, Some(Zeitraum::Monat))),
+        spawn(|v| setze_grenze_stimme(v, ANBIETER_ELEVENLABS, 7.5)),
+        spawn(|v| {
+            crate::redemenge::setze(
+                v,
+                crate::redemenge::Redemenge {
+                    aktion: crate::redemenge::Aktion::Normal,
+                    erklaerung: crate::redemenge::Erklaerung::Knapp,
+                },
+            )
+        }),
+    ];
+    for h in handles {
+        h.join().unwrap();
+    }
+    let e = einstellungen(&v).unwrap();
+    assert_eq!(e.budget_usd, 42.0);
+    assert_eq!(e.budget_je_verbindung.get("api"), Some(&12.5));
+    assert_eq!(e.zeitraum, Some(Zeitraum::Monat));
+    assert_eq!(e.grenze_stimme.get(ANBIETER_ELEVENLABS), Some(&7.5));
+    assert_eq!(
+        e.redemenge,
+        Some(crate::redemenge::Redemenge {
+            aktion: crate::redemenge::Aktion::Normal,
+            erklaerung: crate::redemenge::Erklaerung::Knapp,
+        })
+    );
+}

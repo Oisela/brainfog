@@ -127,6 +127,7 @@ pub fn lies(vault: &Vault) -> Redemenge {
 }
 
 pub fn setze(vault: &Vault, r: Redemenge) -> Result<()> {
+    let _sperre = ki::sperre(vault)?;
     let mut e = ki::einstellungen(vault)?;
     e.redemenge = Some(r);
     ki::schreibe_einstellungen(vault, &e)

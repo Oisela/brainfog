@@ -1009,4 +1009,32 @@ describe("Plan-Assistent von Home (0.8.56, P1)", () => {
     expect(ausschluss![1]).toContain(".plan-update-hinweis");
     expect(heuteCss).toMatch(/\.ansicht\.heute\s*>\s*\.plan-update-hinweis\s*\{[^}]*flex:\s*none;/);
   });
+
+  it("updates greeting and evening controls on hour change without re-rendering HomeHeute", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 5, 17, 50, 0));
+    const homeMod = await import("../tag/Home");
+    const homeSpy = vi.spyOn(homeMod, "HomeHeute");
+    try {
+      basisZustand();
+      zustand.vorlesung = { gesagt: false, quelle: "keine", offene_marker: 0, punkte: [] };
+      await zeige();
+      expect(wurzel.querySelector('[data-testid="vergessenes-holen"]')).toBeNull();
+      expect(wurzel.querySelector('[data-testid="vorlesung-heute"]')).toBeNull();
+      const rendersVorTick = homeSpy.mock.calls.length;
+      expect(rendersVorTick).toBeGreaterThan(0);
+
+      // Advance past 18:00: greeting/evening subcomponents update, HomeHeute does not re-render.
+      await act(async () => {
+        vi.advanceTimersByTime(15 * 60 * 1000);
+      });
+      await act(async () => {});
+      expect(wurzel.querySelector('[data-testid="vergessenes-holen"]')?.textContent).toBe("Vergessenes holen (3 Themen)");
+      expect(wurzel.querySelector('[data-testid="vorlesung-heute"]')).not.toBeNull();
+      expect(homeSpy).toHaveBeenCalledTimes(rendersVorTick);
+    } finally {
+      homeSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });

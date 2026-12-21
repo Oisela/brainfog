@@ -16,6 +16,7 @@ const schreiben = new Map<string, Promise<void>>();
  */
 export function notizOeffnen(themaId: string, speicher: Pick<NotizSpeicher, "sofort">): () => void {
   fensterSchuetzen();
+  if (!schliessenAktiv) schliesst = false;
   geoeffnet.add(speicher);
   return () => {
     geoeffnet.delete(speicher);
@@ -43,6 +44,7 @@ export async function alleOffenen(): Promise<void> {
 }
 
 let schliesst = false;
+let schliessenAktiv = false;
 
 /** The window is going away: nobody can answer a question about the note any more. */
 export function fensterSchliesst(): boolean {
@@ -78,14 +80,24 @@ function fensterSchuetzen() {
     schliesst = true;
     void allesSpeichern();
   });
+  window.addEventListener("pageshow", () => {
+    schliesst = false;
+  });
+  window.addEventListener("focus", () => {
+    schliesst = false;
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") void allesSpeichern();
+    else if (document.visibilityState === "visible") schliesst = false;
   });
   if (isTauri()) {
     getCurrentWindow()
       .onCloseRequested(() => {
         schliesst = true;
-        return allesSpeichernHoechstens(SCHLIESSEN_WARTEN_MS);
+        schliessenAktiv = true;
+        return allesSpeichernHoechstens(SCHLIESSEN_WARTEN_MS).finally(() => {
+          schliessenAktiv = false;
+        });
       })
       .catch(() => {});
   }

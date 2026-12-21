@@ -96,6 +96,9 @@ export function PdfNotizen({
   const [editText, setEditText] = useState("");
   // The note whose question found no tutor listening.
   const [ungehoert, setUngehoert] = useState<string | null>(null);
+  // One PDF note mutation at a time so rapid double-clicks cannot start parallel writes.
+  const laufendRef = useRef(false);
+  const [laeuft, setLaeuft] = useState(false);
 
   useEffect(() => {
     if (!setzen && !start) setEntwurf(null);
@@ -126,7 +129,9 @@ export function PdfNotizen({
 
   async function speichere(e: FormEvent) {
     e.preventDefault();
-    if (!entwurf || !text.trim()) return;
+    if (!entwurf || !text.trim() || laufendRef.current) return;
+    laufendRef.current = true;
+    setLaeuft(true);
     try {
       const [n, frage] = await notizSetzen(datei, seite, entwurf.x, entwurf.y, text);
       onNeu(n);
@@ -137,12 +142,17 @@ export function PdfNotizen({
       await frageTutorNach(n, frage);
     } catch (f) {
       onFehler(String(f));
+    } finally {
+      laufendRef.current = false;
+      setLaeuft(false);
     }
   }
 
   async function speichereBearbeitung(e: FormEvent, notizId: string) {
     e.preventDefault();
-    if (!notizBearbeiten || !editText.trim()) return;
+    if (!notizBearbeiten || !editText.trim() || laufendRef.current) return;
+    laufendRef.current = true;
+    setLaeuft(true);
     try {
       const [aktualisiert, frage] = await notizBearbeiten(datei, notizId, editText);
       onAktualisiert?.(aktualisiert);
@@ -151,11 +161,16 @@ export function PdfNotizen({
       await frageTutorNach(aktualisiert, frage);
     } catch (f) {
       onFehler(String(f));
+    } finally {
+      laufendRef.current = false;
+      setLaeuft(false);
     }
   }
 
   async function loesche(notizId: string) {
-    if (!notizLoeschen) return;
+    if (!notizLoeschen || laufendRef.current) return;
+    laufendRef.current = true;
+    setLaeuft(true);
     try {
       await notizLoeschen(datei, notizId);
       onGeloescht?.(notizId);
@@ -163,6 +178,9 @@ export function PdfNotizen({
       setOffen((alt) => (alt === notizId ? null : alt));
     } catch (f) {
       onFehler(String(f));
+    } finally {
+      laufendRef.current = false;
+      setLaeuft(false);
     }
   }
 
@@ -209,10 +227,10 @@ export function PdfNotizen({
                       placeholder="Notiz. Mit @Tutor fragst du den Tutor."
                       onChange={(e) => setEditText(e.target.value)}
                     />
-                    <button type="submit" disabled={!editText.trim()}>
+                    <button type="submit" disabled={laeuft || !editText.trim()}>
                       Speichern
                     </button>
-                    <button type="button" onClick={() => setBearbeiten(null)}>
+                    <button type="button" disabled={laeuft} onClick={() => setBearbeiten(null)}>
                       Abbrechen
                     </button>
                   </div>
@@ -229,6 +247,7 @@ export function PdfNotizen({
                         <button
                           type="button"
                           className="verweis klein"
+                          disabled={laeuft}
                           onClick={() => {
                             setBearbeiten(n.notiz);
                             setEditText(n.text);
@@ -238,7 +257,7 @@ export function PdfNotizen({
                         </button>
                       )}
                       {notizLoeschen && (
-                        <button type="button" className="verweis klein" onClick={() => void loesche(n.notiz)}>
+                        <button type="button" className="verweis klein" disabled={laeuft} onClick={() => void loesche(n.notiz)}>
                           Löschen
                         </button>
                       )}
@@ -262,10 +281,10 @@ export function PdfNotizen({
         >
           <div className="pdf-notiz-kasten" style={schub(entwurf)}>
             <textarea aria-label="Notiz" autoFocus rows={3} maxLength={2000} value={text} placeholder="Notiz. Mit @Tutor fragst du den Tutor." onChange={(e) => setText(e.target.value)} />
-            <button type="submit" disabled={!text.trim()}>
+            <button type="submit" disabled={laeuft || !text.trim()}>
               Speichern
             </button>
-            <button type="button" onClick={schliesse}>
+            <button type="button" disabled={laeuft} onClick={schliesse}>
               Abbrechen
             </button>
           </div>

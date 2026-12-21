@@ -2,7 +2,7 @@
 // sessions never open a PDF. The legacy build also runs on the older WebKitGTK of Linux.
 import "pdfjs-dist/web/pdf_viewer.css";
 import type { Bereich } from "../../../typen/PdfBereich";
-import { enden, stueckeAus, type TextStueck } from "./pdf-markierung";
+import { cacheEnden, enden, stueckeAus, type TextStueck } from "./pdf-markierung";
 
 export type PdfWerkzeug = "aus" | "marker" | "stift";
 
@@ -476,6 +476,13 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
   const ebenen = new Map<number, SeiteEbenen>();
   let manager: InstanceType<PdfJs["AnnotationEditorUIManager"]> | null = null;
   let letzterMassstab = 0;
+  let messCtx: CanvasRenderingContext2D | null | undefined;
+  const messKontext = () => {
+    if (messCtx === undefined) {
+      messCtx = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+    }
+    return messCtx;
+  };
 
   function istFirefoxOderModernesChromium(): boolean {
     if (typeof navigator === "undefined") return false;
@@ -845,11 +852,13 @@ function baueDokumentHandle(eintrag: CacheEintrag, beiSchliessen: () => void): P
       const inhalt = await page.getTextContent();
       const items = inhalt.items.flatMap((t) => ("str" in t ? [t] : []));
       // shortcut: measured in the generic family pdf.js names, not the PDF's own font; close enough to cut a word out of a run.
-      const g = document.createElement("canvas").getContext("2d");
-      return stueckeAus(items, page.getViewport({ scale: 1 })).map((s, i) => ({
-        ...s,
-        enden: g ? enden(g, s.str, inhalt.styles[items[i].fontName]?.fontFamily ?? "sans-serif") : undefined,
-      }));
+      return stueckeAus(items, page.getViewport({ scale: 1 })).map((s, i) => {
+        const familie = inhalt.styles[items[i].fontName]?.fontFamily ?? "sans-serif";
+        return cacheEnden(s, () => {
+          const g = messKontext();
+          return g ? enden(g, s.str, familie) : undefined;
+        });
+      });
     },
     vorrendern(seite, breite) {
       if (seite < 1 || seite > dokument.numPages || breite <= 0 || typeof document === "undefined") {

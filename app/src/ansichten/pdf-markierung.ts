@@ -82,6 +82,22 @@ export function enden(g: Pick<CanvasRenderingContext2D, "font" | "measureText">,
   return [...str].map((c) => g.measureText((bis += c)).width / ganz);
 }
 
+/** Attaches a lazy, cached `enden` getter so character widths are measured only on demand. */
+export function cacheEnden(stueck: TextStueck, berechne: () => number[] | undefined): TextStueck {
+  let gemessen = false;
+  let wert: number[] | undefined;
+  return Object.defineProperty(stueck, "enden", {
+    configurable: true,
+    get() {
+      if (!gemessen) {
+        gemessen = true;
+        wert = berechne();
+      }
+      return wert;
+    },
+  });
+}
+
 /** The boxes of the first place where `text` stands, one per text run it touches; `null` if not on the page. */
 export function finde(stuecke: TextStueck[], text: string): Bereich[] | null {
   const gesucht = ohneUmbruch(text);
@@ -113,8 +129,9 @@ export function finde(stuecke: TextStueck[], text: string): Bereich[] | null {
   }
   return [...boxen].map(([i, { von, bis, laenge }]) => {
     const s = stuecke[i];
-    const ende = (n: number) => (n < 0 ? 0 : (s.enden?.[n] ?? (n + 1) / laenge));
-    const links = ende(von - 1);
-    return { x: s.x + s.b * links, y: s.y, b: s.b * (ende(bis) - links), h: s.h };
+    const e = von > 0 || bis < laenge - 1 ? s.enden : undefined;
+    const links = von <= 0 ? 0 : (e?.[von - 1] ?? von / laenge);
+    const rechts = bis >= laenge - 1 ? 1 : (e?.[bis] ?? (bis + 1) / laenge);
+    return { x: s.x + s.b * links, y: s.y, b: s.b * (rechts - links), h: s.h };
   });
 }

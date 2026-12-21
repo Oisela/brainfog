@@ -688,8 +688,18 @@ fn pruefe_betrag(usd: f64) -> Result<()> {
     Ok(())
 }
 
+/// Cross-process write lock for `ki.json` read-modify-write setters.
+pub(crate) fn sperre(vault: &Vault) -> Result<crate::bruecke::SchreibSperre> {
+    let pfad = vault.root().join(crate::vault::LOCAL_DIR).join("ki.lock");
+    Ok(crate::bruecke::sperre_an(
+        &pfad,
+        crate::bruecke::SPERRE_WARTEN,
+    )?)
+}
+
 pub fn setze_budget(vault: &Vault, budget_usd: f64) -> Result<()> {
     pruefe_betrag(budget_usd)?;
+    let _sperre = sperre(vault)?;
     let mut e = einstellungen(vault)?;
     e.budget_usd = budget_usd;
     schreibe_einstellungen(vault, &e)
@@ -697,6 +707,7 @@ pub fn setze_budget(vault: &Vault, budget_usd: f64) -> Result<()> {
 
 /// `None` removes the limit of its own; the total still applies.
 pub fn setze_budget_verbindung(vault: &Vault, id: &str, budget_usd: Option<f64>) -> Result<()> {
+    let _sperre = sperre(vault)?;
     let mut e = einstellungen(vault)?;
     match budget_usd {
         Some(b) => {
@@ -711,6 +722,7 @@ pub fn setze_budget_verbindung(vault: &Vault, id: &str, budget_usd: Option<f64>)
 }
 
 pub fn setze_zeitraum(vault: &Vault, zeitraum: Option<Zeitraum>) -> Result<()> {
+    let _sperre = sperre(vault)?;
     let mut e = einstellungen(vault)?;
     if e.zeitraum != zeitraum {
         // A weekday means nothing for a month, so a new period starts at its default.
@@ -723,6 +735,7 @@ pub fn setze_zeitraum(vault: &Vault, zeitraum: Option<Zeitraum>) -> Result<()> {
 /// Sets where the current period starts; `None` is the default (Monday, the 1st). Needs a
 /// period, and a value that fits it.
 pub fn setze_zeitraum_start(vault: &Vault, start: Option<u32>) -> Result<()> {
+    let _sperre = sperre(vault)?;
     let mut e = einstellungen(vault)?;
     if let Some(s) = start {
         let hoechst = match e.zeitraum {
@@ -917,6 +930,7 @@ pub fn stimme_stand_am(
 
 pub fn setze_grenze_stimme(vault: &Vault, anbieter: &str, usd: f64) -> Result<()> {
     pruefe_betrag(usd)?;
+    let _sperre = sperre(vault)?;
     let mut e = einstellungen(vault)?;
     e.grenze_stimme.insert(anbieter.to_string(), usd);
     schreibe_einstellungen(vault, &e)

@@ -55,6 +55,15 @@ pub(crate) fn einstellungen(vault: &Vault) -> BTreeMap<String, Value> {
     read_json_object(&datei(vault))
 }
 
+/// Cross-process write lock for `lernzeit.json` read-modify-write setters.
+pub(crate) fn sperre(vault: &Vault) -> Result<crate::bruecke::SchreibSperre> {
+    let pfad = vault
+        .root()
+        .join(crate::vault::LOCAL_DIR)
+        .join("lernzeit.lock");
+    crate::bruecke::sperre_an(&pfad, crate::bruecke::SPERRE_WARTEN)
+}
+
 /// [`einstellungen`] for a setter: a file that is there but cannot be read is an error.
 pub(crate) fn einstellungen_zum_aendern(vault: &Vault) -> Result<BTreeMap<String, Value>> {
     read_json_object_to_change(&datei(vault))
@@ -81,6 +90,7 @@ pub fn setze_tagesgrenze(vault: &Vault, minuten: Option<u32>) -> Result<()> {
             )));
         }
     }
+    let _sperre = sperre(vault)?;
     // BTreeMap: sorted keys (FORMAT.md, rule 8), whatever features serde_json has elsewhere.
     let mut info = einstellungen_zum_aendern(vault)?;
     match minuten {
@@ -123,6 +133,7 @@ pub fn setze_grenze_je_tag(vault: &Vault, tag: Weekday, minuten: Option<u32>) ->
             "daily limit must be 0 to {MAX_GRENZE_MIN} minutes, got {n}"
         )));
     }
+    let _sperre = sperre(vault)?;
     let mut info = einstellungen_zum_aendern(vault)?;
     let mut tage = match info.remove(FELD_JE_TAG) {
         Some(Value::Object(t)) => t,
@@ -201,6 +212,7 @@ pub fn setze_karten_grenzen(vault: &Vault, grenzen: KartenGrenzen) -> Result<()>
             grenzen.mc_richtig
         )));
     }
+    let _sperre = sperre(vault)?;
     let mut info = einstellungen_zum_aendern(vault)?;
     info.insert(FELD_KARTEN_MIN.to_string(), grenzen.minuten.into());
     info.insert(FELD_KARTEN_NEUE.to_string(), grenzen.neue.into());
@@ -278,6 +290,7 @@ pub fn setze_pomodoro(vault: &Vault, laengen: PomodoroLaengen) -> Result<()> {
             laengen.pause_min
         )));
     }
+    let _sperre = sperre(vault)?;
     let mut info = einstellungen_zum_aendern(vault)?;
     info.insert(FELD_AN.to_string(), laengen.an.into());
     info.insert(FELD_ARBEIT_MIN.to_string(), laengen.arbeit_min.into());
@@ -1005,5 +1018,86 @@ mod tests {
         assert_eq!((h.minuten, h.grenze_min, h.erreicht), (9, Some(10), false));
         setze_tagesgrenze(&v, Some(9)).unwrap();
         assert!(lernzeit_heute(&v, jetzt).unwrap().erreicht);
+    }
+
+    #[test]
+    fn concurrent_settings_updates_keep_all_keys() {
+        let (_dir, v) = vault();
+        let barriere = std::sync::Arc::new(std::sync::Barrier::new(5));
+        let root = v.root().to_path_buf();
+        let spawn = |f: fn(&Vault) -> Result<()>| {
+            let r = root.clone();
+            let b = std::sync::Arc::clone(&barriere);
+            std::thread::spawn(move || {
+                let v = Vault::open(&r).unwrap();
+                b.wait();
+                for _ in 0..10 {
+                    f(&v).unwrap();
+                }
+            })
+        };
+        let handles = [
+            spawn(|v| setze_tagesgrenze(v, Some(75))),
+            spawn(|v| setze_grenze_je_tag(v, Weekday::Mon, Some(40))),
+            spawn(|v| {
+                setze_karten_grenzen(
+                    v,
+                    KartenGrenzen {
+                        minuten: 30,
+                        neue: 12,
+                        mc_richtig: 3,
+                    },
+                )
+            }),
+            spawn(|v| {
+                setze_pomodoro(
+                    v,
+                    PomodoroLaengen {
+                        an: false,
+                        arbeit_min: 45,
+                        pause_min: 10,
+                    },
+                )
+            }),
+            spawn(|v| {
+                crate::stufen::setze_behaltensraten(
+                    v,
+                    crate::stufen::Behaltensraten {
+                        muss: 0.95,
+                        behalten: 0.85,
+                        nicht_vergessen: 0.75,
+                    },
+                )
+            }),
+        ];
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(tagesgrenze(&v), Some(75));
+        assert_eq!(grenze_je_tag(&v)[0], Some(40));
+        assert_eq!(
+            karten_grenzen(&v),
+            KartenGrenzen {
+                minuten: 30,
+                neue: 12,
+                mc_richtig: 3,
+            }
+        );
+        assert_eq!(
+            pomodoro(&v),
+            PomodoroLaengen {
+                an: false,
+                arbeit_min: 45,
+                pause_min: 10,
+            }
+        );
+        assert_eq!(
+            crate::stufen::behaltensraten(&v),
+            crate::stufen::Behaltensraten {
+                muss: 0.95,
+                behalten: 0.85,
+                nicht_vergessen: 0.75,
+            }
+        );
     }
 }

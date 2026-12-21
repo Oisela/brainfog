@@ -28,7 +28,8 @@ const dokument = vi.hoisted(() => ({
   schliesse: vi.fn(),
   seiten: 24,
 }));
-vi.mock("./pdf-laden", () => ({ ladePdf: vi.fn(async () => dokument) }));
+const pdfCacheUngueltig = vi.hoisted(() => vi.fn());
+vi.mock("./pdf-laden", () => ({ ladePdf: vi.fn(async () => dokument), pdfCacheUngueltig }));
 const protokolliere = vi.hoisted(() => vi.fn(async (_e: Record<string, unknown>) => {}));
 vi.mock("../brett/api", () => ({ protokolliere }));
 // Read by its quelle (no `lesen`): the bytes and the notes come from the core.
@@ -69,6 +70,8 @@ beforeEach(() => {
   dokument.links.mockReset();
   dokument.links.mockResolvedValue([]);
   dokument.schliesse.mockClear();
+  dokument.seiten = 24;
+  pdfCacheUngueltig.mockClear();
   protokolliere.mockClear();
 });
 
@@ -215,11 +218,17 @@ describe("PdfFenster: every page below the other (0.6, T2)", () => {
   }
   const flaeche = () => wurzel.querySelector<HTMLElement>(".pdf-flaeche")!;
   const nummer = () => wurzel.querySelector<HTMLInputElement>("input[aria-label='Seite']")!.value;
-  const scrolle = (top: number) =>
+  const naechsterRahmen = () =>
     act(async () => {
+      await new Promise<void>((ok) => requestAnimationFrame(() => ok()));
+    });
+  const scrolle = async (top: number) => {
+    await act(async () => {
       flaeche().scrollTop = top;
       flaeche().dispatchEvent(new Event("scroll"));
     });
+    await naechsterRahmen();
+  };
 
   it("shows the page being read as he scrolls, and the last one at the very bottom (F35)", async () => {
     gelegt();
@@ -356,6 +365,7 @@ describe("PdfFenster: every page below the other (0.6, T2)", () => {
     await act(async () => {
       (wurzel.querySelector(".pdf-flaeche") as HTMLElement).scrollTop = 6000;
       wurzel.querySelector(".pdf-flaeche")!.dispatchEvent(new Event("scroll"));
+      await new Promise<void>((ok) => requestAnimationFrame(() => ok()));
     });
     expect(nummer()).toBe("7");
     expect(blatt(1).querySelector("textarea")!.value).toBe("Warum?");
@@ -1168,5 +1178,133 @@ describe("PdfFenster annotations", () => {
       zoom: 125,
       scrollTop: 1234,
     });
+  });
+
+  it("keeps fast PDF switch bound to the old file's writer, reader, cache key and context", async () => {
+    const lesenA = vi.fn(async () => new Uint8Array([1]).buffer);
+    const lesenB = vi.fn(async () => new Uint8Array([2]).buffer);
+    const schreibenA = vi.fn(async () => {});
+    const schreibenB = vi.fn(async () => {});
+    const fehler = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+
+    await act(async () =>
+      root.render(
+        <PdfFenster
+          datei="a.pdf"
+          kennung="K-A"
+          cortex="T3"
+          brett="B1"
+          cacheSchluessel="cache-a"
+          seite={1}
+          lesen={lesenA}
+          schreiben={schreibenA}
+          onFehler={fehler}
+        />,
+      ),
+    );
+
+    // Conflict on A while switching immediately to read-only B: A must use lesenA/schreibenA/cache-a/T3+B1.
+    lesenA.mockResolvedValueOnce(new Uint8Array([9]).buffer);
+    schreibenA.mockRejectedValueOnce("a.pdf hat sich inzwischen geändert.");
+    dokument.legeAuf.mockResolvedValueOnce(new Uint8Array([9, 1]));
+    dokument.speichere.mockResolvedValueOnce({
+      daten: new Uint8Array([1]),
+      gezeichnet: [{ seite: 3, werkzeug: "marker" }],
+    });
+
+    await act(async () =>
+      root.render(
+        <PdfFenster
+          datei="b.pdf"
+          kennung="K-B"
+          cortex="T4"
+          brett="B2"
+          cacheSchluessel="cache-b"
+          seite={1}
+          lesen={lesenB}
+          onFehler={fehler}
+        />,
+      ),
+    );
+    // Flush the chained save + conflict merge of A.
+    await act(async () => {});
+    await act(async () => {});
+
+    expect(schreibenA).toHaveBeenCalledTimes(2);
+    expect(schreibenA).toHaveBeenLastCalledWith("a.pdf", new Uint8Array([9, 1]), "v9");
+    expect(schreibenB).not.toHaveBeenCalled();
+    expect(lesenA).toHaveBeenCalledTimes(2);
+    expect(lesenB).toHaveBeenCalledTimes(1);
+    expect(pdfCacheUngueltig).toHaveBeenCalledWith("cache-a");
+    expect(pdfCacheUngueltig).not.toHaveBeenCalledWith("cache-b");
+    expect(protokolliere).toHaveBeenCalledWith({
+      art: "wb_pdf_gezeichnet",
+      seite: 3,
+      werkzeug: "textmarker",
+      datei: "K-A",
+      cortex: "T3",
+      brett: "B1",
+    });
+    expect(fehler).not.toHaveBeenCalled();
+    // Conflict merge on A must NOT trigger a reload of B.
+    expect(lesenB).toHaveBeenCalledTimes(1);
+  });
+
+  it("coalesces rapid scroll events with rAF and uses binary search on a 485-page PDF", async () => {
+    dokument.seiten = 485;
+    let offsetTopReads = 0;
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => rafQueue.push(cb));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const origOffsetTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetTop")!;
+    Object.defineProperty(HTMLElement.prototype, "offsetTop", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains("pdf-blatt")) {
+          offsetTopReads++;
+          return (Number(this.dataset.seite ?? 1) - 1) * 1000;
+        }
+        return origOffsetTop.get?.call(this) ?? 0;
+      },
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(1000);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(485_000);
+
+    try {
+      wurzel = document.createElement("div");
+      document.body.append(wurzel);
+      root = createRoot(wurzel);
+      await act(async () =>
+        root.render(<PdfFenster datei="gross.pdf" seite={1} lesen={async () => new ArrayBuffer(1)} onFehler={() => {}} />),
+      );
+      const fl = wurzel.querySelector<HTMLElement>(".pdf-flaeche")!;
+      offsetTopReads = 0;
+
+      // Rapid scroll bursts within one frame collapse into a single binary-search pass.
+      await act(async () => {
+        fl.scrollTop = 100_000;
+        fl.dispatchEvent(new Event("scroll"));
+        fl.scrollTop = 200_000;
+        fl.dispatchEvent(new Event("scroll"));
+        fl.scrollTop = 349_400;
+        fl.dispatchEvent(new Event("scroll"));
+      });
+      // Before the animation frame runs, only one rAF callback is queued and no layout pass ran yet.
+      expect(rafQueue).toHaveLength(1);
+      expect(offsetTopReads).toBe(0);
+
+      await act(async () => {
+        rafQueue.shift()!(16);
+      });
+      expect(wurzel.querySelector<HTMLInputElement>("input[aria-label='Seite']")!.value).toBe("350");
+      expect(offsetTopReads).toBeGreaterThan(0);
+      expect(offsetTopReads).toBeLessThan(40);
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, "offsetTop", origOffsetTop);
+    }
   });
 });

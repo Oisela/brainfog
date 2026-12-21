@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { NotizGeschrieben, NotizStand } from "../api";
-import { allesSpeichern, notizOeffnen, offenesSchreiben, SCHLIESSEN_WARTEN_MS } from "./notiz-offen";
+import { allesSpeichern, fensterSchliesst, notizOeffnen, offenesSchreiben, SCHLIESSEN_WARTEN_MS } from "./notiz-offen";
 import { ThemaNotiz } from "./ThemaNotiz";
 
 const fenster = vi.hoisted(() => ({
@@ -235,5 +235,89 @@ describe("closing and opening a note quickly", () => {
     await offenesSchreiben("T-SEQ");
     expect(ablauf).toEqual(["start1", "ende1", "start2"]);
     await expect(offenesSchreiben("T-SEQ")).resolves.toBeUndefined();
+  });
+
+  it("resets fensterSchliesst on pageshow, focus, visibilitychange, and reopen so conflicts show again", async () => {
+    const anlegen = vi.fn(async () => ({
+      id: "KOPIE",
+      stand: "k0",
+      titel: "K",
+      pfad: "K.md",
+      text: "",
+      fach: null,
+      themen: [],
+      knoten: [],
+    }));
+    const seiteSpeichern = vi.fn(async () => ({ art: "ok" as const, stand: "k1", knoten: [] }));
+    const konfliktSchreiber = vi.fn(async (): Promise<NotizGeschrieben> => ({
+      art: "geaendert",
+      text: "extern",
+      stand: "s2",
+    }));
+
+    wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(
+        <ThemaNotiz
+          themaId="T-RESET"
+          titel="Federn"
+          laden={leer}
+          schreiben={konfliktSchreiber}
+          anlegen={anlegen}
+          seiteSpeichern={seiteSpeichern}
+        />,
+      ),
+    );
+    await act(async () => {});
+
+    window.dispatchEvent(new Event("pagehide"));
+    expect(fensterSchliesst()).toBe(true);
+    window.dispatchEvent(new Event("pageshow"));
+    expect(fensterSchliesst()).toBe(false);
+
+    window.dispatchEvent(new Event("pagehide"));
+    expect(fensterSchliesst()).toBe(true);
+    window.dispatchEvent(new Event("focus"));
+    expect(fensterSchliesst()).toBe(false);
+
+    const sichtbarkeit = vi.spyOn(document, "visibilityState", "get");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(fensterSchliesst()).toBe(true);
+    sichtbarkeit.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(fensterSchliesst()).toBe(false);
+    sichtbarkeit.mockRestore();
+
+    // Reopening a note after pagehide also clears the flag and restores the conflict banner.
+    window.dispatchEvent(new Event("pagehide"));
+    expect(fensterSchliesst()).toBe(true);
+    const zu = notizOeffnen("T-RESET-2", { sofort: async () => {} });
+    expect(fensterSchliesst()).toBe(false);
+    zu();
+
+    await tippe("mein Text");
+    await act(async () => {
+      wurzel.querySelector("textarea")!.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    await act(async () => {});
+    expect(konfliktSchreiber).toHaveBeenCalledTimes(1);
+    expect(wurzel.querySelector('[data-testid="thema-notiz-konflikt"]')).not.toBeNull();
+    expect(anlegen).not.toHaveBeenCalled();
+
+    // While an actual window close save is running, opening a note must not clear fensterSchliesst.
+    let fertig!: () => void;
+    const warte = new Promise<void>((ok) => { fertig = ok; });
+    const zuAktiv = notizOeffnen("T-CLOSE-LOCK", { sofort: () => warte });
+    const schliessen = fenster.beimSchliessen!();
+    expect(fensterSchliesst()).toBe(true);
+    const zuWaehrend = notizOeffnen("T-CLOSE-OTHER", { sofort: async () => {} });
+    expect(fensterSchliesst()).toBe(true);
+    fertig();
+    await schliessen;
+    zuAktiv();
+    zuWaehrend();
+    await allesSpeichern();
   });
 });

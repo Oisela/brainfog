@@ -661,3 +661,50 @@ fn mathe_kontext_derives_si_dimensions_from_sheet_symbols_and_keeps_basis() {
     assert!(!merged.symbole.contains_key("x"));
     assert_eq!(merged.dimension_fuer("omega"), Some(Dimension::FREQUENZ));
 }
+
+#[test]
+fn schreiben_waits_for_lock_and_handles_rename_failure_without_duplicates() {
+    let (_d, v) = vault();
+    let b = schreiben(
+        &v,
+        Loesungsblatt::neu("Alter Titel", Id::new(), Sprache::De),
+        None,
+    )
+    .unwrap();
+    let ordner = v.path(ORDNER);
+    let anzahl = || std::fs::read_dir(&ordner).unwrap().count();
+    assert_eq!(anzahl(), 1);
+
+    // A blocking directory at the renamed target must fail cleanly and leave the original file intact.
+    let blockiert = ordner.join(format!("{}-neuer-titel.json", b.id));
+    std::fs::create_dir(&blockiert).unwrap();
+    let mut umbenannt = b.clone();
+    umbenannt.titel = "Neuer Titel".into();
+    assert!(schreiben(&v, umbenannt.clone(), Some(1)).is_err());
+    assert_eq!(lesen(&v, b.id).unwrap().unwrap().titel, "Alter Titel");
+    std::fs::remove_dir(&blockiert).unwrap();
+
+    // Holding loesungsblaetter.lock delays schreiben until released.
+    let sperr_pfad = v
+        .root()
+        .join(crate::vault::LOCAL_DIR)
+        .join("loesungsblaetter.lock");
+    let sperre = crate::bruecke::sperre_an(&sperr_pfad, std::time::Duration::from_secs(2)).unwrap();
+    let fertig = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fertig_t = std::sync::Arc::clone(&fertig);
+    let root = v.root().to_path_buf();
+    let t = std::thread::spawn(move || {
+        let v = Vault::open(&root).unwrap();
+        let res = schreiben(&v, umbenannt, Some(1)).unwrap();
+        fertig_t.store(true, std::sync::atomic::Ordering::SeqCst);
+        res
+    });
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    assert!(!fertig.load(std::sync::atomic::Ordering::SeqCst));
+    drop(sperre);
+    let neu = t.join().unwrap();
+    assert_eq!(neu.fassung, 2);
+    assert_eq!(neu.titel, "Neuer Titel");
+    assert_eq!(anzahl(), 1);
+    assert_eq!(lesen(&v, b.id).unwrap().unwrap().titel, "Neuer Titel");
+}
