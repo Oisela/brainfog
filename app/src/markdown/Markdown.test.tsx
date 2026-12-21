@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -92,6 +93,19 @@ describe("Markdown", () => {
       expect(writeText).toHaveBeenCalledWith("a + b");
       expect(knopf?.dataset.kopiert).toBeUndefined();
       expect(knopf?.getAttribute("aria-label")).toBe("Code kopieren");
+    });
+
+    it("reserves space for the copy button outside the scrolling pre element", () => {
+      const css = readFileSync("src/markdown/markdown.css", "utf8");
+      const blockRegel = css.match(/\.lesetext \.code-block\s*\{([^}]*)\}/)?.[1] ?? "";
+      const preRegel = css.match(/\.lesetext \.code-block pre\s*\{([^}]*)\}/)?.[1] ?? "";
+
+      expect(blockRegel).toContain("padding-right: calc(var(--knopf-h-klein) + var(--s4))");
+      expect(blockRegel).toContain("border: 1px solid var(--rule)");
+      expect(blockRegel).toContain("background: var(--sheet)");
+      expect(preRegel).toContain("background: none");
+      expect(preRegel).toContain("border: 0");
+      expect(preRegel).toContain("padding-right: var(--s2)");
     });
   });
 });

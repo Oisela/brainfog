@@ -91,10 +91,17 @@
 }
 .lesetext .code-block {
   position: relative;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  /* Reserve button width outside the scrolling <pre> so long lines never pass behind it. */
+  padding-right: calc(var(--knopf-h-klein) + var(--s4));
 }
 .lesetext .code-block pre {
   margin: 0;
-  padding-right: var(--s12);
+  background: none;
+  border: 0;
+  padding-right: var(--s2);
 }
 .lesetext .code-kopieren {
   position: absolute;
