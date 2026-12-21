@@ -74,9 +74,29 @@ fn hat_grenze(s: &str, start: usize, end: usize, exakt_ende: bool) -> bool {
     davor_ok && danach_ok
 }
 
+fn ist_verneint(s: &str, start: usize) -> bool {
+    let davor = s[..start].trim_end();
+    let wort_start = davor.rfind(|c: char| !ist_wort(c)).map_or(0, |p| {
+        p + davor[p..].chars().next().map_or(0, char::len_utf8)
+    });
+    matches!(
+        &davor[wort_start..],
+        "nicht" | "kein" | "keine" | "keinen" | "keiner" | "keines" | "keinem"
+    )
+}
+
 fn enthaelt(s: &str, muster: &str, exakt_ende: bool) -> bool {
     s.match_indices(muster)
-        .any(|(i, _)| hat_grenze(s, i, i + muster.len(), exakt_ende))
+        .any(|(i, _)| hat_grenze(s, i, i + muster.len(), exakt_ende) && !ist_verneint(s, i))
+}
+
+fn ruht_ohne_nicht(s: &str) -> bool {
+    s.match_indices("ruht").any(|(i, _)| {
+        let end = i + "ruht".len();
+        hat_grenze(s, i, end, true)
+            && !ist_verneint(s, i)
+            && s[end..].trim_start().split(|c: char| !ist_wort(c)).next() != Some("nicht")
+    })
 }
 
 fn hat_v_max(s: &str) -> bool {
@@ -120,18 +140,14 @@ fn trifft_uebersetzung(s: &str, idx: usize) -> bool {
         ]
         .iter()
         .any(|m| enthaelt(s, m, true)),
-        3 => enthaelt(s, "aus der ruhe", true) || enthaelt(s, "ruht", true),
-        4 => {
-            [
-                "konstante geschwindigkeit",
-                "konstanten geschwindigkeit",
-                "konstanter geschwindigkeit",
-            ]
-            .iter()
-            .any(|m| enthaelt(s, m, true))
-                || enthaelt(s, "gleichförmig", false)
-                || enthaelt(s, "gleichformig", false)
-        }
+        3 => enthaelt(s, "aus der ruhe", true) || ruht_ohne_nicht(s),
+        4 => [
+            "konstante geschwindigkeit",
+            "konstanten geschwindigkeit",
+            "konstanter geschwindigkeit",
+        ]
+        .iter()
+        .any(|m| enthaelt(s, m, true)),
         5 => [
             "im gleichgewicht",
             "kräftegleichgewicht",
@@ -739,6 +755,44 @@ mod tests {
         assert!(uebersetzungen_fuer_text("v_max").len() == 1);
         assert!(uebersetzungen_fuer_text("Das Gesetz beruht auf Symmetrie.").is_empty());
         assert!(uebersetzungen_fuer_text("av_max und v_{\\max}2").is_empty());
+
+        for falsch in [
+            "gleichförmig beschleunigt",
+            "gleichförmige Kreisbewegung",
+            "Die Ebene ist nicht reibungsfrei, μ = 0,2",
+            "Die Rolle ist nicht masselos",
+            "Das System ist nicht im Gleichgewicht",
+            "keine konstante Geschwindigkeit",
+            "kein Kräftegleichgewicht",
+            "nicht ohne Reibung",
+            "nicht ohne abzuheben",
+        ] {
+            assert!(
+                uebersetzungen_fuer_text(falsch).is_empty(),
+                "unerwarteter Treffer für {falsch:?}"
+            );
+        }
+        assert_eq!(
+            uebersetzungen_fuer_text("Der Wagen fährt gleichförmig beschleunigt aus der Ruhe los.")
+                .iter()
+                .map(|u| u.begriff.as_str())
+                .collect::<Vec<_>>(),
+            vec!["aus der Ruhe"]
+        );
+        assert_eq!(
+            uebersetzungen_fuer_text("Die Rolle ist nicht masselos, das Seil ist masselos")
+                .iter()
+                .map(|u| u.begriff.as_str())
+                .collect::<Vec<_>>(),
+            vec!["masselos"]
+        );
+        assert_eq!(
+            uebersetzungen_fuer_text("Es ruht nicht. Im Gleichgewicht gilt das.")
+                .iter()
+                .map(|u| u.begriff.as_str())
+                .collect::<Vec<_>>(),
+            vec!["im Gleichgewicht"]
+        );
     }
 
     #[test]
@@ -837,8 +891,8 @@ mod tests {
         assert_eq!(kurz["felder"]["bruchstellen"], json!(["b1", "b2", "ab"]));
         assert_eq!(kurz["felder"]["feld_c_tutor_ids"], json!(["c1"]));
 
+        // Keep `els` populated to verify `kurz` uses `st.feld_analyse` instead of recomputing.
         let st_leer = crate::bretter::BrettStand {
-            elemente: els[11..].to_vec(),
             feld_analyse: None,
             ..st
         };
