@@ -1662,4 +1662,182 @@ mod tests {
             .contains("konnte nicht gespeichert werden"));
         assert!((st.kosten_usd - 0.001).abs() < 1e-9);
     }
+
+    #[test]
+    fn fach_ordner_slug_normalizes_and_rejects_unusable_names() {
+        assert_eq!(fach_ordner_slug("Optik_1").unwrap(), "optik_1");
+        assert_eq!(
+            fach_ordner_slug("  Optik 1 / Wellen ").unwrap(),
+            "optik-1-wellen"
+        );
+        let sanitized = fach_ordner_slug("../geheim").unwrap();
+        assert!(!sanitized.contains("..") && !sanitized.contains('/'));
+        assert!(fach_ordner_slug("").is_err());
+        assert!(fach_ordner_slug("   ").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_guards_block_nested_dirs_audio_file_and_export_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+
+        // Symlinked `.lern` root is rejected.
+        std::os::unix::fs::symlink(outside.path(), dir.path().join(LERN_ORDNER)).unwrap();
+        assert!(podcast_basis_ordner(dir.path(), "optik").is_err());
+
+        // Symlinked subject Podcasts folder is rejected.
+        let dir2 = tempfile::tempdir().unwrap();
+        let basis = podcast_basis_ordner(dir2.path(), "optik").unwrap();
+        std::fs::create_dir_all(&basis).unwrap();
+        std::os::unix::fs::symlink(outside.path(), basis.join(ORDNER)).unwrap();
+        assert!(podcast_basis_ordner(dir2.path(), "optik").is_err());
+
+        // Symlinked audio file inside Podcasts/ is rejected.
+        let dir3 = tempfile::tempdir().unwrap();
+        let basis3 = podcast_basis_ordner(dir3.path(), "optik").unwrap();
+        std::fs::create_dir_all(basis3.join(ORDNER)).unwrap();
+        let outside_wav = outside.path().join("fremd.wav");
+        std::fs::write(&outside_wav, b"RIFF").unwrap();
+        std::os::unix::fs::symlink(&outside_wav, basis3.join(ORDNER).join("folge.wav")).unwrap();
+        assert!(folge_audio_pfad(&basis3, "folge.wav").is_err());
+        assert!(folge_audio_pfad(&basis3, "../folge.wav").is_err());
+
+        // Symlinked export destination is rejected before reading/writing.
+        let folge = entwurf_lokal(
+            &auftrag(PodcastFormat::Briefing),
+            &[QuellInhalt {
+                titel: "Export".into(),
+                text: "Text".into(),
+            }],
+        );
+        speichere_folge(&basis3, &folge).unwrap();
+        let ziel_link = dir3.path().join("ziel.wav");
+        std::os::unix::fs::symlink(&outside_wav, &ziel_link).unwrap();
+        assert!(exportiere_audio(&basis3, &folge.slug, &ziel_link).is_err());
+    }
+
+    #[test]
+    fn progress_bookmarks_export_and_delete_validate_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let basis = podcast_basis_ordner(dir.path(), "optik").unwrap();
+        let mut folge = entwurf_lokal(
+            &auftrag(PodcastFormat::Briefing),
+            &[QuellInhalt {
+                titel: "Validierung".into(),
+                text: "Text".into(),
+            }],
+        );
+        folge.dauer_s = 12.0;
+        speichere_folge(&basis, &folge).unwrap();
+
+        // Progress rejects negative / non-finite and clamps to dauer_s.
+        assert!(fortschritt_aktualisieren(&basis, &folge.slug, -0.1).is_err());
+        assert!(fortschritt_aktualisieren(&basis, &folge.slug, f64::NAN).is_err());
+        assert!(fortschritt_aktualisieren(&basis, &folge.slug, f64::INFINITY).is_err());
+        let clamped = fortschritt_aktualisieren(&basis, &folge.slug, 99.0).unwrap();
+        assert!((clamped.gehoert_s - 12.0).abs() < 1e-9);
+
+        // Bookmarks reject invalid timestamps / IDs and normalize whitespace.
+        assert!(lesezeichen_hinzufuegen_in(&basis, &folge.slug, -1.0, "x", None).is_err());
+        assert!(lesezeichen_hinzufuegen_in(&basis, &folge.slug, f64::NAN, "x", None).is_err());
+        let mit_lz =
+            lesezeichen_hinzufuegen_in(&basis, &folge.slug, 3.0, "  Zitat  ", Some("   ")).unwrap();
+        assert_eq!(mit_lz.lesezeichen[0].zitat, "Zitat");
+        assert_eq!(mit_lz.lesezeichen[0].frage, None);
+        assert!(lesezeichen_loeschen_in(&basis, &folge.slug, "keine-ulid").is_err());
+        let unveraendert =
+            lesezeichen_loeschen_in(&basis, &folge.slug, &Id::new().to_string()).unwrap();
+        assert_eq!(unveraendert.lesezeichen.len(), 1);
+
+        // Export rejects empty path, NUL byte, missing audio_datei, and missing file on disk.
+        assert!(exportiere_audio(&basis, &folge.slug, Path::new("")).is_err());
+        assert!(exportiere_audio(&basis, &folge.slug, Path::new("a\0b.wav")).is_err());
+        let export_ziel = dir.path().join("out.wav");
+        let no_audio = exportiere_audio(&basis, &folge.slug, &export_ziel).unwrap_err();
+        assert!(no_audio.contains("noch kein Audio"), "{no_audio}");
+
+        let mut mit_fehlendem_audio = lade_folge(&basis, &folge.slug).unwrap();
+        mit_fehlendem_audio.audio_datei = Some(format!("{}.wav", folge.slug));
+        speichere_folge(&basis, &mit_fehlendem_audio).unwrap();
+        let missing_file = exportiere_audio(&basis, &folge.slug, &export_ziel).unwrap_err();
+        assert!(missing_file.contains("fehlt im Cache"), "{missing_file}");
+
+        // Delete rejects invalid slugs.
+        assert!(loesche_folge_und_audio(&basis, "../bad").is_err());
+    }
+
+    #[test]
+    fn parse_skript_entwurf_kuerze_and_quellen_edge_cases() {
+        // Plain ``` fence and raw JSON work; chapters without any turns are rejected.
+        let plain =
+            "```\n[{\"titel\":\"K1\",\"turns\":[{\"sprecher\":\"A\",\"text\":\"Hi\"}]}]\n```";
+        assert_eq!(parse_skript_antwort(plain).unwrap().len(), 1);
+        assert!(parse_skript_antwort("[{\"titel\":\"K1\",\"turns\":[]}]").is_err());
+
+        // Blank title/language and empty sources fall back cleanly.
+        let mut leer_auftrag = auftrag(PodcastFormat::Briefing);
+        leer_auftrag.titel = Some("   ".into());
+        leer_auftrag.sprache = "  ".into();
+        let f = entwurf_lokal(&leer_auftrag, &[]);
+        assert_eq!(f.titel, "Neue Podcast-Folge");
+        assert_eq!(f.sprache, "de");
+        assert_eq!(f.kapitel.len(), 1);
+
+        // kuerze collapses whitespace and slices UTF-8 safely on char boundaries.
+        assert_eq!(kuerze("  a\n\tb  ", 10), "a b");
+        assert_eq!(kuerze("äöüß", 3), "äöü…");
+
+        // quellen_fuer_fach rejects non-ULID subject IDs.
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        assert!(quellen_fuer_fach(&vault, "keine-ulid").is_err());
+    }
+
+    #[tokio::test]
+    async fn synthetisiere_folge_mit_rejects_mismatched_sample_rates() {
+        let dir = tempfile::tempdir().unwrap();
+        let basis = podcast_basis_ordner(dir.path(), "optik").unwrap();
+        let folge = entwurf_lokal(
+            &auftrag(PodcastFormat::Gespraech),
+            &[QuellInhalt {
+                titel: "Rate".into(),
+                text: "Text".into(),
+            }],
+        );
+        let stand = Arc::new(Mutex::new(None));
+        let abbruch = Arc::new(AtomicBool::new(false));
+        let aktiv = Arc::new(Mutex::new(Some(abbruch.clone())));
+        let mut zaehler = 0usize;
+
+        let err = synthetisiere_folge_mit(
+            &basis,
+            "optik",
+            folge,
+            abbruch,
+            aktiv,
+            stand.clone(),
+            move |_idx, _turn| {
+                zaehler += 1;
+                let rate = if zaehler == 1 { 1_000 } else { 2_000 };
+                async move {
+                    Ok(TurnAudio {
+                        pcm: pcm_ton(10, 1),
+                        sample_rate: rate,
+                        kosten_usd: 0.001,
+                    })
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("Abweichende Audio-Abtastrate"), "{err}");
+        let st = stand.lock().unwrap().clone().unwrap();
+        assert_eq!(st.status, PodcastJobStatus::Fehler);
+        assert!(st
+            .fehler
+            .as_deref()
+            .unwrap_or("")
+            .contains("Abweichende Audio-Abtastrate"));
+    }
 }
