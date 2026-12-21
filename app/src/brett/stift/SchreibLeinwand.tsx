@@ -1,0 +1,739 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type MutableRefObject,
+  type PointerEvent,
+} from "react";
+import { SymbolBild } from "../../design/SymbolBild";
+import {
+  abonniereHandballen,
+  coalescedEvents,
+  extractWorldPoints,
+  handballenStand,
+  isStylusEraser,
+  meldeStiftErkannt,
+  shouldIgnoreDrawingPointer,
+  type StiftPunkt,
+} from "./eingabe";
+import { hitTestStrokes } from "./glaettung";
+import {
+  EXPORT_SKALA,
+  SEITE_BREITE,
+  SEITE_HOEHE,
+  exportiereSeiteAlsDataUrl,
+  ladeExportHerunter,
+  leereLiveEbene,
+  zeichneBasisEbene,
+  zeichneLiveEbene,
+} from "./leinwand";
+import { SEITEN_RASTER, type SeitenRaster } from "./raster";
+import {
+  AUTOSAVE_DEBOUNCE_MS,
+  STANDARD_TINTE,
+  entferneStriche,
+  erstelleAutosave,
+  fuegeSeiteHinzu,
+  fuegeStrichHinzu,
+  ladeSchreibblatt,
+  registriereSchreibblattFlush,
+  setzeAktiveSeitenStriche,
+  setzeBlattRaster,
+  speichereSchreibblatt,
+  wechsleSeite,
+  type AutosavePuffer,
+  type SchreibStrich,
+  type SchreibblattDaten,
+} from "./seiten";
+import { STANDARD_VERLAUF_GRENZE, verlaufKuerzel } from "./verlauf";
+import "./schreib-leinwand.css";
+
+type SchreibWerkzeug = "stift" | "radierer";
+
+const BASIS_BREITE = 2;
+const RADIER_TOLERANZ = 14;
+const TEMP_RADIERER_KONTEXT_MS = 500;
+
+let strichZaehler = 0;
+
+function neueStrichId(): string {
+  strichZaehler += 1;
+  return `st-${Date.now().toString(36)}-${strichZaehler}`;
+}
+
+function dateinameFuerExport(titel: string | undefined, seiteNr: number): string {
+  const basis = (titel ?? "schreibblatt")
+    .toLowerCase()
+    .replace(/[^a-z0-9äöüß]+/gi, "-")
+    .replace(/^-+|-+$/g, "") || "schreibblatt";
+  return `${basis}-seite-${seiteNr}.png`;
+}
+
+function fangeZeiger(el: Element | null | undefined, pointerId: number): void {
+  try {
+    el?.setPointerCapture?.(pointerId);
+  } catch {
+    // Synthetic or cancelled pointers carry no active OS capture.
+  }
+}
+
+function leseCssFarbe(el: HTMLElement | null, varName: string, fallback: string): string {
+  if (!el || typeof getComputedStyle !== "function") return fallback;
+  const wert = getComputedStyle(el).getPropertyValue(varName).trim();
+  return wert || fallback;
+}
+
+export interface SchreibLeinwandProps {
+  blattId: string;
+  titel?: string;
+  /** Viewport/camera zoom scale for HiDPI-sharp canvas backing store. */
+  zoom?: number;
+  /** Optional ref populated with an imperative autosave flush callback (e.g. before PDF export). */
+  flushRef?: MutableRefObject<(() => void) | null>;
+  /** Diagnostic hook called whenever the static base canvas redraws. */
+  onBasisRedraw?: () => void;
+  /** Diagnostic hook called whenever the live overlay canvas redraws. */
+  onLiveRedraw?: () => void;
+  /** Custom export handler; defaults to triggering a browser PNG download. */
+  onExportPng?: (dataUrl: string, seiteNr: number, dateiname: string) => void;
+  /** Autosave debounce interval in milliseconds. */
+  autosaveMs?: number;
+}
+
+/**
+ * 2-layer HiDPI multi-page writing sheet:
+ * - Static base canvas (`data-layer="basis"`): paper grid + all committed strokes (redrawn only on
+ *   commit, undo, redo, erase, grid switch, page switch, or resize/zoom).
+ * - Live overlay canvas (`data-layer="live"`): transparent overlay rendering ONLY the active stroke
+ *   during pointer movement for 60–120 fps stylus responsiveness.
+ */
+export function SchreibLeinwand({
+  blattId,
+  titel,
+  zoom = 1,
+  flushRef,
+  onBasisRedraw,
+  onLiveRedraw,
+  onExportPng,
+  autosaveMs = AUTOSAVE_DEBOUNCE_MS,
+}: SchreibLeinwandProps) {
+  const [daten, setDaten] = useState<SchreibblattDaten>(() => ladeSchreibblatt(blattId));
+  const [werkzeug, setWerkzeug] = useState<SchreibWerkzeug>("stift");
+  const [groesse, setGroesse] = useState<{ b: number; h: number }>({ b: 400, h: 566 });
+  const [exportFehler, setExportFehler] = useState<string | null>(null);
+  const [verlaufStand, setVerlaufStand] = useState<{ undo: number; redo: number }>({ undo: 0, redo: 0 });
+  const [speicherStand, setSpeicherStand] = useState<"bereit" | "offen" | "gespeichert" | "fehler">("bereit");
+  const [themaTakt, setThemaTakt] = useState(0);
+
+  // Subscribe to shared SW1 palm-rejection state so automatic/manual pen-only mode stays synced.
+  useSyncExternalStore(abonniereHandballen, handballenStand, handballenStand);
+
+  const wurzelRef = useRef<HTMLDivElement>(null);
+  const flaecheRef = useRef<HTMLDivElement>(null);
+  const basisRef = useRef<HTMLCanvasElement>(null);
+  const liveRef = useRef<HTMLCanvasElement>(null);
+
+  const datenRef = useRef(daten);
+  datenRef.current = daten;
+  const groesseRef = useRef(groesse);
+  groesseRef.current = groesse;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const onBasisRedrawRef = useRef(onBasisRedraw);
+  onBasisRedrawRef.current = onBasisRedraw;
+  const onLiveRedrawRef = useRef(onLiveRedraw);
+  onLiveRedrawRef.current = onLiveRedraw;
+
+  // Active stroke lives strictly in refs so pointermove causes zero React re-renders and zero base redraws.
+  const aktivStrichRef = useRef<{ zeiger: number; strich: SchreibStrich } | null>(null);
+  const radierZugRef = useRef<{
+    zeiger: number;
+    temporaer: boolean;
+    letzter: [number, number];
+    vorher: SchreibStrich[];
+    hatGeloescht: boolean;
+  } | null>(null);
+  const tempRadiererBisRef = useRef(0);
+
+  // Per-page bounded Undo/Redo stacks.
+  const undoMapRef = useRef(new Map<string, SchreibStrich[][]>());
+  const redoMapRef = useRef(new Map<string, SchreibStrich[][]>());
+
+  const syncVerlauf = useCallback((seiteId: string) => {
+    const undo = undoMapRef.current.get(seiteId)?.length ?? 0;
+    const redo = redoMapRef.current.get(seiteId)?.length ?? 0;
+    setVerlaufStand((alt) => (alt.undo === undo && alt.redo === redo ? alt : { undo, redo }));
+  }, []);
+
+  // Lossless debounced autosave buffer with synchronous flush on page switch, blattId change, and unmount.
+  const montiertRef = useRef(true);
+  const speichereMitStatus = (wert: SchreibblattDaten) => {
+    const ok = speichereSchreibblatt(wert);
+    if (montiertRef.current) setSpeicherStand(ok ? "gespeichert" : "fehler");
+  };
+  const autosaveRef = useRef<AutosavePuffer<SchreibblattDaten> | null>(null);
+  if (!autosaveRef.current) {
+    autosaveRef.current = erstelleAutosave<SchreibblattDaten>(speichereMitStatus, autosaveMs);
+  }
+
+  // Recreate autosave buffer if debounce delay changes, flushing pending edits first.
+  const autosaveMsRef = useRef(autosaveMs);
+  useEffect(() => {
+    if (autosaveMsRef.current === autosaveMs) return;
+    autosaveMsRef.current = autosaveMs;
+    autosaveRef.current?.beende();
+    autosaveRef.current = erstelleAutosave<SchreibblattDaten>(speichereMitStatus, autosaveMs);
+  }, [autosaveMs]);
+
+  const planeSpeichern = useCallback((neu: SchreibblattDaten, sofort = false) => {
+    const puffer = autosaveRef.current;
+    if (!puffer) return;
+    puffer.plane(neu);
+    if (sofort) {
+      puffer.flush();
+    } else {
+      setSpeicherStand("offen");
+    }
+  }, []);
+
+  // Expose imperative flush for parent PDF export and flush on pagehide / beforeunload / unmount.
+  useEffect(() => {
+    montiertRef.current = true;
+    const flushJetzt = () => {
+      autosaveRef.current?.flush();
+    };
+    if (flushRef) flushRef.current = flushJetzt;
+    window.addEventListener("pagehide", flushJetzt);
+    window.addEventListener("beforeunload", flushJetzt);
+    return () => {
+      montiertRef.current = false;
+      window.removeEventListener("pagehide", flushJetzt);
+      window.removeEventListener("beforeunload", flushJetzt);
+      if (flushRef && flushRef.current === flushJetzt) flushRef.current = null;
+      autosaveRef.current?.beende();
+    };
+  }, [flushRef]);
+
+  // Register this sheet's flush callback so multi-task PDF export flushes sibling task sheets too.
+  useEffect(() => registriereSchreibblattFlush(blattId, () => autosaveRef.current?.flush()), [blattId]);
+
+  // Redraw static base layer when theme or background surface attributes change live (e.g. OS dark-mode switch).
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+    const beobachter = new MutationObserver(() => setThemaTakt((n) => n + 1));
+    beobachter.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-grund-hell", "data-grund-dunkel"],
+    });
+    return () => beobachter.disconnect();
+  }, []);
+
+  // Flush departing sheet before loading a different `blattId`.
+  const vorherBlattIdRef = useRef(blattId);
+  useEffect(() => {
+    if (vorherBlattIdRef.current === blattId) return;
+    autosaveRef.current?.flush();
+    vorherBlattIdRef.current = blattId;
+    aktivStrichRef.current = null;
+    radierZugRef.current = null;
+    if (liveRef.current) {
+      const { b, h } = groesseRef.current;
+      leereLiveEbene(liveRef.current, b, h, undefined, zoomRef.current);
+    }
+    undoMapRef.current.clear();
+    redoMapRef.current.clear();
+    const geladen = ladeSchreibblatt(blattId);
+    setDaten(geladen);
+    setSpeicherStand("bereit");
+    syncVerlauf(geladen.seiten[geladen.aktiveSeite].id);
+  }, [blattId, syncVerlauf]);
+
+  // Track untransformed CSS layout dimensions so ancestor `transform: scale(kam.k)` never double-scales HiDPI backing stores.
+  useLayoutEffect(() => {
+    const box = flaecheRef.current;
+    if (!box) return;
+    const miss = () => {
+      let rohB = box.clientWidth;
+      let rohH = box.clientHeight;
+      if (rohB <= 0) {
+        const r = box.getBoundingClientRect();
+        rohB = r.width;
+        rohH = r.height;
+      }
+      if (rohB <= 0) return;
+      const b = Math.max(1, Math.round(rohB));
+      const h = Math.max(1, Math.round(rohH > 0 ? rohH : (b * SEITE_HOEHE) / SEITE_BREITE));
+      setGroesse((alt) => (alt.b === b && alt.h === h ? alt : { b, h }));
+    };
+    miss();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(miss);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+
+  const aktiveSeiteObj = daten.seiten[daten.aktiveSeite] ?? daten.seiten[0];
+
+  // Keep Undo/Redo badge synced when active page changes.
+  useEffect(() => {
+    syncVerlauf(aktiveSeiteObj.id);
+  }, [aktiveSeiteObj.id, syncVerlauf]);
+
+  // Layer 1 (static base canvas): redrawn ONLY on commit, undo, redo, erase, grid switch, page switch, or resize/zoom.
+  useLayoutEffect(() => {
+    const basis = basisRef.current;
+    if (!basis) return;
+    const wurzel = wurzelRef.current;
+    const hintergrund = leseCssFarbe(wurzel, "--sheet", "#ffffff");
+    const rasterFarbe = leseCssFarbe(wurzel, "--rule", "#d4d4d8");
+    const punktFarbe = leseCssFarbe(wurzel, "--muted", "#a1a1aa");
+    const tinteFarbe = leseCssFarbe(wurzel, "--ink", "#111827");
+    zeichneBasisEbene(basis, {
+      cssBreite: groesse.b,
+      cssHoehe: groesse.h,
+      raster: daten.raster,
+      striche: aktiveSeiteObj.striche,
+      zoom,
+      hintergrund,
+      rasterFarbe,
+      punktFarbe,
+      tinteFarbe,
+    });
+    onBasisRedrawRef.current?.();
+  }, [aktiveSeiteObj.striche, daten.raster, daten.aktiveSeite, groesse.b, groesse.h, zoom, themaTakt]);
+
+  // Keep Layer 2 backing store aligned on resize/zoom (preserving any active stroke if present).
+  useLayoutEffect(() => {
+    const live = liveRef.current;
+    if (!live) return;
+    const aktiv = aktivStrichRef.current?.strich ?? null;
+    if (aktiv) {
+      const tinteFarbe = leseCssFarbe(wurzelRef.current, "--ink", "#111827");
+      zeichneLiveEbene(live, aktiv, groesse.b, groesse.h, undefined, zoom, tinteFarbe);
+    } else {
+      leereLiveEbene(live, groesse.b, groesse.h, undefined, zoom);
+    }
+  }, [groesse.b, groesse.h, zoom]);
+
+  const inSeite = useCallback((clientX: number, clientY: number): [number, number] => {
+    const box = flaecheRef.current?.getBoundingClientRect();
+    if (!box || box.width <= 0 || box.height <= 0) return [0, 0];
+    const x = ((clientX - box.left) / box.width) * SEITE_BREITE;
+    const y = ((clientY - box.top) / box.height) * SEITE_HOEHE;
+    return [Math.round(x * 10) / 10, Math.round(y * 10) / 10];
+  }, []);
+
+  const merkeUndo = useCallback(
+    (seiteId: string, vorher: SchreibStrich[]) => {
+      const alt = undoMapRef.current.get(seiteId) ?? [];
+      undoMapRef.current.set(seiteId, [...alt, vorher].slice(-STANDARD_VERLAUF_GRENZE));
+      redoMapRef.current.set(seiteId, []);
+      syncVerlauf(seiteId);
+    },
+    [syncVerlauf],
+  );
+
+  const rueckgaengig = useCallback(() => {
+    const aktuell = datenRef.current;
+    const seite = aktuell.seiten[aktuell.aktiveSeite];
+    if (!seite) return;
+    const stapel = undoMapRef.current.get(seite.id);
+    if (!stapel || stapel.length === 0) return;
+    const vorher = stapel[stapel.length - 1];
+    undoMapRef.current.set(seite.id, stapel.slice(0, -1));
+    const redo = redoMapRef.current.get(seite.id) ?? [];
+    redoMapRef.current.set(seite.id, [...redo, seite.striche].slice(-STANDARD_VERLAUF_GRENZE));
+    const neu = setzeAktiveSeitenStriche(aktuell, vorher);
+    datenRef.current = neu;
+    setDaten(neu);
+    planeSpeichern(neu);
+    syncVerlauf(seite.id);
+  }, [planeSpeichern, syncVerlauf]);
+
+  const wiederherstellen = useCallback(() => {
+    const aktuell = datenRef.current;
+    const seite = aktuell.seiten[aktuell.aktiveSeite];
+    if (!seite) return;
+    const stapel = redoMapRef.current.get(seite.id);
+    if (!stapel || stapel.length === 0) return;
+    const naechster = stapel[stapel.length - 1];
+    redoMapRef.current.set(seite.id, stapel.slice(0, -1));
+    const undo = undoMapRef.current.get(seite.id) ?? [];
+    undoMapRef.current.set(seite.id, [...undo, seite.striche].slice(-STANDARD_VERLAUF_GRENZE));
+    const neu = setzeAktiveSeitenStriche(aktuell, naechster);
+    datenRef.current = neu;
+    setDaten(neu);
+    planeSpeichern(neu);
+    syncVerlauf(seite.id);
+  }, [planeSpeichern, syncVerlauf]);
+
+  const leereLive = useCallback(() => {
+    const live = liveRef.current;
+    if (!live) return;
+    const { b, h } = groesseRef.current;
+    leereLiveEbene(live, b, h, undefined, zoomRef.current);
+  }, []);
+
+  const radiereStrecke = useCallback(
+    (von: [number, number], bis: [number, number]) => {
+      const aktuell = datenRef.current;
+      const seite = aktuell.seiten[aktuell.aktiveSeite];
+      if (!seite || seite.striche.length === 0) return;
+      const kandidaten = seite.striche.map((s) => ({
+        id: s.id,
+        punkte: s.punkte.map((p): [number, number] => [p.x, p.y]),
+        breite: s.basisBreite,
+      }));
+      const treffer = hitTestStrokes(von, bis, kandidaten, RADIER_TOLERANZ, 1);
+      if (treffer.length === 0) return;
+      const rz = radierZugRef.current;
+      if (rz && !rz.hatGeloescht) {
+        rz.hatGeloescht = true;
+        merkeUndo(seite.id, rz.vorher);
+      }
+      const neu = entferneStriche(aktuell, new Set(treffer.map((t) => t.id)));
+      datenRef.current = neu;
+      setDaten(neu);
+      planeSpeichern(neu);
+    },
+    [merkeUndo, planeSpeichern],
+  );
+
+  const beimRunter = (e: PointerEvent<HTMLCanvasElement>) => {
+    e.stopPropagation();
+    if (e.pointerType === "pen") meldeStiftErkannt();
+    const tempRadier = isStylusEraser(e);
+    if (!tempRadier && e.button !== 0) return;
+    if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) return;
+
+    e.preventDefault();
+    wurzelRef.current?.focus({ preventScroll: true });
+    fangeZeiger(liveRef.current, e.pointerId);
+
+    const aktuell = datenRef.current;
+    const seite = aktuell.seiten[aktuell.aktiveSeite];
+    if (!seite) return;
+
+    if (tempRadier || werkzeug === "radierer") {
+      const p = inSeite(e.clientX, e.clientY);
+      radierZugRef.current = {
+        zeiger: e.pointerId,
+        temporaer: tempRadier,
+        letzter: p,
+        vorher: seite.striche,
+        hatGeloescht: false,
+      };
+      radiereStrecke(p, p);
+      return;
+    }
+
+    if (aktivStrichRef.current) return;
+    const punkte: StiftPunkt[] = extractWorldPoints(e.nativeEvent ?? e, inSeite);
+    const strich: SchreibStrich = {
+      id: neueStrichId(),
+      punkte,
+      zeigerArt: e.pointerType,
+      farbe: STANDARD_TINTE,
+      basisBreite: BASIS_BREITE,
+    };
+    aktivStrichRef.current = { zeiger: e.pointerId, strich };
+    const live = liveRef.current;
+    if (live) {
+      const { b, h } = groesseRef.current;
+      const tinteFarbe = leseCssFarbe(wurzelRef.current, "--ink", "#111827");
+      zeichneLiveEbene(live, strich, b, h, undefined, zoomRef.current, tinteFarbe);
+      onLiveRedrawRef.current?.();
+    }
+  };
+
+  const beimZiehen = (e: PointerEvent<HTMLCanvasElement>) => {
+    e.stopPropagation();
+    if (e.pointerType === "pen") meldeStiftErkannt();
+
+    const rz = radierZugRef.current;
+    if (rz?.zeiger === e.pointerId) {
+      if ((rz.temporaer && !isStylusEraser(e) && !(e.buttons & 1)) || (!rz.temporaer && !(e.buttons & 1))) {
+        radierZugRef.current = null;
+        if (rz.temporaer) tempRadiererBisRef.current = Date.now() + TEMP_RADIERER_KONTEXT_MS;
+        return;
+      }
+      let prev = rz.letzter;
+      for (const sample of coalescedEvents(e.nativeEvent ?? e)) {
+        const next = inSeite(sample.clientX, sample.clientY);
+        radiereStrecke(prev, next);
+        prev = next;
+      }
+      rz.letzter = prev;
+      return;
+    }
+
+    const aktiv = aktivStrichRef.current;
+    if (!aktiv || aktiv.zeiger !== e.pointerId) return;
+    if (!(e.buttons & 1)) {
+      beimLos(e);
+      return;
+    }
+    const samples = extractWorldPoints(e.nativeEvent ?? e, inSeite);
+    let geaendert = false;
+    for (const pt of samples) {
+      const vor = aktiv.strich.punkte.at(-1);
+      if (vor && Math.hypot(pt.x - vor.x, pt.y - vor.y) < 1) continue;
+      aktiv.strich.punkte.push(pt);
+      geaendert = true;
+    }
+    if (geaendert && liveRef.current) {
+      const { b, h } = groesseRef.current;
+      const tinteFarbe = leseCssFarbe(wurzelRef.current, "--ink", "#111827");
+      zeichneLiveEbene(liveRef.current, aktiv.strich, b, h, undefined, zoomRef.current, tinteFarbe);
+      onLiveRedrawRef.current?.();
+    }
+  };
+
+  const beimLos = (e: PointerEvent<HTMLCanvasElement>) => {
+    e.stopPropagation();
+    const rz = radierZugRef.current;
+    if (rz?.zeiger === e.pointerId) {
+      if (rz.temporaer) tempRadiererBisRef.current = Date.now() + TEMP_RADIERER_KONTEXT_MS;
+      radierZugRef.current = null;
+      return;
+    }
+
+    const aktiv = aktivStrichRef.current;
+    if (!aktiv || aktiv.zeiger !== e.pointerId) return;
+    aktivStrichRef.current = null;
+    leereLive();
+
+    if (e.type === "pointercancel") return;
+    const ende = inSeite(e.clientX, e.clientY);
+    const letzter = aktiv.strich.punkte.at(-1);
+    // Inherit last sampled pen pressure on Windows Ink lift (pressure === 0) to prevent width spikes.
+    const druck =
+      e.pointerType === "pen" && e.pressure === 0 && letzter
+        ? letzter.pressure
+        : extractWorldPoints(e.nativeEvent ?? e, inSeite).at(-1)?.pressure ?? 0.5;
+    if (!letzter || Math.hypot(ende[0] - letzter.x, ende[1] - letzter.y) >= 0.5) {
+      aktiv.strich.punkte.push({ x: ende[0], y: ende[1], pressure: druck });
+    }
+    const aktuell = datenRef.current;
+    const seite = aktuell.seiten[aktuell.aktiveSeite];
+    if (!seite) return;
+    merkeUndo(seite.id, seite.striche);
+    const neu = fuegeStrichHinzu(aktuell, aktiv.strich);
+    datenRef.current = neu;
+    setDaten(neu);
+    planeSpeichern(neu);
+  };
+
+  const waehleRaster = (raster: SeitenRaster) => {
+    const neu = setzeBlattRaster(datenRef.current, raster);
+    if (neu === datenRef.current) return;
+    datenRef.current = neu;
+    setDaten(neu);
+    planeSpeichern(neu, true);
+  };
+
+  const wechsleAufSeite = (zielIndex: number) => {
+    aktivStrichRef.current = null;
+    radierZugRef.current = null;
+    leereLive();
+    // Flush departing page synchronously so no buffered strokes are ever lost on page switch.
+    autosaveRef.current?.flush();
+    const neu = wechsleSeite(datenRef.current, zielIndex);
+    datenRef.current = neu;
+    setDaten(neu);
+    planeSpeichern(neu, true);
+  };
+
+  const neueSeiteAnfuegen = () => {
+    aktivStrichRef.current = null;
+    radierZugRef.current = null;
+    leereLive();
+    autosaveRef.current?.flush();
+    const neu = fuegeSeiteHinzu(datenRef.current);
+    datenRef.current = neu;
+    setDaten(neu);
+    planeSpeichern(neu, true);
+  };
+
+  const exportierePng = () => {
+    setExportFehler(null);
+    autosaveRef.current?.flush();
+    const aktuell = datenRef.current;
+    const seite = aktuell.seiten[aktuell.aktiveSeite];
+    if (!seite) return;
+    try {
+      const dataUrl = exportiereSeiteAlsDataUrl(seite, aktuell.raster, { format: "png", skala: EXPORT_SKALA });
+      const seiteNr = aktuell.aktiveSeite + 1;
+      const dateiname = dateinameFuerExport(titel, seiteNr);
+      if (onExportPng) onExportPng(dataUrl, seiteNr, dateiname);
+      else ladeExportHerunter(dataUrl, dateiname);
+    } catch (err) {
+      setExportFehler(err instanceof Error ? err.message : "PNG-Export fehlgeschlagen.");
+    }
+  };
+
+  const beimTaste = (e: KeyboardEvent<HTMLDivElement>) => {
+    const aktion = verlaufKuerzel(e);
+    if (!aktion) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (aktion === "undo") rueckgaengig();
+    else wiederherstellen();
+  };
+
+  const seitenZahl = daten.seiten.length;
+  const seiteNr = daten.aktiveSeite + 1;
+
+  return (
+    <section
+      ref={wurzelRef}
+      className="sb-wurzel"
+      aria-label="Schreibblatt"
+      tabIndex={0}
+      onKeyDown={beimTaste}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="sb-leiste" role="toolbar" aria-label="Schreibblatt-Werkzeuge">
+        <div className="auswahl sb-werkzeugwahl" role="group" aria-label="Zeichenwerkzeug">
+          <button
+            type="button"
+            aria-pressed={werkzeug === "stift"}
+            title="Stift zum Schreiben"
+            onClick={() => setWerkzeug("stift")}
+          >
+            Stift
+          </button>
+          <button
+            type="button"
+            aria-pressed={werkzeug === "radierer"}
+            title="Strich-Radierer"
+            onClick={() => setWerkzeug("radierer")}
+          >
+            Radierer
+          </button>
+        </div>
+        <div className="auswahl sb-rasterwahl" role="group" aria-label="Seitenraster">
+          {SEITEN_RASTER.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={daten.raster === opt.id}
+              title={`Raster: ${opt.label}`}
+              onClick={() => waehleRaster(opt.id)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <div className="sb-aktionen">
+          <button
+            type="button"
+            className="sb-knopf"
+            aria-label="Rückgängig"
+            title="Rückgängig (Strg+Z)"
+            disabled={verlaufStand.undo === 0}
+            onClick={rueckgaengig}
+          >
+            <SymbolBild name="zurueck" />
+          </button>
+          <button
+            type="button"
+            className="sb-knopf"
+            aria-label="Wiederherstellen"
+            title="Wiederherstellen (Strg+Y / Strg+Umschalt+Z)"
+            disabled={verlaufStand.redo === 0}
+            onClick={wiederherstellen}
+          >
+            <span className="sb-symbol-vorwaerts">
+              <SymbolBild name="zurueck" />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="sb-knopf sb-export-png"
+            title="Aktuelle Seite inkl. Raster als HiDPI-PNG exportieren"
+            onClick={exportierePng}
+          >
+            ↓ PNG
+          </button>
+        </div>
+      </div>
+
+      <div ref={flaecheRef} className="sb-flaeche" data-raster={daten.raster} data-seite={seiteNr}>
+        <canvas ref={basisRef} className="sb-canvas sb-canvas-basis" data-layer="basis" aria-hidden="true" />
+        <canvas
+          ref={liveRef}
+          className="sb-canvas sb-canvas-live"
+          data-layer="live"
+          aria-label={`Schreibfläche Seite ${seiteNr} von ${seitenZahl}`}
+          onPointerDown={beimRunter}
+          onPointerMove={beimZiehen}
+          onPointerUp={beimLos}
+          onPointerCancel={beimLos}
+          onContextMenu={(e) => {
+            if (radierZugRef.current?.temporaer || Date.now() <= tempRadiererBisRef.current) {
+              e.preventDefault();
+            }
+          }}
+        />
+      </div>
+
+      <div className="sb-seitenleiste" role="navigation" aria-label="Seiten des Schreibblatts">
+        <button
+          type="button"
+          className="sb-knopf"
+          aria-label="Vorherige Seite"
+          title="Vorherige Seite"
+          disabled={daten.aktiveSeite <= 0}
+          onClick={() => wechsleAufSeite(daten.aktiveSeite - 1)}
+        >
+          ←
+        </button>
+        <span className="sb-seite-anzeige">
+          Seite {seiteNr} / {seitenZahl}
+        </span>
+        <button
+          type="button"
+          className="sb-knopf"
+          aria-label="Nächste Seite"
+          title="Nächste Seite"
+          disabled={daten.aktiveSeite >= seitenZahl - 1}
+          onClick={() => wechsleAufSeite(daten.aktiveSeite + 1)}
+        >
+          →
+        </button>
+        <button
+          type="button"
+          className="sb-knopf sb-neue-seite"
+          title="Neue Schreibseite anfügen"
+          onClick={neueSeiteAnfuegen}
+        >
+          + Neue Seite
+        </button>
+        {speicherStand !== "bereit" && (
+          <span
+            className={
+              speicherStand === "fehler" ? "sb-speicherstand sb-speicherstand-fehler" : "sb-speicherstand"
+            }
+            role={speicherStand === "fehler" ? "alert" : "status"}
+          >
+            {speicherStand === "offen"
+              ? "Speichert …"
+              : speicherStand === "fehler"
+                ? "Speichern fehlgeschlagen (Speicher voll)"
+                : "Gespeichert"}
+          </span>
+        )}
+      </div>
+      {exportFehler && (
+        <p className="fehler sb-fehler" role="alert">
+          {exportFehler}
+        </p>
+      )}
+    </section>
+  );
+}
