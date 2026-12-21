@@ -6490,7 +6490,7 @@ mod tests {
         assert_eq!(d1.formel_gate, FormelGate::Locked);
         assert_eq!(d1.max_help_rung, HilfeStufe::H2);
 
-        // Real `api_frage` call on a fresh Optik board proves D1 prompt, <=120 retry, and PC1 context/tool.
+        // Real `api_frage` call on a fresh Optik board proves D1 prompt, live streaming (no silent retry), and PC1 context/tool.
         let brett_live = bretter::whiteboards::anlegen(&vault, "Optik", jetzt).unwrap();
         let kontext_live = FreiKontext {
             ansicht: TUTOR.into(),
@@ -6503,7 +6503,20 @@ mod tests {
             ..FreiKontext::default()
         };
         let tutor = TutorState::default();
-        let kanal = Channel::new(|_| Ok(()));
+        let gestreamt = Arc::new(Mutex::new(Vec::<String>::new()));
+        let gestreamt_cb = Arc::clone(&gestreamt);
+        let kanal = Channel::new(move |ev| {
+            if let tauri::ipc::InvokeResponseBody::Json(s) = ev {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+                    if let Some(t) = v.get("text").and_then(|x| x.as_str()) {
+                        if !t.is_empty() {
+                            gestreamt_cb.lock().unwrap().push(t.to_string());
+                        }
+                    }
+                }
+            }
+            Ok(())
+        });
         let (_tx, mut abbruch) = tokio::sync::watch::channel(());
         let erste_kachel = ErsteKachel::default();
         let verbrauch = lern_core::ki::Verbrauch {
@@ -6515,30 +6528,17 @@ mod tests {
             "{} Was erwartest du beim Übergang in Glas?",
             vec!["Licht"; 156].join(" ")
         );
-        let kurz =
-            "Wenn Licht schräg auf Glas trifft, knickt der Strahl ab. Welche Richtung erwartest du?"
-                .to_string();
         let log = Arc::new(Mutex::new(Vec::new()));
         let spy = SpyAnbieter {
             aufrufe: Arc::clone(&log),
-            antworten: Mutex::new(vec![
-                Zug {
-                    modell: "test-canary".into(),
-                    text: lang_163,
-                    aufrufe: Vec::new(),
-                    stop: Stop::Ende,
-                    verbrauch,
-                    roh: None,
-                },
-                Zug {
-                    modell: "test-canary".into(),
-                    text: kurz.clone(),
-                    aufrufe: Vec::new(),
-                    stop: Stop::Ende,
-                    verbrauch,
-                    roh: None,
-                },
-            ]),
+            antworten: Mutex::new(vec![Zug {
+                modell: "test-canary".into(),
+                text: lang_163.clone(),
+                aufrufe: Vec::new(),
+                stop: Stop::Ende,
+                verbrauch,
+                roh: None,
+            }]),
         };
 
         let erg = tauri::async_runtime::block_on(api_frage(
@@ -6566,14 +6566,15 @@ mod tests {
         ))
         .unwrap();
 
-        assert_eq!(erg.text, kurz);
+        assert_eq!(erg.text, lang_163);
+        assert_eq!(gestreamt.lock().unwrap().concat(), lang_163);
         assert!(
-            lern_core::didaktik_policy::zaehle_woerter(&erg.text) <= 120,
-            "{}",
-            erg.text
+            erg.warnungen.iter().any(|w| w.contains("Wortlimit")),
+            "expected post-stream guardrail warning, got {:?}",
+            erg.warnungen
         );
         let aufrufe = log.lock().unwrap();
-        assert_eq!(aufrufe.len(), 2, "expected 1 guardrail retry");
+        assert_eq!(aufrufe.len(), 1, "no silent guardrail retry");
         let sys = &aufrufe[0].system;
         for marker in [
             REGIE_KOPF,
