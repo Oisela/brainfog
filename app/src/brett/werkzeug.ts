@@ -216,19 +216,26 @@ export const werkzeug = {
     if (i < 0) return;
     const eintrag = redoStapel[i];
     zurueckAktiv.add(brett);
-    // Capture currently live IDs deleted by this redo before new mappings overwrite `ersetzt`.
+    // Capture currently live IDs deleted by this redo before new mappings extend `ersetzt`.
     const geloescht = (eintrag.ersetzt ?? []).map(([alt, neu]) => [heute(alt), neu] as const);
     const { ereignisse: ausfuehren, jeEreignis, lokal } = frischeIds(eintrag.vorwaerts);
     const geschriebenErsetzt: [string, string][] = [];
+    // Always append at the chain tip so intermediate IDs stay linked to the newest ID.
+    const ketteErsetzt = (alt: string, neu: string): [string, string] | null => {
+      const tip = heute(alt);
+      if (tip === neu) return null;
+      ersetzt.set(tip, neu);
+      return [tip, neu];
+    };
     let erledigt = 0;
     try {
       for (let idx = 0; idx < ausfuehren.length; idx++) {
         const jetzt = ausfuehren[idx];
         await schreiben(jetzt);
         const paar = jeEreignis[idx];
-        if (paar && paar[0] !== paar[1]) {
-          ersetzt.set(paar[0], paar[1]);
-          geschriebenErsetzt.push(paar);
+        if (paar) {
+          const eintragPaar = ketteErsetzt(paar[0], paar[1]);
+          if (eintragPaar) geschriebenErsetzt.push(eintragPaar);
         }
         erledigt++;
         if (jetzt.art === "brett_weg" && typeof jetzt.id === "string") {
@@ -246,14 +253,14 @@ export const werkzeug = {
       for (const [alt, neu] of eintrag.bereitsErsetzt ?? []) merkePaar(alt, neu);
       for (const [alt, neu] of geschriebenErsetzt) merkePaar(alt, neu);
       for (const [alt, neu] of rueckErsetzt) {
-        if (alt !== neu) ersetzt.set(alt, neu);
-        merkePaar(alt, neu);
+        const eintragPaar = ketteErsetzt(alt, neu);
+        if (eintragPaar) merkePaar(eintragPaar[0], eintragPaar[1]);
       }
       for (const [gel, neu] of geloescht) {
         const ziel = rueckMap.get(neu);
-        if (ziel && gel !== ziel) {
-          ersetzt.set(gel, ziel);
-          merkePaar(gel, ziel);
+        if (ziel) {
+          const eintragPaar = ketteErsetzt(gel, ziel);
+          if (eintragPaar) merkePaar(eintragPaar[0], eintragPaar[1]);
         }
       }
       const alleErsetzt: [string, string][] = [...alleMap.entries()];

@@ -1251,7 +1251,7 @@ export function BrettFlaeche({
     }
     // Windows Ink stylus tail eraser (button 5 / buttons & 32) or pen side button (buttons & 2) erases temporarily without changing the selected tool.
     if (aendern && isStylusEraser(e)) {
-      if (e.pointerType === "pen" || e.button === 5 || ((e.buttons ?? 0) & 32) !== 0) meldeStiftErkannt();
+      meldeStiftErkannt();
       e.preventDefault();
       fangeZeiger(raum.current, e.pointerId);
       const p = inWelt(e.clientX, e.clientY);

@@ -524,6 +524,135 @@ describe("Windows Stylus Engine integration on BrettFlaeche, StrichKachel and Lo
     expect([...live]).toEqual([]);
   });
 
+  it("extends existing ersetzt chain instead of overwriting it (Scenario A: move after erase-undo; Scenario B: erase twice after undo)", async () => {
+    // Scenario A: draw S1 -> erase S1 -> Undo (S2) -> move S2 -> Undo x2 -> Redo x2 -> Undo x2.
+    const liveA = new Set<string>();
+    const seenA = new Set<string>();
+    const applyA = async (ev: Record<string, unknown>) => {
+      if (ev.art === "brett_lege") {
+        const id = (ev.element as { id: string }).id;
+        expect(seenA.has(id)).toBe(false);
+        seenA.add(id);
+        liveA.add(id);
+      } else if (ev.art === "brett_weg") {
+        const id = String(ev.id);
+        expect(liveA.has(id)).toBe(true);
+        liveA.delete(id);
+      } else if (ev.art === "brett_aendere") {
+        expect(liveA.has(String(ev.id))).toBe(true);
+      }
+    };
+
+    const s1A = strich([[10, 10], [30, 10]], "SA1")!;
+    await applyA(s1A);
+    werkzeug.merke("SCEN_A", gegenteil(s1A, { ...STAND, elemente: [] }, () => "U"), [s1A]);
+
+    const wegSA1 = { art: "brett_weg", wer: "ich", id: "SA1" };
+    const standSA1: BrettStand = {
+      ...STAND,
+      elemente: [{ art: "strich", id: "SA1", wer: "ich", punkte: [[1, 1], [3, 1]] }],
+    };
+    await applyA(wegSA1);
+    werkzeug.merke("SCEN_A", gegenteil(wegSA1, standSA1, () => "SA2"), [wegSA1]);
+
+    // Undo erase -> restores SA2.
+    await werkzeug.zurueck("SCEN_A", applyA);
+    expect([...liveA]).toEqual(["SA2"]);
+
+    // Move SA2 -> clears redo branch, records brett_aendere referencing SA2.
+    const moveSA2 = { art: "brett_aendere", wer: "ich", id: "SA2", felder: { punkte: [[2, 2], [4, 2]] } };
+    const standSA2: BrettStand = {
+      ...STAND,
+      elemente: [{ art: "strich", id: "SA2", wer: "ich", punkte: [[1, 1], [3, 1]] }],
+    };
+    await applyA(moveSA2);
+    werkzeug.merke("SCEN_A", gegenteil(moveSA2, standSA2, () => "U"), [moveSA2]);
+
+    // Undo move, Undo draw -> board empty.
+    await werkzeug.zurueck("SCEN_A", applyA);
+    await werkzeug.zurueck("SCEN_A", applyA);
+    expect([...liveA]).toEqual([]);
+
+    // Redo draw -> lays SA3; Redo move -> must target SA3 (not stale SA2).
+    const appliedA: Record<string, unknown>[] = [];
+    const trackA = async (ev: Record<string, unknown>) => {
+      appliedA.push(ev);
+      await applyA(ev);
+    };
+    await werkzeug.vorwaerts("SCEN_A", trackA);
+    const sa3 = [...liveA][0];
+    expect(sa3).not.toBe("SA1");
+    expect(sa3).not.toBe("SA2");
+    await werkzeug.vorwaerts("SCEN_A", trackA);
+    expect(appliedA.at(-1)).toMatchObject({ art: "brett_aendere", id: sa3 });
+
+    // Undo x2 after Redo x2 stays clean.
+    await werkzeug.zurueck("SCEN_A", applyA);
+    await werkzeug.zurueck("SCEN_A", applyA);
+    expect([...liveA]).toEqual([]);
+
+    // Scenario B: draw SB1 -> erase SB1 -> Undo (SB2) -> erase SB2 -> Undo x2 -> Redo x2 -> Undo x2.
+    const liveB = new Set<string>();
+    const seenB = new Set<string>();
+    const applyB = async (ev: Record<string, unknown>) => {
+      if (ev.art === "brett_lege") {
+        const id = (ev.element as { id: string }).id;
+        expect(seenB.has(id)).toBe(false);
+        seenB.add(id);
+        liveB.add(id);
+      } else if (ev.art === "brett_weg") {
+        const id = String(ev.id);
+        expect(liveB.has(id)).toBe(true);
+        liveB.delete(id);
+      }
+    };
+
+    const s1B = strich([[10, 10], [30, 10]], "SB1")!;
+    await applyB(s1B);
+    werkzeug.merke("SCEN_B", gegenteil(s1B, { ...STAND, elemente: [] }, () => "U"), [s1B]);
+
+    const wegSB1 = { art: "brett_weg", wer: "ich", id: "SB1" };
+    const standSB1: BrettStand = {
+      ...STAND,
+      elemente: [{ art: "strich", id: "SB1", wer: "ich", punkte: [[1, 1], [3, 1]] }],
+    };
+    await applyB(wegSB1);
+    werkzeug.merke("SCEN_B", gegenteil(wegSB1, standSB1, () => "SB2"), [wegSB1]);
+
+    // Undo erase -> restores SB2.
+    await werkzeug.zurueck("SCEN_B", applyB);
+    expect([...liveB]).toEqual(["SB2"]);
+
+    // Erase SB2 again -> ersetzt becomes SB1 -> SB2 -> SB3.
+    const wegSB2 = { art: "brett_weg", wer: "ich", id: "SB2" };
+    const standSB2: BrettStand = {
+      ...STAND,
+      elemente: [{ art: "strich", id: "SB2", wer: "ich", punkte: [[1, 1], [3, 1]] }],
+    };
+    await applyB(wegSB2);
+    werkzeug.merke("SCEN_B", gegenteil(wegSB2, standSB2, () => "SB3"), [wegSB2]);
+
+    // Undo erase (lays SB3), Undo draw (removes SB3).
+    await werkzeug.zurueck("SCEN_B", applyB);
+    expect([...liveB]).toEqual(["SB3"]);
+    await werkzeug.zurueck("SCEN_B", applyB);
+    expect([...liveB]).toEqual([]);
+
+    // Redo draw (lays SB4), Redo erase (must remove live SB4, not stale SB3).
+    await werkzeug.vorwaerts("SCEN_B", applyB);
+    expect(liveB.size).toBe(1);
+    const sb4 = [...liveB][0];
+    expect(sb4).not.toBe("SB3");
+    await werkzeug.vorwaerts("SCEN_B", applyB);
+    expect([...liveB]).toEqual([]);
+
+    // Undo x2 after Redo x2 restores SB5 then removes SB5 cleanly.
+    await werkzeug.zurueck("SCEN_B", applyB);
+    expect(liveB.size).toBe(1);
+    await werkzeug.zurueck("SCEN_B", applyB);
+    expect([...liveB]).toEqual([]);
+  });
+
   it("keeps ersetzt mappings for already-written events on partial failure in vorwaerts() and undoes both cleanly after retry", async () => {
     const live = new Set<string>();
     const a1 = strich([[10, 10], [20, 10]], "A1")!;
