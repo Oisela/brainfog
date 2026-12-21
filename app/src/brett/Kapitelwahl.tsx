@@ -161,11 +161,14 @@ export function kapitelMitNummern(kapitel: LektionKapitel[]): LektionKapitel[] {
 const oeffnePdf = async (quelle: string) => ladePdf(await pdfLesen(quelle));
 const VORSCHAU_KLEIN = 220;
 const VORSCHAU_GROSS = 720;
+const ZOOM_MIN = 75;
+const ZOOM_MAX = 200;
+const ZOOM_SCHRITT = 25;
 
 /**
- * QE1 / UI2017: one page of the PDF, small, to see what the ticked pages hold; it starts on the
- * first ticked page, ‹ › flip, and can be enlarged in a dialog to read formulas clearly. Opened
- * once per PDF and closed when the step goes.
+ * QE1 / UI2017 / #2582: one page of the PDF, small, to see what the ticked pages hold; it starts on
+ * the first ticked page, ‹ › flip, supports zooming (75–200 % + Ctrl/Cmd+wheel), and can be
+ * enlarged in a dialog to read formulas clearly. Opened once per PDF and closed when the step goes.
  */
 export function Vorschau({
   quelle,
@@ -184,13 +187,29 @@ export function Vorschau({
 }) {
   const [seite, setSeite] = useState(ab);
   const [gross, setGross] = useState(false);
+  const [zoom, setZoom] = useState(100);
   const [fehlt, setFehlt] = useState(false);
+  const [flaeche, setFlaeche] = useState<HTMLDivElement | null>(null);
+  const [grossFlaeche, setGrossFlaeche] = useState<HTMLDivElement | null>(null);
   const leinwand = useRef<HTMLCanvasElement>(null);
   const grossLeinwand = useRef<HTMLCanvasElement>(null);
   const dok = useRef<Promise<PdfDokument> | null>(null);
+  const setzeZoom = (neu: number) => setZoom(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, neu)));
+  useEffect(() => {
+    const el = gross ? grossFlaeche : flaeche;
+    if (!el) return;
+    const beiRad = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return;
+      e.preventDefault();
+      setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z + (e.deltaY < 0 ? ZOOM_SCHRITT : -ZOOM_SCHRITT))));
+    };
+    el.addEventListener("wheel", beiRad, { passive: false });
+    return () => el.removeEventListener("wheel", beiRad);
+  }, [gross, flaeche, grossFlaeche]);
   useEffect(() => setSeite(ab), [ab]);
   useEffect(() => {
     setFehlt(false);
+    setZoom(100);
     return () => {
       dok.current?.then(
         (d) => d.schliesse(),
@@ -202,7 +221,7 @@ export function Vorschau({
   useEffect(() => {
     let aus = false;
     const ziel = gross ? grossLeinwand.current : leinwand.current;
-    const zielBreite = gross ? VORSCHAU_GROSS : breite;
+    const zielBreite = Math.round(((gross ? VORSCHAU_GROSS : breite) * zoom) / 100);
     dok.current ??= oeffnen(quelle);
     dok.current
       .then((d) => (aus || !ziel ? undefined : d.zeichne(seite, ziel, zielBreite)))
@@ -215,30 +234,48 @@ export function Vorschau({
     return () => {
       aus = true;
     };
-  }, [quelle, seite, gross, breite]);
+  }, [quelle, seite, gross, breite, zoom]);
   if (fehlt) return null;
+  const zoomLeiste = (
+    <div className="lektion-vorschau-zoom" role="group" aria-label="Vorschau-Zoom">
+      <button type="button" aria-label="Verkleinern" disabled={zoom <= ZOOM_MIN} onClick={() => setzeZoom(zoom - ZOOM_SCHRITT)}>
+        −
+      </button>
+      <button type="button" aria-label="Zoom zurücksetzen" disabled={zoom === 100} onClick={() => setZoom(100)}>
+        {zoom} %
+      </button>
+      <button type="button" aria-label="Vergrößern" disabled={zoom >= ZOOM_MAX} onClick={() => setzeZoom(zoom + ZOOM_SCHRITT)}>
+        +
+      </button>
+    </div>
+  );
   return (
     <figure className="lektion-vorschau">
-      <button
-        type="button"
-        className="lektion-vorschau-bild"
-        aria-label={`Vorschau Seite ${seite} vergrößern`}
-        onClick={() => setGross(true)}
-      >
-        <canvas ref={leinwand} aria-label={`Vorschau Seite ${seite}`} />
-      </button>
+      <div ref={setFlaeche} className="lektion-vorschau-flaeche" data-gezoomt={zoom > 100 ? "ja" : undefined}>
+        <button
+          type="button"
+          className="lektion-vorschau-bild"
+          aria-label={`Vorschau Seite ${seite} vergrößern`}
+          onClick={() => setGross(true)}
+        >
+          <canvas ref={leinwand} aria-label={`Vorschau Seite ${seite}`} />
+        </button>
+      </div>
       <figcaption>
-        <button type="button" aria-label="Seite zurück" disabled={seite <= 1} onClick={() => setSeite(seite - 1)}>
-          ‹
-        </button>
-        <span>
-          Seite {seite} von {seiten}
-        </span>
-        <button type="button" aria-label="Seite vor" disabled={seite >= seiten} onClick={() => setSeite(seite + 1)}>
-          ›
-        </button>
+        <div className="lektion-vorschau-nav">
+          <button type="button" aria-label="Seite zurück" disabled={seite <= 1} onClick={() => setSeite(seite - 1)}>
+            ‹
+          </button>
+          <span>
+            Seite {seite} von {seiten}
+          </span>
+          <button type="button" aria-label="Seite vor" disabled={seite >= seiten} onClick={() => setSeite(seite + 1)}>
+            ›
+          </button>
+        </div>
+        {zoomLeiste}
         <button type="button" aria-label="Vorschau vergrößern" onClick={() => setGross(true)}>
-          +
+          ⤢
         </button>
       </figcaption>
       {gross && (
@@ -260,11 +297,14 @@ export function Vorschau({
                 ›
               </button>
             </div>
+            {zoomLeiste}
             <button type="button" aria-label="Vorschau schließen" onClick={() => setGross(false)}>
               Schließen
             </button>
           </div>
-          <canvas ref={grossLeinwand} aria-label={`Vergrößerte Vorschau Seite ${seite}`} />
+          <div ref={setGrossFlaeche} className="lektion-vorschau-flaeche" data-gezoomt={zoom > 100 ? "ja" : undefined}>
+            <canvas ref={grossLeinwand} aria-label={`Vergrößerte Vorschau Seite ${seite}`} />
+          </div>
         </Dialog>
       )}
     </figure>

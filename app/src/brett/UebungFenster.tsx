@@ -226,6 +226,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
     let aus = false;
     const startBlatt = wiederWunsch?.blatt ?? wo.datei ?? null;
     setUrsprungBlatt(startBlatt);
+    setListe(null);
+    if (!wo.wieder?.fehler) setFehler(null);
     (async () => {
       const a = await lektionApi.start(wo);
       const dateien = a.quellen.length ? a.quellen : await alleDateien();
@@ -516,8 +518,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
             <div className="uebung-vorwissen" role="region" aria-label="Vorwissen-Zwischenschritt">
               <div className="uebung-gewaehlt" aria-label="Ausgewählt">
                 <p className="lektion-titel">Aufgabe kurz im Blick</p>
-                <p className="uebung-gewaehlt-name" title={blattName?.pfad ?? blatt ?? undefined}>
-                  {auswahlText || blatt}
+                <p className="uebung-gewaehlt-name" title={blattName?.pfad ?? undefined}>
+                  {auswahlText || (blattName ? name(blattName.pfad) : "")}
                 </p>
               </div>
               <div className="uebung-vorwissen-rumpf">
@@ -549,15 +551,20 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                 </div>
               </div>
             </div>
+          ) : !lauf && liste === null && !fehler ? (
+            <div className="uebung-laden" role="status" aria-live="polite">
+              <span className="dreht" aria-hidden="true" />
+              <span>Blätter werden geladen …</span>
+            </div>
           ) : !lauf ? (
             <>
               {/* 7. 12.: first what is chosen, plain; changing it is optional and comes below. */}
-              {blatt && (
+              {blatt && blattName && (
                 <div className="uebung-gewaehlt" aria-label="Ausgewählt">
                   <p className="lektion-titel">Ausgewählt</p>
-                  <p className="uebung-gewaehlt-name" title={blattName?.pfad ?? blatt}>
-                    {blattName ? name(blattName.pfad) : blatt}
-                    {blattName && <small> {art(blattName.pfad)}</small>}
+                  <p className="uebung-gewaehlt-name" title={blattName.pfad}>
+                    {name(blattName.pfad)}
+                    <small> {art(blattName.pfad)}</small>
                   </p>
                 </div>
               )}

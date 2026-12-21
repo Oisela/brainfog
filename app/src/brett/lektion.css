@@ -9,9 +9,9 @@
      A size he drags it to still holds (groesseMerken sets it inline). */
   width: min(540px, calc(100vw - 2 * var(--s6)));
   height: auto;
-  max-height: calc(100vh - 2 * var(--s4));
+  max-height: min(780px, calc(100vh - 2 * var(--s4)));
   min-width: min(360px, calc(100vw - 2 * var(--s4)));
-  min-height: min(280px, calc(100vh - 2 * var(--s4)));
+  min-height: min(420px, calc(100vh - 2 * var(--s4)));
   max-width: calc(100vw - 2 * var(--s4));
   font-size: var(--t-s);
   line-height: var(--lh-s);
@@ -107,7 +107,9 @@
 .lektion-quellen:only-of-type {
   flex: 1;
   min-height: 0;
+  max-height: 16rem;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .lektion-quelle {
   display: flex;
@@ -141,6 +143,7 @@
   flex: none;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--s2);
   margin: 0 0 var(--s2);
   padding: 0;
@@ -664,6 +667,12 @@ button.plan-schritt:hover {
 .lektion-vorschau {
   margin: var(--s2) 0 0;
 }
+.lektion-vorschau-flaeche {
+  max-width: 100%;
+  max-height: 24rem;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
 .lektion-vorschau-bild {
   display: block;
   padding: 0;
@@ -681,8 +690,12 @@ button.plan-schritt:hover {
   height: auto;
   border: 1px solid var(--rule);
 }
+.lektion-vorschau-flaeche[data-gezoomt="ja"] canvas {
+  max-width: none;
+}
 .lektion-vorschau figcaption {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
   margin-top: var(--s1);
@@ -691,6 +704,9 @@ button.plan-schritt:hover {
   font-variant-numeric: tabular-nums;
 }
 .dialog.lektion-vorschau-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
   width: min(760px, calc(100vw - 2 * var(--s4)));
   max-width: min(760px, calc(100vw - 2 * var(--s4)));
   scrollbar-gutter: stable;
@@ -710,12 +726,32 @@ button.plan-schritt:hover {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.lektion-vorschau-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-left: auto;
+}
+.lektion-vorschau-zoom > button {
+  min-width: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  font-variant-numeric: tabular-nums;
+}
+.lektion-vorschau-dialog .lektion-vorschau-flaeche {
+  flex: 1;
+  min-height: 0;
+  max-height: calc(100vh - 8rem);
+}
 .lektion-vorschau-dialog canvas {
   display: block;
   max-width: 100%;
   height: auto;
-  margin: var(--s2) auto 0;
+  margin: 0 auto;
   border: 1px solid var(--rule);
+}
+.lektion-vorschau-dialog .lektion-vorschau-flaeche[data-gezoomt="ja"] canvas {
+  max-width: none;
+  margin: 0;
 }
 /* LP1: the whole run and the step now, each a word, a bar and a number. */
 .lektion-balken-zeile {
@@ -799,6 +835,15 @@ button.plan-schritt:hover {
   overflow-wrap: anywhere;
 }
 /* „Übung starten“ (7. 12.): the chosen sheet first, plain, on its own ground; the list below is optional. */
+.uebung-laden {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  padding: var(--s6) 0;
+  color: var(--muted);
+}
 .uebung-gewaehlt {
   margin-bottom: var(--s3);
 }

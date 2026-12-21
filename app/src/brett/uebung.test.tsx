@@ -2399,4 +2399,45 @@ describe("Vorwissen-Zwischenschritt vor der Theorie-Vorbereitung (VW1983)", () =
     await klick("×");
     expect(lektionFenster.zustand()).toBeNull();
   });
+
+  it("shows a calm loading state without raw file ID or error banner while sources load (#2574)", async () => {
+    let fertig: (v: unknown) => void = () => {};
+    befehle.tutor_lektion_start = () => new Promise((ja) => (fertig = ja));
+    const rohId = "01JRAWFILEID00000000000000";
+
+    await act(async () => root.render(<UebungFenster wo={{ datei: rohId, uebung: true }} />));
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.querySelector(".uebung-laden")?.textContent).toContain("werden geladen");
+    expect(dialog.textContent).not.toContain(rohId);
+    expect(dialog.querySelector('.fehler, [role="alert"]')).toBeNull();
+    expect(knopf("Los")!.disabled).toBe(true);
+
+    await act(async () => {
+      fertig({
+        cortex: "T3",
+        quellen: [
+          { datei: rohId, pfad: "T3/Übungsblatt 10.pdf", gewaehlt: true, dateiart: "uebungsblatt" },
+          { datei: "D2", pfad: "T3/Übungsblatt 11.pdf", gewaehlt: false, dateiart: "uebungsblatt" },
+        ],
+      });
+    });
+
+    expect(dialog.querySelector(".uebung-laden")).toBeNull();
+    expect(dialog.querySelector(".uebung-gewaehlt-name")?.textContent).toContain("Übungsblatt 10");
+    expect(dialog.textContent).not.toContain(rohId);
+    expect(knopf("Los")!.disabled).toBe(false);
+  });
+
+  it("keeps exercise dialog options centered and sheet list height bounded (#2574, #2576)", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const lektionCss = fs.readFileSync(path.resolve(__dirname, "lektion.css"), "utf8");
+    const ketteCss = fs.readFileSync(path.resolve(__dirname, "uebung-kette.css"), "utf8");
+
+    expect(lektionCss).toMatch(/\.lektion-wahl\s*\{[^}]*align-items:\s*center;/);
+    expect(lektionCss).toMatch(/\.lektion-quellen:only-of-type\s*\{[^}]*max-height:/);
+    expect(lektionCss).toMatch(/\.lektion-quellen:only-of-type\s*\{[^}]*scrollbar-gutter:\s*stable;/);
+    expect(ketteCss).toMatch(/\.uebung-weg\s+li\s*\+\s*li::before\s*\{[^}]*left:\s*calc\(-1 \* var\(--s4\) \/ 2\);/);
+  });
 });
+

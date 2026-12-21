@@ -289,3 +289,64 @@ it("VB1: adds hierarchical chapter numbers to unnumbered bookmarks while skippin
     "LiteraturverzeichnisS. 26–30",
   ]);
 });
+
+it("zooms PDF preview in steps with bounds, reset, enlarged dialog sync, and Ctrl+wheel (#2582)", async () => {
+  const gezeichnet: Array<{ seite: number; breite: number }> = [];
+  const oeffnen = vi.fn(async () => ({
+    seiten: 6,
+    zeichne: async (s: number, _c: HTMLCanvasElement, breite: number) => void gezeichnet.push({ seite: s, breite }),
+    stuecke: async () => [],
+    schliesse: () => {},
+  }));
+  await act(async () =>
+    root.render(<Kapitelwahl datei="D" onWahl={() => {}} laden={async () => G} oeffnen={oeffnen} />),
+  );
+
+  const minus = (el: ParentNode) => el.querySelector<HTMLButtonElement>('[aria-label="Verkleinern"]')!;
+  const plus = (el: ParentNode) => el.querySelector<HTMLButtonElement>('[aria-label="Vergrößern"]')!;
+  const reset = (el: ParentNode) => el.querySelector<HTMLButtonElement>('[aria-label="Zoom zurücksetzen"]')!;
+
+  expect(reset(host).textContent).toBe("100 %");
+  expect(reset(host).disabled).toBe(true);
+  expect(minus(host).disabled).toBe(false);
+  expect(plus(host).disabled).toBe(false);
+
+  // Zoom in to 125 % -> redraws at 220 * 1.25 = 275.
+  await act(async () => plus(host).click());
+  expect(reset(host).textContent).toBe("125 %");
+  expect(reset(host).disabled).toBe(false);
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 275 });
+
+  // Zoom out twice to 75 % (minimum) -> minus becomes disabled.
+  await act(async () => minus(host).click());
+  await act(async () => minus(host).click());
+  expect(reset(host).textContent).toBe("75 %");
+  expect(minus(host).disabled).toBe(true);
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 165 });
+
+  // Reset returns to 100 %.
+  await act(async () => reset(host).click());
+  expect(reset(host).textContent).toBe("100 %");
+  expect(reset(host).disabled).toBe(true);
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 220 });
+
+  // Open enlarged dialog and zoom up to 200 % max, plus Ctrl+wheel down.
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Vorschau vergrößern"]')!.click());
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Vorschau Seite 1 von 6"]')!;
+  for (let i = 0; i < 4; i++) {
+    await act(async () => plus(dialog).click());
+  }
+  expect(reset(dialog).textContent).toBe("200 %");
+  expect(plus(dialog).disabled).toBe(true);
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 1440 });
+
+  const flaeche = dialog.querySelector<HTMLElement>(".lektion-vorschau-flaeche")!;
+  await act(async () => {
+    const e = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true });
+    Object.defineProperty(e, "ctrlKey", { value: true });
+    flaeche.dispatchEvent(e);
+  });
+  expect(reset(dialog).textContent).toBe("175 %");
+  expect(gezeichnet.at(-1)).toEqual({ seite: 1, breite: 1260 });
+});
+
