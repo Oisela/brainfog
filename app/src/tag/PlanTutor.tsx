@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import type { FachZeile } from "../api";
 import { Haken } from "../design/Tinte";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
@@ -127,8 +127,16 @@ export function PlanTutor({
   // The newest proposal; older ones stay in the log until taken or left.
   const v = seite.vorschlaege.at(-1) ?? null;
 
+  const aktivRef = useRef(true);
   const denktRef = useRef(false);
   const entscheidetRef = useRef(false);
+
+  useEffect(() => {
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+    };
+  }, []);
 
   async function senden(e?: FormEvent) {
     e?.preventDefault();
@@ -139,19 +147,23 @@ export function PlanTutor({
     setFehler(null);
     setDenkt(true);
     setGespraech((g) => [...g, { von: "ich", text }, { von: "er", text: "" }]);
-    const zeige = (t: string) => setGespraech((g) => [...g.slice(0, -1), { von: "er", text: t }]);
+    const zeige = (t: string) => {
+      if (aktivRef.current) setGespraech((g) => [...g.slice(0, -1), { von: "er", text: t }]);
+    };
     let bisher = "";
     try {
       const r = await frei.frage(text, { ansicht: "plan", fach: null, blatt: null }, (stueck) => zeige((bisher += stueck)));
+      if (!aktivRef.current) return;
       zeige(r.text);
       await onNeu();
     } catch (err) {
+      if (!aktivRef.current) return;
       setFehler(String(err));
       setEingabe((alt) => (alt ? alt : text));
       setGespraech((g) => g.slice(0, -2));
     } finally {
       denktRef.current = false;
-      setDenkt(false);
+      if (aktivRef.current) setDenkt(false);
     }
   }
 
@@ -162,8 +174,10 @@ export function PlanTutor({
     try {
       await api.entscheiden(v.id, uebernehmen);
       await onNeu();
+      if (!aktivRef.current) return;
       onZurueck(uebernehmen ? "Plan geändert, steht im Verlauf des Plans." : "Nichts geändert.");
     } catch (err) {
+      if (!aktivRef.current) return;
       setFehler(String(err));
     } finally {
       entscheidetRef.current = false;

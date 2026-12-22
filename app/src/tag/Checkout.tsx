@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { FachZeile } from "../api";
 import { dazugekommenEintraege } from "../ansichten/heute-karten";
 import { Haken, Skizze } from "../design/Tinte";
@@ -38,25 +38,44 @@ export function Checkout({
   const [erledigend, setErledigend] = useState<string[]>([]);
   const [fehler, setFehler] = useState<string | null>(null);
   const feld = useRef<HTMLInputElement>(null);
+  const aktivRef = useRef(true);
+  const wocheSeqRef = useRef(0);
+
+  useEffect(() => {
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let aktuell = true;
+    const wocheSeq = ++wocheSeqRef.current;
     api.checkoutVorschau().then(
       (v) => {
         if (!aktuell) return;
         setVorschau(v);
         setGewaehlt(v.morgen_vorschlag.filter((id) => v.morgen_auswahl.some((p) => p.id === id)));
+        setFehler(null);
       },
       (e) => aktuell && setFehler(String(e)),
     );
     api.woche().then(
-      (w) => aktuell && setWoche(w),
+      (w) => aktuell && wocheSeq === wocheSeqRef.current && setWoche(w),
       () => {},
     );
     return () => {
       aktuell = false;
     };
-  }, [api]);
+  }, [api, datum]);
+
+  const geschafft = useMemo(() => {
+    if (!vorschau) return [];
+    return [
+      ...vorschau.geschafft.map((p) => ({ key: p.id, inhalt: <PunktText punkt={p} faecher={faecher} /> })),
+      ...dazugekommenEintraege(vorschau.dazugekommen).map((e) => ({ key: e.text, inhalt: `${e.anzahl} ${e.text}` })),
+    ];
+  }, [vorschau, faecher]);
 
   async function fertig() {
     if (speichert || erledigend.length > 0) return;
@@ -64,8 +83,10 @@ export function Checkout({
     setFehler(null);
     try {
       await api.checkoutAbschliessen(notiz.trim() || null, gewaehlt);
+      if (!aktivRef.current) return;
       onFertig();
     } catch (e) {
+      if (!aktivRef.current) return;
       setFehler(String(e));
       setSpeichert(false);
     }
@@ -77,7 +98,14 @@ export function Checkout({
     setFehler(null);
     try {
       await api.punktAbhaken(id);
-      void api.woche().then(setWoche, () => {});
+      if (!aktivRef.current) return;
+      const wocheSeq = ++wocheSeqRef.current;
+      void api.woche().then(
+        (w) => {
+          if (aktivRef.current && wocheSeq === wocheSeqRef.current) setWoche(w);
+        },
+        () => {},
+      );
       setGewaehlt((g) => g.filter((x) => x !== id));
       setVorschau((alt) => {
         if (!alt) return alt;
@@ -93,9 +121,10 @@ export function Checkout({
         };
       });
     } catch (e) {
+      if (!aktivRef.current) return;
       setFehler(String(e));
     } finally {
-      setErledigend((alt) => alt.filter((x) => x !== id));
+      if (aktivRef.current) setErledigend((alt) => alt.filter((x) => x !== id));
     }
   }
 
@@ -116,11 +145,6 @@ export function Checkout({
       </div>
     );
   }
-
-  const geschafft = [
-    ...vorschau.geschafft.map((p) => ({ key: p.id, inhalt: <PunktText punkt={p} faecher={faecher} /> })),
-    ...dazugekommenEintraege(vorschau.dazugekommen).map((e) => ({ key: e.text, inhalt: `${e.anzahl} ${e.text}` })),
-  ];
 
   const aktionen =
     schritt === 0 ? (
