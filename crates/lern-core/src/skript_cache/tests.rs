@@ -474,3 +474,139 @@ fn unnumbered_entries_on_same_page_are_kept_when_titles_differ() {
         ]
     );
 }
+
+#[test]
+fn corrupt_empty_missing_fields_and_invalid_stamps_miss_and_rebuild_atomically() {
+    let quelle = "Optik/Skript.pdf";
+    let (_d, v, _pfad) = vault_mit_skript(&crate::testvault::pdf("Skript", 4));
+    let ziel = cache_datei(&v, quelle);
+    std::fs::create_dir_all(ziel.parent().unwrap()).unwrap();
+
+    let defekte: &[(&str, &[u8])] = &[
+        ("0-byte", b""),
+        ("abgeschnitten", br#"{"schema":1,"quelle":"Optik/Skript.pdf","stempel":"#),
+        ("kein-utf8", &[0xff, 0xfe, 0x00, 0x7b]),
+        (
+            "fehlende-felder",
+            br#"{"schema":1,"quelle":"Optik/Skript.pdf"}"#,
+        ),
+        (
+            "falsches-schema",
+            br#"{"schema":99,"quelle":"Optik/Skript.pdf","stempel":"10-20","seiten":4,"toc_herkunft":"keine"}"#,
+        ),
+        (
+            "leerer-stempel",
+            br#"{"schema":1,"quelle":"Optik/Skript.pdf","stempel":"","seiten":4,"toc_herkunft":"keine"}"#,
+        ),
+        (
+            "ungueltiger-stempel",
+            br#"{"schema":1,"quelle":"Optik/Skript.pdf","stempel":"123-abc","seiten":4,"toc_herkunft":"keine"}"#,
+        ),
+        (
+            "negativer-stempel",
+            br#"{"schema":1,"quelle":"Optik/Skript.pdf","stempel":"-1-20","seiten":4,"toc_herkunft":"keine"}"#,
+        ),
+    ];
+
+    for (fall, inhalt) in defekte {
+        std::fs::write(&ziel, inhalt).unwrap();
+        let s = status(&v, quelle).unwrap();
+        assert_eq!(s.status, CacheStatus::Fehlt, "fall={fall}");
+        assert!(s.stempel_cache.is_none(), "fall={fall}");
+        assert!(lesen_aktuell(&v, quelle).unwrap().is_none(), "fall={fall}");
+        assert!(formel_nachschlagen(&v, quelle, "Feld").unwrap().is_empty());
+
+        // Rebuild cleanly via notations_delta_setzen as well as annehmen.
+        let delta = notations_delta_setzen(&v, quelle, &["U statt V".into()]).unwrap();
+        assert_eq!(delta, vec!["U statt V"], "fall={fall}");
+        assert_eq!(status(&v, quelle).unwrap().status, CacheStatus::Aktuell);
+        assert!(lesen_aktuell(&v, quelle).unwrap().is_some());
+    }
+
+    // Atomic write leaves only the final cache file, no leftover temp files.
+    let eintraege: Vec<_> = std::fs::read_dir(ziel.parent().unwrap())
+        .unwrap()
+        .collect::<std::io::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(eintraege.len(), 1);
+}
+
+#[test]
+fn missing_source_and_traversal_paths_are_handled_safely() {
+    let quelle = "Optik/Skript.pdf";
+    let (_d, v, pfad) = vault_mit_skript(&crate::testvault::pdf("Skript", 4));
+    let mut auf = auftrag(&v, quelle).unwrap();
+    annehmen(&v, &auf, &serde_json::json!({ "notations_delta": ["SI"] })).unwrap();
+
+    // Remove source PDF: existing cache becomes stale, reads return None, writes reject.
+    std::fs::remove_file(&pfad).unwrap();
+    let st = status(&v, quelle).unwrap();
+    assert_eq!(st.status, CacheStatus::Veraltet);
+    assert!(st.stempel_aktuell.is_none());
+    assert!(lesen_aktuell(&v, quelle).unwrap().is_none());
+    assert!(formel_nachschlagen(&v, quelle, "SI").unwrap().is_empty());
+    assert!(auftrag(&v, quelle).is_err());
+    assert!(notations_delta_setzen(&v, quelle, &["SI".into()]).is_err());
+
+    // Traversal and absolute paths are rejected everywhere, including manipulated Auftrag structs.
+    for boese in [
+        "../evil.pdf",
+        "Optik/../evil.pdf",
+        "/etc/passwd.pdf",
+        "/abs/Skript.pdf",
+        "C:\\evil.pdf",
+        ".versteckt.pdf",
+    ] {
+        assert!(status(&v, boese).is_err(), "status: {boese}");
+        assert!(lesen_aktuell(&v, boese).is_err(), "lesen: {boese}");
+        assert!(auftrag(&v, boese).is_err(), "auftrag: {boese}");
+        assert!(
+            notations_delta_setzen(&v, boese, &["SI".into()]).is_err(),
+            "delta: {boese}"
+        );
+        auf.quelle = boese.to_string();
+        assert!(
+            annehmen(&v, &auf, &serde_json::json!({ "notations_delta": [] })).is_err(),
+            "annehmen: {boese}"
+        );
+    }
+
+    // Invalid timestamp in Auftrag is rejected on write.
+    auf.quelle = quelle.to_string();
+    auf.stempel = "kaputt".to_string();
+    assert!(annehmen(&v, &auf, &serde_json::json!({ "notations_delta": [] })).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_in_cache_path_are_rejected_on_read_and_write() {
+    use std::os::unix::fs::symlink;
+
+    let quelle = "Optik/Skript.pdf";
+    let (dir, v, _pfad) = vault_mit_skript(&crate::testvault::pdf("Skript", 4));
+    let auf = auftrag(&v, quelle).unwrap();
+    let ziel = cache_datei(&v, quelle);
+    std::fs::create_dir_all(ziel.parent().unwrap()).unwrap();
+
+    // 1. Symlink at the cache file itself must neither be read nor overwritten.
+    let aussen_datei = dir.path().join("geheim.json");
+    std::fs::write(&aussen_datei, b"unveraendert").unwrap();
+    symlink(&aussen_datei, &ziel).unwrap();
+    assert!(status(&v, quelle).is_err());
+    assert!(lesen_aktuell(&v, quelle).is_err());
+    assert!(notations_delta_setzen(&v, quelle, &["SI".into()]).is_err());
+    assert!(annehmen(&v, &auf, &serde_json::json!({ "notations_delta": [] })).is_err());
+    assert_eq!(std::fs::read(&aussen_datei).unwrap(), b"unveraendert");
+    std::fs::remove_file(&ziel).unwrap();
+
+    // 2. Symlink at `.lern/skript-cache` must be rejected and outside dir left untouched.
+    let aussen_ordner = dir.path().join("aussen-cache");
+    std::fs::create_dir_all(&aussen_ordner).unwrap();
+    std::fs::remove_dir(ziel.parent().unwrap()).unwrap();
+    symlink(&aussen_ordner, ziel.parent().unwrap()).unwrap();
+    assert!(status(&v, quelle).is_err());
+    assert!(lesen_aktuell(&v, quelle).is_err());
+    assert!(notations_delta_setzen(&v, quelle, &["SI".into()]).is_err());
+    assert!(annehmen(&v, &auf, &serde_json::json!({ "notations_delta": [] })).is_err());
+    assert_eq!(std::fs::read_dir(&aussen_ordner).unwrap().count(), 0);
+}

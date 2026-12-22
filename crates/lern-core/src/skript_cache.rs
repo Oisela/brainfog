@@ -4,14 +4,14 @@
 //! invalidated using `pdftext`'s existing `size-mtime` file stamp.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::atomic::write_json;
 use crate::bretter::plan::{gliederung, GliederungHerkunft, LektionKapitel};
-use crate::error::{Error, Result};
+use crate::error::{io, Error, Result};
 use crate::ki::{self, Prompt};
 use crate::quelltext::SeitenText;
 use crate::vault::LOCAL_DIR;
@@ -19,6 +19,7 @@ use crate::{pdf, pdftext, Vault};
 
 pub(crate) const ORDNER: &str = "skript-cache";
 pub const SCHEMA: u32 = 1;
+const MAX_CACHE_BYTES: u64 = 4 * 1024 * 1024;
 /// Hard line cap for the compact notation delta (`5–12` lines, strictly `< 200` tokens).
 pub const MAX_DELTA_ZEILEN: usize = 12;
 /// Total formatted character budget (`"- " + line + "\n"`), keeping the delta strictly `< 200` tokens.
@@ -127,6 +128,7 @@ pub struct Auftrag {
     pub kontext: String,
 }
 
+#[cfg(test)]
 fn cache_datei(vault: &Vault, quelle: &str) -> PathBuf {
     vault
         .root()
@@ -139,15 +141,94 @@ fn abgelehnt(text: impl Into<String>) -> Error {
     Error::Rejected(text.into())
 }
 
-fn lese_roh(vault: &Vault, quelle: &str) -> Option<SkriptCache> {
-    let text = std::fs::read_to_string(cache_datei(vault, quelle)).ok()?;
-    let c: SkriptCache = serde_json::from_str(&text).ok()?;
-    (c.schema == SCHEMA && c.quelle == quelle).then_some(c)
+/// Validates `pdftext::stempel`'s `<size>-<mtime_secs>` format so corrupt timestamps count as a miss.
+pub(crate) fn gueltiger_stempel(stempel: &str) -> bool {
+    let Some((groesse, zeit)) = stempel.split_once('-') else {
+        return false;
+    };
+    !groesse.is_empty()
+        && !zeit.is_empty()
+        && groesse.bytes().all(|b| b.is_ascii_digit())
+        && zeit.bytes().all(|b| b.is_ascii_digit())
+        && groesse.parse::<u64>().is_ok()
+        && zeit.parse::<u64>().is_ok()
+}
+
+fn pruefe_kein_symlink(pfad: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(pfad) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(abgelehnt(format!(
+            "Symlinks sind im Cache-Pfad nicht erlaubt: {}",
+            pfad.display()
+        ))),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io(pfad)(e)),
+    }
+}
+
+/// Resolves `.lern/<ordner>/<hash>.json` after rejecting symlinks and verifying the cache folder
+/// stays inside the vault root.
+pub(crate) fn cache_datei_sicher(
+    vault: &Vault,
+    ordner_name: &str,
+    quelle: &str,
+) -> Result<PathBuf> {
+    let local = vault.root().join(LOCAL_DIR);
+    pruefe_kein_symlink(&local)?;
+    let ordner = local.join(ordner_name);
+    pruefe_kein_symlink(&ordner)?;
+    if std::fs::symlink_metadata(&ordner).is_ok() {
+        let basis = std::fs::canonicalize(vault.root()).map_err(io(vault.root()))?;
+        let ziel = std::fs::canonicalize(&ordner).map_err(io(&ordner))?;
+        if !ziel.starts_with(&basis) {
+            return Err(abgelehnt(format!(
+                "Cache-Ordner verlässt den Vault: {}",
+                ordner.display()
+            )));
+        }
+    }
+    let datei = ordner.join(format!("{}.json", pdftext::quelle_hash(quelle)));
+    pruefe_kein_symlink(&datei)?;
+    Ok(datei)
+}
+
+pub(crate) fn lese_cache_text(
+    vault: &Vault,
+    ordner_name: &str,
+    quelle: &str,
+) -> Result<Option<String>> {
+    let pfad = cache_datei_sicher(vault, ordner_name, quelle)?;
+    let meta = match std::fs::symlink_metadata(&pfad) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Ok(None),
+    };
+    if meta.file_type().is_symlink() {
+        return Err(abgelehnt(format!(
+            "Symlinks sind im Cache-Pfad nicht erlaubt: {}",
+            pfad.display()
+        )));
+    }
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CACHE_BYTES {
+        return Ok(None);
+    }
+    Ok(std::fs::read_to_string(&pfad).ok())
+}
+
+fn lese_roh(vault: &Vault, quelle: &str) -> Result<Option<SkriptCache>> {
+    let Some(text) = lese_cache_text(vault, ORDNER, quelle)? else {
+        return Ok(None);
+    };
+    let Ok(c) = serde_json::from_str::<SkriptCache>(&text) else {
+        return Ok(None);
+    };
+    Ok((c.schema == SCHEMA && c.quelle == quelle && gueltiger_stempel(&c.stempel)).then_some(c))
 }
 
 fn speichern(vault: &Vault, cache: &SkriptCache) -> Result<()> {
+    let pfad = cache_datei_sicher(vault, ORDNER, &cache.quelle)?;
     let wert = serde_json::to_value(cache)?;
-    write_json(&cache_datei(vault, &cache.quelle), &wert)
+    write_json(&pfad, &wert)
 }
 
 fn delta_gewicht(zeile: &str) -> usize {
@@ -219,7 +300,7 @@ pub fn status(vault: &Vault, quelle: &str) -> Result<SkriptVorverarbeitungStatus
     let quelle = pruefe_quelle(vault, quelle)?;
     let pfad = pdf::finde(vault, quelle)?;
     let stempel_aktuell = pfad.as_deref().and_then(pdftext::stempel);
-    let cache = lese_roh(vault, quelle);
+    let cache = lese_roh(vault, quelle)?;
     let (status, stempel_cache, hat_notations_delta, hat_toc, toc_eintraege, formeln_anzahl) =
         match cache {
             None => (CacheStatus::Fehlt, None, false, false, 0, 0),
@@ -254,7 +335,7 @@ pub fn status(vault: &Vault, quelle: &str) -> Result<SkriptVorverarbeitungStatus
 /// Returns the cached preprocessing artifact only when it matches the PDF's current `size-mtime` stamp.
 pub fn lesen_aktuell(vault: &Vault, quelle: &str) -> Result<Option<SkriptCache>> {
     let quelle = pruefe_quelle(vault, quelle)?;
-    let Some(c) = lese_roh(vault, quelle) else {
+    let Some(c) = lese_roh(vault, quelle)? else {
         return Ok(None);
     };
     let jetzt = pdf::finde(vault, quelle)?.and_then(|p| pdftext::stempel(&p));
@@ -274,7 +355,7 @@ pub fn notations_delta_setzen(
         .ok_or_else(|| abgelehnt(format!("Kein lokales PDF namens {quelle}.")))?;
     let stempel = pdftext::stempel(&pfad)
         .ok_or_else(|| abgelehnt(format!("Zeitstempel für {quelle} nicht lesbar.")))?;
-    let cache = match lese_roh(vault, quelle).filter(|c| c.stempel == stempel) {
+    let cache = match lese_roh(vault, quelle)?.filter(|c| c.stempel == stempel) {
         Some(mut c) => {
             c.notations_delta = sauber.clone();
             c
@@ -712,7 +793,13 @@ fn filtere_formeln(wert: &Value, seiten: u32) -> Vec<FormelEintrag> {
 /// deterministic formula candidates while appending new valid model entries, and writes the
 /// local cache atomically.
 pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<SkriptCache> {
-    pdftext::nicht_verdeckt(vault, &auftrag.quelle)?;
+    let quelle = pruefe_quelle(vault, &auftrag.quelle)?;
+    if !gueltiger_stempel(&auftrag.stempel) {
+        return Err(abgelehnt(format!(
+            "Ungültiger Zeitstempel: `{}`",
+            auftrag.stempel
+        )));
+    }
     if !eingabe.is_object() {
         return Err(abgelehnt("Ungültige Antwort der Skript-Vorverarbeitung."));
     }
@@ -739,7 +826,7 @@ pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<Skr
     }
     let cache = SkriptCache {
         schema: SCHEMA,
-        quelle: auftrag.quelle.clone(),
+        quelle: quelle.to_string(),
         stempel: auftrag.stempel.clone(),
         seiten: auftrag.seiten,
         notations_delta,

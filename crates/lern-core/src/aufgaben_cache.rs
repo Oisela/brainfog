@@ -4,7 +4,6 @@
 //! mode query matching tasks directly from this cache without scanning any PDF.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,8 +13,7 @@ use crate::blatt::aus_pdf;
 use crate::error::{Error, Result};
 use crate::ki::{self, Prompt};
 use crate::quelltext::SeitenText;
-use crate::skript_cache::CacheStatus;
-use crate::vault::LOCAL_DIR;
+use crate::skript_cache::{cache_datei_sicher, gueltiger_stempel, lese_cache_text, CacheStatus};
 use crate::{altpruefung, pdf, pdftext, quellenrang, uebersicht, Vault};
 
 pub(crate) const ORDNER: &str = "aufgaben-cache";
@@ -113,10 +111,11 @@ pub struct Auftrag {
     pub kontext: String,
 }
 
-fn cache_datei(vault: &Vault, quelle: &str) -> PathBuf {
+#[cfg(test)]
+fn cache_datei(vault: &Vault, quelle: &str) -> std::path::PathBuf {
     vault
         .root()
-        .join(LOCAL_DIR)
+        .join(crate::vault::LOCAL_DIR)
         .join(ORDNER)
         .join(format!("{}.json", pdftext::quelle_hash(quelle)))
 }
@@ -134,15 +133,20 @@ fn pruefe_quelle<'a>(vault: &Vault, quelle: &'a str) -> Result<&'a str> {
     Ok(quelle)
 }
 
-fn lese_roh(vault: &Vault, quelle: &str) -> Option<AufgabenCache> {
-    let text = std::fs::read_to_string(cache_datei(vault, quelle)).ok()?;
-    let c: AufgabenCache = serde_json::from_str(&text).ok()?;
-    (c.schema == SCHEMA && c.quelle == quelle).then_some(c)
+fn lese_roh(vault: &Vault, quelle: &str) -> Result<Option<AufgabenCache>> {
+    let Some(text) = lese_cache_text(vault, ORDNER, quelle)? else {
+        return Ok(None);
+    };
+    let Ok(c) = serde_json::from_str::<AufgabenCache>(&text) else {
+        return Ok(None);
+    };
+    Ok((c.schema == SCHEMA && c.quelle == quelle && gueltiger_stempel(&c.stempel)).then_some(c))
 }
 
 fn speichern(vault: &Vault, cache: &AufgabenCache) -> Result<()> {
+    let pfad = cache_datei_sicher(vault, ORDNER, &cache.quelle)?;
     let wert = serde_json::to_value(cache)?;
-    write_json(&cache_datei(vault, &cache.quelle), &wert)
+    write_json(&pfad, &wert)
 }
 
 fn kuerze_chars(text: &str, max: usize) -> String {
@@ -165,7 +169,7 @@ fn norm_nr(nr: &str) -> String {
 pub fn status(vault: &Vault, quelle: &str) -> Result<AufgabenCacheStatus> {
     let quelle = pruefe_quelle(vault, quelle)?;
     let stempel_aktuell = pdf::finde(vault, quelle)?.and_then(|p| pdftext::stempel(&p));
-    let cache = lese_roh(vault, quelle);
+    let cache = lese_roh(vault, quelle)?;
     let (status, stempel_cache, aufgaben_anzahl) = match cache {
         None => (CacheStatus::Fehlt, None, 0),
         Some(c) => {
@@ -189,7 +193,7 @@ pub fn status(vault: &Vault, quelle: &str) -> Result<AufgabenCacheStatus> {
 /// Returns the cached task brief only when its `size-mtime` stamp matches the current PDF.
 pub fn lesen_aktuell(vault: &Vault, quelle: &str) -> Result<Option<AufgabenCache>> {
     let quelle = pruefe_quelle(vault, quelle)?;
-    let Some(c) = lese_roh(vault, quelle) else {
+    let Some(c) = lese_roh(vault, quelle)? else {
         return Ok(None);
     };
     let jetzt = pdf::finde(vault, quelle)?.and_then(|p| pdftext::stempel(&p));
@@ -588,7 +592,13 @@ fn vereine_tags(basis: &[String], neu: Vec<String>) -> Vec<String> {
 /// Validates tool output, merges enrichment onto code-extracted candidates by task number, and
 /// stores the resulting task brief cache atomically.
 pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<AufgabenCache> {
-    pdftext::nicht_verdeckt(vault, &auftrag.quelle)?;
+    let quelle = pruefe_quelle(vault, &auftrag.quelle)?;
+    if !gueltiger_stempel(&auftrag.stempel) {
+        return Err(abgelehnt(format!(
+            "Ungültiger Zeitstempel: `{}`",
+            auftrag.stempel
+        )));
+    }
     if !eingabe.is_object() {
         return Err(abgelehnt("Ungültige Antwort der Aufgaben-Vorverarbeitung."));
     }
@@ -615,7 +625,7 @@ pub fn annehmen(vault: &Vault, auftrag: &Auftrag, eingabe: &Value) -> Result<Auf
     }
     let cache = AufgabenCache {
         schema: SCHEMA,
-        quelle: auftrag.quelle.clone(),
+        quelle: quelle.to_string(),
         art: auftrag.art,
         stempel: auftrag.stempel.clone(),
         seiten: auftrag.seiten,
