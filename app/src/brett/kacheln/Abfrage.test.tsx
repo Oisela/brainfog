@@ -292,6 +292,7 @@ describe("WB-B1 productive tiles, pop-ups, Vorwissen & max width", () => {
     await zeige("reihenfolge", { schritte: ["eins", "zwei"], warum: "w" });
     const reihe = () => [...box.querySelectorAll(".kachel-abf-reihe li")].map((li) => li.textContent?.replace(/[↑↓]/g, "").trim());
     const anfang = reihe();
+    expect([...box.querySelectorAll(".kachel-abf-reihe li")].every((li) => !!li.querySelector(":scope > .kachel-abf-reihe-zeile > .lesetext") && !!li.querySelector(":scope > .kachel-abf-reihe-zeile > .kachel-abf-pfeile"))).toBe(true);
     await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="nach unten"]')!.click());
     expect(reihe()).not.toEqual(anfang);
     await klick("Prüfen");

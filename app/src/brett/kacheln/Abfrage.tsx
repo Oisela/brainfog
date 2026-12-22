@@ -394,19 +394,21 @@ function Reihenfolge({
         <ol className="kachel-abf-reihe">
           {liste.map((s, i) => (
             <li key={s.orig} data-ok={gezeigt ? ok[i] : undefined}>
-              <Markdown text={s.text} />
-              {gezeigt ? (
-                !ok[i] && <span className="kachel-abf-loesung">war {s.orig + 1}.</span>
-              ) : (
-                <span className="kachel-abf-pfeile">
-                  <button type="button" aria-label="nach oben" disabled={i === 0} onClick={() => tausche(i, i - 1)}>
-                    ↑
-                  </button>
-                  <button type="button" aria-label="nach unten" disabled={i === liste.length - 1} onClick={() => tausche(i, i + 1)}>
-                    ↓
-                  </button>
-                </span>
-              )}
+              <div className="kachel-abf-reihe-zeile">
+                <Markdown text={s.text} />
+                {gezeigt ? (
+                  !ok[i] && <span className="kachel-abf-loesung">war {s.orig + 1}.</span>
+                ) : (
+                  <span className="kachel-abf-pfeile">
+                    <button type="button" aria-label="nach oben" disabled={i === 0} onClick={() => tausche(i, i - 1)}>
+                      ↑
+                    </button>
+                    <button type="button" aria-label="nach unten" disabled={i === liste.length - 1} onClick={() => tausche(i, i + 1)}>
+                      ↓
+                    </button>
+                  </span>
+                )}
+              </div>
             </li>
           ))}
         </ol>

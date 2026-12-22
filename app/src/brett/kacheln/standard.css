@@ -238,11 +238,27 @@
   padding: var(--s1) 0;
 }
 
+.kachel-abf-reihe-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.kachel-abf-reihe-zeile > .lesetext {
+  flex: 1;
+  min-width: 0;
+}
+
+.kachel-abf-reihe-zeile > .kachel-abf-loesung {
+  margin-left: 0;
+  flex-shrink: 0;
+}
+
 .kachel-abf-pfeile {
-  float: right;
   display: inline-flex;
   gap: var(--s1);
-  margin-left: var(--s2);
+  flex-shrink: 0;
 }
 
 .kachel-abf-skizze {

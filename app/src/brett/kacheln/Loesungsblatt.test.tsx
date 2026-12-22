@@ -968,6 +968,53 @@ describe("Schreibort & Korrigieren im Lösungsblatt (WBB1)", () => {
     }
   });
 
+  it("Korrigieren shows a hint when Live-Blick starteBlatt returns false while a tutor listens", async () => {
+    const { plan } = await import("../lektion");
+    const { hoereTutorAnfragen } = await import("../../tutor/anfrage");
+    const { uebungLiveBlick } = await import("../../liveblick/uebungBruecke");
+    const { erstelleSchreibblatt, speichereSchreibblatt } = await import("../stift");
+    const stand = { id: "B-FAIL", titel: "Übung Fehler", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const spy = vi.spyOn(plan, "stand").mockReturnValue({
+      plan: "P-FAIL",
+      ablauf: "uebung",
+      fertig: false,
+      selbst: true,
+      schreibort: "app",
+      schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+    });
+    const daten = erstelleSchreibblatt(blatt.id);
+    daten.seiten[0].striche = [{ id: "s1", werkzeug: "stift", farbe: "#111111", breite: 2, punkte: [{ x: 10, y: 10, druck: 0.5 }, { x: 40, y: 10, druck: 0.5 }] }] as never;
+    speichereSchreibblatt(daten);
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(new Proxy({}, { get: (o, k) => (o as Record<PropertyKey, unknown>)[k] ?? (() => {}) }) as never);
+    const urlSpy = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,");
+    const abHost = uebungLiveBlick.registriereHost(() => {}, {
+      starten: async () => false,
+      frame: async () => {},
+      stoppen: async () => {},
+    });
+    const abTutor = hoereTutorAnfragen(() => {});
+    try {
+      await act(async () => {
+        root.render(
+          <BrettKontext.Provider value={stand}>
+            <LoesungsblattKachel el={{ ...el, id: "k-fail" }} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        );
+      });
+      await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+      await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="lb-korrigieren"]')!.click());
+      await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+      expect(box.textContent).toContain("Das Schreibblatt konnte nicht an den Live-Blick übergeben werden.");
+    } finally {
+      abTutor();
+      abHost();
+      spy.mockRestore();
+      ctxSpy.mockRestore();
+      urlSpy.mockRestore();
+      localStorage.clear();
+    }
+  });
+
   it("Korrigieren sends the active page to the Live-Blick, on the first click and again while it runs", async () => {
     const { plan } = await import("../lektion");
     const { hoereTutorAnfragen } = await import("../../tutor/anfrage");

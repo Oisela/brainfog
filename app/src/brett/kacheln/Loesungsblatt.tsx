@@ -600,13 +600,14 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
                     // The writing pause has not passed yet: without this the tutor would check the page before the last strokes.
                     await uebungLiveBlick.sendeBlattFrame(schreibBlattId, bild);
                   } else {
-                    await uebungLiveBlick
+                    const gestartet = await uebungLiveBlick
                       .starteBlatt(
                         schreibBlattId,
                         { brett, aufgabe: el.aufgabe ?? aktuellNr ?? null, titel: anzeige.titel, seite: daten.aktiveSeite + 1 },
                         bild,
                       )
                       .catch(() => false);
+                    if (!gestartet) setKorrekturHinweis("Das Schreibblatt konnte nicht an den Live-Blick übergeben werden.");
                   }
                 }
                 const gesendet = sendeAnTutor({ aktion: "weiter", text: RECHENWEG_VERGLEICHEN });
