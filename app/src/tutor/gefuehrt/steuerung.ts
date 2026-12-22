@@ -105,6 +105,7 @@ export class GefuehrtSteuerung {
   private lauscher = new Set<() => void>();
   private zugNr = 0;
   private ladeNr = 0;
+  private oeffneNr = 0;
 
   constructor(private readonly api: GefuehrtApi) {}
 
@@ -206,14 +207,16 @@ export class GefuehrtSteuerung {
 
   /** An earlier session as it was left. Calls nothing, even if a turn is due. */
   async oeffne(id: string): Promise<boolean> {
-    const nr = ++this.zugNr;
+    const nr = ++this.oeffneNr;
     try {
       const ansicht = await this.api.laden(id);
-      if (this.zugNr !== nr) return false;
+      if (this.oeffneNr !== nr) return false;
+      // Only now: if the loading fails, the running turn keeps the view and still ends its „schreibt“.
+      this.zugNr++;
       this.setze({ ansicht, angebot: null, live: null, zeile: null, stopp: false, meldung: null });
       return true;
     } catch (e) {
-      if (this.zugNr !== nr) return false;
+      if (this.oeffneNr !== nr) return false;
       this.setze({ zeile: fehlerText(e) });
       return false;
     }
@@ -228,6 +231,7 @@ export class GefuehrtSteuerung {
 
   /** Back to the start; the session stays in the log. */
   async schliesse(): Promise<void> {
+    this.oeffneNr++;
     this.zugNr++;
     this.setze({ ansicht: null, angebot: null, live: null, zeile: null, stopp: false, meldung: null });
     await this.lade();

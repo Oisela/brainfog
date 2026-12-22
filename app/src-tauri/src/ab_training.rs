@@ -8,7 +8,7 @@ use std::path::Path;
 #[cfg(feature = "abo-motor")]
 use std::sync::Arc;
 
-use lern_core::decision_router::{heuristik_waehlen, Entscheidung};
+use lern_core::decision_router::{heuristik_waehlen, Entscheidung, STANDARD_TIMEOUT_MS};
 use lern_core::dialog::{datenblock, Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugDef};
 use lern_core::tutor_eval::benchmark::{
     erstelle_bericht, lade_benchmark_datei, physik_gold_faelle, speichere_benchmark_lauf,
@@ -818,6 +818,43 @@ where
 /// Shared production entry point for both `decision_router_waehlen` (Live-Assembler) and
 /// `tutor_frei` (live tutor turns).
 pub(crate) async fn decision_router_fuer_anfrage(
+    daten: Option<&Path>,
+    vault: Option<&Vault>,
+    anfrage: &str,
+) -> Entscheidung {
+    let (d, v, a) = (
+        daten.map(Path::to_path_buf),
+        vault.cloned(),
+        anfrage.to_string(),
+    );
+    mit_router_frist(anfrage, async move {
+        decision_router_innen(d.as_deref(), v.as_ref(), &a).await
+    })
+    .await
+}
+
+/// The deadline of the router for everything it does. Its own one covers only awaiting the
+/// network: keychain, budget log (file lock, sync to disk) and the certificate check of Windows
+/// block the thread, and a timeout around them never fires (HOT2710). So the work runs on a thread
+/// of its own; when it is late the turn goes on, and it books its cost in the background.
+async fn mit_router_frist(
+    anfrage: &str,
+    arbeit: impl std::future::Future<Output = Entscheidung> + Send + 'static,
+) -> Entscheidung {
+    let start = std::time::Instant::now();
+    let faden =
+        tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(arbeit));
+    let frist = std::time::Duration::from_millis(STANDARD_TIMEOUT_MS);
+    match tokio::time::timeout(frist, faden).await {
+        Ok(Ok(entscheidung)) => entscheidung,
+        _ => Entscheidung {
+            ms: start.elapsed().as_millis() as u64,
+            ..heuristik_waehlen(anfrage)
+        },
+    }
+}
+
+async fn decision_router_innen(
     daten: Option<&Path>,
     vault: Option<&Vault>,
     anfrage: &str,
@@ -1715,6 +1752,23 @@ mod tests {
                     _ => panic!("erwartete Abo-Client"),
                 }
             }
+        });
+    }
+
+    #[test]
+    fn router_frist_holds_even_when_the_work_blocks_its_thread() {
+        tauri::async_runtime::block_on(async {
+            let start = std::time::Instant::now();
+            // Like a locked keychain or a slow disk: no await point where a timeout could fire.
+            let ent = mit_router_frist("Sammellinse Brennpunkt", async {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                heuristik_waehlen("")
+            })
+            .await;
+            let dauer = start.elapsed().as_millis() as u64;
+            assert!((800..2_500).contains(&dauer), "{dauer} ms");
+            assert_eq!(ent.vorlage, "strahlengang");
+            assert!(ent.ms >= 800);
         });
     }
 

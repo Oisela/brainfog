@@ -295,6 +295,60 @@ describe("tutor cleanup hardening (#2665)", () => {
     expect(st.zustand().stand?.verlauf).toEqual([{ frage: "neu", antwort: "ok" }]);
   });
 
+  it("TutorSteuerung keeps every streamed piece while the state reloads mid-answer (HOT2710)", async () => {
+    const antwort = deferred<PanelAntwort>();
+    let streamCb: ((t: string) => void) | undefined;
+    const api = {
+      stand: vi.fn(async () => ({ bereit: true, grund: null, budget: null, verlauf: [], laeuft: false })),
+      frage: vi.fn((_f: string, cb: (t: string) => void) => {
+        streamCb = cb;
+        return antwort.promise;
+      }),
+    } as unknown as TutorApi;
+    const st = new TutorSteuerung(api);
+    await st.lade();
+    const lauf = st.frage("Warum?");
+    const gesehen: (string | null)[] = [];
+    const ab = st.abonniere(() => gesehen.push(st.zustand().live));
+    for (const t of ["a", "b", "c"]) {
+      streamCb?.(t);
+      st.schrittGewechselt();
+      await st.lade();
+    }
+    ab();
+    expect([...new Set(gesehen)]).toEqual(["a", "ab", "abc"]);
+    antwort.resolve({ text: "abc", abgelehnt: false, hinweis_angeboten: null, applet_angeboten: null, kosten_usd: 0, warnungen: [] });
+    expect(await lauf).toBe(true);
+    expect(st.laeuft()).toBe(false);
+  });
+
+  it("GefuehrtSteuerung: a session that fails to open does not leave the running turn hanging (HOT2710)", async () => {
+    const zug = deferred<unknown>();
+    let streamCb: ((t: string) => void) | undefined;
+    const ansicht = (id: string, zug_offen: boolean) => ({ id, zug_offen, modell: "m" }) as unknown as SitzungsAnsicht;
+    const api = {
+      stand: vi.fn(async () => ({ bereit: true })),
+      laden: vi.fn(async (id: string) => {
+        if (id === "weg") throw "Diese Sitzung gibt es nicht.";
+        return ansicht(id, true);
+      }),
+      zug: vi.fn((_id: string, _art: string, cb: (t: string) => void) => {
+        streamCb = cb;
+        return zug.promise;
+      }),
+    } as unknown as GefuehrtApi;
+    const st = new GefuehrtSteuerung(api);
+    await st.oeffne("s1");
+    const lauf = st.hole("weiter");
+    streamCb?.("Eins ");
+    expect(await st.oeffne("weg")).toBe(false);
+    streamCb?.("zwei.");
+    expect(st.zustand().live).toBe("Eins zwei.");
+    zug.resolve({ antwort: { text: "Eins zwei.", abgelehnt: false, warnungen: [] }, ansicht: ansicht("s1", false) });
+    await lauf;
+    expect(st.laeuft()).toBe(false);
+  });
+
   it("GefuehrtSteuerung ignores stale oeffne() and lade() responses after session switch/close", async () => {
     const stand1 = deferred<GefuehrtStand>();
     const stand2 = deferred<GefuehrtStand>();

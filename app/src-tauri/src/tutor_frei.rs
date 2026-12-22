@@ -1688,6 +1688,65 @@ pub(crate) fn gemessen(
     }
 }
 
+/// The clock of one turn for its line `Tutor-Latenz` in `app.log` (HOT2710): it starts with the
+/// click, so waiting for the slot and the router count too.
+pub(crate) struct Phasen {
+    pub(crate) beginn: Instant,
+    router_ms: u32,
+    /// The provider answered: head of the response, or first line of the CLI.
+    verbunden: std::sync::Arc<std::sync::OnceLock<Instant>>,
+}
+
+impl Phasen {
+    fn neu(beginn: Instant, router_ms: u32) -> Self {
+        Self {
+            beginn,
+            router_ms,
+            verbunden: Default::default(),
+        }
+    }
+
+    /// The heartbeat of the stream; its first beat is the moment the provider answered.
+    pub(crate) fn puls(&self, kanal: &Channel<TutorStueck>) -> lern_ki_http::Lebenszeichen {
+        let verbunden = std::sync::Arc::clone(&self.verbunden);
+        let puls = lebenszeichen_ueber_api(kanal);
+        std::sync::Arc::new(move || {
+            verbunden.get_or_init(Instant::now);
+            puls();
+        })
+    }
+
+    /// `router` and `vorbereitung` are what the app itself takes before the request, `verbindung`
+    /// runs from the request to the provider's first sign (connecting included), `erstes_token`
+    /// and `gesamt` count from the click.
+    fn zeile(&self, m: &Messung) -> String {
+        let ms = |w: Option<u32>| w.map_or("-".into(), |w| format!("{w}ms"));
+        let vorlauf = m.kontext_ms.unwrap_or(0);
+        let verbindung = self.verbunden.get().map(|t| {
+            u32::try_from((*t - self.beginn).as_millis())
+                .unwrap_or(u32::MAX)
+                .saturating_sub(vorlauf)
+        });
+        format!(
+            "router={}ms vorbereitung={}ms verbindung={} erstes_token={} gesamt={}ms werkzeugrunden={}",
+            self.router_ms,
+            vorlauf.saturating_sub(self.router_ms),
+            ms(verbindung),
+            ms(m.erstes_wort_ms),
+            m.dauer_ms,
+            m.werkzeug_runden,
+        )
+    }
+
+    pub(crate) fn logge(&self, vault: &Vault, modell: &str, aufwand: &str, m: &Messung) {
+        lern_core::applog::schreibe(
+            vault,
+            "Tutor-Latenz",
+            &format!("{} modell={modell} aufwand={aufwand}", self.zeile(m)),
+        );
+    }
+}
+
 /// The panel and what it runs on: "Claude-Abo · Opus 5.5", quietly next to the talk.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FreiStand {
@@ -1857,7 +1916,7 @@ where
 
 /// Sends a lightweight `TutorStueck { lebt: true }` at most every [`LEBENSZEICHEN_ABSTAND`] while
 /// SSE or CLI stream events arrive (LV1982).
-pub(crate) fn lebenszeichen_ueber_api(kanal: &Channel<TutorStueck>) -> lern_ki_http::Lebenszeichen {
+fn lebenszeichen_ueber_api(kanal: &Channel<TutorStueck>) -> lern_ki_http::Lebenszeichen {
     let kanal = kanal.clone();
     lebenszeichen_mit(LEBENSZEICHEN_ABSTAND, move || {
         let _ = kanal.send(TutorStueck {
@@ -2382,6 +2441,7 @@ pub(crate) async fn runde_bauen(
         abbruch,
         false,
         None,
+        &Phasen::neu(Instant::now(), 0),
         #[cfg(feature = "abo-motor")]
         Some(abo),
     ))
@@ -2464,6 +2524,8 @@ pub(crate) async fn frage_runde_mit_bildern(
     zweck: Zweck,
     mut bilder: Vec<korrektur::Foto>,
 ) -> Result<FreiErgebnis, String> {
+    // Everything of the turn counts, the slot, the router, the key and the context too (0.8, S1).
+    let beginn = Instant::now();
     let vault = aktueller_vault(&state)?;
     // RM1: „rede weniger“ holds from this very answer on; a ki.json that cannot be written costs
     // the setting, not the answer.
@@ -2555,13 +2617,16 @@ pub(crate) async fn frage_runde_mit_bildern(
     );
     let mut kosten_cache: Option<lern_core::limit::FallbackKosten> = None;
     let didaktik_aktiv = didaktik_signal_laden(&vault, zweck, getippt, &mut kontext);
+    let mut router_ms = 0;
     if zweck != Zweck::Bauen && !frage.trim().is_empty() && kontext.vorlage_empfehlung.is_none() {
+        let start = Instant::now();
         let entscheidung = Box::pin(crate::ab_training::decision_router_fuer_anfrage(
             Some(&daten),
             Some(&vault),
             &frage,
         ))
         .await;
+        router_ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
         kontext.vorlage_empfehlung = lern_core::decision_router::empfehlung_text(&entscheidung);
     }
     let mut ergebnis = loop {
@@ -2579,12 +2644,22 @@ pub(crate) async fn frage_runde_mit_bildern(
             &mut abbruch,
             vorige_abgebrochen,
             ersatz.as_ref().map(|e| e.id.as_str()),
+            &Phasen::neu(beginn, router_ms),
             #[cfg(feature = "abo-motor")]
             None,
         ))
         .await;
         let fehler = r.as_ref().err().cloned();
         let Some(fehler) = fehler else { break r };
+        // A turn that hung and then failed is the one worth reading.
+        lern_core::applog::schreibe(
+            &vault,
+            "Tutor-Latenz",
+            &format!(
+                "router={router_ms}ms gesamt={}ms fehler={fehler}",
+                beginn.elapsed().as_millis()
+            ),
+        );
         let kosten = *kosten_cache
             .get_or_insert_with(|| fallback_kosten_aus(&vault, Local::now().fixed_offset()));
         match bei_limit(
@@ -2727,10 +2802,9 @@ async fn runde_frei(
     abbruch: &mut tokio::sync::watch::Receiver<()>,
     vorige_abgebrochen: bool,
     ersatz: Option<&str>,
+    phasen: &Phasen,
     #[cfg(feature = "abo-motor")] bau_abo: Option<std::sync::Arc<crate::abo_motor::AboState>>,
 ) -> Result<FreiErgebnis, String> {
-    // Everything of the turn counts, the key and the context too (0.8, S1).
-    let beginn = Instant::now();
     let live_state = app.try_state::<crate::live::LiveState>();
     let auftrag = getippt(&frage, ist_getippt).to_string();
     let kein_zeige_pdf = sperre_zeige_pdf(&kontext, ist_getippt, &auftrag);
@@ -2816,7 +2890,7 @@ async fn runde_frei(
             didaktik.as_ref(),
             bilder,
             kanal,
-            beginn,
+            phasen,
             zweck,
             kein_zeige_pdf,
         ))
@@ -2840,7 +2914,7 @@ async fn runde_frei(
         let client = OpenAi::neu(&token, konfig)
             .map_err(|e| e.to_string())?
             .mit_verbindung(Some(v.id.clone()))
-            .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
+            .mit_lebenszeichen(phasen.puls(&kanal));
         let (denker_modell, denker_bau) = denker_vorbereiten(
             &v,
             &modell,
@@ -2866,7 +2940,7 @@ async fn runde_frei(
             bild_status,
             &kanal,
             abbruch,
-            beginn,
+            phasen,
             live_state.as_deref(),
             &erste_kachel,
             zweck,
@@ -2907,7 +2981,7 @@ async fn runde_frei(
         }
         .map_err(|e| e.to_string())?
         .mit_verbindung(Some(v.id.clone()))
-        .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
+        .mit_lebenszeichen(phasen.puls(&kanal));
         drop(key);
         return Box::pin(api_frage(
             &client,
@@ -2923,7 +2997,7 @@ async fn runde_frei(
             bild_status,
             &kanal,
             abbruch,
-            beginn,
+            phasen,
             live_state.as_deref(),
             &erste_kachel,
             zweck,
@@ -2944,7 +3018,7 @@ async fn runde_frei(
         let client = Gemini::neu(&key, konfig)
             .map_err(|e| e.to_string())?
             .mit_verbindung(Some(v.id.clone()))
-            .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
+            .mit_lebenszeichen(phasen.puls(&kanal));
         drop(key);
         return Box::pin(api_frage(
             &client,
@@ -2960,7 +3034,7 @@ async fn runde_frei(
             bild_status,
             &kanal,
             abbruch,
-            beginn,
+            phasen,
             live_state.as_deref(),
             &erste_kachel,
             zweck,
@@ -2985,7 +3059,7 @@ async fn runde_frei(
             &kanal,
             std::sync::Arc::clone(&erste_kachel),
         ))
-        .mit_lebenszeichen(lebenszeichen_ueber_api(&kanal));
+        .mit_lebenszeichen(phasen.puls(&kanal));
     drop(key);
     Box::pin(api_frage(
         &client,
@@ -3001,7 +3075,7 @@ async fn runde_frei(
         bild_status,
         &kanal,
         abbruch,
-        beginn,
+        phasen,
         live_state.as_deref(),
         &erste_kachel,
         zweck,
@@ -3067,7 +3141,7 @@ async fn api_frage<A, D, F>(
     bild_status: Option<&BrettBildStatus>,
     kanal: &Channel<TutorStueck>,
     abbruch: &mut tokio::sync::watch::Receiver<()>,
-    beginn: Instant,
+    phasen: &Phasen,
     live: Option<&crate::live::LiveState>,
     erste_kachel: &ErsteKachel,
     zweck: Zweck,
@@ -3081,6 +3155,7 @@ where
     D: Anbieter + Send + Sync,
     F: FnOnce(&str) -> Result<D, lern_ki_http::HttpFehler> + Send,
 {
+    let beginn = phasen.beginn;
     let bauen = zweck == Zweck::Bauen;
     // PA6: what the chat fetched before stays for the rest of it.
     let geholt = tutor
@@ -3224,6 +3299,7 @@ where
     if let Some(l) = live {
         l.merke_verbrauch(messung.cache_treffer, messung.thinking_tokens);
     }
+    phasen.logge(vault, modell, aufwand, &messung);
     // Paid for and on the screen: a full disk must not take the answer away again.
     let unterdrueckter_weiter_block = !a.abgelehnt
         && a.text.trim().is_empty()
@@ -6251,7 +6327,7 @@ mod tests {
                 None,
                 &kanal,
                 &mut abbruch,
-                Instant::now(),
+                &Phasen::neu(Instant::now(), 0),
                 None,
                 &erste_kachel,
                 Zweck::Gespraech,
@@ -6333,7 +6409,7 @@ mod tests {
                 None,
                 &kanal,
                 &mut abbruch,
-                Instant::now(),
+                &Phasen::neu(Instant::now(), 0),
                 None,
                 &erste_kachel,
                 Zweck::Gespraech,
@@ -6391,7 +6467,7 @@ mod tests {
                 None,
                 &kanal,
                 &mut abbruch,
-                Instant::now(),
+                &Phasen::neu(Instant::now(), 0),
                 None,
                 &erste_kachel,
                 Zweck::Gespraech,
@@ -6640,7 +6716,7 @@ mod tests {
             None,
             &kanal,
             &mut abbruch,
-            Instant::now(),
+            &Phasen::neu(Instant::now(), 0),
             None,
             &erste_kachel,
             Zweck::Gespraech,
@@ -6863,7 +6939,7 @@ mod tests {
             None,
             &kanal,
             &mut abbruch,
-            Instant::now(),
+            &Phasen::neu(Instant::now(), 0),
             None,
             &erste_kachel,
             Zweck::Vorbereiten,
@@ -6884,6 +6960,131 @@ mod tests {
             1,
             "expected exactly one erster_chunk entry in app.log, got {zeilen:?}"
         );
+    }
+
+    /// HOT2710: the first words are in the window while the provider still writes, and `app.log`
+    /// says where the time of the turn went.
+    #[test]
+    fn a_turn_streams_live_and_logs_its_phases() {
+        use std::io::{Read, Write};
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let adresse = server.local_addr().unwrap();
+        let pause = || std::thread::sleep(Duration::from_millis(300));
+        let faden = std::thread::spawn(move || {
+            let (mut s, _) = server.accept().unwrap();
+            let mut gelesen = Vec::new();
+            let mut puffer = [0u8; 64 * 1024];
+            // Head and whole body, else closing resets the connection.
+            loop {
+                let n = s.read(&mut puffer).unwrap();
+                gelesen.extend_from_slice(&puffer[..n]);
+                let text = String::from_utf8_lossy(&gelesen).to_ascii_lowercase();
+                let Some((kopf, _)) = text.split_once("\r\n\r\n") else {
+                    continue;
+                };
+                let laenge: usize = kopf
+                    .lines()
+                    .find_map(|z| z.strip_prefix("content-length: "))
+                    .and_then(|z| z.trim().parse().ok())
+                    .unwrap();
+                if gelesen.len() >= kopf.len() + 4 + laenge {
+                    break;
+                }
+            }
+            let mut sende = |t: &str| {
+                s.write_all(t.as_bytes()).unwrap();
+                s.flush().unwrap();
+            };
+            let wort = |t: &str| {
+                format!("data: {{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"{t}\"}}}}\n\n")
+            };
+            pause();
+            sende(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+            );
+            pause();
+            sende("data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n");
+            sende("data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n");
+            sende(&wort("Eins "));
+            pause();
+            sende(&wort("zwei."));
+            sende("data: {\"type\":\"content_block_stop\",\"index\":0}\n\n");
+            sende("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n");
+            sende("data: {\"type\":\"message_stop\"}\n\n");
+        });
+
+        let stuecke = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let gesehen = std::sync::Arc::clone(&stuecke);
+        let kanal = Channel::new(move |koerper| {
+            if let tauri::ipc::InvokeResponseBody::Json(j) = koerper {
+                gesehen.lock().unwrap().push((Instant::now(), j));
+            }
+            Ok(())
+        });
+        let phasen = Phasen::neu(Instant::now(), 0);
+        let client = Client::neu(
+            "test-key",
+            Konfig {
+                basis_url: format!("http://{adresse}"),
+                modell: "claude-opus-5-5".into(),
+                ..Konfig::default()
+            },
+        )
+        .unwrap()
+        .mit_lebenszeichen(phasen.puls(&kanal));
+        let (_tx, mut abbruch) = tokio::sync::watch::channel(());
+        let erg = tauri::async_runtime::block_on(api_frage(
+            &client,
+            &TutorState::default(),
+            &vault,
+            "claude-opus-5-5",
+            "low",
+            &[],
+            "Was ist Licht?",
+            "Was ist Licht?",
+            &FreiKontext {
+                ansicht: TUTOR.into(),
+                ..FreiKontext::default()
+            },
+            &[],
+            None,
+            &kanal,
+            &mut abbruch,
+            &phasen,
+            None,
+            &ErsteKachel::default(),
+            Zweck::Gespraech,
+            false,
+            "",
+            None,
+            None::<fn(&str) -> Result<Client, lern_ki_http::HttpFehler>>,
+        ))
+        .unwrap();
+        faden.join().unwrap();
+        assert_eq!(erg.text, "Eins zwei.");
+
+        let stuecke = stuecke.lock().unwrap();
+        let wann = |t: &str| stuecke.iter().find(|(_, j)| j.contains(t)).unwrap().0;
+        assert!(
+            wann("zwei.") - wann("Eins ") >= Duration::from_millis(200),
+            "the first words must not wait for the rest of the answer"
+        );
+
+        let log = lern_core::applog::letzte(&vault, 20);
+        let zeile = log.iter().find(|z| z.contains("Tutor-Latenz")).unwrap();
+        let ms = |name: &str| -> u64 {
+            let rest = zeile.split(&format!(" {name}=")).nth(1).unwrap();
+            rest.split("ms").next().unwrap().parse().unwrap()
+        };
+        assert!(zeile.contains("router=0ms"), "{zeile}");
+        assert!(ms("verbindung") >= 290, "{zeile}");
+        assert!(ms("erstes_token") >= ms("verbindung") + 290, "{zeile}");
+        assert!(ms("gesamt") >= ms("erstes_token") + 290, "{zeile}");
     }
 
     #[test]
@@ -6925,6 +7126,7 @@ mod tests {
                 dummy(),
                 false,
                 None,
+                dummy(),
                 None,
             )
         });
@@ -6944,6 +7146,7 @@ mod tests {
                 dummy(),
                 false,
                 None,
+                dummy(),
             )
         });
         assert!(

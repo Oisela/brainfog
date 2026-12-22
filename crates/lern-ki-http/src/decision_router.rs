@@ -34,8 +34,9 @@ use crate::{geheime_kopfzeile, http_client_mit, HttpFehler};
 const DECISION_MAX_OUTPUT_TOKENS: u32 = 256;
 /// Purpose label logged in `ausgaben/` for paid decision-router calls.
 pub const AUSGABEN_ZWECK: &str = "decision_router";
-/// Duration to skip a primary Decisions API endpoint in-process after HTTP 404/405/501.
-const PRIMAER_AUSFALL_TTL: Duration = Duration::from_secs(600);
+/// Duration to skip an endpoint in-process after it was not there (HTTP 404/405/501) or used up the
+/// whole deadline: a slow network must not cost every tutor turn the full 800 ms (HOT2710).
+const AUSFALL_TTL: Duration = Duration::from_secs(600);
 const DECISIONS_ANWEISUNG: &str = "Wähle genau eine passende Live-Assembler-Vorlage für diese \
     Physik-Anfrage. Wähle 'neutral', wenn die Anfrage mehrdeutig, rein organisatorisch oder ohne \
     klare Vorlage ist. Achte auf den Fachkontext (z. B. Matrix-/lineare Abbildung != Optik-Strahlengang; \
@@ -121,21 +122,19 @@ pub trait DecisionTransport: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<TransportAntwort, DecisionTransportFehler>> + Send + 'a>>;
 }
 
-fn primaer_ausfall_speicher() -> &'static Mutex<HashMap<(String, String), Instant>> {
+fn ausfall_speicher() -> &'static Mutex<HashMap<(String, String), Instant>> {
     static SPEICHER: OnceLock<Mutex<HashMap<(String, String), Instant>>> = OnceLock::new();
     SPEICHER.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn primaer_pausiert(basis_url: &str, modell: &str) -> bool {
+fn pausiert(basis_url: &str, modell: &str) -> bool {
     let schluessel = (
         basis_url.trim_end_matches('/').to_string(),
         modell.to_string(),
     );
-    let mut map = primaer_ausfall_speicher()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut map = ausfall_speicher().lock().unwrap_or_else(|e| e.into_inner());
     match map.get(&schluessel).copied() {
-        Some(seit) if seit.elapsed() < PRIMAER_AUSFALL_TTL => true,
+        Some(seit) if seit.elapsed() < AUSFALL_TTL => true,
         Some(_) => {
             map.remove(&schluessel);
             false
@@ -144,12 +143,12 @@ fn primaer_pausiert(basis_url: &str, modell: &str) -> bool {
     }
 }
 
-fn merke_primaer_ausfall(basis_url: &str, modell: &str) {
+fn merke_ausfall(basis_url: &str, modell: &str) {
     let schluessel = (
         basis_url.trim_end_matches('/').to_string(),
         modell.to_string(),
     );
-    primaer_ausfall_speicher()
+    ausfall_speicher()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(schluessel, Instant::now());
@@ -409,11 +408,10 @@ impl<T: DecisionTransport> DecisionRouter<T> {
     }
 
     fn endpunkte(&self) -> Vec<DecisionEndpunkt> {
-        if primaer_pausiert(&self.konfig.basis_url, &self.konfig.decision_modell) {
-            vec![DecisionEndpunkt::FlashLite]
-        } else {
-            vec![DecisionEndpunkt::DecisionsApi, DecisionEndpunkt::FlashLite]
-        }
+        [DecisionEndpunkt::DecisionsApi, DecisionEndpunkt::FlashLite]
+            .into_iter()
+            .filter(|e| !pausiert(&self.konfig.basis_url, self.modell_fuer(*e)))
+            .collect()
     }
 
     fn modell_fuer(&self, endpunkt: DecisionEndpunkt) -> &str {
@@ -449,6 +447,7 @@ impl<T: DecisionTransport> DecisionRouter<T> {
         let schwelle = self.konfig.schwelle;
         let geschaetzt_ein = vault.map_or(0, |_| schaetze_input_tokens(anfrage));
         let endpunkte = self.endpunkte();
+        let erster = endpunkte.first().copied();
         let mut netz_versucht = false;
 
         let ergebnis = tokio::time::timeout(self.konfig.timeout, async {
@@ -500,10 +499,7 @@ impl<T: DecisionTransport> DecisionRouter<T> {
                         if endpunkt == DecisionEndpunkt::DecisionsApi
                             && ist_dauerhafter_endpunkt_fehler(&err)
                         {
-                            merke_primaer_ausfall(
-                                &self.konfig.basis_url,
-                                &self.konfig.decision_modell,
-                            );
+                            merke_ausfall(&self.konfig.basis_url, &self.konfig.decision_modell);
                         }
                         if let (Some(v), Some(id)) = (vault, reservierung) {
                             // Unparseable 200 OK still spent tokens; HTTP/network rejection did not.
@@ -533,8 +529,15 @@ impl<T: DecisionTransport> DecisionRouter<T> {
         })
         .await;
 
-        if let Ok(Some(entscheidung)) = ergebnis {
-            return entscheidung;
+        match ergebnis {
+            Ok(Some(entscheidung)) => return entscheidung,
+            Ok(None) => {}
+            // The first one tried ate the deadline; if it was the second, it is first next time.
+            Err(_) => {
+                if let Some(e) = erster.filter(|_| netz_versucht) {
+                    merke_ausfall(&self.konfig.basis_url, self.modell_fuer(e));
+                }
+            }
         }
         let mut fallback = heuristik_waehlen(anfrage);
         fallback.ms = if netz_versucht { elapsed_ms(start) } else { 0 };
@@ -730,6 +733,31 @@ mod tests {
             "expected logged fallback duration, got {}",
             ent.ms
         );
+    }
+
+    #[tokio::test]
+    async fn a_hanging_endpoint_costs_the_deadline_once_and_not_every_turn() {
+        let mock = MockTransport::mit_antworten(
+            BTreeMap::new(),
+            BTreeMap::new(),
+            Duration::from_millis(2_500),
+        );
+        let zaehler = Arc::clone(&mock.aufrufe);
+        let konfig = DecisionRouterKonfig {
+            timeout: Duration::from_millis(100),
+            ..isolierte_konfig("hanging-pause")
+        };
+        let router = DecisionRouter::neu(Some(mock), konfig);
+
+        // Decisions API, then Flash-Lite: each eats one deadline and is skipped from then on.
+        for _ in 0..2 {
+            assert!(router.waehle("Sammellinse Brennpunkt").await.ms >= 90);
+        }
+        for _ in 0..5 {
+            let ent = router.waehle("Sammellinse Brennpunkt").await;
+            assert_eq!((ent.ms, ent.vorlage.as_str()), (0, "strahlengang"));
+        }
+        assert_eq!(zaehler.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
