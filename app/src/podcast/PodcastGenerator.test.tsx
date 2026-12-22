@@ -238,4 +238,67 @@ describe("PodcastGenerator two-stage flow", () => {
       vi.useRealTimers();
     }
   });
+
+  it("re-enables script button and ignores stale draft when fachId changes mid-request", async () => {
+    let resolveEntwurf!: (v: {
+      folge: PodcastFolge;
+      vorschau: { zeichen: number; stille_s: number; dauer_s: number; kosten_usd: number };
+      hinweis: string | null;
+    }) => void;
+    vi.mocked(api.podcastQuellenListe).mockResolvedValue(quellen);
+    vi.mocked(api.podcastSkriptEntwurf).mockImplementationOnce(
+      () => new Promise((res) => { resolveEntwurf = res; }),
+    );
+
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+    await act(async () => {
+      root.render(
+        <PodcastGenerator
+          fachId="optik"
+          fachTitel="Optik"
+          onAbbrechen={() => {}}
+          onFertig={() => {}}
+        />,
+      );
+    });
+
+    const skriptBtn = () =>
+      Array.from(el.querySelectorAll("button")).find(
+        (b) =>
+          b.textContent?.includes("Skript erstellen") ||
+          b.textContent?.includes("Skript wird geschrieben"),
+      )!;
+
+    await act(async () => {
+      skriptBtn().click();
+    });
+    expect(skriptBtn().disabled).toBe(true);
+
+    // Switch subject while script generation is still pending.
+    await act(async () => {
+      root.render(
+        <PodcastGenerator
+          fachId="mechanik"
+          fachTitel="Mechanik"
+          onAbbrechen={() => {}}
+          onFertig={() => {}}
+        />,
+      );
+    });
+    expect(skriptBtn().disabled).toBe(false);
+    expect(skriptBtn().textContent).toContain("Skript erstellen");
+
+    // Late resolution from the old subject must be ignored.
+    await act(async () => {
+      resolveEntwurf({
+        folge: entwurfFolge,
+        vorschau: { zeichen: 50, stille_s: 7, dauer_s: 10.4, kosten_usd: 0.0003 },
+        hinweis: null,
+      });
+    });
+    expect(el.textContent).not.toContain("Skript-Vorschau");
+    expect(skriptBtn().disabled).toBe(false);
+  });
 });

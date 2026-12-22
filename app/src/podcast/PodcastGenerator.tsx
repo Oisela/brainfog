@@ -73,6 +73,8 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
   useEffect(() => {
     let abgebrochen = false;
     aktivRef.current = true;
+    setLaedtSkript(false);
+    setFehler(null);
     void podcastQuellenListe(fachId).then(
       (liste) => {
         if (abgebrochen || !aktivRef.current) return;
