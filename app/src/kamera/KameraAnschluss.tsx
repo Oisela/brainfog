@@ -55,6 +55,13 @@ function stoppeStream(stream: MediaStream | null): void {
   for (const track of stream.getTracks()) track.stop();
 }
 
+function trenneVideo(container: HTMLElement | null): void {
+  const video = container?.querySelector("video");
+  if (video && "srcObject" in video) {
+    video.srcObject = null;
+  }
+}
+
 function leseVideoFrame(container: HTMLElement | null): string | null {
   const video = container?.querySelector("video");
   if (!video) return null;
@@ -114,13 +121,17 @@ export function KameraAnschluss({
   const [letztesBildUrl, setLetztesBildUrl] = useState<string | null>(null);
   const [laedt, setLaedt] = useState(false);
   const [fehler, setFehler] = useState<KameraFehlerHinweis | null>(null);
+  const [aufnahmeFehler, setAufnahmeFehler] = useState<string | null>(null);
   const [hinweis, setHinweis] = useState<string | null>(null);
   const [gesendetAm, setGesendetAm] = useState<number | null>(null);
   const [gesendetVorS, setGesendetVorS] = useState<number | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const lebtRef = useRef(true);
   const anfrageRef = useRef(0);
+  const kameraListeRef = useRef(0);
+  const profilAnfrageRef = useRef(0);
   const laeuftFrame = useRef(false);
   const apiRef = useRef(api);
   apiRef.current = api;
@@ -138,8 +149,10 @@ export function KameraAnschluss({
 
   const ladeKameras = useCallback(async () => {
     if (!mediaDevices?.enumerateDevices) return;
+    const lauf = ++kameraListeRef.current;
     try {
       const geraete = await mediaDevices.enumerateDevices();
+      if (!lebtRef.current || lauf !== kameraListeRef.current) return;
       const video = geraete
         .filter((d) => d.kind === "videoinput" && Boolean(d.deviceId?.trim()))
         .map((d, i) => ({ id: d.deviceId, label: d.label || `Kamera ${i + 1}` }));
@@ -151,8 +164,10 @@ export function KameraAnschluss({
   }, [mediaDevices]);
 
   const ladeProfil = useCallback(async (kameraId: string | null) => {
+    const lauf = ++profilAnfrageRef.current;
     try {
       const stand = await apiRef.current.kalibrierungLaden(kameraId);
+      if (!lebtRef.current || lauf !== profilAnfrageRef.current) return;
       const p = stand.profil ?? stand.alle[0] ?? null;
       if (!p) return;
       setEcken(p.ecken);
@@ -187,16 +202,20 @@ export function KameraAnschluss({
     return () => window.clearInterval(timer);
   }, [gesendetAm]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
       anfrageRef.current += 1;
+      kameraListeRef.current += 1;
+      profilAnfrageRef.current += 1;
       stoppeStream(streamRef.current);
       streamRef.current = null;
+      trenneVideo(containerRef.current);
       onAktivWechselRef.current?.(false);
       void apiRef.current.freigabeSetzen(false).catch(() => {});
-    },
-    [],
-  );
+    };
+  }, []);
 
   const speichereProfil = useCallback(
     async (update: {
@@ -216,9 +235,10 @@ export function KameraAnschluss({
       };
       try {
         await apiRef.current.kalibrierungSpeichern(profil);
+        if (!lebtRef.current) return;
         await apiRef.current.filterZuruecksetzen();
       } catch (e) {
-        setHinweis(e instanceof Error ? e.message : String(e));
+        if (lebtRef.current) setAufnahmeFehler(e instanceof Error ? e.message : String(e));
       }
     },
     [aktiveKamera, drehungGrad, ecken, kameraBezeichnung, kontrastAn, spiegeln],
@@ -231,8 +251,14 @@ export function KameraAnschluss({
         return;
       }
       const lauf = ++anfrageRef.current;
-      const veraltet = () => lauf !== anfrageRef.current;
+      const veraltet = () => !lebtRef.current || lauf !== anfrageRef.current;
+      // Release any previous camera stream immediately so single-stream webcams are freed before switching.
+      stoppeStream(streamRef.current);
+      streamRef.current = null;
+      trenneVideo(containerRef.current);
+      setVideoStream(null);
       setFehler(null);
+      setAufnahmeFehler(null);
       setHinweis(null);
       setLaedt(true);
       try {
@@ -256,6 +282,7 @@ export function KameraAnschluss({
         if (veraltet()) return;
         stoppeStream(streamRef.current);
         streamRef.current = null;
+        trenneVideo(containerRef.current);
         setVideoStream(null);
         setStatus("aus");
         setFehler(kameraFehlerAusAusnahme(e));
@@ -272,8 +299,10 @@ export function KameraAnschluss({
     setLaedt(false);
     stoppeStream(streamRef.current);
     streamRef.current = null;
+    trenneVideo(containerRef.current);
     setVideoStream(null);
     setStatus("aus");
+    setAufnahmeFehler(null);
     setHinweis(null);
     await apiRef.current.freigabeSetzen(false).catch(() => {});
     await apiRef.current.filterZuruecksetzen().catch(() => {});
@@ -282,14 +311,17 @@ export function KameraAnschluss({
   const loeseInEigenesFenster = useCallback(async () => {
     // Release the camera before opening the detached window so single-stream webcams stay free.
     await stoppeKamera();
+    if (!lebtRef.current) return;
     try {
       await apiRef.current.fensterOeffnen();
-      onAbgeloestRef.current?.();
+      if (lebtRef.current) onAbgeloestRef.current?.();
     } catch (e) {
-      setFehler({
-        meldung: "Eigenes Kamera-Fenster konnte nicht geöffnet werden.",
-        hinweis: e instanceof Error ? e.message : String(e),
-      });
+      if (lebtRef.current) {
+        setFehler({
+          meldung: "Eigenes Kamera-Fenster konnte nicht geöffnet werden.",
+          hinweis: e instanceof Error ? e.message : String(e),
+        });
+      }
     }
   }, [stoppeKamera]);
 
@@ -301,7 +333,9 @@ export function KameraAnschluss({
         if (erzwingen) setHinweis("Noch kein Kamerabild verfügbar. Einen Moment warten.");
         return;
       }
+      const lauf = anfrageRef.current;
       laeuftFrame.current = true;
+      if (erzwingen) setAufnahmeFehler(null);
       try {
         const res = await apiRef.current.frameVerarbeiten({
           bild_base64: bild,
@@ -313,6 +347,8 @@ export function KameraAnschluss({
           erzwingen,
           fach,
         });
+        if (!lebtRef.current || lauf !== anfrageRef.current) return;
+        setAufnahmeFehler(null);
         setStatus(res.status);
         setHinweis(res.hinweis);
         if (res.gesendet && res.vorschau_data_url) {
@@ -327,7 +363,8 @@ export function KameraAnschluss({
           });
         }
       } catch (e) {
-        if (erzwingen) setHinweis(e instanceof Error ? e.message : String(e));
+        if (!lebtRef.current || lauf !== anfrageRef.current) return;
+        if (erzwingen) setAufnahmeFehler(e instanceof Error ? e.message : String(e));
       } finally {
         laeuftFrame.current = false;
       }
@@ -359,6 +396,7 @@ export function KameraAnschluss({
         videoStream={videoStream}
         laedt={laedt}
         fehler={fehler}
+        aufnahmeFehler={aufnahmeFehler}
         hinweis={hinweis}
         gesendetVorS={gesendetVorS}
         onKameraWaehlen={(id) => {
@@ -375,7 +413,9 @@ export function KameraAnschluss({
           void speichereProfil({ ecken: neueEcken });
         }}
         onAlsFotoSpeichern={() => {
+          const lauf = anfrageRef.current;
           const bild = frameLesen ? frameLesen() : leseVideoFrame(containerRef.current);
+          setAufnahmeFehler(null);
           void apiRef.current
             .fotoSpeichern({
               bildBase64: bild,
@@ -386,8 +426,14 @@ export function KameraAnschluss({
               fach,
             })
             .then(
-              (erg) => setHinweis(`Foto gespeichert: ${erg.pfad}`),
-              (e) => setHinweis(e instanceof Error ? e.message : String(e)),
+              (erg) => {
+                if (!lebtRef.current || lauf !== anfrageRef.current) return;
+                setHinweis(`Foto gespeichert: ${erg.pfad}`);
+              },
+              (e) => {
+                if (!lebtRef.current || lauf !== anfrageRef.current) return;
+                setAufnahmeFehler(e instanceof Error ? e.message : String(e));
+              },
             );
         }}
         onKontrastWechsel={(an) => {

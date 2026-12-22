@@ -33,6 +33,7 @@ export function SchreibblattDetached() {
   const letzterRef = useRef<string | null>(null);
   const timerRef = useRef<number | null>(null);
   const ticksRef = useRef(0);
+  const frameLaufRef = useRef(0);
   const lebtRef = useRef(true);
 
   const loescheTimer = useCallback(() => {
@@ -49,6 +50,7 @@ export function SchreibblattDetached() {
       kanalRef.current = kanal;
       return () => {
         lebtRef.current = false;
+        frameLaufRef.current += 1;
         loescheTimer();
         kanal.close();
         kanalRef.current = null;
@@ -56,12 +58,14 @@ export function SchreibblattDetached() {
     }
     return () => {
       lebtRef.current = false;
+      frameLaufRef.current += 1;
       loescheTimer();
     };
   }, [loescheTimer]);
 
   const sendeFrame = useCallback(
     async (pngUrl: string) => {
+      const lauf = ++frameLaufRef.current;
       loescheTimer();
       letzterRef.current = pngUrl;
       ticksRef.current = 0;
@@ -71,20 +75,21 @@ export function SchreibblattDetached() {
       );
 
       const pruefe = async (istTick: boolean) => {
-        if (!lebtRef.current || !letzterRef.current) return;
+        if (!lebtRef.current || lauf !== frameLaufRef.current || !letzterRef.current) return;
         try {
           const stand = await liveblickFrame(letzterRef.current, false);
-          if (!lebtRef.current) return;
+          if (!lebtRef.current || lauf !== frameLaufRef.current) return;
           setFehler(null);
           kanalRef.current?.postMessage({ art: "status", stand } satisfies LiveBlickNachricht);
           if (stand.status === "schreibt" && !stand.pausiert && ticksRef.current < 2) {
             ticksRef.current = istTick ? ticksRef.current + 1 : 1;
+            loescheTimer();
             timerRef.current = window.setTimeout(() => {
               void pruefe(true);
             }, schrittMs);
           }
         } catch (e) {
-          if (lebtRef.current) setFehler(fehlerText(e));
+          if (lebtRef.current && lauf === frameLaufRef.current) setFehler(fehlerText(e));
         }
       };
 
