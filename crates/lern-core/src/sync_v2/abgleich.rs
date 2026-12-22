@@ -151,9 +151,9 @@ pub fn abgleichen(
         for aktion in plan {
             match aktion {
                 Aktion::Hochladen { pfad } => {
-                    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
                     let daten = {
                         let _vault = vault_sperre(vault_wurzel)?;
+                        let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
                         std::fs::read(&vollpfad).map_err(io(&vollpfad))?
                     };
                     // Save previous remote revision to trash before overwriting it.
@@ -190,9 +190,9 @@ pub fn abgleichen(
                     let Some(rem_eintrag) = remote.eintraege.get(&pfad) else {
                         continue;
                     };
-                    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
                     let alt_lokal = {
                         let _vault = vault_sperre(vault_wurzel)?;
+                        let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
                         if vollpfad.is_file() {
                             Some(std::fs::read(&vollpfad).map_err(io(&vollpfad))?)
                         } else {
@@ -214,6 +214,7 @@ pub fn abgleichen(
                         eintrag_herunterladen(speicher, rem_eintrag, optionen.schluessel.as_ref())?;
                     {
                         let _vault = vault_sperre(vault_wurzel)?;
+                        let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
                         pruefe_lokal_unveraendert(&vollpfad, &pfad, lokal.eintraege.get(&pfad))?;
                         write_atomic(&vollpfad, &daten)?;
                     }
@@ -227,9 +228,9 @@ pub fn abgleichen(
                     bericht.heruntergeladen.push(pfad);
                 }
                 Aktion::LokalLoeschen { pfad } => {
-                    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
                     let alt_lokal = {
                         let _vault = vault_sperre(vault_wurzel)?;
+                        let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
                         if vollpfad.is_file() {
                             Some(std::fs::read(&vollpfad).map_err(io(&vollpfad))?)
                         } else {
@@ -247,6 +248,7 @@ pub fn abgleichen(
                         bericht.papierkorb_snapshots.push(snap);
                         {
                             let _vault = vault_sperre(vault_wurzel)?;
+                            let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad)?;
                             pruefe_lokal_unveraendert(
                                 &vollpfad,
                                 &pfad,
@@ -422,9 +424,9 @@ fn zusammenfuehren_ausfuehren(
     // Edit vs. delete: preserve the live revision so no user edit is silently lost.
     match (lokal_aktiv, remote_aktiv) {
         (true, false) => {
-            let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
             let daten = {
                 let _vault = vault_sperre(vault_wurzel)?;
+                let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
                 std::fs::read(&vollpfad).map_err(io(&vollpfad))?
             };
             let eintrag = datei_hochladen(
@@ -444,10 +446,10 @@ fn zusammenfuehren_ausfuehren(
         }
         (false, true) => {
             let rem_eintrag = r.expect("remote active");
-            let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
             let daten = eintrag_herunterladen(speicher, rem_eintrag, optionen.schluessel.as_ref())?;
             {
                 let _vault = vault_sperre(vault_wurzel)?;
+                let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
                 pruefe_lokal_unveraendert(&vollpfad, pfad, l)?;
                 write_atomic(&vollpfad, &daten)?;
             }
@@ -466,7 +468,6 @@ fn zusammenfuehren_ausfuehren(
     }
 
     let rem_eintrag = r.expect("remote active");
-    let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
     let remote_bytes = eintrag_herunterladen(speicher, rem_eintrag, optionen.schluessel.as_ref())?;
 
     if ist_jsonl_log(pfad) {
@@ -476,6 +477,7 @@ fn zusammenfuehren_ausfuehren(
             // log appends cannot be lost between read and write_atomic.
             let vereinigt = {
                 let _vault = vault_sperre(vault_wurzel)?;
+                let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
                 let lokal_bytes = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
                 if let Ok(lokal_text) = String::from_utf8(lokal_bytes) {
                     let vereinigt = jsonl_vereinigen(&basis_text, &lokal_text, &remote_text);
@@ -509,6 +511,7 @@ fn zusammenfuehren_ausfuehren(
             let basis_text = basis_text_laden(speicher, basis, pfad, optionen.schluessel.as_ref())?;
             let ergebnis = {
                 let _vault = vault_sperre(vault_wurzel)?;
+                let vollpfad = lokalen_pfad_pruefen(vault_wurzel, pfad)?;
                 let lokal_bytes = std::fs::read(&vollpfad).map_err(io(&vollpfad))?;
                 match String::from_utf8(lokal_bytes) {
                     Ok(lokal_text) => match drei_wege_merge(&basis_text, &lokal_text, &remote_text)
@@ -686,7 +689,16 @@ fn eintrag_herunterladen(
         };
         chunk_daten.push(klartext);
     }
-    zusammensetzen(&eintrag.sha256, &eintrag.chunks, &chunk_daten)
+    let daten = zusammensetzen(&eintrag.sha256, &eintrag.chunks, &chunk_daten)?;
+    if daten.len() as u64 != eintrag.groesse {
+        return Err(Error::Rejected(format!(
+            "corrupted blob size for {:?}: manifest claims {} bytes, got {}",
+            eintrag.pfad,
+            eintrag.groesse,
+            daten.len()
+        )));
+    }
+    Ok(daten)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1937,5 +1949,147 @@ mod tests {
             std::fs::read_to_string(v_a.path().join("notizen/eins.md")).unwrap(),
             "b-edit-eins"
         );
+    }
+
+    #[test]
+    fn corrupt_or_zero_byte_manifests_and_blobs_fail_without_overwriting_valid_data() {
+        let speicher = SpeicherAttrappe::neu();
+        let vault = tempfile::tempdir().unwrap();
+        let basis = vault.path().join(".sync-v2/basis.json");
+        let opt = AbgleichOptionen::neu("pc", "Desktop");
+
+        write_atomic(&vault.path().join("notizen/wertvoll.md"), b"wichtig").unwrap();
+        abgleichen(vault.path(), &basis, &speicher, &opt).unwrap();
+
+        // 1. 0-byte local basis manifest must error and never overwrite local or remote data.
+        std::fs::write(&basis, b"").unwrap();
+        assert!(abgleichen(vault.path(), &basis, &speicher, &opt).is_err());
+        assert_eq!(
+            std::fs::read_to_string(vault.path().join("notizen/wertvoll.md")).unwrap(),
+            "wichtig"
+        );
+        assert!(speicher.manifest_aktuell().is_some());
+
+        // 2. Truncated local basis manifest must also error cleanly.
+        std::fs::write(&basis, b"{\"schema\": 1, \"eintraege\":").unwrap();
+        assert!(abgleichen(vault.path(), &basis, &speicher, &opt).is_err());
+
+        // 3. 0-byte remote manifest (plaintext & E2E) must error without overwriting local files.
+        let basis2 = vault.path().join(".sync-v2/basis2.json");
+        let speicher_leer = SpeicherAttrappe::neu();
+        speicher_leer.manifest_roh_speichern(b"", None).unwrap();
+        assert!(abgleichen(vault.path(), &basis2, &speicher_leer, &opt).is_err());
+        let mut opt_e2e = opt.clone();
+        opt_e2e.schluessel = Some(SyncSchluessel::neu_zufaellig());
+        assert!(abgleichen(vault.path(), &basis2, &speicher_leer, &opt_e2e).is_err());
+        assert_eq!(speicher_leer.manifest_roh(), Some(Vec::new()));
+
+        // 4. Truncated remote JSON manifest must error cleanly.
+        let speicher_kaputt = SpeicherAttrappe::neu();
+        speicher_kaputt
+            .manifest_roh_speichern(b"{\"schema\": 1, \"eintraege\": {", None)
+            .unwrap();
+        assert!(abgleichen(vault.path(), &basis2, &speicher_kaputt, &opt).is_err());
+
+        // 5. Forged blob size in remote manifest must be rejected before overwriting local data.
+        let speicher_groesse = SpeicherAttrappe::neu();
+        let inhalt = b"echte daten";
+        let hash = sha256_hex(inhalt);
+        speicher_groesse
+            .blob_speichern(&blob_schluessel(&hash).unwrap(), inhalt)
+            .unwrap();
+        let mut m = SyncManifest::neu();
+        m.eintraege.insert(
+            "notizen/wertvoll.md".into(),
+            ManifestEintrag {
+                id: ulid::Ulid::new().to_string(),
+                pfad: "notizen/wertvoll.md".into(),
+                sha256: hash.clone(),
+                groesse: 0, // Forged size (actual is 11 bytes).
+                geaendert: chrono::DateTime::from_timestamp(0, 0).unwrap(),
+                basis_hash: None,
+                geloescht: false,
+                geraet: "remote".into(),
+                chunks: vec![hash],
+            },
+        );
+        speicher_groesse.manifest_speichern(&m, None).unwrap();
+        let laptop = tempfile::tempdir().unwrap();
+        let laptop_basis = laptop.path().join(".sync-v2/basis.json");
+        assert!(abgleichen(laptop.path(), &laptop_basis, &speicher_groesse, &opt).is_err());
+        assert!(!laptop.path().join("notizen/wertvoll.md").exists());
+    }
+
+    #[test]
+    fn zero_byte_vault_file_and_backwards_remote_timestamps_sync_cleanly() {
+        let speicher = SpeicherAttrappe::neu();
+        let v_a = tempfile::tempdir().unwrap();
+        let v_b = tempfile::tempdir().unwrap();
+        let basis_a = v_a.path().join(".sync-v2/basis.json");
+        let basis_b = v_b.path().join(".sync-v2/basis.json");
+
+        // 0-byte local file syncs cleanly to device B.
+        write_atomic(&v_a.path().join("notizen/leer.md"), b"").unwrap();
+        abgleichen(
+            v_a.path(),
+            &basis_a,
+            &speicher,
+            &AbgleichOptionen::neu("a", "A"),
+        )
+        .unwrap();
+
+        // Rewrite remote manifest timestamp to epoch 0 (backwards clock).
+        let stand = speicher.manifest_laden().unwrap().unwrap();
+        let mut m = stand.manifest;
+        for e in m.eintraege.values_mut() {
+            e.geaendert = chrono::DateTime::from_timestamp(0, 0).unwrap();
+        }
+        speicher
+            .manifest_speichern(&m, Some(&stand.revision))
+            .unwrap();
+
+        let b = abgleichen(
+            v_b.path(),
+            &basis_b,
+            &speicher,
+            &AbgleichOptionen::neu("b", "B"),
+        )
+        .unwrap();
+        assert_eq!(b.heruntergeladen, vec!["notizen/leer.md".to_string()]);
+        assert_eq!(
+            std::fs::read(v_b.path().join("notizen/leer.md")).unwrap(),
+            b""
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sync_download_rejects_local_symlink_escape() {
+        let speicher = SpeicherAttrappe::neu();
+        let v_a = tempfile::tempdir().unwrap();
+        let v_b = tempfile::tempdir().unwrap();
+        let aussen = tempfile::tempdir().unwrap();
+        let basis_a = v_a.path().join(".sync-v2/basis.json");
+        let basis_b = v_b.path().join(".sync-v2/basis.json");
+
+        write_atomic(&v_a.path().join("notizen/ziel.md"), b"remote-inhalt").unwrap();
+        abgleichen(
+            v_a.path(),
+            &basis_a,
+            &speicher,
+            &AbgleichOptionen::neu("a", "A"),
+        )
+        .unwrap();
+
+        // Device B has a symlink directory `notizen -> aussen`.
+        std::os::unix::fs::symlink(aussen.path(), v_b.path().join("notizen")).unwrap();
+        assert!(abgleichen(
+            v_b.path(),
+            &basis_b,
+            &speicher,
+            &AbgleichOptionen::neu("b", "B")
+        )
+        .is_err());
+        assert!(!aussen.path().join("ziel.md").exists());
     }
 }

@@ -74,6 +74,12 @@ impl SyncManifest {
 
     /// Loads a manifest from disk. A missing file yields an empty manifest for first sync.
     pub fn laden(pfad: &Path) -> Result<Self> {
+        if std::fs::symlink_metadata(pfad).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(Error::Rejected(format!(
+                "manifest path must not be a symlink: {}",
+                pfad.display()
+            )));
+        }
         let bytes = match std::fs::read(pfad) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::neu()),
@@ -86,12 +92,21 @@ impl SyncManifest {
 
     /// Validates schema version and every entry path, then writes atomically as pretty JSON.
     pub fn speichern(&self, pfad: &Path) -> Result<()> {
+        if std::fs::symlink_metadata(pfad).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(Error::Rejected(format!(
+                "manifest path must not be a symlink: {}",
+                pfad.display()
+            )));
+        }
         self.pruefen()?;
         write_json(pfad, self)
     }
 
     /// Validates schema version and ensures all map keys match validated relative paths.
     pub fn pruefen(&self) -> Result<()> {
+        if self.schema == 0 {
+            return Err(Error::Rejected("invalid manifest schema version: 0".into()));
+        }
         if self.schema > MANIFEST_SCHEMA_VERSION {
             return Err(Error::SchemaTooNew {
                 found: self.schema,
@@ -222,9 +237,9 @@ pub fn pfad_pruefen(pfad: &str) -> Result<String> {
     if pfad.is_empty() {
         return Err(Error::Rejected("sync path must not be empty".into()));
     }
-    if pfad.contains('\0') {
+    if pfad.bytes().any(|b| b < 0x20) {
         return Err(Error::Rejected(format!(
-            "sync path contains NUL byte: {pfad:?}"
+            "sync path contains control character: {pfad:?}"
         )));
     }
     if pfad.starts_with('/') || pfad.starts_with('\\') || pfad.contains('\\') {
@@ -239,9 +254,15 @@ pub fn pfad_pruefen(pfad: &str) -> Result<String> {
         )));
     }
     for segment in pfad.split('/') {
+        let hat_laufwerk = segment.as_bytes().get(1) == Some(&b':')
+            && segment
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphabetic);
         if segment.is_empty()
             || segment == "."
             || segment == ".."
+            || hat_laufwerk
             || IGNORIERTE_ORDNER
                 .iter()
                 .any(|o| segment.eq_ignore_ascii_case(o))
@@ -652,5 +673,107 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn manifest_rejects_zero_byte_truncated_schema_zero_and_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let leer = dir.path().join("leer.json");
+        std::fs::write(&leer, b"").unwrap();
+        assert!(SyncManifest::laden(&leer).is_err());
+
+        let abgeschnitten = dir.path().join("kaputt.json");
+        std::fs::write(&abgeschnitten, b"{\"schema\": 1, \"eintraege\": {").unwrap();
+        assert!(SyncManifest::laden(&abgeschnitten).is_err());
+
+        let schema_null = dir.path().join("schema0.json");
+        std::fs::write(
+            &schema_null,
+            b"{\"schema\": 0, \"geraete\": {}, \"eintraege\": {}}",
+        )
+        .unwrap();
+        assert!(SyncManifest::laden(&schema_null).is_err());
+
+        let mut m = SyncManifest::neu();
+        m.schema = 0;
+        assert!(m.pruefen().is_err());
+
+        #[cfg(unix)]
+        {
+            let echt = dir.path().join("echt.json");
+            SyncManifest::neu().speichern(&echt).unwrap();
+            let link = dir.path().join("link.json");
+            std::os::unix::fs::symlink(&echt, &link).unwrap();
+            assert!(SyncManifest::laden(&link).is_err());
+            assert!(SyncManifest::neu().speichern(&link).is_err());
+        }
+    }
+
+    #[test]
+    fn path_validation_rejects_control_chars_nested_drive_and_dir_symlinks() {
+        for schlecht in [
+            "notizen/a\nb.md",
+            "notizen/a\rb.md",
+            "notizen/C:evil.md",
+            "a/b/d:foo.md",
+            "\\\\server\\share\\a.md",
+        ] {
+            assert!(
+                pfad_pruefen(schlecht).is_err(),
+                "should reject {schlecht:?}"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            let aussen = tempfile::tempdir().unwrap();
+            let vault = tempfile::tempdir().unwrap();
+            let link_dir = vault.path().join("notizen");
+            std::os::unix::fs::symlink(aussen.path(), &link_dir).unwrap();
+            assert!(lokalen_pfad_pruefen(vault.path(), "notizen/ausbruch.md").is_err());
+        }
+    }
+
+    #[test]
+    fn manifest_handles_extreme_and_zero_timestamps_without_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let datei = dir.path().join("zeiten.json");
+        let json = r#"{
+            "schema": 1,
+            "geraete": {
+                "alt": {
+                    "geraet": "alt",
+                    "name": "Alt",
+                    "typ": "desktop",
+                    "zuletzt_gesehen": "1970-01-01T00:00:00Z"
+                }
+            },
+            "eintraege": {
+                "a.md": {
+                    "id": "01TEST00000000000000000001",
+                    "pfad": "a.md",
+                    "sha256": "abc",
+                    "groesse": 3,
+                    "geaendert": "1969-12-31T23:59:59Z",
+                    "geloescht": false,
+                    "geraet": "alt",
+                    "chunks": ["abc"]
+                },
+                "b.md": {
+                    "id": "01TEST00000000000000000002",
+                    "pfad": "b.md",
+                    "sha256": "def",
+                    "groesse": 3,
+                    "geaendert": "2099-12-31T23:59:59Z",
+                    "geloescht": false,
+                    "geraet": "alt",
+                    "chunks": ["def"]
+                }
+            }
+        }"#;
+        std::fs::write(&datei, json).unwrap();
+        let m = SyncManifest::laden(&datei).unwrap();
+        assert_eq!(m.eintraege.len(), 2);
+        assert_eq!(m.geraete["alt"].zuletzt_gesehen.timestamp(), 0);
     }
 }

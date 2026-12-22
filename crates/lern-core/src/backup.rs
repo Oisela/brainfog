@@ -332,6 +332,15 @@ fn reject_inside(vault_root: &Path, dest: &Path) -> Result<()> {
     let mut rest = Vec::new();
     let mut existing = dest;
     while !existing.exists() {
+        if existing
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return Err(Error::Git(format!(
+                "invalid backup target (broken symlink): {}",
+                dest.display()
+            )));
+        }
         let (Some(parent), Some(name)) = (existing.parent(), existing.file_name()) else {
             return Err(Error::Git(format!(
                 "invalid backup target: {}",
@@ -521,14 +530,34 @@ fn backup_jetzt_gesperrt(
     })
 }
 
+fn system_time_to_fixed(t: std::time::SystemTime) -> Option<DateTime<FixedOffset>> {
+    let utc = match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(dur) => {
+            let secs = i64::try_from(dur.as_secs()).ok()?;
+            DateTime::<chrono::Utc>::from_timestamp(secs, dur.subsec_nanos())?
+        }
+        Err(err) => {
+            let dur = err.duration();
+            let secs = i64::try_from(dur.as_secs()).ok()?;
+            let (neg_secs, nanos) = if dur.subsec_nanos() == 0 {
+                (secs.checked_neg()?, 0)
+            } else {
+                (
+                    secs.checked_add(1)?.checked_neg()?,
+                    1_000_000_000 - dur.subsec_nanos(),
+                )
+            };
+            DateTime::<chrono::Utc>::from_timestamp(neg_secs, nanos)?
+        }
+    };
+    Some(utc.with_timezone(&chrono::Local).fixed_offset())
+}
+
 fn eintrag(pfad: &Path, datum: NaiveDate, meta: &std::fs::Metadata) -> BackupEintrag {
     BackupEintrag {
         pfad: pfad.display().to_string(),
         datum,
-        zeit: meta
-            .modified()
-            .ok()
-            .map(|t| DateTime::<chrono::Local>::from(t).fixed_offset()),
+        zeit: meta.modified().ok().and_then(system_time_to_fixed),
         groesse: meta.len(),
     }
 }
@@ -581,12 +610,18 @@ fn aufraeumen_ausser(
 ) -> Result<Vec<PathBuf>> {
     let eintraege = liste(dir)?;
     // The bundle just written carries `heute` itself, so it does not count here.
-    let neuestes = eintraege
-        .iter()
-        .filter(|(e, _)| behalte.is_none() || Path::new(&e.pfad).file_name() != behalte)
+    let ohne_neues = || {
+        eintraege
+            .iter()
+            .filter(|(e, _)| behalte.is_none() || Path::new(&e.pfad).file_name() != behalte)
+    };
+    let neuestes = ohne_neues()
+        .filter(|(e, _)| e.datum <= heute)
         .map(|(e, _)| e.datum)
         .max();
-    if neuestes.is_some_and(|d| (heute - d).num_days() > UHR_SPRUNG_TAGE) {
+    if ohne_neues().next().is_some()
+        && neuestes.is_none_or(|d| (heute - d).num_days() > UHR_SPRUNG_TAGE)
+    {
         return Ok(Vec::new());
     }
     // Newest per ISO week, among the bundles young enough for the weekly rule.
@@ -646,7 +681,7 @@ fn liste(dir: &Path) -> Result<Vec<(BackupEintrag, Reihung)>> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(io(entry.path())(e)),
         };
-        if !meta.is_file() {
+        if !meta.is_file() || meta.len() == 0 {
             continue;
         }
         out.push((eintrag(&entry.path(), reihung.0, &meta), reihung));
@@ -1483,5 +1518,68 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("not a git repository"), "{err}");
+    }
+
+    #[test]
+    fn zero_byte_bundles_are_ignored_by_status_auto_backup_and_cleanup() {
+        let (tmp, vault) = repo();
+        let dir = tmp.path().join("auto");
+        fs::create_dir_all(&dir).unwrap();
+        let h = heute();
+        // A 0-byte bundle from today must not suppress auto_backup or clear the warning.
+        fs::write(dir.join(format!("lern-{h}.bundle")), b"").unwrap();
+        let status = backup_status(&vault, &dir, chrono::Local::now().fixed_offset()).unwrap();
+        assert_eq!(status.anzahl, 0);
+        assert!(status.warnung);
+        assert!(status.letztes.is_none());
+
+        let neu = auto_backup(&vault, &dir, h).unwrap();
+        assert!(
+            neu.is_some(),
+            "0-byte bundle must not suppress today's backup"
+        );
+    }
+
+    #[test]
+    fn backwards_clock_and_extreme_system_times_never_panic_or_delete_backups() {
+        let tmp = tempfile::tempdir().unwrap();
+        for tage in 0..10 {
+            let d = tag("2026-10-20") + chrono::Duration::days(tage);
+            fs::write(tmp.path().join(format!("lern-{d}.bundle")), "x").unwrap();
+        }
+        // Clock jumped backwards to 1970-01-01: cleanup must delete nothing.
+        assert!(aufraeumen(tmp.path(), tag("1970-01-01"))
+            .unwrap()
+            .is_empty());
+        assert_eq!(leftovers(tmp.path()).len(), 10);
+
+        // A stray future bundle must not disable the forward clock-jump guard.
+        fs::write(tmp.path().join("lern-2099-01-01.bundle"), "x").unwrap();
+        assert!(aufraeumen(tmp.path(), tag("2027-06-01"))
+            .unwrap()
+            .is_empty());
+        assert_eq!(leftovers(tmp.path()).len(), 11);
+
+        // Extreme SystemTime values (epoch 0, pre-1970, out-of-range) never panic.
+        assert!(system_time_to_fixed(std::time::UNIX_EPOCH).is_some());
+        if let Some(vor_epoch) =
+            std::time::UNIX_EPOCH.checked_sub(std::time::Duration::from_millis(1500))
+        {
+            assert!(system_time_to_fixed(vor_epoch).is_some());
+        }
+        if let Some(fern) =
+            std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(u64::MAX / 2))
+        {
+            assert!(system_time_to_fixed(fern).is_none());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broken_symlink_backup_target_is_rejected() {
+        let (tmp, vault) = repo();
+        let kaputter_link = tmp.path().join("ziel-link");
+        std::os::unix::fs::symlink(vault.join("nicht-da"), &kaputter_link).unwrap();
+        assert!(backup(&vault, &kaputter_link).is_err());
     }
 }
