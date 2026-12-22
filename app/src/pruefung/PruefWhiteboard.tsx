@@ -65,6 +65,15 @@ export function PruefWhiteboard({
   const [infoOffen, setInfoOffen] = useState(false);
   const [statusFehler, setStatusFehler] = useState<string | null>(null);
   const speicherRef = useRef<(() => Promise<void>) | null>(null);
+  const abgabeLaeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
 
   // Lock HansLeiste / global tutor bar while written exam is active (hard-blocked in Rust too).
   useTutorBelegen(!abgegeben);
@@ -82,6 +91,8 @@ export function PruefWhiteboard({
     : "Prüfungsregeln aus Cortex: Keine Hilfsmittel erlaubt.";
 
   const fuehreAbgabeAus = useCallback(async () => {
+    if (abgabeLaeuftRef.current || abgegeben) return;
+    abgabeLaeuftRef.current = true;
     setAbgabeBestaetigen(false);
     setStatusFehler(null);
     try {
@@ -89,16 +100,18 @@ export function PruefWhiteboard({
     } catch {
       // Never block hand-in if local draft flush fails.
     }
+    if (!lebtRef.current) return;
     if (hatBackendProbe) {
       try {
         await probeAbgeben(probeId);
       } catch (e) {
-        setStatusFehler(String(e));
+        if (lebtRef.current) setStatusFehler(String(e));
       }
     }
+    if (!lebtRef.current) return;
     setPausiert(false);
     setAbgegeben(true);
-  }, [hatBackendProbe, probeId]);
+  }, [abgegeben, hatBackendProbe, probeId]);
 
   function klickeAbgeben() {
     if (abgegeben) return;

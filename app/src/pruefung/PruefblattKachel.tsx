@@ -154,6 +154,7 @@ export function PruefblattKachel({
             teile={teile}
             restText={restText}
             speicherRef={speicherRef}
+            onAntwortenStand={onAntwortenStand}
           />
           {mitZwischen && !abgegeben && (
             <div className="pruefblatt-zwischen-leiste">
@@ -171,6 +172,11 @@ export function PruefblattKachel({
               ))}
             </div>
           )}
+          {Object.entries(zwischenHinweis).map(([nr, text]) => (
+            <p key={nr} className="pruef-zwischen-hinweis klein" role="status" data-testid={`pruef-zwischen-hinweis-${nr}`}>
+              <strong className="mono">A{nr}:</strong> {text}
+            </p>
+          ))}
         </div>
       ) : (
         <p className="gedaempft klein">Lösungsblatt bereit (Probe-ID: {aktiveProbeId}).</p>

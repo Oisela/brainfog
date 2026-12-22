@@ -3,6 +3,7 @@ import {
   muendlichModusPrompt,
   muendlichStandLaden,
   useVerzoegertesLaden,
+  type PrueferStil,
   type ThemenAuswertung,
   type ThemenStand,
 } from "./api";
@@ -35,6 +36,12 @@ export type SprachStatus = "inaktiv" | "bereit" | "hoert_zu" | "nicht_verfuegbar
 export interface MuendlichPruefungProps {
   /** Subject id; its topics are loaded from the oral-exam protocols. */
   fach: string;
+  /** Optional examiner style pre-selected in ProbeStartDialog. */
+  initialStil?: PrueferStil;
+  /** Optional exam duration in minutes pre-selected in ProbeStartDialog (`null` = open). */
+  initialDauerMin?: number | null;
+  /** Optional focus topics pre-selected in ProbeStartDialog. */
+  initialThemen?: string[];
   sprachStatus?: SprachStatus;
   frageText?: (thema: string, phase: PruefPhase) => string;
   /** Receives the no-help examiner prompt whenever the questioning of a topic starts. */
@@ -103,6 +110,9 @@ export function MuendlichPruefung(props: MuendlichPruefungProps) {
 
 function FachPruefung({
   fach,
+  initialStil,
+  initialDauerMin,
+  initialThemen,
   sprachStatus,
   frageText = standardFrageText,
   onPrueferPrompt,
@@ -135,14 +145,30 @@ function FachPruefung({
 
   useEffect(() => {
     let aktiv = true;
+    const fokusThemen = (initialThemen ?? []).map((t) => t.trim()).filter(Boolean);
+    const mitFokus = (liste: ThemenAuswertung[]): ThemenAuswertung[] => {
+      if (fokusThemen.length === 0) return liste;
+      const bekannt = new Set(liste.map((t) => t.thema.toLowerCase()));
+      const neu: ThemenAuswertung[] = fokusThemen
+        .filter((t) => !bekannt.has(t.toLowerCase()))
+        .map((thema) => ({ thema, stand: "offen", versuche: 0 }));
+      return [...neu, ...liste];
+    };
     muendlichStandLaden(fach).then(
-      (liste) => aktiv && setThemen(liste),
-      (e) => aktiv && setLadeFehler(String(e)),
+      (liste) => aktiv && setThemen(mitFokus(liste)),
+      (e) => {
+        if (!aktiv) return;
+        if (fokusThemen.length > 0) {
+          setThemen(mitFokus([]));
+        } else {
+          setLadeFehler(String(e));
+        }
+      },
     );
     return () => {
       aktiv = false;
     };
-  }, [fach, ladeVersuch]);
+  }, [fach, ladeVersuch, initialThemen]);
 
   useEffect(
     () => () => {
@@ -259,6 +285,20 @@ function FachPruefung({
             <p className="klein gedaempft">
               Reihenfolge nach Priorität: Unsicher zuerst, dann offen, zuletzt älteste sichere Themen.
             </p>
+            {(initialStil || initialDauerMin !== undefined) && (
+              <p className="klein gedaempft" data-testid="mp-rahmen">
+                {[
+                  initialStil ? `Prüfer-Stil: ${initialStil}` : null,
+                  initialDauerMin !== undefined
+                    ? initialDauerMin === null
+                      ? "Dauer: offen"
+                      : `Dauer: ${initialDauerMin} min`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            )}
           </div>
           {themen !== null && themen.length > 0 && (
             <button

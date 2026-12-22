@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { useEffect, useRef, useState } from "react";
 import type { Teilaufgabe } from "../api";
 import { Dialog } from "../design/Dialog";
 import { Schalter } from "../design/Schalter";
 import { MuendlichPruefung } from "./MuendlichPruefung";
 import { hatErlaubteHilfsmittel, type SchreibModus } from "./PruefKopfLeiste";
 import { PruefWhiteboard } from "./PruefWhiteboard";
-import type { PrueferStil } from "./api";
+import { probeStartenOptionen, type PrueferStil } from "./api";
 import "./pruefung.css";
 
 export const PROBE_START_EVENT = "brainfog:probepruefung-starten";
@@ -13,6 +14,7 @@ export const PROBE_START_EVENT = "brainfog:probepruefung-starten";
 export interface ProbeStartDetail {
   cortex?: string | null;
   fachId?: string | null;
+  pruefungId?: string | null;
   datei?: string | null;
   pfad?: string | null;
   hilfsmittel?: string[];
@@ -32,6 +34,7 @@ type AktiveSitzung =
   | {
       art: "schriftlich";
       probeId: string;
+      hatBackendProbe: boolean;
       titel: string;
       cortex: string | null;
       quelleLabel: string | null;
@@ -45,6 +48,8 @@ type AktiveSitzung =
   | {
       art: "muendlich";
       fach: string;
+      stil: PrueferStil;
+      dauerMin: number | null;
       themen: string[];
     };
 
@@ -73,6 +78,7 @@ export function ProbeStartDialog({
   const [muendlichDauer, setMuendlichDauer] = useState("15");
   const [themenText, setThemenText] = useState("");
   const [aktiv, setAktiv] = useState<AktiveSitzung | null>(null);
+  const startLaeuftRef = useRef(false);
 
   useEffect(() => {
     const onStart = (ev: Event) => {
@@ -101,37 +107,68 @@ export function ProbeStartDialog({
   const fachName = detail.cortex?.trim() || "Allgemein";
   const quelleName = detail.pfad?.trim() || detail.datei?.trim() || null;
 
-  function starten() {
-    setOffen(false);
-    if (art === "muendlich") {
-      const themen = themenText
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      setAktiv({
-        art: "muendlich",
-        fach: detail.fachId?.trim() || fachName,
-        themen,
-      });
-      return;
-    }
+  async function starten() {
+    if (startLaeuftRef.current) return;
+    startLaeuftRef.current = true;
+    try {
+      setOffen(false);
+      if (art === "muendlich") {
+        const themen = themenText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const parsedMuendlich = muendlichDauer.trim() ? Number(muendlichDauer) : null;
+        const gueltigeMuendlichDauer =
+          parsedMuendlich !== null && Number.isFinite(parsedMuendlich) && parsedMuendlich >= 1
+            ? Math.round(parsedMuendlich)
+            : null;
+        setAktiv({
+          art: "muendlich",
+          fach: detail.fachId?.trim() || fachName,
+          stil: prueferStil,
+          dauerMin: gueltigeMuendlichDauer,
+          themen,
+        });
+        return;
+      }
 
-    const parsedDauer = Number(dauerMin);
-    const gueltigeDauer = Number.isFinite(parsedDauer) && parsedDauer >= 1 ? Math.round(parsedDauer) : 90;
-    const teile = detail.aufgaben && detail.aufgaben.length > 0 ? detail.aufgaben : STANDARD_AUFGABEN;
-    setAktiv({
-      art: "schriftlich",
-      probeId: `probe_${Date.now()}`,
-      titel: `Probeprüfung · ${fachName}`,
-      cortex: detail.cortex ?? null,
-      quelleLabel: quelleName,
-      hilfsmittel,
-      zeitAktiv,
-      dauerMin: gueltigeDauer,
-      schreibModus,
-      zwischenKorrektur,
-      teile,
-    });
+      const parsedDauer = Number(dauerMin);
+      const gueltigeDauer = Number.isFinite(parsedDauer) && parsedDauer >= 1 ? Math.round(parsedDauer) : 90;
+      const teile = detail.aufgaben && detail.aufgaben.length > 0 ? detail.aufgaben : STANDARD_AUFGABEN;
+      let probeId = `probe_${Date.now()}`;
+      let hatBackendProbe = false;
+      const pruefungId = detail.pruefungId?.trim();
+      if (pruefungId && isTauri()) {
+        try {
+          probeId = await probeStartenOptionen(pruefungId, {
+            limit_min: zeitAktiv ? gueltigeDauer : null,
+            zeit_aktiv: zeitAktiv,
+            schreib_modus: schreibModus,
+            zwischen_korrektur: zwischenKorrektur,
+            brett_id: null,
+          });
+          hatBackendProbe = true;
+        } catch {
+          // Graceful fallback if backend exam start is unavailable in browser/preview.
+        }
+      }
+      setAktiv({
+        art: "schriftlich",
+        probeId,
+        hatBackendProbe,
+        titel: `Probeprüfung · ${fachName}`,
+        cortex: detail.cortex ?? null,
+        quelleLabel: quelleName,
+        hilfsmittel,
+        zeitAktiv,
+        dauerMin: gueltigeDauer,
+        schreibModus,
+        zwischenKorrektur,
+        teile,
+      });
+    } finally {
+      startLaeuftRef.current = false;
+    }
   }
 
   return (
@@ -304,6 +341,7 @@ export function ProbeStartDialog({
         <div className="pruef-wb-overlay" role="dialog" aria-modal="true" aria-label={aktiv.titel}>
           <PruefWhiteboard
             probeId={aktiv.probeId}
+            hatBackendProbe={aktiv.hatBackendProbe}
             titel={aktiv.titel}
             cortex={aktiv.cortex}
             quelleLabel={aktiv.quelleLabel}
@@ -328,6 +366,9 @@ export function ProbeStartDialog({
             <h2>Mündliche Probeprüfung · {aktiv.fach}</h2>
             <MuendlichPruefung
               fach={aktiv.fach}
+              initialStil={aktiv.stil}
+              initialDauerMin={aktiv.dauerMin}
+              initialThemen={aktiv.themen}
               onRundeBeendet={() => setAktiv(null)}
             />
           </div>
