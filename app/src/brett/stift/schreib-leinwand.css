@@ -170,6 +170,20 @@
 .sb-flaeche[data-werkzeug="auswahl"][data-auswahl-ziehen="true"] .sb-canvas-live {
   cursor: grabbing;
 }
+/* Eraser hit zone: positioned by the pointer handlers, visible only while the eraser is active. */
+.sb-radierer-vorschau {
+  display: none;
+  position: absolute;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.sb-flaeche[data-werkzeug="radierer"] .sb-radierer-vorschau:not([hidden]) {
+  display: block;
+}
 .sb-auswahl-loeschen {
   color: var(--bad);
   border-color: var(--bad);
@@ -180,6 +194,11 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   white-space: nowrap;
+}
+
+/* Room for "1234 von 1234 ausgewählt", so changing counts never move the neighbours. */
+.sb-strich-info {
+  min-width: 24ch;
 }
 
 .sb-speicherstand {

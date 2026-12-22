@@ -104,12 +104,14 @@ export {
 } from "./seiten";
 
 export {
+  EXPORT_RAND,
   EXPORT_SKALA,
   SEITE_BREITE,
   SEITE_HOEHE,
   exportiereSeiteAlsCanvas,
   exportiereSeiteAlsDataUrl,
   exportiereSeitenAlsBilder,
+  inhaltsBox,
   ladeExportHerunter,
   leereLiveEbene,
   zeichneAuswahlEbene,
