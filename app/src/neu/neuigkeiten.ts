@@ -11,6 +11,8 @@
 // or a Bau page as `bau/<seite>` (stand, neuerungen, ideen, feedback, einblick, features), and
 // optionally `probier`: one sentence what to try, shown in Bau › Neuerungen and the update popup.
 // Optional `art` ("feature" | "bug", defaults to "feature") separates highlights from bug fixes;
+// optional `kurz` supplies a short tab teaser in the 2-column showcase;
+// optional `grafik` picks a built-in themed SVG preview;
 // optional `medien` points to a relative preview image/GIF inside the app asset folder.
 // The ticks are stored by `id` in the vault (docs/format/neuigkeiten.md): never change or reuse
 // one, or an entry comes back or stays hidden. Titles and sentences may be corrected freely.
@@ -19,14 +21,21 @@ import daten from "./neuigkeiten.json";
 
 export type NeuigkeitArt = "feature" | "bug";
 
+export const NEUIGKEIT_GRAFIKEN = ["stift", "whiteboard", "gehirn", "wiederholen", "allgemein"] as const;
+export type NeuigkeitGrafik = (typeof NEUIGKEIT_GRAFIKEN)[number];
+
 export interface Neuigkeit {
   id: string;
   titel: string;
   satz: string;
+  kurz?: string;
   ziel?: string;
   probier?: string;
   art?: NeuigkeitArt;
+  grafik?: NeuigkeitGrafik;
   medien?: string;
 }
 
-export const NEUIGKEITEN: Readonly<Record<string, readonly Neuigkeit[]>> = daten;
+export const NEUIGKEITEN: Readonly<Record<string, readonly Neuigkeit[]>> = daten as Readonly<
+  Record<string, readonly Neuigkeit[]>
+>;

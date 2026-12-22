@@ -15,6 +15,14 @@ Seit der Brücken-Version (UM2) baut GitHub jedes Release in `Oisela/brainfog`, 
 
 Hat ein Release keinen Windows-Eintrag, zeigt die Windows-App einfach kein Update.
 
+### Format für „Was ist neu“ (2-Spalten-Showcase)
+
+Jeder Release-PR pflegt neben dem Abschnitt hier auch die Einträge in `app/src/neu/neuigkeiten.json` (Schema in `app/src/neu/neuigkeiten.ts`). Das Was-ist-neu-Popup (`app/src/neu/NeuPopup.tsx`) stellt sie automatisch im 2-Spalten-Showcase dar:
+
+- **Neue Features (`"art": "feature"`):** Erscheinen links als nummerierte Tabs (`01`, `02`, `03`, …) und rechts auf der Vorschau-Bühne. Jeder Feature-Eintrag enthält `id` (stabil, nie ändern oder wiederverwenden), `titel`, optional `kurz` (knapper 1-Zeilen-Teaser im Tab), `satz` (nutzerfreundliche Erklärung in Du-Form), optional `grafik` (`"stift" | "whiteboard" | "gehirn" | "wiederholen" | "allgemein"`) oder `medien` (relativer Pfad zu PNG/GIF im App-Asset-Ordner) sowie `probier` + `ziel` für den direkten „Probier das“-Sprung.
+- **Behobene Fehler (`"art": "bug"`):** Erscheinen darunter als zweispaltige Bugfix-Liste aus den echten Release-Daten (keine Platzhalter).
+- **Abwärtskompatibilität:** Ältere Einträge ohne `art`, `kurz`, `grafik` oder `medien` bleiben weiter gültig (Standard `art: "feature"` mit passender Fallback-Grafik).
+
 ### Einmal einrichten
 
 Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:

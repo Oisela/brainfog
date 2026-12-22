@@ -3,34 +3,43 @@
     {
       "id": "schreibblatt-farben-nur-stift-0861",
       "titel": "Schreibblatt: Farben per Zifferntaste, Auswahl umfärben, nur der Stift zeichnet",
+      "kurz": "Fünf Farben per Zifferntaste (1–5), Auswahl umfärben und „Nur Stift zeichnet“.",
       "satz": "Im Schreibblatt wählst du fünf Farben (neu: Ocker) mit den Tasten 1 bis 5, färbst ausgewählte Striche um, änderst ihre Stärke (Dünn, Normal, Dick) oder verschiebst sie mit den Pfeiltasten, und mit „Nur Stift zeichnet“ hinterlassen Hand und Finger keine Striche; mit Strg+Z nimmst du Änderungen zurück, auch beim Radieren.",
       "ziel": "tutor",
-      "probier": "Öffne ein Lösungsblatt, klicke auf „Schreibblatt“, zeichne etwas, wähle es mit „Auswahl“ (V) aus, drücke 3 für Rot und schieb es mit den Pfeiltasten."
+      "probier": "Öffne ein Lösungsblatt, klicke auf „Schreibblatt“, zeichne etwas, wähle es mit „Auswahl“ (V) aus, drücke 3 für Rot und schieb es mit den Pfeiltasten.",
+      "art": "feature",
+      "grafik": "stift"
     },
     {
       "id": "whiteboard-tempo-0861",
       "titel": "Große Whiteboards laufen flüssiger",
+      "kurz": "Nur sichtbare Kacheln werden gezeichnet – große Bretter bleiben ruhig.",
       "satz": "Auf großen Whiteboards zeichnet die App nur noch die Kacheln, die du gerade siehst; was du ausgewählt hast oder bearbeitest, bleibt immer erhalten.",
       "ziel": "tutor",
-      "probier": "Öffne ein Whiteboard mit vielen Kacheln und verschiebe die Ansicht."
+      "probier": "Öffne ein Whiteboard mit vielen Kacheln und verschiebe die Ansicht.",
+      "art": "feature",
+      "grafik": "whiteboard"
     },
     {
       "id": "pomodoro-genau-0861",
       "titel": "Behoben: Pomodoro-Timer geht genau",
       "satz": "Der Pomodoro-Timer rechnet mit der echten Uhrzeit und geht auch nach dem Ruhezustand oder im Hintergrund richtig; das Timer-Feld bedienst du jetzt auch mit der Tastatur.",
-      "probier": "Starte den Timer, lass die App eine Weile im Hintergrund und schau dann auf die Zeit."
+      "probier": "Starte den Timer, lass die App eine Weile im Hintergrund und schau dann auf die Zeit.",
+      "art": "bug"
     },
     {
       "id": "oberflaeche-feinschliff-0861",
       "titel": "Behoben: doppelte Klicks und verspätete Antworten",
       "satz": "Schnelle Doppelklicks lösen Aktionen nicht mehr zweimal aus, etwa beim Bewerten im Wiederholen, verspätete Antworten überschreiben nicht mehr, was du inzwischen geöffnet hast, Tastenkürzel stören beim Tippen nicht, und die Suche in Notizen und in der Cortex-Übersicht reagiert ruhiger.",
       "ziel": "wiederholen",
-      "probier": "Bewerte im Wiederholen eine Karte mit schnellem Doppelklick: Sie zählt nur einmal."
+      "probier": "Bewerte im Wiederholen eine Karte mit schnellem Doppelklick: Sie zählt nur einmal.",
+      "art": "bug"
     },
     {
       "id": "kern-stabilitaet-0861",
       "titel": "Behoben: beschädigte Dateien und Grenzfälle",
-      "satz": "Sync, Backup, Lektionen, PDF-Texte, Kalender, Zeitplan, Formelprüfung und Fortschritt kommen mit beschädigten oder leeren Dateien, Umlauten und Sonderzeichen sowie extremen Werten besser zurecht."
+      "satz": "Sync, Backup, Lektionen, PDF-Texte, Kalender, Zeitplan, Formelprüfung und Fortschritt kommen mit beschädigten oder leeren Dateien, Umlauten und Sonderzeichen sowie extremen Werten besser zurecht.",
+      "art": "bug"
     }
   ],
   "0.8.60": [

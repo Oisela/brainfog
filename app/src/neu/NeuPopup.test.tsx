@@ -341,8 +341,13 @@ describe("NeuPopup", () => {
     wendeDarstellungAn({ ...STANDARD, wenigerBewegung: true });
     await zeige();
 
-    // Static PNG still shows, animated GIF is paused behind a button.
+    // First tab shows static PNG.
     expect(document.body.querySelector('img[src="/neu/vorschau.png"]')).not.toBeNull();
+
+    // Switching to second tab pauses animated GIF behind a button.
+    const zweiterTab = document.body.querySelector<HTMLButtonElement>('[role="tab"][data-id="feature-legacy-gif"]')!;
+    await act(async () => zweiterTab.click());
+
     expect(document.body.querySelector('img[src="/neu/demo.gif"]')).toBeNull();
     const platzhalter = document.body.querySelector<HTMLButtonElement>(
       '[data-testid="neu-medien-platzhalter-feature-legacy-gif"]',
@@ -436,8 +441,8 @@ describe("NeuPopup", () => {
     expect(dialog).not.toBeNull();
     expect(dialog?.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.51 – v0.8.52");
 
-    const featureIds = [...document.body.querySelectorAll('[data-testid="neu-popup-features"] li')].map((el) =>
-      el.getAttribute("data-id"),
+    const featureIds = [...document.body.querySelectorAll('[data-testid="neu-popup-features"] [role="tab"]')].map(
+      (el) => el.getAttribute("data-id"),
     );
     expect(featureIds).toEqual(["feat-0852", "dup-id", "feat-0851"]);
     const bugIds = [...document.body.querySelectorAll('[data-testid="neu-popup-bugs"] li')].map((el) =>
@@ -450,6 +455,9 @@ describe("NeuPopup", () => {
     expect(document.body.querySelector('[data-testid="neu-popup-version-bug-0852"]')?.textContent).toBe("v0.8.52");
     expect(document.body.querySelector('[data-testid="neu-popup-version-bug-0851"]')?.textContent).toBe("v0.8.51");
 
+    await act(async () => {
+      document.body.querySelector<HTMLButtonElement>('[role="tab"][data-id="feat-0851"]')!.click();
+    });
     await act(async () => {
       document.body.querySelector<HTMLButtonElement>('button[aria-label="Feedback zu: Feature 51"]')!.click();
     });
@@ -474,8 +482,8 @@ describe("NeuPopup", () => {
     expect(dialog).not.toBeNull();
     expect(dialog?.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.50 – v0.8.52");
 
-    const featureIds = [...document.body.querySelectorAll('[data-testid="neu-popup-features"] li')].map((el) =>
-      el.getAttribute("data-id"),
+    const featureIds = [...document.body.querySelectorAll('[data-testid="neu-popup-features"] [role="tab"]')].map(
+      (el) => el.getAttribute("data-id"),
     );
     expect(featureIds).toEqual(["feat-0852", "dup-id", "feat-0851", "alt-0850"]);
     const bugIds = [...document.body.querySelectorAll('[data-testid="neu-popup-bugs"] li')].map((el) =>
@@ -507,5 +515,94 @@ describe("NeuPopup", () => {
     expect(localStorage.getItem(VOR_UPDATE_KEY)).toBe("0.8.51");
     // The pending automatic update popup stays active until dismissed itself.
     expect(document.body.querySelector(".neu-popup-titel")?.textContent).toBe("Neu in v0.8.51 – v0.8.52");
+  });
+
+  it("switches numbered feature tabs via click and keyboard (ArrowDown, ArrowUp, Home, End)", async () => {
+    app.version = "0.8.53";
+    localStorage.setItem(GESEHEN_KEY, "0.8.50");
+    await zeige({ daten: SPRUNG_DATEN });
+
+    const tablist = document.body.querySelector<HTMLElement>('[role="tablist"]')!;
+    const tabs = [...tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs.map((t) => t.querySelector(".neu-popup-tab-nr")?.textContent)).toEqual(["01", "02", "03"]);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(document.body.querySelector('[role="tabpanel"]')?.getAttribute("data-id")).toBe("feat-0852");
+
+    // Click tab 02
+    await act(async () => tabs[1].click());
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(document.body.querySelector('[role="tabpanel"]')?.getAttribute("data-id")).toBe("dup-id");
+
+    // ArrowDown -> tab 03
+    await act(async () => {
+      tablist.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(tabs[2].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[2]);
+    expect(document.body.querySelector('[role="tabpanel"]')?.getAttribute("data-id")).toBe("feat-0851");
+
+    // ArrowDown wraps -> tab 01
+    await act(async () => {
+      tablist.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[0]);
+
+    // ArrowUp wraps -> tab 03
+    await act(async () => {
+      tablist.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    });
+    expect(tabs[2].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[2]);
+
+    // Home -> tab 01, End -> tab 03
+    await act(async () => {
+      tablist.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+    });
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[0]);
+
+    await act(async () => {
+      tablist.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+    });
+    expect(tabs[2].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[2]);
+  });
+
+  it("renders themed fallback SVG for legacy entries without grafik/medien and handles bug-only releases", async () => {
+    const legacyDaten: Readonly<Record<string, readonly Neuigkeit[]>> = {
+      "0.8.47": [
+        {
+          id: "legacy-ohne-grafik",
+          titel: "Altes Feature ohne Grafik",
+          satz: "Kein art-, kurz-, grafik- oder medien-Feld gesetzt.",
+        },
+      ],
+    };
+    localStorage.setItem(GESEHEN_KEY, "0.8.46");
+    await zeige({ daten: legacyDaten });
+
+    const buehne = document.body.querySelector('[data-testid="neu-popup-buehne"]');
+    expect(buehne?.querySelector('svg[data-grafik="allgemein"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="neu-popup-bugs"]')).toBeNull();
+
+    // Every button inside NeuPopup exposes both aria-label and title.
+    const buttons = [...document.body.querySelectorAll<HTMLButtonElement>(".neu-popup button")];
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const btn of buttons) {
+      expect(btn.getAttribute("aria-label")?.trim().length).toBeGreaterThan(0);
+      expect(btn.getAttribute("title")?.trim().length).toBeGreaterThan(0);
+    }
+
+    // Bug-only release omits empty feature showcase and renders bugfix list.
+    const nurBugs: Readonly<Record<string, readonly Neuigkeit[]>> = {
+      "0.8.47": [
+        { id: "bug-a", titel: "Fehler A behoben", satz: "Kurz erklärt.", art: "bug" },
+        { id: "bug-b", titel: "Fehler B behoben", satz: "Auch behoben.", art: "bug" },
+      ],
+    };
+    await zeige({ daten: nurBugs });
+    expect(document.body.querySelector('[data-testid="neu-popup-features"]')).toBeNull();
+    expect(document.body.querySelectorAll('[data-testid="neu-popup-bugs"] li')).toHaveLength(2);
   });
 });
