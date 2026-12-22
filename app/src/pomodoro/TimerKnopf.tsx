@@ -25,6 +25,7 @@ export function TimerKnopf() {
   const [pause, setPause] = useState(String(s.pauseMin));
   const wrap = useRef<HTMLDivElement>(null);
   const feldRef = useRef<HTMLDivElement>(null);
+  const aussenKlick = useRef(false);
 
   useEffect(() => {
     setArbeit(String(s.arbeitMin));
@@ -33,6 +34,7 @@ export function TimerKnopf() {
 
   useEffect(() => {
     if (!offen) return;
+    aussenKlick.current = false;
     const platziere = () => {
       const r = wrap.current?.getBoundingClientRect();
       if (!r) return;
@@ -40,8 +42,13 @@ export function TimerKnopf() {
     };
     platziere();
     const zu = (e: PointerEvent) => {
+      // A click in a dialog above belongs to that dialog.
+      if (obersterDialog() !== null) return;
       const t = e.target as Node;
-      if (!wrap.current?.contains(t) && !feldRef.current?.contains(t)) setOffen(false);
+      if (!wrap.current?.contains(t) && !feldRef.current?.contains(t)) {
+        aussenKlick.current = true;
+        setOffen(false);
+      }
     };
     window.addEventListener("resize", platziere);
     document.addEventListener("pointerdown", zu, true);
@@ -57,6 +64,7 @@ export function TimerKnopf() {
     offen,
     onSchliessen: () => setOffen(false),
     istAktiv: () => obersterDialog() === null,
+    fokusZurueck: () => !aussenKlick.current,
   });
 
   const istFokus = s.modus === "fokus";

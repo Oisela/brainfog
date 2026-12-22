@@ -56,6 +56,8 @@ export interface FokusFalleOptionen {
   schliessenBeiEsc?: boolean | ((e: KeyboardEvent) => boolean);
   /** Optional guard; when provided, Tab/Escape are only handled while it returns true. */
   istAktiv?: () => boolean;
+  /** Whether closing hands the focus back; false after a click elsewhere, which places it itself. Default: true. */
+  fokusZurueck?: () => boolean;
 }
 
 /**
@@ -70,6 +72,7 @@ export function useFokusFalle({
   fallbackFokus,
   schliessenBeiEsc = true,
   istAktiv,
+  fokusZurueck,
 }: FokusFalleOptionen): void {
   const warOffenRef = useRef(false);
   const ausloeserRef = useRef<HTMLElement | null>(null);
@@ -93,6 +96,8 @@ export function useFokusFalle({
   schliessenBeiEscRef.current = schliessenBeiEsc;
   const istAktivRef = useRef(istAktiv);
   istAktivRef.current = istAktiv;
+  const fokusZurueckRef = useRef(fokusZurueck);
+  fokusZurueckRef.current = fokusZurueck;
 
   // Initial focus on open and focus restoration on close/unmount.
   useEffect(() => {
@@ -130,6 +135,7 @@ export function useFokusFalle({
       warOffenRef.current = false;
       const vorher = ausloeserRef.current;
       ausloeserRef.current = null;
+      if (fokusZurueckRef.current?.() === false) return;
       if (vorher && vorher.isConnected && !container.contains(vorher) && typeof vorher.focus === "function") {
         vorher.focus();
       } else if (fallbackFokusRef.current) {

@@ -2,9 +2,11 @@
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Dialog } from "../design/Dialog";
 import { Shell } from "../layout/Shell";
 import { useLernt } from "./lernt";
 import { PausenUhr } from "./PausenUhr";
+import { TimerKnopf } from "./TimerKnopf";
 
 const befehle = vi.hoisted(() => ({
   pomodoroLesen: vi.fn(async () => ({ an: true, arbeit_min: 25, pause_min: 5 })),
@@ -294,6 +296,51 @@ describe("PausenUhr in the shell", () => {
     await act(async () => knopf.click());
     taste("Escape");
     expect(document.body.querySelector(".timer-feld")).toBeNull();
+    expect(document.activeElement).toBe(knopf);
+  });
+
+  it("leaves the focus where a click outside the timer popup puts it", async () => {
+    const zeige = (dialog: boolean) =>
+      act(async () =>
+        root.render(
+          <>
+            <TimerKnopf />
+            <input data-testid="aussen" />
+            {dialog && (
+              <Dialog label="Feedback">
+                <textarea data-testid="im-dialog" />
+              </Dialog>
+            )}
+          </>,
+        ),
+      );
+    const klickIn = (id: string) =>
+      act(async () => {
+        const ziel = document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+        ziel.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        ziel.focus();
+      });
+    const fokus = () => (document.activeElement as HTMLElement).dataset.testid;
+    const feld = () => document.querySelector(".timer-feld");
+    await zeige(false);
+    const knopf = wurzel.querySelector<HTMLButtonElement>(".timer-knopf")!;
+    knopf.focus();
+    await act(async () => knopf.click());
+
+    await zeige(true);
+    await klickIn("im-dialog");
+    expect(feld()).not.toBeNull();
+    expect(fokus()).toBe("im-dialog");
+
+    await zeige(false);
+    await klickIn("aussen");
+    expect(feld()).toBeNull();
+    expect(fokus()).toBe("aussen");
+
+    // The next Esc still hands the focus back to the opener.
+    knopf.focus();
+    await act(async () => knopf.click());
+    taste("Escape");
     expect(document.activeElement).toBe(knopf);
   });
 
