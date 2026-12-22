@@ -145,4 +145,44 @@ describe("Vorlesung aufnehmen (VL5)", () => {
     await act(async () => root.render(<AufnahmeFenster key="zu" />));
     expect(q(".vl-aufnahme")).toBeNull();
   });
+
+  it("discards a slow older vorschlag() when switching fach rapidly (#2676)", async () => {
+    schreib(EINVERSTAENDNIS_KEY, "ja");
+    let loeseF1!: (t: string) => void;
+    let loeseF2!: (t: string) => void;
+    vi.spyOn(vorlesungAufnahme, "vorschlag").mockImplementation((fach) => {
+      if (fach === "F1") return new Promise<string>((r) => (loeseF1 = r));
+      return new Promise<string>((r) => (loeseF2 = r));
+    });
+
+    await act(async () => root.render(<VorlesungAufnehmen fach="F1" fachTitel="Physik" />));
+    await klick(q('[data-testid="vorlesung-aufnehmen"]')!);
+    await act(async () => root.render(<VorlesungAufnehmen fach="F2" fachTitel="Mathe" />));
+
+    await act(async () => loeseF2("VO 09 · Mathe"));
+    expect(document.body.textContent).toContain("Mathe · VO 09 · Mathe");
+
+    // Slow F1 response arrives after F2: must not overwrite F2's title.
+    await act(async () => loeseF1("VO 01 · Physik"));
+    expect(document.body.textContent).toContain("Mathe · VO 09 · Mathe");
+    expect(document.body.textContent).not.toContain("VO 01 · Physik");
+  });
+
+  it("handles unmount cleanly while start() is still pending (#2676)", async () => {
+    schreib(EINVERSTAENDNIS_KEY, "ja");
+    let loeseStart!: () => void;
+    vi.spyOn(vorlesungAufnahme, "start").mockImplementation(
+      () => new Promise<void>((r) => (loeseStart = r)),
+    );
+
+    await act(async () => root.render(<VorlesungAufnehmen fach="F1" fachTitel="Physik" />));
+    await klick(q('[data-testid="vorlesung-aufnehmen"]')!);
+    await act(async () => {
+      q<HTMLButtonElement>('[data-testid="vorlesung-starten"]')!.click();
+    });
+
+    await act(async () => root.unmount());
+    await act(async () => loeseStart());
+    expect(q('[data-testid="vorlesung-starten"]')).toBeNull();
+  });
 });

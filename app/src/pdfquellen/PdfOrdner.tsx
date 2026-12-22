@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { pdfOrdnerEntfernen, pdfOrdnerListe } from "../api";
 import { Hilfe } from "../design/Hilfe";
 import { textAbgleich } from "./abgleich";
@@ -19,18 +19,40 @@ export function PdfOrdner() {
   const [liste, setListe] = useState<string[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const stand = useSyncExternalStore(textAbgleich.abonniere, textAbgleich.stand);
+  const aktivRef = useRef(true);
+  const ladeNrRef = useRef(0);
 
-  const laden = () => pdfOrdnerListe().then(setListe, (e) => setFehler(String(e)));
-  useEffect(() => void laden(), []);
+  const laden = useCallback(() => {
+    const nr = ++ladeNrRef.current;
+    return pdfOrdnerListe().then(
+      (l) => {
+        if (aktivRef.current && ladeNrRef.current === nr) setListe(l);
+      },
+      (e) => {
+        if (aktivRef.current && ladeNrRef.current === nr) setFehler(String(e));
+      },
+    );
+  }, []);
+
+  useEffect(() => {
+    aktivRef.current = true;
+    void laden();
+    return () => {
+      aktivRef.current = false;
+      ladeNrRef.current += 1;
+    };
+  }, [laden]);
 
   async function machen(f: () => Promise<void>) {
     setFehler(null);
     try {
       await f();
+      if (!aktivRef.current) return;
       await laden();
+      if (!aktivRef.current) return;
       void textAbgleich.starte();
     } catch (e) {
-      setFehler(String(e));
+      if (aktivRef.current) setFehler(String(e));
     }
   }
 

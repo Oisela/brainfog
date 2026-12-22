@@ -139,4 +139,35 @@ describe("vorlesungAufnahme", () => {
     expect(stand.verfuegbar).toBe(false);
     expect(stand.grund).toBeTruthy();
   });
+
+  it("ignores stale angefangene() from an older pruefe() and stale marker() after stopp() (#2676)", async () => {
+    const a = api();
+    let loeseAltAngefangen!: (list: { id: string; titel: string }[]) => void;
+    a.stand.mockResolvedValue(null);
+    a.angefangene
+      .mockImplementationOnce(() => new Promise((r) => (loeseAltAngefangen = r)))
+      .mockResolvedValueOnce([{ id: "NEU", titel: "Neu" }]);
+
+    const v = bauVorlesungAufnahme(a, 1000, vi.fn());
+    const altPruefe = v.pruefe();
+    await Promise.resolve();
+    await v.pruefe();
+    expect(v.zustand().angefangene).toEqual([{ id: "NEU", titel: "Neu" }]);
+
+    loeseAltAngefangen([{ id: "ALT", titel: "Alt" }]);
+    await altPruefe;
+    expect(v.zustand().angefangene).toEqual([{ id: "NEU", titel: "Neu" }]);
+
+    // Now test marker() resolving after stopp().
+    let loeseMarker!: (m: Marker) => void;
+    a.marker.mockImplementationOnce(() => new Promise((r) => (loeseMarker = r)));
+    await v.start("F1");
+    const markerLauf = v.marker("merken");
+    await v.stopp();
+    expect(v.zustand().marker).toEqual([]);
+
+    loeseMarker({ id: "M_ALT", was: "merken", sekunde: 12, text: "" });
+    await markerLauf;
+    expect(v.zustand().marker).toEqual([]);
+  });
 });

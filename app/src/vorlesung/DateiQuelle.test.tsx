@@ -121,4 +121,54 @@ describe("Vorlesung aus Datei (VL8)", () => {
     expect(langsam.api.anlegen).toHaveBeenCalledTimes(1);
     await act(async () => los());
   });
+
+  it("ignores a pending file-picker result when fachId changes or component unmounts (#2676)", async () => {
+    let loeseWahl!: (p: string | null) => void;
+    const { api } = baue({
+      waehlen: vi.fn(() => new Promise<string | null>((r) => (loeseWahl = r))),
+    });
+    const w = document.createElement("div");
+    document.body.appendChild(w);
+    const root = createRoot(w);
+
+    function Dynamisch({ fachId }: { fachId: string }) {
+      const d = useVorlesungAusDatei(fachId, api);
+      return (
+        <div>
+          <DateiKnopf stand={d} onWaehlen={() => void d.waehle()} />
+          <DateiMeldung stand={d} />
+        </div>
+      );
+    }
+
+    await act(async () => root.render(<Dynamisch fachId="F1" />));
+    await act(async () => knopf(w).click());
+    // Switch subject before the dialog resolves.
+    await act(async () => root.render(<Dynamisch fachId="F2" />));
+    await act(async () => loeseWahl("/Videos/alt.mp4"));
+
+    expect(api.anlegen).not.toHaveBeenCalled();
+
+    // Now test unmount while anlegen() is in flight.
+    let loeseAnlegen!: (v: AusDatei) => void;
+    const langsam = baue({
+      anlegen: vi.fn(() => new Promise<AusDatei>((r) => (loeseAnlegen = r))),
+    });
+    function Dynamisch2({ fachId }: { fachId: string }) {
+      const d = useVorlesungAusDatei(fachId, langsam.api);
+      return (
+        <div>
+          <DateiKnopf stand={d} onWaehlen={() => void d.waehle()} />
+          <DateiMeldung stand={d} />
+        </div>
+      );
+    }
+    await act(async () => root.render(<Dynamisch2 fachId="F2" />));
+    await act(async () => knopf(w).click());
+    await act(async () => root.unmount());
+    await act(async () => loeseAnlegen({ id: "V9", titel: "VO 09", dauer: 60 }));
+
+    expect(langsam.api.startText).toHaveBeenCalledWith("V9");
+    w.remove();
+  });
 });

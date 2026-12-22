@@ -106,4 +106,45 @@ describe("vorlesungText", () => {
     await vi.advanceTimersByTimeAsync(6000);
     expect(a.stand.mock.calls.length).toBe(calls);
   });
+
+  it("discards out-of-order fragScribe() and stale offen() responses (#2676)", async () => {
+    const a = api();
+    let loeseA!: (p: { usd: number; fachwoerter: number; ausgegeben_usd: number; grenze_usd: number }) => void;
+    let loeseB!: (p: { usd: number; fachwoerter: number; ausgegeben_usd: number; grenze_usd: number }) => void;
+    a.preis
+      .mockImplementationOnce(() => new Promise((r) => (loeseA = r)))
+      .mockImplementationOnce(() => new Promise((r) => (loeseB = r)));
+
+    const t = bauVorlesungText(a, 2000);
+    const fA = t.fragScribe("A");
+    const fB = t.fragScribe("B");
+    loeseB({ usd: 0.5, fachwoerter: 5, ausgegeben_usd: 1, grenze_usd: 5 });
+    await fB;
+    expect(t.zustand().frage?.id).toBe("B");
+
+    // Slow A resolves after B -> B must remain.
+    loeseA({ usd: 0.2, fachwoerter: 2, ausgegeben_usd: 1, grenze_usd: 5 });
+    await fA;
+    expect(t.zustand().frage?.id).toBe("B");
+
+    // verwirf() while a price request is in flight discards the late response.
+    let loeseC!: (p: { usd: number; fachwoerter: number; ausgegeben_usd: number; grenze_usd: number }) => void;
+    a.preis.mockImplementationOnce(() => new Promise((r) => (loeseC = r)));
+    const fC = t.fragScribe("C");
+    t.verwirf();
+    loeseC({ usd: 0.9, fachwoerter: 9, ausgegeben_usd: 1, grenze_usd: 5 });
+    await fC;
+    expect(t.zustand().frage).toBeNull();
+
+    // Stale offen() from an earlier pruefe() resolving after start("B") must not re-add B.
+    let loeseOffen!: (l: { id: string; titel: string; bis: number; dauer: number }[]) => void;
+    a.stand.mockResolvedValueOnce(null);
+    a.offen.mockImplementationOnce(() => new Promise((r) => (loeseOffen = r)));
+    const p = t.pruefe();
+    await Promise.resolve();
+    await t.start("B", "lokal");
+    loeseOffen([{ id: "B", titel: "VO 02", bis: 600, dauer: 5400 }]);
+    await p;
+    expect(t.zustand().offen).toEqual([]);
+  });
 });
