@@ -1,3 +1,4 @@
+import { EXPLORER_GEMERKT } from "../../explorer/oeffnen";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { BlattVorschau } from "../../../../typen/BlattVorschau";
 import type { BlattWahl } from "../../../../typen/BlattWahl";
@@ -43,7 +44,7 @@ export interface FreiKontext {
   blatt: string | null;
   /** The board on screen and the step he sees (B7); the shell looks it up like the rest. */
   brett?: BrettSicht | null;
-  /** Fixed ID of the Markdown file open in the Explorer (`lern_core::dateien`). */
+  /** Fixed ID of the Markdown or LaTeX file open in the Explorer; the shell adds its text (`lern_core::dateien`). */
   datei?: string | null;
   /** Unsent pen strokes of the open whiteboard (0.6, A7). */
   stift?: StiftBild | null;
@@ -87,8 +88,18 @@ export function meldeOffeneDatei(id: string | null): void {
   offen = id;
 }
 
-/** Fixed ID of the Markdown file currently open in the Explorer, if any. */
-export const offeneDatei = (): string | null => offen;
+/** The LaTeX workspace does not report its file; Dateien keeps the open one for the session. */
+function offeneTexDatei(): string | null {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(EXPLORER_GEMERKT) ?? "{}")?.offen?.datei;
+    return typeof d?.kennung === "string" && /\.tex$/i.test(d.pfad) ? d.kennung : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fixed ID of the Markdown file currently open in the Explorer, if any; in Dateien also of a `.tex` file. */
+export const offeneDatei = (ansicht?: string): string | null => offen ?? (ansicht === "dateien" ? offeneTexDatei() : null);
 
 /** Reports the open "Wiederholen" card to the tutor (`null` when not in a card round). */
 export function meldeOffeneKarte(karte: OffeneKarte | null): void {

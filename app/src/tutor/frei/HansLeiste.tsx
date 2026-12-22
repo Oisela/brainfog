@@ -463,7 +463,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       fach,
       blatt,
       brett: gezeigtesBrett(),
-      datei: offeneDatei(),
+      datei: offeneDatei(ansicht),
       stift,
       tafel_offen: hansKachelBus.standFuer(ansicht).offen,
       vorlesen_an: leiste.zustand().vorlesen || liveModus.zustand().an,

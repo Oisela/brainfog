@@ -690,6 +690,7 @@ export interface UhrDaten {
   gerechnet_s: number;
   pausiert_s: number;
   limit_s: number;
+  ohne_limit?: boolean;
   rest_s: number;
   ueberzogen_s: number;
   laeuft: boolean;

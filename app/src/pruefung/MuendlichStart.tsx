@@ -14,7 +14,7 @@ import "./pruefung.css";
 
 const STILE: { wert: PrueferStil; text: string }[] = [
   { wert: "wohlwollend", text: "Wohlwollend" },
-  { wert: "realistisch", text: "Realistisch" },
+  { wert: "nachbohrend", text: "Nachbohrend" },
   { wert: "streng", text: "Streng" },
 ];
 
@@ -42,7 +42,7 @@ export function MuendlichStart({
 }) {
   const [gewaehlteThemen, setGewaehlteThemen] = useState<string[]>([]);
   const [dauer, setDauer] = useState("20");
-  const [stil, setStil] = useState<PrueferStil>("realistisch");
+  const [stil, setStil] = useState<PrueferStil>("nachbohrend");
   // Live voice capture is not wired yet; default to typing to avoid a dead end.
   const [eingabe, setEingabe] = useState<MuendlichEingabe>("tippen");
   const [mitWhiteboard, setMitWhiteboard] = useState(false);

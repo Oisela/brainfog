@@ -1035,11 +1035,9 @@ export function DevPfade() {
   const aktiverPfad = STANDARD_PFADE.find((p) => p.id === aktiverPfadId) ?? null;
   const aktuelleStufe = aktiverPfad?.stufen[stufenIndex] ?? null;
 
-  // Listen to real in-app mock-exam and PDF-Board triggers from Dateien, Cortex, Woche, Tutor & PdfLeiste.
+  // Listen to real in-app PDF-Board triggers from Dateien, Cortex, Woche, Tutor & PdfLeiste.
+  // Mock-exam triggers (`brainfog:probepruefung-starten`) are handled centrally by `ProbeStartDialog` in `Shell.tsx`.
   useEffect(() => {
-    const onPruefung = () => {
-      void starteProbepruefungMitFund();
-    };
     const onPdfBoard = (ev: Event) => {
       const detail = (ev as CustomEvent<{ pfad?: string; name?: string; kennung?: string; cortex?: string }>).detail ?? {};
       void (async () => {
@@ -1062,10 +1060,8 @@ export function DevPfade() {
         }
       })();
     };
-    window.addEventListener("brainfog:probepruefung-starten", onPruefung);
     window.addEventListener("brainfog:pdf-board-oeffnen", onPdfBoard);
     return () => {
-      window.removeEventListener("brainfog:probepruefung-starten", onPruefung);
       window.removeEventListener("brainfog:pdf-board-oeffnen", onPdfBoard);
     };
   }, []);

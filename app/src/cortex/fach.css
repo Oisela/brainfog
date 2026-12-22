@@ -348,3 +348,352 @@
   align-items: center;
   gap: var(--s2);
 }
+
+/* WF6: Unified Cortex Overview & 5-Step Steckbrief Wizard (#2751). */
+.cortex-seite {
+  max-width: 68rem;
+  margin-inline: auto;
+  display: grid;
+  gap: var(--s4);
+}
+.cortex-detail-kopf {
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+.cortex-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+}
+.cortex-karte {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+  padding: var(--s4);
+  display: grid;
+  gap: var(--s3);
+}
+.cortex-karte-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--s2);
+}
+.cortex-karte-kopf h2 {
+  margin: 0;
+  font-size: var(--t-l);
+}
+.cortex-klapp {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+  padding: var(--s3) var(--s4);
+}
+.cortex-klapp summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+  cursor: pointer;
+  font-weight: 600;
+}
+.cortex-quellen-liste {
+  list-style: none;
+  margin: var(--s3) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s2);
+}
+.cortex-quellen-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+
+/* Was fehlt noch banner */
+.cortex-luecken-banner {
+  background: var(--faint);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--due);
+  border-radius: var(--r-s);
+  padding: var(--s3) var(--s4);
+  display: grid;
+  gap: var(--s2);
+}
+.cortex-luecken-banner.kompakt {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+}
+.cortex-luecken-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--s2);
+}
+.cortex-luecken-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s1);
+}
+.cortex-luecken-liste li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+}
+
+/* KaTeX notation table */
+.cortex-notation {
+  display: grid;
+  gap: var(--s3);
+}
+.cortex-tabelle-rahmen {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.cortex-tabelle {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-s);
+}
+.cortex-tabelle th,
+.cortex-tabelle td {
+  text-align: left;
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--rule);
+  vertical-align: middle;
+}
+.cortex-tabelle th {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  font-weight: 600;
+}
+.cortex-tabelle tr[data-abweichung="ja"] {
+  background: var(--faint);
+}
+.cortex-tabelle-aktion {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+.cortex-notation-symbol {
+  white-space: nowrap;
+  font-size: var(--t-m);
+}
+.cortex-abweichung-chip {
+  display: inline-block;
+  padding: 0 var(--s2);
+  border: 1px solid var(--due);
+  border-radius: var(--r-xs);
+  color: var(--due);
+  font-size: var(--t-xs);
+}
+.cortex-katex-fallback {
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+}
+.cortex-katex-warnung {
+  color: var(--due);
+}
+.cortex-notation-form {
+  display: grid;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+.cortex-notation-felder {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--s2);
+}
+.cortex-feld-klein {
+  display: grid;
+  gap: var(--s1);
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+.cortex-notation-fuss {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+}
+.cortex-notation-vorschau {
+  min-height: var(--lh-s);
+}
+
+/* 5-Step Steckbrief Wizard */
+.steckbrief-dialog {
+  max-width: 56rem;
+  width: min(94vw, 56rem);
+}
+.steckbrief-assistent {
+  display: grid;
+  gap: var(--s3);
+}
+.steckbrief-kopf {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s3);
+}
+.steckbrief-kopf h2 {
+  margin: var(--s1) 0 0;
+}
+.steckbrief-marke {
+  margin: 0;
+}
+.steckbrief-schritte {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.steckbrief-schritt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-s);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+}
+.steckbrief-schritt.aktiv {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.steckbrief-nr {
+  display: inline-grid;
+  place-items: center;
+  width: var(--s5);
+  height: var(--s5);
+  border-radius: 50%;
+  background: var(--faint);
+  font-size: var(--t-xs);
+}
+.steckbrief-schritt.aktiv .steckbrief-nr {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.steckbrief-info-balken {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: var(--accent-soft);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-s);
+}
+.steckbrief-info-knopf {
+  font-weight: 700;
+  padding: 0 var(--s2);
+}
+.steckbrief-info-detail {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  background: var(--faint);
+  border-radius: var(--r-s);
+}
+.steckbrief-teil {
+  display: grid;
+  gap: var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-m);
+  padding: var(--s4);
+}
+.steckbrief-teil h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.steckbrief-zeile-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+}
+.steckbrief-zeile-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--s3);
+}
+.cortex-datei-zelle {
+  display: grid;
+  gap: var(--s1);
+}
+.cortex-alt-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.cortex-aufgespart-zelle {
+  display: grid;
+  gap: var(--s1);
+  justify-items: start;
+}
+.cortex-aufgespart-btn {
+  padding: var(--s1) var(--s3);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-s);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+}
+.cortex-aufgespart-btn.aktiv {
+  border-color: var(--ok);
+  background: var(--accent-soft);
+  color: var(--ok);
+  font-weight: 600;
+}
+.steckbrief-zusammenfassung {
+  display: grid;
+  grid-template-columns: minmax(8rem, auto) 1fr;
+  gap: var(--s2) var(--s4);
+  margin: 0;
+}
+.steckbrief-zusammenfassung dt {
+  color: var(--muted);
+  font-size: var(--t-s);
+}
+.steckbrief-zusammenfassung dd {
+  margin: 0;
+  font-size: var(--t-s);
+}
+.steckbrief-direktstarts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.steckbrief-fuss {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+}
+.steckbrief-fuss-rechts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+

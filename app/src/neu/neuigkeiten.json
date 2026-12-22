@@ -1,4 +1,58 @@
 {
+  "0.8.63": [
+    {
+      "id": "latex-arbeitsplatz-0863",
+      "titel": "LaTeX-Arbeitsplatz (Overleaf-Klon) produktiv",
+      "kurz": "Sicherer Compiler-Runner, SyncTeX & Live-PDF direkt am Whiteboard.",
+      "satz": "Öffne eine zugehörige LaTeX-Quelle direkt an einer PDF-Kachel, bearbeite sie im vom Board abgeschirmten Editor mit sicherem Compiler-Runner und SyncTeX und übernimm den letzten grünen Build beim Schließen in die PDF; Nachbarkacheln weichen im aufgeklappten Modus sauber aus.",
+      "ziel": "tutor",
+      "probier": "Öffne auf einem Whiteboard eine PDF-Kachel mit zugehöriger .tex-Datei und starte den LaTeX-Arbeitsplatz.",
+      "art": "feature",
+      "grafik": "whiteboard"
+    },
+    {
+      "id": "tutor-datei-edit-fastpath-0863",
+      "titel": "Tutor arbeitet direkt in .md & .tex + Fast-Path",
+      "kurz": "Live-Reload, 1-Klick-Undo & blitzschneller Dateikontext im Chat.",
+      "satz": "Der Tutor bearbeitet und öffnet freigegebene .md-, .tex-, .txt- und .bib-Dateien sicher mit Live-Reload, Konfliktschutz und 1-Klick-Undo; einfache Rückfragen im freien Chat und neben dem Editor laufen auf dem schnellen Fast-Path mit automatischem Dateikontext (bis 12 000 Zeichen).",
+      "ziel": "dateien",
+      "probier": "Öffne eine Markdown- oder LaTeX-Datei in Dateien und stell dem Tutor daneben eine kurze Rückfrage oder bitte um eine Änderung.",
+      "art": "feature",
+      "grafik": "stift"
+    },
+    {
+      "id": "inspektor-und-feedback-kern-0863",
+      "titel": "Entwickler-Inspektor & 2-Wege-Feedback-Kern",
+      "kurz": "Live-Trace, Read-only DB-Sicht, 1-Klick-Paket & Feedback-Threads.",
+      "satz": "Unter Einstellungen › Dateien & Daten schaltest du bei Bedarf den schreibgeschützten Entwickler-Inspektor mit echtem Rust-Live-Trace, DB-Sicht und anonymisiertem 1-Klick-Diagnosepaket ein; im Kern liegt zudem der 2-Wege-Feedback-Unterbau mit Threads, Offline-Queue und Auto-Kontext bereit (UI folgt).",
+      "ziel": "einstellungen/daten",
+      "probier": "Öffne Einstellungen › Dateien & Daten und schalte den Entwickler-Inspektor ein.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "neu-showcase-0863",
+      "titel": "Was-ist-neu-Popup als 2-Spalten-Showcase",
+      "satz": "Das Update-Popup zeigt neue Features links als nummerierte Tabs mit Tastaturnavigation und rechts auf der Vorschau-Bühne sowie Bugfixes zweispaltig darunter; die alte Fake-Vorschau in Einstellungen › Über wurde entfernt.",
+      "ziel": "bau/neuerungen",
+      "probier": "Klicke oben in der Kopfzeile auf die Versionsnummer, um das neue 2-Spalten-Showcase zu öffnen.",
+      "art": "bug"
+    },
+    {
+      "id": "explorer-neu-panel-0863",
+      "titel": "Behoben: Explorer Neu-Panel Vorschlags- & Alle-Knöpfe",
+      "satz": "Zustimmen, Speichern und „Alle zustimmen“ wirken jetzt sofort im Baum, ohne auf das Neulesen zu warten; Fehler erscheinen direkt im offenen Fenster und die betroffenen Dateien kehren sauber zurück.",
+      "ziel": "dateien",
+      "probier": "Öffne in Dateien „Neue Dateien“ und klicke auf Zustimmen, Speichern oder „Alle zustimmen“.",
+      "art": "bug"
+    },
+    {
+      "id": "matrix-raster-assembler-0863",
+      "titel": "Im Kern: Matrix-Raster, Kachel-Formen & Assembler-Abgleich",
+      "satz": "Kacheln können feste Zellen im Matrix-Raster belegen, neue Kachel-Arten (abfrage, anwendung, kopie), Schreibort und der deterministische Abgleich G1–G6 liegen im Kern bereit (die Oberflächen-Anbindung folgt).",
+      "art": "bug"
+    }
+  ],
   "0.8.62": [
     {
       "id": "theorie-vorbereiten-frist-0862",

@@ -2081,7 +2081,7 @@ mod tests {
                 fach: FACH.into(),
                 themen: vec!["Wellenpaket".into(), "Tunneleffekt".into()],
                 dauer_min: Some(30),
-                stil: PrueferStil::Realistisch,
+                stil: PrueferStil::Nachbohrend,
                 eingabe: MuendlichEingabe::Stimme,
                 mit_whiteboard: true,
                 blindes_los: false,

@@ -897,27 +897,38 @@ describe("Explorer", () => {
     await render(a);
     const eintraege = (m: HTMLElement) => [...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
     await klick(eintraege(await rechtsklick("00_Inbox")).find((b) => b.textContent?.includes("Zum Cortex machen"))!);
-    // The window: looked through, then the questions, the past exams, what counts.
+    // The unified 5-step Steckbrief wizard: 1 Fach & Ordner, 2 Quellen & Altprüfungen, 3 Prüfung & Hilfsmittel, 4 Notation & Vorwissen, 5 Abschluss.
     const fenster = () => document.querySelector<HTMLElement>("[aria-label='Cortex einrichten: 00_Inbox']")!;
     expect(fenster().textContent).toContain("Ordner gelesen: 2 Dateien");
     const weiter = () => [...fenster().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Weiter" || b.textContent === "Cortex anlegen")!;
+    // Step 1 -> Step 2 (Quellen & Altprüfungen)
+    await klick(weiter());
+    const rolleWahl = fenster().querySelector<HTMLSelectElement>("select[aria-label='Rolle für Klausur 2023.pdf']")!;
+    await act(async () => {
+      rolleWahl.value = "altpruefung_prof";
+      rolleWahl.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    // Step 2 -> Step 3 (Prüfungsregeln & Hilfsmittel)
     await klick(weiter());
     await klick([...fenster().querySelectorAll<HTMLButtonElement>("[role=checkbox]")].find((b) => b.textContent === "Taschenrechner")!);
-    await klick([...fenster().querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === "mündlich")!);
+    await klick([...fenster().querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === "Mündlich")!);
+    // Step 3 -> Step 4 (Notation & Vorwissen) -> Step 5 (Abschluss)
     await klick(weiter());
-    await klick([...fenster().querySelectorAll<HTMLButtonElement>("[role=radio]")].find((b) => b.textContent === "gleicher Prof")!);
     await klick(weiter());
-    await klick(fenster().querySelector<HTMLButtonElement>("[aria-label='Prüfungsrelevant: Klausur 2023.pdf']")!);
     expect(weiter().textContent).toBe("Cortex anlegen");
     await klick(weiter());
-    expect(a.cortexEinrichten).toHaveBeenCalledWith("a", "00_Inbox", {
-      art: "fach",
-      hauptskriptum: "id-00_Inbox/Skript.pdf",
-      hilfsmittel: ["taschenrechner"],
-      form: "muendlich",
-      relevant: ["id-00_Inbox/Skript.pdf"],
-      altpruefungen: [{ datei: "id-00_Inbox/Klausur 2023.pdf", jahr: 2023, von: "gleich", aufgaben: [] }],
-    });
+    expect(a.cortexEinrichten).toHaveBeenCalledWith(
+      "a",
+      "00_Inbox",
+      expect.objectContaining({
+        art: "fach",
+        hauptskriptum: "id-00_Inbox/Skript.pdf",
+        hilfsmittel: ["taschenrechner"],
+        form: "muendlich",
+        altpruefungen: [expect.objectContaining({ datei: "id-00_Inbox/Klausur 2023.pdf", jahr: 2023, von: "gleich" })],
+        entwurf: false,
+      }),
+    );
     expect(document.querySelector("[aria-label='Cortex einrichten: 00_Inbox']")).toBeNull();
     // T3 is a Cortex: its menu takes it away, the files stay.
     const t3 = eintraege(await rechtsklick("T3")).map((b) => b.textContent?.trim());
@@ -947,7 +958,6 @@ describe("Explorer", () => {
     await klick(eintraege(await rechtsklick("00_Inbox")).find((b) => b.textContent?.includes("Zum Cortex machen"))!);
     const fenster = () => document.querySelector<HTMLElement>("[aria-label='Cortex einrichten: 00_Inbox']")!;
     const weiter = () => [...fenster().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Weiter" || b.textContent === "Cortex anlegen")!;
-    await klick(weiter());
     const tippe = async (placeholder: string, text: string) => {
       const feld = fenster().querySelector<HTMLInputElement>(`input[placeholder*="${placeholder}"]`)!;
       await act(async () => {
@@ -955,21 +965,30 @@ describe("Explorer", () => {
         feld.dispatchEvent(new Event("input", { bubbles: true }));
       });
     };
+    // Step 1 -> Step 2 -> Step 3 (Prüfungsstil)
+    await klick(weiter());
+    await klick(weiter());
     await tippe("viel Rechnen", "Rechnungen + Verständnisfragen");
+    // Step 3 -> Step 4 (Vorwissen + verknüpfte Cortexe)
+    await klick(weiter());
     await tippe("Mathe 1", "Mathe 1-2 sicher");
     await klick([...fenster().querySelectorAll<HTMLButtonElement>("[role=checkbox]")].find((b) => b.textContent === "T3")!);
+    // Step 4 -> Step 5 -> Save
     await klick(weiter());
     await klick(weiter());
-    await klick(weiter());
-    expect(a.cortexEinrichten).toHaveBeenCalledWith("a", "00_Inbox", {
-      art: "fach",
-      hauptskriptum: "id-00_Inbox/Skript.pdf",
-      pruefungsstil: "Rechnungen + Verständnisfragen",
-      vorwissen: "Mathe 1-2 sicher",
-      verknuepft: ["T3"],
-      relevant: ["id-00_Inbox/Skript.pdf"],
-      altpruefungen: [],
-    });
+    expect(a.cortexEinrichten).toHaveBeenCalledWith(
+      "a",
+      "00_Inbox",
+      expect.objectContaining({
+        art: "fach",
+        hauptskriptum: "id-00_Inbox/Skript.pdf",
+        pruefungsstil: "Rechnungen + Verständnisfragen",
+        vorwissen: "Mathe 1-2 sicher",
+        verknuepft: ["T3"],
+        relevant: ["id-00_Inbox/Skript.pdf"],
+        altpruefungen: [],
+      }),
+    );
   });
 
   it("renames a file from its right-click menu, in place in the tree (NO4)", async () => {
@@ -1938,7 +1957,7 @@ describe("Explorer", () => {
       [...fenster().querySelectorAll<HTMLButtonElement>("button")].find(
         (b) => b.textContent === "Weiter" || b.textContent === "Cortex anlegen",
       )!;
-    await klick(weiter());
+    // Step 1 -> Step 2 (Quellen & Altprüfungen)
     await klick(weiter());
 
     const jahrFeld = fenster().querySelector<HTMLInputElement>("input.cortex-start-jahr")!;
@@ -1955,6 +1974,9 @@ describe("Explorer", () => {
     await tippe("2024");
     expect(jahrFeld.value).toBe("2024");
 
+    // Step 2 -> 3 -> 4 -> 5 -> Save
+    await klick(weiter());
+    await klick(weiter());
     await klick(weiter());
     await klick(weiter());
     expect(a.cortexEinrichten).toHaveBeenCalledWith(
