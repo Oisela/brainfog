@@ -23,6 +23,23 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.62 (22. Dezember 2026)
+
+Zwei dringende Fixes für den Tutor: „Theorie vorbereiten“ hängt nicht mehr endlos, und der Tutor antwortet unter Windows wieder schnell. Dazu ein Schreibblatt mit engem PNG-Export und Radierer-Vorschau, der neue Cortex-Kern mit harter Sperre für aufgesparte Altprüfungen sowie Härtung von Sicherheit, Tempo und Stabilität (Linux und Windows).
+
+### Neu
+- **Schreibblatt & Stift SW12 (`#817`):** „↓ PNG“ schneidet das Bild eng auf die beschriebene Fläche zu (der PDF-Export behält ganze A4-Seiten), ein Kreis zeigt beim Radieren die Trefferzone, und die Leiste zählt die Striche („12 Striche“, „3 von 12 ausgewählt“).
+- **Cortex-Kern WF6 (`#823`):** Notation, Quellen-Rollen (Hauptskriptum, Zweitskript, Lösung zu, ignorieren) und Prüfungs-Angaben stehen allein in `cortexe/*.md`; der SQLite-Cache wird daraus abgeleitet. Als `aufgespart` markierte Altprüfungen sind in allen Dateilisten, in der Suche und beim Lesen über `lern-mcp` sowie im Tutor hart gesperrt. Das Werkzeug `cortex_auffrischen` nimmt neue Dateien auf, ohne eigene Einstellungen zu überschreiben.
+- **Mini-Test-Vault (`#822`):** Der Tauri-Befehl `mini_test_vault_erstellen` legt mit einem Aufruf einen kleinen, isolierten Physik-Test-Vault in einem temporären Ordner an und rührt den echten Vault nie an. Einen Knopf in der Oberfläche gibt es dafür noch nicht.
+
+### Behoben
+- **Theorie vorbereiten hängt nicht mehr endlos (`#820`):** Der Schritt endet nach 120 s ohne neue Kachel, spätestens nach 8 Minuten. Der Grund steht im Popover und in `.lern/app.log`, fertige Kacheln und der Plan bleiben erhalten, und die Übung lässt sich mit „Ohne Theorie starten“ trotzdem beginnen. Der Fehler betraf alle Systeme.
+- **Tutor wieder schnell unter Windows (`#825`):** Schlüsselbund, Budget-Log und die TLS-Zertifikatsprüfung konnten im Decision-Router jede Tutor-Runde blockieren, ohne dass die 800-ms-Frist griff. Diese Arbeit läuft jetzt auf einem eigenen Faden; nach 800 ms geht die Runde ohne sie weiter. Ein hängender Router-Endpunkt wird 10 Minuten übersprungen, und `.lern/app.log` hält je Runde die Dauer der Phasen in Millisekunden fest.
+- **Sicherheit (`#821`):** Tauri-Befehle lehnen Symlinks ab, die aus dem Vault hinausführen, und prüfen die Größe von Texten und Bildern, bevor sie sie verarbeiten; Tests sichern den Schutz gegen Pfad-Traversal und Panics ab. Wer `cortex/`, `.sync-v2` oder einen Ordner unter `notizen/` als Symlink angelegt hat, bekommt dort jetzt eine Fehlermeldung.
+- **Tempo im Kern (`#819`):** Der Vault-Index liest unveränderte Dateien nicht neu, der Datei-Cache blockiert andere Leser nicht mehr beim Kopieren, und viele Dateiänderungen auf einmal werden gebündelt statt beliebig verschoben.
+- **Kamera, Liveblick, Podcast & Sprache (`#815`, `#818`):** Kamera, Mikrofon und Audio werden beim Schließen und Wechseln sofort freigegeben, verspätete Antworten verworfen, Fehler bei Aufnahmen angezeigt, und die Player-Tasten stören beim Tippen nicht.
+- **Abdeckung & LaTeX (`#816`):** Die Parser verkraften BOM, CRLF, Mehrbyte-UTF-8, sehr tiefe Verschachtelung und ungültige SyncTeX-Koordinaten.
+
 ## v0.8.61 (22. Dezember 2026)
 
 Schreibblatt mit fünf Farben per Zifferntaste, umfärbbarer Auswahl und „Nur Stift zeichnet“, flüssigere große Whiteboards, die mündliche Prüfung an die Tauri-Befehle angeschlossen, ein drift-fester Pomodoro-Timer sowie breite Härtung von Oberfläche und Kern gegen Doppelklicks, veraltete Antworten und beschädigte Dateien (Linux und Windows).
