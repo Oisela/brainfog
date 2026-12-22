@@ -162,6 +162,7 @@ fn beenden(k: &mut Child) {
 /// key (`docs/format/tutor-werkzeuge.md`), nothing of the bridge.
 /// The kind and how exact his question `auftrag` asks for ([`arten::aus_auftrag`],
 /// [`arten::genauigkeit_aus_auftrag`]) are held by the role for the first block.
+#[allow(clippy::too_many_arguments)]
 pub fn mcp_konfig(
     lern_mcp: &Path,
     vault: &Path,
