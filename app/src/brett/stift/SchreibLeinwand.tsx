@@ -29,6 +29,8 @@ import {
   meldeStiftEnde,
   meldeStiftErkannt,
   meldeStiftKontakt,
+  nurStiftTooltip,
+  setzeNurStift,
   shouldIgnoreDrawingPointer,
   type StiftPunkt,
 } from "./eingabe";
@@ -196,7 +198,7 @@ export function SchreibLeinwand({
   const [liveHinweis, setLiveHinweis] = useState<string | null>(null);
 
   // Subscribe to shared SW1 palm-rejection state and persistent per-user tool selection (SW4).
-  useSyncExternalStore(abonniereHandballen, handballenStand, handballenStand);
+  const handballen = useSyncExternalStore(abonniereHandballen, handballenStand, handballenStand);
   const werkzeugStand = useSyncExternalStore(abonniereStiftWerkzeug, leseStiftWerkzeug, leseStiftWerkzeug);
   const werkzeugRef = useRef(werkzeugStand);
   werkzeugRef.current = werkzeugStand;
@@ -813,6 +815,11 @@ export function SchreibLeinwand({
     if (e.pointerType === "pen") {
       canvasStiftKontaktRef.current = true;
       meldeStiftKontakt();
+      // A palm often lands before the pen: drop its stroke so it neither blocks the pen nor gets committed.
+      if (aktivStrichRef.current?.strich.zeigerArt === "touch") {
+        aktivStrichRef.current = null;
+        leereLive();
+      }
     }
     if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) {
       e.preventDefault();
@@ -1091,6 +1098,11 @@ export function SchreibLeinwand({
     }
     if (shouldIgnoreDrawingPointer(e.pointerType, handballenStand())) {
       e.preventDefault();
+      // Touch became ignored mid-stroke (pen hover or toggle): without this the stroke would block all later ones.
+      if (aktivStrichRef.current?.zeiger === e.pointerId) {
+        aktivStrichRef.current = null;
+        leereLive();
+      }
       return;
     }
     const rz = radierZugRef.current;
@@ -1465,6 +1477,17 @@ export function SchreibLeinwand({
             onClick={() => setWinkelSnap((an) => !an)}
           >
             {WINKEL_SNAP_GRAD}°
+          </button>
+        </div>
+        <div className="auswahl" role="group" aria-label="Handballenschutz">
+          <button
+            type="button"
+            data-testid="sb-nur-stift"
+            aria-pressed={handballen.nurStift}
+            title={nurStiftTooltip(handballen)}
+            onClick={() => setzeNurStift(!handballen.nurStift)}
+          >
+            Nur Stift zeichnet
           </button>
         </div>
         <div className="auswahl sb-formenwahl" role="group" aria-label="Formen">
