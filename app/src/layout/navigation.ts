@@ -53,6 +53,8 @@ export interface FachZiel {
   bereich?: "auswertung";
   /** Optional podcast episode slug to open when switching to "podcasts". */
   podcastSlug?: string;
+  /** Optional WF6 Steckbrief wizard step (1..5) to open directly, e.g. from "Was fehlt noch". */
+  steckbriefSchritt?: 1 | 2 | 3 | 4 | 5;
 }
 
 /** The subject that is open, as the sidebar needs it. */
