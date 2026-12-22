@@ -14,6 +14,7 @@ import {
   AUSWAHL_PADDING,
   auswahlBounds,
   dupliziereStriche,
+  formatiereStriche,
   normalisiereBox,
   punktInBox,
   stricheInBox,
@@ -79,11 +80,13 @@ import {
   setzeStiftWerkzeug,
   staerkeZuBreite,
   type StiftFarbPalette,
+  type StiftWerkzeugStand,
 } from "./werkzeug";
 import {
   STANDARD_VERLAUF_GRENZE,
   istDuplizierTaste,
   istLoeschTaste,
+  pfeilRichtung,
   stiftFarbKuerzel,
   stiftWerkzeugKuerzel,
   verlaufKuerzel,
@@ -96,6 +99,8 @@ import "./schreib-leinwand.css";
 const RADIER_TOLERANZ = 14;
 const AUSWAHL_KLICK_SCHWELLE = 3;
 const DUPLIKAT_VERSATZ = 16;
+const NUDGE_FEIN = 1;
+const NUDGE_GROB = 10;
 const TEMP_RADIERER_KONTEXT_MS = 500;
 export const LIVEBLICK_PAUSE_MS = 2000;
 const LIVEBLICK_EXPORT_SKALA = 1;
@@ -356,6 +361,9 @@ export function SchreibLeinwand({
   // Per-page bounded Undo/Redo stacks.
   const undoMapRef = useRef(new Map<string, SchreibStrich[][]>());
   const redoMapRef = useRef(new Map<string, SchreibStrich[][]>());
+
+  /** Strokes left by the latest nudge: while they are still current, key repeat extends that undo step. */
+  const nudgeStandRef = useRef<SchreibStrich[] | null>(null);
 
   const syncVerlauf = useCallback((seiteId: string) => {
     const undo = undoMapRef.current.get(seiteId)?.length ?? 0;
@@ -626,6 +634,7 @@ export function SchreibLeinwand({
       const alt = undoMapRef.current.get(seiteId) ?? [];
       undoMapRef.current.set(seiteId, [...alt, vorher].slice(-STANDARD_VERLAUF_GRENZE));
       redoMapRef.current.set(seiteId, []);
+      nudgeStandRef.current = null;
       syncVerlauf(seiteId);
     },
     [syncVerlauf],
@@ -726,6 +735,50 @@ export function SchreibLeinwand({
     planeLiveSnapshot();
     wurzelRef.current?.focus({ preventScroll: true });
   }, [merkeUndo, planeLiveSnapshot, planeSpeichern]);
+
+  /** Sets the pen color/width and applies it to selected strokes as one undo step. */
+  const waehleStil = useCallback(
+    (stil: Partial<Pick<StiftWerkzeugStand, "farbe" | "staerke">>) => {
+      setzeStiftWerkzeug(stil);
+      // A running drag commits from its own snapshot and would drop the change.
+      if (auswahlZugRef.current) return;
+      const aktuell = datenRef.current;
+      const seite = aktuell.seiten[aktuell.aktiveSeite];
+      if (!seite) return;
+      const striche = formatiereStriche(seite.striche, auswahlIdsRef.current, stil);
+      if (striche === seite.striche) return;
+      merkeUndo(seite.id, seite.striche);
+      const neu = setzeAktiveSeitenStriche(aktuell, striche);
+      datenRef.current = neu;
+      setDaten(neu);
+      planeSpeichern(neu);
+      planeLiveSnapshot();
+    },
+    [merkeUndo, planeLiveSnapshot, planeSpeichern],
+  );
+
+  const schiebeAuswahl = useCallback(
+    ([rx, ry]: readonly [number, number], schritt: number, wiederholt: boolean) => {
+      if (auswahlZugRef.current) return;
+      const aktuell = datenRef.current;
+      const seite = aktuell.seiten[aktuell.aktiveSeite];
+      const box = seite && auswahlBounds(seite.striche, auswahlIdsRef.current);
+      if (!box) return;
+      // Stop at the page edge: a held key must not push strokes out of reach.
+      const platz = rx < 0 ? box.minX : rx > 0 ? SEITE_BREITE - box.maxX : ry < 0 ? box.minY : SEITE_HOEHE - box.maxY;
+      const weite = Math.min(schritt, Math.floor(platz * 10) / 10);
+      if (weite <= 0) return;
+      if (!wiederholt || nudgeStandRef.current !== seite.striche) merkeUndo(seite.id, seite.striche);
+      const striche = verschiebeStriche(seite.striche, auswahlIdsRef.current, rx * weite, ry * weite);
+      nudgeStandRef.current = striche;
+      const neu = setzeAktiveSeitenStriche(aktuell, striche);
+      datenRef.current = neu;
+      setDaten(neu);
+      planeSpeichern(neu);
+      planeLiveSnapshot();
+    },
+    [merkeUndo, planeLiveSnapshot, planeSpeichern],
+  );
 
   const leereSeite = useCallback(() => {
     const aktuell = datenRef.current;
@@ -1336,6 +1389,13 @@ export function SchreibLeinwand({
         if (!e.repeat) dupliziereAuswahl();
         return;
       }
+      const richtung = pfeilRichtung(e.nativeEvent);
+      if (richtung) {
+        e.preventDefault();
+        e.stopPropagation();
+        schiebeAuswahl(richtung, e.shiftKey ? NUDGE_GROB : NUDGE_FEIN, e.repeat);
+        return;
+      }
       if (
         e.key === "Escape" &&
         !e.ctrlKey &&
@@ -1354,7 +1414,7 @@ export function SchreibLeinwand({
     if (farbe) {
       e.preventDefault();
       e.stopPropagation();
-      setzeStiftWerkzeug({ farbe });
+      waehleStil({ farbe });
       return;
     }
     const kuerzel = stiftWerkzeugKuerzel(e.nativeEvent);
@@ -1424,7 +1484,7 @@ export function SchreibLeinwand({
             data-testid="sb-auswahl-toggle"
             aria-pressed={effektivesWerkzeug === "auswahl"}
             aria-keyshortcuts="V"
-            title="Striche per Rahmen auswählen, verschieben oder löschen (V)"
+            title="Striche per Rahmen auswählen, verschieben (auch mit Pfeiltasten, Umschalt = weiter), umfärben oder löschen (V)"
             onClick={() => {
               setzeTempRadierer(false);
               setzeStiftWerkzeug({ werkzeug: "auswahl" });
@@ -1525,7 +1585,7 @@ export function SchreibLeinwand({
                 aria-pressed={werkzeugStand.farbe === opt.id}
                 aria-keyshortcuts={String(i + 1)}
                 title={`Farbe: ${farbeLabel} (${i + 1})`}
-                onClick={() => setzeStiftWerkzeug({ farbe: opt.id })}
+                onClick={() => waehleStil({ farbe: opt.id })}
               >
                 <span className="sb-farbe-punkt" aria-hidden="true" />
               </button>
@@ -1540,7 +1600,7 @@ export function SchreibLeinwand({
               data-staerke={opt.id}
               aria-pressed={werkzeugStand.staerke === opt.id}
               title={`Strichstärke: ${opt.label}`}
-              onClick={() => setzeStiftWerkzeug({ staerke: opt.id })}
+              onClick={() => waehleStil({ staerke: opt.id })}
             >
               {opt.label}
             </button>
