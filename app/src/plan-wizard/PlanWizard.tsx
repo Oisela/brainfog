@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { AufgabenTreffer } from "../../../typen/AufgabenTreffer";
 import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
 import type { FachZeile, Prio, TutorBrainUebersicht } from "../api";
@@ -80,6 +80,26 @@ function ignoriereImeEnter(e: ReactKeyboardEvent) {
   if (e.nativeEvent.isComposing && e.key === "Enter") e.preventDefault();
 }
 
+/** Entries under their heading, in the order the headings first come up. */
+function gruppiere<T>(liste: readonly T[], titel: (x: T) => string): [string, T[]][] {
+  const gruppen = new Map<string, T[]>();
+  for (const x of liste) gruppen.set(titel(x), [...(gruppen.get(titel(x)) ?? []), x]);
+  return [...gruppen];
+}
+
+/** One foldable group of a long list (#2715): closed, its heading still says how much is in it. */
+function Gruppe({ titel, zahl, offen, children }: { titel: string; zahl?: number; offen: boolean; children: ReactNode }) {
+  return (
+    <details className="plan-wizard-gruppe" open={offen}>
+      <summary>
+        {titel}
+        {zahl !== undefined && <span className="klein gedaempft"> · {zahl}</span>}
+      </summary>
+      {children}
+    </details>
+  );
+}
+
 /** Lerntage per subject in the plan week that holds today (else the last one before). */
 function aktuelleBudgets(seite: PlanSeiteDaten): Record<string, string> {
   const woche = seite.plan?.wochen.filter((w) => w.ab <= seite.tag).at(-1);
@@ -114,6 +134,7 @@ export function PlanWizard({
   const [aufgabenSuche, setAufgabenSuche] = useState<Record<string, string>>({});
   const [aufgabenTreffer, setAufgabenTreffer] = useState<Record<string, AufgabenTreffer[] | undefined>>({});
   const [aufgabenLaeuft, setAufgabenLaeuft] = useState<Record<string, boolean>>({});
+  const [filter, setFilter] = useState("");
   const [tutorOffen, setTutorOffen] = useState(false);
   const [tutorEingabe, setTutorEingabe] = useState("");
   const [tutorVerlauf, setTutorVerlauf] = useState<TutorNachricht[]>([]);
@@ -182,6 +203,13 @@ export function PlanWizard({
       aktiv = false;
     };
   }, [schritt, tutorOffen, aktiveIds, api]);
+
+  // A filter left over from another step would hide entries without a word.
+  useEffect(() => setFilter(""), [schritt, modus]);
+  const suche = filter.trim().toLowerCase();
+  const passt = (...texte: (string | null | undefined)[]) => texte.some((t) => t?.toLowerCase().includes(suche));
+  const passtFach = (f: FachZeile) => passt(f.kurz, f.titel);
+  const nichtsGefunden = <p className="gedaempft">Nichts passt zu „{filter.trim()}“.</p>;
 
   /** Runs one existing command, then reads everything anew. */
   async function tue(befehl: () => Promise<unknown>) {
@@ -440,7 +468,17 @@ export function PlanWizard({
             )}
           </nav>
         )}
-        <h2>{SCHRITTE[schritt]}</h2>
+        <div className="plan-wizard-kopf">
+          <h2>{SCHRITTE[schritt]}</h2>
+          <input
+            type="search"
+            className="plan-wizard-filter"
+            aria-label="Liste filtern"
+            placeholder="Filtern: Fach oder Text"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </div>
         {schritt === 0 && schrittWissen()}
         {schritt === 1 && schrittFaecher()}
         {schritt === 2 && schrittQuellen()}
@@ -457,6 +495,8 @@ export function PlanWizard({
     const neueErinnerungen = neuSeit(erinnerungen, zuletzt).length;
     const offen = daten!.seite.vorschlaege.length;
     const aend = daten!.aenderungen;
+    const regeln = regelnAlle.filter((x) => passt(x.cortex, x.text));
+    const gemerkt = erinnerungen.filter((x) => passt(x.cortex ?? "Allgemein", x.regel, x.grund));
     function merken(e: FormEvent) {
       e.preventDefault();
       const text = neueRegel.trim();
@@ -489,24 +529,28 @@ export function PlanWizard({
             </button>
           </div>
         )}
-        <section>
-          <h3>Lernprofil</h3>
-          <p className="plan-wizard-profil">{g?.profil_vorschau?.trim() || "Noch kein Lernprofil hinterlegt."}</p>
-        </section>
+        {!suche && (
+          <Gruppe titel="Lernprofil" offen={false}>
+            <p className="plan-wizard-profil">{g?.profil_vorschau?.trim() || "Noch kein Lernprofil hinterlegt."}</p>
+          </Gruppe>
+        )}
         <section>
           <h3>Aktive Cortex-Lernregeln</h3>
-          {regelnAlle.length === 0 && <p className="gedaempft">Noch keine Lernregeln.</p>}
-          <ul className="plan-wizard-liste">
-            {regelnAlle.map((r) => (
-              <li key={r.id}>
-                <span className="chip">{r.cortex}</span>
-                <span className="plan-wizard-text">{r.text}</span>
-                <button type="button" aria-label={`Lernregel „${r.text}“ löschen`} disabled={laeuft} onClick={() => void tue(() => api.regelEntfernen(r.id))}>
-                  Löschen
-                </button>
-              </li>
-            ))}
-          </ul>
+          {regelnAlle.length === 0 ? <p className="gedaempft">Noch keine Lernregeln.</p> : regeln.length === 0 && nichtsGefunden}
+          {gruppiere(regeln, (x) => x.cortex).map(([titel, liste], i) => (
+            <Gruppe key={`${titel}${suche && "*"}`} titel={titel} zahl={liste.length} offen={i === 0 || !!suche}>
+              <ul className="plan-wizard-liste">
+                {liste.map((r) => (
+                  <li key={r.id}>
+                    <span className="plan-wizard-text">{r.text}</span>
+                    <button type="button" aria-label={`Lernregel „${r.text}“ löschen`} disabled={laeuft} onClick={() => void tue(() => api.regelEntfernen(r.id))}>
+                      Löschen
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Gruppe>
+          ))}
           <form className="plan-wizard-zeile" onSubmit={merken} onKeyDown={ignoriereImeEnter}>
             <select aria-label="Cortex der Regel" value={cortex} onChange={(e) => setRegelCortex(e.target.value)}>
               {cortices.map((c) => (
@@ -523,81 +567,95 @@ export function PlanWizard({
         </section>
         <section>
           <h3>Gemerkte Vorlieben & Lücken</h3>
-          {erinnerungen.length === 0 && <p className="gedaempft">Der Tutor hat sich noch nichts gemerkt.</p>}
-          <ul className="plan-wizard-liste">
-            {erinnerungen.map((e) => (
-              <li key={e.id}>
-                {e.cortex && <span className="chip">{e.cortex}</span>}
-                <span className="plan-wizard-text">
-                  {e.regel} <span className="klein gedaempft">({e.grund})</span>
-                </span>
-                <button type="button" aria-label={`Erinnerung „${e.regel}“ löschen`} disabled={laeuft} onClick={() => void tue(() => api.erfahrungZurueck(e.id))}>
-                  Löschen
-                </button>
-              </li>
-            ))}
-          </ul>
+          {erinnerungen.length === 0 ? <p className="gedaempft">Der Tutor hat sich noch nichts gemerkt.</p> : gemerkt.length === 0 && nichtsGefunden}
+          {gruppiere(gemerkt, (x) => x.cortex ?? "Allgemein").map(([titel, liste], i) => (
+            <Gruppe key={`${titel}${suche && "*"}`} titel={titel} zahl={liste.length} offen={i === 0 || !!suche}>
+              <ul className="plan-wizard-liste">
+                {liste.map((e) => (
+                  <li key={e.id}>
+                    <span className="plan-wizard-text">
+                      {e.regel} <span className="klein gedaempft">({e.grund})</span>
+                    </span>
+                    <button type="button" aria-label={`Erinnerung „${e.regel}“ löschen`} disabled={laeuft} onClick={() => void tue(() => api.erfahrungZurueck(e.id))}>
+                      Löschen
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Gruppe>
+          ))}
         </section>
-        <section>
-          <h3>Zeitbudget</h3>
-          <LernzeitJeTag />
-        </section>
+        {!suche && (
+          <section>
+            <h3>Zeitbudget</h3>
+            <LernzeitJeTag />
+          </section>
+        )}
       </div>
     );
   }
 
   function schrittFaecher() {
-    return (
-      <ul className="plan-wizard-liste plan-wizard-faecher">
-        {daten!.faecher.map((f) => (
-          <li key={f.id}>
-            <span className="plan-wizard-name">
-              <b>{name(f)}</b>
-              <span className="klein gedaempft">Cortex {cortexVon(f, bekannte)}</span>
-            </span>
-            <span data-testid={`plan-wizard-pause-${f.id}`}>
-              <Schalter an={!f.pausiert} disabled={laeuft} onWechsel={(an) => void tue(() => api.pauseSetzen(f.id, !an))}>
-                {f.pausiert ? "pausiert" : "aktiv"}
-              </Schalter>
-            </span>
-            <select aria-label={`Priorität ${name(f)}`} value={f.prio ?? ""} disabled={laeuft} onChange={(e) => void tue(() => api.prioSetzen(f.id, (e.target.value || null) as Prio | null))}>
-              <option value="">nach Datum</option>
-              <option value="hoch">hoch</option>
-              <option value="mittel">mittel</option>
-              <option value="niedrig">niedrig</option>
-            </select>
-            <label className="plan-wizard-budget">
-              <input
-                aria-label={`Wochen-Budget ${name(f)}`}
-                inputMode="decimal"
-                size={3}
-                disabled={f.pausiert}
-                value={budget[f.id] ?? ""}
-                onChange={(e) => setBudget((alt) => ({ ...alt, [f.id]: e.target.value }))}
-              />
-              <span className="klein gedaempft">Lerntage/Woche</span>
-            </label>
-          </li>
-        ))}
-      </ul>
+    const gruppen = gruppiere(
+      daten!.faecher.filter(passtFach).sort((a, b) => Number(Boolean(a.pausiert)) - Number(Boolean(b.pausiert))),
+      (f) => (f.pausiert ? "Pausiert" : "Aktiv"),
     );
+    if (suche && gruppen.length === 0) return nichtsGefunden;
+    return gruppen.map(([titel, faecher], i) => (
+      <Gruppe key={`${titel}${suche && "*"}`} titel={titel} zahl={faecher.length} offen={i === 0 || !!suche}>
+        <ul className="plan-wizard-liste plan-wizard-faecher">
+          {faecher.map((f) => (
+            <li key={f.id}>
+              <span className="plan-wizard-name">
+                <b>{name(f)}</b>
+                <span className="klein gedaempft">Cortex {cortexVon(f, bekannte)}</span>
+              </span>
+              <span data-testid={`plan-wizard-pause-${f.id}`}>
+                <Schalter an={!f.pausiert} disabled={laeuft} onWechsel={(an) => void tue(() => api.pauseSetzen(f.id, !an))}>
+                  {f.pausiert ? "pausiert" : "aktiv"}
+                </Schalter>
+              </span>
+              <select aria-label={`Priorität ${name(f)}`} value={f.prio ?? ""} disabled={laeuft} onChange={(e) => void tue(() => api.prioSetzen(f.id, (e.target.value || null) as Prio | null))}>
+                <option value="">nach Datum</option>
+                <option value="hoch">hoch</option>
+                <option value="mittel">mittel</option>
+                <option value="niedrig">niedrig</option>
+              </select>
+              <label className="plan-wizard-budget">
+                <input
+                  aria-label={`Wochen-Budget ${name(f)}`}
+                  inputMode="decimal"
+                  size={3}
+                  disabled={f.pausiert}
+                  value={budget[f.id] ?? ""}
+                  onChange={(e) => setBudget((alt) => ({ ...alt, [f.id]: e.target.value }))}
+                />
+                <span className="klein gedaempft">Lerntage/Woche</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </Gruppe>
+    ));
   }
 
   function schrittQuellen() {
+    const quellenVon = (f: FachZeile) => (passtFach(f) ? quellen[f.id] : quellen[f.id]?.filter((q) => passt(q.titel)));
+    // A subject whose sources are still loading stays, it may yet hold a match.
+    const sichtbar = aktive.filter((f) => passtFach(f) || quellenVon(f)?.length !== 0);
     return (
       <div className="plan-wizard-abschnitte">
-        {aktive.length === 0 && <p className="gedaempft">Kein aktives Fach.</p>}
-        {aktive.map((f) => (
-          <section key={f.id}>
-            <h3>{name(f)}</h3>
-            <QuellenPriorisierung fachId={f.id} />
+        {aktive.length === 0 ? <p className="gedaempft">Kein aktives Fach.</p> : sichtbar.length === 0 && nichtsGefunden}
+        {sichtbar.map((f, i) => (
+          <Gruppe key={`${f.id}${suche && "*"}`} titel={name(f)} zahl={quellenVon(f)?.length} offen={i === 0 || !!suche}>
+            {passtFach(f) && <QuellenPriorisierung fachId={f.id} />}
             {!quellen[f.id] ? (
               <p className="gedaempft">Quellen werden gelesen …</p>
             ) : quellen[f.id].length === 0 ? (
               <p className="gedaempft">Keine Skripte, Blätter oder Altklausuren in diesem Fach.</p>
             ) : (
               <ul className="plan-wizard-liste">
-                {quellen[f.id].map((q) => (
+                {quellenVon(f)!.map((q) => (
                   <li key={q.datei}>
                     <span className="plan-wizard-text">{q.titel}</span>
                     <span className="klein gedaempft">{{ blatt: "Übungsblatt", altpruefung: "Altklausur", datei: "Skript/PDF" }[q.art]}</span>
@@ -625,7 +683,7 @@ export function PlanWizard({
                 ))}
               </ul>
             )}
-          </section>
+          </Gruppe>
         ))}
       </div>
     );
@@ -634,14 +692,13 @@ export function PlanWizard({
   function schrittModus() {
     return (
       <div className="plan-wizard-abschnitte">
-        {aktive.length === 0 && <p className="gedaempft">Kein aktives Fach.</p>}
-        {aktive.map((f) => {
+        {aktive.length === 0 ? <p className="gedaempft">Kein aktives Fach.</p> : !aktive.some(passtFach) && nichtsGefunden}
+        {aktive.filter(passtFach).map((f, i) => {
           const cortex = cortexVon(f, bekannte);
           const jetzt = modusVon(f);
           const schwerpunkte = regelnVon(f).filter((r) => r.text.startsWith(SCHWERPUNKT_PRAEFIX));
           return (
-            <section key={f.id}>
-              <h3>{name(f)}</h3>
+            <Gruppe key={`${f.id}${suche && "*"}`} titel={name(f)} offen={i === 0 || !!suche}>
               <div className="auswahl" role="group" aria-label={`Lernmodus ${name(f)}`}>
                 {LERNMODI.map((m) => (
                   <button
@@ -746,7 +803,7 @@ export function PlanWizard({
                   </ul>
                 ))}
               {!f.gebiet && <Pruefungsangaben fach={f} immerOffen onGeaendert={() => void tue(async () => {})} />}
-            </section>
+            </Gruppe>
           );
         })}
       </div>
@@ -764,6 +821,14 @@ export function PlanWizard({
     const v = vorschlag;
     const fach = (id: string) => daten!.faecher.find((f) => f.id === id);
     const titel = daten!.seite.titel;
+    type Posten = NonNullable<typeof v>["vergleich"]["posten"][number];
+    const postenVon = (a: Posten) => (a.art === "geaendert" ? a.nachher : a.posten);
+    const fachVon = (a: Posten) => fach(a.art === "verschoben" ? a.nach_fach : a.fach);
+    const wocheVon = (a: Posten) => (a.art === "verschoben" ? a.nach_woche : a.woche);
+    // All weeks stay open: he sees the whole plan before he takes it.
+    const posten = (v?.vergleich.posten ?? [])
+      .filter((a) => passt(fachVon(a)?.kurz, fachVon(a)?.titel, titel[postenVon(a).id], postenVon(a).text ?? "Posten"))
+      .sort((a, b) => wocheVon(a).localeCompare(wocheVon(b)));
     return (
       <div className="plan-wizard-abschnitte">
         <div className="plan-wizard-zeile">
@@ -786,26 +851,30 @@ export function PlanWizard({
           <section>
             <p className="klein gedaempft">{v.quelle === "app" ? "Vorschlag der App" : "Vorschlag des Tutors"}</p>
             {v.grund && <p>{v.grund}</p>}
-            <ul className="plan-wizard-liste">
-              {v.vergleich.posten.map((a, i) => {
-                const p = a.art === "geaendert" ? a.nachher : a.posten;
-                const f = fach(a.art === "verschoben" ? a.nach_fach : a.fach);
-                const woche = a.art === "verschoben" ? a.nach_woche : a.woche;
-                const wieso = f ? wiesoText(f, modusVon(f)) : "";
-                return (
-                  <li key={i} className="plan-wizard-block">
-                    <span>
-                      {f && <b>{name(f)} </b>}
-                      {titel[p.id] ?? p.text ?? "Posten"}{" "}
-                      <span className="klein gedaempft">
-                        {{ hinzugefuegt: "neu", entfernt: "fällt weg", geaendert: "geändert", verschoben: "verschoben" }[a.art]} · Woche {wochenText(woche)}
-                      </span>
-                    </span>
-                    {wieso && <span className="klein">Wieso: {wieso}</span>}
-                  </li>
-                );
-              })}
-            </ul>
+            {suche && v.vergleich.posten.length > 0 && posten.length === 0 && nichtsGefunden}
+            {gruppiere(posten, wocheVon).map(([woche, liste]) => (
+              <Gruppe key={`${woche}${suche && "*"}`} titel={`Woche ${wochenText(woche)}`} zahl={liste.length} offen>
+                <ul className="plan-wizard-liste">
+                  {liste.map((a, i) => {
+                    const p = postenVon(a);
+                    const f = fachVon(a);
+                    const wieso = f ? wiesoText(f, modusVon(f)) : "";
+                    return (
+                      <li key={i} className="plan-wizard-block">
+                        <span>
+                          {f && <b>{name(f)} </b>}
+                          {titel[p.id] ?? p.text ?? "Posten"}{" "}
+                          <span className="klein gedaempft">
+                            {{ hinzugefuegt: "neu", entfernt: "fällt weg", geaendert: "geändert", verschoben: "verschoben" }[a.art]}
+                          </span>
+                        </span>
+                        {wieso && <span className="klein">Wieso: {wieso}</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Gruppe>
+            ))}
             {Boolean(v.bedacht?.length || v.nachteile?.length) && (
               <>
                 <h3>Wieso genau so?</h3>

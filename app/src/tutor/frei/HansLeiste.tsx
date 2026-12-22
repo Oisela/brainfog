@@ -359,7 +359,15 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const zuWert = lies(zuKey);
   const standardTutorZu = ort === "gehirn" || ort === "faecher";
   const spalteZu = zuWert ? zuWert === "1" : standardTutorZu;
+  // #2749: an open Tafel unfolds the column, so folding puts it away too and unfolding brings it back.
+  const tafelBeimKlappen = useRef(new Set<AnsichtId>());
   const klappeSpalte = (zu: boolean) => {
+    if (zu && kachelStand.offen) {
+      tafelBeimKlappen.current.add(ansicht);
+      hansKachelBus.schliesse(ansicht);
+    } else if (tafelBeimKlappen.current.delete(ansicht) && !zu) {
+      hansKachelBus.oeffne(undefined, { kontext: ansicht });
+    }
     schreib(zuKey, zu ? "1" : "0");
     zuNeu((n) => n + 1);
   };

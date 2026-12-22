@@ -56,6 +56,31 @@
   font-size: var(--t-m);
   font-weight: 600;
 }
+.plan-wizard-filter {
+  flex: 0 1 16rem;
+  min-width: 0;
+}
+/* Long lists fold into groups (#2715); the heading of a closed one still shows its count. */
+.plan-wizard-gruppe {
+  min-width: 0;
+}
+.plan-wizard-gruppe > summary {
+  padding: var(--s1) 0;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-weight: 600;
+  cursor: pointer;
+}
+.plan-wizard-gruppe > summary:hover {
+  background: var(--faint);
+}
+.plan-wizard-gruppe > :not(summary) {
+  margin-top: var(--s2);
+}
+.plan-wizard-gruppe > .plan-wizard-liste {
+  margin-top: 0;
+  padding-left: var(--s4);
+}
 .plan-wizard-wahl,
 .plan-wizard-zeile,
 .plan-wizard-fuss,

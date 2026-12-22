@@ -200,11 +200,12 @@
   z-index: var(--z-schwebend);
   isolation: isolate;
   transform: translateZ(0);
-  width: 248px;
+  width: 272px;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: var(--s3);
-  padding: var(--s3) var(--s4) var(--s4);
+  gap: var(--s4);
+  padding: var(--s4);
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
@@ -246,12 +247,12 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: var(--s2);
+  gap: var(--s4);
 }
 .timer-uhr {
   position: relative;
-  width: 176px;
-  height: 176px;
+  width: 144px;
+  height: 144px;
   display: grid;
   place-items: center;
 }
@@ -279,8 +280,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--s2);
-  padding-top: var(--s1);
+  gap: var(--s-fein);
 }
 .timer-zeit {
   font-size: var(--t-titel);
@@ -289,59 +289,26 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
-.timer-symbole {
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  gap: var(--s2);
-}
-.timer-aktion {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--s-fein);
-}
-.timer-aktion-label {
-  font-size: var(--t-xs);
-  line-height: 1;
-  color: var(--muted);
-}
-.timer-rund,
-.timer-rund-klein {
+/* #2731: the dial holds only the time, the buttons stand below in equal columns. */
+.timer-knoepfe {
   display: grid;
-  place-items: center;
-  min-height: 0;
-  padding: 0;
-  border-radius: var(--r-sm);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  width: 100%;
 }
-.timer-rund {
-  width: 34px;
-  height: 34px;
-}
-.timer-rund-klein {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--r-xs);
-  color: var(--muted);
-  border-color: var(--rule);
-}
-.timer-rund-klein:hover {
-  color: var(--ink);
-  border-color: var(--muted);
-}
-.timer-rund-klein.timer-stopp-bereit {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--rule));
-  background: var(--accent-soft);
+.timer-knoepfe > button {
+  padding-inline: var(--s1);
 }
 .timer-hinweis {
   margin: 0;
+  text-wrap: balance;
 }
 .timer-laengen {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: var(--s2);
-  padding-top: var(--s2);
+  gap: var(--s3);
+  padding-top: var(--s3);
   border-top: 1px solid var(--rule);
 }
 .timer-laengen label {
@@ -357,8 +324,9 @@
   color: var(--muted);
 }
 .timer-min input {
-  width: 58px;
-  min-height: 28px;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
   font-size: var(--t-s);
   font-variant-numeric: tabular-nums;

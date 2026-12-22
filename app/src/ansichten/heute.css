@@ -149,10 +149,12 @@
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 0 var(--s4);
   padding-top: var(--s3);
 }
 .heute-kopf > .home-reiter {
+  margin-right: auto;
   flex: 0 0 auto;
   flex-wrap: nowrap;
   white-space: nowrap;
@@ -167,7 +169,6 @@
   display: flex;
   align-items: center;
   gap: var(--s3);
-  margin-left: auto;
   margin-bottom: var(--s2);
   white-space: nowrap;
   font-size: var(--t-s);
@@ -189,9 +190,14 @@
   border-color: var(--rule-stark);
   background: var(--sheet);
 }
+/* #2716: the buttons stand at the top right beside the week picker, not in a row of their own. */
 .heute-kopf-zeile {
   order: 1;
-  flex: 1 0 100%;
+  flex: 0 1 auto;
+  margin-bottom: var(--s2);
+}
+.heute-kopf-knoepfe > button {
+  min-height: var(--knopf-h-klein);
 }
 .heute-kopf-zeile > div:first-child {
   display: none;

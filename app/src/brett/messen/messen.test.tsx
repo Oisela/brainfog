@@ -62,7 +62,7 @@ describe("Messen (NO7)", () => {
       lektionFenster.melde({ was: "Lektion", art: "wartet" }, a);
     });
     expect(marke().getAttribute("aria-label")).toBe("Lektion 1 braucht dich");
-    act(() => marke().click());
+    act(() => marke().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     act(() => feldKnopf("Beantworten").click());
     expect(fenster()).not.toBeNull();
     // The lesson window stays put away: only the questions come up.
@@ -72,7 +72,7 @@ describe("Messen (NO7)", () => {
     act(() => knopf("Später").click());
     expect(fenster()).toBeNull();
     expect(messen.wartet(a)).toBe(true);
-    act(() => marke().click());
+    act(() => marke().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     act(() => feldKnopf("Beantworten").click());
     expect(knopf("Abgeben").disabled).toBe(true);
     act(() => fenster()!.querySelectorAll<HTMLInputElement>("input[type=radio]")[1].click());
@@ -370,7 +370,7 @@ describe("Messen (NO7)", () => {
     );
     await act(async () => knopf("Abgeben").click());
     expect(messen.zusammenfassung(a)).toBe("Übernommen: Feldoperator & Kommutator zuerst erklären.");
-    act(() => marke().click());
+    act(() => marke().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     expect(document.body.querySelector(".kopf-plan-messen")?.textContent).toBe(
       "Übernommen: Feldoperator & Kommutator zuerst erklären.",
     );
@@ -476,7 +476,7 @@ describe("Messen (NO7)", () => {
       befehl === "tutor_messen_abgeben" ? Promise.resolve(ergebnis) : new Promise(() => {}),
     );
     await act(async () => void (await messen.abgeben(a, [{ frage: "q1", gewaehlt: [1] }])));
-    act(() => marke().click());
+    act(() => marke().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     const banner = document.body.querySelector(".kopf-plan-messen")?.textContent ?? "";
     expect(banner).toBe("Vorwissen übernommen: 3 Themen werden zuerst erklärt.");
     expect(banner).not.toContain("$");

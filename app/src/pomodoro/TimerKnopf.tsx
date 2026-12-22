@@ -108,7 +108,7 @@ export function TimerKnopf() {
 
   function setzeZurueck() {
     // The reset button disappears, so the focus goes to Start.
-    feldRef.current?.querySelector<HTMLElement>(".timer-rund.primaer")?.focus();
+    feldRef.current?.querySelector<HTMLElement>(".timer-knoepfe > .primaer")?.focus();
     timerStore.zuruecksetzen();
   }
 
@@ -180,83 +180,45 @@ export function TimerKnopf() {
                 <div className="timer-zeit" role="timer" aria-live="off">
                   {zeitText(anzeigeMs)}
                 </div>
-                <div className="timer-symbole">
-                  {aktiv && (
-                    <div className="timer-aktion">
-                      <button
-                        type="button"
-                        className="timer-rund-klein"
-                        aria-label={t("Zurücksetzen", "Reset")}
-                        title={t("Abbrechen ohne Pause", "Cancel without break")}
-                        onClick={setzeZurueck}
-                      >
-                        <svg viewBox="0 0 20 20" width={15} height={15} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M5 5l10 10M15 5 5 15" />
-                        </svg>
-                      </button>
-                      <span className="timer-aktion-label">{t("Abbruch", "Cancel")}</span>
-                    </div>
-                  )}
-
-                  {s.status === "laeuft" ? (
-                    <div className="timer-aktion">
-                      <button
-                        type="button"
-                        className="timer-rund primaer"
-                        aria-label={t("Anhalten", "Pause")}
-                        title={t("Timer kurz anhalten", "Pause timer")}
-                        onClick={() => timerStore.pausiere()}
-                      >
-                        <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
-                          <rect x="5.5" y="4.5" width="3.2" height="11" rx="1" />
-                          <rect x="11.3" y="4.5" width="3.2" height="11" rx="1" />
-                        </svg>
-                      </button>
-                      <span className="timer-aktion-label">{t("Halt", "Pause")}</span>
-                    </div>
-                  ) : (
-                    <div className="timer-aktion">
-                      <button
-                        type="button"
-                        className="timer-rund primaer"
-                        aria-label={s.status === "pausiert" ? t("Weiter", "Resume") : t("Starten", "Start")}
-                        title={s.status === "pausiert" ? t("Weiter", "Resume") : t("Starten", "Start")}
-                        onClick={() => timerStore.starte()}
-                      >
-                        <svg viewBox="0 0 20 20" width={18} height={18} fill="currentColor" aria-hidden="true">
-                          <path d="M6.8 4.4 16 10l-9.2 5.6V4.4Z" />
-                        </svg>
-                      </button>
-                      <span className="timer-aktion-label">{s.status === "pausiert" ? t("Weiter", "Resume") : t("Start", "Start")}</span>
-                    </div>
-                  )}
-
-                  {aktiv && (
-                    <div className="timer-aktion">
-                      <button
-                        type="button"
-                        className="timer-rund-klein timer-stopp-bereit"
-                        aria-label={
-                          istFokus
-                            ? t(`Stoppen und ${pauseMinFokus} min Pause starten`, `Stop and start ${pauseMinFokus} min break`)
-                            : t(`Stoppen und ${s.pauseMin} min Pause starten`, `Stop and start ${s.pauseMin} min break`)
-                        }
-                        title={
-                          istFokus
-                            ? t(`Stopp → ${pauseMinFokus} min Pause`, `Stop → ${pauseMinFokus} min break`)
-                            : t(`Stopp → ${s.pauseMin} min Pause`, `Stop → ${s.pauseMin} min break`)
-                        }
-                        onClick={stoppeUndPause}
-                      >
-                        <svg viewBox="0 0 20 20" width={13} height={13} fill="currentColor" aria-hidden="true">
-                          <rect x="4.5" y="4.5" width="11" height="11" rx="2" />
-                        </svg>
-                      </button>
-                      <span className="timer-aktion-label">{t("Pause", "Break")}</span>
-                    </div>
-                  )}
-                </div>
+                <span className="klein gedaempft">
+                  {s.status === "laeuft" ? t("läuft", "running") : s.status === "pausiert" ? t("angehalten", "paused") : s.status === "pause" ? t("Pause", "Break") : t("bereit", "ready")}
+                </span>
               </div>
+            </div>
+
+            <div className="timer-knoepfe">
+              {aktiv && (
+                <button type="button" aria-label={t("Zurücksetzen", "Reset")} title={t("Abbrechen ohne Pause", "Cancel without break")} onClick={setzeZurueck}>
+                  {t("Abbruch", "Cancel")}
+                </button>
+              )}
+              {s.status === "laeuft" ? (
+                <button type="button" className="primaer" aria-label={t("Anhalten", "Pause")} title={t("Timer kurz anhalten", "Pause timer")} onClick={() => timerStore.pausiere()}>
+                  {t("Halt", "Pause")}
+                </button>
+              ) : (
+                <button type="button" className="primaer" aria-label={s.status === "pausiert" ? t("Weiter", "Resume") : t("Starten", "Start")} onClick={() => timerStore.starte()}>
+                  {s.status === "pausiert" ? t("Weiter", "Resume") : t("Starten", "Start")}
+                </button>
+              )}
+              {aktiv && (
+                <button
+                  type="button"
+                  aria-label={
+                    istFokus
+                      ? t(`Stoppen und ${pauseMinFokus} min Pause starten`, `Stop and start ${pauseMinFokus} min break`)
+                      : t(`Stoppen und ${s.pauseMin} min Pause starten`, `Stop and start ${s.pauseMin} min break`)
+                  }
+                  title={
+                    istFokus
+                      ? t(`Stopp → ${pauseMinFokus} min Pause`, `Stop → ${pauseMinFokus} min break`)
+                      : t(`Stopp → ${s.pauseMin} min Pause`, `Stop → ${s.pauseMin} min break`)
+                  }
+                  onClick={stoppeUndPause}
+                >
+                  {t("Pause", "Break")}
+                </button>
+              )}
             </div>
 
             {istFokus && (
