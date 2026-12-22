@@ -47,6 +47,7 @@ export function StartWahl({ lektion, ort, laufend, zeile = null, voraussetzungen
   }, [lektion.id]);
   // The suggestion arrives after the first render; until he picks himself it decides.
   const [eigene, setEigene] = useState<Tiefe | null>(null);
+  useEffect(() => setEigene(null), [lektion.id]);
   const tiefe: Tiefe = eigene ?? tiefeVorschlag?.tiefe ?? "voll";
   const meta = [ort, lektion.dauer_min !== null ? `etwa ${lektion.dauer_min} min` : null].filter(Boolean).join(", ");
 

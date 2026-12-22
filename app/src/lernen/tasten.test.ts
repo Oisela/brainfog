@@ -120,4 +120,18 @@ describe("spielerTaste", () => {
       ).toBeNull();
     }
   });
+
+  it("ignores IME composition events (#2683)", () => {
+    const zeile = { ...imSchritt, haengerZeile: true };
+    for (const ev of [
+      { ...taste("h"), isComposing: true },
+      { ...taste(" "), isComposing: true },
+      { ...taste("ArrowRight"), isComposing: true },
+      { ...taste("Escape"), isComposing: true },
+      { ...taste("h", { altKey: true }), isComposing: true },
+      { ...taste("Enter", { ctrlKey: true }), isComposing: true },
+    ]) {
+      expect(spielerTaste(ev, zeile)).toBeNull();
+    }
+  });
 });

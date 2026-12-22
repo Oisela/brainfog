@@ -56,6 +56,7 @@ export function AppletFlaeche({ appletKey, api = tauriLernApi }: { appletKey: st
 
   useEffect(() => {
     let aktuell = true;
+    setLage({ art: "laedt" });
     void ladeApplet(api, appletKey).then((l) => aktuell && setLage(l));
     return () => {
       aktuell = false;
