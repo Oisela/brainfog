@@ -1398,10 +1398,10 @@ fn abgegeben(gelesen: &Gelesen) -> BTreeSet<Id> {
         .collect()
 }
 
-/// The local PDFs (`link` of the exam and of its parts) of exams kept back, lower case: the PDF
-/// shows the tasks as much as the lessons do. Like [`ist_zurueckgehalten`] it reads the logs only
-/// if an untouched exam names a PDF at all.
-pub fn zurueckgehaltene_pdfs(vault: &Vault) -> Result<BTreeSet<String>> {
+/// Local PDFs of held-back exam files (`faecher/*/pruefungen/*.md` with `unberuehrt`/`aufgespart`),
+/// without Cortex-level `aufgespart` entries. Used by [`crate::cortex::durchsehen`] so the user
+/// can still toggle the `aufgespart` switch in the Cortex setup UI.
+pub(crate) fn zurueckgehaltene_pruefungs_pdfs(vault: &Vault) -> Result<BTreeSet<String>> {
     let pdfs = |p: &Pruefung| -> Vec<String> {
         p.link
             .iter()
@@ -1424,6 +1424,16 @@ pub fn zurueckgehaltene_pdfs(vault: &Vault) -> Result<BTreeSet<String>> {
         .filter(|p| p.unberuehrt && !abgegeben.contains(&p.id))
         .flat_map(pdfs)
         .collect())
+}
+
+/// The local PDFs (`link` of the exam and of its parts) of exams kept back, plus all files marked
+/// `aufgespart` in any Cortex (`cortexe/*.md`), lower case: the PDF shows the tasks as much as the
+/// lessons do. Like [`ist_zurueckgehalten`] it reads the logs only if an untouched exam names a
+/// PDF at all.
+pub fn zurueckgehaltene_pdfs(vault: &Vault) -> Result<BTreeSet<String>> {
+    let mut gesperrt = zurueckgehaltene_pruefungs_pdfs(vault)?;
+    gesperrt.extend(crate::cortex::aufgesparte_pdfs(vault)?);
+    Ok(gesperrt)
 }
 
 /// Is `quelle` (a name or a path below a PDF folder) one of [`zurueckgehaltene_pdfs`]? By its

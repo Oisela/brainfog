@@ -133,13 +133,40 @@ fn schema_cortex_onboarding_speichern() -> Value {
             "datei_vault": {"type": "string", "description": "Optional: ID des Datei-Vaults"},
             "art": {"type": "string", "description": "Optional: `fach`, `projekt` oder `forschung`"},
             "hauptskriptum": {"type": "string", "description": "Optional: Datei-ID des Hauptskriptums (oder leer zum Löschen)"},
+            "zweitskript": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional: Datei-IDs ergänzender Zweitskripte/Bücher/Folien"
+            },
+            "loesung_zu": {
+                "type": "object",
+                "additionalProperties": {"type": "string"},
+                "description": "Optional: Zuordnung Lösungs-Datei-ID -> Übungsblatt-Datei-ID"
+            },
+            "ignorieren": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional: Datei-IDs, die ignoriert/archiviert werden sollen"
+            },
+            "aufgespart": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional: Datei-IDs aufgesparter Altprüfungen (harte Code-Sperre)"
+            },
             "pruefer": {"type": "string", "description": "Optional: Name der Prüferin oder des Prüfers"},
             "form": {"type": "string", "description": "Optional: `schriftlich`, `muendlich` oder `beides`"},
+            "dauer_min": {"type": "integer", "description": "Optional: Prüfungsdauer in Minuten"},
+            "termin": {"type": "string", "description": "Optional: Prüfungstermin als YYYY-MM-DD"},
+            "notenschluessel": {
+                "type": "array",
+                "items": {"type": "number"},
+                "description": "Optional: 4 streng absteigende Prozentwerte (Noten 1 bis 4)"
+            },
             "pruefungsstil": {"type": "string", "description": "Optional: Prüfungsstil, z. B. Rechnungen + Verständnisfragen"},
             "hilfsmittel": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Optional: erlaubte Hilfsmittel (`taschenrechner`, `cheatsheet`, `formelsammlung`)"
+                "description": "Optional: erlaubte Hilfsmittel (`nichts`, `taschenrechner`, `cheatsheet`, `formelsammlung`, `skript`)"
             },
             "tiefe": {"type": "string", "description": "Optional: `auswendig`, `herleiten` oder `nachschauen`"},
             "vorwissen": {"type": "string", "description": "Optional: Vorwissen für diesen Cortex"},
@@ -148,6 +175,22 @@ fn schema_cortex_onboarding_speichern() -> Value {
                 "items": {"type": "string"},
                 "description": "Optional: Ordnernamen verknüpfter Cortices"
             },
+            "notation": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "symbol": {"type": "string"},
+                        "bedeutung": {"type": "string"},
+                        "einheit": {"type": "string"},
+                        "standard_abweichung": {"type": "string"},
+                        "quelle": {"type": "string"}
+                    },
+                    "required": ["symbol", "bedeutung"]
+                },
+                "description": "Optional: verbindliche Notationstabelle des Fachs"
+            },
+            "entwurf": {"type": "boolean", "description": "Optional: true für Entwurf-Autosave"},
             "trocken": trocken(),
         },
         "required": ["ordner"],

@@ -18,7 +18,7 @@ use crate::vault::LOCAL_DIR;
 use crate::Vault;
 
 /// Bump when tables, pragmas or the tokenizer change. A different value triggers a rebuild.
-const INDEX_VERSION: i64 = 4;
+const INDEX_VERSION: i64 = 5;
 /// The texts of the PDFs, see `pdftext`.
 const PDF_TEXTE: &str = ".lern/pdf-text";
 const DB_FILE: &str = "index.sqlite";
@@ -191,6 +191,7 @@ impl Index {
         let tx = write_tx(&mut self.conn)?;
         tx.execute("DELETE FROM suche", [])?;
         tx.execute("DELETE FROM docs", [])?;
+        tx.execute("DELETE FROM cortex_cache", [])?;
         let mut count = 0;
         for (rel, stat) in &files {
             if let Some(doc) = read_doc(&self.root, rel, stat) {
@@ -582,6 +583,95 @@ impl Index {
         }
         None
     }
+
+    /// Reads the derived Cortex cache row for `ordner` (`cortexe/*.md` remains the single source of truth).
+    pub fn cortex_cache_fuer_ordner(&self, ordner: &str) -> Result<Option<CortexCacheEintrag>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT pfad, id, datei_vault, ordner, art, hauptskriptum, form, dauer_min, termin,
+                    hilfsmittel_json, notenschluessel_json, notation_json, zweitskript_json,
+                    loesung_zu_json, ignorieren_json, aufgespart_json, entwurf
+             FROM cortex_cache
+             WHERE ordner = ?1
+             ORDER BY pfad
+             LIMIT 1",
+        )?;
+        Ok(stmt
+            .query_row([ordner], cortex_cache_aus_zeile)
+            .optional()?)
+    }
+
+    /// Lists all derived Cortex cache rows, sorted by folder name.
+    pub fn cortex_cache_alle(&self) -> Result<Vec<CortexCacheEintrag>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT pfad, id, datei_vault, ordner, art, hauptskriptum, form, dauer_min, termin,
+                    hilfsmittel_json, notenschluessel_json, notation_json, zweitskript_json,
+                    loesung_zu_json, ignorieren_json, aufgespart_json, entwurf
+             FROM cortex_cache
+             ORDER BY ordner, pfad",
+        )?;
+        let rows = stmt.query_map([], cortex_cache_aus_zeile)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+}
+
+/// Derived SQLite cache entry for a `cortexe/*.md` file (WF6, #2725).
+/// Always rebuilt from `cortexe/*.md`, never the source of truth.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CortexCacheEintrag {
+    pub pfad: String,
+    pub id: String,
+    pub datei_vault: String,
+    pub ordner: String,
+    pub art: String,
+    pub hauptskriptum: Option<String>,
+    pub form: Option<String>,
+    pub dauer_min: Option<u32>,
+    pub termin: Option<String>,
+    pub hilfsmittel: Vec<String>,
+    pub notenschluessel: Option<Vec<f64>>,
+    pub notation: Vec<crate::cortex::NotationsEintrag>,
+    pub zweitskript: Vec<String>,
+    pub loesung_zu: std::collections::BTreeMap<String, String>,
+    pub ignorieren: Vec<String>,
+    pub aufgespart: Vec<String>,
+    pub entwurf: bool,
+}
+
+fn cortex_cache_aus_zeile(row: &rusqlite::Row<'_>) -> rusqlite::Result<CortexCacheEintrag> {
+    let hilfsmittel_json: String = row.get(9)?;
+    let notenschluessel_json: Option<String> = row.get(10)?;
+    let notation_json: String = row.get(11)?;
+    let zweitskript_json: String = row.get(12)?;
+    let loesung_zu_json: String = row.get(13)?;
+    let ignorieren_json: String = row.get(14)?;
+    let aufgespart_json: String = row.get(15)?;
+    let dauer_min: Option<i64> = row.get(7)?;
+    let entwurf: i64 = row.get(16)?;
+    Ok(CortexCacheEintrag {
+        pfad: row.get(0)?,
+        id: row.get(1)?,
+        datei_vault: row.get(2)?,
+        ordner: row.get(3)?,
+        art: row.get(4)?,
+        hauptskriptum: row.get(5)?,
+        form: row.get(6)?,
+        dauer_min: dauer_min.and_then(|m| u32::try_from(m).ok()),
+        termin: row.get(8)?,
+        hilfsmittel: serde_json::from_str(&hilfsmittel_json).unwrap_or_default(),
+        notenschluessel: notenschluessel_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok()),
+        notation: serde_json::from_str(&notation_json).unwrap_or_default(),
+        zweitskript: serde_json::from_str(&zweitskript_json).unwrap_or_default(),
+        loesung_zu: serde_json::from_str(&loesung_zu_json).unwrap_or_default(),
+        ignorieren: serde_json::from_str(&ignorieren_json).unwrap_or_default(),
+        aufgespart: serde_json::from_str(&aufgespart_json).unwrap_or_default(),
+        entwurf: entwurf != 0,
+    })
 }
 
 /// Write transaction that takes the write lock up front. A deferred one that reads first
@@ -665,6 +755,25 @@ fn create_schema(conn: &Connection) -> std::result::Result<(), DbError> {
              CREATE VIRTUAL TABLE suche USING fts5(
                  titel, text, anzeige UNINDEXED, tokenize = 'trigram'
              );
+             CREATE TABLE cortex_cache (
+                 pfad                 TEXT PRIMARY KEY,
+                 id                   TEXT NOT NULL,
+                 datei_vault          TEXT NOT NULL,
+                 ordner               TEXT NOT NULL,
+                 art                  TEXT NOT NULL,
+                 hauptskriptum        TEXT,
+                 form                 TEXT,
+                 dauer_min            INTEGER,
+                 termin               TEXT,
+                 hilfsmittel_json     TEXT NOT NULL,
+                 notenschluessel_json TEXT,
+                 notation_json        TEXT NOT NULL,
+                 zweitskript_json     TEXT NOT NULL,
+                 loesung_zu_json      TEXT NOT NULL,
+                 ignorieren_json      TEXT NOT NULL,
+                 aufgespart_json      TEXT NOT NULL,
+                 entwurf              INTEGER NOT NULL DEFAULT 0
+             );
              PRAGMA user_version = {INDEX_VERSION};"
         ))
     })();
@@ -696,6 +805,7 @@ struct Doc {
     text: String,
     mtime: i64,
     size: i64,
+    cortex: Option<CortexCacheEintrag>,
 }
 
 fn insert(tx: &rusqlite::Transaction<'_>, doc: &Doc) -> Result<()> {
@@ -708,6 +818,46 @@ fn insert(tx: &rusqlite::Transaction<'_>, doc: &Doc) -> Result<()> {
         "INSERT INTO suche (rowid, titel, text, anzeige) VALUES (?1, ?2, ?3, ?4)",
         params![rowid, fold(&doc.titel), fold(&doc.text), doc.text],
     )?;
+    if let Some(c) = &doc.cortex {
+        let hilfsmittel_json =
+            serde_json::to_string(&c.hilfsmittel).unwrap_or_else(|_| "[]".into());
+        let notenschluessel_json = c
+            .notenschluessel
+            .as_ref()
+            .and_then(|n| serde_json::to_string(n).ok());
+        let notation_json = serde_json::to_string(&c.notation).unwrap_or_else(|_| "[]".into());
+        let zweitskript_json =
+            serde_json::to_string(&c.zweitskript).unwrap_or_else(|_| "[]".into());
+        let loesung_zu_json = serde_json::to_string(&c.loesung_zu).unwrap_or_else(|_| "{}".into());
+        let ignorieren_json = serde_json::to_string(&c.ignorieren).unwrap_or_else(|_| "[]".into());
+        let aufgespart_json = serde_json::to_string(&c.aufgespart).unwrap_or_else(|_| "[]".into());
+        tx.execute(
+            "INSERT OR REPLACE INTO cortex_cache (
+                 pfad, id, datei_vault, ordner, art, hauptskriptum, form, dauer_min, termin,
+                 hilfsmittel_json, notenschluessel_json, notation_json, zweitskript_json,
+                 loesung_zu_json, ignorieren_json, aufgespart_json, entwurf
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            params![
+                c.pfad,
+                c.id,
+                c.datei_vault,
+                c.ordner,
+                c.art,
+                c.hauptskriptum,
+                c.form,
+                c.dauer_min.map(i64::from),
+                c.termin,
+                hilfsmittel_json,
+                notenschluessel_json,
+                notation_json,
+                zweitskript_json,
+                loesung_zu_json,
+                ignorieren_json,
+                aufgespart_json,
+                i64::from(c.entwurf),
+            ],
+        )?;
+    }
     Ok(())
 }
 
@@ -721,6 +871,7 @@ fn delete_exact(tx: &rusqlite::Transaction<'_>, pfad: &str) -> Result<()> {
         tx.execute("DELETE FROM suche WHERE rowid = ?1", [rowid])?;
         tx.execute("DELETE FROM docs WHERE rowid = ?1", [rowid])?;
     }
+    tx.execute("DELETE FROM cortex_cache WHERE pfad = ?1", [pfad])?;
     Ok(())
 }
 
@@ -734,6 +885,10 @@ fn delete_below(tx: &rusqlite::Transaction<'_>, dir: &str) -> Result<()> {
     )?;
     tx.execute(
         "DELETE FROM docs WHERE pfad > ?1 || '/' AND pfad < ?1 || '0'",
+        [dir],
+    )?;
+    tx.execute(
+        "DELETE FROM cortex_cache WHERE pfad > ?1 || '/' AND pfad < ?1 || '0'",
         [dir],
     )?;
     Ok(())
@@ -919,17 +1074,45 @@ fn read_doc(root: &Path, rel: &str, st: &FileStat) -> Option<Doc> {
                 .join("\n\n"),
             mtime: st.mtime,
             size: st.size,
+            cortex: None,
         });
     }
-    let (meta_title, id, typ, body) = match frontmatter::parse(&raw) {
-        Ok(doc) => (
-            doc.get_str("titel").map(str::to_string),
-            doc.get_str("id").map(str::to_string),
-            doc.get_str("typ").map(str::to_string),
-            doc.body,
-        ),
+    let (meta_title, id, typ, body, cortex) = match frontmatter::parse(&raw) {
+        Ok(doc) => {
+            let cortex =
+                crate::cortex::aus_doc(&doc).map(|(cid, dv, ordner, a)| CortexCacheEintrag {
+                    pfad: rel.to_string(),
+                    id: cid.to_string(),
+                    datei_vault: dv.to_string(),
+                    ordner,
+                    art: a.art,
+                    hauptskriptum: a.hauptskriptum.map(|x| x.to_string()),
+                    form: a.form,
+                    dauer_min: a.dauer_min,
+                    termin: a.termin,
+                    hilfsmittel: a.hilfsmittel,
+                    notenschluessel: a.notenschluessel,
+                    notation: a.notation,
+                    zweitskript: a.zweitskript.into_iter().map(|x| x.to_string()).collect(),
+                    loesung_zu: a
+                        .loesung_zu
+                        .into_iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                    ignorieren: a.ignorieren.into_iter().map(|x| x.to_string()).collect(),
+                    aufgespart: a.aufgespart.into_iter().map(|x| x.to_string()).collect(),
+                    entwurf: a.entwurf,
+                });
+            (
+                doc.get_str("titel").map(str::to_string),
+                doc.get_str("id").map(str::to_string),
+                doc.get_str("typ").map(str::to_string),
+                doc.body,
+                cortex,
+            )
+        }
         // Broken frontmatter: index the whole file as text, so it can still be found and fixed.
-        Err(_) => (None, None, None, raw.into_owned()),
+        Err(_) => (None, None, None, raw.into_owned(), None),
     };
     let titel = meta_title
         .map(|t| t.trim().to_string())
@@ -944,6 +1127,7 @@ fn read_doc(root: &Path, rel: &str, st: &FileStat) -> Option<Doc> {
         text: body,
         mtime: st.mtime,
         size: st.size,
+        cortex,
     })
 }
 
@@ -2632,5 +2816,93 @@ umwandeln.";
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         result.unwrap();
         assert_eq!(count(&idx), i64::from(readable_anyway));
+    }
+
+    #[test]
+    fn cortex_cache_is_derived_from_cortexe_md_and_rebuilds_cleanly() {
+        let (_d, v) = vault();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        fs::create_dir_all(drive.path().join("Elektrostatik")).unwrap();
+        fs::write(drive.path().join("Elektrostatik/skript.pdf"), b"%PDF").unwrap();
+        let dv = crate::dateien::einrichten(&v, drive.path()).unwrap().id;
+        crate::dateien::einlesen(&v, dv).unwrap();
+        let haupt = crate::Id::new();
+        let zweit = crate::Id::new();
+        let blatt = crate::Id::new();
+        let loesung = crate::Id::new();
+        let geheim = crate::Id::new();
+
+        let mut loesung_zu = std::collections::BTreeMap::new();
+        loesung_zu.insert(loesung, blatt);
+        let c = crate::cortex::einrichten(
+            &v,
+            dv,
+            "Elektrostatik",
+            crate::cortex::Angaben {
+                art: "fach".into(),
+                hauptskriptum: Some(haupt),
+                zweitskript: vec![zweit],
+                loesung_zu,
+                aufgespart: vec![geheim],
+                form: Some("schriftlich".into()),
+                dauer_min: Some(90),
+                termin: Some("2027-01-25".into()),
+                notenschluessel: Some(vec![87.5, 75.0, 62.5, 50.0]),
+                hilfsmittel: vec!["cheatsheet".into(), "taschenrechner".into()],
+                notation: vec![crate::cortex::NotationsEintrag {
+                    symbol: "E".into(),
+                    bedeutung: "elektrisches Feld".into(),
+                    einheit: Some("V/m".into()),
+                    standard_abweichung: None,
+                    quelle: Some("skript.pdf".into()),
+                }],
+                entwurf: true,
+                ..crate::cortex::Angaben::default()
+            },
+        )
+        .unwrap();
+
+        let idx = built(&v);
+        let row = idx
+            .cortex_cache_fuer_ordner("Elektrostatik")
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.id, c.id.to_string());
+        assert_eq!(
+            row.hauptskriptum.as_deref(),
+            Some(haupt.to_string().as_str())
+        );
+        assert_eq!(row.zweitskript, vec![zweit.to_string()]);
+        assert_eq!(
+            row.loesung_zu.get(&loesung.to_string()),
+            Some(&blatt.to_string())
+        );
+        assert_eq!(row.aufgespart, vec![geheim.to_string()]);
+        assert_eq!(row.dauer_min, Some(90));
+        assert_eq!(row.termin.as_deref(), Some("2027-01-25"));
+        assert_eq!(row.notenschluessel, Some(vec![87.5, 75.0, 62.5, 50.0]));
+        assert_eq!(row.hilfsmittel, vec!["cheatsheet", "taschenrechner"]);
+        assert_eq!(row.notation.len(), 1);
+        assert_eq!(row.notation[0].symbol, "E");
+        assert!(row.entwurf);
+        assert_eq!(idx.cortex_cache_alle().unwrap().len(), 1);
+
+        // Deleting the SQLite cache and rebuilding recreates the exact same row from cortexe/*.md.
+        drop(idx);
+        remove_db_files(&v.root().join(LOCAL_DIR).join(DB_FILE));
+        let mut idx2 = built(&v);
+        assert_eq!(
+            idx2.cortex_cache_fuer_ordner("Elektrostatik").unwrap(),
+            Some(row)
+        );
+
+        // Deleting the markdown file removes the derived cache row on refresh.
+        fs::remove_dir_all(v.path(crate::cortex::ORDNER)).unwrap();
+        idx2.refresh().unwrap();
+        assert!(idx2
+            .cortex_cache_fuer_ordner("Elektrostatik")
+            .unwrap()
+            .is_none());
     }
 }

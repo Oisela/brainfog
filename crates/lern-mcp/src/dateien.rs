@@ -514,4 +514,124 @@ mod tests {
         );
         assert_eq!(spur["spur"][0]["pfad"], ".lern/sortierplan.json");
     }
+
+    #[test]
+    fn cortex_aufgespart_hard_locks_dateien_ordner_finden_lesen_and_suche() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+
+        let drive = tempfile::tempdir().unwrap();
+        for rel in [
+            "Elektrostatik/skript-edyn.pdf",
+            "Elektrostatik/Klausur_2026_Prof_Weber.pdf",
+            "Elektrostatik/Klausur_2022_frei.pdf",
+        ] {
+            let p = drive.path().join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, b"%PDF-1.4").unwrap();
+        }
+        let dv = dateien::einrichten(&vault, drive.path()).unwrap().id;
+        dateien::einlesen(&vault, dv).unwrap();
+        lern_core::pdf::ordner_hinzufuegen(&vault, drive.path()).unwrap();
+
+        // Populate PDF text cache with a unique token inside the saved exam.
+        for (q, token) in [
+            (
+                "Elektrostatik/skript-edyn.pdf",
+                "Maxwellgleichungen Skripttext",
+            ),
+            (
+                "Elektrostatik/Klausur_2026_Prof_Weber.pdf",
+                "GeheimtokenQuadrupol2026 Aufgabe 1",
+            ),
+            (
+                "Elektrostatik/Klausur_2022_frei.pdf",
+                "OffeneKlausurToken2022 Aufgabe 1",
+            ),
+        ] {
+            pdftext::ablegen(
+                &vault,
+                q,
+                &[quelltext::SeitenText {
+                    seite: 1,
+                    text: token.into(),
+                }],
+            )
+            .unwrap();
+        }
+
+        // Mark `Klausur_2026_Prof_Weber.pdf` as `aufgespart` in the Cortex (no `faecher/*/pruefungen/*.md` needed).
+        let gesperrt_id = dateien::dateien(&vault, dv)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "Elektrostatik/Klausur_2026_Prof_Weber.pdf")
+            .unwrap()
+            .kennung;
+        let frei_id = dateien::dateien(&vault, dv)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.pfad == "Elektrostatik/Klausur_2022_frei.pdf")
+            .unwrap()
+            .kennung;
+        lern_core::cortex::einrichten(
+            &vault,
+            dv,
+            "Elektrostatik",
+            lern_core::cortex::Angaben {
+                aufgespart: vec![gesperrt_id],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let w = Werkzeuge::new(vault);
+
+        // 1. `dateien_ordner`: saved exam is completely absent.
+        let ordner = parse(&w.dateien_ordner(Some("Elektrostatik")).unwrap());
+        let pfade: Vec<&str> = ordner["ordner"][0]["dateien"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["pfad"].as_str().unwrap())
+            .collect();
+        assert!(
+            !pfade.contains(&"Elektrostatik/Klausur_2026_Prof_Weber.pdf"),
+            "{pfade:?}"
+        );
+        assert!(
+            pfade.contains(&"Elektrostatik/Klausur_2022_frei.pdf"),
+            "{pfade:?}"
+        );
+
+        // 2. `datei_finden`: saved exam is never returned.
+        let funde = parse(&w.datei_finden("Klausur").unwrap());
+        let fund_pfade: Vec<&str> = funde["funde"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["pfad"].as_str().unwrap())
+            .collect();
+        assert_eq!(fund_pfade, vec!["Elektrostatik/Klausur_2022_frei.pdf"]);
+
+        // 3. `datei_lesen` & `lies_pdf`: hard-rejected for saved exam, allowed for open exam.
+        assert!(w
+            .datei_lesen(&gesperrt_id.to_string(), None)
+            .unwrap_err()
+            .contains("bleibt verdeckt"));
+        assert!(w
+            .lies_pdf("Elektrostatik/Klausur_2026_Prof_Weber.pdf", None)
+            .unwrap_err()
+            .contains("bleibt verdeckt"));
+        assert!(w.datei_lesen(&frei_id.to_string(), None).is_ok());
+
+        // 4. `suche`: unique token from saved exam returns zero hits; open exam token is found.
+        let geheim_suche = parse(&w.suche("GeheimtokenQuadrupol2026", Some(10)).unwrap());
+        assert!(
+            geheim_suche["treffer"].as_array().unwrap().is_empty(),
+            "{geheim_suche}"
+        );
+        let frei_suche = parse(&w.suche("OffeneKlausurToken2022", Some(10)).unwrap());
+        assert_eq!(frei_suche["treffer"].as_array().unwrap().len(), 1);
+    }
 }
