@@ -85,8 +85,9 @@ pub fn klassifiziere_frei(eingabe: &str, hat_bild: bool) -> Aufwand {
 /// Whether a free message needs the teaching pipeline (router, tiles, didactics): a question about
 /// the subject, a calculation or an exercise. Short questions about the file, the app or the tutor
 /// himself („darfst du nicht …?“, „wie geht …?“) do not.
-// shortcut: word lists, so a bare topic („Beugung am Spalt“) stays fast; use the topic index of the
-// vault if such messages turn out to need tiles.
+// shortcut: word lists, so a bare topic („Beugung am Spalt“), „Wie geht das Kreuzprodukt?“ and „Darf
+// ich hier durch null teilen?“ stay fast; use the topic index of the vault if such messages turn out
+// to need tiles.
 pub fn ist_fachfrage(eingabe: &str) -> bool {
     let text = eingabe.trim();
     let norm = normalisiere(text);
@@ -101,44 +102,46 @@ pub fn ist_fachfrage(eingabe: &str) -> bool {
         .iter()
         .position(|w| !AUFTAKT.contains(w))
         .map_or(String::new(), |i| format!("{} ", woerter[i..].join(" ")));
-    if ["darfst du ", "darf ich "]
-        .iter()
-        .any(|p| ohne_auftakt.starts_with(p))
-    {
-        return false;
-    }
-    let pruef_anfrage = hat_pruef_anfrage(&norm, &woerter);
-    if !pruef_anfrage && redemenge::ist_aktion(text) {
-        return false;
-    }
+    let faengt_an = |liste: &[&str]| liste.iter().any(|p| ohne_auftakt.starts_with(p));
     let beginnt = |liste: &[&str]| {
         woerter
             .iter()
             .any(|w| liste.iter().any(|p| w.starts_with(p)))
     };
+    // Asking for permission may name a proof or an exam without asking about it.
+    if faengt_an(&["darfst du ", "darf ich "]) {
+        return hat_formel(text) || beginnt(FACH_VERBEN);
+    }
+    let pruef_anfrage = hat_pruef_anfrage(&norm, &woerter);
+    if !pruef_anfrage && redemenge::ist_aktion(text) {
+        return false;
+    }
     let gepaddet = format!(" {norm} ");
     let enthaelt = |liste: &[&str]| liste.iter().any(|p| gepaddet.contains(p));
     if pruef_anfrage || beginnt(FACH_PRAEFIXE) || enthaelt(FACH_PHRASEN) {
         return true;
     }
-    if ["wie geht ", "wie mache ich ", "wie kann ich "]
-        .iter()
-        .any(|p| ohne_auftakt.starts_with(p))
-    {
-        return false;
+    let bedienung = beginnt(BEDIENUNG_PRAEFIXE) || enthaelt(BEDIENUNG_PHRASEN);
+    if hat_formel(text) {
+        // „Wie geht \frac in LaTeX?“ asks about the editor.
+        return !(bedienung && faengt_an(&["wie geht ", "wie mache ich ", "wie kann ich "]));
     }
-    hat_formel(text)
-        || (woerter.len() >= 3
-            && enthaelt(FRAGE_PHRASEN)
-            && !beginnt(BEDIENUNG_PRAEFIXE)
-            && !enthaelt(BEDIENUNG_PHRASEN))
+    woerter.len() >= 3
+        && enthaelt(FRAGE_PHRASEN)
+        && (!bedienung || woerter.len() > BEDIENUNG_WOERTER)
 }
 
 const LANG_WOERTER: usize = 45;
 const LANG_ZEICHEN: usize = 300;
+/// A longer „warum …“ that names the note or the tutor asks about what is written there.
+const BEDIENUNG_WOERTER: usize = 7;
 /// Words before the real start of a question („Und warum darfst du …“).
 const AUFTAKT: &[&str] = &[
     "und", "aber", "ok", "okay", "hey", "ja", "nein", "warum", "wieso", "weshalb", "also",
+];
+/// What the tutor is asked to do with the subject, even as „Darfst du …?“.
+const FACH_VERBEN: &[&str] = &[
+    "herleit", "ableit", "berechn", "vorrechn", "erklär", "erklaer",
 ];
 const FACH_PRAEFIXE: &[&str] = &[
     "beweis",
@@ -201,6 +204,10 @@ const FRAGE_PHRASEN: &[&str] = &[
     " bedeutet ",
     " wie funktioniert ",
     " wie entsteht ",
+    " wie geht der ",
+    " wie geht die ",
+    " wie geht ein ",
+    " wie geht eine ",
 ];
 const BEDIENUNG_PRAEFIXE: &[&str] = &[
     "datei",
@@ -720,6 +727,8 @@ mod tests {
             "Wie geht das?",
             "Wie geht \\frac in LaTeX?",
             "Wie kann ich die Notiz umbenennen?",
+            "Wie kann ich die Notiz in einen anderen Ordner verschieben?",
+            "Wie geht der Editor zu?",
             "Warum?",
             "Warum öffnest du die Datei?",
             "Was ist das für eine Datei?",
@@ -751,6 +760,13 @@ mod tests {
             "Warum ist der Himmel blau?",
             "Erklär mir die Formel in der Notiz",
             "Wie geht der Beweis von Gauß?",
+            "Wie geht die partielle Integration?",
+            "Wie geht der Carnot-Prozess?",
+            "Wie kann ich x^2 integrieren?",
+            "Warum steht in der Notiz, dass die Entropie abnimmt?",
+            "Warum hast du hier bei der Energieerhaltung ein Minus?",
+            "Darfst du mir die Schrödinger-Gleichung herleiten?",
+            "Darf ich beim Beweis E = F/q setzen?",
             "Ich verstehe das nicht",
             "hä?",
             "Was bedeutet |ψ⟩?",
