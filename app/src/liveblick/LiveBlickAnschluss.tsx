@@ -216,6 +216,7 @@ export function LiveBlickAnschluss({
       lebtRef.current = false;
       sitzungRef.current += 1;
       frameLaufRef.current += 1;
+      schauLaufRef.current += 1;
       loescheStabilTimer();
     };
   }, [loescheStabilTimer]);
@@ -223,6 +224,7 @@ export function LiveBlickAnschluss({
   const setzeZurueck = useCallback(() => {
     sitzungRef.current += 1;
     frameLaufRef.current += 1;
+    schauLaufRef.current += 1;
     schauLaeuftRef.current = false;
     loescheStabilTimer();
     letzterFrameRef.current = null;
@@ -465,7 +467,9 @@ export function LiveBlickAnschluss({
       if (lebtRef.current && sitzung === sitzungRef.current) setFehler(fehlerText(e));
     } finally {
       if (schauLauf === schauLaufRef.current) schauLaeuftRef.current = false;
-      if (lebtRef.current && sitzung === sitzungRef.current) setLaden(null);
+      if (lebtRef.current && sitzung === sitzungRef.current && schauLauf === schauLaufRef.current) {
+        setLaden(null);
+      }
     }
   }, [eigenesFenster]);
 
@@ -473,6 +477,8 @@ export function LiveBlickAnschluss({
     beendetRef.current = true;
     sitzungRef.current += 1;
     frameLaufRef.current += 1;
+    schauLaufRef.current += 1;
+    schauLaeuftRef.current = false;
     loescheStabilTimer();
     try {
       await apiRef.current.stoppen();
@@ -629,7 +635,10 @@ export function LiveBlickAnschluss({
   async function starten(q: Quelle, optionen?: { ohneFenster?: boolean }): Promise<boolean> {
     const sitzung = ++sitzungRef.current;
     frameLaufRef.current += 1;
+    schauLaufRef.current += 1;
+    schauLaeuftRef.current = false;
     loescheStabilTimer();
+    setLaden(null);
     setWahlFehler(null);
     setFehler(null);
     try {

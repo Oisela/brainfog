@@ -620,4 +620,84 @@ describe("LiveBlickAnschluss", () => {
     });
     expect(api.frame).toHaveBeenCalledTimes(2);
   });
+
+  it("clears loading state and unlocks schauen when switching sources directly while schauen is pending", async () => {
+    vi.useFakeTimers();
+    let resolveAlt!: (v: { png_base64: string | null; zeile: string }) => void;
+    const pendingAlt = new Promise<{ png_base64: string | null; zeile: string }>((r) => {
+      resolveAlt = r;
+    });
+    const onBlick = vi.fn();
+    const api = fakeApi({
+      schauen: vi
+        .fn()
+        .mockReturnValueOnce(pendingAlt)
+        .mockResolvedValueOnce({ png_base64: "NEU", zeile: "neues Blatt" }),
+    });
+
+    const renderStand = async (wahlOffen: boolean) => {
+      await act(async () => {
+        root.render(
+          <LiveBlickAnschluss
+            api={api}
+            wahlOffen={wahlOffen}
+            streifenOffen
+            onWahlOeffnen={() => {}}
+            onWahlSchliessen={() => {}}
+            onBlick={onBlick}
+          />,
+        );
+      });
+    };
+
+    await renderStand(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      knopf(document.body, "Boox-Ordner").click();
+      await Promise.resolve();
+    });
+    await renderStand(false);
+
+    // Start slow schauen on Boox; loading indicator becomes visible after 200 ms.
+    await act(async () => {
+      knopf(el, "Jetzt schauen").click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(el.textContent).toContain("Prüft Ausschnitt");
+
+    // Switch directly to Schreibblatt via QuelleWahlDialog without calling beenden().
+    await renderStand(true);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      knopf(document.body, "Brainfog-Schreibblatt").click();
+      await Promise.resolve();
+    });
+    await renderStand(false);
+    expect(el.textContent).not.toContain("Prüft Ausschnitt");
+
+    // New schauen on Schreibblatt must not be blocked by the stale Boox schauen.
+    await act(async () => {
+      knopf(el, "Jetzt schauen").click();
+      await Promise.resolve();
+    });
+    expect(api.schauen).toHaveBeenCalledTimes(2);
+    expect(onBlick).toHaveBeenCalledTimes(1);
+    expect(onBlick).toHaveBeenCalledWith(
+      expect.objectContaining({ pngBase64: "NEU", quelleTitel: "Brainfog-Schreibblatt" }),
+    );
+
+    // Late resolution of the stale Boox schauen must be discarded completely.
+    await act(async () => {
+      resolveAlt({ png_base64: "ALT", zeile: "alt" });
+      await pendingAlt;
+    });
+    expect(onBlick).toHaveBeenCalledTimes(1);
+  });
 });
