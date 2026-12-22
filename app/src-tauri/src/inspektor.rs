@@ -367,6 +367,12 @@ pub fn kategorie_fuer_befehl(cmd: &str) -> TraceKategorie {
 /// Maps any raw error message to a fixed short code so secrets or private text can never leak.
 pub fn kurz_fehlercode(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
+    // Already-mapped canonical codes must pass through unchanged when re-validated during export.
+    match lower.as_str() {
+        "zugriff_verweigert" | "unbekannter_befehl" | "kein_vault" | "timeout" | "db_fehler"
+        | "llm_fehler" | "io_fehler" | "ungueltige_eingabe" | "fehler" => return lower,
+        _ => {}
+    }
     if lower.contains("zugriff_verweigert") || lower.contains("nur aus dem hauptfenster") {
         "zugriff_verweigert"
     } else if lower.contains("unbekannter_befehl") || lower.contains("unbekannter befehl") {
@@ -1037,9 +1043,44 @@ mod tests {
             TraceStatus::Fehler,
             Some("api_key=AIzaSySECRETKEY999999999999999999"),
         );
+        p.aufnehmen(
+            TraceKategorie::Db,
+            "vault_open",
+            Some(12),
+            TraceStatus::Fehler,
+            Some("SQLite index defekt"),
+        );
+        p.aufnehmen(
+            TraceKategorie::Db,
+            "vault_open",
+            Some(8),
+            TraceStatus::Fehler,
+            Some("Datei not found"),
+        );
+        p.aufnehmen(
+            TraceKategorie::Ipc,
+            "lektion_laden",
+            Some(3),
+            TraceStatus::Fehler,
+            Some("Ungültige Eingabe"),
+        );
 
         let snap = p.snapshot(None, false, Some(50));
         let paket = feedback_paket_aus_snapshot(snap, &state, "0.9.0");
+        let codes: Vec<Option<&str>> = paket
+            .trace_auszug
+            .iter()
+            .map(|e| e.fehlercode.as_deref())
+            .collect();
+        assert_eq!(
+            codes,
+            vec![
+                Some("llm_fehler"),
+                Some("db_fehler"),
+                Some("io_fehler"),
+                Some("ungueltige_eingabe"),
+            ]
+        );
         let json = serde_json::to_string(&paket).unwrap();
         assert_eq!(paket.format_version, 1);
         assert_eq!(paket.app_version, "0.9.0");
@@ -1066,5 +1107,18 @@ mod tests {
             kurz_fehlercode("irgendein geheimer Rohtext Bearer abcdef123456"),
             "fehler"
         );
+        for code in [
+            "zugriff_verweigert",
+            "unbekannter_befehl",
+            "kein_vault",
+            "timeout",
+            "db_fehler",
+            "llm_fehler",
+            "io_fehler",
+            "ungueltige_eingabe",
+            "fehler",
+        ] {
+            assert_eq!(kurz_fehlercode(code), code);
+        }
     }
 }
