@@ -47,6 +47,7 @@ mod kette;
 mod latex;
 mod lektionen_archiv;
 mod leseplan;
+mod mini_vault;
 mod nachuebung;
 mod panic_log;
 mod plan_seite;
@@ -2846,7 +2847,8 @@ pub fn run() {
             liveblick::liveblick_pause,
             liveblick::liveblick_frame,
             liveblick::liveblick_schauen,
-            liveblick::liveblick_fenster_oeffnen
+            liveblick::liveblick_fenster_oeffnen,
+            mini_vault::mini_test_vault_erstellen
         ]))
         .build(tauri::generate_context!())
         .expect("Tauri runtime failed to start")
