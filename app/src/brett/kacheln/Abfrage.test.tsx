@@ -251,4 +251,65 @@ describe("WB-B1 productive tiles, pop-ups, Vorwissen & max width", () => {
     expect(document.body.textContent).toContain("Auswahl (noch lokal)");
     expect(document.body.textContent).toContain("noch nicht angebunden");
   });
+
+  const zeige = (abfrage: string, daten: Record<string, unknown>) =>
+    act(async () => root.render(<AbfrageKachel el={{ id: `n-${abfrage}`, abfrage, daten }} style={{ width: 560 }} />));
+  const knopf = (text: string) => [...box.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text)!;
+  const klick = (text: string) => act(async () => knopf(text).click());
+
+  it("never shows a Reihenfolge already solved, whatever the seed", async () => {
+    for (let n = 2; n <= 4; n++) {
+      for (let v = 0; v < 12; v++) {
+        const schritte = Array.from({ length: n }, (_, i) => `Schritt ${v}-${i}`);
+        await act(async () => root.render(<AbfrageKachel key={`${n}-${v}`} el={{ id: "r", abfrage: "reihenfolge", daten: { schritte, warum: "w" } }} style={{}} />));
+        const gezeigt = [...box.querySelectorAll(".kachel-abf-reihe li")].map((li) => li.textContent?.replace(/[↑↓]/g, "").trim());
+        expect([...gezeigt].sort()).toEqual([...schritte].sort());
+        expect(gezeigt).not.toEqual(schritte);
+      }
+    }
+  });
+
+  it("„Nochmal“ covers the Lücke again and drops the self-rating", async () => {
+    await zeige("luecke", { vor: "U =", loesungen: ["RI"], warum: "Ohm." });
+    await klick("Aufdecken");
+    await klick("Wusste ich ✓");
+    await klick("Weiter");
+    await klick("Nochmal");
+    expect(box.querySelector(".kachel-abf-luecke-antwort")).toBeNull();
+    expect(knopf("Aufdecken")).toBeTruthy();
+    await klick("Aufdecken");
+    expect(box.querySelector('[aria-pressed="true"]')).toBeNull();
+  });
+
+  it("„Nochmal“ clears the choices of Einsortieren and the order of Reihenfolge", async () => {
+    await zeige("einsortieren", { gruppen: ["Feld", "Potential"], dinge: [["E", 0]], warum: "w" });
+    await klick("Feld");
+    await klick("Prüfen");
+    await klick("Nochmal");
+    expect(box.querySelector('.kachel-abf-sortier [aria-pressed="true"]')).toBeNull();
+    expect(knopf("Prüfen").disabled).toBe(true);
+
+    await zeige("reihenfolge", { schritte: ["eins", "zwei"], warum: "w" });
+    const reihe = () => [...box.querySelectorAll(".kachel-abf-reihe li")].map((li) => li.textContent?.replace(/[↑↓]/g, "").trim());
+    const anfang = reihe();
+    await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="nach unten"]')!.click());
+    expect(reihe()).not.toEqual(anfang);
+    await klick("Prüfen");
+    await klick("Nochmal");
+    expect(reihe()).toEqual(anfang);
+  });
+
+  it("hides the text of a Feynman Kernpunkt until it is explained or „Fertig“ was pressed", async () => {
+    await zeige("feynman", { thema: "Gauß", kernpunkte: ["Ladung innen", "Symmetrie ausnutzen"] });
+    const punkte = () => [...box.querySelectorAll('ul[aria-label="Kernpunkte"] .kachel-feynman-ftext')].map((p) => p.textContent?.trim());
+    expect(punkte()).toEqual(["Kernpunkt 1 · offen", "Kernpunkt 2 · offen"]);
+    const ta = box.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(ta, "die Ladung");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(punkte()).toEqual(["Ladung innen", "Kernpunkt 2 · offen"]);
+    await klick("Fertig");
+    expect(punkte()).toEqual(["Ladung innen", "Symmetrie ausnutzen"]);
+  });
 });

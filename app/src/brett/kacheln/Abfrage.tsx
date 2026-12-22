@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { SymbolBild } from "../../design/SymbolBild";
 import { Markdown } from "../../markdown/Markdown";
 import { KachelRahmen } from "./KachelRahmen";
@@ -159,6 +159,9 @@ const zaehle = (ok: boolean[], warum: string): Urteil => {
   };
 };
 
+/** Restarts the whole Abfrage: `AbfrageInhalt` remounts it, so no answer of the last round survives. */
+const NochmalKontext = createContext<() => void>(() => {});
+
 function Schale({
   id,
   d,
@@ -179,7 +182,7 @@ function Schale({
   onFertig?: (u: Urteil) => void;
 }) {
   const [urteil, setUrteil] = useState<Urteil | null>(null);
-  const [runde, setRunde] = useState(0);
+  const nochmal = useContext(NochmalKontext);
   const wn = "weiss-nicht";
   return (
     <KachelRahmen
@@ -190,13 +193,7 @@ function Schale({
       testId={`kachel-abfrage-${d.art}`}
       fuss={
         urteil ? (
-          <button
-            type="button"
-            onClick={() => {
-              setUrteil(null);
-              setRunde((r) => r + 1);
-            }}
-          >
+          <button type="button" onClick={nochmal}>
             Nochmal
           </button>
         ) : (
@@ -228,7 +225,7 @@ function Schale({
         )
       }
     >
-      <div key={runde} className="kachel-abf-inhalt">
+      <div className="kachel-abf-inhalt">
         {children(!!urteil)}
       </div>
       {urteil && (
@@ -380,12 +377,14 @@ function Reihenfolge({
   d: Extract<AbfrageDaten, { art: "reihenfolge" }>;
   style?: CSSProperties;
 }) {
-  const [liste, setListe] = useState(() =>
-    mische(
+  const [liste, setListe] = useState(() => {
+    const gemischt = mische(
       d.schritte.map((text, orig) => ({ orig, text })),
       seedAusText(`${id ?? ""}:${d.titel}:${d.schritte.join("\0")}`),
-    ),
-  );
+    );
+    // A shuffle may return the solved order; the fixed seed would then keep this tile solved for good.
+    return gemischt.every((s, i) => s.text === d.schritte[i]) ? [...gemischt.slice(1), ...gemischt.slice(0, 1)] : gemischt;
+  });
   const tausche = (i: number, j: number) =>
     setListe((l) => (j < 0 || j >= l.length ? l : l.map((x, k) => (k === i ? l[j] : k === j ? l[i] : x))));
   const ok = liste.map((s, i) => s.text === d.schritte[i]);
@@ -515,6 +514,7 @@ function SofortMc({
   const [wahl, setWahl] = useState<number | null>(null);
   const [sicher, setSicher] = useState<"sicher" | "unsicher" | "geraten">("sicher");
   const [weissNicht, setWeissNicht] = useState(false);
+  const nochmal = useContext(NochmalKontext);
   const optionenSchluessel = optionen.join("\0");
   const ordnung = useMemo(
     () =>
@@ -535,13 +535,7 @@ function SofortMc({
       testId={`kachel-abfrage-${art.toLowerCase()}`}
       fuss={
         geprueft ? (
-          <button
-            type="button"
-            onClick={() => {
-              setWahl(null);
-              setWeissNicht(false);
-            }}
-          >
+          <button type="button" onClick={nochmal}>
             Nochmal
           </button>
         ) : (
@@ -646,7 +640,7 @@ function Feynman({
                   return (
                     <li key={`${i}-${k}`} className="kachel-feynman-frage">
                       <span className="kachel-feynman-ftext">
-                        <Markdown text={k} />
+                        {ok || gezeigt ? <Markdown text={k} /> : `Kernpunkt ${i + 1} · offen`}
                       </span>
                       <span className={`kachel-feynman-haken${ok ? " ok" : ""}`} aria-label={ok ? "erklärt" : "offen"}>
                         {ok ? "✓" : ""}
@@ -724,7 +718,16 @@ function KurzCheck({ id, d, style }: { id?: string; d: Extract<AbfrageDaten, { a
 }
 
 /** Renders any productive `AbfrageDaten` value (also used inside Einstieg pop-up). */
-export function AbfrageInhalt({ id, d, style }: { id?: string; d: AbfrageDaten; style?: CSSProperties }) {
+export function AbfrageInhalt(props: { id?: string; d: AbfrageDaten; style?: CSSProperties }) {
+  const [runde, setRunde] = useState(0);
+  return (
+    <NochmalKontext.Provider value={() => setRunde((r) => r + 1)}>
+      <AbfrageRunde key={runde} {...props} />
+    </NochmalKontext.Provider>
+  );
+}
+
+function AbfrageRunde({ id, d, style }: { id?: string; d: AbfrageDaten; style?: CSSProperties }) {
   switch (d.art) {
     case "luecke":
     case "erinnern":

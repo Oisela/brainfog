@@ -19,6 +19,8 @@ import { pdfLeiste } from "../pdf-leiste";
 import {
   SchreibLeinwand,
   abonniereHandballen,
+  LIVEBLICK_EXPORT_SKALA,
+  exportiereSeiteAlsDataUrl,
   exportiereSeitenAlsBilder,
   flusheSchreibblaetterFuerBlatt,
   handballenStand,
@@ -576,7 +578,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       <div className="lb-uebung" onPointerDown={(e) => e.stopPropagation()}>
         {istAktuell && <OrtMarke art="fuss" brett={brett} />}
         {istAktuell && <Steckplatz platz="loesung" brett={brett} verdeckt={false} />}
-        {istAktuell && schreibOffen && brett && uebungLaeuft(brett) && (
+        {istAktuell && schreibOffen && schreibBlattId && brett && uebungLaeuft(brett) && (
           <button
             type="button"
             className="lb-korrigieren"
@@ -589,25 +591,28 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
               schreibFlushRef.current?.();
               flusheSchreibblaetterFuerBlatt(blatt.id);
               const startePruefung = async () => {
-                if (schreibBlattId && uebungLiveBlick.aktivesBlatt() !== schreibBlattId) {
-                  const daten = ladeSchreibblatt(schreibBlattId);
-                  if (hatSchreibblattInhalt(daten)) {
-                    const [bild] = exportiereSeitenAlsBilder(daten, { format: "png", nurMitStrichen: true });
-                    if (bild) {
-                      await uebungLiveBlick
-                        .starteBlatt(
-                          schreibBlattId,
-                          { brett, aufgabe: el.aufgabe ?? aktuellNr ?? null, titel: anzeige.titel, seite: daten.aktiveSeite + 1 },
-                          bild,
-                        )
-                        .catch(() => false);
-                    }
+                const daten = ladeSchreibblatt(schreibBlattId);
+                const aktiv = uebungLiveBlick.aktivesBlatt() === schreibBlattId;
+                const seite = daten.seiten[daten.aktiveSeite];
+                if (seite && (aktiv || hatSchreibblattInhalt(daten))) {
+                  const bild = exportiereSeiteAlsDataUrl(seite, daten.raster, { format: "png", skala: LIVEBLICK_EXPORT_SKALA });
+                  if (aktiv) {
+                    // The writing pause has not passed yet: without this the tutor would check the page before the last strokes.
+                    await uebungLiveBlick.sendeBlattFrame(schreibBlattId, bild);
+                  } else {
+                    await uebungLiveBlick
+                      .starteBlatt(
+                        schreibBlattId,
+                        { brett, aufgabe: el.aufgabe ?? aktuellNr ?? null, titel: anzeige.titel, seite: daten.aktiveSeite + 1 },
+                        bild,
+                      )
+                      .catch(() => false);
                   }
                 }
                 const gesendet = sendeAnTutor({ aktion: "weiter", text: RECHENWEG_VERGLEICHEN });
                 if (!gesendet) setKorrekturHinweis("Der Tutor ist hier gerade nicht da.");
               };
-              void startePruefung();
+              startePruefung().catch(() => setKorrekturHinweis("Das Schreibblatt konnte nicht als Bild geschickt werden."));
             }}
           >
             Korrigieren

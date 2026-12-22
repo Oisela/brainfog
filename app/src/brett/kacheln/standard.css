@@ -415,6 +415,11 @@
   white-space: nowrap;
 }
 
+/* The letter sits in the tile's bottom right corner, over the last button without this room. */
+.brett-el > .kachel-std-fuss {
+  padding-right: var(--s4);
+}
+
 .brett-buchstabe {
   position: absolute;
   bottom: var(--s1);
@@ -430,6 +435,7 @@
   font-family: var(--sans);
   font-size: var(--t-xs);
   font-weight: 700;
+  line-height: 1;
   pointer-events: none;
 }
 

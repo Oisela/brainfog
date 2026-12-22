@@ -104,7 +104,7 @@ const NUDGE_FEIN = 1;
 const NUDGE_GROB = 10;
 const TEMP_RADIERER_KONTEXT_MS = 500;
 export const LIVEBLICK_PAUSE_MS = 2000;
-const LIVEBLICK_EXPORT_SKALA = 1;
+export const LIVEBLICK_EXPORT_SKALA = 1;
 
 let strichZaehler = 0;
 
