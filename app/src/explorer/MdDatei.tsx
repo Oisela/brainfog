@@ -358,8 +358,11 @@ export function MdDatei({
           .textLesen(vault, datei.kennung)
           .then((neu) => {
             if (!lebt) return;
+            if (!speicher.current?.uebernehmen(neu)) {
+              setKonflikt(neu);
+              return;
+            }
             bekannt.current = neu;
-            speicher.current?.uebernehmen(neu, true);
             setInhalt(neu);
             griff.current?.setzeText(neu);
             setKonflikt(null);
@@ -373,8 +376,11 @@ export function MdDatei({
             .textLesen(vault, datei.kennung)
             .then((neu) => {
               if (!lebt) return;
+              if (!speicher.current?.uebernehmen(neu)) {
+                setKonflikt(neu);
+                return;
+              }
               bekannt.current = neu;
-              speicher.current?.uebernehmen(neu, true);
               setInhalt(neu);
               griff.current?.setzeText(neu);
               setKonflikt(null);

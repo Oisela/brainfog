@@ -30,7 +30,7 @@ import { LektionDatei } from "./LektionDatei";
 import { CortexEinrichten } from "./CortexEinrichten";
 import { KontextMenue } from "./KontextMenue";
 import { MdDatei } from "./MdDatei";
-import { dateiEditApi, passtZuDatei } from "./dateiEdit";
+import { dateiEditApi, holeWartendesOeffnen, passtZuDatei, type OffenesZiel } from "./dateiEdit";
 import { TutorEditLeiste } from "./TutorEditLeiste";
 import type { UndoInfo as DateiEditUndoInfo } from "../../../typen/DateiEditUndoInfo";
 import { AufraeumAnsicht, type UndoStand } from "./sortieren/AufraeumAnsicht";
@@ -261,6 +261,65 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     return () => window.removeEventListener(DATEI_OEFFNEN, oeffne);
   }, []);
 
+  const oeffneAusEreignis = useCallback(
+    async (ev: OffenesZiel) => {
+      const finde = (quelle: Record<string, Baum>): { vault: string; datei: Datei } | null => {
+        if (ev.datei_vault && ev.kennung) {
+          const d = quelle[ev.datei_vault]?.dateien.find((x) => x.kennung === ev.kennung);
+          if (d) return { vault: ev.datei_vault, datei: d };
+        }
+        for (const [vId, baum] of Object.entries(quelle)) {
+          if (ev.datei_vault && vId !== ev.datei_vault) continue;
+          const d =
+            (ev.kennung ? baum.dateien.find((x) => x.kennung === ev.kennung) : undefined) ??
+            baum.dateien.find((x) => x.pfad === ev.pfad);
+          if (d) return { vault: vId, datei: d };
+        }
+        return null;
+      };
+
+      const direkt = finde(baeumeRef.current);
+      if (direkt) {
+        setOffen(direkt);
+        return;
+      }
+
+      // File may have been newly created by the tutor: reload the affected vault tree(s) once.
+      const bekannteIds = Object.keys(baeumeRef.current);
+      const zielIds = ev.datei_vault
+        ? [ev.datei_vault]
+        : bekannteIds.length > 0
+          ? bekannteIds
+          : (vaults ?? []).map((v) => v.id);
+      for (const vId of zielIds) {
+        try {
+          const frisch = await api.baum(vId);
+          const neuBaeume = { ...baeumeRef.current, [vId]: frisch };
+          baeumeRef.current = neuBaeume;
+          setBaeume(neuBaeume);
+          const gefunden = finde({ [vId]: frisch });
+          if (gefunden) {
+            setOffen(gefunden);
+            return;
+          }
+        } catch {
+          // Ignore individual vault refresh errors and try remaining vaults.
+        }
+      }
+
+      if (ev.datei_vault && ev.kennung) {
+        setOffen({ vault: ev.datei_vault, datei: ohnePfad(ev.kennung) });
+      }
+    },
+    [api, vaults],
+  );
+
+  useEffect(() => {
+    if (!vaults) return;
+    const wartend = holeWartendesOeffnen();
+    if (wartend) void oeffneAusEreignis(wartend);
+  }, [vaults, oeffneAusEreignis]);
+
   useEffect(() => {
     let lebt = true;
     let stopp: (() => void) | null = null;
@@ -268,22 +327,8 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       .bei((ev) => {
         if (!lebt) return;
         if (ev.art === "oeffnen") {
-          const baeumeAktuell = baeumeRef.current;
-          if (ev.datei_vault && ev.kennung) {
-            const d = baeumeAktuell[ev.datei_vault]?.dateien.find((x) => x.kennung === ev.kennung) ?? ohnePfad(ev.kennung);
-            setOffen({ vault: ev.datei_vault, datei: d });
-            return;
-          }
-          for (const [vId, baum] of Object.entries(baeumeAktuell)) {
-            if (ev.datei_vault && vId !== ev.datei_vault) continue;
-            const d =
-              (ev.kennung ? baum.dateien.find((x) => x.kennung === ev.kennung) : undefined) ??
-              baum.dateien.find((x) => x.pfad === ev.pfad);
-            if (d) {
-              setOffen({ vault: vId, datei: d });
-              return;
-            }
-          }
+          holeWartendesOeffnen();
+          void oeffneAusEreignis(ev);
           return;
         }
         const akt = offenRef.current;
@@ -315,7 +360,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
       lebt = false;
       stopp?.();
     };
-  }, []);
+  }, [oeffneAusEreignis]);
 
   useEffect(() => {
     setTexUndo(null);

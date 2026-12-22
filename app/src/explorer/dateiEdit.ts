@@ -18,6 +18,27 @@ export interface DateiEditApi {
   bei(fn: (ev: DateiEditEreignis) => void): Promise<UnlistenFn>;
 }
 
+export type OffenesZiel = Extract<DateiEditEreignis, { art: "oeffnen" }>;
+
+let wartendesOeffnen: OffenesZiel | null = null;
+
+/** Remembers a tutor open-file request while switching to the Dateien tab. */
+export function merkeOeffnen(ev: OffenesZiel): void {
+  wartendesOeffnen = ev;
+}
+
+/** Consumes and returns a pending open-file request, or `null` if none is waiting. */
+export function holeWartendesOeffnen(): OffenesZiel | null {
+  const z = wartendesOeffnen;
+  wartendesOeffnen = null;
+  return z;
+}
+
+/** Clears any pending open-file request (e.g. in test cleanup). */
+export function loescheWartendesOeffnen(): void {
+  wartendesOeffnen = null;
+}
+
 /** Dispatches a synthetic file-edit event on `window` (used by tests and local callers). */
 export function sendeDateiEditEreignis(ev: DateiEditEreignis): void {
   window.dispatchEvent(new CustomEvent<DateiEditEreignis>(DATEI_EDIT_EREIGNIS, { detail: ev }));
@@ -26,12 +47,12 @@ export function sendeDateiEditEreignis(ev: DateiEditEreignis): void {
 /** Checks whether a file-edit event targets the currently open file in the editor. */
 export function passtZuDatei(
   ev: Pick<DateiEditEreignis, "pfad" | "datei_vault" | "kennung">,
-  vault: string,
+  vault: string | null | undefined,
   datei: { kennung: string; pfad: string },
 ): boolean {
   if (ev.kennung && datei.kennung && ev.kennung === datei.kennung) return true;
   if (!ev.pfad || !datei.pfad) return false;
-  if (ev.datei_vault && vault && ev.datei_vault !== vault) return false;
+  if ((ev.datei_vault ?? null) !== (vault || null)) return false;
   return ev.pfad === datei.pfad;
 }
 

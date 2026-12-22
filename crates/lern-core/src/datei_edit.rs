@@ -328,6 +328,20 @@ fn finde_datei_vault(vault: &Vault, auswahl: &str) -> Result<(Id, PathBuf)> {
     )))
 }
 
+fn eltern_ordner(pfad: &str) -> &str {
+    pfad.rsplit_once('/').map_or("", |(o, _)| o)
+}
+
+fn pruefe_datei_vault_freigabe(vault: &Vault, dv_id: Id, rel_pfad: &str) -> Result<()> {
+    let darf = crate::dateien::lesen_erlaubt(vault, dv_id)?;
+    if !darf(eltern_ordner(rel_pfad)) {
+        return Err(abgelehnt(format!(
+            "Ordner von {rel_pfad:?} ist für den Tutor nicht freigegeben (`lesen: aus`)."
+        )));
+    }
+    Ok(())
+}
+
 fn loese_ziel_auf(vault: &Vault, ziel: &Ziel) -> Result<AufgeloestesZiel> {
     if let Some(kennung_raw) = ziel
         .kennung
@@ -357,6 +371,7 @@ fn loese_ziel_auf(vault: &Vault, ziel: &Ziel) -> Result<AufgeloestesZiel> {
             let liste = crate::dateien::dateien(vault, dv.id)?;
             if let Some(datei) = liste.into_iter().find(|d| d.kennung == id) {
                 let (abs_pfad, rel_pfad) = pruefe_zielpfad(&dv_wurzel, &datei.pfad)?;
+                pruefe_datei_vault_freigabe(vault, dv.id, &rel_pfad)?;
                 return Ok(AufgeloestesZiel {
                     wurzel: dv_wurzel,
                     rel_pfad,
@@ -386,6 +401,7 @@ fn loese_ziel_auf(vault: &Vault, ziel: &Ziel) -> Result<AufgeloestesZiel> {
     {
         let (dv_id, dv_pfad) = finde_datei_vault(vault, dv_name)?;
         let (abs_pfad, rel_pfad) = pruefe_zielpfad(&dv_pfad, rel)?;
+        pruefe_datei_vault_freigabe(vault, dv_id, &rel_pfad)?;
         let kennung = crate::dateien::dateien(vault, dv_id)
             .ok()
             .and_then(|liste| {
@@ -576,9 +592,13 @@ pub fn bearbeiten(
     let undo_pfad = undo_ordner(vault).join(format!("{token}.json"));
     crate::atomic::write_json(&undo_pfad, &datensatz)?;
 
-    // Re-check right before writing so no symlink could be introduced.
-    let (ziel_abs, _) = pruefe_zielpfad(&aufgeloest.wurzel, &aufgeloest.rel_pfad)?;
-    crate::atomic::write_atomic(&ziel_abs, neu.as_bytes())?;
+    // Re-check right before writing so no symlink could be introduced; roll back the undo snapshot on any error.
+    let schreib_erg = pruefe_zielpfad(&aufgeloest.wurzel, &aufgeloest.rel_pfad)
+        .and_then(|(ziel_abs, _)| crate::atomic::write_atomic(&ziel_abs, neu.as_bytes()));
+    if let Err(e) = schreib_erg {
+        let _ = std::fs::remove_file(&undo_pfad);
+        return Err(e);
+    }
 
     let _ = ereignis_senden(
         vault,
@@ -1035,5 +1055,122 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn rejects_datei_vault_folder_when_lesen_is_disabled() {
+        let (_dir, v) = test_vault();
+        v.set_device("pc").unwrap();
+        let dv_dir = tempfile::tempdir().unwrap();
+        let privat = dv_dir.path().join("privat");
+        let offen = dv_dir.path().join("offen");
+        std::fs::create_dir_all(&privat).unwrap();
+        std::fs::create_dir_all(&offen).unwrap();
+        std::fs::write(privat.join("geheim.md"), "privat").unwrap();
+        std::fs::write(offen.join("notiz.md"), "offen").unwrap();
+
+        let dv = crate::dateien::einrichten(&v, dv_dir.path()).unwrap();
+        crate::dateien::einlesen(&v, dv.id).unwrap();
+        crate::dateien::schalter_setzen(
+            &v,
+            dv.id,
+            "privat",
+            crate::dateien::Schalter::Lesen,
+            false,
+        )
+        .unwrap();
+
+        let liste = crate::dateien::dateien(&v, dv.id).unwrap();
+        let geheim_id = liste
+            .iter()
+            .find(|d| d.pfad == "privat/geheim.md")
+            .unwrap()
+            .kennung
+            .to_string();
+        let offen_id = liste
+            .iter()
+            .find(|d| d.pfad == "offen/notiz.md")
+            .unwrap()
+            .kennung
+            .to_string();
+
+        // Blocked by kennung (edit + open)
+        assert!(bearbeiten(
+            &v,
+            &Ziel {
+                kennung: Some(geheim_id.clone()),
+                ..Default::default()
+            },
+            &EditAktion::Volltext { inhalt: "x".into() },
+            None,
+        )
+        .is_err());
+        assert!(oeffnen(
+            &v,
+            &Ziel {
+                kennung: Some(geheim_id),
+                ..Default::default()
+            },
+        )
+        .is_err());
+
+        // Blocked by datei_vault + pfad (edit + open)
+        assert!(bearbeiten(
+            &v,
+            &Ziel {
+                datei_vault: Some(dv.id.to_string()),
+                pfad: Some("privat/geheim.md".into()),
+                ..Default::default()
+            },
+            &EditAktion::Volltext { inhalt: "x".into() },
+            None,
+        )
+        .is_err());
+        assert!(oeffnen(
+            &v,
+            &Ziel {
+                datei_vault: Some(dv.id.to_string()),
+                pfad: Some("privat/geheim.md".into()),
+                ..Default::default()
+            },
+        )
+        .is_err());
+
+        // Allowed folder still works
+        assert!(oeffnen(
+            &v,
+            &Ziel {
+                kennung: Some(offen_id),
+                ..Default::default()
+            },
+        )
+        .is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rolls_back_undo_snapshot_when_atomic_write_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, v) = test_vault();
+        let ro_dir = v.root().join("geschuetzt");
+        std::fs::create_dir_all(&ro_dir).unwrap();
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let res = bearbeiten(
+            &v,
+            &Ziel {
+                pfad: Some("geschuetzt/neu.md".into()),
+                ..Default::default()
+            },
+            &EditAktion::Volltext {
+                inhalt: "test".into(),
+            },
+            None,
+        );
+        // Restore permissions so tempdir cleanup succeeds
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(res.is_err());
+        assert!(offener_undo(&v, None, None, Some("geschuetzt/neu.md")).is_none());
     }
 }

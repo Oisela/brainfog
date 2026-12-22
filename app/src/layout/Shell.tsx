@@ -13,6 +13,7 @@ import { obersterDialog } from "../design/Dialog";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { bauSeiteAusHash } from "../bau/seiten";
 import { seiteAusHash } from "../einstellungen/seiten";
+import { dateiEditApi, merkeOeffnen } from "../explorer/dateiEdit";
 import { FeedbackOverlay } from "../feedback/FeedbackOverlay";
 import { loescheLektionKontext, setzeKontext } from "../feedback/kontext";
 import { textAbgleich } from "../pdfquellen/abgleich";
@@ -129,6 +130,25 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
   // Started in the chat from any view (0.7, A9; #2242): open the lesson/exercise window on the Tutor page.
   useLektionImChat(() => setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" })));
   useUebungImChat(() => setZ((s) => (s.ansicht === "tutor" ? s : { ...s, ansicht: "tutor" })));
+  // Tutor `datei_oeffnen` (#2738): buffer the target and switch to Dateien from any view.
+  useEffect(() => {
+    let lebt = true;
+    let stopp: (() => void) | null = null;
+    void dateiEditApi
+      .bei((ev) => {
+        if (!lebt || ev.art !== "oeffnen") return;
+        merkeOeffnen(ev);
+        setZ((s) => (s.ansicht === "dateien" ? s : { ...s, ansicht: "dateien" }));
+      })
+      .then((unlisten) => {
+        if (lebt) stopp = unlisten;
+        else unlisten();
+      });
+    return () => {
+      lebt = false;
+      stopp?.();
+    };
+  }, []);
   // VH1: a preparation that ran or got ready before a reload or a restart comes back in the header.
   useEffect(() => void vorbereitungZurueck(), []);
   // BG1: a frame on a board that still waits for „Start“ comes back too.
