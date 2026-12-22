@@ -197,9 +197,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [laedtDatei, setLaedtDatei] = useState<string | null>(null);
   const [ladeFehler, setLadeFehler] = useState<LadeFehler | null>(null);
   const [lektionAlsMd, setLektionAlsMd] = useState<Set<string>>(() => new Set());
-  const [vorschlaege, setVorschlaege] = useState<Vorschlag[]>(() => gecacht?.vorschlaege ?? []);
-  const vorschlaegeRef = useRef(vorschlaege);
-  vorschlaegeRef.current = vorschlaege;
+  const [alleVorschlaege, setVorschlaege] = useState<Vorschlag[]>(() => gecacht?.vorschlaege ?? []);
+  const vorschlaegeRef = useRef(alleVorschlaege);
+  vorschlaegeRef.current = alleVorschlaege;
+  // Proposals being filed right now: hidden from the click on, the core can take seconds on a big folder (FB2737).
+  const [unterwegs, setUnterwegs] = useState<ReadonlySet<string>>(() => new Set());
+  const vorschlaege = alleVorschlaege.filter((p) => !unterwegs.has(p.kennung));
   const vorschlaegeJsonRef = useRef(gecacht?.vorschlaegeJson ?? "[]");
   const [zeigeNeu, setZeigeNeu] = useState(false);
   // Filters the tree by file name; while it holds text every folder with a hit stands open.
@@ -799,16 +802,53 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     setZeigeNeu(true);
   }
 
+  /** Files `ps` through `schritt`: gone from the list at once, back with the reason if it fails (FB2737). */
+  async function ordneVorschlaegeEin(ps: Vorschlag[], schritt: () => Promise<unknown>) {
+    const dabei = new Map(ps.map((p) => [p.kennung, p]));
+    setAnzeigeFehler(null);
+    setUnterwegs((s) => new Set([...s, ...dabei.keys()]));
+    let fehlerText: string | null = null;
+    try {
+      await schritt();
+      // Shown before the slow read below; also drops a read that started before this was filed.
+      for (const vault of new Set(ps.map((p) => p.vault))) {
+        aktualisiereBaumLokal(vault, (alt) => ({
+          ...alt,
+          dateien: alt.dateien.map((d) => {
+            const p = dabei.get(d.kennung);
+            return p ? { ...d, art: p.art, cortex: p.cortex } : d;
+          }),
+        }));
+      }
+      const rest = vorschlaegeRef.current.filter((p) => !dabei.has(p.kennung));
+      vorschlaegeRef.current = rest;
+      vorschlaegeJsonRef.current = JSON.stringify(rest);
+      merkeCache();
+      setVorschlaege(rest);
+      setAenderung((a) => (a && dabei.has(a.kennung) ? null : a));
+    } catch (e) {
+      fehlerText = String(e);
+    }
+    setUnterwegs((s) => new Set([...s].filter((k) => !dabei.has(k))));
+    if (fehlerText !== null) setAnzeigeFehler(t(`Einordnen hat nicht geklappt: ${fehlerText}`, `Could not file: ${fehlerText}`));
+    if (!(await laden()) || fehlerText !== null) return;
+    const offenGeblieben = vorschlaegeRef.current.filter((p) => dabei.has(p.kennung)).length;
+    if (offenGeblieben) {
+      setAnzeigeFehler(
+        t(`Einordnen hat nicht geklappt: Dateien noch offen: ${offenGeblieben}`, `Could not file: files still open: ${offenGeblieben}`),
+      );
+    }
+  }
+
   function uebernimm(p: Vorschlag, art: string, cortex: string | null) {
-    setAenderung(null);
-    void tue(() => api.uebernehmen(p.vault, p.kennung, art, cortex));
+    void ordneVorschlaegeEin([{ ...p, art, cortex }], () => api.uebernehmen(p.vault, p.kennung, art, cortex));
   }
 
   /** `ordner` `null`: every proposal of every vault. */
   function alleZustimmen(vault: string | null, ordner: string | null) {
-    const welche = vault ? [vault] : [...new Set(vorschlaege.map((p) => p.vault))];
-    void tue(async () => {
-      for (const v of welche) await api.alleZustimmen(v, ordner);
+    const ps = vorschlaege.filter((p) => (vault === null || p.vault === vault) && (ordner === null || ordnerVon(p.pfad) === ordner));
+    void ordneVorschlaegeEin(ps, async () => {
+      for (const v of new Set(ps.map((p) => p.vault))) await api.alleZustimmen(v, ordner);
     });
   }
 
@@ -1721,6 +1761,22 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
 
   const zeile = abgleichText(abgleich, new Date());
 
+  // In the dialog of new files while that is open, else above the file: always where he looks (FB2737).
+  const fehlerBox = anzeigeFehler && (
+    <div className="explorer-fehler" role="alert" data-testid="explorer-fehler">
+      <p className="fehler">{anzeigeFehler}</p>
+      <button
+        type="button"
+        className="explorer-fehler-zu"
+        aria-label={t("Fehlermeldung schließen", "Close error message")}
+        title={t("Schließen", "Close")}
+        onClick={() => setAnzeigeFehler(null)}
+      >
+        ×
+      </button>
+    </div>
+  );
+
   return (
     <div className="explorer" style={{ "--baum-breite": `${breite}px` } as CSSProperties}>
       <nav
@@ -1816,6 +1872,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
                   ×
                 </button>
               </div>
+              {fehlerBox}
               <div className="explorer-neu-koerper">
                 <div className="explorer-neu-spalten" aria-hidden="true">
                   <span>{t("Datei", "File")}</span>
@@ -1892,20 +1949,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           }
         }}
       >
-        {anzeigeFehler && (
-          <div className="explorer-fehler" role="alert" data-testid="explorer-fehler">
-            <p className="fehler">{anzeigeFehler}</p>
-            <button
-              type="button"
-              className="explorer-fehler-zu"
-              aria-label={t("Fehlermeldung schließen", "Close error message")}
-              title={t("Schließen", "Close")}
-              onClick={() => setAnzeigeFehler(null)}
-            >
-              ×
-            </button>
-          </div>
-        )}
+        {!neuOffen && fehlerBox}
         {rechts()}
       </div>
       {kontextMenue()}

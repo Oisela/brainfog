@@ -628,6 +628,88 @@ describe("Explorer", () => {
     expect(wurzel.querySelector("[data-testid=abgleich-punkt]")).toBeNull();
   });
 
+  /** Two open proposals in `T3`, filed by a core that answers only when the test says so (FB2737). */
+  function langsamerKern() {
+    const a = api();
+    const p = (name: string): Vorschlag => ({ vault: "a", kennung: `id-T3/${name}`, pfad: `T3/${name}`, art: "skript", cortex: "T3" });
+    const stand = { offen: [p("Blatt 5.pdf"), p("alt.md")] };
+    const antworten: { ok: () => void; fehler: (e: string) => void }[] = [];
+    const warteAufKern = () => new Promise<void>((ok, fehler) => antworten.push({ ok, fehler }));
+    a.vorschlaege.mockImplementation(async () => stand.offen);
+    a.uebernehmen.mockImplementation(async (_v: string, kennung: string) => {
+      await warteAufKern();
+      stand.offen = stand.offen.filter((x) => x.kennung !== kennung);
+    });
+    a.alleZustimmen.mockImplementation(async () => {
+      await warteAufKern();
+      stand.offen = [];
+      return 2;
+    });
+    return { a, stand, antworten };
+  }
+  const zeilenNamen = () => [...wurzel.querySelectorAll(".explorer-vorschlag-name")].map((e) => e.textContent);
+  const dialogFehler = () => wurzel.querySelector(".explorer-neu [role=alert]")?.textContent;
+
+  it("reacts to Zustimmen at once while the core still works, also for two quick clicks (FB2737)", async () => {
+    const { a, antworten } = langsamerKern();
+    await render(a);
+    await klick(knopf("T3"));
+    await klick(knopf("Neu (2)"));
+    await klick(knopf("Zustimmen"));
+    expect(zeilenNamen()).toEqual(["alt.md"]);
+    await klick(knopf("Zustimmen"));
+    expect(wurzel.querySelector(".explorer-neu")).toBeNull();
+    expect(a.uebernehmen.mock.calls.map((c) => c[1])).toEqual(["id-T3/Blatt 5.pdf", "id-T3/alt.md"]);
+
+    // The first is done and the tree read again: the second, still running, must not come back.
+    // The tree shows the kind before that slow read ends.
+    a.baum.mockImplementationOnce(() => new Promise(() => {}));
+    await act(async () => antworten[0].ok());
+    expect(wurzel.querySelector(".explorer-neu")).toBeNull();
+    expect(knopf("Blatt 5.pdf").querySelector("[data-art=skript]")).not.toBeNull();
+    await act(async () => antworten[1].ok());
+    expect(wurzel.querySelector("[data-testid=abgleich-punkt]")).toBeNull();
+    expect(wurzel.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("reacts to Alle in … at once, and on an error brings the files back with the reason in the dialog (FB2737)", async () => {
+    const { a, antworten } = langsamerKern();
+    await render(a);
+    await klick(knopf("Neu (2)"));
+    await klick(knopf("Alle in T3 zustimmen"));
+    expect(wurzel.querySelector(".explorer-neu")).toBeNull();
+    await act(async () => antworten[0].fehler("Platte voll"));
+    expect(zeilenNamen()).toEqual(["Blatt 5.pdf", "alt.md"]);
+    expect(dialogFehler()).toContain("Platte voll");
+    expect(wurzel.querySelectorAll("[data-testid=explorer-fehler]")).toHaveLength(1);
+  });
+
+  it("keeps a changed proposal open with its values when saving fails (FB2737)", async () => {
+    const { a, antworten } = langsamerKern();
+    await render(a);
+    await klick(knopf("Neu (2)"));
+    await klick(knopf("Ändern"));
+    const art = wurzel.querySelector("[aria-label='Art von Blatt 5.pdf']") as HTMLSelectElement;
+    await act(async () => {
+      art.value = "buch";
+      art.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await klick(knopf("Speichern"));
+    await act(async () => antworten[0].fehler("Platte voll"));
+    expect((wurzel.querySelector("[aria-label='Art von Blatt 5.pdf']") as HTMLSelectElement).value).toBe("buch");
+    expect(dialogFehler()).toContain("Platte voll");
+  });
+
+  it("says so when the core reports success but the files are still open (FB2737)", async () => {
+    const { a } = langsamerKern();
+    a.alleZustimmen.mockImplementation(async () => 0);
+    await render(a);
+    await klick(knopf("Neu (2)"));
+    await klick(knopf("Allen neuen Dateien zustimmen"));
+    expect(zeilenNamen()).toHaveLength(2);
+    expect(dialogFehler()).toContain("Dateien noch offen: 2");
+  });
+
   it("shows the origin of a filed file beside its kind", async () => {
     const a = api();
     const b = await a.baum("a");

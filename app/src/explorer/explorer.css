@@ -476,6 +476,10 @@
   border-radius: var(--r-sm);
   background: var(--sheet);
 }
+.explorer-neu > .explorer-fehler {
+  flex: none;
+  margin: var(--s3) var(--s4) 0;
+}
 .explorer-fehler > .fehler {
   margin: 0;
   flex: 1;
