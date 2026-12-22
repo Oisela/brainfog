@@ -177,7 +177,7 @@ pub fn wiederherstellbare(ordner: &[&Path]) -> Result<Vec<Wiederherstellbar>> {
             };
             let pfad = entry.path();
             let schluessel = pfad.canonicalize().unwrap_or_else(|_| pfad.clone());
-            if !meta.is_file() || !gesehen.insert(schluessel) {
+            if !meta.is_file() || meta.len() == 0 || !gesehen.insert(schluessel) {
                 continue;
             }
             let e = eintrag(&pfad, reihung.0, &meta);
@@ -327,9 +327,31 @@ fn wiederherstellen_mit(
         ));
     }
     let bundle = std::path::absolute(bundle).map_err(io(bundle))?;
-    if !bundle.is_file() {
+    let bundle_meta = match std::fs::symlink_metadata(&bundle) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(Error::Git(format!(
+                "backup not found: {}",
+                bundle.display()
+            )));
+        }
+        Err(e) => return Err(io(&bundle)(e)),
+    };
+    if bundle_meta.file_type().is_symlink() {
+        return Err(Error::Rejected(format!(
+            "backup path must not be a symlink: {}",
+            bundle.display()
+        )));
+    }
+    if !bundle_meta.is_file() {
         return Err(Error::Git(format!(
             "backup not found: {}",
+            bundle.display()
+        )));
+    }
+    if bundle_meta.len() == 0 {
+        return Err(Error::Git(format!(
+            "the bundle is empty (0 bytes): {}",
             bundle.display()
         )));
     }
@@ -386,6 +408,7 @@ fn mit_quelle(
     gleicher_vault(vault_root, git, &quelle)?;
 
     let ziel_baum = git.rev(&format!("{quelle}^{{tree}}"))?;
+    git.baum_sicher_pruefen(&ziel_baum)?;
     let ziel_baum = match &verworfen {
         Some(v) => git.baum_mit_logs(&ziel_baum, &v.baum)?,
         None => ziel_baum,
@@ -619,6 +642,39 @@ fn zeilen_vereinen(stand: &[u8], ziel: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Rejects traversal, absolute paths, Windows backslashes/drive prefixes, control characters,
+/// and `.git` segments in paths extracted from a backup tree.
+fn restore_pfad_sicher(pfad: &str) -> Result<()> {
+    if pfad.is_empty() || pfad.bytes().any(|b| b < 0x20) {
+        return Err(Error::Rejected(format!(
+            "backup contains invalid path: {pfad:?}"
+        )));
+    }
+    if pfad.starts_with('/') || pfad.contains('\\') || pfad.as_bytes().get(1) == Some(&b':') {
+        return Err(Error::Rejected(format!(
+            "backup contains unsafe path: {pfad:?}"
+        )));
+    }
+    for segment in pfad.split('/') {
+        let hat_laufwerk = segment.as_bytes().get(1) == Some(&b':')
+            && segment
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphabetic);
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || hat_laufwerk
+            || segment.eq_ignore_ascii_case(".git")
+        {
+            return Err(Error::Rejected(format!(
+                "backup contains forbidden path segment: {pfad:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// git in the vault, with the few extras a restore needs (own index, fallback identity).
 pub(super) struct Git<'a>(pub(super) &'a Path);
 
@@ -718,6 +774,27 @@ impl Git<'_> {
             return Err(Error::Git(format!("git: {}", err.trim())));
         }
         Ok(out.stdout)
+    }
+
+    /// Rejects symlinks (`120000`), submodules (`160000`), and unsafe paths (traversal, absolute,
+    /// Windows drive/backslash, `.git`) in `baum` before resetting the working tree.
+    fn baum_sicher_pruefen(&self, baum: &str) -> Result<()> {
+        let aus = self.bytes(&["ls-tree", "-r", "-z", baum])?;
+        for eintrag in aus.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+            let text = std::str::from_utf8(eintrag)
+                .map_err(|_| Error::Rejected("backup tree contains non-UTF-8 path".into()))?;
+            let Some((kopf, pfad)) = text.split_once('\t') else {
+                return Err(Error::Rejected("malformed git ls-tree entry".into()));
+            };
+            let modus = kopf.split_whitespace().next().unwrap_or("");
+            if modus == "120000" || modus == "160000" {
+                return Err(Error::Rejected(format!(
+                    "backup contains forbidden git entry ({modus}) at {pfad:?}"
+                )));
+            }
+            restore_pfad_sicher(pfad)?;
+        }
+        Ok(())
     }
 
     /// Log files and `.gitignore` in `baum`: path and blob.
@@ -1726,5 +1803,104 @@ mod tests {
         assert_eq!(ohne_marken(crlf), b"{\"a\":1}\r\n{\"b\":2}\r\n");
         let vereint = zeilen_vereinen(b"{\"a\":1}\r\n", b"{\"a\":1}\n{\"b\":2}\n");
         assert_eq!(vereint, b"{\"a\":1}\r\n{\"b\":2}\n");
+    }
+
+    #[test]
+    fn restore_path_guard_rejects_traversal_absolute_windows_and_git_paths() {
+        assert!(restore_pfad_sicher("notizen/kapitel.md").is_ok());
+        assert!(restore_pfad_sicher(".gitignore").is_ok());
+        for schlecht in [
+            "",
+            "/etc/passwd",
+            "../ausbruch.md",
+            "notizen/../ausbruch.md",
+            "./a.md",
+            "a//b.md",
+            "a\\b.md",
+            "C:foo.md",
+            "sub/C:foo.md",
+            ".git/config",
+            "sub/.GIT/HEAD",
+            "notiz\0.md",
+            "notiz\n.md",
+        ] {
+            assert!(
+                restore_pfad_sicher(schlecht).is_err(),
+                "{schlecht:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn zero_byte_and_symlink_bundles_are_skipped_and_rejected() {
+        let (tmp, vault) = neuer_vault();
+        let dir = tmp.path().join("backups");
+        let sicherung = tmp.path().join("sicherung");
+        let echt = backup_jetzt(&vault, &dir, chrono::Local::now().date_naive()).unwrap();
+
+        let leer = dir.join("lern-2026-10-01.bundle");
+        fs::write(&leer, b"").unwrap();
+        let gefunden = wiederherstellbare(&[&dir]).unwrap();
+        assert!(
+            !gefunden.iter().any(|w| Path::new(&w.pfad) == leer),
+            "0-byte bundle must not be listed"
+        );
+        let err = wiederherstellen(&vault, &leer, &sicherung)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("empty (0 bytes)"), "{err}");
+
+        #[cfg(unix)]
+        {
+            let link = dir.join("lern-2026-10-02.bundle");
+            std::os::unix::fs::symlink(&echt.eintrag.pfad, &link).unwrap();
+            let gefunden = wiederherstellbare(&[&dir]).unwrap();
+            assert!(
+                !gefunden.iter().any(|w| Path::new(&w.pfad) == link),
+                "symlink bundle must not be listed"
+            );
+            let err = wiederherstellen(&vault, &link, &sicherung)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("symlink"), "{err}");
+        }
+        assert_eq!(lies(&vault, "notiz.md"), "stand eins\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_rejects_bundle_containing_symlink_entry_in_tree() {
+        let (tmp, vault) = neuer_vault();
+        let dir = tmp.path().join("backups");
+        let sicherung = tmp.path().join("sicherung");
+        let head_vorher = git(&vault, &["rev-parse", "HEAD"]);
+
+        // Build a bundle from a cloned copy of the same vault that contains a committed symlink.
+        let manipuliert = tmp.path().join("manipuliert");
+        git(
+            tmp.path(),
+            &[
+                "clone",
+                "-q",
+                vault.to_str().unwrap(),
+                manipuliert.to_str().unwrap(),
+            ],
+        );
+        std::os::unix::fs::symlink("/etc/passwd", manipuliert.join("ausbruch.md")).unwrap();
+        git(&manipuliert, &["add", "ausbruch.md"]);
+        git(&manipuliert, &["commit", "-q", "-m", "symlink"]);
+        fs::create_dir_all(&dir).unwrap();
+        let boese = dir.join("lern-2026-10-05.bundle");
+        git(
+            &manipuliert,
+            &["bundle", "create", boese.to_str().unwrap(), "--all"],
+        );
+
+        let err = wiederherstellen(&vault, &boese, &sicherung)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("120000"), "{err}");
+        assert_eq!(git(&vault, &["rev-parse", "HEAD"]), head_vorher);
+        assert!(!vault.join("ausbruch.md").exists());
     }
 }

@@ -81,13 +81,17 @@ pub fn drei_wege_merge(basis: &str, lokal: &str, remote: &str) -> MergeErgebnis 
 
 /// Conflict-free line union for append-only JSONL logs.
 ///
-/// Preserves existing order from `basis`, then appends unseen lines from `lokal` and `remote`.
+/// Preserves existing order from `basis`, then appends unseen valid JSON object lines from
+/// `lokal` and `remote`. Truncated or corrupt lines are skipped instead of poisoning the log.
 pub fn jsonl_vereinigen(basis: &str, lokal: &str, remote: &str) -> String {
     let mut gesehen: HashSet<&str> = HashSet::new();
     let mut zeilen: Vec<&str> = Vec::new();
     for quelle in [basis, lokal, remote] {
         for zeile in quelle.lines() {
             if zeile.trim().is_empty() {
+                continue;
+            }
+            if !serde_json::from_str::<serde_json::Value>(zeile).is_ok_and(|v| v.is_object()) {
                 continue;
             }
             if gesehen.insert(zeile) {
@@ -238,6 +242,15 @@ fn teile_zerlegen(markiert: &str) -> Vec<Segment> {
     if !normal.is_empty() {
         segmente.push(Segment::Normal(normal));
     }
+    if !matches!(phase, ParsePhase::Normal) {
+        let mut rest = String::new();
+        rest.push_str(&lokal);
+        rest.push_str(&basis);
+        rest.push_str(&remote);
+        if !rest.is_empty() {
+            segmente.push(Segment::Normal(rest));
+        }
+    }
     segmente
 }
 
@@ -367,5 +380,31 @@ mod tests {
                 "{kein_log:?} must not be line-merged as append-only log"
             );
         }
+    }
+
+    #[test]
+    fn jsonl_union_skips_corrupt_truncated_and_empty_inputs() {
+        assert_eq!(jsonl_vereinigen("", "", ""), "");
+        let basis = "{\"id\":1}\n{\"abgeschnitten\":\n";
+        let lokal = "{\"id\":1}\nnot json at all\n123\n{\"id\":2}\n";
+        let remote = "{\"id\":1}\n[\"array\"]\n{\"id\":3}\n{\"kaputt\":true";
+        let vereinigt = jsonl_vereinigen(basis, lokal, remote);
+        assert_eq!(vereinigt, "{\"id\":1}\n{\"id\":2}\n{\"id\":3}\n");
+    }
+
+    #[test]
+    fn truncated_conflict_markers_do_not_drop_trailing_text() {
+        let abgeschnitten = "Kopf\n<<<<<<< lokal\nZeile A\n=======\nZeile B\n";
+        let loesung = konflikt_loesen(
+            "lokal",
+            "remote",
+            abgeschnitten,
+            &KonfliktLoesung::AbsatzweiseZusammenfuehren(vec![]),
+        )
+        .unwrap();
+        assert_eq!(
+            loesung,
+            LoesungsErgebnis::EineDatei("Kopf\nZeile A\nZeile B\n".to_string())
+        );
     }
 }
