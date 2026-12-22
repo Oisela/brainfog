@@ -141,4 +141,32 @@ describe("reading the text of the PDF folders", () => {
     expect(ablegen).not.toHaveBeenCalled();
     expect(hoerer).not.toHaveBeenCalled();
   });
+
+  it("cancels the inter-PDF pause timer immediately on stoppe() (#2676)", async () => {
+    vi.useFakeTimers();
+    try {
+      const lies = vi.fn(async () => [{ seite: 1, text: "x" }]);
+      const ablegen = vi.fn(async () => {});
+      const api: AbgleichApi = {
+        offen: async () => ["a.pdf", "b.pdf"],
+        lies,
+        ablegen,
+      };
+
+      const lauf = textAbgleich.starte(api);
+      // Let the first PDF finish and enter the 200 ms pause timer.
+      await vi.waitFor(() => expect(ablegen).toHaveBeenCalledTimes(1));
+      expect(vi.getTimerCount()).toBe(1);
+
+      textAbgleich.stoppe();
+      expect(vi.getTimerCount()).toBe(0);
+      await lauf;
+
+      expect(lies).toHaveBeenCalledTimes(1);
+      expect(ablegen).toHaveBeenCalledTimes(1);
+      expect(textAbgleich.stand().laeuft).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

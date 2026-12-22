@@ -83,6 +83,7 @@ export function bauVorlesungText(api: TextApi, takt = 2000) {
   const hoerer = new Set<() => void>();
   let uhrId: ReturnType<typeof setInterval> | null = null;
   let gen = 0;
+  let frageGen = 0;
 
   const setze = (neu: Partial<TextZustand>) => {
     z = { ...z, ...neu };
@@ -101,8 +102,9 @@ export function bauVorlesungText(api: TextApi, takt = 2000) {
       api.stand().then((s) => mitStand(s, g), () => {});
     }, takt);
   };
-  const offenNeu = async () => {
+  const offenNeu = async (meinGen: number) => {
     const offen = await api.offen();
+    if (meinGen !== gen) return;
     setze({ offen: Array.isArray(offen) ? offen : [] });
   };
 
@@ -117,19 +119,20 @@ export function bauVorlesungText(api: TextApi, takt = 2000) {
       const g = ++gen;
       try {
         mitStand((await api.stand()) ?? null, g);
-        await offenNeu();
+        await offenNeu(g);
       } catch {
         /* no shell */
       }
     },
     async start(id: string, weg: TextWeg) {
       const g = ++gen;
+      frageGen++;
       try {
         setze({ meldung: null, frage: null });
         mitStand(await api.start(id, weg), g);
         if (g === gen) setze({ offen: z.offen.filter((o) => o.id !== id) });
       } catch (e) {
-        setze({ meldung: text(e) });
+        if (g === gen) setze({ meldung: text(e) });
       }
     },
     async abbrechen() {
@@ -138,30 +141,36 @@ export function bauVorlesungText(api: TextApi, takt = 2000) {
         stoppeUhr();
         mitStand(await api.abbrechen(), g);
       } catch (e) {
-        setze({ meldung: text(e) });
+        if (g === gen) setze({ meldung: text(e) });
       }
     },
     /** Takes a finished run off the bar; one that stopped half way shows as "go on" again. */
     async schliessen() {
-      gen++;
+      const g = ++gen;
+      frageGen++;
       stoppeUhr();
       try {
         await api.quittieren();
+        if (g !== gen) return;
         setze({ stand: null, meldung: null });
-        await offenNeu();
+        await offenNeu(g);
       } catch (e) {
-        setze({ meldung: text(e) });
+        if (g === gen) setze({ meldung: text(e) });
       }
     },
     /** First step of "Mit Scribe neu schreiben": the price, before anything is sent. */
     async fragScribe(id: string) {
+      const fg = ++frageGen;
       try {
-        setze({ frage: { id, preis: await api.preis(id) }, meldung: null });
+        const preis = await api.preis(id);
+        if (fg !== frageGen) return;
+        setze({ frage: { id, preis }, meldung: null });
       } catch (e) {
-        setze({ meldung: text(e) });
+        if (fg === frageGen) setze({ meldung: text(e) });
       }
     },
     verwirf() {
+      frageGen++;
       setze({ frage: null, meldung: null });
     },
   };

@@ -152,6 +152,7 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
           if (g === gen) setze({ marker });
         }
         const angefangene = await api.angefangene();
+        if (g !== gen) return;
         setze({ angefangene: Array.isArray(angefangene) ? angefangene : [] });
       } catch {
         /* no shell: nothing records */
@@ -164,7 +165,7 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
         mitStand(await api.start(fach, quelle), g);
         if (g === gen) setze({ fenster: true });
       } catch (e) {
-        setze({ meldung: text(e) });
+        if (g === gen) setze({ meldung: text(e) });
       }
     },
     pcTonStand: (): Promise<PcTonStand> =>
@@ -177,7 +178,7 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
       try {
         mitStand(await api.pause(an), g);
       } catch (e) {
-        setze({ meldung: text(e) });
+        if (g === gen) setze({ meldung: text(e) });
       }
     },
     async stopp() {
@@ -193,11 +194,13 @@ export function bauVorlesungAufnahme(api: VorlesungApi, takt = 1000, nachStopp: 
     },
     /** One tap sets the marker at the second the recording stands at. */
     async marker(was: MarkerWas, wort?: string) {
+      const g = gen;
       try {
         const m = await api.marker(was, wort);
+        if (g !== gen) return;
         setze({ marker: [...z.marker, m].sort((x, y) => x.sekunde - y.sekunde), meldung: null });
       } catch (e) {
-        setze({ meldung: text(e) });
+        if (g === gen) setze({ meldung: text(e) });
       }
     },
     /** Opens or closes the window of the running recording. */

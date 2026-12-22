@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../design/Dialog";
 import { lies, schreib } from "../einstellungen/speicher";
 import { MikrofonPegel } from "../sprache/MikrofonPegel";
@@ -32,6 +32,14 @@ export function VorlesungAufnehmen({
   const [quelle, setQuelle] = useState<"mikro" | "pc" | "datei">("mikro");
   const [pcTon, setPcTon] = useState<PcTonStand | null>(null);
   const [startet, setStartet] = useState(false);
+  const aktivRef = useRef(true);
+
+  useEffect(() => {
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!offen) return;
@@ -65,6 +73,7 @@ export function VorlesungAufnehmen({
     }
     setStartet(true);
     await vorlesungAufnahme.start(fach, quelle === "pc" ? "pc" : "mikro");
+    if (!aktivRef.current) return;
     setStartet(false);
     // A failure stands in the status bar; the window of the recording opens itself.
     setOffen(false);
@@ -168,6 +177,7 @@ export function AufnahmeFenster() {
   const z = useSyncExternalStore(vorlesungAufnahme.abonniere, vorlesungAufnahme.zustand);
   const [art, setArt] = useState<MarkerWas>("notiz");
   const [text, setText] = useState("");
+  const sortierteMarker = useMemo(() => [...z.marker].reverse(), [z.marker]);
   const s = z.stand;
   if (!s || !z.fenster) return null;
 
@@ -233,12 +243,12 @@ export function AufnahmeFenster() {
           {z.meldung}
         </p>
       )}
-      {z.marker.length === 0 ? (
+      {sortierteMarker.length === 0 ? (
         <p className="gedaempft klein">Noch kein Marker. Ein Tipp auf einen Knopf merkt sich die Minute.</p>
       ) : (
         <ol className="vl-liste" aria-label="Gesetzte Marker" data-testid="vorlesung-marker">
           {/* The youngest on top: that is the one he just set. */}
-          {[...z.marker].reverse().map((m) => (
+          {sortierteMarker.map((m) => (
             <li key={m.id} data-was={m.was}>
               <span className="vl-minute">{uhr(m.sekunde)}</span>
               <span className="vl-was">{MARKER_WORT[m.was]}</span>

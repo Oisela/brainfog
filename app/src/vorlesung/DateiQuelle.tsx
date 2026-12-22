@@ -67,6 +67,17 @@ export function useVorlesungAusDatei(
   } | null>(null);
   // One file at a time: a second drop while the first is read would make two lectures of it.
   const beschaeftigt = useRef(false);
+  const aktivRef = useRef(true);
+  const fachNrRef = useRef(0);
+
+  useEffect(() => {
+    aktivRef.current = true;
+    fachNrRef.current += 1;
+    return () => {
+      aktivRef.current = false;
+      fachNrRef.current += 1;
+    };
+  }, [fachId]);
 
   async function uebernehme(pfad: string) {
     if (beschaeftigt.current) return;
@@ -74,30 +85,39 @@ export function useVorlesungAusDatei(
       setMeldung({ text: keineTonDatei, fehler: true });
       return;
     }
+    const nr = fachNrRef.current;
     beschaeftigt.current = true;
     setLaeuft(true);
     setMeldung(null);
     try {
       const v = await api.anlegen(fachId, pfad);
-      setMeldung({
-        text: `„${v.titel}“ ist angelegt, der Text wird geschrieben.`,
-        fehler: false,
-      });
+      if (aktivRef.current && fachNrRef.current === nr) {
+        setMeldung({
+          text: `„${v.titel}“ ist angelegt, der Text wird geschrieben.`,
+          fehler: false,
+        });
+      }
       await api.startText(v.id);
     } catch (e) {
-      setMeldung({ text: text(e), fehler: true });
+      if (aktivRef.current && fachNrRef.current === nr) {
+        setMeldung({ text: text(e), fehler: true });
+      }
     } finally {
       beschaeftigt.current = false;
-      setLaeuft(false);
+      if (aktivRef.current) setLaeuft(false);
     }
   }
 
   async function waehle() {
+    const nr = fachNrRef.current;
     try {
       const pfad = await api.waehlen();
+      if (!aktivRef.current || fachNrRef.current !== nr) return;
       if (pfad) await uebernehme(pfad);
     } catch (e) {
-      setMeldung({ text: text(e), fehler: true });
+      if (aktivRef.current && fachNrRef.current === nr) {
+        setMeldung({ text: text(e), fehler: true });
+      }
     }
   }
 

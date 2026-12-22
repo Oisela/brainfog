@@ -33,6 +33,20 @@ const hoerer = new Set<() => void>();
 let runde = 0;
 // Asked again while a run went on (a folder was added): one more run afterwards.
 let nochmal = false;
+let pauseTimer: ReturnType<typeof setTimeout> | null = null;
+let pauseLoeser: (() => void) | null = null;
+
+function loesePause() {
+  if (pauseTimer !== null) {
+    clearTimeout(pauseTimer);
+    pauseTimer = null;
+  }
+  if (pauseLoeser) {
+    const r = pauseLoeser;
+    pauseLoeser = null;
+    r();
+  }
+}
 
 function setze(neu: Partial<AbgleichStand>) {
   stand = { ...stand, ...neu };
@@ -72,7 +86,14 @@ export const textAbgleich = {
         await api.ablegen(quelle, seiten).catch((e) => gescheitert.push(String(e)));
         if (meine !== runde) return;
         setze({ fertig: ++fertig });
-        await new Promise((r) => setTimeout(r, PAUSE_MS));
+        await new Promise<void>((r) => {
+          pauseLoeser = r;
+          pauseTimer = setTimeout(() => {
+            pauseTimer = null;
+            pauseLoeser = null;
+            r();
+          }, PAUSE_MS);
+        });
       }
       if (meine !== runde) return;
       const n = gescheitert.length;
@@ -89,6 +110,7 @@ export const textAbgleich = {
   stoppe(): void {
     runde++;
     nochmal = false;
+    loesePause();
     setze({ laeuft: false });
   },
 };
