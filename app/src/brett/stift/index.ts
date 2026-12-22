@@ -1,6 +1,7 @@
 export {
   AUSWAHL_PADDING,
   auswahlBounds,
+  dupliziereStriche,
   normalisiereBox,
   punktInBox,
   strichBounds,
@@ -123,6 +124,7 @@ export { LIVEBLICK_PAUSE_MS, SchreibLeinwand, type SchreibLeinwandProps } from "
 
 export {
   STANDARD_VERLAUF_GRENZE,
+  istDuplizierTaste,
   istLoeschTaste,
   stiftWerkzeugKuerzel,
   verlaufKuerzel,

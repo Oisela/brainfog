@@ -13,6 +13,7 @@ import { SymbolBild } from "../../design/SymbolBild";
 import {
   AUSWAHL_PADDING,
   auswahlBounds,
+  dupliziereStriche,
   normalisiereBox,
   punktInBox,
   stricheInBox,
@@ -77,7 +78,13 @@ import {
   staerkeZuBreite,
   type StiftFarbPalette,
 } from "./werkzeug";
-import { STANDARD_VERLAUF_GRENZE, istLoeschTaste, stiftWerkzeugKuerzel, verlaufKuerzel } from "./verlauf";
+import {
+  STANDARD_VERLAUF_GRENZE,
+  istDuplizierTaste,
+  istLoeschTaste,
+  stiftWerkzeugKuerzel,
+  verlaufKuerzel,
+} from "./verlauf";
 import { istTextfeld } from "../../layout/tastatur";
 import { uebungLiveBlick } from "../../liveblick/uebungBruecke";
 import { tutorBrett } from "../seite";
@@ -85,6 +92,7 @@ import "./schreib-leinwand.css";
 
 const RADIER_TOLERANZ = 14;
 const AUSWAHL_KLICK_SCHWELLE = 3;
+const DUPLIKAT_VERSATZ = 16;
 const TEMP_RADIERER_KONTEXT_MS = 500;
 export const LIVEBLICK_PAUSE_MS = 2000;
 const LIVEBLICK_EXPORT_SKALA = 1;
@@ -690,6 +698,41 @@ export function SchreibLeinwand({
     wurzelRef.current?.focus({ preventScroll: true });
   }, [leereAuswahl, merkeUndo, planeLiveSnapshot, planeSpeichern]);
 
+  const dupliziereAuswahl = useCallback(() => {
+    if (auswahlZugRef.current) return;
+    const aktuell = datenRef.current;
+    const seite = aktuell.seiten[aktuell.aktiveSeite];
+    const box = seite && auswahlBounds(seite.striche, auswahlIdsRef.current);
+    if (!box) return;
+    // Shift back inwards at the right/bottom edge so the copy never leaves the page.
+    const dx = box.maxX + DUPLIKAT_VERSATZ > SEITE_BREITE ? -DUPLIKAT_VERSATZ : DUPLIKAT_VERSATZ;
+    const dy = box.maxY + DUPLIKAT_VERSATZ > SEITE_HOEHE ? -DUPLIKAT_VERSATZ : DUPLIKAT_VERSATZ;
+    const kopien = dupliziereStriche(seite.striche, auswahlIdsRef.current, dx, dy, neueStrichId);
+    merkeUndo(seite.id, seite.striche);
+    const neu = setzeAktiveSeitenStriche(aktuell, [...seite.striche, ...kopien]);
+    datenRef.current = neu;
+    setDaten(neu);
+    setAuswahlIds(new Set(kopien.map((s) => s.id)));
+    planeSpeichern(neu);
+    planeLiveSnapshot();
+    wurzelRef.current?.focus({ preventScroll: true });
+  }, [merkeUndo, planeLiveSnapshot, planeSpeichern]);
+
+  const leereSeite = useCallback(() => {
+    const aktuell = datenRef.current;
+    const seite = aktuell.seiten[aktuell.aktiveSeite];
+    if (!seite || seite.striche.length === 0) return;
+    merkeUndo(seite.id, seite.striche);
+    const neu = setzeAktiveSeitenStriche(aktuell, []);
+    datenRef.current = neu;
+    setDaten(neu);
+    leereAuswahl();
+    planeSpeichern(neu);
+    planeLiveSnapshot();
+    // The button disables itself; keep focus on the sheet so Ctrl+Z works right away.
+    wurzelRef.current?.focus({ preventScroll: true });
+  }, [leereAuswahl, merkeUndo, planeLiveSnapshot, planeSpeichern]);
+
   const leereLive = useCallback(() => {
     const live = liveRef.current;
     if (!live) return;
@@ -1267,6 +1310,12 @@ export function SchreibLeinwand({
         loescheAuswahl();
         return;
       }
+      if (istDuplizierTaste(e.nativeEvent)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) dupliziereAuswahl();
+        return;
+      }
       if (
         e.key === "Escape" &&
         !e.ctrlKey &&
@@ -1357,6 +1406,19 @@ export function SchreibLeinwand({
             Auswahl
           </button>
         </div>
+        {auswahlIds.size > 0 && (
+          <button
+            type="button"
+            className="sb-knopf"
+            data-testid="sb-auswahl-duplizieren"
+            aria-label={`Auswahl duplizieren (${auswahlIds.size})`}
+            aria-keyshortcuts="Control+D"
+            title="Ausgewählte Striche duplizieren (Strg+D)"
+            onClick={dupliziereAuswahl}
+          >
+            Duplizieren
+          </button>
+        )}
         {auswahlIds.size > 0 && (
           <button
             type="button"
@@ -1588,6 +1650,16 @@ export function SchreibLeinwand({
           onClick={neueSeiteAnfuegen}
         >
           + Neue Seite
+        </button>
+        <button
+          type="button"
+          className="sb-knopf"
+          data-testid="sb-seite-leeren"
+          title="Alle Striche dieser Seite entfernen (Strg+Z holt sie zurück)"
+          disabled={aktiveSeiteObj.striche.length === 0}
+          onClick={leereSeite}
+        >
+          Seite leeren
         </button>
         {liveBlattAktiv && (
           <span className="sb-live-gruppe">

@@ -60,3 +60,18 @@ export function istLoeschTaste(
   if (istTextfeld(e.target ?? null)) return false;
   return e.key === "Delete" || e.key === "Backspace";
 }
+
+/** True when Ctrl/Cmd+D should duplicate selected strokes (never inside text fields). */
+export function istDuplizierTaste(
+  e: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "key"> & {
+    target?: EventTarget | null;
+    isComposing?: boolean;
+    defaultPrevented?: boolean;
+    getModifierState?: (keyArg: "AltGraph") => boolean;
+  },
+): boolean {
+  if (e.defaultPrevented || e.isComposing) return false;
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || istAltGr(e)) return false;
+  if (istTextfeld(e.target ?? null)) return false;
+  return e.key.toLowerCase() === "d";
+}
