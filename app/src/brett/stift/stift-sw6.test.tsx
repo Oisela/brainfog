@@ -424,4 +424,183 @@ describe("SW6 UI: select strokes by marquee, drag to move, Delete/Backspace, Und
     });
     expect(loeschenBtn()).toBeNull();
   });
+
+  it("ignores a second touch pointer during selection drag and allows a pen to take over cleanly", async () => {
+    const s1 = makeStrich("s1", [[100, 100], [160, 140]]);
+    const s2 = makeStrich("s2", [[400, 500], [460, 540]]);
+    seedBlatt("SW6_MULTI", [s1, s2]);
+
+    await act(async () => root.render(<SchreibLeinwand blattId="SW6_MULTI" autosaveMs={0} />));
+    await act(async () => auswahlBtn().click());
+
+    // Select s1 via touch (no pen detected yet).
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { ...toClient(60, 60), pointerId: 1, pointerType: "touch" }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { ...toClient(200, 180), pointerId: 1, pointerType: "touch" }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { ...toClient(200, 180), pointerId: 1, pointerType: "touch" }));
+    });
+    expect(loeschenBtn()?.textContent).toContain("1");
+
+    // Finger 1 starts moving s1; finger 2 taps elsewhere and must NOT hijack or drop the drag.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { ...toClient(130, 120), pointerId: 1, pointerType: "touch" }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { ...toClient(180, 145), pointerId: 1, pointerType: "touch" }));
+      liveCanvas().dispatchEvent(makePointer("pointerdown", { ...toClient(500, 700), pointerId: 2, pointerType: "touch" }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { ...toClient(500, 700), pointerId: 2, pointerType: "touch" }));
+      liveCanvas().dispatchEvent(makePointer("pointermove", { ...toClient(230, 170), pointerId: 1, pointerType: "touch" }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { ...toClient(230, 170), pointerId: 1, pointerType: "touch" }));
+    });
+
+    const nachMove = ladeSchreibblatt("SW6_MULTI").seiten[0].striche;
+    expect(nachMove[0].punkte[0].x).toBeCloseTo(200, 0);
+    expect(nachMove[0].punkte[0].y).toBeCloseTo(150, 0);
+
+    // Finger 1 starts another touch move; pen takes over (touch pointerup will be ignored by palm rejection).
+    const basisCtxs: ReturnType<typeof makeCtx>[] = [];
+    const origGet = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(function (this: HTMLCanvasElement) {
+      if (this.dataset?.layer === "basis") {
+        const c = makeCtx();
+        basisCtxs.push(c);
+        return c as unknown as CanvasRenderingContext2D;
+      }
+      return liveCtx as unknown as CanvasRenderingContext2D;
+    }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    try {
+      await act(async () => {
+        liveCanvas().dispatchEvent(makePointer("pointerdown", { ...toClient(230, 170), pointerId: 10, pointerType: "touch" }));
+        liveCanvas().dispatchEvent(makePointer("pointermove", { ...toClient(280, 200), pointerId: 10, pointerType: "touch" }));
+      });
+      // Commit auswahlZieht = true before pen arrives and takes over.
+      await act(async () => {
+        // Pen selects s2 instead.
+        liveCanvas().dispatchEvent(makePointer("pointerdown", { ...toClient(360, 460), pointerId: 20, pointerType: "pen" }));
+        liveCanvas().dispatchEvent(makePointer("pointermove", { ...toClient(500, 580), pointerId: 20, pointerType: "pen" }));
+        liveCanvas().dispatchEvent(makePointer("pointerup", { ...toClient(500, 580), pointerId: 20, pointerType: "pen" }));
+        // Orphaned touch pointerup is ignored by palm rejection.
+        liveCanvas().dispatchEvent(makePointer("pointerup", { ...toClient(280, 200), pointerId: 10, pointerType: "touch" }));
+      });
+      // Both strokes (s1 and s2) must remain visible on the base canvas after pen takeover.
+      const letzterBasis = basisCtxs.at(-1)!;
+      expect(letzterBasis.stroke.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(loeschenBtn()?.textContent).toContain("1");
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGet;
+    }
+  });
+
+  it("clears overlay ghosts on pointercancel (move and initial marquee) and on tool switch mid-marquee", async () => {
+    seedBlatt("SW6_CANCEL", [makeStrich("s1", [[100, 100], [160, 140]])]);
+    await act(async () => root.render(<SchreibLeinwand blattId="SW6_CANCEL" autosaveMs={0} />));
+    await act(async () => auswahlBtn().click());
+
+    // Scenario b1: first marquee (empty selection) cancelled by pointercancel.
+    liveCtx.clearRect.mockClear();
+    liveCtx.strokeRect.mockClear();
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", toClient(500, 500)));
+      liveCanvas().dispatchEvent(makePointer("pointermove", toClient(620, 620)));
+      liveCtx.clearRect.mockClear();
+      liveCtx.strokeRect.mockClear();
+      liveCanvas().dispatchEvent(makePointer("pointercancel", toClient(620, 620)));
+    });
+    expect(liveCtx.clearRect).toHaveBeenCalled();
+    expect(liveCtx.strokeRect).not.toHaveBeenCalled();
+
+    // Scenario b2: first marquee (empty selection) interrupted by switching to Stift via S.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", toClient(500, 500)));
+      liveCanvas().dispatchEvent(makePointer("pointermove", toClient(620, 620)));
+      liveCtx.clearRect.mockClear();
+      liveCtx.strokeRect.mockClear();
+      wurzel().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "s" }));
+    });
+    expect(liveCtx.clearRect).toHaveBeenCalled();
+    expect(liveCtx.strokeRect).not.toHaveBeenCalled();
+
+    // Scenario a: select s1, start moving, then pointercancel -> no translated preview left, s1 unchanged.
+    await act(async () => auswahlBtn().click());
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", toClient(80, 80)));
+      liveCanvas().dispatchEvent(makePointer("pointermove", toClient(200, 180)));
+      liveCanvas().dispatchEvent(makePointer("pointerup", toClient(200, 180)));
+    });
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", toClient(130, 120)));
+      liveCanvas().dispatchEvent(makePointer("pointermove", toClient(210, 180)));
+      liveCtx.clearRect.mockClear();
+      liveCtx.translate.mockClear();
+      liveCtx.strokeRect.mockClear();
+      liveCanvas().dispatchEvent(makePointer("pointercancel", toClient(210, 180)));
+    });
+    expect(liveCtx.clearRect).toHaveBeenCalled();
+    expect(liveCtx.translate).not.toHaveBeenCalled();
+    expect(liveCtx.strokeRect).toHaveBeenCalled();
+    expect(ladeSchreibblatt("SW6_CANCEL").seiten[0].striche[0].punkte[0].x).toBeCloseTo(100, 0);
+  });
+
+  it("returns focus to the writing sheet after clicking Löschen so Ctrl+Z restores the strokes", async () => {
+    seedBlatt("SW6_FOCUS", [makeStrich("s1", [[100, 100], [160, 140]])]);
+    await act(async () => root.render(<SchreibLeinwand blattId="SW6_FOCUS" autosaveMs={0} />));
+    await act(async () => auswahlBtn().click());
+
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", toClient(80, 80)));
+      liveCanvas().dispatchEvent(makePointer("pointermove", toClient(200, 180)));
+      liveCanvas().dispatchEvent(makePointer("pointerup", toClient(200, 180)));
+    });
+
+    const btn = loeschenBtn()!;
+    expect(btn).not.toBeNull();
+    await act(async () => {
+      btn.focus();
+      btn.click();
+    });
+    expect(ladeSchreibblatt("SW6_FOCUS").seiten[0].striche).toHaveLength(0);
+    expect(document.activeElement).toBe(wurzel());
+
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "z", ctrlKey: true }),
+      );
+    });
+    expect(ladeSchreibblatt("SW6_FOCUS").seiten[0].striche).toHaveLength(1);
+  });
+
+  it("ignores undo and redo while dragging a selection so no history step is lost", async () => {
+    seedBlatt("SW6_UNDO_DRAG", [makeStrich("s1", [[100, 100], [160, 140]])]);
+    await act(async () => root.render(<SchreibLeinwand blattId="SW6_UNDO_DRAG" autosaveMs={0} />));
+    await act(async () => auswahlBtn().click());
+
+    // Select s1 and move it from x=100 to x=150.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", toClient(80, 80)));
+      liveCanvas().dispatchEvent(makePointer("pointermove", toClient(200, 180)));
+      liveCanvas().dispatchEvent(makePointer("pointerup", toClient(200, 180)));
+    });
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", toClient(130, 120)));
+      liveCanvas().dispatchEvent(makePointer("pointermove", toClient(180, 120)));
+      liveCanvas().dispatchEvent(makePointer("pointerup", toClient(180, 120)));
+    });
+    expect(ladeSchreibblatt("SW6_UNDO_DRAG").seiten[0].striche[0].punkte[0].x).toBeCloseTo(150, 0);
+
+    // Drag again toward x=200 and press Ctrl+Z mid-drag -> must be ignored.
+    await act(async () => {
+      liveCanvas().dispatchEvent(makePointer("pointerdown", toClient(180, 120)));
+      liveCanvas().dispatchEvent(makePointer("pointermove", toClient(230, 120)));
+      wurzel().dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "z", ctrlKey: true }),
+      );
+      undoBtn().click();
+      liveCanvas().dispatchEvent(makePointer("pointerup", toClient(230, 120)));
+    });
+    expect(ladeSchreibblatt("SW6_UNDO_DRAG").seiten[0].striche[0].punkte[0].x).toBeCloseTo(200, 0);
+
+    // Both prior positions (150 and 100) remain reachable via Undo.
+    await act(async () => undoBtn().click());
+    expect(ladeSchreibblatt("SW6_UNDO_DRAG").seiten[0].striche[0].punkte[0].x).toBeCloseTo(150, 0);
+    await act(async () => undoBtn().click());
+    expect(ladeSchreibblatt("SW6_UNDO_DRAG").seiten[0].striche[0].punkte[0].x).toBeCloseTo(100, 0);
+  });
 });

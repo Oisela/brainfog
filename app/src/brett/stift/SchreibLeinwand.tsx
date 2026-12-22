@@ -318,12 +318,14 @@ export function SchreibLeinwand({
     | {
         art: "rahmen";
         zeiger: number;
+        zeigerArt: string;
         start: [number, number];
         aktuell: [number, number];
       }
     | {
         art: "bewegen";
         zeiger: number;
+        zeigerArt: string;
         start: [number, number];
         vorher: SchreibStrich[];
         ids: ReadonlySet<string>;
@@ -515,6 +517,68 @@ export function SchreibLeinwand({
     onBasisRedrawRef.current?.();
   }, [aktiveSeiteObj.striche, auswahlIds, auswahlZieht, daten.raster, daten.aktiveSeite, groesse.b, groesse.h, zoom, themaTakt]);
 
+  const zeichneAuswahlOverlay = useCallback(
+    (
+      striche: readonly SchreibStrich[] = datenRef.current.seiten[datenRef.current.aktiveSeite]?.striche ?? [],
+      ids: ReadonlySet<string> = auswahlIdsRef.current,
+      meldeRedraw = false,
+    ) => {
+      const live = liveRef.current;
+      if (!live) return;
+      const { b, h } = groesseRef.current;
+      const z = zoomRef.current;
+      const az = auswahlZugRef.current;
+      const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
+      if (az) {
+        if (az.art === "rahmen") {
+          zeichneAuswahlEbene(
+            live,
+            { rahmen: normalisiereBox(az.start, az.aktuell), akzentFarbe },
+            b,
+            h,
+            undefined,
+            z,
+          );
+        } else {
+          const farbPalette = leseFarbPalette(wurzelRef.current);
+          zeichneAuswahlEbene(
+            live,
+            {
+              auswahlBox: az.box,
+              vorschauStriche: az.verschoben ? az.vorschau : undefined,
+              dx: az.dx,
+              dy: az.dy,
+              tinteFarbe: farbPalette.ink,
+              farbPalette,
+              akzentFarbe,
+            },
+            b,
+            h,
+            undefined,
+            z,
+          );
+        }
+        if (meldeRedraw) onLiveRedrawRef.current?.();
+        return;
+      }
+      const box = auswahlBounds(striche, ids);
+      if (box) {
+        zeichneAuswahlEbene(live, { auswahlBox: box, akzentFarbe }, b, h, undefined, z);
+      } else {
+        leereLiveEbene(live, b, h, undefined, z);
+      }
+      if (meldeRedraw) onLiveRedrawRef.current?.();
+    },
+    [],
+  );
+
+  const leereAuswahl = useCallback(() => {
+    auswahlZugRef.current = null;
+    setAuswahlZieht(false);
+    setAuswahlIds((alt) => (alt.size === 0 ? alt : new Set()));
+    if (!aktivStrichRef.current) zeichneAuswahlOverlay(undefined, new Set());
+  }, [zeichneAuswahlOverlay]);
+
   // Keep Layer 2 backing store aligned on resize/zoom and selection changes.
   useLayoutEffect(() => {
     const live = liveRef.current;
@@ -525,57 +589,14 @@ export function SchreibLeinwand({
       zeichneLiveEbene(live, aktiv, groesse.b, groesse.h, undefined, zoom, farbPalette.ink, farbPalette);
       return;
     }
-    const az = auswahlZugRef.current;
-    if (az) {
-      const farbPalette = leseFarbPalette(wurzelRef.current);
-      const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
-      if (az.art === "rahmen") {
-        zeichneAuswahlEbene(
-          live,
-          { rahmen: normalisiereBox(az.start, az.aktuell), akzentFarbe },
-          groesse.b,
-          groesse.h,
-          undefined,
-          zoom,
-        );
-      } else {
-        zeichneAuswahlEbene(
-          live,
-          {
-            auswahlBox: az.box,
-            vorschauStriche: az.verschoben ? az.vorschau : undefined,
-            dx: az.dx,
-            dy: az.dy,
-            tinteFarbe: farbPalette.ink,
-            farbPalette,
-            akzentFarbe,
-          },
-          groesse.b,
-          groesse.h,
-          undefined,
-          zoom,
-        );
-      }
-      return;
-    }
-    const box = auswahlBounds(aktiveSeiteObj.striche, auswahlIds);
-    if (box) {
-      const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
-      zeichneAuswahlEbene(live, { auswahlBox: box, akzentFarbe }, groesse.b, groesse.h, undefined, zoom);
-    } else {
-      leereLiveEbene(live, groesse.b, groesse.h, undefined, zoom);
-    }
-  }, [aktiveSeiteObj.striche, auswahlIds, groesse.b, groesse.h, zoom, themaTakt]);
+    zeichneAuswahlOverlay(aktiveSeiteObj.striche, auswahlIds);
+  }, [aktiveSeiteObj.striche, auswahlIds, groesse.b, groesse.h, zoom, themaTakt, zeichneAuswahlOverlay]);
 
   // Clear selection whenever the learner leaves the Auswahl tool (including temporary stylus eraser).
   useEffect(() => {
     if (effektivesWerkzeug === "auswahl") return;
-    if (auswahlZugRef.current) {
-      auswahlZugRef.current = null;
-      setAuswahlZieht(false);
-    }
-    setAuswahlIds((alt) => (alt.size === 0 ? alt : new Set()));
-  }, [effektivesWerkzeug]);
+    if (auswahlZugRef.current || auswahlIdsRef.current.size > 0) leereAuswahl();
+  }, [effektivesWerkzeug, leereAuswahl]);
 
   const inSeite = useCallback((clientX: number, clientY: number): [number, number] => {
     const box = flaecheRef.current?.getBoundingClientRect();
@@ -606,13 +627,8 @@ export function SchreibLeinwand({
     if (neu.size !== alt.size) setAuswahlIds(neu);
   }, []);
 
-  const leereAuswahl = useCallback(() => {
-    auswahlZugRef.current = null;
-    setAuswahlZieht(false);
-    setAuswahlIds((alt) => (alt.size === 0 ? alt : new Set()));
-  }, []);
-
   const rueckgaengig = useCallback(() => {
+    if (auswahlZugRef.current) return;
     const aktuell = datenRef.current;
     const seite = aktuell.seiten[aktuell.aktiveSeite];
     if (!seite) return;
@@ -632,6 +648,7 @@ export function SchreibLeinwand({
   }, [bereinigeAuswahlFuerStriche, planeLiveSnapshot, planeSpeichern, syncVerlauf]);
 
   const wiederherstellen = useCallback(() => {
+    if (auswahlZugRef.current) return;
     const aktuell = datenRef.current;
     const seite = aktuell.seiten[aktuell.aktiveSeite];
     if (!seite) return;
@@ -659,6 +676,7 @@ export function SchreibLeinwand({
     const neu = entferneStriche(aktuell, ids);
     if (neu === aktuell) {
       leereAuswahl();
+      wurzelRef.current?.focus({ preventScroll: true });
       return;
     }
     merkeUndo(seite.id, seite.striche);
@@ -667,6 +685,7 @@ export function SchreibLeinwand({
     leereAuswahl();
     planeSpeichern(neu);
     planeLiveSnapshot();
+    wurzelRef.current?.focus({ preventScroll: true });
   }, [leereAuswahl, merkeUndo, planeLiveSnapshot, planeSpeichern]);
 
   const leereLive = useCallback(() => {
@@ -779,6 +798,14 @@ export function SchreibLeinwand({
     }
 
     if (wz.werkzeug === "auswahl") {
+      const laufend = auswahlZugRef.current;
+      if (laufend) {
+        // A pen may take over an orphaned touch drag because palm rejection ignores its touch pointerup.
+        if (e.pointerType !== "pen" || laufend.zeigerArt !== "touch") return;
+        auswahlZugRef.current = null;
+        setAuswahlZieht(false);
+        zeichneAuswahlOverlay();
+      }
       const p = inSeite(e.clientX, e.clientY);
       const ids = auswahlIdsRef.current;
       const box = auswahlBounds(seite.striche, ids);
@@ -787,6 +814,7 @@ export function SchreibLeinwand({
         auswahlZugRef.current = {
           art: "bewegen",
           zeiger: e.pointerId,
+          zeigerArt: e.pointerType,
           start: p,
           vorher: seite.striche,
           ids,
@@ -800,22 +828,11 @@ export function SchreibLeinwand({
         auswahlZugRef.current = {
           art: "rahmen",
           zeiger: e.pointerId,
+          zeigerArt: e.pointerType,
           start: p,
           aktuell: p,
         };
-        if (liveRef.current) {
-          const { b, h } = groesseRef.current;
-          const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
-          zeichneAuswahlEbene(
-            liveRef.current,
-            { rahmen: normalisiereBox(p, p), akzentFarbe },
-            b,
-            h,
-            undefined,
-            zoomRef.current,
-          );
-          onLiveRedrawRef.current?.();
-        }
+        zeichneAuswahlOverlay(seite.striche, ids, true);
       }
       return;
     }
@@ -891,22 +908,9 @@ export function SchreibLeinwand({
         return;
       }
       const p = inSeite(e.clientX, e.clientY);
-      const live = liveRef.current;
-      const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
       if (az.art === "rahmen") {
         az.aktuell = p;
-        if (live) {
-          const { b, h } = groesseRef.current;
-          zeichneAuswahlEbene(
-            live,
-            { rahmen: normalisiereBox(az.start, p), akzentFarbe },
-            b,
-            h,
-            undefined,
-            zoomRef.current,
-          );
-          onLiveRedrawRef.current?.();
-        }
+        zeichneAuswahlOverlay(undefined, undefined, true);
       } else {
         const dx = Math.round((p[0] - az.start[0]) * 10) / 10;
         const dy = Math.round((p[1] - az.start[1]) * 10) / 10;
@@ -917,27 +921,7 @@ export function SchreibLeinwand({
           az.verschoben = true;
           setAuswahlZieht(true);
         }
-        if (live) {
-          const { b, h } = groesseRef.current;
-          const farbPalette = leseFarbPalette(wurzelRef.current);
-          zeichneAuswahlEbene(
-            live,
-            {
-              auswahlBox: az.box,
-              vorschauStriche: az.verschoben ? az.vorschau : undefined,
-              dx,
-              dy,
-              tinteFarbe: farbPalette.ink,
-              farbPalette,
-              akzentFarbe,
-            },
-            b,
-            h,
-            undefined,
-            zoomRef.current,
-          );
-          onLiveRedrawRef.current?.();
-        }
+        zeichneAuswahlOverlay(undefined, undefined, true);
       }
       return;
     }
@@ -1045,6 +1029,7 @@ export function SchreibLeinwand({
             planeLiveSnapshot();
           }
         }
+        zeichneAuswahlOverlay();
         return;
       }
       if (e.type === "pointercancel") {
@@ -1072,16 +1057,7 @@ export function SchreibLeinwand({
         treffer = stricheInBox(seite.striche, box);
       }
       setAuswahlIds(treffer);
-      const neuBox = auswahlBounds(seite.striche, treffer);
-      if (liveRef.current) {
-        const { b, h } = groesseRef.current;
-        if (neuBox) {
-          const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
-          zeichneAuswahlEbene(liveRef.current, { auswahlBox: neuBox, akzentFarbe }, b, h, undefined, zoomRef.current);
-        } else {
-          leereLiveEbene(liveRef.current, b, h, undefined, zoomRef.current);
-        }
-      }
+      zeichneAuswahlOverlay(seite.striche, treffer);
       return;
     }
 
