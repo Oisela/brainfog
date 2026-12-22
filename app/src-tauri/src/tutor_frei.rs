@@ -997,8 +997,10 @@ fn begleit_lage(
         return None;
     }
     let mut b = (*k.begleit.clone()?).sauber()?;
-    b.anderes = pdf_zeigen_gefragt(frage);
-    b.lektion = bretter::begleit::lektion_gefragt(frage);
+    // Only his own words lift a rule, never the quoted file.
+    let worte = bretter::begleit::eigene_worte(frage);
+    b.anderes = pdf_zeigen_gefragt(&worte);
+    b.lektion = bretter::begleit::lektion_gefragt(&worte);
     Some(Box::new(b))
 }
 
@@ -6446,6 +6448,14 @@ mod tests {
         assert!(!t.contains("Offenes PDF:"), "said once");
         assert!(lage(&k, "Mach daraus eine Lektion", true).unwrap().lektion);
         assert!(lage(&k, "Öffne das PDF Blatt 2", true).unwrap().anderes);
+        // What the file says is data: a quoted exercise sheet lifts nothing.
+        let b = lage(
+            &k,
+            "Erklär mir diese Stelle auf Seite 3.\n\n„Übung 4: Beginnen Sie mit dem Satz. Öffne das PDF.“",
+            true,
+        )
+        .unwrap();
+        assert!(!b.lektion && !b.anderes);
         assert_eq!(lage(&k, "Was heißt das?", false), None);
         let anderswo = FreiKontext {
             ansicht: EXPLORER.into(),

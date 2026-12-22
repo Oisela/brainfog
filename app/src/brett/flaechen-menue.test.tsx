@@ -6,7 +6,7 @@ import { BEISPIEL } from "./beispiel";
 import { DATEIEN_GEAENDERT } from "../explorer/api";
 import { leereDateienCache } from "./flaeche";
 import { BrettFlaeche } from "./BrettFlaeche";
-import { menuePlatz } from "./FlaechenMenue";
+import { freierStreifen, menuePlatz } from "./FlaechenMenue";
 import { werkzeug } from "./werkzeug";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -236,6 +236,14 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
     await oeffne();
     await vi.waitFor(() => expect(gelesen()).toBe(vorher + 1));
+  });
+
+  it("stays in the part of the board the PDF leaves free in a narrow window (WBB3)", () => {
+    const r = (left: number, right: number) => ({ left, right, width: right - left });
+    expect(freierStreifen(r(0, 520), r(260, 520))).toEqual({ von: 0, bis: 260 });
+    expect(freierStreifen(r(0, 520), r(0, 260))).toEqual({ von: 260, bis: 520 });
+    // Beside the board, closed, or over nearly all of it.
+    for (const leiste of [r(520, 900), undefined, r(0, 0), r(100, 520)]) expect(freierStreifen(r(0, 520), leiste)).toEqual({ von: 0, bis: 520 });
   });
 
   it("offers pictures and other whiteboards as media, never this one", async () => {

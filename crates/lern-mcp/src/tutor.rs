@@ -410,15 +410,31 @@ impl TutorKasten {
         let Some(b) = &self.runde.begleit else {
             return Ok((e, 0));
         };
-        if !matches!(a.name.as_str(), "brett_lege" | "brett_block") {
-            b.pruefe(&a.name, &e, 0)
-                .map_err(|f| format!("Fehler: {f}"))?;
-            return Ok((e, 0));
+        let nein = |f: String| format!("Fehler: {f}");
+        b.pruefe(&a.name, &e, self.runde.kacheln).map_err(nein)?;
+        if a.name == "kachel_hole" {
+            // Its size stands on the old tile only; one that is not there the tool refuses itself.
+            let alt = e["von_brett"]
+                .as_str()
+                .and_then(|id| lern_core::bretter::lesen(self.w.vault(), id).ok())
+                .and_then(|st| {
+                    st.elemente
+                        .into_iter()
+                        .find(|l| l.element.get("id") == Some(&e["kachel"]))
+                });
+            if let Some(alt) = alt {
+                b.pruefe("brett_lege", &json!({"elemente": [alt.element]}), 0)
+                    .map_err(nein)?;
+            }
         }
-        b.pruefe(&a.name, &e, self.runde.kacheln)
-            .map_err(|f| format!("Fehler: {f}"))?;
+        // The left side would lie over the board; the file is open in its place already.
+        if a.name == "zeige_pdf" && !b.anderes {
+            if let Some(o) = e.as_object_mut() {
+                o.remove("spalte");
+            }
+        }
         b.ergaenze_anker(&mut e);
-        let neu = begleit::neue_kacheln(&e).len();
+        let neu = begleit::neue_kacheln(&a.name, &e).len();
         Ok((e, neu))
     }
 

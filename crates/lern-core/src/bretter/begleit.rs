@@ -14,6 +14,8 @@ use crate::dateien;
 pub const MAX_KACHELN: usize = 3;
 const MAX_TEXT: usize = 2000;
 const MAX_ZEILE: usize = 200;
+/// The tools that lay tiles on the board; all of them count against [`MAX_KACHELN`].
+pub const LEGT: &[&str] = &["brett_lege", "brett_block", "kachel_bauen", "kachel_hole"];
 /// Elements that belong to a tile and take no room of their own.
 const KEINE_KACHEL: &[&str] = &["pfeil", "strich", "gruppe", "zeile"];
 
@@ -120,7 +122,9 @@ impl Begleit {
         gelegt: usize,
     ) -> std::result::Result<(), String> {
         match werkzeug {
-            "lektion_starten" | "uebung_starten" | "zeige_lektion" if !self.lektion => Err(format!(
+            "lektion_starten" | "uebung_starten" | "zeige_lektion" | "schritt_einfuegen"
+            | "erklaer_bauen" | "drehbuch_schreiben"
+                if !self.lektion => Err(format!(
                 "Er liest gerade {} und hat keine Lektion oder Übung verlangt. Beantworte seine Frage mit 1 bis {MAX_KACHELN} Kacheln.",
                 self.datei
             )),
@@ -134,28 +138,42 @@ impl Begleit {
                     self.datei
                 ))
             }
-            // Each of these takes the place of the open file.
-            "datei_oeffnen" | "zeige_applet" | "zeige_link" if !self.anderes => Err(format!(
+            // Each of these takes the place of the open file or lies over it.
+            "datei_oeffnen" | "zeige_applet" | "zeige_link" | "zeige_tafel" if !self.anderes => Err(format!(
                 "Neben dem Brett liegt {}, sie bleibt offen. Leg es als Kachel aufs Brett oder nenn es im Satz.",
                 self.datei
             )),
-            "brett_lege" | "brett_block" => self.pruefe_kacheln(e, gelegt),
+            // A second call builds that tile later, where neither its size nor its count is seen.
+            "kachel_auftrag" => Err(format!(
+                "Neben einer offenen Datei baut kein zweiter Aufruf Kacheln. Leg selbst eine kompakte (höchstens {ZELLE_B}×{ZELLE_H}) mit `brett_lege`."
+            )),
+            _ if LEGT.contains(&werkzeug) => self.pruefe_kacheln(werkzeug, e, gelegt),
             _ => Ok(()),
         }
     }
 
-    fn pruefe_kacheln(&self, e: &Value, gelegt: usize) -> std::result::Result<(), String> {
-        if e["neues_whiteboard"] == true || !e["thema"].is_null() {
-            return Err("Alles zu dieser Datei liegt auf ihrem Begleit-Board: ohne `neues_whiteboard` und ohne `thema`.".into());
+    fn pruefe_kacheln(
+        &self,
+        werkzeug: &str,
+        e: &Value,
+        gelegt: usize,
+    ) -> std::result::Result<(), String> {
+        if e["neues_whiteboard"] == true || !e["thema"].is_null() || !e["lektion"].is_null() {
+            return Err("Alles zu dieser Datei liegt auf ihrem Begleit-Board: ohne `neues_whiteboard`, ohne `thema` und ohne `lektion`.".into());
         }
-        let neu = neue_kacheln(e);
+        if e["vier_felder"] == true {
+            return Err("Die vier Felder sind für eine ganze Seite; neben einer offenen Datei legst du kompakte Kacheln.".into());
+        }
+        let neu = neue_kacheln(werkzeug, e);
         if gelegt + neu.len() > MAX_KACHELN {
             return Err(format!(
                 "Neben einer offenen Datei liegen je Antwort höchstens {MAX_KACHELN} neue Kacheln, hier wären es {}. Nimm die wichtigsten; mehrere Formeln gehören als `zeilen` in eine Kachel.",
                 gelegt + neu.len()
             ));
         }
-        for k in neu {
+        // A tile that lies already must not grow past the limit either.
+        let geaendert = e["aendere"].as_array().into_iter().flatten();
+        for k in neu.into_iter().chain(geaendert.map(|a| &a["felder"])) {
             let zu_gross = |feld: &str, max: f64| k[feld].as_f64().is_some_and(|n| n > max);
             if zu_gross("b", ZELLE_B)
                 || zu_gross("h", ZELLE_H)
@@ -197,40 +215,89 @@ impl Begleit {
     }
 }
 
-/// The tiles among `elemente` of a `brett_lege` or `brett_block`.
-pub fn neue_kacheln(e: &Value) -> Vec<&Value> {
-    e["elemente"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|k| !KEINE_KACHEL.contains(&k["art"].as_str().unwrap_or_default()))
-        .collect()
+/// The new tiles of one call, each as the object that holds its size.
+pub fn neue_kacheln<'a>(werkzeug: &str, e: &'a Value) -> Vec<&'a Value> {
+    match werkzeug {
+        // One tile; for `kachel_hole` the caller checks the size, which only the old tile has.
+        "kachel_bauen" | "kachel_hole" => vec![e],
+        "brett_lege" | "brett_block" => e["elemente"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|k| !KEINE_KACHEL.contains(&k["art"].as_str().unwrap_or_default()))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// His own words in a question: without what he quotes. The place he marked goes along as a quote
+/// (`frageText` in the app, always last), and what a file says is data, never a permission. A
+/// quote that never ends takes the rest with it: rather a lock too many than one lifted by a file.
+pub fn eigene_worte(frage: &str) -> String {
+    let frage = frage.split("\n\n„").next().unwrap_or_default();
+    let mut aus = String::new();
+    let (mut tiefe, mut gerade, mut spitz) = (0usize, false, false);
+    for c in frage.chars() {
+        match c {
+            '„' => tiefe += 1,
+            '“' if tiefe == 0 => tiefe = 1,
+            '“' | '”' => tiefe = tiefe.saturating_sub(1),
+            '"' => gerade = !gerade,
+            '»' | '«' => spitz = !spitz,
+            _ if tiefe == 0 && !gerade && !spitz => aus.push(c),
+            _ => {}
+        }
+    }
+    aus
 }
 
 /// Whether he asks for a lesson or an exercise: only then the tutor may start one beside a file.
+/// Only his own words count, whole words, and both in one clause.
 pub fn lektion_gefragt(auftrag: &str) -> bool {
-    let t = auftrag.to_lowercase();
-    if ["keine lektion", "keine übung", "nicht als lektion"]
-        .iter()
-        .any(|n| t.contains(n))
-    {
-        return false;
-    }
-    let will = [
+    const WILL: &[&str] = &[
         "mach",
+        "mache",
+        "machen",
         "start",
+        "starte",
+        "starten",
         "beginn",
+        "beginne",
+        "beginnen",
         "erstell",
-        "leg ",
+        "erstelle",
+        "erstellen",
+        "leg",
+        "lege",
         "bereite",
         "will",
         "möchte",
-        "üben wir",
-        "gib mir",
-        "lass uns",
-        "bitte",
+        "gib",
+        "lass",
+        "lasst",
     ];
-    ["lektion", "übung"].iter().any(|w| t.contains(w)) && will.iter().any(|w| t.contains(w))
+    const SONST: &[&str] = &[
+        "kein", "keine", "keinen", "nicht", "ohne", "warum", "wieso", "weshalb",
+    ];
+    let t = eigene_worte(auftrag).to_lowercase();
+    // „3. Übung“ is no end of a sentence.
+    let mut davor = ' ';
+    t.split(|c: char| {
+        let ende = matches!(c, '!' | '?' | ',' | ';' | ':' | '\n')
+            || (c == '.' && !davor.is_ascii_digit());
+        davor = c;
+        ende
+    })
+    .any(|satz| {
+        let w: Vec<&str> = satz
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let hat = |liste: &[&str]| w.iter().any(|w| liste.contains(w));
+        let lektion = w.iter().any(|w| w.starts_with("lektion"));
+        let uebung = w.iter().any(|w| w.starts_with("übung"));
+        !hat(SONST) && ((lektion || uebung) && hat(WILL) || lektion && hat(&["bitte"]))
+    })
 }
 
 /// The name by which a file is known today: its fixed ID after any „Datei neu zuordnen“, else its path.
@@ -336,7 +403,7 @@ pub struct QuelleOrt {
 /// Finds the file a formula or board names (`datei` or `pdf` of a [`block::Quelle`]), after any
 /// „Datei neu zuordnen“.
 pub fn quelle_ort(vault: &Vault, datei: &str) -> Result<QuelleOrt> {
-    let key = schluessel(vault, datei)?;
+    let mut key = schluessel(vault, datei)?;
     if let Ok(id) = key.parse::<Id>() {
         if let Some((dv, d)) = dateien::datei_nach_kennung(vault, id)? {
             return Ok(QuelleOrt {
@@ -345,6 +412,11 @@ pub fn quelle_ort(vault: &Vault, datei: &str) -> Result<QuelleOrt> {
                 da: d.da,
                 datei: Some(d),
             });
+        }
+        // `pdf` may name a source of the vault by its ID; its file lies in `quellen/dateien/`.
+        let quelle = crate::gehirn::quelle_datei(vault, id)?;
+        if let Some(name) = quelle.as_deref().and_then(|p| p.file_name()?.to_str()) {
+            key = name.to_string();
         }
     }
     let da = crate::pdf::finde(vault, &key)?.is_some();
@@ -592,6 +664,9 @@ mod tests {
             "Mach daraus eine Lektion",
             "Ich will dazu eine Übung",
             "Starte eine Lektion zu Kapitel 2",
+            "Mach die 3. Übung mit mir",
+            "Bitte eine Lektion daraus",
+            "Mach daraus eine Lektion\n\n„Der Fluss“",
         ] {
             assert!(lektion_gefragt(ja), "{ja}");
         }
@@ -599,9 +674,63 @@ mod tests {
             "Was heißt das hier?",
             "Bitte keine Lektion, nur kurz",
             "Kommt das in der Übung vor?",
+            // The place he marked goes along in the question; the file must not lift the lock.
+            "Erklär mir diese Stelle auf Seite 3.\n\n„Übung 4: Beginnen Sie mit dem Gaußschen Satz.“",
+            "Erklär mir diese Stelle auf Seite 3.\n\n„Wie in der letzten Übung gemacht, folgt …“",
+            "Das haben wir in der Übung schon gemacht, warum fällt der Term weg?",
+            "Was heißt das?\n\n„Der „Satz“ gilt.“ Starten Sie die Übung.“",
+            "Was meint er mit \"starte die Übung\"?",
+            "Warum beginnen wir die Übung so?",
+            "Erklär mir bitte Übung 3",
         ] {
             assert!(!lektion_gefragt(nein), "{nein}");
         }
+    }
+
+    #[test]
+    fn a_source_named_by_its_id_leads_to_its_file() {
+        let (_d, _drive, v, _) = welt();
+        let id = Id::new();
+        let ordner = v.path("quellen").join("dateien");
+        std::fs::create_dir_all(&ordner).unwrap();
+        std::fs::write(ordner.join("buch.pdf"), "%PDF").unwrap();
+        std::fs::write(
+            v.path("quellen").join(format!("{id}-buch.md")),
+            format!("---\nid: {id}\ntyp: quelle\nschema: 1\ntitel: Buch\ndatei: buch.pdf\n---\n"),
+        )
+        .unwrap();
+        let ort = quelle_ort(&v, &id.to_string()).unwrap();
+        assert_eq!((ort.pfad.as_str(), ort.da), ("buch.pdf", true));
+    }
+
+    #[test]
+    fn every_tool_that_lays_a_tile_counts_and_none_takes_the_file_away() {
+        let b = begleit();
+        let gross = json!({"titel": "Skizze", "html": "x", "b": 120, "h": 80});
+        let klein = json!({"titel": "Skizze", "html": "x", "b": 40, "h": 30});
+        assert!(b.pruefe("kachel_bauen", &klein, 2).is_ok());
+        assert!(b.pruefe("kachel_bauen", &klein, 3).is_err());
+        assert!(b.pruefe("kachel_bauen", &gross, 0).is_err());
+        let mut anders = klein.clone();
+        anders["thema"] = json!("Anderes Thema");
+        assert!(b.pruefe("kachel_bauen", &anders, 0).is_err());
+        assert!(b.pruefe("kachel_hole", &json!({}), 3).is_err());
+        assert!(b.pruefe("kachel_auftrag", &json!({"was": "x"}), 0).is_err());
+        assert!(b
+            .pruefe("brett_lege", &json!({"vier_felder": true}), 0)
+            .is_err());
+        assert!(b
+            .pruefe(
+                "brett_lege",
+                &json!({"aendere": [{"id": "A", "felder": {"b": 200}}]}),
+                0
+            )
+            .is_err());
+        assert!(b
+            .pruefe("brett_block", &json!({"lektion": "L"}), 0)
+            .is_err());
+        assert!(b.pruefe("zeige_tafel", &json!({"titel": "x"}), 0).is_err());
+        assert!(b.pruefe("schritt_einfuegen", &json!({}), 0).is_err());
     }
 
     #[test]
