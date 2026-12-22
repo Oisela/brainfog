@@ -34,6 +34,10 @@ pub const W: [f64; 21] = [
 
 const S_MIN: f64 = 0.001;
 const S_MAX: f64 = 36_500.0;
+const D_MIN: f64 = 1.0;
+const D_MAX: f64 = 10.0;
+const D_STANDARD: f64 = 5.0;
+const MAX_INTERVALL_TAGE: i64 = 36_500;
 
 pub const AGAIN: u8 = 1;
 pub const HARD: u8 = 2;
@@ -49,6 +53,53 @@ pub struct Gedaechtnis {
     pub schwierigkeit: f64,
 }
 
+fn bereinige_stabilitaet(s: f64) -> f64 {
+    if s.is_finite() {
+        s.clamp(S_MIN, S_MAX)
+    } else if s.is_infinite() && s.is_sign_positive() {
+        S_MAX
+    } else {
+        S_MIN
+    }
+}
+
+fn bereinige_schwierigkeit(d: f64) -> f64 {
+    if d.is_finite() {
+        d.clamp(D_MIN, D_MAX)
+    } else if d.is_infinite() && d.is_sign_positive() {
+        D_MAX
+    } else if d.is_infinite() && d.is_sign_negative() {
+        D_MIN
+    } else {
+        D_STANDARD
+    }
+}
+
+fn bereinige_gedaechtnis(g: Gedaechtnis) -> Gedaechtnis {
+    Gedaechtnis {
+        stabilitaet: bereinige_stabilitaet(g.stabilitaet),
+        schwierigkeit: bereinige_schwierigkeit(g.schwierigkeit),
+    }
+}
+
+fn bereinige_tage(tage: f64) -> f64 {
+    if tage.is_finite() {
+        tage.max(0.0)
+    } else if tage.is_infinite() && tage.is_sign_positive() {
+        f64::INFINITY
+    } else {
+        0.0
+    }
+}
+
+fn w20_sicher(w: &[f64; 21]) -> f64 {
+    if w[20].is_finite() && w[20] > 0.0 {
+        w[20]
+    } else {
+        W[20]
+    }
+}
+
 fn init_schwierigkeit_mit_w(note: u8, w: &[f64; 21]) -> f64 {
     let note = note.clamp(AGAIN, EASY);
     w[4] - (f64::from(note - 1) * w[5]).exp() + 1.0
@@ -59,8 +110,8 @@ fn init_schwierigkeit_mit_w(note: u8, w: &[f64; 21]) -> f64 {
 pub fn erste_mit_w(note: u8, w: &[f64; 21]) -> Gedaechtnis {
     let note = note.clamp(AGAIN, EASY);
     Gedaechtnis {
-        stabilitaet: w[usize::from(note - 1)].clamp(S_MIN, S_MAX),
-        schwierigkeit: init_schwierigkeit_mit_w(note, w).clamp(1.0, 10.0),
+        stabilitaet: bereinige_stabilitaet(w[usize::from(note - 1)]),
+        schwierigkeit: bereinige_schwierigkeit(init_schwierigkeit_mit_w(note, w)),
     }
 }
 
@@ -70,9 +121,11 @@ pub fn erste(note: u8) -> Gedaechtnis {
 }
 
 fn naechste_schwierigkeit_mit_w(d: f64, note: u8, w: &[f64; 21]) -> f64 {
+    let d = bereinige_schwierigkeit(d);
+    let note = note.clamp(AGAIN, EASY);
     let delta = -w[6] * (f64::from(note) - 3.0);
     let gedaempft = d + delta * (10.0 - d) / 9.0;
-    (w[7] * init_schwierigkeit_mit_w(EASY, w) + (1.0 - w[7]) * gedaempft).clamp(1.0, 10.0)
+    bereinige_schwierigkeit(w[7] * init_schwierigkeit_mit_w(EASY, w) + (1.0 - w[7]) * gedaempft)
 }
 
 fn nach_erfolg_mit_w(g: Gedaechtnis, r: f64, note: u8, w: &[f64; 21]) -> f64 {
@@ -84,16 +137,18 @@ fn nach_erfolg_mit_w(g: Gedaechtnis, r: f64, note: u8, w: &[f64; 21]) -> f64 {
         * (((1.0 - r) * w[10]).exp() - 1.0)
         * strafe
         * bonus;
-    (g.stabilitaet * (1.0 + zuwachs)).clamp(S_MIN, S_MAX)
+    bereinige_stabilitaet(g.stabilitaet * (1.0 + zuwachs))
 }
 
 fn nach_vergessen_mit_w(g: Gedaechtnis, r: f64, w: &[f64; 21]) -> f64 {
-    let neu = w[11]
-        * g.schwierigkeit.powf(-w[12])
-        * ((g.stabilitaet + 1.0).powf(w[13]) - 1.0)
-        * ((1.0 - r) * w[14]).exp();
-    let hoechstens = g.stabilitaet / (w[17] * w[18]).exp();
-    hoechstens.min(neu.clamp(S_MIN, S_MAX)).max(S_MIN)
+    let neu = bereinige_stabilitaet(
+        w[11]
+            * g.schwierigkeit.powf(-w[12])
+            * ((g.stabilitaet + 1.0).powf(w[13]) - 1.0)
+            * ((1.0 - r) * w[14]).exp(),
+    );
+    let hoechstens = bereinige_stabilitaet(g.stabilitaet / (w[17] * w[18]).exp());
+    hoechstens.min(neu).max(S_MIN)
 }
 
 /// A second review on the same calendar day: the long-term formulas do not hold for it.
@@ -104,10 +159,13 @@ fn am_selben_tag_mit_w(s: f64, note: u8, w: &[f64; 21]) -> f64 {
     } else {
         faktor
     };
-    (s * faktor).clamp(S_MIN, S_MAX)
+    bereinige_stabilitaet(s * faktor)
 }
 
 pub(crate) fn weiter_f64_mit_w(g: Gedaechtnis, tage: f64, note: u8, w: &[f64; 21]) -> Gedaechtnis {
+    let g = bereinige_gedaechtnis(g);
+    let tage = bereinige_tage(tage);
+    let note = note.clamp(AGAIN, EASY);
     let r = abrufbarkeit_f64_mit_w(tage, g.stabilitaet, w);
     let stabilitaet = if tage <= 0.0 {
         am_selben_tag_mit_w(g.stabilitaet, note, w)
@@ -117,7 +175,7 @@ pub(crate) fn weiter_f64_mit_w(g: Gedaechtnis, tage: f64, note: u8, w: &[f64; 21
         nach_erfolg_mit_w(g, r, note, w)
     };
     Gedaechtnis {
-        stabilitaet,
+        stabilitaet: bereinige_stabilitaet(stabilitaet),
         schwierigkeit: naechste_schwierigkeit_mit_w(g.schwierigkeit, note, w),
     }
 }
@@ -135,12 +193,25 @@ pub fn weiter(g: Gedaechtnis, tage: i64, note: u8) -> Gedaechtnis {
 
 /// Factor of the forgetting curve: it makes the curve pass 90 % at `t = S`.
 fn kurvenfaktor_mit_w(w: &[f64; 21]) -> f64 {
-    0.9_f64.powf(-1.0 / w[20]) - 1.0
+    0.9_f64.powf(-1.0 / w20_sicher(w)) - 1.0
 }
 
 pub(crate) fn abrufbarkeit_f64_mit_w(tage: f64, stabilitaet: f64, w: &[f64; 21]) -> f64 {
-    let t = tage.max(0.0);
-    (1.0 + kurvenfaktor_mit_w(w) * t / stabilitaet).powf(-w[20])
+    let t = bereinige_tage(tage);
+    if t == 0.0 {
+        return 1.0;
+    }
+    if t.is_infinite() {
+        return 0.0;
+    }
+    let s = bereinige_stabilitaet(stabilitaet);
+    let w20 = w20_sicher(w);
+    let r = (1.0 + kurvenfaktor_mit_w(w) * t / s).powf(-w20);
+    if r.is_finite() {
+        r.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// Probability of recall `tage` days after the last review using custom FSRS-6 parameters `w`.
@@ -155,8 +226,28 @@ pub fn abrufbarkeit(tage: i64, stabilitaet: f64) -> f64 {
 
 /// Days until the probability of recall falls to `ziel` using custom `w`; at least 1, whole days.
 pub fn intervall_tage_mit_w(stabilitaet: f64, ziel: f64, w: &[f64; 21]) -> i64 {
-    let tage = stabilitaet / kurvenfaktor_mit_w(w) * (ziel.powf(-1.0 / w[20]) - 1.0);
-    (tage.round() as i64).clamp(1, 36_500)
+    let s = bereinige_stabilitaet(stabilitaet);
+    let z = if ziel.is_finite() {
+        ziel
+    } else {
+        ZIEL_STANDARD
+    };
+    if z <= 0.0 {
+        return MAX_INTERVALL_TAGE;
+    }
+    if z >= 1.0 {
+        return 1;
+    }
+    let w20 = w20_sicher(w);
+    let tage = s / kurvenfaktor_mit_w(w) * (z.powf(-1.0 / w20) - 1.0);
+    if !tage.is_finite() {
+        return if tage.is_infinite() && tage.is_sign_positive() {
+            MAX_INTERVALL_TAGE
+        } else {
+            1
+        };
+    }
+    (tage.round() as i64).clamp(1, MAX_INTERVALL_TAGE)
 }
 
 /// Days until the probability of recall falls to `ziel`; at least 1, whole days.
@@ -178,6 +269,7 @@ pub struct Stand {
 impl Stand {
     /// State after the first review.
     pub fn neu(tag: NaiveDate, note: u8) -> Stand {
+        let note = note.clamp(AGAIN, EASY);
         Stand {
             gedaechtnis: erste(note),
             letzter: tag,
@@ -187,6 +279,7 @@ impl Stand {
 
     /// State after a review on `tag`; a day before the last one counts as the same day.
     pub fn weiter(self, tag: NaiveDate, note: u8) -> Stand {
+        let note = note.clamp(AGAIN, EASY);
         let tage = (tag - self.letzter).num_days().max(0);
         Stand {
             gedaechtnis: weiter(self.gedaechtnis, tage, note),
@@ -212,13 +305,14 @@ impl Stand {
         };
         self.letzter
             .checked_add_days(Days::new(tage.unsigned_abs()))
-            .unwrap_or(self.letzter)
+            .unwrap_or(NaiveDate::MAX)
     }
 }
 
 /// One review per calendar day with the worst grade of the day, so the order of the logs and
 /// ten answers in one evening do not matter.
 pub fn tag_dazu(tage: &mut BTreeMap<NaiveDate, u8>, tag: NaiveDate, note: u8) {
+    let note = note.clamp(AGAIN, EASY);
     let n = tage.entry(tag).or_insert(note);
     *n = (*n).min(note);
 }
@@ -387,5 +481,140 @@ mod tests {
         assert_eq!(erste_mit_w(0, &W), erste_mit_w(AGAIN, &W));
         assert_eq!(erste_mit_w(5, &W), erste_mit_w(EASY, &W));
         assert_eq!(erste_mit_w(255, &W), erste_mit_w(EASY, &W));
+    }
+
+    #[test]
+    fn non_finite_and_out_of_range_inputs_never_produce_nan_or_infinity() {
+        let boese_werte = [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            0.0,
+            -0.0,
+            -10.0,
+            1e300,
+        ];
+
+        for s in boese_werte {
+            for t in boese_werte {
+                let r = abrufbarkeit_f64_mit_w(t, s, &W);
+                assert!(
+                    r.is_finite() && (0.0..=1.0).contains(&r),
+                    "abrufbarkeit({t}, {s}) = {r}"
+                );
+            }
+            for z in boese_werte {
+                let iv = intervall_tage(s, z);
+                assert!(
+                    (1..=MAX_INTERVALL_TAGE).contains(&iv),
+                    "intervall_tage({s}, {z}) = {iv}"
+                );
+            }
+            for d_val in boese_werte {
+                let g = Gedaechtnis {
+                    stabilitaet: s,
+                    schwierigkeit: d_val,
+                };
+                for note in [0, AGAIN, HARD, GOOD, EASY, 5, 255] {
+                    for t in boese_werte {
+                        let neu = weiter_f64_mit_w(g, t, note, &W);
+                        assert!(
+                            neu.stabilitaet.is_finite()
+                                && (S_MIN..=S_MAX).contains(&neu.stabilitaet),
+                            "weiter({g:?}, {t}, {note}) -> S={}",
+                            neu.stabilitaet
+                        );
+                        assert!(
+                            neu.schwierigkeit.is_finite()
+                                && (D_MIN..=D_MAX).contains(&neu.schwierigkeit),
+                            "weiter({g:?}, {t}, {note}) -> D={}",
+                            neu.schwierigkeit
+                        );
+                    }
+                }
+            }
+        }
+
+        // Corrupted custom parameters (including NaN / 0 / negative w[20]) stay finite.
+        let mut w_kaputt = W;
+        w_kaputt[0] = f64::NAN;
+        w_kaputt[4] = f64::INFINITY;
+        w_kaputt[5] = f64::NAN;
+        w_kaputt[20] = 0.0;
+        let g = erste_mit_w(AGAIN, &w_kaputt);
+        assert!(g.stabilitaet.is_finite() && (S_MIN..=S_MAX).contains(&g.stabilitaet));
+        assert!(g.schwierigkeit.is_finite() && (D_MIN..=D_MAX).contains(&g.schwierigkeit));
+        assert!((0.0..=1.0).contains(&abrufbarkeit_mit_w(5, g.stabilitaet, &w_kaputt)));
+        assert!((1..=MAX_INTERVALL_TAGE).contains(&intervall_tage_mit_w(
+            g.stabilitaet,
+            0.90,
+            &w_kaputt
+        )));
+    }
+
+    #[test]
+    fn clock_skew_and_extreme_dates_never_panic_or_overflow() {
+        let g = erste(GOOD);
+        for neg in [-1, -30, i64::MIN] {
+            assert_eq!(abrufbarkeit(neg, g.stabilitaet), 1.0);
+            assert_eq!(weiter(g, neg, GOOD), weiter(g, 0, GOOD));
+        }
+
+        // Date near NaiveDate::MAX must not panic on faellig_am.
+        let spaet = Stand {
+            gedaechtnis: Gedaechtnis {
+                stabilitaet: S_MAX,
+                schwierigkeit: 1.0,
+            },
+            letzter: NaiveDate::MAX,
+            note: GOOD,
+        };
+        assert_eq!(spaet.faellig_am(0.90), NaiveDate::MAX);
+        assert_eq!(spaet.abrufbarkeit(d("2026-11-01")), 1.0);
+
+        // Out-of-range grades in Stand and tag_dazu clamp cleanly.
+        let mut tage = BTreeMap::new();
+        tag_dazu(&mut tage, d("2026-11-01"), 0);
+        tag_dazu(&mut tage, d("2026-11-02"), 99);
+        assert_eq!(tage[&d("2026-11-01")], AGAIN);
+        assert_eq!(tage[&d("2026-11-02")], EASY);
+    }
+
+    #[test]
+    fn over_one_thousand_consecutive_reviews_stay_finite_and_bounded() {
+        let mut g = erste(EASY);
+        for i in 0..1_200 {
+            let note = match i % 20 {
+                19 => AGAIN,
+                10 => HARD,
+                0 => EASY,
+                _ => GOOD,
+            };
+            let iv = intervall_tage(g.stabilitaet, 0.90);
+            assert!((1..=MAX_INTERVALL_TAGE).contains(&iv));
+            g = weiter(g, iv, note);
+            assert!(g.stabilitaet.is_finite() && (S_MIN..=S_MAX).contains(&g.stabilitaet));
+            assert!(g.schwierigkeit.is_finite() && (D_MIN..=D_MAX).contains(&g.schwierigkeit));
+        }
+
+        // 1200 pure EASY reviews cap cleanly at S_MAX without infinity or overflow.
+        let mut nur_easy = erste(EASY);
+        for _ in 0..1_200 {
+            let iv = intervall_tage(nur_easy.stabilitaet, 0.90);
+            assert!((1..=MAX_INTERVALL_TAGE).contains(&iv));
+            nur_easy = weiter(nur_easy, iv, EASY);
+            assert!(
+                nur_easy.stabilitaet.is_finite() && (S_MIN..=S_MAX).contains(&nur_easy.stabilitaet)
+            );
+            assert!(
+                nur_easy.schwierigkeit.is_finite()
+                    && (D_MIN..=D_MAX).contains(&nur_easy.schwierigkeit)
+            );
+        }
+        assert_eq!(nur_easy.stabilitaet, S_MAX);
+        assert_eq!(
+            intervall_tage(nur_easy.stabilitaet, 0.90),
+            MAX_INTERVALL_TAGE
+        );
     }
 }

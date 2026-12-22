@@ -185,8 +185,9 @@ pub fn optimiere_parameter_mit(
             0.0
         };
         let lr = ADAM_LR_START * (ADAM_LR_END / ADAM_LR_START).powf(fortschritt);
-        let b1_korr = 1.0 - ADAM_BETA1.powi(schritt as i32);
-        let b2_korr = 1.0 - ADAM_BETA2.powi(schritt as i32);
+        let exp = schritt.min(i32::MAX as usize) as i32;
+        let b1_korr = 1.0 - ADAM_BETA1.powi(exp);
+        let b2_korr = 1.0 - ADAM_BETA2.powi(exp);
 
         for i in 0..21 {
             let (lo, hi) = PARAMETER_GRENZEN[i];
@@ -274,6 +275,9 @@ fn bereinige_verlaeufe(verlaeufe: &[KartenVerlauf]) -> Vec<Vec<(f64, u8)>> {
 }
 
 fn log_loss_bereinigt(sauber: &[Vec<(f64, u8)>], w: &[f64; 21]) -> Option<(f64, usize)> {
+    if !w.iter().all(|v| v.is_finite()) {
+        return None;
+    }
     let mut summe = 0.0_f64;
     let mut anzahl = 0_usize;
 
@@ -296,7 +300,7 @@ fn log_loss_bereinigt(sauber: &[Vec<(f64, u8)>], w: &[f64; 21]) -> Option<(f64, 
                 let p = r.clamp(PROB_EPS, 1.0 - PROB_EPS);
                 let y = if note == AGAIN { 0.0 } else { 1.0 };
                 summe += -(y * p.ln() + (1.0 - y) * (1.0 - p).ln());
-                anzahl += 1;
+                anzahl = anzahl.saturating_add(1);
             }
             g = weiter_f64_mit_w(g, tage, note, w);
             if !g.stabilitaet.is_finite() || !g.schwierigkeit.is_finite() {
@@ -625,5 +629,10 @@ mod tests {
         let erg_null = optimiere_parameter_mit(&gemischt, &konfig_null);
         assert!(!erg_null.optimiert);
         assert_eq!(erg_null.w, W);
+
+        // Non-finite parameter vector returns None from log_loss.
+        let mut w_nan = W;
+        w_nan[0] = f64::NAN;
+        assert_eq!(log_loss(&gemischt, &w_nan), None);
     }
 }

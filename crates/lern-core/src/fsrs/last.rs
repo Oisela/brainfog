@@ -160,7 +160,7 @@ fn simuliere_mit_ziel(eingabe: &LastEingabe, roh_ziel: f64) -> LastErgebnis {
         let datum = eingabe
             .heute
             .checked_add_days(Days::new(tag as u64))
-            .unwrap_or(eingabe.heute);
+            .unwrap_or(NaiveDate::MAX);
         let mut heute_reviews: usize = 0;
 
         for karte in &mut karten {
@@ -169,22 +169,22 @@ fn simuliere_mit_ziel(eingabe: &LastEingabe, roh_ziel: f64) -> LastErgebnis {
             }
             let r = karte.stand.abrufbarkeit(datum);
             abrufbarkeit_summe += r;
-            abrufbarkeit_anzahl += 1;
+            abrufbarkeit_anzahl = abrufbarkeit_anzahl.saturating_add(1);
 
             let note = if rng.einheits_f64() < r { GOOD } else { AGAIN };
             karte.stand = karte.stand.weiter(datum, note);
             karte.faellig_tag = tag.saturating_add(naechstes_intervall(&karte.stand, ziel));
-            heute_reviews += 1;
+            heute_reviews = heute_reviews.saturating_add(1);
         }
 
         for _ in 0..eingabe.neue_pro_tag {
             let stand = Stand::neu(datum, GOOD);
             let faellig_tag = tag.saturating_add(naechstes_intervall(&stand, ziel));
             karten.push(SimKarte { stand, faellig_tag });
-            heute_reviews += 1;
+            heute_reviews = heute_reviews.saturating_add(1);
         }
 
-        reviews_gesamt += heute_reviews;
+        reviews_gesamt = reviews_gesamt.saturating_add(heute_reviews);
         reviews_pro_tag_max = reviews_pro_tag_max.max(heute_reviews);
     }
 
@@ -386,5 +386,35 @@ mod tests {
         let erg_lang = simuliere_last(&lang);
         assert!(erg_lang.reviews_gesamt > 0);
         assert!(erg_lang.reviews_pro_tag_schnitt.is_finite());
+
+        // Corrupted stock (NaN/Infinity stability, future date) never produces NaN/Inf.
+        let mut kaputt = beispiel_eingabe(heute);
+        kaputt.neue_pro_tag = 0;
+        kaputt.tage = 30;
+        kaputt.bestand = vec![
+            Stand {
+                gedaechtnis: super::super::Gedaechtnis {
+                    stabilitaet: f64::NAN,
+                    schwierigkeit: f64::INFINITY,
+                },
+                letzter: d("2026-11-20"),
+                note: GOOD,
+            },
+            Stand {
+                gedaechtnis: super::super::Gedaechtnis {
+                    stabilitaet: -5.0,
+                    schwierigkeit: f64::NAN,
+                },
+                letzter: d("2026-12-10"),
+                note: AGAIN,
+            },
+        ];
+        let erg_kaputt = simuliere_last(&kaputt);
+        assert!(erg_kaputt.reviews_pro_tag_schnitt.is_finite());
+        assert!(erg_kaputt.minuten_pro_tag_schnitt.is_finite());
+        assert!(
+            erg_kaputt.erwartete_abrufbarkeit.is_finite()
+                && (0.0..=1.0).contains(&erg_kaputt.erwartete_abrufbarkeit)
+        );
     }
 }
