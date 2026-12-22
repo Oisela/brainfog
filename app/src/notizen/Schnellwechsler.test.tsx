@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { notizBestand } from "./bestand";
-import { notizWechsler, Schnellwechsler } from "./Schnellwechsler";
+import { notizWechsler, Schnellwechsler, WECHSLER_SUCH_DEBOUNCE_MS } from "./Schnellwechsler";
 
 const api = vi.hoisted(() => ({
   notizenListe: vi.fn(),
@@ -77,32 +77,78 @@ describe("Schnellwechsler", () => {
   });
 
   it("finds a title despite a slip and opens it with Enter, in a new tab with Ctrl+Enter", async () => {
-    await act(async () => notizWechsler.oeffne());
-    await warte();
-    await tippe("blcoh");
-    expect(treffer()).toEqual(["Bloch-Theorem"]);
-    await taste("Enter");
-    expect(onOeffne).toHaveBeenCalledWith("a", false);
-    expect(notizWechsler.offen()).toBe(false);
+    vi.useFakeTimers();
+    try {
+      await act(async () => notizWechsler.oeffne());
+      await warte();
+      await tippe("blcoh");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(WECHSLER_SUCH_DEBOUNCE_MS);
+      });
+      expect(treffer()).toEqual(["Bloch-Theorem"]);
+      await taste("Enter");
+      expect(onOeffne).toHaveBeenCalledWith("a", false);
+      expect(notizWechsler.offen()).toBe(false);
 
-    await act(async () => notizWechsler.oeffne());
-    await warte();
-    await taste("ArrowDown");
-    expect(feld().getAttribute("aria-activedescendant")).toMatch(/-1$/);
-    await taste("Enter", { ctrlKey: true });
-    expect(onOeffne).toHaveBeenLastCalledWith("a", true);
+      await act(async () => notizWechsler.oeffne());
+      await warte();
+      await taste("ArrowDown");
+      expect(feld().getAttribute("aria-activedescendant")).toMatch(/-1$/);
+      await taste("Enter", { ctrlKey: true });
+      expect(onOeffne).toHaveBeenLastCalledWith("a", true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("makes a new note of the name when nothing is called so", async () => {
-    api.notizSeiteAnlegen.mockResolvedValue({ id: "N", titel: "Kalorimetrie" });
-    await act(async () => notizWechsler.oeffne());
-    await warte();
-    await tippe("Kalorimetrie");
-    expect(treffer()).toEqual([]);
-    expect(ziel.querySelector('[data-testid="wechsler-neu"]')!.textContent).toContain("Kalorimetrie");
-    await taste("Enter");
-    expect(api.notizSeiteAnlegen).toHaveBeenCalledWith("Kalorimetrie", null, [], []);
-    expect(onOeffne).toHaveBeenCalledWith("N", false);
+    vi.useFakeTimers();
+    try {
+      api.notizSeiteAnlegen.mockResolvedValue({ id: "N", titel: "Kalorimetrie" });
+      await act(async () => notizWechsler.oeffne());
+      await warte();
+      await tippe("Kalorimetrie");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(WECHSLER_SUCH_DEBOUNCE_MS);
+      });
+      expect(treffer()).toEqual([]);
+      expect(ziel.querySelector('[data-testid="wechsler-neu"]')!.textContent).toContain("Kalorimetrie");
+      await taste("Enter");
+      expect(api.notizSeiteAnlegen).toHaveBeenCalledWith("Kalorimetrie", null, [], []);
+      expect(onOeffne).toHaveBeenCalledWith("N", false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("debounces filtering, resets immediately when cleared, and cleans up timer on unmount (#2680)", async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => notizWechsler.oeffne());
+      await warte();
+      await tippe("blcoh");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(WECHSLER_SUCH_DEBOUNCE_MS - 30);
+      });
+      expect(treffer()).toEqual(["Phononen", "Bloch-Theorem"]);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30);
+      });
+      expect(treffer()).toEqual(["Bloch-Theorem"]);
+
+      // Clearing resets immediately without waiting for debounce
+      await tippe("");
+      expect(treffer()).toEqual(["Phononen", "Bloch-Theorem"]);
+
+      // Closing/unmounting cancels pending debounce timer
+      await tippe("Phon");
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      await act(async () => notizWechsler.schliesse());
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("closes with Esc and keeps the key from the rest of the app", async () => {

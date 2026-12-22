@@ -565,4 +565,128 @@ describe("Seite", () => {
     expect(blatt().hasAttribute("data-a4")).toBe(true);
     expect(per("notiz-a4")?.getAttribute("aria-pressed")).toBe("true");
   });
+
+  it("ignores stale note load when switching notes quickly (#2680)", async () => {
+    let fertigN1!: (s: NotizSeite) => void;
+    const n2: NotizSeite = { ...SEITE, id: "N2", titel: "Phononen", pfad: "notizen/N2-phononen.md", text: "Text N2", stand: "s-n2" };
+    api.notizSeiteLesen.mockImplementation((id: string) => {
+      if (id === "N1") return new Promise<NotizSeite>((ok) => { fertigN1 = ok; });
+      return Promise.resolve(n2);
+    });
+
+    await zeige({ id: "N1" });
+    // Switch directly to N2 before N1 finishes loading
+    await zeige({ id: "N2" });
+    expect(per<HTMLTextAreaElement>("editor")!.value).toBe("Text N2");
+
+    // Late response for N1 must not overwrite N2
+    await act(async () => {
+      fertigN1(SEITE);
+      await Promise.resolve();
+    });
+    await zeit(0);
+    expect(per<HTMLTextAreaElement>("editor")!.value).toBe("Text N2");
+  });
+
+  it("flushes previous note with its own stand without corrupting the next note on quick switch (#2680)", async () => {
+    const n2: NotizSeite = { ...SEITE, id: "N2", titel: "Phononen", pfad: "notizen/N2-phononen.md", text: "Text N2", stand: "s-n2" };
+    let fertigSaveN1!: (r: { art: "ok"; stand: string; knoten: string[] }) => void;
+    api.notizSeiteLesen.mockImplementation(async (id: string) => (id === "N1" ? SEITE : n2));
+    api.notizSeiteSpeichern.mockImplementation((id: string) => {
+      if (id === "N1") {
+        return new Promise((ok) => {
+          fertigSaveN1 = ok;
+        });
+      }
+      return Promise.resolve({ art: "ok", stand: "s-n2-neu", knoten: [] });
+    });
+
+    await zeige({ id: "N1" });
+    // Type unsaved draft in N1, then switch immediately to N2
+    tippe("Entwurf N1");
+    await zeige({ id: "N2" });
+
+    // Flushing N1 must use N1's original stand "s1"
+    expect(api.notizSeiteSpeichern).toHaveBeenCalledWith("N1", "Entwurf N1", "s1");
+
+    // Resolve N1's flush; N2 finishes loading right after alleOffenen()
+    await act(async () => {
+      fertigSaveN1({ art: "ok", stand: "s-n1-neu", knoten: [] });
+      await Promise.resolve();
+    });
+    await zeit(0);
+    expect(per<HTMLTextAreaElement>("editor")!.value).toBe("Text N2");
+
+    // Editing and saving N2 must use N2's own stand "s-n2", never "s-n1-neu"
+    tippe("Text N2 bearbeitet");
+    await zeit(800);
+    expect(api.notizSeiteSpeichern).toHaveBeenLastCalledWith("N2", "Text N2 bearbeitet", "s-n2");
+  });
+
+  it("ignores late rename completion after unmounting (#2680)", async () => {
+    const onTitelGeaendert = vi.fn();
+    let fertigTitel!: () => void;
+    api.notizTitelSetzen.mockImplementation(
+      () =>
+        new Promise<void>((ok) => {
+          fertigTitel = ok;
+        }),
+    );
+    await zeige({ onTitelGeaendert });
+
+    await act(async () => per<HTMLButtonElement>("notiz-mehr")!.click());
+    const umbenennenKnopf = [...ziel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (b) => b.textContent === "Umbenennen …",
+    )!;
+    await act(async () => umbenennenKnopf.click());
+    const feld = per<HTMLInputElement>("notiz-umbenennen")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(feld, "Neuer Titel");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+
+    // Unmount before rename resolves
+    await act(async () => root.unmount());
+    await act(async () => {
+      fertigTitel();
+      await Promise.resolve();
+    });
+    await zeit(0);
+    expect(onTitelGeaendert).not.toHaveBeenCalled();
+  });
+
+  it("flushes with updated stand when switching notes right after renaming and typing (#2680)", async () => {
+    const n2: NotizSeite = { ...SEITE, id: "N2", titel: "Phononen", pfad: "notizen/N2-phononen.md", text: "Text N2", stand: "s-n2" };
+    api.notizSeiteLesen.mockImplementation(async (id: string) => (id === "N1" ? SEITE : n2));
+    await zeige({ id: "N1" });
+
+    // Rename updates stand.current to "s-titel"
+    api.notizSeiteLesen.mockResolvedValueOnce({ ...SEITE, titel: "Neu", stand: "s-titel" });
+    await act(async () => per<HTMLButtonElement>("notiz-mehr")!.click());
+    const punkt = [...ziel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (b) => b.textContent === "Umbenennen …",
+    )!;
+    await act(async () => punkt.click());
+    const feld = per<HTMLInputElement>("notiz-umbenennen")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(feld, "Neu");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await zeit(0);
+
+    // Type draft and switch to N2 before the 800ms autosave timer fires
+    tippe("Nach Umbenennen getippt");
+    await zeige({ id: "N2" });
+
+    // Flush must use the updated post-rename stand "s-titel", not the initial "s1"
+    expect(api.notizSeiteSpeichern).toHaveBeenCalledWith("N1", "Nach Umbenennen getippt", "s-titel");
+  });
 });
