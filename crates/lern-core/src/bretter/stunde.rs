@@ -352,9 +352,12 @@ pub fn kurz(st: &BrettStand, gezeigt: &BTreeMap<String, [i32; 4]>) -> Value {
             }
             // What he needs to name a line or to change a tile without guessing: `aendere`
             // replaces a list as a whole (test report 0.6, finding 8).
-            for k in ["zeilen", "funktionen", "variable", "regler", "feld"] {
-                if let Some(v) = l.element.get(k) {
-                    e[k] = v.clone();
+            for k in ["zeilen", "funktionen", "variable", "regler", "feld"]
+                .iter()
+                .chain(super::matrix::FELDER.iter())
+            {
+                if let Some(v) = l.element.get(*k) {
+                    e[*k] = v.clone();
                 }
             }
             if let Some(s) = l.schritt {

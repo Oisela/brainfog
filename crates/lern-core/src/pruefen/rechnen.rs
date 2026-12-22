@@ -81,10 +81,9 @@ pub fn integral(
     ausgabe(wert, dim, ziel)
 }
 
-/// Checks a chain of rearrangements (#2269): every step against the one before, at random
-/// points with all `symbole` dimensionless. Entry `i` judges `schritte[i]` → `schritte[i + 1]`.
-/// shortcut: expressions or `x = …` only, no rearranged equations (`F = m a` → `a = F/m`);
-/// upgrade with a solver when the tutor needs them.
+/// Checks a chain of rearrangements (#2269, #2754): every step against the one before.
+/// Entry `i` judges `schritte[i]` → `schritte[i + 1]`. Supports both symbolic expressions,
+/// rearranged equations (`F = m * a` → `a = F / m`), and unit conversions (`3.6 km/h` → `1 m/s`).
 pub fn schritte(schritte: &[String], symbole: &[String]) -> Result<Vec<Bewertung>, String> {
     if schritte.len() < 2 || schritte.len() > 50 {
         return Err("`schritte` sind 2 bis 50 Ausdrücke, von A bis B.".into());
@@ -92,19 +91,56 @@ pub fn schritte(schritte: &[String], symbole: &[String]) -> Result<Vec<Bewertung
     if schritte.iter().any(|s| s.chars().count() > MAX_EINGABE) {
         return Err("Ein Schritt ist zu lang.".into());
     }
-    let einheiten = symbole
+    let einheiten: BTreeMap<String, String> = symbole
         .iter()
         .map(|s| (s.clone(), "1".to_string()))
         .collect();
-    let paar = |a: &str, b: &str| {
-        let a = super::rechte_seite(a)?;
-        let a = Ausdruck::vorbereiten(&a, &einheiten, None, ausdruck::DimModus::Eingabe)?;
-        Ok::<_, String>(super::vergleiche_ausdruck(&a, b))
+    let kontext = (!symbole.is_empty()).then(|| {
+        use crate::cortex::{Einheitensystem, MatheKontext, SymbolBedeutung};
+        MatheKontext {
+            einheitensystem: Einheitensystem::Dimensionslos,
+            symbole: symbole
+                .iter()
+                .map(|s| (s.clone(), SymbolBedeutung::default()))
+                .collect(),
+            ..MatheKontext::default()
+        }
+    });
+    let via_pruefkern = |a: &str, b: &str| -> Bewertung {
+        use crate::schrittpruefung::{pruefe_ausdruecke, Fehlerklasse, PruefUrteil};
+        match pruefe_ausdruecke(a, b, kontext.as_ref()) {
+            PruefUrteil::Korrekt => Bewertung::richtig(),
+            PruefUrteil::Fehler(f) => match f.fehlerklasse {
+                Fehlerklasse::Einheit => Bewertung::einheit(f.hinweis),
+                Fehlerklasse::Vorzeichen => Bewertung::faktor(-1.0),
+                Fehlerklasse::Faktor | Fehlerklasse::Aequivalenz => {
+                    Bewertung::falsch(Some(f.hinweis))
+                }
+                Fehlerklasse::Syntax => Bewertung::unlesbar(f.hinweis),
+            },
+            PruefUrteil::Unentscheidbar { grund, .. } => Bewertung::unlesbar(grund),
+        }
     };
-    Ok(schritte
-        .windows(2)
-        .map(|p| paar(&p[0], &p[1]).unwrap_or_else(Bewertung::unlesbar))
-        .collect())
+    let beide_gleichungen_verschiedene_links = |a: &str, b: &str| -> bool {
+        match (a.split_once('='), b.split_once('=')) {
+            (Some((la, _)), Some((lb, _))) => la.trim() != lb.trim(),
+            _ => false,
+        }
+    };
+    let paar = |a: &str, b: &str| -> Bewertung {
+        if einheiten.is_empty() || beide_gleichungen_verschiedene_links(a, b) {
+            return via_pruefkern(a, b);
+        }
+        let ausdruck_res = super::rechte_seite(a).and_then(|rhs| {
+            let ziel = Ausdruck::vorbereiten(&rhs, &einheiten, None, ausdruck::DimModus::Eingabe)?;
+            Ok(super::vergleiche_ausdruck(&ziel, b))
+        });
+        match ausdruck_res {
+            Ok(b_res) if b_res.ergebnis != super::Ergebnis::Unlesbar => b_res,
+            _ => via_pruefkern(a, b),
+        }
+    };
+    Ok(schritte.windows(2).map(|p| paar(&p[0], &p[1])).collect())
 }
 
 /// The given symbols as SI values and dimensions.
@@ -442,5 +478,36 @@ mod tests {
         let r = schritte(&k(&["a b", "a +* b"]), &sym(&["a", "b"])).unwrap();
         assert_eq!(r[0].ergebnis, Ergebnis::Unlesbar);
         assert!(schritte(&k(&["x"]), &sym(&["x"])).is_err());
+
+        // #2754: rearranged equations and SI unit conversions work through `rechnen::schritte`.
+        let r = schritte(&k(&["F = m * a", "a = F / m"]), &sym(&["F", "m", "a"])).unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::Richtig, "{r:?}");
+
+        let r = schritte(&k(&["1000 m", "1 km"]), &[]).unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::Richtig, "{r:?}");
+
+        let r = schritte(&k(&["3.6 km/h", "1 m/s"]), &[]).unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::Richtig, "{r:?}");
+
+        let r = schritte(&k(&["1000 m", "1 s"]), &[]).unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::Einheit, "{r:?}");
+        assert!(
+            r[0].meldung.as_deref().is_some_and(|m| m.contains("m ≠ s")),
+            "{r:?}"
+        );
+
+        // Regression tests: declared symbols stay algebraic variables, never SI units.
+        let r = schritte(&k(&["F = m * g", "m * g = F"]), &sym(&["F", "m", "g"])).unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::Richtig, "{r:?}");
+
+        let r = schritte(&k(&["m + t = s", "t = s - m"]), &sym(&["m", "t", "s"])).unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::Richtig, "{r:?}");
+
+        let r = schritte(
+            &k(&["g * t = v", "1000000 * g^2 = v"]),
+            &sym(&["v", "g", "t"]),
+        )
+        .unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::Falsch, "{r:?}");
     }
 }

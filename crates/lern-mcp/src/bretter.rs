@@ -2222,4 +2222,87 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("nur nach einer Lektion"), "{err}");
     }
+
+    #[test]
+    fn matrix_raster_and_new_tile_kinds_roundtrip_via_brett_lege_and_brett_lesen() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let echt = Wunsch::default();
+
+        let laid = crate::testhilfe::json(
+            &w.brett_lege(
+                &json!({
+                    "titel": "Matrix-Raster Test",
+                    "elemente": [
+                        {
+                            "art": "anwendung",
+                            "titel": "Alltag",
+                            "text": "Faraday-Käfig schirmt Felder ab.",
+                            "raster": "1",
+                            "col": 0,
+                            "row": 0,
+                            "spanB": 2,
+                            "spanH": 1,
+                            "buchstabe": "A"
+                        },
+                        {
+                            "art": "abfrage",
+                            "abfrage": "kurzcheck",
+                            "titel": "Kurzcheck",
+                            "raster": "1",
+                            "col": 0,
+                            "row": 1,
+                            "spanB": 1,
+                            "spanH": 1,
+                            "aufdecken": true
+                        },
+                        {
+                            "art": "kopie",
+                            "popup": "abschluss",
+                            "titel": "Abschluss",
+                            "raster": "1",
+                            "col": 1,
+                            "row": 1
+                        }
+                    ]
+                }),
+                &echt,
+            )
+            .unwrap(),
+        );
+        let brett_id = laid["brett"].as_str().unwrap();
+        let gelesen = crate::testhilfe::json(&w.brett_lesen(&json!({"brett": brett_id})).unwrap());
+        let elemente = gelesen["elemente"].as_array().unwrap();
+        assert_eq!(elemente.len(), 3, "{gelesen}");
+        assert_eq!(elemente[0]["art"], "anwendung");
+        assert_eq!(elemente[0]["raster"], "1");
+        assert_eq!(elemente[0]["col"], 0);
+        assert_eq!(elemente[0]["row"], 0);
+        assert_eq!(elemente[0]["spanB"], 2);
+        assert_eq!(elemente[0]["spanH"], 1);
+        assert_eq!(elemente[0]["buchstabe"], "A");
+        assert_eq!(elemente[1]["art"], "abfrage");
+        assert_eq!(elemente[1]["aufdecken"], true);
+        assert_eq!(elemente[2]["art"], "kopie");
+    }
+
+    #[test]
+    fn rechnen_mcp_tool_verifies_unit_conversions_and_rejects_mismatches() {
+        let (_d, w) = crate::testhilfe::beispiel();
+        let ok = crate::testhilfe::json(
+            &w.rechnen(&json!({
+                "schritte": ["3.6 km/h", "1 m/s"]
+            }))
+            .unwrap(),
+        );
+        assert_eq!(ok["schritte"][0]["ergebnis"], "richtig", "{ok}");
+
+        let err = crate::testhilfe::json(
+            &w.rechnen(&json!({
+                "schritte": ["1000 m", "1 s"]
+            }))
+            .unwrap(),
+        );
+        assert_eq!(err["schritte"][0]["ergebnis"], "einheit", "{err}");
+    }
 }

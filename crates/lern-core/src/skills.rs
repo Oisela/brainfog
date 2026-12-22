@@ -1409,7 +1409,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 60);
+        assert_eq!(waehle(&["frei"])[0].version, 61);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1591,11 +1591,6 @@ mod tests {
                 let links = zeile.split("=>").next().unwrap();
                 for art in links.split('"').skip(1).step_by(2) {
                     n += 1;
-                    // The app does not draw these yet (0.9, WBA2): the tutor must not lay them.
-                    if ["abfrage", "anwendung", "kopie"].contains(&art) {
-                        assert!(!text.contains(&format!("{art} {{")), "{name}: {art}");
-                        continue;
-                    }
                     assert!(
                         text.contains(&format!("{art} {{")) || text.contains(&format!("{art},")),
                         "{name}: {art} fehlt: {text}"
@@ -1715,7 +1710,8 @@ mod tests {
     /// Combined measured value after merging D2a + PC1: 18 957 tokens.
     /// 0.8.56 D2b-NB3 added the Feld B Bruchstelle marker rule to whiteboard.md (+20 tokens: 18 977).
     /// #2738 added `datei_bearbeiten` (198 tokens) and `datei_oeffnen` (76 tokens) to `frei` (+240 net: 19 217).
-    const GRENZE_BRETT: usize = 19_220;
+    /// #2754 (0.9, WBD) added Matrix-Raster fields & `abfrage`/`anwendung`/`kopie` to `brett_lege`/`brett_block`, `schreibort` to `uebung_starten`, and whiteboard.md/uebungsblatt.md alignment (+314 net: 19 531).
+    const GRENZE_BRETT: usize = 19_540;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.

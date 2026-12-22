@@ -5889,3 +5889,16 @@ fn an_exercise_on_paper_starts_and_logs_its_schreibort() {
     w.schreibort = Schreibort::Papier;
     assert_eq!(schreibort(&w), Some(json!("papier")));
 }
+
+#[test]
+fn im_chat_mit_schreibort_roundtrips_papier_and_keeps_app_backwards_compatible() {
+    let (_d, _dr, v, _blatt) = vault();
+    im_chat(&v, None, "Blatt 5", false, um()).unwrap();
+    let app = uebung_im_chat(&v).unwrap().unwrap();
+    assert_eq!(app.schreibort, None);
+
+    im_chat_mit_schreibort(&v, None, "Blatt 5", true, Schreibort::Papier, um()).unwrap();
+    let papier = uebung_im_chat(&v).unwrap().unwrap();
+    assert!(papier.theorie_zuerst);
+    assert_eq!(papier.schreibort, Some(Schreibort::Papier));
+}

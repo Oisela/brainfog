@@ -483,6 +483,18 @@ pub fn im_chat(
     theorie_zuerst: bool,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<LektionQuelle> {
+    im_chat_mit_schreibort(vault, cortex, text, theorie_zuerst, Schreibort::App, jetzt)
+}
+
+/// Like [`im_chat`], with an optional `schreibort` (0.9, #2754): `"app"` (default) or `"papier"`.
+pub fn im_chat_mit_schreibort(
+    vault: &Vault,
+    cortex: Option<&str>,
+    text: &str,
+    theorie_zuerst: bool,
+    schreibort: Schreibort,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<LektionQuelle> {
     let mut funde = blatt_aus_text(vault, cortex, text)?;
     if funde.len() != 1 {
         let namen: Vec<&str> = funde.iter().map(|q| q.pfad.as_str()).collect();
@@ -503,6 +515,9 @@ pub fn im_chat(
     if theorie_zuerst {
         e["theorie_zuerst"] = true.into();
     }
+    if schreibort == Schreibort::Papier {
+        e["schreibort"] = json!(schreibort);
+    }
     protokoll::schreibe(vault, e.as_object().cloned().unwrap_or_default(), jetzt)?;
     Ok(q)
 }
@@ -519,6 +534,10 @@ pub struct UebungImChat {
     pub cortex: Option<String>,
     /// He asked for the theory first (UE5): the window starts with „Erst die Theorie“.
     pub theorie_zuerst: bool,
+    /// Where he writes (0.9, WBA2/WBD): `app` or `papier`; absent means `app`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub schreibort: Option<Schreibort>,
 }
 
 /// The exercise the app is to open from the chat: the last `wb_uebung_start` with no exercise
@@ -529,11 +548,15 @@ pub fn uebung_im_chat(vault: &Vault) -> Result<Option<UebungImChat>> {
             Some("wb_plan") if e.get("ablauf") == Some(&json!("uebung")) => return Ok(None),
             Some("wb_uebung_start") => {
                 let lies = |k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
+                let schreibort = e
+                    .get("schreibort")
+                    .and_then(|v| serde_json::from_value::<Schreibort>(v.clone()).ok());
                 return Ok(Some(UebungImChat {
                     datei: lies("datei").unwrap_or_default(),
                     blatt: lies("blatt").unwrap_or_default(),
                     cortex: lies("cortex"),
                     theorie_zuerst: e.get("theorie_zuerst").and_then(Value::as_bool) == Some(true),
+                    schreibort,
                 }));
             }
             _ => {}
