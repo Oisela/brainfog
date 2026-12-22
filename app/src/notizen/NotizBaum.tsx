@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useMemo, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { FachZeile, NotizZeile } from "../api";
 import { SymbolBild } from "../design/SymbolBild";
 import { lies, schreib } from "../einstellungen/speicher";
@@ -8,6 +8,9 @@ import { uniZuerst } from "./liste";
 import { Zeichen } from "./Zeichen";
 import { useNotizZiehen } from "./ziehen";
 import "./notizen.css";
+
+/** Delay before filtering the note tree while typing; clearing resets immediately. */
+export const BAUM_SUCH_DEBOUNCE_MS = 160;
 
 const ZU_KEY = "lern.notizen.zu";
 const ZIEL = "ziel:";
@@ -240,6 +243,16 @@ export function NotizBaum(props: Props) {
   const [zu, setZu] = useState(gemerktZu);
   const [auf, setAuf] = useState<Offen>(null);
   const [suche, setSuche] = useState("");
+  const [suchText, setSuchText] = useState("");
+  useEffect(() => {
+    const trim = suche.trim().toLowerCase();
+    if (!trim) {
+      setSuchText("");
+      return;
+    }
+    const timer = setTimeout(() => setSuchText(trim), BAUM_SUCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [suche]);
   const vaultCtx = useContext(VaultContext);
   const root = vaultCtx?.vault.root;
   const vaultName = root ? (root.split(/[/\\]+/).filter(Boolean).pop() ?? "Vault") : "Vault";
@@ -261,10 +274,13 @@ export function NotizBaum(props: Props) {
     if (n) onVerschieben(n, ablage);
   });
 
-  const suchText = suche.trim().toLowerCase();
   const trefferOrdner = useMemo(
     () => (suchText ? sammleTrefferOrdner(wurzel, suchText) : null),
     [wurzel, suchText],
+  );
+  const gefilterteGedanken = useMemo(
+    () => (suchText ? gedanken.filter((n) => (n.titel || "Ohne Titel").toLowerCase().includes(suchText)) : gedanken),
+    [gedanken, suchText],
   );
 
   function umschalten(pfad: string) {
@@ -464,7 +480,7 @@ export function NotizBaum(props: Props) {
     );
   }
 
-  const gedankenZu = zu.has(GEDANKEN_ZU) && !suche.trim();
+  const gedankenZu = zu.has(GEDANKEN_ZU) && !suchText;
   const amAnfang = auf?.pfad === "" ? auf.art : null;
 
   function onBaumTaste(e: React.KeyboardEvent<HTMLElement>) {
@@ -532,7 +548,10 @@ export function NotizBaum(props: Props) {
             value={suche}
             onChange={(e) => setSuche(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setSuche("");
+              if (e.key === "Escape") {
+                setSuche("");
+                setSuchText("");
+              }
               if (e.key === "Enter" && onSuche && !suche.trim()) onSuche();
             }}
           />
@@ -593,7 +612,7 @@ export function NotizBaum(props: Props) {
               <span className="anzahl">{gedanken.length}</span>
             </button>
           </div>
-          {!gedankenZu && <ul className="baum-liste">{gedanken.map((n) => notizReihe(n, "gedanken"))}</ul>}
+          {!gedankenZu && <ul className="baum-liste">{gefilterteGedanken.map((n) => notizReihe(n, "gedanken"))}</ul>}
         </section>
       )}
       {/* `notizen/` itself takes a note dropped anywhere outside a folder. */}

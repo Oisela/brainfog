@@ -8,6 +8,7 @@ import type { FachZeile, NotizListe, NotizSeite, VerweisZiel } from "../api";
 import type { EditorGriff } from "./SeitenEditor";
 import { notizBestand } from "./bestand";
 import { Notizen } from "./Notizen";
+import { NOTIZ_SUCH_DEBOUNCE_MS } from "./NotizenUebersicht";
 import { notizWechsler } from "./Schnellwechsler";
 import { NOTIZ_FEHLT } from "./Seite";
 import { notizTabs } from "./tabs";
@@ -199,7 +200,15 @@ describe("Notizen", () => {
     api.notizSeiteAnlegen.mockResolvedValue(SEITE);
     api.notizenListe.mockResolvedValue(liste({ notizen: [zeile("a", "Fingersatz")] }));
     await zeige();
-    await act(async () => tippe(per<HTMLInputElement>("notiz-suche")!, "Bloch"));
+    vi.useFakeTimers();
+    try {
+      await act(async () => tippe(per<HTMLInputElement>("notiz-suche")!, "Bloch"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(NOTIZ_SUCH_DEBOUNCE_MS);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
     const knopf = [...ziel.querySelectorAll<HTMLButtonElement>("button.verweis")].find((b) =>
       b.textContent?.includes("Neue Notiz"),
     )!;
@@ -226,9 +235,60 @@ describe("Notizen", () => {
     const koepfe = [...ziel.querySelectorAll("h2")].map((h) => h.textContent);
     expect(koepfe).toEqual(["E4", "Klavier", "Freie Notizen"]);
 
-    await act(async () => tippe(per<HTMLInputElement>("notiz-suche")!, "daumen"));
-    expect(ziel.querySelectorAll('[data-testid="notiz-zeile"]')).toHaveLength(1);
-    expect(per("notiz-zeile")!.textContent).toContain("Fingersatz");
+    vi.useFakeTimers();
+    try {
+      await act(async () => tippe(per<HTMLInputElement>("notiz-suche")!, "daumen"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(NOTIZ_SUCH_DEBOUNCE_MS - 30);
+      });
+      expect(ziel.querySelectorAll('[data-testid="notiz-zeile"]')).toHaveLength(3);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30);
+      });
+      expect(ziel.querySelectorAll('[data-testid="notiz-zeile"]')).toHaveLength(1);
+      expect(per("notiz-zeile")!.textContent).toContain("Fingersatz");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("debounces overview search, resets immediately when cleared, and cleans up timer on unmount (#2680)", async () => {
+    api.notizenListe.mockResolvedValue(
+      liste({
+        notizen: [zeile("a", "Fingersatz"), zeile("b", "Bloch"), zeile("c", "Einkauf")],
+      }),
+    );
+    await zeige();
+    const feld = per<HTMLInputElement>("notiz-suche")!;
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => tippe(feld, "Bloch"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(NOTIZ_SUCH_DEBOUNCE_MS - 40);
+      });
+      expect(ziel.querySelectorAll('[data-testid="notiz-zeile"]')).toHaveLength(3);
+
+      await act(async () => tippe(feld, "Einkauf"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(NOTIZ_SUCH_DEBOUNCE_MS);
+      });
+      expect(ziel.querySelectorAll('[data-testid="notiz-zeile"]')).toHaveLength(1);
+      expect(per("notiz-zeile")!.textContent).toContain("Einkauf");
+
+      // Clearing resets immediately without waiting for debounce
+      await act(async () => tippe(feld, ""));
+      expect(ziel.querySelectorAll('[data-testid="notiz-zeile"]')).toHaveLength(3);
+
+      // Unmount cancels pending debounce timer cleanly
+      await act(async () => tippe(feld, "Bloch"));
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      await act(async () => root.unmount());
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("makes a new note inside a group at once", async () => {

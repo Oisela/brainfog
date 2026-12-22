@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FachZeile, NotizZeile } from "../api";
 import type { BaumOrdner } from "./baum";
-import { NotizBaum, sammleTrefferOrdner } from "./NotizBaum";
+import { BAUM_SUCH_DEBOUNCE_MS, NotizBaum, sammleTrefferOrdner } from "./NotizBaum";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -87,48 +87,110 @@ describe("NotizBaum", () => {
     });
   }
 
-  it("filters tree by title when typing, and resets on Escape", async () => {
-    await zeige();
-    const filter = ziel.querySelector<HTMLInputElement>('[data-testid="baum-filter"]')!;
-    expect(filter).not.toBeNull();
+  it("filters tree by title when typing (debounced), and resets immediately on Escape", async () => {
+    vi.useFakeTimers();
+    try {
+      await zeige();
+      const filter = ziel.querySelector<HTMLInputElement>('[data-testid="baum-filter"]')!;
+      expect(filter).not.toBeNull();
 
-    // Initially all are visible
-    const alleTitelVorher = Array.from(ziel.querySelectorAll(".baum-notiz, .baum-titel")).map(
-      (e) => e.textContent?.trim(),
-    );
-    expect(alleTitelVorher).toContain("Mechanik");
-    expect(alleTitelVorher).toContain("Kräfte");
-    expect(alleTitelVorher).toContain("Impuls");
-    expect(alleTitelVorher).toContain("Optik");
-    expect(alleTitelVorher).toContain("Licht");
+      // Initially all are visible
+      const alleTitelVorher = Array.from(ziel.querySelectorAll(".baum-notiz, .baum-titel")).map(
+        (e) => e.textContent?.trim(),
+      );
+      expect(alleTitelVorher).toContain("Mechanik");
+      expect(alleTitelVorher).toContain("Kräfte");
+      expect(alleTitelVorher).toContain("Impuls");
+      expect(alleTitelVorher).toContain("Optik");
+      expect(alleTitelVorher).toContain("Licht");
 
-    // Filter for "Kräfte"
-    await act(async () => {
+      // Filter for "Kräfte": not applied before debounce elapses
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-      setter.call(filter, "Kräfte");
-      filter.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+      await act(async () => {
+        setter.call(filter, "Kräfte");
+        filter.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(BAUM_SUCH_DEBOUNCE_MS - 30);
+      });
+      expect(Array.from(ziel.querySelectorAll(".baum-notiz, .baum-titel")).map((e) => e.textContent?.trim())).toContain(
+        "Optik",
+      );
 
-    const alleTitelGefiltert = Array.from(ziel.querySelectorAll(".baum-notiz, .baum-titel")).map(
-      (e) => e.textContent?.trim(),
-    );
-    expect(alleTitelGefiltert).toContain("Mechanik");
-    expect(alleTitelGefiltert).toContain("Kräfte");
-    expect(alleTitelGefiltert).not.toContain("Impuls");
-    expect(alleTitelGefiltert).not.toContain("Optik");
-    expect(alleTitelGefiltert).not.toContain("Licht");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30);
+      });
 
-    // Press Escape to reset filter
-    await act(async () => {
-      filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    expect(filter.value).toBe("");
+      const alleTitelGefiltert = Array.from(ziel.querySelectorAll(".baum-notiz, .baum-titel")).map(
+        (e) => e.textContent?.trim(),
+      );
+      expect(alleTitelGefiltert).toContain("Mechanik");
+      expect(alleTitelGefiltert).toContain("Kräfte");
+      expect(alleTitelGefiltert).not.toContain("Impuls");
+      expect(alleTitelGefiltert).not.toContain("Optik");
+      expect(alleTitelGefiltert).not.toContain("Licht");
 
-    const alleTitelNachReset = Array.from(ziel.querySelectorAll(".baum-notiz, .baum-titel")).map(
-      (e) => e.textContent?.trim(),
-    );
-    expect(alleTitelNachReset).toContain("Optik");
-    expect(alleTitelNachReset).toContain("Impuls");
+      // Press Escape to reset filter immediately without waiting for debounce
+      await act(async () => {
+        filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(filter.value).toBe("");
+
+      const alleTitelNachReset = Array.from(ziel.querySelectorAll(".baum-notiz, .baum-titel")).map(
+        (e) => e.textContent?.trim(),
+      );
+      expect(alleTitelNachReset).toContain("Optik");
+      expect(alleTitelNachReset).toContain("Impuls");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("debounces rapid tree filter edits, clears immediately on empty input, and cleans up timer on unmount (#2680)", async () => {
+    vi.useFakeTimers();
+    try {
+      await zeige();
+      const filter = ziel.querySelector<HTMLInputElement>('[data-testid="baum-filter"]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      const tippe = async (wert: string) => {
+        await act(async () => {
+          setter.call(filter, wert);
+          filter.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      };
+
+      await tippe("Optik");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(BAUM_SUCH_DEBOUNCE_MS - 40);
+      });
+      // Replace query before first timer fires -> timer resets
+      await tippe("Impuls");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(BAUM_SUCH_DEBOUNCE_MS - 40);
+      });
+      // Still unfiltered because second timer has not elapsed
+      expect(Array.from(ziel.querySelectorAll(".baum-notiz")).map((e) => e.textContent?.trim())).toContain("Licht");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(40);
+      });
+      expect(Array.from(ziel.querySelectorAll(".baum-notiz")).map((e) => e.textContent?.trim())).toEqual(["Impuls"]);
+
+      // Clearing to empty string resets immediately without advancing timers
+      await tippe("");
+      expect(Array.from(ziel.querySelectorAll(".baum-notiz")).map((e) => e.textContent?.trim())).toContain("Licht");
+
+      // Typing and unmounting before debounce fires must clear the pending timer cleanly
+      await tippe("Licht");
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      await act(async () => root.unmount());
+      expect(vi.getTimerCount()).toBe(0);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(BAUM_SUCH_DEBOUNCE_MS * 2);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("navigates tree with arrow keys (roving focus, expand/collapse, parent navigation)", async () => {

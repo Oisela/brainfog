@@ -6,6 +6,9 @@ import { notizBestand, useNotizBestand } from "./bestand";
 import { treffer } from "./wechsler";
 import "./reiter.css";
 
+/** Delay before filtering the quick switcher while typing; clearing resets immediately. */
+export const WECHSLER_SUCH_DEBOUNCE_MS = 160;
+
 /** Whether the quick switcher is open; Strg+O and the search button of the tree open it. */
 export function neuerWechsler() {
   let offen = false;
@@ -48,6 +51,7 @@ export function Schnellwechsler({ onOeffne, wechsler = notizWechsler }: Props) {
 function Wechsler({ onOeffne, wechsler }: Required<Props>) {
   const { liste } = useNotizBestand();
   const [suche, setSuche] = useState("");
+  const [gefilterteSuche, setGefilterteSuche] = useState("");
   const [wahl, setWahl] = useState(0);
   const [fehler, setFehler] = useState<string | null>(null);
   const listeId = useId();
@@ -55,9 +59,17 @@ function Wechsler({ onOeffne, wechsler }: Required<Props>) {
     // Notes may have come in from Obsidian or a sync since the list was read.
     void notizBestand.laden();
   }, []);
+  useEffect(() => {
+    if (!suche.trim()) {
+      setGefilterteSuche("");
+      return;
+    }
+    const timer = setTimeout(() => setGefilterteSuche(suche), WECHSLER_SUCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [suche]);
 
-  const gefunden = useMemo(() => treffer(liste?.notizen ?? [], suche), [liste, suche]);
-  const titel = suche.trim();
+  const gefunden = useMemo(() => treffer(liste?.notizen ?? [], gefilterteSuche), [liste, gefilterteSuche]);
+  const titel = gefilterteSuche.trim();
   // A new note of this name, unless one is called exactly so.
   const neu = titel !== "" && !gefunden.some((n) => normalisiere(n.titel) === normalisiere(titel));
   const anzahl = gefunden.length + (neu ? 1 : 0);
@@ -67,16 +79,21 @@ function Wechsler({ onOeffne, wechsler }: Required<Props>) {
     wechsler.schliesse();
   }
 
-  async function nimm(i: number, neuerTab: boolean) {
-    const n = gefunden[i];
+  async function nimm(i: number, neuerTab: boolean, sofort = false) {
+    const aktivSuche = sofort && suche !== gefilterteSuche ? suche : gefilterteSuche;
+    const aktivGefunden = aktivSuche === gefilterteSuche ? gefunden : treffer(liste?.notizen ?? [], aktivSuche);
+    const aktivTitel = aktivSuche.trim();
+    const aktivNeu =
+      aktivTitel !== "" && !aktivGefunden.some((n) => normalisiere(n.titel) === normalisiere(aktivTitel));
+    const n = aktivGefunden[i];
     if (n) {
       zu();
       onOeffne(n.id, neuerTab);
       return;
     }
-    if (!neu) return;
+    if (!aktivNeu) return;
     try {
-      const seite = await notizSeiteAnlegen(titel, null, [], []);
+      const seite = await notizSeiteAnlegen(aktivTitel, null, [], []);
       zu();
       onOeffne(seite.id, neuerTab);
     } catch (e) {
@@ -91,7 +108,7 @@ function Wechsler({ onOeffne, wechsler }: Required<Props>) {
       setWahl((aktuell + (e.key === "ArrowDown" ? 1 : anzahl - 1)) % anzahl);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      void nimm(aktuell, e.ctrlKey || e.metaKey);
+      void nimm(aktuell, e.ctrlKey || e.metaKey, true);
     }
   }
 

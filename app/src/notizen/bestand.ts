@@ -29,6 +29,8 @@ const LEER: Bestand = { liste: null, faecher: [], fehler: null };
  */
 export function neuerBestand(): NotizBestand {
   let z = LEER;
+  let listeLauf = 0;
+  let fachLauf = 0;
   const hoerer = new Set<() => void>();
   function setze(neu: Partial<Bestand>) {
     z = { ...z, ...neu };
@@ -40,18 +42,32 @@ export function neuerBestand(): NotizBestand {
       hoerer.add(f);
       return () => hoerer.delete(f);
     },
-    laden: () =>
-      notizenListe().then(
-        (liste) => setze({ liste, fehler: null }),
-        (e) => setze({ fehler: String(e) }),
-      ),
+    laden: () => {
+      const nr = ++listeLauf;
+      return notizenListe().then(
+        (liste) => {
+          if (nr === listeLauf) setze({ liste, fehler: null });
+        },
+        (e) => {
+          if (nr === listeLauf) setze({ fehler: String(e) });
+        },
+      );
+    },
     // Subjects only group and name: without them every note still shows.
-    ladeFaecher: () =>
-      faecherUebersicht().then(
-        (u) => setze({ faecher: u.faecher }),
+    ladeFaecher: () => {
+      const nr = ++fachLauf;
+      return faecherUebersicht().then(
+        (u) => {
+          if (nr === fachLauf) setze({ faecher: u.faecher });
+        },
         () => {},
-      ),
-    vonVorn: () => setze(LEER),
+      );
+    },
+    vonVorn: () => {
+      listeLauf++;
+      fachLauf++;
+      setze(LEER);
+    },
   };
 }
 

@@ -158,6 +158,9 @@ export function Seite({
   );
 
   const stand = useRef("");
+  const ladeNr = useRef(0);
+  const aktivId = useRef<string | null>(id);
+  aktivId.current = id;
   const textSpeicher = useRef<NotizSpeicher | null>(null);
   const eigenerGriff = useRef<EditorGriff | null>(null);
   const griff = fremderGriff ?? eigenerGriff;
@@ -171,10 +174,30 @@ export function Seite({
   konfliktRef.current = konflikt;
 
   useEffect(() => {
+    const lauf = ++ladeNr.current;
+    aktivId.current = id;
     let lebt = true;
+    const gilt = () => lebt && ladeNr.current === lauf;
     const schliessen: (() => void)[] = [];
     let schaut = false;
     let eigenerTitel = "";
+    // Per-note stand so an autosave flush after switching notes cannot read or overwrite the new note's stand.
+    let eigenerStand = "";
+
+    // Reset page state immediately on id change so an old draft never lingers into the next note.
+    stand.current = "";
+    setSeite(null);
+    setLadeFehler(null);
+    setText("");
+    setZustand("ruhe");
+    setFehler(null);
+    setKonflikt(null);
+    setNeuGeladen(false);
+    setGespeichertUm(null);
+    setMeldung(null);
+    setGezogen(null);
+    setWohin(false);
+    setNeuerTitel(null);
 
     let letzteTitelQuelle: string | null = null;
     // Mirrors `lern_core::notizen::titel_aus_text`: first heading of any level (#..######) outside
@@ -204,10 +227,12 @@ export function Seite({
     };
 
     async function schreibeText(t: string) {
-      const r = await notizSeiteSpeichern(id, t, stand.current);
+      if (gilt()) eigenerStand = stand.current;
+      const r = await notizSeiteSpeichern(id, t, eigenerStand);
       if (r.art === "ok") {
-        stand.current = r.stand;
-        if (lebt) {
+        eigenerStand = r.stand;
+        if (gilt()) {
+          stand.current = r.stand;
           setSeite((s) => s && { ...s, knoten: r.knoten });
           setKonflikt(null);
           const ueb = titelQuelle(t);
@@ -216,7 +241,7 @@ export function Seite({
             // The core may have named the page by its heading or first line just now.
             void notizSeiteLesen(id).then(
               (n) => {
-                if (!lebt) return;
+                if (!gilt()) return;
                 eigenerTitel = n.titel;
                 setSeite((s) => (s && s.titel !== n.titel ? { ...s, titel: n.titel } : s));
                 onTitelGeaendert?.();
@@ -227,7 +252,7 @@ export function Seite({
         }
         return;
       }
-      if (lebt && !fensterSchliesst()) {
+      if (gilt() && !fensterSchliesst()) {
         setKonflikt({ text: r.text, stand: r.stand });
         throw "Die Datei wurde außerhalb der App geändert.";
       }
@@ -247,14 +272,15 @@ export function Seite({
      */
     async function schaueNachAussen() {
       const speicher = textSpeicher.current;
-      if (!lebt || schaut || !speicher || speicher.offen() || konfliktRef.current) return;
+      if (!gilt() || schaut || !speicher || speicher.offen() || konfliktRef.current) return;
       schaut = true;
       const vorher = stand.current;
       try {
         const n = await notizSeiteLesen(id);
         // Typed, saved or asked in the meantime: what was read may be old already.
-        if (!lebt || stand.current !== vorher || speicher.offen() || konfliktRef.current) return;
+        if (!gilt() || stand.current !== vorher || speicher.offen() || konfliktRef.current) return;
         if (n.stand !== vorher && speicher.uebernehmen(n.text)) {
+          eigenerStand = n.stand;
           stand.current = n.stand;
           griff.current?.neuLaden(n.text);
           // The lazy editor may not stand yet (no `griff`): it starts from `seite.text`, so that
@@ -282,14 +308,15 @@ export function Seite({
       .then(() => notizSeiteLesen(id))
       .then(
         (n) => {
-          if (!lebt) return;
+          if (!gilt()) return;
           eigenerTitel = n.titel;
+          eigenerStand = n.stand;
           letzteTitelQuelle = titelQuelle(n.text);
           stand.current = n.stand;
           setSeite(n);
           setText(n.text);
           const melde = (z: SpeicherZustand, f?: string) => {
-            if (!lebt) return;
+            if (!gilt()) return;
             setZustand(z);
             setFehler(f ?? null);
             setNeuGeladen(false);
@@ -310,18 +337,19 @@ export function Seite({
           });
         },
         (e) => {
-          if (!lebt) return;
+          if (!gilt()) return;
           if (stillBeiFehlen && String(e) === NOTIZ_FEHLT) onZurueck();
           else setLadeFehler(String(e));
         },
       );
     // Links work without suggestions too, so a failure here costs nothing but the list.
     verweisZiele().then(
-      (z) => lebt && setZiele(z),
+      (z) => gilt() && setZiele(z),
       () => {},
     );
     return () => {
       lebt = false;
+      if (aktivId.current === id) aktivId.current = null;
       // Leaving the note or the view: write what is still open.
       for (const s of schliessen) s();
       textSpeicher.current = null;
@@ -367,23 +395,27 @@ export function Seite({
 
 
   async function verschieben(ablage: string, wohin: string) {
+    const zielId = id;
     setWohin(false);
     setMeldung(null);
     setGezogen(null);
     try {
-      setGezogen({ ...(await notizVerschieben(id, await echteAblage(ablage))), wohin });
+      const erg = await notizVerschieben(zielId, await echteAblage(ablage));
+      if (aktivId.current !== zielId) return;
+      setGezogen({ ...erg, wohin });
     } catch (e) {
-      setMeldung(String(e));
+      if (aktivId.current === zielId) setMeldung(String(e));
     }
     void notizBestand.laden();
   }
 
   async function verschiebenZurueck(g: Gezogen) {
+    const zielId = id;
     setGezogen(null);
     try {
       await notizVerschiebenZurueck(g.id, g.von, g.fach);
     } catch (e) {
-      setMeldung(String(e));
+      if (aktivId.current === zielId) setMeldung(String(e));
     }
     void notizBestand.laden();
   }
@@ -428,8 +460,6 @@ export function Seite({
     else setMeldung(`${artWort(z.art)} „${z.titel}“ lässt sich von hier nicht öffnen.`);
   }
 
-  const aktivId = useRef(id);
-  aktivId.current = id;
   const zuordnenKette = useRef<Promise<void>>(Promise.resolve());
 
   function zuordnen(aendere: (b: Bezuege) => Bezuege): Promise<void> {
@@ -456,15 +486,17 @@ export function Seite({
 
   async function umbenennen(t: string) {
     if (!t || t === titel) return;
+    const zielId = id;
     try {
       await textSpeicher.current?.sofort();
-      await notizTitelSetzen(id, t);
-      const aktuell = await notizSeiteLesen(id);
+      await notizTitelSetzen(zielId, t);
+      const aktuell = await notizSeiteLesen(zielId);
+      if (aktivId.current !== zielId) return;
       stand.current = aktuell.stand;
       setSeite((s) => (s ? { ...s, titel: aktuell.titel } : aktuell));
       onTitelGeaendert?.();
     } catch (f) {
-      setFehler(String(f));
+      if (aktivId.current === zielId) setFehler(String(f));
     }
   }
 
@@ -484,13 +516,16 @@ export function Seite({
   }
 
   async function loeschen() {
+    const zielId = id;
+    const loeschTitel = titel.trim() || "Ohne Titel";
     setMeldung(null);
     try {
       await textSpeicher.current?.sofort();
-      await notizLoeschen(id);
-      onGeloescht(titel.trim() || "Ohne Titel");
+      await notizLoeschen(zielId);
+      if (aktivId.current !== zielId) return;
+      onGeloescht(loeschTitel);
     } catch (e) {
-      setMeldung(String(e));
+      if (aktivId.current === zielId) setMeldung(String(e));
     }
   }
 
@@ -638,6 +673,7 @@ export function Seite({
               <div className="notiz-text" onKeyDown={onTextTaste} hidden={lesen}>
                 <Suspense fallback={<p className="klein gedaempft notiz-laedt">Editor wird geladen …</p>}>
                   <SeitenEditor
+                    key={id}
                     anfang={seite.text}
                     eigeneId={id}
                     bereich={`Text von ${seite.titel}`}

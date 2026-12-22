@@ -1,7 +1,10 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { DoppelteId, FachZeile, Kaputt, NotizListe, NotizZeile } from "../api";
 import { gedanken } from "../sprache/gedanke";
 import { auszug, datumKurz, gliedere, neuesteZuerst, passt } from "./liste";
+
+/** Delay before filtering the overview list while typing; clearing resets immediately. */
+export const NOTIZ_SUCH_DEBOUNCE_MS = 160;
 
 /** How the notes are arranged: in their real folders or by subject and topic. */
 export type Sicht = "ordner" | "faecher";
@@ -107,9 +110,20 @@ function Doppelte({ doppelte }: { doppelte: readonly DoppelteId[] }) {
 export function NotizenUebersicht(props: Props) {
   const { liste, faecher, sicht, onSicht, onOeffne, onAnlegen, onWiederherstellen, children } = props;
   const [suche, setSuche] = useState("");
+  const [gefilterteSuche, setGefilterteSuche] = useState("");
   const [fehler, setFehler] = useState<string | null>(null);
   const sucheRef = useRef<HTMLInputElement>(null);
-  const treffer = useMemo(() => (liste?.notizen ?? []).filter((n) => passt(n, suche)), [liste, suche]);
+
+  useEffect(() => {
+    if (!suche.trim()) {
+      setGefilterteSuche("");
+      return;
+    }
+    const timer = setTimeout(() => setGefilterteSuche(suche), NOTIZ_SUCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [suche]);
+
+  const treffer = useMemo(() => (liste?.notizen ?? []).filter((n) => passt(n, gefilterteSuche)), [liste, gefilterteSuche]);
   const gruppen = useMemo(() => gliedere(treffer, faecher), [treffer, faecher]);
   const zuletzt = useMemo(() => [...treffer].sort(neuesteZuerst), [treffer]);
 
@@ -128,12 +142,16 @@ export function NotizenUebersicht(props: Props) {
       e.preventDefault();
       e.stopPropagation();
       setSuche("");
+      setGefilterteSuche("");
     }
     // Exactly one match: Enter opens it, so search and writing need no mouse.
-    if (e.key === "Enter" && treffer.length === 1) onOeffne(treffer[0].id);
+    if (e.key === "Enter") {
+      const aktuell = suche === gefilterteSuche ? treffer : (liste?.notizen ?? []).filter((n) => passt(n, suche));
+      if (aktuell.length === 1) onOeffne(aktuell[0].id);
+    }
   }
 
-  const ruft = suche.trim() !== "";
+  const ruft = gefilterteSuche.trim() !== "";
 
   return (
     <section className="ansicht notizen-liste" data-testid="notizen-liste">
@@ -189,8 +207,8 @@ export function NotizenUebersicht(props: Props) {
           {treffer.length === 0 && (
             <p className="gedaempft">
               Keine Notiz passt.{" "}
-              <button className="verweis" onClick={() => void anlegen(FREI, suche.trim())}>
-                Neue Notiz „{suche.trim()}“
+              <button className="verweis" onClick={() => void anlegen(FREI, gefilterteSuche.trim())}>
+                Neue Notiz „{gefilterteSuche.trim()}“
               </button>
             </p>
           )}
