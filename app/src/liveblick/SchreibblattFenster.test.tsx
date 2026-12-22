@@ -114,4 +114,29 @@ describe("SchreibblattFenster", () => {
     expect(frame).not.toHaveBeenCalled();
     expect(knopf("Rückgängig").disabled).toBe(true);
   });
+
+  it("releases temporary offscreen canvases after exporting a frame", async () => {
+    const erzeugte: HTMLCanvasElement[] = [];
+    const origCreate = document.createElement.bind(document);
+    const spy = vi.spyOn(document, "createElement").mockImplementation(((tag: string, opt?: ElementCreationOptions) => {
+      const c = origCreate(tag, opt);
+      if (tag === "canvas") erzeugte.push(c as HTMLCanvasElement);
+      return c;
+    }) as typeof document.createElement);
+    try {
+      const frame = vi.fn();
+      await act(async () => root.render(<SchreibblattFenster onFrame={frame} />));
+      const flaeche = el.querySelector("canvas")!;
+      erzeugte.length = 0;
+      await act(async () => strich(flaeche));
+      expect(frame).toHaveBeenCalledTimes(1);
+      expect(erzeugte.length).toBeGreaterThanOrEqual(2);
+      for (const c of erzeugte) {
+        expect(c.width).toBe(0);
+        expect(c.height).toBe(0);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

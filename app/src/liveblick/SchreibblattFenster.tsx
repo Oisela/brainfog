@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { freigebenCanvas } from "../bild/speicher";
 import { SymbolBild } from "../design/SymbolBild";
 import "./liveblick.css";
 
@@ -72,14 +73,19 @@ export function SchreibblattFenster({ onFrame, onExport }: Props) {
   function bild(): string {
     const leinwand = () => Object.assign(document.createElement("canvas"), { width: BREITE, height: HOEHE });
     const tinte = leinwand();
-    zeichnen(striche, tinte, true);
     const ziel = leinwand();
-    const ctx = ziel.getContext("2d");
-    if (!ctx) return flaeche.current?.toDataURL?.("image/png") ?? "";
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, BREITE, HOEHE);
-    ctx.drawImage(tinte, 0, 0);
-    return ziel.toDataURL("image/png");
+    try {
+      zeichnen(striche, tinte, true);
+      const ctx = ziel.getContext("2d");
+      if (!ctx) return flaeche.current?.toDataURL?.("image/png") ?? "";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, BREITE, HOEHE);
+      ctx.drawImage(tinte, 0, 0);
+      return ziel.toDataURL("image/png");
+    } finally {
+      freigebenCanvas(tinte);
+      freigebenCanvas(ziel);
+    }
   }
 
   useEffect(() => {

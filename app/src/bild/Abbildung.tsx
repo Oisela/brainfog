@@ -13,6 +13,7 @@ export function useBildUrl(pfad: string): BildLage {
   const [bytes, setBytes] = useState<{ pfad: string; daten: ArrayBuffer | null } | null>(null);
   useEffect(() => {
     let aus = false;
+    setBytes((alt) => (alt?.pfad === pfad ? alt : null));
     lade(lader, pfad).then(
       (daten) => !aus && setBytes({ pfad, daten }),
       () => !aus && setBytes({ pfad, daten: null }),

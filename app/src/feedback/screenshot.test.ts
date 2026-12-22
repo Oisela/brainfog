@@ -5,6 +5,7 @@ import { FEEDBACK_UI, type Markierung } from "./markierung";
 import {
   BREITE_MAX,
   SCROLL_ATTR,
+  alsBild,
   base64Bytes,
   lageSchluessel,
   merkeScroll,
@@ -216,6 +217,60 @@ describe("nimmBildschirm", () => {
       document.createElement = origGlobalCreate;
       toSvgSpy.mockRestore();
       decode.mockRestore();
+    }
+  });
+});
+
+describe("alsBild memory hygiene", () => {
+  it("caps oversized dimensions and releases temporary canvases even on error", () => {
+    const erzeugte: HTMLCanvasElement[] = [];
+    let geseheneGroesse: [number, number] | null = null;
+    const origCreate = document.createElement.bind(document);
+    const spy = vi.spyOn(document, "createElement").mockImplementation(((tag: string, opt?: ElementCreationOptions) => {
+      const el = origCreate(tag, opt);
+      if (tag === "canvas") {
+        const c = el as HTMLCanvasElement;
+        erzeugte.push(c);
+        c.getContext = (() => ({ drawImage: () => {} })) as unknown as typeof c.getContext;
+        c.toDataURL = () => {
+          geseheneGroesse = [c.width, c.height];
+          return "data:image/png;base64,QUJD";
+        };
+      }
+      return el;
+    }) as typeof document.createElement);
+
+    try {
+      const bild = new Image();
+      const res = alsBild(bild, 10000, 5000, 1);
+      expect(res).not.toBeNull();
+      expect(geseheneGroesse).toEqual([4096, 2048]);
+      expect(erzeugte).toHaveLength(1);
+      expect(erzeugte[0].width).toBe(0);
+      expect(erzeugte[0].height).toBe(0);
+
+      // Invalid dimensions are rejected cleanly without allocating a canvas.
+      expect(alsBild(bild, 0, 500, 1)).toBeNull();
+      expect(erzeugte).toHaveLength(1);
+
+      // Throwing inside toDataURL still releases the canvas in finally.
+      spy.mockImplementationOnce(((tag: string, opt?: ElementCreationOptions) => {
+        const el = origCreate(tag, opt);
+        if (tag === "canvas") {
+          const c = el as HTMLCanvasElement;
+          erzeugte.push(c);
+          c.getContext = (() => ({ drawImage: () => {} })) as unknown as typeof c.getContext;
+          c.toDataURL = () => {
+            throw new Error("toDataURL boom");
+          };
+        }
+        return el;
+      }) as typeof document.createElement);
+      expect(() => alsBild(bild, 800, 600, 1)).toThrow("toDataURL boom");
+      expect(erzeugte[1].width).toBe(0);
+      expect(erzeugte[1].height).toBe(0);
+    } finally {
+      spy.mockRestore();
     }
   });
 });
