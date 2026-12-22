@@ -45,6 +45,9 @@ const MAX_SCAN_FILES: usize = 50_000;
 const MAX_INDEX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Prefix size inspected for NUL bytes to detect binary files disguised with a text extension.
 const BINARY_PROBE_BYTES: usize = 8 * 1024;
+/// `update_path` trusts an unchanged mtime and size only if the file is older than this: on file
+/// systems with a coarse clock (FAT: 2 s) two quick writes can share one mtime.
+const FRESH_MTIME: Duration = Duration::from_secs(5);
 /// How long a connection waits for another process holding the write lock.
 const BUSY_TIMEOUT: Duration = if cfg!(test) {
     Duration::from_millis(200)
@@ -212,32 +215,39 @@ impl Index {
         if is_hidden(&rel) && !crate::pdftext::ist_textdatei(&rel) {
             return Ok(());
         }
-        let abs = self.root.join(&rel);
+        // `symlink_metadata`: links are never followed, exactly like the scan. Otherwise the
+        // watcher would index a link target that `refresh` removes again, and could pull in
+        // files from outside the vault.
+        let meta = std::fs::symlink_metadata(self.root.join(&rel));
+        // First, because logs and images change often and the checks below list every folder.
+        if meta.as_ref().is_ok_and(|m| m.is_file()) && !is_indexable(&rel) {
+            return Ok(());
+        }
+        // Gone (or unreadable): drop the file, or the whole folder with everything below.
+        let Ok(meta) = meta else {
+            return self.remove_path(path);
+        };
         // A path that exists only under another spelling (`impuls.md` after a rename to
         // `Impuls.md` on a case-insensitive file system) counts as gone. Otherwise the
         // old and the new spelling would both end up in the index.
         if self.behind_symlink(&rel) || !self.spelled_exactly(&rel) {
             return self.remove_path(path);
         }
-        // `symlink_metadata`: links are never followed, exactly like the scan. Otherwise the
-        // watcher would index a link target that `refresh` removes again, and could pull in
-        // files from outside the vault.
-        let meta = match std::fs::symlink_metadata(&abs) {
-            Ok(m) => m,
-            // Gone (or unreadable): drop the file, or the whole folder with everything below.
-            Err(_) => return self.remove_path(path),
-        };
         let file_type = meta.file_type();
         if file_type.is_dir() {
             self.refresh_prefix(&rel)
         } else if !file_type.is_file() {
             self.remove_path(path)
-        } else if !is_indexable(&rel) {
-            Ok(())
         } else {
             let Some(st) = stat_from_meta(&meta) else {
                 return self.remove_path(path);
             };
+            let settled = meta
+                .modified()
+                .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > FRESH_MTIME));
+            if settled && self.is_current(&rel, &st)? {
+                return Ok(());
+            }
             match read_doc(&self.root, &rel, &st) {
                 Some(doc) => {
                     let tx = write_tx(&mut self.conn)?;
@@ -249,6 +259,14 @@ impl Index {
                 None => self.remove_path(path),
             }
         }
+    }
+
+    /// Is `rel` indexed with exactly this mtime and size?
+    fn is_current(&self, rel: &str, st: &FileStat) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT 1 FROM docs WHERE pfad = ?1 AND mtime = ?2 AND groesse = ?3")?
+            .exists(params![rel, st.mtime, st.size])?)
     }
 
     /// Removes a file, or everything below a folder, from the index.
@@ -456,13 +474,17 @@ impl Index {
         let tx = write_tx(&mut self.conn)?;
         let mut known: HashMap<String, (i64, i64)> = HashMap::new();
         {
-            let mut stmt = tx.prepare("SELECT pfad, mtime, groesse FROM docs")?;
-            let rows = stmt.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+            let mut stmt = tx.prepare(if prefix.is_empty() {
+                "SELECT pfad, mtime, groesse FROM docs WHERE ?1 = ''"
+            } else {
+                // The folder itself or anything below it, see `delete_below`.
+                "SELECT pfad, mtime, groesse FROM docs
+                 WHERE pfad = ?1 OR (pfad > ?1 || '/' AND pfad < ?1 || '0')"
+            })?;
+            let rows = stmt.query_map([prefix], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
             for row in rows {
                 let (pfad, v): (String, (i64, i64)) = row?;
-                if under(&pfad, prefix) {
-                    known.insert(pfad, v);
-                }
+                known.insert(pfad, v);
             }
         }
 
@@ -703,23 +725,18 @@ fn delete_exact(tx: &rusqlite::Transaction<'_>, pfad: &str) -> Result<()> {
 }
 
 fn delete_below(tx: &rusqlite::Transaction<'_>, dir: &str) -> Result<()> {
-    // substr instead of LIKE: folder names may contain '%' and '_'.
-    let prefix = format!("{dir}/");
-    let len = i64::try_from(prefix.chars().count()).unwrap_or(i64::MAX);
+    // A range uses the index on `pfad`, and '%' or '_' in folder names mean nothing special.
+    // '0' is the character right after '/', so the range holds exactly what starts with `dir/`.
     tx.execute(
-        "DELETE FROM suche WHERE rowid IN (SELECT rowid FROM docs WHERE substr(pfad, 1, ?1) = ?2)",
-        params![len, prefix],
+        "DELETE FROM suche WHERE rowid IN
+             (SELECT rowid FROM docs WHERE pfad > ?1 || '/' AND pfad < ?1 || '0')",
+        [dir],
     )?;
     tx.execute(
-        "DELETE FROM docs WHERE substr(pfad, 1, ?1) = ?2",
-        params![len, prefix],
+        "DELETE FROM docs WHERE pfad > ?1 || '/' AND pfad < ?1 || '0'",
+        [dir],
     )?;
     Ok(())
-}
-
-/// Is `pfad` the folder `prefix` or inside it? `""` is the whole vault.
-fn under(pfad: &str, prefix: &str) -> bool {
-    prefix.is_empty() || pfad == prefix || pfad.starts_with(&format!("{prefix}/"))
 }
 
 /// Any path component starting with a dot (`.git`, `.lern`, `.obsidian`, `.tmpXYZ`).
@@ -771,15 +788,15 @@ fn scan_limited(
 ) -> Result<Vec<(String, FileStat)>> {
     let mut out = Vec::new();
     if start.is_dir() && max_files > 0 {
-        walk(root, start, true, 0, max_depth, max_files, &mut out)?;
+        walk(root, start, 0, max_depth, max_files, &mut out)?;
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
 }
 
 /// A folder that disappears or is off limits while we walk must not stop the whole scan
-/// (sync tools and editors move things around). Only the starting folder is reported.
-fn skippable(e: &std::io::Error) -> bool {
+/// (sync tools and editors move things around). Only the vault itself is reported.
+pub(crate) fn skippable(e: &std::io::Error) -> bool {
     matches!(
         e.kind(),
         std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
@@ -789,7 +806,6 @@ fn skippable(e: &std::io::Error) -> bool {
 fn walk(
     root: &Path,
     dir: &Path,
-    top: bool,
     depth: usize,
     max_depth: usize,
     max_files: usize,
@@ -800,7 +816,7 @@ fn walk(
     }
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
-        Err(e) if !top && skippable(&e) => return Ok(()),
+        Err(e) if dir != root && skippable(&e) => return Ok(()),
         Err(e) => return Err(io(dir)(e)),
     };
     for entry in entries {
@@ -826,7 +842,7 @@ fn walk(
         let path = entry.path();
         if kind.is_dir() {
             if depth < max_depth {
-                walk(root, &path, false, depth + 1, max_depth, max_files, out)?;
+                walk(root, &path, depth + 1, max_depth, max_files, out)?;
             }
         } else if kind.is_file() {
             let Ok(rel) = path.strip_prefix(root) else {
@@ -2499,5 +2515,122 @@ umwandeln.";
             paths(&idx.search("Schleifenfest", 5).unwrap()),
             ["notizen/ok.md"]
         );
+    }
+
+    #[test]
+    fn an_empty_vault_and_missing_folders_are_no_error() {
+        let (_d, v) = vault();
+        let mut idx = built(&v);
+        for folder in crate::vault::FOLDERS {
+            fs::remove_dir_all(v.root().join(folder)).unwrap();
+        }
+        assert_eq!(idx.rebuild().unwrap(), 0);
+        idx.refresh().unwrap();
+        idx.update_path(Path::new("")).unwrap();
+        idx.update_path(Path::new("notizen")).unwrap();
+        assert_eq!(count(&idx), 0);
+        assert!(idx.search("Impuls", 5).unwrap().is_empty());
+        assert!(idx.search("im", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn update_path_rereads_only_what_may_have_changed() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        let datei = v.root().join("notizen/a.md");
+        let setze_alter = |sekunden| {
+            let zeit = std::time::SystemTime::now() - Duration::from_secs(sekunden);
+            let f = fs::File::options().write(true).open(&datei).unwrap();
+            f.set_modified(zeit).unwrap();
+        };
+        let marker = |idx: &Index| {
+            idx.conn
+                .execute("UPDATE docs SET typ = 'marker'", [])
+                .unwrap();
+        };
+        let typ = |idx: &Index| -> String {
+            idx.conn
+                .query_row("SELECT typ FROM docs", [], |r| r.get(0))
+                .unwrap()
+        };
+        setze_alter(3600);
+        let mut idx = built(&v);
+        marker(&idx);
+        idx.update_path(Path::new("notizen/a.md")).unwrap();
+        assert_eq!(typ(&idx), "marker", "same mtime and size: not read again");
+
+        // Same size, other mtime.
+        setze_alter(1800);
+        idx.update_path(Path::new("notizen/a.md")).unwrap();
+        assert_eq!(typ(&idx), "notiz");
+
+        // Just written: a second write may share the mtime, so the stamp is not trusted.
+        setze_alter(0);
+        idx.refresh().unwrap();
+        marker(&idx);
+        idx.update_path(Path::new("notizen/a.md")).unwrap();
+        assert_eq!(typ(&idx), "notiz");
+    }
+
+    #[test]
+    fn folder_updates_leave_neighbours_with_similar_names_alone() {
+        let (_d, v) = vault();
+        // `-` and `.` sort before `/`, `0` right after it; `%` and `_` are no wildcards.
+        let nachbarn = ["n/a_b-c/x.md", "n/a_b.c/x.md", "n/a_b0/x.md", "n/aXb/x.md"];
+        for rel in nachbarn {
+            put(&v, rel, &note("Nachbar", "x"));
+        }
+        put(&v, "n/a_b/x.md", &note("Ordner", "x"));
+        put(&v, "n/a_b/ä/y.md", &note("Ordner", "y"));
+        let mut idx = built(&v);
+        assert_eq!(count(&idx), 6);
+
+        fs::remove_dir_all(v.root().join("n/a_b/ä")).unwrap();
+        idx.update_path(Path::new("n/a_b")).unwrap();
+        assert_eq!(count(&idx), 5);
+        fs::remove_dir_all(v.root().join("n/a_b")).unwrap();
+        idx.update_path(Path::new("n/a_b")).unwrap();
+        assert_eq!(count(&idx), 4);
+        assert!(idx.search("Ordner", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn files_and_folders_gone_after_the_scan_are_skipped() {
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        let files = scan(v.root(), v.root()).unwrap();
+        fs::remove_dir_all(v.root().join("notizen")).unwrap();
+        assert!(read_doc(v.root(), &files[0].0, &files[0].1).is_none());
+
+        let mut out = Vec::new();
+        let weg = v.root().join("notizen");
+        walk(v.root(), &weg, 0, 4, 10, &mut out).unwrap();
+        assert!(out.is_empty());
+        // Only the vault itself must be readable: "no notes" would empty the index.
+        assert!(walk(&weg, &weg, 0, 4, 10, &mut out).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn update_path_drops_broken_links_and_locked_folders() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_d, v) = vault();
+        put(&v, "notizen/a.md", &note("Alpha", "Text"));
+        put(&v, "gesperrt/x.md", &note("Gesperrt", "x"));
+        let mut idx = built(&v);
+
+        let datei = v.root().join("notizen/a.md");
+        fs::remove_file(&datei).unwrap();
+        std::os::unix::fs::symlink(v.root().join("gibt-es-nicht.md"), &datei).unwrap();
+        idx.update_path(Path::new("notizen/a.md")).unwrap();
+        assert!(idx.search("Alpha", 5).unwrap().is_empty());
+
+        let locked = v.root().join("gesperrt");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let readable_anyway = fs::read_dir(&locked).is_ok(); // running as root
+        let result = idx.update_path(Path::new("gesperrt"));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        result.unwrap();
+        assert_eq!(count(&idx), i64::from(readable_anyway));
     }
 }

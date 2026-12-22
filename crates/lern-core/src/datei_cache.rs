@@ -115,6 +115,8 @@ impl DateiCache {
                     {
                         k.treffer += 1;
                     }
+                    // Up to 8 MiB are copied: other readers must not wait for that.
+                    drop(k);
                     return Ok(daten.to_vec());
                 }
             }
@@ -136,6 +138,7 @@ impl DateiCache {
                 if stempel.is_some() {
                     let mut k = self.kern.lock().unwrap_or_else(PoisonError::into_inner);
                     k.offen.retain(|(id, ..)| *id != lese_id);
+                    k.entferne_schluessel(&schluessel);
                 }
                 return Err(e);
             }
@@ -143,6 +146,11 @@ impl DateiCache {
         let Some(s) = stempel else {
             return Ok(roh);
         };
+        // Only cache if the read bytes still match the metadata length and fit the cache caps
+        // (avoids copying large files such as PDFs into an Arc just to discard it).
+        // Copied before taking the lock, like the hit above.
+        let daten: Option<Arc<[u8]>> =
+            (roh.len() as u64 == s.len && self.passt(roh.len())).then(|| Arc::from(roh.as_slice()));
         let mut k = self.kern.lock().unwrap_or_else(PoisonError::into_inner);
         let veraltet = k
             .offen
@@ -152,13 +160,10 @@ impl DateiCache {
         if veraltet {
             return Ok(roh);
         }
-        // Only cache if the read bytes still match the metadata length and fit the cache caps
-        // (avoids copying large files such as PDFs into an Arc just to discard it).
-        if roh.len() as u64 != s.len || !self.passt(roh.len()) {
-            k.entferne_schluessel(&schluessel);
-            return Ok(roh);
+        match daten {
+            Some(daten) => self.einfuegen(&mut k, schluessel, s, daten),
+            None => k.entferne_schluessel(&schluessel),
         }
-        self.einfuegen(&mut k, schluessel, s, Arc::from(roh.as_slice()));
         Ok(roh)
     }
 
@@ -168,7 +173,11 @@ impl DateiCache {
 
     /// Convenience wrapper that fetches `Metadata` and reads through the cache.
     pub fn lies_bytes_pfad(&self, pfad: &Path) -> Result<Vec<u8>> {
-        let meta = std::fs::metadata(pfad).map_err(io(pfad))?;
+        let meta = std::fs::metadata(pfad).map_err(|e| {
+            // Gone or off limits: do not hold its bytes until the LRU gets there.
+            self.ungueltig(pfad);
+            io(pfad)(e)
+        })?;
         let kanon = std::fs::canonicalize(pfad).unwrap_or_else(|_| pfad.to_path_buf());
         self.lies_bytes(&kanon, &meta)
     }
@@ -572,5 +581,39 @@ mod tests {
             "size mismatch must evict stale entry instead of caching"
         );
         assert_eq!(cache.gesamt_bytes(), 0);
+    }
+
+    #[test]
+    fn a_vanished_file_is_an_error_and_frees_its_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join("weg.md");
+        write_atomic(&pfad, b"kurz").unwrap();
+        let kanon = std::fs::canonicalize(&pfad).unwrap();
+        let meta = std::fs::metadata(&kanon).unwrap();
+        let cache = DateiCache::neu(8, 1024, 512);
+
+        cache.lies_bytes_pfad(&pfad).unwrap();
+        assert_eq!(cache.gesamt_bytes(), 4);
+        std::fs::remove_file(&pfad).unwrap();
+        assert!(cache.lies_bytes_pfad(&pfad).is_err());
+        assert_eq!((cache.len(), cache.gesamt_bytes()), (0, 0));
+
+        // Gone between the caller's `metadata` and the read, with an older entry in the cache.
+        write_atomic(&pfad, b"laenger").unwrap();
+        cache.lies_bytes_pfad(&pfad).unwrap();
+        std::fs::remove_file(&pfad).unwrap();
+        assert!(cache.lies_bytes(&kanon, &meta).is_err());
+        assert_eq!((cache.len(), cache.gesamt_bytes()), (0, 0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broken_symlinks_are_an_error_and_never_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link.md");
+        std::os::unix::fs::symlink(dir.path().join("fehlt.md"), &link).unwrap();
+        let cache = DateiCache::neu(8, 1024, 512);
+        assert!(cache.lies_bytes_pfad(&link).is_err());
+        assert_eq!(cache.len(), 0);
     }
 }
