@@ -30,6 +30,8 @@ interface Props {
   text?: SchreibText;
   /** A file appeared in the project folder (the exported PDF): the tree reads it in. */
   onDateienNeu?: () => void;
+  /** A build produced a fresh preview PDF (so an editor-only board tile can refresh). */
+  onPdfNeu?: (hauptdatei: string | null) => void;
   /** Initial pane layout (`"split"` by default; `"editor"` when unfolded beside a PDF tile). */
   startAnsicht?: Ansicht;
   /** Optional controls (e.g. "Zoom ran", "Aufs Board", "LaTeX zu") appended to the head. */
@@ -72,7 +74,7 @@ function useSchmal() {
  * The LaTeX workspace of Dateien (0.9, L3): source and live PDF side by side, auto build after a
  * pause, SyncTeX both ways, the compiler's console and the writing coach on the prose only.
  */
-export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, startAnsicht = "split", kopfAktionen, latex = latexApi }: Props) {
+export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, onPdfNeu, startAnsicht = "split", kopfAktionen, latex = latexApi }: Props) {
   const [projekt, setProjekt] = useState<LatexProjekt | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [haupt, setHaupt] = useState<string | null>(null);
@@ -163,6 +165,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, start
         setPdfNr((n) => n + 1);
         // The new PDF opens at its top, not at the last Strg+J place.
         setSprung(null);
+        onPdfNeu?.(hauptRef.current);
       }
       if (!e.ok && e.status !== "kein_compiler" && e.status !== "abgebrochen") setKonsole(true);
       // Outline and file list as saved now; the editor keeps its own text.

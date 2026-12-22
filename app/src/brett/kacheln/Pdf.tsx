@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import type { Datei } from "../../../../typen/Datei";
 import type { Farbe } from "../../../../typen/Farbe";
 import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
+import { pdfCacheUngueltig } from "../../ansichten/pdf-laden";
 import { explorerApi } from "../../explorer/api";
 import { oeffneInDateien } from "../../explorer/oeffnen";
 import { useNavigation } from "../../layout/navigation";
@@ -63,6 +64,10 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
   const [latexOffen, setLatexOffen] = useState(false);
   const [ran, setRan] = useState(false);
   const [weg, setWeg] = useState({ x: 0, y: 0 });
+  const [pdfVersion, setPdfVersion] = useState(0);
+  const [vorschauHaupt, setVorschauHaupt] = useState<{ haupt: string | null } | null>(null);
+  const vorschauHauptRef = useRef(vorschauHaupt);
+  vorschauHauptRef.current = vorschauHaupt;
   const [aktiv, setAktiv] = useState(false);
   const aktivRef = useRef(aktiv);
   aktivRef.current = aktiv;
@@ -74,6 +79,8 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
     setLage({ art: "laedt" });
     setTexQuelle(null);
     setLatexOffen(false);
+    setVorschauHaupt(null);
+    setPdfVersion(0);
     (async () => {
       const gefunden = await invoke<[string, Datei] | null>("brett_kachel_datei", { ziel: el.ziel });
       if (!aktuell) return;
@@ -145,12 +152,16 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
     setLatexOffen(false);
     setRan(false);
     setWeg({ x: 0, y: 0 });
+    if (vorschauHauptRef.current) {
+      setVorschauHaupt(null);
+      setPdfVersion((v) => v + 1);
+    }
   }, []);
 
   useEffect(() => {
     if (!latexOffen) return;
     const esc = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || document.activeElement?.closest(".cm-editor")) return;
+      if (e.defaultPrevented || e.key !== "Escape" || document.activeElement?.closest(".cm-editor")) return;
       e.stopPropagation();
       schliesseLatex();
     };
@@ -175,9 +186,11 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
     const los = () => {
       window.removeEventListener("pointermove", zieh);
       window.removeEventListener("pointerup", los);
+      window.removeEventListener("pointercancel", los);
     };
     window.addEventListener("pointermove", zieh);
     window.addEventListener("pointerup", los);
+    window.addEventListener("pointercancel", los);
   };
 
   // A new page or paragraph is a new jump, so the frame is searched and drawn again (NA1).
@@ -189,7 +202,20 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
   const name = lage.art === "da" ? basename(lage.datei.pfad) : lage.art === "fehlt" ? lage.name : undefined;
   const vault = lage.art === "da" ? lage.vault : "";
   const kennung = lage.art === "da" ? lage.datei.kennung : "";
+  const texPfad = texQuelle?.vaultPfad ? `${texQuelle.vaultPfad}/${texQuelle.datei.pfad}` : "";
+  const zeigeVorschau = Boolean(vorschauHaupt && texPfad);
   const lesen = useCallback(() => explorerApi.lesen(vault, kennung), [vault, kennung]);
+  const vorschauLesen = useCallback(() => latexApi.pdfLesen(texPfad, vorschauHaupt?.haupt ?? null), [texPfad, vorschauHaupt?.haupt]);
+  const exportiert = useCallback(() => {
+    if (texQuelle) void latexApi.einlesen(texQuelle.vault).catch(() => {});
+    if (vault && kennung) pdfCacheUngueltig(`datei:${vault}:${kennung}`);
+    setVorschauHaupt(null);
+    setPdfVersion((v) => v + 1);
+  }, [texQuelle, vault, kennung]);
+  const vorschauAktualisieren = useCallback((haupt: string | null) => {
+    setVorschauHaupt({ haupt });
+    setPdfVersion((v) => v + 1);
+  }, []);
   const onFehler = useCallback(
     (grund: string) =>
       setLage({
@@ -297,17 +323,17 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
         <div className="brett-pdf-inhalt">
           {lage.art === "da" && (
             <PdfFenster
-              key={lage.datei.kennung}
+              key={`${lage.datei.kennung}:${pdfVersion}`}
               datei={lage.datei.pfad}
               seite={el.seite ?? 1}
               sprung={sprung}
-              lesen={lesen}
-              meta={() => explorerApi.meta(vault, kennung)}
-              cacheSchluessel={`datei:${vault}:${kennung}`}
+              lesen={zeigeVorschau ? vorschauLesen : lesen}
+              meta={zeigeVorschau ? undefined : () => explorerApi.meta(vault, kennung)}
+              cacheSchluessel={zeigeVorschau ? undefined : `datei:${vault}:${kennung}`}
               // As in Dateien (8. 12.): marker, pen and notes work on the tile too and land in the same file.
-              schreiben={(_d, daten, stand) => explorerApi.pdfSchreiben(vault, kennung, daten, stand)}
-              notizenLesen={() => explorerApi.pdfNotizen(vault, kennung)}
-              notizSetzen={(_d, s, x, y, t) => explorerApi.pdfNotizSetzen(vault, kennung, s, x, y, t)}
+              schreiben={zeigeVorschau ? undefined : (_d, daten, stand) => explorerApi.pdfSchreiben(vault, kennung, daten, stand)}
+              notizenLesen={zeigeVorschau ? undefined : () => explorerApi.pdfNotizen(vault, kennung)}
+              notizSetzen={zeigeVorschau ? undefined : (_d, s, x, y, t) => explorerApi.pdfNotizSetzen(vault, kennung, s, x, y, t)}
               kennung={lage.datei.kennung}
               cortex={lage.datei.cortex ?? undefined}
               melden={false}
@@ -347,7 +373,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                   pfad={`${texQuelle.vaultPfad}/${texQuelle.datei.pfad}`}
                   speichern={(vorher, text) => explorerApi.textSchreiben(texQuelle.vault, texQuelle.datei.kennung, vorher, text)}
                   text={{ id: texQuelle.datei.kennung, dateiVault: texQuelle.vault, titel: basename(texQuelle.datei.pfad) }}
-                  onDateienNeu={() => void latexApi.einlesen(texQuelle.vault).catch(() => {})}
+                  onDateienNeu={exportiert}
                   kopfAktionen={
                     <>
                       <button
@@ -378,6 +404,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                   aria-label="LaTeX neben der PDF-Kachel"
                   onPointerDown={(e) => e.stopPropagation()}
                   onDoubleClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
                   style={{
                     inset: "auto",
                     left: (Number(style.left) || wurzel.current.offsetLeft || 0) - (Number(style.width) || wurzel.current.offsetWidth || 0),
@@ -391,7 +418,8 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                     pfad={`${texQuelle.vaultPfad}/${texQuelle.datei.pfad}`}
                     speichern={(vorher, text) => explorerApi.textSchreiben(texQuelle.vault, texQuelle.datei.kennung, vorher, text)}
                     text={{ id: texQuelle.datei.kennung, dateiVault: texQuelle.vault, titel: basename(texQuelle.datei.pfad) }}
-                    onDateienNeu={() => void latexApi.einlesen(texQuelle.vault).catch(() => {})}
+                    onDateienNeu={exportiert}
+                    onPdfNeu={vorschauAktualisieren}
                     startAnsicht="editor"
                     kopfAktionen={
                       <button type="button" onClick={schliesseLatex}>

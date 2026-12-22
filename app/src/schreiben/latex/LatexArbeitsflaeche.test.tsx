@@ -477,6 +477,9 @@ describe("LatexArbeitsflaeche", () => {
 
     const css = ["./latex.css"].map((p) => readFileSync(new URL(p, import.meta.url), "utf8"))[0];
     expect(css).toMatch(/:root:has\(\.hans-leiste\)\s*:is\(\.latex-flaeche,\s*\.latex-platz\)\s*\{[^}]*padding-bottom:\s*var\(--leiste-unten,\s*0rem\)/s);
+    expect(css).toMatch(/:root:has\(\.hans-leiste\)\s*:is\(\.latex-aufgeklappt,\s*\.latex-aufgeklappt\s*>\s*\.latex-flaeche\)\s*\{[^}]*padding-bottom:\s*0/s);
+    expect(css).not.toContain("--warn");
+    expect(css).toMatch(/\.latex-stand\[data-dirty="true"\]\s*\{[^}]*color:\s*var\(--status-hilfe\)/s);
   });
 
   it("keeps dirty indicator when edits happen while a build is running", async () => {
@@ -493,20 +496,32 @@ describe("LatexArbeitsflaeche", () => {
     expect(el.querySelector(".latex-dirty-punkt")).not.toBeNull();
   });
 
-  it("supports startAnsicht and kopfAktionen for board overlays", async () => {
+  it("supports startAnsicht, kopfAktionen and onPdfNeu for board overlays", async () => {
+    const onPdfNeu = vi.fn();
+    const api = latex();
     await act(async () =>
       root.render(
         <LatexArbeitsflaeche
           pfad="/uni/Labor/Pendel/main.tex"
           speichern={vi.fn(async () => {})}
           startAnsicht="editor"
+          onPdfNeu={onPdfNeu}
           kopfAktionen={<button type="button">Aufs Board</button>}
-          latex={latex()}
+          latex={api}
         />,
       ),
     );
     await warte(0);
     expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("editor");
     expect(knopf("Aufs Board")).toBeDefined();
+    await taste("Enter");
+    await warte(0);
+    expect(onPdfNeu).toHaveBeenCalledWith("main.tex");
+
+    onPdfNeu.mockClear();
+    api.kompilieren = vi.fn(async () => ergebnis({ ok: false, status: "fehler", pdf_veraltet: true }));
+    await taste("Enter");
+    await warte(0);
+    expect(onPdfNeu).not.toHaveBeenCalled();
   });
 });

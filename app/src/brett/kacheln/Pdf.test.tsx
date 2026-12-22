@@ -12,10 +12,18 @@ import type { BrettStand } from "../../../../typen/BrettStand";
 import type { Datei } from "../../../../typen/Datei";
 import type { DateiVault } from "../../../../typen/DateiVault";
 
-const vaults = vi.hoisted(() => ({ liste: [] as DateiVault[], dateien: {} as Record<string, Datei[]>, fehler: null as string | null }));
+const vaults = vi.hoisted(() => ({
+  liste: [] as DateiVault[],
+  dateien: {} as Record<string, Datei[]>,
+  fehler: null as string | null,
+  dateiLesen: vi.fn(),
+  notizenLesen: vi.fn(),
+  latexPdfLesen: vi.fn(),
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   // The writing side of the PDF view asks whether it runs in the app.
   isTauri: () => false,
+  Channel: class {},
   invoke: async (befehl: string, args: Record<string, unknown> = {}) => {
     if (befehl === "brett_kachel_datei") {
       for (const v of vaults.liste) {
@@ -28,16 +36,26 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (befehl === "dateien_vaults") return vaults.liste;
     if (befehl === "dateien_baum") return { dateien: vaults.dateien[args.vault as string] ?? [], ordner: [], cortex: [], verschieben: [] };
     if (befehl === "dateien_lesen") {
+      vaults.dateiLesen(args);
       if (vaults.fehler) throw vaults.fehler;
       return new ArrayBuffer(1);
     }
     // The tile reads the file's sticky notes, as Dateien does.
-    if (befehl === "dateien_pdf_notizen") return [];
+    if (befehl === "dateien_pdf_notizen") {
+      vaults.notizenLesen(args);
+      return [];
+    }
+    if (befehl === "latex_pdf_lesen") {
+      vaults.latexPdfLesen(args);
+      return new ArrayBuffer(2);
+    }
+    if (befehl === "dateien_einlesen") return null;
     if (befehl === "wb_protokoll") return null;
     throw new Error(befehl);
   },
 }));
 
+const pdfCacheUngueltig = vi.hoisted(() => vi.fn());
 const dokument = vi.hoisted(() => ({
   seiten: 251,
   zeichne: vi.fn(async (_s: number, c: HTMLCanvasElement, b: number) => {
@@ -50,13 +68,34 @@ const dokument = vi.hoisted(() => ({
   seiteEntfernen: vi.fn(),
   schliesse: vi.fn(),
 }));
-vi.mock("../../ansichten/pdf-laden", () => ({ ladePdf: vi.fn(async () => dokument) }));
+vi.mock("../../ansichten/pdf-laden", () => ({ ladePdf: vi.fn(async () => dokument), pdfCacheUngueltig }));
+const latexCallbacks = vi.hoisted(() => ({
+  onDateienNeu: undefined as (() => void) | undefined,
+  onPdfNeu: undefined as ((haupt: string | null) => void) | undefined,
+}));
 vi.mock("../../schreiben/latex/LatexArbeitsflaeche", () => ({
-  LatexArbeitsflaeche: ({ pfad, startAnsicht, kopfAktionen }: { pfad: string; startAnsicht?: string; kopfAktionen?: React.ReactNode }) => (
-    <div data-testid="latex-arbeitsflaeche" data-pfad={pfad} data-ansicht={startAnsicht ?? "split"}>
-      {kopfAktionen}
-    </div>
-  ),
+  LatexArbeitsflaeche: ({
+    pfad,
+    startAnsicht,
+    kopfAktionen,
+    onDateienNeu,
+    onPdfNeu,
+  }: {
+    pfad: string;
+    startAnsicht?: string;
+    kopfAktionen?: React.ReactNode;
+    onDateienNeu?: () => void;
+    onPdfNeu?: (haupt: string | null) => void;
+  }) => {
+    latexCallbacks.onDateienNeu = onDateienNeu;
+    latexCallbacks.onPdfNeu = onPdfNeu;
+    return (
+      <div data-testid="latex-arbeitsflaeche" data-pfad={pfad} data-ansicht={startAnsicht ?? "split"}>
+        <div className="cm-content" contentEditable suppressContentEditableWarning />
+        {kopfAktionen}
+      </div>
+    );
+  },
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -96,6 +135,12 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     vaults.fehler = null;
     dokument.zeichne.mockClear();
     dokument.schliesse.mockClear();
+    pdfCacheUngueltig.mockClear();
+    vaults.dateiLesen.mockClear();
+    vaults.notizenLesen.mockClear();
+    vaults.latexPdfLesen.mockClear();
+    latexCallbacks.onDateienNeu = undefined;
+    latexCallbacks.onPdfNeu = undefined;
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(500);
   });
 
@@ -386,5 +431,70 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     } finally {
       window.removeEventListener(DATEI_OEFFNEN, beimOeffnen);
     }
+  });
+
+  it("stops editor keys from reaching BrettFlaeche.taste in mode 2 and respects defaultPrevented Escape", async () => {
+    const tex = datei("01TEX0000000000000000000002", "Optik/blatt-2.tex");
+    const pdf = datei("01PDFTEX0000000000000000002", "Optik/blatt-2.pdf");
+    vaults.dateien = { v1: [pdf, tex] };
+    await zeige([pdfKachel("pt2", pdf.kennung)]);
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+
+    const m2 = [...box.querySelectorAll<HTMLButtonElement>(".latex-oeffnen .auswahl button")][1];
+    await act(async () => m2.click());
+    await act(async () => box.querySelector<HTMLButtonElement>(".latex-oeffnen > button")!.click());
+
+    const aufgeklappt = box.querySelector<HTMLElement>(".latex-aufgeklappt")!;
+    const editor = aufgeklappt.querySelector<HTMLElement>(".cm-content")!;
+    const welt = box.querySelector<HTMLElement>(".brett-welt")!;
+    const vorher = welt.style.transform;
+
+    const tasten: Array<{ key: string; ctrlKey?: boolean }> = [
+      { key: "z" },
+      { key: "-" },
+      { key: "+" },
+      { key: "0" },
+      { key: "ArrowLeft" },
+      { key: "z", ctrlKey: true },
+    ];
+    for (const t of tasten) {
+      const ev = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...t });
+      await act(async () => void editor.dispatchEvent(ev));
+      expect(ev.defaultPrevented).toBe(false);
+    }
+    expect(welt.style.transform).toBe(vorher);
+
+    const abgefangen = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    abgefangen.preventDefault();
+    await act(async () => void document.dispatchEvent(abgefangen));
+    expect(box.querySelector(".latex-aufgeklappt")).not.toBeNull();
+  });
+
+  it("refreshes the PDF tile on mode 2 build preview and invalidates cache on export", async () => {
+    const tex = datei("01TEX0000000000000000000003", "Optik/blatt-3.tex");
+    const pdf = datei("01PDFTEX0000000000000000003", "Optik/blatt-3.pdf");
+    vaults.dateien = { v1: [pdf, tex] };
+    await zeige([pdfKachel("pt3", pdf.kennung)]);
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+
+    expect(vaults.dateiLesen).toHaveBeenCalledTimes(1);
+    expect(vaults.notizenLesen).toHaveBeenCalledTimes(1);
+
+    const m2 = [...box.querySelectorAll<HTMLButtonElement>(".latex-oeffnen .auswahl button")][1];
+    await act(async () => m2.click());
+    await act(async () => box.querySelector<HTMLButtonElement>(".latex-oeffnen > button")!.click());
+
+    // Live build preview in mode 2 switches tile to latex_pdf_lesen without vault note writes.
+    await act(async () => latexCallbacks.onPdfNeu?.("blatt-3.tex"));
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(vaults.latexPdfLesen).toHaveBeenCalledWith({ pfad: "/uni/Optik/blatt-3.tex", hauptdatei: "blatt-3.tex" });
+    expect(vaults.notizenLesen).toHaveBeenCalledTimes(1);
+
+    // Export invalidates the vault PDF cache and reloads the vault PDF with notes enabled again.
+    await act(async () => latexCallbacks.onDateienNeu?.());
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(pdfCacheUngueltig).toHaveBeenCalledWith(`datei:v1:${pdf.kennung}`);
+    expect(vaults.dateiLesen).toHaveBeenCalledTimes(2);
+    expect(vaults.notizenLesen).toHaveBeenCalledTimes(2);
   });
 });
