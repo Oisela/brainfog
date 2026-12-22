@@ -4944,6 +4944,10 @@ fn a_started_lesson_finds_its_prepared_section_with_a_finding_as_playable() {
     );
     let st = stand(&l.v, &l.brett).unwrap().unwrap();
     assert_eq!(st.abschnitte.as_deref(), Some(vorbereitung.as_str()));
+    // #2713: the tutor's context names what is built, so it is not built again.
+    let z = stand_zeile(&l.v, &l.brett).unwrap().unwrap();
+    let soll = format!("schon vorbereitet zu: „{}“.", st.schritte[0].titel);
+    assert!(z.contains(&soll) && z.contains("nicht noch einmal"), "{z}");
     let v = crate::erklaer::stand(&l.v, &vorbereitung, st.schritte.len()).unwrap();
     assert_eq!(v.bereit, 0);
     assert!(v.abschnitte[0].spielbar && !v.abschnitte[0].bereit);

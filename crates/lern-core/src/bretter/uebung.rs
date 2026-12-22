@@ -307,6 +307,8 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
          1. <Aufgabe <Nummer auf dem Blatt>: worum es geht>\n   - <a) Teilaufgabe>\n   \
          - <b) Teilaufgabe>\n2. <Aufgabe <Nummer auf dem Blatt>: …>\n\
          Nur die gewählten Aufgaben, jede Teilaufgabe genau einmal mit ihrer Aufgabenstellung \
+         \
+         im Wortlaut des Blatts, höchstens gekürzt, nie umformuliert \
          (nie eine Lösung oder ein Ergebnis als Titel), jede Zeile kurz, ohne LaTeX. Darunter je \
          Aufgabe genau eine Zeile ohne Nummer und ohne Strich am Anfang: Aufgabe <Nummer auf dem \
          Blatt>: Angaben …; Hinweis vom Blatt (nur wenn einer auf dem Blatt steht, sonst weglassen); Theorie: <wo im Skriptum>; Merkmal: <woran \
@@ -486,6 +488,13 @@ pub fn im_chat(
     im_chat_mit_schreibort(vault, cortex, text, theorie_zuerst, Schreibort::App, jetzt)
 }
 
+/// The task his words name („Aufgabe 3 von Blatt 5“), not the number of the sheet.
+fn aufgabe_im_satz(text: &str) -> Option<u32> {
+    let klein = text.to_lowercase();
+    let ab = klein.find("aufgabe")?;
+    aufgabe_zahl(&klein[ab..])
+}
+
 /// Like [`im_chat`], with an optional `schreibort` (0.9, #2754): `"app"` (default) or `"papier"`.
 pub fn im_chat_mit_schreibort(
     vault: &Vault,
@@ -508,6 +517,19 @@ pub fn im_chat_mit_schreibort(
         }));
     }
     let q = funde.remove(0);
+    super::vorbereitung::schon_vorbereitet(
+        vault,
+        super::vorbereitung::Was::Uebung,
+        |w| {
+            let aufgaben = w.get("aufgaben").and_then(Value::as_array);
+            // Another task of the sheet, or the theory a ready run lacks, is no second time.
+            w.get("blatt").and_then(Value::as_str) == Some(q.datei.as_str())
+                && (!theorie_zuerst || w.get("theorie_zuerst") == Some(&json!(true)))
+                && aufgabe_im_satz(text)
+                    .is_none_or(|n| aufgaben.is_none_or(|a| a.is_empty() || a.contains(&json!(n))))
+        },
+        jetzt,
+    )?;
     let mut e = json!({"art": "wb_uebung_start", "datei": q.datei, "blatt": name_von(&q.pfad)});
     if let Some(c) = plan::angebot(vault, Some(&q.datei), cortex)?.cortex {
         e["cortex"] = c.into();

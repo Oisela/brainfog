@@ -249,3 +249,24 @@ fn kopf_and_rahmen_handle_bom_crlf_multibyte_utf8_and_non_finite_coords() {
     assert!(stellen[0].seitenverhaeltnis.is_finite());
     assert!(stellen[0].bereich.x.is_finite() && stellen[0].bereich.b.is_finite());
 }
+
+/// #2711: the statement word for word, over a page break, without head, foot and the next task.
+#[test]
+fn the_statement_is_taken_word_for_word_from_the_text() {
+    let s1 = "Optik, Blatt 9\nAufgabe 1: Feldoperator\nGegeben sei der Feldoperator E(r,t)  = i a.\na) Zeigen Sie, dass\n1";
+    let s2 =
+        "Optik, Blatt 9\n<n|E|n> = 0 gilt.\nAufgabe 2: Kohärente Zustände\nBerechnen Sie g1.\n2";
+    assert_eq!(
+        wortlaut_aus(&[s1, s2], 1).unwrap(),
+        "Aufgabe 1: Feldoperator\nGegeben sei der Feldoperator E(r,t)  = i a.\na) Zeigen Sie, dass\n<n|E|n> = 0 gilt."
+    );
+    assert_eq!(
+        wortlaut_aus(&[s1, s2], 2).unwrap(),
+        "Aufgabe 2: Kohärente Zustände\nBerechnen Sie g1."
+    );
+    assert_eq!(wortlaut_aus(&[s1, s2], 3), None);
+    assert_eq!(
+        wortlaut_aus(&["## Aufgabe 1\nZeige $a=b$.\n\n## Aufgabe 2\nx"], 1).unwrap(),
+        "## Aufgabe 1\nZeige $a=b$."
+    );
+}

@@ -83,6 +83,30 @@ pub(super) fn aufgaben(b: &Loesungsblatt) -> Vec<Option<String>> {
     out
 }
 
+/// Marks a statement longer than a tile's text may be.
+pub(super) const GEKUERZT: &str = "[Gekürzt: der ganze Text steht im Original.]";
+
+/// The statement of task `nr` word for word from the sheet, a PDF or a note (#2711).
+fn original_angabe(vault: &Vault, pfad: &str, ort: &std::path::Path, nr: u32) -> Option<String> {
+    let text = if pfad.to_lowercase().ends_with(".pdf") {
+        crate::pdftext::aufgabe::wortlaut(vault, pfad, nr).ok()??
+    } else if plan::ist_bild_quelle(pfad) {
+        return None;
+    } else {
+        let notiz = std::fs::read_to_string(ort).ok()?;
+        crate::pdftext::aufgabe::wortlaut_aus(&[&notiz], nr)?
+    };
+    let max = crate::bretter::MAX_TEXT;
+    if text.chars().count() <= max {
+        return Some(text);
+    }
+    let kurz: String = text
+        .chars()
+        .take(max - GEKUERZT.chars().count() - 1)
+        .collect();
+    Some(format!("{kurz}\n{GEKUERZT}"))
+}
+
 /// Lays one tile per task of the sheet on its board unless it already lies there (NO9c: one column
 /// per task, never all tasks squeezed into one wide tile). Each task tile carries its heading,
 /// statement and PDF cut-outs on top of the sheet.
@@ -106,7 +130,7 @@ pub(super) fn kachel_legen(
     let stand = kern::stand(vault, blatt)?;
     let liste = stand.as_ref().map_or_else(|| vec![None], aufgaben);
     let lauf = plan::lauf(vault, brett)?;
-    let blatt_pfad = stand
+    let blatt_datei = stand
         .as_ref()
         .and_then(|b| b.datei.map(|d| d.to_string()))
         .or_else(|| {
@@ -117,8 +141,7 @@ pub(super) fn kachel_legen(
                     .map(str::to_string)
             })
         })
-        .and_then(|id| plan::datei_von(vault, &id).ok().flatten())
-        .map(|(p, _)| p);
+        .and_then(|id| plan::datei_von(vault, &id).ok().flatten());
 
     let hat = |nr: Option<&str>| {
         st.elemente.iter().any(|l| {
@@ -164,15 +187,24 @@ pub(super) fn kachel_legen(
                 .map(|s| s.titel.clone())
                 .unwrap_or_else(|| format!("Aufgabe {nr}"));
             m.insert("titel".into(), json!(titel));
-            if let Some(s) = schritt {
-                if !s.teile.is_empty() {
-                    m.insert("angabe".into(), json!(s.teile.join("\n")));
-                }
+            let original = blatt_datei
+                .as_ref()
+                .filter(|_| !lauf.as_ref().is_some_and(|l| l.erzeugen))
+                .and_then(|(pfad, ort)| original_angabe(vault, pfad, ort, nr_u32?));
+            // The tutor's outline only where the sheet itself gives no text (a photo, a scan).
+            let angabe = original.or_else(|| {
+                schritt
+                    .filter(|s| !s.teile.is_empty())
+                    .map(|s| s.teile.join("\n"))
+            });
+            if let Some(a) = angabe {
+                m.insert("angabe".into(), json!(a));
             }
             if !lauf.as_ref().is_some_and(|l| l.erzeugen) {
                 if let (Some(pfad), Some(n)) = (
-                    blatt_pfad
-                        .as_deref()
+                    blatt_datei
+                        .as_ref()
+                        .map(|(p, _)| p.as_str())
                         .filter(|p| p.to_lowercase().ends_with(".pdf")),
                     nr_u32,
                 ) {

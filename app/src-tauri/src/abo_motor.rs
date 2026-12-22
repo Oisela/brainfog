@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lern_core::bretter::arten;
+use lern_core::bretter::fachgrenze::Fachgrenze;
 use lern_core::dialog::{Bitte, Wahl};
 use lern_core::korrektur::Foto;
 use lern_core::modellmeldung::melde;
@@ -167,6 +168,7 @@ pub fn mcp_konfig(
     seit_ms: Option<i64>,
     ohne_buehne: bool,
     kein_zeige_pdf: bool,
+    grenze: &Fachgrenze,
 ) -> String {
     let mut args: Vec<String> = vec![
         "--vault".into(),
@@ -191,6 +193,15 @@ pub fn mcp_konfig(
         args.push("--ohne-buehne".into());
     } else if kein_zeige_pdf {
         args.push("--kein-zeige-pdf".into());
+    }
+    if let Some(c) = &grenze.aktiv {
+        args.push(format!("--cortex={c}"));
+        args.extend(
+            grenze
+                .erlaubt
+                .iter()
+                .map(|e| format!("--cortex-erlaubt={e}")),
+        );
     }
     json!({"mcpServers": {SERVER: {
         "command": lern_mcp.to_string_lossy(),
@@ -1100,6 +1111,7 @@ pub async fn frage(
     phasen: &crate::tutor_frei::Phasen,
     zweck: crate::tutor_frei::Zweck,
     kein_zeige_pdf: bool,
+    grenze: &Fachgrenze,
 ) -> Result<FreiErgebnis, String> {
     let beginn = phasen.beginn;
     let bauen = zweck == crate::tutor_frei::Zweck::Bauen;
@@ -1145,6 +1157,7 @@ pub async fn frage(
             Some(seit.timestamp_millis()),
             ohne_buehne,
             kein_zeige_pdf,
+            grenze,
         ),
         wahl,
         &kontext,
@@ -1954,6 +1967,7 @@ mod tests {
             None,
             false,
             false,
+            &Fachgrenze::default(),
         );
         let v: Value = serde_json::from_str(&mcp).unwrap();
         assert_eq!(v["mcpServers"]["lern"]["command"], "/opt/lern-mcp");
@@ -1970,6 +1984,7 @@ mod tests {
             None,
             false,
             true,
+            &Fachgrenze::default(),
         );
         let vb: Value = serde_json::from_str(&brett_mcp).unwrap();
         assert_eq!(
@@ -1985,6 +2000,10 @@ mod tests {
             Some(1_700_000_000_000),
             true,
             true,
+            &Fachgrenze {
+                aktiv: Some("19-Optik".into()),
+                erlaubt: vec!["05-Ex III".into()],
+            },
         );
         let v: Value = serde_json::from_str(&mit).unwrap();
         assert_eq!(
@@ -2000,7 +2019,9 @@ mod tests {
                 "kurz",
                 "--seit",
                 "1700000000000",
-                "--ohne-buehne"
+                "--ohne-buehne",
+                "--cortex=19-Optik",
+                "--cortex-erlaubt=05-Ex III"
             ])
         );
         let a = argumente("opus", "low", &mcp, "SYS");
