@@ -148,3 +148,14 @@ export function verschiebeStriche(
   });
   return geaendert ? neu : (striche as SchreibStrich[]);
 }
+
+/** Returns shifted copies of the selected strokes with fresh IDs (originals excluded). */
+export function dupliziereStriche(
+  striche: readonly SchreibStrich[],
+  ids: ReadonlySet<string>,
+  dx: number,
+  dy: number,
+  neueId: () => string,
+): SchreibStrich[] {
+  return verschiebeStriche(striche.filter((s) => ids.has(s.id)), ids, dx, dy).map((s) => ({ ...s, id: neueId() }));
+}
