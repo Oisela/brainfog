@@ -299,4 +299,66 @@ button.cortex-kachel:hover {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-
+.cortex-kachel-werkzeuge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+.cortex-kachel-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+button.cortex-kachel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+button.cortex-kachel-chip:hover {
+  background: var(--faint);
+  border-color: var(--rule-stark);
+  color: var(--ink);
+}
+button.cortex-kachel-chip[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.cortex-kachel-chip-zahl {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.cortex-kachel-sortierung {
+  flex: 0 0 auto;
+}
+.cortex-kachel-vorschau {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  margin-top: var(--s1);
+  min-width: 0;
+}
+.cortex-kachel-vorschau-chip {
+  max-width: 11em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cortex-kachel-vorschau-rest {
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--faint);
+}
