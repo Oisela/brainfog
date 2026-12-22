@@ -6,6 +6,7 @@ import { useNavigation } from "../layout/navigation";
 import { Denkfeld } from "../lernen/Denkfeld";
 import { Markdown } from "../markdown/Markdown";
 import { useLernt } from "../pomodoro/lernt";
+import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { meldeOffeneKarte } from "../tutor/frei/api";
 import { useVault } from "../vault";
 import {
@@ -70,15 +71,6 @@ const BEWERTUNGEN = [
   { note: 2, name: "Mit Mühe", hilfe: "Die Antwort stimmte, aber du musstest lange suchen oder warst unsicher." },
   { note: 3, name: "Sofort gewusst", hilfe: "Die Antwort war gleich da und stimmte." },
 ];
-
-function istTextfeld(el: Element | null): boolean {
-  if (!el) return false;
-  if (el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
-  if (el instanceof HTMLElement && el.isContentEditable) return true;
-  if (el.tagName !== "INPUT") return false;
-  const typ = (el as HTMLInputElement).type;
-  return typ !== "checkbox" && typ !== "radio" && typ !== "button" && typ !== "submit" && typ !== "reset";
-}
 
 function istBedienelement(el: Element | null): boolean {
   if (!el || (el.tagName !== "BUTTON" && el.tagName !== "INPUT")) return false;
@@ -172,6 +164,15 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const flaeche = useRef<HTMLElement>(null);
   // A key held or a second press while the core writes must not rate the next card.
   const beschaeftigt = useRef(false);
+  const [speichert, setSpeichert] = useState(false);
+  const aktivRef = useRef(true);
+  useEffect(() => {
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+      beschaeftigt.current = false;
+    };
+  }, []);
 
   const karte: Karte | undefined = runde.schlange[0];
   const mehrfach = (karte?.richtig.length ?? 0) > 1;
@@ -228,6 +229,8 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
 
   useEffect(() => {
     if (karte) setzeKontext({ schritt: `karte:${karte.id}` });
+    beschaeftigt.current = false;
+    setSpeichert(false);
     setVerstehe(false);
     setSchlechtSicher(false);
     setGespeichert(null);
@@ -324,9 +327,11 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     }
     try {
       const wirkung = await api.beenden(id);
+      if (!aktivRef.current) return;
       if (wirkung) setLage({ art: "fertig", satz: wirkungSatz(wirkung), ...rundeZahlen(wirkung), heute: lage.heute });
       else geheZu("heute");
     } catch {
+      if (!aktivRef.current) return;
       // The reviews are in the log already; only the sentence is missing.
       geheZu("heute");
     }
@@ -337,13 +342,15 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     const id = sitzung.current;
     if (beschaeftigt.current || !id) return;
     beschaeftigt.current = true;
+    setSpeichert(true);
     try {
       await tu(id);
-      setFehler(null);
+      if (aktivRef.current) setFehler(null);
     } catch (e) {
-      setFehler(String(e));
+      if (aktivRef.current) setFehler(String(e));
     } finally {
       beschaeftigt.current = false;
+      if (aktivRef.current) setSpeichert(false);
     }
   }
 
@@ -440,6 +447,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     if (!karte) return;
     void schreibend(async (id) => {
       const ersatz = await api.bewerten(id, karte.id, note);
+      if (!aktivRef.current || sitzung.current !== id) return;
       naechste(note, ersatz ?? null, { art: "frei", note });
     });
   }
@@ -449,6 +457,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     setSchlechtSicher(false);
     void schreibend(async (id) => {
       await api.schlecht(id, karte.id);
+      if (!aktivRef.current || sitzung.current !== id) return;
       // Any grade but 1 takes the card out of the round; no review is written for it.
       naechste(3);
     });
@@ -457,7 +466,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   /** Next to the grades, as in the design: a bad card is a verdict on the card, not on him. */
   const schlechtKnopf = schlechtSicher ? (
     <span className="zeile" role="group" aria-label="Karte wirklich löschen?">
-      <button type="button" className="verweis" onClick={schlecht}>
+      <button type="button" className="verweis" disabled={speichert} onClick={schlecht}>
         Wirklich löschen?
       </button>
       <button type="button" className="verweis" onClick={() => setSchlechtSicher(false)}>
@@ -484,6 +493,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     const id = karte.id;
     void schreibend(async (s) => {
       await api.markieren(s, id, satz);
+      if (!aktivRef.current || sitzung.current !== s) return;
       setGrund(null);
       setVorgemerkt(id);
     });
@@ -516,7 +526,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
           onChange={(e) => setGrund(e.target.value)}
           autoFocus
         />
-        <button type="submit" disabled={!grund.trim()}>
+        <button type="submit" disabled={speichert || !grund.trim()}>
           Merken
         </button>
       </form>
@@ -531,6 +541,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     if (!karte || gewaehlt.length === 0) return;
     void schreibend(async (id) => {
       const e = await api.mc(id, karte.id, { stichworte, weiss_nicht: weissNicht, gewaehlt });
+      if (!aktivRef.current || sitzung.current !== id) return;
       setErgebnis(e);
       setRunde((r) => ({ ...r, phase: "ergebnis" }));
     });
@@ -541,6 +552,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     if (!karte) return;
     void schreibend(async (id) => {
       const g = await api.eintippen(id, karte.id, text);
+      if (!aktivRef.current || sitzung.current !== id) return;
       setGetippt(g);
       setErgebnis({ richtig: g.richtig, note: g.note });
       setRunde((r) => ({ ...r, phase: "ergebnis" }));
@@ -552,6 +564,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     if (!karte) return;
     void schreibend(async (id) => {
       const g = await api.eintippenKorrigieren(id, karte.id);
+      if (!aktivRef.current || sitzung.current !== id) return;
       setGetippt(g);
       setErgebnis({ richtig: g.richtig, note: g.note });
     });
@@ -565,6 +578,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
 
 
   function weiter() {
+    if (beschaeftigt.current) return;
     if (runde.phase === "frage") {
       if (karte?.eintippen) return;
       setRunde((r) => ({ ...r, phase: "antwort" }));
@@ -611,16 +625,23 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   useEffect(() => {
     if (!laeuft) return;
     function onKey(e: KeyboardEvent) {
-      if (e.defaultPrevented || obersterDialog()) return;
+      if (e.defaultPrevented || e.isComposing || obersterDialog()) return;
       if (schlechtSicherRef.current && e.key === "Escape" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
         setSchlechtSicher(false);
         return;
       }
       const aktiv = document.activeElement;
+      const imTextfeld = istTextEingabeAktiv(e) || istTextEingabeAktiv(aktiv);
+      if (beschaeftigt.current) {
+        if (!imTextfeld && (e.key === " " || e.key === "Enter" || /^[1-4]$/.test(e.key))) {
+          e.preventDefault();
+        }
+        return;
+      }
       const taste = rundenTaste(e, {
         phase: phase.current,
-        imTextfeld: istTextfeld(aktiv),
+        imTextfeld,
         aufBedienelement: istBedienelement(aktiv),
       });
       if (!taste) return;
@@ -917,10 +938,10 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
               onChange={(e) => setEingabe(e.target.value)}
               autoFocus
             />
-            <button type="submit" className="primaer" disabled={!eingabe.trim()}>
+            <button type="submit" className="primaer" disabled={speichert || !eingabe.trim()}>
               Prüfen
             </button>
-            <button type="button" onClick={() => tippePruefen("")}>
+            <button type="button" disabled={speichert} onClick={() => tippePruefen("")}>
               Weiß ich nicht
             </button>
           </form>
@@ -951,7 +972,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
         )}
         {istErgebnis && getippt && !getippt.richtig && (
           <div className="wiederholen-knoepfe">
-            <button onClick={warRichtig}>War doch richtig</button>
+            <button disabled={speichert} onClick={warRichtig}>War doch richtig</button>
           </div>
         )}
 
@@ -990,7 +1011,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
                       }}
                       className={klasse}
                       aria-pressed={gewaehlte}
-                      disabled={istErgebnis}
+                      disabled={istErgebnis || speichert}
                       onClick={() => setGewaehlt((g) => waehle(g, o.index, mehrfach))}
                     >
                       {istErgebnis && (richtig || gewaehlte) && (
@@ -1015,7 +1036,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
 
         {runde.phase === "optionen" && (
           <div className="wiederholen-knoepfe">
-            <button className="primaer" disabled={gewaehlt.length === 0} onClick={pruefe}>
+            <button className="primaer" disabled={speichert || gewaehlt.length === 0} onClick={pruefe}>
               Prüfen <kbd>Leertaste</kbd>
             </button>
           </div>
@@ -1058,7 +1079,12 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
 
         {runde.phase === "antwort" && (
           <div className="wiederholen-knoepfe wiederholen-haftend">
-            <div className="wiederholen-knoepfe" role="group" aria-label="Wie gut saß die Antwort?">
+            <div
+              className="wiederholen-knoepfe"
+              role="group"
+              aria-label="Wie gut saß die Antwort?"
+              aria-busy={speichert || undefined}
+            >
               {BEWERTUNGEN.map((b) => {
                 const vorgeschlagen = hatPruefpunkte && vorschlag === b.note;
                 const klassen = [b.note === 3 ? "primaer" : null, vorgeschlagen ? "wiederholen-vorschlag" : null]
@@ -1071,6 +1097,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
                     data-vorschlag={vorgeschlagen ? "true" : undefined}
                     aria-describedby={vorgeschlagen ? "pruefpunkte-vorschlag" : undefined}
                     title={b.hilfe}
+                    disabled={speichert}
                     onClick={() => bewerte(b.note)}
                   >
                     {b.name} <kbd>{b.note}</kbd>
@@ -1095,7 +1122,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
 
         {runde.phase === "ergebnis" && (
           <div className="wiederholen-knoepfe wiederholen-haftend">
-            <button className="primaer" onClick={weiter}>
+            <button className="primaer" disabled={speichert} onClick={weiter}>
               Weiter <kbd>Leertaste</kbd>
             </button>
             {schlechtKnopf}

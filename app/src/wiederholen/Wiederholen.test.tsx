@@ -1012,4 +1012,164 @@ describe("Prüfpunkte auf der Rückseite (FL5B)", () => {
     expect(wurzel.querySelector('[data-testid="pruefpunkte"]')).toBeNull();
     expect(notenvorschlag).not.toHaveBeenCalled();
   });
+
+  it("blockiert Doppel-Bewertung per Klick und Tastatur im selben Tick und während laufender Speicherung (#2681)", async () => {
+    let loesen!: () => void;
+    let ablehnen!: (grund: Error) => void;
+    const k2: Karte = { ...SCHNELL, id: "K2", frage: "Zweite Frage?" };
+    const a = api(runde([SCHNELL, k2]));
+    a.bewerten
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((res) => {
+            loesen = res;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_res, rej) => {
+            ablehnen = rej;
+          }),
+      );
+
+    await zeige(<Wiederholen api={a} />);
+    await taste(" ");
+
+    const gruppe = wurzel.querySelector('[role="group"][aria-label="Wie gut saß die Antwort?"]')!;
+    const gut = knopf("Sofort gewusst");
+    const muehe = knopf("Mit Mühe");
+
+    // Zwei synchrone Klicks im selben Tick vor einem Re-Render dürfen nur einmal bewerten.
+    await act(async () => {
+      gut.click();
+      muehe.click();
+    });
+    expect(a.bewerten).toHaveBeenCalledTimes(1);
+    expect(a.bewerten).toHaveBeenCalledWith("S", "K1", 3);
+    expect(gruppe.getAttribute("aria-busy")).toBe("true");
+    expect(gut.disabled).toBe(true);
+    expect(muehe.disabled).toBe(true);
+
+    // Während die Speicherung läuft, bleiben Tastendrücke (1–4, Leertaste, Enter) blockiert.
+    for (const k of ["1", "2", "3", "4", " ", "Enter"]) {
+      const ev = new KeyboardEvent("keydown", { key: k, cancelable: true });
+      await act(async () => {
+        window.dispatchEvent(ev);
+      });
+      expect(ev.defaultPrevented).toBe(true);
+    }
+    expect(a.bewerten).toHaveBeenCalledTimes(1);
+
+    // Nach Abschluss wechselt es sauber auf K2 (ohne K2 zu überspringen) und gibt den Guard frei.
+    await act(async () => {
+      loesen();
+    });
+    await act(async () => {});
+    expect(text()).toContain("Zweite Frage?");
+    expect(text()).toContain("Antwort zeigen");
+
+    // Auch nach einem Speicherfehler setzt finally den Guard zuverlässig zurück.
+    await taste(" ");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "2", cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "3", cancelable: true }));
+    });
+    expect(a.bewerten).toHaveBeenCalledTimes(2);
+    expect(knopf("Mit Mühe").disabled).toBe(true);
+
+    await act(async () => {
+      ablehnen(new Error("Netzwerkfehler"));
+    });
+    await act(async () => {});
+    expect(text()).toContain("Nicht gespeichert");
+    expect(knopf("Mit Mühe").disabled).toBe(false);
+
+    // Erneute Bewertung nach Fehler funktioniert wieder.
+    await taste("3");
+    expect(a.bewerten).toHaveBeenCalledTimes(3);
+    expect(a.bewerten).toHaveBeenLastCalledWith("S", "K2", 3);
+  });
+
+  it("ignoriert Wiederholen-Tastaturkürzel in fokussierten Eingabefeldern inkl. contenteditable und .cm-editor (#2681)", async () => {
+    const a = api(runde([SCHNELL]));
+    await zeige(<Wiederholen api={a} />);
+    await taste(" ");
+
+    const eingaben: HTMLElement[] = [];
+    const input = document.createElement("input");
+    input.type = "text";
+    const textarea = document.createElement("textarea");
+    const select = document.createElement("select");
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    editable.tabIndex = 0;
+    const cmEditor = document.createElement("div");
+    cmEditor.className = "cm-editor";
+    const cmContent = document.createElement("div");
+    cmContent.className = "cm-content";
+    cmContent.tabIndex = 0;
+    cmEditor.appendChild(cmContent);
+
+    eingaben.push(input, textarea, select, editable, cmContent);
+    for (const el of [input, textarea, select, editable, cmEditor]) {
+      wurzel.appendChild(el);
+    }
+
+    for (const ziel of eingaben) {
+      ziel.focus();
+      for (const k of ["1", "2", "3", " ", "Enter", "e"]) {
+        await act(async () => {
+          ziel.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+        });
+      }
+      expect(a.bewerten).not.toHaveBeenCalled();
+      expect(wurzel.querySelector('[data-testid="karten-editor"]')).toBeNull();
+    }
+  });
+
+  it("räumt Keydown-Listener beim Unmount sauber auf und übersteht offene Speicherung nach Unmount (#2681)", async () => {
+    let loesen!: () => void;
+    const a = api(runde([SCHNELL, { ...SCHNELL, id: "K2" }]));
+    a.bewerten.mockImplementationOnce(
+      () =>
+        new Promise<void>((res) => {
+          loesen = res;
+        }),
+    );
+
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+
+    await zeige(<Wiederholen api={a} />);
+    await taste(" ");
+    await act(async () => {
+      knopf("Sofort gewusst").click();
+    });
+    expect(a.bewerten).toHaveBeenCalledTimes(1);
+
+    const keydownAdds = addSpy.mock.calls.filter(([typ]) => typ === "keydown").length;
+    await act(async () => root!.unmount());
+    root = null;
+    const keydownRemoves = removeSpy.mock.calls.filter(([typ]) => typ === "keydown").length;
+    expect(keydownRemoves).toBeGreaterThanOrEqual(keydownAdds);
+
+    // Nach dem Unmount lösen Tasten keine weiteren Aufrufe aus.
+    const beendenVorher = a.beenden.mock.calls.length;
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "1", cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    });
+    expect(a.bewerten).toHaveBeenCalledTimes(1);
+    expect(a.beenden).toHaveBeenCalledTimes(beendenVorher);
+
+    // Offene Speicherung, die erst nach Unmount auflöst, wirft keinen Fehler und navigiert nicht.
+    await act(async () => {
+      loesen();
+    });
+    expect(geheZu).not.toHaveBeenCalled();
+
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
+  });
 });
