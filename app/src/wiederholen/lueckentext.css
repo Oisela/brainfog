@@ -1,0 +1,204 @@
+/* Cloze / formula-block exercise ("Lückentext", #2648): calm layout using design tokens only. */
+.lueckentext-uebung {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.lueckentext-kopf {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.lueckentext-titel {
+  margin: 0;
+  font-size: var(--t-l);
+  line-height: var(--lh-l);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.lueckentext-satz {
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--lesefont);
+  font-size: var(--lesetext);
+  line-height: 2;
+  overflow-wrap: break-word;
+}
+
+.lueckentext-inline {
+  display: inline;
+}
+
+.lueckentext-inline .lesetext,
+.lueckentext-inline .lesetext p {
+  display: inline;
+  margin: 0;
+}
+
+.lueckentext-luecke {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: baseline;
+  gap: var(--s1);
+  min-width: 5.5rem;
+  min-height: var(--knopf-h);
+  height: auto;
+  margin: 0 var(--s-fein);
+  padding: var(--s-fein) var(--s2);
+  border: 1px dashed var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  color: var(--ink);
+  font-family: var(--lesefont);
+  font-size: var(--lesetext);
+  line-height: var(--lh-s);
+  white-space: normal;
+}
+
+.lueckentext-luecke:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.lueckentext-luecke:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.lueckentext-luecke[aria-pressed="true"] {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.lueckentext-luecke[data-gefuellt="true"] {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--sheet);
+}
+
+.lueckentext-luecke[data-status="richtig"] {
+  border-style: solid;
+  border-color: var(--status-geloest);
+  box-shadow: inset 0 0 0 1px var(--status-geloest);
+}
+
+.lueckentext-luecke[data-status="falsch"] {
+  border-style: solid;
+  border-color: var(--status-fehler);
+  box-shadow: inset 0 0 0 1px var(--status-fehler);
+}
+
+.lueckentext-luecke[data-status="offen"] {
+  border-style: dashed;
+  border-color: var(--status-offen);
+}
+
+.lueckentext-platzhalter {
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+}
+
+.lueckentext-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-fein);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+
+.lueckentext-status.ist-richtig {
+  color: var(--status-geloest);
+}
+
+.lueckentext-status.ist-falsch {
+  color: var(--status-fehler);
+}
+
+.lueckentext-status.ist-offen {
+  color: var(--status-offen);
+}
+
+.lueckentext-bank-bereich {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.lueckentext-bank {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+}
+
+.lueckentext-baustein {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h);
+  height: auto;
+  padding: var(--s1) var(--s3);
+  border: 1px solid var(--rule-stark);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--lesefont);
+  font-size: var(--lesetext);
+  white-space: normal;
+}
+
+.lueckentext-baustein:hover:not(:disabled) {
+  background: var(--faint);
+  border-color: var(--accent);
+}
+
+.lueckentext-baustein:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.lueckentext-baustein[data-verwendet="true"] {
+  opacity: 0.45;
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.lueckentext-ergebnis {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.lueckentext-ergebnis.ist-richtig {
+  border-color: var(--status-geloest);
+  color: var(--status-geloest);
+}
+
+.lueckentext-ergebnis.ist-falsch {
+  border-color: var(--status-fehler);
+  color: var(--ink);
+}
+
+.lueckentext-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
