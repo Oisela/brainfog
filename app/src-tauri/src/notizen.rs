@@ -4,7 +4,7 @@ use lern_core::notizen::{
     self, NotizGespeichert, NotizListe, NotizSeite, NotizVerschoben, NotizZeile, VerweisZiel,
 };
 use lern_core::ordner::{self, NotizOrdner};
-use lern_core::Id;
+use lern_core::{Id, Vault};
 use tauri::State;
 
 use crate::{aktueller_vault, AppState};
@@ -54,6 +54,21 @@ fn fehler(e: lern_core::Error) -> String {
     }
 }
 
+/// The core checks `..` and names; a symlinked folder below `notizen/` would still lead out of the
+/// vault, and the list skips such folders, so a note moved there would be gone.
+fn ohne_symlink(vault: &Vault, ordner: &str) -> Result<(), String> {
+    let mut pfad = vault.path("notizen");
+    for teil in ordner.split('/') {
+        pfad.push(teil);
+        if pfad.is_symlink() {
+            return Err(
+                "Dieser Ordner ist eine Verknüpfung (Symlink). Notizen bleiben im Vault.".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn liste_von(state: &AppState) -> Result<NotizListe, String> {
     notizen::liste(&aktueller_vault(state)?).map_err(fehler)
 }
@@ -72,6 +87,7 @@ pub fn anlegen_von(
     knoten: &[String],
 ) -> Result<NotizSeite, String> {
     let vault = aktueller_vault(state)?;
+    ohne_symlink(&vault, ablage)?;
     notizen::anlegen_in(
         &vault,
         titel,
@@ -90,6 +106,7 @@ pub fn speichern_von(
     stand: &str,
 ) -> Result<NotizGespeichert, String> {
     let id = id_von(id)?;
+    crate::schutz::pruefe_text(text)?;
     notizen::speichern(&aktueller_vault(state)?, id, text, stand).map_err(fehler)
 }
 
@@ -147,7 +164,9 @@ pub fn verschieben_von(
     ablage: &str,
 ) -> Result<NotizVerschoben, String> {
     let id = id_von(id)?;
-    notizen::verschieben(&aktueller_vault(state)?, id, ablage).map_err(fehler)
+    let vault = aktueller_vault(state)?;
+    ohne_symlink(&vault, ablage)?;
+    notizen::verschieben(&vault, id, ablage).map_err(fehler)
 }
 
 pub fn verschieben_zurueck_von(
@@ -157,7 +176,9 @@ pub fn verschieben_zurueck_von(
     fach: Option<&str>,
 ) -> Result<NotizSeite, String> {
     let id = id_von(id)?;
-    notizen::verschieben_zurueck(&aktueller_vault(state)?, id, von, fach_von(fach)?).map_err(fehler)
+    let vault = aktueller_vault(state)?;
+    ohne_symlink(&vault, von)?;
+    notizen::verschieben_zurueck(&vault, id, von, fach_von(fach)?).map_err(fehler)
 }
 
 pub fn ordner_anlegen_von(
@@ -165,7 +186,9 @@ pub fn ordner_anlegen_von(
     pfad: &str,
     fach: Option<&str>,
 ) -> Result<NotizOrdner, String> {
-    ordner::anlegen(&aktueller_vault(state)?, pfad, fach_von(fach)?).map_err(fehler)
+    let vault = aktueller_vault(state)?;
+    ohne_symlink(&vault, pfad)?;
+    ordner::anlegen(&vault, pfad, fach_von(fach)?).map_err(fehler)
 }
 
 pub fn ordner_umbenennen_von(
@@ -173,7 +196,9 @@ pub fn ordner_umbenennen_von(
     pfad: &str,
     name: &str,
 ) -> Result<NotizOrdner, String> {
-    ordner::umbenennen(&aktueller_vault(state)?, pfad, name).map_err(fehler)
+    let vault = aktueller_vault(state)?;
+    ohne_symlink(&vault, pfad)?;
+    ordner::umbenennen(&vault, pfad, name).map_err(fehler)
 }
 
 pub fn ordner_fach_von(
@@ -181,7 +206,9 @@ pub fn ordner_fach_von(
     pfad: &str,
     fach: Option<&str>,
 ) -> Result<NotizOrdner, String> {
-    ordner::fach_setzen(&aktueller_vault(state)?, pfad, fach_von(fach)?).map_err(fehler)
+    let vault = aktueller_vault(state)?;
+    ohne_symlink(&vault, pfad)?;
+    ordner::fach_setzen(&vault, pfad, fach_von(fach)?).map_err(fehler)
 }
 
 pub fn ordner_fuer_fach_von(state: &AppState, fach: &str) -> Result<NotizOrdner, String> {
@@ -190,7 +217,9 @@ pub fn ordner_fuer_fach_von(state: &AppState, fach: &str) -> Result<NotizOrdner,
 }
 
 pub fn ordner_als_bereich_von(state: &AppState, pfad: &str) -> Result<NotizOrdner, String> {
-    ordner::als_bereich(&aktueller_vault(state)?, pfad).map_err(fehler)
+    let vault = aktueller_vault(state)?;
+    ohne_symlink(&vault, pfad)?;
+    ordner::als_bereich(&vault, pfad).map_err(fehler)
 }
 
 pub fn ordner_bereich_zurueck_von(
@@ -199,7 +228,9 @@ pub fn ordner_bereich_zurueck_von(
     fach: &str,
 ) -> Result<NotizOrdner, String> {
     let fid = id_von(fach)?;
-    ordner::bereich_zuruecknehmen(&aktueller_vault(state)?, pfad, fid).map_err(fehler)
+    let vault = aktueller_vault(state)?;
+    ohne_symlink(&vault, pfad)?;
+    ordner::bereich_zuruecknehmen(&vault, pfad, fid).map_err(fehler)
 }
 
 // async: all of these read files, and the list and the link targets walk the vault, which must
@@ -364,7 +395,6 @@ mod tests {
     use crate::notiz::notiz_laden_von;
     use crate::open_vault;
     use lern_core::objekte::{self, Typ};
-    use lern_core::Vault;
 
     #[test]
     fn a_page_goes_through_the_commands_from_creating_to_the_bin_and_back() {
@@ -499,5 +529,56 @@ mod tests {
         let bereich_fid = bereich.fach.unwrap().to_string();
         let undo = ordner_bereich_zurueck_von(&state, "Schall", &bereich_fid).unwrap();
         assert_eq!(undo.fach, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ordner_hinter_einem_symlink_werden_abgelehnt() {
+        let dir = tempfile::tempdir().unwrap();
+        let draussen = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        std::fs::create_dir(draussen.path().join("tief")).unwrap();
+        std::os::unix::fs::symlink(draussen.path(), vault.path("notizen").join("raus")).unwrap();
+        let state = AppState::default();
+        open_vault(&state, dir.path()).unwrap();
+        let id = anlegen_von(&state, "Bleibt", "", None, &[], &[])
+            .unwrap()
+            .id;
+        let id = id.to_string();
+        let fach = Id::new().to_string();
+
+        for pfad in ["raus", "raus/tief", "raus/neu"] {
+            let symlink = |r: Result<(), String>| {
+                let fehler = r.unwrap_err();
+                assert!(fehler.contains("Verknüpfung"), "{pfad}: {fehler}");
+            };
+            symlink(anlegen_von(&state, "Neu", pfad, None, &[], &[]).map(|_| ()));
+            symlink(verschieben_von(&state, &id, pfad).map(|_| ()));
+            symlink(verschieben_zurueck_von(&state, &id, pfad, None).map(|_| ()));
+            symlink(ordner_anlegen_von(&state, pfad, None).map(|_| ()));
+            symlink(ordner_umbenennen_von(&state, pfad, "anders").map(|_| ()));
+            symlink(ordner_fach_von(&state, pfad, None).map(|_| ()));
+            symlink(ordner_als_bereich_von(&state, pfad).map(|_| ()));
+            symlink(ordner_bereich_zurueck_von(&state, pfad, &fach).map(|_| ()));
+        }
+        assert_eq!(std::fs::read_dir(draussen.path()).unwrap().count(), 1);
+        assert!(lesen_von(&state, &id).is_ok());
+        for pfad in ["..", "../x", "a/../../x"] {
+            assert!(verschieben_von(&state, &id, pfad).is_err(), "{pfad}");
+            assert!(ordner_anlegen_von(&state, pfad, None).is_err(), "{pfad}");
+        }
+    }
+
+    #[test]
+    fn zu_grosser_text_wird_nicht_gespeichert() {
+        let dir = tempfile::tempdir().unwrap();
+        Vault::init(dir.path()).unwrap().set_device("pc").unwrap();
+        let state = AppState::default();
+        open_vault(&state, dir.path()).unwrap();
+        let n = anlegen_von(&state, "Klein", "", None, &[], &[]).unwrap();
+        let gross = "a".repeat(crate::schutz::MAX_TEXT_BYTES + 1);
+        let fehler = speichern_von(&state, &n.id.to_string(), &gross, &n.stand).unwrap_err();
+        assert!(fehler.contains("zu groß"), "{fehler}");
     }
 }

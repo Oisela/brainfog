@@ -577,6 +577,7 @@ pub async fn dateien_text_schreiben(
     vorher: String,
     text: String,
 ) -> Result<(), String> {
+    crate::schutz::pruefe_text(&text)?;
     with_vault(&state, |v| {
         dateien::text_schreiben(v, vault, datei, &vorher, &text)
     })

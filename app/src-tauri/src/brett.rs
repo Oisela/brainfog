@@ -199,6 +199,7 @@ pub async fn brett_notiz_schreiben(
     vorher: String,
     text: String,
 ) -> Result<(), String> {
+    crate::schutz::pruefe_text(&text)?;
     crate::with_vault(&state, |v| {
         lern_core::bretter::kacheln::notiz_schreiben(
             v,
@@ -352,10 +353,7 @@ pub async fn brett_bild_ablegen(
     state: State<'_, AppState>,
     bild: String,
 ) -> Result<String, String> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(bild)
-        .map_err(|_| "Bild nicht lesbar".to_string())?;
+    let bytes = crate::schutz::base64_begrenzt(&bild, lern_core::bruecke::MAX_BILD)?;
     bretter::bild_ablegen(&aktueller_vault(&state)?, &bytes).map_err(|e| e.to_string())
 }
 
@@ -398,6 +396,10 @@ pub async fn loesungsblatt_pdf_speichern(
     let blatt = blatt
         .map(|b| b.parse().map_err(|_| format!("{b} ist keine Kennung")))
         .transpose()?;
+    let laenge = seiten.iter().map(String::len).sum();
+    if crate::schutz::base64_zu_gross(laenge, lern_core::pdf::MAX_BYTES as usize) {
+        return Err("Das Lösungsblatt ist zu groß, um es als PDF zu speichern.".into());
+    }
     let seiten = seiten
         .iter()
         .map(|s| base64::engine::general_purpose::STANDARD.decode(s))
