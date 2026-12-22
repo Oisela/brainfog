@@ -144,6 +144,8 @@ impl Werkzeuge {
             .filter(|h| !Self::gesperrt(&zurueck, h.id.as_deref()))
             // A source of such an exam names it by its title and path.
             .filter(|h| h.typ.as_deref() != Some("quelle") || !self.quelle_verdeckt(&pdfs, &h.pfad))
+            // Hard-block any document whose filename matches a held-back or `aufgespart` exam.
+            .filter(|h| !steuerung::pdf_verdeckt(&pdfs, &h.pfad))
             .map(|h| {
                 json!({
                     "pfad": h.pfad,

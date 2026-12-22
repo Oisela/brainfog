@@ -640,6 +640,21 @@ pub struct CortexOnboardingParams {
     pub datei_vault: Option<String>,
 }
 
+#[derive(Debug, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct NotationsEintragParam {
+    #[schemars(description = "Formelzeichen / Symbol (z. B. `E`, `\\varphi`).")]
+    pub symbol: String,
+    #[schemars(description = "Bedeutung des Symbols.")]
+    pub bedeutung: String,
+    #[schemars(description = "Optional: Einheit (z. B. `V/m`, `V`).")]
+    pub einheit: Option<String>,
+    #[schemars(description = "Optional: Abweichung zum Standard oder Zweitskript.")]
+    pub standard_abweichung: Option<String>,
+    #[schemars(description = "Optional: Quelle (z. B. Dateiname des Hauptskripts).")]
+    pub quelle: Option<String>,
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub struct CortexOnboardingSpeichernParams {
@@ -651,14 +666,28 @@ pub struct CortexOnboardingSpeichernParams {
     pub art: Option<String>,
     #[schemars(description = "Optional: Datei-ID des Hauptskriptums (oder leer zum Löschen).")]
     pub hauptskriptum: Option<String>,
+    #[schemars(description = "Optional: Datei-IDs ergänzender Zweitskripte/Bücher/Folien.")]
+    pub zweitskript: Option<Vec<String>>,
+    #[schemars(description = "Optional: Zuordnung Lösungs-Datei-ID -> Übungsblatt-Datei-ID.")]
+    pub loesung_zu: Option<std::collections::BTreeMap<String, String>>,
+    #[schemars(description = "Optional: Datei-IDs, die ignoriert/archiviert werden sollen.")]
+    pub ignorieren: Option<Vec<String>>,
+    #[schemars(description = "Optional: Datei-IDs aufgesparter Altprüfungen (harte Code-Sperre).")]
+    pub aufgespart: Option<Vec<String>>,
     #[schemars(description = "Optional: Name der Prüferin oder des Prüfers.")]
     pub pruefer: Option<String>,
     #[schemars(description = "Optional: `schriftlich`, `muendlich` oder `beides`.")]
     pub form: Option<String>,
+    #[schemars(description = "Optional: Prüfungsdauer in Minuten.")]
+    pub dauer_min: Option<u32>,
+    #[schemars(description = "Optional: Prüfungstermin als YYYY-MM-DD.")]
+    pub termin: Option<String>,
+    #[schemars(description = "Optional: 4 streng absteigende Prozentwerte (Noten 1 bis 4).")]
+    pub notenschluessel: Option<Vec<f64>>,
     #[schemars(description = "Optional: Prüfungsstil, z. B. Rechnungen + Verständnisfragen.")]
     pub pruefungsstil: Option<String>,
     #[schemars(
-        description = "Optional: erlaubte Hilfsmittel (`taschenrechner`, `cheatsheet`, `formelsammlung`)."
+        description = "Optional: erlaubte Hilfsmittel (`nichts`, `taschenrechner`, `cheatsheet`, `formelsammlung`, `skript`)."
     )]
     pub hilfsmittel: Option<Vec<String>>,
     #[schemars(description = "Optional: `auswendig`, `herleiten` oder `nachschauen`.")]
@@ -667,8 +696,86 @@ pub struct CortexOnboardingSpeichernParams {
     pub vorwissen: Option<String>,
     #[schemars(description = "Optional: Ordnernamen verknüpfter Cortices.")]
     pub verknuepft: Option<Vec<String>>,
+    #[schemars(description = "Optional: verbindliche Notationstabelle des Fachs.")]
+    pub notation: Option<Vec<NotationsEintragParam>>,
+    #[schemars(description = "Optional: true für Entwurf-Autosave.")]
+    pub entwurf: Option<bool>,
     #[schemars(description = "true: nur prüfen, nichts schreiben.")]
     pub trocken: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct CortexAuffrischenParams {
+    #[schemars(description = "Ordnername auf oberster Ebene (eingerichteter Cortex).")]
+    pub ordner: String,
+    #[schemars(description = "Optional: ID des Datei-Vaults, falls es mehrere gibt.")]
+    pub datei_vault: Option<String>,
+    #[schemars(description = "true: nur prüfen, nichts schreiben.")]
+    pub trocken: Option<bool>,
+}
+
+fn cortex_onboarding_speichern_value(p: CortexOnboardingSpeichernParams) -> serde_json::Value {
+    let mut e = serde_json::Map::new();
+    e.insert("ordner".into(), p.ordner.into());
+    if let Some(v) = p.datei_vault {
+        e.insert("datei_vault".into(), v.into());
+    }
+    if let Some(v) = p.art {
+        e.insert("art".into(), v.into());
+    }
+    if let Some(v) = p.hauptskriptum {
+        e.insert("hauptskriptum".into(), v.into());
+    }
+    if let Some(v) = p.zweitskript {
+        e.insert("zweitskript".into(), v.into());
+    }
+    if let Some(v) = p.loesung_zu {
+        e.insert("loesung_zu".into(), serde_json::json!(v));
+    }
+    if let Some(v) = p.ignorieren {
+        e.insert("ignorieren".into(), v.into());
+    }
+    if let Some(v) = p.aufgespart {
+        e.insert("aufgespart".into(), v.into());
+    }
+    if let Some(v) = p.pruefer {
+        e.insert("pruefer".into(), v.into());
+    }
+    if let Some(v) = p.form {
+        e.insert("form".into(), v.into());
+    }
+    if let Some(v) = p.dauer_min {
+        e.insert("dauer_min".into(), v.into());
+    }
+    if let Some(v) = p.termin {
+        e.insert("termin".into(), v.into());
+    }
+    if let Some(v) = p.notenschluessel {
+        e.insert("notenschluessel".into(), v.into());
+    }
+    if let Some(v) = p.pruefungsstil {
+        e.insert("pruefungsstil".into(), v.into());
+    }
+    if let Some(v) = p.hilfsmittel {
+        e.insert("hilfsmittel".into(), v.into());
+    }
+    if let Some(v) = p.tiefe {
+        e.insert("tiefe".into(), v.into());
+    }
+    if let Some(v) = p.vorwissen {
+        e.insert("vorwissen".into(), v.into());
+    }
+    if let Some(v) = p.verknuepft {
+        e.insert("verknuepft".into(), v.into());
+    }
+    if let Some(v) = p.notation {
+        e.insert("notation".into(), serde_json::json!(v));
+    }
+    if let Some(v) = p.entwurf {
+        e.insert("entwurf".into(), v.into());
+    }
+    serde_json::Value::Object(e)
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -3011,40 +3118,29 @@ impl LernServer {
         Parameters(p): Parameters<CortexOnboardingSpeichernParams>,
     ) -> Result<CallToolResult, McpError> {
         let wunsch = nur_trocken(&peer, p.trocken);
-        let mut e = serde_json::Map::new();
-        e.insert("ordner".into(), p.ordner.into());
-        if let Some(v) = p.datei_vault {
-            e.insert("datei_vault".into(), v.into());
-        }
-        if let Some(v) = p.art {
-            e.insert("art".into(), v.into());
-        }
-        if let Some(v) = p.hauptskriptum {
-            e.insert("hauptskriptum".into(), v.into());
-        }
-        if let Some(v) = p.pruefer {
-            e.insert("pruefer".into(), v.into());
-        }
-        if let Some(v) = p.form {
-            e.insert("form".into(), v.into());
-        }
-        if let Some(v) = p.pruefungsstil {
-            e.insert("pruefungsstil".into(), v.into());
-        }
-        if let Some(v) = p.hilfsmittel {
-            e.insert("hilfsmittel".into(), v.into());
-        }
-        if let Some(v) = p.tiefe {
-            e.insert("tiefe".into(), v.into());
-        }
-        if let Some(v) = p.vorwissen {
-            e.insert("vorwissen".into(), v.into());
-        }
-        if let Some(v) = p.verknuepft {
-            e.insert("verknuepft".into(), v.into());
-        }
-        let val = serde_json::Value::Object(e);
+        let val = cortex_onboarding_speichern_value(p);
         self.run(move |w| w.cortex_onboarding_speichern(&val, &wunsch))
+            .await
+    }
+
+    #[tool(
+        name = "cortex_auffrischen",
+        description = "Scannt einen eingerichteten Cortex-Ordner neu nach hinzugekommenen Dateien und ergänzt sie mit Vorschlag-Rollen, ohne manuelle Rollen, `aufgespart`-Sperren, Notation oder Prüfungsangaben zu überschreiben.",
+        annotations(
+            title = "Cortex auffrischen",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn cortex_auffrischen(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(p): Parameters<CortexAuffrischenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let wunsch = nur_trocken(&peer, p.trocken);
+        self.run(move |w| w.cortex_auffrischen(&p.ordner, p.datei_vault.as_deref(), &wunsch))
             .await
     }
 
@@ -4340,5 +4436,109 @@ mod tests {
             schemas["notiz_vorschlagen"]["properties"]["vorschlaege"]["items"]["$ref"],
             "#/$defs/VorschlagEingabeParams"
         );
+    }
+
+    #[test]
+    fn cortex_onboarding_speichern_forwards_all_wf6_fields_and_cortex_auffrischen_is_registered() {
+        let schemas: std::collections::HashMap<_, _> =
+            LernServer::werkzeug_schemas().into_iter().collect();
+        assert!(schemas.contains_key("cortex_auffrischen"));
+        let props = &schemas["cortex_onboarding_speichern"]["properties"];
+        for feld in [
+            "zweitskript",
+            "loesung_zu",
+            "ignorieren",
+            "aufgespart",
+            "dauer_min",
+            "termin",
+            "notenschluessel",
+            "notation",
+            "entwurf",
+        ] {
+            assert!(props.get(feld).is_some(), "missing schema field {feld}");
+        }
+
+        let (_d, w) = crate::testhilfe::beispiel();
+        w.vault().set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        for rel in [
+            "EDyn/skript.pdf",
+            "EDyn/zweit.pdf",
+            "EDyn/blatt1.pdf",
+            "EDyn/loesung1.pdf",
+            "EDyn/archiv.pdf",
+            "EDyn/klausur2026.pdf",
+        ] {
+            let p = drive.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"%PDF-1.4").unwrap();
+        }
+        let dv = lern_core::dateien::einrichten(w.vault(), drive.path())
+            .unwrap()
+            .id;
+        lern_core::dateien::einlesen(w.vault(), dv).unwrap();
+        let id_fuer = |pfad: &str| {
+            lern_core::dateien::dateien(w.vault(), dv)
+                .unwrap()
+                .into_iter()
+                .find(|d| d.pfad == pfad)
+                .unwrap()
+                .kennung
+                .to_string()
+        };
+        let skript = id_fuer("EDyn/skript.pdf");
+        let zweit = id_fuer("EDyn/zweit.pdf");
+        let blatt = id_fuer("EDyn/blatt1.pdf");
+        let loesung = id_fuer("EDyn/loesung1.pdf");
+        let archiv = id_fuer("EDyn/archiv.pdf");
+        let klausur = id_fuer("EDyn/klausur2026.pdf");
+
+        let params: CortexOnboardingSpeichernParams = serde_json::from_value(serde_json::json!({
+            "ordner": "EDyn",
+            "hauptskriptum": skript,
+            "zweitskript": [zweit],
+            "loesung_zu": { &loesung: &blatt },
+            "ignorieren": [archiv],
+            "aufgespart": [klausur],
+            "dauer_min": 90,
+            "termin": "2027-02-01",
+            "notenschluessel": [87.5, 75.0, 62.5, 50.0],
+            "hilfsmittel": ["skript"],
+            "notation": [{
+                "symbol": "\\varphi",
+                "bedeutung": "elektrisches Potential",
+                "einheit": "V",
+                "standard_abweichung": "statt V",
+                "quelle": "skript.pdf"
+            }],
+            "entwurf": true
+        }))
+        .unwrap();
+        let val = cortex_onboarding_speichern_value(params);
+        let resp: serde_json::Value = serde_json::from_str(
+            &w.cortex_onboarding_speichern(&val, &crate::schreiben::Wunsch::default())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resp["gespeichert"], true);
+        let a = &resp["cortex"]["angaben"];
+        assert_eq!(a["aufgespart"], serde_json::json!([klausur]));
+        assert_eq!(a["zweitskript"], serde_json::json!([zweit]));
+        assert_eq!(a["ignorieren"], serde_json::json!([archiv]));
+        assert_eq!(a["loesung_zu"][&loesung], blatt);
+        assert_eq!(a["dauer_min"], 90);
+        assert_eq!(a["termin"], "2027-02-01");
+        assert_eq!(
+            a["notenschluessel"],
+            serde_json::json!([87.5, 75.0, 62.5, 50.0])
+        );
+        assert_eq!(a["notation"][0]["symbol"], "\\varphi");
+        assert_eq!(a["entwurf"], true);
+
+        // Hard-lock is active immediately after saving via server params.
+        assert!(w
+            .datei_lesen(&klausur, None)
+            .unwrap_err()
+            .contains("bleibt verdeckt"));
     }
 }
