@@ -353,6 +353,16 @@ export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
     maskCache = { roh: maskedSrc, ab, wert };
     return wert;
   };
+  let tiefe = 0;
+  const begrenzt = <T>(lies: () => T): T | undefined => {
+    if (tiefe >= TIEFE_MAX) return undefined;
+    tiefe++;
+    try {
+      return lies();
+    } finally {
+      tiefe--;
+    }
+  };
   return new Marked({
     gfm: true,
     extensions: [matheBlock, matheInline(latex), neuerBegriff, verweis(optionen.titelVon)],
@@ -391,6 +401,12 @@ export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
     },
   }).use({
     tokenizer: {
+      blockquote(src) {
+        return begrenzt(() => Tokenizer.prototype.blockquote.call(this, src));
+      },
+      list(src) {
+        return begrenzt(() => Tokenizer.prototype.list.call(this, src));
+      },
       // After an inline `<pre>` marked takes text for finished HTML; here the tag itself is only text.
       inlineText(src) {
         const token = Tokenizer.prototype.inlineText.call(this, src);
@@ -411,15 +427,25 @@ export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
 
 export const BLOCK_CACHE_MAX = 500;
 export const blockCache = new LruCache<string>(BLOCK_CACHE_MAX);
-// Formulas grow about 30-fold as HTML; huge blocks would let 500 entries fill the memory.
-const BLOCK_HTML_MAX = 50_000;
+// Key plus HTML; formulas grow about 30-fold, huge blocks would let 500 entries fill the memory.
+const BLOCK_EINTRAG_MAX = 50_000;
 
 // Limits against a frozen window. shortcut: they bound sizes, not time; move to a worker if real notes hit them.
 export const TEXT_MAX = 200_000;
 /** Longest run of inline text; marked's search for emphasis is quadratic in it. */
 export const ZEILE_MAX = 10_000;
-/** A line that opens more than 200 quotes or lists; marked recurses into each one. */
-const ZU_TIEF = /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])){201}/m;
+/** Quotes and lists nested deeper stay text; marked recurses into each level. */
+const TIEFE_MAX = 200;
+
+// Every block key would otherwise carry all link definitions of its document. Ids are never reused.
+const linksIds = new LruCache<number>(20);
+let letzteLinksId = 0;
+function linksId(links: Lexer["tokens"]["links"]): number {
+  const json = JSON.stringify(links);
+  const id = linksIds.get(json) ?? ++letzteLinksId;
+  linksIds.set(json, id);
+  return id;
+}
 
 const klartext = (text: string): string => `<pre>${esc(text)}</pre>\n`;
 
@@ -442,23 +468,25 @@ export function renderMarkdown(text: string, optionen: RenderOptionen = {}): str
   if (ende > TEXT_MAX) {
     const absatz = quelle.lastIndexOf("\n\n", TEXT_MAX);
     ende = absatz > 0 ? absatz : TEXT_MAX;
+    // Never between the two halves of a character like 𝜔.
+    if (/[\uD800-\uDBFF]/.test(quelle[ende - 1])) ende--;
   }
   const rest = quelle.slice(ende);
   const md = erstelleMarked(optionen);
   try {
     const lexer = new Lexer(md.defaults);
-    if (ZU_TIEF.test(quelle)) return klartext(quelle);
     const bloecke = lexer.blockTokens(quelle.slice(0, ende), lexer.tokens);
     const { links } = lexer.tokens;
-    const kontext = `${optionen.latexKlammern ? 1 : 0}\0${JSON.stringify(links)}\0`;
+    const kontext = `${optionen.latexKlammern ? 1 : 0}\0${linksId(links)}\0`;
     let html = "";
     for (const { type, raw } of bloecke) {
-      if (type === "space") continue;
-      const bekannt = blockCache.get(kontext + raw);
+      if (type === "space" || type === "def") continue;
+      const schluessel = kontext + raw;
+      const bekannt = blockCache.get(schluessel);
       const neu = bekannt ?? renderBlock(md, raw, links);
       // `[[id]]` takes its title from outside the text, so it is never cached.
-      if (bekannt === undefined && neu.length <= BLOCK_HTML_MAX && !raw.includes("[[")) {
-        blockCache.set(kontext + raw, neu);
+      if (bekannt === undefined && schluessel.length + neu.length <= BLOCK_EINTRAG_MAX && !raw.includes("[[")) {
+        blockCache.set(schluessel, neu);
       }
       html += neu;
     }

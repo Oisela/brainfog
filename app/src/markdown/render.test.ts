@@ -569,11 +569,27 @@ describe("Block-Cache", () => {
 
   it("evicts the least recently used block", () => {
     renderMarkdown("alt");
-    const [schluessel] = [...Array(1)].map(() => "0\0{}\0alt");
-    expect(blockCache.get(schluessel)).toBe("<p>alt</p>\n");
     for (let i = 0; i < BLOCK_CACHE_MAX; i++) renderMarkdown(`b${i}`);
     expect(blockCache.size).toBe(BLOCK_CACHE_MAX);
-    expect(blockCache.get(schluessel)).toBeUndefined();
+    const set = vi.spyOn(blockCache, "set");
+    renderMarkdown(`b${BLOCK_CACHE_MAX - 1}`);
+    expect(set).not.toHaveBeenCalled();
+    renderMarkdown("alt");
+    expect(set).toHaveBeenCalledTimes(1);
+    set.mockRestore();
+  });
+
+  it("keeps keys small however large the link definitions are, and never stores the definitions", () => {
+    const set = vi.spyOn(blockCache, "set");
+    const text = `${"[a] kurz\n\n".repeat(3)}[a]: https://example.org/${"x".repeat(100_000)}\n\nEnde [b]`;
+    renderMarkdown(text);
+    const schluessel = set.mock.calls.map(([k]) => k);
+    expect(schluessel.length).toBeGreaterThan(0);
+    for (const k of schluessel) expect(k.length).toBeLessThan(100);
+    const vorher = set.mock.calls.length;
+    renderMarkdown("Ende [b]\n\n[b]: https://example.org/b");
+    expect(set).toHaveBeenCalledTimes(vorher + 1);
+    set.mockRestore();
   });
 
   it("gives the same HTML as parsing the text in one go", () => {
@@ -626,6 +642,19 @@ describe("Große und tiefe Texte", () => {
       expect(html.match(/<(blockquote|ul|ol)/g)?.length ?? 0).toBeLessThan(400);
     }
     expect(renderMarkdown("> ".repeat(5) + "x").match(/<blockquote/g)).toHaveLength(5);
+  });
+
+  it("keeps the formatting when deep markers are only code or lie behind the limit", () => {
+    const tief = ">".repeat(250);
+    expect(renderMarkdown(`\`\`\`\n${tief}\n\`\`\`\n\n**fett**`)).toContain("<strong>fett</strong>");
+    const html = renderMarkdown(`${"**a** b\n\n".repeat(TEXT_MAX / 9)}${tief}`);
+    expect(html).toContain("<strong>a</strong>");
+    expect(html).toContain("ohne Formatierung");
+  });
+
+  it("does not cut a character in half at the limit", () => {
+    const html = renderMarkdown(`${"a".repeat(TEXT_MAX - 1)}𝜔b`);
+    expect(html).toContain("<pre>𝜔b</pre>");
   });
 });
 
