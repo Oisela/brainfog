@@ -9,10 +9,10 @@
     },
     {
       "id": "cortex-gruppen-sortierung-0860",
-      "titel": "Cortex-Übersicht: Gruppen-Chips, Sortierung und Vorschau",
-      "satz": "In der Whiteboard- und Kachel-Übersicht eines Fachs filterst du mit einem Klick nach Gruppe, sortierst nach letzter Änderung, Name oder Kachelanzahl und siehst auf jeder Karte eine kurze Vorschau der Kacheln.",
+      "titel": "Cortex-Übersicht: nach Gruppe filtern und nach Name sortieren",
+      "satz": "In der Whiteboard- und Kachel-Übersicht eines Fachs filterst du mit einem Klick nach Gruppe und sortierst alphabetisch nach Name.",
       "ziel": "faecher",
-      "probier": "Öffne ein Fach, klicke in der Übersicht auf eine Gruppe und wechsle die Sortierung."
+      "probier": "Öffne ein Fach mit Whiteboards, klicke in der Übersicht auf eine Gruppe und dann auf „Name A–Z“."
     },
     {
       "id": "dialoge-tastatur-0860",
