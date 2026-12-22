@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { begrenzeBildMasse, freigebenCanvas } from "../bild/speicher";
 import { KameraPanel } from "./KameraPanel";
 import {
   kameraFensterOeffnen,
@@ -56,14 +57,20 @@ function stoppeStream(stream: MediaStream | null): void {
 
 function leseVideoFrame(container: HTMLElement | null): string | null {
   const video = container?.querySelector("video");
-  if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) return null;
+  if (!video) return null;
+  const masse = begrenzeBildMasse(video.videoWidth, video.videoHeight);
+  if (!masse) return null;
   const canvas = document.createElement("canvas");
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", 0.9);
+  canvas.width = masse.breite;
+  canvas.height = masse.hoehe;
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.9);
+  } finally {
+    freigebenCanvas(canvas);
+  }
 }
 
 export interface KameraAnschlussProps {

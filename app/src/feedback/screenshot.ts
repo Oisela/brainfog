@@ -1,4 +1,5 @@
 import { toSvg } from "html-to-image";
+import { begrenzeBildMasse, freigebenCanvas } from "../bild/speicher";
 import { FEEDBACK_UI, type Markierung } from "./markierung";
 
 /**
@@ -138,17 +139,28 @@ export function alsBild(
   zeichne?: (ctx: CanvasRenderingContext2D, skala: number) => void,
   { typ = "image/png", bytes = BYTES_MAX }: { typ?: string; bytes?: number } = {},
 ): { dataUrl: string; skala: number } | null {
+  if (!(breite > 0 && hoehe > 0 && skala > 0)) return null;
   for (let i = 0, s = skala; i < VERSUCHE; i++, s *= 0.75) {
+    const zielBreite = Math.round(breite * s);
+    const zielHoehe = Math.round(hoehe * s);
+    const masse = begrenzeBildMasse(breite * s, hoehe * s);
+    if (!masse) return null;
+    const gekappt = masse.breite < zielBreite || masse.hoehe < zielHoehe;
+    const effektiveSkala = gekappt ? masse.breite / breite : s;
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(breite * s);
-    canvas.height = Math.round(hoehe * s);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.drawImage(bild, 0, 0, canvas.width, canvas.height);
-    zeichne?.(ctx, s);
-    const dataUrl = canvas.toDataURL(typ, JPG_WEBP_QUALITAET);
-    const groesse = base64Bytes(dataUrl);
-    if (groesse > 0 && groesse <= bytes) return { dataUrl, skala: s };
+    canvas.width = masse.breite;
+    canvas.height = masse.hoehe;
+    try {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(bild, 0, 0, canvas.width, canvas.height);
+      zeichne?.(ctx, effektiveSkala);
+      const dataUrl = canvas.toDataURL(typ, JPG_WEBP_QUALITAET);
+      const groesse = base64Bytes(dataUrl);
+      if (groesse > 0 && groesse <= bytes) return { dataUrl, skala: effektiveSkala };
+    } finally {
+      freigebenCanvas(canvas);
+    }
   }
   return null;
 }

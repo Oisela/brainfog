@@ -1,6 +1,7 @@
 import { readImage, readText } from "@tauri-apps/plugin-clipboard-manager";
 import type { Image } from "@tauri-apps/api/image";
 import { feedbackBildLesen, feedbackBildPruefen } from "../api";
+import { begrenzeBildMasse, freigebenCanvas, MAX_BILD_KANTE, MAX_BILD_PIXEL } from "../bild/speicher";
 import { alsBild, base64Bytes, ladeBild, ohnePrefix } from "./screenshot";
 
 /**
@@ -50,9 +51,13 @@ export async function passendGemacht(dataUrl: string): Promise<string> {
     throw new Error("Bild nicht lesbar");
   });
   const { naturalWidth: breite, naturalHeight: hoehe } = bild;
-  if (breite <= ANHANG_BREITE_MAX && base64Bytes(dataUrl) <= ANHANG_BYTES_MAX) return dataUrl;
+  const passtMasse =
+    breite <= ANHANG_BREITE_MAX && hoehe <= MAX_BILD_KANTE && breite * hoehe <= MAX_BILD_PIXEL;
+  if (passtMasse && base64Bytes(dataUrl) <= ANHANG_BYTES_MAX) return dataUrl;
+  const ziel = begrenzeBildMasse(breite, hoehe, { maxKante: MAX_BILD_KANTE });
+  if (!ziel) throw new Error("Bild nicht lesbar");
   const typ = dataUrl.slice("data:".length, dataUrl.indexOf(";"));
-  const skala = Math.min(1, ANHANG_BREITE_MAX / breite);
+  const skala = Math.min(1, ANHANG_BREITE_MAX / breite, ziel.breite / breite, ziel.hoehe / hoehe);
   const klein = alsBild(bild, breite, hoehe, skala, undefined, { typ, bytes: ANHANG_BYTES_MAX });
   if (!klein) throw new Error("zu groß, auch verkleinert");
   return klein.dataUrl;
@@ -121,15 +126,21 @@ export async function bildAusZwischenablage(
 }
 
 export function rgbaZuDataUrl(rgba: Uint8Array, breite: number, hoehe: number): string | null {
+  if (!Number.isInteger(breite) || !Number.isInteger(hoehe) || breite <= 0 || hoehe <= 0) return null;
+  if (breite > MAX_BILD_KANTE || hoehe > MAX_BILD_KANTE || breite * hoehe > MAX_BILD_PIXEL) return null;
   const leinwand = document.createElement("canvas");
   leinwand.width = breite;
   leinwand.height = hoehe;
-  const ctx = leinwand.getContext("2d");
-  if (!ctx) return null;
-  const daten = ctx.createImageData(breite, hoehe);
-  daten.data.set(rgba);
-  ctx.putImageData(daten, 0, 0);
-  return leinwand.toDataURL("image/png");
+  try {
+    const ctx = leinwand.getContext("2d");
+    if (!ctx) return null;
+    const daten = ctx.createImageData(breite, hoehe);
+    daten.data.set(rgba);
+    ctx.putImageData(daten, 0, 0);
+    return leinwand.toDataURL("image/png");
+  } finally {
+    freigebenCanvas(leinwand);
+  }
 }
 
 export function dataUrlZuDatei(dataUrl: string, name = "zwischenablage.png"): File {

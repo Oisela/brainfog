@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Bruecke } from "../applet/bruecke";
 import { PNG_DATEN } from "../applet/protokoll";
+import { begrenzeBildMasse, freigebenCanvas } from "../bild/speicher";
 import type { BuehnenSpalte, BuehnenZustand } from "./api";
 import { aufLinkerSeite, sichtbaresApplet } from "./live";
 import { appZustand } from "./zustand";
@@ -40,8 +41,8 @@ export const tauriBildApi: BildApi = {
 
 /** Width and height with at most KANTE on the long edge; never enlarged. */
 export function aufMass(breite: number, hoehe: number): [number, number] {
-  const s = Math.min(1, KANTE / Math.max(breite, hoehe));
-  return [Math.max(1, Math.round(breite * s)), Math.max(1, Math.round(hoehe * s))];
+  const masse = begrenzeBildMasse(breite, hoehe, { maxKante: KANTE });
+  return masse ? [masse.breite, masse.hoehe] : [1, 1];
 }
 
 let letzteNr = 0;
@@ -73,29 +74,33 @@ function pdfBild(links: boolean): string | null {
   if (!seite?.width || !seite.height) return null;
   const c = document.createElement("canvas");
   [c.width, c.height] = aufMass(seite.width, seite.height);
-  const g = c.getContext("2d");
-  if (!g) return null;
-  g.fillStyle = "#fff";
-  g.fillRect(0, 0, c.width, c.height);
-  g.drawImage(seite, 0, 0, c.width, c.height);
-  // The marks lie over the canvas in shares of the page (`left`, `top`, … in %), so no layout is needed.
-  const farbe = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  for (const m of seite.parentElement?.querySelectorAll<HTMLElement>(".pdf-marke") ?? []) {
-    const [x, y, b, h] = [m.style.left, m.style.top, m.style.width, m.style.height].map((v, i) => (parseFloat(v) / 100) * (i % 2 ? c.height : c.width));
-    if (m.classList.contains("pdf-rahmen")) {
-      g.strokeStyle = farbe("--pdf-rahmen");
-      g.lineWidth = 3;
-      g.strokeRect(x, y, b, h);
-    } else {
-      g.globalAlpha = 0.6;
-      g.globalCompositeOperation = "multiply";
-      g.fillStyle = farbe("--pdf-marke");
-      g.fillRect(x, y, b, h);
-      g.globalAlpha = 1;
-      g.globalCompositeOperation = "source-over";
+  try {
+    const g = c.getContext("2d");
+    if (!g) return null;
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(seite, 0, 0, c.width, c.height);
+    // The marks lie over the canvas in shares of the page (`left`, `top`, … in %), so no layout is needed.
+    const farbe = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    for (const m of seite.parentElement?.querySelectorAll<HTMLElement>(".pdf-marke") ?? []) {
+      const [x, y, b, h] = [m.style.left, m.style.top, m.style.width, m.style.height].map((v, i) => (parseFloat(v) / 100) * (i % 2 ? c.height : c.width));
+      if (m.classList.contains("pdf-rahmen")) {
+        g.strokeStyle = farbe("--pdf-rahmen");
+        g.lineWidth = 3;
+        g.strokeRect(x, y, b, h);
+      } else {
+        g.globalAlpha = 0.6;
+        g.globalCompositeOperation = "multiply";
+        g.fillStyle = farbe("--pdf-marke");
+        g.fillRect(x, y, b, h);
+        g.globalAlpha = 1;
+        g.globalCompositeOperation = "source-over";
+      }
     }
+    return c.toDataURL("image/png");
+  } finally {
+    freigebenCanvas(c);
   }
-  return c.toDataURL("image/png");
 }
 
 /** What the learner sees on a side: the visible applet's drawing, else the visible PDF page. */
