@@ -114,6 +114,54 @@ pub struct DateiLesenParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+pub struct DateiBearbeitenParams {
+    #[schemars(
+        description = "Optional: `kennung` aus `dateien_ordner` oder `datei_finden` (alternativ `pfad`)."
+    )]
+    pub datei: Option<String>,
+    #[schemars(
+        description = "Optional: relativer Vault-Pfad einer `.md`-, `.tex`-, `.txt`- oder `.bib`-Datei."
+    )]
+    pub pfad: Option<String>,
+    #[schemars(description = "Optional: ID oder Name des Datei-Vaults.")]
+    pub vault: Option<String>,
+    #[schemars(description = "Art der Bearbeitung: `ersetzen`, `einfuegen` oder `volltext`.")]
+    pub aktion: String,
+    #[schemars(description = "Bei `ersetzen`: exakte zu ersetzende Textstelle.")]
+    pub suchen: Option<String>,
+    #[schemars(description = "Bei `ersetzen`: neuer Text.")]
+    pub ersetzen: Option<String>,
+    #[schemars(description = "Bei `ersetzen`: true ersetzt alle Vorkommen.")]
+    pub alle: Option<bool>,
+    #[schemars(description = "Bei `einfuegen` oder `volltext`: neuer bzw. einzufügender Text.")]
+    pub inhalt: Option<String>,
+    #[schemars(description = "Bei `einfuegen`: `ende` (Standard), `anfang` oder `nach`.")]
+    pub wo: Option<String>,
+    #[schemars(description = "Bei `einfuegen` mit `wo: nach`: eindeutiger Ankertext.")]
+    pub anker: Option<String>,
+    #[schemars(
+        description = "Kurze Zusammenfassung der Änderung für die 1-Klick-Rückgängig-Leiste im Editor."
+    )]
+    pub zusammenfassung: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct DateiOeffnenParams {
+    #[schemars(
+        description = "Optional: `kennung` aus `dateien_ordner` oder `datei_finden` (alternativ `pfad`)."
+    )]
+    pub datei: Option<String>,
+    #[schemars(
+        description = "Optional: relativer Vault-Pfad einer `.md`-, `.tex`-, `.txt`- oder `.bib`-Datei."
+    )]
+    pub pfad: Option<String>,
+    #[schemars(description = "Optional: ID oder Name des Datei-Vaults.")]
+    pub vault: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
 pub struct SortierZugParam {
     #[schemars(description = "Aktueller relativer Pfad im Datei-Vault (z. B. `Eingang/bl4.pdf`).")]
     pub quelle: String,
@@ -1672,6 +1720,102 @@ impl LernServer {
         Parameters(p): Parameters<DateiLesenParams>,
     ) -> Result<CallToolResult, McpError> {
         self.run(move |w| w.datei_lesen(&p.datei, p.seite)).await
+    }
+
+    #[tool(
+        name = "datei_bearbeiten",
+        description = "Bearbeitet oder erstellt eine `.md`-, `.tex`-, `.txt`- oder `.bib`-Datei im aktiven Vault oder Datei-Vault (`ersetzen`, `einfuegen`, `volltext`). Schreibt atomisch, sichert den vorherigen Stand für 1-Klick-Rückgängig und aktualisiert den offenen Editor live. Nur auf ausdrückliche Bitte des Nutzers aufrufen.",
+        annotations(
+            title = "Datei bearbeiten",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn datei_bearbeiten(
+        &self,
+        Parameters(p): Parameters<DateiBearbeitenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.run(move |w| {
+            let ziel = lern_core::datei_edit::Ziel {
+                datei_vault: p.vault,
+                kennung: p.datei,
+                pfad: p.pfad,
+            };
+            let aktion = match p.aktion.as_str() {
+                "ersetzen" => {
+                    let (Some(suchen), Some(ersetzen)) = (p.suchen, p.ersetzen) else {
+                        return Err(
+                            "Fehler: `suchen` und `ersetzen` sind für `aktion: ersetzen` erforderlich."
+                                .into(),
+                        );
+                    };
+                    lern_core::datei_edit::EditAktion::Ersetzen {
+                        suchen,
+                        ersetzen,
+                        alle: p.alle.unwrap_or(false),
+                    }
+                }
+                "einfuegen" => {
+                    let Some(inhalt) = p.inhalt else {
+                        return Err("Fehler: `inhalt` ist für `aktion: einfuegen` erforderlich.".into());
+                    };
+                    let position = match p.wo.as_deref().unwrap_or("ende") {
+                        "ende" => lern_core::datei_edit::EinfuegePosition::Ende,
+                        "anfang" => lern_core::datei_edit::EinfuegePosition::Anfang,
+                        "nach" => {
+                            let Some(anker) = p.anker else {
+                                return Err("Fehler: `anker` ist für `wo: nach` erforderlich.".into());
+                            };
+                            lern_core::datei_edit::EinfuegePosition::Nach { anker }
+                        }
+                        andere => {
+                            return Err(format!(
+                                "Fehler: unbekannte Position `wo: {andere}` (`ende`, `anfang`, `nach`)."
+                            ));
+                        }
+                    };
+                    lern_core::datei_edit::EditAktion::Einfuegen { inhalt, position }
+                }
+                "volltext" => {
+                    let Some(inhalt) = p.inhalt else {
+                        return Err("Fehler: `inhalt` ist für `aktion: volltext` erforderlich.".into());
+                    };
+                    lern_core::datei_edit::EditAktion::Volltext { inhalt }
+                }
+                andere => {
+                    return Err(format!(
+                        "Fehler: unbekannte `aktion: {andere}` (`ersetzen`, `einfuegen`, `volltext`)."
+                    ));
+                }
+            };
+            w.datei_bearbeiten(&ziel, &aktion, p.zusammenfassung.as_deref())
+        })
+        .await
+    }
+
+    #[tool(
+        name = "datei_oeffnen",
+        description = "Öffnet eine vorhandene `.md`-, `.tex`-, `.txt`- oder `.bib`-Datei direkt im Editor im Dateien-Tab der App (mit denselben Pfad-, Symlink- und Endungs-Schutzregeln wie `datei_bearbeiten`).",
+        annotations(
+            title = "Datei öffnen",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn datei_oeffnen(
+        &self,
+        Parameters(p): Parameters<DateiOeffnenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let ziel = lern_core::datei_edit::Ziel {
+            datei_vault: p.vault,
+            kennung: p.datei,
+            pfad: p.pfad,
+        };
+        self.run(move |w| w.datei_oeffnen(&ziel)).await
     }
 
     #[tool(

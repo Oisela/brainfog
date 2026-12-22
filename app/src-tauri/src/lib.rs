@@ -40,6 +40,7 @@ mod bauen;
 mod baustand;
 mod blatt;
 mod cortex;
+mod datei_edit;
 mod dateien;
 mod didaktik_feedback;
 mod kamera;
@@ -312,6 +313,7 @@ fn oeffnen_und_wachen<R: tauri::Runtime>(
     }
     brett::wache_beenden(app);
     buehne::starten(app, vault.clone());
+    datei_edit::starten(app, vault.clone());
     Ok((summary, vault))
 }
 
@@ -2143,6 +2145,7 @@ pub fn run() {
         .manage(SelbsttestState(selbsttest))
         .manage(sicherung::AutoSync::default())
         .manage(buehne::BuehneState::default())
+        .manage(datei_edit::DateiEditState::default())
         .manage(brett::BrettState::default())
         .manage(schreiben::SchreibState::default())
         .manage(AbwurfPfade::default())
@@ -2220,6 +2223,9 @@ pub fn run() {
             buehne::anschauen,
             buehne::anschauen_zeigen,
             buehne::ablage_befehl,
+            datei_edit::datei_edit_undo,
+            datei_edit::datei_edit_undo_verwerfen,
+            datei_edit::datei_edit_offener_undo,
             ab_training::ab_varianten_erzeugen,
             ab_training::decision_router_waehlen,
             ab_training::ab_persoenlich_laden,

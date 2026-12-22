@@ -992,7 +992,8 @@ mod tests {
                         "aufsparen_vorschlagen",
                         "zuruecksetzen_vorschlagen",
                         "erklaer_bauen",
-                        "drehbuch_schreiben"
+                        "drehbuch_schreiben",
+                        "datei_bearbeiten"
                     ]
                     .contains(&w.name),
                     "{}",
@@ -1408,7 +1409,7 @@ mod tests {
         let frei = system_text(&waehle(FREI), "");
         assert!(frei.find(LERNSTUNDE.trim()).unwrap() < frei.find(UEBUNGSBLATT.trim()).unwrap());
         assert!(!system_text(&waehle(BLATT), "").contains(UEBUNGSBLATT.trim()));
-        assert_eq!(waehle(&["frei"])[0].version, 59);
+        assert_eq!(waehle(&["frei"])[0].version, 60);
         assert!(LERNSTUNDE.contains("Vor einer Lektion: Hol von selbst mit `lernstand`"));
         assert!(LERNSTUNDE.contains("keine „Formel A oder B“- oder Taschenrechner-Fragen"));
         assert!(LERNSTUNDE.contains("Fall A") && LERNSTUNDE.contains("Fall B"));
@@ -1708,7 +1709,8 @@ mod tests {
     /// 0.8.56 PC1 added `pdf_seiten` to `frei` and `lernstunde` (134 tokens).
     /// Combined measured value after merging D2a + PC1: 18 957 tokens.
     /// 0.8.56 D2b-NB3 added the Feld B Bruchstelle marker rule to whiteboard.md (+20 tokens: 18 977).
-    const GRENZE_BRETT: usize = 18_978;
+    /// #2738 added `datei_bearbeiten` (198 tokens) and `datei_oeffnen` (76 tokens) to `frei` (+240 net: 19 217).
+    const GRENZE_BRETT: usize = 19_220;
 
     /// VL11: the lecture flow is fetched, not carried: its text comes with the skill, and the
     /// tools of the code's limits come with it.

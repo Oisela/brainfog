@@ -30,6 +30,9 @@ import { LektionDatei } from "./LektionDatei";
 import { CortexEinrichten } from "./CortexEinrichten";
 import { KontextMenue } from "./KontextMenue";
 import { MdDatei } from "./MdDatei";
+import { dateiEditApi, passtZuDatei } from "./dateiEdit";
+import { TutorEditLeiste } from "./TutorEditLeiste";
+import type { UndoInfo as DateiEditUndoInfo } from "../../../typen/DateiEditUndoInfo";
 import { AufraeumAnsicht, type UndoStand } from "./sortieren/AufraeumAnsicht";
 import { latexApi, type VorlageArt } from "../schreiben/latex/api";
 import { LatexArbeitsflaeche } from "../schreiben/latex/LatexArbeitsflaeche";
@@ -240,6 +243,13 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     grenze: () => window.innerWidth / 2,
   });
 
+  const [texReload, setTexReload] = useState(0);
+  const [texUndo, setTexUndo] = useState<DateiEditUndoInfo | null>(null);
+  const [texUndoLaeuft, setTexUndoLaeuft] = useState(false);
+  const [texUndoFehler, setTexUndoFehler] = useState<string | null>(null);
+  const offenRef = useRef(offen);
+  offenRef.current = offen;
+
   useEffect(() => {
     const oeffne = (e: Event) => {
       const { vault, kennung } = (e as CustomEvent<{ vault: string; kennung: string }>).detail;
@@ -250,6 +260,78 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     window.addEventListener(DATEI_OEFFNEN, oeffne);
     return () => window.removeEventListener(DATEI_OEFFNEN, oeffne);
   }, []);
+
+  useEffect(() => {
+    let lebt = true;
+    let stopp: (() => void) | null = null;
+    void dateiEditApi
+      .bei((ev) => {
+        if (!lebt) return;
+        if (ev.art === "oeffnen") {
+          const baeumeAktuell = baeumeRef.current;
+          if (ev.datei_vault && ev.kennung) {
+            const d = baeumeAktuell[ev.datei_vault]?.dateien.find((x) => x.kennung === ev.kennung) ?? ohnePfad(ev.kennung);
+            setOffen({ vault: ev.datei_vault, datei: d });
+            return;
+          }
+          for (const [vId, baum] of Object.entries(baeumeAktuell)) {
+            if (ev.datei_vault && vId !== ev.datei_vault) continue;
+            const d =
+              (ev.kennung ? baum.dateien.find((x) => x.kennung === ev.kennung) : undefined) ??
+              baum.dateien.find((x) => x.pfad === ev.pfad);
+            if (d) {
+              setOffen({ vault: vId, datei: d });
+              return;
+            }
+          }
+          return;
+        }
+        const akt = offenRef.current;
+        if (akt && endung(akt.datei.pfad) === "tex" && passtZuDatei(ev, akt.vault, akt.datei)) {
+          if (ev.art === "bearbeitet") {
+            setTexUndo({
+              token: ev.token,
+              pfad: ev.pfad,
+              datei_vault: ev.datei_vault,
+              kennung: ev.kennung,
+              zusammenfassung: ev.zusammenfassung,
+              erstellt_am: ev.zeit,
+              neu_angelegt: false,
+            });
+            setTexUndoFehler(null);
+            setTexReload((n) => n + 1);
+          } else if (ev.art === "zurueckgesetzt") {
+            setTexUndo(null);
+            setTexUndoFehler(null);
+            if (!ev.geloescht) setTexReload((n) => n + 1);
+          }
+        }
+      })
+      .then((unlisten) => {
+        if (lebt) stopp = unlisten;
+        else unlisten();
+      });
+    return () => {
+      lebt = false;
+      stopp?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    setTexUndo(null);
+    setTexUndoFehler(null);
+    if (!offen || endung(offen.datei.pfad) !== "tex") return;
+    let lebt = true;
+    void dateiEditApi
+      .offenerUndo({ dateiVault: offen.vault, kennung: offen.datei.kennung, pfad: offen.datei.pfad })
+      .then((info) => {
+        if (lebt) setTexUndo(info);
+      })
+      .catch(() => {});
+    return () => {
+      lebt = false;
+    };
+  }, [offen?.vault, offen?.datei.kennung, offen?.datei.pfad]);
 
   useEffect(() => {
     sessionStorage.setItem(GEMERKT_KEY, JSON.stringify({ auf: [...auf], offen, hier } satisfies Gemerkt));
@@ -1464,13 +1546,42 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     const vaultPfad = vaults?.find((v) => v.id === vault)?.pfad;
     if (art === "tex" && vaultPfad) {
       return (
-        <LatexArbeitsflaeche
-          key={datei.kennung}
-          pfad={`${vaultPfad}/${datei.pfad}`}
-          speichern={(vorher, text) => api.textSchreiben(vault, datei.kennung, vorher, text)}
-          text={{ id: datei.kennung, dateiVault: vault, titel: nameVon(datei.pfad) }}
-          onDateienNeu={() => void latexApi.einlesen(vault).then(() => aktualisiereVault(vault), () => {})}
-        />
+        <>
+          {texUndo && (
+            <TutorEditLeiste
+              info={texUndo}
+              laeuft={texUndoLaeuft}
+              fehler={texUndoFehler}
+              onRueckgaengig={() => {
+                if (!texUndo || texUndoLaeuft) return;
+                setTexUndoLaeuft(true);
+                setTexUndoFehler(null);
+                void dateiEditApi
+                  .undo(texUndo.token)
+                  .then(() => {
+                    setTexUndo(null);
+                    setTexReload((n) => n + 1);
+                  })
+                  .catch((e) => setTexUndoFehler(String(e)))
+                  .finally(() => setTexUndoLaeuft(false));
+              }}
+              onBehalten={() => {
+                if (!texUndo || texUndoLaeuft) return;
+                const token = texUndo.token;
+                setTexUndo(null);
+                setTexUndoFehler(null);
+                void dateiEditApi.verwerfen(token).catch(() => {});
+              }}
+            />
+          )}
+          <LatexArbeitsflaeche
+            key={`${datei.kennung}:${texReload}`}
+            pfad={`${vaultPfad}/${datei.pfad}`}
+            speichern={(vorher, text) => api.textSchreiben(vault, datei.kennung, vorher, text)}
+            text={{ id: datei.kennung, dateiVault: vault, titel: nameVon(datei.pfad) }}
+            onDateienNeu={() => void latexApi.einlesen(vault).then(() => aktualisiereVault(vault), () => {})}
+          />
+        </>
       );
     }
     if (istOfficeEndung(art) || istTextEndung(art)) {

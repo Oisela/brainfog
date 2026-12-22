@@ -1214,6 +1214,66 @@ impl TutorKasten {
                 }
                 Ok(res)
             }
+            "datei_bearbeiten" => {
+                let ziel = lern_core::datei_edit::Ziel {
+                    datei_vault: s("vault").map(str::to_string),
+                    kennung: s("datei").map(str::to_string),
+                    pfad: s("pfad").map(str::to_string),
+                };
+                let aktion = match s("aktion").ok_or("Fehler: `aktion` fehlt (`ersetzen`, `einfuegen` oder `volltext`).")? {
+                    "ersetzen" => lern_core::datei_edit::EditAktion::Ersetzen {
+                        suchen: s("suchen")
+                            .ok_or("Fehler: `suchen` fehlt für `aktion: ersetzen`.")?
+                            .to_string(),
+                        ersetzen: s("ersetzen")
+                            .ok_or("Fehler: `ersetzen` fehlt für `aktion: ersetzen`.")?
+                            .to_string(),
+                        alle: e["alle"].as_bool().unwrap_or(false),
+                    },
+                    "einfuegen" => {
+                        let position = match s("wo").unwrap_or("ende") {
+                            "ende" => lern_core::datei_edit::EinfuegePosition::Ende,
+                            "anfang" => lern_core::datei_edit::EinfuegePosition::Anfang,
+                            "nach" => lern_core::datei_edit::EinfuegePosition::Nach {
+                                anker: s("anker")
+                                    .ok_or("Fehler: `anker` fehlt für `wo: nach`.")?
+                                    .to_string(),
+                            },
+                            andere => {
+                                return Err(format!(
+                                    "Fehler: unbekannte Position `wo: {andere}` (`ende`, `anfang`, `nach`)."
+                                ))
+                            }
+                        };
+                        lern_core::datei_edit::EditAktion::Einfuegen {
+                            inhalt: s("inhalt")
+                                .ok_or("Fehler: `inhalt` fehlt für `aktion: einfuegen`.")?
+                                .to_string(),
+                            position,
+                        }
+                    }
+                    "volltext" => lern_core::datei_edit::EditAktion::Volltext {
+                        inhalt: s("inhalt")
+                            .ok_or("Fehler: `inhalt` fehlt für `aktion: volltext`.")?
+                            .to_string(),
+                    },
+                    andere => {
+                        return Err(format!(
+                            "Fehler: unbekannte `aktion: {andere}` (`ersetzen`, `einfuegen`, `volltext`)."
+                        ))
+                    }
+                };
+                self.w
+                    .datei_bearbeiten(&ziel, &aktion, s("zusammenfassung"))
+            }
+            "datei_oeffnen" => {
+                let ziel = lern_core::datei_edit::Ziel {
+                    datei_vault: s("vault").map(str::to_string),
+                    kennung: s("datei").map(str::to_string),
+                    pfad: s("pfad").map(str::to_string),
+                };
+                self.w.datei_oeffnen(&ziel)
+            }
             "pdf_seiten" => {
                 let von = e["von"]
                     .as_u64()

@@ -1078,3 +1078,56 @@
 .explorer-folie > p:last-child {
   margin-bottom: 0;
 }
+
+.tutor-edit-leiste {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
+  margin: 0 0 var(--s2);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: var(--t-s);
+}
+.tutor-edit-leiste-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.tutor-edit-leiste-titel {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.tutor-edit-leiste-beschreibung {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.tutor-edit-leiste-fehler {
+  color: var(--bad);
+  font-weight: 500;
+}
+.tutor-edit-leiste-aktionen {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--s2);
+  flex-shrink: 0;
+}
+.tutor-edit-leiste-undo {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: 1px solid var(--accent);
+}
+.tutor-edit-leiste-behalten {
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--rule-stark);
+}

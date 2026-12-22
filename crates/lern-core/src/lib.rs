@@ -29,6 +29,7 @@ pub mod buehne;
 pub mod checkin;
 pub mod cortex;
 pub mod datei_cache;
+pub mod datei_edit;
 pub mod dateien;
 pub mod decision_router;
 pub mod dialog;
