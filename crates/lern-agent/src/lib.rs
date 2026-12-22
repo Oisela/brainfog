@@ -11,6 +11,7 @@ pub mod assembler;
 pub mod aufwand;
 pub mod denker;
 pub mod kacheln;
+pub mod muendlich_modus;
 
 pub use assembler::{AktiveRegel, ZugKontext, DIDAKTIK_KOPF};
 pub use aufwand::{klassifiziere_aufwand, klassifiziere_zug, teile_cache_prefix, Aufwand};
