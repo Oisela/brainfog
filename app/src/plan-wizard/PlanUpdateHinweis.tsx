@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
 import { tauriPlanWizardApi, type PlanWizardApi } from "./api";
 import { PlanWizard } from "./PlanWizard";
@@ -24,12 +24,27 @@ export function PlanUpdateHinweis({
   const [stand, setStand] = useState<PlanAenderungen | null>(null);
   const [offen, setOffen] = useState(false);
   const [laeuft, setLaeuft] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const montiertRef = useRef(true);
+  const ladeSeqRef = useRef(0);
+  const spaeterLaeuftRef = useRef(false);
+
+  useEffect(() => {
+    montiertRef.current = true;
+    return () => {
+      montiertRef.current = false;
+    };
+  }, []);
 
   const laden = useCallback(async () => {
+    const seq = ++ladeSeqRef.current;
     try {
       const s = await api.aenderungen();
+      if (!montiertRef.current || seq !== ladeSeqRef.current) return;
       setStand(s);
+      setFehler(null);
     } catch {
+      if (!montiertRef.current || seq !== ladeSeqRef.current) return;
       // Transient errors never nag on Home or Tutor.
       setStand(null);
     }
@@ -40,14 +55,22 @@ export function PlanUpdateHinweis({
   }, [laden, version]);
 
   async function spaeter() {
+    if (spaeterLaeuftRef.current) return;
+    spaeterLaeuftRef.current = true;
     setLaeuft(true);
+    setFehler(null);
     try {
       await api.snoozeSetzen(SNOOZE_TAGE);
+      if (!montiertRef.current) return;
+      // Invalidate any older in-flight `laden()` so it cannot restore the snoozed banner.
+      ladeSeqRef.current += 1;
       setStand((alt) => (alt ? { ...alt, hinweis: false, gesnoozt: true } : alt));
-    } catch {
-      // Leave the prompt quietly in place if persisting failed.
+    } catch (e) {
+      if (!montiertRef.current) return;
+      setFehler(String(e));
     } finally {
-      setLaeuft(false);
+      spaeterLaeuftRef.current = false;
+      if (montiertRef.current) setLaeuft(false);
     }
   }
 
@@ -63,9 +86,21 @@ export function PlanUpdateHinweis({
             {stand.gruende.length > 0 && (
               <span className="klein gedaempft">{stand.gruende.map((g) => g.titel).join(" · ")}</span>
             )}
+            {fehler && (
+              <p className="klein fehler" role="alert">
+                {fehler}
+              </p>
+            )}
           </div>
           <div className="plan-update-aktionen">
-            <button type="button" disabled={laeuft} onClick={() => setOffen(true)}>
+            <button
+              type="button"
+              disabled={laeuft}
+              onClick={() => {
+                setFehler(null);
+                setOffen(true);
+              }}
+            >
               Plan updaten
             </button>
             <button type="button" className="verweis" disabled={laeuft} onClick={() => void spaeter()}>

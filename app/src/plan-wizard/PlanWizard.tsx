@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AufgabenTreffer } from "../../../typen/AufgabenTreffer";
 import type { PlanAenderungen } from "../../../typen/PlanAenderungen";
 import type { FachZeile, Prio, TutorBrainUebersicht } from "../api";
@@ -75,6 +75,11 @@ interface TutorNachricht {
 const name = (f: FachZeile) => f.kurz ?? f.titel;
 const anzahl = (n: number, eins: string, mehr: string) => `${n} ${n === 1 ? eins : mehr}`;
 
+/** Prevents Enter from submitting a form while an IME composition is active. */
+function ignoriereImeEnter(e: ReactKeyboardEvent) {
+  if (e.nativeEvent.isComposing && e.key === "Enter") e.preventDefault();
+}
+
 /** Lerntage per subject in the plan week that holds today (else the last one before). */
 function aktuelleBudgets(seite: PlanSeiteDaten): Record<string, string> {
   const woche = seite.plan?.wochen.filter((w) => w.ab <= seite.tag).at(-1);
@@ -108,6 +113,7 @@ export function PlanWizard({
   const [schwerpunkt, setSchwerpunkt] = useState<Record<string, string>>({});
   const [aufgabenSuche, setAufgabenSuche] = useState<Record<string, string>>({});
   const [aufgabenTreffer, setAufgabenTreffer] = useState<Record<string, AufgabenTreffer[] | undefined>>({});
+  const [aufgabenLaeuft, setAufgabenLaeuft] = useState<Record<string, boolean>>({});
   const [tutorOffen, setTutorOffen] = useState(false);
   const [tutorEingabe, setTutorEingabe] = useState("");
   const [tutorVerlauf, setTutorVerlauf] = useState<TutorNachricht[]>([]);
@@ -115,14 +121,30 @@ export function PlanWizard({
   const [tutorLaeuft, setTutorLaeuft] = useState(false);
   const tutorFeldRef = useRef<HTMLInputElement>(null);
   const budgetVorgefuellt = useRef(false);
+  const montiertRef = useRef(true);
+  const ladeSeqRef = useRef(0);
+  const quellenSeqRef = useRef<Record<string, number>>({});
+  const laeuftRef = useRef(false);
+  const tutorLaeuftRef = useRef(false);
+  const tutorSeqRef = useRef(0);
+  const aufgabenSeqRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    montiertRef.current = true;
+    return () => {
+      montiertRef.current = false;
+    };
+  }, []);
 
   const laden = useCallback(async () => {
+    const seq = ++ladeSeqRef.current;
     const [faecher, brain, seite, aenderungen] = await Promise.all([
       api.faecher(),
       api.brain(),
       api.plan(),
       api.aenderungen().catch(() => null),
     ]);
+    if (!montiertRef.current || seq !== ladeSeqRef.current) return;
     setDaten({ faecher, brain, seite, aenderungen });
     if (startModus === "update" && !budgetVorgefuellt.current) {
       budgetVorgefuellt.current = true;
@@ -131,36 +153,76 @@ export function PlanWizard({
   }, [api, startModus]);
 
   useEffect(() => {
-    laden().catch((e) => setFehler(String(e)));
+    const erwarteteSeq = ladeSeqRef.current + 1;
+    laden().catch((e) => {
+      if (montiertRef.current && ladeSeqRef.current === erwarteteSeq) setFehler(String(e));
+    });
   }, [laden]);
 
   const aktive = daten?.faecher.filter((f) => !f.pausiert) ?? [];
   const aktiveIds = aktive.map((f) => f.id).join(" ");
   useEffect(() => {
     if (schritt !== 2 && !tutorOffen) return;
+    let aktiv = true;
     for (const id of aktiveIds.split(" ").filter(Boolean)) {
-      api.lernmittel(id).then((l) => setQuellen((alt) => ({ ...alt, [id]: l })), (e) => setFehler(String(e)));
+      const seq = (quellenSeqRef.current[id] ?? 0) + 1;
+      quellenSeqRef.current[id] = seq;
+      api.lernmittel(id).then(
+        (l) => {
+          if (!aktiv || !montiertRef.current || quellenSeqRef.current[id] !== seq) return;
+          setQuellen((alt) => ({ ...alt, [id]: l }));
+        },
+        (e) => {
+          if (!aktiv || !montiertRef.current || quellenSeqRef.current[id] !== seq) return;
+          setFehler(String(e));
+        },
+      );
     }
+    return () => {
+      aktiv = false;
+    };
   }, [schritt, tutorOffen, aktiveIds, api]);
 
   /** Runs one existing command, then reads everything anew. */
   async function tue(befehl: () => Promise<unknown>) {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     try {
       await befehl();
+      if (!montiertRef.current) return;
       await laden();
+      if (!montiertRef.current) return;
       setFehler(null);
     } catch (e) {
-      setFehler(String(e));
+      if (montiertRef.current) setFehler(String(e));
     } finally {
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (montiertRef.current) setLaeuft(false);
     }
   }
 
   function starte(m: Modus) {
+    if (!daten || laeuftRef.current) return;
     setModus(m);
     budgetVorgefuellt.current = true;
-    setBudget(m === "update" && daten ? aktuelleBudgets(daten.seite) : {});
+    setBudget(m === "update" ? aktuelleBudgets(daten.seite) : {});
+  }
+
+  function schrittWechseln(ziel: number) {
+    if (laeuftRef.current) return;
+    setSchritt(Math.max(0, Math.min(SCHRITTE.length - 1, ziel)));
+  }
+
+  function schrittWeiter() {
+    if (laeuftRef.current) return;
+    setSchritt((s) => Math.min(SCHRITTE.length - 1, s + 1));
+  }
+
+  function schrittZurueck() {
+    if (laeuftRef.current) return;
+    if (schritt === 0) setModus(null);
+    else setSchritt((s) => Math.max(0, s - 1));
   }
 
   const g = daten?.brain.nutzer_gedaechtnis;
@@ -178,7 +240,7 @@ export function PlanWizard({
     if (fehlend.length === 0) return quellen;
     const geladen = Object.fromEntries(await Promise.all(fehlend.map(async (f) => [f.id, await api.lernmittel(f.id)] as const)));
     const alle = { ...quellen, ...geladen };
-    setQuellen(alle);
+    if (montiertRef.current) setQuellen((alt) => ({ ...alt, ...geladen }));
     return alle;
   }
 
@@ -196,12 +258,15 @@ export function PlanWizard({
   async function tutorFragen(e: FormEvent) {
     e.preventDefault();
     const frage = tutorEingabe.trim();
-    if (!frage || !daten || tutorLaeuft) return;
+    if (!frage || !daten || tutorLaeuftRef.current) return;
+    tutorLaeuftRef.current = true;
+    const seq = ++tutorSeqRef.current;
     setTutorEingabe("");
     setTutorLaeuft(true);
     setTutorVerlauf((alt) => [...alt, { von: "ich", text: frage }]);
     try {
       const alleQuellen = await alleQuellenLaden();
+      if (!montiertRef.current || seq !== tutorSeqRef.current) return;
       const k = tutorKontext(alleQuellen);
       let roh = "";
       let fehlerText: string | null = null;
@@ -210,6 +275,7 @@ export function PlanWizard({
       } catch (err) {
         fehlerText = String(err);
       }
+      if (!montiertRef.current || seq !== tutorSeqRef.current) return;
       const parsed = roh ? parseTutorAntwort(roh, k) : { text: "", vorschlaege: [] };
       const diff = fehlerText !== null ? lokaleVorschlaege(frage, k) : parsed.vorschlaege;
       if (parsed.text) {
@@ -228,8 +294,13 @@ export function PlanWizard({
       if (diff.length > 0) {
         setTutorVorschlaege((alt) => dedupeVorschlaege([...alt, ...diff]));
       }
+    } catch (err) {
+      if (montiertRef.current && seq === tutorSeqRef.current) setFehler(String(err));
     } finally {
-      setTutorLaeuft(false);
+      if (seq === tutorSeqRef.current) {
+        tutorLaeuftRef.current = false;
+        if (montiertRef.current) setTutorLaeuft(false);
+      }
     }
   }
 
@@ -283,31 +354,36 @@ export function PlanWizard({
 
   async function alleVorschlaegeUebernehmen() {
     const liste = [...tutorVorschlaege];
-    if (liste.length === 0) return;
+    if (liste.length === 0 || laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     let angewendet = 0;
     let fehlerText: string | null = null;
     try {
       for (const eintrag of liste) {
+        if (!montiertRef.current) break;
         try {
           await wendeAenderungAn(eintrag.aenderung);
           angewendet += 1;
-          setTutorVorschlaege((alt) => alt.filter((x) => x.id !== eintrag.id));
+          if (montiertRef.current) {
+            setTutorVorschlaege((alt) => alt.filter((x) => x.id !== eintrag.id));
+          }
         } catch (e) {
           fehlerText = String(e);
           break;
         }
       }
-      setFehler(fehlerText);
+      if (montiertRef.current) setFehler(fehlerText);
     } finally {
-      if (angewendet > 0) {
+      if (angewendet > 0 && montiertRef.current) {
         try {
           await laden();
         } catch (e) {
-          setFehler((alt) => alt ?? String(e));
+          if (montiertRef.current) setFehler((alt) => alt ?? String(e));
         }
       }
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (montiertRef.current) setLaeuft(false);
     }
   }
 
@@ -355,7 +431,8 @@ export function PlanWizard({
                   type="button"
                   className={i === schritt ? "chip aktiv" : "chip"}
                   data-testid={`plan-wizard-geaendert-${i}`}
-                  onClick={() => setSchritt(i)}
+                  disabled={laeuft}
+                  onClick={() => schrittWechseln(i)}
                 >
                   {i + 1}. geändert
                 </button>
@@ -430,7 +507,7 @@ export function PlanWizard({
               </li>
             ))}
           </ul>
-          <form className="plan-wizard-zeile" onSubmit={merken}>
+          <form className="plan-wizard-zeile" onSubmit={merken} onKeyDown={ignoriereImeEnter}>
             <select aria-label="Cortex der Regel" value={cortex} onChange={(e) => setRegelCortex(e.target.value)}>
               {cortices.map((c) => (
                 <option key={c} value={c}>
@@ -590,6 +667,7 @@ export function PlanWizard({
               )}
               <form
                 className="plan-wizard-zeile"
+                onKeyDown={ignoriereImeEnter}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const text = schwerpunkt[f.id]?.trim();
@@ -612,14 +690,30 @@ export function PlanWizard({
               </form>
               <form
                 className="plan-wizard-zeile"
+                onKeyDown={ignoriereImeEnter}
                 onSubmit={(e) => {
                   e.preventDefault();
                   const begriff = aufgabenSuche[f.id]?.trim() ?? "";
                   if (!begriff) return;
+                  const seq = (aufgabenSeqRef.current[f.id] ?? 0) + 1;
+                  aufgabenSeqRef.current[f.id] = seq;
+                  setAufgabenLaeuft((alt) => ({ ...alt, [f.id]: true }));
                   void api
                     .aufgabenSuchen(f.id, begriff)
-                    .then((treffer) => setAufgabenTreffer((alt) => ({ ...alt, [f.id]: treffer })))
-                    .catch((err) => setFehler(String(err)));
+                    .then((treffer) => {
+                      if (!montiertRef.current || aufgabenSeqRef.current[f.id] !== seq) return;
+                      setAufgabenTreffer((alt) => ({ ...alt, [f.id]: treffer }));
+                      setFehler(null);
+                    })
+                    .catch((err) => {
+                      if (!montiertRef.current || aufgabenSeqRef.current[f.id] !== seq) return;
+                      setFehler(String(err));
+                    })
+                    .finally(() => {
+                      if (montiertRef.current && aufgabenSeqRef.current[f.id] === seq) {
+                        setAufgabenLaeuft((alt) => ({ ...alt, [f.id]: false }));
+                      }
+                    });
                 }}
               >
                 <input
@@ -628,7 +722,7 @@ export function PlanWizard({
                   value={aufgabenSuche[f.id] ?? ""}
                   onChange={(e) => setAufgabenSuche((a) => ({ ...a, [f.id]: e.target.value }))}
                 />
-                <button type="submit" disabled={!aufgabenSuche[f.id]?.trim()}>
+                <button type="submit" disabled={Boolean(aufgabenLaeuft[f.id]) || !aufgabenSuche[f.id]?.trim()}>
                   Aufgaben suchen
                 </button>
               </form>
@@ -788,7 +882,7 @@ export function PlanWizard({
             ))}
           </div>
         )}
-        <form className="plan-wizard-tutor-form" onSubmit={(e) => void tutorFragen(e)}>
+        <form className="plan-wizard-tutor-form" onKeyDown={ignoriereImeEnter} onSubmit={(e) => void tutorFragen(e)}>
           <input
             ref={tutorFeldRef}
             aria-label="Nachricht an Tutor-Begleitung"
@@ -807,25 +901,34 @@ export function PlanWizard({
   }
 
   async function uebernehmen() {
-    if (!vorschlag) return;
+    if (!vorschlag || laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     try {
       await api.entscheiden(vorschlag.id, true);
+      if (!montiertRef.current) return;
       schreib(ABGLEICH_KEY, JSON.stringify([...regelnAlle, ...erinnerungen].map((e) => e.id)));
       onSchliessen(true);
     } catch (e) {
-      setFehler(String(e));
-      setLaeuft(false);
+      if (montiertRef.current) setFehler(String(e));
+    } finally {
+      laeuftRef.current = false;
+      if (montiertRef.current) setLaeuft(false);
     }
   }
 
   return (
     <Dialog
       portal
+      fangTasten
       label="Plan-Assistent"
       className={tutorOffen && modus ? "plan-wizard mit-tutor" : "plan-wizard"}
       data-testid="plan-wizard"
-      onSchliessen={() => onSchliessen(false)}
+      schliessenBeiEsc={(e) => !e.isComposing && !laeuftRef.current}
+      schliessenBeiSchleier={!laeuft}
+      onSchliessen={() => {
+        if (!laeuftRef.current) onSchliessen(false);
+      }}
       groesseMerken="plan-wizard"
     >
       <div className={tutorOffen && modus ? "plan-wizard-raster" : undefined}>
@@ -838,15 +941,15 @@ export function PlanWizard({
           )}
           {modus && (
             <div className="plan-wizard-fuss">
-              <button type="button" onClick={() => (schritt === 0 ? setModus(null) : setSchritt(schritt - 1))}>
+              <button type="button" disabled={laeuft} onClick={schrittZurueck}>
                 Zurück
               </button>
               {schritt < SCHRITTE.length - 1 ? (
                 <>
-                  <button type="button" className="verweis" onClick={() => setSchritt(schritt + 1)}>
+                  <button type="button" className="verweis" disabled={laeuft} onClick={schrittWeiter}>
                     Überspringen
                   </button>
-                  <button type="button" className="primaer" onClick={() => setSchritt(schritt + 1)}>
+                  <button type="button" className="primaer" disabled={laeuft} onClick={schrittWeiter}>
                     Weiter
                   </button>
                 </>
