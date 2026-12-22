@@ -3981,11 +3981,17 @@ mod tests {
         let teile = probe_aufgaben_von(&state, &probe).unwrap();
         assert_eq!(teile.len(), 2);
         assert_eq!(teile[0].nr, "1");
+        // While running (and never on pause), the exam stays `unberuehrt` and hidden in the list.
+        let waehrend = altpruefungen_von(&state, "F1").unwrap();
+        assert!(waehrend.pruefungen[3].unberuehrt);
+        assert!(waehrend.pruefungen[3].teilaufgaben.is_none());
+
+        // Real hand-in flips `unberuehrt: true -> false` (v0.9 WF3) so the list now shows its parts.
         probe_abgeben_von(&state, &probe).unwrap();
         assert_eq!(probe_aufgaben_von(&state, &probe).unwrap().len(), 2);
-        // The list keeps hiding them.
         let a = altpruefungen_von(&state, "F1").unwrap();
-        assert!(a.pruefungen[3].teilaufgaben.is_none());
+        assert!(!a.pruefungen[3].unberuehrt);
+        assert_eq!(a.pruefungen[3].teilaufgaben.as_ref().map(Vec::len), Some(2));
         assert_eq!(
             probe_aufgaben_von(&state, &Id::new().to_string()).unwrap_err(),
             "Diese Probeprüfung gibt es nicht."
