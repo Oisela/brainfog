@@ -101,11 +101,21 @@ describe("keyboard flow", () => {
 
 describe("unmount", () => {
   it("sets no timer after `beende`, even for an answer still on its way", async () => {
+    let loese!: () => void;
     const kern = fakeKern(stand(), (_a, _t, v) => ({ ...v, naechste_uhr_ms: 1000 }));
+    const orig = kern.api.aktion;
+    kern.api.aktion = (a, t) =>
+      a.art === "eingabe"
+        ? new Promise<Stand>((r) => {
+            loese = () => void orig(a, t).then(r);
+          })
+        : orig(a, t);
     const s = steuerung(kern.api);
     await s.starte("x", null);
     const unterwegs = s.tu({ art: "eingabe" });
+    await fertig();
     s.beende();
+    loese();
     await unterwegs;
     vi.advanceTimersByTime(10_000);
     await fertig();
@@ -130,6 +140,29 @@ describe("unmount", () => {
     vi.advanceTimersByTime(5_000);
     await fertig();
     expect(kern.aufrufe).toEqual([]);
+  });
+
+  it("cancels queued action B when `beende` is called while action A is in-flight (#2683)", async () => {
+    let loeseA!: (v: Stand) => void;
+    const kern = fakeKern(stand(), (_a, _t, v) => v);
+    const origAktion = kern.api.aktion;
+    kern.api.aktion = (a, t) => {
+      if (a.art === "eingabe") {
+        kern.aufrufe.push({ aktion: a, t });
+        return new Promise<Stand>((r) => (loeseA = r));
+      }
+      return origAktion(a, t);
+    };
+    const s = steuerung(kern.api);
+    await s.starte("x", null);
+    const a = s.tu({ art: "eingabe" });
+    await fertig();
+    const b = s.tu({ art: "hinweis" });
+    s.beende();
+    loeseA(stand());
+    await a;
+    expect(await b).toBeNull();
+    expect(arten(kern.aufrufe)).toEqual(["eingabe"]);
   });
 });
 

@@ -138,7 +138,7 @@ export class Steuerung {
     if (this.beendet) return Promise.resolve(this.z.stand);
     const seq = this.startSeq;
     return this.reihe(async () => {
-      if (seq !== this.startSeq || !this.z.stand) return null;
+      if (this.beendet || seq !== this.startSeq || !this.z.stand) return null;
       try {
         const schritt = this.aktuell()?.id ?? null;
         const stand = await this.api.aktion(aktion, this.jetzt());
