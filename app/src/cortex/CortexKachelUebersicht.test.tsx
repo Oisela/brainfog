@@ -8,7 +8,9 @@ import {
   eintraegeAusBloecken,
   filtereKacheln,
   gruppiereKacheln,
+  kachelVorschauTeile,
   letzterStand,
+  sortiereGruppen,
   type CortexKachelEintrag,
 } from "./CortexKachelUebersicht";
 import { FachThemen } from "./FachThemen";
@@ -36,6 +38,12 @@ async function tippe(feld: HTMLInputElement, text: string) {
   });
 }
 
+async function taste(el: HTMLElement, key: string) {
+  await act(async () => {
+    el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+}
+
 const BEISPIEL_EINTRAEGE: CortexKachelEintrag[] = [
   {
     id: "wb-1",
@@ -44,6 +52,7 @@ const BEISPIEL_EINTRAEGE: CortexKachelEintrag[] = [
     gruppe: "Geometrische Optik",
     hinweis: "optik/linsen",
     zuletzt: "2026-12-10T14:30:00Z",
+    vorschau: ["Skizze", "Formel: 1/f", "Notiz", "Aufgabe 2", "Herleitung"],
   },
   {
     id: "th-1",
@@ -59,6 +68,7 @@ const BEISPIEL_EINTRAEGE: CortexKachelEintrag[] = [
     gruppe: "Übungsblätter",
     hinweis: "optik/blaetter",
     zuletzt: "2026-12-18T09:15:00Z",
+    vorschau: ["Doppelspalt", "Gitter"],
   },
   {
     id: "wb-3",
@@ -90,6 +100,38 @@ describe("CortexKachelUebersicht pure helpers", () => {
   it("determines the newest formatted date across entries", () => {
     expect(letzterStand(BEISPIEL_EINTRAEGE)).toBe("18. 12. 2026");
     expect(letzterStand([{ id: "th-1", titel: "A", art: "thema", gruppe: "G" }])).toBeNull();
+  });
+
+  it("sorts groups and entries deterministically for all 3 modes with stable tie-breakers", () => {
+    const gruppen = gruppiereKacheln(BEISPIEL_EINTRAEGE);
+
+    const nachZuletzt = sortiereGruppen(gruppen, "zuletzt", "de");
+    expect(nachZuletzt.map((g) => g.name)).toEqual(["Übungsblätter", "Geometrische Optik", "Ohne Gruppe"]);
+    expect(nachZuletzt[1].eintraege.map((e) => e.id)).toEqual(["wb-1", "th-1"]);
+
+    const nachName = sortiereGruppen(gruppen, "name", "de");
+    expect(nachName.map((g) => g.name)).toEqual(["Geometrische Optik", "Ohne Gruppe", "Übungsblätter"]);
+    expect(nachName[0].eintraege.map((e) => e.id)).toEqual(["wb-1", "th-1"]);
+
+    const nachAnzahl = sortiereGruppen(gruppen, "anzahl", "de");
+    expect(nachAnzahl.map((g) => g.name)).toEqual(["Geometrische Optik", "Übungsblätter", "Ohne Gruppe"]);
+    expect(nachAnzahl[0].eintraege.map((e) => e.id)).toEqual(["wb-1", "th-1"]);
+
+    // Tie-breaker within a group when sorting by tile count: higher count first, then newest, then title.
+    const gleich = gruppiereKacheln([
+      { id: "a", titel: "Beta", art: "whiteboard", gruppe: "G", kachelAnzahl: 2, zuletzt: "2026-12-01T10:00:00Z" },
+      { id: "b", titel: "Alpha", art: "whiteboard", gruppe: "G", kachelAnzahl: 2, zuletzt: "2026-12-01T10:00:00Z" },
+      { id: "c", titel: "Gamma", art: "whiteboard", gruppe: "G", kachelAnzahl: 5 },
+    ]);
+    expect(sortiereGruppen(gleich, "anzahl", "de")[0].eintraege.map((e) => e.id)).toEqual(["c", "b", "a"]);
+  });
+
+  it("computes compact preview parts with +N overflow cap and trims blanks", () => {
+    expect(kachelVorschauTeile(undefined)).toEqual({ sichtbar: [], rest: 0 });
+    expect(kachelVorschauTeile(["  ", ""])).toEqual({ sichtbar: [], rest: 0 });
+    expect(kachelVorschauTeile(["Skizze", "Formel"])).toEqual({ sichtbar: ["Skizze", "Formel"], rest: 0 });
+    expect(kachelVorschauTeile(["A", "B", "C", "D", "E"])).toEqual({ sichtbar: ["A", "B", "C"], rest: 2 });
+    expect(kachelVorschauTeile(["A", "B"], 6)).toEqual({ sichtbar: ["A", "B"], rest: 4 });
   });
 
   it("builds read-only entries from ThemenBlock and Whiteboard arrays without duplicates", () => {
@@ -142,7 +184,7 @@ describe("CortexKachelUebersicht pure helpers", () => {
 });
 
 describe("CortexKachelUebersicht component", () => {
-  it("renders grouped tiles with status summary and calls onAuswahl on click", async () => {
+  it("renders grouped tiles sorted by last updated by default, with tooltips and onAuswahl", async () => {
     const onAuswahl = vi.fn();
     const { wurzel, weg } = await zeige(
       <CortexKachelUebersicht cortexTitel="Optik" eintraege={BEISPIEL_EINTRAEGE} onAuswahl={onAuswahl} />,
@@ -150,9 +192,11 @@ describe("CortexKachelUebersicht component", () => {
 
     const gruppen = [...wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')];
     expect(gruppen).toHaveLength(3);
-    expect(gruppen[0].getAttribute("aria-label")).toBe("Geometrische Optik");
-    expect(gruppen[1].getAttribute("aria-label")).toBe("Übungsblätter");
-    expect(gruppen[2].getAttribute("aria-label")).toBe("Ohne Gruppe");
+    expect(gruppen.map((g) => g.getAttribute("aria-label"))).toEqual([
+      "Übungsblätter",
+      "Geometrische Optik",
+      "Ohne Gruppe",
+    ]);
 
     const status = wurzel.querySelector('[data-testid="cortex-kachel-status"]')!.textContent ?? "";
     expect(status).toContain("4 Kacheln");
@@ -168,6 +212,137 @@ describe("CortexKachelUebersicht component", () => {
     await act(async () => kachel.click());
     expect(onAuswahl).toHaveBeenCalledTimes(1);
     expect(onAuswahl).toHaveBeenCalledWith(BEISPIEL_EINTRAEGE[2]);
+
+    await weg();
+  });
+
+  it("filters by group chips (including fallback group) and combines cleanly with quick filter", async () => {
+    const { wurzel, weg } = await zeige(
+      <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={() => {}} />,
+    );
+
+    const chipAlle = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-chip-alle"]')!;
+    expect(chipAlle.getAttribute("aria-pressed")).toBe("true");
+
+    const chipOptik = wurzel.querySelector<HTMLButtonElement>('[data-gruppe="Geometrische Optik"]')!;
+    const chipOhne = wurzel.querySelector<HTMLButtonElement>('[data-gruppe="Ohne Gruppe"]')!;
+    expect(chipOptik).not.toBeNull();
+    expect(chipOhne).not.toBeNull();
+
+    // Select group chip "Geometrische Optik"
+    await act(async () => chipOptik.click());
+    expect(chipOptik.getAttribute("aria-pressed")).toBe("true");
+    expect(chipAlle.getAttribute("aria-pressed")).toBe("false");
+    expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(1);
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-1"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-2"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-status"]')!.textContent).toContain("2 von 4 Kacheln");
+
+    // Combine with quick filter
+    const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-kachel-filter"]')!;
+    await tippe(feld, "linsengleichung");
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-1"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-status"]')!.textContent).toContain("1 von 4 Kacheln");
+
+    // Combined filter with no match -> empty state reset restores both search and group
+    await tippe(feld, "interferenz");
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-keine-treffer"]')).not.toBeNull();
+    const resetLeer = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-filter-reset-leer"]')!;
+    await act(async () => resetLeer.click());
+    expect(feld.value).toBe("");
+    expect(chipAlle.getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(3);
+
+    // Fallback group chip works directly
+    await act(async () => chipOhne.click());
+    expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(1);
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-3"]')).not.toBeNull();
+
+    await weg();
+  });
+
+  it("switches between all 3 sort modes (zuletzt, name, anzahl)", async () => {
+    const { wurzel, weg } = await zeige(
+      <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={() => {}} />,
+    );
+
+    const sortZuletzt = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-sort-zuletzt"]')!;
+    const sortName = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-sort-name"]')!;
+    const sortAnzahl = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-sort-anzahl"]')!;
+
+    const gruppenNamen = () =>
+      [...wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')].map((g) => g.getAttribute("aria-label"));
+
+    expect(sortZuletzt.getAttribute("aria-pressed")).toBe("true");
+    expect(gruppenNamen()).toEqual(["Übungsblätter", "Geometrische Optik", "Ohne Gruppe"]);
+
+    await act(async () => sortName.click());
+    expect(sortName.getAttribute("aria-pressed")).toBe("true");
+    expect(sortZuletzt.getAttribute("aria-pressed")).toBe("false");
+    expect(gruppenNamen()).toEqual(["Geometrische Optik", "Ohne Gruppe", "Übungsblätter"]);
+
+    await act(async () => sortAnzahl.click());
+    expect(sortAnzahl.getAttribute("aria-pressed")).toBe("true");
+    expect(gruppenNamen()).toEqual(["Geometrische Optik", "Übungsblätter", "Ohne Gruppe"]);
+
+    await weg();
+  });
+
+  it("renders compact tile previews with +N overflow badge and omits preview when absent", async () => {
+    const { wurzel, weg } = await zeige(
+      <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={() => {}} />,
+    );
+
+    // wb-1 has 5 preview items -> 3 chips + "+2"
+    const vorschau1 = wurzel.querySelector('[data-testid="cortex-kachel-vorschau-wb-1"]')!;
+    expect(vorschau1).not.toBeNull();
+    expect(vorschau1.querySelectorAll(".cortex-kachel-vorschau-chip")).toHaveLength(3);
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-vorschau-rest-wb-1"]')!.textContent).toBe("+2");
+
+    // wb-2 has 2 preview items -> 2 chips, no overflow badge
+    const vorschau2 = wurzel.querySelector('[data-testid="cortex-kachel-vorschau-wb-2"]')!;
+    expect(vorschau2).not.toBeNull();
+    expect(vorschau2.querySelectorAll(".cortex-kachel-vorschau-chip")).toHaveLength(2);
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-vorschau-rest-wb-2"]')).toBeNull();
+
+    // wb-3 has no preview -> no preview container
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-vorschau-wb-3"]')).toBeNull();
+
+    await weg();
+  });
+
+  it("supports keyboard navigation on group chips (Arrow keys, Home/End, Enter/Space)", async () => {
+    const { wurzel, weg } = await zeige(
+      <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={() => {}} />,
+    );
+
+    const chips = [...wurzel.querySelectorAll<HTMLButtonElement>('[data-testid="cortex-kachel-chips"] button')];
+    expect(chips).toHaveLength(4); // Alle + 3 groups
+
+    chips[0].focus();
+    expect(document.activeElement).toBe(chips[0]);
+
+    await taste(chips[0], "ArrowRight");
+    expect(document.activeElement).toBe(chips[1]);
+
+    await taste(chips[1], "Enter");
+    expect(chips[1].getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(1);
+
+    await taste(chips[1], "End");
+    expect(document.activeElement).toBe(chips[3]);
+
+    await taste(chips[3], " ");
+    expect(chips[3].getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-3"]')).not.toBeNull();
+
+    await taste(chips[3], "Home");
+    expect(document.activeElement).toBe(chips[0]);
+
+    await taste(chips[0], "ArrowLeft");
+    expect(document.activeElement).toBe(chips[3]);
 
     await weg();
   });
@@ -210,6 +385,8 @@ describe("CortexKachelUebersicht component", () => {
     const { wurzel, weg } = await zeige(<CortexKachelUebersicht eintraege={[]} onAuswahl={() => {}} />);
     expect(wurzel.querySelector('[data-testid="cortex-kachel-leer"]')!.textContent).toContain("Noch keine Whiteboards");
     expect(wurzel.querySelector('[data-testid="cortex-kachel-filter"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-chips"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="cortex-kachel-sortierung"]')).toBeNull();
     await weg();
   });
 
