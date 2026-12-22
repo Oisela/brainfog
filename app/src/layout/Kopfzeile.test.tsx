@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hoereFeedbackAnfragen } from "../feedback/anfrage";
 import { hakeAntwortAb, setzeAntwortenFuerTest, setzeAntwortenZurueck } from "../feedback/antworten";
 import { lektionFenster } from "../brett/lektion";
+import { messen } from "../brett/messen/messen";
 import { tafelReiter } from "../buehne/tafelReiter";
 import { schlussSignal } from "../tag/schlussSignal";
 import { ORTE, type AnsichtId } from "./ansichten";
@@ -99,7 +100,7 @@ describe("Kopfzeile", () => {
       });
       lektionFenster.setzeKlein(true, a);
     });
-    act(() => marken()[0].click());
+    act(() => marken()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     expect([...feld()!.querySelectorAll("li")].map((l) => [l.textContent, l.dataset.stand])).toEqual([
       ["Quellen gelesen", "fertig"],
       ["Aufgaben bauen", "laeuft"],
@@ -111,9 +112,38 @@ describe("Kopfzeile", () => {
     expect(onWaehle).toHaveBeenCalledWith("tutor");
     expect(lektionFenster.klein(a)).toBe(false);
     expect(feld()).toBeNull();
-    act(() => marken()[0].click());
+    act(() => marken()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     act(() => [...feld()!.querySelectorAll("button")][1].click());
     expect(lektionFenster.laeufe()).toEqual([]);
+  });
+
+  it("a click on a put away mark opens the big window again, open questions first, and stays on the page (#2717)", async () => {
+    await zeige("heute");
+    onWaehle.mockClear();
+    let a = "";
+    act(() => {
+      a = lektionFenster.oeffne({});
+      lektionFenster.melde({ was: "Lektion", art: "laeuft" }, a);
+      lektionFenster.setzeKlein(true, a);
+    });
+    await act(async () => marken()[0].dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    expect(feld()).not.toBeNull();
+    act(() => marken()[0].click());
+    expect(lektionFenster.klein(a)).toBe(false);
+    expect(feld()).toBeNull();
+    expect(onWaehle).not.toHaveBeenCalled();
+
+    act(() => {
+      lektionFenster.setzeKlein(true, a);
+      messen.frage(a, "01M", { thema: { id: "t", titel: "Planck" }, luecken: false, fragen: [] });
+    });
+    act(() => marken()[0].click());
+    expect(messen.offene()[0].sichtbar).toBe(true);
+    expect(lektionFenster.klein(a)).toBe(true);
+    act(() => {
+      messen.weg(a);
+      lektionFenster.leere();
+    });
   });
 
   it("„Los“ in the field starts the ready run on the page Tutor; the window stays away (NO2)", async () => {
@@ -126,7 +156,7 @@ describe("Kopfzeile", () => {
       lektionFenster.setzeKlein(true, b);
       lektionFenster.setzeStart(b, start);
     });
-    act(() => marken()[0].click());
+    act(() => marken()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     expect(feldKnoepfe()).toEqual(["Los", "Neu starten", "Abbrechen"]);
     act(() => feld()!.querySelector("button")!.click());
     expect(onWaehle).toHaveBeenCalledWith("tutor");
@@ -158,15 +188,15 @@ describe("Kopfzeile", () => {
     expect(marken()[0].querySelector(".kopf-fehler")).not.toBeNull();
     // Window stays minimized: no popup interrupted the user.
     expect(lektionFenster.klein(e)).toBe(true);
-    act(() => marken()[0].click());
+    act(() => marken()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     expect(feld()!.querySelector('[role="alert"]')?.textContent).toContain("Zeitlimit überschritten");
     expect(feldKnoepfe()).toEqual(["Neu versuchen", "Anderes Modell", "Abbrechen"]);
     act(() => feld()!.querySelectorAll("button")[0].click());
     expect(nochmal).toHaveBeenCalledOnce();
-    act(() => marken()[0].click());
+    act(() => marken()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     act(() => feld()!.querySelectorAll("button")[1].click());
     expect(anderesModell).toHaveBeenCalledOnce();
-    act(() => marken()[0].click());
+    act(() => marken()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     act(() => feld()!.querySelectorAll("button")[2].click());
     expect(lektionFenster.laeufe()).toEqual([]);
   });
@@ -179,7 +209,7 @@ describe("Kopfzeile", () => {
       lektionFenster.melde({ was: "Lektion", art: "bereit" }, b);
       lektionFenster.setzeKlein(true, b);
     });
-    act(() => marken()[0].click());
+    act(() => marken()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     act(() => feld()!.querySelectorAll("button")[1].click());
     // vonVorn closes the ready run and opens a fresh window with the same wish.
     expect(lektionFenster.laeufe()).toEqual([]);
@@ -214,7 +244,7 @@ describe("Kopfzeile", () => {
       lektionFenster.setzeKlein(true, b);
       lektionFenster.setzeStart(b, () => {});
     });
-    await act(async () => marken()[0].click());
+    await act(async () => marken()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     expect(document.activeElement?.textContent).toBe("Los");
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
     expect(feld()).toBeNull();

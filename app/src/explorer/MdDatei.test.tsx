@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { EditorView } from "@codemirror/view";
 import { createRoot, type Root } from "react-dom/client";
@@ -87,6 +88,21 @@ async function oeffne(name: string) {
   await klick(knopf(name));
   for (let i = 0; i < 50 && !per("coach-zeile"); i++) await warte(20);
 }
+
+describe("Head of a Markdown file (#2744, #2747)", () => {
+  it("names every button on hover and gives them and the rename field their own rules", async () => {
+    await oeffne("Essay.md");
+    for (const id of ["md-a4", "md-quelltext", "md-lesen", "md-schreiben", "kommentieren-knopf"]) {
+      expect((per(id) as HTMLElement).title, id).not.toBe("");
+      expect(per(id)!.closest(".explorer-md-leiste"), id).not.toBeNull();
+    }
+    await klick(wurzel.querySelector(".explorer-md-name > button")!);
+    expect(per("baum-name")!.closest(".explorer-md-kopf > .baum-feld")).not.toBeNull();
+    const css = readFileSync("src/explorer/explorer.css", "utf8");
+    expect(css).toMatch(/\.explorer-md-leiste button:hover:not\([^{]*\{[^}]*background: var\(--accent-soft\);/);
+    expect(css).toMatch(/\.explorer-md-kopf > \.baum-feld \{[^}]*min-width: min\(26rem, 100%\);/);
+  });
+});
 
 describe("Auftrag and Üben in a Markdown file of Dateien (NO10)", () => {
   it("reads the assignment at the file's fixed ID and opens it and the words to practise at the same margin", async () => {

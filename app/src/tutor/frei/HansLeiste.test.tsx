@@ -1956,6 +1956,41 @@ describe("Hans' bar", () => {
     expect(document.activeElement).toBe(feld());
   });
 
+  it("folds with an open Tafel, stays folded after a change of page and brings the Tafel back (#2749)", async () => {
+    hansKachelBus.zuruecksetzen();
+    const klappen = () => box.querySelector<HTMLButtonElement>('[data-testid="dateien-tutor-klappen"]')!;
+    const zu = () => box.querySelector(".hans-unten")!.classList.contains("hans-spalte-zu");
+    const tafel = () => box.querySelector('[data-testid="hans-kachel-buehne"]');
+    try {
+      await zeige(null, "dateien");
+      await act(async () => hansKachelBus.oeffne(1, { kontext: "dateien" }));
+      expect(tafel()).not.toBeNull();
+      await act(async () => klappen().click());
+      expect(zu()).toBe(true);
+      expect(tafel()).toBeNull();
+      await zeige(null, "heute");
+      await zeige(null, "dateien");
+      expect(zu()).toBe(true);
+
+      await act(async () => klappen().click());
+      expect(zu()).toBe(false);
+      expect(tafel()).not.toBeNull();
+      expect(hansKachelBus.standFuer("dateien").index).toBe(1);
+
+      // Put away by hand, it stays away; a new one still unfolds the column.
+      await act(async () => hansKachelBus.schliesse("dateien"));
+      await act(async () => klappen().click());
+      await act(async () => klappen().click());
+      expect(tafel()).toBeNull();
+      await act(async () => klappen().click());
+      await act(async () => hansKachelBus.oeffne(0, { kontext: "dateien" }));
+      expect(zu()).toBe(false);
+      expect(tafel()).not.toBeNull();
+    } finally {
+      hansKachelBus.zuruecksetzen();
+    }
+  });
+
   it("stops active dictation on Enter, waits for transcription, and sends directly to the tutor without triggering Weiter (#2006)", async () => {
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
     const weiterLos = vi.fn();

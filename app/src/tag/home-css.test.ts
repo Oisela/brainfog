@@ -48,7 +48,9 @@ describe("Home CSS (NA1)", () => {
     expect(regel(/(?:^|\})\s*\.heute-kopf\s*\{([^}]*)\}/gm, /flex-direction:\s*([^;]+);/)).toBe("row");
     expect(regel(/(?:^|\})\s*\.heute-kopf\s*\{([^}]*)\}/gm, /flex-wrap:\s*([^;]+);/)).toBe("wrap");
     expect(regel(/\.heute-kopf-zeile\s*\{([^}]*)\}/g, /order:\s*([^;]+);/)).toBe("1");
-    expect(regel(/\.heute-kopf-zeile\s*\{([^}]*)\}/g, /flex:\s*([^;]+);/)).toBe("1 0 100%");
+    expect(regel(/\.heute-kopf-zeile\s*\{([^}]*)\}/g, /flex:\s*([^;]+);/)).toBe("0 1 auto");
+    // #2716: tabs push date, week picker and buttons to the right edge together.
+    expect(heute).toMatch(/\.heute-kopf > \.home-reiter \{[^}]*margin-right: auto;/);
     expect(heute).toMatch(
       /\.heute-kopf\s*>\s*\.home-reiter\s*\{[^}]*flex:\s*0 0 auto;[^}]*flex-wrap:\s*nowrap;[^}]*white-space:\s*nowrap;[^}]*overflow-x:\s*auto;\s*overflow-y:\s*hidden;/,
     );

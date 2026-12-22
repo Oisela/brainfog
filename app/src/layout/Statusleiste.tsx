@@ -42,8 +42,8 @@ const loseFokus = (e: { detail: number; currentTarget: HTMLElement }) => {
 
 /**
  * What prepares in the background (NO2, 8. 12.): one mark per run with its name and a sign: it
- * turns while it runs, a tick once ready, a calling dot when it needs him. Under the pointer or
- * after a click a small field lies over everything: the steps as the core counts them, „Los“ when
+ * turns while it runs, a tick once ready, a calling dot when it needs him. A click brings the big
+ * window back (#2717). Under the pointer or after arrow down a small field lies over everything: the steps as the core counts them, „Los“ when
  * ready, „Beantworten“ when it needs him, else a small „Abbrechen“. The window stays put away.
  */
 function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
@@ -71,13 +71,13 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
     setOffen(null);
     setNah(null);
   };
-  // NO2 follow-up: opened with a click or the keyboard, the field takes the focus on its first
+  // NO2 follow-up: opened with arrow down, the field takes the focus on its first
   // button (Los, Beantworten or Abbrechen); Esc closes it and gives the focus back to the mark.
   const feld = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (offen) feld.current?.querySelector<HTMLButtonElement>("button")?.focus();
   }, [offen]);
-  // Only a field opened by a click holds Esc; clicking anywhere outside closes it too.
+  // Only a field opened by the keyboard holds Esc; clicking anywhere outside closes it too.
   useEffect(() => {
     if (!offen) return;
     const key = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(offen) : offen.replace(/["\\]/g, "\\$&");
@@ -147,9 +147,17 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
               onMouseEnter={(e) => zeigeNah(lauf.key, e.currentTarget)}
               onMouseLeave={lassNah}
               onClick={(e) => {
-                zeigeNah(lauf.key, e.currentTarget);
-                setOffen(offen === lauf.key ? null : lauf.key);
+                // #2717: the click brings the big window back (his open questions first), on the page he is on.
+                zu();
                 loseFokus(e);
+                if (messen.wartet(lauf.key)) messen.zeige(lauf.key);
+                else lektionFenster.setzeKlein(false, lauf.key);
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "ArrowDown") return;
+                e.preventDefault();
+                zeigeNah(lauf.key, e.currentTarget);
+                setOffen(lauf.key);
               }}
             >
               {art === "laeuft" ? (
