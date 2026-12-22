@@ -59,6 +59,7 @@ import { vorlesungAufnahme } from "../vorlesung/aufnahme";
 import { spieleStelle, type Lauf, type SpielerBauer } from "../vorlesung/stelle";
 import { BRETT_GELEERT } from "./leeren";
 import { AbdeckEbene, AbdeckLeiste, useAbdeckModus } from "./abdecken/AbdeckModus";
+import { STANDARD_OVERSCAN_PX, ermittleSichtbareKacheln, type KachelGeometrie, type ViewportGroesse } from "./steuerung/viewportCulling";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { Stelle } from "../../../typen/Stelle";
@@ -133,6 +134,36 @@ const griffLage = (s: string, k: Kiste, t: number) => {
 /** What may lie over tiles: his handwriting, his own texts and the signs drawn between them. */
 const FREI_LIEGEND = new Set(["strich", "pfeil", "pfad"]);
 const liegtFrei = (el: BrettLiegend) => FREI_LIEGEND.has(el.art) || (el.art === "text" && el.wer === "ich");
+
+/** Maps a board element to world-px bounds for viewport culling (prefers live DOM box when measured). */
+function elementGeometrie(el: BrettLiegend, kiste?: Kiste): KachelGeometrie {
+  if (kiste && kiste.b > 0 && kiste.h > 0) {
+    return { id: el.id, x: kiste.x, y: kiste.y, breite: kiste.b, hoehe: kiste.h };
+  }
+  if (el.art === "pfeil") {
+    const x0 = Math.min(el.von[0], el.nach[0]) * EINHEIT;
+    const y0 = Math.min(el.von[1], el.nach[1]) * EINHEIT;
+    const x1 = Math.max(el.von[0], el.nach[0]) * EINHEIT;
+    const y1 = Math.max(el.von[1], el.nach[1]) * EINHEIT;
+    return { id: el.id, x: x0, y: y0, breite: x1 - x0, hoehe: y1 - y0 };
+  }
+  if (el.art === "strich") {
+    if (el.punkte.length === 0) {
+      return { id: el.id, x: Number.NaN, y: Number.NaN, breite: Number.NaN, hoehe: Number.NaN };
+    }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [px, py] of el.punkte) {
+      if (px < x0) x0 = px;
+      if (py < y0) y0 = py;
+      if (px > x1) x1 = px;
+      if (py > y1) y1 = py;
+    }
+    return { id: el.id, x: x0 * EINHEIT, y: y0 * EINHEIT, breite: (x1 - x0) * EINHEIT, hoehe: (y1 - y0) * EINHEIT };
+  }
+  const b = "b" in el && typeof el.b === "number" ? el.b * EINHEIT : 300;
+  const h = "h" in el && typeof el.h === "number" ? el.h * EINHEIT : 100;
+  return { id: el.id, x: el.x * EINHEIT, y: el.y * EINHEIT, breite: b, hoehe: h };
+}
 
 export function BrettFlaeche({
   stand,
@@ -213,6 +244,30 @@ export function BrettFlaeche({
   // The head of the page "Tutor" takes the view controls (0.7, G3); it is there before any board mounts.
   const [imKopf, setImKopf] = useState<Element | null>(null);
   useLayoutEffect(() => setImKopf(raum.current?.closest(".tutor-whiteboard")?.querySelector(".wb-kopf-ansicht") ?? null), []);
+  // Viewport size of `.brett-raum` for culling (#2674): starts at 0x0 so first render and jsdom tests fail open.
+  const [viewport, setViewport] = useState<ViewportGroesse>({ breite: 0, hoehe: 0 });
+  const [fokusKachelId, setFokusKachelId] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const r = raum.current;
+    if (!r) return;
+    const aktualisiere = (breite: number, hoehe: number) => {
+      setViewport((alt) => (alt.breite === breite && alt.hoehe === hoehe ? alt : { breite, hoehe }));
+    };
+    aktualisiere(r.clientWidth, r.clientHeight);
+    if (typeof ResizeObserver === "undefined") {
+      const beiResize = () => aktualisiere(r.clientWidth, r.clientHeight);
+      window.addEventListener("resize", beiResize);
+      return () => window.removeEventListener("resize", beiResize);
+    }
+    const beobachter = new ResizeObserver((eintraege) => {
+      const eintrag = eintraege[eintraege.length - 1];
+      const breite = r.clientWidth || eintrag?.contentRect.width || 0;
+      const hoehe = r.clientHeight || eintrag?.contentRect.height || 0;
+      aktualisiere(breite, hoehe);
+    });
+    beobachter.observe(r);
+    return () => beobachter.disconnect();
+  }, []);
   const [kam, setKam] = useState<Kamera>({ x: 0, y: 0, k: 1 });
   const kamRef = useRef<Kamera>(kam);
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -615,10 +670,19 @@ export function BrettFlaeche({
     [],
   );
   useEffect(() => () => waechst?.disconnect(), [waechst]);
+  // Per-element value signature so culled tiles modified by Undo/stand updates invalidate their cached box (#2674).
+  const elementSignatur = useMemo(() => new Map(elemente.map((e) => [e.id, JSON.stringify(e)])), [elemente]);
+  // Last pre-entzerre DOM boxes per tile so culled off-screen tiles keep their measured bounds.
+  const rohKistenRef = useRef<Map<string, { k: Kiste; p: Kiste; sig: string }>>(new Map());
+  const letzterMessStandRef = useRef<string | null>(null);
   // Sizes come from the DOM (text and formulas have no size in the contract), in world pixels.
   useLayoutEffect(() => {
     let blattLaedt: MutationObserver | undefined;
     const messen = () => {
+      if (letzterMessStandRef.current !== stand.id) {
+        letzterMessStandRef.current = stand.id;
+        rohKistenRef.current.clear();
+      }
       const m = new Map<string, Kiste>();
       // A calculation or table still playing takes the room of all its lines, each as high as its
       // last one shown: pushing apart decides once, nothing jumps while it grows (overall view 0.6, finding 1).
@@ -659,7 +723,18 @@ export function BrettFlaeche({
         gesehen.current.set(id, [n.offsetWidth, n.offsetHeight]);
         waechst?.observe(n);
         const zeilen = n.querySelectorAll<HTMLElement>("[data-zeile], tbody tr");
-        platz.set(id, { ...k, h: k.h + (fehlt.get(id) ?? 0) * (zeilen[zeilen.length - 1]?.offsetHeight ?? 0) });
+        const p = { ...k, h: k.h + (fehlt.get(id) ?? 0) * (zeilen[zeilen.length - 1]?.offsetHeight ?? 0) };
+        platz.set(id, p);
+        rohKistenRef.current.set(id, { k, p, sig: elementSignatur.get(id) ?? "" });
+      }
+      for (const [id, gespeichert] of rohKistenRef.current) {
+        const sig = elementSignatur.get(id);
+        if (sig === undefined || sig !== gespeichert.sig) {
+          rohKistenRef.current.delete(id);
+        } else if (!m.has(id)) {
+          m.set(id, gespeichert.k);
+          platz.set(id, gespeichert.p);
+        }
       }
       const an = skizzeVon(elemente);
       const neu = entzerre(inTauschReihe(elemente, plan.stand(stand.id)?.schritte).flatMap((e) => (platz.has(e.id) ? [{ id: e.id, art: e.art, wer: e.wer, an: e.wer === "ich" ? undefined : an.get(e.id), fest: istMatrixZelle(e), kiste: platz.get(e.id)! }] : [])));
@@ -895,6 +970,7 @@ export function BrettFlaeche({
   useEffect(() => {
     setEntwurf(null);
     setWahl(null);
+    setFokusKachelId(null);
     setNotizEdit(null);
     setRandKachel(null);
     setVerbindungsEntwurf(null);
@@ -2006,9 +2082,67 @@ export function BrettFlaeche({
   // A label or part of a sketch: its bar stands above the sketch's frame, not over the drawing (test 29. 11., R3).
   const anSkizze = useMemo(() => skizzeVon(elemente), [elemente]);
   const skizzeDerWahl = kachel && skizzenRahmen.find(({ id }) => id === kachel.id || id === anSkizze.get(kachel.id));
+  const gerahmtStand = gerahmt.current === stand.id || gerahmt.current?.startsWith(`${stand.id}:`);
+  const sichtbareElemente = useMemo(() => {
+    // Fail open before initial board framing or when viewport is 0x0 (first render, jsdom tests).
+    if (!gerahmtStand || viewport.breite <= 0 || viewport.hoehe <= 0) return elemente;
+    const immerSichtbar = new Set<string>();
+    if (fokusKachelId) immerSichtbar.add(fokusKachelId);
+    for (const id of mehr) immerSichtbar.add(id);
+    if (versatz) {
+      immerSichtbar.add(versatz.id);
+      for (const id of versatz.mit ?? []) immerSichtbar.add(id);
+    }
+    if (notizEdit) immerSichtbar.add(notizEdit);
+    if (entwurf?.id) immerSichtbar.add(entwurf.id);
+    if (blick?.id) {
+      immerSichtbar.add(blick.id);
+      if (blickMit) {
+        for (const id of blickMit.split(" ")) immerSichtbar.add(id);
+      }
+    }
+    for (const w of wartend) immerSichtbar.add(w.id);
+
+    const kacheln = elemente.map((el) => {
+      const gespeichert = rohKistenRef.current.get(el.id);
+      // Unmeasured or modified elements mount once so messen() records their fresh DOM box before culling.
+      const veraendert = !kistenJetzt.has(el.id) || (gespeichert !== undefined && gespeichert.sig !== elementSignatur.get(el.id));
+      if (veraendert) immerSichtbar.add(el.id);
+      return {
+        ...elementGeometrie(amPlatz(el), veraendert ? undefined : kistenJetzt.get(el.id)),
+        el,
+      };
+    });
+    return ermittleSichtbareKacheln(kacheln, {
+      kamera: { x: kam.x, y: kam.y, zoom: kam.k },
+      viewport,
+      overscanPx: STANDARD_OVERSCAN_PX,
+      fokusId: wahl ?? fokusKachelId,
+      immerSichtbarIds: immerSichtbar,
+    }).map((k) => k.el);
+  }, [
+    gerahmtStand,
+    elemente,
+    elementSignatur,
+    viewport,
+    kam.x,
+    kam.y,
+    kam.k,
+    wahl,
+    fokusKachelId,
+    mehr,
+    versatz,
+    notizEdit,
+    entwurf?.id,
+    blick?.id,
+    blickMit,
+    wartend,
+    kistenJetzt,
+    schub,
+  ]);
   const ebene = useMemo(
     () =>
-      elemente.map((el) => {
+      sichtbareElemente.map((el) => {
         const da = amPlatz(el);
         const v =
           versatz?.id !== el.id && !versatz?.mit?.includes(el.id)
@@ -2026,10 +2160,21 @@ export function BrettFlaeche({
           </Suspense>
         );
       }),
-    [elemente, versatz, schub],
+    [sichtbareElemente, versatz, schub],
   );
   // Tiles out of view become light boxes (#580); watched again whenever the tiles are rendered anew.
   useEffect(() => (welt.current && raum.current ? beobachteWeg(welt.current, raum.current) : undefined), [ebene]);
+  // Re-observe remounted tile DOM nodes after culling so late growth (Suspense/images/KaTeX) still re-measures (#2674).
+  useEffect(() => {
+    if (!waechst || !welt.current) return;
+    const knoten: HTMLElement[] = [];
+    for (const n of welt.current.children as Iterable<HTMLElement>) {
+      if (!n.dataset.id) continue;
+      waechst.observe(n);
+      knoten.push(n);
+    }
+    return () => knoten.forEach((n) => waechst.unobserve(n));
+  }, [ebene, waechst]);
   const strecken = useMemo(() => {
     const kacheln = elemente.filter((e) => VERBINDUNGS_KACHELN.has(e.art) && kistenJetzt.has(e.id));
     const boxen = kacheln.map((e) => kistenJetzt.get(e.id)!);
@@ -2202,6 +2347,13 @@ export function BrettFlaeche({
           className={`brett-welt${gleitet ? " gleitet" : ""}${weicht ? " weicht" : ""}${istFern(kam.k) ? " fern" : ""}${istUeberblick(kam.k) ? " ueberblick" : ""}`}
           // --kam-k: labels of the lesson's way grow against the zoom in the overview (weg.css, UI1).
           style={{ transform: `translate(${kam.x}px, ${kam.y}px) scale(${kam.k})`, ["--kam-k" as string]: kam.k }}
+          onFocus={(e) => {
+            const id = (e.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id ?? null;
+            setFokusKachelId((alt) => (alt === id ? alt : id));
+          }}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFokusKachelId(null);
+          }}
         >
           {/* Under the tiles, measured like the connections: a sketch's frame takes what lies at it. */}
           {skizzenRahmen.map(({ id, kiste }) => {
@@ -2286,10 +2438,10 @@ export function BrettFlaeche({
             {dazu?.(kisten)}
             {/* The button at a tile asks whether it has a frame (I1). */}
             <RahmenKontext.Provider value={rahmen}>
-              <KachelPlaetze elemente={elemente} kisten={kistenJetzt} brett={stand.id} nur={wahl} />
+              <KachelPlaetze elemente={sichtbareElemente} kisten={kistenJetzt} brett={stand.id} nur={wahl} />
             </RahmenKontext.Provider>
             <Steckplatz platz="ebene" stand={stand} kisten={kisten} />
-            {elemente.map((el) => {
+            {sichtbareElemente.map((el) => {
               const f = mitRahmen(el) ? farbe(el.farbe) : undefined;
               const k = kisteJetzt(el.id);
               const datei = dateiname(el);
