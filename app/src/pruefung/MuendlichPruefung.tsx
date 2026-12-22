@@ -1,20 +1,15 @@
-import { useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  muendlichModusPrompt,
+  muendlichStandLaden,
+  useVerzoegertesLaden,
+  type ThemenAuswertung,
+  type ThemenStand,
+} from "./api";
 import "./pruefung.css";
 
 /** Maximum number of follow-up rounds per topic, matching `lern-agent::muendlich_modus`. */
 export const MAX_NACHBOHR_RUNDEN = 2;
-
-/** Aggregated topic mastery state matching `lern-core::muendlich_auswertung::ThemenStand`. */
-export type ThemenStand = "unsicher" | "offen" | "sitzt";
-
-/** Topic summary matching `lern-core::muendlich_auswertung::ThemenAuswertung`. */
-export interface ThemenAuswertung {
-  thema: string;
-  stand: ThemenStand;
-  trefferquote?: number | null;
-  versuche?: number;
-  letzte_abfrage?: string | null;
-}
 
 /** Examiner phases matching `lern-agent::muendlich_modus::PruefPhase`. */
 export type PruefPhase =
@@ -38,19 +33,16 @@ export interface ThemenErgebnis {
 export type SprachStatus = "inaktiv" | "bereit" | "hoert_zu" | "nicht_verfuegbar";
 
 export interface MuendlichPruefungProps {
-  themen: ThemenAuswertung[];
+  /** Subject id; its topics are loaded from the oral-exam protocols. */
+  fach: string;
   sprachStatus?: SprachStatus;
   frageText?: (thema: string, phase: PruefPhase) => string;
+  /** Receives the no-help examiner prompt whenever the questioning of a topic starts. */
+  onPrueferPrompt?: (daten: { thema: string; prompt: string }) => void;
   onAntwortGesendet?: (daten: { thema: string; phase: PruefPhase; antwort: string }) => void;
   onBewertet?: (ergebnis: ThemenErgebnis) => void;
   onRundeBeendet?: (ergebnisse: ThemenErgebnis[]) => void;
 }
-
-const STAND_RANG: Record<ThemenStand, number> = {
-  unsicher: 0,
-  offen: 1,
-  sitzt: 2,
-};
 
 const STAND_META: Record<ThemenStand, { symbol: string; text: string; klasse: string }> = {
   unsicher: { symbol: "●", text: "Unsicher", klasse: "unsicher" },
@@ -65,63 +57,6 @@ const SPRACH_TEXT: Record<SprachStatus, string> = {
   nicht_verfuegbar: "Sprache: Nicht verfügbar",
 };
 
-function normalisiereThema(thema: string): string {
-  return thema.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-function zeitstempelMs(iso?: string | null): number | null {
-  if (!iso) return null;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-function vergleicheZeit(a?: string | null, b?: string | null): number {
-  const ta = zeitstempelMs(a);
-  const tb = zeitstempelMs(b);
-  if (ta === null && tb === null) return 0;
-  if (ta === null) return -1;
-  if (tb === null) return 1;
-  return ta - tb;
-}
-
-function vergleicheText(a: string, b: string): number {
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
-}
-
-/**
- * Deterministically orders topics by oral-exam review priority:
- * 1. `unsicher` (lowest hit rate, then oldest query),
- * 2. `offen` (never examined yet),
- * 3. `sitzt` (oldest query, then lowest hit rate),
- * with normalized topic name as stable tie-breaker.
- */
-export function sortiereThemenNachPrioritaet(themen: readonly ThemenAuswertung[]): ThemenAuswertung[] {
-  return [...themen].sort((a, b) => {
-    const nachStand = STAND_RANG[a.stand] - STAND_RANG[b.stand];
-    if (nachStand !== 0) return nachStand;
-
-    if (a.stand === "unsicher") {
-      const qa = a.trefferquote ?? 0;
-      const qb = b.trefferquote ?? 0;
-      if (qa !== qb) return qa - qb;
-      const nachZeit = vergleicheZeit(a.letzte_abfrage, b.letzte_abfrage);
-      if (nachZeit !== 0) return nachZeit;
-    } else if (a.stand === "sitzt") {
-      const nachZeit = vergleicheZeit(a.letzte_abfrage, b.letzte_abfrage);
-      if (nachZeit !== 0) return nachZeit;
-      const qa = a.trefferquote ?? 1;
-      const qb = b.trefferquote ?? 1;
-      if (qa !== qb) return qa - qb;
-    }
-
-    const nachNorm = vergleicheText(normalisiereThema(a.thema), normalisiereThema(b.thema));
-    if (nachNorm !== 0) return nachNorm;
-    return vergleicheText(a.thema, b.thema);
-  });
-}
-
 function formatiereQuote(quote?: number | null): string | null {
   if (quote == null || !Number.isFinite(quote)) return null;
   const prozent = Math.round(Math.min(1, Math.max(0, quote)) * 100);
@@ -129,8 +64,8 @@ function formatiereQuote(quote?: number | null): string | null {
 }
 
 function formatiereDatum(iso?: string | null): string | null {
-  const ms = zeitstempelMs(iso);
-  if (ms === null) return null;
+  const ms = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(ms)) return null;
   return new Date(ms).toLocaleDateString("de-AT");
 }
 
@@ -158,18 +93,33 @@ function standardFrageText(thema: string, phase: PruefPhase): string {
 
 /**
  * Oral-exam overview and examination mode UI (ephemeral frontend state).
- * Aligns topic prioritization with `lern-core::muendlich_auswertung` and phase flow
- * (`bereit -> frage -> nachbohren (1..2) -> bewertet`) with `lern-agent::muendlich_modus`.
+ * Topic states and their order come from `muendlich_stand_laden`; the phase flow
+ * (`bereit -> frage -> nachbohren (1..2) -> bewertet`) matches `lern-agent::muendlich_modus`.
  */
-export function MuendlichPruefung({
-  themen,
+export function MuendlichPruefung(props: MuendlichPruefungProps) {
+  // Another subject starts from scratch: no topic, answer or late reply of the old one survives.
+  return <FachPruefung key={props.fach} {...props} />;
+}
+
+function FachPruefung({
+  fach,
   sprachStatus,
   frageText = standardFrageText,
+  onPrueferPrompt,
   onAntwortGesendet,
   onBewertet,
   onRundeBeendet,
 }: MuendlichPruefungProps) {
-  const sortierteThemen = useMemo(() => sortiereThemenNachPrioritaet(themen), [themen]);
+  const [themen, setThemen] = useState<ThemenAuswertung[] | null>(null);
+  const [ladeFehler, setLadeFehler] = useState<string | null>(null);
+  const [ladeVersuch, setLadeVersuch] = useState(0);
+  const zeigeLaden = useVerzoegertesLaden(themen === null && ladeFehler === null);
+
+  const [startet, setStartet] = useState(false);
+  const [startFehler, setStartFehler] = useState<string | null>(null);
+  const zeigeStart = useVerzoegertesLaden(startet);
+  // Counts prompt requests so that a reply after abort or unmount is ignored.
+  const startNr = useRef(0);
 
   const [phase, setPhase] = useState<PruefPhase>({ phase: "bereit" });
   const [warteschlange, setWarteschlange] = useState<string[]>([]);
@@ -183,19 +133,55 @@ export function MuendlichPruefung({
   const aktuellesThema = warteschlange[index] ?? null;
   const hatNaechstesThema = index + 1 < warteschlange.length;
 
-  function starteMitListe(liste: string[]) {
-    if (liste.length === 0) return;
+  useEffect(() => {
+    let aktiv = true;
+    muendlichStandLaden(fach).then(
+      (liste) => aktiv && setThemen(liste),
+      (e) => aktiv && setLadeFehler(String(e)),
+    );
+    return () => {
+      aktiv = false;
+    };
+  }, [fach, ladeVersuch]);
+
+  useEffect(
+    () => () => {
+      startNr.current += 1;
+    },
+    [],
+  );
+
+  /** Questioning starts only with the examiner prompt; on failure the current view stays. */
+  async function themaStarten(liste: string[], i: number) {
+    const nr = ++startNr.current;
+    const thema = liste[i];
+    setStartet(true);
+    setStartFehler(null);
+    let prompt: string;
+    try {
+      prompt = await muendlichModusPrompt(thema);
+    } catch (e) {
+      if (nr !== startNr.current) return;
+      setStartFehler(String(e));
+      setStartet(false);
+      return;
+    }
+    if (nr !== startNr.current) return;
+    setStartet(false);
     setWarteschlange(liste);
-    setIndex(0);
+    setIndex(i);
     setAntwort("");
     setAntworten([]);
     setBegruendung("");
     setAktuellesErgebnis(null);
-    setRundenErgebnisse([]);
     setPhase({ phase: "frage" });
+    onPrueferPrompt?.({ thema, prompt });
   }
 
   function zuruecksetzen() {
+    startNr.current += 1;
+    setStartet(false);
+    setStartFehler(null);
     setPhase({ phase: "bereit" });
     setWarteschlange([]);
     setIndex(0);
@@ -244,20 +230,25 @@ export function MuendlichPruefung({
     onBewertet?.(ergebnis);
   }
 
-  function naechstesThemaStarten() {
-    if (!hatNaechstesThema) return;
-    setIndex((i) => i + 1);
-    setAntwort("");
-    setAntworten([]);
-    setBegruendung("");
-    setAktuellesErgebnis(null);
-    setPhase({ phase: "frage" });
-  }
-
   function rundeAbschliessen() {
     onRundeBeendet?.(rundenErgebnisse);
     zuruecksetzen();
   }
+
+  const startMeldung = (
+    <>
+      {zeigeStart && (
+        <p className="klein gedaempft" role="status">
+          Prüfung wird vorbereitet …
+        </p>
+      )}
+      {startFehler && (
+        <div className="pruefung-fehler-box" role="alert" data-testid="mp-start-fehler">
+          Die Prüfung konnte nicht starten, versuche es noch einmal: {startFehler}
+        </div>
+      )}
+    </>
+  );
 
   if (phase.phase === "bereit") {
     return (
@@ -269,27 +260,53 @@ export function MuendlichPruefung({
               Reihenfolge nach Priorität: Unsicher zuerst, dann offen, zuletzt älteste sichere Themen.
             </p>
           </div>
-          {sortierteThemen.length > 0 && (
+          {themen !== null && themen.length > 0 && (
             <button
               type="button"
               className="primaer"
               data-testid="mp-runde-starten"
               title="Mündliche Prüfungsrunde in Prioritätsreihenfolge starten"
               aria-label="Prüfungsrunde starten"
-              onClick={() => starteMitListe(sortierteThemen.map((t) => t.thema))}
+              disabled={startet}
+              onClick={() => void themaStarten(themen.map((t) => t.thema), 0)}
             >
               Prüfungsrunde starten
             </button>
           )}
         </div>
 
-        {sortierteThemen.length === 0 ? (
+        {startMeldung}
+
+        {ladeFehler ? (
+          <div className="pruefung-fehler-box" role="alert" data-testid="mp-lade-fehler">
+            <span>Der Themen-Stand konnte nicht geladen werden: {ladeFehler}</span>
+            <button
+              type="button"
+              data-testid="mp-neu-laden"
+              title="Themen-Stand noch einmal laden"
+              aria-label="Themen-Stand noch einmal laden"
+              onClick={() => {
+                setLadeFehler(null);
+                setLadeVersuch((n) => n + 1);
+              }}
+            >
+              Erneut versuchen
+            </button>
+          </div>
+        ) : themen === null ? (
+          zeigeLaden && (
+            <p className="klein gedaempft" role="status">
+              Themen-Stand wird geladen …
+            </p>
+          )
+        ) : themen.length === 0 ? (
           <div className="pruefung-hinweis" role="status">
-            Keine Themen für die mündliche Prüfung vorhanden.
+            Keine Themen für die mündliche Prüfung vorhanden. Sie erscheinen hier, sobald du in
+            diesem Fach eine mündliche Prüfung gestartet hast.
           </div>
         ) : (
           <ul className="mp-themen-liste" aria-label="Priorisierte Themenliste">
-            {sortierteThemen.map((eintrag) => {
+            {themen.map((eintrag) => {
               const meta = STAND_META[eintrag.stand];
               const quote = formatiereQuote(eintrag.trefferquote);
               const zuletzt = formatiereDatum(eintrag.letzte_abfrage);
@@ -319,7 +336,8 @@ export function MuendlichPruefung({
                     data-testid="mp-thema-starten"
                     title={`Mündliche Prüfung direkt für „${eintrag.thema}“ starten`}
                     aria-label={`Thema ${eintrag.thema} prüfen`}
-                    onClick={() => starteMitListe([eintrag.thema])}
+                    disabled={startet}
+                    onClick={() => void themaStarten([eintrag.thema], 0)}
                   >
                     Prüfen
                   </button>
@@ -488,6 +506,7 @@ export function MuendlichPruefung({
             Nachbohr-Runden: {aktuellesErgebnis.nachbohr_runden} / {MAX_NACHBOHR_RUNDEN}
           </p>
           <p className="mp-frage-text">{aktuellesErgebnis.begruendung}</p>
+          {startMeldung}
           <div className="pruefung-zeile">
             {hatNaechstesThema ? (
               <button
@@ -496,7 +515,8 @@ export function MuendlichPruefung({
                 data-testid="mp-naechstes-thema"
                 title="Mit dem nächsten priorisierten Thema fortfahren"
                 aria-label="Weiter zum nächsten Thema"
-                onClick={naechstesThemaStarten}
+                disabled={startet}
+                onClick={() => void themaStarten(warteschlange, index + 1)}
               >
                 Nächstes Thema
               </button>

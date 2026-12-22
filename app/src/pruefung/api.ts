@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
 export interface ImportAufgabe {
@@ -97,6 +97,18 @@ export interface MuendlichNachricht {
   text: string;
 }
 
+/** Aggregated topic mastery state matching `lern-core::muendlich_auswertung::ThemenStand`. */
+export type ThemenStand = "unsicher" | "offen" | "sitzt";
+
+/** Topic summary matching `lern-core::muendlich_auswertung::ThemenAuswertung`. */
+export interface ThemenAuswertung {
+  thema: string;
+  stand: ThemenStand;
+  trefferquote?: number | null;
+  versuche: number;
+  letzte_abfrage?: string | null;
+}
+
 export interface ProbeEntwurf {
   probe_id: string;
   antworten: Record<string, string>;
@@ -147,6 +159,23 @@ export function muendlichErgebnisEintragen(
 
 export function muendlichProtokolle(fach?: string | null): Promise<MuendlichProtokoll[]> {
   return invoke<MuendlichProtokoll[]>("muendlich_protokolle", { fach: fach ?? null });
+}
+
+/** Rejects with a plain string, like a failed Tauri command, so callers show both the same way. */
+function nurInDerApp<T>(befehl: string, args: Record<string, unknown>): Promise<T> {
+  return isTauri()
+    ? invoke<T>(befehl, args)
+    : Promise.reject("Die mündliche Prüfung ist nur in der App verfügbar.");
+}
+
+/** Topic states of one subject, already in the order in which to examine them. */
+export function muendlichStandLaden(fach: string): Promise<ThemenAuswertung[]> {
+  return nurInDerApp("muendlich_stand_laden", { fach });
+}
+
+/** Deterministic examiner prompt (`keine_hilfe=true`) for the opening question on one topic. */
+export function muendlichModusPrompt(thema: string): Promise<string> {
+  return nurInDerApp("muendlich_modus_prompt", { thema });
 }
 
 export function muendlichKiZug(konfig: MuendlichKonfig, verlauf: MuendlichNachricht[]): Promise<string> {
