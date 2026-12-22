@@ -329,18 +329,49 @@ fn kuerze(text: &str, max_zeichen: usize) -> String {
 
 /// Classifies real Tauri command names into `llm`, `db`, or `ipc`.
 pub fn kategorie_fuer_befehl(cmd: &str) -> TraceKategorie {
-    if cmd == "tutor_frage"
-        || cmd == "gefuehrt_zug"
-        || cmd.starts_with("tutor_frei_frage")
-        || cmd.starts_with("tutor_lektion_")
-        || cmd.starts_with("tutor_uebung_")
-        || cmd == "plan_wizard_tutor_fragen"
-        || cmd == "ab_varianten_erzeugen"
-        || cmd == "decision_router_waehlen"
-        || cmd == "handschrift_erkennen"
-        || cmd == "probe_korrigieren"
-        || cmd == "liveblick_schauen"
-    {
+    // Named one by one: neighbours with the same prefix (`tutor_lektion_stand`) only read the vault.
+    if matches!(
+        cmd,
+        "tutor_frage"
+            | "gefuehrt_zug"
+            | "tutor_frei_frage"
+            | "tutor_frei_vorbereiten"
+            | "tutor_blatt_lesen"
+            | "tutor_kette"
+            | "tutor_nachuebung"
+            | "tutor_lektion_gliederung_erkennen"
+            | "tutor_lektion_vorbereiten"
+            | "tutor_lektion_weiter"
+            | "tutor_messen_fragen"
+            | "tutor_messen_feynman_pruefen"
+            | "tutor_uebung_vorbereiten"
+            | "tutor_uebung_weiter"
+            | "tutor_uebung_hilfe"
+            | "tutor_uebung_hilfe_waehlen"
+            | "tutor_uebung_zeitdruck"
+            | "tutor_uebung_erklaeren"
+            | "tutor_uebung_theorie"
+            | "tutor_uebung_zeile"
+            | "tutor_uebung_ansatz"
+            | "tutor_uebung_ueberspringen"
+            | "muendlich_ki_zug"
+            | "ki_probe_erzeugen"
+            | "korrektur_vorschlag_holen"
+            | "schreiben_ki"
+            | "schreiben_ueberdenken"
+            | "schreiben_punkte_vorschlagen"
+            | "plan_wizard_tutor_fragen"
+            | "ab_varianten_erzeugen"
+            | "decision_router_waehlen"
+            | "physik_benchmark_laufen"
+            | "handschrift_erkennen"
+            | "brett_aufraeumen"
+            | "skript_vorverarbeiten"
+            | "vorlesung_gliedern"
+            | "dateien_einordnen_vorschlagen"
+            | "podcast_skript_entwurf"
+            | "gemini_live_start"
+    ) {
         return TraceKategorie::Llm;
     }
     if cmd == "vault_open"
@@ -373,7 +404,22 @@ pub fn kurz_fehlercode(raw: &str) -> String {
         | "llm_fehler" | "io_fehler" | "ungueltige_eingabe" | "fehler" => return lower,
         _ => {}
     }
-    if lower.contains("zugriff_verweigert") || lower.contains("nur aus dem hauptfenster") {
+    // Real message openings first: the rest may carry a path or text that hits any word below.
+    if lower.starts_with("i/o error at") {
+        "io_fehler"
+    } else if lower.starts_with("search index:") {
+        "db_fehler"
+    } else if lower.starts_with("invalid ")
+        || lower.starts_with("json error")
+        || lower.starts_with("not a vault")
+    {
+        "ungueltige_eingabe"
+    } else if lower.contains("ki-dienst")
+        || lower.starts_with("zu viele anfragen")
+        || lower.contains("api-schlüssel")
+    {
+        "llm_fehler"
+    } else if lower.contains("zugriff_verweigert") || lower.contains("nur aus dem hauptfenster") {
         "zugriff_verweigert"
     } else if lower.contains("unbekannter_befehl") || lower.contains("unbekannter befehl") {
         "unbekannter_befehl"
@@ -383,7 +429,7 @@ pub fn kurz_fehlercode(raw: &str) -> String {
         "timeout"
     } else if lower.contains("sqlite") || lower.contains("index") || lower.contains("datenbank") {
         "db_fehler"
-    } else if lower.contains("api") || lower.contains("llm") || lower.contains("rate limit") {
+    } else if lower.contains("llm") || lower.contains("rate limit") {
         "llm_fehler"
     } else if lower.contains("permission")
         || lower.contains("not found")
@@ -916,6 +962,25 @@ mod tests {
             TraceKategorie::Db
         );
         assert_eq!(kategorie_fuer_befehl("fenster_farbe"), TraceKategorie::Ipc);
+        for cmd in [
+            "tutor_frei_frage",
+            "tutor_lektion_weiter",
+            "tutor_uebung_hilfe",
+            "muendlich_ki_zug",
+            "schreiben_ki",
+            "ki_probe_erzeugen",
+        ] {
+            assert_eq!(kategorie_fuer_befehl(cmd), TraceKategorie::Llm, "{cmd}");
+        }
+        for cmd in [
+            "tutor_lektion_stand",
+            "tutor_lektion_im_chat",
+            "tutor_uebung_selbst",
+            "probe_korrigieren",
+            "liveblick_schauen",
+        ] {
+            assert_ne!(kategorie_fuer_befehl(cmd), TraceKategorie::Llm, "{cmd}");
+        }
     }
 
     #[test]
@@ -1041,7 +1106,7 @@ mod tests {
             "tutor_frage sk-ant-api03-SECRET12345678901234567890",
             Some(123),
             TraceStatus::Fehler,
-            Some("api_key=AIzaSySECRETKEY999999999999999999"),
+            Some("Der KI-Dienst meldet auth: api_key=AIzaSySECRETKEY999999999999999999"),
         );
         p.aufnehmen(
             TraceKategorie::Db,
@@ -1090,6 +1155,51 @@ mod tests {
         assert!(!json.contains("sk-ant-api03"));
         assert!(!json.contains("AIzaSySECRETKEY"));
         assert!(!json.contains(&dir.path().to_string_lossy().into_owned()));
+    }
+
+    #[test]
+    fn kurz_fehlercode_trifft_echte_fehlermeldungen() {
+        use lern_core::Error;
+        use lern_ki_http::HttpFehler;
+        let io = |art| Error::Io {
+            path: "/v/Kapitel_3/index.md".into(),
+            source: std::io::Error::from(art),
+        };
+        let faelle = [
+            (
+                HttpFehler::ZuViele { retry_after: None }.to_string(),
+                "llm_fehler",
+            ),
+            (HttpFehler::Server { status: 503 }.to_string(), "llm_fehler"),
+            (HttpFehler::Unberechtigt.to_string(), "llm_fehler"),
+            (
+                HttpFehler::KeineVerbindung("dns".into()).to_string(),
+                "llm_fehler",
+            ),
+            (HttpFehler::Netz("reset".into()).to_string(), "llm_fehler"),
+            (io(std::io::ErrorKind::NotFound).to_string(), "io_fehler"),
+            (
+                io(std::io::ErrorKind::PermissionDenied).to_string(),
+                "io_fehler",
+            ),
+            (Error::Index("locked".into()).to_string(), "db_fehler"),
+            (
+                Error::NotAVault("/v/Kapitel".into()).to_string(),
+                "ungueltige_eingabe",
+            ),
+            (
+                Error::Frontmatter {
+                    path: "/v/kapitel-1.md".into(),
+                    message: "x".into(),
+                }
+                .to_string(),
+                "ungueltige_eingabe",
+            ),
+            ("Das Kapitel gibt es nicht.".to_string(), "fehler"),
+        ];
+        for (text, code) in faelle {
+            assert_eq!(kurz_fehlercode(&text), code, "{text}");
+        }
     }
 
     #[test]

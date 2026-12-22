@@ -6,7 +6,7 @@ import { formatiereBytes, type DbSpeicherBericht, type FeedbackPaket, type Trace
 import { InspektorPanel } from "./InspektorPanel";
 
 const TRACE: TraceSnapshot = {
-  statistik: { kapazitaet: 500, eintraege: 2, gesamt: 52, verworfen: 50, fehler: 1 },
+  statistik: { kapazitaet: 500, eintraege: 3, gesamt: 53, verworfen: 50, fehler: 1 },
   eintraege: [
     {
       seq: 50,
@@ -242,5 +242,27 @@ describe("InspektorPanel", () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(1);
     expect(ziel.querySelector("pre")?.textContent).toContain('"redaktion_aktiv": true');
     expect(ziel.querySelector("pre")?.textContent).toContain('"app_version": "0.8.61"');
+  });
+
+  it("meldet das fertige Paket auch, wenn nur das Kopieren scheitert", async () => {
+    vi.mocked(navigator.clipboard.writeText).mockRejectedValue(new Error("gesperrt"));
+    await act(async () => {
+      root.render(<InspektorPanel />);
+      await spuelen();
+    });
+    const paketTab = Array.from(ziel.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((b) =>
+      b.textContent?.includes("1-Klick-Paket"),
+    );
+    await act(async () => {
+      paketTab!.click();
+      await spuelen();
+    });
+    await act(async () => {
+      ziel.querySelector<HTMLButtonElement>("button.primaer")!.click();
+      await spuelen();
+    });
+    expect(ziel.querySelector('[role="alert"]')).toBeNull();
+    expect(ziel.querySelector('[role="status"]')?.textContent).toContain("Kopieren ging nicht");
+    expect(ziel.querySelector("pre")?.textContent).toContain('"redaktion_aktiv": true');
   });
 });

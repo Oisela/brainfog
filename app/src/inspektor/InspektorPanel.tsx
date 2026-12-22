@@ -309,8 +309,12 @@ function PaketTab() {
       const text = JSON.stringify(paket, null, 2);
       setJson(text);
       if (kopieren && typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        setMeldung("Anonymisiertes Paket erzeugt und in die Zwischenablage kopiert.");
+        try {
+          await navigator.clipboard.writeText(text);
+          setMeldung("Anonymisiertes Paket erzeugt und in die Zwischenablage kopiert.");
+        } catch {
+          setMeldung("Anonymisiertes Paket erzeugt. Kopieren ging nicht, nimm „Als JSON speichern“.");
+        }
       } else {
         setMeldung("Anonymisiertes Paket erzeugt.");
       }
@@ -329,7 +333,8 @@ function PaketTab() {
     a.href = url;
     a.download = "brainfog-diagnose-paket.json";
     a.click();
-    URL.revokeObjectURL(url);
+    // WebKitGTK may still be reading the blob right after click().
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   return (
