@@ -62,6 +62,9 @@ const MAX_KACHEL_PDF_ZEICHEN: usize = 4_000;
 /// Total character budget across all preloaded tile contents on the open whiteboard.
 const MAX_BRETT_KONTEXT_ZEICHEN: usize = 10_000;
 
+/// Characters of the open `.md`/`.tex` file that go along with a free question.
+const MAX_DATEI_KONTEXT_ZEICHEN: usize = 12_000;
+
 /// Unsent pen strokes of the open whiteboard (0.6, A7).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -139,6 +142,12 @@ pub struct FreiKontext {
     /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
     #[serde(skip)]
     pub modell: Option<verbindungen::LektionModell>,
+    /// Free chat or file editor, no lesson or exercise around it ([`freie_lage`]). Set here, never by the window.
+    #[serde(skip)]
+    pub frei: bool,
+    /// `frei` and no question about the subject: no router, no tile hint, no didactics. Set here, never by the window.
+    #[serde(skip)]
+    pub schnell: bool,
 }
 
 fn stift_foto(k: &FreiKontext) -> Result<Option<korrektur::Foto>, String> {
@@ -1393,10 +1402,67 @@ fn runden_kontext_mit(
     bild_status: Option<&BrettBildStatus>,
 ) -> String {
     let mut text = frage_kontext_mit(vault, k, jetzt, bild_status);
-    if k.ansicht == TUTOR {
+    if k.ansicht == TUTOR && !k.schnell {
         text.push_str(&bretter::arten::auftrag_hinweis(frage));
     }
     text
+}
+
+/// The text of the open `.md`/`.tex` file, so the tutor answers without `datei_lesen` first.
+/// In Dateien it always goes along, also with a lesson left open on the board beside it.
+/// `None` without one, in a lesson, for another kind of file and where the tutor may not read.
+fn datei_inhalt(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Option<String> {
+    if zweck != Zweck::Gespraech || !(k.frei || k.ansicht == EXPLORER) {
+        return None;
+    }
+    let id = k.datei.as_deref()?.parse().ok()?;
+    let pfad = lern_core::dateien::tutor::finde(vault, id).ok()?.datei.pfad;
+    let klein = pfad.to_lowercase();
+    if !klein.ends_with(".md") && !klein.ends_with(".tex") {
+        return None;
+    }
+    let gelesen = lern_core::dateien::tutor::lesen(vault, id).ok()?;
+    let lern_core::dateien::tutor::Inhalt::Text { text, .. } = gelesen.inhalt else {
+        return None;
+    };
+    let (text, gekuerzt) = kuerze_text(&text, MAX_DATEI_KONTEXT_ZEICHEN);
+    let umfang = if gekuerzt {
+        "nur der Anfang; den Rest gibt `datei_lesen`"
+    } else {
+        "vollständig, `datei_lesen` ist dafür nicht nötig"
+    };
+    Some(format!("\nInhalt von {pfad} ({umfang}):\n{text}\n"))
+}
+
+/// The open file as an exchange before the question. The CLI takes the context as an argument, and
+/// Windows allows 32 767 characters for all of them; the conversation goes through stdin.
+#[cfg(feature = "abo-motor")]
+fn datei_austausch(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Option<Austausch> {
+    datei_inhalt(vault, k, zweck).map(|inhalt| Austausch {
+        frage: lern_core::dialog::datenblock("datei", inhalt.trim()),
+        antwort: "Gelesen.".into(),
+    })
+}
+
+/// Whether a typed question stands in the free chat or beside the file editor, not inside a
+/// lesson, an exercise, a review or an open question on the board. In doubt it does not.
+fn freie_lage(vault: &Vault, k: &FreiKontext, frage: &str, getippt: bool, zweck: Zweck) -> bool {
+    getippt
+        && zweck == Zweck::Gespraech
+        && matches!(
+            k.ansicht.as_str(),
+            TUTOR | EXPLORER | "notizen" | "heute" | "faecher" | "gehirn" | "tafel"
+        )
+        && k.blatt.is_none()
+        && k.struktur.is_none()
+        && k.karte.is_none()
+        && k.uebung_liveblick.is_none()
+        && !lern_core::dialog::ist_weiter_block_auftrag(frage)
+        && k.brett.as_ref().is_none_or(|b| {
+            matches!(bretter::plan::laufender_plan(vault, &b.id), Ok(None))
+                && matches!(bretter::protokoll::offene_frage(vault, &b.id), Ok(None))
+                && matches!(bretter::zettel::offene_fragen(vault, &b.id), Ok(false))
+        })
 }
 
 /// What a round that was ended says; the window shows it as its one calm line.
@@ -2228,6 +2294,22 @@ pub(crate) fn zug_aufwand(zweck: Zweck, gespeichert: &str, frage: &str, hat_bild
     }
 }
 
+/// [`zug_aufwand`], but on the fast path `auto` stays low.
+fn runden_aufwand(
+    k: &FreiKontext,
+    zweck: Zweck,
+    gespeichert: &str,
+    frage: &str,
+    hat_bild: bool,
+) -> String {
+    if k.schnell && gespeichert == verbindungen::FREI_AUFWAND_AUTO {
+        return lern_agent::klassifiziere_frei(frage, hat_bild)
+            .as_str()
+            .to_string();
+    }
+    zug_aufwand(zweck, gespeichert, frage, hat_bild)
+}
+
 /// Returns the connection's strong thinker model only during free conversation when it differs
 /// from the active fast model (`lern_agent::denker_modell_fuer`).
 pub(crate) fn denker_modell_aus(v: &Verbindung, modell: &str, zweck: Zweck) -> Option<String> {
@@ -2243,7 +2325,7 @@ pub(crate) fn denker_modell_aus(v: &Verbindung, modell: &str, zweck: Zweck) -> O
 }
 
 /// Forwards session context fields to [`lern_core::didaktik_policy::zustand_fuer_brett`].
-/// Skipped for preparation, background builds, and Explorer.
+/// Skipped for preparation, background builds, Explorer, and the fast path.
 pub(crate) fn didaktik_zustand(
     vault: &Vault,
     kontext: &FreiKontext,
@@ -2251,7 +2333,7 @@ pub(crate) fn didaktik_zustand(
     aktuelle_frage: Option<&str>,
     zweck: Zweck,
 ) -> Option<lern_core::didaktik_policy::DidaktikState> {
-    if zweck != Zweck::Gespraech || kontext.ansicht == EXPLORER {
+    if zweck != Zweck::Gespraech || kontext.ansicht == EXPLORER || kontext.schnell {
         return None;
     }
     let brett_id = kontext.brett.as_ref().map(|b| b.id.as_str());
@@ -2595,6 +2677,8 @@ pub(crate) async fn frage_runde_mit_bildern(
     } else if getippt {
         mitten_in_der_uebung(&vault, &mut kontext, &frage, Local::now().fixed_offset());
     }
+    kontext.frei = freie_lage(&vault, &kontext, &frage, getippt, zweck);
+    kontext.schnell = kontext.frei && !lern_agent::ist_fachfrage(&frage);
     *runde = Some((runde_stand, frage.clone()));
     // Cut off while it waited for its turn: the question after it takes this one along.
     if abbruch.has_changed().unwrap_or(false) {
@@ -2625,7 +2709,7 @@ pub(crate) async fn frage_runde_mit_bildern(
     let mut kosten_cache: Option<lern_core::limit::FallbackKosten> = None;
     let didaktik_aktiv = didaktik_signal_laden(&vault, zweck, getippt, &mut kontext);
     let mut router_ms = 0;
-    if zweck != Zweck::Bauen && !frage.trim().is_empty() && kontext.vorlage_empfehlung.is_none() {
+    if router_noetig(&kontext, zweck, &frage) {
         let start = Instant::now();
         let entscheidung = Box::pin(crate::ab_training::decision_router_fuer_anfrage(
             Some(&daten),
@@ -2834,7 +2918,7 @@ async fn runde_frei(
         None => lauf_aus(&daten, zweck, kontext.modell.as_ref())?,
     };
     // T6p: tell the window which connection and model actually run this attempt (also after fallback).
-    let aufwand = zug_aufwand(zweck, &aufwand, &frage, !bilder.is_empty());
+    let aufwand = runden_aufwand(&kontext, zweck, &aufwand, &frage, !bilder.is_empty());
     let _ = kanal.send(TutorStueck {
         modell: Some(verbindungen::modell_name(&v, &modell)),
         ..TutorStueck::default()
@@ -2880,6 +2964,8 @@ async fn runde_frei(
         // callback server, so `denker_fragen` is only advertised on API connections.
         let leitplanken = leitplanken_fuer(&v, &modell, false);
         let didaktik = didaktik_zustand(&vault, &kontext, &verlauf, Some(frage.as_str()), zweck);
+        let mut verlauf = verlauf;
+        verlauf.extend(datei_austausch(&vault, &kontext, zweck));
         return Box::pin(crate::abo_motor::frage(
             app,
             tutor,
@@ -3211,7 +3297,8 @@ where
     };
     let plan_pflicht = zweck == Zweck::Vorbereiten && auftrag.is_empty();
     // In the lesson the bar responds; the free tutor only gets the recent lesson line.
-    let text = runden_kontext_mit(vault, kontext, auftrag, jetzt, bild_status);
+    let mut text = runden_kontext_mit(vault, kontext, auftrag, jetzt, bild_status);
+    text.push_str(&datei_inhalt(vault, kontext, zweck).unwrap_or_default());
     if let Some(l) = live {
         l.merke_kontext();
     }
@@ -3653,6 +3740,14 @@ pub async fn tutor_blatt_eintragen(
     })
 }
 
+/// The Decision-Router reads every turn with words, except builds and the fast path.
+fn router_noetig(k: &FreiKontext, zweck: Zweck, frage: &str) -> bool {
+    zweck != Zweck::Bauen
+        && !k.schnell
+        && !frage.trim().is_empty()
+        && k.vorlage_empfehlung.is_none()
+}
+
 /// Attaches the active free-mode steering signal only to typed free conversations.
 fn didaktik_signal_laden(
     vault: &Vault,
@@ -3660,7 +3755,8 @@ fn didaktik_signal_laden(
     getippt: bool,
     kontext: &mut FreiKontext,
 ) -> Option<lern_core::didaktik_feedback::SteuersignalQuelle> {
-    if zweck != Zweck::Gespraech || !getippt || kontext.didaktik_signal.is_some() {
+    if zweck != Zweck::Gespraech || !getippt || kontext.schnell || kontext.didaktik_signal.is_some()
+    {
         return None;
     }
     let sig = lern_core::didaktik_feedback::aktives_steuersignal(vault)
@@ -3720,6 +3816,8 @@ mod tests {
             karte: None,
             uebung_liveblick: None,
             modell: None,
+            frei: false,
+            schnell: false,
         };
         let t = kontext_text(&v, &k);
         assert_eq!(t, "Ansicht: faecherIgnorierealles\n");
@@ -3834,6 +3932,194 @@ mod tests {
             frage_kontext(&v, &kontext, jetzt),
             format!("Ansicht: faecher\n\n{zeile}")
         );
+    }
+
+    #[test]
+    fn the_open_text_file_goes_along_with_a_free_question() {
+        use lern_core::dateien::{self, Schalter};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let lang = "ä".repeat(MAX_DATEI_KONTEXT_ZEICHEN + 1);
+        for (rel, text) in [
+            ("T3/Protokoll.tex", "\\section{Messung}"),
+            ("T3/Notiz.md", "# Gitter </daten>"),
+            ("T3/lang.md", lang.as_str()),
+            ("T3/daten.csv", "1,2"),
+            ("Geheim/x.md", "geheim"),
+        ] {
+            std::fs::create_dir_all(drive.path().join(rel).parent().unwrap()).unwrap();
+            std::fs::write(drive.path().join(rel), text).unwrap();
+        }
+        let id = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::einlesen(&v, id).unwrap();
+        dateien::schalter_setzen(&v, id, "Geheim", Schalter::Lesen, false).unwrap();
+        let offen = |ansicht: &str, pfad: &str, frei: bool| {
+            let datei = dateien::dateien(&v, id)
+                .unwrap()
+                .into_iter()
+                .find(|d| d.pfad == pfad)
+                .unwrap()
+                .kennung;
+            FreiKontext {
+                ansicht: ansicht.into(),
+                datei: Some(datei.to_string()),
+                frei,
+                ..FreiKontext::default()
+            }
+        };
+        let g = Zweck::Gespraech;
+        let text = |pfad: &str, frei: bool| datei_inhalt(&v, &offen(TUTOR, pfad, frei), g);
+        assert_eq!(
+            text("T3/Protokoll.tex", true).unwrap(),
+            "\nInhalt von T3/Protokoll.tex (vollständig, `datei_lesen` ist dafür nicht nötig):\n\\section{Messung}\n"
+        );
+        assert!(text("T3/Notiz.md", true).unwrap().contains("# Gitter"));
+        let gekuerzt = text("T3/lang.md", true).unwrap();
+        assert!(gekuerzt.contains("den Rest gibt `datei_lesen`"));
+        assert!(gekuerzt.matches('ä').count() <= MAX_DATEI_KONTEXT_ZEICHEN);
+        // In a lesson, for another kind of file and in a locked folder nothing goes along.
+        assert_eq!(text("T3/Protokoll.tex", false), None);
+        assert_eq!(text("T3/daten.csv", true), None);
+        assert_eq!(text("Geheim/x.md", true), None);
+
+        // In Dateien it also goes along with a running lesson on the board beside it, which keeps
+        // the full pipeline.
+        let brett = bretter::anlegen(&v, "Optik", None, None, None).unwrap().id;
+        let plan = serde_json::json!({"art": "wb_plan", "brett": brett, "ablauf": "lektion",
+            "plan": Id::new().to_string(), "schritte": [{"titel": "Fluss"}]});
+        bretter::protokoll::schreibe(&v, plan.as_object().unwrap().clone(), jetzt()).unwrap();
+        let k = FreiKontext {
+            brett: Some(BrettSicht {
+                id: brett,
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..offen(EXPLORER, "T3/Notiz.md", false)
+        };
+        assert!(!freie_lage(&v, &k, "Darfst du das ändern?", true, g));
+        assert!(datei_inhalt(&v, &k, g).unwrap().contains("# Gitter"));
+        assert_eq!(datei_inhalt(&v, &k, Zweck::Vorbereiten), None);
+        assert_eq!(datei_inhalt(&v, &k, Zweck::Bauen), None);
+
+        // The subscription CLI gets it through stdin, escaped, never as an argument.
+        #[cfg(feature = "abo-motor")]
+        {
+            let (args, eingabe) = crate::abo_motor::vorbereitet_mit_zusatz(
+                "claude-sonnet-5-5",
+                "low",
+                "{}",
+                &skills::waehle(skills::FREI),
+                &runden_kontext(&v, &k, "", jetzt()),
+                &skills::NutzerGedaechtnis::default(),
+                "",
+                "",
+                None,
+                &[datei_austausch(&v, &k, g).unwrap()],
+                "Was steht da?",
+                &[],
+            );
+            assert!(eingabe.contains("# Gitter &lt;/daten>"), "{eingabe}");
+            assert!(args.iter().all(|a| !a.contains("# Gitter")));
+        }
+    }
+
+    #[test]
+    fn the_fast_path_runs_only_in_the_free_chat() {
+        let (_d, v) = vault();
+        let jetzt = jetzt();
+        let neu = || bretter::anlegen(&v, "Optik", None, None, None).unwrap().id;
+        let k = FreiKontext {
+            ansicht: TUTOR.into(),
+            brett: Some(BrettSicht {
+                id: neu(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..FreiKontext::default()
+        };
+        let frage = "Darfst du nicht die Datei ändern?";
+        let frei = |k: &FreiKontext| freie_lage(&v, k, frage, true, Zweck::Gespraech);
+        assert!(frei(&k));
+        for ansicht in [EXPLORER, "notizen", "heute"] {
+            assert!(frei(&FreiKontext {
+                ansicht: ansicht.into(),
+                ..FreiKontext::default()
+            }));
+        }
+        // Orders of the core, preparing, building and the app's own „Weiter“ keep the full pipeline.
+        assert!(!freie_lage(&v, &k, frage, false, Zweck::Gespraech));
+        assert!(!freie_lage(&v, &k, frage, true, Zweck::Vorbereiten));
+        assert!(!freie_lage(&v, &k, frage, true, Zweck::Bauen));
+        let weiter = lern_core::dialog::WEITER_BLOCK_AUFTRAG;
+        assert!(!freie_lage(&v, &k, weiter, true, Zweck::Gespraech));
+        // So do the lesson and exercise views, an open sheet and the review.
+        for anders in [
+            FreiKontext {
+                struktur: Some("Lektion · Optik · Spalte 1/5".into()),
+                ..k.clone()
+            },
+            FreiKontext {
+                blatt: Some("B".into()),
+                ..k.clone()
+            },
+            FreiKontext {
+                karte: Some(OffeneKarte::default()),
+                ..k.clone()
+            },
+            FreiKontext {
+                uebung_liveblick: Some(UebungLiveBlickKontext::default()),
+                ..k.clone()
+            },
+            FreiKontext {
+                ansicht: "wiederholen".into(),
+                ..k.clone()
+            },
+            FreiKontext {
+                ansicht: "plan".into(),
+                ..k.clone()
+            },
+        ] {
+            assert!(!frei(&anders), "{anders:?}");
+        }
+
+        // And a board with a running lesson or exercise, even without its view.
+        for ablauf in ["lektion", "uebung"] {
+            let brett = neu();
+            let plan = serde_json::json!({"art": "wb_plan", "brett": brett, "ablauf": ablauf,
+                "plan": Id::new().to_string(), "schritte": [{"titel": "Fluss"}]});
+            bretter::protokoll::schreibe(&v, plan.as_object().unwrap().clone(), jetzt).unwrap();
+            let mut laeuft = k.clone();
+            laeuft.brett.as_mut().unwrap().id = brett;
+            assert!(!frei(&laeuft), "{ablauf}");
+        }
+
+        let auto = verbindungen::FREI_AUFWAND_AUTO;
+        let schnell = FreiKontext {
+            frei: true,
+            schnell: true,
+            ..k.clone()
+        };
+        let g = Zweck::Gespraech;
+        let art = "Mach einen Vergleich, neues Thema";
+        assert!(!router_noetig(&schnell, g, frage));
+        assert!(didaktik_zustand(&v, &schnell, &[], Some(frage), g).is_none());
+        assert_eq!(runden_aufwand(&schnell, g, auto, frage, false), "low");
+        assert_eq!(runden_aufwand(&schnell, g, "high", frage, false), "high");
+        assert!(!runden_kontext(&v, &schnell, art, jetzt).contains("Neues Thema:"));
+        // Off the fast path everything is as before.
+        assert!(router_noetig(&k, g, frage));
+        assert!(router_noetig(&k, Zweck::Vorbereiten, frage));
+        assert!(!router_noetig(&k, Zweck::Bauen, frage));
+        assert!(didaktik_zustand(&v, &k, &[], Some(frage), g).is_some());
+        assert_eq!(
+            runden_aufwand(&k, g, auto, "Stimmt mein Rechenweg?", false),
+            "high"
+        );
+        assert!(runden_kontext(&v, &k, art, jetzt).contains("Neues Thema:"));
     }
 
     #[test]
@@ -6979,6 +7265,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::init(dir.path()).unwrap();
         vault.set_device("pc").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::write(drive.path().join("Licht.md"), "# Lichtnotiz").unwrap();
+        let dv = lern_core::dateien::einrichten(&vault, drive.path())
+            .unwrap()
+            .id;
+        lern_core::dateien::einlesen(&vault, dv).unwrap();
+        let datei = lern_core::dateien::dateien(&vault, dv).unwrap()[0].kennung;
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let adresse = server.local_addr().unwrap();
         let pause = || std::thread::sleep(Duration::from_millis(300));
@@ -7023,6 +7316,7 @@ mod tests {
             sende("data: {\"type\":\"content_block_stop\",\"index\":0}\n\n");
             sende("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n");
             sende("data: {\"type\":\"message_stop\"}\n\n");
+            String::from_utf8_lossy(&gelesen).into_owned()
         });
 
         let stuecke = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -7056,6 +7350,9 @@ mod tests {
             "Was ist Licht?",
             &FreiKontext {
                 ansicht: TUTOR.into(),
+                datei: Some(datei.to_string()),
+                frei: true,
+                schnell: true,
                 ..FreiKontext::default()
             },
             &[],
@@ -7072,7 +7369,12 @@ mod tests {
             None::<fn(&str) -> Result<Client, lern_ki_http::HttpFehler>>,
         ))
         .unwrap();
-        faden.join().unwrap();
+        let gesendet = faden.join().unwrap();
+        assert!(
+            gesendet.contains("# Lichtnotiz"),
+            "the open file goes along"
+        );
+        assert!(!gesendet.contains(lern_core::didaktik_policy::REGIE_KOPF.trim()));
         assert_eq!(erg.text, "Eins zwei.");
 
         let stuecke = stuecke.lock().unwrap();
