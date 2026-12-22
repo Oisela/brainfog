@@ -106,7 +106,11 @@ pub const MC_RICHTIG_STANDARD: u32 = 2;
 /// importance, `stufen::Wichtigkeiten::rate`), [`ZIEL_PRUEFUNG`] when its exam is `tage_bis` days
 /// away or less, and [`ZIEL_SCHWAECHE`] for a topic with an open weakness (24. 11.).
 pub fn ziel_behaltensrate(wichtigkeit: f64, tage_bis: Option<i64>, schwach: bool) -> f64 {
-    let mut ziel = wichtigkeit;
+    let mut ziel = if wichtigkeit.is_finite() {
+        wichtigkeit.clamp(fsrs::ZIEL_MIN, fsrs::ZIEL_MAX)
+    } else {
+        ZIEL_STANDARD
+    };
     if tage_bis.is_some_and(|t| (0..=PRUEFUNGSNAEHE_TAGE).contains(&t)) {
         ziel = ziel.max(ZIEL_PRUEFUNG);
     }
@@ -386,7 +390,7 @@ pub(crate) fn tiefen_stand(events: &[Event], noetig: u32) -> BTreeMap<String, Ti
         }
         match (mc, luecke, note >= GOOD, note == AGAIN) {
             (true, _, true, _) => {
-                s.serie += 1;
+                s.serie = s.serie.saturating_add(1);
                 s.frei |= s.serie >= noetig;
             }
             (false, true, gut, _) => {
@@ -1255,7 +1259,7 @@ impl KartenStand {
         };
         self.letzte
             .checked_add_days(Days::new(tage.unsigned_abs()))
-            .unwrap_or(self.letzte)
+            .unwrap_or(NaiveDate::MAX)
     }
 }
 
@@ -1308,7 +1312,7 @@ pub fn stand_berechnen(events: &[Event]) -> BTreeMap<String, KartenStand> {
                 s.gedaechtnis = fsrs::weiter(s.gedaechtnis, tage, note);
                 s.letzte = s.letzte.max(tag);
                 s.letzte_note = note;
-                s.wiederholungen += 1;
+                s.wiederholungen = s.wiederholungen.saturating_add(1);
             })
             .or_insert(KartenStand {
                 gedaechtnis: fsrs::erste(note),
@@ -1506,16 +1510,18 @@ fn runde(
     let (gebiete, faellig): (Vec<Faellig>, Vec<Faellig>) =
         faellig.into_iter().partition(|f| f.gebiet);
     let (mut alt, neu): (Vec<Faellig>, Vec<Faellig>) = faellig.into_iter().partition(|f| !f.neu);
-    let alt_s: u32 = alt.iter().map(|f| sekunden(&f.karte)).sum();
+    let alt_s: u32 = alt
+        .iter()
+        .fold(0u32, |acc, f| acc.saturating_add(sekunden(&f.karte)));
     let ueberlast = grenze_erreicht || alt_s > budget_s;
     let alt_gesamt = alt.len();
     if ueberlast {
         // Never all at once, never nothing: a share of the backlog is always on offer.
-        let mut summe = 0;
+        let mut summe = 0u32;
         let passt = alt
             .iter()
             .take_while(|f| {
-                summe += sekunden(&f.karte);
+                summe = summe.saturating_add(sekunden(&f.karte));
                 summe <= budget_s
             })
             .count();
@@ -1523,7 +1529,9 @@ fn runde(
     }
     let rueckstand = alt.len() < alt_gesamt;
     let mut karten: Vec<Karte> = alt.into_iter().map(|f| f.karte).collect();
-    let mut summe: u32 = karten.iter().map(sekunden).sum();
+    let mut summe: u32 = karten
+        .iter()
+        .fold(0u32, |acc, k| acc.saturating_add(sekunden(k)));
     let neue_pausiert = ueberlast && !neu.is_empty();
     if !ueberlast {
         let mut neue_frei = neue_frei;
@@ -1531,11 +1539,11 @@ fn runde(
             if f.neu && neue_frei == 0 {
                 continue;
             }
-            if summe + sekunden(&f.karte) > budget_s {
+            if summe.saturating_add(sekunden(&f.karte)) > budget_s {
                 break;
             }
             neue_frei -= usize::from(f.neu);
-            summe += sekunden(&f.karte);
+            summe = summe.saturating_add(sekunden(&f.karte));
             karten.push(f.karte);
         }
     }
@@ -1575,7 +1583,7 @@ fn runde_mit(vault: &Vault, jetzt: DateTime<FixedOffset>, nur_mc: bool) -> Resul
         wartet_auf_stufe: fh.wartet_auf_stufe,
         ..runde(
             fh.faellig.clone(),
-            budget_min * 60,
+            budget_min.saturating_mul(60),
             zeit.erreicht,
             (grenzen.neue as usize).saturating_sub(fh.neu_heute),
         )

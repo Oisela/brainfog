@@ -1829,3 +1829,116 @@ fn cards_expose_pruefpunkte_only_with_at_least_two_items() {
         ])
     );
 }
+
+#[test]
+fn clock_skew_and_over_thousand_reviews_stay_finite_and_bounded() {
+    let ev = |v: Value| v.as_object().unwrap().clone();
+    // Clock-skew: a later event with an earlier timestamp must clamp elapsed days to 0
+    // and never move `letzte` backwards.
+    let skew_events = [
+        ev(json!({"art": "review", "karte": "K", "note": 3, "t": "2026-11-10T10:00:00+01:00"})),
+        ev(json!({"art": "review", "karte": "K", "note": 3, "t": "2026-11-05T10:00:00+01:00"})),
+    ];
+    let s = stand_berechnen(&skew_events);
+    assert_eq!(s["K"].letzte, tag("2026-11-10"));
+    assert_eq!(s["K"].wiederholungen, 2);
+    assert_eq!(s["K"].gedaechtnis, fsrs::weiter(fsrs::erste(3), 0, 3));
+
+    // 1100 reviews in a row stay finite and do not overflow.
+    let mut viele = Vec::with_capacity(1_100);
+    let mut datum = tag("2020-01-01");
+    for i in 0..1_100 {
+        let note = if i % 50 == 49 { 1 } else { 4 };
+        let t = format!("{datum}T10:00:00+01:00");
+        viele.push(ev(
+            json!({"art": "review", "karte": "LONG", "note": note, "t": t}),
+        ));
+        datum = datum
+            .checked_add_days(chrono::Days::new(1))
+            .unwrap_or(NaiveDate::MAX);
+    }
+    let st = stand_berechnen(&viele);
+    let ks = st["LONG"];
+    assert_eq!(ks.wiederholungen, 1_100);
+    assert!(ks.gedaechtnis.stabilitaet.is_finite());
+    assert!(ks.gedaechtnis.schwierigkeit.is_finite());
+    assert!(ks.faellig_am(ZIEL_STANDARD) >= ks.letzte);
+
+    // Date overflow guard on KartenStand::faellig_am and NaN guard on ziel_behaltensrate.
+    let extrem = KartenStand {
+        gedaechtnis: Gedaechtnis {
+            stabilitaet: f64::INFINITY,
+            schwierigkeit: f64::NAN,
+        },
+        erste: NaiveDate::MAX,
+        letzte: NaiveDate::MAX,
+        letzte_note: GOOD,
+        wiederholungen: u32::MAX,
+    };
+    assert_eq!(extrem.faellig_am(f64::NAN), NaiveDate::MAX);
+    assert_eq!(ziel_behaltensrate(f64::NAN, None, false), ZIEL_STANDARD);
+    assert_eq!(
+        ziel_behaltensrate(f64::INFINITY, None, false),
+        ZIEL_STANDARD
+    );
+    assert_eq!(ziel_behaltensrate(-1.0, None, false), fsrs::ZIEL_MIN);
+}
+
+#[test]
+fn due_card_sorting_is_consistent_even_with_corrupted_states_and_clock_skew() {
+    let f = fix(None);
+    let k_nan = f.knoten("A-NaN", "formel", "", "$a$").to_string();
+    let k_inf = f.knoten("B-Inf", "formel", "", "$b$").to_string();
+    let k_neg = f.knoten("C-Neg", "formel", "", "$c$").to_string();
+    let k_zero = f.knoten("D-Zero", "formel", "", "$d$").to_string();
+    let k_skew = f.knoten("E-Skew", "formel", "", "$e$").to_string();
+    let k_ok = f.knoten("F-Ok", "formel", "", "$f$").to_string();
+
+    let heute = tag("2026-11-10");
+    let (eintraege, umfeld) = alle_eintraege(&f.v, heute).unwrap();
+
+    let mut stand = BTreeMap::new();
+    let eintrag = |s: f64, d: f64, letzte: NaiveDate, note: u8| KartenStand {
+        gedaechtnis: Gedaechtnis {
+            stabilitaet: s,
+            schwierigkeit: d,
+        },
+        erste: tag("2026-10-01"),
+        letzte,
+        letzte_note: note,
+        wiederholungen: 3,
+    };
+    stand.insert(
+        k_nan.clone(),
+        eintrag(f64::NAN, f64::NAN, tag("2026-11-01"), GOOD),
+    );
+    stand.insert(
+        k_inf.clone(),
+        eintrag(f64::INFINITY, f64::NEG_INFINITY, tag("2026-11-10"), AGAIN),
+    );
+    stand.insert(k_neg.clone(), eintrag(-5.0, -2.0, tag("2026-11-01"), GOOD));
+    stand.insert(k_zero.clone(), eintrag(0.0, 0.0, tag("2026-11-01"), GOOD));
+    // Clock-skew: last review in the future with AGAIN (0-interval, not yet due unless <= heute,
+    // so test with heute == letzte for 0-interval and also a future date for non-due).
+    stand.insert(k_skew.clone(), eintrag(2.0, 5.0, tag("2026-11-10"), AGAIN));
+    stand.insert(k_ok.clone(), eintrag(2.3, 5.0, tag("2026-11-01"), GOOD));
+
+    let a: Vec<String> = faellige(eintraege.clone(), &umfeld, &stand, heute)
+        .into_iter()
+        .map(|x| x.karte.id)
+        .collect();
+    let b: Vec<String> = faellige(eintraege, &umfeld, &stand, heute)
+        .into_iter()
+        .map(|x| x.karte.id)
+        .collect();
+
+    assert_eq!(a, b, "sorting must be deterministic");
+    assert_eq!(a.len(), 6, "all 6 cards must be due: {a:?}");
+    // 0-interval AGAIN cards on `heute` have recall 1.0, so they sort after forgotten cards.
+    assert!(a.contains(&k_nan));
+    assert!(a.contains(&k_inf));
+    assert!(a.contains(&k_neg));
+    assert!(a.contains(&k_zero));
+    assert!(a.contains(&k_skew));
+    assert!(a.contains(&k_ok));
+}
