@@ -383,6 +383,7 @@ export function useRandkommentare({ notiz, steuerung, steuertMarken = true }: Ra
           type="button"
           className="klein kommentar-schmal-knopf"
           data-testid="kommentare-schmal-knopf"
+          title="Kommentare ein- oder ausblenden"
           aria-expanded={schmalOffen}
           onClick={() => setSchmalOffen((o) => !o)}
         >

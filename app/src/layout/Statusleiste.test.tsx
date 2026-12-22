@@ -267,7 +267,7 @@ describe("Statusleiste", () => {
         ],
       });
     });
-    act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.click());
+    act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     const los = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")].find((b) => b.textContent === "Los")!;
     act(() => los.click());
     expect(start).not.toHaveBeenCalled();
@@ -311,7 +311,7 @@ describe("Statusleiste", () => {
       ),
     );
     expect(lektionFenster.klein(key)).toBe(true);
-    act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.click());
+    act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
     const los = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")].find((b) => b.textContent === "Los")!;
     act(() => los.click());
     // Must open the minimized window to show plan.fragen instead of calling Go silently.
@@ -367,7 +367,7 @@ describe("Statusleiste", () => {
         ),
       );
       await act(async () => void (await messen.abgeben(key, [{ frage: "q1", gewaehlt: [0] }])));
-      act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.click());
+      act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
       const los = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")].find((b) => b.textContent === "Los")!;
       act(() => los.click());
       // Direct start succeeded (starte returned true) and did not reopen LektionFenster for duplicate plan.fragen.
@@ -425,7 +425,7 @@ describe("Statusleiste", () => {
       const marke = el.querySelector<HTMLButtonElement>(".kopf-marke")!;
       expect(marke.getAttribute("data-art")).toBe("fehler");
       expect(marke.getAttribute("aria-label")).not.toContain("ist bereit");
-      act(() => marke.click());
+      act(() => marke.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
       const retry = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")].find(
         (b) => b.textContent?.trim() === "Theorie erneut bauen",
       );
@@ -458,7 +458,7 @@ describe("Statusleiste", () => {
     });
     try {
       await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
-      act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.click());
+      act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
       const plan = document.body.querySelector(".kopf-plan")!;
       expect(plan.querySelector('[role="alert"]')?.textContent).toContain(grund);
       expect(plan.querySelector(".dreht")).toBeNull();
@@ -500,7 +500,7 @@ describe("Statusleiste", () => {
       expect(marke.querySelector(".dreht")).not.toBeNull();
       expect(marke.querySelector(".kopf-fehler")).toBeNull();
 
-      act(() => marke.click());
+      act(() => marke.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
       expect(document.body.querySelector(".kopf-plan-fehler")).toBeNull();
       const warn = document.body.querySelector(".kopf-plan-warnung");
       expect(warn?.getAttribute("role")).toBe("status");
@@ -537,7 +537,7 @@ describe("Statusleiste", () => {
       await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
       const marke = el.querySelector<HTMLButtonElement>(".kopf-marke")!;
       expect(marke.getAttribute("data-art")).toBe("fehler");
-      act(() => marke.click());
+      act(() => marke.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
       const schritte = [...document.body.querySelectorAll<HTMLLIElement>(".kopf-plan li")];
       expect(schritte).toHaveLength(2);
       expect(schritte[1].getAttribute("data-stand")).toBe("fehler");
@@ -577,7 +577,7 @@ describe("Statusleiste", () => {
       expect(marke.getAttribute("aria-label")).not.toContain("ist bereit");
       expect(marke.getAttribute("aria-label")).not.toContain("0 von 4 Kapiteln bereit");
 
-      act(() => marke.click());
+      act(() => marke.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
       const planText = document.body.querySelector(".kopf-plan")?.textContent ?? "";
       expect(planText).not.toContain("Mit 0 von 4 starten");
       expect(planText).not.toContain("0 von 4 Kapiteln bereit");
@@ -620,7 +620,7 @@ describe("Statusleiste", () => {
       expect(marke.getAttribute("data-art")).toBe("laeuft");
       expect(marke.querySelector(".dreht")).not.toBeNull();
       expect(marke.querySelector(".kopf-fehler")).toBeNull();
-      act(() => marke.click());
+      act(() => marke.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
       expect(document.body.querySelector(".kopf-plan-fehler")).toBeNull();
       const planText = document.body.querySelector(".kopf-plan")?.textContent ?? "";
       expect(planText).not.toContain("Mit 0 von 4 starten");
@@ -654,7 +654,7 @@ describe("Statusleiste", () => {
       expect(marke.getAttribute("data-art")).toBe("bereit");
       expect(marke.getAttribute("aria-label")).toContain("3 von 5 bereit · 2 fehlgeschlagen: Verbindung unterbrochen");
 
-      act(() => marke.click());
+      act(() => marke.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
       const planText = document.body.querySelector(".kopf-plan")?.textContent ?? "";
       expect(planText).toContain("3 von 5 bereit · 2 fehlgeschlagen: Verbindung unterbrochen");
       const knoepfe = [...document.body.querySelectorAll<HTMLButtonElement>(".kopf-plan button")];

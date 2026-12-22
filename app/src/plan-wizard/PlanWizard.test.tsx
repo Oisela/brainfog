@@ -434,6 +434,43 @@ describe("PlanWizard", () => {
     expect(log).toContain("snooze null");
   });
 
+  it("#2715: groups the lists, folds all but the first group and filters by subject or text", async () => {
+    const { api } = fake();
+    await oeffne(api);
+    await klick("Alles neu planen");
+    const filter = () => document.querySelector<HTMLInputElement>("[aria-label='Liste filtern']")!;
+    const gruppen = () =>
+      [...document.querySelectorAll<HTMLDetailsElement>(".plan-wizard-gruppe")].map((d) => [d.querySelector("summary")!.textContent, d.open]);
+    expect(gruppen()).toEqual([["Lernprofil", false], ["T3 · 3", true], ["Allgemein · 1", true]]);
+    await waehle(filter(), "skizze");
+    expect(gruppen()).toEqual([["T3 · 1", true]]);
+    expect(document.body.textContent).toContain("Nichts passt zu „skizze“.");
+
+    // The next step starts unfiltered; a match in a folded group opens it.
+    await klick("Weiter");
+    expect(filter().value).toBe("");
+    expect(gruppen()).toEqual([["Aktiv · 1", true], ["Pausiert · 1", false]]);
+    await waehle(filter(), "optik");
+    expect(gruppen()).toEqual([["Pausiert · 1", true]]);
+
+    await klick("Weiter");
+    expect(gruppen()).toEqual([["T3 · 2", true]]);
+    await waehle(filter(), "blatt");
+    expect(gruppen()).toEqual([["T3 · 1", true]]);
+    expect(document.querySelector("[aria-label='Skript']")).toBeNull();
+    await waehle(filter(), "gibt es nicht");
+    expect(gruppen()).toEqual([]);
+    expect(document.body.textContent).toContain("Nichts passt");
+
+    await klick("Weiter");
+    await klick("Weiter");
+    await klick("Vorschlag holen");
+    expect(gruppen()).toHaveLength(1);
+    expect(gruppen()[0][1]).toBe(true);
+    await waehle(filter(), "blatt 9");
+    expect(gruppen()).toEqual([]);
+  });
+
   it("searches cached tasks in step 4 without scanning PDFs", async () => {
     const { api, log } = fake();
     wurzel = document.createElement("div");

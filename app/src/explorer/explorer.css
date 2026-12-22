@@ -545,6 +545,22 @@
   padding: 0 var(--s2);
   font-size: var(--t-xs);
 }
+/* #2744: base hover (--faint) is hardly visible on the dark page and in the segment's --faint trough. */
+.explorer-md-leiste button:hover:not(:disabled, [aria-pressed="true"]) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.explorer-md-leiste .auswahl > button[aria-pressed="true"]:hover {
+  background: color-mix(in srgb, var(--accent) 86%, var(--ink));
+}
+.explorer-md-leiste > :not(.auswahl) button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.explorer-md-leiste > :not(.auswahl) button[aria-pressed="true"]:hover {
+  background: color-mix(in srgb, var(--accent) 24%, var(--sheet));
+}
 .explorer-md-a4,
 .explorer-md-zoom {
   display: inline-flex;
@@ -607,10 +623,13 @@
   text-align: left;
   cursor: text;
 }
+/* #2747: wide enough to read the name; the button row wraps below instead of squeezing it. */
 .explorer-md-kopf > .baum-feld {
-  flex: 1;
+  flex: 1 1 26rem;
+  min-width: min(26rem, 100%);
 }
 .explorer-md-kopf .baum-feld input {
+  height: var(--knopf-h);
   font-size: var(--t-l);
   font-weight: 600;
 }
