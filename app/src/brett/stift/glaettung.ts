@@ -1,6 +1,51 @@
 import { pressureWidth, type StiftPunkt } from "./eingabe";
 
-const r1 = (n: number) => Math.round(n * 10) / 10;
+const r1 = (n: number) => Math.round(n * 10) / 10 + 0;
+
+export const STANDARD_GLAETTUNG_ALPHA = 0.65;
+export const WINKEL_SNAP_GRAD = 15;
+
+/**
+ * Lightweight, low-latency 1-pole jitter filter for real-time stylus input: keeps 65% of each
+ * new sample by default to suppress 1–2 px digitizer tremor without noticeable trailing lag.
+ */
+export function glaetteStiftPunkt(
+  vor: StiftPunkt,
+  neu: StiftPunkt,
+  alpha = STANDARD_GLAETTUNG_ALPHA,
+): StiftPunkt {
+  if (!Number.isFinite(alpha) || alpha >= 1) return neu;
+  const a = Math.max(0.05, alpha);
+  return {
+    x: r1(vor.x + (neu.x - vor.x) * a),
+    y: r1(vor.y + (neu.y - vor.y) * a),
+    pressure: neu.pressure,
+  };
+}
+
+/**
+ * Snaps a straight line's endpoint from `start` toward `ziel` to the nearest multiple of
+ * `schrittGrad` (default 15°) while keeping the original segment length and endpoint pressure.
+ * Set `schrittGrad <= 0` to keep an unconstrained straight line.
+ */
+export function rasteGeradeAufWinkel(
+  start: Pick<StiftPunkt, "x" | "y">,
+  ziel: StiftPunkt,
+  schrittGrad = WINKEL_SNAP_GRAD,
+): StiftPunkt {
+  const dx = ziel.x - start.x;
+  const dy = ziel.y - start.y;
+  const laenge = Math.hypot(dx, dy);
+  if (laenge === 0 || !Number.isFinite(schrittGrad) || schrittGrad <= 0) return ziel;
+  const schrittRad = (schrittGrad * Math.PI) / 180;
+  const winkel = Math.atan2(dy, dx);
+  const gerastet = Math.round(winkel / schrittRad) * schrittRad;
+  return {
+    x: r1(start.x + Math.cos(gerastet) * laenge),
+    y: r1(start.y + Math.sin(gerastet) * laenge),
+    pressure: ziel.pressure,
+  };
+}
 
 export interface DruckSegment {
   d: string;
