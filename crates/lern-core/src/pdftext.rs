@@ -76,11 +76,12 @@ pub(crate) fn stempel(pfad: &Path) -> Option<String> {
 
 /// Head and pages of a text file's content; `None` if it is not one.
 pub(crate) fn aus_text(text: &str) -> Option<(Kopf, Vec<SeitenText>)> {
-    let mut zeilen = text.lines();
+    let mut zeilen = text.strip_prefix('\u{FEFF}').unwrap_or(text).lines();
     let kopf: Kopf = serde_json::from_str(zeilen.next()?).ok()?;
     // A broken page line is skipped like in any JSONL file, one page less loses nothing else.
     let seiten = zeilen
-        .filter_map(|z| serde_json::from_str(z).ok())
+        .filter_map(|z| serde_json::from_str::<SeitenText>(z).ok())
+        .filter(|s| s.seite > 0)
         .collect();
     Some((kopf, seiten))
 }
@@ -90,7 +91,7 @@ fn kopf_von(datei: &Path) -> Option<Kopf> {
     let f = std::fs::File::open(datei).ok()?;
     let mut erste = String::new();
     std::io::BufReader::new(f).read_line(&mut erste).ok()?;
-    serde_json::from_str(&erste).ok()
+    serde_json::from_str(erste.strip_prefix('\u{FEFF}').unwrap_or(&erste)).ok()
 }
 
 /// The PDFs whose text is missing or older than the file, newest first: the lecture running now
@@ -160,8 +161,11 @@ fn aufraeumen(
 /// The name of a quelle without `.pdf`.
 fn titel_von(quelle: &str) -> String {
     let name = pdf::name_von(quelle);
-    // `finde` accepted it, so it ends in `.pdf` in some case: four bytes.
-    name[..name.len().saturating_sub(4)].to_string()
+    if name.len() >= 4 && name.as_bytes()[name.len() - 4..].eq_ignore_ascii_case(b".pdf") {
+        name[..name.len() - 4].to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 /// Keeps the text the app read from a PDF. A scan without a text layer gives no pages; it is
@@ -278,9 +282,9 @@ pub fn sofort(
         let Ok(doc) = lopdf::Document::load(&f.pfad) else {
             return Ok(None);
         };
-        let gesamt = doc.get_pages().len() as u32;
+        let gesamt = u32::try_from(doc.get_pages().len()).unwrap_or(u32::MAX);
         // Pages without text are skipped as in a read text: a scanned page between costs nothing.
-        let text = (ab..=gesamt)
+        let text = (ab.max(1)..=gesamt)
             .filter_map(|s| {
                 let t = doc.extract_text(&[s]).ok()?;
                 let t = t.trim();
@@ -444,7 +448,7 @@ pub fn bereich_lesen(
             "`von` ({von}) darf nicht größer als `bis` ({bis}) sein."
         )));
     }
-    let angefragt = bis - von + 1;
+    let angefragt = (bis - von).saturating_add(1);
     if !eskalation && angefragt > STANDARD_BEREICH_SEITEN {
         return Err(Error::Rejected(format!(
             "Angefragt sind {angefragt} Seiten (Grenze ohne Eskalation: {STANDARD_BEREICH_SEITEN}). \
@@ -482,11 +486,19 @@ pub fn bereich_lesen(
             if pdf::fund(vault, &kopf.quelle)?.is_none() {
                 return Ok(None);
             }
-            let (ziel_bis, bis_begrenzt, fenster_bis) = grenzen(kopf.seiten)?;
-            let seiten = cached
-                .into_iter()
-                .filter(|s| (von..=fenster_bis).contains(&s.seite))
-                .collect();
+            let (ziel_bis, bis_begrenzt, fenster_bis) = if kopf.seiten == 0 {
+                (0, true, 0)
+            } else {
+                grenzen(kopf.seiten)?
+            };
+            let seiten = if kopf.seiten == 0 {
+                Vec::new()
+            } else {
+                cached
+                    .into_iter()
+                    .filter(|s| (von..=fenster_bis).contains(&s.seite))
+                    .collect()
+            };
             (kopf, ziel_bis, bis_begrenzt, fenster_bis, true, seiten)
         } else {
             let Some(f) = pfad_pruefen(vault, quelle)? else {
@@ -497,7 +509,7 @@ pub fn bereich_lesen(
                     let Ok(doc) = lopdf::Document::load(&f.pfad) else {
                         return Ok(None);
                     };
-                    let gesamt = doc.get_pages().len() as u32;
+                    let gesamt = u32::try_from(doc.get_pages().len()).unwrap_or(u32::MAX);
                     let (ziel_bis, bis_begrenzt, fenster_bis) = if gesamt == 0 {
                         (0, true, 0)
                     } else {
@@ -538,7 +550,7 @@ pub fn bereich_lesen(
     let mut naechste_seite = None;
     for s in roh_seiten {
         let laenge = s.text.chars().count();
-        if !teil.is_empty() && zeichen + laenge > max_zeichen {
+        if !teil.is_empty() && zeichen.saturating_add(laenge) > max_zeichen {
             wegen_zeichen_abgeschnitten = true;
             naechste_seite = Some(s.seite);
             break;

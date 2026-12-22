@@ -70,7 +70,7 @@ pub fn stellen(vault: &Vault, quelle: &str, nr: u32) -> Result<Option<Vec<Stelle
 
 /// The task's heading: its number and whether a word like „Aufgabe“ opens it.
 fn kopf(text: &str) -> Option<(u32, bool)> {
-    let t = text.trim();
+    let t = text.trim_start_matches('\u{FEFF}').trim();
     let klein = t.to_lowercase();
     let (rest, wort) = match WOERTER.iter().find_map(|w| klein.strip_prefix(w)) {
         Some(r) => (
@@ -90,15 +90,17 @@ fn kopf(text: &str) -> Option<(u32, bool)> {
     }
     // A bare number heads a task only with a title after it („1 More Fun“, „2. Optik“): a
     // formula line „2 x + 1“ or a page number does not.
-    let titel = danach.trim_start_matches(|c: char| c.is_whitespace() || ".):".contains(c));
-    let vorne = klein.chars().count() - titel.chars().count();
-    let erstes = t.chars().nth(vorne)?;
+    let titel = t
+        .get(ziffern..)?
+        .trim_start_matches(|c: char| c.is_whitespace() || ".):".contains(c));
+    let erstes = titel.chars().next()?;
     (erstes.is_uppercase() && titel.chars().filter(|c| c.is_alphabetic()).count() >= 3)
         .then_some((nr, false))
 }
 
 fn normiert(z: &str) -> String {
-    z.trim()
+    z.trim_start_matches('\u{FEFF}')
+        .trim()
         .to_lowercase()
         .chars()
         .filter(|c| !c.is_whitespace())
@@ -193,8 +195,18 @@ pub(crate) fn rahmen(seiten: &[Seite], nr: u32) -> Option<Vec<Stelle>> {
             };
             // Left from the leftmost text of the page, right as far in from the other edge:
             // the sheet's margins, so an equation number at the right stays in.
-            let links = (zs.iter().map(|z| z.x).fold(f64::MAX, f64::min) - RAND).max(0.0);
-            let rechts = (s.breite - links).max(links + 1.0);
+            let min_x = zs
+                .iter()
+                .map(|z| z.x)
+                .filter(|x| x.is_finite())
+                .fold(f64::INFINITY, f64::min);
+            let links_max = (s.breite - 1.0).max(0.0);
+            let links = if min_x.is_finite() {
+                (min_x - RAND).clamp(0.0, links_max)
+            } else {
+                0.0
+            };
+            let rechts = (s.breite - links).max(links + 1.0).min(s.breite);
             let oben_max = (s.hoehe - 1.0).max(0.0);
             let oben = if oben.is_finite() {
                 oben.clamp(0.0, oben_max)
@@ -207,9 +219,12 @@ pub(crate) fn rahmen(seiten: &[Seite], nr: u32) -> Option<Vec<Stelle>> {
             } else {
                 s.hoehe
             };
-            if unten <= oben {
+            if unten <= oben || rechts <= links {
                 continue;
             }
+            let Some(seite_nr) = u32::try_from(p).ok().and_then(|n| n.checked_add(1)) else {
+                continue;
+            };
             let bereich = Bereich {
                 x: runde(links / s.breite),
                 y: runde(oben / s.hoehe),
@@ -217,7 +232,7 @@ pub(crate) fn rahmen(seiten: &[Seite], nr: u32) -> Option<Vec<Stelle>> {
                 h: runde((unten - oben) / s.hoehe),
             };
             aus.push(Stelle {
-                seite: p as u32 + 1,
+                seite: seite_nr,
                 bereich,
                 seitenverhaeltnis: (rechts - links) / (unten - oben),
             });
@@ -236,7 +251,7 @@ fn runde(v: f64) -> f64 {
 fn zahl(o: &Object) -> Option<f64> {
     match o {
         Object::Integer(i) => Some(*i as f64),
-        Object::Real(r) => Some(f64::from(*r)),
+        Object::Real(r) => r.is_finite().then_some(f64::from(*r)),
         _ => None,
     }
 }
@@ -261,9 +276,9 @@ fn kasten(doc: &Document, id: ObjectId) -> [f64; 4] {
     let mut dict = doc.get_dictionary(id).ok();
     for _ in 0..8 {
         let Some(d) = dict else { break };
-        if let Ok(Object::Array(a)) = d.get(b"MediaBox") {
+        if let Ok(Object::Array(a)) = d.get_deref(b"MediaBox", doc) {
             let v: Vec<f64> = a.iter().filter_map(zahl).collect();
-            if v.len() == 4 {
+            if v.len() == 4 && (v[2] - v[0]).abs() > 0.0 && (v[3] - v[1]).abs() > 0.0 {
                 return [v[0], v[1], v[2], v[3]];
             }
         }
@@ -380,7 +395,8 @@ fn seite_lesen(doc: &Document, id: ObjectId) -> Seite {
 
 /// Pieces of text on about the same baseline make one line, left to right.
 pub(crate) fn zeilen_aus(mut stuecke: Vec<Zeile>) -> Vec<Zeile> {
-    stuecke.retain(|s| s.groesse > 0.0 && s.y.is_finite() && s.x.is_finite());
+    stuecke
+        .retain(|s| s.groesse.is_finite() && s.groesse > 0.0 && s.y.is_finite() && s.x.is_finite());
     stuecke.sort_by(|a, b| a.y.total_cmp(&b.y));
     let mut gruppen: Vec<Vec<Zeile>> = Vec::new();
     for s in stuecke {
@@ -395,7 +411,7 @@ pub(crate) fn zeilen_aus(mut stuecke: Vec<Zeile>) -> Vec<Zeile> {
             g.sort_by(|a, b| a.x.total_cmp(&b.x));
             let text = g
                 .iter()
-                .map(|s| s.text.trim())
+                .map(|s| s.text.trim_start_matches('\u{FEFF}').trim())
                 .filter(|t| !t.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");

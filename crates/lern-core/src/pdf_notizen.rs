@@ -54,7 +54,7 @@ fn lade(bytes: &[u8]) -> Result<Document> {
 }
 
 fn text_pruefen(text: &str) -> Result<&str> {
-    let text = text.trim();
+    let text = text.trim_start_matches('\u{FEFF}').trim();
     match text.chars().count() {
         1..=MAX_TEXT => Ok(text),
         _ => Err(abgelehnt(format!(
@@ -79,7 +79,12 @@ fn rahmen(doc: &Document, seite: ObjectId) -> Option<[f32; 4]> {
                         .collect::<Option<Vec<f32>>>()
                 });
             if let Some(&[a, b, c, d]) = zahlen.as_deref() {
-                return Some([a.min(c), b.min(d), a.max(c), b.max(d)]);
+                if [a, b, c, d].into_iter().all(f32::is_finite)
+                    && (a - c).abs() > 0.0
+                    && (b - d).abs() > 0.0
+                {
+                    return Some([a.min(c), b.min(d), a.max(c), b.max(d)]);
+                }
             }
         }
         knoten = knoten.get_deref(b"Parent", doc).ok()?.as_dict().ok()?;
@@ -101,15 +106,25 @@ fn aus(doc: &Document, seite: u32, id: ObjectId, a: &Dictionary) -> Option<Notiz
         .and_then(Object::as_array)
         .ok()?
         .iter()
-        .map(|o| o.as_float().ok())
+        .map(|o| doc.dereference(o).ok()?.1.as_float().ok())
         .collect::<Option<_>>()?;
     let &[x0, y0, x1, y1] = rect.as_slice() else {
         return None;
     };
+    if ![x0, y0, x1, y1].into_iter().all(f32::is_finite) {
+        return None;
+    }
     let [bx0, by0, bx1, by1] = rahmen(doc, id)?;
-    let anteil = |n: f32, von: f32| f64::from((n / von).clamp(0.0, 1.0));
+    let anteil = |n: f32, von: f32| {
+        let r = n / von;
+        if r.is_finite() {
+            f64::from(r.clamp(0.0, 1.0))
+        } else {
+            0.0
+        }
+    };
     Some(Notiz {
-        notiz: text(b"NM").filter(|n| !n.is_empty())?,
+        notiz: text(b"NM").filter(|n| !n.trim_start_matches('\u{FEFF}').is_empty())?,
         seite,
         // shortcut: a page with `/Rotate` gets its notes at the unrotated place; turn the point when such a PDF shows up.
         x: anteil(x0.min(x1) - bx0, bx1 - bx0),
@@ -799,5 +814,94 @@ mod tests {
         assert_eq!(liste(&real).unwrap()[0].text, "Geändert");
         let real = loesche(&real, &rn.notiz).unwrap();
         assert!(liste(&real).unwrap().is_empty());
+    }
+
+    #[test]
+    fn empty_corrupt_and_extreme_page_inputs_return_clean_errors() {
+        for kaputt_bytes in [
+            &b""[..],
+            &b"\xEF\xBB\xBF%PDF-1.4\r\nkaputt\r\n"[..],
+            &[0xff, 0x00, 0xfe, 0x01],
+        ] {
+            assert!(matches!(liste(kaputt_bytes), Err(Error::Rejected(_))));
+            assert!(matches!(
+                setze(kaputt_bytes, 1, None, "Hallo", Wer::Ich),
+                Err(Error::Rejected(_))
+            ));
+            assert!(matches!(
+                antworte(kaputt_bytes, "id", "Antwort"),
+                Err(Error::Rejected(_))
+            ));
+            assert!(matches!(
+                bearbeite(kaputt_bytes, "id", "Neu"),
+                Err(Error::Rejected(_))
+            ));
+            assert!(matches!(
+                loesche(kaputt_bytes, "id"),
+                Err(Error::Rejected(_))
+            ));
+        }
+
+        let pdf = zwei_seiten();
+        assert!(matches!(
+            setze(&pdf, 0, None, "x", Wer::Ich),
+            Err(Error::Rejected(_))
+        ));
+        assert!(matches!(
+            setze(&pdf, u32::MAX, None, "x", Wer::Ich),
+            Err(Error::Rejected(_))
+        ));
+        assert!(matches!(
+            setze(&pdf, 1, Some((f64::NAN, 0.5)), "x", Wer::Ich),
+            Err(Error::Rejected(_))
+        ));
+        assert!(matches!(
+            setze(&pdf, 1, None, "\u{FEFF}   \r\n", Wer::Ich),
+            Err(Error::Rejected(_))
+        ));
+        assert_eq!(uebernimm(b"", &pdf).unwrap(), None);
+        let (mit, _) = setze(&pdf, 1, None, "Bleibt", Wer::Ich).unwrap();
+        assert!(matches!(uebernimm(&mit, b""), Err(Error::Rejected(_))));
+    }
+
+    #[test]
+    fn bom_crlf_and_multibyte_utf8_roundtrip_and_zero_box_is_skipped() {
+        let pdf = zwei_seiten();
+        let text = "\u{FEFF}Übung: ∫∑π ≠ 0\r\nZeile 2 🔥🎯";
+        let (mit, n) = setze(&pdf, 1, Some((0.25, 0.5)), text, Wer::Ich).unwrap();
+        assert_eq!(n.text, "Übung: ∫∑π ≠ 0\r\nZeile 2 🔥🎯");
+        let gelesen = liste(&mit).unwrap();
+        assert_eq!(gelesen.len(), 1);
+        assert_eq!(gelesen[0].text, n.text);
+
+        // A page with a degenerate zero-area MediaBox must not produce NaN coordinates or panic.
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let annot = doc.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Text",
+            "Rect" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+            "NM" => text_string("n1"),
+            "Contents" => text_string("Text"),
+        });
+        let eins = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 0.into(), 0.into()],
+            "Annots" => vec![Object::from(annot)],
+        });
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![eins.into()], "Count" => 1 }.into(),
+        );
+        let katalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", katalog);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        assert!(liste(&bytes).unwrap().is_empty());
+        assert!(matches!(
+            setze(&bytes, 1, None, "Neu", Wer::Ich),
+            Err(Error::Rejected(_))
+        ));
     }
 }
