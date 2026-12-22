@@ -84,3 +84,18 @@ export function istDuplizierTaste(
   if (istTextfeld(e.target ?? null)) return false;
   return e.key.toLowerCase() === "d";
 }
+
+const PFEIL_RICHTUNG: Record<string, readonly [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+
+/** Direction in which an arrow key nudges selected strokes (Shift allowed), with the same guards as the tool shortcuts. */
+export function pfeilRichtung(e: Parameters<typeof stiftWerkzeugKuerzel>[0]): readonly [number, number] | null {
+  if (e.defaultPrevented || e.isComposing) return null;
+  if (e.ctrlKey || e.metaKey || e.altKey || istAltGr(e)) return null;
+  if (istTextfeld(e.target ?? null)) return null;
+  return PFEIL_RICHTUNG[e.key] ?? null;
+}

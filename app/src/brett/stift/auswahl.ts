@@ -1,5 +1,6 @@
 import { segmentToSegmentDistance } from "./glaettung";
 import type { SchreibStrich } from "./seiten";
+import { staerkeZuBreite, type StiftWerkzeugStand } from "./werkzeug";
 
 export const AUSWAHL_PADDING = 6;
 
@@ -158,4 +159,22 @@ export function dupliziereStriche(
   neueId: () => string,
 ): SchreibStrich[] {
   return verschiebeStriche(striche.filter((s) => ids.has(s.id)), ids, dx, dy).map((s) => ({ ...s, id: neueId() }));
+}
+
+/** Applies color and/or width to the selected strokes (markers get marker width); returns `striche` itself if nothing changes. */
+export function formatiereStriche(
+  striche: SchreibStrich[],
+  ids: ReadonlySet<string>,
+  { farbe, staerke }: Partial<Pick<StiftWerkzeugStand, "farbe" | "staerke">>,
+): SchreibStrich[] {
+  let geaendert = false;
+  const neu = striche.map((s) => {
+    if (!ids.has(s.id)) return s;
+    const neueFarbe = farbe ?? s.farbe;
+    const basisBreite = staerke ? staerkeZuBreite(staerke, s.art) : s.basisBreite;
+    if (neueFarbe === s.farbe && basisBreite === s.basisBreite) return s;
+    geaendert = true;
+    return { ...s, farbe: neueFarbe, basisBreite };
+  });
+  return geaendert ? neu : striche;
 }
