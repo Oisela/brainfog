@@ -20,6 +20,11 @@ const SCHRITT: &str = "vb_schritt";
 const ENDE: &str = "vb_ende";
 const WEG: &str = "vb_weg";
 
+/// A run without an end counts as going on for this long: the app stops one after 20 minutes.
+// shortcut: a tool of the tutor does not know the app's run, so one cut off by a crash still blocks
+// until then; hand `prozess` down if that ever bothers.
+const HOECHSTENS_LAUFEND_MINUTEN: i64 = 20;
+
 /// A run older than this is not brought back after a start: yesterday's plan is not today's.
 const HOECHSTENS_ALT_STUNDEN: i64 = 12;
 
@@ -178,6 +183,14 @@ pub enum Schritt {
 }
 
 impl Was {
+    fn name(self) -> &'static str {
+        match self {
+            Was::Lektion => "Lektion",
+            Was::Uebung => "Übung",
+            Was::Frage => "Frage",
+        }
+    }
+
     pub fn schritte(self) -> &'static [Schritt] {
         match self {
             Was::Lektion => &[Schritt::Lesen, Schritt::Planen, Schritt::Schreiben],
@@ -283,6 +296,17 @@ pub fn beginne(
 ) -> Result<()> {
     if id.parse::<Id>().is_err() {
         return Err(Error::Rejected(format!("`{id}` ist keine ID")));
+    }
+    // #2713: the same wish twice at once only costs twice. A finished one he may order anew here.
+    if was != Was::Frage
+        && laeufe(vault)?.iter().any(|l| {
+            l.was == was && l.wunsch == wunsch && l.prozess == prozess && !l.weg && l.ende.is_none()
+        })
+    {
+        return Err(Error::Rejected(format!(
+            "Diese {} wird schon vorbereitet. Du findest sie oben in der Kopfzeile.",
+            was.name()
+        )));
     }
     let e =
         json!({"art": START, "vorbereitung": id, "was": was, "wunsch": wunsch, "prozess": prozess});
@@ -607,6 +631,76 @@ pub fn offene(
         .collect())
 }
 
+/// The tutor's start from the chat (#2713): refused while a run of `was` whose wish `passt` goes on
+/// or waits for his Go. He himself may still order it anew in the window.
+pub fn schon_vorbereitet(
+    vault: &Vault,
+    was: Was,
+    passt: impl Fn(&Value) -> bool,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<()> {
+    let juenger = |l: &Lauf, d: Duration| l.t.is_some_and(|t| t >= jetzt - d);
+    for l in laeufe(vault)?.iter().rev() {
+        if l.weg || l.was != was || !passt(&l.wunsch) {
+            continue;
+        }
+        let stand = match l.ende {
+            Some(Ok(_)) if juenger(l, Duration::hours(HOECHSTENS_ALT_STUNDEN)) => {
+                "ist schon vorbereitet und wartet auf sein „Go“"
+            }
+            None if juenger(l, Duration::minutes(HOECHSTENS_LAUFEND_MINUTEN)) => {
+                "wird gerade schon vorbereitet"
+            }
+            _ => continue,
+        };
+        return Err(Error::Rejected(format!(
+            "Diese {} {stand} (oben in der Kopfzeile der App). Bereite nichts noch einmal vor, \
+             sag ihm das in einem Satz.",
+            was.name()
+        )));
+    }
+    Ok(())
+}
+
+/// What is being prepared or waits for Go, as lines for the tutor's context (#2713); empty without.
+pub fn kontext_zeilen(
+    vault: &Vault,
+    prozess: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<String> {
+    let mut t = String::new();
+    for v in offene(vault, prozess, jetzt)? {
+        let stand = match v.art {
+            _ if v.was == Was::Frage => continue,
+            Art::Laeuft => "wird gerade vorbereitet",
+            Art::Bereit => "fertig vorbereitet, wartet auf „Go“ in der Kopfzeile",
+            Art::Fehler | Art::Unterbrochen => continue,
+        };
+        let titel = v
+            .ergebnis
+            .as_ref()
+            .and_then(|e| e["plan"]["titel"].as_str())
+            .or_else(|| v.wunsch["was"].as_str())
+            .map(str::to_string)
+            .or_else(|| {
+                let (pfad, _) =
+                    super::plan::datei_von(vault, v.wunsch["blatt"].as_str()?).ok()??;
+                Some(pfad)
+            })
+            .map_or(String::new(), |t| format!(" „{t}“"));
+        let theorie = if v.wunsch["theorie_zuerst"] == true {
+            " mit Theorie"
+        } else {
+            ""
+        };
+        t.push_str(&format!(
+            "{}{titel}{theorie}: {stand}. Nicht noch einmal vorbereiten.\n",
+            v.was.name()
+        ));
+    }
+    Ok(t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -923,6 +1017,42 @@ mod tests {
             (st.art, st.fehler.as_deref()),
             (Art::Fehler, Some("kein Netz"))
         );
+    }
+
+    /// #2713: the same wish does not run twice at once, and the tutor's context says what is
+    /// prepared.
+    #[test]
+    fn the_same_wish_runs_once_and_the_context_names_what_is_prepared() {
+        let (_d, v) = vault();
+        let w = json!({"was": "Linsen", "quellen": ["a"]});
+        let id = neu(&v, Was::Lektion, w.clone(), "p1");
+        let zweite = |w: &Value, p: &str| {
+            let id = Id::new().to_string();
+            beginne(&v, &id, Was::Lektion, w.clone(), p, um(1)).map(|()| id)
+        };
+        let e = zweite(&w, "p1").unwrap_err().to_string();
+        assert!(e.contains("wird schon vorbereitet"), "{e}");
+        let z = kontext_zeilen(&v, "p1", um(1)).unwrap();
+        assert_eq!(
+            z,
+            "Lektion „Linsen“: wird gerade vorbereitet. Nicht noch einmal vorbereiten.\n"
+        );
+        ende(
+            &v,
+            &id,
+            Ok(json!({"plan": {"titel": "Dünne Linsen"}})),
+            um(2),
+        )
+        .unwrap();
+        let z = kontext_zeilen(&v, "p1", um(3)).unwrap();
+        assert!(z.contains("„Dünne Linsen“: fertig vorbereitet"), "{z}");
+        // He may order a finished one anew.
+        weg(&v, &zweite(&w, "p1").unwrap(), um(3)).unwrap();
+        weg(&v, &id, um(4)).unwrap();
+        assert_eq!(kontext_zeilen(&v, "p1", um(5)).unwrap(), "");
+        // A run of an app that ended blocks nothing.
+        zweite(&w, "p1").unwrap();
+        zweite(&w, "p2").unwrap();
     }
 
     #[test]

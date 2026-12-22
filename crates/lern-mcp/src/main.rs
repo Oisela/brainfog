@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use lern_core::bretter::arten::{ErklaerArt, Genauigkeit, KATALOG};
+use lern_core::bretter::fachgrenze::Fachgrenze;
 use lern_core::profil::Profil;
 use lern_mcp::tutor::Runde;
 use lern_mcp::{http_pruefe, http_serve, HttpEinstellungen, LernServer, Werkzeuge};
@@ -62,6 +63,12 @@ struct Cli {
     /// Kein `zeige_pdf` und kein automatisches Öffnen von PDFs bei der Suche (nur mit `--rolle`)
     #[arg(long, requires = "rolle")]
     kein_zeige_pdf: bool,
+    /// Cortex des aktiven Fachs: PDFs anderer Fächer werden nicht geöffnet (nur mit `--rolle`)
+    #[arg(long, requires = "rolle")]
+    cortex: Option<String>,
+    /// Weiteres Fach, dessen PDFs erlaubt sind, mehrfach möglich (nur mit `--cortex`)
+    #[arg(long, requires = "cortex")]
+    cortex_erlaubt: Vec<String>,
 }
 
 fn main() -> ExitCode {
@@ -90,6 +97,10 @@ fn main() -> ExitCode {
                 seit_ms: cli.seit,
                 ohne_buehne: cli.ohne_buehne,
                 kein_zeige_pdf: cli.kein_zeige_pdf,
+                grenze: Fachgrenze {
+                    aktiv: cli.cortex,
+                    erlaubt: cli.cortex_erlaubt,
+                },
                 ..Runde::default()
             },
         ),

@@ -739,6 +739,23 @@ pub fn im_chat(
         }
     };
     let dateien: Vec<&str> = quellen.iter().map(|q| q.datei.as_str()).collect();
+    // „anpassen“ asks for another lesson; only the same one again is refused (#2713).
+    if seite == "start" {
+        super::vorbereitung::schon_vorbereitet(
+            vault,
+            super::vorbereitung::Was::Lektion,
+            |w| {
+                let text = |k: &str| w.get(k).and_then(Value::as_str).unwrap_or_default();
+                text("was").trim().to_lowercase() == was.trim().to_lowercase()
+                    && w.get("quellen").and_then(Value::as_array).is_some_and(|l| {
+                        l.len() == dateien.len()
+                            && l.iter()
+                                .all(|x| x.as_str().is_some_and(|x| dateien.contains(&x)))
+                    })
+            },
+            jetzt,
+        )?;
+    }
     let mut e = json!({"art": "wb_lektion_start", "dateien": dateien, "was": was.trim(),
         "seite": seite});
     let erste = quellen.first().map(|q| q.datei.as_str());
@@ -3946,8 +3963,31 @@ pub fn stand_zeile(vault: &Vault, brett: &str) -> Result<Option<String>> {
     } else {
         format!(" {NICHT_WIEDERHOLEN}")
     };
+    // #2713: what preparing already built, so he does not build it a second time.
+    let vorbereitet = match &st.abschnitte {
+        Some(a) => crate::erklaer::stand(vault, a, st.schritte.len())?
+            .abschnitte
+            .iter()
+            .filter(|a| a.spielbar)
+            .map(|a| format!("„{}“", st.schritte[a.punkt].titel))
+            .collect(),
+        None => Vec::new(),
+    };
+    let vorbereitet = if vorbereitet.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Kacheln schon vorbereitet zu: {}. Nutze sie, bau oder bereite sie nicht noch einmal vor.",
+            vorbereitet.join(", ")
+        )
+    };
+    let was = if st.ablauf == "uebung" {
+        "Übung"
+    } else {
+        "Lektion"
+    };
     Ok(Some(format!(
-        "Laufende Lektion auf diesem Brett, {jetzt}. Schon erklärt: {}. Danach: {}.{regel}\n",
+        "Laufende {was} auf diesem Brett, {jetzt}. Schon erklärt: {}. Danach: {}.{regel}{vorbereitet}\n",
         liste(erledigt),
         liste(titel(TutorPlanStand::Kommend)),
     )))

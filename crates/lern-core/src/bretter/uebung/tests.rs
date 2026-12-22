@@ -5908,3 +5908,93 @@ fn im_chat_mit_schreibort_roundtrips_papier_and_keeps_app_backwards_compatible()
     assert!(papier.theorie_zuerst);
     assert_eq!(papier.schreibort, Some(Schreibort::Papier));
 }
+
+/// #2711: the statement on the sheet tile is the sheet's own text, not the tutor's outline; only a
+/// task the sheet's text does not show keeps the outline.
+#[test]
+fn the_statement_on_the_sheet_tile_is_the_original_text() {
+    let (_d, _dr, v, blatt) = vault();
+    let original = |text: &str| {
+        pdftext::ablegen(
+            &v,
+            "T3/Blatt 5.pdf",
+            &[SeitenText {
+                seite: 1,
+                text: text.into(),
+            }],
+        )
+        .unwrap();
+        let w = wunsch(&blatt, true, false);
+        let plan = plan_fuer(&v, &w, loesung::tests::ANTWORT).unwrap();
+        let b = beginne(&v, &w, &plan, um()).unwrap();
+        super::super::lesen(&v, b.kopf.id.as_str())
+            .unwrap()
+            .elemente
+            .into_iter()
+            .filter(|l| l.element["art"] == "loesungsblatt")
+            .map(|l| {
+                l.element
+                    .get("angabe")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+    };
+    let eins = "Aufgabe 1: Ein Mol eines idealen Gases\nwird isotherm von 1 l auf 2 l expandiert.\na) Man zeige die Relation.";
+    let a = original(&format!(
+        "{eins}\nAufgabe 2: Carnot\nMan skizziere den Prozess."
+    ));
+    assert_eq!(a, [eins, "Aufgabe 2: Carnot\nMan skizziere den Prozess."]);
+    // Longer than a tile takes: cut, and it says so.
+    let a = original(&format!("Aufgabe 1: {}", "Wort ".repeat(900)));
+    assert!(a[0].starts_with("Aufgabe 1: Wort Wort"), "{}", a[0]);
+    assert!(a[0].ends_with(blatt::GEKUERZT));
+    assert_eq!(a[0].chars().count(), crate::bretter::MAX_TEXT);
+}
+
+/// #2713: the tutor does not start an exercise again that is being prepared or waits for Go;
+/// another task, the missing theory or a run put away is a new one.
+#[test]
+fn the_chat_does_not_start_a_prepared_exercise_again() {
+    use super::super::vorbereitung::{self, Was};
+    let (_d, _dr, v, blatt) = vault();
+    let mut w = wunsch(&blatt, true, false);
+    w.aufgaben = vec![1];
+    let id = crate::Id::new().to_string();
+    let wert = serde_json::to_value(&w).unwrap();
+    vorbereitung::beginne(&v, &id, Was::Uebung, wert, "p", um()).unwrap();
+    let start = |text: &str, theorie: bool, min: i64| {
+        im_chat(
+            &v,
+            Some("T3"),
+            text,
+            theorie,
+            um() + chrono::Duration::minutes(min),
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    };
+    let e = start("Blatt 5", false, 1).unwrap_err();
+    assert!(e.contains("wird gerade schon vorbereitet"), "{e}");
+    // A run that never ended does not block for ever.
+    assert!(start("Blatt 5", false, 21).is_ok());
+    let ok = Ok(json!({"plan": {"titel": "Blatt 5"}}));
+    vorbereitung::ende(&v, &id, ok, um()).unwrap();
+    let e = start("Aufgabe 1 von Blatt 5", false, 30).unwrap_err();
+    assert!(e.contains("wartet auf sein „Go“"), "{e}");
+    // The number of the sheet is no task.
+    for text in [
+        "Aufgaben von Blatt 5",
+        "Aufgabenblatt 5",
+        "Übungsaufgaben Blatt 5",
+        "Die Aufgabe von Blatt 5",
+    ] {
+        assert!(start(text, false, 30).is_err(), "{text}");
+    }
+    assert!(start("Aufgabe 2 von Blatt 5", false, 30).is_ok());
+    assert!(start("Aufgaben von Blatt 5, Aufgabe 5.2", false, 30).is_ok());
+    assert!(start("Blatt 5", true, 30).is_ok());
+    vorbereitung::weg(&v, &id, um()).unwrap();
+    assert!(start("Blatt 5", false, 30).is_ok());
+}
