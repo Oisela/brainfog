@@ -649,6 +649,16 @@ fn kopf_ende(zeilen: &[Zeile]) -> Option<usize> {
         .map(|i| i + 1)
 }
 
+/// First body line index after the frontmatter, or `zeilen.len()` when the
+/// frontmatter starts with `---` but is never closed.
+fn body_start(zeilen: &[Zeile]) -> usize {
+    if zeilen.first().is_some_and(|z| z.text.trim_end() == "---") {
+        kopf_ende(zeilen).map_or(zeilen.len(), |i| i + 1)
+    } else {
+        0
+    }
+}
+
 fn kopf_bereich<'z, 'a>(zeilen: &'z [Zeile<'a>]) -> &'z [Zeile<'a>] {
     match kopf_ende(zeilen) {
         Some(ende) => &zeilen[1..ende],
@@ -1035,7 +1045,7 @@ impl Leser {
         if erste != Some("---") {
             self.fehler(1, "Frontmatter fehlt (`---` in der ersten Zeile)");
             let doc = Document {
-                body: text.to_string(),
+                body: text.strip_prefix('\u{feff}').unwrap_or(text).to_string(),
                 ..Document::default()
             };
             return (doc, 0);
@@ -1058,9 +1068,12 @@ impl Leser {
 
     fn pruefe_kopf(&mut self, doc: &Document, kopf: &[Zeile]) {
         let z = |k: &str| kopf_zeile(kopf, k);
-        match doc.get_str("typ") {
-            Some("lektion") => {}
-            Some(t) => self.fehler(z("typ"), format!("`typ` ist `{t}`, erwartet `lektion`")),
+        match doc.meta.get("typ") {
+            Some(v) if v.as_str() == Some("lektion") => {}
+            Some(v) => self.fehler(
+                z("typ"),
+                format!("`typ` ist `{}`, erwartet `lektion`", zeige(v)),
+            ),
             None => self.fehler(1, "`typ: lektion` fehlt"),
         }
         match doc.meta.get("schema") {
@@ -1081,8 +1094,16 @@ impl Leser {
                 Some(_) => {}
             }
         }
-        if doc.get_str("titel").is_none_or(|t| t.trim().is_empty()) {
-            self.fehler(z("titel"), "`titel` fehlt oder ist leer");
+        match doc.meta.get("titel") {
+            Some(v) => match v.as_str() {
+                Some(t) if !t.trim().is_empty() => {}
+                Some(_) => self.fehler(z("titel"), "`titel` fehlt oder ist leer"),
+                None => self.fehler(
+                    z("titel"),
+                    format!("`titel` muss Text sein, nicht `{}`", zeige(v)),
+                ),
+            },
+            None => self.fehler(1, "`titel` fehlt oder ist leer"),
         }
         if let Some(v) = doc.meta.get("thema") {
             if id_wert(v).is_none() {
@@ -1711,8 +1732,8 @@ impl Leser {
         };
         if let Some(v) = m.get("preset") {
             match v.as_str() {
-                Some(p) => s.preset = Some(p.to_string()),
-                None => self.fehler(f.zeile_von("preset"), "`preset` muss ein Name sein"),
+                Some(p) if !p.trim().is_empty() => s.preset = Some(p.to_string()),
+                _ => self.fehler(f.zeile_von("preset"), "`preset` muss ein Name sein"),
             }
         }
         if let Some(v) = m.get("parameter") {
@@ -1832,7 +1853,12 @@ impl Leser {
                 .and_then(Value::as_sequence)
                 .filter(|b| b.len() == 2)
                 .and_then(|b| Some((grenze(&b[0])?, grenze(&b[1])?)));
-            match (o.get("text").and_then(text_wert), bereich) {
+            match (
+                o.get("text")
+                    .and_then(text_wert)
+                    .filter(|t| !t.trim().is_empty()),
+                bereich,
+            ) {
                 (Some(text), Some((von, bis))) => {
                     if let (Some(a), Some(b)) = (von, bis) {
                         if a >= b {
@@ -2694,7 +2720,7 @@ fn verweise(v: &Vault, l: &Lektion, kopf: &[Zeile], b: &mut Vec<Befund>) {
 /// path) must exist under `anhang/` and be small enough to load.
 fn anhaenge(v: &Vault, text: &str, l: &Lektion, b: &mut Vec<Befund>) {
     let zeilen = zeilen(text);
-    let start = kopf_ende(&zeilen).map_or(0, |i| i + 1);
+    let start = body_start(&zeilen);
     let stuecke = Leser::default().fences(&zeilen[start..]);
     let mut ziele: Vec<(usize, &str)> = l
         .einleitung_bilder
