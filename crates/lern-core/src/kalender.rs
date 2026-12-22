@@ -157,7 +157,7 @@ fn zeit(wert: &str, versatz: FixedOffset) -> Option<Zeit> {
     };
     let t = NaiveDateTime::parse_from_str(kern, "%Y%m%dT%H%M%S").ok()?;
     Some(Zeit::Uhr(if utc {
-        t + Duration::seconds(i64::from(versatz.local_minus_utc()))
+        t.checked_add_signed(Duration::seconds(i64::from(versatz.local_minus_utc())))?
     } else {
         t
     }))
@@ -332,7 +332,7 @@ fn tag_passt(r: &Regel, erster: NaiveDate, c: NaiveDate) -> bool {
                 && match n {
                     None => true,
                     Some(n) if *n > 0 => (tag - 1) / 7 + 1 == *n,
-                    Some(n) => (laenge - tag) / 7 + 1 == -*n,
+                    Some(n) => n.checked_neg().is_some_and(|k| (laenge - tag) / 7 + 1 == k),
                 }
         });
     }
@@ -340,7 +340,7 @@ fn tag_passt(r: &Regel, erster: NaiveDate, c: NaiveDate) -> bool {
         return r
             .monatstage
             .iter()
-            .any(|n| *n == tag || (*n < 0 && laenge + 1 + *n == tag));
+            .any(|n| *n == tag || (*n < 0 && (laenge + 1).checked_add(*n) == Some(tag)));
     }
     c.day() == erster.day()
 }
@@ -376,7 +376,8 @@ fn im_muster(r: &Regel, erster: NaiveDate, c: NaiveDate) -> bool {
                 }
         }
         Frequenz::Monatlich => {
-            let monate = i64::from(c.year() - erster.year()) * 12 + i64::from(c.month())
+            let monate = (i64::from(c.year()) - i64::from(erster.year())) * 12
+                + i64::from(c.month())
                 - i64::from(erster.month());
             monate % r.intervall == 0
                 && (r.monate.is_empty() || r.monate.contains(&c.month()))
@@ -388,7 +389,7 @@ fn im_muster(r: &Regel, erster: NaiveDate, c: NaiveDate) -> bool {
             } else {
                 r.monate.contains(&c.month())
             };
-            i64::from(c.year() - erster.year()) % r.intervall == 0
+            (i64::from(c.year()) - i64::from(erster.year())) % r.intervall == 0
                 && monat
                 && tag_passt(r, erster, c)
         }
@@ -502,7 +503,9 @@ pub fn termine_am(ics: &str, jetzt: DateTime<FixedOffset>) -> Vec<KalenderTermin
             break;
         }
     }
-    out.sort_by(|a, b| (&a.von, &a.titel).cmp(&(&b.von, &b.titel)));
+    out.sort_by(|a, b| {
+        (&a.von, &a.titel, &a.bis, a.vorbei).cmp(&(&b.von, &b.titel, &b.bis, b.vorbei))
+    });
     out
 }
 
@@ -737,5 +740,73 @@ mod tests {
             "UID:c\nSUMMARY:Alt\nDTSTART:19800101T100000\nDURATION:P300D\nRRULE:FREQ=DAILY;COUNT=2",
         ]);
         assert!(termine_am(&alt, um(MONTAG)).is_empty());
+    }
+
+    #[test]
+    fn leap_years_valid_and_invalid_dates_and_recurrences() {
+        let utc = FixedOffset::east_opt(0).unwrap();
+        assert!(zeit("20240229", utc).is_some());
+        assert!(zeit("20250229", utc).is_none());
+        assert!(zeit("20000229", utc).is_some());
+        assert!(zeit("19000229", utc).is_none());
+
+        let text = ics(&[
+            "UID:schalt\nSUMMARY:Schalttag\nDTSTART;VALUE=DATE:20240229\nRRULE:FREQ=YEARLY",
+            "UID:ungueltig1\nSUMMARY:Kein2025\nDTSTART;VALUE=DATE:20250229",
+            "UID:ungueltig2\nSUMMARY:Kein1900\nDTSTART;VALUE=DATE:19000229",
+            "UID:ultimo\nSUMMARY:Monatsende\nDTSTART;VALUE=DATE:20240131\nRRULE:FREQ=MONTHLY;BYMONTHDAY=-1",
+        ]);
+        assert_eq!(
+            titel(&text, "2024-02-29T10:00:00+01:00"),
+            ["Monatsende", "Schalttag"]
+        );
+        assert_eq!(titel(&text, "2025-02-28T10:00:00+01:00"), ["Monatsende"]);
+        assert_eq!(
+            titel(&text, "2028-02-29T10:00:00+01:00"),
+            ["Monatsende", "Schalttag"]
+        );
+        assert!(titel(&text, "2025-03-01T10:00:00+01:00").is_empty());
+    }
+
+    #[test]
+    fn month_and_year_transitions_and_utc_shift() {
+        let text = ics(&[
+            "UID:silvester\nSUMMARY:Ueber Mitternacht\nDTSTART:20261231T230000\nDTEND:20270101T020000",
+            "UID:punkt\nSUMMARY:Bis Null\nDTSTART:20261231T220000\nDTEND:20270101T000000",
+            "UID:utc\nSUMMARY:Neujahr UTC\nDTSTART:20261231T233000Z\nDTEND:20270101T003000Z",
+            "UID:serie\nSUMMARY:Drei Tage\nDTSTART:20261230T090000\nRRULE:FREQ=DAILY;COUNT=3",
+        ]);
+        assert_eq!(
+            titel(&text, "2026-12-31T12:00:00+01:00"),
+            ["Drei Tage", "Bis Null", "Ueber Mitternacht"]
+        );
+        let neujahr = termine_am(&text, um("2027-01-01T01:00:00+01:00"));
+        assert_eq!(
+            neujahr.iter().map(|t| t.titel.as_str()).collect::<Vec<_>>(),
+            ["Neujahr UTC", "Drei Tage", "Ueber Mitternacht"]
+        );
+        assert_eq!(neujahr[0].von.as_deref(), Some("00:30"));
+        assert_eq!(neujahr[0].bis.as_deref(), Some("01:30"));
+        assert!(titel(&text, "2027-01-02T10:00:00+01:00").is_empty());
+    }
+
+    #[test]
+    fn extreme_rule_numbers_and_reversed_end_do_not_panic() {
+        let text = ics(&[
+            "UID:byday-min\nSUMMARY:MinDay\nDTSTART:20261005T090000\nRRULE:FREQ=MONTHLY;BYDAY=-2147483648MO",
+            "UID:byday-max\nSUMMARY:MaxDay\nDTSTART:20261005T091500\nRRULE:FREQ=MONTHLY;BYDAY=2147483647MO,0MO",
+            "UID:bymd\nSUMMARY:MinMd\nDTSTART:20261005T093000\nRRULE:FREQ=MONTHLY;BYMONTHDAY=-2147483648,2147483647,0",
+            "UID:imax\nSUMMARY:IntMax\nDTSTART:20261005T094500\nRRULE:FREQ=DAILY;INTERVAL=9223372036854775807",
+            "UID:imin\nSUMMARY:IntMin\nDTSTART:20261102T100000\nRRULE:FREQ=DAILY;INTERVAL=-9223372036854775808",
+            "UID:cmax\nSUMMARY:CntMax\nDTSTART:20261102T101500\nRRULE:FREQ=DAILY;COUNT=4294967295",
+            "UID:c0\nSUMMARY:CntZero\nDTSTART:20261102T103000\nRRULE:FREQ=DAILY;COUNT=0",
+            "UID:umax\nSUMMARY:DurMax\nDTSTART:20261102T104500\nDURATION:P18446744073709551615W",
+            "UID:dneg\nSUMMARY:DurNeg\nDTSTART:20261102T110000\nDURATION:-PT30M",
+            "UID:rev\nSUMMARY:Umgekehrt\nDTSTART:20261102T140000\nDTEND:20261102T120000",
+        ]);
+        assert_eq!(
+            titel(&text, MONTAG),
+            ["IntMin", "CntMax", "DurMax", "DurNeg", "Umgekehrt"]
+        );
     }
 }

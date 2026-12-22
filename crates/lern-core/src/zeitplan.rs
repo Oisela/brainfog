@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Weekday};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -69,15 +69,20 @@ pub struct HeuteLage {
 
 /// Learning days in `[von, bis)`.
 fn lerntage(von: NaiveDate, bis: NaiveDate) -> f64 {
-    let mut summe = 0.0;
-    let mut tag = von;
-    while tag < bis {
-        summe += match tag.weekday() {
-            Weekday::Sun => 0.0,
-            Weekday::Sat => 0.5,
+    let tage = (bis - von).num_days();
+    if tage <= 0 {
+        return 0.0;
+    }
+    let wochen = tage / 7;
+    let rest = (tage % 7) as u32;
+    let start_tag = von.weekday().num_days_from_monday();
+    let mut summe = wochen as f64 * 5.5;
+    for versatz in 0..rest {
+        summe += match (start_tag + versatz) % 7 {
+            6 => 0.0,
+            5 => 0.5,
             _ => 1.0,
         };
-        tag += Duration::days(1);
     }
     summe
 }
@@ -101,7 +106,8 @@ pub fn planlage(
         return Some(Planlage::Startet);
     }
     // Started in the last week: the buffer would be gone before the first day.
-    let ende = Some(datum - Duration::days(PUFFER_TAGE))
+    let ende = datum
+        .checked_sub_signed(Duration::days(PUFFER_TAGE))
         .filter(|e| *e > start)
         .unwrap_or(datum);
     let spanne = lerntage(start, ende).max(KUERZESTER_PLAN);
@@ -567,5 +573,102 @@ mod tests {
             naechstes_ziel(&v, tag("2026-11-02")).unwrap().unwrap().fach,
             e4.to_string()
         );
+    }
+
+    #[test]
+    fn lerntage_across_leap_years_month_year_boundaries_and_extreme_dates() {
+        // 2024 is a leap year: Wed 28.02, Thu 29.02, Fri 01.03 = 3.0
+        assert_eq!(lerntage(tag("2024-02-28"), tag("2024-03-02")), 3.0);
+        // 2025 is not: Fri 28.02 (1.0) + Sat 01.03 (0.5) = 1.5
+        assert_eq!(lerntage(tag("2025-02-28"), tag("2025-03-02")), 1.5);
+        // Century rule: 2000 has Feb 29 (Mon + Tue = 2.0), 1900 does not (Wed = 1.0)
+        assert_eq!(lerntage(tag("2000-02-28"), tag("2000-03-01")), 2.0);
+        assert_eq!(lerntage(tag("1900-02-28"), tag("1900-03-01")), 1.0);
+        // Year transition: Wed 30.12, Thu 31.12, Fri 01.01, Sat 02.01 = 3.5
+        assert_eq!(lerntage(tag("2026-12-30"), tag("2027-01-03")), 3.5);
+        assert_eq!(lerntage(tag("2026-12-31"), tag("2026-12-31")), 0.0);
+
+        let riesig = lerntage(NaiveDate::MIN, NaiveDate::MAX);
+        assert!(riesig.is_finite() && riesig > 0.0);
+        assert_eq!(lerntage(NaiveDate::MAX, NaiveDate::MIN), 0.0);
+    }
+
+    #[test]
+    fn planlage_handles_zero_days_left_past_dates_and_extreme_bounds() {
+        let (start, datum) = (tag("2024-02-01"), tag("2024-02-29"));
+        // 0 days remaining (datum == heute)
+        assert_eq!(planlage(start, datum, datum, 0, 10), Some(Planlage::Hinten));
+        assert_eq!(
+            planlage(start, datum, datum, 10, 10),
+            Some(Planlage::Fertig)
+        );
+        // Past exam date (heute > datum)
+        assert_eq!(
+            planlage(start, datum, tag("2024-03-10"), 0, 10),
+            Some(Planlage::Hinten)
+        );
+        assert_eq!(
+            planlage(start, datum, tag("2024-03-10"), 10, 10),
+            Some(Planlage::Fertig)
+        );
+        // Near NaiveDate::MIN: subtracting PUFFER_TAGE must not underflow/panic
+        let min_plus_1 = NaiveDate::MIN + Duration::days(1);
+        assert_eq!(
+            planlage(NaiveDate::MIN, min_plus_1, NaiveDate::MIN, 0, 5),
+            Some(Planlage::ImPlan)
+        );
+        // Extreme span and extreme counts
+        assert_eq!(
+            planlage(
+                NaiveDate::MIN,
+                NaiveDate::MAX,
+                NaiveDate::MAX,
+                0,
+                usize::MAX
+            ),
+            Some(Planlage::Hinten)
+        );
+        assert_eq!(
+            planlage(
+                NaiveDate::MIN,
+                NaiveDate::MAX,
+                NaiveDate::MIN,
+                usize::MAX,
+                usize::MAX
+            ),
+            Some(Planlage::Fertig)
+        );
+        assert_eq!(
+            planlage(start, datum, datum, usize::MAX - 1, usize::MAX),
+            Some(Planlage::ImPlan)
+        );
+    }
+
+    #[test]
+    fn goals_across_leap_days_year_boundaries_and_zero_limit() {
+        let (_d, v) = vault();
+        assert!(alle_ziele(&v, tag("2024-02-29"), Some(0))
+            .unwrap()
+            .is_empty());
+
+        fach(&v, "F1", "datum: 2024-02-29\nstart: 2024-02-01\n");
+        fach(&v, "F2", "datum: 2025-02-29\n");
+        fach(&v, "F3", "datum: 2027-01-02\n");
+        let z = naechstes_ziel(&v, tag("2024-02-29")).unwrap().unwrap();
+        assert_eq!(
+            (z.fach.as_str(), z.tage_bis, z.anteil),
+            ("F1", 0, Some(1.0))
+        );
+
+        // Invalid leap date F2 is ignored; year boundary to F3 is exact.
+        let jahreswechsel = alle_ziele(&v, tag("2026-12-31"), None).unwrap();
+        assert_eq!(jahreswechsel.len(), 1);
+        assert_eq!(
+            (jahreswechsel[0].fach.as_str(), jahreswechsel[0].tage_bis),
+            ("F3", 2)
+        );
+        assert!(alle_ziele(&v, tag("2026-12-31"), Some(0))
+            .unwrap()
+            .is_empty());
     }
 }
