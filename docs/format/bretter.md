@@ -17,6 +17,7 @@ Ein Brett ist eine Fläche, auf die der Tutor und der Nutzer Elemente legen: Tex
   - Pflicht: `id` (gleich dem Anfang des Ordnernamens), `typ: brett`, `schema: 1`, `titel` (eine Zeile, 1–200 Zeichen).
   - Optional: `fach` (ID), `thema` (ID), `lektion` (ID: das Brett dieser Lektion). Ohne alle drei ist es ein **freies Brett**.
   - Optional: `cortex` (0.6, K1): der Name des Cortex-Ordners; dann ist das Brett ein **Whiteboard** dieses Cortex ([Whiteboard](whiteboard.md#whiteboards-je-cortex)).
+  - Optional: `begleit` (0.9, WBB3): die Datei, zu der das Brett gehört, als feste Kennung oder, ohne eine, als Pfad des PDFs; dann ist es ihr **Begleit-Board** ([Whiteboard](whiteboard.md#begleit-board-09-wbb3)). Bretter ohne das Feld gelten weiter wie bisher.
   - Den Titel ändert die App zeilenweise wie bei Fach und Thema. Der Text unter dem Frontmatter bleibt leer.
 - **`<geraet>-<JJJJ-MM>.jsonl`:** die Ereignisse, eine Datei je Gerät und Monat, nur angehängt über `lern_core::log::append` (Grundregel 6). Tutor und App auf demselben Gerät schreiben in dieselbe Datei; `append` schreibt jede Zeile in einem Aufruf, so mischen sich zwei Zeilen nicht.
 

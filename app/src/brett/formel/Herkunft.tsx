@@ -109,7 +109,7 @@ export function Herkunft({ kachel, zeile, herkunft, marke }: { kachel: string; z
         aria-haspopup="menu"
         aria-expanded={offen}
         onClick={() => {
-          if (!offen && quelle && (quelle.datei || quelle.pdf)) void zeigeBlockQuelle(quelle);
+          if (!offen && quelle && (quelle.datei || quelle.pdf)) void zeigeBlockQuelle(quelle, true);
           setOffen(!offen);
         }}
       />

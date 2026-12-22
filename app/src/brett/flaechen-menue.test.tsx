@@ -6,7 +6,7 @@ import { BEISPIEL } from "./beispiel";
 import { DATEIEN_GEAENDERT } from "../explorer/api";
 import { leereDateienCache } from "./flaeche";
 import { BrettFlaeche } from "./BrettFlaeche";
-import { menuePlatz } from "./FlaechenMenue";
+import { freierStreifen, menuePlatz } from "./FlaechenMenue";
 import { werkzeug } from "./werkzeug";
 import type { BrettLiegend } from "../../../typen/BrettLiegend";
 import type { BrettStand } from "../../../typen/BrettStand";
@@ -84,7 +84,7 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(menue.querySelectorAll("[role=separator]")).toHaveLength(3);
     const zeilen = [...menue.querySelectorAll("[role^='menuitem']")];
     expect(zeilen.map((z) => z.textContent)).toEqual([
-      "Text einfügen", "Formel einfügen", "Karte hinzufügen", "Notiz / MD-Datei hinzufügen", "PDF / Bild hinzufügen", "Webseite / Link", "Gruppe erstellen",
+      "Text einfügen", "Formel einfügen", "Karte hinzufügen", "Datei einfügen", "Bild / Whiteboard hinzufügen", "Webseite / Link", "Gruppe erstellen",
       "Lektion erstellen", "Übung erstellen",
       "Rückgängig", "Einfügen", "Am Raster ausrichten", "An Objekten ausrichten", "Überlappen erlauben", "Nur Leseansicht",
     ]);
@@ -197,57 +197,66 @@ describe("Rechtsklick auf die Fläche und Gruppen", () => {
     expect(box.querySelector(".brett-hinweis.fehler[role=alert]")?.textContent).toContain("gesperrt");
   });
 
-  it("lays a note from the Cortex found by typing via brett_dateien and caches until DATEIEN_GEAENDERT (#2415)", async () => {
+  it("lays a note or a PDF from the same folder tree as in the sidebar and caches until DATEIEN_GEAENDERT (#2415, WBB3)", async () => {
     const datei = (kennung: string, pfad: string, cortex: string | null = "T3") => ({ kennung, pfad, art: null, cortex, herkunft: null, da: true });
     befehl.mockImplementation(async (b) =>
-      b === "brett_dateien" ? [["V", datei("N2", "T3/Optik.md")], ["V", datei("N1", "T3/Wellen.md")]]
-      : null);
-    await rechts(raum());
-    await klick(zeile("Notiz / MD-Datei hinzufügen"));
-    const feld = box.querySelector<HTMLInputElement>('.flaechen-menue input[aria-label="Notiz / MD-Datei"]')!;
-    const treffer = () => [...box.querySelectorAll("[role=option]")].map((t) => t.textContent);
-    await vi.waitFor(() => expect(treffer()).toEqual(["Optik.md", "Wellen.md"]));
-    expect(befehl).toHaveBeenCalledWith("brett_dateien", { vault: null, cortex: "T3", art: "notiz" });
+      b === "brett_dateien"
+        ? [["V", datei("N2", "T3/Optik.md")], ["V", datei("P1", "T3/Blatt.pdf")], ["V", datei("B1", "T3/Foto.png")], ["V", datei("N3", "QM/Spin.md", "QM")]]
+        : null);
+    const treffer = () => [...box.querySelectorAll<HTMLButtonElement>(".flaechen-menue .wb-pdf-datei")];
+    const oeffne = async () => {
+      await rechts(raum());
+      await klick(zeile("Datei einfügen"));
+    };
+    await oeffne();
+    await vi.waitFor(() => expect(treffer().map((t) => t.textContent)).toEqual(["T3/Blatt.pdf", "T3/Optik.md"]));
     expect(befehl).not.toHaveBeenCalledWith("dateien_baum", expect.anything());
+    await klick([...box.querySelectorAll(".flaechen-menue .wb-pdf-umfang button")][1]);
+    expect(treffer()).toHaveLength(3);
+    const feld = box.querySelector<HTMLInputElement>(".flaechen-menue input[type=search]")!;
     await act(async () => {
       const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-      setze.call(feld, "well");
+      setze.call(feld, "opt");
       feld.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(treffer()).toEqual(["Wellen.md"]);
-    await klick(box.querySelector("[role=option]")!);
-    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "notiz", ziel: "N1", b: 40, h: 28 }) });
+    expect(treffer().map((t) => t.textContent)).toEqual(["T3/Optik.md"]);
+    await klick(treffer()[0]);
+    expect(aendern).toHaveBeenCalledExactlyOnceWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "notiz", ziel: "N2", b: 40, h: 28 }) });
 
-    // Reopening the search hits the in-memory cache (no second brett_dateien call).
-    const aufrufeVorher = befehl.mock.calls.filter(([b]) => b === "brett_dateien").length;
-    await rechts(raum());
-    await klick(zeile("Notiz / MD-Datei hinzufügen"));
-    await vi.waitFor(() => expect(treffer()).toEqual(["Optik.md", "Wellen.md"]));
-    expect(befehl.mock.calls.filter(([b]) => b === "brett_dateien").length).toBe(aufrufeVorher);
+    // Reopening the picker hits the in-memory cache (no second brett_dateien call).
+    const gelesen = () => befehl.mock.calls.filter(([b]) => b === "brett_dateien").length;
+    const vorher = gelesen();
+    await oeffne();
+    await vi.waitFor(() => expect(treffer()).toHaveLength(2));
+    expect(gelesen()).toBe(vorher);
+    await klick(treffer()[0]);
+    expect(aendern).toHaveBeenLastCalledWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "pdf", ziel: "P1" }) });
 
     // Dispatching DATEIEN_GEAENDERT invalidates the cache.
     window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
-    await rechts(raum());
-    await klick(zeile("Notiz / MD-Datei hinzufügen"));
-    await vi.waitFor(() => expect(befehl.mock.calls.filter(([b]) => b === "brett_dateien").length).toBe(aufrufeVorher + 1));
+    await oeffne();
+    await vi.waitFor(() => expect(gelesen()).toBe(vorher + 1));
   });
 
-  it("offers PDFs and other whiteboards as media, never this one", async () => {
+  it("stays in the part of the board the PDF leaves free in a narrow window (WBB3)", () => {
+    const r = (left: number, right: number) => ({ left, right, width: right - left });
+    expect(freierStreifen(r(0, 520), r(260, 520))).toEqual({ von: 0, bis: 260 });
+    expect(freierStreifen(r(0, 520), r(0, 260))).toEqual({ von: 260, bis: 520 });
+    // Beside the board, closed, or over nearly all of it.
+    for (const leiste of [r(520, 900), undefined, r(0, 0), r(100, 520)]) expect(freierStreifen(r(0, 520), leiste)).toEqual({ von: 0, bis: 520 });
+  });
+
+  it("offers pictures and other whiteboards as media, never this one", async () => {
     befehl.mockImplementation(async (b) =>
-      b === "brett_dateien" ? [["V", { kennung: "P1", pfad: "T3/blatt3.pdf", art: null, cortex: "T3", herkunft: null, da: true }]]
+      b === "brett_dateien" ? [["V", { kennung: "B1", pfad: "T3/feld.png", art: null, cortex: "T3", herkunft: null, da: true }]]
       : b === "whiteboards_liste" ? [{ id: "W2", titel: "Optik Übersicht", cortex: "T3", zuletzt: "" }, { id: STAND.id, titel: "Dieses", cortex: "T3", zuletzt: "" }]
       : null);
     await rechts(raum());
-    await klick(zeile("PDF / Bild hinzufügen"));
+    await klick(zeile("Bild / Whiteboard hinzufügen"));
     const treffer = () => [...box.querySelectorAll<HTMLElement>("[role=option]")];
-    await vi.waitFor(() => expect(treffer().map((t) => t.textContent)).toEqual(["blatt3.pdf", "Optik Übersicht"]));
+    await vi.waitFor(() => expect(treffer().map((t) => t.textContent)).toEqual(["feld.png", "Optik Übersicht"]));
     await klick(treffer()[1]);
     expect(aendern).toHaveBeenLastCalledWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "brett", ziel: "W2" }) });
-    await rechts(raum());
-    await klick(zeile("PDF / Bild hinzufügen"));
-    await vi.waitFor(() => expect(treffer()).toHaveLength(2));
-    await klick(treffer()[0]);
-    expect(aendern).toHaveBeenLastCalledWith({ art: "brett_lege", wer: "ich", element: expect.objectContaining({ art: "pdf", ziel: "P1" }) });
   });
 
   it("pastes the clipboard's text at the pointer", async () => {

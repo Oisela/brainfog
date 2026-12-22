@@ -2935,6 +2935,7 @@ fn stelle(
             pdf: q.pdf.clone(),
             seite: Some(x.seite),
             abschnitt: q.abschnitt.clone(),
+            bereich: q.bereich.filter(|_| q.seite == Some(x.seite)),
         },
         zeile,
     )))

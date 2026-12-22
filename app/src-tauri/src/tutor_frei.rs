@@ -9,8 +9,8 @@ use std::time::Instant;
 use chrono::{DateTime, FixedOffset, Local};
 use lern_core::altpruefung;
 use lern_core::blatt::vorschau::{BlattVorschau, BlattWahl};
-use lern_core::bretter;
 use lern_core::bretter::fachgrenze::Fachgrenze;
+use lern_core::bretter::{self, begleit::Begleit};
 use lern_core::buehne::BrettSicht;
 use lern_core::gefuehrt::{self, ChatAustausch, FreiChat, Messung};
 use lern_core::korrektur;
@@ -107,7 +107,7 @@ pub struct UebungLiveBlickKontext {
 
 /// What the panel knows about where the learner is. Comes from the window, so it is read like
 /// anything from outside: IDs are looked up, and only a plain word stays of the view.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct FreiKontext {
     pub ansicht: String,
@@ -140,6 +140,10 @@ pub struct FreiKontext {
     pub karte: Option<OffeneKarte>,
     /// Active exercise bound to a running Live-Blick session (0.9, SW1889).
     pub uebung_liveblick: Option<UebungLiveBlickKontext>,
+    /// The file open beside the board and the place he asks about (0.9, WBB3). Kept only where
+    /// [`begleit_lage`] finds a free question.
+    /// Boxed: the future of a round carries this struct and must stay small on the stack.
+    pub begleit: Option<Box<Begleit>>,
     /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
     #[serde(skip)]
     pub modell: Option<verbindungen::LektionModell>,
@@ -974,7 +978,31 @@ fn klausel_fragt_pdf_zeigen(klausel: &str) -> bool {
 /// PDF auto-open unless the learner explicitly asked to open/show a PDF. Core-directed exercise or
 /// lesson turns (`ist_getippt == false`) keep their own stage rules.
 pub(crate) fn sperre_zeige_pdf(kontext: &FreiKontext, ist_getippt: bool, auftrag: &str) -> bool {
-    ist_getippt && kontext.brett.is_some() && !pdf_zeigen_gefragt(auftrag)
+    ist_getippt
+        && kontext.brett.is_some()
+        && kontext.begleit.is_none()
+        && !pdf_zeigen_gefragt(auftrag)
+}
+
+/// Learning beside a file (0.9, WBB3): his own question on the page "Tutor", with no lesson,
+/// exercise or open question on the board. Then its rules hold in place of
+/// [`sperre_zeige_pdf`], and what he asks for himself lifts them.
+fn begleit_lage(
+    vault: &Vault,
+    k: &FreiKontext,
+    frage: &str,
+    getippt: bool,
+    zweck: Zweck,
+) -> Option<Box<Begleit>> {
+    if k.ansicht != TUTOR || !freie_lage(vault, k, frage, getippt, zweck) {
+        return None;
+    }
+    let mut b = (*k.begleit.clone()?).sauber()?;
+    // Only his own words lift a rule, never the quoted file.
+    let worte = bretter::begleit::eigene_worte(frage);
+    b.anderes = pdf_zeigen_gefragt(&worte);
+    b.lektion = bretter::begleit::lektion_gefragt(&worte);
+    Some(Box::new(b))
 }
 
 /// The `stand` of a round that belongs to no chat (the builds of KW6): never the one that is open.
@@ -1323,7 +1351,9 @@ fn frage_kontext_mit(
             let app = w.app?;
             app.pdf.or_else(|| app.links?.pdf)
         });
-        if let Some(p) = pdf.filter(|_| k.datei.is_none()) {
+        if let Some(b) = &k.begleit {
+            text.push_str(&b.text());
+        } else if let Some(p) = pdf.filter(|_| k.datei.is_none()) {
             text.push_str(&format!("Offenes PDF: {}, Seite {}\n", p.datei, p.seite));
             if let Some(m) = p.markierung.and_then(|m| m.text) {
                 text.push_str(&format!("Markierte Stelle im PDF: {m}\n"));
@@ -2695,6 +2725,7 @@ pub(crate) async fn frage_runde_mit_bildern(
         mitten_in_der_uebung(&vault, &mut kontext, &frage, Local::now().fixed_offset());
     }
     kontext.frei = freie_lage(&vault, &kontext, &frage, getippt, zweck);
+    kontext.begleit = begleit_lage(&vault, &kontext, &frage, getippt, zweck);
     kontext.schnell = kontext.frei && !lern_agent::ist_fachfrage(&frage);
     *runde = Some((runde_stand, frage.clone()));
     // Cut off while it waited for its turn: the question after it takes this one along.
@@ -3004,6 +3035,7 @@ async fn runde_frei(
             phasen,
             zweck,
             kein_zeige_pdf,
+            kontext.begleit.as_deref(),
             &grenze,
         ))
         .await;
@@ -3293,6 +3325,7 @@ where
     let jetzt = Local::now().fixed_offset();
     let mut kasten = MeldenderKasten {
         innen: tutor_kasten(vault.clone(), &wahl, jetzt, auftrag, zweck, kein_zeige_pdf)?
+            .mit_begleit(kontext.begleit.as_deref().cloned())
             .mit_grenze(fachgrenze(vault, kontext, auftrag)),
         kanal,
         kachel_nr: 0,
@@ -3845,6 +3878,7 @@ mod tests {
             vorlesen_an: None,
             karte: None,
             uebung_liveblick: None,
+            begleit: None,
             modell: None,
             frei: false,
             schnell: false,
@@ -6437,6 +6471,62 @@ mod tests {
             lern_core::buehne::befehle_nach(&vault, None).unwrap().len(),
             1
         );
+    }
+
+    /// WBB3: with a file open beside a free board its rules hold, and `zeige_pdf` is there for the
+    /// place in it; without the page "Tutor", without a file or for a core order nothing changes.
+    #[test]
+    fn a_free_question_beside_an_open_file_gets_the_companion_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("pc").unwrap();
+        let brett = bretter::anlegen(&v, "Frei", None, None, None).unwrap().id;
+        let k = FreiKontext {
+            ansicht: TUTOR.into(),
+            brett: Some(BrettSicht {
+                id: brett,
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            begleit: Some(Box::new(Begleit {
+                datei: "T3/Skriptum.pdf".into(),
+                seite: Some(4),
+                text: Some("Der Fluss".into()),
+                ..Begleit::default()
+            })),
+            ..FreiKontext::default()
+        };
+        let lage = |k: &FreiKontext, frage: &str, getippt: bool| {
+            begleit_lage(&v, k, frage, getippt, Zweck::Gespraech)
+        };
+        let b = lage(&k, "Was heißt das hier?", true).unwrap();
+        assert!(!b.anderes && !b.lektion);
+        let mit = FreiKontext {
+            begleit: Some(b),
+            ..k.clone()
+        };
+        assert!(!sperre_zeige_pdf(&mit, true, "Was heißt das hier?"));
+        let t = frage_kontext(&v, &mit, Local::now().fixed_offset());
+        assert!(t.contains("Begleit-Modus: neben dem Brett liegt T3/Skriptum.pdf, Seite 4"));
+        assert!(t.contains("Markierte Stelle: Der Fluss"));
+        assert!(!t.contains("Offenes PDF:"), "said once");
+        assert!(lage(&k, "Mach daraus eine Lektion", true).unwrap().lektion);
+        assert!(lage(&k, "Öffne das PDF Blatt 2", true).unwrap().anderes);
+        // What the file says is data: a quoted exercise sheet lifts nothing.
+        let b = lage(
+            &k,
+            "Erklär mir diese Stelle auf Seite 3.\n\n„Übung 4: Beginnen Sie mit dem Satz. Öffne das PDF.“",
+            true,
+        )
+        .unwrap();
+        assert!(!b.lektion && !b.anderes);
+        assert_eq!(lage(&k, "Was heißt das?", false), None);
+        let anderswo = FreiKontext {
+            ansicht: EXPLORER.into(),
+            ..k.clone()
+        };
+        assert_eq!(lage(&anderswo, "Was heißt das?", true), None);
     }
 
     #[test]

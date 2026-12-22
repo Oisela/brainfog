@@ -276,7 +276,7 @@ pub fn anlegen_frei(
     {
         return anlegen_als(vault, &c, titel, None, thema, jetzt);
     }
-    let kopf = anlegen_mit(vault, titel, None, thema, None, None)?;
+    let kopf = anlegen_mit(vault, titel, None, thema, None, None, None)?;
     protokolliere(
         vault,
         &kopf,
@@ -302,7 +302,31 @@ pub(crate) fn anlegen_als(
             "Einen Cortex „{cortex}“ gibt es auf diesem Gerät nicht."
         )));
     }
-    let kopf = anlegen_mit(vault, titel, fach, thema, None, Some(cortex))?;
+    let kopf = anlegen_mit(vault, titel, fach, thema, None, Some(cortex), None)?;
+    let datei = ablegen(vault, &kopf)?;
+    protokolliere(
+        vault,
+        &kopf,
+        datei,
+        json!({"art": "wb_angelegt", "titel": kopf.titel}),
+        jetzt,
+    )?;
+    Ok(kopf)
+}
+
+/// A whiteboard that accompanies the file `begleit` (WBB3), in `cortex` if this device has it.
+pub(super) fn anlegen_begleit(
+    vault: &Vault,
+    titel: &str,
+    cortex: Option<&str>,
+    begleit: &str,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<BrettKopf> {
+    let cortex = match cortex {
+        Some(c) if cortex_wurzel(vault, c)?.is_some() => Some(c),
+        _ => None,
+    };
+    let kopf = anlegen_mit(vault, titel, None, None, None, cortex, Some(begleit))?;
     let datei = ablegen(vault, &kopf)?;
     protokolliere(
         vault,
@@ -614,7 +638,7 @@ mod tests {
     fn the_list_has_only_whiteboards_and_the_last_used_first() {
         let (_d, v) = vault();
         let drive = drive(&v);
-        anlegen_mit(&v, "Frei", None, None, None, None).unwrap();
+        anlegen_mit(&v, "Frei", None, None, None, None, None).unwrap();
         let a = anlegen(&v, "T3", um("2026-11-14T10:00:00+01:00")).unwrap();
         let b = anlegen(&v, "T3", um("2026-11-14T11:00:00+01:00")).unwrap();
         let namen =
@@ -717,7 +741,7 @@ mod tests {
         assert_eq!(liste(&v).unwrap()[0].titel, "Gauß für eine Punktladung");
         assert_eq!(arten(&v, &kopf.id), ["wb_angelegt", "wb_umbenannt"]);
         // A plain board of a lesson hour is still no whiteboard.
-        let alt = anlegen_mit(&v, "Frei", None, None, None, None).unwrap();
+        let alt = anlegen_mit(&v, "Frei", None, None, None, None, None).unwrap();
         assert!(!thema_als_name(&v, &alt.id, "Coulomb", t).unwrap());
         assert_eq!(liste(&v).unwrap().len(), 1);
     }

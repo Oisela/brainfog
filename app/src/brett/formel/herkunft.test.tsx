@@ -59,7 +59,7 @@ describe("Herkunft als kleiner Punkt (0.8.9, R4)", () => {
   it("jumps to the place in the script on a click and opens the small menu with the mark", async () => {
     await zeige({ id: "Z1", art: "zeile", x: 0, y: 0, rechnung: "R", formel: "$a$", herkunft: SKRIPT, marke: "formelblatt" } as BrettLiegend);
     await act(async () => punkt().click());
-    expect(zeigeBlockQuelle).toHaveBeenCalledWith(SKRIPT);
+    expect(zeigeBlockQuelle).toHaveBeenCalledWith(SKRIPT, true);
     expect(punkt().getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelector('[role="menu"]')?.textContent).toContain("Skriptum S. 41, Formel 3.4");
     expect(marken().map((b) => b.textContent)).toEqual(["auswendig", "Formelblatt", "hergeleitet"]);

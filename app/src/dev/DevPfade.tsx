@@ -1035,37 +1035,6 @@ export function DevPfade() {
   const aktiverPfad = STANDARD_PFADE.find((p) => p.id === aktiverPfadId) ?? null;
   const aktuelleStufe = aktiverPfad?.stufen[stufenIndex] ?? null;
 
-  // Listen to real in-app PDF-Board triggers from Dateien, Cortex, Woche, Tutor & PdfLeiste.
-  // Mock-exam triggers (`brainfog:probepruefung-starten`) are handled centrally by `ProbeStartDialog` in `Shell.tsx`.
-  useEffect(() => {
-    const onPdfBoard = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ pfad?: string; name?: string; kennung?: string; cortex?: string }>).detail ?? {};
-      void (async () => {
-        lektionFenster.leere();
-        kachelPopup.schliesse();
-        geheZuOrt("Tutor");
-        const titel = `PDF-Board · ${detail.name ?? "Dokument"}`;
-        // Reuse existing companion board for this PDF without wiping existing tiles!
-        const { tauriBrettApi } = await import("../brett/api");
-        const koepfe = await tauriBrettApi.liste().catch(() => []);
-        const vorhanden = koepfe.find((k) => k.titel === titel);
-        const id = vorhanden ? vorhanden.id : (await leeresBrett(titel)).id;
-        if (vorhanden) tutorBrett.setze({ art: "brett", brett: id, titel });
-        pdfLernenBrettId = id;
-        if (pdfLeiste.zustand().rand !== "links") pdfLeiste.wechsle();
-        if (detail.pfad) {
-          pdfLeiste.zeige(detail.pfad, 1, "ich", undefined, { kennung: detail.kennung, cortex: detail.cortex });
-        } else {
-          pdfLeiste.oeffne();
-        }
-      })();
-    };
-    window.addEventListener("brainfog:pdf-board-oeffnen", onPdfBoard);
-    return () => {
-      window.removeEventListener("brainfog:pdf-board-oeffnen", onPdfBoard);
-    };
-  }, []);
-
   useEffect(() => {
     setAktivVariante(aktuelleStufe?.varianten?.find((v) => v.aktiv)?.label ?? null);
   }, [aktuelleStufe?.id]);

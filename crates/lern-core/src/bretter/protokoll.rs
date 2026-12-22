@@ -1514,7 +1514,7 @@ pub(super) fn als_frage(e: &Event) -> Map<String, Value> {
 /// Datei-Vault of this device, the one place files have such an ID. A path survives no move.
 // shortcut: walks the PDF folders once per PDF event (`pdf::finde`), as `zeige_pdf` does; cache
 // the answer per quelle if turning pages ever gets slow on a big Drive folder.
-fn pdf_datei(vault: &Vault, quelle: &str) -> Option<(Id, Option<String>)> {
+pub(super) fn pdf_datei(vault: &Vault, quelle: &str) -> Option<(Id, Option<String>)> {
     let pfad = crate::pdf::finde(vault, quelle).ok()??;
     dateien::vaults(vault).ok()?.into_iter().find_map(|dv| {
         let rel = pfad.strip_prefix(dv.pfad.as_deref()?).ok()?;

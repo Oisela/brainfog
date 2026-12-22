@@ -5349,6 +5349,148 @@ fn boards_do_not_crowd_out_visible_hits_in_tutor_search() {
     );
 }
 
+/// WBB3: beside an open file the answer is small, the file stays, and nothing starts unasked; the
+/// limit counts over the calls of one answer, as the role of the subscription makes them.
+#[test]
+fn beside_an_open_file_the_answer_stays_small_and_the_file_open() {
+    use lern_core::bretter::{self, begleit::Begleit};
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let ordner = tempfile::tempdir().unwrap();
+    for name in ["skript.pdf", "anderes.pdf"] {
+        std::fs::write(ordner.path().join(name), "x").unwrap();
+    }
+    lern_core::pdf::ordner_hinzufuegen(w.vault(), ordner.path()).unwrap();
+    lern_core::pdftext::ablegen(
+        w.vault(),
+        "anderes.pdf",
+        &[lern_core::quelltext::SeitenText {
+            seite: 1,
+            text: "Zonenplatte bündelt Licht".into(),
+        }],
+    )
+    .unwrap();
+    let brett = bretter::begleit::begleit_brett_fuer_datei(w.vault(), "skript.pdf", jetzt())
+        .unwrap()
+        .id;
+    let bereich = json!({"x": 0.1, "y": 0.2, "b": 0.5, "h": 0.1});
+    let begleit = Begleit {
+        datei: "skript.pdf".into(),
+        seite: Some(4),
+        bereich: serde_json::from_value(bereich.clone()).unwrap(),
+        ..Begleit::default()
+    };
+    let mut k = kasten(&w, FREI).mit_begleit(Some(begleit));
+
+    let e = rufe(&mut k, "suche", json!({"text": "Zonenplatte"}));
+    assert!(!e.fehler, "{}", e.text);
+    assert!(parse(&e.text).get("fundstelle").is_none(), "{}", e.text);
+    assert!(
+        rufe(
+            &mut k,
+            "zeige_pdf",
+            json!({"quelle": "anderes.pdf", "seite": 1})
+        )
+        .fehler
+    );
+    assert!(buehne::befehle_nach(w.vault(), None).unwrap().is_empty());
+    let e = rufe(
+        &mut k,
+        "zeige_pdf",
+        json!({"quelle": "skript.pdf", "seite": 4, "markiere": {"bereich": bereich}}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let e = rufe(&mut k, "lektion_starten", json!({"was": "alles"}));
+    assert!(e.fehler, "{}", e.text);
+
+    let formel = json!({"art": "formel", "formel": "$a$", "marke": "auswendig",
+        "herkunft": {"pdf": "skript.pdf", "seite": 4}});
+    let lege = |n: usize| json!({"brett": brett, "elemente": vec![formel.clone(); n]});
+    assert!(rufe(&mut k, "brett_lege", lege(4)).fehler);
+    let e = rufe(&mut k, "brett_lege", lege(1));
+    assert!(!e.fehler, "{}", e.text);
+    let st = bretter::lesen(w.vault(), &brett).unwrap();
+    assert_eq!(
+        st.elemente[0].element["herkunft"]["bereich"], bereich,
+        "the dot leads back to the exact place"
+    );
+    // The next call of the same answer, in a kasten of its own.
+    let mut k = kasten(&w, FREI).mit_runde(k.runde().clone());
+    let e = rufe(&mut k, "brett_lege", lege(3));
+    assert!(e.fehler && e.text.contains("höchstens 3"), "{}", e.text);
+}
+
+/// WBB3: a tile built or fetched counts like one laid, whichever tools one answer mixes.
+#[test]
+fn beside_an_open_file_built_and_fetched_tiles_count_too() {
+    use lern_core::bretter::{self, begleit::Begleit};
+    let (_d, w) = beispiel();
+    w.vault().set_device("pc").unwrap();
+    let ordner = tempfile::tempdir().unwrap();
+    std::fs::write(ordner.path().join("skript.pdf"), "x").unwrap();
+    lern_core::pdf::ordner_hinzufuegen(w.vault(), ordner.path()).unwrap();
+    let brett = bretter::begleit::begleit_brett_fuer_datei(w.vault(), "skript.pdf", jetzt())
+        .unwrap()
+        .id;
+    let alt = bretter::anlegen(w.vault(), "Alt", None, None, None)
+        .unwrap()
+        .id;
+    let begleit = Begleit {
+        datei: "skript.pdf".into(),
+        ..Begleit::default()
+    };
+    // Two old tiles on another board: a small one and one as wide as a lesson's.
+    let mut frei = kasten(&w, FREI);
+    let e = rufe(
+        &mut frei,
+        "brett_lege",
+        json!({"brett": alt, "elemente": [{"art": "text", "text": "klein", "b": 40},
+            {"art": "text", "text": "breit", "b": 90}]}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let ids: Vec<String> = bretter::lesen(w.vault(), &alt)
+        .unwrap()
+        .elemente
+        .iter()
+        .map(|l| l.element["id"].as_str().unwrap().to_string())
+        .collect();
+
+    let mut k = kasten(&w, FREI).mit_begleit(Some(begleit));
+    let baue = |b: u32| {
+        json!({"brett": brett, "titel": "Skizze", "b": b, "h": 40,
+            "html": "<p>Der Fluss durch die Fläche</p>"})
+    };
+    let hole =
+        |i: usize| json!({"brett": brett, "von_brett": alt, "kachel": ids[i], "runde": true});
+    let e = rufe(&mut k, "kachel_bauen", baue(120));
+    assert!(e.fehler && e.text.contains("kompakte"), "{}", e.text);
+    let e = rufe(&mut k, "kachel_hole", hole(1));
+    assert!(e.fehler && e.text.contains("kompakte"), "{}", e.text);
+    let e = rufe(&mut k, "kachel_bauen", baue(50));
+    assert!(!e.fehler, "{}", e.text);
+    let e = rufe(
+        &mut k,
+        "brett_lege",
+        json!({"brett": brett, "elemente": [{"art": "text", "text": "eins"}]}),
+    );
+    assert!(!e.fehler, "{}", e.text);
+    let e = rufe(&mut k, "kachel_hole", hole(0));
+    assert!(!e.fehler, "{}", e.text);
+    assert_eq!(k.runde().kacheln, 3);
+    for (name, e) in [
+        ("kachel_bauen", baue(50)),
+        ("kachel_hole", hole(0)),
+        (
+            "brett_lege",
+            json!({"brett": brett, "elemente": [{"art": "text", "text": "vier"}]}),
+        ),
+    ] {
+        let e = rufe(&mut k, name, e);
+        assert!(e.fehler && e.text.contains("höchstens 3"), "{}", e.text);
+    }
+    assert_eq!(bretter::lesen(w.vault(), &brett).unwrap().elemente.len(), 3);
+}
+
 /// #2712: a question in one subject opened the PDF of another one. Its hit comes last and marked,
 /// is not opened by itself, and `zeige_pdf` refuses it until his words name the subject.
 #[test]

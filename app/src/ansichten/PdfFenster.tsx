@@ -55,6 +55,24 @@ export interface PdfAusschnitt {
   format: number;
 }
 
+/** A place he asks the tutor about (WBB3); without a text layer as a picture of the cut-out. */
+export type PdfFrageStelle = PdfAusschnitt & { bild?: { medientyp: string; daten: string } };
+
+/** Width of the picture of a cut-out: small print in a scan stays readable, a page stays under 2 MB. */
+const BILD_BREITE = 1200;
+
+/** Whether the picture is one colour all over: an empty place, or a drawing that was cut off. */
+function istLeer(leinwand: HTMLCanvasElement): boolean {
+  const { width, height } = leinwand;
+  const daten = width && height ? leinwand.getContext("2d")?.getImageData(0, 0, width, height).data : undefined;
+  if (!daten) return true;
+  // Every 25th pixel is enough to meet a line of print.
+  for (let i = 0; i < daten.length; i += 100) {
+    if (Math.abs(daten[i] - daten[0]) + Math.abs(daten[i + 1] - daten[1]) + Math.abs(daten[i + 2] - daten[2]) > 60) return false;
+  }
+  return true;
+}
+
 /** A mark found on its page: the boxes of the text and the frame. */
 interface Marke {
   nr: number;
@@ -226,6 +244,7 @@ export function PdfFenster({
   cortex,
   brett,
   onAusschnitt,
+  onStelle,
   behalten,
   onSynctexKlick,
   kopf,
@@ -266,6 +285,8 @@ export function PdfFenster({
    * pixels; `null` when he clicked the frame or took the keyboard.
    */
   onAusschnitt?: (stelle: PdfAusschnitt, punkt: { x: number; y: number } | null) => void;
+  /** Offers "Frag zu dieser Stelle" and "Daraus richtige Lektion machen" at marked text and at a frame (WBB3). */
+  onStelle?: (was: "frage" | "lektion", stelle: PdfFrageStelle, zusatz?: string) => void;
   /**
    * Offers "Ausschnitt" to keep a frame instead of dragging it out (FX3, the cut-out of an exam
    * task): a click on the frame, which reads `name`, hands over its page and place.
@@ -583,11 +604,42 @@ export function PdfFenster({
   const [notizen, neueNotiz, aktualisiereNotiz, loescheNotiz] = useNotizen(mitNotizen ? datei : null, `${sprung?.nr}:${neuladen}`, notizenLesen);
 
   const mitBrett = Boolean(onAusschnitt);
+  const onStelleRef = useRef(onStelle);
+  onStelleRef.current = onStelle;
+  const mitStelle = Boolean(onStelle);
+  const letzteAuswahl = useRef<PdfAusschnitt | null>(null);
+  useEffect(() => {
+    if (!mitStelle) return;
+    const merke = () => {
+      letzteAuswahl.current = auswahlImBlatt(flaeche.current, document.getSelection(), formRef.current) ?? letzteAuswahl.current;
+    };
+    document.addEventListener("selectionchange", merke);
+    return () => document.removeEventListener("selectionchange", merke);
+  }, [mitStelle]);
+  const frageZurAuswahl = (was: "frage" | "lektion", zusatz?: string) => {
+    // Typing the question into the strip took the selection away; the last one is what he means.
+    const stelle = auswahlImBlatt(flaeche.current, document.getSelection(), formRef.current) ?? letzteAuswahl.current;
+    if (!stelle) return;
+    letzteAuswahl.current = null;
+    document.getSelection()?.removeAllRanges();
+    onStelleRef.current?.(was, stelle, zusatz);
+  };
+  const frageZurAuswahlRef = useRef(frageZurAuswahl);
+  frageZurAuswahlRef.current = frageZurAuswahl;
   // Register highlight (color) and note actions for the floating text-selection toolbar.
   useEffect(() => {
     const el = fensterRef.current;
-    if (!el || !kannSchreiben) return;
+    if (!el || (!kannSchreiben && !mitStelle)) return;
+    const tutor = mitStelle
+      ? {
+          name: "Frag zu dieser Stelle",
+          frage: (zusatz?: string) => frageZurAuswahlRef.current("frage", zusatz),
+          lektion: () => frageZurAuswahlRef.current("lektion"),
+        }
+      : undefined;
+    if (!kannSchreiben) return registriereAuswahlAktionen(el, { tutor });
     return registriereAuswahlAktionen(el, {
+      tutor,
       farben: PDF_MARKER_FARBEN,
       markiere: (farbe) => {
         if (!farbe) return;
@@ -619,7 +671,7 @@ export function PdfFenster({
       // Without a drag the text lands in the middle of the board.
       whiteboard: mitBrett ? () => gibTextAbRef.current(null) : undefined,
     });
-  }, [dokument, kannSchreiben, mitNotizen, mitBrett]);
+  }, [dokument, kannSchreiben, mitNotizen, mitBrett, mitStelle]);
 
   // "Ausschnitt" (A8): the frame he draws on the page, in shares of it, and the frame in his hand.
   const [schneiden, setSchneiden] = useState(false);
@@ -649,15 +701,39 @@ export function PdfFenster({
     const [ax, ay] = a.punkt;
     setAuswahl({ seite: a.seite, bereich: { x: Math.min(ax, x), y: Math.min(ay, y), b: Math.abs(x - ax), h: Math.abs(y - ay) } });
   }
+  async function ausschnittVon({ seite: auf, bereich }: { seite: number; bereich: Bereich }): Promise<PdfAusschnitt> {
+    const { x, y, b, h } = bereich;
+    // A scan or a failed read has no text; the place still goes over.
+    const stuecke = (await dokument?.stuecke(auf).catch(() => [])) ?? [];
+    const drin = stuecke.filter((s) => s.x + s.b / 2 >= x && s.x + s.b / 2 <= x + b && s.y + s.h / 2 >= y && s.y + s.h / 2 <= y + h);
+    return { seite: auf, bereich, text: drin.map((s) => s.str).join(" "), format: form(auf) };
+  }
   async function gibAb(punkt: { x: number; y: number } | null) {
     if (abgegeben.current || !gewaehlt || !dokument || !onAusschnitt) return;
     abgegeben.current = true;
-    const { seite: auf, bereich } = gewaehlt;
-    const { x, y, b, h } = bereich;
-    // A scan or a failed read has no text; the place still goes over.
-    const stuecke = await dokument.stuecke(auf).catch(() => []);
-    const drin = stuecke.filter((s) => s.x + s.b / 2 >= x && s.x + s.b / 2 <= x + b && s.y + s.h / 2 >= y && s.y + s.h / 2 <= y + h);
-    onAusschnitt({ seite: auf, bereich, text: drin.map((s) => s.str).join(" "), format: form(auf) }, punkt);
+    onAusschnitt(await ausschnittVon(gewaehlt), punkt);
+    setAuswahl(null);
+    setSchneiden(false);
+  }
+  /** Asks about the frame. Without a text layer the tutor gets it as a picture (a scan, a drawing). */
+  async function frageZumRahmen(was: "frage" | "lektion") {
+    if (abgegeben.current || !gewaehlt || !dokument || !onStelle) return;
+    abgegeben.current = true;
+    const stelle: PdfFrageStelle = await ausschnittVon(gewaehlt);
+    if (!stelle.text.trim() && was === "frage") {
+      const leinwand = document.createElement("canvas");
+      try {
+        // `breite` is that of the whole page: the cut-out itself gets `BILD_BREITE`.
+        await dokument.zeichne(stelle.seite, leinwand, Math.min(BILD_BREITE / stelle.bereich.b, BILD_BREITE * 3), stelle.bereich, 1);
+        if (istLeer(leinwand)) throw new Error("leer");
+        stelle.bild = { medientyp: "image/jpeg", daten: leinwand.toDataURL("image/jpeg", 0.8) };
+      } catch {
+        abgegeben.current = false;
+        fehlerMelden.current("Die Stelle hat keinen Text und ließ sich nicht als Bild lesen. Zieh einen größeren Rahmen auf.");
+        return;
+      }
+    }
+    onStelle(was, stelle);
     setAuswahl(null);
     setSchneiden(false);
   }
@@ -1103,7 +1179,7 @@ export function PdfFenster({
             <Schalter name="Stift" symbol="stift" an={werkzeug === "stift"} onClick={() => waehleWerkzeug("stift")} />
           </>
         )}
-        {(onAusschnitt || behalten) && (
+        {(onAusschnitt || onStelle || behalten) && (
           <Schalter
             name={behalten ? "Ausschnitt: die Aufgabe einrahmen, dann auf den Rahmen klicken" : "Ausschnitt: eine Stelle einrahmen und aufs Whiteboard ziehen"}
             symbol="ausschnitt"
@@ -1252,7 +1328,21 @@ export function PdfFenster({
                       {behalten.name}
                     </button>
                   )}
-                  {gewaehlt?.seite === n && !behalten && (
+                  {gewaehlt?.seite === n && !behalten && onStelle && (
+                    <div
+                      className="pdf-stelle-aktionen"
+                      // Under the frame, above it where the page ends.
+                      style={gewaehlt.bereich.y + gewaehlt.bereich.h > 0.88 ? { bottom: `${(1 - gewaehlt.bereich.y) * 100}%` } : { top: `${(gewaehlt.bereich.y + gewaehlt.bereich.h) * 100}%` }}
+                    >
+                      <button type="button" onClick={() => void frageZumRahmen("frage")}>
+                        <SymbolBild name="tutor" groesse={16} /> Frag zu dieser Stelle
+                      </button>
+                      <button type="button" aria-label="Daraus richtige Lektion machen" title="Daraus richtige Lektion machen" onClick={() => void frageZumRahmen("lektion")}>
+                        <SymbolBild name="buch" groesse={16} />
+                      </button>
+                    </div>
+                  )}
+                  {gewaehlt?.seite === n && !behalten && onAusschnitt && (
                     <button
                       type="button"
                       className="pdf-auswahl"

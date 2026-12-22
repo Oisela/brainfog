@@ -491,6 +491,24 @@
   border-radius: var(--r-xs);
   cursor: pointer;
 }
+.feedback-auswahl-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 30px;
+  padding: 0 var(--s2);
+  background: transparent;
+  border: none;
+  border-radius: var(--r-xs);
+  color: var(--ink);
+  font-size: var(--t-s);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.feedback-auswahl-text:hover,
+.feedback-auswahl-text:focus-visible {
+  background: var(--faint);
+}
 .feedback-auswahl-symbol:hover,
 .feedback-auswahl-symbol:focus-visible,
 .feedback-auswahl-symbol[aria-expanded="true"] {

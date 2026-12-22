@@ -597,6 +597,10 @@ pub struct BrettKopf {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub cortex: Option<String>,
+    /// The file this board accompanies (0.9, WBB3): its fixed ID, or the path of a PDF without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub begleit: Option<String>,
     /// The folder, relative to the vault with `/`.
     pub ordner: String,
 }
@@ -2111,6 +2115,7 @@ fn kopf_aus(vault: &Vault, ordner: &Path, doc: &Document) -> BrettKopf {
         thema: text("thema"),
         lektion: text("lektion"),
         cortex: text("cortex"),
+        begleit: text("begleit"),
         ordner: crate::notiz::relativ(vault, ordner),
     }
 }
@@ -2290,10 +2295,11 @@ pub fn anlegen(
     thema: Option<&str>,
     lektion: Option<&str>,
 ) -> Result<BrettKopf> {
-    anlegen_mit(vault, titel, fach, thema, lektion, None)
+    anlegen_mit(vault, titel, fach, thema, lektion, None, None)
 }
 
-/// [`anlegen`], for a whiteboard with its `cortex` (checked by the caller).
+/// [`anlegen`], for a whiteboard with its `cortex` and the file it accompanies (`begleit`), both
+/// checked by the caller.
 fn anlegen_mit(
     vault: &Vault,
     titel: &str,
@@ -2301,6 +2307,7 @@ fn anlegen_mit(
     thema: Option<&str>,
     lektion: Option<&str>,
     cortex: Option<&str>,
+    begleit: Option<&str>,
 ) -> Result<BrettKopf> {
     let titel = titel.trim();
     if titel.is_empty() || titel.chars().count() > MAX_TITEL || titel.chars().any(char::is_control)
@@ -2322,6 +2329,9 @@ fn anlegen_mit(
     }
     if let Some(c) = cortex {
         doc.set("cortex", c);
+    }
+    if let Some(b) = begleit {
+        doc.set("begleit", b);
     }
     let bau = vault.path(ORDNER).join(format!(".neu-{id}"));
     let ziel = vault.path(ORDNER).join(format!("{id}-{}", slug(titel)));
@@ -3181,6 +3191,7 @@ pub fn tonstelle_fuer_punkt(
 pub mod abschluss;
 pub mod arten;
 pub mod bau;
+pub mod begleit;
 pub mod block;
 pub mod chat_formel;
 pub mod fachgrenze;

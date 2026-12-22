@@ -245,6 +245,12 @@ export function vaultDateien(vault: string): Promise<Datei[]> {
   return ladeBrettDateien(vault, null, null).then((liste) => liste.map((e) => e.datei));
 }
 
+/** Every PDF and Markdown note on this device, for "Datei einfügen" (WBB3); from the same cache. */
+export async function lesbareDateien(): Promise<{ vault: string; datei: Datei }[]> {
+  const liste = await ladeBrettDateien(null, null, null);
+  return liste.filter((e) => /\.(pdf|md)$/i.test(e.datei.pfad)).sort((a, b) => a.datei.pfad.localeCompare(b.datei.pfad));
+}
+
 /**
  * The files of the Cortex `cortex` on this device for "… aus Cortex hinzufügen" (points 30, 31):
  * notes (`.md`), or media (PDFs and pictures). Uses `brett_dateien` + cache without scanning disk (#2415).

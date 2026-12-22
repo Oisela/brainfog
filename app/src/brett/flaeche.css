@@ -43,6 +43,17 @@
   margin: var(--s1) 0;
   background: var(--rule);
 }
+.flaechen-datei {
+  width: 20rem;
+  max-width: 100%;
+  /* Fixed: the menu takes its place before the files are read. */
+  height: min(22rem, 60vh);
+  padding: var(--s1);
+  overflow-y: auto;
+}
+.flaechen-datei p {
+  margin: 0;
+}
 .flaechen-suche {
   display: flex;
   flex-direction: column;

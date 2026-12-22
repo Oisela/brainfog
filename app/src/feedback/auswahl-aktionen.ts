@@ -28,6 +28,8 @@ export interface AuswahlAktionen {
   kommentieren?: () => void;
   /** Puts the selected text onto the open whiteboard; only offered while one is open. */
   whiteboard?: () => void;
+  /** Beside the whiteboard (WBB3): ask about exactly this place, or make a lesson of it. */
+  tutor?: { name: string; frage: (zusatz?: string) => void; lektion: () => void };
 }
 
 const eintraege = new WeakMap<Element, AuswahlAktionen>();

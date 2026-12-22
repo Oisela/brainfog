@@ -83,6 +83,32 @@ describe("FeedbackSymbol text selection popup", () => {
     }
   });
 
+  it("offers the labelled question and the lesson beside the whiteboard, and the typed one goes the same way (WBB3)", async () => {
+    const gesendet = vi.fn();
+    hoereTutorAnfragen(gesendet);
+    const tutor = { name: "Frag zu dieser Stelle", frage: vi.fn(), lektion: vi.fn() };
+    const bereich = document.createElement("div");
+    box.appendChild(bereich);
+    const ab = registriereAuswahlAktionen(bereich, { tutor });
+    try {
+      await act(async () => root.render(<FeedbackSymbol />));
+      await act(async () => void waehleText("Fluss", bereich));
+      await act(async () => box.querySelector<HTMLButtonElement>(".feedback-auswahl-text")!.click());
+      expect(tutor.frage).toHaveBeenCalledExactlyOnceWith();
+      expect(box.querySelector(".feedback-auswahl")).toBeNull();
+      await act(async () => void waehleText("Feld", bereich));
+      await act(async () => box.querySelector<HTMLButtonElement>('[aria-label="Daraus richtige Lektion machen"]')!.click());
+      expect(tutor.lektion).toHaveBeenCalledOnce();
+      expect(gesendet).not.toHaveBeenCalled();
+      // Elsewhere the strip stays as it was.
+      await act(async () => void waehleText("Anderswo"));
+      expect(box.querySelector(".feedback-auswahl")).not.toBeNull();
+      expect(box.querySelector(".feedback-auswahl-text")).toBeNull();
+    } finally {
+      ab();
+    }
+  });
+
   it("copies selected text and closes the menu", async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });

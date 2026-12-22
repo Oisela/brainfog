@@ -8,6 +8,7 @@ import type { DateiVault } from "../../../typen/DateiVault";
 import type { Vorschlag } from "../../../typen/Vorschlag";
 import { PdfFenster } from "../ansichten/PdfFenster";
 import { lektionFenster } from "../brett/lektion";
+import { istNotiz, oeffneBegleitBoard } from "../tutor/begleit";
 import { SymbolBild } from "../design/SymbolBild";
 import { useNavigation } from "../layout/navigation";
 import { useZiehBreite } from "../layout/ziehbreite";
@@ -152,6 +153,13 @@ function mischeBaeume(
 export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  /** "Mit Tutor durchgehen" (WBB3): the file beside its one companion board. */
+  const begleite = (vault: string, d: Datei) => {
+    setAnzeigeFehler(null);
+    void oeffneBegleitBoard({ pfad: d.pfad, kennung: d.kennung, cortex: d.cortex, notiz: istNotiz(d.pfad) ? { vault, datei: d } : undefined }, () => geheZu("tutor")).catch((e) =>
+      setAnzeigeFehler(String(e)),
+    );
+  };
   const gecacht = baumCache.get(api);
   const [vaults, setVaults] = useState<DateiVault[] | null>(() => gecacht?.vaults ?? null);
   const vaultsRef = useRef(vaults);
@@ -1341,6 +1349,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           <SymbolBild name="ordner" /> {t(istWindows ? "Im Explorer anzeigen" : "Im Ordner anzeigen", "Show in folder")}
         </button>
         <hr />
+        {["pdf", "md"].includes(endung(d.pfad)) && (
+          <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => begleite(vault, d))}>
+            <SymbolBild name="tutor" /> {t("Mit Tutor durchgehen", "Go through with the tutor")}
+          </button>
+        )}
         <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex }); })}>
           <SymbolBild name="buch" /> {t("Lektion erstellen", "Create lesson")}
         </button>
@@ -1507,20 +1520,13 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         {!kurz && t("Übung", "Exercise")}
       </button>
     );
-    const pdfBoard = import.meta.env.DEV && kurz && (
+    const pdfBoard = kurz && (
       <button
         type="button"
         className="mit-symbol"
         aria-label={t("PDF-Board öffnen", "Open PDF board")}
         title={t("Festes Begleit-Board für dieses PDF öffnen", "Open dedicated companion board for this PDF")}
-        onClick={() => {
-          geheZu("tutor");
-          window.dispatchEvent(
-            new CustomEvent("brainfog:pdf-board-oeffnen", {
-              detail: { pfad: datei.pfad, name: nameVon(datei.pfad), kennung: datei.kennung, cortex: cortex ?? undefined },
-            }),
-          );
-        }}
+        onClick={() => begleite(vault, datei)}
       >
         <SymbolBild name="uebersicht" />
       </button>
@@ -1537,7 +1543,10 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         {pdfBoard}
       </>
     ) : (
-      <span className="gedaempft klein">{t(`Für Lektion oder Übung ${warum}.`, `For lesson or exercise: ${warum}.`)}</span>
+      <>
+        <span className="gedaempft klein">{t(`Für Lektion oder Übung ${warum}.`, `For lesson or exercise: ${warum}.`)}</span>
+        {pdfBoard}
+      </>
     );
     if (art === "pdf") {
       return (

@@ -2298,6 +2298,72 @@ pub(crate) fn einordnen_sortiert(
     einordnen_mit(v, vault, datei, art, cortex.as_deref(), None, von)
 }
 
+/// „Datei neu zuordnen“ (WBB3): what named the lost file `von` (its fixed ID or a PDF path) means
+/// `datei` from now on. Only appended; the formulas and boards naming `von` stay as they are.
+pub fn neu_zuordnen(v: &Vault, von: &str, datei: Id) -> Result<()> {
+    let von = von.trim();
+    if von.is_empty() || von.chars().count() > 1000 || von.chars().any(char::is_control) {
+        return Err(abgelehnt(
+            "`von` ist die Kennung oder der Pfad der alten Datei.",
+        ));
+    }
+    let (vault, d) = datei_nach_kennung(v, datei)?
+        .filter(|(_, d)| d.da)
+        .ok_or_else(|| abgelehnt("Diese Datei liegt nicht auf diesem Gerät."))?;
+    if von == datei.to_string() {
+        return Err(abgelehnt("Das ist dieselbe Datei."));
+    }
+    let endung = datei_endung(&d.pfad).to_lowercase();
+    if endung != "pdf" && endung != "md" {
+        return Err(abgelehnt(
+            "Zuordnen lassen sich nur PDFs und Notizen (.md).",
+        ));
+    }
+    let verdeckt = crate::steuerung::zurueckgehaltene_pdfs(v)?;
+    if crate::steuerung::pdf_verdeckt(&verdeckt, &d.pfad) {
+        return Err(abgelehnt(
+            "Dieses PDF gehört zu einer zurückgehaltenen Prüfung und bleibt verdeckt.",
+        ));
+    }
+    anhaengen(
+        v,
+        vec![ereignis(json!({"art": "datei_zugeordnet", "von": von,
+            "vault": vault.to_string(), "datei": datei.to_string()}))],
+    )
+}
+
+/// The file `kennung` (a fixed ID or a PDF path) stands for today, after every
+/// [`neu_zuordnen`]; `None` when it was never assigned anew.
+pub fn zugeordnet(v: &Vault, kennung: &str) -> Result<Option<Id>> {
+    let log = ereignisse(v)?;
+    let mut nach: BTreeMap<&str, Id> = BTreeMap::new();
+    for e in &log.events {
+        if text(e, "art") != Some("datei_zugeordnet") {
+            continue;
+        }
+        let (Some(von), Some(ziel)) = (text(e, "von"), kennung_text(e, "datei")) else {
+            continue;
+        };
+        // The target of the last choice is the real file: an older line leading away from it
+        // would make a circle.
+        nach.remove(ziel.0);
+        nach.insert(von, ziel.1);
+    }
+    let mut jetzt = nach.get(kennung.trim()).copied();
+    for _ in 0..nach.len() {
+        match jetzt.and_then(|id| nach.get(id.to_string().as_str())) {
+            Some(&weiter) => jetzt = Some(weiter),
+            None => break,
+        }
+    }
+    Ok(jetzt)
+}
+
+fn kennung_text<'a>(e: &'a Event, k: &str) -> Option<(&'a str, Id)> {
+    let t = text(e, k)?;
+    Some((t, t.parse().ok()?))
+}
+
 /// Records that the user opened a file in the app.
 pub fn geoeffnet(v: &Vault, vault: Id, datei: Id) -> Result<()> {
     if !stand_von(v, vault)?.dateien.contains_key(&datei) {

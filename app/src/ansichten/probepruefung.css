@@ -418,6 +418,39 @@
   touch-action: none;
   overflow: hidden;
 }
+/* "Frag zu dieser Stelle" at a drawn frame (WBB3): same strip as at marked text. */
+.pdf-stelle-aktionen {
+  position: absolute;
+  left: 0;
+  right: 0;
+  margin: var(--s1) auto;
+  width: max-content;
+  max-width: 100%;
+  z-index: var(--z-leiste);
+  display: flex;
+  gap: var(--s-fein);
+  padding: var(--s-fein);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  box-shadow: var(--schatten-menue);
+}
+.pdf-stelle-aktionen > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--t-s);
+  white-space: nowrap;
+}
+.pdf-stelle-aktionen > button:hover {
+  background: var(--faint);
+}
 /* "Textabsatz ziehen" (0.7, I5): handle above a text selection in the PDF, draggable onto the board. */
 .pdf-text-griff {
   position: absolute;

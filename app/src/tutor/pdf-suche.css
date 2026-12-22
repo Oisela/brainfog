@@ -98,9 +98,31 @@
   margin: 0;
 }
 
+.wb-pdf-fehlt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  max-width: 34rem;
+  margin-inline: auto;
+  padding: var(--s4) var(--s3);
+}
+
+.wb-pdf-fehlt p {
+  margin: 0;
+}
+
+.wb-pdf-fehlt strong {
+  overflow-wrap: anywhere;
+}
+
 .wb-notiz-marke {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: var(--r-xs);
   background: var(--accent-soft);
+}
+
+.wb-pdf-kopf > .wb-pdf-wechseln {
+  gap: var(--s-fein);
 }

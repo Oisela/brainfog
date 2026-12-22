@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
+import { DateiBaum, type SuchDatei } from "../tutor/DateiBaum";
 import "./flaeche.css";
 
 // The right-click menu of the plane and of chosen tiles (0.8.9, A6; docs/nachbau/obsidian-canvas.md,
@@ -18,8 +19,11 @@ export type Zeile = {
 /** One hit of a search over the Cortex. */
 export type Treffer = { name: string; pfad: string; waehle: () => void };
 
-/** What the menu holds: rows, or a search the row "… aus Cortex hinzufügen" opened. */
-export type Inhalt = { art: "zeilen"; gruppen: { name: string; zeilen: Zeile[] }[] } | { art: "suche"; name: string; treffer: () => Promise<Treffer[]> };
+/** What the menu holds: rows, the picker of "Datei einfügen", or a search over pictures and whiteboards. */
+export type Inhalt =
+  | { art: "zeilen"; gruppen: { name: string; zeilen: Zeile[] }[] }
+  | { art: "datei"; cortex?: string; laden: () => Promise<SuchDatei[]>; waehle: (eintrag: SuchDatei) => void }
+  | { art: "suche"; name: string; treffer: () => Promise<Treffer[]> };
 
 /** At most this many hits stand in the list; typing narrows it. */
 const HOECHSTENS = 30;
@@ -79,6 +83,15 @@ export function menuePlatz({
   return { links: frei[0].links, oben: frei[0].oben };
 }
 
+/** The part of the board from left to right that the sidebar leaves free, in the board's own coordinates. */
+export function freierStreifen(brett: Pick<DOMRect, "left" | "right" | "width">, leiste?: Pick<DOMRect, "left" | "right" | "width">): { von: number; bis: number } {
+  const ganz = { von: 0, bis: brett.width };
+  if (!leiste?.width || leiste.right <= brett.left || leiste.left >= brett.right) return ganz;
+  const streifen = leiste.left > brett.left ? { von: 0, bis: leiste.left - brett.left } : { von: leiste.right - brett.left, bis: brett.width };
+  // Dragged over nearly the whole board there is no part to stay in.
+  return streifen.bis - streifen.von < 160 ? ganz : streifen;
+}
+
 export function FlaechenMenue({ links, oben, inhalt, zu }: { links: number; oben: number; inhalt: Inhalt; zu: () => void }) {
   const huelle = useRef<HTMLDivElement>(null);
   const [ort, setOrt] = useState({ links, oben });
@@ -87,14 +100,20 @@ export function FlaechenMenue({ links, oben, inhalt, zu }: { links: number; oben
     const p = el?.offsetParent as HTMLElement | null;
     if (!el || !p || !p.clientWidth || !p.clientHeight) return setOrt({ links, oben });
     const pr = p.getBoundingClientRect();
+    // In a narrow window the sidebar with the PDF lies over the board: the menu stays in the part he sees.
+    const frei = freierStreifen(pr, document.querySelector(".wb-pdf")?.getBoundingClientRect());
+    const platz = frei.bis - frei.von - 2 * MENUE_RAND;
+    el.style.minWidth = `min(15rem, ${platz}px)`;
+    el.style.maxWidth = `min(22rem, ${platz}px)`;
     const sperren: Rechteck[] =
       pr.width > 0 && pr.height > 0
         ? [...p.querySelectorAll<HTMLElement>(".brett-pdf")].flatMap((pdf) => {
             const r = pdf.getBoundingClientRect();
-            return r.width > 0 && r.height > 0 ? [{ links: r.left - pr.left, oben: r.top - pr.top, breite: r.width, hoehe: r.height }] : [];
+            return r.width > 0 && r.height > 0 ? [{ links: r.left - pr.left - frei.von, oben: r.top - pr.top, breite: r.width, hoehe: r.height }] : [];
           })
         : [];
-    setOrt(menuePlatz({ links, oben, breite: el.offsetWidth, hoehe: el.offsetHeight, flaecheB: p.clientWidth, flaecheH: p.clientHeight, sperren }));
+    const ziel = menuePlatz({ links: links - frei.von, oben, breite: el.offsetWidth, hoehe: el.offsetHeight, flaecheB: frei.bis - frei.von, flaecheH: p.clientHeight, sperren });
+    setOrt({ links: ziel.links + frei.von, oben: ziel.oben });
   }, [links, oben, inhalt.art]);
   useEffect(() => {
     const daneben = (e: PointerEvent) => {
@@ -163,9 +182,41 @@ export function FlaechenMenue({ links, oben, inhalt, zu }: { links: number; oben
             </div>,
           ])}
         </div>
+      ) : inhalt.art === "datei" ? (
+        <DateiWahl cortex={inhalt.cortex} laden={inhalt.laden} waehle={inhalt.waehle} zu={zu} />
       ) : (
         <Suche key={inhalt.name} name={inhalt.name} treffer={inhalt.treffer} zu={zu} />
       )}
+    </div>
+  );
+}
+
+function DateiWahl({ cortex, laden, waehle, zu }: { cortex?: string; laden: () => Promise<SuchDatei[]>; waehle: (eintrag: SuchDatei) => void; zu: () => void }) {
+  const [alle, setAlle] = useState<SuchDatei[] | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  // Read once when the picker opens; the parent hands a new function with every render.
+  const ladenRef = useRef(laden);
+  useEffect(() => {
+    let aus = false;
+    ladenRef.current().then(
+      (l) => aus || setAlle(l),
+      (f) => aus || setFehler(String(f)),
+    );
+    return () => {
+      aus = true;
+    };
+  }, []);
+  return (
+    <div className="flaechen-datei">
+      <DateiBaum
+        alle={alle}
+        cortex={cortex}
+        fehler={fehler}
+        onWaehle={(e) => {
+          zu();
+          waehle(e);
+        }}
+      />
     </div>
   );
 }

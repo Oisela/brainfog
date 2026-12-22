@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { PdfFenster, type PdfAusschnitt } from "../ansichten/PdfFenster";
-import { whiteboardsListe } from "../brett/api";
-import { PDF_ABWURF, pdfLeiste, type PdfAbwurf } from "../brett/pdf-leiste";
+import { PdfFenster, type PdfAusschnitt, type PdfFrageStelle } from "../ansichten/PdfFenster";
+import { dateiNeuZuordnen, whiteboardsListe } from "../brett/api";
+import { PDF_ABWURF, pdfLeiste, zeigeBlockQuelle, type PdfAbwurf } from "../brett/pdf-leiste";
 import { SymbolBild } from "../design/SymbolBild";
 import { obersterDialog } from "../design/Dialog";
 import { istTextfeld } from "../layout/tastatur";
 import { useZiehBreite } from "../layout/ziehbreite";
-import { PdfNotiz, PdfSuche, type PdfSucheApi, type SuchDatei } from "./PdfSuche";
+import { fragZurStelle, istNotiz, lektionAusStelle, oeffneBegleitBoard, type BegleitDatei } from "./begleit";
+import type { SuchDatei } from "./DateiBaum";
+import { PdfNotiz, PdfSuche, type PdfSucheApi } from "./PdfSuche";
+import type { Quelle } from "../../../typen/Quelle";
 
 /**
  * The PDF or Markdown note beside the whiteboard (0.6, A8; 0.7, I3): the only thing pinned on the
@@ -17,7 +20,7 @@ import { PdfNotiz, PdfSuche, type PdfSucheApi, type SuchDatei } from "./PdfSuche
 export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSucheApi }) {
   const z = useSyncExternalStore(pdfLeiste.abonniere, pdfLeiste.zustand);
   const [fehler, setFehler] = useState<string | null>(null);
-  const [waehlen, setWaehlen] = useState(false);
+  const { waehlen, fehlt } = z;
   const md = z.notiz ?? null;
   const links = z.rand !== "rechts";
   const linksRef = useRef(links);
@@ -60,17 +63,13 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
   }, []);
   useEffect(() => {
     setFehler(null);
-    setWaehlen(false);
   }, [z.pdf?.datei, z.pdf?.nr, z.notiz?.nr]);
-  useEffect(() => {
-    if (!z.offen) setWaehlen(false);
-  }, [z.offen]);
   // #1898, #2202 & Alessio 16. 12.: Escape inside "Anderes PDF" returns to the still-open PDF first;
   // only a second Escape (outside the picker) closes the PDF sidebar.
   const waehlenRef = useRef(waehlen);
   waehlenRef.current = waehlen;
-  const hatOffenesRef = useRef(Boolean(z.pdf || z.notiz));
-  hatOffenesRef.current = Boolean(z.pdf || z.notiz);
+  const hatOffenesRef = useRef(Boolean(z.pdf || z.notiz || fehlt));
+  hatOffenesRef.current = Boolean(z.pdf || z.notiz || fehlt);
   useEffect(() => {
     if (!z.offen) return;
     const esc = (e: KeyboardEvent) => {
@@ -91,7 +90,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
       e.preventDefault();
       e.stopImmediatePropagation();
       if (waehlenRef.current && hatOffenesRef.current) {
-        setWaehlen(false);
+        pdfLeiste.schliessePicker();
         return;
       }
       pdfLeiste.schliesse();
@@ -107,12 +106,34 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
   function waehle(eintrag: SuchDatei) {
     const d = eintrag.datei;
     setFehler(null);
-    setWaehlen(false);
-    if (/\.md$/i.test(d.pfad)) {
-      pdfLeiste.zeigeNotiz(eintrag);
-      return;
+    if (fehlt) return void ordneZu(fehlt.quelle, eintrag);
+    const notiz = istNotiz(d.pfad) ? eintrag : undefined;
+    if (notiz) pdfLeiste.zeigeNotiz(notiz);
+    else pdfLeiste.zeige(d.pfad, 1, "ich", undefined, { kennung: d.kennung, cortex: d.cortex ?? undefined });
+    // On the empty page the file brings its own board; beside a board it only lies next to it.
+    if (!brett) void board({ pfad: d.pfad, kennung: d.kennung, cortex: d.cortex, notiz });
+  }
+
+  async function ordneZu(quelle: Quelle, eintrag: SuchDatei) {
+    try {
+      await dateiNeuZuordnen(quelle.datei ?? quelle.pdf ?? "", eintrag.datei.kennung);
+      await zeigeBlockQuelle(quelle, true);
+    } catch (e) {
+      setFehler(String(e));
     }
-    pdfLeiste.zeige(d.pfad, 1, "ich", undefined, { kennung: d.kennung, cortex: d.cortex ?? undefined });
+  }
+
+  async function board(d: BegleitDatei) {
+    try {
+      await oeffneBegleitBoard(d);
+    } catch (e) {
+      setFehler(String(e));
+    }
+  }
+
+  function stelleAn(was: "frage" | "lektion", stelle: PdfFrageStelle, zusatz?: string) {
+    if (was === "frage") void fragZurStelle(stelle, zusatz);
+    else lektionAusStelle(stelle);
   }
 
   function lege(stelle: PdfAusschnitt, punkt: { x: number; y: number } | null) {
@@ -131,16 +152,16 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
     raum.dispatchEvent(new CustomEvent(PDF_ABWURF, { detail }));
   }
 
-  const zeigeSuche = waehlen || (!pdf && !md);
-  const zeigeMd = !waehlen && Boolean(md);
-  const zeigePdf = Boolean(pdf) && !waehlen && !md;
+  const zeigeSuche = waehlen || (!pdf && !md && !fehlt);
+  const zeigeMd = !waehlen && !fehlt && Boolean(md);
+  const zeigePdf = Boolean(pdf) && !waehlen && !fehlt && !md;
   const offen = md ? md.datei.pfad : pdf?.datei;
-  const name = offen ? offen.split("/").pop()! : "PDF";
+  const name = fehlt ? fehlt.name || "Datei fehlt" : offen ? offen.split("/").pop()! : "PDF";
   const seitenwechsel = z.rand === "rechts" ? "Nach links" : "Nach rechts";
   // The sidebar's own switches; "Anderes PDF" is clearly labeled and sits prominently at the left of the PDF bar.
   const knoepfe = (
     <>
-      {(pdf || md) && (
+      {(pdf || md) && !fehlt && (
         <>
           <button
             type="button"
@@ -148,29 +169,27 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
             aria-label="Anderes PDF"
             title={`Anderes PDF (offen: ${name})`}
             aria-pressed={waehlen}
-            onClick={() => setWaehlen(!waehlen)}
+            onClick={waehlen ? pdfLeiste.schliessePicker : pdfLeiste.oeffnePicker}
           >
             <SymbolBild name="ordner" />
             <span className="wb-pdf-wechseln-text">Anderes PDF</span>
           </button>
-          {import.meta.env.DEV && pdf && (
-            <button
-              type="button"
-              className="wb-pdf-wechseln"
-              aria-label="PDF-Board öffnen"
-              title={`Begleit-Board für ${name} öffnen (alle Erklärungen zu diesem PDF)`}
-              onClick={() =>
-                window.dispatchEvent(
-                  new CustomEvent("brainfog:pdf-board-oeffnen", {
-                    detail: { pfad: pdf.datei, name, kennung: pdf.kennung, cortex: pdf.cortex },
-                  }),
-                )
-              }
-            >
-              <SymbolBild name="uebersicht" />
-              <span className="wb-pdf-wechseln-text">Board</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="wb-pdf-wechseln"
+            aria-label="PDF-Board öffnen"
+            title={`Begleit-Board für ${name} öffnen (alle Erklärungen zu dieser Datei)`}
+            onClick={() =>
+              void board(
+                md
+                  ? { pfad: md.datei.pfad, kennung: md.datei.kennung, cortex: md.datei.cortex, notiz: md }
+                  : { pfad: pdf!.datei, kennung: pdf!.kennung, cortex: pdf!.cortex, seite: pdf!.seite },
+              )
+            }
+          >
+            <SymbolBild name="uebersicht" />
+            <span className="wb-pdf-wechseln-text">Board</span>
+          </button>
         </>
       )}
       <button type="button" aria-label={seitenwechsel} title={`${seitenwechsel}: Seitenleiste auf die andere Seite stellen`} onClick={pdfLeiste.wechsle}>
@@ -212,6 +231,7 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
             sprung={pdf.nr ? { seite: pdf.seite, nr: pdf.nr, markiere: pdf.markiere } : null}
             onFehler={setFehler}
             onAusschnitt={brett ? lege : undefined}
+            onStelle={stelleAn}
             kopf={zeigePdf && knoepfe}
           />
         </div>
@@ -221,11 +241,22 @@ export function PdfLeiste({ brett, api }: { brett: string | null; api?: PdfSuche
           <PdfNotiz vault={md.vault} datei={md.datei} abschnitt={md.abschnitt} textLesen={api?.textLesen} />
         </div>
       )}
+      {fehlt && !waehlen && (
+        <div className="wb-pdf-fehlt" role="status">
+          <p>
+            <strong>{fehlt.name || "Die Datei"}</strong> liegt nicht mehr dort, wo die Formel sie nennt.
+          </p>
+          <p className="gedaempft">Umbenannt oder verschoben? Zeig einmal auf die neue Datei. Alle Formeln daraus finden dann wieder hin.</p>
+          <button type="button" className="mit-symbol" onClick={pdfLeiste.oeffnePicker}>
+            <SymbolBild name="ordner" /> Datei neu zuordnen
+          </button>
+        </div>
+      )}
       {zeigeSuche && (
         <div className="wb-pdf-liste">
           <PdfSuche
             brett={brett}
-            gleich={!pdf && !md}
+            gleich={!pdf && !md && !fehlt}
             onWaehle={waehle}
             vaults={api?.vaults}
             baum={api?.baum}

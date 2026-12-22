@@ -14,17 +14,24 @@ import { TutorSeite } from "./TutorSeite";
 const STAND = { id: "B1", titel: "Gauß", elemente: [], fremde: [], verbindungen: [], gemeldet: [], schritte: [] };
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async (befehl: string) => {
+  invoke: vi.fn(async (befehl: string, args?: Record<string, unknown>) => {
     if (befehl === "brett_wache" || befehl === "wb_protokoll") return null;
     if (befehl === "whiteboards_liste") return [{ id: "B1", titel: "Gauß", cortex: "09-Theoretische Physik III", zuletzt: "" }];
     if (befehl === "wb_verlauf") return [];
     if (befehl === "dateien_vaults") return [{ id: "V1", name: "Drive", pfad: "/drive" }, { id: "V2", name: "Laptop", pfad: null }];
     if (befehl === "dateien_baum") return { dateien: DATEIEN, ordner: [], cortex: [], verschieben: [] };
+    if (befehl === "quelle_ort") {
+      const d = DATEIEN.find((x) => x.kennung === (neu.get(args?.datei as string) ?? args?.datei));
+      return { pfad: d?.pfad ?? "", vault: d && "V1", datei: d, da: !!d?.da };
+    }
+    if (befehl === "datei_neu_zuordnen") return void neu.set(args?.von as string, args?.datei as string);
+    if (befehl === "begleit_brett") return { id: "BG", titel: "PDF-Board · Blatt 1", cortex: "Optik" };
     if (befehl === "dateien_text_lesen") return "# Gaußsches Gesetz\n\nFluss durch eine geschlossene Fläche.";
     if (befehl === "brett_lesen" || befehl === "brett_anhaengen") return STAND;
     throw `unbekannter Befehl ${befehl}`;
   }),
 }));
+const neu = new Map<string, string>();
 const datei = (pfad: string, cortex: string | null, da = true) => ({ kennung: `K:${pfad}`, pfad, art: null, cortex, herkunft: null, da });
 const DATEIEN = [
   datei("T3/Skriptum.pdf", "09-Theoretische Physik III"),
@@ -111,10 +118,10 @@ describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
     expect(seite().classList.contains("pdf-offen")).toBe(true);
     // No whiteboard, no cortex: every PDF that is on this device, of the vaults that are here.
     const wahl = () => [...ziel.querySelectorAll<HTMLButtonElement>(".wb-pdf-wahl button")];
-    await act(() => vi.waitFor(() => expect(wahl().map((b) => b.textContent)).toEqual(["T3/Skriptum.pdf", "Optik/Blatt 1.PDF"])));
+    await act(() => vi.waitFor(() => expect(wahl().map((b) => b.textContent)).toEqual(["T3/Skriptum.pdf", "T3/Notiz.md", "Optik/Blatt 1.PDF"])));
     expect(vi.mocked(invoke).mock.calls.filter((c) => c[0] === "dateien_baum")).toEqual([["dateien_baum", { vault: "V1" }]]);
     expect(log()).toEqual([]);
-    await act(async () => wahl()[1].click());
+    await act(async () => wahl()[2].click());
     expect(pdf()!.textContent).toBe("Optik/Blatt 1.PDF S. 1");
     // A PDF of his Dateien has a fixed ID: `datei`, not `quelle`; without a whiteboard the cortex of the file.
     const blatt = { datei: "K:Optik/Blatt 1.PDF", cortex: "Optik" };
@@ -122,17 +129,22 @@ describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
       { art: "wb_pdf_geoeffnet", ...blatt },
       { art: "wb_pdf_seite", seite: 1, wer: "ich", ...blatt },
     ]);
-    expect(fenster).toEqual({ kennung: "K:Optik/Blatt 1.PDF", cortex: "Optik", brett: undefined });
+    // On the empty page the file brings its own board (WBB3), and lies beside it.
+    await act(() => vi.waitFor(() => expect(fenster).toEqual({ kennung: "K:Optik/Blatt 1.PDF", cortex: "Optik", brett: "BG" })));
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("begleit_brett", { datei: "K:Optik/Blatt 1.PDF" });
     // Beside a whiteboard "Anderes PDF" offers the PDFs of its cortex.
     await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" }));
+    // The PDF belongs to the board it was opened beside, so it closes; the folder brings it back.
+    await act(async () => reiter().click());
+    const vorher = log().length;
     await act(async () => knopf("Anderes PDF").click());
-    await act(() => vi.waitFor(() => expect(wahl().map((b) => b.textContent)).toEqual(["T3/Skriptum.pdf"])));
+    await act(() => vi.waitFor(() => expect(wahl().map((b) => b.textContent)).toEqual(["T3/Skriptum.pdf", "T3/Notiz.md"])));
     await act(async () => wahl()[0].click());
     expect(pdf()!.textContent).toBe("T3/Skriptum.pdf S. 1");
     expect(wahl()).toEqual([]);
     // Beside the whiteboard every line carries it (point 34), also what he draws into the PDF.
     const skript = { datei: "K:T3/Skriptum.pdf", brett: "B1", cortex: "09-Theoretische Physik III" };
-    expect(log().slice(2)).toEqual([
+    expect(log().slice(vorher)).toEqual([
       { art: "wb_pdf_geoeffnet", ...skript },
       { art: "wb_pdf_seite", seite: 1, wer: "ich", ...skript },
     ]);
@@ -325,5 +337,40 @@ describe("PDF-Seitenleiste der Seite Tutor (0.6, A8)", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(pdfLeiste.zustand().offen).toBe(false);
+  });
+
+  it("frames the exact rectangle of a formula, also over a coarser mark (WBB3)", async () => {
+    await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" }));
+    await act(async () => pdfLeiste.zeige(SKRIPT, 24, "tutor", { text: "Zeile" }, { kennung: "K:T3/Skriptum.pdf" }));
+    const bereich = { x: 0.1, y: 0.2, b: 0.5, h: 0.05 };
+    await act(async () => void (await zeigeBlockQuelle({ datei: "K:T3/Skriptum.pdf", seite: 24, bereich }, true)));
+    expect(pdf()!.getAttribute("data-rahmen")).toBe(JSON.stringify(bereich));
+  });
+
+  it("says so when the file of a formula is gone, and assigns it anew once (WBB3)", async () => {
+    await act(async () => tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" }));
+    const quelle = { datei: "K:T3/Kommt noch.pdf", seite: 9 };
+    // A block that only plays along stays quiet; a click says what is missing.
+    await act(async () => zeigeBlockQuelle(quelle));
+    expect(ziel.querySelector(".wb-pdf")).toBeNull();
+    await act(async () => zeigeBlockQuelle(quelle, true));
+    expect(ziel.querySelector(".wb-pdf-fehlt")?.textContent).toContain("Kommt noch.pdf");
+    await act(async () => ziel.querySelector<HTMLButtonElement>(".wb-pdf-fehlt button")!.click());
+    const wahl = () => [...ziel.querySelectorAll<HTMLButtonElement>(".wb-pdf-wahl button")];
+    await act(() => vi.waitFor(() => expect(wahl().length).toBeGreaterThan(0)));
+    await act(async () => wahl()[0].click());
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("datei_neu_zuordnen", { von: "K:T3/Kommt noch.pdf", datei: "K:T3/Skriptum.pdf" });
+    await act(() => vi.waitFor(() => expect(pdf()?.textContent).toBe("T3/Skriptum.pdf S. 9")));
+    expect(pdfLeiste.zustand().fehlt).toBeNull();
+  });
+
+  it("keeps the open PDF and its place when the picker opens from anywhere (WBB3)", async () => {
+    await act(async () => pdfLeiste.zeige(SKRIPT, 7, "ich"));
+    await act(async () => pdfLeiste.oeffnePicker());
+    expect(ziel.querySelector(".wb-pdf-liste")).not.toBeNull();
+    expect(pdfLeiste.zustand().pdf).toMatchObject({ datei: SKRIPT, seite: 7 });
+    await act(async () => pdfLeiste.schliessePicker());
+    expect(ziel.querySelector(".wb-pdf-liste")).toBeNull();
+    expect(pdf()!.textContent).toBe(`${SKRIPT} S. 7`);
   });
 });

@@ -50,6 +50,7 @@ import { MeldungsPlatz } from "../../sprache/meldung";
 import { stundeStart, type Stunde } from "../../steuerung/api";
 import { BudgetLink } from "../gefuehrt/BudgetLink";
 import { frageAusAuswahl, hoereTutorAnfragen, hoereTutorFokus, hoereTutorOeffnen, hoereVorlagen } from "../anfrage";
+import { begleitKontext } from "../begleit";
 import { befehlText, KOMMT_SPAETER, treffer, type Befehl } from "../befehle";
 import { sitzungswahl } from "../sitzungswahl";
 import { BlattBereich, BlattKnopf, useFreiStand } from "./BlattBereich";
@@ -466,6 +467,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   // Read when sent: the step on the board moves without this bar rendering.
   const kontext = (stift: StiftBild | null) => {
     const struktur = ansicht === "tutor" ? planKontextText(planOrt.stand()) : null;
+    const begleit = ansicht === "tutor" && !struktur ? begleitKontext() : undefined;
     return {
       ansicht,
       fach,
@@ -476,6 +478,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       tafel_offen: hansKachelBus.standFuer(ansicht).offen,
       vorlesen_an: leiste.zustand().vorlesen || liveModus.zustand().an,
       ...(struktur ? { struktur } : {}),
+      ...(begleit ? { begleit } : {}),
     };
   };
   const stand = z.stand;
@@ -956,7 +959,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   useEffect(() => {
     if (belegt) return;
     const ohneAnfragen = hoereTutorAnfragen((a) => {
-      void sendeFrei(frageAusAuswahl(a.aktion, a.text));
+      const bild = a.bild && [{ schluessel: ++naechstesBild, name: "Stelle im PDF", medientyp: a.bild.medientyp ?? "image/jpeg", dataUrl: a.bild.daten }];
+      void sendeFrei(frageAusAuswahl(a.aktion, a.text), undefined, bild);
     });
     const ohneVorlagen = hoereVorlagen((text, kennung) => {
       if (ref.current.dateienSpalteZu) ref.current.klappeSpalte(false);

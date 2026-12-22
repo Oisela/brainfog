@@ -1,6 +1,5 @@
 import { lies, schreib } from "../einstellungen/speicher";
-import { explorerApi } from "../explorer/api";
-import { protokolliere, whiteboardsListe, type BrettEreignis } from "./api";
+import { protokolliere, quelleOrt, whiteboardsListe, type BrettEreignis } from "./api";
 import { tutorBrett } from "./seite";
 import type { Datei } from "../../../typen/Datei";
 import type { Bereich } from "../../../typen/PdfBereich";
@@ -32,10 +31,23 @@ export interface LeistenNotiz {
   nr: number;
 }
 
+export interface LeistenStelle {
+  text: string;
+  seite?: number;
+  bereich?: Bereich;
+  abschnitt?: string;
+}
+
 export interface LeistenZustand {
   pdf: LeistenPdf | null;
   notiz?: LeistenNotiz | null;
   offen: boolean;
+  /** The file picker lies over what is open ("Anderes PDF"); Esc brings the open file back. */
+  waehlen: boolean;
+  /** The place he asked about last; it goes with his next questions while he stays on that page. */
+  stelle: LeistenStelle | null;
+  /** The file a formula names is gone: the picker then assigns it anew (WBB3). */
+  fehlt: { quelle: Quelle; name: string } | null;
   rand: "rechts" | "links";
   /** A line of the log that could not be written. */
   fehler: string | null;
@@ -67,13 +79,15 @@ function zuletzt(): LeistenPdf | null {
   }
 }
 
-const lade = (): LeistenZustand => ({ pdf: zuletzt(), notiz: null, offen: false, rand: lies(RAND_KEY) === "links" ? "links" : "rechts", fehler: null });
+const lade = (): LeistenZustand => ({ pdf: zuletzt(), notiz: null, offen: false, waehlen: false, stelle: null, fehlt: null, rand: lies(RAND_KEY) === "links" ? "links" : "rechts", fehler: null });
 
 let jetzt = lade();
 // Whether the sidebar is on screen (the page "Tutor" is mounted); elsewhere a PDF opens as before.
 let da = false;
 let nr = 0;
 const lauscher = new Set<() => void>();
+/** Another file or none: nothing of the last one stays marked, missing or half chosen. */
+const RUHIG = { waehlen: false, stelle: null, fehlt: null, fehler: null } as const;
 function setze(neu: Partial<LeistenZustand>) {
   jetzt = { ...jetzt, ...neu };
   for (const l of lauscher) l();
@@ -134,7 +148,9 @@ export const pdfLeiste = {
       schreibe(pdf, { art: "wb_pdf_seite", seite, wer });
     }
     schreib(ZULETZT_KEY, JSON.stringify(pdf));
-    setze({ pdf: { ...pdf, nr: ++nr, markiere }, notiz: null, offen: true, fehler: null });
+    // Another page of the same file, or a frame the tutor draws in it: the place he asked about stays his.
+    const stelle = jetzt.pdf?.datei === datei && !jetzt.notiz ? jetzt.stelle : null;
+    setze({ ...RUHIG, stelle, pdf: { ...pdf, nr: ++nr, markiere }, notiz: null, offen: true });
   },
   /** Remembers a PDF place without opening the sidebar (LV2023: lessons never auto-open the PDF). */
   merke(datei: string, seite: number, markiere?: Markierung, fest?: { kennung?: string; cortex?: string }) {
@@ -145,18 +161,27 @@ export const pdfLeiste = {
   },
   /** Opens the sidebar with a Markdown note, optionally framing a section (0.7, Z3-A, point 4). */
   zeigeNotiz(eintrag: { vault: string; datei: Datei }, abschnitt?: string) {
-    setze({ notiz: { ...eintrag, abschnitt, nr: ++nr }, offen: true, fehler: null });
+    setze({ ...RUHIG, notiz: { ...eintrag, abschnitt, nr: ++nr }, offen: true });
   },
   /** The tab at the edge: the PDF shown last comes back. */
   oeffne() {
     if (jetzt.pdf) schreibe(jetzt.pdf, { art: "wb_pdf_geoeffnet" });
-    setze({ notiz: null, offen: true, fehler: null });
+    setze({ ...RUHIG, notiz: null, offen: true });
   },
-  /** Opens the explorer PDF/MD picker cleanly without touching `da` or reloading the last PDF. */
-  oeffnePicker() {
-    setze({ pdf: null, notiz: null, offen: true, fehler: null });
+  /** Opens the PDF/MD picker over what is open; the open file, its page and what he drew stay. */
+  oeffnePicker: () => setze({ waehlen: true, offen: true, fehler: null }),
+  /** Back from the picker to the open file. */
+  schliessePicker: () => setze({ waehlen: false }),
+  schliesse: () => setze({ ...RUHIG, offen: false, notiz: null }),
+  /** He asked about this place: it stays framed, and his next questions there go along with it. */
+  merkeStelle(stelle: LeistenStelle) {
+    const { pdf, notiz } = jetzt;
+    const rahmen = !notiz && pdf && stelle.seite && stelle.bereich ? { pdf: { ...pdf, seite: stelle.seite, nr: ++nr, markiere: { bereich: stelle.bereich } } } : {};
+    setze({ stelle, ...rahmen });
   },
-  schliesse: () => setze({ offen: false, notiz: null }),
+  zeigeFehler: (fehler: string) => setze({ fehler }),
+  /** The file `quelle` names is gone: says so in the sidebar and offers to assign it anew. */
+  zeigeFehlt: (quelle: Quelle, name: string) => setze({ ...RUHIG, fehlt: { quelle, name }, offen: true }),
   wechsle() {
     const rand = jetzt.rand === "rechts" ? "links" : "rechts";
     schreib(RAND_KEY, rand);
@@ -176,39 +201,28 @@ export const pdfLeiste = {
 };
 
 /**
- * Follows a block's `quelle` on the right sidebar (0.7, Z3-A, point 4): jumps to the PDF page and
- * frames its section when the sidebar is closed, on another page or unframed, and opens a Markdown
- * note framed when the source is a note.
+ * Follows a `quelle` to its place on the sidebar (0.7, Z3-A, point 4): jumps to the PDF page and
+ * frames the exact rectangle, else the section, or opens the note framed. `geklickt`: he asked for
+ * it himself, so a file that is gone says so; a block that only plays along stays quiet.
  */
-export async function zeigeBlockQuelle(quelle: Quelle): Promise<void> {
-  if (!pdfLeiste.da() || (!quelle.datei && !quelle.pdf)) return;
-  const stehtSchon = (pfad: string, seite: number, kennung?: string) => {
-    const z = pdfLeiste.zustand();
-    return z.offen && !z.notiz && z.pdf?.seite === seite && !!z.pdf.markiere && (z.pdf.datei === pfad || (!!kennung && z.pdf.kennung === kennung));
-  };
-  if (quelle.pdf) {
-    const seite = quelle.seite ?? 1;
-    if (!stehtSchon(quelle.pdf, seite)) {
-      pdfLeiste.zeige(quelle.pdf, seite, null, quelle.abschnitt ? { text: quelle.abschnitt } : undefined);
-    }
+export async function zeigeBlockQuelle(quelle: Quelle, geklickt = false): Promise<void> {
+  const datei = quelle.datei ?? quelle.pdf;
+  if (!pdfLeiste.da() || !datei) return;
+  const ort = await quelleOrt(datei).catch(() => null);
+  if (!ort?.da) {
+    if (geklickt) pdfLeiste.zeigeFehlt(quelle, (ort?.pfad || quelle.pdf || "").split("/").at(-1) ?? "");
     return;
   }
-  const vaults = (await explorerApi.vaults().catch(() => [])).filter((v) => v.pfad);
-  for (const v of vaults) {
-    const baum = await explorerApi.baum(v.id).catch(() => null);
-    const d = baum?.dateien.find((x) => x.kennung === quelle.datei && x.da);
-    if (!d) continue;
-    if (/\.pdf$/i.test(d.pfad)) {
-      const seite = quelle.seite ?? 1;
-      if (!stehtSchon(d.pfad, seite, d.kennung)) {
-        pdfLeiste.zeige(d.pfad, seite, null, quelle.abschnitt ? { text: quelle.abschnitt } : undefined, {
-          kennung: d.kennung,
-          cortex: d.cortex ?? undefined,
-        });
-      }
-    } else if (/\.md$/i.test(d.pfad)) {
-      pdfLeiste.zeigeNotiz({ vault: v.id, datei: d }, quelle.abschnitt);
-    }
+  const d = ort.datei;
+  if (/\.md$/i.test(ort.pfad)) {
+    if (ort.vault && d) pdfLeiste.zeigeNotiz({ vault: ort.vault, datei: d }, quelle.abschnitt);
     return;
   }
+  const seite = quelle.seite ?? 1;
+  const z = pdfLeiste.zustand();
+  const gleich = !!z.pdf && (z.pdf.datei === ort.pfad || (!!d && z.pdf.kennung === d.kennung));
+  // A finer mark on this page stays; an exact rectangle is as fine as it gets.
+  if (!quelle.bereich && z.offen && !z.notiz && !z.waehlen && !z.fehlt && gleich && z.pdf?.seite === seite && z.pdf.markiere) return;
+  const markiere = quelle.bereich ? { bereich: quelle.bereich } : quelle.abschnitt ? { text: quelle.abschnitt } : undefined;
+  pdfLeiste.zeige(ort.pfad, seite, null, markiere, d ? { kennung: d.kennung, cortex: d.cortex ?? undefined } : undefined);
 }

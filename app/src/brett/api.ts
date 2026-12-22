@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import type { BrettKopf } from "../../../typen/BrettKopf";
 import type { BrettStand } from "../../../typen/BrettStand";
+import type { QuelleOrt } from "../../../typen/QuelleOrt";
 import type { NeueKarte } from "../../../typen/NeueKarte";
 import type { WebInhalt } from "../../../typen/WebInhalt";
 import type { Whiteboard } from "../../../typen/Whiteboard";
@@ -71,6 +72,11 @@ export const feedbackKnopf = (brett: string, kachel: string | null, gut: boolean
 export const ueberarbeite = (brett: string, kachel: string) =>
   invoke("wb_protokoll", { ereignis: { art: "wb_ueberarbeite", brett, kachel } }).catch(() => {});
 
+/** The one companion board of a PDF or note (0.9, WBB3); made the first time, never cleared. */
+export const begleitBrett = (datei: string) => invoke<BrettKopf>("begleit_brett", { datei });
+/** Where the source of a formula lies today, after any "Datei neu zuordnen". */
+export const quelleOrt = (datei: string) => invoke<QuelleOrt>("quelle_ort", { datei });
+export const dateiNeuZuordnen = (von: string, datei: string) => invoke<null>("datei_neu_zuordnen", { von, datei });
 export const whiteboardsListe = () => invoke<Whiteboard[]>("whiteboards_liste");
 /** `cortex` empty: a whiteboard without a Cortex (0.8.11, B5). */
 export const whiteboardAnlegen = (cortex: string) => invoke<BrettKopf>("whiteboard_anlegen", { cortex });

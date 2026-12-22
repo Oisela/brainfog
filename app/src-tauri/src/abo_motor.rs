@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lern_core::bretter::arten;
+use lern_core::bretter::begleit::Begleit;
 use lern_core::bretter::fachgrenze::Fachgrenze;
 use lern_core::dialog::{Bitte, Wahl};
 use lern_core::korrektur::Foto;
@@ -161,6 +162,7 @@ fn beenden(k: &mut Child) {
 /// key (`docs/format/tutor-werkzeuge.md`), nothing of the bridge.
 /// The kind and how exact his question `auftrag` asks for ([`arten::aus_auftrag`],
 /// [`arten::genauigkeit_aus_auftrag`]) are held by the role for the first block.
+#[allow(clippy::too_many_arguments)]
 pub fn mcp_konfig(
     lern_mcp: &Path,
     vault: &Path,
@@ -168,6 +170,7 @@ pub fn mcp_konfig(
     seit_ms: Option<i64>,
     ohne_buehne: bool,
     kein_zeige_pdf: bool,
+    begleit: Option<&Begleit>,
     grenze: &Fachgrenze,
 ) -> String {
     let mut args: Vec<String> = vec![
@@ -193,6 +196,12 @@ pub fn mcp_konfig(
         args.push("--ohne-buehne".into());
     } else if kein_zeige_pdf {
         args.push("--kein-zeige-pdf".into());
+    }
+    if let Some(b) = begleit {
+        args.extend([
+            "--begleit".into(),
+            serde_json::to_string(b).unwrap_or_default(),
+        ]);
     }
     if let Some(c) = &grenze.aktiv {
         args.push(format!("--cortex={c}"));
@@ -1111,6 +1120,7 @@ pub async fn frage(
     phasen: &crate::tutor_frei::Phasen,
     zweck: crate::tutor_frei::Zweck,
     kein_zeige_pdf: bool,
+    begleit: Option<&Begleit>,
     grenze: &Fachgrenze,
 ) -> Result<FreiErgebnis, String> {
     let beginn = phasen.beginn;
@@ -1157,6 +1167,7 @@ pub async fn frage(
             Some(seit.timestamp_millis()),
             ohne_buehne,
             kein_zeige_pdf,
+            begleit,
             grenze,
         ),
         wahl,
@@ -1967,6 +1978,7 @@ mod tests {
             None,
             false,
             false,
+            None,
             &Fachgrenze::default(),
         );
         let v: Value = serde_json::from_str(&mcp).unwrap();
@@ -1984,6 +1996,7 @@ mod tests {
             None,
             false,
             true,
+            None,
             &Fachgrenze::default(),
         );
         let vb: Value = serde_json::from_str(&brett_mcp).unwrap();
@@ -1991,6 +2004,28 @@ mod tests {
             vb["mcpServers"]["lern"]["args"],
             json!(["--vault", "/v", "--rolle", "tutor", "--kein-zeige-pdf"])
         );
+        // The file open beside the board goes along as JSON the role reads back.
+        let begleit = Begleit {
+            datei: "T3/Skriptum.pdf".into(),
+            seite: Some(4),
+            ..Begleit::default()
+        };
+        let mcp_begleit = mcp_konfig(
+            &PathBuf::from("/opt/lern-mcp"),
+            &PathBuf::from("/v"),
+            "Was heißt das?",
+            None,
+            false,
+            false,
+            Some(&begleit),
+            &Fachgrenze::default(),
+        );
+        let vb: Value = serde_json::from_str(&mcp_begleit).unwrap();
+        let args = vb["mcpServers"]["lern"]["args"].as_array().unwrap();
+        assert_eq!(args[args.len() - 2], "--begleit");
+        let zurueck: Begleit =
+            serde_json::from_str(args.last().unwrap().as_str().unwrap()).unwrap();
+        assert_eq!(zurueck, begleit);
         // The kind of his question goes to the role, which holds it for the first block (#566),
         // and how exact it asks for (Z1d-K, review finding 6).
         let mit = mcp_konfig(
@@ -2000,6 +2035,7 @@ mod tests {
             Some(1_700_000_000_000),
             true,
             true,
+            None,
             &Fachgrenze {
                 aktiv: Some("19-Optik".into()),
                 erlaubt: vec!["05-Ex III".into()],
