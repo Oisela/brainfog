@@ -1008,7 +1008,8 @@ fn bereinige_tag_inhalt(tag_inhalt: &str, muster: &mut Vec<String>) -> String {
                 continue;
             }
             if name_lower == "style" {
-                let style_sauber = bereinige_css(val_unquoted, muster);
+                let style_dekodiert = dekodiere_html_entities(val_unquoted);
+                let style_sauber = bereinige_css(&style_dekodiert, muster);
                 if !style_sauber.trim().is_empty() {
                     out.push(' ');
                     out.push_str(name);
@@ -1111,10 +1112,8 @@ fn dekodiere_html_entities_einmal(val: &str) -> String {
     decoded
 }
 
-/// Decodes numeric and named HTML entities (including browser-compatible semicolon-less
-/// forms and double-encoding) and strips ASCII whitespace/control chars so obfuscated
-/// schemes like `java&#x09;script:` or `javascript&colon;` are detected reliably.
-fn normalisiere_fuer_schema_pruefung(val: &str) -> String {
+/// Decodes numeric and named HTML entities up to 4 passes (handling double-encoding).
+fn dekodiere_html_entities(val: &str) -> String {
     let mut current = val.to_string();
     for _ in 0..4 {
         let next = dekodiere_html_entities_einmal(&current);
@@ -1124,6 +1123,13 @@ fn normalisiere_fuer_schema_pruefung(val: &str) -> String {
         current = next;
     }
     current
+}
+
+/// Decodes numeric and named HTML entities (including browser-compatible semicolon-less
+/// forms and double-encoding) and strips ASCII whitespace/control chars so obfuscated
+/// schemes like `java&#x09;script:` or `javascript&colon;` are detected reliably.
+fn normalisiere_fuer_schema_pruefung(val: &str) -> String {
+    dekodiere_html_entities(val)
         .chars()
         .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
         .map(|c| c.to_ascii_lowercase())
@@ -1368,6 +1374,10 @@ fn entferne_css_urls(input: &str, muster: &mut Vec<String>) -> String {
                     i = i + 4 + rel_end + 1;
                     continue;
                 }
+            } else {
+                // Fail-closed: CSS Syntax Level 3 auto-closes unclosed `url(...)` at EOF.
+                merke(muster, "unclosed-css-url");
+                break;
             }
         }
         let ch = input[i..].chars().next().unwrap();
@@ -2538,5 +2548,81 @@ mod tests {
         for n in 0..anzahl {
             assert!(ids.contains(&format!("par-{n}")), "missing par-{n}");
         }
+    }
+
+    #[test]
+    fn style_attribut_dekodiert_html_entities_vor_css_sanitization() {
+        let varianten = vec![
+            VorschauVarianteEingabe {
+                id: "A".into(),
+                titel: "Style Entities".into(),
+                html: Some(concat!(
+                    r#"<div style="background:url&lpar;//evil.example/p.png&rpar;; color: red">1</div>"#,
+                    r#"<div style="background:&#x75;rl(//evil.example/p.png); color: blue">2</div>"#,
+                    r#"<div style="width:expression&lpar;alert(1)&rpar;; padding: 4px">3</div>"#
+                ).into()),
+                ..Default::default()
+            },
+            VorschauVarianteEingabe {
+                id: "B".into(),
+                titel: "Sauber".into(),
+                html: Some("<p>B</p>".into()),
+                ..Default::default()
+            },
+        ];
+        let sauber = pruefe_und_bereinige_vorschau(varianten).unwrap();
+        let html = sauber[0].html.as_deref().unwrap_or("").to_ascii_lowercase();
+        for verboten in ["evil.example", "url(", "expression(", "url&lpar;"] {
+            assert!(!html.contains(verboten), "leaked {verboten} in {html}");
+        }
+        assert!(html.contains("color: red"), "{html}");
+        assert!(html.contains("color: blue"), "{html}");
+        assert!(html.contains("padding: 4px"), "{html}");
+        assert!(sauber[0]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "external-url"));
+        assert!(sauber[0]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "css-expression"));
+    }
+
+    #[test]
+    fn ungeschlossene_css_url_am_eof_wird_fail_closed_entfernt() {
+        let varianten = vec![
+            VorschauVarianteEingabe {
+                id: "A".into(),
+                titel: "Unclosed CSS URL".into(),
+                css: Some(".a { color: green; background: url('https://evil.example/p.png'".into()),
+                ..Default::default()
+            },
+            VorschauVarianteEingabe {
+                id: "B".into(),
+                titel: "Unclosed Expression".into(),
+                css: Some(".b { color: blue; width: expression(alert(1)".into()),
+                ..Default::default()
+            },
+        ];
+        let sauber = pruefe_und_bereinige_vorschau(varianten).unwrap();
+        let css_a = sauber[0].css.as_deref().unwrap_or("").to_ascii_lowercase();
+        assert!(!css_a.contains("url("), "{css_a}");
+        assert!(!css_a.contains("evil.example"), "{css_a}");
+        assert!(css_a.contains("color: green"), "{css_a}");
+        assert!(sauber[0]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "unclosed-css-url"));
+
+        let css_b = sauber[1].css.as_deref().unwrap_or("").to_ascii_lowercase();
+        assert!(!css_b.contains("expression("), "{css_b}");
+        assert!(sauber[1]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "css-expression"));
     }
 }
