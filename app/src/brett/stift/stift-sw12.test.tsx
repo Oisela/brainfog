@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { uebungLiveBlick } from "../../liveblick/uebungBruecke";
 import { leereHandballenFuerTest } from "./eingabe";
 import { EXPORT_RAND, SEITE_BREITE, SEITE_HOEHE, exportiereSeiteAlsCanvas, inhaltsBox } from "./leinwand";
 import { speichereSchreibblatt, type SchreibStrich } from "./seiten";
@@ -198,5 +199,27 @@ describe("SW12 UI", () => {
     const b = (404 + 2 * EXPORT_RAND) * 2;
     const h = (204 + 2 * EXPORT_RAND) * 2;
     expect(onExport.mock.calls[0][0]).toBe(`data:image/png;base64,${b}x${h}`);
+  });
+
+  it("keeps live view frames page-sized so the core can diff consecutive frames", async () => {
+    const frames: string[] = [];
+    const abmelden = uebungLiveBlick.registriereHost(() => {}, {
+      starten: async (_wunsch, url) => (frames.push(url), true),
+      frame: async (url) => void frames.push(url),
+      stoppen: async () => {},
+    });
+    try {
+      await act(async () => root.render(<SchreibLeinwand blattId="SW12" autosaveMs={0} liveBlickPauseMs={0} />));
+      await act(async () => host.querySelector<HTMLButtonElement>(".sb-liveblick-knopf")!.click());
+      await zeiger("pointerdown", 300, 800);
+      await zeiger("pointermove", 400, 900, { buttons: 1 });
+      await zeiger("pointerup", 400, 900);
+      await act(async () => vi.waitFor(() => expect(frames.length).toBeGreaterThan(1)));
+      expect(info()).toBe("3 Striche");
+      const ganz = `data:image/png;base64,${SEITE_BREITE}x${SEITE_HOEHE}`;
+      expect(new Set(frames)).toEqual(new Set([ganz]));
+    } finally {
+      await act(async () => abmelden());
+    }
   });
 });

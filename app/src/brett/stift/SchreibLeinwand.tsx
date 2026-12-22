@@ -262,7 +262,7 @@ export function SchreibLeinwand({
     return exportiereSeiteAlsDataUrl(seite, stand.raster, {
       format: "png",
       skala: LIVEBLICK_EXPORT_SKALA,
-      zuschnittRand: EXPORT_RAND,
+      // Whole page: the core diffs consecutive frames, which needs a constant image size.
     });
   }, []);
 
