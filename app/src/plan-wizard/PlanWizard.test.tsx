@@ -451,4 +451,110 @@ describe("PlanWizard", () => {
     expect(treffer?.textContent).toContain("Doppelspalt");
     expect(treffer?.textContent).toContain("Optik/Blatt2.pdf, S. 2");
   });
+
+  it("blocks double-submit on Plan übernehmen, locks navigation while busy, and resets after error", async () => {
+    const { api } = fake({ vorschlaege: [VORSCHLAG] });
+    let rejectEntscheiden!: (err: unknown) => void;
+    const entscheidenMock = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectEntscheiden = reject;
+        }),
+    );
+    api.entscheiden = entscheidenMock;
+    const zu = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<PlanWizard api={api} startModus="update" startSchritt={4} onSchliessen={zu} />));
+
+    const uebernehmenBtn = knopf("Plan übernehmen")!;
+    await act(async () => {
+      uebernehmenBtn.click();
+      uebernehmenBtn.click();
+    });
+    expect(entscheidenMock).toHaveBeenCalledTimes(1);
+    expect(knopf("Plan übernehmen")!.disabled).toBe(true);
+    expect(knopf("Zurück")!.disabled).toBe(true);
+
+    // Escape must not close while a write is in flight.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(zu).not.toHaveBeenCalled();
+
+    await act(async () => {
+      rejectEntscheiden(new Error("Speichern fehlgeschlagen"));
+    });
+    const alert = document.querySelector("[data-testid='plan-wizard'] [role='alert']");
+    expect(alert?.textContent).toContain("Speichern fehlgeschlagen");
+    expect(knopf("Plan übernehmen")!.disabled).toBe(false);
+    expect(knopf("Zurück")!.disabled).toBe(false);
+  });
+
+  it("ignores stale out-of-order task search responses", async () => {
+    const { api } = fake();
+    type Treffer = Awaited<ReturnType<PlanWizardApi["aufgabenSuchen"]>>;
+    let resolveAlt!: (v: Treffer) => void;
+    let resolveNeu!: (v: Treffer) => void;
+    api.aufgabenSuchen = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<Treffer>((r) => (resolveAlt = r)))
+      .mockImplementationOnce(() => new Promise<Treffer>((r) => (resolveNeu = r)));
+
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<PlanWizard api={api} startModus="update" startSchritt={3} onSchliessen={() => {}} />));
+
+    const feld = document.querySelector<HTMLInputElement>("[aria-label='Aufgaben suchen T3']")!;
+    const form = feld.closest("form")!;
+    await waehle(feld, "Alt");
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await waehle(feld, "Neu");
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    await act(async () => {
+      resolveNeu([{ quelle: "Neu.pdf", art: "uebungsblatt", aufgabe: { nr: "9", seite: 4, titel: "Aktuell" } }]);
+    });
+    await act(async () => {
+      resolveAlt([{ quelle: "Alt.pdf", art: "uebungsblatt", aufgabe: { nr: "1", seite: 1, titel: "Veraltet" } }]);
+    });
+    const treffer = document.querySelector("[data-testid='aufgaben-treffer-F-T3']");
+    expect(treffer?.textContent).toContain("Aktuell");
+    expect(treffer?.textContent).not.toContain("Veraltet");
+  });
+
+  it("ignores Escape during IME composition and cleans up pending loads on unmount", async () => {
+    const { api } = fake();
+    const zu = vi.fn();
+    await oeffne(api, zu);
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    expect(zu).not.toHaveBeenCalled();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: false, bubbles: true, cancelable: true }));
+    });
+    expect(zu).toHaveBeenCalledWith(false);
+
+    // Unmount while initial faecher() is still pending must not throw on late resolve.
+    let resolveFaecher!: (v: FachZeile[]) => void;
+    const { api: api2 } = fake();
+    api2.faecher = vi.fn(() => new Promise<FachZeile[]>((r) => (resolveFaecher = r)));
+    await act(async () => root!.unmount());
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<PlanWizard api={api2} onSchliessen={() => {}} />));
+    await act(async () => root!.unmount());
+    root = null;
+    await act(async () => {
+      resolveFaecher([T3]);
+    });
+  });
 });

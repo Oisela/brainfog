@@ -203,4 +203,91 @@ describe("Eingang", () => {
     await act(async () => {});
     expect(wurzel.querySelector('[data-testid="eingang-schritt"]')).toBeNull();
   });
+
+  it("blocks synchronous double-submit and resets busy state in finally", async () => {
+    const a = api({ ...LEER, vorschlaege: [HOOKE] });
+    let aufloesen!: (v: { id: string; titel: string; stand: string }) => void;
+    a.bestaetigen.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          aufloesen = resolve;
+        }),
+    );
+    await zeige(a);
+    const btn = knopf("Bestätigen");
+    // Two synchronous clicks before React re-renders must only trigger one API call.
+    await act(async () => {
+      btn.click();
+      btn.click();
+    });
+    expect(a.bestaetigen).toHaveBeenCalledTimes(1);
+    expect(knopf("Bestätigen").disabled).toBe(true);
+    expect(knopf("Ablehnen").disabled).toBe(true);
+
+    a.setze(LEER);
+    await act(async () => {
+      aufloesen({ id: "K1", titel: "Hooke", stand: "s2" });
+    });
+    await act(async () => {});
+    expect(text()).toContain("„Hooke“ ist jetzt ein Knoten.");
+    expect(knopf("Rückgängig").disabled).toBe(false);
+  });
+
+  it("ignores out-of-order stand responses after switching vaults", async () => {
+    const alt = { ...HOOKE, id: "K-ALT", titel: "Alter Vault", stand: "s-alt" };
+    const neu = { ...HOOKE, id: "K-NEU", titel: "Neuer Vault", stand: "s-neu" };
+    let resolveAlt!: (s: EingangStand) => void;
+    let resolveNeu!: (s: EingangStand) => void;
+    const a = api(LEER);
+    a.stand
+      .mockImplementationOnce(() => new Promise<EingangStand>((r) => (resolveAlt = r)))
+      .mockImplementationOnce(() => new Promise<EingangStand>((r) => (resolveNeu = r)));
+
+    await zeige(a);
+    const andererVault = { vault: { root: "/vault-2" } as VaultSummary, wechsle: () => {}, fehler: null };
+    await act(async () =>
+      root!.render(
+        <VaultContext.Provider value={andererVault}>
+          <Eingang api={a} />
+        </VaultContext.Provider>,
+      ),
+    );
+    // Newer vault resolves first, older vault resolves second -> newer must win.
+    await act(async () => {
+      resolveNeu({ ...LEER, vorschlaege: [neu] });
+    });
+    await act(async () => {
+      resolveAlt({ ...LEER, vorschlaege: [alt] });
+    });
+    expect(text()).toContain("Neuer Vault");
+    expect(text()).not.toContain("Alter Vault");
+  });
+
+  it("renders initial load errors with role=alert and cleans up on unmount", async () => {
+    const a = api(LEER);
+    a.stand.mockRejectedValueOnce("Vault nicht lesbar");
+    await zeige(a);
+    const alert = wurzel.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Vault nicht lesbar");
+
+    // Pending action resolving after unmount must not throw.
+    let resolvePending!: (s: EingangStand) => void;
+    const a2 = api(LEER);
+    a2.stand.mockImplementationOnce(() => new Promise<EingangStand>((r) => (resolvePending = r)));
+    await act(async () => root!.unmount());
+    root = createRoot(wurzel);
+    const vault = { vault: { root: "/vault-3" } as VaultSummary, wechsle: () => {}, fehler: null };
+    await act(async () =>
+      root!.render(
+        <VaultContext.Provider value={vault}>
+          <Eingang api={a2} />
+        </VaultContext.Provider>,
+      ),
+    );
+    await act(async () => root!.unmount());
+    root = null;
+    await act(async () => {
+      resolvePending({ ...LEER, vorschlaege: [HOOKE] });
+    });
+  });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Denkfeld } from "../lernen/Denkfeld";
 import { Markdown } from "../markdown/Markdown";
 import { useVault } from "../vault";
@@ -122,44 +122,71 @@ export function Eingang({ api = tauriEingangApi }: Props) {
   const [fehler, setFehler] = useState<string | null>(null);
   const [schritt, setSchritt] = useState<Schritt | null>(null);
   const [beschaeftigt, setBeschaeftigt] = useState(false);
-
-  const laden = useCallback(async () => {
-    const s = await api.stand();
-    setStand(s);
-    // The next one stays open, so a pile of proposals goes one after the other.
-    setOffenId((id) => (s.vorschlaege.some((k) => k.id === id) ? id : s.vorschlaege[0]?.id ?? null));
-  }, [api]);
+  const montiertRef = useRef(true);
+  const kontextRef = useRef(0);
+  const ladeSeqRef = useRef(0);
+  const tuLaeuftRef = useRef(false);
 
   useEffect(() => {
-    let aktiv = true;
+    montiertRef.current = true;
+    return () => {
+      montiertRef.current = false;
+    };
+  }, []);
+
+  const laden = useCallback(
+    async (erwarteterKontext?: number) => {
+      const seq = ++ladeSeqRef.current;
+      const s = await api.stand();
+      if (!montiertRef.current || seq !== ladeSeqRef.current) return;
+      if (erwarteterKontext !== undefined && erwarteterKontext !== kontextRef.current) return;
+      setStand(s);
+      // The next one stays open, so a pile of proposals goes one after the other.
+      setOffenId((id) => (s.vorschlaege.some((k) => k.id === id) ? id : s.vorschlaege[0]?.id ?? null));
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    const kontext = ++kontextRef.current;
+    const seq = ++ladeSeqRef.current;
+    tuLaeuftRef.current = false;
+    setBeschaeftigt(false);
     setStand(null);
     setSchritt(null);
     setFehler(null);
     api.stand().then(
       (s) => {
-        if (!aktiv) return;
+        if (!montiertRef.current || kontext !== kontextRef.current || seq !== ladeSeqRef.current) return;
         setStand(s);
         setOffenId((id) => (s.vorschlaege.some((k) => k.id === id) ? id : s.vorschlaege[0]?.id ?? null));
       },
-      (e) => aktiv && setFehler(String(e)),
+      (e) => {
+        if (!montiertRef.current || kontext !== kontextRef.current || seq !== ladeSeqRef.current) return;
+        setFehler(String(e));
+      },
     );
-    return () => {
-      aktiv = false;
-    };
   }, [api, vault.root]);
 
   async function tu(schrittTun: () => Promise<Schritt | null>) {
-    if (beschaeftigt) return;
+    if (tuLaeuftRef.current) return;
+    tuLaeuftRef.current = true;
+    const kontext = kontextRef.current;
     setBeschaeftigt(true);
     try {
       const s = await schrittTun();
+      if (!montiertRef.current || kontext !== kontextRef.current) return;
       setSchritt(s);
       setFehler(null);
-      await laden();
+      await laden(kontext);
     } catch (e) {
+      if (!montiertRef.current || kontext !== kontextRef.current) return;
       setFehler(String(e));
     } finally {
-      setBeschaeftigt(false);
+      if (kontext === kontextRef.current) {
+        tuLaeuftRef.current = false;
+        if (montiertRef.current) setBeschaeftigt(false);
+      }
     }
   }
 
@@ -181,7 +208,13 @@ export function Eingang({ api = tauriEingangApi }: Props) {
     return (
       <section className="ansicht">
         <h1>Eingang</h1>
-        {fehler ? <p className="fehler">{fehler}</p> : <p className="gedaempft">Der Eingang wird gelesen …</p>}
+        {fehler ? (
+          <p className="fehler" role="alert">
+            {fehler}
+          </p>
+        ) : (
+          <p className="gedaempft">Der Eingang wird gelesen …</p>
+        )}
       </section>
     );
   }
@@ -192,7 +225,11 @@ export function Eingang({ api = tauriEingangApi }: Props) {
       {schritt && (
         <p className="eingang-schritt klein" role="status" data-testid="eingang-schritt">
           <span>{schritt.satz}</span>
-          <button className="verweis" onClick={() => void tu(async () => (await schritt.zurueck(), null))}>
+          <button
+            className="verweis"
+            disabled={beschaeftigt}
+            onClick={() => void tu(async () => (await schritt.zurueck(), null))}
+          >
             Rückgängig
           </button>
         </p>

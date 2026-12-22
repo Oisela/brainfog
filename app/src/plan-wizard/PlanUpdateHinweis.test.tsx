@@ -104,4 +104,61 @@ describe("PlanUpdateHinweis", () => {
     expect(document.querySelector("[data-testid='plan-update-hinweis']")).toBeNull();
     expect(onGeaendert).not.toHaveBeenCalled();
   });
+
+  it("blocks double-click on Später and shows role=alert error on failure", async () => {
+    const { api } = fakeApi();
+    let rejectSnooze!: (err: unknown) => void;
+    const snoozeMock = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectSnooze = reject;
+        }),
+    );
+    api.snoozeSetzen = snoozeMock;
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<PlanUpdateHinweis api={api} />));
+    await act(() => vi.waitFor(() => expect(document.querySelector("[data-testid='plan-update-hinweis']")).not.toBeNull()));
+
+    const btn = knopf("Später")!;
+    await act(async () => {
+      btn.click();
+      btn.click();
+    });
+    expect(snoozeMock).toHaveBeenCalledTimes(1);
+    expect(knopf("Später")!.disabled).toBe(true);
+
+    await act(async () => {
+      rejectSnooze(new Error("Snooze fehlgeschlagen"));
+    });
+    const alert = document.querySelector("[data-testid='plan-update-hinweis'] [role='alert']");
+    expect(alert?.textContent).toContain("Snooze fehlgeschlagen");
+    expect(knopf("Später")!.disabled).toBe(false);
+  });
+
+  it("ignores stale out-of-order aenderungen responses on version bump", async () => {
+    const { api } = fakeApi();
+    let resolveAlt!: (v: PlanAenderungen) => void;
+    let resolveNeu!: (v: PlanAenderungen) => void;
+    api.aenderungen = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<PlanAenderungen>((r) => (resolveAlt = r)))
+      .mockImplementationOnce(() => new Promise<PlanAenderungen>((r) => (resolveNeu = r)));
+
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<PlanUpdateHinweis api={api} version={0} />));
+    await act(async () => root!.render(<PlanUpdateHinweis api={api} version={1} />));
+
+    // Newer version resolves with no hint; older version resolves afterwards with a stale hint.
+    await act(async () => {
+      resolveNeu({ ...AENDERUNGEN, hinweis: false, gruende: [] });
+    });
+    await act(async () => {
+      resolveAlt(AENDERUNGEN);
+    });
+    expect(document.querySelector("[data-testid='plan-update-hinweis']")).toBeNull();
+  });
 });
