@@ -141,7 +141,8 @@ pub struct FreiKontext {
     pub uebung_liveblick: Option<UebungLiveBlickKontext>,
     /// The file open beside the board and the place he asks about (0.9, WBB3). Kept only where
     /// [`begleit_lage`] finds a free question.
-    pub begleit: Option<Begleit>,
+    /// Boxed: the future of a round carries this struct and must stay small on the stack.
+    pub begleit: Option<Box<Begleit>>,
     /// His model for this one lesson (0.8.22, MW1). Set by `tutor_lektion_vorbereiten`, never by the window.
     #[serde(skip)]
     pub modell: Option<verbindungen::LektionModell>,
@@ -991,14 +992,14 @@ fn begleit_lage(
     frage: &str,
     getippt: bool,
     zweck: Zweck,
-) -> Option<Begleit> {
+) -> Option<Box<Begleit>> {
     if k.ansicht != TUTOR || !freie_lage(vault, k, frage, getippt, zweck) {
         return None;
     }
-    let mut b = k.begleit.clone()?.sauber()?;
+    let mut b = (*k.begleit.clone()?).sauber()?;
     b.anderes = pdf_zeigen_gefragt(frage);
     b.lektion = bretter::begleit::lektion_gefragt(frage);
-    Some(b)
+    Some(Box::new(b))
 }
 
 /// The `stand` of a round that belongs to no chat (the builds of KW6): never the one that is open.
@@ -3015,7 +3016,7 @@ async fn runde_frei(
             phasen,
             zweck,
             kein_zeige_pdf,
-            kontext.begleit.as_ref(),
+            kontext.begleit.as_deref(),
         ))
         .await;
     }
@@ -3294,7 +3295,7 @@ where
     let jetzt = Local::now().fixed_offset();
     let mut kasten = MeldenderKasten {
         innen: tutor_kasten(vault.clone(), &wahl, jetzt, auftrag, zweck, kein_zeige_pdf)?
-            .mit_begleit(kontext.begleit.clone()),
+            .mit_begleit(kontext.begleit.as_deref().cloned()),
         kanal,
         kachel_nr: 0,
         live,
@@ -6421,12 +6422,12 @@ mod tests {
                 schritte: 0,
                 kisten: Default::default(),
             }),
-            begleit: Some(Begleit {
+            begleit: Some(Box::new(Begleit {
                 datei: "T3/Skriptum.pdf".into(),
                 seite: Some(4),
                 text: Some("Der Fluss".into()),
                 ..Begleit::default()
-            }),
+            })),
             ..FreiKontext::default()
         };
         let lage = |k: &FreiKontext, frage: &str, getippt: bool| {
