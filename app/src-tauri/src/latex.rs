@@ -8,18 +8,30 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use lern_core::latex::{
-    self, CompilerArt, CompilerStatus, KompilierErgebnis, KompilierOptionen, LatexProjekt,
-    PdfExportErgebnis, PdfStelle, QuellStelle, VorlageArt, STANDARD_TIMEOUT,
+    self, Abschnitt, CompilerArt, CompilerStatus, KompilierErgebnis, KompilierOptionen,
+    LatexProjekt, PdfExportErgebnis, PdfStelle, QuellStelle, VorlageArt,
 };
 use lern_core::Vault;
+use serde::Serialize;
 use tauri::State;
 
+use crate::schreiben::{self, Marken, SchreibState};
 use crate::sicherung::daten_ordner;
 use crate::tutor::blockierend;
 use crate::{aktueller_vault, AppState};
 
+const STANDARD_TIMEOUT_S: u64 = 20;
 const MIN_TIMEOUT_S: u64 = 5;
 const MAX_TIMEOUT_S: u64 = 300;
+
+/// Metadata of a built-in LaTeX starter template (without full source text).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VorlageInfo {
+    pub art: VorlageArt,
+    pub name: &'static str,
+    pub beschreibung: &'static str,
+    pub hauptdatei: &'static str,
+}
 
 struct ProjektBuildSchloss {
     sperre: Arc<Mutex<()>>,
@@ -60,10 +72,30 @@ fn build_beenden(projekt_id: &str, flag: &Arc<AtomicBool>) {
 }
 
 fn kompilier_timeout(timeout_s: Option<u64>) -> Duration {
-    match timeout_s {
-        Some(s) => Duration::from_secs(s.clamp(MIN_TIMEOUT_S, MAX_TIMEOUT_S)),
-        None => STANDARD_TIMEOUT,
-    }
+    Duration::from_secs(
+        timeout_s
+            .unwrap_or(STANDARD_TIMEOUT_S)
+            .clamp(MIN_TIMEOUT_S, MAX_TIMEOUT_S),
+    )
+}
+
+fn gliederung_von(quelle: &str) -> Vec<Abschnitt> {
+    latex::gliederung(quelle)
+}
+
+fn vorlagen_liste() -> Vec<VorlageInfo> {
+    latex::alle_vorlagen()
+        .iter()
+        .map(|art| {
+            let v = latex::vorlage_erzeugen(*art, "");
+            VorlageInfo {
+                art: v.art,
+                name: v.name,
+                beschreibung: v.beschreibung,
+                hauptdatei: v.hauptdatei,
+            }
+        })
+        .collect()
 }
 
 fn projekt_anlegen_in(
@@ -158,6 +190,51 @@ pub async fn latex_compiler_status(app: tauri::AppHandle) -> Result<CompilerStat
     blockierend(move || Ok(latex::compiler_status(app_daten.as_deref()))).await
 }
 
+/// Checks installed LaTeX compilers (`latex_compiler_status` alias for WF5 callers).
+#[tauri::command]
+pub async fn latex_compiler_pruefen(app: tauri::AppHandle) -> Result<CompilerStatus, String> {
+    latex_compiler_status(app).await
+}
+
+/// Extracts the heading outline (`\section`, `\subsection`, …) of a LaTeX source string.
+#[tauri::command]
+pub fn latex_gliederung(quelle: String) -> Vec<Abschnitt> {
+    gliederung_von(&quelle)
+}
+
+/// Lists all built-in LaTeX starter templates.
+#[tauri::command]
+pub fn latex_vorlagen() -> Vec<VorlageInfo> {
+    vorlagen_liste()
+}
+
+/// Checks only the prose of a `.tex` source via `latex_bereinigen` and maps marks back to source spans.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn schreiben_marken_latex(
+    app: tauri::AppHandle,
+    state: State<'_, SchreibState>,
+    app_state: State<'_, AppState>,
+    text: String,
+    cursor: Option<u32>,
+    idle: bool,
+    ss: bool,
+    saetze: bool,
+) -> Result<Marken, String> {
+    schreiben::schreiben_marken(
+        app,
+        state,
+        app_state,
+        text,
+        cursor,
+        idle,
+        ss,
+        saetze,
+        Some(true),
+    )
+    .await
+}
+
 /// Creates a new LaTeX project folder from a built-in starter template inside the vault.
 #[tauri::command]
 pub async fn latex_projekt_anlegen(
@@ -223,6 +300,17 @@ pub async fn latex_pdf_exportieren(
         )
     })
     .await
+}
+
+/// Alias for `latex_pdf_exportieren` used by WF5 callers.
+#[tauri::command]
+pub async fn latex_exportieren(
+    state: State<'_, AppState>,
+    pfad: String,
+    hauptdatei: Option<String>,
+    ziel_pfad: String,
+) -> Result<PdfExportErgebnis, String> {
+    latex_pdf_exportieren(state, pfad, hauptdatei, ziel_pfad).await
 }
 
 /// The bytes of the compiled preview PDF, without a JSON detour (like `dateien_lesen`).
@@ -354,7 +442,11 @@ mod tests {
 
     #[test]
     fn timeout_clamps_to_safe_bounds() {
-        assert_eq!(kompilier_timeout(None), STANDARD_TIMEOUT);
+        assert_eq!(
+            kompilier_timeout(None),
+            Duration::from_secs(STANDARD_TIMEOUT_S)
+        );
+        assert_eq!(kompilier_timeout(None), Duration::from_secs(20));
         assert_eq!(
             kompilier_timeout(Some(1)),
             Duration::from_secs(MIN_TIMEOUT_S)
@@ -363,5 +455,123 @@ mod tests {
             kompilier_timeout(Some(9_999)),
             Duration::from_secs(MAX_TIMEOUT_S)
         );
+    }
+
+    #[test]
+    fn compiler_args_enforce_no_shell_escape_and_synctex() {
+        let outdir = Path::new("/tmp/build");
+        for art in [CompilerArt::Latexmk, CompilerArt::Pdflatex] {
+            let args = latex::compiler_argumente(art, outdir, "main.tex");
+            assert!(args.iter().any(|a| a == "-interaction=nonstopmode"));
+            assert!(args.iter().any(|a| a == "-file-line-error"));
+            assert!(args.iter().any(|a| a == "-synctex=1"));
+            assert!(args.iter().any(|a| a == "-no-shell-escape"));
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a == "-shell-escape" || a == "--shell-escape"),
+                "{art:?} must never enable shell-escape: {args:?}"
+            );
+        }
+        let tectonic = latex::compiler_argumente(CompilerArt::Tectonic, outdir, "main.tex");
+        assert!(tectonic.iter().any(|a| a == "--synctex"));
+        assert!(!tectonic.iter().any(|a| a.contains("shell-escape")));
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_symlink_escape() {
+        let tmp = tempfile::tempdir().unwrap();
+        let aussen = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        std::fs::write(aussen.path().join("secret.tex"), "\\documentclass{article}").unwrap();
+
+        assert!(projekt_laden_in(&vault, Path::new("../aussen")).is_err());
+        assert!(kompilieren_in(&vault, Path::new("../aussen"), None, None, None, None).is_err());
+        assert!(synctex_vorwaerts_in(&vault, Path::new("../aussen"), None, "main.tex", 1).is_err());
+        assert!(
+            synctex_rueckwaerts_in(&vault, Path::new("../aussen"), None, 1, 10.0, 10.0).is_err()
+        );
+        assert!(
+            pdf_exportieren_in(&vault, Path::new("../aussen"), None, Path::new("out.pdf")).is_err()
+        );
+
+        #[cfg(unix)]
+        {
+            let link = vault.root().join("escape-link");
+            std::os::unix::fs::symlink(aussen.path(), &link).unwrap();
+            assert!(projekt_laden_in(&vault, &link).is_err());
+            assert!(kompilieren_in(&vault, &link, None, None, None, None).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserves_last_green_pdf_atomically_on_compile_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = Vault::init(tmp.path()).unwrap();
+        let p = projekt_anlegen_in(
+            &vault,
+            Path::new("tex/atom"),
+            "Atomisch",
+            VorlageArt::Minimal,
+        )
+        .unwrap();
+
+        let fake_app = tempfile::tempdir().unwrap();
+        let bin_dir = fake_app.path().join("tectonic");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let script = bin_dir.join("tectonic");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\noutdir=\"$2\"\nif grep -q FAIL_NOW main.tex; then\n  printf '%s' '%PDF-1.4\\nbroken' > \"$outdir/main.pdf\"\n  exit 1\nfi\nprintf '%s\\n' '%PDF-1.4' 'green' '%%EOF' > \"$outdir/main.pdf\"\nexit 0\n",
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).unwrap();
+
+        let ok = kompilieren_in(
+            &vault,
+            &p.projekt_ordner,
+            None,
+            Some(CompilerArt::Tectonic),
+            Some(fake_app.path().to_path_buf()),
+            Some(20),
+        )
+        .unwrap();
+        assert!(ok.ok);
+        assert!(!ok.pdf_veraltet);
+        let gruen = pdf_lesen_in(&vault, &p.projekt_ordner, None).unwrap();
+        assert_eq!(gruen, b"%PDF-1.4\ngreen\n%%EOF\n");
+
+        let main_tex = p.projekt_ordner.join("main.tex");
+        std::fs::write(&main_tex, "FAIL_NOW\n").unwrap();
+        let fehl = kompilieren_in(
+            &vault,
+            &p.projekt_ordner,
+            None,
+            Some(CompilerArt::Tectonic),
+            Some(fake_app.path().to_path_buf()),
+            Some(20),
+        )
+        .unwrap();
+        assert!(!fehl.ok);
+        assert!(fehl.pdf_veraltet);
+        let noch_gruen = pdf_lesen_in(&vault, &p.projekt_ordner, None).unwrap();
+        assert_eq!(noch_gruen, gruen);
+    }
+
+    #[test]
+    fn gliederung_and_vorlagen_helpers_return_core_data() {
+        let abschnitte = gliederung_von("\\section{Intro}\nText\n\\subsection{Details}\n");
+        assert_eq!(abschnitte.len(), 2);
+        assert_eq!(abschnitte[0].titel, "Intro");
+        assert_eq!(abschnitte[1].titel, "Details");
+
+        let vorlagen = vorlagen_liste();
+        assert_eq!(vorlagen.len(), 4);
+        assert!(vorlagen.iter().all(|v| v.hauptdatei == "main.tex"));
     }
 }

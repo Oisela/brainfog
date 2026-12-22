@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrettFlaeche } from "../BrettFlaeche";
+import { findeTexZuPdf } from "./Pdf";
 import { DATEI_OEFFNEN } from "../../explorer/oeffnen";
 import { NavigationKontext, type Navigation } from "../../layout/navigation";
 import type { Gliederung, PdfLink } from "../../ansichten/pdf-laden";
@@ -286,6 +287,60 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
       expect(letzterAufruf[4]).toBeGreaterThan(1);
     } finally {
       globalThis.IntersectionObserver = altIo;
+    }
+  });
+
+  it("shows 'LaTeX öffnen' only when a matching .tex source exists and opens it in Dateien without dragging", async () => {
+    const tex = datei("01TEX0000000000000000000001", "Optik/blatt-1.tex");
+    const pdf = datei("01PDFTEX0000000000000000001", "Optik/blatt-1.pdf");
+    const main = datei("01MAIN000000000000000000001", "Sub/main.tex");
+    expect(findeTexZuPdf([tex, pdf], "Optik/blatt-1.pdf")?.kennung).toBe(tex.kennung);
+    expect(findeTexZuPdf([main], "Sub/abgabe.pdf")?.kennung).toBe(main.kennung);
+    expect(findeTexZuPdf([datei("01ROOT000000000000000000001", "main.tex")], "einzeln.pdf")).toBeNull();
+
+    // Without sibling .tex: no button.
+    await zeige([pdfKachel("p1", "01PDF0000000000000000000001")]);
+    expect(box.querySelector(".latex-oeffnen")).toBeNull();
+
+    // With sibling .tex: button opens it in Dateien without dragging or activating tile.
+    vaults.dateien = { v1: [pdf, tex] };
+    const geheZu = vi.fn();
+    const nav: Navigation = {
+      lernpfad: vi.fn(),
+      lernZiel: null,
+      alleLektionen: vi.fn(),
+      oeffneFach: vi.fn(),
+      fachZiel: null,
+      oeffneKnoten: vi.fn(),
+      knotenZiel: null,
+      geheZu,
+      leistenKlick: 0,
+    };
+    const geoeffnet: Array<{ vault: string; kennung: string }> = [];
+    const beimOeffnen = (e: Event) => geoeffnet.push((e as CustomEvent<{ vault: string; kennung: string }>).detail);
+    window.addEventListener(DATEI_OEFFNEN, beimOeffnen);
+    try {
+      await act(async () =>
+        root.render(
+          <NavigationKontext.Provider value={nav}>
+            <BrettFlaeche stand={brett([pdfKachel("pt", pdf.kennung)])} aendern={async () => brett([])} />
+          </NavigationKontext.Provider>,
+        ),
+      );
+      await act(async () => new Promise((r) => setTimeout(r, 0)));
+      const knopf = box.querySelector<HTMLButtonElement>(".latex-oeffnen button");
+      expect(knopf).not.toBeNull();
+      expect(knopf!.textContent).toBe("LaTeX öffnen");
+      const runter = new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 20, clientY: 20 });
+      const gestoppt = vi.spyOn(runter, "stopPropagation");
+      await act(async () => void knopf!.dispatchEvent(runter));
+      expect(gestoppt).toHaveBeenCalled();
+      expect(k("pt").classList.contains("aktiv")).toBe(false);
+      await act(async () => knopf!.click());
+      expect(geoeffnet).toEqual([{ vault: "v1", kennung: tex.kennung }]);
+      expect(geheZu).toHaveBeenCalledWith("dateien");
+    } finally {
+      window.removeEventListener(DATEI_OEFFNEN, beimOeffnen);
     }
   });
 });

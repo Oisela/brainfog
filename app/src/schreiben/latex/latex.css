@@ -381,6 +381,25 @@
   color: var(--bad);
 }
 
+.latex-stand[data-dirty="true"] {
+  color: var(--warn, var(--accent));
+}
+
+.latex-dirty-punkt {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-left: var(--s1);
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+}
+
+/* Keep the error console and "Fehler an Tutor fragen" clear of the bottom HansLeiste. */
+:root:has(.hans-leiste) :is(.latex-flaeche, .latex-platz) {
+  padding-bottom: var(--leiste-unten, 0px);
+}
+
 .latex-flaeche-teile {
   flex: 1;
   min-height: 0;

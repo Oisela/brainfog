@@ -150,6 +150,19 @@ function innerhalb(seite: number, seiten: number): number {
   return Math.min(Math.max(1, seite), Math.max(1, seiten));
 }
 
+function meldeSynctex(
+  target: EventTarget | null,
+  clientX: number,
+  clientY: number,
+  onSynctexKlick: (stelle: { seite: number; x: number; y: number }) => void,
+) {
+  const blatt = target instanceof Element ? target.closest<HTMLElement>(".pdf-blatt") : null;
+  if (!blatt) return;
+  const r = blatt.getBoundingClientRect();
+  const s = Number(blatt.style.getPropertyValue("--scale-factor")) || r.width / 595.28 || 1;
+  onSynctexKlick({ seite: Number(blatt.dataset.seite), x: (clientX - r.left) / s, y: (clientY - r.top) / s });
+}
+
 /** One switch of the bar: a symbol, its name as tooltip and for the screen reader. */
 function Schalter({ name, symbol, an, onClick }: { name: string; symbol: SymbolName; an?: boolean; onClick: () => void }) {
   return (
@@ -214,6 +227,7 @@ export function PdfFenster({
   brett,
   onAusschnitt,
   behalten,
+  onSynctexKlick,
   kopf,
   melden = true,
   arbeitsortMerken = false,
@@ -256,6 +270,8 @@ export function PdfFenster({
    * task): a click on the frame, which reads `name`, hands over its page and place.
    */
   behalten?: { name: string; onRahmen: (seite: number, bereich: Bereich) => void };
+  /** Inverse SyncTeX callback on double click or Ctrl/Cmd+click inside a PDF page (coordinates in PDF points). */
+  onSynctexKlick?: (stelle: { seite: number; x: number; y: number }) => void;
   /** More switches at the end of the bar, so it stays one row (the sidebar's, F46). */
   kopf?: ReactNode;
   /** False when embedded in a whiteboard tile so it does not overwrite `wo_bin_ich`. */
@@ -1130,6 +1146,12 @@ export function PdfFenster({
         onScroll={folgeScroll}
         onPointerUp={() => {
           if (werkzeug !== "aus") planeSpeichernRef.current?.();
+        }}
+        onDoubleClick={(e) => {
+          if (onSynctexKlick) meldeSynctex(e.target, e.clientX, e.clientY, onSynctexKlick);
+        }}
+        onClick={(e) => {
+          if (onSynctexKlick && (e.ctrlKey || e.metaKey)) meldeSynctex(e.target, e.clientX, e.clientY, onSynctexKlick);
         }}
       >
         {!dokument && <p className="gedaempft klein">Das PDF wird geladen …</p>}

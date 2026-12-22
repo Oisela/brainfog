@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { EditorView } from "@codemirror/view";
 import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
 import { notizSpeicher, type NotizSpeicher } from "../../ansichten/notiz-speicher";
@@ -44,10 +44,11 @@ const pdfPt = (blatt: Element | null | undefined) => {
 // pdf.js draws a page at `--scale-factor` CSS pixels per PDF point.
 const skala = (blatt: HTMLElement) => Number(blatt.style.getPropertyValue("--scale-factor")) || blatt.getBoundingClientRect().width / A4_PT.b || 1;
 
-function badgeText(stand: Stand, e: KompilierErgebnis | null) {
+function badgeText(stand: Stand, e: KompilierErgebnis | null, dirty = false) {
   if (stand === "laeuft") return "Kompiliert …";
-  if (stand === "ok" && e) return `OK · ${(e.dauer_ms / 1000).toFixed(1).replace(".", ",")} s`;
   if (stand === "fehler") return e?.fehler_anzahl ? `${e.fehler_anzahl} Fehler` : "Fehler";
+  if (dirty) return "Änderungen offen";
+  if (stand === "ok" && e) return `OK · ${(e.dauer_ms / 1000).toFixed(1).replace(".", ",")} s`;
   return "Bereit";
 }
 
@@ -80,6 +81,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
   const [gliederung, setGliederung] = useState(true);
   const [ansicht, setAnsicht] = useState<Ansicht>("split");
   const [auto, setAuto] = useState(latexEinstellung.auto);
+  const [dirty, setDirty] = useState(false);
   const [hinweis, setHinweis] = useState<string | null>(null);
   const [speicherFehler, setSpeicherFehler] = useState<string | null>(null);
   const schmal = useSchmal();
@@ -116,6 +118,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
         hauptRef.current = p.hauptdatei;
         setHaupt(p.hauptdatei);
         setProjekt(p);
+        setDirty(false);
         // An earlier build shows at once; without one it builds once now.
         if (p.pdf_pfad) setPdfNr(1);
         else void kompiliere();
@@ -150,6 +153,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
       if (!lebt.current || nr !== lauf.current) return;
       setErgebnis(e);
       setStand(e.ok ? "ok" : "fehler");
+      if (e.ok) setDirty(false);
       if (e.pdf_pfad && !e.pdf_veraltet) {
         setPdfNr((n) => n + 1);
         // The new PDF opens at its top, not at the last Strg+J place.
@@ -174,6 +178,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
 
   function aendern(neu: string) {
     textRef.current = neu;
+    setDirty(true);
     speicher.current?.aendern(neu);
     clearTimeout(autoUhr.current);
     if (auto) autoUhr.current = window.setTimeout(() => void kompiliereRef.current(), AUTO_MS);
@@ -214,14 +219,9 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
     }
   }
 
-  async function rueckwaerts(e: MouseEvent) {
-    if (e.type === "click" && !(e.ctrlKey || e.metaKey)) return;
-    const blatt = (e.target as HTMLElement).closest<HTMLElement>(".pdf-blatt");
-    if (!blatt) return;
-    const r = blatt.getBoundingClientRect();
-    const s = skala(blatt);
+  async function rueckwaertsStelle(stelle: { seite: number; x: number; y: number }) {
     try {
-      const q = await latex.rueckwaerts(pfad, hauptRef.current, Number(blatt.dataset.seite), (e.clientX - r.left) / s, (e.clientY - r.top) / s);
+      const q = await latex.rueckwaerts(pfad, hauptRef.current, stelle.seite, stelle.x, stelle.y);
       if (q) springeZu(q.datei, q.zeile);
       else setHinweis("Zu dieser Stelle im PDF gibt es keine Zeile im Quelltext.");
     } catch (f) {
@@ -339,11 +339,12 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
             ))}
           </select>
         </label>
-        <button type="button" className="primaer" title="Strg+Enter" onClick={() => void kompiliere()} disabled={stand === "laeuft"}>
+        <button type="button" className="primaer" title="Strg+Enter" data-dirty={dirty || undefined} onClick={() => void kompiliere()} disabled={stand === "laeuft"}>
           Kompilieren
+          {dirty && stand !== "laeuft" && <span className="latex-dirty-punkt" aria-label="Änderungen nicht gebaut" />}
         </button>
-        <span className="status latex-stand" data-testid="latex-stand" data-stand={stand}>
-          {badgeText(stand, ergebnis)}
+        <span className="status latex-stand" data-testid="latex-stand" data-stand={stand} data-dirty={dirty || undefined}>
+          {badgeText(stand, ergebnis, dirty)}
         </span>
         <button
           type="button"
@@ -411,7 +412,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
             rohLog={ergebnis?.roh_log}
           />
         </div>
-        <div className="latex-vorschau mit-viewer" ref={flaeche} hidden={zeige === "editor"} onDoubleClick={(e) => void rueckwaerts(e)} onClick={(e) => void rueckwaerts(e)}>
+        <div className="latex-vorschau mit-viewer" ref={flaeche} hidden={zeige === "editor"}>
           {keinCompiler ? (
             <div className="latex-kein-compiler" role="alert">
               <p>
@@ -432,6 +433,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
               seite={1}
               sprung={sprung}
               lesen={() => latex.pdfLesen(pfad, hauptRef.current)}
+              onSynctexKlick={(stelle) => void rueckwaertsStelle(stelle)}
               onFehler={setHinweis}
               melden={false}
             />

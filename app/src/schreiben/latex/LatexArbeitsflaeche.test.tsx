@@ -16,13 +16,27 @@ const tauri = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false, invoke: tauri.invoke, Channel: class {} }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
-// pdf.js does not run here: the stub shows which build it reads and passes the jump on.
+// pdf.js does not run here: the stub shows which build it reads and passes the jump and SyncTeX click on.
 vi.mock("../../ansichten/PdfFenster", () => ({
-  PdfFenster: ({ datei, sprung, lesen }: { datei: string; sprung?: { seite: number } | null; lesen: (d: string) => Promise<ArrayBuffer> }) => {
+  PdfFenster: ({
+    datei,
+    sprung,
+    lesen,
+    onSynctexKlick,
+  }: {
+    datei: string;
+    sprung?: { seite: number } | null;
+    lesen: (d: string) => Promise<ArrayBuffer>;
+    onSynctexKlick?: (stelle: { seite: number; x: number; y: number }) => void;
+  }) => {
     void lesen(datei);
     return (
       <div data-testid="pdf" data-datei={datei} data-sprung={sprung?.seite ?? ""}>
-        <div className="pdf-blatt" data-seite="1" />
+        <div
+          className="pdf-blatt"
+          data-seite="1"
+          onDoubleClick={(e) => onSynctexKlick?.({ seite: 1, x: e.clientX, y: e.clientY })}
+        />
       </div>
     );
   },
@@ -444,5 +458,24 @@ describe("LatexArbeitsflaeche", () => {
     } finally {
       stil.remove();
     }
+  });
+
+  it("shows dirty indicator on edit and clears it after a successful build, with HansLeiste bottom clearance", async () => {
+    const api = latex();
+    await zeige(api);
+    expect(badge().getAttribute("data-dirty")).toBeNull();
+    expect(el.querySelector(".latex-dirty-punkt")).toBeNull();
+    act(() => view().dispatch({ changes: { from: 0, insert: "% edit\n" } }));
+    expect(badge().textContent).toBe("Änderungen offen");
+    expect(badge().getAttribute("data-dirty")).toBe("true");
+    expect(el.querySelector(".latex-dirty-punkt")).not.toBeNull();
+    await taste("Enter");
+    await warte(0);
+    expect(badge().getAttribute("data-dirty")).toBeNull();
+    expect(el.querySelector(".latex-dirty-punkt")).toBeNull();
+    expect(badge().textContent).toBe("OK · 0,9 s");
+
+    const css = ["./latex.css"].map((p) => readFileSync(new URL(p, import.meta.url), "utf8"))[0];
+    expect(css).toMatch(/:root:has\(\.hans-leiste\)\s*:is\(\.latex-flaeche,\s*\.latex-platz\)\s*\{[^}]*padding-bottom:\s*var\(--leiste-unten,\s*0px\)/s);
   });
 });

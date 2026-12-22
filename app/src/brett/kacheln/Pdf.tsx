@@ -8,6 +8,7 @@ import { oeffneInDateien } from "../../explorer/oeffnen";
 import { useNavigation } from "../../layout/navigation";
 import { KamSkalaKontext } from "../stand";
 import "../karten-k2.css";
+import "../../schreiben/latex/latex.css";
 import "./pdf.css";
 
 /** Board element `pdf` (0.8.9, G1): a whole PDF of a Datei-Vault, referenced by its fixed file ID. */
@@ -33,6 +34,18 @@ type Lage =
 
 const basename = (pfad: string) => pfad.split("/").at(-1) ?? pfad;
 
+/** Finds a sibling `.tex` source for a PDF (`<stem>.tex` first, else `main.tex` inside a subfolder). */
+export function findeTexZuPdf(dateien: Datei[], pdfPfad: string): Datei | null {
+  const slash = pdfPfad.lastIndexOf("/");
+  const ordner = slash >= 0 ? pdfPfad.slice(0, slash + 1) : "";
+  const stamm = pdfPfad.replace(/\.pdf$/i, "");
+  return (
+    dateien.find((d) => d.da && d.pfad.toLowerCase() === `${stamm}.tex`.toLowerCase()) ??
+    (ordner ? dateien.find((d) => d.da && d.pfad.toLowerCase() === `${ordner}main.tex`.toLowerCase()) : undefined) ??
+    null
+  );
+}
+
 /**
  * Tile `pdf` (0.8.9, A3; docs/nachbau/obsidian-canvas.md, Teil 3): a whole PDF in the app's
  * existing `PdfFenster`, not a picture. Inactive by default so the mouse wheel pans the board;
@@ -42,6 +55,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
   const { geheZu } = useNavigation();
   const kamSkala = useContext(KamSkalaKontext);
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
+  const [texQuelle, setTexQuelle] = useState<{ vault: string; datei: Datei } | null>(null);
   const [aktiv, setAktiv] = useState(false);
   const aktivRef = useRef(aktiv);
   aktivRef.current = aktiv;
@@ -50,6 +64,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
   useEffect(() => {
     let aktuell = true;
     setLage({ art: "laedt" });
+    setTexQuelle(null);
     (async () => {
       const gefunden = await invoke<[string, Datei] | null>("brett_kachel_datei", { ziel: el.ziel });
       if (!aktuell) return;
@@ -62,6 +77,16 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
         setLage({ art: "fehlt", titel: "Kommt noch", grund: "Drive hat diese Datei auf diesem Gerät noch nicht gebracht.", name: basename(d.pfad) });
       } else {
         setLage({ art: "da", vault, datei: d });
+        explorerApi
+          .baum(vault)
+          .then((baum) => {
+            if (!aktuell) return;
+            const tex = findeTexZuPdf(baum.dateien, d.pfad);
+            setTexQuelle(tex ? { vault, datei: tex } : null);
+          })
+          .catch(() => {
+            if (aktuell) setTexQuelle(null);
+          });
       }
     })().catch((e) => {
       if (!aktuell) return;
@@ -177,6 +202,26 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
           document.addEventListener("pointercancel", los);
         }}
       >
+        {texQuelle && (
+          <span
+            className="latex-oeffnen"
+            data-fuer={el.id}
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-label={`LaTeX öffnen: ${basename(texQuelle.datei.pfad)}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                oeffneInDateien(texQuelle.vault, texQuelle.datei.kennung);
+                geheZu("dateien");
+              }}
+            >
+              LaTeX öffnen
+            </button>
+          </span>
+        )}
         <div className="brett-pdf-inhalt">
           {lage.art === "da" && (
             <PdfFenster
