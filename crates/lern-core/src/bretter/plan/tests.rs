@@ -1292,6 +1292,43 @@ fn the_same_lesson_asked_for_twice_is_a_new_line() {
     assert_ne!(zweite, erste);
 }
 
+/// #2713: the tutor does not start a lesson again that is being prepared or waits for Go; choosing
+/// other sources, another topic or a run put away is a new one.
+#[test]
+fn the_chat_does_not_start_a_prepared_lesson_again() {
+    use super::super::vorbereitung::{self, Was};
+    let (_d, _dr, v, vid) = vault();
+    let w = LektionWunsch {
+        bereiche: Vec::new(),
+        cortex: Some("T3".into()),
+        quellen: vec![
+            kennung(&v, vid, "T3/Skriptum/Elektrostatik.pdf"),
+            kennung(&v, vid, "T3/Notizen.md"),
+        ],
+        was: "Gaußsches Gesetz".into(),
+        stil: stil(),
+    };
+    let id = Id::new().to_string();
+    let wert = serde_json::to_value(&w).unwrap();
+    vorbereitung::beginne(&v, &id, Was::Lektion, wert, "p", um()).unwrap();
+    let start = |was: &str, seite: &str, auswahl: Option<&[String]>| {
+        im_chat(&v, Some("T3"), was, seite, auswahl, um())
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    let e = start(" gaußsches Gesetz ", "start", None).unwrap_err();
+    assert!(e.contains("wird gerade schon vorbereitet"), "{e}");
+    let ok = Ok(json!({"plan": {"titel": "Gauß"}}));
+    vorbereitung::ende(&v, &id, ok, um()).unwrap();
+    let e = start("Gaußsches Gesetz", "start", None).unwrap_err();
+    assert!(e.contains("wartet auf sein „Go“"), "{e}");
+    assert!(start("Gaußsches Gesetz", "quellen", None).is_ok());
+    assert!(start("Gaußsches Gesetz", "start", Some(&w.quellen[..1])).is_ok());
+    assert!(start("Coulomb", "start", Some(&w.quellen)).is_ok());
+    vorbereitung::weg(&v, &id, um()).unwrap();
+    assert!(start("Gaußsches Gesetz", "start", None).is_ok());
+}
+
 /// Vorab-Prüfung #677, S1: a file with the topic in its name comes before one with it only in
 /// the text, a file counts by its best page, not by words spread over the whole text, and
 /// without a Cortex named only the Cortex of the best one is searched.
@@ -4944,6 +4981,10 @@ fn a_started_lesson_finds_its_prepared_section_with_a_finding_as_playable() {
     );
     let st = stand(&l.v, &l.brett).unwrap().unwrap();
     assert_eq!(st.abschnitte.as_deref(), Some(vorbereitung.as_str()));
+    // #2713: the tutor's context names what is built, so it is not built again.
+    let z = stand_zeile(&l.v, &l.brett).unwrap().unwrap();
+    let soll = format!("schon vorbereitet zu: „{}“.", st.schritte[0].titel);
+    assert!(z.contains(&soll) && z.contains("nicht noch einmal"), "{z}");
     let v = crate::erklaer::stand(&l.v, &vorbereitung, st.schritte.len()).unwrap();
     assert_eq!(v.bereit, 0);
     assert!(v.abschnitte[0].spielbar && !v.abschnitte[0].bereit);

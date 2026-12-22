@@ -67,6 +67,9 @@ fn a_heading_is_a_number_with_a_title_or_a_word_with_a_number() {
     assert_eq!(kopf("2. Optik"), Some((2, false)));
     assert_eq!(kopf("Aufgabe 3: Doppler"), Some((3, true)));
     assert_eq!(kopf("Exercise 12"), Some((12, true)));
+    assert_eq!(kopf("Aufgabe 1.2: Beugung"), Some((2, true)));
+    assert_eq!(kopf("Aufgabe 9.1"), Some((1, true)));
+    assert_eq!(kopf("1.2 Beugung"), None, "a section inside a task");
     assert_eq!(kopf("2 x + 1 = 0"), None, "a formula line");
     assert_eq!(kopf("1"), None, "a page number");
     assert_eq!(kopf("(1)"), None);
@@ -248,4 +251,38 @@ fn kopf_and_rahmen_handle_bom_crlf_multibyte_utf8_and_non_finite_coords() {
     assert_eq!(stellen.len(), 1);
     assert!(stellen[0].seitenverhaeltnis.is_finite());
     assert!(stellen[0].bereich.x.is_finite() && stellen[0].bereich.b.is_finite());
+}
+
+/// #2711: the statement word for word, over a page break, without head, foot and the next task.
+#[test]
+fn the_statement_is_taken_word_for_word_from_the_text() {
+    let s1 = "Optik, Blatt 9\nAufgabe 1: Feldoperator\nGegeben sei der Feldoperator E(r,t)  = i a.\na) Zeigen Sie, dass\n1";
+    let s2 =
+        "Optik, Blatt 9\n<n|E|n> = 0 gilt.\nAufgabe 2: Kohärente Zustände\nBerechnen Sie g1.\n2";
+    assert_eq!(
+        wortlaut_aus(&[s1, s2], 1).unwrap(),
+        "Aufgabe 1: Feldoperator\nGegeben sei der Feldoperator E(r,t)  = i a.\na) Zeigen Sie, dass\n<n|E|n> = 0 gilt."
+    );
+    assert_eq!(
+        wortlaut_aus(&[s1, s2], 2).unwrap(),
+        "Aufgabe 2: Kohärente Zustände\nBerechnen Sie g1."
+    );
+    assert_eq!(wortlaut_aus(&[s1, s2], 3), None);
+    assert_eq!(
+        wortlaut_aus(&["## Aufgabe 1\nZeige $a=b$.\n\n## Aufgabe 2\nx"], 1).unwrap(),
+        "## Aufgabe 1\nZeige $a=b$."
+    );
+}
+
+/// #2711: „Aufgabe 9.2“ is task 2 of sheet 9; each task ends at the next one.
+#[test]
+fn the_statement_of_a_sheet_prefixed_task_is_only_its_own() {
+    for blatt in [1, 9] {
+        let eins = format!("Aufgabe {blatt}.1: Gitter\nBerechnen Sie d.");
+        let zwei = format!("Aufgabe {blatt}.2: Linse\nBerechnen Sie f.");
+        let text = format!("{eins}\n{zwei}");
+        assert_eq!(wortlaut_aus(&[&text], 1), Some(eins));
+        assert_eq!(wortlaut_aus(&[&text], 2), Some(zwei));
+        assert_eq!(wortlaut_aus(&[&text], 9), None);
+    }
 }

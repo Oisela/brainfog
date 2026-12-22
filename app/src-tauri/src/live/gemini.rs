@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, FixedOffset, Local};
+use lern_core::bretter::fachgrenze::Fachgrenze;
 use lern_core::ki::{ausweichen, Gespraechsweg, KEIN_WEG};
 use lern_core::skills;
 use lern_core::verbindungen::ART_GOOGLE_API;
@@ -495,6 +496,8 @@ async fn conversation(
         .or_else(|| view.links.as_ref().and_then(|l| l.brett.as_ref()))
         .map(|b| b.id.clone())
         .or_else(|| chat_brett.clone());
+    let grenze = Fachgrenze::neu(&vault, live_brett.as_deref(), None);
+    let tools = tools.mit_grenze(grenze.clone());
     let (context, didaktik) =
         live_kontext_mit_didaktik(&vault, view, chat_brett.as_deref(), &history, since);
     let (mut sender, mut receiver) = tokio::time::timeout(
@@ -534,7 +537,10 @@ async fn conversation(
         &mut sender,
         &mut receiver,
         tools,
-        move |zeit| TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit),
+        move |zeit| {
+            TutorKasten::neu(vault_neu.clone(), &skills_neu, zeit)
+                .map(|k| k.mit_grenze(grenze.clone()))
+        },
         ende,
         regeln,
         || stand == tutor.frei_stand.load(Ordering::SeqCst),
@@ -628,7 +634,8 @@ fn live_kontext_mit_didaktik(
         vorlesen_an: Some(true),
         ..Default::default()
     };
-    let text = frage_kontext(vault, &kontext, jetzt);
+    let mut text = frage_kontext(vault, &kontext, jetzt);
+    text.push_str(&crate::tutor_frei::vorbereitungen_zeilen(vault, jetzt));
     let didaktik = didaktik_zustand(vault, &kontext, verlauf, None, Zweck::Gespraech);
     (text, didaktik)
 }

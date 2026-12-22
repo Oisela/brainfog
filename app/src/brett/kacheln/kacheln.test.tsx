@@ -25,7 +25,7 @@ it("every tile of 0.6 lies at its place, drawn or as a placeholder, and has a sh
   // The 3D tile loads three.js on demand.
   await act(() => vi.dynamicImportSettled());
   const stueck = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
-  expect(KACHELN.slice(1).map((el) => (stueck(el.id).querySelector(".brett-kasten-titel") ?? stueck(el.id)).textContent)).toEqual(["E(r)", "Tabelle", "3D", ""]);
+  expect(KACHELN.slice(1).map((el) => (stueck(el.id).querySelector(".brett-kasten-titel") ?? stueck(el.id)).textContent)).toEqual(["E(r)", "Tabelle", "3DZurück auf Anfang", ""]);
   // The calculation is drawn by the formula engine (A3), line by line.
   expect(stueck("r1").querySelectorAll("[data-zeile]").length).toBe(2);
   // One board unit is 10 px; a calculation takes the room the core guesses for its lines.

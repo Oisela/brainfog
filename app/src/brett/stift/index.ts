@@ -123,7 +123,7 @@ export {
   type ExportOptionen,
 } from "./leinwand";
 
-export { LIVEBLICK_PAUSE_MS, SchreibLeinwand, type SchreibLeinwandProps } from "./SchreibLeinwand";
+export { LIVEBLICK_EXPORT_SKALA, LIVEBLICK_PAUSE_MS, SchreibLeinwand, type SchreibLeinwandProps } from "./SchreibLeinwand";
 
 export {
   STANDARD_VERLAUF_GRENZE,

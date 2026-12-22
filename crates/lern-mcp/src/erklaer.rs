@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use lern_core::bretter::protokoll;
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::erklaer::{
-    self, bibliothek, vorlagen, vorlagen::VORLAGEN, DrehbuchSchritt, Probe, ProbeStand,
+    self, bibliothek, vorlagen, vorlagen::VORLAGEN, AbschnittStand, DrehbuchSchritt, Probe,
+    ProbeStand,
 };
 use lern_core::tafeln::{self, Quelle};
 use lern_core::Id;
@@ -87,6 +88,9 @@ impl Werkzeuge {
         let jetzt = chrono::Local::now().fixed_offset();
         let neu = tafeln::neu(&self.vault, titel, Quelle::Geruest(html), None, &[], jetzt)
             .map_err(fehler)?;
+        self.schon_bereit(plan, |a| {
+            tafeln::lesen(&self.vault, &a.tafel).is_ok_and(|t| t.tafel.titel == neu.tafel.titel)
+        })?;
         let bitte = ereignis(&[
             ("art", &json!("wb_probe_bitte")),
             ("plan", &e["plan"]),
@@ -167,6 +171,22 @@ impl Werkzeuge {
         pretty(&aus)
     }
 
+    /// A section of `plan` that is ready is not built a second time (#2713): refused, with its point.
+    fn schon_bereit(&self, plan: &str, passt: impl Fn(&AbschnittStand) -> bool) -> ToolResult<()> {
+        let fertig = erklaer::stand(&self.vault, plan, usize::MAX)
+            .map_err(fehler)?
+            .abschnitte
+            .into_iter()
+            .find(|a| a.bereit && passt(a));
+        match fertig {
+            Some(a) => Err(format!(
+                "Fehler: Der Abschnitt zu `punkt` {} ist schon fertig vorbereitet (Tafel {}). Bau ihn nicht noch einmal, mach mit dem nächsten fehlenden Punkt weiter.",
+                a.punkt, a.tafel
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// How often a tile of this title was built for this plan: a mended tile keeps its title.
     fn erklaer_runden(&self, plan: &str, titel: &str) -> ToolResult<usize> {
         let gleiche: Vec<String> = tafeln::liste(&self.vault, None)
@@ -217,6 +237,10 @@ impl Werkzeuge {
         self.schreiben_frei(w)?;
         let plan = e["plan"].as_str().unwrap_or_default();
         let tafel = e["tafel"].as_str().unwrap_or_default();
+        // Its script may still be mended; a second tile for the same point may not come.
+        self.schon_bereit(plan, |a| {
+            e["punkt"].as_u64() == Some(a.punkt as u64) && a.tafel != tafel
+        })?;
         if let (Ok(Some(p)), Ok(t)) = (
             erklaer::probe_von(&self.vault, tafel),
             tafeln::lesen(&self.vault, tafel),
@@ -654,6 +678,14 @@ Erklaer.regler("lambda", {titel: "λ", von: -2, bis: 2, wert: 1}, (w) => {
         assert_eq!(a["abschnitt"]["bereit"], true);
         assert_eq!(a["abschnitt"]["probe"], "bestanden");
         assert_eq!(a["hinweis"], "Der Abschnitt ist bereit.");
+        // #2713: ready is ready, its tile is not made a second time, under no other name either.
+        for f in [
+            w.drehbuch_schreiben(&drehbuch("andere", "zylinder"), &wunsch()),
+            w.erklaer_bauen(&bau("Linienladung"), &wunsch(), KURZ),
+        ] {
+            assert!(f.unwrap_err().contains("schon fertig vorbereitet"));
+        }
+        assert_eq!(log(w.vault(), "wb_abschnitt").len(), 3);
         let s = erklaer::stand(w.vault(), PLAN, 3).unwrap();
         assert_eq!((s.bereit, s.geplant), (1, 3));
         let abschnitt = &erklaer::abschnitte(w.vault(), PLAN).unwrap()[0];

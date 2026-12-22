@@ -16,7 +16,8 @@ import { BUDGET_ZIEL_KEY } from "./gefuehrt/BudgetLink";
 import type { GefuehrtApi, GefuehrtStand, SitzungsAnsicht } from "./gefuehrt/api";
 import { GefuehrtSteuerung } from "./gefuehrt/steuerung";
 import { TutorSteuerung } from "./steuerung";
-import { strukturBus } from "./strukturBus";
+import { tutorBrett } from "../brett/seite";
+import { plan } from "../brett/lektion";
 import type { Budgetstand, PanelAntwort } from "./typen";
 
 const { listenMock, tutorBudgetMock, speichereAbschlussMock } = vi.hoisted(() => ({
@@ -84,7 +85,8 @@ describe("tutor cleanup hardening (#2665)", () => {
     tutorBudgetMock.mockReset();
     speichereAbschlussMock.mockReset();
     originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-    strukturBus.schliesse();
+    plan.leere();
+    tutorBrett.setze(null);
     hansKachelBus.zuruecksetzen();
     loesche(BUDGET_ZIEL_KEY);
     box = document.createElement("div");
@@ -97,8 +99,9 @@ describe("tutor cleanup hardening (#2665)", () => {
       root.unmount();
     });
     box.remove();
+    plan.leere();
+    tutorBrett.setze(null);
     hansKachelBus.zuruecksetzen();
-    strukturBus.schliesse();
     loesche(BUDGET_ZIEL_KEY);
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     if (originalClipboard) {
@@ -171,7 +174,6 @@ describe("tutor cleanup hardening (#2665)", () => {
   });
 
   it("HansKachelBuehne removes drag window listeners and clears the copied-to-lesson timer on unmount", async () => {
-    strukturBus.oeffne("lektion", { titel: "Test-Lektion" });
     hansKachelBus.oeffne(0, { kontext: "tutor" });
 
     const addSpy = vi.spyOn(window, "addEventListener");
@@ -195,16 +197,7 @@ describe("tutor cleanup hardening (#2665)", () => {
     expect(addedUp).toBeGreaterThanOrEqual(1);
     expect(addedCancel).toBeGreaterThanOrEqual(1);
 
-    // Also trigger the 1800ms "In Lektion" feedback timer.
-    const uebernehmen = [...box.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-      b.textContent?.includes("In Lektion"),
-    )!;
-    expect(uebernehmen).not.toBeNull();
-    act(() => {
-      uebernehmen.click();
-    });
-    expect(vi.getTimerCount()).toBeGreaterThanOrEqual(1);
-
+    // Verify drag listener cleanup on unmount.
     await act(async () => {
       root.unmount();
     });

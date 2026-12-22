@@ -516,8 +516,6 @@ pub enum Form {
     },
     /// A check tile (0.9, WBA2): `abfrage` is one of [`ABFRAGEN`], `daten` what the app shows
     /// for that kind (the fields of `AbfrageDaten` in the app).
-    // Not in the app's types yet: its renderers come with the whiteboard (0.9, B1).
-    #[cfg_attr(feature = "ts", ts(skip))]
     Abfrage {
         abfrage: String,
         #[serde(default)]
@@ -530,8 +528,6 @@ pub enum Form {
         rahmen: Rahmen,
     },
     /// Where the topic shows up in practice (0.9, WBA2).
-    // Not in the app's types yet: its renderers come with the whiteboard (0.9, B1).
-    #[cfg_attr(feature = "ts", ts(skip))]
     Anwendung {
         #[serde(default)]
         #[cfg_attr(feature = "ts", ts(optional))]
@@ -541,8 +537,6 @@ pub enum Form {
         rahmen: Rahmen,
     },
     /// The small copy a closed pop-up leaves on the board (0.9, WBA2); a tap opens it again.
-    // Not in the app's types yet: its renderers come with the whiteboard (0.9, B1).
-    #[cfg_attr(feature = "ts", ts(skip))]
     Kopie {
         popup: Popup,
         #[serde(default)]
@@ -3200,6 +3194,7 @@ pub mod bau;
 pub mod begleit;
 pub mod block;
 pub mod chat_formel;
+pub mod fachgrenze;
 pub mod felder;
 pub mod formel;
 mod fortschreiben;

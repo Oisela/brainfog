@@ -625,7 +625,7 @@ describe("Kachel loesungsblatt", () => {
 
   it("explains a symbol on hover with its meaning and unit", async () => {
     await zeige();
-    const sym = alle("[data-symbol]");
+    const sym = alle(".katex-html [data-symbol]");
     expect(sym.length).toBeGreaterThan(0);
     expect(sym.every((s) => s.textContent === "v")).toBe(true);
     expect(sym[0].title).toBe("speed of the atom [m/s]");
@@ -840,5 +840,266 @@ describe("Backward Fading im Lösungsblatt (#2123)", () => {
       root.render(<BlattInhalt blatt={blatt} oeffne={() => {}} ausblendStufe="letzte_zwei_fehlen" druck />);
     });
     expect(box.querySelector(".lb-ausblend-stufe")).toBeNull();
+  });
+});
+
+describe("Schreibort & Korrigieren im Lösungsblatt (WBB1)", () => {
+  let box: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    localStorage.clear();
+    box = document.createElement("div");
+    document.body.appendChild(box);
+    root = createRoot(box);
+    aufrufe.length = 0;
+    blatt = beispiel();
+  });
+
+  afterEach(async () => {
+    const { plan } = await import("../lektion");
+    plan.leere();
+    await act(async () => root.unmount());
+    box.remove();
+  });
+
+  it("opens SchreibLeinwand by default when uebung.schreibort is unset and respects planStand.schreibort='papier'", async () => {
+    const { plan } = await import("../lektion");
+    const stand = { id: "B-SCHREIB", titel: "Übung", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+
+    await act(async () => {
+      root.render(
+        <BrettKontext.Provider value={stand}>
+          <LoesungsblattKachel el={el} style={{ width: 600 }} />
+        </BrettKontext.Provider>,
+      );
+    });
+    await act(async () => {
+      await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+    });
+    expect(box.querySelector(".lb-schreibblatt-knopf")?.getAttribute("aria-pressed")).toBe("true");
+
+    // Global storage set to "app" must NOT override an exercise started on paper.
+    localStorage.setItem("uebung.schreibort", "app");
+    const papierStand = {
+      id: "B-PAPIER",
+      titel: "Übung Papier",
+      elemente: [el],
+      fremde: [],
+      verbindungen: [],
+      schritte: [],
+      gemeldet: [],
+    } as unknown as BrettStand;
+    const origInvoke = (await import("@tauri-apps/api/core")).invoke;
+    vi.mocked(origInvoke);
+    const spy = vi.spyOn(plan, "stand").mockReturnValue({
+      plan: "P-PAP",
+      ablauf: "uebung",
+      fertig: false,
+      selbst: true,
+      schreibort: "papier",
+      schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+    });
+    try {
+      await act(async () => {
+        root.render(
+          <BrettKontext.Provider value={papierStand}>
+            <LoesungsblattKachel el={{ ...el, id: "k2" }} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        );
+      });
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      expect(box.querySelector(".lb-schreibblatt-knopf")?.getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("Korrigieren sends RECHENWEG_VERGLEICHEN via sendeAnTutor instead of hijacking hilfe and reports when no tutor listens", async () => {
+    const { plan } = await import("../lektion");
+    const { hoereTutorAnfragen } = await import("../../tutor/anfrage");
+    const { RECHENWEG_VERGLEICHEN } = await import("../uebung");
+    const stand = { id: "B-KORR", titel: "Übung Korrektur", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const spy = vi.spyOn(plan, "stand").mockReturnValue({
+      plan: "P-KORR",
+      ablauf: "uebung",
+      fertig: false,
+      selbst: true,
+      schreibort: "app",
+      schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+    });
+    try {
+      await act(async () => {
+        root.render(
+          <BrettKontext.Provider value={stand}>
+            <LoesungsblattKachel el={{ ...el, id: "k-korr" }} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        );
+      });
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      const knopf = box.querySelector<HTMLButtonElement>('[data-testid="lb-korrigieren"]');
+      expect(knopf).not.toBeNull();
+
+      // Without a listening tutor: shows honest status message.
+      await act(async () => knopf!.click());
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      expect(box.textContent).toContain("Der Tutor ist hier gerade nicht da.");
+
+      // With a listening tutor: receives RECHENWEG_VERGLEICHEN.
+      const empfangen: { aktion: string; text: string }[] = [];
+      const abmelden = hoereTutorAnfragen((a) => empfangen.push(a));
+      try {
+        await act(async () => knopf!.click());
+        await act(async () => {
+          await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+        });
+        expect(empfangen).toEqual([{ aktion: "weiter", text: RECHENWEG_VERGLEICHEN }]);
+      } finally {
+        abmelden();
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("Korrigieren shows a hint when Live-Blick starteBlatt returns false while a tutor listens", async () => {
+    const { plan } = await import("../lektion");
+    const { hoereTutorAnfragen } = await import("../../tutor/anfrage");
+    const { uebungLiveBlick } = await import("../../liveblick/uebungBruecke");
+    const { erstelleSchreibblatt, speichereSchreibblatt } = await import("../stift");
+    const stand = { id: "B-FAIL", titel: "Übung Fehler", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const spy = vi.spyOn(plan, "stand").mockReturnValue({
+      plan: "P-FAIL",
+      ablauf: "uebung",
+      fertig: false,
+      selbst: true,
+      schreibort: "app",
+      schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+    });
+    const daten = erstelleSchreibblatt(blatt.id);
+    daten.seiten[0].striche = [{ id: "s1", werkzeug: "stift", farbe: "#111111", breite: 2, punkte: [{ x: 10, y: 10, druck: 0.5 }, { x: 40, y: 10, druck: 0.5 }] }] as never;
+    speichereSchreibblatt(daten);
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(new Proxy({}, { get: (o, k) => (o as Record<PropertyKey, unknown>)[k] ?? (() => {}) }) as never);
+    const urlSpy = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,");
+    const abHost = uebungLiveBlick.registriereHost(() => {}, {
+      starten: async () => false,
+      frame: async () => {},
+      stoppen: async () => {},
+    });
+    const abTutor = hoereTutorAnfragen(() => {});
+    try {
+      await act(async () => {
+        root.render(
+          <BrettKontext.Provider value={stand}>
+            <LoesungsblattKachel el={{ ...el, id: "k-fail" }} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        );
+      });
+      await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+      await act(async () => box.querySelector<HTMLButtonElement>('[data-testid="lb-korrigieren"]')!.click());
+      await act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+      expect(box.textContent).toContain("Das Schreibblatt konnte nicht an den Live-Blick übergeben werden.");
+    } finally {
+      abTutor();
+      abHost();
+      spy.mockRestore();
+      ctxSpy.mockRestore();
+      urlSpy.mockRestore();
+      localStorage.clear();
+    }
+  });
+
+  it("Korrigieren sends the active page to the Live-Blick, on the first click and again while it runs", async () => {
+    const { plan } = await import("../lektion");
+    const { hoereTutorAnfragen } = await import("../../tutor/anfrage");
+    const { uebungLiveBlick } = await import("../../liveblick/uebungBruecke");
+    const { erstelleSchreibblatt, fuegeSeiteHinzu, speichereSchreibblatt } = await import("../stift");
+    const stand = { id: "B-SEITE", titel: "Übung Seiten", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const spy = vi.spyOn(plan, "stand").mockReturnValue({
+      plan: "P-SEITE",
+      ablauf: "uebung",
+      fertig: false,
+      selbst: true,
+      schreibort: "app",
+      schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+    });
+    // Every canvas "image" lists the numbers drawn on it, so a page is known by its stroke's coordinates.
+    const gemalt = new WeakMap<object, number[]>();
+    const ctxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      const zahlen: number[] = [];
+      gemalt.set(this, zahlen);
+      return new Proxy({} as Record<string | symbol, unknown>, {
+        get: (o, k) => o[k] ?? ((...a: unknown[]) => void zahlen.push(...a.filter((x): x is number => typeof x === "number"))),
+      }) as never;
+    });
+    const urlSpy = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(function (this: HTMLCanvasElement) {
+      return `data:image/png;zahlen,${(gemalt.get(this) ?? []).join(",")}`;
+    });
+    const strich = (sid: string, x: number) => ({
+      id: sid,
+      werkzeug: "stift" as const,
+      farbe: "#111111",
+      breite: 2,
+      punkte: [
+        { x, y: x, druck: 0.5 },
+        { x: x + 40, y: x, druck: 0.5 },
+      ],
+    });
+    const blattId = blatt.id;
+    const zwei = fuegeSeiteHinzu(erstelleSchreibblatt(blattId));
+    zwei.seiten[0].striche = [strich("s1", 211)] as never;
+    zwei.seiten[1].striche = [strich("s2", 433)] as never;
+    expect(zwei.aktiveSeite).toBe(1);
+    speichereSchreibblatt(zwei);
+
+    const ablauf: string[] = [];
+    const starten = vi.fn(async (_w: { seite?: number | null }, bild: string) => (ablauf.push(`start ${bild}`), true));
+    const abHost = uebungLiveBlick.registriereHost(() => {}, {
+      starten: starten as never,
+      frame: async (bild) => {
+        await Promise.resolve();
+        ablauf.push(`frame ${bild}`);
+      },
+      stoppen: async () => {},
+    });
+    const abTutor = hoereTutorAnfragen(() => ablauf.push("tutor"));
+    const fertig = () => act(async () => void (await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete()));
+    try {
+      await act(async () => {
+        root.render(
+          <BrettKontext.Provider value={stand}>
+            <LoesungsblattKachel el={{ ...el, id: "k-seite" }} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        );
+      });
+      await fertig();
+      const knopf = box.querySelector<HTMLButtonElement>('[data-testid="lb-korrigieren"]')!;
+      await act(async () => knopf.click());
+      await fertig();
+      expect(ablauf.map((a) => a.split(" ")[0])).toEqual(["start", "tutor"]);
+      expect(starten.mock.calls[0][0].seite).toBe(2);
+      ablauf.push("--");
+      await act(async () => knopf.click());
+      await fertig();
+      const danach = ablauf.slice(ablauf.indexOf("--") + 1);
+      expect(danach.map((a) => a.split(" ")[0])).toEqual(["frame", "tutor"]);
+      for (const bild of [ablauf[0], danach[0]]) {
+        expect(bild).toContain("433");
+        expect(bild).not.toContain("211");
+      }
+    } finally {
+      abTutor();
+      abHost();
+      spy.mockRestore();
+      ctxSpy.mockRestore();
+      urlSpy.mockRestore();
+      localStorage.clear();
+    }
   });
 });

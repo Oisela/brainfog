@@ -337,7 +337,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       />
       {/* Outside the views, so a break covers focus mode too and ends without changing it. */}
       <PausenUhr gesperrt={z.feedback} />
-      {/* Global probe service so `wb_probe_bitte` is always answered even when StrukturArbeitsflaeche is active. */}
+      {/* Global probe service so `wb_probe_bitte` is always answered on every page. */}
       <ProbeLaeufer />
     </div>
   );

@@ -5490,3 +5490,81 @@ fn beside_an_open_file_built_and_fetched_tiles_count_too() {
     }
     assert_eq!(bretter::lesen(w.vault(), &brett).unwrap().elemente.len(), 3);
 }
+
+/// #2712: a question in one subject opened the PDF of another one. Its hit comes last and marked,
+/// is not opened by itself, and `zeige_pdf` refuses it until his words name the subject.
+#[test]
+fn a_pdf_of_another_subject_is_never_opened_unasked() {
+    use lern_core::bretter::{fachgrenze::Fachgrenze, whiteboards};
+    use lern_core::dateien::{self, Schalter};
+    let (_d, w) = beispiel();
+    let v = w.vault();
+    v.set_device("pc").unwrap();
+    let drive = tempfile::tempdir().unwrap();
+    let (optik, ex3) = (
+        "19-Klassische und Quantenoptik",
+        "05-Experimentalphysik III",
+    );
+    let vid = dateien::einrichten(v, drive.path()).unwrap().id;
+    for (fach, datei) in [(optik, "Skript.pdf"), (ex3, "Felder.pdf")] {
+        std::fs::create_dir(drive.path().join(fach)).unwrap();
+        std::fs::write(drive.path().join(fach).join(datei), "%PDF").unwrap();
+        dateien::schalter_setzen(v, vid, fach, Schalter::Cortex, true).unwrap();
+    }
+    dateien::einlesen(v, vid).unwrap();
+    let text = |quelle: &str, text: &str| {
+        let s = lern_core::quelltext::SeitenText {
+            seite: 7,
+            text: text.into(),
+        };
+        lern_core::pdftext::ablegen(v, quelle, &[s]).unwrap();
+    };
+    let (fremd, eigen) = (format!("{ex3}/Felder.pdf"), format!("{optik}/Skript.pdf"));
+    text(&fremd, "Feldoperator Feldoperator Feldoperator");
+    let brett = whiteboards::anlegen(v, optik, jetzt()).unwrap();
+    let zug = |frage: &str| {
+        kasten(&w, FREI)
+            .mit_grenze(Fachgrenze::neu(v, Some(&brett.id), None))
+            .mit_auftrag(frage)
+    };
+    let suche = |k: &mut TutorKasten| {
+        let e = rufe(k, "suche", json!({"text": "Feldoperator"}));
+        assert!(!e.fehler, "{}", e.text);
+        parse(&e.text)
+    };
+    let zeige = json!({"quelle": fremd, "seite": 7});
+
+    // Only the other subject has it: named, not opened.
+    let mut k = zug("Was ist der Feldoperator?");
+    let t = suche(&mut k);
+    assert_eq!(t["treffer"][0]["fremdes_fach"], ex3, "{t}");
+    assert!(t.get("fundstelle").is_none(), "{t}");
+    let e = rufe(&mut k, "zeige_pdf", zeige.clone());
+    assert!(e.fehler && e.text.contains(optik), "{}", e.text);
+    // Nor by the ID of a source that names the file.
+    let id = lern_core::Id::new();
+    std::fs::create_dir_all(v.path("quellen")).unwrap();
+    std::fs::write(
+        v.path(&format!("quellen/{id}-felder.md")),
+        format!("---\nid: {id}\ntyp: quelle\nschema: 1\ntitel: Felder\ndatei: {fremd}\n---\n"),
+    )
+    .unwrap();
+    let e = rufe(&mut k, "zeige_pdf", json!({"quelle": id.to_string()}));
+    assert!(e.fehler && e.text.contains(ex3), "{}", e.text);
+    assert!(buehne::befehle_nach(v, None).unwrap().is_empty());
+
+    // The active subject has it too: that one opens, whatever the search ranks.
+    text(
+        &eigen,
+        "Seite mit vielen Worten und einem Feldoperator darin",
+    );
+    let t = suche(&mut k);
+    assert_eq!(t["fundstelle"]["quelle"], eigen, "{t}");
+    let letzter = t["treffer"].as_array().unwrap().last().unwrap();
+    assert_eq!(letzter["quelle"], fremd, "{t}");
+
+    // He names the other subject himself.
+    let mut k = zug("Zeig mir den Feldoperator aus Experimentalphysik III");
+    let e = rufe(&mut k, "zeige_pdf", zeige);
+    assert!(!e.fehler, "{}", e.text);
+}

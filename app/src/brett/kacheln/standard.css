@@ -1,0 +1,557 @@
+/* Productive tile standard, Abfragen, Feynman 2x2, Matrix-Raster markers & pop-ups (0.9, WBB1).
+   Tokens only so scripts/ui-pruefe.sh stays green. Max tile width = 2 matrix cells (1160px). */
+
+.brett-el.kachel-std {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--brett-schrift-klein);
+  line-height: 1.45;
+  white-space: normal;
+  /* Strict cap from SOLL-VERHALTEN.md §2 / matrix.rs: no tile wider than 2 cells (2*560 + 40). */
+  max-width: 1160px;
+  overflow: hidden;
+}
+
+/* Cap loose framed/text/calculation and media tiles so widescreen viewports (1920/2560) never stretch them past 2 matrix cells. */
+.brett-el.brett-gerahmt,
+.brett-el.brett-text,
+.brett-el.brett-rechnung,
+.brett-el.brett-erklaer,
+.brett-el.brett-dreid,
+.brett-el.brett-graph,
+.brett-el.brett-tabelle,
+.brett-el.brett-pdf,
+.brett-el.brett-loesungsblatt {
+  max-width: 1160px;
+}
+
+.kachel-std-kopf {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--muted);
+  font-size: var(--t-s);
+  flex-shrink: 0;
+}
+
+.kachel-std-titel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.kachel-std-kopf > button {
+  padding: var(--s1);
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.kachel-std-kopf > .kachel-std-anfang {
+  font-size: var(--t-xs);
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
+.kachel-std-inhalt {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.kachel-std-fuss {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s1);
+  flex-shrink: 0;
+}
+
+.kachel-std-fuss > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 28px;
+  white-space: nowrap;
+}
+
+.kachel-std-schleier {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--sheet) 85%, transparent);
+  color: var(--muted);
+}
+
+.kachel-std-optionen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.kachel-std-optionen button[data-urteil="richtig"] {
+  border-color: var(--ok);
+}
+
+.kachel-std-optionen button[data-urteil="falsch"] {
+  border-color: var(--bad);
+}
+
+.kachel-std-erklaerung {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding-left: var(--s2);
+  border-left: 3px solid var(--bad);
+}
+
+.kachel-std-erklaerung[data-stand="richtig"] {
+  border-left-color: var(--ok);
+}
+
+.kachel-std-erklaerung[data-stand="teils"],
+.kachel-std-erklaerung[data-stand="weiss-nicht"] {
+  border-left-color: var(--accent);
+}
+
+.kachel-std-eingabe {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+}
+
+.kachel-abf-inhalt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-height: 0;
+}
+
+.kachel-abf-confidence {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.kachel-abf-luecke {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.kachel-abf-luecke-formel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--t-m);
+}
+
+.kachel-abf-luecke-punkt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1) var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px dashed var(--x1);
+  background: color-mix(in srgb, var(--x1) 14%, transparent);
+  cursor: pointer;
+}
+
+.kachel-abf-luecke-punkt i {
+  display: block;
+  width: 0.38rem;
+  height: 0.38rem;
+  border-radius: 50%;
+  background: var(--x1);
+}
+
+.kachel-abf-luecke-antwort {
+  padding: 0 var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok);
+}
+
+.kachel-abf-wege {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.kachel-abf-paare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.kachel-abf-paare > label,
+.kachel-abf-sortier {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1);
+}
+
+:is(.kachel-abf-paare > label, .kachel-abf-sortier, .kachel-abf-reihe li)[data-ok="true"] {
+  color: var(--ok);
+}
+
+:is(.kachel-abf-paare > label, .kachel-abf-sortier, .kachel-abf-reihe li)[data-ok="false"] {
+  color: var(--bad);
+}
+
+.kachel-abf-loesung {
+  margin-left: var(--s2);
+  color: var(--muted);
+}
+
+.kachel-abf-reihe {
+  margin: 0;
+  padding-left: var(--s6);
+}
+
+.kachel-abf-reihe li {
+  padding: var(--s1) 0;
+}
+
+.kachel-abf-reihe-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.kachel-abf-reihe-zeile > .lesetext {
+  flex: 1;
+  min-width: 0;
+}
+
+.kachel-abf-reihe-zeile > .kachel-abf-loesung {
+  margin-left: 0;
+  flex-shrink: 0;
+}
+
+.kachel-abf-pfeile {
+  display: inline-flex;
+  gap: var(--s1);
+  flex-shrink: 0;
+}
+
+.kachel-abf-skizze {
+  height: 4.5rem;
+  width: auto;
+  align-self: center;
+  color: var(--ink);
+  font-size: var(--t-s);
+}
+
+.kachel-abf-skizze text {
+  fill: var(--accent);
+  font-weight: 700;
+}
+
+/* 2x2 Feynman tile: 2 columns (left: numbered Tutor questions + green checkmarks; right: transcript). */
+.kachel-feynman-spalten {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: var(--s3);
+  flex: 1;
+  min-height: 0;
+}
+
+.kachel-feynman-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.kachel-feynman-fragen {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.kachel-feynman-frage {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: inherit;
+  text-align: left;
+}
+
+.kachel-feynman-nr {
+  flex: none;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.kachel-feynman-ftext {
+  flex: 1;
+  min-width: 0;
+}
+
+.kachel-feynman-haken {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  border: 1px solid var(--rule);
+  color: var(--ok);
+  font-size: var(--t-xs);
+  font-weight: 700;
+}
+
+.kachel-feynman-haken.ok {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+
+.kachel-feynman-transkript {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.kachel-feynman-transkript-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1);
+}
+
+.kachel-abf-kurz {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: var(--s1);
+}
+
+.kachel-abf-kurz > .kachel-std {
+  position: relative;
+  inset: auto;
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.kachel-abf-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.kachel-abf-status-luft {
+  flex: 1;
+}
+
+.kachel-abf-status > button[aria-current] {
+  background: var(--ink);
+  color: var(--sheet);
+}
+
+.kachel-abf-status > button[data-fertig] {
+  color: var(--ok);
+}
+
+/* Matrix-Raster badges, blur-to-uncover overlays, raster titles & unified calculation frames (WB-B1). */
+.brett-raster-rahmen {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-md);
+  pointer-events: none;
+}
+
+.brett-raster-rahmen::before {
+  content: attr(data-raster-titel);
+  position: absolute;
+  left: var(--s2);
+  bottom: calc(100% + var(--s1));
+  font-size: var(--brett-schrift-notiz);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.brett-rechenrahmen-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  pointer-events: none;
+}
+
+.brett-rechenrahmen-box::before {
+  content: attr(data-rechenrahmen-titel);
+  position: absolute;
+  left: var(--s3);
+  top: var(--s1);
+  font-size: var(--brett-schrift-mini);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* The letter sits in the tile's bottom right corner, over the last button without this room. */
+.brett-el > .kachel-std-fuss {
+  padding-right: var(--s4);
+}
+
+.brett-buchstabe {
+  position: absolute;
+  bottom: var(--s1);
+  right: var(--s1);
+  display: grid;
+  place-items: center;
+  width: calc(4.5 * var(--s1));
+  height: calc(4.5 * var(--s1));
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule);
+  background: var(--faint);
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--t-xs);
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.brett-aufdecken-schleier {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--sheet) 45%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--muted);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+/* Productive pop-up dialog ("Kurz-Check" & "Was willst du lernen?"). */
+.kachel-popup {
+  width: min(680px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.kachel-popup-kopf {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.kachel-popup-kopf h2 {
+  margin: 0;
+  font-size: var(--t-l);
+}
+
+.kachel-popup-kopf p {
+  margin: var(--s1) 0 0;
+}
+
+.kachel-popup-fuss {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--rule);
+}
+
+.kachel-popup-liste {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.kachel-popup-zeile {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.kachel-popup-zeile.ok {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--rule));
+  background: color-mix(in srgb, var(--ok) 10%, var(--paper));
+}
+
+.kachel-popup-zeile.laeuft {
+  border-color: var(--accent);
+}
+
+.kachel-popup-zeile.offen {
+  opacity: 0.55;
+}
+
+/* 3D tile reset button right in its head bar. */
+.brett-dreid-titel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.brett-dreid-zurueck {
+  font-size: var(--t-xs);
+  min-height: 0;
+  padding: 0 var(--s1);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+}

@@ -77,7 +77,7 @@ export function titelNeu(g: GruppeEl, text: string): BrettEreignis | null {
 }
 
 /** Harmonized default sizes of new tiles laid from the menu, in units (1 unit = 10 px at 100 %; #2451). */
-const GROESSE = { notiz: [40, 28], pdf: [56, 76], brett: [40, 28] } as const;
+const GROESSE = { notiz: [40, 28], pdf: [56, 76], brett: [40, 28], tafel: [96, 54] } as const;
 
 /** A note, a PDF or a whiteboard from the Cortex as a tile with `wer: ich`, its top left at world pixel (px, py). */
 export function dateiKachel(art: keyof typeof GROESSE, ziel: string, px: number, py: number, id: string): BrettEreignis {

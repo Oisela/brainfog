@@ -18,6 +18,8 @@ use chrono::{DateTime, FixedOffset};
 use lern_core::blatt::{self, BlattEingabe};
 use lern_core::bretter::arten::{self, ErklaerArt, Genauigkeit};
 use lern_core::bretter::begleit::{self, Begleit};
+use lern_core::bretter::fachgrenze::Fachgrenze;
+use lern_core::bretter::protokoll;
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::buehne::{self, Befehl, Bereich, Markierung, Spalte};
 use lern_core::dialog::{Ergebnis, WerkzeugAufruf, WerkzeugDef, Werkzeugkasten};
@@ -300,6 +302,8 @@ pub struct Runde {
     pub begleit: Option<Begleit>,
     /// New tiles this answer laid, for the limit beside an open file.
     pub kacheln: usize,
+    /// The active subject: a PDF of another one is not opened (#2712).
+    pub grenze: Fachgrenze,
 }
 
 /// The tools of one turn.
@@ -356,6 +360,13 @@ impl TutorKasten {
     pub fn mit_auftrag(mut self, frage: &str) -> Self {
         self.runde.art = arten::aus_auftrag(frage).map(|e| e.art);
         self.runde.genauigkeit = arten::genauigkeit_aus_auftrag(frage);
+        self.runde.grenze = std::mem::take(&mut self.runde.grenze).mit_frage(self.w.vault(), frage);
+        self
+    }
+
+    /// Keeps the turn to the PDFs of the active subject (#2712).
+    pub fn mit_grenze(mut self, grenze: Fachgrenze) -> Self {
+        self.runde.grenze = grenze;
         self
     }
 
@@ -521,12 +532,36 @@ impl TutorKasten {
         // The subject whose script ranks first (QP1); without one all plans count in their order.
         let fach = match e["fach"].as_str() {
             Some(f) => Some(self.w.fach(f)?.id.to_string()),
-            None => None,
+            None => self
+                .runde
+                .grenze
+                .aktiv
+                .as_deref()
+                .and_then(|c| protokoll::fach_des_cortex(self.w.vault(), c).ok()?)
+                .map(|id| id.to_string()),
         };
-        let roh = self
-            .w
-            .suche_im_fach(text, Some(anzahl * 3), fach.as_deref())?;
-        let roh: Value = serde_json::from_str(&roh).map_err(|e| format!("Fehler: {e}"))?;
+        // With a subject to keep to, other subjects' hits must not crowd its own out.
+        let holen = match self.runde.grenze.aktiv {
+            Some(_) => crate::werkzeuge::MAX_ANZAHL,
+            None => anzahl * 3,
+        };
+        let roh = self.w.suche_im_fach(text, Some(holen), fach.as_deref())?;
+        let mut roh: Value = serde_json::from_str(&roh).map_err(|e| format!("Fehler: {e}"))?;
+        // #2712: PDFs of another subject come last, marked, and are never opened by themselves.
+        if let Some(liste) = roh["treffer"].as_array_mut() {
+            let quellen: Vec<&str> = liste.iter().filter_map(|h| h["quelle"].as_str()).collect();
+            let fremd = self
+                .runde
+                .grenze
+                .fremde(self.w.vault(), &quellen)
+                .map_err(|e| format!("Fehler: {e}"))?;
+            for h in liste.iter_mut() {
+                if let Some(f) = h["quelle"].as_str().and_then(|q| fremd.get(q)) {
+                    h["fremdes_fach"] = json!(f);
+                }
+            }
+            liste.sort_by_key(|h| h["fremdes_fach"].is_string());
+        }
         let lage = self.lage()?;
         let mut treffer = Vec::new();
         for h in roh["treffer"].as_array().into_iter().flatten() {
@@ -534,7 +569,11 @@ impl TutorKasten {
             // `quelle` and `seite` are what `zeige_pdf` and an `ausschnitt` need, the snippet
             // stays out: a sheet's text may hold its solution.
             let t = if h["typ"] == "pdf" {
-                json!({"typ": "pdf", "quelle": h["quelle"], "seite": h["seite"], "titel": h["titel"]})
+                let mut t = json!({"typ": "pdf", "quelle": h["quelle"], "seite": h["seite"], "titel": h["titel"]});
+                if h["fremdes_fach"].is_string() {
+                    t["fremdes_fach"] = h["fremdes_fach"].clone();
+                }
+                t
             } else {
                 let pfad = h["pfad"].as_str().unwrap_or_default();
                 let Ok(datei) = lesen::read(self.w.vault(), pfad) else {
@@ -566,7 +605,7 @@ impl TutorKasten {
         .then(|| {
             treffer
                 .iter()
-                .find(|t| t["typ"] == "pdf" && t["seite"].is_u64())
+                .find(|t| t["typ"] == "pdf" && t["seite"].is_u64() && t["fremdes_fach"].is_null())
                 .map(|t| {
                     (
                         t["quelle"].as_str().unwrap_or_default().to_string(),
@@ -841,10 +880,21 @@ impl TutorKasten {
             gefunden: None,
         });
         let vault = self.w.vault();
-        self.w.zeige_pdf(
-            buehne::pdf_mit_doppelt(vault, quelle, seite, markiere),
-            spalte(e)?,
-        )
+        let befehl = buehne::pdf_mit_doppelt(vault, quelle, seite, markiere);
+        // On the file the command found: `quelle` may also be the ID of a source.
+        if let Ok((Befehl::Pdf { datei, .. }, _)) = &befehl {
+            let grenze = &self.runde.grenze;
+            let fremd = grenze
+                .fremde(vault, &[datei])
+                .map_err(|e| format!("Fehler: {e}"))?;
+            if let Some(fach) = fremd.get(datei) {
+                return Err(format!(
+                    "Fehler: „{datei}“ gehört zu „{fach}“, aktiv ist „{}“. Such die Stelle mit `suche` im aktiven Fach. Ein PDF aus einem anderen Fach öffnest du nur, wenn er dieses Fach in seiner Nachricht nennt.",
+                    grenze.aktiv.as_deref().unwrap_or_default()
+                ));
+            }
+        }
+        self.w.zeige_pdf(befehl, spalte(e)?)
     }
 
     /// Reuse the tafel write and stage command used by the bridge.

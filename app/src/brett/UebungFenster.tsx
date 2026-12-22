@@ -211,7 +211,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
   const [selbst, setSelbst] = useState(wiederWunsch?.selbst ?? true);
   const still = useStillerModus();
   const [schreibort, setSchreibort] = useState<"papier" | "app">(() =>
-    localStorage.getItem("uebung.schreibort") === "app" ? "app" : "papier",
+    localStorage.getItem("uebung.schreibort") === "papier" ? "papier" : "app",
   );
   const [jetzt, setJetzt] = useState(() => Date.now());
   // T6n: model and thinking level for this exercise only, as the lesson's (MW1).
@@ -346,6 +346,7 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
         selbst,
         ...(pruefungFuerWunsch ? { pruefung: pruefungFuerWunsch } : {}),
         ...(erzeugen ? { erzeugen: true } : {}),
+        ...(schreibort === "papier" ? { schreibort } : {}),
       }
     : null;
   const wunsch: UebungWunsch | null = basisWunsch
@@ -701,17 +702,15 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
                   </p>
                 )}
               </fieldset>
-              {import.meta.env.DEV && (
-                <Wahl
-                  titel="Wo schreibst du?"
-                  werte={SCHREIBORT}
-                  wert={schreibort}
-                  onWahl={(w) => {
-                    setSchreibort(w);
-                    localStorage.setItem("uebung.schreibort", w);
-                  }}
-                />
-              )}
+              <Wahl
+                titel="Wo schreibst du?"
+                werte={SCHREIBORT}
+                wert={schreibort}
+                onWahl={(w) => {
+                  setSchreibort(w);
+                  localStorage.setItem("uebung.schreibort", w);
+                }}
+              />
               <fieldset className="lektion-wahl">
                 <LektionModellwahl wert={modell} onWahl={setModell} was="Übung" />
               </fieldset>

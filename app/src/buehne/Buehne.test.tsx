@@ -11,12 +11,11 @@ import { notizWechsler } from "../notizen/Schnellwechsler";
 import { VaultContext } from "../vault";
 import type { BuehnenApi, BuehnenBefehl, BuehnenGesendet } from "./api";
 import { Buehne } from "./Buehne";
-import { wechsleBuehnePdfSeite, zeigeImTutor } from "./lokal";
+import { zeigeImTutor } from "./lokal";
 import { istBeschaeftigt, merkeTun } from "./vorrang";
 import { appZustand } from "./zustand";
 import { tafelReiter } from "./tafelReiter";
 import { useTutorFensterOffen } from "../tutor/frei/belegt";
-import { strukturBus } from "../tutor/strukturBus";
 import { tutorBrett } from "../brett/seite";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { plan } from "../brett/lektion";
@@ -1362,9 +1361,14 @@ describe("Bühne", () => {
       expect(titel(false)).toBe("blatt.pdf, S. 2");
     });
 
-    it("keeps StrukturArbeitsflaeche intact on tutor tafel/scratch-brett commands and avoids duplicate PDF overlays (#1894)", async () => {
-      strukturBus.oeffne("uebung", { brettId: "B-UEB-AKTIV", titel: "Elektrodynamik", aufgabeIdx: 0 });
-      tutorBrett.setze({ art: "brett", brett: "B-UEB-AKTIV", titel: "Elektrodynamik" });
+    it("keeps active lesson/exercise board intact on tutor tafel/scratch-brett commands and avoids duplicate PDF overlays (#1894)", async () => {
+      const alt = vi.mocked(invoke).getMockImplementation();
+      vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+        if (cmd === "tutor_lektion_stand") return { plan: "P-UEB", ablauf: "uebung", fertig: false, schritte: [] };
+        return alt ? alt(cmd, args as never) : null;
+      });
+      await plan.lies("B-UEB-AKTIV");
+      tutorBrett.setze({ art: "brett", brett: "B-UEB-AKTIV", titel: "Elektrodynamik" }, { ablauf: "uebung" });
       try {
         // Open side-by-side PDF first
         await befehl({ art: "pdf", datei: "skript.pdf", seite: 10 });
@@ -1372,36 +1376,29 @@ describe("Bühne", () => {
         expect(ansicht()).toBe("tutor");
         expect(ziel.querySelectorAll("[data-testid=pdf]")).toHaveLength(1);
 
-        // Tutor calls zeige_tafel -> routes to tafelReiter for inline Tafel, NEVER covers StrukturArbeitsflaeche or duplicates PDF
+        // Tutor calls zeige_tafel -> routes to tafelReiter for inline Tafel, NEVER covers board or duplicates PDF
         await befehl({ art: "tafel", tafel: "T-DIPOL", titel: "Dipol-Skizze" });
         expect(tafelReiter.stand().tafeln.at(-1)).toMatchObject({ tafel: "T-DIPOL", titel: "Dipol-Skizze" });
         expect(ansicht()).toBe("tutor");
         expect(ziel.querySelectorAll("[data-testid=pdf]")).toHaveLength(1);
         expect(ziel.querySelector(".buehne-links")).toBeNull();
-        expect(strukturBus.stand().modus).toBe("uebung");
+        expect(tutorBrett.zustand()?.brett).toBe("B-UEB-AKTIV");
 
-        // Tutor emits a scratch whiteboard command -> MUST NOT hijack tutorBrett or close StrukturArbeitsflaeche
+        // Tutor emits a scratch whiteboard command -> MUST NOT hijack active exercise board
         await befehl({ art: "brett", brett: "B-SKIZZE-FREI", titel: "Skizze" });
-        expect(strukturBus.stand().modus).toBe("uebung");
-        expect(strukturBus.stand().brettId).toBe("B-UEB-AKTIV");
         expect(tutorBrett.zustand()?.brett).toBe("B-UEB-AKTIV");
       } finally {
-        strukturBus.schliesse();
+        if (alt) vi.mocked(invoke).mockImplementation(alt);
+        plan.leere();
         tutorBrett.setze(null);
       }
     });
 
-    it("closes a Nebeneinander PDF on Escape outside text fields and syncs its page via wechsleBuehnePdfSeite (#1898)", async () => {
+    it("closes a Nebeneinander PDF on Escape outside text fields (#1898)", async () => {
       await befehl({ art: "pdf", datei: "skript.pdf", seite: 12 });
       await act(async () => schalter().click());
       expect(ansicht()).toBe("tutor");
       expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("skript.pdf S. 12");
-
-      // Chapter switch syncs the open Nebeneinander PDF page
-      await act(async () => {
-        wechsleBuehnePdfSeite({ pdf: "skript.pdf", seite: 18, abschnitt: "Feldlinien" });
-      });
-      expect(ziel.querySelector("[data-testid=pdf]")?.textContent).toBe("skript.pdf S. 18");
 
       // Escape inside a textarea does not close the side-by-side PDF
       const feld = ziel.querySelector("textarea")!;
@@ -1420,9 +1417,19 @@ describe("Bühne", () => {
 
     it("routes tutor zeige_pdf into PdfLeiste during exercise, and during a lesson remembers it without auto-opening a closed sidebar (#1953, #2023)", async () => {
       pdfLeiste.melde(true);
+      const alt = vi.mocked(invoke).getMockImplementation();
+      vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+        if (cmd === "tutor_lektion_stand") {
+          const b = (args as { brett?: string } | undefined)?.brett;
+          if (b === "B-UEB-1953") return { plan: "P-1", ablauf: "uebung", fertig: false, schritte: [] };
+          if (b === "B-LEK-1953") return { plan: "P-2", ablauf: "lektion", fertig: false, schritte: [] };
+        }
+        return alt ? alt(cmd, args as never) : null;
+      });
       try {
-        tutorBrett.setze({ art: "brett", brett: "B-UEB-1953", titel: "Quantenmechanik" });
-        strukturBus.oeffne("uebung", { brettId: "B-UEB-1953", titel: "Quantenmechanik" });
+        await plan.lies("B-UEB-1953");
+        await plan.lies("B-LEK-1953");
+        tutorBrett.setze({ art: "brett", brett: "B-UEB-1953", titel: "Quantenmechanik" }, { ablauf: "uebung" });
         await befehl({ art: "pdf", datei: "qm-skript.pdf", seite: 14, markiere: { text: "Schrödinger" } });
         expect(ziel.querySelector(".tutor-fenster")).toBeNull();
         expect(pdfLeiste.zustand()).toMatchObject({
@@ -1432,8 +1439,7 @@ describe("Bühne", () => {
 
         // During a structured lesson, never auto-open a closed PDF sidebar (even with spalte: "links"); remember it for on-demand opening (#2023).
         pdfLeiste.schliesse();
-        tutorBrett.setze({ art: "brett", brett: "B-LEK-1953", titel: "Potentialtopf" });
-        strukturBus.oeffne("lektion", { brettId: "B-LEK-1953", titel: "Potentialtopf" });
+        tutorBrett.setze({ art: "brett", brett: "B-LEK-1953", titel: "Potentialtopf" }, { ablauf: "lektion" });
         await befehl({ art: "pdf", datei: "qm-skript.pdf", seite: 21, spalte: "links" });
         expect(ziel.querySelector(".tutor-fenster")).toBeNull();
         expect(pdfLeiste.zustand()).toMatchObject({
@@ -1449,9 +1455,10 @@ describe("Bühne", () => {
           pdf: { datei: "qm-skript.pdf", seite: 22 },
         });
       } finally {
+        if (alt) vi.mocked(invoke).mockImplementation(alt);
+        plan.leere();
         pdfLeiste.schliesse();
         pdfLeiste.melde(false);
-        strukturBus.schliesse();
         tutorBrett.setze(null);
       }
     });
@@ -1462,7 +1469,7 @@ describe("Bühne", () => {
       vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
         if (cmd === "tutor_lektion_stand") {
           const brett = (args as { brett?: string } | undefined)?.brett;
-          if (brett === "B-LEK-2204A" || brett === "B-LEK-2204A2") {
+          if (brett === "B-LEK-2204A" || brett === "B-LEK-2204A2" || brett === "B-LEK-2204C") {
             return { plan: `P-${brett}`, ablauf: "lektion", fertig: false, schritte: [] };
           }
           return null;
@@ -1472,13 +1479,13 @@ describe("Bühne", () => {
       try {
         await plan.lies("B-LEK-2204A");
         await plan.lies("B-LEK-2204A2");
+        await plan.lies("B-LEK-2204C");
         // Turn on Nebeneinander (geteiltRef.current === true), then switch to Dateien where TutorSeite/PdfLeiste is unmounted.
         await befehl({ art: "pdf", datei: "alt.pdf", seite: 1 });
         await act(async () => schalter().click());
         await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "5", ctrlKey: true, bubbles: true })));
         expect(ansicht()).toBe("dateien");
         expect(pdfLeiste.da()).toBe(false);
-        expect(strukturBus.stand().modus).toBeNull();
 
         // Case A: zeige_pdf arrives while geteilt === true and PdfLeiste is unmounted, then a lesson board arrives;
         // brett must close the Nebeneinander panel even with geteilt === true and remember the PDF.
@@ -1492,7 +1499,6 @@ describe("Bühne", () => {
         // Case A2: already on tutor with geteilt === true and PdfLeiste unmounted, zeige_pdf followed by a lesson board
         // must also close the Nebeneinander panel instead of leaving it open.
         tutorBrett.setze(null);
-        strukturBus.schliesse();
         await befehl({ art: "pdf", datei: "Optik/Skript2.pdf", seite: 6 });
         expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
         await befehl({ art: "brett", brett: "B-LEK-2204A2", titel: "Optik 2" });
@@ -1501,7 +1507,6 @@ describe("Bühne", () => {
 
         // Counter-case: a free board (no lesson active) must leave the Nebeneinander PDF panel open.
         tutorBrett.setze(null);
-        strukturBus.schliesse();
         await befehl({ art: "pdf", datei: "Frei/Skript.pdf", seite: 3 });
         expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
         await befehl({ art: "brett", brett: "B-FREI-2204", titel: "Freies Brett" });
@@ -1514,13 +1519,12 @@ describe("Bühne", () => {
         expect(ziel.querySelector(".tutor-fenster")).toBeNull();
         expect(pdfLeiste.zustand()).toMatchObject({ offen: false, pdf: { datei: "Optik/Wellen.pdf", seite: 9 } });
 
-        // Case C: a legacy Nebeneinander PDF panel is open and strukturBus activates a lesson -> closes immediately.
-        strukturBus.schliesse();
+        // Case C: a legacy Nebeneinander PDF panel is open and a lesson activates -> closes immediately.
         tutorBrett.setze(null);
         await befehl({ art: "pdf", datei: "Optik/Spalt.pdf", seite: 12 });
         expect(ziel.querySelector(".tutor-fenster")).not.toBeNull();
         await act(async () => {
-          strukturBus.oeffne("lektion", { brettId: "B-LEK-2204C", titel: "Spalt" });
+          tutorBrett.setze({ art: "brett", brett: "B-LEK-2204C", titel: "Spalt" }, { ablauf: "lektion" });
         });
         expect(ziel.querySelector(".tutor-fenster")).toBeNull();
         expect(pdfLeiste.zustand()).toMatchObject({ offen: false, pdf: { datei: "Optik/Spalt.pdf", seite: 12 } });
@@ -1528,7 +1532,6 @@ describe("Bühne", () => {
         if (alt) vi.mocked(invoke).mockImplementation(alt);
         plan.leere();
         pdfLeiste.leere();
-        strukturBus.schliesse();
         tutorBrett.setze(null);
       }
     });

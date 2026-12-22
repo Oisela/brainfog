@@ -557,16 +557,9 @@ describe("SchreibLeinwand: 2-Layer-Canvas, Raster, Mehrseiten, Autosave-Flush & 
         </>,
       ),
     );
-    await vi.waitFor(() => expect(host.querySelectorAll(".lb-schreibblatt-knopf")).toHaveLength(2));
-
-    // Open Schreibblatt on both task tiles and draw un-flushed strokes (within 400ms debounce).
-    const schreibKnoepfe = [...host.querySelectorAll<HTMLButtonElement>(".lb-schreibblatt-knopf")];
-    await act(async () => {
-      schreibKnoepfe[0].click();
-      schreibKnoepfe[1].click();
-    });
+    // Both task tiles open their Schreibblatt by default (schreibort "app"); draw un-flushed strokes (within 400ms debounce).
+    await vi.waitFor(() => expect(host.querySelectorAll('canvas[data-layer="live"]')).toHaveLength(2));
     const canvases = [...host.querySelectorAll<HTMLCanvasElement>('canvas[data-layer="live"]')];
-    expect(canvases).toHaveLength(2);
 
     await act(async () => {
       canvases[0].dispatchEvent(makePointer("pointerdown", { clientX: 20, clientY: 20 }));

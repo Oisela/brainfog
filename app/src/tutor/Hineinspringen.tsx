@@ -13,7 +13,6 @@ import type { LektionPlan } from "../../../typen/LektionPlan";
 import type { PlanStand } from "../../../typen/PlanStand";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { freiSteuerung } from "./frei/steuerung";
-import { oeffneStrukturFuerPlan, strukturBus } from "./strukturBus";
 import "../brett/lektion.css";
 import "../brett/uebung-kette.css";
 import "./hineinspringen.css";
@@ -52,7 +51,7 @@ export function blattReihenfolge(liste: readonly [string, Blatt][]): [string, Bl
   return [...liste].sort((a, b) => rang(a) - rang(b));
 }
 
-/** Opens a board on the page Tutor as it was left: lesson/exercise boards open in StrukturArbeitsflaeche, free boards in BrettFenster. */
+/** Opens a board on the page Tutor as it was left. */
 export async function oeffneBrett(id: string, bekannterPlan?: Pick<PlanStand, "ablauf" | "schritte" | "theorie"> | null) {
   const vorher = tutorBrett.zustand()?.brett;
   if (vorher && vorher !== id) halteBrett(vorher);
@@ -67,16 +66,13 @@ export async function oeffneBrett(id: string, bekannterPlan?: Pick<PlanStand, "a
       : typeof plan.stand === "function"
         ? plan.stand(s.id)
         : await lektionApi.stand(s.id).catch(() => null);
-  if (!oeffneStrukturFuerPlan(s.id, s.titel, p, s.cortex ?? null)) {
-    strukturBus.schliesse();
-  }
+  if (p && p.ablauf !== "frei") tutorBrett.setze({ art: "brett", brett: s.id, titel: s.titel }, { ablauf: p.ablauf === "uebung" ? "uebung" : "lektion", cortex: s.cortex ?? null });
 }
 
 /** SL2239 (#2239): opens a lesson board and jumps directly to chapter `nummer` (1-based). */
 async function oeffneBrettAbKapitel(id: string, stand: PlanStand, nummer: number) {
   await oeffneBrett(id, stand);
   await abKachel(id, nummer, true);
-  strukturBus.oeffne("lektion", { brettId: id, kapitelIdx: nummer - 1 });
 }
 
 /** Short status line for a lesson row in „Gleich hineinspringen“: exact step if paused, else done/new. */
@@ -105,8 +101,7 @@ async function springeInUebung(b: Blatt, signal: AbortSignal) {
   const begonnen = await uebungApi.go({ cortex: null, blatt: quelle.datei.kennung, aufgaben: p.aufgaben, theorie_zuerst: false, selbst: true, pruefung: b.id }, p.plan, null);
   const vorher = tutorBrett.zustand()?.brett;
   if (vorher && vorher !== begonnen.kopf.id) halteBrett(vorher);
-  tutorBrett.setze({ art: "brett", brett: begonnen.kopf.id, titel: begonnen.kopf.titel });
-  strukturBus.oeffne("uebung", { brettId: begonnen.kopf.id, titel: begonnen.kopf.titel, cortex: b.fach ?? null, aufgabeIdx: 1 });
+  tutorBrett.setze({ art: "brett", brett: begonnen.kopf.id, titel: begonnen.kopf.titel }, { ablauf: "uebung", cortex: b.fach ?? null });
   await freiSteuerung.frisch();
   await plan.lies(begonnen.kopf.id);
   await planWeiter(begonnen.kopf.id);

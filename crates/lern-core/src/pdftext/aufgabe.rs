@@ -9,6 +9,7 @@
 use lopdf::{Document, Encoding, Object, ObjectId};
 
 use super::{mit_pdf_worker, pfad_pruefen};
+use crate::bretter::uebung::aufgabe_zahl;
 use crate::buehne::Bereich;
 use crate::error::Result;
 use crate::Vault;
@@ -43,6 +44,8 @@ pub(crate) struct Seite {
 const RAND: f64 = 6.0;
 /// A task of a sheet is not longer than this many pages; without a next heading it ends there.
 const MAX_SEITEN: usize = 3;
+/// A sheet the app has not read yet is read here up to this many pages.
+const MAX_BLATT_SEITEN: usize = 20;
 /// Words that may open a task's heading; without one a heading is a bare number („1 More Fun…“).
 const WOERTER: &[&str] = &[
     "aufgabe", "exercise", "problem", "task", "übung", "uebung", "beispiel",
@@ -68,6 +71,62 @@ pub fn stellen(vault: &Vault, quelle: &str, nr: u32) -> Result<Option<Vec<Stelle
     })
 }
 
+/// Task `nr` word for word as it stands on the PDF `quelle`, heading included, to the next task's
+/// heading (#2711): the tutor's outline shortens and rephrases, the statement must not. `None`
+/// where there is no text or the heading is not found.
+pub fn wortlaut(vault: &Vault, quelle: &str, nr: u32) -> Result<Option<String>> {
+    let seiten = match super::aktuell(vault, quelle)? {
+        Some(s) => s,
+        None => super::sofort(vault, quelle, 1, MAX_BLATT_SEITEN)?
+            .map(|(_, s)| s)
+            .unwrap_or_default(),
+    };
+    let texte: Vec<&str> = seiten.iter().map(|s| s.text.as_str()).collect();
+    Ok(wortlaut_aus(&texte, nr))
+}
+
+/// [`wortlaut`] from the text of the pages; a note is one page.
+pub(crate) fn wortlaut_aus(texte: &[&str], nr: u32) -> Option<String> {
+    let seiten: Vec<Seite> = texte
+        .iter()
+        .map(|t| Seite {
+            breite: 0.0,
+            hoehe: 0.0,
+            zeilen: t
+                .lines()
+                .filter(|z| !z.trim().is_empty())
+                .map(|z| Zeile {
+                    y: 0.0,
+                    x: 0.0,
+                    groesse: 1.0,
+                    text: z.trim_end().to_string(),
+                })
+                .collect(),
+        })
+        .collect();
+    // A note writes its headings as Markdown.
+    let kopf = |z: &Zeile| kopf(z.text.trim_start_matches(['#', '*', ' ']));
+    let rumpf = rumpf(&seiten);
+    let (p0, i0, wort) = rumpf.iter().enumerate().find_map(|(p, zs)| {
+        zs.iter().enumerate().find_map(|(i, z)| {
+            kopf(z)
+                .filter(|&(n, _)| n == nr)
+                .map(|(_, wort)| (p, i, wort))
+        })
+    })?;
+    let zeilen: Vec<&str> = rumpf
+        .iter()
+        .skip(p0)
+        .take(MAX_SEITEN)
+        .flatten()
+        .skip(i0)
+        .enumerate()
+        .take_while(|(i, z)| *i == 0 || !kopf(z).is_some_and(|(n, w)| n > nr && w == wort))
+        .map(|(_, z)| z.text.as_str())
+        .collect();
+    Some(zeilen.join("\n"))
+}
+
 /// The task's heading: its number and whether a word like „Aufgabe“ opens it.
 fn kopf(text: &str) -> Option<(u32, bool)> {
     let t = text.trim_start_matches('\u{FEFF}').trim();
@@ -84,9 +143,9 @@ fn kopf(text: &str) -> Option<(u32, bool)> {
         return None;
     }
     let nr = rest[..ziffern].parse::<u32>().ok().filter(|&n| n > 0)?;
-    let danach = &rest[ziffern..];
     if wort {
-        return (!danach.starts_with(|c: char| c.is_ascii_digit())).then_some((nr, true));
+        // „Aufgabe 9.2“ is task 2 of sheet 9. A bare „1.2 Title“ stays a section inside its task.
+        return aufgabe_zahl(rest).map(|n| (n, true));
     }
     // A bare number heads a task only with a title after it („1 More Fun“, „2. Optik“): a
     // formula line „2 x + 1“ or a page number does not.

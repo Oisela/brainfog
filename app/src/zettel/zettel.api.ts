@@ -7,7 +7,7 @@ import type { ZettelStand } from "../../../typen/ZettelStand";
 
 /** Hans' opening question when the prior-knowledge slip is open at the start of a lesson (0.8, I3). */
 export const VORWISSEN_SATZ =
-  "Rechts steht, was das Gehirn schon weiß. **Stimmt das so? Was weißt du noch dazu?**";
+  "Ich habe gesammelt, was das Gehirn schon weiß. **Stimmt das so? Was weißt du noch dazu?**";
 
 /** The commands of `app/src-tauri/src/zettel.rs` (0.8, I1/I2/I3); the rules are in the core. */
 export const zettelApi = {

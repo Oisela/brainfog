@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use lern_core::bretter::arten;
 use lern_core::bretter::begleit::Begleit;
+use lern_core::bretter::fachgrenze::Fachgrenze;
 use lern_core::dialog::{Bitte, Wahl};
 use lern_core::korrektur::Foto;
 use lern_core::modellmeldung::melde;
@@ -169,6 +170,7 @@ pub fn mcp_konfig(
     ohne_buehne: bool,
     kein_zeige_pdf: bool,
     begleit: Option<&Begleit>,
+    grenze: &Fachgrenze,
 ) -> String {
     let mut args: Vec<String> = vec![
         "--vault".into(),
@@ -199,6 +201,15 @@ pub fn mcp_konfig(
             "--begleit".into(),
             serde_json::to_string(b).unwrap_or_default(),
         ]);
+    }
+    if let Some(c) = &grenze.aktiv {
+        args.push(format!("--cortex={c}"));
+        args.extend(
+            grenze
+                .erlaubt
+                .iter()
+                .map(|e| format!("--cortex-erlaubt={e}")),
+        );
     }
     json!({"mcpServers": {SERVER: {
         "command": lern_mcp.to_string_lossy(),
@@ -1109,6 +1120,7 @@ pub async fn frage(
     zweck: crate::tutor_frei::Zweck,
     kein_zeige_pdf: bool,
     begleit: Option<&Begleit>,
+    grenze: &Fachgrenze,
 ) -> Result<FreiErgebnis, String> {
     let beginn = phasen.beginn;
     let bauen = zweck == crate::tutor_frei::Zweck::Bauen;
@@ -1155,6 +1167,7 @@ pub async fn frage(
             ohne_buehne,
             kein_zeige_pdf,
             begleit,
+            grenze,
         ),
         wahl,
         &kontext,
@@ -1965,6 +1978,7 @@ mod tests {
             false,
             false,
             None,
+            &Fachgrenze::default(),
         );
         let v: Value = serde_json::from_str(&mcp).unwrap();
         assert_eq!(v["mcpServers"]["lern"]["command"], "/opt/lern-mcp");
@@ -1982,6 +1996,7 @@ mod tests {
             false,
             true,
             None,
+            &Fachgrenze::default(),
         );
         let vb: Value = serde_json::from_str(&brett_mcp).unwrap();
         assert_eq!(
@@ -2002,6 +2017,7 @@ mod tests {
             false,
             false,
             Some(&begleit),
+            &Fachgrenze::default(),
         );
         let vb: Value = serde_json::from_str(&mcp_begleit).unwrap();
         let args = vb["mcpServers"]["lern"]["args"].as_array().unwrap();
@@ -2019,6 +2035,10 @@ mod tests {
             true,
             true,
             None,
+            &Fachgrenze {
+                aktiv: Some("19-Optik".into()),
+                erlaubt: vec!["05-Ex III".into()],
+            },
         );
         let v: Value = serde_json::from_str(&mit).unwrap();
         assert_eq!(
@@ -2034,7 +2054,9 @@ mod tests {
                 "kurz",
                 "--seit",
                 "1700000000000",
-                "--ohne-buehne"
+                "--ohne-buehne",
+                "--cortex=19-Optik",
+                "--cortex-erlaubt=05-Ex III"
             ])
         );
         let a = argumente("opus", "low", &mcp, "SYS");

@@ -12,6 +12,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use lern_core::bretter::arten::{ErklaerArt, Genauigkeit, KATALOG};
 use lern_core::bretter::begleit::Begleit;
+use lern_core::bretter::fachgrenze::Fachgrenze;
 use lern_core::profil::Profil;
 use lern_mcp::tutor::Runde;
 use lern_mcp::{http_pruefe, http_serve, HttpEinstellungen, LernServer, Werkzeuge};
@@ -66,6 +67,12 @@ struct Cli {
     /// Die neben dem Brett offene Datei als JSON (`datei`, `seite`, `bereich` …), für den Begleit-Modus (nur mit `--rolle`)
     #[arg(long, value_parser = begleit, requires = "rolle", value_name = "JSON")]
     begleit: Option<Begleit>,
+    /// Cortex des aktiven Fachs: PDFs anderer Fächer werden nicht geöffnet (nur mit `--rolle`)
+    #[arg(long, requires = "rolle")]
+    cortex: Option<String>,
+    /// Weiteres Fach, dessen PDFs erlaubt sind, mehrfach möglich (nur mit `--cortex`)
+    #[arg(long, requires = "cortex")]
+    cortex_erlaubt: Vec<String>,
 }
 
 /// The open file from the app: without a name it is a mistake of the caller, not „no file“.
@@ -103,6 +110,10 @@ fn main() -> ExitCode {
                 ohne_buehne: cli.ohne_buehne,
                 kein_zeige_pdf: cli.kein_zeige_pdf,
                 begleit: cli.begleit,
+                grenze: Fachgrenze {
+                    aktiv: cli.cortex,
+                    erlaubt: cli.cortex_erlaubt,
+                },
                 ..Runde::default()
             },
         ),

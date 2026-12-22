@@ -9,6 +9,7 @@ use std::time::Instant;
 use chrono::{DateTime, FixedOffset, Local};
 use lern_core::altpruefung;
 use lern_core::blatt::vorschau::{BlattVorschau, BlattWahl};
+use lern_core::bretter::fachgrenze::Fachgrenze;
 use lern_core::bretter::{self, begleit::Begleit};
 use lern_core::buehne::BrettSicht;
 use lern_core::gefuehrt::{self, ChatAustausch, FreiChat, Messung};
@@ -1059,6 +1060,9 @@ fn kontext_text_mit(
                 "Offenes Brett: {} ({}), {wo}\n",
                 kopf.titel, kopf.id
             ));
+            if let Some(c) = kopf.cortex.as_deref().filter(|c| !c.trim().is_empty()) {
+                t.push_str(&format!("Aktives Fach: {c}\n"));
+            }
             // What lies last as he sees it, so the next block needs no `brett_lesen` first
             // (overall view 0.6, finding 8 b), and what each colour stands for. No free places:
             // the core lays his elements itself (0.7, G2). The boxes come from the window: only
@@ -1412,6 +1416,14 @@ pub(crate) fn getippt(frage: &str, getippt: bool) -> &str {
     }
 }
 
+/// What is being prepared or waits for Go (#2713), so the tutor starts none of it again.
+pub(crate) fn vorbereitungen_zeilen(vault: &Vault, jetzt: DateTime<FixedOffset>) -> String {
+    bretter::vorbereitung::kontext_zeilen(vault, crate::tutor_lektion::prozess(), jetzt)
+        .ok()
+        .filter(|z| !z.is_empty())
+        .map_or_else(String::new, |z| format!("\n{z}"))
+}
+
 /// The context of a question: on the whiteboard with what the core reads from the request, the
 /// kind of its first block and a new whiteboard for a new topic (code before AI, Z1b).
 #[cfg(test)]
@@ -1432,6 +1444,10 @@ fn runden_kontext_mit(
     bild_status: Option<&BrettBildStatus>,
 ) -> String {
     let mut text = frage_kontext_mit(vault, k, jetzt, bild_status);
+    // Not for an order of the core: the round that prepares must not read that it already runs.
+    if !frage.is_empty() {
+        text.push_str(&vorbereitungen_zeilen(vault, jetzt));
+    }
     if k.ansicht == TUTOR && !k.schnell {
         text.push_str(&bretter::arten::auftrag_hinweis(frage));
     }
@@ -2992,6 +3008,7 @@ async fn runde_frei(
             bild_status,
         );
         let abo = bau_abo.as_ref().unwrap_or(&tutor.abo);
+        let grenze = fachgrenze(&vault, &kontext, &auftrag);
         // shortcut: the subscription CLI runs tools through `lern-mcp` without API keys or a
         // callback server, so `denker_fragen` is only advertised on API connections.
         let leitplanken = leitplanken_fuer(&v, &modell, false);
@@ -3019,6 +3036,7 @@ async fn runde_frei(
             zweck,
             kein_zeige_pdf,
             kontext.begleit.as_deref(),
+            &grenze,
         ))
         .await;
     }
@@ -3230,6 +3248,16 @@ fn skill_namen(vault: &Vault, k: &FreiKontext, zweck: Zweck) -> Vec<&'static str
     namen
 }
 
+/// The active subject of a turn, whose PDFs alone are opened unless his words name another (#2712).
+fn fachgrenze(vault: &Vault, k: &FreiKontext, auftrag: &str) -> Fachgrenze {
+    Fachgrenze::neu(
+        vault,
+        k.brett.as_ref().map(|b| b.id.as_str()),
+        k.fach.as_deref(),
+    )
+    .mit_frage(vault, auftrag)
+}
+
 /// Builds the tool box for a turn: preparation and background builds run without the stage (T6a);
 /// an active whiteboard without an explicit PDF request blocks `zeige_pdf` and QP1 auto-open (#2453).
 fn tutor_kasten(
@@ -3297,7 +3325,8 @@ where
     let jetzt = Local::now().fixed_offset();
     let mut kasten = MeldenderKasten {
         innen: tutor_kasten(vault.clone(), &wahl, jetzt, auftrag, zweck, kein_zeige_pdf)?
-            .mit_begleit(kontext.begleit.as_deref().cloned()),
+            .mit_begleit(kontext.begleit.as_deref().cloned())
+            .mit_grenze(fachgrenze(vault, kontext, auftrag)),
         kanal,
         kachel_nr: 0,
         live,
@@ -4177,6 +4206,42 @@ mod tests {
             runden_kontext(&v, &k, frage, jetzt),
             frage_kontext(&v, &k, jetzt)
         );
+    }
+
+    /// #2712, #2713: his question carries the active subject and what is prepared; an order of the
+    /// core does not, or the round that prepares would read that it already runs.
+    #[test]
+    fn the_context_names_the_active_subject_and_what_is_prepared() {
+        use bretter::vorbereitung::{self, Was};
+        let (_d, v) = vault();
+        let _ = v.set_device("pc");
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("19-Optik")).unwrap();
+        let vid = lern_core::dateien::einrichten(&v, drive.path()).unwrap().id;
+        let cortex = lern_core::dateien::Schalter::Cortex;
+        lern_core::dateien::schalter_setzen(&v, vid, "19-Optik", cortex, true).unwrap();
+        let jetzt = Local::now().fixed_offset();
+        let brett = bretter::whiteboards::anlegen(&v, "19-Optik", jetzt).unwrap();
+        let k = FreiKontext {
+            ansicht: TUTOR.into(),
+            brett: Some(BrettSicht {
+                id: brett.id.clone(),
+                schritt: None,
+                schritte: 0,
+                kisten: Default::default(),
+            }),
+            ..FreiKontext::default()
+        };
+        assert_eq!(fachgrenze(&v, &k, "").aktiv.as_deref(), Some("19-Optik"));
+        let id = Id::new().to_string();
+        let wunsch = serde_json::json!({"was": "Feldoperator"});
+        let p = crate::tutor_lektion::prozess();
+        vorbereitung::beginne(&v, &id, Was::Lektion, wunsch, p, jetzt).unwrap();
+        let text = runden_kontext(&v, &k, "Was ist das?", jetzt);
+        assert!(text.contains("Aktives Fach: 19-Optik\n"), "{text}");
+        let zeile = "Lektion „Feldoperator“: wird gerade vorbereitet";
+        assert!(text.contains(zeile), "{text}");
+        assert!(!runden_kontext(&v, &k, "", jetzt).contains(zeile));
     }
 
     /// 0.8.7, T1 (test point 8): the confusion sentence from the last evening check-out arrives

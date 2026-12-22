@@ -502,7 +502,7 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
       const b = await (runde.current = api.go(wunsch, v.plan, v.chat, id.current ?? undefined));
       begonnen.current = true;
       if (id.current) laufSpeicher.weg(id.current);
-      const w = wunsch as { cortex?: string | null; dateien?: string[]; blatt?: string; was?: string; aufgaben?: string; theorie_zuerst?: boolean };
+      const w = wunsch as { cortex?: string | null; dateien?: string[]; blatt?: string; was?: string; aufgaben?: string };
       const istUebungWunsch = was === "Übung" || Boolean(w.blatt);
       merkeBrettWunsch(b.kopf.id, {
         cortex: w.cortex ?? undefined,
@@ -515,7 +515,6 @@ export function useVorbereiten<W>(api: Vorbereiter<W>, was: "Lektion" | "Übung"
         {
           ablauf: istUebungWunsch ? "uebung" : "lektion",
           cortex: w.cortex ?? null,
-          theorieZuerst: Boolean(w.theorie_zuerst),
         },
       );
       await freiSteuerung.frisch();
