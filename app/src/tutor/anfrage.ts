@@ -1,9 +1,13 @@
+import type { BildAnhang } from "./frei/api";
+
 // "weiter": the board asks for its next step (B7); the text goes as it is.
 export type TutorAktion = "erklaeren" | "uebersetzen" | "weiter";
 
 export interface TutorAnfrage {
   aktion: TutorAktion;
   text: string;
+  /** The place as a picture, where the page has no text layer (WBB3). */
+  bild?: BildAnhang;
 }
 
 type TutorHoerer = (a: TutorAnfrage) => void;

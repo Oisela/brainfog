@@ -31,8 +31,8 @@ import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { signal } from "./felder";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
 import { ausweichen, platzMachen } from "./ausweichen";
-import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
-import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
+import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, lesbareDateien, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
+import { FlaechenMenue, type Inhalt } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
 import { oeffneInDateien } from "../explorer/oeffnen";
 import type { Datei } from "../../../typen/Datei";
@@ -2003,16 +2003,13 @@ export function BrettFlaeche({
       (f) => setFehler(String(f)),
     );
   };
-  const treffer = async (art: "notiz" | "medien", x: number, y: number): Promise<Treffer[]> => {
-    const dateien: Treffer[] = (await cortexDateien(stand.cortex, art)).map(({ vault, datei }) => ({
-      name: datei.pfad.split("/").at(-1)!,
-      pfad: datei.pfad,
-      waehle: () => legeDatei(vault, datei, x, y),
-    }));
-    if (art === "notiz") return dateien;
+  const treffer = async (x: number, y: number) => {
+    const bilder = (await cortexDateien(stand.cortex, "medien"))
+      .filter(({ datei }) => !/\.pdf$/i.test(datei.pfad))
+      .map(({ vault, datei }) => ({ name: datei.pfad.split("/").at(-1)!, pfad: datei.pfad, waehle: () => legeDatei(vault, datei, x, y) }));
     // Another whiteboard of the Cortex is a medium too (Teil 4); the core refuses one that would contain itself.
     const bretter = (await whiteboardsListe()).filter((w) => w.id !== stand.id && (!stand.cortex || w.cortex === stand.cortex));
-    return [...dateien, ...bretter.map((w) => ({ name: w.titel, pfad: `Whiteboard ${w.titel} ${w.id}`, waehle: () => schreibe(dateiKachel("brett", w.id, x, y, neueId())) }))];
+    return [...bilder, ...bretter.map((w) => ({ name: w.titel, pfad: `Whiteboard ${w.titel} ${w.id}`, waehle: () => schreibe(dateiKachel("brett", w.id, x, y, neueId())) }))];
   };
   // "Einfügen" (point 32): a picture from the clipboard, else its text, at the place of the pointer.
   const einfuegenBei = (x: number, y: number) =>
@@ -2026,7 +2023,9 @@ export function BrettFlaeche({
   const zuMenue = useCallback(() => setMenue(null), []);
   const flaechenMenue = (wo: { links: number; oben: number; welt: [number, number] }): Inhalt => {
     const [x, y] = wo.welt;
-    const suche = (art: "notiz" | "medien", name: string) => () => setMenue({ ...wo, inhalt: { art: "suche", name, treffer: () => treffer(art, x, y) } });
+    // The same picker as in the sidebar, over the files the board knows (WBB3).
+    const datei = () => setMenue({ ...wo, inhalt: { art: "datei", cortex: stand.cortex, laden: lesbareDateien, waehle: ({ vault, datei: d }) => legeDatei(vault, d, x, y) } });
+    const bild = () => setMenue({ ...wo, inhalt: { art: "suche", name: "Bild / Whiteboard", treffer: () => treffer(x, y) } });
     return {
       art: "zeilen",
       gruppen: [
@@ -2036,8 +2035,8 @@ export function BrettFlaeche({
             { name: "Text einfügen", symbol: "text", aus: !aendern, tu: () => setEntwurf({ x, y }) },
             { name: "Formel einfügen", symbol: "formel", aus: !aendern, tu: () => setEntwurf({ x, y, formel: true }) },
             { name: "Karte hinzufügen", symbol: "plus", aus: !aendern || !stand.cortex, titel: stand.cortex ? undefined : "Nur auf einem Whiteboard mit Cortex", tu: () => karteHier(x, y) },
-            { name: "Notiz / MD-Datei hinzufügen", symbol: "notizen", aus: !aendern, tu: suche("notiz", "Notiz / MD-Datei") },
-            { name: "PDF / Bild hinzufügen", symbol: "anhang", aus: !aendern, tu: suche("medien", "PDF / Bild") },
+            { name: "Datei einfügen", symbol: "ordner", aus: !aendern, titel: "PDF oder Notiz als Kachel", tu: datei },
+            { name: "Bild / Whiteboard hinzufügen", symbol: "anhang", aus: !aendern, tu: bild },
             { name: "Webseite / Link", symbol: "verbindung", aus: !aendern, tu: () => setEntwurf({ x, y, web: true }) },
             { name: "Gruppe erstellen", symbol: "ordner", aus: !aendern, tu: () => schreibe(gruppeLegen(neueId(), [], x, y)) },
           ],

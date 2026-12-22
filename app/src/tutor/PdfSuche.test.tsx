@@ -7,7 +7,8 @@ import type { Datei } from "../../../typen/Datei";
 import type { DateiVault } from "../../../typen/DateiVault";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { PdfLeiste } from "./PdfLeiste";
-import { PdfNotiz, PdfSuche, waehleDateien, type SuchDatei } from "./PdfSuche";
+import { waehleDateien, type SuchDatei } from "./DateiBaum";
+import { PdfNotiz, PdfSuche } from "./PdfSuche";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => null),

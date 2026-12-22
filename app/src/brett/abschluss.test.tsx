@@ -370,7 +370,7 @@ describe("Schöne Lösung speichern (0.7, A6, Testpunkt 30)", () => {
   // K5f (Nachtest Z2): in an exercise nothing lies beside the board; the core knows its sheet.
   it("without a sheet beside it the core looks for the sheet, and says when there is none", async () => {
     befehle.wb_verlauf = () => [];
-    vi.spyOn(pdfLeiste, "zustand").mockReturnValue({ pdf: null, offen: false, rand: "rechts", fehler: null });
+    vi.spyOn(pdfLeiste, "zustand").mockReturnValue({ pdf: null, offen: false, waehlen: false, stelle: null, fehlt: null, rand: "rechts", fehler: null });
     await act(async () => root.render(<LoesungSpeichern el={LOESUNG} brett="B1" />));
     await klick(knopf("Markdown"));
     expect(aufrufe("loesung_speichern")).toEqual([{ brett: "B1", kachel: "R", blatt: null }]);

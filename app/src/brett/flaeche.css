@@ -43,6 +43,16 @@
   margin: var(--s1) 0;
   background: var(--rule);
 }
+.flaechen-datei {
+  width: 20rem;
+  max-width: 100%;
+  max-height: 22rem;
+  padding: var(--s1);
+  overflow-y: auto;
+}
+.flaechen-datei p {
+  margin: 0;
+}
 .flaechen-suche {
   display: flex;
   flex-direction: column;

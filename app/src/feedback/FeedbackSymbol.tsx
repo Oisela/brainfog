@@ -157,6 +157,11 @@ export function FeedbackSymbol() {
 
   function sendeStelle(zusatz: string) {
     if (!auswahl) return;
+    if (aktionen?.tutor) {
+      aktionen.tutor.frage(zusatz.trim() || undefined);
+      schliesseAuswahl();
+      return;
+    }
     const f = zusatz.trim();
     const text = f ? `„${auswahl.text}“\n\n${f}` : `„${auswahl.text}“`;
     sendeAnTutor({ aktion: "weiter", text });
@@ -218,7 +223,7 @@ export function FeedbackSymbol() {
           role="toolbar"
           aria-label="Aktionen für markierten Text"
           style={{
-            left: Math.max(8, Math.min(auswahl.rahmen.x + auswahl.rahmen.b, innerWidth - 260)),
+            left: Math.max(8, Math.min(auswahl.rahmen.x + auswahl.rahmen.b, innerWidth - (aktionen?.tutor ? 460 : 260))),
             top: Math.max(8, Math.min(auswahl.rahmen.y + auswahl.rahmen.h + 6, innerHeight - 140)),
           }}
           {...ui}
@@ -227,6 +232,33 @@ export function FeedbackSymbol() {
             if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) e.preventDefault();
           }}
         >
+          {aktionen?.tutor && tutorAktiv && (
+            <>
+              <button
+                type="button"
+                className="feedback-auswahl-text"
+                onClick={() => {
+                  aktionen.tutor?.frage();
+                  schliesseAuswahl();
+                }}
+              >
+                <SymbolBild name="tutor" groesse={16} />
+                {aktionen.tutor.name}
+              </button>
+              <button
+                type="button"
+                className="feedback-auswahl-symbol"
+                aria-label="Daraus richtige Lektion machen"
+                title="Daraus richtige Lektion machen"
+                onClick={() => {
+                  aktionen.tutor?.lektion();
+                  schliesseAuswahl();
+                }}
+              >
+                <SymbolBild name="buch" groesse={16} />
+              </button>
+            </>
+          )}
           {aktionen?.markiere && (() => {
             const aktivFarbe = aktionen.farben?.length ? zuletztMarkerFarbe(aktionen.farben) : null;
             return (

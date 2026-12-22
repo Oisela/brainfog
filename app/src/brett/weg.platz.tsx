@@ -159,7 +159,7 @@ export function Weg({ stand, kisten }: Plaetze["ebene"]) {
     const zeile = p.quelle && skriptZeile(p.quelle);
     return (
       zeile && (
-        <button type="button" className="weg-skript" onClick={() => void zeigeBlockQuelle(p.quelle!)}>
+        <button type="button" className="weg-skript" onClick={() => void zeigeBlockQuelle(p.quelle!, true)}>
           {zeile}
         </button>
       )

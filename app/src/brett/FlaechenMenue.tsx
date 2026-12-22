@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SymbolBild } from "../design/SymbolBild";
+import { DateiBaum, type SuchDatei } from "../tutor/DateiBaum";
 import "./flaeche.css";
 
 // The right-click menu of the plane and of chosen tiles (0.8.9, A6; docs/nachbau/obsidian-canvas.md,
@@ -18,8 +19,11 @@ export type Zeile = {
 /** One hit of a search over the Cortex. */
 export type Treffer = { name: string; pfad: string; waehle: () => void };
 
-/** What the menu holds: rows, or a search the row "… aus Cortex hinzufügen" opened. */
-export type Inhalt = { art: "zeilen"; gruppen: { name: string; zeilen: Zeile[] }[] } | { art: "suche"; name: string; treffer: () => Promise<Treffer[]> };
+/** What the menu holds: rows, the picker of "Datei einfügen", or a search over pictures and whiteboards. */
+export type Inhalt =
+  | { art: "zeilen"; gruppen: { name: string; zeilen: Zeile[] }[] }
+  | { art: "datei"; cortex?: string; laden: () => Promise<SuchDatei[]>; waehle: (eintrag: SuchDatei) => void }
+  | { art: "suche"; name: string; treffer: () => Promise<Treffer[]> };
 
 /** At most this many hits stand in the list; typing narrows it. */
 const HOECHSTENS = 30;
@@ -163,9 +167,41 @@ export function FlaechenMenue({ links, oben, inhalt, zu }: { links: number; oben
             </div>,
           ])}
         </div>
+      ) : inhalt.art === "datei" ? (
+        <DateiWahl cortex={inhalt.cortex} laden={inhalt.laden} waehle={inhalt.waehle} zu={zu} />
       ) : (
         <Suche key={inhalt.name} name={inhalt.name} treffer={inhalt.treffer} zu={zu} />
       )}
+    </div>
+  );
+}
+
+function DateiWahl({ cortex, laden, waehle, zu }: { cortex?: string; laden: () => Promise<SuchDatei[]>; waehle: (eintrag: SuchDatei) => void; zu: () => void }) {
+  const [alle, setAlle] = useState<SuchDatei[] | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  // Read once when the picker opens; the parent hands a new function with every render.
+  const ladenRef = useRef(laden);
+  useEffect(() => {
+    let aus = false;
+    ladenRef.current().then(
+      (l) => aus || setAlle(l),
+      (f) => aus || setFehler(String(f)),
+    );
+    return () => {
+      aus = true;
+    };
+  }, []);
+  return (
+    <div className="flaechen-datei">
+      <DateiBaum
+        alle={alle}
+        cortex={cortex}
+        fehler={fehler}
+        onWaehle={(e) => {
+          zu();
+          waehle(e);
+        }}
+      />
     </div>
   );
 }

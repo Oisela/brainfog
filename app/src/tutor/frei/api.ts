@@ -3,6 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { BlattVorschau } from "../../../../typen/BlattVorschau";
 import type { BlattWahl } from "../../../../typen/BlattWahl";
 import type { BrettSicht } from "../../../../typen/BrettSicht";
+import type { Bereich } from "../../../../typen/PdfBereich";
 import type { KlickKarte } from "../../../../typen/KlickKarte";
 import type { Modellmeldung, PanelStand } from "../typen";
 import { einrichten } from "../verbindungen";
@@ -56,10 +57,22 @@ export interface FreiKontext {
   tafel_offen?: boolean;
   /** Whether Vorlesen (voice/live mode) is currently active. */
   vorlesen_an?: boolean;
+  /** The file open beside the board and the place he means (0.9, WBB3); the core holds its rules. */
+  begleit?: BegleitKontext;
   /** Active flashcard in "Wiederholen" (`null`/`undefined` outside or when cleared). */
   karte?: OffeneKarte | null;
   /** Active exercise bound to a running Live-Blick session (0.9, SW1889). */
   uebung_liveblick?: UebungLiveBlickKontext | null;
+}
+
+/** `lern_core::bretter::begleit::Begleit`, as far as the window knows it. */
+export interface BegleitKontext {
+  datei: string;
+  kennung?: string;
+  seite?: number;
+  text?: string;
+  bereich?: Bereich;
+  abschnitt?: string;
 }
 
 /** Card currently shown in "Wiederholen", forwarded only while that view is active. */
