@@ -75,6 +75,10 @@ function loeseZielElement(
 ): Element | null {
   if (!quelle || typeof quelle !== "object") return null;
 
+  // Check DOM nodes first: elements like <a>/<form>/<area>/<base> have their own string `target` property.
+  const direkt = zuElement(quelle as EventTarget);
+  if (direkt) return direkt;
+
   // Prefer the innermost composedPath entry so events crossing a Shadow DOM boundary keep the real target.
   if ("composedPath" in quelle && typeof quelle.composedPath === "function") {
     const pfad = quelle.composedPath();
@@ -86,7 +90,7 @@ function loeseZielElement(
   if ("target" in quelle) {
     return zuElement(quelle.target);
   }
-  return zuElement(quelle as EventTarget);
+  return null;
 }
 
 function istContentEditable(el: Element): boolean {

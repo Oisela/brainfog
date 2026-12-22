@@ -177,6 +177,32 @@ describe("istTextEingabeAktiv", () => {
     button.dispatchEvent(keyEvent("Enter"));
     expect(ergebnis).toBe(false);
   });
+
+  it("handles DOM elements with a native target property (<a>, <form>) inside and outside text inputs", () => {
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    const linkInEditable = document.createElement("a");
+    linkInEditable.href = "#";
+    editable.appendChild(linkInEditable);
+
+    const cm = document.createElement("div");
+    cm.className = "cm-editor";
+    const linkInCm = document.createElement("a");
+    linkInCm.href = "#";
+    const formInCm = document.createElement("form");
+    cm.append(linkInCm, formInCm);
+
+    const linkAussen = document.createElement("a");
+    linkAussen.href = "#";
+    const formAussen = document.createElement("form");
+    document.body.append(editable, cm, linkAussen, formAussen);
+
+    expect(istTextEingabeAktiv(linkInEditable)).toBe(true);
+    expect(istTextEingabeAktiv(linkInCm)).toBe(true);
+    expect(istTextEingabeAktiv(formInCm)).toBe(true);
+    expect(istTextEingabeAktiv(linkAussen)).toBe(false);
+    expect(istTextEingabeAktiv(formAussen)).toBe(false);
+  });
 });
 
 describe("normalisiereKuerzel", () => {
