@@ -361,12 +361,15 @@ fn enthaelt_documentclass(pfad: &Path) -> bool {
     let Ok(f) = std::fs::File::open(pfad) else {
         return false;
     };
-    let mut buf = String::new();
-    if f.take(16 * 1024).read_to_string(&mut buf).is_err() {
+    let mut bytes = Vec::new();
+    if f.take(16 * 1024).read_to_end(&mut bytes).is_err() {
         return false;
     }
-    buf.lines()
-        .any(|z| !z.trim_start().starts_with('%') && z.contains("\\documentclass"))
+    let buf = String::from_utf8_lossy(&bytes);
+    buf.lines().any(|z| {
+        let sauber = z.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}');
+        !sauber.starts_with('%') && sauber.contains("\\documentclass")
+    })
 }
 
 fn lies_text_begrenzt(pfad: &Path, limit: u64) -> Result<String> {
@@ -570,5 +573,33 @@ mod tests {
             &aussen.path().join("escape.pdf")
         )
         .is_err());
+    }
+
+    #[test]
+    fn documentclass_detection_handles_empty_bom_and_16kib_utf8_boundary() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        let leer = tmp.path().join("leer.tex");
+        std::fs::write(&leer, "").unwrap();
+        assert!(!enthaelt_documentclass(&leer));
+
+        // BOM before `% \documentclass` must still be recognized as a comment.
+        let bom_kommentar = tmp.path().join("bom_kommentar.tex");
+        std::fs::write(
+            &bom_kommentar,
+            "\u{FEFF}% \\documentclass{article}\r\n\\section{A}\r\n",
+        )
+        .unwrap();
+        assert!(!enthaelt_documentclass(&bom_kommentar));
+
+        // Multi-byte UTF-8 character (`🧪`, 4 bytes) straddling the 16 KiB boundary must not
+        // break UTF-8 decoding or hide `\documentclass`.
+        let grenze = tmp.path().join("grenze.tex");
+        let mut inhalt = String::from("\u{FEFF}\\documentclass{article}\r\n");
+        let ziel: usize = 16 * 1024 - 2;
+        inhalt.push_str(&"a".repeat(ziel.saturating_sub(inhalt.len())));
+        inhalt.push_str("🧪αü\n");
+        std::fs::write(&grenze, &inhalt).unwrap();
+        assert!(enthaelt_documentclass(&grenze));
     }
 }

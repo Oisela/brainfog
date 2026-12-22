@@ -30,7 +30,7 @@ pub fn gliederung(tex: &str) -> Vec<Abschnitt> {
     let mut out = Vec::new();
     let mut offset = 0usize;
     for (idx, rohe_zeile) in tex.split_inclusive('\n').enumerate() {
-        let zeile_nr = (idx + 1) as u32;
+        let zeile_nr = u32::try_from(idx + 1).unwrap_or(u32::MAX);
         let sichtbar = ohne_kommentar(rohe_zeile);
         let mut pos = 0usize;
         while let Some(rel) = sichtbar[pos..].find('\\') {
@@ -86,6 +86,8 @@ fn ohne_kommentar(zeile: &str) -> &str {
     zeile
 }
 
+const MAX_KLAMMER_TIEFE: u32 = 256;
+
 fn extrahiere_titel(mut s: &str) -> Option<String> {
     if s.starts_with('[') {
         let ende = finde_klammer(s, '[', ']')?;
@@ -95,7 +97,11 @@ fn extrahiere_titel(mut s: &str) -> Option<String> {
         return None;
     }
     let ende = finde_klammer(s, '{', '}')?;
-    Some(s[1..ende].trim().to_string())
+    Some(
+        s[1..ende]
+            .trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+            .to_string(),
+    )
 }
 
 fn finde_klammer(s: &str, auf: char, zu: char) -> Option<usize> {
@@ -112,6 +118,9 @@ fn finde_klammer(s: &str, auf: char, zu: char) -> Option<usize> {
         }
         if c == auf {
             tiefe += 1;
+            if tiefe > MAX_KLAMMER_TIEFE {
+                return None;
+            }
         } else if c == zu {
             tiefe = tiefe.saturating_sub(1);
             if tiefe == 0 {
@@ -140,6 +149,7 @@ pub struct LogMeldung {
 /// Parses classic TeX `! ...` + `l.<line>`, file-line-error (`file.tex:42: msg`), Tectonic
 /// `error: ...` / `warning: ...`, and `LaTeX`/`Package`/`Class Warning: ...` messages.
 pub fn log_parsen(log: &str) -> Vec<LogMeldung> {
+    let log = log.strip_prefix('\u{FEFF}').unwrap_or(log);
     let zeilen: Vec<&str> = log.lines().collect();
     let mut out = Vec::new();
     let mut fallback_fehler = Vec::new();
@@ -548,5 +558,64 @@ l.3 \\begin
         assert_eq!(m2.len(), 2, "{m2:?}");
         assert_eq!(m2[0].zeile, None);
         assert_eq!(m2[1].zeile, Some(3));
+    }
+
+    #[test]
+    fn outline_handles_empty_unclosed_deeply_nested_bom_crlf_and_utf8() {
+        assert!(gliederung("").is_empty());
+        assert!(gliederung("\u{FEFF}   \r\n\t").is_empty());
+
+        // Unclosed environments, unclosed commands/braces/brackets, trailing backslash.
+        let kaputt = "\u{FEFF}\\begin{document}\r\n\
+            \\begin{equation}\r\n\
+            \\section{Unclosed brace\r\n\
+            \\section[Unclosed bracket{Titel}\r\n\
+            \\section[Kurz]{Unclosed after opt\r\n\
+            \\subsection*\r\n\
+            \\section{Gültig Übung α → ∞ 🧪}\r\n\
+            \\subsection[κ]{Größere Überschrift β ∑}\r\n\
+            Text mit trailing \\";
+        let liste = gliederung(kaputt);
+        assert_eq!(liste.len(), 2, "{liste:?}");
+        assert_eq!(liste[0].titel, "Gültig Übung α → ∞ 🧪");
+        assert_eq!(liste[0].zeile, 7);
+        assert!(kaputt.is_char_boundary(liste[0].byte_offset));
+        assert!(kaputt[liste[0].byte_offset..].starts_with("\\section"));
+        assert_eq!(liste[1].titel, "Größere Überschrift β ∑");
+        assert_eq!(liste[1].zeile, 8);
+
+        // Deeply nested groups must not overflow the stack or hang.
+        let tief_auf = "{".repeat(5_000);
+        let tief_zu = "}".repeat(5_000);
+        let tief = format!("\\section{tief_auf}Kern{tief_zu}\n\\section{{Danach}}");
+        let erg = gliederung(&tief);
+        assert_eq!(erg.len(), 1, "{erg:?}");
+        assert_eq!(erg[0].titel, "Danach");
+    }
+
+    #[test]
+    fn log_parser_handles_empty_bom_crlf_and_multibyte_utf8_boundaries() {
+        assert!(log_parsen("").is_empty());
+        assert!(log_parsen("\u{FEFF}\r\n").is_empty());
+
+        let log = "\u{FEFF}! Undefined control sequence \\α.\r\n\
+            l.7 \\α_🧪\r\n\
+            (\u{FEFF}./kapitel/übung_α_🧪.tex\r\n\
+            ! Missing $ inserted.\r\n\
+            l.12 ∑_i x_i\r\n\
+            )\r\n\
+            Übung_α_🧪.tex:19: Fehler bei Δx → ∞\r\n\
+            LaTeX Warning: Reference `eq:α' undefined on input line 23.\r\n";
+        let m = log_parsen(log);
+        assert_eq!(m.len(), 4, "{m:?}");
+        assert_eq!(m[0].schwere, LogSchwere::Fehler);
+        assert_eq!(m[0].zeile, Some(7));
+        assert_eq!(m[1].datei.as_deref(), Some("kapitel/übung_α_🧪.tex"));
+        assert_eq!(m[1].zeile, Some(12));
+        assert_eq!(m[2].datei.as_deref(), Some("Übung_α_🧪.tex"));
+        assert_eq!(m[2].zeile, Some(19));
+        assert_eq!(m[2].text, "Fehler bei Δx → ∞");
+        assert_eq!(m[3].schwere, LogSchwere::Warnung);
+        assert_eq!(m[3].zeile, Some(23));
     }
 }

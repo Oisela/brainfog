@@ -43,7 +43,9 @@ pub fn alle() -> &'static [VorlageArt] {
 
 /// Generates a starter LaTeX project with `titel` safely escaped for TeX.
 pub fn erzeugen(art: VorlageArt, titel: &str) -> Vorlage {
-    let sauber = escape_tex(titel.trim());
+    let sauber = escape_tex(titel.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}'))
+        .trim()
+        .to_string();
     let titel_text = if sauber.is_empty() {
         match art {
             VorlageArt::Minimal => "Neues Dokument".into(),
@@ -205,6 +207,8 @@ fn escape_tex(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
+            '\u{FEFF}' | '\0' => {}
+            '\r' | '\n' => out.push(' '),
             '\\' => out.push_str(r"\textbackslash{}"),
             '{' | '}' | '#' | '$' | '%' | '&' | '_' => {
                 out.push('\\');
@@ -233,5 +237,11 @@ mod tests {
         }
         let leer = erzeugen(VorlageArt::Laborprotokoll, "   ");
         assert!(leer.inhalt.contains(r"\title{Laborprotokoll}"));
+
+        let bom_leer = erzeugen(VorlageArt::Minimal, "\u{FEFF} \r\n\t");
+        assert!(bom_leer.inhalt.contains(r"\title{Neues Dokument}"));
+
+        let utf8 = erzeugen(VorlageArt::Minimal, "\u{FEFF}Übung α → ∞ 🧪\r\nTeil 2");
+        assert!(utf8.inhalt.contains(r"\title{Übung α → ∞ 🧪  Teil 2}"));
     }
 }

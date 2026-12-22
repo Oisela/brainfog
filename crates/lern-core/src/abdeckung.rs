@@ -97,7 +97,14 @@ pub(crate) fn seiten_von(a: &LeseAbschnitt) -> Option<(String, u32, u32)> {
     let Some(Link::Datei(rel)) = leseplan::link_lesen(link) else {
         return None;
     };
-    let datei = rel.rsplit('/').next()?.to_string();
+    let datei = rel
+        .rsplit('/')
+        .next()?
+        .trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+        .to_string();
+    if datei.is_empty() {
+        return None;
+    }
     let seite = link
         .split_once('#')
         .and_then(|(_, a)| crate::pdf::anker_seite(a));
@@ -123,7 +130,14 @@ pub(crate) fn quell_dateien(vault: &Vault) -> Result<BTreeMap<Id, String>> {
     let (quellen, _) = objekte::list(vault, Typ::Quelle)?;
     Ok(quellen
         .iter()
-        .filter_map(|q| Some((q.id()?, q.doc.get_str("datei")?.trim().to_lowercase())))
+        .filter_map(|q| {
+            let datei = q
+                .doc
+                .get_str("datei")?
+                .trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+                .to_lowercase();
+            (!datei.is_empty()).then(|| Some((q.id()?, datei)))?
+        })
         .collect())
 }
 
@@ -161,7 +175,10 @@ pub(crate) fn knoten_von(
 
 /// The learning paths of a subject: its lessons without `rolle`.
 pub(crate) fn lernpfade<'a>(gehirn: &'a Gehirn, fach_id: &str) -> Vec<&'a Lektion> {
-    let fach: Option<Id> = fach_id.trim().parse().ok();
+    let fach: Option<Id> = fach_id
+        .trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+        .parse()
+        .ok();
     gehirn
         .lektionen
         .values()
@@ -176,7 +193,7 @@ pub(crate) fn deckt(l: &Lektion, themen: &[String], knoten: &BTreeSet<Id>) -> bo
 
 /// Coverage of the learning paths of `fach_id`. `heute` only feeds the topic list.
 pub fn abdeckung(vault: &Vault, fach_id: &str, heute: NaiveDate) -> Result<Abdeckung> {
-    let fach_id = fach_id.trim();
+    let fach_id = fach_id.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}');
     let dir = uebersicht::fach_verzeichnis(vault, fach_id)?
         .ok_or_else(|| Error::Rejected("Dieses Fach gibt es nicht.".into()))?;
     let plan = leseplan::lies(vault, fach_id)?;
@@ -263,13 +280,17 @@ pub fn abdeckung(vault: &Vault, fach_id: &str, heute: NaiveDate) -> Result<Abdec
         for t in &p.teilaufgaben {
             let zu: Vec<&ThemaZeile> = themen_des_teils(t, &themen, &lektion_thema, &knoten_themen)
                 .into_iter()
-                .map(|i| &themen[i])
+                .filter_map(|i| themen.get(i))
                 .collect();
             let ids: Vec<String> = zu.iter().map(|t| t.id.clone()).collect();
             let knoten: BTreeSet<Id> = t
                 .hauptknoten
                 .as_deref()
-                .and_then(|h| h.trim().parse().ok())
+                .and_then(|h| {
+                    h.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+                        .parse()
+                        .ok()
+                })
                 .into_iter()
                 .collect();
             teilaufgaben.push(AbdeckungTeil {
