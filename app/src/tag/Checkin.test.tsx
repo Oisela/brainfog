@@ -104,4 +104,50 @@ describe("Check-in (0.8.20, S1)", () => {
     expect(knopf("Macht Sinn, übernehmen")).toBeUndefined();
     expect(wurzel.textContent).not.toContain("Neuer Plan übernommen");
   });
+
+  it("discards stale out-of-order checkinVorschau responses on rapid day switch (#2689)", async () => {
+    const { api } = fakeApi();
+    let resolveAlt!: (v: Awaited<ReturnType<typeof api.checkinVorschau>>) => void;
+    let resolveNeu!: (v: Awaited<ReturnType<typeof api.checkinVorschau>>) => void;
+    let calls = 0;
+    api.checkinVorschau = () =>
+      new Promise((r) => {
+        if (++calls === 1) resolveAlt = r;
+        else resolveNeu = r;
+      });
+
+    wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<Checkin datum="Donnerstag, 10. Dezember" faecher={FAECHER} onFertig={() => {}} api={api} />));
+    await act(async () => root!.render(<Checkin datum="Freitag, 11. Dezember" faecher={FAECHER} onFertig={() => {}} api={api} />));
+
+    await act(async () =>
+      resolveNeu({ lerntag: "2026-12-11", erledigt: false, notiz: "Neue Notiz", vorgewaehlt: [], auswahl: [], fristen: [] }),
+    );
+    expect(wurzel.textContent).toContain("Neue Notiz");
+
+    await act(async () =>
+      resolveAlt({ lerntag: "2026-12-10", erledigt: false, notiz: "Alte Notiz", vorgewaehlt: [], auswahl: [], fristen: [] }),
+    );
+    expect(wurzel.textContent).toContain("Neue Notiz");
+    expect(wurzel.textContent).not.toContain("Alte Notiz");
+  });
+
+  it("does not invoke onFertig if unmounted while checkinAbschliessen is pending (#2689)", async () => {
+    const { api } = fakeApi();
+    let resolveSave!: () => void;
+    api.checkinAbschliessen = () => new Promise<[]>((r) => (resolveSave = () => r([])));
+    let fertig = 0;
+    await zeige(api, () => (fertig += 1));
+    await act(async () => knopf("Weiter").click());
+    await act(async () => knopf("Passt so").click());
+    await act(async () => {
+      knopf("Tag starten").click();
+    });
+    act(() => root!.unmount());
+    root = null;
+    await act(async () => resolveSave());
+    expect(fertig).toBe(0);
+  });
 });

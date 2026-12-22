@@ -250,4 +250,52 @@ describe("Check-out (0.8.20, S1)", () => {
       stil.remove();
     }
   });
+
+  it("discards stale out-of-order woche responses when ticking off tasks rapidly (#2689)", async () => {
+    const { api } = fakeApi(
+      {},
+      {
+        morgen_auswahl: [punkt("A", "Blatt 1"), punkt("B", "Blatt 2")],
+        morgen_vorschlag: ["A", "B"],
+      },
+    );
+    const origWoche = api.woche;
+    let wocheCall = 0;
+    let resolveWoche1!: (w: Awaited<ReturnType<typeof origWoche>>) => void;
+    let resolveWoche2!: (w: Awaited<ReturnType<typeof origWoche>>) => void;
+    api.woche = () => {
+      wocheCall += 1;
+      if (wocheCall === 1) return origWoche();
+      if (wocheCall === 2) return new Promise((r) => (resolveWoche1 = r));
+      return new Promise((r) => (resolveWoche2 = r));
+    };
+
+    await zeige(api);
+    await act(async () => knopf("Weiter").click());
+    await act(async () => knopf("Weiter").click());
+
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('button[aria-label="„Blatt 1“ als erledigt abhaken"]')!.click());
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('button[aria-label="„Blatt 2“ als erledigt abhaken"]')!.click());
+
+    // Second woche refresh resolves first (100%)
+    await act(async () =>
+      resolveWoche2({
+        ab: "2026-12-07",
+        verfuegbar_lerntage: 3,
+        faecher: [{ fach: "F-T3", soll_lerntage: 2, ist_lerntage: 2, offen_lerntage: 0, anteil: 1 }],
+      }),
+    );
+    // First woche refresh resolves late (50%) and must be ignored
+    await act(async () =>
+      resolveWoche1({
+        ab: "2026-12-07",
+        verfuegbar_lerntage: 3,
+        faecher: [{ fach: "F-T3", soll_lerntage: 2, ist_lerntage: 1, offen_lerntage: 1, anteil: 0.5 }],
+      }),
+    );
+
+    const schritt0 = [...wurzel.querySelectorAll<HTMLButtonElement>(".tag-punkte button")][0]!;
+    await act(async () => schritt0.click());
+    expect(wurzel.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("100");
+  });
 });

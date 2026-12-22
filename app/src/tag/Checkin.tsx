@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { FachZeile } from "../api";
 import { todoBisText } from "../ansichten/heute-karten";
 import { Haken, Skizze } from "../design/Tinte";
@@ -31,6 +31,14 @@ export function Checkin({
   const [schritt, setSchritt] = useState(0);
   const [speichert, setSpeichert] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
+  const aktivRef = useRef(true);
+
+  useEffect(() => {
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let aktuell = true;
@@ -39,6 +47,7 @@ export function Checkin({
         if (!aktuell) return;
         setVorschau(v);
         setGewaehlt(v.vorgewaehlt.filter((id) => v.auswahl.some((p) => p.id === id)));
+        setFehler(null);
       },
       (e) => aktuell && setFehler(String(e)),
     );
@@ -50,7 +59,23 @@ export function Checkin({
     return () => {
       aktuell = false;
     };
-  }, [api]);
+  }, [api, datum]);
+
+  // Sort today's chosen points by Cortex so Step 2 matches Step 1's calm grouping.
+  const tag = useMemo(() => {
+    if (!vorschau) return [];
+    const gewaehltSet = new Set(gewaehlt);
+    return vorschau.auswahl
+      .filter((p) => gewaehltSet.has(p.id))
+      .sort((a, b) => {
+        const ra = fachVon(faecher, a.fach)?.rang ?? 999;
+        const rb = fachVon(faecher, b.fach)?.rang ?? 999;
+        return ra - rb;
+      });
+  }, [vorschau, gewaehlt, faecher]);
+
+  const fristen = useMemo(() => (vorschau ? vorschau.fristen.filter((f) => f.tage >= 0).slice(0, 4) : []), [vorschau]);
+  const offeneFaecher = useMemo(() => woche?.faecher.filter((f) => f.offen_lerntage > 0) ?? [], [woche]);
 
   async function los() {
     if (speichert) return;
@@ -58,8 +83,10 @@ export function Checkin({
     setFehler(null);
     try {
       await api.checkinAbschliessen(gewaehlt);
+      if (!aktivRef.current) return;
       onFertig();
     } catch (e) {
+      if (!aktivRef.current) return;
       setFehler(String(e));
       setSpeichert(false);
     }
@@ -78,16 +105,6 @@ export function Checkin({
     );
   }
 
-  // Sort today's chosen points by Cortex so Step 2 matches Step 1's calm grouping.
-  const tag = vorschau.auswahl
-    .filter((p) => gewaehlt.includes(p.id))
-    .sort((a, b) => {
-      const ra = fachVon(faecher, a.fach)?.rang ?? 999;
-      const rb = fachVon(faecher, b.fach)?.rang ?? 999;
-      return ra - rb;
-    });
-  const fristen = vorschau.fristen.filter((f) => f.tage >= 0).slice(0, 4);
-  const offeneFaecher = woche?.faecher.filter((f) => f.offen_lerntage > 0) ?? [];
   const erster = tag[0] ?? null;
   const ersterFach = erster ? fachVon(faecher, erster.fach) : null;
 

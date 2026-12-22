@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useMemo, type CSSProperties, type ReactNode } from "react";
 import type { FachZeile } from "../api";
 import { fachFarbe } from "../ansichten/faecherHelfer";
 import { Balken, Haken } from "../design/Tinte";
@@ -172,10 +172,17 @@ export function Wahl({
   gewaehltTitel?: string;
   poolTitel?: string;
 }) {
-  const dabei = auswahl.filter((p) => gewaehlt.includes(p.id));
-  const offen = auswahl.filter((p) => !gewaehlt.includes(p.id));
-  const dabeiGruppen = nachCortex(dabei, faecher);
-  const offenGruppen = nachCortex(offen, faecher);
+  const { dabei, offen, dabeiGruppen, offenGruppen } = useMemo(() => {
+    const gewaehltSet = new Set(gewaehlt);
+    const dabeiListe = auswahl.filter((p) => gewaehltSet.has(p.id));
+    const offenListe = auswahl.filter((p) => !gewaehltSet.has(p.id));
+    return {
+      dabei: dabeiListe,
+      offen: offenListe,
+      dabeiGruppen: nachCortex(dabeiListe, faecher),
+      offenGruppen: nachCortex(offenListe, faecher),
+    };
+  }, [auswahl, gewaehlt, faecher]);
 
   let idx = 0;
   const gruppeListe = (gruppen: CortexGruppe[], an: boolean) => (

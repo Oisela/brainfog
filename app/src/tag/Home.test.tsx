@@ -1,0 +1,160 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Heute } from "../api";
+import type { TagApi, VorschlagPunkt } from "./api";
+import { HomeGruss, HomeHeute, resetHomeGrussFuerTest } from "./Home";
+import type { PlanApi, PlanSeiteDaten } from "./planApi";
+import { FAECHER, fakeApi } from "./testhilfe";
+
+const navMock = {
+  oeffneFach: vi.fn(),
+  lernpfad: vi.fn(),
+  geheZu: vi.fn(),
+};
+vi.mock("../layout/navigation", () => ({ useNavigation: () => navMock }));
+vi.mock("./UebungenWiederholen", () => ({ UebungenWiederholen: () => null }));
+
+let root: Root | null = null;
+let box: HTMLElement | null = null;
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  box?.remove();
+  box = null;
+  resetHomeGrussFuerTest();
+  navMock.oeffneFach.mockClear();
+  navMock.lernpfad.mockClear();
+  navMock.geheZu.mockClear();
+  vi.restoreAllMocks();
+});
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function heuteDaten(lerntag: string): Heute {
+  return {
+    lerntag,
+    datum: lerntag,
+    dein_tag: [],
+    fristen: [],
+    karten: 0,
+    vorschlaege: 0,
+    checkin_erledigt: true,
+    checkout_erledigt: false,
+    letzte_notiz: null,
+  } as unknown as Heute;
+}
+
+function planDaten(tag: string, titel: string): PlanSeiteDaten {
+  return {
+    tag,
+    plan: {
+      id: "P",
+      titel: "Plan",
+      wochen: [
+        {
+          ab: "2026-12-14",
+          tage: { "2026-12-14": "ganz", "2026-12-15": "ganz", "2026-12-16": "ganz" },
+          faecher: [{ fach: "F-T3", lerntage: 2, posten: [{ id: "p1" }, { id: "p2" }] }],
+        },
+      ],
+      meilensteine: [],
+      streichen: [],
+      hintergrund: {},
+    },
+    auslastung: null,
+    fortschritt: null,
+    rest: null,
+    vorschlaege: [],
+    titel: { p1: titel, p2: "Zweiter Posten" },
+  };
+}
+
+describe("HomeHeute & HomeGruss race-guard and cleanup (#2689)", () => {
+  it("discards stale out-of-order plan.seite and api.ziel responses on rapid day switch", async () => {
+    const p1 = deferred<PlanSeiteDaten>();
+    const p2 = deferred<PlanSeiteDaten>();
+    const z1 = deferred<VorschlagPunkt | null>();
+    const z2 = deferred<VorschlagPunkt | null>();
+    let seiteCalls = 0;
+    let zielCalls = 0;
+
+    const plan: PlanApi = {
+      seite: () => (++seiteCalls === 1 ? p1.promise : p2.promise),
+      entscheiden: async () => {},
+      restVorschlagen: async () => "V1",
+    };
+    const { api } = fakeApi();
+    const tagApi: TagApi = {
+      ...api,
+      ziel: () => (++zielCalls === 1 ? z1.promise : z2.promise),
+    };
+
+    box = document.body.appendChild(document.createElement("div"));
+    root = createRoot(box);
+    const renderMit = (heute: Heute) => (
+      <HomeHeute
+        heute={heute}
+        faecher={FAECHER}
+        bereit={{}}
+        karten={0}
+        vorschlaege={0}
+        onGeaendert={async () => {}}
+        onPlan={() => {}}
+        api={tagApi}
+        plan={plan}
+      />
+    );
+
+    await act(async () => root!.render(renderMit(heuteDaten("2026-12-15"))));
+    await act(async () => root!.render(renderMit(heuteDaten("2026-12-16"))));
+
+    // Newer day resolves first
+    await act(async () => {
+      p2.resolve(planDaten("2026-12-16", "Neuer Tag Posten"));
+      z2.resolve(null);
+    });
+    expect(box.querySelector('.lk-licht[aria-label*="Neuer Tag Posten"]')).not.toBeNull();
+
+    // Stale day resolves afterwards and must be discarded
+    await act(async () => {
+      p1.resolve(planDaten("2026-12-15", "Alter Tag Posten"));
+      z1.resolve({
+        punkt_id: "alt",
+        grund: "woche_posten",
+        titel: "Alter Weiter-Punkt",
+        fach: "F-T3",
+        erklaerung: "",
+        ziel: { art: "posten", plan: "P", posten: "alt" },
+      });
+    });
+    expect(box.querySelector('.lk-licht[aria-label*="Neuer Tag Posten"]')).not.toBeNull();
+    expect(box.querySelector('.lk-licht[aria-label*="Alter Tag Posten"]')).toBeNull();
+    expect(box.textContent).not.toContain("Alter Weiter-Punkt");
+  });
+
+  it("clears the HomeGruss typing timeout on unmount", () => {
+    const clearSpy = vi.spyOn(window, "clearTimeout");
+    resetHomeGrussFuerTest();
+    box = document.body.appendChild(document.createElement("div"));
+    root = createRoot(box);
+    act(() => root!.render(<HomeGruss />));
+    act(() => root!.unmount());
+    root = null;
+    expect(clearSpy).toHaveBeenCalled();
+  });
+});

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Bereit, FachZeile } from "../api";
 import { hilfsmittelText } from "../ansichten/pruefungen-darstellung";
 import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
@@ -106,12 +106,25 @@ export function PlanSeite({
   const [fehler, setFehler] = useState<string | null>(null);
   const [tutor, setTutor] = useState(false);
   const [meldung, setMeldung] = useState<string | null>(null);
+  const aktivRef = useRef(true);
+  const ladeSeqRef = useRef(0);
+
+  useEffect(() => {
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+    };
+  }, []);
 
   const laden = useCallback(async () => {
+    const seq = ++ladeSeqRef.current;
     try {
-      setSeite(await api.seite());
+      const neu = await api.seite();
+      if (!aktivRef.current || seq !== ladeSeqRef.current) return;
+      setSeite(neu);
       setFehler(null);
     } catch (e) {
+      if (!aktivRef.current || seq !== ladeSeqRef.current) return;
       setFehler(String(e));
     }
   }, [api]);
@@ -143,8 +156,10 @@ export function PlanSeite({
     try {
       await api.restVorschlagen(art);
       await laden();
+      if (!aktivRef.current) return;
       setTutor(true);
     } catch (e) {
+      if (!aktivRef.current) return;
       setMeldung(String(e));
     }
   }
@@ -222,16 +237,51 @@ function Kalender({ seite, fristen }: { seite: PlanSeiteDaten; fristen: readonly
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const wochen = seite.plan!.wochen;
+  const meilensteine = seite.plan!.meilensteine;
+
+  const { monate, tageArt } = useMemo(() => {
+    const monateListe: Date[] = [];
+    const artMap = new Map<string, string>();
+    if (wochen.length > 0) {
+      const erster = datum(wochen[0].ab);
+      const letzter = plus(datum(wochen[wochen.length - 1].ab), 6);
+      for (let m = new Date(erster.getFullYear(), erster.getMonth(), 1); m <= letzter; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+        monateListe.push(m);
+      }
+      for (const w of wochen) {
+        const ab = datum(w.ab);
+        for (let i = 0; i < 7; i++) {
+          const tag = iso(plus(ab, i));
+          artMap.set(tag, w.tage[tag] ?? "frei");
+        }
+      }
+    }
+    return { monate: monateListe, tageArt: artMap };
+  }, [wochen]);
+
+  const fristenJeTag = useMemo(() => {
+    const map = new Map<string, Frist[]>();
+    for (const f of fristen) {
+      const l = map.get(f.tag);
+      if (l) l.push(f);
+      else map.set(f.tag, [f]);
+    }
+    return map;
+  }, [fristen]);
+
+  const meilensteineJeTag = useMemo(() => {
+    const map = new Map<string, NonNullable<typeof meilensteine>[number][]>();
+    for (const x of meilensteine ?? []) {
+      const l = map.get(x.tag);
+      if (l) l.push(x);
+      else map.set(x.tag, [x]);
+    }
+    return map;
+  }, [meilensteine]);
+
   if (wochen.length === 0) return null;
   const monateNamen = sprache === "en" ? MONATE_EN : MONATE;
   const wochentage = sprache === "en" ? ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] : ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
-  const erster = datum(wochen[0].ab);
-  const letzter = plus(datum(wochen[wochen.length - 1].ab), 6);
-  const monate: Date[] = [];
-  for (let m = new Date(erster.getFullYear(), erster.getMonth(), 1); m <= letzter; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
-    monate.push(m);
-  }
-  const wocheVon = (tag: string) => wochen.find((w) => tag >= w.ab && tag <= iso(plus(datum(w.ab), 6)));
 
   return (
     <div className="plan-kalender">
@@ -253,11 +303,10 @@ function Kalender({ seite, fristen }: { seite: PlanSeiteDaten; fristen: readonly
               {Array.from({ length: tageImMonat }, (_, i) => {
                 const d = new Date(m.getFullYear(), m.getMonth(), i + 1);
                 const tag = iso(d);
-                const w = wocheVon(tag);
                 // Outside the plan's weeks the plan says nothing about the day.
-                const art = w ? (w.tage[tag] ?? "frei") : "ganz";
-                const fr = fristen.filter((f) => f.tag === tag);
-                const ms = (seite.plan!.meilensteine ?? []).filter((x) => x.tag === tag);
+                const art = tageArt.get(tag) ?? "ganz";
+                const fr = fristenJeTag.get(tag) ?? [];
+                const ms = meilensteineJeTag.get(tag) ?? [];
                 const pruefung = fr.some((f) => f.art === "termin");
                 const klassen = [
                   art !== "ganz" && art,
@@ -309,13 +358,19 @@ function Warum({
   const h = plan.hintergrund ?? {};
   const pausiert = seite.fortschritt?.pausierte_faecher ?? [];
   const reserve = a ? (a.zu_viel > 0 ? `${tage(a.zu_viel)} zu viel` : a.puffer > 0 ? `${tage(a.puffer)} Puffer` : "kein Puffer") : null;
-  const jeFach = [...(a?.je_fach ?? [])].sort((x, y) => (fachVon(faecher, x.fach)?.rang ?? 999) - (fachVon(faecher, y.fach)?.rang ?? 999));
-  const regeln = [
-    ...(plan.meilensteine ?? []).map((m) => `${m.titel} am ${datum(m.tag).getDate()}. ${datum(m.tag).getMonth() + 1}.${m.bedingung ? `: ${m.bedingung}` : ""}`),
-    ...(h.regeln ?? []),
-    ...((plan.streichen ?? []).length > 0 ? [`Wenn es eng wird, fällt in dieser Reihenfolge weg: ${plan.streichen!.map((s) => s.text).join(", ")}`] : []),
-  ];
-  const weg = [...(h.nicht_im_plan ?? [])];
+  const jeFach = useMemo(
+    () => [...(a?.je_fach ?? [])].sort((x, y) => (fachVon(faecher, x.fach)?.rang ?? 999) - (fachVon(faecher, y.fach)?.rang ?? 999)),
+    [a?.je_fach, faecher],
+  );
+  const regeln = useMemo(
+    () => [
+      ...(plan.meilensteine ?? []).map((m) => `${m.titel} am ${datum(m.tag).getDate()}. ${datum(m.tag).getMonth() + 1}.${m.bedingung ? `: ${m.bedingung}` : ""}`),
+      ...(h.regeln ?? []),
+      ...((plan.streichen ?? []).length > 0 ? [`Wenn es eng wird, fällt in dieser Reihenfolge weg: ${plan.streichen!.map((s) => s.text).join(", ")}`] : []),
+    ],
+    [plan.meilensteine, h.regeln, plan.streichen],
+  );
+  const weg = h.nicht_im_plan ?? [];
   return (
     <div className="plan-warum">
       <div className="plan-warum-kopf">

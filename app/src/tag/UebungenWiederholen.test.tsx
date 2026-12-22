@@ -51,4 +51,21 @@ describe("Übungen wiederholen auf Heute", () => {
     expect(zielVon(blatt)).toEqual({ art: "blatt", blatt: "B1", titel: "Blatt 1, 2a", fach: "F1", nr: "2a" });
     expect(zielVon({ ...blatt, fach: null })).toEqual({ art: "thema", thema: "T2", titel: "Blatt 1, 2a" });
   });
+
+  it("discards stale out-of-order laden responses (#2689)", async () => {
+    let resolveAlt!: (v: AlteAufgabe[]) => void;
+    let resolveNeu!: (v: AlteAufgabe[]) => void;
+    const ladenAlt = () => new Promise<AlteAufgabe[]>((r) => (resolveAlt = r));
+    const ladenNeu = () => new Promise<AlteAufgabe[]>((r) => (resolveNeu = r));
+
+    await act(async () => root.render(<UebungenWiederholen laden={ladenAlt} />));
+    await act(async () => root.render(<UebungenWiederholen laden={ladenNeu} />));
+
+    await act(async () => resolveNeu([blatt]));
+    expect(ziel.textContent).toContain("Blatt 1, 2a");
+
+    await act(async () => resolveAlt([lektion]));
+    expect(ziel.textContent).toContain("Blatt 1, 2a");
+    expect(ziel.textContent).not.toContain("Kondensator");
+  });
 });

@@ -305,4 +305,50 @@ describe("Seite Plan (0.8.20, S3)", () => {
     expect(MONATE[0]).toBe("Jänner");
     expect(MONATE_EN[0]).toBe("January");
   });
+
+  it("discards stale out-of-order api.seite responses on rapid reload (#2689)", async () => {
+    let resolveAlt!: (v: PlanSeiteDaten) => void;
+    let resolveNeu!: (v: PlanSeiteDaten) => void;
+    const altApi: PlanApi = {
+      seite: () => new Promise<PlanSeiteDaten>((r) => (resolveAlt = r)),
+      entscheiden: async () => {},
+      restVorschlagen: async () => "V1",
+    };
+    const neuApi: PlanApi = {
+      seite: () => new Promise<PlanSeiteDaten>((r) => (resolveNeu = r)),
+      entscheiden: async () => {},
+      restVorschlagen: async () => "V1",
+    };
+
+    wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    root = createRoot(wurzel);
+    await act(async () => root!.render(<PlanSeite faecher={FAECHER} fristen={FRISTEN} api={altApi} />));
+    await act(async () => root!.render(<PlanSeite faecher={FAECHER} fristen={FRISTEN} api={neuApi} />));
+
+    await act(async () => resolveNeu(daten({ plan: { ...daten().plan!, titel: "Neuer Plan" } })));
+    expect(wurzel.querySelector(".plan-warum h2")?.textContent).toBe("Neuer Plan");
+
+    await act(async () => resolveAlt(daten({ plan: { ...daten().plan!, titel: "Alter Plan" } })));
+    expect(wurzel.querySelector(".plan-warum h2")?.textContent).toBe("Neuer Plan");
+  });
+
+  it("ignores pending api.seite resolution after unmount (#2689)", async () => {
+    let resolveSeite!: (v: PlanSeiteDaten) => void;
+    const api: PlanApi = {
+      seite: () => new Promise<PlanSeiteDaten>((r) => (resolveSeite = r)),
+      entscheiden: async () => {},
+      restVorschlagen: async () => "V1",
+    };
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await zeige(api);
+      act(() => root!.unmount());
+      root = null;
+      await act(async () => resolveSeite(daten()));
+      expect(errSpy).not.toHaveBeenCalled();
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
 });

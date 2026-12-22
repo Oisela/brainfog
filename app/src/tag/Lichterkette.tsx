@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { obersterDialog } from "../design/Dialog";
 import { SymbolBild, type SymbolName } from "../design/SymbolBild";
 import { istTextfeld } from "../layout/tastatur";
@@ -177,8 +177,17 @@ export function Lichterkette({
   const weite = 2 * RAND + (je - 1) * SCHRITT;
   const reihen = Math.ceil(lichter.length / je);
   const hoehe = OBEN + (reihen - 1) * REIHE + 64;
-  const an = lichter.filter((l) => l.fertig && !l.fest).length;
-  const zuTun = lichter.filter((l) => !l.fest).length;
+  const { an, zuTun } = useMemo(() => {
+    let erledigt = 0;
+    let gesamt = 0;
+    for (const l of lichter) {
+      if (l.fest) continue;
+      gesamt += 1;
+      if (l.fertig) erledigt += 1;
+    }
+    return { an: erledigt, zuTun: gesamt };
+  }, [lichter]);
+  const kabelPfad = useMemo(() => (lichter.length > 0 ? linie(lichter.length, je) : ""), [lichter.length, je]);
   const gewaehlt = lichter.findIndex((l) => l.id === offen);
   const g = gewaehlt >= 0 ? lichter[gewaehlt] : null;
   const go = g ? ort(gewaehlt, je) : null;
@@ -238,7 +247,7 @@ export function Lichterkette({
     >
       <div ref={flaecheRef} className="lk-flaeche" style={{ width: `min(100%, ${weite}px)` }}>
         <svg className="lk-svg" viewBox={`0 0 ${weite} ${hoehe}`} role="list">
-          <path className="lk-kabel" d={linie(lichter.length, je)} />
+          <path className="lk-kabel" d={kabelPfad} />
           {lichter.map((l, i) => {
             const v = lichter[i - 1];
             if (!v?.fertig || !l.fertig) return null;

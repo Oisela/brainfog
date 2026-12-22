@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode, useCallback } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { todoAnlegen, type Bereit, type FachZeile, type Heute } from "../api";
 import { countdowns, parseTodoEingabe, todoBisText, vorschlaegeText } from "../ansichten/heute-karten";
@@ -17,6 +17,10 @@ import { tauriPlanApi, type FachWoche, type PlanApi, type PlanSeiteDaten, type W
 import { Lichterkette, type Licht, type LichtInfo } from "./Lichterkette";
 import { fachVon, restText, wochenText } from "./teile";
 import "./home.css";
+
+const LEERE_WOCHEN: readonly Woche[] = [];
+const LEERE_IDS: readonly string[] = [];
+const LEERE_PUNKTE: readonly TagesPunkt[] = [];
 
 // Home, tab "Geplant" (4. 12.): the weeks count more than the day.
 // Left: this week and the weeks after it, per subject every single posten (sheet 2.1, chapter 3 ...);
@@ -140,12 +144,15 @@ function FristenKalender({
   const tageImMonat = new Date(monat.getFullYear(), monat.getMonth() + 1, 0).getDate();
   const leer = (monat.getDay() + 6) % 7;
 
-  const jeTag = new Map<string, Frist[]>();
-  for (const f of alleFristen) {
-    const l = jeTag.get(f.tag);
-    if (l) l.push(f);
-    else jeTag.set(f.tag, [f]);
-  }
+  const jeTag = useMemo(() => {
+    const map = new Map<string, Frist[]>();
+    for (const f of alleFristen) {
+      const l = map.get(f.tag);
+      if (l) l.push(f);
+      else map.set(f.tag, [f]);
+    }
+    return map;
+  }, [alleFristen]);
 
   function schiebe(delta: number) {
     setVersatz((v) => Math.max(-6, Math.min(24, v + delta)));
@@ -265,13 +272,16 @@ function FachZelle({
   const fs = seite.fortschritt?.wochen.find((x) => x.ab === woche)?.faecher.find((x) => x.fach === f.fach);
   const info = fachVon(faecher, f.fach);
   const name = info?.name ?? t("Fach", "Subject");
-  const posten = (f.posten ?? []).map((p) => {
-    const ps = fs?.posten.find((x) => x.id === p.id);
-    return { id: p.id, titel: seite.titel[p.id] ?? p.text ?? t("Posten", "Item"), fertig: Boolean(ps?.stand === "allein" || ps?.abgehakt) };
-  });
-  // Open first, done below: what is left to do is what he looks for.
-  posten.sort((a, b) => Number(a.fertig) - Number(b.fertig));
-  const erledigt = posten.filter((x) => x.fertig).length;
+  const { posten, erledigt } = useMemo(() => {
+    const ersatz = uebersetze(sprache, "Posten", "Item");
+    const liste = (f.posten ?? []).map((p) => {
+      const ps = fs?.posten.find((x) => x.id === p.id);
+      return { id: p.id, titel: seite.titel[p.id] ?? p.text ?? ersatz, fertig: Boolean(ps?.stand === "allein" || ps?.abgehakt) };
+    });
+    // Open first, done below: what is left to do is what he looks for.
+    liste.sort((a, b) => Number(a.fertig) - Number(b.fertig));
+    return { posten: liste, erledigt: liste.filter((x) => x.fertig).length };
+  }, [f.posten, fs, seite.titel, sprache]);
   const soll = fs?.soll_lerntage ?? f.lerntage;
   return (
     <div className="home-fach tinte-rand" style={info ? ({ "--strich-farbe": info.farbe } as CSSProperties) : undefined}>
@@ -318,7 +328,7 @@ function WocheBlock({
   heuteIds,
   kopf,
   nurKette = false,
-  dazu = [],
+  dazu = LEERE_PUNKTE,
   hier,
   info,
   onAbhaken,
@@ -347,53 +357,59 @@ function WocheBlock({
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const kurz = sprache === "en" ? KURZ_EN : KURZ;
   const bis = iso(plus(datum(w.ab), 6));
-  const imWoche = (tag: string) => tag >= w.ab && tag <= bis;
-  const jetzt = imWoche(seite.tag);
+  const jetzt = seite.tag >= w.ab && seite.tag <= bis;
   const lerntage = Object.values(w.tage).reduce((s, a) => s + (a === "ganz" ? 1 : a === "halb" ? 0.5 : 0), 0);
   const wann = (tag: string) => `${kurz[datum(tag).getDay()]} ${datum(tag).getDate()}.`;
-  const fest = [
-    ...fristen.filter((f) => f.art !== "posten" && imWoche(f.tag)).map((f) => ({ tag: f.tag, text: f.titel, fach: f.fach, ersatz: f.fach_titel, pruefung: f.art === "termin" })),
-    ...(seite.plan?.meilensteine ?? [])
-      .filter((m) => imWoche(m.tag))
-      .map((m) => ({ tag: m.tag, text: `${m.titel}${m.bedingung ? `: ${m.bedingung}` : ""}`, fach: null, ersatz: null, pruefung: false })),
-  ].sort((a, b) => a.tag.localeCompare(b.tag));
+  const fest = useMemo(() => {
+    const imWoche = (tag: string) => tag >= w.ab && tag <= bis;
+    return [
+      ...fristen.filter((f) => f.art !== "posten" && imWoche(f.tag)).map((f) => ({ tag: f.tag, text: f.titel, fach: f.fach, ersatz: f.fach_titel, pruefung: f.art === "termin" })),
+      ...(seite.plan?.meilensteine ?? [])
+        .filter((m) => imWoche(m.tag))
+        .map((m) => ({ tag: m.tag, text: `${m.titel}${m.bedingung ? `: ${m.bedingung}` : ""}`, fach: null, ersatz: null, pruefung: false })),
+    ].sort((a, b) => a.tag.localeCompare(b.tag));
+  }, [fristen, seite.plan?.meilensteine, w.ab, bis]);
   const besonders = besondereTage(w, sprache);
   // 7. 12.: this week as a chain of lights. A subject's share of the week is split over its posten.
-  const summe = w.faecher.reduce((s, f) => s + f.lerntage, 0) || 1;
-  const stand = seite.fortschritt?.wochen.find((x) => x.ab === w.ab);
-  const lichter: Licht[] = [
-    ...w.faecher.flatMap((f) => {
-      const info = fachVon(faecher, f.fach);
-      const fs = stand?.faecher.find((x) => x.fach === f.fach);
-      const posten = f.posten ?? [];
-      return posten.map((p): Licht => {
-        const ps = fs?.posten.find((x) => x.id === p.id);
-        const fertig = Boolean(ps?.stand === "allein" || ps?.abgehakt);
-        return {
-          id: p.id,
-          titel: seite.titel[p.id] ?? p.text ?? t("Posten", "Item"),
-          fach: info?.name,
-          farbe: info?.farbe,
-          fertig,
-          gewicht: f.lerntage / summe / posten.length,
-          stand: fertig
-            ? t("geschafft", "done")
-            : ps?.stand === "mit_hilfe"
-              ? t("mit Hilfe geschafft, allein noch offen", "done with help, still open solo")
-              : t("noch offen", "still open"),
-          heute: heuteIds.has(p.id),
-        };
-      });
-    }),
-    ...fest.map((f): Licht => ({ id: `fest:${f.tag}${f.text}`, titel: f.text, fach: fachVon(faecher, f.fach)?.name ?? f.ersatz ?? undefined, fertig: false, gewicht: 0, fest: datum(f.tag).toLocaleDateString(sprache === "en" ? "en-US" : "de-AT", { day: "numeric", month: "short" }) })),
-    // What he added for today outside the plan stands in the same line (7. 12.), not in a row of its own.
-    ...dazu.map((p): Licht => ({ id: p.id, titel: p.titel, fach: fachVon(faecher, p.fach)?.name ?? p.fach_titel ?? undefined, farbe: fachVon(faecher, p.fach)?.farbe, fertig: p.erledigt, gewicht: 0, stand: p.erledigt ? t("geschafft", "done") : t("noch offen", "still open"), heute: true })),
-  ];
-  const wochenPostenIds = new Set(w.faecher.flatMap((f) => (f.posten ?? []).map((p) => p.id)));
-  const ketteHier =
-    hier && wochenPostenIds.has(hier) && lichter.some((l) => l.id === hier && !l.fertig)
+  const lichter: Licht[] = useMemo(() => {
+    const summe = w.faecher.reduce((s, f) => s + f.lerntage, 0) || 1;
+    const stand = seite.fortschritt?.wochen.find((x) => x.ab === w.ab);
+    const u = (de: string, en: string) => uebersetze(sprache, de, en);
+    return [
+      ...w.faecher.flatMap((f) => {
+        const fachInfo = fachVon(faecher, f.fach);
+        const fs = stand?.faecher.find((x) => x.fach === f.fach);
+        const posten = f.posten ?? [];
+        return posten.map((p): Licht => {
+          const ps = fs?.posten.find((x) => x.id === p.id);
+          const fertig = Boolean(ps?.stand === "allein" || ps?.abgehakt);
+          return {
+            id: p.id,
+            titel: seite.titel[p.id] ?? p.text ?? u("Posten", "Item"),
+            fach: fachInfo?.name,
+            farbe: fachInfo?.farbe,
+            fertig,
+            gewicht: f.lerntage / summe / posten.length,
+            stand: fertig
+              ? u("geschafft", "done")
+              : ps?.stand === "mit_hilfe"
+                ? u("mit Hilfe geschafft, allein noch offen", "done with help, still open solo")
+                : u("noch offen", "still open"),
+            heute: heuteIds.has(p.id),
+          };
+        });
+      }),
+      ...fest.map((f): Licht => ({ id: `fest:${f.tag}${f.text}`, titel: f.text, fach: fachVon(faecher, f.fach)?.name ?? f.ersatz ?? undefined, fertig: false, gewicht: 0, fest: datum(f.tag).toLocaleDateString(sprache === "en" ? "en-US" : "de-AT", { day: "numeric", month: "short" }) })),
+      // What he added for today outside the plan stands in the same line (7. 12.), not in a row of its own.
+      ...dazu.map((p): Licht => ({ id: p.id, titel: p.titel, fach: fachVon(faecher, p.fach)?.name ?? p.fach_titel ?? undefined, farbe: fachVon(faecher, p.fach)?.farbe, fertig: p.erledigt, gewicht: 0, stand: p.erledigt ? u("geschafft", "done") : u("noch offen", "still open"), heute: true })),
+    ];
+  }, [w.faecher, w.ab, seite.fortschritt, seite.titel, faecher, heuteIds, fest, dazu, sprache]);
+  const ketteHier = useMemo(() => {
+    const wochenPostenIds = new Set(w.faecher.flatMap((f) => (f.posten ?? []).map((p) => p.id)));
+    return hier && wochenPostenIds.has(hier) && lichter.some((l) => l.id === hier && !l.fertig)
       ? hier
       : (lichter.find((l) => wochenPostenIds.has(l.id) && !l.fertig)?.id ?? null);
+  }, [w.faecher, lichter, hier]);
   const rest = seite.rest?.woche === w.ab ? seite.rest : null;
   const name = w.titel ?? wochenName(w.ab, seite.tag, sprache);
   return (
@@ -492,12 +508,12 @@ export function resetHomeGrussFuerTest() {
 export function HomeGruss() {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
-  const spruch = (() => {
+  const spruch = useMemo(() => {
     const h = new Date().getHours();
     const tabelle = sprache === "en" ? SPRUECHE_EN : SPRUECHE;
     const liste = (h < 5 ? tabelle[4] : [...tabelle].reverse().find(([ab]) => h >= ab)!)[1];
     return liste[new Date().getDate() % liste.length];
-  })();
+  }, [sprache]);
   const wartetAufStart = useSyncExternalStore(startStand.abonniere, startStand.laeuft);
   // Once per start of the app (a module flag, so „Neu starten“ writes it again); a click replays it.
   const [n, setN] = useState(() => (grussGetippt ? spruch.length : 0));
@@ -586,9 +602,17 @@ export function HomeHeute({
   const [fehler, setFehler] = useState<string | null>(null);
   const [fristTag, setFristTag] = useState<string | null>(null);
   const fristUntenRef = useRef<HTMLDivElement>(null);
+  const aktivRef = useRef(true);
+  const oeffneSeqRef = useRef(0);
   // The week he stepped into from the line of all weeks (7. 12.); null shows that line.
   const [kw, setKw] = useState<string | null>(null);
   const [kwPlatz, setKwPlatz] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+    };
+  }, []);
   useEffect(() => setKwPlatz(document.getElementById("home-kw-platz")), []);
   useEffect(() => {
     if (ansicht === "monat") setKw(null);
@@ -621,16 +645,20 @@ export function HomeHeute({
     try {
       await api.punktAbhaken(id);
       await onGeaendert();
+      if (!aktivRef.current) return;
       setTodo(null);
     } catch (e) {
+      if (!aktivRef.current) return;
       setFehler(String(e));
     }
   }
 
   async function oeffnePunkt(id: string) {
+    const seq = ++oeffneSeqRef.current;
     setFehler(null);
     try {
       const ziel = await api.ziel(id);
+      if (!aktivRef.current || seq !== oeffneSeqRef.current) return;
       if (ziel?.ziel.art === "todo") {
         setTodo(ziel);
         return;
@@ -646,6 +674,7 @@ export function HomeHeute({
       }
       setFehler("Diese Aufgabe hat kein Ziel zum Öffnen.");
     } catch (e) {
+      if (!aktivRef.current || seq !== oeffneSeqRef.current) return;
       setFehler(String(e));
     }
   }
@@ -673,18 +702,27 @@ export function HomeHeute({
     [api],
   );
 
-  const wochen = seite?.plan?.wochen ?? [];
-  const endeVon = (w: Woche) => iso(plus(datum(w.ab), 6));
-  const kommend = seite ? wochen.filter((w) => endeVon(w) >= seite.tag) : [];
-  const pausiert = seite?.fortschritt?.pausierte_faecher ?? [];
+  const wochen = seite?.plan?.wochen ?? LEERE_WOCHEN;
+  const pausiert = seite?.fortschritt?.pausierte_faecher ?? LEERE_IDS;
+  const kommend = useMemo(() => {
+    if (!seite) return LEERE_WOCHEN;
+    return wochen.filter((w) => iso(plus(datum(w.ab), 6)) >= seite.tag);
+  }, [seite, wochen]);
   // Every subject of the plan gets one column, in the order of the Cortex overview.
-  const spalten = [...new Set(wochen.flatMap((w) => w.faecher.map((f) => f.fach)))]
-    .filter((id) => !pausiert.includes(id))
-    .sort((a, b) => (fachVon(faecher, a)?.rang ?? 999) - (fachVon(faecher, b)?.rang ?? 999));
-  const imPlan = new Set(wochen.flatMap((w) => w.faecher.flatMap((f) => (f.posten ?? []).map((p) => p.id))));
-  const heuteIds = new Set(heute.dein_tag.map((p) => p.id));
+  const spalten = useMemo(
+    () =>
+      [...new Set(wochen.flatMap((w) => w.faecher.map((f) => f.fach)))]
+        .filter((id) => !pausiert.includes(id))
+        .sort((a, b) => (fachVon(faecher, a)?.rang ?? 999) - (fachVon(faecher, b)?.rang ?? 999)),
+    [wochen, pausiert, faecher],
+  );
+  const heuteIds = useMemo(() => new Set(heute.dein_tag.map((p) => p.id)), [heute.dein_tag]);
   // What he picked for today outside the plan (a to-do, a sheet): the weeks cannot mark it.
-  const ausserdem: TagesPunkt[] = heute.dein_tag.filter((p) => !imPlan.has(p.id));
+  const ausserdem: TagesPunkt[] = useMemo(() => {
+    const imPlan = new Set(wochen.flatMap((w) => w.faecher.flatMap((f) => (f.posten ?? []).map((p) => p.id))));
+    return heute.dein_tag.filter((p) => !imPlan.has(p.id));
+  }, [wochen, heute.dein_tag]);
+  const jahresLichter = useMemo(() => (seite ? kwLichter(wochen, seite, sprache) : []), [wochen, seite, sprache]);
   const weiterKnopf = weiter && weiter.ziel.art !== "todo" && (
     <span className="home-weiter">
       <span className="klein gedaempft">{weiter.titel}</span>
@@ -712,10 +750,15 @@ export function HomeHeute({
       onPlan={onPlan}
     />
   );
-  const fristen = heute.fristen.filter((f) => f.art !== "termin");
-  const naechsteFrist = fristen.find((f) => f.tage >= 0) ?? fristen[0] ?? null;
-  const gewaehlteFristen = fristTag ? heute.fristen.filter((f) => f.tag === fristTag) : [];
-  const pruefungen = countdowns(faecher);
+  const naechsteFrist = useMemo(() => {
+    const fristen = heute.fristen.filter((f) => f.art !== "termin");
+    return fristen.find((f) => f.tage >= 0) ?? fristen[0] ?? null;
+  }, [heute.fristen]);
+  const gewaehlteFristen = useMemo(
+    () => (fristTag ? heute.fristen.filter((f) => f.tag === fristTag) : []),
+    [heute.fristen, fristTag],
+  );
+  const pruefungen = useMemo(() => countdowns(faecher), [faecher]);
   const eingang = vorschlaegeText(vorschlaege);
 
   return (
@@ -773,7 +816,7 @@ export function HomeHeute({
               ) : (
                 <section className="home-woche home-woche-kette" aria-label={t("Jahresplanung", "Year plan")}>
                   {/* The year: the line of all weeks, like the week (8. 12.). */}
-                  <Lichterkette lichter={kwLichter(wochen, seite!, sprache)} onOeffne={setKw} hier={kommend[0].ab} oeffnen={t("Zur Woche", "Open week")} />
+                  <Lichterkette lichter={jahresLichter} onOeffne={setKw} hier={kommend[0].ab} oeffnen={t("Zur Woche", "Open week")} />
                 </section>
               )}
             </div>
@@ -983,6 +1026,14 @@ export function FristNeu({
   const feldRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const geradeGeoeffnet = useRef(false);
+  const aktivRef = useRef(true);
+
+  useEffect(() => {
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!geradeGeoeffnet.current) return;
@@ -1032,12 +1083,14 @@ export function FristNeu({
     setHinweis(null);
     try {
       await todoAnlegen(text, bis, fach || null);
+      if (!aktivRef.current) return;
       schliesse();
       await onAngelegt(bis);
     } catch (err) {
+      if (!aktivRef.current) return;
       setHinweis(String(err));
     } finally {
-      setSpeichert(false);
+      if (aktivRef.current) setSpeichert(false);
     }
   }
 
