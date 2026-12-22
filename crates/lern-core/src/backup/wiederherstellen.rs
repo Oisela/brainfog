@@ -408,11 +408,11 @@ fn mit_quelle(
     gleicher_vault(vault_root, git, &quelle)?;
 
     let ziel_baum = git.rev(&format!("{quelle}^{{tree}}"))?;
-    git.baum_sicher_pruefen(&ziel_baum)?;
     let ziel_baum = match &verworfen {
         Some(v) => git.baum_mit_logs(&ziel_baum, &v.baum)?,
         None => ziel_baum,
     };
+    git.baum_sicher_pruefen(&ziel_baum)?;
     let hinweis = verworfen.map(|v| {
         format!(
             "Der gesicherte Arbeitsstand des Backups war nicht brauchbar ({}). Zurückgekommen ist sein letzter Commit mit den Log-Zeilen des Arbeitsstands; dessen andere nicht committete Änderungen sind nicht übernommen, sie bleiben im Backup unter {STAND_REF}.",
@@ -1902,5 +1902,76 @@ mod tests {
         assert!(err.contains("120000"), "{err}");
         assert_eq!(git(&vault, &["rev-parse", "HEAD"]), head_vorher);
         assert!(!vault.join("ausbruch.md").exists());
+    }
+
+    #[test]
+    fn restore_rejects_unsafe_log_path_from_discarded_stand_ref() {
+        let (tmp, vault) = neuer_vault();
+        let dir = tmp.path().join("backups");
+        let sicherung = tmp.path().join("sicherung");
+        let head_vorher = git(&vault, &["rev-parse", "HEAD"]);
+
+        let manipuliert = tmp.path().join("manipuliert");
+        git(
+            tmp.path(),
+            &[
+                "clone",
+                "-q",
+                vault.to_str().unwrap(),
+                manipuliert.to_str().unwrap(),
+            ],
+        );
+        // Build a STAND_REF commit with a broken vault.json (forces fallback to HEAD + log merge)
+        // and an unsafe log path (`sitzungen/C:evil.jsonl`) that must be rejected.
+        let kaputt_json = tmp.path().join("kaputt.json");
+        fs::write(&kaputt_json, "{kaputt").unwrap();
+        let kaputt_blob = git(
+            &manipuliert,
+            &["hash-object", "-w", kaputt_json.to_str().unwrap()],
+        );
+        let log_datei = tmp.path().join("evil.jsonl");
+        fs::write(&log_datei, "{\"ev\":1}\n").unwrap();
+        let log_blob = git(
+            &manipuliert,
+            &["hash-object", "-w", log_datei.to_str().unwrap()],
+        );
+        git(
+            &manipuliert,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("100644,{kaputt_blob},vault.json"),
+            ],
+        );
+        git(
+            &manipuliert,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("100644,{log_blob},sitzungen/C:evil.jsonl"),
+            ],
+        );
+        let baum = git(&manipuliert, &["write-tree"]);
+        let stand_commit = git(
+            &manipuliert,
+            &["commit-tree", &baum, "-p", "HEAD", "-m", "stand"],
+        );
+        git(&manipuliert, &["update-ref", STAND_REF, &stand_commit]);
+
+        fs::create_dir_all(&dir).unwrap();
+        let boese = dir.join("lern-2026-10-06.bundle");
+        git(
+            &manipuliert,
+            &["bundle", "create", boese.to_str().unwrap(), "--all"],
+        );
+
+        let err = wiederherstellen(&vault, &boese, &sicherung)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("forbidden path segment"), "{err}");
+        assert_eq!(git(&vault, &["rev-parse", "HEAD"]), head_vorher);
+        assert!(!vault.join("sitzungen/C:evil.jsonl").exists());
     }
 }
