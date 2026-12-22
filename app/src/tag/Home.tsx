@@ -940,6 +940,21 @@ export function HomeHeute({
                       >
                         {t("Auswerten", "Analyze")}
                       </button>
+                      <button
+                        type="button"
+                        className="verweis klein"
+                        aria-label={t(`${name.name}: Probeprüfung starten`, `${name.name}: start mock exam`)}
+                        title={t("Schriftliche oder mündliche Probeprüfung starten", "Start written or oral mock exam")}
+                        onClick={() =>
+                          window.dispatchEvent(
+                            new CustomEvent("brainfog:probepruefung-starten", {
+                              detail: { cortex: name.name, fachId: f.id },
+                            }),
+                          )
+                        }
+                      >
+                        {t("Probeprüfung", "Mock exam")}
+                      </button>
                       {b && b.muss > 0 && (
                         <span className="home-bereit">
                           <Balken anteil={b.bereit / b.muss} farbe={name.farbe} name={t(`${name.name} allein gekonnt`, `${name.name} mastered solo`)} />

@@ -27,6 +27,7 @@ export function ProbeSchreibAnsicht({
   restText,
   linksInhalt,
   speicherRef,
+  onAntwortenStand,
 }: {
   probeId: string;
   teile: Teilaufgabe[];
@@ -35,6 +36,8 @@ export function ProbeSchreibAnsicht({
   linksInhalt?: ReactNode;
   /** Lets the exam host flush unsaved draft edits right before hand-in. */
   speicherRef?: MutableRefObject<(() => Promise<void>) | null>;
+  /** Reports how many tasks currently have non-empty text or are marked done. */
+  onAntwortenStand?: (bearbeitet: number, gesamt: number) => void;
 }) {
   const [aktivNr, setAktivNr] = useState<string>(teile[0]?.nr ?? "");
   const [antworten, setAntworten] = useState<Record<string, string>>({});
@@ -165,6 +168,14 @@ export function ProbeSchreibAnsicht({
       }
     };
   }, [probeId, antworten, flaggen, fertig, teile.length]);
+
+  useEffect(() => {
+    if (!onAntwortenStand) return;
+    const bearbeitet = teile.filter(
+      (t) => (antworten[t.nr]?.trim().length ?? 0) > 0 || fertig.includes(t.nr),
+    ).length;
+    onAntwortenStand(bearbeitet, teile.length);
+  }, [antworten, fertig, teile, onAntwortenStand]);
 
   if (teile.length === 0) {
     return (

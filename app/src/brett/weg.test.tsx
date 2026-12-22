@@ -173,7 +173,7 @@ describe("Weg der Lektion (KW2)", () => {
     expect(menue).not.toBeNull();
     expect([...menue.children].map((k) => k.textContent).slice(0, 2)).toEqual(["Von hier weiter", "Skriptum S. 41"]);
     await act(async () => knopf.click());
-    expect(zeigeBlockQuelle).toHaveBeenCalledWith({ datei: "D", seite: 41 });
+    expect(zeigeBlockQuelle).toHaveBeenCalledWith({ datei: "D", seite: 41 }, true);
   });
 
   it("marks a main tile „prüfungsrelevant“ only when the core counts it so", async () => {

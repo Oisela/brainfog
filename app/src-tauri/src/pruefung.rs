@@ -15,8 +15,45 @@ use lern_ki_http::bezahlt;
 use serde::Deserialize;
 use tauri::State;
 
-use crate::tutor::TutorState;
-use crate::{aktueller_vault, parse_id, verbindungen, with_vault, AppState};
+use crate::tutor::{blockierend, TutorState};
+#[cfg(test)]
+use crate::with_vault;
+use crate::{aktueller_vault, core_err, parse_id, verbindungen, AppState};
+use lern_core::probepruefung::{self, ProbeStartOptionen};
+use lern_core::{uebersicht, Vault};
+
+pub const TUTOR_STUMM_MELDUNG: &str = "Prüfungsmodus aktiv: Der Tutor ist während einer laufenden schriftlichen Probeprüfung stummgeschaltet. Gib die Prüfung ab, um wieder Hilfe zu erhalten.";
+
+/// Hard runtime gate: refuses tutor calls while a written mock exam is active (not handed in).
+pub fn pruefe_tutor_nicht_stumm(vault: &Vault) -> Result<(), String> {
+    match probepruefung::aktive_schriftliche_pruefung(vault) {
+        Ok(Some(_)) => Err(TUTOR_STUMM_MELDUNG.to_string()),
+        Ok(None) | Err(_) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+pub fn probe_tutor_gesperrt_von(state: &AppState) -> Result<Option<String>, String> {
+    with_vault(state, |v| {
+        probepruefung::aktive_schriftliche_pruefung(v).map(|id| id.map(|i| i.to_string()))
+    })
+}
+
+#[cfg(test)]
+pub fn probe_starten_optionen_von(
+    state: &AppState,
+    pruefung_id: &str,
+    optionen: &ProbeStartOptionen,
+) -> Result<String, String> {
+    let id = parse_id(pruefung_id)?;
+    let vault = aktueller_vault(state)?;
+    let g = uebersicht::finde_pruefung(&vault, id)
+        .map_err(core_err)?
+        .ok_or("Diese Prüfung gibt es nicht.")?;
+    probepruefung::starte_mit_optionen(&vault, &g.pruefung, optionen)
+        .map(|probe| probe.to_string())
+        .map_err(core_err)
+}
 
 fn jetzt() -> DateTime<FixedOffset> {
     Local::now().fixed_offset()
@@ -34,6 +71,7 @@ pub fn import_vorschau_von(entwurf: &ImportEntwurf) -> Result<ImportEntwurf, Str
     Ok(altpruefung_import::entwurf_fuer_vorschau(entwurf))
 }
 
+#[cfg(test)]
 pub fn import_speichern_von(
     state: &AppState,
     entwurf: &ImportEntwurf,
@@ -41,6 +79,7 @@ pub fn import_speichern_von(
     with_vault(state, |v| altpruefung_import::import_speichern(v, entwurf))
 }
 
+#[cfg(test)]
 pub fn ausblick_luecken_am(
     state: &AppState,
     jetzt: DateTime<FixedOffset>,
@@ -51,12 +90,14 @@ pub fn ausblick_luecken_am(
     })
 }
 
+#[cfg(test)]
 pub fn muendlich_starten_von(state: &AppState, konfig: &MuendlichKonfig) -> Result<String, String> {
     with_vault(state, |v| {
         pruefung_muendlich::sitzung_starten(v, konfig).map(|id| id.to_string())
     })
 }
 
+#[cfg(test)]
 pub fn muendlich_frage_von(
     state: &AppState,
     sitzung_id: &str,
@@ -66,6 +107,7 @@ pub fn muendlich_frage_von(
     with_vault(state, |v| pruefung_muendlich::frage_eintragen(v, id, frage))
 }
 
+#[cfg(test)]
 pub fn muendlich_ergebnis_von(
     state: &AppState,
     sitzung_id: &str,
@@ -80,6 +122,7 @@ pub fn muendlich_ergebnis_von(
     })
 }
 
+#[cfg(test)]
 pub fn muendlich_protokolle_von(
     state: &AppState,
     fach: Option<&str>,
@@ -88,6 +131,7 @@ pub fn muendlich_protokolle_von(
 }
 
 /// Topic states of one subject; the list order is the order in which to examine them next.
+#[cfg(test)]
 pub fn muendlich_stand_von(state: &AppState, fach: &str) -> Result<Vec<ThemenAuswertung>, String> {
     // An empty filter would mix the protocols of all subjects.
     if fach.trim().is_empty() {
@@ -103,12 +147,14 @@ pub fn muendlich_modus_prompt_von(thema: &str) -> Result<String, String> {
     Ok(modus.system_prompt_baustein())
 }
 
+#[cfg(test)]
 pub fn probe_entwurf_speichern_von(state: &AppState, entwurf: &ProbeEntwurf) -> Result<(), String> {
     with_vault(state, |v| {
         pruefung_muendlich::entwurf_speichern(v, entwurf).map(|_| ())
     })
 }
 
+#[cfg(test)]
 pub fn probe_entwurf_laden_von(
     state: &AppState,
     probe_id: &str,
@@ -116,6 +162,7 @@ pub fn probe_entwurf_laden_von(
     with_vault(state, |v| pruefung_muendlich::entwurf_laden(v, probe_id))
 }
 
+#[cfg(test)]
 pub fn probe_entwurf_loeschen_von(state: &AppState, probe_id: &str) -> Result<bool, String> {
     with_vault(state, |v| pruefung_muendlich::entwurf_loeschen(v, probe_id))
 }
@@ -145,7 +192,13 @@ pub async fn altpruefung_import_speichern(
     state: State<'_, AppState>,
     entwurf: ImportEntwurf,
 ) -> Result<ImportErgebnis, String> {
-    let res = import_speichern_von(&state, &entwurf)?;
+    let vault = aktueller_vault(&state)?;
+    let entwurf_clone = entwurf.clone();
+    let vault_save = vault.clone();
+    let res = blockierend(move || {
+        altpruefung_import::import_speichern(&vault_save, &entwurf_clone).map_err(|e| e.to_string())
+    })
+    .await?;
     if !entwurf.aufgespart {
         if let Some(pdf_pfad) = entwurf
             .pdf_pfad
@@ -153,15 +206,13 @@ pub async fn altpruefung_import_speichern(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            if let Ok(vault) = aktueller_vault(&state) {
-                crate::cortex::starte_aufgaben_vorverarbeitung(
-                    &app,
-                    vault,
-                    pdf_pfad.to_string(),
-                    lern_core::aufgaben_cache::QuellenArt::Altpruefung,
-                    entwurf.fach.clone(),
-                );
-            }
+            crate::cortex::starte_aufgaben_vorverarbeitung(
+                &app,
+                vault,
+                pdf_pfad.to_string(),
+                lern_core::aufgaben_cache::QuellenArt::Altpruefung,
+                entwurf.fach.clone(),
+            );
         }
     }
     Ok(res)
@@ -172,7 +223,12 @@ pub async fn ausblick_mit_luecken(
     state: State<'_, AppState>,
     fach_id: String,
 ) -> Result<Vec<AusblickLuecke>, String> {
-    ausblick_luecken_am(&state, jetzt(), &fach_id)
+    let vault = aktueller_vault(&state)?;
+    let t = jetzt();
+    blockierend(move || {
+        altpruefung_import::ausblick_mit_luecken(&vault, &fach_id, t).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -185,7 +241,13 @@ pub async fn muendlich_starten(
     state: State<'_, AppState>,
     konfig: MuendlichKonfig,
 ) -> Result<String, String> {
-    muendlich_starten_von(&state, &konfig)
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        pruefung_muendlich::sitzung_starten(&vault, &konfig)
+            .map(|id| id.to_string())
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -194,7 +256,12 @@ pub async fn muendlich_frage_eintragen(
     sitzung_id: String,
     frage: MuendlichFrage,
 ) -> Result<(), String> {
-    muendlich_frage_von(&state, &sitzung_id, &frage)
+    let id = parse_id(&sitzung_id)?;
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        pruefung_muendlich::frage_eintragen(&vault, id, &frage).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -206,14 +273,20 @@ pub async fn muendlich_ergebnis_eintragen(
     themen: Vec<ThemaBewertung>,
     fazit: Option<String>,
 ) -> Result<(), String> {
-    muendlich_ergebnis_von(
-        &state,
-        &sitzung_id,
-        &fach,
-        dauer_s,
-        &themen,
-        fazit.as_deref(),
-    )
+    let id = parse_id(&sitzung_id)?;
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        pruefung_muendlich::ergebnis_eintragen(
+            &vault,
+            id,
+            &fach,
+            dauer_s,
+            &themen,
+            fazit.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -221,7 +294,11 @@ pub async fn muendlich_protokolle(
     state: State<'_, AppState>,
     fach: Option<String>,
 ) -> Result<Vec<MuendlichProtokoll>, String> {
-    muendlich_protokolle_von(&state, fach.as_deref())
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        pruefung_muendlich::protokolle_lesen(&vault, fach.as_deref()).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -229,7 +306,16 @@ pub async fn muendlich_stand_laden(
     state: State<'_, AppState>,
     fach: String,
 ) -> Result<Vec<ThemenAuswertung>, String> {
-    muendlich_stand_von(&state, &fach)
+    if fach.trim().is_empty() {
+        return Err("Das Fach darf nicht leer sein.".into());
+    }
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        let protokolle =
+            pruefung_muendlich::protokolle_lesen(&vault, Some(&fach)).map_err(|e| e.to_string())?;
+        Ok(muendlich_auswertung::themen_auswerten(&protokolle, &[]))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -287,7 +373,13 @@ pub async fn probe_entwurf_speichern(
     state: State<'_, AppState>,
     entwurf: ProbeEntwurf,
 ) -> Result<(), String> {
-    probe_entwurf_speichern_von(&state, &entwurf)
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        pruefung_muendlich::entwurf_speichern(&vault, &entwurf)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -295,7 +387,11 @@ pub async fn probe_entwurf_laden(
     state: State<'_, AppState>,
     probe_id: String,
 ) -> Result<Option<ProbeEntwurf>, String> {
-    probe_entwurf_laden_von(&state, &probe_id)
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        pruefung_muendlich::entwurf_laden(&vault, &probe_id).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -303,7 +399,41 @@ pub async fn probe_entwurf_loeschen(
     state: State<'_, AppState>,
     probe_id: String,
 ) -> Result<bool, String> {
-    probe_entwurf_loeschen_von(&state, &probe_id)
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        pruefung_muendlich::entwurf_loeschen(&vault, &probe_id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn probe_starten_optionen(
+    state: State<'_, AppState>,
+    pruefung_id: String,
+    optionen: ProbeStartOptionen,
+) -> Result<String, String> {
+    let id = parse_id(&pruefung_id)?;
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        let g = uebersicht::finde_pruefung(&vault, id)
+            .map_err(core_err)?
+            .ok_or("Diese Prüfung gibt es nicht.")?;
+        probepruefung::starte_mit_optionen(&vault, &g.pruefung, &optionen)
+            .map(|probe| probe.to_string())
+            .map_err(core_err)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn probe_tutor_gesperrt(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let vault = aktueller_vault(&state)?;
+    blockierend(move || {
+        probepruefung::aktive_schriftliche_pruefung(&vault)
+            .map(|id| id.map(|i| i.to_string()))
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -370,7 +500,7 @@ mod tests {
             fach: fach_id.clone(),
             themen: vec!["Wellenfunktion".into()],
             dauer_min: Some(20),
-            stil: PrueferStil::Realistisch,
+            stil: PrueferStil::Nachbohrend,
             eingabe: MuendlichEingabe::Tippen,
             mit_whiteboard: false,
             blindes_los: false,
@@ -442,7 +572,7 @@ mod tests {
                 fach: fach.into(),
                 themen: themen.iter().map(|t| t.to_string()).collect(),
                 dauer_min: None,
-                stil: PrueferStil::Realistisch,
+                stil: PrueferStil::Nachbohrend,
                 eingabe: MuendlichEingabe::Tippen,
                 mit_whiteboard: false,
                 blindes_los: false,
@@ -500,5 +630,69 @@ mod tests {
         assert!(prompt.contains("Phase: Frage."));
         assert_eq!(muendlich_modus_prompt_von("Tunneleffekt").unwrap(), prompt);
         assert!(muendlich_modus_prompt_von("  ").is_err());
+    }
+
+    #[test]
+    fn schriftliche_pruefung_sperrt_tutor_hart_bis_abgabe_und_unterstuetzt_zeit_aus() {
+        let (_dir, state, fach_id) = test_state();
+        let entwurf = ImportEntwurf {
+            fach: fach_id.clone(),
+            titel: "Elektrostatik WS25".into(),
+            datum: Some(NaiveDate::from_ymd_opt(2025, 2, 10).unwrap()),
+            pruefer: None,
+            dauer_min: None,
+            hilfsmittel: vec!["Formelsammlung".into()],
+            pdf_pfad: None,
+            aufgespart: true,
+            aufgaben: vec![ImportAufgabe {
+                nr: "1".into(),
+                titel: "Gauß".into(),
+                punkte: 10.0,
+                thema: Some("Elektrostatik".into()),
+                pdf_seite: None,
+                text: None,
+            }],
+        };
+        let erg = import_speichern_von(&state, &entwurf).unwrap();
+        let vault = aktueller_vault(&state).unwrap();
+        assert!(pruefe_tutor_nicht_stumm(&vault).is_ok());
+        assert_eq!(probe_tutor_gesperrt_von(&state).unwrap(), None);
+
+        // Start with Zeit: AUS (`zeit_aktiv: false`)
+        let pruefung_id_str = erg.id.to_string();
+        let probe_id = probe_starten_optionen_von(
+            &state,
+            &pruefung_id_str,
+            &ProbeStartOptionen {
+                limit_min: None,
+                zeit_aktiv: false,
+                schreib_modus: Some("app".into()),
+                zwischen_korrektur: false,
+                brett_id: None,
+            },
+        )
+        .unwrap();
+
+        // Tutor is hard-muted while running AND while paused.
+        let err = pruefe_tutor_nicht_stumm(&vault).unwrap_err();
+        assert!(err.contains("stummgeschaltet"), "{err}");
+        assert_eq!(
+            probe_tutor_gesperrt_von(&state).unwrap().as_deref(),
+            Some(probe_id.as_str())
+        );
+
+        crate::probe_pausieren_von(&state, &probe_id).unwrap();
+        assert!(pruefe_tutor_nicht_stumm(&vault).is_err());
+
+        // Still `unberuehrt` while paused; only real hand-in clears `unberuehrt` and unmutes tutor.
+        let vor_abgabe = uebersicht::finde_pruefung(&vault, erg.id).unwrap().unwrap();
+        assert!(vor_abgabe.pruefung.unberuehrt);
+
+        crate::probe_abgeben_von(&state, &probe_id).unwrap();
+        assert!(pruefe_tutor_nicht_stumm(&vault).is_ok());
+        assert_eq!(probe_tutor_gesperrt_von(&state).unwrap(), None);
+
+        let nach_abgabe = uebersicht::finde_pruefung(&vault, erg.id).unwrap().unwrap();
+        assert!(!nach_abgabe.pruefung.unberuehrt);
     }
 }

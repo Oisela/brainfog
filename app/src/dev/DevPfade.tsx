@@ -1035,17 +1035,6 @@ export function DevPfade() {
   const aktiverPfad = STANDARD_PFADE.find((p) => p.id === aktiverPfadId) ?? null;
   const aktuelleStufe = aktiverPfad?.stufen[stufenIndex] ?? null;
 
-  // Listen to real in-app mock-exam and PDF-Board triggers from Dateien, Cortex, Woche, Tutor & PdfLeiste.
-  useEffect(() => {
-    const onPruefung = () => {
-      void starteProbepruefungMitFund();
-    };
-    window.addEventListener("brainfog:probepruefung-starten", onPruefung);
-    return () => {
-      window.removeEventListener("brainfog:probepruefung-starten", onPruefung);
-    };
-  }, []);
-
   useEffect(() => {
     setAktivVariante(aktuelleStufe?.varianten?.find((v) => v.aktiv)?.label ?? null);
   }, [aktuelleStufe?.id]);

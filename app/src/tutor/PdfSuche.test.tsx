@@ -51,22 +51,19 @@ function tippe(feld: HTMLInputElement, wert: string) {
 }
 
 describe("waehleDateien (0.7, I3)", () => {
-  it("keeps only present PDFs of the own cortex (or all PDFs) when the search is empty", () => {
-    expect(waehleDateien(BEISPIELE, "", T3).map((e) => e.datei.pfad)).toEqual([
-      `${T3}/Skriptum/Elektrostatik.pdf`,
-      `${T3}/Übungen/Blatt 1.PDF`,
-    ]);
-    // Without a cortex (or with only whitespace), all present PDFs, never .md or da: false.
-    expect(waehleDateien(BEISPIELE, "   ", null).map((e) => e.datei.pfad)).toEqual([
-      `${QM}/Skriptum/Näherungsverfahren.pdf`,
-      `${T3}/Skriptum/Elektrostatik.pdf`,
-      `${T3}/Übungen/Blatt 1.PDF`,
-    ]);
-    expect(waehleDateien(BEISPIELE, "", "Optik").map((e) => e.datei.pfad)).toEqual([
-      `${QM}/Skriptum/Näherungsverfahren.pdf`,
-      `${T3}/Skriptum/Elektrostatik.pdf`,
-      `${T3}/Übungen/Blatt 1.PDF`,
-    ]);
+  it("keeps the present PDFs and notes of the own cortex (or all of them) when the search is empty", () => {
+    const eigene = [`${T3}/Skriptum/Elektrostatik.pdf`, `${T3}/Notizen/Gaußsches Gesetz.md`, `${T3}/Notizen/Entwurf.MD`, `${T3}/Übungen/Blatt 1.PDF`];
+    expect(waehleDateien(BEISPIELE, "", T3).map((e) => e.datei.pfad)).toEqual(eigene);
+    // Without a cortex (or with one that has no files), everything readable, never pictures or da: false.
+    const alle = BEISPIELE.filter((e) => e.datei.da && /\.(pdf|md)$/i.test(e.datei.pfad)).map((e) => e.datei.pfad);
+    expect(alle).toHaveLength(6);
+    expect(waehleDateien(BEISPIELE, "   ", null).map((e) => e.datei.pfad)).toEqual(alle);
+    expect(waehleDateien(BEISPIELE, "", "Optik").map((e) => e.datei.pfad)).toEqual(alle);
+  });
+
+  it("leaves out every other cortex when only this one is wanted", () => {
+    expect(waehleDateien(BEISPIELE, "näherung", T3, true)).toEqual([]);
+    expect(waehleDateien(BEISPIELE, "gauß", T3, true)).toHaveLength(1);
   });
 
   it("matches words in any order, case-insensitively with German umlauts, across .pdf and .md with da only", () => {
@@ -142,7 +139,7 @@ describe("PdfSuche und PdfNotiz (0.7, I3)", () => {
         <PdfSuche brett="B1" gleich={false} onWaehle={onWaehle} vaults={vaults} baum={baum} whiteboards={whiteboards} />,
       ),
     );
-    await act(() => vi.waitFor(() => expect(wahl().length).toBe(2)));
+    await act(() => vi.waitFor(() => expect(wahl().length).toBe(4)));
 
     const feld = suchfeld()!;
     expect(feld).not.toBeNull();
@@ -150,7 +147,15 @@ describe("PdfSuche und PdfNotiz (0.7, I3)", () => {
     expect(feld.placeholder).toBe("Name eines PDFs oder einer Notiz");
     expect(document.activeElement).toBe(feld);
 
+    // "Dieses Fach · Alle Dateien" is there from the start and stays while he types (WBB3).
+    const umfang = (name: string) => [...ziel.querySelectorAll<HTMLButtonElement>(".wb-pdf-umfang button")].find((b) => b.textContent === name)!;
+    expect(umfang("Dieses Fach").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => umfang("Alle Dateien").click());
+    expect(wahl()).toHaveLength(6);
+    await act(async () => umfang("Dieses Fach").click());
     await act(async () => tippe(feld, "näherung"));
+    expect(ziel.textContent).toContain("Nichts gefunden.");
+    await act(async () => umfang("Alle Dateien").click());
     expect(wahl().map((b) => b.textContent)).toEqual([`${QM}/Skriptum/Näherungsverfahren.pdf`]);
 
     await act(async () => tippe(feld, "gibt-es-nicht"));
@@ -180,7 +185,7 @@ describe("PdfSuche und PdfNotiz (0.7, I3)", () => {
     await act(async () =>
       root.render(<PdfLeiste brett="B1" api={{ vaults, baum, whiteboards, textLesen }} />),
     );
-    await act(() => vi.waitFor(() => expect(wahl().length).toBe(2)));
+    await act(() => vi.waitFor(() => expect(wahl().length).toBe(4)));
 
     // Search and choose a PDF from another cortex.
     await act(async () => tippe(suchfeld()!, "näherung"));

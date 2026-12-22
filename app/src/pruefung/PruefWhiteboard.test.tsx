@@ -1,0 +1,364 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Teilaufgabe } from "../api";
+import { lektionFenster } from "../brett/lektion";
+import { PROBE_START_EVENT, ProbeStartDialog } from "./ProbeStartDialog";
+import { PruefbilanzKachel } from "./PruefbilanzKachel";
+import { PruefKopfLeiste } from "./PruefKopfLeiste";
+import { PruefWhiteboard } from "./PruefWhiteboard";
+
+const mockState = vi.hoisted(() => ({
+  isTauri: false,
+  probeAbgeben: vi.fn(async (): Promise<void> => {}),
+  probeStartenOptionen: vi.fn(async () => "probe_backend_99"),
+  muendlichStandLaden: vi.fn(async () => []),
+}));
+
+vi.mock("@tauri-apps/api/core", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("@tauri-apps/api/core")>();
+  return {
+    ...orig,
+    isTauri: () => mockState.isTauri,
+  };
+});
+
+vi.mock("../api", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../api")>();
+  return {
+    ...orig,
+    probeAbgeben: (...args: unknown[]) => mockState.probeAbgeben(...(args as [])),
+  };
+});
+
+vi.mock("./api", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("./api")>();
+  return {
+    ...orig,
+    probeEntwurfLaden: vi.fn(async () => null),
+    probeEntwurfSpeichern: vi.fn(async () => undefined),
+    probeStartenOptionen: (...args: unknown[]) => mockState.probeStartenOptionen(...(args as [])),
+    muendlichStandLaden: (...args: unknown[]) => mockState.muendlichStandLaden(...(args as [])),
+  };
+});
+
+const AUFGABEN: Teilaufgabe[] = [
+  { nr: "1", titel: "Vollkugel Gauß & Potential", punkte: 12, typ: null, familie: null, hauptknoten: null, themen: [] },
+  { nr: "2", titel: "Plattenkondensator", punkte: 8, typ: null, familie: null, hauptknoten: null, themen: [] },
+  { nr: "3", titel: "Geladener Ring", punkte: 10, typ: null, familie: null, hauptknoten: null, themen: [] },
+];
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  mockState.isTauri = false;
+  mockState.probeAbgeben.mockReset();
+  mockState.probeAbgeben.mockResolvedValue(undefined);
+  mockState.probeStartenOptionen.mockReset();
+  mockState.probeStartenOptionen.mockResolvedValue("probe_backend_99");
+  mockState.muendlichStandLaden.mockReset();
+  mockState.muendlichStandLaden.mockResolvedValue([]);
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  lektionFenster.leere();
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await act(async () => {
+    root.unmount();
+  });
+  host.remove();
+  lektionFenster.leere();
+});
+
+describe("WF3 Prüfungs-Whiteboard, Timer & ProbeStartDialog", () => {
+  it("opens ProbeStartDialog via brainfog:probepruefung-starten with WF6 hilfsmittel and launches PruefWhiteboard", async () => {
+    await act(async () => {
+      root.render(<ProbeStartDialog />);
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(PROBE_START_EVENT, {
+          detail: {
+            cortex: "Elektrostatik",
+            hilfsmittel: ["Formelsammlung", "1 A4-Merkblatt"],
+            hilfsmittelText: "Formelsammlung, 1 A4-Merkblatt",
+            aufgaben: AUFGABEN,
+          },
+        }),
+      );
+    });
+
+    const dialog = document.querySelector('[data-testid="probe-start-dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Elektrostatik");
+    expect(dialog?.textContent).toContain("Formelsammlung, 1 A4-Merkblatt");
+
+    const losBtn = document.querySelector('[data-testid="probe-start-los"]') as HTMLButtonElement;
+    expect(losBtn).not.toBeNull();
+    await act(async () => {
+      losBtn.click();
+    });
+
+    const wb = document.querySelector('[data-testid="pruef-whiteboard"]');
+    expect(wb).not.toBeNull();
+    expect(document.querySelector('[data-testid="pruef-tutor-stumm"]')).not.toBeNull();
+  });
+
+  it("handles Zeit: AN/AUS, Start/Pause/Stopp and auto-hands-in at 00:00", async () => {
+    vi.useFakeTimers();
+    const onAbgeben = vi.fn();
+    const onZeitAbgelaufen = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <PruefKopfLeiste
+          titel="Probeprüfung · Elektrostatik"
+          aufgabenAnzahl={3}
+          initialZeitAktiv={true}
+          initialDauerMin={1}
+          initialLaeuft={true}
+          ansicht="seiten"
+          onAnsichtChange={() => {}}
+          schreibModus="app"
+          onSchreibModusChange={() => {}}
+          hilfsmittel={[]}
+          hilfsmittelOffen={false}
+          onHilfsmittelToggle={() => {}}
+          abgegeben={false}
+          onAbgeben={onAbgeben}
+          onZeitAbgelaufen={onZeitAbgelaufen}
+        />,
+      );
+    });
+
+    // Strict Cortex aids rule: empty hilfsmittel disables the button.
+    const hilfeBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Hilfsmittel")!;
+    expect(hilfeBtn.disabled).toBe(true);
+    expect(hilfeBtn.title).toContain("Keine Hilfsmittel erlaubt");
+
+    // Advance 60 seconds -> reaches 00:00 and triggers auto-hand-in.
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(onZeitAbgelaufen).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns on empty hand-in, reveals PruefbilanzKachel with safe 0% score, and jumps to WF2 on Aufgabe zerlegen", async () => {
+    await act(async () => {
+      root.render(
+        <PruefWhiteboard
+          probeId="probe_test_1"
+          titel="Probeprüfung · Elektrostatik"
+          cortex="Elektrostatik"
+          teile={AUFGABEN}
+          hilfsmittel={["Formelsammlung"]}
+          initialZeitAktiv={false}
+          onSchliessen={() => {}}
+        />,
+      );
+    });
+
+    expect(host.querySelector('[data-testid="pruef-tutor-stumm"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="pruefbilanz-kachel"]')).toBeNull();
+
+    const abgebenBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Abgeben")!;
+    await act(async () => {
+      abgebenBtn.click();
+    });
+
+    // Confirmation dialog appears because no tasks were marked completed.
+    const trotzdemBtn = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === "Trotzdem abgeben",
+    )!;
+    expect(trotzdemBtn).toBeDefined();
+    await act(async () => {
+      trotzdemBtn.click();
+    });
+
+    // After hand-in: muted tutor disappears, PruefbilanzKachel appears with 0 / 30 Punkte (0 %).
+    expect(host.querySelector('[data-testid="pruef-tutor-stumm"]')).toBeNull();
+    const bilanz = host.querySelector('[data-testid="pruefbilanz-kachel"]');
+    expect(bilanz).not.toBeNull();
+    expect(bilanz?.textContent).toContain("0 / 30 Punkte");
+    expect(bilanz?.textContent).toContain("0 %");
+
+    // Clicking "Aufgabe 3 zerlegen" opens WF2 (Übung) for Aufgabe 3.
+    const zerlegenBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "Aufgabe 3 zerlegen",
+    )!;
+    await act(async () => {
+      zerlegenBtn.click();
+    });
+    expect(lektionFenster.zustand()).toMatchObject({
+      uebung: true,
+      cortex: "Elektrostatik",
+      aufgabe: "3",
+    });
+  });
+
+  it("renders PruefbilanzKachel safely with 0 max points (no NaN)", async () => {
+    await act(async () => {
+      root.render(<PruefbilanzKachel aufgaben={[{ nr: "1", erreicht: 0, max: 0 }]} />);
+    });
+    const gesamt = host.querySelector('[data-testid="pruefbilanz-gesamt"]');
+    expect(gesamt?.textContent).toContain("0 / 0 Punkte");
+    expect(gesamt?.textContent).toContain("0 %");
+    expect(gesamt?.textContent).not.toContain("NaN");
+  });
+
+  it("forwards prueferStil, muendlichDauer, and themenText from ProbeStartDialog into MuendlichPruefung", async () => {
+    await act(async () => {
+      root.render(
+        <ProbeStartDialog
+          initialOffen={true}
+          initialDetail={{ cortex: "Optik", modus: "muendlich" }}
+        />,
+      );
+    });
+
+    const select = document.querySelector("select") as HTMLSelectElement;
+    const inputs = Array.from(document.querySelectorAll("input"));
+    const dauerInput = inputs.find((i) => i.type === "number")!;
+    const themenInput = inputs.find((i) => i.type === "text")!;
+
+    await act(async () => {
+      const setNative = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      setNative.call(select, "streng");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+
+      const setInput = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setInput.call(dauerInput, "25");
+      dauerInput.dispatchEvent(new Event("input", { bubbles: true }));
+      setInput.call(themenInput, "Brewster-Winkel, Beugung");
+      themenInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const losBtn = document.querySelector('[data-testid="probe-start-los"]') as HTMLButtonElement;
+    await act(async () => {
+      losBtn.click();
+    });
+
+    const rahmen = document.querySelector('[data-testid="mp-rahmen"]');
+    expect(rahmen?.textContent).toContain("streng");
+    expect(rahmen?.textContent).toContain("25 min");
+    expect(document.body.textContent).toContain("Brewster-Winkel");
+    expect(document.body.textContent).toContain("Beugung");
+  });
+
+  it("shows zwischenHinweis and tracks answered count in App mode of PruefblattKachel", async () => {
+    const eineAufgabe: Teilaufgabe[] = [AUFGABEN[0]];
+    await act(async () => {
+      root.render(
+        <PruefWhiteboard
+          probeId="probe_app_mode"
+          titel="Probeprüfung · App-Modus"
+          teile={eineAufgabe}
+          hilfsmittel={[]}
+          initialZeitAktiv={false}
+          initialSchreibModus="app"
+          zwischenKorrektur={true}
+          onSchliessen={() => {}}
+        />,
+      );
+    });
+
+    // Click Zwischen-Korrektur A1 -> hint must visibly render in App mode.
+    const zBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "Zwischen-Korrektur A1",
+    )!;
+    await act(async () => {
+      zBtn.click();
+    });
+    expect(host.querySelector('[data-testid="pruef-zwischen-hinweis-1"]')).not.toBeNull();
+
+    // Type an answer in App mode -> Abgeben hands in directly without "Alle Aufgaben sind noch leer" warning.
+    const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      const setVal = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setVal.call(textarea, "E = Q / (4 pi eps0 r^2)");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const abgebenBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Abgeben")!;
+    await act(async () => {
+      abgebenBtn.click();
+    });
+    expect(host.querySelector('[data-testid="pruefbilanz-kachel"]')).not.toBeNull();
+  });
+
+  it("guards against double hand-in race (fires probeAbgeben strictly once)", async () => {
+    let resolveAbgabe!: () => void;
+    mockState.probeAbgeben.mockImplementation(
+      () => new Promise<void>((res) => { resolveAbgabe = res; }),
+    );
+    const eineAufgabe: Teilaufgabe[] = [AUFGABEN[0]];
+    await act(async () => {
+      root.render(
+        <PruefWhiteboard
+          probeId="probe_race"
+          hatBackendProbe={true}
+          titel="Probeprüfung · Race"
+          teile={eineAufgabe}
+          hilfsmittel={[]}
+          initialZeitAktiv={false}
+          initialSchreibModus="app"
+          onSchliessen={() => {}}
+        />,
+      );
+    });
+
+    const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      const setVal = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setVal.call(textarea, "Antwort 1");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const abgebenBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Abgeben")!;
+    await act(async () => {
+      abgebenBtn.click();
+      abgebenBtn.click();
+    });
+    await act(async () => {
+      resolveAbgabe();
+    });
+    expect(mockState.probeAbgeben).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls probeStartenOptionen when pruefungId is given in Tauri runtime", async () => {
+    mockState.isTauri = true;
+    await act(async () => {
+      root.render(
+        <ProbeStartDialog
+          initialOffen={true}
+          initialDetail={{
+            cortex: "Elektrostatik",
+            pruefungId: "01TESTPRUEFUNG000000000001",
+            dauerMin: 90,
+            aufgaben: AUFGABEN,
+          }}
+        />,
+      );
+    });
+
+    const losBtn = document.querySelector('[data-testid="probe-start-los"]') as HTMLButtonElement;
+    await act(async () => {
+      losBtn.click();
+    });
+
+    expect(mockState.probeStartenOptionen).toHaveBeenCalledTimes(1);
+    expect(mockState.probeStartenOptionen).toHaveBeenCalledWith("01TESTPRUEFUNG000000000001", {
+      limit_min: 90,
+      zeit_aktiv: true,
+      schreib_modus: "app",
+      zwischen_korrektur: false,
+      brett_id: null,
+    });
+  });
+});

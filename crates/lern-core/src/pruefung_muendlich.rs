@@ -26,7 +26,8 @@ const MAX_PROBE_ID_LEN: usize = 64;
 #[serde(rename_all = "snake_case")]
 pub enum PrueferStil {
     Wohlwollend,
-    Realistisch,
+    #[serde(alias = "realistisch")]
+    Nachbohrend,
     Streng,
 }
 
@@ -122,9 +123,9 @@ pub fn pruefer_prompt(konfig: &MuendlichKonfig) -> String {
             "Prüfer-Stil: Wohlwollend-nachfragend. Ruhiger, ermutigender Ton. Gib Raum zum \
              Nachdenken und stelle klare Nachfragen, aber gib niemals Tipps oder Lösungen."
         }
-        PrueferStil::Realistisch => {
-            "Prüfer-Stil: Realistisch (Uni-Standard). Sachlich, präzise, professionell. \
-             Prüfe echtes Verständnis statt auswendig gelernter Sätze."
+        PrueferStil::Nachbohrend => {
+            "Prüfer-Stil: Nachbohrend (Uni-Standard). Sachlich, präzise, professionell. \
+             Prüfe echtes Verständnis statt auswendig gelernter Sätze und bohre gezielt nach."
         }
         PrueferStil::Streng => {
             "Prüfer-Stil: Streng-bohrend. Knapp, fordernd, unnachgiebig bei Ungenauigkeiten. \
@@ -586,7 +587,7 @@ mod tests {
     fn pruefer_prompt_enforces_hard_rules_for_all_styles() {
         for (stil, stichwort) in [
             (PrueferStil::Wohlwollend, "Wohlwollend-nachfragend"),
-            (PrueferStil::Realistisch, "Realistisch"),
+            (PrueferStil::Nachbohrend, "Nachbohrend"),
             (PrueferStil::Streng, "Streng-bohrend"),
         ] {
             let konfig = MuendlichKonfig {
@@ -612,6 +613,13 @@ mod tests {
             assert!(prompt.contains("Blindes Los: Aktiv"));
             assert!(prompt.contains("Whiteboard: Aktiv"));
         }
+        // Backward compatibility: legacy vault logs storing `"realistisch"` still deserialize.
+        let legacy: PrueferStil = serde_json::from_str("\"realistisch\"").unwrap();
+        assert_eq!(legacy, PrueferStil::Nachbohrend);
+        assert_eq!(
+            serde_json::to_string(&PrueferStil::Nachbohrend).unwrap(),
+            "\"nachbohrend\""
+        );
     }
 
     #[test]
@@ -622,7 +630,7 @@ mod tests {
             fach: "e4".into(),
             themen: vec!["Wellenpaket".into(), "Tunneleffekt".into()],
             dauer_min: Some(30),
-            stil: PrueferStil::Realistisch,
+            stil: PrueferStil::Nachbohrend,
             eingabe: MuendlichEingabe::Stimme,
             mit_whiteboard: true,
             blindes_los: false,
@@ -708,7 +716,7 @@ mod tests {
         assert_eq!(alle.len(), 2);
         assert_eq!(alle[0].id, id1);
         assert_eq!(alle[0].fach, "e4");
-        assert_eq!(alle[0].stil, Some(PrueferStil::Realistisch));
+        assert_eq!(alle[0].stil, Some(PrueferStil::Nachbohrend));
         assert_eq!(alle[0].eingabe, Some(MuendlichEingabe::Stimme));
         assert_eq!(alle[0].fragen.len(), 2);
         assert!(alle[0].fragen[1].abgebrochen);
