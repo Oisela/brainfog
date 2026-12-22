@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import UpdateBereich from "./UpdateBereich";
 import { befundQuittieren, useStartBericht } from "./sicherheit";
 import "./UpdateBereich.css";
@@ -13,10 +13,32 @@ export default function StartHinweis() {
   const bericht = useStartBericht();
   const [spaeter, setSpaeter] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
   const befund = bericht?.befund;
   if (!befund || spaeter) return null;
 
-  const quittieren = () => void befundQuittieren().catch((e: unknown) => setFehler(String(e)));
+  const quittieren = async () => {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
+    setLaeuft(true);
+    setFehler(null);
+    try {
+      await befundQuittieren();
+    } catch (e: unknown) {
+      if (lebtRef.current) setFehler(String(e));
+    } finally {
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
+    }
+  };
   const n = befund.neue_fehler.length;
   return (
     <section className="start-hinweis" role="alert" aria-labelledby="start-hinweis-titel" data-testid="start-hinweis">
@@ -45,10 +67,10 @@ export default function StartHinweis() {
       <UpdateBereich />
       {fehler && <p className="fehler">{fehler}</p>}
       <div className="ub-knoepfe">
-        <button type="button" onClick={() => setSpaeter(true)}>
+        <button type="button" disabled={laeuft} onClick={() => setSpaeter(true)}>
           Später
         </button>
-        <button type="button" onClick={quittieren}>
+        <button type="button" disabled={laeuft} onClick={() => void quittieren()}>
           Passt so, nicht mehr zeigen
         </button>
       </div>

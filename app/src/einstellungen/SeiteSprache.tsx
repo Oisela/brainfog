@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   gemerkteFachbegriffe,
   gemerkteFachwoerter,
@@ -234,8 +234,15 @@ export function SeiteSprache({
   const [standardQuelle, setStandardQuelle] = useState<Quelle | null>(liveBlickAnfang.standardQuelle);
   const [pauseEingabe, setPauseEingabe] = useState(() => String(liveBlickAnfang.pauseSekunden));
   const [liveBlickFehler, setLiveBlickFehler] = useState<string | null>(null);
+  const lebtRef = useRef(true);
+  const modellSeqRef = useRef(0);
+  const laedtRef = useRef(false);
+  const probeRef = useRef(false);
+  const kameraRef = useRef(false);
+  const grenzeSeqRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
+    lebtRef.current = true;
     let lebt = true;
     api.stand().then(
       (s) => lebt && setStand(s),
@@ -243,6 +250,7 @@ export function SeiteSprache({
     );
     return () => {
       lebt = false;
+      lebtRef.current = false;
     };
   }, [api]);
 
@@ -334,6 +342,8 @@ export function SeiteSprache({
   }, [standardKamera]);
 
   async function speichereKameraRahmen(ecken: Ecken) {
+    if (kameraRef.current) return;
+    kameraRef.current = true;
     const id = standardKamera || "standard";
     const name = kameraListe.find((k) => k.id === id)?.label ?? "Standard-Kamera";
     const profil: KameraProfil = {
@@ -347,11 +357,14 @@ export function SeiteSprache({
     setKameraFehler(null);
     try {
       const gespeichert = await kameraKalibrierungSpeichern(profil);
+      if (!lebtRef.current) return;
       setKameraProfil(gespeichert);
       setKameraRahmenOffen(false);
       melde("kamera-rahmen");
     } catch (e) {
-      setKameraFehler(fehlerText(e));
+      if (lebtRef.current) setKameraFehler(fehlerText(e));
+    } finally {
+      kameraRef.current = false;
     }
   }
 
@@ -364,45 +377,63 @@ export function SeiteSprache({
   }
 
   async function waehle(variante: string) {
+    const seq = ++modellSeqRef.current;
     setFehler(null);
     try {
-      setStand(await api.waehlen(variante));
+      const neu = await api.waehlen(variante);
+      if (lebtRef.current && seq === modellSeqRef.current) setStand(neu);
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current && seq === modellSeqRef.current) setFehler(fehlerText(e));
     }
   }
 
   async function laden() {
+    if (laedtRef.current) return;
+    laedtRef.current = true;
     setFehler(null);
     setFortschritt({ bytes: 0, gesamt: stand?.modell_bytes ?? 0 });
     try {
-      await api.laden((bytes, gesamt) => setFortschritt({ bytes, gesamt }));
+      await api.laden((bytes, gesamt) => {
+        if (lebtRef.current) setFortschritt({ bytes, gesamt });
+      });
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e));
     } finally {
-      setFortschritt(null);
-      api.stand().then(setStand, () => {});
+      laedtRef.current = false;
+      if (lebtRef.current) {
+        setFortschritt(null);
+        const seq = ++modellSeqRef.current;
+        api.stand().then(
+          (s) => lebtRef.current && seq === modellSeqRef.current && setStand(s),
+          () => {},
+        );
+      }
     }
   }
 
   async function loesche(variante: string) {
+    const seq = ++modellSeqRef.current;
     setFehler(null);
     try {
-      setStand(await stimme.loeschen(variante));
+      const neu = await stimme.loeschen(variante);
+      if (lebtRef.current && seq === modellSeqRef.current) setStand(neu);
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current && seq === modellSeqRef.current) setFehler(fehlerText(e));
     }
   }
 
   async function spieleProbe(sprache: "de" | "en", satz: string) {
+    if (probeRef.current) return;
+    probeRef.current = true;
     setProbeFehler((f) => ({ ...f, [sprache]: undefined }));
     setProbeLaeuft(sprache);
     try {
       await stimme.probe(satz, sprache);
     } catch (e) {
-      setProbeFehler((f) => ({ ...f, [sprache]: fehlerText(e) }));
+      if (lebtRef.current) setProbeFehler((f) => ({ ...f, [sprache]: fehlerText(e) }));
     } finally {
-      setProbeLaeuft((p) => (p === sprache ? null : p));
+      probeRef.current = false;
+      if (lebtRef.current) setProbeLaeuft((p) => (p === sprache ? null : p));
     }
   }
 
@@ -457,14 +488,19 @@ export function SeiteSprache({
     }
     const aktuell = kosten?.[id];
     if (aktuell && usd === aktuell.grenze_usd) return;
+    const seq = (grenzeSeqRef.current[id] ?? 0) + 1;
+    grenzeSeqRef.current[id] = seq;
     try {
       const neu = await stimme.grenzeSetzen(id, usd);
+      if (!lebtRef.current || grenzeSeqRef.current[id] !== seq) return;
       setKosten(neu);
       setGrenzeEingaben(eingabenAusKosten(neu));
       setGrenzeFehler((f) => ({ ...f, [id]: null }));
       melde(`stimme-${id}`);
     } catch (e) {
-      setGrenzeFehler((f) => ({ ...f, [id]: fehlerText(e) }));
+      if (lebtRef.current && grenzeSeqRef.current[id] === seq) {
+        setGrenzeFehler((f) => ({ ...f, [id]: fehlerText(e) }));
+      }
     }
   }
 

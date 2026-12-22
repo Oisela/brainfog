@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { aussenEinstellung, kalenderSetzen, wetterOrtSetzen, type AussenEinstellung } from "./befehle";
 import { bereinige } from "../feedback/konsole";
@@ -10,8 +10,11 @@ export function WetterEinstellung() {
   const [eingabe, setEingabe] = useState("");
   const [meldung, setMeldung] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
 
   useEffect(() => {
+    lebtRef.current = true;
     let aktiv = true;
     aussenEinstellung().then(
       (e) => {
@@ -23,6 +26,7 @@ export function WetterEinstellung() {
     );
     return () => {
       aktiv = false;
+      lebtRef.current = false;
     };
   }, []);
 
@@ -30,19 +34,22 @@ export function WetterEinstellung() {
 
   async function speichere(e: FormEvent) {
     e.preventDefault();
-    if (!geaendert) return;
+    if (!geaendert || laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     setMeldung(null);
     try {
       const neu = await wetterOrtSetzen(eingabe.trim());
+      if (!lebtRef.current) return;
       setOrt(neu.wetter_ort);
       setEingabe(neu.wetter_ort ?? "");
       setMeldung(neu.wetter_ort ? "Gespeichert." : "Wetter ist aus.");
     } catch (err) {
       // No alarm: without a connection the setting just waits for the next try.
-      setMeldung(fehlerText(err));
+      if (lebtRef.current) setMeldung(fehlerText(err));
     } finally {
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   }
 
@@ -62,7 +69,7 @@ export function WetterEinstellung() {
             autoComplete="off"
             placeholder="aus"
             value={eingabe}
-            disabled={ort === undefined}
+            disabled={ort === undefined || laeuft}
             aria-describedby="wetter-meldung"
             onChange={(e) => {
               setEingabe(e.target.value);
@@ -74,7 +81,7 @@ export function WetterEinstellung() {
           </button>
         </div>
       </form>
-      <p id="wetter-meldung" className="klein gedaempft" aria-live="polite">
+      <p id="wetter-meldung" className="klein gedaempft" role="status" aria-live="polite">
         {meldung ?? ""}
       </p>
     </>
@@ -93,37 +100,59 @@ export function KalenderEinstellung() {
   const [stand, setStand] = useState<AussenEinstellung | null>(null);
   const [eingabe, setEingabe] = useState("");
   const [meldung, setMeldung] = useState<string | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
 
   useEffect(() => {
+    lebtRef.current = true;
     let aktiv = true;
     aussenEinstellung().then(
       (e) => aktiv && setStand(e),
-      () => {},
+      (err) => aktiv && setMeldung(bereinige(fehlerText(err))),
     );
     return () => {
       aktiv = false;
+      lebtRef.current = false;
     };
   }, []);
 
   async function speichere(e: FormEvent) {
     e.preventDefault();
     const quelle = eingabe;
-    if (!quelle.trim()) return;
+    if (!quelle.trim() || laeuftRef.current) return;
+    laeuftRef.current = true;
+    setLaeuft(true);
+    setMeldung(null);
     try {
-      setStand(await kalenderSetzen(quelle));
+      const neu = await kalenderSetzen(quelle);
+      if (!lebtRef.current) return;
+      setStand(neu);
       setEingabe("");
       setMeldung("Gespeichert. „Heute“ zeigt die Termine, sobald der Kalender geladen ist.");
     } catch (err) {
-      setMeldung(bereinige(fehlerText(err)));
+      if (lebtRef.current) setMeldung(bereinige(fehlerText(err)));
+    } finally {
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   }
 
   async function entferne() {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
+    setLaeuft(true);
+    setMeldung(null);
     try {
-      setStand(await kalenderSetzen(""));
+      const neu = await kalenderSetzen("");
+      if (!lebtRef.current) return;
+      setStand(neu);
       setMeldung("Kalender ist aus.");
     } catch (err) {
-      setMeldung(bereinige(fehlerText(err)));
+      if (lebtRef.current) setMeldung(bereinige(fehlerText(err)));
+    } finally {
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   }
 
@@ -136,7 +165,9 @@ export function KalenderEinstellung() {
             <span className="klein gedaempft">{kalenderSatz(stand)}</span>
           </div>
           <div className="einstellung-wert">
-            <button onClick={() => void entferne()}>Entfernen</button>
+            <button type="button" disabled={laeuft} onClick={() => void entferne()}>
+              Entfernen
+            </button>
           </div>
         </div>
       ) : (
@@ -156,20 +187,20 @@ export function KalenderEinstellung() {
               spellCheck={false}
               placeholder="aus"
               value={eingabe}
-              disabled={!stand}
+              disabled={!stand || laeuft}
               aria-describedby="kalender-meldung"
               onChange={(e) => {
                 setEingabe(e.target.value);
                 setMeldung(null);
               }}
             />
-            <button type="submit" disabled={!eingabe.trim()}>
+            <button type="submit" disabled={!eingabe.trim() || laeuft}>
               Speichern
             </button>
           </div>
         </form>
       )}
-      <p id="kalender-meldung" className="klein gedaempft" aria-live="polite">
+      <p id="kalender-meldung" className="klein gedaempft" role="status" aria-live="polite">
         {meldung ?? ""}
       </p>
     </>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { geraetSetzen, type VaultSummary } from "../api";
 import { Hilfe } from "../design/Hilfe";
 import { useVault } from "../vault";
@@ -16,6 +16,15 @@ export function GeraetEinstellung({ api = standardApi }: { api?: GeraetApi }) {
   const [eingabe, setEingabe] = useState(vault.device ?? "");
   const [meldung, setMeldung] = useState<{ text: string; art: "fehler" | "erfolg" } | null>(null);
   const [laeuft, setLaeuft] = useState(false);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setEingabe(vault.device ?? "");
@@ -31,20 +40,25 @@ export function GeraetEinstellung({ api = standardApi }: { api?: GeraetApi }) {
 
   async function speichere(e: FormEvent) {
     e.preventDefault();
-    if (!geaendert || laeuft) return;
+    if (!geaendert || laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     setMeldung(null);
     try {
       const neu = await api.geraetSetzen(getrimmt);
+      if (!lebtRef.current) return;
       setVault?.(neu);
       setMeldung({ text: "Gerätename gespeichert.", art: "erfolg" });
     } catch (err) {
-      setMeldung({
-        text: typeof err === "string" ? err : "Fehler beim Speichern des Gerätenamens.",
-        art: "fehler",
-      });
+      if (lebtRef.current) {
+        setMeldung({
+          text: typeof err === "string" ? err : "Fehler beim Speichern des Gerätenamens.",
+          art: "fehler",
+        });
+      }
     } finally {
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   }
 

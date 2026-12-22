@@ -143,4 +143,34 @@ describe("Einstellungen › Schreiben", () => {
     expect(vi.mocked(invoke)).toHaveBeenCalledWith("schreiben_eigenes_wort", { wort: "Stoppuhr", an: false });
     expect(per("eigene-woerter")!.textContent).not.toContain("Stoppuhr");
   });
+
+  it("restores own word and shows role=alert when removal fails (#2688)", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce("Schreibfehler");
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>('[aria-label="Stoppuhr entfernen"]')!.click();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+    expect(per("eigene-woerter")!.textContent).toContain("Stoppuhr");
+    expect(wurzel.querySelector('[role="alert"]')!.textContent).toContain("Schreibfehler");
+  });
+
+  it("shows role=alert instead of endless loading when LaTeX status fails (#2688)", async () => {
+    await act(async () => root.unmount());
+    vi.mocked(invoke).mockImplementation(async (befehl: string) => {
+      if (befehl === "schreiben_eigene_woerter") return [];
+      if (befehl === "latex_compiler_status") throw "Compiler-Check fehlgeschlagen";
+      return null;
+    });
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(
+        <GespeichertRahmen>
+          <SeiteSchreiben />
+        </GespeichertRahmen>,
+      ),
+    );
+    const statusEl = per("latex-gefunden")!;
+    expect(statusEl.getAttribute("role")).toBe("alert");
+    expect(statusEl.textContent).toContain("Compiler-Check fehlgeschlagen");
+  });
 });

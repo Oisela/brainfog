@@ -54,6 +54,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation(async (cmd: string) => {
     const a = antworten[cmd];
+    if (typeof a === "function") return (a as () => unknown)();
     if (a instanceof Error) throw a;
     return a;
   });
@@ -336,5 +337,83 @@ describe("StartHinweis", () => {
     await klick(w, "Später");
     expect(w.querySelector("[data-testid=start-hinweis]")).toBeNull();
     expect(aufrufe("update_befund_quittieren")).toHaveLength(0);
+  });
+
+  it("ignores rapid double-click on 'Passt so, nicht mehr zeigen' (#2688)", async () => {
+    let fertig!: () => void;
+    antworten.update_start = bericht({
+      befund: { version: "0.5.0", vault_fehler: null, neue_fehler: ["x"] },
+    });
+    antworten.update_befund_quittieren = () => new Promise<void>((r) => { fertig = r; });
+    const w = await zeige(<StartHinweis />);
+    const b = knopf(w, "Passt so, nicht mehr zeigen")!;
+    await act(async () => {
+      b.click();
+      b.click();
+    });
+    expect(aufrufe("update_befund_quittieren")).toHaveLength(1);
+    expect(b.disabled).toBe(true);
+    await act(async () => {
+      fertig();
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+  });
+
+  it("ignores stale out-of-order backupsListe responses and reports errors with role=alert (#2688)", async () => {
+    let loeseAlt!: (v: unknown) => void;
+    let loeseNeu!: (v: unknown) => void;
+    let runde = 0;
+    antworten.backups_liste = () => {
+      runde += 1;
+      if (runde === 1) return new Promise((r) => { loeseAlt = r; });
+      return new Promise((r) => { loeseNeu = r; });
+    };
+    const w = await zeige(<UpdateBereich />);
+    await act(async () => {
+      window.dispatchEvent(new Event("lern-backup"));
+    });
+    await act(async () => {
+      loeseNeu([
+        { pfad: "/neu.bundle", art: "vor_update", version: "0.9.0", datum: "2026-12-22", zeit: null, groesse: 2048 },
+      ]);
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+    await act(async () => {
+      loeseAlt([
+        { pfad: "/alt.bundle", art: "taeglich", version: null, datum: "2026-01-01", zeit: null, groesse: 1024 },
+      ]);
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+    expect(w.textContent).toContain("Vor dem Update auf v0.9.0");
+    expect(w.textContent).not.toContain("Tägliches Backup");
+
+    antworten.backups_liste = () => Promise.reject("Platte voll");
+    await act(async () => {
+      window.dispatchEvent(new Event("lern-backup"));
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+    const alert = w.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Platte voll");
+  });
+
+  it("prevents double-click on vault backup restore (#2688)", async () => {
+    let fertig!: (v: unknown) => void;
+    antworten.backups_liste = [
+      { pfad: "/b1.bundle", art: "taeglich", version: null, datum: "2026-12-20", zeit: null, groesse: 1024 },
+    ];
+    antworten.backup_wiederherstellen = () => new Promise((r) => { fertig = r; });
+    const w = await zeige(<UpdateBereich />);
+    await klick(w, "Diesen Stand wiederherstellen");
+    const bestaetigen = knopf(w, "Ja, diesen Stand wiederherstellen")!;
+    await act(async () => {
+      bestaetigen.click();
+      bestaetigen.click();
+    });
+    expect(aufrufe("backup_wiederherstellen")).toHaveLength(1);
+    expect(bestaetigen.disabled).toBe(true);
+    await act(async () => {
+      fertig({ commit: "abc", hinweis: null });
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { DateiVault } from "../../../typen/DateiVault";
 import { Hilfe } from "../design/Hilfe";
@@ -37,31 +37,70 @@ export function SeiteDateien({
 }) {
   const [vaults, setVaults] = useState<DateiVault[] | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
   // Removing goes from the shared log, so on every device: that takes a second click, as in the first start.
   const [frage, setFrage] = useState<string | null>(null);
-  const laden = useCallback(() => api.vaults().then(setVaults, (e) => setFehler(fehlerText(e))), [api]);
+  const ladeSeqRef = useRef(0);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
+  const laden = useCallback(() => {
+    const seq = ++ladeSeqRef.current;
+    return api.vaults().then(
+      (v) => {
+        if (lebtRef.current && seq === ladeSeqRef.current) setVaults(v);
+      },
+      (e) => {
+        if (lebtRef.current && seq === ladeSeqRef.current) setFehler(fehlerText(e));
+      },
+    );
+  }, [api]);
   useEffect(() => void laden(), [laden]);
 
   async function machen(f: () => Promise<unknown>) {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
+    setLaeuft(true);
     setFehler(null);
     try {
       await f();
       geaendert();
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e));
     } finally {
-      await laden();
+      laeuftRef.current = false;
+      if (lebtRef.current) {
+        setLaeuft(false);
+        await laden();
+      }
     }
   }
 
   async function hinzufuegen() {
-    const pfad = await open({ directory: true, title: "Ordner als Vault wählen" });
-    if (typeof pfad === "string")
-      await machen(async () => {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
+    setLaeuft(true);
+    setFehler(null);
+    try {
+      const pfad = await open({ directory: true, title: "Ordner als Vault wählen" });
+      if (typeof pfad === "string") {
         const e = await api.einrichten(pfad);
         await api.einlesen(e.id);
         void textAbgleich.starte();
-      });
+        geaendert();
+        if (lebtRef.current) await laden();
+      }
+    } catch (e) {
+      if (lebtRef.current) setFehler(fehlerText(e));
+    } finally {
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
+    }
   }
 
   return (
@@ -76,7 +115,9 @@ export function SeiteDateien({
           </Hilfe>
         </h2>
         <Zeile name="Ordner" hilfe="Jeder gewählte Ordner mit allen Unterordnern.">
-          <button onClick={() => void hinzufuegen()}>Ordner hinzufügen</button>
+          <button type="button" disabled={laeuft} onClick={() => void hinzufuegen()}>
+            Ordner hinzufügen
+          </button>
         </Zeile>
         {vaults?.length === 0 && <p className="gedaempft klein">Noch kein Vault gewählt.</p>}
         {vaults && vaults.length > 0 && (
@@ -88,6 +129,8 @@ export function SeiteDateien({
                   <>
                     <span className="klein">Es wird nichts gelöscht, weder Dateien noch was die App über sie weiß.</span>{" "}
                     <button
+                      type="button"
+                      disabled={laeuft}
                       onClick={() => {
                         setFrage(null);
                         void machen(() => api.entfernen(v.id));
@@ -95,10 +138,18 @@ export function SeiteDateien({
                     >
                       Auf allen Geräten entfernen
                     </button>{" "}
-                    <button onClick={() => setFrage(null)}>Behalten</button>
+                    <button type="button" disabled={laeuft} onClick={() => setFrage(null)}>
+                      Behalten
+                    </button>
                   </>
                 ) : (
-                  <button aria-label={`${v.name} entfernen`} title={`${v.name} entfernen`} onClick={() => setFrage(v.id)}>
+                  <button
+                    type="button"
+                    disabled={laeuft}
+                    aria-label={`${v.name} entfernen`}
+                    title={`${v.name} entfernen`}
+                    onClick={() => setFrage(v.id)}
+                  >
                     Entfernen
                   </button>
                 )}
@@ -106,7 +157,11 @@ export function SeiteDateien({
             ))}
           </ul>
         )}
-        {fehler && <p className="fehler klein">{fehler}</p>}
+        {fehler && (
+          <p className="fehler klein" role="alert">
+            {fehler}
+          </p>
+        )}
         <DriveBefehl api={api} os={os} />
       </section>
       {vaults
@@ -127,30 +182,41 @@ function DriveBefehl({ api, os }: { api: EinstellungenDateienApi; os: Platform }
   const [gespeichertLeer, setGespeichertLeer] = useState(true);
   const [fehler, setFehler] = useState<string | null>(null);
   const { melde } = useGespeichert();
+  const speicherSeqRef = useRef(0);
+  const lebtRef = useRef(true);
   useEffect(() => {
+    lebtRef.current = true;
+    let aktiv = true;
     api.driveBefehl().then(
       (b) => {
+        if (!aktiv) return;
         const bereinigt = istWindows && istLinuxDriveStandard(b) ? [] : b;
         setGespeichertLeer(bereinigt.length === 0);
         setText(bereinigt.join(" "));
       },
-      (e) => setFehler(fehlerText(e)),
+      (e) => aktiv && setFehler(fehlerText(e)),
     );
+    return () => {
+      aktiv = false;
+      lebtRef.current = false;
+    };
   }, [api, istWindows]);
 
   const deaktiviert = text === null || (istWindows && gespeichertLeer);
 
   async function speichere() {
     if (deaktiviert || text === null) return;
+    const seq = ++speicherSeqRef.current;
     setFehler(null);
     try {
       // shortcut: split at spaces, so an argument cannot contain one; upgrade if a real command needs it.
       const teile = text.split(/\s+/).filter(Boolean);
       await api.driveBefehlSetzen(teile);
+      if (!lebtRef.current || seq !== speicherSeqRef.current) return;
       setGespeichertLeer(teile.length === 0);
       melde("drive-befehl");
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current && seq === speicherSeqRef.current) setFehler(fehlerText(e));
     }
   }
 
@@ -174,7 +240,11 @@ function DriveBefehl({ api, os }: { api: EinstellungenDateienApi; os: Platform }
             ? "Unter Windows übernimmt Google Drive für Desktop den Abgleich selbst. Leer: kein zusätzlicher Drive-Schritt."
             : "Der Befehl, den das Abgleich-Symbol zuerst startet: Programm und Argumente, ohne Shell. Leer: kein Drive-Schritt."}
         </span>
-        {fehler && <span className="fehler klein">{fehler}</span>}
+        {fehler && (
+          <span className="fehler klein" role="alert">
+            {fehler}
+          </span>
+        )}
       </div>
       <div className="einstellung-wert drive-befehl-wert">
         <input
@@ -198,7 +268,25 @@ function VaultOrdner({ vault, api }: { vault: DateiVault; api: EinstellungenDate
   const [baum, setBaum] = useState<Baum | null>(null);
   const [gewaehlt, setGewaehlt] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
-  const laden = useCallback(() => api.baum(vault.id).then(setBaum, (e) => setFehler(fehlerText(e))), [api, vault.id]);
+  const ladeSeqRef = useRef(0);
+  const lebtRef = useRef(true);
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
+  const laden = useCallback(() => {
+    const seq = ++ladeSeqRef.current;
+    return api.baum(vault.id).then(
+      (b) => {
+        if (lebtRef.current && seq === ladeSeqRef.current) setBaum(b);
+      },
+      (e) => {
+        if (lebtRef.current && seq === ladeSeqRef.current) setFehler(fehlerText(e));
+      },
+    );
+  }, [api, vault.id]);
   useEffect(() => void laden(), [laden]);
   const h = `h-ordner-${vault.id}`;
   // Without a chosen folder the page showed bare names, and the switches seemed gone (Befund 3/17).
@@ -207,7 +295,11 @@ function VaultOrdner({ vault, api }: { vault: DateiVault; api: EinstellungenDate
     <section aria-labelledby={h}>
       <h2 id={h}>Ordner in {vault.name}</h2>
       {baum && baum.ordner.length > 0 && <p className="klein gedaempft">Klick auf einen Ordner: rechts steht, was dort gilt.</p>}
-      {fehler && <p className="fehler klein">{fehler}</p>}
+      {fehler && (
+        <p className="fehler klein" role="alert">
+          {fehler}
+        </p>
+      )}
       {baum && (
         <div className="dateien-ordner">
           <ul className="dateien-ordner-liste" aria-label={`Ordner in ${vault.name}`}>
@@ -246,22 +338,46 @@ function OrdnerFeld({
   const [s, setS] = useState<OrdnerSchalter | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
-  const laden = useCallback(() => api.schalter(vault, ordner).then(setS, (e) => setFehler(fehlerText(e))), [api, vault, ordner]);
+  const ladeSeqRef = useRef(0);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
+  const laden = useCallback(() => {
+    const seq = ++ladeSeqRef.current;
+    return api.schalter(vault, ordner).then(
+      (w) => {
+        if (lebtRef.current && seq === ladeSeqRef.current) setS(w);
+      },
+      (e) => {
+        if (lebtRef.current && seq === ladeSeqRef.current) setFehler(fehlerText(e));
+      },
+    );
+  }, [api, vault, ordner]);
   useEffect(() => void laden(), [laden]);
   const oben = !ordner.includes("/");
 
   async function wechsel(schalter: keyof OrdnerSchalter, an: boolean) {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     setFehler(null);
     try {
       await api.schalterSetzen(vault, ordner, schalter, an);
       geaendert();
-      danach();
+      if (lebtRef.current) danach();
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e));
     } finally {
-      setLaeuft(false);
-      await laden();
+      laeuftRef.current = false;
+      if (lebtRef.current) {
+        setLaeuft(false);
+        await laden();
+      }
     }
   }
 
@@ -284,7 +400,11 @@ function OrdnerFeld({
             </div>
           </div>
         ))}
-      {fehler && <p className="fehler klein">{fehler}</p>}
+      {fehler && (
+        <p className="fehler klein" role="alert">
+          {fehler}
+        </p>
+      )}
       <Einordnen vault={vault} ordner={ordner} api={api} />
     </div>
   );
@@ -302,19 +422,31 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
   const [erledigt, setErledigt] = useState(0);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
 
   async function vorschlagen() {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     setFehler(null);
     try {
       const e = await api.einordnenVorschlagen(vault, ordner);
+      if (!lebtRef.current) return;
       setZeilen(e.vorschlaege.map((v) => ({ ...v, vorher: { art: v.art, herkunft: v.herkunft ?? "" } })));
       setMehr(e.mehr);
       setErledigt(0);
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e));
     } finally {
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   }
 
@@ -323,19 +455,29 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
   }
 
   async function ja(liste: VorschlagZeile[]) {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
+    setLaeuft(true);
     setFehler(null);
-    for (const z of liste) {
-      const herkunft = (z.herkunft ?? "").trim();
-      try {
-        await api.einordnenBestaetigen(vault, z.kennung, z.art, herkunft || null, z.art !== z.vorher.art || herkunft !== z.vorher.herkunft);
-        setZeilen((alt) => alt?.filter((x) => x.kennung !== z.kennung) ?? null);
-        setErledigt((n) => n + 1);
-      } catch (e) {
-        setFehler(`${z.pfad}: ${fehlerText(e)}`);
-        break;
+    try {
+      for (const z of liste) {
+        if (!lebtRef.current) return;
+        const herkunft = (z.herkunft ?? "").trim();
+        try {
+          await api.einordnenBestaetigen(vault, z.kennung, z.art, herkunft || null, z.art !== z.vorher.art || herkunft !== z.vorher.herkunft);
+          if (!lebtRef.current) return;
+          setZeilen((alt) => alt?.filter((x) => x.kennung !== z.kennung) ?? null);
+          setErledigt((n) => n + 1);
+        } catch (e) {
+          if (lebtRef.current) setFehler(`${z.pfad}: ${fehlerText(e)}`);
+          break;
+        }
       }
+      geaendert();
+    } finally {
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
-    geaendert();
   }
 
   return (
@@ -345,8 +487,16 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
           {laeuft ? "Claude ordnet ein …" : "Ordner einordnen lassen"}
         </button>
       </Zeile>
-      {fehler && <p className="fehler klein">{fehler}</p>}
-      {erledigt > 0 && <p className="klein erfolg">{erledigt} eingetragen.</p>}
+      {fehler && (
+        <p className="fehler klein" role="alert">
+          {fehler}
+        </p>
+      )}
+      {erledigt > 0 && (
+        <p className="klein erfolg" role="status">
+          {erledigt} eingetragen.
+        </p>
+      )}
       {zeilen && zeilen.length > 0 && (
         <>
           <table className="einordnen-liste">
@@ -363,7 +513,7 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
                 <tr key={z.kennung}>
                   <td className="mono">{z.pfad.slice(ordner.length + 1)}</td>
                   <td>
-                    <select aria-label={`Art von ${z.pfad}`} value={z.art} onChange={(e) => aendere(z.kennung, { art: e.target.value })}>
+                    <select aria-label={`Art von ${z.pfad}`} value={z.art} disabled={laeuft} onChange={(e) => aendere(z.kennung, { art: e.target.value })}>
                       {Object.entries(ARTEN).map(([id, name]) => (
                         <option key={id} value={id}>
                           {name}
@@ -376,11 +526,18 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
                       aria-label={`Herkunft von ${z.pfad}`}
                       value={z.herkunft ?? ""}
                       maxLength={120}
+                      disabled={laeuft}
                       onChange={(e) => aendere(z.kennung, { herkunft: e.target.value })}
                     />
                   </td>
                   <td>
-                    <button type="button" aria-label={`${z.pfad} bestätigen`} title={`${z.pfad} bestätigen`} onClick={() => void ja([z])}>
+                    <button
+                      type="button"
+                      disabled={laeuft}
+                      aria-label={`${z.pfad} bestätigen`}
+                      title={`${z.pfad} bestätigen`}
+                      onClick={() => void ja([z])}
+                    >
                       Ja
                     </button>
                   </td>
@@ -388,7 +545,7 @@ export function Einordnen({ vault, ordner, api }: { vault: string; ordner: strin
               ))}
             </tbody>
           </table>
-          <button type="button" onClick={() => void ja(zeilen)}>
+          <button type="button" disabled={laeuft} onClick={() => void ja(zeilen)}>
             Alle bestätigen
           </button>
         </>

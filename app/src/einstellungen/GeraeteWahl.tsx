@@ -81,8 +81,12 @@ export function GeraeteWahl({ api = TAURI_GERAETE }: { api?: GeraeteApi }) {
   const [pegelFehler, setPegelFehler] = useState<string | null>(null);
   const [toent, setToent] = useState(false);
   const pegelKette = useRef<Promise<void>>(Promise.resolve());
+  const ausgabeSeqRef = useRef(0);
+  const testtonRef = useRef(false);
+  const lebtRef = useRef(true);
 
   useEffect(() => {
+    lebtRef.current = true;
     let lebt = true;
     api.liste().then(
       (l) => lebt && setListe(l),
@@ -90,6 +94,7 @@ export function GeraeteWahl({ api = TAURI_GERAETE }: { api?: GeraeteApi }) {
     );
     return () => {
       lebt = false;
+      lebtRef.current = false;
     };
   }, [api]);
 
@@ -146,26 +151,32 @@ export function GeraeteWahl({ api = TAURI_GERAETE }: { api?: GeraeteApi }) {
   }
 
   async function waehleAusgabe(name: string | null) {
+    const seq = ++ausgabeSeqRef.current;
     setAusgabe(name);
     merkeGeraet(AUSGABE_KEY, name);
+    setFehler(null);
     try {
       await api.anwenden();
+      if (lebtRef.current && seq === ausgabeSeqRef.current) melde("geraet-ausgabe");
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current && seq === ausgabeSeqRef.current) setFehler(fehlerText(e));
     }
-    melde("geraet-ausgabe");
   }
 
   async function testton() {
+    if (testtonRef.current) return;
+    testtonRef.current = true;
     setFehler(null);
     setToent(true);
     try {
       await api.anwenden();
+      if (!lebtRef.current) return;
       await api.testton();
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e));
     } finally {
-      setToent(false);
+      testtonRef.current = false;
+      if (lebtRef.current) setToent(false);
     }
   }
 

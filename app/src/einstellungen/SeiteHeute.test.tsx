@@ -125,4 +125,29 @@ describe("WetterEinstellung", () => {
     expect(meldung.textContent).toContain("nicht erreichbar");
     expect(meldung.className).not.toContain("fehler");
   });
+
+  it("ignores rapid double-submit on KalenderEinstellung and shows load errors (#2688)", async () => {
+    let fertig!: (v: { wetter_ort: null; kalender: "adresse" }) => void;
+    befehle.kalenderSetzen.mockImplementationOnce(() => new Promise((r) => { fertig = r; }));
+    await act(async () => root.render(<KalenderEinstellung />));
+    const feld = wurzel.querySelector<HTMLInputElement>("#kalender-quelle")!;
+    await act(async () => tippe(feld, GEHEIM));
+    await act(async () => {
+      const form = wurzel.querySelector('[data-testid="kalender"]')!;
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(befehle.kalenderSetzen).toHaveBeenCalledTimes(1);
+    expect(wurzel.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(true);
+    await act(async () => {
+      fertig({ wetter_ort: null, kalender: "adresse" });
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+
+    await act(async () => root.unmount());
+    root = createRoot(wurzel);
+    befehle.aussenEinstellung.mockRejectedValueOnce("Konfig nicht lesbar");
+    await act(async () => root.render(<KalenderEinstellung />));
+    expect(wurzel.querySelector("#kalender-meldung")!.textContent).toContain("Konfig nicht lesbar");
+  });
 });

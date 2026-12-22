@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { faecherUebersicht, type FachZeile } from "../api";
 import { Dialog } from "../design/Dialog";
 import {
@@ -71,18 +71,40 @@ export function LernstandZuruecksetzen() {
   } | null>(null);
   const [meldung, setMeldung] = useState<{ text: string; fehler: boolean } | null>(null);
   const [laeuft, setLaeuft] = useState(false);
+  const ladeSeqRef = useRef(0);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
 
   function neuLaden() {
-    zuruecksetzenListe().then(setListe, (e) => setMeldung({ text: fehlerText(e), fehler: true }));
-    zuruecksetzenVorschlaege().then(setVorschlaege, () => setVorschlaege([]));
+    const seq = ++ladeSeqRef.current;
+    zuruecksetzenListe().then(
+      (l) => {
+        if (lebtRef.current && seq === ladeSeqRef.current) setListe(l);
+      },
+      (e) => {
+        if (lebtRef.current && seq === ladeSeqRef.current) setMeldung({ text: fehlerText(e), fehler: true });
+      },
+    );
+    zuruecksetzenVorschlaege().then(
+      (v) => {
+        if (lebtRef.current && seq === ladeSeqRef.current) setVorschlaege(v);
+      },
+      () => {
+        if (lebtRef.current && seq === ladeSeqRef.current) setVorschlaege([]);
+      },
+    );
   }
 
   useEffect(() => {
+    lebtRef.current = true;
     faecherUebersicht().then(
-      (u) => setFaecher(u.faecher),
-      () => setFaecher([]),
+      (u) => lebtRef.current && setFaecher(u.faecher),
+      () => lebtRef.current && setFaecher([]),
     );
     neuLaden();
+    return () => {
+      lebtRef.current = false;
+    };
   }, []);
 
   const auswahl: ZuruecksetzenAuswahl = {
@@ -93,23 +115,28 @@ export function LernstandZuruecksetzen() {
   const fachTitel = faecher.find((f) => f.id === fach)?.titel ?? null;
 
   async function ansehen(a = auswahl, titel = fachTitel, vorschlag: string | null = null) {
+    if (laeuftRef.current) return;
     if (mitDatum && !datum && !vorschlag) {
       setMeldung({ text: "Bitte ein Datum wählen.", fehler: true });
       return;
     }
+    laeuftRef.current = true;
     setMeldung(null);
     setLaeuft(true);
     try {
-      setFenster({ zahlen: await zuruecksetzenVorschau(a), auswahl: a, titel, vorschlag });
+      const zahlen = await zuruecksetzenVorschau(a);
+      if (lebtRef.current) setFenster({ zahlen, auswahl: a, titel, vorschlag });
     } catch (e) {
-      setMeldung({ text: fehlerText(e), fehler: true });
+      if (lebtRef.current) setMeldung({ text: fehlerText(e), fehler: true });
     } finally {
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   }
 
   /** „Ansehen …“: the form takes the proposal, and the window opens with its numbers. */
   function vorschlagAnsehen(v: ZuruecksetzenVorschlag) {
+    if (laeuftRef.current) return;
     setFach(v.fach ?? "");
     setMitDatum(!!v.vor);
     setDatum(v.vor ?? "");
@@ -119,42 +146,52 @@ export function LernstandZuruecksetzen() {
   }
 
   async function lassen(id: string) {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     try {
       await zuruecksetzenVorschlagLassen(id);
-      neuLaden();
+      if (lebtRef.current) neuLaden();
     } catch (e) {
-      setMeldung({ text: fehlerText(e), fehler: true });
+      if (lebtRef.current) setMeldung({ text: fehlerText(e), fehler: true });
     } finally {
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   }
 
   async function bestaetigen() {
-    if (!fenster) return;
+    if (!fenster || laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     try {
       await zuruecksetzenAusfuehren(fenster.auswahl, fenster.vorschlag);
+      if (!lebtRef.current) return;
       setFenster(null);
       setMeldung({ text: "Zurückgesetzt. Rückgängig geht jederzeit hier unten.", fehler: false });
       neuLaden();
     } catch (e) {
-      setMeldung({ text: fehlerText(e), fehler: true });
+      if (lebtRef.current) setMeldung({ text: fehlerText(e), fehler: true });
     } finally {
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   }
 
   async function rueckgaengig(id: string) {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     try {
       await zuruecksetzenAufheben(id);
+      if (!lebtRef.current) return;
       setMeldung({ text: "Rückgängig gemacht.", fehler: false });
       neuLaden();
     } catch (e) {
-      setMeldung({ text: fehlerText(e), fehler: true });
+      if (lebtRef.current) setMeldung({ text: fehlerText(e), fehler: true });
     } finally {
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   }
 
@@ -236,7 +273,7 @@ export function LernstandZuruecksetzen() {
       </p>
       <p className="klein gedaempft">Bleibt immer: {BLEIBT}.</p>
       {meldung && (
-        <p className={meldung.fehler ? "fehler klein" : "klein gedaempft"} role="status">
+        <p className={meldung.fehler ? "fehler klein" : "klein gedaempft"} role={meldung.fehler ? "alert" : "status"}>
           {meldung.text}
         </p>
       )}

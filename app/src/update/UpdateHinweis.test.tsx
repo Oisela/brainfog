@@ -156,6 +156,44 @@ describe("UpdateHinweis", () => {
     await klick(await zeige());
     expect(localStorage.getItem(VOR_UPDATE_KEY)).toBeNull();
   });
+
+  it("ignores a rapid double-click while saving the vault (#2688)", async () => {
+    let fertig!: () => void;
+    vi.mocked(updateSichern).mockImplementationOnce(
+      () => new Promise((r) => { fertig = () => r({} as never); }),
+    );
+    const b = await zeige();
+    await act(async () => {
+      b.click();
+      b.click();
+    });
+    expect(updateSichern).toHaveBeenCalledTimes(1);
+    expect(b.disabled).toBe(true);
+    await act(async () => {
+      fertig();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not run install after unmounting during backup (#2688)", async () => {
+    let fertig!: () => void;
+    vi.mocked(updateSichern).mockImplementationOnce(
+      () => new Promise((r) => { fertig = () => r({} as never); }),
+    );
+    const b = await zeige();
+    await act(async () => {
+      b.click();
+    });
+    aufraeumen?.();
+    aufraeumen = null;
+    await act(async () => {
+      fertig();
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    expect(check).not.toHaveBeenCalled();
+    expect(install).not.toHaveBeenCalled();
+  });
 });
 
 describe("fehlerUebersetzen", () => {
