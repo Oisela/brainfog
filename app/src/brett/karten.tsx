@@ -21,6 +21,8 @@ import { Platzhalter } from "./kacheln/Platzhalter";
 import { GraphKachel } from "./kacheln/Graph";
 import { LektionKachel } from "./kacheln/Lektion";
 import { LoesungsblattKachel, type LoesungsblattEl } from "./kacheln/Loesungsblatt";
+import { PruefbilanzKachel, type PruefbilanzEl } from "../pruefung/PruefbilanzKachel";
+import { PruefblattKachel, type PruefblattEl } from "../pruefung/PruefblattKachel";
 import { PdfKachel, type PdfEl } from "./kacheln/Pdf";
 import type { WhiteboardEl } from "./kacheln/Whiteboard";
 import { GRUPPE, type GruppeEl } from "./flaeche";
@@ -50,7 +52,7 @@ export const FeldKontext = createContext<FeldSteuerung | null>(null);
 // three.js is large and most boards have no 3D tile: it loads with the first one (audit 0.6, finding 10).
 const DreidKachel = lazy(() => import("./kacheln/DreiD").then((m) => ({ default: m.DreidKachel })));
 
-type ElementArt = BrettElement | PdfEl | WhiteboardEl | GruppeEl | LoesungsblattEl;
+type ElementArt = BrettElement | PdfEl | WhiteboardEl | GruppeEl | LoesungsblattEl | PruefblattEl | PruefbilanzEl;
 type Von<A extends ElementArt["art"]> = Extract<ElementArt, { art: A }>;
 type Karten = { [A in ElementArt["art"]]: ComponentType<{ el: Von<A> }> };
 
@@ -451,6 +453,8 @@ export const KARTEN: Karten = {
   lektion: ({ el }) => <LektionKachel el={el} style={lage(el, { width: px(el.b), height: px(el.h) })} />,
   // Grows at the bottom with its lines (0.8.21, A1): `h` is only its least height.
   loesungsblatt: ({ el }) => <LoesungsblattKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
+  pruefblatt: ({ el }) => <PruefblattKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
+  pruefbilanz: ({ el }) => <PruefbilanzKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
   notiz: lazy(() => import("./kacheln/Notiz")),
   brett: lazy(() => import("./kacheln/Whiteboard")),
   gruppe: ({ el }) => (

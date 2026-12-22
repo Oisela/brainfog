@@ -385,3 +385,384 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
+
+/* WF3: Prüfungs-Whiteboard, Kopf-Leiste, pruefblatt & pruefbilanz */
+.pruef-wb-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-vollbild);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.pruef-whiteboard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-height: 100%;
+  padding: var(--s3);
+  background: var(--bg);
+  color: var(--ink);
+  box-sizing: border-box;
+}
+
+.pruef-kopf-leiste {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-leiste);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+}
+
+.pruef-kopf-gruppe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.pruef-kopf-rechts {
+  margin-left: auto;
+}
+
+.pruef-kopf-titel {
+  font-size: var(--t-sm);
+  white-space: nowrap;
+}
+
+.pruef-zeit-kachel {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s-fein) var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+
+.pruef-zeit-knapp {
+  border-color: var(--warn);
+}
+
+.pruef-uhr-anzeige {
+  font-size: var(--t-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 0 var(--s1);
+}
+
+.pruef-zeit-hinweis {
+  font-size: var(--t-xs);
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.pruef-umschalter,
+.pruef-dauer-gruppe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-fein);
+}
+
+.pruef-kopf-knopf {
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+}
+
+.pruef-kopf-knopf[aria-pressed="true"],
+.pruef-kopf-knopf.aktiv {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.pruef-kopf-abgeben {
+  height: var(--knopf-h-klein);
+  padding: 0 var(--s3);
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--bg);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pruef-info-balken {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+}
+
+.pruef-info-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.pruef-info-aktionen {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.pruef-info-liste {
+  margin: 0;
+  padding-left: var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+}
+
+.pruef-pause-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+}
+
+.pruef-wb-raster {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(300px, 1.45fr) minmax(220px, 0.95fr);
+  gap: var(--s3);
+  align-items: start;
+}
+
+.pruef-wb-pausiert {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.pruef-kachel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--sheet);
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.pruef-kachel-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: var(--s2);
+}
+
+.pruef-kachel-titel {
+  margin: 0;
+  font-size: var(--t-sm);
+}
+
+.pruef-hilfsmittel-box {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+}
+
+.pruef-hilfsmittel-box ul {
+  margin: var(--s1) 0 0;
+  padding-left: var(--s4);
+}
+
+.pruef-aufgaben-liste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.pruef-aufgabe-seite {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.pruef-aufgabe-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.pruef-aufgabe-titel {
+  margin: 0;
+  font-size: var(--t-sm);
+}
+
+.pruefblatt-papier-liste,
+.pruefbilanz-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.pruefblatt-papier-zeile,
+.pruefbilanz-zeile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+
+.pruefblatt-papier-kopf,
+.pruefbilanz-zeile-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.pruefblatt-papier-aktionen,
+.pruefblatt-zwischen-leiste {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+
+.pruefblatt-gesperrt textarea,
+.pruefblatt-gesperrt input {
+  pointer-events: none;
+  opacity: 0.75;
+}
+
+.pruef-zwischen-hinweis {
+  margin: 0;
+  color: var(--accent);
+}
+
+.pruef-stumm-badge {
+  font-size: var(--t-xs);
+  font-weight: 600;
+  padding: var(--s-fein) var(--s2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--muted);
+}
+
+.pruef-stumm-eingabe {
+  display: flex;
+  gap: var(--s1);
+}
+
+.pruef-stumm-eingabe input {
+  flex: 1;
+  min-width: 0;
+}
+
+.pruefbilanz-gesamt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.pruefbilanz-zahlen {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.pruefbilanz-balken {
+  height: 8px;
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  overflow: hidden;
+}
+
+.pruefbilanz-fuellung {
+  height: 100%;
+  background: var(--ok);
+}
+
+.probe-start-kontext {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+
+.probe-start-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.probe-start-hilfsmittel {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+
+.probe-start-hilfsmittel p {
+  margin: var(--s-fein) 0 0;
+}
+
+@media (max-width: 1040px) {
+  .pruef-wb-raster {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .pruef-tutor-stumm,
+  .pruefbilanz-kachel {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 820px) {
+  .pruef-wb-raster {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pruef-kopf-rechts {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+

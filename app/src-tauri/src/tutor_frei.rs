@@ -2552,6 +2552,7 @@ pub async fn tutor_frei_frage(
         "tutor_frei_frage",
         async {
             if let Ok(vault) = aktueller_vault(&state) {
+                crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
                 lern_core::absturz::setze_breadcrumb(&vault, "tutor_runde");
             }
             let fotos = korrektur::bild_anhaenge_pruefen(&bilder.unwrap_or_default())

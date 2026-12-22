@@ -588,6 +588,7 @@ pub struct UhrDaten {
     pub gerechnet_s: i64,
     pub pausiert_s: i64,
     pub limit_s: i64,
+    pub ohne_limit: bool,
     /// Rounded up, so the display only says "0" when the core's rest really is zero.
     pub rest_s: i64,
     pub ueberzogen_s: i64,
@@ -605,6 +606,7 @@ impl From<probepruefung::Uhr> for UhrDaten {
             gerechnet_s: u.gerechnet.num_seconds(),
             pausiert_s: u.pausiert.num_seconds(),
             limit_s: u.limit.num_seconds(),
+            ohne_limit: u.ohne_limit,
             rest_s: aufrunden_s(u.rest),
             ueberzogen_s: u.ueberzogen.num_seconds(),
             laeuft: u.laeuft,
@@ -675,7 +677,23 @@ pub fn probe_weiter_von(state: &AppState, probe: &str) -> Result<(), String> {
 
 pub fn probe_abgeben_von(state: &AppState, probe: &str) -> Result<(), String> {
     let probe = parse_id(probe)?;
-    with_vault(state, |v| probepruefung::gib_ab(v, probe))
+    with_vault(state, |v| {
+        probepruefung::gib_ab(v, probe)?;
+        // Mark `unberuehrt: true -> false` strictly upon real hand-in, never on pause or abort.
+        if let Ok(events) = ereignisse(v) {
+            if let Some((_, pruefung_id, _)) = probepruefung::probe_ids(&events)
+                .into_iter()
+                .find(|(p, _, _)| *p == probe)
+            {
+                if let Ok(Some(g)) = uebersicht::finde_pruefung(v, pruefung_id) {
+                    if g.pruefung.unberuehrt {
+                        let _ = lern_core::altpruefung::markiere_aufgespart(&g.datei, false);
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
 }
 
 pub fn probe_erwarten_von(
@@ -1389,22 +1407,52 @@ async fn probe_starten(
     pruefung_id: String,
     limit_min: Option<u32>,
 ) -> Result<Id, String> {
-    probe_starten_von(&state, &pruefung_id, limit_min)
+    let id = parse_id(&pruefung_id)?;
+    let vault = aktueller_vault(&state)?;
+    tutor::blockierend(move || {
+        let g = uebersicht::finde_pruefung(&vault, id)
+            .map_err(core_err)?
+            .ok_or("Diese Prüfung gibt es nicht.")?;
+        probepruefung::starte(&vault, &g.pruefung, limit_min).map_err(core_err)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn probe_pausieren(state: State<'_, AppState>, probe: String) -> Result<(), String> {
-    probe_pausieren_von(&state, &probe)
+    let id = parse_id(&probe)?;
+    let vault = aktueller_vault(&state)?;
+    tutor::blockierend(move || probepruefung::pausiere(&vault, id).map_err(core_err)).await
 }
 
 #[tauri::command]
 async fn probe_weiter(state: State<'_, AppState>, probe: String) -> Result<(), String> {
-    probe_weiter_von(&state, &probe)
+    let id = parse_id(&probe)?;
+    let vault = aktueller_vault(&state)?;
+    tutor::blockierend(move || probepruefung::weiter(&vault, id).map_err(core_err)).await
 }
 
 #[tauri::command]
 async fn probe_abgeben(state: State<'_, AppState>, probe: String) -> Result<(), String> {
-    probe_abgeben_von(&state, &probe)
+    let id = parse_id(&probe)?;
+    let vault = aktueller_vault(&state)?;
+    tutor::blockierend(move || {
+        probepruefung::gib_ab(&vault, id).map_err(core_err)?;
+        if let Ok(events) = ereignisse(&vault) {
+            if let Some((_, pruefung_id, _)) = probepruefung::probe_ids(&events)
+                .into_iter()
+                .find(|(p, _, _)| *p == id)
+            {
+                if let Ok(Some(g)) = uebersicht::finde_pruefung(&vault, pruefung_id) {
+                    if g.pruefung.unberuehrt {
+                        let _ = lern_core::altpruefung::markiere_aufgespart(&g.datei, false);
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2825,6 +2873,8 @@ pub fn run() {
             pruefung::probe_entwurf_speichern,
             pruefung::probe_entwurf_laden,
             pruefung::probe_entwurf_loeschen,
+            pruefung::probe_starten_optionen,
+            pruefung::probe_tutor_gesperrt,
             blatt::blaetter,
             blatt::alle_blaetter,
             blatt::blatt_neu,

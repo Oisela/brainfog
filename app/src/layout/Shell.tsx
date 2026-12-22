@@ -18,6 +18,7 @@ import { FeedbackOverlay } from "../feedback/FeedbackOverlay";
 import { loescheLektionKontext, setzeKontext } from "../feedback/kontext";
 import { textAbgleich } from "../pdfquellen/abgleich";
 import { PausenUhr } from "../pomodoro/PausenUhr";
+import { ProbeStartDialog } from "../pruefung/ProbeStartDialog";
 import { VaultContext } from "../vault";
 import { ORTE, ortVon, titelVon, type AnsichtId } from "./ansichten";
 import {
@@ -308,6 +309,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       )}
       <NavigationKontext.Provider value={navigation}>
         <StartFenster />
+        <ProbeStartDialog />
         <NeuPopup gesperrt={z.fokus} erststart={erststart} />
       </NavigationKontext.Provider>
       {/* Hidden in focus mode: nothing should pull attention away from learning. */}
