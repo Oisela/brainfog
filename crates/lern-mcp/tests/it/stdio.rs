@@ -1210,3 +1210,68 @@ fn the_tutor_role_without_stage_hides_stage_tools_and_keeps_search_silent() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn jsonrpc_error_codes_and_broken_json_over_stdio() {
+    let dir = tempfile::tempdir().unwrap();
+    lern_core::Vault::init(dir.path()).unwrap();
+    let mut server = bereit(dir.path(), &[]);
+
+    let recv_for = |server: &mut Server, id: Option<u64>| -> Value {
+        loop {
+            let line = server
+                .lines
+                .recv_timeout(TIMEOUT)
+                .expect("no answer from stdio server");
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            match id {
+                Some(want) if msg["id"] == json!(want) => return msg,
+                None if msg.get("error").is_some() => return msg,
+                _ => {}
+            }
+        }
+    };
+
+    // Unknown method -> -32601 Method not found
+    server.send(&json!({"jsonrpc": "2.0", "id": 10, "method": "unbekannt/methode", "params": {}}));
+    let msg = recv_for(&mut server, Some(10));
+    assert_eq!(msg["error"]["code"], -32601, "{msg}");
+
+    // Known method with malformed params -> -32602 Invalid params
+    server.send(&json!({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {}}));
+    let msg = recv_for(&mut server, Some(11));
+    assert_eq!(msg["error"]["code"], -32602, "{msg}");
+
+    // Unknown tool -> -32602 Invalid params
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 12,
+        "method": "tools/call",
+        "params": {"name": "gibts_nicht", "arguments": {}}
+    }));
+    let msg = recv_for(&mut server, Some(12));
+    assert_eq!(msg["error"]["code"], -32602, "{msg}");
+
+    // Known tool with missing required argument -> isError tool result (SEP-1303)
+    server.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 14,
+        "method": "tools/call",
+        "params": {"name": "suche", "arguments": {}}
+    }));
+    let msg = recv_for(&mut server, Some(14));
+    assert_eq!(msg["result"]["isError"], true, "{msg}");
+
+    // Well-formed JSON with invalid JSON-RPC shape -> -32600 Invalid request
+    server.send(&json!({"foo": "bar"}));
+    let msg = recv_for(&mut server, None);
+    assert_eq!(msg["error"]["code"], -32600, "{msg}");
+
+    // Broken JSON line must not crash the server; subsequent requests still succeed.
+    {
+        let stdin = server.stdin.as_mut().unwrap();
+        writeln!(stdin, "{{kaputt").unwrap();
+        stdin.flush().unwrap();
+    }
+    assert_eq!(server.request(13, "ping", json!({})), json!({}));
+}

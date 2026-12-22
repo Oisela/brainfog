@@ -9,17 +9,23 @@
 //! server can write once the learner released it.
 
 use std::convert::Infallible;
+use std::future::Future;
+use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
 
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tower_service::Service;
 
 use crate::server::LernServer;
@@ -217,6 +223,7 @@ async fn handschrift_seite(
     peer: IpAddr,
     token: Option<&str>,
     vault: Vault,
+    body_frist: Duration,
 ) -> Antwort {
     let Some(token) = token.filter(|t| !t.is_empty()) else {
         return einfach(StatusCode::NOT_FOUND, "Nicht gefunden");
@@ -249,13 +256,31 @@ async fn handschrift_seite(
     };
     // Room for the form around the image.
     let grenze_bytes = handschrift::MAX_BYTES + 64 * 1024;
-    let body = match Limited::new(req.into_body(), grenze_bytes).collect().await {
-        Ok(b) => b.to_bytes(),
-        Err(_) => {
-            return seite(
+    if content_length_ueber(&req, grenze_bytes) {
+        return mit_connection_close(seite(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Nicht angekommen: Das Bild ist größer als 20 MB.",
+        ));
+    }
+    let body = match lies_body(req.into_body(), grenze_bytes, body_frist).await {
+        Ok(b) => b,
+        Err(BodyFehler::ZuGross) => {
+            return mit_connection_close(seite(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "Nicht angekommen: Das Bild ist größer als 20 MB.",
-            )
+            ))
+        }
+        Err(BodyFehler::Zeit) => {
+            return mit_connection_close(seite(
+                StatusCode::REQUEST_TIMEOUT,
+                "Nicht angekommen: Zeitüberschreitung beim Senden.",
+            ))
+        }
+        Err(BodyFehler::Abbruch) => {
+            return mit_connection_close(seite(
+                StatusCode::BAD_REQUEST,
+                "Nicht angekommen: Übertragung abgebrochen.",
+            ))
         }
     };
     let Some(bild) = datei_teil(&body, grenze).map(<[u8]>::to_vec) else {
@@ -336,6 +361,243 @@ fn herkunft_ok(req: &Request<Incoming>, hosts: &[String]) -> bool {
     }
 }
 
+fn mit_connection_close(mut r: Antwort) -> Antwort {
+    r.headers_mut().insert(
+        http::header::CONNECTION,
+        http::HeaderValue::from_static("close"),
+    );
+    r
+}
+
+fn jsonrpc_fehler(status: StatusCode, id: serde_json::Value, code: i32, meldung: &str) -> Antwort {
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": meldung }
+    })
+    .to_string();
+    let mut r = Response::new(Full::new(Bytes::from(body)).boxed());
+    *r.status_mut() = status;
+    r.headers_mut().insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("application/json"),
+    );
+    r
+}
+
+fn content_length_ueber(req: &Request<Incoming>, max: usize) -> bool {
+    req.headers()
+        .get(http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .is_some_and(|n| n > max as u64)
+}
+
+enum BodyFehler {
+    ZuGross,
+    Zeit,
+    Abbruch,
+}
+
+async fn lies_body(body: Incoming, max_bytes: usize, frist: Duration) -> Result<Bytes, BodyFehler> {
+    match tokio::time::timeout(frist, Limited::new(body, max_bytes).collect()).await {
+        Ok(Ok(gesammelt)) => Ok(gesammelt.to_bytes()),
+        Ok(Err(err)) if err.is::<LengthLimitError>() => Err(BodyFehler::ZuGross),
+        Ok(Err(_)) => Err(BodyFehler::Abbruch),
+        Err(_) => Err(BodyFehler::Zeit),
+    }
+}
+
+fn ist_json_content_type(headers: &http::HeaderMap) -> bool {
+    headers
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.trim_start()
+                .to_ascii_lowercase()
+                .starts_with("application/json")
+        })
+}
+
+/// Validates a JSON-RPC 2.0 POST body before forwarding to rmcp, which otherwise maps parse and
+/// envelope errors to HTTP 415 plain text instead of JSON-RPC `-32700` / `-32600` / `-32602`.
+fn pruefe_jsonrpc(bytes: &[u8]) -> Option<Antwort> {
+    let wert: serde_json::Value = match serde_json::from_slice(bytes) {
+        Ok(v) => v,
+        Err(_) => {
+            return Some(jsonrpc_fehler(
+                StatusCode::BAD_REQUEST,
+                serde_json::Value::Null,
+                -32700,
+                "Parse error",
+            ));
+        }
+    };
+    let Some(obj) = wert.as_object() else {
+        return Some(jsonrpc_fehler(
+            StatusCode::BAD_REQUEST,
+            serde_json::Value::Null,
+            -32600,
+            "Invalid Request",
+        ));
+    };
+    let id = match obj.get("id") {
+        None => None,
+        Some(v @ serde_json::Value::String(_)) => Some(v.clone()),
+        Some(serde_json::Value::Number(n)) if n.is_i64() || n.is_u64() => {
+            Some(serde_json::Value::Number(n.clone()))
+        }
+        Some(_) => {
+            return Some(jsonrpc_fehler(
+                StatusCode::BAD_REQUEST,
+                serde_json::Value::Null,
+                -32600,
+                "Invalid Request",
+            ));
+        }
+    };
+    let id_oder_null = || id.clone().unwrap_or(serde_json::Value::Null);
+    if obj.get("jsonrpc").and_then(serde_json::Value::as_str) != Some("2.0") {
+        return Some(jsonrpc_fehler(
+            StatusCode::BAD_REQUEST,
+            id_oder_null(),
+            -32600,
+            "Invalid Request",
+        ));
+    }
+    if let Some(methode) = obj.get("method") {
+        if !methode.as_str().is_some_and(|m| !m.is_empty()) {
+            return Some(jsonrpc_fehler(
+                StatusCode::BAD_REQUEST,
+                id_oder_null(),
+                -32600,
+                "Invalid Request",
+            ));
+        }
+        if let Some(params) = obj.get("params") {
+            if !matches!(
+                params,
+                serde_json::Value::Object(_)
+                    | serde_json::Value::Array(_)
+                    | serde_json::Value::Null
+            ) {
+                return Some(jsonrpc_fehler(
+                    StatusCode::BAD_REQUEST,
+                    id_oder_null(),
+                    -32602,
+                    "Invalid params",
+                ));
+            }
+        }
+        return None;
+    }
+    if (obj.contains_key("result") || obj.contains_key("error")) && id.is_some() {
+        return None;
+    }
+    Some(jsonrpc_fehler(
+        StatusCode::BAD_REQUEST,
+        id_oder_null(),
+        -32600,
+        "Invalid Request",
+    ))
+}
+
+fn frist_aus_env(name: &str, standard: Duration) -> Duration {
+    std::env::var(name)
+        .ok()
+        .and_then(|ms| ms.parse::<u64>().ok())
+        .map_or(standard, Duration::from_millis)
+}
+
+/// Wraps a stream with a per-write stall deadline so a client that stops reading cannot pin a
+/// connection slot forever. Idle periods between SSE events never arm the timer.
+struct SchreibFristStream<T> {
+    inner: T,
+    frist: Duration,
+    timer: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<T> SchreibFristStream<T> {
+    fn new(inner: T, frist: Duration) -> Self {
+        Self {
+            inner,
+            frist,
+            timer: None,
+        }
+    }
+
+    fn pruefe_frist(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let timer = self
+            .timer
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(self.frist)));
+        match timer.as_mut().poll(cx) {
+            Poll::Ready(()) => {
+                self.timer = None;
+                Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "write timeout",
+                )))
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for SchreibFristStream<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for SchreibFristStream<T> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match Pin::new(&mut self.inner).poll_write(cx, buf) {
+            Poll::Ready(res) => {
+                self.timer = None;
+                Poll::Ready(res)
+            }
+            Poll::Pending => match self.pruefe_frist(cx) {
+                Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+                _ => Poll::Pending,
+            },
+        }
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match Pin::new(&mut self.inner).poll_flush(cx) {
+            Poll::Ready(res) => {
+                self.timer = None;
+                Poll::Ready(res)
+            }
+            Poll::Pending => match self.pruefe_frist(cx) {
+                Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+                _ => Poll::Pending,
+            },
+        }
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match Pin::new(&mut self.inner).poll_shutdown(cx) {
+            Poll::Ready(res) => {
+                self.timer = None;
+                Poll::Ready(res)
+            }
+            Poll::Pending => match self.pruefe_frist(cx) {
+                Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+                _ => Poll::Pending,
+            },
+        }
+    }
+}
+
 /// Serves until Ctrl+C. The bound address goes to stderr (stdout stays unused), so a
 /// caller that asked for port 0 learns the real port.
 pub async fn serve(werkzeuge: Werkzeuge, e: Einstellungen) -> std::io::Result<()> {
@@ -367,15 +629,10 @@ pub async fn serve(werkzeuge: Werkzeuge, e: Einstellungen) -> std::io::Result<()
     const MAX_MCP_BODY: usize = 4 * 1024 * 1024;
     let verbindungen = Arc::new(tokio::sync::Semaphore::new(MAX_VERBINDUNGEN));
 
-    // A client that never sends its head would hold a file handle forever (Funnel = internet).
-    // The env variable only exists so the test does not wait 10 s.
-    let kopf_frist = std::env::var("LERN_MCP_KOPF_FRIST_MS")
-        .ok()
-        .and_then(|ms| ms.parse().ok())
-        .map_or(
-            std::time::Duration::from_secs(10),
-            std::time::Duration::from_millis,
-        );
+    // Deadlines for header, body and stalled writes (env overrides exist so tests stay fast).
+    let kopf_frist = frist_aus_env("LERN_MCP_KOPF_FRIST_MS", Duration::from_secs(10));
+    let body_frist = frist_aus_env("LERN_MCP_BODY_FRIST_MS", Duration::from_secs(30));
+    let schreib_frist = frist_aus_env("LERN_MCP_SCHREIB_FRIST_MS", Duration::from_secs(30));
 
     loop {
         let (stream, peer) = tokio::select! {
@@ -386,7 +643,7 @@ pub async fn serve(werkzeuge: Werkzeuge, e: Einstellungen) -> std::io::Result<()
                     eprintln!("lern-mcp: Verbindung nicht angenommen: {err}");
                     // Without a pause, out of file handles means a busy loop at full CPU.
                     tokio::select! {
-                        _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => continue,
+                        _ = tokio::time::sleep(Duration::from_millis(100)) => continue,
                         _ = tokio::signal::ctrl_c() => break,
                     }
                 }
@@ -419,7 +676,7 @@ pub async fn serve(werkzeuge: Werkzeuge, e: Einstellungen) -> std::io::Result<()
                     }
                     if req.uri().path() == HANDSCHRIFT {
                         let t = handschrift_token.as_deref();
-                        return Ok(handschrift_seite(req, peer.ip(), t, vault).await);
+                        return Ok(handschrift_seite(req, peer.ip(), t, vault, body_frist).await);
                     }
                     if req.uri().path() != PFAD {
                         return Ok::<_, Infallible>(einfach(
@@ -436,34 +693,54 @@ pub async fn serve(werkzeuge: Werkzeuge, e: Einstellungen) -> std::io::Result<()
                         );
                         return Ok(r);
                     }
-                    if req
-                        .headers()
-                        .get(http::header::CONTENT_LENGTH)
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .is_some_and(|n| n > MAX_MCP_BODY)
-                    {
-                        return Ok(einfach(
+                    if content_length_ueber(&req, MAX_MCP_BODY) {
+                        return Ok(mit_connection_close(jsonrpc_fehler(
                             StatusCode::PAYLOAD_TOO_LARGE,
+                            serde_json::Value::Null,
+                            -32600,
                             "Anfrage ist größer als 4 MB",
-                        ));
+                        )));
                     }
                     let (parts, body) = req.into_parts();
-                    let bytes = match Limited::new(body, MAX_MCP_BODY).collect().await {
-                        Ok(b) => b.to_bytes(),
-                        Err(_) => {
-                            return Ok(einfach(
+                    let bytes = match lies_body(body, MAX_MCP_BODY, body_frist).await {
+                        Ok(b) => b,
+                        Err(BodyFehler::ZuGross) => {
+                            return Ok(mit_connection_close(jsonrpc_fehler(
                                 StatusCode::PAYLOAD_TOO_LARGE,
+                                serde_json::Value::Null,
+                                -32600,
                                 "Anfrage ist größer als 4 MB",
-                            ));
+                            )));
+                        }
+                        Err(BodyFehler::Zeit) => {
+                            return Ok(mit_connection_close(jsonrpc_fehler(
+                                StatusCode::REQUEST_TIMEOUT,
+                                serde_json::Value::Null,
+                                -32600,
+                                "Zeitüberschreitung beim Lesen der Anfrage",
+                            )));
+                        }
+                        Err(BodyFehler::Abbruch) => {
+                            return Ok(mit_connection_close(jsonrpc_fehler(
+                                StatusCode::BAD_REQUEST,
+                                serde_json::Value::Null,
+                                -32600,
+                                "Anfrage unvollständig oder abgebrochen",
+                            )));
                         }
                     };
+                    if parts.method == Method::POST && ist_json_content_type(&parts.headers) {
+                        if let Some(fehler) = pruefe_jsonrpc(&bytes) {
+                            return Ok(fehler);
+                        }
+                    }
                     let req = Request::from_parts(parts, Full::new(bytes));
                     service.call(req).await
                 }
             });
-            // Errors of one connection (client went away) only end that connection.
-            // Only the head has a deadline; long answers and SSE streams are not affected.
+            // Errors of one connection (client went away or timed out) only end that connection.
+            // Header/body/write deadlines protect slots without cutting idle SSE streams.
+            let stream = SchreibFristStream::new(stream, schreib_frist);
             let _ = hyper::server::conn::http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(kopf_frist)
@@ -615,5 +892,91 @@ mod tests {
         assert!(gleich(b"abc", b"abc"));
         assert!(!gleich(b"abc", b"abd"));
         assert!(!gleich(b"abc", b"abcd"));
+    }
+
+    #[tokio::test]
+    async fn jsonrpc_validation_maps_parse_envelope_and_param_errors() {
+        async fn fehler_code(body: &[u8]) -> Option<(StatusCode, i64, serde_json::Value)> {
+            let antwort = pruefe_jsonrpc(body)?;
+            let status = antwort.status();
+            let bytes = antwort.into_body().collect().await.unwrap().to_bytes();
+            let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            Some((
+                status,
+                v["error"]["code"].as_i64().unwrap(),
+                v["id"].clone(),
+            ))
+        }
+
+        // Broken JSON -> -32700 Parse error
+        assert_eq!(
+            fehler_code(b"{kaputt").await,
+            Some((StatusCode::BAD_REQUEST, -32700, serde_json::Value::Null))
+        );
+        // Non-object, wrong version, missing method, invalid id -> -32600 Invalid Request
+        for (input, erwartete_id) in [
+            (&b"[]"[..], serde_json::Value::Null),
+            (b"{\"foo\":1}", serde_json::Value::Null),
+            (
+                b"{\"jsonrpc\":\"1.0\",\"id\":7,\"method\":\"ping\"}",
+                serde_json::json!(7),
+            ),
+            (b"{\"jsonrpc\":\"2.0\",\"id\":9}", serde_json::json!(9)),
+            (
+                b"{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}",
+                serde_json::Value::Null,
+            ),
+            (
+                b"{\"jsonrpc\":\"2.0\",\"id\":1.5,\"method\":\"ping\"}",
+                serde_json::Value::Null,
+            ),
+        ] {
+            assert_eq!(
+                fehler_code(input).await,
+                Some((StatusCode::BAD_REQUEST, -32600, erwartete_id)),
+                "input={}",
+                String::from_utf8_lossy(input)
+            );
+        }
+        // Primitive params -> -32602 Invalid params
+        assert_eq!(
+            fehler_code(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":42}")
+                .await,
+            Some((StatusCode::BAD_REQUEST, -32602, serde_json::json!(3)))
+        );
+        // Valid request and notification pass through
+        assert!(pruefe_jsonrpc(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}").is_none());
+        assert!(
+            pruefe_jsonrpc(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn write_timeout_stream_fails_when_peer_stalls() {
+        use tokio::io::AsyncWriteExt;
+
+        struct BlockWriter;
+        impl AsyncWrite for BlockWriter {
+            fn poll_write(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+                _buf: &[u8],
+            ) -> Poll<io::Result<usize>> {
+                Poll::Pending
+            }
+            fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Pending
+            }
+            fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Pending
+            }
+        }
+
+        let mut s = SchreibFristStream::new(BlockWriter, Duration::from_millis(50));
+        let start = std::time::Instant::now();
+        let err = s.write_all(b"hallo").await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 }
