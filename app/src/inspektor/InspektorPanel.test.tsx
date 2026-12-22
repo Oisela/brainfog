@@ -9,6 +9,13 @@ const TRACE: TraceSnapshot = {
   statistik: { kapazitaet: 500, eintraege: 2, gesamt: 52, verworfen: 50, fehler: 1 },
   eintraege: [
     {
+      seq: 50,
+      zeit: "2026-12-22T11:59:59.000Z",
+      kategorie: "ipc",
+      ereignis: "fenster_farbe",
+      status: "gesendet",
+    },
+    {
       seq: 51,
       zeit: "2026-12-22T12:00:00.123Z",
       kategorie: "db",
@@ -80,7 +87,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "inspektor_trace_lesen") {
       if (traceFehler) throw traceFehler;
       const kat = args?.kategorie as string | undefined;
-      const nurFehler = Boolean(args?.nur_fehler);
+      const nurFehler = Boolean(args?.nurFehler);
       const eintraege = aktuellesTrace.eintraege.filter(
         (e) => (!kat || e.kategorie === kat) && (!nurFehler || e.status === "fehler"),
       );
@@ -145,10 +152,28 @@ describe("InspektorPanel", () => {
       root.render(<InspektorPanel />);
       await spuelen();
     });
+    expect(ziel.textContent).toContain("fenster_farbe");
+    expect(ziel.textContent).toContain("Gesendet");
     expect(ziel.textContent).toContain("heute_laden");
     expect(ziel.textContent).toContain("tutor_frage");
     expect(ziel.textContent).toContain("timeout");
     expect(ziel.textContent).toContain("50 verworfen");
+
+    const nurFehlerKnopf = Array.from(ziel.querySelectorAll("button")).find((b) => b.textContent === "Nur Fehler");
+    await act(async () => {
+      nurFehlerKnopf!.click();
+      await spuelen();
+    });
+    expect(
+      aufrufe.some((a) => a.cmd === "inspektor_trace_lesen" && a.args?.nurFehler === true),
+    ).toBe(true);
+    expect(ziel.textContent).toContain("tutor_frage");
+    expect(ziel.textContent).not.toContain("heute_laden");
+    expect(ziel.textContent).not.toContain("fenster_farbe");
+    await act(async () => {
+      nurFehlerKnopf!.click();
+      await spuelen();
+    });
 
     const llmKnopf = Array.from(ziel.querySelectorAll("button")).find((b) => b.textContent === "LLM");
     await act(async () => {

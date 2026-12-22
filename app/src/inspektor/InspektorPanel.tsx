@@ -141,9 +141,17 @@ function TraceTab() {
                       <td className="inspektor-mono">{zeitKurz(e.zeit)}</td>
                       <td>{kategorieLabel(e.kategorie)}</td>
                       <td className="inspektor-mono">{e.ereignis}</td>
-                      <td>{e.dauer_ms} ms</td>
-                      <td className={e.status === "ok" ? "inspektor-status-ok" : "inspektor-status-fehler"}>
-                        {e.status === "ok" ? "OK" : "Fehler"}
+                      <td>{e.dauer_ms === undefined ? "—" : `${e.dauer_ms} ms`}</td>
+                      <td
+                        className={
+                          e.status === "ok"
+                            ? "inspektor-status-ok"
+                            : e.status === "fehler"
+                              ? "inspektor-status-fehler"
+                              : "inspektor-status-gesendet"
+                        }
+                      >
+                        {e.status === "ok" ? "OK" : e.status === "fehler" ? "Fehler" : "Gesendet"}
                       </td>
                       <td className="inspektor-mono">{e.fehlercode ?? "—"}</td>
                     </tr>

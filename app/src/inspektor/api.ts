@@ -1,14 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type TraceKategorie = "ipc" | "llm" | "db";
-export type TraceStatus = "ok" | "fehler";
+export type TraceStatus = "gesendet" | "ok" | "fehler";
 
 export interface TraceEintrag {
   seq: number;
   zeit: string;
   kategorie: TraceKategorie;
   ereignis: string;
-  dauer_ms: number;
+  dauer_ms?: number;
   status: TraceStatus;
   fehlercode?: string;
 }
@@ -85,7 +85,7 @@ export function traceLesen(params?: {
 }): Promise<TraceSnapshot> {
   return invoke<TraceSnapshot>("inspektor_trace_lesen", {
     kategorie: params?.kategorie,
-    nur_fehler: params?.nurFehler,
+    nurFehler: params?.nurFehler,
     limit: params?.limit,
   });
 }

@@ -384,60 +384,69 @@ pub async fn tutor_frage(
     frage: String,
     kanal: Channel<TutorStueck>,
 ) -> Result<PanelMeldung, String> {
-    let vault = aktueller_vault(&state)?;
-    let mut prompt = ki::lade_prompt(&vault, ki::STANDARD_NAME).map_err(|e| e.to_string())?;
-    let lektion = state
-        .lernen
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|l| l.sitzung().lektion().clone());
-    if let Some(l) = lektion {
-        let titel = l.frontmatter.get_str("titel").unwrap_or_default();
-        let lektionen: Vec<Id> = l.id().into_iter().collect();
-        let gehirn = gefuehrt::gehirn_kontext(&vault, titel, &lektionen);
-        if !gehirn.is_empty() {
-            prompt.text.push_str("\n\n");
-            prompt.text.push_str(&gehirn);
-        }
-    }
-    let mut kern = GeteilteSitzung::neu(&state.lernen).ok_or("Gerade läuft keine Lektion.")?;
-    // The panel gets the steps from the session itself; this adds title, subject and step n/m.
-    // An unreadable log must not cost the learner the tutor.
-    if let Ok(Some(l)) = wobinich::laufend(&vault, chrono::Local::now().fixed_offset()) {
-        if l.sitzung == kern.id().to_string() {
-            prompt.text.push_str("\n\n");
-            prompt.text.push_str(&l.als_text());
-        }
-    }
-    let key = blockierend(|| key_lesen_aus(KONTO, true))
-        .await?
-        .ok_or(OHNE_STANDARD_KEY)?;
-    let konfig = Konfig::default();
-    let (gewaehlt, aufwand) = (konfig.modell.clone(), konfig.aufwand.clone());
-    let client = Client::neu(&key, konfig)
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(verbindungen::standard_id(&app));
-    drop(key);
-    let mut senden = |t: &str| {
-        // A closed window only loses the live view; the turn itself finishes.
-        let _ = kanal.send(TutorStueck {
-            text: t.to_string(),
-            ..TutorStueck::default()
-        });
-    };
-    let antwort =
-        Box::pin(
-            tutor
-                .panel
-                .zug(&client, &vault, &mut kern, &prompt, &frage, &mut senden),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(PanelMeldung {
-        meldung: melde(&gewaehlt, &aufwand, antwort.modell.as_deref()),
-        antwort,
-    })
+    crate::inspektor::messe_async(
+        crate::inspektor::TraceKategorie::Llm,
+        "tutor_frage",
+        async {
+            let vault = aktueller_vault(&state)?;
+            let mut prompt =
+                ki::lade_prompt(&vault, ki::STANDARD_NAME).map_err(|e| e.to_string())?;
+            let lektion = state
+                .lernen
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|l| l.sitzung().lektion().clone());
+            if let Some(l) = lektion {
+                let titel = l.frontmatter.get_str("titel").unwrap_or_default();
+                let lektionen: Vec<Id> = l.id().into_iter().collect();
+                let gehirn = gefuehrt::gehirn_kontext(&vault, titel, &lektionen);
+                if !gehirn.is_empty() {
+                    prompt.text.push_str("\n\n");
+                    prompt.text.push_str(&gehirn);
+                }
+            }
+            let mut kern =
+                GeteilteSitzung::neu(&state.lernen).ok_or("Gerade läuft keine Lektion.")?;
+            // The panel gets the steps from the session itself; this adds title, subject and step n/m.
+            // An unreadable log must not cost the learner the tutor.
+            if let Ok(Some(l)) = wobinich::laufend(&vault, chrono::Local::now().fixed_offset()) {
+                if l.sitzung == kern.id().to_string() {
+                    prompt.text.push_str("\n\n");
+                    prompt.text.push_str(&l.als_text());
+                }
+            }
+            let key = blockierend(|| key_lesen_aus(KONTO, true))
+                .await?
+                .ok_or(OHNE_STANDARD_KEY)?;
+            let konfig = Konfig::default();
+            let (gewaehlt, aufwand) = (konfig.modell.clone(), konfig.aufwand.clone());
+            let client = Client::neu(&key, konfig)
+                .map_err(|e| e.to_string())?
+                .mit_verbindung(verbindungen::standard_id(&app));
+            drop(key);
+            let mut senden = |t: &str| {
+                // A closed window only loses the live view; the turn itself finishes.
+                let _ = kanal.send(TutorStueck {
+                    text: t.to_string(),
+                    ..TutorStueck::default()
+                });
+            };
+            let antwort =
+                Box::pin(
+                    tutor
+                        .panel
+                        .zug(&client, &vault, &mut kern, &prompt, &frage, &mut senden),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(PanelMeldung {
+                meldung: melde(&gewaehlt, &aufwand, antwort.modell.as_deref()),
+                antwort,
+            })
+        },
+    )
+    .await
 }
 
 /// A turn of the panel with the model that answered it (MA1).
@@ -744,45 +753,53 @@ pub async fn gefuehrt_zug(
     art: Zugart,
     kanal: Channel<TutorStueck>,
 ) -> Result<GefuehrtZug, String> {
-    let vault = aktueller_vault(&state)?;
-    lern_core::absturz::setze_breadcrumb(&vault, "tutor_runde");
-    // Slot first: read before it, a second click would pay for a turn on an old state.
-    let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let mut sitzung = TutorSitzung::lade(&vault, sitzungs_id(&id)?).map_err(|e| e.to_string())?;
-    // A session synced from another version may name a model without a price here.
-    if !wahl_gueltig(sitzung.modell(), sitzung.aufwand()) {
-        return Err("Das Modell dieser Sitzung steht hier nicht zur Wahl.".into());
-    }
-    let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
-    let modell = gefuehrt_modell_fuer(&v, sitzung.modell());
-    let verbindung = bezeichnung(&v, &modell);
-    let mut senden = |t: &str| {
-        // A closed window only loses the live view; the turn itself finishes.
-        let _ = kanal.send(TutorStueck {
-            text: t.to_string(),
-            ..TutorStueck::default()
-        });
-    };
-    let motor = verbindungen::motor_fuer(
-        &app,
-        &tutor,
-        &v,
-        modell.clone(),
-        sitzung.aufwand(),
-        LEHR_MAX_TOKENS,
-        true,
+    crate::inspektor::messe_async(
+        crate::inspektor::TraceKategorie::Llm,
+        "gefuehrt_zug",
+        async {
+            let vault = aktueller_vault(&state)?;
+            lern_core::absturz::setze_breadcrumb(&vault, "tutor_runde");
+            // Slot first: read before it, a second click would pay for a turn on an old state.
+            let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
+            let mut sitzung =
+                TutorSitzung::lade(&vault, sitzungs_id(&id)?).map_err(|e| e.to_string())?;
+            // A session synced from another version may name a model without a price here.
+            if !wahl_gueltig(sitzung.modell(), sitzung.aufwand()) {
+                return Err("Das Modell dieser Sitzung steht hier nicht zur Wahl.".into());
+            }
+            let v = verbindungen::fuer(&app, Tutor::Gefuehrt)?;
+            let modell = gefuehrt_modell_fuer(&v, sitzung.modell());
+            let verbindung = bezeichnung(&v, &modell);
+            let mut senden = |t: &str| {
+                // A closed window only loses the live view; the turn itself finishes.
+                let _ = kanal.send(TutorStueck {
+                    text: t.to_string(),
+                    ..TutorStueck::default()
+                });
+            };
+            let motor = verbindungen::motor_fuer(
+                &app,
+                &tutor,
+                &v,
+                modell.clone(),
+                sitzung.aufwand(),
+                LEHR_MAX_TOKENS,
+                true,
+            )
+            .await?;
+            let antwort = Box::pin(gefuehrter_zug(&motor, &mut sitzung, art, &mut senden))
+                .await
+                .map_err(|e| e.to_string())?;
+            let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
+            Ok(GefuehrtZug {
+                meldung: melde(&modell, sitzung.aufwand(), antwort.modell.as_deref()),
+                antwort,
+                ansicht,
+                verbindung,
+            })
+        },
     )
-    .await?;
-    let antwort = Box::pin(gefuehrter_zug(&motor, &mut sitzung, art, &mut senden))
-        .await
-        .map_err(|e| e.to_string())?;
-    let ansicht = sitzung.ansicht().map_err(|e| e.to_string())?;
-    Ok(GefuehrtZug {
-        meldung: melde(&modell, sitzung.aufwand(), antwort.modell.as_deref()),
-        antwort,
-        ansicht,
-        verbindung,
-    })
+    .await
 }
 
 /// What the tutor is told about the learner in this session, so the learner can see it too.

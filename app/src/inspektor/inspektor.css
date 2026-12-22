@@ -84,6 +84,10 @@
   font-weight: 600;
 }
 
+.inspektor-status-gesendet {
+  color: var(--muted);
+}
+
 .inspektor-block {
   margin-top: var(--s4);
   min-width: 0;

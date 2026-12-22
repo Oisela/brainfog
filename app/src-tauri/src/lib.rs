@@ -261,26 +261,9 @@ fn summarize(vault: &Vault) -> lern_core::Result<VaultSummary> {
 /// belongs to the old vault (its events go there, applets would resolve
 /// against the new one), so it is aborted once the new vault has opened.
 pub fn open_vault(state: &AppState, path: &Path) -> lern_core::Result<VaultSummary> {
-    let start = std::time::Instant::now();
-    let geladen = lade_vault(path);
-    let dauer_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    match &geladen {
-        Ok(_) => inspektor::aufzeichnen(
-            inspektor::TraceKategorie::Db,
-            "open_vault",
-            dauer_ms,
-            inspektor::TraceStatus::Ok,
-            None,
-        ),
-        Err(e) => inspektor::aufzeichnen(
-            inspektor::TraceKategorie::Db,
-            "open_vault",
-            dauer_ms,
-            inspektor::TraceStatus::Fehler,
-            Some(&e.to_string()),
-        ),
-    }
-    let (vault, summary) = geladen?;
+    let (vault, summary) = inspektor::messe(inspektor::TraceKategorie::Db, "open_vault", || {
+        lade_vault(path)
+    })?;
     *state.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some(vault);
     let alt = state
         .lernen
@@ -957,7 +940,9 @@ async fn vault_open(
 
 #[tauri::command]
 async fn vault_info(state: State<'_, AppState>) -> Result<Option<VaultSummary>, String> {
-    current_info(&state).map_err(|e| e.to_string())
+    inspektor::messe(inspektor::TraceKategorie::Db, "vault_info", || {
+        current_info(&state).map_err(|e| e.to_string())
+    })
 }
 
 #[tauri::command]
@@ -1161,7 +1146,9 @@ async fn heute_weiter(state: State<'_, AppState>, t: f64) -> Result<Stand, Strin
 
 #[tauri::command]
 async fn heute_laden(state: State<'_, AppState>) -> Result<Heute, String> {
-    heute_daten(&state)
+    inspektor::messe(inspektor::TraceKategorie::Db, "heute_laden", || {
+        heute_daten(&state)
+    })
 }
 
 #[tauri::command]
@@ -1246,7 +1233,9 @@ async fn tag_ziel(
 // `lern_core::lernen`, which CLI and MCP use the same way.
 #[tauri::command]
 async fn lektionen(state: State<'_, AppState>) -> Result<Vec<LektionKurz>, String> {
-    lektionen_liste(&state)
+    inspektor::messe(inspektor::TraceKategorie::Db, "lektionen", || {
+        lektionen_liste(&state)
+    })
 }
 
 #[tauri::command]
@@ -1318,7 +1307,9 @@ async fn anhang_bild(
 // async for the same reason as above: the overview walks every object in the vault.
 #[tauri::command]
 async fn faecher_uebersicht(state: State<'_, AppState>) -> Result<Uebersicht, String> {
-    faecher_uebersicht_jetzt(&state, Local::now().fixed_offset())
+    inspektor::messe(inspektor::TraceKategorie::Db, "faecher_uebersicht", || {
+        faecher_uebersicht_jetzt(&state, Local::now().fixed_offset())
+    })
 }
 
 #[tauri::command]
@@ -2052,30 +2043,12 @@ fn nur_hauptfenster<R: tauri::Runtime>(
     move |invoke| {
         let cmd = invoke.message.command().to_string();
         if !darf_befehl(invoke.message.webview_ref().label(), &cmd) {
-            inspektor::aufzeichnen(
-                inspektor::kategorie_fuer_befehl(&cmd),
-                &cmd,
-                0,
-                inspektor::TraceStatus::Fehler,
-                Some("zugriff_verweigert"),
-            );
+            inspektor::aufzeichnen_dispatch(&cmd, false, false);
             invoke.resolver.reject("Befehle nur aus dem Hauptfenster.");
             return true;
         }
-        let start = std::time::Instant::now();
         let behandelt = befehle(invoke);
-        let dauer_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        inspektor::aufzeichnen(
-            inspektor::kategorie_fuer_befehl(&cmd),
-            &cmd,
-            dauer_ms,
-            if behandelt {
-                inspektor::TraceStatus::Ok
-            } else {
-                inspektor::TraceStatus::Fehler
-            },
-            (!behandelt).then_some("unbekannter_befehl"),
-        );
+        inspektor::aufzeichnen_dispatch(&cmd, true, behandelt);
         behandelt
     }
 }

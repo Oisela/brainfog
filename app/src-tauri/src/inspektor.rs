@@ -57,6 +57,7 @@ impl TraceKategorie {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TraceStatus {
+    Gesendet,
     Ok,
     Fehler,
 }
@@ -67,7 +68,8 @@ pub struct TraceEintrag {
     pub zeit: String,
     pub kategorie: TraceKategorie,
     pub ereignis: String,
-    pub dauer_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dauer_ms: Option<u64>,
     pub status: TraceStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fehlercode: Option<String>,
@@ -184,7 +186,7 @@ impl TracePuffer {
         &mut self,
         kategorie: TraceKategorie,
         ereignis: &str,
-        dauer_ms: u64,
+        dauer_ms: Option<u64>,
         status: TraceStatus,
         fehlercode: Option<&str>,
     ) {
@@ -209,6 +211,52 @@ impl TracePuffer {
             self.verworfen = self.verworfen.saturating_add(1);
         }
         self.eintraege.push_back(eintrag);
+    }
+
+    pub fn aufnehmen_dispatch(&mut self, cmd: &str, erlaubt: bool, behandelt: bool) {
+        let kat = kategorie_fuer_befehl(cmd);
+        if !erlaubt {
+            self.aufnehmen(
+                kat,
+                cmd,
+                None,
+                TraceStatus::Fehler,
+                Some("zugriff_verweigert"),
+            );
+        } else if behandelt {
+            self.aufnehmen(kat, cmd, None, TraceStatus::Gesendet, None);
+        } else {
+            self.aufnehmen(
+                kat,
+                cmd,
+                None,
+                TraceStatus::Fehler,
+                Some("unbekannter_befehl"),
+            );
+        }
+    }
+
+    pub fn aufnehmen_ergebnis<T, E: std::fmt::Display>(
+        &mut self,
+        kategorie: TraceKategorie,
+        ereignis: &str,
+        start: std::time::Instant,
+        res: &Result<T, E>,
+    ) {
+        let dauer_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        match res {
+            Ok(_) => self.aufnehmen(kategorie, ereignis, Some(dauer_ms), TraceStatus::Ok, None),
+            Err(e) => {
+                let text = e.to_string();
+                self.aufnehmen(
+                    kategorie,
+                    ereignis,
+                    Some(dauer_ms),
+                    TraceStatus::Fehler,
+                    Some(&text),
+                );
+            }
+        }
     }
 
     pub fn leeren(&mut self) {
@@ -282,6 +330,7 @@ fn kuerze(text: &str, max_zeichen: usize) -> String {
 /// Classifies real Tauri command names into `llm`, `db`, or `ipc`.
 pub fn kategorie_fuer_befehl(cmd: &str) -> TraceKategorie {
     if cmd == "tutor_frage"
+        || cmd == "gefuehrt_zug"
         || cmd.starts_with("tutor_frei_frage")
         || cmd.starts_with("tutor_lektion_")
         || cmd.starts_with("tutor_uebung_")
@@ -349,16 +398,37 @@ pub fn redaktiere_text(text: &str, vault_root: Option<&Path>) -> String {
     redaktiere_mit_vault(text, vault_root)
 }
 
-/// Records one real event into the bounded in-memory ring buffer.
-pub fn aufzeichnen(
+/// Records only what the IPC dispatcher knows: accepted (`gesendet`) or rejected (`fehler`),
+/// without fabricating `ok` or a dispatch duration.
+pub fn aufzeichnen_dispatch(cmd: &str, erlaubt: bool, behandelt: bool) {
+    let mut guard = globaler_puffer().lock().unwrap_or_else(|e| e.into_inner());
+    guard.aufnehmen_dispatch(cmd, erlaubt, behandelt);
+}
+
+/// Measures a synchronous call and records its real duration, status, and mapped error code.
+pub fn messe<T, E: std::fmt::Display>(
     kategorie: TraceKategorie,
     ereignis: &str,
-    dauer_ms: u64,
-    status: TraceStatus,
-    fehlercode: Option<&str>,
-) {
+    f: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    let start = std::time::Instant::now();
+    let res = f();
     let mut guard = globaler_puffer().lock().unwrap_or_else(|e| e.into_inner());
-    guard.aufnehmen(kategorie, ereignis, dauer_ms, status, fehlercode);
+    guard.aufnehmen_ergebnis(kategorie, ereignis, start, &res);
+    res
+}
+
+/// Measures an async call and records its real duration, status, and mapped error code.
+pub async fn messe_async<T, E: std::fmt::Display>(
+    kategorie: TraceKategorie,
+    ereignis: &str,
+    fut: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    let start = std::time::Instant::now();
+    let res = fut.await;
+    let mut guard = globaler_puffer().lock().unwrap_or_else(|e| e.into_inner());
+    guard.aufnehmen_ergebnis(kategorie, ereignis, start, &res);
+    res
 }
 
 fn datei_meta_ohne_symlink(pfad: &Path) -> Option<fs::Metadata> {
@@ -567,16 +637,14 @@ pub fn db_speicher_lesen(state: &AppState) -> Result<DbSpeicherBericht, String> 
     })
 }
 
-/// Builds an anonymized diagnostic JSON package (safe for 1-click export and auto-test).
-pub fn feedback_paket_aus_puffer(
-    puffer: &TracePuffer,
+/// Builds an anonymized diagnostic JSON package from an already-cloned snapshot
+/// so the global trace mutex is never held while scanning the vault.
+pub fn feedback_paket_aus_snapshot(
+    snap: TraceSnapshot,
     state: &AppState,
     app_version: &str,
-    limit: Option<usize>,
 ) -> FeedbackPaket {
     let vault_root = aktueller_vault(state).ok().map(|v| v.root().to_path_buf());
-    let max = limit.unwrap_or(PAKET_TRACE_STANDARD).min(PAKET_TRACE_MAX);
-    let snap = puffer.snapshot(None, false, Some(max));
     let trace_auszug = snap
         .eintraege
         .into_iter()
@@ -643,8 +711,13 @@ pub async fn inspektor_feedback_paket(
     limit: Option<usize>,
 ) -> Result<FeedbackPaket, String> {
     let version = app.package_info().version.to_string();
-    let guard = globaler_puffer().lock().unwrap_or_else(|e| e.into_inner());
-    Ok(feedback_paket_aus_puffer(&guard, &state, &version, limit))
+    let max = limit.unwrap_or(PAKET_TRACE_STANDARD).min(PAKET_TRACE_MAX);
+    // Copy only the bounded snapshot under the lock so IPC tracing never blocks on disk I/O.
+    let snap = {
+        let guard = globaler_puffer().lock().unwrap_or_else(|e| e.into_inner());
+        guard.snapshot(None, false, Some(max))
+    };
+    Ok(feedback_paket_aus_snapshot(snap, &state, &version))
 }
 
 #[cfg(test)]
@@ -675,7 +748,7 @@ mod tests {
             p.aufnehmen(
                 TraceKategorie::Ipc,
                 &format!("cmd_{i}"),
-                i as u64,
+                Some(i as u64),
                 status,
                 (status == TraceStatus::Fehler).then_some("timeout"),
             );
@@ -703,19 +776,25 @@ mod tests {
     #[test]
     fn ringpuffer_filtert_nach_kategorie_fehler_und_limit() {
         let mut p = TracePuffer::neu(16);
-        p.aufnehmen(TraceKategorie::Ipc, "a", 1, TraceStatus::Ok, None);
+        p.aufnehmen(TraceKategorie::Ipc, "a", Some(1), TraceStatus::Ok, None);
         p.aufnehmen(
             TraceKategorie::Llm,
             "tutor_frage",
-            42,
+            Some(42),
             TraceStatus::Fehler,
             Some("timeout"),
         );
-        p.aufnehmen(TraceKategorie::Db, "vault_open", 5, TraceStatus::Ok, None);
+        p.aufnehmen(
+            TraceKategorie::Db,
+            "vault_open",
+            Some(5),
+            TraceStatus::Ok,
+            None,
+        );
         p.aufnehmen(
             TraceKategorie::Db,
             "heute_laden",
-            8,
+            Some(8),
             TraceStatus::Fehler,
             Some("io_fehler"),
         );
@@ -745,18 +824,24 @@ mod tests {
         p.aufnehmen(
             TraceKategorie::Ipc,
             "inspektor_trace_lesen",
-            1,
-            TraceStatus::Ok,
+            None,
+            TraceStatus::Gesendet,
             None,
         );
         p.aufnehmen(
             TraceKategorie::Ipc,
             "inspektor_db_speicher",
-            1,
+            None,
+            TraceStatus::Gesendet,
+            None,
+        );
+        p.aufnehmen(
+            TraceKategorie::Db,
+            "heute_laden",
+            Some(3),
             TraceStatus::Ok,
             None,
         );
-        p.aufnehmen(TraceKategorie::Db, "heute_laden", 3, TraceStatus::Ok, None);
         assert_eq!(p.statistik().eintraege, 1);
         assert_eq!(
             p.snapshot(None, false, None).eintraege[0].ereignis,
@@ -765,8 +850,51 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_und_ergebnis_sind_ehrlich_ohne_fake_ok() {
+        let mut p = TracePuffer::neu(10);
+        p.aufnehmen_dispatch("tutor_frage", true, true);
+        p.aufnehmen_dispatch("vault_oeffnen", false, false);
+        p.aufnehmen_dispatch("gibt_es_nicht", true, false);
+        let start = std::time::Instant::now();
+        let err: Result<(), &str> = Err("Timeout beim Aufruf");
+        p.aufnehmen_ergebnis(TraceKategorie::Llm, "tutor_frage", start, &err);
+        let ok: Result<(), &str> = Ok(());
+        p.aufnehmen_ergebnis(TraceKategorie::Db, "heute_laden", start, &ok);
+
+        let eintraege = p.snapshot(None, false, None).eintraege;
+        assert_eq!(eintraege.len(), 5);
+        assert_eq!(eintraege[0].status, TraceStatus::Gesendet);
+        assert_eq!(eintraege[0].dauer_ms, None);
+        assert_eq!(eintraege[1].status, TraceStatus::Fehler);
+        assert_eq!(eintraege[1].dauer_ms, None);
+        assert_eq!(
+            eintraege[1].fehlercode.as_deref(),
+            Some("zugriff_verweigert")
+        );
+        assert_eq!(eintraege[2].status, TraceStatus::Fehler);
+        assert_eq!(
+            eintraege[2].fehlercode.as_deref(),
+            Some("unbekannter_befehl")
+        );
+        assert_eq!(eintraege[3].status, TraceStatus::Fehler);
+        assert!(eintraege[3].dauer_ms.is_some());
+        assert_eq!(eintraege[3].fehlercode.as_deref(), Some("timeout"));
+        assert_eq!(eintraege[4].status, TraceStatus::Ok);
+        assert!(eintraege[4].dauer_ms.is_some());
+
+        let nur_fehler = p.snapshot(None, true, None);
+        assert_eq!(nur_fehler.statistik.fehler, 3);
+        assert_eq!(nur_fehler.eintraege.len(), 3);
+        assert!(nur_fehler
+            .eintraege
+            .iter()
+            .all(|e| e.status == TraceStatus::Fehler));
+    }
+
+    #[test]
     fn klassifiziert_befehle_ehrlich() {
         assert_eq!(kategorie_fuer_befehl("tutor_frage"), TraceKategorie::Llm);
+        assert_eq!(kategorie_fuer_befehl("gefuehrt_zug"), TraceKategorie::Llm);
         assert_eq!(
             kategorie_fuer_befehl("ab_varianten_erzeugen"),
             TraceKategorie::Llm
@@ -905,12 +1033,13 @@ mod tests {
         p.aufnehmen(
             TraceKategorie::Llm,
             "tutor_frage sk-ant-api03-SECRET12345678901234567890",
-            123,
+            Some(123),
             TraceStatus::Fehler,
             Some("api_key=AIzaSySECRETKEY999999999999999999"),
         );
 
-        let paket = feedback_paket_aus_puffer(&p, &state, "0.9.0", Some(50));
+        let snap = p.snapshot(None, false, Some(50));
+        let paket = feedback_paket_aus_snapshot(snap, &state, "0.9.0");
         let json = serde_json::to_string(&paket).unwrap();
         assert_eq!(paket.format_version, 1);
         assert_eq!(paket.app_version, "0.9.0");
