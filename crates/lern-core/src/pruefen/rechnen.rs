@@ -95,9 +95,20 @@ pub fn schritte(schritte: &[String], symbole: &[String]) -> Result<Vec<Bewertung
         .iter()
         .map(|s| (s.clone(), "1".to_string()))
         .collect();
+    let kontext = (!symbole.is_empty()).then(|| {
+        use crate::cortex::{Einheitensystem, MatheKontext, SymbolBedeutung};
+        MatheKontext {
+            einheitensystem: Einheitensystem::Dimensionslos,
+            symbole: symbole
+                .iter()
+                .map(|s| (s.clone(), SymbolBedeutung::default()))
+                .collect(),
+            ..MatheKontext::default()
+        }
+    });
     let via_pruefkern = |a: &str, b: &str| -> Bewertung {
         use crate::schrittpruefung::{pruefe_ausdruecke, Fehlerklasse, PruefUrteil};
-        match pruefe_ausdruecke(a, b, None) {
+        match pruefe_ausdruecke(a, b, kontext.as_ref()) {
             PruefUrteil::Korrekt => Bewertung::richtig(),
             PruefUrteil::Fehler(f) => match f.fehlerklasse {
                 Fehlerklasse::Einheit => Bewertung::einheit(f.hinweis),
@@ -484,5 +495,19 @@ mod tests {
             r[0].meldung.as_deref().is_some_and(|m| m.contains("m ≠ s")),
             "{r:?}"
         );
+
+        // Regression tests: declared symbols stay algebraic variables, never SI units.
+        let r = schritte(&k(&["F = m * g", "m * g = F"]), &sym(&["F", "m", "g"])).unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::Richtig, "{r:?}");
+
+        let r = schritte(&k(&["m + t = s", "t = s - m"]), &sym(&["m", "t", "s"])).unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::Richtig, "{r:?}");
+
+        let r = schritte(
+            &k(&["g * t = v", "1000000 * g^2 = v"]),
+            &sym(&["v", "g", "t"]),
+        )
+        .unwrap();
+        assert_eq!(r[0].ergebnis, Ergebnis::Falsch, "{r:?}");
     }
 }

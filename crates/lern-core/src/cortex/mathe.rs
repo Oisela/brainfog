@@ -179,19 +179,19 @@ pub fn parse_einheit_si(einheit: &str) -> Option<(Dimension, f64)> {
     Some((gesamt, faktor))
 }
 
-/// Checks whether two unit strings are dimensionally compatible under `sys` and returns the
+/// Checks whether two unit strings have the same SI base dimension and returns the
 /// multiplicative conversion factor from `von` to `nach` (e.g. `"km"` → `"m"` yields `1000.0`,
 /// `"km/h"` → `"m/s"` yields `1.0 / 3.6`). Names both dimensions clearly on mismatch.
 pub fn einheit_umrechnungsfaktor(
     von: &str,
     nach: &str,
-    sys: Einheitensystem,
+    _sys: Einheitensystem,
 ) -> Result<f64, String> {
     let (d_von, f_von) =
         parse_einheit_si(von).ok_or_else(|| format!("Unbekannte Einheit „{von}“."))?;
     let (d_nach, f_nach) =
         parse_einheit_si(nach).ok_or_else(|| format!("Unbekannte Einheit „{nach}“."))?;
-    if !d_von.aequivalent_in(d_nach, sys) {
+    if d_von != d_nach {
         return Err(format!(
             "Dimensionsfehler: „{von}“ ({d_von}) passt nicht zu „{nach}“ ({d_nach})."
         ));
@@ -665,6 +665,16 @@ mod tests {
         let err = einheit_umrechnungsfaktor("m/s", "m/s^2", Einheitensystem::Si).unwrap_err();
         assert!(err.contains("Dimensionsfehler"), "{err}");
         assert!(err.contains("m·s^-1") && err.contains("m·s^-2"), "{err}");
+
+        for sys in [
+            Einheitensystem::Si,
+            Einheitensystem::Cgs,
+            Einheitensystem::NatuerlichHbarC,
+            Einheitensystem::Dimensionslos,
+        ] {
+            let err = einheit_umrechnungsfaktor("m", "s", sys).unwrap_err();
+            assert!(err.contains("Dimensionsfehler"), "{sys:?}: {err}");
+        }
 
         assert!(einheit_umrechnungsfaktor("unbekannt", "m", Einheitensystem::Si).is_err());
     }

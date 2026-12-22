@@ -203,8 +203,18 @@ fn pruefe_schritt_dimension(
     match schritt {
         Schritt::Ausdruck(e) => dimension_ausdruck(e, kontext, sys).map(|_| ()),
         Schritt::Gleichung(l, r) => {
-            if kontext.is_none() && matches!(l, Expr::Var(name) if name.chars().count() == 1) {
-                return dimension_ausdruck(r, kontext, sys).map(|_| ());
+            if kontext.is_none() {
+                let links_einzel = matches!(l, Expr::Var(name) if name.chars().count() == 1);
+                let rechts_einzel = matches!(r, Expr::Var(name) if name.chars().count() == 1);
+                if links_einzel && rechts_einzel {
+                    return Ok(());
+                }
+                if links_einzel {
+                    return dimension_ausdruck(r, kontext, sys).map(|_| ());
+                }
+                if rechts_einzel {
+                    return dimension_ausdruck(l, kontext, sys).map(|_| ());
+                }
             }
             let dl = dimension_ausdruck(l, kontext, sys)?;
             let dr = dimension_ausdruck(r, kontext, sys)?;
@@ -1531,32 +1541,95 @@ fn einheit_wert(name: &str, env: &BTreeMap<String, f64>) -> Option<f64> {
     v.is_finite().then_some(v)
 }
 
+/// Returns true iff `expr` is a concrete quantity-with-unit expression (e.g. `1000 m`, `3.6 km/h`,
+/// `1 N * m`, `1.5 h`) rather than a symbolic physics formula (e.g. `g * t`, `m * g * h`).
+fn ist_einheiten_groesse(expr: &Expr) -> bool {
+    fn pruefe(
+        e: &Expr,
+        hat_zahl: &mut bool,
+        hat_einheit: &mut bool,
+        klein_einzel: &mut BTreeSet<String>,
+    ) -> bool {
+        match e {
+            Expr::Zahl(_) => {
+                *hat_zahl = true;
+                true
+            }
+            Expr::Var(n) => {
+                if einzel_einheit_faktor(n).is_none() {
+                    return false;
+                }
+                *hat_einheit = true;
+                let mut ch = n.chars();
+                if matches!((ch.next(), ch.next()), (Some(c), None) if c.is_ascii_lowercase()) {
+                    klein_einzel.insert(n.clone());
+                }
+                true
+            }
+            Expr::Neg(a) | Expr::Aufruf(_, a) => pruefe(a, hat_zahl, hat_einheit, klein_einzel),
+            Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Div(a, b) => {
+                pruefe(a, hat_zahl, hat_einheit, klein_einzel)
+                    && pruefe(b, hat_zahl, hat_einheit, klein_einzel)
+            }
+            Expr::Pow(a, b) => {
+                pruefe(a, hat_zahl, hat_einheit, klein_einzel) && eval_konstant(b).is_some()
+            }
+        }
+    }
+    let mut hat_zahl = false;
+    let mut hat_einheit = false;
+    let mut klein_einzel = BTreeSet::new();
+    pruefe(expr, &mut hat_zahl, &mut hat_einheit, &mut klein_einzel)
+        && hat_zahl
+        && hat_einheit
+        && klein_einzel.len() < 3
+}
+
 fn eval(expr: &Expr, env: &BTreeMap<String, f64>, kontext: Option<&MatheKontext>) -> Option<f64> {
+    eval_mit_einheiten(expr, env, kontext, false)
+}
+
+fn eval_mit_einheiten(
+    expr: &Expr,
+    env: &BTreeMap<String, f64>,
+    kontext: Option<&MatheKontext>,
+    mit_einheiten: bool,
+) -> Option<f64> {
     let v = match expr {
         Expr::Zahl(x) => *x,
         Expr::Var(n) => konstanten_wert(n, kontext)
             .or_else(|| {
-                if kontext.is_none() {
+                if mit_einheiten {
                     einheit_wert(n, env)
                 } else {
                     None
                 }
             })
             .or_else(|| env.get(n).copied())?,
-        Expr::Neg(a) => -eval(a, env, kontext)?,
-        Expr::Add(a, b) => eval(a, env, kontext)? + eval(b, env, kontext)?,
-        Expr::Sub(a, b) => eval(a, env, kontext)? - eval(b, env, kontext)?,
-        Expr::Mul(a, b) => eval(a, env, kontext)? * eval(b, env, kontext)?,
+        Expr::Neg(a) => -eval_mit_einheiten(a, env, kontext, mit_einheiten)?,
+        Expr::Add(a, b) => {
+            eval_mit_einheiten(a, env, kontext, mit_einheiten)?
+                + eval_mit_einheiten(b, env, kontext, mit_einheiten)?
+        }
+        Expr::Sub(a, b) => {
+            eval_mit_einheiten(a, env, kontext, mit_einheiten)?
+                - eval_mit_einheiten(b, env, kontext, mit_einheiten)?
+        }
+        Expr::Mul(a, b) => {
+            eval_mit_einheiten(a, env, kontext, mit_einheiten)?
+                * eval_mit_einheiten(b, env, kontext, mit_einheiten)?
+        }
         Expr::Div(a, b) => {
-            let d = eval(b, env, kontext)?;
+            let d = eval_mit_einheiten(b, env, kontext, mit_einheiten)?;
             if d.abs() < 1e-12 {
                 return None;
             }
-            eval(a, env, kontext)? / d
+            eval_mit_einheiten(a, env, kontext, mit_einheiten)? / d
         }
-        Expr::Pow(a, b) => eval(a, env, kontext)?.powf(eval(b, env, kontext)?),
+        Expr::Pow(a, b) => eval_mit_einheiten(a, env, kontext, mit_einheiten)?
+            .powf(eval_mit_einheiten(b, env, kontext, mit_einheiten)?),
         Expr::Aufruf(f, a) => {
-            let x = eval(a, env, kontext)?;
+            let x = eval_mit_einheiten(a, env, kontext, mit_einheiten)?;
             match f.as_str() {
                 "sin" => x.sin(),
                 "cos" => x.cos(),
@@ -1639,16 +1712,26 @@ fn vergleiche_ausdruecke(a: &Expr, b: &Expr, kontext: Option<&MatheKontext>) -> 
     sammle_variablen(a, kontext, &mut vars);
     sammle_variablen(b, kontext, &mut vars);
 
+    let mit_einheiten = kontext.is_none() && ist_einheiten_groesse(a) && ist_einheiten_groesse(b);
+
     let paare: Vec<(f64, f64)> = if vars.is_empty() {
         let empty = BTreeMap::new();
-        match (eval(a, &empty, kontext), eval(b, &empty, kontext)) {
+        match (
+            eval_mit_einheiten(a, &empty, kontext, mit_einheiten),
+            eval_mit_einheiten(b, &empty, kontext, mit_einheiten),
+        ) {
             (Some(va), Some(vb)) => vec![(va, vb)],
             _ => return NumerikUrteil::Unentscheidbar,
         }
     } else {
         testpunkte(&vars)
             .into_iter()
-            .filter_map(|env| Some((eval(a, &env, kontext)?, eval(b, &env, kontext)?)))
+            .filter_map(|env| {
+                Some((
+                    eval_mit_einheiten(a, &env, kontext, mit_einheiten)?,
+                    eval_mit_einheiten(b, &env, kontext, mit_einheiten)?,
+                ))
+            })
             .collect()
     };
 
@@ -2458,5 +2541,44 @@ mod tests {
                 "{call}"
             );
         }
+    }
+
+    #[test]
+    fn symbolic_formulas_without_context_do_not_misread_variables_as_si_units() {
+        // Pure symbolic formulas must not treat `t` (tonne) == 10^6 `g` (gram) or `h` == 3600 `s`.
+        assert!(matches!(
+            pruefe_kette(&["v = g * t", "v = 1000000 * g^2"], None),
+            PruefUrteil::Fehler(SchrittBefund {
+                schritt_index: 1,
+                fehlerklasse: Fehlerklasse::Aequivalenz,
+                ..
+            })
+        ));
+        assert!(matches!(
+            pruefe_kette(&["E = m * g * h", "E = 3600 * m * g * s"], None),
+            PruefUrteil::Fehler(SchrittBefund {
+                schritt_index: 1,
+                fehlerklasse: Fehlerklasse::Aequivalenz,
+                ..
+            })
+        ));
+        assert!(matches!(
+            pruefe_kette(&["E = 0.5 * m * g * h", "E = 1800 * m * g * s"], None),
+            PruefUrteil::Fehler(SchrittBefund {
+                schritt_index: 1,
+                fehlerklasse: Fehlerklasse::Aequivalenz,
+                ..
+            })
+        ));
+
+        // Symmetric single-letter LHS/RHS equations must stay Korrekt without context.
+        assert_eq!(
+            pruefe_kette(&["F = m * g", "m * g = F"], None),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(&["W = F * s", "F * s = W"], None),
+            PruefUrteil::Korrekt
+        );
     }
 }
