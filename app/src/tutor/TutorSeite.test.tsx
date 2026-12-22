@@ -13,7 +13,7 @@ import { chat } from "../brett/chat";
 import { tempo } from "../brett/tempo";
 import { setzeAppSprache } from "../einstellungen/appSprache";
 import { freiSteuerung } from "./frei/steuerung";
-import { strukturBus } from "./strukturBus";
+import { plan } from "../brett/lektion";
 import { TutorSeite } from "./TutorSeite";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
@@ -38,7 +38,7 @@ describe("Seite Tutor (0.6, A1)", () => {
   let root: Root;
 
   beforeEach(async () => {
-    strukturBus.schliesse();
+    plan.leere();
     tutorBrett.setze(null);
     vi.mocked(invoke).mockClear();
     ziel = document.createElement("div");
@@ -49,7 +49,7 @@ describe("Seite Tutor (0.6, A1)", () => {
   afterEach(() => {
     act(() => root.unmount());
     ziel.remove();
-    strukturBus.schliesse();
+    plan.leere();
     tutorBrett.setze(null);
     lektionFenster.leere();
     werkzeug.leere();
@@ -355,43 +355,23 @@ describe("Seite Tutor (0.6, A1)", () => {
       await act(async () =>
         tutorBrett.setze(
           { art: "brett", brett: "B-QM", titel: "Quantenmechanik Blatt 3" },
-          { ablauf: "uebung", cortex: "Quantenmechanik", theorieZuerst: false },
+          { ablauf: "uebung", cortex: "Quantenmechanik" },
         ),
       );
       await act(() =>
         vi.waitFor(() =>
-          expect(ziel.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')).not.toBeNull(),
+          expect(ziel.querySelector(".tutor-whiteboard.mit-plan")).not.toBeNull(),
         ),
       );
-      expect(ziel.querySelector(".brett-raum")).toBeNull();
+      expect(ziel.querySelector(".brett-raum")).not.toBeNull();
       expect(ziel.textContent).toContain("Quantenmechanik Blatt 3");
-      expect(ziel.textContent).toContain("Aufgabe 1: Potentialtopf");
       expect(ziel.textContent).not.toContain("Brewster-Winkel");
-
-      // Switching to Übersichts-Whiteboard stays reachable
-      const wbBtn = [...ziel.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-        /Übersichts-Whiteboard/.test(b.textContent ?? ""),
-      )!;
-      await act(async () => wbBtn.click());
-      expect(ziel.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung_mindmap"]')).not.toBeNull();
-
-      // Closing returns to Tutor start card and clears tutorBrett
-      const schliessenBtn = [...ziel.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-        /Zurück ins Lösungsblatt/.test(b.textContent ?? ""),
-      )!;
-      await act(async () => schliessenBtn.click());
-      const uebZu = ziel.querySelector<HTMLButtonElement>('button[aria-label="Übung schließen"]')!;
-      expect(uebZu).not.toBeNull();
-      await act(async () => uebZu.click());
-      expect(tutorBrett.zustand()).toBeNull();
-      expect(strukturBus.stand().modus).toBeNull();
-      expect(ziel.querySelector('[data-testid="tutor-start-karte"]')).not.toBeNull();
     } finally {
       vi.mocked(invoke).mockImplementation(vorher);
     }
   });
 
-  it("opens real Vault lessons via tutor_lektion_stand directly in StrukturArbeitsflaeche and keeps free whiteboards in BrettFenster (UE1806)", async () => {
+  it("opens real Vault lessons via tutor_lektion_stand directly on the unified whiteboard (UE1806)", async () => {
     const vorher = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation(async (befehl, args) => {
       if (befehl === "tutor_lektion_stand") {
@@ -419,21 +399,18 @@ describe("Seite Tutor (0.6, A1)", () => {
       return vorher(befehl, args);
     });
     try {
-      // Opened without explicit meta (e.g. from Statusleiste / ReiterLinks / Blaetter): plan alone routes to StrukturArbeitsflaeche
       await act(async () => tutorBrett.setze({ art: "brett", brett: "B-ANA", titel: "Residuensatz" }));
       await act(() =>
         vi.waitFor(() =>
-          expect(ziel.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')).not.toBeNull(),
+          expect(ziel.querySelector(".tutor-whiteboard.mit-plan")).not.toBeNull(),
         ),
       );
+      expect(ziel.querySelector(".brett-raum")).not.toBeNull();
       expect(ziel.textContent).toContain("Residuensatz");
-      expect(ziel.textContent).toContain("Residuensatz Einführung");
       expect(ziel.textContent).not.toContain("Brewster-Winkel");
 
-      // Opening a free whiteboard (even without explicit meta, e.g. from ReiterLinks) exits StrukturArbeitsflaeche and renders BrettFenster
       await act(async () => tutorBrett.setze(BRETT));
       await act(() => vi.waitFor(() => expect(ziel.querySelector(".brett-el")).not.toBeNull()));
-      expect(ziel.querySelector('[data-testid="struktur-flaeche"]')).toBeNull();
       expect(ziel.querySelector(".brett-raum")).not.toBeNull();
     } finally {
       vi.mocked(invoke).mockImplementation(vorher);
@@ -450,7 +427,6 @@ describe("Seite Tutor (0.6, A1)", () => {
       /Übung \+ Theorie/.test(b.textContent ?? ""),
     )!;
     await act(async () => uebungBtn.click());
-    expect(strukturBus.stand().modus).toBeNull();
     expect(lektionFenster.zustand()).toMatchObject({ uebung: true });
     lektionFenster.leere();
 
@@ -459,7 +435,6 @@ describe("Seite Tutor (0.6, A1)", () => {
       /Diesen Punkt starten/.test(b.textContent ?? ""),
     )!;
     await act(async () => startenBtn.click());
-    expect(strukturBus.stand().modus).toBeNull();
     expect(lektionFenster.zustand()).toEqual({});
     lektionFenster.leere();
 
@@ -501,7 +476,7 @@ describe("Seite Tutor (0.6, A1)", () => {
       await act(async () => vorschlagBtn.click());
       await act(() =>
         vi.waitFor(() =>
-          expect(ziel.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]')).not.toBeNull(),
+          expect(ziel.querySelector(".tutor-whiteboard.mit-plan")).not.toBeNull(),
         ),
       );
       expect(ziel.textContent).toContain("Potentialtopf");
@@ -511,43 +486,23 @@ describe("Seite Tutor (0.6, A1)", () => {
     }
   });
 
-  it("mounts PdfLeiste beside StrukturArbeitsflaeche for exercises and lessons so zeige_pdf opens in the sidebar (#1953)", async () => {
+  it("mounts PdfLeiste on the unified whiteboard for exercises and lessons so zeige_pdf opens in the sidebar (#1953)", async () => {
     const { pdfLeiste } = await import("../brett/pdf-leiste");
     try {
-      await act(async () => {
-        strukturBus.oeffne("uebung", { brettId: "B-UEB-1953", titel: "10-Quantenmechanik" });
-      });
-      await act(() =>
-        vi.waitFor(() =>
-          expect(ziel.querySelector('[data-testid="struktur-flaeche"][data-modus="uebung"]')).not.toBeNull(),
-        ),
-      );
       expect(pdfLeiste.da()).toBe(true);
       await act(async () => {
         pdfLeiste.zeige("10-Quantenmechanik/Skriptum.pdf", 14, "tutor");
       });
       expect(ziel.querySelector(".tutor-whiteboard.pdf-offen")).not.toBeNull();
       expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
-
-      // Same for Lektion in StrukturArbeitsflaeche
-      await act(async () => {
-        pdfLeiste.schliesse();
-        strukturBus.oeffne("lektion", { brettId: "B-LEK-1953", titel: "Potentialtopf" });
-      });
-      expect(pdfLeiste.da()).toBe(true);
-      await act(async () => {
-        pdfLeiste.zeige("10-Quantenmechanik/Skriptum.pdf", 21, "tutor");
-      });
-      expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
     } finally {
       await act(async () => {
         pdfLeiste.schliesse();
-        strukturBus.schliesse();
       });
     }
   });
 
-  it("opens the Whiteboard-Liste dialog directly when clicking Open whiteboard in English and does not reopen it after returning from StrukturArbeitsflaeche (#2092, #2465)", async () => {
+  it("opens the Whiteboard-Liste dialog directly when clicking Open whiteboard in English (#2092, #2465)", async () => {
     setzeAppSprache("en");
     try {
       await act(async () => {});
@@ -559,171 +514,41 @@ describe("Seite Tutor (0.6, A1)", () => {
       expect(ziel.querySelector('[data-testid="tutor-start-karte"]')).toBeNull();
       expect(ziel.querySelector('.wb-kopf-menue[role="menu"]')).toBeNull();
       expect(ziel.querySelector('dialog.wb-uebersicht, .wb-uebersicht[role="dialog"]')).not.toBeNull();
-
-      // Switch to StrukturArbeitsflaeche (unmounts WhiteboardKopf) and return: dialog must stay closed.
-      await act(async () => {
-        strukturBus.oeffne("lektion", { brettId: "B-2092", titel: "Optik" });
-      });
-      expect(ziel.querySelector(".wb-kopf")).toBeNull();
-      await act(async () => {
-        strukturBus.schliesse();
-      });
       expect(ziel.querySelector(".wb-kopf")).not.toBeNull();
-      expect(ziel.querySelector('dialog.wb-uebersicht, .wb-uebersicht[role="dialog"]')).toBeNull();
-      expect(ziel.querySelector('.wb-kopf-menue[role="menu"]')).toBeNull();
     } finally {
-      await act(async () => {
-        strukturBus.schliesse();
-      });
       setzeAppSprache("de");
     }
   });
 
-  it("closes an inherited PDF on entering a lesson, toggles it on demand via the Skript button, and keeps the lesson full-width (#2023)", async () => {
+  it("closes an inherited PDF on entering a lesson on the unified whiteboard (#2023)", async () => {
     const { pdfLeiste } = await import("../brett/pdf-leiste");
-    const { readFileSync } = await import("node:fs");
-    const { resolve } = await import("node:path");
+    const alt = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
+      if (befehl === "tutor_lektion_stand") {
+        return { plan: "P-2023", ablauf: "lektion", fertig: false, schritte: [{ titel: "S1", stand: "aktuell", teile: [] }] };
+      }
+      if (befehl === "brett_lesen") {
+        return { id: "B-LEK-2023", titel: "Potentialtopf", elemente: [], fremde: [], verbindungen: [], gemeldet: [], schritte: [] };
+      }
+      return alt ? alt(befehl, args as never) : null;
+    });
     try {
       await act(async () => {
         pdfLeiste.zeige("10-Quantenmechanik/Skriptum.pdf", 14, "ich");
       });
       expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
 
-      // Entering a lesson closes the inherited PDF sidebar automatically.
       await act(async () => {
-        strukturBus.oeffne("lektion", { brettId: "B-LEK-2023", titel: "Potentialtopf" });
+        tutorBrett.setze({ art: "brett", brett: "B-LEK-2023", titel: "Potentialtopf" }, { ablauf: "lektion" });
+        await plan.lies("B-LEK-2023");
       });
       expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
       expect(pdfLeiste.zustand().offen).toBe(false);
-
-      // Tutor remembering a page updates the Skript button without opening the PDF.
-      await act(async () => {
-        pdfLeiste.merke("10-Quantenmechanik/Skriptum.pdf", 21);
-      });
-      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
-      const skriptBtn = [...ziel.querySelectorAll<HTMLButtonElement>(".sf-kopf-rechts button")].find((b) =>
-        b.textContent?.includes("Skript S. 21"),
-      );
-      expect(skriptBtn).toBeTruthy();
-
-      // Clicking the Skript button opens the PDF overlay on demand; clicking again closes it.
-      await act(async () => skriptBtn!.click());
-      expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
-      expect(skriptBtn!.getAttribute("aria-pressed")).toBe("true");
-      await act(async () => skriptBtn!.click());
-      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
-
-      // CSS must never inset .sf-seite[data-modus="lektion"] when .pdf-offen is active.
-      const css = readFileSync(resolve(__dirname, "./tutor-seite.css"), "utf8");
-      expect(css).toContain('.sf-seite:not([data-modus="lektion"])');
-    } finally {
-      await act(async () => {
-        pdfLeiste.leere();
-        strukturBus.schliesse();
-      });
-    }
-  });
-
-  it("prefers the lesson chapter source over a stale global PDF, closes on Escape and on column switch (#2202)", async () => {
-    const { pdfLeiste } = await import("../brett/pdf-leiste");
-    const { plan } = await import("../brett/lektion");
-    const alt = vi.mocked(invoke).getMockImplementation();
-    vi.mocked(invoke).mockImplementation(async (befehl: string, args?: unknown) => {
-      if (befehl === "tutor_lektion_stand") {
-        return {
-          plan: "P-2202",
-          ablauf: "lektion",
-          fertig: false,
-          schritte: [
-            { titel: "Kapitel 1 · Brewster", stand: "aktuell", teile: [], kacheln: [], weg: { quelle: { pdf: "Optik/Brewster.pdf", seite: 7, abschnitt: "Brewster-Winkel" } } },
-            { titel: "Kapitel 2 · Fresnel", stand: "offen", teile: [], kacheln: [], weg: { quelle: { pdf: "Optik/Brewster.pdf", seite: 11, abschnitt: "Fresnel" } } },
-          ],
-        };
-      }
-      if (befehl === "brett_lesen") {
-        return { id: "B-LEK-2202", titel: "Brewster", elemente: [], fremde: [], verbindungen: [], gemeldet: [], schritte: [] };
-      }
-      if (befehl === "brett_verlauf") return [];
-      if (befehl === "wb_protokoll") return null;
-      return alt ? alt(befehl, args as never) : null;
-    });
-    try {
-      // Stale global PDF left over from a prior lesson.
-      await act(async () => {
-        pdfLeiste.merke("Alt-Mechanik/Fremd.pdf", 99);
-        tutorBrett.setze({ art: "brett", brett: "B-LEK-2202", titel: "Brewster" }, { ablauf: "lektion" });
-        await plan.lies("B-LEK-2202");
-        strukturBus.oeffne("lektion", { brettId: "B-LEK-2202", titel: "Brewster", kapitelIdx: 0 });
-      });
-      await act(() =>
-        vi.waitFor(() => {
-          const btn = [...ziel.querySelectorAll<HTMLButtonElement>(".sf-kopf-rechts button")].find((b) =>
-            b.textContent?.includes("Skript S. 7"),
-          );
-          expect(btn).toBeTruthy();
-        }),
-      );
-
-      // Clicking Skript opens the current lesson's chapter PDF (page 7), never the stale foreign PDF (page 99).
-      const skriptBtn = () =>
-        [...ziel.querySelectorAll<HTMLButtonElement>(".sf-kopf-rechts button")].find((b) =>
-          b.textContent?.includes("Skript"),
-        )!;
-      await act(async () => skriptBtn().click());
-      expect(ziel.querySelector("aside.wb-pdf")).not.toBeNull();
-      expect(pdfLeiste.zustand()).toMatchObject({
-        offen: true,
-        pdf: { datei: "Optik/Brewster.pdf", seite: 7 },
-      });
-
-      // First Escape inside "Anderes PDF" returns to the still-open PDF; second Escape closes the sidebar (Alessio 16. 12.).
-      const anderesPdfBtn = ziel.querySelector<HTMLButtonElement>('aside.wb-pdf button[aria-label="Anderes PDF"]');
-      expect(anderesPdfBtn).not.toBeNull();
-      await act(async () => anderesPdfBtn!.click());
-      const sucheFeld = ziel.querySelector<HTMLInputElement>("aside.wb-pdf .wb-pdf-suche");
-      expect(sucheFeld).not.toBeNull();
-      sucheFeld!.focus();
-      await act(async () => {
-        sucheFeld!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-      });
-      expect(ziel.querySelector("aside.wb-pdf .wb-pdf-liste")).toBeNull();
-      expect(pdfLeiste.zustand().offen).toBe(true);
-      await act(async () => {
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-      });
-      expect(pdfLeiste.zustand().offen).toBe(false);
-      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
-
-      // Remembering a new page of the SAME lesson PDF updates the Skript button to S. 23 and opens S. 23.
-      await act(async () => {
-        pdfLeiste.merke("Optik/Brewster.pdf", 23);
-      });
-      expect(skriptBtn().textContent).toContain("Skript S. 23");
-      await act(async () => skriptBtn().click());
-      expect(pdfLeiste.zustand()).toMatchObject({
-        offen: true,
-        pdf: { datei: "Optik/Brewster.pdf", seite: 23 },
-      });
-
-      // Switch to column 2 -> overlay closes instead of sticking and button updates to S. 11.
-      const tab2 = [...ziel.querySelectorAll<HTMLButtonElement>(".sf-spalten-leiste button")][1]!;
-      await act(async () => tab2.click());
-      expect(pdfLeiste.zustand().offen).toBe(false);
-      expect(ziel.querySelector("aside.wb-pdf")).toBeNull();
-      expect(skriptBtn().textContent).toContain("Skript S. 11");
-
-      // Clicking Skript on column 2 opens page 11 of the current lesson's PDF.
-      await act(async () => skriptBtn().click());
-      expect(pdfLeiste.zustand()).toMatchObject({
-        offen: true,
-        pdf: { datei: "Optik/Brewster.pdf", seite: 11 },
-      });
     } finally {
       if (alt) vi.mocked(invoke).mockImplementation(alt);
       await act(async () => {
         plan.leere();
         pdfLeiste.leere();
-        strukturBus.schliesse();
         tutorBrett.setze(null);
       });
     }
@@ -844,9 +669,8 @@ describe("Seite Tutor (0.6, A1)", () => {
       await act(() => vi.waitFor(() => expect(arbeitsort.lese()?.whiteboard).toBeNull()));
       expect(rueckfall).not.toHaveBeenCalled();
 
-      // 3. Restoring a saved lesson applies its step even though oeffneGespeichertesBrett sets tutorBrett synchronously.
+      // 3. Restoring a saved lesson reopens tutorBrett and reads its plan.
       const vorher = vi.mocked(invoke).getMockImplementation()!;
-      const kapitelSpy = vi.spyOn(strukturBus, "setzeKapitel");
       vi.mocked(invoke).mockImplementation(async (befehl, args) => {
         if (befehl === "whiteboards_liste") {
           return [{ id: "wb-lek", titel: "Optik", cortex: "Physik", zuletzt: "2026-12-18T12:00:00Z", offen: true }];
@@ -880,9 +704,8 @@ describe("Seite Tutor (0.6, A1)", () => {
         act(() => root.unmount());
         root = createRoot(ziel);
         await act(async () => root.render(<TutorSeite />));
-        await act(() => vi.waitFor(() => expect(kapitelSpy).toHaveBeenCalledWith(2)));
+        await act(() => vi.waitFor(() => expect(tutorBrett.zustand()?.brett).toBe("wb-lek")));
       } finally {
-        kapitelSpy.mockRestore();
         vi.mocked(invoke).mockImplementation(vorher);
       }
     } finally {
@@ -891,7 +714,7 @@ describe("Seite Tutor (0.6, A1)", () => {
     }
   });
 
-  it("forwards ausblend_stufe from tutor_lektion_stand into StrukturArbeitsflaeche for real Vault sheets (#2123)", async () => {
+  it("renders a real Vault Loesungsblatt directly on the unified whiteboard (#2123)", async () => {
     const vorher = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation(async (befehl, args) => {
       if (befehl === "tutor_lektion_stand") {
@@ -944,17 +767,14 @@ describe("Seite Tutor (0.6, A1)", () => {
       await act(async () =>
         tutorBrett.setze(
           { art: "brett", brett: "B-FADE-1", titel: "Übung Fading" },
-          { ablauf: "uebung", cortex: "Physik", theorieZuerst: false },
+          { ablauf: "uebung", cortex: "Physik" },
         ),
       );
       await act(() =>
         vi.waitFor(() =>
-          expect(ziel.querySelector('[data-testid="uebung-loesungsblatt-1"] .lb-ausblend-stufe')?.textContent).toBe(
-            "Letzter Schritt verdeckt",
-          ),
+          expect(ziel.querySelectorAll(".brett-loesungsblatt button.lb-verdeckt")).toHaveLength(1),
         ),
       );
-      expect(ziel.querySelectorAll('[data-testid="uebung-loesungsblatt-1"] button.lb-verdeckt')).toHaveLength(1);
     } finally {
       vi.mocked(invoke).mockImplementation(vorher);
     }

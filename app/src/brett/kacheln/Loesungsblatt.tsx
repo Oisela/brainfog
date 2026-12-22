@@ -4,10 +4,12 @@ import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
 import { usePdfAusschnitt } from "../AusschnittKarte";
 import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNaechsteStufe, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi, uebungSkriptumSpalte } from "../api";
-import { strukturBus } from "../../tutor/strukturBus";
 import { gesetzt, innen } from "../formel/umformung";
 import { BLATT_ZEIGEN, EINHEIT } from "../geometrie";
 import { aktuelleAufgabeNr, plan } from "../lektion";
+import { RECHENWEG_VERGLEICHEN, uebungLaeuft } from "../uebung";
+import { uebungLiveBlick } from "../../liveblick/uebungBruecke";
+import { sendeAnTutor } from "../../tutor/anfrage";
 import { OrtMarke } from "../loesungsort";
 import { BrettKontext, Text } from "../karten";
 import { KamSkalaKontext } from "../stand";
@@ -17,6 +19,8 @@ import { pdfLeiste } from "../pdf-leiste";
 import {
   SchreibLeinwand,
   abonniereHandballen,
+  LIVEBLICK_EXPORT_SKALA,
+  exportiereSeiteAlsDataUrl,
   exportiereSeitenAlsBilder,
   flusheSchreibblaetterFuerBlatt,
   handballenStand,
@@ -212,13 +216,18 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [deckt, setDeckt] = useState(false);
   const [stufe, setStufe] = useState<string[] | null>(null);
   const [schreibOffen, setSchreibOffen] = useState(false);
+  const [korrekturHinweis, setKorrekturHinweis] = useState<string | null>(null);
   const schreibAutoGeprueft = useRef<string | null>(null);
+  const schreibManuell = useRef(false);
   const schreibFlushRef = useRef<(() => void) | null>(null);
   const blattStiftKontaktRef = useRef(false);
   const stil = useLoesungStil();
   const handballen = useHandballen();
   const brett = useContext(BrettKontext)?.id ?? null;
   const kamZoom = useContext(KamSkalaKontext);
+  const planStand = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
+  const aktuellNr = aktuelleAufgabeNr(planStand);
+  const istAktuell = !el.aufgabe || !aktuellNr || el.aufgabe === aktuellNr;
 
   const uebernehme = (blatt: Loesungsblatt, erzwingen = false) =>
     setLage((alt) =>
@@ -253,10 +262,16 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
 
   const blatt = lage.art === "da" ? lage.blatt : null;
   const schreibBlattId = blatt ? (el.aufgabe ? `${blatt.id}::${el.aufgabe}` : blatt.id) : null;
+  const planSchreibort = planStand?.schreibort;
+  const schreibAutoKey = schreibBlattId ? `${schreibBlattId}:${planSchreibort ?? ""}` : null;
   useEffect(() => {
-    if (!schreibBlattId || schreibAutoGeprueft.current === schreibBlattId) return;
-    schreibAutoGeprueft.current = schreibBlattId;
-    setSchreibOffen(hatSchreibblattInhalt(ladeSchreibblatt(schreibBlattId)));
+    if (!schreibBlattId || !schreibAutoKey || schreibManuell.current || schreibAutoGeprueft.current === schreibAutoKey) return;
+    schreibAutoGeprueft.current = schreibAutoKey;
+    const ort = planSchreibort ?? (lies("uebung.schreibort") === "papier" ? "papier" : "app");
+    setSchreibOffen(hatSchreibblattInhalt(ladeSchreibblatt(schreibBlattId)) || ort === "app");
+  }, [schreibBlattId, schreibAutoKey, planSchreibort]);
+  useEffect(() => {
+    schreibManuell.current = false;
   }, [schreibBlattId]);
   useEffect(() => {
     if (!schreibOffen) return;
@@ -284,9 +299,6 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
         ? { ...blatt, titel: el.titel }
         : blatt
     : null;
-  const planStand = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
-  const aktuellNr = aktuelleAufgabeNr(planStand);
-  const istAktuell = !el.aufgabe || !aktuellNr || el.aufgabe === aktuellNr;
 
   // LZ1/NO9c: which stage the next click opens for this task's tile, asked of the core whenever the sheet changes.
   const verdeckt = !!anzeige && naechsteVerdeckte(anzeige) !== null;
@@ -408,9 +420,8 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     setPdfFehler(null);
     try {
       const datei = await invoke<string>("brett_ausschnitt_pdf", { quelle: skript.quelle });
-      // NO9c: open the script PDF as its own column on the whiteboard instead of in the right sidebar,
-      // unless Struktur-Modus is active (where the whiteboard is hidden).
-      if (brett && strukturBus.stand().modus === null && (await uebungSkriptumSpalte(brett, datei, skript.seite).catch(() => false))) return;
+      // NO9c: open the script PDF as its own column on the whiteboard instead of in the right sidebar.
+      if (brett && (await uebungSkriptumSpalte(brett, datei, skript.seite).catch(() => false))) return;
       if (pdfLeiste.da()) pdfLeiste.zeige(datei, skript.seite, "ich");
       else setPdf({ datei, seite: skript.seite });
     } catch (e) {
@@ -504,7 +515,10 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
           className="lb-schreibblatt-knopf"
           aria-pressed={schreibOffen}
           title="Mehrseitiges Schreibblatt mit Raster und HiDPI-Export ein- oder ausblenden"
-          onClick={() => setSchreibOffen((an) => !an)}
+          onClick={() => {
+            schreibManuell.current = true;
+            setSchreibOffen((an) => !an);
+          }}
         >
           Schreibblatt
         </button>
@@ -564,6 +578,47 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       <div className="lb-uebung" onPointerDown={(e) => e.stopPropagation()}>
         {istAktuell && <OrtMarke art="fuss" brett={brett} />}
         {istAktuell && <Steckplatz platz="loesung" brett={brett} verdeckt={false} />}
+        {istAktuell && schreibOffen && schreibBlattId && brett && uebungLaeuft(brett) && (
+          <button
+            type="button"
+            className="lb-korrigieren"
+            data-testid="lb-korrigieren"
+            title="Speichert das Schreibblatt, schickt den Snapshot in den Live-Blick und bittet den Tutor um einen Rechenweg-Vergleich"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              setKorrekturHinweis(null);
+              // Flush pending strokes before reading the sheet snapshot for Live-Blick / tutor check.
+              schreibFlushRef.current?.();
+              flusheSchreibblaetterFuerBlatt(blatt.id);
+              const startePruefung = async () => {
+                const daten = ladeSchreibblatt(schreibBlattId);
+                const aktiv = uebungLiveBlick.aktivesBlatt() === schreibBlattId;
+                const seite = daten.seiten[daten.aktiveSeite];
+                if (seite && (aktiv || hatSchreibblattInhalt(daten))) {
+                  const bild = exportiereSeiteAlsDataUrl(seite, daten.raster, { format: "png", skala: LIVEBLICK_EXPORT_SKALA });
+                  if (aktiv) {
+                    // The writing pause has not passed yet: without this the tutor would check the page before the last strokes.
+                    await uebungLiveBlick.sendeBlattFrame(schreibBlattId, bild);
+                  } else {
+                    const gestartet = await uebungLiveBlick
+                      .starteBlatt(
+                        schreibBlattId,
+                        { brett, aufgabe: el.aufgabe ?? aktuellNr ?? null, titel: anzeige.titel, seite: daten.aktiveSeite + 1 },
+                        bild,
+                      )
+                      .catch(() => false);
+                    if (!gestartet) setKorrekturHinweis("Das Schreibblatt konnte nicht an den Live-Blick übergeben werden.");
+                  }
+                }
+                const gesendet = sendeAnTutor({ aktion: "weiter", text: RECHENWEG_VERGLEICHEN });
+                if (!gesendet) setKorrekturHinweis("Der Tutor ist hier gerade nicht da.");
+              };
+              startePruefung().catch(() => setKorrekturHinweis("Das Schreibblatt konnte nicht als Bild geschickt werden."));
+            }}
+          >
+            Korrigieren
+          </button>
+        )}
         {naechste && (
           // LZ1/NO9c: one uncover button per task sheet tile, right below its own lines.
           <button
@@ -579,6 +634,11 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
         )}
       </div>
       {gespeichert?.art === "da" && <p className="lb-gespeichert">Gespeichert: {gespeichert.pfad}</p>}
+      {korrekturHinweis && (
+        <p className="gedaempft" role="status">
+          {korrekturHinweis}
+        </p>
+      )}
       {pdfFehler && <p className="fehler">{pdfFehler}</p>}
       {pdf && (
         <Dialog className="dialog brett-ausschnitt-pdf" label={`PDF ${pdf.datei}`} onSchliessen={() => setPdf(null)} portal>

@@ -16,7 +16,7 @@ import {
   gruppiereKontaktboegen,
   klappeDateibaumAuf,
   KONTAKTBOGEN_SCRIPT,
-  OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT,
+  OEFFNE_BRETT_AUS_ZULETZT_SCRIPT,
   pruefeNullGelb,
   pruefeZiehbaresFenster,
   SCHLIESSE_NEU_POPUP_SCRIPT,
@@ -157,10 +157,10 @@ test("FENSTER_ZIEH_PRUEF_SCRIPT & pruefeZiehbaresFenster: prüft gezielt Messen-
   );
 });
 
-test("B2: wechsleAufLoesungsblattSpalte schaltet auf Tab 2 · Lösungsblatt um und wartet auf Lösungsblatt", async () => {
+test("B2: wechsleAufLoesungsblattSpalte scrollt .brett-loesungsblatt auf dem Whiteboard in den Blick", async () => {
   assert.doesNotThrow(() => new Function(WECHSLE_LOESUNGSBLATT_SCRIPT));
-  assert.match(WECHSLE_LOESUNGSBLATT_SCRIPT, /2 · Lösungsblatt/);
-  assert.match(WECHSLE_LOESUNGSBLATT_SCRIPT, /\.sf-spalten-leiste/);
+  assert.match(WECHSLE_LOESUNGSBLATT_SCRIPT, /\.brett-loesungsblatt/);
+  assert.doesNotMatch(WECHSLE_LOESUNGSBLATT_SCRIPT, /\.sf-spalten-leiste/);
 
   const aufrufe = [];
   await wechsleAufLoesungsblattSpalte(
@@ -174,7 +174,7 @@ test("B2: wechsleAufLoesungsblattSpalte schaltet auf Tab 2 · Lösungsblatt um u
   );
   assert.equal(aufrufe.length, 2);
   assert.equal(aufrufe[0].script, WECHSLE_LOESUNGSBLATT_SCRIPT);
-  assert.match(aufrufe[1].ausdruck, /uebung-loesungsblatt-/);
+  assert.match(aufrufe[1].ausdruck, /\.brett-loesungsblatt/);
 
   await assert.rejects(
     () =>
@@ -182,7 +182,7 @@ test("B2: wechsleAufLoesungsblattSpalte schaltet auf Tab 2 · Lösungsblatt um u
         async () => false,
         async () => {},
       ),
-    /2 · Lösungsblatt/,
+    /Lösungsblatt-Kachel/,
   );
 });
 
@@ -358,9 +358,9 @@ test("B1–B3: befuelleVolltestBretter legt 5-Spalten-Lektion, Übung mit Lösun
   assert.ok(lektionStr.localeCompare(uebungStr) > 0, `${lektionStr} <= ${uebungStr}`);
 });
 
-test("B2/B3: OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT klickt gezielt die gespeicherte Übung aus tutor-start-zuletzt", () => {
-  assert.doesNotThrow(() => new Function(OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT));
-  assert.match(OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT, /tutor-start-zuletzt/);
+test("B2/B3: OEFFNE_BRETT_AUS_ZULETZT_SCRIPT klickt gezielt die gespeicherte Übung aus „Meine Whiteboards“", () => {
+  assert.doesNotThrow(() => new Function(OEFFNE_BRETT_AUS_ZULETZT_SCRIPT));
+  assert.match(OEFFNE_BRETT_AUS_ZULETZT_SCRIPT, /\.wb-uebersicht \.wb-zuletzt-eintrag/);
 
   const geklickt = [];
   const knopf = (text) => ({
@@ -372,11 +372,11 @@ test("B2/B3: OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT klickt gezielt die gespeicherte Ü
   const fakeDoc = {
     querySelectorAll: () => [knopf("Brewster-Winkel (Lektion)"), knopf(VOLLTEST_UEBUNG_TITEL)],
   };
-  const ok = new Function("document", "arguments", OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT)(fakeDoc, [VOLLTEST_UEBUNG_TITEL]);
+  const ok = new Function("document", "arguments", OEFFNE_BRETT_AUS_ZULETZT_SCRIPT)(fakeDoc, [VOLLTEST_UEBUNG_TITEL]);
   assert.equal(ok, true);
   assert.deepEqual(geklickt, [VOLLTEST_UEBUNG_TITEL]);
 
-  const fehlt = new Function("document", "arguments", OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT)(fakeDoc, ["Nicht vorhanden"]);
+  const fehlt = new Function("document", "arguments", OEFFNE_BRETT_AUS_ZULETZT_SCRIPT)(fakeDoc, ["Nicht vorhanden"]);
   assert.equal(fehlt, false);
 });
 

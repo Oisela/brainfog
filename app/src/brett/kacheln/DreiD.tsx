@@ -130,6 +130,13 @@ interface GlKontext {
   bereichKey: string;
 }
 
+function startKameraPosition(b: number, host: HTMLElement): THREE.Vector3 {
+  const richtung = new THREE.Vector3(1.8, 1.3, 1.1).normalize();
+  const aspekt = host.clientWidth > 0 && host.clientHeight > 0 ? host.clientWidth / host.clientHeight : 1;
+  const abstand = (4.5 * b) / Math.min(1, Math.max(0.4, aspekt));
+  return richtung.multiplyScalar(abstand);
+}
+
 /**
  * Interactive 3D tile (0.6, I2): draws bodies, vector arrows and vector fields with three.js,
  * z pointing up, orbit rotation without pan/zoom, and local slider state.
@@ -262,10 +269,7 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
     const schluessel = `${el.id}:${b}`;
     if (gl.bereichKey !== schluessel) {
       gl.bereichKey = schluessel;
-      const richtung = new THREE.Vector3(1.8, 1.3, 1.1).normalize();
-      const aspekt = host.clientWidth > 0 && host.clientHeight > 0 ? host.clientWidth / host.clientHeight : 1;
-      const abstand = (4.5 * b) / Math.min(1, Math.max(0.4, aspekt));
-      const position = lastView.current?.key === schluessel ? lastView.current.position : richtung.multiplyScalar(abstand);
+      const position = lastView.current?.key === schluessel ? lastView.current.position : startKameraPosition(b, host);
       gl.camera.position.copy(position);
       gl.camera.near = b * 0.02;
       gl.camera.far = b * 40;
@@ -357,6 +361,25 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
     <div className="brett-el brett-dreid" data-id={el.id} style={style}>
       <div className="brett-dreid-titel">
         <Text text={el.titel ?? "3D"} />
+        <button
+          type="button"
+          className="brett-dreid-zurueck"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            setWerte(initWerte(el.regler));
+            lastView.current = null;
+            const gl = glRef.current;
+            const host = szeneHost.current;
+            if (gl && host) {
+              gl.camera.position.copy(startKameraPosition(szene.bereich, host));
+              gl.controls.target.set(0, 0, 0);
+              gl.controls.update();
+              gl.renderNow();
+            }
+          }}
+        >
+          Zurück auf Anfang
+        </button>
       </div>
       <div className="brett-dreid-szene" ref={szeneHost} onPointerDown={(e) => e.stopPropagation()} />
       {(szene.fehler || glFehler) && (

@@ -626,15 +626,11 @@
 .tutor-whiteboard:not(.pdf-offen) > .brett-hinweis {
   top: calc(2 * var(--s3) + var(--knopf-h) + 2 * var(--s1) + 2px);
 }
-.tutor-whiteboard.pdf-offen.pdf-rechts > :is(.brett-abspielen, .brett, .sf-seite:not([data-modus="lektion"])) {
+.tutor-whiteboard.pdf-offen.pdf-rechts > :is(.brett-abspielen, .brett) {
   right: var(--wb-pdf);
 }
-.tutor-whiteboard.pdf-offen.pdf-links > :is(.brett-abspielen, .brett, .sf-seite:not([data-modus="lektion"])) {
+.tutor-whiteboard.pdf-offen.pdf-links > :is(.brett-abspielen, .brett) {
   left: var(--wb-pdf);
-}
-/* During a lesson the PDF opens on demand as an overlay drawer so the lesson keeps its full width (LV2023). */
-.tutor-whiteboard.pdf-offen:has(> .sf-seite[data-modus="lektion"]) > .wb-pdf {
-  box-shadow: 0 8px 28px color-mix(in srgb, var(--ink) 16%, transparent);
 }
 .tutor-whiteboard.pdf-offen.pdf-links :is(.wb-kopf, .wb-werkzeuge) {
   left: calc(var(--wb-pdf) + var(--s4));
@@ -1248,7 +1244,7 @@
    .wb-kopf so the board keeps its full width (>= 360 px) and all tools stay visible, while wider
    windows (1024/1280 px) keep the unchanged side-by-side layout. */
 @media (max-width: 960px) {
-  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen > :is(.brett-abspielen, .brett, .sf-seite) {
+  .shell:has(> .hans-unten.hans-seite:not(.hans-spalte-zu)) .tutor-whiteboard.pdf-offen > :is(.brett-abspielen, .brett) {
     left: 0;
     right: 0;
   }

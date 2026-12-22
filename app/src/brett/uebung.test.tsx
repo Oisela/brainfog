@@ -18,7 +18,7 @@ import { abspiel, lektionFenster, plan, planWeiter } from "./lektion";
 import { PunkteUebersicht } from "./PunkteLeiste";
 import { tutorBrett } from "./seite";
 import { hoereTutorAnfragen, hoereTutorOeffnen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
-import { strukturBus } from "../tutor/strukturBus";
+import { planOrt } from "./planOrt";
 import { chat } from "./chat";
 import { ansatzStand, chatFrage, erklaeren, freierPlatz, hilfe1Paare, istAnsatzRunde, istVorbereitung, lesenHinweisWeg, nebenDemBlatt, RECHENWEG_VERGLEICHEN, STILLER_MODUS_KEY, stillerModus, THEORIE_SCHRITTE, theorieKommt, theorieStand, uebungAngaben, uebungFrage, feynmanStand, uebungLaeuft, useUebungImChat, zuErklaeren } from "./uebung";
 import { BLATT_ZEIGEN } from "./geometrie";
@@ -92,7 +92,6 @@ beforeEach(() => {
     return a ? a((args ?? {}) as Record<string, unknown>) : undefined;
   });
   plan.leere();
-  strukturBus.schliesse();
   tutorBrett.setze(null);
   lektionFenster.schliesse();
   ziel = document.createElement("div");
@@ -195,14 +194,14 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await klick("Go");
     expect(aufrufe("tutor_uebung_go")[0]).toMatchObject({ chat: "C1", wunsch: { blatt: "D5" }, plan: { titel: "Blatt 5" } });
     expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "NEU", titel: "Blatt 5" });
-    // KT1830: „Erst Theorie“ shows real Task 1 first before building tailored theory tiles.
-    expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "NEU", titel: "Blatt 5", cortex: "T3", aufgabeIdx: 1 });
+    expect(tutorBrett.meta()).toMatchObject({ ablauf: "uebung", cortex: "T3" });
+    expect(planOrt.stand()).toMatchObject({ modus: "uebung", brettId: "NEU", titel: "Blatt 5", cortex: "T3" });
     // "Weiter" of the exercise is the lesson's command; the core starts the first part.
     expect(aufrufe("tutor_lektion_weiter")[0]).toMatchObject({ brett: "NEU", nochmal: false });
     expect(lektionFenster.zustand()).toBeNull();
   });
 
-  it("opens StrukturArbeitsflaeche directly on Spalte 2 (Lösungsblatt) when starting an exercise without theory first (UE1806)", async () => {
+  it("opens the exercise whiteboard with meta when starting an exercise without theory first (UE1806)", async () => {
     befehle.tutor_lektion_start = () => ({ cortex: "Optik", quellen: [{ datei: "D9", pfad: "Optik/Blatt 9.pdf", gewaehlt: true }] });
     befehle.tutor_uebung_vorbereiten = () => ({
       plan: { titel: "Blatt 9", schritte: [{ titel: "Aufgabe 1" }] },
@@ -214,7 +213,8 @@ describe("das Fenster „Übung starten“ (0.7, A7, test point 31)", () => {
     await act(async () => root.render(<UebungFenster wo={{ datei: "D9", uebung: true }} />));
     await klick("Los");
     await klick("Go");
-    expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "B-DIREKT", titel: "Blatt 9", cortex: "Optik", aufgabeIdx: 1 });
+    expect(tutorBrett.zustand()).toEqual({ art: "brett", brett: "B-DIREKT", titel: "Blatt 9" });
+    expect(tutorBrett.meta()).toMatchObject({ ablauf: "uebung", cortex: "Optik" });
   });
 
   it("switches to Tutor only when clicking Go after preparation is ready, not on Los (VR1821)", async () => {

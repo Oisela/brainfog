@@ -13,7 +13,6 @@ const CONTROL_FILES = [
   "src/tutor/frei/HansLeiste.tsx",
   "src/tutor/frei/HansKachelBuehne.tsx",
   "src/tutor/TutorLeiste.tsx",
-  "src/tutor/UebersichtsWhiteboard.tsx",
   "src/tutor/VerbindungenEinstellung.tsx",
   "src/ansichten/Einstellungen.tsx",
   "src/einstellungen/FallbackEinstellung.tsx",

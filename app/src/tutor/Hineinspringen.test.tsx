@@ -6,7 +6,6 @@ import type { Blatt } from "../api";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
 import type { BlattTeil } from "../../../typen/BlattTeil";
 import { blattReihenfolge, Hineinspringen, oeffneBrett, planAusBlatt } from "./Hineinspringen";
-import { strukturBus } from "./strukturBus";
 
 const m = vi.hoisted(() => ({
   alleBlaetter: vi.fn(),
@@ -119,7 +118,6 @@ describe("Gleich hineinspringen", () => {
   const B8 = blatt("8", [teil("1a", "allein"), teil("1b")]);
 
   beforeEach(() => {
-    strukturBus.schliesse();
     Object.values(m).forEach((f) => f.mockReset().mockResolvedValue(undefined));
     m.zustand.mockReturnValue(null);
     m.halteBrett.mockReturnValue(undefined);
@@ -137,7 +135,6 @@ describe("Gleich hineinspringen", () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     box.remove();
-    strukturBus.schliesse();
   });
 
   async function zeige(art: "uebung" | "lektion" = "uebung") {
@@ -165,8 +162,7 @@ describe("Gleich hineinspringen", () => {
     await zeige();
     await klick("Blatt 8");
     expect(m.whiteboardOeffnen).toHaveBeenCalledWith("w1");
-    expect(m.setze).toHaveBeenCalledWith({ art: "brett", brett: "w1", titel: "Blatt 8" });
-    expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "w1", titel: "Blatt 8" });
+    expect(m.setze).toHaveBeenCalledWith({ art: "brett", brett: "w1", titel: "Blatt 8" }, { ablauf: "uebung", cortex: null });
     expect(m.go).not.toHaveBeenCalled();
     expect(nav.geheZu).toHaveBeenCalledWith("tutor");
     expect(onZu).toHaveBeenCalled();
@@ -181,8 +177,7 @@ describe("Gleich hineinspringen", () => {
       { titel: "Blatt 8", schritte: [{ titel: "Aufgabe 1", teile: ["b)"] }] },
       null,
     );
-    expect(m.setze).toHaveBeenCalledWith({ art: "brett", brett: "neu", titel: "Blatt 8" });
-    expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "neu", titel: "Blatt 8", aufgabeIdx: 1 });
+    expect(m.setze).toHaveBeenCalledWith({ art: "brett", brett: "neu", titel: "Blatt 8" }, { ablauf: "uebung", cortex: "optik" });
     expect(m.planWeiter).toHaveBeenCalledWith("neu");
     expect(nav.geheZu).toHaveBeenCalledWith("tutor");
   });
@@ -219,17 +214,15 @@ describe("Gleich hineinspringen", () => {
     expect(ziele().map((b) => b.querySelector("span")?.textContent)).toEqual(["Beugung", "Brechung"]);
     await klick("Beugung");
     expect(m.whiteboardOeffnen).toHaveBeenCalledWith("l2");
-    expect(strukturBus.stand()).toMatchObject({ modus: "lektion", brettId: "l2", titel: "Beugung" });
+    expect(m.setze).toHaveBeenCalledWith({ art: "brett", brett: "l2", titel: "Beugung" }, { ablauf: "lektion", cortex: null });
     expect(nav.geheZu).toHaveBeenCalledWith("tutor");
   });
 
-  it("closes StrukturArbeitsflaeche when opening a free whiteboard via oeffneBrett (UE1806)", async () => {
-    strukturBus.oeffne("lektion", { kapitelIdx: 1 });
+  it("opens a free whiteboard via oeffneBrett without lesson meta (UE1806)", async () => {
     m.whiteboardOeffnen.mockResolvedValue({ id: "wb-frei", titel: "Freies Brett" });
     m.stand.mockResolvedValue(null);
     await oeffneBrett("wb-frei");
     expect(m.setze).toHaveBeenCalledWith({ art: "brett", brett: "wb-frei", titel: "Freies Brett" });
-    expect(strukturBus.stand().modus).toBeNull();
   });
 
   it("opens the lesson window for a new lesson", async () => {
@@ -279,7 +272,6 @@ describe("Gleich hineinspringen", () => {
     expect(m.starteBrett).toHaveBeenCalledWith("l-ed");
     expect(m.whiteboardOeffnen).toHaveBeenCalledWith("l-ed");
     expect(m.abKachel).toHaveBeenCalledWith("l-ed", 3, true);
-    expect(strukturBus.stand()).toMatchObject({ modus: "lektion", brettId: "l-ed", kapitelIdx: 2 });
     expect(nav.geheZu).toHaveBeenCalledWith("tutor");
     expect(onZu).toHaveBeenCalled();
   });

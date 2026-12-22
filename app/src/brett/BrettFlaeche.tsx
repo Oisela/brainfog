@@ -236,6 +236,9 @@ export function BrettFlaeche({
     [rohElemente, hilfe1],
   );
   const abdecken = useAbdeckModus(stand.id, elemente);
+  // Matrix-Raster `aufdecken: true` tiles stay blurred until tapped (0.9, WBB1).
+  const [aufgedecktZellen, setAufgedecktZellen] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => setAufgedecktZellen(new Set()), [stand.id]);
   const raum = useRef<HTMLDivElement>(null);
   const welt = useRef<HTMLDivElement>(null);
   const rasterRef = useRef<HTMLDivElement>(null);
@@ -2393,6 +2396,55 @@ export function BrettFlaeche({
             const k = umSkizze(kiste);
             return <div key={id} className="brett-skizze" data-titel="Skizze" aria-hidden="true" style={{ left: k.x, top: k.y, width: k.b, height: k.h }} />;
           })}
+          {/* Matrix-Raster frames (title outside above) and unified calculation frames (0.9, WBB1). */}
+          {[
+            ...elemente.reduce((acc, el) => {
+              const r = (el as { raster?: string }).raster;
+              const k = kistenJetzt.get(el.id);
+              if (!r || !k) return acc;
+              const liste = acc.get(r);
+              if (liste) liste.push(k);
+              else acc.set(r, [k]);
+              return acc;
+            }, new Map<string, Kiste[]>()),
+          ].map(([rasterName, ks]) => {
+            const h = huelle(ks);
+            if (!h) return null;
+            const rand = 3 * EINHEIT;
+            return (
+              <div
+                key={`raster-${rasterName}`}
+                className="brett-raster-rahmen"
+                data-raster-titel={rasterName}
+                aria-hidden="true"
+                style={{ left: h.x - rand, top: h.y - rand, width: h.b + 2 * rand, height: h.h + 2 * rand }}
+              />
+            );
+          })}
+          {[
+            ...elemente.reduce((acc, el) => {
+              const rr = (el as { rechenrahmen?: string }).rechenrahmen;
+              const k = kistenJetzt.get(el.id);
+              if (!rr || !k) return acc;
+              const liste = acc.get(rr);
+              if (liste) liste.push(k);
+              else acc.set(rr, [k]);
+              return acc;
+            }, new Map<string, Kiste[]>()),
+          ].map(([rrName, ks]) => {
+            const h = huelle(ks);
+            if (!h) return null;
+            const pad = EINHEIT;
+            return (
+              <div
+                key={`rr-${rrName}`}
+                className="brett-rechenrahmen-box"
+                data-rechenrahmen-titel="Rechnung"
+                aria-hidden="true"
+                style={{ left: h.x - pad, top: h.y - pad, width: h.b + 2 * pad, height: h.h + 2 * pad }}
+              />
+            );
+          })}
           <svg className="brett-verbindungen" aria-hidden={!aendern || wz !== "schieben"}>
             {strecken.map(({ v, weg, kurve }) => {
               const aktiv = v.id === verbindung?.id;
@@ -2508,6 +2560,43 @@ export function BrettFlaeche({
                 onUmschalten={abdecken.umschalten}
               />
             )}
+            {/* Matrix-Raster per-tile blur-to-uncover veil and inside bottom-right letter badge (0.9, WBB1). */}
+            {sichtbareElemente.map((el) => {
+              const mx = el as { buchstabe?: string; aufdecken?: boolean };
+              const k = kistenJetzt.get(el.id);
+              if (!k || (!mx.buchstabe && !mx.aufdecken)) return null;
+              const verdeckt = mx.aufdecken === true && !aufgedecktZellen.has(el.id);
+              return [
+                verdeckt && (
+                  <button
+                    key={`${el.id}-aufdecken`}
+                    type="button"
+                    className="brett-aufdecken-schleier"
+                    aria-label={mx.buchstabe ? `Kachel ${mx.buchstabe} aufdecken` : "Kachel aufdecken"}
+                    style={{ left: k.x, top: k.y, width: k.b, height: k.h }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAufgedecktZellen((alt) => new Set(alt).add(el.id));
+                      // Persist uncovering in the board log when editable so switching boards keeps it open.
+                      if (aendern) schreibe({ art: "brett_aendere", id: el.id, felder: { aufdecken: null } });
+                    }}
+                  >
+                    Klick zum Aufdecken
+                  </button>
+                ),
+                mx.buchstabe && (
+                  <span
+                    key={`${el.id}-buchstabe`}
+                    className="brett-buchstabe"
+                    aria-hidden="true"
+                    style={{ left: k.x + k.b - 22, top: k.y + k.h - 22, right: "auto", bottom: "auto" }}
+                  >
+                    {mx.buchstabe}
+                  </span>
+                ),
+              ];
+            })}
           </div>
           {fertige.map((f) => (
             <svg key={f.id} className="brett-spur stift" aria-hidden="true">

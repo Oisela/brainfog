@@ -14,7 +14,7 @@ import { offeneDatei, type FreiErgebnis, type FreiKontext } from "../tutor/frei/
 import { mitUebungLiveBlick } from "../liveblick/uebungBruecke";
 import { hansKachelBus } from "../tutor/frei/hansKachelBus";
 import { freiSteuerung } from "../tutor/frei/steuerung";
-import { strukturBus, strukturKontextText } from "../tutor/strukturBus";
+import { planKontextText, planOrt } from "./planOrt";
 import { leiste } from "../sprache/LeisteKnoepfe";
 import { liveModus } from "../sprache/live";
 import { istVerdeckteRunde } from "../tutor/frei/verdeckt";
@@ -590,7 +590,7 @@ export function abonniereDran(l: () => void): () => void {
 /** What the tutor sees beside the order: the board by its ID even before the page reported it (right after Go). */
 export function kontext(brett: string): FreiKontext {
   const sicht = gezeigtesBrett();
-  const struktur = strukturKontextText(strukturBus.stand());
+  const struktur = planKontextText(planOrt.stand());
   return mitUebungLiveBlick({
     ansicht: "tutor",
     fach: null,

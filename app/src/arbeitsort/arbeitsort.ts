@@ -1,7 +1,7 @@
+import { planOrt } from "../brett/planOrt";
 import { tutorBrett } from "../brett/seite";
 import { lies, loesche, schreib } from "../einstellungen/speicher";
 import { istAnsicht, type AnsichtId } from "../layout/ansichten";
-import { strukturBus } from "../tutor/strukturBus";
 
 /** LocalStorage key holding the last active workspace snapshot across updates and restarts. */
 export const ARBEITSORT_KEY = "lern.arbeitsort";
@@ -192,16 +192,8 @@ function standardLiveSnapshot(basis: Arbeitsort | null): Partial<Pick<Arbeitsort
   const ergebnis: Partial<Pick<Arbeitsort, "whiteboard" | "lektion" | "tutor">> = {};
 
   const brett = tutorBrett.zustand();
-  const s = strukturBus.stand();
-  if (s.modus && s.modus !== "chat" && s.brettId && (!brett?.brett || s.brettId === brett.brett)) {
-    const schritt = s.modus === "uebung" ? s.aufgabeIdx : s.kapitelIdx;
-    ergebnis.lektion = {
-      id: s.brettId,
-      modus: s.modus,
-      ...(endlich(schritt) && schritt >= 0 ? { schritt } : {}),
-      ...(s.titel ? { titel: s.titel } : {}),
-    };
-  }
+  const ort = planOrt.stand();
+  if (ort) ergebnis.lektion = { id: ort.brettId, modus: ort.modus, schritt: ort.schritt, titel: ort.titel };
   if (brett?.brett) {
     const el = typeof document !== "undefined" ? document.querySelector(".brett-welt") : null;
     const alt = basis?.whiteboard?.id === brett.brett ? basis.whiteboard : null;

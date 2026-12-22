@@ -125,6 +125,10 @@
   gap: var(--brett-luft, var(--s2));
   pointer-events: auto;
 }
+/* Keeps „Korrigieren“ clear of the focus ring around the writing sheet. */
+.sb-wurzel + .lb-uebung {
+  margin-top: var(--s3);
+}
 .uebung-verdeckt-knoepfe:empty,
 .lb-uebung:empty {
   display: none;

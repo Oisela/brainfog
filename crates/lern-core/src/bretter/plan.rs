@@ -421,6 +421,10 @@ pub struct PlanStand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub ausblend_stufe: Option<crate::gehirn::AusblendStufe>,
+    /// Where the learner writes his solution in an exercise (`app` or `papier`; 0.9, WBB1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub schreibort: Option<super::uebung::Schreibort>,
 }
 
 /// A new lesson's whiteboard and the ID of its plan.
@@ -2275,6 +2279,8 @@ pub(super) struct Lauf {
     pub(super) sitzen: Vec<usize>,
     /// Backward-fading stage applied to the prepared solution sheet at Go (#2123).
     pub(super) ausblend_stufe: Option<crate::gehirn::AusblendStufe>,
+    /// Where the learner writes in an exercise, read from `wb_plan.schreibort` (0.9, WBB1).
+    pub(super) schreibort: Option<super::uebung::Schreibort>,
     /// The lesson sketch of this plan (LK2), from its `wb_skizze`.
     skizze: Option<Lehrskizze>,
 }
@@ -2368,6 +2374,7 @@ pub(super) fn lauf(vault: &Vault, brett: &str) -> Result<Option<Lauf>> {
         erzeugen: lies("erzeugen").as_bool().unwrap_or(false),
         sitzen: serde_json::from_value(lies("sitzen")).unwrap_or_default(),
         ausblend_stufe: serde_json::from_value(lies("ausblend_stufe")).ok(),
+        schreibort: serde_json::from_value(lies("schreibort")).ok(),
         skizze: skizze_aus_log(&log, &plan),
     };
     Ok(Some(lauf))
@@ -3844,6 +3851,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
     let abspiel_bis = abspiel
         .as_ref()
         .and_then(|e| e.get("bis")?.as_u64().map(|b| b as usize));
+    let schreibort = (l.ablauf == "uebung").then(|| l.schreibort.unwrap_or_default());
     Ok(Some(PlanStand {
         plan: l.plan,
         ablauf: l.ablauf,
@@ -3858,6 +3866,7 @@ pub fn stand(vault: &Vault, brett: &str) -> Result<Option<PlanStand>> {
         theorie,
         zwischen,
         ausblend_stufe: l.ausblend_stufe,
+        schreibort,
     }))
 }
 

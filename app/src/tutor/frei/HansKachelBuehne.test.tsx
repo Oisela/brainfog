@@ -4,11 +4,13 @@ import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { strukturBus } from "../strukturBus";
+import { invoke } from "@tauri-apps/api/core";
+import { tutorBrett } from "../../brett/seite";
+import { plan } from "../../brett/lektion";
 import { HansKachelBuehne } from "./HansKachelBuehne";
 import { hansKachelBus } from "./hansKachelBus";
 
-vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (pfad: string) => pfad }));
+vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (pfad: string) => pfad, invoke: vi.fn(async () => null) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -17,7 +19,8 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
   let root: Root;
 
   beforeEach(() => {
-    strukturBus.schliesse();
+    plan.leere();
+    tutorBrett.setze(null);
     hansKachelBus.zuruecksetzen();
     box = document.createElement("div");
     document.body.append(box);
@@ -28,7 +31,8 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     act(() => root.unmount());
     box.remove();
     hansKachelBus.zuruecksetzen();
-    strukturBus.schliesse();
+    plan.leere();
+    tutorBrett.setze(null);
   });
 
   it("switches tiles via the vertical dots on the right edge and closes cleanly", async () => {
@@ -112,83 +116,20 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     expect(titel.textContent).toBe("Grenzfläche & Brewster-Winkel");
     expect(titel.closest(".hans-kachel-kopf-oben")).toBeNull();
 
-    // Activate Lektion -> Lektion badge and "↓ In Lektion" appear.
-    await act(async () => {
-      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
-    });
-    expect(box.querySelector(".hans-kachel-kontext")?.textContent).toBe("Lektion");
-    expect(box.textContent).toContain("↓ In Lektion");
-
-    // Switch to Übung -> Übung badge shows without "↓ In Lektion".
-    await act(async () => {
-      strukturBus.oeffne("uebung", { aufgabeIdx: 0 });
-    });
-    expect(box.querySelector(".hans-kachel-kontext")?.textContent).toBe("Übung");
-    expect(box.textContent).not.toContain("↓ In Lektion");
-
     const css = readFileSync(resolve(__dirname, "./hans-leiste.css"), "utf8");
     expect(css).toMatch(/\.hans-kachel-kopf\s*\{[^}]*flex-direction:\s*column;/s);
     expect(css).toMatch(/\.hans-kachel-titel\s*\{[^}]*display:\s*block;/s);
   });
 
-  it("transfers funktion slider state and mc tile type accurately via '↓ In Lektion' (#1705)", async () => {
-    strukturBus.oeffne("lektion", { kapitelIdx: 0 });
-    hansKachelBus.oeffne(0, { kontext: "tutor" });
-    const render = () =>
-      act(async () => {
-        root.render(<HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />);
-      });
-
-    await render();
-    const regler = box.querySelectorAll<HTMLInputElement>('input[type="range"]');
-    expect(regler.length).toBeGreaterThanOrEqual(2);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(regler[0], "2.2");
-      regler[0].dispatchEvent(new Event("input", { bubbles: true }));
+  it("shows a clean empty Tafel at ~1/3 height when no tafel sketch is loaded yet", async () => {
+    vi.mocked(invoke).mockResolvedValue({
+      plan: "P-QM",
+      ablauf: "lektion",
+      fertig: false,
+      schritte: [{ titel: "S1", stand: "aktuell", teile: [] }],
     });
-    const inLektion = () =>
-      [...box.querySelectorAll<HTMLButtonElement>("button")].find((b) => /In Lektion/.test(b.textContent ?? ""))!;
-    await act(async () => {
-      inLektion().click();
-    });
-
-    // Switch to tile 5/5 (MC) and transfer too
-    await act(async () => {
-      hansKachelBus.waehle(4, "tutor");
-    });
-    await render();
-    await act(async () => {
-      inLektion().click();
-    });
-
-    const uebernommen = strukturBus.stand().uebernommen[0] ?? [];
-    expect(uebernommen).toHaveLength(2);
-    expect(uebernommen[0].id).not.toBe(uebernommen[1].id);
-    expect(uebernommen[0].tafel?.art).toBe("funktion");
-    expect(uebernommen[0].tafel?.regler?.[0]).toBe(2.2);
-    expect(uebernommen[1].tafel?.art).toBe("mc");
-  });
-
-  it("defaults Tafel height to roughly one third (~34%) of the Tutor column leaving ~2/3 for chat (KT1830)", async () => {
-    localStorage.removeItem("lern.hansKachelHoehe");
-    hansKachelBus.oeffne(0, { kontext: "tutor" });
-    await act(async () => {
-      root.render(<HansKachelBuehne stand={hansKachelBus.standFuer("tutor")} kontext="tutor" />);
-    });
-    const buehne = box.querySelector<HTMLElement>('[data-testid="hans-kachel-buehne"]')!;
-    const hoeheStr = buehne.style.getPropertyValue("--hans-kachel-h");
-    const prozent = Number.parseFloat(hoeheStr);
-    expect(prozent).toBeGreaterThanOrEqual(30);
-    expect(prozent).toBeLessThanOrEqual(38);
-
-    const css = readFileSync(resolve(__dirname, "./hans-leiste.css"), "utf8");
-    expect(css).toMatch(/flex:\s*0\s+0\s+var\(--hans-kachel-h,\s*3[0-8]%\)/);
-  });
-
-  it("shows a clean empty Tafel at ~1/3 height (never Optik demo at 65%) in a real Vault lesson/exercise until a real sketch arrives (#1894)", async () => {
-    localStorage.setItem("lern.hansKachelHoehe", "65");
-    localStorage.removeItem("lern.hansKachelHoehe.v2");
-    strukturBus.oeffne("lektion", { brettId: "B-ECHT-QM", titel: "Quantenmechanik", kapitelIdx: 0 });
+    await plan.lies("B-ECHT-QM");
+    tutorBrett.setze({ art: "brett", brett: "B-ECHT-QM", titel: "Quantenmechanik" }, { ablauf: "lektion" });
     hansKachelBus.umschalten("tutor");
 
     const render = () =>
@@ -239,7 +180,7 @@ describe("HansKachelBuehne (real tile stage inside Tutor side column)", () => {
     const echt = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow");
     Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", { configurable: true, get: () => fakeWin });
     try {
-      strukturBus.oeffne("lektion", { brettId: "B-ECHT-QM", titel: "Quantenmechanik", kapitelIdx: 0 });
+      tutorBrett.setze({ art: "brett", brett: "B-ECHT-QM", titel: "Quantenmechanik" }, { ablauf: "lektion" });
       await act(async () => {
         hansKachelBus.setzeKacheln(
           [

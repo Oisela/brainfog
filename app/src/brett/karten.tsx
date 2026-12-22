@@ -12,9 +12,11 @@ import { Schalter } from "../design/Schalter";
 import { wegStationen, ZUSAMMENFASSUNG } from "./abschluss";
 import { EINHEIT, huelle, skizzeVon, spitze, umSkizze, zeichnungVon, type Kiste } from "./geometrie";
 export { skizzeVon, zeichnungVon };
+import { AbfrageKachel } from "./kacheln/Abfrage";
 import { AusschnittKarte } from "./AusschnittKarte";
 import { BildKachel } from "./kacheln/Bild";
 import { TafelKarte } from "./kacheln/Erklaer";
+import { AnwendungKachel, KopieKachel } from "./kacheln/KachelRahmen";
 import { FrageKarte } from "./FrageKarte";
 import { RahmenKarte } from "./RahmenKarte";
 import { Platzhalter } from "./kacheln/Platzhalter";
@@ -484,6 +486,9 @@ export const KARTEN: Karten = {
     );
   },
   strich: ({ el }) => <StrichKachel el={el} style={{ color: farbe(el.farbe) }} />,
+  abfrage: ({ el }) => <AbfrageKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
+  anwendung: ({ el }) => <AnwendungKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
+  kopie: ({ el }) => <KopieKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
 };
 
 /**

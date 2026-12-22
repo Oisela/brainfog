@@ -303,13 +303,7 @@ describe("tutor window on a small screen (test Z1d, E6)", () => {
     expect(engZettelZuLinks.stil(".wb-rand").display).toBe("flex");
     expect(engZettelZuLinks.stil(".wb-rand").right).toBe("16px");
 
-    // 4. Structured exercise without .wb-kopf: .sf-seite keeps full width and .wb-pdf stays at top: 0.
-    const engStruktur = baue(800, 720, { struktur: true });
-    expect(engStruktur.stil(".sf-seite").left).toBe("0px");
-    expect(engStruktur.stil(".sf-seite").right).toBe("0px");
-    expect(engStruktur.stil(".wb-pdf").top).toBe("0px");
-
-    // 5. At 800 × 720 with Tutor collapsed or floating bottom bar, side-by-side Whiteboard + PDF stays intact.
+    // 4. At 800 × 720 with Tutor collapsed or floating bottom bar, side-by-side Whiteboard + PDF stays intact.
     for (const tutor of ["zu", "unten"] as const) {
       const ohneSpalte = baue(800, 720, { tutor });
       expect(ohneSpalte.stil(".brett").right).toBe("346px");

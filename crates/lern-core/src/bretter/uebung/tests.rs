@@ -5882,12 +5882,18 @@ fn an_exercise_on_paper_starts_and_logs_its_schreibort() {
         let b = begonnen(&v, w);
         let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
         let plan = log.iter().find(|e| e["art"] == "wb_plan").unwrap();
-        plan.get("schreibort").cloned()
+        let stand = crate::bretter::plan::stand(&v, &b.kopf.id)
+            .unwrap()
+            .unwrap();
+        (plan.get("schreibort").cloned(), stand.schreibort)
     };
     let mut w = wunsch(&blatt, true, false);
-    assert_eq!(schreibort(&w), None);
+    assert_eq!(schreibort(&w), (None, Some(Schreibort::App)));
     w.schreibort = Schreibort::Papier;
-    assert_eq!(schreibort(&w), Some(json!("papier")));
+    assert_eq!(
+        schreibort(&w),
+        (Some(json!("papier")), Some(Schreibort::Papier))
+    );
 }
 
 #[test]
