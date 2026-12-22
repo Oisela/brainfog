@@ -42,7 +42,7 @@ export function pruefeDateiname(roh: string): DateinameErgebnis {
       fehler: 'Ungültiger Dateiname: Die Zeichen < > : " | ? * sind nicht erlaubt.',
     };
   }
-  const basis = roh.split(".")[0];
+  const basis = roh.split(".")[0].trimEnd();
   if (RESERVIERT_WINDOWS.test(basis)) {
     return {
       ok: false,
