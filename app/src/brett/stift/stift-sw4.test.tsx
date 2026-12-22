@@ -657,10 +657,9 @@ describe("SW4 UI: SchreibLeinwand hardware eraser button, palm cooldown, toolbar
         </div>,
       ),
     );
-    await vi.waitFor(() => expect(host.querySelector(".lb-schreibblatt-knopf")).not.toBeNull());
+    await vi.waitFor(() => expect(host.querySelector('canvas[data-layer="live"]')).not.toBeNull());
 
-    // Open writing sheet on Loesungsblatt -> marks tile with data-stift-aktiv="true" (touch-action: none).
-    await act(async () => host.querySelector<HTMLButtonElement>(".lb-schreibblatt-knopf")!.click());
+    // Writing sheet is open by default (schreibort "app") -> marks tile with data-stift-aktiv="true" (touch-action: none).
     const tile = host.querySelector<HTMLDivElement>(".brett-loesungsblatt")!;
     expect(tile.dataset.stiftAktiv).toBe("true");
 
