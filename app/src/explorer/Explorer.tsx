@@ -1347,12 +1347,13 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         <button type="button" role="menuitem" disabled={!d.da} title={fehlt} onClick={tu(() => { lektionFenster.oeffne({ datei: d.kennung, cortex, uebung: true }); })}>
           <SymbolBild name="aufgaben" /> {t("Übung erstellen", "Create exercise")}
         </button>
-        {import.meta.env.DEV && endung(d.pfad) === "pdf" && (
+        {endung(d.pfad) === "pdf" && (
           <button
             type="button"
             role="menuitem"
             disabled={!d.da}
-            title={fehlt}
+            title={fehlt ?? t("Diese PDF als Probeprüfung starten", "Start this PDF as a mock exam")}
+            aria-label={t("Probeprüfung starten", "Start mock exam")}
             onClick={tu(() => {
               geheZu("tutor");
               window.dispatchEvent(new CustomEvent("brainfog:probepruefung-starten", { detail: { datei: d.kennung, pfad: d.pfad, cortex } }));

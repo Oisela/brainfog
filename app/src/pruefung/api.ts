@@ -47,9 +47,17 @@ export interface AusblickLuecke {
   top_hebel: boolean;
 }
 
-export type PrueferStil = "wohlwollend" | "realistisch" | "streng";
+export type PrueferStil = "wohlwollend" | "nachbohrend" | "streng";
 export type MuendlichEingabe = "stimme" | "tippen";
 export type MuendlichStand = "sitzt" | "wacklig" | "nicht";
+
+export interface ProbeStartOptionen {
+  limit_min: number | null;
+  zeit_aktiv: boolean;
+  schreib_modus: "app" | "papier" | null;
+  zwischen_korrektur: boolean;
+  brett_id: string | null;
+}
 
 export interface MuendlichKonfig {
   fach: string;
@@ -192,6 +200,14 @@ export function probeEntwurfLaden(probeId: string): Promise<ProbeEntwurf | null>
 
 export function probeEntwurfLoeschen(probeId: string): Promise<boolean> {
   return invoke<boolean>("probe_entwurf_loeschen", { probeId });
+}
+
+export function probeStartenOptionen(pruefungId: string, optionen: ProbeStartOptionen): Promise<string> {
+  return invoke<string>("probe_starten_optionen", { pruefungId, optionen });
+}
+
+export function probeTutorGesperrt(): Promise<string | null> {
+  return isTauri() ? invoke<string | null>("probe_tutor_gesperrt") : Promise.resolve(null);
 }
 
 /** Shows a calm loading hint only after 200 ms so quick calls never flash (D12). */

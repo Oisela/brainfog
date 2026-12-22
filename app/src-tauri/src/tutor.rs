@@ -389,6 +389,7 @@ pub async fn tutor_frage(
         "tutor_frage",
         async {
             let vault = aktueller_vault(&state)?;
+            crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
             let mut prompt =
                 ki::lade_prompt(&vault, ki::STANDARD_NAME).map_err(|e| e.to_string())?;
             let lektion = state
@@ -758,6 +759,7 @@ pub async fn gefuehrt_zug(
         "gefuehrt_zug",
         async {
             let vault = aktueller_vault(&state)?;
+            crate::pruefung::pruefe_tutor_nicht_stumm(&vault)?;
             lern_core::absturz::setze_breadcrumb(&vault, "tutor_runde");
             // Slot first: read before it, a second click would pay for a turn on an old state.
             let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;

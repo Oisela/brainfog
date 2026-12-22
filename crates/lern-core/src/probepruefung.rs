@@ -83,7 +83,8 @@ pub enum Phase {
 struct Verlauf {
     pruefung: Id,
     t_start: DateTime<FixedOffset>,
-    limit: Duration,
+    /// `None` when started with "Zeit: AUS" (`ohne_limit: true`).
+    limit: Option<Duration>,
     phase: Phase,
     /// Calculating time up to `seit` (without pauses).
     gerechnet: Duration,
@@ -136,16 +137,24 @@ fn schritt(v: &mut Option<Verlauf>, e: &Event) {
         // Only the first valid start counts; a second one cannot reset the clock.
         (ART_START, None) => {
             let pruefung = str_field(e, "pruefung").and_then(|s| s.parse().ok());
-            let limit = e
-                .get("limit_min")
-                .and_then(Value::as_u64)
-                .filter(|m| *m > 0)
-                .and_then(|m| i64::try_from(m).ok());
+            let ohne_limit = e
+                .get("ohne_limit")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let limit = if ohne_limit {
+                Some(None)
+            } else {
+                e.get("limit_min")
+                    .and_then(Value::as_u64)
+                    .filter(|m| *m > 0)
+                    .and_then(|m| i64::try_from(m).ok())
+                    .map(|m| Some(Duration::minutes(m)))
+            };
             if let (Some(pruefung), Some(limit)) = (pruefung, limit) {
                 *v = Some(Verlauf {
                     pruefung,
                     t_start: t,
-                    limit: Duration::minutes(limit),
+                    limit,
                     phase: Phase::Laeuft,
                     gerechnet: Duration::zero(),
                     pausiert: Duration::zero(),
@@ -199,6 +208,25 @@ pub fn probe_ids(events: &[Event]) -> Vec<(Id, Id, DateTime<FixedOffset>)> {
     out
 }
 
+/// Returns the ID of an active (started and not yet handed in) written mock exam, if any.
+/// Used by the Tutor runtime to enforce hard muting during written exams.
+pub fn aktive_schriftliche_pruefung_in(events: &[Event]) -> Option<Id> {
+    // Check newest first so a currently running exam is found immediately.
+    for (probe, _, _) in probe_ids(events).into_iter().rev() {
+        if let Some(v) = verlauf(events, probe) {
+            if v.phase != Phase::Abgegeben {
+                return Some(probe);
+            }
+        }
+    }
+    None
+}
+
+/// Vault helper for [`aktive_schriftliche_pruefung_in`].
+pub fn aktive_schriftliche_pruefung(vault: &Vault) -> Result<Option<Id>> {
+    Ok(aktive_schriftliche_pruefung_in(&lade(vault)?))
+}
+
 // ---------------------------------------------------------------------------
 // Clock
 // ---------------------------------------------------------------------------
@@ -209,10 +237,13 @@ pub struct Uhr {
     pub gerechnet: Duration,
     /// Time spent paused (the real exam has no pauses, so it is reported separately).
     pub pausiert: Duration,
+    /// `Duration::zero()` when `ohne_limit` is true.
     pub limit: Duration,
-    /// Zero once the limit is passed, never negative.
+    /// True when the mock exam was started with "Zeit: AUS" (no time limit).
+    pub ohne_limit: bool,
+    /// Zero once the limit is passed (or when `ohne_limit` is true), never negative.
     pub rest: Duration,
-    /// Going over is allowed (the user decides) but shown.
+    /// Going over is allowed (the user decides) but shown. Always zero when `ohne_limit` is true.
     pub ueberzogen: Duration,
     pub laeuft: bool,
     pub abgegeben: bool,
@@ -227,12 +258,22 @@ pub fn uhr(events: &[Event], probe: Id, jetzt: DateTime<FixedOffset>) -> Option<
         Phase::Pausiert => pausiert += v.bis(jetzt),
         Phase::Abgegeben => {}
     }
+    let (limit, ohne_limit, rest, ueberzogen) = match v.limit {
+        Some(lim) => (
+            lim,
+            false,
+            (lim - gerechnet).max(Duration::zero()),
+            (gerechnet - lim).max(Duration::zero()),
+        ),
+        None => (Duration::zero(), true, Duration::zero(), Duration::zero()),
+    };
     Some(Uhr {
         gerechnet,
         pausiert,
-        limit: v.limit,
-        rest: (v.limit - gerechnet).max(Duration::zero()),
-        ueberzogen: (gerechnet - v.limit).max(Duration::zero()),
+        limit,
+        ohne_limit,
+        rest,
+        ueberzogen,
         laeuft: v.phase == Phase::Laeuft,
         abgegeben: v.phase == Phase::Abgegeben,
     })
@@ -550,7 +591,9 @@ pub fn auswerten(events: &[Event], probe: Id, pruefung: &Pruefung) -> Result<Aus
         differenz: erwartet.filter(|_| vollstaendig).map(|e| erreicht - e),
         minuten,
         pause_min: minutes(v.pausiert),
-        ueberzogen_min: minutes((v.gerechnet - v.limit).max(Duration::zero())),
+        ueberzogen_min: v.limit.map_or(0.0, |lim| {
+            minutes((v.gerechnet - lim).max(Duration::zero()))
+        }),
         minuten_pro_punkt: (vollstaendig && erreicht > 0.0).then(|| minuten / erreicht),
         note: pruefung
             .notenschluessel
@@ -622,10 +665,51 @@ fn wrong_phase(probe: Id, noetig: &str) -> Error {
 // (`Verlauf::zuletzt`): the log is sorted by time, so an earlier time would
 // move the event before ones the phase check already relied on.
 
+fn default_true() -> bool {
+    true
+}
+
+/// Extended options for starting a written mock exam (v0.9, WF3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeStartOptionen {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_min: Option<u32>,
+    /// `false` = "Zeit: AUS" (no time limit). Defaults to `true`.
+    #[serde(default = "default_true")]
+    pub zeit_aktiv: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schreib_modus: Option<String>,
+    #[serde(default)]
+    pub zwischen_korrektur: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brett_id: Option<String>,
+}
+
+impl Default for ProbeStartOptionen {
+    fn default() -> Self {
+        Self {
+            limit_min: None,
+            zeit_aktiv: true,
+            schreib_modus: None,
+            zwischen_korrektur: false,
+            brett_id: None,
+        }
+    }
+}
+
 /// Starts a mock exam. `limit_min` defaults to the exam's `dauer_min`; without
 /// either there is no limit to work against, so that is refused.
 pub fn starte(vault: &Vault, pruefung: &Pruefung, limit_min: Option<u32>) -> Result<Id> {
     starte_at(vault, pruefung, limit_min, jetzt())
+}
+
+/// Starts a mock exam with extended WF3 options (including `zeit_aktiv: false` for "Zeit: AUS").
+pub fn starte_mit_optionen(
+    vault: &Vault,
+    pruefung: &Pruefung,
+    optionen: &ProbeStartOptionen,
+) -> Result<Id> {
+    starte_mit_optionen_at(vault, pruefung, optionen, jetzt())
 }
 
 fn starte_at(
@@ -634,29 +718,68 @@ fn starte_at(
     limit_min: Option<u32>,
     t: DateTime<FixedOffset>,
 ) -> Result<Id> {
+    starte_mit_optionen_at(
+        vault,
+        pruefung,
+        &ProbeStartOptionen {
+            limit_min,
+            zeit_aktiv: true,
+            ..Default::default()
+        },
+        t,
+    )
+}
+
+fn starte_mit_optionen_at(
+    vault: &Vault,
+    pruefung: &Pruefung,
+    optionen: &ProbeStartOptionen,
+    t: DateTime<FixedOffset>,
+) -> Result<Id> {
     if pruefung.teilaufgaben.is_empty() {
         return Err(Error::InvalidEvent(
             "pruefung has no teilaufgaben to correct afterwards".into(),
         ));
     }
-    if limit_min == Some(0) {
-        return Err(Error::InvalidEvent(
-            "limit_min must be at least 1 minute".into(),
-        ));
+    let mut felder = json!({
+        "probe": "",
+        "pruefung": pruefung.id.to_string(),
+    });
+    if optionen.zeit_aktiv {
+        if optionen.limit_min == Some(0) {
+            return Err(Error::InvalidEvent(
+                "limit_min must be at least 1 minute".into(),
+            ));
+        }
+        let limit = optionen
+            .limit_min
+            .or(pruefung.dauer_min)
+            .filter(|m| *m > 0)
+            .ok_or_else(|| {
+                Error::InvalidEvent("no time limit: pruefung has no `dauer`, pass limit_min".into())
+            })?;
+        felder["limit_min"] = json!(limit);
+    } else {
+        felder["ohne_limit"] = json!(true);
     }
-    let limit = limit_min
-        .or(pruefung.dauer_min)
-        .filter(|m| *m > 0)
-        .ok_or_else(|| {
-            Error::InvalidEvent("no time limit: pruefung has no `dauer`, pass limit_min".into())
-        })?;
+    if let Some(ref modus) = optionen.schreib_modus {
+        let m = modus.trim();
+        if !m.is_empty() {
+            felder["schreib_modus"] = json!(m);
+        }
+    }
+    if optionen.zwischen_korrektur {
+        felder["zwischen_korrektur"] = json!(true);
+    }
+    if let Some(ref brett) = optionen.brett_id {
+        let b = brett.trim();
+        if !b.is_empty() {
+            felder["brett_id"] = json!(b);
+        }
+    }
     let probe = Id::new();
-    anhaengen(
-        vault,
-        t,
-        ART_START,
-        json!({"probe": probe.to_string(), "pruefung": pruefung.id.to_string(), "limit_min": limit}),
-    )?;
+    felder["probe"] = json!(probe.to_string());
+    anhaengen(vault, t, ART_START, felder)?;
     Ok(probe)
 }
 
@@ -1791,5 +1914,50 @@ mod tests {
         // The same read does see an attempt once one is started.
         starte_at(&vault, &exam(), None, at("10:00:00")).unwrap();
         assert_eq!(probe_ids(&events_of(&vault)).len(), 1);
+    }
+
+    #[test]
+    fn starte_mit_optionen_supports_zeit_aus_and_tracks_active_written_exam() {
+        let (_dir, vault) = vault();
+        let mut p = exam();
+        p.dauer_min = None;
+
+        // With zeit_aktiv: false ("Zeit: AUS"), starting without any limit succeeds.
+        let probe = starte_mit_optionen_at(
+            &vault,
+            &p,
+            &ProbeStartOptionen {
+                limit_min: None,
+                zeit_aktiv: false,
+                schreib_modus: Some("app".into()),
+                zwischen_korrektur: true,
+                brett_id: Some("brett-1".into()),
+            },
+            at("10:00:00"),
+        )
+        .unwrap();
+
+        let evs = events_of(&vault);
+        let u = uhr(&evs, probe, at("10:45:00")).unwrap();
+        assert!(u.ohne_limit);
+        assert_eq!(u.limit, Duration::zero());
+        assert_eq!(u.rest, Duration::zero());
+        assert_eq!(u.ueberzogen, Duration::zero());
+        assert_eq!(u.gerechnet, Duration::minutes(45));
+        assert!(u.laeuft);
+        assert!(!u.abgegeben);
+
+        // Hard tutor muting: active while running AND while paused; lifted only after hand-in.
+        assert_eq!(aktive_schriftliche_pruefung(&vault).unwrap(), Some(probe));
+        pausiere_at(&vault, probe, at("10:45:00")).unwrap();
+        assert_eq!(aktive_schriftliche_pruefung(&vault).unwrap(), Some(probe));
+        weiter_at(&vault, probe, at("10:50:00")).unwrap();
+        assert_eq!(aktive_schriftliche_pruefung(&vault).unwrap(), Some(probe));
+        gib_ab_at(&vault, probe, at("11:00:00")).unwrap();
+        assert_eq!(aktive_schriftliche_pruefung(&vault).unwrap(), None);
+
+        let a = auswerten(&events_of(&vault), probe, &p).unwrap();
+        assert_eq!(a.ueberzogen_min, 0.0);
+        assert!((a.minuten - 55.0).abs() < 1e-6);
     }
 }

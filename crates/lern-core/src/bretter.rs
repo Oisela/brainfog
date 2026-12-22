@@ -551,6 +551,36 @@ pub enum Form {
         #[serde(flatten)]
         rahmen: Rahmen,
     },
+    /// Written mock-exam answer sheet on the whiteboard (0.9, WF3).
+    Pruefblatt {
+        probe_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        pruefung_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        schreib_modus: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        zwischen_korrektur: Option<bool>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// Written mock-exam evaluation & balance tile on the whiteboard (0.9, WF3).
+    Pruefbilanz {
+        probe_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        pruefung_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
 }
 
 /// The head of a board, from `brett.md`.
@@ -1672,6 +1702,38 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
             rahmen(r)?;
             if let Some(t) = titel {
                 laenge("titel", t, 0, MAX_KASTEN_TITEL)?;
+            }
+        }
+        Form::Pruefblatt {
+            probe_id,
+            titel,
+            schreib_modus,
+            rahmen: r,
+            ..
+        } => {
+            rahmen(r)?;
+            laenge("probe_id", probe_id, 1, 64)?;
+            if let Some(t) = titel {
+                laenge("titel", t, 0, MAX_TITEL)?;
+            }
+            if let Some(m) = schreib_modus {
+                if !matches!(m.as_str(), "app" | "papier") {
+                    return Err(format!(
+                        "`schreib_modus` „{m}“ muss `app` oder `papier` sein."
+                    ));
+                }
+            }
+        }
+        Form::Pruefbilanz {
+            probe_id,
+            titel,
+            rahmen: r,
+            ..
+        } => {
+            rahmen(r)?;
+            laenge("probe_id", probe_id, 1, 64)?;
+            if let Some(t) = titel {
+                laenge("titel", t, 0, MAX_TITEL)?;
             }
         }
         Form::Rechnung { .. } | Form::Strich { .. } => {}
