@@ -46,7 +46,7 @@ export interface ExportOptionen {
  */
 export function zeichneStrichAufCanvas(
   ctx: CanvasRenderingContext2D,
-  strich: Pick<SchreibStrich, "punkte" | "zeigerArt" | "farbe" | "basisBreite" | "art">,
+  strich: Pick<SchreibStrich, "punkte" | "zeigerArt" | "farbe" | "basisBreite" | "art" | "eckig">,
   tinteFarbe = EXPORT_TINTE,
   farbPalette?: StiftFarbPalette,
 ): void {
@@ -122,7 +122,9 @@ export function zeichneStrichAufCanvas(
     ctx.lineWidth = strich.basisBreite;
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
-    if (n === 2) {
+    if (strich.eckig) {
+      for (let i = 1; i < n; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    } else if (n === 2) {
       ctx.lineTo(pts[1].x, pts[1].y);
     } else if (n === 3) {
       ctx.quadraticCurveTo(pts[1].x, pts[1].y, pts[2].x, pts[2].y);

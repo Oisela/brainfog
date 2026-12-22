@@ -1,6 +1,7 @@
 import { lies, loesche, schreib } from "../../einstellungen/speicher";
+import { istFormWerkzeug, type FormWerkzeug } from "./formen";
 
-export type SchreibWerkzeug = "stift" | "marker" | "radierer" | "auswahl";
+export type SchreibWerkzeug = "stift" | "marker" | "radierer" | "auswahl" | FormWerkzeug;
 export type StiftFarbeId = "ink" | "blau" | "rot" | "gruen";
 export type StiftStaerkeId = "fein" | "mittel" | "dick";
 export type RadierModus = "strich" | "punkt";
@@ -62,7 +63,7 @@ const FARBE_NACH_ID = new Map<string, StiftFarbeOption>(STIFT_FARBEN.map((f) => 
 const STAERKE_NACH_ID = new Map<string, StiftStaerkeOption>(STIFT_STAERKEN.map((s) => [s.id, s]));
 
 function istWerkzeug(v: unknown): v is SchreibWerkzeug {
-  return v === "stift" || v === "marker" || v === "radierer" || v === "auswahl";
+  return v === "stift" || v === "marker" || v === "radierer" || v === "auswahl" || istFormWerkzeug(v);
 }
 
 function istFarbe(v: unknown): v is StiftFarbeId {
