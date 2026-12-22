@@ -203,3 +203,63 @@ fn pages_start_at_the_link_and_run_as_long_as_seiten() {
     assert_eq!(s(Some("1-2"), Some("https://example.org/s.pdf")), None);
     assert_eq!(s(Some("1-2"), None), None);
 }
+
+#[test]
+fn handles_empty_inputs_bom_crlf_and_multibyte_utf8_deterministically() {
+    let abschnitt = |seiten: Option<&str>, link: Option<&str>| LeseAbschnitt {
+        nr: "1".into(),
+        titel: "Übung α → ∞ 🧪".into(),
+        art: Default::default(),
+        quelle: None,
+        seiten: seiten.map(Into::into),
+        link: link.map(Into::into),
+        minuten: None,
+        themen: vec![],
+        knoten: vec![],
+        optional: false,
+        gelesen: false,
+        am: None,
+    };
+
+    // Empty / trailing-slash / reversed ranges return None deterministically.
+    assert_eq!(seiten_von(&abschnitt(Some(""), Some("ordner/"))), None);
+    assert_eq!(
+        seiten_von(&abschnitt(Some("10-5"), Some("s.pdf"))),
+        Some(("s.pdf".into(), 10, 10))
+    );
+    assert_eq!(seiten_von(&abschnitt(Some("—"), Some("s.pdf"))), None);
+    assert_eq!(
+        seiten_von(&abschnitt(
+            Some("\u{FEFF}§ Übung α, S. 12–15\r\n"),
+            Some("\u{FEFF}ordner/Skript_α_🧪.pdf#page=20")
+        )),
+        Some(("Skript_α_🧪.pdf".into(), 20, 23))
+    );
+
+    // Subject with empty topics, BOM-prefixed fach_id, and CRLF/BOM reading plan.
+    let dir = tempfile::tempdir().unwrap();
+    let v = Vault::init(dir.path()).unwrap();
+    let f = objekte::create(&v, Typ::Fach, "Quantenmechanik α 🧪", None).unwrap();
+    let fach = f.id().unwrap();
+    let ordner = f.path.parent().unwrap();
+    schreibe(
+        &ordner.join(leseplan::DATEI),
+        &format!(
+            "\u{FEFF}---\r\nid: {}\r\ntyp: leseplan\r\nschema: 1\r\ntitel: Skript α\r\nfach: {fach}\r\nabschnitte: []\r\n---\r\n",
+            Id::new()
+        ),
+    );
+    let a = abdeckung(
+        &v,
+        &format!("\u{FEFF} {fach} \r\n"),
+        "2026-11-06".parse().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(a.fach, fach.to_string());
+    assert!(a.leseplan);
+    assert!(a.abschnitte.is_empty());
+    assert!(a.teilaufgaben.is_empty());
+    assert!(a.nur_lernpfad.is_empty());
+    assert!(abdeckung(&v, "", "2026-11-06".parse().unwrap()).is_err());
+    assert!(abdeckung(&v, "\u{FEFF}   \r\n", "2026-11-06".parse().unwrap()).is_err());
+}

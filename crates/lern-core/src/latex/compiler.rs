@@ -1096,6 +1096,7 @@ pub fn parse_synctex_view_ausgabe(text: &str) -> Option<PdfStelle> {
     let mut h = 0.0_f64;
     let mut in_ergebnis = false;
 
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     for zeile in text.lines().map(str::trim) {
         if zeile == "SyncTeX result begin" {
             in_ergebnis = true;
@@ -1147,6 +1148,7 @@ pub fn parse_synctex_edit_ausgabe(text: &str) -> Option<QuellStelle> {
     let mut zeile_nr = None;
     let mut in_ergebnis = false;
 
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     for zeile in text.lines().map(str::trim) {
         if zeile == "SyncTeX result begin" {
             in_ergebnis = true;
@@ -2059,5 +2061,27 @@ Latexmk: Sometimes, the -f option can be used to get latexmk
             fallback_fehler_text("error, and then rerun latexmk.\n", Some(12), false),
             "Kompilieren fehlgeschlagen (Exit-Code 12)."
         );
+    }
+
+    #[test]
+    fn synctex_cli_parsers_and_fallback_handle_empty_bom_crlf_and_utf8() {
+        assert!(parse_synctex_view_ausgabe("").is_none());
+        assert!(parse_synctex_edit_ausgabe("").is_none());
+
+        let view = "\u{FEFF}SyncTeX result begin\r\nPage:2\r\nh:72.0\r\nv:120.0\r\nW:200.0\r\nH:12.0\r\nSyncTeX result end\r\n";
+        let stelle = parse_synctex_view_ausgabe(view).unwrap();
+        assert_eq!(stelle.seite, 2);
+        assert!((stelle.y - 108.0).abs() < 1e-6);
+
+        let edit = "\u{FEFF}SyncTeX result begin\r\nInput:kapitel/übung_α_🧪.tex\r\nLine:14\r\nSyncTeX result end\r\n";
+        let quelle = parse_synctex_edit_ausgabe(edit).unwrap();
+        assert_eq!(quelle.datei, "kapitel/übung_α_🧪.tex");
+        assert_eq!(quelle.zeile, 14);
+
+        // Long multi-byte UTF-8 error line must truncate cleanly on char boundary.
+        let lang = format!("error: {}", "α🧪".repeat(200));
+        let kurz = fallback_fehler_text(&lang, Some(1), false);
+        assert!(kurz.ends_with('…'));
+        assert_eq!(kurz.chars().count(), 241);
     }
 }

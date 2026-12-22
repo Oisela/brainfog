@@ -24,7 +24,9 @@ pub use vorlagen::{alle as alle_vorlagen, erzeugen as vorlage_erzeugen, Vorlage,
 
 /// Normalizes a TeX/SyncTeX path to forward slashes without leading `./` segments.
 pub(crate) fn normiere_relativ_pfad(pfad: &str) -> String {
-    let norm = pfad.trim().replace('\\', "/");
+    let norm = pfad
+        .trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+        .replace('\\', "/");
     let mut cur = norm.as_str();
     while let Some(rest) = cur.strip_prefix("./") {
         cur = rest;

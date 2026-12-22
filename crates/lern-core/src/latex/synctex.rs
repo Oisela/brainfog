@@ -4,7 +4,7 @@
 //! Coordinates are converted to PDF points (`pt`, 1/72 inch) using the SyncTeX header's
 //! `Unit`, `Magnification`, `X Offset`, and `Y Offset`.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
@@ -54,7 +54,7 @@ struct Eintrag {
 /// Parsed SyncTeX index for a compiled PDF.
 #[derive(Debug, Clone)]
 pub struct SyncTex {
-    eingaben: HashMap<u32, String>,
+    eingaben: BTreeMap<u32, String>,
     eintraege: Vec<Eintrag>,
 }
 
@@ -77,6 +77,9 @@ impl SyncTex {
             }
             Self::parse_str(&text)
         } else {
+            if bytes.len() as u64 > MAX_SYNCTEX_BYTES {
+                return Err(Error::Rejected("SyncTeX-Datei ist zu groß.".into()));
+            }
             let text = std::str::from_utf8(bytes)
                 .map_err(|e| Error::Rejected(format!("SyncTeX ist kein gültiges UTF-8: {e}")))?;
             Self::parse_str(text)
@@ -85,7 +88,8 @@ impl SyncTex {
 
     /// Parses uncompressed SyncTeX v1 text.
     pub fn parse_str(text: &str) -> Result<Self> {
-        let mut eingaben = HashMap::new();
+        let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+        let mut eingaben = BTreeMap::new();
         let mut eintraege = Vec::new();
         let mut unit: f64 = 1.0;
         let mut magnification: f64 = 1000.0;
@@ -345,9 +349,21 @@ fn parse_eintrag(
     let (w_raw, height_raw, depth_raw) = match groesse {
         Some(g) => {
             let mut gt = g.split(',');
-            let w = gt.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
-            let h = gt.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
-            let d = gt.next().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+            let w = gt
+                .next()
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0);
+            let h = gt
+                .next()
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0);
+            let d = gt
+                .next()
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0);
             (w, h, d)
         }
         None => (0.0, 0.0, 0.0),
@@ -358,6 +374,9 @@ fn parse_eintrag(
     let y = (v_raw - height_raw + y_offset) * skala;
     let w = w_raw.max(0.0) * skala;
     let h = (height_raw + depth_raw).max(0.0) * skala;
+    if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite()) {
+        return None;
+    }
 
     Some(Eintrag {
         tag,
@@ -537,5 +556,31 @@ SyncTeX Version:1
                 zeile: 30,
             }
         );
+    }
+
+    #[test]
+    fn handles_empty_bom_crlf_multibyte_utf8_and_non_finite_records() {
+        assert!(SyncTex::parse_str("").is_err());
+        assert!(SyncTex::parse_str("\u{FEFF}\r\n").is_err());
+
+        let synctex = "\u{FEFF}SyncTeX Version:1\r\n\
+Input:1:\u{FEFF}./Übung_α_🧪.tex\r\n\
+Unit:1\r\n\
+Magnification:1000\r\n\
+Content:\r\n\
+{1\r\n\
+(1,5:4718592,7864320:NaN,inf,0\r\n\
+(1,6:1e308,1e308:1e308,1e308,0\r\n\
+(1,7:4718592,7864320:13107200,786432,131072\r\n\
+)\r\n\
+}1\r\n";
+        let st = SyncTex::parse_str(synctex).unwrap();
+        let stelle = st.vorwaerts("Übung_α_🧪.tex", 7).unwrap();
+        assert_eq!(stelle.seite, 1);
+        assert!(stelle.x.is_finite() && stelle.y.is_finite());
+        assert!(st.rueckwaerts(1, f64::NAN, 0.0).is_none());
+        let rueck = st.rueckwaerts(1, 100.0, 114.0).unwrap();
+        assert_eq!(rueck.datei, "Übung_α_🧪.tex");
+        assert_eq!(rueck.zeile, 7);
     }
 }
