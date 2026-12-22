@@ -8,8 +8,8 @@ import "./sprache.css";
 /** How long "Gesammelt" stays: long enough to click, short enough not to stay in the way. */
 const MELDUNG_MS = 8000;
 
-export function istGedankeTaste(e: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; repeat: boolean; getModifierState?: (keyArg: "AltGraph") => boolean }): boolean {
-  return !istAltGr(e) && e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && e.key.toLowerCase() === "g";
+export function istGedankeTaste(e: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; repeat: boolean; isComposing?: boolean; getModifierState?: (keyArg: "AltGraph") => boolean }): boolean {
+  return !e.isComposing && !istAltGr(e) && e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && e.key.toLowerCase() === "g";
 }
 
 interface Props {
@@ -39,6 +39,7 @@ export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme 
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.isComposing) return;
       const laeuft = aRef.current.zustand().besitzer === GEDANKE && aRef.current.zustand().phase === "hoert";
       if (e.key === "Escape" && laeuft) {
         e.preventDefault();
@@ -53,6 +54,8 @@ export function GedankeLeiste({ onOeffne, gedanken = standardGedanken, aufnahme 
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
+
+  useEffect(() => () => gRef.current.verwirf(), []);
 
   useEffect(() => {
     if (g.meldung?.art !== "gesammelt") return;

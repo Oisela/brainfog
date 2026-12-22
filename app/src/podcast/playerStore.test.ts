@@ -33,10 +33,13 @@ function folge(slug = "optik-1"): PodcastFolge {
 
 class FakeAudio implements AudioElementLike {
   src: string;
+  srcObject: MediaProvider | null = null;
   currentTime = 0;
   duration = 120;
   playbackRate = 1;
   paused = true;
+  loadCalls = 0;
+  pauseCalls = 0;
   private listeners = new Map<string, Set<() => void>>();
 
   constructor(src: string) {
@@ -53,6 +56,10 @@ class FakeAudio implements AudioElementLike {
     this.listeners.get(event)?.delete(cb);
   }
 
+  listenerCount(event: string): number {
+    return this.listeners.get(event)?.size ?? 0;
+  }
+
   emit(event: string) {
     for (const cb of this.listeners.get(event) ?? []) cb();
   }
@@ -63,8 +70,13 @@ class FakeAudio implements AudioElementLike {
   }
 
   pause() {
+    this.pauseCalls++;
     this.paused = true;
     this.emit("pause");
+  }
+
+  load() {
+    this.loadCalls++;
   }
 }
 
@@ -138,5 +150,78 @@ describe("podcast player store", () => {
     expect(cb).toHaveBeenCalled();
 
     unsub();
+  });
+
+  it("cleans up audio element, listeners, MediaStream tracks and blob URLs on switch and close", async () => {
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const instanzen: FakeAudio[] = [];
+    const store = createPodcastPlayerStore({
+      audioErstellen: (url) => {
+        const a = new FakeAudio(url);
+        instanzen.push(a);
+        return a;
+      },
+      positionSpeichern: speicherSpy,
+    });
+
+    await store.oeffnen("optik", folge("folge-1"), "blob:http://localhost/episode-1", false);
+    const trackStop = vi.fn();
+    instanzen[0].srcObject = { getTracks: () => [{ stop: trackStop }] } as unknown as MediaStream;
+
+    await store.oeffnen("optik", folge("folge-2"), "blob:http://localhost/episode-2", false);
+    expect(instanzen[0].paused).toBe(true);
+    expect(instanzen[0].src).toBe("");
+    expect(instanzen[0].srcObject).toBeNull();
+    expect(instanzen[0].loadCalls).toBe(1);
+    expect(trackStop).toHaveBeenCalledOnce();
+    expect(instanzen[0].listenerCount("timeupdate")).toBe(0);
+    expect(instanzen[0].listenerCount("error")).toBe(0);
+    expect(revokeSpy).toHaveBeenCalledWith("blob:http://localhost/episode-1");
+
+    // Stale events on detached audio must not affect the new episode.
+    instanzen[0].emit("error");
+    expect(store.zustand().fehler).toBeNull();
+
+    store.schliessen();
+    expect(instanzen[1].src).toBe("");
+    expect(instanzen[1].loadCalls).toBe(1);
+    expect(revokeSpy).toHaveBeenCalledWith("blob:http://localhost/episode-2");
+  });
+
+  it("ignores stale play() resolve or reject after switching episodes or closing", async () => {
+    let resolveA!: () => void;
+    let rejectB!: (e: Error) => void;
+    const instanzen: FakeAudio[] = [];
+
+    const store = createPodcastPlayerStore({
+      audioErstellen: (url) => {
+        const a = new FakeAudio(url);
+        if (url.includes("a.wav")) {
+          a.play = () => new Promise<void>((res) => { resolveA = res; });
+        } else if (url.includes("b.wav")) {
+          a.play = () => new Promise<void>((_, rej) => { rejectB = rej; });
+        }
+        instanzen.push(a);
+        return a;
+      },
+      positionSpeichern: speicherSpy,
+    });
+
+    const pA = store.oeffnen("optik", folge("a"), "asset:///a.wav", true);
+    const pB = store.oeffnen("optik", folge("b"), "asset:///b.wav", true);
+
+    // Episode A resolves late after switching to B: A is paused and B stays clean.
+    resolveA();
+    await pA;
+    expect(instanzen[0].pauseCalls).toBeGreaterThanOrEqual(2);
+    expect(store.zustand().folge?.slug).toBe("b");
+    expect(store.zustand().laeuft).toBe(false);
+
+    // Closing before B rejects must not set an error on the closed store.
+    store.schliessen();
+    rejectB(new Error("AbortError"));
+    await pB;
+    expect(store.zustand().folge).toBeNull();
+    expect(store.zustand().fehler).toBeNull();
   });
 });

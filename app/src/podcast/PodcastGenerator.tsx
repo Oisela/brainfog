@@ -66,23 +66,29 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
   const [laedtSkript, setLaedtSkript] = useState(false);
   const [job, setJob] = useState<PodcastJobStand | null>(null);
   const aktivRef = useRef(true);
+  const skriptSeqRef = useRef(0);
   const fertigGemeldetRef = useRef<string | null>(null);
   const vorschauSchmutzigRef = useRef(false);
 
   useEffect(() => {
+    let abgebrochen = false;
     aktivRef.current = true;
+    setLaedtSkript(false);
+    setFehler(null);
     void podcastQuellenListe(fachId).then(
       (liste) => {
-        if (!aktivRef.current) return;
+        if (abgebrochen || !aktivRef.current) return;
         setQuellen(liste);
         if (liste.length > 0) setAuswahl([liste[0].id]);
       },
       () => {
-        if (aktivRef.current) setQuellen([]);
+        if (!abgebrochen && aktivRef.current) setQuellen([]);
       },
     );
     return () => {
+      abgebrochen = true;
       aktivRef.current = false;
+      skriptSeqRef.current++;
     };
   }, [fachId]);
 
@@ -130,6 +136,7 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
   };
 
   const skriptErstellen = async () => {
+    const seq = ++skriptSeqRef.current;
     setFehler(null);
     setHinweis(null);
     setLaedtSkript(true);
@@ -145,16 +152,18 @@ export function PodcastGenerator({ fachId, fachTitel, onAbbrechen, onFertig }: P
         anbieter,
         wunsch: wunsch.trim() || null,
       });
-      if (!aktivRef.current) return;
+      if (!aktivRef.current || skriptSeqRef.current !== seq) return;
       vorschauSchmutzigRef.current = false;
       fertigGemeldetRef.current = null;
       setEntwurf(ergebnis.folge);
       setVorschau(ergebnis.vorschau);
       setHinweis(ergebnis.hinweis ?? null);
     } catch (e) {
-      if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));
+      if (aktivRef.current && skriptSeqRef.current === seq) {
+        setFehler(e instanceof Error ? e.message : String(e));
+      }
     } finally {
-      if (aktivRef.current) setLaedtSkript(false);
+      if (aktivRef.current && skriptSeqRef.current === seq) setLaedtSkript(false);
     }
   };
 

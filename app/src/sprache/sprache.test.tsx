@@ -168,6 +168,31 @@ describe("the one recording", () => {
     expect(schreibtText({ fertig: 0, gesamt: 1 })).toBe("Wird aufgeschrieben …");
     expect(schreibtText({ fertig: 1, gesamt: 4 })).toBe("Wird aufgeschrieben … Teil 2 von 4");
   });
+
+  it("ignores stale partial messages from an earlier cancelled recording of the same owner", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    await a.starte("x", () => {});
+    const altesMelde = api.melde;
+    a.breche("x");
+
+    await a.starte("x", () => {});
+    altesMelde({ art: "teil", text: "veraltet" });
+    expect(a.zustand().teil).toBeNull();
+    api.melde({ art: "teil", text: "aktuell" });
+    expect(a.zustand().teil).toBe("aktuell");
+  });
+
+  it("suppresses late transcription errors after owner cancelled while writing", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    await a.starte("x", () => {});
+    const fertig = a.beende();
+    a.breche("x");
+    api.scheitere("später Fehler");
+    await fertig;
+    expect(a.zustand()).toMatchObject({ phase: "ruhe", fehler: null });
+  });
 });
 
 describe("collecting thoughts", () => {
@@ -496,6 +521,27 @@ describe("on screen", () => {
     await taste("Escape");
     expect(api.abbruch).toHaveBeenCalledOnce();
     expect(sammeln).not.toHaveBeenCalled();
+  });
+
+  it("ignores Alt+G and Esc while IME composing and cancels active thought recording on unmount", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    const g = neueGedanken(a, async () => notiz("N", "x"), () => null);
+    await act(async () => root.render(<GedankeLeiste onOeffne={() => {}} gedanken={g} aufnahme={a} />));
+
+    await taste("g", { altKey: true, isComposing: true });
+    expect(api.start).not.toHaveBeenCalled();
+
+    await taste("g", { altKey: true });
+    expect(a.zustand().phase).toBe("hoert");
+
+    await taste("Escape", { isComposing: true });
+    expect(api.abbruch).not.toHaveBeenCalled();
+    expect(a.zustand().phase).toBe("hoert");
+
+    await act(async () => root.render(<p />));
+    expect(api.abbruch).toHaveBeenCalledOnce();
+    expect(a.zustand().phase).toBe("ruhe");
   });
 
   function einstellungsApi(stand: Partial<SpracheStand> & { modell_da: boolean; modell_bytes: number; laedt: boolean }) {

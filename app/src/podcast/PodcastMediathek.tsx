@@ -26,6 +26,12 @@ interface Props {
   startSlug?: string | null;
 }
 
+function revokeBlobUrl(url: string | null): void {
+  if (url?.startsWith("blob:") && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props) {
   const [folgen, setFolgen] = useState<PodcastFolge[]>([]);
   const [laedt, setLaedt] = useState(true);
@@ -37,17 +43,23 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
   const [job, setJob] = useState<PodcastJobStand | null>(null);
   const [sicherLoeschen, setSicherLoeschen] = useState<string | null>(null);
   const aktivRef = useRef(true);
+  const ladeSeqRef = useRef(0);
+  const oeffneSeqRef = useRef(0);
+  const ladeTimerRef = useRef<number | null>(null);
   const verbrauchtStartSlugRef = useRef<string | null>(null);
 
   const laden = useCallback(async () => {
+    const seq = ++ladeSeqRef.current;
     setLaedt(true);
     setFehler(null);
+    if (ladeTimerRef.current !== null) window.clearTimeout(ladeTimerRef.current);
     const timer = window.setTimeout(() => {
-      if (aktivRef.current) setZeigeLaden(true);
+      if (aktivRef.current && ladeSeqRef.current === seq) setZeigeLaden(true);
     }, 200);
+    ladeTimerRef.current = timer;
     try {
       const liste = await podcastFolgenListe(fachId);
-      if (!aktivRef.current) return;
+      if (!aktivRef.current || ladeSeqRef.current !== seq) return;
       setFolgen(liste);
       const startKey = startSlug ? `${fachId}:${startSlug}` : null;
       if (startKey && verbrauchtStartSlugRef.current !== startKey) {
@@ -56,19 +68,26 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
         const ziel = liste.find((f) => f.slug === startSlug);
         if (ziel) {
           const pfad = await podcastAudioPfad(fachId, ziel.slug).catch(() => null);
-          if (!aktivRef.current) return;
+          const url = pfad ? convertFileSrc(pfad) : null;
+          if (!aktivRef.current || ladeSeqRef.current !== seq) {
+            revokeBlobUrl(url);
+            return;
+          }
           setOffeneFolge(ziel);
-          setOffeneUrl(pfad ? convertFileSrc(pfad) : null);
+          setOffeneUrl(url);
           setModus("player");
         }
       } else if (!startKey) {
         verbrauchtStartSlugRef.current = null;
       }
     } catch (e) {
-      if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));
+      if (aktivRef.current && ladeSeqRef.current === seq) {
+        setFehler(e instanceof Error ? e.message : String(e));
+      }
     } finally {
       window.clearTimeout(timer);
-      if (aktivRef.current) {
+      if (ladeTimerRef.current === timer) ladeTimerRef.current = null;
+      if (aktivRef.current && ladeSeqRef.current === seq) {
         setLaedt(false);
         setZeigeLaden(false);
       }
@@ -76,52 +95,72 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
   }, [fachId, startSlug]);
 
   useEffect(() => {
+    let abgebrochen = false;
     aktivRef.current = true;
     void laden();
     void podcastJobStand().then(
       (s) => {
-        if (aktivRef.current && s && s.fach === fachId && s.status === "laeuft") setJob(s);
+        if (!abgebrochen && aktivRef.current && s && s.fach === fachId && s.status === "laeuft") {
+          setJob(s);
+        }
       },
       () => {},
     );
     return () => {
+      abgebrochen = true;
       aktivRef.current = false;
+      ladeSeqRef.current++;
+      oeffneSeqRef.current++;
+      if (ladeTimerRef.current !== null) {
+        window.clearTimeout(ladeTimerRef.current);
+        ladeTimerRef.current = null;
+      }
     };
   }, [fachId, laden]);
 
   useEffect(() => {
     if (!job || job.status !== "laeuft") return;
+    let abgebrochen = false;
     const timer = window.setInterval(() => {
       void podcastJobStand().then(
         (s) => {
-          if (!aktivRef.current) return;
+          if (abgebrochen || !aktivRef.current) return;
           setJob(s && s.fach === fachId ? s : null);
           if (s && s.fach === fachId && s.status === "fertig") void laden();
         },
         () => {},
       );
     }, 800);
-    return () => window.clearInterval(timer);
+    return () => {
+      abgebrochen = true;
+      window.clearInterval(timer);
+    };
   }, [job, fachId, laden]);
 
   const folgeOeffnen = async (folge: PodcastFolge, autoPlay = false, neuLaden = false) => {
+    const seq = ++oeffneSeqRef.current;
     let ziel = folge;
     if (neuLaden) {
       try {
         ziel = await podcastFolgeLaden(fachId, folge.slug);
       } catch (e) {
-        if (aktivRef.current) {
+        if (aktivRef.current && oeffneSeqRef.current === seq) {
           setFehler(e instanceof Error ? e.message : String(e));
           setModus("liste");
         }
         return;
       }
+      if (!aktivRef.current || oeffneSeqRef.current !== seq) return;
     }
     const pfad = await podcastAudioPfad(fachId, ziel.slug).catch(() => null);
-    if (!aktivRef.current) return;
     const url = pfad ? convertFileSrc(pfad) : null;
+    if (!aktivRef.current || oeffneSeqRef.current !== seq) {
+      revokeBlobUrl(url);
+      return;
+    }
     if (autoPlay && url) {
       await podcastPlayer.oeffnen(fachId, ziel, url, true);
+      if (!aktivRef.current || oeffneSeqRef.current !== seq) return;
     }
     setOffeneFolge(ziel);
     setOffeneUrl(url);
@@ -131,11 +170,12 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
   const loeschen = async (slug: string) => {
     try {
       await podcastLoeschen(fachId, slug);
+      if (!aktivRef.current) return;
       setSicherLoeschen(null);
       if (podcastPlayer.zustand().folge?.slug === slug) podcastPlayer.schliessen();
       await laden();
     } catch (e) {
-      setFehler(e instanceof Error ? e.message : String(e));
+      if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -145,6 +185,7 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
         fachId={fachId}
         fachTitel={fachTitel}
         onAbbrechen={() => {
+          oeffneSeqRef.current++;
           setModus("liste");
           void podcastJobStand().then(
             (s) => {
@@ -169,6 +210,7 @@ export function PodcastMediathek({ fachId, fachTitel, startSlug = null }: Props)
         folge={offeneFolge}
         audioUrl={offeneUrl}
         onZurueck={() => {
+          oeffneSeqRef.current++;
           setModus("liste");
           void laden();
         }}

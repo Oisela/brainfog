@@ -1,5 +1,6 @@
 import { save } from "@tauri-apps/plugin-dialog";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { podcastExportieren, podcastLesezeichenHinzufuegen, podcastLesezeichenLoeschen } from "./api";
 import { podcastPlayer } from "./playerStore";
 import {
@@ -30,6 +31,14 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
   const [frage, setFrage] = useState("");
   const [meldung, setMeldung] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
+  const aktivRef = useRef(true);
+
+  useEffect(() => {
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+    };
+  }, []);
 
   const aktivTurn = aktiverTurnIndex(folge.kapitel, positionS);
   const aktuellesZitat =
@@ -47,9 +56,35 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
   const springe = async (sekunden: number) => {
     if (!istAktiv) {
       await podcastPlayer.oeffnen(fachId, folge, audioUrl, false);
+      if (!aktivRef.current) return;
     }
     podcastPlayer.springeZu(sekunden);
   };
+
+  const tastaturRef = useRef({ audioUrl, positionS, starteOderUmschalte, springe });
+  tastaturRef.current = { audioUrl, positionS, starteOderUmschalte, springe };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (istTextEingabeAktiv(e) || istTextEingabeAktiv(document.activeElement)) return;
+      const { audioUrl: url, positionS: pos, starteOderUmschalte: toggle, springe: seek } = tastaturRef.current;
+      if (!url) return;
+      if (e.key === " ") {
+        if (e.target instanceof Element && e.target.closest("button, a[href]")) return;
+        e.preventDefault();
+        void toggle();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        void seek(Math.max(0, pos - 15));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        void seek(pos + 15);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const stelleMerken = async () => {
     setFehler(null);
@@ -61,24 +96,26 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
         aktuellesZitat || folge.titel,
         frage.trim() || null,
       );
+      if (!aktivRef.current) return;
       setLesezeichen(neu.lesezeichen);
       setFrage("");
       setMeldung(`Stelle bei ${formatiereZeit(positionS)} gemerkt.`);
       podcastPlayer.aktualisiereFolge(neu);
       onAktualisiert(neu);
     } catch (e) {
-      setFehler(e instanceof Error ? e.message : String(e));
+      if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));
     }
   };
 
   const lesezeichenEntfernen = async (id: string) => {
     try {
       const neu = await podcastLesezeichenLoeschen(fachId, folge.slug, id);
+      if (!aktivRef.current) return;
       setLesezeichen(neu.lesezeichen);
       podcastPlayer.aktualisiereFolge(neu);
       onAktualisiert(neu);
     } catch (e) {
-      setFehler(e instanceof Error ? e.message : String(e));
+      if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -92,11 +129,12 @@ export function PodcastPlayer({ fachId, folge, audioUrl, onZurueck, onAktualisie
         defaultPath: `${folge.slug}.${ext}`,
         filters: [{ name: ext === "mp3" ? "MP3-Audio" : "WAV-Audio", extensions: [ext] }],
       });
-      if (!ziel) return;
+      if (!aktivRef.current || !ziel) return;
       const erg = await podcastExportieren(fachId, folge.slug, ziel);
+      if (!aktivRef.current) return;
       setMeldung(`Exportiert als ${erg.format.toUpperCase()} (${erg.pfad}).`);
     } catch (e) {
-      setFehler(e instanceof Error ? e.message : String(e));
+      if (aktivRef.current) setFehler(e instanceof Error ? e.message : String(e));
     }
   };
 

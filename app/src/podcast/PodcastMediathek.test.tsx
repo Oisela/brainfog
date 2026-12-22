@@ -10,7 +10,7 @@ import type { PodcastFolge } from "./typen";
 
 vi.mock("@tauri-apps/api/core", async (original) => ({
   ...(await original<typeof import("@tauri-apps/api/core")>()),
-  convertFileSrc: (pfad: string) => `asset://localhost${pfad}`,
+  convertFileSrc: (pfad: string) => (pfad.startsWith("blob:") ? pfad : `asset://localhost${pfad}`),
 }));
 
 vi.mock("./api", async (original) => ({
@@ -383,5 +383,45 @@ describe("PodcastMediathek states", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("discards out-of-order episode open responses and revokes stale blob URLs", async () => {
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const folgeA: PodcastFolge = { ...beispielFolge, slug: "folge-a", titel: "Folge A", audio_datei: null };
+    const folgeB: PodcastFolge = { ...beispielFolge, slug: "folge-b", titel: "Folge B", audio_datei: null };
+    vi.mocked(api.podcastFolgenListe).mockResolvedValueOnce([folgeA, folgeB]);
+
+    let resolveA!: (v: string | null) => void;
+    let resolveB!: (v: string | null) => void;
+    vi.mocked(api.podcastAudioPfad)
+      .mockImplementationOnce(() => new Promise<string | null>((res) => { resolveA = res; }))
+      .mockImplementationOnce(() => new Promise<string | null>((res) => { resolveB = res; }));
+
+    await render();
+    const oeffnenBtns = Array.from(el.querySelectorAll("button")).filter((b) =>
+      b.textContent?.includes("Öffnen"),
+    );
+    expect(oeffnenBtns).toHaveLength(2);
+
+    // Click A first, then quickly click B before A resolves.
+    await act(async () => {
+      oeffnenBtns[0].click();
+      oeffnenBtns[1].click();
+    });
+
+    // B resolves first -> player shows B.
+    await act(async () => {
+      resolveB("/tmp/folge-b.wav");
+    });
+    expect(el.querySelector('[data-testid="podcast-player"]')?.textContent).toContain("Folge B");
+
+    // Stale A resolves later with a blob URL -> ignored and blob URL revoked immediately.
+    await act(async () => {
+      resolveA("blob:http://localhost/stale-a");
+    });
+    expect(el.querySelector('[data-testid="podcast-player"]')?.textContent).toContain("Folge B");
+    expect(el.querySelector('[data-testid="podcast-player"]')?.textContent).not.toContain("Folge A");
+    expect(revokeSpy).toHaveBeenCalledWith("blob:http://localhost/stale-a");
+    revokeSpy.mockRestore();
   });
 });
