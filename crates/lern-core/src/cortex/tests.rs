@@ -1022,3 +1022,246 @@ fn subject_correction_syncs_over_existing_cortex_delta_and_brief_reaches_tutor()
         "{text_mit_brief}"
     );
 }
+
+#[test]
+fn wf6_roundtrip_and_backward_compatibility_for_old_cortex_files() {
+    let (_d, _dr, v, vault) = geraet();
+    let haupt = kennung(&v, vault, "T3/Skriptum Optik.pdf");
+    let zweit = kennung(&v, vault, "T3/Folien 1.pdf");
+    let blatt = kennung(&v, vault, "T3/Blatt 1.pdf");
+    let klausur_alt = kennung(&v, vault, "T3/Klausur 2019.pdf");
+    let klausur_neu = kennung(&v, vault, "T3/Klausur WS23 Prof Huber.pdf");
+
+    // 1. Full WF6 roundtrip including notation, source roles, hilfsmittel (skript), dauer_min,
+    //    termin, notenschluessel, aufgespart, and entwurf autosave.
+    let mut loesung_zu = std::collections::BTreeMap::new();
+    loesung_zu.insert(zweit, blatt);
+    let angaben = Angaben {
+        art: "fach".into(),
+        hauptskriptum: Some(haupt),
+        zweitskript: vec![zweit],
+        loesung_zu,
+        ignorieren: vec![klausur_alt],
+        pruefer: Some("Prof. Huber".into()),
+        form: Some("schriftlich".into()),
+        dauer_min: Some(90),
+        termin: Some("2027-01-25".into()),
+        notenschluessel: Some(vec![87.5, 75.0, 62.5, 50.0]),
+        hilfsmittel: vec!["skript".into(), "taschenrechner".into()],
+        altpruefungen: vec![Altpruefung {
+            datei: klausur_neu,
+            jahr: Some(2023),
+            von: "gleich".into(),
+            pruefer: Some("Huber".into()),
+            aufgaben: vec![],
+            anmerkung: None,
+        }],
+        aufgespart: vec![klausur_neu],
+        notation: vec![NotationsEintrag {
+            symbol: "\\varphi".into(),
+            bedeutung: "elektrisches Potential".into(),
+            einheit: Some("V".into()),
+            standard_abweichung: Some("statt V im Zweitskript".into()),
+            quelle: Some("Skriptum Optik.pdf".into()),
+        }],
+        ..Angaben::default()
+    };
+
+    let entwurf = entwurf_speichern(&v, vault, "T3", angaben.clone()).unwrap();
+    assert!(entwurf.angaben.entwurf);
+    let gelesen = lesen(&v, vault, "T3").unwrap().unwrap();
+    assert!(gelesen.angaben.entwurf);
+    assert_eq!(gelesen.angaben.dauer_min, Some(90));
+    assert_eq!(gelesen.angaben.termin.as_deref(), Some("2027-01-25"));
+    assert_eq!(
+        gelesen.angaben.notenschluessel,
+        Some(vec![87.5, 75.0, 62.5, 50.0])
+    );
+    assert_eq!(
+        gelesen.angaben.hilfsmittel,
+        vec!["skript", "taschenrechner"]
+    );
+    assert_eq!(gelesen.angaben.zweitskript, vec![zweit]);
+    assert_eq!(gelesen.angaben.ignorieren, vec![klausur_alt]);
+    assert_eq!(gelesen.angaben.loesung_zu.get(&zweit), Some(&blatt));
+    assert!(gelesen.angaben.ist_aufgespart(klausur_neu));
+    assert_eq!(gelesen.angaben.notation.len(), 1);
+    assert_eq!(gelesen.angaben.notation[0].symbol, "\\varphi");
+
+    // Validation rejects contradictory `nichts` + another aid, invalid termin, invalid grade key.
+    assert!(bereinigt(Angaben {
+        hilfsmittel: vec!["nichts".into(), "taschenrechner".into()],
+        ..Angaben::default()
+    })
+    .is_err());
+    assert!(bereinigt(Angaben {
+        hilfsmittel: vec!["nichts".into()],
+        ..Angaben::default()
+    })
+    .is_ok());
+    assert!(bereinigt(Angaben {
+        termin: Some("25.01.2027".into()),
+        ..Angaben::default()
+    })
+    .is_err());
+    assert!(bereinigt(Angaben {
+        notenschluessel: Some(vec![50.0, 62.5, 75.0, 87.5]),
+        ..Angaben::default()
+    })
+    .is_err());
+
+    // 2. Legacy `cortexe/*.md` without any new fields loads cleanly with defaults, and inline
+    //    `aufgespart: true` inside `altpruefungen` is honored.
+    let legacy_id = Id::new();
+    std::fs::write(
+        v.path(ORDNER).join(format!("{legacy_id}-legacy.md")),
+        format!(
+            "---\nid: {legacy_id}\ntyp: cortex\nschema: 1\ntitel: Legacy\ndatei_vault: {vault}\nordner: Legacy\nart: fach\nhilfsmittel:\n  - taschenrechner\naltpruefungen:\n  - datei: {klausur_neu}\n    jahr: 2023\n    von: gleich\n    aufgespart: true\n---\n"
+        ),
+    )
+    .unwrap();
+    let legacy = lesen(&v, vault, "Legacy").unwrap().unwrap();
+    assert_eq!(legacy.angaben.art, "fach");
+    assert_eq!(legacy.angaben.hilfsmittel, vec!["taschenrechner"]);
+    assert!(legacy.angaben.notation.is_empty());
+    assert!(legacy.angaben.zweitskript.is_empty());
+    assert!(legacy.angaben.loesung_zu.is_empty());
+    assert!(legacy.angaben.ignorieren.is_empty());
+    assert_eq!(legacy.angaben.dauer_min, None);
+    assert_eq!(legacy.angaben.termin, None);
+    assert_eq!(legacy.angaben.notenschluessel, None);
+    assert!(!legacy.angaben.entwurf);
+    assert!(legacy.angaben.ist_aufgespart(klausur_neu));
+}
+
+#[test]
+fn cortex_auffrischen_adds_new_files_without_overwriting_manual_roles_or_settings() {
+    let (_d, drive, v, vault) = geraet();
+    let haupt = kennung(&v, vault, "T3/Skriptum Optik.pdf");
+    let folien = kennung(&v, vault, "T3/Folien 1.pdf");
+    let klausur = kennung(&v, vault, "T3/Klausur WS23 Prof Huber.pdf");
+
+    // Set up manual roles and settings: Folien manually marked as ignorieren, Klausur aufgespart.
+    let mut initial = durchsehen(&v, vault, "T3").unwrap().angaben;
+    initial.hauptskriptum = Some(haupt);
+    initial.ignorieren = vec![folien];
+    initial.aufgespart = vec![klausur];
+    initial.pruefer = Some("Prof. Huber".into());
+    initial.dauer_min = Some(120);
+    initial.hilfsmittel = vec!["nichts".into()];
+    initial.notation = vec![NotationsEintrag {
+        symbol: "E".into(),
+        bedeutung: "elektrisches Feld".into(),
+        einheit: Some("V/m".into()),
+        standard_abweichung: None,
+        quelle: Some("Skriptum Optik.pdf".into()),
+    }];
+    einrichten(&v, vault, "T3", initial).unwrap();
+
+    // Drop three new files into the folder on disk.
+    for rel in [
+        "T3/Übungsblatt 9.pdf",
+        "T3/Skriptum Zusatz.pdf",
+        "T3/Klausur WS25 Prof Huber.pdf",
+    ] {
+        std::fs::write(drive.path().join(rel), b"%PDF-1.4").unwrap();
+    }
+
+    let ergebnis = cortex_auffrischen(&v, vault, "T3").unwrap();
+    assert_eq!(ergebnis.neue_dateien.len(), 3);
+
+    let a = &ergebnis.cortex.angaben;
+    // Manual settings & roles preserved untouched.
+    assert_eq!(a.hauptskriptum, Some(haupt));
+    assert_eq!(a.ignorieren, vec![folien]);
+    assert_eq!(a.aufgespart, vec![klausur]);
+    assert_eq!(a.dauer_min, Some(120));
+    assert_eq!(a.hilfsmittel, vec!["nichts"]);
+    assert_eq!(a.notation.len(), 1);
+    assert_eq!(a.notation[0].symbol, "E");
+
+    // New files added with proposed roles: second script goes to zweitskript (not hauptskriptum),
+    // new exercise sheet to relevant, new exam to altpruefungen with examiner match.
+    let zusatz = kennung(&v, vault, "T3/Skriptum Zusatz.pdf");
+    let blatt9 = kennung(&v, vault, "T3/Übungsblatt 9.pdf");
+    let ws25 = kennung(&v, vault, "T3/Klausur WS25 Prof Huber.pdf");
+    assert!(a.zweitskript.contains(&zusatz));
+    assert!(a.relevant.contains(&blatt9));
+    let neu_alt = a.altpruefungen.iter().find(|p| p.datei == ws25).unwrap();
+    assert_eq!(neu_alt.jahr, Some(2025));
+    assert_eq!(neu_alt.von, "gleich");
+
+    // Second refresh with no new files is a clean no-op.
+    let nochmal = cortex_auffrischen(&v, vault, "T3").unwrap();
+    assert!(nochmal.neue_dateien.is_empty());
+}
+
+#[test]
+fn fuer_tutor_renders_notation_table_and_strict_aufgespart_lock_list() {
+    let (_d, _dr, v, vault) = geraet();
+    let haupt = kennung(&v, vault, "T3/Skriptum Optik.pdf");
+    let zweit = kennung(&v, vault, "T3/Folien 1.pdf");
+    let offen = kennung(&v, vault, "T3/Klausur 2019.pdf");
+    let gesperrt = kennung(&v, vault, "T3/Klausur WS23 Prof Huber.pdf");
+
+    einrichten(
+        &v,
+        vault,
+        "T3",
+        Angaben {
+            art: "fach".into(),
+            hauptskriptum: Some(haupt),
+            zweitskript: vec![zweit],
+            dauer_min: Some(90),
+            termin: Some("2027-02-10".into()),
+            notenschluessel: Some(vec![87.5, 75.0, 62.5, 50.0]),
+            hilfsmittel: vec!["skript".into()],
+            altpruefungen: vec![
+                Altpruefung {
+                    datei: offen,
+                    jahr: Some(2019),
+                    von: "anders".into(),
+                    pruefer: None,
+                    aufgaben: vec![],
+                    anmerkung: Some("Rechenlastig".into()),
+                },
+                Altpruefung {
+                    datei: gesperrt,
+                    jahr: Some(2023),
+                    von: "gleich".into(),
+                    pruefer: Some("Huber".into()),
+                    aufgaben: vec!["1".into()],
+                    anmerkung: Some("Geheime Musteraufgabe".into()),
+                },
+            ],
+            aufgespart: vec![gesperrt],
+            notation: vec![NotationsEintrag {
+                symbol: "\\varphi".into(),
+                bedeutung: "elektrisches Potential".into(),
+                einheit: Some("V".into()),
+                standard_abweichung: Some("statt V im Zweitskript".into()),
+                quelle: Some("Skriptum Optik.pdf".into()),
+            }],
+            ..Angaben::default()
+        },
+    )
+    .unwrap();
+
+    let text = fuer_tutor_nach_name(&v, "T3").unwrap().unwrap();
+    assert!(text.contains("Prüfungsdauer: 90 Minuten."), "{text}");
+    assert!(text.contains("Prüfungstermin: 2027-02-10."), "{text}");
+    assert!(text.contains("87.5% / 75% / 62.5% / 50%"), "{text}");
+    assert!(text.contains("Skript / Open-Book erlaubt"), "{text}");
+    assert!(
+        text.contains("Zweitskripte (ergänzend): Folien 1.pdf."),
+        "{text}"
+    );
+    assert!(text.contains("Notationstabelle"), "{text}");
+    assert!(text.contains("\\varphi: elektrisches Potential [Einheit: V] (Abweichung: statt V im Zweitskript) — Quelle: Skriptum Optik.pdf"), "{text}");
+    assert!(text.contains("Klausur 2019.pdf"), "{text}");
+    // Strictly locked: neither filename nor annotation of the saved exam leaks, and the strict
+    // lock list explicitly warns the tutor.
+    assert!(text.contains("STRIKT GESPERRT"), "{text}");
+    assert!(!text.contains("Klausur WS23"), "{text}");
+    assert!(!text.contains("Geheime Musteraufgabe"), "{text}");
+}

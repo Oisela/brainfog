@@ -958,6 +958,7 @@ mod tests {
                         "cortex_lernregel_speichern",
                         "cortex_lernregel_entfernen",
                         "cortex_onboarding_speichern",
+                        "cortex_auffrischen",
                         "beleg_melden",
                         "tutor_beleg_zurueck",
                         "aufgabe_stellen",

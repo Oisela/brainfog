@@ -2,7 +2,7 @@
 //! main script, examiner, form, aids, depth, files that count, past exams. One file per Cortex in
 //! `cortexe/`; planning and tutor only read it. Weights and proposals are computed, never stored.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -17,13 +17,42 @@ pub const ORDNER: &str = "cortexe";
 pub const TYP: &str = "cortex";
 pub const ARTEN: [&str; 3] = ["fach", "projekt", "forschung"];
 pub const FORMEN: [&str; 3] = ["schriftlich", "muendlich", "beides"];
-pub const HILFSMITTEL: [&str; 3] = ["taschenrechner", "cheatsheet", "formelsammlung"];
+pub const HILFSMITTEL: [&str; 5] = [
+    "nichts",
+    "taschenrechner",
+    "cheatsheet",
+    "formelsammlung",
+    "skript",
+];
+pub const QUELLEN_ROLLEN: [&str; 4] = ["hauptskriptum", "zweitskript", "loesung_zu", "ignorieren"];
 pub const TIEFEN: [&str; 3] = ["auswendig", "herleiten", "nachschauen"];
 pub const VON: [&str; 3] = ["gleich", "anders", "unbekannt"];
 /// Longest one-line text (examiner, remark), as for a file's origin.
 const ZEILE_MAX: usize = 120;
 /// Short single-line description for exam style or prior knowledge (CX1).
 const TEXT_MAX: usize = 240;
+
+/// One entry in a Cortex's binding notation table (WF6, #2725).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(
+        export,
+        export_to = "CortexNotationsEintrag.ts",
+        rename = "CortexNotationsEintrag"
+    )
+)]
+pub struct NotationsEintrag {
+    pub symbol: String,
+    pub bedeutung: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub einheit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standard_abweichung: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quelle: Option<String>,
+}
 
 /// One past exam of a Cortex, as he confirmed or corrected it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,11 +97,29 @@ pub struct Angaben {
     pub art: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hauptskriptum: Option<Id>,
+    /// Secondary scripts, books or slides used to supplement the main script (WF6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zweitskript: Vec<Id>,
+    /// Solution files mapped to their exercise sheet file ID (`loesung_id -> blatt_id`, WF6).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub loesung_zu: BTreeMap<Id, Id>,
+    /// Files explicitly archived / ignored for learning (WF6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignorieren: Vec<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pruefer: Option<String>,
     /// One of [`FORMEN`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<String>,
+    /// Exam duration in minutes (WF6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dauer_min: Option<u32>,
+    /// Exam date as ISO `YYYY-MM-DD` (WF6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub termin: Option<String>,
+    /// Grade thresholds for grades 1..4 in percent, strictly descending (WF6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notenschluessel: Option<Vec<f64>>,
     /// How the exam is structured (CX1), e.g. calculations vs. proofs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pruefungsstil: Option<String>,
@@ -92,9 +139,36 @@ pub struct Angaben {
     pub relevant: Vec<Id>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub altpruefungen: Vec<Altpruefung>,
+    /// Past exam file IDs strictly saved (`aufgespart`) for real mock exams (WF6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aufgespart: Vec<Id>,
+    /// Binding symbol/unit notation table for this Cortex (WF6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notation: Vec<NotationsEintrag>,
+    /// True while the onboarding wizard autosaved a partial draft (WF6).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub entwurf: bool,
     /// Subject-specific math/physics context for deterministic step checking (#2348).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mathe_kontext: Option<MatheKontext>,
+}
+
+impl Angaben {
+    /// Whether the given file ID is marked as saved (`aufgespart`) for mock exams.
+    pub fn ist_aufgespart(&self, datei: Id) -> bool {
+        self.aufgespart.contains(&datei)
+    }
+
+    /// Sets or clears the `aufgespart` lock for a past exam file ID.
+    pub fn aufgespart_setzen(&mut self, datei: Id, wert: bool) {
+        if wert {
+            if !self.aufgespart.contains(&datei) {
+                self.aufgespart.push(datei);
+            }
+        } else {
+            self.aufgespart.retain(|id| *id != datei);
+        }
+    }
 }
 
 impl Default for Angaben {
@@ -102,8 +176,14 @@ impl Default for Angaben {
         Angaben {
             art: "fach".into(),
             hauptskriptum: None,
+            zweitskript: Vec::new(),
+            loesung_zu: BTreeMap::new(),
+            ignorieren: Vec::new(),
             pruefer: None,
             form: None,
+            dauer_min: None,
+            termin: None,
+            notenschluessel: None,
             pruefungsstil: None,
             hilfsmittel: Vec::new(),
             tiefe: None,
@@ -111,16 +191,25 @@ impl Default for Angaben {
             verknuepft: Vec::new(),
             relevant: Vec::new(),
             altpruefungen: Vec::new(),
+            aufgespart: Vec::new(),
+            notation: Vec::new(),
+            entwurf: false,
             mathe_kontext: None,
         }
     }
 }
 
-const FELDER: [&str; 12] = [
+const FELDER: [&str; 21] = [
     "art",
     "hauptskriptum",
+    "zweitskript",
+    "loesung_zu",
+    "ignorieren",
     "pruefer",
     "form",
+    "dauer_min",
+    "termin",
+    "notenschluessel",
     "pruefungsstil",
     "hilfsmittel",
     "tiefe",
@@ -128,6 +217,9 @@ const FELDER: [&str; 12] = [
     "verknuepft",
     "relevant",
     "altpruefungen",
+    "aufgespart",
+    "notation",
+    "entwurf",
     "mathe_kontext",
 ];
 
@@ -180,7 +272,71 @@ pub fn bereinigt(mut a: Angaben) -> Result<Angaben> {
     }
     a.hilfsmittel.sort();
     a.hilfsmittel.dedup();
+    if a.hilfsmittel.len() > 1 && a.hilfsmittel.iter().any(|h| h == "nichts") {
+        return Err(abgelehnt(
+            "Hilfsmittel: `nichts` kann nicht mit anderen Hilfsmitteln kombiniert werden",
+        ));
+    }
+    if let Some(m) = a.dauer_min {
+        if m == 0 || m > 600 {
+            return Err(abgelehnt("Prüfungsdauer: ganze Minuten zwischen 1 und 600"));
+        }
+    }
+    a.termin = match zeile(a.termin, "Prüfungstermin")? {
+        Some(t) => {
+            chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").map_err(|_| {
+                abgelehnt(format!(
+                    "Prüfungstermin {t:?}: bitte als Datum YYYY-MM-DD angeben"
+                ))
+            })?;
+            Some(t)
+        }
+        None => None,
+    };
+    if let Some(schluessel) = &a.notenschluessel {
+        let gueltig = schluessel.len() == 4
+            && schluessel
+                .iter()
+                .all(|w| w.is_finite() && (0.0..=100.0).contains(w))
+            && schluessel.windows(2).all(|p| p[0] > p[1]);
+        if !gueltig {
+            return Err(abgelehnt(
+                "Notenschlüssel: genau 4 streng absteigende Prozentwerte (Note 1 bis 4) zwischen 0 und 100",
+            ));
+        }
+    }
     a.relevant.dedup();
+    a.zweitskript.dedup();
+    a.ignorieren.dedup();
+    a.aufgespart.dedup();
+    if let Some(haupt) = a.hauptskriptum {
+        a.zweitskript.retain(|id| *id != haupt);
+        a.ignorieren.retain(|id| *id != haupt);
+    }
+    if !a.ignorieren.is_empty() {
+        let ign: BTreeSet<Id> = a.ignorieren.iter().copied().collect();
+        a.relevant.retain(|id| !ign.contains(id));
+        a.zweitskript.retain(|id| !ign.contains(id));
+    }
+    a.loesung_zu.retain(|loesung, blatt| loesung != blatt);
+    let mut notation = Vec::with_capacity(a.notation.len());
+    let mut gesehene_symbole = BTreeSet::new();
+    for e in a.notation {
+        let symbol = zeile(Some(e.symbol), "Notations-Symbol")?
+            .ok_or_else(|| abgelehnt("Notations-Symbol darf nicht leer sein"))?;
+        let bedeutung = zeile_bis(Some(e.bedeutung), TEXT_MAX, "Notations-Bedeutung")?
+            .ok_or_else(|| abgelehnt("Notations-Bedeutung darf nicht leer sein"))?;
+        if gesehene_symbole.insert(symbol.clone()) {
+            notation.push(NotationsEintrag {
+                symbol,
+                bedeutung,
+                einheit: zeile(e.einheit, "Notations-Einheit")?,
+                standard_abweichung: zeile(e.standard_abweichung, "Notations-Abweichung")?,
+                quelle: zeile(e.quelle, "Notations-Quelle")?,
+            });
+        }
+    }
+    a.notation = notation;
     a.pruefer = zeile(a.pruefer, "Prüfer")?;
     a.pruefungsstil = zeile_bis(a.pruefungsstil, TEXT_MAX, "Prüfungsstil")?;
     a.vorwissen = zeile_bis(a.vorwissen, TEXT_MAX, "Vorwissen")?;
@@ -207,9 +363,13 @@ pub fn bereinigt(mut a: Angaben) -> Result<Angaben> {
     if a.art != "fach" {
         a.pruefer = None;
         a.form = None;
+        a.dauer_min = None;
+        a.termin = None;
+        a.notenschluessel = None;
         a.pruefungsstil = None;
         a.hilfsmittel.clear();
         a.altpruefungen.clear();
+        a.aufgespart.clear();
     }
     if let Some(mk) = &mut a.mathe_kontext {
         mk.notations_delta = crate::skript_cache::bereinige_notations_delta(&mk.notations_delta)?;
@@ -233,7 +393,7 @@ fn dateien_im_ordner(v: &Vault) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-fn aus_doc(doc: &Document) -> Option<(Id, Id, String, Angaben)> {
+pub(crate) fn aus_doc(doc: &Document) -> Option<(Id, Id, String, Angaben)> {
     if doc.get_str("typ") != Some(TYP) {
         return None;
     }
@@ -247,7 +407,29 @@ fn aus_doc(doc: &Document) -> Option<(Id, Id, String, Angaben)> {
         }
     }
     // A hand-edited file with a broken field still names its folder; the answers fall back.
-    let angaben = serde_yaml::from_value(Value::Mapping(m)).unwrap_or_default();
+    let mut angaben: Angaben = serde_yaml::from_value(Value::Mapping(m)).unwrap_or_default();
+    // Also honor inline `aufgespart: true` (or any non-false truthy value) on `altpruefungen`
+    // YAML entries so hand-edited exam entries never silently lose their lock.
+    if let Some(Value::Sequence(items)) = doc.meta.get("altpruefungen") {
+        for item in items {
+            let Some(map) = item.as_mapping() else {
+                continue;
+            };
+            let gesperrt = !matches!(
+                map.get("aufgespart"),
+                None | Some(Value::Null) | Some(Value::Bool(false))
+            );
+            if gesperrt {
+                if let Some(datei) = map
+                    .get("datei")
+                    .and_then(Value::as_str)
+                    .and_then(|s| s.parse::<Id>().ok())
+                {
+                    angaben.aufgespart_setzen(datei, true);
+                }
+            }
+        }
+    }
     Some((id, vault, ordner, angaben))
 }
 
@@ -332,6 +514,36 @@ pub fn einrichten(v: &Vault, vault: Id, ordner: &str, angaben: Angaben) -> Resul
         ordner: ordner.to_string(),
         angaben,
     })
+}
+
+/// Saves a partial Cortex onboarding draft (`entwurf: true`) so aborting mid-wizard loses no input.
+pub fn entwurf_speichern(
+    v: &Vault,
+    vault: Id,
+    ordner: &str,
+    mut angaben: Angaben,
+) -> Result<Cortex> {
+    angaben.entwurf = true;
+    einrichten(v, vault, ordner, angaben)
+}
+
+/// Lowercased file names of all files marked `aufgespart` in any stored Cortex (`cortexe/*.md`).
+/// Merged into [`crate::steuerung::zurueckgehaltene_pdfs`] so every tutor/MCP/assembler path
+/// hard-blocks them in code.
+pub fn aufgesparte_pdfs(v: &Vault) -> Result<BTreeSet<String>> {
+    let mut gesperrt = BTreeSet::new();
+    for c in alle(v)? {
+        if c.angaben.aufgespart.is_empty() {
+            continue;
+        }
+        let ids: BTreeSet<Id> = c.angaben.aufgespart.iter().copied().collect();
+        for d in dateien::dateien(v, c.datei_vault).unwrap_or_default() {
+            if ids.contains(&d.kennung) {
+                gesperrt.insert(crate::pdf::name_von(&d.pfad).to_lowercase());
+            }
+        }
+    }
+    Ok(gesperrt)
 }
 
 /// Updates only `mathe_kontext.notations_delta` of an active Cortex while preserving all other
@@ -515,10 +727,7 @@ pub struct Durchsicht {
 
 const ZAEHLT: [&str; 3] = ["skript", "uebungsblatt", "altpruefung"];
 
-/// Local PDFs of held-back exams (`unberuehrt`, via [`crate::steuerung::zurueckgehaltene_pdfs`])
-/// and hints for exam files or folders that could not be read: one bad hand edit must not stop
-/// the look-through, and he should know that a held-back exam might hide in it.
-fn zurueckgehalten(v: &Vault) -> Result<(BTreeSet<String>, Vec<String>)> {
+fn pruefung_hinweise(v: &Vault) -> Result<Vec<String>> {
     let (faecher, _) = crate::objekte::list(v, crate::objekte::Typ::Fach)?;
     let mut hinweise = Vec::new();
     for f in faecher {
@@ -544,7 +753,26 @@ fn zurueckgehalten(v: &Vault) -> Result<(BTreeSet<String>, Vec<String>)> {
             hinweise.push(format!("Prüfung {name} übersprungen: {grund}"));
         }
     }
+    Ok(hinweise)
+}
+
+/// Local PDFs of held-back exams (`unberuehrt` + Cortex `aufgespart`, via
+/// [`crate::steuerung::zurueckgehaltene_pdfs`]) and hints for exam files or folders that could not
+/// be read: one bad hand edit must not stop the look-through, and he should know that a held-back
+/// exam might hide in it.
+fn zurueckgehalten(v: &Vault) -> Result<(BTreeSet<String>, Vec<String>)> {
+    let hinweise = pruefung_hinweise(v)?;
     Ok((crate::steuerung::zurueckgehaltene_pdfs(v)?, hinweise))
+}
+
+/// Like [`zurueckgehalten`], but excludes Cortex-level `aufgespart` locks so the Cortex setup UI
+/// (`durchsehen`, `cortex_auffrischen`) still lists them for toggling.
+fn zurueckgehalten_pruefungen(v: &Vault) -> Result<(BTreeSet<String>, Vec<String>)> {
+    let hinweise = pruefung_hinweise(v)?;
+    Ok((
+        crate::steuerung::zurueckgehaltene_pruefungs_pdfs(v)?,
+        hinweise,
+    ))
 }
 
 /// Cuts the vault root out of an error text. The text is no path, so `Path::strip_prefix` cannot
@@ -554,6 +782,18 @@ fn ohne_wurzel(text: &str, root: &std::path::Path) -> String {
     text.replace(&format!("{r}/"), "")
         .replace(&format!("{r}\\"), "")
         .replace(&r, "")
+}
+
+fn pruefer_vergleichen(aktuell: Option<&str>, alt: Option<&str>) -> String {
+    if let (Some(jetzt), Some(alt)) = (aktuell, alt) {
+        if dateien::gefaltet(alt).contains(&dateien::gefaltet(jetzt))
+            || dateien::gefaltet(jetzt).contains(&dateien::gefaltet(alt))
+        {
+            return "gleich".into();
+        }
+        return "anders".into();
+    }
+    unbekannt()
 }
 
 /// Reads the folder by rules (kind from the file name or the filing, year and examiner of past
@@ -571,7 +811,7 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
     andere_cortexe.dedup();
     let refs: Vec<&str> = cortexe.iter().map(String::as_str).collect();
     let praefix = format!("{ordner}/");
-    let (gesperrt, hinweise) = zurueckgehalten(v)?;
+    let (gesperrt, hinweise) = zurueckgehalten_pruefungen(v)?;
     let dateien: Vec<DurchDatei> = dateien::dateien(v, vault)?
         .into_iter()
         .filter(|d: &Datei| {
@@ -596,6 +836,10 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
         let da = |id: &Id| dateien.iter().any(|d| d.kennung == *id);
         angaben.altpruefungen.retain(|p| da(&p.datei));
         angaben.relevant.retain(da);
+        angaben.zweitskript.retain(da);
+        angaben.ignorieren.retain(da);
+        angaben.aufgespart.retain(da);
+        angaben.loesung_zu.retain(|k, v| da(k) && da(v));
         angaben.hauptskriptum = angaben.hauptskriptum.filter(da);
         return Ok(Durchsicht {
             dateien,
@@ -638,15 +882,7 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
     };
     aus_fach(v, ordner, &dateien, &mut a)?;
     for p in &mut a.altpruefungen {
-        if let (Some(jetzt), Some(alt)) = (&a.pruefer, &p.pruefer) {
-            p.von = if dateien::gefaltet(alt).contains(&dateien::gefaltet(jetzt))
-                || dateien::gefaltet(jetzt).contains(&dateien::gefaltet(alt))
-            {
-                "gleich".into()
-            } else {
-                "anders".into()
-            };
-        }
+        p.von = pruefer_vergleichen(a.pruefer.as_deref(), p.pruefer.as_deref());
     }
     Ok(Durchsicht {
         dateien,
@@ -654,6 +890,129 @@ pub fn durchsehen(v: &Vault, vault: Id, ordner: &str) -> Result<Durchsicht> {
         gespeichert: false,
         hinweise,
         andere_cortexe,
+    })
+}
+
+/// Result of refreshing an existing Cortex folder (`cortex_auffrischen`, WF6).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(
+        export,
+        export_to = "CortexAuffrischenErgebnis.ts",
+        rename = "CortexAuffrischenErgebnis"
+    )
+)]
+pub struct AuffrischenErgebnis {
+    pub cortex: Cortex,
+    pub neue_dateien: Vec<DurchDatei>,
+}
+
+/// Scans the Cortex folder for newly added files and adds them with proposed roles without
+/// overwriting any manual role, `aufgespart` lock, notation, or exam setting.
+pub fn cortex_auffrischen(v: &Vault, vault: Id, ordner: &str) -> Result<AuffrischenErgebnis> {
+    if dateien::vaults(v)?
+        .into_iter()
+        .any(|d| d.id == vault && d.pfad.is_some())
+    {
+        dateien::einlesen_im_ordner(v, vault, ordner)?;
+    }
+    let bestehend = lesen(v, vault, ordner)?
+        .ok_or_else(|| abgelehnt(format!("Kein Cortex für `{ordner}` eingerichtet.")))?;
+    let mut angaben = bestehend.angaben.clone();
+
+    let cortexe = dateien::cortexe(v, vault)?;
+    let refs: Vec<&str> = cortexe.iter().map(String::as_str).collect();
+    let praefix = format!("{ordner}/");
+    let (gesperrt, _) = zurueckgehalten_pruefungen(v)?;
+    let aktuelle: Vec<DurchDatei> = dateien::dateien(v, vault)?
+        .into_iter()
+        .filter(|d: &Datei| {
+            d.da && d.pfad.starts_with(&praefix)
+                && !crate::steuerung::pdf_verdeckt(&gesperrt, &d.pfad)
+        })
+        .map(|d| {
+            let art = d
+                .art
+                .clone()
+                .unwrap_or_else(|| dateien::vorschlagen(&d.pfad, &refs).0.to_string());
+            DurchDatei {
+                kennung: d.kennung,
+                pfad: d.pfad,
+                art,
+            }
+        })
+        .collect();
+
+    let mut bekannt = BTreeSet::new();
+    if let Some(id) = angaben.hauptskriptum {
+        bekannt.insert(id);
+    }
+    bekannt.extend(angaben.zweitskript.iter().copied());
+    bekannt.extend(angaben.relevant.iter().copied());
+    bekannt.extend(angaben.ignorieren.iter().copied());
+    bekannt.extend(angaben.aufgespart.iter().copied());
+    for (&k, &val) in &angaben.loesung_zu {
+        bekannt.insert(k);
+        bekannt.insert(val);
+    }
+    for p in &angaben.altpruefungen {
+        bekannt.insert(p.datei);
+    }
+
+    let mut neue_dateien = Vec::new();
+    let mut geaendert = false;
+    for d in aktuelle {
+        if bekannt.contains(&d.kennung) {
+            continue;
+        }
+        match d.art.as_str() {
+            "altpruefung" => {
+                if angaben.art == "fach" {
+                    let (jahr, pruefer) =
+                        erkenne_altpruefung(d.pfad.rsplit('/').next().unwrap_or_default());
+                    let von = pruefer_vergleichen(angaben.pruefer.as_deref(), pruefer.as_deref());
+                    angaben.altpruefungen.push(Altpruefung {
+                        datei: d.kennung,
+                        jahr,
+                        von,
+                        pruefer,
+                        aufgaben: Vec::new(),
+                        anmerkung: None,
+                    });
+                }
+                angaben.relevant.push(d.kennung);
+                geaendert = true;
+                neue_dateien.push(d);
+            }
+            "skript" => {
+                if angaben.hauptskriptum.is_none() {
+                    angaben.hauptskriptum = Some(d.kennung);
+                } else {
+                    angaben.zweitskript.push(d.kennung);
+                }
+                angaben.relevant.push(d.kennung);
+                geaendert = true;
+                neue_dateien.push(d);
+            }
+            "uebungsblatt" => {
+                angaben.relevant.push(d.kennung);
+                geaendert = true;
+                neue_dateien.push(d);
+            }
+            _ => {}
+        }
+    }
+
+    let cortex = if geaendert {
+        einrichten(v, vault, ordner, angaben)?
+    } else {
+        bestehend
+    };
+    Ok(AuffrischenErgebnis {
+        cortex,
+        neue_dateien,
     })
 }
 
@@ -751,8 +1110,35 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
         };
         t.push_str(&format!("Die Prüfung ist {f}.\n"));
     }
+    if let Some(m) = a.dauer_min {
+        t.push_str(&format!("Prüfungsdauer: {m} Minuten.\n"));
+    }
+    if let Some(termin) = &a.termin {
+        t.push_str(&format!("Prüfungstermin: {termin}.\n"));
+    }
+    if let Some(schluessel) = &a.notenschluessel {
+        let werte: Vec<String> = schluessel
+            .iter()
+            .map(|w| {
+                if w.fract() == 0.0 {
+                    format!("{}%", *w as i64)
+                } else {
+                    format!("{w}%")
+                }
+            })
+            .collect();
+        t.push_str(&format!(
+            "Notenschlüssel (Noten 1–4): {}.\n",
+            werte.join(" / ")
+        ));
+    }
     if let Some(s) = &a.pruefungsstil {
         t.push_str(&format!("Prüfungsstil: {s}.\n"));
+    }
+    if a.hilfsmittel.iter().any(|h| h == "nichts") {
+        t.push_str(
+            "Keine Hilfsmittel erlaubt (nur Stift und Papier): Grundformeln aktiv mit trainieren.\n",
+        );
     }
     if a.hilfsmittel.iter().any(|h| h == "taschenrechner") {
         t.push_str("Taschenrechner erlaubt: kein Kopfrechnen verlangen.\n");
@@ -762,6 +1148,11 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
         .any(|h| h == "formelsammlung" || h == "cheatsheet")
     {
         t.push_str("Formelsammlung oder Cheat Sheet erlaubt: keine Formeln auswendig abfragen.\n");
+    }
+    if a.hilfsmittel.iter().any(|h| h == "skript") {
+        t.push_str(
+            "Skript / Open-Book erlaubt: Nachschlagen und Anwenden statt Auswendiglernen.\n",
+        );
     }
     if let Some(x) = &a.tiefe {
         let x = match x.as_str() {
@@ -779,6 +1170,41 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
             "Hauptskriptum: {h}. Schreibweise und Formeln danach richten.\n"
         ));
     }
+    let zweit: Vec<String> = a.zweitskript.iter().filter_map(|id| name(*id)).collect();
+    if !zweit.is_empty() {
+        t.push_str(&format!(
+            "Zweitskripte (ergänzend): {}.\n",
+            zweit.join(", ")
+        ));
+    }
+    let loesungen: Vec<String> = a
+        .loesung_zu
+        .iter()
+        .filter_map(|(l, b)| Some(format!("{} -> {}", name(*l)?, name(*b)?)))
+        .collect();
+    if !loesungen.is_empty() {
+        t.push_str(&format!(
+            "Lösungen zu Übungsblättern: {}.\n",
+            loesungen.join(", ")
+        ));
+    }
+    if !a.notation.is_empty() {
+        t.push_str("Notationstabelle (verbindlich für Formeln und Erklärungen):\n");
+        for e in &a.notation {
+            let mut z = format!("- {}: {}", e.symbol, e.bedeutung);
+            if let Some(u) = &e.einheit {
+                z.push_str(&format!(" [Einheit: {u}]"));
+            }
+            if let Some(abw) = &e.standard_abweichung {
+                z.push_str(&format!(" (Abweichung: {abw})"));
+            }
+            if let Some(q) = &e.quelle {
+                z.push_str(&format!(" — Quelle: {q}"));
+            }
+            t.push_str(&z);
+            t.push('\n');
+        }
+    }
     if let Some(mk) = &a.mathe_kontext {
         if !mk.notations_delta.is_empty() {
             t.push_str("Notations-Delta (Abweichungen vom Standard):\n");
@@ -793,9 +1219,15 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
             a.verknuepft.join(", ")
         ));
     }
-    if !a.altpruefungen.is_empty() {
+    let offene_alt: Vec<Altpruefung> = a
+        .altpruefungen
+        .iter()
+        .filter(|p| !a.ist_aufgespart(p.datei))
+        .cloned()
+        .collect();
+    if !offene_alt.is_empty() {
         t.push_str("Altprüfungen, die wichtigste zuerst:\n");
-        for p in nach_gewicht(&a.altpruefungen, jetzt) {
+        for p in nach_gewicht(&offene_alt, jetzt) {
             let von = match p.von.as_str() {
                 "gleich" => "gleicher Prof",
                 "anders" => "anderer Prof",
@@ -814,6 +1246,15 @@ pub fn fuer_tutor(c: &Cortex, name: impl Fn(Id) -> Option<String>, jetzt: i32) -
             }
             t.push_str(&z);
             t.push('\n');
+        }
+    }
+    if !a.aufgespart.is_empty() {
+        t.push_str(
+            "Aufgesparte Altprüfungen (STRIKT GESPERRT — niemals in Lektionen, Übungen oder Hinweisen nennen, suchen oder Aufgaben daraus verraten):\n",
+        );
+        for id in &a.aufgespart {
+            let eintrag = name(*id).unwrap_or_else(|| id.to_string());
+            t.push_str(&format!("- {eintrag}\n"));
         }
     }
     t

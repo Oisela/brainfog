@@ -147,6 +147,7 @@ pub struct Pruefung {
     pub art: Art,
     pub dauer_min: Option<u32>,
     pub max: Option<f64>,
+    #[serde(alias = "aufgespart")]
     pub unberuehrt: bool,
     pub teilaufgaben: Vec<Teilaufgabe>,
     pub prof: Option<String>,
@@ -344,14 +345,17 @@ fn teilaufgabe(value: &Value) -> Result<Teilaufgabe> {
     })
 }
 
-/// Whether an exam is kept back for the mock exam (`unberuehrt`). Every value but `false`
-/// hides it, also a broken one like `ja`: in doubt the exam stays closed (the app shows
-/// it as kept back; setting `false` repairs it).
+/// Whether an exam is kept back for the mock exam (`unberuehrt` or `aufgespart`). Every value
+/// but `false` hides it, also a broken one like `ja`: in doubt the exam stays closed (the app
+/// shows it as kept back; setting `false` repairs it).
 pub fn verdeckt(doc: &Document) -> bool {
-    !matches!(
-        doc.meta.get("unberuehrt"),
-        None | Some(Value::Null) | Some(Value::Bool(false))
-    )
+    let flag_verdeckt = |k: &str| {
+        !matches!(
+            doc.meta.get(k),
+            None | Some(Value::Null) | Some(Value::Bool(false))
+        )
+    };
+    flag_verdeckt("unberuehrt") || flag_verdeckt("aufgespart")
 }
 
 impl Pruefung {
@@ -466,6 +470,11 @@ impl Pruefung {
     pub fn max_punkte(&self) -> f64 {
         self.max
             .unwrap_or_else(|| self.teilaufgaben.iter().map(|t| t.punkte).sum())
+    }
+
+    /// Whether this exam is saved (`aufgespart` / `unberuehrt`) for a mock exam and must stay locked.
+    pub fn ist_aufgespart(&self) -> bool {
+        self.unberuehrt
     }
 }
 
@@ -1127,7 +1136,10 @@ pub fn markiere_unberuehrt(path: &Path, wert: bool) -> Result<()> {
         return Err(invalid(format!("{} is not a pruefung", path.display())));
     }
 
-    let out = zeile_setzen(&text, "unberuehrt", &wert.to_string())?;
+    let mut out = zeile_setzen(&text, "unberuehrt", &wert.to_string())?;
+    if doc.meta.contains_key("aufgespart") {
+        out = zeile_setzen(&out, "aufgespart", &wert.to_string())?;
+    }
     if out == text {
         return Ok(());
     }
@@ -1137,9 +1149,9 @@ pub fn markiere_unberuehrt(path: &Path, wert: bool) -> Result<()> {
     let check = frontmatter::parse(&out)
         .map_err(|e| e.to_string())
         .and_then(|d| {
-            Pruefung::from_document(&d).map_err(|e| e.to_string())?;
+            let p = Pruefung::from_document(&d).map_err(|e| e.to_string())?;
             // The exact bool: the reader would also take a broken value as kept back.
-            if d.meta.get("unberuehrt") == Some(&Value::Bool(wert)) {
+            if d.meta.get("unberuehrt") == Some(&Value::Bool(wert)) && p.unberuehrt == wert {
                 Ok(())
             } else {
                 Err("flag has a different value after the edit".to_string())
@@ -1152,6 +1164,12 @@ pub fn markiere_unberuehrt(path: &Path, wert: bool) -> Result<()> {
         )));
     }
     write_atomic(path, out.as_bytes())
+}
+
+/// Marks a past exam as saved (`aufgespart`) for a mock exam. Uses the same minimal line edit as
+/// [`markiere_unberuehrt`] so comments and formatting stay intact.
+pub fn markiere_aufgespart(path: &Path, wert: bool) -> Result<()> {
+    markiere_unberuehrt(path, wert)
 }
 
 /// Marks a generated exam as checked: only the lines `ki` and `ki_bestaetigt` change, as with
@@ -2285,5 +2303,39 @@ Text mit --- im Körper
         std::fs::write(&echt_pfad, echt_roh).unwrap();
         assert!(markiere_ki_geprueft(&echt_pfad, KiBeleg::Nutzer).is_err());
         assert_eq!(std::fs::read_to_string(&echt_pfad).unwrap(), echt_roh);
+    }
+
+    #[test]
+    fn aufgespart_flag_locks_exam_and_markiere_aufgespart_keeps_flags_in_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let pfad = dir.path().join("exam.md");
+        std::fs::write(
+            &pfad,
+            "---\nid: 01JC8Z5Q6V3T9X0M2K4N7R8S1C\ntyp: pruefung\nschema: 1\ntitel: Klausur 2026\nart: pruefung\naufgespart: true\nlink: klausur-2026.pdf\nteilaufgaben:\n  - nr: '1'\n    punkte: 10\n---\n",
+        )
+        .unwrap();
+
+        let doc = frontmatter::read(&pfad).unwrap();
+        assert!(verdeckt(&doc));
+        let p = Pruefung::from_document(&doc).unwrap();
+        assert!(p.ist_aufgespart());
+        assert!(p.unberuehrt);
+        let kurz = PruefungKurz::from(&p);
+        assert!(kurz.teilaufgaben.is_none());
+        assert!(kurz.link.is_none());
+
+        // Clearing via markiere_aufgespart updates both `unberuehrt` and `aufgespart` so the exam
+        // actually opens cleanly.
+        markiere_aufgespart(&pfad, false).unwrap();
+        let doc2 = frontmatter::read(&pfad).unwrap();
+        assert!(!verdeckt(&doc2));
+        let p2 = Pruefung::from_document(&doc2).unwrap();
+        assert!(!p2.ist_aufgespart());
+
+        // Re-locking via markiere_aufgespart locks it again.
+        markiere_aufgespart(&pfad, true).unwrap();
+        let doc3 = frontmatter::read(&pfad).unwrap();
+        assert!(verdeckt(&doc3));
+        assert!(Pruefung::from_document(&doc3).unwrap().ist_aufgespart());
     }
 }

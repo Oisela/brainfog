@@ -79,6 +79,7 @@ pub mod limit;
 pub mod live_log;
 pub mod loesungsblatt;
 pub mod log;
+pub mod mini_test_vault;
 pub mod minitest;
 pub mod modellmeldung;
 pub mod muendlich_auswertung;

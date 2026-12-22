@@ -1055,6 +1055,11 @@ impl TutorKasten {
                 w.cortex_lernregel_entfernen(s("id").ok_or("Fehler: `id` fehlt.")?, &wunsch)
             }
             "cortex_onboarding_speichern" => w.cortex_onboarding_speichern(e, &wunsch),
+            "cortex_auffrischen" => w.cortex_auffrischen(
+                s("ordner").ok_or("Fehler: `ordner` fehlt.")?,
+                s("datei_vault"),
+                &wunsch,
+            ),
             "beleg_melden" => {
                 let b = Beleg {
                     sitzung: s("sitzung").map(str::to_string),
@@ -1281,6 +1286,7 @@ impl TutorKasten {
             | "cortex_lernregel_speichern"
             | "cortex_lernregel_entfernen"
             | "cortex_onboarding_speichern"
+            | "cortex_auffrischen"
             | "beleg_melden"
             | "tutor_beleg_zurueck"
             | "aufgabe_stellen"
