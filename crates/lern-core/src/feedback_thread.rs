@@ -10,6 +10,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use chrono::{Local, SecondsFormat};
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,19 @@ use crate::feedback::{self, FeedbackEintrag, FeedbackStatus};
 use crate::ideen::bereinige;
 use crate::vault::LOCAL_DIR;
 use crate::{Id, Vault};
+
+/// Process-wide lock serializing read-modify-write operations on feedback threads and the offline queue.
+static FEEDBACK_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn io_sperre() -> std::sync::MutexGuard<'static, ()> {
+    FEEDBACK_IO_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Maximum fixed-point passes for HTML/SVG/CSS sanitization before failing closed.
+const SANITIZE_MAX_PASSES: usize = 32;
 
 /// Folder inside the vault for synced thread sidecar JSON files.
 const THREADS_ORDNER: &str = "eingang/feedback/threads";
@@ -748,10 +762,11 @@ fn merke(muster: &mut Vec<String>, name: &str) {
 }
 
 /// Strips dangerous tags, event handlers, `srcdoc`, dangerous URIs, and external URLs
-/// from HTML/SVG snippets. Runs up to 3 passes so nested tag tricks cannot survive.
+/// from HTML/SVG snippets. Runs to a fixed point (up to `SANITIZE_MAX_PASSES`, failing closed).
 fn bereinige_markup(input: &str, muster: &mut Vec<String>) -> String {
     let mut text = bereinige(input);
-    for _ in 0..3 {
+    let mut stabil = false;
+    for _ in 0..SANITIZE_MAX_PASSES {
         let vorher = text.clone();
         for (tag, label) in [
             ("script", "script-tag"),
@@ -774,8 +789,13 @@ fn bereinige_markup(input: &str, muster: &mut Vec<String>) -> String {
         text = entferne_unsichere_attribute(&text, muster);
         text = entferne_css_gefahren_in_markup(&text, muster);
         if text == vorher {
+            stabil = true;
             break;
         }
+    }
+    if !stabil {
+        merke(muster, "sanitize-pass-limit");
+        return String::new();
     }
     text
 }
@@ -797,7 +817,7 @@ fn entferne_block_tag(input: &str, tag: &str, label: &str, muster: &mut Vec<Stri
             let after = i + open.len();
             if after == bytes.len() || ist_tag_trenner(bytes[after]) {
                 merke(muster, label);
-                // Find matching closing tag; if missing, drop until end of tag or end of input.
+                // Find matching closing tag; if missing, drop until end of input (fail-closed).
                 if let Some(rel_close) = lower[after..].find(&close) {
                     let close_start = after + rel_close;
                     if let Some(rel_gt) = lower[close_start..].find('>') {
@@ -845,6 +865,9 @@ fn entferne_einzel_tag(input: &str, tag: &str, label: &str, muster: &mut Vec<Str
 
 /// Scans inside `<tag ...>` segments and strips dangerous attributes (`on*=`, `srcdoc=`,
 /// attributes containing `javascript:`, `vbscript:`, `data:text/html`, or external URLs).
+/// Quotes only open a quoted attribute value directly after `=` (ignoring optional whitespace)
+/// so stray quotes inside unquoted values like `<img src=x" onerror=alert(1)>` cannot hide `>`.
+/// Unclosed tags are dropped fail-closed.
 fn entferne_unsichere_attribute(input: &str, muster: &mut Vec<String>) -> String {
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
@@ -852,19 +875,26 @@ fn entferne_unsichere_attribute(input: &str, muster: &mut Vec<String>) -> String
 
     while i < bytes.len() {
         if bytes[i] == b'<' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_alphabetic() {
-            // Find end of opening tag, respecting quotes.
             let mut end = i + 1;
             let mut quote: Option<u8> = None;
+            let mut nach_gleich = false;
             while end < bytes.len() {
                 let b = bytes[end];
                 if let Some(q) = quote {
                     if b == q {
                         quote = None;
                     }
-                } else if b == b'"' || b == b'\'' {
-                    quote = Some(b);
                 } else if b == b'>' {
                     break;
+                } else if b == b'=' {
+                    nach_gleich = true;
+                } else if b.is_ascii_whitespace() {
+                    // Preserve `nach_gleich` across optional whitespace between `=` and `"`.
+                } else if (b == b'"' || b == b'\'') && nach_gleich {
+                    quote = Some(b);
+                    nach_gleich = false;
+                } else {
+                    nach_gleich = false;
                 }
                 end += 1;
             }
@@ -877,6 +907,9 @@ fn entferne_unsichere_attribute(input: &str, muster: &mut Vec<String>) -> String
                 i = end + 1;
                 continue;
             }
+            // Fail-closed: drop unclosed opening tag (e.g. truncated quote or missing `>`).
+            merke(muster, "unclosed-tag");
+            break;
         }
         let ch = input[i..].chars().next().unwrap();
         out.push(ch);
@@ -997,38 +1030,77 @@ fn bereinige_tag_inhalt(tag_inhalt: &str, muster: &mut Vec<String>) -> String {
     out
 }
 
-/// Decodes minimal numeric/named HTML entities and strips ASCII whitespace/control chars
-/// so obfuscated schemes like `java&#x09;script:` are detected reliably.
-fn normalisiere_fuer_schema_pruefung(val: &str) -> String {
+fn benannte_entity_zeichen(name_lower: &str) -> Option<char> {
+    match name_lower {
+        "colon" => Some(':'),
+        "tab" => Some('\t'),
+        "newline" => Some('\n'),
+        "sol" => Some('/'),
+        "bsol" => Some('\\'),
+        "amp" => Some('&'),
+        "lpar" => Some('('),
+        "rpar" => Some(')'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "semi" => Some(';'),
+        "period" => Some('.'),
+        "num" => Some('#'),
+        "quest" => Some('?'),
+        "equals" => Some('='),
+        "nbsp" => Some(' '),
+        _ => None,
+    }
+}
+
+fn dekodiere_html_entities_einmal(val: &str) -> String {
     let mut decoded = String::with_capacity(val.len());
     let bytes = val.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'&' && i + 2 < bytes.len() && bytes[i + 1] == b'#' {
-            let mut j = i + 2;
-            let hex = bytes.get(j).is_some_and(|b| matches!(b, b'x' | b'X'));
-            if hex {
-                j += 1;
-            }
-            let num_start = j;
-            while j < bytes.len()
-                && j - num_start < 8
-                && ((hex && bytes[j].is_ascii_hexdigit()) || (!hex && bytes[j].is_ascii_digit()))
-            {
-                j += 1;
-            }
-            let radix = if hex { 16 } else { 10 };
-            if j > num_start {
-                if let Ok(code) = u32::from_str_radix(&val[num_start..j], radix) {
-                    if let Some(ch) = char::from_u32(code) {
-                        decoded.push(ch);
-                        i = if bytes.get(j) == Some(&b';') {
-                            j + 1
-                        } else {
-                            j
-                        };
-                        continue;
+        if bytes[i] == b'&' && i + 2 < bytes.len() {
+            if bytes[i + 1] == b'#' {
+                let mut j = i + 2;
+                let hex = bytes.get(j).is_some_and(|b| matches!(b, b'x' | b'X'));
+                if hex {
+                    j += 1;
+                }
+                let num_start = j;
+                while j < bytes.len()
+                    && j - num_start < 8
+                    && ((hex && bytes[j].is_ascii_hexdigit())
+                        || (!hex && bytes[j].is_ascii_digit()))
+                {
+                    j += 1;
+                }
+                let radix = if hex { 16 } else { 10 };
+                if j > num_start {
+                    if let Ok(code) = u32::from_str_radix(&val[num_start..j], radix) {
+                        if let Some(ch) = char::from_u32(code) {
+                            decoded.push(ch);
+                            i = if bytes.get(j) == Some(&b';') {
+                                j + 1
+                            } else {
+                                j
+                            };
+                            continue;
+                        }
                     }
+                }
+            } else if bytes[i + 1].is_ascii_alphabetic() {
+                let name_start = i + 1;
+                let mut j = name_start;
+                while j < bytes.len() && j - name_start < 12 && bytes[j].is_ascii_alphabetic() {
+                    j += 1;
+                }
+                let name_lower = val[name_start..j].to_ascii_lowercase();
+                if let Some(ch) = benannte_entity_zeichen(&name_lower) {
+                    decoded.push(ch);
+                    i = if bytes.get(j) == Some(&b';') {
+                        j + 1
+                    } else {
+                        j
+                    };
+                    continue;
                 }
             }
         }
@@ -1037,6 +1109,21 @@ fn normalisiere_fuer_schema_pruefung(val: &str) -> String {
         i += ch.len_utf8();
     }
     decoded
+}
+
+/// Decodes numeric and named HTML entities (including browser-compatible semicolon-less
+/// forms and double-encoding) and strips ASCII whitespace/control chars so obfuscated
+/// schemes like `java&#x09;script:` or `javascript&colon;` are detected reliably.
+fn normalisiere_fuer_schema_pruefung(val: &str) -> String {
+    let mut current = val.to_string();
+    for _ in 0..4 {
+        let next = dekodiere_html_entities_einmal(&current);
+        if next == current {
+            break;
+        }
+        current = next;
+    }
+    current
         .chars()
         .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
         .map(|c| c.to_ascii_lowercase())
@@ -1070,11 +1157,11 @@ fn unsicherer_attributwert(attr_name: &str, val: &str) -> Option<&'static str> {
             | "cite"
     );
     if ist_url_attr
-        && (norm.starts_with("http://")
-            || norm.starts_with("https://")
+        && (norm.starts_with("http:")
+            || norm.starts_with("https:")
             || norm.starts_with("//")
-            || norm.starts_with("file://")
-            || norm.starts_with("ftp://"))
+            || norm.starts_with("file:")
+            || norm.starts_with("ftp:"))
     {
         return Some("external-url");
     }
@@ -1088,7 +1175,8 @@ fn unsicherer_attributwert(attr_name: &str, val: &str) -> Option<&'static str> {
 }
 
 fn entferne_css_gefahren_in_markup(input: &str, muster: &mut Vec<String>) -> String {
-    // Also neutralize any inline `<style>...</style>` blocks inside HTML/SVG snippets.
+    // Also neutralize any inline `<style>...</style>` blocks (including unclosed `<style>`)
+    // inside HTML/SVG snippets.
     let lower = input.to_ascii_lowercase();
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
@@ -1096,7 +1184,7 @@ fn entferne_css_gefahren_in_markup(input: &str, muster: &mut Vec<String>) -> Str
     while i < input.len() {
         if lower[i..].starts_with("<style") {
             let after = i + "<style".len();
-            if after < input.len() && ist_tag_trenner(lower.as_bytes()[after]) {
+            if after == input.len() || ist_tag_trenner(lower.as_bytes()[after]) {
                 if let Some(rel_gt) = lower[after..].find('>') {
                     let body_start = after + rel_gt + 1;
                     if let Some(rel_end) = lower[body_start..].find("</style") {
@@ -1107,7 +1195,16 @@ fn entferne_css_gefahren_in_markup(input: &str, muster: &mut Vec<String>) -> Str
                         i = body_end;
                         continue;
                     }
+                    // Unclosed `<style>`: still sanitize the entire trailing CSS payload.
+                    merke(muster, "unclosed-style");
+                    let css_sauber = bereinige_css(&input[body_start..], muster);
+                    out.push_str(&input[i..body_start]);
+                    out.push_str(&css_sauber);
+                    break;
                 }
+                // Unclosed `<style` opening tag without `>`: drop fail-closed.
+                merke(muster, "unclosed-style");
+                break;
             }
         }
         let ch = input[i..].chars().next().unwrap();
@@ -1117,12 +1214,89 @@ fn entferne_css_gefahren_in_markup(input: &str, muster: &mut Vec<String>) -> Str
     out
 }
 
-/// Sanitizes CSS snippets: removes `@import`, `expression(...)`, `-moz-binding`, `behavior:`,
-/// `javascript:`/`vbscript:`, external `url(...)`, and `</style` breakout attempts.
+/// Strips CSS comments (`/* ... */`, including unclosed `/*` to EOF) so patterns like
+/// `expression/*x*/(...)` cannot evade detection.
+fn entferne_css_kommentare(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            if let Some(rel_end) = input[i + 2..].find("*/") {
+                i = i + 2 + rel_end + 2;
+                continue;
+            }
+            // Unclosed CSS comment: drop to end of string.
+            break;
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Resolves CSS backslash escapes (`\<1..6 hex>[optional single whitespace]` or `\<char>`)
+/// so obfuscated tokens like `@\69mport` or `u\72l(...)` are exposed before filtering.
+fn dekodiere_css_escapes(input: &str, muster: &mut Vec<String>) -> String {
+    if !input.contains('\\') {
+        return input.to_string();
+    }
+    merke(muster, "css-escape");
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 1;
+            if i >= bytes.len() {
+                break;
+            }
+            if bytes[i].is_ascii_hexdigit() {
+                let hex_start = i;
+                while i < bytes.len() && i - hex_start < 6 && bytes[i].is_ascii_hexdigit() {
+                    i += 1;
+                }
+                let hex_end = i;
+                // CSS spec consumes one optional whitespace char (or CRLF) after a hex escape.
+                if i < bytes.len() {
+                    if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                        i += 2;
+                    } else if bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                }
+                if let Ok(code) = u32::from_str_radix(&input[hex_start..hex_end], 16) {
+                    if code != 0 {
+                        if let Some(ch) = char::from_u32(code) {
+                            out.push(ch);
+                        }
+                    }
+                }
+                continue;
+            }
+            let ch = input[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Sanitizes CSS snippets: strips comments and decodes CSS escapes, then removes `@import`,
+/// `expression(...)`, `-moz-binding`, `behavior:`, `javascript:`/`vbscript:`, external
+/// `url(...)`, and `</style` breakout attempts in a fixed-point loop.
 fn bereinige_css(input: &str, muster: &mut Vec<String>) -> String {
     let mut text = bereinige(input);
-    for _ in 0..3 {
+    let mut stabil = false;
+    for _ in 0..SANITIZE_MAX_PASSES {
         let vorher = text.clone();
+        text = entferne_css_kommentare(&text);
+        text = dekodiere_css_escapes(&text, muster);
         text = entferne_css_import(&text, muster);
         text = entferne_css_urls(&text, muster);
         text = entferne_css_muster(&text, "expression(", "css-expression", muster);
@@ -1133,8 +1307,13 @@ fn bereinige_css(input: &str, muster: &mut Vec<String>) -> String {
         text = entferne_css_muster(&text, "</style", "style-breakout", muster);
         text = entferne_css_muster(&text, "<script", "script-tag", muster);
         if text == vorher {
+            stabil = true;
             break;
         }
+    }
+    if !stabil {
+        merke(muster, "sanitize-pass-limit");
+        return String::new();
     }
     text
 }
@@ -1169,11 +1348,11 @@ fn entferne_css_urls(input: &str, muster: &mut Vec<String>) -> String {
                     .trim()
                     .trim_matches(|c| c == '"' || c == '\'');
                 let norm = normalisiere_fuer_schema_pruefung(inner);
-                if norm.starts_with("http://")
-                    || norm.starts_with("https://")
+                if norm.starts_with("http:")
+                    || norm.starts_with("https:")
                     || norm.starts_with("//")
-                    || norm.starts_with("file://")
-                    || norm.starts_with("ftp://")
+                    || norm.starts_with("file:")
+                    || norm.starts_with("ftp:")
                 {
                     merke(muster, "external-url");
                     i = i + 4 + rel_end + 1;
@@ -1227,7 +1406,7 @@ fn pruefe_feedback_existiert(vault: &Vault, feedback_id: &str) -> Result<Feedbac
         .ok_or_else(|| Error::Rejected(format!("no feedback with id {id}")))
 }
 
-fn haenge_eintrag_an(
+fn haenge_eintrag_an_gesperrt(
     vault: &Vault,
     feedback_id: &str,
     eintrag: ThreadEintrag,
@@ -1240,6 +1419,15 @@ fn haenge_eintrag_an(
     eintraege.push(eintrag.clone());
     schreibe_thread_datei(vault, &basis.id, &eintraege)?;
     Ok((eintrag, false))
+}
+
+fn haenge_eintrag_an(
+    vault: &Vault,
+    feedback_id: &str,
+    eintrag: ThreadEintrag,
+) -> Result<(ThreadEintrag, bool)> {
+    let _guard = io_sperre();
+    haenge_eintrag_an_gesperrt(vault, feedback_id, eintrag)
 }
 
 /// Appends a `rueckfrage` entry with 1-click options to a feedback thread.
@@ -1459,8 +1647,7 @@ fn baue_nutzer_antwort_eintrag(
     Ok((feedback_id, eintrag))
 }
 
-/// Reads all pending entries from the device-local offline reply queue.
-pub fn queue_lesen(vault: &Vault) -> Result<Vec<QueueEintrag>> {
+fn queue_lesen_gesperrt(vault: &Vault) -> Result<Vec<QueueEintrag>> {
     let pfad = queue_pfad(vault);
     let bytes = match std::fs::read(&pfad) {
         Ok(b) => b,
@@ -1472,7 +1659,13 @@ pub fn queue_lesen(vault: &Vault) -> Result<Vec<QueueEintrag>> {
     Ok(datei.eintraege)
 }
 
-fn queue_schreiben(vault: &Vault, eintraege: &[QueueEintrag]) -> Result<()> {
+/// Reads all pending entries from the device-local offline reply queue.
+pub fn queue_lesen(vault: &Vault) -> Result<Vec<QueueEintrag>> {
+    let _guard = io_sperre();
+    queue_lesen_gesperrt(vault)
+}
+
+fn queue_schreiben_gesperrt(vault: &Vault, eintraege: &[QueueEintrag]) -> Result<()> {
     let pfad = queue_pfad(vault);
     let datei = QueueDatei {
         schema: 1,
@@ -1481,15 +1674,13 @@ fn queue_schreiben(vault: &Vault, eintraege: &[QueueEintrag]) -> Result<()> {
     write_json(&pfad, &datei)
 }
 
-/// Crash-safely enqueues a user reply in `.lern/feedback-antwort-queue.json`.
-/// Idempotent: if an item with the same `antwort_id` is already queued, returns it without duplicating.
-pub fn queue_einreihen(
+fn queue_einreihen_gesperrt(
     vault: &Vault,
     eingabe: NutzerAntwortEingabe,
     app_version: &str,
 ) -> Result<QueueEintrag> {
     let (feedback_id, eintrag) = baue_nutzer_antwort_eintrag(vault, &eingabe, app_version)?;
-    let mut liste = queue_lesen(vault)?;
+    let mut liste = queue_lesen_gesperrt(vault)?;
     if let Some(vorhanden) = liste.iter().find(|q| q.antwort_id == eintrag.id) {
         return Ok(vorhanden.clone());
     }
@@ -1502,15 +1693,23 @@ pub fn queue_einreihen(
         letzter_fehler: None,
     };
     liste.push(neu.clone());
-    queue_schreiben(vault, &liste)?;
+    queue_schreiben_gesperrt(vault, &liste)?;
     Ok(neu)
 }
 
-/// Flushes all pending offline replies into `eingang/feedback/threads/<id>.json`.
-/// Idempotent: replies whose `antwort_id` already exists in the target thread are
-/// deduplicated and removed from the queue without writing a duplicate.
-pub fn queue_flushen(vault: &Vault) -> Result<QueueFlushErgebnis> {
-    let liste = queue_lesen(vault)?;
+/// Crash-safely enqueues a user reply in `.lern/feedback-antwort-queue.json`.
+/// Idempotent: if an item with the same `antwort_id` is already queued, returns it without duplicating.
+pub fn queue_einreihen(
+    vault: &Vault,
+    eingabe: NutzerAntwortEingabe,
+    app_version: &str,
+) -> Result<QueueEintrag> {
+    let _guard = io_sperre();
+    queue_einreihen_gesperrt(vault, eingabe, app_version)
+}
+
+fn queue_flushen_gesperrt(vault: &Vault) -> Result<QueueFlushErgebnis> {
+    let liste = queue_lesen_gesperrt(vault)?;
     if liste.is_empty() {
         return Ok(QueueFlushErgebnis::default());
     }
@@ -1521,7 +1720,7 @@ pub fn queue_flushen(vault: &Vault) -> Result<QueueFlushErgebnis> {
     for mut item in liste {
         let mut gespeichert_eintrag = item.eintrag.clone();
         gespeichert_eintrag.ausstehend = false;
-        match haenge_eintrag_an(vault, &item.feedback_id, gespeichert_eintrag) {
+        match haenge_eintrag_an_gesperrt(vault, &item.feedback_id, gespeichert_eintrag) {
             Ok((_, true)) => {
                 ergebnis.uebersprungen_duplikat += 1;
             }
@@ -1538,8 +1737,16 @@ pub fn queue_flushen(vault: &Vault) -> Result<QueueFlushErgebnis> {
     }
 
     ergebnis.verbleibend = verbleibend.len() as u32;
-    queue_schreiben(vault, &verbleibend)?;
+    queue_schreiben_gesperrt(vault, &verbleibend)?;
     Ok(ergebnis)
+}
+
+/// Flushes all pending offline replies into `eingang/feedback/threads/<id>.json`.
+/// Idempotent: replies whose `antwort_id` already exists in the target thread are
+/// deduplicated and removed from the queue without writing a duplicate.
+pub fn queue_flushen(vault: &Vault) -> Result<QueueFlushErgebnis> {
+    let _guard = io_sperre();
+    queue_flushen_gesperrt(vault)
 }
 
 /// Submits a user reply: persists it crash-safely in the offline queue first and,
@@ -1550,7 +1757,8 @@ pub fn antwort_absenden(
     app_version: &str,
     nur_warteschlange: bool,
 ) -> Result<ThreadAntwortErgebnis> {
-    let eingereiht = queue_einreihen(vault, eingabe, app_version)?;
+    let _guard = io_sperre();
+    let eingereiht = queue_einreihen_gesperrt(vault, eingabe, app_version)?;
     if nur_warteschlange {
         return Ok(ThreadAntwortErgebnis {
             antwort_id: eingereiht.antwort_id,
@@ -1560,8 +1768,8 @@ pub fn antwort_absenden(
         });
     }
 
-    let _ = queue_flushen(vault)?;
-    let noch_in_queue = queue_lesen(vault)?
+    let _ = queue_flushen_gesperrt(vault)?;
+    let noch_in_queue = queue_lesen_gesperrt(vault)?
         .into_iter()
         .any(|q| q.antwort_id == eingereiht.antwort_id);
     let mut eintrag = eingereiht.eintrag;
@@ -1636,15 +1844,17 @@ fn baue_thread_fuer_eintrag(
 
 /// Loads one feedback thread by ID (including legacy frontmatter answer and pending offline replies).
 pub fn lade_thread(vault: &Vault, feedback_id: &str) -> Result<FeedbackThread> {
+    let _guard = io_sperre();
     let basis = pruefe_feedback_existiert(vault, feedback_id)?;
-    let queue = queue_lesen(vault).unwrap_or_default();
+    let queue = queue_lesen_gesperrt(vault).unwrap_or_default();
     Ok(baue_thread_fuer_eintrag(vault, basis, &queue))
 }
 
 /// Loads all feedback threads in the vault (newest first, matching `feedback::feedback_liste`).
 pub fn lade_alle_threads(vault: &Vault) -> Result<Vec<FeedbackThread>> {
+    let _guard = io_sperre();
     let liste = feedback::feedback_liste(vault)?;
-    let queue = queue_lesen(vault).unwrap_or_default();
+    let queue = queue_lesen_gesperrt(vault).unwrap_or_default();
     Ok(liste
         .into_iter()
         .map(|basis| baue_thread_fuer_eintrag(vault, basis, &queue))
@@ -1653,8 +1863,14 @@ pub fn lade_alle_threads(vault: &Vault) -> Result<Vec<FeedbackThread>> {
 
 /// Returns the anti-nag badge summary for the open vault.
 pub fn badge_stand(vault: &Vault) -> Result<FeedbackBadgeStand> {
-    let threads = lade_alle_threads(vault)?;
-    let queue_len = queue_lesen(vault).map_or(0, |q| q.len() as u32);
+    let _guard = io_sperre();
+    let liste = feedback::feedback_liste(vault)?;
+    let queue = queue_lesen_gesperrt(vault).unwrap_or_default();
+    let queue_len = queue.len() as u32;
+    let threads: Vec<FeedbackThread> = liste
+        .into_iter()
+        .map(|basis| baue_thread_fuer_eintrag(vault, basis, &queue))
+        .collect();
     Ok(berechne_badge(&threads, queue_len))
 }
 
@@ -2112,5 +2328,215 @@ mod tests {
         assert_eq!(b4.gesamt, 0);
         assert!(!b4.hat_hinweis);
         assert!(b4.thread_ids.is_empty());
+    }
+
+    #[test]
+    fn xss_bypass_ungequotetes_quote_und_ungeschlossenes_tag_werden_gestoppt() {
+        let varianten = vec![
+            VorschauVarianteEingabe {
+                id: "A".into(),
+                titel: "Ungequotetes Quote".into(),
+                html: Some(r#"<img src=x" onerror=alert(1)><p>OK</p><div onclick="x"#.into()),
+                ..Default::default()
+            },
+            VorschauVarianteEingabe {
+                id: "B".into(),
+                titel: "Sauber".into(),
+                html: Some("<p>B</p>".into()),
+                ..Default::default()
+            },
+        ];
+        let sauber = pruefe_und_bereinige_vorschau(varianten).unwrap();
+        let html = sauber[0].html.as_deref().unwrap_or("");
+        assert!(!html.to_ascii_lowercase().contains("onerror"), "{html}");
+        assert!(!html.to_ascii_lowercase().contains("onclick"), "{html}");
+        assert!(!html.to_ascii_lowercase().contains("alert(1)"), "{html}");
+        assert!(html.contains("<p>OK</p>"), "{html}");
+        assert!(sauber[0]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "event-handler"));
+        assert!(sauber[0]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "unclosed-tag"));
+    }
+
+    #[test]
+    fn benannte_html_entities_fuer_javascript_und_externe_urls_werden_geblockt() {
+        let varianten = vec![
+            VorschauVarianteEingabe {
+                id: "A".into(),
+                titel: "Entities".into(),
+                html: Some(
+                    concat!(
+                        r#"<a href="javascript&colon;alert(1)">J1</a>"#,
+                        r#"<a href="java&Tab;script&colon;alert(2)">J2</a>"#,
+                        r#"<a href="javascript&colon alert(3)">J3</a>"#,
+                        r#"<a href="https&colon;//evil.example/x">E1</a>"#,
+                        r#"<img src="https&colon;&sol;&sol;evil.example/p.png">"#,
+                        r#"<a href="javascript&amp;colon;alert(4)">J4</a>"#
+                    )
+                    .into(),
+                ),
+                ..Default::default()
+            },
+            VorschauVarianteEingabe {
+                id: "B".into(),
+                titel: "Sauber".into(),
+                html: Some("<p>B</p>".into()),
+                ..Default::default()
+            },
+        ];
+        let sauber = pruefe_und_bereinige_vorschau(varianten).unwrap();
+        let html = sauber[0].html.as_deref().unwrap_or("").to_ascii_lowercase();
+        for verboten in ["javascript", "evil.example", "alert(", "href=", "src="] {
+            assert!(!html.contains(verboten), "leaked {verboten} in {html}");
+        }
+        assert!(sauber[0]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "javascript-uri"));
+        assert!(sauber[0]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "external-url"));
+    }
+
+    #[test]
+    fn css_sanitization_stoppt_ungeschlossenes_style_kommentare_und_escapes() {
+        let varianten = vec![
+            VorschauVarianteEingabe {
+                id: "A".into(),
+                titel: "CSS Bypass".into(),
+                html: Some(
+                    "<p>Hi</p><style>@import url('https://evil.example/a.css'); .x { width: expression/*x*/(alert(1)); }".into(),
+                ),
+                css: Some(concat!(
+                    "@\\69mport url('https://evil.example/b.css');\n",
+                    "@\\69 mport 'https://evil.example/c.css';\n",
+                    ".a { background: u\\72l(https://evil.example/bg.png); }\n",
+                    ".b { width: expression/*kommentar*/(alert(2)); color: green; }"
+                ).into()),
+                ..Default::default()
+            },
+            VorschauVarianteEingabe {
+                id: "B".into(),
+                titel: "Sauber".into(),
+                css: Some(".ok { color: blue; }".into()),
+                ..Default::default()
+            },
+        ];
+        let sauber = pruefe_und_bereinige_vorschau(varianten).unwrap();
+        let html = sauber[0].html.as_deref().unwrap_or("");
+        let css = sauber[0].css.as_deref().unwrap_or("");
+        let alles = format!("{html}\n{css}").to_ascii_lowercase();
+        for verboten in ["@import", "evil.example", "expression(", "url("] {
+            assert!(!alles.contains(verboten), "leaked {verboten} in {alles}");
+        }
+        assert!(css.contains("color: green"), "{css}");
+        assert!(sauber[0]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "unclosed-style"));
+        assert!(sauber[0]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "css-escape"));
+        assert!(sauber[0]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "css-import"));
+        assert!(sauber[0]
+            .sanitization
+            .entfernte_muster
+            .iter()
+            .any(|m| m == "css-expression"));
+    }
+
+    #[test]
+    fn vierfach_verschachteltes_script_wird_per_fixpunkt_entfernt() {
+        let verschachtelt =
+            "<scr<scr<scr<script>ipt>alert(1)</script>ipt>alert(2)</script>ipt>alert(3)</script><p>Sicher</p>";
+        let varianten = vec![
+            VorschauVarianteEingabe {
+                id: "A".into(),
+                titel: "Nested".into(),
+                html: Some(verschachtelt.into()),
+                ..Default::default()
+            },
+            VorschauVarianteEingabe {
+                id: "B".into(),
+                titel: "Sauber".into(),
+                html: Some("<p>B</p>".into()),
+                ..Default::default()
+            },
+        ];
+        let sauber = pruefe_und_bereinige_vorschau(varianten).unwrap();
+        let html = sauber[0].html.as_deref().unwrap_or("").to_ascii_lowercase();
+        assert!(!html.contains("<script"), "{html}");
+        assert!(!html.contains("alert("), "{html}");
+        assert!(html.contains("<p>sicher</p>"), "{html}");
+    }
+
+    #[test]
+    fn parallele_queue_einreihen_und_flushen_verlieren_keine_antworten() {
+        let (_dir, vault) = test_vault();
+        let id = lege_feedback_an(&vault, "Concurrency-Test");
+
+        let anzahl = 20usize;
+        std::thread::scope(|s| {
+            // Parallel enqueue threads.
+            for n in 0..anzahl {
+                let v = vault.clone();
+                let fid = id.clone();
+                s.spawn(move || {
+                    queue_einreihen(
+                        &v,
+                        NutzerAntwortEingabe {
+                            feedback_id: fid,
+                            antwort_id: Some(format!("par-{n}")),
+                            antwort_auf: None,
+                            aktion: NutzerAktion::Freitext,
+                            ausgewaehlte_option: None,
+                            freitext: Some(format!("Antwort {n}")),
+                            auto_kontext: None,
+                        },
+                        "0.8.61",
+                    )
+                    .unwrap();
+                });
+            }
+            // Concurrent flush threads racing with enqueues.
+            for _ in 0..6 {
+                let v = vault.clone();
+                s.spawn(move || {
+                    let _ = queue_flushen(&v).unwrap();
+                });
+            }
+        });
+
+        // Final flush guarantees everything still queued lands in the thread file.
+        let _ = queue_flushen(&vault).unwrap();
+        assert!(queue_lesen(&vault).unwrap().is_empty());
+
+        let thread = lade_thread(&vault, &id).unwrap();
+        let ids: HashSet<String> = thread.eintraege.iter().map(|e| e.id.clone()).collect();
+        assert_eq!(
+            thread.eintraege.len(),
+            anzahl,
+            "no lost or duplicated replies"
+        );
+        assert_eq!(ids.len(), anzahl);
+        for n in 0..anzahl {
+            assert!(ids.contains(&format!("par-{n}")), "missing par-{n}");
+        }
     }
 }
