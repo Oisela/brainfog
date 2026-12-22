@@ -4,7 +4,6 @@
 
 use std::sync::Mutex;
 
-use base64::Engine as _;
 use lern_core::buehne::{self, bild, Gesendet, Wache, Zustand};
 use lern_core::Vault;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -101,9 +100,7 @@ pub async fn buehne_bild(
     zustand: Zustand,
 ) -> Result<(), String> {
     let vault = aktueller_vault(&state)?;
-    let png = base64::engine::general_purpose::STANDARD
-        .decode(png)
-        .map_err(|e| e.to_string())?;
+    let png = crate::schutz::base64_begrenzt(&png, bild::MAX_BYTES)?;
     buehne::zustand_schreiben(&vault, &zustand, chrono::Local::now().fixed_offset())
         .and_then(|()| bild::ablegen(&vault, &anfrage, &png))
         .map_err(|e| e.to_string())

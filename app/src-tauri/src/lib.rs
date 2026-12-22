@@ -103,6 +103,7 @@ mod pruefung;
 mod gehirn;
 mod pruefungsbereich;
 mod recherche;
+mod schutz;
 mod sortieren;
 mod steuerung;
 mod wiederholen;
@@ -211,6 +212,11 @@ pub fn applet_daten(state: &AppState, key: &str) -> Result<Option<AppletDaten>, 
     let vault = aktueller_vault(state)?;
     Ok(lernen::applet_quelle(&vault, key)
         .map_err(|e| e.to_string())?
+        // The key is checked by the core; a symlinked folder could still lead out of the vault.
+        .filter(|q| {
+            matches!((q.code.canonicalize(), vault.root().canonicalize()),
+                (Ok(code), Ok(root)) if code.starts_with(&root))
+        })
         .map(|AppletQuelle { meta, code }| AppletDaten {
             meta,
             code: code.display().to_string(),
@@ -822,7 +828,6 @@ pub fn sende_feedback(
     anhang: FeedbackAnhang,
     app_version: &str,
 ) -> Result<String, String> {
-    use base64::Engine;
     let guard = state.vault.lock().unwrap_or_else(|e| e.into_inner());
     let vault = guard
         .as_ref()
@@ -880,15 +885,11 @@ pub fn sende_feedback(
         screenshot_roh,
         screenshot_hinweis: (!hinweise.is_empty()).then(|| hinweise.join(" ")),
         markierungen: anhang.markierungen,
-        // Broken Base64 becomes no bytes: the core refuses that with a reason, at its position.
+        // Broken or oversized Base64 becomes no bytes: the core refuses that with a reason, at its position.
         anhaenge: anhang
             .anhaenge
             .iter()
-            .map(|b64| {
-                base64::engine::general_purpose::STANDARD
-                    .decode(b64)
-                    .unwrap_or_default()
-            })
+            .map(|b64| schutz::base64_begrenzt(b64, feedback::ANHANG_MAX_BYTES).unwrap_or_default())
             .collect(),
         sprache: anhang.sprache,
         ist_extern: anhang.ist_extern,
@@ -1531,10 +1532,7 @@ fn bild_als_data_url(pfad: &Path) -> Result<String, String> {
 /// The check `feedback::speichere` runs later, asked before sending: the learner sees the
 /// reason in the dialog, while the picture can still be replaced.
 fn bild_pruefen(b64: &str) -> Result<(), String> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .map_err(|_| "Bild nicht lesbar".to_string())?;
+    let bytes = schutz::base64_begrenzt(b64, feedback::ANHANG_MAX_BYTES)?;
     feedback::pruefe_anhang(&bytes).map(|_| ())
 }
 
@@ -4729,5 +4727,34 @@ pub fn erlaubt_ohne_appstate(x: String) -> usize {{ x.len() }}
         let blocking_summe = rt.block_on(async { rt.spawn_blocking(|| tief(64)).await.unwrap() });
         assert!(worker_summe > 0);
         assert!(blocking_summe > 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn applet_hinter_einem_symlink_aus_dem_vault_laeuft_nicht() {
+        let dir = tempfile::tempdir().unwrap();
+        Vault::init(dir.path()).unwrap();
+        let quelle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/applet/test-applet");
+        let state = AppState::default();
+        open_vault(&state, dir.path()).unwrap();
+        let ziel = dir.path().join("applets/test-feder");
+        std::os::unix::fs::symlink(&quelle, &ziel).unwrap();
+        assert_eq!(applet_daten(&state, "test-feder").unwrap(), None);
+
+        std::fs::remove_file(&ziel).unwrap();
+        std::fs::create_dir(&ziel).unwrap();
+        for name in ["meta.json", "applet.js"] {
+            std::fs::copy(quelle.join(name), ziel.join(name)).unwrap();
+        }
+        assert!(applet_daten(&state, "test-feder").unwrap().is_some());
+        for key in ["..", "../applets/test-feder", "/etc", "a/b"] {
+            assert_eq!(applet_daten(&state, key).unwrap(), None, "{key}");
+        }
+    }
+
+    #[test]
+    fn oversized_pictures_are_refused_before_decoding() {
+        let fehler = bild_pruefen(&"%".repeat(4 * 1024 * 1024)).unwrap_err();
+        assert!(fehler.contains("zu groß"), "{fehler}");
     }
 }

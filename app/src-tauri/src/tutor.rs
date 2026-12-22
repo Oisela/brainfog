@@ -954,6 +954,12 @@ pub async fn korrektur_vorschlag_holen(
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let probe: Id = crate::parse_id(&probe)?;
     let pruefung = crate::pruefung_zur_probe(&vault, probe)?;
+    // The core decodes before it measures; some room for line breaks, as `bild_anhaenge_pruefen`.
+    if foto.as_ref().is_some_and(|f| {
+        crate::schutz::base64_zu_gross(f.len(), lern_core::bruecke::MAX_BILD + 1024)
+    }) {
+        return Err("Das Foto ist zu groß (höchstens 2 MB).".into());
+    }
     let foto = foto
         .as_deref()
         .map(korrektur::foto_pruefen)

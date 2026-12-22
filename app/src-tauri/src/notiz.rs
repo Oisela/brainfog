@@ -89,6 +89,7 @@ pub fn notiz_schreiben_von(
     stand: &str,
 ) -> Result<NotizGeschrieben, String> {
     let id = thema_id(thema)?;
+    crate::schutz::pruefe_text(text)?;
     let vault = aktueller_vault(state)?;
     Ok(
         match notiz::notiz_schreiben(&vault, id, text, stand).map_err(notiz_err)? {

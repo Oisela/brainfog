@@ -394,8 +394,13 @@ fn kopie_relativpfad(pfad: &str, zeitstempel: &str) -> String {
     }
 }
 
-fn basis_manifest_pfad(vault_wurzel: &Path) -> PathBuf {
-    vault_wurzel.join(".sync-v2").join("basis-manifest.json")
+/// The manifest itself is checked by `SyncManifest`; its folder must not lead out of the vault.
+fn basis_manifest_pfad(vault_wurzel: &Path) -> Result<PathBuf, String> {
+    let ordner = vault_wurzel.join(".sync-v2");
+    if ordner.is_symlink() {
+        return Err("Der Ordner .sync-v2 ist eine Verknüpfung (Symlink), kein Sync.".into());
+    }
+    Ok(ordner.join("basis-manifest.json"))
 }
 
 pub(crate) fn konflikt_loesen_in(
@@ -404,6 +409,7 @@ pub(crate) fn konflikt_loesen_in(
 ) -> Result<SyncV2KonfliktAntwort, String> {
     let pfad_norm = pfad_pruefen(&eingabe.pfad).map_err(|e| e.to_string())?;
     let vollpfad = lokalen_pfad_pruefen(vault_wurzel, &pfad_norm).map_err(|e| e.to_string())?;
+    let basis_pfad = basis_manifest_pfad(vault_wurzel)?;
     let loesung: KonfliktLoesung = eingabe.loesung.clone().into();
     let ergebnis = konflikt_loesen(&eingabe.lokal, &eingabe.remote, &eingabe.markiert, &loesung)
         .map_err(|e| e.to_string())?;
@@ -432,7 +438,6 @@ pub(crate) fn konflikt_loesen_in(
 
     // Advance basis manifest to the acknowledged remote revision so the next `abgleichen`
     // sees `zr == zb` and uploads the resolved file instead of re-entering the same conflict.
-    let basis_pfad = basis_manifest_pfad(vault_wurzel);
     let mut basis = SyncManifest::laden(&basis_pfad).map_err(|e| e.to_string())?;
     let remote_hash = sha256_hex(eingabe.remote.as_bytes());
     let jetzt = Utc::now();
@@ -581,7 +586,7 @@ pub async fn sync_v2_abgleichen(
             optionen.selektiv = konfig.selektiv;
             optionen.schluessel = schluessel;
 
-            let basis_pfad = basis_manifest_pfad(&vault_wurzel);
+            let basis_pfad = basis_manifest_pfad(&vault_wurzel)?;
             let bericht = abgleichen(&vault_wurzel, &basis_pfad, backend.als_speicher(), &optionen)
                 .map_err(|e| e.to_string())?;
             Ok(bericht.into())
@@ -794,8 +799,8 @@ mod tests {
             let speicher = SpeicherAttrappe::neu();
             let vault_a = TempDir::new().unwrap();
             let vault_b = TempDir::new().unwrap();
-            let basis_a = basis_manifest_pfad(vault_a.path());
-            let basis_b = basis_manifest_pfad(vault_b.path());
+            let basis_a = basis_manifest_pfad(vault_a.path()).unwrap();
+            let basis_b = basis_manifest_pfad(vault_b.path()).unwrap();
             let opts_a = AbgleichOptionen::neu("geraet-a", "PC A");
             let opts_b = AbgleichOptionen::neu("geraet-b", "PC B");
 
@@ -961,5 +966,24 @@ mod tests {
         .unwrap_err();
         assert!(err_lesen.contains("gesperrt"));
         assert!(!gesetzt_bei_fehler);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn basis_manifest_hinter_einem_symlink_wird_abgelehnt() {
+        let vault = TempDir::new().unwrap();
+        let draussen = TempDir::new().unwrap();
+        std::os::unix::fs::symlink(draussen.path(), vault.path().join(".sync-v2")).unwrap();
+        let eingabe = SyncV2KonfliktEingabe {
+            pfad: "notizen/a.md".into(),
+            lokal: "a".into(),
+            remote: "b".into(),
+            markiert: "a".into(),
+            loesung: KonfliktLoesungDto::LokalBehalten,
+        };
+        assert!(konflikt_loesen_in(vault.path(), &eingabe).is_err());
+        // Refused before anything was written, in the vault or outside.
+        assert!(!vault.path().join("notizen/a.md").exists());
+        assert_eq!(std::fs::read_dir(draussen.path()).unwrap().count(), 0);
     }
 }

@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::State;
 
+use crate::schutz::{vault_pfad, vault_text_lesen, vault_text_schreiben};
 use crate::sicherung::daten_ordner;
 use crate::tutor::TutorState;
 use crate::verbindungen;
@@ -860,11 +861,13 @@ pub async fn decision_router_waehlen(
 #[tauri::command]
 pub async fn ab_persoenlich_laden(state: State<'_, AppState>) -> Result<Value, String> {
     let vault = aktueller_vault(&state)?;
-    let pfad = vault.root().join(PERSOENLICH_DATEI);
-    if !pfad.exists() {
+    ab_persoenlich_laden_aus(vault.root())
+}
+
+fn ab_persoenlich_laden_aus(root: &Path) -> Result<Value, String> {
+    let Some(inhalt) = vault_text_lesen(root, PERSOENLICH_DATEI)? else {
         return Ok(json!({ "version": 1, "eintraege": [] }));
-    }
-    let inhalt = std::fs::read_to_string(&pfad).map_err(|e| e.to_string())?;
+    };
     serde_json::from_str(&inhalt).map_err(|e| format!("Ungültige A/B-Datei im Vault: {e}"))
 }
 
@@ -875,13 +878,13 @@ pub async fn ab_persoenlich_speichern(
     daten: Value,
 ) -> Result<String, String> {
     let vault = aktueller_vault(&state)?;
-    let pfad = vault.root().join(PERSOENLICH_DATEI);
-    if let Some(eltern) = pfad.parent() {
-        std::fs::create_dir_all(eltern).map_err(|e| e.to_string())?;
-    }
-    let mut text = serde_json::to_string_pretty(&daten).map_err(|e| e.to_string())?;
+    ab_persoenlich_speichern_in(vault.root(), &daten)
+}
+
+fn ab_persoenlich_speichern_in(root: &Path, daten: &Value) -> Result<String, String> {
+    let mut text = serde_json::to_string_pretty(daten).map_err(|e| e.to_string())?;
     text.push('\n');
-    lern_core::atomic::write_atomic(&pfad, text.as_bytes()).map_err(|e| e.to_string())?;
+    vault_text_schreiben(root, PERSOENLICH_DATEI, &text)?;
     Ok(PERSOENLICH_DATEI.into())
 }
 
@@ -900,11 +903,9 @@ fn pruefe_vorlage_key(key: &str) -> Result<&str, String> {
 }
 
 fn g2_kalibrierung_laden_aus(root: &Path) -> Result<Value, String> {
-    let pfad = root.join(G2_KALIBRIERUNG_DATEI);
-    if !pfad.exists() {
+    let Some(inhalt) = vault_text_lesen(root, G2_KALIBRIERUNG_DATEI)? else {
         return Ok(json!({ "version": 1, "eintraege": {}, "neueVorlagen": [] }));
-    }
-    let inhalt = std::fs::read_to_string(&pfad).map_err(|e| e.to_string())?;
+    };
     serde_json::from_str(&inhalt)
         .map_err(|e| format!("Ungültige G2-Kalibrierungsdatei im Vault: {e}"))
 }
@@ -913,27 +914,16 @@ fn g2_kalibrierung_speichern_in(root: &Path, daten: &Value) -> Result<String, St
     if !daten.is_object() {
         return Err("G2-Kalibrierung muss ein JSON-Objekt sein.".into());
     }
-    let pfad = root.join(G2_KALIBRIERUNG_DATEI);
-    if let Some(eltern) = pfad.parent() {
-        std::fs::create_dir_all(eltern).map_err(|e| e.to_string())?;
-    }
     let mut text = serde_json::to_string_pretty(daten).map_err(|e| e.to_string())?;
     text.push('\n');
-    lern_core::atomic::write_atomic(&pfad, text.as_bytes()).map_err(|e| e.to_string())?;
+    vault_text_schreiben(root, G2_KALIBRIERUNG_DATEI, &text)?;
     Ok(G2_KALIBRIERUNG_DATEI.into())
 }
 
 fn g2_vorlage_laden_aus(root: &Path, key: &str) -> Result<Option<String>, String> {
     let key = pruefe_vorlage_key(key)?;
-    let pfad = root.join(G2_VORLAGEN_ORDNER).join(format!("{key}.html"));
-    if !pfad.exists() {
-        return Ok(None);
-    }
-    let inhalt = std::fs::read_to_string(&pfad).map_err(|e| e.to_string())?;
-    if inhalt.trim().is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(inhalt))
+    let inhalt = vault_text_lesen(root, &format!("{G2_VORLAGEN_ORDNER}/{key}.html"))?;
+    Ok(inhalt.filter(|t| !t.trim().is_empty()))
 }
 
 fn g2_vorlage_speichern_in(root: &Path, key: &str, html: &str) -> Result<String, String> {
@@ -947,11 +937,9 @@ fn g2_vorlage_speichern_in(root: &Path, key: &str, html: &str) -> Result<String,
             MAX_VORLAGE_HTML_BYTES / 1024
         ));
     }
-    let ordner = root.join(G2_VORLAGEN_ORDNER);
-    std::fs::create_dir_all(&ordner).map_err(|e| e.to_string())?;
-    let pfad = ordner.join(format!("{key}.html"));
-    lern_core::atomic::write_atomic(&pfad, html.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(format!("{G2_VORLAGEN_ORDNER}/{key}.html"))
+    let rel = format!("{G2_VORLAGEN_ORDNER}/{key}.html");
+    vault_text_schreiben(root, &rel, html)?;
+    Ok(rel)
 }
 
 /// Loads saved Admin G2 calibration data from the open Vault (`cortex/g2-kalibrierung.json`).
@@ -998,7 +986,7 @@ fn benchmark_slug(raw: &str) -> String {
 
 fn physik_benchmark_laden_aus(root: &Path) -> Result<BenchmarkBericht, String> {
     let gold = physik_gold_faelle();
-    let pfad = root.join(MODELL_BENCHMARK_DATEI);
+    let pfad = vault_pfad(root, MODELL_BENCHMARK_DATEI)?;
     let quelle = if pfad.exists() { "vault" } else { "leer" };
     let datei = lade_benchmark_datei(&pfad)
         .map_err(|e| format!("Benchmark-Datei im Vault ungültig: {e}"))?;
@@ -1048,6 +1036,8 @@ async fn physik_benchmark_aus(
     tutor: &TutorState,
     anfrage: &BenchmarkLaufAnfrage,
 ) -> Result<BenchmarkBericht, String> {
+    // Before the paid calls, not after them.
+    let pfad = vault_pfad(vault.root(), MODELL_BENCHMARK_DATEI)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
     let schnell_v = verbindung_streng_finden_aus(daten, &anfrage.schnell_verbindung)?;
     let denker_v = verbindung_streng_finden_aus(daten, &anfrage.denker_verbindung)?;
@@ -1129,7 +1119,6 @@ async fn physik_benchmark_aus(
         messungen.push(m);
     }
 
-    let pfad = vault.root().join(MODELL_BENCHMARK_DATEI);
     speichere_benchmark_lauf(&pfad, &gold, paar, messungen, "vault")
         .map_err(|e| format!("Benchmark konnte nicht gespeichert werden: {e}"))
 }
@@ -1821,5 +1810,45 @@ mod tests {
             .await;
             assert_eq!(gefunden, Some(("g2".into(), "key-fuer-g2".into())));
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cortex_dateien_folgen_keinem_symlink_aus_dem_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let draussen = tempfile::tempdir().unwrap();
+        for name in [
+            "g3-ab-praeferenzen.json",
+            "g2-kalibrierung.json",
+            "modell-benchmark.json",
+        ] {
+            std::fs::write(draussen.path().join(name), "{}").unwrap();
+        }
+        std::os::unix::fs::symlink(draussen.path(), dir.path().join("cortex")).unwrap();
+        let root = dir.path();
+        assert!(ab_persoenlich_laden_aus(root).is_err());
+        assert!(ab_persoenlich_speichern_in(root, &json!({"neu": 1})).is_err());
+        assert!(g2_kalibrierung_laden_aus(root).is_err());
+        assert!(g2_kalibrierung_speichern_in(root, &json!({"neu": 1})).is_err());
+        assert!(g2_vorlage_laden_aus(root, "ok-key").is_err());
+        assert!(g2_vorlage_speichern_in(root, "ok-key", "<div>x</div>").is_err());
+        assert!(physik_benchmark_laden_aus(root).is_err());
+        assert_eq!(std::fs::read_dir(draussen.path()).unwrap().count(), 3);
+        assert_eq!(
+            std::fs::read_to_string(draussen.path().join("g3-ab-praeferenzen.json")).unwrap(),
+            "{}"
+        );
+    }
+
+    #[test]
+    fn ab_persoenlich_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            ab_persoenlich_laden_aus(dir.path()).unwrap(),
+            json!({ "version": 1, "eintraege": [] })
+        );
+        let daten = json!({ "version": 1, "eintraege": [{ "a": 1 }] });
+        ab_persoenlich_speichern_in(dir.path(), &daten).unwrap();
+        assert_eq!(ab_persoenlich_laden_aus(dir.path()).unwrap(), daten);
     }
 }
