@@ -828,32 +828,100 @@ fn finde_left_right_geschlossen(s: &str, start: usize) -> Option<usize> {
     None
 }
 
-/// Iterative nesting guard so the recursive FS2 reader never overflows its stack on adversarial input.
+/// Iterative nesting guard matching FS2's recursive reader so adversarial LaTeX cannot overflow the stack.
 fn ist_zu_tief(s: &str) -> bool {
+    #[derive(Clone, Copy)]
+    enum Rahmen {
+        Gruppe,
+        Args(usize),
+        Grenzen(u8),
+    }
+
     let bytes = s.as_bytes();
     let mut i = 0;
-    let mut geschweift = 0usize;
     let mut rund = 0usize;
     let mut eckig = 0usize;
     let mut left_tiefe = 0usize;
-    let mut praefix_kette = 0usize;
+    let mut dirac_tiefe = 0usize;
+    let mut rahmen: Vec<Rahmen> = Vec::new();
+
+    let beende_atom = |rahmen: &mut Vec<Rahmen>, nach: usize| {
+        let naechster = ueberspringe_raum(s, nach);
+        let folgt_grenze = matches!(bytes.get(naechster), Some(b'_' | b'^'));
+        while let Some(top) = rahmen.last_mut() {
+            match top {
+                Rahmen::Gruppe => break,
+                Rahmen::Args(rest) => {
+                    *rest -= 1;
+                    if *rest == 0 {
+                        rahmen.pop();
+                    } else {
+                        break;
+                    }
+                }
+                Rahmen::Grenzen(rest) => {
+                    if *rest > 1 && folgt_grenze {
+                        *rest -= 1;
+                        break;
+                    }
+                    rahmen.pop();
+                }
+            }
+        }
+    };
 
     while i < bytes.len() {
         let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
         if b == b'\\' {
             let rest = &s[i..];
+            let weiter = befehl_ende(s, i);
             if befehl_passt(rest, r"\left") {
                 left_tiefe += 1;
                 if left_tiefe > MAX_TIEFE {
                     return true;
                 }
+                beende_atom(&mut rahmen, weiter);
             } else if befehl_passt(rest, r"\right") {
                 left_tiefe = left_tiefe.saturating_sub(1);
+                beende_atom(&mut rahmen, weiter);
+            } else if befehl_passt(rest, r"\langle") {
+                dirac_tiefe += 1;
+                if dirac_tiefe > MAX_TIEFE {
+                    return true;
+                }
+                beende_atom(&mut rahmen, weiter);
+            } else if befehl_passt(rest, r"\rangle") {
+                dirac_tiefe = dirac_tiefe.saturating_sub(1);
+                beende_atom(&mut rahmen, weiter);
+            } else if [r"\frac", r"\dfrac", r"\tfrac"]
+                .iter()
+                .any(|cmd| befehl_passt(rest, cmd))
+            {
+                rahmen.push(Rahmen::Args(2));
+                if rahmen.len() > MAX_TIEFE {
+                    return true;
+                }
+            } else if befehl_passt(rest, r"\sqrt") {
+                let mut p = ueberspringe_raum(s, weiter);
+                if p < bytes.len() && bytes[p] == b'[' {
+                    let ende = finde_klammer_ende(s, p, b'[', b']');
+                    p = if ende < bytes.len() && bytes[ende] == b']' {
+                        ende + 1
+                    } else {
+                        ende
+                    };
+                }
+                rahmen.push(Rahmen::Args(1));
+                if rahmen.len() > MAX_TIEFE {
+                    return true;
+                }
+                i = p;
+                continue;
             } else if [
-                r"\frac",
-                r"\dfrac",
-                r"\tfrac",
-                r"\sqrt",
                 r"\ket",
                 r"\bra",
                 r"\overline",
@@ -867,27 +935,73 @@ fn ist_zu_tief(s: &str) -> bool {
             .iter()
             .any(|cmd| befehl_passt(rest, cmd))
             {
-                praefix_kette += 1;
-                if praefix_kette > MAX_TIEFE {
+                rahmen.push(Rahmen::Args(1));
+                if rahmen.len() > MAX_TIEFE {
                     return true;
                 }
+            } else if [
+                r"\sum", r"\prod", r"\int", r"\oint", r"\limsup", r"\liminf", r"\lim", r"\sup",
+                r"\inf", r"\max", r"\min",
+            ]
+            .iter()
+            .any(|cmd| befehl_passt(rest, cmd))
+            {
+                let mut p = ueberspringe_raum(s, weiter);
+                if befehl_passt(&s[p..], r"\limits") {
+                    p = ueberspringe_raum(s, p + r"\limits".len());
+                } else if befehl_passt(&s[p..], r"\nolimits") {
+                    p = ueberspringe_raum(s, p + r"\nolimits".len());
+                }
+                if matches!(bytes.get(p), Some(b'_' | b'^')) {
+                    rahmen.push(Rahmen::Grenzen(2));
+                    if rahmen.len() > MAX_TIEFE {
+                        return true;
+                    }
+                } else {
+                    beende_atom(&mut rahmen, p);
+                }
+                i = p;
+                continue;
+            } else if [
+                r"\operatorname",
+                r"\boldsymbol",
+                r"\mathcal",
+                r"\mathrm",
+                r"\mathbf",
+                r"\mathit",
+                r"\mathbb",
+                r"\text",
+                r"\bm",
+                r"\braket",
+            ]
+            .iter()
+            .any(|cmd| befehl_passt(rest, cmd))
+            {
+                i = konsumiere_skript_arg(s, weiter);
+                beende_atom(&mut rahmen, i);
+                continue;
             } else {
-                praefix_kette = 0;
+                beende_atom(&mut rahmen, weiter);
             }
-            i = befehl_ende(s, i);
+            i = weiter;
             continue;
         }
         match b {
             b'{' => {
-                geschweift += 1;
-                if geschweift > MAX_TIEFE {
+                rahmen.push(Rahmen::Gruppe);
+                if rahmen.len() > MAX_TIEFE {
                     return true;
                 }
                 i += 1;
             }
             b'}' => {
-                geschweift = geschweift.saturating_sub(1);
-                praefix_kette = 0;
+                // Close the innermost `{...}` frame (discarding any unfinished inner prefixes).
+                while let Some(top) = rahmen.pop() {
+                    if matches!(top, Rahmen::Gruppe) {
+                        beende_atom(&mut rahmen, i + 1);
+                        break;
+                    }
+                }
                 i += 1;
             }
             b'(' => {
@@ -895,11 +1009,12 @@ fn ist_zu_tief(s: &str) -> bool {
                 if rund > MAX_TIEFE {
                     return true;
                 }
+                beende_atom(&mut rahmen, i + 1);
                 i += 1;
             }
             b')' => {
                 rund = rund.saturating_sub(1);
-                praefix_kette = 0;
+                beende_atom(&mut rahmen, i + 1);
                 i += 1;
             }
             b'[' => {
@@ -907,33 +1022,48 @@ fn ist_zu_tief(s: &str) -> bool {
                 if eckig > MAX_TIEFE {
                     return true;
                 }
+                beende_atom(&mut rahmen, i + 1);
                 i += 1;
             }
             b']' => {
                 eckig = eckig.saturating_sub(1);
-                praefix_kette = 0;
+                beende_atom(&mut rahmen, i + 1);
                 i += 1;
             }
             b'^' | b'_' => {
-                praefix_kette += 1;
-                if praefix_kette > MAX_TIEFE {
+                rahmen.push(Rahmen::Args(1));
+                if rahmen.len() > MAX_TIEFE {
                     return true;
                 }
                 i += 1;
             }
-            _ if b.is_ascii_whitespace() => {
-                i += 1;
+            b'0'..=b'9' => {
+                while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                    i += 1;
+                }
+                beende_atom(&mut rahmen, i);
             }
             _ => {
-                if s[i..].starts_with('√') {
-                    praefix_kette += 1;
-                    if praefix_kette > MAX_TIEFE {
+                let rest = &s[i..];
+                let weiter = i + naechste_char_len(s, i);
+                if rest.starts_with('√') {
+                    rahmen.push(Rahmen::Args(1));
+                    if rahmen.len() > MAX_TIEFE {
                         return true;
                     }
+                } else if rest.starts_with('⟨') {
+                    dirac_tiefe += 1;
+                    if dirac_tiefe > MAX_TIEFE {
+                        return true;
+                    }
+                    beende_atom(&mut rahmen, weiter);
+                } else if rest.starts_with('⟩') {
+                    dirac_tiefe = dirac_tiefe.saturating_sub(1);
+                    beende_atom(&mut rahmen, weiter);
                 } else {
-                    praefix_kette = 0;
+                    beende_atom(&mut rahmen, weiter);
                 }
-                i += naechste_char_len(s, i);
+                i = weiter;
             }
         }
     }
@@ -1210,6 +1340,12 @@ mod tests {
         let tief_rund = format!("{}x{}", "(".repeat(2_000), ")".repeat(2_000));
         let tief_left = format!("{}x{}", r"\left(".repeat(1_000), r"\right)".repeat(1_000));
         let tief_bruch = format!("{}1{}", r"\frac{".repeat(500), "}{1}".repeat(500));
+        let tief_bruch_rechts = r"\frac{1}".repeat(5_000);
+        let tief_bruch_atom = r"\frac 1 ".repeat(5_000);
+        let tief_bruch_zahl = r"\frac 12 ".repeat(5_000);
+        let tief_summe = r"\sum_".repeat(5_000);
+        let tief_summe_grenzen = r"\sum_{1}^".repeat(5_000);
+        let tief_integral = r"\int\limits_".repeat(5_000);
         let tief_hoch = format!("{}x", "^".repeat(5_000));
         let tief_wurzel = format!("{}x", "√".repeat(5_000));
 
@@ -1219,6 +1355,12 @@ mod tests {
             tief_rund,
             tief_left,
             tief_bruch,
+            tief_bruch_rechts,
+            tief_bruch_atom,
+            tief_bruch_zahl,
+            tief_summe,
+            tief_summe_grenzen,
+            tief_integral,
             tief_hoch,
             tief_wurzel,
         ] {
@@ -1226,6 +1368,11 @@ mod tests {
             assert!(!teile.is_empty());
             assert_eq!(formel_sprechtext(&tief), None);
         }
+
+        // Flat sums of fractions and normal sums with limits must NOT be flagged as too deep.
+        let flache_brueche = vec![r"\frac{1}{2}"; 40].join(" + ");
+        assert!(!ist_zu_tief(&flache_brueche));
+        assert!(formel_sprechtext(r"\sum_{n=0}^{\infty} \frac{1}{n^2}").is_some());
     }
 
     #[test]
