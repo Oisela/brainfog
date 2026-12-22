@@ -437,6 +437,39 @@ describe("Statusleiste", () => {
     }
   });
 
+  it("#2708: a theory step that timed out shows its reason, no spinner, and starts without theory", async () => {
+    let key = "";
+    const start = vi.fn();
+    const grund = "Theorie-Kacheln fehlgeschlagen (0 von 2 fertig): seit 120 Sekunden kam nichts Neues, ich habe abgebrochen.";
+    act(() => {
+      key = lektionFenster.oeffne({ datei: "D5", uebung: true });
+      lektionFenster.melde({ was: "Übung", art: "bereit" }, key, {
+        vid: "V-2708",
+        fertig: 2,
+        gesamt: 3,
+        schritte: [
+          { text: "Gelesen: Blatt 5.pdf", stand: "fertig" },
+          { text: "Aufgaben geplant", stand: "fertig" },
+          { text: grund, stand: "fehler" },
+        ],
+        fehler: null,
+      });
+      lektionFenster.setzeStart(key, start);
+    });
+    try {
+      await act(async () => root.render(<Statusleiste onWaehle={() => {}} />));
+      act(() => el.querySelector<HTMLButtonElement>(".kopf-marke")!.click());
+      const plan = document.body.querySelector(".kopf-plan")!;
+      expect(plan.querySelector('[role="alert"]')?.textContent).toContain(grund);
+      expect(plan.querySelector(".dreht")).toBeNull();
+      const ohne = [...plan.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Ohne Theorie starten")!;
+      act(() => ohne.click());
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => lektionFenster.leere());
+    }
+  });
+
   it("LV1982: shows silence warning calmly in header and pop-up (not red error) with Retry and Model switch", async () => {
     let key = "";
     const wiederholen = vi.fn();

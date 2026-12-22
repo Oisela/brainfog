@@ -3954,6 +3954,8 @@ fn vorbereiten_with_theory_first_requests_prepared_sections_and_returns_plan_id(
     assert!(mit.auftrag.contains(plan_id));
     assert!(mit.auftrag.contains("`erklaer_bauen`"));
     assert!(mit.auftrag.contains("`drehbuch_schreiben`"));
+    // #2708: the plan stands before the theory, so a hang there costs only the theory.
+    assert!(mit.auftrag.contains("noch keine Kachel"));
 }
 
 /// UG1828: `uebung::vorbereiten` names the Prio-1-Hauptskriptum explicitly, mandates 1:1 notation

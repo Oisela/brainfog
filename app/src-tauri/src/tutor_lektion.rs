@@ -499,7 +499,7 @@ pub(crate) fn uebernimm_chat(
 }
 
 /// This app run, so a run begun before a restart counts as interrupted, not as running (VH1).
-fn prozess() -> &'static str {
+pub(crate) fn prozess() -> &'static str {
     static P: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     P.get_or_init(|| lern_core::Id::new().to_string())
 }

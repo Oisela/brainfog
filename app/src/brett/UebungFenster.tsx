@@ -388,7 +388,8 @@ export function UebungFenster({ wo, brett = null, schluessel }: { wo: LektionWo;
             : { text: theorieFehler ? "Theorie erneut bauen" : fehler ? "Neu versuchen" : "Los", aus: liest || !wunschLos, tu: () => void los(wunschLos!) };
 
   // NO2: ready, the header's „Los“ does what Go here does.
-  const losImKopf = lauf?.art === "bereit" && !hatSchrittFehler ? haupt.tu : null;
+  // #2708: also without the theory, as „Ohne Theorie starten“ there.
+  const losImKopf = lauf?.art === "bereit" ? haupt.tu : null;
   useEffect(() => lektionFenster.setzeStart(schluessel, losImKopf));
   // NO2b / #1807: report stalled preparations to the header error mark too, and wire Retry/Model switch.
   useEffect(() => {
