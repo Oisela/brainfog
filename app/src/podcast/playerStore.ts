@@ -2,12 +2,15 @@ import { podcastFortschrittSpeichern } from "./api";
 import { TEMPI, type PodcastFolge } from "./typen";
 
 export interface AudioElementLike {
+  src?: string;
+  srcObject?: MediaProvider | null;
   currentTime: number;
   duration: number;
   playbackRate: number;
   paused: boolean;
   play(): Promise<void>;
   pause(): void;
+  load?(): void;
   addEventListener(event: string, listener: () => void): void;
   removeEventListener(event: string, listener: () => void): void;
 }
@@ -44,6 +47,18 @@ function klemmeTempo(tempo: number): number {
   return Math.max(0.75, Math.min(2.0, tempo));
 }
 
+function revokeBlobUrl(url: string | null): void {
+  if (url?.startsWith("blob:") && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function stoppeMediaTracks(srcObject: MediaProvider | null | undefined): void {
+  if (srcObject && "getTracks" in srcObject && typeof srcObject.getTracks === "function") {
+    for (const track of srcObject.getTracks()) track.stop();
+  }
+}
+
 export function createPodcastPlayerStore(optionen: StoreOptionen = {}) {
   const audioErstellen = optionen.audioErstellen ?? ((url: string) => new Audio(url));
   const positionSpeichern =
@@ -53,6 +68,8 @@ export function createPodcastPlayerStore(optionen: StoreOptionen = {}) {
 
   let state: PodcastPlayerZustand = { ...LEER };
   let audio: AudioElementLike | null = null;
+  let aktiveUrl: string | null = null;
+  let epoche = 0;
   let zuletztGespeichert = -1;
   const hoerer = new Set<() => void>();
 
@@ -81,28 +98,48 @@ export function createPodcastPlayerStore(optionen: StoreOptionen = {}) {
     }
   };
 
-  const aufPlay = () => setze({ laeuft: true, fehler: null });
+  const aufPlay = () => {
+    if (!audio) return;
+    setze({ laeuft: true, fehler: null });
+  };
   const aufPause = () => {
+    if (!audio) return;
     setze({ laeuft: false });
     speichereJetzt(state.positionS);
   };
   const aufEnded = () => {
+    if (!audio) return;
     setze({ laeuft: false, positionS: state.dauerS });
     speichereJetzt(state.dauerS);
   };
   const aufError = () => {
+    if (!audio) return;
     setze({ laeuft: false, fehler: "Die Audio-Datei konnte nicht abgespielt werden." });
   };
 
   const loeseAudio = () => {
-    if (!audio) return;
-    audio.removeEventListener("timeupdate", aufTimeUpdate);
-    audio.removeEventListener("play", aufPlay);
-    audio.removeEventListener("pause", aufPause);
-    audio.removeEventListener("ended", aufEnded);
-    audio.removeEventListener("error", aufError);
-    audio.pause();
-    audio = null;
+    epoche++;
+    const alteUrl = aktiveUrl;
+    aktiveUrl = null;
+    if (audio) {
+      const alt = audio;
+      audio = null;
+      alt.removeEventListener("timeupdate", aufTimeUpdate);
+      alt.removeEventListener("play", aufPlay);
+      alt.removeEventListener("pause", aufPause);
+      alt.removeEventListener("ended", aufEnded);
+      alt.removeEventListener("error", aufError);
+      alt.pause();
+      if ("srcObject" in alt && alt.srcObject) {
+        stoppeMediaTracks(alt.srcObject);
+        alt.srcObject = null;
+      }
+      if ("src" in alt) {
+        alt.src = "";
+      }
+      alt.load?.();
+    }
+    revokeBlobUrl(alteUrl);
   };
 
   async function oeffnen(
@@ -120,6 +157,7 @@ export function createPodcastPlayerStore(optionen: StoreOptionen = {}) {
     }
 
     loeseAudio();
+    aktiveUrl = audioUrl;
     zuletztGespeichert = startPos;
     setze({
       fach,
@@ -150,10 +188,17 @@ export function createPodcastPlayerStore(optionen: StoreOptionen = {}) {
       setze({ fehler: "Für diese Folge ist noch kein Audio vorhanden." });
       return;
     }
+    const meinAudio = audio;
+    const meineEpoche = epoche;
     try {
-      await audio.play();
+      await meinAudio.play();
+      if (epoche !== meineEpoche || audio !== meinAudio) {
+        meinAudio.pause();
+        return;
+      }
       setze({ laeuft: true, fehler: null });
     } catch {
+      if (epoche !== meineEpoche || audio !== meinAudio) return;
       setze({ laeuft: false, fehler: "Wiedergabe konnte nicht gestartet werden." });
     }
   }

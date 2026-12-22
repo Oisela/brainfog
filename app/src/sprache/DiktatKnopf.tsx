@@ -10,8 +10,8 @@ import { MikrofonPegel } from "./MikrofonPegel";
 import "./sprache.css";
 
 /** Alt+D like Alt+T for the tutor: Strg+D and friends belong to the system or the fields. */
-export function istDiktatTaste(e: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; repeat: boolean; getModifierState?: (keyArg: "AltGraph") => boolean }): boolean {
-  return !istAltGr(e) && e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && e.key.toLowerCase() === "d";
+export function istDiktatTaste(e: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; repeat: boolean; isComposing?: boolean; getModifierState?: (keyArg: "AltGraph") => boolean }): boolean {
+  return !e.isComposing && !istAltGr(e) && e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && e.key.toLowerCase() === "d";
 }
 
 export function useAufnahme(aufnahme: Aufnahme): AufnahmeZustand {
@@ -97,6 +97,7 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = f
   // In the capture phase: fields and lists around stop the bubbling of their keys.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.isComposing) return;
       const z = aufnahme.zustand();
       const meins = z.besitzer === id;
       const hoert = meins && z.phase === "hoert";

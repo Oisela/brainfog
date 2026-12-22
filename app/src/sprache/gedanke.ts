@@ -34,6 +34,7 @@ export function neueGedanken(
   lektion: () => string | null = () => leseKontext().lektion,
 ): Gedanken {
   let z: GedankeZustand = { meldung: null, gesammelt: 0 };
+  let sammelLauf = 0;
   const hoerer = new Set<() => void>();
   function setze(neu: Partial<GedankeZustand>) {
     z = { ...z, ...neu };
@@ -41,10 +42,13 @@ export function neueGedanken(
   }
 
   async function ablegen(text: string, wo: string | null) {
+    const mein = ++sammelLauf;
     try {
       const n = await sammeln(text, wo);
+      if (mein !== sammelLauf) return;
       setze({ meldung: { art: "gesammelt", id: n.id, titel: n.titel }, gesammelt: z.gesammelt + 1 });
     } catch (e) {
+      if (mein !== sammelLauf) return;
       // No file: the words are shown, so they can still be copied.
       setze({ meldung: { art: "fehler", text: `${String(e)} Dein Text: ${text}` } });
     }

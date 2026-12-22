@@ -138,4 +138,64 @@ describe("PodcastPlayer and PodcastMiniLeiste", () => {
     });
     expect(el.querySelector('[data-testid="podcast-mini-leiste"]')).toBeNull();
   });
+
+  it("supports keyboard shortcuts outside text inputs and ignores focused inputs or IME composing", async () => {
+    const oeffnenSpy = vi.spyOn(podcastPlayer, "oeffnen").mockResolvedValue();
+    const springeSpy = vi.spyOn(podcastPlayer, "springeZu").mockImplementation(() => {});
+
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+    await act(async () => {
+      root.render(
+        <PodcastPlayer
+          fachId="optik"
+          folge={testFolge}
+          audioUrl="asset:///optik-player-01.wav"
+          onZurueck={() => {}}
+          onAktualisiert={() => {}}
+        />,
+      );
+    });
+
+    // Inside bookmark text input: Space and ArrowRight must be ignored.
+    const input = el.querySelector<HTMLInputElement>('input[type="text"]')!;
+    input.focus();
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    expect(oeffnenSpy).not.toHaveBeenCalled();
+    expect(springeSpy).not.toHaveBeenCalled();
+
+    // During IME composing outside input: must also be ignored.
+    input.blur();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", isComposing: true, cancelable: true }));
+    });
+    expect(oeffnenSpy).not.toHaveBeenCalled();
+
+    // Outside inputs: ArrowRight jumps +15s and Space starts playback.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", cancelable: true }));
+    });
+    expect(springeSpy).toHaveBeenCalledWith(45);
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", cancelable: true }));
+    });
+    expect(oeffnenSpy).toHaveBeenCalledWith("optik", testFolge, "asset:///optik-player-01.wav", true);
+
+    // After unmount, listener is removed and shortcuts no longer trigger.
+    oeffnenSpy.mockClear();
+    springeSpy.mockClear();
+    await act(async () => {
+      root.unmount();
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", cancelable: true }));
+    });
+    expect(springeSpy).not.toHaveBeenCalled();
+    expect(oeffnenSpy).not.toHaveBeenCalled();
+  });
 });

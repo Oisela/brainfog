@@ -50,6 +50,7 @@ export function neueAufnahme(api: AufnahmeApi = tauriAufnahmeApi): Aufnahme {
   // Who waits for the shell to start, and whether he left while waiting.
   let beginnt: string | null = null;
   let verlassen = false;
+  let epoche = 0;
   let abnehmer: ((text: string) => void) | null = null;
   let uhr: ReturnType<typeof setTimeout> | undefined;
   let fehlerUhr: ReturnType<typeof setTimeout> | undefined;
@@ -70,19 +71,22 @@ export function neueAufnahme(api: AufnahmeApi = tauriAufnahmeApi): Aufnahme {
 
   async function starte(besitzer: string, onText: (text: string) => void) {
     if (z.phase !== "ruhe" || beginnt !== null) return;
+    const mein = ++epoche;
     beginnt = besitzer;
     verlassen = false;
     abnehmer = onText;
     clearTimeout(fehlerUhr);
+    fehlerUhr = undefined;
     setze({ fehler: null, hinweis: null, teil: null });
     const melde = (m: DiktatMeldung) => {
+      if (mein !== epoche) return;
       if (beginnt !== besitzer && z.besitzer !== besitzer) return;
       if (m.art === "teil") setze({ teil: m.text || null });
       else if (m.art === "hinweis") setze({ hinweis: { besitzer, text: m.text } });
     };
     try {
       await api.start(melde);
-      if (verlassen) {
+      if (verlassen || mein !== epoche) {
         // Its button is gone: nobody could end this recording, it would run to the limit.
         abnehmer = null;
         await api.abbruch().catch(() => {});
@@ -92,35 +96,49 @@ export function neueAufnahme(api: AufnahmeApi = tauriAufnahmeApi): Aufnahme {
       uhr = setTimeout(() => void beende(), MAX_MS);
     } catch (e) {
       abnehmer = null;
-      zeigeFehler(besitzer, String(e));
+      if (mein === epoche) zeigeFehler(besitzer, String(e));
     } finally {
-      beginnt = null;
+      if (beginnt === besitzer) beginnt = null;
     }
   }
 
   async function beende() {
     if (z.phase !== "hoert") return;
+    const mein = epoche;
     clearTimeout(uhr);
+    uhr = undefined;
     const besitzer = z.besitzer ?? "";
     setze({ phase: "schreibt", stand: null, teil: null });
     try {
-      const text = await api.stopp((fertig, gesamt) => setze({ stand: { fertig, gesamt } }));
+      const text = await api.stopp((fertig, gesamt) => {
+        if (mein === epoche && abnehmer !== null) setze({ stand: { fertig, gesamt } });
+      });
+      if (mein !== epoche) return;
       const onText = abnehmer;
       abnehmer = null;
-      setze({ ...RUHE, hinweis: z.hinweis, fehler: null });
+      setze({ ...RUHE, hinweis: onText ? z.hinweis : null, fehler: null });
       onText?.(text);
     } catch (e) {
+      const hatteAbnehmer = abnehmer !== null;
       abnehmer = null;
+      if (mein !== epoche) return;
       // The shell is done with the recording, whatever went wrong.
-      zeigeFehler(besitzer, String(e), RUHE);
+      if (hatteAbnehmer) zeigeFehler(besitzer, String(e), RUHE);
+      else setze(RUHE);
     }
   }
 
   function breche(besitzer: string) {
+    if (z.fehler?.besitzer === besitzer) {
+      clearTimeout(fehlerUhr);
+      fehlerUhr = undefined;
+    }
     if (beginnt === besitzer) verlassen = true;
     if (z.besitzer !== besitzer) return;
     if (z.phase === "hoert") {
+      epoche++;
       clearTimeout(uhr);
+      uhr = undefined;
       abnehmer = null;
       void api.abbruch().catch(() => {});
       setze(RUHE);
