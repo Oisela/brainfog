@@ -8,6 +8,8 @@ import { plan } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
 import { hoereTutorAnfragen, setzeTutorAnfragenZurueck } from "../tutor/anfrage";
 import { ZettelAntworten, ZettelImTutor, ZettelKnoepfe, ZettelMarke, ZettelRand, ZettelRandAmBrett } from "./Zettel";
+import { useZettel } from "./zettel.api";
+import type { BrettApi } from "../brett/api";
 import type { BrettStand } from "../../../typen/BrettStand";
 import type { PlanStand } from "../../../typen/PlanStand";
 import type { ZettelStand } from "../../../typen/ZettelStand";
@@ -374,5 +376,68 @@ describe("Fragen-Zettel bei Verwirrung (0.8, I2)", () => {
     await act(async () => imTutor.querySelector<HTMLButtonElement>(".zettel-tutor-kopf")!.click());
     expect(imTutor.querySelector(".zettel-tutor-koerper")).toBeNull();
     tutorBrett.setze(null);
+  });
+});
+
+describe("Race-Guard beim Lesen (0.8.61)", () => {
+  type Antwort = { brett: string; gib: (s: ZettelStand) => void; scheitere: () => void };
+  let offen: Antwort[];
+  let verlauf: () => void;
+  const api = {
+    beiVerlauf: async (fn: () => void) => {
+      verlauf = fn;
+      return () => {};
+    },
+  } as unknown as BrettApi;
+  const mit = (text: string): ZettelStand => ({
+    zettelart: "frage",
+    offen: true,
+    eintraege: [eintrag(1, text)],
+  });
+  function Probe({ brett }: { brett: string }) {
+    return <>{useZettel(brett, api)?.eintraege[0].text ?? "leer"}</>;
+  }
+
+  beforeEach(() => {
+    offen = [];
+    ruf.mockImplementation(
+      (_cmd, args) =>
+        new Promise((gib, nein) =>
+          offen.push({
+            brett: (args as { brett: string }).brett,
+            gib,
+            scheitere: () => nein(new Error("weg")),
+          }),
+        ),
+    );
+  });
+
+  it("drops an older read of the same board that arrives late, also a failed one", async () => {
+    await zeige(<Probe brett="B" />);
+    await act(async () => verlauf());
+    await act(async () => verlauf());
+    expect(offen).toHaveLength(3);
+    await act(async () => offen[2].gib(mit("neu")));
+    await act(async () => offen[0].gib(mit("alt")));
+    await act(async () => offen[1].scheitere());
+    expect(wo.textContent).toBe("neu");
+  });
+
+  it("shows reads that arrive in order while newer ones are still running", async () => {
+    await zeige(<Probe brett="B" />);
+    await act(async () => verlauf());
+    await act(async () => offen[0].gib(mit("eins")));
+    expect(wo.textContent).toBe("eins");
+    await act(async () => offen[1].gib(mit("zwei")));
+    expect(wo.textContent).toBe("zwei");
+  });
+
+  it("drops the answer of the board left behind", async () => {
+    await zeige(<Probe brett="A" />);
+    await zeige(<Probe brett="B" />);
+    expect(offen.map((o) => o.brett)).toEqual(["A", "B"]);
+    await act(async () => offen[1].gib(mit("von B")));
+    await act(async () => offen[0].gib(mit("von A")));
+    expect(wo.textContent).toBe("von B");
   });
 });
