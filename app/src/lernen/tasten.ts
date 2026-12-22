@@ -1,4 +1,5 @@
 import { istAltGr, type Taste } from "../layout/tastatur";
+import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import type { HaengerWahl, Phase } from "./typen";
 
 /** What a key does in the player. The core decides whether it is allowed. */
@@ -37,6 +38,7 @@ export interface TastenKontext {
 /** Arrows, letters and digits belong to these elements: a slider moves, a select picks by letter. */
 export function istTextfeld(el: Element | null): boolean {
   if (!el) return false;
+  if (istTextEingabeAktiv(el)) return true;
   if (el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
   if (el.tagName !== "INPUT") return false;
   const typ = (el as HTMLInputElement).type;
@@ -62,8 +64,11 @@ const HAENGER_ZIFFERN: Record<string, HaengerWahl> = {
  * without penalty; outside a step it is left to the shell (end of focus mode). Ctrl+Enter is
  * handled by the field that sends.
  */
-export function spielerTaste(t: Taste & { repeat?: boolean; code?: string }, k: TastenKontext): SpielerTaste | null {
-  if (t.repeat || istAltGr(t)) return null;
+export function spielerTaste(
+  t: Taste & { repeat?: boolean; code?: string; isComposing?: boolean },
+  k: TastenKontext,
+): SpielerTaste | null {
+  if (t.repeat || t.isComposing || istAltGr(t)) return null;
   const strg = t.ctrlKey || t.metaKey;
   const buchstabe = t.key.length === 1 ? t.key.toLowerCase() : "";
   const esc = t.key === "Escape" && !t.altKey && !t.shiftKey && !strg;

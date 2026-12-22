@@ -111,6 +111,61 @@ describe("unmount", () => {
     await fertig();
     expect(arten(kern.aufrufe)).toEqual(["eingabe"]);
   });
+
+  it("discards in-flight fortsetzen/starte replies after `beende` and ignores later `tu` calls (#2683)", async () => {
+    let loeseStand!: (v: Stand | null) => void;
+    const kern = fakeKern(stand({ naechste_uhr_ms: 500 }), (_a, _t, v) => v);
+    kern.api.stand = () => new Promise<Stand | null>((r) => (loeseStand = r));
+    const s = steuerung(kern.api);
+    const p = s.fortsetzen();
+    await fertig();
+    s.beende();
+    loeseStand(stand({ lektion: "L-ALT", naechste_uhr_ms: 500 }));
+    await p;
+    expect(s.zustand().stand).toBeNull();
+    expect(kern.aufrufe).toEqual([]);
+    // Further actions after unmount are no-ops.
+    await s.tu({ art: "weiter" });
+    expect(kern.aufrufe).toEqual([]);
+    vi.advanceTimersByTime(5_000);
+    await fertig();
+    expect(kern.aufrufe).toEqual([]);
+  });
+});
+
+describe("race guard (#2683)", () => {
+  it("discards stale starte reply when a newer lesson start is queued", async () => {
+    let loeseAlt!: (v: Stand) => void;
+    const kern = fakeKern(stand(), (_a, _t, v) => v);
+    kern.api.start = (id) =>
+      id === "L-1"
+        ? new Promise<Stand>((r) => (loeseAlt = r))
+        : Promise.resolve(stand({ lektion: id, titel: `Titel ${id}` }));
+    const s = steuerung(kern.api);
+    const p1 = s.starte("L-1", null);
+    await fertig();
+    const p2 = s.starte("L-2", null);
+    loeseAlt(stand({ lektion: "L-1", titel: "Titel L-1" }));
+    expect(await p1).toBe(false);
+    expect(await p2).toBe(true);
+    expect(s.zustand().stand?.lektion).toBe("L-2");
+  });
+
+  it("discards stale fortsetzen and in-flight action when a new lesson starts", async () => {
+    let loeseAktion!: (v: Stand) => void;
+    const kern = fakeKern(stand({ lektion: "L-1" }), (_a, _t, v) => v);
+    kern.api.aktion = () => new Promise<Stand>((r) => (loeseAktion = r));
+    kern.api.start = async (id) => stand({ lektion: id, titel: `Neu ${id}` });
+    const s = steuerung(kern.api);
+    await s.starte("L-1", null);
+    const aktionAlt = s.tu({ art: "hinweis" });
+    await fertig();
+    const startNeu = s.starte("L-2", null);
+    loeseAktion(stand({ lektion: "L-1", titel: "Veraltet" }));
+    await aktionAlt;
+    expect(await startNeu).toBe(true);
+    expect(s.zustand().stand?.lektion).toBe("L-2");
+  });
 });
 
 describe("attempt gate", () => {

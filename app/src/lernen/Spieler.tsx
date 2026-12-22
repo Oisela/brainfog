@@ -14,6 +14,7 @@ import { useFarbschema } from "./farbschema";
 import { bringeInSicht, marke, mitlaufZiel, type SchrittMarke } from "./mitlaufen";
 import { type Steuerung, type SpielerZustand } from "./steuerung";
 import { istBedienelement, istTextfeld, spielerTaste } from "./tasten";
+import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { bilanz, lerntInLektion, messwertText, STUFEN_SATZ, stufenName } from "./spieler-darstellung";
 import type { Fehlertyp, HaengerWahl, SchrittAnsicht, Stand, WettAnsicht } from "./typen";
 
@@ -63,13 +64,13 @@ export function Spieler({ steuerung, applet, onZurueck, empfehlung = null }: Pro
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || e.isComposing) return;
       const st = steuerung.zustand().stand;
       if (!st) return;
       const aktiv = document.activeElement;
       const taste = spielerTaste(e, {
         phase: st.ansicht.phase,
-        imTextfeld: istTextfeld(aktiv),
+        imTextfeld: istTextEingabeAktiv(e) || istTextfeld(aktiv),
         aufBedienelement: istBedienelement(aktiv),
         papier: st.papier,
         pause: st.pause,

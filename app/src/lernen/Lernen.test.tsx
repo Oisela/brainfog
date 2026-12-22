@@ -289,4 +289,109 @@ describe("Lernen opened from a topic", () => {
     expect(andere).toBeDefined();
     vi.mocked(faecherUebersicht).mockResolvedValue({ faecher: [], kaputt: [] });
   });
+
+  it("discards out-of-order voraussetzungen promise when switching topics rapidly (#2683)", async () => {
+    let loeseAlt!: (v: Voraussetzung[]) => void;
+    const fake = fakeApi(null);
+    fake.api.voraussetzungen = (id) =>
+      id === "L-KETTE"
+        ? new Promise<Voraussetzung[]>((r) => (loeseAlt = r))
+        : Promise.resolve([]);
+
+    await zeige(fake, { thema: "T-KETTE", titel: "Lineare Kette", stufe: "A" });
+    await act(async () => fake.liefereListe());
+    // While L-KETTE's prerequisite check is still pending, switch to T-GITTER (list of 2 lessons).
+    await zeigeZiel(fake, { thema: "T-GITTER", titel: "Reziprokes Gitter" });
+    expect(titel()).toEqual(["Gitter, Teil 1", "Gitter, Teil 2"]);
+
+    // Now the stale L-KETTE response resolves out-of-order: it must not overwrite T-GITTER or start L-KETTE.
+    await act(async () => {
+      loeseAlt([]);
+      await Promise.resolve();
+    });
+    expect(fake.starts).toEqual([]);
+    expect(wahlTitel()).toBeNull();
+    expect(titel()).toEqual(["Gitter, Teil 1", "Gitter, Teil 2"]);
+  });
+
+  it("ignores player shortcuts in text inputs/contentEditable/CodeMirror and during IME composition, and cleans up listeners on unmount (#2683)", async () => {
+    const aktionen: string[] = [];
+    const laufend = stand({ applet: null });
+    const fake = fakeApi(laufend);
+    fake.api.aktion = async (a) => {
+      aktionen.push(a.art);
+      return laufend;
+    };
+
+    await zeige(fake, { thema: "T-SCHWINGUNG", titel: "Schwingungen", lektion: FEDER });
+    await act(async () => fake.liefereListe());
+    expect(spieler()).not.toBeNull();
+    aktionen.length = 0;
+
+    // 1. contentEditable element: plain shortcuts must be ignored.
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    editable.tabIndex = 0;
+    wurzel.appendChild(editable);
+    editable.focus();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    aktionen.length = 0;
+    await act(async () => {
+      editable.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true }));
+      editable.dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true }));
+      editable.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(aktionen).toEqual([]);
+
+    // 2. CodeMirror / ARIA textbox element: plain shortcuts must be ignored.
+    const cm = document.createElement("div");
+    cm.className = "cm-editor";
+    const cmContent = document.createElement("div");
+    cmContent.className = "cm-content";
+    cmContent.tabIndex = 0;
+    cm.appendChild(cmContent);
+    wurzel.appendChild(cm);
+    cmContent.focus();
+    await act(async () => {
+      cmContent.dispatchEvent(new KeyboardEvent("keydown", { key: "p", bubbles: true }));
+      cmContent.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(aktionen).toEqual([]);
+
+    // 3. IME composition (isComposing: true) on window: even Alt+H and Escape are ignored.
+    editable.blur();
+    cmContent.blur();
+    await act(async () => {
+      const evAlt = new KeyboardEvent("keydown", { key: "h", altKey: true, bubbles: true });
+      Object.defineProperty(evAlt, "isComposing", { value: true });
+      window.dispatchEvent(evAlt);
+      const evEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true });
+      Object.defineProperty(evEsc, "isComposing", { value: true });
+      window.dispatchEvent(evEsc);
+      await Promise.resolve();
+    });
+    expect(aktionen).toEqual([]);
+
+    // 4. Outside inputs without composing: shortcut fires normally.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(aktionen).toEqual(["papier"]);
+    aktionen.length = 0;
+
+    // 5. After unmount: keydown and visibilitychange listeners are removed.
+    await act(async () => root?.unmount());
+    root = null;
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", bubbles: true }));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await Promise.resolve();
+    });
+    expect(aktionen).toEqual([]);
+  });
 });

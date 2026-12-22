@@ -62,6 +62,8 @@ export class Steuerung {
   private haengerUnterwegs = false;
   /** After `beende` no timer is set any more, also not by an answer still on its way. */
   private beendet = false;
+  /** Monotonic generation incremented on every lesson start/resume to discard stale async replies. */
+  private startSeq = 0;
 
   constructor(
     private readonly api: LernApi,
@@ -86,16 +88,20 @@ export class Steuerung {
    * leaves the running lesson and its applet exactly as they were.
    */
   starte(lektion: string, stufe: Stufe | null, tiefe?: Tiefe): Promise<boolean> {
+    const seq = ++this.startSeq;
+    this.beendet = false;
     return this.reihe(async () => {
-      this.beendet = false;
+      if (this.beendet || seq !== this.startSeq) return false;
       try {
         const stand = await (tiefe && tiefe !== "voll"
           ? this.api.start(lektion, stufe, this.jetzt(), tiefe)
           : this.api.start(lektion, stufe, this.jetzt()));
+        if (this.beendet || seq !== this.startSeq) return false;
         this.neuesApplet();
         this.uebernimm(stand, true);
         return true;
       } catch (e) {
+        if (this.beendet || seq !== this.startSeq) return false;
         this.setze({ zeile: text(e) });
         return false;
       }
@@ -104,19 +110,24 @@ export class Steuerung {
 
   /** Picks up a running lesson after the view was left. */
   fortsetzen(): Promise<Stand | null> {
+    const seq = ++this.startSeq;
+    // StrictMode mounts twice (mount, `beende`, mount): the second mount must run timers again.
+    this.beendet = false;
     return this.reihe(async () => {
-      // StrictMode mounts twice (mount, `beende`, mount): the second mount must run timers again.
-      this.beendet = false;
+      if (this.beendet || seq !== this.startSeq) return this.z.stand;
       try {
         const stand = await this.api.stand(this.jetzt());
+        if (this.beendet || seq !== this.startSeq) return this.z.stand;
         if (stand) {
           this.neuesApplet();
           this.uebernimm(stand, true);
           // The applet frame is new and blank: the core sends what restores it.
-          this.uebernimm(await this.api.aktion({ art: "applet_neu" }, this.jetzt()), false);
+          const neu = await this.api.aktion({ art: "applet_neu" }, this.jetzt());
+          if (this.beendet || seq !== this.startSeq) return this.z.stand;
+          this.uebernimm(neu, false);
         }
       } catch (e) {
-        this.setze({ zeile: text(e) });
+        if (!this.beendet && seq === this.startSeq) this.setze({ zeile: text(e) });
       }
       return this.z.stand;
     });
@@ -124,16 +135,19 @@ export class Steuerung {
 
   /** Sends one action. A refusal of the core becomes the one line, the state stays. */
   tu(aktion: Aktion): Promise<Stand | null> {
+    if (this.beendet) return Promise.resolve(this.z.stand);
+    const seq = this.startSeq;
     return this.reihe(async () => {
-      if (!this.z.stand) return null;
+      if (seq !== this.startSeq || !this.z.stand) return null;
       try {
         const schritt = this.aktuell()?.id ?? null;
         const stand = await this.api.aktion(aktion, this.jetzt());
+        if (this.beendet || seq !== this.startSeq) return this.z.stand;
         if (aktion.art === "weiss_nicht") this.setze({ weissNicht: schritt });
         else if (aktion.art === "versuch" || aktion.art === "auswahl") this.setze({ weissNicht: null });
         this.uebernimm(stand, !NEBENBEI.has(aktion.art));
       } catch (e) {
-        if (!NEBENBEI.has(aktion.art)) this.setze({ zeile: text(e) });
+        if (!this.beendet && seq === this.startSeq && !NEBENBEI.has(aktion.art)) this.setze({ zeile: text(e) });
       }
       return this.z.stand;
     });

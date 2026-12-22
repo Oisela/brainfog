@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation, type LernZiel } from "../layout/navigation";
 import { parseMeta } from "../applet/protokoll";
 import { testFeder } from "../applet/test-applet";
@@ -81,10 +81,27 @@ export function Lernen({ api = tauriLernApi }: Props) {
   const [voraus, setVoraus] = useState<Voraussetzung[]>([]);
   // What the plan suggests for the depth, asked when a start choice opens.
   const [tiefeVorschlag, setTiefeVorschlag] = useState<TiefeVorschlag | null>(null);
+  const montiertRef = useRef(true);
+  const wechselSeqRef = useRef(0);
+  const listeSeqRef = useRef(0);
 
   useEffect(() => {
-    void steuerung.fortsetzen().then(() => setFortgesetzt(true));
-    return () => steuerung.beende();
+    montiertRef.current = true;
+    return () => {
+      montiertRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let aktiv = true;
+    setFortgesetzt(false);
+    void steuerung.fortsetzen().then(() => {
+      if (aktiv) setFortgesetzt(true);
+    });
+    return () => {
+      aktiv = false;
+      steuerung.beende();
+    };
   }, [steuerung]);
 
   // Opened from a topic in "Fächer": its only lesson asks for the level, several are listed.
@@ -94,9 +111,11 @@ export function Lernen({ api = tauriLernApi }: Props) {
     const schritt = lernpfadSchritt(lektionenZumThema(liste, lernZiel.thema, lernZiel.lektion), steuerung.zustand().stand, lernZiel.stufe);
     if (schritt.art === "starte") void starteOderWaehle(liste, schritt.id, schritt.stufe);
     else if (schritt.art === "waehle") {
+      wechselSeqRef.current += 1;
       setWahl(liste.find((l) => l.id === schritt.id) ?? null);
       setWaehlen(true);
     } else if (schritt.art === "liste") {
+      wechselSeqRef.current += 1;
       setWahl(null);
       setWaehlen(true);
     } else {
@@ -134,9 +153,14 @@ export function Lernen({ api = tauriLernApi }: Props) {
 
   useEffect(() => {
     let aktuell = true;
+    const seq = ++listeSeqRef.current;
     api.lektionen().then(
-      (l) => aktuell && setListe(l),
-      (e) => aktuell && setFehler(String(e)),
+      (l) => {
+        if (aktuell && listeSeqRef.current === seq) setListe(l);
+      },
+      (e) => {
+        if (aktuell && listeSeqRef.current === seq) setFehler(String(e));
+      },
     );
     // Chapters are a convenience: without them the list is one plain list.
     faecherUebersicht().then(
@@ -183,8 +207,12 @@ export function Lernen({ api = tauriLernApi }: Props) {
       setEmpfehlung({
         titel: zielName(naechstes) ?? zielKnopf(naechstes),
         onStart: () => {
+          const seq = ++wechselSeqRef.current;
           void weiterGemischt().then(async (schrittOffen) => {
-            if (schrittOffen && (await steuerung.fortsetzen())) weiter();
+            if (!montiertRef.current || wechselSeqRef.current !== seq || !schrittOffen) return;
+            if (await steuerung.fortsetzen()) {
+              if (montiertRef.current && wechselSeqRef.current === seq) weiter();
+            }
           });
         },
       });
@@ -242,8 +270,10 @@ export function Lernen({ api = tauriLernApi }: Props) {
   }, [beendet, liste, lektionId, lage, gemischt, weiterGemischt, steuerung, lernpfad]);
 
   // On a refusal the picker stays and shows the core's reason as the one quiet line.
-  async function starte(id: string, stufe: Stufe, tiefe?: Tiefe) {
+  async function starte(id: string, stufe: Stufe, tiefe?: Tiefe, seq = ++wechselSeqRef.current) {
+    if (!montiertRef.current || wechselSeqRef.current !== seq) return;
     if (await steuerung.starte(id, stufe, tiefe)) {
+      if (!montiertRef.current || wechselSeqRef.current !== seq) return;
       setWahl(null);
       setWaehlen(false);
     }
@@ -251,13 +281,16 @@ export function Lernen({ api = tauriLernApi }: Props) {
 
   // A topic that starts at a known level still stops at the choice while a prerequisite is shaky.
   async function starteOderWaehle(alle: readonly LektionKurz[], id: string, stufe: Stufe) {
+    const seq = ++wechselSeqRef.current;
     const offen = api.voraussetzungen ? await api.voraussetzungen(id).catch(() => []) : [];
-    if (offen.length === 0) return starte(id, stufe);
+    if (!montiertRef.current || wechselSeqRef.current !== seq) return;
+    if (offen.length === 0) return starte(id, stufe, undefined, seq);
     setWahl(alle.find((l) => l.id === id) ?? null);
     setWaehlen(true);
   }
 
   function weiter() {
+    wechselSeqRef.current += 1;
     setWahl(null);
     setWaehlen(false);
   }
@@ -275,7 +308,10 @@ export function Lernen({ api = tauriLernApi }: Props) {
         tiefeVorschlag={tiefeVorschlag}
         onStart={(stufe, tiefe) => void starte(wahl.id, stufe, tiefe)}
         onWeiter={weiter}
-        onZurueck={() => setWahl(null)}
+        onZurueck={() => {
+          wechselSeqRef.current += 1;
+          setWahl(null);
+        }}
       />
     );
   }
@@ -298,6 +334,7 @@ export function Lernen({ api = tauriLernApi }: Props) {
         steuerung={steuerung}
         applet={applet}
         onZurueck={() => {
+          wechselSeqRef.current += 1;
           gemischtQueue.leere();
           setWaehlen(true);
         }}
@@ -319,6 +356,7 @@ export function Lernen({ api = tauriLernApi }: Props) {
           <button
             className="verweis"
             onClick={() => {
+              wechselSeqRef.current += 1;
               gemischtQueue.leere();
               alleLektionen();
             }}
@@ -338,6 +376,7 @@ export function Lernen({ api = tauriLernApi }: Props) {
             faecher={faecher}
             laufend={laufend}
             onWaehle={(l) => {
+              wechselSeqRef.current += 1;
               gemischtQueue.leere();
               setWahl(l);
             }}
@@ -345,8 +384,10 @@ export function Lernen({ api = tauriLernApi }: Props) {
             zuerst={lernZiel ? [] : lage?.uebungen.filter((u) => u.vorn)}
             onUmbenennen={async (l, titel) => {
               await titelSetzen("lektion", l.id, titel);
+              const seq = ++listeSeqRef.current;
               // Read the lessons again so the new title (and its sort place) shows.
-              setListe(await api.lektionen());
+              const neu = await api.lektionen();
+              if (montiertRef.current && listeSeqRef.current === seq) setListe(neu);
             }}
           />
         )

@@ -72,6 +72,7 @@ export function Denkfeld({
   );
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (!deaktiviert && istAbschicken(e)) onAbschicken();

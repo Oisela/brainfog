@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Bearbeitfeld } from "../ansichten/Bearbeiten";
 import { anzahl, erledigt, filtere, gliedere, istAufgabe, nachThema, type ThemaBlock, rollenWort, sagtNichtsNeues, type Art, type Eintrag, type FachKern } from "./liste";
 import { laufText } from "./spieler-darstellung";
@@ -71,6 +71,7 @@ export function Lektionsliste({ liste, faecher, laufend, onWaehle, onWeiter, onU
   const gefiltert = suche.trim() !== "" || art !== "alle" || nurOffen;
 
   function onSucheTaste(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape" && suche) {
       e.preventDefault();
       e.stopPropagation();
@@ -310,6 +311,13 @@ function Stift() {
 function Zeile({ e, laeuft, onWaehle, onUmbenennen }: ZeileProps) {
   const [aendern, setAendern] = useState(false);
   const stiftRef = useRef<HTMLButtonElement>(null);
+  const fokusRafRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (fokusRafRef.current !== null) cancelAnimationFrame(fokusRafRef.current);
+    },
+    [],
+  );
   const l = e.lektion;
   // Imported lessons belong to their source and stay read-only in the app.
   const umbenennbar = onUmbenennen && !l.herkunft;
@@ -328,7 +336,11 @@ function Zeile({ e, laeuft, onWaehle, onUmbenennen }: ZeileProps) {
             onSpeichern={onUmbenennen}
             onEnde={() => {
               setAendern(false);
-              requestAnimationFrame(() => stiftRef.current?.focus());
+              if (fokusRafRef.current !== null) cancelAnimationFrame(fokusRafRef.current);
+              fokusRafRef.current = requestAnimationFrame(() => {
+                fokusRafRef.current = null;
+                stiftRef.current?.focus();
+              });
             }}
           />
         ) : (
