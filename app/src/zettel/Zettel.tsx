@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { chat } from "../brett/chat";
 import { KACHEL_ZEIGEN } from "../brett/geometrie";
 import { kontext, planWeiter, usePlanStand } from "../brett/lektion";
@@ -49,6 +49,72 @@ function Zeichen({ s, e }: { s: ZettelStand; e: ZettelEintrag }) {
   const st = e.abgehakt ? "sitzt" : (e.stand ?? "neu");
   return (
     <span className={`zettel-kreis ${st}`}>{st === "sitzt" ? "✓" : ""}</span>
+  );
+}
+
+export const SUCHE_ENTPRELL_MS = 160;
+/** From this many entries on a slip gets a search field; a shorter one is read at a glance. */
+export const SUCHE_AB = 6;
+
+/** The entries of a slip, on a long one with a search field. Mount with a `key` per board: a new slip starts unfiltered. */
+function SuchListe({
+  eintraege,
+  zeile,
+  ende,
+}: {
+  eintraege: ZettelEintrag[];
+  zeile: (e: ZettelEintrag) => ReactNode;
+  ende?: ReactNode;
+}) {
+  const [suche, setSuche] = useState("");
+  const [sucheAktiv, setSucheAktiv] = useState("");
+  useEffect(() => {
+    const trim = suche.trim().toLowerCase();
+    if (!trim) {
+      setSucheAktiv("");
+      return;
+    }
+    const timer = setTimeout(() => setSucheAktiv(trim), SUCHE_ENTPRELL_MS);
+    return () => clearTimeout(timer);
+  }, [suche]);
+  const mitSuche = eintraege.length >= SUCHE_AB;
+  const nadel = mitSuche ? sucheAktiv : "";
+  const sichtbar = useMemo(
+    () =>
+      nadel
+        ? eintraege.filter((e) => `${e.text}\n${e.hinweis ?? ""}`.toLowerCase().includes(nadel))
+        : eintraege,
+    [eintraege, nadel],
+  );
+  return (
+    <>
+      {mitSuche && (
+        <input
+          type="search"
+          className="zettel-suche"
+          placeholder="Suchen"
+          aria-label="Zettel durchsuchen"
+          value={suche}
+          onChange={(e) => setSuche(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || !suche) return;
+            // This Escape only clears the field, it must not close anything around it.
+            e.preventDefault();
+            e.stopPropagation();
+            setSuche("");
+          }}
+        />
+      )}
+      <ul>
+        {sichtbar.map(zeile)}
+        {ende}
+      </ul>
+      {nadel && !sichtbar.length && (
+        <p className="zettel-hinweis" role="status">
+          Kein Eintrag passt.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -119,8 +185,10 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
           </button>
         </span>
       </h4>
-      <ul>
-        {s.eintraege.map((e) => {
+      <SuchListe
+        key={`${brett}/${s.zettelart}`}
+        eintraege={s.eintraege}
+        zeile={(e) => {
           const dran = aktuell?.eintrag === e.eintrag;
           const wie =
             s.zettelart === "frage"
@@ -180,11 +248,12 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
               )}
             </li>
           );
-        })}
-        {s.zettelart === "frage" && !fertig(s) && (
-          <li className="zettel-naechste">nächste Frage …</li>
-        )}
-      </ul>
+        }}
+        ende={
+          s.zettelart === "frage" &&
+          !fertig(s) && <li className="zettel-naechste">nächste Frage …</li>
+        }
+      />
       <p className="zettel-hinweis">{hinweis}</p>
     </aside>
   );
@@ -285,8 +354,10 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
       </button>
       {!eingeklappt && (
         <div className="zettel-tutor-koerper">
-          <ul>
-            {s.eintraege.map((e) => {
+          <SuchListe
+            key={brettId}
+            eintraege={s.eintraege}
+            zeile={(e) => {
               const wie = `${WORT[e.stand ?? "neu"]}, antippen zum Ändern`;
               return (
                 <li key={e.eintrag} className={e.abgehakt ? "abgehakt" : undefined}>
@@ -313,8 +384,8 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
                   </span>
                 </li>
               );
-            })}
-          </ul>
+            }}
+          />
           <p className="zettel-hinweis">Antippen ändert den Stand · zum Ausblenden oben einklappen.</p>
         </div>
       )}

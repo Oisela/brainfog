@@ -41,12 +41,19 @@ function useGelesen<T>(
     if (!brett) return;
     let aus = false;
     let weg: (() => void) | undefined;
-    // Outside the app or a board without a log: no slip.
-    const lies = () =>
-      void lese(brett).then(
-        (s) => aus || setStand(s),
-        () => aus || setStand(null),
-      );
+    let gefragt = 0;
+    let gezeigt = 0;
+    const lies = () => {
+      const nr = ++gefragt;
+      // Reads can overtake each other: never go back behind the newest one shown.
+      const setze = (s: T | null) => {
+        if (aus || nr < gezeigt) return;
+        gezeigt = nr;
+        setStand(s);
+      };
+      // Outside the app or a board without a log: no slip.
+      void lese(brett).then(setze, () => setze(null));
+    };
     lies();
     api.beiVerlauf(lies).then(
       (w) => (aus ? w() : (weg = w)),
