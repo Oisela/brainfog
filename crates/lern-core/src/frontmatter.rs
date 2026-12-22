@@ -216,4 +216,64 @@ mod tests {
         assert_eq!(meta.get_str("titel"), Some("Erste Notiz"));
         assert!(meta.body.is_empty());
     }
+
+    #[test]
+    fn unclosed_frontmatter_variants_return_clear_error() {
+        for raw in [
+            "---",
+            "---\n",
+            "---\r\n",
+            "\u{feff}---\r\ntitel: ÄÖÜ ∑ 🚀\r\n",
+            "---\ntitel: Offen\n# Körper ohne Abschluss\n",
+        ] {
+            let err = parse(raw).unwrap_err();
+            assert!(err.contains("not closed"), "{raw:?} -> {err}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("offen.md");
+        std::fs::write(&path, "\u{feff}---\r\ntitel: ÄÖÜ\r\n").unwrap();
+        assert!(matches!(read(&path), Err(Error::Frontmatter { .. })));
+        assert!(matches!(read_meta(&path), Err(Error::Frontmatter { .. })));
+    }
+
+    #[test]
+    fn broken_yaml_and_non_mapping_values_return_errors() {
+        for raw in [
+            "---\ntitel: [kaputt\n---\nBody\n",
+            "---\ntitel: \"Übung ∑ 🚀\n---\n",
+            "---\ntitel: A\ntitel: B\n---\n",
+            "---\n42\n---\n",
+            "---\nnull\n---\n",
+            "---\n- eins\n- zwei\n---\n",
+        ] {
+            assert!(parse(raw).is_err(), "expected error for {raw:?}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kaputt.md");
+        std::fs::write(&path, "---\r\ntitel: [unclosed\r\n---\r\nBody\r\n").unwrap();
+        assert!(matches!(read(&path), Err(Error::Frontmatter { .. })));
+        assert!(matches!(read_meta(&path), Err(Error::Frontmatter { .. })));
+    }
+
+    #[test]
+    fn bom_crlf_and_multibyte_utf8_roundtrip_without_panic() {
+        let raw = "\u{feff}---\r\ntitel: \"Größe ∑ ∫ α→∞ 🚀\"\r\nnotiz: \"Übung 🧪\"\r\n---\r\n# Überprüfung 📐\r\n\r\nText mit äöüß und ∑.\r\n";
+        let doc = parse(raw).unwrap();
+        assert_eq!(doc.get_str("titel"), Some("Größe ∑ ∫ α→∞ 🚀"));
+        assert_eq!(doc.get_str("notiz"), Some("Übung 🧪"));
+        assert_eq!(doc.body, "# Überprüfung 📐\r\n\r\nText mit äöüß und ∑.\r\n");
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("utf8.md");
+        std::fs::write(&path, raw).unwrap();
+        let meta = read_meta(&path).unwrap();
+        assert_eq!(meta.get_str("titel"), Some("Größe ∑ ∫ α→∞ 🚀"));
+        assert!(meta.body.is_empty());
+
+        let plain = parse("\u{feff}# Übung ∑ 🚀\r\n").unwrap();
+        assert!(plain.meta.is_empty());
+        assert_eq!(plain.body, "# Übung ∑ 🚀\r\n");
+    }
 }

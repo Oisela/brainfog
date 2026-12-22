@@ -1937,3 +1937,124 @@ fn lesen_datei_prepares_lesson_checks_header_and_refuses_kept_back() {
     assert!(err.contains("zurückgehaltenen Prüfung"), "{err}");
     assert!(!err.contains("TOP SECRET"), "{err}");
 }
+
+#[test]
+fn unclosed_frontmatter_with_bom_crlf_does_not_leak_body_or_images_or_formulas() {
+    let raw = "\u{feff}---\r\nid: 01M61H2CRWABBTQCJQ6750P1X2\r\ntyp: lektion\r\n![Bild](anhang/fehlt.png)\r\n$\\vec F = m a$\r\n## Schritt {#s-eins}\r\nText\r\n";
+    let (l, b) = parse(raw);
+    assert_eq!(b.len(), 1, "{b:#?}");
+    assert!(b[0].text.contains("nicht mit `---` geschlossen"));
+    assert!(l.einleitung.is_empty());
+    assert!(l.schritte.is_empty());
+    assert!(lade(raw).is_err());
+    assert!(lesetext(raw).is_empty());
+
+    let (_dir, v, _) = temp_vault();
+    let vb = pruefe_text(Some(&v), raw);
+    assert!(
+        vb.iter().all(|x| !x.text.contains("anhang/fehlt.png")),
+        "unclosed frontmatter must not be scanned for body images: {vb:#?}"
+    );
+
+    let (l_no_fm, b_no_fm) = parse("\u{feff}## Schritt {#s-eins}\r\nText\r\n");
+    assert!(b_no_fm[0].text.contains("Frontmatter fehlt"));
+    assert!(!l_no_fm.frontmatter.body.starts_with('\u{feff}'));
+}
+
+#[test]
+fn broken_yaml_in_frontmatter_and_blocks_gives_clear_errors() {
+    // Non-string typ and titel report clear errors on their own line.
+    let b_typ = mit_kopf("typ: lektion", "typ: 123");
+    assert!(b_typ.iter().any(|x| x.schwere == Schwere::Fehler
+        && x.zeile == Some(3)
+        && x.text.contains("`typ` ist `123`")));
+    let b_titel = mit_kopf("titel: Test", "titel: [eins, zwei]");
+    assert!(b_titel.iter().any(|x| x.schwere == Schwere::Fehler
+        && x.zeile == Some(5)
+        && x.text.contains("`titel` muss Text sein")));
+
+    // Syntax error in frontmatter YAML (with CRLF + multibyte UTF-8).
+    let kaputt_kopf = "\u{feff}---\r\nid: 01M61H2CRWABBTQCJQ6750P1X2\r\ntitel: [Übung ∑ 🚀\r\n---\r\n## A {#s-a}\r\n";
+    let err = lade(kaputt_kopf).unwrap_err();
+    assert!(err[0].text.contains("Frontmatter ist ungültig"), "{err:#?}");
+
+    // Broken YAML and blank required names inside szene, wette, and antwort blocks.
+    fehler(
+        "## A {#s-a}\n```szene\npreset: \"   \"\n```\n",
+        "`preset` muss ein Name sein",
+    );
+    fehler(
+        "## A {#s-a}\n```szene\nparameter: [kaputt\n```\n",
+        "kein gültiges YAML",
+    );
+    fehler(
+        "## A {#s-a}\n```wette\nfrage: Test?\nmessgroesse: T\npreset: p\nregel: bereich\noptionen:\n  - text: \"  \"\n    bereich: [null, 1]\n  - text: B\n    bereich: [1, null]\n```\n",
+        "1. Option braucht `text`",
+    );
+    fehler(
+        "## A {#s-a}\n:::frage\nRechne.\n```antwort\nart: zahl\nwert: [kaputt\n```\n:::\n",
+        "kein gültiges YAML",
+    );
+}
+
+#[test]
+fn multibyte_utf8_at_slice_boundaries_never_panics() {
+    let body = "\
+Einleitung mit Umlauten äöüß, Mathe ∑∫αβ∞≠≤≥ und Emoji 🚀.
+Sieh ![Übersicht α→β 🚀](anhang/übersicht_∑.svg \"Größe äöü\") und `![Code](anhang/x.png)`.
+
+## Übung {α} ∑ 🚀 {#s-utf8}
+
+Erklärung mit ==Größe==, Straße und Formel $\\alpha + \\sum_i \\beta_i \\to \\infty$.
+
+:::bild anhang/übersicht_∑.svg
+Beschriftung mit äöüß, ∑ und 📐.
+:::
+
+:::frage
+Welche Größe hat $\\Delta E$ für 🚀?
+- [x] $E = \\hbar \\omega$ (Änderung ≥ 0)
+- [ ] Keine Änderung 🚫
+:::
+
+:::fehlbilder
+- `1` (konzept): Prüfe die Größe $\\Delta E$ 🔍
+:::
+
+:::hinweise
+1. Überlege die Einheit von $\\hbar \\omega$ 🧠
+2. Vergleiche mit äöüß und ∑
+3. Ergebnis: erste Auswahl ✅
+:::
+
+:::kontrolle
+- E: Einheit $\\mathrm{J}$ passt ✓
+- G: Grenzfall $\\omega \\to 0$ ergibt $0$
+:::
+
+:::kernaussage
+Quantenenergie $E = \\hbar \\omega$ 🚀
+:::
+";
+    let full = format!("\u{feff}{}", format!("{KOPF}{body}").replace('\n', "\r\n"));
+    let (l, b) = parse(&full);
+    assert!(b.is_empty(), "{b:#?}");
+    assert_eq!(l.schritte.len(), 1);
+    assert_eq!(l.schritte[0].id, "s-utf8");
+    assert_eq!(l.schritte[0].titel, "Übung {α} ∑ 🚀");
+    assert_eq!(
+        anhang::markdown_bilder("Text ![α→β 🚀](anhang/übersicht_∑.svg \"äöü\") Ende"),
+        ["anhang/übersicht_∑.svg"]
+    );
+    let gelesen = lesetext(&full);
+    assert!(gelesen.contains("## Übung {α} ∑ 🚀"), "{gelesen}");
+    assert!(gelesen.contains("Quantenenergie"), "{gelesen}");
+
+    // Expression with multibyte UTF-8 characters must not panic in identifier scan.
+    let bad_expr = "## A {#s-a}\n:::frage\nAusdruck?\n```antwort\nart: ausdruck\nausdruck: α + β + 🚀\nsymbole: {}\neinheit: 1\n```\n:::\n";
+    let (_, b_expr) = parse(&format!("{KOPF}{bad_expr}"));
+    assert!(
+        b_expr.iter().any(|x| x.schwere == Schwere::Fehler),
+        "invalid UTF-8 math expression should produce a clear error: {b_expr:#?}"
+    );
+}

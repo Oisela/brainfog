@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{kopf_ende, zeilen, Befund, Lektion};
+use super::{body_start, zeilen, Befund, Lektion};
 use crate::{leseplan, Vault};
 
 pub(super) fn notation(v: &Vault, text: &str, l: &Lektion, b: &mut Vec<Befund>) {
@@ -110,7 +110,7 @@ fn tokens_mit_zeile(s: &str, zeile: usize) -> Vec<(usize, String)> {
 /// and inline code are no formulas; an inline formula ends at its line.
 fn formeln(text: &str) -> Vec<Vec<(usize, String)>> {
     let zeilen = zeilen(text);
-    let start = kopf_ende(&zeilen).map_or(0, |e| e + 1);
+    let start = body_start(&zeilen);
     let mut out = Vec::new();
     let mut im_code = false;
     // Open display formula: its start line and its text so far.
