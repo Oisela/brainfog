@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { EXPLORER_GEMERKT } from "../../explorer/oeffnen";
 import { readFileSync } from "node:fs";
 import { Window } from "happy-dom";
 import { act } from "react";
@@ -318,6 +319,31 @@ describe("Hans' bar", () => {
       tafel_offen: false,
       vorlesen_an: false,
     });
+  });
+
+  it("sends the .tex file open in Dateien, only there and no other kind", async () => {
+    const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
+    const offen = (pfad: string) =>
+      sessionStorage.setItem(EXPLORER_GEMERKT, JSON.stringify({ offen: { vault: "V", datei: { kennung: "01TEX", pfad } } }));
+    const gesendet = async () => {
+      await tippe("Wie geht das?");
+      await sende();
+      return frage.mock.calls.at(-1)?.[1].datei;
+    };
+    try {
+      offen("T3/Protokoll.tex");
+      await zeige(null, "dateien");
+      expect(await gesendet()).toBe("01TEX");
+      offen("T3/Blatt.pdf");
+      expect(await gesendet()).toBeNull();
+      sessionStorage.setItem(EXPLORER_GEMERKT, "kaputt");
+      expect(await gesendet()).toBeNull();
+      offen("T3/Protokoll.tex");
+      await zeige(null, "heute");
+      expect(await gesendet()).toBeNull();
+    } finally {
+      sessionStorage.removeItem(EXPLORER_GEMERKT);
+    }
   });
 
   it("KW3: „von der Zwei weiter“ on a lesson board goes to the core, not to the tutor", async () => {

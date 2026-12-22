@@ -70,6 +70,153 @@ pub fn klassifiziere_zug(eingabe: &str, hat_bild: bool) -> Aufwand {
     Aufwand::Medium
 }
 
+/// Effort of a turn in the free chat or beside the file editor: `low` unless it asks about the
+/// subject ([`ist_fachfrage`]); an image keeps it at least at [`Aufwand::Medium`].
+pub fn klassifiziere_frei(eingabe: &str, hat_bild: bool) -> Aufwand {
+    if ist_fachfrage(eingabe) {
+        klassifiziere_zug(eingabe, hat_bild)
+    } else if hat_bild {
+        Aufwand::Medium
+    } else {
+        Aufwand::Low
+    }
+}
+
+/// Whether a free message needs the teaching pipeline (router, tiles, didactics): a question about
+/// the subject, a calculation or an exercise. Short questions about the file, the app or the tutor
+/// himself („darfst du nicht …?“, „wie geht …?“) do not.
+// shortcut: word lists, so a bare topic („Beugung am Spalt“) stays fast; use the topic index of the
+// vault if such messages turn out to need tiles.
+pub fn ist_fachfrage(eingabe: &str) -> bool {
+    let text = eingabe.trim();
+    let norm = normalisiere(text);
+    let woerter: Vec<&str> = norm.split_whitespace().collect();
+    if woerter.len() >= LANG_WOERTER
+        || text.chars().count() >= LANG_ZEICHEN
+        || hat_mehrteilige_aufgabe(text, &norm)
+    {
+        return true;
+    }
+    let ohne_auftakt = woerter
+        .iter()
+        .position(|w| !AUFTAKT.contains(w))
+        .map_or(String::new(), |i| format!("{} ", woerter[i..].join(" ")));
+    if ["darfst du ", "darf ich "]
+        .iter()
+        .any(|p| ohne_auftakt.starts_with(p))
+    {
+        return false;
+    }
+    let pruef_anfrage = hat_pruef_anfrage(&norm, &woerter);
+    if !pruef_anfrage && redemenge::ist_aktion(text) {
+        return false;
+    }
+    let beginnt = |liste: &[&str]| {
+        woerter
+            .iter()
+            .any(|w| liste.iter().any(|p| w.starts_with(p)))
+    };
+    let gepaddet = format!(" {norm} ");
+    let enthaelt = |liste: &[&str]| liste.iter().any(|p| gepaddet.contains(p));
+    if pruef_anfrage || beginnt(FACH_PRAEFIXE) || enthaelt(FACH_PHRASEN) {
+        return true;
+    }
+    if ["wie geht ", "wie mache ich ", "wie kann ich "]
+        .iter()
+        .any(|p| ohne_auftakt.starts_with(p))
+    {
+        return false;
+    }
+    hat_formel(text)
+        || (woerter.len() >= 3
+            && enthaelt(FRAGE_PHRASEN)
+            && !beginnt(BEDIENUNG_PRAEFIXE)
+            && !enthaelt(BEDIENUNG_PHRASEN))
+}
+
+const LANG_WOERTER: usize = 45;
+const LANG_ZEICHEN: usize = 300;
+/// Words before the real start of a question („Und warum darfst du …“).
+const AUFTAKT: &[&str] = &[
+    "und", "aber", "ok", "okay", "hey", "ja", "nein", "warum", "wieso", "weshalb", "also",
+];
+const FACH_PRAEFIXE: &[&str] = &[
+    "beweis",
+    "proof",
+    "herleit",
+    "derivation",
+    "ableit",
+    "rechenweg",
+    "rechenfehler",
+    "berechn",
+    "erklär",
+    "erklaer",
+    "erläuter",
+    "erlaeuter",
+    "explain",
+    "versteh",
+    "unterschied",
+    "skizz",
+    "zeichn",
+    "veranschaulich",
+    "visualis",
+    "aufgabe",
+    "teilaufgabe",
+    "übungsaufgabe",
+    "klausuraufgabe",
+    "prüfungsaufgabe",
+    "altklausur",
+    "altprüf",
+    "altpruef",
+    "probeprüf",
+    "probepruef",
+    "lektion",
+    "tafel",
+    "kachel",
+    "applet",
+    "whiteboard",
+    "abfrag",
+    "vergess",
+    "vorlesung",
+];
+const FACH_PHRASEN: &[&str] = &[
+    " rechne ",
+    " löse ",
+    " bestimme ",
+    " lernen ",
+    " beispiel ",
+    " example ",
+    " frag mich ",
+    " hä ",
+];
+/// Question words that ask about the subject unless the question names the app or the tutor.
+const FRAGE_PHRASEN: &[&str] = &[
+    " warum ",
+    " wieso ",
+    " weshalb ",
+    " why ",
+    " was ist ",
+    " was sind ",
+    " what is ",
+    " bedeutet ",
+    " wie funktioniert ",
+    " wie entsteht ",
+];
+const BEDIENUNG_PRAEFIXE: &[&str] = &[
+    "datei",
+    "notiz",
+    "ordner",
+    "editor",
+    "knopf",
+    "button",
+    "einstellung",
+    "tastenk",
+    "latex",
+    "markdown",
+    "dein",
+];
+const BEDIENUNG_PHRASEN: &[&str] = &[" du ", " dich ", " dir ", " app ", " tex ", " md "];
+
 /// Splits the dynamic view block at [`ANSICHT_KOPF`] out of `system`, returning
 /// `(stable_system, dynamic_view)`.
 ///
@@ -324,7 +471,7 @@ fn hat_pruef_anfrage(norm: &str, woerter: &[&str]) -> bool {
 }
 
 fn ist_schwer(text: &str, woerter: &[&str], formel: bool, fragen: usize) -> bool {
-    if woerter.len() >= 45 || text.chars().count() >= 300 || fragen >= 3 {
+    if woerter.len() >= LANG_WOERTER || text.chars().count() >= LANG_ZEICHEN || fragen >= 3 {
         return true;
     }
     if woerter.len() >= 25 && (formel || fragen >= 2) {
@@ -560,6 +707,69 @@ mod tests {
         }
         let lang = "Erklär mir bitte ganz genau die Wechselwirkung zwischen elektrischen und magnetischen Feldern im Vakuum und wie daraus ebene elektromagnetische Wellen entstehen, inklusive der Rolle der Dielektrizitätskonstante, der Permeabilität, des Poynting-Vektors sowie der Polarisationsrichtungen in einem isotropen linearen Medium ohne freie Ladungen und Ströme.";
         assert_eq!(klassifiziere_aufwand(lang), Aufwand::High);
+    }
+
+    #[test]
+    fn simple_questions_in_the_free_chat_stay_low() {
+        for eingabe in [
+            "",
+            "Darfst du nicht die Datei direkt ändern?",
+            "Darfst du die Klausur-Notiz nicht korrigieren?",
+            "Und warum darfst du das nicht?",
+            "Darf ich den Beweis hier reinschreiben?",
+            "Wie geht das?",
+            "Wie geht \\frac in LaTeX?",
+            "Wie kann ich die Notiz umbenennen?",
+            "Warum?",
+            "Warum öffnest du die Datei?",
+            "Was ist das für eine Datei?",
+            "Wo ist der Fehler in der Datei?",
+            "Wann ist die Prüfung?",
+            "Kannst du das kürzer schreiben?",
+            "Ok? Und jetzt? Was nun?",
+            "Öffne das Skriptum.",
+            "danke",
+        ] {
+            assert!(!ist_fachfrage(eingabe), "{eingabe:?}");
+            assert_eq!(
+                klassifiziere_frei(eingabe, false),
+                Aufwand::Low,
+                "{eingabe:?}"
+            );
+            assert_eq!(
+                klassifiziere_frei(eingabe, true),
+                Aufwand::Medium,
+                "{eingabe:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn subject_questions_in_the_free_chat_keep_the_full_classifier() {
+        for eingabe in [
+            "Was ist Beugung am Spalt?",
+            "Warum ist der Himmel blau?",
+            "Erklär mir die Formel in der Notiz",
+            "Wie geht der Beweis von Gauß?",
+            "Ich verstehe das nicht",
+            "hä?",
+            "Was bedeutet |ψ⟩?",
+            "E=mc²?",
+            "Leite die Schrödinger-Gleichung her.",
+            "Stimmt mein Rechenweg?",
+            "Zeig das Blatt und prüfe mein Ergebnis",
+            "a) Berechne E. b) Berechne B.",
+            // Orders of the app that run as a typed question.
+            "5 Minuten: Hol mir Vergessenes zurück.",
+        ] {
+            assert!(ist_fachfrage(eingabe), "{eingabe:?}");
+            assert_eq!(
+                klassifiziere_frei(eingabe, false),
+                klassifiziere_aufwand(eingabe),
+                "{eingabe:?}"
+            );
+        }
+        assert!(ist_fachfrage(&"wort ".repeat(LANG_WOERTER)));
     }
 
     #[test]

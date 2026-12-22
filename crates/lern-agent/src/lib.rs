@@ -14,7 +14,10 @@ pub mod kacheln;
 pub mod muendlich_modus;
 
 pub use assembler::{AktiveRegel, ZugKontext, DIDAKTIK_KOPF};
-pub use aufwand::{klassifiziere_aufwand, klassifiziere_zug, teile_cache_prefix, Aufwand};
+pub use aufwand::{
+    ist_fachfrage, klassifiziere_aufwand, klassifiziere_frei, klassifiziere_zug,
+    teile_cache_prefix, Aufwand,
+};
 pub use denker::{
     denker_modell_fuer, denker_werkzeug_def, frage_denker, DenkerWache, DENKER_AUFWAND,
     DENKER_KEIN_MODELL, DENKER_LEERE_FRAGE, DENKER_LIMIT_ERREICHT, DENKER_REKURSION_BLOCKIERT,
