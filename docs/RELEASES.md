@@ -23,6 +23,27 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 - **Signier-Schlüssel** als Secret `TAURI_SIGNING_PRIVATE_KEY` in der Umgebung `release`, derselbe wie bisher. **Mit einem anderen Schlüssel nehmen installierte Apps kein Update mehr an**; dann hilft nur ein neuer Schlüssel und einmal per Hand installieren. Der öffentliche Teil steht in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`). Fehlt das Secret, bricht der Lauf gleich am Anfang mit einer Meldung ab und lädt nichts hoch.
 - **Tag-Regel:** Ein einmal gesetzter Tag `v*` lässt sich nur noch von Admins verschieben oder löschen (Ruleset `release-tags`, Regeln „update“ und „deletion“). Anlegen bleibt frei: In einem persönlichen Repo kann GitHub Actions nicht als Ausnahme eingetragen werden, und der Release-Lauf muss den Tag setzen. Wer Schreibrecht hat, könnte einen Tag `v*` zu früh setzen; dann baut der Lauf diese Version nicht (er sieht den Tag und tut nichts).
 
+## v0.8.60 (22. Dezember 2026)
+
+Schreibblatt mit Bereichs-Auswahl, Physik-Formen, Duplizieren und „Seite leeren“, Dialoge mit Fokus-Falle, Windows-sichere Dateinamen, zwischengespeicherte Markdown-Blöcke, die Grundlage für die mündliche Prüfung sowie Stabilitäts-Fixes für Tutor, App-Protokoll und Wiederholungsplanung (Linux und Windows).
+
+Punkte mit „seit v0.8.59“ stecken schon im vorigen Release und stehen hier noch einmal, damit die Reihe vollständig ist.
+
+### Neu
+- **Schreibblatt & Stift SW4–SW8 (`#766`, `#773`, `#781`, `#788`):** Bereichs-Auswahl per Rahmen (Knopf „Auswahl“ oder V) zum Verschieben und Löschen von Strichen (`#773`), Formen-Hilfe für Pfeil, Rechteck und Kreis mit Shift für 15°-Raster, Quadrat und Kreis (`#781`), ausgewählte Striche duplizieren (Strg+D) und „Seite leeren“, beides mit Strg+Z rücknehmbar (`#788`). Echtzeit-Glättung, Shift-Geraden und die Kurzbefehle S, M, R und L (`#766`) seit v0.8.59.
+- **Mündliche Prüfung PP5-1 bis PP5-4 (`#777`, `#780`, `#782`, `#787`):** Themen-Auswertung und Abfrage-Reihenfolge in `lern_core::muendlich_auswertung` (`#777`), deterministischer Prüfer-Zustandsautomat mit höchstens zwei Nachbohr-Runden und ohne Hilfen in `lern_agent::muendlich_modus` (`#780`), strenge Prüfungs-Oberfläche `MuendlichPruefung` (`#782`) sowie die Tauri-Befehle `muendlich_stand_laden` und `muendlich_modus_prompt` (`#787`). Die neue Oberfläche ist noch nicht in die App-Ansichten eingebunden; `#787` behebt außerdem eine Fehlerantwort von `lern-mcp`, die über stdio verloren gehen konnte.
+- **Lernen & Übungsformen (`#767`, `#769`, `#771`, `#774`):** Deterministischer Übungsformen-Mixer `uebungsMix` (`#774`), noch nicht in die App-Ansichten eingebunden. Seit v0.8.59: Gruppen-Chips, Sortierung (zuletzt geändert, Name, Kachelanzahl) und kompakte Kachel-Vorschau in der Cortex-Übersicht (`#771`, dort nicht aufgeführt), Selbst-Abfrage „Gewusst“ / „Nochmal“ mit Wiederhol-Runde im Abdeck-Modus (`#769`) sowie die Lückentext- und Formelblock-Übung (`#767`, noch nicht eingebunden).
+- **Bedienung & Barrierefreiheit (`#776`, `#779`):** Fokus-Falle, Escape-Handling und Fokus-Rücksprung für Dialoge (`useFokusFalle`, eingebunden in `Dialog.tsx`, `#776`) sowie eine zentrale Tastatur-Kürzel-Prüfung mit Eingabefeld-Schutz (`app/src/tastatur/kuerzelSchutz.ts`, `#779`), die die bestehenden Kürzel noch nicht nutzen.
+
+### Behoben
+- **Markdown-Block-Cache (`#778`):** Unveränderte Blöcke kommen aus einem begrenzten LRU-Cache (höchstens 500 Blöcke), sodass eine laufende Antwort nur den wachsenden Block neu rendert; überlange Texte und extreme Verschachtelung erscheinen als einfacher Text, statt das Fenster einzufrieren.
+- **Windows-sichere Dateinamen (`#783`):** Der Explorer lehnt beim Anlegen und Umbenennen verbotene Zeichen, reservierte Gerätenamen (z. B. `CON`), Pfadtrenner, Punkte und Leerzeichen am Rand sowie Namen über 200 Zeichen mit klarem Hinweis ab.
+- **Tutor-Cleanup (`#784`):** Timer, Ziehen-Listener, Tauri-Abos und veraltete asynchrone Antworten werden beim Schließen und beim Wechsel von Sitzung oder Whiteboard zuverlässig aufgeräumt.
+- **Hartes Limit für `app.log` (`#775`):** Die Datei bleibt auch bei sehr langen Zeilen unter 256 KiB und behält die neuesten ganzen Zeilen.
+- **FSRS-Grenzfälle (`#786`):** Ungültige und extreme Werte, Uhrzeit-Sprünge und sehr hohe Wiederholungszahlen werden in Planung und Kartenbewertung abgefangen.
+- **Whiteboard-Viewport-Culling (`#785`):** Helfer `ermittleSichtbareKacheln`, der die sichtbaren Kacheln eines Whiteboards bestimmt; noch nicht ins Whiteboard eingebunden.
+- **Seit v0.8.59 (`#765`, `#768`, `#770`, `#772`):** Schnellere Vault-Suche und Indexierung (`#765`), Lazy-Chunk für Fächer (`#768`), gehärtete MCP-Größen- und Zeitgrenzen (`#770`) sowie Speicherhygiene für Bilder und Screenshots (`#772`, dort nicht aufgeführt).
+
 ## v0.8.59 (22. Dezember 2026)
 
 Absturz-Erkennung beim nächsten Start mit 1-Klick-Diagnose-Feedback, Schreibblatt & Stift mit umschaltbaren Rastern, Mehrseiten, HiDPI-Export, 1-Klick-Live-Blick und Windows-Pen-Feinschliff, ein Decision-Model-Router vor dem Live-Assembler, Whiteboard-Abdeck-Modus, wechselbarer Abfragemodus im Wiederholen, gruppierte Cortex-Übersicht mit Schnellfilter sowie Tempo- und Stabilitäts-Fixes für PDFs, Sprache, Suche, Datei-Index und Seitenleiste (Linux und Windows).
