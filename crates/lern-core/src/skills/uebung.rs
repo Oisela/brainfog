@@ -104,6 +104,7 @@ fn schema_uebung_starten() -> Value {
         "properties": {
             "text": {"type": "string", "description": "seine Worte oder der Pfad aus der Rückfrage"},
             "theorie_zuerst": {"type": "boolean", "description": "er will zuerst die Theorie"},
+            "schreibort": {"type": "string", "enum": ["app", "papier"], "description": "ohne: app"},
             "cortex": {"type": "string", "description": "Cortex aus dem Kontext; ohne: alle"},
             "trocken": trocken(),
         },

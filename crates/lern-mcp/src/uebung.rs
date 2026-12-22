@@ -24,15 +24,25 @@ impl Werkzeuge {
         }
         let _sperre = self.sperre(w)?;
         let theorie = e["theorie_zuerst"].as_bool().unwrap_or(false);
-        let q = uebung::im_chat(
+        let schreibort = match e["schreibort"].as_str() {
+            None | Some("app") => uebung::Schreibort::App,
+            Some("papier") => uebung::Schreibort::Papier,
+            Some(andere) => {
+                return Err(format!(
+                    "Fehler: `schreibort` „{andere}“ ist unbekannt; nur `app` oder `papier`."
+                ));
+            }
+        };
+        let q = uebung::im_chat_mit_schreibort(
             &self.vault,
             cortex,
             text,
             theorie,
+            schreibort,
             chrono::Local::now().fixed_offset(),
         )
         .map_err(fehler)?;
-        pretty(&json!({
+        let mut antwort = json!({
             "blatt": q.pfad,
             "datei": q.datei,
             "hinweis": if theorie {
@@ -42,7 +52,11 @@ impl Werkzeuge {
                 "Die App öffnet das Fenster der Übung mit diesem Blatt. Sag in einem Satz, dass \
                  er dort Aufgaben und Theorie zuerst wählt und auf Los drückt."
             },
-        }))
+        });
+        if schreibort == uebung::Schreibort::Papier {
+            antwort["schreibort"] = json!("papier");
+        }
+        pretty(&antwort)
     }
 
     /// 0.8 K2: the tutor's verdict on his start at an exercise part; the core writes

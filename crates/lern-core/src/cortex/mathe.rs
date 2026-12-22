@@ -113,30 +113,101 @@ impl Dimension {
 
     /// Parses a unit string such as `"m/s"`, `"kg*m/s^2"`, `"N"`, or `"[J]"` into its SI dimension.
     pub fn aus_einheit(einheit: &str) -> Option<Self> {
-        let sauber = einheit
-            .trim()
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .trim()
-            .replace('²', "^2")
-            .replace('³', "^3")
-            .replace('·', "*");
-        if sauber.is_empty() {
-            return None;
-        }
-        let mut teile = sauber.split('/');
-        let zaehler = teile.next()?;
-        let mut gesamt = parse_einheit_produkt(zaehler)?;
-        for nenner in teile {
-            let d = parse_einheit_produkt(nenner)?;
-            gesamt = gesamt.checked_div(d)?;
-        }
-        Some(gesamt)
+        parse_einheit_si(einheit).map(|(dim, _)| dim)
     }
 }
 
-fn parse_einheit_produkt(produkt: &str) -> Option<Dimension> {
+impl std::fmt::Display for Dimension {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let teile: [(&str, i8); 5] = [
+            ("kg", self.m),
+            ("m", self.l),
+            ("s", self.t),
+            ("A", self.i),
+            ("K", self.theta),
+        ];
+        let mut erster = true;
+        for (name, exp) in teile {
+            if exp == 0 {
+                continue;
+            }
+            if !erster {
+                f.write_str("·")?;
+            }
+            erster = false;
+            if exp == 1 {
+                f.write_str(name)?;
+            } else {
+                write!(f, "{name}^{exp}")?;
+            }
+        }
+        if erster {
+            f.write_str("1")?;
+        }
+        Ok(())
+    }
+}
+
+/// Elementary charge in coulomb (exact since the 2019 SI), for `eV` conversion.
+const EV_IN_JOULE: f64 = 1.602_176_634e-19;
+
+/// Parses a compound unit string such as `"m/s^2"`, `"km/h"`, `"kg*m/s^2"`, or `"[kJ]"`
+/// into its SI base [`Dimension`] and multiplicative factor to SI base units.
+pub fn parse_einheit_si(einheit: &str) -> Option<(Dimension, f64)> {
+    let sauber = einheit
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim()
+        .replace('²', "^2")
+        .replace('³', "^3")
+        .replace('·', "*");
+    if sauber.is_empty() {
+        return None;
+    }
+    let mut teile = sauber.split('/');
+    let zaehler = teile.next()?;
+    let (mut gesamt, mut faktor) = parse_einheit_produkt(zaehler)?;
+    for nenner in teile {
+        let (d, f) = parse_einheit_produkt(nenner)?;
+        gesamt = gesamt.checked_div(d)?;
+        faktor /= f;
+        if !faktor.is_finite() || faktor <= 0.0 {
+            return None;
+        }
+    }
+    Some((gesamt, faktor))
+}
+
+/// Checks whether two unit strings are dimensionally compatible under `sys` and returns the
+/// multiplicative conversion factor from `von` to `nach` (e.g. `"km"` → `"m"` yields `1000.0`,
+/// `"km/h"` → `"m/s"` yields `1.0 / 3.6`). Names both dimensions clearly on mismatch.
+pub fn einheit_umrechnungsfaktor(
+    von: &str,
+    nach: &str,
+    sys: Einheitensystem,
+) -> Result<f64, String> {
+    let (d_von, f_von) =
+        parse_einheit_si(von).ok_or_else(|| format!("Unbekannte Einheit „{von}“."))?;
+    let (d_nach, f_nach) =
+        parse_einheit_si(nach).ok_or_else(|| format!("Unbekannte Einheit „{nach}“."))?;
+    if !d_von.aequivalent_in(d_nach, sys) {
+        return Err(format!(
+            "Dimensionsfehler: „{von}“ ({d_von}) passt nicht zu „{nach}“ ({d_nach})."
+        ));
+    }
+    let verhaeltnis = f_von / f_nach;
+    if !verhaeltnis.is_finite() || verhaeltnis <= 0.0 {
+        return Err(format!(
+            "Umrechnungsfaktor von „{von}“ nach „{nach}“ ist numerisch nicht darstellbar."
+        ));
+    }
+    Ok(verhaeltnis)
+}
+
+fn parse_einheit_produkt(produkt: &str) -> Option<(Dimension, f64)> {
     let mut gesamt = Dimension::DIMENSIONSLOS;
+    let mut faktor = 1.0f64;
     let mut hatte_faktor = false;
     for teil in produkt
         .split(['*', ' '])
@@ -154,36 +225,107 @@ fn parse_einheit_produkt(produkt: &str) -> Option<Dimension> {
             }
             None => (teil, 1),
         };
-        let dim = einzel_einheit(basis)?;
+        let (dim, f) = einzel_einheit_faktor(basis)?;
         gesamt = gesamt.checked_mul(dim.checked_pow(exp)?)?;
+        faktor *= f.powi(i32::from(exp));
+        if !faktor.is_finite() || faktor <= 0.0 {
+            return None;
+        }
         hatte_faktor = true;
     }
-    hatte_faktor.then_some(gesamt)
+    hatte_faktor.then_some((gesamt, faktor))
+}
+
+/// Maps a single SI or common physics unit token to its SI base [`Dimension`] and factor to SI.
+pub fn einzel_einheit_faktor(u: &str) -> Option<(Dimension, f64)> {
+    const KAPAZITAET: Dimension = Dimension::neu(-1, -2, 4, 2, 0);
+    const MAGNETFELD: Dimension = Dimension::neu(1, 0, -2, -1, 0);
+    const MAGNETFLUSS: Dimension = Dimension::neu(1, 2, -2, -1, 0);
+    const INDUKTIVITAET: Dimension = Dimension::neu(1, 2, -2, -2, 0);
+    let (dim, faktor) = match u {
+        "1" | "rad" | "sr" => (Dimension::DIMENSIONSLOS, 1.0),
+        "kg" => (Dimension::MASSE, 1.0),
+        "g" => (Dimension::MASSE, 1e-3),
+        "mg" => (Dimension::MASSE, 1e-6),
+        "ug" | "µg" => (Dimension::MASSE, 1e-9),
+        "t" => (Dimension::MASSE, 1e3),
+        "km" => (Dimension::LAENGE, 1e3),
+        "m" => (Dimension::LAENGE, 1.0),
+        "dm" => (Dimension::LAENGE, 1e-1),
+        "cm" => (Dimension::LAENGE, 1e-2),
+        "mm" => (Dimension::LAENGE, 1e-3),
+        "um" | "µm" => (Dimension::LAENGE, 1e-6),
+        "nm" => (Dimension::LAENGE, 1e-9),
+        "pm" => (Dimension::LAENGE, 1e-12),
+        "fm" => (Dimension::LAENGE, 1e-15),
+        "s" => (Dimension::ZEIT, 1.0),
+        "ms" => (Dimension::ZEIT, 1e-3),
+        "us" | "µs" => (Dimension::ZEIT, 1e-6),
+        "ns" => (Dimension::ZEIT, 1e-9),
+        "ps" => (Dimension::ZEIT, 1e-12),
+        "min" => (Dimension::ZEIT, 60.0),
+        "h" => (Dimension::ZEIT, 3600.0),
+        "kA" => (Dimension::STROM, 1e3),
+        "A" => (Dimension::STROM, 1.0),
+        "mA" => (Dimension::STROM, 1e-3),
+        "uA" | "µA" => (Dimension::STROM, 1e-6),
+        "K" => (Dimension::TEMPERATUR, 1.0),
+        "kN" => (Dimension::KRAFT, 1e3),
+        "N" => (Dimension::KRAFT, 1.0),
+        "mN" => (Dimension::KRAFT, 1e-3),
+        "dyn" => (Dimension::KRAFT, 1e-5),
+        "MJ" => (Dimension::ENERGIE, 1e6),
+        "kJ" => (Dimension::ENERGIE, 1e3),
+        "J" => (Dimension::ENERGIE, 1.0),
+        "mJ" => (Dimension::ENERGIE, 1e-3),
+        "erg" => (Dimension::ENERGIE, 1e-7),
+        "eV" => (Dimension::ENERGIE, EV_IN_JOULE),
+        "keV" => (Dimension::ENERGIE, 1e3 * EV_IN_JOULE),
+        "MeV" => (Dimension::ENERGIE, 1e6 * EV_IN_JOULE),
+        "GeV" => (Dimension::ENERGIE, 1e9 * EV_IN_JOULE),
+        "TeV" => (Dimension::ENERGIE, 1e12 * EV_IN_JOULE),
+        "MW" => (Dimension::LEISTUNG, 1e6),
+        "kW" => (Dimension::LEISTUNG, 1e3),
+        "W" => (Dimension::LEISTUNG, 1.0),
+        "mW" => (Dimension::LEISTUNG, 1e-3),
+        "kV" => (Dimension::SPANNUNG, 1e3),
+        "V" => (Dimension::SPANNUNG, 1.0),
+        "mV" => (Dimension::SPANNUNG, 1e-3),
+        "GHz" => (Dimension::FREQUENZ, 1e9),
+        "MHz" => (Dimension::FREQUENZ, 1e6),
+        "kHz" => (Dimension::FREQUENZ, 1e3),
+        "Hz" => (Dimension::FREQUENZ, 1.0),
+        "MPa" => (Dimension::DRUCK, 1e6),
+        "kPa" => (Dimension::DRUCK, 1e3),
+        "hPa" => (Dimension::DRUCK, 1e2),
+        "Pa" => (Dimension::DRUCK, 1.0),
+        "bar" => (Dimension::DRUCK, 1e5),
+        "C" => (Dimension::LADUNG, 1.0),
+        "mC" => (Dimension::LADUNG, 1e-3),
+        "uC" | "µC" => (Dimension::LADUNG, 1e-6),
+        "MOhm" | "MΩ" => (Dimension::WIDERSTAND, 1e6),
+        "kOhm" | "kΩ" => (Dimension::WIDERSTAND, 1e3),
+        "Ohm" | "ohm" | "Ω" | "Omega" => (Dimension::WIDERSTAND, 1.0),
+        "mOhm" | "mΩ" => (Dimension::WIDERSTAND, 1e-3),
+        "F" => (KAPAZITAET, 1.0),
+        "mF" => (KAPAZITAET, 1e-3),
+        "uF" | "µF" => (KAPAZITAET, 1e-6),
+        "nF" => (KAPAZITAET, 1e-9),
+        "pF" => (KAPAZITAET, 1e-12),
+        "T" => (MAGNETFELD, 1.0),
+        "mT" => (MAGNETFELD, 1e-3),
+        "Wb" => (MAGNETFLUSS, 1.0),
+        "H" => (INDUKTIVITAET, 1.0),
+        "mH" => (INDUKTIVITAET, 1e-3),
+        "uH" | "µH" => (INDUKTIVITAET, 1e-6),
+        _ => return None,
+    };
+    Some((dim, faktor))
 }
 
 /// Maps a single SI or common physics unit token to its SI base dimension.
 pub fn einzel_einheit(u: &str) -> Option<Dimension> {
-    match u {
-        "1" | "rad" | "sr" => Some(Dimension::DIMENSIONSLOS),
-        "kg" | "g" | "mg" | "ug" | "µg" | "t" => Some(Dimension::MASSE),
-        "m" | "cm" | "mm" | "um" | "µm" | "nm" | "pm" | "fm" | "km" => Some(Dimension::LAENGE),
-        "s" | "ms" | "us" | "µs" | "ns" | "ps" | "min" | "h" => Some(Dimension::ZEIT),
-        "A" | "mA" | "uA" | "µA" | "kA" => Some(Dimension::STROM),
-        "K" => Some(Dimension::TEMPERATUR),
-        "N" | "kN" | "mN" | "dyn" => Some(Dimension::KRAFT),
-        "J" | "kJ" | "MJ" | "mJ" | "erg" | "eV" | "keV" | "MeV" | "GeV" | "TeV" => {
-            Some(Dimension::ENERGIE)
-        }
-        "W" | "kW" | "MW" | "mW" => Some(Dimension::LEISTUNG),
-        "V" | "kV" | "mV" => Some(Dimension::SPANNUNG),
-        "Hz" | "kHz" | "MHz" | "GHz" => Some(Dimension::FREQUENZ),
-        "Pa" | "kPa" | "MPa" | "hPa" | "bar" => Some(Dimension::DRUCK),
-        "C" | "mC" | "uC" | "µC" => Some(Dimension::LADUNG),
-        "Ohm" | "ohm" | "Ω" | "kOhm" | "MOhm" => Some(Dimension::WIDERSTAND),
-        "T" | "mT" => Some(Dimension::neu(1, 0, -2, -1, 0)),
-        "Wb" => Some(Dimension::neu(1, 2, -2, -1, 0)),
-        _ => None,
-    }
+    einzel_einheit_faktor(u).map(|(d, _)| d)
 }
 
 fn ist_falsch(b: &bool) -> bool {
@@ -468,5 +610,62 @@ mod tests {
         ctx.symbole.insert("k".into(), nur_einheit);
         assert_eq!(ctx.dimension_fuer("k"), Some(Dimension::KRAFT));
         assert_eq!(ctx.dimension_fuer("unbekannt"), None);
+    }
+
+    #[test]
+    fn si_unit_factors_conversion_and_dimension_display() {
+        let nah = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + a.abs().max(b.abs()));
+
+        assert_eq!(Dimension::DIMENSIONSLOS.to_string(), "1");
+        assert_eq!(Dimension::LAENGE.to_string(), "m");
+        assert_eq!(Dimension::GESCHWINDIGKEIT.to_string(), "m·s^-1");
+        assert_eq!(Dimension::KRAFT.to_string(), "kg·m·s^-2");
+
+        let (d_kmh, f_kmh) = parse_einheit_si("km/h").unwrap();
+        assert_eq!(d_kmh, Dimension::GESCHWINDIGKEIT);
+        assert!(nah(f_kmh, 1000.0 / 3600.0));
+
+        let (d_acc, f_acc) = parse_einheit_si("m/s^2").unwrap();
+        assert_eq!(d_acc, Dimension::BESCHLEUNIGUNG);
+        assert!(nah(f_acc, 1.0));
+
+        assert!(nah(
+            einheit_umrechnungsfaktor("km", "m", Einheitensystem::Si).unwrap(),
+            1000.0
+        ));
+        assert!(nah(
+            einheit_umrechnungsfaktor("km/h", "m/s", Einheitensystem::Si).unwrap(),
+            1.0 / 3.6
+        ));
+        assert!(nah(
+            einheit_umrechnungsfaktor("min", "s", Einheitensystem::Si).unwrap(),
+            60.0
+        ));
+        assert!(nah(
+            einheit_umrechnungsfaktor("h", "min", Einheitensystem::Si).unwrap(),
+            60.0
+        ));
+        assert!(nah(
+            einheit_umrechnungsfaktor("kJ", "J", Einheitensystem::Si).unwrap(),
+            1000.0
+        ));
+        assert!(nah(
+            einheit_umrechnungsfaktor("mW", "W", Einheitensystem::Si).unwrap(),
+            1e-3
+        ));
+        assert!(nah(
+            einheit_umrechnungsfaktor("cm", "mm", Einheitensystem::Si).unwrap(),
+            10.0
+        ));
+        assert!(nah(
+            einheit_umrechnungsfaktor("N*m", "J", Einheitensystem::Si).unwrap(),
+            1.0
+        ));
+
+        let err = einheit_umrechnungsfaktor("m/s", "m/s^2", Einheitensystem::Si).unwrap_err();
+        assert!(err.contains("Dimensionsfehler"), "{err}");
+        assert!(err.contains("m·s^-1") && err.contains("m·s^-2"), "{err}");
+
+        assert!(einheit_umrechnungsfaktor("unbekannt", "m", Einheitensystem::Si).is_err());
     }
 }

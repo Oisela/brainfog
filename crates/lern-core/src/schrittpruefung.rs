@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::cortex::mathe::einzel_einheit;
+pub use crate::cortex::mathe::{einheit_umrechnungsfaktor, parse_einheit_si};
+use crate::cortex::mathe::{einzel_einheit, einzel_einheit_faktor};
 pub use crate::cortex::{Dimension, Einheitensystem, MatheKontext, SymbolBedeutung};
 
 mod stufe2;
@@ -81,6 +82,19 @@ fn befund(schritt_index: usize, fehlerklasse: Fehlerklasse) -> PruefUrteil {
     })
 }
 
+fn befund_einheit(schritt_index: usize, detail: &str) -> PruefUrteil {
+    let hinweis = if detail.is_empty() {
+        "Einheiten bzw. Dimensionen passen in diesem Schritt nicht zusammen.".to_string()
+    } else {
+        format!("Einheiten bzw. Dimensionen passen in diesem Schritt nicht zusammen ({detail}).")
+    };
+    PruefUrteil::Fehler(SchrittBefund {
+        schritt_index,
+        fehlerklasse: Fehlerklasse::Einheit,
+        hinweis,
+    })
+}
+
 /// Checks a sequence of derivation steps (equations `lhs = rhs`, expressions, or continuation
 /// lines starting with `=`). Stops at the first failing or undecidable step.
 pub fn pruefe_kette(schritte: &[&str], kontext: Option<&MatheKontext>) -> PruefUrteil {
@@ -123,8 +137,8 @@ pub fn pruefe_kette(schritte: &[&str], kontext: Option<&MatheKontext>) -> PruefU
         };
 
         // 1. Dimension check within the current step (always before numerics).
-        if !pruefe_schritt_dimension(&schritt, kontext) {
-            return befund(idx, Fehlerklasse::Einheit);
+        if let Err(detail) = pruefe_schritt_dimension(&schritt, kontext) {
+            return befund_einheit(idx, &detail);
         }
 
         // 2. If a step is a pure-numeric equation (no free variables), check it immediately.
@@ -181,20 +195,22 @@ enum Schritt {
     Gleichung(Expr, Expr),
 }
 
-fn pruefe_schritt_dimension(schritt: &Schritt, kontext: Option<&MatheKontext>) -> bool {
+fn pruefe_schritt_dimension(
+    schritt: &Schritt,
+    kontext: Option<&MatheKontext>,
+) -> Result<(), String> {
     let sys = kontext.map_or(Einheitensystem::Si, |k| k.einheitensystem);
     match schritt {
-        Schritt::Ausdruck(e) => dimension_ausdruck(e, kontext, sys).is_ok(),
+        Schritt::Ausdruck(e) => dimension_ausdruck(e, kontext, sys).map(|_| ()),
         Schritt::Gleichung(l, r) => {
-            let Ok(dl) = dimension_ausdruck(l, kontext, sys) else {
-                return false;
-            };
-            let Ok(dr) = dimension_ausdruck(r, kontext, sys) else {
-                return false;
-            };
+            if kontext.is_none() && matches!(l, Expr::Var(name) if name.chars().count() == 1) {
+                return dimension_ausdruck(r, kontext, sys).map(|_| ());
+            }
+            let dl = dimension_ausdruck(l, kontext, sys)?;
+            let dr = dimension_ausdruck(r, kontext, sys)?;
             match (dl, dr) {
-                (Some(a), Some(b)) => a.aequivalent_in(b, sys),
-                _ => true,
+                (Some(a), Some(b)) if !a.aequivalent_in(b, sys) => Err(format!("{a} ≠ {b}")),
+                _ => Ok(()),
             }
         }
     }
@@ -319,7 +335,7 @@ fn vergleiche_paar(
     let db = dimension_ausdruck(b, kontext, sys).ok().flatten();
     if let (Some(x), Some(y)) = (da, db) {
         if !x.aequivalent_in(y, sys) {
-            return befund(0, Fehlerklasse::Einheit);
+            return befund_einheit(0, &format!("{x} ≠ {y}"));
         }
     }
     match vergleiche_ausdruecke(a, b, kontext) {
@@ -485,8 +501,39 @@ fn normalisiere(roh: &str) -> Result<String, ParseFehler> {
 
     // Flatten simple subscripts `_{abc}` -> `_abc` before turning `{}` into `()`.
     s = glatte_indizes(&s);
+    // Normalise German decimal commas (`3,6`, `3{,}6`) only between ASCII digits so
+    // argument-separator commas like `f(a, b)` still stay undecidable.
+    s = dezimalkomma_zu_punkt(&s);
 
     Ok(s.replace('{', "(").replace('}', ")"))
+}
+
+fn dezimalkomma_zu_punkt(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let prev_digit = i > 0 && chars[i - 1].is_ascii_digit();
+        if prev_digit
+            && i + 3 < chars.len()
+            && chars[i] == '{'
+            && chars[i + 1] == ','
+            && chars[i + 2] == '}'
+            && chars[i + 3].is_ascii_digit()
+        {
+            out.push('.');
+            i += 3;
+            continue;
+        }
+        if prev_digit && chars[i] == ',' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit() {
+            out.push('.');
+            i += 1;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 fn entferne_befehl(text: &str, befehl: &str) -> String {
@@ -1278,7 +1325,7 @@ fn dimension_ausdruck(
     expr: &Expr,
     kontext: Option<&MatheKontext>,
     sys: Einheitensystem,
-) -> Result<Option<Dimension>, ()> {
+) -> Result<Option<Dimension>, String> {
     match expr {
         // Zero is dimension-neutral (e.g. `F - m * a = 0`, `v = 0`, `F + 0`).
         Expr::Zahl(v) if *v == 0.0 => Ok(None),
@@ -1293,7 +1340,7 @@ fn dimension_ausdruck(
                     if x.aequivalent_in(y, sys) {
                         Ok(Some(x))
                     } else {
-                        Err(())
+                        Err(format!("{x} ≠ {y}"))
                     }
                 }
                 (Some(x), None) if ist_null_literal(b) => Ok(Some(x)),
@@ -1325,7 +1372,7 @@ fn dimension_ausdruck(
             let db = dimension_ausdruck(b, kontext, sys)?;
             if let Some(y) = db {
                 if !y.aequivalent_in(Dimension::DIMENSIONSLOS, sys) {
-                    return Err(());
+                    return Err(format!("Exponent muss dimensionslos sein, nicht {y}"));
                 }
             }
             let Some(x) = da else {
@@ -1361,7 +1408,9 @@ fn dimension_ausdruck(
                 _ => {
                     if let Some(d) = da {
                         if !d.aequivalent_in(Dimension::DIMENSIONSLOS, sys) {
-                            return Err(());
+                            return Err(format!(
+                                "Argument von {name} muss dimensionslos sein, nicht {d}"
+                            ));
                         }
                     }
                     Ok(Some(Dimension::DIMENSIONSLOS))
@@ -1466,10 +1515,34 @@ fn ersetze_variable(expr: &Expr, ziel: &str, ersatz: &Expr) -> Expr {
     }
 }
 
+/// Internal keys for the 5 SI base dimensions in `testpunkte`, so unit conversions like
+/// `1000 m == 1 km` or `3.6 km/h == 1 m/s` evaluate to the exact same value at every test point.
+const SI_BASIS_KEYS: [&str; 5] = ["\0m", "\0l", "\0t", "\0i", "\0th"];
+
+fn einheit_wert(name: &str, env: &BTreeMap<String, f64>) -> Option<f64> {
+    let (dim, faktor) = einzel_einheit_faktor(name)?;
+    let exps = [dim.m, dim.l, dim.t, dim.i, dim.theta];
+    let mut v = faktor;
+    for (key, exp) in SI_BASIS_KEYS.iter().zip(exps) {
+        if exp != 0 {
+            v *= env.get(*key)?.powi(i32::from(exp));
+        }
+    }
+    v.is_finite().then_some(v)
+}
+
 fn eval(expr: &Expr, env: &BTreeMap<String, f64>, kontext: Option<&MatheKontext>) -> Option<f64> {
     let v = match expr {
         Expr::Zahl(x) => *x,
-        Expr::Var(n) => konstanten_wert(n, kontext).or_else(|| env.get(n).copied())?,
+        Expr::Var(n) => konstanten_wert(n, kontext)
+            .or_else(|| {
+                if kontext.is_none() {
+                    einheit_wert(n, env)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| env.get(n).copied())?,
         Expr::Neg(a) => -eval(a, env, kontext)?,
         Expr::Add(a, b) => eval(a, env, kontext)? + eval(b, env, kontext)?,
         Expr::Sub(a, b) => eval(a, env, kontext)? - eval(b, env, kontext)?,
@@ -1522,6 +1595,9 @@ fn testpunkte(vars: &BTreeSet<String>) -> Vec<BTreeMap<String, f64>> {
     let mut punkte = Vec::with_capacity(16);
     for idx in 0..16 {
         let mut env = BTreeMap::new();
+        for key in SI_BASIS_KEYS {
+            env.insert(key.to_string(), 0.7 + 3.7 * rng.unit());
+        }
         for name in vars {
             let mag = 0.6 + 4.1 * rng.unit();
             // First 8 points strictly positive (for `sqrt`/`ln`), next 8 mixed sign.
@@ -2269,6 +2345,117 @@ mod tests {
                     }
                 ),
                 "{eingabe:?} must return Syntax or Unentscheidbar, got {urteil:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unit_conversion_equivalence_and_clear_dimension_errors() {
+        // SI prefix and derived unit conversions.
+        for (a, b) in [
+            ("1000 m", "1 km"),
+            ("3.6 km/h", "1 m/s"),
+            ("3,6 km/h", "1 m/s"),
+            ("3{,}6 km/h", "1 m/s"),
+            ("100 cm", "1 m"),
+            ("1000 mm", "1 m"),
+            ("100 cm", "1000 mm"),
+            ("2.5 kJ", "2500 J"),
+            ("500 mW", "0.5 W"),
+            ("2 min", "120 s"),
+            ("1.5 h", "90 min"),
+            ("1.5 h", "5400 s"),
+            ("1 N * m", "1 J"),
+            ("1 kOhm", "1000 Ohm"),
+            (r"1 kOhm", r"1000 \Omega"),
+            ("1000 Pa", "1 kPa"),
+            ("1000 Hz", "1 kHz"),
+            ("1000 mV", "1 V"),
+            ("1000 mA", "1 A"),
+        ] {
+            assert_eq!(
+                pruefe_ausdruecke(a, b, None),
+                PruefUrteil::Korrekt,
+                "{a} == {b}"
+            );
+        }
+
+        // Equation chains with unit conversions on the right-hand side.
+        assert_eq!(
+            pruefe_kette(&["v = 36 km/h", "v = 10 m/s"], None),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(&["t = 1.5 h", "t = 90 min", "t = 5400 s"], None),
+            PruefUrteil::Korrekt
+        );
+
+        // Wrong conversion factor is caught as Faktor.
+        match pruefe_ausdruecke("1000 m", "2 km", None) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.schritt_index, 1);
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Faktor);
+            }
+            other => panic!("expected Faktor, got {other:?}"),
+        }
+        match pruefe_kette(&["v = 36 km/h", "v = 36 m/s"], None) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.schritt_index, 1);
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Faktor);
+            }
+            other => panic!("expected Faktor, got {other:?}"),
+        }
+
+        // Dimension mismatches name the conflicting SI dimensions clearly.
+        match pruefe_ausdruecke("1000 m", "1 s", None) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Einheit);
+                assert!(b.hinweis.contains("m ≠ s"), "{}", b.hinweis);
+            }
+            other => panic!("expected Einheit, got {other:?}"),
+        }
+        match pruefe_ausdruecke("10 m/s", "10 m/s^2", None) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Einheit);
+                assert!(
+                    b.hinweis.contains("m·s^-1") && b.hinweis.contains("m·s^-2"),
+                    "{}",
+                    b.hinweis
+                );
+            }
+            other => panic!("expected Einheit, got {other:?}"),
+        }
+        match pruefe_kette(&["5 m + 3 s"], None) {
+            PruefUrteil::Fehler(b) => {
+                assert_eq!(b.fehlerklasse, Fehlerklasse::Einheit);
+                assert!(b.hinweis.contains("m ≠ s"), "{}", b.hinweis);
+            }
+            other => panic!("expected Einheit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn algebraic_cancellation_factoring_and_sign_brackets() {
+        assert_eq!(
+            pruefe_kette(&["(x^2 - 1) / (x - 1)", "x + 1"], None),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(&["x^2 + 5*x + 6", "(x + 2) * (x + 3)"], None),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(&["-(a - b)", "b - a"], None),
+            PruefUrteil::Korrekt
+        );
+        // Comma in function argument list must remain undecidable, not decimal-converted.
+        for call in ["f(x, y)", "f(1, 2)"] {
+            assert!(
+                matches!(
+                    pruefe_kette(&[call], None),
+                    PruefUrteil::Unentscheidbar { .. } | PruefUrteil::Fehler(_)
+                ),
+                "{call}"
             );
         }
     }

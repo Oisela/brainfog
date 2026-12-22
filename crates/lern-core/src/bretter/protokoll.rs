@@ -637,8 +637,11 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
     (
         "wb_uebung_start",
         &[("datei", F::Id), ("blatt", F::Text(MAX_TITEL))],
-        // UE5: he asked for the theory first in the chat; the window starts with it chosen.
-        &[("theorie_zuerst", F::Bool)],
+        // UE5: he asked for the theory first in the chat; 0.9 WBA2/WBD: optional schreibort.
+        &[
+            ("theorie_zuerst", F::Bool),
+            ("schreibort", F::Wahl(&["app", "papier"])),
+        ],
     ),
     // Z2b-K, Z-E1: a lesson started in the chat, before Go; `dateien` may be empty.
     (
