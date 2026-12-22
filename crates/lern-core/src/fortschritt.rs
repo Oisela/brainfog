@@ -121,7 +121,11 @@ pub struct Verteilung {
 
 impl Verteilung {
     pub fn gesamt(&self) -> usize {
-        self.c + self.h + self.a_vorlaeufig + self.a + self.offen
+        self.c
+            .saturating_add(self.h)
+            .saturating_add(self.a_vorlaeufig)
+            .saturating_add(self.a)
+            .saturating_add(self.offen)
     }
 }
 
@@ -212,7 +216,7 @@ fn fold(
                 let abstand = mindestabstand(&objekt);
                 stand.letzte_probe = Some((t, bestanden));
                 if !bestanden {
-                    stand.proben_nicht_bestanden += 1;
+                    stand.proben_nicht_bestanden = stand.proben_nicht_bestanden.saturating_add(1);
                     if stand.stufe >= Stufe::AVorlaeufig {
                         let neu = faellig_ab(t, abstand);
                         // Mixed offsets could otherwise move the due time backwards.
@@ -221,7 +225,7 @@ fn fold(
                     }
                     continue;
                 }
-                stand.proben_bestanden += 1;
+                stand.proben_bestanden = stand.proben_bestanden.saturating_add(1);
                 match stand.stufe {
                     Stufe::AVorlaeufig => {
                         // A test before the due time (also one pushed back by a failure)
@@ -751,5 +755,71 @@ mod tests {
         assert!(st["m"].probe_faellig_ab.is_some());
         assert_eq!(st["n"].stufe, Stufe::A);
         assert_eq!(read.events[0]["grund"], "erste Aufgabe");
+    }
+
+    #[test]
+    fn empty_events_and_empty_objects_return_zero_state() {
+        let st = stand(&[], standard_abstand);
+        assert!(st.is_empty());
+        assert!(uebergaenge(&[], standard_abstand).is_empty());
+
+        let v_leer = verteilung(&st, []);
+        assert_eq!(v_leer, Verteilung::default());
+        assert_eq!(v_leer.gesamt(), 0);
+
+        let v_offen = verteilung(&st, ["a", "b"]);
+        assert_eq!(v_offen.offen, 2);
+        assert_eq!(v_offen.gesamt(), 2);
+    }
+
+    #[test]
+    fn extreme_counts_and_due_dates_never_panic() {
+        let voll = Verteilung {
+            c: usize::MAX,
+            h: 1,
+            a_vorlaeufig: 2,
+            a: 3,
+            offen: 4,
+        };
+        assert_eq!(voll.gesamt(), usize::MAX);
+
+        let events = [
+            stufe(D1, "zero", "A?"),
+            probe(D1, "zero", true),
+            stufe(D1, "max", "A?"),
+            probe(D5, "max", true),
+        ];
+        let st = stand(&events, |o| if o == "zero" { 0 } else { u32::MAX });
+        assert_eq!(st["zero"].stufe, Stufe::A);
+        assert_eq!(st["max"].stufe, Stufe::AVorlaeufig);
+        assert_eq!(
+            st["max"].probe_faellig_ab,
+            Some(DateTime::<Utc>::MAX_UTC.fixed_offset())
+        );
+
+        let max_due = faellig_ab(DateTime::<Utc>::MAX_UTC.fixed_offset(), 1);
+        assert_eq!(max_due, DateTime::<Utc>::MAX_UTC.fixed_offset());
+    }
+
+    #[test]
+    fn mixed_broken_and_valid_events_stay_deterministic() {
+        let events = [
+            ev(json!({"art": "stufe", "t": "NaN", "objekt": "x", "stufe": "A"})),
+            ev(json!({"art": "stufe", "t": D1, "objekt": null, "stufe": "A"})),
+            ev(json!({"art": "belastungsprobe", "t": D1, "objekt": "m", "bestanden": null})),
+            stufe(D1, "m", "C"),
+            ev(json!({"art": "stufe", "t": D2, "objekt": "m", "stufe": 42})),
+            stufe(D2, "m", "H"),
+            probe(D3, "m", true),
+            ev(json!({"art": "unbekannt", "t": D4, "objekt": "m"})),
+        ];
+        let st = stand(&events, standard_abstand);
+        assert_eq!(st.len(), 1);
+        assert_eq!(st["m"].stufe, Stufe::H);
+        assert_eq!(st["m"].proben_bestanden, 1);
+        let v = verteilung(&st, ["m", "fehlt"]);
+        assert_eq!(v.h, 1);
+        assert_eq!(v.offen, 1);
+        assert_eq!(v.gesamt(), 2);
     }
 }

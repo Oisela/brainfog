@@ -102,24 +102,24 @@ fn mc(t: &Thema, nr: usize, m: &Value, gleich: &BTreeSet<String>, b: &mut Berich
             text.split_whitespace().collect::<Vec<_>>().join(" ")
         })
         .collect();
-    let richtig: BTreeSet<usize> = m
-        .get("richtig")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|r| r.as_u64().and_then(|r| usize::try_from(r).ok()))
-        .collect();
+    let richtig: Option<BTreeSet<usize>> =
+        m.get("richtig").and_then(Value::as_array).and_then(|arr| {
+            arr.iter()
+                .map(|r| r.as_u64().and_then(|r| usize::try_from(r).ok()))
+                .collect()
+        });
     let brauchbar = !frage.is_empty()
         && optionen.len() >= 2
         && optionen.iter().all(|o| !o.is_empty())
-        && !richtig.is_empty()
-        && richtig.iter().all(|r| *r < optionen.len());
-    if !brauchbar {
+        && richtig
+            .as_ref()
+            .is_some_and(|r| !r.is_empty() && r.iter().all(|idx| *idx < optionen.len()));
+    let Some(richtig) = richtig.filter(|_| brauchbar) else {
         b.warnungen.push(format!(
             "{wo}: Frage ungültig (Text, Optionen oder richtig), übersprungen"
         ));
         return None;
-    }
+    };
     let liste: Vec<String> = optionen
         .iter()
         .enumerate()
@@ -294,5 +294,46 @@ mod tests {
 
         let neu = crate::frontmatter::read(&karte.path).unwrap();
         assert!(crate::karten::verwaist(&neu));
+    }
+
+    #[test]
+    fn leeres_thema_und_kaputte_richtig_eintraege_werden_sauber_behandelt() {
+        let fach_id = Id::new();
+        let thema_id = Id::new();
+        let t = Thema {
+            fach: "e4",
+            fach_id,
+            fach_dir: Path::new("faecher/e4"),
+            lz: "drude",
+            thema: Some(thema_id),
+            titel: "Drude",
+            wo: "e4/themen/drude.json",
+        };
+
+        let mut ziele_leer = Vec::new();
+        let mut b_leer = Bericht::default();
+        ziele(&t, &serde_json::json!({}), &mut ziele_leer, &mut b_leer);
+        assert!(ziele_leer.is_empty());
+        assert!(b_leer.warnungen.is_empty());
+        assert_eq!(b_leer.karten, super::super::KartenZahl::default());
+
+        let roh = serde_json::json!({
+            "mc": [
+                {"q": "Negativer Index?", "opts": ["a", "b"], "richtig": [0, -1]},
+                {"q": "Float Index?", "opts": ["a", "b"], "richtig": [0, 1.5]},
+                {"q": "Text Index?", "opts": ["a", "b"], "richtig": [0, "1"]},
+                {"q": "Gültig?", "opts": ["a", "b"], "richtig": [1]}
+            ],
+            "formeln": [{"f": ""}],
+            "fallen": ["", "   "]
+        });
+        let mut ziele_mix = Vec::new();
+        let mut b_mix = Bericht::default();
+        ziele(&t, &roh, &mut ziele_mix, &mut b_mix);
+        assert_eq!(ziele_mix.len(), 1);
+        assert_eq!(b_mix.karten.mc, 1);
+        assert_eq!(b_mix.karten.formeln, 0);
+        assert_eq!(b_mix.karten.fallen, 0);
+        assert_eq!(b_mix.warnungen.len(), 4);
     }
 }

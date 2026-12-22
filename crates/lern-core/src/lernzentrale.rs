@@ -179,10 +179,11 @@ fn aehnlichkeit(a: &str, b: &str) -> f64 {
             gemeinsam += 1;
         }
     }
-    if anzahl_a + anzahl_b == 0 {
+    let gesamt = anzahl_a.saturating_add(anzahl_b);
+    if gesamt == 0 {
         return 0.0;
     }
-    2.0 * gemeinsam as f64 / (anzahl_a + anzahl_b) as f64
+    (2.0 * gemeinsam as f64 / gesamt as f64).clamp(0.0, 1.0)
 }
 
 /// `<slug>-i<hash>`: the same for the same task, wherever it stands in the array.
@@ -284,7 +285,7 @@ fn ids_zuordnen(
         .flatten()
         .filter(|k| !belegt.contains(&k.id))
         .collect();
-    let an_der_stelle = |pos: usize| format!("{lz}-{}", pos + 1);
+    let an_der_stelle = |pos: usize| format!("{lz}-{}", pos.saturating_add(1));
     let mut ids = BTreeMap::new();
 
     // Same text; if several share it, the one at this position first.
@@ -309,7 +310,7 @@ fn ids_zuordnen(
     for e in eintraege.iter().filter(|e| !ids.contains_key(&e.pos)) {
         for k in &frei {
             let wert = aehnlichkeit(&e.text, &k.text);
-            if wert < AEHNLICH_AB {
+            if !wert.is_finite() || wert < AEHNLICH_AB {
                 continue;
             }
             let paar = (wert, e.pos, k.id.clone());
@@ -1553,7 +1554,11 @@ fn probe_lesen(
                         d => format!("Erlaubt: {d}\n"),
                     },
                 };
-                if let Some(m) = p.get("max").and_then(Value::as_f64) {
+                if let Some(m) = p
+                    .get("max")
+                    .and_then(Value::as_f64)
+                    .filter(|m| m.is_finite())
+                {
                     doc.set("max", m);
                 }
                 doc.set("herkunft", herkunft);
@@ -1562,16 +1567,17 @@ fn probe_lesen(
                     unbekannte(a, &FELDER_TEILAUFGABE, &format!("{wo} aufgaben[{i}]"), b);
                     let mut m = serde_yaml::Mapping::new();
                     m.insert("nr".into(), nr_text(a.get("nr")).into());
-                    match a.get("punkte") {
-                        Some(pk) if pk.is_f64() || pk.is_u64() || pk.is_i64() => {
-                            m.insert("punkte".into(), pk.as_f64().unwrap_or_default().into());
+                    if let Some(pk) = a.get("punkte") {
+                        match pk.as_f64() {
+                            Some(wert) if wert.is_finite() => {
+                                m.insert("punkte".into(), wert.into());
+                            }
+                            // Left out, so the validation before writing skips the exam with a reason.
+                            _ => b.warnungen.push(format!(
+                                "{wo} aufgaben[{i}]: punkte `{}` nicht lesbar",
+                                pk.as_str().map_or_else(|| pk.to_string(), str::to_string)
+                            )),
                         }
-                        // Left out, so the validation before writing skips the exam with a reason.
-                        Some(pk) => b.warnungen.push(format!(
-                            "{wo} aufgaben[{i}]: punkte `{}` nicht lesbar",
-                            pk.as_str().map_or_else(|| pk.to_string(), str::to_string)
-                        )),
-                        None => {}
                     }
                     m.insert("titel".into(), s(a, "titel").into());
                     let (t, _) = themen(a, b);
@@ -3515,6 +3521,87 @@ Nachtrag
         assert!(
             matches!(err, Error::InvalidObject(ref m) if m.contains("JSON-Array")),
             "expected InvalidObject for non-array JSON, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn aehnlichkeit_handles_empty_and_stays_finite_clamped() {
+        assert_eq!(aehnlichkeit("", ""), 0.0);
+        assert_eq!(aehnlichkeit("   ", "  "), 0.0);
+        assert_eq!(aehnlichkeit("alpha beta", ""), 0.0);
+        assert_eq!(aehnlichkeit("alpha beta", "gamma delta"), 0.0);
+        assert_eq!(aehnlichkeit("alpha beta", "alpha beta"), 1.0);
+        let teil = aehnlichkeit("a b c", "a b d");
+        assert!(teil.is_finite() && (0.0..=1.0).contains(&teil));
+    }
+
+    #[test]
+    fn ids_zuordnen_handles_empty_and_max_pos_without_panic() {
+        let leer = Bekannte::new();
+        let mut b = Bericht::default();
+        assert!(
+            ids_zuordnen(&leer, ("e4", "ueb", "drude"), &[], &BTreeSet::new(), &mut b).is_empty()
+        );
+
+        let eintrag = Eintrag {
+            pos: usize::MAX,
+            text: "aufgabe".into(),
+            merkmal: "m",
+            quelle: "",
+        };
+        let ids = ids_zuordnen(
+            &leer,
+            ("e4", "ueb", "drude"),
+            &[eintrag],
+            &BTreeSet::new(),
+            &mut b,
+        );
+        assert_eq!(ids.len(), 1);
+        assert!(ids[&usize::MAX].starts_with("drude-i"));
+    }
+
+    #[test]
+    fn empty_topic_and_broken_exam_numbers_do_not_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = vault(dir.path());
+        let ex = dir.path().join("quelle").join("exams");
+        schreibe(
+            &dir.path().join("quelle").join("themen-map.json"),
+            &json!([{"lz": "leer", "ausgabe": format!("{THEMA} x.md")}]),
+        );
+        schreibe(&ex.join("e4/themen/leer.json"), &json!({}));
+        schreibe(
+            &ex.join("e4/probe/kaputt.json"),
+            &json!({
+                "art": "pruefung",
+                "titel": "Kaputt",
+                "max": -5,
+                "dauer": u64::MAX,
+                "aufgaben": [
+                    {"nr": "1", "punkte": -1.5, "themen": []},
+                    {"nr": "2", "punkte": "NaN", "themen": []},
+                    {"nr": "3", "punkte": "Infinity", "themen": []}
+                ]
+            }),
+        );
+        schreibe(
+            &ex.join("e4/probe/ok.json"),
+            &json!({
+                "art": "pruefung",
+                "titel": "Leer-Prüfung",
+                "max": 0,
+                "aufgaben": []
+            }),
+        );
+
+        let b = importieren(&v, &ex, Some("e4"), None, false).unwrap();
+        assert_eq!(b.neu.len(), 1, "{b:?}");
+        assert_eq!(b.karten, KartenZahl::default());
+        assert!(
+            b.warnungen
+                .iter()
+                .any(|w| w.contains("kaputt") && w.contains("ungültig")),
+            "{b:?}"
         );
     }
 }
