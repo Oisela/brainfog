@@ -2344,6 +2344,53 @@ describe("Explorer", () => {
       vi.useRealTimers();
     }
   });
+
+  it("blocks invalid Windows filenames when creating notes or folders and shows a clear hint (#2666)", async () => {
+    const a = api();
+    await render(a);
+    const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+    await klick(knopf("Neue Notiz"));
+    let feld = wurzel.querySelector("[data-testid=baum-name]") as HTMLInputElement;
+    await act(async () => {
+      setze.call(feld, "CON");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => feld.form!.requestSubmit());
+    expect(a.notizAnlegen).not.toHaveBeenCalled();
+    expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("reserviert");
+
+    await klick(knopf("Neuer Ordner"));
+    feld = wurzel.querySelector("[data-testid=baum-name]") as HTMLInputElement;
+    await act(async () => {
+      setze.call(feld, "Ordner:Test");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => feld.form!.requestSubmit());
+    expect(a.ordnerAnlegen).not.toHaveBeenCalled();
+    expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("nicht erlaubt");
+  });
+
+  it("blocks invalid filenames during tree inline rename without calling verschieben (#2666)", async () => {
+    const a = api();
+    await render(a);
+    await klick(knopf("T3"));
+    const blatt = knopf("Blatt 5.pdf")!;
+    await act(async () => {
+      blatt.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+    });
+    const m = document.body.querySelector("[role=menu]")!;
+    await klick([...m.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((b) => b.textContent?.includes("Umbenennen"))!);
+    const feld = wurzel.querySelector("[data-testid=baum-name]") as HTMLInputElement;
+    await act(async () => {
+      const setze = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setze.call(feld, "Blatt 6.");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => feld.form!.requestSubmit());
+    expect(a.verschieben).not.toHaveBeenCalled();
+    expect(wurzel.querySelector('[data-testid="explorer-fehler"]')?.textContent).toContain("Leerzeichen oder Punkt");
+  });
 });
 
 describe("Neue Dateien layout CSS", () => {

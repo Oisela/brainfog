@@ -21,6 +21,7 @@ import { appOrdnerArt, ArtZeichen, artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, explorerApi, type Baum, type ExplorerApi } from "./api";
 import { baueBaum, ordnerVon, type Knoten } from "./baum";
 import { BildDatei, istBildEndung, istVisionBildEndung } from "./BildDatei";
+import { pruefeDateiname } from "./dateinamePruefen";
 import { DokumentDatei, dokumentTypLabel, endung, istOfficeEndung, istTextEndung } from "./DokumentDatei";
 
 export { endung };
@@ -597,10 +598,23 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   async function lege(n: Neu, name: string) {
     setNeu(null);
     if (!name) return;
+    const rohPruefung = pruefeDateiname(name);
+    if (!rohPruefung.ok) {
+      setAnzeigeFehler(rohPruefung.fehler);
+      return;
+    }
+    const zielName = n.art === "ordner" ? rohPruefung.name : mitMd(rohPruefung.name);
+    if (n.art === "notiz") {
+      const mitEndung = pruefeDateiname(zielName);
+      if (!mitEndung.ok) {
+        setAnzeigeFehler(mitEndung.fehler);
+        return;
+      }
+    }
     setAnzeigeFehler(null);
     try {
       if (n.art === "ordner") {
-        const pfad = verbinde(n.pfad, name);
+        const pfad = verbinde(n.pfad, zielName);
         await api.ordnerAnlegen(n.vault, pfad);
         aktualisiereBaumLokal(n.vault, (alt) =>
           alt.ordner.includes(pfad) ? alt : { ...alt, ordner: [...alt.ordner, pfad] },
@@ -610,7 +624,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         if (suche.trim()) setSuche("");
         void aktualisiereVault(n.vault);
       } else {
-        const pfad = verbinde(n.pfad, mitMd(name));
+        const pfad = verbinde(n.pfad, zielName);
         const kennung = await api.notizAnlegen(n.vault, pfad);
         const stammOrdner = pfad.includes("/") ? pfad.slice(0, pfad.indexOf("/")) : "";
         const cortex = baeumeRef.current[n.vault]?.cortex.includes(stammOrdner) ? stammOrdner : null;
@@ -928,7 +942,13 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
             onAbbruch={() => setUmbenannt(null)}
             onFertig={(n) => {
               setUmbenannt(null);
-              if (n) verschiebe(vault, d, verbinde(ordnerVon(d.pfad), n));
+              if (!n) return;
+              const pruefung = pruefeDateiname(n);
+              if (!pruefung.ok) {
+                setAnzeigeFehler(pruefung.fehler);
+                return;
+              }
+              verschiebe(vault, d, verbinde(ordnerVon(d.pfad), pruefung.name));
             }}
           />
         </li>
@@ -1409,7 +1429,19 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           dateien={baeume[vault]?.dateien ?? []}
           onLink={(link) => folge(vault, datei, link)}
           onOeffne={(d) => oeffne(vault, d)}
-          onUmbenennen={(name) => verschiebe(vault, datei, verbinde(ordnerVon(datei.pfad), mitMd(name)))}
+          onUmbenennen={(name) => {
+            const rohPruefung = pruefeDateiname(name);
+            if (!rohPruefung.ok) {
+              setAnzeigeFehler(rohPruefung.fehler);
+              return;
+            }
+            const mitEndung = pruefeDateiname(mitMd(rohPruefung.name));
+            if (!mitEndung.ok) {
+              setAnzeigeFehler(mitEndung.fehler);
+              return;
+            }
+            verschiebe(vault, datei, verbinde(ordnerVon(datei.pfad), mitEndung.name));
+          }}
         />
       );
     }
