@@ -576,6 +576,9 @@ export async function pruefeZiehbaresFenster(exec, pauseFn = async () => {}) {
      if (document.querySelector('.dialog.messen-fenster[aria-label="Messen"]')) {
        return { art: "Messen-Fenster", selektor: '.dialog.messen-fenster[aria-label="Messen"]' };
      }
+     if (document.querySelector('.dialog.lektion-fenster[aria-label="Lektion erstellen"]')) {
+       return { art: "Lektion-Fenster", selektor: '.dialog.lektion-fenster[aria-label="Lektion erstellen"]' };
+     }
      if (klick(["Messen", "Beantworten"])) {
        return { art: "Messen-Fenster", selektor: '.dialog.messen-fenster[aria-label="Messen"]' };
      }
@@ -593,10 +596,10 @@ export async function pruefeZiehbaresFenster(exec, pauseFn = async () => {}) {
   return { art: ziel.art, ...erg };
 }
 
-/** Sync WebDriver script: opens the saved exercise whiteboard from the Tutor start card's recent list. */
-export const OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT = `
+/** Sync WebDriver script: opens a saved whiteboard from the recent list in „Meine Whiteboards“. */
+export const OEFFNE_BRETT_AUS_ZULETZT_SCRIPT = `
 const ziel = arguments[0];
-const b = [...document.querySelectorAll('[data-testid="tutor-start-zuletzt"] button')]
+const b = [...document.querySelectorAll('.wb-uebersicht .wb-zuletzt-eintrag')]
   .find((el) => !el.disabled && el.textContent?.includes(ziel));
 if (!b) return false;
 b.scrollIntoView({ block: "center" });
@@ -852,18 +855,6 @@ async function main() {
     await pause(400);
   }
 
-  async function schliesseStrukturFallsOffen() {
-    await exec(
-      `for (const label of ["Lektion schließen", "Übung schließen", "× Schließen"]) {
-         const b = [...document.querySelectorAll("button")].find(
-           (el) => !el.disabled && (el.getAttribute("aria-label")?.includes(label) || el.textContent?.includes(label)),
-         );
-         if (b) { b.click(); break; }
-       }`,
-    );
-    await pause(300);
-  }
-
   async function sammleFehler() {
     const liste = await exec("const f = window.__lernTestFehler || []; window.__lernTestFehler = []; return f;").catch(() => []);
     for (const e of liste) konsolenFehler.push(e);
@@ -906,14 +897,20 @@ async function main() {
     await schliesseNeuPopupFallsOffen(exec);
   }
 
+  /** An open board hides the start card and nothing closes it: the next one opens over the whiteboard menu. */
   async function oeffneAusZuletzt(titel, modus, was) {
+    await klickButtonText("Neu oder öffnen", ".wb-kopf");
+    await klickButtonText("Meine Whiteboards", ".wb-kopf-menue");
     await warte(
-      `[...document.querySelectorAll('[data-testid="tutor-start-zuletzt"] button')].some((el) => !el.disabled && el.textContent?.includes(${JSON.stringify(titel)}))`,
-      `${was} in Zuletzt-Liste`,
+      `[...document.querySelectorAll('.wb-uebersicht .wb-zuletzt-eintrag')].some((el) => !el.disabled && el.textContent?.includes(${JSON.stringify(titel)}))`,
+      `${was} in „Meine Whiteboards“`,
     );
-    const ok = await exec(OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT, titel);
+    const ok = await exec(OEFFNE_BRETT_AUS_ZULETZT_SCRIPT, titel);
     if (!ok) throw new Error(`${was} nicht gefunden: "${titel}"`);
-    await warte(`document.querySelector('.tutor-whiteboard .brett-raum')`, was);
+    await warte(
+      `!document.querySelector('.wb-uebersicht') && document.querySelector('.wb-kopf-titelgruppe')?.textContent?.includes(${JSON.stringify(titel)}) && document.querySelector('.tutor-whiteboard .brett-raum')`,
+      was,
+    );
     if (modus === "uebung") {
       await warte(`document.querySelector('.brett-loesungsblatt')`, "Lösungsblatt auf Whiteboard");
     }
@@ -930,7 +927,7 @@ async function main() {
   }
 
   async function oeffneGespeicherteUebung() {
-    await oeffneAusZuletzt(VOLLTEST_UEBUNG_TITEL, "uebung", "2-Spalten-Übung");
+    await oeffneAusZuletzt(VOLLTEST_UEBUNG_TITEL, "uebung", "Übungs-Whiteboard");
   }
 
   await starteSitzung("hell");
@@ -1046,7 +1043,6 @@ async function main() {
 
       await pruefe("B", "B1: Lektions-Whiteboard, Formeln, Tafel, Zettel & Lektion-Fenster", async () => {
         await zeige("Tutor");
-        await schliesseStrukturFallsOffen();
         await oeffneVorschlagLektion();
         const katexErr = await exec(`return document.querySelectorAll('.tutor-whiteboard .brett-raum .katex-error').length;`);
         if (katexErr > 0) throw new Error(`${katexErr} KaTeX-Fehler auf Lektions-Whiteboard`);
@@ -1065,6 +1061,8 @@ async function main() {
         );
 
         // Ziehbares Messen- bzw. Lektion-Fenster gezielt öffnen, Sichtbarkeit + Größe-Ziehen prüfen
+        await klickButtonText("Neu oder öffnen", ".wb-kopf");
+        await klickButtonText("Lektion", ".wb-kopf-menue");
         const fenster = await pruefeZiehbaresFenster(exec, pause);
         await bild("B1-messen-fenster", "messen-fenster");
         await taste("Escape");
@@ -1073,7 +1071,6 @@ async function main() {
 
       await pruefe("B", "B2: Übungs-Whiteboard, Lösungsblatt & PDF-Export", async () => {
         await zeige("Tutor");
-        await schliesseStrukturFallsOffen();
         await oeffneGespeicherteUebung();
         await bild("B2-uebung", "uebung");
 
@@ -1096,7 +1093,6 @@ async function main() {
 
       await pruefe("B", "B3: Einheitliches Whiteboard (Zoom/Pan/FPS/Malen/Notiz/Reload) & Übung", async () => {
         await zeige("Tutor");
-        await schliesseStrukturFallsOffen();
         await oeffneAusZuletzt(VOLLTEST_LEKTION_TITEL, "lektion", "Lektions-Whiteboard");
         await warte(`document.querySelector('.tutor-whiteboard .brett-raum')`, "Lektions-Whiteboard");
 
@@ -1124,17 +1120,21 @@ async function main() {
         await exec(
           `const f = document.querySelector('.tutor-whiteboard .brett-raum');
            const r = f.getBoundingClientRect();
-           f.dispatchEvent(new PointerEvent("pointerdown", { clientX: r.left + 260, clientY: r.top + 140, buttons: 1, pointerId: 2, bubbles: true }));`,
+           f.dispatchEvent(new MouseEvent("click", { clientX: r.left + 260, clientY: r.top + 140, bubbles: true }));`,
         );
         await pause(200);
         const notizDa = await exec(
-          `const ta = document.querySelector('textarea.brett-eigen, textarea[aria-label="Whiteboard-Notiz"]');
+          `const ta = document.querySelector('textarea.brett-eigen');
            if (!ta) return false;
            ta.value = "Volltest-Notiz";
-           ta.dispatchEvent(new Event("input", { bubbles: true }));
+           ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
            return true;`,
         );
         if (!notizDa) throw new Error("Whiteboard-Notiz konnte nicht angelegt werden");
+        await warte(
+          `!document.querySelector('textarea.brett-eigen') && document.querySelector('.tutor-whiteboard .brett-raum')?.textContent?.includes("Volltest-Notiz")`,
+          "Whiteboard-Notiz auf dem Brett",
+        );
 
         const fps = await missFps("B3-lektion-whiteboard", 1200);
         await bild("B3-lektion-whiteboard", "lektion-whiteboard");
@@ -1142,7 +1142,6 @@ async function main() {
         // Reload + Übungs-Whiteboard prüfen
         await reloadUndWarte();
         await zeige("Tutor");
-        await schliesseStrukturFallsOffen();
         await oeffneGespeicherteUebung();
         await bild("B3-uebung-whiteboard", "uebung-whiteboard");
         return `Lektions-WB (Zoom/Malen/Notiz/Reload) + Übungs-WB ok, FPS=${fps.fps}, p95=${fps.p95Ms} ms`;
@@ -1150,7 +1149,6 @@ async function main() {
 
       await pruefe("B", "B4: Esc auf Tafel/Dialogen hinterlässt kein blockierendes Overlay", async () => {
         await taste("Escape");
-        await schliesseStrukturFallsOffen();
         const z = await exec(ZUSTAND_SCRIPT);
         if (z.dialoge.length > 0) throw new Error(`Offene Dialoge nach Esc: ${z.dialoge.join(", ")}`);
         return "0 blockierende Overlays nach Esc";

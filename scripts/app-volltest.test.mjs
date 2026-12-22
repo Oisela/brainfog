@@ -16,7 +16,7 @@ import {
   gruppiereKontaktboegen,
   klappeDateibaumAuf,
   KONTAKTBOGEN_SCRIPT,
-  OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT,
+  OEFFNE_BRETT_AUS_ZULETZT_SCRIPT,
   pruefeNullGelb,
   pruefeZiehbaresFenster,
   SCHLIESSE_NEU_POPUP_SCRIPT,
@@ -358,9 +358,9 @@ test("B1–B3: befuelleVolltestBretter legt 5-Spalten-Lektion, Übung mit Lösun
   assert.ok(lektionStr.localeCompare(uebungStr) > 0, `${lektionStr} <= ${uebungStr}`);
 });
 
-test("B2/B3: OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT klickt gezielt die gespeicherte Übung aus tutor-start-zuletzt", () => {
-  assert.doesNotThrow(() => new Function(OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT));
-  assert.match(OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT, /tutor-start-zuletzt/);
+test("B2/B3: OEFFNE_BRETT_AUS_ZULETZT_SCRIPT klickt gezielt die gespeicherte Übung aus „Meine Whiteboards“", () => {
+  assert.doesNotThrow(() => new Function(OEFFNE_BRETT_AUS_ZULETZT_SCRIPT));
+  assert.match(OEFFNE_BRETT_AUS_ZULETZT_SCRIPT, /\.wb-uebersicht \.wb-zuletzt-eintrag/);
 
   const geklickt = [];
   const knopf = (text) => ({
@@ -372,11 +372,11 @@ test("B2/B3: OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT klickt gezielt die gespeicherte Ü
   const fakeDoc = {
     querySelectorAll: () => [knopf("Brewster-Winkel (Lektion)"), knopf(VOLLTEST_UEBUNG_TITEL)],
   };
-  const ok = new Function("document", "arguments", OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT)(fakeDoc, [VOLLTEST_UEBUNG_TITEL]);
+  const ok = new Function("document", "arguments", OEFFNE_BRETT_AUS_ZULETZT_SCRIPT)(fakeDoc, [VOLLTEST_UEBUNG_TITEL]);
   assert.equal(ok, true);
   assert.deepEqual(geklickt, [VOLLTEST_UEBUNG_TITEL]);
 
-  const fehlt = new Function("document", "arguments", OEFFNE_UEBUNG_AUS_ZULETZT_SCRIPT)(fakeDoc, ["Nicht vorhanden"]);
+  const fehlt = new Function("document", "arguments", OEFFNE_BRETT_AUS_ZULETZT_SCRIPT)(fakeDoc, ["Nicht vorhanden"]);
   assert.equal(fehlt, false);
 });
 
