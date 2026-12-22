@@ -89,14 +89,14 @@ describe("SW9 UI: quick color/width choice, stroke eraser undo, and page switche
     return ev;
   }
 
-  async function zeiger(...schritte: [type: string, x: number, y: number][]) {
+  async function zeiger(...schritte: [type: string, x: number, y: number, init?: PointerEventInit][]) {
     const live = host.querySelector('canvas[data-layer="live"]')!;
     await act(async () => {
-      for (const [type, clientX, clientY] of schritte) {
+      for (const [type, clientX, clientY, init] of schritte) {
         live.dispatchEvent(
           new PointerEvent(type, {
             bubbles: true, cancelable: true, pointerId: 1, pointerType: "pen", pressure: 0.5,
-            button: 0, buttons: type === "pointerup" ? 0 : 1, clientX, clientY,
+            button: 0, buttons: type === "pointerup" ? 0 : 1, clientX, clientY, ...init,
           }),
         );
       }
@@ -138,7 +138,10 @@ describe("SW9 UI: quick color/width choice, stroke eraser undo, and page switche
     feld.remove();
     expect((await taste("3", wurzel(), { ctrlKey: true })).defaultPrevented).toBe(false);
     expect((await taste("3", document.body)).defaultPrevented).toBe(false);
-    expect(leseStiftWerkzeug().farbe).toBe("ink");
+    // React does not mirror isComposing onto its synthetic event, so this must go through the real handler.
+    expect((await taste("3", wurzel(), { isComposing: true })).defaultPrevented).toBe(false);
+    expect((await taste("m", wurzel(), { isComposing: true })).defaultPrevented).toBe(false);
+    expect(leseStiftWerkzeug()).toMatchObject({ farbe: "ink", werkzeug: "stift" });
   });
 
   it("removes all strokes touched in one stroke-eraser drag as one undo/redo step", async () => {
@@ -167,6 +170,40 @@ describe("SW9 UI: quick color/width choice, stroke eraser undo, and page switche
     await zeiger(["pointermove", 250, 200], ["pointerup", 250, 200]);
     await warte();
     expect(ids("MITTEN")).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps erasing when undo or redo has nothing to do", async () => {
+    await zeige("LEER");
+    await act(async () => setzeStiftWerkzeug({ werkzeug: "radierer" }));
+    await zeiger(["pointerdown", 60, 200]);
+    await taste("z", wurzel(), { ctrlKey: true });
+    await zeiger(["pointermove", 120, 200]);
+    await taste("y", wurzel(), { ctrlKey: true });
+    await zeiger(["pointermove", 250, 200], ["pointerup", 250, 200]);
+    await warte();
+    expect(ids("LEER")).toEqual(["c"]);
+  });
+
+  it.each([
+    ["barrel button", 2, 2],
+    ["eraser end", 5, 32],
+  ])("restores the tool on lift after undo during a temporary eraser drag (%s)", async (_name, button, buttons) => {
+    const flaeche = () => host.querySelector<HTMLElement>(".sb-flaeche")!;
+    for (const zieheWeiter of [false, true]) {
+      await zeige(`TEMP-${button}-${zieheWeiter}`);
+      await zeiger(["pointerdown", 60, 200, { button, buttons }], ["pointermove", 120, 200, { button: -1, buttons }]);
+      await taste("z", wurzel(), { ctrlKey: true });
+      if (zieheWeiter) await zeiger(["pointermove", 250, 200, { button: -1, buttons }]);
+      expect(flaeche().dataset.tempRadierer).toBe("true");
+      await zeiger(["pointerup", 250, 200, { button }]);
+      expect(flaeche().dataset.tempRadierer).toBeUndefined();
+      expect(flaeche().dataset.werkzeug).toBe("stift");
+      const menue = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      host.querySelector('canvas[data-layer="live"]')!.dispatchEvent(menue);
+      expect(menue.defaultPrevented).toBe(true);
+      await warte();
+      expect(ids(`TEMP-${button}-${zieheWeiter}`)).toEqual(["a", "b", "c"]);
+    }
   });
 
   it("keeps color, width and eraser mode across page switches and new pages", async () => {

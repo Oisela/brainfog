@@ -321,6 +321,8 @@ export function SchreibLeinwand({
     letzter: [number, number];
     vorher: SchreibStrich[];
     hatGeloescht: boolean;
+    /** Undo/redo ended the erasing; the drag stays until lift so the temporary eraser is still cleaned up. */
+    beendet?: boolean;
   } | null>(null);
   const tempRadiererBisRef = useRef(0);
   const auswahlIdsRef = useRef<ReadonlySet<string>>(auswahlIds);
@@ -640,13 +642,13 @@ export function SchreibLeinwand({
 
   const rueckgaengig = useCallback(() => {
     if (auswahlZugRef.current) return;
-    // End a running eraser drag: its undo step is used up, so further erasing could not be undone.
-    radierZugRef.current = null;
     const aktuell = datenRef.current;
     const seite = aktuell.seiten[aktuell.aktiveSeite];
     if (!seite) return;
     const stapel = undoMapRef.current.get(seite.id);
     if (!stapel || stapel.length === 0) return;
+    // End a running eraser drag: its undo step is used up, so further erasing could not be undone.
+    if (radierZugRef.current) radierZugRef.current.beendet = true;
     const vorher = stapel[stapel.length - 1];
     undoMapRef.current.set(seite.id, stapel.slice(0, -1));
     const redo = redoMapRef.current.get(seite.id) ?? [];
@@ -662,13 +664,13 @@ export function SchreibLeinwand({
 
   const wiederherstellen = useCallback(() => {
     if (auswahlZugRef.current) return;
-    // End a running eraser drag: its undo step is used up, so further erasing could not be undone.
-    radierZugRef.current = null;
     const aktuell = datenRef.current;
     const seite = aktuell.seiten[aktuell.aktiveSeite];
     if (!seite) return;
     const stapel = redoMapRef.current.get(seite.id);
     if (!stapel || stapel.length === 0) return;
+    // End a running eraser drag: its undo step is used up, so further erasing could not be undone.
+    if (radierZugRef.current) radierZugRef.current.beendet = true;
     const naechster = stapel[stapel.length - 1];
     redoMapRef.current.set(seite.id, stapel.slice(0, -1));
     const undo = undoMapRef.current.get(seite.id) ?? [];
@@ -956,6 +958,7 @@ export function SchreibLeinwand({
         if (rz.hatGeloescht) planeLiveSnapshot();
         return;
       }
+      if (rz.beendet) return;
       let prev = rz.letzter;
       for (const sample of coalescedEvents(e.nativeEvent ?? e)) {
         const next = inSeite(sample.clientX, sample.clientY);
@@ -1335,14 +1338,14 @@ export function SchreibLeinwand({
         return;
       }
     }
-    const farbe = stiftFarbKuerzel(e);
+    const farbe = stiftFarbKuerzel(e.nativeEvent);
     if (farbe) {
       e.preventDefault();
       e.stopPropagation();
       setzeStiftWerkzeug({ farbe });
       return;
     }
-    const kuerzel = stiftWerkzeugKuerzel(e);
+    const kuerzel = stiftWerkzeugKuerzel(e.nativeEvent);
     if (!kuerzel) return;
     e.preventDefault();
     e.stopPropagation();
