@@ -83,6 +83,7 @@ mod vorlesung_text;
 
 mod einstufung;
 mod erklaer;
+mod feedback_thread;
 mod ideen;
 mod inspektor;
 mod meine_feedbacks;
@@ -2646,6 +2647,13 @@ pub fn run() {
             meine_feedbacks::feedback_liste,
             meine_feedbacks::feedback_bilder_sync_an,
             meine_feedbacks::feedback_bilder_sync_setzen,
+            feedback_thread::feedback_threads_laden,
+            feedback_thread::feedback_thread_laden,
+            feedback_thread::feedback_badge_stand,
+            feedback_thread::feedback_thread_antworten,
+            feedback_thread::feedback_queue_flushen,
+            feedback_thread::feedback_queue_stand,
+            feedback_thread::feedback_auto_kontext_bauen,
             dateien::dateien_vaults,
             dateien::dateien_cortexe,
             dateien::dateien_einrichten,

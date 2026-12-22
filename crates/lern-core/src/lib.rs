@@ -45,6 +45,7 @@ pub mod error;
 pub mod fachformat;
 pub mod fachwoerter;
 pub mod feedback;
+pub mod feedback_thread;
 pub mod fehlertypen;
 pub mod felder;
 pub mod formel;
