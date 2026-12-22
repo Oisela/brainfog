@@ -1,78 +1,162 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrettLiegend } from "../../../../typen/BrettLiegend";
 import type { Kiste } from "../geometrie";
-import { abdeckBox, abdeckbareElemente, kachelBezeichnung, zaehleAufgedeckt } from "./abdecken";
+import {
+  abdeckBox,
+  abdeckbareElemente,
+  kachelBezeichnung,
+  wiederholeNochmal,
+  zaehleAufgedeckt,
+  zaehleBewertungen,
+  type SelbstBewertung,
+} from "./abdecken";
 import "./abdecken.css";
+
+interface AbdeckZustand {
+  aufgedeckt: ReadonlySet<string>;
+  bewertungen: ReadonlyMap<string, SelbstBewertung>;
+}
+
+const LEER_ZUSTAND: AbdeckZustand = {
+  aufgedeckt: new Set(),
+  bewertungen: new Map(),
+};
+
+interface AbdeckKontext {
+  bewertungen: ReadonlyMap<string, SelbstBewertung>;
+  anzahlGewusst: number;
+  anzahlNochmal: number;
+  bewerten: (id: string, wert: SelbstBewertung) => void;
+  nurNochmalAbdecken: () => void;
+}
+
+/**
+ * Links `useAbdeckModus` to `AbdeckEbene` and `AbdeckLeiste` via callback identity so
+ * `BrettFlaeche` needs no prop changes while concurrent board instances stay isolated.
+ */
+const ABDECK_KONTEXT = new WeakMap<object, { current: AbdeckKontext }>();
+const LEER_BEWERTUNGEN: ReadonlyMap<string, SelbstBewertung> = new Map();
 
 export interface AbdeckSteuerung {
   aktiv: boolean;
   abdeckbare: BrettLiegend[];
   aufgedeckt: ReadonlySet<string>;
+  bewertungen: ReadonlyMap<string, SelbstBewertung>;
   anzahlAufgedeckt: number;
+  anzahlGewusst: number;
+  anzahlNochmal: number;
   gesamt: number;
   startenOderBeenden: () => void;
   umschalten: (id: string) => void;
+  bewerten: (id: string, wert: SelbstBewertung) => void;
+  nurNochmalAbdecken: () => void;
   alleAbdecken: () => void;
   alleAufdecken: () => void;
   beenden: () => void;
 }
 
 /**
- * Ephemeral view state for whiteboard cover mode (#2639).
+ * Ephemeral view state for whiteboard cover mode (#2639, #2651).
  * Never mutates persisted board JSON and resets cleanly whenever the active board changes.
  */
 export function useAbdeckModus(brettId: string, elemente: readonly BrettLiegend[]): AbdeckSteuerung {
   const [aktiv, setAktiv] = useState(false);
-  const [aufgedeckt, setAufgedeckt] = useState<ReadonlySet<string>>(() => new Set());
+  const [zustand, setZustand] = useState<AbdeckZustand>(LEER_ZUSTAND);
 
   useEffect(() => {
     setAktiv(false);
-    setAufgedeckt(new Set());
+    setZustand(LEER_ZUSTAND);
   }, [brettId]);
 
   const abdeckbare = useMemo(() => abdeckbareElemente(elemente), [elemente]);
   const { aufgedeckt: anzahlAufgedeckt, gesamt } = useMemo(
-    () => zaehleAufgedeckt(elemente, aufgedeckt),
-    [elemente, aufgedeckt],
+    () => zaehleAufgedeckt(elemente, zustand.aufgedeckt),
+    [elemente, zustand.aufgedeckt],
+  );
+  const { gewusst: anzahlGewusst, nochmal: anzahlNochmal } = useMemo(
+    () => zaehleBewertungen(elemente, zustand.bewertungen),
+    [elemente, zustand.bewertungen],
   );
 
   const startenOderBeenden = useCallback(() => {
-    setAktiv((an) => {
-      setAufgedeckt(new Set());
-      return !an;
-    });
+    setAktiv((an) => !an);
+    setZustand(LEER_ZUSTAND);
   }, []);
 
   const umschalten = useCallback((id: string) => {
-    setAufgedeckt((alt) => {
-      const neu = new Set(alt);
-      if (neu.has(id)) neu.delete(id);
-      else neu.add(id);
-      return neu;
+    setZustand((alt) => {
+      const neuAuf = new Set(alt.aufgedeckt);
+      const neuBew = new Map(alt.bewertungen);
+      if (neuAuf.has(id)) {
+        neuAuf.delete(id);
+        neuBew.delete(id);
+      } else {
+        neuAuf.add(id);
+      }
+      return { aufgedeckt: neuAuf, bewertungen: neuBew };
     });
   }, []);
 
+  const bewerten = useCallback((id: string, wert: SelbstBewertung) => {
+    setZustand((alt) => {
+      if (!alt.aufgedeckt.has(id)) return alt;
+      const neuBew = new Map(alt.bewertungen);
+      if (neuBew.get(id) === wert) neuBew.delete(id);
+      else neuBew.set(id, wert);
+      return { aufgedeckt: alt.aufgedeckt, bewertungen: neuBew };
+    });
+  }, []);
+
+  const nurNochmalAbdecken = useCallback(() => {
+    setZustand((alt) => wiederholeNochmal(alt.aufgedeckt, alt.bewertungen));
+  }, []);
+
   const alleAbdecken = useCallback(() => {
-    setAufgedeckt(new Set());
+    setZustand(LEER_ZUSTAND);
   }, []);
 
   const alleAufdecken = useCallback(() => {
-    setAufgedeckt(new Set(abdeckbare.map((el) => el.id)));
+    setZustand((alt) => ({
+      aufgedeckt: new Set(abdeckbare.map((el) => el.id)),
+      bewertungen: alt.bewertungen,
+    }));
   }, [abdeckbare]);
 
   const beenden = useCallback(() => {
     setAktiv(false);
-    setAufgedeckt(new Set());
+    setZustand(LEER_ZUSTAND);
   }, []);
+
+  const kontextRef = useRef<AbdeckKontext>({
+    bewertungen: zustand.bewertungen,
+    anzahlGewusst,
+    anzahlNochmal,
+    bewerten,
+    nurNochmalAbdecken,
+  });
+  kontextRef.current = {
+    bewertungen: zustand.bewertungen,
+    anzahlGewusst,
+    anzahlNochmal,
+    bewerten,
+    nurNochmalAbdecken,
+  };
+  ABDECK_KONTEXT.set(umschalten, kontextRef);
+  ABDECK_KONTEXT.set(alleAbdecken, kontextRef);
 
   return {
     aktiv,
     abdeckbare,
-    aufgedeckt,
+    aufgedeckt: zustand.aufgedeckt,
+    bewertungen: zustand.bewertungen,
     anzahlAufgedeckt,
+    anzahlGewusst,
+    anzahlNochmal,
     gesamt,
     startenOderBeenden,
     umschalten,
+    bewerten,
+    nurNochmalAbdecken,
     alleAbdecken,
     alleAufdecken,
     beenden,
@@ -83,16 +167,27 @@ export function useAbdeckModus(brettId: string, elemente: readonly BrettLiegend[
 export function AbdeckLeiste({
   aufgedeckt,
   gesamt,
+  gewusst: gewusstProp,
+  nochmal: nochmalProp,
+  onNurNochmalAbdecken,
   onAlleAbdecken,
   onAlleAufdecken,
   onBeenden,
 }: {
   aufgedeckt: number;
   gesamt: number;
+  gewusst?: number;
+  nochmal?: number;
+  onNurNochmalAbdecken?: () => void;
   onAlleAbdecken: () => void;
   onAlleAufdecken: () => void;
   onBeenden: () => void;
 }) {
+  const kontext = ABDECK_KONTEXT.get(onAlleAbdecken)?.current;
+  const gewusst = gewusstProp ?? kontext?.anzahlGewusst ?? 0;
+  const nochmal = nochmalProp ?? kontext?.anzahlNochmal ?? 0;
+  const nurNochmal = onNurNochmalAbdecken ?? kontext?.nurNochmalAbdecken;
+
   return (
     <div
       className="brett-abdeck-leiste"
@@ -103,8 +198,26 @@ export function AbdeckLeiste({
       <span className="brett-abdeck-zaehler" aria-live="polite" data-testid="brett-abdeck-zaehler">
         {aufgedeckt} / {gesamt} aufgedeckt
       </span>
+      <span
+        className="brett-abdeck-bewertung-zaehler"
+        aria-live="polite"
+        data-testid="brett-abdeck-bewertung-zaehler"
+      >
+        Gewusst: {gewusst} · Nochmal: {nochmal}
+      </span>
       <button
         type="button"
+        aria-label="Nur als Nochmal markierte Kacheln abdecken"
+        title="Nur als Nochmal markierte Kacheln für eine Wiederhol-Runde wieder abdecken"
+        data-testid="brett-abdeck-nur-nochmal"
+        disabled={nochmal === 0 || !nurNochmal}
+        onClick={nurNochmal}
+      >
+        Nur Nochmal abdecken
+      </button>
+      <button
+        type="button"
+        aria-label="Alle Kacheln abdecken"
         title="Alle Kacheln wieder abdecken"
         data-testid="brett-abdeck-alle-zu"
         disabled={aufgedeckt === 0}
@@ -114,6 +227,7 @@ export function AbdeckLeiste({
       </button>
       <button
         type="button"
+        aria-label="Alle Kacheln aufdecken"
         title="Alle Kacheln aufdecken"
         data-testid="brett-abdeck-alle-auf"
         disabled={gesamt === 0 || aufgedeckt >= gesamt}
@@ -123,6 +237,7 @@ export function AbdeckLeiste({
       </button>
       <button
         type="button"
+        aria-label="Abdeck-Modus beenden"
         title="Abdeck-Modus beenden (Esc)"
         data-testid="brett-abdeck-beenden"
         onClick={onBeenden}
@@ -141,49 +256,124 @@ export function AbdeckEbene({
   elemente,
   kisten,
   aufgedeckt,
+  bewertungen: bewertungenProp,
   onUmschalten,
+  onBewerten,
 }: {
   elemente: readonly BrettLiegend[];
   kisten: ReadonlyMap<string, Kiste>;
   aufgedeckt: ReadonlySet<string>;
+  bewertungen?: ReadonlyMap<string, SelbstBewertung>;
   onUmschalten: (id: string) => void;
+  onBewerten?: (id: string, wert: SelbstBewertung) => void;
 }) {
+  const kontext = ABDECK_KONTEXT.get(onUmschalten)?.current;
+  const bewertungen = bewertungenProp ?? kontext?.bewertungen ?? LEER_BEWERTUNGEN;
+  const bewerten = onBewerten ?? kontext?.bewerten;
+
   return (
     <>
       {elemente.map((el) => {
         const k = abdeckBox(el, kisten.get(el.id));
         const istAuf = aufgedeckt.has(el.id);
+        const bewertung = istAuf ? bewertungen.get(el.id) : undefined;
         const name = kachelBezeichnung(el);
         return (
-          <button
+          <div
             key={el.id}
-            type="button"
-            className={`brett-abdeckung${istAuf ? " aufgedeckt" : ""}`}
-            data-abdeckung-fuer={el.id}
-            data-aufgedeckt={istAuf ? "true" : "false"}
-            aria-pressed={istAuf}
-            aria-label={istAuf ? `${name} wieder abdecken` : `${name} aufdecken`}
-            title={istAuf ? `${name} wieder abdecken` : `${name} aufdecken (Klick, Enter oder Leertaste)`}
+            className={`brett-abdeckung-gruppe${istAuf ? " aufgedeckt" : ""}`}
+            data-bewertung-stand={bewertung ?? undefined}
             style={
               istAuf
                 ? { left: k.x + k.b, top: k.y }
                 : { left: k.x, top: k.y, width: k.b, height: k.h }
             }
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onUmschalten(el.id);
-            }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
+              if (!istAuf || !bewerten || e.ctrlKey || e.metaKey || e.altKey) return;
+              const taste = e.key.toLowerCase();
+              if (taste === "g") {
                 e.preventDefault();
                 e.stopPropagation();
-                onUmschalten(el.id);
+                bewerten(el.id, "gewusst");
+              } else if (taste === "n") {
+                e.preventDefault();
+                e.stopPropagation();
+                bewerten(el.id, "nochmal");
               }
             }}
           >
-            <span className="brett-abdeckung-hinweis">{istAuf ? "Abdecken" : `${name} aufdecken`}</span>
-          </button>
+            {istAuf && bewerten && (
+              <>
+                <button
+                  type="button"
+                  className="brett-abdeckung-urteil gewusst"
+                  data-bewerten-fuer={el.id}
+                  data-bewertung="gewusst"
+                  aria-pressed={bewertung === "gewusst"}
+                  aria-label={`${name} als Gewusst markieren`}
+                  title={`${name} als Gewusst markieren (Taste G)`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    bewerten(el.id, "gewusst");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      bewerten(el.id, "gewusst");
+                    }
+                  }}
+                >
+                  <span aria-hidden="true">✓</span> Gewusst
+                </button>
+                <button
+                  type="button"
+                  className="brett-abdeckung-urteil nochmal"
+                  data-bewerten-fuer={el.id}
+                  data-bewertung="nochmal"
+                  aria-pressed={bewertung === "nochmal"}
+                  aria-label={`${name} als Nochmal markieren`}
+                  title={`${name} als Nochmal markieren (Taste N)`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    bewerten(el.id, "nochmal");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      bewerten(el.id, "nochmal");
+                    }
+                  }}
+                >
+                  <span aria-hidden="true">↺</span> Nochmal
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className={`brett-abdeckung${istAuf ? " aufgedeckt" : ""}`}
+              data-abdeckung-fuer={el.id}
+              data-aufgedeckt={istAuf ? "true" : "false"}
+              aria-pressed={istAuf}
+              aria-label={istAuf ? `${name} wieder abdecken` : `${name} aufdecken`}
+              title={istAuf ? `${name} wieder abdecken (G: Gewusst, N: Nochmal)` : `${name} aufdecken (Klick, Enter oder Leertaste)`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onUmschalten(el.id);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onUmschalten(el.id);
+                }
+              }}
+            >
+              <span className="brett-abdeckung-hinweis">{istAuf ? "Abdecken" : `${name} aufdecken`}</span>
+            </button>
+          </div>
         );
       })}
     </>

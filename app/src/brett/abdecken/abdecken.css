@@ -24,7 +24,8 @@
   border-radius: var(--r-md);
 }
 
-.brett-abdeck-zaehler {
+.brett-abdeck-zaehler,
+.brett-abdeck-bewertung-zaehler {
   min-width: 0;
   padding: 0 var(--s1);
   font-size: var(--t-s);
@@ -41,8 +42,25 @@
   border-radius: var(--r-sm);
 }
 
-.brett-abdeckung {
+.brett-abdeckung-gruppe {
   position: absolute;
+  display: flex;
+  align-items: stretch;
+  pointer-events: none;
+}
+
+.brett-abdeckung-gruppe.aufgedeckt {
+  width: auto;
+  height: auto;
+  align-items: center;
+  gap: var(--s1);
+  transform: translateX(-100%);
+  pointer-events: auto;
+}
+
+.brett-abdeckung {
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -71,7 +89,8 @@
   color: var(--ink);
 }
 
-.brett-abdeckung:focus-visible {
+.brett-abdeckung:focus-visible,
+.brett-abdeckung-urteil:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -84,21 +103,51 @@
   white-space: nowrap;
 }
 
-.brett-abdeckung.aufgedeckt {
+.brett-abdeckung.aufgedeckt,
+.brett-abdeckung-urteil {
   width: auto;
   height: auto;
   min-width: 28px;
   min-height: var(--knopf-h-klein);
   padding: 0 var(--s2);
-  transform: translateX(-100%);
+  margin: 0;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
   flex-direction: row;
+  font-family: var(--sans);
   font-size: var(--t-xs);
-  border-color: var(--rule);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
   background: color-mix(in srgb, var(--sheet) 92%, transparent);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
-.brett-abdeckung.aufgedeckt:hover {
+.brett-abdeckung.aufgedeckt:hover,
+.brett-abdeckung-urteil:hover {
   background: var(--faint);
   border-color: var(--accent);
   color: var(--ink);
+}
+
+.brett-abdeckung-urteil.gewusst:hover,
+.brett-abdeckung-urteil.gewusst[aria-pressed="true"] {
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, var(--sheet));
+  color: var(--ok);
+}
+
+.brett-abdeckung-urteil.nochmal:hover,
+.brett-abdeckung-urteil.nochmal[aria-pressed="true"] {
+  border-color: var(--due);
+  background: color-mix(in srgb, var(--due) 14%, var(--sheet));
+  color: var(--due);
 }

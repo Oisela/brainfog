@@ -56,6 +56,44 @@ export function zaehleAufgedeckt(
   return { aufgedeckt: anzahl, gesamt: kacheln.length };
 }
 
+/** Self-assessment outcome for a revealed tile in cover mode (#2651). */
+export type SelbstBewertung = "gewusst" | "nochmal";
+
+/** Counts self-assessments among currently coverable elements. */
+export function zaehleBewertungen(
+  elemente: readonly BrettLiegend[],
+  bewertungen: ReadonlyMap<string, SelbstBewertung>,
+): { gewusst: number; nochmal: number } {
+  const kacheln = abdeckbareElemente(elemente);
+  let gewusst = 0;
+  let nochmal = 0;
+  for (const el of kacheln) {
+    const wert = bewertungen.get(el.id);
+    if (wert === "gewusst") gewusst++;
+    else if (wert === "nochmal") nochmal++;
+  }
+  return { gewusst, nochmal };
+}
+
+/**
+ * Re-covers only tiles marked "nochmal" and clears their ratings for the repeat round,
+ * while keeping "gewusst" (and unmarked) revealed tiles open.
+ */
+export function wiederholeNochmal(
+  aufgedeckt: ReadonlySet<string>,
+  bewertungen: ReadonlyMap<string, SelbstBewertung>,
+): { aufgedeckt: Set<string>; bewertungen: Map<string, SelbstBewertung> } {
+  const neuAufgedeckt = new Set(aufgedeckt);
+  const neuBewertungen = new Map(bewertungen);
+  for (const [id, wert] of bewertungen) {
+    if (wert === "nochmal") {
+      neuAufgedeckt.delete(id);
+      neuBewertungen.delete(id);
+    }
+  }
+  return { aufgedeckt: neuAufgedeckt, bewertungen: neuBewertungen };
+}
+
 /**
  * World-pixel box for a tile's cover: prefers the measured box when non-empty and falls back
  * to board coordinates before layout or in headless tests.
