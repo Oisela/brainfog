@@ -16,7 +16,7 @@
     {
       "id": "stift-feinschliff-0859",
       "titel": "Stift-Feinschliff: Radierer-Taste, Handballenschutz und Werkzeugleiste",
-      "satz": "Im Schreibblatt und Lösungsblatt schaltet die Radierer- oder Seitentaste des Stifts vorübergehend auf den Radierer, der Handballen wird nach dem Absetzen des Stifts kurz ignoriert, und die Werkzeugleiste bietet vier Stiftfarben, drei Strichstärken, einen Textmarker sowie Strich- und Punkt-Radierer, die sich deine Auswahl merken.",
+      "satz": "Im Schreibblatt (und auf dem Whiteboard) schaltet die Radierer- oder Seitentaste des Stifts vorübergehend auf den Radierer, der Handballen wird nach dem Absetzen des Stifts kurz ignoriert, und die Werkzeugleiste bietet vier Stiftfarben, drei Strichstärken, einen Textmarker sowie Strich- und Punkt-Radierer, die sich deine Auswahl merken.",
       "ziel": "tutor",
       "probier": "Öffne ein Lösungsblatt, klicke auf „Schreibblatt“, wähle eine andere Farbe oder den Textmarker und radiere mit der Stifttaste."
     },
@@ -51,7 +51,7 @@
     {
       "id": "tempo-stabilitaet-0859",
       "titel": "Schneller und stabiler: PDFs, Sprache und Suche",
-      "satz": "PDF-Seiten liegen in einem begrenzten Cache und unnötiges Rendern wird sauber abgebrochen, Audio- und Vorlese-Warteschlangen sind begrenzt und räumen beim Dazwischenreden zuverlässig auf, und Suche sowie Seitenleiste reagieren dank Entprellung und Memoisierung flüssiger.",
+      "satz": "PDF-Seiten liegen in einem begrenzten Cache und unnötiges Rendern wird sauber abgebrochen, Audio- und Vorlese-Warteschlangen sind begrenzt und räumen beim Dazwischenreden zuverlässig auf, Suche sowie Seitenleiste reagieren dank Entprellung und Memoisierung flüssiger, und die Vault-Suche überspringt sehr große Dateien und Binärdateien.",
       "ziel": "dateien",
       "probier": "Blättere schnell durch ein großes PDF oder tippe zügig in die Dateisuche."
     }

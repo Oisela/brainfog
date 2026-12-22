@@ -25,7 +25,7 @@ Nur der Besitzer des Repos, in den Einstellungen von `Oisela/brainfog`:
 
 ## v0.8.59 (22. Dezember 2026)
 
-Absturz-Erkennung beim nächsten Start mit 1-Klick-Diagnose-Feedback, Schreibblatt & Stift mit umschaltbaren Rastern, Mehrseiten, HiDPI-Export, 1-Klick-Live-Blick und Windows-Pen-Feinschliff, ein Decision-Model-Router vor dem Live-Assembler, Whiteboard-Abdeck-Modus, wechselbarer Abfragemodus im Wiederholen, gruppierte Cortex-Übersicht mit Schnellfilter sowie Tempo- und Stabilitäts-Fixes für PDFs, Sprache, Suche und Seitenleiste (Linux und Windows).
+Absturz-Erkennung beim nächsten Start mit 1-Klick-Diagnose-Feedback, Schreibblatt & Stift mit umschaltbaren Rastern, Mehrseiten, HiDPI-Export, 1-Klick-Live-Blick und Windows-Pen-Feinschliff, ein Decision-Model-Router vor dem Live-Assembler, Whiteboard-Abdeck-Modus, wechselbarer Abfragemodus im Wiederholen, gruppierte Cortex-Übersicht mit Schnellfilter sowie Tempo- und Stabilitäts-Fixes für PDFs, Sprache, Suche, Datei-Index und Seitenleiste (Linux und Windows).
 
 ### Neu
 - **Absturz-Erkennung & 1-Klick-Feedback (`#748`):** Erkennt unerwartete Abstürze beim nächsten Start (lokaler Lauf-Marker `.lern/lauf-marker.json` mit Breadcrumbs, neue `panics.log`-Einträge, unter Windows best effort Event ID 1000) und zeigt oben ein wegklickbares Band „Absturz als Feedback melden“ / „Ignorieren“. Diagnose-Daten werden strikt bereinigt (Benutzer- und Vault-Pfade, E-Mails, API-Schlüssel und Tokens); der Feedback-Dialog bekommt ein Opt-in-Häkchen für bereinigte Log-Zeilen (Standard aus, beim Absturz-Feedback an, bei öffentlichem GitHub-Feedback gesperrt).
@@ -38,6 +38,8 @@ Absturz-Erkennung beim nächsten Start mit 1-Klick-Diagnose-Feedback, Schreibbla
 ### Behoben
 - **Tempo & Stabilität (`#751`, `#756`, `#758`, `#761`):** PDF-LRU-Seiten-Cache (höchstens 14 Canvas-Seiten) und sauberes Render-Cancel (`#756`); begrenzte Audio- und TTS-Warteschlangen, atomares Abbrechen und gehärtetes Aufräumen beim Barge-In bzw. Stopp (`#758`); entprellte Suche in Vorlesungen und Explorer sowie memoisierte Seitenleisten-Bäume und -Listen (`#761`); im Hintergrund vereinfachte Brett- und Agent-Helfer (`#751`).
 - **KaTeX-Cache (`#763`):** Gehärteter LRU-Cache für Formeln mit Makro-Hash im Schlüssel und eigenem Cache für `formelFehler`.
+- **Vault-Suche & Datei-Index (`#765`):** Gehärtete Suche und Indexierung in `lern-core::index` mit Grenzen (höchstens 32 Ordnerebenen und 50 000 Dateien), übersprungenen Symlinks, Dateien über 4 MiB und Binärdateien (8-KiB-NUL-Probe), Ausschnitten erst nach Ranking und Kürzung sowie Zeichen-Faltung nur bei Bedarf.
+- **Fächer als eigener Lazy-Chunk (`#768`):** `fachFarbe` liegt jetzt in `app/src/ansichten/faecherHelfer.ts` (Re-Export aus `Faecher.tsx`), damit die Fächer-Ansicht ohne Vite-Warnung getrennt nachgeladen wird.
 
 ## v0.8.58 (21. Dezember 2026)
 
