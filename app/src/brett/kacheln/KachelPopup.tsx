@@ -57,8 +57,7 @@ export const kachelPopup = {
 
 export function KachelPopup() {
   const art = useSyncExternalStore(kachelPopup.abonniere, kachelPopup.zustand, kachelPopup.zustand);
-  const [phase, setPhase] = useState<"wahl" | "update">("wahl");
-  const [fertigBis, setFertigBis] = useState(0);
+  const [phase, setPhase] = useState<"wahl" | "zusammenfassung">("wahl");
   const [wahl, setWahl] = useState<Record<string, MerkWahl>>({});
 
   useEffect(() => {
@@ -77,13 +76,6 @@ export function KachelPopup() {
     window.addEventListener("brainfog:kurzcheck-fertig", fertig);
     return () => window.removeEventListener("brainfog:kurzcheck-fertig", fertig);
   }, [art]);
-
-  useEffect(() => {
-    if (art !== "abschluss" || phase !== "update") return;
-    setFertigBis(0);
-    const timers = [1, 2, 3, 4].map((i) => window.setTimeout(() => setFertigBis(i), i * 320));
-    return () => timers.forEach((t) => window.clearTimeout(t));
-  }, [art, phase]);
 
   if (!art) return null;
 
@@ -128,20 +120,17 @@ export function KachelPopup() {
   const updates = [
     { id: "merkblatt", titel: "Auswendig (Merkblatt + Karten)", detail: auswendig.length ? auswendig.join(" · ") : "Nichts markiert." },
     { id: "verstehen", titel: "Verstanden (nicht auswendig)", detail: verstehen.length ? verstehen.join(" · ") : "Keine gewählt." },
-    { id: "verknuepft", titel: "Im Gehirn verknüpft", detail: "Thema mit Quellen & Nachbarknoten verbunden." },
-    { id: "wiederholen", titel: "Wiederholung geplant", detail: "Fällige Punkte werden auf Wiederholen eingereiht." },
   ];
-  const alleFertig = fertigBis >= updates.length;
 
   return (
     <Dialog className="kachel-popup" label="Abschluss · Was willst du lernen?" onSchliessen={kachelPopup.schliesse}>
       <div className="kachel-popup-kopf">
         <div>
-          <h2>{phase === "wahl" ? "Abschluss · Was willst du lernen?" : "Abschluss · Gehirn wird aktualisiert"}</h2>
+          <h2>{phase === "wahl" ? "Abschluss · Was willst du lernen?" : "Abschluss · Auswahl (noch lokal)"}</h2>
           <p className="gedaempft klein">
             {phase === "wahl"
               ? "Entscheide pro Lernpunkt: auswendig (Merkblatt + Karten), nur verstehen oder weglassen."
-              : "Wird genau nach deiner Auswahl übernommen und bleibt als Kopie-Kachel liegen."}
+              : "Zusammenfassung deiner Auswahl — die automatische Übernahme ins Gehirn ist aus diesem Dialog noch nicht angebunden."}
           </p>
         </div>
         <button type="button" aria-label="Schließen" onClick={kachelPopup.schliesse}>
@@ -185,29 +174,25 @@ export function KachelPopup() {
           )}
         </ul>
       ) : (
-        <ul className="kachel-popup-liste" data-testid="gehirn-update-liste" data-stand={alleFertig ? "fertig" : "laeuft"}>
-          {updates.map((u, idx) => {
-            const ok = idx < fertigBis;
-            const laeuft = idx === fertigBis;
-            return (
-              <li key={u.id} className={`kachel-popup-zeile${ok ? " ok" : laeuft ? " laeuft" : " offen"}`}>
-                <div>
-                  <strong>
-                    {ok && <Haken />} {u.titel}
-                  </strong>
-                  <div className="gedaempft klein">{ok || laeuft ? u.detail : "wartet …"}</div>
-                </div>
-              </li>
-            );
-          })}
+        <ul className="kachel-popup-liste" data-testid="gehirn-update-liste" data-stand="lokal">
+          {updates.map((u) => (
+            <li key={u.id} className="kachel-popup-zeile ok">
+              <div>
+                <strong>
+                  <Haken /> {u.titel}
+                </strong>
+                <div className="gedaempft klein">{u.detail}</div>
+              </div>
+            </li>
+          ))}
         </ul>
       )}
       <footer className="kachel-popup-fuss">
         {phase === "wahl" ? (
           <>
             <span className="gedaempft klein">Bleibt als Kopie-Kachel auf dem Whiteboard.</span>
-            <button type="button" className="primaer" onClick={() => setPhase("update")}>
-              Ins Gehirn übernehmen →
+            <button type="button" className="primaer" onClick={() => setPhase("zusammenfassung")}>
+              Auswahl prüfen →
             </button>
           </>
         ) : (
@@ -216,7 +201,7 @@ export function KachelPopup() {
               ← Auswahl ändern
             </button>
             <button type="button" className="primaer" onClick={kachelPopup.schliesse}>
-              {alleFertig ? "Fertig (bleibt als Kachel) ✓" : "Schließen"}
+              Schließen
             </button>
           </>
         )}

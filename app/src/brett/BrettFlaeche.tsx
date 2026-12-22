@@ -2397,13 +2397,17 @@ export function BrettFlaeche({
             return <div key={id} className="brett-skizze" data-titel="Skizze" aria-hidden="true" style={{ left: k.x, top: k.y, width: k.b, height: k.h }} />;
           })}
           {/* Matrix-Raster frames (title outside above) and unified calculation frames (0.9, WBB1). */}
-          {[...new Map(
-            elemente.flatMap((el) => {
+          {[
+            ...elemente.reduce((acc, el) => {
               const r = (el as { raster?: string }).raster;
               const k = kistenJetzt.get(el.id);
-              return r && k ? [[r, k] as const] : [];
-            }).reduce((acc, [r, k]) => acc.set(r, [...(acc.get(r) ?? []), k]), new Map<string, Kiste[]>()),
-          )].map(([rasterName, ks]) => {
+              if (!r || !k) return acc;
+              const liste = acc.get(r);
+              if (liste) liste.push(k);
+              else acc.set(r, [k]);
+              return acc;
+            }, new Map<string, Kiste[]>()),
+          ].map(([rasterName, ks]) => {
             const h = huelle(ks);
             if (!h) return null;
             const rand = 3 * EINHEIT;
@@ -2417,13 +2421,17 @@ export function BrettFlaeche({
               />
             );
           })}
-          {[...new Map(
-            elemente.flatMap((el) => {
+          {[
+            ...elemente.reduce((acc, el) => {
               const rr = (el as { rechenrahmen?: string }).rechenrahmen;
               const k = kistenJetzt.get(el.id);
-              return rr && k ? [[rr, k] as const] : [];
-            }).reduce((acc, [rr, k]) => acc.set(rr, [...(acc.get(rr) ?? []), k]), new Map<string, Kiste[]>()),
-          )].map(([rrName, ks]) => {
+              if (!rr || !k) return acc;
+              const liste = acc.get(rr);
+              if (liste) liste.push(k);
+              else acc.set(rr, [k]);
+              return acc;
+            }, new Map<string, Kiste[]>()),
+          ].map(([rrName, ks]) => {
             const h = huelle(ks);
             if (!h) return null;
             const pad = EINHEIT;
@@ -2570,6 +2578,8 @@ export function BrettFlaeche({
                     onClick={(e) => {
                       e.stopPropagation();
                       setAufgedecktZellen((alt) => new Set(alt).add(el.id));
+                      // Persist uncovering in the board log when editable so switching boards keeps it open.
+                      if (aendern) schreibe({ art: "brett_aendere", id: el.id, felder: { aufdecken: null } });
                     }}
                   >
                     Klick zum Aufdecken

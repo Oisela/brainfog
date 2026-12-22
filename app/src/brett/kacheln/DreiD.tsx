@@ -130,6 +130,13 @@ interface GlKontext {
   bereichKey: string;
 }
 
+function startKameraPosition(b: number, host: HTMLElement): THREE.Vector3 {
+  const richtung = new THREE.Vector3(1.8, 1.3, 1.1).normalize();
+  const aspekt = host.clientWidth > 0 && host.clientHeight > 0 ? host.clientWidth / host.clientHeight : 1;
+  const abstand = (4.5 * b) / Math.min(1, Math.max(0.4, aspekt));
+  return richtung.multiplyScalar(abstand);
+}
+
 /**
  * Interactive 3D tile (0.6, I2): draws bodies, vector arrows and vector fields with three.js,
  * z pointing up, orbit rotation without pan/zoom, and local slider state.
@@ -262,10 +269,7 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
     const schluessel = `${el.id}:${b}`;
     if (gl.bereichKey !== schluessel) {
       gl.bereichKey = schluessel;
-      const richtung = new THREE.Vector3(1.8, 1.3, 1.1).normalize();
-      const aspekt = host.clientWidth > 0 && host.clientHeight > 0 ? host.clientWidth / host.clientHeight : 1;
-      const abstand = (4.5 * b) / Math.min(1, Math.max(0.4, aspekt));
-      const position = lastView.current?.key === schluessel ? lastView.current.position : richtung.multiplyScalar(abstand);
+      const position = lastView.current?.key === schluessel ? lastView.current.position : startKameraPosition(b, host);
       gl.camera.position.copy(position);
       gl.camera.near = b * 0.02;
       gl.camera.far = b * 40;
@@ -363,10 +367,11 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => {
             setWerte(initWerte(el.regler));
+            lastView.current = null;
             const gl = glRef.current;
-            if (gl) {
-              const b = el.bereich && Number.isFinite(el.bereich) && el.bereich > 0 ? el.bereich : 5;
-              gl.camera.position.set(b * 2.1, b * 1.9, b * 1.6);
+            const host = szeneHost.current;
+            if (gl && host) {
+              gl.camera.position.copy(startKameraPosition(szene.bereich, host));
               gl.controls.target.set(0, 0, 0);
               gl.controls.update();
               gl.renderNow();

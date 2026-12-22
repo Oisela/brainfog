@@ -157,10 +157,10 @@ test("FENSTER_ZIEH_PRUEF_SCRIPT & pruefeZiehbaresFenster: prüft gezielt Messen-
   );
 });
 
-test("B2: wechsleAufLoesungsblattSpalte schaltet auf Tab 2 · Lösungsblatt um und wartet auf Lösungsblatt", async () => {
+test("B2: wechsleAufLoesungsblattSpalte scrollt .brett-loesungsblatt auf dem Whiteboard in den Blick", async () => {
   assert.doesNotThrow(() => new Function(WECHSLE_LOESUNGSBLATT_SCRIPT));
-  assert.match(WECHSLE_LOESUNGSBLATT_SCRIPT, /2 · Lösungsblatt/);
-  assert.match(WECHSLE_LOESUNGSBLATT_SCRIPT, /\.sf-spalten-leiste/);
+  assert.match(WECHSLE_LOESUNGSBLATT_SCRIPT, /\.brett-loesungsblatt/);
+  assert.doesNotMatch(WECHSLE_LOESUNGSBLATT_SCRIPT, /\.sf-spalten-leiste/);
 
   const aufrufe = [];
   await wechsleAufLoesungsblattSpalte(
@@ -174,7 +174,7 @@ test("B2: wechsleAufLoesungsblattSpalte schaltet auf Tab 2 · Lösungsblatt um u
   );
   assert.equal(aufrufe.length, 2);
   assert.equal(aufrufe[0].script, WECHSLE_LOESUNGSBLATT_SCRIPT);
-  assert.match(aufrufe[1].ausdruck, /uebung-loesungsblatt-/);
+  assert.match(aufrufe[1].ausdruck, /\.brett-loesungsblatt/);
 
   await assert.rejects(
     () =>
@@ -182,7 +182,7 @@ test("B2: wechsleAufLoesungsblattSpalte schaltet auf Tab 2 · Lösungsblatt um u
         async () => false,
         async () => {},
       ),
-    /2 · Lösungsblatt/,
+    /Lösungsblatt-Kachel/,
   );
 });
 

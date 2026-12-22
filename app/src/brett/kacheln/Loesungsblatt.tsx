@@ -7,7 +7,9 @@ import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNaechsteStufe,
 import { gesetzt, innen } from "../formel/umformung";
 import { BLATT_ZEIGEN, EINHEIT } from "../geometrie";
 import { aktuelleAufgabeNr, plan } from "../lektion";
-import { uebungFrage, uebungLaeuft } from "../uebung";
+import { RECHENWEG_VERGLEICHEN, uebungLaeuft } from "../uebung";
+import { uebungLiveBlick } from "../../liveblick/uebungBruecke";
+import { sendeAnTutor } from "../../tutor/anfrage";
 import { OrtMarke } from "../loesungsort";
 import { BrettKontext, Text } from "../karten";
 import { KamSkalaKontext } from "../stand";
@@ -212,13 +214,18 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   const [deckt, setDeckt] = useState(false);
   const [stufe, setStufe] = useState<string[] | null>(null);
   const [schreibOffen, setSchreibOffen] = useState(false);
+  const [korrekturHinweis, setKorrekturHinweis] = useState<string | null>(null);
   const schreibAutoGeprueft = useRef<string | null>(null);
+  const schreibManuell = useRef(false);
   const schreibFlushRef = useRef<(() => void) | null>(null);
   const blattStiftKontaktRef = useRef(false);
   const stil = useLoesungStil();
   const handballen = useHandballen();
   const brett = useContext(BrettKontext)?.id ?? null;
   const kamZoom = useContext(KamSkalaKontext);
+  const planStand = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
+  const aktuellNr = aktuelleAufgabeNr(planStand);
+  const istAktuell = !el.aufgabe || !aktuellNr || el.aufgabe === aktuellNr;
 
   const uebernehme = (blatt: Loesungsblatt, erzwingen = false) =>
     setLage((alt) =>
@@ -253,10 +260,16 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
 
   const blatt = lage.art === "da" ? lage.blatt : null;
   const schreibBlattId = blatt ? (el.aufgabe ? `${blatt.id}::${el.aufgabe}` : blatt.id) : null;
+  const planSchreibort = planStand?.schreibort;
+  const schreibAutoKey = schreibBlattId ? `${schreibBlattId}:${planSchreibort ?? ""}` : null;
   useEffect(() => {
-    if (!schreibBlattId || schreibAutoGeprueft.current === schreibBlattId) return;
-    schreibAutoGeprueft.current = schreibBlattId;
-    setSchreibOffen(hatSchreibblattInhalt(ladeSchreibblatt(schreibBlattId)) || lies("uebung.schreibort") === "app");
+    if (!schreibBlattId || !schreibAutoKey || schreibManuell.current || schreibAutoGeprueft.current === schreibAutoKey) return;
+    schreibAutoGeprueft.current = schreibAutoKey;
+    const ort = planSchreibort ?? (lies("uebung.schreibort") === "papier" ? "papier" : "app");
+    setSchreibOffen(hatSchreibblattInhalt(ladeSchreibblatt(schreibBlattId)) || ort === "app");
+  }, [schreibBlattId, schreibAutoKey, planSchreibort]);
+  useEffect(() => {
+    schreibManuell.current = false;
   }, [schreibBlattId]);
   useEffect(() => {
     if (!schreibOffen) return;
@@ -284,9 +297,6 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
         ? { ...blatt, titel: el.titel }
         : blatt
     : null;
-  const planStand = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
-  const aktuellNr = aktuelleAufgabeNr(planStand);
-  const istAktuell = !el.aufgabe || !aktuellNr || el.aufgabe === aktuellNr;
 
   // LZ1/NO9c: which stage the next click opens for this task's tile, asked of the core whenever the sheet changes.
   const verdeckt = !!anzeige && naechsteVerdeckte(anzeige) !== null;
@@ -503,7 +513,10 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
           className="lb-schreibblatt-knopf"
           aria-pressed={schreibOffen}
           title="Mehrseitiges Schreibblatt mit Raster und HiDPI-Export ein- oder ausblenden"
-          onClick={() => setSchreibOffen((an) => !an)}
+          onClick={() => {
+            schreibManuell.current = true;
+            setSchreibOffen((an) => !an);
+          }}
         >
           Schreibblatt
         </button>
@@ -568,9 +581,34 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
             type="button"
             className="lb-korrigieren"
             data-testid="lb-korrigieren"
-            title="Schreibblatt-Ansatz direkt auf dem Blatt prüfen lassen"
+            title="Speichert das Schreibblatt, schickt den Snapshot in den Live-Blick und bittet den Tutor um einen Rechenweg-Vergleich"
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => void uebungFrage(brett, "hilfe", "Korrigiere bitte meinen Ansatz direkt auf dem Blatt.")}
+            onClick={() => {
+              setKorrekturHinweis(null);
+              // Flush pending strokes before reading the sheet snapshot for Live-Blick / tutor check.
+              schreibFlushRef.current?.();
+              flusheSchreibblaetterFuerBlatt(blatt.id);
+              const startePruefung = async () => {
+                if (schreibBlattId && uebungLiveBlick.aktivesBlatt() !== schreibBlattId) {
+                  const daten = ladeSchreibblatt(schreibBlattId);
+                  if (hatSchreibblattInhalt(daten)) {
+                    const [bild] = exportiereSeitenAlsBilder(daten, { format: "png", nurMitStrichen: true });
+                    if (bild) {
+                      await uebungLiveBlick
+                        .starteBlatt(
+                          schreibBlattId,
+                          { brett, aufgabe: el.aufgabe ?? aktuellNr ?? null, titel: anzeige.titel, seite: daten.aktiveSeite + 1 },
+                          bild,
+                        )
+                        .catch(() => false);
+                    }
+                  }
+                }
+                const gesendet = sendeAnTutor({ aktion: "weiter", text: RECHENWEG_VERGLEICHEN });
+                if (!gesendet) setKorrekturHinweis("Der Tutor ist hier gerade nicht da.");
+              };
+              void startePruefung();
+            }}
           >
             Korrigieren
           </button>
@@ -590,6 +628,11 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
         )}
       </div>
       {gespeichert?.art === "da" && <p className="lb-gespeichert">Gespeichert: {gespeichert.pfad}</p>}
+      {korrekturHinweis && (
+        <p className="gedaempft" role="status">
+          {korrekturHinweis}
+        </p>
+      )}
       {pdfFehler && <p className="fehler">{pdfFehler}</p>}
       {pdf && (
         <Dialog className="dialog brett-ausschnitt-pdf" label={`PDF ${pdf.datei}`} onSchliessen={() => setPdf(null)} portal>

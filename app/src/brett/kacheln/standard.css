@@ -19,10 +19,16 @@
   overflow: hidden;
 }
 
-/* Cap loose framed/text/calculation tiles so widescreen viewports (1920/2560) never stretch them past 2 matrix cells. */
+/* Cap loose framed/text/calculation and media tiles so widescreen viewports (1920/2560) never stretch them past 2 matrix cells. */
 .brett-el.brett-gerahmt,
 .brett-el.brett-text,
-.brett-el.brett-rechnung {
+.brett-el.brett-rechnung,
+.brett-el.brett-erklaer,
+.brett-el.brett-dreid,
+.brett-el.brett-graph,
+.brett-el.brett-tabelle,
+.brett-el.brett-pdf,
+.brett-el.brett-loesungsblatt {
   max-width: 1160px;
 }
 
@@ -277,8 +283,7 @@
   gap: var(--s1);
 }
 
-.kachel-feynman-frage,
-.kachel-feynman-sub {
+.kachel-feynman-frage {
   width: 100%;
   display: flex;
   align-items: flex-start;
@@ -289,13 +294,6 @@
   background: var(--paper);
   color: inherit;
   text-align: left;
-}
-
-.kachel-feynman-sub {
-  margin-top: var(--s1);
-  margin-left: var(--s4);
-  width: calc(100% - var(--s4));
-  border-style: dashed;
 }
 
 .kachel-feynman-nr {
@@ -348,13 +346,14 @@
   gap: var(--s1);
 }
 
-.kachel-abf-kurz > .brett-el.kachel-std {
+.kachel-abf-kurz > .kachel-std {
   position: relative;
   inset: auto;
   flex: 1;
   min-height: 0;
   border: 0;
   padding: 0;
+  background: transparent;
 }
 
 .kachel-abf-status {
@@ -533,33 +532,4 @@
   color: var(--muted);
   text-decoration: underline;
   cursor: pointer;
-}
-
-/* In-sheet correction notes directly on the A4 Lösungsblatt (0.9, WBB1). */
-.lb-korrektur-leiste {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--s1);
-  margin-top: var(--s2);
-}
-
-.lb-korrektur-notiz {
-  margin-top: var(--s2);
-  padding: var(--s2) var(--s3);
-  border-radius: var(--r-sm);
-  border: 1px solid var(--rule);
-  border-left: 3px solid var(--accent);
-  background: var(--paper);
-  font-family: var(--sans);
-  font-size: var(--t-s);
-}
-
-.lb-korrektur-notiz[data-art="fehler"] {
-  border-left-color: var(--bad);
-}
-
-.lb-korrektur-notiz[data-art="ok"] {
-  border-left-color: var(--ok);
 }

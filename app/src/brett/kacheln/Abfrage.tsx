@@ -31,7 +31,125 @@ const NAME: Record<AbfrageDaten["art"], string> = {
 };
 
 type Urteil = { stand: "richtig" | "teils" | "falsch" | "weiss-nicht"; text: string };
-const mische = <T,>(a: T[]): T[] => (a.length < 2 ? a : [...a.slice(1), a[0]]);
+
+const istObjekt = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const istText = (v: unknown): v is string => typeof v === "string";
+const istPaar = (v: unknown): v is [string, string] => Array.isArray(v) && v.length === 2 && istText(v[0]) && istText(v[1]);
+const istTextZahlPaar = (v: unknown): v is [string, number] =>
+  Array.isArray(v) && v.length === 2 && istText(v[0]) && typeof v[1] === "number" && Number.isInteger(v[1]);
+const istMcAntwort = (v: unknown): v is { text: string; warum: string } =>
+  istObjekt(v) && istText(v.text) && istText(v.warum);
+
+/** Runtime guard validating every `abfrage` payload before passing it to tile renderers. */
+export function istAbfrageDaten(art: AbfrageDaten["art"], d: unknown): d is Record<string, unknown> {
+  if (!istObjekt(d)) return false;
+  switch (art) {
+    case "luecke":
+    case "erinnern":
+      return (
+        istText(d.vor) &&
+        (d.nach === undefined || istText(d.nach)) &&
+        Array.isArray(d.loesungen) &&
+        d.loesungen.length > 0 &&
+        d.loesungen.every(istText) &&
+        istText(d.warum)
+      );
+    case "zuordnen":
+      return Array.isArray(d.paare) && d.paare.length > 0 && d.paare.every(istPaar) && istText(d.warum);
+    case "beschriften":
+      return Array.isArray(d.marken) && d.marken.length > 0 && d.marken.every(istPaar) && istText(d.warum);
+    case "reihenfolge":
+      return Array.isArray(d.schritte) && d.schritte.length > 0 && d.schritte.every(istText) && istText(d.warum);
+    case "einsortieren":
+      return (
+        Array.isArray(d.gruppen) &&
+        d.gruppen.length > 0 &&
+        d.gruppen.every(istText) &&
+        Array.isArray(d.dinge) &&
+        d.dinge.length > 0 &&
+        d.dinge.every(istTextZahlPaar) &&
+        istText(d.warum)
+      );
+    case "fehler":
+      return (
+        Array.isArray(d.zeilen) &&
+        d.zeilen.length > 0 &&
+        d.zeilen.every(istText) &&
+        typeof d.falsch === "number" &&
+        Number.isInteger(d.falsch) &&
+        d.falsch >= 0 &&
+        d.falsch < d.zeilen.length &&
+        istText(d.richtig) &&
+        istText(d.warum)
+      );
+    case "vorhersage":
+      return (
+        istText(d.frage) &&
+        Array.isArray(d.optionen) &&
+        d.optionen.length > 0 &&
+        d.optionen.every(istText) &&
+        typeof d.richtig === "number" &&
+        Number.isInteger(d.richtig) &&
+        d.richtig >= 0 &&
+        d.richtig < d.optionen.length &&
+        istText(d.ergebnis) &&
+        istText(d.warum)
+      );
+    case "mc":
+      return (
+        istText(d.frage) &&
+        Array.isArray(d.antworten) &&
+        d.antworten.length > 0 &&
+        d.antworten.every(istMcAntwort) &&
+        typeof d.richtig === "number" &&
+        Number.isInteger(d.richtig) &&
+        d.richtig >= 0 &&
+        d.richtig < d.antworten.length
+      );
+    case "feynman":
+      return (
+        istText(d.thema) &&
+        Array.isArray(d.kernpunkte) &&
+        d.kernpunkte.every(istText) &&
+        (d.fragen === undefined || (Array.isArray(d.fragen) && d.fragen.every(istText)))
+      );
+    case "kurzcheck":
+      return (
+        Array.isArray(d.fragen) &&
+        d.fragen.length > 0 &&
+        d.fragen.every(
+          (f) =>
+            istObjekt(f) &&
+            istText(f.art) &&
+            f.art !== "kurzcheck" &&
+            Object.hasOwn(NAME, f.art) &&
+            istAbfrageDaten(f.art as AbfrageDaten["art"], f),
+        )
+      );
+  }
+}
+
+function seedAusText(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/** Deterministic Fisher-Yates shuffle so options stay stable across re-renders without rotation bias. */
+export function mische<T>(a: readonly T[], seed = 1): T[] {
+  const out = [...a];
+  if (out.length < 2) return out;
+  let s = seed >>> 0 || 1;
+  for (let i = out.length - 1; i > 0; i--) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    const j = s % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 const zaehle = (ok: boolean[], warum: string): Urteil => {
   const n = ok.filter(Boolean).length;
@@ -55,7 +173,7 @@ function Schale({
   d: AbfrageDaten;
   style?: CSSProperties;
   bereit: boolean;
-  pruefe: () => Urteil;
+  pruefe: () => Urteil | null;
   children: (gezeigt: boolean) => ReactNode;
   knopf?: ReactNode;
   onFertig?: (u: Urteil) => void;
@@ -99,6 +217,7 @@ function Schale({
               disabled={!bereit}
               onClick={() => {
                 const u = pruefe();
+                if (!u) return;
                 setUrteil(u);
                 onFertig?.(u);
               }}
@@ -148,7 +267,7 @@ function Luecke({
       pruefe={() => {
         if (!aufgedeckt) {
           setAufgedeckt(true);
-          return { stand: "teils", text: `Aufgedeckt: $${l}$. ${d.warum}` };
+          return null;
         }
         return { stand: selbst === "wusste" ? "richtig" : "falsch", text: `Lösung: $${l}$. ${d.warum}` };
       }}
@@ -180,9 +299,6 @@ function Luecke({
             </div>
             {!offen ? (
               <span className="kachel-abf-wege">
-                <button type="button" className="primaer" onClick={() => setAufgedeckt(true)}>
-                  Aufdecken
-                </button>
                 <span className="gedaempft klein">Was gehört an die blauen Punkte?</span>
               </span>
             ) : !gezeigt ? (
@@ -212,7 +328,10 @@ function Zuordnen({
   style?: CSSProperties;
 }) {
   const paare = d.art === "zuordnen" ? d.paare : d.marken;
-  const rechts = useMemo(() => mische(paare.map((p) => p[1])), [paare]);
+  const rechts = useMemo(
+    () => mische(paare.map((p) => p[1]), seedAusText(`${id ?? ""}:${d.titel}:${paare.map((p) => p[1]).join("\0")}`)),
+    [id, d.titel, paare],
+  );
   const [wahl, setWahl] = useState<Record<number, string>>({});
   const ok = paare.map(([, r], i) => wahl[i] === r);
   return (
@@ -230,14 +349,16 @@ function Zuordnen({
           )}
           <div className="kachel-abf-paare">
             {paare.map(([l, r], i) => (
-              <label key={l} data-ok={gezeigt ? ok[i] : undefined}>
+              <label key={`${i}-${l}`} data-ok={gezeigt ? ok[i] : undefined}>
                 <Markdown text={l} />
                 <select value={wahl[i] ?? ""} disabled={gezeigt} onChange={(e) => setWahl({ ...wahl, [i]: e.target.value })}>
                   <option value="" disabled>
                     wählen …
                   </option>
-                  {rechts.map((x) => (
-                    <option key={x}>{x}</option>
+                  {rechts.map((x, j) => (
+                    <option key={`${j}-${x}`} value={x}>
+                      {x}
+                    </option>
                   ))}
                 </select>
                 {gezeigt && !ok[i] && <span className="kachel-abf-loesung">→ {r}</span>}
@@ -259,19 +380,24 @@ function Reihenfolge({
   d: Extract<AbfrageDaten, { art: "reihenfolge" }>;
   style?: CSSProperties;
 }) {
-  const [liste, setListe] = useState(() => mische(d.schritte));
+  const [liste, setListe] = useState(() =>
+    mische(
+      d.schritte.map((text, orig) => ({ orig, text })),
+      seedAusText(`${id ?? ""}:${d.titel}:${d.schritte.join("\0")}`),
+    ),
+  );
   const tausche = (i: number, j: number) =>
     setListe((l) => (j < 0 || j >= l.length ? l : l.map((x, k) => (k === i ? l[j] : k === j ? l[i] : x))));
-  const ok = liste.map((s, i) => s === d.schritte[i]);
+  const ok = liste.map((s, i) => s.text === d.schritte[i]);
   return (
     <Schale id={id} d={d} style={style} bereit pruefe={() => zaehle(ok, d.warum)}>
       {(gezeigt) => (
         <ol className="kachel-abf-reihe">
           {liste.map((s, i) => (
-            <li key={s} data-ok={gezeigt ? ok[i] : undefined}>
-              <Markdown text={s} />
+            <li key={s.orig} data-ok={gezeigt ? ok[i] : undefined}>
+              <Markdown text={s.text} />
               {gezeigt ? (
-                !ok[i] && <span className="kachel-abf-loesung">war {d.schritte.indexOf(s) + 1}.</span>
+                !ok[i] && <span className="kachel-abf-loesung">war {s.orig + 1}.</span>
               ) : (
                 <span className="kachel-abf-pfeile">
                   <button type="button" aria-label="nach oben" disabled={i === 0} onClick={() => tausche(i, i - 1)}>
@@ -306,11 +432,11 @@ function Einsortieren({
       {(gezeigt) => (
         <div className="kachel-abf-paare">
           {d.dinge.map(([t, g], i) => (
-            <div key={t} className="kachel-abf-sortier" data-ok={gezeigt ? ok[i] : undefined}>
+            <div key={`${i}-${t}`} className="kachel-abf-sortier" data-ok={gezeigt ? ok[i] : undefined}>
               <Markdown text={t} />
               <span className="auswahl" role="group" aria-label={`Gruppe für ${t}`}>
                 {d.gruppen.map((name, k) => (
-                  <button key={name} type="button" disabled={gezeigt} aria-pressed={wahl[i] === k} onClick={() => setWahl({ ...wahl, [i]: k })}>
+                  <button key={`${k}-${name}`} type="button" disabled={gezeigt} aria-pressed={wahl[i] === k} onClick={() => setWahl({ ...wahl, [i]: k })}>
                     {name}
                   </button>
                 ))}
@@ -389,6 +515,15 @@ function SofortMc({
   const [wahl, setWahl] = useState<number | null>(null);
   const [sicher, setSicher] = useState<"sicher" | "unsicher" | "geraten">("sicher");
   const [weissNicht, setWeissNicht] = useState(false);
+  const optionenSchluessel = optionen.join("\0");
+  const ordnung = useMemo(
+    () =>
+      mische(
+        optionen.map((_, i) => i),
+        seedAusText(`${id ?? ""}:${titel}:${frage}:${optionenSchluessel}`),
+      ),
+    [id, titel, frage, optionenSchluessel],
+  );
   const geprueft = wahl !== null || weissNicht;
   const stimmt = wahl === richtig;
   return (
@@ -435,16 +570,16 @@ function SofortMc({
           </span>
         </div>
         <div className="kachel-std-optionen">
-          {optionen.map((o, i) => (
+          {ordnung.map((orig) => (
             <button
-              key={o}
+              key={orig}
               type="button"
               disabled={geprueft}
-              aria-pressed={wahl === i}
-              data-urteil={geprueft ? (i === richtig ? "richtig" : i === wahl ? "falsch" : undefined) : undefined}
-              onClick={() => setWahl(i)}
+              aria-pressed={wahl === orig}
+              data-urteil={geprueft ? (orig === richtig ? "richtig" : orig === wahl ? "falsch" : undefined) : undefined}
+              onClick={() => setWahl(orig)}
             >
-              <Markdown text={o} />
+              <Markdown text={optionen[orig]} />
             </button>
           ))}
         </div>
@@ -485,7 +620,7 @@ function Feynman({
       id={id}
       d={d}
       style={style}
-      bereit={text.trim().length > 10}
+      bereit
       knopf="Fertig"
       pruefe={() => zaehle(drin, "Kernpunkte abgedeckt — der Rest kommt beim nächsten Mal zuerst.")}
     >
@@ -493,23 +628,34 @@ function Feynman({
         <div className="kachel-feynman-spalten">
           <div className="kachel-feynman-links">
             <ol className="kachel-feynman-fragen">
-              {fragen.map((f, i) => {
-                const ok = Boolean(drin[i]);
-                return (
-                  <li key={f}>
-                    <button type="button" className="kachel-feynman-frage" aria-pressed={i === aktFrage} onClick={() => setAktFrage(i)}>
-                      <span className="kachel-feynman-nr">{i + 1}.</span>
+              {fragen.map((f, i) => (
+                <li key={`${i}-${f}`}>
+                  <button type="button" className="kachel-feynman-frage" aria-pressed={i === aktFrage} onClick={() => setAktFrage(i)}>
+                    <span className="kachel-feynman-nr">{i + 1}.</span>
+                    <span className="kachel-feynman-ftext">
+                      <Markdown text={f} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+            {d.kernpunkte.length > 0 && (
+              <ul className="kachel-feynman-fragen" aria-label="Kernpunkte">
+                {d.kernpunkte.map((k, i) => {
+                  const ok = Boolean(drin[i]);
+                  return (
+                    <li key={`${i}-${k}`} className="kachel-feynman-frage">
                       <span className="kachel-feynman-ftext">
-                        <Markdown text={f} />
+                        <Markdown text={k} />
                       </span>
                       <span className={`kachel-feynman-haken${ok ? " ok" : ""}`} aria-label={ok ? "erklärt" : "offen"}>
                         {ok ? "✓" : ""}
                       </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
           <div className="kachel-feynman-transkript">
             <div className="kachel-feynman-transkript-kopf">
@@ -549,27 +695,30 @@ function KurzCheck({ id, d, style }: { id?: string; d: Extract<AbfrageDaten, { a
     }
   };
   return (
-    <div className={id ? "brett-el kachel-std" : "kachel-abf-kurz"} data-id={id} style={style} data-testid="kachel-abfrage-kurzcheck">
-      <div className="kachel-abf-kurz">
-        <div className="kachel-abf-status" role="group" aria-label="Kurz-Check">
-          {d.fragen.map((_, i) => (
-            <button key={i} type="button" aria-current={i === n || undefined} data-fertig={i < n || undefined} onClick={() => setN(i)}>
-              {i + 1}
-            </button>
-          ))}
-          <span className="kachel-abf-status-luft" />
-          <button type="button" className="primaer" onClick={weiter}>
-            {fertig ? "Nochmal" : n + 1 < d.fragen.length ? "Weiter →" : "Fertig"}
+    <div
+      className={id ? "brett-el kachel-std kachel-abf-kurz" : "kachel-abf-kurz"}
+      data-id={id}
+      style={style}
+      data-testid="kachel-abfrage-kurzcheck"
+    >
+      <div className="kachel-abf-status" role="group" aria-label="Kurz-Check">
+        {d.fragen.map((_, i) => (
+          <button key={i} type="button" aria-current={i === n || undefined} data-fertig={i < n || undefined} onClick={() => setN(i)}>
+            {i + 1}
           </button>
-        </div>
-        {fertig ? (
-          <KachelRahmen art="Kurz-Check" titel={d.titel}>
-            <Markdown text="**Fertig — weiter zur nächsten Kachel.** Was noch nicht sitzt, kommt morgen zuerst wieder." />
-          </KachelRahmen>
-        ) : (
-          <AbfrageInhalt key={n} d={{ ...d.fragen[n], titel: `${d.titel} · ${n + 1} von ${d.fragen.length}` }} />
-        )}
+        ))}
+        <span className="kachel-abf-status-luft" />
+        <button type="button" className="primaer" onClick={weiter}>
+          {fertig ? "Nochmal" : n + 1 < d.fragen.length ? "Weiter →" : "Fertig"}
+        </button>
       </div>
+      {fertig ? (
+        <KachelRahmen art="Kurz-Check" titel={d.titel}>
+          <Markdown text="**Fertig — weiter zur nächsten Kachel.** Was noch nicht sitzt, kommt morgen zuerst wieder." />
+        </KachelRahmen>
+      ) : (
+        <AbfrageInhalt key={n} d={{ ...d.fragen[n], titel: `${d.titel} · ${n + 1} von ${d.fragen.length}` }} />
+      )}
     </div>
   );
 }
@@ -633,7 +782,7 @@ export function AbfrageKachel({
   style: CSSProperties;
 }) {
   const art = el.abfrage as AbfrageDaten["art"];
-  if (!el.daten || !Object.hasOwn(NAME, art)) {
+  if (!el.daten || !Object.hasOwn(NAME, art) || !istAbfrageDaten(art, el.daten)) {
     return (
       <KachelRahmen id={el.id} art="Abfrage" titel={el.titel ?? el.abfrage} style={style}>
         <p className="gedaempft klein">Abfrage-Daten fehlen oder sind unvollständig.</p>

@@ -411,8 +411,9 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       schreib(zuKey, "0");
       geaendert = true;
     }
-    // The Tafel has its place only in the side column.
-    if (!amRand) {
+    // The Tafel lives only in the side column now (inline StrukturArbeitsflaeche was removed in WBB1),
+    // so opening it docks the bar even when Lektion + Vorlesen AN defaults to the bottom bar.
+    if (!amRand && lies(platzKey) !== "seite") {
       schreib(platzKey, "seite");
       geaendert = true;
     }

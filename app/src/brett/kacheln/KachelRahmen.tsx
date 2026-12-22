@@ -20,6 +20,7 @@ export function KachelRahmen({
   laedt,
   zurueck,
   onNeu,
+  onGross,
   onFrag,
   onLoeschen,
   testId,
@@ -33,11 +34,13 @@ export function KachelRahmen({
   laedt?: boolean;
   zurueck?: () => void;
   onNeu?: () => void;
+  onGross?: () => void;
   onFrag?: () => void;
   onLoeschen?: () => void;
   testId?: string;
 }) {
   const [menue, setMenue] = useState<{ x: number; y: number } | null>(null);
+  const hatMenue = Boolean(onFrag || onLoeschen);
   useEffect(() => {
     if (!menue) return;
     const zu = () => setMenue(null);
@@ -63,56 +66,62 @@ export function KachelRahmen({
             Zurück auf Anfang
           </button>
         )}
-        <button type="button" title="Neu laden" aria-label="Neu laden" onClick={onNeu}>
-          <SymbolBild name="wiederholen" />
-        </button>
-        <button type="button" title="Groß" aria-label="Groß">
-          <SymbolBild name="vergroessern" />
-        </button>
-        <button
-          type="button"
-          title="Mehr"
-          aria-label="Mehr"
-          aria-haspopup="menu"
-          onClick={(e) => setMenue({ x: e.clientX, y: e.clientY })}
-        >
-          ⋯
-        </button>
+        {onNeu && (
+          <button type="button" title="Neu laden" aria-label="Neu laden" onClick={onNeu}>
+            <SymbolBild name="wiederholen" />
+          </button>
+        )}
+        {onGross && (
+          <button type="button" title="Groß" aria-label="Groß" onClick={onGross}>
+            <SymbolBild name="vergroessern" />
+          </button>
+        )}
+        {hatMenue && (
+          <button
+            type="button"
+            title="Mehr"
+            aria-label="Mehr"
+            aria-haspopup="menu"
+            onClick={(e) => setMenue({ x: e.clientX, y: e.clientY })}
+          >
+            ⋯
+          </button>
+        )}
       </div>
       <div className="kachel-std-inhalt">{children}</div>
       {fuss && <div className="kachel-std-fuss">{fuss}</div>}
       {laedt && <div className="kachel-std-schleier">Wird geladen …</div>}
-      {menue && (
+      {menue && hatMenue && (
         <KontextMenue
           x={menue.x}
           y={menue.y}
           ariaLabel={`Menü für ${titel}`}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenue(null);
-              onFrag?.();
-            }}
-          >
-            <SymbolBild name="tutor" /> Frag den Tutor hierzu
-          </button>
+          {onFrag && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenue(null);
+                onFrag();
+              }}
+            >
+              <SymbolBild name="tutor" /> Frag den Tutor hierzu
+            </button>
+          )}
+          {onFrag && onLoeschen && <hr />}
           {onLoeschen && (
-            <>
-              <hr />
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenue(null);
-                  onLoeschen();
-                }}
-              >
-                <SymbolBild name="papierkorb" /> Löschen
-              </button>
-            </>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenue(null);
+                onLoeschen();
+              }}
+            >
+              <SymbolBild name="papierkorb" /> Löschen
+            </button>
           )}
         </KontextMenue>
       )}

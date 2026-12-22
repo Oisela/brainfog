@@ -625,7 +625,7 @@ describe("Kachel loesungsblatt", () => {
 
   it("explains a symbol on hover with its meaning and unit", async () => {
     await zeige();
-    const sym = alle("[data-symbol]");
+    const sym = alle(".katex-html [data-symbol]");
     expect(sym.length).toBeGreaterThan(0);
     expect(sym.every((s) => s.textContent === "v")).toBe(true);
     expect(sym[0].title).toBe("speed of the atom [m/s]");
@@ -840,5 +840,131 @@ describe("Backward Fading im Lösungsblatt (#2123)", () => {
       root.render(<BlattInhalt blatt={blatt} oeffne={() => {}} ausblendStufe="letzte_zwei_fehlen" druck />);
     });
     expect(box.querySelector(".lb-ausblend-stufe")).toBeNull();
+  });
+});
+
+describe("Schreibort & Korrigieren im Lösungsblatt (WBB1)", () => {
+  let box: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    localStorage.clear();
+    box = document.createElement("div");
+    document.body.appendChild(box);
+    root = createRoot(box);
+    aufrufe.length = 0;
+    blatt = beispiel();
+  });
+
+  afterEach(async () => {
+    const { plan } = await import("../lektion");
+    plan.leere();
+    await act(async () => root.unmount());
+    box.remove();
+  });
+
+  it("opens SchreibLeinwand by default when uebung.schreibort is unset and respects planStand.schreibort='papier'", async () => {
+    const { plan } = await import("../lektion");
+    const stand = { id: "B-SCHREIB", titel: "Übung", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+
+    await act(async () => {
+      root.render(
+        <BrettKontext.Provider value={stand}>
+          <LoesungsblattKachel el={el} style={{ width: 600 }} />
+        </BrettKontext.Provider>,
+      );
+    });
+    await act(async () => {
+      await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+    });
+    expect(box.querySelector(".lb-schreibblatt-knopf")?.getAttribute("aria-pressed")).toBe("true");
+
+    // Global storage set to "app" must NOT override an exercise started on paper.
+    localStorage.setItem("uebung.schreibort", "app");
+    const papierStand = {
+      id: "B-PAPIER",
+      titel: "Übung Papier",
+      elemente: [el],
+      fremde: [],
+      verbindungen: [],
+      schritte: [],
+      gemeldet: [],
+    } as unknown as BrettStand;
+    const origInvoke = (await import("@tauri-apps/api/core")).invoke;
+    vi.mocked(origInvoke);
+    const spy = vi.spyOn(plan, "stand").mockReturnValue({
+      plan: "P-PAP",
+      ablauf: "uebung",
+      fertig: false,
+      selbst: true,
+      schreibort: "papier",
+      schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+    });
+    try {
+      await act(async () => {
+        root.render(
+          <BrettKontext.Provider value={papierStand}>
+            <LoesungsblattKachel el={{ ...el, id: "k2" }} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        );
+      });
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      expect(box.querySelector(".lb-schreibblatt-knopf")?.getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("Korrigieren sends RECHENWEG_VERGLEICHEN via sendeAnTutor instead of hijacking hilfe and reports when no tutor listens", async () => {
+    const { plan } = await import("../lektion");
+    const { hoereTutorAnfragen } = await import("../../tutor/anfrage");
+    const { RECHENWEG_VERGLEICHEN } = await import("../uebung");
+    const stand = { id: "B-KORR", titel: "Übung Korrektur", elemente: [el], fremde: [], verbindungen: [], schritte: [], gemeldet: [] } as unknown as BrettStand;
+    const spy = vi.spyOn(plan, "stand").mockReturnValue({
+      plan: "P-KORR",
+      ablauf: "uebung",
+      fertig: false,
+      selbst: true,
+      schreibort: "app",
+      schritte: [{ titel: "Aufgabe 1", stand: "aktuell", teile: [] }],
+    });
+    try {
+      await act(async () => {
+        root.render(
+          <BrettKontext.Provider value={stand}>
+            <LoesungsblattKachel el={{ ...el, id: "k-korr" }} style={{ width: 600 }} />
+          </BrettKontext.Provider>,
+        );
+      });
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      const knopf = box.querySelector<HTMLButtonElement>('[data-testid="lb-korrigieren"]');
+      expect(knopf).not.toBeNull();
+
+      // Without a listening tutor: shows honest status message.
+      await act(async () => knopf!.click());
+      await act(async () => {
+        await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+      });
+      expect(box.textContent).toContain("Der Tutor ist hier gerade nicht da.");
+
+      // With a listening tutor: receives RECHENWEG_VERGLEICHEN.
+      const empfangen: { aktion: string; text: string }[] = [];
+      const abmelden = hoereTutorAnfragen((a) => empfangen.push(a));
+      try {
+        await act(async () => knopf!.click());
+        await act(async () => {
+          await (window as unknown as HappyWindow).happyDOM.whenAsyncComplete();
+        });
+        expect(empfangen).toEqual([{ aktion: "weiter", text: RECHENWEG_VERGLEICHEN }]);
+      } finally {
+        abmelden();
+      }
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
