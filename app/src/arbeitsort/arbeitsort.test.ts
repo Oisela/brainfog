@@ -8,6 +8,7 @@ import {
   erzeugeArbeitsortSpeicher,
   liesTransform,
   parseArbeitsort,
+  schuetzeArbeitsort,
   type Arbeitsort,
 } from "./arbeitsort";
 
@@ -306,5 +307,44 @@ describe("erzeugeArbeitsortSpeicher", () => {
     ao.sofortSpeichern();
     expect(ao.tutorEntwurf()).toBe("");
     expect(parseArbeitsort(s.lies(ARBEITSORT_KEY), "/v")?.tutor).toEqual({ offen: true, chatId: "s-1" });
+  });
+
+  it("cancels pending throttle timers on vonVorn() and loesche()", () => {
+    const s = memSpeicher();
+    const schreibSpy = vi.spyOn(s, "schreib");
+    const ao = erzeugeArbeitsortSpeicher({ speicher: s });
+    ao.setzeVault("/v");
+
+    ao.aktualisiere({ ansicht: "tutor" });
+    ao.vonVorn();
+    vi.advanceTimersByTime(SICHERN_TAKT_MS * 2);
+    expect(schreibSpy).not.toHaveBeenCalled();
+
+    ao.aktualisiere({ ansicht: "dateien" });
+    ao.loesche();
+    vi.advanceTimersByTime(SICHERN_TAKT_MS * 2);
+    expect(schreibSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("schuetzeArbeitsort", () => {
+  it("flushes on pagehide and hidden visibilitychange and removes listeners on cleanup", () => {
+    const sofortSpeichern = vi.fn();
+    const cleanup = schuetzeArbeitsort({ sofortSpeichern });
+
+    window.dispatchEvent(new Event("pagehide"));
+    expect(sofortSpeichern).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(sofortSpeichern).toHaveBeenCalledTimes(2);
+
+    cleanup();
+    cleanup(); // idempotent
+
+    window.dispatchEvent(new Event("pagehide"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(sofortSpeichern).toHaveBeenCalledTimes(2);
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
   });
 });

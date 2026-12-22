@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { FachZeile, Uebersicht } from "../api";
 import { kapitelVon, naechstesThema, themaNummer } from "../ansichten/faecher-darstellung";
 import { StufenMarke } from "../ansichten/Stufen";
@@ -72,41 +72,93 @@ export function Ablage({ api = tauriAblageApi }: Props) {
   const [daten, setDaten] = useState<(FachDaten & { fehler: string[] }) | null>(null);
   const [wahl, setWahl] = useState<string | null>(null);
   const [meldung, setMeldung] = useState<{ id: string; text: string } | null>(null);
+  const [oeffnetId, setOeffnetId] = useState<string | null>(null);
   // `null`: as the width decides (open beside the sheet, closed on a narrow window).
   const [spalte, setSpalte] = useState<"auf" | "zu" | null>(null);
 
+  const aktivRef = useRef(true);
+  const uebersichtSeqRef = useRef(0);
+  const fachSeqRef = useRef(0);
+  const oeffneSeqRef = useRef(0);
+  const oeffneLaufRef = useRef(false);
+
   useEffect(() => {
-    api.uebersicht().then(setUebersicht, (e) => setFehler(String(e)));
+    aktivRef.current = true;
+    return () => {
+      aktivRef.current = false;
+      uebersichtSeqRef.current += 1;
+      fachSeqRef.current += 1;
+      oeffneSeqRef.current += 1;
+      oeffneLaufRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const seq = ++uebersichtSeqRef.current;
+    setFehler(null);
+    api.uebersicht().then(
+      (u) => {
+        if (aktivRef.current && uebersichtSeqRef.current === seq) setUebersicht(u);
+      },
+      (e) => {
+        if (aktivRef.current && uebersichtSeqRef.current === seq) setFehler(String(e));
+      },
+    );
+    return () => {
+      uebersichtSeqRef.current += 1;
+    };
   }, [api]);
 
   const fach: FachZeile | null = uebersicht?.faecher.find((f) => f.id === ort?.fach) ?? uebersicht?.faecher[0] ?? null;
   const thema = fach && ort?.fach === fach.id ? ort.thema : fach ? startThema(fach) : null;
 
   useEffect(() => {
-    if (!fach) return;
+    const seq = ++fachSeqRef.current;
+    if (!fach) {
+      setDaten(null);
+      return;
+    }
     zuletzt = { fach: fach.id, thema };
-    let aktiv = true;
     setDaten(null);
     api.fach(fach.id).then(
-      (d) => aktiv && setDaten(d),
-      (e) => aktiv && setFehler(String(e)),
+      (d) => {
+        if (aktivRef.current && fachSeqRef.current === seq) setDaten(d);
+      },
+      (e) => {
+        if (aktivRef.current && fachSeqRef.current === seq) setFehler(String(e));
+      },
     );
     return () => {
-      aktiv = false;
+      fachSeqRef.current += 1;
     };
   }, [api, fach?.id]);
 
-  const faecher = daten ? regal(daten, thema) : null;
-  const gewaehlt = faecher && wahl ? (alleDinge(faecher).find((d) => d.id === wahl) ?? null) : null;
+  const faecher = useMemo(() => (daten ? regal(daten, thema) : null), [daten, thema]);
+  const gewaehlt = useMemo(
+    () => (faecher && wahl ? (alleDinge(faecher).find((d) => d.id === wahl) ?? null) : null),
+    [faecher, wahl],
+  );
+  const kapitel = useMemo(() => (fach ? kapitelVon(fach.themen) : []), [fach]);
 
   async function oeffne(d: Ding) {
-    if (!d.ziel) return;
+    if (!d.ziel || oeffneLaufRef.current) return;
+    oeffneLaufRef.current = true;
+    const seq = ++oeffneSeqRef.current;
+    setOeffnetId(d.id);
     setMeldung(null);
     try {
-      zeigeImTutor(await api.befehl(d.ziel));
+      const befehl = await api.befehl(d.ziel);
+      if (!aktivRef.current || oeffneSeqRef.current !== seq) return;
+      zeigeImTutor(befehl);
       geheZu("tutor");
     } catch (e) {
+      if (!aktivRef.current || oeffneSeqRef.current !== seq) return;
       setMeldung({ id: d.id, text: String(e) });
+    } finally {
+      if (oeffneSeqRef.current === seq) {
+        oeffneLaufRef.current = false;
+        if (aktivRef.current) setOeffnetId(null);
+      }
     }
   }
   const oeffneRef = useRef(oeffne);
@@ -140,6 +192,9 @@ export function Ablage({ api = tauriAblageApi }: Props) {
   }, []);
 
   function waehleOrt(fachId: string, themaId: string | null) {
+    oeffneSeqRef.current += 1;
+    oeffneLaufRef.current = false;
+    setOeffnetId(null);
     setOrt({ fach: fachId, thema: themaId });
     zuletzt = { fach: fachId, thema: themaId };
     setWahl(null);
@@ -190,7 +245,7 @@ export function Ablage({ api = tauriAblageApi }: Props) {
         {an && (
           <div className="ablage-taten">
             {d.ziel ? (
-              <button className="primaer" onClick={() => void oeffne(d)}>
+              <button className="primaer" disabled={oeffnetId !== null} onClick={() => void oeffne(d)}>
                 Im Tutor öffnen <kbd>T</kbd>
               </button>
             ) : (
@@ -224,7 +279,7 @@ export function Ablage({ api = tauriAblageApi }: Props) {
               <span className="t">Ganzes Fach</span>
             </button>
           </li>
-          {kapitelVon(fach.themen).map((k) => (
+          {kapitel.map((k) => (
             <li key={k.schluessel}>
               <h3>{k.nr !== null ? `${k.nr} ${k.titel}` : k.titel}</h3>
               <ul>

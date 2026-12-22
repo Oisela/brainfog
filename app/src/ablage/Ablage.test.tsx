@@ -189,4 +189,178 @@ describe("Ablage", () => {
     });
     expect(ziel.querySelector("h1")?.textContent).toBe("Ganzes Fach");
   });
+
+  it("ignores stale out-of-order api.fach responses when switching subjects quickly", async () => {
+    const leerDaten: FachDaten = { lektionen: [], anschauen: [], plan: null, blaetter: [], pruefungen: [] };
+    const bDaten: FachDaten = {
+      ...leerDaten,
+      lektionen: [{ ...lektion, id: "LB", titel: "Optik-Lektion", fach: "B", thema: "TB" }],
+    };
+    const aDaten: FachDaten = {
+      ...leerDaten,
+      lektionen: [{ ...lektion, id: "LA", titel: "Veraltete A-Lektion", fach: "A", thema: "TB" }],
+    };
+    const resolver = new Map<string, (d: FachDaten & { fehler: string[] }) => void>();
+    const customApi: AblageApi = {
+      uebersicht: async () => ({
+        faecher: [fach("A", [{ ...T1, id: "TA", titel: "Thema A" }]), fach("B", [{ ...T1, id: "TB", titel: "Thema B" }])],
+        kaputt: [],
+      }),
+      fach: (id) =>
+        new Promise((res) => {
+          resolver.set(id, res);
+        }),
+      befehl: async () => ({ art: "lektion", titel: "" }) as unknown as BuehnenBefehl,
+    };
+    const nav = { geheZu } as unknown as Navigation;
+    await act(async () => {
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <Ablage api={customApi} />
+        </NavigationKontext.Provider>,
+      );
+    });
+    await act(async () => {});
+    // Switch to B while A is still pending.
+    await act(async () => knopf("B")!.click());
+    // Resolve B first, then stale A out of order.
+    await act(async () => {
+      resolver.get("B")?.({ ...bDaten, fehler: [] });
+    });
+    expect(ziel.textContent).toContain("Optik-Lektion");
+    await act(async () => {
+      resolver.get("A")?.({ ...aDaten, fehler: [] });
+    });
+    expect(ziel.textContent).toContain("Optik-Lektion");
+    expect(ziel.textContent).not.toContain("Veraltete A-Lektion");
+  });
+
+  it("ignores stale out-of-order api.uebersicht responses when api prop changes", async () => {
+    let resolveAlt!: (u: Uebersicht) => void;
+    let resolveNeu!: (u: Uebersicht) => void;
+    const altApi: AblageApi = {
+      uebersicht: () => new Promise((r) => { resolveAlt = r; }),
+      fach: async () => ({ ...voll, fehler: [] }),
+      befehl: async () => ({ art: "lektion", titel: "" }) as unknown as BuehnenBefehl,
+    };
+    const neuApi: AblageApi = {
+      uebersicht: () => new Promise((r) => { resolveNeu = r; }),
+      fach: async () => ({ ...voll, fehler: [] }),
+      befehl: async () => ({ art: "lektion", titel: "" }) as unknown as BuehnenBefehl,
+    };
+    const nav = { geheZu } as unknown as Navigation;
+    await act(async () => {
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <Ablage api={altApi} />
+        </NavigationKontext.Provider>,
+      );
+    });
+    await act(async () => {
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <Ablage api={neuApi} />
+        </NavigationKontext.Provider>,
+      );
+    });
+    await act(async () => {
+      resolveNeu({ faecher: [fach("NEU", [{ ...T1, id: "TN", titel: "Neues Thema" }])], kaputt: [] });
+    });
+    expect(ziel.querySelector("h1")?.textContent).toContain("Neues Thema");
+    await act(async () => {
+      resolveAlt({ faecher: [fach("ALT", [{ ...T1, id: "TA", titel: "Altes Thema" }])], kaputt: [] });
+    });
+    expect(ziel.querySelector("h1")?.textContent).toContain("Neues Thema");
+    expect(ziel.textContent).not.toContain("Altes Thema");
+  });
+
+  it("guards oeffne against double clicks and rapid T presses and resets busy state on error", async () => {
+    let resolveBefehl!: (b: BuehnenBefehl) => void;
+    let rejectBefehl!: (e: unknown) => void;
+    let aufrufe = 0;
+    const customApi: AblageApi = {
+      uebersicht: async () => ({ faecher: [fach("F", [T1])], kaputt: [] }),
+      fach: async () => ({ ...voll, fehler: [] }),
+      befehl: () => {
+        aufrufe += 1;
+        return new Promise((res, rej) => {
+          resolveBefehl = res;
+          rejectBefehl = rej;
+        });
+      },
+    };
+    const nav = { geheZu } as unknown as Navigation;
+    await act(async () => {
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <Ablage api={customApi} />
+        </NavigationKontext.Provider>,
+      );
+    });
+    await act(async () => {});
+    const t1 = [...ziel.querySelectorAll<HTMLButtonElement>(".ablage-spalte button.pf")].find((b) => b.textContent?.includes("Federpendel"));
+    if (t1) await act(async () => t1.click());
+    await act(async () => ziel.querySelector<HTMLButtonElement>(".ablage-fach button.pf")!.click());
+
+    const openBtn = knopf("Im Tutor öffnen")!;
+    await act(async () => {
+      openBtn.click();
+      openBtn.click();
+    });
+    await taste("t");
+    expect(aufrufe).toBe(1);
+    expect(knopf("Im Tutor öffnen")?.disabled).toBe(true);
+
+    // Reject first attempt: busy state must reset so a retry succeeds.
+    await act(async () => {
+      rejectBefehl("Fehlgeschlagen");
+    });
+    expect(knopf("Im Tutor öffnen")?.disabled).toBe(false);
+    expect(ziel.querySelector(".ablage-taten [role=alert]")?.textContent).toBe("Fehlgeschlagen");
+
+    await act(async () => knopf("Im Tutor öffnen")!.click());
+    expect(aufrufe).toBe(2);
+    await act(async () => {
+      resolveBefehl({ art: "lektion", titel: "Federpendel" } as unknown as BuehnenBefehl);
+    });
+    expect(geheZu).toHaveBeenCalledWith("tutor");
+  });
+
+  it("ignores pending async resolutions and removes keydown listener after unmount", async () => {
+    let resolveBefehl!: (b: BuehnenBefehl) => void;
+    const customApi: AblageApi = {
+      uebersicht: async () => ({ faecher: [fach("F", [T1])], kaputt: [] }),
+      fach: async () => ({ ...voll, fehler: [] }),
+      befehl: () =>
+        new Promise((res) => {
+          resolveBefehl = res;
+        }),
+    };
+    const nav = { geheZu } as unknown as Navigation;
+    await act(async () => {
+      root.render(
+        <NavigationKontext.Provider value={nav}>
+          <Ablage api={customApi} />
+        </NavigationKontext.Provider>,
+      );
+    });
+    await act(async () => {});
+    const t1 = [...ziel.querySelectorAll<HTMLButtonElement>(".ablage-spalte button.pf")].find((b) => b.textContent?.includes("Federpendel"));
+    if (t1) await act(async () => t1.click());
+    await act(async () => ziel.querySelector<HTMLButtonElement>(".ablage-fach button.pf")!.click());
+    await act(async () => knopf("Im Tutor öffnen")!.click());
+
+    // Unmount while api.befehl is still pending.
+    act(() => root.unmount());
+    await act(async () => {
+      resolveBefehl({ art: "lektion", titel: "Federpendel" } as unknown as BuehnenBefehl);
+    });
+    expect(geheZu).not.toHaveBeenCalled();
+    expect(nimmLokal()).toBeNull();
+
+    // Keydown listener must be cleaned up (no error or navigation on T/U).
+    await taste("t");
+    await taste("u");
+    expect(geheZu).not.toHaveBeenCalled();
+  });
 });
