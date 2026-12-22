@@ -1,6 +1,10 @@
 import katex from "katex";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BEISPIEL_LEKTION } from "./beispiel";
 import {
+  BLOCK_CACHE_MAX,
+  blockCache,
+  erstelleMarked,
   FORMEL_CACHE_MAX,
   formelCache,
   formelFehler,
@@ -8,6 +12,8 @@ import {
   makrosHash,
   renderFormel,
   renderMarkdown,
+  TEXT_MAX,
+  ZEILE_MAX,
 } from "./render";
 
 const FEHLER = "katex-error";
@@ -226,6 +232,7 @@ describe("Dollarzeichen und offene Formeln", () => {
 describe("Formel-Cache", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    blockCache.clear();
     formelCache.clear();
     formelFehlerCache.clear();
   });
@@ -544,5 +551,120 @@ describe("Markdown allgemein", () => {
 
   it("returns an empty string for empty text", () => {
     expect(renderMarkdown("")).toBe("");
+  });
+});
+
+describe("Block-Cache", () => {
+  beforeEach(() => blockCache.clear());
+
+  it("renders only the changed block again while an answer streams in", () => {
+    const set = vi.spyOn(blockCache, "set");
+    renderMarkdown("# Titel\n\nErster *Absatz*.\n\nZwei");
+    expect(set).toHaveBeenCalledTimes(3);
+    const html = renderMarkdown("# Titel\n\nErster *Absatz*.\n\nZweiter");
+    expect(set).toHaveBeenCalledTimes(4);
+    expect(html).toBe("<h1>Titel</h1>\n<p>Erster <em>Absatz</em>.</p>\n<p>Zweiter</p>\n");
+    set.mockRestore();
+  });
+
+  it("evicts the least recently used block", () => {
+    renderMarkdown("alt");
+    for (let i = 0; i < BLOCK_CACHE_MAX; i++) renderMarkdown(`b${i}`);
+    expect(blockCache.size).toBe(BLOCK_CACHE_MAX);
+    const set = vi.spyOn(blockCache, "set");
+    renderMarkdown(`b${BLOCK_CACHE_MAX - 1}`);
+    expect(set).not.toHaveBeenCalled();
+    renderMarkdown("alt");
+    expect(set).toHaveBeenCalledTimes(1);
+    set.mockRestore();
+  });
+
+  it("keeps keys small however large the link definitions are, and never stores the definitions", () => {
+    const set = vi.spyOn(blockCache, "set");
+    const text = `${"[a] kurz\n\n".repeat(3)}[a]: https://example.org/${"x".repeat(100_000)}\n\nEnde [b]`;
+    renderMarkdown(text);
+    const schluessel = set.mock.calls.map(([k]) => k);
+    expect(schluessel.length).toBeGreaterThan(0);
+    for (const k of schluessel) expect(k.length).toBeLessThan(100);
+    const vorher = set.mock.calls.length;
+    renderMarkdown("Ende [b]\n\n[b]: https://example.org/b");
+    expect(set).toHaveBeenCalledTimes(vorher + 1);
+    set.mockRestore();
+  });
+
+  it("gives the same HTML as parsing the text in one go", () => {
+    const texte = [
+      BEISPIEL_LEKTION.replaceAll("[[", "[ ["),
+      BEISPIEL_LEKTION,
+      "a\r\nb\r\n\r\n    code\r\n",
+      "- a\n\n  b\n- [ ] c\n1. d\n\n> z\nlazy\n\n| a | b |\n|---|---|\n| *1* | `2` |\nText\n===\n",
+      "Text\n$$\nx\n$$\nmehr\n\n$$ offen\n\n<div>\nx\n</div>\nnach\n\n```\noffen\n\nx",
+      "[a] und [b][a]\n\n[a]: https://example.org/1\n[a]: https://example.org/2\n",
+    ];
+    for (const text of texte) {
+      const ganz = erstelleMarked().parse(text, { async: false });
+      expect(renderMarkdown(text), text).toBe(ganz);
+      expect(renderMarkdown(text), text).toBe(ganz);
+    }
+  });
+
+  it("keeps blocks apart whose output depends on more than their text", () => {
+    expect(renderMarkdown("[a]\n\n[a]: https://example.org/1")).toContain("example.org/1");
+    expect(renderMarkdown("[a]\n\n[a]: https://example.org/2")).toContain("example.org/2");
+    expect(renderMarkdown("[[01ABC]]", { titelVon: () => "Alt" })).toContain(">Alt</a>");
+    expect(renderMarkdown("[[01ABC]]", { titelVon: () => "Neu" })).toContain(">Neu</a>");
+    expect(renderMarkdown("\\(x\\)")).not.toContain("katex");
+    expect(renderMarkdown("\\(x\\)", { latexKlammern: true })).toContain("katex");
+  });
+});
+
+describe("Große und tiefe Texte", () => {
+  it("formats up to the limit and keeps the rest as escaped text", () => {
+    const html = renderMarkdown("**a** b\n\n".repeat(TEXT_MAX / 9) + "<img src=x> **Ende**");
+    expect(html).toContain("<strong>a</strong>");
+    expect(html).toContain("ohne Formatierung");
+    expect(html).toContain("&lt;img src=x&gt; **Ende**</pre>");
+    expect(html).not.toContain("<img");
+  });
+
+  it("shows one overlong paragraph as text, the blocks around it stay formatted", () => {
+    const html = renderMarkdown(`# T\n\n${"*a ".repeat(ZEILE_MAX)}<b>\n\n**c**`);
+    expect(html).toContain("<h1>T</h1>");
+    expect(html).toContain("*a *a");
+    expect(html).toContain("&lt;b&gt;");
+    expect(html).toContain("<strong>c</strong>");
+  });
+
+  it("does not recurse into absurdly deep nesting and loses no text", () => {
+    for (const tief of [">".repeat(5000), "- ".repeat(5000), "1. > ".repeat(3000)]) {
+      const html = renderMarkdown(`${tief}<b>x\n\n**c**`);
+      expect(html).toContain("&lt;b&gt;x");
+      expect(html.match(/<(blockquote|ul|ol)/g)?.length ?? 0).toBeLessThan(400);
+    }
+    expect(renderMarkdown("> ".repeat(5) + "x").match(/<blockquote/g)).toHaveLength(5);
+  });
+
+  it("keeps the formatting when deep markers are only code or lie behind the limit", () => {
+    const tief = ">".repeat(250);
+    expect(renderMarkdown(`\`\`\`\n${tief}\n\`\`\`\n\n**fett**`)).toContain("<strong>fett</strong>");
+    const html = renderMarkdown(`${"**a** b\n\n".repeat(TEXT_MAX / 9)}${tief}`);
+    expect(html).toContain("<strong>a</strong>");
+    expect(html).toContain("ohne Formatierung");
+  });
+
+  it("does not cut a character in half at the limit", () => {
+    const html = renderMarkdown(`${"a".repeat(TEXT_MAX - 1)}𝜔b`);
+    expect(html).toContain("<pre>𝜔b</pre>");
+  });
+});
+
+describe("Sicherheit im Block-Cache", () => {
+  it("escapes text after an unclosed inline <pre>, <code>, <kbd> or <script>, also from the cache", () => {
+    for (const tag of ["pre", "code", "kbd", "script"]) {
+      const text = `a <${tag}> <img src=x onerror=alert(1) `;
+      const html = renderMarkdown(text);
+      expect(html, tag).not.toContain("<img");
+      expect(renderMarkdown(text), tag).toBe(html);
+    }
   });
 });
