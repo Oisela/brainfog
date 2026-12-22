@@ -11,6 +11,15 @@ import {
 } from "react";
 import { SymbolBild } from "../../design/SymbolBild";
 import {
+  AUSWAHL_PADDING,
+  auswahlBounds,
+  normalisiereBox,
+  punktInBox,
+  stricheInBox,
+  verschiebeStriche,
+  type StrichBox,
+} from "./auswahl";
+import {
   abonniereHandballen,
   coalescedEvents,
   extractWorldPoints,
@@ -36,6 +45,7 @@ import {
   exportiereSeiteAlsDataUrl,
   ladeExportHerunter,
   leereLiveEbene,
+  zeichneAuswahlEbene,
   zeichneBasisEbene,
   zeichneLiveEbene,
 } from "./leinwand";
@@ -66,12 +76,14 @@ import {
   staerkeZuBreite,
   type StiftFarbPalette,
 } from "./werkzeug";
-import { STANDARD_VERLAUF_GRENZE, stiftWerkzeugKuerzel, verlaufKuerzel } from "./verlauf";
+import { STANDARD_VERLAUF_GRENZE, istLoeschTaste, stiftWerkzeugKuerzel, verlaufKuerzel } from "./verlauf";
+import { istTextfeld } from "../../layout/tastatur";
 import { uebungLiveBlick } from "../../liveblick/uebungBruecke";
 import { tutorBrett } from "../seite";
 import "./schreib-leinwand.css";
 
 const RADIER_TOLERANZ = 14;
+const AUSWAHL_KLICK_SCHWELLE = 3;
 const TEMP_RADIERER_KONTEXT_MS = 500;
 export const LIVEBLICK_PAUSE_MS = 2000;
 const LIVEBLICK_EXPORT_SKALA = 1;
@@ -167,6 +179,8 @@ export function SchreibLeinwand({
   const [exportFehler, setExportFehler] = useState<string | null>(null);
   const [verlaufStand, setVerlaufStand] = useState<{ undo: number; redo: number }>({ undo: 0, redo: 0 });
   const [speicherStand, setSpeicherStand] = useState<"bereit" | "offen" | "gespeichert" | "fehler">("bereit");
+  const [auswahlIds, setAuswahlIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [auswahlZieht, setAuswahlZieht] = useState(false);
   const [themaTakt, setThemaTakt] = useState(0);
   const [liveStartet, setLiveStartet] = useState(false);
   const [liveHinweis, setLiveHinweis] = useState<string | null>(null);
@@ -298,6 +312,29 @@ export function SchreibLeinwand({
     hatGeloescht: boolean;
   } | null>(null);
   const tempRadiererBisRef = useRef(0);
+  const auswahlIdsRef = useRef<ReadonlySet<string>>(auswahlIds);
+  auswahlIdsRef.current = auswahlIds;
+  const auswahlZugRef = useRef<
+    | {
+        art: "rahmen";
+        zeiger: number;
+        start: [number, number];
+        aktuell: [number, number];
+      }
+    | {
+        art: "bewegen";
+        zeiger: number;
+        start: [number, number];
+        vorher: SchreibStrich[];
+        ids: ReadonlySet<string>;
+        box: StrichBox;
+        vorschau: SchreibStrich[];
+        dx: number;
+        dy: number;
+        verschoben: boolean;
+      }
+    | null
+  >(null);
 
   // Per-page bounded Undo/Redo stacks.
   const undoMapRef = useRef(new Map<string, SchreibStrich[][]>());
@@ -403,6 +440,9 @@ export function SchreibLeinwand({
     vorherBlattIdRef.current = blattId;
     aktivStrichRef.current = null;
     radierZugRef.current = null;
+    auswahlZugRef.current = null;
+    setAuswahlZieht(false);
+    setAuswahlIds((alt) => (alt.size === 0 ? alt : new Set()));
     if (liveRef.current) {
       const { b, h } = groesseRef.current;
       leereLiveEbene(liveRef.current, b, h, undefined, zoomRef.current);
@@ -440,6 +480,7 @@ export function SchreibLeinwand({
   }, []);
 
   const aktiveSeiteObj = daten.seiten[daten.aktiveSeite] ?? daten.seiten[0];
+  const effektivesWerkzeug = tempRadiererAktiv ? "radierer" : werkzeugStand.werkzeug;
 
   // Keep Undo/Redo badge synced when active page changes.
   useEffect(() => {
@@ -455,11 +496,15 @@ export function SchreibLeinwand({
     const rasterFarbe = leseCssFarbe(wurzel, "--rule", "#d4d4d8");
     const punktFarbe = leseCssFarbe(wurzel, "--muted", "#a1a1aa");
     const farbPalette = leseFarbPalette(wurzel);
+    const sichtbareStriche =
+      auswahlZieht && auswahlIds.size > 0
+        ? aktiveSeiteObj.striche.filter((s) => !auswahlIds.has(s.id))
+        : aktiveSeiteObj.striche;
     zeichneBasisEbene(basis, {
       cssBreite: groesse.b,
       cssHoehe: groesse.h,
       raster: daten.raster,
-      striche: aktiveSeiteObj.striche,
+      striche: sichtbareStriche,
       zoom,
       hintergrund,
       rasterFarbe,
@@ -468,9 +513,9 @@ export function SchreibLeinwand({
       farbPalette,
     });
     onBasisRedrawRef.current?.();
-  }, [aktiveSeiteObj.striche, daten.raster, daten.aktiveSeite, groesse.b, groesse.h, zoom, themaTakt]);
+  }, [aktiveSeiteObj.striche, auswahlIds, auswahlZieht, daten.raster, daten.aktiveSeite, groesse.b, groesse.h, zoom, themaTakt]);
 
-  // Keep Layer 2 backing store aligned on resize/zoom (preserving any active stroke if present).
+  // Keep Layer 2 backing store aligned on resize/zoom and selection changes.
   useLayoutEffect(() => {
     const live = liveRef.current;
     if (!live) return;
@@ -478,10 +523,59 @@ export function SchreibLeinwand({
     if (aktiv) {
       const farbPalette = leseFarbPalette(wurzelRef.current);
       zeichneLiveEbene(live, aktiv, groesse.b, groesse.h, undefined, zoom, farbPalette.ink, farbPalette);
+      return;
+    }
+    const az = auswahlZugRef.current;
+    if (az) {
+      const farbPalette = leseFarbPalette(wurzelRef.current);
+      const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
+      if (az.art === "rahmen") {
+        zeichneAuswahlEbene(
+          live,
+          { rahmen: normalisiereBox(az.start, az.aktuell), akzentFarbe },
+          groesse.b,
+          groesse.h,
+          undefined,
+          zoom,
+        );
+      } else {
+        zeichneAuswahlEbene(
+          live,
+          {
+            auswahlBox: az.box,
+            vorschauStriche: az.verschoben ? az.vorschau : undefined,
+            dx: az.dx,
+            dy: az.dy,
+            tinteFarbe: farbPalette.ink,
+            farbPalette,
+            akzentFarbe,
+          },
+          groesse.b,
+          groesse.h,
+          undefined,
+          zoom,
+        );
+      }
+      return;
+    }
+    const box = auswahlBounds(aktiveSeiteObj.striche, auswahlIds);
+    if (box) {
+      const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
+      zeichneAuswahlEbene(live, { auswahlBox: box, akzentFarbe }, groesse.b, groesse.h, undefined, zoom);
     } else {
       leereLiveEbene(live, groesse.b, groesse.h, undefined, zoom);
     }
-  }, [groesse.b, groesse.h, zoom]);
+  }, [aktiveSeiteObj.striche, auswahlIds, groesse.b, groesse.h, zoom, themaTakt]);
+
+  // Clear selection whenever the learner leaves the Auswahl tool (including temporary stylus eraser).
+  useEffect(() => {
+    if (effektivesWerkzeug === "auswahl") return;
+    if (auswahlZugRef.current) {
+      auswahlZugRef.current = null;
+      setAuswahlZieht(false);
+    }
+    setAuswahlIds((alt) => (alt.size === 0 ? alt : new Set()));
+  }, [effektivesWerkzeug]);
 
   const inSeite = useCallback((clientX: number, clientY: number): [number, number] => {
     const box = flaecheRef.current?.getBoundingClientRect();
@@ -501,6 +595,23 @@ export function SchreibLeinwand({
     [syncVerlauf],
   );
 
+  const bereinigeAuswahlFuerStriche = useCallback((striche: readonly SchreibStrich[]) => {
+    const alt = auswahlIdsRef.current;
+    if (alt.size === 0) return;
+    const vorhanden = new Set(striche.map((s) => s.id));
+    const neu = new Set<string>();
+    for (const id of alt) {
+      if (vorhanden.has(id)) neu.add(id);
+    }
+    if (neu.size !== alt.size) setAuswahlIds(neu);
+  }, []);
+
+  const leereAuswahl = useCallback(() => {
+    auswahlZugRef.current = null;
+    setAuswahlZieht(false);
+    setAuswahlIds((alt) => (alt.size === 0 ? alt : new Set()));
+  }, []);
+
   const rueckgaengig = useCallback(() => {
     const aktuell = datenRef.current;
     const seite = aktuell.seiten[aktuell.aktiveSeite];
@@ -514,10 +625,11 @@ export function SchreibLeinwand({
     const neu = setzeAktiveSeitenStriche(aktuell, vorher);
     datenRef.current = neu;
     setDaten(neu);
+    bereinigeAuswahlFuerStriche(vorher);
     planeSpeichern(neu);
     syncVerlauf(seite.id);
     planeLiveSnapshot();
-  }, [planeLiveSnapshot, planeSpeichern, syncVerlauf]);
+  }, [bereinigeAuswahlFuerStriche, planeLiveSnapshot, planeSpeichern, syncVerlauf]);
 
   const wiederherstellen = useCallback(() => {
     const aktuell = datenRef.current;
@@ -532,10 +644,30 @@ export function SchreibLeinwand({
     const neu = setzeAktiveSeitenStriche(aktuell, naechster);
     datenRef.current = neu;
     setDaten(neu);
+    bereinigeAuswahlFuerStriche(naechster);
     planeSpeichern(neu);
     syncVerlauf(seite.id);
     planeLiveSnapshot();
-  }, [planeLiveSnapshot, planeSpeichern, syncVerlauf]);
+  }, [bereinigeAuswahlFuerStriche, planeLiveSnapshot, planeSpeichern, syncVerlauf]);
+
+  const loescheAuswahl = useCallback(() => {
+    const ids = auswahlIdsRef.current;
+    if (ids.size === 0) return;
+    const aktuell = datenRef.current;
+    const seite = aktuell.seiten[aktuell.aktiveSeite];
+    if (!seite) return;
+    const neu = entferneStriche(aktuell, ids);
+    if (neu === aktuell) {
+      leereAuswahl();
+      return;
+    }
+    merkeUndo(seite.id, seite.striche);
+    datenRef.current = neu;
+    setDaten(neu);
+    leereAuswahl();
+    planeSpeichern(neu);
+    planeLiveSnapshot();
+  }, [leereAuswahl, merkeUndo, planeLiveSnapshot, planeSpeichern]);
 
   const leereLive = useCallback(() => {
     const live = liveRef.current;
@@ -630,7 +762,10 @@ export function SchreibLeinwand({
 
     const wz = werkzeugRef.current;
     if (tempRadier || wz.werkzeug === "radierer") {
-      if (tempRadier) setzeTempRadierer(true);
+      if (tempRadier) {
+        leereAuswahl();
+        setzeTempRadierer(true);
+      }
       const p = inSeite(e.clientX, e.clientY);
       radierZugRef.current = {
         zeiger: e.pointerId,
@@ -640,6 +775,48 @@ export function SchreibLeinwand({
         hatGeloescht: false,
       };
       radiereStrecke(p, p);
+      return;
+    }
+
+    if (wz.werkzeug === "auswahl") {
+      const p = inSeite(e.clientX, e.clientY);
+      const ids = auswahlIdsRef.current;
+      const box = auswahlBounds(seite.striche, ids);
+      if (box && punktInBox(p, box, AUSWAHL_PADDING)) {
+        const vorschau = seite.striche.filter((s) => ids.has(s.id));
+        auswahlZugRef.current = {
+          art: "bewegen",
+          zeiger: e.pointerId,
+          start: p,
+          vorher: seite.striche,
+          ids,
+          box,
+          vorschau,
+          dx: 0,
+          dy: 0,
+          verschoben: false,
+        };
+      } else {
+        auswahlZugRef.current = {
+          art: "rahmen",
+          zeiger: e.pointerId,
+          start: p,
+          aktuell: p,
+        };
+        if (liveRef.current) {
+          const { b, h } = groesseRef.current;
+          const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
+          zeichneAuswahlEbene(
+            liveRef.current,
+            { rahmen: normalisiereBox(p, p), akzentFarbe },
+            b,
+            h,
+            undefined,
+            zoomRef.current,
+          );
+          onLiveRedrawRef.current?.();
+        }
+      }
       return;
     }
 
@@ -704,6 +881,64 @@ export function SchreibLeinwand({
         prev = next;
       }
       rz.letzter = prev;
+      return;
+    }
+
+    const az = auswahlZugRef.current;
+    if (az && az.zeiger === e.pointerId) {
+      if (!(e.buttons & 1)) {
+        beimLos(e);
+        return;
+      }
+      const p = inSeite(e.clientX, e.clientY);
+      const live = liveRef.current;
+      const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
+      if (az.art === "rahmen") {
+        az.aktuell = p;
+        if (live) {
+          const { b, h } = groesseRef.current;
+          zeichneAuswahlEbene(
+            live,
+            { rahmen: normalisiereBox(az.start, p), akzentFarbe },
+            b,
+            h,
+            undefined,
+            zoomRef.current,
+          );
+          onLiveRedrawRef.current?.();
+        }
+      } else {
+        const dx = Math.round((p[0] - az.start[0]) * 10) / 10;
+        const dy = Math.round((p[1] - az.start[1]) * 10) / 10;
+        if (dx === az.dx && dy === az.dy) return;
+        az.dx = dx;
+        az.dy = dy;
+        if (!az.verschoben && Math.hypot(dx, dy) > 0) {
+          az.verschoben = true;
+          setAuswahlZieht(true);
+        }
+        if (live) {
+          const { b, h } = groesseRef.current;
+          const farbPalette = leseFarbPalette(wurzelRef.current);
+          zeichneAuswahlEbene(
+            live,
+            {
+              auswahlBox: az.box,
+              vorschauStriche: az.verschoben ? az.vorschau : undefined,
+              dx,
+              dy,
+              tinteFarbe: farbPalette.ink,
+              farbPalette,
+              akzentFarbe,
+            },
+            b,
+            h,
+            undefined,
+            zoomRef.current,
+          );
+          onLiveRedrawRef.current?.();
+        }
+      }
       return;
     }
 
@@ -792,6 +1027,64 @@ export function SchreibLeinwand({
       return;
     }
 
+    const az = auswahlZugRef.current;
+    if (az && az.zeiger === e.pointerId) {
+      auswahlZugRef.current = null;
+      if (az.art === "bewegen") {
+        setAuswahlZieht(false);
+        if (e.type !== "pointercancel" && az.verschoben && (az.dx !== 0 || az.dy !== 0)) {
+          const aktuell = datenRef.current;
+          const seite = aktuell.seiten[aktuell.aktiveSeite];
+          if (seite) {
+            merkeUndo(seite.id, az.vorher);
+            const verschoben = verschiebeStriche(az.vorher, az.ids, az.dx, az.dy);
+            const neu = setzeAktiveSeitenStriche(aktuell, verschoben);
+            datenRef.current = neu;
+            setDaten(neu);
+            planeSpeichern(neu);
+            planeLiveSnapshot();
+          }
+        }
+        return;
+      }
+      if (e.type === "pointercancel") {
+        leereAuswahl();
+        return;
+      }
+      const seite = datenRef.current.seiten[datenRef.current.aktiveSeite];
+      if (!seite) {
+        leereAuswahl();
+        return;
+      }
+      const p = inSeite(e.clientX, e.clientY);
+      const box = normalisiereBox(az.start, p);
+      let treffer: Set<string>;
+      if (box.maxX - box.minX < AUSWAHL_KLICK_SCHWELLE && box.maxY - box.minY < AUSWAHL_KLICK_SCHWELLE) {
+        const kandidaten = seite.striche.map((s) => ({
+          id: s.id,
+          punkte: s.punkte.map((pt): [number, number] => [pt.x, pt.y]),
+          breite: s.basisBreite,
+        }));
+        const klickTreffer = hitTestStrokes(p, p, kandidaten, 8, 1);
+        const oberster = klickTreffer.at(-1);
+        treffer = oberster ? new Set([oberster.id]) : new Set();
+      } else {
+        treffer = stricheInBox(seite.striche, box);
+      }
+      setAuswahlIds(treffer);
+      const neuBox = auswahlBounds(seite.striche, treffer);
+      if (liveRef.current) {
+        const { b, h } = groesseRef.current;
+        if (neuBox) {
+          const akzentFarbe = leseCssFarbe(wurzelRef.current, "--accent", "#1d4ed8");
+          zeichneAuswahlEbene(liveRef.current, { auswahlBox: neuBox, akzentFarbe }, b, h, undefined, zoomRef.current);
+        } else {
+          leereLiveEbene(liveRef.current, b, h, undefined, zoomRef.current);
+        }
+      }
+      return;
+    }
+
     const aktiv = aktivStrichRef.current;
     if (!aktiv || aktiv.zeiger !== e.pointerId) return;
     aktivStrichRef.current = null;
@@ -831,6 +1124,7 @@ export function SchreibLeinwand({
   const wechsleAufSeite = (zielIndex: number) => {
     aktivStrichRef.current = null;
     radierZugRef.current = null;
+    leereAuswahl();
     leereLive();
     loescheLiveTimer();
     // Flush departing page synchronously so no buffered strokes are ever lost on page switch.
@@ -848,6 +1142,7 @@ export function SchreibLeinwand({
   const neueSeiteAnfuegen = () => {
     aktivStrichRef.current = null;
     radierZugRef.current = null;
+    leereAuswahl();
     leereLive();
     loescheLiveTimer();
     autosaveRef.current?.flush();
@@ -931,6 +1226,27 @@ export function SchreibLeinwand({
       else wiederherstellen();
       return;
     }
+    if (auswahlIdsRef.current.size > 0) {
+      if (istLoeschTaste(e.nativeEvent)) {
+        e.preventDefault();
+        e.stopPropagation();
+        loescheAuswahl();
+        return;
+      }
+      if (
+        e.key === "Escape" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.nativeEvent.isComposing &&
+        !istTextfeld(e.target)
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        leereAuswahl();
+        return;
+      }
+    }
     const kuerzel = stiftWerkzeugKuerzel(e);
     if (!kuerzel) return;
     e.preventDefault();
@@ -945,7 +1261,6 @@ export function SchreibLeinwand({
 
   const seitenZahl = daten.seiten.length;
   const seiteNr = daten.aktiveSeite + 1;
-  const effektivesWerkzeug = tempRadiererAktiv ? "radierer" : werkzeugStand.werkzeug;
 
   return (
     <section
@@ -994,7 +1309,32 @@ export function SchreibLeinwand({
           >
             Radierer
           </button>
+          <button
+            type="button"
+            data-testid="sb-auswahl-toggle"
+            aria-pressed={effektivesWerkzeug === "auswahl"}
+            aria-keyshortcuts="V"
+            title="Striche per Rahmen auswählen, verschieben oder löschen (V)"
+            onClick={() => {
+              setzeTempRadierer(false);
+              setzeStiftWerkzeug({ werkzeug: "auswahl" });
+            }}
+          >
+            Auswahl
+          </button>
         </div>
+        {auswahlIds.size > 0 && (
+          <button
+            type="button"
+            className="sb-knopf sb-auswahl-loeschen"
+            data-testid="sb-auswahl-loeschen"
+            aria-label={`Auswahl löschen (${auswahlIds.size})`}
+            title="Ausgewählte Striche löschen (Entf / Backspace)"
+            onClick={loescheAuswahl}
+          >
+            Löschen ({auswahlIds.size})
+          </button>
+        )}
         <div className="auswahl sb-linienwahl" role="group" aria-label="Linienhilfe">
           <button
             type="button"
@@ -1138,6 +1478,7 @@ export function SchreibLeinwand({
         data-seite={seiteNr}
         data-werkzeug={effektivesWerkzeug}
         data-gerade={geradeModus ? "true" : undefined}
+        data-auswahl-ziehen={auswahlZieht ? "true" : undefined}
         data-temp-radierer={tempRadiererAktiv ? "true" : undefined}
         data-radier-modus={werkzeugStand.radierModus}
       >
@@ -1152,7 +1493,7 @@ export function SchreibLeinwand({
           onPointerUp={beimLos}
           onPointerCancel={beimLos}
           onPointerLeave={(e) => {
-            if (!radierZugRef.current && !aktivStrichRef.current) {
+            if (!radierZugRef.current && !aktivStrichRef.current && !auswahlZugRef.current) {
               setzeTempRadierer(false);
               if (e.pointerType === "pen") beendeCanvasStiftKontakt();
             }

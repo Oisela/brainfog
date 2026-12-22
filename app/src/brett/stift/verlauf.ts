@@ -2,7 +2,7 @@ import { istAltGr, istTextfeld } from "../../layout/tastatur";
 
 export const STANDARD_VERLAUF_GRENZE = 100;
 
-export type StiftKuerzelAktion = "stift" | "marker" | "radierer" | "gerade";
+export type StiftKuerzelAktion = "stift" | "marker" | "radierer" | "auswahl" | "gerade";
 
 /** Classifies standard Undo/Redo keyboard shortcuts (Ctrl/Cmd+Z, Ctrl/Cmd+Y, Ctrl/Cmd+Shift+Z). */
 export function verlaufKuerzel(
@@ -17,7 +17,7 @@ export function verlaufKuerzel(
 
 /**
  * Classifies single-key tool shortcuts for the writing sheet (S = Stift, M = Marker, R = Radierer,
- * L = Gerade/Lineal), disabled whenever a text field is focused or Ctrl/Cmd/Alt/AltGr is held.
+ * V = Auswahl, L = Gerade/Lineal), disabled whenever a text field is focused or Ctrl/Cmd/Alt/AltGr is held.
  */
 export function stiftWerkzeugKuerzel(
   e: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey" | "key"> & {
@@ -37,9 +37,26 @@ export function stiftWerkzeugKuerzel(
       return "marker";
     case "r":
       return "radierer";
+    case "v":
+      return "auswahl";
     case "l":
       return "gerade";
     default:
       return null;
   }
+}
+
+/** True when Delete or Backspace should delete selected strokes (never inside text fields or with modifiers). */
+export function istLoeschTaste(
+  e: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey" | "key"> & {
+    target?: EventTarget | null;
+    isComposing?: boolean;
+    defaultPrevented?: boolean;
+    getModifierState?: (keyArg: "AltGraph") => boolean;
+  },
+): boolean {
+  if (e.defaultPrevented || e.isComposing) return false;
+  if (e.ctrlKey || e.metaKey || e.altKey || istAltGr(e)) return false;
+  if (istTextfeld(e.target ?? null)) return false;
+  return e.key === "Delete" || e.key === "Backspace";
 }

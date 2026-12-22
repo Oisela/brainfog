@@ -159,6 +159,16 @@
 .sb-flaeche[data-werkzeug="radierer"] .sb-canvas-live {
   cursor: cell;
 }
+.sb-flaeche[data-werkzeug="auswahl"] .sb-canvas-live {
+  cursor: default;
+}
+.sb-flaeche[data-werkzeug="auswahl"][data-auswahl-ziehen="true"] .sb-canvas-live {
+  cursor: grabbing;
+}
+.sb-auswahl-loeschen {
+  color: var(--bad);
+  border-color: var(--bad);
+}
 
 .sb-seite-anzeige {
   font: 500 var(--t-xs) var(--sans);

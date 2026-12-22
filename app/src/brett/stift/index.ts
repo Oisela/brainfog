@@ -1,4 +1,15 @@
 export {
+  AUSWAHL_PADDING,
+  auswahlBounds,
+  normalisiereBox,
+  punktInBox,
+  strichBounds,
+  stricheInBox,
+  verschiebeStriche,
+  type StrichBox,
+} from "./auswahl";
+
+export {
   NUR_STIFT_KEY,
   PALM_COOLDOWN_MS,
   abonniereHandballen,
@@ -89,9 +100,11 @@ export {
   exportiereSeitenAlsBilder,
   ladeExportHerunter,
   leereLiveEbene,
+  zeichneAuswahlEbene,
   zeichneBasisEbene,
   zeichneLiveEbene,
   zeichneStrichAufCanvas,
+  type AuswahlOverlayOptionen,
   type BasisEbeneOptionen,
   type ExportOptionen,
 } from "./leinwand";
@@ -100,6 +113,7 @@ export { LIVEBLICK_PAUSE_MS, SchreibLeinwand, type SchreibLeinwandProps } from "
 
 export {
   STANDARD_VERLAUF_GRENZE,
+  istLoeschTaste,
   stiftWerkzeugKuerzel,
   verlaufKuerzel,
   type StiftKuerzelAktion,
