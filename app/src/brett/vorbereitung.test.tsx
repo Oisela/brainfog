@@ -130,6 +130,63 @@ describe("Vorbereitung im Hintergrund (VH1)", () => {
     expect(aufrufe("tutor_vorbereitung_weg")).toEqual([{ id: bereit.id }]);
   });
 
+  // #2708: „PDF gelesen“ → „Aufgaben geplant“ → „Theorie vorbereiten“ → Go, or the theory hangs.
+  const uebungslauf = async () => {
+    let fertig!: (v: unknown) => void;
+    let zeilen: unknown[] = [];
+    let art = "laeuft";
+    befehle.tutor_lektion_start = () => ({ quellen: [{ datei: "D5", pfad: "Blatt 5.pdf", gewaehlt: true }], cortex: null });
+    befehle.tutor_uebung_vorbereiten = () => new Promise((ok) => (fertig = ok));
+    befehle.tutor_vorbereitung_stand = (a) => ({ ...bereit, id: a.id, was: "uebung", art, ergebnis: null, zeilen });
+    befehle.tutor_uebung_go = () => ({ kopf: { id: "B5", titel: "Blatt 5" }, plan: "P5" });
+    lektionFenster.oeffne({ datei: "D5", uebung: true, theorie: true });
+    await act(async () => root.render(<StartFenster />));
+    await warte();
+    await act(async () => knopf("Weiter").click());
+    await act(async () => knopf("Los").click());
+    const setze = async (theorie: [string, string]) => {
+      zeilen = [
+        { schritt: "lesen", text: "Gelesen: Blatt 5.pdf", stand: "fertig" },
+        { schritt: "planen", text: "Aufgaben geplant", stand: "fertig" },
+        { schritt: "schreiben", text: theorie[0], stand: theorie[1] },
+      ];
+      await warte(2000);
+    };
+    await setze(["Theorie vorbereiten", "laeuft"]);
+    expect(document.querySelector(".lektion-schritte")?.textContent).toContain("Theorie vorbereiten …");
+    expect(document.querySelector(".lektion-schritte .dreht")).not.toBeNull();
+    return async (theorie: [string, string], warnungen: string[]) => {
+      art = "bereit";
+      zeilen = [...zeilen.slice(0, 2), { schritt: "schreiben", text: theorie[0], stand: theorie[1] }];
+      await act(async () =>
+        fertig({ plan: { titel: "Blatt 5", schritte: [{ titel: "Aufgabe 1" }] }, gelesen: ["Blatt 5.pdf"], antwort: { text: "", warnungen }, chat: null, abschnitte: null }),
+      );
+      await warte(100);
+    };
+  };
+
+  it("#2708: an exercise with theory goes from the PDF through all steps to the started board", async () => {
+    const ende = await uebungslauf();
+    await ende(["Theorie geschrieben", "fertig"], []);
+    expect(document.querySelector(".lektion-schritte .dreht")).toBeNull();
+    await act(async () => knopf("Go").click());
+    await warte();
+    expect(aufrufe("tutor_uebung_go")[0]).toMatchObject({ wunsch: { blatt: "D5", theorie_zuerst: true }, plan: { titel: "Blatt 5" } });
+    expect(lektionFenster.fenster()).toEqual([]);
+  });
+
+  it("#2708: a theory step that was stopped shows why instead of spinning, and Go still starts", async () => {
+    const ende = await uebungslauf();
+    const grund = "Theorie-Kacheln fehlgeschlagen (0 von 1 fertig): seit 120 Sekunden kam nichts Neues, ich habe abgebrochen.";
+    await ende([grund, "fehler"], [grund]);
+    expect(document.querySelector(".lektion-schritte .dreht")).toBeNull();
+    expect(document.querySelector('.lektion-schritte [role="alert"]')?.textContent).toContain(grund);
+    expect(knopf("Theorie erneut bauen")).toBeDefined();
+    await act(async () => knopf("Go").click());
+    await warte();
+    expect(aufrufe("tutor_uebung_go")).toHaveLength(1);
+  });
+
   it("two runs side by side (VH2): a second window does not end the first, each has its own mark and ID", async () => {
     // Never ends, so both stay running; each gets its own steps from the core by its ID.
     befehle.tutor_lektion_vorbereiten = () => new Promise(() => {});

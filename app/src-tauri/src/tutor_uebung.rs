@@ -13,6 +13,7 @@ use lern_core::gefuehrt::FreiChat;
 use lern_core::Vault;
 use std::future::Future;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{Emitter, State};
 
@@ -211,16 +212,145 @@ fn fehlende_theorie_punkte(vault: &Vault, plan_id: &str, aufgaben: usize) -> Vec
     (0..aufgaben).filter(|p| !gebaut.contains(p)).collect()
 }
 
+/// Limits of the step „Theorie vorbereiten“ (#2708). The connections only end a silent stream, and
+/// one round may take some thirty model calls, so without these the step ran into
+/// `VORBEREITEN_FRIST` (20 minutes) before he heard of it.
+#[derive(Clone, Copy)]
+struct TheorieFristen {
+    /// No new tile or script in the log for this long: the tutor hangs.
+    stille: Duration,
+    /// The whole step, however well it goes on.
+    gesamt: Duration,
+}
+
+const THEORIE_FRISTEN: TheorieFristen = TheorieFristen {
+    stille: Duration::from_secs(120),
+    gesamt: Duration::from_secs(8 * 60),
+};
+
+/// What the log shows of the theory of `plan_id`: tiles handed to the probe and finished sections.
+fn theorie_zeilen(vault: &Vault, plan_id: &str) -> usize {
+    lern_core::bretter::protokoll::lesen(vault, None).map_or(0, |log| {
+        log.iter()
+            .filter(|e| {
+                matches!(
+                    e.get("art").and_then(|a| a.as_str()),
+                    Some("wb_probe_bitte" | "wb_abschnitt")
+                ) && e.get("plan").and_then(|p| p.as_str()) == Some(plan_id)
+            })
+            .count()
+    })
+}
+
+/// `runde`, or why it was given up: nothing new in the log for `stille`, or `gesamt` since
+/// `beginn`. Without `beginn` the clock starts with the first theory line in the log.
+async fn bis_theorie_haengt<T>(
+    vault: &Vault,
+    plan_id: &str,
+    fristen: TheorieFristen,
+    mut beginn: Option<Instant>,
+    runde: impl Future<Output = T>,
+) -> Result<T, String> {
+    let mut runde = std::pin::pin!(runde);
+    let takt = Duration::from_secs(1).min(fristen.stille);
+    let mut zeilen = theorie_zeilen(vault, plan_id);
+    let mut zuletzt = Instant::now();
+    loop {
+        tokio::select! {
+            r = &mut runde => return Ok(r),
+            () = tokio::time::sleep(takt) => {}
+        }
+        let neu = theorie_zeilen(vault, plan_id);
+        if neu > zeilen {
+            zeilen = neu;
+            zuletzt = Instant::now();
+            beginn.get_or_insert(zuletzt);
+        }
+        let Some(beginn) = beginn else { continue };
+        if beginn.elapsed() >= fristen.gesamt {
+            return Err(format!(
+                "nach {} Minuten noch nicht fertig, ich habe abgebrochen",
+                fristen.gesamt.as_secs() / 60
+            ));
+        }
+        if zuletzt.elapsed() >= fristen.stille {
+            return Err(format!(
+                "seit {} Sekunden kam nichts Neues, ich habe abgebrochen",
+                fristen.stille.as_secs()
+            ));
+        }
+    }
+}
+
+/// The planning round (with the pages of the sheet), then the theory round (without them: plan and
+/// sheet are in the chat). `frage` gets the order and whether the pictures go along.
+#[allow(clippy::too_many_arguments)]
+async fn plan_und_theorie<F: Future<Output = Result<FreiErgebnis, String>>>(
+    vault: &Vault,
+    wunsch: &UebungWunsch,
+    auftrag: String,
+    plan_id: Option<&str>,
+    fristen: TheorieFristen,
+    on_schreiben: impl FnMut(),
+    abbrechen: impl Fn(),
+    frage: impl Fn(String, bool) -> F,
+) -> Result<(FreiErgebnis, LektionPlan), String> {
+    let planung = Box::pin(vorbereitungsrunde(vault, wunsch, auftrag, |a| {
+        frage(a, true)
+    }));
+    let Some(plan_id) = plan_id else {
+        return planung.await;
+    };
+    // A model that builds tiles before the plan shows him „Theorie vorbereiten“ already now.
+    let planen = TheorieFristen {
+        stille: fristen.gesamt,
+        ..fristen
+    };
+    let (mut antwort, plan) = match bis_theorie_haengt(vault, plan_id, planen, None, planung).await
+    {
+        Ok(r) => r?,
+        Err(grund) => {
+            abbrechen();
+            uebung_schritt_log(
+                vault,
+                "theorie_abbruch",
+                &format!("Phase „Theorie vorbereiten“ vor dem Plan: {grund}"),
+            );
+            return Err(format!(
+                    "Theorie-Kacheln fehlgeschlagen: {grund}. Bitte „Theorie erneut bauen“ versuchen oder ohne Theorie starten."
+                ));
+        }
+    };
+    Box::pin(theorie_nachbauen(
+        vault,
+        plan_id,
+        &plan,
+        &mut antwort,
+        fristen,
+        on_schreiben,
+        abbrechen,
+        |a| frage(a, false),
+    ))
+    .await?;
+    Ok((antwort, plan))
+}
+
 /// Mandatory step 2 in the same preparation chat (LV1976): when „Erst Theorie“ (`plan_id`) was
 /// requested and fewer theory sections (`erklaer::abschnitte`) were built than tasks in the plan,
 /// ask specifically for the missing `punkt` indices (`erklaer_bauen` + `drehbuch_schreiben`),
 /// retrying remaining missing points at most once. Fails if 0 tiles were built in the end.
+///
+/// A round that hangs or breaks off (#2708) ends the step with what is built and a warning: the
+/// plan stands, so he can start without the missing theory.
+#[allow(clippy::too_many_arguments)]
 async fn theorie_nachbauen<F: Future<Output = Result<FreiErgebnis, String>>>(
     vault: &Vault,
     plan_id: &str,
     plan: &LektionPlan,
     antwort: &mut FreiErgebnis,
+    fristen: TheorieFristen,
     mut on_schreiben: impl FnMut(),
+    abbrechen: impl Fn(),
     frage: impl Fn(String) -> F,
 ) -> Result<(), String> {
     let anzahl = plan.schritte.len();
@@ -232,7 +362,8 @@ async fn theorie_nachbauen<F: Future<Output = Result<FreiErgebnis, String>>>(
         return Ok(());
     }
     on_schreiben();
-    for _ in 0..2 {
+    let beginn = Instant::now();
+    for runde in 1..=2 {
         let punkte: String = fehlend
             .iter()
             .map(|&p| format!("- `punkt`: {p} ({})", plan.schritte[p].titel))
@@ -246,11 +377,36 @@ async fn theorie_nachbauen<F: Future<Output = Result<FreiErgebnis, String>>>(
              mit `plan` = `{plan_id}` und dem jeweiligen `punkt` auf (je Zug höchstens eine Kachel, \
              klein und schlank; nur Theorie, nichts von der Aufgabe vorrechnen)."
         );
-        let nachbau = frage(auftrag).await?;
-        antwort.kosten_usd += nachbau.kosten_usd;
-        antwort.warnungen.extend(nachbau.warnungen);
+        let ergebnis =
+            bis_theorie_haengt(vault, plan_id, fristen, Some(beginn), frage(auftrag)).await;
+        let grund = match ergebnis {
+            Ok(Ok(nachbau)) => {
+                antwort.kosten_usd += nachbau.kosten_usd;
+                antwort.warnungen.extend(nachbau.warnungen);
+                None
+            }
+            Ok(Err(e)) if e == crate::tutor_frei::ABGEBROCHEN => return Err(e),
+            Ok(Err(e)) => Some(e),
+            Err(grund) => {
+                abbrechen();
+                Some(grund)
+            }
+        };
         fehlend = fehlende_theorie_punkte(vault, plan_id, anzahl);
         if fehlend.is_empty() {
+            return Ok(());
+        }
+        if let Some(grund) = grund {
+            let gebaut = anzahl - fehlend.len();
+            uebung_schritt_log(
+                vault,
+                "theorie_abbruch",
+                &format!("Phase „Theorie vorbereiten“, Runde {runde}, {gebaut} von {anzahl} fertig: {grund}"),
+            );
+            antwort.warnungen.push(format!(
+                "Theorie-Kacheln fehlgeschlagen ({gebaut} von {anzahl} fertig): {}. Du kannst ohne die fehlende Theorie starten oder sie erneut bauen.",
+                grund.trim_end_matches('.')
+            ));
             return Ok(());
         }
     }
@@ -343,7 +499,7 @@ async fn uebung_vorbereiten(
         None
     };
     let bilder = v.bilder;
-    let frage = |auftrag: String| {
+    let frage = |auftrag: String, mit_bildern: bool| {
         Box::pin(frage_runde_mit_bildern(
             app.clone(),
             state.clone(),
@@ -353,7 +509,11 @@ async fn uebung_vorbereiten(
             kanal.clone(),
             false,
             Zweck::Vorbereiten,
-            bilder.clone(),
+            if mit_bildern {
+                bilder.clone()
+            } else {
+                Vec::new()
+            },
         ))
     };
     uebung_schritt_log(
@@ -361,28 +521,23 @@ async fn uebung_vorbereiten(
         "runde_start",
         &format!("auftrag_bytes={}", v.auftrag.len()),
     );
-    let runde = async {
-        let (mut antwort, plan) =
-            Box::pin(vorbereitungsrunde(vault, &wunsch, v.auftrag, &frage)).await?;
-        if let Some(plan_id) = v.plan.as_deref() {
-            Box::pin(theorie_nachbauen(
-                vault,
-                plan_id,
-                &plan,
-                &mut antwort,
-                || {
-                    lauf.schreiben(vault);
-                    let _ = kanal.send(TutorStueck {
-                        aktion: Some("Theorie vorbereiten".into()),
-                        ..TutorStueck::default()
-                    });
-                },
-                &frage,
-            ))
-            .await?;
-        }
-        Ok((antwort, plan))
-    };
+    let runde = plan_und_theorie(
+        vault,
+        &wunsch,
+        v.auftrag,
+        v.plan.as_deref(),
+        THEORIE_FRISTEN,
+        || {
+            uebung_schritt_log(vault, "theorie_start", "Plan steht");
+            lauf.schreiben(vault);
+            let _ = kanal.send(TutorStueck {
+                aktion: Some("Theorie vorbereiten".into()),
+                ..TutorStueck::default()
+            });
+        },
+        || tutor.frei_abbrechen(),
+        frage,
+    );
     let ergebnis = bis_frist(VORBEREITEN_FRIST, Box::pin(runde), || {
         tutor.frei_abbrechen()
     })
@@ -990,7 +1145,9 @@ mod tests {
             &plan_id,
             &plan,
             &mut antwort,
+            THEORIE_FRISTEN,
             || schreiben_aufrufe += 1,
+            || {},
             |auftrag| {
                 auftraege.borrow_mut().push(auftrag);
                 for p in 0..4 {
@@ -1032,6 +1189,8 @@ mod tests {
             &plan_id,
             &plan,
             &mut antwort,
+            THEORIE_FRISTEN,
+            || {},
             || {},
             |auftrag| {
                 let runde = auftraege.borrow().len();
@@ -1078,6 +1237,8 @@ mod tests {
             &plan_id,
             &plan,
             &mut antwort,
+            THEORIE_FRISTEN,
+            || {},
             || {},
             |_| {
                 aufrufe.set(aufrufe.get() + 1);
@@ -1100,6 +1261,279 @@ mod tests {
         );
     }
 
+    const KURZ: TheorieFristen = TheorieFristen {
+        stille: Duration::from_millis(80),
+        gesamt: Duration::from_secs(20),
+    };
+
+    fn text_ergebnis(text: &str) -> FreiErgebnis {
+        FreiErgebnis {
+            text: text.into(),
+            ..leeres_ergebnis(0.)
+        }
+    }
+
+    /// A vault with one real exercise PDF and the wish „Erst Theorie“ for it.
+    fn blatt_mit_theorie() -> (tempfile::TempDir, tempfile::TempDir, Vault, UebungWunsch) {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::write(
+            drive.path().join("Blatt 5.pdf"),
+            lern_core::testvault::pdf_mit_zeilen(&[vec![
+                (72., 760., 18., "Aufgabe 1: Kraft"),
+                (72., 700., 18., "Aufgabe 2: Energie"),
+            ]]),
+        )
+        .unwrap();
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::einlesen(&v, vid).unwrap();
+        let blatt = dateien::dateien(&v, vid).unwrap()[0].kennung.to_string();
+        let wunsch = serde_json::from_value(serde_json::json!({
+            "blatt": blatt, "theorie_zuerst": true, "selbst": true}))
+        .unwrap();
+        (dir, drive, v, wunsch)
+    }
+
+    fn zeilen(
+        v: &Vault,
+        id: &str,
+    ) -> Vec<(String, lern_core::bretter::vorbereitung::SchrittStand)> {
+        lern_core::bretter::vorbereitung::stand(v, id, crate::tutor_lektion::prozess())
+            .unwrap()
+            .unwrap()
+            .zeilen
+            .into_iter()
+            .map(|z| (z.text, z.stand))
+            .collect()
+    }
+
+    const PLAN_ZWEI: &str = "Titel: Blatt 5\n1. Aufgabe 1: Kraft\n2. Aufgabe 2: Energie";
+
+    /// #2708: the whole way from the PDF to the running exercise, step by step as the window
+    /// shows it; the pages go along with the plan only, never with the theory.
+    #[tokio::test]
+    async fn exercise_from_pdf_runs_through_plan_and_theory_to_the_started_board() {
+        use lern_core::bretter::vorbereitung::SchrittStand::{Fertig, Laeuft};
+        let (_d, _drive, v, wunsch) = blatt_mit_theorie();
+        let id = lern_core::Id::new().to_string();
+        let lauf = Lauf::beginnt(&v, Some(id.clone()), Was::Uebung, &wunsch).unwrap();
+        let vb = uebung::vorbereiten(&v, &wunsch).unwrap();
+        for g in &vb.gelesen {
+            lauf.gelesen(&v, g);
+        }
+        lauf.planen(&v, vb.plan.as_deref());
+        assert_eq!(zeilen(&v, &id)[0].1, Fertig);
+        assert!(zeilen(&v, &id)[0].0.contains("Blatt 5.pdf"));
+        assert_eq!(zeilen(&v, &id)[1].1, Laeuft);
+
+        let plan_id = vb.plan.clone().unwrap();
+        let bilder = std::cell::RefCell::new(Vec::new());
+        let (antwort, plan) = plan_und_theorie(
+            &v,
+            &wunsch,
+            vb.auftrag,
+            Some(&plan_id),
+            THEORIE_FRISTEN,
+            || {
+                lauf.schreiben(&v);
+                let z = zeilen(&v, &id);
+                assert_eq!(z[1], ("Aufgaben geplant".into(), Fertig));
+                assert_eq!(z[2], ("Theorie vorbereiten".into(), Laeuft));
+            },
+            || panic!("nothing to abort"),
+            |_, mit_bildern| {
+                bilder.borrow_mut().push(mit_bildern);
+                let (v, plan_id) = (&v, &plan_id);
+                async move {
+                    if !mit_bildern {
+                        // Lines of the board carry whole seconds: not before the start of the run.
+                        tokio::time::sleep(Duration::from_millis(1100)).await;
+                        lege_theorie_abschnitt(v, plan_id, 0);
+                        lege_theorie_abschnitt(v, plan_id, 1);
+                    }
+                    Ok(text_ergebnis(PLAN_ZWEI))
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(*bilder.borrow(), [true, false]);
+        assert!(antwort.warnungen.is_empty(), "{:?}", antwort.warnungen);
+        lauf.ende(&v, &Ok::<_, String>(serde_json::json!({ "plan": plan })));
+        assert_eq!(zeilen(&v, &id)[2], ("Theorie geschrieben".into(), Fertig));
+
+        let jetzt = Local::now().fixed_offset();
+        let b = uebung::beginne(&v, &wunsch, &plan, jetzt).unwrap();
+        assert!(uebung::weiter(&v, &b.kopf.id, jetzt)
+            .unwrap()
+            .contains("Aufgabe 1"));
+    }
+
+    /// #2708: a theory call that never answers ends within its limit, is stopped, names phase and
+    /// reason in the log and in the step he sees, and leaves the plan to start with.
+    #[tokio::test]
+    async fn hanging_theory_call_ends_in_time_and_keeps_the_plan() {
+        use lern_core::bretter::vorbereitung::SchrittStand;
+        let (_d, _drive, v, wunsch) = blatt_mit_theorie();
+        let id = lern_core::Id::new().to_string();
+        let lauf = Lauf::beginnt(&v, Some(id.clone()), Was::Uebung, &wunsch).unwrap();
+        let plan_id = lern_core::Id::new().to_string();
+        lauf.planen(&v, Some(&plan_id));
+        let gestoppt = std::cell::Cell::new(0);
+        let los = Instant::now();
+        let (antwort, plan) = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            Some(&plan_id),
+            KURZ,
+            || lauf.schreiben(&v),
+            || gestoppt.set(gestoppt.get() + 1),
+            |_, planen| async move {
+                if planen {
+                    Ok(text_ergebnis(PLAN_ZWEI))
+                } else {
+                    std::future::pending().await
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            los.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            los.elapsed()
+        );
+        assert_eq!(gestoppt.get(), 1);
+        assert_eq!(plan.schritte.len(), 2);
+        let log = lern_core::applog::letzte(&v, 5);
+        assert!(
+            log.iter().any(
+                |z| z.contains("theorie_abbruch: Phase „Theorie vorbereiten“, Runde 1")
+                    && z.contains("nichts Neues")
+            ),
+            "{log:?}"
+        );
+        let r = serde_json::json!({
+            "plan": plan, "antwort": { "warnungen": antwort.warnungen }
+        });
+        lauf.ende(&v, &Ok::<_, String>(r));
+        let z = &zeilen(&v, &id)[2];
+        assert_eq!(z.1, SchrittStand::Fehler);
+        assert!(
+            z.0.contains("Theorie-Kacheln fehlgeschlagen") && z.0.contains("abgebrochen"),
+            "{z:?}"
+        );
+    }
+
+    /// #2708: the limit counts from the last finished tile, so slow but steady work goes on, and
+    /// what was built before the hang stays.
+    #[tokio::test]
+    async fn steady_theory_outlives_the_silence_limit_and_a_later_hang_keeps_its_tiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let plan = vier_aufgaben_plan();
+        let plan_id = lern_core::Id::new().to_string();
+        let mut antwort = leeres_ergebnis(0.);
+        let fristen = TheorieFristen {
+            stille: Duration::from_secs(2),
+            ..KURZ
+        };
+        theorie_nachbauen(
+            &v,
+            &plan_id,
+            &plan,
+            &mut antwort,
+            fristen,
+            || {},
+            || {},
+            |_| async {
+                for p in 0..3 {
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    lege_theorie_abschnitt(&v, &plan_id, p);
+                }
+                std::future::pending().await
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(fehlende_theorie_punkte(&v, &plan_id, 4), [3]);
+        assert!(
+            antwort.warnungen[0].contains("3 von 4"),
+            "{:?}",
+            antwort.warnungen
+        );
+    }
+
+    /// #2708: a connection that breaks during the theory keeps the plan too; his own cancel ends all.
+    #[tokio::test]
+    async fn broken_theory_call_keeps_the_plan_but_his_cancel_ends_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        v.set_device("test").unwrap();
+        let plan = vier_aufgaben_plan();
+        let plan_id = lern_core::Id::new().to_string();
+        for (fehler, geht) in [
+            ("Keine Antwort vom Server.", true),
+            (crate::tutor_frei::ABGEBROCHEN, false),
+        ] {
+            let mut antwort = leeres_ergebnis(0.);
+            let r = theorie_nachbauen(
+                &v,
+                &plan_id,
+                &plan,
+                &mut antwort,
+                KURZ,
+                || {},
+                || {},
+                |_| std::future::ready(Err(fehler.to_string())),
+            )
+            .await;
+            assert_eq!(r.is_ok(), geht, "{r:?}");
+            assert_eq!(
+                antwort
+                    .warnungen
+                    .iter()
+                    .any(|w| w.contains("Keine Antwort")),
+                geht
+            );
+        }
+    }
+
+    /// #2708: a model that builds a tile before the plan and then hangs is stopped as well; planning
+    /// itself, with no tile yet, has no limit of this step.
+    #[tokio::test]
+    async fn hang_after_an_early_tile_ends_the_planning_round() {
+        let (_d, _drive, v, wunsch) = blatt_mit_theorie();
+        let plan_id = lern_core::Id::new().to_string();
+        let gestoppt = std::cell::Cell::new(false);
+        let err = plan_und_theorie(
+            &v,
+            &wunsch,
+            "Blatt lesen".into(),
+            Some(&plan_id),
+            TheorieFristen {
+                gesamt: Duration::from_millis(80),
+                ..KURZ
+            },
+            || {},
+            || gestoppt.set(true),
+            |_, _| async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                lege_theorie_abschnitt(&v, &plan_id, 0);
+                std::future::pending().await
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(gestoppt.get());
+        assert!(err.contains("Theorie-Kacheln fehlgeschlagen"), "{err}");
+        assert_eq!(fehlende_theorie_punkte(&v, &plan_id, 1), [0usize; 0]);
+    }
+
     #[tokio::test]
     async fn theory_first_skips_followup_when_all_tiles_already_built() {
         let dir = tempfile::tempdir().unwrap();
@@ -1119,7 +1553,9 @@ mod tests {
             &plan_id,
             &plan,
             &mut antwort,
+            THEORIE_FRISTEN,
             || schreiben_aufrufe += 1,
+            || {},
             |_| {
                 aufrufe.set(aufrufe.get() + 1);
                 std::future::ready(Ok(leeres_ergebnis(0.01)))

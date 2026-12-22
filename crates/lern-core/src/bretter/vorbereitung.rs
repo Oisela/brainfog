@@ -551,6 +551,12 @@ fn stand_von(l: &Lauf, prozess: &str) -> Vorbereitung {
                     )
                 })
             });
+            // #2708: why no theory was built, instead of only that none was.
+            let teil_text = teil_text.or_else(|| {
+                (abschnitte_fehlen && l.was == Was::Uebung)
+                    .then(|| teil_hinweis.clone())
+                    .flatten()
+            });
             Zeile {
                 schritt: sch,
                 text: teil_text

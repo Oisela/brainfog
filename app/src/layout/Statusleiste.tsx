@@ -272,6 +272,18 @@ function Vorbereitungen({ onWaehle }: { onWaehle: (id: AnsichtId) => void }) {
                         >
                           Anderes Modell
                         </button>
+                        {hatSchrittFehler && lauf.was === "Übung" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              zu();
+                              onWaehle("tutor");
+                              if (!lektionFenster.starte(lauf.key)) lektionFenster.setzeKlein(false, lauf.key);
+                            }}
+                          >
+                            Ohne Theorie starten
+                          </button>
+                        )}
                       </div>
                       <button
                         type="button"

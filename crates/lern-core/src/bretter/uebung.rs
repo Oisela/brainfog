@@ -226,9 +226,12 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
     let (theorie_plan, theorie_block, vorlagen_block) = if w.theorie_zuerst {
         let plan_id = crate::Id::new().to_string();
         let block = format!(
-            "\nEr hat „Erst kurz die Theorie dazu“ gewählt: Bau zusätzlich für jede Aufgabe des \
-             Plans eine echte Theorie-Erklärkachel samt Drehbuch schon jetzt in der Vorbereitung \
-             (mit `plan` {plan_id} und `punkt` ab 0 in Reihenfolge der Aufgaben: erste Aufgabe \
+            "\nEr hat „Erst kurz die Theorie dazu“ gewählt. Bau in dieser Runde noch keine \
+             Kachel: Gib zuerst den vollständigen nummerierten Plan und den ```loesung … ```-Block \
+             als Text aus (im ```loesung```-JSON: `titel` nur bei `art: \"schritt\"`, `skript` nur \
+             an Formelzeilen, jede Formel als genau ein `$…$`, jede Teilaufgabe genau ein \
+             `ergebnis` mit `stufe: \"schluss\"`). Danach bekommst du einen eigenen Auftrag, für \
+             jede Aufgabe des Plans eine echte Theorie-Erklärkachel samt Drehbuch zu bauen (mit `plan` {plan_id} und `punkt` ab 0 in Reihenfolge der Aufgaben: erste Aufgabe \
              `punkt` 0, zweite `punkt` 1 …). Die Theorie erklärt Begriffe, Zusammenhänge und \
              Formeln aus dem Skriptum für die Aufgabe, löst aber nichts von ihr (kein Anfang, \
              keine Zeile, kein Wert):\n\
@@ -239,11 +242,7 @@ pub fn vorbereiten(vault: &Vault, w: &UebungWunsch) -> Result<Vorbereitung> {
              Befehle an die Kachel (nur Schritte, Teile und Regler aus der Probe), dazu ein, zwei \
              Verständnisfragen mit Rückmeldung je Antwort und alle wichtigen Formeln.\n\
              Schick je Zug höchstens eine Kachel (`erklaer_bauen`), nie mehrere auf einmal, und \
-             halt jede Kachel klein und schlank. Gib danach am Ende auf jeden Fall den \
-             vollständigen nummerierten Plan und den ```loesung … ```-Block als Text aus (im \
-             ```loesung```-JSON: `titel` nur bei `art: \"schritt\"`, `skript` nur an Formelzeilen, \
-             jede Formel als genau ein `$…$`, jede Teilaufgabe genau ein `ergebnis` mit \
-             `stufe: \"schluss\"`).\n"
+             halt jede Kachel klein und schlank.\n"
         );
         (
             Some(plan_id),
