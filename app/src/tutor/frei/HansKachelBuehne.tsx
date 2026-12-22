@@ -361,6 +361,8 @@ export function HansKachelBuehne({
   const buehneRef = useRef<HTMLElement>(null);
   const flaecheRef = useRef<HTMLDivElement>(null);
   const zieht = useRef(false);
+  const ziehCleanupRef = useRef<(() => void) | null>(null);
+  const uebernommenTimerRef = useRef<number | undefined>(undefined);
 
   // #1894: in a real Vault lesson/exercise, never fall back to hardcoded Optik demo tiles.
   const sichtbareKacheln = istEchtesBrett ? stand.kacheln.filter((k) => k.art === "html") : stand.kacheln;
@@ -385,6 +387,7 @@ export function HansKachelBuehne({
     const spalte = buehneRef.current?.parentElement;
     if (!spalte) return;
     e.preventDefault();
+    ziehCleanupRef.current?.();
     if (stand.fokus) hansKachelBus.setzeFokus(false, kontext);
     zieht.current = true;
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -397,18 +400,24 @@ export function HansKachelBuehne({
       setHoehe(begrenzt);
     };
 
-    const ende = () => {
-      if (!zieht.current) return;
+    const entferneListener = () => {
       zieht.current = false;
       window.removeEventListener("pointermove", bewegen);
       window.removeEventListener("pointerup", ende);
       window.removeEventListener("pointercancel", ende);
+      if (ziehCleanupRef.current === entferneListener) ziehCleanupRef.current = null;
+    };
+
+    const ende = () => {
+      if (!zieht.current) return;
+      entferneListener();
       setHoehe((h) => {
         speichereHoehe(h);
         return h;
       });
     };
 
+    ziehCleanupRef.current = entferneListener;
     window.addEventListener("pointermove", bewegen);
     window.addEventListener("pointerup", ende);
     window.addEventListener("pointercancel", ende);
@@ -416,7 +425,8 @@ export function HansKachelBuehne({
 
   useEffect(() => {
     return () => {
-      zieht.current = false;
+      ziehCleanupRef.current?.();
+      window.clearTimeout(uebernommenTimerRef.current);
     };
   }, []);
 
@@ -473,7 +483,8 @@ export function HansKachelBuehne({
                     },
                   });
                   setUebernommenHinweis(true);
-                  window.setTimeout(() => setUebernommenHinweis(false), 1800);
+                  window.clearTimeout(uebernommenTimerRef.current);
+                  uebernommenTimerRef.current = window.setTimeout(() => setUebernommenHinweis(false), 1800);
                 }}
               >
                 {uebernommenHinweis ? "✓ In Lektion" : "↓ In Lektion"}

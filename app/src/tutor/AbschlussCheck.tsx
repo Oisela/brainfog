@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { SymbolBild } from "../design/SymbolBild";
 import {
   ONBOARDING_HINWEIS_TEXT,
@@ -67,6 +67,11 @@ export function AbschlussCheck({ brettId, titel, kern = null, cortex = null, mod
   const [gespeichert, setGespeichert] = useState<AbschlussSignal | null>(null);
   const [speichert, setSpeichert] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
+  const laufRef = useRef(0);
+
+  useEffect(() => () => {
+    laufRef.current += 1;
+  }, [brettId]);
 
   useEffect(() => {
     if (gespeichert || restSek <= 0) return;
@@ -78,6 +83,7 @@ export function AbschlussCheck({ brettId, titel, kern = null, cortex = null, mod
 
   async function speichern() {
     if (speichert || gespeichert) return;
+    const lauf = ++laufRef.current;
     setSpeichert(true);
     setFehler(null);
     try {
@@ -92,12 +98,14 @@ export function AbschlussCheck({ brettId, titel, kern = null, cortex = null, mod
         passung,
         erklaer_zutrauen: zutrauen,
       });
+      if (laufRef.current !== lauf) return;
       setGespeichert(signal);
       onFertig?.(signal);
     } catch (e) {
+      if (laufRef.current !== lauf) return;
       setFehler(fehlerText(e));
     } finally {
-      setSpeichert(false);
+      if (laufRef.current === lauf) setSpeichert(false);
     }
   }
 

@@ -1749,6 +1749,8 @@ export function StrukturArbeitsflaeche({
   );
 
   useEffect(() => {
+    window.clearTimeout(ansatzHinweisTimer.current);
+    setAnsatzHinweis(null);
     setOffeneStufen({});
     setHilfeIndex({});
     setBlattNotizen({});
@@ -1839,13 +1841,16 @@ export function StrukturArbeitsflaeche({
     void tauriBrettApi.wache(brettId).catch(() => {});
     void lade();
     tauriBrettApi
-      .beiVerlauf(() => void lade())
+      .beiVerlauf(() => {
+        if (aktiv) void lade();
+      })
       .then(
         (weg) => (aktiv ? (abmeldenVerlauf = weg) : weg()),
         () => {},
       );
     tauriBrettApi
       .bei((s) => {
+        if (!aktiv) return;
         if (s.id === brettId) {
           const meins = ++standNr;
           void uebernimmStand(s, meins);

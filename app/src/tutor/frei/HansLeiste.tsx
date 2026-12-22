@@ -610,7 +610,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       window.clearTimeout(weiterTimer.current);
       window.clearTimeout(impulsTimer.current);
     },
-    [],
+    [belegt],
   );
 
   // New text follows only if the reader stood at the end; reading back during a block must not jump.
@@ -923,11 +923,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     let aktiv = true;
     let unlisten: (() => void) | undefined;
     void listen<"start" | "schauen" | "mikro">("liveblick-kuerzel", (ev) => {
+      if (!aktiv) return;
       verarbeiteLiveKuerzel(ev.payload);
-    }).then((fn) => {
-      if (aktiv) unlisten = fn;
-      else fn();
-    });
+    })
+      .then((fn) => {
+        if (aktiv) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
     return () => {
       aktiv = false;
       unlisten?.();

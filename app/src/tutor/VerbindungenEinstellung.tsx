@@ -439,7 +439,12 @@ function VerbindungZeile({
   const [frage, setFrage] = useState(false);
   const keyFeld = useRef<HTMLInputElement>(null);
   const loeschen = useRef<HTMLButtonElement>(null);
+  const fokusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const p = `v-${v.id}`;
+
+  useEffect(() => () => {
+    if (fokusTimer.current !== null) clearTimeout(fokusTimer.current);
+  }, []);
 
   async function keyAktion(wert: string | null) {
     if (keyLaeuft) return;
@@ -622,7 +627,11 @@ function VerbindungZeile({
                   autoFocus
                   onClick={() => {
                     setFrage(false);
-                    setTimeout(() => loeschen.current?.focus(), 0);
+                    if (fokusTimer.current !== null) clearTimeout(fokusTimer.current);
+                    fokusTimer.current = setTimeout(() => {
+                      fokusTimer.current = null;
+                      loeschen.current?.focus();
+                    }, 0);
                   }}
                 >
                   Behalten
@@ -755,6 +764,11 @@ function NeueVerbindung({
   const [entwurf, setEntwurf] = useState<Verbindung | null>(null);
   const [key, setKey] = useState("");
   const knopf = useRef<HTMLButtonElement>(null);
+  const fokusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (fokusTimer.current !== null) clearTimeout(fokusTimer.current);
+  }, []);
 
   function beginne(a: ArtWahl) {
     onFehlerWeg?.();
@@ -778,7 +792,11 @@ function NeueVerbindung({
     setArt(null);
     setEntwurf(null);
     setKey("");
-    setTimeout(() => knopf.current?.focus(), 0);
+    if (fokusTimer.current !== null) clearTimeout(fokusTimer.current);
+    fokusTimer.current = setTimeout(() => {
+      fokusTimer.current = null;
+      knopf.current?.focus();
+    }, 0);
   };
   const istOpenRouter = art.art === "openrouter";
   const modelleGueltig = !istOpenRouter || (Boolean(entwurf.modelle.normal.trim()) && Boolean(entwurf.modelle.schnell.trim()));
