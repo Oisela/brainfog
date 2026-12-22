@@ -391,6 +391,39 @@ describe("tutor cleanup hardening (#2665)", () => {
     expect(st.zustand().ansicht).toBeNull();
   });
 
+  it("GefuehrtSteuerung: starte() discards an earlier pending oeffne() and keeps its own turn", async () => {
+    const oldSession = deferred<SitzungsAnsicht>();
+    const newTurn = deferred<unknown>();
+    const makeAnsicht = (id: string, zug_offen = false): SitzungsAnsicht =>
+      ({ id, thema: id, modus: "lektion", phase: "probe", zug_offen, nachrichten: [], plan: [], quellen: [], kosten_usd: 0, seite_moeglich: false }) as unknown as SitzungsAnsicht;
+
+    const api = {
+      stand: vi.fn(async () => ({ bereit: true, grund: null, budget: null, abbrechbar: false, aufwaende: [], sitzungen: [], quellen: [] })),
+      laden: vi.fn(() => oldSession.promise),
+      start: vi.fn(async () => makeAnsicht("s3", true)),
+      zug: vi.fn(() => newTurn.promise),
+    } as unknown as GefuehrtApi;
+
+    const st = new GefuehrtSteuerung(api);
+    await st.lade();
+
+    const pendingOpen = st.oeffne("s2");
+    const starting = st.starte({ thema: "s3", modus: "lektion" } as never, []);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(st.zustand().ansicht?.id).toBe("s3");
+
+    oldSession.resolve(makeAnsicht("s2", false));
+    expect(await pendingOpen).toBe(false);
+    expect(st.zustand().ansicht?.id).toBe("s3");
+    expect(st.laeuft()).toBe(true);
+
+    newTurn.resolve({ antwort: { text: "Frage", abgelehnt: false, warnungen: [] }, ansicht: makeAnsicht("s3", false) });
+    await starting;
+    expect(st.laeuft()).toBe(false);
+    expect(st.zustand().ansicht?.id).toBe("s3");
+  });
+
   it("HansLeiste unregisters Tauri liveblick-kuerzel listener immediately when listen() resolves after unmount", async () => {
     (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
     const pendingListen = deferred<() => void>();

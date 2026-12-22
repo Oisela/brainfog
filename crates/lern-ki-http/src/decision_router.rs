@@ -447,8 +447,7 @@ impl<T: DecisionTransport> DecisionRouter<T> {
         let schwelle = self.konfig.schwelle;
         let geschaetzt_ein = vault.map_or(0, |_| schaetze_input_tokens(anfrage));
         let endpunkte = self.endpunkte();
-        let erster = endpunkte.first().copied();
-        let mut netz_versucht = false;
+        let mut zuletzt = None;
 
         let ergebnis = tokio::time::timeout(self.konfig.timeout, async {
             for endpunkt in endpunkte {
@@ -472,7 +471,7 @@ impl<T: DecisionTransport> DecisionRouter<T> {
                     }
                     None => None,
                 };
-                netz_versucht = true;
+                zuletzt = Some(endpunkt);
                 match transport.entscheide(endpunkt, anfrage).await {
                     Ok(antwort) => {
                         if let (Some(v), Some(id)) = (vault, reservierung) {
@@ -532,15 +531,19 @@ impl<T: DecisionTransport> DecisionRouter<T> {
         match ergebnis {
             Ok(Some(entscheidung)) => return entscheidung,
             Ok(None) => {}
-            // The first one tried ate the deadline; if it was the second, it is first next time.
+            // The endpoint that was running ate the deadline; skip it next time.
             Err(_) => {
-                if let Some(e) = erster.filter(|_| netz_versucht) {
+                if let Some(e) = zuletzt {
                     merke_ausfall(&self.konfig.basis_url, self.modell_fuer(e));
                 }
             }
         }
         let mut fallback = heuristik_waehlen(anfrage);
-        fallback.ms = if netz_versucht { elapsed_ms(start) } else { 0 };
+        fallback.ms = if zuletzt.is_some() {
+            elapsed_ms(start)
+        } else {
+            0
+        };
         fallback.quelle = EntscheidungsQuelle::Heuristik;
         fallback
     }
@@ -758,6 +761,44 @@ mod tests {
             assert_eq!((ent.ms, ent.vorlage.as_str()), (0, "strahlengang"));
         }
         assert_eq!(zaehler.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn hanging_fallback_pauses_fallback_instead_of_primary_after_transient_error() {
+        struct Primary500ThenSlowFallback;
+        impl DecisionTransport for Primary500ThenSlowFallback {
+            fn entscheide<'a>(
+                &'a self,
+                endpunkt: DecisionEndpunkt,
+                _anfrage: &'a str,
+            ) -> Pin<
+                Box<
+                    dyn Future<Output = Result<TransportAntwort, DecisionTransportFehler>>
+                        + Send
+                        + 'a,
+                >,
+            > {
+                Box::pin(async move {
+                    match endpunkt {
+                        DecisionEndpunkt::DecisionsApi => {
+                            Err(DecisionTransportFehler::Http { status: 500 })
+                        }
+                        DecisionEndpunkt::FlashLite => {
+                            tokio::time::sleep(Duration::from_millis(2_500)).await;
+                            Err(DecisionTransportFehler::Netz("timeout".into()))
+                        }
+                    }
+                })
+            }
+        }
+        let konfig = DecisionRouterKonfig {
+            timeout: Duration::from_millis(100),
+            ..isolierte_konfig("hanging-fallback")
+        };
+        let router = DecisionRouter::neu(Some(Primary500ThenSlowFallback), konfig.clone());
+        assert!(router.waehle("Sammellinse Brennpunkt").await.ms >= 90);
+        assert!(!pausiert(&konfig.basis_url, &konfig.decision_modell));
+        assert!(pausiert(&konfig.basis_url, &konfig.flash_lite_modell));
     }
 
     #[tokio::test]

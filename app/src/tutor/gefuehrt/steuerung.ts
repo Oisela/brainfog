@@ -185,6 +185,7 @@ export class GefuehrtSteuerung {
     if (!this.z.stand?.bereit || this.laeuft()) return false;
     try {
       const ansicht = await this.api.start(wunsch, inhalte.map((t) => t.lektion));
+      this.oeffneNr++;
       this.setze({ ansicht, angebot: null, zeile: null, stopp: false });
       return true;
     } catch (e) {
