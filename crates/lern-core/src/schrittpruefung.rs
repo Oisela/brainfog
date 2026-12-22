@@ -2139,4 +2139,137 @@ mod tests {
             PruefUrteil::Korrekt
         );
     }
+
+    #[test]
+    fn unclosed_brackets_return_deterministic_error_without_panic() {
+        for kaputt in [
+            "(a + b",
+            "{a + b",
+            r"\left(a + b",
+            r"\left{a + b",
+            r"\left(a + b\right",
+            r"\left",
+            r"\frac{a + b",
+            r"\frac{a}{b",
+            r"\sqrt{a + b",
+            r"\sqrt[3{a}",
+            r"\mathrm{kg",
+        ] {
+            assert!(
+                matches!(
+                    pruefe_kette(&[kaputt], None),
+                    PruefUrteil::Fehler(SchrittBefund {
+                        schritt_index: 0,
+                        fehlerklasse: Fehlerklasse::Syntax,
+                        ..
+                    })
+                ),
+                "{kaputt:?} must return Syntax"
+            );
+        }
+        // Square brackets are reserved for non-Level-1 notation (e.g. commutators).
+        for eckig in ["[a + b", r"\left[a + b"] {
+            assert!(
+                matches!(
+                    pruefe_kette(&[eckig], None),
+                    PruefUrteil::Unentscheidbar {
+                        schritt_index: 0,
+                        ..
+                    }
+                ),
+                "{eckig:?} must return Unentscheidbar"
+            );
+        }
+    }
+
+    #[test]
+    fn deeply_nested_expressions_hit_depth_limit_without_stack_overflow() {
+        let tiefe_rund = format!("{}x{}", "(".repeat(100), ")".repeat(100));
+        let tiefe_geschweift = format!("{}x{}", "{".repeat(100), "}".repeat(100));
+        let tiefe_minus = format!("{}x", "-".repeat(100));
+        let tiefe_potenz = format!("{}x", "x^".repeat(100));
+        let tiefe_brueche = format!("{}1{}", r"\frac{".repeat(70), "}{1}".repeat(70));
+        let tiefe_wurzeln = format!("{}x{}", r"\sqrt{".repeat(70), "}".repeat(70));
+
+        for tief in [
+            tiefe_rund,
+            tiefe_geschweift,
+            tiefe_minus,
+            tiefe_potenz,
+            tiefe_brueche,
+            tiefe_wurzeln,
+        ] {
+            assert!(
+                matches!(
+                    pruefe_kette(&[&tief], None),
+                    PruefUrteil::Fehler(SchrittBefund {
+                        schritt_index: 0,
+                        fehlerklasse: Fehlerklasse::Syntax,
+                        ..
+                    }) | PruefUrteil::Unentscheidbar {
+                        schritt_index: 0,
+                        ..
+                    }
+                ),
+                "deeply nested input must fail deterministically"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_and_unicode_whitespace_steps_are_handled_deterministically() {
+        assert_eq!(pruefe_kette(&[], None), PruefUrteil::Korrekt);
+        assert_eq!(
+            pruefe_kette(&["", "   ", "\t\n\u{00A0}\u{2003}"], None),
+            PruefUrteil::Korrekt
+        );
+        assert!(matches!(
+            pruefe_kette(&["x", "="], None),
+            PruefUrteil::Fehler(SchrittBefund {
+                schritt_index: 1,
+                fehlerklasse: Fehlerklasse::Syntax,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn multibyte_utf8_characters_never_panic_at_slice_boundaries() {
+        // Valid Greek Unicode expressions stay Korrekt.
+        assert_eq!(pruefe_kette(&["α + β = β + α"], None), PruefUrteil::Korrekt);
+        assert_eq!(
+            pruefe_kette(&["π * r² = r^2 · π"], None),
+            PruefUrteil::Korrekt
+        );
+
+        // Umlauts, emojis, and unsupported symbols at command/slice boundaries fail cleanly.
+        for eingabe in [
+            "Länge = 5",
+            r"\text{Länge} = 5",
+            "1 + 🚀 = 2",
+            r"\frac{🚀}{α}",
+            r"\sqrt[α]{β",
+            r"\α = 1",
+            r"\🚀 = 1",
+            "α + 👩‍🔬 = β",
+            "a_{ä} = 1",
+            "√α = 1",
+        ] {
+            let urteil = pruefe_kette(&[eingabe], None);
+            assert!(
+                matches!(
+                    urteil,
+                    PruefUrteil::Fehler(SchrittBefund {
+                        schritt_index: 0,
+                        fehlerklasse: Fehlerklasse::Syntax,
+                        ..
+                    }) | PruefUrteil::Unentscheidbar {
+                        schritt_index: 0,
+                        ..
+                    }
+                ),
+                "{eingabe:?} must return Syntax or Unentscheidbar, got {urteil:?}"
+            );
+        }
+    }
 }

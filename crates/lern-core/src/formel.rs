@@ -56,7 +56,7 @@ pub fn formel_teilstuecke(latex: &str) -> Vec<FormelTeil> {
 /// longer than the voice word limit.
 pub fn formel_sprechtext(latex: &str) -> Option<String> {
     let kern = entpacke_mathe_rahmen(latex);
-    if kern.is_empty() {
+    if kern.is_empty() || ist_zu_tief(kern) {
         return None;
     }
     formel_in_worten(kern)
@@ -124,9 +124,13 @@ pub(crate) fn entpacke_mathe_rahmen(raw: &str) -> &str {
 }
 
 fn flachklopfen(k: &Knoten, id: &str, tiefe: usize, aus: &mut Vec<FormelTeil>) {
-    let sprechtext = formel_worte(&k.latex)
-        .map(|w| w.join(" "))
-        .unwrap_or_default();
+    let sprechtext = if ist_zu_tief(&k.latex) {
+        String::new()
+    } else {
+        formel_worte(&k.latex)
+            .map(|w| w.join(" "))
+            .unwrap_or_default()
+    };
     aus.push(FormelTeil {
         id: id.to_string(),
         latex: k.latex.clone(),
@@ -734,7 +738,7 @@ fn entpacke_geschweift(s: &str) -> Option<&str> {
 }
 
 fn entpacke_klammer(s: &str) -> Option<&str> {
-    if befehl_passt(s, r"\left") && finde_left_right_ende(s, 0) == s.len() {
+    if befehl_passt(s, r"\left") && finde_left_right_geschlossen(s, 0) == Some(s.len()) {
         let nach_left = ueberspringe_raum(s, r"\left".len());
         if !matches!(s.as_bytes().get(nach_left), Some(b'(' | b'[' | b'|')) {
             return None;
@@ -789,6 +793,10 @@ fn finde_klammer_ende(s: &str, start: usize, offen: u8, zu: u8) -> usize {
 }
 
 fn finde_left_right_ende(s: &str, start: usize) -> usize {
+    finde_left_right_geschlossen(s, start).unwrap_or(s.len())
+}
+
+fn finde_left_right_geschlossen(s: &str, start: usize) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut tiefe = 0usize;
     let mut i = start;
@@ -811,13 +819,257 @@ fn finde_left_right_ende(s: &str, start: usize) -> usize {
                 i += naechste_char_len(s, i);
             }
             if tiefe == 0 {
-                return i;
+                return Some(i);
             }
             continue;
         }
         i += naechste_char_len(s, i);
     }
-    bytes.len()
+    None
+}
+
+/// Iterative nesting guard matching FS2's recursive reader so adversarial LaTeX cannot overflow the stack.
+fn ist_zu_tief(s: &str) -> bool {
+    #[derive(Clone, Copy)]
+    enum Rahmen {
+        Gruppe,
+        Args(usize),
+        Grenzen(u8),
+    }
+
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    let mut rund = 0usize;
+    let mut eckig = 0usize;
+    let mut left_tiefe = 0usize;
+    let mut dirac_tiefe = 0usize;
+    let mut rahmen: Vec<Rahmen> = Vec::new();
+
+    let beende_atom = |rahmen: &mut Vec<Rahmen>, nach: usize| {
+        let naechster = ueberspringe_raum(s, nach);
+        let folgt_grenze = matches!(bytes.get(naechster), Some(b'_' | b'^'));
+        while let Some(top) = rahmen.last_mut() {
+            match top {
+                Rahmen::Gruppe => break,
+                Rahmen::Args(rest) => {
+                    *rest -= 1;
+                    if *rest == 0 {
+                        rahmen.pop();
+                    } else {
+                        break;
+                    }
+                }
+                Rahmen::Grenzen(rest) => {
+                    if *rest > 1 && folgt_grenze {
+                        *rest -= 1;
+                        break;
+                    }
+                    rahmen.pop();
+                }
+            }
+        }
+    };
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'\\' {
+            let rest = &s[i..];
+            let weiter = befehl_ende(s, i);
+            if befehl_passt(rest, r"\left") {
+                left_tiefe += 1;
+                if left_tiefe > MAX_TIEFE {
+                    return true;
+                }
+                beende_atom(&mut rahmen, weiter);
+            } else if befehl_passt(rest, r"\right") {
+                left_tiefe = left_tiefe.saturating_sub(1);
+                beende_atom(&mut rahmen, weiter);
+            } else if befehl_passt(rest, r"\langle") {
+                dirac_tiefe += 1;
+                if dirac_tiefe > MAX_TIEFE {
+                    return true;
+                }
+                beende_atom(&mut rahmen, weiter);
+            } else if befehl_passt(rest, r"\rangle") {
+                dirac_tiefe = dirac_tiefe.saturating_sub(1);
+                beende_atom(&mut rahmen, weiter);
+            } else if [r"\frac", r"\dfrac", r"\tfrac"]
+                .iter()
+                .any(|cmd| befehl_passt(rest, cmd))
+            {
+                rahmen.push(Rahmen::Args(2));
+                if rahmen.len() > MAX_TIEFE {
+                    return true;
+                }
+            } else if befehl_passt(rest, r"\sqrt") {
+                let mut p = ueberspringe_raum(s, weiter);
+                if p < bytes.len() && bytes[p] == b'[' {
+                    p = s[p..].find(']').map_or(bytes.len(), |rel| p + rel + 1);
+                }
+                rahmen.push(Rahmen::Args(1));
+                if rahmen.len() > MAX_TIEFE {
+                    return true;
+                }
+                i = p;
+                continue;
+            } else if [
+                r"\braket",
+                r"\ket",
+                r"\bra",
+                r"\overline",
+                r"\tilde",
+                r"\ddot",
+                r"\vec",
+                r"\hat",
+                r"\dot",
+                r"\bar",
+            ]
+            .iter()
+            .any(|cmd| befehl_passt(rest, cmd))
+            {
+                rahmen.push(Rahmen::Args(1));
+                if rahmen.len() > MAX_TIEFE {
+                    return true;
+                }
+            } else if [
+                r"\sum", r"\prod", r"\int", r"\oint", r"\limsup", r"\liminf", r"\lim", r"\sup",
+                r"\inf", r"\max", r"\min",
+            ]
+            .iter()
+            .any(|cmd| befehl_passt(rest, cmd))
+            {
+                let mut p = ueberspringe_raum(s, weiter);
+                if befehl_passt(&s[p..], r"\limits") {
+                    p = ueberspringe_raum(s, p + r"\limits".len());
+                } else if befehl_passt(&s[p..], r"\nolimits") {
+                    p = ueberspringe_raum(s, p + r"\nolimits".len());
+                }
+                if matches!(bytes.get(p), Some(b'_' | b'^')) {
+                    rahmen.push(Rahmen::Grenzen(2));
+                    if rahmen.len() > MAX_TIEFE {
+                        return true;
+                    }
+                } else {
+                    beende_atom(&mut rahmen, p);
+                }
+                i = p;
+                continue;
+            } else if [
+                r"\operatorname",
+                r"\boldsymbol",
+                r"\mathcal",
+                r"\mathrm",
+                r"\mathbf",
+                r"\mathit",
+                r"\mathbb",
+                r"\text",
+                r"\bm",
+            ]
+            .iter()
+            .any(|cmd| befehl_passt(rest, cmd))
+            {
+                let p = ueberspringe_raum(s, weiter);
+                i = if p >= bytes.len() {
+                    p
+                } else if bytes[p] == b'{' {
+                    s[p..].find('}').map_or(bytes.len(), |rel| p + rel + 1)
+                } else {
+                    p + naechste_char_len(s, p)
+                };
+                beende_atom(&mut rahmen, i);
+                continue;
+            } else {
+                beende_atom(&mut rahmen, weiter);
+            }
+            i = weiter;
+            continue;
+        }
+        match b {
+            b'{' => {
+                rahmen.push(Rahmen::Gruppe);
+                if rahmen.len() > MAX_TIEFE {
+                    return true;
+                }
+                i += 1;
+            }
+            b'}' => {
+                // Close the innermost `{...}` frame (discarding any unfinished inner prefixes).
+                while let Some(top) = rahmen.pop() {
+                    if matches!(top, Rahmen::Gruppe) {
+                        beende_atom(&mut rahmen, i + 1);
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            b'(' => {
+                rund += 1;
+                if rund > MAX_TIEFE {
+                    return true;
+                }
+                beende_atom(&mut rahmen, i + 1);
+                i += 1;
+            }
+            b')' => {
+                rund = rund.saturating_sub(1);
+                beende_atom(&mut rahmen, i + 1);
+                i += 1;
+            }
+            b'[' => {
+                eckig += 1;
+                if eckig > MAX_TIEFE {
+                    return true;
+                }
+                beende_atom(&mut rahmen, i + 1);
+                i += 1;
+            }
+            b']' => {
+                eckig = eckig.saturating_sub(1);
+                beende_atom(&mut rahmen, i + 1);
+                i += 1;
+            }
+            b'^' | b'_' => {
+                rahmen.push(Rahmen::Args(1));
+                if rahmen.len() > MAX_TIEFE {
+                    return true;
+                }
+                i += 1;
+            }
+            b'0'..=b'9' => {
+                while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                    i += 1;
+                }
+                beende_atom(&mut rahmen, i);
+            }
+            _ => {
+                let rest = &s[i..];
+                let weiter = i + naechste_char_len(s, i);
+                if rest.starts_with('√') {
+                    rahmen.push(Rahmen::Args(1));
+                    if rahmen.len() > MAX_TIEFE {
+                        return true;
+                    }
+                } else if rest.starts_with('⟨') {
+                    dirac_tiefe += 1;
+                    if dirac_tiefe > MAX_TIEFE {
+                        return true;
+                    }
+                    beende_atom(&mut rahmen, weiter);
+                } else if rest.starts_with('⟩') {
+                    dirac_tiefe = dirac_tiefe.saturating_sub(1);
+                    beende_atom(&mut rahmen, weiter);
+                } else {
+                    beende_atom(&mut rahmen, weiter);
+                }
+                i = weiter;
+            }
+        }
+    }
+    false
 }
 
 fn ueberspringe_raum(s: &str, mut i: usize) -> usize {
@@ -1051,5 +1303,132 @@ mod tests {
                 assert_eq!(teil.hinaus, hinaus(teile, i));
             }
         }
+    }
+
+    #[test]
+    fn unclosed_brackets_and_left_right_never_panic_or_falsely_unwrap() {
+        for kaputt in [
+            "{a + b",
+            "(a + b",
+            "[a + b",
+            r"\left(a + b",
+            r"\left[a + b",
+            r"\left|a + b",
+            r"\left(\left(a\right)",
+            r"\left",
+            r"\frac{a}{",
+            r"\sqrt[3{x}",
+            r"\sqrt[3]{",
+            r"a^{",
+            r"a_{",
+            r"a + \",
+            r"\",
+            "$a + b",
+        ] {
+            let teile = formel_teilstuecke(kaputt);
+            assert!(!teile.is_empty(), "must return nodes for {kaputt:?}");
+            let _ = formel_sprechtext(kaputt);
+        }
+        // Unclosed outer `\left(` with a trailing `\right)` must stay a leaf, not strip `\left(`.
+        let unbal = formel_teilstuecke(r"\left(\left(a\right)");
+        assert_eq!(unbal.len(), 1);
+        assert_eq!(unbal[0].latex, r"\left(\left(a\right)");
+    }
+
+    #[test]
+    fn deeply_nested_formulas_never_overflow_stack() {
+        let tief_geschweift = "{".repeat(5_000);
+        let tief_geschlossen = format!("{}1{}", "{".repeat(5_000), "}".repeat(5_000));
+        let tief_rund = format!("{}x{}", "(".repeat(2_000), ")".repeat(2_000));
+        let tief_left = format!("{}x{}", r"\left(".repeat(1_000), r"\right)".repeat(1_000));
+        let tief_bruch = format!("{}1{}", r"\frac{".repeat(500), "}{1}".repeat(500));
+        let tief_bruch_rechts = r"\frac{1}".repeat(5_000);
+        let tief_bruch_atom = r"\frac 1 ".repeat(5_000);
+        let tief_bruch_zahl = r"\frac 12 ".repeat(5_000);
+        let tief_summe = r"\sum_".repeat(5_000);
+        let tief_summe_grenzen = r"\sum_{1}^".repeat(5_000);
+        let tief_integral = r"\int\limits_".repeat(5_000);
+        let tief_braket = format!(r"\braket{{{}1}}", r"\frac 1 ".repeat(5_000));
+        let tief_sqrt_opt = format!(r"\sqrt[[]{}1", r"\frac 1 ".repeat(5_000));
+        let tief_text_roh = format!(r"\text{{{{}}{}1", r"\frac 1 ".repeat(5_000));
+        let tief_hoch = format!("{}x", "^".repeat(5_000));
+        let tief_wurzel = format!("{}x", "√".repeat(5_000));
+
+        for tief in [
+            tief_geschweift,
+            tief_geschlossen,
+            tief_rund,
+            tief_left,
+            tief_bruch,
+            tief_bruch_rechts,
+            tief_bruch_atom,
+            tief_bruch_zahl,
+            tief_summe,
+            tief_summe_grenzen,
+            tief_integral,
+            tief_braket,
+            tief_sqrt_opt,
+            tief_text_roh,
+            tief_hoch,
+            tief_wurzel,
+        ] {
+            let teile = formel_teilstuecke(&tief);
+            assert!(!teile.is_empty());
+            assert_eq!(formel_sprechtext(&tief), None);
+        }
+
+        // Flat sums of fractions and normal sums with limits must NOT be flagged as too deep.
+        let flache_brueche = vec![r"\frac{1}{2}"; 40].join(" + ");
+        assert!(!ist_zu_tief(&flache_brueche));
+        assert!(formel_sprechtext(r"\sum_{n=0}^{\infty} \frac{1}{n^2}").is_some());
+    }
+
+    #[test]
+    fn empty_and_unicode_whitespace_inputs_return_empty() {
+        for leer in [
+            "",
+            "   ",
+            "\t\n\u{00A0}\u{2003}",
+            "$$",
+            "$$ \u{00A0} $$",
+            r"\[\]",
+            r"\(\)",
+        ] {
+            assert!(
+                formel_teilstuecke(leer).is_empty(),
+                "expected empty for {leer:?}"
+            );
+            assert_eq!(formel_sprechtext(leer), None);
+        }
+    }
+
+    #[test]
+    fn multibyte_utf8_characters_handle_slice_boundaries_cleanly() {
+        for eingabe in [
+            "α + β = π",
+            r"\frac{α + β}{π}",
+            r"\left(α + π\right)",
+            r"\α",
+            "Länge = ä + ö + ü + ß",
+            "∑ + ∫ + ≤ + ∞ + √α",
+            "🚀 = α + 👩‍🔬",
+            r"\frac{🚀}{β}",
+            r"a^🚀 + b_β",
+            r"\left(🚀\right)",
+            "a\u{00A0}+\u{00A0}b",
+        ] {
+            let teile = formel_teilstuecke(eingabe);
+            assert!(!teile.is_empty(), "must produce nodes for {eingabe:?}");
+            let _ = formel_sprechtext(eingabe);
+        }
+
+        // Verify equation splitting works across Greek Unicode symbols.
+        let eq = formel_teilstuecke("α + β = π");
+        let lhs = hinein(&eq, 0).expect("lhs");
+        assert_eq!(eq[lhs].latex, "α + β");
+        let op = naechster_teil(&eq, lhs).expect("=");
+        assert_eq!(eq[op].latex, "=");
+        let rhs = naechster_teil(&eq, op).expect("rhs");
+        assert_eq!(eq[rhs].latex, "π");
     }
 }
