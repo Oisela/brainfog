@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { obersterDialog } from "../design/Dialog";
 import { Hilfe } from "../design/Hilfe";
+import { useFokusFalle } from "../design/useFokusFalle";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { fokusPauseMs, timerStore, zeitText } from "./timerStore";
 import "./pausen.css";
@@ -23,6 +25,7 @@ export function TimerKnopf() {
   const [pause, setPause] = useState(String(s.pauseMin));
   const wrap = useRef<HTMLDivElement>(null);
   const feldRef = useRef<HTMLDivElement>(null);
+  const aussenKlick = useRef(false);
 
   useEffect(() => {
     setArbeit(String(s.arbeitMin));
@@ -31,6 +34,7 @@ export function TimerKnopf() {
 
   useEffect(() => {
     if (!offen) return;
+    aussenKlick.current = false;
     const platziere = () => {
       const r = wrap.current?.getBoundingClientRect();
       if (!r) return;
@@ -38,21 +42,30 @@ export function TimerKnopf() {
     };
     platziere();
     const zu = (e: PointerEvent) => {
+      // A click in a dialog above belongs to that dialog.
+      if (obersterDialog() !== null) return;
       const t = e.target as Node;
-      if (!wrap.current?.contains(t) && !feldRef.current?.contains(t)) setOffen(false);
-    };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOffen(false);
+      if (!wrap.current?.contains(t) && !feldRef.current?.contains(t)) {
+        aussenKlick.current = true;
+        setOffen(false);
+      }
     };
     window.addEventListener("resize", platziere);
     document.addEventListener("pointerdown", zu, true);
-    document.addEventListener("keydown", esc);
     return () => {
       window.removeEventListener("resize", platziere);
       document.removeEventListener("pointerdown", zu, true);
-      document.removeEventListener("keydown", esc);
     };
   }, [offen]);
+
+  // The popup hangs at the end of the body, so Tab alone would never reach it.
+  useFokusFalle({
+    containerRef: feldRef,
+    offen,
+    onSchliessen: () => setOffen(false),
+    istAktiv: () => obersterDialog() === null,
+    fokusZurueck: () => !aussenKlick.current,
+  });
 
   const istFokus = s.modus === "fokus";
   const aktiv = s.status === "laeuft" || s.status === "pausiert";
@@ -84,6 +97,19 @@ export function TimerKnopf() {
     const aktuell = timerStore.zustand();
     setArbeit(String(aktuell.arbeitMin));
     setPause(String(aktuell.pauseMin));
+  }
+
+  /** Arrows only move the focus: choosing a mode resets a running timer, so that stays with Enter. */
+  function reiterTaste(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    e.currentTarget.querySelector<HTMLElement>('[role="tab"]:not(:focus)')?.focus();
+  }
+
+  function setzeZurueck() {
+    // The reset button disappears, so the focus goes to Start.
+    feldRef.current?.querySelector<HTMLElement>(".timer-rund.primaer")?.focus();
+    timerStore.zuruecksetzen();
   }
 
   function stoppeUndPause() {
@@ -120,11 +146,11 @@ export function TimerKnopf() {
         createPortal(
           <div ref={feldRef} className="timer-feld" role="dialog" aria-label="Timer" style={{ top: ort.top, right: ort.right }}>
           <div className="timer-kopfzeile">
-            <div className="timer-modi" role="tablist" aria-label={t("Timer-Modus", "Timer mode")}>
-              <button type="button" role="tab" aria-selected={istFokus} onClick={() => timerStore.setzeModus("fokus")}>
+            <div className="timer-modi" role="tablist" aria-label={t("Timer-Modus", "Timer mode")} onKeyDown={reiterTaste}>
+              <button type="button" role="tab" aria-selected={istFokus} tabIndex={istFokus ? 0 : -1} onClick={() => timerStore.setzeModus("fokus")}>
                 {t("Fokus", "Focus")}
               </button>
-              <button type="button" role="tab" aria-selected={!istFokus} onClick={() => timerStore.setzeModus("pomodoro")}>
+              <button type="button" role="tab" aria-selected={!istFokus} tabIndex={istFokus ? -1 : 0} onClick={() => timerStore.setzeModus("pomodoro")}>
                 Pomodoro
               </button>
             </div>
@@ -162,7 +188,7 @@ export function TimerKnopf() {
                         className="timer-rund-klein"
                         aria-label={t("Zurücksetzen", "Reset")}
                         title={t("Abbrechen ohne Pause", "Cancel without break")}
-                        onClick={() => timerStore.zuruecksetzen()}
+                        onClick={setzeZurueck}
                       >
                         <svg viewBox="0 0 20 20" width={15} height={15} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <path d="M5 5l10 10M15 5 5 15" />
