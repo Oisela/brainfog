@@ -44,6 +44,7 @@ import {
   rasteGeradeAufWinkel,
 } from "./glaettung";
 import {
+  EXPORT_RAND,
   EXPORT_SKALA,
   SEITE_BREITE,
   SEITE_HOEHE,
@@ -233,6 +234,7 @@ export function SchreibLeinwand({
   const flaecheRef = useRef<HTMLDivElement>(null);
   const basisRef = useRef<HTMLCanvasElement>(null);
   const liveRef = useRef<HTMLCanvasElement>(null);
+  const radiererVorschauRef = useRef<HTMLDivElement>(null);
   const liveTimerRef = useRef<number | null>(null);
   const liveStartetRef = useRef(false);
 
@@ -260,6 +262,7 @@ export function SchreibLeinwand({
     return exportiereSeiteAlsDataUrl(seite, stand.raster, {
       format: "png",
       skala: LIVEBLICK_EXPORT_SKALA,
+      // Whole page: the core diffs consecutive frames, which needs a constant image size.
     });
   }, []);
 
@@ -629,6 +632,16 @@ export function SchreibLeinwand({
     return [Math.round(x * 10) / 10, Math.round(y * 10) / 10];
   }, []);
 
+  // Direct DOM writes keep pointermove free of React re-renders; CSS shows the circle only for the eraser.
+  const zeigeRadiererVorschau = (e: PointerEvent<HTMLCanvasElement>) => {
+    const kreis = radiererVorschauRef.current;
+    if (!kreis) return;
+    const [x, y] = inSeite(e.clientX, e.clientY);
+    kreis.style.left = `${(x / SEITE_BREITE) * 100}%`;
+    kreis.style.top = `${(y / SEITE_HOEHE) * 100}%`;
+    kreis.hidden = false;
+  };
+
   const merkeUndo = useCallback(
     (seiteId: string, vorher: SchreibStrich[]) => {
       const alt = undoMapRef.current.get(seiteId) ?? [];
@@ -878,6 +891,7 @@ export function SchreibLeinwand({
       e.preventDefault();
       return;
     }
+    zeigeRadiererVorschau(e);
     const tempRadier = isStylusEraser(e);
     if (!tempRadier && e.button !== 0) return;
 
@@ -1006,6 +1020,7 @@ export function SchreibLeinwand({
       e.preventDefault();
       return;
     }
+    zeigeRadiererVorschau(e);
 
     const rz = radierZugRef.current;
     if (rz?.zeiger === e.pointerId) {
@@ -1357,7 +1372,11 @@ export function SchreibLeinwand({
     const seite = aktuell.seiten[aktuell.aktiveSeite];
     if (!seite) return;
     try {
-      const dataUrl = exportiereSeiteAlsDataUrl(seite, aktuell.raster, { format: "png", skala: EXPORT_SKALA });
+      const dataUrl = exportiereSeiteAlsDataUrl(seite, aktuell.raster, {
+        format: "png",
+        skala: EXPORT_SKALA,
+        zuschnittRand: EXPORT_RAND,
+      });
       const seiteNr = aktuell.aktiveSeite + 1;
       const dateiname = dateinameFuerExport(titel, seiteNr);
       if (onExportPng) onExportPng(dataUrl, seiteNr, dateiname);
@@ -1431,6 +1450,7 @@ export function SchreibLeinwand({
 
   const seitenZahl = daten.seiten.length;
   const seiteNr = daten.aktiveSeite + 1;
+  const strichZahl = aktiveSeiteObj.striche.length;
 
   return (
     <section
@@ -1675,7 +1695,7 @@ export function SchreibLeinwand({
           <button
             type="button"
             className="sb-knopf sb-export-png"
-            title="Aktuelle Seite inkl. Raster als HiDPI-PNG exportieren"
+            title="Beschriebene Fläche dieser Seite inkl. Raster als HiDPI-PNG exportieren"
             onClick={exportierePng}
           >
             ↓ PNG
@@ -1705,6 +1725,7 @@ export function SchreibLeinwand({
           onPointerUp={beimLos}
           onPointerCancel={beimLos}
           onPointerLeave={(e) => {
+            if (radiererVorschauRef.current) radiererVorschauRef.current.hidden = true;
             if (!radierZugRef.current && !aktivStrichRef.current && !auswahlZugRef.current) {
               setzeTempRadierer(false);
               if (e.pointerType === "pen") beendeCanvasStiftKontakt();
@@ -1715,6 +1736,13 @@ export function SchreibLeinwand({
               e.preventDefault();
             }
           }}
+        />
+        <div
+          ref={radiererVorschauRef}
+          className="sb-radierer-vorschau"
+          style={{ width: `${((2 * RADIER_TOLERANZ) / SEITE_BREITE) * 100}%` }}
+          aria-hidden="true"
+          hidden
         />
       </div>
 
@@ -1760,6 +1788,11 @@ export function SchreibLeinwand({
         >
           Seite leeren
         </button>
+        <span className="sb-seite-anzeige sb-strich-info" data-testid="sb-strich-info">
+          {auswahlIds.size > 0
+            ? `${auswahlIds.size} von ${strichZahl} ausgewählt`
+            : `${strichZahl} ${strichZahl === 1 ? "Strich" : "Striche"}`}
+        </span>
         {liveBlattAktiv && (
           <span className="sb-live-gruppe">
             <span className="sb-live-status" role="status" data-testid="sb-liveblick-status">

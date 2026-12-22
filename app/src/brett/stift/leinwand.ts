@@ -1,4 +1,4 @@
-import { AUSWAHL_PADDING, type StrichBox } from "./auswahl";
+import { AUSWAHL_PADDING, auswahlBounds, type StrichBox } from "./auswahl";
 import { pressureWidth } from "./eingabe";
 import { hasVariablePressure } from "./glaettung";
 import { RASTER_ABSTAND_PX, skaliereCanvasHiDpi, zeichneSeitenRaster, type SeitenRaster } from "./raster";
@@ -10,6 +10,8 @@ export const SEITE_BREITE = 794;
 export const SEITE_HOEHE = Math.round((SEITE_BREITE * 297) / 210); // 1123
 /** Default HiDPI export multiplier (2× -> 1588 × 2246 px, matching A4 PDF resolution). */
 export const EXPORT_SKALA = 2;
+/** Default margin around the written area for cropped exports, in page units. */
+export const EXPORT_RAND = 24;
 const EXPORT_JPEG_QUALITAET = 0.92;
 const EXPORT_TINTE = "#111827";
 
@@ -35,6 +37,8 @@ export interface ExportOptionen {
   format?: "png" | "jpeg";
   qualitaet?: number;
   ohnePrefix?: boolean;
+  /** Crops to the written area plus this margin in page units; omitted = whole page. */
+  zuschnittRand?: number;
   hintergrund?: string;
   rasterFarbe?: string;
   punktFarbe?: string;
@@ -297,9 +301,25 @@ export function zeichneAuswahlEbene(
   }
 }
 
+/** Written area plus `rand`, in whole page units and clamped to the page; the whole page if nothing is visible. */
+export function inhaltsBox(striche: readonly SchreibStrich[], rand: number): StrichBox {
+  // Full pen pressure draws up to twice the base width.
+  const breit = striche.map((s) => ({ ...s, basisBreite: s.basisBreite * 2 }));
+  const box = auswahlBounds(breit, new Set(striche.map((s) => s.id)));
+  const ganz = { minX: 0, minY: 0, maxX: SEITE_BREITE, maxY: SEITE_HOEHE };
+  if (!box || box.maxX <= 0 || box.maxY <= 0 || box.minX >= SEITE_BREITE || box.minY >= SEITE_HOEHE) return ganz;
+  const r = Math.max(0, rand);
+  return {
+    minX: Math.max(0, Math.floor(box.minX - r)),
+    minY: Math.max(0, Math.floor(box.minY - r)),
+    maxX: Math.min(SEITE_BREITE, Math.ceil(box.maxX + r)),
+    maxY: Math.min(SEITE_HOEHE, Math.ceil(box.maxY + r)),
+  };
+}
+
 /**
  * Renders one writing page onto a crisp HiDPI offscreen canvas including its selected paper grid
- * and all committed strokes.
+ * and all committed strokes, optionally cropped to the written area (`zuschnittRand`).
  */
 export function exportiereSeiteAlsCanvas(
   seite: SchreibSeite,
@@ -310,19 +330,23 @@ export function exportiereSeiteAlsCanvas(
   const hoehe = optionen?.hoehe ?? SEITE_HOEHE;
   const skala = Math.max(1, optionen?.skala ?? EXPORT_SKALA);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(breite * skala);
-  canvas.height = Math.round(hoehe * skala);
+  const sx = Math.round(breite * skala) / SEITE_BREITE;
+  const sy = Math.round(hoehe * skala) / SEITE_HOEHE;
+  const rand = optionen?.zuschnittRand;
+  const box = inhaltsBox(rand === undefined ? [] : seite.striche, rand ?? 0);
+  canvas.width = Math.round((box.maxX - box.minX) * sx);
+  canvas.height = Math.round((box.maxY - box.minY) * sy);
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new Error("Export fehlgeschlagen: Canvas-Kontext nicht verfügbar.");
   }
-  ctx.setTransform(canvas.width / SEITE_BREITE, 0, 0, canvas.height / SEITE_HOEHE, 0, 0);
+  ctx.setTransform(sx, 0, 0, sy, 0 - box.minX * sx, 0 - box.minY * sy);
   zeichneSeitenRaster(ctx, SEITE_BREITE, SEITE_HOEHE, raster, {
     hintergrund: optionen?.hintergrund ?? "#ffffff",
     linie: optionen?.rasterFarbe ?? "#d4d4d8",
     punkt: optionen?.punktFarbe ?? "#a1a1aa",
     abstand: RASTER_ABSTAND_PX,
-    dpr: canvas.width / SEITE_BREITE,
+    dpr: sx,
   });
   for (const s of seite.striche) zeichneStrichAufCanvas(ctx, s, EXPORT_TINTE);
   return canvas;
