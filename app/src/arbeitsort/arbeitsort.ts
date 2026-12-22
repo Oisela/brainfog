@@ -459,14 +459,26 @@ export const arbeitsort = erzeugeArbeitsortSpeicher({
   liveSnapshot: standardLiveSnapshot,
 });
 
-let fensterGeschuetzt = false;
+let fensterCleanup: (() => void) | null = null;
 
 /** Installs `pagehide` / `visibilitychange` listeners once so closing or backgrounding flushes the snapshot. */
-export function schuetzeArbeitsort(): void {
-  if (fensterGeschuetzt || typeof window === "undefined") return;
-  fensterGeschuetzt = true;
-  window.addEventListener("pagehide", () => arbeitsort.sofortSpeichern());
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") arbeitsort.sofortSpeichern();
-  });
+export function schuetzeArbeitsort(ziel: Pick<typeof arbeitsort, "sofortSpeichern"> = arbeitsort): () => void {
+  if (typeof window === "undefined") return () => {};
+  if (ziel === arbeitsort && fensterCleanup) return fensterCleanup;
+  const beiVerstecken = () => ziel.sofortSpeichern();
+  const beiSichtbarkeit = () => {
+    if (document.visibilityState === "hidden") ziel.sofortSpeichern();
+  };
+  window.addEventListener("pagehide", beiVerstecken);
+  document.addEventListener("visibilitychange", beiSichtbarkeit);
+  let aktiv = true;
+  const cleanup = () => {
+    if (!aktiv) return;
+    aktiv = false;
+    window.removeEventListener("pagehide", beiVerstecken);
+    document.removeEventListener("visibilitychange", beiSichtbarkeit);
+    if (ziel === arbeitsort && fensterCleanup === cleanup) fensterCleanup = null;
+  };
+  if (ziel === arbeitsort) fensterCleanup = cleanup;
+  return cleanup;
 }
