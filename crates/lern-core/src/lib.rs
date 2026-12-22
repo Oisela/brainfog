@@ -81,6 +81,7 @@ pub mod loesungsblatt;
 pub mod log;
 pub mod minitest;
 pub mod modellmeldung;
+pub mod muendlich_auswertung;
 pub mod nachrichten;
 pub mod nachuebung;
 pub mod neuigkeiten;
