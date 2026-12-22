@@ -151,6 +151,12 @@ fn fachordner(vault: &Vault) -> Result<Vec<(PathBuf, String)>> {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let pfad = echt(&e.path());
                 if nummeriert(&name) && pfad.is_dir() && !out.iter().any(|(p, _)| *p == pfad) {
+                    // With its parent, like a Cortex: two semesters may both have a „05-Ex3“.
+                    let name = if eltern.is_empty() {
+                        name
+                    } else {
+                        format!("{eltern}/{name}")
+                    };
                     out.push((pfad, name));
                 }
             }

@@ -5977,7 +5977,17 @@ fn the_chat_does_not_start_a_prepared_exercise_again() {
     vorbereitung::ende(&v, &id, ok, um()).unwrap();
     let e = start("Aufgabe 1 von Blatt 5", false, 30).unwrap_err();
     assert!(e.contains("wartet auf sein „Go“"), "{e}");
+    // The number of the sheet is no task.
+    for text in [
+        "Aufgaben von Blatt 5",
+        "Aufgabenblatt 5",
+        "Übungsaufgaben Blatt 5",
+        "Die Aufgabe von Blatt 5",
+    ] {
+        assert!(start(text, false, 30).is_err(), "{text}");
+    }
     assert!(start("Aufgabe 2 von Blatt 5", false, 30).is_ok());
+    assert!(start("Aufgaben von Blatt 5, Aufgabe 5.2", false, 30).is_ok());
     assert!(start("Blatt 5", true, 30).is_ok());
     vorbereitung::weg(&v, &id, um()).unwrap();
     assert!(start("Blatt 5", false, 30).is_ok());

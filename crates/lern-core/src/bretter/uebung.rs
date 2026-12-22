@@ -488,11 +488,16 @@ pub fn im_chat(
     im_chat_mit_schreibort(vault, cortex, text, theorie_zuerst, Schreibort::App, jetzt)
 }
 
-/// The task his words name („Aufgabe 3 von Blatt 5“), not the number of the sheet.
+/// The task his words name („Aufgabe 3 von Blatt 5“), not the number of the sheet („Aufgaben von
+/// Blatt 5“): the word „Aufgabe“ alone with the number right after it.
 fn aufgabe_im_satz(text: &str) -> Option<u32> {
     let klein = text.to_lowercase();
-    let ab = klein.find("aufgabe")?;
-    aufgabe_zahl(&klein[ab..])
+    klein.match_indices("aufgabe").find_map(|(i, wort)| {
+        let danach = klein[i + wort.len()..].trim_start();
+        (!klein[..i].ends_with(char::is_alphanumeric)
+            && danach.starts_with(|c: char| c.is_ascii_digit()))
+        .then(|| aufgabe_zahl(danach))?
+    })
 }
 
 /// Like [`im_chat`], with an optional `schreibort` (0.9, #2754): `"app"` (default) or `"papier"`.

@@ -9,6 +9,7 @@
 use lopdf::{Document, Encoding, Object, ObjectId};
 
 use super::{mit_pdf_worker, pfad_pruefen};
+use crate::bretter::uebung::aufgabe_zahl;
 use crate::buehne::Bereich;
 use crate::error::Result;
 use crate::Vault;
@@ -142,9 +143,9 @@ fn kopf(text: &str) -> Option<(u32, bool)> {
         return None;
     }
     let nr = rest[..ziffern].parse::<u32>().ok().filter(|&n| n > 0)?;
-    let danach = &rest[ziffern..];
     if wort {
-        return (!danach.starts_with(|c: char| c.is_ascii_digit())).then_some((nr, true));
+        // „Aufgabe 9.2“ is task 2 of sheet 9. A bare „1.2 Title“ stays a section inside its task.
+        return aufgabe_zahl(rest).map(|n| (n, true));
     }
     // A bare number heads a task only with a title after it („1 More Fun“, „2. Optik“): a
     // formula line „2 x + 1“ or a page number does not.
