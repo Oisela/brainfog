@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import {
   CortexKachelUebersicht,
+  SUCHE_ENTPRELL_MS,
   eintraegeAusBloecken,
   filtereKacheln,
   gruppiereKacheln,
@@ -41,6 +42,12 @@ async function tippe(feld: HTMLInputElement, text: string) {
 async function taste(el: HTMLElement, key: string) {
   await act(async () => {
     el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+}
+
+async function warte(ms: number) {
+  await act(async () => {
+    vi.advanceTimersByTime(ms);
   });
 }
 
@@ -217,50 +224,58 @@ describe("CortexKachelUebersicht component", () => {
   });
 
   it("filters by group chips (including fallback group) and combines cleanly with quick filter", async () => {
-    const { wurzel, weg } = await zeige(
-      <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={() => {}} />,
-    );
+    vi.useFakeTimers();
+    try {
+      const { wurzel, weg } = await zeige(
+        <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={() => {}} />,
+      );
 
-    const chipAlle = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-chip-alle"]')!;
-    expect(chipAlle.getAttribute("aria-pressed")).toBe("true");
+      const chipAlle = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-chip-alle"]')!;
+      expect(chipAlle.getAttribute("aria-pressed")).toBe("true");
 
-    const chipOptik = wurzel.querySelector<HTMLButtonElement>('[data-gruppe="Geometrische Optik"]')!;
-    const chipOhne = wurzel.querySelector<HTMLButtonElement>('[data-gruppe="Ohne Gruppe"]')!;
-    expect(chipOptik).not.toBeNull();
-    expect(chipOhne).not.toBeNull();
+      const chipOptik = wurzel.querySelector<HTMLButtonElement>('[data-gruppe="Geometrische Optik"]')!;
+      const chipOhne = wurzel.querySelector<HTMLButtonElement>('[data-gruppe="Ohne Gruppe"]')!;
+      expect(chipOptik).not.toBeNull();
+      expect(chipOhne).not.toBeNull();
 
-    // Select group chip "Geometrische Optik"
-    await act(async () => chipOptik.click());
-    expect(chipOptik.getAttribute("aria-pressed")).toBe("true");
-    expect(chipAlle.getAttribute("aria-pressed")).toBe("false");
-    expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(1);
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-1"]')).not.toBeNull();
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).not.toBeNull();
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-2"]')).toBeNull();
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-status"]')!.textContent).toContain("2 von 4 Kacheln");
+      // Select group chip "Geometrische Optik"
+      await act(async () => chipOptik.click());
+      expect(chipOptik.getAttribute("aria-pressed")).toBe("true");
+      expect(chipAlle.getAttribute("aria-pressed")).toBe("false");
+      expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(1);
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-1"]')).not.toBeNull();
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).not.toBeNull();
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-2"]')).toBeNull();
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-status"]')!.textContent).toContain("2 von 4 Kacheln");
 
-    // Combine with quick filter
-    const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-kachel-filter"]')!;
-    await tippe(feld, "linsengleichung");
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).not.toBeNull();
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-1"]')).toBeNull();
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-status"]')!.textContent).toContain("1 von 4 Kacheln");
+      // Combine with debounced quick filter
+      const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-kachel-filter"]')!;
+      await tippe(feld, "linsengleichung");
+      await warte(SUCHE_ENTPRELL_MS);
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).not.toBeNull();
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-1"]')).toBeNull();
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-status"]')!.textContent).toContain("1 von 4 Kacheln");
 
-    // Combined filter with no match -> empty state reset restores both search and group
-    await tippe(feld, "interferenz");
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-keine-treffer"]')).not.toBeNull();
-    const resetLeer = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-filter-reset-leer"]')!;
-    await act(async () => resetLeer.click());
-    expect(feld.value).toBe("");
-    expect(chipAlle.getAttribute("aria-pressed")).toBe("true");
-    expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(3);
+      // Combined filter with no match -> empty state reset restores both search and group immediately & keeps focus
+      await tippe(feld, "interferenz");
+      await warte(SUCHE_ENTPRELL_MS);
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-keine-treffer"]')).not.toBeNull();
+      const resetLeer = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-filter-reset-leer"]')!;
+      await act(async () => resetLeer.click());
+      expect(feld.value).toBe("");
+      expect(document.activeElement).toBe(feld);
+      expect(chipAlle.getAttribute("aria-pressed")).toBe("true");
+      expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(3);
 
-    // Fallback group chip works directly
-    await act(async () => chipOhne.click());
-    expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(1);
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-3"]')).not.toBeNull();
+      // Fallback group chip works directly
+      await act(async () => chipOhne.click());
+      expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(1);
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-3"]')).not.toBeNull();
 
-    await weg();
+      await weg();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("switches between all 3 sort modes (zuletzt, name, anzahl)", async () => {
@@ -347,38 +362,147 @@ describe("CortexKachelUebersicht component", () => {
     await weg();
   });
 
-  it("filters live by title and group (case-insensitive) and shows empty filter state with reset", async () => {
-    const onAuswahl = vi.fn();
-    const { wurzel, weg } = await zeige(
-      <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={onAuswahl} />,
-    );
+  it("filters by title and group (case-insensitive) after debounce and shows empty filter state with reset", async () => {
+    vi.useFakeTimers();
+    try {
+      const onAuswahl = vi.fn();
+      const { wurzel, weg } = await zeige(
+        <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={onAuswahl} />,
+      );
 
-    const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-kachel-filter"]')!;
-    await tippe(feld, "ÜBUNGSBLÄTTER");
-    expect(wurzel.querySelectorAll('[data-testid^="cortex-kachel-wb-"], [data-testid^="cortex-kachel-th-"]')).toHaveLength(1);
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-status"]')!.textContent).toContain("1 von 4 Kacheln");
+      const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-kachel-filter"]')!;
+      await tippe(feld, "ÜBUNGSBLÄTTER");
+      await warte(SUCHE_ENTPRELL_MS);
+      expect(
+        wurzel.querySelectorAll('[data-testid^="cortex-kachel-wb-"], [data-testid^="cortex-kachel-th-"]'),
+      ).toHaveLength(1);
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-status"]')!.textContent).toContain("1 von 4 Kacheln");
 
-    await tippe(feld, "linsengleichung");
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).not.toBeNull();
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-2"]')).toBeNull();
+      await tippe(feld, "linsengleichung");
+      await warte(SUCHE_ENTPRELL_MS);
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).not.toBeNull();
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-2"]')).toBeNull();
 
-    await tippe(feld, "ohne gruppe");
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-3"]')).not.toBeNull();
-    expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).toBeNull();
+      await tippe(feld, "ohne gruppe");
+      await warte(SUCHE_ENTPRELL_MS);
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-wb-3"]')).not.toBeNull();
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).toBeNull();
 
-    await tippe(feld, "unbekanntes-thema");
-    const leer = wurzel.querySelector('[data-testid="cortex-kachel-keine-treffer"]')!;
-    expect(leer.textContent).toContain("Keine Treffer");
+      await tippe(feld, "unbekanntes-thema");
+      await warte(SUCHE_ENTPRELL_MS);
+      const leer = wurzel.querySelector('[data-testid="cortex-kachel-keine-treffer"]')!;
+      expect(leer.textContent).toContain("Keine Treffer");
 
-    // Reset button restores all tiles and carries tooltip attributes.
-    const reset = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-filter-reset"]')!;
-    expect(reset.getAttribute("title")?.trim()).toBeTruthy();
-    expect(reset.getAttribute("aria-label")?.trim()).toBeTruthy();
-    await act(async () => reset.click());
-    expect(feld.value).toBe("");
-    expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(3);
+      // Reset button restores all tiles immediately, keeps focus on search input, and carries tooltip attributes.
+      const reset = wurzel.querySelector<HTMLButtonElement>('[data-testid="cortex-kachel-filter-reset"]')!;
+      expect(reset.getAttribute("title")?.trim()).toBeTruthy();
+      expect(reset.getAttribute("aria-label")?.trim()).toBeTruthy();
+      await act(async () => reset.click());
+      expect(feld.value).toBe("");
+      expect(document.activeElement).toBe(feld);
+      expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(3);
 
-    await weg();
+      await weg();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("debounces rapid search input and only applies the latest query after the delay", async () => {
+    vi.useFakeTimers();
+    try {
+      const { wurzel, weg } = await zeige(
+        <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={() => {}} />,
+      );
+      const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-kachel-filter"]')!;
+      const kachelAnzahl = () =>
+        wurzel.querySelectorAll('[data-testid^="cortex-kachel-wb-"], [data-testid^="cortex-kachel-th-"]').length;
+
+      await tippe(feld, "inter");
+      await warte(SUCHE_ENTPRELL_MS - 30);
+      // Still unfiltered before debounce settles
+      expect(kachelAnzahl()).toBe(4);
+
+      // Typing again resets the debounce timer
+      await tippe(feld, "linsengleichung");
+      await warte(SUCHE_ENTPRELL_MS - 30);
+      expect(kachelAnzahl()).toBe(4);
+
+      await warte(30);
+      expect(kachelAnzahl()).toBe(1);
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-th-1"]')).not.toBeNull();
+
+      await weg();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cleans up pending debounce timer on unmount without errors", async () => {
+    vi.useFakeTimers();
+    try {
+      const clearSpy = vi.spyOn(window, "clearTimeout");
+      const { wurzel, weg } = await zeige(
+        <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={() => {}} />,
+      );
+      const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-kachel-filter"]')!;
+
+      await tippe(feld, "interferenz");
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+      await weg();
+      expect(clearSpy).toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+      await warte(SUCHE_ENTPRELL_MS * 2);
+
+      clearSpy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears search immediately on Escape without bubbling when text exists, keeps focus, and bubbles when empty", async () => {
+    vi.useFakeTimers();
+    try {
+      const parentEsc = vi.fn();
+      const { wurzel, weg } = await zeige(
+        <div onKeyDown={(e) => e.key === "Escape" && parentEsc()}>
+          <CortexKachelUebersicht eintraege={BEISPIEL_EINTRAEGE} onAuswahl={() => {}} />
+        </div>,
+      );
+
+      const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="cortex-kachel-filter"]')!;
+      feld.focus();
+      expect(document.activeElement).toBe(feld);
+
+      // Filter down to 1 tile, then press Escape: clears immediately, does not bubble, keeps focus
+      await tippe(feld, "interferenz");
+      await warte(SUCHE_ENTPRELL_MS);
+      expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(1);
+
+      await taste(feld, "Escape");
+      expect(feld.value).toBe("");
+      expect(document.activeElement).toBe(feld);
+      expect(parentEsc).not.toHaveBeenCalled();
+      expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(3);
+
+      // Escape while a debounce timer is still pending cancels it cleanly
+      await tippe(feld, "unbekannt");
+      await taste(feld, "Escape");
+      await warte(SUCHE_ENTPRELL_MS);
+      expect(feld.value).toBe("");
+      expect(parentEsc).not.toHaveBeenCalled();
+      expect(wurzel.querySelector('[data-testid="cortex-kachel-keine-treffer"]')).toBeNull();
+      expect(wurzel.querySelectorAll('[data-testid="cortex-kachel-gruppe"]')).toHaveLength(3);
+
+      // When search is already empty, Escape bubbles to parent views
+      await taste(feld, "Escape");
+      expect(parentEsc).toHaveBeenCalledTimes(1);
+
+      await weg();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows calm empty state when the cortex has no entries yet", async () => {

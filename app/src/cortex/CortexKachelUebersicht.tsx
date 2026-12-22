@@ -1,9 +1,12 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Whiteboard } from "../../../typen/Whiteboard";
 import { uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import { kaestchenWort } from "./bloecke";
 import type { ThemenBlock } from "./fachApi";
 import "./cortex.css";
+
+/** Debounce interval (ms) for the Cortex tile search input. */
+export const SUCHE_ENTPRELL_MS = 180;
 
 export type CortexKachelArt = "whiteboard" | "thema";
 export type CortexKachelSortierung = "zuletzt" | "name" | "anzahl";
@@ -252,8 +255,19 @@ export function CortexKachelUebersicht({
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [suche, setSuche] = useState("");
+  const [sucheAktiv, setSucheAktiv] = useState("");
   const [aktiveGruppe, setAktiveGruppe] = useState<string | null>(null);
   const [sortierung, setSortierung] = useState<CortexKachelSortierung>("zuletzt");
+  const sucheRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (suche.trim() === "") {
+      setSucheAktiv("");
+      return;
+    }
+    const timer = window.setTimeout(() => setSucheAktiv(suche), SUCHE_ENTPRELL_MS);
+    return () => window.clearTimeout(timer);
+  }, [suche]);
 
   const ohneGruppe = t("Ohne Gruppe", "Ungrouped");
   const alle = useMemo(
@@ -264,30 +278,45 @@ export function CortexKachelUebersicht({
     [eintraege, bloecke, whiteboards, sprache, vorschauNachId],
   );
   const alleGruppen = useMemo(() => gruppiereKacheln(alle, ohneGruppe), [alle, ohneGruppe]);
-  const effektiveGruppe =
-    aktiveGruppe && alleGruppen.some((g) => g.name === aktiveGruppe) ? aktiveGruppe : null;
+  const effektiveGruppe = useMemo(
+    () => (aktiveGruppe && alleGruppen.some((g) => g.name === aktiveGruppe) ? aktiveGruppe : null),
+    [aktiveGruppe, alleGruppen],
+  );
 
   const gefiltert = useMemo(() => {
     const nachGruppe = effektiveGruppe
       ? alle.filter((e) => (e.gruppe.trim() || ohneGruppe) === effektiveGruppe)
       : alle;
-    return filtereKacheln(nachGruppe, suche, ohneGruppe);
-  }, [alle, effektiveGruppe, suche, ohneGruppe]);
+    return filtereKacheln(nachGruppe, sucheAktiv, ohneGruppe);
+  }, [alle, effektiveGruppe, sucheAktiv, ohneGruppe]);
 
   const gruppen = useMemo(
     () => sortiereGruppen(gruppiereKacheln(gefiltert, ohneGruppe), sortierung, sprache),
     [gefiltert, ohneGruppe, sortierung, sprache],
   );
   const stand = useMemo(() => letzterStand(alle), [alle]);
-  const aktivFilter = suche.trim().length > 0 || effektiveGruppe !== null;
+  const aktivFilter = suche.trim().length > 0 || sucheAktiv.trim().length > 0 || effektiveGruppe !== null;
+  const ergebnisGefiltert = sucheAktiv.trim().length > 0 || effektiveGruppe !== null;
 
   const filterZuruecksetzen = () => {
     setSuche("");
+    setSucheAktiv("");
     setAktiveGruppe(null);
+    // Keep focus on the search field instead of dropping it to body when the reset button unmounts.
+    sucheRef.current?.focus();
+  };
+
+  const onSucheTaste = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape" && suche.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      setSuche("");
+      setSucheAktiv("");
+    }
   };
 
   const kachelWort = (n: number) => (n === 1 ? t("Kachel", "tile") : t("Kacheln", "tiles"));
-  const anzahlText = aktivFilter
+  const anzahlText = ergebnisGefiltert
     ? t(
         `${gefiltert.length} von ${alle.length} ${kachelWort(alle.length)}`,
         `${gefiltert.length} of ${alle.length} ${kachelWort(alle.length)}`,
@@ -298,26 +327,29 @@ export function CortexKachelUebersicht({
     ? t(`Whiteboards & Themen · ${cortexTitel}`, `Whiteboards & Topics · ${cortexTitel}`)
     : t("Whiteboards & Themen", "Whiteboards & Topics");
 
-  const sortierOptionen: Array<{ id: CortexKachelSortierung; kurz: string; tipp: string }> = [
-    {
-      id: "zuletzt",
-      kurz: t("Zuletzt", "Recent"),
-      tipp: t("Nach zuletzt geändert sortieren", "Sort by last updated"),
-    },
-    {
-      id: "name",
-      kurz: t("Name A–Z", "Name A–Z"),
-      tipp: t("Alphabetisch nach Name A–Z sortieren", "Sort alphabetically by name A–Z"),
-    },
-    {
-      id: "anzahl",
-      kurz: t("Kachelanzahl", "Tile count"),
-      tipp: t("Nach Kachelanzahl sortieren", "Sort by tile count"),
-    },
-  ];
+  const sortierOptionen = useMemo<Array<{ id: CortexKachelSortierung; kurz: string; tipp: string }>>(
+    () => [
+      {
+        id: "zuletzt",
+        kurz: uebersetze(sprache, "Zuletzt", "Recent"),
+        tipp: uebersetze(sprache, "Nach zuletzt geändert sortieren", "Sort by last updated"),
+      },
+      {
+        id: "name",
+        kurz: uebersetze(sprache, "Name A–Z", "Name A–Z"),
+        tipp: uebersetze(sprache, "Alphabetisch nach Name A–Z sortieren", "Sort alphabetically by name A–Z"),
+      },
+      {
+        id: "anzahl",
+        kurz: uebersetze(sprache, "Kachelanzahl", "Tile count"),
+        tipp: uebersetze(sprache, "Nach Kachelanzahl sortieren", "Sort by tile count"),
+      },
+    ],
+    [sprache],
+  );
 
   const leerFilterText = (() => {
-    const q = suche.trim();
+    const q = sucheAktiv.trim();
     if (q && effektiveGruppe) {
       return t(
         `Keine Treffer für „${q}“ in „${effektiveGruppe}“.`,
@@ -341,9 +373,11 @@ export function CortexKachelUebersicht({
         {alle.length > 0 && (
           <div className="cortex-kachel-filter">
             <input
+              ref={sucheRef}
               type="search"
               value={suche}
               onChange={(e) => setSuche(e.target.value)}
+              onKeyDown={onSucheTaste}
               placeholder={t("Titel oder Gruppe filtern …", "Filter by title or group …")}
               aria-label={t("Whiteboards und Themen filtern", "Filter whiteboards and topics")}
               data-testid="cortex-kachel-filter"
@@ -443,7 +477,12 @@ export function CortexKachelUebersicht({
           )}
         </p>
       ) : gefiltert.length === 0 ? (
-        <div className="cortex-kachel-leerzeile" data-testid="cortex-kachel-keine-treffer">
+        <div
+          className="cortex-kachel-leerzeile"
+          role="status"
+          aria-live="polite"
+          data-testid="cortex-kachel-keine-treffer"
+        >
           <p className="klein gedaempft">{leerFilterText}</p>
           <button
             type="button"
