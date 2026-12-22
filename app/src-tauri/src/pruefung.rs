@@ -3,8 +3,10 @@
 //! All validation, spoiler protection, atomic storage and prompt rules stay in `lern_core`.
 
 use chrono::{DateTime, FixedOffset, Local};
+use lern_agent::muendlich_modus::MuendlichModus;
 use lern_core::altpruefung_import::{self, AusblickLuecke, ImportEntwurf, ImportErgebnis};
 use lern_core::dialog::{Bitte, Nachricht, Wahl};
+use lern_core::muendlich_auswertung::{self, ThemenAuswertung};
 use lern_core::pruefung_muendlich::{
     self, MuendlichFrage, MuendlichKonfig, MuendlichProtokoll, ProbeEntwurf, ThemaBewertung,
 };
@@ -83,6 +85,22 @@ pub fn muendlich_protokolle_von(
     fach: Option<&str>,
 ) -> Result<Vec<MuendlichProtokoll>, String> {
     with_vault(state, |v| pruefung_muendlich::protokolle_lesen(v, fach))
+}
+
+/// Topic states of one subject; the list order is the order in which to examine them next.
+pub fn muendlich_stand_von(state: &AppState, fach: &str) -> Result<Vec<ThemenAuswertung>, String> {
+    // An empty filter would mix the protocols of all subjects.
+    if fach.trim().is_empty() {
+        return Err("Das Fach darf nicht leer sein.".into());
+    }
+    let protokolle = muendlich_protokolle_von(state, Some(fach))?;
+    Ok(muendlich_auswertung::themen_auswerten(&protokolle, &[]))
+}
+
+pub fn muendlich_modus_prompt_von(thema: &str) -> Result<String, String> {
+    let mut modus = MuendlichModus::neu();
+    modus.frage_stellen(thema).map_err(|e| e.to_string())?;
+    Ok(modus.system_prompt_baustein())
 }
 
 pub fn probe_entwurf_speichern_von(state: &AppState, entwurf: &ProbeEntwurf) -> Result<(), String> {
@@ -207,6 +225,19 @@ pub async fn muendlich_protokolle(
 }
 
 #[tauri::command]
+pub async fn muendlich_stand_laden(
+    state: State<'_, AppState>,
+    fach: String,
+) -> Result<Vec<ThemenAuswertung>, String> {
+    muendlich_stand_von(&state, &fach)
+}
+
+#[tauri::command]
+pub async fn muendlich_modus_prompt(thema: String) -> Result<String, String> {
+    muendlich_modus_prompt_von(&thema)
+}
+
+#[tauri::command]
 pub async fn muendlich_ki_zug(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -281,6 +312,7 @@ mod tests {
     use crate::open_vault;
     use chrono::NaiveDate;
     use lern_core::altpruefung_import::ImportAufgabe;
+    use lern_core::muendlich_auswertung::ThemenStand;
     use lern_core::objekte::{self, Typ};
     use lern_core::pruefung_muendlich::{MuendlichEingabe, MuendlichStand, PrueferStil};
     use lern_core::Vault;
@@ -393,5 +425,80 @@ mod tests {
         );
         assert!(probe_entwurf_loeschen_von(&state, "probe_42").unwrap());
         assert_eq!(probe_entwurf_laden_von(&state, "probe_42").unwrap(), None);
+    }
+
+    #[test]
+    fn muendlich_stand_leeres_fach() {
+        let (_dir, state, fach_id) = test_state();
+        assert!(muendlich_stand_von(&state, &fach_id).unwrap().is_empty());
+        assert!(muendlich_stand_von(&state, "  ").is_err());
+    }
+
+    #[test]
+    fn muendlich_stand_gemischte_protokolle_nach_prioritaet() {
+        let (_dir, state, fach_id) = test_state();
+        let pruefe = |fach: &str, themen: &[&str], bewertet: &[(&str, MuendlichStand)]| {
+            let konfig = MuendlichKonfig {
+                fach: fach.into(),
+                themen: themen.iter().map(|t| t.to_string()).collect(),
+                dauer_min: None,
+                stil: PrueferStil::Realistisch,
+                eingabe: MuendlichEingabe::Tippen,
+                mit_whiteboard: false,
+                blindes_los: false,
+            };
+            let id = muendlich_starten_von(&state, &konfig).unwrap();
+            let bewertungen: Vec<_> = bewertet
+                .iter()
+                .map(|(thema, stand)| ThemaBewertung {
+                    thema: thema.to_string(),
+                    stand: *stand,
+                    grund: "Testgrund".into(),
+                    muster_antwort: None,
+                })
+                .collect();
+            if !bewertungen.is_empty() {
+                muendlich_ergebnis_von(&state, &id, fach, 60, &bewertungen, None).unwrap();
+            }
+        };
+        pruefe(
+            &fach_id,
+            &["Messung", "Spin", "Tunneleffekt"],
+            &[
+                ("Messung", MuendlichStand::Sitzt),
+                ("Spin", MuendlichStand::Wacklig),
+                ("Tunneleffekt", MuendlichStand::Nicht),
+            ],
+        );
+        // Started but never rated: the topic stays open.
+        pruefe(&fach_id, &["Drehimpuls"], &[]);
+        pruefe(
+            "anderes-fach",
+            &["Maxwell"],
+            &[("Maxwell", MuendlichStand::Nicht)],
+        );
+
+        let stand = muendlich_stand_von(&state, &fach_id).unwrap();
+        let kurz: Vec<_> = stand.iter().map(|t| (t.thema.as_str(), t.stand)).collect();
+        assert_eq!(
+            kurz,
+            [
+                ("Tunneleffekt", ThemenStand::Unsicher),
+                ("Spin", ThemenStand::Unsicher),
+                ("Drehimpuls", ThemenStand::Offen),
+                ("Messung", ThemenStand::Sitzt),
+            ]
+        );
+        assert_eq!(muendlich_stand_von(&state, &fach_id).unwrap(), stand);
+    }
+
+    #[test]
+    fn muendlich_modus_prompt_startet_pruefer_ohne_hilfe() {
+        let prompt = muendlich_modus_prompt_von(" Tunneleffekt ").unwrap();
+        assert!(prompt.contains("keine_hilfe=true"));
+        assert!(prompt.contains("Aktuelles Thema: Tunneleffekt\n"));
+        assert!(prompt.contains("Phase: Frage."));
+        assert_eq!(muendlich_modus_prompt_von("Tunneleffekt").unwrap(), prompt);
+        assert!(muendlich_modus_prompt_von("  ").is_err());
     }
 }

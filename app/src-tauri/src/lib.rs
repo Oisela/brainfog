@@ -2788,6 +2788,8 @@ pub fn run() {
             pruefung::muendlich_frage_eintragen,
             pruefung::muendlich_ergebnis_eintragen,
             pruefung::muendlich_protokolle,
+            pruefung::muendlich_stand_laden,
+            pruefung::muendlich_modus_prompt,
             pruefung::muendlich_ki_zug,
             pruefung::probe_entwurf_speichern,
             pruefung::probe_entwurf_laden,
