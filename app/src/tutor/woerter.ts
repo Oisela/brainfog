@@ -9,6 +9,8 @@ const TAETIGKEIT: Record<string, string> = {
   suche: "sucht im Skriptum",
   datei_lesen: "liest im Skriptum",
   datei_finden: "sucht eine Datei",
+  datei_bearbeiten: "bearbeitet die Datei",
+  datei_oeffnen: "öffnet die Datei",
   lies: "liest nach",
   zeige_pdf: "öffnet das Skriptum",
   zeige_tafel: "baut eine Tafel",

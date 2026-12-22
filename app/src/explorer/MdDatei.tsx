@@ -24,6 +24,9 @@ import { Zeichen } from "../notizen/Zeichen";
 import { meldeOffeneDatei } from "../tutor/frei/api";
 import { artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, type ExplorerApi } from "./api";
+import { dateiEditApi, passtZuDatei, type DateiEditApi } from "./dateiEdit";
+import { TutorEditLeiste } from "./TutorEditLeiste";
+import type { UndoInfo as DateiEditUndoInfo } from "../../../typen/DateiEditUndoInfo";
 import { CoachZeile } from "../schreiben/CoachZeile";
 import { useSchreibRand } from "../schreiben/useSchreibRand";
 import { vorschlagSteuerung } from "../notizen/editor/vorschlaege";
@@ -92,6 +95,7 @@ export function MdDatei({
   onUmbenennen,
   kopf,
   kachel,
+  editApi = dateiEditApi,
 }: {
   api: ExplorerApi;
   vault: string;
@@ -103,6 +107,7 @@ export function MdDatei({
   /** More at the bottom right, in the coach's line: "Lektion" and "Übung" in the Cortex (0.7, A5). */
   kopf?: ReactNode;
   kachel?: { bearbeitet: boolean; speichern: (vorher: string, text: string) => Promise<void>; coach?: boolean; bearbeite?: () => void };
+  editApi?: DateiEditApi;
 }) {
   const [text, setText] = useState<string | null>(null);
   const [inhalt, setInhalt] = useState("");
@@ -317,6 +322,113 @@ export function MdDatei({
     setKonflikt(null);
   }
 
+  const [tutorUndo, setTutorUndo] = useState<DateiEditUndoInfo | null>(null);
+  const [undoLaeuft, setUndoLaeuft] = useState(false);
+  const [undoFehler, setUndoFehler] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (kachelRef.current) return;
+    let lebt = true;
+    setTutorUndo(null);
+    setUndoFehler(null);
+    void editApi
+      .offenerUndo({ dateiVault: vault, kennung: datei.kennung, pfad: datei.pfad })
+      .then((info) => {
+        if (lebt) setTutorUndo(info);
+      })
+      .catch(() => {});
+
+    let stopp: (() => void) | null = null;
+    void editApi.bei((ev) => {
+      if (!lebt) return;
+      if (ev.art === "oeffnen") return;
+      if (!passtZuDatei(ev, vault, { kennung: datei.kennung, pfad: pfad.current })) return;
+      if (ev.art === "bearbeitet") {
+        setTutorUndo({
+          token: ev.token,
+          pfad: ev.pfad,
+          datei_vault: ev.datei_vault,
+          kennung: ev.kennung,
+          zusammenfassung: ev.zusammenfassung,
+          erstellt_am: ev.zeit,
+          neu_angelegt: false,
+        });
+        setUndoFehler(null);
+        void api
+          .textLesen(vault, datei.kennung)
+          .then((neu) => {
+            if (!lebt) return;
+            if (!speicher.current?.uebernehmen(neu)) {
+              setKonflikt(neu);
+              return;
+            }
+            bekannt.current = neu;
+            setInhalt(neu);
+            griff.current?.setzeText(neu);
+            setKonflikt(null);
+          })
+          .catch(() => {});
+      } else if (ev.art === "zurueckgesetzt") {
+        setTutorUndo(null);
+        setUndoFehler(null);
+        if (!ev.geloescht) {
+          void api
+            .textLesen(vault, datei.kennung)
+            .then((neu) => {
+              if (!lebt) return;
+              if (!speicher.current?.uebernehmen(neu)) {
+                setKonflikt(neu);
+                return;
+              }
+              bekannt.current = neu;
+              setInhalt(neu);
+              griff.current?.setzeText(neu);
+              setKonflikt(null);
+            })
+            .catch(() => {});
+        }
+      }
+    }).then((unlisten) => {
+      if (lebt) stopp = unlisten;
+      else unlisten();
+    });
+
+    return () => {
+      lebt = false;
+      stopp?.();
+    };
+  }, [api, editApi, vault, datei.kennung]);
+
+  async function tutorEditRueckgaengig() {
+    if (!tutorUndo || undoLaeuft) return;
+    setUndoLaeuft(true);
+    setUndoFehler(null);
+    try {
+      const erg = await editApi.undo(tutorUndo.token);
+      if (typeof erg.inhalt === "string") {
+        bekannt.current = erg.inhalt;
+        speicher.current?.uebernehmen(erg.inhalt, true);
+        setInhalt(erg.inhalt);
+        griff.current?.setzeText(erg.inhalt);
+        setKonflikt(null);
+      }
+      setTutorUndo(null);
+      window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
+    } catch (e) {
+      setUndoFehler(String(e));
+    } finally {
+      setUndoLaeuft(false);
+    }
+  }
+
+  async function tutorEditBehalten() {
+    if (!tutorUndo || undoLaeuft) return;
+    const token = tutorUndo.token;
+    setTutorUndo(null);
+    setUndoFehler(null);
+    await editApi.verwerfen(token).catch(() => {});
+  }
+
   function schalteA4Standard() {
     const neu = !a4Standard;
     a4StandardSetzen(neu);
@@ -462,6 +574,15 @@ export function MdDatei({
             </span>
           )}
         </header>
+      )}
+      {!kachel && tutorUndo && (
+        <TutorEditLeiste
+          info={tutorUndo}
+          laeuft={undoLaeuft}
+          fehler={undoFehler}
+          onRueckgaengig={() => void tutorEditRueckgaengig()}
+          onBehalten={() => void tutorEditBehalten()}
+        />
       )}
       {konflikt !== null ? (
         <div className="notiz-konflikt" role="alert" data-testid="md-konflikt">

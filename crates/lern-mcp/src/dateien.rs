@@ -172,6 +172,42 @@ impl Werkzeuge {
             "hinweis": hinweis,
         }))
     }
+
+    /// Safely edits or creates a `.md`/`.tex`/`.txt`/`.bib` file via `lern_core::datei_edit`
+    /// with atomic writes and 1-click undo (#2738).
+    pub fn datei_bearbeiten(
+        &self,
+        ziel: &lern_core::datei_edit::Ziel,
+        aktion: &lern_core::datei_edit::EditAktion,
+        zusammenfassung: Option<&str>,
+    ) -> ToolResult {
+        let erg = lern_core::datei_edit::bearbeiten(&self.vault, ziel, aktion, zusammenfassung)
+            .map_err(fehler("Datei bearbeiten"))?;
+        pretty(&json!({
+            "gespeichert": true,
+            "pfad": erg.pfad,
+            "vault": erg.datei_vault,
+            "kennung": erg.kennung,
+            "neu_angelegt": erg.neu_angelegt,
+            "bytes": erg.bytes,
+            "undo_token": erg.token,
+            "zusammenfassung": erg.zusammenfassung,
+            "hinweis": "Änderung gespeichert. Der Nutzer kann sie im Editor mit 1 Klick rückgängig machen.",
+        }))
+    }
+
+    /// Validates and opens a `.md`/`.tex`/`.txt`/`.bib` file directly in the app editor (#2738).
+    pub fn datei_oeffnen(&self, ziel: &lern_core::datei_edit::Ziel) -> ToolResult {
+        let erg =
+            lern_core::datei_edit::oeffnen(&self.vault, ziel).map_err(fehler("Datei öffnen"))?;
+        pretty(&json!({
+            "geoeffnet": true,
+            "pfad": erg.pfad,
+            "vault": erg.datei_vault,
+            "kennung": erg.kennung,
+            "hinweis": "Die App öffnet die Datei im Editor.",
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -633,5 +669,59 @@ mod tests {
         );
         let frei_suche = parse(&w.suche("OffeneKlausurToken2022", Some(10)).unwrap());
         assert_eq!(frei_suche["treffer"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn datei_bearbeiten_und_datei_oeffnen_arbeiten_sicher_mit_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        let w = Werkzeuge::new(vault.clone());
+
+        // Create and edit a .tex file
+        let ziel = lern_core::datei_edit::Ziel {
+            pfad: Some("arbeit/main.tex".into()),
+            ..Default::default()
+        };
+        let erstellt = parse(
+            &w.datei_bearbeiten(
+                &ziel,
+                &lern_core::datei_edit::EditAktion::Volltext {
+                    inhalt: "\\section{Start}\n".into(),
+                },
+                Some("LaTeX-Abschnitt angelegt"),
+            )
+            .unwrap(),
+        );
+        assert_eq!(erstellt["gespeichert"], true);
+        assert_eq!(erstellt["neu_angelegt"], true);
+        let token = erstellt["undo_token"].as_str().unwrap().to_string();
+
+        // Open it directly
+        let geoeffnet = parse(&w.datei_oeffnen(&ziel).unwrap());
+        assert_eq!(geoeffnet["geoeffnet"], true);
+        assert_eq!(geoeffnet["pfad"], "arbeit/main.tex");
+
+        // Forbidden extension & traversal are rejected
+        assert!(w
+            .datei_bearbeiten(
+                &lern_core::datei_edit::Ziel {
+                    pfad: Some("skript.pdf".into()),
+                    ..Default::default()
+                },
+                &lern_core::datei_edit::EditAktion::Volltext { inhalt: "x".into() },
+                None,
+            )
+            .is_err());
+        assert!(w
+            .datei_oeffnen(&lern_core::datei_edit::Ziel {
+                pfad: Some("../flucht.md".into()),
+                ..Default::default()
+            })
+            .is_err());
+
+        // Undo removes newly created file
+        let zurueck = lern_core::datei_edit::undo(&vault, &token).unwrap();
+        assert!(zurueck.geloescht);
+        assert!(!vault.root().join("arbeit/main.tex").exists());
     }
 }

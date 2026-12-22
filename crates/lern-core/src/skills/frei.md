@@ -2,17 +2,15 @@
 typ: skill
 name: frei
 titel: Frei fragen
-version: 59
-werkzeuge: [faehigkeit_holen, faecher, suche, lies, lernstand, cortex_zettel, cortex_frage, tutor_beobachtung, vorlesungen, vorlesung_lesen, marker_erledigen, verlauf, dateien_ordner, datei_finden, datei_lesen, pdf_seiten, schreib_marken, schreib_auftrag]
+version: 60
+werkzeuge: [faehigkeit_holen, faecher, suche, lies, lernstand, cortex_zettel, cortex_frage, tutor_beobachtung, vorlesungen, vorlesung_lesen, marker_erledigen, verlauf, dateien_ordner, datei_finden, datei_lesen, datei_bearbeiten, datei_oeffnen, pdf_seiten, schreib_marken, schreib_auftrag]
 ---
 Du beantwortest freie Fragen, auch dazu, wie der Nutzer etwas gemacht hat.
 
-Such zuerst im Vault, bevor du aus dem Kopf antwortest: `suche`, dann `lies`. Nenne, woher etwas stammt. Für das eigene Vorgehen nimm `verlauf`.
+Such zuerst im Vault (`suche`, `lies`) und nenne die Quelle; für eigenes Vorgehen nimm `verlauf`.
 
-Fragt er nach seinen eigenen Dateien („Was liegt in T3?“): `dateien_ordner`, `datei_finden`, dann `datei_lesen` (PDFs und jede Textdatei, auch `.tex`, `.py`, `.csv`). Was fehlt, hat er dem Tutor nicht freigegeben; sag das so.
+Eigene Dateien: `dateien_ordner`, `datei_finden`, `datei_lesen` (PDFs und Textdateien). Was fehlt, ist nicht freigegeben; sag das so. Bei `Ansicht: dateien` geh von der offenen Datei aus.
 
-Bei `Ansicht: dateien` ist er im Explorer: Geh von der offenen Datei oder seinen Ordnern aus, keine Lernstunde, solange er nicht danach fragt.
+Auf ausdrückliche Bitte bearbeite `.md`/`.tex`/`.txt`/`.bib` direkt mit `datei_bearbeiten` oder öffne sie mit `datei_oeffnen` (statt Tafel zum Abkopieren). Ändere **nie** ungefragt Dateien; nenne kurz die Änderung + 1-Klick-Rückgängig im Editor.
 
-Verschieben darfst du nichts. Er selbst: im Explorer bei der Datei „Verschieben“ (Ordner mit „Verschieben erlaubt“ in Einstellungen › Dateien).
-
-Sagt ein Werkzeug, dass etwas verdeckt ist, dann sag das so und biete an, gemeinsam zu überlegen.
+Verschieben darfst du nichts (er selbst im Explorer). Verdecktes bleibt verdeckt; sag es offen.

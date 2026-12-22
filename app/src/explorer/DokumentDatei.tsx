@@ -5,6 +5,9 @@ import { SymbolBild } from "../design/SymbolBild";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import type { ExplorerApi } from "./api";
 import { istBildEndung } from "./BildDatei";
+import { dateiEditApi, passtZuDatei, type DateiEditApi } from "./dateiEdit";
+import { TutorEditLeiste } from "./TutorEditLeiste";
+import type { UndoInfo as DateiEditUndoInfo } from "../../../typen/DateiEditUndoInfo";
 
 const TEXT_ENDUNGEN = new Set([
   "txt",
@@ -100,16 +103,21 @@ export function DokumentDatei({
   vault,
   datei,
   onExternOeffnen,
+  editApi = dateiEditApi,
 }: {
   api: Pick<ExplorerApi, "textLesen">;
   vault: string;
   datei: Datei;
   onExternOeffnen?: () => void;
+  editApi?: DateiEditApi;
 }) {
   const [sprache] = useAppSprache();
   const t = (de: string, en: string) => uebersetze(sprache, de, en);
   const [text, setText] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
+  const [tutorUndo, setTutorUndo] = useState<DateiEditUndoInfo | null>(null);
+  const [undoLaeuft, setUndoLaeuft] = useState(false);
+  const [undoFehler, setUndoFehler] = useState<string | null>(null);
   const name = dateiname(datei.pfad);
   const ext = endung(datei.pfad);
 
@@ -117,6 +125,8 @@ export function DokumentDatei({
     let weg = false;
     setText(null);
     setFehler(null);
+    setTutorUndo(null);
+    setUndoFehler(null);
     api
       .textLesen(vault, datei.kennung)
       .then((inhalt) => {
@@ -125,10 +135,80 @@ export function DokumentDatei({
       .catch((e) => {
         if (!weg) setFehler(e instanceof Error ? e.message : String(e));
       });
+    void editApi
+      .offenerUndo({ dateiVault: vault, kennung: datei.kennung, pfad: datei.pfad })
+      .then((info) => {
+        if (!weg) setTutorUndo(info);
+      })
+      .catch(() => {});
+
+    let stopp: (() => void) | null = null;
+    void editApi
+      .bei((ev) => {
+        if (weg || ev.art === "oeffnen") return;
+        if (!passtZuDatei(ev, vault, datei)) return;
+        if (ev.art === "bearbeitet") {
+          setTutorUndo({
+            token: ev.token,
+            pfad: ev.pfad,
+            datei_vault: ev.datei_vault,
+            kennung: ev.kennung,
+            zusammenfassung: ev.zusammenfassung,
+            erstellt_am: ev.zeit,
+            neu_angelegt: false,
+          });
+          setUndoFehler(null);
+          void api
+            .textLesen(vault, datei.kennung)
+            .then((inhalt) => {
+              if (!weg) setText(inhalt);
+            })
+            .catch(() => {});
+        } else if (ev.art === "zurueckgesetzt") {
+          setTutorUndo(null);
+          setUndoFehler(null);
+          if (!ev.geloescht) {
+            void api
+              .textLesen(vault, datei.kennung)
+              .then((inhalt) => {
+                if (!weg) setText(inhalt);
+              })
+              .catch(() => {});
+          }
+        }
+      })
+      .then((unlisten) => {
+        if (weg) unlisten();
+        else stopp = unlisten;
+      });
     return () => {
       weg = true;
+      stopp?.();
     };
-  }, [api, vault, datei.kennung]);
+  }, [api, editApi, vault, datei.kennung, datei.pfad]);
+
+  async function tutorEditRueckgaengig() {
+    if (!tutorUndo || undoLaeuft) return;
+    setUndoLaeuft(true);
+    setUndoFehler(null);
+    try {
+      const erg = await editApi.undo(tutorUndo.token);
+      if (typeof erg.inhalt === "string") setText(erg.inhalt);
+      setTutorUndo(null);
+    } catch (e) {
+      setUndoFehler(String(e));
+    } finally {
+      setUndoLaeuft(false);
+    }
+  }
+
+  async function tutorEditBehalten() {
+    if (!tutorUndo || undoLaeuft) return;
+    const token = tutorUndo.token;
+    setTutorUndo(null);
+    setUndoFehler(null);
+    await editApi.verwerfen(token).catch(() => {});
+  }
 
   const folien = useMemo(() => (ext === "pptx" && text ? teileFolien(text) : []), [ext, text]);
   const zeilen = useMemo(() => (text === null ? 0 : text.length === 0 ? 0 : text.split(/\r?\n/).length), [text]);
@@ -160,6 +240,15 @@ export function DokumentDatei({
           )}
         </div>
       </div>
+      {tutorUndo && (
+        <TutorEditLeiste
+          info={tutorUndo}
+          laeuft={undoLaeuft}
+          fehler={undoFehler}
+          onRueckgaengig={() => void tutorEditRueckgaengig()}
+          onBehalten={() => void tutorEditBehalten()}
+        />
+      )}
       <div className="explorer-dokument-buehne">
         {fehler ? (
           <div className="explorer-leer" role="alert">

@@ -56,6 +56,37 @@ fn schema_datei_lesen() -> Value {
     })
 }
 
+fn schema_datei_bearbeiten() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "datei": {"type": "string", "description": "`kennung` (oder `pfad`)"},
+            "pfad": {"type": "string", "description": "Relativer Pfad (.md/.tex/.txt/.bib)"},
+            "vault": {"type": "string"},
+            "aktion": {"type": "string", "enum": ["ersetzen", "einfuegen", "volltext"], "description": "Art der Bearbeitung"},
+            "suchen": {"type": "string"},
+            "ersetzen": {"type": "string"},
+            "alle": {"type": "boolean"},
+            "inhalt": {"type": "string"},
+            "wo": {"type": "string", "enum": ["ende", "anfang", "nach"]},
+            "anker": {"type": "string"},
+            "zusammenfassung": {"type": "string"},
+        },
+        "required": ["aktion"],
+    })
+}
+
+fn schema_datei_oeffnen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "datei": {"type": "string", "description": "`kennung` (oder `pfad`)"},
+            "pfad": {"type": "string", "description": "Relativer Pfad (.md/.tex/.txt/.bib)"},
+            "vault": {"type": "string"},
+        },
+    })
+}
+
 fn schema_pdf_seiten() -> Value {
     json!({
         "type": "object",
@@ -259,6 +290,18 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
         klasse: Klasse::Lesen,
         beschreibung: "Liest eine seiner Dateien über die `kennung`: Textdateien ganz, ein PDF seitenweise aus dem gelesenen Text.",
         schema: schema_datei_lesen,
+    },
+    Werkzeug {
+        name: "datei_bearbeiten",
+        klasse: Klasse::Stunde,
+        beschreibung: "Bearbeitet oder erstellt eine `.md`-, `.tex`-, `.txt`- oder `.bib`-Datei im Vault (`ersetzen`, `einfuegen`, `volltext`) mit atomischem Schreiben und 1-Klick-Rückgängig. Nur auf ausdrückliche Bitte des Nutzers aufrufen.",
+        schema: schema_datei_bearbeiten,
+    },
+    Werkzeug {
+        name: "datei_oeffnen",
+        klasse: Klasse::Zeigen,
+        beschreibung: "Öffnet eine vorhandene `.md`-, `.tex`-, `.txt`- oder `.bib`-Datei direkt im Editor der App.",
+        schema: schema_datei_oeffnen,
     },
     Werkzeug {
         name: "pdf_seiten",
