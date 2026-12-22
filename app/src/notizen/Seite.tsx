@@ -348,6 +348,7 @@ export function Seite({
       () => {},
     );
     return () => {
+      if (gilt()) eigenerStand = stand.current;
       lebt = false;
       if (aktivId.current === id) aktivId.current = null;
       // Leaving the note or the view: write what is still open.

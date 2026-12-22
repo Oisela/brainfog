@@ -658,4 +658,35 @@ describe("Seite", () => {
     await zeit(0);
     expect(onTitelGeaendert).not.toHaveBeenCalled();
   });
+
+  it("flushes with updated stand when switching notes right after renaming and typing (#2680)", async () => {
+    const n2: NotizSeite = { ...SEITE, id: "N2", titel: "Phononen", pfad: "notizen/N2-phononen.md", text: "Text N2", stand: "s-n2" };
+    api.notizSeiteLesen.mockImplementation(async (id: string) => (id === "N1" ? SEITE : n2));
+    await zeige({ id: "N1" });
+
+    // Rename updates stand.current to "s-titel"
+    api.notizSeiteLesen.mockResolvedValueOnce({ ...SEITE, titel: "Neu", stand: "s-titel" });
+    await act(async () => per<HTMLButtonElement>("notiz-mehr")!.click());
+    const punkt = [...ziel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (b) => b.textContent === "Umbenennen …",
+    )!;
+    await act(async () => punkt.click());
+    const feld = per<HTMLInputElement>("notiz-umbenennen")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(feld, "Neu");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await zeit(0);
+
+    // Type draft and switch to N2 before the 800ms autosave timer fires
+    tippe("Nach Umbenennen getippt");
+    await zeige({ id: "N2" });
+
+    // Flush must use the updated post-rename stand "s-titel", not the initial "s1"
+    expect(api.notizSeiteSpeichern).toHaveBeenCalledWith("N1", "Nach Umbenennen getippt", "s-titel");
+  });
 });
