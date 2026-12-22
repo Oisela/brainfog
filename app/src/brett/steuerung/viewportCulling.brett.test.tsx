@@ -211,4 +211,93 @@ describe("BrettFlaeche Viewport-Culling (#2674)", () => {
     expect(ids).toContain("k-0");
     expect(ids.length).toBeLessThan(15);
   });
+
+  it("remounts a culled tile immediately when a stand update / undo moves it back into the viewport (real non-zero DOM boxes)", () => {
+    const eig = {
+      offsetLeft: (el: HTMLElement) => parseFloat(el.style.left) || 0,
+      offsetTop: (el: HTMLElement) => parseFloat(el.style.top) || 0,
+      offsetWidth: (el: HTMLElement) => (el.dataset.id ? parseFloat(el.style.width) || 200 : 0),
+      offsetHeight: (el: HTMLElement) => (el.dataset.id ? parseFloat(el.style.height) || 120 : 0),
+    };
+    const alt = Object.keys(eig).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+    for (const [k, f] of Object.entries(eig)) {
+      Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get(this: HTMLElement) { return f(this); } });
+    }
+    try {
+      const stand = grossesTestBrett(60);
+      act(() => {
+        root.render(<BrettFlaeche stand={stand} />);
+      });
+
+      const raum = host.querySelector<HTMLElement>(".brett-raum")!;
+      act(() => {
+        setzeRaumGroesse(raum, 1000, 800);
+        for (const ro of FakeResizeObserver.instanzen) ro.trigger(raum, 1000, 800);
+      });
+      // Frame k-0 into the 1000×800 viewport so k-0 is visible and k-59 (at x = 23600 px) is culled.
+      act(() => {
+        document.dispatchEvent(new CustomEvent("lern-kachel-zeigen", { detail: "k-0" }));
+      });
+      const vorUpdate = [...host.querySelectorAll<HTMLElement>(".brett-welt > [data-id]")].map((n) => n.dataset.id);
+      expect(vorUpdate).toContain("k-0");
+      expect(vorUpdate).not.toContain("k-59");
+
+      // Stand update / Undo moves k-59 into the current viewport right below k-0.
+      const bewegt: BrettStand = {
+        ...stand,
+        elemente: stand.elemente.map((e) => (e.id === "k-59" ? { ...e, x: 0, y: 20 } : e)),
+      };
+      act(() => {
+        root.render(<BrettFlaeche stand={bewegt} />);
+      });
+
+      const nachUpdate = [...host.querySelectorAll<HTMLElement>(".brett-welt > [data-id]")].map((n) => n.dataset.id);
+      expect(nachUpdate).toContain("k-59");
+    } finally {
+      for (const [k, d] of alt) {
+        if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k];
+      }
+    }
+  });
+
+  it("re-observes remounted tile DOM nodes in waechst ResizeObserver after panning away and back", () => {
+    const stand = grossesTestBrett(60);
+    act(() => {
+      root.render(<BrettFlaeche stand={stand} />);
+    });
+
+    const raum = host.querySelector<HTMLElement>(".brett-raum")!;
+    act(() => {
+      setzeRaumGroesse(raum, 1000, 800);
+      for (const ro of FakeResizeObserver.instanzen) ro.trigger(raum, 1000, 800);
+    });
+    act(() => {
+      host.querySelector<HTMLElement>(".brett-zoom")!.click();
+    });
+
+    const anfangIds = [...host.querySelectorAll<HTMLElement>(".brett-welt > [data-id]")].map((n) => n.dataset.id);
+    const zielId = anfangIds[0]!;
+    const alterKnoten = host.querySelector<HTMLElement>(`[data-id="${zielId}"]`)!;
+
+    const brett = host.querySelector<HTMLElement>(".brett")!;
+    // Pan away until zielId is culled.
+    act(() => {
+      for (let i = 0; i < 40; i++) {
+        brett.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      }
+    });
+    expect(host.querySelector(`[data-id="${zielId}"]`)).toBeNull();
+
+    // Pan back so zielId remounts as a new DOM element.
+    act(() => {
+      for (let i = 0; i < 40; i++) {
+        brett.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+      }
+    });
+    const neuerKnoten = host.querySelector<HTMLElement>(`[data-id="${zielId}"]`)!;
+    expect(neuerKnoten).toBeTruthy();
+    expect(neuerKnoten).not.toBe(alterKnoten);
+    expect(FakeResizeObserver.instanzen.some((ro) => ro.ziele.has(neuerKnoten))).toBe(true);
+  });
 });

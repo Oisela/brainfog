@@ -670,8 +670,10 @@ export function BrettFlaeche({
     [],
   );
   useEffect(() => () => waechst?.disconnect(), [waechst]);
+  // Per-element value signature so culled tiles modified by Undo/stand updates invalidate their cached box (#2674).
+  const elementSignatur = useMemo(() => new Map(elemente.map((e) => [e.id, JSON.stringify(e)])), [elemente]);
   // Last pre-entzerre DOM boxes per tile so culled off-screen tiles keep their measured bounds.
-  const rohKistenRef = useRef<Map<string, { k: Kiste; p: Kiste }>>(new Map());
+  const rohKistenRef = useRef<Map<string, { k: Kiste; p: Kiste; sig: string }>>(new Map());
   const letzterMessStandRef = useRef<string | null>(null);
   // Sizes come from the DOM (text and formulas have no size in the contract), in world pixels.
   useLayoutEffect(() => {
@@ -723,11 +725,11 @@ export function BrettFlaeche({
         const zeilen = n.querySelectorAll<HTMLElement>("[data-zeile], tbody tr");
         const p = { ...k, h: k.h + (fehlt.get(id) ?? 0) * (zeilen[zeilen.length - 1]?.offsetHeight ?? 0) };
         platz.set(id, p);
-        rohKistenRef.current.set(id, { k, p });
+        rohKistenRef.current.set(id, { k, p, sig: elementSignatur.get(id) ?? "" });
       }
-      const aktivIds = new Set(elemente.map((e) => e.id));
       for (const [id, gespeichert] of rohKistenRef.current) {
-        if (!aktivIds.has(id)) {
+        const sig = elementSignatur.get(id);
+        if (sig === undefined || sig !== gespeichert.sig) {
           rohKistenRef.current.delete(id);
         } else if (!m.has(id)) {
           m.set(id, gespeichert.k);
@@ -2093,20 +2095,24 @@ export function BrettFlaeche({
     }
     if (notizEdit) immerSichtbar.add(notizEdit);
     if (entwurf?.id) immerSichtbar.add(entwurf.id);
-    if (blick) {
+    if (blick?.id) {
       immerSichtbar.add(blick.id);
-      for (const id of blick.mit ?? []) immerSichtbar.add(id);
+      if (blickMit) {
+        for (const id of blickMit.split(" ")) immerSichtbar.add(id);
+      }
     }
     for (const w of wartend) immerSichtbar.add(w.id);
-    // Unmeasured elements mount once so messen() records their DOM box and frames new steps before culling.
-    for (const el of elemente) {
-      if (!kistenJetzt.has(el.id)) immerSichtbar.add(el.id);
-    }
 
-    const kacheln = elemente.map((el) => ({
-      ...elementGeometrie(amPlatz(el), kistenJetzt.get(el.id)),
-      el,
-    }));
+    const kacheln = elemente.map((el) => {
+      const gespeichert = rohKistenRef.current.get(el.id);
+      // Unmeasured or modified elements mount once so messen() records their fresh DOM box before culling.
+      const veraendert = !kistenJetzt.has(el.id) || (gespeichert !== undefined && gespeichert.sig !== elementSignatur.get(el.id));
+      if (veraendert) immerSichtbar.add(el.id);
+      return {
+        ...elementGeometrie(amPlatz(el), veraendert ? undefined : kistenJetzt.get(el.id)),
+        el,
+      };
+    });
     return ermittleSichtbareKacheln(kacheln, {
       kamera: { x: kam.x, y: kam.y, zoom: kam.k },
       viewport,
@@ -2117,6 +2123,7 @@ export function BrettFlaeche({
   }, [
     gerahmtStand,
     elemente,
+    elementSignatur,
     viewport,
     kam.x,
     kam.y,
@@ -2127,7 +2134,8 @@ export function BrettFlaeche({
     versatz,
     notizEdit,
     entwurf?.id,
-    blick,
+    blick?.id,
+    blickMit,
     wartend,
     kistenJetzt,
     schub,
@@ -2156,6 +2164,17 @@ export function BrettFlaeche({
   );
   // Tiles out of view become light boxes (#580); watched again whenever the tiles are rendered anew.
   useEffect(() => (welt.current && raum.current ? beobachteWeg(welt.current, raum.current) : undefined), [ebene]);
+  // Re-observe remounted tile DOM nodes after culling so late growth (Suspense/images/KaTeX) still re-measures (#2674).
+  useEffect(() => {
+    if (!waechst || !welt.current) return;
+    const knoten: HTMLElement[] = [];
+    for (const n of welt.current.children as Iterable<HTMLElement>) {
+      if (!n.dataset.id) continue;
+      waechst.observe(n);
+      knoten.push(n);
+    }
+    return () => knoten.forEach((n) => waechst.unobserve(n));
+  }, [ebene, waechst]);
   const strecken = useMemo(() => {
     const kacheln = elemente.filter((e) => VERBINDUNGS_KACHELN.has(e.art) && kistenJetzt.has(e.id));
     const boxen = kacheln.map((e) => kistenJetzt.get(e.id)!);
