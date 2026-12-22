@@ -1,5 +1,5 @@
 import katex, { type KatexOptions } from "katex";
-import { Marked, Tokenizer, type Tokens, type TokenizerAndRendererExtension } from "marked";
+import { Lexer, Marked, Tokenizer, type Tokens, type TokenizerAndRendererExtension } from "marked";
 import { dateiname, istAnhangPfad } from "../bild/bild";
 import { MAKROS } from "../latex-makros";
 import { LruCache } from "./cache";
@@ -391,6 +391,12 @@ export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
     },
   }).use({
     tokenizer: {
+      // After an inline `<pre>` marked takes text for finished HTML; here the tag itself is only text.
+      inlineText(src) {
+        const token = Tokenizer.prototype.inlineText.call(this, src);
+        if (token) token.escaped = false;
+        return token;
+      },
       emStrong(src, maskedSrc, prevChar) {
         if (src[0] !== "*" && src[0] !== "_") return undefined;
         return Tokenizer.prototype.emStrong.call(this, src, maskiert(src, maskedSrc), prevChar);
@@ -403,10 +409,61 @@ export function erstelleMarked(optionen: RenderOptionen = {}): Marked {
   });
 }
 
+export const BLOCK_CACHE_MAX = 500;
+export const blockCache = new LruCache<string>(BLOCK_CACHE_MAX);
+// Formulas grow about 30-fold as HTML; huge blocks would let 500 entries fill the memory.
+const BLOCK_HTML_MAX = 50_000;
+
+// Limits against a frozen window. shortcut: they bound sizes, not time; move to a worker if real notes hit them.
+export const TEXT_MAX = 200_000;
+/** Longest run of inline text; marked's search for emphasis is quadratic in it. */
+export const ZEILE_MAX = 10_000;
+/** A line that opens more than 200 quotes or lists; marked recurses into each one. */
+const ZU_TIEF = /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])){201}/m;
+
+const klartext = (text: string): string => `<pre>${esc(text)}</pre>\n`;
+
+function renderBlock(md: Marked, roh: string, links: Lexer["tokens"]["links"]): string {
+  const lexer = new Lexer(md.defaults);
+  lexer.tokens.links = links;
+  lexer.blockTokens(roh, lexer.tokens);
+  // Same loop as `Lexer.lex`, except that an overlong run stays plain text.
+  for (const { src, tokens } of lexer.inlineQueue) {
+    lexer.state.inRawBlock = false;
+    if (src.length > ZEILE_MAX) tokens.push({ type: "text", raw: src, text: src, escaped: false });
+    else lexer.inlineTokens(src, tokens);
+  }
+  return md.parser(lexer.tokens);
+}
+
 export function renderMarkdown(text: string, optionen: RenderOptionen = {}): string {
+  const quelle = text.replace(/\r\n?/g, "\n");
+  let ende = quelle.length;
+  if (ende > TEXT_MAX) {
+    const absatz = quelle.lastIndexOf("\n\n", TEXT_MAX);
+    ende = absatz > 0 ? absatz : TEXT_MAX;
+  }
+  const rest = quelle.slice(ende);
   const md = erstelleMarked(optionen);
   try {
-    return md.parse(text, { async: false });
+    const lexer = new Lexer(md.defaults);
+    if (ZU_TIEF.test(quelle)) return klartext(quelle);
+    const bloecke = lexer.blockTokens(quelle.slice(0, ende), lexer.tokens);
+    const { links } = lexer.tokens;
+    const kontext = `${optionen.latexKlammern ? 1 : 0}\0${JSON.stringify(links)}\0`;
+    let html = "";
+    for (const { type, raw } of bloecke) {
+      if (type === "space") continue;
+      const bekannt = blockCache.get(kontext + raw);
+      const neu = bekannt ?? renderBlock(md, raw, links);
+      // `[[id]]` takes its title from outside the text, so it is never cached.
+      if (bekannt === undefined && neu.length <= BLOCK_HTML_MAX && !raw.includes("[[")) {
+        blockCache.set(kontext + raw, neu);
+      }
+      html += neu;
+    }
+    if (rest) html += `<p class="gedaempft">Sehr langer Text, ab hier ohne Formatierung:</p>\n${klartext(rest)}`;
+    return html;
   } catch {
     return `<pre class="fehler">${esc(text)}</pre>`;
   }
