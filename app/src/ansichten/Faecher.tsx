@@ -89,17 +89,13 @@ import {
 } from "./faecher-darstellung";
 import { VorlesungAufnehmen } from "../vorlesung/VorlesungAufnehmen";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
-import { kontrastFarbe } from "../einstellungen/darstellung";
+import { fachFarbe } from "./faecherHelfer";
 import "./faecher.css";
+
+export { fachFarbe };
 
 /** The "what moved" section looks back one week. */
 const WIRKUNG_TAGE = 7;
-
-/** Subject color: the one chosen (`farbe`, 0.8.20) adjusted to WCAG AA on `--paper`, else x1–x5 by position. */
-export function fachFarbe(index: number, farbe?: string | null): string {
-  const sauber = farbe?.trim();
-  return sauber ? kontrastFarbe(sauber) : `var(--x${(index % 5) + 1})`;
-}
 
 function themaZiel(t: ThemaZeile): LernZiel {
   return { thema: t.id, titel: t.titel };

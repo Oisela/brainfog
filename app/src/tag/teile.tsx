@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { FachZeile } from "../api";
-import { fachFarbe } from "../ansichten/Faecher";
+import { fachFarbe } from "../ansichten/faecherHelfer";
 import { Balken, Haken } from "../design/Tinte";
 import { leseAppSprache, uebersetze, useAppSprache, type AppSprache } from "../einstellungen/appSprache";
 import type { TagesPunkt, WocheStand } from "./api";
