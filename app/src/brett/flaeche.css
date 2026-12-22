@@ -46,7 +46,8 @@
 .flaechen-datei {
   width: 20rem;
   max-width: 100%;
-  max-height: 22rem;
+  /* Fixed: the menu takes its place before the files are read. */
+  height: min(22rem, 60vh);
   padding: var(--s1);
   overflow-y: auto;
 }

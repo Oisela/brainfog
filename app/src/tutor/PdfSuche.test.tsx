@@ -61,6 +61,11 @@ describe("waehleDateien (0.7, I3)", () => {
     expect(waehleDateien(BEISPIELE, "", "Optik").map((e) => e.datei.pfad)).toEqual(alle);
   });
 
+  it("counts a file not filed yet by its folder", () => {
+    const neu = [eintrag("V1", "Optik/Neu.pdf", null), eintrag("V1", "Optika/Fremd.pdf", null), ...BEISPIELE];
+    expect(waehleDateien(neu, "", "Optik").map((e) => e.datei.pfad)).toEqual(["Optik/Neu.pdf"]);
+  });
+
   it("leaves out every other cortex when only this one is wanted", () => {
     expect(waehleDateien(BEISPIELE, "näherung", T3, true)).toEqual([]);
     expect(waehleDateien(BEISPIELE, "gauß", T3, true)).toHaveLength(1);
@@ -144,7 +149,7 @@ describe("PdfSuche und PdfNotiz (0.7, I3)", () => {
     const feld = suchfeld()!;
     expect(feld).not.toBeNull();
     expect(feld.getAttribute("aria-label")).toBe("PDF oder Notiz suchen");
-    expect(feld.placeholder).toBe("Name eines PDFs oder einer Notiz");
+    expect(feld.placeholder).toBe("PDF oder Notiz suchen");
     expect(document.activeElement).toBe(feld);
 
     // "Dieses Fach · Alle Dateien" is there from the start and stays while he types (WBB3).

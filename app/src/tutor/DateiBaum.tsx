@@ -14,6 +14,9 @@ export interface SuchDatei {
 
 const LESBAR = /\.(pdf|md)$/i;
 
+/** A file belongs to a cortex once filed there, and before that by its folder (as in the core's `dateien_auf_geraet`). */
+const imFach = (d: Datei, cortex: string) => (d.cortex ? d.cortex === cortex : d.pfad.startsWith(`${cortex}/`));
+
 /**
  * The PDFs and Markdown notes on this device to choose from. Without search text the ones of the
  * own cortex (all, if it has none); with it those whose path contains every typed word, own cortex
@@ -21,14 +24,14 @@ const LESBAR = /\.(pdf|md)$/i;
  */
 export function waehleDateien(eintraege: readonly SuchDatei[], suche: string, cortex?: string | null, nurFach = false): SuchDatei[] {
   const da = eintraege.filter((e) => e.datei.da && LESBAR.test(e.datei.pfad));
-  const eigene = cortex ? da.filter((e) => e.datei.cortex === cortex) : [];
+  const eigene = cortex ? da.filter((e) => imFach(e.datei, cortex)) : [];
   const woerter = suche.trim().toLocaleLowerCase("de").split(/\s+/).filter(Boolean);
   if (!woerter.length) return eigene.length ? eigene : da;
   const passt = (e: SuchDatei) => {
     const pfad = e.datei.pfad.toLocaleLowerCase("de");
     return woerter.every((w) => pfad.includes(w));
   };
-  const andere = nurFach ? [] : da.filter((e) => !cortex || e.datei.cortex !== cortex);
+  const andere = nurFach ? [] : da.filter((e) => !cortex || !imFach(e.datei, cortex));
   return [...eigene, ...andere].filter(passt).slice(0, MAX_TREFFER);
 }
 
@@ -57,7 +60,7 @@ export function DateiBaum({ alle, cortex, fehler, onWaehle }: { alle: SuchDatei[
   useEffect(() => {
     feld.current?.focus();
   }, []);
-  const hatEigene = useMemo(() => !!cortex && !!alle?.some((e) => e.datei.cortex === cortex && e.datei.da && LESBAR.test(e.datei.pfad)), [alle, cortex]);
+  const hatEigene = useMemo(() => !!cortex && !!alle?.some((e) => imFach(e.datei, cortex) && e.datei.da && LESBAR.test(e.datei.pfad)), [alle, cortex]);
   const nurFach = hatEigene && (umfang ?? (suche.trim() ? "alle" : "fach")) === "fach";
   const treffer = useMemo(
     () => (alle ? waehleDateien(alle, suche, nurFach || suche.trim() ? cortex : null, nurFach) : null),
@@ -73,7 +76,7 @@ export function DateiBaum({ alle, cortex, fehler, onWaehle }: { alle: SuchDatei[
           type="search"
           className="wb-pdf-suche"
           aria-label="PDF oder Notiz suchen"
-          placeholder="Name eines PDFs oder einer Notiz"
+          placeholder="PDF oder Notiz suchen"
           value={suche}
           onChange={(e) => setSuche(e.target.value)}
           onKeyDown={(e) => {
