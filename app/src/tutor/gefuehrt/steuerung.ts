@@ -104,6 +104,7 @@ export class GefuehrtSteuerung {
   private z: GefuehrtZustand = LEER;
   private lauscher = new Set<() => void>();
   private zugNr = 0;
+  private ladeNr = 0;
 
   constructor(private readonly api: GefuehrtApi) {}
 
@@ -119,11 +120,13 @@ export class GefuehrtSteuerung {
   }
 
   async lade(): Promise<void> {
+    const nr = ++this.ladeNr;
     try {
-      this.setze({ stand: await this.api.stand() });
+      const stand = await this.api.stand();
+      if (nr === this.ladeNr) this.setze({ stand });
     } catch (e) {
       meldeAppFehler("tutor", e);
-      this.setze({ zeile: fehlerText(e) });
+      if (nr === this.ladeNr) this.setze({ zeile: fehlerText(e) });
     }
   }
 
@@ -203,12 +206,14 @@ export class GefuehrtSteuerung {
 
   /** An earlier session as it was left. Calls nothing, even if a turn is due. */
   async oeffne(id: string): Promise<boolean> {
+    const nr = ++this.zugNr;
     try {
       const ansicht = await this.api.laden(id);
-      this.zugNr++;
+      if (this.zugNr !== nr) return false;
       this.setze({ ansicht, angebot: null, live: null, zeile: null, stopp: false, meldung: null });
       return true;
     } catch (e) {
+      if (this.zugNr !== nr) return false;
       this.setze({ zeile: fehlerText(e) });
       return false;
     }

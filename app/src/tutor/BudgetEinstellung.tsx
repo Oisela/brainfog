@@ -45,6 +45,7 @@ export function BudgetEinstellung() {
 
   useEffect(() => {
     let aktiv = true;
+    let fokusTimer: number | undefined;
     tutorBudget().then(
       (s) => {
         if (!aktiv) return;
@@ -54,7 +55,8 @@ export function BudgetEinstellung() {
         // Came here through "Budget einstellen": the field is what was looked for.
         if (lies(BUDGET_ZIEL_KEY)) {
           loesche(BUDGET_ZIEL_KEY);
-          window.setTimeout(() => {
+          fokusTimer = window.setTimeout(() => {
+            if (!aktiv) return;
             feld.current?.scrollIntoView?.({ block: "center" });
             feld.current?.focus();
           }, 0);
@@ -76,6 +78,7 @@ export function BudgetEinstellung() {
     );
     return () => {
       aktiv = false;
+      window.clearTimeout(fokusTimer);
     };
   }, []);
 

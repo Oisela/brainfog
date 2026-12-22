@@ -35,6 +35,7 @@ export class TutorSteuerung {
   private z: TutorZustand = LEER;
   private lauscher = new Set<() => void>();
   private nr = 0;
+  private lauf = 0;
 
   constructor(private readonly api: TutorApi) {}
 
@@ -59,7 +60,8 @@ export class TutorSteuerung {
 
   /** A new lesson: offers and an open applet belonged to the old one. */
   neueLektion(): Promise<void> {
-    this.setze({ angebot: null, applet: null, zeile: null });
+    this.lauf++;
+    this.setze({ frage: null, live: null, angebot: null, applet: null, zeile: null });
     return this.lade();
   }
 
@@ -72,11 +74,13 @@ export class TutorSteuerung {
     const frage = eingabe.trim();
     if (!frage || this.laeuft() || !this.z.stand?.bereit) return false;
     merkeNutzerEingabe(frage);
+    const lauf = ++this.lauf;
     this.setze({ frage, live: "", angebot: null, applet: null, zeile: null, meldung: null });
     try {
       const a = await this.api.frage(frage, (t) => {
-        if (this.z.frage === frage) this.setze({ live: (this.z.live ?? "") + t });
+        if (this.lauf === lauf && this.z.frage === frage) this.setze({ live: (this.z.live ?? "") + t });
       });
+      if (this.lauf !== lauf) return false;
       merkeTutorNachricht(a.text);
       merkeTutorAufruf({
         name: "tutor_frage",
@@ -96,6 +100,7 @@ export class TutorSteuerung {
       await this.lade();
       return true;
     } catch (e) {
+      if (this.lauf !== lauf) return false;
       meldeAppFehler("tutor", e);
       this.setze({ frage: null, live: null, zeile: text(e) });
       // Budget or key may be gone now; the state then turns the panel grey.
@@ -103,7 +108,7 @@ export class TutorSteuerung {
       return false;
     } finally {
       // Whatever ended the turn: the sign must not stay on „schreibt“ (SH1).
-      if (this.z.frage === frage) this.setze({ frage: null, live: null });
+      if (this.lauf === lauf && this.z.frage === frage) this.setze({ frage: null, live: null });
     }
   }
 

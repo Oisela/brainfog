@@ -23,14 +23,20 @@ export function trenneWerkzeuge(text: string): { text: string; werkzeuge: string
 export function AntwortKopierKnopf({ text }: { text: string }) {
   const [kopiert, setKopiert] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const aktiv = useRef(true);
 
-  useEffect(() => () => {
-    if (timer.current !== null) clearTimeout(timer.current);
+  useEffect(() => {
+    aktiv.current = true;
+    return () => {
+      aktiv.current = false;
+      if (timer.current !== null) clearTimeout(timer.current);
+    };
   }, []);
 
   async function kopiere() {
     try {
       await kopiereInZwischenablage(text);
+      if (!aktiv.current) return;
       setKopiert(true);
       if (timer.current !== null) clearTimeout(timer.current);
       timer.current = setTimeout(() => {
