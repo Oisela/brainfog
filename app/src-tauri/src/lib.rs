@@ -83,6 +83,7 @@ mod vorlesung_text;
 mod einstufung;
 mod erklaer;
 mod ideen;
+mod inspektor;
 mod meine_feedbacks;
 
 #[cfg(feature = "abo-motor")]
@@ -261,7 +262,9 @@ fn summarize(vault: &Vault) -> lern_core::Result<VaultSummary> {
 /// belongs to the old vault (its events go there, applets would resolve
 /// against the new one), so it is aborted once the new vault has opened.
 pub fn open_vault(state: &AppState, path: &Path) -> lern_core::Result<VaultSummary> {
-    let (vault, summary) = lade_vault(path)?;
+    let (vault, summary) = inspektor::messe(inspektor::TraceKategorie::Db, "open_vault", || {
+        lade_vault(path)
+    })?;
     *state.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some(vault);
     let alt = state
         .lernen
@@ -938,7 +941,9 @@ async fn vault_open(
 
 #[tauri::command]
 async fn vault_info(state: State<'_, AppState>) -> Result<Option<VaultSummary>, String> {
-    current_info(&state).map_err(|e| e.to_string())
+    inspektor::messe(inspektor::TraceKategorie::Db, "vault_info", || {
+        current_info(&state).map_err(|e| e.to_string())
+    })
 }
 
 #[tauri::command]
@@ -1142,7 +1147,9 @@ async fn heute_weiter(state: State<'_, AppState>, t: f64) -> Result<Stand, Strin
 
 #[tauri::command]
 async fn heute_laden(state: State<'_, AppState>) -> Result<Heute, String> {
-    heute_daten(&state)
+    inspektor::messe(inspektor::TraceKategorie::Db, "heute_laden", || {
+        heute_daten(&state)
+    })
 }
 
 #[tauri::command]
@@ -1227,7 +1234,9 @@ async fn tag_ziel(
 // `lern_core::lernen`, which CLI and MCP use the same way.
 #[tauri::command]
 async fn lektionen(state: State<'_, AppState>) -> Result<Vec<LektionKurz>, String> {
-    lektionen_liste(&state)
+    inspektor::messe(inspektor::TraceKategorie::Db, "lektionen", || {
+        lektionen_liste(&state)
+    })
 }
 
 #[tauri::command]
@@ -1299,7 +1308,9 @@ async fn anhang_bild(
 // async for the same reason as above: the overview walks every object in the vault.
 #[tauri::command]
 async fn faecher_uebersicht(state: State<'_, AppState>) -> Result<Uebersicht, String> {
-    faecher_uebersicht_jetzt(&state, Local::now().fixed_offset())
+    inspektor::messe(inspektor::TraceKategorie::Db, "faecher_uebersicht", || {
+        faecher_uebersicht_jetzt(&state, Local::now().fixed_offset())
+    })
 }
 
 #[tauri::command]
@@ -2031,14 +2042,15 @@ fn nur_hauptfenster<R: tauri::Runtime>(
     befehle: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     move |invoke| {
-        if !darf_befehl(
-            invoke.message.webview_ref().label(),
-            invoke.message.command(),
-        ) {
+        let cmd = invoke.message.command().to_string();
+        if !darf_befehl(invoke.message.webview_ref().label(), &cmd) {
+            inspektor::aufzeichnen_dispatch(&cmd, false, false);
             invoke.resolver.reject("Befehle nur aus dem Hauptfenster.");
             return true;
         }
-        befehle(invoke)
+        let behandelt = befehle(invoke);
+        inspektor::aufzeichnen_dispatch(&cmd, true, behandelt);
+        behandelt
     }
 }
 
@@ -2361,6 +2373,10 @@ pub fn run() {
             bruecke::mcp_schreiben_setzen,
             einblick::einblick_stand,
             einblick::messung_schreiben,
+            inspektor::inspektor_trace_lesen,
+            inspektor::inspektor_trace_leeren,
+            inspektor::inspektor_db_speicher,
+            inspektor::inspektor_feedback_paket,
             lektionen,
             lektion_start,
             tiefe_vorschlag,

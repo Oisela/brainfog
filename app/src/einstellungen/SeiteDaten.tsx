@@ -5,6 +5,7 @@ import { SyncEinstellungen } from "../sync/SyncEinstellungen";
 import UpdateBereich from "../update/UpdateBereich";
 import { UpdateKnopf } from "../update/UpdateHinweis";
 import { useVault } from "../vault";
+import { InspektorEinstellung } from "./InspektorEinstellung";
 import { Zeile } from "./Zeile";
 import {
   autoSyncAn,
@@ -387,6 +388,7 @@ export function SeiteDaten() {
       <SyncEinstellungen />
       <SyncAbschnitt />
       <UpdateAbschnitt />
+      <InspektorEinstellung />
     </>
   );
 }

@@ -14,7 +14,11 @@ pub fn stand_von(state: &AppState) -> Result<Einblick, String> {
 // async: it reads every object and log of the vault.
 #[tauri::command]
 pub async fn einblick_stand(state: State<'_, AppState>) -> Result<Einblick, String> {
-    stand_von(&state)
+    crate::inspektor::messe(
+        crate::inspektor::TraceKategorie::Db,
+        "einblick_stand",
+        || stand_von(&state),
+    )
 }
 
 /// What the page may write into the app log by itself: times of the start, of a change of view,

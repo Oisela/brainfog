@@ -2465,22 +2465,29 @@ pub async fn tutor_frei_frage(
     kanal: Channel<TutorStueck>,
     bilder: Option<Vec<korrektur::BildAnhang>>,
 ) -> Result<FreiErgebnis, String> {
-    if let Ok(vault) = aktueller_vault(&state) {
-        lern_core::absturz::setze_breadcrumb(&vault, "tutor_runde");
-    }
-    let fotos =
-        korrektur::bild_anhaenge_pruefen(&bilder.unwrap_or_default()).map_err(|e| e.to_string())?;
-    Box::pin(frage_runde_mit_bildern(
-        app,
-        state,
-        &tutor,
-        frage,
-        kontext,
-        kanal,
-        true,
-        Zweck::Gespraech,
-        fotos,
-    ))
+    crate::inspektor::messe_async(
+        crate::inspektor::TraceKategorie::Llm,
+        "tutor_frei_frage",
+        async {
+            if let Ok(vault) = aktueller_vault(&state) {
+                lern_core::absturz::setze_breadcrumb(&vault, "tutor_runde");
+            }
+            let fotos = korrektur::bild_anhaenge_pruefen(&bilder.unwrap_or_default())
+                .map_err(|e| e.to_string())?;
+            Box::pin(frage_runde_mit_bildern(
+                app,
+                state,
+                &tutor,
+                frage,
+                kontext,
+                kanal,
+                true,
+                Zweck::Gespraech,
+                fotos,
+            ))
+            .await
+        },
+    )
     .await
 }
 
