@@ -12,28 +12,35 @@ use crate::AppState;
 
 const UNTERORDNER: &str = "brainfog-mini-test-vault";
 
-/// Normalizes `pfad` for prefix comparison: canonicalizes the deepest existing ancestor and
-/// appends the remaining components lexically.
-fn normalisiere_fuer_vergleich(pfad: &Path) -> PathBuf {
-    if let Ok(kanon) = std::fs::canonicalize(pfad) {
-        return kanon;
+/// Normalizes `pfad` for prefix comparison: anchors relative paths against `current_dir()`,
+/// canonicalizes the deepest existing ancestor, and appends remaining components lexically.
+fn normalisiere_fuer_vergleich(pfad: &Path) -> Result<PathBuf, String> {
+    let absolut = if pfad.is_relative() {
+        std::env::current_dir()
+            .map_err(|e| format!("Arbeitsverzeichnis konnte nicht ermittelt werden: {e}"))?
+            .join(pfad)
+    } else {
+        pfad.to_path_buf()
+    };
+    if let Ok(kanon) = std::fs::canonicalize(&absolut) {
+        return Ok(kanon);
     }
     let mut rest = Vec::new();
-    let mut aktuell = pfad;
+    let mut aktuell = absolut.as_path();
     loop {
         if let Ok(kanon) = std::fs::canonicalize(aktuell) {
             let mut ergebnis = kanon;
             for teil in rest.into_iter().rev() {
                 ergebnis.push(teil);
             }
-            return ergebnis;
+            return Ok(ergebnis);
         }
         match (aktuell.parent(), aktuell.file_name()) {
             (Some(eltern), Some(name)) => {
                 rest.push(name.to_os_string());
                 aktuell = eltern;
             }
-            _ => return pfad.to_path_buf(),
+            _ => return Ok(absolut),
         }
     }
 }
@@ -65,8 +72,8 @@ pub(crate) fn pruefe_zielpfad(ziel: &Path, aktiver_vault: Option<&Path>) -> Resu
         }
     }
     if let Some(aktiv) = aktiver_vault {
-        let ziel_norm = normalisiere_fuer_vergleich(ziel);
-        let aktiv_norm = normalisiere_fuer_vergleich(aktiv);
+        let ziel_norm = normalisiere_fuer_vergleich(ziel)?;
+        let aktiv_norm = normalisiere_fuer_vergleich(aktiv)?;
         if ziel_norm == aktiv_norm
             || ziel_norm.starts_with(&aktiv_norm)
             || aktiv_norm.starts_with(&ziel_norm)
@@ -80,11 +87,38 @@ pub(crate) fn pruefe_zielpfad(ziel: &Path, aktiver_vault: Option<&Path>) -> Resu
     Ok(())
 }
 
+/// Ensures `basis` (if it already exists) is a real directory and not a symlink or file.
+fn pruefe_basis(basis: &Path) -> Result<(), String> {
+    if basis.as_os_str().is_empty() {
+        return Err("Basisordner darf nicht leer sein.".into());
+    }
+    if basis
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err("Basisordner darf kein `..` enthalten.".into());
+    }
+    match std::fs::symlink_metadata(basis) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("Basisordner darf kein Symlink sein.".into());
+            }
+            if !meta.is_dir() {
+                return Err("Basisordner ist kein Verzeichnis.".into());
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Creates a fresh unique mini test vault inside `basis`, checking it against `aktiver_vault`.
 pub(crate) fn erzeuge_in_basis(
     basis: &Path,
     aktiver_vault: Option<&Path>,
 ) -> Result<MiniTestVaultErgebnis, String> {
+    pruefe_basis(basis)?;
     let ziel = basis.join(format!("mini-{}", Id::new()));
     pruefe_zielpfad(&ziel, aktiver_vault)?;
     mini_test_vault::erzeuge(&ziel).map_err(|e| e.to_string())
@@ -92,7 +126,7 @@ pub(crate) fn erzeuge_in_basis(
 
 /// Creates a fresh isolated 1-click mini test vault under the system temp directory.
 #[tauri::command]
-pub(crate) fn mini_test_vault_erstellen(
+pub(crate) async fn mini_test_vault_erstellen(
     state: State<'_, AppState>,
 ) -> Result<MiniTestVaultErgebnis, String> {
     let aktiver_vault = state
@@ -102,7 +136,9 @@ pub(crate) fn mini_test_vault_erstellen(
         .as_ref()
         .map(|v| v.root().to_path_buf());
     let basis = std::env::temp_dir().join(UNTERORDNER);
-    erzeuge_in_basis(&basis, aktiver_vault.as_deref())
+    tauri::async_runtime::spawn_blocking(move || erzeuge_in_basis(&basis, aktiver_vault.as_deref()))
+        .await
+        .map_err(|e| format!("Mini-Test-Vault-Aufgabe abgebrochen: {e}"))?
 }
 
 #[cfg(test)]
@@ -155,6 +191,28 @@ mod tests {
             err_eltern_leer.contains("Produktiv-Vault"),
             "{err_eltern_leer}"
         );
+    }
+
+    #[test]
+    fn lehnt_relativen_pfad_im_aktiven_produktiv_vault_ab() {
+        let cwd = std::env::current_dir().unwrap();
+        // Non-existent relative path without leading "./" inside active vault (= cwd).
+        let err = pruefe_zielpfad(Path::new("mini-unexistierend-2723"), Some(&cwd)).unwrap_err();
+        assert!(err.contains("Produktiv-Vault"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lehnt_symlink_als_basisordner_ab() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fremd = tmp.path().join("fremd-ziel");
+        std::fs::create_dir_all(&fremd).unwrap();
+        let symlink_basis = tmp.path().join("basis-link");
+        std::os::unix::fs::symlink(&fremd, &symlink_basis).unwrap();
+
+        let err = erzeuge_in_basis(&symlink_basis, None).unwrap_err();
+        assert!(err.contains("Symlink"), "{err}");
+        assert!(std::fs::read_dir(&fremd).unwrap().next().is_none());
     }
 
     #[test]

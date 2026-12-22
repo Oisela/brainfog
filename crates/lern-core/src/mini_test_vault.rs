@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::atomic::write_atomic;
+use crate::atomic::write_atomic_new;
 use crate::cortex::{Angaben, Dimension, Einheitensystem, MatheKontext, SymbolBedeutung};
 use crate::error::{io, Error, Result};
 use crate::frontmatter::Document;
@@ -93,17 +93,21 @@ fn pruefe_leeres_ziel(ziel: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Writes `inhalt` to `pfad`, refusing to overwrite any existing file or symlink.
+/// Writes `inhalt` to `pfad` atomically without clobbering any existing file or symlink.
 fn schreibe_neu(pfad: &Path, inhalt: &[u8], zaehler: &mut usize) -> Result<()> {
-    if std::fs::symlink_metadata(pfad).is_ok() {
-        return Err(Error::Rejected(format!(
-            "{} existiert bereits und wird nicht überschrieben.",
-            pfad.display()
-        )));
+    match write_atomic_new(pfad, inhalt) {
+        Ok(()) => {
+            *zaehler += 1;
+            Ok(())
+        }
+        Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(Error::Rejected(format!(
+                "{} existiert bereits und wird nicht überschrieben.",
+                pfad.display()
+            )))
+        }
+        Err(e) => Err(e),
     }
-    write_atomic(pfad, inhalt)?;
-    *zaehler += 1;
-    Ok(())
 }
 
 /// Generates a deterministic, compact physics test vault in `ziel`.
@@ -251,7 +255,7 @@ pub fn erzeuge(ziel: &Path) -> Result<MiniTestVaultErgebnis> {
         &mut dateien,
     )?;
 
-    // 4. Minimal valid text PDF readable by lopdf / pdftext
+    // 4. Minimal valid text PDF readable by lopdf / pdftext (ASCII without parentheses/backslashes)
     let pdf_bytes = pdf_mit_zeilen(&[vec![
         (
             72.0,
@@ -260,8 +264,8 @@ pub fn erzeuge(ziel: &Path) -> Result<MiniTestVaultErgebnis> {
             "Physik Mini Skript - Harmonischer Oszillator",
         ),
         (72.0, 728.0, 12.0, "Bewegungsgleichung: m * x'' = -D * x"),
-        (72.0, 704.0, 12.0, "Kreisfrequenz: omega = sqrt(D / m)"),
-        (72.0, 680.0, 12.0, "Periodendauer: T = 2 * pi * sqrt(m / D)"),
+        (72.0, 704.0, 12.0, "Kreisfrequenz: omega^2 = D / m"),
+        (72.0, 680.0, 12.0, "Periodendauer: T = 2 * pi / omega"),
     ]]);
     schreibe_neu(
         &ziel.join("quellen").join("dateien").join(PDF_DATEI),
@@ -481,7 +485,9 @@ mod tests {
         assert_eq!(kopf.seiten, 1);
         assert_eq!(seiten.len(), 1);
         assert!(
-            seiten[0].text.contains("Harmonischer Oszillator"),
+            seiten[0].text.contains("Harmonischer Oszillator")
+                && seiten[0].text.contains("omega^2 = D / m")
+                && seiten[0].text.contains("T = 2 * pi / omega"),
             "unerwarteter PDF-Text: {}",
             seiten[0].text
         );
