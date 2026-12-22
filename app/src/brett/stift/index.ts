@@ -36,6 +36,16 @@ export {
 } from "./eingabe";
 
 export {
+  FORM_ELLIPSE_SEGMENTE,
+  FORM_WERKZEUGE,
+  erstelleFormPunkte,
+  istFormWerkzeug,
+  normiereFormEndpunkt,
+  type FormOptionen,
+  type FormWerkzeug,
+} from "./formen";
+
+export {
   STANDARD_GLAETTUNG_ALPHA,
   WINKEL_SNAP_GRAD,
   glaetteStiftPunkt,

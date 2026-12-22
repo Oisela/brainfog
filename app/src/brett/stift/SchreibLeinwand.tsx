@@ -31,6 +31,7 @@ import {
   shouldIgnoreDrawingPointer,
   type StiftPunkt,
 } from "./eingabe";
+import { FORM_WERKZEUGE, erstelleFormPunkte, istFormWerkzeug, type FormWerkzeug } from "./formen";
 import {
   WINKEL_SNAP_GRAD,
   glaetteStiftPunkt,
@@ -303,6 +304,7 @@ export function SchreibLeinwand({
     strich: SchreibStrich;
     start: StiftPunkt;
     gerade: boolean;
+    form?: FormWerkzeug;
   } | null>(null);
   const radierZugRef = useRef<{
     zeiger: number;
@@ -838,6 +840,21 @@ export function SchreibLeinwand({
     }
 
     if (aktivStrichRef.current) return;
+    const form = istFormWerkzeug(wz.werkzeug) ? wz.werkzeug : undefined;
+    if (form) {
+      const p = inSeite(e.clientX, e.clientY);
+      const start: StiftPunkt = { x: p[0], y: p[1], pressure: 0.5 };
+      const strich: SchreibStrich = {
+        id: neueStrichId(),
+        punkte: [start],
+        zeigerArt: e.pointerType,
+        eckig: true,
+        farbe: wz.farbe,
+        basisBreite: staerkeZuBreite(wz.staerke, "stift"),
+      };
+      aktivStrichRef.current = { zeiger: e.pointerId, strich, start, gerade: false, form };
+      return;
+    }
     const art = wz.werkzeug === "marker" ? "marker" : "stift";
     const punkte: StiftPunkt[] = extractWorldPoints(e.nativeEvent ?? e, inSeite);
     const strich: SchreibStrich = {
@@ -932,7 +949,9 @@ export function SchreibLeinwand({
       if (e.pointerType === "pen" && isStylusEraser(e)) {
         aktivStrichRef.current = null;
         leereLive();
-        schliesseAktivStrichAb(aktiv.strich);
+        if (!aktiv.form || aktiv.strich.punkte.length >= 2) {
+          schliesseAktivStrichAb(aktiv.strich);
+        }
         setzeTempRadierer(true);
         const seite = datenRef.current.seiten[datenRef.current.aktiveSeite];
         if (seite) {
@@ -950,6 +969,29 @@ export function SchreibLeinwand({
       }
       if (!(e.buttons & 1)) {
         beimLos(e);
+        return;
+      }
+      if (aktiv.form) {
+        const rohEnde = inSeite(e.clientX, e.clientY);
+        const punkte = erstelleFormPunkte(
+          aktiv.form,
+          aktiv.start,
+          { x: rohEnde[0], y: rohEnde[1] },
+          {
+            shift: e.shiftKey,
+            snapGrad: winkelSnapRef.current ? WINKEL_SNAP_GRAD : 0,
+            basisBreite: aktiv.strich.basisBreite,
+          },
+        );
+        aktiv.strich.punkte = punkte;
+        if (punkte.length >= 2 && liveRef.current) {
+          const { b, h } = groesseRef.current;
+          const farbPalette = leseFarbPalette(wurzelRef.current);
+          zeichneLiveEbene(liveRef.current, aktiv.strich, b, h, undefined, zoomRef.current, farbPalette.ink, farbPalette);
+          onLiveRedrawRef.current?.();
+        } else if (punkte.length < 2) {
+          leereLive();
+        }
         return;
       }
       const samples = extractWorldPoints(e.nativeEvent ?? e, inSeite);
@@ -1068,6 +1110,22 @@ export function SchreibLeinwand({
 
     if (e.type === "pointercancel") return;
     const ende = inSeite(e.clientX, e.clientY);
+    if (aktiv.form) {
+      const punkte = erstelleFormPunkte(
+        aktiv.form,
+        aktiv.start,
+        { x: ende[0], y: ende[1] },
+        {
+          shift: e.shiftKey,
+          snapGrad: winkelSnapRef.current ? WINKEL_SNAP_GRAD : 0,
+          basisBreite: aktiv.strich.basisBreite,
+        },
+      );
+      if (punkte.length < 2) return;
+      aktiv.strich.punkte = punkte;
+      schliesseAktivStrichAb(aktiv.strich);
+      return;
+    }
     const letzter = aktiv.strich.punkte.at(-1);
     // Inherit last sampled pen pressure on Windows Ink lift (pressure === 0) to prevent width spikes.
     const druck =
@@ -1331,6 +1389,23 @@ export function SchreibLeinwand({
           >
             {WINKEL_SNAP_GRAD}°
           </button>
+        </div>
+        <div className="auswahl sb-formenwahl" role="group" aria-label="Formen">
+          {FORM_WERKZEUGE.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              data-testid={`sb-form-${opt.id}`}
+              aria-pressed={effektivesWerkzeug === opt.id}
+              title={opt.titel}
+              onClick={() => {
+                setzeTempRadierer(false);
+                setzeStiftWerkzeug({ werkzeug: opt.id });
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
         <div
           className="sb-farbwahl"

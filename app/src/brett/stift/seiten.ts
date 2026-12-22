@@ -13,6 +13,8 @@ export interface SchreibStrich {
   punkte: StiftPunkt[];
   zeigerArt?: string;
   art?: "stift" | "marker";
+  /** Draw straight polyline segments instead of quadratic smoothing (used for geometric shapes). */
+  eckig?: true;
   farbe: string;
   basisBreite: number;
 }
@@ -77,6 +79,7 @@ function bereinigeStrich(roh: unknown): SchreibStrich | null {
     punkte,
     ...(typeof s.zeigerArt === "string" ? { zeigerArt: s.zeigerArt } : {}),
     ...(s.art === "marker" ? { art: "marker" as const } : {}),
+    ...(s.eckig === true ? { eckig: true as const } : {}),
     farbe: typeof s.farbe === "string" && s.farbe.trim() ? s.farbe : STANDARD_TINTE,
     basisBreite: typeof s.basisBreite === "number" && Number.isFinite(s.basisBreite) && s.basisBreite > 0 ? s.basisBreite : 2,
   };
