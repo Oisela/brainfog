@@ -28,7 +28,6 @@ export {
   STANDARD_GLAETTUNG_ALPHA,
   WINKEL_SNAP_GRAD,
   glaetteStiftPunkt,
-  glaetteStrichPunkte,
   hasVariablePressure,
   hitTestStrokes,
   pointToSegmentDistance,

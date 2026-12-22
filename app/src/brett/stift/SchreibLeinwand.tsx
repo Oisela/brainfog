@@ -284,7 +284,12 @@ export function SchreibLeinwand({
   }, [blattId, loescheLiveTimer]);
 
   // Active stroke lives strictly in refs so pointermove causes zero React re-renders and zero base redraws.
-  const aktivStrichRef = useRef<{ zeiger: number; strich: SchreibStrich; start: StiftPunkt } | null>(null);
+  const aktivStrichRef = useRef<{
+    zeiger: number;
+    strich: SchreibStrich;
+    start: StiftPunkt;
+    gerade: boolean;
+  } | null>(null);
   const radierZugRef = useRef<{
     zeiger: number;
     temporaer: boolean;
@@ -650,7 +655,12 @@ export function SchreibLeinwand({
       basisBreite: staerkeZuBreite(wz.staerke, art),
     };
     const start = punkte[0];
-    aktivStrichRef.current = { zeiger: e.pointerId, strich, start };
+    aktivStrichRef.current = {
+      zeiger: e.pointerId,
+      strich,
+      start,
+      gerade: e.shiftKey || geradeModusRef.current,
+    };
     const live = liveRef.current;
     if (live) {
       const { b, h } = groesseRef.current;
@@ -725,7 +735,9 @@ export function SchreibLeinwand({
       }
       const samples = extractWorldPoints(e.nativeEvent ?? e, inSeite);
       let geaendert = false;
-      if (e.shiftKey || geradeModusRef.current) {
+      // Latch straight-line mode once activated so releasing Shift mid-drag or before lift never adds a hook.
+      if (e.shiftKey || geradeModusRef.current) aktiv.gerade = true;
+      if (aktiv.gerade) {
         const rohEnde = samples.at(-1);
         if (rohEnde) {
           const gerastet = winkelSnapRef.current ? rasteGeradeAufWinkel(aktiv.start, rohEnde, WINKEL_SNAP_GRAD) : rohEnde;
@@ -793,7 +805,7 @@ export function SchreibLeinwand({
       e.pointerType === "pen" && e.pressure === 0 && letzter
         ? letzter.pressure
         : extractWorldPoints(e.nativeEvent ?? e, inSeite).at(-1)?.pressure ?? 0.5;
-    if (e.shiftKey || geradeModusRef.current) {
+    if (aktiv.gerade) {
       const rohEnde: StiftPunkt = { x: ende[0], y: ende[1], pressure: aktiv.start.pressure };
       const gerastet = winkelSnapRef.current ? rasteGeradeAufWinkel(aktiv.start, rohEnde, WINKEL_SNAP_GRAD) : rohEnde;
       const ziel: StiftPunkt = { x: gerastet.x, y: gerastet.y, pressure: aktiv.start.pressure };

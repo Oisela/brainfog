@@ -23,20 +23,6 @@ export function glaetteStiftPunkt(
   };
 }
 
-/** Smooths interior points of a captured stroke while keeping start and end points exact. */
-export function glaetteStrichPunkte(
-  punkte: readonly StiftPunkt[],
-  alpha = STANDARD_GLAETTUNG_ALPHA,
-): StiftPunkt[] {
-  if (punkte.length <= 2) return punkte.map((p) => ({ ...p }));
-  const out: StiftPunkt[] = [{ ...punkte[0] }];
-  for (let i = 1; i < punkte.length - 1; i++) {
-    out.push(glaetteStiftPunkt(out[i - 1], punkte[i], alpha));
-  }
-  out.push({ ...punkte[punkte.length - 1] });
-  return out;
-}
-
 /**
  * Snaps a straight line's endpoint from `start` toward `ziel` to the nearest multiple of
  * `schrittGrad` (default 15°) while keeping the original segment length and endpoint pressure.

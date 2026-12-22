@@ -7,7 +7,6 @@ import {
   STANDARD_GLAETTUNG_ALPHA,
   WINKEL_SNAP_GRAD,
   glaetteStiftPunkt,
-  glaetteStrichPunkte,
   rasteGeradeAufWinkel,
 } from "./glaettung";
 import { ladeSchreibblatt } from "./seiten";
@@ -82,14 +81,7 @@ describe("SW5 unit: real-time smoothing, 15-degree angle snap, and tool keyboard
     // Straight horizontal line stays exact.
     expect(glaetteStiftPunkt({ x: 0, y: 50, pressure: 0.5 }, { x: 100, y: 50, pressure: 0.5 }).y).toBe(50);
 
-    // <= 2 points stay exact.
-    const two = [
-      { x: 0, y: 10, pressure: 0.2 },
-      { x: 50, y: 20, pressure: 0.8 },
-    ];
-    expect(glaetteStrichPunkte(two)).toEqual(two);
-
-    // Alternating tremor around y=50 is strictly damped while start & end stay exact.
+    // Alternating tremor around y=50 is strictly damped by repeated point smoothing.
     const jitter = [
       { x: 0, y: 50, pressure: 0.2 },
       { x: 10, y: 54, pressure: 0.4 },
@@ -98,10 +90,11 @@ describe("SW5 unit: real-time smoothing, 15-degree angle snap, and tool keyboard
       { x: 40, y: 46, pressure: 0.7 },
       { x: 50, y: 50, pressure: 0.3 },
     ];
-    const clean = glaetteStrichPunkte(jitter);
-    expect(clean).toHaveLength(jitter.length);
-    expect(clean[0]).toEqual(jitter[0]);
-    expect(clean.at(-1)).toEqual(jitter.at(-1));
+    const clean = [jitter[0]];
+    for (let i = 1; i < jitter.length - 1; i++) {
+      clean.push(glaetteStiftPunkt(clean[i - 1], jitter[i]));
+    }
+    clean.push(jitter[jitter.length - 1]);
     expect(clean.map((p) => p.pressure)).toEqual(jitter.map((p) => p.pressure));
 
     const maxDev = (pts: typeof jitter) => Math.max(...pts.slice(1, -1).map((p) => Math.abs(p.y - 50)));
@@ -264,12 +257,13 @@ describe("SW5 UI: Shift straight lines, Geraden-Modus toggle, 15° snap toggle, 
     await act(async () => {
       liveCanvas().dispatchEvent(makePointer("pointerdown", { clientX: 50, clientY: 100, shiftKey: true, pressure: 0.5 }));
       liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 120, clientY: 106, shiftKey: true, pressure: 0.8 }));
-      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 250, clientY: 112, shiftKey: true, pressure: 0.9 }));
+      // Releasing Shift before lifting must keep straight-line mode latched (no hook).
+      liveCanvas().dispatchEvent(makePointer("pointermove", { clientX: 250, clientY: 112, shiftKey: false, pressure: 0.9 }));
     });
     expect(onBasisRedraw).toHaveBeenCalledTimes(startBasis);
 
     await act(async () => {
-      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 250, clientY: 112, shiftKey: true, pressure: 0 }));
+      liveCanvas().dispatchEvent(makePointer("pointerup", { clientX: 250, clientY: 112, shiftKey: false, pressure: 0 }));
     });
     expect(onBasisRedraw).toHaveBeenCalledTimes(startBasis + 1);
 
