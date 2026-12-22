@@ -4142,6 +4142,28 @@ impl ServerHandler for LernServer {
         .with_server_info(Implementation::new("lern-mcp", env!("CARGO_PKG_VERSION")))
         .with_instructions(self.anleitung)
     }
+
+    fn on_custom_request(
+        &self,
+        request: rmcp::model::CustomRequest,
+        _context: rmcp::service::RequestContext<RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::CustomResult, McpError>> + Send + '_
+    {
+        // Known MCP methods only land here when serde failed to match their typed params
+        // and fell through to `CustomRequest` in `ClientRequest`'s untagged enum.
+        let err = match request.method.as_str() {
+            "initialize" | "ping" | "tools/list" | "tools/call" | "prompts/list"
+            | "prompts/get" => {
+                McpError::invalid_params(format!("invalid params for {}", request.method), None)
+            }
+            _ => McpError::new(
+                rmcp::model::ErrorCode::METHOD_NOT_FOUND,
+                request.method,
+                None,
+            ),
+        };
+        std::future::ready(Err(err))
+    }
 }
 
 #[cfg(test)]

@@ -444,19 +444,33 @@ fn the_upload_page_is_never_reachable_over_funnel() {
     assert_eq!(status, 200);
 }
 
+/// Reads an HTTP response even if the peer closes with RST after sending an early error (Windows).
+fn lies_antwort_roh(s: &mut TcpStream) -> String {
+    let mut roh = Vec::new();
+    match s.read_to_end(&mut roh) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset && !roh.is_empty() => {}
+        Err(e) => panic!("Antwort lesen fehlgeschlagen: {e}"),
+    }
+    String::from_utf8(roh).unwrap()
+}
+
 #[test]
 fn a_body_over_the_limit_is_refused_with_413() {
     let dir = vault();
     let server = Server::start(dir.path(), MIT_SEITE);
-    // One byte over 20 MB plus the room for the form: read in full, then refused.
-    let body = vec![b'x'; 20 * 1024 * 1024 + 64 * 1024 + 1];
-    let (status, _, antwort) = server.anfrage(
-        "POST",
-        "/handschrift?token=boox",
-        &[("Content-Type", "multipart/form-data; boundary=grenze")],
-        &body,
+    // One byte over 20 MB plus the room for the form: refused immediately via Content-Length
+    // without allocating or waiting for the body.
+    let zu_gross_len = 20 * 1024 * 1024 + 64 * 1024 + 1;
+    let mut s = TcpStream::connect(&server.adresse).unwrap();
+    s.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let kopf = format!(
+        "POST /handschrift?token=boox HTTP/1.1\r\nHost: {}\r\nContent-Type: multipart/form-data; boundary=grenze\r\nContent-Length: {zu_gross_len}\r\nConnection: close\r\n\r\n",
+        server.adresse
     );
-    assert_eq!(status, 413, "{antwort}");
+    s.write_all(kopf.as_bytes()).unwrap();
+    let antwort = lies_antwort_roh(&mut s);
+    assert!(antwort.starts_with("HTTP/1.1 413 "), "{antwort}");
     assert!(antwort.contains("größer als 20 MB"), "{antwort}");
     let eingang = dir.path().join(".lern/handschrift-eingang");
     assert!(!eingang.exists() || std::fs::read_dir(&eingang).unwrap().count() == 0);
@@ -527,20 +541,41 @@ fn mcp_body_over_4mb_is_refused_with_413_and_handschrift_rejects_bad_multipart()
     let dir = vault();
     let server = Server::start(dir.path(), MIT_SEITE);
 
-    // 1. /mcp enforces the 4 MiB body cap (server may respond 413 and close before body finishes).
-    let zu_gross = vec![b' '; 4 * 1024 * 1024 + 1];
+    // 1a. /mcp refuses oversized Content-Length immediately without waiting for or allocating 4 MiB.
     let mut s = TcpStream::connect(&server.adresse).unwrap();
     s.set_read_timeout(Some(TIMEOUT)).unwrap();
     let kopf = format!(
         "POST /mcp HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer geheim\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         server.adresse,
-        zu_gross.len()
+        4 * 1024 * 1024 + 1
     );
-    let _ = s.write_all(kopf.as_bytes());
-    let _ = s.write_all(&zu_gross);
-    let mut roh = Vec::new();
-    s.read_to_end(&mut roh).unwrap();
-    let antwort = String::from_utf8(roh).unwrap();
+    s.write_all(kopf.as_bytes()).unwrap();
+    let antwort = lies_antwort_roh(&mut s);
+    assert!(antwort.starts_with("HTTP/1.1 413 "), "{antwort}");
+    let (_, rumpf) = antwort.split_once("\r\n\r\n").unwrap();
+    let fehler: Value = serde_json::from_str(rumpf).unwrap();
+    assert_eq!(fehler["error"]["code"], -32600, "{fehler}");
+
+    // 1b. /mcp enforces the 4 MiB streaming cap on chunked bodies (no Content-Length header).
+    let mut s = TcpStream::connect(&server.adresse).unwrap();
+    s.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let kopf = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer geheim\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+        server.adresse
+    );
+    s.write_all(kopf.as_bytes()).unwrap();
+    let stueck_kopf = format!("{:x}\r\n", 64 * 1024);
+    let stueck_daten = vec![b' '; 64 * 1024];
+    for _ in 0..66 {
+        if s.write_all(stueck_kopf.as_bytes()).is_err()
+            || s.write_all(&stueck_daten).is_err()
+            || s.write_all(b"\r\n").is_err()
+        {
+            break;
+        }
+    }
+    let _ = s.write_all(b"0\r\n\r\n");
+    let antwort = lies_antwort_roh(&mut s);
     assert!(antwort.starts_with("HTTP/1.1 413 "), "{antwort}");
 
     // 2. /handschrift rejects wrong Content-Type (not multipart/form-data).
@@ -562,4 +597,151 @@ fn mcp_body_over_4mb_is_refused_with_413_and_handschrift_rejects_bad_multipart()
         ohne_bild,
     );
     assert_eq!(status, 400, "{antwort}");
+}
+
+#[test]
+fn jsonrpc_error_codes_over_http() {
+    let dir = vault();
+    let server = Server::start(dir.path(), &[]);
+    let json_kopf = [
+        ("Content-Type", "application/json"),
+        ("Accept", "application/json, text/event-stream"),
+    ];
+
+    // -32700 Parse error for broken JSON
+    let (status, _, body) = server.anfrage("POST", "/mcp", &json_kopf, b"{kaputt");
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], -32700, "{v}");
+    assert_eq!(v["id"], Value::Null, "{v}");
+
+    // -32600 Invalid Request for invalid JSON-RPC envelope
+    let (status, _, body) = server.anfrage("POST", "/mcp", &json_kopf, br#"{"foo":"bar"}"#);
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], -32600, "{v}");
+
+    let (status, _, body) = server.anfrage(
+        "POST",
+        "/mcp",
+        &json_kopf,
+        br#"{"jsonrpc":"1.0","id":7,"method":"ping"}"#,
+    );
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], -32600, "{v}");
+    assert_eq!(v["id"], 7, "{v}");
+
+    // Establish a valid session for method/param checks
+    let (status, header, _) = server.post("/mcp", &[], &initialize());
+    assert_eq!(status, 200);
+    let sitzung = kopf(&header, "mcp-session-id").unwrap().to_string();
+    let mit = [
+        ("Mcp-Session-Id", sitzung.as_str()),
+        ("MCP-Protocol-Version", "2025-06-18"),
+    ];
+    assert_eq!(
+        server
+            .post(
+                "/mcp",
+                &mit,
+                &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            )
+            .0,
+        202
+    );
+
+    // -32601 Method not found
+    let (_, _, body) = server.post(
+        "/mcp",
+        &mit,
+        &json!({"jsonrpc": "2.0", "id": 10, "method": "unbekannt/methode", "params": {}}),
+    );
+    let antwort = nachricht(&body, 10);
+    assert_eq!(antwort["error"]["code"], -32601, "{antwort}");
+
+    // -32602 Invalid params: tools/call missing required `name`
+    let (_, _, body) = server.post(
+        "/mcp",
+        &mit,
+        &json!({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {}}),
+    );
+    let antwort = nachricht(&body, 11);
+    assert_eq!(antwort["error"]["code"], -32602, "{antwort}");
+
+    // -32602 Invalid params: prompts/get missing required `name`
+    let (_, _, body) = server.post(
+        "/mcp",
+        &mit,
+        &json!({"jsonrpc": "2.0", "id": 12, "method": "prompts/get", "params": {}}),
+    );
+    let antwort = nachricht(&body, 12);
+    assert_eq!(antwort["error"]["code"], -32602, "{antwort}");
+
+    // -32602 Invalid params: unknown tool name
+    let (_, _, body) = server.post(
+        "/mcp",
+        &mit,
+        &json!({"jsonrpc": "2.0", "id": 13, "method": "tools/call",
+                "params": {"name": "gibts_nicht", "arguments": {}}}),
+    );
+    let antwort = nachricht(&body, 13);
+    assert_eq!(antwort["error"]["code"], -32602, "{antwort}");
+
+    // Missing required tool argument returns an MCP tool error (`isError: true`), not a crash.
+    let (_, _, body) = server.post(
+        "/mcp",
+        &mit,
+        &json!({"jsonrpc": "2.0", "id": 15, "method": "tools/call",
+                "params": {"name": "suche", "arguments": {}}}),
+    );
+    let antwort = nachricht(&body, 15);
+    assert_eq!(antwort["result"]["isError"], true, "{antwort}");
+
+    // Server still responds normally afterwards
+    let (_, _, body) = server.post(
+        "/mcp",
+        &mit,
+        &json!({"jsonrpc": "2.0", "id": 14, "method": "ping", "params": {}}),
+    );
+    let antwort = nachricht(&body, 14);
+    assert!(antwort.get("error").is_none(), "{antwort}");
+}
+
+#[test]
+fn slow_body_times_out_and_client_abort_is_clean() {
+    let dir = vault();
+    let server = Server::start_mit(dir.path(), &[], &[("LERN_MCP_BODY_FRIST_MS", "200")]);
+
+    // 1. Client sends valid headers with Content-Length but stalls before sending the body.
+    let mut s = TcpStream::connect(&server.adresse).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let kopf = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: 100\r\nConnection: close\r\n\r\n",
+        server.adresse
+    );
+    let start = std::time::Instant::now();
+    s.write_all(kopf.as_bytes()).unwrap();
+    let antwort = lies_antwort_roh(&mut s);
+    assert!(antwort.starts_with("HTTP/1.1 408 "), "{antwort}");
+    assert!(start.elapsed() < Duration::from_secs(5));
+
+    // 2. Client disconnects abruptly mid-body without sending the remaining bytes.
+    for _ in 0..4 {
+        let mut s = TcpStream::connect(&server.adresse).unwrap();
+        let teil = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: 500\r\nConnection: close\r\n\r\n{{\"jsonrpc\":",
+            server.adresse
+        );
+        let _ = s.write_all(teil.as_bytes());
+        drop(s);
+    }
+
+    // 3. Server stays healthy and serves normal requests without leaked slots or panics.
+    let (status, _, body) = server.post("/mcp", &[], &initialize());
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        nachricht(&body, 1)["result"]["serverInfo"]["name"],
+        "lern-mcp"
+    );
 }
