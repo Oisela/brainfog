@@ -25,6 +25,16 @@ import { MarkierEbene } from "./MarkierEbene";
 import { FEEDBACK_UI, MARKIERUNGEN_MAX, entferne, fuegeHinzu, setzeText, type Markierung } from "./markierung";
 import { lageSchluessel, markiertesBild, nimmBildschirm, ohnePrefix, type Bildschirm } from "./screenshot";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
+import { istEntwicklerModusAn, useEntwicklerModus } from "../einstellungen/entwickler";
+import { FeedbackThreadAnsicht } from "./FeedbackThreadAnsicht";
+import {
+  badgeZeigtHinweis,
+  beobachteDevBadge,
+  devBadgeStand,
+  feedbackQueueFlushen,
+  ladeDevBadge,
+  type FeedbackThreadApi,
+} from "./threadBefehle";
 
 export const ARTEN: { wert: FeedbackArt; name: string }[] = [
   { wert: "fehler", name: "Fehler" },
@@ -42,6 +52,10 @@ interface Props {
   fallbackFokus?: () => HTMLElement | null;
   /** For tests: replaces the real capture. */
   aufnahme?: () => Promise<Bildschirm>;
+  /** For tests: replaces the 2-way feedback thread API. */
+  threadApi?: FeedbackThreadApi;
+  /** Optional initial tab when developer mode is active. */
+  startAnsicht?: "neu" | "threads";
 }
 
 /**
@@ -130,7 +144,15 @@ export async function baueAnhang(
  * (html-to-image clones the whole DOM), so at opening it made typing wait, and a kept picture went
  * out with a draft sent later.
  */
-export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, aufnahme }: Props) {
+export function FeedbackOverlay({
+  offen,
+  onSchliesse,
+  onOeffne,
+  fallbackFokus,
+  aufnahme,
+  threadApi,
+  startAnsicht = "neu",
+}: Props) {
   const [text, setText] = useState("");
   const [art, setArt] = useState<FeedbackArt | null>(null);
   const [sperrt, setSperrt] = useState(false);
@@ -145,6 +167,9 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   const [bildFehler, setBildFehler] = useState<string | null>(null);
   const [zieht, setZieht] = useState(false);
   const [bildBestaetigt, setBildBestaetigt] = useState(false);
+  const [entwicklerAn] = useEntwicklerModus();
+  const devBadge = useSyncExternalStore(beobachteDevBadge, devBadgeStand);
+  const [ansicht, setAnsicht] = useState<"neu" | "threads">(startAnsicht);
   const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
   // Questions to the learner first; routine notes below (FB2497).
   const rueckfragen = ungelesen.filter(brauchtDich);
@@ -231,21 +256,34 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
       }
       return;
     }
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) void ladeFeedbackAntworten();
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      void ladeFeedbackAntworten();
+      if (istEntwicklerModusAn()) void ladeDevBadge();
+    }
     if (leer() || !kontext.current) neuerEntwurf();
     else kontext.current = entwurfKontext(kontext.current, zustand.current.text, leseKontext());
     // Only opening matters; typing must not renew the snapshot.
   }, [offen]);
 
   useEffect(() => {
+    if (!entwicklerAn) setAnsicht("neu");
+  }, [entwicklerAn]);
+
+  useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
     void ladeFeedbackAntworten();
+    if (istEntwicklerModusAn()) void ladeDevBadge();
     let aus = false;
     let abbestellen: (() => void) | undefined;
     try {
       Promise.resolve(
         beiAutoSync((s) => {
-          if (!aus && s.art === "synchron") void ladeFeedbackAntworten();
+          if (!aus && s.art === "synchron") {
+            void ladeFeedbackAntworten();
+            if (istEntwicklerModusAn()) {
+              void feedbackQueueFlushen().then(() => ladeDevBadge());
+            }
+          }
         }),
       )
         .then((fn) => {
@@ -543,6 +581,7 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
+    if (entwicklerAn && ansicht === "threads") return;
     const strg = e.ctrlKey || e.metaKey;
     const einfachesEnter = e.key === "Enter" && !strg && !e.altKey && !e.shiftKey && (e.target === feld.current || e.target === sendeKnopf.current);
     const aktion = feedbackTaste(e);
@@ -581,16 +620,18 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
   }
 
   const voll = anhaenge.length >= ANHAENGE_MAX;
+  const zeigeThreads = entwicklerAn && ansicht === "threads";
+  const zeigeDevBadge = entwicklerAn && badgeZeigtHinweis(devBadge);
 
   return (
     <Dialog
       portal
       schleier={false}
-      className="feedback"
+      className={zeigeThreads ? "feedback feedback-dev-weit" : "feedback"}
       label="Feedback"
       onSchliessen={onSchliesse}
       schliessenBeiEsc
-      fokusAuf={feld}
+      fokusAuf={zeigeThreads ? undefined : feld}
       fallbackFokus={fallbackFokus}
       data-zieht={zieht ? "" : undefined}
       onKeyDown={onKeyDown}
@@ -598,6 +639,37 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
     >
       <div className="feedback-kopf">
         <span className="feedback-titel">Feedback</span>
+        {entwicklerAn && (
+          <div className="feedback-dev-reiter" role="tablist" aria-label="Feedback-Ansicht">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!zeigeThreads}
+              data-testid="feedback-tab-neu"
+              aria-label="Neues Feedback"
+              title="Neues Feedback erfassen"
+              onClick={() => setAnsicht("neu")}
+            >
+              Neu
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={zeigeThreads}
+              data-testid="feedback-tab-threads"
+              aria-label={zeigeDevBadge ? `2-Wege-Threads (${devBadge.gesamt} offen)` : "2-Wege-Threads"}
+              title="2-Wege-Feedback-Threads und A/B/C-Vorschauen öffnen"
+              onClick={() => setAnsicht("threads")}
+            >
+              Threads
+              {zeigeDevBadge && (
+                <span className="feedback-dev-tab-badge" data-testid="feedback-tab-badge">
+                  {devBadge.gesamt}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
         <button
           type="button"
           className="feedback-kopf-zu"
@@ -608,6 +680,11 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           ×
         </button>
       </div>
+
+      {zeigeThreads ? (
+        <FeedbackThreadAnsicht api={threadApi} />
+      ) : (
+        <>
 
       {ungelesen.length > 0 && (
         <section className="feedback-antworten" data-testid="feedback-antworten" aria-label="Neue Antworten">
@@ -840,6 +917,8 @@ export function FeedbackOverlay({ offen, onSchliesse, onOeffne, fallbackFokus, a
           </button>
         </span>
       </div>
+        </>
+      )}
     </Dialog>
   );
 }

@@ -3,8 +3,16 @@ import { SymbolBild } from "../design/SymbolBild";
 import { beobachteFeedback, feedbackLage, fordereFeedbackAn } from "./anfrage";
 import { antwortenHinweis, beobachteAntworten, brauchtDich, ungeleseneAntwortenStand } from "./antworten";
 import { schreib } from "../einstellungen/speicher";
+import { useEntwicklerModus } from "../einstellungen/entwickler";
 import { auswahlAktionenFuer, MARKER_FARBE_KEY, zuletztMarkerFarbe } from "./auswahl-aktionen";
 import { FEEDBACK_UI, OHNE_AUSWAHL_LEISTE, rahmenAus, zielAusAuswahl, type Rahmen } from "./markierung";
+import {
+  badgeHinweisText,
+  badgeZeigtHinweis,
+  beobachteDevBadge,
+  devBadgeStand,
+  ladeDevBadge,
+} from "./threadBefehle";
 import { beobachteTutorAnfragen, sendeAnTutor, tutorHoertZu } from "../tutor/anfrage";
 
 /** Holding the button this long starts marking (touch has no right click). */
@@ -45,6 +53,8 @@ function kopiereText(text: string) {
 export function FeedbackSymbol() {
   const { bereit, offen } = useSyncExternalStore(beobachteFeedback, feedbackLage);
   const ungelesen = useSyncExternalStore(beobachteAntworten, ungeleseneAntwortenStand);
+  const [entwicklerAn] = useEntwicklerModus();
+  const devBadge = useSyncExternalStore(beobachteDevBadge, devBadgeStand);
   const tutorAktiv = useSyncExternalStore(beobachteTutorAnfragen, tutorHoertZu);
   const [auswahl, setAuswahl] = useState<ReturnType<typeof auswahlZiel>>(null);
   const [unter, setUnter] = useState<null | "farben" | "tutor">(null);
@@ -53,6 +63,13 @@ export function FeedbackSymbol() {
   const warLang = useRef(false);
   const unterRef = useRef(unter);
   unterRef.current = unter;
+
+  useEffect(() => {
+    if (!entwicklerAn) return;
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      void ladeDevBadge();
+    }
+  }, [entwicklerAn]);
 
   function schliesseAuswahl() {
     setAuswahl(null);
@@ -120,6 +137,9 @@ export function FeedbackSymbol() {
   const ui = { [FEEDBACK_UI]: "" };
   const aktionen = auswahl ? auswahlAktionenFuer(auswahl.um) : null;
   const antwortHinweis = antwortenHinweis(ungelesen.filter(brauchtDich).length);
+  const zeigeDevBadge = entwicklerAn && badgeZeigtHinweis(devBadge);
+  const devHinweis = zeigeDevBadge ? badgeHinweisText(devBadge) : null;
+  const gesamtHinweis = devHinweis ?? antwortHinweis;
 
   function druecken(e: React.PointerEvent) {
     if (e.button !== 0) return;
@@ -154,11 +174,11 @@ export function FeedbackSymbol() {
         type="button"
         className="feedback-symbol"
         data-testid="feedback-symbol"
-        data-ungelesen={antwortHinweis ? "" : undefined}
-        aria-label={antwortHinweis ? `Feedback (${antwortHinweis})` : "Feedback"}
+        data-ungelesen={gesamtHinweis ? "" : undefined}
+        aria-label={gesamtHinweis ? `Feedback (${gesamtHinweis})` : "Feedback"}
         title={
-          antwortHinweis
-            ? `Feedback – ${antwortHinweis} (Strg+Umschalt+M). Rechtsklick: Stelle markieren`
+          gesamtHinweis
+            ? `Feedback – ${gesamtHinweis} (Strg+Umschalt+M). Rechtsklick: Stelle markieren`
             : "Feedback (Strg+Umschalt+M). Rechtsklick: Stelle markieren"
         }
         {...ui}
@@ -180,7 +200,17 @@ export function FeedbackSymbol() {
         }}
       >
         <SymbolBild name="feedback" />
-        {antwortHinweis && <span className="feedback-antwort-punkt" aria-hidden="true" />}
+        {zeigeDevBadge ? (
+          <span
+            className="feedback-dev-badge"
+            data-testid="feedback-dev-badge"
+            aria-hidden="true"
+          >
+            {devBadge.gesamt}
+          </span>
+        ) : (
+          antwortHinweis && <span className="feedback-antwort-punkt" aria-hidden="true" />
+        )}
       </button>
       {auswahl && (
         <div
