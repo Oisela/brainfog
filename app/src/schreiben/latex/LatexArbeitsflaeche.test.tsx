@@ -16,13 +16,27 @@ const tauri = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false, invoke: tauri.invoke, Channel: class {} }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
-// pdf.js does not run here: the stub shows which build it reads and passes the jump on.
+// pdf.js does not run here: the stub shows which build it reads and passes the jump and SyncTeX click on.
 vi.mock("../../ansichten/PdfFenster", () => ({
-  PdfFenster: ({ datei, sprung, lesen }: { datei: string; sprung?: { seite: number } | null; lesen: (d: string) => Promise<ArrayBuffer> }) => {
+  PdfFenster: ({
+    datei,
+    sprung,
+    lesen,
+    onSynctexKlick,
+  }: {
+    datei: string;
+    sprung?: { seite: number } | null;
+    lesen: (d: string) => Promise<ArrayBuffer>;
+    onSynctexKlick?: (stelle: { seite: number; x: number; y: number }) => void;
+  }) => {
     void lesen(datei);
     return (
       <div data-testid="pdf" data-datei={datei} data-sprung={sprung?.seite ?? ""}>
-        <div className="pdf-blatt" data-seite="1" />
+        <div
+          className="pdf-blatt"
+          data-seite="1"
+          onDoubleClick={(e) => onSynctexKlick?.({ seite: 1, x: e.clientX, y: e.clientY })}
+        />
       </div>
     );
   },
@@ -444,5 +458,70 @@ describe("LatexArbeitsflaeche", () => {
     } finally {
       stil.remove();
     }
+  });
+
+  it("shows dirty indicator on edit and clears it after a successful build, with HansLeiste bottom clearance", async () => {
+    const api = latex();
+    await zeige(api);
+    expect(badge().getAttribute("data-dirty")).toBeNull();
+    expect(el.querySelector(".latex-dirty-punkt")).toBeNull();
+    act(() => view().dispatch({ changes: { from: 0, insert: "% edit\n" } }));
+    expect(badge().textContent).toBe("Änderungen offen");
+    expect(badge().getAttribute("data-dirty")).toBe("true");
+    expect(el.querySelector(".latex-dirty-punkt")).not.toBeNull();
+    await taste("Enter");
+    await warte(0);
+    expect(badge().getAttribute("data-dirty")).toBeNull();
+    expect(el.querySelector(".latex-dirty-punkt")).toBeNull();
+    expect(badge().textContent).toBe("OK · 0,9 s");
+
+    const css = ["./latex.css"].map((p) => readFileSync(new URL(p, import.meta.url), "utf8"))[0];
+    expect(css).toMatch(/:root:has\(\.hans-leiste\)\s*:is\(\.latex-flaeche,\s*\.latex-platz\)\s*\{[^}]*padding-bottom:\s*var\(--leiste-unten,\s*0rem\)/s);
+    expect(css).toMatch(/:root:has\(\.hans-leiste\)\s*:is\(\.latex-aufgeklappt,\s*\.latex-aufgeklappt\s*>\s*\.latex-flaeche\)\s*\{[^}]*padding-bottom:\s*0/s);
+    expect(css).not.toContain("--warn");
+    expect(css).toMatch(/\.latex-stand\[data-dirty="true"\]\s*\{[^}]*color:\s*var\(--status-hilfe\)/s);
+  });
+
+  it("keeps dirty indicator when edits happen while a build is running", async () => {
+    let fertig: (e: KompilierErgebnis) => void = () => {};
+    const api = latex({ kompilieren: vi.fn(() => new Promise<KompilierErgebnis>((r) => (fertig = r))) });
+    await zeige(api);
+    await taste("Enter");
+    expect(badge().textContent).toBe("Kompiliert …");
+    act(() => view().dispatch({ changes: { from: 0, insert: "% while building\n" } }));
+    expect(badge().getAttribute("data-dirty")).toBe("true");
+    await act(async () => fertig(ergebnis({})));
+    expect(badge().getAttribute("data-dirty")).toBe("true");
+    expect(badge().textContent).toBe("Änderungen offen");
+    expect(el.querySelector(".latex-dirty-punkt")).not.toBeNull();
+  });
+
+  it("supports startAnsicht, kopfAktionen and onPdfNeu for board overlays", async () => {
+    const onPdfNeu = vi.fn();
+    const api = latex();
+    await act(async () =>
+      root.render(
+        <LatexArbeitsflaeche
+          pfad="/uni/Labor/Pendel/main.tex"
+          speichern={vi.fn(async () => {})}
+          startAnsicht="editor"
+          onPdfNeu={onPdfNeu}
+          kopfAktionen={<button type="button">Aufs Board</button>}
+          latex={api}
+        />,
+      ),
+    );
+    await warte(0);
+    expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("editor");
+    expect(knopf("Aufs Board")).toBeDefined();
+    await taste("Enter");
+    await warte(0);
+    expect(onPdfNeu).toHaveBeenCalledWith("main.tex");
+
+    onPdfNeu.mockClear();
+    api.kompilieren = vi.fn(async () => ergebnis({ ok: false, status: "fehler", pdf_veraltet: true }));
+    await taste("Enter");
+    await warte(0);
+    expect(onPdfNeu).not.toHaveBeenCalled();
   });
 });

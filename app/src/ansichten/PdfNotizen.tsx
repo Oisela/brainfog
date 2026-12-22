@@ -14,7 +14,7 @@ const in01 = (n: number) => Math.min(1, Math.max(0, n));
  */
 export function useNotizen(
   datei: string | null,
-  neu?: number,
+  neu?: number | string,
   lesen: (datei: string) => Promise<PdfNotiz[]> = pdfNotizen,
 ): [PdfNotiz[], (n: PdfNotiz) => void, (n: PdfNotiz) => void, (notiz: string) => void] {
   const [notizen, setNotizen] = useState<PdfNotiz[]>([]);

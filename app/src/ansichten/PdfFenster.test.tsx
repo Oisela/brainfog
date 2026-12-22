@@ -272,6 +272,30 @@ describe("PdfFenster: every page below the other (0.6, T2)", () => {
     expect(nummer()).toBe("3");
   });
 
+  it("reads the file again on `neuladen` and keeps page, place and zoom, also with a jump (WBC1)", async () => {
+    gelegt();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    const lesen = vi.fn(async () => new ArrayBuffer(1));
+    const fenster = (neuladen: number) => <PdfFenster datei="lang.pdf" seite={1} sprung={{ seite: 3, nr: 1 }} lesen={lesen} neuladen={neuladen} onFehler={() => {}} />;
+    await act(async () => root.render(fenster(0)));
+    await act(async () => wurzel.querySelector<HTMLElement>("[aria-label='Größer']")!.click());
+    const zoom = wurzel.querySelector<HTMLElement>(".pdf-blatt")!.style.width;
+    await scrolle(9300);
+    expect(nummer()).toBe("10");
+    await act(async () => root.render(fenster(1)));
+    expect(lesen).toHaveBeenCalledTimes(2);
+    expect(nummer()).toBe("10");
+    expect(flaeche().scrollTop).toBe(9300);
+    expect(wurzel.querySelector<HTMLElement>(".pdf-blatt")!.style.width).toBe(zoom);
+    // A shorter file ends at its last page.
+    dokument.seiten = 4;
+    await act(async () => root.render(fenster(2)));
+    expect(nummer()).toBe("4");
+    expect(flaeche().scrollTop).toBe(3000);
+  });
+
   it("reads the page most of which is in view: a small page he went to stays his, also at the end (Prüfer, Muss 1)", async () => {
     // Pages 250 px high, 600 px of view: two and a half pages at once.
     gelegt(250);
@@ -1428,6 +1452,46 @@ describe("PdfFenster annotations", () => {
     );
     await act(async () => nahe([{ target: blatt(1), isIntersecting: true }]));
     expect(onFehler).not.toHaveBeenCalled();
+  });
+
+  it("reports inverse SyncTeX coordinates on double click and Ctrl+click only", async () => {
+    const onSynctexKlick = vi.fn();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root.render(
+        <PdfFenster
+          datei="skript.pdf"
+          seite={1}
+          lesen={async () => new ArrayBuffer(1)}
+          onSynctexKlick={onSynctexKlick}
+          onFehler={() => {}}
+        />,
+      ),
+    );
+    const seite1 = blatt(1) as HTMLElement;
+    seite1.style.setProperty("--scale-factor", "2");
+    vi.spyOn(seite1, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 50,
+      width: 600,
+      height: 800,
+      right: 700,
+      bottom: 850,
+      x: 100,
+      y: 50,
+      toJSON: () => ({}),
+    });
+
+    await act(async () => void seite1.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 140, clientY: 90 })));
+    expect(onSynctexKlick).not.toHaveBeenCalled();
+
+    await act(async () => void seite1.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 140, clientY: 90 })));
+    expect(onSynctexKlick).toHaveBeenLastCalledWith({ seite: 1, x: 20, y: 20 });
+
+    await act(async () => void seite1.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true, clientX: 200, clientY: 150 })));
+    expect(onSynctexKlick).toHaveBeenLastCalledWith({ seite: 1, x: 50, y: 50 });
   });
 });
 

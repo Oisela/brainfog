@@ -381,6 +381,41 @@
   color: var(--bad);
 }
 
+.latex-stand[data-dirty="true"] {
+  color: var(--status-hilfe);
+}
+
+.latex-dirty-punkt {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-left: var(--s1);
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+}
+
+/* Keep the error console and "Fehler an Tutor fragen" clear of the bottom HansLeiste. */
+:root:has(.hans-leiste) :is(.latex-flaeche, .latex-platz) {
+  padding-bottom: var(--leiste-unten, 0rem);
+}
+
+/* Way 2 sits inside the zoomed board beside its PDF tile, so it must not stack double bottom padding. */
+:root:has(.hans-leiste) :is(.latex-aufgeklappt, .latex-aufgeklappt > .latex-flaeche) {
+  padding-bottom: 0;
+}
+
+.latex-huelle {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  box-shadow: var(--schatten-menue);
+  overflow: hidden;
+}
+
+.latex-huelle .latex-flaeche-kopf {
+  cursor: grab;
+}
+
 .latex-flaeche-teile {
   flex: 1;
   min-height: 0;

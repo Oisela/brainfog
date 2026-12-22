@@ -101,6 +101,9 @@ export const NotizKachelKontext = createContext({
 /** Current settled whiteboard camera zoom scale (`kam.k`), so embedded PDF tiles render sharply when zoomed in (#2600). */
 export const KamSkalaKontext = createContext(1);
 
+/** A tile unfolds (or folds up) an editor as large as itself on its left: the board makes room for it (0.9, WBC1). */
+export const AufklappKontext = createContext<(id: string, offen: boolean) => void>(() => {});
+
 /** Arts he moves by dragging (B7, A4). */
 export const SCHIEBBAR = new Set(["text", "formel", "zeile", "kasten", "rechnung", "graph", "tabelle", "dreid", "strich", "ausschnitt", "bild", "notiz", "pdf", "brett", "gruppe", "web"]);
 /** These move by their title only: a big box could no longer pan the board, and a graph keeps its sliders. */

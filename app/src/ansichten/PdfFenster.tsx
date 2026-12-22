@@ -150,6 +150,19 @@ function innerhalb(seite: number, seiten: number): number {
   return Math.min(Math.max(1, seite), Math.max(1, seiten));
 }
 
+function meldeSynctex(
+  target: EventTarget | null,
+  clientX: number,
+  clientY: number,
+  onSynctexKlick: (stelle: { seite: number; x: number; y: number }) => void,
+) {
+  const blatt = target instanceof Element ? target.closest<HTMLElement>(".pdf-blatt") : null;
+  if (!blatt) return;
+  const r = blatt.getBoundingClientRect();
+  const s = Number(blatt.style.getPropertyValue("--scale-factor")) || r.width / 595.28 || 1;
+  onSynctexKlick({ seite: Number(blatt.dataset.seite), x: (clientX - r.left) / s, y: (clientY - r.top) / s });
+}
+
 /** One switch of the bar: a symbol, its name as tooltip and for the screen reader. */
 function Schalter({ name, symbol, an, onClick }: { name: string; symbol: SymbolName; an?: boolean; onClick: () => void }) {
   return (
@@ -214,10 +227,12 @@ export function PdfFenster({
   brett,
   onAusschnitt,
   behalten,
+  onSynctexKlick,
   kopf,
   melden = true,
   arbeitsortMerken = false,
   aussenSkala = 1,
+  neuladen = 0,
 }: {
   datei: string;
   seite: number;
@@ -256,6 +271,8 @@ export function PdfFenster({
    * task): a click on the frame, which reads `name`, hands over its page and place.
    */
   behalten?: { name: string; onRahmen: (seite: number, bereich: Bereich) => void };
+  /** Inverse SyncTeX callback on double click or Ctrl/Cmd+click inside a PDF page (coordinates in PDF points). */
+  onSynctexKlick?: (stelle: { seite: number; x: number; y: number }) => void;
   /** More switches at the end of the bar, so it stays one row (the sidebar's, F46). */
   kopf?: ReactNode;
   /** False when embedded in a whiteboard tile so it does not overwrite `wo_bin_ich`. */
@@ -264,6 +281,8 @@ export function PdfFenster({
   arbeitsortMerken?: boolean;
   /** External CSS transform scale (e.g. whiteboard camera zoom), so canvases stay sharp when zoomed in (#2600). */
   aussenSkala?: number;
+  /** Counts up when the bytes behind `datei` changed: reads them again and keeps page, place and zoom. */
+  neuladen?: number;
 }) {
   const effektivLesen = lesen ?? pdfLesen;
   const pdfMetaFn = optionalExport<typeof apiMod.pdfMeta>(apiMod, "pdfMeta");
@@ -490,6 +509,8 @@ export function PdfFenster({
         d.werkzeug?.(schreiber ? werkzeugRef.current : "aus");
         setDokument(d);
         setSeite((s) => innerhalb(s, d.seiten));
+        // Fewer pages than before: his place is gone, the last page is nearest.
+        if (anker.current.seite > d.seiten) anker.current = { seite: d.seiten, anteil: 0 };
         // Without an outline the PDF just has no list; that is no error.
         d.gliederung?.().then((g) => aktuell && setGliederung(g), () => {});
       })
@@ -515,7 +536,7 @@ export function PdfFenster({
       zu?.();
       void Promise.all([speichern, offenesSchreiben(`pdf:${ziel}`)]).finally(() => zuSchliessen.schliesse());
     };
-  }, [datei, ladung]);
+  }, [datei, ladung, neuladen]);
 
   // Esc puts the pen or marker down, like the whiteboard's tools (F30), unless a field takes the key.
   useEffect(() => {
@@ -559,7 +580,7 @@ export function PdfFenster({
   const [entwurfSeite, setEntwurfSeite] = useState<number | null>(null);
   const [notizStart, setNotizStart] = useState<{ seite: number; x: number; y: number; nr: number } | null>(null);
   const notizNr = useRef(0);
-  const [notizen, neueNotiz, aktualisiereNotiz, loescheNotiz] = useNotizen(mitNotizen ? datei : null, sprung?.nr, notizenLesen);
+  const [notizen, neueNotiz, aktualisiereNotiz, loescheNotiz] = useNotizen(mitNotizen ? datei : null, `${sprung?.nr}:${neuladen}`, notizenLesen);
 
   const mitBrett = Boolean(onAusschnitt);
   // Register highlight (color) and note actions for the floating text-selection toolbar.
@@ -750,8 +771,14 @@ export function PdfFenster({
 
   // Keyed on `nr`: the caller renders the jump anew with every render of its own, and an equal
   // jump must not pull him back to its page (F36, F44).
+  const gesprungen = useRef("");
   useEffect(() => {
-    if (sprung && dokument) gehe(sprung.seite);
+    if (!sprung || !dokument) return;
+    // The same file read again must not repeat a jump already made.
+    const dieser = `${sprung.nr}:${datei}`;
+    if (gesprungen.current === dieser) return;
+    gesprungen.current = dieser;
+    gehe(sprung.seite);
   }, [sprung?.nr, dokument]);
 
   // Keyed on `nr` as well: the search runs once per command.
@@ -1130,6 +1157,12 @@ export function PdfFenster({
         onScroll={folgeScroll}
         onPointerUp={() => {
           if (werkzeug !== "aus") planeSpeichernRef.current?.();
+        }}
+        onDoubleClick={(e) => {
+          if (onSynctexKlick) meldeSynctex(e.target, e.clientX, e.clientY, onSynctexKlick);
+        }}
+        onClick={(e) => {
+          if (onSynctexKlick && (e.ctrlKey || e.metaKey)) meldeSynctex(e.target, e.clientX, e.clientY, onSynctexKlick);
         }}
       >
         {!dokument && <p className="gedaempft klein">Das PDF wird geladen …</p>}
