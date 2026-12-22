@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Map, Value};
 
+use super::matrix;
 use super::stunde::{rahmen, umfasst};
 use super::{BrettStand, Wer};
 
@@ -75,6 +76,8 @@ pub struct Liegt {
     pub linie: Option<[f64; 4]>,
     pub ich: bool,
     pub hat_titel: bool,
+    /// Its cell in a Matrix-Raster (0.9, WBA2): it stays there and is never pushed.
+    pub zelle: Option<super::matrix::Zelle>,
 }
 
 impl Liegt {
@@ -104,6 +107,14 @@ fn linie(el: &Map<String, Value>) -> Option<[f64; 4]> {
     (art(el) == "pfeil").then_some([p("von", 0)?, p("von", 1)?, p("nach", 0)?, p("nach", 1)?])
 }
 
+fn zelle(el: &Map<String, Value>) -> Option<matrix::Zelle> {
+    // `lege` runs before the core drops the raster fields of lines and strokes.
+    if !matrix::traegt(art(el)) {
+        return None;
+    }
+    matrix::aus(el).ok()?.zelle()
+}
+
 fn zeilen(el: &Map<String, Value>) -> usize {
     el.get("zeilen")
         .and_then(Value::as_array)
@@ -125,6 +136,7 @@ pub fn liegt(st: &BrettStand, gezeigt: &BTreeMap<String, [i32; 4]>) -> Vec<Liegt
         .map(|l| {
             let id = l.element.get("id").and_then(Value::as_str).unwrap_or("");
             Liegt {
+                zelle: zelle(&l.element),
                 id: id.to_string(),
                 kiste: gezeigt
                     .get(id)
@@ -403,6 +415,61 @@ fn lege_ab(
                 "`{feld}`: nur eines von `neben`, `unter` und `an`."
             ));
         }
+        // A tile in a Matrix-Raster cell lies where its cell is: never pushed, never in the flow.
+        if let Some(z) = zelle(el) {
+            if neben.is_some() || unter.is_some() || an.is_some() {
+                return Err(format!(
+                    "`{feld}`: Die Matrix-Zelle (`col`, `row`) legt den Platz fest, ohne `neben`, `unter` oder `an`."
+                ));
+            }
+            let ursprung = liegt
+                .iter()
+                .find_map(|l| {
+                    let lz = l.zelle.as_ref().filter(|lz| lz.raster == z.raster)?;
+                    Some(matrix::ursprung(lz, l.kiste))
+                })
+                .unwrap_or(match anker {
+                    Some([x, y, _]) => [x, y],
+                    None => [start[0], unten + ABSTAND],
+                });
+            if let Some(l) = liegt.iter().find(|l| {
+                l.zelle
+                    .as_ref()
+                    .is_some_and(|lz| matrix::ueberlappen(lz, &z))
+            }) {
+                return Err(format!(
+                    "`{feld}`: Die Matrix-Zelle {}/{} ist schon belegt ({}).",
+                    z.col, z.row, l.id
+                ));
+            }
+            let kiste = matrix::kiste(ursprung, &z);
+            let felder = super::felder_der_art(art(el)).unwrap_or_default();
+            for (k, v) in [
+                ("x", kiste[0]),
+                ("y", kiste[1]),
+                ("b", kiste[2]),
+                ("h", kiste[3]),
+            ] {
+                if felder.contains(&k) {
+                    el.insert(k.into(), json!(v as i64));
+                }
+            }
+            let neu = Liegt {
+                id: el.get("id").and_then(Value::as_str).unwrap_or("").into(),
+                kiste,
+                art: art(el).to_string(),
+                zeilen: zeilen(el),
+                rechnung: rechnung(el),
+                linie: None,
+                ich: false,
+                hat_titel: hat_titel(el),
+                zelle: Some(z),
+            };
+            unten = unten.max(kiste[1] + kiste[3]);
+            letzte = None;
+            liegt.push(neu);
+            continue;
+        }
         let finde = |v: &Value, k: &str| -> Result<Liegt, String> {
             liegt
                 .iter()
@@ -594,6 +661,7 @@ fn lege_ab(
             el.insert("y".into(), json!(kiste[1] as i64));
         }
         let neu = Liegt {
+            zelle: None,
             id: el.get("id").and_then(Value::as_str).unwrap_or("").into(),
             kiste,
             zeilen: zeilen(el),
@@ -625,6 +693,7 @@ mod tests {
 
     fn alt(id: &str, kiste: Kiste) -> Liegt {
         Liegt {
+            zelle: None,
             id: id.into(),
             kiste,
             art: "graph".into(),
@@ -634,6 +703,87 @@ mod tests {
             ich: false,
             hat_titel: false,
         }
+    }
+
+    fn zelle(col: u32, row: u32) -> matrix::Zelle {
+        matrix::Zelle {
+            raster: "1".into(),
+            col,
+            row,
+            b: 1,
+            h: 1,
+            rahmen: None,
+        }
+    }
+
+    fn tafel(id: &str, extra: Value) -> Map<String, Value> {
+        let mut e =
+            el(json!({"art": "tafel", "id": id, "x": 0, "y": 0, "b": 10, "h": 10, "ziel": "z"}));
+        e.extend(extra.as_object().unwrap().clone());
+        e
+    }
+
+    #[test]
+    fn matrix_cells_lie_on_their_grid_are_never_pushed_and_loose_tiles_avoid_them() {
+        let z0 = zelle(0, 0);
+        let mut zelle0 = alt("a0", matrix::kiste([100.0, 100.0], &z0));
+        zelle0.zelle = Some(z0);
+        // A loose tile lies where the next cell of raster 1 goes.
+        let frei = alt("frei", [160.0, 100.0, 20.0, 20.0]);
+        let mut neu = vec![
+            tafel(
+                "b",
+                json!({"raster": "1", "col": 1, "row": 0, "spanB": 2, "spanH": 3}),
+            ),
+            tafel("c", json!({})),
+        ];
+        let k = lege_alle(vec![zelle0, frei], &mut neu).unwrap();
+        // Same raster origin as a0, exactly on the grid, spanning 2×3 cells: not pushed.
+        assert_eq!(k[0], [163.0, 103.0, 116.0, 140.0]);
+        // The loose tile in the same call avoids the cell.
+        assert!(!auf(&k[1], &k[0]), "{k:?}");
+    }
+
+    #[test]
+    fn a_new_raster_starts_in_the_flow_and_a_taken_cell_or_a_place_word_is_refused() {
+        let mut neu = vec![tafel("a", json!({"raster": "2", "col": 0, "row": 0}))];
+        let k = lege_alle(Vec::new(), &mut neu).unwrap();
+        assert_eq!(k[0], [5.0, 5.0, 56.0, 44.0]);
+        let z = zelle(0, 0);
+        let mut belegt = alt("a0", matrix::kiste([0.0, 0.0], &z));
+        belegt.zelle = Some(matrix::Zelle { b: 2, h: 2, ..z });
+        let mut neu = vec![tafel("b", json!({"raster": "1", "col": 1, "row": 1}))];
+        let f = lege_alle(vec![belegt.clone()], &mut neu).unwrap_err();
+        assert!(f.contains("schon belegt"), "{f}");
+        let mut neu = vec![tafel(
+            "c",
+            json!({"raster": "1", "col": 3, "row": 0, "neben": "a0"}),
+        )];
+        let f = lege_alle(vec![belegt], &mut neu).unwrap_err();
+        assert!(f.contains("legt den Platz fest"), "{f}");
+    }
+
+    #[test]
+    fn an_arrow_with_raster_fields_takes_no_cell() {
+        let mut pfeil = el(
+            json!({"art": "pfeil", "id": "p", "von": [0, 0], "nach": [9, 9],
+            "raster": "1", "col": 0, "row": 0}),
+        );
+        assert_eq!(super::zelle(&pfeil), None);
+        pfeil.insert("art".into(), "strich".into());
+        assert_eq!(super::zelle(&pfeil), None);
+        // Without `an` it is refused like any arrow, not laid in the cell.
+        pfeil.insert("art".into(), "pfeil".into());
+        assert!(lege_alle(Vec::new(), &mut [pfeil]).is_err());
+    }
+
+    #[test]
+    fn a_calculation_and_its_side_formula_share_one_cell() {
+        let r =
+            json!({"raster": "1", "col": 0, "row": 0, "spanB": 2, "spanH": 2, "rechenrahmen": "r"});
+        let mut neu = vec![tafel("a", r.clone()), tafel("b", r)];
+        let k = lege_alle(Vec::new(), &mut neu).unwrap();
+        assert_eq!(k[0], k[1]);
     }
 
     #[test]
@@ -687,6 +837,7 @@ mod tests {
             alt("b", [22.0, 0.0, 20.0, 10.0]),
             alt("c", [0.0, 22.0, 10.0, 10.0]),
             Liegt {
+                zelle: None,
                 id: "r".into(),
                 kiste: [0.0, 40.0, 40.0, 30.0],
                 art: "rechnung".into(),
@@ -744,6 +895,7 @@ mod tests {
             .iter()
             .zip(&k)
             .map(|(e, &kiste)| Liegt {
+                zelle: None,
                 id: e["id"].as_str().unwrap().into(),
                 kiste,
                 art: "zeile".into(),
@@ -764,6 +916,7 @@ mod tests {
     #[test]
     fn labels_and_arrows_sit_on_the_drawing_they_belong_to() {
         let skizze = Liegt {
+            zelle: None,
             id: "s".into(),
             kiste: [10.0, 20.0, 40.0, 20.0],
             art: "pfad".into(),
@@ -854,6 +1007,7 @@ mod tests {
         // A stroke of his own right of the tutor's content: the next block stays below that content.
         let mut liegt = vec![alt("a", [2.0, 2.0, 100.0, 40.0])];
         liegt.push(Liegt {
+            zelle: None,
             art: "strich".into(),
             ich: true,
             ..alt("s", [300.0, 0.0, 50.0, 10.0])
@@ -871,6 +1025,7 @@ mod tests {
             let k = lege_alle(liegt.clone(), &mut neu).unwrap()[0];
             orte.push([k[0], k[1]]);
             liegt.push(Liegt {
+                zelle: None,
                 art: "pfad".into(),
                 ..alt(&i.to_string(), k)
             });
@@ -886,6 +1041,7 @@ mod tests {
         assert_eq!(k[..2], [2.0, 17.0]);
         // ... and nothing is laid on the head of one that lies.
         let skizze = Liegt {
+            zelle: None,
             art: "pfad".into(),
             ..alt("p", [0.0, 20.0, 20.0, 10.0])
         };
@@ -896,6 +1052,7 @@ mod tests {
         assert_eq!(lege_alle(liegt, &mut neu).unwrap()[0][..2], [0.0, 36.0]);
         // His own drawing has no frame.
         let seine = Liegt {
+            zelle: None,
             ich: true,
             kiste: [0.0, 30.0, 20.0, 10.0],
             ..skizze
@@ -1067,6 +1224,7 @@ mod tests {
     #[test]
     fn a_label_stays_inside_its_drawing_and_off_its_arrows() {
         let skizze = Liegt {
+            zelle: None,
             id: "s".into(),
             kiste: [10.0, 20.0, 40.0, 20.0],
             art: "pfad".into(),
@@ -1096,6 +1254,7 @@ mod tests {
     #[test]
     fn a_label_moves_off_the_labels_of_its_drawing() {
         let skizze = Liegt {
+            zelle: None,
             id: "s".into(),
             kiste: [10.0, 20.0, 40.0, 20.0],
             art: "pfad".into(),
@@ -1132,6 +1291,7 @@ mod tests {
     #[test]
     fn oversized_element_on_a_drawing_clamps_to_left_and_top_edges() {
         let skizze = Liegt {
+            zelle: None,
             id: "s".into(),
             kiste: [10.0, 20.0, 20.0, 12.0],
             art: "pfad".into(),
@@ -1151,6 +1311,7 @@ mod tests {
     #[test]
     fn untitled_box_keeps_full_height_while_titled_box_protects_title() {
         let block = Liegt {
+            zelle: None,
             id: "k".into(),
             kiste: [10.0, 10.0, 5.0, 5.0],
             art: "kasten".into(),
@@ -1168,6 +1329,7 @@ mod tests {
         assert!(km[0][1] + km[0][3] <= 15.0, "{km:?}");
 
         let gross_ohne = Liegt {
+            zelle: None,
             id: "u".into(),
             kiste: [10.0, 10.0, 20.0, 20.0],
             art: "kasten".into(),

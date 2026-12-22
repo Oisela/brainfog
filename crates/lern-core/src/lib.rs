@@ -14,6 +14,7 @@ pub mod app_hilfe;
 pub mod applets;
 pub mod applog;
 pub mod archiv;
+pub mod assembler_abgleich;
 pub mod atomic;
 pub mod aufgaben_cache;
 pub mod ausblick;

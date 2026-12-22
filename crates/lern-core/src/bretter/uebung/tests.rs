@@ -51,6 +51,7 @@ fn wunsch(blatt: &str, selbst: bool, theorie_zuerst: bool) -> UebungWunsch {
         pruefung: None,
         erzeugen: false,
         vorwissen: None,
+        schreibort: Schreibort::App,
     }
 }
 
@@ -4384,6 +4385,7 @@ fn vorbereiten_and_beginne_resolve_vault_quellen_pdf() {
         pruefung: None,
         erzeugen: false,
         vorwissen: None,
+        schreibort: Schreibort::App,
     };
 
     let vor = vorbereiten(&v, &w).unwrap();
@@ -5852,4 +5854,38 @@ fn out_of_bounds_schritt_and_teil_in_uebung_do_not_panic() {
         "2026-12-06T10:02:00+01:00",
     );
     assert!(erklaeren_auftrag(&v, brett).is_err());
+}
+
+#[test]
+fn schreibort_is_app_for_old_wishes_and_papier_when_chosen() {
+    let alt: UebungWunsch = serde_json::from_value(json!({
+        "blatt": "b.pdf", "theorie_zuerst": false, "selbst": true
+    }))
+    .unwrap();
+    assert_eq!(alt.schreibort, Schreibort::App);
+    let papier: UebungWunsch = serde_json::from_value(json!({
+        "blatt": "b.pdf", "theorie_zuerst": false, "selbst": true, "schreibort": "papier"
+    }))
+    .unwrap();
+    assert_eq!(papier.schreibort, Schreibort::Papier);
+    assert_eq!(serde_json::to_value(Schreibort::App).unwrap(), json!("app"));
+    assert!(serde_json::from_value::<UebungWunsch>(json!({
+        "blatt": "b.pdf", "theorie_zuerst": false, "selbst": true, "schreibort": "tafel"
+    }))
+    .is_err());
+}
+
+#[test]
+fn an_exercise_on_paper_starts_and_logs_its_schreibort() {
+    let (_d, _dr, v, blatt) = vault();
+    let schreibort = |w: &UebungWunsch| {
+        let b = begonnen(&v, w);
+        let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+        let plan = log.iter().find(|e| e["art"] == "wb_plan").unwrap();
+        plan.get("schreibort").cloned()
+    };
+    let mut w = wunsch(&blatt, true, false);
+    assert_eq!(schreibort(&w), None);
+    w.schreibort = Schreibort::Papier;
+    assert_eq!(schreibort(&w), Some(json!("papier")));
 }
