@@ -1,4 +1,37 @@
 {
+  "0.8.62": [
+    {
+      "id": "theorie-vorbereiten-frist-0862",
+      "titel": "Behoben: „Theorie vorbereiten“ hängt nicht mehr",
+      "satz": "Kommt beim Vorbereiten der Theorie zwei Minuten lang keine neue Kachel oder dauert es insgesamt länger als acht Minuten, bricht die App ab und sagt dir den Grund; deine Übung startest du trotzdem.",
+      "ziel": "tutor",
+      "probier": "Starte eine Übung mit „Erst die Theorie“; bricht die Vorbereitung ab, klicke auf „Ohne Theorie starten“."
+    },
+    {
+      "id": "tutor-tempo-windows-0862",
+      "titel": "Behoben: Tutor antwortet unter Windows wieder schnell",
+      "satz": "Vor jeder Antwort konnte der Tutor unter Windows sekundenlang an internen Prüfungen hängen; jetzt wartet er dafür höchstens 0,8 Sekunden und legt dann los.",
+      "ziel": "tutor",
+      "probier": "Stell dem Tutor eine kurze Frage und achte darauf, wann die ersten Wörter erscheinen."
+    },
+    {
+      "id": "schreibblatt-export-radierer-0862",
+      "titel": "Schreibblatt: enger PNG-Export und Radierer-Vorschau",
+      "satz": "„↓ PNG“ speichert nur noch die beschriebene Fläche statt der ganzen Seite, beim Radieren zeigt ein Kreis, was du triffst, und die Leiste zählt deine Striche.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Lösungsblatt, klicke auf „Schreibblatt“, zeichne etwas, fahre mit dem Radierer darüber und speichere mit „↓ PNG“."
+    },
+    {
+      "id": "aufgespart-sperre-0862",
+      "titel": "Aufgesparte Altprüfungen bleiben verdeckt",
+      "satz": "Altprüfungen, die du dir für später aufsparst, sind für den Tutor und verbundene KI-Programme jetzt überall gesperrt: in Dateilisten, in der Suche und beim Lesen."
+    },
+    {
+      "id": "sicherheit-tempo-stabilitaet-0862",
+      "titel": "Behoben: Sicherheit, Tempo und Stabilität",
+      "satz": "Die App greift nicht mehr über Verknüpfungen auf Ordner außerhalb deines Vaults zu, liest unveränderte Dateien nicht unnötig neu, gibt Kamera, Mikrofon und Podcast-Ton beim Schließen sofort frei und kommt mit Sonderzeichen in LaTeX-Dateien besser zurecht."
+    }
+  ],
   "0.8.61": [
     {
       "id": "schreibblatt-farben-nur-stift-0861",
