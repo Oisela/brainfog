@@ -309,6 +309,74 @@
   gap: var(--s2);
 }
 
+/* Oral exam overview & strict exam mode (#2664) */
+.mp-titel {
+  margin: 0;
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+}
+
+.mp-banner {
+  border: 1px solid var(--due);
+  border-radius: var(--r-sm);
+  padding: var(--s2) var(--s3);
+  background: color-mix(in srgb, var(--due) 8%, var(--sheet));
+  color: var(--ink);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.mp-phase-chip {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.pruefung-chip-stand.unsicher {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.pruefung-chip-stand.offen {
+  border-color: var(--rule-stark);
+  color: var(--muted);
+}
+
+.mp-themen-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.mp-thema-zeile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+}
+
+.mp-thema-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-fein);
+  min-width: 0;
+}
+
+.mp-frage-text {
+  margin: 0;
+}
+
 @media (max-width: 860px) {
   .schreib-split {
     grid-template-columns: minmax(0, 1fr);

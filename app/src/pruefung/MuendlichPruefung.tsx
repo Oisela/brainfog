@@ -1,0 +1,520 @@
+import { useMemo, useState } from "react";
+import "./pruefung.css";
+
+/** Maximum number of follow-up rounds per topic, matching `lern-agent::muendlich_modus`. */
+export const MAX_NACHBOHR_RUNDEN = 2;
+
+/** Aggregated topic mastery state matching `lern-core::muendlich_auswertung::ThemenStand`. */
+export type ThemenStand = "unsicher" | "offen" | "sitzt";
+
+/** Topic summary matching `lern-core::muendlich_auswertung::ThemenAuswertung`. */
+export interface ThemenAuswertung {
+  thema: string;
+  stand: ThemenStand;
+  trefferquote?: number | null;
+  versuche?: number;
+  letzte_abfrage?: string | null;
+}
+
+/** Examiner phases matching `lern-agent::muendlich_modus::PruefPhase`. */
+export type PruefPhase =
+  | { phase: "bereit" }
+  | { phase: "frage" }
+  | { phase: "nachbohren"; runde: 1 | 2 }
+  | { phase: "bewertet" };
+
+/** Binary topic verdict matching `lern-agent::muendlich_modus::PruefUrteil`. */
+export type PruefUrteil = "sitzt" | "unsicher";
+
+/** Outcome for one examined topic, aligned with `lern-agent::muendlich_modus::ThemenErgebnis`. */
+export interface ThemenErgebnis {
+  thema: string;
+  urteil: PruefUrteil;
+  nachbohr_runden: number;
+  begruendung: string;
+  antworten: string[];
+}
+
+export type SprachStatus = "inaktiv" | "bereit" | "hoert_zu" | "nicht_verfuegbar";
+
+export interface MuendlichPruefungProps {
+  themen: ThemenAuswertung[];
+  sprachStatus?: SprachStatus;
+  frageText?: (thema: string, phase: PruefPhase) => string;
+  onAntwortGesendet?: (daten: { thema: string; phase: PruefPhase; antwort: string }) => void;
+  onBewertet?: (ergebnis: ThemenErgebnis) => void;
+  onRundeBeendet?: (ergebnisse: ThemenErgebnis[]) => void;
+}
+
+const STAND_RANG: Record<ThemenStand, number> = {
+  unsicher: 0,
+  offen: 1,
+  sitzt: 2,
+};
+
+const STAND_META: Record<ThemenStand, { symbol: string; text: string; klasse: string }> = {
+  unsicher: { symbol: "●", text: "Unsicher", klasse: "unsicher" },
+  offen: { symbol: "○", text: "Offen", klasse: "offen" },
+  sitzt: { symbol: "✓", text: "Sitzt", klasse: "sitzt" },
+};
+
+const SPRACH_TEXT: Record<SprachStatus, string> = {
+  inaktiv: "Sprache: Aus",
+  bereit: "Sprache: Bereit",
+  hoert_zu: "Sprache: Hört zu",
+  nicht_verfuegbar: "Sprache: Nicht verfügbar",
+};
+
+function normalisiereThema(thema: string): string {
+  return thema.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function zeitstempelMs(iso?: string | null): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function vergleicheZeit(a?: string | null, b?: string | null): number {
+  const ta = zeitstempelMs(a);
+  const tb = zeitstempelMs(b);
+  if (ta === null && tb === null) return 0;
+  if (ta === null) return -1;
+  if (tb === null) return 1;
+  return ta - tb;
+}
+
+function vergleicheText(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+/**
+ * Deterministically orders topics by oral-exam review priority:
+ * 1. `unsicher` (lowest hit rate, then oldest query),
+ * 2. `offen` (never examined yet),
+ * 3. `sitzt` (oldest query, then lowest hit rate),
+ * with normalized topic name as stable tie-breaker.
+ */
+export function sortiereThemenNachPrioritaet(themen: readonly ThemenAuswertung[]): ThemenAuswertung[] {
+  return [...themen].sort((a, b) => {
+    const nachStand = STAND_RANG[a.stand] - STAND_RANG[b.stand];
+    if (nachStand !== 0) return nachStand;
+
+    if (a.stand === "unsicher") {
+      const qa = a.trefferquote ?? 0;
+      const qb = b.trefferquote ?? 0;
+      if (qa !== qb) return qa - qb;
+      const nachZeit = vergleicheZeit(a.letzte_abfrage, b.letzte_abfrage);
+      if (nachZeit !== 0) return nachZeit;
+    } else if (a.stand === "sitzt") {
+      const nachZeit = vergleicheZeit(a.letzte_abfrage, b.letzte_abfrage);
+      if (nachZeit !== 0) return nachZeit;
+      const qa = a.trefferquote ?? 1;
+      const qb = b.trefferquote ?? 1;
+      if (qa !== qb) return qa - qb;
+    }
+
+    const nachNorm = vergleicheText(normalisiereThema(a.thema), normalisiereThema(b.thema));
+    if (nachNorm !== 0) return nachNorm;
+    return vergleicheText(a.thema, b.thema);
+  });
+}
+
+function formatiereQuote(quote?: number | null): string | null {
+  if (quote == null || !Number.isFinite(quote)) return null;
+  const prozent = Math.round(Math.min(1, Math.max(0, quote)) * 100);
+  return `${prozent} %`;
+}
+
+function formatiereDatum(iso?: string | null): string | null {
+  const ms = zeitstempelMs(iso);
+  if (ms === null) return null;
+  return new Date(ms).toLocaleDateString("de-AT");
+}
+
+function phaseBezeichnung(phase: PruefPhase): string {
+  switch (phase.phase) {
+    case "bereit":
+      return "Bereit";
+    case "frage":
+      return "Frage";
+    case "nachbohren":
+      return `Nachbohren ${phase.runde}/${MAX_NACHBOHR_RUNDEN}`;
+    case "bewertet":
+      return "Bewertet";
+  }
+}
+
+function standardFrageText(thema: string, phase: PruefPhase): string {
+  if (phase.phase === "nachbohren") {
+    return phase.runde >= MAX_NACHBOHR_RUNDEN
+      ? `Letzte Nachfrage (${phase.runde}/${MAX_NACHBOHR_RUNDEN}) zu „${thema}“: Welcher Grenzfall oder welche Voraussetzung gilt hier?`
+      : `Nachfrage (${phase.runde}/${MAX_NACHBOHR_RUNDEN}) zu „${thema}“: Präzisiere deinen zentralen Schritt ohne Hilfsmittel.`;
+  }
+  return `Erkläre „${thema}“ frei in eigenen Worten – ohne Hinweise oder Zwischenschritte.`;
+}
+
+/**
+ * Oral-exam overview and examination mode UI (ephemeral frontend state).
+ * Aligns topic prioritization with `lern-core::muendlich_auswertung` and phase flow
+ * (`bereit -> frage -> nachbohren (1..2) -> bewertet`) with `lern-agent::muendlich_modus`.
+ */
+export function MuendlichPruefung({
+  themen,
+  sprachStatus,
+  frageText = standardFrageText,
+  onAntwortGesendet,
+  onBewertet,
+  onRundeBeendet,
+}: MuendlichPruefungProps) {
+  const sortierteThemen = useMemo(() => sortiereThemenNachPrioritaet(themen), [themen]);
+
+  const [phase, setPhase] = useState<PruefPhase>({ phase: "bereit" });
+  const [warteschlange, setWarteschlange] = useState<string[]>([]);
+  const [index, setIndex] = useState(0);
+  const [antwort, setAntwort] = useState("");
+  const [antworten, setAntworten] = useState<string[]>([]);
+  const [begruendung, setBegruendung] = useState("");
+  const [aktuellesErgebnis, setAktuellesErgebnis] = useState<ThemenErgebnis | null>(null);
+  const [rundenErgebnisse, setRundenErgebnisse] = useState<ThemenErgebnis[]>([]);
+
+  const aktuellesThema = warteschlange[index] ?? null;
+  const hatNaechstesThema = index + 1 < warteschlange.length;
+
+  function starteMitListe(liste: string[]) {
+    if (liste.length === 0) return;
+    setWarteschlange(liste);
+    setIndex(0);
+    setAntwort("");
+    setAntworten([]);
+    setBegruendung("");
+    setAktuellesErgebnis(null);
+    setRundenErgebnisse([]);
+    setPhase({ phase: "frage" });
+  }
+
+  function zuruecksetzen() {
+    setPhase({ phase: "bereit" });
+    setWarteschlange([]);
+    setIndex(0);
+    setAntwort("");
+    setAntworten([]);
+    setBegruendung("");
+    setAktuellesErgebnis(null);
+    setRundenErgebnisse([]);
+  }
+
+  function antwortAbsenden() {
+    if (!aktuellesThema || (phase.phase !== "frage" && phase.phase !== "nachbohren")) return;
+    const bereinigt = antwort.trim();
+    if (!bereinigt) return;
+    setAntworten((bisher) => [...bisher, bereinigt]);
+    setAntwort("");
+    onAntwortGesendet?.({ thema: aktuellesThema, phase, antwort: bereinigt });
+  }
+
+  function weiterNachbohren() {
+    if (phase.phase === "frage") {
+      setPhase({ phase: "nachbohren", runde: 1 });
+    } else if (phase.phase === "nachbohren" && phase.runde < MAX_NACHBOHR_RUNDEN) {
+      setPhase({ phase: "nachbohren", runde: 2 });
+    }
+  }
+
+  function themaBewerten(urteil: PruefUrteil) {
+    if (!aktuellesThema || (phase.phase !== "frage" && phase.phase !== "nachbohren")) return;
+    const nachbohrRunden = phase.phase === "nachbohren" ? phase.runde : 0;
+    const bereinigteBegruendung =
+      begruendung.trim() ||
+      (urteil === "sitzt"
+        ? "Sicher und eigenständig erklärt."
+        : "Noch unsicher – erneut abfragen.");
+    const ergebnis: ThemenErgebnis = {
+      thema: aktuellesThema,
+      urteil,
+      nachbohr_runden: nachbohrRunden,
+      begruendung: bereinigteBegruendung,
+      antworten: [...antworten],
+    };
+    setAktuellesErgebnis(ergebnis);
+    setRundenErgebnisse((bisher) => [...bisher, ergebnis]);
+    setPhase({ phase: "bewertet" });
+    onBewertet?.(ergebnis);
+  }
+
+  function naechstesThemaStarten() {
+    if (!hatNaechstesThema) return;
+    setIndex((i) => i + 1);
+    setAntwort("");
+    setAntworten([]);
+    setBegruendung("");
+    setAktuellesErgebnis(null);
+    setPhase({ phase: "frage" });
+  }
+
+  function rundeAbschliessen() {
+    onRundeBeendet?.(rundenErgebnisse);
+    zuruecksetzen();
+  }
+
+  if (phase.phase === "bereit") {
+    return (
+      <section className="stapel" aria-label="Mündliche Prüfung – Themenübersicht">
+        <div className="pruefung-zeile-abstand">
+          <div>
+            <h2 className="mp-titel">Mündliche Prüfung</h2>
+            <p className="klein gedaempft">
+              Reihenfolge nach Priorität: Unsicher zuerst, dann offen, zuletzt älteste sichere Themen.
+            </p>
+          </div>
+          {sortierteThemen.length > 0 && (
+            <button
+              type="button"
+              className="primaer"
+              data-testid="mp-runde-starten"
+              title="Mündliche Prüfungsrunde in Prioritätsreihenfolge starten"
+              aria-label="Prüfungsrunde starten"
+              onClick={() => starteMitListe(sortierteThemen.map((t) => t.thema))}
+            >
+              Prüfungsrunde starten
+            </button>
+          )}
+        </div>
+
+        {sortierteThemen.length === 0 ? (
+          <div className="pruefung-hinweis" role="status">
+            Keine Themen für die mündliche Prüfung vorhanden.
+          </div>
+        ) : (
+          <ul className="mp-themen-liste" aria-label="Priorisierte Themenliste">
+            {sortierteThemen.map((eintrag) => {
+              const meta = STAND_META[eintrag.stand];
+              const quote = formatiereQuote(eintrag.trefferquote);
+              const zuletzt = formatiereDatum(eintrag.letzte_abfrage);
+              return (
+                <li
+                  key={eintrag.thema}
+                  className="mp-thema-zeile"
+                  data-testid="mp-thema-zeile"
+                >
+                  <div className="mp-thema-info">
+                    <div className="pruefung-zeile">
+                      <span className={`pruefung-chip-stand ${meta.klasse}`}>
+                        <span aria-hidden="true">{meta.symbol}</span> {meta.text}
+                      </span>
+                      <strong>{eintrag.thema}</strong>
+                    </div>
+                    <span className="klein gedaempft">
+                      {quote ? `Trefferquote: ${quote}` : "Noch nicht geprüft"}
+                      {zuletzt ? ` · Zuletzt: ${zuletzt}` : ""}
+                      {eintrag.versuche && eintrag.versuche > 0
+                        ? ` · ${eintrag.versuche} ${eintrag.versuche === 1 ? "Versuch" : "Versuche"}`
+                        : ""}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="mp-thema-starten"
+                    title={`Mündliche Prüfung direkt für „${eintrag.thema}“ starten`}
+                    aria-label={`Thema ${eintrag.thema} prüfen`}
+                    onClick={() => starteMitListe([eintrag.thema])}
+                  >
+                    Prüfen
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    );
+  }
+
+  const kannNachbohren =
+    phase.phase === "frage" || (phase.phase === "nachbohren" && phase.runde < MAX_NACHBOHR_RUNDEN);
+  const naechsteNachbohrNr = phase.phase === "nachbohren" ? phase.runde + 1 : 1;
+
+  return (
+    <section className="stapel" aria-label="Mündliche Prüfung – Prüfungsmodus">
+      <div
+        className="mp-banner"
+        role="status"
+        aria-live="polite"
+        data-testid="mp-keine-hilfe-banner"
+      >
+        <strong>Prüfungsmodus · keine Hilfe</strong>
+        <span className="klein">
+          Keine Tipps, keine Zwischenschritte und keine Musterlösung während der Abfrage.
+        </span>
+      </div>
+
+      <div className="pruefung-zeile-abstand">
+        <div className="pruefung-zeile">
+          <span className="pruefung-chip-stand mp-phase-chip" data-testid="mp-phase-anzeige">
+            {phaseBezeichnung(phase)}
+          </span>
+          <span className="klein gedaempft">
+            Thema {index + 1} von {warteschlange.length}: <strong>{aktuellesThema}</strong>
+          </span>
+        </div>
+        <div className="pruefung-zeile">
+          {sprachStatus && (
+            <span className="pruefung-chip-stand" data-testid="mp-sprach-status">
+              {SPRACH_TEXT[sprachStatus]}
+            </span>
+          )}
+          <button
+            type="button"
+            data-testid="mp-abbrechen"
+            title="Prüfung abbrechen und zur Themenübersicht zurückkehren"
+            aria-label="Prüfung abbrechen"
+            onClick={zuruecksetzen}
+          >
+            Abbrechen
+          </button>
+        </div>
+      </div>
+
+      {phase.phase !== "bewertet" && aktuellesThema && (
+        <>
+          <div className="muendlich-frage-box" aria-label="Aktuelle Prüfungsfrage">
+            <span className="klein gedaempft">{phaseBezeichnung(phase)}</span>
+            <p className="mp-frage-text">{frageText(aktuellesThema, phase)}</p>
+          </div>
+
+          {antworten.length > 0 && (
+            <div className="muendlich-verlauf" aria-label="Bisherige Antworten in diesem Thema">
+              {antworten.map((text, idx) => (
+                <div key={idx} className="muendlich-nachricht nutzer">
+                  <span className="muendlich-nachricht-rolle">Antwort {idx + 1}</span>
+                  <span>{text}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <label className="pruefung-feld">
+            <span>Deine Antwort</span>
+            <textarea
+              data-testid="mp-antwort-eingabe"
+              rows={3}
+              placeholder="Formuliere deine Antwort frei in eigenen Worten …"
+              value={antwort}
+              onChange={(e) => setAntwort(e.target.value)}
+            />
+          </label>
+
+          <div className="pruefung-zeile-abstand">
+            <button
+              type="button"
+              className="primaer"
+              data-testid="mp-antwort-absenden"
+              disabled={!antwort.trim()}
+              title="Aktuelle Antwort einreichen"
+              aria-label="Antwort absenden"
+              onClick={antwortAbsenden}
+            >
+              Antwort absenden
+            </button>
+            <button
+              type="button"
+              data-testid="mp-nachbohren"
+              disabled={!kannNachbohren}
+              title={
+                kannNachbohren
+                  ? `Nachbohr-Runde ${naechsteNachbohrNr} von ${MAX_NACHBOHR_RUNDEN} starten`
+                  : `Maximal ${MAX_NACHBOHR_RUNDEN} Nachbohr-Runden erreicht`
+              }
+              aria-label={
+                kannNachbohren
+                  ? `Nachbohren Runde ${naechsteNachbohrNr} von ${MAX_NACHBOHR_RUNDEN}`
+                  : "Maximale Nachbohr-Runden erreicht"
+              }
+              onClick={weiterNachbohren}
+            >
+              {kannNachbohren
+                ? `Nachbohren (${naechsteNachbohrNr}/${MAX_NACHBOHR_RUNDEN})`
+                : `Nachbohren (${MAX_NACHBOHR_RUNDEN}/${MAX_NACHBOHR_RUNDEN} erreicht)`}
+            </button>
+          </div>
+
+          <div className="muendlich-bewertung">
+            <label className="pruefung-feld">
+              <span>Kurze Begründung für die Bewertung (optional)</span>
+              <input
+                type="text"
+                data-testid="mp-begruendung"
+                placeholder="z. B. Herleitung sicher, Grenzfall noch unscharf"
+                value={begruendung}
+                onChange={(e) => setBegruendung(e.target.value)}
+              />
+            </label>
+            <div className="pruefung-zeile">
+              <button
+                type="button"
+                data-testid="mp-bewerten-sitzt"
+                title="Thema als „sitzt“ bewerten und abschließen"
+                aria-label="Thema als sitzt bewerten"
+                onClick={() => themaBewerten("sitzt")}
+              >
+                ✓ Sitzt
+              </button>
+              <button
+                type="button"
+                data-testid="mp-bewerten-unsicher"
+                title="Thema als „unsicher“ bewerten und abschließen"
+                aria-label="Thema als unsicher bewerten"
+                onClick={() => themaBewerten("unsicher")}
+              >
+                ● Unsicher
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {phase.phase === "bewertet" && aktuellesErgebnis && (
+        <div className="muendlich-bewertung" data-testid="mp-ergebnis-box">
+          <div className="pruefung-zeile-abstand">
+            <strong>Ergebnis: {aktuellesErgebnis.thema}</strong>
+            <span className={`pruefung-chip-stand ${STAND_META[aktuellesErgebnis.urteil].klasse}`}>
+              <span aria-hidden="true">{STAND_META[aktuellesErgebnis.urteil].symbol}</span>{" "}
+              {STAND_META[aktuellesErgebnis.urteil].text}
+            </span>
+          </div>
+          <p className="klein gedaempft">
+            Nachbohr-Runden: {aktuellesErgebnis.nachbohr_runden} / {MAX_NACHBOHR_RUNDEN}
+          </p>
+          <p className="mp-frage-text">{aktuellesErgebnis.begruendung}</p>
+          <div className="pruefung-zeile">
+            {hatNaechstesThema ? (
+              <button
+                type="button"
+                className="primaer"
+                data-testid="mp-naechstes-thema"
+                title="Mit dem nächsten priorisierten Thema fortfahren"
+                aria-label="Weiter zum nächsten Thema"
+                onClick={naechstesThemaStarten}
+              >
+                Nächstes Thema
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="primaer"
+                data-testid="mp-runde-abschliessen"
+                title="Prüfungsrunde abschließen und zur Themenübersicht zurückkehren"
+                aria-label="Runde abschließen"
+                onClick={rundeAbschliessen}
+              >
+                Runde abschließen
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
