@@ -262,7 +262,25 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
     Werkzeug {
         name: "cortex_onboarding_speichern",
         klasse: Klasse::Stunde,
-        beschreibung: "Speichert Angaben aus dem geführten Cortex-Onboarding (Hauptskript, Prüfungsstil, Vorwissen, verknüpfte Cortices u. a.) und schaltet den Ordner als Cortex frei. Nicht angegebene Felder bleiben erhalten.",
+        beschreibung: "Speichert Angaben aus dem geführten Cortex-Onboarding (Hauptskript, Prüfungsstil, Vorwissen, verknüpfte Cortices, Notation, Hilfsmittel, aufgesparte Altprüfungen u. a.) und schaltet den Ordner als Cortex frei. Nicht angegebene Felder bleiben erhalten.",
         schema: schema_cortex_onboarding_speichern,
     },
+    Werkzeug {
+        name: "cortex_auffrischen",
+        klasse: Klasse::Stunde,
+        beschreibung: "Scannt einen eingerichteten Cortex-Ordner neu nach hinzugekommenen Dateien und ergänzt sie mit Vorschlag-Rollen, ohne manuelle Rollen, `aufgespart`-Sperren, Notation oder Prüfungsangaben zu überschreiben.",
+        schema: schema_cortex_auffrischen,
+    },
 ];
+
+fn schema_cortex_auffrischen() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "ordner": {"type": "string", "description": "Ordnername auf oberster Ebene (eingerichteter Cortex)"},
+            "datei_vault": {"type": "string", "description": "Optional: ID des Datei-Vaults, falls es mehrere gibt"},
+            "trocken": trocken(),
+        },
+        "required": ["ordner"],
+    })
+}

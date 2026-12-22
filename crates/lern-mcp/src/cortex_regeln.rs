@@ -244,30 +244,42 @@ impl Werkzeuge {
                 }
             };
         }
-        if let Some(arr) = e.get("zweitskript").and_then(Value::as_array) {
+        if let Some(v) = e.get("zweitskript") {
+            let arr = v
+                .as_array()
+                .ok_or("Fehler: `zweitskript` muss eine Liste aus Datei-IDs sein.")?;
             a.zweitskript = parse_id_liste(arr, "zweitskript")?;
         }
-        if let Some(obj) = e.get("loesung_zu").and_then(Value::as_object) {
+        if let Some(v) = e.get("loesung_zu") {
+            let obj = v
+                .as_object()
+                .ok_or("Fehler: `loesung_zu` muss ein Objekt (`Lösungs-ID -> Blatt-ID`) sein.")?;
             let mut map = std::collections::BTreeMap::new();
-            for (k, v) in obj {
+            for (k, val) in obj {
                 let lid: Id = k
                     .trim()
                     .parse()
                     .map_err(|_| format!("Fehler: Ungültige Lösungs-ID in `loesung_zu`: `{k}`."))?;
-                let bid: Id = v
+                let bid: Id = val
                     .as_str()
                     .ok_or("Fehler: Werte in `loesung_zu` müssen Datei-IDs sein.")?
                     .trim()
                     .parse()
-                    .map_err(|_| format!("Fehler: Ungültige Blatt-ID in `loesung_zu`: `{v}`."))?;
+                    .map_err(|_| format!("Fehler: Ungültige Blatt-ID in `loesung_zu`: `{val}`."))?;
                 map.insert(lid, bid);
             }
             a.loesung_zu = map;
         }
-        if let Some(arr) = e.get("ignorieren").and_then(Value::as_array) {
+        if let Some(v) = e.get("ignorieren") {
+            let arr = v
+                .as_array()
+                .ok_or("Fehler: `ignorieren` muss eine Liste aus Datei-IDs sein.")?;
             a.ignorieren = parse_id_liste(arr, "ignorieren")?;
         }
-        if let Some(arr) = e.get("aufgespart").and_then(Value::as_array) {
+        if let Some(v) = e.get("aufgespart") {
+            let arr = v
+                .as_array()
+                .ok_or("Fehler: `aufgespart` muss eine Liste aus Datei-IDs sein.")?;
             a.aufgespart = parse_id_liste(arr, "aufgespart")?;
         }
         if let Some(v) = e.get("pruefer") {
@@ -659,5 +671,23 @@ mod tests {
             aufgefrischt["cortex"]["angaben"]["hilfsmittel"],
             json!(["nichts"])
         );
+
+        // Wrong JSON types for role/lock fields are rejected cleanly instead of silently ignored.
+        for (feld, falsch) in [
+            ("aufgespart", json!(klausur_id)),
+            ("zweitskript", json!(skript_id)),
+            ("ignorieren", json!(123)),
+            ("loesung_zu", json!([loesung_id])),
+        ] {
+            let mut body = json!({ "ordner": "Elektrostatik" });
+            body[feld] = falsch;
+            let err = w
+                .cortex_onboarding_speichern(&body, &wunsch(false))
+                .unwrap_err();
+            assert!(
+                err.contains(feld),
+                "expected error mentioning `{feld}`, got: {err}"
+            );
+        }
     }
 }

@@ -721,9 +721,12 @@ fn open_db(db: &Path) -> std::result::Result<Connection, DbError> {
     if check != "ok" {
         return Err(DbError::Stale(format!("index is damaged: {check}")));
     }
-    // Probe both tables so a database with the right version but missing tables is caught here.
+    // Probe all tables so a database with the right version but missing tables is caught here.
     conn.query_row("SELECT count(*) FROM docs", [], |r| r.get::<_, i64>(0))?;
     conn.query_row("SELECT count(*) FROM suche", [], |r| r.get::<_, i64>(0))?;
+    conn.query_row("SELECT count(*) FROM cortex_cache", [], |r| {
+        r.get::<_, i64>(0)
+    })?;
     Ok(conn)
 }
 
@@ -2904,5 +2907,14 @@ umwandeln.";
             .cortex_cache_fuer_ordner("Elektrostatik")
             .unwrap()
             .is_none());
+
+        // A DB with current user_version but missing `cortex_cache` is detected on open and rebuilt.
+        drop(idx2);
+        let db = v.root().join(LOCAL_DIR).join(DB_FILE);
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch("DROP TABLE cortex_cache;").unwrap();
+        drop(conn);
+        let idx3 = Index::open(&v).unwrap();
+        assert!(idx3.cortex_cache_alle().unwrap().is_empty());
     }
 }
