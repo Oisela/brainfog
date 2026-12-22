@@ -83,7 +83,7 @@ Seit 0.7 (G1) steht jedes Werkzeug mit seinem Schema in der Datei seiner Gruppe 
 | `karte_zeigen` | zeigen | prüft das Ziel, baut die Karte im Code |
 | `wo_bin_ich` | lesen | wie die Brücke |
 | `tutor_anleitung` | lesen | wie die Brücke, samt Vault-Fassung von `tutor-begleitung` und `erfahrungen` |
-| `zeige_pdf`, `zeige_lektion`, `zeige_applet`, `zeige_link` | zeigen | wie die Brücke: ein Befehl in `.lern/buehne/`, den die App mit derselben Dateiwache liest wie einen von außen; nichts im Vault |
+| `zeige_pdf`, `zeige_lektion`, `zeige_applet`, `zeige_link` | zeigen | (neben einer offenen Datei gelten die Grenzen des Begleit-Modus, [Whiteboard](whiteboard.md#begleit-board-09-wbb3)) wie die Brücke: ein Befehl in `.lern/buehne/`, den die App mit derselben Dateiwache liest wie einen von außen; nichts im Vault |
 | `zeige_tafel` | zeigen | vorhandene Tafel mit `id` (und `spalte`) wieder zeigen; mit `titel` + `inhalt`/`markdown` (Markdown/KaTeX, rohes HTML escaped) oder `titel` + `vorlage` + `daten` direkt eine neue Tafel schreiben und zeigen (Schreibzweig nur, wenn das Profil `stunde` hat; #1996) |
 | `tafeln` | lesen | wie die Brücke, samt `vorlagen` (`key`, `schema`) für `zeige_tafel` |
 | `brett_finden` | lesen | bis zu 20 Whiteboards nach Wörtern im Titel, zuletzt benutzte zuerst. Die ID dient zum Lesen oder als Kachelziel. |

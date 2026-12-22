@@ -9,6 +9,10 @@ export type BrettKopf = { id: string, titel: string, fach?: string, thema?: stri
  */
 cortex?: string, 
 /**
+ * The file this board accompanies (0.9, WBB3): its fixed ID, or the path of a PDF without one.
+ */
+begleit?: string, 
+/**
  * The folder, relative to the vault with `/`.
  */
 ordner: string, };

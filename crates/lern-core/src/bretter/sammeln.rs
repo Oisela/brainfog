@@ -371,6 +371,7 @@ mod tests {
             thema: None,
             lektion: None,
             cortex: None,
+            begleit: None,
             ordner: String::new(),
         };
         stand(&kopf, &[zeile])

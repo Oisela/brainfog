@@ -92,6 +92,38 @@ pub async fn brett_anlegen(
     )
 }
 
+/// The companion board of a PDF or note (0.9, WBB3): the one that is there, or a new one.
+#[tauri::command]
+pub async fn begleit_brett(state: State<'_, AppState>, datei: String) -> Result<BrettKopf, String> {
+    let vault = aktueller_vault(&state)?;
+    bretter::begleit::begleit_brett_fuer_datei(&vault, &datei, chrono::Local::now().fixed_offset())
+        .map_err(|e| e.to_string())
+}
+
+/// Where the source of a formula lies today (WBB3).
+#[tauri::command]
+pub async fn quelle_ort(
+    state: State<'_, AppState>,
+    datei: String,
+) -> Result<bretter::begleit::QuelleOrt, String> {
+    let vault = aktueller_vault(&state)?;
+    bretter::begleit::quelle_ort(&vault, &datei).map_err(|e| e.to_string())
+}
+
+/// „Datei neu zuordnen“ (WBB3): what named the lost file `von` means `datei` from now on.
+#[tauri::command]
+pub async fn datei_neu_zuordnen(
+    state: State<'_, AppState>,
+    von: String,
+    datei: String,
+) -> Result<(), String> {
+    let vault = aktueller_vault(&state)?;
+    let id = datei
+        .parse()
+        .map_err(|_| "Diese Datei gibt es nicht.".to_string())?;
+    lern_core::dateien::neu_zuordnen(&vault, &von, id).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn brett_anhaengen(
     state: State<'_, AppState>,

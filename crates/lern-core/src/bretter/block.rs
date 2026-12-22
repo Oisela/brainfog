@@ -72,6 +72,11 @@ pub struct Quelle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub abschnitt: Option<String>,
+    /// The exact rectangle on `seite` (0.9, WBB3), as fractions of the page, so a formula leads
+    /// back to its place also in a scan without a text layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub bereich: Option<crate::buehne::Bereich>,
 }
 
 /// How the learner should handle a formula (0.8, G1).
@@ -942,6 +947,16 @@ pub fn pruefe_quelle(feld: &str, q: &Quelle) -> Result<(), String> {
             return Err(format!("`{feld}.abschnitt` ist eine Zeile."));
         }
     }
+    if let Some(b) = &q.bereich {
+        if q.seite.is_none() {
+            return Err(format!("`{feld}.bereich` braucht die `seite` dazu."));
+        }
+        if !b.auf_seite() {
+            return Err(format!(
+                "`{feld}.bereich` liegt auf der Seite: `x`, `y`, `b`, `h` als Anteile von 0 bis 1."
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -1140,6 +1155,7 @@ mod tests {
                 thema: None,
                 lektion: None,
                 cortex: None,
+                begleit: None,
                 ordner: String::new(),
             },
             &zeilen,

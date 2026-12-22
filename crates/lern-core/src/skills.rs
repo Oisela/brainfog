@@ -801,6 +801,12 @@ mod tests {
                 pdf: Some("p".into()),
                 seite: Some(1),
                 abschnitt: Some("a".into()),
+                bereich: Some(crate::buehne::Bereich {
+                    x: 0.0,
+                    y: 0.0,
+                    b: 1.0,
+                    h: 1.0,
+                }),
             }),
             ersetzt: true,
         };

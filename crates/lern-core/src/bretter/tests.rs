@@ -53,6 +53,7 @@ fn kopf() -> BrettKopf {
         thema: None,
         lektion: None,
         cortex: None,
+        begleit: None,
         ordner: String::new(),
     }
 }

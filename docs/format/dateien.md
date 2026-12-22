@@ -40,6 +40,7 @@ Log je Gerät und Monat (Grundregel 6), nur angehängt. Jede Zeile trägt wie al
 | `datei_verschoben` | `vault`, `datei`, `von`, `nach` | verschoben oder umbenannt, von der App oder beim Einlesen erkannt |
 | `datei_eingeordnet` | `vault`, `datei`, `dateiart`, optional `cortex`, optional `vorschlag`, optional `von`, optional `herkunft` | was die Datei ist (`dateiart`, Arten unten; `art` ist wie in jedem Log die Art des Ereignisses) und zu welchem Cortex sie gehört (Ordnername der obersten Ebene). `vorschlag` ist `bestaetigt` oder `geaendert`, wenn der Nutzer einem Vorschlag zugestimmt oder ihn geändert hat (0.5, D2). `von` ist `claude`, wenn der Vorschlag von Claude kam („Ordner einordnen lassen“), sonst fehlt es (Regel); `herkunft` ist, von wem die Datei stammt (z. B. „Prof. Huber, Skriptum“), eine Zeile mit höchstens 120 Zeichen (0.5, D7) |
 | `datei_geoeffnet` | `vault`, `datei` | der Nutzer hat die Datei in der App geöffnet |
+| `datei_zugeordnet` | `von`, `vault`, `datei` | „Datei neu zuordnen“ (0.9, WBB3): Was die verlorene Datei `von` nennt (feste Kennung oder Pfad eines PDFs), meint ab jetzt `datei`. Formeln und Begleit-Boards mit der alten Kennung bleiben unverändert und finden so ihre Datei wieder (`dateien::zugeordnet`, auch über mehrere Schritte; die letzte Wahl gilt). Ältere Versionen übergehen die Zeile |
 | `ordner_schalter` | `vault`, `ordner`, `schalter`, `an` | ein Schalter eines Ordners (unten), `an` ist `true` oder `false` |
 
 Spätere Stücke dürfen Felder anhängen.

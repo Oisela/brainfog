@@ -36,7 +36,7 @@ fn schema_brett_lege() -> Value {
             "; ohne: =),warum?,ausfuehrlich?,einsetzen? (ID/Nr.),herkunft,marke?}] (je ein $…$),titel?,b?}, ", "graph {b,h,funktionen:[{ausdruck (`variable`, `regler`, Zahlen, + - * / ^ ( ) und nur ",
             &FEST.join(" "),
             "; kein min, max, LaTeX),name?,farbe?}],x_achse:{von,bis,name?,einheit?},y_achse:{von,bis,name?,einheit?},variable?,regler?:[{name,von,bis,wert,schritt?}],titel?,groesse?}, tabelle {b,h,spalten:[{name,einheit?}],zeilen:[[]],graph? (ID/Nr.),titel?}, dreid {b,h,koerper?:[{form: kugel|quader|zylinder,ort:[x,y,z],mass:[x,y,z],farbe?}],pfeile?:[{von:[x,y,z],nach:[x,y,z],farbe?,text?}],feld?:{x,y,z,gitter?},bereich?,regler?,titel?}, strich {an,punkte:[[x,y],…],breite?}, abfrage {abfrage,titel?,daten?}, anwendung {text,titel?}, kopie {popup (einstieg|abschluss),titel?}; Matrix-Raster: raster?, col/row, spanB×spanH (1×1|2×1|1×2|2×2|2×3), buchstabe?, aufdecken?, rechenrahmen?; farbe/groesse wie Schema",
-            ". herkunft: {datei|pdf,seite?,abschnitt?} oder \"hergeleitet\"; marke: auswendig|formelblatt|hergeleitet",
+            ". herkunft: {datei|pdf,seite?,abschnitt?,bereich?:{x,y,b,h}} oder \"hergeleitet\"; marke: auswendig|formelblatt|hergeleitet",
         ].concat();
     json!({
         "type": "object",
@@ -113,6 +113,11 @@ pub(super) fn quelle() -> Value {
             "pdf": {"type": "string", "description": "wie bei `zeige_pdf`"},
             "seite": {"type": "integer", "minimum": 1},
             "abschnitt": {"type": "string", "description": "die Stelle in Worten, eine Zeile"},
+            "bereich": {
+                "type": "object",
+                "description": "genaues Rechteck auf `seite`, Anteile 0–1",
+                "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "b": {"type": "number"}, "h": {"type": "number"}},
+            },
         },
     })
 }

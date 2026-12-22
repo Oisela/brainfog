@@ -6,6 +6,7 @@ Steht im Kontext `Offenes Brett`, ist es das Whiteboard der Seite „Tutor“ (`
 - Eine Rechnung ist eine Kachel `rechnung`: jede Umformung eine Zeile mit eigenem Schritt (`zeile`), die aus der Zeile darüber hervorgeht; eine neue Gleichung ist eine neue Kachel. Ein kleiner Zwischenschritt bekommt `ausfuehrlich` (true): Bei Detail „kurz“ fehlt er, und die nächste Zeile folgt aus der davor; das Ergebnis nie. Kein Gleichheitszeichen: `zeichen`, nie in `rechts`. Nichts davon im Chat.
 - Jede Formel sagt in `herkunft`, woher sie kommt. Die `marke` setzt du nur, wenn du es besser weißt als das Programm.
 - Platz legt das Programm (oder im Matrix-Raster über `raster`, `col`/`row`, `spanB`×`spanH` aus 1×1, 2×1, 1×2, 2×2, 2×3, `buchstabe`, `aufdecken`, `rechenrahmen` für Rechnung + Nebenformeln; neue Kachel-Formen: `abfrage`, `anwendung`, `kopie`). Die Kacheln kommen in der Reihenfolge von `elemente`: die der Teile seiner `art`, bei `frei` Skizze oder Graph, dann Rechnung. Ein Block bleibt unter 100 mal 45 Einheiten.
+- Steht im Kontext „Begleit-Modus“, liest er eine Datei neben dem Brett: Es gelten die Regeln dort, statt eines ganzen Blocks 1 bis 3 kompakte Kacheln und der Verweis auf die Stelle.
 - Eine Farbe bedeutet überall dasselbe (Lage: „farben“). Mit einer Erklär-Art färbt die App die Zeiger selbst.
 - Formeln in `$…$`; Längeres sagst du im `satz`. Ein Merksatz nur, wenn es etwas zum Merken gibt.
 - Jeder Satz hängt an einem Schritt und ist sprechbar: kein LaTeX, keine Formelzeichen.

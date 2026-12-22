@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lern_core::bretter::arten;
+use lern_core::bretter::begleit::Begleit;
 use lern_core::dialog::{Bitte, Wahl};
 use lern_core::korrektur::Foto;
 use lern_core::modellmeldung::melde;
@@ -167,6 +168,7 @@ pub fn mcp_konfig(
     seit_ms: Option<i64>,
     ohne_buehne: bool,
     kein_zeige_pdf: bool,
+    begleit: Option<&Begleit>,
 ) -> String {
     let mut args: Vec<String> = vec![
         "--vault".into(),
@@ -191,6 +193,12 @@ pub fn mcp_konfig(
         args.push("--ohne-buehne".into());
     } else if kein_zeige_pdf {
         args.push("--kein-zeige-pdf".into());
+    }
+    if let Some(b) = begleit {
+        args.extend([
+            "--begleit".into(),
+            serde_json::to_string(b).unwrap_or_default(),
+        ]);
     }
     json!({"mcpServers": {SERVER: {
         "command": lern_mcp.to_string_lossy(),
@@ -1100,6 +1108,7 @@ pub async fn frage(
     phasen: &crate::tutor_frei::Phasen,
     zweck: crate::tutor_frei::Zweck,
     kein_zeige_pdf: bool,
+    begleit: Option<&Begleit>,
 ) -> Result<FreiErgebnis, String> {
     let beginn = phasen.beginn;
     let bauen = zweck == crate::tutor_frei::Zweck::Bauen;
@@ -1145,6 +1154,7 @@ pub async fn frage(
             Some(seit.timestamp_millis()),
             ohne_buehne,
             kein_zeige_pdf,
+            begleit,
         ),
         wahl,
         &kontext,
@@ -1954,6 +1964,7 @@ mod tests {
             None,
             false,
             false,
+            None,
         );
         let v: Value = serde_json::from_str(&mcp).unwrap();
         assert_eq!(v["mcpServers"]["lern"]["command"], "/opt/lern-mcp");
@@ -1970,12 +1981,34 @@ mod tests {
             None,
             false,
             true,
+            None,
         );
         let vb: Value = serde_json::from_str(&brett_mcp).unwrap();
         assert_eq!(
             vb["mcpServers"]["lern"]["args"],
             json!(["--vault", "/v", "--rolle", "tutor", "--kein-zeige-pdf"])
         );
+        // The file open beside the board goes along as JSON the role reads back.
+        let begleit = Begleit {
+            datei: "T3/Skriptum.pdf".into(),
+            seite: Some(4),
+            ..Begleit::default()
+        };
+        let mcp_begleit = mcp_konfig(
+            &PathBuf::from("/opt/lern-mcp"),
+            &PathBuf::from("/v"),
+            "Was heißt das?",
+            None,
+            false,
+            false,
+            Some(&begleit),
+        );
+        let vb: Value = serde_json::from_str(&mcp_begleit).unwrap();
+        let args = vb["mcpServers"]["lern"]["args"].as_array().unwrap();
+        assert_eq!(args[args.len() - 2], "--begleit");
+        let zurueck: Begleit =
+            serde_json::from_str(args.last().unwrap().as_str().unwrap()).unwrap();
+        assert_eq!(zurueck, begleit);
         // The kind of his question goes to the role, which holds it for the first block (#566),
         // and how exact it asks for (Z1d-K, review finding 6).
         let mit = mcp_konfig(
@@ -1985,6 +2018,7 @@ mod tests {
             Some(1_700_000_000_000),
             true,
             true,
+            None,
         );
         let v: Value = serde_json::from_str(&mit).unwrap();
         assert_eq!(

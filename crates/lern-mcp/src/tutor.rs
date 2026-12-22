@@ -17,6 +17,7 @@
 use chrono::{DateTime, FixedOffset};
 use lern_core::blatt::{self, BlattEingabe};
 use lern_core::bretter::arten::{self, ErklaerArt, Genauigkeit};
+use lern_core::bretter::begleit::{self, Begleit};
 use lern_core::bruecke::{self, SpurNeu};
 use lern_core::buehne::{self, Befehl, Bereich, Markierung, Spalte};
 use lern_core::dialog::{Ergebnis, WerkzeugAufruf, WerkzeugDef, Werkzeugkasten};
@@ -294,6 +295,11 @@ pub struct Runde {
     /// Active whiteboard without an explicit request to open a PDF (#2453): blocks `zeige_pdf`
     /// and QP1 auto-open while keeping other stage tools (e.g. `zeige_tafel`) available.
     pub kein_zeige_pdf: bool,
+    /// The file open beside the board (0.9, WBB3): few small tiles, the file stays, no lesson
+    /// nobody asked for ([`Begleit::pruefe`]).
+    pub begleit: Option<Begleit>,
+    /// New tiles this answer laid, for the limit beside an open file.
+    pub kacheln: usize,
 }
 
 /// The tools of one turn.
@@ -389,6 +395,31 @@ impl TutorKasten {
         self.runde.kein_zeige_pdf = true;
         self.werkzeuge.retain(|w| w.name != "zeige_pdf");
         self
+    }
+
+    /// Beside an open file (WBB3), with the rules of [`Begleit::pruefe`].
+    pub fn mit_begleit(mut self, begleit: Option<Begleit>) -> Self {
+        self.runde.begleit = begleit;
+        self
+    }
+
+    /// The call as it runs and its new tiles, after the rules beside an open file. Nothing
+    /// changes without one.
+    fn begleitet(&self, a: &WerkzeugAufruf) -> ToolResult<(Value, usize)> {
+        let mut e = a.eingabe.clone();
+        let Some(b) = &self.runde.begleit else {
+            return Ok((e, 0));
+        };
+        if !matches!(a.name.as_str(), "brett_lege" | "brett_block") {
+            b.pruefe(&a.name, &e, 0)
+                .map_err(|f| format!("Fehler: {f}"))?;
+            return Ok((e, 0));
+        }
+        b.pruefe(&a.name, &e, self.runde.kacheln)
+            .map_err(|f| format!("Fehler: {f}"))?;
+        b.ergaenze_anker(&mut e);
+        let neu = begleit::neue_kacheln(&e).len();
+        Ok((e, neu))
     }
 
     pub fn runde(&self) -> &Runde {
@@ -512,19 +543,22 @@ impl TutorKasten {
         // by code, not by a request to the model. Only a place with a page counts; skipped without
         // the stage (preparation and background builds, T6a).
         let mut antwort = json!({ "treffer": treffer });
-        let stelle = (!self.runde.ohne_buehne && !self.runde.kein_zeige_pdf)
-            .then(|| {
-                treffer
-                    .iter()
-                    .find(|t| t["typ"] == "pdf" && t["seite"].is_u64())
-                    .map(|t| {
-                        (
-                            t["quelle"].as_str().unwrap_or_default().to_string(),
-                            t["seite"].as_u64(),
-                        )
-                    })
-            })
-            .flatten();
+        let stelle = (!self.runde.ohne_buehne
+            && !self.runde.kein_zeige_pdf
+            // The file he reads stays: a search must not put another one in its place.
+            && self.runde.begleit.is_none())
+        .then(|| {
+            treffer
+                .iter()
+                .find(|t| t["typ"] == "pdf" && t["seite"].is_u64())
+                .map(|t| {
+                    (
+                        t["quelle"].as_str().unwrap_or_default().to_string(),
+                        t["seite"].as_u64(),
+                    )
+                })
+        })
+        .flatten();
         if let Some((quelle, seite)) = stelle {
             let seite = seite.and_then(|n| u32::try_from(n).ok());
             let ziel = buehne::pdf_mit_doppelt(self.w.vault(), &quelle, seite, None);
@@ -1466,10 +1500,15 @@ impl Werkzeugkasten for TutorKasten {
     fn ausfuehren(&mut self, a: &WerkzeugAufruf) -> Ergebnis {
         let gegeben = self.werkzeuge.iter().find(|w| w.name == a.name).copied();
         let vorher = self.vorhaben.len();
+        let mut kacheln = 0;
         let ergebnis = match gegeben {
             Some(w) => fremde_felder(&a.name, &w.def().schema, &a.eingabe)
                 .and_then(|()| self.art_des_auftrags(&a.name, &a.eingabe))
-                .and_then(|()| self.fuehre_aus(&a.name, &a.eingabe)),
+                .and_then(|()| self.begleitet(a))
+                .and_then(|(eingabe, neu)| {
+                    kacheln = neu;
+                    self.fuehre_aus(&a.name, &eingabe)
+                }),
             None if a.name == "zeige_pdf" && self.runde.kein_zeige_pdf => Err(
                 "Fehler: Auf dem aktiven Whiteboard darf `zeige_pdf` nicht ungefragt die Bühne wechseln. \
                  Lies PDF-Inhalte bei Bedarf still mit `datei_lesen` oder nutze die Kachel-Inhalte im Kontext."
@@ -1484,6 +1523,9 @@ impl Werkzeugkasten for TutorKasten {
         if a.name == "brett_block" && neu && ergebnis.is_ok() && !trocken {
             self.runde.art = None;
             self.runde.genauigkeit = None;
+        }
+        if ergebnis.is_ok() && !trocken {
+            self.runde.kacheln += kacheln;
         }
         if let Ok(t) = &ergebnis {
             let v: Value = serde_json::from_str(t).unwrap_or_default();
