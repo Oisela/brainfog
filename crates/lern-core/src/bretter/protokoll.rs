@@ -2085,8 +2085,20 @@ pub fn lesen_ref(vault: &Vault, brett: Option<&str>) -> Result<Ereignisse> {
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    static LESEN_KOPIEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn lesen_kopien() -> usize {
+    LESEN_KOPIEN.with(std::cell::Cell::get)
+}
+
 /// The `wb_…` events in log order, of one whiteboard or of all.
 pub fn lesen(vault: &Vault, brett: Option<&str>) -> Result<Vec<Event>> {
+    #[cfg(test)]
+    LESEN_KOPIEN.with(|n| n.set(n.get() + 1));
     Ok(lesen_ref(vault, brett)?.iter().cloned().collect())
 }
 

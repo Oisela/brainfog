@@ -3391,14 +3391,25 @@ fn the_format_doc_does_not_say_a_double_click_creates_a_note() {
     }
 }
 
+fn median_dauer(n: usize, mut f: impl FnMut()) -> std::time::Duration {
+    let mut zeiten: Vec<_> = (0..n)
+        .map(|_| {
+            let t = std::time::Instant::now();
+            f();
+            t.elapsed()
+        })
+        .collect();
+    zeiten.sort_unstable();
+    zeiten[zeiten.len() / 2]
+}
+
 /// PA11: a block of the tutor asks the log of the board eight times, most of them for the last
 /// event of a kind. Measured in release on a log of 5000 board events and 20000 other lines:
 /// 8.2 ms per call when each call copied the events, 2.0 ms looking at them in place; this test
-/// (5000 events only) takes 0.45 ms in release, about 1 ms in debug. The lookup is compared with
-/// copying the events in the same run (at least three times faster, so a machine's speed does not
-/// matter), so a fall back to copying the log shows up in a plain `cargo test` too. The limit of
-/// the card (5 ms per call) holds in release only: a debug build on a shared CI runner can miss
-/// it with the whole suite running, as PA9 did (KB8).
+/// (5000 events only) takes 0.45 ms in release, about 1 ms in debug. Instead of a wallclock ratio
+/// (which flakes under CPU jitter on shared CI runners), the no-copy invariant is checked directly:
+/// `protokoll::lesen_ref` borrows from the shared log buffer (`ptr::eq`), and `plan::lauf` does
+/// not call `protokoll::lesen`. The limit of the card (5 ms per call) holds in release only.
 #[test]
 fn looking_up_the_last_plan_does_not_copy_the_log_of_the_board() {
     let (d, v) = beispiel();
@@ -3421,26 +3432,30 @@ fn looking_up_the_last_plan_does_not_copy_the_log_of_the_board() {
         )
         .unwrap();
     }
-    assert!(plan::lauf(&v, &b.id).unwrap().is_none());
-    let n = 20;
-    let t = std::time::Instant::now();
-    for _ in 0..n {
-        plan::lauf(&v, &b.id).unwrap();
-    }
-    let je = t.elapsed() / n;
-    eprintln!("PA11 lauf bei 5000 Ereignissen: {je:?} je Aufruf");
-    // The old way, in the same run on the same machine: copying the events of the board.
-    let t = std::time::Instant::now();
-    for _ in 0..n {
-        protokoll::lesen(&v, Some(&b.id)).unwrap();
-    }
-    let kopie = t.elapsed() / n;
-    eprintln!("PA11 mit Kopie: {kopie:?} je Aufruf");
+    let a = protokoll::lesen_ref(&v, Some(&b.id)).unwrap();
+    let c = protokoll::lesen_ref(&v, Some(&b.id)).unwrap();
+    assert_eq!(a.iter().count(), 5000);
     assert!(
-        je * 3 < kopie,
-        "looking up {je:?} is not far below copying {kopie:?}"
+        std::ptr::eq(a.iter().next().unwrap(), c.iter().next().unwrap()),
+        "lesen_ref must borrow from the shared log buffer without copying"
     );
+
+    let kopien_vorher = protokoll::lesen_kopien();
+    assert!(plan::lauf(&v, &b.id).unwrap().is_none());
+    assert_eq!(
+        protokoll::lesen_kopien(),
+        kopien_vorher,
+        "plan::lauf must not fall back to copying the log via protokoll::lesen"
+    );
+    // Self-check: calling the copying path increments the counter.
+    assert_eq!(protokoll::lesen(&v, Some(&b.id)).unwrap().len(), 5000);
+    assert_eq!(protokoll::lesen_kopien(), kopien_vorher + 1);
+
     if !cfg!(debug_assertions) {
+        let je = median_dauer(20, || {
+            plan::lauf(&v, &b.id).unwrap();
+        });
+        eprintln!("PA11 lauf bei 5000 Ereignissen (Median): {je:?} je Aufruf");
         assert!(je < std::time::Duration::from_millis(5), "{je:?}");
     }
 }
@@ -3448,8 +3463,8 @@ fn looking_up_the_last_plan_does_not_copy_the_log_of_the_board() {
 /// PA9: one change of a board with 150 tiles: the append and the state it gives back, and the
 /// state alone. Measured in release (150 tiles, nothing else in the log): 0.8 ms to read,
 /// 1.2 ms to append and read, 18 KB of JSON to the surface (debug: 2.5 and 3.3 ms). The card
-/// allows 10 ms, so nothing is cached; that limit holds in release. A debug build on a shared CI
-/// runner measured 6.9 and 12.7 ms, so debug only guards against a gross fall (40 ms).
+/// allows 10 ms, so nothing is cached; that limit holds in release. Debug uses the median and
+/// only guards against a gross fall (100 ms) so shared CI runners do not flake.
 #[test]
 fn a_change_of_a_board_with_150_tiles_is_fast() {
     let (_d, v) = beispiel();
@@ -3466,16 +3481,14 @@ fn a_change_of_a_board_with_150_tiles_is_fast() {
         .unwrap();
     }
     assert_eq!(lesen(&v, &b.id).unwrap().elemente.len(), 150);
-    let n = 20;
-    let t = std::time::Instant::now();
-    for _ in 0..n {
+    let lesen_je = median_dauer(20, || {
         lesen(&v, &b.id).unwrap();
-    }
-    let lesen_je = t.elapsed() / n;
-    let t = std::time::Instant::now();
-    for i in 0..n {
+    });
+    let mut i = 0u32;
+    let anhaengen_je = median_dauer(20, || {
         let el = json!({"art": "text", "id": Id::new().to_string(), "text": format!("neu {i}"),
                         "x": 1, "y": 1});
+        i += 1;
         anhaengen_und_lesen(
             &v,
             &b.id,
@@ -3483,12 +3496,9 @@ fn a_change_of_a_board_with_150_tiles_is_fast() {
             jetzt(),
         )
         .unwrap();
-    }
-    let anhaengen_je = t.elapsed() / n;
-    eprintln!("PA9 150 Kacheln: lesen {lesen_je:?}, anhängen und lesen {anhaengen_je:?}");
-    // Debug builds on a shared CI runner, with the whole suite in parallel, measured 6.9 and
-    // 12.7 ms; the card's 10 ms are a release budget, so debug only guards against a gross fall.
-    let grenze = std::time::Duration::from_millis(if cfg!(debug_assertions) { 40 } else { 10 });
+    });
+    eprintln!("PA9 150 Kacheln (Median): lesen {lesen_je:?}, anhängen und lesen {anhaengen_je:?}");
+    let grenze = std::time::Duration::from_millis(if cfg!(debug_assertions) { 100 } else { 10 });
     assert!(
         lesen_je < grenze && anhaengen_je < grenze,
         "{lesen_je:?} {anhaengen_je:?}"

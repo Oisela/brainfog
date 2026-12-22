@@ -4431,13 +4431,16 @@ fn stand_of_a_long_lesson_is_fast_enough() {
         weiter(&v, &brett, um()).unwrap();
     }
     stand(&v, &brett).unwrap().unwrap();
-    let n = 20;
-    let t = std::time::Instant::now();
-    for _ in 0..n {
-        stand(&v, &brett).unwrap().unwrap();
-    }
-    let je = t.elapsed() / n;
-    eprintln!("TE8 stand: {je:?} je Aufruf");
+    let mut zeiten: Vec<_> = (0..20)
+        .map(|_| {
+            let t = std::time::Instant::now();
+            stand(&v, &brett).unwrap().unwrap();
+            t.elapsed()
+        })
+        .collect();
+    zeiten.sort_unstable();
+    let je = zeiten[zeiten.len() / 2];
+    eprintln!("TE8 stand (Median): {je:?} je Aufruf");
     // Measured 2.4 ms in release (this size, 20 calls): under the 5 ms the card sets, so `stand`
     // is not cached. Debug builds are slower and say nothing, so only release is held to it.
     if !cfg!(debug_assertions) {
