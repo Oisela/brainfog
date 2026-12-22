@@ -47,8 +47,11 @@ export function Tagesgrenze() {
   const [heute, setHeute] = useState<LernzeitHeute | "laedt" | "fehlt">("laedt");
   const [meldung, setMeldung] = useState<{ text: string; fehler: boolean } | null>(null);
   const [laeuft, setLaeuft] = useState(false);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
 
   useEffect(() => {
+    lebtRef.current = true;
     let aktiv = true;
     tagesgrenzeLesen().then(
       (g) => {
@@ -64,6 +67,7 @@ export function Tagesgrenze() {
     );
     return () => {
       aktiv = false;
+      lebtRef.current = false;
     };
   }, []);
 
@@ -72,20 +76,25 @@ export function Tagesgrenze() {
 
   async function speichere(e: FormEvent) {
     e.preventDefault();
+    if (laeuftRef.current) return;
     if (!("minuten" in geprueft)) {
       setMeldung({ text: geprueft.fehler, fehler: true });
       return;
     }
+    laeuftRef.current = true;
     setLaeuft(true);
     try {
       await tagesgrenzeSetzen(geprueft.minuten);
+      if (!lebtRef.current) return;
       setGespeichert(geprueft.minuten);
       setMeldung({ text: geprueft.minuten === null ? "Keine Obergrenze mehr." : "Gespeichert.", fehler: false });
-      setHeute(await lernzeitHeute().catch(() => "fehlt" as const));
+      const neuHeute = await lernzeitHeute().catch(() => "fehlt" as const);
+      if (lebtRef.current) setHeute(neuHeute);
     } catch (err) {
-      setMeldung({ text: fehlerText(err), fehler: true });
+      if (lebtRef.current) setMeldung({ text: fehlerText(err), fehler: true });
     } finally {
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   }
 
@@ -107,7 +116,7 @@ export function Tagesgrenze() {
               autoComplete="off"
               placeholder="keine"
               value={eingabe}
-              disabled={gespeichert === undefined}
+              disabled={gespeichert === undefined || laeuft}
               aria-invalid={"fehler" in geprueft}
               aria-describedby="tagesgrenze-meldung"
               onChange={(e) => {
@@ -122,7 +131,12 @@ export function Tagesgrenze() {
           </button>
         </div>
       </form>
-      <p id="tagesgrenze-meldung" className={meldung?.fehler ? "klein fehler" : "klein gedaempft"} aria-live="polite">
+      <p
+        id="tagesgrenze-meldung"
+        className={meldung?.fehler ? "klein fehler" : "klein gedaempft"}
+        role={meldung?.fehler || "fehler" in geprueft ? "alert" : "status"}
+        aria-live="polite"
+      >
         {meldung?.text ?? ("fehler" in geprueft ? geprueft.fehler : "")}
       </p>
       {heute === "laedt" ? (
@@ -152,8 +166,10 @@ export function PausenEinstellung() {
   const pauseRef = useRef(pause);
   pauseRef.current = pause;
   const kette = useRef<Promise<void>>(Promise.resolve());
+  const lebtRef = useRef(true);
 
   useEffect(() => {
+    lebtRef.current = true;
     let aktiv = true;
     pomodoroLesen().then(
       (w) => {
@@ -171,11 +187,13 @@ export function PausenEinstellung() {
     );
     return () => {
       aktiv = false;
+      lebtRef.current = false;
     };
   }, []);
 
   function speichere(neuAn?: boolean) {
     const naechste = kette.current.catch(() => {}).then(async () => {
+      if (!lebtRef.current) return;
       const basis = lRef.current;
       if (!basis) return;
       const a = Number(arbeitRef.current);
@@ -205,6 +223,7 @@ export function PausenEinstellung() {
       try {
         const neu = { an: zielAn, arbeit_min: a, pause_min: p };
         await pomodoroSetzen(neu);
+        if (!lebtRef.current) return;
         lRef.current = neu;
         setL(neu);
         setMeldung({
@@ -217,6 +236,7 @@ export function PausenEinstellung() {
           fehler: false,
         });
       } catch (err) {
+        if (!lebtRef.current) return;
         if (neuAn !== undefined) {
           anRef.current = basis.an;
           setAn(basis.an);
@@ -301,7 +321,7 @@ export function PausenEinstellung() {
         </div>
       </div>
       {meldung && (
-        <p className={meldung.fehler ? "fehler klein" : "klein gedaempft"} role="status">
+        <p className={meldung.fehler ? "fehler klein" : "klein gedaempft"} role={meldung.fehler ? "alert" : "status"}>
           {meldung.text}
         </p>
       )}
@@ -325,8 +345,10 @@ export function KartenGrenzenEinstellung() {
   const mcRichtigRef = useRef(mcRichtig);
   mcRichtigRef.current = mcRichtig;
   const kette = useRef<Promise<void>>(Promise.resolve());
+  const lebtRef = useRef(true);
 
   useEffect(() => {
+    lebtRef.current = true;
     let aktiv = true;
     kartenGrenzenLesen().then(
       (w) => {
@@ -344,11 +366,13 @@ export function KartenGrenzenEinstellung() {
     );
     return () => {
       aktiv = false;
+      lebtRef.current = false;
     };
   }, []);
 
   function speichere() {
     const naechste = kette.current.catch(() => {}).then(async () => {
+      if (!lebtRef.current) return;
       const basis = gRef.current;
       if (!basis) return;
       // Number("") is 0, and 0 new cards is allowed: an empty field must not save it.
@@ -367,11 +391,12 @@ export function KartenGrenzenEinstellung() {
       try {
         const neu = { minuten: m, neue: n, mc_richtig: r };
         await kartenGrenzenSetzen(neu);
+        if (!lebtRef.current) return;
         gRef.current = neu;
         setG(neu);
         setMeldung({ text: "Gespeichert.", fehler: false });
       } catch (err) {
-        setMeldung({ text: fehlerText(err), fehler: true });
+        if (lebtRef.current) setMeldung({ text: fehlerText(err), fehler: true });
       }
     });
     kette.current = naechste;
@@ -456,7 +481,7 @@ export function KartenGrenzenEinstellung() {
         </div>
       </div>
       {meldung && (
-        <p className={meldung.fehler ? "fehler klein" : "klein gedaempft"} role="status">
+        <p className={meldung.fehler ? "fehler klein" : "klein gedaempft"} role={meldung.fehler ? "alert" : "status"}>
           {meldung.text}
         </p>
       )}

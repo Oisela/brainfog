@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { linkOeffnen } from "../link/oeffnen";
 import { detectPlatform } from "./release";
@@ -55,6 +55,14 @@ function VorigeVersion({ bericht }: { bericht: StartBericht | null }) {
   const [laeuft, setLaeuft] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [fertig, setFertig] = useState<{ text: string; signatur: boolean } | null>(null);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
 
   const vorige = bericht?.vorige;
   if (!bericht || !vorige || !istAelter(vorige.version, bericht.version)) {
@@ -69,32 +77,40 @@ function VorigeVersion({ bericht }: { bericht: StartBericht | null }) {
   }
   const url = vorigeUrl(vorige.version, releases, detectPlatform(navigator.userAgent));
   const los = async () => {
-    // Second click after a failed snapshot goes on without it: installing does not touch the vault.
-    if (fehler === null) {
-      setLaeuft("Sichere den Vault …");
-      try {
-        await updateSichern(vorige.version);
-      } catch (e) {
-        setFehler(String(e));
-        setLaeuft(null);
-        return;
-      }
-    }
-    setLaeuft(`Installiere v${vorige.version} …`);
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     try {
-      // Signed like a normal update; on success the app restarts and this never returns.
-      await invoke("zurueck_zu", { version: vorige.version });
-    } catch (e) {
-      const text = String(e);
-      const signatur = istSignaturFehler(e);
-      setFertig({ text, signatur });
-      // Never redirect to an unsigned browser download after a signature verification failure.
-      if (!signatur && url) {
-        linkOeffnen(url).catch((l: Error) => setFertig({ text: `${text} ${l.message}`, signatur: false }));
+      // Second click after a failed snapshot goes on without it: installing does not touch the vault.
+      if (fehler === null) {
+        setLaeuft("Sichere den Vault …");
+        try {
+          await updateSichern(vorige.version);
+        } catch (e) {
+          if (lebtRef.current) setFehler(String(e));
+          return;
+        }
       }
-      setFrage(false);
+      if (!lebtRef.current) return;
+      setLaeuft(`Installiere v${vorige.version} …`);
+      try {
+        // Signed like a normal update; on success the app restarts and this never returns.
+        await invoke("zurueck_zu", { version: vorige.version });
+      } catch (e) {
+        if (!lebtRef.current) return;
+        const text = String(e);
+        const signatur = istSignaturFehler(e);
+        setFertig({ text, signatur });
+        // Never redirect to an unsigned browser download after a signature verification failure.
+        if (!signatur && url) {
+          linkOeffnen(url).catch((l: Error) => {
+            if (lebtRef.current) setFertig({ text: `${text} ${l.message}`, signatur: false });
+          });
+        }
+        setFrage(false);
+      }
     } finally {
-      setLaeuft(null);
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(null);
     }
   };
 
@@ -147,7 +163,11 @@ function VorigeVersion({ bericht }: { bericht: StartBericht | null }) {
               „vor Update“ zurück: Die ältere Version kennt diese Funktion vielleicht noch nicht.
             </p>
           )}
-          {fehler && <p className="fehler">Sicherung unvollständig: {fehler}</p>}
+          {fehler && (
+            <p className="fehler" role="alert">
+              Sicherung unvollständig: {fehler}
+            </p>
+          )}
           <div className="ub-knoepfe">
             <button type="button" className="primaer" disabled={laeuft !== null} onClick={() => void los()}>
               {laeuft ??
@@ -194,14 +214,28 @@ function VaultStaende() {
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
   const [erfolg, setErfolg] = useState<string | null>(null);
+  const ladeSeqRef = useRef(0);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
 
   const laden = useCallback(() => {
+    const seq = ++ladeSeqRef.current;
     backupsListe()
       .then((l) => {
+        if (!lebtRef.current || seq !== ladeSeqRef.current) return;
         setListe(l);
         setLadeFehler(null);
       })
-      .catch((e: unknown) => setLadeFehler(String(e)));
+      .catch((e: unknown) => {
+        if (!lebtRef.current || seq !== ladeSeqRef.current) return;
+        setLadeFehler(String(e));
+      });
   }, []);
   useEffect(laden, [laden]);
   useEffect(() => {
@@ -210,10 +244,13 @@ function VaultStaende() {
   }, [laden]);
 
   const wiederherstellen = async (w: Wiederherstellbar) => {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     setFehler(null);
     try {
       const r = await backupWiederherstellen(w.pfad);
+      if (!lebtRef.current) return;
       const text =
         r.commit === null
           ? "Wiederhergestellt: Es wurden nur noch nicht gesicherte Änderungen verworfen (sie liegen im neuen Backup „Vor einer Wiederherstellung“)."
@@ -222,9 +259,10 @@ function VaultStaende() {
       setGewaehlt(null);
       laden();
     } catch (e) {
-      setFehler(String(e));
+      if (lebtRef.current) setFehler(String(e));
     } finally {
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   };
 
@@ -235,7 +273,11 @@ function VaultStaende() {
       <p className="ub-leise">
         Backups vor jedem Update und einmal am Tag. Wiederherstellen macht einen neuen Commit, die Geschichte bleibt.
       </p>
-      {ladeFehler && <p className="fehler">Backups nicht lesbar: {ladeFehler}</p>}
+      {ladeFehler && (
+        <p className="fehler" role="alert">
+          Backups nicht lesbar: {ladeFehler}
+        </p>
+      )}
       {liste && liste.length === 0 && <p className="ub-leise">Noch keine Backups.</p>}
       {erfolg && (
         <div className="ub-erfolg" role="status">
@@ -284,7 +326,11 @@ function VaultStaende() {
                     </li>
                     <li>Eine laufende Lektion endet. Der nächste Sync lädt den wiederhergestellten Stand hoch.</li>
                   </ul>
-                  {fehler && <p className="fehler">{fehler}</p>}
+                  {fehler && (
+                    <p className="fehler" role="alert">
+                      {fehler}
+                    </p>
+                  )}
                   <div className="ub-knoepfe">
                     <button
                       type="button"

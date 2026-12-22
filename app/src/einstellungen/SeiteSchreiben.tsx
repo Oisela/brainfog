@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { istAltGr } from "../layout/tastatur";
 import { schreibenEigeneWoerter, schreibenEigenesWort } from "../schreiben/api";
 import {
@@ -22,6 +22,7 @@ import { merkeStartStufe, startStufe, STUFEN, type Stufe } from "../schreiben/st
 import { latexApi, latexEinstellung, type CompilerArt, type CompilerStatus } from "../schreiben/latex/api";
 import { Schalter } from "../design/Schalter";
 import { GespeichertMarke, useGespeichert } from "./gespeichert";
+import { fehlerText } from "./meldungen";
 
 const HINWEISE: readonly { id: Hinweis; titel: string }[] = [
   { id: "aus", titel: "nur Farbe" },
@@ -54,16 +55,39 @@ export function SeiteSchreiben() {
   const [ss, setSs] = useState(schweizerSs);
   const [ki, setKi] = useState(woerterKi);
   const [eigene, setEigene] = useState<string[]>([]);
+  const [eigeneFehler, setEigeneFehler] = useState<string | null>(null);
+  const entferntRef = useRef<Set<string>>(new Set());
+  const lebtRef = useRef(true);
 
   useEffect(() => {
+    lebtRef.current = true;
     let weg = false;
     schreibenEigeneWoerter()
       .then((w) => !weg && setEigene(w))
       .catch(() => {});
     return () => {
       weg = true;
+      lebtRef.current = false;
     };
   }, []);
+
+  async function entferneWort(w: string) {
+    if (entferntRef.current.has(w)) return;
+    entferntRef.current.add(w);
+    setEigeneFehler(null);
+    setEigene((l) => l.filter((x) => x !== w));
+    try {
+      await schreibenEigenesWort(w, false);
+      if (lebtRef.current) melde("eigene");
+    } catch (e) {
+      if (lebtRef.current) {
+        setEigene((l) => (l.includes(w) ? l : [...l, w].sort()));
+        setEigeneFehler(fehlerText(e));
+      }
+    } finally {
+      entferntRef.current.delete(w);
+    }
+  }
 
   return (
     <section id="e-schreiben" aria-labelledby="h-schreiben">
@@ -125,6 +149,11 @@ export function SeiteSchreiben() {
           {eigene.length === 0 ? "keine" : eigene.length}
         </span>
       </Reihe>
+      {eigeneFehler && (
+        <p className="fehler klein" role="alert">
+          {eigeneFehler}
+        </p>
+      )}
       {eigene.length > 0 && (
         <ul className="eigene-woerter" data-testid="eigene-woerter">
           {eigene.map((w) => (
@@ -134,13 +163,7 @@ export function SeiteSchreiben() {
                 type="button"
                 aria-label={`${w} entfernen`}
                 title={`${w} entfernen`}
-                onClick={() => {
-                  setEigene((l) => l.filter((x) => x !== w));
-                  void schreibenEigenesWort(w, false).catch(() =>
-                    setEigene((l) => [...l, w].sort()),
-                  );
-                  melde("eigene");
-                }}
+                onClick={() => void entferneWort(w)}
               >
                 Entfernen
               </button>
@@ -159,12 +182,13 @@ function LatexEinstellungen() {
   const [compiler, setCompiler] = useState(latexEinstellung.compiler);
   const [auto, setAuto] = useState(latexEinstellung.auto);
   const [status, setStatus] = useState<CompilerStatus | null>(null);
+  const [statusFehler, setStatusFehler] = useState<string | null>(null);
   useEffect(() => {
     let weg = false;
     latexApi
       .status()
       .then((s) => !weg && setStatus(s))
-      .catch(() => {});
+      .catch((e) => !weg && setStatusFehler(fehlerText(e)));
     return () => {
       weg = true;
     };
@@ -201,9 +225,15 @@ function LatexEinstellungen() {
         </Schalter>
       </Reihe>
       <Reihe zeile="latex-gefunden" name="Gefunden" hilfe="Was dieses Gerät zum Bauen hat.">
-        <span className="gedaempft" data-testid="latex-gefunden">
-          {status ? gefunden : "wird geprüft …"}
-        </span>
+        {statusFehler ? (
+          <span className="fehler klein" role="alert" data-testid="latex-gefunden">
+            {statusFehler}
+          </span>
+        ) : (
+          <span className="gedaempft" data-testid="latex-gefunden">
+            {status ? gefunden : "wird geprüft …"}
+          </span>
+        )}
       </Reihe>
     </>
   );

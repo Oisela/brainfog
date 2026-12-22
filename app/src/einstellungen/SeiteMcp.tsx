@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
 import { detectPlatform, type Platform } from "../update/release";
@@ -19,6 +19,14 @@ export function KopierKnopf({
   ariaLabel?: string;
 }) {
   const [status, setStatus] = useState<"idle" | "kopiert" | "fehler">("idle");
+  const lebtRef = useRef(true);
+
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (status === "idle") return;
@@ -29,9 +37,9 @@ export function KopierKnopf({
   async function kopiere() {
     try {
       await kopiereInZwischenablage(text);
-      setStatus("kopiert");
+      if (lebtRef.current) setStatus("kopiert");
     } catch {
-      setStatus("fehler");
+      if (lebtRef.current) setStatus("fehler");
     }
   }
 
@@ -43,7 +51,11 @@ export function KopierKnopf({
       <span aria-live="polite" className="kopier-status">
         {status === "kopiert" ? "In Zwischenablage kopiert" : ""}
       </span>
-      {status === "fehler" && <span className="klein fehler">Kopieren ging nicht, bitte markieren.</span>}
+      {status === "fehler" && (
+        <span className="klein fehler" role="alert">
+          Kopieren ging nicht, bitte markieren.
+        </span>
+      )}
     </span>
   );
 }
@@ -200,8 +212,11 @@ export function SeiteMcp() {
   const [s, setS] = useState<BrueckeStatus | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
 
   useEffect(() => {
+    lebtRef.current = true;
     let aktiv = true;
     mcpStatus().then(
       (stand) => aktiv && setS(stand),
@@ -209,24 +224,33 @@ export function SeiteMcp() {
     );
     return () => {
       aktiv = false;
+      lebtRef.current = false;
     };
   }, []);
 
   async function schalte(an: boolean) {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     setFehler(null);
     try {
-      setS(await mcpSchreibenSetzen(an));
+      const neu = await mcpSchreibenSetzen(an);
+      if (lebtRef.current) setS(neu);
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e));
     } finally {
-      setLaeuft(false);
+      laeuftRef.current = false;
+      if (lebtRef.current) setLaeuft(false);
     }
   }
 
   return (
     <>
-      {fehler && <p className="fehler klein">{fehler}</p>}
+      {fehler && (
+        <p className="fehler klein" role="alert">
+          {fehler}
+        </p>
+      )}
       {s ? (
         <McpAnzeige s={s} vault={ohneVerbatim(vault.root)} jetzt={new Date()} laeuft={laeuft} onSchreiben={schalte} />
       ) : (

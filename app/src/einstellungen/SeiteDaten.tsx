@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
 import { SyncEinstellungen } from "../sync/SyncEinstellungen";
@@ -94,17 +94,30 @@ function Aktion({
 }) {
   const [laeuft, setLaeuft] = useState(false);
   const [ergebnis, setErgebnis] = useState<{ text: string; fehler: boolean } | null>(null);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
   async function los() {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     setErgebnis(null);
     try {
       const m = await aus();
-      setErgebnis({ text: m.text, fehler: m.warnung });
+      if (lebtRef.current) setErgebnis({ text: m.text, fehler: m.warnung });
     } catch (e) {
-      setErgebnis({ text: fehlerText(e), fehler: true });
+      if (lebtRef.current) setErgebnis({ text: fehlerText(e), fehler: true });
     } finally {
-      setLaeuft(false);
-      danach();
+      laeuftRef.current = false;
+      if (lebtRef.current) {
+        setLaeuft(false);
+        danach();
+      }
     }
   }
   return (
@@ -112,7 +125,11 @@ function Aktion({
       <button type="button" disabled={disabled || laeuft} title={title} onClick={() => void los()}>
         {laeuft ? laeuftTitel : titel}
       </button>
-      <p className={ergebnis?.fehler ? "klein fehler" : "klein erfolg"} aria-live="polite">
+      <p
+        className={ergebnis?.fehler ? "klein fehler" : "klein erfolg"}
+        role={ergebnis?.fehler ? "alert" : "status"}
+        aria-live="polite"
+      >
         {ergebnis?.text ?? ""}
       </p>
     </div>
@@ -121,7 +138,13 @@ function Aktion({
 
 export function Zustand<T>({ stand, kind }: { stand: Laden<T>; kind: (wert: T) => ReactNode }) {
   if (stand.art === "laedt") return <p className="gedaempft">Wird gelesen …</p>;
-  if (stand.art === "fehler") return <p className="fehler">{stand.text}</p>;
+  if (stand.art === "fehler") {
+    return (
+      <p className="fehler" role="alert">
+        {stand.text}
+      </p>
+    );
+  }
   return <>{kind(stand.wert)}</>;
 }
 
@@ -204,18 +227,37 @@ function AutoSyncSchalter() {
   const [an, neu] = useLaden(autoSyncAn);
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
   if (an.art === "laedt") return null;
-  if (an.art === "fehler") return <p className="klein fehler">{an.text}</p>;
+  if (an.art === "fehler") {
+    return (
+      <p className="klein fehler" role="alert">
+        {an.text}
+      </p>
+    );
+  }
   async function wechsel(wert: boolean) {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     setFehler(null);
     try {
       await autoSyncSetzen(wert);
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e));
     } finally {
-      setLaeuft(false);
-      neu();
+      laeuftRef.current = false;
+      if (lebtRef.current) {
+        setLaeuft(false);
+        neu();
+      }
     }
   }
   return (
@@ -227,7 +269,11 @@ function AutoSyncSchalter() {
         >
           <span className="einstellung-name">Automatisch synchronisieren</span>
         </Hilfe>
-        {fehler && <p className="klein fehler">{fehler}</p>}
+        {fehler && (
+          <p className="klein fehler" role="alert">
+            {fehler}
+          </p>
+        )}
       </div>
       <div className="einstellung-wert">
         <Schalter an={an.wert} disabled={laeuft} onWechsel={(w) => void wechsel(w)}>
@@ -246,18 +292,37 @@ function FeedbackBilderSyncSchalter() {
   const [an, neu] = useLaden(feedbackBilderSyncAn);
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
   if (an.art === "laedt") return null;
-  if (an.art === "fehler") return <p className="klein fehler">{an.text}</p>;
+  if (an.art === "fehler") {
+    return (
+      <p className="klein fehler" role="alert">
+        {an.text}
+      </p>
+    );
+  }
   async function wechsel(wert: boolean) {
+    if (laeuftRef.current) return;
+    laeuftRef.current = true;
     setLaeuft(true);
     setFehler(null);
     try {
       await feedbackBilderSyncSetzen(wert);
     } catch (e) {
-      setFehler(fehlerText(e));
+      if (lebtRef.current) setFehler(fehlerText(e));
     } finally {
-      setLaeuft(false);
-      neu();
+      laeuftRef.current = false;
+      if (lebtRef.current) {
+        setLaeuft(false);
+        neu();
+      }
     }
   }
   return (
@@ -269,7 +334,11 @@ function FeedbackBilderSyncSchalter() {
         >
           <span className="einstellung-name">Feedback-Screenshots mitsyncen</span>
         </Hilfe>
-        {fehler && <p className="klein fehler">{fehler}</p>}
+        {fehler && (
+          <p className="klein fehler" role="alert">
+            {fehler}
+          </p>
+        )}
       </div>
       <div className="einstellung-wert">
         <Schalter an={an.wert} disabled={laeuft} onWechsel={(w) => void wechsel(w)}>
@@ -308,7 +377,11 @@ export function SeiteDaten() {
           <button onClick={wechsle}>Anderen Vault öffnen</button>
         </Zeile>
         <p className="mono pfad">{ohneVerbatim(vault.root)}</p>
-        {fehler && <p className="fehler klein">{fehler}</p>}
+        {fehler && (
+          <p className="fehler klein" role="alert">
+            {fehler}
+          </p>
+        )}
       </section>
       <BackupAbschnitt />
       <SyncEinstellungen />

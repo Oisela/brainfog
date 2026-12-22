@@ -12,10 +12,13 @@ function useCheckResult(): CheckResult | null {
 
   useEffect(() => {
     let alive = true;
-    const run = () =>
+    let runde = 0;
+    const run = () => {
+      const seq = ++runde;
       void checkReleases().then((r) => {
-        if (alive) setResult(r);
+        if (alive && seq === runde) setResult(r);
       });
+    };
     run();
     const timer = setInterval(run, TICK_MS);
     return () => {

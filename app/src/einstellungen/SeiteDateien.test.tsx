@@ -236,4 +236,87 @@ describe("Einstellungen › Dateien", () => {
     expect(a.driveBefehlSetzen).toHaveBeenLastCalledWith([]);
     expect(feld.disabled).toBe(true);
   });
+
+  it("ignores stale out-of-order errors when saving DriveBefehl (#2688)", async () => {
+    const a = api();
+    let lehneErstenAb!: (e: unknown) => void;
+    let loeseZweiten!: () => void;
+    a.driveBefehlSetzen
+      .mockImplementationOnce(() => new Promise<void>((_, rej) => { lehneErstenAb = rej; }))
+      .mockImplementationOnce(() => new Promise<void>((res) => { loeseZweiten = res; }));
+    await zeige(a, "linux");
+    const feld = wurzel.querySelector<HTMLInputElement>("#drive-befehl")!;
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "rclone sync a");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      feld.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feld, "rclone sync b");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      feld.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+
+    await act(async () => {
+      loeseZweiten();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+    await act(async () => {
+      lehneErstenAb("alter Timeout");
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+    expect(wurzel.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("prevents double-click on Einordnen 'Alle bestätigen' (#2688)", async () => {
+    const a = api();
+    let fertig!: () => void;
+    a.einordnenVorschlagen.mockResolvedValue({
+      vorschlaege: [{ kennung: "k1", pfad: "Physik/a.pdf", art: "skript", herkunft: "Prof" }],
+      mehr: 0,
+      kosten_usd: 0,
+      warnungen: [],
+    });
+    a.einordnenBestaetigen.mockImplementation(() => new Promise<void>((r) => { fertig = r; }));
+    await zeige(a, "linux");
+
+    const vorschlagKnopf = [...wurzel.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Ordner einordnen lassen",
+    )!;
+    await act(async () => {
+      vorschlagKnopf.click();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+
+    const alleKnopf = [...wurzel.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Alle bestätigen",
+    )!;
+    await act(async () => {
+      alleKnopf.click();
+      alleKnopf.click();
+    });
+    expect(a.einordnenBestaetigen).toHaveBeenCalledTimes(1);
+    expect(alleKnopf.disabled).toBe(true);
+    await act(async () => {
+      fertig();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+  });
+
+  it("cleans up cleanly when unmounted while driveBefehl is still loading (#2688)", async () => {
+    const a = api();
+    let loese!: (v: string[]) => void;
+    a.driveBefehl.mockImplementationOnce(() => new Promise<string[]>((r) => { loese = r; }));
+    await zeige(a, "linux");
+    await act(async () => root.unmount());
+    await act(async () => {
+      loese(["rclone", "sync"]);
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+  });
 });

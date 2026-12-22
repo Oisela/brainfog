@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
@@ -112,36 +112,50 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
   const [fehler, setFehler] = useState<string | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [linkFehler, setLinkFehler] = useState<string | null>(null);
+  const laeuftRef = useRef(false);
+  const lebtRef = useRef(true);
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
   if (!update) return null;
 
   const signaturFehler = ladeFehler !== null && istSignaturFehler(ladeFehler);
   const oeffnen = () => {
     setLinkFehler(null);
-    linkOeffnen(update.url).catch((e: Error) => setLinkFehler(e.message));
+    linkOeffnen(update.url).catch((e: Error) => {
+      if (lebtRef.current) setLinkFehler(e.message);
+    });
   };
   const klick = async () => {
-    if (signaturFehler) return;
+    if (laeuftRef.current || signaturFehler) return;
     if (ladeFehler !== null) {
       oeffnen();
       return;
     }
-    if (fehler === null) {
-      setSchritt("sichern");
-      try {
-        await updateSichern(update.version);
-      } catch (e) {
-        setFehler(String(e));
-        setSchritt(null);
-        return;
-      }
-    }
-    setSchritt("laden");
+    laeuftRef.current = true;
     try {
-      if (!(await installieren())) oeffnen();
-    } catch (e) {
-      setLadeFehler(fehlerUebersetzen(e));
+      if (fehler === null) {
+        setSchritt("sichern");
+        try {
+          await updateSichern(update.version);
+        } catch (e) {
+          if (lebtRef.current) setFehler(String(e));
+          return;
+        }
+      }
+      if (!lebtRef.current) return;
+      setSchritt("laden");
+      try {
+        if (!(await installieren()) && lebtRef.current) oeffnen();
+      } catch (e) {
+        if (lebtRef.current) setLadeFehler(fehlerUebersetzen(e));
+      }
     } finally {
-      setSchritt(null);
+      laeuftRef.current = false;
+      if (lebtRef.current) setSchritt(null);
     }
   };
 
