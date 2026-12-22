@@ -1,4 +1,5 @@
 import { istAltGr, istTextfeld } from "../../layout/tastatur";
+import { STIFT_FARBEN, type StiftFarbeId } from "./werkzeug";
 
 export const STANDARD_VERLAUF_GRENZE = 100;
 
@@ -44,6 +45,14 @@ export function stiftWerkzeugKuerzel(
     default:
       return null;
   }
+}
+
+/** Maps the plain digits 1-5 to the pen colors in palette order, with the same guards as the tool shortcuts. */
+export function stiftFarbKuerzel(e: Parameters<typeof stiftWerkzeugKuerzel>[0]): StiftFarbeId | null {
+  if (e.defaultPrevented || e.isComposing) return null;
+  if (e.ctrlKey || e.metaKey || e.altKey || istAltGr(e)) return null;
+  if (istTextfeld(e.target ?? null)) return null;
+  return /^[1-5]$/.test(e.key) ? STIFT_FARBEN[Number(e.key) - 1].id : null;
 }
 
 /** True when Delete or Backspace should delete selected strokes (never inside text fields or with modifiers). */

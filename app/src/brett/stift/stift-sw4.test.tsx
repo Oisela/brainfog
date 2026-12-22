@@ -229,7 +229,7 @@ describe("SW4 unit: palm-rejection cooldown, point eraser, highlighter rendering
   });
 
   it("persists per-user tool, color, stroke width, and eraser mode with safe fallback on corrupt storage", () => {
-    expect(STIFT_FARBEN.map((f) => f.label)).toEqual(["Schwarz", "Blau", "Rot", "Grün"]);
+    expect(STIFT_FARBEN.map((f) => f.label)).toEqual(["Schwarz", "Blau", "Rot", "Grün", "Ocker"]);
     expect(STIFT_STAERKEN).toHaveLength(3);
     expect(RADIER_MODI.map((m) => m.id)).toEqual(["strich", "punkt"]);
 
@@ -545,11 +545,11 @@ describe("SW4 UI: SchreibLeinwand hardware eraser button, palm cooldown, toolbar
     });
   });
 
-  it("exposes 4 pen colors, 3 stroke widths, highlighter, stroke/point eraser toggle, Ctrl+Z/Ctrl+Y, and persists tool choices across remount", async () => {
+  it("exposes 5 pen colors, 3 stroke widths, highlighter, stroke/point eraser toggle, Ctrl+Z/Ctrl+Y, and persists tool choices across remount", async () => {
     await act(async () => root.render(<SchreibLeinwand blattId="SW4_BAR" autosaveMs={0} />));
 
-    // Verify 4 colors, 3 widths, 4 tools (Stift, Marker, Radierer, Auswahl), and 2 eraser modes (Strich, Punkt).
-    expect(host.querySelectorAll(".sb-farbwahl button")).toHaveLength(4);
+    // Verify 5 colors, 3 widths, 4 tools (Stift, Marker, Radierer, Auswahl), and 2 eraser modes (Strich, Punkt).
+    expect(host.querySelectorAll(".sb-farbwahl button")).toHaveLength(5);
     expect(host.querySelectorAll(".sb-staerkewahl button")).toHaveLength(3);
     expect(host.querySelectorAll(".sb-werkzeugwahl button")).toHaveLength(4);
     expect(host.querySelectorAll(".sb-radierwahl button")).toHaveLength(2);
@@ -571,7 +571,7 @@ describe("SW4 UI: SchreibLeinwand hardware eraser button, palm cooldown, toolbar
     expect(strich1.basisBreite).toBe(4);
     expect(strich1.art).toBeUndefined();
 
-    // Switch to Punkt-Radierer and erase only the middle of the horizontal stroke -> splits into 2 strokes!
+    // Switch to Bereichs-Radierer and erase only the middle of the horizontal stroke -> splits into 2 strokes!
     const punktBtn = host.querySelector<HTMLButtonElement>('.sb-radierwahl button[data-radier-modus="punkt"]')!;
     await act(async () => {
       toolBtn("Radierer").click();

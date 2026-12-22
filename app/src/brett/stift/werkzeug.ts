@@ -2,7 +2,7 @@ import { lies, loesche, schreib } from "../../einstellungen/speicher";
 import { istFormWerkzeug, type FormWerkzeug } from "./formen";
 
 export type SchreibWerkzeug = "stift" | "marker" | "radierer" | "auswahl" | FormWerkzeug;
-export type StiftFarbeId = "ink" | "blau" | "rot" | "gruen";
+export type StiftFarbeId = "ink" | "blau" | "rot" | "gruen" | "ocker";
 export type StiftStaerkeId = "fein" | "mittel" | "dick";
 export type RadierModus = "strich" | "punkt";
 
@@ -39,17 +39,18 @@ export const STIFT_FARBEN: readonly StiftFarbeOption[] = [
   { id: "blau", label: "Blau", cssVar: "--x1", exportHex: "#1d4ed8", markerExportHex: "#3b82f6" },
   { id: "rot", label: "Rot", cssVar: "--bad", exportHex: "#b91c1c", markerExportHex: "#ef4444" },
   { id: "gruen", label: "Grün", cssVar: "--ok", exportHex: "#15803d", markerExportHex: "#22c55e" },
+  { id: "ocker", label: "Ocker", cssVar: "--x3", exportHex: "#b45309", markerExportHex: "#f97316" },
 ];
 
 export const STIFT_STAERKEN: readonly StiftStaerkeOption[] = [
-  { id: "fein", label: "Fein", breite: 1.2 },
-  { id: "mittel", label: "Mittel", breite: 2 },
+  { id: "fein", label: "Dünn", breite: 1.2 },
+  { id: "mittel", label: "Normal", breite: 2 },
   { id: "dick", label: "Dick", breite: 4 },
 ];
 
 export const RADIER_MODI: readonly { id: RadierModus; label: string }[] = [
   { id: "strich", label: "Strich" },
-  { id: "punkt", label: "Punkt" },
+  { id: "punkt", label: "Bereich" },
 ];
 
 export const STANDARD_STIFT_WERKZEUG: StiftWerkzeugStand = {

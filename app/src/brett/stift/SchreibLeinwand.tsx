@@ -82,6 +82,7 @@ import {
   STANDARD_VERLAUF_GRENZE,
   istDuplizierTaste,
   istLoeschTaste,
+  stiftFarbKuerzel,
   stiftWerkzeugKuerzel,
   verlaufKuerzel,
 } from "./verlauf";
@@ -639,6 +640,8 @@ export function SchreibLeinwand({
 
   const rueckgaengig = useCallback(() => {
     if (auswahlZugRef.current) return;
+    // End a running eraser drag: its undo step is used up, so further erasing could not be undone.
+    radierZugRef.current = null;
     const aktuell = datenRef.current;
     const seite = aktuell.seiten[aktuell.aktiveSeite];
     if (!seite) return;
@@ -659,6 +662,8 @@ export function SchreibLeinwand({
 
   const wiederherstellen = useCallback(() => {
     if (auswahlZugRef.current) return;
+    // End a running eraser drag: its undo step is used up, so further erasing could not be undone.
+    radierZugRef.current = null;
     const aktuell = datenRef.current;
     const seite = aktuell.seiten[aktuell.aktiveSeite];
     if (!seite) return;
@@ -1330,6 +1335,13 @@ export function SchreibLeinwand({
         return;
       }
     }
+    const farbe = stiftFarbKuerzel(e);
+    if (farbe) {
+      e.preventDefault();
+      e.stopPropagation();
+      setzeStiftWerkzeug({ farbe });
+      return;
+    }
     const kuerzel = stiftWerkzeugKuerzel(e);
     if (!kuerzel) return;
     e.preventDefault();
@@ -1475,7 +1487,7 @@ export function SchreibLeinwand({
           aria-label="Stiftfarbe"
           data-marker={werkzeugStand.werkzeug === "marker" ? "true" : undefined}
         >
-          {STIFT_FARBEN.map((opt) => {
+          {STIFT_FARBEN.map((opt, i) => {
             const farbeLabel = werkzeugStand.werkzeug === "marker" && opt.id === "ink" ? "Gelb" : opt.label;
             return (
               <button
@@ -1485,7 +1497,8 @@ export function SchreibLeinwand({
                 data-farbe={opt.id}
                 aria-label={`Stiftfarbe: ${farbeLabel}`}
                 aria-pressed={werkzeugStand.farbe === opt.id}
-                title={`Farbe: ${farbeLabel}`}
+                aria-keyshortcuts={String(i + 1)}
+                title={`Farbe: ${farbeLabel} (${i + 1})`}
                 onClick={() => setzeStiftWerkzeug({ farbe: opt.id })}
               >
                 <span className="sb-farbe-punkt" aria-hidden="true" />
@@ -1513,9 +1526,9 @@ export function SchreibLeinwand({
               key={opt.id}
               type="button"
               data-radier-modus={opt.id}
-              aria-label={`${opt.label}-Radierer`}
+              aria-label={opt.id === "strich" ? "Strich-Radierer" : "Bereichs-Radierer"}
               aria-pressed={werkzeugStand.radierModus === opt.id}
-              title={opt.id === "strich" ? "Strich-Radierer: ganzen Strich entfernen" : "Punkt-Radierer: nur berührte Stelle entfernen"}
+              title={opt.id === "strich" ? "Strich-Radierer: ganzen Strich entfernen" : "Bereichs-Radierer: nur berührte Stelle entfernen"}
               onClick={() => setzeStiftWerkzeug({ radierModus: opt.id })}
             >
               {opt.label}
