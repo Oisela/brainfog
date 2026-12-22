@@ -11,7 +11,14 @@
       "titel": "Schreibblatt & Stift: Raster, Mehrseiten und 1-Klick-Live-Blick",
       "satz": "Das Schreibblatt im Lösungsblatt bietet umschaltbare Raster (kariert, liniert, punktiert, blanko), getrennte Ebenen für Raster und Tinte, mehrere Seiten und einen scharfen HiDPI-Export, und mit einem Klick startest du den Live-Blick direkt aus dem Schreibblatt.",
       "ziel": "tutor",
-      "probier": "Öffne ein Lösungsblatt, wechsle das Raster, lege eine zweite Seite an und starte den Live-Blick per Klick."
+      "probier": "Öffne ein Lösungsblatt, klicke auf „Schreibblatt“, wechsle das Raster, lege eine zweite Seite an und starte den Live-Blick per Klick."
+    },
+    {
+      "id": "stift-feinschliff-0859",
+      "titel": "Stift-Feinschliff: Radierer-Taste, Handballenschutz und Werkzeugleiste",
+      "satz": "Im Schreibblatt und Lösungsblatt schaltet die Radierer- oder Seitentaste des Stifts vorübergehend auf den Radierer, der Handballen wird nach dem Absetzen des Stifts kurz ignoriert, und die Werkzeugleiste bietet vier Stiftfarben, drei Strichstärken, einen Textmarker sowie Strich- und Punkt-Radierer, die sich deine Auswahl merken.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Lösungsblatt, klicke auf „Schreibblatt“, wähle eine andere Farbe oder den Textmarker und radiere mit der Stifttaste."
     },
     {
       "id": "decision-router-0859",
@@ -32,7 +39,7 @@
       "titel": "Wiederholen: zwischen Auswahl und offener Frage wechseln",
       "satz": "Bei Karten mit Auswahlantworten wechselst du zwischen „Auswahl (leicht)“, „Frei antworten (schwer)“ und „Auf & Ab“, das nach sicheren Antworten zur offenen Frage aufsteigt und bei Schwierigkeiten sanft zur Auswahl zurückgeht, alles auch per Tastatur.",
       "ziel": "wiederholen",
-      "probier": "Starte Wiederholen mit einer Auswahlkarte und wechsle den Modus mit Alt+M bzw. Alt+A."
+      "probier": "Starte Wiederholen mit einer Auswahlkarte und wechsle den Modus mit Alt+M (bei offenen Fragen blendet Alt+A die Auswahl-Hilfe ein)."
     },
     {
       "id": "cortex-uebersicht-gruppiert-0859",
