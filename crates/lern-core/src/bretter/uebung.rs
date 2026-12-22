@@ -52,6 +52,24 @@ pub struct UebungWunsch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub vorwissen: Option<String>,
+    /// „Wo schreibst du?“ (0.9, WBA2): in the app or on paper; old wishes write in the app.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Schreibort>", optional))]
+    pub schreibort: Schreibort,
+}
+
+/// Where the learner writes his solution (0.9, WBA2): on the A4 sheet in the app, or on
+/// paper / elsewhere, then the solution sheet only shows and checks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export, export_to = "Schreibort.ts"))]
+pub enum Schreibort {
+    /// „In der App“.
+    #[default]
+    App,
+    /// „Auf Papier / Extern“.
+    Papier,
 }
 
 /// Maximum length kept from an optional prior-knowledge answer before exercise preparation.
@@ -828,6 +846,9 @@ pub fn beginne(
             }
             e.insert("theorie_zuerst".into(), w.theorie_zuerst.into());
             e.insert("selbst".into(), w.selbst.into());
+            if w.schreibort == Schreibort::Papier {
+                e.insert("schreibort".into(), json!(w.schreibort));
+            }
             if w.erzeugen {
                 e.insert("erzeugen".into(), true.into());
             }

@@ -5606,6 +5606,7 @@ fn preparing_loads_and_scales_image_source_as_vision_attachment() {
         pruefung: None,
         erzeugen: false,
         vorwissen: None,
+        schreibort: crate::bretter::uebung::Schreibort::App,
     };
     let uv = crate::bretter::uebung::vorbereiten(&v, &uw).unwrap();
     assert_eq!(uv.gelesen, ["Bild.png gelesen"]);
@@ -5642,6 +5643,7 @@ fn preparing_rejects_broken_image_source_without_claiming_read() {
         pruefung: None,
         erzeugen: false,
         vorwissen: None,
+        schreibort: crate::bretter::uebung::Schreibort::App,
     };
     assert!(crate::bretter::uebung::vorbereiten(&v, &uw).is_err());
 }

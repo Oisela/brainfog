@@ -602,6 +602,7 @@ mod tests {
         let mut alle = liegt;
         crate::bretter::platz::lege(alle.clone(), neue).unwrap();
         alle.extend(els.iter().map(|e| Liegt {
+            zelle: None,
             id: e["id"].as_str().unwrap().into(),
             kiste: super::super::stunde::rahmen(e),
             art: e["art"].as_str().unwrap().into(),

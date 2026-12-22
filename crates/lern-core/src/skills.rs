@@ -1589,6 +1589,11 @@ mod tests {
                 let links = zeile.split("=>").next().unwrap();
                 for art in links.split('"').skip(1).step_by(2) {
                     n += 1;
+                    // The app does not draw these yet (0.9, WBA2): the tutor must not lay them.
+                    if ["abfrage", "anwendung", "kopie"].contains(&art) {
+                        assert!(!text.contains(&format!("{art} {{")), "{name}: {art}");
+                        continue;
+                    }
                     assert!(
                         text.contains(&format!("{art} {{")) || text.contains(&format!("{art},")),
                         "{name}: {art} fehlt: {text}"

@@ -3929,3 +3929,84 @@ fn time_linked_strokes_validate_persist_and_resolve_via_handschrift() {
         None
     );
 }
+
+#[test]
+fn matrix_fields_stay_in_the_state_and_old_boards_read_as_before() {
+    let a = Id::new().to_string();
+    let b = Id::new().to_string();
+    let ziel = Id::new().to_string();
+    let alt = json!({"art": "tafel", "id": a, "x": 0, "y": 0, "b": 10, "h": 10, "ziel": ziel});
+    let neu = json!({"art": "tafel", "id": b, "x": 0, "y": 0, "b": 56, "h": 44, "ziel": ziel,
+        "raster": "1", "col": 1, "row": 0, "spanB": 1, "spanH": 1, "buchstabe": "B",
+        "aufdecken": true, "rechenrahmen": "r-1"});
+    let (st, gemeldet) = rechnen(&zeilen(
+        "pc-2026-12.jsonl",
+        &[
+            json!({"art": "brett_lege", "element": alt, "t": t(1), "wer": "tutor"}),
+            json!({"art": "brett_lege", "element": neu, "t": t(2), "wer": "tutor"}),
+            json!({"art": "brett_aendere", "id": b, "felder": {"col": 2, "aufdecken": null}, "t": t(3), "wer": "tutor"}),
+            // Too wide: refused, the element keeps its cell.
+            json!({"art": "brett_aendere", "id": b, "felder": {"spanB": 3}, "t": t(4), "wer": "tutor"}),
+        ],
+    ));
+    assert_eq!(gemeldet.len(), 1, "{gemeldet:?}");
+    assert!(gemeldet[0].grund.contains("3×1"), "{gemeldet:?}");
+    let els: Vec<_> = st.elemente.iter().flatten().collect();
+    assert!(!els[0].element.contains_key("col"));
+    let el = &els[1].element;
+    assert_eq!(
+        (el["col"].as_u64(), el["spanB"].as_u64()),
+        (Some(2), Some(1))
+    );
+    assert_eq!(el["buchstabe"], "B");
+    assert!(!el.contains_key("aufdecken"));
+    // Read as the typed element: an old one has no cell, a new one has it.
+    let typ = |m: &Map<String, Value>| -> BrettElement {
+        serde_json::from_value(Value::Object(m.clone())).unwrap()
+    };
+    assert_eq!(typ(&els[0].element).matrix, matrix::Matrix::default());
+    assert_eq!(typ(el).matrix.zelle().map(|z| (z.col, z.row)), Some((2, 0)));
+}
+
+#[test]
+fn abfrage_anwendung_and_popup_copies_are_tiles_with_rules() {
+    let id = || Id::new().to_string();
+    let gut = [
+        json!({"art": "abfrage", "id": id(), "x": 0, "y": 0, "b": 56, "h": 44, "abfrage": "luecke",
+            "titel": "Gauß", "daten": {"vor": "$x=$", "loesungen": ["1"]}, "col": 0, "row": 0}),
+        json!({"art": "abfrage", "id": id(), "x": 0, "y": 0, "b": 56, "h": 44, "abfrage": "kurzcheck"}),
+        json!({"art": "anwendung", "id": id(), "x": 0, "y": 0, "b": 56, "h": 44, "text": "Faraday-Käfig"}),
+        json!({"art": "kopie", "id": id(), "x": 0, "y": 0, "b": 20, "h": 10, "popup": "einstieg"}),
+        json!({"art": "kopie", "id": id(), "x": 0, "y": 0, "b": 20, "h": 10, "popup": "abschluss", "titel": "Gehirn"}),
+    ];
+    for e in &gut {
+        assert_eq!(pruefe_element(e.as_object().unwrap()), Ok(()), "{e}");
+    }
+    let schlecht = [
+        (
+            json!({"art": "abfrage", "id": id(), "x": 0, "y": 0, "b": 5, "h": 5, "abfrage": "quiz"}),
+            "quiz",
+        ),
+        (
+            json!({"art": "anwendung", "id": id(), "x": 0, "y": 0, "b": 5, "h": 5, "text": ""}),
+            "text",
+        ),
+        (
+            json!({"art": "kopie", "id": id(), "x": 0, "y": 0, "b": 5, "h": 5, "popup": "mitte"}),
+            "mitte",
+        ),
+        (
+            json!({"art": "tafel", "id": id(), "x": 0, "y": 0, "b": 5, "h": 5, "ziel": id(), "col": 0, "row": 0, "spanB": 3}),
+            "3×1",
+        ),
+    ];
+    for (e, wort) in &schlecht {
+        let f = pruefe_element(e.as_object().unwrap()).unwrap_err();
+        assert!(f.contains(wort), "{e}: {f}");
+    }
+    // Lines and strokes have no cell: the raster fields are not theirs.
+    let pfeil = json!({"art": "pfeil", "id": id(), "von": [0, 0], "nach": [1, 1], "col": "x"});
+    assert_eq!(pruefe_element(pfeil.as_object().unwrap()), Ok(()));
+    assert!(!bekanntes_feld("pfeil", "col"));
+    assert!(bekanntes_feld("formel", "rechenrahmen"));
+}

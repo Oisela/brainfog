@@ -119,6 +119,9 @@ fn felder_der_art(art: &str) -> Option<&'static [&'static str]> {
             "x", "y", "b", "h", "titel", "koerper", "pfeile", "feld", "bereich", "regler",
         ],
         "strich" => &["punkte", "breite", "tonspur_id", "audio_ms"],
+        "abfrage" => &["x", "y", "b", "h", "abfrage", "titel", "daten"],
+        "anwendung" => &["x", "y", "b", "h", "titel", "text"],
+        "kopie" => &["x", "y", "b", "h", "popup", "titel"],
         _ => return None,
     })
 }
@@ -197,6 +200,35 @@ pub struct AufgabeAusschnitt {
     pub bereich: crate::buehne::Bereich,
 }
 
+/// Kinds of an `abfrage` tile (0.9, WBA2).
+pub const ABFRAGEN: &[&str] = &[
+    "luecke",
+    "erinnern",
+    "zuordnen",
+    "beschriften",
+    "reihenfolge",
+    "einsortieren",
+    "fehler",
+    "vorhersage",
+    "mc",
+    "feynman",
+    "kurzcheck",
+];
+
+/// Which pop-up a `kopie` tile opens again (0.9, WBA2): the short check at the start or the
+/// closing „Was willst du lernen?“ with the brain update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "BrettPopup.ts", rename = "BrettPopup")
+)]
+pub enum Popup {
+    Einstieg,
+    Abschluss,
+}
+
 /// An element of a known `art`, the form the rules check. Only read: the state keeps the
 /// element's fields as written in the log, so numbers stay as written (`4`, not `4.0`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -208,6 +240,9 @@ pub struct BrettElement {
     pub farbe: Option<Farbe>,
     #[serde(flatten)]
     pub form: Form,
+    /// Its cell in a Matrix-Raster (0.9, WBA2), all optional.
+    #[serde(flatten)]
+    pub matrix: matrix::Matrix,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -476,6 +511,43 @@ pub enum Form {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         abgerufen: Option<String>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// A check tile (0.9, WBA2): `abfrage` is one of [`ABFRAGEN`], `daten` what the app shows
+    /// for that kind (the fields of `AbfrageDaten` in the app).
+    // Not in the app's types yet: its renderers come with the whiteboard (0.9, B1).
+    #[cfg_attr(feature = "ts", ts(skip))]
+    Abfrage {
+        abfrage: String,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional, type = "Record<string, unknown>"))]
+        daten: Option<Map<String, Value>>,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// Where the topic shows up in practice (0.9, WBA2).
+    // Not in the app's types yet: its renderers come with the whiteboard (0.9, B1).
+    #[cfg_attr(feature = "ts", ts(skip))]
+    Anwendung {
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
+        text: String,
+        #[serde(flatten)]
+        rahmen: Rahmen,
+    },
+    /// The small copy a closed pop-up leaves on the board (0.9, WBA2); a tap opens it again.
+    // Not in the app's types yet: its renderers come with the whiteboard (0.9, B1).
+    #[cfg_attr(feature = "ts", ts(skip))]
+    Kopie {
+        popup: Popup,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        titel: Option<String>,
         #[serde(flatten)]
         rahmen: Rahmen,
     },
@@ -911,11 +983,8 @@ impl Zustand {
             }
             let liegend = self.elemente[pos].as_mut().expect("lying element");
             let art = liegend.element["art"].as_str().unwrap_or_default();
-            if let Some(erlaubt) = felder_der_art(art) {
-                if let Some(k) = felder
-                    .keys()
-                    .find(|k| *k != "farbe" && !erlaubt.contains(&k.as_str()))
-                {
+            if felder_der_art(art).is_some() {
+                if let Some(k) = felder.keys().find(|k| *k != "farbe" && !art_feld(art, k)) {
                     return Err(format!("`{k}` gibt es bei `{art}` nicht."));
                 }
             }
@@ -1095,7 +1164,13 @@ fn ist_bekannt(element: &Map<String, Value>) -> bool {
 }
 
 fn bekanntes_feld(art: &str, k: &str) -> bool {
-    matches!(k, "id" | "art" | "farbe") || felder_der_art(art).is_some_and(|f| f.contains(&k))
+    matches!(k, "id" | "art" | "farbe") || art_feld(art, k)
+}
+
+/// A field of `art` itself or, on a tile, of its Matrix-Raster cell.
+fn art_feld(art: &str, k: &str) -> bool {
+    felder_der_art(art).is_some_and(|f| f.contains(&k))
+        || (matrix::traegt(art) && matrix::FELDER.contains(&k))
 }
 
 /// A known element as the state shows it: only the fields of its `art`, a colour only if known.
@@ -1283,6 +1358,11 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
     // A colour of a newer version draws like none, it does not cost the element.
     if !farbe_bekannt(m) {
         geprueft.remove("farbe");
+    }
+    if matrix::traegt(art) {
+        matrix::aus(m).map_err(|e| format!("Element `{art}` {id}: {e}"))?;
+    } else {
+        geprueft.retain(|k, _| !matrix::FELDER.contains(&k.as_str()));
     }
     let el: BrettElement = kacheln::mit_feld(&geprueft, felder_der_art(art).unwrap_or_default())
         .map_err(|e| format!("Element `{art}` {id}: {e}"))?;
@@ -1554,6 +1634,42 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
         Form::Graph { rahmen: r, .. }
         | Form::Tabelle { rahmen: r, .. }
         | Form::Dreid { rahmen: r, .. } => rahmen(r)?,
+        Form::Abfrage {
+            abfrage,
+            titel,
+            rahmen: r,
+            ..
+        } => {
+            rahmen(r)?;
+            if !ABFRAGEN.contains(&abfrage.as_str()) {
+                return Err(format!(
+                    "`abfrage` „{abfrage}“ gibt es nicht; es gibt {}.",
+                    ABFRAGEN.join(", ")
+                ));
+            }
+            if let Some(t) = titel {
+                laenge("titel", t, 0, MAX_KASTEN_TITEL)?;
+            }
+        }
+        Form::Anwendung {
+            titel,
+            text,
+            rahmen: r,
+        } => {
+            rahmen(r)?;
+            laenge("text", text, 1, MAX_TEXT)?;
+            if let Some(t) = titel {
+                laenge("titel", t, 0, MAX_KASTEN_TITEL)?;
+            }
+        }
+        Form::Kopie {
+            titel, rahmen: r, ..
+        } => {
+            rahmen(r)?;
+            if let Some(t) = titel {
+                laenge("titel", t, 0, MAX_KASTEN_TITEL)?;
+            }
+        }
         Form::Rechnung { .. } | Form::Strich { .. } => {}
     }
     kacheln::pruefe(&el.form)
@@ -2990,6 +3106,7 @@ pub mod felder;
 pub mod formel;
 mod fortschreiben;
 pub mod kacheln;
+pub mod matrix;
 pub mod plan;
 pub mod platz;
 pub mod protokoll;

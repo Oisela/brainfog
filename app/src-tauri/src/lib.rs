@@ -88,6 +88,7 @@ mod meine_feedbacks;
 mod abo_motor;
 mod abschliessen;
 mod brett;
+mod bretter;
 mod bruecke;
 mod buehne;
 mod einblick;
@@ -2241,6 +2242,7 @@ pub fn run() {
             brett::bretter_liste,
             brett::vergessen_anzahl,
             brett::brett_lesen,
+            bretter::brett_assembler_abgleich,
             brett::brett_anlegen,
             brett::brett_anhaengen,
             brett::brett_karte_anlegen,
