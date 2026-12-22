@@ -214,3 +214,38 @@ fn rahmen_does_not_panic_at_bottom_edge_or_zero_page() {
     }];
     assert!(rahmen(&leer, 1).is_none());
 }
+
+#[test]
+fn kopf_and_rahmen_handle_bom_crlf_multibyte_utf8_and_non_finite_coords() {
+    assert_eq!(kopf("\u{FEFF}Aufgabe 1: Überlagerung\r\n"), Some((1, true)));
+    assert_eq!(kopf("\u{FEFF}Übung 2: ∫∑π 🔥\r\n"), Some((2, true)));
+    assert_eq!(kopf("\u{FEFF}1. Optik & Beugung\r\n"), Some((1, false)));
+    assert_eq!(kopf("1 İntegralrechnung"), Some((1, false)));
+    assert_eq!(kopf("0 Aufgabe"), None);
+    assert_eq!(kopf("99999999999999999999"), None);
+    assert_eq!(kopf("2 🎯 Optik"), None);
+    assert!(ist_seitenzahl("\u{FEFF}Seite 1 von 2\r\n"));
+
+    let zs = zeilen_aus(vec![
+        z(100.0, 50.0, f64::NAN, "Ignoriert"),
+        z(f64::INFINITY, 50.0, 12.0, "Ignoriert"),
+        z(100.0, 50.0, 12.0, "\u{FEFF}Aufgabe 1: Optik\r\n"),
+    ]);
+    assert_eq!(zs.len(), 1);
+    assert_eq!(zs[0].text, "Aufgabe 1: Optik");
+
+    let seiten = vec![Seite {
+        breite: 600.0,
+        hoehe: 800.0,
+        zeilen: vec![
+            z(100.0, f64::NAN, 12.0, "\u{FEFF}Aufgabe 1: Optik"),
+            z(130.0, 80.0, 10.0, "Berechne ∫ f(x) dx 🔥"),
+        ],
+    }];
+    assert!(rahmen(&seiten, 0).is_none());
+    assert!(rahmen(&seiten, u32::MAX).is_none());
+    let stellen = rahmen(&seiten, 1).unwrap();
+    assert_eq!(stellen.len(), 1);
+    assert!(stellen[0].seitenverhaeltnis.is_finite());
+    assert!(stellen[0].bereich.x.is_finite() && stellen[0].bereich.b.is_finite());
+}

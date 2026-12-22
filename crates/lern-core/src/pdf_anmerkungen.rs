@@ -335,4 +335,25 @@ mod tests {
         assert!(matches!(err, Error::Rejected(_)), "{err:?}");
         assert_eq!(std::fs::read(&echt).unwrap(), original);
     }
+
+    #[test]
+    fn corrupt_replacement_does_not_overwrite_pdf_with_notes() {
+        let (_dir, vault, uni) = fixture();
+        let pdf_pfad = uni.join("blatt.pdf");
+        let basis = crate::testvault::pdf("Skript", 1);
+        let (mit_notiz, _) =
+            crate::pdf_notizen::setze(&basis, 1, None, "Wichtig ∫π 🔥", crate::bretter::Wer::Ich)
+                .unwrap();
+        std::fs::write(&pdf_pfad, &mit_notiz).unwrap();
+
+        let err = schreibe(
+            &vault,
+            "blatt.pdf",
+            b"\xEF\xBB\xBF%PDF-1.4\r\nkaputt\r\n",
+            &stand(&mit_notiz),
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::Rejected(_)), "{err:?}");
+        assert_eq!(std::fs::read(&pdf_pfad).unwrap(), mit_notiz);
+    }
 }

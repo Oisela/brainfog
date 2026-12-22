@@ -322,3 +322,104 @@ fn pdf_worker_provides_large_stack_for_deep_parsing() {
     let summe = mit_pdf_worker(|| Ok(tief(64))).unwrap();
     assert!(summe > 0);
 }
+
+#[test]
+fn aus_text_and_kopf_von_handle_bom_crlf_empty_and_invalid_pages() {
+    assert!(aus_text("").is_none());
+    assert!(aus_text("\u{FEFF}").is_none());
+    assert!(aus_text("kein json\r\n").is_none());
+
+    let bom_crlf = "\u{FEFF}{\"quelle\":\"Optik/Skript.pdf\",\"titel\":\"Skript\",\"stempel\":\"1-2\",\"seiten\":3}\r\n\
+        {\"seite\":0,\"text\":\"ungültig\"}\r\n\
+        {\"seite\":-1,\"text\":\"negativ\"}\r\n\
+        {\"seite\":99999999999999999999,\"text\":\"ueberlauf\"}\r\n\
+        kaputt\r\n\
+        {\"seite\":1,\"text\":\"Übung ∫∑π 🔥\"}\r\n\
+        {\"seite\":2,\"text\":\"Zeile 1\\r\\nZeile 2\"}\r\n";
+    let (k, seiten) = aus_text(bom_crlf).expect("BOM + CRLF JSONL must parse");
+    assert_eq!(k.quelle, "Optik/Skript.pdf");
+    assert_eq!(k.seiten, 3);
+    assert_eq!(
+        seiten,
+        [seite(1, "Übung ∫∑π 🔥"), seite(2, "Zeile 1\r\nZeile 2"),]
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let datei = dir.path().join("cache.jsonl");
+    std::fs::write(&datei, bom_crlf).unwrap();
+    assert_eq!(kopf_von(&datei).unwrap().quelle, "Optik/Skript.pdf");
+    std::fs::write(&datei, "").unwrap();
+    assert!(kopf_von(&datei).is_none());
+}
+
+#[test]
+fn titel_von_handles_multibyte_utf8_without_panicking() {
+    assert_eq!(titel_von("Optik/Übung.PDF"), "Übung");
+    assert_eq!(titel_von("äbä"), "äbä");
+    assert_eq!(titel_von("π∑🔥"), "π∑🔥");
+    assert_eq!(titel_von(""), "");
+}
+
+#[test]
+fn page_bounds_and_multibyte_utf8_truncation_do_not_panic() {
+    let (_d, v, uni) = vault_mit_uni();
+    let pdf_pfad = uni.join("Optik/Skript.pdf");
+    std::fs::write(&pdf_pfad, crate::testvault::pdf("Skript", 3)).unwrap();
+
+    // `sofort` clamps ab=0 to page 1 and handles u32::MAX / usize::MAX cleanly.
+    let (_, ab_null) = sofort(&v, "Optik/Skript.pdf", 0, 2).unwrap().unwrap();
+    assert_eq!(ab_null.first().map(|s| s.seite), Some(1));
+    let (_, hinter_ende) = sofort(&v, "Optik/Skript.pdf", u32::MAX, usize::MAX)
+        .unwrap()
+        .unwrap();
+    assert!(hinter_ende.is_empty());
+
+    // `seiten_jetzt` handles empty, inverted, zero, and u32::MAX ranges cleanly.
+    assert!(seiten_jetzt(&v, "Optik/Skript.pdf", &[])
+        .unwrap()
+        .unwrap()
+        .is_empty());
+    assert!(seiten_jetzt(
+        &v,
+        "Optik/Skript.pdf",
+        &[(0, 0), (5, 2), (u32::MAX, u32::MAX)]
+    )
+    .unwrap()
+    .unwrap()
+    .is_empty());
+    let alle = seiten_jetzt(&v, "Optik/Skript.pdf", &[(0, u32::MAX)])
+        .unwrap()
+        .unwrap();
+    assert_eq!(alle.len(), 3);
+
+    // `bereich_lesen` with u32::MAX bounds and multi-byte UTF-8 text at the truncation boundary.
+    assert!(bereich_lesen(&v, "Optik/Skript.pdf", 1, u32::MAX, false).is_err());
+    assert!(bereich_lesen(&v, "Optik/Skript.pdf", u32::MAX, u32::MAX, true).is_err());
+    let bis_max = bereich_lesen(&v, "Optik/Skript.pdf", 1, u32::MAX, true)
+        .unwrap()
+        .unwrap();
+    assert!(bis_max.bis_begrenzt);
+    assert_eq!(bis_max.bis, 3);
+
+    let utf8_text = "äöü∫∑π🔥".repeat(STANDARD_BEREICH_ZEICHEN / 7 + 5);
+    ablegen(&v, "Optik/Skript.pdf", &[seite(1, &utf8_text)]).unwrap();
+    let gekuerzt = bereich_lesen(&v, "Optik/Skript.pdf", 1, 1, false)
+        .unwrap()
+        .unwrap();
+    assert!(gekuerzt.abgeschnitten);
+    assert_eq!(
+        gekuerzt.seiten[0].text.chars().count(),
+        STANDARD_BEREICH_ZEICHEN
+    );
+
+    // Cached 0-page scan PDF behaves consistently with non-cached 0-page handling.
+    ablegen(&v, "Optik/Skript.pdf", &[]).unwrap();
+    let scan = bereich_lesen(&v, "Optik/Skript.pdf", 1, u32::MAX, true)
+        .unwrap()
+        .unwrap();
+    assert!(scan.seiten.is_empty());
+    assert_eq!(scan.bis, 0);
+    assert!(scan.bis_begrenzt);
+    assert!(!scan.abgeschnitten);
+    assert_eq!(scan.weiter_ab_seite, None);
+}
