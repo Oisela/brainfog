@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { tauriBrettApi, whiteboardsListe, type BrettApi } from "../brett/api";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { leereBrett } from "../brett/leeren";
@@ -6,8 +6,9 @@ import { BrettAbspielen } from "../brett/BrettAbspielen";
 import { BrettFenster } from "../brett/BrettFenster";
 import { BrettFlaeche } from "../brett/BrettFlaeche";
 import { chat } from "../brett/chat";
-import { lektionApi, lektionFenster, usePlanStand } from "../brett/lektion";
+import { lektionFenster, usePlanStand } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
+import { planOrt } from "../brett/planOrt";
 import { PunkteUebersicht } from "../brett/PunkteLeiste";
 import { tutorBrett } from "../brett/seite";
 import { datum, WhiteboardKopf, zuletzt } from "../brett/Uebersicht";
@@ -23,9 +24,8 @@ import type { Whiteboard } from "../../../typen/Whiteboard";
 import { findeOffenenTutorVorschlag, oeffneGespeichertesBrett } from "./einstieg";
 import { freiSteuerung } from "./frei/steuerung";
 import { PdfLeiste } from "./PdfLeiste";
-import { StrukturArbeitsflaeche } from "./StrukturArbeitsflaeche";
+import { KachelPopup } from "../brett/kacheln/KachelPopup";
 import { PlanUpdateHinweis } from "../plan-wizard/PlanUpdateHinweis";
-import { oeffneStrukturFuerPlan, strukturBus } from "./strukturBus";
 import "./tutor-seite.css";
 
 /** Before the tutor sent a board: an empty plane, nothing is saved yet. */
@@ -114,17 +114,8 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
         if (gesuchteId) {
           const gefunden = liste.find((w) => w.id === gesuchteId);
           if (gefunden) {
-            void oeffneGespeichertesBrett(gefunden).then(() => {
-              // Do not gate on `aktiv`: oeffneGespeichertesBrett sets tutorBrett synchronously, which triggers effect cleanup.
-              if (tutorBrett.zustand()?.brett !== gefunden.id) return;
-              if (!gemerkt?.lektion || gemerkt.lektion.id !== gefunden.id) return;
-              const { modus, schritt } = gemerkt.lektion;
-              if (modus === "uebung" && typeof schritt === "number") {
-                strukturBus.setzeAufgabe(schritt);
-              } else if (modus === "lektion" && typeof schritt === "number") {
-                strukturBus.setzeKapitel(schritt);
-              }
-            });
+            // The step he was at stands in the board's log.
+            void oeffneGespeichertesBrett(gefunden);
             return;
           }
           arbeitsort.verwerfeWhiteboard();
@@ -175,64 +166,15 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
     if (!laeuft && vs?.stand.id === "" && vorher.current === (brett?.brett ?? null)) vorschau.setze(null);
   }, [laeuft, vs, brett]);
   const pdf = useSyncExternalStore(pdfLeiste.abonniere, pdfLeiste.zustand);
-  const struktur = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
   // A lesson or exercise has its overview at the very top; free mode has its dots in the tutor window (0.7, A5).
   const plan = usePlanStand(brett?.brett ?? null);
-  const istStrukturPlan = Boolean(brett && plan && (plan.ablauf === "lektion" || plan.ablauf === "uebung"));
-  useLayoutEffect(() => {
-    if (!brett) return;
-    if (plan && (plan.ablauf === "lektion" || plan.ablauf === "uebung")) {
-      if (struktur.modus === null || struktur.brettId !== brett.brett) {
-        oeffneStrukturFuerPlan(brett.brett, brett.titel, plan, cortex, tutorBrett.meta());
-      }
-    } else if (plan?.ablauf === "frei" && struktur.modus !== null && struktur.brettId === brett.brett) {
-      strukturBus.schliesse();
-    }
-  }, [brett?.brett, brett?.titel, plan, cortex, struktur.modus, struktur.brettId]);
-  // Switching from a structured board to a free whiteboard opened without explicit meta exits StrukturArbeitsflaeche.
-  useEffect(() => {
-    if (!brett || struktur.modus === null || !struktur.brettId || struktur.brettId === brett.brett || plan || tutorBrett.meta()) return;
-    let aktiv = true;
-    lektionApi
-      .stand(brett.brett)
-      .then((p) => {
-        if (!aktiv || tutorBrett.zustand()?.brett !== brett.brett) return;
-        if (!p || p.ablauf === "frei") strukturBus.schliesse();
-      })
-      .catch(() => {
-        if (aktiv && tutorBrett.zustand()?.brett === brett.brett) strukturBus.schliesse();
-      });
-    return () => {
-      aktiv = false;
-    };
-  }, [brett?.brett, struktur.modus, struktur.brettId, plan]);
-
-  // Entering a lesson or switching its columns must not inherit or keep an open PDF overlay (LV2023, #2202).
-  useEffect(() => {
-    if (struktur.modus === "lektion" && pdfLeiste.zustand().offen) {
-      pdfLeiste.schliesse();
-    }
-  }, [struktur.modus, struktur.brettId, struktur.kapitelIdx]);
-
   const uebersicht = plan && plan.ablauf !== "frei" ? plan : null;
-  // Until the layout effect has opened it via oeffneStrukturFuerPlan, a structured plan renders an empty frame, never BrettFenster.
-  if (struktur.modus !== null || istStrukturPlan) {
-    return (
-      <section className={`tutor-whiteboard pdf-${pdf.rand}${pdf.offen ? " pdf-offen" : ""}`} aria-label={t("Strukturierter Tutor", "Structured tutor")}>
-        {struktur.modus !== null && (
-          <StrukturArbeitsflaeche
-            stand={struktur}
-            ausblendStufe={
-              struktur.modus === "uebung" && plan?.ablauf === "uebung" && (!brett || brett.brett === struktur.brettId)
-                ? plan.ausblend_stufe
-                : undefined
-            }
-          />
-        )}
-        <PdfLeiste brett={brett?.brett ?? struktur.brettId ?? null} />
-      </section>
-    );
-  }
+  // Entering a lesson or its next step must not keep an open PDF over the board (LV2023, #2202).
+  const ort = useSyncExternalStore(planOrt.abonniere, planOrt.stand, planOrt.stand);
+  const lektionsSchritt = ort?.modus === "lektion" ? `${ort.brettId}:${ort.schritt}` : null;
+  useEffect(() => {
+    if (lektionsSchritt && pdfLeiste.zustand().offen) pdfLeiste.schliesse();
+  }, [lektionsSchritt]);
   const zeigeStartKarte = !neues && !brett && !whiteboardManuellOffen && !pdf.offen;
   return (
     <section className={`tutor-whiteboard pdf-${pdf.rand}${pdf.offen ? " pdf-offen" : ""}${uebersicht ? " mit-plan" : ""}`} aria-label="Whiteboard">
@@ -403,6 +345,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
       <div className="wb-rand" data-testid="wb-rand">
         <Steckplatz platz="rand" brett={brett?.brett ?? null} />
       </div>
+      <KachelPopup />
     </section>
   );
 }

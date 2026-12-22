@@ -6,7 +6,7 @@ import { istBrettGestoppt, lektionFenster, plan } from "../brett/lektion";
 import { tutorBrett } from "../brett/seite";
 import { freiSteuerung } from "./frei/steuerung";
 import { hansKachelBus } from "./frei/hansKachelBus";
-import { strukturBus } from "./strukturBus";
+import { planOrt } from "../brett/planOrt";
 import { oeffneGespeichertesBrett, oeffneLektionEinstieg, oeffneUebungEinstieg } from "./einstieg";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -19,7 +19,6 @@ vi.mock("@tauri-apps/api/core", () => ({
 describe("H5 Einstiegswege & Verlauf-Wechsel (AT1877)", () => {
   beforeEach(() => {
     vi.mocked(invoke).mockReset();
-    strukturBus.schliesse();
     tutorBrett.setze(null);
     plan.leere();
     lektionFenster.leere();
@@ -28,7 +27,6 @@ describe("H5 Einstiegswege & Verlauf-Wechsel (AT1877)", () => {
   });
 
   afterEach(() => {
-    strukturBus.schliesse();
     tutorBrett.setze(null);
     plan.leere();
     lektionFenster.leere();
@@ -75,12 +73,12 @@ describe("H5 Einstiegswege & Verlauf-Wechsel (AT1877)", () => {
     expect(chat.zustand().satz).toBeNull();
     expect(chat.zustand().angehalten).toBe(false);
     expect(hansKachelBus.standFuer("tutor").offen).toBe(false);
-    expect(strukturBus.stand()).toMatchObject({
+    expect(planOrt.stand()).toMatchObject({
       modus: "lektion",
       brettId: "B-ANA",
       titel: "Residuensatz",
       cortex: "Analysis III",
-      kapitelIdx: 1,
+      schritt: 1,
     });
     expect(plan.stand("B-ANA")?.schritte[1].stand).toBe("aktuell");
     frisch.mockRestore();
@@ -109,10 +107,9 @@ describe("H5 Einstiegswege & Verlauf-Wechsel (AT1877)", () => {
     const geheZu = vi.fn();
     await oeffneUebungEinstieg({ titel: "Blatt 3 · 3.1", fachId: "F-T3", cortex: "T3", pruefung: "P-B3", nr: "3.1", geheZu });
     expect(geheZu).toHaveBeenCalledWith("tutor");
-    expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "B-U1" });
+    expect(planOrt.stand()).toMatchObject({ modus: "uebung", brettId: "B-U1" });
 
     // Without an existing board, opens the real Übung starten preparation dialog (never old inline sheet).
-    strukturBus.schliesse();
     tutorBrett.setze(null);
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "whiteboards_liste") return [];
@@ -609,10 +606,9 @@ describe("H5 Einstiegswege & Verlauf-Wechsel (AT1877)", () => {
       });
       await oeffneUebungEinstieg({ titel: "Blatt 5 · 5.1", fachId: "F-T3", cortex: "T3", datei: "D-T3-B5", geheZu });
       expect(geheZu).toHaveBeenCalledWith("tutor");
-      expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "B-DATEI" });
+      expect(planOrt.stand()).toMatchObject({ modus: "uebung", brettId: "B-DATEI" });
 
       // Older board without wb_plan.pruefung is also found after resolving datei from pruefung.
-      strukturBus.schliesse();
       tutorBrett.setze(null);
       geheZu.mockClear();
       vi.mocked(invoke).mockImplementation(async (cmd: string) => {
@@ -638,7 +634,7 @@ describe("H5 Einstiegswege & Verlauf-Wechsel (AT1877)", () => {
       });
       await oeffneUebungEinstieg({ titel: "Blatt 5 · 5.1", fachId: "F-T3", cortex: "T3", pruefung: "P-B5", nr: "5.1", geheZu });
       expect(geheZu).toHaveBeenCalledWith("tutor");
-      expect(strukturBus.stand()).toMatchObject({ modus: "uebung", brettId: "B-ALT" });
+      expect(planOrt.stand()).toMatchObject({ modus: "uebung", brettId: "B-ALT" });
     } finally {
       frisch.mockRestore();
     }

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { tauriBrettApi, useVerlauf } from "./api";
-import { chat } from "./chat";
 import { leereBrett } from "./leeren";
 import { OrtMarke, useOrtDa } from "./loesungsort";
 import { plan } from "./lektion";
@@ -14,7 +13,6 @@ import { useKette } from "./uebung-kette";
 import { fuelle, Steckplatz, type Plaetze } from "../design/steckplatz";
 import { fokussiereTutorFeld } from "../tutor/anfrage";
 import { freiSteuerung } from "../tutor/frei/steuerung";
-import { strukturBus } from "../tutor/strukturBus";
 import { uebungAufgabeAusPlan, uebungLiveBlick } from "../liveblick/uebungBruecke";
 import "./uebung.css";
 
@@ -313,8 +311,6 @@ export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
   const still = useStillerModus();
   const verlauf = useVerlauf(brett);
   const s = useSyncExternalStore(plan.abonniere, () => plan.stand(brett));
-  const struktur = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
-  const weiter = useSyncExternalStore(chat.abonniere, () => chat.zustand().weiter, () => chat.zustand().weiter);
   const frei = useSyncExternalStore(freiSteuerung.abonniere, freiSteuerung.zustand, freiSteuerung.zustand);
   const aufgabe = s && brett ? `${brett}:${s.plan}:${aufgabeAb(verlauf, s.plan)}` : null;
   const chatRunden = (frei.stand?.verlauf ?? []).filter((e) => chatFrage(e.frage) !== null).length;
@@ -323,10 +319,7 @@ export function UebungLesen({ ansicht }: Plaetze["knoepfe"]) {
   const seitAufgabe = aufgabe ? chatBeiAufgabe.get(aufgabe) : undefined;
   const hatChatRunden =
     (frei.frage !== null && chatFrage(frei.frage) !== null) || (seitAufgabe !== undefined && chatRunden > seitAufgabe);
-  const inStrukturVerboten =
-    struktur.modus !== null &&
-    (struktur.modus !== "uebung" || struktur.aufgabeIdx === 0 || !weiter || Boolean(struktur.alleAufgedeckt));
-  if (!brett || !s || !a?.lesen || erklaeren || still || hatChatRunden || inStrukturVerboten || lesenHinweisWeg(verlauf, s.plan)) return null;
+  if (!brett || !s || !a?.lesen || erklaeren || still || hatChatRunden || lesenHinweisWeg(verlauf, s.plan)) return null;
   return (
     <span className="uebung-lesen" data-testid="uebung-lesen">
       Lies die Aufgabe durch, dann <kbd>Weiter</kbd>.

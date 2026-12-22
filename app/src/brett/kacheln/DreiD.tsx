@@ -357,6 +357,24 @@ export function DreidKachel({ el, style }: { el: Dreid; style: CSSProperties }) 
     <div className="brett-el brett-dreid" data-id={el.id} style={style}>
       <div className="brett-dreid-titel">
         <Text text={el.titel ?? "3D"} />
+        <button
+          type="button"
+          className="brett-dreid-zurueck"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            setWerte(initWerte(el.regler));
+            const gl = glRef.current;
+            if (gl) {
+              const b = el.bereich && Number.isFinite(el.bereich) && el.bereich > 0 ? el.bereich : 5;
+              gl.camera.position.set(b * 2.1, b * 1.9, b * 1.6);
+              gl.controls.target.set(0, 0, 0);
+              gl.controls.update();
+              gl.renderNow();
+            }
+          }}
+        >
+          Zurück auf Anfang
+        </button>
       </div>
       <div className="brett-dreid-szene" ref={szeneHost} onPointerDown={(e) => e.stopPropagation()} />
       {(szene.fehler || glFehler) && (

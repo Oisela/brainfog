@@ -19,4 +19,4 @@ transition_all=0
 # 15–18: Werkstatt-Vollbild-Overlays & Modal-Backdrop (gehirn/werkstatt/cortex-werkstatt.css: .cw-wb-vollbild, .cw-c3d-fs-portal, .cw-c3d-modal-backdrop, .cw-hflow-fs-portal, CW-4)
 # 19–22: DEV-only DevPfade-Highlight & Antwort-Dialog (dev/dev-pfade.css, nur im Entwicklermodus, nicht im Release)
 # 23: Portaliertes Sync-Status-Popover (sync/sync.css .sync-popover, Y3) folgt dem Kopfzeilen-Knopf in Fensterkoordinaten
-position_fixed=23
+position_fixed=22

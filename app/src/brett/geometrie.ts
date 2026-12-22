@@ -322,7 +322,7 @@ export function beschriftung(p: [number, number], q: [number, number], [b, h]: [
 /** Least room between two tiles (BL1): arrows and their labels need it. */
 export const ABSTAND_MIN = 32;
 
-export const KACHEL = new Set(["text", "formel", "zeile", "rechnung", "graph", "tabelle", "dreid", "ausschnitt", "frage", "lektion", "tafel", "applet", "bild", "pdf", "loesungsblatt"]);
+export const KACHEL = new Set(["text", "formel", "zeile", "rechnung", "graph", "tabelle", "dreid", "ausschnitt", "frage", "lektion", "tafel", "applet", "bild", "pdf", "loesungsblatt", "abfrage", "anwendung", "kopie"]);
 
 /** How far the frame of a sketch reaches past what it holds, its title in the top (world pixels; the core keeps `platz.rs::KOPF`, `RAND` free). */
 export const SKIZZE_RAND = { links: 14, oben: 30, rechts: 14, unten: 12 };

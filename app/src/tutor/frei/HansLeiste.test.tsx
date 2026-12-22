@@ -24,10 +24,10 @@ import { hansKachelBus } from "./hansKachelBus";
 import { tafelReiter } from "../../buehne/tafelReiter";
 import { meldeOffeneDatei } from "./api";
 import { freiSteuerung, type FreiZustand } from "./steuerung";
-import { strukturBus, strukturKontextText } from "../strukturBus";
-import { WEITER_BLOCK } from "../../brett/stand";
+import { planKontextText, planOrt } from "../../brett/planOrt";
 import { plan } from "../../brett/lektion";
 import { tutorBrett } from "../../brett/seite";
+import { WEITER_BLOCK } from "../../brett/stand";
 import { uebungApi } from "../../brett/uebung";
 import { leiste } from "../../sprache/LeisteKnoepfe";
 import { tauriAufnahmeApi } from "../../sprache/api";
@@ -1356,21 +1356,39 @@ describe("Hans' bar", () => {
     }
   });
 
-  it("sends strukturKontextText in FreiKontext when structured Tutor mode is active (CW-L1)", async () => {
+  it("sends planKontextText in FreiKontext when a lesson/exercise is active (CW-L1)", async () => {
     const frage = vi.spyOn(freiSteuerung, "frage").mockResolvedValue(true);
-    strukturBus.schliesse();
+    const alt = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "tutor_lektion_stand") {
+        return {
+          plan: "P-CW1",
+          ablauf: "lektion",
+          fertig: false,
+          schritte: [
+            { titel: "S1", stand: "besucht", teile: [] },
+            { titel: "S2", stand: "besucht", teile: [] },
+            { titel: "S3", stand: "aktuell", teile: [] },
+          ],
+        };
+      }
+      return alt ? alt(cmd, args as never) : null;
+    });
     try {
-      strukturBus.oeffne("lektion", { kapitelIdx: 2 });
+      await plan.lies("B-CW1");
+      tutorBrett.setze({ art: "brett", brett: "B-CW1", titel: "Gauß" }, { ablauf: "lektion" });
       await zeige(null, "tutor");
       await tippe("Erklär mir diesen Schritt");
       await sende();
       expect(frage).toHaveBeenCalledTimes(1);
       expect(frage.mock.calls[0][1]).toMatchObject({
         ansicht: "tutor",
-        struktur: strukturKontextText(strukturBus.stand()),
+        struktur: planKontextText(planOrt.stand()),
       });
     } finally {
-      strukturBus.schliesse();
+      if (alt) vi.mocked(invoke).mockImplementation(alt);
+      plan.leere();
+      tutorBrett.setze(null);
       frage.mockRestore();
     }
   });
@@ -1991,35 +2009,30 @@ describe("Hans' bar", () => {
     expect(denktFeld).not.toContain("border-width:");
   });
 
-  it("places Tutor at the bottom for Lektion + Vorlesen AN without docking on Tafel open, and keeps side column for Vorlesen AUS and Übung (#2026)", async () => {
+  it("places Tutor at the bottom for Lektion + Vorlesen AN and keeps side column for Vorlesen AUS and Übung (#2026)", async () => {
     hansKachelBus.zuruecksetzen();
-    strukturBus.schliesse();
     localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
     localStorage.removeItem("lern.tutorSeite.tutor");
     const warVorlesen = leiste.zustand().vorlesen;
+    const alt = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === "tutor_lektion_stand") {
+        const b = (args as { brett?: string } | undefined)?.brett;
+        if (b === "B-2026-L") return { plan: "P-L", ablauf: "lektion", fertig: false, schritte: [{ titel: "S1", stand: "aktuell", teile: [] }] };
+        if (b === "B-2026-U") return { plan: "P-U", ablauf: "uebung", fertig: false, schritte: [{ titel: "A1", stand: "aktuell", teile: [] }] };
+      }
+      return alt ? alt(cmd, args as never) : null;
+    });
 
     try {
-      // 1) Lektion + Vorlesen AN -> compact bottom bar (no .hans-seite), full width for lesson
       if (!leiste.zustand().vorlesen) leiste.schalteVorlesen();
-      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+      await plan.lies("B-2026-L");
+      await plan.lies("B-2026-U");
+      tutorBrett.setze({ art: "brett", brett: "B-2026-L", titel: "L" }, { ablauf: "lektion" });
       await zeige(null, "tutor");
 
       const unten = box.querySelector<HTMLElement>(".hans-unten")!;
       expect(unten.classList.contains("hans-seite")).toBe(false);
-
-      // Opening Tafel in Lektion + Vorlesen AN keeps Tutor at bottom (Tafel renders inline in StrukturArbeitsflaeche)
-      await act(async () => {
-        hansKachelBus.oeffne(0, { kontext: "tutor" });
-      });
-      expect(unten.classList.contains("hans-seite")).toBe(false);
-      expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).toBeNull();
-
-      // Tafel button in bottom bar toggles hansKachelBus
-      const tafelBtn = box.querySelector<HTMLButtonElement>(".hans-kachel-knopf")!;
-      expect(tafelBtn).not.toBeNull();
-      expect(tafelBtn.getAttribute("aria-pressed")).toBe("true");
-      await act(async () => tafelBtn.click());
-      expect(hansKachelBus.standFuer("tutor").offen).toBe(false);
 
       // 2) Lektion + Vorlesen AUS -> right chat column open, Tafel renders in side column
       await act(async () => {
@@ -2035,15 +2048,17 @@ describe("Hans' bar", () => {
       // 3) Übung + Vorlesen AN -> right side column stays open with Tafel top-right
       await act(async () => {
         leiste.schalteVorlesen();
-        strukturBus.oeffne("uebung", { aufgabeIdx: 1 });
+        tutorBrett.setze({ art: "brett", brett: "B-2026-U", titel: "U" }, { ablauf: "uebung" });
       });
       expect(leiste.zustand().vorlesen).toBe(true);
       expect(unten.classList.contains("hans-seite")).toBe(true);
       expect(box.querySelector('[data-testid="hans-kachel-buehne"]')).not.toBeNull();
     } finally {
+      if (alt) vi.mocked(invoke).mockImplementation(alt);
       if (leiste.zustand().vorlesen !== warVorlesen) leiste.schalteVorlesen();
       hansKachelBus.zuruecksetzen();
-      strukturBus.schliesse();
+      plan.leere();
+      tutorBrett.setze(null);
       localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
     }
   });
@@ -2106,13 +2121,17 @@ describe("Hans' bar", () => {
           daten: null,
         });
       }
+      if (cmd === "tutor_lektion_stand") {
+        return Promise.resolve({ plan: "P-2205", ablauf: "lektion", fertig: false, schritte: [{ titel: "S1", stand: "aktuell", teile: [] }] });
+      }
       return Promise.resolve(null);
     });
 
     try {
       // 1) Lektion + Vorlesen AN: zeige_tafel arrives and Vorlesen toggles while tafel_quelle is in flight
       if (!leiste.zustand().vorlesen) leiste.schalteVorlesen();
-      strukturBus.oeffne("lektion", { kapitelIdx: 0 });
+      await plan.lies("B-2205");
+      tutorBrett.setze({ art: "brett", brett: "B-2205", titel: "L" }, { ablauf: "lektion" });
       zustand = { ...LEER, stand: { ...STAND, verlauf: [] } };
       await zeige(null, "tutor");
 
@@ -2159,7 +2178,8 @@ describe("Hans' bar", () => {
       if (leiste.zustand().vorlesen !== warVorlesen) leiste.schalteVorlesen();
       hansKachelBus.zuruecksetzen();
       tafelReiter.leere();
-      strukturBus.schliesse();
+      plan.leere();
+      tutorBrett.setze(null);
       localStorage.removeItem("lern.tutorSeite.lektionVorlesen");
       localStorage.removeItem("lern.tutorSeite.tutor");
       localStorage.removeItem("lern.dateienTutorZu.tutor");

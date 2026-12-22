@@ -20,7 +20,7 @@ import { PunkteFrei, PunkteUebersicht } from "./PunkteLeiste";
 import { KACHEL_ZEIGEN } from "./geometrie";
 import type { LektionWunsch } from "../../../typen/LektionWunsch";
 import { tutorBrett } from "./seite";
-import { strukturBus } from "../tutor/strukturBus";
+import { planOrt } from "./planOrt";
 import { umrahme } from "../ansichten/PdfFenster";
 import { freiSteuerung } from "../tutor/frei/steuerung";
 import { TutorSeite } from "../tutor/TutorSeite";
@@ -106,7 +106,6 @@ beforeEach(() => {
   });
   plan.leere();
   abspiel.leere();
-  strukturBus.schliesse();
   tutorBrett.setze(null);
   lektionFenster.schliesse();
 });
@@ -408,13 +407,8 @@ describe("das Fenster „Lektion erstellen“ (0.7, A5)", () => {
       brett: "NEU",
       titel: "Gaußsches Gesetz",
     });
-    expect(strukturBus.stand()).toMatchObject({
-      modus: "lektion",
-      brettId: "NEU",
-      titel: "Gaußsches Gesetz",
-      cortex: "T3",
-      kapitelIdx: 0,
-    });
+    expect(tutorBrett.meta()).toMatchObject({ ablauf: "lektion", cortex: "T3" });
+    expect(planOrt.stand()).toMatchObject({ modus: "lektion", brettId: "NEU", titel: "Gaußsches Gesetz", cortex: "T3" });
     expect(aufrufe("tutor_lektion_weiter")[0]).toMatchObject({
       brett: "NEU",
       nochmal: false,
@@ -1675,7 +1669,7 @@ describe("auf der Seite Tutor (0.7, A5)", () => {
     expect(ziel.querySelector('[data-testid="chat-frage"]')).toBeNull();
   });
 
-  it("a lesson opens in StrukturArbeitsflaeche with its column bar at the top, free mode stays on BrettFenster", async () => {
+  it("a lesson opens on the unified whiteboard with plan overview, free mode drops it", async () => {
     tutorBrett.setze({ art: "brett", brett: "B1", titel: "Gauß" });
     befehle.tutor_lektion_stand = () => planStand();
     befehle.wb_verlauf = () => [];
@@ -1690,15 +1684,10 @@ describe("auf der Seite Tutor (0.7, A5)", () => {
       gemeldet: [],
     });
     await act(async () => root.render(<TutorSeite />));
-    expect(
-      ziel.querySelector('[data-testid="struktur-flaeche"][data-modus="lektion"]'),
-    ).not.toBeNull();
-    expect(
-      ziel.querySelector('[aria-label="Lektions-Spalten"]'),
-    ).not.toBeNull();
+    expect(ziel.querySelector(".tutor-whiteboard.mit-plan")).not.toBeNull();
+    expect(ziel.querySelector(".brett-raum")).not.toBeNull();
     befehle.tutor_lektion_stand = () => planStand("frei");
     await act(async () => plan.lies("B1"));
-    expect(ziel.querySelector('[data-testid="struktur-flaeche"]')).toBeNull();
     expect(ziel.querySelector(".plan-uebersicht")).toBeNull();
     expect(
       ziel.querySelector(".tutor-whiteboard")!.classList.contains("mit-plan"),

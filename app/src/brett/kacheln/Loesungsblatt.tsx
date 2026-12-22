@@ -4,10 +4,10 @@ import { PdfFenster } from "../../ansichten/PdfFenster";
 import { Dialog } from "../../design/Dialog";
 import { usePdfAusschnitt } from "../AusschnittKarte";
 import { loesungsblattAufdecken, loesungsblattLesen, loesungsblattNaechsteStufe, loesungsblattNotiz, loesungsblattNotizAendern, tauriBrettApi, uebungSkriptumSpalte } from "../api";
-import { strukturBus } from "../../tutor/strukturBus";
 import { gesetzt, innen } from "../formel/umformung";
 import { BLATT_ZEIGEN, EINHEIT } from "../geometrie";
 import { aktuelleAufgabeNr, plan } from "../lektion";
+import { uebungFrage, uebungLaeuft } from "../uebung";
 import { OrtMarke } from "../loesungsort";
 import { BrettKontext, Text } from "../karten";
 import { KamSkalaKontext } from "../stand";
@@ -256,7 +256,7 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
   useEffect(() => {
     if (!schreibBlattId || schreibAutoGeprueft.current === schreibBlattId) return;
     schreibAutoGeprueft.current = schreibBlattId;
-    setSchreibOffen(hatSchreibblattInhalt(ladeSchreibblatt(schreibBlattId)));
+    setSchreibOffen(hatSchreibblattInhalt(ladeSchreibblatt(schreibBlattId)) || lies("uebung.schreibort") === "app");
   }, [schreibBlattId]);
   useEffect(() => {
     if (!schreibOffen) return;
@@ -408,9 +408,8 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
     setPdfFehler(null);
     try {
       const datei = await invoke<string>("brett_ausschnitt_pdf", { quelle: skript.quelle });
-      // NO9c: open the script PDF as its own column on the whiteboard instead of in the right sidebar,
-      // unless Struktur-Modus is active (where the whiteboard is hidden).
-      if (brett && strukturBus.stand().modus === null && (await uebungSkriptumSpalte(brett, datei, skript.seite).catch(() => false))) return;
+      // NO9c: open the script PDF as its own column on the whiteboard instead of in the right sidebar.
+      if (brett && (await uebungSkriptumSpalte(brett, datei, skript.seite).catch(() => false))) return;
       if (pdfLeiste.da()) pdfLeiste.zeige(datei, skript.seite, "ich");
       else setPdf({ datei, seite: skript.seite });
     } catch (e) {
@@ -564,6 +563,18 @@ export function LoesungsblattKachel({ el, style }: { el: LoesungsblattEl; style:
       <div className="lb-uebung" onPointerDown={(e) => e.stopPropagation()}>
         {istAktuell && <OrtMarke art="fuss" brett={brett} />}
         {istAktuell && <Steckplatz platz="loesung" brett={brett} verdeckt={false} />}
+        {istAktuell && schreibOffen && brett && uebungLaeuft(brett) && (
+          <button
+            type="button"
+            className="lb-korrigieren"
+            data-testid="lb-korrigieren"
+            title="Schreibblatt-Ansatz direkt auf dem Blatt prüfen lassen"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => void uebungFrage(brett, "hilfe", "Korrigiere bitte meinen Ansatz direkt auf dem Blatt.")}
+          >
+            Korrigieren
+          </button>
+        )}
         {naechste && (
           // LZ1/NO9c: one uncover button per task sheet tile, right below its own lines.
           <button

@@ -10,7 +10,6 @@ import { explorerApi } from "../explorer/api";
 import type { AnsichtId } from "../layout/ansichten";
 import { hansKachelBus } from "./frei/hansKachelBus";
 import { freiSteuerung } from "./frei/steuerung";
-import { oeffneStrukturFuerPlan, strukturBus } from "./strukturBus";
 
 /**
  * Opens a saved whiteboard from VERLAUF, Tutor start card, or Home/Cortex:
@@ -24,10 +23,6 @@ export async function oeffneGespeichertesBrett(
 ): Promise<void> {
   const vorher = tutorBrett.zustand()?.brett;
   if (vorher && vorher !== brett.id) halteBrett(vorher);
-  // #1927: switching to a different lesson/exercise via VERLAUF resets any stale ↩ Zurück anchor.
-  if (strukturBus.stand().pausiert && strukturBus.stand().pausiert?.brettId !== brett.id) {
-    strukturBus.loescheRuecksprung();
-  }
   starteBrett(brett.id);
   freiSteuerung.gestoppt = null;
   chat.setze({ angehalten: false, halt: false, satz: null, frage: null });
@@ -50,7 +45,7 @@ export async function oeffneGespeichertesBrett(
   if (tutorBrett.zustand()?.brett !== brett.id) return;
   const st = plan.stand(brett.id);
   if (st && (st.ablauf === "lektion" || st.ablauf === "uebung")) {
-    oeffneStrukturFuerPlan(brett.id, titel, st, brett.cortex ?? null);
+    tutorBrett.setze({ art: "brett", brett: brett.id, titel }, { ablauf: st.ablauf, cortex: brett.cortex ?? stand?.cortex ?? null });
     if (st.abschnitte) {
       await ladeAbspiel(brett.id, st.abschnitte, st.schritte.length, st.abspiel_bis).catch(() => false);
       if (tutorBrett.zustand()?.brett !== brett.id) return;
@@ -59,8 +54,6 @@ export async function oeffneGespeichertesBrett(
     if (st.ablauf === "lektion" && !st.fertig && !st.schritte.some((s) => s.stand === "aktuell")) {
       void planWeiter(brett.id).catch(() => {});
     }
-  } else {
-    strukturBus.schliesse();
   }
 }
 
@@ -283,7 +276,7 @@ function findeDateiNachPlan(
 
 /**
  * H5 entry point for exercises (from Home `Zur Aufgabe →` or Cortex `Themen > ...`):
- * opens an existing Vault exercise board in StrukturArbeitsflaeche, otherwise opens the
+ * opens an existing Vault exercise board on its whiteboard, otherwise opens the
  * real `Übung starten` preparation dialog (never the legacy inline sheet).
  */
 export async function oeffneUebungEinstieg(opts: {
@@ -406,7 +399,7 @@ function normalisiereTitel(t: string): string {
 
 /**
  * H5 entry point for lessons/topics (from Home `Zur Aufgabe →`/`Weiter` or Cortex `Themen > ...`):
- * opens an existing Vault lesson board in StrukturArbeitsflaeche, otherwise opens the
+ * opens an existing Vault lesson board on its whiteboard, otherwise opens the
  * real `Lektion erstellen` preparation dialog (never the legacy static Lernen player).
  */
 export async function oeffneLektionEinstieg(opts: {

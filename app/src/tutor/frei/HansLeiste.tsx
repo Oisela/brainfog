@@ -59,7 +59,7 @@ import { Angebote } from "./FreiPanel";
 import { HansKachelBuehne } from "./HansKachelBuehne";
 import { hansKachelBus } from "./hansKachelBus";
 import { RedemengeSchalter } from "../RedemengeEinstellung";
-import { strukturBus, strukturKontextText } from "../strukturBus";
+import { planKontextText, planOrt } from "../../brett/planOrt";
 import { Startkarte } from "./Startkarte";
 import { KameraAnschluss } from "../../kamera/KameraAnschluss";
 import { KAMERA_KANAL_NAME, type KameraBildNachricht } from "../../kamera/einstellungen";
@@ -292,8 +292,8 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   useEffect(() => {
     hansKachelBus.setzeAktivenKontext(ansicht);
   }, [ansicht]);
-  const strukturStand = useSyncExternalStore(strukturBus.abonniere, strukturBus.stand, strukturBus.stand);
-  const strukturKontext = ansicht === "tutor" ? strukturKontextText(strukturStand) : null;
+  const unterwegs = useSyncExternalStore(planOrt.abonniere, planOrt.stand, planOrt.stand);
+  const strukturKontext = ansicht === "tutor" ? planKontextText(unterwegs) : null;
   // KW4, point 6: a check question that lies as a card on the board is answered there.
   const kartenPlatz = useKartenPlatz(c.frage?.frage);
   const pausiert = () => leiste.zustand().pausiert;
@@ -375,7 +375,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
     () => liveModus.zustand().an,
   );
   const vorlesenAn = vorlesenAktiv || liveAktiv;
-  const lektionVorlesen = ansicht === "tutor" && strukturStand.modus === "lektion" && vorlesenAn;
+  const lektionVorlesen = ansicht === "tutor" && unterwegs?.modus === "lektion" && vorlesenAn;
   const [, neuLesen] = useState(0);
   useEffect(() => {
     const syncEvent = () => neuLesen((n) => n + 1);
@@ -405,13 +405,14 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   // As a column he drags its inner edge: screens differ.
   const spalte = seite && !dateienSpalteZu;
   useEffect(() => {
-    if (!kachelStand.offen || (lektionVorlesen && !amRand)) return;
+    if (!kachelStand.offen) return;
     let geaendert = false;
     if (spalteZu) {
       schreib(zuKey, "0");
       geaendert = true;
     }
-    if (lies(platzKey) === "unten") {
+    // The Tafel has its place only in the side column.
+    if (!amRand) {
       schreib(platzKey, "seite");
       geaendert = true;
     }
@@ -419,7 +420,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       zuNeu((n) => n + 1);
       neuLesen((n) => n + 1);
     }
-  }, [kachelStand.offen, lektionVorlesen, amRand, platzKey, zuKey, spalteZu]);
+  }, [kachelStand.offen, amRand, platzKey, zuKey, spalteZu]);
   const schmal = window.innerWidth <= 1000;
   const { breite: spaltenBreite, griff: spaltenGriff } = useZiehBreite({
     key: breiteSync ? "lern.hansSpalteBreite" : `lern.hansSpalteBreite.${ort}`,
@@ -455,7 +456,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const listeId = useId();
   // Read when sent: the step on the board moves without this bar rendering.
   const kontext = (stift: StiftBild | null) => {
-    const struktur = ansicht === "tutor" ? strukturKontextText(strukturBus.stand()) : null;
+    const struktur = ansicht === "tutor" ? planKontextText(planOrt.stand()) : null;
     return {
       ansicht,
       fach,
@@ -488,7 +489,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
   const letzte = verlauf.at(-1) ?? null;
   // Auto-open/close the temporary Tafel when the tutor refers to it or signals closing it (KT1830).
   const letzteTafelAntwort = useRef<string | null>(null);
-  const erlaubtTafel = (ansicht === "tutor" && strukturStand.modus !== null) || ansicht === "dateien";
+  const erlaubtTafel = (ansicht === "tutor" && unterwegs !== null) || ansicht === "dateien";
   useEffect(() => {
     if (laeuft || !letzte) return;
     const key = `${verlauf.length}:${letzte.antwort}`;
@@ -501,7 +502,7 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
       hansKachelBus.schliesse(ansicht);
     }
   }, [laeuft, verlauf.length, letzte, spalte, lektionVorlesen, erlaubtTafel, ansicht]);
-  // Auto-open the temporary Tafel when the tutor sends a live tafel via `zeige_tafel` (`tafelReiter`) while StrukturArbeitsflaeche or Dateien is active.
+  // Auto-open the temporary Tafel when the tutor sends a live tafel via `zeige_tafel` (`tafelReiter`) beside a lesson, an exercise or a file.
   const letzteReiterTafel = useRef(tafelReiter.stand().tafeln.at(-1) ?? null);
   useEffect(() => {
     if (!erlaubtTafel) return;
@@ -1202,22 +1203,12 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
           <SymbolBild name={spalteZu ? "ausklappen" : "einklappen"} />
         </button>
       )}
-      {/* Live context anchor so the Tutor always knows which Lektion/Übung is active and lets you jump back to a paused one. */}
+      {/* Live context anchor so the Tutor always knows which Lektion/Übung is active. */}
       {spalte && strukturKontext && (
         <div className="hans-kontext-leiste" data-testid="hans-kontext-leiste">
           <span className="hans-kontext-ort">
             <strong>{t("Kontext:", "Context:")}</strong> {strukturKontext}
           </span>
-          {strukturStand.pausiert && (
-            <button
-              type="button"
-              className="hans-kontext-zurueck"
-              title={`${strukturStand.pausiert.titel} — ${t("Direkt an die pausierte Stelle zurückspringen", "Jump back to the paused spot")}`}
-              onClick={() => strukturBus.zurueckZumPausierten()}
-            >
-              ↩ {strukturStand.pausiert.titel}
-            </button>
-          )}
         </div>
       )}
       {/* Resizable HTML tile stage in the top half of the real Tutor side column, scoped per view (PDF vs. Lektion). */}
@@ -1333,10 +1324,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                           key={nachrichtId}
                           nachrichtId={nachrichtId}
                           nachrichtText={e.antwort}
-                          phase={strukturStand.modus ?? "chat"}
+                          phase={unterwegs?.modus ?? "chat"}
                           modus="frei"
                           brettId={brettDa}
-                          cortex={strukturStand.cortex ?? null}
+                          cortex={unterwegs?.cortex ?? null}
                         />
                       )}
                     </li>
@@ -1379,10 +1370,10 @@ export function HansLeiste({ ansicht, fach, blatt }: { ansicht: AnsichtId; fach:
                         key={nachrichtId}
                         nachrichtId={nachrichtId}
                         nachrichtText={letzte.antwort}
-                        phase={strukturStand.modus ?? "chat"}
+                        phase={unterwegs?.modus ?? "chat"}
                         modus="frei"
                         brettId={brettDa}
-                        cortex={strukturStand.cortex ?? null}
+                        cortex={unterwegs?.cortex ?? null}
                       />
                     )}
                   </li>

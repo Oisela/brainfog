@@ -18,10 +18,10 @@ import { plan } from "../brett/lektion";
 import { pdfLeiste } from "../brett/pdf-leiste";
 import { tutorBrett } from "../brett/seite";
 import { sitzungswahl } from "../tutor/sitzungswahl";
-import { strukturBus } from "../tutor/strukturBus";
+import { planOrt } from "../brett/planOrt";
 import { useTutorFensterZeigen } from "../tutor/frei/belegt";
 import { verlaufZeilen } from "./verlauf";
-import { beiBuehnePdfSeite, nimmLokal } from "./lokal";
+import { nimmLokal } from "./lokal";
 import { istBeschaeftigt, liestNur, merkeTun, verliertText } from "./vorrang";
 import { appZustand, meldeBuehne, meldeGeteilt, meldeWartet } from "./zustand";
 import "../lernen/lernen.css";
@@ -275,7 +275,7 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
 
   /** True while a structured lesson is active or starting (even before TutorSeite/PdfLeiste mounts, #2204). */
   function istLektionAktiv(): boolean {
-    if (strukturBus.stand().modus === "lektion" || tutorBrett.meta()?.ablauf === "lektion") return true;
+    if (planOrt.stand()?.modus === "lektion" || tutorBrett.meta()?.ablauf === "lektion") return true;
     const brett = tutorBrett.zustand()?.brett ?? null;
     return Boolean(brett && plan.stand(brett)?.ablauf === "lektion");
   }
@@ -336,10 +336,10 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     erzwingen.current = nr.current;
     // On the tab "Tafel" he waits for exactly this: no Vorrang (0.8.11, B3).
     const tafelHier = g.art === "tafel" && ansichtRef.current === "tafel";
-    const strukturAktiv = ansichtRef.current === "tutor" && strukturBus.stand().modus !== null;
+    const strukturAktiv = ansichtRef.current === "tutor" && planOrt.stand() !== null;
     if (g.art === "tafel") {
       tafelReiter.nimm(alsTafel(g));
-      // Active StrukturArbeitsflaeche displays tutor tafeln in the right-top inline Tafel (HansLeiste),
+      // Beside a lesson or exercise a tafel shows in the right-top inline Tafel (HansLeiste),
       // never as a full-screen stage overlay that hides the lesson/exercise or duplicates an open PDF (#1894).
       if (strukturAktiv) {
         setBefehle((n) => n + 1);
@@ -418,32 +418,10 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
   // Entering a structured lesson must close any legacy stage PDF panel so the lesson keeps full width (#2204).
   useEffect(() => {
     const pruefe = () => {
-      if (strukturBus.stand().modus === "lektion") schliesseBuehnePdf(true);
+      if (planOrt.stand()?.modus === "lektion") schliesseBuehnePdf(true);
     };
     pruefe();
-    return strukturBus.abonniere(pruefe);
-  }, []);
-
-  // Chapter switches in StrukturArbeitsflaeche sync the page of an already-open Nebeneinander PDF (#1898).
-  useEffect(() => {
-    return beiBuehnePdfSeite((quelle) => {
-      if (typeof quelle.seite !== "number" || !Number.isInteger(quelle.seite) || quelle.seite <= 0) return;
-      const seite = quelle.seite;
-      const markiere = quelle.abschnitt ? { text: quelle.abschnitt } : undefined;
-      const aktualisiere = (pos: number | undefined): boolean => {
-        if (pos === undefined) return false;
-        const eintrag = verlaufRef.current[pos];
-        if (!eintrag || eintrag.art !== "pdf") return false;
-        if (quelle.pdf && eintrag.datei !== quelle.pdf && !eintrag.datei.endsWith(`/${quelle.pdf}`)) return false;
-        if (eintrag.seite === seite && !markiere) return true;
-        const neu = { ...eintrag, seite, nr: ++nr.current, ...(markiere ? { markiere } : {}) };
-        const v = verlaufRef.current.map((x, i) => (i === pos ? neu : x));
-        verlaufRef.current = v;
-        setVerlauf(v);
-        return true;
-      };
-      if (!aktualisiere(stelleRef.current?.pos)) aktualisiere(linksStelleRef.current?.pos);
-    });
+    return planOrt.abonniere(pruefe);
   }, []);
 
   // A click or a key anywhere in the app: he is at work, the next command waits.
@@ -569,9 +547,9 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
     if (!g) return;
     if (g.art === "brett") {
       // #1894: during an active structured Vault lesson/exercise, a tutor scratch board must never
-      // close StrukturArbeitsflaeche or switch into the old dotted whiteboard. Route any tafel tile to inline Tafel.
-      const aktStruktur = strukturBus.stand();
-      if (aktStruktur.modus !== null && aktStruktur.brettId && g.brett !== aktStruktur.brettId) {
+      // take its place. Route any tafel tile to inline Tafel.
+      const ort = planOrt.stand();
+      if (ort && g.brett !== ort.brettId) {
         void tauriBrettApi
           .lesen(g.brett)
           .then((stand) => {
@@ -604,13 +582,6 @@ export function Buehne({ ansicht, children, api = tauriBuehnenApi }: Props) {
       } else {
         pdfLeiste.merke(g.datei, g.seite, g.markiere);
       }
-      schliesseBuehnePdf(false);
-      if (!geteiltRef.current) setStelle(null);
-      return;
-    }
-    // In StrukturArbeitsflaeche `zeige_pdf` routes into the PdfLeiste sidebar instead of the legacy center stage window (#1953).
-    if (g.art === "pdf" && pdfLeiste.da() && strukturBus.stand().modus !== null) {
-      pdfLeiste.zeige(g.datei, g.seite, "tutor", g.markiere);
       schliesseBuehnePdf(false);
       if (!geteiltRef.current) setStelle(null);
       return;

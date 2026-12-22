@@ -6,6 +6,7 @@ import type { BrettFormelzeile } from "./BrettFormelzeile";
 import type { BrettFunktion } from "./BrettFunktion";
 import type { BrettKoerper } from "./BrettKoerper";
 import type { BrettOption } from "./BrettOption";
+import type { BrettPopup } from "./BrettPopup";
 import type { BrettRechenzeile } from "./BrettRechenzeile";
 import type { BrettRegler } from "./BrettRegler";
 import type { BrettSpalte } from "./BrettSpalte";
@@ -44,7 +45,7 @@ graph?: string, x: number, y: number, b: number, h: number, } | { "art": "dreid"
 /**
  * Half the edge of the cube that is shown, 5 without it.
  */
-bereich?: number, regler?: Array<BrettRegler>, x: number, y: number, b: number, h: number, } | { "art": "strich", punkte: Array<[number, number]>, breite?: number, tonspur_id?: string, audio_ms?: number, } | { "art": "notiz", ziel: string, x: number, y: number, b: number, h: number, } | { "art": "web", url: string, titel?: string, auszug?: string, bild?: string, stelle?: number, von?: string, abgerufen?: string, x: number, y: number, b: number, h: number, }) & { 
+bereich?: number, regler?: Array<BrettRegler>, x: number, y: number, b: number, h: number, } | { "art": "strich", punkte: Array<[number, number]>, breite?: number, tonspur_id?: string, audio_ms?: number, } | { "art": "notiz", ziel: string, x: number, y: number, b: number, h: number, } | { "art": "web", url: string, titel?: string, auszug?: string, bild?: string, stelle?: number, von?: string, abgerufen?: string, x: number, y: number, b: number, h: number, } | { "art": "abfrage", abfrage: string, titel?: string, daten?: Record<string, unknown>, x: number, y: number, b: number, h: number, } | { "art": "anwendung", titel?: string, text: string, x: number, y: number, b: number, h: number, } | { "art": "kopie", popup: BrettPopup, titel?: string, x: number, y: number, b: number, h: number, }) & { 
 /**
  * Which raster on the board the cell belongs to; cells of one raster share it.
  */
