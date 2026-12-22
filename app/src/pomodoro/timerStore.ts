@@ -46,7 +46,8 @@ let stand: TimerStand = {
 
 const hoerer = new Set<() => void>();
 let takt: number | null = null;
-let letzterTick = 0;
+/** Wall-clock start of the running phase, shifted by pauses: its end is `beginn` plus its length. */
+let beginn = 0;
 let geladen = false;
 
 function melde() {
@@ -54,30 +55,37 @@ function melde() {
 }
 
 function setze(neu: TimerStand) {
+  if (neu.status !== stand.status) beginn = Date.now() - neu.vergangenMs;
   stand = neu;
   syncTakt();
   melde();
 }
 
+/** Elapsed ms by the wall clock, so throttled ticks and sleep lose nothing. */
+function vergangen(): number {
+  return Math.max(0, Date.now() - beginn);
+}
+
 function tick() {
-  const jetzt = Date.now();
-  const dt = Math.max(0, Math.min(jetzt - letzterTick, 10_000));
-  letzterTick = jetzt;
   if (stand.status === "laeuft") {
-    const vergangenMs = stand.vergangenMs + dt;
-    if (stand.modus === "pomodoro" && vergangenMs >= stand.arbeitMin * 60_000) {
+    const vergangenMs = vergangen();
+    const zielMs = stand.arbeitMin * 60_000;
+    if (stand.modus === "pomodoro" && vergangenMs >= zielMs) {
       setze({
         ...stand,
         status: "pause",
-        vergangenMs: 0,
-        gearbeitetMs: stand.arbeitMin * 60_000,
+        // The break began when the work ended, not at this late tick, unless a shortened length ended it just now.
+        vergangenMs: Math.max(0, vergangenMs - Math.max(zielMs, stand.vergangenMs)),
+        gearbeitetMs: zielMs,
         pauseZielMs: stand.pauseMin * 60_000,
       });
+      // After a long sleep the break may be over as well.
+      if (stand.vergangenMs >= stand.pauseZielMs) timerStore.beendePause();
       return;
     }
     setze({ ...stand, vergangenMs });
   } else if (stand.status === "pause") {
-    const vergangenMs = stand.vergangenMs + dt;
+    const vergangenMs = vergangen();
     if (vergangenMs >= stand.pauseZielMs) {
       timerStore.beendePause();
       return;
@@ -87,9 +95,8 @@ function tick() {
 }
 
 function syncTakt() {
-  const braucht = stand.status === "laeuft" || stand.status === "pause";
+  const braucht = hoerer.size > 0 && (stand.status === "laeuft" || stand.status === "pause");
   if (braucht && takt === null) {
-    letzterTick = Date.now();
     takt = window.setInterval(tick, 1000);
   } else if (!braucht && takt !== null) {
     window.clearInterval(takt);
@@ -103,6 +110,9 @@ let manuellGesetzt = false;
 export const timerStore = {
   abonniere(f: () => void) {
     hoerer.add(f);
+    // Without listeners the interval stands still: catch up first.
+    tick();
+    syncTakt();
     if (!geladen) {
       geladen = true;
       pomodoroLesen()
@@ -116,6 +126,7 @@ export const timerStore = {
     }
     return () => {
       hoerer.delete(f);
+      syncTakt();
     };
   },
   zustand: () => stand,
@@ -141,6 +152,7 @@ export const timerStore = {
     });
   },
   pausiere() {
+    tick();
     if (stand.status !== "laeuft") return;
     setze({ ...stand, status: "pausiert" });
   },
@@ -148,6 +160,9 @@ export const timerStore = {
     setze({ ...stand, status: "bereit", vergangenMs: 0, gearbeitetMs: 0 });
   },
   startePause() {
+    tick();
+    // A second click, or the phase ended before this click.
+    if (stand.status !== "laeuft" && stand.status !== "pausiert") return;
     const gearbeitetMs = stand.modus === "fokus" ? stand.vergangenMs : stand.vergangenMs || stand.arbeitMin * 60_000;
     const pauseZielMs = stand.modus === "fokus" ? fokusPauseMs(gearbeitetMs) : stand.pauseMin * 60_000;
     setze({
@@ -161,7 +176,7 @@ export const timerStore = {
   },
   beendePause() {
     if (stand.status !== "pause") return;
-    const sekunden = Math.max(1, Math.round(stand.vergangenMs / 1000));
+    const sekunden = Math.max(1, Math.round(Math.min(vergangen(), stand.pauseZielMs) / 1000));
     lernpauseMerken(sekunden).catch(() => {});
     // In Fokus mode, seamlessly start the next focus session; in Pomodoro, stay ready to start.
     const weiter = stand.modus === "fokus";

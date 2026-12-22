@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../design/Dialog";
+import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { lernpauseMerken, pomodoroLesen, type PomodoroLaengen } from "../einstellungen/befehle";
 import { pausenErfolg, type PausenErfolg } from "./erfolg";
 import { lerntGerade, regung } from "./lernt";
@@ -32,6 +33,7 @@ interface Props {
  * the break and not focus mode, Enter does not send an answer.
  */
 export function PausenUhr({ gesperrt }: Props) {
+  const [sprache] = useAppSprache();
   const manu = useSyncExternalStore(timerStore.abonniere, timerStore.zustand);
   const manuAktiv = manu.status === "laeuft" || manu.status === "pause";
   const manuAktivRef = useRef(manuAktiv);
@@ -115,7 +117,21 @@ export function PausenUhr({ gesperrt }: Props) {
     };
   }, [inPause, manuPause, manu.startZeit]);
 
-  if (!inPause) return null;
+  // Lives here and not in the header, which is gone in focus mode.
+  const ansage = (
+    <p className="unsichtbar" aria-live="polite" data-testid="timer-ansage">
+      {inPause
+        ? uebersetze(sprache, "Pause läuft", "Break running")
+        : manu.status === "pausiert"
+          ? uebersetze(sprache, "Timer angehalten", "Timer paused")
+          : manu.status === "bereit"
+            ? uebersetze(sprache, "Timer bereit", "Timer ready")
+            : manu.modus === "fokus"
+              ? uebersetze(sprache, "Fokus läuft", "Focus running")
+              : uebersetze(sprache, "Pomodoro läuft", "Pomodoro running")}
+    </p>
+  );
+  if (!inPause) return <>{ansage}</>;
   const gesamtMs = manuPause ? manu.pauseZielMs : laengen.current?.pauseMs ?? 0;
   const vorbeiMs = manuPause ? manu.vergangenMs : uhr.phase === "pause" ? uhr.vorbeiMs : 0;
   const restMs = Math.max(0, gesamtMs - vorbeiMs);
@@ -127,40 +143,43 @@ export function PausenUhr({ gesperrt }: Props) {
   const fokusMin = manuPause && manu.modus === "fokus" ? Math.round(manu.gearbeitetMs / 60_000) : 0;
   const daten = erfolg === "fehler" ? null : erfolg;
   return (
-    <Dialog
-      ref={flaeche}
-      portal
-      schleier={false}
-      fangTasten
-      className="pause-flaeche"
-      label="Pause"
-      data-testid="pause-flaeche"
-      fokusAuf={flaeche}
-      onClick={beende}
-      onSchliessen={beende}
-    >
-      <PausenBaum fortschritt={fortschritt} />
-      <p className="pause-rest" role="timer" aria-live="off">
-        Pause · noch {restText(restMs)}
-      </p>
-      {fokusMin > 0 && (
-        <p className="pause-fokus-info">
-          {fokusMin} min Fokus → {Math.round(manu.pauseZielMs / 60_000)} min Pause
+    <>
+      {ansage}
+      <Dialog
+        ref={flaeche}
+        portal
+        schleier={false}
+        fangTasten
+        className="pause-flaeche"
+        label="Pause"
+        data-testid="pause-flaeche"
+        fokusAuf={flaeche}
+        onClick={beende}
+        onSchliessen={beende}
+      >
+        <PausenBaum fortschritt={fortschritt} />
+        <p className="pause-rest" role="timer" aria-live="off">
+          Pause · noch {restText(restMs)}
         </p>
-      )}
-      <div role="status" className="pause-erfolg">
-        {daten && (
-          <>
-            <p className="pause-satz">{daten.satz ?? "Zeit zum Durchatmen."}</p>
-            <p className="pause-allein">{daten.allein} allein heute</p>
-          </>
+        {fokusMin > 0 && (
+          <p className="pause-fokus-info">
+            {fokusMin} min Fokus → {Math.round(manu.pauseZielMs / 60_000)} min Pause
+          </p>
         )}
-        {erfolg === "fehler" && <p className="pause-satz">Dein Fortschritt konnte gerade nicht geladen werden.</p>}
-      </div>
-      <button type="button" className="pause-knopf">
-        Pause beenden
-        <kbd>Esc</kbd>
-      </button>
-    </Dialog>
+        <div role="status" className="pause-erfolg">
+          {daten && (
+            <>
+              <p className="pause-satz">{daten.satz ?? "Zeit zum Durchatmen."}</p>
+              <p className="pause-allein">{daten.allein} allein heute</p>
+            </>
+          )}
+          {erfolg === "fehler" && <p className="pause-satz">Dein Fortschritt konnte gerade nicht geladen werden.</p>}
+        </div>
+        <button type="button" className="pause-knopf">
+          Pause beenden
+          <kbd>Esc</kbd>
+        </button>
+      </Dialog>
+    </>
   );
 }

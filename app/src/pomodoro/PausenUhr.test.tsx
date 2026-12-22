@@ -255,6 +255,55 @@ describe("PausenUhr in the shell", () => {
     await act(async () => feld!.querySelector<HTMLButtonElement>('[aria-label="Zurücksetzen"]')!.click());
   });
 
+  it("is usable by keyboard and announces the phases", async () => {
+    await act(async () => root.render(<Shell inhalt={() => <Lernort />} />));
+    const ansage = () => wurzel.querySelector('[aria-live="polite"][data-testid="timer-ansage"]')!.textContent;
+    const knopf = wurzel.querySelector<HTMLButtonElement>(".timer-knopf")!;
+    knopf.focus();
+    await act(async () => knopf.click());
+    const feld = document.body.querySelector<HTMLElement>(".timer-feld")!;
+    const reiter = (name: string) =>
+      [...feld.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === name)!;
+    await act(async () => reiter("Fokus").click());
+    reiter("Fokus").focus();
+    taste("ArrowRight");
+    expect(document.activeElement).toBe(reiter("Pomodoro"));
+    expect(reiter("Fokus").getAttribute("aria-selected")).toBe("true");
+    await act(async () => reiter("Pomodoro").click());
+    expect(reiter("Pomodoro").tabIndex).toBe(0);
+    expect(reiter("Fokus").tabIndex).toBe(-1);
+
+    const druecke = (name: string) =>
+      act(async () => feld.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!.click());
+    await druecke("Starten");
+    expect(ansage()).toBe("Pomodoro läuft");
+    await druecke("Anhalten");
+    expect(ansage()).toBe("Timer angehalten");
+    await druecke("Zurücksetzen");
+    expect(ansage()).toBe("Timer bereit");
+    expect(document.activeElement).toBe(feld.querySelector('[aria-label="Starten"]'));
+
+    await druecke("Starten");
+    await druecke("Stoppen und 5 min Pause starten");
+    expect(ansage()).toBe("Pause läuft");
+    expect(document.activeElement).toBe(flaeche());
+    taste("Escape");
+    expect(ansage()).toBe("Timer bereit");
+    expect(document.activeElement).toBe(knopf);
+
+    await act(async () => knopf.click());
+    taste("Escape");
+    expect(document.body.querySelector(".timer-feld")).toBeNull();
+    expect(document.activeElement).toBe(knopf);
+  });
+
+  it("clears its interval on unmount", async () => {
+    await act(async () => root.render(<PausenUhr gesperrt={false} />));
+    expect(vi.getTimerCount()).toBe(1);
+    await act(async () => root.render(null));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("resets invalid Pomodoro duration inputs (0, -5, empty) back to current store lengths on blur (#1757)", async () => {
     await act(async () => root.render(<Shell inhalt={() => <Lernort />} />));
     await act(async () => wurzel.querySelector<HTMLButtonElement>(".timer-knopf")!.click());
