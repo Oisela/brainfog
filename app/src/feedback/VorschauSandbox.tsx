@@ -80,7 +80,10 @@ export function baueSandboxDokument(
     }
   }
 
-  const sicheresCss = css.replace(/<\/style/gi, "");
+  if (/<\s*\/\s*style/i.test(css)) {
+    return { ok: false, grund: "Vorschau aus Sicherheitsgründen blockiert (style-breakout)." };
+  }
+
   const koerper = [html, svg].filter(Boolean).join("\n");
   const titel = escapeHtml(variante.titel || variante.id);
 
@@ -91,7 +94,7 @@ export function baueSandboxDokument(
     '<meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${VORSCHAU_SANDBOX_CSP}">`,
     `<title>${titel}</title>`,
-    `<style>${basisCss(dunkel)}${sicheresCss ? `\n${sicheresCss}` : ""}</style>`,
+    `<style>${basisCss(dunkel)}${css ? `\n${css}` : ""}</style>`,
     "</head>",
     `<body>${koerper}</body>`,
     "</html>",

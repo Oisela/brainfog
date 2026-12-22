@@ -190,7 +190,6 @@ export function FeedbackThreadAnsicht({ api = standardThreadApi, startThreadId }
 
     try {
       const autoKontext = aktuellerAutoKontext();
-      await apiRef.current.autoKontextBauen(autoKontext).catch(() => null);
       const erg = await apiRef.current.antworten(
         {
           feedback_id: thread.feedback_id,

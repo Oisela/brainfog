@@ -281,7 +281,9 @@ export function FeedbackOverlay({
           if (!aus && s.art === "synchron") {
             void ladeFeedbackAntworten();
             if (istEntwicklerModusAn()) {
-              void feedbackQueueFlushen().then(() => ladeDevBadge());
+              void feedbackQueueFlushen()
+                .catch(() => null)
+                .then(() => ladeDevBadge());
             }
           }
         }),

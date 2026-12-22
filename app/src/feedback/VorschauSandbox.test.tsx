@@ -75,6 +75,21 @@ describe("VorschauSandbox (#2746)", () => {
     expect(fallback?.textContent).toContain(basisVariante.beschreibung!);
   });
 
+  it("blockiert </style>-Breakout inkl. verschachteltem </sty</stylele> fail-closed", () => {
+    const mitBreakout: FeedbackVorschauVariante = {
+      ...basisVariante,
+      id: "B2",
+      css: ".x { color: red; } </sty</stylele><div>injiziert</div>",
+    };
+    expect(baueSandboxDokument(mitBreakout, false).ok).toBe(false);
+
+    act(() => root.render(<VorschauSandbox variante={mitBreakout} />));
+    expect(host.querySelector("iframe")).toBeNull();
+    expect(host.querySelector('[data-testid="vorschau-fallback"]')?.textContent).toContain(
+      "style-breakout",
+    );
+  });
+
   it("zeigt Text-Fallback bei leerem Snippet und Bereinigt-Hinweis bei Sanitization", () => {
     const leer: FeedbackVorschauVariante = {
       ...basisVariante,
