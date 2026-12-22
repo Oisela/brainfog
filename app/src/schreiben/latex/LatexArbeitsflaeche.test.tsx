@@ -476,6 +476,37 @@ describe("LatexArbeitsflaeche", () => {
     expect(badge().textContent).toBe("OK · 0,9 s");
 
     const css = ["./latex.css"].map((p) => readFileSync(new URL(p, import.meta.url), "utf8"))[0];
-    expect(css).toMatch(/:root:has\(\.hans-leiste\)\s*:is\(\.latex-flaeche,\s*\.latex-platz\)\s*\{[^}]*padding-bottom:\s*var\(--leiste-unten,\s*0px\)/s);
+    expect(css).toMatch(/:root:has\(\.hans-leiste\)\s*:is\(\.latex-flaeche,\s*\.latex-platz\)\s*\{[^}]*padding-bottom:\s*var\(--leiste-unten,\s*0rem\)/s);
+  });
+
+  it("keeps dirty indicator when edits happen while a build is running", async () => {
+    let fertig: (e: KompilierErgebnis) => void = () => {};
+    const api = latex({ kompilieren: vi.fn(() => new Promise<KompilierErgebnis>((r) => (fertig = r))) });
+    await zeige(api);
+    await taste("Enter");
+    expect(badge().textContent).toBe("Kompiliert …");
+    act(() => view().dispatch({ changes: { from: 0, insert: "% while building\n" } }));
+    expect(badge().getAttribute("data-dirty")).toBe("true");
+    await act(async () => fertig(ergebnis({})));
+    expect(badge().getAttribute("data-dirty")).toBe("true");
+    expect(badge().textContent).toBe("Änderungen offen");
+    expect(el.querySelector(".latex-dirty-punkt")).not.toBeNull();
+  });
+
+  it("supports startAnsicht and kopfAktionen for board overlays", async () => {
+    await act(async () =>
+      root.render(
+        <LatexArbeitsflaeche
+          pfad="/uni/Labor/Pendel/main.tex"
+          speichern={vi.fn(async () => {})}
+          startAnsicht="editor"
+          kopfAktionen={<button type="button">Aufs Board</button>}
+          latex={latex()}
+        />,
+      ),
+    );
+    await warte(0);
+    expect(el.querySelector(".latex-flaeche-teile")?.getAttribute("data-ansicht")).toBe("editor");
+    expect(knopf("Aufs Board")).toBeDefined();
   });
 });

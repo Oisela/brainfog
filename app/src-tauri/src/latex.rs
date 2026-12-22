@@ -8,14 +8,12 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use lern_core::latex::{
-    self, Abschnitt, CompilerArt, CompilerStatus, KompilierErgebnis, KompilierOptionen,
-    LatexProjekt, PdfExportErgebnis, PdfStelle, QuellStelle, VorlageArt,
+    self, CompilerArt, CompilerStatus, KompilierErgebnis, KompilierOptionen, LatexProjekt,
+    PdfExportErgebnis, PdfStelle, QuellStelle, VorlageArt,
 };
 use lern_core::Vault;
-use serde::Serialize;
 use tauri::State;
 
-use crate::schreiben::{self, Marken, SchreibState};
 use crate::sicherung::daten_ordner;
 use crate::tutor::blockierend;
 use crate::{aktueller_vault, AppState};
@@ -23,15 +21,6 @@ use crate::{aktueller_vault, AppState};
 const STANDARD_TIMEOUT_S: u64 = 20;
 const MIN_TIMEOUT_S: u64 = 5;
 const MAX_TIMEOUT_S: u64 = 300;
-
-/// Metadata of a built-in LaTeX starter template (without full source text).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct VorlageInfo {
-    pub art: VorlageArt,
-    pub name: &'static str,
-    pub beschreibung: &'static str,
-    pub hauptdatei: &'static str,
-}
 
 struct ProjektBuildSchloss {
     sperre: Arc<Mutex<()>>,
@@ -77,25 +66,6 @@ fn kompilier_timeout(timeout_s: Option<u64>) -> Duration {
             .unwrap_or(STANDARD_TIMEOUT_S)
             .clamp(MIN_TIMEOUT_S, MAX_TIMEOUT_S),
     )
-}
-
-fn gliederung_von(quelle: &str) -> Vec<Abschnitt> {
-    latex::gliederung(quelle)
-}
-
-fn vorlagen_liste() -> Vec<VorlageInfo> {
-    latex::alle_vorlagen()
-        .iter()
-        .map(|art| {
-            let v = latex::vorlage_erzeugen(*art, "");
-            VorlageInfo {
-                art: v.art,
-                name: v.name,
-                beschreibung: v.beschreibung,
-                hauptdatei: v.hauptdatei,
-            }
-        })
-        .collect()
 }
 
 fn projekt_anlegen_in(
@@ -190,51 +160,6 @@ pub async fn latex_compiler_status(app: tauri::AppHandle) -> Result<CompilerStat
     blockierend(move || Ok(latex::compiler_status(app_daten.as_deref()))).await
 }
 
-/// Checks installed LaTeX compilers (`latex_compiler_status` alias for WF5 callers).
-#[tauri::command]
-pub async fn latex_compiler_pruefen(app: tauri::AppHandle) -> Result<CompilerStatus, String> {
-    latex_compiler_status(app).await
-}
-
-/// Extracts the heading outline (`\section`, `\subsection`, …) of a LaTeX source string.
-#[tauri::command]
-pub fn latex_gliederung(quelle: String) -> Vec<Abschnitt> {
-    gliederung_von(&quelle)
-}
-
-/// Lists all built-in LaTeX starter templates.
-#[tauri::command]
-pub fn latex_vorlagen() -> Vec<VorlageInfo> {
-    vorlagen_liste()
-}
-
-/// Checks only the prose of a `.tex` source via `latex_bereinigen` and maps marks back to source spans.
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub async fn schreiben_marken_latex(
-    app: tauri::AppHandle,
-    state: State<'_, SchreibState>,
-    app_state: State<'_, AppState>,
-    text: String,
-    cursor: Option<u32>,
-    idle: bool,
-    ss: bool,
-    saetze: bool,
-) -> Result<Marken, String> {
-    schreiben::schreiben_marken(
-        app,
-        state,
-        app_state,
-        text,
-        cursor,
-        idle,
-        ss,
-        saetze,
-        Some(true),
-    )
-    .await
-}
-
 /// Creates a new LaTeX project folder from a built-in starter template inside the vault.
 #[tauri::command]
 pub async fn latex_projekt_anlegen(
@@ -300,17 +225,6 @@ pub async fn latex_pdf_exportieren(
         )
     })
     .await
-}
-
-/// Alias for `latex_pdf_exportieren` used by WF5 callers.
-#[tauri::command]
-pub async fn latex_exportieren(
-    state: State<'_, AppState>,
-    pfad: String,
-    hauptdatei: Option<String>,
-    ziel_pfad: String,
-) -> Result<PdfExportErgebnis, String> {
-    latex_pdf_exportieren(state, pfad, hauptdatei, ziel_pfad).await
 }
 
 /// The bytes of the compiled preview PDF, without a JSON detour (like `dateien_lesen`).
@@ -561,17 +475,5 @@ mod tests {
         assert!(fehl.pdf_veraltet);
         let noch_gruen = pdf_lesen_in(&vault, &p.projekt_ordner, None).unwrap();
         assert_eq!(noch_gruen, gruen);
-    }
-
-    #[test]
-    fn gliederung_and_vorlagen_helpers_return_core_data() {
-        let abschnitte = gliederung_von("\\section{Intro}\nText\n\\subsection{Details}\n");
-        assert_eq!(abschnitte.len(), 2);
-        assert_eq!(abschnitte[0].titel, "Intro");
-        assert_eq!(abschnitte[1].titel, "Details");
-
-        let vorlagen = vorlagen_liste();
-        assert_eq!(vorlagen.len(), 4);
-        assert!(vorlagen.iter().all(|v| v.hauptdatei == "main.tex"));
     }
 }

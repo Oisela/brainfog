@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { EditorView } from "@codemirror/view";
 import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
 import { notizSpeicher, type NotizSpeicher } from "../../ansichten/notiz-speicher";
@@ -30,6 +30,10 @@ interface Props {
   text?: SchreibText;
   /** A file appeared in the project folder (the exported PDF): the tree reads it in. */
   onDateienNeu?: () => void;
+  /** Initial pane layout (`"split"` by default; `"editor"` when unfolded beside a PDF tile). */
+  startAnsicht?: Ansicht;
+  /** Optional controls (e.g. "Zoom ran", "Aufs Board", "LaTeX zu") appended to the head. */
+  kopfAktionen?: ReactNode;
   latex?: LatexApi;
 }
 
@@ -68,7 +72,7 @@ function useSchmal() {
  * The LaTeX workspace of Dateien (0.9, L3): source and live PDF side by side, auto build after a
  * pause, SyncTeX both ways, the compiler's console and the writing coach on the prose only.
  */
-export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex = latexApi }: Props) {
+export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, startAnsicht = "split", kopfAktionen, latex = latexApi }: Props) {
   const [projekt, setProjekt] = useState<LatexProjekt | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [haupt, setHaupt] = useState<string | null>(null);
@@ -79,7 +83,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
   const [sprung, setSprung] = useState<PdfSprung | null>(null);
   const [konsole, setKonsole] = useState(false);
   const [gliederung, setGliederung] = useState(true);
-  const [ansicht, setAnsicht] = useState<Ansicht>("split");
+  const [ansicht, setAnsicht] = useState<Ansicht>(startAnsicht);
   const [auto, setAuto] = useState(latexEinstellung.auto);
   const [dirty, setDirty] = useState(false);
   const [hinweis, setHinweis] = useState<string | null>(null);
@@ -135,6 +139,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
 
   async function kompiliere() {
     const nr = ++lauf.current;
+    const gebaut = textRef.current;
     clearTimeout(autoUhr.current);
     setStand("laeuft");
     const uhr = window.setTimeout(() => setLangsam(true), LADE_MS);
@@ -153,7 +158,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
       if (!lebt.current || nr !== lauf.current) return;
       setErgebnis(e);
       setStand(e.ok ? "ok" : "fehler");
-      if (e.ok) setDirty(false);
+      if (e.ok && textRef.current === gebaut) setDirty(false);
       if (e.pdf_pfad && !e.pdf_veraltet) {
         setPdfNr((n) => n + 1);
         // The new PDF opens at its top, not at the last Strg+J place.
@@ -374,6 +379,7 @@ export function LatexArbeitsflaeche({ pfad, speichern, text, onDateienNeu, latex
         <button type="button" onClick={() => void exportiere()} disabled={pdfNr === 0}>
           PDF exportieren
         </button>
+        {kopfAktionen}
       </header>
       {(hinweis || speicherFehler) && (
         <p className="latex-hinweis klein" role="status">

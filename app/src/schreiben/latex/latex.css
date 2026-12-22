@@ -397,7 +397,18 @@
 
 /* Keep the error console and "Fehler an Tutor fragen" clear of the bottom HansLeiste. */
 :root:has(.hans-leiste) :is(.latex-flaeche, .latex-platz) {
-  padding-bottom: var(--leiste-unten, 0px);
+  padding-bottom: var(--leiste-unten, 0rem);
+}
+
+.latex-huelle {
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  box-shadow: var(--schatten-menue);
+  overflow: hidden;
+}
+
+.latex-huelle .latex-flaeche-kopf {
+  cursor: grab;
 }
 
 .latex-flaeche-teile {

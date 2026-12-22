@@ -57,13 +57,6 @@ export interface CompilerStatus {
   hinweis: string | null;
 }
 
-export interface VorlageInfo {
-  art: VorlageArt;
-  name: string;
-  beschreibung: string;
-  hauptdatei: string;
-}
-
 /** Einstellungen › Schreiben › LaTeX (per device): the compiler (`null`: the core picks) and auto build. */
 export const latexEinstellung = {
   compiler: (): CompilerArt | null => (lies("lern.latex.compiler") as CompilerArt | null) || null,
@@ -85,9 +78,6 @@ export const latexApi = {
   kompilieren: (pfad: string, hauptdatei: string | null) =>
     invoke<KompilierErgebnis>("latex_kompilieren", { pfad, hauptdatei, compiler: latexEinstellung.compiler() }),
   status: () => invoke<CompilerStatus>("latex_compiler_status"),
-  pruefen: () => invoke<CompilerStatus>("latex_compiler_pruefen"),
-  gliederung: (quelle: string) => invoke<Abschnitt[]>("latex_gliederung", { quelle }),
-  vorlagen: () => invoke<VorlageInfo[]>("latex_vorlagen"),
   pdfLesen: (pfad: string, hauptdatei: string | null) => invoke<ArrayBuffer>("latex_pdf_lesen", { pfad, hauptdatei }),
   exportieren: (pfad: string, hauptdatei: string | null, zielPfad: string) =>
     invoke<{ pfad: string; bytes: number }>("latex_pdf_exportieren", { pfad, hauptdatei, zielPfad }),

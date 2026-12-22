@@ -1,11 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import type { Datei } from "../../../../typen/Datei";
 import type { Farbe } from "../../../../typen/Farbe";
 import { PdfFenster, type PdfSprung } from "../../ansichten/PdfFenster";
 import { explorerApi } from "../../explorer/api";
 import { oeffneInDateien } from "../../explorer/oeffnen";
 import { useNavigation } from "../../layout/navigation";
+import { latexApi } from "../../schreiben/latex/api";
+import { LatexArbeitsflaeche } from "../../schreiben/latex/LatexArbeitsflaeche";
 import { KamSkalaKontext } from "../stand";
 import "../karten-k2.css";
 import "../../schreiben/latex/latex.css";
@@ -55,16 +58,22 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
   const { geheZu } = useNavigation();
   const kamSkala = useContext(KamSkalaKontext);
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
-  const [texQuelle, setTexQuelle] = useState<{ vault: string; datei: Datei } | null>(null);
+  const [texQuelle, setTexQuelle] = useState<{ vault: string; vaultPfad: string | null; datei: Datei } | null>(null);
+  const [variante, setVariante] = useState<1 | 2>(1);
+  const [latexOffen, setLatexOffen] = useState(false);
+  const [ran, setRan] = useState(false);
+  const [weg, setWeg] = useState({ x: 0, y: 0 });
   const [aktiv, setAktiv] = useState(false);
   const aktivRef = useRef(aktiv);
   aktivRef.current = aktiv;
   const wurzel = useRef<HTMLDivElement>(null);
+  const aufgeklappt = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let aktuell = true;
     setLage({ art: "laedt" });
     setTexQuelle(null);
+    setLatexOffen(false);
     (async () => {
       const gefunden = await invoke<[string, Datei] | null>("brett_kachel_datei", { ziel: el.ziel });
       if (!aktuell) return;
@@ -79,10 +88,16 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
         setLage({ art: "da", vault, datei: d });
         explorerApi
           .baum(vault)
-          .then((baum) => {
+          .then(async (baum) => {
             if (!aktuell) return;
             const tex = findeTexZuPdf(baum.dateien, d.pfad);
-            setTexQuelle(tex ? { vault, datei: tex } : null);
+            if (!tex) {
+              setTexQuelle(null);
+              return;
+            }
+            const vaults = await explorerApi.vaults().catch(() => []);
+            if (!aktuell) return;
+            setTexQuelle({ vault, vaultPfad: vaults.find((v) => v.id === vault)?.pfad ?? null, datei: tex });
           })
           .catch(() => {
             if (aktuell) setTexQuelle(null);
@@ -125,6 +140,45 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
       document.removeEventListener("keydown", esc);
     };
   }, [aktiv]);
+
+  const schliesseLatex = useCallback(() => {
+    setLatexOffen(false);
+    setRan(false);
+    setWeg({ x: 0, y: 0 });
+  }, []);
+
+  useEffect(() => {
+    if (!latexOffen) return;
+    const esc = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || document.activeElement?.closest(".cm-editor")) return;
+      e.stopPropagation();
+      schliesseLatex();
+    };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [latexOffen, schliesseLatex]);
+
+  useEffect(() => {
+    const n = aufgeklappt.current;
+    if (!latexOffen || variante !== 2 || !n) return;
+    const beimRad = (e: WheelEvent) => e.stopPropagation();
+    n.addEventListener("wheel", beimRad);
+    return () => n.removeEventListener("wheel", beimRad);
+  }, [latexOffen, variante]);
+
+  const schiebe = (e: ReactPointerEvent) => {
+    e.stopPropagation();
+    const ziel = e.target as Element;
+    if (!ziel.closest(".latex-flaeche-kopf") || ziel.closest("button, select, input, label") || ran) return;
+    const start = { x: e.clientX - weg.x, y: e.clientY - weg.y };
+    const zieh = (m: PointerEvent) => setWeg({ x: m.clientX - start.x, y: m.clientY - start.y });
+    const los = () => {
+      window.removeEventListener("pointermove", zieh);
+      window.removeEventListener("pointerup", los);
+    };
+    window.addEventListener("pointermove", zieh);
+    window.addEventListener("pointerup", los);
+  };
 
   // A new page or paragraph is a new jump, so the frame is searched and drawn again (NA1).
   const nr = useRef(0);
@@ -202,7 +256,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
           document.addEventListener("pointercancel", los);
         }}
       >
-        {texQuelle && (
+        {texQuelle && !latexOffen && (
           <span
             className="latex-oeffnen"
             data-fuer={el.id}
@@ -214,12 +268,30 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
               aria-label={`LaTeX öffnen: ${basename(texQuelle.datei.pfad)}`}
               onClick={(e) => {
                 e.stopPropagation();
-                oeffneInDateien(texQuelle.vault, texQuelle.datei.kennung);
-                geheZu("dateien");
+                if (texQuelle.vaultPfad) setLatexOffen(true);
+                else {
+                  oeffneInDateien(texQuelle.vault, texQuelle.datei.kennung);
+                  geheZu("dateien");
+                }
               }}
             >
               LaTeX öffnen
             </button>
+            <span className="auswahl" role="group" aria-label="Weg: 1 über dem Board, 2 neben der Kachel">
+              {([1, 2] as const).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-pressed={variante === n}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setVariante(n);
+                  }}
+                >
+                  {n}
+                </button>
+              ))}
+            </span>
           </span>
         )}
         <div className="brett-pdf-inhalt">
@@ -252,6 +324,85 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
           )}
         </div>
       </div>
+      {latexOffen &&
+        texQuelle?.vaultPfad &&
+        (variante === 1
+          ? createPortal(
+              <div
+                className="latex-huelle"
+                role="region"
+                aria-label={`LaTeX über dem Board: ${basename(texQuelle.datei.pfad)}`}
+                onPointerDown={schiebe}
+                style={{
+                  position: "absolute",
+                  left: (ran ? 0 : 28) + weg.x,
+                  top: (ran ? 0 : 28) + weg.y,
+                  width: `calc(100% - ${ran ? 0 : 56}px)`,
+                  height: `calc(100% - ${ran ? 0 : 56}px)`,
+                  zIndex: "var(--z-vollbild)",
+                }}
+              >
+                <LatexArbeitsflaeche
+                  key={texQuelle.datei.kennung}
+                  pfad={`${texQuelle.vaultPfad}/${texQuelle.datei.pfad}`}
+                  speichern={(vorher, text) => explorerApi.textSchreiben(texQuelle.vault, texQuelle.datei.kennung, vorher, text)}
+                  text={{ id: texQuelle.datei.kennung, dateiVault: texQuelle.vault, titel: basename(texQuelle.datei.pfad) }}
+                  onDateienNeu={() => void latexApi.einlesen(texQuelle.vault).catch(() => {})}
+                  kopfAktionen={
+                    <>
+                      <button
+                        type="button"
+                        aria-pressed={ran}
+                        onClick={() => {
+                          setRan((r) => !r);
+                          setWeg({ x: 0, y: 0 });
+                        }}
+                      >
+                        {ran ? "Kleiner" : "Zoom ran"}
+                      </button>
+                      <button type="button" onClick={schliesseLatex}>
+                        Aufs Board
+                      </button>
+                    </>
+                  }
+                />
+              </div>,
+              document.querySelector<HTMLElement>(".hauptbereich") ?? document.body,
+            )
+          : wurzel.current?.parentElement
+            ? createPortal(
+                <div
+                  ref={aufgeklappt}
+                  className="latex-platz latex-aufgeklappt"
+                  role="region"
+                  aria-label="LaTeX neben der PDF-Kachel"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  style={{
+                    inset: "auto",
+                    left: (Number(style.left) || wurzel.current.offsetLeft || 0) - (Number(style.width) || wurzel.current.offsetWidth || 0),
+                    top: Number(style.top) || wurzel.current.offsetTop || 0,
+                    width: Number(style.width) || wurzel.current.offsetWidth || 0,
+                    height: Number(style.height) || wurzel.current.offsetHeight || 0,
+                  }}
+                >
+                  <LatexArbeitsflaeche
+                    key={texQuelle.datei.kennung}
+                    pfad={`${texQuelle.vaultPfad}/${texQuelle.datei.pfad}`}
+                    speichern={(vorher, text) => explorerApi.textSchreiben(texQuelle.vault, texQuelle.datei.kennung, vorher, text)}
+                    text={{ id: texQuelle.datei.kennung, dateiVault: texQuelle.vault, titel: basename(texQuelle.datei.pfad) }}
+                    onDateienNeu={() => void latexApi.einlesen(texQuelle.vault).catch(() => {})}
+                    startAnsicht="editor"
+                    kopfAktionen={
+                      <button type="button" onClick={schliesseLatex}>
+                        LaTeX zu
+                      </button>
+                    }
+                  />
+                </div>,
+                wurzel.current.parentElement,
+              )
+            : null)}
     </>
   );
 }

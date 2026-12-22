@@ -51,6 +51,13 @@ const dokument = vi.hoisted(() => ({
   schliesse: vi.fn(),
 }));
 vi.mock("../../ansichten/pdf-laden", () => ({ ladePdf: vi.fn(async () => dokument) }));
+vi.mock("../../schreiben/latex/LatexArbeitsflaeche", () => ({
+  LatexArbeitsflaeche: ({ pfad, startAnsicht, kopfAktionen }: { pfad: string; startAnsicht?: string; kopfAktionen?: React.ReactNode }) => (
+    <div data-testid="latex-arbeitsflaeche" data-pfad={pfad} data-ansicht={startAnsicht ?? "split"}>
+      {kopfAktionen}
+    </div>
+  ),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -290,7 +297,7 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     }
   });
 
-  it("shows 'LaTeX öffnen' only when a matching .tex source exists and opens it in Dateien without dragging", async () => {
+  it("shows 'LaTeX öffnen' with 1·2 switch only when a matching .tex source exists and opens overlays on the board", async () => {
     const tex = datei("01TEX0000000000000000000001", "Optik/blatt-1.tex");
     const pdf = datei("01PDFTEX0000000000000000001", "Optik/blatt-1.pdf");
     const main = datei("01MAIN000000000000000000001", "Sub/main.tex");
@@ -302,7 +309,7 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     await zeige([pdfKachel("p1", "01PDF0000000000000000000001")]);
     expect(box.querySelector(".latex-oeffnen")).toBeNull();
 
-    // With sibling .tex: button opens it in Dateien without dragging or activating tile.
+    // With sibling .tex: mode 1 opens floating over the board without leaving it; mode 2 unfolds left of the tile.
     vaults.dateien = { v1: [pdf, tex] };
     const geheZu = vi.fn();
     const nav: Navigation = {
@@ -328,17 +335,54 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
         ),
       );
       await act(async () => new Promise((r) => setTimeout(r, 0)));
-      const knopf = box.querySelector<HTMLButtonElement>(".latex-oeffnen button");
+      const knopf = box.querySelector<HTMLButtonElement>(".latex-oeffnen > button")!;
       expect(knopf).not.toBeNull();
-      expect(knopf!.textContent).toBe("LaTeX öffnen");
+      expect(knopf.textContent).toBe("LaTeX öffnen");
+      const modi = [...box.querySelectorAll<HTMLButtonElement>(".latex-oeffnen .auswahl button")];
+      expect(modi.map((b) => b.textContent)).toEqual(["1", "2"]);
+      expect(modi[0].getAttribute("aria-pressed")).toBe("true");
+      expect(modi[1].getAttribute("aria-pressed")).toBe("false");
+
       const runter = new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 20, clientY: 20 });
       const gestoppt = vi.spyOn(runter, "stopPropagation");
-      await act(async () => void knopf!.dispatchEvent(runter));
+      await act(async () => void knopf.dispatchEvent(runter));
       expect(gestoppt).toHaveBeenCalled();
       expect(k("pt").classList.contains("aktiv")).toBe(false);
-      await act(async () => knopf!.click());
-      expect(geoeffnet).toEqual([{ vault: "v1", kennung: tex.kennung }]);
-      expect(geheZu).toHaveBeenCalledWith("dateien");
+
+      // Mode 1: opens floating over the board with margin, "Zoom ran" and "Aufs Board".
+      await act(async () => knopf.click());
+      expect(geheZu).not.toHaveBeenCalled();
+      expect(geoeffnet).toEqual([]);
+      const huelle = document.body.querySelector<HTMLElement>(".latex-huelle")!;
+      expect(huelle).not.toBeNull();
+      expect(huelle.style.left).toBe("28px");
+      const flaeche1 = huelle.querySelector<HTMLElement>("[data-testid='latex-arbeitsflaeche']")!;
+      expect(flaeche1.getAttribute("data-pfad")).toBe("/uni/Optik/blatt-1.tex");
+      expect(flaeche1.getAttribute("data-ansicht")).toBe("split");
+
+      const zoomBtn = [...huelle.querySelectorAll("button")].find((b) => b.textContent === "Zoom ran")!;
+      await act(async () => zoomBtn.click());
+      expect(huelle.style.left).toBe("0px");
+      const zuBtn = [...huelle.querySelectorAll("button")].find((b) => b.textContent === "Aufs Board")!;
+      await act(async () => zuBtn.click());
+      expect(document.body.querySelector(".latex-huelle")).toBeNull();
+
+      // Mode 2: switch to 2, unfolds directly left of the PDF tile inside the board world.
+      const m2 = [...box.querySelectorAll<HTMLButtonElement>(".latex-oeffnen .auswahl button")][1];
+      await act(async () => m2.click());
+      expect(m2.getAttribute("aria-pressed")).toBe("true");
+      await act(async () => box.querySelector<HTMLButtonElement>(".latex-oeffnen > button")!.click());
+      expect(geheZu).not.toHaveBeenCalled();
+      const aufgeklappt = box.querySelector<HTMLElement>(".latex-aufgeklappt")!;
+      expect(aufgeklappt).not.toBeNull();
+      const flaeche2 = aufgeklappt.querySelector<HTMLElement>("[data-testid='latex-arbeitsflaeche']")!;
+      expect(flaeche2.getAttribute("data-pfad")).toBe("/uni/Optik/blatt-1.tex");
+      expect(flaeche2.getAttribute("data-ansicht")).toBe("editor");
+      expect(aufgeklappt.style.width).toBe(k("pt").style.width);
+      expect(parseFloat(aufgeklappt.style.left)).toBe(parseFloat(k("pt").style.left) - parseFloat(k("pt").style.width));
+      const latexZu = [...aufgeklappt.querySelectorAll("button")].find((b) => b.textContent === "LaTeX zu")!;
+      await act(async () => latexZu.click());
+      expect(box.querySelector(".latex-aufgeklappt")).toBeNull();
     } finally {
       window.removeEventListener(DATEI_OEFFNEN, beimOeffnen);
     }
