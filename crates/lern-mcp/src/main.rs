@@ -156,7 +156,8 @@ fn stdio(werkzeuge: Werkzeuge, rolle: Option<&'static Profil>, runde: Runde) -> 
             None => LernServer::new(werkzeuge),
         };
         let service = server
-            .serve(rmcp::transport::stdio())
+            // With `stdio()` rmcp can cancel its own "Invalid request" answer mid-write and lose it.
+            .serve(rmcp::transport::stdio_pipes())
             .await
             .map_err(|e| e.to_string())?;
         service.waiting().await.map_err(|e| e.to_string())?;
