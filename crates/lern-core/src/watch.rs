@@ -28,6 +28,9 @@ const JUNK_EXTENSIONS: [&str; 7] = ["tmp", "swp", "swx", "swo", "bak", "part", "
 /// full refresh; without this the change would be missing until the next event.
 const RETRY_DELAY: Duration = Duration::from_millis(500);
 const MAX_RETRIES: u32 = 5;
+/// More touched paths than this (a sync pull, an unpacked archive) are handled by one full
+/// refresh: cheaper than a transaction per path, and the list cannot grow without bound.
+const MAX_PENDING_PATHS: usize = 1000;
 
 #[derive(Debug, Clone)]
 pub struct WatchOptions {
@@ -176,7 +179,7 @@ impl Worker {
                     Ok(m) => m,
                     Err(_) => return,
                 },
-                Some(d) => match rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
+                Some(d) => match recv_until(rx, d) {
                     Ok(m) => m,
                     Err(RecvTimeoutError::Timeout) => {
                         first = None;
@@ -266,6 +269,19 @@ impl Worker {
     }
 }
 
+/// `recv_timeout` still hands out queued messages once the time is up, so under a steady stream
+/// of events `max_delay` would never take effect.
+fn recv_until(
+    rx: &mpsc::Receiver<Msg>,
+    deadline: Instant,
+) -> std::result::Result<Msg, RecvTimeoutError> {
+    let wait = deadline.saturating_duration_since(Instant::now());
+    if wait.is_zero() {
+        return Err(RecvTimeoutError::Timeout);
+    }
+    rx.recv_timeout(wait)
+}
+
 /// Paths and flags collected from notify events since the last update.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Pending {
@@ -317,10 +333,17 @@ impl Pending {
         for path in &event.paths {
             if let Some(rel) = relative(roots, path) {
                 if is_relevant(&rel) {
-                    self.paths.insert(rel);
                     relevant = true;
+                    // A full refresh covers every path.
+                    if !self.rescan {
+                        self.paths.insert(rel);
+                    }
                 }
             }
+        }
+        if self.paths.len() > MAX_PENDING_PATHS {
+            self.rescan = true;
+            self.paths.clear();
         }
         relevant
     }
@@ -568,6 +591,51 @@ mod tests {
             ev(EventKind::Create(CreateKind::File), &["/real/v/a.md"]),
         );
         assert_eq!(p.paths, set(&["a.md"]));
+    }
+
+    #[test]
+    fn a_flood_of_paths_becomes_one_rescan() {
+        let mut p = Pending::default();
+        for i in 0..=MAX_PENDING_PATHS {
+            let pfad = format!("/v/n/{i}.md");
+            assert!(p.add(&roots(), ev(EventKind::Create(CreateKind::File), &[&pfad])));
+        }
+        assert!(p.rescan);
+        assert!(p.paths.is_empty(), "a full refresh covers them all");
+        // Further events still restart the timer, but collect nothing.
+        assert!(p.add(
+            &roots(),
+            ev(EventKind::Create(CreateKind::File), &["/v/n/x.md"])
+        ));
+        assert!(p.paths.is_empty());
+    }
+
+    #[test]
+    fn queued_events_cannot_postpone_the_update_past_max_delay() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        fs::write(dir.path().join("a.md"), note("marabu")).unwrap();
+        let (utx, updates) = mpsc::channel();
+        let mut worker = Worker {
+            index: Index::open(&vault).unwrap(),
+            roots: roots(),
+            opts: WatchOptions {
+                quiet: Duration::ZERO,
+                max_delay: Duration::ZERO,
+            },
+            on_update: Box::new(move |paths| utx.send(paths.to_vec()).unwrap()),
+            on_error: Box::new(|e| panic!("{e}")),
+        };
+        // Everything is queued before the worker looks: the deadline of the first event has
+        // passed when the next message is already waiting.
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..3 {
+            let event = ev(EventKind::Modify(ModifyKind::Any), &["/v/a.md"]);
+            tx.send(Msg::Event(event)).unwrap();
+        }
+        tx.send(Msg::Stop).unwrap();
+        worker.run(&rx);
+        assert_eq!(updates.try_recv().unwrap(), ["a.md"]);
     }
 
     // ---- with a real file system ---------------------------------------------------------

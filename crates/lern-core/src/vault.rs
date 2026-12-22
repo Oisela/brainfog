@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::atomic::{write_atomic, write_json};
 use crate::error::{io, Error, Result};
+use crate::index::skippable;
 use crate::Id;
 
 /// Version of `docs/FORMAT.md`. Bump it only together with a migration.
@@ -329,11 +330,30 @@ fn count_markdown_in(dir: &Path, besucht: &mut BTreeSet<PathBuf>) -> Result<usiz
     };
     let mut n = 0;
     for entry in entries {
-        let path = entry.map_err(io(dir))?.path();
-        if path.is_dir() {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) if skippable(&e) => continue,
+            Err(e) => return Err(io(dir)(e)),
+        };
+        let path = entry.path();
+        let Ok(mut kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            // Links count like their target; a broken one is no file.
+            let Ok(ziel) = std::fs::metadata(&path) else {
+                continue;
+            };
+            kind = ziel.file_type();
+        }
+        if kind.is_dir() {
             if let Ok(k) = std::fs::canonicalize(&path) {
                 if besucht.insert(k) {
-                    n += count_markdown_in(&path, besucht)?;
+                    n += match count_markdown_in(&path, besucht) {
+                        // One locked subfolder must not hide the numbers of the whole vault.
+                        Err(Error::Io { source, .. }) if skippable(&source) => 0,
+                        r => r?,
+                    };
                 }
             }
         } else if path.extension().is_some_and(|x| x == "md" || x == "jsonl") {
@@ -617,5 +637,38 @@ mod tests {
         std::os::unix::fs::symlink(&notizen, notizen.join("loop")).unwrap();
         let stats = v.stats().unwrap();
         assert_eq!(stats["notizen"], 1);
+    }
+
+    #[test]
+    fn stats_and_devices_of_a_vault_without_folders_are_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        for folder in FOLDERS {
+            std::fs::remove_dir_all(dir.path().join(folder)).unwrap();
+        }
+        assert!(v.stats().unwrap().values().all(|n| *n == 0));
+        assert!(v.devices().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stats_skip_broken_links_and_locked_subfolders() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let notizen = dir.path().join("notizen");
+        std::fs::write(notizen.join("a.md"), "").unwrap();
+        symlink(notizen.join("a.md"), notizen.join("link.md")).unwrap();
+        symlink(notizen.join("fehlt.md"), notizen.join("kaputt.md")).unwrap();
+        let locked = notizen.join("gesperrt");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let stats = v.stats();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            stats.unwrap()["notizen"],
+            2,
+            "the file and the working link"
+        );
     }
 }
