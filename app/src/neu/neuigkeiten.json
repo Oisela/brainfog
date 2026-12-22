@@ -1,4 +1,40 @@
 {
+  "0.8.60": [
+    {
+      "id": "schreibblatt-auswahl-formen-0860",
+      "titel": "Schreibblatt: Striche auswählen, Formen zeichnen, Seite leeren",
+      "satz": "Im Schreibblatt wählst du Striche mit einem Rahmen aus und verschiebst, duplizierst (Strg+D) oder löschst sie, ziehst saubere Pfeile, Rechtecke und Kreise für deine Skizzen (mit Shift einrastend) und leerst eine ganze Seite; mit Strg+Z holst du alles wieder zurück.",
+      "ziel": "tutor",
+      "probier": "Öffne ein Lösungsblatt, klicke auf „Schreibblatt“, zeichne einen Pfeil, wähle ihn mit „Auswahl“ (V) aus und dupliziere ihn mit Strg+D."
+    },
+    {
+      "id": "cortex-gruppen-sortierung-0860",
+      "titel": "Cortex-Übersicht: nach Gruppe filtern und nach Name sortieren",
+      "satz": "In der Whiteboard- und Kachel-Übersicht eines Fachs filterst du mit einem Klick nach Gruppe und sortierst alphabetisch nach Name.",
+      "ziel": "faecher",
+      "probier": "Öffne ein Fach mit Whiteboards, klicke in der Übersicht auf eine Gruppe und dann auf „Name A–Z“."
+    },
+    {
+      "id": "dialoge-tastatur-0860",
+      "titel": "Dialoge sicher mit der Tastatur bedienen",
+      "satz": "In Dialogen bleibt der Fokus beim Weiterschalten mit Tab im Fenster, Escape schließt sie, und danach stehst du wieder dort, wo du vorher warst.",
+      "probier": "Öffne einen Dialog, geh mit Tab durch die Knöpfe und schließe ihn mit Escape."
+    },
+    {
+      "id": "dateinamen-windows-0860",
+      "titel": "Behoben: Dateinamen, die unter Windows nicht gehen",
+      "satz": "Beim Anlegen und Umbenennen prüft die App den Namen und sagt dir gleich, was nicht geht, zum Beispiel verbotene Zeichen, für Windows reservierte Namen oder zu lange Namen.",
+      "ziel": "dateien",
+      "probier": "Benenne eine Datei in „CON“ um und lies den Hinweis."
+    },
+    {
+      "id": "tempo-stabilitaet-0860",
+      "titel": "Behoben: Ruckeln bei langen Antworten und Hänger im Tutor",
+      "satz": "Lange Antworten und Notizen erscheinen flüssiger, weil unveränderte Abschnitte nicht neu berechnet werden, Bilder und Screenshots geben ihren Speicher wieder frei, der Tutor räumt beim Wechseln sauber auf, das App-Protokoll bleibt klein, und die Wiederholungsplanung verkraftet auch beschädigte oder extreme Werte.",
+      "ziel": "tutor",
+      "probier": "Lass dir vom Tutor eine lange Antwort mit Formeln geben und wechsle danach das Whiteboard."
+    }
+  ],
   "0.8.59": [
     {
       "id": "absturz-erkennung-0859",
