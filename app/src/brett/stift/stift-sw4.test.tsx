@@ -548,10 +548,10 @@ describe("SW4 UI: SchreibLeinwand hardware eraser button, palm cooldown, toolbar
   it("exposes 4 pen colors, 3 stroke widths, highlighter, stroke/point eraser toggle, Ctrl+Z/Ctrl+Y, and persists tool choices across remount", async () => {
     await act(async () => root.render(<SchreibLeinwand blattId="SW4_BAR" autosaveMs={0} />));
 
-    // Verify 4 colors, 3 widths, 3 tools (Stift, Marker, Radierer), and 2 eraser modes (Strich, Punkt).
+    // Verify 4 colors, 3 widths, 4 tools (Stift, Marker, Radierer, Auswahl), and 2 eraser modes (Strich, Punkt).
     expect(host.querySelectorAll(".sb-farbwahl button")).toHaveLength(4);
     expect(host.querySelectorAll(".sb-staerkewahl button")).toHaveLength(3);
-    expect(host.querySelectorAll(".sb-werkzeugwahl button")).toHaveLength(3);
+    expect(host.querySelectorAll(".sb-werkzeugwahl button")).toHaveLength(4);
     expect(host.querySelectorAll(".sb-radierwahl button")).toHaveLength(2);
 
     // Select Blau + Dick and draw a stroke.

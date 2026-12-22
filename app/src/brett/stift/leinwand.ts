@@ -1,3 +1,4 @@
+import { AUSWAHL_PADDING, type StrichBox } from "./auswahl";
 import { pressureWidth } from "./eingabe";
 import { hasVariablePressure } from "./glaettung";
 import { RASTER_ABSTAND_PX, skaliereCanvasHiDpi, zeichneSeitenRaster, type SeitenRaster } from "./raster";
@@ -202,6 +203,96 @@ export function zeichneLiveEbene(
   if (!ctx) return;
   ctx.clearRect(0, 0, SEITE_BREITE, SEITE_HOEHE);
   if (aktivStrich) zeichneStrichAufCanvas(ctx, aktivStrich, tinteFarbe, farbPalette);
+}
+
+export interface AuswahlOverlayOptionen {
+  rahmen?: StrichBox | null;
+  auswahlBox?: StrichBox | null;
+  vorschauStriche?: readonly SchreibStrich[];
+  dx?: number;
+  dy?: number;
+  tinteFarbe?: string;
+  farbPalette?: StiftFarbPalette;
+  akzentFarbe?: string;
+}
+
+const AUSWAHL_AKZENT = "#1d4ed8";
+const ECKGRIFF_PX = 6;
+
+/**
+ * Renders selection overlays onto Layer 2 (live overlay canvas): optional dragged stroke preview,
+ * dashed selection bounding box with corner handles, and active marquee rectangle.
+ */
+export function zeichneAuswahlEbene(
+  canvas: HTMLCanvasElement,
+  opt: AuswahlOverlayOptionen,
+  cssBreite: number,
+  cssHoehe: number,
+  dpr?: number,
+  zoom = 1,
+): void {
+  skaliereCanvasHiDpi(canvas, cssBreite, cssHoehe, dpr, zoom, SEITE_BREITE, SEITE_HOEHE);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.clearRect(0, 0, SEITE_BREITE, SEITE_HOEHE);
+
+  const dx = opt.dx ?? 0;
+  const dy = opt.dy ?? 0;
+  const akzent = opt.akzentFarbe ?? AUSWAHL_AKZENT;
+
+  if (opt.vorschauStriche && opt.vorschauStriche.length > 0) {
+    ctx.save();
+    ctx.translate(dx, dy);
+    const tinte = opt.tinteFarbe ?? EXPORT_TINTE;
+    for (const s of opt.vorschauStriche) zeichneStrichAufCanvas(ctx, s, tinte, opt.farbPalette);
+    ctx.restore();
+  }
+
+  if (opt.auswahlBox) {
+    const x = opt.auswahlBox.minX + dx - AUSWAHL_PADDING;
+    const y = opt.auswahlBox.minY + dy - AUSWAHL_PADDING;
+    const w = opt.auswahlBox.maxX - opt.auswahlBox.minX + AUSWAHL_PADDING * 2;
+    const h = opt.auswahlBox.maxY - opt.auswahlBox.minY + AUSWAHL_PADDING * 2;
+    ctx.save();
+    ctx.fillStyle = akzent;
+    ctx.globalAlpha = 0.06;
+    ctx.fillRect(x, y, w, h);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = akzent;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([]);
+    const half = ECKGRIFF_PX / 2;
+    for (const [cx, cy] of [
+      [x, y],
+      [x + w, y],
+      [x, y + h],
+      [x + w, y + h],
+    ]) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(cx - half, cy - half, ECKGRIFF_PX, ECKGRIFF_PX);
+      ctx.strokeRect(cx - half, cy - half, ECKGRIFF_PX, ECKGRIFF_PX);
+    }
+    ctx.restore();
+  }
+
+  if (opt.rahmen) {
+    const x = opt.rahmen.minX;
+    const y = opt.rahmen.minY;
+    const w = opt.rahmen.maxX - opt.rahmen.minX;
+    const h = opt.rahmen.maxY - opt.rahmen.minY;
+    ctx.save();
+    ctx.fillStyle = akzent;
+    ctx.globalAlpha = 0.08;
+    ctx.fillRect(x, y, w, h);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = akzent;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 3]);
+    ctx.strokeRect(x, y, w, h);
+    ctx.restore();
+  }
 }
 
 /**
