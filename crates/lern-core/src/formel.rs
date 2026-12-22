@@ -908,12 +908,7 @@ fn ist_zu_tief(s: &str) -> bool {
             } else if befehl_passt(rest, r"\sqrt") {
                 let mut p = ueberspringe_raum(s, weiter);
                 if p < bytes.len() && bytes[p] == b'[' {
-                    let ende = finde_klammer_ende(s, p, b'[', b']');
-                    p = if ende < bytes.len() && bytes[ende] == b']' {
-                        ende + 1
-                    } else {
-                        ende
-                    };
+                    p = s[p..].find(']').map_or(bytes.len(), |rel| p + rel + 1);
                 }
                 rahmen.push(Rahmen::Args(1));
                 if rahmen.len() > MAX_TIEFE {
@@ -922,6 +917,7 @@ fn ist_zu_tief(s: &str) -> bool {
                 i = p;
                 continue;
             } else if [
+                r"\braket",
                 r"\ket",
                 r"\bra",
                 r"\overline",
@@ -972,12 +968,18 @@ fn ist_zu_tief(s: &str) -> bool {
                 r"\mathbb",
                 r"\text",
                 r"\bm",
-                r"\braket",
             ]
             .iter()
             .any(|cmd| befehl_passt(rest, cmd))
             {
-                i = konsumiere_skript_arg(s, weiter);
+                let p = ueberspringe_raum(s, weiter);
+                i = if p >= bytes.len() {
+                    p
+                } else if bytes[p] == b'{' {
+                    s[p..].find('}').map_or(bytes.len(), |rel| p + rel + 1)
+                } else {
+                    p + naechste_char_len(s, p)
+                };
                 beende_atom(&mut rahmen, i);
                 continue;
             } else {
@@ -1346,6 +1348,9 @@ mod tests {
         let tief_summe = r"\sum_".repeat(5_000);
         let tief_summe_grenzen = r"\sum_{1}^".repeat(5_000);
         let tief_integral = r"\int\limits_".repeat(5_000);
+        let tief_braket = format!(r"\braket{{{}1}}", r"\frac 1 ".repeat(5_000));
+        let tief_sqrt_opt = format!(r"\sqrt[[]{}1", r"\frac 1 ".repeat(5_000));
+        let tief_text_roh = format!(r"\text{{{{}}{}1", r"\frac 1 ".repeat(5_000));
         let tief_hoch = format!("{}x", "^".repeat(5_000));
         let tief_wurzel = format!("{}x", "√".repeat(5_000));
 
@@ -1361,6 +1366,9 @@ mod tests {
             tief_summe,
             tief_summe_grenzen,
             tief_integral,
+            tief_braket,
+            tief_sqrt_opt,
+            tief_text_roh,
             tief_hoch,
             tief_wurzel,
         ] {
