@@ -78,7 +78,11 @@ Der Wortschatz ist der der Vorlage `whiteboard` ([Tafeln](tafeln.md)), bis auf d
 | `tabelle` | `x`, `y`, `b`, `h`, `spalten` (1–8 je `{name, einheit?}`), `zeilen` (1–50, je eine Liste mit einer Zelle je Spalte) | `titel`, `graph` (ID einer Graph-Kachel) |
 | `dreid` | `x`, `y`, `b`, `h`, dazu mindestens eines von `koerper`, `pfeile`, `feld` | `titel`, `koerper` (höchstens 20), `pfeile` (höchstens 200), `feld`, `bereich`, `regler` |
 | `strich` | `punkte` (1–2 000 je `[x, y]`) | `breite` (0,1 bis 10 Brett-Einheiten), `tonspur_id` (ULID der Vorlesung), `audio_ms` (ms ab Aufnahmebeginn; beide gemeinsam, FL10K/FL10A) |
+| `abfrage` | `x`, `y`, `b`, `h`, `abfrage` (`luecke`, `erinnern`, `zuordnen`, `beschriften`, `reihenfolge`, `einsortieren`, `fehler`, `vorhersage`, `mc`, `feynman`, `kurzcheck`, 0.9) | `titel` (höchstens 60 Zeichen), `daten` (Objekt je Abfrage-Art, höchstens 8 Ebenen tief; jeder Text darin nach den Formel-Regeln unten) |
+| `anwendung` | `x`, `y`, `b`, `h`, `text` (1–2 000 Zeichen, 0.9) | `titel` (höchstens 60 Zeichen) |
+| `kopie` | `x`, `y`, `b`, `h`, `popup` (`einstieg`, `abschluss`, 0.9) | `titel` (höchstens 60 Zeichen) |
 
+- **Matrix-Raster** (0.9, WBA2): Jede Kachel außer `pfeil` und `strich` darf dazu tragen: `raster` (Name, 1–60 Zeichen), `col` und `row` (nur zusammen, 0–50), `spanB` und `spanH` (nur 1×1, 2×1, 1×2, 2×2, 2×3), `buchstabe` (A–Z), `aufdecken` (bool) und `rechenrahmen` (1–40 Zeichen aus `a-z`, `0-9`, `-`; Kacheln mit gleichem Namen teilen sich eine Zelle). Aus der Zelle rechnet der Kern den Platz; er schiebt eine solche Kachel nie weg und lehnt eine belegte Zelle ab.
 - **Texte und Formeln** (alles kommt auch vom Modell):
 
   | Feld | ist |

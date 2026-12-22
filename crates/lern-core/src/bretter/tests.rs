@@ -4004,6 +4004,27 @@ fn abfrage_anwendung_and_popup_copies_are_tiles_with_rules() {
         let f = pruefe_element(e.as_object().unwrap()).unwrap_err();
         assert!(f.contains(wort), "{e}: {f}");
     }
+    // `daten` is checked at every depth, keys too, and may not nest without end.
+    let mut tief = json!("x");
+    for _ in 0..9 {
+        tief = json!([tief]);
+    }
+    let boese = r"$\href{javascript:alert(1)}{x}$";
+    for (daten, wort) in [
+        (json!({"vor": boese}), "href"),
+        (json!({"fragen": [{"paare": [["a", boese]]}]}), "href"),
+        (json!({"fragen": [{boese: 1}]}), "href"),
+        (json!({"vor": tief}), "Ebenen"),
+    ] {
+        let e = json!({"art": "abfrage", "id": id(), "x": 0, "y": 0, "b": 5, "h": 5,
+            "abfrage": "kurzcheck", "daten": daten});
+        let f = pruefe_element(e.as_object().unwrap()).unwrap_err();
+        assert!(f.contains(wort), "{e}: {f}");
+    }
+    let kurzcheck = json!({"art": "abfrage", "id": id(), "x": 0, "y": 0, "b": 5, "h": 5,
+        "abfrage": "kurzcheck",
+        "daten": {"fragen": [{"art": "zuordnen", "paare": [["$E$", "Feld"]]}]}});
+    assert_eq!(pruefe_element(kurzcheck.as_object().unwrap()), Ok(()));
     // Lines and strokes have no cell: the raster fields are not theirs.
     let pfeil = json!({"art": "pfeil", "id": id(), "von": [0, 0], "nach": [1, 1], "col": "x"});
     assert_eq!(pruefe_element(pfeil.as_object().unwrap()), Ok(()));

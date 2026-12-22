@@ -1637,8 +1637,8 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
         Form::Abfrage {
             abfrage,
             titel,
+            daten,
             rahmen: r,
-            ..
         } => {
             rahmen(r)?;
             if !ABFRAGEN.contains(&abfrage.as_str()) {
@@ -1646,6 +1646,10 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
                     "`abfrage` „{abfrage}“ gibt es nicht; es gibt {}.",
                     ABFRAGEN.join(", ")
                 ));
+            }
+            for (k, v) in daten.iter().flatten() {
+                formel_befehle("daten", k, false)?;
+                abfrage_daten(v, MAX_DATEN_TIEFE)?;
             }
             if let Some(t) = titel {
                 laenge("titel", t, 0, MAX_KASTEN_TITEL)?;
@@ -1673,6 +1677,27 @@ fn pruefe_element(m: &Map<String, Value>) -> std::result::Result<(), String> {
         Form::Rechnung { .. } | Form::Strich { .. } => {}
     }
     kacheln::pruefe(&el.form)
+}
+
+/// Deepest nesting inside `abfrage.daten`; a `kurzcheck` with its pairs needs 5.
+const MAX_DATEN_TIEFE: usize = 8;
+
+/// Every text and key inside `abfrage.daten`, at any depth, obeys the formula rules.
+fn abfrage_daten(v: &Value, tiefe: usize) -> std::result::Result<(), String> {
+    if tiefe == 0 {
+        return Err(format!(
+            "`daten` ist tiefer als {MAX_DATEN_TIEFE} Ebenen verschachtelt."
+        ));
+    }
+    match v {
+        Value::String(s) => formel_befehle("daten", s, false),
+        Value::Array(a) => a.iter().try_for_each(|v| abfrage_daten(v, tiefe - 1)),
+        Value::Object(o) => o.iter().try_for_each(|(k, v)| {
+            formel_befehle("daten", k, false)?;
+            abfrage_daten(v, tiefe - 1)
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// Fields inside `bereich` and the options that this version does not know; only for writing.

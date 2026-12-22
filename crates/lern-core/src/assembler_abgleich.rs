@@ -54,7 +54,7 @@ pub struct Gedaechtnis {
 /// The snapshot of board `brett`.
 pub fn abgleich(vault: &Vault, brett: &str) -> Result<Abgleich> {
     let st = bretter::lesen(vault, brett)?;
-    Ok(aus_stand(&st, gedaechtnisse(vault, &st)))
+    Ok(aus_stand(&st, gedaechtnisse(vault, &st)?))
 }
 
 /// The snapshot from a board's state and the memories found for it.
@@ -138,8 +138,9 @@ pub fn aus_stand(st: &BrettStand, gedaechtnisse: Vec<Gedaechtnis>) -> Abgleich {
 
 /// G1 to G6 for board `st`: counts of what each memory holds in the app or the vault. G2 fails
 /// when tiles of an unknown kind lie (no template draws them), G4 when the board's Cortex is
-/// gone; the others are fine when empty (a new vault has no style or history yet).
-pub fn gedaechtnisse(vault: &Vault, st: &BrettStand) -> Vec<Gedaechtnis> {
+/// gone; the others are fine when empty (a new vault has no style or history yet). G6 has no
+/// store yet, so it counts nothing.
+pub fn gedaechtnisse(vault: &Vault, st: &BrettStand) -> Result<Vec<Gedaechtnis>> {
     let dateien = |ordner: &[&str]| -> u32 {
         ordner
             .iter()
@@ -148,6 +149,9 @@ pub fn gedaechtnisse(vault: &Vault, st: &BrettStand) -> Vec<Gedaechtnis> {
             .flatten()
             .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
             .count() as u32
+    };
+    let datei = |pfad: &str| -> u32 {
+        std::fs::symlink_metadata(vault.root().join(pfad)).is_ok_and(|m| m.is_file()) as u32
     };
     let g = |id: &str, name: &str, quelle: &str, anzahl: u32, befund: Option<String>| Gedaechtnis {
         id: id.into(),
@@ -159,15 +163,17 @@ pub fn gedaechtnisse(vault: &Vault, st: &BrettStand) -> Vec<Gedaechtnis> {
     };
     let kern = (crate::skills::FREI.len() + crate::skills::NACHLADBAR.len()) as u32;
     let fremde = st.fremde.len();
-    let cortex_fehlt = st.cortex.as_ref().filter(|c| {
-        !vault.root().join(c).is_dir()
-            && !vault
-                .root()
-                .join(crate::cortex::ORDNER)
-                .join(format!("{c}.md"))
-                .is_file()
-    });
-    vec![
+    // Its Datei-Vault may not be on this device; then the synced `cortexe/` file still names it.
+    let cortex_fehlt = match &st.cortex {
+        Some(c)
+            if bretter::whiteboards::cortex_wurzel(vault, c)?.is_none()
+                && !crate::cortex::alle(vault)?.iter().any(|k| k.ordner == *c) =>
+        {
+            Some(c)
+        }
+        _ => None,
+    };
+    Ok(vec![
         g(
             "G1",
             "Gold-Kern",
@@ -178,15 +184,18 @@ pub fn gedaechtnisse(vault: &Vault, st: &BrettStand) -> Vec<Gedaechtnis> {
         g(
             "G2",
             "Vorlagen",
-            "App",
-            bretter::vorlagen::alle().len() as u32,
+            "App, cortex/g2-kalibrierung.json, cortex/g2-vorlagen/",
+            bretter::vorlagen::alle().len() as u32
+                + datei("cortex/g2-kalibrierung.json")
+                + dateien(&["cortex/g2-vorlagen"]),
             (fremde > 0).then(|| format!("{fremde} Kacheln einer unbekannten Art.")),
         ),
         g(
             "G3",
             "Stil",
-            "erfahrungen/, profil/",
-            dateien(&[crate::gefuehrt::erfahrungen::ORDNER, "profil"]),
+            "erfahrungen/, profil/, cortex/g3-ab-praeferenzen.json",
+            dateien(&[crate::gefuehrt::erfahrungen::ORDNER, "profil"])
+                + datei("cortex/g3-ab-praeferenzen.json"),
             None,
         ),
         g(
@@ -194,17 +203,11 @@ pub fn gedaechtnisse(vault: &Vault, st: &BrettStand) -> Vec<Gedaechtnis> {
             "Fächer",
             "cortexe/",
             dateien(&[crate::cortex::ORDNER]),
-            cortex_fehlt.map(|c| format!("Cortex „{c}“ fehlt im Vault.")),
+            cortex_fehlt.map(|c| format!("Cortex „{c}“ fehlt.")),
         ),
         g("G5", "Stand", "sitzungen/", dateien(&["sitzungen"]), None),
-        g(
-            "G6",
-            "Pflege",
-            "pflege/, training/",
-            dateien(&["pflege", "training"]),
-            None,
-        ),
-    ]
+        g("G6", "Pflege", "im Plan", 0, None),
+    ])
 }
 
 fn art(el: &Map<String, Value>) -> &str {
@@ -217,7 +220,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::Id;
+    use crate::dateien::{self, Schalter};
+    use crate::{cortex, Id};
 
     fn jetzt() -> DateTime<FixedOffset> {
         DateTime::parse_from_rfc3339("2026-12-22T10:00:00+01:00").unwrap()
@@ -322,11 +326,63 @@ mod tests {
         let (_d, v) = vault();
         let b = bretter::anlegen(&v, "Frei", None, None, None).unwrap();
         let mut st = bretter::lesen(&v, &b.id).unwrap();
-        assert!(gedaechtnisse(&v, &st).iter().all(|g| g.ok));
-        st.cortex = Some("Optik".into());
-        let g4 = gedaechtnisse(&v, &st).remove(3);
-        assert_eq!((g4.id.as_str(), g4.ok), ("G4", false));
+        assert!(gedaechtnisse(&v, &st).unwrap().iter().all(|g| g.ok));
+        let g4 = |st: &BrettStand| gedaechtnisse(&v, st).unwrap().remove(3);
+        // A folder of that name in or beside the vault is no Cortex.
         std::fs::create_dir_all(v.root().join("Optik")).unwrap();
-        assert!(gedaechtnisse(&v, &st)[3].ok);
+        for c in ["Optik", "..", "cortexe"] {
+            st.cortex = Some(c.into());
+            assert_eq!((g4(&st).id.as_str(), g4(&st).ok), ("G4", false), "{c}");
+        }
+
+        st.cortex = Some("Optik".into());
+        let drive = tempfile::tempdir().unwrap();
+        std::fs::create_dir(drive.path().join("Optik")).unwrap();
+        let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
+        dateien::schalter_setzen(&v, vid, "Optik", Schalter::Cortex, true).unwrap();
+        assert!(g4(&st).ok);
+        assert_eq!(g4(&st).anzahl, 0);
+        cortex::einrichten(&v, vid, "Optik", Default::default()).unwrap();
+        assert!(g4(&st).ok);
+        assert_eq!(g4(&st).anzahl, 1);
+    }
+
+    /// On a device without the Datei-Vault only the synced `cortexe/` file knows the Cortex.
+    #[test]
+    fn a_cortex_known_only_from_its_synced_file_is_there() {
+        let (_d, v) = vault();
+        let b = bretter::anlegen(&v, "Frei", None, None, None).unwrap();
+        let mut st = bretter::lesen(&v, &b.id).unwrap();
+        st.cortex = Some("Optik".into());
+        let ordner = v.root().join(cortex::ORDNER);
+        std::fs::create_dir_all(&ordner).unwrap();
+        let (id, dv) = (Id::new(), Id::new());
+        std::fs::write(
+            ordner.join(format!("{id}-optik.md")),
+            format!(
+                "---\nid: {id}\ntyp: cortex\nschema: 1\ndatei_vault: {dv}\nordner: Optik\n---\n"
+            ),
+        )
+        .unwrap();
+        assert!(gedaechtnisse(&v, &st).unwrap()[3].ok);
+    }
+
+    #[test]
+    fn g2_and_g3_count_the_saved_choices_in_cortex() {
+        let (_d, v) = vault();
+        let b = bretter::anlegen(&v, "Frei", None, None, None).unwrap();
+        let st = bretter::lesen(&v, &b.id).unwrap();
+        let zahl = |i: usize| gedaechtnisse(&v, &st).unwrap()[i].anzahl;
+        let (g2, g3) = (zahl(1), zahl(2));
+        let ordner = v.root().join("cortex");
+        std::fs::create_dir_all(ordner.join("g2-vorlagen")).unwrap();
+        for f in [
+            "g2-kalibrierung.json",
+            "g2-vorlagen/schnitt.html",
+            "g3-ab-praeferenzen.json",
+        ] {
+            std::fs::write(ordner.join(f), "{}").unwrap();
+        }
+        assert_eq!((zahl(1), zahl(2)), (g2 + 2, g3 + 1));
     }
 }

@@ -501,6 +501,8 @@ const ARTEN: &[(&str, Felder, Felder)] = &[
             ("lehre", F::Eigen),
             // FL2 (#2123): backward-fading stage applied to the prepared solution sheet at Go.
             ("ausblend_stufe", F::Eigen),
+            // WBA2: only written for paper; without it he writes in the app.
+            ("schreibort", F::Wahl(&["app", "papier"])),
         ],
     ),
     // LK1: the lesson sketch of a plan; `rollen` has one entry per step of the plan.

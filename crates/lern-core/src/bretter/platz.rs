@@ -107,8 +107,12 @@ fn linie(el: &Map<String, Value>) -> Option<[f64; 4]> {
     (art(el) == "pfeil").then_some([p("von", 0)?, p("von", 1)?, p("nach", 0)?, p("nach", 1)?])
 }
 
-fn zelle(el: &Map<String, Value>) -> Option<super::matrix::Zelle> {
-    super::matrix::aus(el).ok()?.zelle()
+fn zelle(el: &Map<String, Value>) -> Option<matrix::Zelle> {
+    // `lege` runs before the core drops the raster fields of lines and strokes.
+    if !matrix::traegt(art(el)) {
+        return None;
+    }
+    matrix::aus(el).ok()?.zelle()
 }
 
 fn zeilen(el: &Map<String, Value>) -> usize {
@@ -757,6 +761,20 @@ mod tests {
         )];
         let f = lege_alle(vec![belegt], &mut neu).unwrap_err();
         assert!(f.contains("legt den Platz fest"), "{f}");
+    }
+
+    #[test]
+    fn an_arrow_with_raster_fields_takes_no_cell() {
+        let mut pfeil = el(
+            json!({"art": "pfeil", "id": "p", "von": [0, 0], "nach": [9, 9],
+            "raster": "1", "col": 0, "row": 0}),
+        );
+        assert_eq!(super::zelle(&pfeil), None);
+        pfeil.insert("art".into(), "strich".into());
+        assert_eq!(super::zelle(&pfeil), None);
+        // Without `an` it is refused like any arrow, not laid in the cell.
+        pfeil.insert("art".into(), "pfeil".into());
+        assert!(lege_alle(Vec::new(), &mut [pfeil]).is_err());
     }
 
     #[test]

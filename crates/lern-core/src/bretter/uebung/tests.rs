@@ -5874,3 +5874,18 @@ fn schreibort_is_app_for_old_wishes_and_papier_when_chosen() {
     }))
     .is_err());
 }
+
+#[test]
+fn an_exercise_on_paper_starts_and_logs_its_schreibort() {
+    let (_d, _dr, v, blatt) = vault();
+    let schreibort = |w: &UebungWunsch| {
+        let b = begonnen(&v, w);
+        let log = protokoll::lesen(&v, Some(&b.kopf.id)).unwrap();
+        let plan = log.iter().find(|e| e["art"] == "wb_plan").unwrap();
+        plan.get("schreibort").cloned()
+    };
+    let mut w = wunsch(&blatt, true, false);
+    assert_eq!(schreibort(&w), None);
+    w.schreibort = Schreibort::Papier;
+    assert_eq!(schreibort(&w), Some(json!("papier")));
+}
