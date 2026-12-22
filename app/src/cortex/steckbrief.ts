@@ -279,6 +279,62 @@ export interface AuffrischenApi {
 }
 
 /**
+ * Sanitizes `CortexAngaben` before sending to Rust: removes any `loesung_zu` entries with empty
+ * keys or empty sheet IDs so Serde deserialization into `BTreeMap<Id, Id>` never fails.
+ */
+export function bereinigeAngaben(angaben: CortexAngaben): CortexAngaben {
+  const roh = angaben.loesung_zu ?? {};
+  const loesung_zu: Record<string, string> = {};
+  for (const [k, v] of Object.entries(roh)) {
+    if (k.trim() && v.trim()) {
+      loesung_zu[k] = v;
+    }
+  }
+  return { ...angaben, loesung_zu };
+}
+
+/**
+ * Merges only newly discovered files into `angaben` without overwriting any manual roles,
+ * `aufgespart` locks, notation, or exam settings (mirrors `lern-core::cortex::cortex_auffrischen`).
+ */
+export function mergeNeueDateienInAngaben(
+  angaben: CortexAngaben,
+  neueDateien: readonly CortexDatei[],
+): CortexAngaben {
+  if (neueDateien.length === 0) return angaben;
+  const relevant = [...(angaben.relevant ?? [])];
+  const altpruefungen = [...(angaben.altpruefungen ?? [])];
+  const zweitskript = [...(angaben.zweitskript ?? [])];
+  let hauptskriptum = angaben.hauptskriptum ?? null;
+
+  for (const d of neueDateien) {
+    if (d.art === "altpruefung") {
+      if (angaben.art === "fach" && !altpruefungen.some((p) => p.datei === d.kennung)) {
+        altpruefungen.push({ datei: d.kennung, von: "unbekannt", aufgaben: [] });
+      }
+      if (!relevant.includes(d.kennung)) relevant.push(d.kennung);
+    } else if (d.art === "skript") {
+      if (!hauptskriptum) {
+        hauptskriptum = d.kennung;
+      } else if (hauptskriptum !== d.kennung && !zweitskript.includes(d.kennung)) {
+        zweitskript.push(d.kennung);
+      }
+      if (!relevant.includes(d.kennung)) relevant.push(d.kennung);
+    } else {
+      if (!relevant.includes(d.kennung)) relevant.push(d.kennung);
+    }
+  }
+
+  return {
+    ...angaben,
+    hauptskriptum,
+    zweitskript,
+    relevant,
+    altpruefungen,
+  };
+}
+
+/**
  * Refreshes a Cortex folder: calls native `cortex_auffrischen` when available, else merges only
  * newly discovered files via `cortexDurchsehen` + `cortexEinrichten` without overwriting any
  * existing manual roles, `aufgespart` locks, notation, or exam settings.
@@ -329,30 +385,7 @@ export async function cortexAuffrischenSicher(
     return { neueDateien: [], durchsicht: durch };
   }
 
-  let aktualisiert: CortexAngaben = {
-    ...angaben,
-    relevant: [...(angaben.relevant ?? [])],
-    altpruefungen: [...(angaben.altpruefungen ?? [])],
-    zweitskript: [...(angaben.zweitskript ?? [])],
-  };
-  for (const d of neueDateien) {
-    if (d.art === "altpruefung") {
-      aktualisiert.altpruefungen = [
-        ...(aktualisiert.altpruefungen ?? []),
-        { datei: d.kennung, von: "unbekannt", aufgaben: [] },
-      ];
-    } else if (d.art === "skript") {
-      if (!aktualisiert.hauptskriptum) {
-        aktualisiert.hauptskriptum = d.kennung;
-      } else {
-        aktualisiert.zweitskript = [...(aktualisiert.zweitskript ?? []), d.kennung];
-      }
-      aktualisiert.relevant = [...(aktualisiert.relevant ?? []), d.kennung];
-    } else {
-      aktualisiert.relevant = [...(aktualisiert.relevant ?? []), d.kennung];
-    }
-  }
-
+  const aktualisiert = bereinigeAngaben(mergeNeueDateienInAngaben(angaben, neueDateien));
   await api.cortexEinrichten(vault, ordner, aktualisiert);
   return { neueDateien, durchsicht: { ...durch, angaben: aktualisiert } };
 }

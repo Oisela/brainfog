@@ -13,6 +13,7 @@ import {
   ART_OPTIONEN,
   aufgespartUmschalten,
   berechneLuecken,
+  bereinigeAngaben,
   cortexAuffrischenSicher,
   DATEI_ROLLEN_OPTIONEN,
   dateiName,
@@ -22,6 +23,7 @@ import {
   HILFSMITTEL_OPTIONEN,
   hilfsmittelFuerWF3,
   hilfsmittelZusammenfassung,
+  mergeNeueDateienInAngaben,
   TIEFE_OPTIONEN,
   toggleHilfsmittel,
   type DateiRolle,
@@ -73,7 +75,12 @@ export interface SteckbriefAssistentProps {
   onSchliessen: () => void;
   onFertig: (ergebnis: { fachId?: string; ordner?: string; angaben: CortexAngaben }) => void;
   /** Optional direct-start handlers shown on Step 5. */
-  onDirektStart?: (ziel: "lektion" | "uebung" | "probe", cortexName: string, hilfsmittel: string | null) => void;
+  onDirektStart?: (
+    ziel: "lektion" | "uebung" | "probe",
+    cortexName: string,
+    hilfsmittel: string[],
+    hilfsmittelText: string | null,
+  ) => void;
 }
 
 /**
@@ -109,6 +116,16 @@ export function SteckbriefAssistent({
   const [jahrText, setJahrText] = useState<Record<string, string>>({});
   const [notenText, setNotenText] = useState("");
   const auffrischSperre = useRef(false);
+  const lebtRef = useRef(true);
+  const aRef = useRef(a);
+  aRef.current = a;
+
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!api || !vault || !ordner) {
@@ -201,10 +218,21 @@ export function SteckbriefAssistent({
     setAuffrischt(true);
     setFehler(null);
     try {
-      const ergebnis = await cortexAuffrischenSicher(api, vault, ordner, durch);
+      // Pass current local unsaved state `aRef.current` so manual edits are never clobbered.
+      const vorherMitLokal: CortexDurchsicht | null = durch
+        ? { ...durch, angaben: bereinigeAngaben(aRef.current) }
+        : null;
+      const ergebnis = await cortexAuffrischenSicher(api, vault, ordner, vorherMitLokal);
+      if (!lebtRef.current) return;
       if (ergebnis.durchsicht) {
-        setDurch(ergebnis.durchsicht);
-        setA((alt) => ({ ...alt, ...ergebnis.durchsicht!.angaben }));
+        setDurch((alt) =>
+          alt
+            ? { ...ergebnis.durchsicht!, angaben: mergeNeueDateienInAngaben(aRef.current, ergebnis.neueDateien) }
+            : ergebnis.durchsicht,
+        );
+      }
+      if (ergebnis.neueDateien.length > 0) {
+        setA((alt) => mergeNeueDateienInAngaben(alt, ergebnis.neueDateien));
       }
       const n = ergebnis.neueDateien.length;
       setAuffrischMeldung(
@@ -213,10 +241,10 @@ export function SteckbriefAssistent({
           : `Ordner neu geprüft: ${n} neue ${n === 1 ? "Datei" : "Dateien"} ergänzt (${ergebnis.neueDateien.map((d) => dateiName(d.pfad)).join(", ")}). Bestehende Rollen blieben unverändert.`,
       );
     } catch (e) {
-      setFehler(String(e));
+      if (lebtRef.current) setFehler(String(e));
     } finally {
       auffrischSperre.current = false;
-      setAuffrischt(false);
+      if (lebtRef.current) setAuffrischt(false);
     }
   }
 
@@ -224,30 +252,31 @@ export function SteckbriefAssistent({
     if (laeuft) return;
     setLaeuft(true);
     setFehler(null);
-    const bereinigt: CortexAngaben = {
-      ...a,
+    const bereinigt: CortexAngaben = bereinigeAngaben({
+      ...aRef.current,
       entwurf: alsEntwurf,
-    };
+    });
     try {
       let zielFachId = fachId;
       if (api && vault && ordner) {
         await api.cortexEinrichten(vault, ordner, bereinigt);
-      } else if (!alsEntwurf) {
-        // Minimal-Cortex without a file-vault folder: create subject in vault.
-        const titel = name.trim() || (a.art === "fach" ? "Neues Fach" : "Neuer Bereich");
-        zielFachId = await tauriAnlegenApi.fachAnlegen(titel, a.art === "fach");
+      } else if (!alsEntwurf && !zielFachId) {
+        // Minimal-Cortex without a file-vault folder: create subject only when none exists yet.
+        const titel = name.trim() || (bereinigt.art === "fach" ? "Neues Fach" : "Neuer Bereich");
+        zielFachId = await tauriAnlegenApi.fachAnlegen(titel, bereinigt.art === "fach");
       }
 
       // Sync WF3 exam settings to the subject record when a subject ID is known.
-      if (zielFachId && a.art === "fach") {
-        if (a.termin) await pruefungsdatumSetzen(zielFachId, a.termin).catch(() => {});
-        if (a.pruefer?.trim()) await prueferSetzen(zielFachId, a.pruefer.trim()).catch(() => {});
-        if (a.hilfsmittel && a.hilfsmittel.length > 0) {
-          const wf3 = hilfsmittelFuerWF3(a.hilfsmittel);
+      if (zielFachId && bereinigt.art === "fach") {
+        if (bereinigt.termin) await pruefungsdatumSetzen(zielFachId, bereinigt.termin).catch(() => {});
+        if (bereinigt.pruefer?.trim()) await prueferSetzen(zielFachId, bereinigt.pruefer.trim()).catch(() => {});
+        if (bereinigt.hilfsmittel && bereinigt.hilfsmittel.length > 0) {
+          const wf3 = hilfsmittelFuerWF3(bereinigt.hilfsmittel);
           await hilfsmittelSetzen(zielFachId, wf3.modus, wf3.text).catch(() => {});
         }
       }
 
+      if (!lebtRef.current) return;
       if (alsEntwurf) {
         setAuffrischMeldung("Entwurf gespeichert – du kannst jederzeit genau hier weitermachen.");
         setLaeuft(false);
@@ -255,8 +284,10 @@ export function SteckbriefAssistent({
         onFertig({ fachId: zielFachId, ordner: ordner || undefined, angaben: bereinigt });
       }
     } catch (e) {
-      setFehler(String(e));
-      setLaeuft(false);
+      if (lebtRef.current) {
+        setFehler(String(e));
+        setLaeuft(false);
+      }
     }
   }
 
@@ -547,7 +578,7 @@ export function SteckbriefAssistent({
                                 })
                               }
                             >
-                              <option value="">Zu welchem Übungsblatt?</option>
+                              <option value="">Blatt wählen …</option>
                               {uebungsblaetter.map((b) => (
                                 <option key={b.kennung} value={b.kennung}>
                                   {dateiName(b.pfad)}
@@ -789,7 +820,7 @@ export function SteckbriefAssistent({
                 type="button"
                 aria-label="Lektion starten"
                 title="Direkt eine Lektion in diesem Cortex starten"
-                onClick={() => onDirektStart("lektion", anzeigeName, hilfsmittelText)}
+                onClick={() => onDirektStart("lektion", anzeigeName, a.hilfsmittel ?? [], hilfsmittelText)}
               >
                 Lektion starten
               </button>
@@ -797,7 +828,7 @@ export function SteckbriefAssistent({
                 type="button"
                 aria-label="Übung starten"
                 title="Direkt eine Übung in diesem Cortex starten"
-                onClick={() => onDirektStart("uebung", anzeigeName, hilfsmittelText)}
+                onClick={() => onDirektStart("uebung", anzeigeName, a.hilfsmittel ?? [], hilfsmittelText)}
               >
                 Übung starten
               </button>
@@ -805,7 +836,8 @@ export function SteckbriefAssistent({
                 type="button"
                 aria-label="Probeprüfung starten"
                 title="Direkt eine Probeprüfung mit den gewählten Hilfsmitteln starten"
-                onClick={() => onDirektStart("probe", anzeigeName, hilfsmittelText)}
+                data-testid="steckbrief-direkt-probe"
+                onClick={() => onDirektStart("probe", anzeigeName, a.hilfsmittel ?? [], hilfsmittelText)}
               >
                 Probeprüfung
               </button>

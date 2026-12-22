@@ -1279,7 +1279,7 @@ export function Faecher() {
             }
             setStand((n) => n + 1);
           }}
-          onDirektStart={(ziel, cortexName, hilfsmittel) => {
+          onDirektStart={(ziel, cortexName, hilfsmittel, hilfsmittelText) => {
             setAnlegen(null);
             if (ziel === "lektion") {
               lektionFenster.oeffne({ cortex: cortexName });
@@ -1288,7 +1288,7 @@ export function Faecher() {
             } else {
               window.dispatchEvent(
                 new CustomEvent("brainfog:probepruefung-starten", {
-                  detail: { cortex: cortexName, hilfsmittelText: hilfsmittel },
+                  detail: { cortex: cortexName, hilfsmittel, hilfsmittelText },
                 }),
               );
             }
@@ -1343,6 +1343,7 @@ export function Faecher() {
   if (offenOrdner) {
     return (
       <CortexDetailAnsicht
+        key={offenOrdner.id}
         cortex={offenOrdner}
         startSchritt={offen?.steckbriefSchritt}
         onZurueck={() => {

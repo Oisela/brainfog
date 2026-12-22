@@ -11,6 +11,7 @@ import { SteckbriefAssistent } from "./SteckbriefAssistent";
 import {
   aufgespartUmschalten,
   berechneLuecken,
+  bereinigeAngaben,
   cortexAuffrischenSicher,
   dateiName,
   dateiRolleLesen,
@@ -51,6 +52,16 @@ export function CortexDetailAnsicht({
   const [fehler, setFehler] = useState<string | null>(null);
   const [stand, setStand] = useState(0);
   const auffrischSperre = useRef(false);
+  const lebtRef = useRef(true);
+  const angabenRef = useRef<CortexAngaben | null>(null);
+  const speicherKetteRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    lebtRef.current = true;
+    return () => {
+      lebtRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (startSchritt) setAssistentSchritt(startSchritt);
@@ -61,7 +72,9 @@ export function CortexDetailAnsicht({
     api
       .cortexDurchsehen(cortex.vaultId, cortex.ordner)
       .then((d) => {
-        if (aktuell) setDurchsicht(d);
+        if (!aktuell) return;
+        angabenRef.current = d.angaben;
+        setDurchsicht(d);
       })
       .catch((e) => {
         if (aktuell) setFehler(String(e));
@@ -81,7 +94,10 @@ export function CortexDetailAnsicht({
   const kurzPfad = (pfad: string) =>
     pfad.startsWith(`${cortex.ordner}/`) ? pfad.slice(cortex.ordner.length + 1) : pfad;
 
-  function direktStart(ziel: "lektion" | "uebung" | "probe") {
+  function direktStart(
+    ziel: "lektion" | "uebung" | "probe",
+    ueberschreibung?: { hilfsmittel?: string[]; hilfsmittelText?: string | null },
+  ) {
     if (ziel === "lektion") {
       lektionFenster.oeffne({ cortex: cortex.ordner });
       geheZu("tutor");
@@ -92,29 +108,45 @@ export function CortexDetailAnsicht({
       geheZu("tutor");
       return;
     }
+    const mittel = ueberschreibung?.hilfsmittel ?? angabenRef.current?.hilfsmittel ?? angaben?.hilfsmittel ?? [];
+    const mittelText =
+      ueberschreibung && "hilfsmittelText" in ueberschreibung
+        ? (ueberschreibung.hilfsmittelText ?? null)
+        : hilfsmittelZusammenfassung(mittel);
     window.dispatchEvent(
       new CustomEvent("brainfog:probepruefung-starten", {
         detail: {
           cortex: cortex.ordner,
-          hilfsmittel: angaben?.hilfsmittel ?? [],
-          hilfsmittelText: erlaubt,
+          hilfsmittel: mittel,
+          hilfsmittelText: mittelText,
         },
       }),
     );
     geheZu("tutor");
   }
 
-  async function speichernTeil(neu: CortexAngaben, meldung: string) {
+  function speichernTeil(aktualisiere: (alt: CortexAngaben) => CortexAngaben, meldung: string) {
+    const basis = angabenRef.current ?? durchsicht?.angaben;
+    if (!basis) return Promise.resolve();
+    const naechste = bereinigeAngaben(aktualisiere(basis));
+    // Update ref & optimistic UI synchronously before `await` so rapid consecutive edits never lose updates.
+    angabenRef.current = naechste;
+    setDurchsicht((alt) => (alt ? { ...alt, angaben: naechste } : alt));
     setFehler(null);
-    try {
-      await api.cortexEinrichten(cortex.vaultId, cortex.ordner, neu);
-      setDurchsicht((alt) => (alt ? { ...alt, angaben: neu } : alt));
-      setStatusMeldung(meldung);
-      window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
-      onGeaendert?.();
-    } catch (e) {
-      setFehler(String(e));
-    }
+
+    const lauf = speicherKetteRef.current.then(async () => {
+      try {
+        await api.cortexEinrichten(cortex.vaultId, cortex.ordner, naechste);
+        if (!lebtRef.current) return;
+        setStatusMeldung(meldung);
+        window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
+        onGeaendert?.();
+      } catch (e) {
+        if (lebtRef.current) setFehler(String(e));
+      }
+    });
+    speicherKetteRef.current = lauf;
+    return lauf;
   }
 
   async function auffrischen() {
@@ -123,8 +155,14 @@ export function CortexDetailAnsicht({
     setAuffrischt(true);
     setFehler(null);
     try {
-      const res = await cortexAuffrischenSicher(api, cortex.vaultId, cortex.ordner, durchsicht);
-      if (res.durchsicht) setDurchsicht(res.durchsicht);
+      const vorher =
+        durchsicht && angabenRef.current ? { ...durchsicht, angaben: angabenRef.current } : durchsicht;
+      const res = await cortexAuffrischenSicher(api, cortex.vaultId, cortex.ordner, vorher);
+      if (!lebtRef.current) return;
+      if (res.durchsicht) {
+        angabenRef.current = res.durchsicht.angaben;
+        setDurchsicht(res.durchsicht);
+      }
       const n = res.neueDateien.length;
       setStatusMeldung(
         n === 0
@@ -134,10 +172,10 @@ export function CortexDetailAnsicht({
       window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
       onGeaendert?.();
     } catch (e) {
-      setFehler(String(e));
+      if (lebtRef.current) setFehler(String(e));
     } finally {
       auffrischSperre.current = false;
-      setAuffrischt(false);
+      if (lebtRef.current) setAuffrischt(false);
     }
   }
 
@@ -150,15 +188,16 @@ export function CortexDetailAnsicht({
           ordner={cortex.ordner}
           startSchritt={assistentSchritt}
           onSchliessen={() => setAssistentSchritt(null)}
-          onFertig={() => {
+          onFertig={({ angaben: neu }) => {
+            angabenRef.current = neu;
             setAssistentSchritt(null);
             setStand((n) => n + 1);
             window.dispatchEvent(new Event(DATEIEN_GEAENDERT));
             onGeaendert?.();
           }}
-          onDirektStart={(ziel) => {
+          onDirektStart={(ziel, _name, hilfsmittel, hilfsmittelText) => {
             setAssistentSchritt(null);
-            direktStart(ziel);
+            direktStart(ziel, { hilfsmittel, hilfsmittelText });
           }}
         />
       </section>
@@ -289,7 +328,7 @@ export function CortexDetailAnsicht({
           onAendern={
             angaben
               ? (neu: CortexNotationsEintrag[]) =>
-                  void speichernTeil({ ...angaben, notation: neu }, "Notationstabelle gespeichert.")
+                  void speichernTeil((alt) => ({ ...alt, notation: neu }), "Notationstabelle gespeichert.")
               : undefined
           }
         />
@@ -331,7 +370,7 @@ export function CortexDetailAnsicht({
                       className={istAufgespart ? "cortex-aufgespart-btn aktiv" : "cortex-aufgespart-btn"}
                       onClick={() =>
                         void speichernTeil(
-                          aufgespartUmschalten(angaben, d.kennung, !istAufgespart),
+                          (alt) => aufgespartUmschalten(alt, d.kennung, !istAufgespart),
                           istAufgespart
                             ? `„${kurzPfad(d.pfad)}“ wieder für Übungen freigegeben.`
                             : `„${kurzPfad(d.pfad)}“ aufgespart (für Lektionen & Übungen gesperrt).`,

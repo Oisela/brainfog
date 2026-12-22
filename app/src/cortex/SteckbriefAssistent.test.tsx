@@ -10,6 +10,7 @@ import { SteckbriefAssistent } from "./SteckbriefAssistent";
 import {
   aufgespartUmschalten,
   berechneLuecken,
+  bereinigeAngaben,
   cortexAuffrischenSicher,
   dateiRolleLesen,
   dateiRolleSetzen,
@@ -17,9 +18,16 @@ import {
   renderKatexSicher,
   toggleHilfsmittel,
 } from "./steckbrief";
+import { tauriAnlegenApi } from "../anlegen/api";
+import { hilfsmittelSetzen } from "../api";
+
+vi.mock("../anlegen/api", () => ({
+  tauriAnlegenApi: {
+    fachAnlegen: vi.fn(async () => "f-neu"),
+  },
+}));
 
 vi.mock("../api", () => ({
-  fachAnlegen: vi.fn(async () => "f-neu"),
   hilfsmittelSetzen: vi.fn(async () => undefined),
   prueferSetzen: vi.fn(async () => undefined),
   pruefungsdatumSetzen: vi.fn(async () => undefined),
@@ -291,5 +299,216 @@ describe("WF6 NotationsTabelle, SteckbriefAssistent & CortexDetailAnsicht", () =
     expect(wurzel.querySelector("[data-testid='cortex-status-meldung']")?.textContent).toContain("Manuelle Rollen blieben erhalten");
 
     window.removeEventListener("brainfog:probepruefung-starten", listener);
+  });
+});
+
+describe("WF6 review regression tests (#834)", () => {
+  it("Fix #1: strips empty loesung_zu values before sending to Rust BTreeMap<Id, Id>", () => {
+    const roh: CortexAngaben = {
+      art: "fach",
+      loesung_zu: { "id-loes1": "", "id-loes2": "id-blatt1", "": "id-blatt2" },
+    };
+    expect(bereinigeAngaben(roh).loesung_zu).toEqual({ "id-loes2": "id-blatt1" });
+  });
+
+  it("Fix #2: auffrischen inside SteckbriefAssistent preserves unsaved local edits while adding new files", async () => {
+    const basis = beispielDurchsicht();
+    const mitNeu: CortexDurchsicht = {
+      ...basis,
+      dateien: [...basis.dateien, { kennung: "id-neu", pfad: "Elektrostatik/blatt-02.pdf", art: "uebungsblatt" }],
+    };
+    const api = {
+      cortexDurchsehen: vi
+        .fn()
+        .mockResolvedValueOnce(basis)
+        .mockResolvedValueOnce(mitNeu),
+      cortexEinrichten: vi.fn(async () => ({})),
+    };
+    await act(async () => {
+      root.render(
+        <SteckbriefAssistent
+          api={api}
+          vault="v1"
+          ordner="Elektrostatik"
+          startSchritt={3}
+          onSchliessen={vi.fn()}
+          onFertig={vi.fn()}
+        />,
+      );
+    });
+    // Make an unsaved local edit in Step 3 (toggle skript).
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>("[data-testid='hilfsmittel-skript']")!.click();
+    });
+    // Go to Step 4 and click Auffrischen.
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>("[data-testid='steckbrief-weiter']")!.click();
+    });
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>("[data-testid='steckbrief-auffrischen']")!.click();
+    });
+    // Now save in Step 5 and verify both the unsaved local edit AND the newly discovered file are present.
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>("[data-testid='steckbrief-weiter']")!.click();
+    });
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>("[data-testid='steckbrief-weiter']")!.click();
+    });
+    expect(api.cortexEinrichten).toHaveBeenLastCalledWith(
+      "v1",
+      "Elektrostatik",
+      expect.objectContaining({
+        hilfsmittel: ["cheatsheet", "skript"],
+        relevant: expect.arrayContaining(["id-neu"]),
+      }),
+    );
+  });
+
+  it("Fix #3: does not call fachAnlegen when editing an existing subject without a folder", async () => {
+    const onFertig = vi.fn();
+    await act(async () => {
+      root.render(
+        <SteckbriefAssistent
+          fachId="f-existing"
+          startName="Elektrostatik"
+          startSchritt={3}
+          onSchliessen={vi.fn()}
+          onFertig={onFertig}
+        />,
+      );
+    });
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>("[data-testid='hilfsmittel-nichts']")!.click();
+    });
+    // Step 3 -> 4 -> 5 -> Save
+    const weiter = () => wurzel.querySelector<HTMLButtonElement>("[data-testid='steckbrief-weiter']")!;
+    await act(async () => weiter().click());
+    await act(async () => weiter().click());
+    await act(async () => weiter().click());
+
+    expect(tauriAnlegenApi.fachAnlegen).not.toHaveBeenCalled();
+    expect(hilfsmittelSetzen).toHaveBeenCalledWith("f-existing", "keine", null);
+    expect(onFertig).toHaveBeenCalledWith(expect.objectContaining({ fachId: "f-existing" }));
+  });
+
+  it("Fix #4: rapid consecutive edits in CortexDetailAnsicht do not suffer lost updates", async () => {
+    const durch = beispielDurchsicht();
+    let resolveFirst!: () => void;
+    const firstPromise = new Promise<void>((r) => {
+      resolveFirst = r;
+    });
+    const cortexEinrichten = vi
+      .fn()
+      .mockImplementationOnce(() => firstPromise)
+      .mockResolvedValue({});
+    const api = {
+      cortexDurchsehen: vi.fn(async () => durch),
+      cortexEinrichten,
+    };
+
+    await act(async () => {
+      root.render(
+        <CortexDetailAnsicht
+          cortex={{ id: "ordner-cortex:v1:Elektrostatik", vaultId: "v1", ordner: "Elektrostatik", dateien: [] }}
+          api={api}
+          onZurueck={vi.fn()}
+        />,
+      );
+    });
+
+    // Trigger edit 1 (remove first notation entry) while save 1 is still pending.
+    const removeBtn = wurzel.querySelector<HTMLButtonElement>("button[aria-label^='Notation ']")!;
+    await act(async () => removeBtn.click());
+
+    // Immediately trigger edit 2 (toggle aufgespart off) before save 1 resolves.
+    const aufgespartBtn = wurzel.querySelector<HTMLButtonElement>("button[role='switch']")!;
+    await act(async () => aufgespartBtn.click());
+
+    await act(async () => {
+      resolveFirst();
+      await Promise.resolve();
+    });
+
+    expect(cortexEinrichten).toHaveBeenCalledTimes(2);
+    const secondPayload = cortexEinrichten.mock.calls[1][2] as CortexAngaben;
+    // Both edits must be preserved in the second persisted payload!
+    expect(secondPayload.notation).toHaveLength(1);
+    expect(secondPayload.aufgespart).toEqual([]);
+  });
+
+  it("Fix #5: direct-start Probeprüfung from Step 5 uses freshly selected hilfsmittel", async () => {
+    const durch = beispielDurchsicht(); // starts with ["cheatsheet"]
+    const api = {
+      cortexDurchsehen: vi.fn(async () => durch),
+      cortexEinrichten: vi.fn(async () => ({})),
+    };
+    const probeEvents: CustomEvent[] = [];
+    const listener = (e: Event) => probeEvents.push(e as CustomEvent);
+    window.addEventListener("brainfog:probepruefung-starten", listener);
+
+    await act(async () => {
+      root.render(
+        <CortexDetailAnsicht
+          cortex={{ id: "ordner-cortex:v1:Elektrostatik", vaultId: "v1", ordner: "Elektrostatik", dateien: [] }}
+          api={api}
+          startSchritt={3}
+          onZurueck={vi.fn()}
+        />,
+      );
+    });
+
+    // Change hilfsmittel to "nichts" in Step 3.
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>("[data-testid='hilfsmittel-nichts']")!.click();
+    });
+    // Jump to Step 5 and click direct-start Probeprüfung.
+    const weiter = () => wurzel.querySelector<HTMLButtonElement>("[data-testid='steckbrief-weiter']")!;
+    await act(async () => weiter().click());
+    await act(async () => weiter().click());
+    await act(async () => {
+      wurzel.querySelector<HTMLButtonElement>("[data-testid='steckbrief-direkt-probe']")!.click();
+    });
+
+    expect(probeEvents).toHaveLength(1);
+    expect(probeEvents[0].detail).toEqual({
+      cortex: "Elektrostatik",
+      hilfsmittel: ["nichts"],
+      hilfsmittelText: "Nichts (Stift & Papier)",
+    });
+
+    window.removeEventListener("brainfog:probepruefung-starten", listener);
+  });
+
+  it("Fix #6: cortexAuffrischenSicher fallback is idempotent and skips altpruefungen when art !== 'fach'", async () => {
+    const vorher: CortexDurchsicht = {
+      dateien: [],
+      angaben: { art: "projekt", relevant: [], altpruefungen: [] },
+      gespeichert: true,
+      hinweise: [],
+      andere_cortexe: [],
+    };
+    const mitAlt: CortexDurchsicht = {
+      ...vorher,
+      dateien: [{ kennung: "id-alt-neu", pfad: "Projekt/klausur-2025.pdf", art: "altpruefung" }],
+    };
+    const cortexDurchsehen = vi.fn(async () => mitAlt);
+    const cortexEinrichten = vi.fn(async () => ({}));
+
+    const res1 = await cortexAuffrischenSicher({ cortexDurchsehen, cortexEinrichten }, "v1", "Projekt", vorher);
+    expect(res1.neueDateien).toHaveLength(1);
+    expect(cortexEinrichten).toHaveBeenCalledWith(
+      "v1",
+      "Projekt",
+      expect.objectContaining({
+        art: "projekt",
+        relevant: ["id-alt-neu"],
+        altpruefungen: [],
+      }),
+    );
+
+    // Second refresh with updated state must be idempotent (0 new files, no second write).
+    const res2 = await cortexAuffrischenSicher({ cortexDurchsehen, cortexEinrichten }, "v1", "Projekt", res1.durchsicht);
+    expect(res2.neueDateien).toHaveLength(0);
+    expect(cortexEinrichten).toHaveBeenCalledTimes(1);
   });
 });
