@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Datei } from "../../../../typen/Datei";
 import type { Farbe } from "../../../../typen/Farbe";
@@ -10,7 +10,7 @@ import { oeffneInDateien } from "../../explorer/oeffnen";
 import { useNavigation } from "../../layout/navigation";
 import { latexApi } from "../../schreiben/latex/api";
 import { LatexArbeitsflaeche } from "../../schreiben/latex/LatexArbeitsflaeche";
-import { KamSkalaKontext } from "../stand";
+import { AufklappKontext, KamSkalaKontext } from "../stand";
 import "../karten-k2.css";
 import "../../schreiben/latex/latex.css";
 import "./pdf.css";
@@ -36,18 +36,13 @@ type Lage =
   | { art: "da"; vault: string; datei: Datei }
   | { art: "fehlt"; titel: string; grund: string; name?: string };
 
+const stopp = (e: SyntheticEvent) => e.stopPropagation();
 const basename = (pfad: string) => pfad.split("/").at(-1) ?? pfad;
 
-/** Finds a sibling `.tex` source for a PDF (`<stem>.tex` first, else `main.tex` inside a subfolder). */
+/** The `.tex` source of a PDF: the file of the same name beside it. */
 export function findeTexZuPdf(dateien: Datei[], pdfPfad: string): Datei | null {
-  const slash = pdfPfad.lastIndexOf("/");
-  const ordner = slash >= 0 ? pdfPfad.slice(0, slash + 1) : "";
-  const stamm = pdfPfad.replace(/\.pdf$/i, "");
-  return (
-    dateien.find((d) => d.da && d.pfad.toLowerCase() === `${stamm}.tex`.toLowerCase()) ??
-    (ordner ? dateien.find((d) => d.da && d.pfad.toLowerCase() === `${ordner}main.tex`.toLowerCase()) : undefined) ??
-    null
-  );
+  const tex = pdfPfad.replace(/\.pdf$/i, ".tex").toLowerCase();
+  return dateien.find((d) => d.da && d.pfad.toLowerCase() === tex) ?? null;
 }
 
 /**
@@ -58,16 +53,16 @@ export function findeTexZuPdf(dateien: Datei[], pdfPfad: string): Datei | null {
 export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
   const { geheZu } = useNavigation();
   const kamSkala = useContext(KamSkalaKontext);
+  const klappe = useContext(AufklappKontext);
   const [lage, setLage] = useState<Lage>({ art: "laedt" });
   const [texQuelle, setTexQuelle] = useState<{ vault: string; vaultPfad: string | null; datei: Datei } | null>(null);
   const [variante, setVariante] = useState<1 | 2>(1);
   const [latexOffen, setLatexOffen] = useState(false);
   const [ran, setRan] = useState(false);
   const [weg, setWeg] = useState({ x: 0, y: 0 });
-  const [pdfVersion, setPdfVersion] = useState(0);
+  const [neuladen, setNeuladen] = useState(0);
+  const [exportFehler, setExportFehler] = useState<string | null>(null);
   const [vorschauHaupt, setVorschauHaupt] = useState<{ haupt: string | null } | null>(null);
-  const vorschauHauptRef = useRef(vorschauHaupt);
-  vorschauHauptRef.current = vorschauHaupt;
   const [aktiv, setAktiv] = useState(false);
   const aktivRef = useRef(aktiv);
   aktivRef.current = aktiv;
@@ -80,7 +75,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
     setTexQuelle(null);
     setLatexOffen(false);
     setVorschauHaupt(null);
-    setPdfVersion(0);
+    setExportFehler(null);
     (async () => {
       const gefunden = await invoke<[string, Datei] | null>("brett_kachel_datei", { ziel: el.ziel });
       if (!aktuell) return;
@@ -148,26 +143,51 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
     };
   }, [aktiv]);
 
-  const schliesseLatex = useCallback(() => {
+  /** Back to the board: the last green build becomes the tile's PDF; without one nothing is written. */
+  const schliesseLatex = () => {
     setLatexOffen(false);
     setRan(false);
     setWeg({ x: 0, y: 0 });
-    if (vorschauHauptRef.current) {
-      setVorschauHaupt(null);
-      setPdfVersion((v) => v + 1);
-    }
-  }, []);
+    if (!vorschauHaupt || !texQuelle || lage.art !== "da") return;
+    const { haupt } = vorschauHaupt;
+    // Built from another main file: that is not this PDF's content.
+    if (haupt && !`/${texQuelle.datei.pfad}`.endsWith(`/${haupt.replace(/^\.\//, "")}`)) return zurVaultPdf();
+    latexApi.exportieren(texPfad, haupt, `${texQuelle.vaultPfad}/${lage.datei.pfad}`).then(exportiert, (f) => {
+      setExportFehler(String(f));
+      zurVaultPdf();
+    });
+  };
+  const schliesseRef = useRef(schliesseLatex);
+  schliesseRef.current = schliesseLatex;
 
   useEffect(() => {
     if (!latexOffen) return;
     const esc = (e: globalThis.KeyboardEvent) => {
       if (e.defaultPrevented || e.key !== "Escape" || document.activeElement?.closest(".cm-editor")) return;
       e.stopPropagation();
-      schliesseLatex();
+      schliesseRef.current();
     };
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
-  }, [latexOffen, schliesseLatex]);
+  }, [latexOffen]);
+
+  useEffect(() => {
+    if (!latexOffen || variante !== 2) return;
+    klappe(el.id, true);
+    return () => klappe(el.id, false);
+  }, [latexOffen, variante, el.id, klappe]);
+
+  // React events of a portal bubble through the React tree: without this the board takes them in both modes.
+  const vomBrettFern = {
+    onClick: stopp,
+    onDoubleClick: stopp,
+    onContextMenu: stopp,
+    onKeyDown: (e: ReactKeyboardEvent) => {
+      e.stopPropagation();
+      // Stopped here, it never reaches the document listener above.
+      if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element).closest(".cm-editor")) schliesseLatex();
+    },
+  };
 
   useEffect(() => {
     const n = aufgeklappt.current;
@@ -206,15 +226,18 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
   const zeigeVorschau = Boolean(vorschauHaupt && texPfad);
   const lesen = useCallback(() => explorerApi.lesen(vault, kennung), [vault, kennung]);
   const vorschauLesen = useCallback(() => latexApi.pdfLesen(texPfad, vorschauHaupt?.haupt ?? null), [texPfad, vorschauHaupt?.haupt]);
+  function zurVaultPdf() {
+    setVorschauHaupt(null);
+    setNeuladen((n) => n + 1);
+  }
   const exportiert = useCallback(() => {
     if (texQuelle) void latexApi.einlesen(texQuelle.vault).catch(() => {});
     if (vault && kennung) pdfCacheUngueltig(`datei:${vault}:${kennung}`);
-    setVorschauHaupt(null);
-    setPdfVersion((v) => v + 1);
+    zurVaultPdf();
   }, [texQuelle, vault, kennung]);
   const vorschauAktualisieren = useCallback((haupt: string | null) => {
     setVorschauHaupt({ haupt });
-    setPdfVersion((v) => v + 1);
+    setNeuladen((n) => n + 1);
   }, []);
   const onFehler = useCallback(
     (grund: string) =>
@@ -294,8 +317,10 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
               aria-label={`LaTeX öffnen: ${basename(texQuelle.datei.pfad)}`}
               onClick={(e) => {
                 e.stopPropagation();
-                if (texQuelle.vaultPfad) setLatexOffen(true);
-                else {
+                if (texQuelle.vaultPfad) {
+                  setExportFehler(null);
+                  setLatexOffen(true);
+                } else {
                   oeffneInDateien(texQuelle.vault, texQuelle.datei.kennung);
                   geheZu("dateien");
                 }
@@ -320,10 +345,16 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
             </span>
           </span>
         )}
+        {exportFehler && (
+          <p className="fehler brett-pdf-hinweis" role="alert">
+            PDF nicht aktualisiert: {exportFehler}
+          </p>
+        )}
         <div className="brett-pdf-inhalt">
           {lage.art === "da" && (
             <PdfFenster
-              key={`${lage.datei.kennung}:${pdfVersion}`}
+              key={lage.datei.kennung}
+              neuladen={neuladen}
               datei={lage.datei.pfad}
               seite={el.seite ?? 1}
               sprung={sprung}
@@ -359,6 +390,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                 role="region"
                 aria-label={`LaTeX über dem Board: ${basename(texQuelle.datei.pfad)}`}
                 onPointerDown={schiebe}
+                {...vomBrettFern}
                 style={{
                   position: "absolute",
                   left: (ran ? 0 : 28) + weg.x,
@@ -374,6 +406,7 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                   speichern={(vorher, text) => explorerApi.textSchreiben(texQuelle.vault, texQuelle.datei.kennung, vorher, text)}
                   text={{ id: texQuelle.datei.kennung, dateiVault: texQuelle.vault, titel: basename(texQuelle.datei.pfad) }}
                   onDateienNeu={exportiert}
+                  onPdfNeu={vorschauAktualisieren}
                   kopfAktionen={
                     <>
                       <button
@@ -402,9 +435,8 @@ export function PdfKachel({ el, style }: { el: PdfEl; style: CSSProperties }) {
                   className="latex-platz latex-aufgeklappt"
                   role="region"
                   aria-label="LaTeX neben der PDF-Kachel"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onDoubleClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => e.stopPropagation()}
+                  onPointerDown={stopp}
+                  {...vomBrettFern}
                   style={{
                     inset: "auto",
                     left: (Number(style.left) || wurzel.current.offsetLeft || 0) - (Number(style.width) || wurzel.current.offsetWidth || 0),

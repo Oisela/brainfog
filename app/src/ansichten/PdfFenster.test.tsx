@@ -272,6 +272,30 @@ describe("PdfFenster: every page below the other (0.6, T2)", () => {
     expect(nummer()).toBe("3");
   });
 
+  it("reads the file again on `neuladen` and keeps page, place and zoom, also with a jump (WBC1)", async () => {
+    gelegt();
+    wurzel = document.createElement("div");
+    document.body.append(wurzel);
+    root = createRoot(wurzel);
+    const lesen = vi.fn(async () => new ArrayBuffer(1));
+    const fenster = (neuladen: number) => <PdfFenster datei="lang.pdf" seite={1} sprung={{ seite: 3, nr: 1 }} lesen={lesen} neuladen={neuladen} onFehler={() => {}} />;
+    await act(async () => root.render(fenster(0)));
+    await act(async () => wurzel.querySelector<HTMLElement>("[aria-label='Größer']")!.click());
+    const zoom = wurzel.querySelector<HTMLElement>(".pdf-blatt")!.style.width;
+    await scrolle(9300);
+    expect(nummer()).toBe("10");
+    await act(async () => root.render(fenster(1)));
+    expect(lesen).toHaveBeenCalledTimes(2);
+    expect(nummer()).toBe("10");
+    expect(flaeche().scrollTop).toBe(9300);
+    expect(wurzel.querySelector<HTMLElement>(".pdf-blatt")!.style.width).toBe(zoom);
+    // A shorter file ends at its last page.
+    dokument.seiten = 4;
+    await act(async () => root.render(fenster(2)));
+    expect(nummer()).toBe("4");
+    expect(flaeche().scrollTop).toBe(3000);
+  });
+
   it("reads the page most of which is in view: a small page he went to stays his, also at the end (Prüfer, Muss 1)", async () => {
     // Pages 250 px high, 600 px of view: two and a half pages at once.
     gelegt(250);

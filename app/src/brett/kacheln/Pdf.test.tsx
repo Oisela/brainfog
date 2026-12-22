@@ -19,6 +19,7 @@ const vaults = vi.hoisted(() => ({
   dateiLesen: vi.fn(),
   notizenLesen: vi.fn(),
   latexPdfLesen: vi.fn(),
+  latexExport: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({
   // The writing side of the PDF view asks whether it runs in the app.
@@ -48,6 +49,10 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (befehl === "latex_pdf_lesen") {
       vaults.latexPdfLesen(args);
       return new ArrayBuffer(2);
+    }
+    if (befehl === "latex_pdf_exportieren") {
+      vaults.latexExport(args);
+      return { pfad: args.zielPfad, bytes: 2 };
     }
     if (befehl === "dateien_einlesen") return null;
     if (befehl === "wb_protokoll") return null;
@@ -139,6 +144,7 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     vaults.dateiLesen.mockClear();
     vaults.notizenLesen.mockClear();
     vaults.latexPdfLesen.mockClear();
+    vaults.latexExport.mockReset();
     latexCallbacks.onDateienNeu = undefined;
     latexCallbacks.onPdfNeu = undefined;
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(500);
@@ -347,7 +353,8 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     const pdf = datei("01PDFTEX0000000000000000001", "Optik/blatt-1.pdf");
     const main = datei("01MAIN000000000000000000001", "Sub/main.tex");
     expect(findeTexZuPdf([tex, pdf], "Optik/blatt-1.pdf")?.kennung).toBe(tex.kennung);
-    expect(findeTexZuPdf([main], "Sub/abgabe.pdf")?.kennung).toBe(main.kennung);
+    expect(findeTexZuPdf([main], "Sub/main.pdf")?.kennung).toBe(main.kennung);
+    expect(findeTexZuPdf([main], "Sub/abgabe.pdf")).toBeNull();
     expect(findeTexZuPdf([datei("01ROOT000000000000000000001", "main.tex")], "einzeln.pdf")).toBeNull();
 
     // Without sibling .tex: no button.
@@ -433,41 +440,94 @@ describe("PDF-Kachel (0.8.9, A3, Punkte 14–18)", () => {
     }
   });
 
-  it("stops editor keys from reaching BrettFlaeche.taste in mode 2 and respects defaultPrevented Escape", async () => {
-    const tex = datei("01TEX0000000000000000000002", "Optik/blatt-2.tex");
-    const pdf = datei("01PDFTEX0000000000000000002", "Optik/blatt-2.pdf");
+  /** Opens the workspace of a tile `id` in `modus` and returns its overlay. */
+  const oeffne = async (modus: 1 | 2, id: string, weitere: BrettLiegend[] = []) => {
+    const tex = datei(`01TEX${id}`, "Optik/blatt.tex");
+    const pdf = datei(`01PDF${id}`, "Optik/blatt.pdf");
     vaults.dateien = { v1: [pdf, tex] };
-    await zeige([pdfKachel("pt2", pdf.kennung)]);
+    await zeige([pdfKachel(id, pdf.kennung), ...weitere]);
     await act(async () => new Promise((r) => setTimeout(r, 0)));
-
-    const m2 = [...box.querySelectorAll<HTMLButtonElement>(".latex-oeffnen .auswahl button")][1];
-    await act(async () => m2.click());
+    await act(async () => box.querySelectorAll<HTMLButtonElement>(".latex-oeffnen .auswahl button")[modus - 1].click());
     await act(async () => box.querySelector<HTMLButtonElement>(".latex-oeffnen > button")!.click());
+    return document.body.querySelector<HTMLElement>(modus === 1 ? ".latex-huelle" : ".latex-aufgeklappt")!;
+  };
+  const schliesse = async (huelle: HTMLElement, modus: 1 | 2) => {
+    const knopf = [...huelle.querySelectorAll("button")].find((b) => b.textContent === (modus === 1 ? "Aufs Board" : "LaTeX zu"))!;
+    await act(async () => knopf.click());
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+  };
 
-    const aufgeklappt = box.querySelector<HTMLElement>(".latex-aufgeklappt")!;
-    const editor = aufgeklappt.querySelector<HTMLElement>(".cm-content")!;
+  it.each([1, 2] as const)("keeps keys, clicks and the context menu of the editor from the board (mode %i)", async (modus) => {
+    const huelle = await oeffne(modus, "tasten");
+    const editor = huelle.querySelector<HTMLElement>(".cm-content")!;
     const welt = box.querySelector<HTMLElement>(".brett-welt")!;
     const vorher = welt.style.transform;
-
-    const tasten: Array<{ key: string; ctrlKey?: boolean }> = [
-      { key: "z" },
-      { key: "-" },
-      { key: "+" },
-      { key: "0" },
-      { key: "ArrowLeft" },
-      { key: "z", ctrlKey: true },
-    ];
-    for (const t of tasten) {
+    for (const t of [{ key: "z" }, { key: "-" }, { key: "+" }, { key: "=" }, { key: "0" }, { key: "ArrowLeft" }, { key: "Delete" }, { key: "z", ctrlKey: true }]) {
       const ev = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...t });
       await act(async () => void editor.dispatchEvent(ev));
-      expect(ev.defaultPrevented).toBe(false);
+      expect(ev.defaultPrevented, t.key).toBe(false);
     }
     expect(welt.style.transform).toBe(vorher);
+    const rechts = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    await act(async () => void huelle.querySelector("[data-testid='latex-arbeitsflaeche']")!.dispatchEvent(rechts));
+    expect(rechts.defaultPrevented).toBe(false);
 
     const abgefangen = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     abgefangen.preventDefault();
     await act(async () => void document.dispatchEvent(abgefangen));
-    expect(box.querySelector(".latex-aufgeklappt")).not.toBeNull();
+    expect(huelle.isConnected).toBe(true);
+    // Escape on a control of the workspace still closes it.
+    await act(async () => void huelle.querySelector("button")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(huelle.isConnected).toBe(false);
+  });
+
+  it.each([1, 2] as const)("puts the last green build into the tile's PDF on closing, and only that (mode %i)", async (modus) => {
+    // Without a green build nothing is written.
+    await schliesse(await oeffne(modus, "zu"), modus);
+    expect(vaults.latexExport).not.toHaveBeenCalled();
+
+    // Built from another main file: not this PDF's content.
+    let huelle = await oeffne(modus, "zu");
+    await act(async () => latexCallbacks.onPdfNeu?.("anderes.tex"));
+    await schliesse(huelle, modus);
+    expect(vaults.latexExport).not.toHaveBeenCalled();
+
+    huelle = await oeffne(modus, "zu");
+    await act(async () => latexCallbacks.onPdfNeu?.("blatt.tex"));
+    const gelesen = vaults.dateiLesen.mock.calls.length;
+    await schliesse(huelle, modus);
+    expect(vaults.latexExport).toHaveBeenCalledExactlyOnceWith({ pfad: "/uni/Optik/blatt.tex", hauptdatei: "blatt.tex", zielPfad: "/uni/Optik/blatt.pdf" });
+    expect(pdfCacheUngueltig).toHaveBeenCalledWith("datei:v1:01PDFzu");
+    expect(vaults.dateiLesen.mock.calls.length).toBe(gelesen + 1);
+
+    // A failed write is said, not swallowed.
+    vaults.latexExport.mockImplementation(() => {
+      throw new Error("Platte voll");
+    });
+    huelle = await oeffne(modus, "zu");
+    await act(async () => latexCallbacks.onPdfNeu?.("blatt.tex"));
+    await schliesse(huelle, modus);
+    expect(k("zu").querySelector("[role=alert]")?.textContent).toContain("Platte voll");
+  });
+
+  it("moves neighbours out of the unfolded editor in mode 2 and back when it closes", async () => {
+    const px = (n: HTMLElement, s: "left" | "top" | "width" | "height") => parseFloat(n.style[s]) || 0;
+    for (const [name, s] of [["offsetLeft", "left"], ["offsetTop", "top"], ["offsetWidth", "width"], ["offsetHeight", "height"]] as const) {
+      vi.spyOn(HTMLElement.prototype, name, "get").mockImplementation(function (this: HTMLElement) {
+        return px(this, s);
+      });
+    }
+    // Left of the tile (100…600 px): one in the editor's room, one far away.
+    const nachbar = (id: string, x: number) => ({ ...pdfKachel(id, `01PDF${id}`), x, b: 30, h: 30 }) as BrettLiegend;
+    const huelle = await oeffne(2, "mitte", [nachbar("nah", -30), nachbar("fern", -200)]);
+    const kiste = (n: HTMLElement) => ({ l: px(n, "left"), o: px(n, "top"), r: px(n, "left") + px(n, "width"), u: px(n, "top") + px(n, "height") });
+    const [a, b] = [kiste(k("nah")), kiste(huelle)];
+    expect(a.r <= b.l || b.r <= a.l || a.u <= b.o || b.u <= a.o).toBe(true);
+    expect(px(k("mitte"), "left")).toBe(100);
+    expect(px(k("fern"), "left")).toBe(-2000);
+    await schliesse(huelle, 2);
+    expect(px(k("nah"), "left")).toBe(-300);
+    expect(px(k("nah"), "top")).toBe(100);
   });
 
   it("refreshes the PDF tile on mode 2 build preview and invalidates cache on export", async () => {

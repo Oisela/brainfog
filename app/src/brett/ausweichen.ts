@@ -42,3 +42,21 @@ export function ausweichen(k: Kiste, andere: readonly Kiste[], schritt = 10, abs
   }
   return [0, 0];
 }
+
+/**
+ * Room for the fixed box `fest`: the shift of each of `teile` that lies in it, to its nearest free spot
+ * (all in world pixels); without one it goes left of everything. The others stay where they are.
+ */
+export function platzMachen(fest: Kiste, teile: ReadonlyMap<string, Kiste>, schritt = 10): Map<string, [number, number]> {
+  const liegt = new Map(teile);
+  const schub = new Map<string, [number, number]>();
+  for (const [id, k] of teile) {
+    if (!ausweichen(k, [fest], schritt).some(Boolean)) continue;
+    const andere = [fest, ...[...liegt].flatMap(([x, o]) => (x === id ? [] : [o]))];
+    let [dx, dy] = ausweichen(k, andere, schritt);
+    if (!dx && !dy) dx = Math.floor((Math.min(...andere.map((a) => a.x)) - schritt - k.b - k.x) / schritt) * schritt;
+    schub.set(id, [dx, dy]);
+    liegt.set(id, { ...k, x: k.x + dx, y: k.y + dy });
+  }
+  return schub;
+}

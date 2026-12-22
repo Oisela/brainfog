@@ -232,6 +232,7 @@ export function PdfFenster({
   melden = true,
   arbeitsortMerken = false,
   aussenSkala = 1,
+  neuladen = 0,
 }: {
   datei: string;
   seite: number;
@@ -280,6 +281,8 @@ export function PdfFenster({
   arbeitsortMerken?: boolean;
   /** External CSS transform scale (e.g. whiteboard camera zoom), so canvases stay sharp when zoomed in (#2600). */
   aussenSkala?: number;
+  /** Counts up when the bytes behind `datei` changed: reads them again and keeps page, place and zoom. */
+  neuladen?: number;
 }) {
   const effektivLesen = lesen ?? pdfLesen;
   const pdfMetaFn = optionalExport<typeof apiMod.pdfMeta>(apiMod, "pdfMeta");
@@ -506,6 +509,8 @@ export function PdfFenster({
         d.werkzeug?.(schreiber ? werkzeugRef.current : "aus");
         setDokument(d);
         setSeite((s) => innerhalb(s, d.seiten));
+        // Fewer pages than before: his place is gone, the last page is nearest.
+        if (anker.current.seite > d.seiten) anker.current = { seite: d.seiten, anteil: 0 };
         // Without an outline the PDF just has no list; that is no error.
         d.gliederung?.().then((g) => aktuell && setGliederung(g), () => {});
       })
@@ -531,7 +536,7 @@ export function PdfFenster({
       zu?.();
       void Promise.all([speichern, offenesSchreiben(`pdf:${ziel}`)]).finally(() => zuSchliessen.schliesse());
     };
-  }, [datei, ladung]);
+  }, [datei, ladung, neuladen]);
 
   // Esc puts the pen or marker down, like the whiteboard's tools (F30), unless a field takes the key.
   useEffect(() => {
@@ -575,7 +580,7 @@ export function PdfFenster({
   const [entwurfSeite, setEntwurfSeite] = useState<number | null>(null);
   const [notizStart, setNotizStart] = useState<{ seite: number; x: number; y: number; nr: number } | null>(null);
   const notizNr = useRef(0);
-  const [notizen, neueNotiz, aktualisiereNotiz, loescheNotiz] = useNotizen(mitNotizen ? datei : null, sprung?.nr, notizenLesen);
+  const [notizen, neueNotiz, aktualisiereNotiz, loescheNotiz] = useNotizen(mitNotizen ? datei : null, `${sprung?.nr}:${neuladen}`, notizenLesen);
 
   const mitBrett = Boolean(onAusschnitt);
   // Register highlight (color) and note actions for the floating text-selection toolbar.
@@ -766,8 +771,14 @@ export function PdfFenster({
 
   // Keyed on `nr`: the caller renders the jump anew with every render of its own, and an equal
   // jump must not pull him back to its page (F36, F44).
+  const gesprungen = useRef("");
   useEffect(() => {
-    if (sprung && dokument) gehe(sprung.seite);
+    if (!sprung || !dokument) return;
+    // The same file read again must not repeat a jump already made.
+    const dieser = `${sprung.nr}:${datei}`;
+    if (gesprungen.current === dieser) return;
+    gesprungen.current = dieser;
+    gehe(sprung.seite);
   }, [sprung?.nr, dokument]);
 
   // Keyed on `nr` as well: the search runs once per command.

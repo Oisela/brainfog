@@ -11,7 +11,7 @@ import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, FeldKontext, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, leistePlatz, mitRahmen, ueberDemNamen } from "./KachelLeiste";
 import { Platzhalter } from "./kacheln/Platzhalter";
-import { AM_TITEL, bezug, eigenerText, gezogen, griffe, groesseNeu, KamSkalaKontext, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
+import { AM_TITEL, AufklappKontext, bezug, eigenerText, gezogen, griffe, groesseNeu, KamSkalaKontext, kennung, NotizKachelKontext, SCHIEBBAR, sichtbar, verschoben, versetzt, type Box } from "./stand";
 import { kistenDerKarte, mindmap, zugeklappt } from "./abschluss";
 import { abspiel, aktuelleAufgabeNr, lektionFenster, plan } from "./lektion";
 import { inTauschReihe } from "./gang";
@@ -30,7 +30,7 @@ import { tempo } from "./tempo";
 import { beobachteWeg, istFern, istUeberblick, wegPlaetze } from "./fern";
 import { signal } from "./felder";
 import { PDF_ABWURF, type PdfAbwurf } from "./pdf-leiste";
-import { ausweichen } from "./ausweichen";
+import { ausweichen, platzMachen } from "./ausweichen";
 import { BILD, cortexDateien, dateiKachel, einrasten, GRUPPE, gruppeLegen, istGruppe, istVorbereitetesBlatt, leereDateienCache, mitglieder, titelNeu, WEB_ABWURF, webAusschnitt, webKachel, type GruppeEl, type WebAbwurf } from "./flaeche";
 import { FlaechenMenue, type Inhalt, type Treffer } from "./FlaechenMenue";
 import { explorerApi } from "../explorer/api";
@@ -638,6 +638,12 @@ export function BrettFlaeche({
   useLayoutEffect(() => {
     geschoben.current = schub;
   }, [schub]);
+  // Tiles with an editor unfolded on their left; their neighbours give way as long as it is open.
+  const [aufgeklappt, setAufgeklappt] = useState<string[]>([]);
+  const klappe = useCallback((id: string, offen: boolean) => {
+    setAufgeklappt((alt) => [...alt.filter((x) => x !== id), ...(offen ? [id] : [])]);
+    gleite();
+  }, []);
   const amPlatz = (el: BrettLiegend) => {
     const d = schub.get(el.id);
     return d ? versetzt(el, d[0] / EINHEIT, d[1] / EINHEIT) : el;
@@ -742,6 +748,26 @@ export function BrettFlaeche({
         m.set(id, { ...m.get(id)!, x: m.get(id)!.x + dx, y: m.get(id)!.y + dy });
         platz.set(id, { ...platz.get(id)!, x: platz.get(id)!.x + dx, y: platz.get(id)!.y + dy });
       }
+      // An unfolded editor takes the room left of its tile; a drawing gives way with what lies at it.
+      for (const offenId of aufgeklappt) {
+        const breit = (id: string, k: Kiste) => (aufgeklappt.includes(id) ? { ...k, x: k.x - k.b, b: 2 * k.b } : k);
+        const offen = platz.get(offenId);
+        if (!offen) continue;
+        const einheiten = new Map<string, string[]>();
+        for (const e of elemente) {
+          const kopf = elemente.find((x) => x.id === an.get(e.id)) ?? e;
+          if (!platz.has(e.id) || kopf.id === offenId || istGruppe(kopf) || (liegtFrei(kopf) && (kopf.art !== "pfad" || kopf.wer === "ich"))) continue;
+          einheiten.set(kopf.id, [...(einheiten.get(kopf.id) ?? []), e.id]);
+        }
+        const boxen = new Map([...einheiten].map(([kopf, ids]) => [kopf, huelle(ids.map((id) => breit(id, platz.get(id)!)))!]));
+        for (const [kopf, [dx, dy]] of platzMachen(breit(offenId, offen), boxen, EINHEIT)) {
+          for (const id of einheiten.get(kopf)!) {
+            const [x, y] = neu.get(id) ?? [0, 0];
+            neu.set(id, [x + dx, y + dy]);
+            for (const karte of [m, platz]) karte.set(id, { ...karte.get(id)!, x: karte.get(id)!.x + dx, y: karte.get(id)!.y + dy });
+          }
+        }
+      }
       // Merged Gesucht tile aliases its Gegeben tile so blick / Zeichen pointing at it still find a box.
       for (const [altId, kopfId] of hilfe1.verschluckt) {
         if (m.has(kopfId)) m.set(altId, m.get(kopfId)!);
@@ -836,7 +862,7 @@ export function BrettFlaeche({
     };
     messen();
     return () => blattLaedt?.disconnect();
-  }, [elemente, schriften]);
+  }, [elemente, schriften, aufgeklappt]);
 
   // Reframe once when the „Verdeckt“ cover mounts or moves after measuring, so it stays in view beside the PDF and at 1000 px (0.8, F5, point 1).
   const verdecktGerahmt = useRef<string | null>(null);
@@ -934,6 +960,15 @@ export function BrettFlaeche({
   const weichtRef = useRef(false);
   weichtRef.current = weicht;
   const weichtTimer = useRef<number | null>(null);
+  /** Tiles that give way glide to their new place instead of jumping. */
+  function gleite() {
+    setWeicht(true);
+    if (weichtTimer.current !== null) window.clearTimeout(weichtTimer.current);
+    weichtTimer.current = window.setTimeout(() => {
+      weichtTimer.current = null;
+      setWeicht(false);
+    }, 150);
+  }
   useEffect(() => () => {
     if (weichtTimer.current !== null) window.clearTimeout(weichtTimer.current);
   }, []);
@@ -1660,12 +1695,7 @@ export function BrettFlaeche({
         const [ax, ay] = ausweichen({ ...k, x: k.x + dx, y: k.y + dy }, andere, EINHEIT, EINHEIT);
         if (ax || ay) {
           [dx, dy] = [dx + ax, dy + ay];
-          setWeicht(true);
-          if (weichtTimer.current !== null) window.clearTimeout(weichtTimer.current);
-          weichtTimer.current = window.setTimeout(() => {
-            weichtTimer.current = null;
-            setWeicht(false);
-          }, 150);
+          gleite();
         }
       }
       const ev = e.type !== "pointerup" ? null
@@ -2089,6 +2119,8 @@ export function BrettFlaeche({
     const immerSichtbar = new Set<string>();
     if (fokusKachelId) immerSichtbar.add(fokusKachelId);
     for (const id of mehr) immerSichtbar.add(id);
+    // Culling the tile would close the editor he is writing in.
+    for (const id of aufgeklappt) immerSichtbar.add(id);
     if (versatz) {
       immerSichtbar.add(versatz.id);
       for (const id of versatz.mit ?? []) immerSichtbar.add(id);
@@ -2131,6 +2163,7 @@ export function BrettFlaeche({
     wahl,
     fokusKachelId,
     mehr,
+    aufgeklappt,
     versatz,
     notizEdit,
     entwurf?.id,
@@ -2392,7 +2425,9 @@ export function BrettFlaeche({
             <KamSkalaKontext.Provider value={kam.k}>
               <NotizKachelKontext.Provider value={notizKacheln}>
                 <FeldKontext.Provider value={feldSteuerung}>
-                  <RahmenKontext.Provider value={rahmen}>{ebene}</RahmenKontext.Provider>
+                  <RahmenKontext.Provider value={rahmen}>
+                    <AufklappKontext.Provider value={klappe}>{ebene}</AufklappKontext.Provider>
+                  </RahmenKontext.Provider>
                 </FeldKontext.Provider>
               </NotizKachelKontext.Provider>
             </KamSkalaKontext.Provider>
