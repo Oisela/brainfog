@@ -82,6 +82,7 @@ import {
   STANDARD_VERLAUF_GRENZE,
   istDuplizierTaste,
   istLoeschTaste,
+  stiftFarbKuerzel,
   stiftWerkzeugKuerzel,
   verlaufKuerzel,
 } from "./verlauf";
@@ -320,6 +321,8 @@ export function SchreibLeinwand({
     letzter: [number, number];
     vorher: SchreibStrich[];
     hatGeloescht: boolean;
+    /** Undo/redo ended the erasing; the drag stays until lift so the temporary eraser is still cleaned up. */
+    beendet?: boolean;
   } | null>(null);
   const tempRadiererBisRef = useRef(0);
   const auswahlIdsRef = useRef<ReadonlySet<string>>(auswahlIds);
@@ -644,6 +647,8 @@ export function SchreibLeinwand({
     if (!seite) return;
     const stapel = undoMapRef.current.get(seite.id);
     if (!stapel || stapel.length === 0) return;
+    // End a running eraser drag: its undo step is used up, so further erasing could not be undone.
+    if (radierZugRef.current) radierZugRef.current.beendet = true;
     const vorher = stapel[stapel.length - 1];
     undoMapRef.current.set(seite.id, stapel.slice(0, -1));
     const redo = redoMapRef.current.get(seite.id) ?? [];
@@ -664,6 +669,8 @@ export function SchreibLeinwand({
     if (!seite) return;
     const stapel = redoMapRef.current.get(seite.id);
     if (!stapel || stapel.length === 0) return;
+    // End a running eraser drag: its undo step is used up, so further erasing could not be undone.
+    if (radierZugRef.current) radierZugRef.current.beendet = true;
     const naechster = stapel[stapel.length - 1];
     redoMapRef.current.set(seite.id, stapel.slice(0, -1));
     const undo = undoMapRef.current.get(seite.id) ?? [];
@@ -951,6 +958,7 @@ export function SchreibLeinwand({
         if (rz.hatGeloescht) planeLiveSnapshot();
         return;
       }
+      if (rz.beendet) return;
       let prev = rz.letzter;
       for (const sample of coalescedEvents(e.nativeEvent ?? e)) {
         const next = inSeite(sample.clientX, sample.clientY);
@@ -1330,7 +1338,14 @@ export function SchreibLeinwand({
         return;
       }
     }
-    const kuerzel = stiftWerkzeugKuerzel(e);
+    const farbe = stiftFarbKuerzel(e.nativeEvent);
+    if (farbe) {
+      e.preventDefault();
+      e.stopPropagation();
+      setzeStiftWerkzeug({ farbe });
+      return;
+    }
+    const kuerzel = stiftWerkzeugKuerzel(e.nativeEvent);
     if (!kuerzel) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1475,7 +1490,7 @@ export function SchreibLeinwand({
           aria-label="Stiftfarbe"
           data-marker={werkzeugStand.werkzeug === "marker" ? "true" : undefined}
         >
-          {STIFT_FARBEN.map((opt) => {
+          {STIFT_FARBEN.map((opt, i) => {
             const farbeLabel = werkzeugStand.werkzeug === "marker" && opt.id === "ink" ? "Gelb" : opt.label;
             return (
               <button
@@ -1485,7 +1500,8 @@ export function SchreibLeinwand({
                 data-farbe={opt.id}
                 aria-label={`Stiftfarbe: ${farbeLabel}`}
                 aria-pressed={werkzeugStand.farbe === opt.id}
-                title={`Farbe: ${farbeLabel}`}
+                aria-keyshortcuts={String(i + 1)}
+                title={`Farbe: ${farbeLabel} (${i + 1})`}
                 onClick={() => setzeStiftWerkzeug({ farbe: opt.id })}
               >
                 <span className="sb-farbe-punkt" aria-hidden="true" />
@@ -1513,9 +1529,9 @@ export function SchreibLeinwand({
               key={opt.id}
               type="button"
               data-radier-modus={opt.id}
-              aria-label={`${opt.label}-Radierer`}
+              aria-label={opt.id === "strich" ? "Strich-Radierer" : "Bereichs-Radierer"}
               aria-pressed={werkzeugStand.radierModus === opt.id}
-              title={opt.id === "strich" ? "Strich-Radierer: ganzen Strich entfernen" : "Punkt-Radierer: nur berührte Stelle entfernen"}
+              title={opt.id === "strich" ? "Strich-Radierer: ganzen Strich entfernen" : "Bereichs-Radierer: nur berührte Stelle entfernen"}
               onClick={() => setzeStiftWerkzeug({ radierModus: opt.id })}
             >
               {opt.label}

@@ -94,6 +94,9 @@
 .sb-farbe-knopf[data-farbe="gruen"] .sb-farbe-punkt {
   background: var(--ok);
 }
+.sb-farbe-knopf[data-farbe="ocker"] .sb-farbe-punkt {
+  background: var(--x3);
+}
 
 .sb-aktionen {
   display: flex;

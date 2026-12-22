@@ -126,6 +126,7 @@ export {
   STANDARD_VERLAUF_GRENZE,
   istDuplizierTaste,
   istLoeschTaste,
+  stiftFarbKuerzel,
   stiftWerkzeugKuerzel,
   verlaufKuerzel,
   type StiftKuerzelAktion,
