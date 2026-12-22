@@ -1097,10 +1097,11 @@ pub async fn frage(
     didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
     bilder: Vec<Foto>,
     kanal: Channel<TutorStueck>,
-    beginn: Instant,
+    phasen: &crate::tutor_frei::Phasen,
     zweck: crate::tutor_frei::Zweck,
     kein_zeige_pdf: bool,
 ) -> Result<FreiErgebnis, String> {
+    let beginn = phasen.beginn;
     let bauen = zweck == crate::tutor_frei::Zweck::Bauen;
     let ohne_buehne = zweck != crate::tutor_frei::Zweck::Gespraech;
     // Before anything else, so a click during the preparation still counts.
@@ -1164,6 +1165,7 @@ pub async fn frage(
     let zustand = Arc::clone(abo);
     let werkzeuge = lern_mcp::Werkzeuge::new(vault.clone());
     let app_live = app.clone();
+    let puls = phasen.puls(&kanal);
     let vault_log = vault.clone();
     let mut a = tauri::async_runtime::spawn_blocking(move || {
         let vorn = kanal.clone();
@@ -1205,7 +1207,6 @@ pub async fn frage(
                 ..TutorStueck::default()
             });
         };
-        let puls = crate::tutor_frei::lebenszeichen_ueber_api(&kanal);
         let mut lebenszeichen = || puls();
         lauf_innen(
             befehl,
@@ -1245,6 +1246,7 @@ pub async fn frage(
     messung.gemeldet = Some(a.modell.clone().unwrap_or_default());
     messung.cache_treffer = a.cache_treffer;
     messung.thinking_tokens = a.thinking_tokens;
+    phasen.logge(&vault, &name, aufwand, &messung);
     if !(a.unterdrueckt && a.text.trim().is_empty()) {
         let gesichert = merke_mit_aufruf(
             tutor, &vault, stand, seit, &frage, &a.text, &name, aufwand, &messung,

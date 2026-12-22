@@ -184,6 +184,9 @@ impl Gemini {
             .map_err(netzfehler)?;
 
         let mut antwort = nur_ok(antwort).await?;
+        if let Some(l) = &self.lebenszeichen {
+            l();
+        }
         let mut sammler = GeminiSammler::neu(&self.konfig.modell, self.konfig.max_tokens)
             .mit_lebenszeichen(self.lebenszeichen.clone());
         loop {

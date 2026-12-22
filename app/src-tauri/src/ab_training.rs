@@ -8,7 +8,7 @@ use std::path::Path;
 #[cfg(feature = "abo-motor")]
 use std::sync::Arc;
 
-use lern_core::decision_router::{heuristik_waehlen, Entscheidung};
+use lern_core::decision_router::{heuristik_waehlen, Entscheidung, STANDARD_TIMEOUT_MS};
 use lern_core::dialog::{datenblock, Bitte, Nachricht, Rolle, Stop, Teil, Wahl, WerkzeugDef};
 use lern_core::tutor_eval::benchmark::{
     erstelle_bericht, lade_benchmark_datei, physik_gold_faelle, speichere_benchmark_lauf,
@@ -823,17 +823,72 @@ pub(crate) async fn decision_router_fuer_anfrage(
     vault: Option<&Vault>,
     anfrage: &str,
 ) -> Entscheidung {
+    let (d, v, a) = (
+        daten.map(Path::to_path_buf),
+        vault.cloned(),
+        anfrage.to_string(),
+    );
+    mit_router_frist(anfrage, |ablauf| async move {
+        decision_router_innen(d.as_deref(), v.as_ref(), &a, ablauf).await
+    })
+    .await
+}
+
+/// The deadline of the router for everything it does. Its own one covers only awaiting the
+/// network: keychain, budget log (file lock, sync to disk) and the certificate check of Windows
+/// block the thread, and a timeout around them never fires (HOT2710). So the work runs on a thread
+/// of its own; when it is late the turn goes on, and the thread starts no new call after `ablauf`
+/// (an already running call still settles its cost in the background).
+async fn mit_router_frist<F, Fut>(anfrage: &str, bau: F) -> Entscheidung
+where
+    F: FnOnce(std::time::Instant) -> Fut,
+    Fut: std::future::Future<Output = Entscheidung> + Send + 'static,
+{
+    let start = std::time::Instant::now();
+    let frist = std::time::Duration::from_millis(STANDARD_TIMEOUT_MS);
+    let arbeit = bau(start + frist);
+    let faden =
+        tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(arbeit));
+    match tokio::time::timeout(frist, faden).await {
+        Ok(Ok(entscheidung)) => entscheidung,
+        _ => Entscheidung {
+            ms: start.elapsed().as_millis() as u64,
+            ..heuristik_waehlen(anfrage)
+        },
+    }
+}
+
+async fn decision_router_innen(
+    daten: Option<&Path>,
+    vault: Option<&Vault>,
+    anfrage: &str,
+    ablauf: std::time::Instant,
+) -> Entscheidung {
     let (aktiviert, verbindung, api_key) = match daten {
         Some(ordner) => match verbindungen::lade_aus(ordner) {
-            Ok(alle) if alle.decision_router_erlaubt() => finde_gemini_key(&alle, |v| async move {
-                verbindungen::key(&v, false).await.ok().flatten()
-            })
-            .await
-            .map_or((true, None, None), |(id, key)| (true, Some(id), Some(key))),
+            Ok(alle) if alle.decision_router_erlaubt() => {
+                if std::time::Instant::now() >= ablauf {
+                    return heuristik_waehlen(anfrage);
+                }
+                let gefunden = finde_gemini_key(&alle, |v| async move {
+                    if std::time::Instant::now() >= ablauf {
+                        return None;
+                    }
+                    verbindungen::key(&v, false).await.ok().flatten()
+                })
+                .await;
+                if std::time::Instant::now() >= ablauf {
+                    return heuristik_waehlen(anfrage);
+                }
+                gefunden.map_or((true, None, None), |(id, key)| (true, Some(id), Some(key)))
+            }
             _ => (false, None, None),
         },
         None => (false, None, None),
     };
+    if std::time::Instant::now() >= ablauf {
+        return heuristik_waehlen(anfrage);
+    }
     decision_router_waehlen_aus(
         aktiviert,
         vault,
@@ -1704,6 +1759,64 @@ mod tests {
                     _ => panic!("erwartete Abo-Client"),
                 }
             }
+        });
+    }
+
+    #[test]
+    fn router_frist_holds_even_when_the_work_blocks_its_thread() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let mut alle = verbindungen::lade_aus(dir.path()).unwrap();
+            alle.decision_router = Some(true);
+            alle.verbindungen.push(lern_core::verbindungen::Verbindung {
+                id: "g1".into(),
+                name: "Gemini 1".into(),
+                art: lern_core::verbindungen::ART_GOOGLE_API.into(),
+                modelle: lern_core::verbindungen::Modelle {
+                    normal: "gemini-4-argon".into(),
+                    schnell: "gemini-3.5-flash-lite".into(),
+                    rest: Default::default(),
+                },
+                schluessel: Some(lern_core::verbindungen::google_konto_fuer("g1")),
+                rest: Default::default(),
+            });
+            alle.speichere(dir.path()).unwrap();
+            let vault_dir = tempfile::tempdir().unwrap();
+            let vault = Vault::init(vault_dir.path()).unwrap();
+            vault.set_device("pc").unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let d = dir.path().to_path_buf();
+            let v = vault.clone();
+
+            let start = std::time::Instant::now();
+            // Like a locked keychain or a slow disk: no await point where a timeout could fire.
+            let ent = mit_router_frist("Sammellinse Brennpunkt", |ablauf| async move {
+                std::thread::sleep(std::time::Duration::from_millis(1_100));
+                let res =
+                    decision_router_innen(Some(&d), Some(&v), "Sammellinse Brennpunkt", ablauf)
+                        .await;
+                let _ = tx.send(res.clone());
+                res
+            })
+            .await;
+            let dauer = start.elapsed().as_millis() as u64;
+            assert!((800..2_500).contains(&dauer), "{dauer} ms");
+            assert_eq!(ent.vorlage, "strahlengang");
+            assert!(ent.ms >= 800);
+
+            // Once the thread finishes after the deadline, no call, log line, or ausgaben/ entry exists.
+            rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+            assert!(lern_core::applog::letzte(&vault, 5).is_empty());
+            assert_eq!(lern_core::ki::ausgegeben_usd(&vault).unwrap(), 0.0);
+            let ausgaben: Vec<_> = std::fs::read_dir(vault.root().join("ausgaben"))
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .filter(|n| n != ".gitkeep")
+                .collect();
+            assert!(
+                ausgaben.is_empty(),
+                "ausgaben/ must stay empty: {ausgaben:?}"
+            );
         });
     }
 

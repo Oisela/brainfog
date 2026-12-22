@@ -331,7 +331,8 @@ impl Client {
         self
     }
 
-    /// Stream heartbeat callback invoked on incoming SSE events (LV1982).
+    /// Stream heartbeat callback invoked once the provider accepted the call and on incoming SSE
+    /// events (LV1982).
     pub fn mit_lebenszeichen(mut self, lebenszeichen: sse::Lebenszeichen) -> Self {
         self.lebenszeichen = Some(lebenszeichen);
         self
@@ -425,6 +426,9 @@ impl Client {
             .map_err(netzfehler)?;
 
         let antwort = nur_ok(antwort).await?;
+        if let Some(l) = &self.lebenszeichen {
+            l();
+        }
         let mut sammler = Sammler::neu(&self.konfig.modell, self.konfig.max_tokens)
             .mit_vorab(self.vorab.clone())
             .mit_lebenszeichen(self.lebenszeichen.clone());
@@ -458,6 +462,9 @@ static HTTP_CLIENTS: OnceLock<ClientCache> = OnceLock::new();
 
 const HTTP_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 const HTTP2_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(20);
+/// A pooled connection that died unnoticed (standby, network change) must not hold a question for
+/// the 20 s default on top of the interval (HOT2710).
+const HTTP2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn build_http_client(lesen: Duration, ohne_proxy: bool) -> Result<reqwest::Client, HttpFehler> {
     // reqwest is built without a crypto provider, so aws-lc stays out of
@@ -471,6 +478,7 @@ fn build_http_client(lesen: Duration, ohne_proxy: bool) -> Result<reqwest::Clien
         // Keep pooled HTTP/2 connections warm across turns so follow-ups skip TCP/TLS setup.
         .pool_idle_timeout(HTTP_POOL_IDLE_TIMEOUT)
         .http2_keep_alive_interval(Some(HTTP2_KEEP_ALIVE_INTERVAL))
+        .http2_keep_alive_timeout(HTTP2_KEEP_ALIVE_TIMEOUT)
         .http2_keep_alive_while_idle(true)
         .referer(false)
         // Never follow redirects automatically so API keys/auth headers cannot leak to another host.
