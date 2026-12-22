@@ -1,0 +1,162 @@
+/* Compact developer inspector panel; tokens strictly follow DESIGN.md (D1–D22). */
+
+.inspektor-panel {
+  margin-top: var(--s3);
+  padding: var(--s4);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  min-width: 0;
+}
+
+.inspektor-reiter {
+  margin-bottom: var(--s3);
+}
+
+.inspektor-werkzeuge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+  min-width: 0;
+}
+
+.inspektor-aktionen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+
+.inspektor-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  margin-bottom: var(--s3);
+  font-size: var(--t-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.inspektor-scroll {
+  max-height: 22rem;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  border-top: 1px solid var(--rule);
+}
+
+.inspektor-tabelle {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.inspektor-tabelle th,
+.inspektor-tabelle td {
+  padding: var(--s1) var(--s2);
+  text-align: left;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.inspektor-tabelle th {
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--sheet);
+  position: sticky;
+  top: 0;
+}
+
+.inspektor-tabelle tbody tr:hover {
+  background: var(--faint);
+}
+
+.inspektor-status-ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.inspektor-status-fehler {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.inspektor-block {
+  margin-top: var(--s4);
+  min-width: 0;
+}
+
+.inspektor-block h3 {
+  font-size: var(--t-s);
+  font-weight: 600;
+  margin-bottom: var(--s2);
+}
+
+.inspektor-metriken {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: var(--s2);
+}
+
+.inspektor-metrik {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  min-width: 0;
+}
+
+.inspektor-metrik-name {
+  display: block;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.inspektor-metrik-wert {
+  display: block;
+  font-size: var(--t-s);
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.inspektor-vorschau {
+  margin: var(--s3) 0 0;
+  padding: var(--s3);
+  max-height: 20rem;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inspektor-hinweis {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  margin-bottom: var(--s3);
+}
+
+.inspektor-fehler {
+  font-size: var(--t-s);
+  color: var(--bad);
+  margin-bottom: var(--s2);
+}
+
+.inspektor-ok {
+  font-size: var(--t-xs);
+  color: var(--ok);
+}
+
+.inspektor-mono {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}

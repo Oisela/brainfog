@@ -123,7 +123,7 @@ export const SEITEN: readonly Seite[] = [
     symbol: "ordner",
     gruppe: "system",
     kurz: "Deine Vaults, Ordner-Regeln, Lern-Vault, Backup und Sync.",
-    stichworte: ["Git", "Ordner", "Pfad", "Speicher", "Synchronisation", "Sicherung"],
+    stichworte: ["Git", "Ordner", "Pfad", "Speicher", "Synchronisation", "Sicherung", "Entwickler", "Inspektor", "Trace", "Live-Trace", "Diagnose"],
   },
   {
     id: "feedback",

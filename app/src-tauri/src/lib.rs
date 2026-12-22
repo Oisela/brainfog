@@ -82,6 +82,7 @@ mod vorlesung_text;
 mod einstufung;
 mod erklaer;
 mod ideen;
+mod inspektor;
 mod meine_feedbacks;
 
 #[cfg(feature = "abo-motor")]
@@ -260,7 +261,26 @@ fn summarize(vault: &Vault) -> lern_core::Result<VaultSummary> {
 /// belongs to the old vault (its events go there, applets would resolve
 /// against the new one), so it is aborted once the new vault has opened.
 pub fn open_vault(state: &AppState, path: &Path) -> lern_core::Result<VaultSummary> {
-    let (vault, summary) = lade_vault(path)?;
+    let start = std::time::Instant::now();
+    let geladen = lade_vault(path);
+    let dauer_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    match &geladen {
+        Ok(_) => inspektor::aufzeichnen(
+            inspektor::TraceKategorie::Db,
+            "open_vault",
+            dauer_ms,
+            inspektor::TraceStatus::Ok,
+            None,
+        ),
+        Err(e) => inspektor::aufzeichnen(
+            inspektor::TraceKategorie::Db,
+            "open_vault",
+            dauer_ms,
+            inspektor::TraceStatus::Fehler,
+            Some(&e.to_string()),
+        ),
+    }
+    let (vault, summary) = geladen?;
     *state.vault.lock().unwrap_or_else(|e| e.into_inner()) = Some(vault);
     let alt = state
         .lernen
@@ -2030,14 +2050,33 @@ fn nur_hauptfenster<R: tauri::Runtime>(
     befehle: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     move |invoke| {
-        if !darf_befehl(
-            invoke.message.webview_ref().label(),
-            invoke.message.command(),
-        ) {
+        let cmd = invoke.message.command().to_string();
+        if !darf_befehl(invoke.message.webview_ref().label(), &cmd) {
+            inspektor::aufzeichnen(
+                inspektor::kategorie_fuer_befehl(&cmd),
+                &cmd,
+                0,
+                inspektor::TraceStatus::Fehler,
+                Some("zugriff_verweigert"),
+            );
             invoke.resolver.reject("Befehle nur aus dem Hauptfenster.");
             return true;
         }
-        befehle(invoke)
+        let start = std::time::Instant::now();
+        let behandelt = befehle(invoke);
+        let dauer_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        inspektor::aufzeichnen(
+            inspektor::kategorie_fuer_befehl(&cmd),
+            &cmd,
+            dauer_ms,
+            if behandelt {
+                inspektor::TraceStatus::Ok
+            } else {
+                inspektor::TraceStatus::Fehler
+            },
+            (!behandelt).then_some("unbekannter_befehl"),
+        );
+        behandelt
     }
 }
 
@@ -2360,6 +2399,10 @@ pub fn run() {
             bruecke::mcp_schreiben_setzen,
             einblick::einblick_stand,
             einblick::messung_schreiben,
+            inspektor::inspektor_trace_lesen,
+            inspektor::inspektor_trace_leeren,
+            inspektor::inspektor_db_speicher,
+            inspektor::inspektor_feedback_paket,
             lektionen,
             lektion_start,
             tiefe_vorschlag,
