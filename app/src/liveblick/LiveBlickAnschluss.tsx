@@ -190,6 +190,9 @@ export function LiveBlickAnschluss({
   tutorBeschaeftigtRef.current = tutorBeschaeftigt;
 
   const lebtRef = useRef(true);
+  const sitzungRef = useRef(0);
+  const frameLaufRef = useRef(0);
+  const schauLaufRef = useRef(0);
   const beendetRef = useRef(false);
   const zurueckGesendetRef = useRef(false);
   const schauLaeuftRef = useRef(false);
@@ -211,11 +214,16 @@ export function LiveBlickAnschluss({
     lebtRef.current = true;
     return () => {
       lebtRef.current = false;
+      sitzungRef.current += 1;
+      frameLaufRef.current += 1;
       loescheStabilTimer();
     };
   }, [loescheStabilTimer]);
 
   const setzeZurueck = useCallback(() => {
+    sitzungRef.current += 1;
+    frameLaufRef.current += 1;
+    schauLaeuftRef.current = false;
     loescheStabilTimer();
     letzterFrameRef.current = null;
     stabilTicksRef.current = 0;
@@ -292,16 +300,17 @@ export function LiveBlickAnschluss({
   useEffect(() => {
     if (!eigenesFenster) return;
     let lebt = true;
+    const sitzung = sitzungRef.current;
     apiRef.current.status().then(
       (stand) => {
-        if (!lebt) return;
+        if (!lebt || sitzung !== sitzungRef.current) return;
         setQuelle(stand.quelle);
         setStatus(stand.status);
         setPausiert(stand.pausiert);
         onQuelleWechselRef.current?.(stand.quelle);
       },
       (e) => {
-        if (lebt) setFehler(fehlerText(e));
+        if (lebt && sitzung === sitzungRef.current) setFehler(fehlerText(e));
       },
     );
     return () => {
@@ -427,12 +436,14 @@ export function LiveBlickAnschluss({
       ? tutorLaeuftRemoteRef.current
       : Boolean(tutorLaeuftRef.current?.() ?? tutorBeschaeftigtRef.current);
     if (!erzwungen && beschaeftigt) return;
+    const sitzung = sitzungRef.current;
+    const schauLauf = ++schauLaufRef.current;
     schauLaeuftRef.current = true;
     setLaden("Prüft Ausschnitt …");
     setFehler(null);
     try {
       const ergebnis = await apiRef.current.schauen();
-      if (!lebtRef.current) return;
+      if (!lebtRef.current || sitzung !== sitzungRef.current) return;
       setStatus("still");
       if (ergebnis.png_base64) {
         setVorschauBase64(ergebnis.png_base64);
@@ -451,15 +462,17 @@ export function LiveBlickAnschluss({
         setHinweisAntwort(ergebnis.zeile);
       }
     } catch (e) {
-      if (lebtRef.current) setFehler(fehlerText(e));
+      if (lebtRef.current && sitzung === sitzungRef.current) setFehler(fehlerText(e));
     } finally {
-      schauLaeuftRef.current = false;
-      if (lebtRef.current) setLaden(null);
+      if (schauLauf === schauLaufRef.current) schauLaeuftRef.current = false;
+      if (lebtRef.current && sitzung === sitzungRef.current) setLaden(null);
     }
   }, [eigenesFenster]);
 
   const beenden = useCallback(async () => {
     beendetRef.current = true;
+    sitzungRef.current += 1;
+    frameLaufRef.current += 1;
     loescheStabilTimer();
     try {
       await apiRef.current.stoppen();
@@ -565,6 +578,8 @@ export function LiveBlickAnschluss({
   }, [status, modus, pausiert, abgeloest, quelle, eigenesFenster, tutorBeschaeftigt, schauen]);
 
   const sendeBlattFrame = useCallback(async (pngUrl: string) => {
+    const sitzung = sitzungRef.current;
+    const lauf = ++frameLaufRef.current;
     loescheStabilTimer();
     letzterFrameRef.current = pngUrl;
     stabilTicksRef.current = 0;
@@ -572,21 +587,39 @@ export function LiveBlickAnschluss({
     const schrittMs = Math.max(250, Math.round((ladeLiveBlickEinstellungen().pauseSekunden * 1000) / 2));
 
     const pruefe = async (istTick: boolean) => {
-      if (!lebtRef.current || pausiertRef.current || !letzterFrameRef.current) return;
+      if (
+        !lebtRef.current ||
+        lauf !== frameLaufRef.current ||
+        sitzung !== sitzungRef.current ||
+        pausiertRef.current ||
+        !letzterFrameRef.current
+      ) {
+        return;
+      }
       try {
         const stand = await apiRef.current.frame(letzterFrameRef.current, vertikalRef.current);
-        if (!lebtRef.current) return;
+        if (
+          !lebtRef.current ||
+          lauf !== frameLaufRef.current ||
+          sitzung !== sitzungRef.current ||
+          pausiertRef.current
+        ) {
+          return;
+        }
         setStatus(stand.status);
         setPausiert(stand.pausiert);
-        if (stand.status === "schreibt" && stabilTicksRef.current < 2) {
+        if (stand.status === "schreibt" && !stand.pausiert && stabilTicksRef.current < 2) {
           stabilTicksRef.current += istTick ? 1 : 0;
           if (!istTick) stabilTicksRef.current = 1;
+          loescheStabilTimer();
           stabilTimerRef.current = window.setTimeout(() => {
             void pruefe(true);
           }, schrittMs);
         }
       } catch (e) {
-        if (lebtRef.current) setFehler(fehlerText(e));
+        if (lebtRef.current && lauf === frameLaufRef.current && sitzung === sitzungRef.current) {
+          setFehler(fehlerText(e));
+        }
       }
     };
 
@@ -594,11 +627,14 @@ export function LiveBlickAnschluss({
   }, [loescheStabilTimer]);
 
   async function starten(q: Quelle, optionen?: { ohneFenster?: boolean }): Promise<boolean> {
+    const sitzung = ++sitzungRef.current;
+    frameLaufRef.current += 1;
+    loescheStabilTimer();
     setWahlFehler(null);
     setFehler(null);
     try {
       const stand = await apiRef.current.starten(q);
-      if (!lebtRef.current) return false;
+      if (!lebtRef.current || sitzung !== sitzungRef.current) return false;
       beendetRef.current = false;
       zurueckGesendetRef.current = false;
       loescheStabilTimer();
@@ -626,13 +662,13 @@ export function LiveBlickAnschluss({
             await apiRef.current.fensterOeffnen("schreibblatt");
           } catch {
             // Headless CI, browser preview, or windowing restriction: degrade seamlessly inline.
-            if (lebtRef.current) setInlineBlatt(true);
+            if (lebtRef.current && sitzung === sitzungRef.current) setInlineBlatt(true);
           }
         }
       }
       return true;
     } catch (e) {
-      if (lebtRef.current) setWahlFehler(fehlerText(e));
+      if (lebtRef.current && sitzung === sitzungRef.current) setWahlFehler(fehlerText(e));
       return false;
     }
   }
@@ -647,10 +683,14 @@ export function LiveBlickAnschluss({
   }
 
   async function pauseWechsel(neu: boolean) {
-    if (neu) loescheStabilTimer();
+    const sitzung = sitzungRef.current;
+    if (neu) {
+      frameLaufRef.current += 1;
+      loescheStabilTimer();
+    }
     try {
       const stand = await apiRef.current.pause(neu);
-      if (!lebtRef.current) return;
+      if (!lebtRef.current || sitzung !== sitzungRef.current) return;
       setStatus(stand.status);
       setPausiert(stand.pausiert);
       setFehler(null);
@@ -658,17 +698,18 @@ export function LiveBlickAnschluss({
         kanalRef.current?.postMessage({ art: "status", stand } satisfies LiveBlickNachricht);
       }
     } catch (e) {
-      if (lebtRef.current) setFehler(fehlerText(e));
+      if (lebtRef.current && sitzung === sitzungRef.current) setFehler(fehlerText(e));
     }
   }
 
   async function loesen() {
+    const sitzung = sitzungRef.current;
     setFehler(null);
     try {
       await apiRef.current.fensterOeffnen("liveblick");
-      if (lebtRef.current) onAbgeloest?.();
+      if (lebtRef.current && sitzung === sitzungRef.current) onAbgeloest?.();
     } catch (e) {
-      if (lebtRef.current) setFehler(fehlerText(e));
+      if (lebtRef.current && sitzung === sitzungRef.current) setFehler(fehlerText(e));
     }
   }
 
@@ -752,13 +793,17 @@ export function LiveBlickAnschluss({
             }}
             onSchreibblatt={() => void starten("blatt")}
             onErneut={() => {
+              const sitzung = sitzungRef.current;
               setFehler(null);
               void apiRef.current.status().then(
                 (stand) => {
+                  if (!lebtRef.current || sitzung !== sitzungRef.current) return;
                   setStatus(stand.status);
                   setPausiert(stand.pausiert);
                 },
-                (e) => setFehler(fehlerText(e)),
+                (e) => {
+                  if (lebtRef.current && sitzung === sitzungRef.current) setFehler(fehlerText(e));
+                },
               );
             }}
             onLoesen={eigenesFenster || !onAbgeloest ? undefined : () => void loesen()}

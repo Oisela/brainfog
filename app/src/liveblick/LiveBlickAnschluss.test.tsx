@@ -492,4 +492,132 @@ describe("LiveBlickAnschluss", () => {
       hauptEl.remove();
     }
   });
+
+  it("discards stale schauen responses after beenden and surfaces failed capture with role=alert", async () => {
+    let resolveSchau!: (v: { png_base64: string | null; zeile: string }) => void;
+    const pendingSchau = new Promise<{ png_base64: string | null; zeile: string }>((r) => {
+      resolveSchau = r;
+    });
+    const onBlick = vi.fn();
+    const api = fakeApi({
+      schauen: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("Aufnahme fehlgeschlagen"))
+        .mockReturnValueOnce(pendingSchau),
+    });
+
+    await act(async () => {
+      root.render(
+        <LiveBlickAnschluss
+          api={api}
+          wahlOffen
+          streifenOffen
+          onWahlOeffnen={() => {}}
+          onWahlSchliessen={() => {}}
+          onBlick={onBlick}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      knopf(document.body, "Boox-Ordner").click();
+      await Promise.resolve();
+    });
+
+    // 1. Failed capture renders role="alert".
+    await act(async () => {
+      knopf(el, "Jetzt schauen").click();
+      await Promise.resolve();
+    });
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain("Aufnahme fehlgeschlagen");
+
+    // Recover via Erneut prüfen, then trigger a slow schauen and stop before it resolves.
+    await act(async () => {
+      knopf(el, "Erneut prüfen").click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      knopf(el, "Jetzt schauen").click();
+    });
+    await act(async () => {
+      knopf(el, "Beenden").click();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      resolveSchau({ png_base64: "STALE", zeile: "veraltet" });
+      await pendingSchau;
+    });
+    expect(onBlick).not.toHaveBeenCalled();
+    expect(el.textContent).toContain("Keine Live-Quelle aktiv");
+  });
+
+  it("ignores stale Schreibblatt frame responses when a newer stroke arrives", async () => {
+    vi.useFakeTimers();
+    speichereLiveBlickEinstellungen({ standardQuelle: "blatt", pauseSekunden: 2 });
+    let resolveAlt!: (v: LiveStand) => void;
+    const pendingAlt = new Promise<LiveStand>((r) => {
+      resolveAlt = r;
+    });
+    const api = fakeApi({
+      fensterOeffnen: vi.fn(async () => {
+        throw new Error("Kein Display");
+      }),
+      frame: vi
+        .fn()
+        .mockReturnValueOnce(pendingAlt)
+        .mockResolvedValue({ quelle: "blatt", status: "neu_bereit", pausiert: false }),
+    });
+
+    await act(async () => {
+      root.render(
+        <LiveBlickAnschluss
+          api={api}
+          wahlOffen
+          streifenOffen
+          onWahlOeffnen={() => {}}
+          onWahlSchliessen={() => {}}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      knopf(document.body, "Brainfog-Schreibblatt").click();
+      await Promise.resolve();
+    });
+
+    const canvas = el.querySelector("canvas")!;
+    const zeichne = (x: number) => {
+      canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: x, clientY: 10, pointerId: 1 }));
+      canvas.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: x + 5, clientY: 15, pointerId: 1 }));
+    };
+
+    // Stroke 1 stays pending while stroke 2 resolves immediately as neu_bereit.
+    await act(async () => {
+      zeichne(10);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      zeichne(40);
+      await Promise.resolve();
+    });
+    expect(el.textContent).toContain("Neu bereit");
+
+    // Stale stroke 1 resolves late as "schreibt": must NOT overwrite status or schedule stability ticks.
+    await act(async () => {
+      resolveAlt({ quelle: "blatt", status: "schreibt", pausiert: false });
+      await pendingAlt;
+    });
+    expect(el.textContent).toContain("Neu bereit");
+
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+      await Promise.resolve();
+    });
+    expect(api.frame).toHaveBeenCalledTimes(2);
+  });
 });

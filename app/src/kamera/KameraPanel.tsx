@@ -38,6 +38,7 @@ export interface KameraPanelProps {
   laedt?: boolean;
   ladeText?: string;
   fehler?: KameraFehlerHinweis | null;
+  aufnahmeFehler?: string | null;
   hinweis?: string | null;
   gesendetVorS?: number | null;
   onKameraWaehlen: (kameraId: string) => void;
@@ -75,6 +76,7 @@ export function KameraPanel({
   laedt = false,
   ladeText = "Verbinde Kamera …",
   fehler = null,
+  aufnahmeFehler = null,
   hinweis = null,
   gesendetVorS = null,
   onKameraWaehlen,
@@ -240,6 +242,12 @@ export function KameraPanel({
               </span>
             )}
           </div>
+
+          {aufnahmeFehler && (
+            <p className="fehler klein" role="alert">
+              {aufnahmeFehler}
+            </p>
+          )}
 
           {hinweis && (
             <p className="klein gedaempft" aria-live="polite">

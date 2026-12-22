@@ -328,4 +328,196 @@ describe("KameraAnschluss", () => {
     expect(getUserMedia2).not.toHaveBeenCalled();
     root = createRoot(ziel);
   });
+
+  it("stops active camera tracks and clears video.srcObject on unmount", async () => {
+    const stopA = vi.fn();
+    const stopB = vi.fn();
+    const stream = new MediaStream();
+    Object.defineProperty(stream, "getTracks", {
+      value: () => [{ stop: stopA }, { stop: stopB }],
+    });
+    const api = fakeApi();
+    const media = fakeMediaDevices(stream);
+
+    await act(async () => {
+      root.render(<KameraAnschluss api={api} mediaDevices={media} />);
+    });
+    const starten = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Kamera starten"),
+    )!;
+    await act(async () => {
+      starten.click();
+    });
+
+    const video = ziel.querySelector<HTMLVideoElement>("video")!;
+    expect(video).not.toBeNull();
+    expect(video.srcObject).toBe(stream);
+
+    await act(async () => {
+      root.unmount();
+    });
+    expect(stopA).toHaveBeenCalledTimes(1);
+    expect(stopB).toHaveBeenCalledTimes(1);
+    expect(video.srcObject).toBeNull();
+    expect(api.freigabeSetzen).toHaveBeenLastCalledWith(false);
+    root = createRoot(ziel);
+  });
+
+  it("stops stale getUserMedia tracks on camera switch and keeps the newest stream active", async () => {
+    const deferred = <T,>() => {
+      let resolve!: (v: T) => void;
+      const promise = new Promise<T>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    };
+
+    const stopInitial = vi.fn();
+    const streamInitial = new MediaStream();
+    Object.defineProperty(streamInitial, "getTracks", { value: () => [{ stop: stopInitial }] });
+
+    const stopStale = vi.fn();
+    const streamStale = new MediaStream();
+    Object.defineProperty(streamStale, "getTracks", { value: () => [{ stop: stopStale }] });
+
+    const stopNeu = vi.fn();
+    const streamNeu = new MediaStream();
+    Object.defineProperty(streamNeu, "getTracks", { value: () => [{ stop: stopNeu }] });
+
+    const dCamB = deferred<MediaStream>();
+    const dCamC = deferred<MediaStream>();
+    const getUserMedia = vi
+      .fn<MediaDevices["getUserMedia"]>()
+      .mockResolvedValueOnce(streamInitial)
+      .mockReturnValueOnce(dCamB.promise)
+      .mockReturnValueOnce(dCamC.promise);
+
+    const media = {
+      enumerateDevices: vi.fn(async () => [
+        { deviceId: "cam-a", kind: "videoinput", label: "Kamera A", groupId: "g1" } as MediaDeviceInfo,
+        { deviceId: "cam-b", kind: "videoinput", label: "Kamera B", groupId: "g1" } as MediaDeviceInfo,
+        { deviceId: "cam-c", kind: "videoinput", label: "Kamera C", groupId: "g1" } as MediaDeviceInfo,
+      ]),
+      getUserMedia,
+    } as unknown as MediaDevices;
+
+    await act(async () => {
+      root.render(<KameraAnschluss api={fakeApi()} mediaDevices={media} />);
+    });
+
+    const starten = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Kamera starten"),
+    )!;
+    await act(async () => {
+      starten.click();
+    });
+    expect(ziel.querySelector<HTMLVideoElement>("video")?.srcObject).toBe(streamInitial);
+
+    // Switch to cam-b (pending): initial stream tracks must be stopped immediately.
+    const select = ziel.querySelector<HTMLSelectElement>('select[aria-label="Kamera wählen"]')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      setter.call(select, "cam-b");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(stopInitial).toHaveBeenCalledTimes(1);
+
+    // Switch to cam-c before cam-b resolves.
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      setter.call(select, "cam-c");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    // Resolve cam-c first, then stale cam-b afterwards: cam-b's tracks must be stopped immediately.
+    await act(async () => {
+      dCamC.resolve(streamNeu);
+      await dCamC.promise;
+    });
+    await act(async () => {
+      dCamB.resolve(streamStale);
+      await dCamB.promise;
+    });
+
+    expect(stopStale).toHaveBeenCalledTimes(1);
+    expect(stopNeu).not.toHaveBeenCalled();
+    expect(ziel.querySelector<HTMLVideoElement>("video")?.srcObject).toBe(streamNeu);
+  });
+
+  it("discards stale snapshot responses after stopping and renders capture failures with role=alert", async () => {
+    let resolveFrame!: (v: FrameErgebnis) => void;
+    const pendingFrame = new Promise<FrameErgebnis>((r) => {
+      resolveFrame = r;
+    });
+
+    const stopTrack = vi.fn();
+    const stream = new MediaStream();
+    Object.defineProperty(stream, "getTracks", { value: () => [{ stop: stopTrack }] });
+    const onBildGesendet = vi.fn();
+    const frameVerarbeiten = vi
+      .fn<KameraApi["frameVerarbeiten"]>()
+      .mockRejectedValueOnce(new Error("Aufnahme fehlgeschlagen"))
+      .mockReturnValueOnce(pendingFrame);
+    const api = fakeApi({ frameVerarbeiten });
+
+    await act(async () => {
+      root.render(
+        <KameraAnschluss
+          api={api}
+          mediaDevices={fakeMediaDevices(stream)}
+          frameLesen={() => "data:image/jpeg;base64,ROH"}
+          onBildGesendet={onBildGesendet}
+        />,
+      );
+    });
+
+    const starten = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Kamera starten"),
+    )!;
+    await act(async () => {
+      starten.click();
+    });
+
+    // 1. Failed snapshot surfaces with role="alert" while keeping the stream open.
+    const schauen = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Jetzt schauen"),
+    )!;
+    await act(async () => {
+      schauen.click();
+    });
+    expect(ziel.querySelector('[role="alert"]')?.textContent).toContain("Aufnahme fehlgeschlagen");
+    expect(stopTrack).not.toHaveBeenCalled();
+
+    // 2. Start a second snapshot, stop the camera before it resolves, then resolve: must be ignored.
+    await act(async () => {
+      schauen.click();
+    });
+    const aus = [...ziel.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Kamera aus"),
+    )!;
+    await act(async () => {
+      aus.click();
+    });
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFrame({
+        status: "gesendet",
+        gesendet: true,
+        breite: 640,
+        hoehe: 400,
+        diff_anteil: 0.4,
+        bereich: "Mitte",
+        vorschau_data_url: "data:image/png;base64,iVBORw0KGgo=",
+        jpeg_base64: "/9j/4AAQ",
+        foto_pfad: null,
+        hinweis: null,
+        an_live_gesendet: false,
+      });
+      await pendingFrame;
+    });
+
+    expect(onBildGesendet).not.toHaveBeenCalled();
+    expect(ziel.textContent).toContain("Keine Kamera aktiv");
+  });
 });
