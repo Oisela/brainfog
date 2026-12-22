@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Dialog } from "../design/Dialog";
 import { wenigerBewegung } from "../einstellungen/darstellung";
 import { useNavigation } from "../layout/navigation";
@@ -23,6 +23,7 @@ import {
   type PopupNeuigkeit,
 } from "./logik";
 import { NEUIGKEITEN } from "./neuigkeiten";
+import { NeuVorschauSvg } from "./NeuVorschauSvg";
 import "./neu.css";
 
 export interface NeuPopupProps {
@@ -42,19 +43,23 @@ function VersionsTag({ n }: { n: PopupNeuigkeit }) {
   );
 }
 
-function FeatureKarte({
+function FeatureBuehne({
   n,
+  panelId,
+  tabId,
   zeigeVersion,
   bewegungAus,
   onZeige,
 }: {
   n: PopupNeuigkeit;
+  panelId: string;
+  tabId: string;
   zeigeVersion: boolean;
   bewegungAus: boolean;
   onZeige: () => void;
 }) {
   const nav = useNavigation();
-  const karteRef = useRef<HTMLLIElement>(null);
+  const buehneRef = useRef<HTMLDivElement>(null);
   const [gifAktiv, setGifAktiv] = useState(false);
   const ziel = zielAuf(n.ziel);
   const bild = medienUrl(n.medien);
@@ -62,33 +67,52 @@ function FeatureKarte({
   const aktionText = n.probier ? "Probier das" : "Zeigen";
 
   return (
-    <li ref={karteRef} className="neu-popup-karte" data-id={n.id}>
-      <div className="neu-popup-karte-kopf">
+    <div
+      ref={buehneRef}
+      id={panelId}
+      className="neu-popup-buehne"
+      role="tabpanel"
+      aria-labelledby={tabId}
+      data-id={n.id}
+      data-testid="neu-popup-buehne"
+    >
+      <div className="neu-popup-vorschau">
+        {bild ? (
+          gifPausiert ? (
+            <button
+              type="button"
+              className="neu-popup-medien-knopf"
+              data-testid={`neu-medien-platzhalter-${n.id}`}
+              aria-label={`Vorschau abspielen: ${n.titel}`}
+              title="Vorschau abspielen"
+              onClick={() => setGifAktiv(true)}
+            >
+              Vorschau abspielen
+            </button>
+          ) : (
+            <img className="neu-popup-bild" src={bild} alt={n.titel} loading="lazy" />
+          )
+        ) : (
+          <NeuVorschauSvg grafik={n.grafik} ziel={n.ziel} titel={n.titel} />
+        )}
+      </div>
+
+      <div className="neu-popup-buehne-text">
         <div className="neu-popup-eintrag-kopf">
-          <strong className="neu-titel">{n.titel}</strong>
-          {zeigeVersion && <VersionsTag n={n} />}
+          <h3 className="neu-popup-buehne-titel">{n.titel}</h3>
+          {zeigeVersion && <span className="neu-popup-version mono">v{n.version}</span>}
         </div>
-        <p className="klein gedaempft neu-popup-satz">{n.satz}</p>
+        <p className="neu-popup-satz">{n.satz}</p>
         {n.probier && <p className="klein neu-popup-probier">{n.probier}</p>}
       </div>
-      {bild &&
-        (gifPausiert ? (
-          <button
-            type="button"
-            className="neu-popup-medien-knopf"
-            data-testid={`neu-medien-platzhalter-${n.id}`}
-            onClick={() => setGifAktiv(true)}
-          >
-            Vorschau abspielen
-          </button>
-        ) : (
-          <img className="neu-popup-bild" src={bild} alt={n.titel} loading="lazy" />
-        ))}
+
       <div className="neu-knoepfe">
         {ziel && (
           <button
             type="button"
+            className="primaer"
             aria-label={`${aktionText}: ${n.titel}`}
+            title={`${aktionText}: ${n.titel}`}
             onClick={() => {
               onZeige();
               zeige(ziel, nav);
@@ -100,25 +124,30 @@ function FeatureKarte({
         <button
           type="button"
           aria-label={`Feedback zu: ${n.titel}`}
-          onClick={() => feedbackZu(n, n.version, karteRef.current!)}
+          title={`Feedback zu: ${n.titel}`}
+          onClick={() => feedbackZu(n, n.version, buehneRef.current!)}
         >
           Feedback
         </button>
       </div>
-    </li>
+    </div>
   );
 }
 
 /**
- * Automatic "Neu in vX.Y.Z" modal shown after updates (including skipped intermediate releases),
- * and manually openable from the header's version button with the full release history.
+ * Automatic "Neu in vX.Y.Z" 2-column showcase modal shown after updates (including skipped
+ * intermediate releases), and manually openable from the header's version button with the full
+ * release history.
  */
 export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEITEN }: NeuPopupProps) {
   const version = useAppVersion();
   const [gesehen, setGesehen] = useState<string | null>(geseheneVersion);
   const [vorUpdate, setVorUpdate] = useState<string | null>(vorUpdateVersion);
   const [manuellOffen, setManuellOffen] = useState(false);
-  const titelId = useId();
+  const [aktivesFeatureId, setAktivesFeatureId] = useState<string | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const basisId = useId();
+  const titelId = `${basisId}-titel`;
   const bestandsspur = gesehen === null && vorUpdate === null && hatBestandsspur();
 
   useEffect(() => hoereNeuPopupAnfragen(() => setManuellOffen(true)), []);
@@ -159,6 +188,12 @@ export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEI
   const { features, bugs } = teileNachArt(ausgabe.eintraege);
   const bewegungAus = wenigerBewegung();
 
+  const aktiverIndex = Math.max(
+    0,
+    features.findIndex((f) => f.id === aktivesFeatureId),
+  );
+  const aktivesFeature = features[aktiverIndex] ?? null;
+
   function schliesse() {
     if (manuellOffen) {
       setManuellOffen(false);
@@ -170,6 +205,26 @@ export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEI
     setVorUpdate(null);
   }
 
+  function onTabTaste(event: KeyboardEvent<HTMLDivElement>) {
+    if (features.length < 2) return;
+    let neuIndex: number | null = null;
+    if (event.key === "ArrowDown") {
+      neuIndex = (aktiverIndex + 1) % features.length;
+    } else if (event.key === "ArrowUp") {
+      neuIndex = (aktiverIndex - 1 + features.length) % features.length;
+    } else if (event.key === "Home") {
+      neuIndex = 0;
+    } else if (event.key === "End") {
+      neuIndex = features.length - 1;
+    }
+    if (neuIndex === null) return;
+    event.preventDefault();
+    setAktivesFeatureId(features[neuIndex].id);
+    tabRefs.current[neuIndex]?.focus();
+  }
+
+  const panelId = `${basisId}-panel`;
+
   return (
     <Dialog
       className="neu-popup"
@@ -179,39 +234,81 @@ export function NeuPopup({ gesperrt = false, erststart = false, daten = NEUIGKEI
       portal
     >
       <header className="neu-popup-kopf">
-        <h2 id={titelId} className="neu-popup-titel">
-          Neu in <span className="mono">{kopfVersion}</span>
-        </h2>
+        <div className="neu-popup-kopf-text">
+          <span className="neu-popup-badge mono">Update · {kopfVersion}</span>
+          <h2 id={titelId} className="neu-popup-titel">
+            Neu in <span className="mono">{kopfVersion}</span>
+          </h2>
+        </div>
         <button
           type="button"
-          className="primaer"
+          className="neu-popup-schliessen"
           data-testid="neu-popup-schliessen"
+          aria-label="Schließen"
+          title="Schließen"
           onClick={schliesse}
         >
-          Schließen
+          × Schließen
         </button>
       </header>
 
       <div className="neu-popup-inhalt">
-        {features.length > 0 && (
-          <section aria-label="Neue Features" data-testid="neu-popup-features">
-            <h3 className="neu-popup-abschnitt">Neue Features</h3>
-            <ul className="neu-popup-features">
-              {features.map((n) => (
-                <FeatureKarte
-                  key={n.id}
-                  n={n}
-                  zeigeVersion={zeigeVersion}
-                  bewegungAus={bewegungAus}
-                  onZeige={schliesse}
-                />
-              ))}
-            </ul>
+        {aktivesFeature && (
+          <section className="neu-popup-showcase" aria-label="Neue Features" data-testid="neu-popup-features">
+            <div
+              className="neu-popup-tabs"
+              role="tablist"
+              aria-label="Neue Features"
+              aria-orientation="vertical"
+              onKeyDown={onTabTaste}
+            >
+              {features.map((n, index) => {
+                const nr = String(index + 1).padStart(2, "0");
+                const istAktiv = n.id === aktivesFeature.id;
+                const tabId = `${basisId}-tab-${index}`;
+                return (
+                  <button
+                    key={n.id}
+                    ref={(el) => {
+                      tabRefs.current[index] = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    id={tabId}
+                    aria-selected={istAktiv}
+                    aria-controls={panelId}
+                    tabIndex={istAktiv ? 0 : -1}
+                    className={`neu-popup-tab${istAktiv ? " aktiv" : ""}`}
+                    data-id={n.id}
+                    aria-label={`${nr} ${n.titel}`}
+                    title={n.titel}
+                    onClick={() => setAktivesFeatureId(n.id)}
+                  >
+                    <span className="neu-popup-tab-kopf">
+                      <span className="neu-popup-tab-nr mono">{nr}</span>
+                      {zeigeVersion && <VersionsTag n={n} />}
+                    </span>
+                    <span className="neu-popup-tab-titel">{n.titel}</span>
+                    <span className="neu-popup-tab-kurz">{n.kurz ?? n.satz}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <FeatureBuehne
+              key={aktivesFeature.id}
+              n={aktivesFeature}
+              panelId={panelId}
+              tabId={`${basisId}-tab-${aktiverIndex}`}
+              zeigeVersion={zeigeVersion}
+              bewegungAus={bewegungAus}
+              onZeige={schliesse}
+            />
           </section>
         )}
 
         {bugs.length > 0 && (
-          <section aria-label="Behobene Bugs und Verbesserungen" data-testid="neu-popup-bugs">
+          <section className="neu-popup-bugfixes" aria-label="Behobene Bugs und Verbesserungen" data-testid="neu-popup-bugs">
             <h3 className="neu-popup-abschnitt">Behobene Bugs &amp; Verbesserungen</h3>
             <ul className="neu-popup-bugs">
               {bugs.map((n) => (

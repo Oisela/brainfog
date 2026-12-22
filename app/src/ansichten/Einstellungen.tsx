@@ -3,7 +3,6 @@ import { faecherUebersicht, type FachZeile } from "../api";
 import { SeiteFeedback } from "../bau/SeiteFeedback";
 import { BrettProbe } from "../brett/BrettProbe";
 import { formelWahl, type FormelDetail, type FormelStil } from "../brett/formel/wahl";
-import { UpdatePopupVorschau } from "../einstellungen/UpdatePopupVorschau";
 import { Hilfe } from "../design/Hilfe";
 import { Schalter } from "../design/Schalter";
 import { SymbolBild } from "../design/SymbolBild";
@@ -703,7 +702,6 @@ function SeiteUeber({ onSeite, onDatenUpdate }: { onSeite: (s: SeiteId) => void;
   const { vault } = useVault();
   return (
     <>
-      <UpdatePopupVorschau />
       <section id="e-ueber" aria-labelledby="h-ueber">
         <h2 id="h-ueber">Über die App</h2>
         <VersionInfo />

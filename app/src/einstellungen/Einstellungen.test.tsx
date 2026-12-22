@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -411,14 +410,13 @@ describe("Einstellungen als Seiten", () => {
     }
   });
 
-  it("uses dark scrim and shadow for Update-Pop-up-Vorschau in both light and dark modes (#1712)", () => {
-    const css = readFileSync("src/einstellungen/update-popup.css", "utf8");
-    const backdrop = /\.upv-backdrop\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
-    const dialog = /\.upv-dialog\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
-    expect(backdrop).toContain("color-mix(in srgb, black");
-    expect(backdrop).not.toContain("--ink");
-    expect(dialog).toMatch(/box-shadow:[^;]*color-mix\(in srgb, black/);
-    expect(dialog).not.toMatch(/box-shadow:[^;]*--ink/);
+  it("does not render the removed fake v0.9.0 Update-Pop-up-Vorschau under Einstellungen › Über (#2735)", async () => {
+    history.replaceState(null, "", "/#einstellungen/ueber");
+    await zeige();
+    expect(gewaehlt()).toBe("Über & Updates");
+    expect(ziel.querySelector(".upv-banner")).toBeNull();
+    expect(ziel.textContent).not.toContain("Update-Pop-up-Vorschau");
+    expect(ziel.textContent).not.toContain("Version 0.9.0");
   });
 
   it("labels the search input with a label element without duplicate aria-label", async () => {

@@ -20,7 +20,7 @@ const CONTROL_FILES = [
   "src/einstellungen/SeiteDateien.tsx",
   "src/einstellungen/SeiteMcp.tsx",
   "src/einstellungen/SeiteSchreiben.tsx",
-  "src/einstellungen/UpdatePopupVorschau.tsx",
+  "src/neu/NeuPopup.tsx",
 ] as const;
 
 /** Extracts all `<button ...>` opening tags with their 1-based line numbers. */
