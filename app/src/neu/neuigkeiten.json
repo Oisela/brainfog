@@ -25,7 +25,7 @@
       "titel": "Deterministischer Rechen-Prüfkern & 2-Wege-Feedback-UI",
       "kurz": "SI-Einheiten, Dezimalkomma & Feedback-Threads mit harter Sandbox.",
       "satz": "Der Prüfkern rechnet SI-Einheitenäquivalenzen und deutsches Dezimalkomma deterministisch um und meldet Dimensionsfehler präzise; unter Einstellungen › Dateien & Daten schaltest du bei Bedarf die 2-Wege-Feedback-Threads mit Anti-Nerv-Badge und streng isolierter A/B/C-Vorschau-Sandbox ein.",
-      "ziel": "einstellungen/daten",
+      "ziel": "einstellungen/dateien",
       "probier": "Rechne eine Schrittaufgabe mit SI-Einheiten und Dezimalkomma oder aktiviere bei Bedarf den Entwickler-Schalter in Einstellungen › Dateien & Daten.",
       "art": "feature",
       "grafik": "allgemein"
@@ -43,12 +43,6 @@
       "titel": "Behoben: Original-Aufgabentext, Fach-PDF-Filter & keine Doppel-Vorbereitung",
       "satz": "Lösungsblatt-Kacheln übernehmen den wörtlichen Original-Aufgabentext, PDF-Suche und Öffnen bleiben im aktiven Fach, und bereits vorbereitete Blätter oder Lektionen startet der Tutor nicht noch einmal.",
       "ziel": "tutor",
-      "art": "bug"
-    },
-    {
-      "id": "lernzeit-mitternacht-fix-0864",
-      "titel": "Behoben: Mitternachts-Grenze bei der Lernzeit",
-      "satz": "Die Lernzeit-Erfassung und ihr stdio-Test behandeln den Wechsel über Mitternacht hinweg wieder zuverlässig.",
       "art": "bug"
     }
   ],
