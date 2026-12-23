@@ -1014,19 +1014,12 @@ fn the_bridge_practises_like_the_tutor() {
     let liste = lern_core::gefuehrt::liste(&vault).unwrap();
     assert!(liste.iter().any(|z| z.id == sitzung), "{liste:?}");
     let events = lern_core::log::read_shared(&vault.path("sitzungen")).unwrap();
-    // Learning time counts per day: three minutes on may cross midnight, so the day before (to its
-    // last second) counts too, else the test fails between 23:57 and midnight (MT1).
-    let jetzt = chrono::Local::now().fixed_offset();
-    let gleich = jetzt + chrono::Duration::minutes(3);
-    let mut zeit = lern_core::lernzeit::lernzeit_am(&events.events, gleich);
-    if gleich.date_naive() != jetzt.date_naive() {
-        let tagesende = jetzt
-            .date_naive()
-            .and_hms_opt(23, 59, 59)
-            .and_then(|t| t.and_local_timezone(*jetzt.offset()).single())
-            .unwrap();
-        zeit += lern_core::lernzeit::lernzeit_am(&events.events, tagesende);
-    }
+    let zeit = lernzeit_nach_minuten(
+        &events.events,
+        &sitzung,
+        chrono::Local::now().fixed_offset(),
+        3,
+    );
     assert!(zeit >= chrono::Duration::minutes(2), "{zeit:?}");
 
     // A lesson of an exam kept back stays shut.
@@ -1274,4 +1267,88 @@ fn jsonrpc_error_codes_and_broken_json_over_stdio() {
         stdin.flush().unwrap();
     }
     assert_eq!(server.request(13, "ping", json!({})), json!({}));
+}
+
+/// Learning time `minuten` after the latest logged event of `sitzung` (or `fallback` if none).
+/// `lernzeit_am` counts only events of `jetzt`'s own calendar day (`docs/FORMAT.md`), so when
+/// adding `minuten` crosses midnight we shift the events back by `minuten` and query at `bezug`
+/// (same day, same open gap) instead of splitting across midnight where the next day is 0 s.
+fn lernzeit_nach_minuten(
+    events: &[lern_core::log::Event],
+    sitzung: &str,
+    fallback: chrono::DateTime<chrono::FixedOffset>,
+    minuten: i64,
+) -> chrono::Duration {
+    let bezug = events
+        .iter()
+        .filter(|e| e.get("sitzung").and_then(Value::as_str) == Some(sitzung))
+        .filter_map(|e| {
+            e.get("t")
+                .and_then(Value::as_str)
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        })
+        .max()
+        .unwrap_or(fallback);
+    let delta = chrono::Duration::minutes(minuten);
+    let gleich = bezug + delta;
+    if gleich.date_naive() == bezug.date_naive() {
+        return lern_core::lernzeit::lernzeit_am(events, gleich);
+    }
+    let verschoben: Vec<_> = events
+        .iter()
+        .map(|e| {
+            let mut e = e.clone();
+            if let Some(t) = e
+                .get("t")
+                .and_then(Value::as_str)
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            {
+                e.insert("t".into(), json!((t - delta).to_rfc3339()));
+            }
+            e
+        })
+        .collect();
+    lern_core::lernzeit::lernzeit_am(&verschoben, bezug)
+}
+
+#[test]
+fn lernzeit_check_handles_midnight_crossing() {
+    let ev = |t: &str| {
+        json!({"art": "aufgabe_gestellt", "sitzung": "S1", "t": t})
+            .as_object()
+            .unwrap()
+            .clone()
+    };
+    let events = vec![ev("2026-12-22T23:59:08+00:00")];
+    let start = chrono::DateTime::parse_from_rfc3339("2026-12-22T23:59:08+00:00").unwrap();
+    let gleich = start + chrono::Duration::minutes(3);
+    let tagesende = chrono::DateTime::parse_from_rfc3339("2026-12-22T23:59:59+00:00").unwrap();
+    // Documents why the old MT1 formula failed at 23:59:08 -> 00:02:08 (51 s < 2 min).
+    assert_eq!(
+        lern_core::lernzeit::lernzeit_am(&events, gleich),
+        chrono::Duration::zero()
+    );
+    assert_eq!(
+        lern_core::lernzeit::lernzeit_am(&events, tagesende),
+        chrono::Duration::seconds(51)
+    );
+    // Regression: checking three minutes after a 23:59:08 start yields the full 3 min.
+    assert_eq!(
+        lernzeit_nach_minuten(&events, "S1", start, 3),
+        chrono::Duration::minutes(3)
+    );
+    // Also when Local::now() has already ticked to 00:00:00 on the next day.
+    let nach_mitternacht =
+        chrono::DateTime::parse_from_rfc3339("2026-12-23T00:00:00+00:00").unwrap();
+    assert_eq!(
+        lernzeit_nach_minuten(&events, "S1", nach_mitternacht, 3),
+        chrono::Duration::minutes(3)
+    );
+    // Normal daytime case is unaffected.
+    let tag = chrono::DateTime::parse_from_rfc3339("2026-12-22T12:00:00+00:00").unwrap();
+    let tag_events = vec![ev("2026-12-22T12:00:00+00:00")];
+    assert_eq!(
+        lernzeit_nach_minuten(&tag_events, "S1", tag, 3),
+        chrono::Duration::minutes(3)
+    );
 }
