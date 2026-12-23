@@ -460,8 +460,94 @@
   color: var(--muted);
   flex: none;
 }
-.explorer-inhalt {
+/* Split view: one or two columns, each with its own slim head and scroll area. */
+.explorer-spalten {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   min-width: 0;
+  min-height: 0;
+}
+.explorer-spalten[data-geteilt] {
+  grid-template-columns: minmax(0, 1fr) 0 var(--split-rechts, 50%);
+}
+/* One above the other: each keeps a usable height, the side scrolls when the window is too low. */
+.explorer-spalten[data-geteilt][data-gestapelt] {
+  grid-template: 1fr 1fr / minmax(0, 1fr);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.explorer-spalten[data-geteilt][data-gestapelt] > .explorer-spalte {
+  min-height: 300px;
+}
+.explorer-spalten[data-geteilt][data-gestapelt] > .explorer-spalte:has(.latex-flaeche) {
+  min-height: 560px;
+}
+/* The tab that opens the tutor hangs over the right edge at half height, where the lower head stands. */
+.explorer-spalten[data-gestapelt] .explorer-spalte-kopf {
+  padding-right: var(--s8);
+}
+.explorer-spalten[data-gestapelt] > .explorer-split-griff {
+  display: none;
+}
+.explorer-spalten[data-gestapelt] > .explorer-spalte + .explorer-split-griff + .explorer-spalte {
+  border-top: 1px solid var(--rule-stark);
+}
+.explorer-spalte {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.explorer-spalte-kopf {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s-fein) var(--s2) var(--s-fein) var(--s4);
+  border-bottom: 2px solid var(--rule);
+  background: var(--sheet);
+  color: var(--muted);
+  font-size: var(--t-s);
+}
+.explorer-spalte[aria-current="true"] > .explorer-spalte-kopf {
+  border-bottom-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.explorer-spalte-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.explorer-spalte-aktiv {
+  flex: none;
+  font-size: var(--t-xs);
+  font-weight: 400;
+}
+.explorer-spalte-zu {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  min-width: 0;
+  height: 26px;
+  min-height: 0;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: inherit;
+}
+.explorer-spalte-zu:hover {
+  background: var(--faint);
+}
+.explorer-inhalt {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable;
   padding: var(--s3) var(--s4) var(--explorer-unten);

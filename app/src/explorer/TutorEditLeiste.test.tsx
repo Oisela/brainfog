@@ -14,6 +14,8 @@ import {
 } from "./dateiEdit";
 import { DokumentDatei } from "./DokumentDatei";
 import { Explorer } from "./Explorer";
+// Lazy in the app; loaded here so the first editor stands within the 30 ms of `flushen`.
+import "../notizen/SeitenEditor";
 import { MdDatei } from "./MdDatei";
 import { TutorEditLeiste } from "./TutorEditLeiste";
 
