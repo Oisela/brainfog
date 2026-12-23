@@ -1269,8 +1269,10 @@ mod tests {
 
         tauri::async_runtime::block_on(async {
             for _ in 0..2 {
-                assert!(tutor_key_da().await.unwrap());
-                assert!(korrektur_key_da().await.unwrap());
+                assert!(verbindungen::standard_verbindung_bereit_aus(dir.path(), Tutor::Frei).0);
+                assert!(
+                    verbindungen::standard_verbindung_bereit_aus(dir.path(), Tutor::Vorbereiten).0
+                );
                 assert_eq!(
                     crate::verbindungen::chatgpt_stand()
                         .await

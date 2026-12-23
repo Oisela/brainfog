@@ -605,7 +605,6 @@ pub(crate) async fn nur_ok(antwort: reqwest::Response) -> Result<reqwest::Respon
         401 | 403 => HttpFehler::Unberechtigt,
         402 => HttpFehler::Guthaben,
         _ if ungueltiger_schluessel => HttpFehler::Unberechtigt,
-        404 => HttpFehler::ModellUnbekannt,
         _ if ungueltiges_modell => HttpFehler::ModellUnbekannt,
         429 => HttpFehler::ZuViele { retry_after },
         500..=599 => HttpFehler::Server { status },

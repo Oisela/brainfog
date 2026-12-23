@@ -1231,7 +1231,31 @@ mod tests {
             assert!(!err.to_string().contains('{'), "{err}");
         }
 
-        // 6. HTTP 429 -> ZuViele.
+        // 6. Non-model HTTP 404 stays HttpFehler::Anfrage { status: 404 } (no false ModellUnbekannt).
+        let body_404_other = r#"{"error":{"message":"Voice resource not available","code":404}}"#;
+        let url_404_other = starte(format!(
+            "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_404_other}",
+            body_404_other.len()
+        ))
+        .await;
+        let client_404_other = OpenAi::openrouter(
+            "sk-or-v1-test",
+            OpenAiKonfig {
+                basis_url: url_404_other,
+                modell: OPENROUTER_MODELL.into(),
+                ..OpenAiKonfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            client_404_other.pruefen().await.unwrap_err(),
+            HttpFehler::Anfrage {
+                status: 404,
+                meldung: "Voice resource not available".into(),
+            }
+        );
+
+        // 7. HTTP 429 -> ZuViele.
         let body_429 = r#"{"error":{"message":"Rate limit exceeded","code":429}}"#;
         let url_429 = starte(format!(
             "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 5\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_429}",

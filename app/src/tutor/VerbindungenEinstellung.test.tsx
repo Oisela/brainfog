@@ -3,7 +3,15 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GespeichertKopf, GespeichertRahmen } from "../einstellungen/gespeichert";
-import { neueVerbindung, nutzer, ohne, type Verbindungen, type VerbindungenApi, type VerbindungenStand } from "./verbindungen";
+import {
+  neueVerbindung,
+  nutzer,
+  ohne,
+  standardVerbindung,
+  type Verbindungen,
+  type VerbindungenApi,
+  type VerbindungenStand,
+} from "./verbindungen";
 import { SCHLUESSEL_SEITEN, VerbindungenEinstellung } from "./VerbindungenEinstellung";
 import { linkOeffnen } from "../link/oeffnen";
 import type { Budgetstand } from "./typen";
@@ -571,6 +579,38 @@ describe("Verbindungen", () => {
       modelle: { normal: "anthropic/claude-sonnet-4", schnell: "openai/gpt-4o" },
     });
     expect(div.querySelector('[data-testid="standard-verbindung"]')!.textContent).toBe("OpenRouter 2");
+  });
+
+  it("matches backend standard_verbindung_aus priority (vorbereiten ?? frei first, legacy fallback only when unset or key missing)", () => {
+    const apiV = {
+      id: "api",
+      name: "API-Schlüssel",
+      art: "anthropic-api",
+      modelle: { normal: "claude-opus-5-5", schnell: "claude-sonnet-5-5" },
+      schluessel: "anthropic-api-key",
+    };
+    const orV = {
+      id: "or1",
+      name: "OpenRouter",
+      art: "openrouter",
+      modelle: { normal: "anthropic/claude-sonnet-4", schnell: "google/gemini-2.5-flash" },
+      schluessel: "openrouter-api-key-or1",
+    };
+    // Both keys present, tutoren.frei points to OpenRouter -> prefers OpenRouter (same as backend).
+    const beide: Verbindungen = {
+      schema: "verbindungen/1",
+      verbindungen: [apiV, orV],
+      tutoren: { frei: "or1" },
+    };
+    expect(standardVerbindung(beide, { api: true, or1: true })?.id).toBe("or1");
+    // OpenRouter key explicitly missing while legacy key exists -> falls back to legacy STANDARD_KONTO.
+    expect(standardVerbindung(beide, { api: true, or1: false })?.id).toBe("api");
+    // Tutor slot unset -> falls back to legacy STANDARD_KONTO.
+    expect(standardVerbindung({ ...beide, tutoren: {} }, { api: true, or1: true })?.id).toBe("api");
+    // Explicit vorbereiten overrides frei.
+    expect(
+      standardVerbindung({ ...beide, tutoren: { frei: "api", vorbereiten: "or1" } }, { api: true, or1: true })?.id,
+    ).toBe("or1");
   });
 });
 

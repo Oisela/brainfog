@@ -627,16 +627,13 @@ pub fn standard_verbindung(app: &tauri::AppHandle, tutor: Tutor) -> Result<Verbi
     standard_verbindung_aus(&daten_ordner(app)?, tutor)
 }
 
-/// Whether the standard task connection (`tutor`) may have credentials and which model ID it uses.
-pub fn standard_verbindung_bereit(app: &tauri::AppHandle, tutor: Tutor) -> (bool, String) {
+/// Whether the standard task connection (`tutor`) in `ordner` may have credentials and which model ID it uses.
+pub fn standard_verbindung_bereit_aus(ordner: &Path, tutor: Tutor) -> (bool, String) {
     let fallback_modell = match tutor {
         Tutor::Frei => lern_ki_http::STANDARD_MODELL.to_string(),
         Tutor::Vorbereiten | Tutor::Gefuehrt => lern_ki_http::LEHR_MODELL.to_string(),
     };
-    let Ok(ordner) = daten_ordner(app) else {
-        return (crate::tutor::standard_key_may_exist(), fallback_modell);
-    };
-    let Ok(v) = standard_verbindung_aus(&ordner, tutor) else {
+    let Ok(v) = standard_verbindung_aus(ordner, tutor) else {
         return (false, fallback_modell);
     };
     let bereit = match v.art.as_str() {
@@ -655,6 +652,18 @@ pub fn standard_verbindung_bereit(app: &tauri::AppHandle, tutor: Tutor) -> (bool
         Tutor::Vorbereiten | Tutor::Gefuehrt => v.modelle.normal,
     };
     (bereit, modell)
+}
+
+/// Whether the standard task connection (`tutor`) may have credentials and which model ID it uses.
+pub fn standard_verbindung_bereit(app: &tauri::AppHandle, tutor: Tutor) -> (bool, String) {
+    let fallback_modell = match tutor {
+        Tutor::Frei => lern_ki_http::STANDARD_MODELL.to_string(),
+        Tutor::Vorbereiten | Tutor::Gefuehrt => lern_ki_http::LEHR_MODELL.to_string(),
+    };
+    let Ok(ordner) = daten_ordner(app) else {
+        return (crate::tutor::standard_key_may_exist(), fallback_modell);
+    };
+    standard_verbindung_bereit_aus(&ordner, tutor)
 }
 
 /// The connection that holds the shared key, which corrections, generated exams, sheets and the

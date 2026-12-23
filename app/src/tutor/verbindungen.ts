@@ -117,16 +117,24 @@ export function einrichten(): Promise<unknown> {
 }
 
 /** The connection used for corrections, generated exams, sheets and the lesson panel:
- *  keeps a legacy shared-key connection if its key is not known missing, otherwise shows the
- *  configured preparation/free tutor connection (e.g. a sole OpenRouter key). */
+ *  matches backend `standard_verbindung_aus`: prefers `tutoren.vorbereiten ?? tutoren.frei`,
+ *  falling back to a legacy `STANDARD_KONTO` connection only when the tutor slot is unset or
+ *  known to have no key while the legacy key is not known missing. */
 export function standardVerbindung(
   daten: Verbindungen,
   schluesselDa?: Partial<Record<string, boolean>>,
 ): Verbindung | undefined {
   const legacy = daten.verbindungen.find((v) => v.schluessel === STANDARD_KONTO);
-  if (legacy && schluesselDa?.[legacy.id] !== false) return legacy;
   const id = daten.tutoren.vorbereiten ?? daten.tutoren.frei;
-  return (id ? daten.verbindungen.find((v) => v.id === id) : undefined) ?? legacy;
+  const gewaehlt = id ? daten.verbindungen.find((v) => v.id === id) : undefined;
+  if (gewaehlt) {
+    const fehlt = Boolean(gewaehlt.schluessel) && schluesselDa?.[gewaehlt.id] === false;
+    if (fehlt && legacy && legacy.id !== gewaehlt.id && schluesselDa?.[legacy.id] !== false) {
+      return legacy;
+    }
+    return gewaehlt;
+  }
+  return legacy;
 }
 
 /**

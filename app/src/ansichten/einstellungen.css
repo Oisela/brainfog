@@ -892,34 +892,8 @@
   margin-top: var(--s3);
   align-items: center;
 }
-.or-modell-feld {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s1);
-  min-width: 0;
-  width: 100%;
-}
-.or-modell-feld > input {
+.vdetail .or-modell-feld > input {
   max-width: 24rem;
-  width: 100%;
-  min-width: 0;
-}
-.or-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s1);
-  min-width: 0;
-}
-.or-preset {
-  min-height: var(--knopf-h-klein);
-  padding: 0 var(--s2);
-  font-size: var(--t-xs);
-  border-radius: var(--r-xs);
-}
-.or-preset[aria-pressed="true"] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--ink);
 }
 @media (max-width: 860px) {
   .einstellungen-inhalt button.vzeile {
