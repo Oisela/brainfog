@@ -30,7 +30,7 @@ Etwas wiederzusehen bringt es zurück nach `ruhig`, macht es aber nicht wieder n
 - **Bekannte Grenze:** Das Wissen selbst ist der heutige Stand der Dateien. Hieß ein Knoten früher anders oder gab es eine Linie, die inzwischen weg ist, weiß der Rückblick das nicht.
 
 ## Sternbild
-„Gehirn“ und „Heute“ zeigen die Aussagen als Sternbild: Bauteil `Sternbild`, auf „Heute“ `HeuteBrain`. Alles daran ist Code auf den Daten von `gehirn_ansicht`, es läuft kein Modell und **nichts geht in den Vault**.
+„Gehirn“ zeigt die Aussagen im Reiter „Sternbild“ als Sternbild (Bauteil `Sternbild`), dazu als blasse Sterne die Themen ohne Aussage; der Filter nach Fach und Thema gilt auch dort. „Heute“ zeigt es nicht mehr. Alles daran ist Code auf den Daten von `gehirn_ansicht`, es läuft kein Modell und **nichts geht in den Vault**.
 
 - **Die Mitte steht fest.** Das Bild wird eingepasst, der Hintergrund lässt sich nicht verschieben. Zoomen geht um die Mitte. Es gibt keinen Rückblick und keine Zeitleiste.
 - **Gebiete** heißen wie in der Wolke zuvor: die Fächer, bei einem Fach seine Kapitel, sonst seine Themen. Ihre Namen stehen über ihrer Mitte, solange nichts gewählt ist.

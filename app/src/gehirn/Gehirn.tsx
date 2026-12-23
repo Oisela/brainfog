@@ -4,7 +4,7 @@ import type { ChronikZiel } from "../../../typen/ChronikZiel";
 import type { GehirnAnsicht } from "../../../typen/GehirnAnsicht";
 import type { GehirnKnoten } from "../../../typen/GehirnKnoten";
 import { gehirnAnsicht, gehirnChronik, gehirnThemaAendern, tutorBrainUebersicht, type TutorBrainUebersicht } from "../api";
-import { themaNummer } from "../ansichten/faecher-darstellung";
+import { naechsterIndex, themaNummer } from "../ansichten/faecher-darstellung";
 import { Hilfe } from "../design/Hilfe";
 import { hashFuer } from "../einstellungen/seiten";
 import { lies, schreib } from "../einstellungen/speicher";
@@ -17,6 +17,7 @@ import {
   BEHERRSCHUNG,
   ortVon,
   STUFEN,
+  themaSterneVon,
   themenWahlFuer,
   umfeldVon,
   zaehle,
@@ -25,6 +26,7 @@ import { GehirnDetails } from "./GehirnDetails";
 import { GehirnGraph } from "./GehirnGraph";
 import { ALLE, OHNE_FACH, rechneLayout } from "./layout";
 import { useSprung } from "./sprung";
+import { Sternbild } from "./Sternbild";
 import { OhneThemaTafel } from "./SternbildTafel";
 import { GehirnVisualTab, istGehirnLeer } from "./werkstatt/GehirnVisualTab";
 import "./werkstatt/cortex-werkstatt.css";
@@ -33,12 +35,13 @@ import "./gehirn.css";
 const FACH_KEY = "lern.gehirn.fach";
 const REITER_KEY = "lern.gehirn.reiter";
 
-type Reiter = "3d" | "liste" | "zuletzt";
+type Reiter = "3d" | "liste" | "zuletzt" | "sternbild";
 
 const REITER: readonly { id: Reiter; name: string }[] = [
   { id: "3d", name: "3D-Gehirn" },
   { id: "liste", name: "Liste" },
   { id: "zuletzt", name: "Was ist passiert" },
+  { id: "sternbild", name: "Sternbild" },
 ];
 
 function gemerkterReiter(): Reiter {
@@ -79,7 +82,7 @@ function themaWahl(a: GehirnAnsicht, fach: string): ThemaWahl[] {
 }
 
 /**
- * "Gehirn": 3D volume brain (`GehirnVisualTab`), graph list, and chronicle backed 100% by real
+ * "Gehirn": 3D volume brain (`GehirnVisualTab`), graph list, chronicle and constellation backed 100% by real
  * vault data (`gehirnAnsicht`, `tutorBrainUebersicht`, `gehirnChronik`, `abschlussBus`) and direct
  * node navigation (`knotenZiel`).
  */
@@ -111,6 +114,8 @@ export function Gehirn() {
   const [themaFehler, setThemaFehler] = useState<string | null>(null);
   const flaeche = useRef<HTMLDivElement>(null);
   const filterWrap = useRef<HTMLDivElement>(null);
+  const reiterLeiste = useRef<HTMLDivElement>(null);
+  const reiterPerTaste = useRef(false);
   const letzterKey = useRef(cacheKey);
 
   const ladeBrain = useCallback(() => {
@@ -137,6 +142,13 @@ export function Gehirn() {
       document.removeEventListener("keydown", esc);
     };
   }, [filterOffen]);
+
+  // List and Sternbild take the focus when they open: whoever walks the tabs with the arrows stays on them.
+  useEffect(() => {
+    if (!reiterPerTaste.current) return;
+    reiterPerTaste.current = false;
+    reiterLeiste.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+  }, [reiter]);
 
   useEffect(() => {
     let aktuell = true;
@@ -239,6 +251,12 @@ export function Gehirn() {
       eintraege: daten.eintraege.filter((e) => (fach === ALLE || e.fach === fach) && (themaFilter === ALLE || e.thema === themaFilter)),
     };
   }, [daten, fach, themaFilter]);
+  const sterne = useMemo(() => {
+    if (!datenFuer3d || reiter !== "sternbild") return [];
+    const aussagen = datenFuer3d.knoten.filter((k) => k.wissen);
+    const belegt = new Set(aussagen.flatMap((k) => k.thema ?? []));
+    return [...aussagen, ...themaSterneVon(datenFuer3d, ALLE, ALLE, belegt, ALLE)];
+  }, [datenFuer3d, reiter]);
   const wahlFuer = useMemo(() => (f: string | null) => (daten ? themenWahlFuer(daten, f) : []), [daten]);
   const ohneThema = useMemo(() => daten?.eintraege.filter((e) => !e.thema) ?? [], [daten]);
   const gewaehlt = auswahl ? (alle.get(auswahl) ?? null) : null;
@@ -259,6 +277,13 @@ export function Gehirn() {
     setAlles(false);
     if (id) setOhneThemaOffen(false);
     setAuswahl(id);
+  }
+
+  /** A link in the panel may name a node that the filter hides, or an exercise, which is no star. */
+  function waehleStern(id: string | null) {
+    const k = id && !sterne.some((s) => s.id === id) ? alle.get(id) : null;
+    if (k) zeigeKnoten(k);
+    else waehle(id);
   }
 
   async function aendereThema(plan: string, neuesThema: string | null) {
@@ -285,20 +310,30 @@ export function Gehirn() {
     setThema(ALLE);
     schreib(FACH_KEY, id);
     const k = auswahl ? alle.get(auswahl) : null;
-    if (k && id !== ALLE && (k.fach ?? OHNE_FACH) !== id) waehle(null);
+    // Without a node it is the star of a topic, which only the constellation knows.
+    if (auswahl && id !== ALLE && (!k || (k.fach ?? OHNE_FACH) !== id)) waehle(null);
   }
 
   function waehleThema(id: string) {
     setThema(id);
     const k = auswahl ? alle.get(auswahl) : null;
-    if (k && id !== ALLE && k.thema !== id) waehle(null);
+    if (auswahl && id !== ALLE && k?.thema !== id) waehle(null);
   }
 
   function waehleReiter(r: Reiter) {
     setReiter(r);
     schreib(REITER_KEY, r);
     setAlles(false);
-    if (r === "3d" && gewaehlt && !gewaehlt.wissen) waehle(null);
+    if (auswahl && (!gewaehlt || ((r === "3d" || r === "sternbild") && !gewaehlt.wissen))) waehle(null);
+  }
+
+  function onReiterTaste(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const neu = REITER[naechsterIndex(REITER.findIndex((r) => r.id === reiter), e.key === "ArrowLeft" ? -1 : 1, REITER.length)].id;
+    if (neu === reiter) return;
+    reiterPerTaste.current = true;
+    waehleReiter(neu);
   }
 
   /** A click in "Was ist passiert" or the 3D inspector: leads to the real vault destination. */
@@ -376,9 +411,15 @@ export function Gehirn() {
       <header className="gehirn-kopf">
         <div className="gehirn-kopf-links">
           <h1 className="gehirn-titel">Gehirn</h1>
-          <div className="reiter gehirn-reiter" role="tablist" aria-label="Darstellung">
+          <div className="reiter gehirn-reiter" role="tablist" aria-label="Darstellung" ref={reiterLeiste} onKeyDown={onReiterTaste}>
             {REITER.map((r) => (
-              <button key={r.id} role="tab" aria-selected={reiter === r.id} onClick={() => waehleReiter(r.id)}>
+              <button
+                key={r.id}
+                role="tab"
+                aria-selected={reiter === r.id}
+                tabIndex={reiter === r.id ? 0 : -1}
+                onClick={() => waehleReiter(r.id)}
+              >
                 {r.name}
               </button>
             ))}
@@ -475,6 +516,26 @@ export function Gehirn() {
           <Chronik onZiel={folge} />
         ) : reiter === "liste" && layout ? (
           <GehirnGraph layout={layout} alle={alle} auswahl={auswahl} umfeld={umfeld} onWaehle={waehle} flaeche={flaeche} />
+        ) : reiter === "sternbild" ? (
+          <div
+            className="gehirn-himmel"
+            onKeyDownCapture={(e) => {
+              // The sky takes the arrows for its stars; in the topic choice of a panel they pick the topic.
+              if (e.target instanceof HTMLSelectElement && e.key !== "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation();
+            }}
+          >
+            <Sternbild
+              daten={daten}
+              knoten={sterne}
+              auswahl={auswahl}
+              onWaehle={waehleStern}
+              ohneTafel={alles}
+              mehr={{ text: "Alle Details", onKlick: () => setAlles(true) }}
+              onThemaAendern={(plan, t) => void aendereThema(plan, t)}
+              themaFehler={themaFehler}
+              flaeche={flaeche}
+            />
+          </div>
         ) : (
           <div className="gehirn-3d-scroll" ref={flaeche} tabIndex={-1}>
             <GehirnVisualTab
@@ -514,7 +575,7 @@ export function Gehirn() {
             onSchliesse={() => setOhneThemaOffen(false)}
           />
         )}
-        {gewaehlt && (reiter !== "3d" || alles) && (
+        {gewaehlt && ((reiter !== "3d" && reiter !== "sternbild") || alles) && (
           <GehirnDetails
             knoten={gewaehlt}
             ort={ortVon(gewaehlt, daten)}
