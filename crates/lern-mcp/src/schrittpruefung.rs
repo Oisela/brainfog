@@ -118,7 +118,7 @@ fn teile_umformungen(text: &str) -> Vec<String> {
 
 /// Unwraps a segment if and only if it is a single standalone `$...$` or `$$...$$` block
 /// (ignoring optional trailing sentence punctuation). Returns `None` for prose with inline math.
-fn entpacke_einzel_dollar_formel(text: &str) -> Option<&str> {
+pub(crate) fn entpacke_einzel_dollar_formel(text: &str) -> Option<&str> {
     let getrimmt = text.trim().trim_end_matches(['.', ',', ';']).trim();
     let inhalt = if let Some(rest) = getrimmt.strip_prefix("$$") {
         rest.strip_suffix("$$")?
@@ -1314,5 +1314,145 @@ mod tests {
                 "{formel}: {out}"
             );
         }
+    }
+
+    #[test]
+    fn unabhaengige_gleichungen_bekommen_kein_falsches_widerspruch_siegel() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use serde_json::json as j;
+
+        let wu = Wunsch::default();
+        for (erst, zweit) in [
+            ("$m = 2$", "$a = 3$"),
+            ("$F = m a$", "$p = m v$"),
+            ("$E = m c^2$", "$E = h f$"),
+            ("$x = 3$", "$y = 2 x$"),
+            ("$x + y = 5$", "$2 x - y = 1$"),
+        ] {
+            let (_d, w, brett) = offene_uebung();
+            w.zeile_angesagt(&j!({"brett": brett, "satz": erst}), &wu)
+                .unwrap();
+            w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "sprache": "de",
+                    "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Ansätze"},
+                    "zeile": {"art": "formel", "formel": erst, "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap();
+            w.zeile_angesagt(&j!({"brett": brett, "satz": zweit}), &wu)
+                .unwrap();
+            let out = json(
+                &w.loesungsblatt_schreiben(
+                    &j!({
+                        "brett": brett,
+                        "zeile": {"art": "formel", "formel": zweit, "herkunft": "angesagt"}
+                    }),
+                    &wu,
+                )
+                .unwrap(),
+            );
+            assert_eq!(
+                out["pruef_siegel"]["status"], "ungeprueft",
+                "{erst} -> {zweit}: {out}"
+            );
+            assert!(out["warnung"].is_null(), "{erst} -> {zweit}: {out}");
+        }
+    }
+
+    #[test]
+    fn ersetzen_prueft_gegen_vorzeile_und_entfernt_veraltetes_siegel_darunter() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use serde_json::json as j;
+
+        let (_d, w, brett) = offene_uebung();
+        let wu = Wunsch::default();
+
+        // Zeile 1: 2x = 8, Zeile 2: x = 4 (geprueft_richtig).
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "2x = 8"}), &wu)
+            .unwrap();
+        let z1 = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "sprache": "de",
+                    "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Lösen"},
+                    "zeile": {"art": "formel", "formel": "$2 x = 8$", "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        let z1_id = z1["zeile"].as_str().unwrap().to_string();
+
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "x = 4"}), &wu)
+            .unwrap();
+        let z2 = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {"art": "formel", "formel": "$x = 4$", "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(z2["pruef_siegel"]["status"], "geprueft_richtig", "{z2}");
+        let z2_id = z2["zeile"].as_str().unwrap().to_string();
+
+        // Zeile 1 durch 2x = 6 ersetzen -> veraltetes Siegel an Zeile 2 wird entfernt.
+        w.loesungsblatt_schreiben(
+            &j!({
+                "brett": brett,
+                "ersetzt": z1_id,
+                "zeile": {"art": "formel", "formel": "$2 x = 6$", "herkunft": "tutor_hinweis"}
+            }),
+            &wu,
+        )
+        .unwrap();
+        let lb = lern_core::bretter::uebung::blatt::zum_brett(w.vault(), &brett)
+            .unwrap()
+            .unwrap();
+        assert_eq!(lb.zeile(z2_id.parse().unwrap()).unwrap().pruef_siegel, None);
+
+        // Zeile 2 durch falsches x = 5 ersetzen -> gegen Vorzeile 2x = 6 geprüft -> geprueft_falsch.
+        let falsch = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "ersetzt": z2_id,
+                    "zeile": {"art": "formel", "formel": "$x = 5$", "herkunft": "tutor_hinweis"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            falsch["pruef_siegel"]["status"], "geprueft_falsch",
+            "{falsch}"
+        );
+        assert!(falsch["warnung"].as_str().is_some(), "{falsch}");
+
+        // Zeile 2 durch richtiges x = 3 ersetzen -> gegen Vorzeile 2x = 6 geprüft -> geprueft_richtig.
+        let richtig = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "ersetzt": z2_id,
+                    "zeile": {"art": "formel", "formel": "$x = 3$", "herkunft": "tutor_hinweis"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            richtig["pruef_siegel"]["status"], "geprueft_richtig",
+            "{richtig}"
+        );
+        assert!(richtig["warnung"].is_null(), "{richtig}");
     }
 }

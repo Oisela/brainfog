@@ -14,7 +14,9 @@ use serde_json::{json, Value};
 
 use crate::bretter::fehler;
 use crate::schreiben::Wunsch;
-use crate::schrittpruefung::{pruefe_rechenschritt_pflicht, PruefSiegel};
+use crate::schrittpruefung::{
+    entpacke_einzel_dollar_formel, pruefe_rechenschritt_pflicht, PruefSiegel,
+};
 use crate::werkzeuge::{pretty, ToolResult, Werkzeuge};
 
 fn jetzt() -> chrono::DateTime<chrono::FixedOffset> {
@@ -114,11 +116,7 @@ impl Werkzeuge {
         // The gate before the trail, under the lock: a refused line leaves no line behind.
         let ersetzt = matches!(tat, blatt::Tat::Ersetzen(_));
         uebung::pruefe_zeile(&self.vault, &brett, fassung.herkunft, ersetzt).map_err(fehler)?;
-        let (vorher, kontext) = loesungsblatt_kontext(
-            &self.vault,
-            &brett,
-            matches!(tat, blatt::Tat::Anhaengen(Wohin::Unten)),
-        );
+        let (vorher, kontext) = loesungsblatt_kontext(&self.vault, &brett, Some(&tat));
         let siegel = pruefe_fassung(&fassung.inhalt, vorher.as_deref(), kontext.as_ref());
         if w.trocken {
             let mut out = json!({
@@ -247,7 +245,7 @@ impl Werkzeuge {
         let brett = self.uebung_brett(e)?;
         let formeln: Vec<String> = feld(e, "formeln")?.ok_or("Fehler: `formeln` fehlt.")?;
         let refs: Vec<&str> = formeln.iter().map(String::as_str).collect();
-        let (_, kontext) = loesungsblatt_kontext(&self.vault, &brett, false);
+        let (_, kontext) = loesungsblatt_kontext(&self.vault, &brett, None);
         let siegel = pruefe_rechenschritt_pflicht(&refs, kontext.as_ref());
         if siegel.ist_richtig() && !uebung::hat_ansatz_abweichung(&self.vault, &brett, &formeln) {
             let hinweis =
@@ -376,34 +374,47 @@ fn auftrag_antwort(auftrag: Option<String>) -> ToolResult {
     }
 }
 
-/// Loads the math context (board Cortex + sheet symbols) and optionally the last visible formula
-/// in the current `Schritt` section in a single sheet read.
+/// Loads the math context (board Cortex + sheet symbols) and optionally the preceding visible
+/// formula in the current `Schritt` section in a single sheet read (before the end for appends,
+/// or before the replaced line for replacements).
 fn loesungsblatt_kontext(
     vault: &lern_core::Vault,
     brett: &str,
-    mit_vorher: bool,
+    tat: Option<&blatt::Tat>,
 ) -> (Option<String>, Option<MatheKontext>) {
     let b = blatt::zum_brett(vault, brett).ok().flatten();
-    let vorher = if mit_vorher {
-        b.as_ref().and_then(|b| {
+    let vorher = b.as_ref().zip(tat).and_then(|(b, tat)| match tat {
+        blatt::Tat::Anhaengen(Wohin::Unten) => {
             let abschnitt = b.abschnitte.last()?;
             if abschnitt.art != AbschnittArt::Schritt {
                 return None;
             }
             let letzte = abschnitt.zeilen.iter().rev().find(|z| !z.verdeckt)?;
-            match &letzte.fassung.inhalt {
-                Inhalt::Formel { formel, .. } | Inhalt::Ergebnis { formel, .. } => {
-                    Some(formel.clone())
-                }
-                Inhalt::Kette { formeln } => formeln.last().cloned(),
-                Inhalt::Satz { .. } => None,
+            vorher_formel(letzte)
+        }
+        blatt::Tat::Ersetzen(ziel) => {
+            let (abschnitt, pos) = b
+                .abschnitte
+                .iter()
+                .find_map(|a| a.zeilen.iter().position(|z| z.id == *ziel).map(|p| (a, p)))?;
+            if abschnitt.art != AbschnittArt::Schritt {
+                return None;
             }
-        })
-    } else {
-        None
-    };
+            let letzte = abschnitt.zeilen[..pos].iter().rev().find(|z| !z.verdeckt)?;
+            vorher_formel(letzte)
+        }
+        blatt::Tat::Anhaengen(Wohin::Neu { .. }) => None,
+    });
     let kontext = blatt::mathe_kontext(vault, brett, b.as_ref());
     (vorher, kontext)
+}
+
+fn vorher_formel(zeile: &lern_core::loesungsblatt::Zeile) -> Option<String> {
+    match &zeile.fassung.inhalt {
+        Inhalt::Formel { formel, .. } | Inhalt::Ergebnis { formel, .. } => Some(formel.clone()),
+        Inhalt::Kette { formeln } => formeln.last().cloned(),
+        Inhalt::Satz { .. } => None,
+    }
 }
 
 fn pruefe_fassung(
@@ -417,7 +428,34 @@ fn pruefe_fassung(
             pruefe_rechenschritt_pflicht(&refs, kontext)
         }
         Inhalt::Formel { formel, .. } | Inhalt::Ergebnis { formel, .. } => match vorher {
-            Some(v) => pruefe_rechenschritt_pflicht(&[v, formel.as_str()], kontext),
+            Some(v) => {
+                let paar = pruefe_rechenschritt_pflicht(&[v, formel.as_str()], kontext);
+                let PruefSiegel::GeprueftFalsch { ref grund } = paar else {
+                    return paar;
+                };
+                // Keep standalone errors (dimensions, pure-number arithmetic, syntax).
+                let allein = pruefe_rechenschritt_pflicht(&[formel.as_str()], kontext);
+                if matches!(allein, PruefSiegel::GeprueftFalsch { .. }) || allein.ist_richtig() {
+                    return allein;
+                }
+                // Only record a mismatch against the previous line if this line is recognisably
+                // a transformation of it rather than a new independent equation.
+                let v_sauber = entpacke_einzel_dollar_formel(v).unwrap_or(v);
+                let f_sauber = entpacke_einzel_dollar_formel(formel).unwrap_or(formel);
+                let vz_oder_faktor = grund.contains("Vorzeichen") || grund.contains("Faktor");
+                if lern_core::schrittpruefung::ist_umformung_von(
+                    v_sauber,
+                    f_sauber,
+                    vz_oder_faktor,
+                    kontext,
+                ) {
+                    paar
+                } else {
+                    PruefSiegel::Ungeprueft {
+                        grund: "Unabhängige Gleichung; nicht gegen die Vorzeile geprüft.".into(),
+                    }
+                }
+            }
             None => pruefe_rechenschritt_pflicht(&[formel.as_str()], kontext),
         },
         Inhalt::Satz { text } => pruefe_rechenschritt_pflicht(&[text.as_str()], kontext),

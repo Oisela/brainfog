@@ -189,6 +189,50 @@ pub fn pruefe_ausdruecke(links: &str, rechts: &str, kontext: Option<&MatheKontex
     pruefe_kette(&[links, rechts], kontext)
 }
 
+/// Returns `true` when `nach` is recognisably a transformation attempt of `vor` rather than a
+/// separate, independent equation: a continuation starting with `=`, or two equations sharing
+/// the exact same non-empty set of free variables when there is only one variable (e.g.
+/// `2x = 6` -> `x = 5`) or when both isolate a variable and the reported error is a sign/factor
+/// slip (e.g. `F = m a` -> `a = -F / m`, `E = 1/2 m v^2` -> `E = m v^2`).
+pub fn ist_umformung_von(
+    vor: &str,
+    nach: &str,
+    ist_vorzeichen_oder_faktor: bool,
+    kontext: Option<&MatheKontext>,
+) -> bool {
+    let n = nach.trim();
+    if n.starts_with('=') {
+        return true;
+    }
+    let (Ok(s1), Ok(s2)) = (
+        parse_schritt(vor.trim(), kontext),
+        parse_schritt(n, kontext),
+    ) else {
+        return false;
+    };
+    let (Schritt::Gleichung(l1, r1), Schritt::Gleichung(l2, r2)) = (s1, s2) else {
+        return false;
+    };
+    let mut v1 = freie_variablen(&l1, kontext);
+    v1.extend(freie_variablen(&r1, kontext));
+    let mut v2 = freie_variablen(&l2, kontext);
+    v2.extend(freie_variablen(&r2, kontext));
+    if v1.is_empty() || v1 != v2 {
+        return false;
+    }
+    if v1.len() == 1 {
+        return true;
+    }
+    ist_vorzeichen_oder_faktor
+        && hat_isolierte_variable(&l1, &r1)
+        && hat_isolierte_variable(&l2, &r2)
+}
+
+fn hat_isolierte_variable(l: &Expr, r: &Expr) -> bool {
+    matches!(l, Expr::Var(x) if !enthaelt_variable(r, x))
+        || matches!(r, Expr::Var(x) if !enthaelt_variable(l, x))
+}
+
 #[derive(Debug, Clone)]
 enum Schritt {
     Ausdruck(Expr),
