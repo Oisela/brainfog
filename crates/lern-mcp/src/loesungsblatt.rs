@@ -433,15 +433,20 @@ fn pruefe_fassung(
                 let PruefSiegel::GeprueftFalsch { ref grund } = paar else {
                     return paar;
                 };
-                // Keep standalone errors (dimensions, pure-number arithmetic, syntax).
-                let allein = pruefe_rechenschritt_pflicht(&[formel.as_str()], kontext);
-                if matches!(allein, PruefSiegel::GeprueftFalsch { .. }) || allein.ist_richtig() {
-                    return allein;
-                }
-                // Only record a mismatch against the previous line if this line is recognisably
-                // a transformation of it rather than a new independent equation.
                 let v_sauber = entpacke_einzel_dollar_formel(v).unwrap_or(v);
                 let f_sauber = entpacke_einzel_dollar_formel(formel).unwrap_or(formel);
+                let ist_fortsetzung = f_sauber.trim_start().starts_with('=');
+                // Keep standalone errors (dimensions, pure-number arithmetic, syntax), except for
+                // `= …` continuations which are always syntactically invalid on their own.
+                if !ist_fortsetzung {
+                    let allein = pruefe_rechenschritt_pflicht(&[formel.as_str()], kontext);
+                    if matches!(allein, PruefSiegel::GeprueftFalsch { .. }) || allein.ist_richtig()
+                    {
+                        return allein;
+                    }
+                }
+                // Only record a mismatch against the previous line if this line is recognisably
+                // a transformation of it rather than a new independent equation or substitution.
                 let vz_oder_faktor = grund.contains("Vorzeichen") || grund.contains("Faktor");
                 if lern_core::schrittpruefung::ist_umformung_von(
                     v_sauber,
@@ -451,8 +456,13 @@ fn pruefe_fassung(
                 ) {
                     paar
                 } else {
+                    let grund = if ist_fortsetzung {
+                        "Werte eingesetzt; nicht gegen die Vorzeile geprüft."
+                    } else {
+                        "Unabhängige Gleichung; nicht gegen die Vorzeile geprüft."
+                    };
                     PruefSiegel::Ungeprueft {
-                        grund: "Unabhängige Gleichung; nicht gegen die Vorzeile geprüft.".into(),
+                        grund: grund.into(),
                     }
                 }
             }

@@ -1455,4 +1455,225 @@ mod tests {
         );
         assert!(richtig["warnung"].is_null(), "{richtig}");
     }
+
+    #[test]
+    fn werte_einsetzen_mit_gleich_ist_ungeprueft_und_falscher_faktor_bleibt_faktor() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use serde_json::json as j;
+
+        let wu = Wunsch::default();
+        for (vor, nach) in [
+            ("$F = m a$", r"$= 2 \cdot 3$"),
+            ("$F = m a$", "$= 6$"),
+            ("$F = m a$", r"$= 6\, \mathrm{N}$"),
+            (
+                r"$E = \frac{1}{2} m v^2$",
+                r"$= \frac{1}{2} \cdot 2 \cdot 3^2$",
+            ),
+        ] {
+            let (_d, w, brett) = offene_uebung();
+            w.zeile_angesagt(&j!({"brett": brett, "satz": vor}), &wu)
+                .unwrap();
+            w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "sprache": "de",
+                    "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Einsetzen"},
+                    "zeile": {"art": "formel", "formel": vor, "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap();
+            w.zeile_angesagt(&j!({"brett": brett, "satz": nach}), &wu)
+                .unwrap();
+            let out = json(
+                &w.loesungsblatt_schreiben(
+                    &j!({
+                        "brett": brett,
+                        "zeile": {"art": "formel", "formel": nach, "herkunft": "angesagt"}
+                    }),
+                    &wu,
+                )
+                .unwrap(),
+            );
+            assert_eq!(
+                out["pruef_siegel"]["status"], "ungeprueft",
+                "{vor} -> {nach}: {out}"
+            );
+            assert!(out["warnung"].is_null(), "{vor} -> {nach}: {out}");
+        }
+
+        // Auch eine zweite Fortsetzungszeile nach dem Einsetzen bleibt ungeprueft.
+        let (_d, w, brett) = offene_uebung();
+        for (i, zeile) in ["$F = m a$", r"$= 2 \cdot 3$", "$= 6$"].iter().enumerate() {
+            w.zeile_angesagt(&j!({"brett": brett, "satz": zeile}), &wu)
+                .unwrap();
+            let mut req = j!({
+                "brett": brett,
+                "zeile": {"art": "formel", "formel": zeile, "herkunft": "angesagt"}
+            });
+            if i == 0 {
+                req["sprache"] = j!("de");
+                req["abschnitt"] =
+                    j!({"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Kette"});
+            }
+            let out = json(&w.loesungsblatt_schreiben(&req, &wu).unwrap());
+            assert_eq!(
+                out["pruef_siegel"]["status"], "ungeprueft",
+                "{zeile}: {out}"
+            );
+        }
+
+        // Echter Faktor-Fehler als Fortsetzung meldet den Faktor, nicht einen Syntaxfehler.
+        let (_d, w, brett) = offene_uebung();
+        w.zeile_angesagt(
+            &j!({"brett": brett, "satz": r"$E = \frac{1}{2} m v^2$"}),
+            &wu,
+        )
+        .unwrap();
+        w.loesungsblatt_schreiben(
+            &j!({
+                "brett": brett,
+                "sprache": "de",
+                "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Faktor"},
+                "zeile": {"art": "formel", "formel": r"$E = \frac{1}{2} m v^2$", "herkunft": "angesagt"}
+            }),
+            &wu,
+        )
+        .unwrap();
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "$= m v^2$"}), &wu)
+            .unwrap();
+        let faktor = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {"art": "formel", "formel": "$= m v^2$", "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            faktor["pruef_siegel"]["status"], "geprueft_falsch",
+            "{faktor}"
+        );
+        assert!(
+            faktor["pruef_siegel"]["grund"]
+                .as_str()
+                .is_some_and(|s| s.contains("Faktor")),
+            "{faktor}"
+        );
+    }
+
+    #[test]
+    fn zweite_loesung_einer_gleichung_wird_nicht_rot() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use serde_json::json as j;
+
+        let wu = Wunsch::default();
+
+        // x^2 = 9 -> x = 3 (geprueft_richtig) -> x = -3 (ungeprueft, kein Widerspruch).
+        let (_d, w, brett) = offene_uebung();
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "$x^2 = 9$"}), &wu)
+            .unwrap();
+        w.loesungsblatt_schreiben(
+            &j!({
+                "brett": brett,
+                "sprache": "de",
+                "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Quadratisch"},
+                "zeile": {"art": "formel", "formel": "$x^2 = 9$", "herkunft": "angesagt"}
+            }),
+            &wu,
+        )
+        .unwrap();
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "$x = 3$"}), &wu)
+            .unwrap();
+        let l1 = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {"art": "formel", "formel": "$x = 3$", "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(l1["pruef_siegel"]["status"], "geprueft_richtig", "{l1}");
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "$x = -3$"}), &wu)
+            .unwrap();
+        let l2 = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {"art": "formel", "formel": "$x = -3$", "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(l2["pruef_siegel"]["status"], "ungeprueft", "{l2}");
+        assert!(l2["warnung"].is_null(), "{l2}");
+
+        // x = 2 -> x = 3 (zwei Lösungen) bleibt ungeprueft.
+        let (_d, w, brett) = offene_uebung();
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "$x = 2$"}), &wu)
+            .unwrap();
+        w.loesungsblatt_schreiben(
+            &j!({
+                "brett": brett,
+                "sprache": "de",
+                "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Lösungen"},
+                "zeile": {"art": "formel", "formel": "$x = 2$", "herkunft": "angesagt"}
+            }),
+            &wu,
+        )
+        .unwrap();
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "$x = 3$"}), &wu)
+            .unwrap();
+        let z2 = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {"art": "formel", "formel": "$x = 3$", "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(z2["pruef_siegel"]["status"], "ungeprueft", "{z2}");
+        assert!(z2["warnung"].is_null(), "{z2}");
+
+        // 2x = 6 -> x = 5 bleibt weiterhin rot (echter Rechenfehler).
+        let (_d, w, brett) = offene_uebung();
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "$2 x = 6$"}), &wu)
+            .unwrap();
+        w.loesungsblatt_schreiben(
+            &j!({
+                "brett": brett,
+                "sprache": "de",
+                "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Fehler"},
+                "zeile": {"art": "formel", "formel": "$2 x = 6$", "herkunft": "angesagt"}
+            }),
+            &wu,
+        )
+        .unwrap();
+        w.zeile_angesagt(&j!({"brett": brett, "satz": "$x = 5$"}), &wu)
+            .unwrap();
+        let falsch = json(
+            &w.loesungsblatt_schreiben(
+                &j!({
+                    "brett": brett,
+                    "zeile": {"art": "formel", "formel": "$x = 5$", "herkunft": "angesagt"}
+                }),
+                &wu,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            falsch["pruef_siegel"]["status"], "geprueft_falsch",
+            "{falsch}"
+        );
+    }
 }

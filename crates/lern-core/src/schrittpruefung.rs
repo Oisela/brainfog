@@ -190,10 +190,14 @@ pub fn pruefe_ausdruecke(links: &str, rechts: &str, kontext: Option<&MatheKontex
 }
 
 /// Returns `true` when `nach` is recognisably a transformation attempt of `vor` rather than a
-/// separate, independent equation: a continuation starting with `=`, or two equations sharing
-/// the exact same non-empty set of free variables when there is only one variable (e.g.
-/// `2x = 6` -> `x = 5`) or when both isolate a variable and the reported error is a sign/factor
-/// slip (e.g. `F = m a` -> `a = -F / m`, `E = 1/2 m v^2` -> `E = m v^2`).
+/// separate, independent equation or a numeric substitution:
+/// - for continuations starting with `=`, returns `true` only when no free variable of `vor`'s
+///   compared expression dropped out (so `F = m a` -> `= 2 * 3` is `false`, while
+///   `E = 1/2 m v^2` -> `= m v^2` stays `true`; unparseable continuations keep their syntax error),
+/// - for two equations sharing the exact same non-empty set of free variables, returns `true`
+///   when there is one variable unless both equations are already solved for it (e.g.
+///   `2x = 6` -> `x = 5` is `true`, while `x = 3` -> `x = -3` is `false`), or when both isolate
+///   a variable and the reported error is a sign/factor slip.
 pub fn ist_umformung_von(
     vor: &str,
     nach: &str,
@@ -201,8 +205,20 @@ pub fn ist_umformung_von(
     kontext: Option<&MatheKontext>,
 ) -> bool {
     let n = nach.trim();
-    if n.starts_with('=') {
-        return true;
+    if let Some(rest) = n.strip_prefix('=') {
+        let Ok(s2) = parse_schritt(rest.trim(), kontext) else {
+            return true;
+        };
+        let Ok(s1) = parse_schritt(vor.trim(), kontext) else {
+            return false;
+        };
+        let v_vor = match s1 {
+            Schritt::Gleichung(_, r) | Schritt::Ausdruck(r) => freie_variablen(&r, kontext),
+        };
+        let v_nach = match s2 {
+            Schritt::Gleichung(_, r) | Schritt::Ausdruck(r) => freie_variablen(&r, kontext),
+        };
+        return v_vor.is_subset(&v_nach);
     }
     let (Ok(s1), Ok(s2)) = (
         parse_schritt(vor.trim(), kontext),
@@ -221,11 +237,20 @@ pub fn ist_umformung_von(
         return false;
     }
     if v1.len() == 1 {
-        return true;
+        let Some(var) = v1.iter().next() else {
+            return false;
+        };
+        return !(ist_aufgeloest_nach(&l1, &r1, var, kontext)
+            && ist_aufgeloest_nach(&l2, &r2, var, kontext));
     }
     ist_vorzeichen_oder_faktor
         && hat_isolierte_variable(&l1, &r1)
         && hat_isolierte_variable(&l2, &r2)
+}
+
+fn ist_aufgeloest_nach(l: &Expr, r: &Expr, var: &str, kontext: Option<&MatheKontext>) -> bool {
+    matches!(l, Expr::Var(x) if x == var && freie_variablen(r, kontext).is_empty())
+        || matches!(r, Expr::Var(x) if x == var && freie_variablen(l, kontext).is_empty())
 }
 
 fn hat_isolierte_variable(l: &Expr, r: &Expr) -> bool {
