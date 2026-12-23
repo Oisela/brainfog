@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ThemaKern } from "../ansichten/faecher-darstellung";
-import { filtere, gliedere, passt, sagtNichtsNeues, type FachKern } from "./liste";
+import { filtere, gliedere, passt, sagtNichtsNeues, sortiere, type FachKern } from "./liste";
 import type { LektionKurz } from "./typen";
 
 function thema(id: string, titel: string, kapitel: number | null, nr: string | null, kapitel_titel: string | null = null): ThemaKern {
@@ -100,6 +100,58 @@ describe("filtere", () => {
       "L-KETTE",
     ]);
     expect(filtere(gruppen, { suche: "gibt es nicht", art: "alle" })).toEqual([]);
+  });
+});
+
+describe("sortiere", () => {
+  const titel = (gruppen: ReturnType<typeof gliedere>) =>
+    gruppen.flatMap((f) => f.kapitel.map((k) => [k.titel, k.eintraege.map((e) => e.lektion.id)]));
+
+  it("keeps the chapters as they are for \"kapitel\"", () => {
+    const gruppen = gliedere(liste, [e4]);
+    expect(sortiere(gruppen, "kapitel")).toBe(gruppen);
+  });
+
+  it("sorts titles the German way, numbers by value, equal titles in chapter order", () => {
+    const l = [
+      lektion("Z", "Zustand", "T-GITTER"),
+      lektion("B10", "Blatt 10", "T-GITTER"),
+      lektion("KETTE", "Übung", "T-KETTE"),
+      lektion("B2", "Blatt 2", "T-KETTE"),
+      lektion("GITTER", "Übung", "T-GITTER"),
+      lektion("AE", "Ähnlichkeit", "T-MILLER"),
+      lektion("AT", "Atom", "T-MILLER"),
+      lektion("KLEIN", "atomar", null),
+    ];
+    expect(titel(sortiere(gliedere(l, [e4]), "titel"))).toEqual([
+      ["Titel A–Z", ["AE", "AT", "KLEIN", "B2", "B10", "GITTER", "KETTE", "Z"]],
+    ]);
+  });
+
+  it("puts open lessons of all chapters before the done ones, each in chapter order", () => {
+    const l = liste.map((x) => ({ ...x, abgeschlossen: x.id === "L-GITTER" || x.id === "L-KETTE" }));
+    const gruppen = gliedere(l, [e4]);
+    expect(titel(sortiere(gruppen, "offen"))).toEqual([
+      ["Offen", ["L-MILLER", "L-ALT", "L-FREI", "L-LOS", "L-FREMD"]],
+      ["Erledigt", ["L-GITTER", "L-KETTE"]],
+    ]);
+    // No empty "Erledigt" next to "Nur offen", and nothing at all without a match.
+    const nurOffen = filtere(gruppen, { suche: "", art: "alle", nurOffen: true });
+    expect(titel(sortiere(nurOffen, "offen")).map(([t]) => t)).toEqual(["Offen"]);
+    expect(sortiere([], "offen")).toEqual([]);
+    expect(sortiere([], "titel")).toEqual([]);
+  });
+
+  it("names the place, with the subject only where there are several, and leaves the input alone", () => {
+    const gruppen = gliedere(liste, [e4]);
+    const vorher = JSON.stringify(gruppen);
+    const ort = (g: typeof gruppen, id: string) =>
+      sortiere(g, "titel")[0].kapitel[0].eintraege.find((e) => e.lektion.id === id)?.ort;
+    expect(ort(gruppen, "L-KETTE")).toBe("E4 Festkörperphysik, 2.1 Einatomige Kette");
+    expect(ort(gruppen, "L-FREMD")).toBe("Weitere Lektionen");
+    expect(ort(gruppen.slice(0, 1), "L-KETTE")).toBe("2.1 Einatomige Kette");
+    expect(ort(gruppen.slice(0, 1), "L-LOS")).toBe("");
+    expect(JSON.stringify(gruppen)).toBe(vorher);
   });
 });
 

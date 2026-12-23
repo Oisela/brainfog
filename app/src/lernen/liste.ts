@@ -16,6 +16,8 @@ export interface Eintrag {
   thema: ThemaKern | null;
   /** "2.3" from the topic, "" without one. */
   nummer: string;
+  /** Subject and topic in words; only set where no chapter heading says it (`sortiere`). */
+  ort?: string;
 }
 
 export interface KapitelGruppe {
@@ -40,6 +42,9 @@ export interface Filter {
   /** Hides what is done already. */
   nurOffen?: boolean;
 }
+
+/** By chapter (the order of the topics), what is not done first, or by title. */
+export type Sortierung = "kapitel" | "offen" | "titel";
 
 export function istAufgabe(l: LektionKurz): boolean {
   return !!l.rolle;
@@ -147,6 +152,35 @@ export function filtere(gruppen: readonly FachGruppe[], filter: Filter): FachGru
         .filter((k) => k.eintraege.length > 0),
     }))
     .filter((f) => f.kapitel.length > 0);
+}
+
+/** Umlauts next to their vowel, "Blatt 2" before "Blatt 10". */
+const TITEL_ORDNUNG = new Intl.Collator("de", { numeric: true });
+
+/**
+ * The filtered groups in the chosen order. Apart from "kapitel" the order runs across chapters and
+ * subjects, so every entry carries its place itself. Equal entries keep the chapter order.
+ */
+export function sortiere(gruppen: FachGruppe[], sortierung: Sortierung): FachGruppe[] {
+  if (sortierung === "kapitel") return gruppen;
+  const alle = gruppen.flatMap((f) =>
+    f.kapitel.flatMap((k) =>
+      k.eintraege.map((e) => ({
+        ...e,
+        ort: [gruppen.length > 1 ? f.titel : "", `${e.nummer} ${e.thema?.titel ?? ""}`.trim()].filter(Boolean).join(", "),
+      })),
+    ),
+  );
+  const gruppe = (schluessel: string, titel: string, eintraege: Eintrag[]) => ({ schluessel, nr: null, titel, eintraege });
+  const kapitel = (
+    sortierung === "offen"
+      ? [
+          gruppe("offen", "Offen", alle.filter((e) => !e.lektion.abgeschlossen)),
+          gruppe("erledigt", "Erledigt", alle.filter((e) => e.lektion.abgeschlossen)),
+        ]
+      : [gruppe("titel", "Titel A–Z", alle.sort((a, b) => TITEL_ORDNUNG.compare(a.lektion.titel, b.lektion.titel)))]
+  ).filter((k) => k.eintraege.length > 0);
+  return kapitel.length > 0 ? [{ id: "alle", titel: "Alle Lektionen", kapitel }] : [];
 }
 
 /** One topic inside a chapter: its learning paths first, tasks (exercises, old exams) as a group of their own. */
