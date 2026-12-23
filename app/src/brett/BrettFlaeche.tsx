@@ -168,8 +168,11 @@ function elementGeometrie(el: BrettLiegend, kiste?: Kiste): KachelGeometrie {
 /** Tracks the last editable board across remounts so Nur-Stift & stylus tools reset on board switch (#2763). */
 let letztesEditBrettId: string | null = null;
 
-/** Caps zoom at 100 % for an active A4 writing sheet (#2760) while keeping top/bottom sheet alignment (AT1673). */
-function kameraFuerBlatt(el: { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k?: HTMLElement) {
+/**
+ * Frames a solution sheet (`loesungsblatt`) to the visible whiteboard width left of the tutor column (#2780),
+ * capping zoom at 100 % for an active A4 writing sheet (#2760) while keeping top/bottom sheet alignment (AT1673).
+ */
+export function kameraFuerBlatt(el: { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k?: HTMLElement) {
   const maxK = k?.dataset.stiftAktiv === "true" ? 1 : undefined;
   return istVorbereitetesBlatt(el, k)
     ? (kiste: Kiste, b: number, h: number) => passeKachel(kiste, b, h, KACHEL_RAND, maxK)
@@ -419,13 +422,24 @@ export function BrettFlaeche({
     const wb = raum.current?.closest(".tutor-whiteboard");
     const werkzeuge = ueber(".wb-werkzeuge");
     const linksWerkzeug = werkzeuge && !wb?.querySelector(".wb-kopf .wb-werkzeuge");
-    const x = r && linksWerkzeug ? Math.max(0, werkzeuge.right - r.left) : 0;
+    let x = r && linksWerkzeug ? Math.max(0, werkzeuge.right - r.left) : 0;
     // The pinned „Angaben & Hinweis“ floats under the head: what is shown starts below it (F5, point 4).
     const y = r ? Math.max(0, Math.max(ueber(".wb-kopf")?.bottom ?? r.top, ueber(".uebung-angaben")?.bottom ?? 0) - r.top) : 0;
     const randEl = wb?.querySelector(".wb-rand");
     const rand = randEl && !randEl.querySelector(":scope > .zettel-zu") ? randEl.getBoundingClientRect() : undefined;
-    const rechts = r && rand && rand.width > 0 ? Math.max(0, r.right - rand.left) : 0;
-    const frei = { x, y, b: (raum.current?.clientWidth || 800) - x - rechts, h: (raum.current?.clientHeight || 600) - Math.max(0, bedeckt) - y };
+    let rechts = r && rand && rand.width > 0 ? Math.max(0, r.right - rand.left) : 0;
+    // If an open side-docked tutor column overlaps `.brett-raum` horizontally, subtract its overlap (#2780).
+    const hansSeite = r && wb ? document.querySelector<HTMLElement>(".hans-unten.hans-seite:not(.hans-spalte-zu)") : null;
+    if (r && hansSeite) {
+      const hr = hansSeite.getBoundingClientRect();
+      if (hr.width > 0 && hr.height > 0 && hr.right > r.left + 1 && hr.left < r.right - 1) {
+        if (hansSeite.classList.contains("hans-links")) x = Math.max(x, hr.right - r.left);
+        else rechts = Math.max(rechts, r.right - hr.left);
+      }
+    }
+    const raumB = r && r.width > 0 ? r.width : (raum.current?.clientWidth || 800);
+    const raumH = r && r.height > 0 ? r.height : (raum.current?.clientHeight || 600);
+    const frei = { x, y, b: Math.max(1, raumB - x - rechts), h: Math.max(1, raumH - Math.max(0, bedeckt) - y) };
     // The open tutor window floats over the page "Tutor" (0.7, G2): what he shows stays above it,
     // also above a question opening in it (A5; design "Fragen im Tutor-Fenster", 3.2).
     const fenster = r && raum.current?.closest(".tutor-whiteboard")
@@ -509,6 +523,19 @@ export function BrettFlaeche({
     const gruppe = kisten(gruppeIds);
     const offen = frageOffen();
     const einzeln = new Set(gruppeIds.filter((id) => kisteVon(id)).map((id) => teil.get(id) ?? id));
+    // A solution sheet targeted by `blick` must fit the visible width left of the tutor column instead of clamping to 100 % (#2780).
+    const blickEl = elemente.find((e) => e.id === blick.id);
+    if (einzeln.size === 1 && (blickEl?.art as string) === "loesungsblatt") {
+      const box = m.get(blick.id);
+      if (box) {
+        const kopfH = lbKopfHoehe(lbKopfVon(blick.id), box);
+        const ziel = kopfH > 0 ? { ...box, y: box.y - kopfH, h: box.h + kopfH } : box;
+        const knoten = [...(welt.current?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === blick.id) as HTMLElement | undefined;
+        const neu = kameraFuerBlatt(blickEl as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, knoten)(ziel, frei.b, frei.h);
+        const x = neu.x + frei.x, y = neu.y + frei.y;
+        return neu.k === kam.k && Math.abs(x - kam.x) < 1 && Math.abs(y - kam.y) < 1 ? kam : { x, y, k: neu.k };
+      }
+    }
     const r = rahmenRand(frei.b, frei.h, 32);
     // Multiple tutor tiles wider than the free viewport zoom out down to 40 % instead of clipping left/right (#2475).
     if (!nurSchritt && !offen && einzeln.size > 1 && (gruppe.b + 2 * r > frei.b || gruppe.h + 2 * r > frei.h)) {
@@ -587,31 +614,59 @@ export function BrettFlaeche({
   const gemeldet = useRef<Record<string, [number, number, number, number]>>({});
   const zumBlickJetzt = useRef(zumBlick);
   zumBlickJetzt.current = zumBlick;
+  const rahmeBlattBeiResize = () => {
+    const m = gemessen.current;
+    if (!m.size || mindmap.zustand()?.brett === stand.id) return;
+    if (blick && m.has(blick.id)) return;
+    const nr = aktuelleAufgabeNr(plan.stand(stand.id));
+    const blaetter = elemente.filter((e) => (e.art as string) === "loesungsblatt" && m.has(e.id));
+    const blatt = (nr ? blaetter.find((e) => (e as { aufgabe?: string }).aufgabe === nr) : undefined) ?? blaetter[0];
+    if (!blatt) return;
+    const box = m.get(blatt.id)!;
+    const kopfH = lbKopfHoehe(lbKopfVon(blatt.id), box);
+    const ziel = kopfH > 0 ? { ...box, y: box.y - kopfH, h: box.h + kopfH } : box;
+    const frei = groesse();
+    const knoten = [...(welt.current?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === blatt.id) as HTMLElement | undefined;
+    const neu = kameraFuerBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, knoten)(ziel, frei.b, frei.h);
+    const x = neu.x + frei.x, y = neu.y + frei.y;
+    const alt = kamRef.current;
+    if (Math.abs(x - alt.x) < 0.5 && Math.abs(y - alt.y) < 0.5 && Math.abs(neu.k - alt.k) < 0.001) return;
+    setze({ x, y, k: neu.k }, false);
+  };
+  const rahmeBlattJetzt = useRef(rahmeBlattBeiResize);
+  rahmeBlattJetzt.current = rahmeBlattBeiResize;
   useEffect(() => {
-    const leiste = raum.current?.closest(".tutor-whiteboard") ? document.querySelector(".hans-unten") : null;
-    if (!leiste || typeof ResizeObserver === "undefined") return;
+    if (typeof ResizeObserver === "undefined") return;
+    const wb = raum.current?.closest(".tutor-whiteboard");
+    const leiste = wb ? document.querySelector(".hans-unten") : null;
     const nach = () => {
       if (folgt.current) setze((k) => zumBlickJetzt.current(k, gemessen.current), true);
+      if (folgt.current || amBlatt.current) rahmeBlattJetzt.current();
     };
-    const groesse = new ResizeObserver(nach);
+    const groesseBeobachter = leiste ? new ResizeObserver(nach) : null;
     const fenster = () => {
-      groesse.disconnect();
+      if (!leiste || !groesseBeobachter) return;
+      groesseBeobachter.disconnect();
       const karte = leiste.querySelector(":scope > .hans-karte");
-      if (karte) groesse.observe(karte);
+      if (karte) groesseBeobachter.observe(karte);
       else nach();
       // A question opens in the bar itself and makes it taller.
       const bar = leiste.querySelector(":scope > .hans-leiste");
-      if (bar) groesse.observe(bar);
+      if (bar) groesseBeobachter.observe(bar);
     };
-    const kinder = new MutationObserver(fenster);
-    kinder.observe(leiste, { childList: true });
-    fenster();
-    // The window itself got smaller or larger (test Z1b, 800 × 600): the block was not centred again.
+    const kinder = leiste ? new MutationObserver(fenster) : null;
+    if (leiste && kinder) {
+      kinder.observe(leiste, { childList: true });
+      fenster();
+    }
+    // The window itself got smaller or larger (test Z1b, 800 × 600) or `.wb-kopf` wrapped (#2780).
     const flaeche = new ResizeObserver(nach);
     if (raum.current) flaeche.observe(raum.current);
+    const kopf = wb?.querySelector(":scope > .wb-kopf");
+    if (kopf) flaeche.observe(kopf);
     return () => {
-      kinder.disconnect();
-      groesse.disconnect();
+      kinder?.disconnect();
+      groesseBeobachter?.disconnect();
       flaeche.disconnect();
     };
   }, [setze]);

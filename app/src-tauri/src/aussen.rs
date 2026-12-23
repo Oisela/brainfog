@@ -73,9 +73,12 @@ where
 
 // async: reads every lesson and log; the clock is read here and passed into the core.
 #[tauri::command]
-pub async fn heute_lage(state: State<'_, AppState>) -> Result<HeuteLage, String> {
+pub async fn heute_lage(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<HeuteLage, String> {
     let vault = aktueller_vault(&state)?;
-    let key_da = tutor::tutor_key_da().await.unwrap_or(false);
+    let key_da = tutor::tutor_key_da(app).await.unwrap_or(false);
     zeitplan::heute_lage(&vault, Local::now().fixed_offset(), key_da).map_err(|e| e.to_string())
 }
 

@@ -5,8 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Auswertung, PruefungKurz, Teilaufgabe } from "../api";
 import * as api from "../api";
 import { Probepruefung } from "../ansichten/Probepruefung";
+import type { AufnahmeApi } from "../sprache/api";
+import { neueAufnahme } from "../sprache/aufnahme";
 import * as pruefungApi from "./api";
 import { ProbeSchreibAnsicht } from "./ProbeSchreibAnsicht";
+import { PruefWhiteboard } from "./PruefWhiteboard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -384,6 +387,162 @@ describe("Probepruefung writing-mode draft lifecycle", () => {
         }),
       );
       expect(document.body.querySelector('[data-testid="schreib-antwort"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("dictates into ProbeSchreibAnsicht at cursor, triggers draft auto-save, and keeps keyboard editable (#2786)", async () => {
+    vi.useFakeTimers();
+    try {
+      let sage = (_t: string) => {};
+      const diktatApi: AufnahmeApi = {
+        start: vi.fn(async () => {}),
+        abbruch: vi.fn(async () => {}),
+        stopp: vi.fn(() => new Promise<string>((res) => (sage = res))),
+      };
+      const aufnahme = neueAufnahme(diktatApi);
+      const onAntwortenStand = vi.fn();
+      vi.mocked(pruefungApi.probeEntwurfLaden).mockResolvedValue(null);
+
+      await act(async () =>
+        root.render(
+          <ProbeSchreibAnsicht
+            probeId="PR1"
+            teile={teile}
+            restText="59:40"
+            onAntwortenStand={onAntwortenStand}
+            aufnahme={aufnahme}
+          />,
+        ),
+      );
+      await act(async () => {});
+
+      const feld = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="schreib-antwort"]')!;
+      const mikro = wurzel.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!;
+      expect(mikro.getAttribute("aria-label")).toBe("Diktieren (Alt+D)");
+      expect(mikro.getAttribute("title")).toBe("Diktieren (Alt+D)");
+      expect(mikro.disabled).toBe(false);
+
+      await act(async () => setValue(feld, "Ansatz:"));
+      feld.focus();
+      feld.setSelectionRange(feld.value.length, feld.value.length);
+
+      await act(async () => mikro.click());
+      expect(mikro.getAttribute("aria-pressed")).toBe("true");
+      await act(async () => mikro.click());
+      await act(async () => sage("Normierung über ganz R."));
+
+      expect(feld.value).toBe("Ansatz: Normierung über ganz R.");
+      expect(onAntwortenStand).toHaveBeenLastCalledWith(1, 2);
+
+      await act(async () => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(pruefungApi.probeEntwurfSpeichern).toHaveBeenCalledWith(
+        expect.objectContaining({
+          probe_id: "PR1",
+          antworten: expect.objectContaining({ "1": "Ansatz: Normierung über ganz R." }),
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels active dictation and disables microphone + textarea when gesperrt becomes true (#2786)", async () => {
+    const diktatApi: AufnahmeApi = {
+      start: vi.fn(async () => {}),
+      abbruch: vi.fn(async () => {}),
+      stopp: vi.fn(() => new Promise<string>(() => {})),
+    };
+    const aufnahme = neueAufnahme(diktatApi);
+    vi.mocked(pruefungApi.probeEntwurfLaden).mockResolvedValue(null);
+
+    await act(async () =>
+      root.render(
+        <ProbeSchreibAnsicht
+          probeId="PR1"
+          teile={teile}
+          restText="10:00"
+          gesperrt={false}
+          aufnahme={aufnahme}
+        />,
+      ),
+    );
+    await act(async () => {});
+
+    const mikro = wurzel.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!;
+    await act(async () => mikro.click());
+    expect(aufnahme.zustand().phase).toBe("hoert");
+
+    await act(async () =>
+      root.render(
+        <ProbeSchreibAnsicht
+          probeId="PR1"
+          teile={teile}
+          restText="00:00"
+          gesperrt={true}
+          aufnahme={aufnahme}
+        />,
+      ),
+    );
+
+    expect(diktatApi.abbruch).toHaveBeenCalledOnce();
+    expect(aufnahme.zustand().phase).toBe("ruhe");
+    expect(wurzel.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!.disabled).toBe(true);
+    expect(wurzel.querySelector<HTMLTextAreaElement>('[data-testid="schreib-antwort"]')!.disabled).toBe(true);
+    expect(wurzel.querySelector<HTMLButtonElement>('[data-testid="schreib-flagge"]')!.disabled).toBe(true);
+    expect(wurzel.querySelector<HTMLButtonElement>('[data-testid="schreib-fertig"]')!.disabled).toBe(true);
+  });
+
+  it("keeps the exam timer running undisturbed during writing/dictation and disables dictation after hand-in (#2786)", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(pruefungApi.probeEntwurfLaden).mockResolvedValue(null);
+      await act(async () =>
+        root.render(
+          <PruefWhiteboard
+            probeId="PR-WB"
+            titel="Quantenmechanik Klausur"
+            teile={teile}
+            hilfsmittel={[]}
+            initialZeitAktiv={true}
+            initialDauerMin={60}
+            onSchliessen={vi.fn()}
+          />,
+        ),
+      );
+      await act(async () => {});
+
+      const timer = wurzel.querySelector('[data-testid="pruef-uhr-anzeige"]')!;
+      const startAnzeige = timer.textContent;
+      const mikro = wurzel.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!;
+      expect(mikro.disabled).toBe(false);
+
+      // Advance exam timer by 5 seconds: timer keeps ticking normally.
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(timer.textContent).not.toBe(startAnzeige);
+
+      // Mark both tasks done and hand in -> dictation and textarea must lock cleanly.
+      const feld = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="schreib-antwort"]')!;
+      await act(async () => setValue(feld, "Antwort 1"));
+      const fertigKnopf = wurzel.querySelector<HTMLButtonElement>('[data-testid="schreib-fertig"]')!;
+      await act(async () => fertigKnopf.click());
+      const tab2 = wurzel.querySelectorAll<HTMLButtonElement>(".schreib-tab")[1]!;
+      await act(async () => tab2.click());
+      await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="schreib-fertig"]')!.click());
+
+      const abgebenKnopf = Array.from(wurzel.querySelectorAll<HTMLButtonElement>("button.primaer")).find(
+        (b) => b.textContent?.trim() === "Abgeben",
+      )!;
+      await act(async () => abgebenKnopf.click());
+      await act(async () => {});
+
+      expect(wurzel.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!.disabled).toBe(true);
+      expect(wurzel.querySelector<HTMLTextAreaElement>('[data-testid="schreib-antwort"]')!.disabled).toBe(true);
     } finally {
       vi.useRealTimers();
     }

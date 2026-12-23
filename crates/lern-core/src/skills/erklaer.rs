@@ -153,7 +153,8 @@ pub(super) const WERKZEUGE: &[Werkzeug] = &[
                        `schritte`, `teile` (je `ab` welchem Schritt zu sehen), `regler` und \
                        `befunde`, wörtlich. Befunde berichtigen und mit demselben `titel` noch \
                        einmal schicken; je Kachel höchstens zwei Runden, dann bleibt der Abschnitt \
-                       mit Befund stehen. Legt nichts aufs Brett.",
+                       mit Befund stehen. `fachhinweise` blockiert nicht und verlangt keine neue \
+                       Runde. Legt nichts aufs Brett.",
         schema: schema_erklaer_bauen,
     },
     Werkzeug {
@@ -282,7 +283,7 @@ mod tests {
             .into_iter()
             .find(|s| s.name == "erklaerung")
             .expect("erklaerung in FREI");
-        assert_eq!(skill.version, 6);
+        assert_eq!(skill.version, 7);
         assert_eq!(
             skill.werkzeuge,
             [

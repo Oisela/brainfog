@@ -1567,5 +1567,133 @@ describe("Bühne", () => {
       expect(ziel.querySelector(".buehne-links [data-testid=pdf]")?.textContent).toBe("a.pdf S. 1");
       expect(ziel.querySelector(".buehne:not(.buehne-links) h2")?.textContent).toBe("Neu");
     });
+
+    describe("tafel updates in splitscreen without Zeigen click (BUEHNE-SPLIT)", () => {
+      it("shows a tafel update directly when the same side is already open in splitscreen", async () => {
+        await geteiltAufbauen();
+        await befehl({ art: "applet", key: "gauss", titel: "Gauß" });
+        expect(ansicht()).toBe("tutor");
+        expect(titel(false)).toBe("Gauß");
+
+        await klick();
+        await befehl({ art: "tafel", tafel: "T-SPLIT-1", titel: "Herleitung Schritt 1" }, true);
+        expect(hinweis()).toBeNull();
+        expect(titel(false)).toBe("Herleitung Schritt 1");
+        expect(appZustand().buehne_wartet).toBeNull();
+
+        // Further tafel update beside a left PDF also applies directly without Zeigen.
+        await befehl({ art: "pdf", datei: "blatt.pdf", seite: 4, spalte: "links" });
+        await klick();
+        await befehl({ art: "tafel", tafel: "T-SPLIT-2", titel: "Herleitung Schritt 2" }, true);
+        expect(hinweis()).toBeNull();
+        expect(titel(false)).toBe("Herleitung Schritt 2");
+        expect(titel(true)).toBe("blatt.pdf, S. 4");
+      });
+
+      it("shows a tafel directly beside an open PDF on the same side even right after a click", async () => {
+        await befehl({ art: "pdf", datei: "skript.pdf", seite: 7 });
+        await klick();
+        await befehl({ art: "tafel", tafel: "T-PDF-1", titel: "Skizze zu S. 7" }, true);
+        expect(hinweis()).toBeNull();
+        expect(titel(true)).toBe("skript.pdf, S. 7");
+        expect(titel(false)).toBe("Skizze zu S. 7");
+        expect(appZustand().buehne_wartet).toBeNull();
+      });
+
+      it("keeps the Zeigen banner when the target side is closed (other side open or stage closed)", async () => {
+        await geteiltAufbauen();
+        // Stage closed -> waits behind Zeigen while busy.
+        await klick();
+        await befehl({ art: "tafel", tafel: "T-ZU", titel: "Geschlossen" }, true);
+        expect(ziel.querySelector(".tutor-fenster")).toBeNull();
+        expect(hinweis()).toContain("Der Tutor will dir „Geschlossen“ zeigen.");
+
+        // Open right side, leave left side closed -> tafel for left side still waits.
+        await zeigen();
+        expect(titel(false)).toBe("Geschlossen");
+        expect(seite(true)).toBeNull();
+        await klick();
+        await befehl({ art: "tafel", tafel: "T-LINKS", titel: "Nur links", spalte: "links" }, true);
+        expect(seite(true)).toBeNull();
+        expect(hinweis()).toContain("„Nur links“");
+
+        // Close right side after opening left -> tafel for closed right side still waits.
+        await zeigen();
+        expect(titel(true)).toBe("Nur links");
+        await taste(seite(false)!.querySelector("button")!, { key: "Escape" });
+        expect(seite(false)).toBeNull();
+        await klick();
+        await befehl({ art: "tafel", tafel: "T-RECHTS", titel: "Nur rechts" }, true);
+        expect(seite(false)).toBeNull();
+        expect(hinweis()).toContain("„Nur rechts“");
+      });
+
+      it("keeps the Zeigen banner and preserves focus when typing in textarea, input, or contenteditable outside the stage", async () => {
+        await geteiltAufbauen();
+        await befehl({ art: "tafel", tafel: "T-1", titel: "Stand 1" });
+
+        // 1. textarea outside stage
+        const textarea = ziel.querySelector("textarea")!;
+        textarea.focus();
+        await befehl({ art: "tafel", tafel: "T-2", titel: "Stand 2" });
+        expect(hinweis()).toContain("„Stand 2“");
+        expect(titel(false)).toBe("Stand 1");
+        expect(document.activeElement).toBe(textarea);
+
+        // 2. text input outside stage
+        feld = document.createElement("input");
+        feld.type = "text";
+        document.body.appendChild(feld);
+        feld.focus();
+        await befehl({ art: "tafel", tafel: "T-3", titel: "Stand 3" }, true);
+        expect(hinweis()).toContain("„Stand 3“");
+        expect(titel(false)).toBe("Stand 1");
+        expect(document.activeElement).toBe(feld);
+
+        // 3. contenteditable outside stage
+        const editierbar = document.createElement("div");
+        editierbar.setAttribute("contenteditable", "true");
+        editierbar.tabIndex = 0;
+        document.body.appendChild(editierbar);
+        try {
+          editierbar.focus();
+          await befehl({ art: "tafel", tafel: "T-4", titel: "Stand 4" });
+          expect(hinweis()).toContain("„Stand 4“");
+          expect(titel(false)).toBe("Stand 1");
+          expect(document.activeElement).toBe(editierbar);
+
+          // Explicit Zeigen applies the waiting tafel.
+          await zeigen();
+          expect(hinweis()).toBeNull();
+          expect(titel(false)).toBe("Stand 4");
+        } finally {
+          editierbar.remove();
+        }
+      });
+
+      it("applies a tafel update directly when focus is in an input inside the stage", async () => {
+        await geteiltAufbauen();
+        await befehl({ art: "tafel", tafel: "T-IN-1", titel: "Innen 1" });
+        const innen = document.createElement("input");
+        innen.type = "text";
+        seite(false)!.appendChild(innen);
+        innen.focus();
+        expect(document.activeElement).toBe(innen);
+
+        await klick();
+        await befehl({ art: "tafel", tafel: "T-IN-2", titel: "Innen 2" }, true);
+        expect(hinweis()).toBeNull();
+        expect(titel(false)).toBe("Innen 2");
+        expect(appZustand().buehne_wartet).toBeNull();
+      });
+
+      it("still waits behind Zeigen when a lesson is active on the stage and the learner is busy", async () => {
+        await befehl({ art: "lektion", lektion: "L1", titel: "Federpendel", thema: "T1", schritt: null });
+        await klick();
+        await befehl({ art: "tafel", tafel: "T-LEK", titel: "Tafel über Lektion" }, true);
+        expect(hinweis()).toContain("„Tafel über Lektion“");
+        expect(lernen()).not.toBeUndefined();
+      });
+    });
   });
 });

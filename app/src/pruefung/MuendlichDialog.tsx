@@ -129,6 +129,7 @@ export function MuendlichDialog({
           unbewertet={schritt.abschluss.unbewertet}
           onGespeichert={() => {}}
           onZurueck={() => setSchritt({ art: "start" })}
+          onNachuebungGestartet={onSchliessen}
         />
       )}
 
@@ -143,6 +144,7 @@ export function MuendlichDialog({
           nurLesen={schritt.protokoll.abgeschlossen_am !== null}
           onGespeichert={() => setSchritt({ art: "start" })}
           onZurueck={() => setSchritt({ art: "start" })}
+          onNachuebungGestartet={onSchliessen}
         />
       )}
     </Dialog>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import type { FachZeile } from "../api";
 import { Haken } from "../design/Tinte";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
+import type { Aufnahme } from "../sprache/aufnahme";
 import type { FreiApi } from "../tutor/frei/api";
 import type { PlanApi, PlanSeiteDaten, PostenAenderung, Tagesart, WochenAuslastung } from "./planApi";
 import { fachVon, GrundChips, inLernreihenfolge, postenVon, wochenText } from "./teile";
@@ -109,6 +110,7 @@ export function PlanTutor({
   faecher,
   api,
   frei,
+  aufnahme,
   onNeu,
   onZurueck,
 }: {
@@ -116,6 +118,7 @@ export function PlanTutor({
   faecher: readonly FachZeile[];
   api: PlanApi;
   frei: FreiApi;
+  aufnahme?: Aufnahme;
   /** Reads the page anew: the tutor may have left a proposal. */
   onNeu: () => Promise<void>;
   /** Back to the weeks with what happened. */
@@ -293,15 +296,33 @@ export function PlanTutor({
           onChange={(e) => setEingabe(e.target.value)}
           disabled={denkt}
         />
-        <FeldDiktat feld={feldRef} wert={eingabe} onWert={setEingabe} deaktiviert={denkt} />
-        <button type="submit" disabled={denkt || !eingabe.trim()}>
+        <FeldDiktat feld={feldRef} wert={eingabe} onWert={setEingabe} deaktiviert={denkt} aufnahme={aufnahme} />
+        <button
+          type="submit"
+          title="Plan-Wunsch an den Tutor senden"
+          aria-label="Senden"
+          disabled={denkt || !eingabe.trim()}
+        >
           Senden
         </button>
         <span className="plan-trenn" />
-        <button type="button" disabled={!v} onClick={() => void entscheiden(false)}>
+        <button
+          type="button"
+          title="Vorschlag verwerfen und Plan unverändert lassen"
+          aria-label="Lassen"
+          disabled={!v}
+          onClick={() => void entscheiden(false)}
+        >
           Lassen
         </button>
-        <button type="button" className="primaer" disabled={!v} onClick={() => void entscheiden(true)}>
+        <button
+          type="button"
+          className="primaer"
+          title="Vorschlag in den Semesterplan übernehmen"
+          aria-label="Übernehmen"
+          disabled={!v}
+          onClick={() => void entscheiden(true)}
+        >
           Übernehmen
         </button>
       </form>

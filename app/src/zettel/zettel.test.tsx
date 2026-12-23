@@ -441,3 +441,223 @@ describe("Race-Guard beim Lesen (0.8.61)", () => {
     expect(wo.textContent).toBe("von B");
   });
 });
+
+describe("Zettel-Filter & Live-Suche (Karte 2797)", () => {
+  afterEach(() => {
+    tutorBrett.setze(null);
+  });
+
+  function setzeEingabe(input: HTMLInputElement, wert: string) {
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    setter?.call(input, wert);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  it("filters by status pills (Alle/Offen/Erledigt) with counts and aria-pressed", async () => {
+    stand = {
+      zettelart: "vorwissen",
+      offen: true,
+      eintraege: [
+        eintrag(1, "Brechungsgesetz", { stand: "sitzt", abgehakt: true }),
+        eintrag(2, "Brennweite", { stand: "unsicher" }),
+        eintrag(3, "Linsengleichung", { stand: "neu" }),
+      ],
+    };
+    await zeige(<ZettelRand brett="B" />);
+    const z = wo.querySelector("[data-testid=zettel]")!;
+    const pillAlle = z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-alle]")!;
+    const pillOffen = z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-offen]")!;
+    const pillErledigt = z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-erledigt]")!;
+
+    expect(pillAlle.textContent).toContain("Alle");
+    expect(pillAlle.textContent).toContain("3");
+    expect(pillOffen.textContent).toContain("Offen");
+    expect(pillOffen.textContent).toContain("2");
+    expect(pillErledigt.textContent).toContain("Erledigt");
+    expect(pillErledigt.textContent).toContain("1");
+
+    expect(pillAlle.getAttribute("aria-pressed")).toBe("true");
+    expect(pillOffen.getAttribute("aria-pressed")).toBe("false");
+    expect(pillErledigt.getAttribute("aria-pressed")).toBe("false");
+    expect(z.querySelectorAll("ul > li")).toHaveLength(3);
+
+    await act(async () => pillOffen.click());
+    expect(pillOffen.getAttribute("aria-pressed")).toBe("true");
+    expect(pillAlle.getAttribute("aria-pressed")).toBe("false");
+    const offenTexte = [...z.querySelectorAll("ul > li")].map((li) => li.textContent);
+    expect(offenTexte).toHaveLength(2);
+    expect(offenTexte.join(" ")).toContain("Brennweite");
+    expect(offenTexte.join(" ")).toContain("Linsengleichung");
+    expect(offenTexte.join(" ")).not.toContain("Brechungsgesetz");
+
+    await act(async () => pillErledigt.click());
+    expect(pillErledigt.getAttribute("aria-pressed")).toBe("true");
+    const erledigtTexte = [...z.querySelectorAll("ul > li")].map((li) => li.textContent);
+    expect(erledigtTexte).toHaveLength(1);
+    expect(erledigtTexte[0]).toContain("Brechungsgesetz");
+
+    await act(async () => pillAlle.click());
+    expect(pillAlle.getAttribute("aria-pressed")).toBe("true");
+    expect(z.querySelectorAll("ul > li")).toHaveLength(3);
+  });
+
+  it("filters case-insensitively via live search and combines with status filter", async () => {
+    stand = {
+      zettelart: "vorwissen",
+      offen: true,
+      eintraege: [
+        eintrag(1, "Brechungsgesetz", { stand: "sitzt", abgehakt: true }),
+        eintrag(2, "Brennweite", { stand: "unsicher", hinweis: "Sammellinse" }),
+        eintrag(3, "Linsengleichung", { stand: "neu" }),
+      ],
+    };
+    await zeige(<ZettelRand brett="B" />);
+    const z = wo.querySelector("[data-testid=zettel]")!;
+    const suche = z.querySelector<HTMLInputElement>("[data-testid=zettel-suche]")!;
+
+    await act(async () => setzeEingabe(suche, "BR"));
+    expect(z.querySelectorAll("ul > li")).toHaveLength(2);
+    expect(z.querySelector("[data-testid=zettel-filter-alle]")?.textContent).toContain("2");
+    expect(z.querySelector("[data-testid=zettel-filter-offen]")?.textContent).toContain("1");
+    expect(z.querySelector("[data-testid=zettel-filter-erledigt]")?.textContent).toContain("1");
+
+    await act(async () =>
+      z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-erledigt]")!.click(),
+    );
+    expect(z.querySelectorAll("ul > li")).toHaveLength(1);
+    expect(z.querySelector("ul > li")?.textContent).toContain("Brechungsgesetz");
+
+    await act(async () =>
+      z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-offen]")!.click(),
+    );
+    expect(z.querySelectorAll("ul > li")).toHaveLength(1);
+    expect(z.querySelector("ul > li")?.textContent).toContain("Brennweite");
+
+    // Also matches entry hinweis case-insensitively.
+    await act(async () => setzeEingabe(suche, "sammellinse"));
+    expect(z.querySelectorAll("ul > li")).toHaveLength(1);
+    expect(z.querySelector("ul > li")?.textContent).toContain("Brennweite");
+  });
+
+  it("clears search with × button and Esc without propagating Esc to parent dialog", async () => {
+    stand = {
+      zettelart: "frage",
+      offen: true,
+      eintraege: [
+        eintrag(1, "Warum steht da ein Minus?", { nummer: 1 }),
+        eintrag(2, "Was, wenn g < f?", { nummer: 2 }),
+      ],
+    };
+    const parentEsc = vi.fn();
+    await zeige(
+      <div
+        onKeyDown={(ev) => {
+          if (ev.key === "Escape") parentEsc();
+        }}
+      >
+        <ZettelRand brett="B" />
+      </div>,
+    );
+    const z = wo.querySelector("[data-testid=zettel]")!;
+    const suche = z.querySelector<HTMLInputElement>("[data-testid=zettel-suche]")!;
+    expect(z.querySelector("[data-testid=zettel-suche-leeren]")).toBeNull();
+
+    await act(async () => setzeEingabe(suche, "minus"));
+    expect(z.querySelectorAll("ul > li")).toHaveLength(1);
+    const leeren = z.querySelector<HTMLButtonElement>("[data-testid=zettel-suche-leeren]")!;
+    expect(leeren).not.toBeNull();
+
+    await act(async () => leeren.click());
+    expect(suche.value).toBe("");
+    expect(z.querySelector("[data-testid=zettel-suche-leeren]")).toBeNull();
+
+    await act(async () => setzeEingabe(suche, "minus"));
+    expect(suche.value).toBe("minus");
+    await act(async () => {
+      suche.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(suche.value).toBe("");
+    expect(parentEsc).not.toHaveBeenCalled();
+
+    // When search is already empty, Esc bubbles normally so a parent dialog can close.
+    await act(async () => {
+      suche.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(parentEsc).toHaveBeenCalledOnce();
+  });
+
+  it("shows empty state with reset button when no entries match and hides filter on empty slip", async () => {
+    stand = {
+      zettelart: "vorwissen",
+      offen: true,
+      eintraege: [
+        eintrag(1, "Brennweite", { stand: "unsicher" }),
+        eintrag(2, "Linsengleichung", { stand: "neu" }),
+      ],
+    };
+    await zeige(<ZettelRand brett="B" />);
+    const z = wo.querySelector("[data-testid=zettel]")!;
+    const suche = z.querySelector<HTMLInputElement>("[data-testid=zettel-suche]")!;
+
+    await act(async () => setzeEingabe(suche, "Optik-Quanten"));
+    await act(async () =>
+      z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-offen]")!.click(),
+    );
+    const leer = z.querySelector("[data-testid=zettel-leer]")!;
+    expect(leer).not.toBeNull();
+    expect(leer.textContent).toContain("Keine Treffer für „Optik-Quanten“");
+    const reset = z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-reset]")!;
+    expect(reset.textContent).toContain("Filter zurücksetzen");
+
+    await act(async () => reset.click());
+    expect(suche.value).toBe("");
+    expect(
+      z.querySelector("[data-testid=zettel-filter-alle]")?.getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(z.querySelector("[data-testid=zettel-leer]")).toBeNull();
+    expect(z.querySelectorAll("ul > li")).toHaveLength(2);
+
+    // Status filter alone with 0 matches (no done entries).
+    await act(async () =>
+      z.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-erledigt]")!.click(),
+    );
+    expect(z.querySelector("[data-testid=zettel-leer]")?.textContent).toContain(
+      "Keine Treffer für „Erledigt“",
+    );
+
+    // Empty slip without any entries: no filter bar and no "Keine Treffer" empty state.
+    stand = { zettelart: "frage", offen: true, eintraege: [] };
+    await zeige(<ZettelRand brett="C" />);
+    const zLeer = wo.querySelector("[data-testid=zettel]")!;
+    expect(zLeer.querySelector("[data-testid=zettel-suche]")).toBeNull();
+    expect(zLeer.querySelector("[data-testid=zettel-leer]")).toBeNull();
+  });
+
+  it("also provides filter pills and live search inside ZettelImTutor", async () => {
+    stand = {
+      zettelart: "vorwissen",
+      offen: true,
+      eintraege: [
+        eintrag(1, "Brechungsgesetz", { stand: "sitzt", abgehakt: true }),
+        eintrag(2, "Brennweite", { stand: "unsicher" }),
+      ],
+    };
+    tutorBrett.setze({ brett: "B" } as never);
+    await zeige(<ZettelImTutor ansicht="tutor" />);
+    const imTutor = wo.querySelector("[data-testid=zettel-tutor]")!;
+    expect(imTutor.querySelectorAll("ul > li")).toHaveLength(2);
+    await act(async () =>
+      imTutor.querySelector<HTMLButtonElement>("[data-testid=zettel-filter-offen]")!.click(),
+    );
+    expect(imTutor.querySelectorAll("ul > li")).toHaveLength(1);
+    expect(imTutor.querySelector("ul > li")?.textContent).toContain("Brennweite");
+  });
+});
+

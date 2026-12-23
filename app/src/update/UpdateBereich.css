@@ -88,7 +88,7 @@
   right: var(--ecke-rechts);
   bottom: var(--s4);
   z-index: var(--z-schwebend);
-  width: min(560px, calc(100vw - var(--ecke-rechts) - var(--s4)));
+  width: min(560px, calc(100% - var(--ecke-rechts) - var(--s4)));
   max-height: calc(100vh - 2 * var(--s4));
   overflow: auto;
   scrollbar-gutter: stable;
@@ -111,4 +111,11 @@
 .start-hinweis ul {
   margin: 0;
   padding-left: var(--s5);
+}
+/* Nothing went wrong yet (NeustartHinweis). */
+.start-hinweis.ruhig {
+  border-color: var(--accent);
+}
+.start-hinweis.ruhig h2 {
+  color: var(--ink);
 }

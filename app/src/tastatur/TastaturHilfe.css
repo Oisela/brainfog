@@ -1,0 +1,119 @@
+/* Compact keyboard shortcut cheat sheet (Karte 2795), layered via design/Dialog.tsx. */
+
+.tastatur-hilfe {
+  width: min(760px, calc(100vw - 2 * var(--s4)));
+  max-width: min(760px, calc(100vw - 2 * var(--s4)));
+  max-height: calc(100vh - 2 * var(--s4));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  overflow: hidden;
+  padding: var(--s4);
+}
+
+.tastatur-hilfe-kopf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding-bottom: var(--s2);
+  border-bottom: 1px solid var(--rule);
+  flex: none;
+}
+
+.tastatur-hilfe-titel-block {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  min-width: 0;
+}
+
+.tastatur-hilfe-titel {
+  margin: 0;
+  font-family: var(--titelfont);
+  font-size: var(--t-xl);
+  line-height: var(--lh-xl);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.tastatur-hilfe-hinweis {
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+}
+
+.tastatur-hilfe-zu {
+  flex: none;
+}
+
+.tastatur-hilfe-raster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: var(--s4) var(--s5);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: var(--s1);
+  min-height: 0;
+}
+
+.tastatur-hilfe-gruppe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.tastatur-hilfe-gruppe-titel {
+  margin: 0;
+  padding-bottom: var(--s1);
+  font-size: var(--t-s);
+  line-height: var(--lh-s);
+  font-weight: 600;
+  color: var(--ink);
+  border-bottom: 1px solid var(--rule);
+}
+
+.tastatur-hilfe-liste {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.tastatur-hilfe-zeile {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s1) 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
+  min-width: 0;
+}
+
+.tastatur-hilfe-zeile:last-child {
+  border-bottom: 0;
+}
+
+.tastatur-hilfe-text {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tastatur-hilfe-taste {
+  margin: 0;
+  flex: none;
+  white-space: nowrap;
+}
+
+.tastatur-hilfe-taste > kbd {
+  color: var(--ink);
+  background: var(--faint);
+  border-color: var(--rule-stark);
+  padding: var(--s-fein) var(--s1);
+}

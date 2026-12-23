@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{Emitter, Manager, State};
 
-use crate::tutor::{blockierend, key_lesen, TutorState, TutorStueck, OHNE_STANDARD_KEY};
+use crate::tutor::{TutorState, TutorStueck};
 use crate::verbindungen::{self, bezeichnung};
 use crate::{aktueller_vault, AppState};
 #[cfg(feature = "abo-motor")]
@@ -2403,6 +2403,7 @@ pub(crate) fn didaktik_zustand(
             .map(|a| a.frage.as_str())
             .chain(aktuelle_frage),
     );
+    state.pruefe_formelwunsch(aktuelle_frage.unwrap_or_default());
     Some(state)
 }
 
@@ -3739,19 +3740,19 @@ pub async fn tutor_blatt_lesen(
     let vault = aktueller_vault(&state)?;
     let quelle = blatt_quelle(datei)?;
     let _belegt = tutor.panel.belege().map_err(|e| e.to_string())?;
-    let key = blockierend(key_lesen).await?.ok_or(OHNE_STANDARD_KEY)?;
-    let konfig = Konfig {
-        modell: LEHR_MODELL.to_string(),
-        max_tokens: BLATT_MAX_TOKENS,
-        aufwand: "low".to_string(),
-        ..Konfig::default()
-    };
-    let client = Client::neu(&key, konfig)
-        .map_err(|e| e.to_string())?
-        .mit_verbindung(verbindungen::standard_id(&app));
-    drop(key);
+    let v = verbindungen::standard_verbindung(&app, Tutor::Vorbereiten)?;
+    let motor = verbindungen::motor_fuer(
+        &app,
+        &tutor,
+        &v,
+        v.modelle.normal.clone(),
+        "low",
+        BLATT_MAX_TOKENS,
+        true,
+    )
+    .await?;
     let heute = Local::now().date_naive();
-    let g = blatt_lesen(&client, &vault, &quelle, heute)
+    let g = blatt_lesen(&motor, &vault, &quelle, heute)
         .await
         .map_err(|e| e.to_string())?;
     let schluessel = Id::new().to_string();
@@ -7179,11 +7180,9 @@ mod tests {
 
         assert_eq!(erg.text, lang_163);
         assert_eq!(gestreamt.lock().unwrap().concat(), lang_163);
-        assert!(
-            erg.warnungen.iter().any(|w| w.contains("Wortlimit")),
-            "expected post-stream guardrail warning, got {:?}",
-            erg.warnungen
-        );
+        assert!(erg.warnungen.is_empty(), "{:?}", erg.warnungen);
+        let applog = || std::fs::read_to_string(lern_core::applog::pfad(&vault)).unwrap();
+        assert!(applog().contains("Wortlimit"), "{}", applog());
         let aufrufe = log.lock().unwrap();
         assert_eq!(aufrufe.len(), 1, "no silent guardrail retry");
         let sys = &aufrufe[0].system;
@@ -7268,10 +7267,9 @@ mod tests {
                 cache_treffer: None,
                 thinking_tokens: None,
             };
-            let warn = crate::abo_motor::pruefe_abo_antwort(&mut abo_antwort, Some(&d_live));
+            crate::abo_motor::pruefe_abo_antwort(&vault, &mut abo_antwort, Some(&d_live));
             assert!(!abo_antwort.text.contains("Alles klar?"));
-            assert!(warn.iter().any(|w| w.contains("Pseudofrage entfernt")));
-            assert!(warn.iter().any(|w| w.contains("Wortlimit überschritten")));
+            assert!(applog().contains("Pseudofrage entfernt"));
         }
     }
 
@@ -7324,6 +7322,30 @@ mod tests {
         )
         .unwrap();
         assert!(zwei_haenger.fortschritt_vor_dogma_aktiv());
+    }
+
+    #[test]
+    fn didaktik_zustand_unlocks_formula_gate_only_for_the_turn_that_asks() {
+        use lern_core::didaktik_policy::FormelGate;
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::init(dir.path()).unwrap();
+        vault.set_device("pc").unwrap();
+        let kontext = FreiKontext {
+            ansicht: TUTOR.into(),
+            ..FreiKontext::default()
+        };
+        let wunsch = "Erkläre mir knapp den Unterschied zwischen Fock-Zustand |n> und Vakuum |0> mit der Energieformel";
+        let gate = |verlauf: &[Austausch], frage: &str| {
+            didaktik_zustand(&vault, &kontext, verlauf, Some(frage), Zweck::Gespraech)
+                .unwrap()
+                .formel_gate
+        };
+        assert_eq!(gate(&[], wunsch), FormelGate::Unlocked);
+        let danach = [Austausch {
+            frage: wunsch.into(),
+            antwort: "…".into(),
+        }];
+        assert_eq!(gate(&danach, "Und beim Pendel?"), FormelGate::Locked);
     }
 
     #[test]

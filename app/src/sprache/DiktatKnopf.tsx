@@ -125,6 +125,10 @@ export function DiktatKnopf({ onText, ziel, deaktiviert = false, enterSendet = f
     return () => window.removeEventListener("keydown", onKey, true);
   }, [aufnahme, id]);
 
+  useEffect(() => {
+    if (deaktiviert) aufnahme.breche(id);
+  }, [deaktiviert, aufnahme, id]);
+
   useEffect(() => () => aufnahme.breche(id), [aufnahme, id]);
 
   const name = hoert ? "Diktat beenden (Alt+D)" : "Diktieren (Alt+D)";

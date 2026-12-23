@@ -105,8 +105,16 @@ impl Werkzeuge {
                 neu.tafel.titel
             ));
         }
+        let (sym_befunde, fachhinweise) = erklaer::symbole_pruefen(html);
         if w.trocken {
-            return pretty(&json!({ "gespeichert": false, "trocken": true, "tafel": neu.tafel }));
+            let mut aus = json!({ "gespeichert": false, "trocken": true, "tafel": neu.tafel });
+            if !sym_befunde.is_empty() {
+                aus["befunde"] = json!(sym_befunde);
+            }
+            if !fachhinweise.is_empty() {
+                aus["fachhinweise"] = json!(fachhinweise);
+            }
+            return pretty(&aus);
         }
         let tafel = {
             let _sperre = self.sperre(w)?;
@@ -129,18 +137,20 @@ impl Werkzeuge {
             // The lock ends here: the app writes `wb_probe` while this call waits.
         };
         let mut aus = json!({ "gespeichert": true, "tafel": tafel.id, "runde": runde });
+        if !fachhinweise.is_empty() {
+            aus["fachhinweise"] = json!(fachhinweise);
+        }
         match self.erklaer_probe(&tafel.id, warten)? {
             Some(p) => {
-                let gut = p.befunde.is_empty();
-                if !gut {
-                    for b in &p.befunde {
-                        lern_core::applog::schreibe(
-                            &self.vault,
-                            "Erklärkachel-Probe",
-                            &format!("Tafel {} (Runde {runde}): {}", tafel.id, b.text),
-                        );
-                    }
+                // `probe_von` already merges the blocking didactic findings into `p.befunde`.
+                for b in &p.befunde {
+                    lern_core::applog::schreibe(
+                        &self.vault,
+                        "Erklärkachel-Probe",
+                        &format!("Tafel {} (Runde {runde}): {}", tafel.id, b.text),
+                    );
                 }
+                let gut = p.befunde.is_empty();
                 aus["probe"] = json!(if gut {
                     ProbeStand::Bestanden
                 } else {
@@ -161,11 +171,26 @@ impl Werkzeuge {
                 }
             }
             None => {
+                for b in &sym_befunde {
+                    lern_core::applog::schreibe(
+                        &self.vault,
+                        "Erklärkachel-Probe",
+                        &format!("Tafel {} (Runde {runde}): {}", tafel.id, b.text),
+                    );
+                }
                 aus["probe"] = json!(ProbeStand::Gebeten);
-                aus["hinweis"] = json!(format!(
+                let mut hinweis = format!(
                     "Die App hat in {} s keine Probe geliefert (interner Hinweis, nicht an den Nutzer ausgeben). Schreib den Abschnitt trotzdem mit `drehbuch_schreiben`; der Kern prüft das Drehbuch gegen die Probe, sobald sie da ist, und bis dahin ist der Abschnitt nicht bereit.",
                     warten.as_secs()
-                ));
+                );
+                if !sym_befunde.is_empty() {
+                    aus["befunde"] = json!(sym_befunde);
+                    hinweis.push_str(&format!(
+                        " Fachliche Prüfhinweise ({}): bitte vor dem Abschnitt berichtigen.",
+                        sym_befunde.len()
+                    ));
+                }
+                aus["hinweis"] = json!(hinweis);
             }
         }
         pretty(&aus)
@@ -783,5 +808,137 @@ Erklaer.regler("lambda", {titel: "λ", von: -2, bis: 2, wert: 1}, (w) => {
             .filter_map(|e| e["ergebnis"].as_str())
             .collect();
         assert_eq!(wie, ["gelesen", "abgelehnt", "abgelehnt", "abgelehnt"]);
+    }
+
+    /// 0.9, DID-SYM (#2785, #1931, #1926): `erklaer_bauen` runs the symbol collision and
+    /// QM sign/`i`-factor check on the tile HTML and surfaces findings in `befunde` and `applog`.
+    #[test]
+    fn erklaer_bauen_reports_symbol_collision_and_qm_sign_findings() {
+        let (_d, w) = beispiel();
+        let html = r#"<div data-schritt="1">
+<ul><li>$L$: Lagrange-Funktion</li><li>$L$: Drehimpuls</li></ul>
+<p>Leitfrage: Was gilt für $\hat{E}^2 = +\hbar^2\partial_t^2$?</p>
+</div>"#;
+        let kachel =
+            json!({"plan": PLAN, "titel": "DID-SYM", "html": html, "breite": 800, "hoehe": 450});
+
+        // 1. Dry run returns findings immediately.
+        let trocken = Wunsch {
+            trocken: true,
+            ..Wunsch::default()
+        };
+        let a = parse(&w.erklaer_bauen(&kachel, &trocken, KURZ).unwrap());
+        let b = a["befunde"].as_array().unwrap();
+        assert!(
+            b.iter()
+                .any(|x| x["text"].as_str().unwrap().contains("Symbolkollision")),
+            "{a}"
+        );
+        assert!(
+            b.iter()
+                .any(|x| x["text"].as_str().unwrap().contains("Vorzeichen-/i-Faktor")),
+            "{a}"
+        );
+
+        // 2. Real run with app probe returning no visual findings still reports didactic findings.
+        let faden = app(w.vault(), json!([]));
+        let a = parse(
+            &w.erklaer_bauen(&kachel, &wunsch(), Duration::from_secs(10))
+                .unwrap(),
+        );
+        faden.join().unwrap();
+        assert_eq!(a["probe"], "befunde", "{a}");
+        assert!(a["hinweis"].as_str().unwrap().contains("Berichtige"), "{a}");
+        let b = a["befunde"].as_array().unwrap();
+        assert_eq!(b.len(), 2, "{a}");
+        let applog = lern_core::applog::letzte(w.vault(), 10);
+        assert!(
+            applog
+                .iter()
+                .any(|z| z.contains("Erklärkachel-Probe") && z.contains("Symbolkollision")),
+            "{applog:?}"
+        );
+
+        // 3. Even if the app probe times out, findings are attached to the response.
+        let mut kachel2 = kachel.clone();
+        kachel2["titel"] = json!("DID-SYM-Timeout");
+        let a = parse(&w.erklaer_bauen(&kachel2, &wunsch(), KURZ).unwrap());
+        assert_eq!(a["probe"], "gebeten", "{a}");
+        assert_eq!(a["befunde"].as_array().unwrap().len(), 2, "{a}");
+        assert!(
+            a["hinweis"]
+                .as_str()
+                .unwrap()
+                .contains("Fachliche Prüfhinweise (2)"),
+            "{a}"
+        );
+
+        // 4. `drehbuch_schreiben` rejects the round-1 tile with the same didactic findings,
+        // and after round 2 `drehbuch_schreiben` and `erklaer::stand` agree that it is `befunde`
+        // and not `bereit`.
+        let mut kachel_r1 = kachel.clone();
+        kachel_r1["titel"] = json!("DID-SYM-Rundentest");
+        let faden = app(w.vault(), json!([]));
+        let r1 = parse(
+            &w.erklaer_bauen(&kachel_r1, &wunsch(), Duration::from_secs(10))
+                .unwrap(),
+        );
+        faden.join().unwrap();
+        assert_eq!(r1["probe"], "befunde", "{r1}");
+        let tafel_r1 = r1["tafel"].as_str().unwrap();
+        let err = w
+            .drehbuch_schreiben(&drehbuch(tafel_r1, "zylinder"), &wunsch())
+            .unwrap_err();
+        assert!(err.contains("2 Befund(e)"), "{err}");
+
+        let faden = app(w.vault(), json!([]));
+        let r2 = parse(
+            &w.erklaer_bauen(&kachel_r1, &wunsch(), Duration::from_secs(10))
+                .unwrap(),
+        );
+        faden.join().unwrap();
+        assert_eq!(r2["runde"], 2, "{r2}");
+        assert_eq!(r2["probe"], "befunde", "{r2}");
+        let tafel_r2 = r2["tafel"].as_str().unwrap();
+        let d2 = parse(
+            &w.drehbuch_schreiben(&drehbuch(tafel_r2, "zylinder"), &wunsch())
+                .unwrap(),
+        );
+        assert_eq!(d2["abschnitt"]["probe"], "befunde", "{d2}");
+        assert_eq!(d2["abschnitt"]["bereit"], false, "{d2}");
+        assert_eq!(
+            d2["abschnitt"]["befunde"].as_array().unwrap().len(),
+            2,
+            "{d2}"
+        );
+        let s = erklaer::stand(w.vault(), PLAN, 1).unwrap();
+        assert_eq!(s.abschnitte[0].probe, ProbeStand::Befunde);
+        assert!(!s.abschnitte[0].bereit);
+        assert_eq!(s.abschnitte[0].befunde.len(), 2);
+
+        // 5. A convention hint (#1926 plus form with mode function) goes to `fachhinweise`
+        // and does not block `probe: bestanden` or `bereit`.
+        let kachel_conv = json!({
+            "plan": PLAN,
+            "titel": "DID-SYM-Konvention",
+            "html": r#"<div data-schritt="1" data-teil="linie">$\hat{\vec E} = \varepsilon_\omega(\hat a\vec f + \hat a^\dagger\vec f^*)$</div>"#,
+            "breite": 800,
+            "hoehe": 450
+        });
+        let faden = app(w.vault(), json!([]));
+        let ac = parse(
+            &w.erklaer_bauen(&kachel_conv, &wunsch(), Duration::from_secs(10))
+                .unwrap(),
+        );
+        faden.join().unwrap();
+        assert_eq!(ac["probe"], "bestanden", "{ac}");
+        assert!(ac["befunde"].as_array().unwrap().is_empty(), "{ac}");
+        assert!(
+            ac["fachhinweise"][0]
+                .as_str()
+                .unwrap()
+                .contains("weicht von der Skript-Konvention ab"),
+            "{ac}"
+        );
     }
 }

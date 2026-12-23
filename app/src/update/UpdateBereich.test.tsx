@@ -9,6 +9,8 @@ vi.mock("./useUpdateCheck", () => ({ useReleases: () => [] }));
 
 import { invoke } from "@tauri-apps/api/core";
 import { linkOeffnen } from "../link/oeffnen";
+import NeustartHinweis from "./NeustartHinweis";
+import { resetNeustart } from "./neustart";
 import StartHinweis from "./StartHinweis";
 import UpdateBereich from "./UpdateBereich";
 import { istAelter, resetStartBericht, vorigeUrl, type StartBericht, type Wiederherstellbar } from "./sicherheit";
@@ -65,6 +67,7 @@ let aufraeumen: (() => void) | null = null;
 afterEach(() => {
   aufraeumen?.();
   aufraeumen = null;
+  resetNeustart();
 });
 
 async function warte() {
@@ -156,7 +159,7 @@ describe("UpdateBereich", () => {
   });
 
   it("goes back to the previous version: confirm, save the vault, then install it", async () => {
-    const w = await zeige(<UpdateBereich />);
+    const w = await zeige(<><UpdateBereich /><NeustartHinweis /></>);
     expect(w.textContent).toContain("v0.4.0");
     await klick(w, "Vorige Version wiederherstellen");
     expect(aufrufe("update_sichern")).toHaveLength(0);
@@ -169,6 +172,8 @@ describe("UpdateBereich", () => {
     expect(reihe.indexOf("update_sichern")).toBeLessThan(reihe.indexOf("zurueck_zu"));
     expect(aufrufe("update_sichern")).toEqual([["update_sichern", { version: "0.4.0" }]]);
     expect(aufrufe("zurueck_zu")).toEqual([["zurueck_zu", { version: "0.4.0" }]]);
+    expect(w.querySelector("[data-testid=neustart-hinweis]")?.textContent).toContain("startet neu");
+    expect(knopf(w, "Vorige Version wiederherstellen").disabled).toBe(true);
     expect(linkOeffnen).not.toHaveBeenCalled();
   });
 

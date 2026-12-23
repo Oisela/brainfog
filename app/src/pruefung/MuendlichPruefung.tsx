@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { FeldDiktat } from "../sprache/DiktatKnopf";
+import type { Aufnahme } from "../sprache/aufnahme";
 import {
   muendlichModusPrompt,
   muendlichStandLaden,
@@ -49,6 +51,7 @@ export interface MuendlichPruefungProps {
   onAntwortGesendet?: (daten: { thema: string; phase: PruefPhase; antwort: string }) => void;
   onBewertet?: (ergebnis: ThemenErgebnis) => void;
   onRundeBeendet?: (ergebnisse: ThemenErgebnis[]) => void;
+  aufnahme?: Aufnahme;
 }
 
 const STAND_META: Record<ThemenStand, { symbol: string; text: string; klasse: string }> = {
@@ -119,7 +122,12 @@ function FachPruefung({
   onAntwortGesendet,
   onBewertet,
   onRundeBeendet,
+  aufnahme,
 }: MuendlichPruefungProps) {
+  const antwortId = useId();
+  const begruendungId = useId();
+  const antwortFeldRef = useRef<HTMLTextAreaElement>(null);
+  const begruendungFeldRef = useRef<HTMLInputElement>(null);
   const [themen, setThemen] = useState<ThemenAuswertung[] | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
   const [ladeVersuch, setLadeVersuch] = useState(0);
@@ -453,16 +461,21 @@ function FachPruefung({
             </div>
           )}
 
-          <label className="pruefung-feld">
-            <span>Deine Antwort</span>
+          <div className="pruefung-feld">
+            <div className="pruefung-zeile-abstand">
+              <label htmlFor={antwortId}>Deine Antwort</label>
+              <FeldDiktat feld={antwortFeldRef} wert={antwort} onWert={setAntwort} aufnahme={aufnahme} />
+            </div>
             <textarea
+              id={antwortId}
+              ref={antwortFeldRef}
               data-testid="mp-antwort-eingabe"
               rows={3}
-              placeholder="Formuliere deine Antwort frei in eigenen Worten …"
+              placeholder="Formuliere oder diktiere deine Antwort frei in eigenen Worten …"
               value={antwort}
               onChange={(e) => setAntwort(e.target.value)}
             />
-          </label>
+          </div>
 
           <div className="pruefung-zeile-abstand">
             <button
@@ -499,16 +512,21 @@ function FachPruefung({
           </div>
 
           <div className="muendlich-bewertung">
-            <label className="pruefung-feld">
-              <span>Kurze Begründung für die Bewertung (optional)</span>
+            <div className="pruefung-feld">
+              <div className="pruefung-zeile-abstand">
+                <label htmlFor={begruendungId}>Kurze Begründung für die Bewertung (optional)</label>
+                <FeldDiktat feld={begruendungFeldRef} wert={begruendung} onWert={setBegruendung} aufnahme={aufnahme} />
+              </div>
               <input
+                id={begruendungId}
+                ref={begruendungFeldRef}
                 type="text"
                 data-testid="mp-begruendung"
                 placeholder="z. B. Herleitung sicher, Grenzfall noch unscharf"
                 value={begruendung}
                 onChange={(e) => setBegruendung(e.target.value)}
               />
-            </label>
+            </div>
             <div className="pruefung-zeile">
               <button
                 type="button"

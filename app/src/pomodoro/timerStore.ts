@@ -3,6 +3,17 @@ import { lernpauseMerken, pomodoroLesen, pomodoroSetzen } from "../einstellungen
 export type TimerModus = "pomodoro" | "fokus";
 export type TimerStatus = "bereit" | "laeuft" | "pausiert" | "pause";
 
+export interface PomodoroPreset {
+  readonly arbeitMin: number;
+  readonly pauseMin: number;
+}
+
+export const POMODORO_PRESETS: readonly PomodoroPreset[] = [
+  { arbeitMin: 15, pauseMin: 3 },
+  { arbeitMin: 25, pauseMin: 5 },
+  { arbeitMin: 50, pauseMin: 10 },
+];
+
 export interface TimerStand {
   modus: TimerModus;
   status: TimerStatus;

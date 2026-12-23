@@ -755,7 +755,7 @@ fn bereinige_antwort(
     formel_referenz: &str,
     didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
     ist_werkzeugrunde: bool,
-    warnungen: &mut Vec<String>,
+    vault: &Vault,
 ) -> Option<String> {
     let mut unterdrueckt = false;
     let mut ausgabe_text = None;
@@ -776,7 +776,10 @@ fn bereinige_antwort(
     if !roh_text.trim().is_empty() {
         if let Some(policy) = didaktik {
             let bericht = lern_core::didaktik_policy::pruefe_ausgabe(roh_text, policy);
-            warnungen.extend(bericht.warnungen());
+            // Internal diagnostics: `warnungen` of the turn would show in the chat.
+            for w in bericht.warnungen() {
+                lern_core::applog::schreibe(vault, "Didaktik-Guardrail", &w);
+            }
             if bericht.bereinigter_text != roh_text {
                 antwort.teile.retain(|t| !matches!(t, Teil::Text(_)));
                 if !bericht.bereinigter_text.trim().is_empty() {
@@ -981,7 +984,7 @@ where
             &formel_referenz,
             kontext.didaktik,
             ist_werkzeugrunde,
-            &mut warnungen,
+            vault,
         ) {
             if !gesamt.is_empty() {
                 gesamt.push_str("\n\n");
@@ -1779,14 +1782,10 @@ mod tests {
         assert_eq!(*live_gesehen.lock().unwrap(), vec![1, 2, 3]);
         assert_eq!(*empfangen.lock().unwrap(), chunks);
         assert_eq!(antwort.text, erwartet);
-        assert!(antwort
-            .warnungen
-            .iter()
-            .any(|w| w.contains("Formel trotz gesperrtem Gate")));
-        assert!(antwort
-            .warnungen
-            .iter()
-            .any(|w| w.contains("Pseudofrage entfernt")));
+        assert!(antwort.warnungen.is_empty(), "{:?}", antwort.warnungen);
+        let log = std::fs::read_to_string(lern_core::applog::pfad(&v)).unwrap();
+        assert!(log.contains("Formel trotz gesperrtem Gate"), "{log}");
+        assert!(log.contains("Pseudofrage entfernt"), "{log}");
 
         let geladen = lade(&v, sitzung).unwrap();
         let modell_texte: Vec<&str> = geladen
@@ -1958,14 +1957,10 @@ mod tests {
             ]
         );
         // Formula gate and pseudo-question warnings were recorded even for the tool round.
-        assert!(antwort
-            .warnungen
-            .iter()
-            .any(|w| w.contains("Formel trotz gesperrtem Gate")));
-        assert!(antwort
-            .warnungen
-            .iter()
-            .any(|w| w.contains("Pseudofrage entfernt")));
+        assert!(antwort.warnungen.is_empty(), "{:?}", antwort.warnungen);
+        let log = std::fs::read_to_string(lern_core::applog::pfad(&v)).unwrap();
+        assert!(log.contains("Formel trotz gesperrtem Gate"), "{log}");
+        assert!(log.contains("Pseudofrage entfernt"), "{log}");
 
         // Session log stores the cleaned text without the pseudo-question, keeping the tool call.
         let geladen = lade(&v, sitzung).unwrap();

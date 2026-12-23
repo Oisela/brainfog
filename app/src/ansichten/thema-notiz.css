@@ -9,8 +9,9 @@
 }
 .thema-notiz-kopf {
   display: flex;
-  align-items: baseline;
-  gap: var(--s3);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
 }
 .thema-notiz-seite {
   margin-left: auto;

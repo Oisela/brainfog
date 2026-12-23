@@ -42,6 +42,7 @@ import UpdateHinweis from "../update/UpdateHinweis";
 import { Kopfzeile } from "./Kopfzeile";
 import { ReiterLinks } from "./ReiterLinks";
 import { TESTVAULT_TAG_EVENT } from "./TestvaultRahmen";
+import { TastaturHilfe } from "../tastatur/TastaturHilfe";
 import { aktionFuer, wendeAn, type ShellZustand } from "./tastatur";
 
 interface Props {
@@ -339,6 +340,7 @@ export function Shell({ inhalt, start = "heute", erststart = false }: Props) {
       <PausenUhr gesperrt={z.feedback} />
       {/* Global probe service so `wb_probe_bitte` is always answered on every page. */}
       <ProbeLaeufer />
+      <TastaturHilfe fallbackFokus={() => hauptRef.current} />
     </div>
   );
 }

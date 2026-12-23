@@ -11,7 +11,7 @@ use lern_core::startpruefung::{
     self, Pruefung, Rueckfall, StartBericht, StartMarke, UpdateStand, VaultOrt,
 };
 use lern_core::Vault;
-use tauri::State;
+use tauri::{Listener, State};
 
 use crate::sicherung::{auto_ordner, backup_basis, daten_ordner, sicherung_err};
 use crate::tutor::TutorState;
@@ -144,6 +144,9 @@ pub fn einzige_instanz(datei: &Path) -> bool {
 /// fails (offline), this start goes on and the next one tries again.
 /// A test build has no update channel and is never replaced.
 pub fn sicherer_start(app: &tauri::AppHandle) {
+    // An event, not a command: the page asks for the restart once its update is installed.
+    let handle = app.clone();
+    app.listen(NEUSTART_EREIGNIS, move |_| neustart(&handle));
     if crate::sicherung::ist_testinstanz(app) {
         return;
     }
@@ -167,12 +170,23 @@ pub fn sicherer_start(app: &tauri::AppHandle) {
         // Like the second click in the settings: installing does not touch the vault.
         eprintln!("Sicherung vor dem Rückfall fehlgeschlagen: {e}");
     }
-    if let Err(e) = tauri::async_runtime::block_on(zurueck_zu(app.clone(), ziel)) {
+    if let Err(e) = tauri::async_runtime::block_on(installiere_version(app, &ziel)) {
         eprintln!("Rückfall fehlgeschlagen: {e}");
         // No hint for a way back that did not happen.
         let mut m = StartMarke::lade(&marke);
         m.rueckfall = None;
         let _ = m.speichere(&marke);
+        return;
+    }
+    match appimage_starten() {
+        // The event loop does not run yet, so there is nothing to ask for an orderly exit.
+        Ok(true) => {
+            app.cleanup_before_exit();
+            std::process::exit(0);
+        }
+        Ok(false) => app.restart(),
+        // Installed all the same: this start goes on, the next one is the older version.
+        Err(e) => eprintln!("Neustart nach dem Rückfall fehlgeschlagen: {e}"),
     }
 }
 
@@ -188,14 +202,144 @@ fn vor_rueckfall_sichern(app: &tauri::AppHandle, stand: &Path, ziel: &str) -> Re
     Ok(())
 }
 
+/// Resets the count of failed starts in `marke`; a way back not yet shown stays.
+fn start_bestaetigen(marke: &Path, version: &str) -> Result<Option<Rueckfall>, String> {
+    let mut m = StartMarke::lade(marke);
+    let r = m.start_ok(version);
+    m.speichere(marke).map_err(|e| e.to_string())?;
+    Ok(r)
+}
+
 /// The UI drew its first frame. Returns the automatic way back not yet shown, if any.
 #[tauri::command]
 pub async fn start_ok(app: tauri::AppHandle) -> Result<Option<Rueckfall>, String> {
-    let datei = marke_datei(&app)?;
-    let mut m = StartMarke::lade(&datei);
-    let r = m.start_ok(&app.package_info().version.to_string());
-    m.speichere(&datei).map_err(|e| e.to_string())?;
-    Ok(r)
+    start_bestaetigen(&marke_datei(&app)?, &app.package_info().version.to_string())
+}
+
+/// The page sends this after installing an update (`app/src/update/neustart.ts`).
+const NEUSTART_EREIGNIS: &str = "update-neustart";
+
+/// Restarts into the installed version. If that fails the app stays open, and the page tells
+/// the user after a while to restart by hand.
+fn neustart(app: &tauri::AppHandle) {
+    // A planned restart is neither a failed start nor a crash.
+    if let Err(e) = marke_datei(app)
+        .and_then(|m| start_bestaetigen(&m, &app.package_info().version.to_string()))
+    {
+        eprintln!("Start-Marke nicht bereinigt: {e}");
+    }
+    crate::absturz::beim_beenden(app);
+    match appimage_starten() {
+        Ok(true) => app.exit(0),
+        // Like `app.restart()`, but also delivers the exit events when called on the main thread.
+        Ok(false) => app.request_restart(),
+        Err(e) => {
+            eprintln!("Neustart fehlgeschlagen: {e}");
+            crate::absturz::marker_wiederherstellen(app);
+        }
+    }
+}
+
+/// Waits until process `$1` is gone, then becomes the program `$2`. After 30 s it starts anyway:
+/// a process that hangs while quitting must not keep the app from coming back.
+#[cfg(target_os = "linux")]
+const WARTE_UND_STARTE: &str = r#"n=0
+while kill -0 "$1" 2>/dev/null && [ "$n" -lt 150 ]; do sleep 0.2; n=$((n+1)); done
+exec "$2""#;
+
+/// Starts the AppImage once process `pid` has ended. `tauri::process::restart` starts it while
+/// the old one still runs, hands down paths into the old mount, and quits even if that failed.
+/// No arguments: `--vorige-version` must not apply to the version just installed.
+#[cfg(target_os = "linux")]
+fn appimage_befehl(
+    appimage: &Path,
+    pid: u32,
+    appdir: Option<&Path>,
+    umgebung: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Result<std::process::Command, String> {
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+    use std::process::Stdio;
+
+    // Checked here, because nobody is left to report it once the app has quit.
+    let meta = std::fs::metadata(appimage).map_err(|e| format!("{}: {e}", appimage.display()))?;
+    if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+        return Err(format!("{} ist nicht ausführbar", appimage.display()));
+    }
+    let mut c = std::process::Command::new("/bin/sh");
+    c.args(["-c", WARTE_UND_STARTE, "sh", &pid.to_string()])
+        .arg(appimage)
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    if let Some(appdir) = appdir.filter(|a| a.is_absolute()) {
+        for (name, wert) in umgebung {
+            let (alt, rest): (Vec<_>, Vec<_>) =
+                std::env::split_paths(&wert).partition(|p| p.starts_with(appdir));
+            if alt.is_empty() {
+                continue;
+            }
+            match std::env::join_paths(&rest) {
+                Ok(w) if !w.is_empty() => c.env(name, w),
+                _ => c.env_remove(name),
+            };
+        }
+    }
+    Ok(c)
+}
+
+/// Keeps every open file but stdio from the children started from now on. The AppImage runtime
+/// leaves a pipe and a folder of its mount open for inheritance, and the old mount stays for as
+/// long as any process holds them.
+#[cfg(target_os = "linux")]
+fn dateien_nicht_vererben() {
+    extern "C" {
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    const F_SETFD: i32 = 2;
+    const FD_CLOEXEC: i32 = 1;
+    let Ok(offen) = std::fs::read_dir("/proc/self/fd") else {
+        return;
+    };
+    for fd in offen
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|fd| *fd > 2)
+    {
+        // SAFETY: only sets a flag; a descriptor closed in the meantime just returns an error.
+        unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) };
+    }
+}
+
+/// `false`: not running from an AppImage, so Tauri's own restart is the way.
+#[cfg(target_os = "linux")]
+fn appimage_starten() -> Result<bool, String> {
+    // A second click while the app is quitting must not start a second instance.
+    static GESTARTET: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    let Some(appimage) = std::env::var_os("APPIMAGE").filter(|a| !a.is_empty()) else {
+        return Ok(false);
+    };
+    let mut gestartet = GESTARTET.lock().unwrap_or_else(|e| e.into_inner());
+    if !*gestartet {
+        let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+        dateien_nicht_vererben();
+        appimage_befehl(
+            Path::new(&appimage),
+            std::process::id(),
+            appdir.as_deref(),
+            std::env::vars_os(),
+        )?
+        .spawn()
+        .map_err(|e| e.to_string())?;
+        *gestartet = true;
+    }
+    Ok(true)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn appimage_starten() -> Result<bool, String> {
+    Ok(false)
 }
 
 /// The hint about the way back was shown and reported; it does not come again.
@@ -484,18 +628,26 @@ pub fn update_kanal(app: tauri::AppHandle) -> bool {
     !crate::sicherung::ist_testinstanz(&app)
 }
 
-/// Installs an older release like a normal update (same pubkey, signature checked) and
-/// restarts. The default comparator only takes newer versions, hence the own one.
+/// Installs an older release and restarts. Returns while the app quits, so the page can say so
+/// if it does not.
 #[tauri::command]
 pub async fn zurueck_zu(app: tauri::AppHandle, version: String) -> Result<(), String> {
+    installiere_version(&app, &version).await?;
+    neustart(&app);
+    Ok(())
+}
+
+/// Installs `version` like a normal update (same pubkey, signature checked). The default
+/// comparator only takes newer versions, hence the own one.
+async fn installiere_version(app: &tauri::AppHandle, version: &str) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
-    let urls = manifest_urls(&version)
+    let urls = manifest_urls(version)
         .ok_or_else(|| format!("Keine Release-Version: {version}"))?
         .iter()
         .map(|u| u.parse::<tauri::Url>())
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("Ungültige Update-Adresse: {e}"))?;
-    let soll = version.clone();
+    let soll = version.to_string();
     let mut update = app
         .updater_builder()
         .timeout(std::time::Duration::from_secs(30))
@@ -513,12 +665,12 @@ pub async fn zurueck_zu(app: tauri::AppHandle, version: String) -> Result<(), St
     // 30s suffices for the manifest check, but downloading the ~100 MB bundle on slow links needs 900s.
     update.timeout = Some(std::time::Duration::from_secs(900));
     // Remove the run marker before the installer/restart terminates the app so rollback never triggers a crash banner.
-    crate::absturz::beim_beenden(&app);
+    crate::absturz::beim_beenden(app);
     if let Err(e) = update.download_and_install(|_, _| {}, || {}).await {
-        crate::absturz::marker_wiederherstellen(&app);
+        crate::absturz::marker_wiederherstellen(app);
         return Err(updater_err(e));
     }
-    app.restart()
+    Ok(())
 }
 
 #[cfg(test)]
@@ -585,6 +737,135 @@ mod tests {
             start_zaehlen(&marke, &stand, "0.8.16", true).as_deref(),
             Some("0.8.15")
         );
+    }
+
+    #[test]
+    fn start_bestaetigen_clears_the_count_but_keeps_the_way_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let marke = dir.path().join("start-marke.json");
+        let rueckfall = Rueckfall {
+            von: "0.8.17".into(),
+            nach: "0.8.16".into(),
+        };
+        StartMarke {
+            version: Some("0.8.16".into()),
+            versuche: 2,
+            rueckfall: Some(rueckfall.clone()),
+        }
+        .speichere(&marke)
+        .unwrap();
+        assert_eq!(
+            start_bestaetigen(&marke, "0.8.16"),
+            Ok(Some(rueckfall.clone()))
+        );
+        let m = StartMarke::lade(&marke);
+        assert_eq!((m.versuche, m.rueckfall), (0, Some(rueckfall)));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn schreibe_appimage(pfad: &Path, skript: &str, modus: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(pfad, skript).unwrap();
+        fs::set_permissions(pfad, fs::Permissions::from_mode(modus)).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_appimage_starts_only_after_the_old_process_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        // A space in the path must survive the shell.
+        let bild = dir.path().join("Brain fog.AppImage");
+        let aus = dir.path().join("aus");
+        schreibe_appimage(
+            &bild,
+            &format!("#!/bin/sh\necho \"$# $PWD\" > '{}'\n", aus.display()),
+            0o755,
+        );
+        let mut alt = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let mut neu = appimage_befehl(&bild, alt.id(), None, std::iter::empty())
+            .unwrap()
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let zu_frueh = aus.exists();
+        alt.kill().unwrap();
+        alt.wait().unwrap();
+        assert!(neu.wait().unwrap().success());
+        assert!(!zu_frueh, "started beside the old process");
+        assert_eq!(fs::read_to_string(&aus).unwrap(), "0 /\n");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_does_not_inherit_files_of_the_old_mount() {
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir().unwrap();
+        // std opens everything close-on-exec; a plain `dup` is inherited like the runtime's files.
+        extern "C" {
+            fn dup(fd: i32) -> i32;
+        }
+        let datei = fs::File::create(dir.path().join("im-mount")).unwrap();
+        // SAFETY: `datei` is open; the copy lives until the test process ends.
+        let fd = unsafe { dup(datei.as_raw_fd()) };
+        let erbt = || {
+            std::process::Command::new("test")
+                .args(["-e", &format!("/proc/self/fd/{fd}")])
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(erbt());
+        dateien_nicht_vererben();
+        assert!(!erbt());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_new_appimage_gets_no_paths_into_the_old_mount() {
+        let dir = tempfile::tempdir().unwrap();
+        let bild = dir.path().join("a.AppImage");
+        schreibe_appimage(&bild, "#!/bin/sh\n", 0o755);
+        let umgebung = [
+            ("APPDIR", "/tmp/.mount_alt"),
+            ("PATH", "/tmp/.mount_alt/usr/bin:/usr/bin:/bin"),
+            ("GTK_PATH", "/tmp/.mount_alt/usr/lib/gtk-3.0"),
+            ("HOME", "/home/x"),
+            ("XDG_DATA_DIRS", "/tmp/.mount_altes:/usr/share"),
+        ]
+        .map(|(k, v)| (k.into(), v.into()));
+        let c = appimage_befehl(
+            &bild,
+            1,
+            Some(Path::new("/tmp/.mount_alt")),
+            umgebung.into_iter(),
+        )
+        .unwrap();
+        let geaendert: Vec<_> = c
+            .get_envs()
+            .map(|(k, v)| (k.to_str().unwrap(), v.and_then(|v| v.to_str())))
+            .collect();
+        assert_eq!(
+            geaendert,
+            [
+                ("APPDIR", None),
+                ("GTK_PATH", None),
+                ("PATH", Some("/usr/bin:/bin")),
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_or_not_executable_appimage_is_an_error_before_quitting() {
+        let dir = tempfile::tempdir().unwrap();
+        let bild = dir.path().join("a.AppImage");
+        assert!(appimage_befehl(&bild, 1, None, std::iter::empty()).is_err());
+        schreibe_appimage(&bild, "x", 0o644);
+        let e = appimage_befehl(&bild, 1, None, std::iter::empty()).unwrap_err();
+        assert!(e.contains("nicht ausführbar"), "{e}");
     }
 
     #[test]

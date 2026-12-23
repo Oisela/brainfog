@@ -595,9 +595,81 @@ pub fn fuer(app: &tauri::AppHandle, tutor: Tutor) -> Result<Verbindung, String> 
     fuer_aus(&daten_ordner(app)?, tutor)
 }
 
+/// Resolves the connection for standard app tasks (corrections, generated exams, sheets,
+/// lesson panel): uses the configured tutor connection first (so a sole OpenRouter key covers
+/// every role), falling back to a legacy `STANDARD_KONTO` connection only when the tutor slot
+/// is unset or known to have no key while the legacy key may exist.
+pub fn standard_verbindung_aus(ordner: &Path, tutor: Tutor) -> Result<Verbindung, String> {
+    let alle = lade_aus(ordner)?;
+    let v = alle.fuer_oder_standard(tutor)?;
+    if !arten()
+        .iter()
+        .any(|a| a.art == v.art && !a.modelle.is_empty())
+    {
+        return Err(format!(
+            "„{}“: Diese Art von Verbindung gibt es in dieser Fassung der App nicht. Wähle eine andere unter Einstellungen › Verbindungen.",
+            v.name
+        ));
+    }
+    if v.schluessel.is_some() && !key_may_exist(v) {
+        if let Some(legacy) = alle.verbindungen.iter().find(|c| {
+            c.id != v.id
+                && c.schluessel.as_deref() == Some(lern_core::verbindungen::STANDARD_KONTO)
+                && key_may_exist(c)
+        }) {
+            return Ok(legacy.clone());
+        }
+    }
+    Ok(v.clone())
+}
+
+pub fn standard_verbindung(app: &tauri::AppHandle, tutor: Tutor) -> Result<Verbindung, String> {
+    standard_verbindung_aus(&daten_ordner(app)?, tutor)
+}
+
+/// Whether the standard task connection (`tutor`) in `ordner` may have credentials and which model ID it uses.
+pub fn standard_verbindung_bereit_aus(ordner: &Path, tutor: Tutor) -> (bool, String) {
+    let fallback_modell = match tutor {
+        Tutor::Frei => lern_ki_http::STANDARD_MODELL.to_string(),
+        Tutor::Vorbereiten | Tutor::Gefuehrt => lern_ki_http::LEHR_MODELL.to_string(),
+    };
+    let Ok(v) = standard_verbindung_aus(ordner, tutor) else {
+        return (false, fallback_modell);
+    };
+    let bereit = match v.art.as_str() {
+        ART_ABO => true,
+        ART_OPENAI_ABO => known_key(OPENAI_ABO_KONTO) != Some(false),
+        _ => v.schluessel.is_none() || key_may_exist(&v),
+    };
+    let modell = match tutor {
+        Tutor::Frei => {
+            if v.modelle.schnell.is_empty() {
+                v.modelle.normal
+            } else {
+                v.modelle.schnell
+            }
+        }
+        Tutor::Vorbereiten | Tutor::Gefuehrt => v.modelle.normal,
+    };
+    (bereit, modell)
+}
+
+/// Whether the standard task connection (`tutor`) may have credentials and which model ID it uses.
+pub fn standard_verbindung_bereit(app: &tauri::AppHandle, tutor: Tutor) -> (bool, String) {
+    let fallback_modell = match tutor {
+        Tutor::Frei => lern_ki_http::STANDARD_MODELL.to_string(),
+        Tutor::Vorbereiten | Tutor::Gefuehrt => lern_ki_http::LEHR_MODELL.to_string(),
+    };
+    let Ok(ordner) = daten_ordner(app) else {
+        return (crate::tutor::standard_key_may_exist(), fallback_modell);
+    };
+    standard_verbindung_bereit_aus(&ordner, tutor)
+}
+
 /// The connection that holds the shared key, which corrections, generated exams, sheets and the
 /// lesson panel use; their costs count to its limit. `None` without one (or an unreadable file):
 /// then only the total applies.
+#[allow(dead_code)]
 pub fn standard_id(app: &tauri::AppHandle) -> Option<String> {
     lade_aus(&daten_ordner(app).ok()?)
         .ok()?
@@ -750,6 +822,11 @@ pub async fn verbindung_testen(app: tauri::AppHandle, id: String) -> Result<Stri
             Ok("Der Schlüssel funktioniert.".into())
         }
         ART_OPENROUTER => {
+            if !lern_core::verbindungen::openrouter_modell_gueltig(&v.modelle.normal)
+                || !lern_core::verbindungen::openrouter_modell_gueltig(&v.modelle.schnell)
+            {
+                return Err(HttpFehler::ModellUnbekannt.to_string());
+            }
             let k = key(&v, false)
                 .await?
                 .ok_or("Für diese Verbindung liegt kein Schlüssel im Schlüsselbund.")?;
@@ -1527,5 +1604,42 @@ mod tests {
         .unwrap();
         assert_eq!(motor.modell_name(), "deepseek/deepseek-r1:free");
         assert!(motor.kostet());
+    }
+
+    #[test]
+    fn sole_openrouter_resolves_for_all_roles_and_standard_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Verbindungen {
+            schema: lern_core::verbindungen::SCHEMA.into(),
+            verbindungen: vec![Verbindung {
+                id: "or1".into(),
+                name: "OpenRouter".into(),
+                art: ART_OPENROUTER.into(),
+                modelle: lern_core::verbindungen::Modelle {
+                    normal: OPENROUTER_MODELLE[0].id.into(),
+                    schnell: OPENROUTER_MODELLE[1].id.into(),
+                    rest: BTreeMap::new(),
+                },
+                schluessel: Some(openrouter_konto_fuer("or1")),
+                rest: BTreeMap::new(),
+            }],
+            tutoren: lern_core::verbindungen::Tutoren {
+                frei: Some("or1".into()),
+                ..Default::default()
+            },
+            fallback: Default::default(),
+            decision_router: None,
+            rest: BTreeMap::new(),
+        };
+        pruefe(&v).unwrap();
+        v.speichere(dir.path()).unwrap();
+
+        for rolle in [Tutor::Frei, Tutor::Vorbereiten, Tutor::Gefuehrt] {
+            assert_eq!(fuer_aus(dir.path(), rolle).unwrap().id, "or1");
+            assert_eq!(
+                standard_verbindung_aus(dir.path(), rolle).unwrap().id,
+                "or1"
+            );
+        }
     }
 }

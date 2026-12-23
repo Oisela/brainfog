@@ -1,7 +1,11 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
+import { FeldDiktat } from "../sprache/DiktatKnopf";
+import type { Aufnahme } from "../sprache/aufnahme";
 import {
   muendlichErgebnisEintragen,
+  starteGezielteNachuebung,
   type MuendlichStand,
+  type NachuebungZiel,
   type ThemaBewertung,
 } from "./api";
 import "./pruefung.css";
@@ -28,6 +32,9 @@ export function MuendlichProtokollAnsicht({
   unbewertet = false,
   onGespeichert,
   onZurueck,
+  onGezieltNachueben,
+  onNachuebungGestartet,
+  aufnahme,
 }: {
   sitzungId: string;
   fachId: string;
@@ -39,12 +46,20 @@ export function MuendlichProtokollAnsicht({
   unbewertet?: boolean;
   onGespeichert: () => void;
   onZurueck: () => void;
+  onGezieltNachueben?: (ziel: NachuebungZiel) => void | Promise<void>;
+  onNachuebungGestartet?: () => void;
+  aufnahme?: Aufnahme;
 }) {
+  const fazitId = useId();
+  const fazitFeldRef = useRef<HTMLTextAreaElement>(null);
+  const nachuebungLaeuftRef = useRef(false);
   const [bewertungen, setBewertungen] = useState<ThemaBewertung[]>(startBewertungen);
   const [fazit, setFazit] = useState(fazitStart);
   const [speichert, setSpeichert] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
   const [erfolg, setErfolg] = useState(false);
+  const [nachuebungAktiv, setNachuebungAktiv] = useState<string | null>(null);
+  const [nachuebungFehler, setNachuebungFehler] = useState<string | null>(null);
 
   const minuten = Math.floor(dauerS / 60);
   const sekunden = String(dauerS % 60).padStart(2, "0");
@@ -52,6 +67,27 @@ export function MuendlichProtokollAnsicht({
   function setzeStand(index: number, stand: MuendlichStand) {
     setBewertungen((liste) => liste.map((b, i) => (i === index ? { ...b, stand } : b)));
     setErfolg(false);
+  }
+
+  async function gezieltNachueben(thema: string) {
+    if (nachuebungLaeuftRef.current) return;
+    nachuebungLaeuftRef.current = true;
+    setNachuebungAktiv(thema);
+    setNachuebungFehler(null);
+    const ziel: NachuebungZiel = { thema, cortex: fachId };
+    try {
+      if (onGezieltNachueben) {
+        await onGezieltNachueben(ziel);
+      } else {
+        await starteGezielteNachuebung(ziel);
+        onNachuebungGestartet?.();
+      }
+    } catch (e) {
+      setNachuebungFehler(e instanceof Error ? e.message : String(e));
+    } finally {
+      nachuebungLaeuftRef.current = false;
+      setNachuebungAktiv(null);
+    }
   }
 
   async function speichern() {
@@ -129,21 +165,53 @@ export function MuendlichProtokollAnsicht({
                   <strong>Muster-Antwort:</strong> {b.muster_antwort}
                 </p>
               )}
+              {b.stand !== "sitzt" && (
+                <div className="pruefbilanz-aktionen">
+                  <button
+                    type="button"
+                    className="pruef-kopf-knopf aktiv"
+                    data-testid={`protokoll-nachueben-${idx}`}
+                    aria-label={`Gezielt nachüben: ${b.thema}`}
+                    disabled={nachuebungAktiv !== null}
+                    onClick={() => void gezieltNachueben(b.thema)}
+                  >
+                    {nachuebungAktiv === b.thema ? "Startet …" : "Gezielt nachüben"}
+                  </button>
+                </div>
+              )}
             </div>
           ))}
         </div>
       )}
 
       {!nurLesen && (
-        <label className="pruefung-feld">
-          <span>Fazit (optional)</span>
+        <div className="pruefung-feld">
+          <div className="pruefung-zeile-abstand">
+            <label htmlFor={fazitId}>Fazit (optional)</label>
+            <FeldDiktat
+              feld={fazitFeldRef}
+              wert={fazit}
+              onWert={setFazit}
+              deaktiviert={speichert}
+              aufnahme={aufnahme}
+            />
+          </div>
           <textarea
+            id={fazitId}
+            ref={fazitFeldRef}
             rows={2}
             placeholder="Kurze Notiz für die nächste Wiederholung …"
             value={fazit}
+            disabled={speichert}
             onChange={(e) => setFazit(e.target.value)}
           />
-        </label>
+        </div>
+      )}
+
+      {nachuebungFehler && (
+        <div className="pruefung-fehler-box" role="alert" data-testid="protokoll-nachuebung-fehler">
+          <span>{nachuebungFehler}</span>
+        </div>
       )}
 
       {fehler && (

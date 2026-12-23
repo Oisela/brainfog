@@ -407,6 +407,29 @@ describe("on screen", () => {
     expect(senden).toHaveBeenCalledWith("Was ist Licht?");
   });
 
+  it("cancels an active recording when deaktiviert switches to true (#2786)", async () => {
+    const api = attrappe();
+    const a = neueAufnahme(api);
+    function SperrFeld({ gesperrt }: { gesperrt: boolean }) {
+      const [wert, setWert] = useState("Anfang");
+      const feldRef = useRef<HTMLInputElement>(null);
+      return (
+        <div>
+          <input data-testid="feld" ref={feldRef} value={wert} onChange={(e) => setWert(e.target.value)} disabled={gesperrt} />
+          <FeldDiktat feld={feldRef} wert={wert} onWert={setWert} deaktiviert={gesperrt} aufnahme={a} />
+        </div>
+      );
+    }
+    await act(async () => root.render(<SperrFeld gesperrt={false} />));
+    await act(async () => ziel.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!.click());
+    expect(a.zustand().phase).toBe("hoert");
+
+    await act(async () => root.render(<SperrFeld gesperrt={true} />));
+    expect(api.abbruch).toHaveBeenCalledOnce();
+    expect(a.zustand().phase).toBe("ruhe");
+    expect(ziel.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!.disabled).toBe(true);
+  });
+
   it("stops on Enter, waits for transcription, and sends via onFertig without sending empty text (#2006)", async () => {
     const api = attrappe();
     const a = neueAufnahme(api);

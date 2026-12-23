@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../link/oeffnen", () => ({ linkOeffnen: vi.fn(async () => undefined) }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.4.9") }));
-vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn(async () => undefined) }));
+vi.mock("@tauri-apps/api/event", () => ({ emit: vi.fn(async () => undefined) }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
 vi.mock("./sicherung", () => ({ updateSichern: vi.fn(async () => ({})) }));
 vi.mock("./StartHinweis", () => ({ default: () => null }));
+vi.mock("./RueckfallHinweis", () => ({ default: () => null }));
 vi.mock("./useUpdateCheck", () => ({
   useUpdateCheck: () => ({ version: "0.5.0", url: "https://github.com/Oisela/lernplattform-releases/releases/x" }),
 }));
@@ -17,10 +18,11 @@ import { getVersion } from "@tauri-apps/api/app";
 import { linkOeffnen } from "../link/oeffnen";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
 import { GESEHEN_KEY, VOR_UPDATE_KEY } from "../neu/logik";
-import { relaunch } from "@tauri-apps/plugin-process";
+import { emit } from "@tauri-apps/api/event";
 import { check } from "@tauri-apps/plugin-updater";
 import { updateSichern } from "./sicherung";
-import { UpdateKnopf, fehlerUebersetzen } from "./UpdateHinweis";
+import { NEUSTART_FRIST_MS, resetNeustart } from "./neustart";
+import UpdateHinweis, { UpdateKnopf, fehlerUebersetzen } from "./UpdateHinweis";
 
 const install = vi.fn(async () => undefined);
 
@@ -33,7 +35,8 @@ beforeEach(() => {
   vi.mocked(updateSichern).mockReset();
   vi.mocked(updateSichern).mockResolvedValue({} as never);
   install.mockClear();
-  vi.mocked(relaunch).mockClear();
+  vi.mocked(emit).mockReset();
+  vi.mocked(emit).mockResolvedValue(undefined);
   vi.mocked(linkOeffnen).mockClear();
 });
 
@@ -41,6 +44,8 @@ let aufraeumen: (() => void) | null = null;
 afterEach(() => {
   aufraeumen?.();
   aufraeumen = null;
+  resetNeustart();
+  vi.useRealTimers();
 });
 
 async function zeige() {
@@ -48,12 +53,12 @@ async function zeige() {
   const wurzel = document.createElement("div");
   document.body.appendChild(wurzel);
   const root = createRoot(wurzel);
-  await act(async () => root.render(<UpdateKnopf />));
+  await act(async () => root.render(<><UpdateHinweis /><UpdateKnopf /></>));
   aufraeumen = () => {
     act(() => root.unmount());
     wurzel.remove();
   };
-  return wurzel.querySelector("button")!;
+  return wurzel.querySelector<HTMLButtonElement>(".update-hinweis")!;
 }
 
 async function klick(b: HTMLButtonElement) {
@@ -73,13 +78,49 @@ describe("UpdateHinweis", () => {
     expect(check).toHaveBeenCalledWith({ timeout: 30_000 });
     expect(install).toHaveBeenCalledWith(undefined, { timeout: 900_000 });
     expect(flushSpy).toHaveBeenCalledTimes(2);
-    expect(relaunch).toHaveBeenCalledOnce();
+    expect(emit).toHaveBeenCalledExactlyOnceWith("update-neustart");
     expect(linkOeffnen).not.toHaveBeenCalled();
     expect(vi.mocked(updateSichern).mock.invocationCallOrder[0]).toBeLessThan(install.mock.invocationCallOrder[0]);
     expect(flushSpy.mock.invocationCallOrder[0]).toBeLessThan(install.mock.invocationCallOrder[0]);
     expect(flushSpy.mock.invocationCallOrder[1]).toBeGreaterThan(install.mock.invocationCallOrder[0]);
-    expect(flushSpy.mock.invocationCallOrder[1]).toBeLessThan(vi.mocked(relaunch).mock.invocationCallOrder[0]);
+    expect(flushSpy.mock.invocationCallOrder[1]).toBeLessThan(vi.mocked(emit).mock.invocationCallOrder[0]);
     flushSpy.mockRestore();
+  });
+
+  it("says that it restarts, and offers the manual way when the app is still here", async () => {
+    vi.useFakeTimers();
+    const b = await zeige();
+    const hinweis = () => document.querySelector("[data-testid=neustart-hinweis]");
+    expect(hinweis()).toBeNull();
+    await klick(b);
+    expect(b.textContent).toBe("Starte neu …");
+    expect(b.disabled).toBe(true);
+    expect(hinweis()?.getAttribute("role")).toBe("status");
+    expect(hinweis()?.textContent).toContain("startet neu");
+
+    await act(async () => vi.advanceTimersByTime(NEUSTART_FRIST_MS - 1));
+    expect(hinweis()?.getAttribute("role")).toBe("status");
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(hinweis()?.getAttribute("role")).toBe("alert");
+    expect(hinweis()?.textContent).toContain("App bitte manuell neu öffnen");
+    expect(b.textContent).toBe("Jetzt neu starten");
+
+    // Both buttons only restart, nothing is installed twice, and the wait begins again.
+    await klick(hinweis()!.querySelector("button")!);
+    expect(emit).toHaveBeenCalledTimes(2);
+    expect(hinweis()?.getAttribute("role")).toBe("status");
+    await act(async () => vi.advanceTimersByTime(NEUSTART_FRIST_MS));
+    await klick(b);
+    expect(emit).toHaveBeenCalledTimes(3);
+    expect(install).toHaveBeenCalledOnce();
+  });
+
+  it("offers the manual way at once when the shell cannot be asked", async () => {
+    vi.mocked(emit).mockRejectedValueOnce(new Error("no ipc"));
+    const b = await zeige();
+    await klick(b);
+    expect(document.querySelector("[data-testid=neustart-hinweis]")?.getAttribute("role")).toBe("alert");
+    expect(b.textContent).toBe("Jetzt neu starten");
   });
 
   it("installs nothing when the backup fails, and updates on the second click", async () => {
@@ -97,14 +138,14 @@ describe("UpdateHinweis", () => {
     vi.mocked(check).mockResolvedValue(null);
     await klick(await zeige());
     expect(linkOeffnen).toHaveBeenCalledWith("https://github.com/Oisela/lernplattform-releases/releases/x");
-    expect(relaunch).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
   });
 
   it("offers the download page after a non-signature failed install", async () => {
     install.mockRejectedValueOnce(new Error("failed to connect to host"));
     const b = await zeige();
     await klick(b);
-    expect(relaunch).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
     expect(b.textContent).toContain("Download-Seite öffnen");
     expect(b.title).toContain("Keine Verbindung");
     await klick(b);
@@ -116,7 +157,7 @@ describe("UpdateHinweis", () => {
     install.mockRejectedValueOnce(new Error("minisign verification failed"));
     const b = await zeige();
     await klick(b);
-    expect(relaunch).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
     expect(linkOeffnen).not.toHaveBeenCalled();
     expect(b.disabled).toBe(true);
     expect(b.textContent).toContain("Signatur ungültig");

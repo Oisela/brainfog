@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import { absturzGeplanterNeustart } from "../api";
 import { arbeitsort } from "../arbeitsort/arbeitsort";
@@ -11,6 +10,8 @@ import {
   merkeGeseheneVersion,
   merkeVorUpdateVersion,
 } from "../neu/logik";
+import NeustartHinweis from "./NeustartHinweis";
+import { neuStarten, useNeustart } from "./neustart";
 import RueckfallHinweis from "./RueckfallHinweis";
 import StartHinweis from "./StartHinweis";
 import { updateSichern } from "./sicherung";
@@ -34,6 +35,7 @@ export default function UpdateHinweis() {
     <>
       <RueckfallHinweis />
       <StartHinweis />
+      <NeustartHinweis />
     </>
   );
 }
@@ -43,7 +45,7 @@ async function installieren(): Promise<boolean> {
   // 30s timeout is plenty for the small manifest check.
   const update = await check({ timeout: 30_000 });
   if (!update) return false;
-  // Windows may terminate the app during downloadAndInstall before relaunch() is reached.
+  // Windows may terminate the app during downloadAndInstall before neuStarten() is reached.
   const bisher = await getVersion().catch(() => null);
   let markerGesetzt = false;
   if (bisher && parseVersion(bisher) !== null) {
@@ -64,10 +66,9 @@ async function installieren(): Promise<boolean> {
     if (markerGesetzt) loescheVorUpdateVersion();
     throw e;
   }
-  // Flush the active workspace again right before restarting on Linux and macOS.
-  arbeitsort.sofortSpeichern();
-  // Windows exits for the installer before this line; Linux and macOS restart here.
-  await relaunch();
+  // Windows exits for the installer before this line; Linux and macOS restart here. This flushes
+  // the active workspace again.
+  await neuStarten();
   return true;
 }
 
@@ -108,6 +109,7 @@ export function fehlerUebersetzen(e: unknown): string {
 /** `beschriftung` replaces "Update verfügbar: v…" while nothing runs (Bau › Neuerungen). */
 export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
   const update = useUpdateCheck();
+  const neustart = useNeustart();
   const [schritt, setSchritt] = useState<"sichern" | "laden" | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [ladeFehler, setLadeFehler] = useState<string | null>(null);
@@ -131,6 +133,11 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
   };
   const klick = async () => {
     if (laeuftRef.current || signaturFehler) return;
+    if (neustart !== null) {
+      // Installed already: only the restart is missing.
+      if (neustart === "haengt") void neuStarten();
+      return;
+    }
     if (ladeFehler !== null) {
       oeffnen();
       return;
@@ -159,32 +166,39 @@ export function UpdateKnopf({ beschriftung }: { beschriftung?: string } = {}) {
     }
   };
 
-  const titel = signaturFehler
-    ? `Signaturprüfung fehlgeschlagen – kein unsignierter Download: ${ladeFehler}`
-    : ladeFehler !== null
-      ? `Update ließ sich nicht installieren: ${ladeFehler}`
-      : fehler !== null
-        ? `Sicherung unvollständig: ${fehler}`
-        : "Sichert zuerst den Vault, dann lädt und installiert es das Update und startet die App neu";
+  const titel =
+    neustart !== null
+      ? "Die neue Version ist installiert; es fehlt nur der Neustart"
+      : signaturFehler
+        ? `Signaturprüfung fehlgeschlagen – kein unsignierter Download: ${ladeFehler}`
+        : ladeFehler !== null
+          ? `Update ließ sich nicht installieren: ${ladeFehler}`
+          : fehler !== null
+            ? `Sicherung unvollständig: ${fehler}`
+            : "Sichert zuerst den Vault, dann lädt und installiert es das Update und startet die App neu";
   const text =
     linkFehler ??
-    (schritt === "sichern"
-      ? "Sichere den Vault …"
-      : schritt === "laden"
-        ? `Lade v${update.version} …`
-        : signaturFehler
-          ? "Signatur ungültig – Update abgebrochen"
-          : ladeFehler !== null
-            ? "Update ging nicht – Download-Seite öffnen"
-            : fehler !== null
-              ? `Sicherung unvollständig – trotzdem zu v${update.version}`
-              : (beschriftung ?? `Update verfügbar: v${update.version}`));
+    (neustart === "laeuft"
+      ? "Starte neu …"
+      : neustart === "haengt"
+        ? "Jetzt neu starten"
+        : schritt === "sichern"
+          ? "Sichere den Vault …"
+          : schritt === "laden"
+            ? `Lade v${update.version} …`
+            : signaturFehler
+              ? "Signatur ungültig – Update abgebrochen"
+              : ladeFehler !== null
+                ? "Update ging nicht – Download-Seite öffnen"
+                : fehler !== null
+                  ? `Sicherung unvollständig – trotzdem zu v${update.version}`
+                  : (beschriftung ?? `Update verfügbar: v${update.version}`));
 
   return (
     <button
       type="button"
       className="update-hinweis"
-      disabled={schritt !== null || signaturFehler}
+      disabled={schritt !== null || neustart === "laeuft" || signaturFehler}
       title={titel}
       onClick={() => void klick()}
     >
