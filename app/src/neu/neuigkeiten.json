@@ -1,4 +1,57 @@
 {
+  "0.8.66": [
+    {
+      "id": "dateien-nebeneinander-0866",
+      "titel": "Zwei Dateien nebeneinander",
+      "kurz": "Skript links, Notiz rechts.",
+      "satz": "In „Dateien“ öffnest du zwei Dateien nebeneinander, zum Beispiel links das Skript als PDF und rechts deine Markdown-Notiz; die Breite ziehst du am Griff und die App merkt sie sich, neue Dateien öffnen in der aktiven Spalte, und bei wenig Platz stehen beide übereinander.",
+      "ziel": "dateien",
+      "probier": "Klicke in „Dateien“ mit rechts auf eine Datei und wähle „Nebeneinander öffnen“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "openrouter-ein-schluessel-0866",
+      "titel": "OpenRouter: ein Schlüssel für alle KI-Aufgaben",
+      "kurz": "Tutor, Vorbereitung, Korrektur, Einstufung.",
+      "satz": "Mit einem einzigen OpenRouter-Schlüssel laufen jetzt Tutor, Vorbereitung, Korrektur und Einstufung; passende Modelle wählst du bei der Einrichtung oder in den Einstellungen mit einem Klick, und der Verbindungstest sagt dir klar, ob Schlüssel, Guthaben oder Modell das Problem ist.",
+      "ziel": "einstellungen/verbindungen",
+      "probier": "Lege unter Einstellungen › Verbindungen eine OpenRouter-Verbindung an, wähle eine Vorlage und teste sie.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "erst-produzieren-0866",
+      "titel": "Ehrlich wiederholen: „Erst produzieren“",
+      "kurz": "Erst selbst antworten, dann vergleichen.",
+      "satz": "Vor dem Aufdecken einer Karte kannst du deine Antwort tippen oder diktieren und sie danach in Ruhe mit der Musterlösung vergleichen; das bleibt freiwillig, und Prüfpunkte stehen nicht mehr doppelt da.",
+      "ziel": "wiederholen",
+      "probier": "Tippe bei der nächsten Karte etwas in „Erst selbst antworten (optional)“ und decke mit Strg+Enter auf.",
+      "art": "feature",
+      "grafik": "wiederholen"
+    },
+    {
+      "id": "tutor-textdateien-0866",
+      "titel": "Behoben: Tutor findet und erstellt Textdateien ohne offene Datei",
+      "satz": "Der Tutor findet und erstellt freigegebene .md-, .tex-, .txt- und .bib-Dateien jetzt auch, wenn in „Dateien“ nichts offen ist, und kommt mit Umlauten im Pfad zurecht; jede Änderung machst du mit einem Klick rückgängig.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "loesungsblatt-breite-0866",
+      "titel": "Behoben: Lösungsblatt passt neben den Tutor",
+      "satz": "Das Lösungsblatt auf dem Übungs-Whiteboard wird auch bei 1024 und 800 Pixel Breite vollständig links neben dem Tutor gezeigt, sodass „Nur Stift“, „Schreibblatt“ und „PDF“ erreichbar bleiben.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "tutor-pruefzeilen-formel-0866",
+      "titel": "Behoben: Keine Prüfzeilen im Chat, Formeln auf Nachfrage",
+      "satz": "Interne Prüfzeilen zur Didaktik erscheinen nicht mehr unter den Antworten des Tutors, und wenn du ausdrücklich nach einer Formel fragst, soll er sie dir als gesetzte Formel zeigen, statt auszuweichen.",
+      "ziel": "tutor",
+      "art": "bug"
+    }
+  ],
   "0.8.65": [
     {
       "id": "lernplan-gruende-0865",
