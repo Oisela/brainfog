@@ -36,6 +36,8 @@ pub struct PlanSeite {
     vorschlaege: Vec<plan::PlanVorschlag>,
     /// Title of every posten in the plan and in the proposals.
     titel: BTreeMap<Id, String>,
+    /// Per proposal its open blocks in learning order, each with the reasons for its place.
+    begruendung: BTreeMap<Id, Vec<plan::PlanBlock>>,
 }
 
 /// The plan in force on `tag`, else the next one still to come (as `plan_lesen` of the bridge).
@@ -63,6 +65,12 @@ pub fn seite_am(state: &AppState, tag: NaiveDate) -> Result<PlanSeite, String> {
             alle.push(&x.nachher);
         }
         let titel = plan::posten_titel_von(v, &alle)?;
+        let nachher: Vec<&plan::Plan> = vorschlaege.iter().map(|x| &x.nachher).collect();
+        let begruendung = vorschlaege
+            .iter()
+            .map(|x| x.id)
+            .zip(plan::begruenden(v, &nachher, tag)?)
+            .collect();
         let (auslastung, fortschritt, rest) = match &p {
             Some(p) => (
                 Some(plan::auslastung(p)),
@@ -79,6 +87,7 @@ pub fn seite_am(state: &AppState, tag: NaiveDate) -> Result<PlanSeite, String> {
             rest,
             vorschlaege,
             titel,
+            begruendung,
         })
     })
 }
@@ -533,6 +542,8 @@ mod tests {
         let s = seite_am(&state, montag).unwrap();
         assert_eq!(s.vorschlaege.len(), 1);
         assert_eq!(s.titel[&neu.id], "Temperaturausgleich");
+        let bloecke: Vec<Id> = s.begruendung[&v.id].iter().map(|b| b.posten).collect();
+        assert_eq!(bloecke, nachher.posten().map(|p| p.id).collect::<Vec<_>>());
         assert_eq!(s.plan.unwrap(), plan);
 
         // Testpunkt 13: "Lassen" changes nothing.

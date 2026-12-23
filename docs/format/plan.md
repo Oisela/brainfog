@@ -102,6 +102,19 @@ Tutor und Brücke schreiben nie direkt in `plaene/`, sondern hängen einen Vorsc
 - **Wer zuerst schreibt, gewinnt:** `plan::vorschlag_uebernehmen` prüft, dass der Plan auf der Platte noch genau `vorher` entspricht, schreibt über `plan::schreiben` (inkl. `plan_geaendert`) und hängt dann `plan_vorschlag_uebernommen` an. Ein veralteter Vorschlag lässt sich nicht mehr übernehmen, nur noch verwerfen (`plan::vorschlag_lassen`). Treffen nach einem Sync mehrere Entscheide für denselben Vorschlag zusammen, gewinnt ein `uebernommen` immer vor einem `gelassen`, weil `plaene/` schon geschrieben wurde; sonst gilt die Reihenfolge nach Zeit und Log.
 - **Im Kern:** `plan::vorschlagen`, `plan::vorschlaege`, `plan::offene_vorschlaege`, `plan::vorschlag_lesen`, `plan::vorschlag_uebernehmen`, `plan::vorschlag_lassen` sowie die Auslastung und der Vorher/Nachher-Vergleich (`plan::wochen_auslastung`, `plan::auslastung`, `plan::vergleichen`).
 
+## Lernreihenfolge (0.9, SZLP)
+
+Immer gerechnet, nie gespeichert (`plan::didaktik`); am Format ändert sich nichts. Die offenen Posten einer Woche kommen Block für Block dran, für „Weiter“, den Tagesvorschlag und die Vorschau eines Vorschlags gleich:
+
+- **Grundlagen zuerst:** Ein Posten wartet auf die offenen Posten der Woche, die lehren, was er braucht (`voraussetzungen` und `knoten` der Lektionen; ein Blatt braucht seine Themen).
+- **Abwechslung:** höchstens zwei Posten eines Fachs hintereinander, solange ein anderes Fach weiterkann.
+- **Wiederholung nach Neuem:** Nach einem neuen Thema kommt, wenn da, etwas zum Abrufen: ein Posten mit fälligen Karten oder Lücken oder eine Aufgabe zu genau diesem Thema. Neue Posten legt die App dafür nicht an.
+- **Prüfungsnähe:** dann das Fach mit der näheren Prüfung (unter 14 Tagen, gerechnet ab Beginn der Woche).
+- **Vergessen:** dann fällige Karten (FSRS) des Themas und Posten, die nur mit Hilfe gingen.
+- Sonst das Fach mit dem größten Rest, dann die Reihenfolge im Plan.
+
+`plan::begruenden` gibt je Plan die Posten in dieser Reihenfolge mit kurzen Gründen (z. B. „Prüfung in 5 T.“, „Grundlage zuerst“). Nahe Abgabefristen und Aufgaben mit Hilfe gehen im Tagesvorschlag wie bisher vor.
+
 ## Fach pausieren
 
 „Pausiert“ ist **kein Feld** am Fach, sondern ein Paar Log-Zeilen in `journal/`, weil beim Fortsetzen die Tage der Pause gebraucht werden (fällige Karten über mehrere Tage verteilen, D2):

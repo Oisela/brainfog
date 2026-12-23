@@ -616,3 +616,13 @@ button.verweis.tag-ruhe-weiter:hover {
 :root:not([data-theme="dunkel"]) .tag-nacht button.verweis.tag-ruhe-weiter:hover {
   opacity: 1;
 }
+
+/* Reasons of a proposed plan block (plan wizard, tutor's proposal). */
+.grund-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.grund-chips > .chip {
+  white-space: nowrap;
+}

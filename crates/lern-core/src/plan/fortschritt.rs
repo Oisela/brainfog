@@ -13,12 +13,15 @@ use super::auslastung::{vergleichen, wochen_auslastung, AuslastungsLage, PlanVer
 use super::{FachWoche, Plan, Posten, Woche};
 use crate::ablauf::Note;
 use crate::altpruefung::{Art, Pruefung};
+use crate::angaben::{self, Termin};
 use crate::blatt::{self, NachHilfe, TeilStand, KANN_NACH_HILFE_TAGE};
 use crate::error::Result;
 use crate::fachformat::{self, Zweck};
 use crate::fortschritt::{self, Stufe};
-use crate::frontmatter::Document;
+use crate::frontmatter::{self, Document};
 use crate::gehirn::lernstand::{versuche, wb_ansatz_wert, Versuch, WbKontext};
+use crate::karten;
+use crate::lektion;
 use crate::log::{self, Event};
 use crate::objekte;
 use crate::pause::{self, Pause};
@@ -262,6 +265,42 @@ pub(crate) struct Belege {
     thema_knoten: HashMap<Id, Vec<Id>>,
     thema_lektionen: HashMap<Id, Vec<Id>>,
     pub(crate) objekt_titel: HashMap<Id, String>,
+    lektionen_inhalt: HashMap<Id, Inhalt>,
+    termine: HashMap<Id, (Option<NaiveDate>, Vec<Termin>)>,
+    /// Due cards per topic; empty until [`Belege::mit_karten`].
+    pub(crate) karten_faellig: HashMap<Id, usize>,
+}
+
+/// What a posten is about: the ground for the learning order (`plan::didaktik`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Inhalt {
+    pub(crate) themen: HashSet<Id>,
+    /// A sheet, an exam or a lesson with `rolle`: something to work out.
+    pub(crate) uebung: bool,
+    pub(crate) lehrt: HashSet<Id>,
+    pub(crate) braucht: HashSet<Id>,
+}
+
+impl Inhalt {
+    fn aus_lektion(doc: &Document) -> Self {
+        let thema = doc.get_str("thema").and_then(|t| t.parse::<Id>().ok());
+        let mut i = Inhalt {
+            themen: thema.into_iter().collect(),
+            uebung: doc.get_str("rolle").is_some(),
+            braucht: lektion::voraussetzungen(doc).into_iter().collect(),
+            ..Inhalt::default()
+        };
+        if i.uebung {
+            i.braucht.extend(thema);
+        } else {
+            i.lehrt = frontmatter::text_liste(doc.meta.get("knoten"))
+                .iter()
+                .filter_map(|k| k.parse().ok())
+                .chain(thema)
+                .collect();
+        }
+        i
+    }
 }
 
 impl Belege {
@@ -295,6 +334,8 @@ impl Belege {
         let mut thema_knoten: HashMap<Id, Vec<Id>> = HashMap::new();
         let mut thema_lektionen: HashMap<Id, Vec<Id>> = HashMap::new();
         let mut objekt_titel = HashMap::new();
+        let mut lektionen_inhalt = HashMap::new();
+        let mut termine = HashMap::new();
 
         let alle = objekte::alle(vault)?;
         // The switch of a sheet's subject decides its parts (0.8.21, G2b).
@@ -314,7 +355,17 @@ impl Belege {
                         pruefungen.insert(id, (p, zwecke));
                     }
                 }
+                Some("fach") => {
+                    termine.insert(
+                        id,
+                        (
+                            angaben::tag(o.doc.meta.get("datum")),
+                            angaben::lies(&o.doc).map_or_else(Vec::new, |a| a.termine),
+                        ),
+                    );
+                }
                 Some("lektion") => {
+                    lektionen_inhalt.insert(id, Inhalt::aus_lektion(&o.doc));
                     lektionen_zweck.insert(id, fachformat::zweck_lektion(&o.doc));
                     if let Some(tid) = o.doc.get_str("thema").and_then(|t| t.parse::<Id>().ok()) {
                         thema_lektionen.entry(tid).or_default().push(id);
@@ -362,7 +413,73 @@ impl Belege {
             thema_knoten,
             thema_lektionen,
             objekt_titel,
+            lektionen_inhalt,
+            termine,
+            karten_faellig: HashMap::new(),
         })
+    }
+
+    /// Adds the reviewed cards due on `tag`. Only an extra signal for the order: if it cannot be
+    /// read, the plan still works without it.
+    pub(crate) fn mit_karten(mut self, vault: &Vault, tag: NaiveDate) -> Self {
+        for f in karten::faellige_karten(vault, tag).unwrap_or_default() {
+            if let Some(t) = f
+                .karte
+                .thema
+                .filter(|_| !f.neu)
+                .and_then(|t| t.parse().ok())
+            {
+                *self.karten_faellig.entry(t).or_default() += 1;
+            }
+        }
+        self
+    }
+
+    pub(crate) fn termin(&self, fach: Id, tag: NaiveDate) -> Option<NaiveDate> {
+        let (datum, termine) = self.termine.get(&fach)?;
+        angaben::naechster_termin(*datum, termine, tag)
+    }
+
+    pub(crate) fn inhalt(&self, p: &Posten) -> Inhalt {
+        if let Some(l) = p.lektion {
+            return self.lektionen_inhalt.get(&l).cloned().unwrap_or_default();
+        }
+        if let Some(id) = p.pruefung {
+            let themen: HashSet<Id> = self
+                .pruefungen
+                .get(&id)
+                .into_iter()
+                .flat_map(|(x, _)| &x.teilaufgaben)
+                .filter(|t| p.nr.as_ref().is_none_or(|nr| *nr == t.nr))
+                .flat_map(|t| &t.themen)
+                .filter_map(|t| t.parse().ok())
+                .collect();
+            return Inhalt {
+                braucht: themen.clone(),
+                themen,
+                uebung: true,
+                ..Inhalt::default()
+            };
+        }
+        let mut aus = Inhalt::default();
+        if let Some(t) = p.thema {
+            aus.themen.insert(t);
+            aus.lehrt.insert(t);
+            for i in self
+                .thema_lektionen
+                .get(&t)
+                .into_iter()
+                .flatten()
+                .filter_map(|l| self.lektionen_inhalt.get(l))
+                .filter(|i| !i.uebung)
+            {
+                aus.lehrt.extend(&i.lehrt);
+                aus.braucht.extend(&i.braucht);
+            }
+            // What one lesson of the topic needs and another one teaches is no matter of order here.
+            aus.braucht.retain(|k| !aus.lehrt.contains(k));
+        }
+        aus
     }
 
     pub(crate) fn ist_pausiert(&self, fach: Id, tag: NaiveDate) -> bool {

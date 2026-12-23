@@ -18,6 +18,7 @@ use crate::{checkin, heute, objekte, pause, slug, todo, Id, Vault};
 pub mod aenderungen;
 pub mod auslastung;
 pub mod bearbeiten;
+pub mod didaktik;
 pub mod fortschritt;
 pub mod regeln;
 pub mod vorschlag;
@@ -39,6 +40,7 @@ pub use bearbeiten::{
     wochen_notizen_aus, wochen_status_aus, PunktAenderung, PunktEinfuegen, ART_POSTEN_NOTIZ,
     ART_WOCHE_ERLEDIGT, ART_WOCHE_NOTIZ, ART_WOCHE_OFFEN,
 };
+pub use didaktik::{begruenden, PlanBlock};
 pub use fortschritt::{
     fortschritt, lektion_stand, letzter_lerntag, posten_stand, teilaufgabe_stand, thema_stand,
     wochen_rest_vorschlag, wochenende_vorschlag, FachFortschritt, FachRest, FachWocheFortschritt,

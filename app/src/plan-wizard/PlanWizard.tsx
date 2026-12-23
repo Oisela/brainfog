@@ -10,7 +10,7 @@ import { Schalter } from "../design/Schalter";
 import { lies, schreib } from "../einstellungen/speicher";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import type { PlanSeiteDaten } from "../tag/planApi";
-import { wochenText } from "../tag/teile";
+import { GrundChips, wochenText } from "../tag/teile";
 import { tauriPlanWizardApi, type PlanWizardApi } from "./api";
 import {
   bekannteIds,
@@ -825,10 +825,16 @@ export function PlanWizard({
     const postenVon = (a: Posten) => (a.art === "geaendert" ? a.nachher : a.posten);
     const fachVon = (a: Posten) => fach(a.art === "verschoben" ? a.nach_fach : a.fach);
     const wocheVon = (a: Posten) => (a.art === "verschoben" ? a.nach_woche : a.woche);
+    // Order and reasons come from the core; what falls away has none and goes last.
+    const bloecke = (v && daten!.seite.begruendung?.[v.id]) ?? [];
+    const platz = (a: Posten) => {
+      const i = bloecke.findIndex((b) => b.posten === postenVon(a).id);
+      return i < 0 ? bloecke.length : i;
+    };
     // All weeks stay open: he sees the whole plan before he takes it.
     const posten = (v?.vergleich.posten ?? [])
       .filter((a) => passt(fachVon(a)?.kurz, fachVon(a)?.titel, titel[postenVon(a).id], postenVon(a).text ?? "Posten"))
-      .sort((a, b) => wocheVon(a).localeCompare(wocheVon(b)));
+      .sort((a, b) => wocheVon(a).localeCompare(wocheVon(b)) || platz(a) - platz(b));
     return (
       <div className="plan-wizard-abschnitte">
         <div className="plan-wizard-zeile">
@@ -852,13 +858,18 @@ export function PlanWizard({
             <p className="klein gedaempft">{v.quelle === "app" ? "Vorschlag der App" : "Vorschlag des Tutors"}</p>
             {v.grund && <p>{v.grund}</p>}
             {suche && v.vergleich.posten.length > 0 && posten.length === 0 && nichtsGefunden}
+            {bloecke.length > 0 && (
+              <p className="klein gedaempft">Je Woche in Lernreihenfolge: nahe Prüfungen und Fälliges zuerst, Grundlagen vor Aufbau, dazwischen Abwechslung.</p>
+            )}
             {gruppiere(posten, wocheVon).map(([woche, liste]) => (
               <Gruppe key={`${woche}${suche && "*"}`} titel={`Woche ${wochenText(woche)}`} zahl={liste.length} offen>
                 <ul className="plan-wizard-liste">
                   {liste.map((a, i) => {
                     const p = postenVon(a);
                     const f = fachVon(a);
-                    const wieso = f ? wiesoText(f, modusVon(f)) : "";
+                    const gruende = bloecke[platz(a)]?.gruende;
+                    // The chip names the exam already.
+                    const wieso = f ? wiesoText(gruende?.some((g) => g.startsWith("Prüfung")) ? { ...f, tage_bis: null } : f, modusVon(f)) : "";
                     return (
                       <li key={i} className="plan-wizard-block">
                         <span>
@@ -868,6 +879,7 @@ export function PlanWizard({
                             {{ hinzugefuegt: "neu", entfernt: "fällt weg", geaendert: "geändert", verschoben: "verschoben" }[a.art]}
                           </span>
                         </span>
+                        <GrundChips gruende={gruende} />
                         {wieso && <span className="klein">Wieso: {wieso}</span>}
                       </li>
                     );

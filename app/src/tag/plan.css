@@ -225,7 +225,8 @@
   bottom: calc(-1 * var(--s1));
   border-left: 2px solid var(--ink);
 }
-.plan-z {
+.plan-z,
+.home-liste li > .plan-z:first-child {
   display: inline-block;
   width: 1em;
   flex: none;

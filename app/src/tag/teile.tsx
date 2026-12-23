@@ -261,6 +261,20 @@ export function Wahl({
   );
 }
 
+/** Why a block of a proposal stands where it does; the texts come from the core. */
+export function GrundChips({ gruende }: { gruende?: readonly string[] }) {
+  if (!gruende?.length) return null;
+  return (
+    <span className="grund-chips">
+      {gruende.map((g) => (
+        <span key={g} className="chip">
+          {g}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** Toggles `id` in a list, keeping the order of the rest. */
 export function umschalten(liste: readonly string[], id: string): string[] {
   return liste.includes(id) ? liste.filter((x) => x !== id) : [...liste, id];

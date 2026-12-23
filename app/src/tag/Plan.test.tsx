@@ -191,7 +191,7 @@ describe("Seite Plan (0.8.20, S3)", () => {
   });
 
   it("shows a waiting proposal with before and after; Übernehmen takes it (Testpunkte 1, 12)", async () => {
-    const { api, aufrufe } = fakePlanApi([daten({ vorschlaege: [VORSCHLAG] }), daten()]);
+    const { api, aufrufe } = fakePlanApi([daten({ vorschlaege: [VORSCHLAG], begruendung: { V1: [{ posten: "c", gruende: ["Prüfung in 5 T."] }] } }), daten()]);
     await zeige(api);
     expect(wurzel.textContent).toContain("Ein Vorschlag wartet");
     await klick(knopf("Ansehen"));
@@ -201,6 +201,7 @@ describe("Seite Plan (0.8.20, S3)", () => {
     expect(t).toContain("1 Tag zu viel · 3,5 von 2,5");
     expect(t).toContain("Fr 18. 12.: halb → frei");
     expect(t).toContain("Blatt 4 · 4.2");
+    expect(wurzel.querySelector(".plan-aenderungen .chip")?.textContent).toBe("Prüfung in 5 T.");
     expect(t).toContain("Fristen bleiben.");
     expect(t).toContain("Die erste Jännerwoche ist danach voll.");
     await klick(knopf("Übernehmen"));
