@@ -392,6 +392,8 @@ const EINHEITEN_KURZ: &[&str] = &[
 pub fn pruefe_symbolkollisionen(text: &str) -> Vec<SymbolHinweis> {
     let (bereinigt, regler_titel) = entferne_html(text);
     let mut gesehen: BTreeMap<String, Vec<(String, String, bool)>> = BTreeMap::new();
+    let mut tabelle_ist_legende: Option<bool> = None;
+    let mut vorher_leer = false;
 
     for (zeile, ist_regler) in bereinigt
         .lines()
@@ -399,6 +401,30 @@ pub fn pruefe_symbolkollisionen(text: &str) -> Vec<SymbolHinweis> {
         .chain(regler_titel.iter().map(|z| (z.as_str(), true)))
     {
         let z = zeile.trim();
+        if ist_regler || (!z.is_empty() && !z.contains('|')) {
+            tabelle_ist_legende = None;
+        }
+        if z.is_empty() {
+            vorher_leer = true;
+            continue;
+        }
+        if !ist_regler && z.contains('|') {
+            let zellen = tabellen_zellen(z);
+            if zellen.len() >= 2 {
+                if ist_tabellen_trenner(&zellen) {
+                    vorher_leer = false;
+                    continue;
+                }
+                if tabelle_ist_legende.is_none() || vorher_leer {
+                    if let Some(leg_spalte) = tabellenkopf_ist_legende(&zellen) {
+                        tabelle_ist_legende = Some(leg_spalte);
+                        vorher_leer = false;
+                        continue;
+                    }
+                }
+            }
+        }
+        vorher_leer = false;
         let ist_liste = z.starts_with("- ")
             || z.starts_with("* ")
             || z.starts_with("• ")
@@ -406,17 +432,19 @@ pub fn pruefe_symbolkollisionen(text: &str) -> Vec<SymbolHinweis> {
                 .next()
                 .is_some_and(|c| c.is_ascii_digit() && z.contains(". "));
 
-        for (symbol, bedeutung, ist_legende) in extrahiere_definitionen(z, ist_liste, ist_regler) {
+        for (symbol, bedeutung, ist_legende) in
+            extrahiere_definitionen(z, ist_liste, ist_regler, tabelle_ist_legende)
+        {
             let norm = normalisiere_bedeutung(&bedeutung);
             if norm.is_empty() {
                 continue;
             }
             let eintraege = gesehen.entry(symbol).or_default();
-            if let Some((_, _, leg)) = eintraege
-                .iter_mut()
-                .find(|(n, _, _)| vertraeglich(n, &norm))
+            // Compare legends only with legends so earlier prose cannot be promoted.
+            if eintraege
+                .iter()
+                .any(|(n, _, leg)| *leg == ist_legende && vertraeglich(n, &norm))
             {
-                *leg |= ist_legende;
                 continue;
             }
             eintraege.push((norm, bedeutung, ist_legende));
@@ -442,16 +470,24 @@ pub fn pruefe_symbolkollisionen(text: &str) -> Vec<SymbolHinweis> {
                 });
             }
         } else {
-            let erste = &eintraege[0].1;
-            for (_, bedeutung, _) in &eintraege[1..] {
-                hinweise.push(SymbolHinweis {
-                    art: SymbolHinweisArt::Symbolkollision,
-                    symbol: symbol.clone(),
-                    meldung: format!(
-                        "Hinweis: „{symbol}“ hat im Fließtext möglicherweise verschiedene Bedeutungen („{erste}“ vs. „{bedeutung}“). Falls gemeint, eindeutig abgrenzen (z. B. mit Index, \\mathcal{{…}} oder \\vec{{…}})."
-                    ),
-                    blockierend: false,
-                });
+            let mut eindeutig: Vec<&(String, String, bool)> = Vec::new();
+            for e in &eintraege {
+                if !eindeutig.iter().any(|prev| vertraeglich(&prev.0, &e.0)) {
+                    eindeutig.push(e);
+                }
+            }
+            if eindeutig.len() >= 2 {
+                let erste = &eindeutig[0].1;
+                for (_, bedeutung, _) in &eindeutig[1..] {
+                    hinweise.push(SymbolHinweis {
+                        art: SymbolHinweisArt::Symbolkollision,
+                        symbol: symbol.clone(),
+                        meldung: format!(
+                            "Hinweis: „{symbol}“ hat im Fließtext möglicherweise verschiedene Bedeutungen („{erste}“ vs. „{bedeutung}“). Falls gemeint, eindeutig abgrenzen (z. B. mit Index, \\mathcal{{…}} oder \\vec{{…}})."
+                        ),
+                        blockierend: false,
+                    });
+                }
             }
         }
     }
@@ -470,14 +506,14 @@ fn vertraeglich(a: &str, b: &str) -> bool {
     }
     let a_worte: Vec<&str> = a.split_whitespace().collect();
     let b_worte: Vec<&str> = b.split_whitespace().collect();
-    // Single-word refinements like "energie" vs. "gesamtenergie".
+    // Single-word refinements like "energie" vs. "gesamtenergie" or "zeit" vs. "laufzeit".
     if a_worte.len() == 1 && b_worte.len() == 1 {
         let (kurz, lang) = if a_compact.len() <= b_compact.len() {
             (&a_compact, &b_compact)
         } else {
             (&b_compact, &a_compact)
         };
-        if kurz.chars().count() >= 5 && lang.contains(kurz.as_str()) {
+        if kurz.chars().count() >= 4 && lang.contains(kurz.as_str()) {
             return true;
         }
     }
@@ -517,14 +553,31 @@ fn normalisiere_bedeutung(text: &str) -> String {
         .join(" ")
 }
 
+fn hat_grosses_hauptwort(text: &str) -> bool {
+    let mut s = text.trim();
+    for p in PRAEPOSITION_SCHWANZ {
+        if let Some(pos) = finde_trenner_byte(s, p) {
+            let kopf = s[..pos].trim();
+            if kopf.chars().count() >= 3 {
+                s = kopf;
+                break;
+            }
+        }
+    }
+    s.split_whitespace()
+        .last()
+        .is_some_and(|w| w.chars().next().is_some_and(char::is_uppercase))
+}
+
 fn extrahiere_definitionen(
     zeile: &str,
     ist_liste: bool,
     ist_regler: bool,
+    tabelle_ist_legende: Option<bool>,
 ) -> Vec<(String, String, bool)> {
-    // Legend table row (Markdown or converted HTML `<tr><td>…</td><td>…</td></tr>`).
-    if let Some((sym, bed)) = extrahiere_tabellenzeile(zeile) {
-        return vec![(sym, bed, true)];
+    // Legend/comparison table row (Markdown or converted HTML `<tr><td>…</td><td>…</td></tr>`).
+    if let Some(entry) = extrahiere_tabellenzeile(zeile, tabelle_ist_legende) {
+        return vec![entry];
     }
 
     let mut out = Vec::new();
@@ -549,7 +602,8 @@ fn extrahiere_definitionen(
                         let legende = ist_regler
                             || (ist_doppelpunkt
                                 && nach_listenmarker(&chars, i)
-                                && ist_zeilenende(&chars, next));
+                                && ist_zeilenende(&chars, next)
+                                && hat_grosses_hauptwort(&bed));
                         out.push((sym, bed, legende));
                         i = next;
                         continue;
@@ -591,7 +645,8 @@ fn extrahiere_definitionen(
                         let legende = ist_regler
                             || (ist_doppelpunkt
                                 && nach_listenmarker(&chars, i)
-                                && ist_zeilenende(&chars, next));
+                                && ist_zeilenende(&chars, next)
+                                && hat_grosses_hauptwort(&bed));
                         out.push((sym, bed, legende));
                         i = next;
                         continue;
@@ -678,32 +733,62 @@ fn ist_standalone_bedeutung(
     nach_listenmarker(&kopf_chars, kopf_chars.len())
 }
 
-/// Parses a two-column legend row like `| $L$ | Lagrange-Funktion |`.
-fn extrahiere_tabellenzeile(zeile: &str) -> Option<(String, String)> {
-    if !zeile.contains('|') {
-        return None;
-    }
-    let zellen: Vec<&str> = zeile
+fn tabellen_zellen(zeile: &str) -> Vec<&str> {
+    zeile
         .trim()
         .trim_matches('|')
         .split('|')
         .map(str::trim)
-        .collect();
-    if zellen.len() < 2 {
-        return None;
-    }
-    // Skip Markdown table separator rows (`| --- | --- |`).
-    if zellen
+        .collect()
+}
+
+fn ist_tabellen_trenner(zellen: &[&str]) -> bool {
+    zellen
         .iter()
         .all(|z| z.chars().all(|c| matches!(c, '-' | ':' | ' ')))
-    {
+}
+
+fn tabellenkopf_ist_legende(zellen: &[&str]) -> Option<bool> {
+    let sym_raw = zellen[0].trim_matches(|c: char| matches!(c, '$' | '*' | '_' | '`' | ' '));
+    if normalisiere_symbol(sym_raw).is_some() {
+        return None;
+    }
+    let spalte = zellen[1]
+        .trim_matches(|c: char| matches!(c, '*' | '_' | '`' | ' ' | ':' | '"'))
+        .to_lowercase();
+    let ist_leg = matches!(
+        spalte.as_str(),
+        "bedeutung"
+            | "name"
+            | "bezeichnung"
+            | "größe"
+            | "groesse"
+            | "symbolbedeutung"
+            | "physikalische größe"
+            | "physikalische groesse"
+    ) || spalte.contains("bedeutung")
+        || spalte.contains("bezeichnung");
+    Some(ist_leg)
+}
+
+/// Parses a legend/comparison table row like `| $L$ | Lagrange-Funktion |`.
+fn extrahiere_tabellenzeile(
+    zeile: &str,
+    tabelle_ist_legende: Option<bool>,
+) -> Option<(String, String, bool)> {
+    if !zeile.contains('|') {
+        return None;
+    }
+    let zellen = tabellen_zellen(zeile);
+    if zellen.len() < 2 || ist_tabellen_trenner(&zellen) {
         return None;
     }
     let sym_raw = zellen[0].trim_matches(|c: char| matches!(c, '$' | '*' | '_' | '`' | ' '));
     let sym = normalisiere_symbol(sym_raw)?;
     let bed_chars: Vec<char> = zellen[1].chars().collect();
     let (bed, _) = lies_bedeutung(&bed_chars, 0, false)?;
-    Some((sym, bed))
+    let legende = tabelle_ist_legende.unwrap_or(zellen.len() == 2) && hat_grosses_hauptwort(&bed);
+    Some((sym, bed, legende))
 }
 
 /// Recognizes the canonical Lagrangian formula `L = T - V(...)` or polar-coordinate
@@ -1897,6 +1982,45 @@ mod tests {
         let indexed =
             "- $p_x$: Impuls\n- $p_0$: Druck\n- $E_k$: Energie\n- $E_0$: elektrische Feldstärke";
         assert!(pruefe_symbolkollisionen(indexed).is_empty());
+    }
+
+    #[test]
+    fn legend_plus_comparison_table_or_predicate_never_blocks() {
+        for text in [
+            "- $I$: Intensität\n\n| Größe | Erwartung | Beobachtung |\n| --- | --- | --- |\n| $I$ | löst Elektronen aus | ändert nur die Anzahl |",
+            "- $E$: Energie\n\n| klassisch | Quanten |\n| --- | --- |\n| $E$ | kontinuierlich | diskret |",
+            "- $E$: Energie\n\n| Größe | Einheit |\n| --- | --- |\n| $E$ | Joule |",
+            "- $E$: Energie\n- $E$: wird größer",
+        ] {
+            let h = pruefe_symbolkollisionen(text);
+            assert!(
+                h.iter().all(|x| !x.blockierend),
+                "unerwarteter blockierender Befund für `{text}`: {h:?}"
+            );
+        }
+
+        // Legend table with explicit header still blocks on collision.
+        let legend_tbl = "| Symbol | Bedeutung |\n| --- | --- |\n| $L$ | Lagrange-Funktion |\n| $L$ | Drehimpuls |";
+        let h = pruefe_symbolkollisionen(legend_tbl);
+        assert_eq!(h.len(), 1, "{h:?}");
+        assert!(h[0].blockierend, "{h:?}");
+
+        // HTML comparison table with <th> headers also stays non-blocking.
+        let html_cmp = "<p>$E$: Energie</p><table><tr><th>Größe</th><th>Einheit</th></tr><tr><td>$E$</td><td>Joule</td></tr></table>";
+        let h = pruefe_symbolkollisionen(html_cmp);
+        assert!(h.iter().all(|x| !x.blockierend), "{h:?}");
+    }
+
+    #[test]
+    fn prose_before_legends_is_not_promoted_and_short_compounds_match() {
+        let prose_then_legends =
+            "Die kinetische Energie $E$ wächst.\n- $E$: Energie\n- $E$: Gesamtenergie";
+        let h = pruefe_symbolkollisionen(prose_then_legends);
+        assert!(h.is_empty(), "{h:?}");
+
+        let zeit = "- $t$: Zeit\n- $t$: Laufzeit";
+        let h = pruefe_symbolkollisionen(zeit);
+        assert!(h.is_empty(), "{h:?}");
     }
 
     #[test]
