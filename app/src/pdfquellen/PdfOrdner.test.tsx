@@ -96,3 +96,210 @@ describe("PdfOrdner (#2676)", () => {
     expect(starte).not.toHaveBeenCalled();
   });
 });
+
+describe("PdfOrdner Fortschritt, Neu-Scan & Ordner-Filter (#2811)", () => {
+  let el: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+    listeMock.mockReset();
+    entfernenMock.mockReset();
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    el.remove();
+    vi.restoreAllMocks();
+  });
+
+  function mockStand(initial: ReturnType<typeof textAbgleich.stand>) {
+    let aktuell = initial;
+    const hoerer = new Set<() => void>();
+    vi.spyOn(textAbgleich, "stand").mockImplementation(() => aktuell);
+    vi.spyOn(textAbgleich, "abonniere").mockImplementation((h) => {
+      hoerer.add(h);
+      return () => hoerer.delete(h);
+    });
+    return {
+      setze(neu: ReturnType<typeof textAbgleich.stand>) {
+        aktuell = neu;
+        hoerer.forEach((h) => h());
+      },
+    };
+  }
+
+  function setInputValue(input: HTMLInputElement, value: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  it("shows progressbar with fertig / gesamt and percent while running, and stops on click", async () => {
+    listeMock.mockResolvedValue(["/uni/optik"]);
+    const s = mockStand({ laeuft: true, fertig: 3, gesamt: 12, fehler: null });
+    const stoppe = vi.spyOn(textAbgleich, "stoppe").mockImplementation(() => {});
+
+    await act(async () => root.render(<PdfOrdner />));
+
+    const bar = el.querySelector<HTMLElement>('[role="progressbar"]');
+    expect(bar).not.toBeNull();
+    expect(bar?.getAttribute("aria-valuemin")).toBe("0");
+    expect(bar?.getAttribute("aria-valuemax")).toBe("12");
+    expect(bar?.getAttribute("aria-valuenow")).toBe("3");
+    expect(el.textContent).toContain("3 / 12");
+    expect(el.textContent).toContain("25 %");
+
+    const stopBtn = [...el.querySelectorAll("button")].find((b) => b.textContent === "Anhalten");
+    expect(stopBtn).toBeDefined();
+    await act(async () => stopBtn!.click());
+    expect(stoppe).toHaveBeenCalledTimes(1);
+
+    await act(async () => s.setze({ laeuft: true, fertig: 6, gesamt: 12, fehler: null }));
+    expect(el.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("6");
+    expect(el.textContent).toContain("6 / 12");
+    expect(el.textContent).toContain("50 %");
+  });
+
+  it("shows searching status without progressbar when running with gesamt === 0", async () => {
+    listeMock.mockResolvedValue([]);
+    mockStand({ laeuft: true, fertig: 0, gesamt: 0, fehler: null });
+
+    await act(async () => root.render(<PdfOrdner />));
+
+    expect(el.textContent).toContain("Sucht neue PDFs …");
+    expect(el.querySelector('[role="progressbar"]')).toBeNull();
+  });
+
+  it("keeps progressbar visible when paused and starts again via 'Neu einlesen'", async () => {
+    listeMock.mockResolvedValue(["/uni/optik"]);
+    mockStand({ laeuft: false, fertig: 2, gesamt: 5, fehler: null });
+    const starte = vi.spyOn(textAbgleich, "starte").mockResolvedValue();
+
+    await act(async () => root.render(<PdfOrdner />));
+
+    const bar = el.querySelector('[role="progressbar"]');
+    expect(bar).not.toBeNull();
+    expect(bar?.getAttribute("aria-valuenow")).toBe("2");
+    expect(bar?.getAttribute("aria-valuemax")).toBe("5");
+    expect(el.textContent).toContain("2 / 5");
+    expect(el.textContent).toContain("40 %");
+
+    const btn = [...el.querySelectorAll("button")].find((b) => b.textContent === "Neu einlesen");
+    expect(btn).toBeDefined();
+    await act(async () => btn!.click());
+    expect(starte).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows 'Jetzt prüfen' when all PDFs are read and 'Neu einlesen' on error", async () => {
+    listeMock.mockResolvedValue([]);
+    const s = mockStand({ laeuft: false, fertig: 4, gesamt: 4, fehler: null });
+    const starte = vi.spyOn(textAbgleich, "starte").mockResolvedValue();
+
+    await act(async () => root.render(<PdfOrdner />));
+
+    expect(el.querySelector('[role="progressbar"]')).toBeNull();
+    const pruefenBtn = [...el.querySelectorAll("button")].find((b) => b.textContent === "Jetzt prüfen");
+    expect(pruefenBtn).toBeDefined();
+    await act(async () => pruefenBtn!.click());
+    expect(starte).toHaveBeenCalledTimes(1);
+
+    await act(async () => s.setze({ laeuft: false, fertig: 1, gesamt: 4, fehler: "Lesefehler" }));
+    expect(el.textContent).toContain("Lesefehler");
+    expect(el.querySelector('[role="progressbar"]')).not.toBeNull();
+    const neuBtn = [...el.querySelectorAll("button")].find((b) => b.textContent === "Neu einlesen");
+    expect(neuBtn).toBeDefined();
+  });
+
+  it("does not render the search input when fewer than 4 folders exist", async () => {
+    listeMock.mockResolvedValue(["/uni/a", "/uni/b", "/uni/c"]);
+    mockStand({ laeuft: false, fertig: 0, gesamt: 0, fehler: null });
+
+    await act(async () => root.render(<PdfOrdner />));
+
+    expect(el.querySelector('input[type="search"]')).toBeNull();
+    expect(el.querySelectorAll(".pdf-ordner-liste li")).toHaveLength(3);
+  });
+
+  it("filters case-insensitively when >= 4 folders exist, clears via × and Esc, and shows empty state", async () => {
+    listeMock.mockResolvedValue([
+      "/uni/Optik",
+      "/uni/Mechanik",
+      "/uni/Elektrodynamik",
+      "/uni/Quantenmechanik",
+    ]);
+    mockStand({ laeuft: false, fertig: 0, gesamt: 0, fehler: null });
+
+    await act(async () => root.render(<PdfOrdner />));
+
+    const suche = el.querySelector<HTMLInputElement>('input[type="search"]')!;
+    expect(suche).not.toBeNull();
+
+    // Filter case-insensitively
+    await act(async () => setInputValue(suche, "mechanik"));
+    const treffer = [...el.querySelectorAll(".pdf-ordner-liste li .pfad")].map((n) => n.textContent);
+    expect(treffer).toEqual(["/uni/Mechanik", "/uni/Quantenmechanik"]);
+    expect(el.textContent).toContain("2 von 4");
+
+    // Clear with × button restores focus
+    const clearBtn = el.querySelector<HTMLButtonElement>('button[aria-label="Filter leeren"]')!;
+    expect(clearBtn).not.toBeNull();
+    expect(clearBtn.getAttribute("title")).toBe("Filter leeren");
+    await act(async () => clearBtn.click());
+    expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
+    expect(el.querySelectorAll(".pdf-ordner-liste li")).toHaveLength(4);
+
+    // Clear with Esc stops propagation when query is non-empty
+    await act(async () => setInputValue(suche, "optik"));
+    expect(el.querySelectorAll(".pdf-ordner-liste li")).toHaveLength(1);
+    const parentEsc = vi.fn();
+    document.body.addEventListener("keydown", parentEsc);
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(suche.value).toBe("");
+    expect(parentEsc).not.toHaveBeenCalled();
+
+    // Esc with empty query propagates normally
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(parentEsc).toHaveBeenCalledTimes(1);
+    document.body.removeEventListener("keydown", parentEsc);
+
+    // Empty state + reset button
+    await act(async () => setInputValue(suche, "biologie"));
+    expect(el.querySelector(".pdf-ordner-liste")).toBeNull();
+    expect(el.textContent).toContain("biologie");
+    const resetBtn = [...el.querySelectorAll("button")].find((b) => b.textContent === "Filter leeren")!;
+    expect(resetBtn).toBeDefined();
+    await act(async () => resetBtn.click());
+    expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
+    expect(el.querySelectorAll(".pdf-ordner-liste li")).toHaveLength(4);
+  });
+
+  it("stops filtering if removing a folder brings the list below 4", async () => {
+    listeMock
+      .mockResolvedValueOnce(["/uni/a", "/uni/b", "/uni/c", "/uni/d"])
+      .mockResolvedValueOnce(["/uni/b", "/uni/c", "/uni/d"]);
+    entfernenMock.mockResolvedValue();
+    mockStand({ laeuft: false, fertig: 0, gesamt: 0, fehler: null });
+    vi.spyOn(textAbgleich, "starte").mockResolvedValue();
+
+    await act(async () => root.render(<PdfOrdner />));
+
+    const suche = el.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await act(async () => setInputValue(suche, "/uni/a"));
+    expect(el.querySelectorAll(".pdf-ordner-liste li")).toHaveLength(1);
+
+    const removeBtn = el.querySelector<HTMLButtonElement>(".pdf-ordner-liste button")!;
+    await act(async () => removeBtn.click());
+
+    expect(el.querySelector('input[type="search"]')).toBeNull();
+    expect(el.querySelectorAll(".pdf-ordner-liste li")).toHaveLength(3);
+  });
+});

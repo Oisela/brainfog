@@ -1,0 +1,187 @@
+/* Progress bar and folder filter for PdfOrdner (Settings › Dateien, #2811). */
+
+.pdf-abgleich {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+
+.pdf-ordner-liste + .pdf-abgleich,
+.pdf-ordner-leer + .pdf-abgleich {
+  padding-top: var(--s3);
+  border-top: 1px solid var(--rule);
+}
+
+.pdf-abgleich-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+
+.pdf-abgleich-text {
+  min-width: 0;
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+}
+
+.pdf-abgleich-fortschritt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+
+.pdf-abgleich-balken {
+  flex: 1 1 160px;
+  max-width: 320px;
+  min-width: 0;
+  height: 8px;
+  background: var(--faint);
+  border: 1px solid var(--rule);
+  border-radius: calc(var(--r-sm) / 2);
+  overflow: hidden;
+}
+
+.pdf-abgleich-balken-fuellung {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease-out;
+}
+
+.pdf-abgleich-zahl {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pdf-ordner-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-top: var(--s2);
+}
+
+.pdf-ordner-suche {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: 1 1 220px;
+  max-width: 360px;
+  min-width: 0;
+  min-height: var(--knopf-h);
+  padding: 0 var(--s2) 0 var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--sheet);
+  color: var(--muted);
+}
+
+.pdf-ordner-suche:focus-within {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.pdf-ordner-suche-symbol {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--muted);
+}
+
+.pdf-ordner-suche input[type="search"] {
+  flex: 1 1 0%;
+  width: 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-family: var(--sans);
+  font-size: var(--t-s);
+  color: var(--ink);
+}
+
+.pdf-ordner-suche input[type="search"]::-webkit-search-cancel-button,
+.pdf-ordner-suche input[type="search"]::-webkit-search-decoration,
+.pdf-ordner-suche input[type="search"]::-webkit-search-results-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.pdf-ordner-suche-leeren {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-m);
+  line-height: 1;
+}
+
+.pdf-ordner-suche-leeren:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+
+.pdf-ordner-suche-status {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pdf-ordner-leer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-top: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+
+.pdf-ordner-leer p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#e-pdf .pdf-ordner-liste {
+  list-style: none;
+  margin: var(--s2) 0 0;
+  padding: 0;
+}
+
+#e-pdf .pdf-ordner-liste > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+#e-pdf .pdf-ordner-liste > li:last-child {
+  border-bottom: 0;
+}
+
+#e-pdf .pdf-ordner-liste .pfad {
+  min-width: 0;
+  flex: 1 1 180px;
+  padding: 0;
+}
