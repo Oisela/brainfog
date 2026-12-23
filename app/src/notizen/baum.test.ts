@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import type { FachZeile, NotizOrdner, NotizZeile } from "../api";
-import { ablageVon, baue, ebene, fachVonZiel, fachZiel, ordnerVon, ziele } from "./baum";
+import { ablageVon, baue, ebene, fachVonZiel, fachZiel, filtereBaum, notizPasst, ordnerVon, ziele } from "./baum";
 import { abwurfBei } from "./ziehen";
 
 function notiz(pfad: string, titel: string, fach: string | null = null): NotizZeile {
@@ -216,3 +216,56 @@ describe("abwurfBei", () => {
     expect(b.unter[0].unter.map((o) => o.pfad)).toEqual(["a/b"]);
   });
 });
+
+describe("filtereBaum", () => {
+  const w = baue({
+    ordner: [ordner("Physik"), ordner("Physik/Optik"), ordner("Physik/Thermo"), ordner("Leer")],
+    notizen: [
+      notiz("notizen/Physik/Optik/01A-beugung.md", "Interferenz"),
+      notiz("notizen/Physik/Optik/01B-linse.md", "Brechung"),
+      notiz("notizen/Physik/Thermo/02A-waerme.md", "Entropie"),
+      notiz("notizen/lose-datei.md", "Wurzelnotiz"),
+    ],
+  });
+
+  it("matches notes case-insensitively by title or filename", () => {
+    const n = notiz("notizen/Physik/Optik/01A-beugung.md", "Interferenz");
+    expect(notizPasst(n, "inter")).toBe(true);
+    expect(notizPasst(n, "01a-beugung")).toBe(true);
+    expect(notizPasst(n, "01a")).toBe(true);
+    expect(notizPasst(n, "entropie")).toBe(false);
+  });
+
+  it("keeps ancestor folders of matching notes and hides unrelated siblings", () => {
+    const res = filtereBaum(w, "01a-beugung");
+    expect(res.notizenTreffer).toBe(1);
+    expect(res.wurzel.unter.map((o) => o.pfad)).toEqual(["Physik"]);
+    expect(res.wurzel.unter[0].unter.map((o) => o.pfad)).toEqual(["Physik/Optik"]);
+    expect(res.wurzel.unter[0].unter[0].notizen.map((n) => n.titel)).toEqual(["Interferenz"]);
+  });
+
+  it("keeps all notes and subfolders of a folder whose name matches", () => {
+    const res = filtereBaum(w, "optik");
+    expect(res.notizenTreffer).toBe(2);
+    expect(res.ordnerTreffer).toBeGreaterThanOrEqual(1);
+    expect(res.wurzel.unter.map((o) => o.pfad)).toEqual(["Physik"]);
+    expect(res.wurzel.unter[0].unter.map((o) => o.pfad)).toEqual(["Physik/Optik"]);
+    expect(res.wurzel.unter[0].unter[0].notizen.map((n) => n.titel)).toEqual(["Brechung", "Interferenz"]);
+  });
+
+  it("keeps a matching empty folder visible and counts it as a folder match", () => {
+    const res = filtereBaum(w, "leer");
+    expect(res.notizenTreffer).toBe(0);
+    expect(res.ordnerTreffer).toBe(1);
+    expect(res.wurzel.unter.map((o) => o.pfad)).toEqual(["Leer"]);
+  });
+
+  it("returns zero matches when nothing fits", () => {
+    const res = filtereBaum(w, "gibtsnicht");
+    expect(res.notizenTreffer).toBe(0);
+    expect(res.ordnerTreffer).toBe(0);
+    expect(res.wurzel.unter).toEqual([]);
+    expect(res.wurzel.notizen).toEqual([]);
+  });
+});
+

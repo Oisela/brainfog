@@ -1,9 +1,9 @@
-import { memo, useCallback, useContext, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { FachZeile, NotizZeile } from "../api";
 import { SymbolBild } from "../design/SymbolBild";
 import { lies, schreib } from "../einstellungen/speicher";
 import { VaultContext } from "../vault";
-import { ebene, MAX_EBENEN, notizenIm, ordnerVon, ziele, type BaumOrdner } from "./baum";
+import { ebene, filtereBaum, MAX_EBENEN, notizenIm, notizPasst, ordnerVon, ziele, type BaumOrdner } from "./baum";
 import { uniZuerst } from "./liste";
 import { Zeichen } from "./Zeichen";
 import { useNotizZiehen } from "./ziehen";
@@ -42,7 +42,7 @@ export function sammleTrefferOrdner(wurzel: BaumOrdner, suchText: string): Reado
     let passt = o.titel.toLowerCase().includes(suchText);
     if (!passt) {
       for (const n of o.notizen) {
-        if ((n.titel || "Ohne Titel").toLowerCase().includes(suchText)) {
+        if (notizPasst(n, suchText)) {
           passt = true;
           break;
         }
@@ -241,16 +241,22 @@ export function NotizBaum(props: Props) {
   const { wurzel, gedanken, faecher, offen, onOeffne, onVerschieben, onNeueNotiz, onNeuerOrdner, onUmbenennen } = props;
   const { onOrdnerFach, onAlsBereich, onFachSeite, onSuche, children } = props;
   const [zu, setZu] = useState(gemerktZu);
+  const [filterZu, setFilterZu] = useState<Set<string>>(() => new Set());
   const [auf, setAuf] = useState<Offen>(null);
   const [suche, setSuche] = useState("");
   const [suchText, setSuchText] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const trim = suche.trim().toLowerCase();
     if (!trim) {
       setSuchText("");
+      setFilterZu(new Set());
       return;
     }
-    const timer = setTimeout(() => setSuchText(trim), BAUM_SUCH_DEBOUNCE_MS);
+    const timer = setTimeout(() => {
+      setSuchText(trim);
+      setFilterZu(new Set());
+    }, BAUM_SUCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [suche]);
   const vaultCtx = useContext(VaultContext);
@@ -274,16 +280,36 @@ export function NotizBaum(props: Props) {
     if (n) onVerschieben(n, ablage);
   });
 
-  const trefferOrdner = useMemo(
-    () => (suchText ? sammleTrefferOrdner(wurzel, suchText) : null),
+  const gefilterterBaum = useMemo(
+    () => (suchText ? filtereBaum(wurzel, suchText) : null),
     [wurzel, suchText],
   );
+  const anzeigeWurzel = gefilterterBaum ? gefilterterBaum.wurzel : wurzel;
+  const gedankenPasst = suchText !== "" && "gedanken".includes(suchText);
   const gefilterteGedanken = useMemo(
-    () => (suchText ? gedanken.filter((n) => (n.titel || "Ohne Titel").toLowerCase().includes(suchText)) : gedanken),
-    [gedanken, suchText],
+    () => (!suchText || gedankenPasst ? gedanken : gedanken.filter((n) => notizPasst(n, suchText))),
+    [gedanken, suchText, gedankenPasst],
   );
+  const gesamtNotizen = (gefilterterBaum?.notizenTreffer ?? 0) + gefilterteGedanken.length;
+  const gesamtOrdner = (gefilterterBaum?.ordnerTreffer ?? 0) + (gedankenPasst && gedanken.length > 0 ? 1 : 0);
+  const gesamtTreffer = gesamtNotizen > 0 ? gesamtNotizen : gesamtOrdner;
+
+  function leereFilter() {
+    setSuche("");
+    setSuchText("");
+    setFilterZu(new Set());
+    filterRef.current?.focus();
+  }
 
   function umschalten(pfad: string) {
+    if (suchText) {
+      setFilterZu((alt) => {
+        const neu = new Set(alt);
+        if (!neu.delete(pfad)) neu.add(pfad);
+        return neu;
+      });
+      return;
+    }
     setZu((alt) => umgeschaltet(alt, pfad));
   }
 
@@ -304,9 +330,6 @@ export function NotizBaum(props: Props) {
   }
 
   function notizReihe(n: NotizZeile, gruppe: string) {
-    const titel = n.titel || "Ohne Titel";
-    if (suchText && !titel.toLowerCase().includes(suchText)) return null;
-
     const schluessel = `${gruppe}:${n.id}:${n.pfad}`;
     const menueAuf = auf?.art === "menue" && auf.pfad === schluessel;
     return (
@@ -329,9 +352,7 @@ export function NotizBaum(props: Props) {
   }
 
   function ordnerReihe(o: BaumOrdner) {
-    if (trefferOrdner && !trefferOrdner.has(o.pfad)) return null;
-
-    const geschlossen = zu.has(o.pfad) && !suchText;
+    const geschlossen = suchText ? filterZu.has(o.pfad) : zu.has(o.pfad);
     const eintrag = o.fach ? fachInfo.get(o.fach) : undefined;
     const fachIndex = eintrag ? eintrag.index : -1;
     const fach = eintrag?.fach;
@@ -480,7 +501,7 @@ export function NotizBaum(props: Props) {
     );
   }
 
-  const gedankenZu = zu.has(GEDANKEN_ZU) && !suchText;
+  const gedankenZu = suchText ? filterZu.has(GEDANKEN_ZU) : zu.has(GEDANKEN_ZU);
   const amAnfang = auf?.pfad === "" ? auf.art : null;
 
   function onBaumTaste(e: React.KeyboardEvent<HTMLElement>) {
@@ -541,6 +562,7 @@ export function NotizBaum(props: Props) {
         <div className="baum-suche-feld" role="search">
           <Zeichen name="suche" />
           <input
+            ref={filterRef}
             type="search"
             placeholder="Suchen"
             aria-label="Notizen durchsuchen"
@@ -549,12 +571,28 @@ export function NotizBaum(props: Props) {
             onChange={(e) => setSuche(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
-                setSuche("");
-                setSuchText("");
+                if (suche) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.nativeEvent.stopPropagation();
+                  leereFilter();
+                }
+                return;
               }
               if (e.key === "Enter" && onSuche && !suche.trim()) onSuche();
             }}
           />
+          {suche && (
+            <button
+              type="button"
+              className="baum-suche-leeren"
+              aria-label="Filter leeren"
+              data-testid="baum-filter-leeren"
+              onClick={leereFilter}
+            >
+              <Zeichen name="zu" groesse={14} />
+            </button>
+          )}
         </div>
         <div className="baum-kopf-aktionen">
           <button
@@ -590,6 +628,11 @@ export function NotizBaum(props: Props) {
           )}
         </div>
       </div>
+      {suchText && gesamtTreffer > 0 && (
+        <p className="baum-filter-treffer klein gedaempft" role="status" aria-live="polite" data-testid="baum-filter-treffer">
+          {gesamtTreffer} Treffer
+        </p>
+      )}
       {amAnfang === "ordner" && (
         <NameFeld
           bezeichnung="Name des Ordners"
@@ -601,24 +644,40 @@ export function NotizBaum(props: Props) {
         />
       )}
       {children}
-      {gedanken.length > 0 && (
-        <section className="baum-gedanken" data-testid="baum-gedanken" aria-label="Gedanken">
-          <div className="baum-zeile">
-            <button className="baum-ordner" aria-expanded={!gedankenZu} onClick={() => umschalten(GEDANKEN_ZU)}>
-              <span className="baum-pfeil" aria-hidden="true">
-                <Zeichen name="pfeil" />
-              </span>
-              <span className="baum-titel">Gedanken</span>
-              <span className="anzahl">{gedanken.length}</span>
-            </button>
+      {suchText && gesamtTreffer === 0 ? (
+        <div className="baum-filter-leer" role="status" data-testid="baum-filter-leer">
+          <p className="klein gedaempft">Keine Treffer für „{suche.trim()}“.</p>
+          <button
+            type="button"
+            className="verweis klein"
+            data-testid="baum-filter-zurueck"
+            onClick={leereFilter}
+          >
+            Filter zurücksetzen
+          </button>
+        </div>
+      ) : (
+        <>
+          {gedanken.length > 0 && (!suchText || gefilterteGedanken.length > 0 || gedankenPasst) && (
+            <section className="baum-gedanken" data-testid="baum-gedanken" aria-label="Gedanken">
+              <div className="baum-zeile">
+                <button className="baum-ordner" aria-expanded={!gedankenZu} onClick={() => umschalten(GEDANKEN_ZU)}>
+                  <span className="baum-pfeil" aria-hidden="true">
+                    <Zeichen name="pfeil" />
+                  </span>
+                  <span className="baum-titel">Gedanken</span>
+                  <span className="anzahl">{gefilterteGedanken.length}</span>
+                </button>
+              </div>
+              {!gedankenZu && <ul className="baum-liste">{gefilterteGedanken.map((n) => notizReihe(n, "gedanken"))}</ul>}
+            </section>
+          )}
+          {/* `notizen/` itself takes a note dropped anywhere outside a folder. */}
+          <div className={`baum-wurzel${ziehen.zieht && ziehen.abwurf === "" ? " abwurf" : ""}`} data-ablage="">
+            {inhalt(anzeigeWurzel)}
           </div>
-          {!gedankenZu && <ul className="baum-liste">{gefilterteGedanken.map((n) => notizReihe(n, "gedanken"))}</ul>}
-        </section>
+        </>
       )}
-      {/* `notizen/` itself takes a note dropped anywhere outside a folder. */}
-      <div className={`baum-wurzel${ziehen.zieht && ziehen.abwurf === "" ? " abwurf" : ""}`} data-ablage="">
-        {inhalt(wurzel)}
-      </div>
       <div className="baum-vault" title={`Vault: ${vaultName}`}>
         <Zeichen name="ordner" />
         <span>{vaultName}</span>
