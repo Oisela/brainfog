@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { Window } from "happy-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readImage } from "@tauri-apps/plugin-clipboard-manager";
 import { feedbackSenden } from "../api";
@@ -1005,3 +1006,150 @@ describe("dialog and round button", () => {
     expect(document.querySelector<HTMLInputElement>(".feedback-bild input")!.checked).toBe(true);
   });
 });
+
+describe("feedback overlay beside open right-docked tutor (1881, 2788)", () => {
+  const feedbackCss = readFileSync("src/feedback/feedback.css", "utf8");
+  const layoutCss = readFileSync("src/layout/layout.css", "utf8");
+
+  function berechnePx(ausdruck: string, vw: number): number {
+    if (!ausdruck.trim()) throw new Error(`empty CSS value`);
+    const code = ausdruck
+      .replace(/100vw/g, `${vw}px`)
+      .replace(/(\d+(?:\.\d+)?)vw/g, (_, n) => `${(Number(n) / 100) * vw}`)
+      .replace(/clamp\(([^,]+),([^,]+),([^)]+)\)/g, "Math.min(Math.max($1, $2), $3)")
+      .replace(/min\(/g, "Math.min(")
+      .replace(/max\(/g, "Math.max(")
+      .replace(/calc\(/g, "(")
+      .replace(/px/g, "");
+    try {
+      return Function(`"use strict"; return (${code})`)();
+    } catch (err) {
+      throw new Error(`berechnePx failed for "${ausdruck}" -> "${code}": ${String(err)}`);
+    }
+  }
+
+  function messeFeedback(opts: {
+    vw: number;
+    vh?: number;
+    html: string;
+    hansSpalte?: number;
+    devWeit?: boolean;
+  }) {
+    const win = new Window({ innerWidth: opts.vw, innerHeight: opts.vh ?? 720 });
+    const doc = win.document;
+    const style = doc.createElement("style");
+    style.textContent = `
+      :root {
+        --s3: 12px; --s4: 16px; --s8: 32px; --s12: 48px;
+        --knopf-h: 32px; --z-feedback: 200; --sheet: #fff; --rule: #ccc;
+        --ink: #000; --r-md: 8px; --sans: sans-serif; --schatten-menue: none;
+        ${opts.hansSpalte !== undefined ? `--hans-spalte: ${opts.hansSpalte}px;` : ""}
+      }
+      ${layoutCss}
+      ${feedbackCss}
+    `;
+    doc.head.appendChild(style);
+    const fbKlasse = opts.devWeit ? "feedback feedback-dev-weit" : "feedback";
+    doc.body.innerHTML = `${opts.html}<div class="${fbKlasse}" role="dialog"></div>`;
+    const fb = doc.querySelector(".feedback")!;
+    const cs = win.getComputedStyle(fb);
+    const right = berechnePx(cs.right, opts.vw);
+    const width = berechnePx(cs.width, opts.vw);
+    const left = opts.vw - right - width;
+    const rechteKante = opts.vw - right;
+    return { right, width, left, rechteKante };
+  }
+
+  it("shifts left of an open right-docked tutor column at 1920x1080, 1280x720 and 800x720 without clipping", () => {
+    const offenMitReiter =
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>';
+    const offenOhneReiter =
+      '<div class="shell"><nav class="reiter-links reiter-zu"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"><button class="hans-senden"></button></div></div>';
+
+    // 1920x1080: tutor 440px -> feedback sits cleanly to its left with 16px gap
+    const r1920 = messeFeedback({ vw: 1920, vh: 1080, html: offenMitReiter, hansSpalte: 440 });
+    expect(r1920.width).toBe(420);
+    expect(r1920.right).toBe(456);
+    expect(r1920.rechteKante).toBeLessThanOrEqual(1920 - 440 - 16);
+    expect(r1920.left).toBeGreaterThanOrEqual(16);
+
+    // 1280x720: tutor 410px -> feedback sits cleanly to its left
+    const r1280 = messeFeedback({ vw: 1280, vh: 720, html: offenMitReiter, hansSpalte: 410 });
+    expect(r1280.width).toBe(420);
+    expect(r1280.right).toBe(426);
+    expect(r1280.rechteKante).toBeLessThanOrEqual(1280 - 410 - 16);
+    expect(r1280.left).toBeGreaterThanOrEqual(16);
+
+    // 800x720 with rail open: tutor capped at 35vw = 280px
+    const r800 = messeFeedback({ vw: 800, vh: 720, html: offenMitReiter, hansSpalte: 410 });
+    expect(r800.width).toBe(420);
+    expect(r800.right).toBe(296);
+    expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
+    expect(r800.left).toBeGreaterThanOrEqual(16);
+
+    // 800x720 with rail closed: tutor capped at 38vw = 304px
+    const r800Zu = messeFeedback({ vw: 800, vh: 720, html: offenOhneReiter, hansSpalte: 410 });
+    expect(r800Zu.width).toBe(420);
+    expect(r800Zu.right).toBe(320);
+    expect(r800Zu.rechteKante).toBeLessThanOrEqual(800 - 304 - 16);
+    expect(r800Zu.left).toBeGreaterThanOrEqual(16);
+  });
+
+  it("clamps cleanly inside the viewport on very narrow windows or wide dragged tutor columns", () => {
+    const offen =
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+
+    // Wide dragged tutor (614px at 1024px): feedback shrinks to fit left of tutor without left clipping
+    const r1024 = messeFeedback({ vw: 1024, html: offen, hansSpalte: 614 });
+    expect(r1024.left).toBeGreaterThanOrEqual(16);
+    expect(r1024.rechteKante).toBeLessThanOrEqual(1024 - 614 - 16);
+    expect(r1024.width).toBeGreaterThanOrEqual(280);
+
+    // Very narrow viewport (480px): feedback never clips off the left edge
+    const r480 = messeFeedback({ vw: 480, html: offen, hansSpalte: 280 });
+    expect(r480.left).toBeGreaterThanOrEqual(16);
+    expect(r480.right + r480.width).toBeLessThanOrEqual(480 - 16);
+    expect(r480.width).toBeGreaterThanOrEqual(280);
+  });
+
+  it("keeps the default right edge when the tutor is collapsed, docked left, in focus mode, or on the day view", () => {
+    const faelle = [
+      '<div class="shell"><main class="hauptbereich"></main></div>',
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-spalte-zu"></div></div>',
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite hans-links"></div></div>',
+      '<div class="shell fokus"><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>',
+      '<div class="shell"><main class="hauptbereich"><div class="tag-seite"></div></main><div class="hans-unten hans-seite"></div></div>',
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten"></div></div>',
+    ];
+    for (const html of faelle) {
+      const m = messeFeedback({ vw: 1280, html, hansSpalte: 410 });
+      expect(m.right).toBe(16);
+      expect(m.width).toBe(420);
+    }
+
+    // Below 760px without .reiter-links, .hans-unten.hans-seite falls back to bottom bar
+    const ohneReiterSchmal =
+      '<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+    const m700 = messeFeedback({ vw: 700, html: ohneReiterSchmal, hansSpalte: 280 });
+    expect(m700.right).toBe(16);
+  });
+
+  it("also keeps the wide developer threads view clear of an open right-docked tutor without clipping", () => {
+    const offen =
+      '<div class="shell"><nav class="reiter-links"></nav><main class="hauptbereich"></main><div class="hans-unten hans-seite"></div></div>';
+    const r1920 = messeFeedback({ vw: 1920, html: offen, hansSpalte: 440, devWeit: true });
+    expect(r1920.width).toBe(760);
+    expect(r1920.rechteKante).toBeLessThanOrEqual(1920 - 440 - 16);
+    expect(r1920.left).toBeGreaterThanOrEqual(16);
+
+    const r800 = messeFeedback({ vw: 800, html: offen, hansSpalte: 410, devWeit: true });
+    expect(r800.rechteKante).toBeLessThanOrEqual(800 - 280 - 16);
+    expect(r800.left).toBeGreaterThanOrEqual(16);
+  });
+
+  it("never uses nested :has() selectors in feedback.css (CSS Selectors Level 4)", () => {
+    const ohneKommentare = feedbackCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(ohneKommentare).not.toMatch(/:has\([^)]*:has\(/);
+  });
+});
+
