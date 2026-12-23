@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
+import { FeldDiktat } from "../sprache/DiktatKnopf";
+import type { Aufnahme } from "../sprache/aufnahme";
 import {
   muendlichErgebnisEintragen,
   type MuendlichStand,
@@ -28,6 +30,7 @@ export function MuendlichProtokollAnsicht({
   unbewertet = false,
   onGespeichert,
   onZurueck,
+  aufnahme,
 }: {
   sitzungId: string;
   fachId: string;
@@ -39,7 +42,10 @@ export function MuendlichProtokollAnsicht({
   unbewertet?: boolean;
   onGespeichert: () => void;
   onZurueck: () => void;
+  aufnahme?: Aufnahme;
 }) {
+  const fazitId = useId();
+  const fazitFeldRef = useRef<HTMLTextAreaElement>(null);
   const [bewertungen, setBewertungen] = useState<ThemaBewertung[]>(startBewertungen);
   const [fazit, setFazit] = useState(fazitStart);
   const [speichert, setSpeichert] = useState(false);
@@ -135,15 +141,27 @@ export function MuendlichProtokollAnsicht({
       )}
 
       {!nurLesen && (
-        <label className="pruefung-feld">
-          <span>Fazit (optional)</span>
+        <div className="pruefung-feld">
+          <div className="pruefung-zeile-abstand">
+            <label htmlFor={fazitId}>Fazit (optional)</label>
+            <FeldDiktat
+              feld={fazitFeldRef}
+              wert={fazit}
+              onWert={setFazit}
+              deaktiviert={speichert}
+              aufnahme={aufnahme}
+            />
+          </div>
           <textarea
+            id={fazitId}
+            ref={fazitFeldRef}
             rows={2}
             placeholder="Kurze Notiz für die nächste Wiederholung …"
             value={fazit}
+            disabled={speichert}
             onChange={(e) => setFazit(e.target.value)}
           />
-        </label>
+        </div>
       )}
 
       {fehler && (

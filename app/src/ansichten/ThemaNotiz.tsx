@@ -3,6 +3,7 @@ import { notizLaden, notizSchreiben, notizSeiteAnlegen, notizSeiteSpeichern } fr
 import { useNotizNavigation } from "../layout/navigation";
 import { Markdown } from "../markdown/Markdown";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
+import type { Aufnahme } from "../sprache/aufnahme";
 import { fensterSchliesst, notizOeffnen, offenesSchreiben } from "./notiz-offen";
 import {
   notizSpeicher,
@@ -21,6 +22,7 @@ interface Props {
   schreiben?: typeof notizSchreiben;
   anlegen?: typeof notizSeiteAnlegen;
   seiteSpeichern?: typeof notizSeiteSpeichern;
+  aufnahme?: Aufnahme;
 }
 
 /**
@@ -36,6 +38,7 @@ export function ThemaNotiz({
   schreiben = notizSchreiben,
   anlegen = notizSeiteAnlegen,
   seiteSpeichern = notizSeiteSpeichern,
+  aufnahme,
 }: Props) {
   const { oeffneNotiz } = useNotizNavigation();
   const [text, setText] = useState<string | null>(null);
@@ -184,6 +187,7 @@ export function ThemaNotiz({
         <FeldDiktat
           feld={feld}
           wert={text}
+          aufnahme={aufnahme}
           onWert={(t) => {
             setText(t);
             speicher.current?.aendern(t);
@@ -191,8 +195,11 @@ export function ThemaNotiz({
           }}
         />
         <button
+          type="button"
           className="verweis klein thema-notiz-seite"
           data-testid="notiz-als-seite"
+          title="Notiz als eigene Seite öffnen"
+          aria-label={`Notiz zu ${titel} als Seite öffnen`}
           onClick={() => {
             alsSeite().catch((e) => setSeitenFehler(String(e)));
           }}
@@ -206,8 +213,22 @@ export function ThemaNotiz({
             Die Notiz hat sich außerhalb der App geändert, etwa durch einen Sync von einem anderen Gerät. Es wurde
             nichts überschrieben.
           </p>
-          <button onClick={eigeneFassung}>Meine Fassung behalten</button>
-          <button onClick={andereFassung}>Andere Fassung laden</button>
+          <button
+            type="button"
+            title="Eigene Fassung behalten und erneut speichern"
+            aria-label="Meine Fassung behalten"
+            onClick={eigeneFassung}
+          >
+            Meine Fassung behalten
+          </button>
+          <button
+            type="button"
+            title="Geänderte Fassung aus der Datei übernehmen"
+            aria-label="Andere Fassung laden"
+            onClick={andereFassung}
+          >
+            Andere Fassung laden
+          </button>
         </div>
       )}
       {seitenFehler && (

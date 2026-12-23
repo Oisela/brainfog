@@ -5,6 +5,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { NotizGeschrieben, NotizSeite, NotizStand } from "../api";
 import { NotizNavigationKontext } from "../layout/navigation";
 import { istBeschaeftigt } from "../buehne/vorrang";
+import type { AufnahmeApi } from "../sprache/api";
+import { neueAufnahme } from "../sprache/aufnahme";
 import { ThemaNotiz } from "./ThemaNotiz";
 
 let root: Root | null = null;
@@ -306,5 +308,87 @@ describe("ThemaNotiz", () => {
     await act(async () => {});
     expect(wurzel.querySelector("textarea")).toBeNull();
     expect(wurzel.textContent).toContain("Die Notiz konnte nicht gelesen werden: Vault fehlt");
+  });
+
+  it("dictates at the cursor position inside ThemaNotiz with clean spacing and auto-saves (#2786)", async () => {
+    vi.useFakeTimers();
+    let sage = (_t: string) => {};
+    const diktatApi: AufnahmeApi = {
+      start: vi.fn(async () => {}),
+      abbruch: vi.fn(async () => {}),
+      stopp: vi.fn(() => new Promise<string>((res) => (sage = res))),
+    };
+    const aufnahme = neueAufnahme(diktatApi);
+    const schreiben = vi.fn(async (..._: unknown[]) => OK);
+    wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(
+        <ThemaNotiz
+          themaId="T-1"
+          titel="Federn"
+          laden={async () => ({ text: "Kraft wirkt.", stand: "s1", weitere: 0 })}
+          schreiben={schreiben}
+          aufnahme={aufnahme}
+        />,
+      ),
+    );
+    await act(async () => {});
+
+    // Open editor and place cursor between "Kraft" and "wirkt."
+    await act(async () => wurzel.querySelector<HTMLElement>(".thema-notiz-vorschau")!.click());
+    const feld = wurzel.querySelector<HTMLTextAreaElement>("textarea")!;
+    feld.focus();
+    feld.setSelectionRange(5, 5);
+
+    const mikro = wurzel.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!;
+    expect(mikro.getAttribute("aria-label")).toBe("Diktieren (Alt+D)");
+    expect(mikro.getAttribute("title")).toBe("Diktieren (Alt+D)");
+
+    await act(async () => mikro.click());
+    await act(async () => mikro.click());
+    await act(async () => sage("rückstellend"));
+
+    expect(feld.value).toBe("Kraft rückstellend wirkt.");
+    await act(async () => {
+      vi.advanceTimersByTime(800);
+    });
+    expect(schreiben).toHaveBeenCalledWith("T-1", "Kraft rückstellend wirkt.", "s1");
+  });
+
+  it("dictates from preview mode in ThemaNotiz by appending at the end with spacing and opening the editor (#2786)", async () => {
+    let sage = (_t: string) => {};
+    const diktatApi: AufnahmeApi = {
+      start: vi.fn(async () => {}),
+      abbruch: vi.fn(async () => {}),
+      stopp: vi.fn(() => new Promise<string>((res) => (sage = res))),
+    };
+    const aufnahme = neueAufnahme(diktatApi);
+    wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    root = createRoot(wurzel);
+    await act(async () =>
+      root!.render(
+        <ThemaNotiz
+          themaId="T-1"
+          titel="Federn"
+          laden={async () => ({ text: "Erster Satz.", stand: "s1", weitere: 0 })}
+          schreiben={vi.fn(async () => OK)}
+          aufnahme={aufnahme}
+        />,
+      ),
+    );
+    await act(async () => {});
+    expect(wurzel.querySelector("textarea")).toBeNull();
+
+    const mikro = wurzel.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!;
+    await act(async () => mikro.click());
+    await act(async () => mikro.click());
+    await act(async () => sage("Zweiter Satz."));
+
+    const feld = wurzel.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(feld).not.toBeNull();
+    expect(feld.value).toBe("Erster Satz. Zweiter Satz.");
   });
 });
