@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import type { Teilaufgabe } from "../api";
 import { fotoAlsBase64 } from "../ansichten/foto";
 import { Markdown } from "../markdown/Markdown";
+import { FeldDiktat } from "../sprache/DiktatKnopf";
+import type { Aufnahme } from "../sprache/aufnahme";
 import {
   probeEntwurfLaden,
   probeEntwurfSpeichern,
@@ -28,6 +30,8 @@ export function ProbeSchreibAnsicht({
   linksInhalt,
   speicherRef,
   onAntwortenStand,
+  gesperrt = false,
+  aufnahme,
 }: {
   probeId: string;
   teile: Teilaufgabe[];
@@ -38,7 +42,13 @@ export function ProbeSchreibAnsicht({
   speicherRef?: MutableRefObject<(() => Promise<void>) | null>;
   /** Reports how many tasks currently have non-empty text or are marked done. */
   onAntwortenStand?: (bearbeitet: number, gesamt: number) => void;
+  /** True after hand-in: disables editing, dictation, flags, and photo changes. */
+  gesperrt?: boolean;
+  /** Replaceable for deterministic dictation tests. */
+  aufnahme?: Aufnahme;
 }) {
+  const antwortId = useId();
+  const antwortFeldRef = useRef<HTMLTextAreaElement>(null);
   const [aktivNr, setAktivNr] = useState<string>(teile[0]?.nr ?? "");
   const [antworten, setAntworten] = useState<Record<string, string>>({});
   const [flaggen, setFlaggen] = useState<string[]>([]);
@@ -195,17 +205,25 @@ export function ProbeSchreibAnsicht({
   const aktuellesFoto = fotos[aktivesTeil.nr] ?? null;
 
   function schalteFlagge(nr: string) {
+    if (gesperrt) return;
     versionRef.current += 1;
     setFlaggen((liste) => (liste.includes(nr) ? liste.filter((x) => x !== nr) : [...liste, nr]));
   }
 
   function schalteFertig(nr: string) {
+    if (gesperrt) return;
     versionRef.current += 1;
     setFertig((liste) => (liste.includes(nr) ? liste.filter((x) => x !== nr) : [...liste, nr]));
   }
 
+  function setzeAntwort(nr: string, text: string) {
+    if (gesperrt) return;
+    versionRef.current += 1;
+    setAntworten((bisher) => ({ ...bisher, [nr]: text }));
+  }
+
   async function waehleFoto(datei: File | undefined) {
-    if (!datei) return;
+    if (gesperrt || !datei) return;
     setFehler(null);
     try {
       const daten = await fotoAlsBase64(datei);
@@ -222,12 +240,15 @@ export function ProbeSchreibAnsicht({
           {teile.map((t) => {
             const markiert = flaggen.includes(t.nr);
             const erledigt = fertig.includes(t.nr);
+            const beschriftung = `Aufgabe ${t.nr}${markiert ? " (Flagge)" : ""}${erledigt ? " (fertig)" : ""}`;
             return (
               <button
                 key={t.nr}
                 type="button"
                 className="schreib-tab"
                 aria-pressed={t.nr === aktivesTeil.nr}
+                aria-label={beschriftung}
+                title={beschriftung}
                 onClick={() => setAktivNr(t.nr)}
               >
                 {t.nr}
@@ -287,6 +308,9 @@ export function ProbeSchreibAnsicht({
                 type="button"
                 data-testid="schreib-flagge"
                 aria-pressed={hatFlagge}
+                aria-label={hatFlagge ? `Flagge für Aufgabe ${aktivesTeil.nr} entfernen` : `Flagge für Aufgabe ${aktivesTeil.nr} setzen`}
+                title={hatFlagge ? "Flagge entfernen" : "Aufgabe für später markieren"}
+                disabled={gesperrt}
                 onClick={() => schalteFlagge(aktivesTeil.nr)}
               >
                 {hatFlagge ? "Flagge entfernen" : "Flagge setzen"}
@@ -295,6 +319,9 @@ export function ProbeSchreibAnsicht({
                 type="button"
                 data-testid="schreib-fertig"
                 aria-pressed={istFertig}
+                aria-label={istFertig ? `Aufgabe ${aktivesTeil.nr} wieder als offen markieren` : `Aufgabe ${aktivesTeil.nr} als fertig markieren`}
+                title={istFertig ? "Wieder als offen markieren" : "Aufgabe als fertig markieren"}
+                disabled={gesperrt}
                 onClick={() => schalteFertig(aktivesTeil.nr)}
               >
                 {istFertig ? "Offen markieren" : "Als fertig markieren"}
@@ -302,19 +329,28 @@ export function ProbeSchreibAnsicht({
             </div>
           </div>
 
-          <label className="pruefung-feld">
-            <span>Deine Lösung</span>
+          <div className="pruefung-feld">
+            <div className="pruefung-zeile-abstand">
+              <label htmlFor={antwortId}>Deine Lösung</label>
+              <FeldDiktat
+                feld={antwortFeldRef}
+                wert={aktuelleAntwort}
+                onWert={(text) => setzeAntwort(aktivesTeil.nr, text)}
+                deaktiviert={gesperrt}
+                aufnahme={aufnahme}
+              />
+            </div>
             <textarea
+              id={antwortId}
+              ref={antwortFeldRef}
               data-testid="schreib-antwort"
               className="schreib-textarea"
-              placeholder="Schreibe deinen Rechenweg oder deine Erklärung …"
+              placeholder="Schreibe oder diktiere deinen Rechenweg oder deine Erklärung …"
               value={aktuelleAntwort}
-              onChange={(e) => {
-                versionRef.current += 1;
-                setAntworten((bisher) => ({ ...bisher, [aktivesTeil.nr]: e.target.value }));
-              }}
+              disabled={gesperrt}
+              onChange={(e) => setzeAntwort(aktivesTeil.nr, e.target.value)}
             />
-          </label>
+          </div>
 
           <label className="pruefung-zeile klein">
             <span className="gedaempft">
@@ -324,11 +360,15 @@ export function ProbeSchreibAnsicht({
               type="file"
               accept="image/*"
               aria-label={`Foto zu Aufgabe ${aktivesTeil.nr}`}
+              disabled={gesperrt}
               onChange={(e) => void waehleFoto(e.target.files?.[0])}
             />
             {aktuellesFoto && (
               <button
                 type="button"
+                title={`Angehängtes Foto zu Aufgabe ${aktivesTeil.nr} entfernen`}
+                aria-label={`Foto zu Aufgabe ${aktivesTeil.nr} entfernen`}
+                disabled={gesperrt}
                 onClick={() =>
                   setFotos((bisher) => {
                     const neu = { ...bisher };

@@ -5,8 +5,10 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Frist } from "./api";
 import type { FreiApi } from "../tutor/frei/api";
 import { besondereTage, datum, iso, MONATE, MONATE_EN, PlanSeite, wochenName } from "./Plan";
-import { lageText } from "./PlanTutor";
+import { lageText, PlanTutor } from "./PlanTutor";
 import type { PlanApi, PlanSeiteDaten, PlanVorschlag, WochenAuslastung } from "./planApi";
+import type { AufnahmeApi } from "../sprache/api";
+import { neueAufnahme } from "../sprache/aufnahme";
 import { FAECHER } from "./testhilfe";
 
 let root: Root | null = null;
@@ -370,5 +372,77 @@ describe("Seite Plan (0.8.20, S3)", () => {
     } finally {
       errSpy.mockRestore();
     }
+  });
+
+  it("dictates plan adjustments into PlanTutor without blocking keyboard input (#2786)", async () => {
+    let sage = (_t: string) => {};
+    const diktatApi: AufnahmeApi = {
+      start: vi.fn(async () => {}),
+      abbruch: vi.fn(async () => {}),
+      stopp: vi.fn(() => new Promise<string>((res) => (sage = res))),
+    };
+    const aufnahme = neueAufnahme(diktatApi);
+    const { api } = fakePlanApi([daten()]);
+    const frage = vi.fn(async () => ({
+      text: "Wird verschoben.",
+      abgelehnt: false,
+      kosten_usd: 0,
+      warnungen: [],
+      karten: [],
+      vorhaben: [],
+    }));
+    wurzel = document.createElement("div");
+    document.body.appendChild(wurzel);
+    root = createRoot(wurzel);
+
+    await act(async () =>
+      root!.render(
+        <PlanTutor
+          seite={daten()}
+          faecher={FAECHER}
+          api={api}
+          frei={{ frage } as unknown as FreiApi}
+          aufnahme={aufnahme}
+          onNeu={async () => {}}
+          onZurueck={vi.fn()}
+        />,
+      ),
+    );
+
+    const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="plan-tutor-eingabe"]')!;
+    const mikro = wurzel.querySelector<HTMLButtonElement>('[data-testid="diktat-knopf"]')!;
+    expect(mikro.getAttribute("aria-label")).toBe("Diktieren (Alt+D)");
+    expect(mikro.getAttribute("title")).toBe("Diktieren (Alt+D)");
+
+    // Type first, then dictate appended text.
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(feld, "Freitag frei,");
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+      feld.setSelectionRange(feld.value.length, feld.value.length);
+    });
+
+    await act(async () => mikro.click());
+    expect(mikro.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => mikro.click());
+    await act(async () => sage("bitte T3 schieben."));
+
+    expect(feld.value).toBe("Freitag frei, bitte T3 schieben.");
+    expect(feld.disabled).toBe(false);
+
+    // Keyboard editing still works seamlessly after dictation.
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(feld, `${feld.value} Danke`);
+      feld.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(feld.value).toBe("Freitag frei, bitte T3 schieben. Danke");
+
+    await klick(knopf("Senden"));
+    expect(frage).toHaveBeenCalledWith(
+      "Freitag frei, bitte T3 schieben. Danke",
+      expect.objectContaining({ ansicht: "plan" }),
+      expect.any(Function),
+    );
   });
 });

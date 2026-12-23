@@ -155,6 +155,7 @@ export function PruefblattKachel({
             restText={restText}
             speicherRef={speicherRef}
             onAntwortenStand={onAntwortenStand}
+            gesperrt={abgegeben}
           />
           {mitZwischen && !abgegeben && (
             <div className="pruefblatt-zwischen-leiste">

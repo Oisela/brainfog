@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { hashFuer } from "../einstellungen/seiten";
+import { FeldDiktat } from "../sprache/DiktatKnopf";
+import type { Aufnahme } from "../sprache/aufnahme";
 import {
   muendlichFrageEintragen,
   muendlichKiZug,
@@ -31,13 +33,17 @@ export function MuendlichSitzung({
   mikrofonDa,
   onBeenden,
   onVerbindungenOeffnen,
+  aufnahme,
 }: {
   sitzungId: string;
   konfig: MuendlichKonfig;
   mikrofonDa: boolean;
   onBeenden: (abschluss: MuendlichAbschluss) => void;
   onVerbindungenOeffnen?: () => void;
+  aufnahme?: Aufnahme;
 }) {
+  const antwortId = useId();
+  const antwortFeldRef = useRef<HTMLTextAreaElement>(null);
   const [modus, setModus] = useState<MuendlichEingabe>(konfig.eingabe);
   const [themaIndex, setThemaIndex] = useState(0);
   const [verlauf, setVerlauf] = useState<MuendlichNachricht[]>([]);
@@ -267,9 +273,20 @@ export function MuendlichSitzung({
           </button>
         </div>
       ) : (
-        <label className="pruefung-feld">
-          <span>Deine Antwort</span>
+        <div className="pruefung-feld">
+          <div className="pruefung-zeile-abstand">
+            <label htmlFor={antwortId}>Deine Antwort</label>
+            <FeldDiktat
+              feld={antwortFeldRef}
+              wert={antwort}
+              onWert={setAntwort}
+              deaktiviert={laedt}
+              aufnahme={aufnahme}
+            />
+          </div>
           <textarea
+            id={antwortId}
+            ref={antwortFeldRef}
             data-testid="muendlich-antwort"
             rows={3}
             placeholder="Erkläre den Zusammenhang in eigenen Worten …"
@@ -277,7 +294,7 @@ export function MuendlichSitzung({
             disabled={laedt}
             onChange={(e) => setAntwort(e.target.value)}
           />
-        </label>
+        </div>
       )}
 
       <div className="pruefung-zeile-abstand">
