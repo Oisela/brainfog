@@ -2,11 +2,19 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { pdfOrdnerEntfernen, pdfOrdnerListe } from "../api";
 import { Hilfe } from "../design/Hilfe";
 import { textAbgleich } from "./abgleich";
+import "./pdf-ordner.css";
+
+const FILTER_AB_ORDNERN = 4;
+
+function prozentWert(fertig: number, gesamt: number): number {
+  if (gesamt <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((fertig / gesamt) * 100)));
+}
 
 function abgleichText(s: ReturnType<typeof textAbgleich.stand>): string {
   if (s.fehler) return `Texte lassen sich gerade nicht lesen: ${s.fehler}`;
-  if (s.laeuft) return s.gesamt ? `Liest Texte für die Suche: ${s.fertig} von ${s.gesamt}` : "Sucht neue PDFs …";
-  if (s.fertig < s.gesamt) return `Angehalten bei ${s.fertig} von ${s.gesamt}.`;
+  if (s.laeuft) return s.gesamt > 0 ? "Liest Texte für die Suche" : "Sucht neue PDFs …";
+  if (s.fertig < s.gesamt) return "Abgleich angehalten.";
   return "Die Texte aller PDFs sind gelesen.";
 }
 
@@ -17,10 +25,12 @@ function abgleichText(s: ReturnType<typeof textAbgleich.stand>): string {
  */
 export function PdfOrdner() {
   const [liste, setListe] = useState<string[] | null>(null);
+  const [filter, setFilter] = useState("");
   const [fehler, setFehler] = useState<string | null>(null);
   const stand = useSyncExternalStore(textAbgleich.abonniere, textAbgleich.stand);
   const aktivRef = useRef(true);
   const ladeNrRef = useRef(0);
+  const sucheRef = useRef<HTMLInputElement>(null);
 
   const laden = useCallback(() => {
     const nr = ++ladeNrRef.current;
@@ -56,6 +66,19 @@ export function PdfOrdner() {
     }
   }
 
+  function leereFilter() {
+    setFilter("");
+    sucheRef.current?.focus();
+  }
+
+  const zeigeFilter = liste !== null && liste.length >= FILTER_AB_ORDNERN;
+  const nadel = zeigeFilter ? filter.trim().toLowerCase() : "";
+  const sichtbar = liste ? (nadel ? liste.filter((o) => o.toLowerCase().includes(nadel)) : liste) : [];
+  const zeigeBalken = stand.gesamt > 0 && (stand.laeuft || stand.fertig < stand.gesamt);
+  const fertigGeklemmt = Math.max(0, Math.min(stand.fertig, stand.gesamt));
+  const prozent = prozentWert(fertigGeklemmt, stand.gesamt);
+  const neuEinlesen = Boolean(stand.fehler) || stand.fertig < stand.gesamt;
+
   return (
     <section id="e-pdf" aria-labelledby="h-pdf">
       <h2 id="h-pdf">
@@ -69,12 +92,63 @@ export function PdfOrdner() {
       {liste && liste.length > 0 && (
         <p className="gedaempft klein">Früher gewählte PDF-Ordner, sie zählen weiter mit:</p>
       )}
-      {liste && liste.length > 0 && (
+      {zeigeFilter && (
+        <div className="pdf-ordner-filter">
+          <div className="pdf-ordner-suche">
+            <span className="pdf-ordner-suche-symbol" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <circle cx="11" cy="11" r="7" />
+                <path d="M20 20l-4-4" />
+              </svg>
+            </span>
+            <input
+              ref={sucheRef}
+              type="search"
+              aria-label="PDF-Ordner filtern"
+              placeholder="Ordner filtern …"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && filter) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setFilter("");
+                }
+              }}
+            />
+            {filter && (
+              <button
+                type="button"
+                className="pdf-ordner-suche-leeren"
+                aria-label="Filter leeren"
+                title="Filter leeren"
+                onClick={leereFilter}
+              >
+                ×
+              </button>
+            )}
+          </div>
+          {nadel && sichtbar.length > 0 && (
+            <span className="gedaempft klein pdf-ordner-suche-status" role="status" aria-live="polite">
+              {sichtbar.length} von {liste.length}
+            </span>
+          )}
+        </div>
+      )}
+      {liste && liste.length > 0 && nadel && sichtbar.length === 0 && (
+        <div className="pdf-ordner-leer" role="status" aria-live="polite">
+          <p className="gedaempft klein">Kein Ordner passt zu „{filter.trim()}“.</p>
+          <button type="button" onClick={leereFilter}>
+            Filter leeren
+          </button>
+        </div>
+      )}
+      {sichtbar.length > 0 && (
         <ul className="pdf-ordner-liste">
-          {liste.map((o) => (
+          {sichtbar.map((o) => (
             <li key={o}>
-              <span className="mono pfad">{o}</span>{" "}
-              <button aria-label={`${o} entfernen`} onClick={() => void machen(() => pdfOrdnerEntfernen(o))}>
+              <span className="mono pfad">{o}</span>
+              <button type="button" aria-label={`${o} entfernen`} onClick={() => void machen(() => pdfOrdnerEntfernen(o))}>
                 Entfernen
               </button>
             </li>
@@ -82,16 +156,46 @@ export function PdfOrdner() {
         </ul>
       )}
       {liste && (
-        <p className="gedaempft klein">
-          {abgleichText(stand)}{" "}
-          {stand.laeuft ? (
-            <button onClick={() => textAbgleich.stoppe()}>Anhalten</button>
-          ) : (
-            <button onClick={() => void textAbgleich.starte()}>Jetzt lesen</button>
+        <div className="pdf-abgleich">
+          <div className="pdf-abgleich-kopf">
+            <span className={stand.fehler ? "fehler klein pdf-abgleich-text" : "gedaempft klein pdf-abgleich-text"}>
+              {abgleichText(stand)}
+            </span>
+            {stand.laeuft ? (
+              <button type="button" onClick={() => textAbgleich.stoppe()}>
+                Anhalten
+              </button>
+            ) : (
+              <button type="button" onClick={() => void textAbgleich.starte()}>
+                {neuEinlesen ? "Neu einlesen" : "Jetzt prüfen"}
+              </button>
+            )}
+          </div>
+          {zeigeBalken && (
+            <div className="pdf-abgleich-fortschritt">
+              <div
+                className="pdf-abgleich-balken"
+                role="progressbar"
+                aria-label="Fortschritt beim Lesen der PDF-Texte"
+                aria-valuemin={0}
+                aria-valuemax={stand.gesamt}
+                aria-valuenow={fertigGeklemmt}
+                aria-valuetext={`${fertigGeklemmt} von ${stand.gesamt} (${prozent} %)`}
+              >
+                <div className="pdf-abgleich-balken-fuellung" style={{ width: `${prozent}%` }} />
+              </div>
+              <span className="gedaempft klein pdf-abgleich-zahl">
+                {fertigGeklemmt} / {stand.gesamt} ({prozent} %)
+              </span>
+            </div>
           )}
+        </div>
+      )}
+      {fehler && (
+        <p className="fehler klein" role="alert">
+          {fehler}
         </p>
       )}
-      {fehler && <p className="fehler klein">{fehler}</p>}
     </section>
   );
 }
