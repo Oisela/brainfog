@@ -191,7 +191,7 @@ describe("Seite Plan (0.8.20, S3)", () => {
   });
 
   it("shows a waiting proposal with before and after; Übernehmen takes it (Testpunkte 1, 12)", async () => {
-    const { api, aufrufe } = fakePlanApi([daten({ vorschlaege: [VORSCHLAG] }), daten()]);
+    const { api, aufrufe } = fakePlanApi([daten({ vorschlaege: [VORSCHLAG], begruendung: { V1: [{ posten: "c", gruende: ["Prüfung in 5 T."] }] } }), daten()]);
     await zeige(api);
     expect(wurzel.textContent).toContain("Ein Vorschlag wartet");
     await klick(knopf("Ansehen"));
@@ -201,12 +201,32 @@ describe("Seite Plan (0.8.20, S3)", () => {
     expect(t).toContain("1 Tag zu viel · 3,5 von 2,5");
     expect(t).toContain("Fr 18. 12.: halb → frei");
     expect(t).toContain("Blatt 4 · 4.2");
+    expect(wurzel.querySelector(".plan-aenderungen .chip")?.textContent).toBe("Prüfung in 5 T.");
     expect(t).toContain("Fristen bleiben.");
     expect(t).toContain("Die erste Jännerwoche ist danach voll.");
     await klick(knopf("Übernehmen"));
     expect(aufrufe.entscheiden).toEqual([["V1", true]]);
     expect(wurzel.textContent).toContain("Plan geändert");
     expect(wurzel.textContent).not.toContain("Ein Vorschlag wartet");
+  });
+
+  it("lists the changes week by week in the order the reasons speak of (SZLP)", async () => {
+    const neu = (id: string, woche: string) => ({ art: "hinzugefuegt" as const, woche, fach: "F-T3", posten: { id } });
+    const vorschlag: PlanVorschlag = {
+      ...VORSCHLAG,
+      vergleich: {
+        ...VORSCHLAG.vergleich,
+        wochen: [],
+        posten: [neu("d", "2027-01-04"), { ...neu("a", "2026-12-14"), art: "entfernt" }, neu("b", "2026-12-14"), neu("c", "2026-12-14")],
+      },
+    };
+    const begruendung = { V1: [{ posten: "c", gruende: ["Grundlage zuerst"] }, { posten: "b", gruende: ["Wiederholung"] }, { posten: "d", gruende: [] }] };
+    await zeige(fakePlanApi([daten({ vorschlaege: [vorschlag], begruendung })]).api);
+    await klick(knopf("Ansehen"));
+    const zeilen = [...wurzel.querySelectorAll(".plan-aenderungen li")].map((li) => li.textContent!);
+    expect(zeilen.map((z) => ["Blatt 4 · 4.2", "Kapitel 2", "Kapitel 1", "Blatt 10"].findIndex((t) => z.includes(t)))).toEqual([0, 1, 2, 3]);
+    expect(zeilen[0]).toContain("Grundlage zuerst");
+    expect(zeilen[1]).toContain("Wiederholung");
   });
 
   it("Lassen leaves the plan as it is (Testpunkt 13)", async () => {

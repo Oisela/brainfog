@@ -295,6 +295,31 @@ describe("PlanWizard", () => {
     expect(zu).toHaveBeenCalled();
   });
 
+  it("shows the blocks in learning order, each with its reasons", async () => {
+    const { api } = fake();
+    const block = (id: string, text: string, woche = "2026-12-21") => ({ art: "hinzugefuegt" as const, woche, fach: "F-T3", posten: { id, text } });
+    const posten = [block("p3", "Später", "2026-12-28"), { ...block("p0", "Altlast"), art: "entfernt" as const }, block("p1", "Blatt 3"), block("p2", "Kapitel 2")];
+    api.plan = async () => ({
+      ...seite([{ ...VORSCHLAG, vergleich: { ...VORSCHLAG.vergleich, posten } }]),
+      begruendung: {
+        V1: [
+          { posten: "p2", gruende: ["Prüfung in 12 T.", "Grundlage zuerst"] },
+          { posten: "p1", gruende: ["Wiederholung"] },
+          { posten: "p3", gruende: [] },
+        ],
+      },
+    });
+    await oeffne(api);
+    await klick("Alles neu planen");
+    for (let i = 0; i < 4; i++) await klick("Weiter");
+    const bloecke = [...document.querySelectorAll(".plan-wizard-block")];
+    expect(bloecke.map((b) => ["Kapitel 2", "Blatt 3", "Altlast", "Später"].find((t) => b.textContent!.includes(t)))).toEqual(["Kapitel 2", "Blatt 3", "Altlast", "Später"]);
+    expect(bloecke.map((b) => [...b.querySelectorAll(".chip")].map((c) => c.textContent))).toEqual([["Prüfung in 12 T.", "Grundlage zuerst"], ["Wiederholung"], [], []]);
+    // The chip names the exam, so the line below does not say it again.
+    expect(bloecke[0].textContent).toContain("Wieso: Priorität hoch");
+    expect(bloecke[1].textContent).toContain("Wieso: Prüfung in 12 Tagen");
+  });
+
   it("update mode offers moving the rest only when there is a rest proposal", async () => {
     const { api } = fake();
     await oeffne(api);

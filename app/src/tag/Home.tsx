@@ -725,7 +725,10 @@ export function HomeHeute({
   const jahresLichter = useMemo(() => (seite ? kwLichter(wochen, seite, sprache) : []), [wochen, seite, sprache]);
   const weiterKnopf = weiter && weiter.ziel.art !== "todo" && (
     <span className="home-weiter">
-      <span className="klein gedaempft">{weiter.titel}</span>
+      <span className="klein gedaempft">
+        {weiter.titel}
+        {weiter.erklaerung && <span className="home-weiter-warum">{weiter.erklaerung}</span>}
+      </span>
       <button type="button" className="primaer" onClick={() => oeffneZiel(nav, weiter, faecher)}>
         {t("Weiter", "Continue")}
       </button>

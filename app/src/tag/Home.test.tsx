@@ -147,6 +147,40 @@ describe("HomeHeute & HomeGruss race-guard and cleanup (#2689)", () => {
     expect(box.textContent).not.toContain("Alter Weiter-Punkt");
   });
 
+  it("says why: on the card of a posten and next to Weiter (SZLP)", async () => {
+    const warum = "Prüfung in 5 T. · Grundlage zuerst";
+    const punkt: VorschlagPunkt = { punkt_id: "p1", grund: "woche_posten", titel: "Fourier", fach: "F-T3", erklaerung: warum, ziel: { art: "posten", plan: "P", posten: "p1" } };
+    const seite = planDaten("2026-12-15", "Fourier");
+    const zeige = async (s: PlanSeiteDaten) => {
+      box = document.body.appendChild(document.createElement("div"));
+      root = createRoot(box);
+      const plan: PlanApi = { seite: async () => s, entscheiden: async () => {}, restVorschlagen: async () => "V1" };
+      await act(async () =>
+        root!.render(
+          <HomeHeute
+            heute={heuteDaten("2026-12-15")}
+            faecher={FAECHER}
+            bereit={{}}
+            karten={0}
+            vorschlaege={0}
+            onGeaendert={async () => {}}
+            onPlan={() => {}}
+            api={{ ...fakeApi().api, ziel: async () => punkt }}
+            plan={plan}
+          />,
+        ),
+      );
+    };
+    await zeige(seite);
+    await act(async () => box!.querySelector('.lk-licht[aria-label*="Fourier"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    expect(box!.querySelector(".lk-karte-info")!.textContent).toContain(`Warum diese Woche${warum}`);
+
+    act(() => root!.unmount());
+    box!.remove();
+    await zeige({ ...seite, plan: null });
+    expect(box!.querySelector(".home-weiter")!.textContent).toContain(warum);
+  });
+
   it("clears the HomeGruss typing timeout on unmount", () => {
     const clearSpy = vi.spyOn(window, "clearTimeout");
     resetHomeGrussFuerTest();

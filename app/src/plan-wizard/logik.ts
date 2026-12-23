@@ -85,6 +85,7 @@ export function planAuftrag(modus: Modus, faecher: readonly FachZeile[], budget:
   if (budgets.length) zeilen.push(`Wochen-Budget: ${budgets.join(", ")}.`);
   const pausiert = faecher.filter((f) => f.pausiert).map(name);
   if (pausiert.length) zeilen.push(`Pausiert: ${pausiert.join(", ")} (nicht einplanen).`);
+  zeilen.push("Verteile je Woche so: nahe Prüfungen zuerst, dann Fälliges und Lücken; Grundlagen vor Aufbauthemen; nach neuem Stoff etwas Kurzes zum Wiederholen; Fächer abwechseln statt eines Fachs am Stück.");
   zeilen.push("Schreib in bedacht je Block einen kurzen Satz, wieso genau dieses Thema oder Blatt jetzt dran ist.");
   return zeilen.join("\n");
 }

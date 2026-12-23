@@ -4,8 +4,7 @@
 //! Priority order:
 //! 1. Near deadlines (open sheets and open to-dos with `bis` within [`FRIST_NAH_TAGE`]).
 //! 2. Tasks solved with help that are due again (>= 2 days after help, not yet alone).
-//! 3. Next open posten of the current week, subject with the largest remaining rest first, in plan
-//!    order.
+//! 3. Next open posten of the current week in learning order ([`didaktik`]).
 //! 4. If the current week is finished, the first open posten of the next week (working ahead).
 //!
 //! Subjects paused on `tag` (`pause::pausiert`) are excluded from every rule and from `weiter`.
@@ -15,6 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use chrono::{Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
 
+use super::didaktik::{self, Grund};
 use super::fortschritt::{Belege, PostenStand};
 use super::{Plan, Posten, Tagesart, Woche};
 use crate::blatt::{self, Blatt};
@@ -40,7 +40,7 @@ pub enum VorschlagGrund {
     FristNah,
     /// Rule 2: solved with help and due again (>= 2 days after help).
     MitHilfeOffen,
-    /// Rule 3: next open posten of this week, subject with largest remaining rest first.
+    /// Rule 3: next open posten of this week, in learning order.
     WochePosten,
     /// Rule 4: this week is finished, first open posten of the next week.
     NaechsteWoche,
@@ -116,7 +116,7 @@ pub fn tagesvorschlag(
     plan: Option<&Plan>,
     tag: NaiveDate,
 ) -> Result<TagesVorschlag> {
-    let belege = Belege::laden(vault)?;
+    let belege = Belege::laden(vault)?.mit_karten(vault, tag);
     let blaetter = blatt::alle_blaetter(vault, tag)?;
     let (todos, erledigte_todos) = todo::lesen(&belege.journal);
 
@@ -157,7 +157,7 @@ pub fn naechster_schritt(
     plan: Option<&Plan>,
     tag: NaiveDate,
 ) -> Result<Option<VorschlagPunkt>> {
-    let belege = Belege::laden(vault)?;
+    let belege = Belege::laden(vault)?.mit_karten(vault, tag);
     let blaetter = blatt::alle_blaetter(vault, tag)?;
     let (todos, erledigte_todos) = todo::lesen(&belege.journal);
     Ok(sammle_vorschlaege(
@@ -183,7 +183,7 @@ pub fn weiter(
     tag: NaiveDate,
     dein_tag: &[Id],
 ) -> Result<Option<VorschlagPunkt>> {
-    let belege = Belege::laden(vault)?;
+    let belege = Belege::laden(vault)?.mit_karten(vault, tag);
     let blaetter = blatt::alle_blaetter(vault, tag)?;
     let (todos, erledigte_todos) = todo::lesen(&belege.journal);
 
@@ -224,7 +224,7 @@ pub fn punkt_ziel(
     tag: NaiveDate,
     id: Id,
 ) -> Result<Option<VorschlagPunkt>> {
-    let belege = Belege::laden(vault)?;
+    let belege = Belege::laden(vault)?.mit_karten(vault, tag);
     let blaetter = blatt::alle_blaetter(vault, tag)?;
     let (todos, erledigte_todos) = todo::lesen(&belege.journal);
 
@@ -315,7 +315,7 @@ fn sammle_vorschlaege(
         return out;
     };
 
-    // Rule 3: next open posten of the current week, subject with largest remaining rest first.
+    // Rule 3: next open posten of the current week, in learning order.
     if let Some(w) = plan.woche(tag) {
         for p in regel_woche(
             belege,
@@ -601,88 +601,45 @@ fn regel_woche(
     gesehen: &HashSet<Id>,
     reise: bool,
 ) -> Vec<VorschlagPunkt> {
-    let wf = belege.woche_fortschritt(plan.id, w, tag);
-    struct FachStapel<'a> {
-        fach: Id,
-        rest: f64,
-        schritt: f64,
-        posten: Vec<&'a Posten>,
-    }
-
-    let mut stapel: Vec<FachStapel<'_>> = Vec::new();
-    for ff in &wf.faecher {
-        let Some(fw) = w.faecher.iter().find(|f| f.fach == ff.fach) else {
-            continue;
-        };
-        let posten: Vec<&Posten> = fw
-            .posten
-            .iter()
-            .filter(|p| !gesehen.contains(&p.id))
-            .filter(|p| belege.posten_stand(p) != PostenStand::Allein)
-            .filter(|p| {
-                !ist_abgedeckt_oder_wartet(belege, p, tag, gedeckte_blaetter, gedeckte_teile)
-            })
-            .collect();
-        if posten.is_empty() {
-            continue;
-        }
-        let schritt = if ff.gesamt > 0 {
-            ff.soll_lerntage / ff.gesamt as f64
-        } else {
-            0.0
-        };
-        stapel.push(FachStapel {
-            fach: ff.fach,
-            rest: ff.offen_lerntage,
-            schritt,
-            posten,
-        });
-    }
-
-    let mut out = Vec::new();
-    loop {
-        // Pick subject with largest remaining open learning days (tie: more open posten, then plan order).
-        let best = stapel
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| !s.posten.is_empty())
-            .max_by(|(ia, a), (ib, b)| {
-                let a_leicht = reise && a.posten.iter().any(|p| ist_leicht(p));
-                let b_leicht = reise && b.posten.iter().any(|p| ist_leicht(p));
-                a_leicht
-                    .cmp(&b_leicht)
-                    .then_with(|| a.rest.total_cmp(&b.rest))
-                    .then_with(|| a.posten.len().cmp(&b.posten.len()))
-                    .then_with(|| ib.cmp(ia))
-            })
-            .map(|(i, _)| i);
-        let Some(idx) = best else { break };
-        let s = &mut stapel[idx];
-        let pos_idx = if reise {
-            s.posten.iter().position(|p| ist_leicht(p)).unwrap_or(0)
-        } else {
-            0
-        };
-        let pos = s.posten.remove(pos_idx);
+    didaktik::woche_ordnen(belege, plan.id, w, tag, reise, |p| {
+        !gesehen.contains(&p.id)
+            && !ist_abgedeckt_oder_wartet(belege, p, tag, gedeckte_blaetter, gedeckte_teile)
+    })
+    .into_iter()
+    .map(|g| {
         let erklaerung = match grund {
-            VorschlagGrund::WochePosten => "Nächster Posten dieser Woche (größter Rest).".into(),
             VorschlagGrund::NaechsteWoche => {
                 "Diese Woche ist fertig: Vorarbeiten für die nächste Woche.".into()
             }
-            _ => String::new(),
+            _ => gruende_text(g.gruende)
+                .unwrap_or_else(|| "Nächster Posten dieser Woche (größter Rest).".into()),
         };
-        out.push(VorschlagPunkt {
-            punkt_id: pos.id,
+        VorschlagPunkt {
+            punkt_id: g.posten.id,
             grund,
-            titel: posten_titel(belege, pos),
+            titel: posten_titel(belege, g.posten),
             erklaerung,
-            fach: Some(s.fach),
-            ziel: posten_ziel(plan.id, pos),
-        });
-        s.rest = (s.rest - s.schritt).max(0.0);
-    }
+            fach: Some(g.fach),
+            ziel: posten_ziel(plan.id, g.posten),
+        }
+    })
+    .collect()
+}
 
-    out
+/// The reasons as one line; `None` for a block without a special one.
+fn gruende_text(gruende: Vec<Grund>) -> Option<String> {
+    let texte: Vec<String> = gruende.into_iter().map(Grund::text).collect();
+    (!texte.is_empty()).then(|| texte.join(" · "))
+}
+
+/// Why an open posten stands where it does in its week, by the same order as [`regel_woche`].
+fn posten_warum(belege: &Belege, plan: &Plan, w: &Woche, tag: NaiveDate, id: Id) -> Option<String> {
+    didaktik::woche_ordnen(belege, plan.id, w, tag, false, |p| {
+        p.id == id || !ist_abgedeckt_oder_wartet(belege, p, tag, &HashSet::new(), &HashSet::new())
+    })
+    .into_iter()
+    .find(|g| g.posten.id == id)
+    .and_then(|g| gruende_text(g.gruende))
 }
 
 /// Files, sheets and past exams decided "nicht" for their subject (F2, `docs/format/fach.md`).
@@ -709,10 +666,6 @@ fn ist_abgewaehlt(nicht: &HashSet<(Id, Id)>, p: &VorschlagPunkt) -> bool {
         .into_iter()
         .flatten()
         .any(|d| nicht.contains(&(fach, d)))
-}
-
-fn ist_leicht(p: &Posten) -> bool {
-    p.datei.is_some()
 }
 
 fn ist_abgedeckt_oder_wartet(
@@ -776,11 +729,11 @@ fn tagespunkt(
                         },
                         titel: posten_titel(belege, pos),
                         erklaerung: if geschlossen {
-                            "Steht in deinem Plan."
+                            "Steht in deinem Plan.".into()
                         } else {
-                            "Steht in deinem Tag."
-                        }
-                        .into(),
+                            posten_warum(belege, plan, w, tag, id)
+                                .unwrap_or_else(|| "Steht in deinem Tag.".into())
+                        },
                         fach: Some(fw.fach),
                         ziel: posten_ziel(plan.id, pos),
                     });

@@ -4,7 +4,7 @@ import { Haken } from "../design/Tinte";
 import { FeldDiktat } from "../sprache/DiktatKnopf";
 import type { FreiApi } from "../tutor/frei/api";
 import type { PlanApi, PlanSeiteDaten, PostenAenderung, Tagesart, WochenAuslastung } from "./planApi";
-import { fachVon, wochenText } from "./teile";
+import { fachVon, GrundChips, inLernreihenfolge, postenVon, wochenText } from "./teile";
 
 // "Mit dem Tutor planen" (0.8.20, S3; docs/entwurf/v0.8.20/semesterplan/index.html, "Tutor"):
 // how full the week is before, without change and with the proposal, what changes, what the tutor
@@ -62,8 +62,8 @@ function Last({ titel, a, faecher }: { titel: string; a: WochenAuslastung; faech
   );
 }
 
-function Aenderung({ a, titel, faecher }: { a: PostenAenderung; titel: Record<string, string>; faecher: readonly FachZeile[] }) {
-  const p = a.art === "geaendert" ? a.nachher : a.posten;
+function Aenderung({ a, titel, faecher, gruende }: { a: PostenAenderung; titel: Record<string, string>; faecher: readonly FachZeile[]; gruende?: readonly string[] }) {
+  const p = postenVon(a);
   const name = titel[p.id] ?? p.text ?? "Posten";
   const fach = fachVon(faecher, a.art === "verschoben" ? a.nach_fach : a.fach);
   const marke = fach && <b style={{ color: fach.farbe } as CSSProperties}>{fach.name} </b>;
@@ -78,6 +78,7 @@ function Aenderung({ a, titel, faecher }: { a: PostenAenderung; titel: Record<st
         <span className="klein gedaempft">
           Woche {wochenText(a.von_woche)} → Woche {wochenText(a.nach_woche)}
         </span>
+        <GrundChips gruende={gruende} />
       </li>
     );
   }
@@ -93,6 +94,7 @@ function Aenderung({ a, titel, faecher }: { a: PostenAenderung; titel: Record<st
       <span className="klein gedaempft">
         {wort} · Woche {wochenText(a.woche)}
       </span>
+      <GrundChips gruende={gruende} />
     </li>
   );
 }
@@ -236,8 +238,14 @@ export function PlanTutor({
                     </li>
                   )),
                 )}
-                {v.vergleich.posten.map((a, i) => (
-                  <Aenderung key={i} a={a} titel={seite.titel} faecher={faecher} />
+                {inLernreihenfolge(v.vergleich.posten, seite.begruendung?.[v.id]).map(({ a, gruende }, i) => (
+                  <Aenderung
+                    key={i}
+                    a={a}
+                    titel={seite.titel}
+                    faecher={faecher}
+                    gruende={gruende}
+                  />
                 ))}
               </ul>
               {(v.bedacht?.length || v.nachteile?.length || v.hinweis) && (

@@ -115,6 +115,8 @@ export interface PlanSeiteDaten {
   rest: WochenendeVorschlag | null;
   vorschlaege: PlanVorschlag[];
   titel: Record<string, string>;
+  /** Per proposal its open blocks in learning order, each with the short reasons for its place. */
+  begruendung?: Record<string, { posten: string; gruende: string[] }[]>;
 }
 
 export interface PlanApi {
