@@ -1720,15 +1720,11 @@ async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_sile
         assert_eq!(aufrufe[0].system.matches(REGIE_KOPF).count(), 1);
         assert!(aufrufe[0].system.ends_with(&state.system_regie()));
     }
-    // Lightweight post-stream guardrail telemetry warnings are still recorded.
-    assert!(r
-        .warnungen
-        .iter()
-        .any(|w| w.contains("Formel trotz gesperrtem Gate")));
-    assert!(r
-        .warnungen
-        .iter()
-        .any(|w| w.contains("Pseudofrage entfernt")));
+    // Guardrail findings go to the app log only, never into the visible hint line.
+    assert!(r.warnungen.is_empty(), "{:?}", r.warnungen);
+    let log = std::fs::read_to_string(lern_core::applog::pfad(&v)).unwrap();
+    assert!(log.contains("Formel trotz gesperrtem Gate"), "{log}");
+    assert!(log.contains("Pseudofrage entfernt"), "{log}");
 
     // Pre-existing `# Didaktik-Regie` in `system_zusatz` is never duplicated.
     let doppelt = format!("\n\n{}", state.system_regie());
@@ -1766,10 +1762,9 @@ async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_sile
         "Alles klar? Welche Größe bleibt ohne Reibung konstant?"
     );
     assert_eq!(empfangen_dup.lock().unwrap().len(), 2);
-    assert!(r_dup
-        .warnungen
-        .iter()
-        .any(|w| w.contains("Pseudofrage entfernt")));
+    assert!(r_dup.warnungen.is_empty(), "{:?}", r_dup.warnungen);
+    let log = std::fs::read_to_string(lern_core::applog::pfad(&v)).unwrap();
+    assert_eq!(log.matches("Pseudofrage entfernt").count(), 2, "{log}");
     assert_eq!(spion_dup.aufrufe.lock().unwrap().len(), 1);
     assert_eq!(
         spion_dup.aufrufe.lock().unwrap()[0]
