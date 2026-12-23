@@ -601,6 +601,16 @@ describe("BrettFlaeche", () => {
         await act(async () => wbRoot.unmount());
         wb.remove();
       }
+
+      // With an active A4 writing sheet (`data-stift-aktiv="true"`), cap zoom at 100 % so the sheet is not over-zoomed
+      // to 130 % and cut off below the toolbar, while preserving top alignment (AT1673, #2760).
+      await zeige({ ...leer, id: "AT2760-STIFT", elemente: [vorbereitet] });
+      const stiftKnoten = box.querySelector<HTMLElement>('[data-id="LB-V"]')!;
+      stiftKnoten.setAttribute("data-stift-aktiv", "true");
+      await act(async () => void document.dispatchEvent(new CustomEvent(BLATT_ZEIGEN, { detail: "LB-V" })));
+      const stiftKam = kam()!;
+      expect(stiftKam.k).toBeLessThanOrEqual(1);
+      expect(stiftKam.y).toBeCloseTo(KACHEL_RAND, 1);
     } finally {
       breit.mockRestore();
       hoch.mockRestore();

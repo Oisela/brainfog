@@ -767,4 +767,35 @@ describe("Windows Stylus Engine integration on BrettFlaeche, StrichKachel and Lo
       efp.mockRestore();
     }
   });
+
+  it("resets Nur-Stift and stylus tool bar when switching to another whiteboard (#2763)", async () => {
+    await renderBoard();
+    await act(async () => werkzeug.setze("stift"));
+
+    const nurStiftBtn = () => host.querySelector<HTMLButtonElement>('[data-testid="brett-nur-stift"]');
+    expect(nurStiftBtn()).not.toBeNull();
+    await act(async () => nurStiftBtn()!.click());
+    expect(nurStiftBtn()!.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem(NUR_STIFT_KEY)).toBe("an");
+
+    // 1. Switch board via prop update (same BrettFlaeche instance).
+    const zweitesBrett: BrettStand = { ...STAND, id: "STIFT_B2", titel: "Zweites Brett" };
+    await renderBoard(zweitesBrett);
+    expect(nurStiftBtn()).toBeNull();
+    expect(localStorage.getItem(NUR_STIFT_KEY)).toBe("aus");
+    expect(werkzeug.wahl()).toBe("schieben");
+
+    // 2. Activate Nur-Stift again on board 2, then unmount and mount board 3 (as TutorSeite does via key={brett.brett}).
+    await act(async () => werkzeug.setze("stift"));
+    await act(async () => nurStiftBtn()!.click());
+    expect(nurStiftBtn()!.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    const drittesBrett: BrettStand = { ...STAND, id: "STIFT_B3", titel: "Drittes Brett" };
+    await renderBoard(drittesBrett);
+    expect(nurStiftBtn()).toBeNull();
+    expect(localStorage.getItem(NUR_STIFT_KEY)).toBe("aus");
+    expect(werkzeug.wahl()).toBe("schieben");
+  });
 });

@@ -1180,6 +1180,21 @@
     grid-template-columns: min(var(--hans-spalte, 280px), 38vw) minmax(0, 1fr);
   }
 }
+@media (max-width: 1000px) {
+  .shell:has(> .hans-unten.hans-seite) .hans-karte-kopf {
+    gap: var(--s-fein) var(--s1);
+    padding: var(--s2) var(--s2) var(--s2) calc(var(--s2) + var(--knopf-h-klein) + var(--s1));
+  }
+  .shell:has(> .hans-unten.hans-seite) .hans-karte-kopf > .hans-neu-chat {
+    order: 1;
+    margin-left: auto;
+  }
+  .shell:has(> .hans-unten.hans-seite) .hans-karte-kopf > .hans-hilfen {
+    order: 2;
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
 /* Border, drag handle and collapse sign mirroring apply at all widths (reiter-links.css keeps the column active below 760 px too). */
 .shell:has(> .hans-unten.hans-links) > .hans-unten {
   border-left: 0;

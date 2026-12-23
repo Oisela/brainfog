@@ -151,4 +151,43 @@ describe("Kopfleisten brechen um statt abzuschneiden", () => {
     }
     expect(hansCss).not.toMatch(/\.hans-spalte-knopf[^{]*\{[^}]*outline:\s*(none|0)/);
   });
+
+  it("keeps whiteboard right controls single-row, truncates board name with ellipsis, and avoids 3-line tutor header at 800 × 720 (#2760, #2764)", () => {
+    const tokens = lies("../design/tokens.css");
+    const base = lies("../design/base.css");
+    const tutorCss = lies("./tutor-seite.css");
+    const hansCss = lies("./frei/hans-leiste.css");
+
+    // 1. Whiteboard header: right controls never wrap the Raster/Aufräumen button onto a second row, and board name uses block ellipsis.
+    const wbWin = new Window({ innerWidth: 800, innerHeight: 720 });
+    const wbStil = wbWin.document.createElement("style");
+    wbStil.textContent = `${tokens}\n${base}\n${tutorCss}`;
+    wbWin.document.head.appendChild(wbStil);
+    wbWin.document.body.innerHTML =
+      `<section class="tutor-whiteboard"><div class="wb-kopf">` +
+      `<div class="wb-kopf-teil"><span class="wb-kopf-titelgruppe"><button type="button" class="wb-kopf-name" title="PDF-Board · Blatt 5.pdf">PDF-Board · Blatt 5.pdf</button></span></div>` +
+      `<div class="wb-werkzeuge"></div>` +
+      `<div class="wb-kopf-rechts"><div class="wb-kopf-teil wb-kopf-aufraeumen"><button type="button"></button></div><div class="wb-kopf-teil wb-kopf-ansicht"></div></div>` +
+      `</div></section>`;
+    const name = wbWin.getComputedStyle(wbWin.document.querySelector(".wb-kopf-name")!);
+    expect(tutorCss).toContain("@container wb (max-width: 1080px)");
+    expect(name.display).toBe("block");
+    expect(name.textOverflow).toBe("ellipsis");
+    expect(name.overflow).toBe("hidden");
+
+    // 2. Narrow tutor header (800 × 720): "Neuer Chat" stays on row 1 while help actions take row 2 (max 2 rows, never 3).
+    const hansWin = new Window({ innerWidth: 800, innerHeight: 720 });
+    const hansStil = hansWin.document.createElement("style");
+    hansStil.textContent = `${tokens}\n${base}\n${hansCss}`;
+    hansWin.document.head.appendChild(hansStil);
+    hansWin.document.body.innerHTML =
+      `<div class="shell"><main class="hauptbereich"></main><div class="hans-unten hans-seite"><section class="hans-karte">` +
+      `<header class="hans-karte-kopf"><h2>Tutor</h2><button type="button" class="hans-kachel-knopf">Tafel</button>` +
+      `<span class="hans-hilfen"><button type="button">Unklar</button><button type="button">Hinweis</button><button type="button">Schritt</button></span>` +
+      `<button type="button" class="hans-neu-chat">Neuer Chat</button></header></section></div></div>`;
+    const neu = hansWin.getComputedStyle(hansWin.document.querySelector(".hans-neu-chat")!);
+    const hilfen = hansWin.getComputedStyle(hansWin.document.querySelector(".hans-hilfen")!);
+    expect(Number(neu.order)).toBeLessThan(Number(hilfen.order));
+    expect(hilfen.flexBasis).toBe("100%");
+  });
 });

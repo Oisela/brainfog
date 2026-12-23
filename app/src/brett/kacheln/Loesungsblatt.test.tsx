@@ -657,16 +657,16 @@ describe("Kachel loesungsblatt", () => {
   it("on the board, the wheel over a line too wide even at half size scrolls that line, not the board", async () => {
     const stand = { id: "b1", titel: "Probe", elemente: [{ ...el, wer: "tutor" }], fremde: [], verbindungen: [], schritte: [], gemeldet: [] };
     await act(async () => root.render(<BrettFlaeche stand={stand as unknown as BrettStand} />));
-    const raster = q(".brett-raster");
-    const vorher = raster.style.transform;
+    const welt = q(".brett-welt");
+    const vorher = welt.style.transform;
     const zeile = q(`[data-zeile="${id(14)}"] .lb-scroll`);
     zeile.classList.add("lb-zu-breit");
     await act(async () => zeile.firstElementChild!.dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true, cancelable: true })));
     expect(zeile.scrollLeft).toBe(40);
-    expect(raster.style.transform).toBe(vorher);
+    expect(welt.style.transform).toBe(vorher);
     // Elsewhere on the sheet the wheel still moves the board.
     await act(async () => q(".lb-titel").dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true, cancelable: true })));
-    expect(raster.style.transform).not.toBe(vorher);
+    expect(welt.style.transform).not.toBe(vorher);
   });
 
   it("„↓ PDF“ sends the laid-out pages and the sheet beside the board, and says where it went (A1b)", async () => {
