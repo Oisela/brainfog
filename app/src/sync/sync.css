@@ -36,6 +36,25 @@
   min-width: 0;
 }
 
+.sync-zeit {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-status-knopf {
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  cursor: pointer;
+}
+
+.sync-status-knopf:hover {
+  background: var(--faint);
+  border-color: var(--rule);
+}
+
 .sync-dateiliste {
   list-style: none;
   margin: 0;
@@ -213,6 +232,13 @@
   color: var(--ink);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.sync-popover .sync-hinweis {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
 }
 
 .sync-schluessel-box {
