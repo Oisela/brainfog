@@ -478,6 +478,7 @@
 }
 
 .kachel-popup-kopf {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -493,7 +494,18 @@
   margin: var(--s1) 0 0;
 }
 
+.kachel-popup-inhalt {
+  /* The question area scrolls, so the save/close buttons stay in reach in a low window. */
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.kachel-popup-inhalt > .kachel-abf-kurz {
+  height: auto;
+}
+
 .kachel-popup-fuss {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;

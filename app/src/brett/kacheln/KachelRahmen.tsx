@@ -2,7 +2,8 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { SymbolBild } from "../../design/SymbolBild";
 import { KontextMenue } from "../../explorer/KontextMenue";
 import { Markdown } from "../../markdown/Markdown";
-import { kachelPopup } from "./KachelPopup";
+import { useVerlauf } from "../api";
+import { einstiegAusVerlauf, einstiegZusammenfassung, kachelPopup } from "./KachelPopup";
 import type { BrettPopup } from "../../../../typen/BrettPopup";
 import "./standard.css";
 
@@ -147,13 +148,24 @@ export function AnwendungKachel({
 /** Compact tile copy left behind by a closed Einstieg / Abschluss pop-up (`art: "kopie"`, 0.9, WBB1). */
 export function KopieKachel({
   el,
+  brett = null,
   style,
 }: {
   el: { id: string; popup: BrettPopup; titel?: string };
+  brett?: string | null;
   style: CSSProperties;
 }) {
   const istEinstieg = el.popup === "einstieg";
   const titel = el.titel ?? (istEinstieg ? "Einstieg · Kurz-Check" : "Abschluss · Gehirn-Update");
+  const verlauf = useVerlauf(istEinstieg ? brett : null);
+  const einstiegStand = istEinstieg && brett ? einstiegAusVerlauf(verlauf) : null;
+  const einstiegText = !brett
+    ? "Klick auf „Kurz-Check öffnen“, um den Einstieg zu öffnen."
+    : einstiegStand
+      ? einstiegZusammenfassung(einstiegStand)
+      : "Kein Einstieg-Kurz-Check für dieses Whiteboard.";
+
+  const knopfText = istEinstieg ? "Kurz-Check öffnen" : "Auswahl öffnen";
   return (
     <KachelRahmen
       id={el.id}
@@ -162,15 +174,19 @@ export function KopieKachel({
       style={style}
       testId={`kachel-kopie-${el.popup}`}
       fuss={
-        <button type="button" className="primaer" onClick={() => kachelPopup.oeffne(el.popup)}>
-          {istEinstieg ? "Kurz-Check öffnen" : "Auswahl öffnen"}
+        <button
+          type="button"
+          className="primaer"
+          title={knopfText}
+          aria-label={knopfText}
+          onClick={() => kachelPopup.oeffne(el.popup)}
+        >
+          {knopfText}
         </button>
       }
     >
       <p className="gedaempft klein">
-        {istEinstieg
-          ? kachelPopup.ergebnis()
-          : "Entscheide, was du auswendig lernst, nur verstehst oder weglässt."}
+        {istEinstieg ? einstiegText : "Entscheide, was du auswendig lernst, nur verstehst oder weglässt."}
       </p>
     </KachelRahmen>
   );

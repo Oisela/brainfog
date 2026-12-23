@@ -214,6 +214,15 @@ function ladeVerlaufEintrag(api: BrettApi, id: string, eintrag: VerlaufEintrag) 
   );
 }
 
+/** Pushes freshly read `wb_…` events into active `useVerlauf(id)` subscribers (e.g. right after `protokolliere`). */
+export function verlaufAktualisieren(id: string, werte: BrettEreignis[], api: BrettApi = tauriBrettApi): void {
+  const eintrag = verlaufSpeicher.get(api)?.eintraege.get(id);
+  if (!eintrag) return;
+  eintrag.gen++;
+  eintrag.werte = werte;
+  for (const fn of eintrag.hoerer) fn();
+}
+
 /**
  * The `wb_…` events of whiteboard `id`, read again whenever the shell says they may have grown;
  * `[]` without a board or when they cannot be read (outside the app), so what shows them stays away.

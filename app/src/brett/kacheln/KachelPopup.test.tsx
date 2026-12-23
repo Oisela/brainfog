@@ -3,11 +3,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { KopieKachel } from "./KachelRahmen";
 import { KachelPopup, kachelPopup } from "./KachelPopup";
 import type { Vorschlag } from "../../../../typen/AbschlussVorschlag";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -157,6 +159,328 @@ describe("Abschluss-Pop-up „Ins Gehirn übernehmen“ (0.9, WBB1P)", () => {
 
   it("closes when the board changes, so a choice never lands on another board", async () => {
     await zeige();
+    await act(async () => root.render(<KachelPopup brett="B2" />));
+    expect(box.querySelector('[role="dialog"]')).toBeNull();
+  });
+});
+
+describe("Einstieg-Kurz-Check Pop-up (0.9, AT0864-EK)", () => {
+  const F1 = {
+    art: "wb_frage",
+    brett: "B1",
+    frage: "F1",
+    plan: "P1",
+    form: "einstieg",
+    text: "Wie hängt $E$ innen von $r$ ab?",
+    optionen: [
+      { text: "linear", erklaerung: "Ladung wächst mit r³." },
+      { text: "1/r²", erklaerung: "Das gilt außen." },
+    ],
+    richtig: [0],
+  };
+  const F2 = {
+    art: "wb_frage",
+    brett: "B1",
+    frage: "F2",
+    plan: "P1",
+    form: "einstieg",
+    text: "Was gilt im Faraday-Käfig?",
+    optionen: [{ text: "E = 0" }, { text: "E = const ≠ 0" }],
+    richtig: [0],
+  };
+
+  let log: Record<string, unknown>[];
+  let verlauf: () => Promise<Record<string, unknown>[]>;
+  let protokoll: (ereignis: Record<string, unknown>) => Promise<void>;
+  let wbHoerer: (() => void) | null;
+  const protokolliert = () =>
+    ruf.mock.calls
+      .filter(([b]) => b === "wb_protokoll")
+      .map(([, a]) => (a as { ereignis: Record<string, unknown> }).ereignis);
+
+  const haengeInsLog = (ereignis: Record<string, unknown>) => {
+    if (ereignis.art === "wb_frage_beantwortet" && typeof ereignis.gewaehlt === "number") {
+      const frage = log.find((e) => e.art === "wb_frage" && e.frage === ereignis.frage);
+      const richtigListe = Array.isArray(frage?.richtig) ? frage.richtig : [0];
+      log.push({ ...ereignis, richtig: richtigListe.includes(ereignis.gewaehlt) });
+    } else {
+      log.push({ ...ereignis });
+    }
+  };
+
+  beforeEach(() => {
+    log = [{ art: "wb_plan", brett: "B1", plan: "P1" }, F1, F2];
+    verlauf = async () => [...log];
+    protokoll = async (ereignis) => {
+      haengeInsLog(ereignis);
+    };
+    wbHoerer = null;
+    vi.mocked(listen).mockReset();
+    vi.mocked(listen).mockImplementation(async (ev, cb) => {
+      if (ev === "wb") wbHoerer = () => cb({ event: "wb", id: 1, payload: undefined });
+      return () => {
+        if (ev === "wb") wbHoerer = null;
+      };
+    });
+    ruf.mockImplementation((b, a) => {
+      if (b === "wb_verlauf") return verlauf();
+      if (b === "wb_protokoll") return protokoll((a as { ereignis: Record<string, unknown> }).ereignis);
+      return Promise.resolve(null);
+    });
+  });
+
+  it("opens from KopieKachel, loads real Einstieg questions, persists answers + wb_einstieg and updates KopieKachel", async () => {
+    await act(async () => {
+      root.render(
+        <>
+          <KopieKachel el={{ id: "k-ein", popup: "einstieg" }} brett="B1" style={{}} />
+          <KachelPopup brett="B1" />
+        </>,
+      );
+      await Promise.resolve();
+    });
+    expect(box.querySelector('[data-testid="kachel-kopie-einstieg"]')?.textContent).toContain("2 Fragen offen");
+
+    await klick(knopf("Kurz-Check öffnen"));
+    expect(ruf).toHaveBeenCalledWith("wb_verlauf", { id: "B1" });
+    expect(box.textContent).not.toContain("Kein Kurz-Check geladen.");
+    expect(box.textContent).toContain("Wie hängt");
+    expect(knopf("Einstieg speichern").disabled).toBe(true);
+
+    // Question 1: mark as "Geraten", choose correct option "linear"
+    await klick(knopf("Geraten"));
+    const optLinear = [...box.querySelectorAll<HTMLButtonElement>(".kachel-std-optionen button")].find((b) =>
+      b.textContent?.includes("linear"),
+    )!;
+    await klick(optLinear);
+    expect(knopf("Einstieg speichern").disabled).toBe(false);
+
+    // Question 2: click "Weiter →", then "Weiß ich nicht"
+    await klick(knopf("Weiter →"));
+    await klick(knopf("Weiß ich nicht"));
+
+    await klick(knopf("Einstieg speichern"));
+    expect(protokolliert()).toEqual([
+      { art: "wb_frage_beantwortet", brett: "B1", frage: "F1", gewaehlt: 0, geraten: true },
+      { art: "wb_frage_uebergangen", brett: "B1", frage: "F2", weiss_nicht: true },
+      { art: "wb_einstieg", brett: "B1", fragen: ["F1", "F2"], plan: "P1" },
+    ]);
+    expect(box.querySelector('p[role="status"]')?.textContent).toBe("Kurz-Check abgeschlossen: 1 von 2 richtig.");
+    expect(knopf("Einstieg speichern")).toBeUndefined();
+    expect(box.querySelector('[data-testid="kachel-kopie-einstieg"]')?.textContent).toContain(
+      "Kurz-Check abgeschlossen: 1 von 2 richtig.",
+    );
+  });
+
+  it("shows option erklaerung on a wrong answer and keeps the first attempt after clicking Nochmal", async () => {
+    log = [{ art: "wb_plan", brett: "B1", plan: "P1" }, F1];
+    await act(async () => root.render(<KachelPopup brett="B1" />));
+    await act(async () => kachelPopup.oeffne("einstieg"));
+
+    // Choose wrong option "1/r²" (index 1)
+    const optFalsch = [...box.querySelectorAll<HTMLButtonElement>(".kachel-std-optionen button")].find((b) =>
+      b.textContent?.includes("1/r²"),
+    )!;
+    await klick(optFalsch);
+
+    // Real `erklaerung` text from the log must be shown
+    const erklaerung = box.querySelector(".kachel-std-erklaerung")?.textContent ?? "";
+    expect(erklaerung).toContain("Das gilt außen.");
+    expect(erklaerung).toContain("Ladung wächst mit r³.");
+
+    // Retry with "Nochmal" and choose correct option "linear" (index 0)
+    await klick(knopf("Nochmal"));
+    const optRichtig = [...box.querySelectorAll<HTMLButtonElement>(".kachel-std-optionen button")].find((b) =>
+      b.textContent?.includes("linear"),
+    )!;
+    await klick(optRichtig);
+
+    await klick(knopf("Einstieg speichern"));
+    expect(protokolliert()).toEqual([
+      { art: "wb_frage_beantwortet", brett: "B1", frage: "F1", gewaehlt: 1 },
+      { art: "wb_einstieg", brett: "B1", fragen: ["F1"], plan: "P1" },
+    ]);
+    expect(box.querySelector('p[role="status"]')?.textContent).toBe("Kurz-Check abgeschlossen: 0 von 1 richtig.");
+  });
+
+  it("prefers already logged answers over local clicks and reads the authoritative result from wb_verlauf", async () => {
+    log = [
+      { art: "wb_plan", brett: "B1", plan: "P1" },
+      F1,
+      { art: "wb_frage_beantwortet", brett: "B1", frage: "F1", gewaehlt: 1, richtig: false },
+    ];
+    await act(async () => root.render(<KachelPopup brett="B1" />));
+    await act(async () => kachelPopup.oeffne("einstieg"));
+
+    // Even if the user clicks the correct option locally, the logged wrong answer must win
+    const optRichtig = [...box.querySelectorAll<HTMLButtonElement>(".kachel-std-optionen button")].find((b) =>
+      b.textContent?.includes("linear"),
+    )!;
+    await klick(optRichtig);
+    await klick(knopf("Einstieg speichern"));
+
+    expect(protokolliert()).toEqual([{ art: "wb_einstieg", brett: "B1", fragen: ["F1"], plan: "P1" }]);
+    expect(box.querySelector('p[role="status"]')?.textContent).toBe("Kurz-Check abgeschlossen: 0 von 1 richtig.");
+  });
+
+  it("guards double clicks while saving and blocks closing until persistence completes", async () => {
+    let fertig!: () => void;
+    protokoll = (e) =>
+      new Promise<void>((ok) => {
+        fertig = () => {
+          haengeInsLog(e);
+          ok();
+        };
+      });
+    await act(async () => root.render(<KachelPopup brett="B1" />));
+    await act(async () => kachelPopup.oeffne("einstieg"));
+    await klick(knopf("Weiß ich nicht"));
+
+    const b = knopf("Einstieg speichern");
+    await act(async () => {
+      b.click();
+      b.click();
+    });
+    expect(protokolliert()).toHaveLength(1);
+    await klick(box.querySelector('[aria-label="Schließen"]')!);
+    expect(box.querySelector('[role="dialog"]')).not.toBeNull();
+
+    // Resolve remaining sequential writes
+    protokoll = async (e) => {
+      haengeInsLog(e);
+    };
+    await act(async () => fertig());
+    expect(box.querySelector('p[role="status"]')?.textContent).toBe("Kurz-Check abgeschlossen: 0 von 2 richtig.");
+  });
+
+  it("shows core error on persistence failure and retries without duplicating already-saved questions", async () => {
+    let failOnEinstieg = true;
+    protokoll = async (e) => {
+      if (failOnEinstieg && e.art === "wb_einstieg") throw "Vault gesperrt";
+      haengeInsLog(e);
+    };
+    await act(async () => root.render(<KachelPopup brett="B1" />));
+    await act(async () => kachelPopup.oeffne("einstieg"));
+    const optLinear = [...box.querySelectorAll<HTMLButtonElement>(".kachel-std-optionen button")].find((b) =>
+      b.textContent?.includes("linear"),
+    )!;
+    await klick(optLinear);
+    await klick(knopf("Einstieg speichern"));
+
+    expect(box.querySelector('[role="alert"]')?.textContent).toContain("Vault gesperrt");
+    expect(protokolliert().map((e) => e.art)).toEqual(["wb_frage_beantwortet", "wb_frage_uebergangen", "wb_einstieg"]);
+
+    failOnEinstieg = false;
+    await klick(knopf("Einstieg speichern"));
+    // Retry must only send wb_einstieg, not duplicate F1/F2
+    expect(protokolliert().map((e) => e.art)).toEqual([
+      "wb_frage_beantwortet",
+      "wb_frage_uebergangen",
+      "wb_einstieg",
+      "wb_einstieg",
+    ]);
+    expect(box.querySelector('[role="alert"]')).toBeNull();
+    expect(box.querySelector('p[role="status"]')?.textContent).toBe("Kurz-Check abgeschlossen: 1 von 2 richtig.");
+  });
+
+  it("treats a second round of Einstieg questions without wb_plan as open until saved", async () => {
+    const f1OhnePlan = { ...F1, plan: undefined };
+    const f2OhnePlan = { ...F2, plan: undefined };
+    log = [
+      f1OhnePlan,
+      { art: "wb_frage_beantwortet", brett: "B1", frage: "F1", gewaehlt: 0, richtig: true },
+      { art: "wb_einstieg", brett: "B1", fragen: ["F1"] },
+      f2OhnePlan,
+    ];
+    await act(async () => root.render(<KachelPopup brett="B1" />));
+    await act(async () => kachelPopup.oeffne("einstieg"));
+
+    // Second round (F2) is open, not marked completed by the earlier wb_einstieg
+    expect(box.textContent).toContain("Faraday-Käfig");
+    expect(box.textContent).not.toContain("Kurz-Check abgeschlossen");
+    expect(knopf("Einstieg speichern")).toBeDefined();
+
+    const optNull = [...box.querySelectorAll<HTMLButtonElement>(".kachel-std-optionen button")].find((b) =>
+      b.textContent?.includes("E = 0"),
+    )!;
+    await klick(optNull);
+    await klick(knopf("Einstieg speichern"));
+
+    expect(protokolliert()).toEqual([
+      { art: "wb_frage_beantwortet", brett: "B1", frage: "F2", gewaehlt: 0 },
+      { art: "wb_einstieg", brett: "B1", fragen: ["F2"] },
+    ]);
+    expect(box.querySelector('p[role="status"]')?.textContent).toBe("Kurz-Check abgeschlossen: 1 von 1 richtig.");
+  });
+
+  it("renders honest empty, skipped (even with questions), completed and error states without a save button", async () => {
+    // Empty board (or newer plan without Einstieg questions)
+    verlauf = async () => [{ art: "wb_plan", brett: "B1", plan: "P0" }, F1, { art: "wb_plan", brett: "B1", plan: "P2" }];
+    await act(async () => root.render(<KachelPopup brett="B1" />));
+    await act(async () => kachelPopup.oeffne("einstieg"));
+    expect(box.textContent).toContain("keinen Einstieg-Kurz-Check");
+    expect(knopf("Einstieg speichern")).toBeUndefined();
+    await klick(knopf("Schließen"));
+
+    // Skipped Einstieg with existing questions must still report skipped, not "0 von 2 richtig"
+    verlauf = async () => [
+      { art: "wb_plan", brett: "B1", plan: "P2" },
+      F1,
+      F2,
+      { art: "wb_einstieg", brett: "B1", plan: "P2", uebersprungen: true },
+    ];
+    await act(async () => kachelPopup.oeffne("einstieg"));
+    expect(box.textContent).toContain("Einstieg für diese Lektion übersprungen.");
+    expect(box.textContent).not.toContain("0 von 2 richtig");
+    expect(knopf("Einstieg speichern")).toBeUndefined();
+    await klick(knopf("Schließen"));
+
+    // Already completed Einstieg
+    verlauf = async () => [
+      { art: "wb_plan", brett: "B1", plan: "P1" },
+      F1,
+      F2,
+      { art: "wb_frage_beantwortet", brett: "B1", frage: "F1", gewaehlt: 0, richtig: true },
+      { art: "wb_frage_uebergangen", brett: "B1", frage: "F2", weiss_nicht: true },
+      { art: "wb_einstieg", brett: "B1", plan: "P1", fragen: ["F1", "F2"] },
+    ];
+    await act(async () => kachelPopup.oeffne("einstieg"));
+    expect(box.querySelector('[role="status"]')?.textContent).toContain("Kurz-Check abgeschlossen: 1 von 2 richtig.");
+    expect(knopf("Einstieg speichern")).toBeUndefined();
+    await klick(knopf("Schließen"));
+
+    // Load failure
+    verlauf = () => Promise.reject("Verlauf nicht lesbar");
+    await act(async () => kachelPopup.oeffne("einstieg"));
+    expect(box.querySelector('[role="alert"]')?.textContent).toContain("Verlauf nicht lesbar");
+    expect(knopf("Einstieg speichern")).toBeUndefined();
+  });
+
+  it("updates KopieKachel reactively on wb history events and closes pop-up when the board changes", async () => {
+    log = [];
+    await act(async () => {
+      root.render(
+        <>
+          <KopieKachel el={{ id: "k-ein", popup: "einstieg" }} brett="B1" style={{}} />
+          <KachelPopup brett="B1" />
+        </>,
+      );
+      await Promise.resolve();
+    });
+    expect(box.querySelector('[data-testid="kachel-kopie-einstieg"]')?.textContent).toContain(
+      "Kein Einstieg-Kurz-Check für dieses Whiteboard.",
+    );
+
+    // Tutor posts Einstieg question externally; shell emits "wb" event -> KopieKachel refreshes via useVerlauf
+    log = [{ art: "wb_plan", brett: "B1", plan: "P1" }, F1];
+    await act(async () => {
+      wbHoerer?.();
+      await Promise.resolve();
+    });
+    expect(box.querySelector('[data-testid="kachel-kopie-einstieg"]')?.textContent).toContain("1 Frage offen");
+
+    await act(async () => kachelPopup.oeffne("einstieg"));
+    expect(box.querySelector('[role="dialog"]')).not.toBeNull();
     await act(async () => root.render(<KachelPopup brett="B2" />));
     expect(box.querySelector('[role="dialog"]')).toBeNull();
   });
