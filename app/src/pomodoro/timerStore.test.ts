@@ -8,7 +8,7 @@ vi.mock("../einstellungen/befehle", () => ({
 }));
 
 import { lernpauseMerken } from "../einstellungen/befehle";
-import { fokusPauseMs, timerStore } from "./timerStore";
+import { fokusPauseMs, POMODORO_PRESETS, timerStore } from "./timerStore";
 
 afterEach(() => {
   timerStore.zuruecksetzen();
@@ -126,5 +126,44 @@ describe("wall clock", () => {
     ab = timerStore.abonniere(() => {});
     expect(vi.getTimerCount()).toBe(1);
     expect(timerStore.zustand().vergangenMs).toBe(MIN);
+  });
+
+  it("applies Pomodoro presets across idle, running, and paused states without losing elapsed time", () => {
+    expect(POMODORO_PRESETS).toEqual([
+      { arbeitMin: 15, pauseMin: 3 },
+      { arbeitMin: 25, pauseMin: 5 },
+      { arbeitMin: 50, pauseMin: 10 },
+    ]);
+
+    // Idle
+    timerStore.setzeLaengen(15, 3);
+    expect(timerStore.zustand()).toMatchObject({ status: "bereit", arbeitMin: 15, pauseMin: 3, vergangenMs: 0 });
+
+    // Running: elapsed time and startZeit stay intact
+    timerStore.starte();
+    const start = timerStore.zustand().startZeit;
+    vi.advanceTimersByTime(4 * MIN);
+    timerStore.setzeLaengen(50, 10);
+    expect(timerStore.zustand()).toMatchObject({
+      status: "laeuft",
+      arbeitMin: 50,
+      pauseMin: 10,
+      vergangenMs: 4 * MIN,
+      startZeit: start,
+    });
+
+    // Paused: elapsed time stays intact and resumes with the new preset
+    timerStore.pausiere();
+    timerStore.setzeLaengen(25, 5);
+    expect(timerStore.zustand()).toMatchObject({
+      status: "pausiert",
+      arbeitMin: 25,
+      pauseMin: 5,
+      vergangenMs: 4 * MIN,
+      startZeit: start,
+    });
+    timerStore.starte();
+    vi.advanceTimersByTime(MIN);
+    expect(timerStore.zustand().vergangenMs).toBe(5 * MIN);
   });
 });
