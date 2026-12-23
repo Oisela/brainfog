@@ -2690,6 +2690,7 @@ describe("Explorer", () => {
       await act(async () =>
         sendeDateiEditEreignis({
           art: "bearbeitet",
+          neu_angelegt: false,
           token: "t1",
           pfad: "T3/main.tex",
           datei_vault: "a",

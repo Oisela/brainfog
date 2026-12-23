@@ -1403,6 +1403,10 @@ fn frage_kontext_mit(
         text.push_str(&g);
         text.push('\n');
     }
+    if let Some(z) = lern_core::datei_edit::kontext_zeilen(vault) {
+        text.push('\n');
+        text.push_str(&z);
+    }
     text
 }
 
@@ -3853,6 +3857,36 @@ mod tests {
             assert!(t.contains("Kurzgedächtnis"), "{t}");
             assert!(t.contains("T3 = Theoretische Physik 3"), "{t}");
         }
+    }
+
+    // #2821: the history has no tool results, so the tutor denied its own edit two turns later.
+    #[test]
+    fn the_next_turn_knows_the_edit_the_tutor_made() {
+        use lern_core::datei_edit::{bearbeiten, undo, EditAktion, Ziel};
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let k = FreiKontext {
+            ansicht: TUTOR.into(),
+            ..FreiKontext::default()
+        };
+        let text = || runden_kontext(&v, &k, "Was ist Supraleitung?", Local::now().fixed_offset());
+        assert!(!text().contains("datei_bearbeiten"));
+        let ziel = Ziel {
+            pfad: Some("00_Inbox/Fragen.md".into()),
+            ..Ziel::default()
+        };
+        let aktion = EditAktion::Volltext {
+            inhalt: "- Zeile\n".into(),
+        };
+        let e = bearbeiten(&v, &ziel, &aktion, Some("Zeile angehängt")).unwrap();
+        let t = text();
+        assert!(t.contains("„00_Inbox/Fragen.md“: Zeile angehängt\n"), "{t}");
+        undo(&v, &e.token).unwrap();
+        let t = text();
+        assert!(
+            t.contains("Zeile angehängt (vom Nutzer rückgängig gemacht)"),
+            "{t}"
+        );
     }
 
     #[test]

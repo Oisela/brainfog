@@ -1,21 +1,28 @@
+import { useLayoutEffect } from "react";
 import type { UndoInfo as DateiEditUndoInfo } from "../../../typen/DateiEditUndoInfo";
+import { zeigtImEditor } from "./dateiEdit";
 
 /**
- * 1-click undo bar shown directly in the editor after the tutor edited a file (#2738).
+ * 1-click undo bar shown directly in the editor after the tutor edited a file (#2738), or in the
+ * tutor window (`imFenster`) while no editor shows it (#2821).
  */
 export function TutorEditLeiste({
   info,
   laeuft = false,
   fehler = null,
+  imFenster = false,
   onRueckgaengig,
   onBehalten,
 }: {
   info: Pick<DateiEditUndoInfo, "token" | "zusammenfassung" | "neu_angelegt">;
   laeuft?: boolean;
   fehler?: string | null;
+  imFenster?: boolean;
   onRueckgaengig: () => void;
   onBehalten: () => void;
 }) {
+  // Before paint, so both bars never flash up together.
+  useLayoutEffect(() => (imFenster ? undefined : zeigtImEditor(info.token)), [imFenster, info.token]);
   return (
     <div className="tutor-edit-leiste" role="status" aria-live="polite" data-testid="tutor-edit-leiste">
       <div className="tutor-edit-leiste-text">

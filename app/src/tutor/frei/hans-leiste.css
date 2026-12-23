@@ -25,6 +25,10 @@
   min-width: 0;
   position: relative;
 }
+/* Built for the padded editor; the tutor window has no padding of its own at its top. */
+.hans-rechts > .tutor-edit-leiste {
+  margin: var(--s2) var(--s3) 0;
+}
 .hans-status {
   box-sizing: border-box;
   display: flex;

@@ -124,6 +124,7 @@ describe("TutorEditLeiste & Live-Datei-Edit (#2738)", () => {
     await act(async () => {
       listener?.({
         art: "bearbeitet",
+        neu_angelegt: false,
         token: "TOK-42",
         pfad: "quellen.bib",
         datei_vault: "v1",
@@ -204,6 +205,7 @@ describe("TutorEditLeiste & Live-Datei-Edit (#2738)", () => {
     await act(async () => {
       listener?.({
         art: "bearbeitet",
+        neu_angelegt: false,
         token: "TOK-CONFLICT",
         pfad: "notizen/test.md",
         datei_vault: "v1",

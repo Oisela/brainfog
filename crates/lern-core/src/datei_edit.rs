@@ -22,8 +22,12 @@ pub const MAX_DATEI_BYTES: usize = 512 * 1024;
 /// Strict case-insensitive extension allowlist for tutor text-file editing and opening.
 pub const ERLAUBTE_ENDUNGEN: &[&str] = &["md", "tex", "txt", "bib"];
 
-/// Maximum number of recent event files kept on disk in `.lern/datei-edit/ereignisse/`.
+/// Maximum number of recent event files kept on disk in `.lern/datei-edit/ereignisse/`, opens and
+/// edits counted apart: opening files must not push out the edits [`kontext_zeilen`] reports.
 const MAX_EREIGNIS_DATEIEN: usize = 40;
+
+/// How many of the newest edits go along with a question to the tutor.
+const MAX_KONTEXT_AENDERUNGEN: usize = 5;
 
 fn abgelehnt(msg: impl Into<String>) -> Error {
     Error::Rejected(msg.into())
@@ -131,6 +135,9 @@ pub enum DateiEditEreignis {
         kennung: Option<String>,
         zusammenfassung: String,
         zeit: String,
+        /// Undo removes the file. Missing in events written before 0.8.68.
+        #[serde(default)]
+        neu_angelegt: bool,
     },
     Zurueckgesetzt {
         token: String,
@@ -688,19 +695,12 @@ fn ereignis_senden(vault: &Vault, ereignis: &DateiEditEreignis) -> Result<String
     crate::atomic::write_json(&datei, ereignis)?;
 
     // Keep the event directory tidy.
-    if let Ok(entries) = std::fs::read_dir(&ordner) {
-        let mut namen: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| n.ends_with(".json"))
-            .collect();
-        if namen.len() > MAX_EREIGNIS_DATEIEN {
-            namen.sort();
-            let loeschen = namen.len() - MAX_EREIGNIS_DATEIEN;
-            for alt in namen.into_iter().take(loeschen) {
-                let _ = std::fs::remove_file(ordner.join(alt));
-            }
-        }
+    let oeffnen = |e: &DateiEditEreignis| matches!(e, DateiEditEreignis::Oeffnen { .. });
+    let mut gleiche = ereignisse_nach(vault, None).unwrap_or_default();
+    gleiche.retain(|(_, e)| oeffnen(e) == oeffnen(ereignis));
+    let zu_viele = gleiche.len().saturating_sub(MAX_EREIGNIS_DATEIEN);
+    for (alt, _) in &gleiche[..zu_viele] {
+        let _ = std::fs::remove_file(ordner.join(format!("{alt}.json")));
     }
 
     Ok(id)
@@ -773,6 +773,7 @@ pub fn bearbeiten(
             kennung: aufgeloest.kennung.clone(),
             zusammenfassung: text_zusammenfassung.clone(),
             zeit: erstellt_am,
+            neu_angelegt,
         },
     );
 
@@ -971,6 +972,54 @@ pub fn ereignisse_nach(
     Ok(out)
 }
 
+/// The newest tutor edits for the context of the next question. The chat history only carries words,
+/// so without this the tutor denies an edit it made and offers to write it a second time (#2821).
+pub fn kontext_zeilen(vault: &Vault) -> Option<String> {
+    let ereignisse = ereignisse_nach(vault, None).ok()?;
+    let zurueck: Vec<&str> = ereignisse
+        .iter()
+        .filter_map(|(_, e)| match e {
+            DateiEditEreignis::Zurueckgesetzt { token, .. } => Some(token.as_str()),
+            _ => None,
+        })
+        .collect();
+    let zeilen: Vec<String> = ereignisse
+        .iter()
+        .filter_map(|(_, e)| match e {
+            DateiEditEreignis::Bearbeitet {
+                token,
+                pfad,
+                zusammenfassung,
+                zeit,
+                ..
+            } => {
+                let zeit = chrono::DateTime::parse_from_rfc3339(zeit).ok()?;
+                // One line each: a summary must not pose as another line of the context.
+                let info = zusammenfassung.split_whitespace().collect::<Vec<_>>();
+                let info: String = info.join(" ").chars().take(160).collect();
+                let stand = if zurueck.contains(&token.as_str()) {
+                    " (vom Nutzer rückgängig gemacht)"
+                } else {
+                    ""
+                };
+                Some(format!(
+                    "- {} „{pfad}“: {info}{stand}\n",
+                    zeit.format("%d.%m. %H:%M")
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    if zeilen.is_empty() {
+        return None;
+    }
+    let neueste = &zeilen[zeilen.len().saturating_sub(MAX_KONTEXT_AENDERUNGEN)..];
+    Some(format!(
+        "Mit `datei_bearbeiten` wirklich ausgeführt (von der App bestätigt, auch aus anderen Chats; nicht abstreiten, nicht ungefragt wiederholen):\n{}",
+        neueste.concat()
+    ))
+}
+
 /// Watches `.lern/datei-edit/ereignisse/` and calls `bei_ereignis` when new events arrive.
 pub struct Wache {
     _watcher: RecommendedWatcher,
@@ -1004,6 +1053,51 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let v = Vault::init(dir.path()).unwrap();
         (dir, v)
+    }
+
+    #[test]
+    fn context_lines_confirm_edits_and_name_undone_ones() {
+        let (_dir, v) = test_vault();
+        assert!(kontext_zeilen(&v).is_none());
+        let ziel = Ziel {
+            pfad: Some("fragen.md".into()),
+            ..Default::default()
+        };
+        let anhaengen = |info: &str| {
+            let aktion = EditAktion::Einfuegen {
+                inhalt: "- Zeile\n".into(),
+                position: EinfuegePosition::Ende,
+            };
+            bearbeiten(&v, &ziel, &aktion, Some(info)).unwrap()
+        };
+        anhaengen("Zeile angehängt\nOffenes Fach: Optik");
+        let zweite = anhaengen("Noch eine");
+        let t = kontext_zeilen(&v).unwrap();
+        assert!(
+            t.contains("„fragen.md“: Zeile angehängt Offenes Fach: Optik\n"),
+            "one edit stays one line: {t}"
+        );
+        assert!(!t.contains("rückgängig"), "{t}");
+
+        undo(&v, &zweite.token).unwrap();
+        let t = kontext_zeilen(&v).unwrap();
+        let undone: Vec<_> = t.lines().filter(|z| z.contains("rückgängig")).collect();
+        assert_eq!(undone.len(), 1, "{t}");
+        assert!(undone[0].contains("Noch eine"), "{t}");
+
+        for i in 0..MAX_KONTEXT_AENDERUNGEN {
+            anhaengen(&format!("Nr {i}"));
+        }
+        let t = kontext_zeilen(&v).unwrap();
+        assert_eq!(t.matches("\n- ").count(), MAX_KONTEXT_AENDERUNGEN, "{t}");
+        assert!(!t.contains("Noch eine"), "only the newest: {t}");
+
+        for _ in 0..=MAX_EREIGNIS_DATEIEN {
+            oeffnen(&v, &ziel).unwrap();
+        }
+        assert_eq!(kontext_zeilen(&v).unwrap(), t, "opens push out no edit");
+        let dateien = std::fs::read_dir(ereignis_ordner(&v)).unwrap().count();
+        assert_eq!(dateien, MAX_EREIGNIS_DATEIEN + MAX_KONTEXT_AENDERUNGEN + 3);
     }
 
     #[test]
