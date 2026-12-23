@@ -117,6 +117,7 @@
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: var(--r-sm);
+  white-space: nowrap;
   cursor: pointer;
 }
 .sb-knopf:hover:not(:disabled) {

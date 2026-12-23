@@ -6,7 +6,7 @@ import { vorlesungStelle } from "../api";
 import { brettBildAblegen, brettKarteAnlegen, brettTonstelle, KARTE, neueId, whiteboardsListe, type BrettEreignis } from "./api";
 import { gesetzt } from "./formel/umformung";
 import { ZeileAntippen } from "./formel/Rechenzeile";
-import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rahmeGruppe, rahmenRand, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
+import { BLATT_ZEIGEN, EINHEIT, SEITEN, andockpunkt, naechsteSeite, KACHEL, KACHEL_FAHREN, KACHEL_RAND, KACHEL_ZEIGEN, beschriftung, entzerre, fahre, flagge, folge as folgeBlick, huelle, istMatrixZelle, mitte, passeKachel, passeKachelUnten, rahme, rahmeGruppe, rahmenRand, rad, spitze, ueberFenster, umSkizze, umweg, zoomUm, type Kamera, type Kiste } from "./geometrie";
 import type { Seite } from "../../../typen/Seite";
 import { AbgehaktKontext, BrettKontext, farbe, FeldKontext, KachelPlaetze, Karte, RahmenKontext, rahmenTitel, skizzen, skizzeVon, teilEinerSkizze, Text } from "./karten";
 import { dateiname, KachelLeiste, leistePlatz, mitRahmen, ueberDemNamen } from "./KachelLeiste";
@@ -163,6 +163,17 @@ function elementGeometrie(el: BrettLiegend, kiste?: Kiste): KachelGeometrie {
   const b = "b" in el && typeof el.b === "number" ? el.b * EINHEIT : 300;
   const h = "h" in el && typeof el.h === "number" ? el.h * EINHEIT : 100;
   return { id: el.id, x: el.x * EINHEIT, y: el.y * EINHEIT, breite: b, hoehe: h };
+}
+
+/** Tracks the last editable board across remounts so Nur-Stift & stylus tools reset on board switch (#2763). */
+let letztesEditBrettId: string | null = null;
+
+/** Caps zoom at 100 % for an active A4 writing sheet (#2760) while keeping top/bottom sheet alignment (AT1673). */
+function kameraFuerBlatt(el: { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k?: HTMLElement) {
+  const maxK = k?.dataset.stiftAktiv === "true" ? 1 : undefined;
+  return istVorbereitetesBlatt(el, k)
+    ? (kiste: Kiste, b: number, h: number) => passeKachel(kiste, b, h, KACHEL_RAND, maxK)
+    : (kiste: Kiste, b: number, h: number) => passeKachelUnten(kiste, b, h, KACHEL_RAND, maxK);
 }
 
 export function BrettFlaeche({
@@ -564,8 +575,7 @@ export function BrettFlaeche({
       folge(false);
       amBlatt.current = true;
       const k = [...(welt.current?.children ?? [])].find((n) => (n as HTMLElement).dataset?.id === blatt.id) as HTMLElement | undefined;
-      const vorbereitet = istVorbereitetesBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k);
-      zeige([blatt.id], true, kisten, vorbereitet ? passeKachel : passeKachelUnten);
+      zeige([blatt.id], true, kisten, kameraFuerBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k));
     };
     document.addEventListener(BLATT_ZEIGEN, zurueck);
     return () => document.removeEventListener(BLATT_ZEIGEN, zurueck);
@@ -805,9 +815,8 @@ export function BrettFlaeche({
         const blatt = (nr ? blaetter.find((e) => (e as { aufgabe?: string }).aufgabe === nr) : undefined) ?? blaetter[0];
         if (blatt) {
           const k = knoten.get(blatt.id);
-          const vorbereitet = istVorbereitetesBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k);
           wartetBlatt.current = k && !k.querySelector(".lb-titel") ? blatt.id : null;
-          zeige([blatt.id], false, m, vorbereitet ? passeKachel : passeKachelUnten);
+          zeige([blatt.id], false, m, kameraFuerBlatt(blatt as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, k));
         } else {
           wartetBlatt.current = null;
           // A lesson opens directly on its active explanation tile/step instead of zooming out to all future placeholders (WB2).
@@ -838,8 +847,7 @@ export function BrettFlaeche({
         const el = elemente.find((e) => e.id === id);
         wartetBlatt.current = null;
         if (folgt.current && m.has(id)) {
-          const vorbereitet = istVorbereitetesBlatt((el ?? {}) as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, wBlatt);
-          zeige([id], false, m, vorbereitet ? passeKachel : passeKachelUnten);
+          zeige([id], false, m, kameraFuerBlatt((el ?? {}) as { aufgabe?: string; angabe?: string; ausschnitte?: unknown[] }, wBlatt));
         }
       } else if (wBlatt) {
         // The loaded sheet can have the same size as its placeholder, or arrive after a failed first read.
@@ -1019,6 +1027,17 @@ export function BrettFlaeche({
     setUeberlappenRoh(localStorage.getItem(`brett.ueberlappen.${stand.id}`) === "an");
     setCoachAnRoh(leseCoachAn(stand.id));
   }, [stand.id]);
+  useLayoutEffect(() => {
+    if (!aendern || !brettId) return;
+    if (letztesEditBrettId && letztesEditBrettId !== brettId) {
+      setzeNurStift(false);
+      const aktuell = werkzeug.wahl();
+      if (aktuell === "stift" || aktuell === "radierer") {
+        werkzeug.setze("schieben");
+      }
+    }
+    letztesEditBrettId = brettId;
+  }, [aendern, brettId]);
   useEffect(() => {
     const geleert = (e: Event) => {
       if ((e as CustomEvent<string>).detail !== stand.id) return;

@@ -121,6 +121,8 @@
   flex: none;
 }
 .wb-kopf-name {
+  display: block;
+  text-align: left;
   min-height: var(--knopf-h);
   padding: 0 var(--s2);
   border-color: transparent;
@@ -1177,7 +1179,7 @@
    cleanly onto a centered second row so nothing squishes or collides (4. 12.). Keep col 2 at `auto`
    so `.wb-kopf-ansicht` never shrinks below its buttons and pokes into `.wb-pdf`, while `6rem`
    protects the folder and `+` buttons in col 1. 920 px: with „Zum Tutor“ the three groups need ~900 px. */
-@container wb (max-width: 920px) {
+@container wb (max-width: 1080px) {
   .tutor-whiteboard > .wb-kopf,
   .tutor-whiteboard:not(.pdf-offen) > .wb-kopf,
   .tutor-whiteboard.pdf-offen > .wb-kopf {
@@ -1237,6 +1239,38 @@
   }
   .wb-kopf-ansicht .brett-zoom {
     display: none;
+  }
+  .tutor-whiteboard > .wb-kopf > .wb-kopf-teil,
+  .wb-kopf-rechts > .wb-kopf-teil {
+    gap: var(--s-fein);
+    padding: var(--s-fein) var(--s1);
+  }
+  .wb-kopf-name {
+    max-width: none;
+    padding: 0 var(--s1);
+  }
+  .wb-kopf-ansicht .brett-steuerung {
+    gap: 0;
+  }
+  .wb-kopf-ansicht .brett-steuerung button,
+  .wb-kopf-aufraeumen button {
+    padding: 0 var(--s-fein);
+  }
+}
+@container wb (max-width: 440px) {
+  .tutor-whiteboard > .wb-kopf > .wb-kopf-teil:first-child {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .tutor-whiteboard > .wb-kopf > .wb-kopf-rechts {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: start;
+  }
+  .tutor-whiteboard > .wb-kopf > .wb-werkzeuge {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: start;
   }
 }
 /* AT2534: at <= 960 px with an open Tutor side column, a side-by-side PDF column crushes the
