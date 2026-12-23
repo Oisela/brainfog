@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { FachZeile } from "../api";
 import { fachFarbe } from "../ansichten/faecherHelfer";
 import { datumText } from "../ansichten/faecher-darstellung";
@@ -23,6 +23,33 @@ export interface OrdnerCortex {
   vaultId: string;
   ordner: string;
   dateien: Datei[];
+}
+
+export type CortexStatusFilter = "alle" | "aktiv" | "pruefung" | "pausiert";
+
+function hatPruefung(fach: FachZeile): boolean {
+  return Boolean(fach.termin && (fach.tage_bis ?? -1) >= 0);
+}
+
+function passtFachZurSuche(fach: FachZeile, q: string, bloecke?: readonly ThemenBlock[], frist?: Frist | null): boolean {
+  const felder: Array<string | null | undefined> = [fach.titel, fach.kurz, fach.angaben?.prof, frist?.titel];
+  for (const th of fach.themen) felder.push(th.titel, th.kapitel_titel);
+  if (bloecke) {
+    for (const b of bloecke) felder.push(b.titel, b.kapitel_titel);
+  }
+  return felder.some((s) => Boolean(s && s.toLocaleLowerCase().includes(q)));
+}
+
+function passtOrdnerZurSuche(ordner: OrdnerCortex, q: string): boolean {
+  if (ordner.ordner.toLocaleLowerCase().includes(q)) return true;
+  return ordner.dateien.some((d) => d.pfad.toLocaleLowerCase().includes(q));
+}
+
+function passtFachZumStatus(fach: FachZeile, filter: CortexStatusFilter): boolean {
+  if (filter === "alle") return true;
+  if (filter === "aktiv") return !fach.pausiert;
+  if (filter === "pruefung") return hatPruefung(fach);
+  return Boolean(fach.pausiert);
 }
 
 // Cortex overview (0.8.20, S4; docs/entwurf/v0.8.20/semesterplan/index.html, "Cortex"): one row per
@@ -184,6 +211,9 @@ export function CortexUebersicht({
   const cortexNamen = [...new Set([...faecher.filter((f) => !f.pausiert).map((f) => f.kurz ?? f.titel), ...ordnerCortexe.map((c) => c.ordner)].filter(Boolean))].join("\0");
   const wocheKey = `cortex-woche:${vaultRoot}`;
   const fristenKey = `cortex-fristen:${vaultRoot}`;
+  const [filter, setFilter] = useState<CortexStatusFilter>("alle");
+  const [suche, setSuche] = useState("");
+  const sucheRef = useRef<HTMLInputElement>(null);
   const [woche, setWoche] = useState<WocheStand | null>(() => ansichtCache.lies<WocheStand | null>(wocheKey) ?? null);
   const [fristen, setFristen] = useState<Frist[]>(() => ansichtCache.lies<Frist[]>(fristenKey) ?? []);
   const [steckbriefe, setSteckbriefe] = useState<Record<string, SitzungSteckbrief | null>>({});
@@ -238,61 +268,169 @@ export function CortexUebersicht({
   }, [ids, cortexNamen, vaultRoot, wocheKey, fristenKey]);
 
   const reihe = [...faecher.filter((f) => !f.pausiert), ...faecher.filter((f) => f.pausiert)];
+  const gesamtAnzahl = reihe.length + ordnerCortexe.length;
+  const sucheTrim = suche.trim();
+  const q = sucheTrim.toLocaleLowerCase();
+  const suchFaecher = q
+    ? reihe.filter((f) => passtFachZurSuche(f, q, bloecke[f.id], naechsteFrist(fristen, f.id)))
+    : reihe;
+  const suchOrdner = q ? ordnerCortexe.filter((c) => passtOrdnerZurSuche(c, q)) : ordnerCortexe;
+
+  const anzahlAlle = suchFaecher.length + suchOrdner.length;
+  const anzahlAktiv = suchFaecher.filter((f) => !f.pausiert).length + suchOrdner.length;
+  const anzahlPruefung = suchFaecher.filter(hatPruefung).length;
+  const anzahlPausiert = suchFaecher.filter((f) => Boolean(f.pausiert)).length;
+
+  const gefilterteFaecher = suchFaecher.filter((f) => passtFachZumStatus(f, filter));
+  const gefilterteOrdner = filter === "alle" || filter === "aktiv" ? suchOrdner : [];
+  const hatTreffer = gefilterteFaecher.length + gefilterteOrdner.length > 0;
+
+  const filterOptionen: Array<{ id: CortexStatusFilter; name: string; anzahl: number }> = [
+    { id: "alle", name: t("Alle", "All"), anzahl: anzahlAlle },
+    { id: "aktiv", name: t("Aktiv", "Active"), anzahl: anzahlAktiv },
+    { id: "pruefung", name: t("Prüfung", "Exam"), anzahl: anzahlPruefung },
+    { id: "pausiert", name: t("Pausiert", "Paused"), anzahl: anzahlPausiert },
+  ];
+  const aktiverFilterName = filterOptionen.find((o) => o.id === filter)?.name ?? "";
+  const leerMeldung = sucheTrim
+    ? filter === "alle"
+      ? t(`Keine Treffer für „${sucheTrim}“.`, `No matches for "${sucheTrim}".`)
+      : t(`Keine Treffer für „${sucheTrim}“ in ${aktiverFilterName}.`, `No matches for "${sucheTrim}" in ${aktiverFilterName}.`)
+    : t(`Keine Treffer für „${aktiverFilterName}“.`, `No matches for "${aktiverFilterName}".`);
+
   return (
     <div className="cortex-liste">
-      <div className="cortex-spalten klein gedaempft" aria-hidden="true">
-        <span />
-        <span>{t("Fach", "Subject")}</span>
-        <span>{t("Prüfung", "Exam")}</span>
-        <span>{t("Nächste Frist", "Next deadline")}</span>
-        <span>{t("Themen", "Topics")}</span>
-        <span>{t("Diese Woche", "This week")}</span>
-      </div>
-      <ul className="cortex-zeilen">
-        {reihe.map((f) => (
-          <Zeile
-            key={f.id}
-            fach={f}
-            index={alle.indexOf(f)}
-            woche={woche}
-            frist={naechsteFrist(fristen, f.id)}
-            bloecke={bloecke[f.id]}
-            steckbrief={steckbriefe[f.kurz ?? f.titel]}
-            onOeffne={onOeffne}
-            onGeaendert={onGeaendert}
-          />
-        ))}
-        {ordnerCortexe.map((c, idx) => {
-          const farbe = fachFarbe(alle.length + idx);
-          return (
-            <li
-              key={c.id}
-              className="cortex-zeile tinte-rand"
-              data-testid="cortex-zeile"
-              style={{ "--strich-farbe": farbe, "--fach": farbe } as CSSProperties}
-            >
-              <span className="cortex-farbe" aria-hidden="true" />
-              <div className="cortex-fach">
-                <button className="verweis" data-testid="fach-oeffnen" onClick={() => onOeffne({ fach: c.id })}>
-                  <b>{c.ordner}</b>
-                </button>
-                <span className="klein gedaempft">
-                  Cortex · {c.dateien.length} {c.dateien.length === 1 ? "Datei" : "Dateien"}
-                </span>
-                {steckbriefe[c.ordner] && (
-                  <span className="klein gedaempft" title={steckbriefe[c.ordner]!.klartext}>
-                    {t("Letzte Sitzung", "Last session")}: {steckbriefe[c.ordner]!.aktualisiert.slice(0, 10)}
-                  </span>
-                )}
-              </div>
-              <div><span className="gedaempft">–</span></div>
-              <div><span className="gedaempft">–</span></div>
-              <div><span className="gedaempft">–</span></div>
-              <div><span className="gedaempft">–</span></div>
-            </li>
-          );
-        })}
-      </ul>
+      {gesamtAnzahl > 0 && (
+        <div className="cortex-filter" data-testid="cortex-filter">
+          <div
+            className="auswahl cortex-filter-wahl"
+            role="group"
+            aria-label={t("Fächer nach Status filtern", "Filter subjects by status")}
+          >
+            {filterOptionen.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={filter === opt.id}
+                data-testid={`cortex-filter-${opt.id}`}
+                onClick={() => setFilter(opt.id)}
+              >
+                <span>{opt.name}</span>
+                <span className="cortex-filter-zahl">{opt.anzahl}</span>
+              </button>
+            ))}
+          </div>
+          <div className="cortex-suche-feld">
+            <input
+              ref={sucheRef}
+              type="search"
+              className="cortex-suche"
+              data-testid="cortex-suche"
+              aria-label={t("Fächer und Themen durchsuchen", "Search subjects and topics")}
+              placeholder={t("Fächer oder Themen suchen …", "Search subjects or topics …")}
+              autoComplete="off"
+              value={suche}
+              onChange={(ev) => setSuche(ev.target.value)}
+              onKeyDown={(ev) => {
+                if (ev.key === "Escape" && suche) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  ev.nativeEvent.stopPropagation();
+                  setSuche("");
+                }
+              }}
+            />
+            {suche && (
+              <button
+                type="button"
+                className="cortex-suche-leeren"
+                data-testid="cortex-suche-leeren"
+                aria-label={t("Suche leeren", "Clear search")}
+                title={t("Suche leeren", "Clear search")}
+                onClick={() => {
+                  setSuche("");
+                  sucheRef.current?.focus();
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {gesamtAnzahl > 0 && !hatTreffer ? (
+        <div className="cortex-filter-leer" data-testid="cortex-filter-leer" role="status">
+          <p className="klein gedaempft">{leerMeldung}</p>
+          <button
+            type="button"
+            data-testid="cortex-filter-reset"
+            onClick={() => {
+              setFilter("alle");
+              setSuche("");
+              sucheRef.current?.focus();
+            }}
+          >
+            {t("Filter zurücksetzen", "Reset filter")}
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="cortex-spalten klein gedaempft" aria-hidden="true">
+            <span />
+            <span>{t("Fach", "Subject")}</span>
+            <span>{t("Prüfung", "Exam")}</span>
+            <span>{t("Nächste Frist", "Next deadline")}</span>
+            <span>{t("Themen", "Topics")}</span>
+            <span>{t("Diese Woche", "This week")}</span>
+          </div>
+          <ul className="cortex-zeilen">
+            {gefilterteFaecher.map((f) => (
+              <Zeile
+                key={f.id}
+                fach={f}
+                index={alle.indexOf(f)}
+                woche={woche}
+                frist={naechsteFrist(fristen, f.id)}
+                bloecke={bloecke[f.id]}
+                steckbrief={steckbriefe[f.kurz ?? f.titel]}
+                onOeffne={onOeffne}
+                onGeaendert={onGeaendert}
+              />
+            ))}
+            {gefilterteOrdner.map((c) => {
+              const origIdx = ordnerCortexe.indexOf(c);
+              const farbe = fachFarbe(alle.length + (origIdx >= 0 ? origIdx : 0));
+              return (
+                <li
+                  key={c.id}
+                  className="cortex-zeile tinte-rand"
+                  data-testid="cortex-zeile"
+                  style={{ "--strich-farbe": farbe, "--fach": farbe } as CSSProperties}
+                >
+                  <span className="cortex-farbe" aria-hidden="true" />
+                  <div className="cortex-fach">
+                    <button className="verweis" data-testid="fach-oeffnen" onClick={() => onOeffne({ fach: c.id })}>
+                      <b>{c.ordner}</b>
+                    </button>
+                    <span className="klein gedaempft">
+                      Cortex · {c.dateien.length} {c.dateien.length === 1 ? "Datei" : "Dateien"}
+                    </span>
+                    {steckbriefe[c.ordner] && (
+                      <span className="klein gedaempft" title={steckbriefe[c.ordner]!.klartext}>
+                        {t("Letzte Sitzung", "Last session")}: {steckbriefe[c.ordner]!.aktualisiert.slice(0, 10)}
+                      </span>
+                    )}
+                  </div>
+                  <div><span className="gedaempft">–</span></div>
+                  <div><span className="gedaempft">–</span></div>
+                  <div><span className="gedaempft">–</span></div>
+                  <div><span className="gedaempft">–</span></div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
     </div>
   );
 }
