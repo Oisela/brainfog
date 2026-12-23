@@ -502,6 +502,7 @@ function SofortMc({
   richtig,
   warumRichtig,
   warumFalsch,
+  onWahl,
 }: {
   id?: string;
   art: string;
@@ -512,6 +513,7 @@ function SofortMc({
   richtig: number;
   warumRichtig: string;
   warumFalsch: (i: number) => string;
+  onWahl?: (a: { gewaehlt: number; geraten: boolean } | { weissNicht: true }) => void;
 }) {
   const [wahl, setWahl] = useState<number | null>(null);
   const [sicher, setSicher] = useState<"sicher" | "unsicher" | "geraten">("sicher");
@@ -541,7 +543,13 @@ function SofortMc({
             Nochmal
           </button>
         ) : (
-          <button type="button" onClick={() => setWeissNicht(true)}>
+          <button
+            type="button"
+            onClick={() => {
+              setWeissNicht(true);
+              onWahl?.({ weissNicht: true });
+            }}
+          >
             Weiß ich nicht
           </button>
         )
@@ -573,7 +581,10 @@ function SofortMc({
               disabled={geprueft}
               aria-pressed={wahl === orig}
               data-urteil={geprueft ? (orig === richtig ? "richtig" : orig === wahl ? "falsch" : undefined) : undefined}
-              onClick={() => setWahl(orig)}
+              onClick={() => {
+                setWahl(orig);
+                onWahl?.({ gewaehlt: orig, geraten: sicher !== "sicher" });
+              }}
             >
               <Markdown text={optionen[orig]} />
             </button>
@@ -583,8 +594,8 @@ function SofortMc({
       {geprueft && (
         <div className="kachel-std-erklaerung" data-stand={weissNicht ? "weiss-nicht" : stimmt ? "richtig" : "falsch"} role="status">
           <b>{weissNicht ? "Kein Problem." : stimmt ? (sicher === "geraten" ? "Richtig (geraten)." : "Richtig.") : "Noch nicht."}</b>{" "}
-          {!weissNicht && !stimmt && wahl !== null && <Markdown text={`**Warum deine nicht stimmt:** ${warumFalsch(wahl)}`} />}
-          <Markdown text={warumRichtig} />
+          {!weissNicht && !stimmt && wahl !== null && warumFalsch(wahl) && <Markdown text={`**Warum deine nicht stimmt:** ${warumFalsch(wahl)}`} />}
+          {warumRichtig && <Markdown text={warumRichtig} />}
         </div>
       )}
     </KachelRahmen>
@@ -676,7 +687,21 @@ function Feynman({
   );
 }
 
-function KurzCheck({ id, d, style }: { id?: string; d: Extract<AbfrageDaten, { art: "kurzcheck" }>; style?: CSSProperties }) {
+export type KurzCheckAntwort =
+  | { index: number; gewaehlt: number; geraten: boolean }
+  | { index: number; weissNicht: true };
+
+function KurzCheck({
+  id,
+  d,
+  style,
+  onAntwort,
+}: {
+  id?: string;
+  d: Extract<AbfrageDaten, { art: "kurzcheck" }>;
+  style?: CSSProperties;
+  onAntwort?: (a: KurzCheckAntwort) => void;
+}) {
   const [n, setN] = useState(0);
   const fertig = n >= d.fragen.length;
   const weiter = () => {
@@ -713,14 +738,24 @@ function KurzCheck({ id, d, style }: { id?: string; d: Extract<AbfrageDaten, { a
           <Markdown text="**Fertig — weiter zur nächsten Kachel.** Was noch nicht sitzt, kommt morgen zuerst wieder." />
         </KachelRahmen>
       ) : (
-        <AbfrageInhalt key={n} d={{ ...d.fragen[n], titel: `${d.titel} · ${n + 1} von ${d.fragen.length}` }} />
+        <AbfrageInhalt
+          key={n}
+          d={{ ...d.fragen[n], titel: `${d.titel} · ${n + 1} von ${d.fragen.length}` }}
+          onWahl={onAntwort ? (a) => onAntwort({ index: n, ...a }) : undefined}
+        />
       )}
     </div>
   );
 }
 
 /** Renders any productive `AbfrageDaten` value (also used inside Einstieg pop-up). */
-export function AbfrageInhalt(props: { id?: string; d: AbfrageDaten; style?: CSSProperties }) {
+export function AbfrageInhalt(props: {
+  id?: string;
+  d: AbfrageDaten;
+  style?: CSSProperties;
+  onAntwort?: (a: KurzCheckAntwort) => void;
+  onWahl?: (a: { gewaehlt: number; geraten: boolean } | { weissNicht: true }) => void;
+}) {
   const [runde, setRunde] = useState(0);
   return (
     <NochmalKontext.Provider value={() => setRunde((r) => r + 1)}>
@@ -729,7 +764,19 @@ export function AbfrageInhalt(props: { id?: string; d: AbfrageDaten; style?: CSS
   );
 }
 
-function AbfrageRunde({ id, d, style }: { id?: string; d: AbfrageDaten; style?: CSSProperties }) {
+function AbfrageRunde({
+  id,
+  d,
+  style,
+  onAntwort,
+  onWahl,
+}: {
+  id?: string;
+  d: AbfrageDaten;
+  style?: CSSProperties;
+  onAntwort?: (a: KurzCheckAntwort) => void;
+  onWahl?: (a: { gewaehlt: number; geraten: boolean } | { weissNicht: true }) => void;
+}) {
   switch (d.art) {
     case "luecke":
     case "erinnern":
@@ -755,9 +802,11 @@ function AbfrageRunde({ id, d, style }: { id?: string; d: AbfrageDaten; style?: 
           richtig={d.richtig}
           warumRichtig={`${d.ergebnis} ${d.warum}`}
           warumFalsch={() => d.warum}
+          onWahl={onWahl}
         />
       );
-    case "mc":
+    case "mc": {
+      const warum = d.antworten[d.richtig]?.warum ?? "";
       return (
         <SofortMc
           id={id}
@@ -767,14 +816,16 @@ function AbfrageRunde({ id, d, style }: { id?: string; d: AbfrageDaten; style?: 
           frage={d.frage}
           optionen={d.antworten.map((a) => a.text)}
           richtig={d.richtig}
-          warumRichtig={`**Warum die richtige stimmt:** ${d.antworten[d.richtig]?.warum ?? ""}`}
+          warumRichtig={warum ? `**Warum die richtige stimmt:** ${warum}` : ""}
           warumFalsch={(i) => d.antworten[i]?.warum ?? ""}
+          onWahl={onWahl}
         />
       );
+    }
     case "feynman":
       return <Feynman id={id} d={d} style={style} />;
     case "kurzcheck":
-      return <KurzCheck id={id} d={d} style={style} />;
+      return <KurzCheck id={id} d={d} style={style} onAntwort={onAntwort} />;
   }
 }
 

@@ -488,7 +488,7 @@ export const KARTEN: Karten = {
   strich: ({ el }) => <StrichKachel el={el} style={{ color: farbe(el.farbe) }} />,
   abfrage: ({ el }) => <AbfrageKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
   anwendung: ({ el }) => <AnwendungKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
-  kopie: ({ el }) => <KopieKachel el={el} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
+  kopie: ({ el }) => <KopieKachel el={el} brett={useContext(BrettKontext)?.id ?? null} style={lage(el, { width: px(el.b), minHeight: px(el.h) })} />,
 };
 
 /**
