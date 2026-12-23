@@ -1779,6 +1779,16 @@ mod tests {
             &[r"$s = \frac{2000}{3}\,\mathrm{m}$", r"$= 667\,\mathrm{m}$"][..],
             &[r"$x = 9.81 \cdot 70 \cdot 10^{3}$", r"$= 687 \cdot 10^{3}$"][..],
             &[r"$y = \frac{200}{3} x$", r"$y = 67 x$"][..],
+            &[
+                r"$t = \sqrt{\frac{2 \cdot 20}{9.81}}\,\mathrm{s}$",
+                r"$= 2\,\mathrm{s}$",
+            ][..],
+            &[r"$F = 9.81 \cdot 0.2\,\mathrm{N}$", r"$= 2\,\mathrm{N}$"][..],
+            &[
+                r"$E = 6.63 \cdot 10^{-34} \cdot 4.5 \cdot 10^{14}$",
+                r"$= 3 \cdot 10^{-19}$",
+            ][..],
+            &[r"$y = \frac{20}{3} x$", r"$y = 7 x$"][..],
         ] {
             let out = pruefe_kette_auf_blatt(paar);
             assert_eq!(
@@ -1856,6 +1866,35 @@ mod tests {
                 r"$2 q = 3.2 \cdot 10^{-19}\,\mathrm{C}$",
                 r"$q = 5 \cdot 10^{-19}\,\mathrm{C}$",
             ][..],
+            &[
+                r"$E = h f - 3.7 \cdot 10^{-19}$",
+                r"$E = h f - 5 \cdot 10^{-19}$",
+            ][..],
+            &[
+                r"$E = h f - 3.7 \cdot 10^{-19}$",
+                r"$= h f - 5 \cdot 10^{-19}$",
+            ][..],
+            &[
+                r"$E = h f - 3.7 \cdot 10^{-19}\,\mathrm{J}$",
+                r"$E = h f - 5 \cdot 10^{-19}\,\mathrm{J}$",
+            ][..],
+            &[
+                r"$E = h f - 3.7 \cdot 10^{-19}\,\mathrm{J}$",
+                r"$= h f - 5 \cdot 10^{-19}\,\mathrm{J}$",
+            ][..],
+            &[
+                r"$E = h f - 3.7 \cdot 10^{-19}$",
+                r"$E = h f + 3.7 \cdot 10^{-19}$",
+            ][..],
+            &[
+                r"$E = h f - 3.7 \cdot 10^{-19}$",
+                r"$h f = E + 5 \cdot 10^{-19}$",
+            ][..],
+            &[
+                r"$E = h f - 3.7 \cdot 10^{-19}$",
+                r"$f = \frac{E + 5 \cdot 10^{-19}}{h}$",
+            ][..],
+            &[r"$d = a + 5 \cdot 10^{-9}$", r"$a = d - 7 \cdot 10^{-9}$"][..],
         ] {
             let einzeln = pruefe_kette_auf_blatt(klein_falsch);
             assert_ne!(
@@ -1874,11 +1913,20 @@ mod tests {
                 r"$2 q = 3.2 \cdot 10^{-19}\,\mathrm{C}$",
                 r"$q = 1.6 \cdot 10^{-19}\,\mathrm{C}$",
             ][..],
+            &[
+                r"$E = h f - 3.7 \cdot 10^{-19}$",
+                r"$f = \frac{E + 3.7 \cdot 10^{-19}}{h}$",
+            ][..],
         ] {
             let einzeln = pruefe_kette_auf_blatt(klein_richtig);
             assert_ne!(
                 einzeln[1]["pruef_siegel"]["status"], "geprueft_falsch",
                 "einzeln {klein_richtig:?}: {einzeln:?}"
+            );
+            let kette = pruefe_als_kette(klein_richtig);
+            assert_ne!(
+                kette["pruef_siegel"]["status"], "geprueft_falsch",
+                "kette {klein_richtig:?}: {kette}"
             );
         }
         for formeln in [
@@ -1888,6 +1936,16 @@ mod tests {
             &[r"$s = \frac{2000}{3}\,\mathrm{m}$", r"$= 667\,\mathrm{m}$"][..],
             &[r"$x = 9.81 \cdot 70 \cdot 10^{3}$", r"$= 687 \cdot 10^{3}$"][..],
             &[r"$y = \frac{200}{3} x$", r"$y = 67 x$"][..],
+            &[
+                r"$t = \sqrt{\frac{2 \cdot 20}{9.81}}\,\mathrm{s}$",
+                r"$= 2\,\mathrm{s}$",
+            ][..],
+            &[r"$F = 9.81 \cdot 0.2\,\mathrm{N}$", r"$= 2\,\mathrm{N}$"][..],
+            &[
+                r"$E = 6.63 \cdot 10^{-34} \cdot 4.5 \cdot 10^{14}$",
+                r"$= 3 \cdot 10^{-19}$",
+            ][..],
+            &[r"$y = \frac{20}{3} x$", r"$y = 7 x$"][..],
         ] {
             assert_eq!(
                 pruefe_als_kette(formeln)["pruef_siegel"]["status"],
