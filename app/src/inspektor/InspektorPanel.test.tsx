@@ -147,7 +147,7 @@ describe("InspektorPanel", () => {
     expect(formatiereBytes(2 * 1024 * 1024)).toBe("2,0 MB");
   });
 
-  it("zeigt Live-Trace, Filter, Ringpuffer-Statistik und Leeren", async () => {
+  it("zeigt Live-Trace, Filter mit Zählern, Ringpuffer-Statistik und Leeren", async () => {
     await act(async () => {
       root.render(<InspektorPanel />);
       await spuelen();
@@ -159,27 +159,42 @@ describe("InspektorPanel", () => {
     expect(ziel.textContent).toContain("timeout");
     expect(ziel.textContent).toContain("50 verworfen");
 
-    const nurFehlerKnopf = Array.from(ziel.querySelectorAll("button")).find((b) => b.textContent === "Nur Fehler");
+    const alleKnopf = ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-alle"]')!;
+    const ipcKnopf = ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-ipc"]')!;
+    const llmKnopf = ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-llm"]')!;
+    const dbKnopf = ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-db"]')!;
+    const nurFehlerKnopf = ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-fehler"]')!;
+
+    expect(alleKnopf.getAttribute("aria-pressed")).toBe("true");
+    expect(alleKnopf.textContent).toBe("Alle3");
+    expect(ipcKnopf.textContent).toBe("IPC1");
+    expect(llmKnopf.textContent).toBe("LLM1");
+    expect(dbKnopf.textContent).toBe("DB1");
+    expect(nurFehlerKnopf.getAttribute("aria-pressed")).toBe("false");
+    expect(nurFehlerKnopf.textContent).toBe("Nur Fehler1");
+
     await act(async () => {
-      nurFehlerKnopf!.click();
-      await spuelen();
+      nurFehlerKnopf.click();
     });
-    expect(
-      aufrufe.some((a) => a.cmd === "inspektor_trace_lesen" && a.args?.nurFehler === true),
-    ).toBe(true);
+    expect(nurFehlerKnopf.getAttribute("aria-pressed")).toBe("true");
+    expect(alleKnopf.textContent).toBe("Alle1");
+    expect(ipcKnopf.textContent).toBe("IPC0");
+    expect(llmKnopf.textContent).toBe("LLM1");
+    expect(dbKnopf.textContent).toBe("DB0");
     expect(ziel.textContent).toContain("tutor_frage");
     expect(ziel.textContent).not.toContain("heute_laden");
     expect(ziel.textContent).not.toContain("fenster_farbe");
-    await act(async () => {
-      nurFehlerKnopf!.click();
-      await spuelen();
-    });
 
-    const llmKnopf = Array.from(ziel.querySelectorAll("button")).find((b) => b.textContent === "LLM");
     await act(async () => {
-      llmKnopf!.click();
-      await spuelen();
+      nurFehlerKnopf.click();
     });
+    expect(nurFehlerKnopf.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      llmKnopf.click();
+    });
+    expect(llmKnopf.getAttribute("aria-pressed")).toBe("true");
+    expect(alleKnopf.getAttribute("aria-pressed")).toBe("false");
     expect(ziel.textContent).toContain("tutor_frage");
     expect(ziel.textContent).not.toContain("heute_laden");
 
@@ -190,6 +205,134 @@ describe("InspektorPanel", () => {
     });
     expect(aufrufe.some((a) => a.cmd === "inspektor_trace_leeren")).toBe(true);
     expect(ziel.textContent).toContain("Noch keine Trace-Einträge");
+    expect(ziel.querySelector('[data-testid="inspektor-trace-filter"]')).toBeNull();
+  });
+
+  it("filtert Live-Trace per Suche über Ereignis, Fehlercode und Status und kombiniert mit Filter-Pills", async () => {
+    await act(async () => {
+      root.render(<InspektorPanel />);
+      await spuelen();
+    });
+    const suche = ziel.querySelector<HTMLInputElement>('[data-testid="inspektor-suche"]')!;
+    const setSuche = (wert: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(suche, wert);
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    // Case-insensitive match on ereignis
+    await act(async () => setSuche("HEUTE"));
+    expect(ziel.textContent).toContain("heute_laden");
+    expect(ziel.textContent).not.toContain("tutor_frage");
+    expect(ziel.querySelector('[data-testid="inspektor-filter-alle"]')?.textContent).toBe("Alle1");
+    expect(ziel.querySelector('[data-testid="inspektor-filter-db"]')?.textContent).toBe("DB1");
+    expect(ziel.querySelector('[data-testid="inspektor-filter-llm"]')?.textContent).toBe("LLM0");
+
+    // Combine search with non-matching category -> empty state with reset button
+    await act(async () => {
+      ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-llm"]')!.click();
+    });
+    const leer = ziel.querySelector('[data-testid="inspektor-leer"]');
+    expect(leer?.textContent).toContain("Keine Einträge für „HEUTE“ in LLM.");
+
+    // Reset clears both search and category filter
+    await act(async () => {
+      ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-reset"]')!.click();
+    });
+    expect(suche.value).toBe("");
+    expect(ziel.querySelector('[data-testid="inspektor-filter-alle"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(ziel.textContent).toContain("heute_laden");
+    expect(ziel.textContent).toContain("tutor_frage");
+    expect(ziel.textContent).toContain("fenster_farbe");
+
+    // Case-insensitive match on fehlercode
+    await act(async () => setSuche("TIMEOUT"));
+    expect(ziel.textContent).toContain("tutor_frage");
+    expect(ziel.textContent).not.toContain("heute_laden");
+
+    // Case-insensitive match on status label
+    await act(async () => setSuche("gesendet"));
+    expect(ziel.textContent).toContain("fenster_farbe");
+    expect(ziel.textContent).not.toContain("tutor_frage");
+  });
+
+  it("leert die Suche per ×-Knopf mit Fokus-Rückgabe und per Esc mit stopPropagation", async () => {
+    const parentKeyDown = vi.fn();
+    document.body.addEventListener("keydown", parentKeyDown);
+
+    await act(async () => {
+      root.render(<InspektorPanel />);
+      await spuelen();
+    });
+    const suche = ziel.querySelector<HTMLInputElement>('[data-testid="inspektor-suche"]')!;
+    const setSuche = (wert: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(suche, wert);
+      suche.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    expect(ziel.querySelector('[data-testid="inspektor-suche-leeren"]')).toBeNull();
+
+    // Fill search and clear via × button -> focus returns to input
+    await act(async () => setSuche("timeout"));
+    const leerenBtn = ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-suche-leeren"]')!;
+    expect(leerenBtn).not.toBeNull();
+    await act(async () => {
+      leerenBtn.click();
+    });
+    expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
+    expect(ziel.querySelector('[data-testid="inspektor-suche-leeren"]')).toBeNull();
+
+    // Fill search and press Escape -> clears search and stops propagation
+    await act(async () => setSuche("heute"));
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(suche.value).toBe("");
+    expect(parentKeyDown).not.toHaveBeenCalled();
+
+    // Escape on empty search propagates normally
+    await act(async () => {
+      suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(parentKeyDown).toHaveBeenCalledTimes(1);
+
+    document.body.removeEventListener("keydown", parentKeyDown);
+  });
+
+  it("zeigt Leer-Zustand bei Filter ohne Treffer und blendet Filterleiste bei leerem Trace aus", async () => {
+    await act(async () => {
+      root.render(<InspektorPanel />);
+      await spuelen();
+    });
+
+    // DB + Nur Fehler has 0 entries -> empty state with reset
+    await act(async () => {
+      ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-db"]')!.click();
+      ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-fehler"]')!.click();
+    });
+    expect(ziel.querySelector('[data-testid="inspektor-leer"]')?.textContent).toContain(
+      "Keine Einträge für „DB (Nur Fehler)“.",
+    );
+    await act(async () => {
+      ziel.querySelector<HTMLButtonElement>('[data-testid="inspektor-filter-reset"]')!.click();
+    });
+    expect(ziel.querySelector('[data-testid="inspektor-leer"]')).toBeNull();
+    expect(ziel.textContent).toContain("heute_laden");
+
+    // Completely empty trace snapshot -> no filter bar rendered
+    aktuellesTrace = {
+      statistik: { kapazitaet: 500, eintraege: 0, gesamt: 0, verworfen: 0, fehler: 0 },
+      eintraege: [],
+    };
+    const aktualisieren = Array.from(ziel.querySelectorAll("button")).find((b) => b.textContent === "Aktualisieren")!;
+    await act(async () => {
+      aktualisieren.click();
+      await spuelen();
+    });
+    expect(ziel.querySelector('[data-testid="inspektor-trace-filter"]')).toBeNull();
+    expect(ziel.textContent).toContain("Noch keine Trace-Einträge.");
   });
 
   it("zeigt Fehlerzustand im Live-Trace", async () => {

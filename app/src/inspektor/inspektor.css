@@ -34,10 +34,120 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--s2) var(--s4);
-  margin-bottom: var(--s3);
   font-size: var(--t-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.inspektor-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+  min-width: 0;
+}
+
+.inspektor-filter-wahl {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.inspektor-filter-wahl > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  white-space: nowrap;
+}
+
+.inspektor-filter-zahl {
+  font-variant-numeric: tabular-nums;
+}
+
+.inspektor-fehler-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: var(--knopf-h-klein);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--faint);
+  color: var(--ink);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+}
+
+.inspektor-fehler-filter:hover {
+  border-color: var(--muted);
+}
+
+.inspektor-fehler-filter[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.inspektor-suche-feld {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 180px;
+  max-width: 300px;
+  min-width: 0;
+}
+
+.inspektor-suche {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--knopf-h-klein);
+  padding: var(--s1) var(--s8) var(--s1) var(--s2);
+  font-size: var(--t-xs);
+}
+
+.inspektor-suche::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.inspektor-suche-leeren {
+  position: absolute;
+  right: var(--s1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-m);
+  line-height: 1;
+}
+
+.inspektor-suche-leeren:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+
+.inspektor-leer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s3) 0;
+  border-top: 1px solid var(--rule);
+  font-size: var(--t-s);
+  color: var(--muted);
+}
+
+.inspektor-leer p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .inspektor-scroll {
