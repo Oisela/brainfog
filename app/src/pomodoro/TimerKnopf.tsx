@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { obersterDialog } from "../design/Dialog";
+import { beobachteDialoge, obersterDialog } from "../design/Dialog";
 import { Hilfe } from "../design/Hilfe";
 import { useFokusFalle } from "../design/useFokusFalle";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
+import { ansichtStand } from "../layout/ansichtStand";
 import { fokusPauseMs, timerStore, zeitText } from "./timerStore";
 import "./pausen.css";
 
@@ -41,18 +42,33 @@ export function TimerKnopf() {
       setOrt({ top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) });
     };
     platziere();
+    const schliesseLeise = () => {
+      aussenKlick.current = true;
+      setOffen(false);
+    };
+    if (obersterDialog() !== null) {
+      schliesseLeise();
+      return;
+    }
     const zu = (e: PointerEvent) => {
-      // A click in a dialog above belongs to that dialog.
-      if (obersterDialog() !== null) return;
+      if (obersterDialog() !== null) {
+        schliesseLeise();
+        return;
+      }
       const t = e.target as Node;
       if (!wrap.current?.contains(t) && !feldRef.current?.contains(t)) {
-        aussenKlick.current = true;
-        setOffen(false);
+        schliesseLeise();
       }
     };
+    const abDialog = beobachteDialoge(() => {
+      if (obersterDialog() !== null) schliesseLeise();
+    });
+    const abAnsicht = ansichtStand.abonniere(schliesseLeise);
     window.addEventListener("resize", platziere);
     document.addEventListener("pointerdown", zu, true);
     return () => {
+      abDialog();
+      abAnsicht();
       window.removeEventListener("resize", platziere);
       document.removeEventListener("pointerdown", zu, true);
     };
@@ -64,7 +80,7 @@ export function TimerKnopf() {
     offen,
     onSchliessen: () => setOffen(false),
     istAktiv: () => obersterDialog() === null,
-    fokusZurueck: () => !aussenKlick.current,
+    fokusZurueck: () => !aussenKlick.current && obersterDialog() === null,
   });
 
   const istFokus = s.modus === "fokus";

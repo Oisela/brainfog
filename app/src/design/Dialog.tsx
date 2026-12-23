@@ -13,6 +13,19 @@ import { istAltGr } from "../layout/tastatur";
 import { useFokusFalle } from "./useFokusFalle";
 
 const stapel: HTMLDivElement[] = [];
+const dialogHoerer = new Set<() => void>();
+
+function meldeDialogWechsel() {
+  for (const f of dialogHoerer) f();
+}
+
+/** Subscribe to modal dialog stack changes (open/close/hide). */
+export function beobachteDialoge(f: () => void): () => void {
+  dialogHoerer.add(f);
+  return () => {
+    dialogHoerer.delete(f);
+  };
+}
 
 /** Topmost open visible dialog element, or null if no visible dialog is open. */
 export function obersterDialog(): HTMLDivElement | null {
@@ -90,9 +103,11 @@ export const Dialog = forwardRef<HTMLDivElement, DialogProps>(function Dialog(
     const container = dialogRef.current;
     if (!container || versteckt) return;
     stapel.push(container);
+    meldeDialogWechsel();
     return () => {
       const idx = stapel.lastIndexOf(container);
       if (idx !== -1) stapel.splice(idx, 1);
+      meldeDialogWechsel();
     };
   }, [versteckt]);
 

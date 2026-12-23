@@ -84,13 +84,6 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
     return () => clearTimeout(t);
   }, [leerHinweis]);
   const [cortex, setCortex] = useState<string | null>(null);
-  const [zuletztBretter, setZuletztBretter] = useState<Whiteboard[]>([]);
-  const [vorschlag, setVorschlag] = useState<{
-    id: string;
-    titel: string;
-    cortex: string | null;
-    ablauf: "lektion" | "uebung";
-  } | null>(null);
   useEffect(() => {
     if (!brett?.brett) return;
     const alt = arbeitsort.lese();
@@ -103,45 +96,36 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
   }, [brett?.brett]);
   useEffect(() => {
     if (brett) return;
-    let aktiv = true;
     const gemerkt = arbeitsort.sollWiederherstellen("tutor") ? arbeitsort.lese() : null;
-    const warStartRestore = gemerkt ? arbeitsort.istStartWiederherstellung("tutor") : false;
-    const gesuchteId = gemerkt?.lektion?.id ?? gemerkt?.whiteboard?.id ?? null;
+    if (!gemerkt) return;
+    const warStartRestore = arbeitsort.istStartWiederherstellung("tutor");
+    const gesuchteId = gemerkt.lektion?.id ?? gemerkt.whiteboard?.id ?? null;
+    if (!gesuchteId) {
+      arbeitsort.markiereWiederhergestellt("tutor");
+      return;
+    }
+    let aktiv = true;
     whiteboardsListe()
       .then((liste) => {
         if (!aktiv) return;
-        if (gemerkt) arbeitsort.markiereWiederhergestellt("tutor");
-        if (gesuchteId) {
-          const gefunden = liste.find((w) => w.id === gesuchteId);
-          if (gefunden) {
-            // The step he was at stands in the board's log.
-            void oeffneGespeichertesBrett(gefunden);
-            return;
-          }
-          arbeitsort.verwerfeWhiteboard();
-          arbeitsort.verwerfeLektion();
-          if (warStartRestore) arbeitsort.rueckfallAufHeute();
+        arbeitsort.markiereWiederhergestellt("tutor");
+        const gefunden = liste.find((w) => w.id === gesuchteId);
+        if (gefunden) {
+          // The step he was at stands in the board's log.
+          void oeffneGespeichertesBrett(gefunden);
           return;
         }
-        const sortiert = [...liste].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt));
-        setZuletztBretter(zuletzt(sortiert));
-        return findeOffenenTutorVorschlag(sortiert);
+        arbeitsort.verwerfeWhiteboard();
+        arbeitsort.verwerfeLektion();
+        if (warStartRestore) arbeitsort.rueckfallAufHeute();
       })
-      .then((v) => {
-        if (aktiv && v !== undefined) setVorschlag(v);
-      })
-      .catch(() => {
-        if (aktiv) {
-          setZuletztBretter([]);
-          setVorschlag(null);
-        }
-      });
+      .catch(() => {});
     return () => {
       aktiv = false;
     };
   }, [brett]);
   useEffect(() => {
-    setCortex(null);
+    setCortex((alt) => (alt === null ? alt : null));
     if (!brett) return;
     let aus = false;
     whiteboardsListe()
@@ -181,100 +165,12 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
       {uebersicht && <PunkteUebersicht stand={uebersicht} titel={brett?.titel} cortex={cortex} brett={brett?.brett ?? null} />}
       {neues ? <BrettAbspielen stand={neues.stand} /> : brett ? <BrettFenster key={brett.brett} id={brett.brett} api={api} /> : <BrettFlaeche stand={LEER} />}
       {zeigeStartKarte && (
-        <div className="tutor-start-mitte" data-testid="tutor-start-karte">
-          <div className="tutor-start-karte">
-            <span className="tutor-start-eyebrow">{t("Vorschlag für jetzt", "Suggested for now")}</span>
-            <div className="tutor-start-titelzeile">
-              <h2>
-                {vorschlag
-                  ? vorschlag.cortex
-                    ? `${vorschlag.cortex} · ${vorschlag.titel}`
-                    : vorschlag.titel
-                  : t("Neue Lektion oder Übung starten", "Start a new lesson or exercise")}
-              </h2>
-              <button
-                type="button"
-                className="tutor-start-btn primaer"
-                onClick={() => {
-                  if (vorschlag) void oeffneGespeichertesBrett(vorschlag);
-                  else lektionFenster.oeffne({});
-                }}
-              >
-                {t("Diesen Punkt starten →", "Start this item →")}
-              </button>
-            </div>
-            <p className="tutor-start-text">
-              {vorschlag
-                ? t(
-                    `Setze deine offene ${vorschlag.ablauf === "uebung" ? "Übung" : "Lektion"} direkt im Tutor fort oder starte etwas Neues.`,
-                    `Continue your open ${vorschlag.ablauf === "uebung" ? "exercise" : "lesson"} right in the tutor or start something new.`,
-                  )
-                : t(
-                    "Erstelle eine strukturierte Lektion oder Übung aus deinen Dateien, frag deinen Tutor rechts oder öffne das Whiteboard-Menü.",
-                    "Create a structured lesson or exercise from your files, ask your tutor on the right, or open the whiteboard menu.",
-                  )}
-            </p>
-            <div className="tutor-start-aktionen">
-              <button
-                type="button"
-                className="tutor-start-btn"
-                onClick={() => {
-                  setWhiteboardManuellOffen(true);
-                  setUebersichtOeffnen(true);
-                }}
-              >
-                {t("Whiteboard öffnen", "Open whiteboard")}
-              </button>
-              <button
-                type="button"
-                className="tutor-start-btn"
-                onClick={() => lektionFenster.oeffne({})}
-              >
-                {t("Lektion erstellen", "Create lesson")}
-              </button>
-              <button
-                type="button"
-                className="tutor-start-btn"
-                onClick={() => lektionFenster.oeffne({ uebung: true })}
-              >
-                {t("Übung + Theorie", "Exercise + theory")}
-              </button>
-              <button
-                type="button"
-                className="tutor-start-btn"
-                title={t("Probeprüfung schriftlich oder mündlich starten", "Start a written or oral mock exam")}
-                aria-label={t("Probeprüfung starten", "Start mock exam")}
-                onClick={() => window.dispatchEvent(new CustomEvent("brainfog:probepruefung-starten", { detail: {} }))}
-              >
-                {t("Probeprüfung", "Mock exam")}
-              </button>
-            </div>
-            <PlanUpdateHinweis />
-            {zuletztBretter.length > 0 && (
-              <section
-                className="wb-zuletzt tutor-start-zuletzt"
-                data-testid="tutor-start-zuletzt"
-                aria-label={t("Zuletzt verwendete Whiteboards", "Recently used whiteboards")}
-              >
-                <h3>{t("Zuletzt verwendete Whiteboards", "Recently used whiteboards")}</h3>
-                <div className="wb-zuletzt-liste">
-                  {zuletztBretter.map((w) => (
-                    <button
-                      key={w.id}
-                      type="button"
-                      className="wb-zuletzt-eintrag"
-                      title={w.cortex ? `${w.cortex} / ${w.titel}` : w.titel}
-                      onClick={() => void oeffneGespeichertesBrett({ id: w.id, titel: w.titel, cortex: w.cortex || null })}
-                    >
-                      <span className="wb-kachel-titel">{w.titel}</span>
-                      <span className="wb-kachel-datum">{[w.cortex, datum(w.zuletzt)].filter(Boolean).join(" · ")}</span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-          </div>
-        </div>
+        <TutorStartKarte
+          onOeffneWhiteboard={() => {
+            setWhiteboardManuellOffen(true);
+            setUebersichtOeffnen(true);
+          }}
+        />
       )}
       <WhiteboardKopf
         api={api}
@@ -349,3 +245,121 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
     </section>
   );
 }
+
+function TutorStartKarte({ onOeffneWhiteboard }: { onOeffneWhiteboard: () => void }) {
+  const [sprache] = useAppSprache();
+  const t = (de: string, en: string) => uebersetze(sprache, de, en);
+  const [zuletztBretter, setZuletztBretter] = useState<Whiteboard[]>([]);
+  const [vorschlag, setVorschlag] = useState<{
+    id: string;
+    titel: string;
+    cortex: string | null;
+    ablauf: "lektion" | "uebung";
+  } | null>(null);
+
+  useEffect(() => {
+    let aktiv = true;
+    whiteboardsListe()
+      .then((liste) => {
+        if (!aktiv) return;
+        const sortiert = [...liste].sort((a, b) => b.zuletzt.localeCompare(a.zuletzt));
+        setZuletztBretter(zuletzt(sortiert));
+        return findeOffenenTutorVorschlag(sortiert);
+      })
+      .then((v) => {
+        if (aktiv && v !== undefined) setVorschlag(v);
+      })
+      .catch(() => {
+        if (aktiv) {
+          setZuletztBretter([]);
+          setVorschlag(null);
+        }
+      });
+    return () => {
+      aktiv = false;
+    };
+  }, []);
+
+  return (
+    <div className="tutor-start-mitte" data-testid="tutor-start-karte">
+      <div className="tutor-start-karte">
+        <span className="tutor-start-eyebrow">{t("Vorschlag für jetzt", "Suggested for now")}</span>
+        <div className="tutor-start-titelzeile">
+          <h2>
+            {vorschlag
+              ? vorschlag.cortex
+                ? `${vorschlag.cortex} · ${vorschlag.titel}`
+                : vorschlag.titel
+              : t("Neue Lektion oder Übung starten", "Start a new lesson or exercise")}
+          </h2>
+          <button
+            type="button"
+            className="tutor-start-btn primaer"
+            onClick={() => {
+              if (vorschlag) void oeffneGespeichertesBrett(vorschlag);
+              else lektionFenster.oeffne({});
+            }}
+          >
+            {t("Diesen Punkt starten →", "Start this item →")}
+          </button>
+        </div>
+        <p className="tutor-start-text">
+          {vorschlag
+            ? t(
+                `Setze deine offene ${vorschlag.ablauf === "uebung" ? "Übung" : "Lektion"} direkt im Tutor fort oder starte etwas Neues.`,
+                `Continue your open ${vorschlag.ablauf === "uebung" ? "exercise" : "lesson"} right in the tutor or start something new.`,
+              )
+            : t(
+                "Erstelle eine strukturierte Lektion oder Übung aus deinen Dateien, frag deinen Tutor rechts oder öffne das Whiteboard-Menü.",
+                "Create a structured lesson or exercise from your files, ask your tutor on the right, or open the whiteboard menu.",
+              )}
+        </p>
+        <div className="tutor-start-aktionen">
+          <button type="button" className="tutor-start-btn" onClick={onOeffneWhiteboard}>
+            {t("Whiteboard öffnen", "Open whiteboard")}
+          </button>
+          <button type="button" className="tutor-start-btn" onClick={() => lektionFenster.oeffne({})}>
+            {t("Lektion erstellen", "Create lesson")}
+          </button>
+          <button type="button" className="tutor-start-btn" onClick={() => lektionFenster.oeffne({ uebung: true })}>
+            {t("Übung + Theorie", "Exercise + theory")}
+          </button>
+          <button
+            type="button"
+            className="tutor-start-btn"
+            title={t("Probeprüfung schriftlich oder mündlich starten", "Start a written or oral mock exam")}
+            aria-label={t("Probeprüfung starten", "Start mock exam")}
+            onClick={() => window.dispatchEvent(new CustomEvent("brainfog:probepruefung-starten", { detail: {} }))}
+          >
+            {t("Probeprüfung", "Mock exam")}
+          </button>
+        </div>
+        <PlanUpdateHinweis />
+        {zuletztBretter.length > 0 && (
+          <section
+            className="wb-zuletzt tutor-start-zuletzt"
+            data-testid="tutor-start-zuletzt"
+            aria-label={t("Zuletzt verwendete Whiteboards", "Recently used whiteboards")}
+          >
+            <h3>{t("Zuletzt verwendete Whiteboards", "Recently used whiteboards")}</h3>
+            <div className="wb-zuletzt-liste">
+              {zuletztBretter.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  className="wb-zuletzt-eintrag"
+                  title={w.cortex ? `${w.cortex} / ${w.titel}` : w.titel}
+                  onClick={() => void oeffneGespeichertesBrett({ id: w.id, titel: w.titel, cortex: w.cortex || null })}
+                >
+                  <span className="wb-kachel-titel">{w.titel}</span>
+                  <span className="wb-kachel-datum">{[w.cortex, datum(w.zuletzt)].filter(Boolean).join(" · ")}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
+

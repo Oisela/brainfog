@@ -242,6 +242,7 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   const gezogen = useRef<{ vault: string; datei: Datei } | null>(null);
   const [ueber, setUeber] = useState<string | null>(null);
   const neuRef = useRef<HTMLDivElement>(null);
+  const neuDialogRef = useRef<HTMLElement>(null);
   const abgleich = useSyncExternalStore(beiAbgleich, abgleichStand);
   // The handle stands on the tree's right edge: -1 turns the hook's direction (made for a left edge) around.
   const { breite, griff } = useZiehBreite({
@@ -604,7 +605,11 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
   // The pop-up of new files closes on a click outside it and its symbol, and on Esc.
   useEffect(() => {
     if (!neuOffen) return;
-    const zu = (e: PointerEvent) => neuRef.current?.contains(e.target as Node) || setZeigeNeu(false);
+    const zu = (e: PointerEvent) => {
+      const ziel = e.target as Node;
+      if (neuRef.current?.contains(ziel) || neuDialogRef.current?.contains(ziel)) return;
+      setZeigeNeu(false);
+    };
     const taste = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.stopPropagation();
@@ -1854,70 +1859,6 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
           >
             {t("Aufräumen", "Clean up")}
           </button>
-          {neuOffen && (
-            <section
-              className="explorer-neu"
-              role="dialog"
-              aria-label={t("Neue Dateien", "New files")}
-            >
-              <div className="explorer-neu-kopf">
-                <div className="explorer-neu-titel">
-                  <span>{t(`Neue Dateien (${vorschlaege.length})`, `New files (${vorschlaege.length})`)}</span>
-                  <p className="explorer-neu-hinweis gedaempft">
-                    {t(
-                      "Ordner bleiben gleich — prüfe pro Datei Fach (Cortex) und Typ.",
-                      "Folders stay unchanged — check subject (Cortex) and type per file.",
-                    )}
-                  </p>
-                </div>
-                <button
-                  className="explorer-alle"
-                  aria-label={t("Allen neuen Dateien zustimmen", "Approve all new files")}
-                  title={t("Allen neuen Dateien zustimmen", "Approve all new files")}
-                  onClick={() => alleZustimmen(null, null)}
-                >
-                  {t("Alle zustimmen", "Approve all")}
-                </button>
-                <button className="explorer-neu-zu" aria-label={t("Schließen", "Close")} title={t("Schließen", "Close")} onClick={() => setZeigeNeu(false)}>
-                  ×
-                </button>
-              </div>
-              {fehlerBox}
-              <div className="explorer-neu-koerper">
-                <div className="explorer-neu-spalten" aria-hidden="true">
-                  <span>{t("Datei", "File")}</span>
-                  <span />
-                  <span>{t("Fach / Cortex", "Subject / Cortex")}</span>
-                  <span>{t("Typ", "Type")}</span>
-                  <span>{t("Aktion", "Action")}</span>
-                </div>
-                {/* shortcut: every proposal is rendered, thousands after the first read; "Alle zustimmen" per folder empties it fast. Upgrade to folded groups if it gets slow. */}
-                <ul className="explorer-neu-liste">
-                  {gruppen().map(([k, ps]) => (
-                    <Fragment key={k}>
-                      <li className="explorer-neu-ordner">
-                        <span className="explorer-neu-ordner-name">
-                          <Zeichen name="ordner" groesse={14} />
-                          <span>
-                            {woVon(ps[0])} ({ps.length})
-                          </span>
-                        </span>
-                        <button
-                          className="explorer-alle"
-                          aria-label={t(`Alle in ${woVon(ps[0])} zustimmen`, `Approve all in ${woVon(ps[0])}`)}
-                          title={t(`Alle in ${woVon(ps[0])} zustimmen`, `Approve all in ${woVon(ps[0])}`)}
-                          onClick={() => alleZustimmen(ps[0].vault, ordnerVon(ps[0].pfad))}
-                        >
-                          {t("Alle zustimmen", "Approve all")}
-                        </button>
-                      </li>
-                      {ps.map(vorschlagZeile)}
-                    </Fragment>
-                  ))}
-                </ul>
-              </div>
-            </section>
-          )}
         </div>
         {zeile?.fehler && (
           <div className="explorer-abgleich-fehler" role="status" data-testid="abgleich-fehler">
@@ -1962,6 +1903,71 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
         {!neuOffen && fehlerBox}
         {rechts()}
       </div>
+      {neuOffen && (
+        <section
+          ref={neuDialogRef}
+          className="explorer-neu"
+          role="dialog"
+          aria-label={t("Neue Dateien", "New files")}
+        >
+          <div className="explorer-neu-kopf">
+            <div className="explorer-neu-titel">
+              <span>{t(`Neue Dateien (${vorschlaege.length})`, `New files (${vorschlaege.length})`)}</span>
+              <p className="explorer-neu-hinweis gedaempft">
+                {t(
+                  "Ordner bleiben gleich — prüfe pro Datei Fach (Cortex) und Typ.",
+                  "Folders stay unchanged — check subject (Cortex) and type per file.",
+                )}
+              </p>
+            </div>
+            <button
+              className="explorer-alle"
+              aria-label={t("Allen neuen Dateien zustimmen", "Approve all new files")}
+              title={t("Allen neuen Dateien zustimmen", "Approve all new files")}
+              onClick={() => alleZustimmen(null, null)}
+            >
+              {t("Alle zustimmen", "Approve all")}
+            </button>
+            <button className="explorer-neu-zu" aria-label={t("Schließen", "Close")} title={t("Schließen", "Close")} onClick={() => setZeigeNeu(false)}>
+              ×
+            </button>
+          </div>
+          {fehlerBox}
+          <div className="explorer-neu-koerper">
+            <div className="explorer-neu-spalten" aria-hidden="true">
+              <span>{t("Datei", "File")}</span>
+              <span />
+              <span>{t("Fach / Cortex", "Subject / Cortex")}</span>
+              <span>{t("Typ", "Type")}</span>
+              <span>{t("Aktion", "Action")}</span>
+            </div>
+            {/* shortcut: every proposal is rendered, thousands after the first read; "Alle zustimmen" per folder empties it fast. Upgrade to folded groups if it gets slow. */}
+            <ul className="explorer-neu-liste">
+              {gruppen().map(([k, ps]) => (
+                <Fragment key={k}>
+                  <li className="explorer-neu-ordner">
+                    <span className="explorer-neu-ordner-name">
+                      <Zeichen name="ordner" groesse={14} />
+                      <span>
+                        {woVon(ps[0])} ({ps.length})
+                      </span>
+                    </span>
+                    <button
+                      className="explorer-alle"
+                      aria-label={t(`Alle in ${woVon(ps[0])} zustimmen`, `Approve all in ${woVon(ps[0])}`)}
+                      title={t(`Alle in ${woVon(ps[0])} zustimmen`, `Approve all in ${woVon(ps[0])}`)}
+                      onClick={() => alleZustimmen(ps[0].vault, ordnerVon(ps[0].pfad))}
+                    >
+                      {t("Alle zustimmen", "Approve all")}
+                    </button>
+                  </li>
+                  {ps.map(vorschlagZeile)}
+                </Fragment>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       {kontextMenue()}
       {latexNeu && (
         <LatexNeuDialog ort={latexNeu.pfad} onAnlegen={(titel, vorlage) => legeLatexAn(latexNeu, titel, vorlage)} onSchliessen={() => setLatexNeu(null)} />

@@ -631,6 +631,7 @@ describe("dialog and round button", () => {
     const css = readFileSync("src/feedback/feedback.css", "utf8");
     expect(css).toMatch(/\.feedback-symbol\s*\{[^}]*z-index:\s*var\(--z-feedback\);/);
     expect(css).toMatch(/:root:has\(\.kopfzeile\):not\(:has\(\.probe,\s*\.dialog-schleier:not\(\[hidden\]\),\s*\.pause-flaeche\)\)\s*\.feedback-symbol/);
+    expect(css).toMatch(/:root:has\(\.hans-senden\)\s*\{[^}]*--feedback-symbol-unten:\s*calc\(var\(--s4\)\s*\+\s*var\(--s12\)\s*\*\s*4\);/s);
 
     const hintergrundZu = vi.fn();
     function MitModal() {

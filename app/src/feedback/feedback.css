@@ -397,6 +397,10 @@
 :root:has(.spieler) {
   --feedback-symbol-unten: calc(var(--s4) + var(--s12));
 }
+/* Keep the floating feedback button above the tutor input bar and its status row when a modal dialog shows it (#2767). */
+:root:has(.hans-senden) {
+  --feedback-symbol-unten: calc(var(--s4) + var(--s12) * 4);
+}
 .feedback-symbol {
   position: fixed;
   right: var(--ecke-rechts);
