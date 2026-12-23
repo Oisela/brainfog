@@ -51,6 +51,17 @@ pub fn pruefe_rechenschritt_pflicht(
                     grund: "Text enthält keine vollständig prüfbare Formel.".into(),
                 };
             }
+            if refs.len() == 1
+                && !matches!(
+                    befund.fehlerklasse,
+                    Fehlerklasse::Einheit | Fehlerklasse::Syntax
+                )
+                && lern_core::schrittpruefung::ist_gerundete_gleichung(refs[0], kontext)
+            {
+                return PruefSiegel::Ungeprueft {
+                    grund: "Gerundetes Ergebnis; nicht als Fehler gewertet.".into(),
+                };
+            }
             PruefSiegel::GeprueftFalsch {
                 grund: befund.hinweis,
             }
@@ -1736,6 +1747,10 @@ mod tests {
         for falsch in [
             &[r"$2x = 6$", r"$x = 5$"][..],
             &[r"$3x = 10$", r"$x = 3.5$"][..],
+            &[
+                r"$E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}$",
+                r"$= 9.9 \cdot 10^{-19}$",
+            ][..],
         ] {
             let out = pruefe_kette_auf_blatt(falsch);
             assert_eq!(
@@ -1743,5 +1758,99 @@ mod tests {
                 "{falsch:?}: {out:?}"
             );
         }
+
+        // Gerundete Ergebnisse mit Einheit, Zehnerpotenz, Faktor oder allein bleiben ungeprueft.
+        for paar in [
+            &[
+                r"$v = \frac{10\,\mathrm{m}}{3\,\mathrm{s}}$",
+                r"$= 3.33\,\mathrm{m/s}$",
+            ][..],
+            &[
+                r"$v = \frac{10\,\mathrm{m}}{3\,\mathrm{s}}$",
+                r"$v = 3.33\,\mathrm{m/s}$",
+            ][..],
+            &[
+                r"$v = 3.12 \cdot 10^{8} \cdot 2.17$",
+                r"$= 6.77 \cdot 10^{8}$",
+            ][..],
+            &[r"$x = \frac{10}{3} \cdot 2$", r"$= 3.33 \cdot 2$"][..],
+            &[r"$y = \frac{2}{3} x$", r"$y = 0.67 x$"][..],
+        ] {
+            let out = pruefe_kette_auf_blatt(paar);
+            assert_eq!(
+                out[1]["pruef_siegel"]["status"], "ungeprueft",
+                "{paar:?}: {out:?}"
+            );
+            assert!(out[1]["warnung"].is_null(), "{paar:?}: {out:?}");
+        }
+        let allein = pruefe_kette_auf_blatt(&[r"$\frac{10}{3} = 3.33$"]);
+        assert_eq!(
+            allein[0]["pruef_siegel"]["status"], "ungeprueft",
+            "{allein:?}"
+        );
+        assert!(allein[0]["warnung"].is_null(), "{allein:?}");
+        let allein_nach_vorzeile = pruefe_kette_auf_blatt(&[r"$x = 1$", r"$\frac{10}{3} = 3.33$"]);
+        assert_eq!(
+            allein_nach_vorzeile[1]["pruef_siegel"]["status"], "ungeprueft",
+            "{allein_nach_vorzeile:?}"
+        );
+
+        // Dieselben Regressionspaare zusätzlich als `art: "kette"` prüfen.
+        let pruefe_als_kette = |formeln: &[&str]| {
+            let (_d, w, brett) = offene_uebung();
+            w.zeile_angesagt(&j!({"brett": brett, "satz": formeln.join(", ")}), &wu)
+                .unwrap();
+            json(
+                &w.loesungsblatt_schreiben(
+                    &j!({
+                        "brett": brett,
+                        "sprache": "de",
+                        "abschnitt": {"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Kette"},
+                        "zeile": {"art": "kette", "formeln": formeln, "herkunft": "angesagt"}
+                    }),
+                    &wu,
+                )
+                .unwrap(),
+            )
+        };
+
+        for formeln in [
+            &[r"$e^{2x} = 5$", r"$2x = \ln 5$"][..],
+            &[r"$\sqrt{x+1} = 3$", r"$x + 1 = 9$"][..],
+            &[r"$(x+1)^2 = 9$", r"$x + 1 = 3$"][..],
+            &[r"$3x = 10$", r"$x = 3.33$"][..],
+            &[r"$x = \sqrt{2}$", r"$= 1.41$"][..],
+            &[r"$F = m a$", r"$= 2 \cdot 3$", r"$= 6$"][..],
+        ] {
+            let out = pruefe_als_kette(formeln);
+            assert_ne!(
+                out["pruef_siegel"]["status"], "geprueft_falsch",
+                "kette {formeln:?}: {out}"
+            );
+            assert!(out["warnung"].is_null(), "kette {formeln:?}: {out}");
+        }
+        assert_eq!(
+            pruefe_als_kette(&[r"$3x = 10$", r"$x = 3.33$"])["pruef_siegel"]["status"],
+            "ungeprueft"
+        );
+        assert_eq!(
+            pruefe_als_kette(&[r"$x = \sqrt{2}$", r"$= 1.41$"])["pruef_siegel"]["status"],
+            "ungeprueft"
+        );
+        assert_eq!(
+            pruefe_als_kette(&[r"$F = m a$", r"$= 2 \cdot 3$", r"$= 6$"])["pruef_siegel"]["status"],
+            "ungeprueft"
+        );
+        assert_eq!(
+            pruefe_als_kette(&[r"$3x = 10$", r"$x = 3.5$"])["pruef_siegel"]["status"],
+            "geprueft_falsch"
+        );
+        assert_eq!(
+            pruefe_als_kette(&[
+                r"$E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}$",
+                r"$= 9.9 \cdot 10^{-19}$"
+            ])["pruef_siegel"]["status"],
+            "geprueft_falsch"
+        );
     }
 }

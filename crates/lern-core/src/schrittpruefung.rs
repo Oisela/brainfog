@@ -224,22 +224,27 @@ pub fn ist_umformung_von(
         };
         let v_vor = freie_variablen(&r_vor, kontext);
         let v_nach = freie_variablen(&r_nach, kontext);
-        if !v_vor.is_subset(&v_nach) {
-            return false;
-        }
-        if v_vor.is_empty() && v_nach.is_empty() {
-            if let (Some(exakt), Some((wert, halb))) = (
-                eval(&r_vor, &BTreeMap::new(), kontext),
-                normalisiere(rest)
-                    .ok()
-                    .and_then(|s| parse_dezimal_rundung(&s)),
-            ) {
-                if ist_gerundet_gleich(exakt, wert, halb) {
+        if v_vor.is_subset(&v_nach) {
+            if let Some(rel_tol) = groesste_dezimal_rel_tol(rest) {
+                if ist_rundungs_verhaeltnis(&r_vor, &r_nach, rel_tol, kontext) {
                     return false;
                 }
             }
+            if v_vor.is_empty() && v_nach.is_empty() {
+                if let (Some(exakt), Some((wert, halb))) = (
+                    eval(&r_vor, &BTreeMap::new(), kontext),
+                    normalisiere(rest)
+                        .ok()
+                        .and_then(|s| parse_dezimal_rundung(&s)),
+                ) {
+                    if ist_gerundet_gleich(exakt, wert, halb) {
+                        return false;
+                    }
+                }
+            }
+            return true;
         }
-        return true;
+        return false;
     }
     let (Ok(s1), Ok(s2)) = (
         parse_schritt(vor.trim(), kontext),
@@ -269,9 +274,141 @@ pub fn ist_umformung_von(
         };
         return !erfuellt_mit_rundung(&l1, &r1, var, val, halb, kontext);
     }
+    if ist_gerundeter_uebergang(&l1, &r1, &l2, &r2, n, kontext) {
+        return false;
+    }
     ist_vorzeichen_oder_faktor
         && hat_isolierte_variable(&l1, &r1)
         && hat_isolierte_variable(&l2, &r2)
+}
+
+/// Returns `true` when a standalone equation contains a decimal literal and the ratio of both
+/// sides lies within that literal's rounding tolerance (e.g. `\frac{10}{3} = 3.33`).
+pub fn ist_gerundete_gleichung(formel: &str, kontext: Option<&MatheKontext>) -> bool {
+    let f = formel.trim();
+    let Some((raw_l, raw_r)) = f.split_once('=') else {
+        return false;
+    };
+    if raw_r.contains('=') {
+        return false;
+    }
+    let Ok(Schritt::Gleichung(l, r)) = parse_schritt(f, kontext) else {
+        return false;
+    };
+    let Some(rel_tol) = groesste_dezimal_rel_tol(raw_r).or_else(|| groesste_dezimal_rel_tol(raw_l))
+    else {
+        return false;
+    };
+    ist_rundungs_verhaeltnis(&l, &r, rel_tol, kontext)
+}
+
+fn ist_gerundeter_uebergang(
+    l1: &Expr,
+    r1: &Expr,
+    l2: &Expr,
+    r2: &Expr,
+    roh_nach: &str,
+    kontext: Option<&MatheKontext>,
+) -> bool {
+    let Some((raw_l, raw_r)) = roh_nach.split_once('=') else {
+        return false;
+    };
+    if matches!(
+        vergleiche_ausdruecke(l1, l2, kontext),
+        NumerikUrteil::Gleich
+    ) {
+        if let Some(rel_tol) = groesste_dezimal_rel_tol(raw_r) {
+            return ist_rundungs_verhaeltnis(r1, r2, rel_tol, kontext);
+        }
+    }
+    if matches!(
+        vergleiche_ausdruecke(r1, r2, kontext),
+        NumerikUrteil::Gleich
+    ) {
+        if let Some(rel_tol) = groesste_dezimal_rel_tol(raw_l) {
+            return ist_rundungs_verhaeltnis(l1, l2, rel_tol, kontext);
+        }
+    }
+    false
+}
+
+/// Returns the largest relative half-step rounding tolerance (`0.5 * 10^(-decimals) / |d|`)
+/// among all decimal literals (containing a decimal point) in `roh`.
+fn groesste_dezimal_rel_tol(roh: &str) -> Option<f64> {
+    let norm = normalisiere(roh).ok()?;
+    let bytes = norm.as_bytes();
+    let mut best: Option<f64> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+            i += 1;
+        }
+        let tok = &norm[start..i];
+        let Some((int_part, frac_part)) = tok.split_once('.') else {
+            continue;
+        };
+        if frac_part.contains('.') || (int_part.is_empty() && frac_part.is_empty()) {
+            continue;
+        }
+        let Ok(val) = tok.parse::<f64>() else {
+            continue;
+        };
+        if val == 0.0 || !val.is_finite() {
+            continue;
+        }
+        let rel = 0.5 * 10f64.powi(-(frac_part.len() as i32)) / val.abs();
+        if rel.is_finite() {
+            best = Some(best.map_or(rel, |b| b.max(rel)));
+        }
+    }
+    best
+}
+
+fn ist_rundungs_verhaeltnis(
+    a: &Expr,
+    b: &Expr,
+    rel_tol: f64,
+    kontext: Option<&MatheKontext>,
+) -> bool {
+    let mut vars = BTreeSet::new();
+    sammle_variablen(a, kontext, &mut vars);
+    sammle_variablen(b, kontext, &mut vars);
+    let mit_einheiten = kontext.is_none() && ist_einheiten_groesse(a) && ist_einheiten_groesse(b);
+    let paare: Vec<(f64, f64)> = if vars.is_empty() {
+        let empty = BTreeMap::new();
+        match (
+            eval_mit_einheiten(a, &empty, kontext, mit_einheiten),
+            eval_mit_einheiten(b, &empty, kontext, mit_einheiten),
+        ) {
+            (Some(va), Some(vb)) => vec![(va, vb)],
+            _ => return false,
+        }
+    } else {
+        testpunkte(&vars)
+            .into_iter()
+            .filter_map(|env| {
+                Some((
+                    eval_mit_einheiten(a, &env, kontext, mit_einheiten)?,
+                    eval_mit_einheiten(b, &env, kontext, mit_einheiten)?,
+                ))
+            })
+            .collect()
+    };
+    let min_noetig = if vars.is_empty() { 1 } else { MIN_PUNKTE };
+    if paare.len() < min_noetig {
+        return false;
+    }
+    paare.iter().all(|&(va, vb)| {
+        vb != 0.0 && {
+            let ratio = va / vb;
+            ratio.is_finite() && (ratio - 1.0).abs() <= rel_tol + 1e-9
+        }
+    })
 }
 
 fn ist_aufgeloest_nach(l: &Expr, r: &Expr, var: &str, kontext: Option<&MatheKontext>) -> bool {
@@ -321,7 +458,8 @@ fn parse_dezimal_rundung(s: &str) -> Option<(f64, f64)> {
 }
 
 fn ist_gerundet_gleich(exakt: f64, gerundet: f64, halb: f64) -> bool {
-    (exakt - gerundet).abs() <= halb + 1e-9 * (1.0 + gerundet.abs())
+    let scale = exakt.abs().max(gerundet.abs());
+    (exakt - gerundet).abs() <= halb + 1e-9 * scale
 }
 
 fn erfuellt_mit_rundung(
@@ -1852,6 +1990,11 @@ fn nah(a: f64, b: f64) -> bool {
     (a - b).abs() <= EPS * (1.0 + a.abs().max(b.abs()))
 }
 
+fn nah_rel(a: f64, b: f64) -> bool {
+    let scale = a.abs().max(b.abs());
+    scale == 0.0 || (a - b).abs() <= EPS * scale
+}
+
 fn ist_identisch_null(expr: &Expr, kontext: Option<&MatheKontext>) -> bool {
     let vars = freie_variablen(expr, kontext);
     if vars.is_empty() {
@@ -1902,11 +2045,38 @@ fn vergleiche_ausdruecke(a: &Expr, b: &Expr, kontext: Option<&MatheKontext>) -> 
         return NumerikUrteil::Unentscheidbar;
     }
 
-    if paare.iter().all(|&(va, vb)| nah(va, vb)) {
+    let reine_groesse = vars.is_empty() || mit_einheiten;
+    let gleich = |va: f64, vb: f64| {
+        if reine_groesse {
+            nah_rel(va, vb)
+        } else {
+            nah(va, vb)
+        }
+    };
+
+    if paare.iter().all(|&(va, vb)| gleich(va, vb)) {
         return NumerikUrteil::Gleich;
     }
 
-    if paare.iter().all(|&(va, vb)| nah(va, -vb)) && paare.iter().any(|&(va, _)| va.abs() > EPS) {
+    // Cancellation / floating-point zero (e.g. `sin(pi) = 0`, `0.1 + 0.2 - 0.3 = 0`):
+    // stay undecidable instead of reporting a false error.
+    if reine_groesse
+        && paare
+            .iter()
+            .any(|&(va, vb)| (va == 0.0 || vb == 0.0) && va.abs().max(vb.abs()) <= EPS)
+    {
+        return NumerikUrteil::Unentscheidbar;
+    }
+
+    if paare.iter().all(|&(va, vb)| gleich(va, -vb))
+        && paare.iter().any(|&(va, _)| {
+            if reine_groesse {
+                va != 0.0
+            } else {
+                va.abs() > EPS
+            }
+        })
+    {
         return NumerikUrteil::Vorzeichen;
     }
 
@@ -2758,6 +2928,17 @@ mod tests {
             (r"3x = 10", r"x = 3{,}33"),
             (r"x = \sqrt{2}", r"= 1.41"),
             (r"x = \frac{10}{3}", r"= 3.33"),
+            (
+                r"v = \frac{10\,\mathrm{m}}{3\,\mathrm{s}}",
+                r"= 3.33\,\mathrm{m/s}",
+            ),
+            (
+                r"v = \frac{10\,\mathrm{m}}{3\,\mathrm{s}}",
+                r"v = 3.33\,\mathrm{m/s}",
+            ),
+            (r"v = 3.12 \cdot 10^{8} \cdot 2.17", r"= 6.77 \cdot 10^{8}"),
+            (r"x = \frac{10}{3} \cdot 2", r"= 3.33 \cdot 2"),
+            (r"y = \frac{2}{3} x", r"y = 0.67 x"),
         ] {
             assert!(
                 !ist_umformung_von(vor, nach, false, None),
@@ -2771,11 +2952,48 @@ mod tests {
             (r"3x = 10", r"x = 3.34"),
             (r"x = \sqrt{2}", r"= 1.5"),
             (r"x = \frac{10}{3}", r"= 3.5"),
+            (
+                r"E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}",
+                r"= 9.9 \cdot 10^{-19}",
+            ),
         ] {
             assert!(
                 ist_umformung_von(vor, nach, false, None),
                 "{vor} -> {nach} must remain flagged as a failing transformation"
             );
         }
+
+        assert!(ist_gerundete_gleichung(r"\frac{10}{3} = 3.33", None));
+        assert!(!ist_gerundete_gleichung(r"\frac{10}{3} = 3.5", None));
+        assert!(!ist_gerundete_gleichung(r"\frac{10}{3} = 3.34", None));
+    }
+
+    #[test]
+    fn small_numbers_are_compared_relatively_and_cancellation_is_undecidable() {
+        assert_ne!(
+            pruefe_kette(
+                &[
+                    r"E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}",
+                    r"= 9.9 \cdot 10^{-19}"
+                ],
+                None
+            ),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(
+                &[
+                    r"E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}",
+                    r"= 3.315 \cdot 10^{-19}"
+                ],
+                None
+            ),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(pruefe_kette(&["0 = 0"], None), PruefUrteil::Korrekt);
+        assert!(matches!(
+            pruefe_kette(&["0.1 + 0.2 - 0.3 = 0"], None),
+            PruefUrteil::Unentscheidbar { .. }
+        ));
     }
 }

@@ -424,51 +424,80 @@ fn pruefe_fassung(
 ) -> PruefSiegel {
     match inhalt {
         Inhalt::Kette { formeln } => {
-            let refs: Vec<&str> = formeln.iter().map(String::as_str).collect();
-            pruefe_rechenschritt_pflicht(&refs, kontext)
-        }
-        Inhalt::Formel { formel, .. } | Inhalt::Ergebnis { formel, .. } => match vorher {
-            Some(v) => {
-                let paar = pruefe_rechenschritt_pflicht(&[v, formel.as_str()], kontext);
-                let PruefSiegel::GeprueftFalsch { ref grund } = paar else {
-                    return paar;
-                };
-                let v_sauber = entpacke_einzel_dollar_formel(v).unwrap_or(v);
-                let f_sauber = entpacke_einzel_dollar_formel(formel).unwrap_or(formel);
-                let ist_fortsetzung = f_sauber.trim_start().starts_with('=');
-                // Keep standalone errors (dimensions, pure-number arithmetic, syntax), except for
-                // `= …` continuations which are always syntactically invalid on their own.
-                if !ist_fortsetzung {
-                    let allein = pruefe_rechenschritt_pflicht(&[formel.as_str()], kontext);
-                    if matches!(allein, PruefSiegel::GeprueftFalsch { .. }) || allein.ist_richtig()
-                    {
-                        return allein;
+            if formeln.len() < 2 {
+                return formeln.first().map_or_else(
+                    || pruefe_rechenschritt_pflicht(&[], kontext),
+                    |f| pruefe_formel_gegen_vorher(f, vorher, kontext),
+                );
+            }
+            if let s @ PruefSiegel::GeprueftFalsch { .. } =
+                pruefe_rechenschritt_pflicht(&[formeln[0].as_str()], kontext)
+            {
+                return s;
+            }
+            let mut erstes_ungeprueft: Option<PruefSiegel> = None;
+            for paar in formeln.windows(2) {
+                match pruefe_formel_gegen_vorher(&paar[1], Some(&paar[0]), kontext) {
+                    s @ PruefSiegel::GeprueftFalsch { .. } => return s,
+                    s @ PruefSiegel::Ungeprueft { .. } => {
+                        erstes_ungeprueft.get_or_insert(s);
                     }
-                }
-                // Only record a mismatch against the previous line if this line is recognisably
-                // a transformation of it rather than a new independent equation or substitution.
-                let vz_oder_faktor = grund.contains("Vorzeichen") || grund.contains("Faktor");
-                if lern_core::schrittpruefung::ist_umformung_von(
-                    v_sauber,
-                    f_sauber,
-                    vz_oder_faktor,
-                    kontext,
-                ) {
-                    paar
-                } else {
-                    let grund = if ist_fortsetzung {
-                        "Werte eingesetzt; nicht gegen die Vorzeile geprüft."
-                    } else {
-                        "Unabhängige Gleichung; nicht gegen die Vorzeile geprüft."
-                    };
-                    PruefSiegel::Ungeprueft {
-                        grund: grund.into(),
-                    }
+                    PruefSiegel::GeprueftRichtig => {}
                 }
             }
-            None => pruefe_rechenschritt_pflicht(&[formel.as_str()], kontext),
-        },
+            erstes_ungeprueft.unwrap_or(PruefSiegel::GeprueftRichtig)
+        }
+        Inhalt::Formel { formel, .. } | Inhalt::Ergebnis { formel, .. } => {
+            pruefe_formel_gegen_vorher(formel, vorher, kontext)
+        }
         Inhalt::Satz { text } => pruefe_rechenschritt_pflicht(&[text.as_str()], kontext),
+    }
+}
+
+fn pruefe_formel_gegen_vorher(
+    formel: &str,
+    vorher: Option<&str>,
+    kontext: Option<&MatheKontext>,
+) -> PruefSiegel {
+    match vorher {
+        Some(v) => {
+            let paar = pruefe_rechenschritt_pflicht(&[v, formel], kontext);
+            let PruefSiegel::GeprueftFalsch { ref grund } = paar else {
+                return paar;
+            };
+            let v_sauber = entpacke_einzel_dollar_formel(v).unwrap_or(v);
+            let f_sauber = entpacke_einzel_dollar_formel(formel).unwrap_or(formel);
+            let ist_fortsetzung = f_sauber.trim_start().starts_with('=');
+            // Keep standalone errors (dimensions, pure-number arithmetic, syntax), except for
+            // `= …` continuations which are always syntactically invalid on their own.
+            if !ist_fortsetzung {
+                let allein = pruefe_rechenschritt_pflicht(&[formel], kontext);
+                if matches!(allein, PruefSiegel::GeprueftFalsch { .. }) || allein.ist_richtig() {
+                    return allein;
+                }
+            }
+            // Only record a mismatch against the previous line if this line is recognisably
+            // a transformation of it rather than a new independent equation or substitution.
+            let vz_oder_faktor = grund.contains("Vorzeichen") || grund.contains("Faktor");
+            if lern_core::schrittpruefung::ist_umformung_von(
+                v_sauber,
+                f_sauber,
+                vz_oder_faktor,
+                kontext,
+            ) {
+                paar
+            } else {
+                let grund = if ist_fortsetzung {
+                    "Werte eingesetzt; nicht gegen die Vorzeile geprüft."
+                } else {
+                    "Unabhängige Gleichung; nicht gegen die Vorzeile geprüft."
+                };
+                PruefSiegel::Ungeprueft {
+                    grund: grund.into(),
+                }
+            }
+        }
+        None => pruefe_rechenschritt_pflicht(&[formel], kontext),
     }
 }
 
