@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { chat } from "../brett/chat";
 import { KACHEL_ZEIGEN } from "../brett/geometrie";
 import { kontext, planWeiter, usePlanStand } from "../brett/lektion";
@@ -18,6 +18,148 @@ import type { Plaetze } from "../design/steckplatz";
 import type { ZettelEintrag } from "../../../typen/ZettelEintrag";
 import type { ZettelStand } from "../../../typen/ZettelStand";
 import "./zettel.css";
+
+type ZettelFilterStatus = "alle" | "offen" | "erledigt";
+
+const FILTER_OPTIONEN: readonly [ZettelFilterStatus, string][] = [
+  ["alle", "Alle"],
+  ["offen", "Offen"],
+  ["erledigt", "Erledigt"],
+];
+
+function useZettelFilter(eintraege: readonly ZettelEintrag[], resetSchluessel: string) {
+  const [status, setStatus] = useState<ZettelFilterStatus>("alle");
+  const [suche, setSuche] = useState("");
+  useEffect(() => {
+    setStatus("alle");
+    setSuche("");
+  }, [resetSchluessel]);
+
+  const q = suche.trim().toLowerCase();
+  const suchTreffer = q
+    ? eintraege.filter(
+        (e) =>
+          e.text.toLowerCase().includes(q) ||
+          (e.hinweis?.toLowerCase().includes(q) ?? false),
+      )
+    : eintraege;
+  const zaehler: Record<ZettelFilterStatus, number> = {
+    alle: suchTreffer.length,
+    offen: suchTreffer.filter((e) => !e.abgehakt).length,
+    erledigt: suchTreffer.filter((e) => e.abgehakt).length,
+  };
+  const gefiltert =
+    status === "offen"
+      ? suchTreffer.filter((e) => !e.abgehakt)
+      : status === "erledigt"
+        ? suchTreffer.filter((e) => e.abgehakt)
+        : suchTreffer;
+  const aktiv = status !== "alle" || q.length > 0;
+  const zuruecksetzen = () => {
+    setStatus("alle");
+    setSuche("");
+  };
+  return { status, setStatus, suche, setSuche, zaehler, gefiltert, aktiv, zuruecksetzen };
+}
+
+function ZettelFilterLeiste({
+  status,
+  setStatus,
+  suche,
+  setSuche,
+  zaehler,
+}: {
+  status: ZettelFilterStatus;
+  setStatus: (s: ZettelFilterStatus) => void;
+  suche: string;
+  setSuche: (s: string) => void;
+  zaehler: Record<ZettelFilterStatus, number>;
+}) {
+  const sucheRef = useRef<HTMLInputElement>(null);
+  return (
+    <div className="zettel-filter" data-testid="zettel-filter">
+      <div className="auswahl zettel-filter-wahl" role="group" aria-label="Einträge filtern">
+        {FILTER_OPTIONEN.map(([wert, wort]) => (
+          <button
+            key={wert}
+            type="button"
+            aria-pressed={status === wert}
+            data-testid={`zettel-filter-${wert}`}
+            onClick={() => setStatus(wert)}
+          >
+            <span>{wort}</span>
+            <span className="zettel-filter-zahl">{zaehler[wert]}</span>
+          </button>
+        ))}
+      </div>
+      <div className="zettel-suche-feld">
+        <input
+          ref={sucheRef}
+          type="search"
+          className="zettel-suche"
+          data-testid="zettel-suche"
+          aria-label="Zettel durchsuchen"
+          placeholder="Suchen …"
+          value={suche}
+          onChange={(ev) => setSuche(ev.target.value)}
+          onKeyDown={(ev) => {
+            if (ev.key === "Escape" && suche) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              ev.nativeEvent.stopPropagation();
+              setSuche("");
+            }
+          }}
+        />
+        {suche && (
+          <button
+            type="button"
+            className="zettel-suche-leeren"
+            data-testid="zettel-suche-leeren"
+            aria-label="Suche leeren"
+            onClick={() => {
+              setSuche("");
+              sucheRef.current?.focus();
+            }}
+          >
+            ×
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ZettelLeer({
+  status,
+  suche,
+  onZuruecksetzen,
+}: {
+  status: ZettelFilterStatus;
+  suche: string;
+  onZuruecksetzen: () => void;
+}) {
+  const q = suche.trim();
+  const statusWort = FILTER_OPTIONEN.find(([w]) => w === status)?.[1] ?? "Alle";
+  const meldung = q
+    ? status === "alle"
+      ? `Keine Treffer für „${q}“.`
+      : `Keine Treffer für „${q}“ in ${statusWort}.`
+    : `Keine Treffer für „${statusWort}“.`;
+  return (
+    <div className="zettel-leer" data-testid="zettel-leer" role="status">
+      <p>{meldung}</p>
+      <button
+        type="button"
+        className="zettel-filter-reset"
+        data-testid="zettel-filter-reset"
+        onClick={onZuruecksetzen}
+      >
+        Filter zurücksetzen
+      </button>
+    </div>
+  );
+}
 
 /** Meanings, not tones (v0.8.md): prior knowledge blue, questions violet, all done green. */
 function farbe(s: ZettelStand): CSSProperties {
@@ -61,6 +203,10 @@ function Zeichen({ s, e }: { s: ZettelStand; e: ZettelEintrag }) {
 export function ZettelRand({ brett }: Plaetze["rand"]) {
   const s = useZettel(brett);
   const [eingeklappt, setEingeklappt] = useState(false);
+  const filter = useZettelFilter(
+    s?.eintraege ?? [],
+    `${brett ?? ""}:${s?.zettelart ?? ""}`,
+  );
   useEffect(() => {
     setEingeklappt(false);
   }, [brett, s?.zettelart]);
@@ -119,72 +265,89 @@ export function ZettelRand({ brett }: Plaetze["rand"]) {
           </button>
         </span>
       </h4>
-      <ul>
-        {s.eintraege.map((e) => {
-          const dran = aktuell?.eintrag === e.eintrag;
-          const wie =
-            s.zettelart === "frage"
-              ? e.abgehakt
-                ? "geklärt"
-                : "abhaken"
-              : `${WORT[e.stand ?? "neu"]}, antippen zum Ändern`;
-          return (
-            <li
-              key={e.eintrag}
-              className={
-                dran
-                  ? "zettel-aktuell"
-                  : e.abgehakt
-                    ? "abgehakt"
-                    : undefined
-              }
-            >
-              <button
-                type="button"
-                className="zettel-zeichen"
-                aria-label={`${e.text}: ${wie}`}
-                onClick={() =>
-                  void zettelApi.tippen(brett, e.eintrag).catch(() => {})
+      {s.eintraege.length > 0 && (
+        <ZettelFilterLeiste
+          status={filter.status}
+          setStatus={filter.setStatus}
+          suche={filter.suche}
+          setSuche={filter.setSuche}
+          zaehler={filter.zaehler}
+        />
+      )}
+      {s.eintraege.length > 0 && filter.gefiltert.length === 0 ? (
+        <ZettelLeer
+          status={filter.status}
+          suche={filter.suche}
+          onZuruecksetzen={filter.zuruecksetzen}
+        />
+      ) : (
+        <ul>
+          {filter.gefiltert.map((e) => {
+            const dran = aktuell?.eintrag === e.eintrag;
+            const wie =
+              s.zettelart === "frage"
+                ? e.abgehakt
+                  ? "geklärt"
+                  : "abhaken"
+                : `${WORT[e.stand ?? "neu"]}, antippen zum Ändern`;
+            return (
+              <li
+                key={e.eintrag}
+                className={
+                  dran
+                    ? "zettel-aktuell"
+                    : e.abgehakt
+                      ? "abgehakt"
+                      : undefined
                 }
               >
-                <Zeichen s={s} e={e} />
-              </button>
-              {e.kachel ? (
                 <button
                   type="button"
-                  className="zettel-text verweis"
+                  className="zettel-zeichen"
+                  aria-label={`${e.text}: ${wie}`}
                   onClick={() =>
-                    document.dispatchEvent(
-                      new CustomEvent(KACHEL_ZEIGEN, { detail: e.kachel }),
-                    )
+                    void zettelApi.tippen(brett, e.eintrag).catch(() => {})
                   }
                 >
-                  {e.nummer != null && <b>{e.nummer} </b>}
-                  {e.text}
-                  {dran && <small>wird gerade besprochen</small>}
+                  <Zeichen s={s} e={e} />
                 </button>
-              ) : (
-                <span className="zettel-text">
-                  {e.nummer != null && <b>{e.nummer} </b>}
-                  {e.text}
-                  {e.stand ? (
-                    <small>
-                      {e.hinweis
-                        ? `${e.hinweis} · ${WORT[e.abgehakt ? "sitzt" : e.stand].split(" · ")[1]}`
-                        : WORT[e.abgehakt ? "sitzt" : e.stand]}
-                    </small>
-                  ) : (
-                    e.hinweis && <small>{e.hinweis}</small>
-                  )}
-                </span>
-              )}
-            </li>
-          );
-        })}
-        {s.zettelart === "frage" && !fertig(s) && (
-          <li className="zettel-naechste">nächste Frage …</li>
-        )}
-      </ul>
+                {e.kachel ? (
+                  <button
+                    type="button"
+                    className="zettel-text verweis"
+                    onClick={() =>
+                      document.dispatchEvent(
+                        new CustomEvent(KACHEL_ZEIGEN, { detail: e.kachel }),
+                      )
+                    }
+                  >
+                    {e.nummer != null && <b>{e.nummer} </b>}
+                    {e.text}
+                    {dran && <small>wird gerade besprochen</small>}
+                  </button>
+                ) : (
+                  <span className="zettel-text">
+                    {e.nummer != null && <b>{e.nummer} </b>}
+                    {e.text}
+                    {e.stand ? (
+                      <small>
+                        {e.hinweis
+                          ? `${e.hinweis} · ${WORT[e.abgehakt ? "sitzt" : e.stand].split(" · ")[1]}`
+                          : WORT[e.abgehakt ? "sitzt" : e.stand]}
+                      </small>
+                    ) : (
+                      e.hinweis && <small>{e.hinweis}</small>
+                    )}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+          {!filter.aktiv && s.zettelart === "frage" && !fertig(s) && (
+            <li className="zettel-naechste">nächste Frage …</li>
+          )}
+        </ul>
+      )}
       <p className="zettel-hinweis">{hinweis}</p>
     </aside>
   );
@@ -250,6 +413,10 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
   const s = echtStand?.offen && echtStand.zettelart === "vorwissen" ? echtStand : import.meta.env.DEV ? demoStand : null;
   const istDemo = s === demoStand && s !== null;
   const [eingeklappt, setEingeklappt] = useState(false);
+  const filter = useZettelFilter(
+    s?.eintraege ?? [],
+    `${brettId ?? ""}:${s?.zettelart ?? ""}:${istDemo}`,
+  );
 
   useEffect(() => {
     setEingeklappt(false);
@@ -285,36 +452,53 @@ export function ZettelImTutor({ ansicht }: Plaetze["oben"]) {
       </button>
       {!eingeklappt && (
         <div className="zettel-tutor-koerper">
-          <ul>
-            {s.eintraege.map((e) => {
-              const wie = `${WORT[e.stand ?? "neu"]}, antippen zum Ändern`;
-              return (
-                <li key={e.eintrag} className={e.abgehakt ? "abgehakt" : undefined}>
-                  <button
-                    type="button"
-                    className="zettel-zeichen"
-                    aria-label={`${e.text}: ${wie}`}
-                    onClick={() => {
-                      if (istDemo) devZettelVorschau.tippe(e.eintrag);
-                      else if (brettId) void zettelApi.tippen(brettId, e.eintrag).catch(() => {});
-                    }}
-                  >
-                    <Zeichen s={s} e={e} />
-                  </button>
-                  <span className="zettel-text">
-                    {e.text}
-                    {e.stand && (
-                      <small>
-                        {e.hinweis
-                          ? `${e.hinweis} · ${WORT[e.abgehakt ? "sitzt" : e.stand].split(" · ")[1]}`
-                          : WORT[e.abgehakt ? "sitzt" : e.stand]}
-                      </small>
-                    )}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+          {s.eintraege.length > 0 && (
+            <ZettelFilterLeiste
+              status={filter.status}
+              setStatus={filter.setStatus}
+              suche={filter.suche}
+              setSuche={filter.setSuche}
+              zaehler={filter.zaehler}
+            />
+          )}
+          {s.eintraege.length > 0 && filter.gefiltert.length === 0 ? (
+            <ZettelLeer
+              status={filter.status}
+              suche={filter.suche}
+              onZuruecksetzen={filter.zuruecksetzen}
+            />
+          ) : (
+            <ul>
+              {filter.gefiltert.map((e) => {
+                const wie = `${WORT[e.stand ?? "neu"]}, antippen zum Ändern`;
+                return (
+                  <li key={e.eintrag} className={e.abgehakt ? "abgehakt" : undefined}>
+                    <button
+                      type="button"
+                      className="zettel-zeichen"
+                      aria-label={`${e.text}: ${wie}`}
+                      onClick={() => {
+                        if (istDemo) devZettelVorschau.tippe(e.eintrag);
+                        else if (brettId) void zettelApi.tippen(brettId, e.eintrag).catch(() => {});
+                      }}
+                    >
+                      <Zeichen s={s} e={e} />
+                    </button>
+                    <span className="zettel-text">
+                      {e.text}
+                      {e.stand && (
+                        <small>
+                          {e.hinweis
+                            ? `${e.hinweis} · ${WORT[e.abgehakt ? "sitzt" : e.stand].split(" · ")[1]}`
+                            : WORT[e.abgehakt ? "sitzt" : e.stand]}
+                        </small>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           <p className="zettel-hinweis">Antippen ändert den Stand · zum Ausblenden oben einklappen.</p>
         </div>
       )}

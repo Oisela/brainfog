@@ -235,3 +235,86 @@
 .zettel-tutor-koerper .zettel-hinweis {
   font-size: var(--t-xs);
 }
+
+/* Compact status filter pills + live search (Karte 2797). */
+.zettel-filter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+.zettel-filter-wahl {
+  flex-wrap: wrap;
+  width: 100%;
+  min-width: 0;
+}
+.zettel-filter-wahl > button {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  white-space: nowrap;
+}
+.zettel-filter-zahl {
+  font-variant-numeric: tabular-nums;
+}
+.zettel-suche-feld {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.zettel-suche {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--knopf-h-klein);
+  padding: var(--s1) var(--s8) var(--s1) var(--s2);
+  font-size: var(--t-xs);
+}
+.zettel-suche::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.zettel-suche-leeren {
+  position: absolute;
+  right: var(--s1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--t-m);
+  line-height: 1;
+}
+.zettel-suche-leeren:hover {
+  background: var(--faint);
+  color: var(--ink);
+}
+.zettel-leer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s2) 0;
+  color: var(--muted);
+  font-size: var(--t-s);
+}
+.zettel-leer p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.zettel-filter-reset {
+  min-height: var(--knopf-h-klein);
+  padding: var(--s1) var(--s2);
+  font-size: var(--t-xs);
+}
+.zettel-tutor-koerper .zettel-leer {
+  font-size: var(--t-xs);
+}
+
