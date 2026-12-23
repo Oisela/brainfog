@@ -1639,7 +1639,21 @@ fn ist_formelwunsch(text: &str) -> bool {
         "herleitet",
         "herzuleiten",
     ];
-    const ABLEHNUNG: &[&str] = &["ohne", "ob", "mein", "meine", "meiner", "meinen"];
+    const ABLEHNUNG: &[&str] = &[
+        "ohne",
+        "ob",
+        "mein",
+        "meine",
+        "meiner",
+        "meinen",
+        "herleitung",
+    ];
+    const AUSSAGE: &[&str] = &[
+        "ist", "sind", "war", "haengt", "steckt", "stimmt", "gilt", "enthaelt", "passt", "geht",
+        "folgt", "braucht",
+    ];
+    // A refusal or uncertainty before the comma governs these clauses („…, mit welcher Formel“).
+    const NEBENSATZ: &[&str] = &["welche", "welcher", "welchen", "wie", "dass", "vergessen"];
     const BITTE: &[&str] = &[
         "welche",
         "welcher",
@@ -1676,40 +1690,54 @@ fn ist_formelwunsch(text: &str) -> bool {
         normalisiere(t)
             .replace(" weiss nicht ", " ")
             .replace(" verstehe nicht ", " ")
+            .replace(" verstehe das nicht ", " ")
+            .replace(" komm nicht weiter ", " ")
+            .replace(" komme nicht weiter ", " ")
             .replace(" keine ahnung ", " ")
     };
     let bittet = |t: &str| t.split_whitespace().any(|w| BITTE.contains(&w));
+    let verneint = |t: &str| {
+        t.split_whitespace()
+            .any(|w| w.starts_with("nicht") || w.starts_with("kein"))
+    };
+    let berichtet = |t: &str| t.split_whitespace().any(|w| matches!(w, "hab" | "habe"));
     if norm(text).split_whitespace().any(|w| SELBST.contains(&w)) {
         return false;
     }
     text.split(['.', '!', '?', '\n', ':', ';']).any(|satz| {
         let ganz = norm(satz);
-        // „Sag mir nicht, welche Formel gilt“: the refusal reaches across the comma.
-        if [" nicht dass ", " nicht welche ", " nicht wie "]
-            .iter()
-            .any(|m| ganz.contains(m))
-        {
-            return false;
-        }
-        satz.split(',').any(|teil| {
-            let teil = norm(teil);
+        let teile: Vec<String> = satz.split(',').map(norm).collect();
+        teile.iter().enumerate().any(|(k, teil)| {
             let worte: Vec<&str> = teil.split_whitespace().collect();
-            if worte.iter().any(|w| *w == "nicht" || w.starts_with("kein")) {
+            let ab = if worte.iter().any(|w| NEBENSATZ.contains(w)) {
+                0
+            } else {
+                k
+            };
+            if teile[ab..].iter().any(|t| verneint(t)) {
                 return false;
             }
             // „Ich habe die Formel für … benutzt, bitte prüfe das“ reports an attempt.
-            let bitte = if worte.iter().any(|w| matches!(*w, "hab" | "habe")) {
+            let bitte = if berichtet(teil) {
                 worte.contains(&"vergessen") && bittet(&ganz)
             } else {
-                bittet(&teil)
+                bittet(teil)
             };
             worte.iter().enumerate().any(|(i, w)| {
                 let davor = &worte[i.saturating_sub(3)..i];
                 // Without a request word only bare phrases count, not statements about a formula.
                 let kurzfrage = davor == ["was", "ist", "die"]
-                    || i == 0
-                        && matches!(worte.get(1), Some(&("fuer" | "von" | "zu" | "zum" | "zur")))
-                    || i + 1 == worte.len() && davor.contains(&"mit") && !worte.contains(&"ich");
+                    || !worte.iter().any(|w| AUSSAGE.contains(w))
+                        && (!berichtet(&ganz) || worte.contains(&"vergessen"))
+                        && (i == 0
+                            && worte.len() <= 6
+                            && matches!(
+                                worte.get(1),
+                                Some(&("fuer" | "von" | "zu" | "zum" | "zur"))
+                            )
+                            || i + 1 == worte.len()
+                                && davor.contains(&"mit")
+                                && !worte.contains(&"ich"));
                 (w.ends_with("formel") || w.ends_with("formeln"))
                     && !davor.iter().any(|v| ABLEHNUNG.contains(v))
                     && (bitte || kurzfrage)
@@ -2462,6 +2490,10 @@ mod tests {
             "Was ist die Formel für die Energie?",
             "Kannst du mir die Formel für die Energie geben?",
             "Zeig mir die Formel ohne Herleitung.",
+            "Ich habe die Formel vergessen, ich komme nicht weiter, zeig sie mir!",
+            "Ich komme nicht weiter, welche Formel brauche ich?",
+            "Ich kann das nicht, zeig mir bitte die Formel.",
+            "Formel für die Energie eines Photons",
         ] {
             let s = zug(frage);
             assert_eq!(s.formel_gate, FormelGate::Unlocked, "{frage}");
@@ -2492,6 +2524,17 @@ mod tests {
             "Ich habe mit der Formel für die Energie 3 J erhalten.",
             "Stimmt meine Formel für die Energie?",
             "Wie kann ich das umformulieren?",
+            "Ich habe die Formel vergessen, aber zeig sie mir nicht!",
+            "Ich habe die Formel vergessen, bitte sag sie mir noch nicht.",
+            "Zeig sie mir nicht, ich habe die Formel vergessen.",
+            "Formel für die Energie habe ich eingesetzt.",
+            "Formel für die Energie, die habe ich eingesetzt.",
+            "Formel für die Kraft hängt von der Masse ab.",
+            "Formel von gestern ist falsch.",
+            "Sag mir nicht, mit welcher Formel man das rechnet.",
+            "Sag mir bitte nicht, in welcher Formel das steckt.",
+            "Ich habe nicht gefragt, welche Formel gilt.",
+            "Erkläre mir die Herleitung der Formel für die Energie.",
         ] {
             let s = zug(frage);
             assert_eq!(s.formel_gate, FormelGate::Locked, "{frage}");
