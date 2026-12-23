@@ -74,7 +74,7 @@
       "id": "eingang-podcast-suche-0867",
       "titel": "Eingang, Ablage, Podcasts und Nachrichten filtern",
       "kurz": "Nach Art, Typ oder Format, mit Suche.",
-      "satz": "Vorschläge im Eingang filterst du jetzt nach ihrer Art, zum Beispiel Formel oder Aufgabe, die Ablage nach Lernpfaden, Tafeln, Applets und Unterlagen Podcasts nach Gespräch, Briefing oder Prüfungs-Drill und Nachrichten nach Ungelesen; überall findet die Suche Einträge schon beim Tippen.",
+      "satz": "Vorschläge im Eingang filterst du jetzt nach ihrer Art, zum Beispiel Formel oder Aufgabe, die Ablage nach Lernpfaden, Tafeln, Applets und Unterlagen, Podcasts nach Gespräch, Briefing oder Prüfungs-Drill und Nachrichten nach Ungelesen; überall findet die Suche Einträge schon beim Tippen.",
       "ziel": "eingang",
       "probier": "Öffne den Eingang mit offenen Vorschlägen und klicke auf eine Art oder tippe ein Wort in die Suche.",
       "art": "feature",
@@ -87,6 +87,26 @@
       "satz": "Im Sync-Fenster steht jetzt, wann zuletzt synchronisiert wurde, zum Beispiel „vor 3 Min.“, und ob du offline bist, ein Fehler vorliegt oder Dateien in Konflikt stehen; ein Klick auf den Konflikt-Hinweis öffnet gleich die Lösung.",
       "ziel": "heute",
       "probier": "Klicke bei eingerichtetem Sync oben auf das Sync-Zeichen und dann auf „Jetzt synchronisieren“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "cortex-filter-0867",
+      "titel": "Cortex filtern und durchsuchen",
+      "kurz": "Aktiv, Prüfung oder Pausiert.",
+      "satz": "In der Cortex-Übersicht filterst du deine Fächer jetzt nach Alle, Aktiv, Prüfung und Pausiert, jeweils mit Anzahl, und die Suche findet Fächer und Themen schon beim Tippen.",
+      "ziel": "faecher",
+      "probier": "Öffne die Cortex-Übersicht und klicke auf „Prüfung“ oder tippe ein Thema in die Suche.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "einstellungen-suche-0867",
+      "titel": "Einstellungen schneller finden",
+      "kurz": "Mit Trefferzahl und Leeren per Esc.",
+      "satz": "Die Suche in den Einstellungen zeigt jetzt, wie viele Abschnitte passen, findet auch „OpenRouter“ und lässt sich mit × oder Esc leeren.",
+      "ziel": "einstellungen/darstellung",
+      "probier": "Tippe in den Einstellungen „OpenRouter“ in das Suchfeld und leere es mit Esc.",
       "art": "feature",
       "grafik": "allgemein"
     },
