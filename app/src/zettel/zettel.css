@@ -273,8 +273,7 @@
   font-size: var(--t-xs);
 }
 .zettel-suche::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
+  display: none;
 }
 .zettel-suche-leeren {
   position: absolute;

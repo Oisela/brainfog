@@ -40,8 +40,7 @@
   padding: var(--s1) var(--s8) var(--s1) var(--s2);
 }
 .cortex-suche::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
+  display: none;
 }
 .cortex-suche-leeren {
   position: absolute;

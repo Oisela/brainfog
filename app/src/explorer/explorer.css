@@ -792,8 +792,7 @@
   font-size: var(--t-xs);
 }
 .explorer-suche::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
+  display: none;
 }
 .explorer-suche-leeren {
   position: absolute;

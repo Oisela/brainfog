@@ -445,8 +445,7 @@
 }
 
 .podcast-suche::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
+  display: none;
 }
 
 .podcast-suche-leeren {

@@ -96,8 +96,7 @@
   padding: var(--s1) var(--s8) var(--s1) var(--s2);
 }
 .eingang-suche::-webkit-search-cancel-button {
-  -webkit-appearance: none;
-  appearance: none;
+  display: none;
 }
 .eingang-suche-leeren {
   position: absolute;
