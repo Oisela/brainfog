@@ -766,13 +766,54 @@ fn ist(e: &crate::log::Event, art: &str, k: &str, v: &str) -> bool {
     e.get("art").and_then(Value::as_str) == Some(art) && e.get(k).and_then(Value::as_str) == Some(v)
 }
 
-/// The newest probe of a tile.
+/// Splits `symbole::pruefe_physik_kachel` findings into blocking probe findings and
+/// non-blocking convention hints (#2785, #1931, #1926).
+pub fn symbole_pruefen(html: &str) -> (Vec<ProbeBefund>, Vec<String>) {
+    let mut befunde = Vec::new();
+    let mut hinweise = Vec::new();
+    for h in crate::pruefen::symbole::pruefe_physik_kachel(html) {
+        if h.art == crate::pruefen::symbole::SymbolHinweisArt::Konventionshinweis {
+            hinweise.push(h.meldung);
+        } else {
+            befunde.push(ProbeBefund {
+                schritt: 0,
+                teil: None,
+                text: h.meldung,
+            });
+        }
+    }
+    (befunde, hinweise)
+}
+
+/// Didactic findings computed from a saved tile's body and extracted inline script.
+fn fach_befunde(vault: &Vault, tafel: &str) -> Vec<ProbeBefund> {
+    let Ok(inhalt) = tafeln::lesen(vault, tafel) else {
+        return Vec::new();
+    };
+    let mut html = inhalt.html;
+    if let Some(pfad) = inhalt.skript {
+        if let Ok(js) = std::fs::read_to_string(pfad) {
+            html.push_str("\n<script>");
+            html.push_str(&js);
+            html.push_str("</script>");
+        }
+    }
+    symbole_pruefen(&html).0
+}
+
+fn probe_mit_fach(vault: &Vault, tafel: &str, mut p: Probe) -> Probe {
+    p.befunde.extend(fach_befunde(vault, tafel));
+    p
+}
+
+/// The newest probe of a tile, merged with blocking didactic findings from its HTML.
 pub fn probe_von(vault: &Vault, tafel: &str) -> Result<Option<Probe>> {
     Ok(protokoll::lesen(vault, None)?
         .iter()
         .rev()
         .find(|e| ist(e, "wb_probe", "tafel", tafel))
-        .and_then(|e| serde_json::from_value(Value::Object(e.clone())).ok()))
+        .and_then(|e| serde_json::from_value(Value::Object(e.clone())).ok())
+        .map(|p| probe_mit_fach(vault, tafel, p)))
 }
 
 /// The newest section of each point of a plan, by point.
@@ -808,14 +849,18 @@ pub fn stand(vault: &Vault, plan: &str, geplant: usize) -> Result<Vorbereitung> 
                     (ProbeStand::Gebeten, Vec::new(), Vec::new())
                 }
                 None => (ProbeStand::Keine, Vec::new(), Vec::new()),
-                Some((_, p)) => (
-                    match p.befunde.is_empty() {
-                        true => ProbeStand::Bestanden,
-                        false => ProbeStand::Befunde,
-                    },
-                    p.befunde.clone(),
-                    pruefe_drehbuch(&a.drehbuch, Some(p)),
-                ),
+                Some((_, p)) => {
+                    let p = probe_mit_fach(vault, &a.tafel, p.clone());
+                    let drehbuch = pruefe_drehbuch(&a.drehbuch, Some(&p));
+                    (
+                        match p.befunde.is_empty() {
+                            true => ProbeStand::Bestanden,
+                            false => ProbeStand::Befunde,
+                        },
+                        p.befunde,
+                        drehbuch,
+                    )
+                }
             };
             let gebaut = drehbuch.is_empty() && !a.fragen.is_empty();
             // A tile that rendered nothing (no step) is no flaw to live with.
