@@ -1763,6 +1763,8 @@ async fn frei_zug_mit_optionen_streams_live_with_didaktik_and_never_retries_sile
     );
     assert_eq!(empfangen_dup.lock().unwrap().len(), 2);
     assert!(r_dup.warnungen.is_empty(), "{:?}", r_dup.warnungen);
+    let log = std::fs::read_to_string(lern_core::applog::pfad(&v)).unwrap();
+    assert_eq!(log.matches("Pseudofrage entfernt").count(), 2, "{log}");
     assert_eq!(spion_dup.aufrufe.lock().unwrap().len(), 1);
     assert_eq!(
         spion_dup.aufrufe.lock().unwrap()[0]

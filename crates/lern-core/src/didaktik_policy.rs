@@ -1622,7 +1622,8 @@ fn ist_unsicher_signal(text: &str) -> bool {
 
 /// Returns true when a learner utterance explicitly asks to see a formula (e.g. „mit der
 /// Energieformel“, „welche Formel …“, „Formel für …“). Refusals („ohne Formel“), the learner's own
-/// formula and wishes to derive it alone do not count.
+/// formula, reports of an attempt, questions about a formula and wishes to derive it do not count.
+/// When in doubt the gate stays locked.
 // shortcut: only words ending in „formel(n)“ count, extend to „Gleichung“ if learners ask that way.
 fn ist_formelwunsch(text: &str) -> bool {
     const SELBST: &[&str] = &[
@@ -1632,41 +1633,87 @@ fn ist_formelwunsch(text: &str) -> bool {
         "spoilern",
         "leite",
         "leiten",
+        "leitet",
+        "herleite",
         "herleiten",
+        "herleitet",
+        "herzuleiten",
     ];
-    const ABLEHNUNG: &[&str] = &[
-        "ohne", "kein", "keine", "keiner", "keinen", "nicht", "mein", "meine", "meiner", "meinen",
-    ];
+    const ABLEHNUNG: &[&str] = &["ohne", "ob", "mein", "meine", "meiner", "meinen"];
     const BITTE: &[&str] = &[
-        "welche", "welcher", "welchen", "was", "lautet", "lauten", "heisst", "sieht", "gib",
-        "zeig", "zeige", "zeigen", "nenn", "nenne", "nennen", "schreib", "schreibe", "sag", "sage",
-        "verrat", "verrate", "erklaer", "erklaere", "brauche", "will", "moechte", "bitte",
+        "welche",
+        "welcher",
+        "welchen",
+        "lautet",
+        "lauten",
+        "heisst",
+        "sieht",
+        "gib",
+        "gibt",
+        "kannst",
+        "koenntest",
+        "zeig",
+        "zeige",
+        "zeigen",
+        "nenn",
+        "nenne",
+        "nennen",
+        "schreib",
+        "schreibe",
+        "sag",
+        "sage",
+        "verrat",
+        "verrate",
+        "erklaer",
+        "erklaere",
+        "brauche",
+        "will",
+        "moechte",
+        "bitte",
     ];
-    if normalisiere(text)
-        .split_whitespace()
-        .any(|w| SELBST.contains(&w))
-    {
+    // „Ich weiß nicht, welche Formel gilt“ is uncertainty, not a refusal.
+    let norm = |t: &str| {
+        normalisiere(t)
+            .replace(" weiss nicht ", " ")
+            .replace(" verstehe nicht ", " ")
+            .replace(" keine ahnung ", " ")
+    };
+    let bittet = |t: &str| t.split_whitespace().any(|w| BITTE.contains(&w));
+    if norm(text).split_whitespace().any(|w| SELBST.contains(&w)) {
         return false;
     }
-    text.split(['.', '!', '?', '\n']).any(|satz| {
-        let norm = normalisiere(satz);
-        let worte: Vec<&str> = norm.split_whitespace().collect();
-        let bitte = worte.iter().any(|w| BITTE.contains(w));
-        // „Ich habe die Formel für … benutzt“ reports an attempt instead of asking.
-        let bericht = worte.iter().any(|w| matches!(*w, "hab" | "habe"));
-        worte.iter().enumerate().any(|(i, w)| {
-            let davor = &worte[i.saturating_sub(3)..i];
-            let danach = &worte[i + 1..worte.len().min(i + 3)];
-            (w.ends_with("formel") || w.ends_with("formeln"))
-                && !davor.iter().any(|v| ABLEHNUNG.contains(v))
-                && !danach.contains(&"nicht")
-                && (bitte
-                    || !bericht
-                        && (davor.contains(&"mit")
-                            || matches!(
-                                danach.first(),
-                                Some(&("fuer" | "von" | "zu" | "zum" | "zur"))
-                            )))
+    text.split(['.', '!', '?', '\n', ':', ';']).any(|satz| {
+        let ganz = norm(satz);
+        // „Sag mir nicht, welche Formel gilt“: the refusal reaches across the comma.
+        if [" nicht dass ", " nicht welche ", " nicht wie "]
+            .iter()
+            .any(|m| ganz.contains(m))
+        {
+            return false;
+        }
+        satz.split(',').any(|teil| {
+            let teil = norm(teil);
+            let worte: Vec<&str> = teil.split_whitespace().collect();
+            if worte.iter().any(|w| *w == "nicht" || w.starts_with("kein")) {
+                return false;
+            }
+            // „Ich habe die Formel für … benutzt, bitte prüfe das“ reports an attempt.
+            let bitte = if worte.iter().any(|w| matches!(*w, "hab" | "habe")) {
+                worte.contains(&"vergessen") && bittet(&ganz)
+            } else {
+                bittet(&teil)
+            };
+            worte.iter().enumerate().any(|(i, w)| {
+                let davor = &worte[i.saturating_sub(3)..i];
+                // Without a request word only bare phrases count, not statements about a formula.
+                let kurzfrage = davor == ["was", "ist", "die"]
+                    || i == 0
+                        && matches!(worte.get(1), Some(&("fuer" | "von" | "zu" | "zum" | "zur")))
+                    || i + 1 == worte.len() && davor.contains(&"mit") && !worte.contains(&"ich");
+                (w.ends_with("formel") || w.ends_with("formeln"))
+                    && !davor.iter().any(|v| ABLEHNUNG.contains(v))
+                    && (bitte || kurzfrage)
+            })
         })
     })
 }
@@ -2410,6 +2457,11 @@ mod tests {
             "Sag mir bitte einfach die Formel.",
             "Ich habe die Formel vergessen, wie lautet sie?",
             "Welche Formeln brauche ich für diese Aufgabe?",
+            "Ich weiß nicht, welche Formel gilt.",
+            "Ich komme nicht weiter, zeig mir bitte die Formel.",
+            "Was ist die Formel für die Energie?",
+            "Kannst du mir die Formel für die Energie geben?",
+            "Zeig mir die Formel ohne Herleitung.",
         ] {
             let s = zug(frage);
             assert_eq!(s.formel_gate, FormelGate::Unlocked, "{frage}");
@@ -2425,7 +2477,18 @@ mod tests {
             "Bitte noch keine Formeln!",
             "Verrate mir die Formel nicht.",
             "Ich will die Formel für die Schwingungsdauer selbst finden.",
-            "Hilf mir, die Formel für die Schwingungsdauer herzuleiten: ich will sie selber herleiten.",
+            "Hilf mir, die Formel für die Schwingungsdauer herzuleiten.",
+            "Erkläre mir, wie ich die Formel für die Energie herleite.",
+            "Ich habe die Formel für die Energie eingesetzt, bitte prüfe das.",
+            "Ich habe die Formel für die Energie benutzt, was ist falsch?",
+            "Was habe ich bei der Formel für die Energie falsch gemacht?",
+            "Hängt die Formel von der Masse ab?",
+            "Stimmt es, dass die Formel von der Masse abhängt?",
+            "In der Formel für die Energie steckt die Frequenz, oder?",
+            "Schreib mir die Formel für die Kraft nicht auf.",
+            "Ich möchte nicht, dass du mir die Formel verrätst.",
+            "Sag mir bitte nicht, welche Formel gilt.",
+            "Verrate mir die Formel auf keinen Fall.",
             "Ich habe mit der Formel für die Energie 3 J erhalten.",
             "Stimmt meine Formel für die Energie?",
             "Wie kann ich das umformulieren?",
