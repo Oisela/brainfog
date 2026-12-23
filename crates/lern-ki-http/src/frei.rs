@@ -598,7 +598,10 @@ async fn frei_zug_innen<A: Anbieter, K: Werkzeugkasten + Send>(
             && !zug.text.trim().is_empty()
         {
             if let Some(didaktik) = optionen.didaktik.filter(|_| didaktik_aktiv) {
-                warnungen.extend(didaktik_policy::pruefe_ausgabe(&zug.text, didaktik).warnungen());
+                // Internal diagnostics: `warnungen` of the turn would show in the chat.
+                for w in didaktik_policy::pruefe_ausgabe(&zug.text, didaktik).warnungen() {
+                    lern_core::applog::schreibe(vault, "Didaktik-Guardrail", &w);
+                }
             }
         }
         kosten_usd += k;

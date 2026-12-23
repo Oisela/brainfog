@@ -489,6 +489,9 @@ pub struct DidaktikState {
     pub anti_sykophantie_aktiv: bool,
     #[serde(default)]
     pub blockade_aktiv: bool,
+    /// The current turn explicitly asks for a formula (see [`Self::pruefe_formelwunsch`]).
+    #[serde(default)]
+    pub formel_erfragt: bool,
     pub abgeschlossen: bool,
 }
 
@@ -515,6 +518,7 @@ impl DidaktikState {
             feynman_geloest: false,
             anti_sykophantie_aktiv: false,
             blockade_aktiv: false,
+            formel_erfragt: false,
             abgeschlossen: false,
         }
     }
@@ -556,6 +560,15 @@ impl DidaktikState {
             (Some(vor), Some(akt)) if ist_unsicher_signal(vor) && ist_unsicher_signal(akt) => true,
             _ => false,
         };
+    }
+
+    /// Unlocks `formel_gate` for this turn when the learner's current message explicitly asks for
+    /// a formula; never raises `max_help_rung`.
+    pub fn pruefe_formelwunsch(&mut self, frage: &str) {
+        self.formel_erfragt = ist_formelwunsch(frage);
+        if self.formel_erfragt {
+            self.formel_gate = FormelGate::Unlocked;
+        }
     }
 
     pub fn ausblend_stufe(&self) -> AusblendStufe {
@@ -684,6 +697,11 @@ impl DidaktikState {
         if self.fortschritt_vor_dogma_aktiv() {
             out.push_str(
                 "\nFortschritt vor Dogma aktiv: Der Lernende hängt fest oder hatte mehrere Fehlversuche. Lockere das rein sokratische Nachfragen bewusst: gib einen konkreten Teil-Baustein oder gezielten nächsten Ansatz vor — weiterhin ohne Komplett-Lösungsspoiler — damit echter Lernfortschritt statt Frust entsteht.",
+            );
+        }
+        if self.formel_erfragt {
+            out.push_str(
+                "\nFormel erfragt: Der Lernende verlangt ausdrücklich eine Formel. Schreibe genau diese Formel in KaTeX ($…$) statt in Worten; nimm keine weiteren Lösungsschritte oder Endergebnisse einer Aufgabe vorweg.",
             );
         }
         if self.anti_sykophantie_aktiv {
@@ -881,7 +899,8 @@ impl GuardrailBericht {
         })
     }
 
-    /// Formats all deterministic guardrail findings as concise German warning lines.
+    /// Formats all deterministic guardrail findings as concise German lines for the app log only;
+    /// they must never reach the learner's chat.
     pub fn warnungen(&self) -> Vec<String> {
         self.befunde
             .iter()
@@ -1599,6 +1618,57 @@ fn ist_unsicher_signal(text: &str) -> bool {
         " hm ",
     ];
     MUSTER.iter().any(|m| norm.contains(m))
+}
+
+/// Returns true when a learner utterance explicitly asks to see a formula (e.g. „mit der
+/// Energieformel“, „welche Formel …“, „Formel für …“). Refusals („ohne Formel“), the learner's own
+/// formula and wishes to derive it alone do not count.
+// shortcut: only words ending in „formel(n)“ count, extend to „Gleichung“ if learners ask that way.
+fn ist_formelwunsch(text: &str) -> bool {
+    const SELBST: &[&str] = &[
+        "selbst",
+        "selber",
+        "spoiler",
+        "spoilern",
+        "leite",
+        "leiten",
+        "herleiten",
+    ];
+    const ABLEHNUNG: &[&str] = &[
+        "ohne", "kein", "keine", "keiner", "keinen", "nicht", "mein", "meine", "meiner", "meinen",
+    ];
+    const BITTE: &[&str] = &[
+        "welche", "welcher", "welchen", "was", "lautet", "lauten", "heisst", "sieht", "gib",
+        "zeig", "zeige", "zeigen", "nenn", "nenne", "nennen", "schreib", "schreibe", "sag", "sage",
+        "verrat", "verrate", "erklaer", "erklaere", "brauche", "will", "moechte", "bitte",
+    ];
+    if normalisiere(text)
+        .split_whitespace()
+        .any(|w| SELBST.contains(&w))
+    {
+        return false;
+    }
+    text.split(['.', '!', '?', '\n']).any(|satz| {
+        let norm = normalisiere(satz);
+        let worte: Vec<&str> = norm.split_whitespace().collect();
+        let bitte = worte.iter().any(|w| BITTE.contains(w));
+        // „Ich habe die Formel für … benutzt“ reports an attempt instead of asking.
+        let bericht = worte.iter().any(|w| matches!(*w, "hab" | "habe"));
+        worte.iter().enumerate().any(|(i, w)| {
+            let davor = &worte[i.saturating_sub(3)..i];
+            let danach = &worte[i + 1..worte.len().min(i + 3)];
+            (w.ends_with("formel") || w.ends_with("formeln"))
+                && !davor.iter().any(|v| ABLEHNUNG.contains(v))
+                && !danach.contains(&"nicht")
+                && (bitte
+                    || !bericht
+                        && (davor.contains(&"mit")
+                            || matches!(
+                                danach.first(),
+                                Some(&("fuer" | "von" | "zu" | "zum" | "zur"))
+                            )))
+        })
+    })
 }
 
 #[cfg(test)]
@@ -2319,6 +2389,55 @@ mod tests {
             "Ich glaube die Kraft zeigt nach unten."
         ));
         assert!(!ist_blockade_signal("Sag mir bitte einfach die Formel."));
+    }
+
+    #[test]
+    fn explicit_formula_request_unlocks_gate_and_unasked_formulas_stay_locked() {
+        const ANTWORT: &str = "Es gilt $E_n = \\hbar\\omega(n+\\tfrac12)$. Was folgt für $n=0$?";
+        let zug = |frage: &str| {
+            let mut s = DidaktikState::neu("Quantenoptik", &novice_profil());
+            s.schritt(&ZugEreignis::default());
+            s.pruefe_formelwunsch(frage);
+            s
+        };
+        let hilfe = zug("Hallo").max_help_rung;
+        for frage in [
+            "Erkläre mir knapp den Unterschied zwischen Fock-Zustand |n> und Vakuum |0> mit der Energieformel.",
+            "Fock-Zustand und Vakuum, mit der Energieformel",
+            "Welche Formel gilt für die Brechung?",
+            "Formel für die Schwingungsdauer",
+            "Wie lautet die Linsenformel?",
+            "Sag mir bitte einfach die Formel.",
+            "Ich habe die Formel vergessen, wie lautet sie?",
+            "Welche Formeln brauche ich für diese Aufgabe?",
+        ] {
+            let s = zug(frage);
+            assert_eq!(s.formel_gate, FormelGate::Unlocked, "{frage}");
+            assert_eq!(s.max_help_rung, hilfe, "{frage}");
+            assert!(pruefe_ausgabe(ANTWORT, &s).ist_sauber(), "{frage}");
+            let regie = s.system_regie();
+            assert!(regie.contains("Formel-Gate: freigegeben"), "{regie}");
+            assert!(regie.contains("in KaTeX"), "{regie}");
+        }
+        for frage in [
+            "Hilf mir bei Aufgabe 3: Wie lange schwingt das Pendel?",
+            "Erkläre mir den Fock-Zustand ohne Formel.",
+            "Bitte noch keine Formeln!",
+            "Verrate mir die Formel nicht.",
+            "Ich will die Formel für die Schwingungsdauer selbst finden.",
+            "Hilf mir, die Formel für die Schwingungsdauer herzuleiten: ich will sie selber herleiten.",
+            "Ich habe mit der Formel für die Energie 3 J erhalten.",
+            "Stimmt meine Formel für die Energie?",
+            "Wie kann ich das umformulieren?",
+        ] {
+            let s = zug(frage);
+            assert_eq!(s.formel_gate, FormelGate::Locked, "{frage}");
+            assert!(
+                !pruefe_ausgabe(ANTWORT, &s).gefundene_formeln.is_empty(),
+                "{frage}"
+            );
+            assert!(!s.system_regie().contains("in KaTeX"), "{frage}");
+        }
     }
 
     #[test]

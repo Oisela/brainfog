@@ -1075,26 +1075,30 @@ pub fn stand(tutor: &TutorState, vault: Option<&Vault>) -> PanelStand {
 }
 
 /// Applies deterministic D1 output guardrails to a finished subscription reply before saving.
-/// Pseudo-questions are removed (keeping non-empty text) and all warnings are returned.
+/// Pseudo-questions are removed (keeping non-empty text); findings go to the app log only, because
+/// the turn's `warnungen` show in the chat.
 pub(crate) fn pruefe_abo_antwort(
+    vault: &Vault,
     antwort: &mut Antwort,
     didaktik: Option<&lern_core::didaktik_policy::DidaktikState>,
-) -> Vec<String> {
+) {
     let Some(d) = didaktik else {
-        return Vec::new();
+        return;
     };
     if antwort.zu_lang
         || (antwort.unterdrueckt && antwort.text.trim().is_empty())
         || antwort.text.trim().is_empty()
         || antwort.text == FREI_OHNE_ANTWORT
     {
-        return Vec::new();
+        return;
     }
     let bericht = lern_core::didaktik_policy::pruefe_ausgabe(&antwort.text, d);
     if !bericht.bereinigter_text.trim().is_empty() && bericht.bereinigter_text != antwort.text {
         antwort.text = bericht.bereinigter_text.clone();
     }
-    bericht.warnungen()
+    for w in bericht.warnungen() {
+        lern_core::applog::schreibe(vault, "Didaktik-Guardrail", &w);
+    }
 }
 
 /// One question on the subscription. Lands in the same chat as one on the API key, and `verlauf` is
@@ -1256,11 +1260,8 @@ pub async fn frage(
         }
         live.merke_verbrauch(a.cache_treffer, a.thinking_tokens);
     }
-    let warnungen = pruefe_abo_antwort(&mut a, didaktik);
-    for w in &warnungen {
-        lern_core::applog::schreibe(&vault, "Didaktik-Guardrail", w);
-    }
-    let mut warnungen = warnungen;
+    pruefe_abo_antwort(&vault, &mut a, didaktik);
+    let mut warnungen = Vec::new();
     let name = format!("abo:{modell}");
     // No line in `ausgaben/` (it costs nothing): model, effort and prompt stand in the chat.
     let mut messung = gemessen(beginn, a.erstes_wort, a.werkzeug_runden);
@@ -2281,7 +2282,10 @@ mod tests {
     }
 
     #[test]
-    fn pruefe_abo_antwort_strips_pseudofragen_and_reports_guardrail_warnings() {
+    fn pruefe_abo_antwort_strips_pseudofragen_and_logs_guardrail_warnings() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::init(dir.path()).unwrap();
+        let log = || std::fs::read_to_string(lern_core::applog::pfad(&v)).unwrap();
         let mut d = lern_core::didaktik_policy::DidaktikState::neu(
             "Optik",
             &lern_core::didaktik_policy::LernProfil::default(),
@@ -2301,24 +2305,17 @@ mod tests {
             cache_treffer: None,
             thinking_tokens: None,
         };
-        let warnungen = pruefe_abo_antwort(&mut a, Some(&d));
+        pruefe_abo_antwort(&v, &mut a, Some(&d));
         assert!(!a.text.contains("Alles klar?"), "{}", a.text);
-        assert!(
-            warnungen.iter().any(|w| w.contains("Pseudofrage entfernt")),
-            "{warnungen:?}"
-        );
-        assert!(
-            warnungen
-                .iter()
-                .any(|w| w.contains("Wortlimit überschritten")),
-            "{warnungen:?}"
-        );
+        let erstes = log();
+        assert!(erstes.contains("Pseudofrage entfernt"), "{erstes}");
+        assert!(erstes.contains("Wortlimit überschritten"), "{erstes}");
 
         let mut leer = Antwort {
             text: FREI_OHNE_ANTWORT.into(),
             ..a
         };
-        assert!(pruefe_abo_antwort(&mut leer, Some(&d)).is_empty());
+        pruefe_abo_antwort(&v, &mut leer, Some(&d));
         assert_eq!(leer.text, FREI_OHNE_ANTWORT);
 
         let mut zu_lang = Antwort {
@@ -2326,19 +2323,17 @@ mod tests {
             zu_lang: true,
             ..leer
         };
-        assert!(pruefe_abo_antwort(&mut zu_lang, Some(&d)).is_empty());
+        pruefe_abo_antwort(&v, &mut zu_lang, Some(&d));
+        assert_eq!(log(), erstes);
 
         let mut nur_pseudo = Antwort {
             text: "Alles klar?".into(),
             zu_lang: false,
             ..zu_lang
         };
-        let warn_nur = pruefe_abo_antwort(&mut nur_pseudo, Some(&d));
+        pruefe_abo_antwort(&v, &mut nur_pseudo, Some(&d));
         assert_eq!(nur_pseudo.text, "Alles klar?");
-        assert!(
-            warn_nur.iter().any(|w| w.contains("Pseudofrage entfernt")),
-            "{warn_nur:?}"
-        );
+        assert_eq!(log().matches("Pseudofrage entfernt").count(), 2);
     }
 
     #[test]
