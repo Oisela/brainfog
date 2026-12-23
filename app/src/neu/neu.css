@@ -131,6 +131,8 @@
   padding-right: var(--s-fein);
 }
 .neu-popup-tab {
+  /* The list scrolls; without this a fourth tab squeezes all of them and cuts off their text. */
+  flex-shrink: 0;
   width: 100%;
   min-width: 0;
   height: auto;

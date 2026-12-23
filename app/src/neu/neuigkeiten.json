@@ -31,6 +31,16 @@
       "grafik": "wiederholen"
     },
     {
+      "id": "diktieren-felder-0866",
+      "titel": "Diktieren in Plan, Notiz und Probeprüfung",
+      "kurz": "Sprechen statt tippen.",
+      "satz": "Den Diktier-Knopf gibt es jetzt auch im Plan-Tutor, in der Themen-Notiz und in der schriftlichen und mündlichen Probeprüfung; du kannst weiter tippen, und in der schriftlichen Probeprüfung läuft der Timer dabei weiter.",
+      "ziel": "heute",
+      "probier": "Klicke in eines dieser Felder und drücke Alt+D, oder nimm den Knopf mit dem Mikrofon.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
       "id": "tutor-textdateien-0866",
       "titel": "Behoben: Tutor findet und erstellt Textdateien ohne offene Datei",
       "satz": "Der Tutor findet und erstellt freigegebene .md-, .tex-, .txt- und .bib-Dateien jetzt auch, wenn in „Dateien“ nichts offen ist, und kommt mit Umlauten im Pfad zurecht; jede Änderung machst du mit einem Klick rückgängig.",
