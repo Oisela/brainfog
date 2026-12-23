@@ -333,11 +333,45 @@ fn ist_gerundeter_uebergang(
 }
 
 /// Returns the largest relative half-step rounding tolerance (`0.5 * 10^(-decimals) / |d|`)
-/// among all decimal literals (containing a decimal point) in `roh`.
+/// among all decimal literals in `roh`, or for a leading multi-digit integer coefficient
+/// (with unit, power of ten, factor, or standalone — never an exponent or power base).
 fn groesste_dezimal_rel_tol(roh: &str) -> Option<f64> {
     let norm = normalisiere(roh).ok()?;
     let bytes = norm.as_bytes();
     let mut best: Option<f64> = None;
+
+    // Leading multi-digit integer rounded to whole units (e.g. `667 m`, `687 * 10^3`, `67 x`).
+    let mut lead = 0;
+    while lead < bytes.len() && bytes[lead].is_ascii_whitespace() {
+        lead += 1;
+    }
+    if lead < bytes.len() && matches!(bytes[lead], b'+' | b'-') {
+        lead += 1;
+        while lead < bytes.len() && bytes[lead].is_ascii_whitespace() {
+            lead += 1;
+        }
+    }
+    let lead_start = lead;
+    while lead < bytes.len() && bytes[lead].is_ascii_digit() {
+        lead += 1;
+    }
+    if lead - lead_start >= 2 {
+        let mut after = lead;
+        while after < bytes.len() && bytes[after].is_ascii_whitespace() {
+            after += 1;
+        }
+        if !matches!(
+            bytes.get(after).copied(),
+            Some(b'.' | b'^' | b'/' | b'+' | b'-')
+        ) {
+            if let Ok(val) = norm[lead_start..lead].parse::<f64>() {
+                if val > 0.0 && val.is_finite() {
+                    best = Some(0.5 / val);
+                }
+            }
+        }
+    }
+
     let mut i = 0;
     while i < bytes.len() {
         if !(bytes[i].is_ascii_digit() || bytes[i] == b'.') {
@@ -551,22 +585,32 @@ fn pruefe_uebergang(prev: &Schritt, curr: &Schritt, kontext: Option<&MatheKontex
             ) {
                 return vergleiche_paar(l1, l2, kontext, sys);
             }
+            // Isolated-variable check (e.g. `F = m * a` -> `a = F / m`, `2q = 3.2e-19` -> `q = 5e-19`):
+            // substitute before residual subtraction so tiny constants aren't swallowed by f64.
+            if let Some(u) = pruefe_isolierte_variable(l1, r1, l2, r2, kontext) {
+                return u;
+            }
+            if let Some(u) = pruefe_isolierte_variable(l1, r1, r2, l2, kontext) {
+                return u;
+            }
             // General equation transformation: compare residuals D1 = l1 - r1 and D2 = l2 - r2.
             let d1 = Expr::Sub(Box::new(l1.clone()), Box::new(r1.clone()));
             let d2 = Expr::Sub(Box::new(l2.clone()), Box::new(r2.clone()));
             // Scaling/reordering both sides keeps D1/D2 constant (nonzero).
             match vergleiche_ausdruecke(&d1, &d2, kontext) {
                 NumerikUrteil::Gleich | NumerikUrteil::Vorzeichen | NumerikUrteil::Faktor => {
+                    if differenz_verliert_aufloesung(l1, r1, kontext)
+                        || differenz_verliert_aufloesung(l2, r2, kontext)
+                    {
+                        return PruefUrteil::Unentscheidbar {
+                            schritt_index: 0,
+                            grund: "Ausdruck konnte numerisch nicht stabil ausgewertet werden."
+                                .into(),
+                        };
+                    }
                     return PruefUrteil::Korrekt;
                 }
                 _ => {}
-            }
-            // Isolated-variable check (e.g. `F = m * a` -> `a = F / m`, `v^2 = 2E/m` -> `v = sqrt(2E/m)`).
-            if let Some(u) = pruefe_isolierte_variable(&d1, l2, r2, kontext) {
-                return u;
-            }
-            if let Some(u) = pruefe_isolierte_variable(&d1, r2, l2, kontext) {
-                return u;
             }
             // Cross-product check for multiplying/dividing both sides by variables
             // (e.g. `2 E = m v^2` -> `v^2 = 2 E / m` or `E = m c^2` -> `E / m = c^2`).
@@ -612,8 +656,29 @@ fn pruefe_kreuzprodukt(
     None
 }
 
+fn differenz_verliert_aufloesung(l: &Expr, r: &Expr, kontext: Option<&MatheKontext>) -> bool {
+    let mut vars = BTreeSet::new();
+    sammle_variablen(l, kontext, &mut vars);
+    sammle_variablen(r, kontext, &mut vars);
+    let punkte = if vars.is_empty() {
+        vec![BTreeMap::new()]
+    } else {
+        testpunkte(&vars)
+    };
+    punkte.iter().any(|env| {
+        if let (Some(vl), Some(vr)) = (eval(l, env, kontext), eval(r, env, kontext)) {
+            let hi = vl.abs().max(vr.abs());
+            let lo = vl.abs().min(vr.abs());
+            lo > 0.0 && lo <= EPS * hi
+        } else {
+            false
+        }
+    })
+}
+
 fn pruefe_isolierte_variable(
-    d1: &Expr,
+    l1: &Expr,
+    r1: &Expr,
     seite_var: &Expr,
     seite_ausdruck: &Expr,
     kontext: Option<&MatheKontext>,
@@ -624,15 +689,30 @@ fn pruefe_isolierte_variable(
     if enthaelt_variable(seite_ausdruck, name) {
         return None;
     }
-    let eingesetzt = ersetze_variable(d1, name, seite_ausdruck);
-    if ist_identisch_null(&eingesetzt, kontext) {
-        return Some(PruefUrteil::Korrekt);
+    let l_ein = ersetze_variable(l1, name, seite_ausdruck);
+    let r_ein = ersetze_variable(r1, name, seite_ausdruck);
+    match vergleiche_ausdruecke(&l_ein, &r_ein, kontext) {
+        NumerikUrteil::Gleich => return Some(PruefUrteil::Korrekt),
+        NumerikUrteil::Vorzeichen => return Some(befund(0, Fehlerklasse::Vorzeichen)),
+        NumerikUrteil::Faktor => return Some(befund(0, Fehlerklasse::Faktor)),
+        NumerikUrteil::Unentscheidbar => {
+            return Some(PruefUrteil::Unentscheidbar {
+                schritt_index: 0,
+                grund: "Ausdruck konnte numerisch nicht stabil ausgewertet werden.".into(),
+            });
+        }
+        NumerikUrteil::Ungleich => {}
     }
-    let negiert = ersetze_variable(d1, name, &Expr::Neg(Box::new(seite_ausdruck.clone())));
-    if ist_identisch_null(&negiert, kontext) {
+    let neg = Expr::Neg(Box::new(seite_ausdruck.clone()));
+    let l_neg = ersetze_variable(l1, name, &neg);
+    let r_neg = ersetze_variable(r1, name, &neg);
+    if matches!(
+        vergleiche_ausdruecke(&l_neg, &r_neg, kontext),
+        NumerikUrteil::Gleich
+    ) {
         return Some(befund(0, Fehlerklasse::Vorzeichen));
     }
-    None
+    Some(befund(0, Fehlerklasse::Aequivalenz))
 }
 
 fn vergleiche_paar(
@@ -2045,38 +2125,20 @@ fn vergleiche_ausdruecke(a: &Expr, b: &Expr, kontext: Option<&MatheKontext>) -> 
         return NumerikUrteil::Unentscheidbar;
     }
 
-    let reine_groesse = vars.is_empty() || mit_einheiten;
-    let gleich = |va: f64, vb: f64| {
-        if reine_groesse {
-            nah_rel(va, vb)
-        } else {
-            nah(va, vb)
-        }
-    };
-
-    if paare.iter().all(|&(va, vb)| gleich(va, vb)) {
+    if paare.iter().all(|&(va, vb)| nah_rel(va, vb)) {
         return NumerikUrteil::Gleich;
     }
 
     // Cancellation / floating-point zero (e.g. `sin(pi) = 0`, `0.1 + 0.2 - 0.3 = 0`):
     // stay undecidable instead of reporting a false error.
-    if reine_groesse
-        && paare
-            .iter()
-            .any(|&(va, vb)| (va == 0.0 || vb == 0.0) && va.abs().max(vb.abs()) <= EPS)
+    if paare
+        .iter()
+        .any(|&(va, vb)| (va == 0.0 || vb == 0.0) && va.abs().max(vb.abs()) <= EPS)
     {
         return NumerikUrteil::Unentscheidbar;
     }
 
-    if paare.iter().all(|&(va, vb)| gleich(va, -vb))
-        && paare.iter().any(|&(va, _)| {
-            if reine_groesse {
-                va != 0.0
-            } else {
-                va.abs() > EPS
-            }
-        })
-    {
+    if paare.iter().all(|&(va, vb)| nah_rel(va, -vb)) && paare.iter().any(|&(va, _)| va != 0.0) {
         return NumerikUrteil::Vorzeichen;
     }
 
@@ -2939,6 +3001,9 @@ mod tests {
             (r"v = 3.12 \cdot 10^{8} \cdot 2.17", r"= 6.77 \cdot 10^{8}"),
             (r"x = \frac{10}{3} \cdot 2", r"= 3.33 \cdot 2"),
             (r"y = \frac{2}{3} x", r"y = 0.67 x"),
+            (r"s = \frac{2000}{3}\,\mathrm{m}", r"= 667\,\mathrm{m}"),
+            (r"x = 9.81 \cdot 70 \cdot 10^{3}", r"= 687 \cdot 10^{3}"),
+            (r"y = \frac{200}{3} x", r"y = 67 x"),
         ] {
             assert!(
                 !ist_umformung_von(vor, nach, false, None),
@@ -2948,6 +3013,7 @@ mod tests {
 
         for (vor, nach) in [
             (r"2x = 6", r"x = 5"),
+            (r"x = 2 \cdot 3", r"= 7"),
             (r"3x = 10", r"x = 3.5"),
             (r"3x = 10", r"x = 3.34"),
             (r"x = \sqrt{2}", r"= 1.5"),
@@ -2964,17 +3030,49 @@ mod tests {
         }
 
         assert!(ist_gerundete_gleichung(r"\frac{10}{3} = 3.33", None));
+        assert!(ist_gerundete_gleichung(r"\frac{2000}{3} = 667", None));
         assert!(!ist_gerundete_gleichung(r"\frac{10}{3} = 3.5", None));
         assert!(!ist_gerundete_gleichung(r"\frac{10}{3} = 3.34", None));
     }
 
     #[test]
     fn small_numbers_are_compared_relatively_and_cancellation_is_undecidable() {
-        assert_ne!(
+        for falsch in [
+            &[
+                r"E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}",
+                r"= 9.9 \cdot 10^{-19}",
+            ][..],
+            &[r"E = 6.63 \cdot 10^{-34} f", r"E = 9.9 \cdot 10^{-34} f"][..],
+            &[r"E = 6.63 \cdot 10^{-34} f", r"= 9.9 \cdot 10^{-34} f"][..],
+            &[
+                r"C = 4 \cdot 10^{-9} \cdot U",
+                r"C = 7 \cdot 10^{-9} \cdot U",
+            ][..],
+            &[r"2 q = 3.2 \cdot 10^{-19}", r"q = 5 \cdot 10^{-19}"][..],
+            &[
+                r"2 q = 3.2 \cdot 10^{-19}\,\mathrm{C}",
+                r"q = 5 \cdot 10^{-19}\,\mathrm{C}",
+            ][..],
+            &[r"2 q = 3.2 \cdot 10^{-19}", r"4 q = 9.9 \cdot 10^{-19}"][..],
+        ] {
+            assert_ne!(
+                pruefe_kette(falsch, None),
+                PruefUrteil::Korrekt,
+                "{falsch:?} must not be Korrekt"
+            );
+        }
+        assert!(matches!(
+            pruefe_kette(
+                &[r"2 q = 3.2 \cdot 10^{-19}", r"4 q = 9.9 \cdot 10^{-19}"],
+                None
+            ),
+            PruefUrteil::Unentscheidbar { .. }
+        ));
+        assert_eq!(
             pruefe_kette(
                 &[
                     r"E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}",
-                    r"= 9.9 \cdot 10^{-19}"
+                    r"= 3.315 \cdot 10^{-19}"
                 ],
                 None
             ),
@@ -2982,9 +3080,16 @@ mod tests {
         );
         assert_eq!(
             pruefe_kette(
+                &[r"2 q = 3.2 \cdot 10^{-19}", r"q = 1.6 \cdot 10^{-19}"],
+                None
+            ),
+            PruefUrteil::Korrekt
+        );
+        assert_eq!(
+            pruefe_kette(
                 &[
-                    r"E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}",
-                    r"= 3.315 \cdot 10^{-19}"
+                    r"2 q = 3.2 \cdot 10^{-19}\,\mathrm{C}",
+                    r"q = 1.6 \cdot 10^{-19}\,\mathrm{C}"
                 ],
                 None
             ),

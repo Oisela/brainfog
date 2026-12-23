@@ -1746,6 +1746,7 @@ mod tests {
 
         for falsch in [
             &[r"$2x = 6$", r"$x = 5$"][..],
+            &[r"$x = 2 \cdot 3$", r"$= 7$"][..],
             &[r"$3x = 10$", r"$x = 3.5$"][..],
             &[
                 r"$E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}$",
@@ -1775,6 +1776,9 @@ mod tests {
             ][..],
             &[r"$x = \frac{10}{3} \cdot 2$", r"$= 3.33 \cdot 2$"][..],
             &[r"$y = \frac{2}{3} x$", r"$y = 0.67 x$"][..],
+            &[r"$s = \frac{2000}{3}\,\mathrm{m}$", r"$= 667\,\mathrm{m}$"][..],
+            &[r"$x = 9.81 \cdot 70 \cdot 10^{3}$", r"$= 687 \cdot 10^{3}$"][..],
+            &[r"$y = \frac{200}{3} x$", r"$y = 67 x$"][..],
         ] {
             let out = pruefe_kette_auf_blatt(paar);
             assert_eq!(
@@ -1783,12 +1787,14 @@ mod tests {
             );
             assert!(out[1]["warnung"].is_null(), "{paar:?}: {out:?}");
         }
-        let allein = pruefe_kette_auf_blatt(&[r"$\frac{10}{3} = 3.33$"]);
-        assert_eq!(
-            allein[0]["pruef_siegel"]["status"], "ungeprueft",
-            "{allein:?}"
-        );
-        assert!(allein[0]["warnung"].is_null(), "{allein:?}");
+        for einzel in [r"$\frac{10}{3} = 3.33$", r"$\frac{2000}{3} = 667$"] {
+            let allein = pruefe_kette_auf_blatt(&[einzel]);
+            assert_eq!(
+                allein[0]["pruef_siegel"]["status"], "ungeprueft",
+                "{einzel}: {allein:?}"
+            );
+            assert!(allein[0]["warnung"].is_null(), "{einzel}: {allein:?}");
+        }
         let allein_nach_vorzeile = pruefe_kette_auf_blatt(&[r"$x = 1$", r"$\frac{10}{3} = 3.33$"]);
         assert_eq!(
             allein_nach_vorzeile[1]["pruef_siegel"]["status"], "ungeprueft",
@@ -1821,6 +1827,11 @@ mod tests {
             &[r"$3x = 10$", r"$x = 3.33$"][..],
             &[r"$x = \sqrt{2}$", r"$= 1.41$"][..],
             &[r"$F = m a$", r"$= 2 \cdot 3$", r"$= 6$"][..],
+            &[r"$2 q = 3.2 \cdot 10^{-19}$", r"$q = 1.6 \cdot 10^{-19}$"][..],
+            &[
+                r"$2 q = 3.2 \cdot 10^{-19}\,\mathrm{C}$",
+                r"$q = 1.6 \cdot 10^{-19}\,\mathrm{C}$",
+            ][..],
         ] {
             let out = pruefe_als_kette(formeln);
             assert_ne!(
@@ -1829,20 +1840,67 @@ mod tests {
             );
             assert!(out["warnung"].is_null(), "kette {formeln:?}: {out}");
         }
-        assert_eq!(
-            pruefe_als_kette(&[r"$3x = 10$", r"$x = 3.33$"])["pruef_siegel"]["status"],
-            "ungeprueft"
-        );
-        assert_eq!(
-            pruefe_als_kette(&[r"$x = \sqrt{2}$", r"$= 1.41$"])["pruef_siegel"]["status"],
-            "ungeprueft"
-        );
-        assert_eq!(
-            pruefe_als_kette(&[r"$F = m a$", r"$= 2 \cdot 3$", r"$= 6$"])["pruef_siegel"]["status"],
-            "ungeprueft"
-        );
+        // Kleine Zahlen mit Variablen dürfen weder einzeln noch als Kette grün werden.
+        for klein_falsch in [
+            &[
+                r"$E = 6.63 \cdot 10^{-34} f$",
+                r"$E = 9.9 \cdot 10^{-34} f$",
+            ][..],
+            &[r"$E = 6.63 \cdot 10^{-34} f$", r"$= 9.9 \cdot 10^{-34} f$"][..],
+            &[
+                r"$C = 4 \cdot 10^{-9} \cdot U$",
+                r"$C = 7 \cdot 10^{-9} \cdot U$",
+            ][..],
+            &[r"$2 q = 3.2 \cdot 10^{-19}$", r"$q = 5 \cdot 10^{-19}$"][..],
+            &[
+                r"$2 q = 3.2 \cdot 10^{-19}\,\mathrm{C}$",
+                r"$q = 5 \cdot 10^{-19}\,\mathrm{C}$",
+            ][..],
+        ] {
+            let einzeln = pruefe_kette_auf_blatt(klein_falsch);
+            assert_ne!(
+                einzeln[1]["pruef_siegel"]["status"], "geprueft_richtig",
+                "einzeln {klein_falsch:?}: {einzeln:?}"
+            );
+            let kette = pruefe_als_kette(klein_falsch);
+            assert_ne!(
+                kette["pruef_siegel"]["status"], "geprueft_richtig",
+                "kette {klein_falsch:?}: {kette}"
+            );
+        }
+        for klein_richtig in [
+            &[r"$2 q = 3.2 \cdot 10^{-19}$", r"$q = 1.6 \cdot 10^{-19}$"][..],
+            &[
+                r"$2 q = 3.2 \cdot 10^{-19}\,\mathrm{C}$",
+                r"$q = 1.6 \cdot 10^{-19}\,\mathrm{C}$",
+            ][..],
+        ] {
+            let einzeln = pruefe_kette_auf_blatt(klein_richtig);
+            assert_ne!(
+                einzeln[1]["pruef_siegel"]["status"], "geprueft_falsch",
+                "einzeln {klein_richtig:?}: {einzeln:?}"
+            );
+        }
+        for formeln in [
+            &[r"$3x = 10$", r"$x = 3.33$"][..],
+            &[r"$x = \sqrt{2}$", r"$= 1.41$"][..],
+            &[r"$F = m a$", r"$= 2 \cdot 3$", r"$= 6$"][..],
+            &[r"$s = \frac{2000}{3}\,\mathrm{m}$", r"$= 667\,\mathrm{m}$"][..],
+            &[r"$x = 9.81 \cdot 70 \cdot 10^{3}$", r"$= 687 \cdot 10^{3}$"][..],
+            &[r"$y = \frac{200}{3} x$", r"$y = 67 x$"][..],
+        ] {
+            assert_eq!(
+                pruefe_als_kette(formeln)["pruef_siegel"]["status"],
+                "ungeprueft",
+                "kette {formeln:?}"
+            );
+        }
         assert_eq!(
             pruefe_als_kette(&[r"$3x = 10$", r"$x = 3.5$"])["pruef_siegel"]["status"],
+            "geprueft_falsch"
+        );
+        assert_eq!(
+            pruefe_als_kette(&[r"$x = 2 \cdot 3$", r"$= 7$"])["pruef_siegel"]["status"],
             "geprueft_falsch"
         );
         assert_eq!(
