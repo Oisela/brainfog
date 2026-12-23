@@ -308,10 +308,12 @@ pub fn treffende_seite(quelle: &str, seiten: &[SeitenText], suche: &str) -> Opti
             || (w.chars().count() >= 4 && x.contains(w))
             || (x.chars().count() >= 5 && w.starts_with(x))
     };
-    auswahl(seiten, suche)
+    let name = pdf::name_von(quelle);
+    // Only the topic: rare filler words would fill the few pages with prefaces.
+    auswahl(seiten, &thema.join(" "))
         .iter()
         .map(|s| {
-            let inhalt = woerter(&format!("{quelle} {}", s.text));
+            let inhalt = woerter(&format!("{name} {}", s.text));
             let n = thema
                 .iter()
                 .filter(|w| inhalt.iter().any(|x| trifft(w, x)))
@@ -407,12 +409,20 @@ mod tests {
             seite(8, "Beugung am Doppelspalt"),
             seite(9, "Beugung am Gitter: Interferenz der Elektronen"),
         ];
-        let s = |suche: &str| treffende_seite("10-QM/Optik Skript.pdf", &seiten, suche);
+        let s = |suche: &str| {
+            treffende_seite(
+                "10-Quantenmechanik/Optik Skript (Stand 9.10.).pdf",
+                &seiten,
+                suche,
+            )
+        };
         for fremd in [
             "Supraleitung BCS-Theorie",
             "Supraleitung Elektronen",
             "Was steht in meinen Skripten im Vault zur Supraleitung und BCS-Theorie?",
             "Theorie Grundlagen Skript",
+            // The folder is not the file's name.
+            "Stand der Supraleitung in der Quantenmechanik?",
             "",
         ] {
             assert_eq!(s(fremd), None, "{fremd}");
@@ -420,6 +430,18 @@ mod tests {
         assert_eq!(s("Beugung"), Some(8));
         assert_eq!(s("Was ist Beugung und Interferenz am Gitter?"), Some(9));
         assert_eq!(s("Optik Skript Doppelspalt"), Some(8));
+    }
+
+    #[test]
+    fn filler_words_do_not_crowd_out_the_topic() {
+        let mut seiten: Vec<_> = ["steht", "meinen", "Skripten", "Vault"]
+            .iter()
+            .zip(1..)
+            .map(|(w, i)| seite(i, &format!("{w} {w} {w}")))
+            .collect();
+        seiten.extend((5..=50).map(|i| seite(i, if i % 2 == 0 { "Beugung" } else { "Linse" })));
+        let suche = "Was steht in meinen Skripten im Vault zu Beugung?";
+        assert_eq!(treffende_seite("Optik.pdf", &seiten, suche), Some(6));
     }
 
     #[test]

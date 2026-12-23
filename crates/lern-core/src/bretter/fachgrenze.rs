@@ -154,12 +154,14 @@ fn wie_fachordner(name: &str) -> bool {
 fn fachordner(vault: &Vault, aktiv: &str, bestand: &[pdf::Fund]) -> Result<Vec<(PathBuf, String)>> {
     let nummeriert = |n: &str| n.starts_with(|c: char| c.is_ascii_digit());
     let mut out: Vec<(PathBuf, String)> = Vec::new();
+    let mut alle_cortexe: Vec<(PathBuf, String)> = Vec::new();
     for dv in dateien::vaults(vault)? {
         let Some(wurzel) = dv.pfad.map(PathBuf::from) else {
             continue;
         };
         let cortexe = dateien::cortexe(vault, dv.id)?;
-        out.extend(cortexe.iter().map(|c| (echt(&wurzel.join(c)), c.clone())));
+        alle_cortexe.extend(cortexe.iter().map(|c| (echt(&wurzel.join(c)), c.clone())));
+        out.extend(alle_cortexe.iter().cloned());
         for c in cortexe {
             let (eltern, name) = c.rsplit_once('/').unwrap_or(("", &c));
             if !nummeriert(name) {
@@ -184,33 +186,42 @@ fn fachordner(vault: &Vault, aktiv: &str, bestand: &[pdf::Fund]) -> Result<Vec<(
             }
         }
     }
+    // Only these are known by name: were the finds below too, the order of the files would decide.
+    let bekannte = out.clone();
+    // The active one first: of two semesters' „05-Ex3“ a copy counts as his.
+    let bekannt = |t: &str| {
+        std::iter::once(aktiv)
+            .chain(bekannte.iter().map(|(_, n)| n.as_str()))
+            .find(|n| letzter(n) == t)
+    };
     let mut gesehen = HashSet::new();
+    let mut rest = Vec::new();
     for f in bestand {
-        if !gesehen.insert(f.pfad.parent()) || fach_von(&out, &f.pfad).is_some() {
+        if !gesehen.insert(f.pfad.parent()) || fach_von(&alle_cortexe, &f.pfad).is_some() {
             continue;
         }
         let teile: Vec<&str> = f.quelle.split('/').collect();
         let ueber = &teile[..teile.len() - 1];
-        // The active one first: of two semesters' „05-Ex3“ a copy counts as his.
-        let bekannt = |t: &str| {
-            std::iter::once(aktiv)
-                .chain(out.iter().map(|(_, n)| n.as_str()))
-                .find(|n| letzter(n) == t)
-        };
-        // The outermost, as a subject has numbered folders of its own (`01-Skript`).
-        let fund = ueber
-            .iter()
-            .enumerate()
-            .find_map(|(i, t)| Some((i, bekannt(t)?)))
-            .or_else(|| {
-                // Without numbered subjects a number means nothing.
-                let i = ueber.iter().position(|t| wie_fachordner(t))?;
-                wie_fachordner(letzter(aktiv)).then_some((i, ueber[i]))
-            });
-        let Some((i, name)) = fund else { continue };
-        if let Some(p) = f.pfad.ancestors().nth(teile.len() - 1 - i) {
-            let neu = (echt(p), name.to_string());
-            out.push(neu);
+        let ordner = |i: usize| f.pfad.ancestors().nth(teile.len() - 1 - i).map(echt);
+        // The outermost, as a subject has numbered folders of its own (`01-Skript`). A known folder
+        // itself is no copy: in `01-Semester/03-Mechanik` the subject lies deeper.
+        let kopie = ueber.iter().enumerate().find_map(|(i, t)| {
+            let name = bekannt(t)?;
+            let p = ordner(i)?;
+            (!bekannte.iter().any(|(b, _)| *b == p)).then(|| (p, name.to_string()))
+        });
+        if let Some(k) = kopie {
+            out.push(k);
+        } else if let Some(i) = ueber.iter().position(|t| wie_fachordner(t)) {
+            rest.extend(ordner(i).map(|p| (p, ueber[i].to_string())));
+        }
+    }
+    // Without numbered subjects a number means nothing.
+    if wie_fachordner(letzter(aktiv)) {
+        for (p, name) in rest {
+            if fach_von(&out, &p).is_none() {
+                out.push((p, name));
+            }
         }
     }
     Ok(out)
@@ -298,6 +309,8 @@ mod tests {
             ("vault-a/03-Mechanik/b.pdf", "03-Mechanik"),
             ("Archiv/alt/03-Mechanik/01-Skript/c.pdf", "03-Mechanik"),
             ("Semester1/05-Ex3/d.pdf", "05-Ex3"),
+            ("01-Semester/03-Mechanik/j.pdf", "03-Mechanik"),
+            ("01-Semester/05-Ex3/k.pdf", "01-Semester"),
         ];
         let freie = [
             "10-Quantenmechanik/03-Blatt/e.pdf",
@@ -323,16 +336,18 @@ mod tests {
             .collect();
         // A plain PDF folder knows no Cortex; the names in the path are enough.
         pdf::ordner_hinzufuegen(&v, drive.path()).unwrap();
-        assert_eq!(g.fremde(&v, &alle).unwrap(), soll);
+        // Without a Cortex nothing says that „03-Mechanik“ is a subject; it stays with the outermost.
+        let mut ohne_cortex = soll.clone();
+        ohne_cortex.insert(fremde[4].0.into(), "01-Semester".into());
+        assert_eq!(g.fremde(&v, &alle).unwrap(), ohne_cortex);
         let vid = dateien::einrichten(&v, drive.path()).unwrap().id;
-        // Beside the Cortex a numbered folder is a subject of its own (#2712).
-        std::fs::remove_dir_all(drive.path().join("01-Semester")).unwrap();
         dateien::schalter_setzen(&v, vid, qm, Schalter::Cortex, true).unwrap();
         dateien::einlesen(&v, vid).unwrap();
         assert_eq!(g.fremde(&v, &alle).unwrap(), soll);
         // Named by him, the copies open too.
         let g = g.mit_frage(&v, "Zeig mir das aus Mechanik und Ex3");
-        assert!(g.fremde(&v, &alle).unwrap().is_empty());
+        let zu: Vec<String> = g.fremde(&v, &alle).unwrap().into_keys().collect();
+        assert_eq!(zu, ["01-Semester/05-Ex3/k.pdf"]);
         // Without numbered subjects a number is just a chapter.
         let g = Fachgrenze {
             aktiv: Some("Optik".into()),
