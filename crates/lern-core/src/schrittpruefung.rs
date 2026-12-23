@@ -551,17 +551,31 @@ fn erfuellt_mit_rundung(
     kontext: Option<&MatheKontext>,
 ) -> bool {
     let diff = Expr::Sub(Box::new(l.clone()), Box::new(r.clone()));
-    let wert_bei = |x: f64| {
-        let mut env = BTreeMap::new();
-        env.insert(var.to_string(), x);
-        eval(&diff, &env, kontext)
-    };
+    let env_bei = |x: f64| BTreeMap::from([(var.to_string(), x)]);
+    let wert_bei = |x: f64| eval(&diff, &env_bei(x), kontext);
     let tol = halb + 1e-9 * (1.0 + val.abs());
     let (Some(dm), Some(da), Some(db)) = (wert_bei(val), wert_bei(val - tol), wert_bei(val + tol))
     else {
         return true;
     };
-    nah(dm, 0.0) || nah(da, 0.0) || nah(db, 0.0) || (da > 0.0) != (db > 0.0)
+    if nah(dm, 0.0) || nah(da, 0.0) || nah(db, 0.0) || (da > 0.0) != (db > 0.0) {
+        return true;
+    }
+    let env = env_bei(val);
+    let (Some(vl), Some(vr)) = (eval(l, &env, kontext), eval(r, &env, kontext)) else {
+        return true;
+    };
+    let (Some((tl, rl)), Some((tr, rr))) = (
+        rundungs_fehlerschranke(l, vl, &env, kontext, false, false, None),
+        rundungs_fehlerschranke(r, vr, &env, kontext, false, false, None),
+    ) else {
+        return true;
+    };
+    if !(rl || rr) {
+        return false;
+    }
+    let extra = tl + tr + 1e-9 * vl.abs().max(vr.abs());
+    dm.abs() <= extra || da.abs() <= extra || db.abs() <= extra
 }
 
 fn hat_isolierte_variable(l: &Expr, r: &Expr) -> bool {
@@ -2102,11 +2116,13 @@ fn eval_kern(
                 * eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?
         }
         Expr::Div(a, b) => {
+            // Evaluate numerator before denominator so literal indices match `sammle_rundungen`.
+            let n = eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?;
             let d = eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?;
             if d.abs() < 1e-12 {
                 return None;
             }
-            eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)? / d
+            n / d
         }
         Expr::Pow(a, b) => eval_kern(a, env, kontext, mit_einheiten, verschiebung, idx)?.powf(
             eval_kern(b, env, kontext, mit_einheiten, verschiebung, idx)?,
@@ -3151,6 +3167,14 @@ mod tests {
             (r"F = 9.81 \cdot 70\,\mathrm{N}", r"= 690\,\mathrm{N}"),
             (r"F = 9.81 \cdot 70\,\mathrm{N}", r"= 690"),
             (r"x = 1234.5", r"= 1200"),
+            (r"t = \frac{20}{0.33}", r"= 60"),
+            (r"t = \frac{20}{0.33}\,\mathrm{s}", r"= 60\,\mathrm{s}"),
+            (r"t = \frac{1000}{3.33}", r"= 300.0"),
+            (r"x = \frac{2}{0.67}", r"= 3.00"),
+            (r"f = \frac{1}{0.033}", r"= 30.0"),
+            (r"y = \frac{20}{0.33} x", r"y = 60 x"),
+            (r"0.33 x = 20", r"x = 60"),
+            (r"0.67 x = 10", r"x = 15.0"),
         ] {
             assert!(
                 !ist_umformung_von(vor, nach, false, None),
@@ -3168,6 +3192,7 @@ mod tests {
             (r"3x = 10", r"x = 3.34"),
             (r"x = \sqrt{2}", r"= 1.5"),
             (r"x = \frac{10}{3}", r"= 3.5"),
+            (r"x = \frac{6.0}{2}", r"= 3.1"),
             (
                 r"E = 6.63 \cdot 10^{-34} \cdot 5 \cdot 10^{14}",
                 r"= 9.9 \cdot 10^{-19}",
