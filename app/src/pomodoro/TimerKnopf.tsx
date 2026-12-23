@@ -5,7 +5,7 @@ import { Hilfe } from "../design/Hilfe";
 import { useFokusFalle } from "../design/useFokusFalle";
 import { uebersetze, useAppSprache } from "../einstellungen/appSprache";
 import { ansichtStand } from "../layout/ansichtStand";
-import { fokusPauseMs, timerStore, zeitText } from "./timerStore";
+import { fokusPauseMs, POMODORO_PRESETS, timerStore, zeitText } from "./timerStore";
 import "./pausen.css";
 
 const UMFANG = 2 * Math.PI * 80;
@@ -254,6 +254,22 @@ export function TimerKnopf() {
 
           {!istFokus && (
             <div className="timer-laengen">
+              <div className="auswahl timer-presets" role="group" aria-label={t("Lernblock-Vorlagen", "Study block presets")}>
+                {POMODORO_PRESETS.map((p) => (
+                  <button
+                    key={`${p.arbeitMin}/${p.pauseMin}`}
+                    type="button"
+                    aria-pressed={s.arbeitMin === p.arbeitMin && s.pauseMin === p.pauseMin}
+                    aria-label={t(
+                      `${p.arbeitMin} Minuten Lernen, ${p.pauseMin} Minuten Pause`,
+                      `${p.arbeitMin} minutes study, ${p.pauseMin} minutes break`,
+                    )}
+                    onClick={() => timerStore.setzeLaengen(p.arbeitMin, p.pauseMin)}
+                  >
+                    {p.arbeitMin}/{p.pauseMin}
+                  </button>
+                ))}
+              </div>
               <label>
                 <span className="klein gedaempft">{t("Lernen", "Study")}</span>
                 <span className="timer-min">

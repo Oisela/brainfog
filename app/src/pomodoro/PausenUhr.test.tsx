@@ -398,4 +398,71 @@ describe("PausenUhr in the shell", () => {
     });
     expect(pauseInput.value).toBe("5");
   });
+
+  it("switches Pomodoro presets with one click, tracks aria-pressed, and keeps running/paused time intact", async () => {
+    await act(async () => root.render(<Shell inhalt={() => <Lernort />} />));
+    await act(async () => wurzel.querySelector<HTMLButtonElement>(".timer-knopf")!.click());
+    const feld = document.body.querySelector<HTMLElement>(".timer-feld")!;
+    const reiter = (name: string) =>
+      [...feld.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === name)!;
+
+    // Focus mode hides Pomodoro presets.
+    await act(async () => reiter("Fokus").click());
+    expect(feld.querySelector(".timer-presets")).toBeNull();
+
+    // Pomodoro mode shows 15/3, 25/5, 50/10 with 25/5 active by default.
+    await act(async () => reiter("Pomodoro").click());
+    const presets = () => [...feld.querySelectorAll<HTMLButtonElement>(".timer-presets > button")];
+    const preset = (text: string) => presets().find((b) => b.textContent === text)!;
+    expect(presets().map((b) => b.textContent)).toEqual(["15/3", "25/5", "50/10"]);
+    expect(preset("25/5").getAttribute("aria-pressed")).toBe("true");
+    expect(preset("15/3").getAttribute("aria-pressed")).toBe("false");
+    expect(preset("50/10").getAttribute("aria-pressed")).toBe("false");
+
+    const inputs = () => [...feld.querySelectorAll<HTMLInputElement>('.timer-laengen input[type="number"]')];
+    const zeit = () => feld.querySelector(".timer-zeit")!.textContent;
+
+    // 1-click switch to 15/3
+    await act(async () => preset("15/3").click());
+    expect(preset("15/3").getAttribute("aria-pressed")).toBe("true");
+    expect(preset("25/5").getAttribute("aria-pressed")).toBe("false");
+    expect(inputs().map((i) => i.value)).toEqual(["15", "3"]);
+    expect(zeit()).toBe("15:00");
+
+    // 1-click switch to 50/10
+    await act(async () => preset("50/10").click());
+    expect(preset("50/10").getAttribute("aria-pressed")).toBe("true");
+    expect(inputs().map((i) => i.value)).toEqual(["50", "10"]);
+    expect(zeit()).toBe("50:00");
+
+    // Manual deviation clears aria-pressed on all presets.
+    const [arbeitInput] = inputs();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(arbeitInput, "35");
+      arbeitInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      arbeitInput.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    expect(presets().every((b) => b.getAttribute("aria-pressed") === "false")).toBe(true);
+    expect(zeit()).toBe("35:00");
+
+    // Running timer keeps elapsed time when switching presets.
+    await act(async () => preset("25/5").click());
+    await act(async () => feld.querySelector<HTMLButtonElement>('[aria-label="Starten"]')!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(5 * MIN));
+    expect(zeit()).toBe("20:00");
+    await act(async () => preset("50/10").click());
+    expect(preset("50/10").getAttribute("aria-pressed")).toBe("true");
+    expect(zeit()).toBe("45:00");
+
+    // Paused timer keeps elapsed time when switching presets.
+    await act(async () => feld.querySelector<HTMLButtonElement>('[aria-label="Anhalten"]')!.click());
+    await act(async () => preset("15/3").click());
+    expect(preset("15/3").getAttribute("aria-pressed")).toBe("true");
+    expect(zeit()).toBe("10:00");
+    expect(feld.querySelector('[aria-label="Weiter"]')).not.toBeNull();
+
+    await act(async () => feld.querySelector<HTMLButtonElement>('[aria-label="Zurücksetzen"]')!.click());
+  });
 });
