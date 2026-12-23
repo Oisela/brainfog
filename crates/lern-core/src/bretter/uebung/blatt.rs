@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use super::{plan, protokoll, teilaufgaben};
 use crate::bretter::abgelehnt;
 use crate::loesungsblatt::kern::{self, Wer, Wohin};
-use crate::loesungsblatt::{self, Anker, Fassung, Loesungsblatt, Sprache};
+use crate::loesungsblatt::{self, Anker, Fassung, Loesungsblatt, PruefSiegel, Sprache};
 use crate::{Error, Id, Result, Vault};
 
 /// What the tutor does to a line of the sheet.
@@ -280,6 +280,19 @@ pub fn schreiben(
     sprache: Option<Sprache>,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<(Loesungsblatt, Id)> {
+    schreiben_mit_siegel(vault, brett, tat, fassung, sprache, None, jetzt)
+}
+
+/// Like [`schreiben`], storing an optional deterministic [`PruefSiegel`] with the line.
+pub fn schreiben_mit_siegel(
+    vault: &Vault,
+    brett: &str,
+    tat: Tat,
+    fassung: Fassung,
+    sprache: Option<Sprache>,
+    pruef_siegel: Option<PruefSiegel>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<(Loesungsblatt, Id)> {
     let ersetzt = matches!(tat, Tat::Ersetzen(_));
     super::pruefe_zeile(vault, brett, fassung.herkunft, ersetzt)?;
     let b = blatt_holen(vault, brett, sprache, jetzt)?;
@@ -293,10 +306,13 @@ pub fn schreiben(
         ));
     }
     match tat {
-        Tat::Anhaengen(wohin) => kern::anhaengen(vault, b.id, wohin, fassung, jetzt),
+        Tat::Anhaengen(wohin) => {
+            kern::anhaengen_mit_siegel(vault, b.id, wohin, fassung, pruef_siegel, jetzt)
+        }
         Tat::Ersetzen(zeile) => {
             let vorbereitet = super::loesung::vorbereitet(&b);
-            let r = kern::ersetzen(vault, b.id, zeile, fassung, jetzt).map(|b| (b, zeile))?;
+            let r = kern::ersetzen_mit_siegel(vault, b.id, zeile, fassung, pruef_siegel, jetzt)
+                .map(|b| (b, zeile))?;
             // NO9: a prepared step written out anew is help at the part, for the close.
             if vorbereitet {
                 super::vermerk::ersetzt(vault, brett, jetzt)?;

@@ -372,6 +372,7 @@ fn given_lines_without_script_are_open_and_script_formulas_stay_covered() {
                     vorher: Vec::new(),
                     schicht: Some(Schicht::Ansatz),
                     verdeckt: true,
+                    pruef_siegel: None,
                 },
                 Zeile {
                     id: skript_id,
@@ -379,6 +380,7 @@ fn given_lines_without_script_are_open_and_script_formulas_stay_covered() {
                     vorher: Vec::new(),
                     schicht: Some(Schicht::Ansatz),
                     verdeckt: true,
+                    pruef_siegel: None,
                 },
             ],
         }],
@@ -404,6 +406,7 @@ fn covered_lines_are_uncovered_logged_and_kept_open_by_the_log() {
         vorher: Vec::new(),
         schicht: Some(schicht),
         verdeckt: true,
+        pruef_siegel: None,
     };
     let zeilen = vec![
         zeile("$a$", Schicht::Ansatz),
@@ -469,6 +472,7 @@ fn naechste_stufe_never_crosses_section_boundary_for_same_layer() {
         vorher: Vec::new(),
         schicht: Some(schicht),
         verdeckt: true,
+        pruef_siegel: None,
     };
     let z1 = zeile("$\\langle E \\rangle = 0$", Schicht::Zwischen);
     let z2 = zeile("$\\langle E^2 \\rangle = \\hbar\\omega$", Schicht::Zwischen);
@@ -546,4 +550,64 @@ fn ersetzen_succeeds_after_user_note_anchors_on_old_formula() {
     .unwrap();
     assert_eq!(neu.notizen.len(), 1);
     assert_eq!(neu.zeile(n).unwrap().vorher.len(), 1);
+}
+
+#[test]
+fn anhaengen_und_ersetzen_mit_siegel_speichert_und_aktualisiert_im_log() {
+    let (_d, v) = vault();
+    let (b, _, _) = blatt(&v);
+
+    let (b2, z_id) = anhaengen_mit_siegel(
+        &v,
+        b.id,
+        Wohin::Unten,
+        formel("$2x = 6$", Herkunft::Angesagt),
+        Some(PruefSiegel::GeprueftFalsch {
+            grund: "Faktor weicht ab.".into(),
+        }),
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(
+        b2.zeile(z_id).unwrap().pruef_siegel,
+        Some(PruefSiegel::GeprueftFalsch {
+            grund: "Faktor weicht ab.".into()
+        })
+    );
+
+    // Replacing with a checked line updates the persisted seal.
+    let b3 = ersetzen_mit_siegel(
+        &v,
+        b.id,
+        z_id,
+        formel("$x = 3$", Herkunft::TutorHinweis),
+        Some(PruefSiegel::GeprueftRichtig),
+        jetzt(),
+    )
+    .unwrap();
+    assert_eq!(
+        b3.zeile(z_id).unwrap().pruef_siegel,
+        Some(PruefSiegel::GeprueftRichtig)
+    );
+    assert_eq!(b3.zeile(z_id).unwrap().vorher.len(), 1);
+
+    // Rebuilding from log if file lags behind restores the latest seal too.
+    let mut alt_mit_fassung = b;
+    alt_mit_fassung.fassung = b3.fassung;
+    let pfad = std::fs::read_dir(v.path(ORDNER))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::write(
+        &pfad,
+        serde_json::to_string_pretty(&alt_mit_fassung).unwrap(),
+    )
+    .unwrap();
+    let wieder = stand(&v, b3.id).unwrap().unwrap();
+    assert_eq!(
+        wieder.zeile(z_id).unwrap().pruef_siegel,
+        Some(PruefSiegel::GeprueftRichtig)
+    );
 }

@@ -146,12 +146,25 @@ pub fn anhaengen(
     fassung: Fassung,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<(Loesungsblatt, Id)> {
+    anhaengen_mit_siegel(vault, blatt, wohin, fassung, None, jetzt)
+}
+
+/// Like [`anhaengen`], storing an optional deterministic [`PruefSiegel`] alongside the line.
+pub fn anhaengen_mit_siegel(
+    vault: &Vault,
+    blatt: Id,
+    wohin: Wohin,
+    fassung: Fassung,
+    pruef_siegel: Option<PruefSiegel>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<(Loesungsblatt, Id)> {
     let zeile = Zeile {
         id: Id::new(),
         fassung,
         vorher: Vec::new(),
         schicht: None,
         verdeckt: false,
+        pruef_siegel,
     };
     let (b, _) = aendern_mit(
         vault,
@@ -194,6 +207,18 @@ pub fn ersetzen(
     fassung: Fassung,
     jetzt: DateTime<FixedOffset>,
 ) -> Result<Loesungsblatt> {
+    ersetzen_mit_siegel(vault, blatt, zeile, fassung, None, jetzt)
+}
+
+/// Like [`ersetzen`], updating the line's optional deterministic [`PruefSiegel`].
+pub fn ersetzen_mit_siegel(
+    vault: &Vault,
+    blatt: Id,
+    zeile: Id,
+    fassung: Fassung,
+    pruef_siegel: Option<PruefSiegel>,
+    jetzt: DateTime<FixedOffset>,
+) -> Result<Loesungsblatt> {
     let (b, _) = aendern_mit(
         vault,
         blatt,
@@ -212,6 +237,7 @@ pub fn ersetzen(
             }
             let alt = std::mem::replace(&mut z.fassung, fassung);
             z.vorher.push(alt);
+            z.pruef_siegel = pruef_siegel;
             Ok((a, z.clone()))
         },
         |b, (abschnitt, neu)| protokollieren(vault, b, "ersetzt", *abschnitt, neu, jetzt),
@@ -378,8 +404,9 @@ pub fn symbol(vault: &Vault, blatt: Id, s: Symbol) -> Result<Loesungsblatt> {
 /// new section cannot come back, the log has no heading for it.
 fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
     let blatt = b.id.to_string();
+    type LogFassung = (Fassung, Option<PruefSiegel>);
     // Per line, in log order: its section and every version the log has.
-    let mut zeilen: Vec<(Id, Option<String>, Vec<Fassung>)> = Vec::new();
+    let mut zeilen: Vec<(Id, Option<String>, Vec<LogFassung>)> = Vec::new();
     for e in protokoll::lesen(vault, Some(&b.brett.to_string()))? {
         // An uncovering a lost version of the file forgot stays uncovered (LZ1).
         if e.get("art").and_then(Value::as_str) == Some(AUFGEDECKT)
@@ -403,8 +430,8 @@ fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
         };
         let abschnitt = e.get("abschnitt").and_then(Value::as_str).map(Into::into);
         match zeilen.iter_mut().find(|(id, ..)| *id == neu.id) {
-            Some((.., f)) => f.push(neu.fassung),
-            None => zeilen.push((neu.id, abschnitt, vec![neu.fassung])),
+            Some((.., f)) => f.push((neu.fassung, neu.pruef_siegel)),
+            None => zeilen.push((neu.id, abschnitt, vec![(neu.fassung, neu.pruef_siegel)])),
         }
     }
     for (id, abschnitt, fassungen) in zeilen {
@@ -418,24 +445,29 @@ fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
                 // Where the log has the file's current version; not at all counts as newest.
                 let jetzt = fassungen
                     .iter()
-                    .rposition(|f| *f == z.fassung)
+                    .rposition(|(f, _)| *f == z.fassung)
                     .unwrap_or(usize::MAX);
                 let mut davor = Vec::new();
                 let mut danach = Vec::new();
-                for (i, f) in fassungen.into_iter().enumerate() {
+                let mut letztes_siegel = None;
+                for (i, (f, s)) in fassungen.into_iter().enumerate() {
                     let bekannt = [&z.vorher, &davor, &danach].iter().any(|l| l.contains(&f));
                     if f == z.fassung || bekannt {
                         continue;
                     }
                     match i < jetzt {
                         true => davor.push(f),
-                        false => danach.push(f),
+                        false => {
+                            danach.push(f);
+                            letztes_siegel = s;
+                        }
                     }
                 }
                 z.vorher.extend(davor);
                 if let Some(letzte) = danach.pop() {
                     z.vorher.push(std::mem::replace(&mut z.fassung, letzte));
                     z.vorher.extend(danach);
+                    z.pruef_siegel = letztes_siegel;
                 }
             }
             None => {
@@ -447,17 +479,19 @@ fn mit_log(vault: &Vault, mut b: Loesungsblatt) -> Result<Loesungsblatt> {
                     continue;
                 };
                 let mut f = fassungen.into_iter();
-                let erste = f.next().expect("a line in the log has a version");
+                let (erste, erstes_siegel) = f.next().expect("a line in the log has a version");
                 let mut z = Zeile {
                     id,
                     fassung: erste,
                     vorher: Vec::new(),
                     schicht: None,
                     verdeckt: false,
+                    pruef_siegel: erstes_siegel,
                 };
-                for neu in f {
+                for (neu, siegel) in f {
                     if neu != z.fassung && !z.vorher.contains(&neu) {
                         z.vorher.push(std::mem::replace(&mut z.fassung, neu));
+                        z.pruef_siegel = siegel;
                     }
                 }
                 a.zeilen.push(z);

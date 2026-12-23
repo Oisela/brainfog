@@ -184,6 +184,36 @@ pub struct Fassung {
     pub skript: Option<Skript>,
 }
 
+/// Structured verification seal attached to checked calculation lines (FL1A/FL1-UI, #2120/#2784).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PruefSiegel {
+    GeprueftRichtig,
+    GeprueftFalsch { grund: String },
+    Ungeprueft { grund: String },
+}
+
+impl Default for PruefSiegel {
+    fn default() -> Self {
+        Self::Ungeprueft {
+            grund: String::new(),
+        }
+    }
+}
+
+impl PruefSiegel {
+    pub fn ist_richtig(&self) -> bool {
+        matches!(self, Self::GeprueftRichtig)
+    }
+
+    pub fn falsch_grund(&self) -> Option<&str> {
+        match self {
+            Self::GeprueftFalsch { grund } => Some(grund.as_str()),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Zeile {
     pub id: Id,
@@ -198,6 +228,9 @@ pub struct Zeile {
     /// Still covered (LZ1): the app shows a bar. Goes from true to false once, never back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verdeckt: bool,
+    /// Optional deterministic step-check seal (FL1-UI, #2784).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pruef_siegel: Option<PruefSiegel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -147,6 +147,7 @@ pub fn aus(text: &str) -> std::result::Result<Option<Vorlage>, String> {
                             vorher: Vec::new(),
                             schicht: Some(z.schicht),
                             verdeckt: true,
+                            pruef_siegel: None,
                         }
                     })
                     .collect(),

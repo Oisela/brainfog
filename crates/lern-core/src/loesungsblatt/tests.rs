@@ -22,6 +22,7 @@ fn zeile(inhalt: Inhalt, herkunft: Herkunft) -> Zeile {
         vorher: Vec::new(),
         schicht: None,
         verdeckt: false,
+        pruef_siegel: None,
     }
 }
 
@@ -724,4 +725,65 @@ fn lesen_returns_none_for_unknown_id_and_rejects_corrupt_json() {
     // Passing a non-None expected version for a brand-new sheet must be refused.
     let neu = Loesungsblatt::neu("Neu", Id::new(), Sprache::De);
     assert!(schreiben(&v, neu, Some(1)).is_err());
+}
+
+#[test]
+fn pruef_siegel_ist_optional_und_abwaertskompatibel() {
+    let (_d, v) = vault();
+    let mut b = blatt(&v);
+
+    // 1. Existing JSON without `pruef_siegel` loads unchanged and omits the field on serialize.
+    let mut roh: Value = serde_json::to_value(&b).unwrap();
+    roh["abschnitte"][1]["zeilen"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("pruef_siegel");
+    let geladen: Loesungsblatt = serde_json::from_value(roh).unwrap();
+    assert_eq!(geladen.abschnitte[1].zeilen[0].pruef_siegel, None);
+    let wieder: Value = serde_json::to_value(&geladen).unwrap();
+    assert!(
+        wieder["abschnitte"][1]["zeilen"][0]
+            .get("pruef_siegel")
+            .is_none(),
+        "missing seal must stay omitted: {wieder}"
+    );
+
+    // 2. All three variants round-trip through schreiben/lesen unchanged.
+    let z0 = zeile(formel("$x = 3$"), Herkunft::Angesagt);
+    let mut z1 = zeile(formel("$x = 4$"), Herkunft::Angesagt);
+    z1.pruef_siegel = Some(PruefSiegel::GeprueftRichtig);
+    let mut z2 = zeile(formel("$x = 5$"), Herkunft::Angesagt);
+    z2.pruef_siegel = Some(PruefSiegel::GeprueftFalsch {
+        grund: "Vorzeichenfehler".into(),
+    });
+    let mut z3 = zeile(
+        Inhalt::Satz {
+            text: "Prosa".into(),
+        },
+        Herkunft::Angesagt,
+    );
+    z3.pruef_siegel = Some(PruefSiegel::Ungeprueft {
+        grund: "Kein prüfbarer Rechenschritt erkannt.".into(),
+    });
+    b.abschnitte[1].zeilen = vec![z0, z1, z2, z3];
+
+    let gespeichert = schreiben(&v, b.clone(), None).unwrap();
+    let gelesen = lesen(&v, gespeichert.id).unwrap().unwrap();
+    assert_eq!(gelesen.abschnitte[1].zeilen[0].pruef_siegel, None);
+    assert_eq!(
+        gelesen.abschnitte[1].zeilen[1].pruef_siegel,
+        Some(PruefSiegel::GeprueftRichtig)
+    );
+    assert_eq!(
+        gelesen.abschnitte[1].zeilen[2].pruef_siegel,
+        Some(PruefSiegel::GeprueftFalsch {
+            grund: "Vorzeichenfehler".into()
+        })
+    );
+    assert_eq!(
+        gelesen.abschnitte[1].zeilen[3].pruef_siegel,
+        Some(PruefSiegel::Ungeprueft {
+            grund: "Kein prüfbarer Rechenschritt erkannt.".into()
+        })
+    );
 }

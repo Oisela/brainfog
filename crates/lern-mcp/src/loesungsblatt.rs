@@ -130,8 +130,16 @@ impl Werkzeuge {
             return pretty(&out);
         }
         self.spur("loesungsblatt_schreiben", "loesungsblaetter", &brett, w)?;
-        let (b, zeile) = blatt::schreiben(&self.vault, &brett, tat, fassung, sprache, jetzt())
-            .map_err(fehler)?;
+        let (b, zeile) = blatt::schreiben_mit_siegel(
+            &self.vault,
+            &brett,
+            tat,
+            fassung,
+            sprache,
+            Some(siegel.clone()),
+            jetzt(),
+        )
+        .map_err(fehler)?;
         let mut out = json!({
             "loesungsblatt": b.id.to_string(),
             "zeile": zeile.to_string(),

@@ -4,38 +4,8 @@
 //! Level 2 SymPy helper with graceful fallback) into a structured [`PruefSiegel`] that never
 //! misclassifies plain prose as a math error.
 
+pub use lern_core::loesungsblatt::PruefSiegel;
 use lern_core::schrittpruefung::{pruefe_kette_stufe2, Fehlerklasse, MatheKontext, PruefUrteil};
-use serde::{Deserialize, Serialize};
-
-/// Structured verification seal attached to tutor tool responses (UI-ready, backwards-compatible).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum PruefSiegel {
-    GeprueftRichtig,
-    GeprueftFalsch { grund: String },
-    Ungeprueft { grund: String },
-}
-
-impl Default for PruefSiegel {
-    fn default() -> Self {
-        Self::Ungeprueft {
-            grund: String::new(),
-        }
-    }
-}
-
-impl PruefSiegel {
-    pub fn ist_richtig(&self) -> bool {
-        matches!(self, Self::GeprueftRichtig)
-    }
-
-    pub fn falsch_grund(&self) -> Option<&str> {
-        match self {
-            Self::GeprueftFalsch { grund } => Some(grund.as_str()),
-            _ => None,
-        }
-    }
-}
 
 /// Mandatory deterministic check for one calculation line or a chain of transformations (`von` → `nach`).
 ///
@@ -371,7 +341,7 @@ mod tests {
 
     #[test]
     fn pruef_siegel_serde_default_ist_ungeprueft() {
-        #[derive(Deserialize)]
+        #[derive(serde::Deserialize)]
         struct Huelle {
             #[serde(default)]
             pruef_siegel: PruefSiegel,
@@ -488,6 +458,22 @@ mod tests {
         );
         assert_eq!(out["pruef_siegel"]["status"], "ungeprueft", "{out}");
         assert!(out["warnung"].is_null(), "{out}");
+
+        // Persisted seals on the solution sheet match the returned response seals.
+        let lb = lern_core::bretter::uebung::blatt::zum_brett(&w.vault, &brett)
+            .unwrap()
+            .unwrap();
+        let zeilen = &lb.abschnitte[0].zeilen;
+        assert_eq!(zeilen.len(), 3);
+        assert_eq!(zeilen[0].pruef_siegel, Some(PruefSiegel::GeprueftRichtig));
+        assert!(matches!(
+            zeilen[1].pruef_siegel,
+            Some(PruefSiegel::GeprueftFalsch { .. })
+        ));
+        assert!(matches!(
+            zeilen[2].pruef_siegel,
+            Some(PruefSiegel::Ungeprueft { .. })
+        ));
     }
 
     #[test]
