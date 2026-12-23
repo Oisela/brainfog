@@ -3,6 +3,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "../design/Dialog";
+import { ansichtStand } from "../layout/ansichtStand";
 import { Shell } from "../layout/Shell";
 import { useLernt } from "./lernt";
 import { PausenUhr } from "./PausenUhr";
@@ -327,15 +328,27 @@ describe("PausenUhr in the shell", () => {
     knopf.focus();
     await act(async () => knopf.click());
 
+    // Opening a modal dialog automatically closes the timer popover and keeps focus in the dialog (#2758).
     await zeige(true);
+    expect(feld()).toBeNull();
     await klickIn("im-dialog");
-    expect(feld()).not.toBeNull();
     expect(fokus()).toBe("im-dialog");
 
     await zeige(false);
+    knopf.focus();
+    await act(async () => knopf.click());
+    expect(feld()).not.toBeNull();
     await klickIn("aussen");
     expect(feld()).toBeNull();
     expect(fokus()).toBe("aussen");
+
+    // Switching views automatically closes the timer popover too (#2758).
+    ansichtStand.setze("heute");
+    knopf.focus();
+    await act(async () => knopf.click());
+    expect(feld()).not.toBeNull();
+    await act(async () => ansichtStand.setze("einstellungen"));
+    expect(feld()).toBeNull();
 
     // The next Esc still hands the focus back to the opener.
     knopf.focus();

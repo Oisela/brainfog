@@ -206,14 +206,14 @@ export function Gehirn() {
   // A topic of another subject, or one without statements by now, filters nothing.
   const themaFilter = themen.some((t) => t.id === thema) ? thema : ALLE;
   const layout = useMemo(() => {
-    if (!daten) return null;
+    if (!daten || reiter !== "liste") return null;
     const knoten = daten.knoten.filter((k) => themaFilter === ALLE || k.thema === themaFilter);
     return rechneLayout({ ...daten, knoten }, fach);
-  }, [daten, fach, themaFilter]);
+  }, [daten, fach, themaFilter, reiter]);
   const alle = useMemo(() => new Map(daten?.knoten.map((k) => [k.id, k])), [daten]);
   const sichtbar = useMemo(
-    () => daten?.knoten.filter((k) => layout?.punkte.has(k.id)) ?? [],
-    [daten, layout],
+    () => (reiter === "liste" && layout ? (daten?.knoten.filter((k) => layout.punkte.has(k.id)) ?? []) : []),
+    [daten, layout, reiter],
   );
   const zahlen = useMemo(() => zaehle(sichtbar), [sichtbar]);
   const themenStand = useMemo(() => new Map(daten?.themen.map((t) => [t.thema, t])), [daten]);
@@ -335,7 +335,7 @@ export function Gehirn() {
       </section>
     );
   }
-  if (!daten || !layout) {
+  if (!daten || (reiter === "liste" && !layout)) {
     return (
       <section className="ansicht">
         <header className="ansicht-kopf">
@@ -473,7 +473,7 @@ export function Gehirn() {
       <div className="gehirn-koerper">
         {reiter === "zuletzt" ? (
           <Chronik onZiel={folge} />
-        ) : reiter === "liste" ? (
+        ) : reiter === "liste" && layout ? (
           <GehirnGraph layout={layout} alle={alle} auswahl={auswahl} umfeld={umfeld} onWaehle={waehle} flaeche={flaeche} />
         ) : (
           <div className="gehirn-3d-scroll" ref={flaeche} tabIndex={-1}>

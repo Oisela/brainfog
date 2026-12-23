@@ -59,6 +59,36 @@
   margin: 0;
   border-bottom: 0;
 }
+/* Underlined tabs for Home directly in heute.css so they never depend on lazy-loaded faecher.css (#2766). */
+.home-reiter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s4);
+}
+.home-reiter > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  border: 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0 0 var(--s1);
+  background: none;
+  color: var(--muted);
+  font-weight: 600;
+}
+.home-reiter > button:hover {
+  background: none;
+  color: var(--ink);
+}
+.home-reiter > button[aria-selected="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.home-reiter > button[aria-selected="true"] .symbol {
+  color: var(--accent);
+}
 
 /* "Schluss für heute": the one quiet action of the title row, a small button like any other. */
 .heute-schluss-knopf {

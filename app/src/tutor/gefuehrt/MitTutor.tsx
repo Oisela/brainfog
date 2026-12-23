@@ -40,11 +40,12 @@ export function MitTutor({ api = tauriGefuehrtApi }: { api?: GefuehrtApi }) {
   useLernt(!!z.ansicht, z.ansicht);
 
   useEffect(() => {
+    const gemerkt = lies(OFFEN_KEY);
+    if (!wahl && !gemerkt) return;
     void steuerung.lade();
     // Opening calls no model, even if a turn is due.
-    const offen = lies(OFFEN_KEY);
-    if (offen) void steuerung.oeffneGemerkte(offen).then((ok) => ok || loesche(OFFEN_KEY));
-  }, [steuerung]);
+    if (gemerkt) void steuerung.oeffneGemerkte(gemerkt).then((ok) => ok || loesche(OFFEN_KEY));
+  }, [steuerung, wahl]);
 
   const offen = z.ansicht?.id ?? null;
   useEffect(() => {

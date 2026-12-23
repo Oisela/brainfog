@@ -176,7 +176,8 @@
   position: fixed;
   top: 50%;
   left: 50%;
-  z-index: var(--z-schwebend);
+  z-index: var(--z-dialog);
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   width: min(840px, calc(100vw - var(--s8)));

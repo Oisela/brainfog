@@ -69,4 +69,13 @@ describe("Home CSS (NA1)", () => {
     const pausen = css("src/pomodoro/pausen.css");
     expect(pausen).toMatch(/\.timer-feld\s*\{[^}]*z-index:\s*var\(--z-schwebend\);[^}]*isolation:\s*isolate;[^}]*background:\s*var\(--sheet\);/s);
   });
+
+  it("styles .home-reiter tabs standalone in heute.css without waiting for lazy faecher.css (#2766)", () => {
+    const heute = css("src/ansichten/heute.css");
+    expect(heute).toMatch(/\.home-reiter\s*\{[^}]*display:\s*flex;[^}]*gap:\s*var\(--s4\);/s);
+    expect(heute).toMatch(
+      /\.home-reiter\s*>\s*button\s*\{[^}]*border:\s*0;[^}]*border-bottom:\s*2px solid transparent;[^}]*background:\s*none;/s,
+    );
+    expect(heute).toMatch(/\.home-reiter\s*>\s*button\[aria-selected="true"\]\s*\{[^}]*border-bottom-color:\s*var\(--accent\);/s);
+  });
 });

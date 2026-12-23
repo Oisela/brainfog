@@ -1456,6 +1456,10 @@ describe("Explorer", () => {
     const neu = knopf("Neu (1)");
     expect(neu.closest(".explorer-symbole")).not.toBeNull();
     expect(neu.textContent).toBe("1");
+    const dialog = wurzel.querySelector("[role=dialog][aria-label='Neue Dateien']")!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.closest(".explorer-baum")).toBeNull();
+    await act(async () => dialog.dispatchEvent(new Event("pointerdown", { bubbles: true })));
     expect(wurzel.querySelector("[role=dialog][aria-label='Neue Dateien']")).not.toBeNull();
     // Esc closes it even when focus stays on the trigger button or document (#1751).
     await act(async () => neu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
@@ -2526,5 +2530,10 @@ describe("Neue Dateien layout CSS", () => {
       stil.remove();
       box.remove();
     }
+  });
+
+  it("layers .explorer-neu on --z-dialog with isolation so explorer divider/scrollbar cannot bleed through (#2761)", () => {
+    const css = readFileSync("src/explorer/explorer.css", "utf8");
+    expect(css).toMatch(/\.explorer-neu\s*\{[^}]*z-index:\s*var\(--z-dialog\);[^}]*isolation:\s*isolate;/s);
   });
 });

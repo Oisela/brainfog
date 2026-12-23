@@ -1173,6 +1173,27 @@ function makeGlowSprite(rgb: [number, number, number], size = 64): HTMLCanvasEle
   return off;
 }
 
+let glowSpriteCache: { sprites: Map<RegionId, HTMLCanvasElement>; coreSprite: HTMLCanvasElement | null } | null = null;
+
+function holeGlowSprites() {
+  if (glowSpriteCache) return glowSpriteCache;
+  const sprites = new Map<RegionId, HTMLCanvasElement>();
+  for (const reg of REGIONS) {
+    const sp = makeGlowSprite(
+      [
+        Math.round(reg.rgb[0] * 0.78 + 52 * 0.22),
+        Math.round(reg.rgb[1] * 0.78 + 112 * 0.22),
+        Math.round(reg.rgb[2] * 0.78 + 225 * 0.22),
+      ],
+      64,
+    );
+    if (sp) sprites.set(reg.id, sp);
+  }
+  const coreSprite = makeGlowSprite([250, 204, 21], 64);
+  if (sprites.size > 0 || coreSprite) glowSpriteCache = { sprites, coreSprite };
+  return { sprites, coreSprite };
+}
+
 function isAnimDisabled(): boolean {
   return typeof document !== "undefined" && document.documentElement.dataset.anim === "aus";
 }
@@ -1521,19 +1542,7 @@ export function GehirnVisualTab({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const sprites = new Map<RegionId, HTMLCanvasElement>();
-    for (const reg of REGIONS) {
-      const sp = makeGlowSprite(
-        [
-          Math.round(reg.rgb[0] * 0.78 + 52 * 0.22),
-          Math.round(reg.rgb[1] * 0.78 + 112 * 0.22),
-          Math.round(reg.rgb[2] * 0.78 + 225 * 0.22),
-        ],
-        64,
-      );
-      if (sp) sprites.set(reg.id, sp);
-    }
-    const coreSprite = makeGlowSprite([250, 204, 21], 64);
+    const { sprites, coreSprite } = holeGlowSprites();
     const glowCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
     const glowCtx = glowCanvas?.getContext("2d") ?? null;
     const maskCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
