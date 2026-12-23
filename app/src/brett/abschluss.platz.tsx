@@ -4,6 +4,7 @@ import { alteAnordnung, blattVon, confirmClosing, readFeynmanOffen, inPixeln, la
 import { tauriBrettApi, useVerlauf } from "./api";
 import { chat } from "./chat";
 import { huelle, mitte, randpunkt } from "./geometrie";
+import { kachelPopup } from "./kacheln/KachelPopup";
 import { Text } from "./karten";
 import { pdfLeiste } from "./pdf-leiste";
 import { tutorBrett } from "./seite";
@@ -182,36 +183,51 @@ export function WasHaengenBlieb({ ansicht }: Plaetze["inhalt"]) {
       </div>
     );
   }
-  if (versteckt || !a || zu === a.t) return null;
-  return (
-    <div className="frage-offen abschluss" data-testid="abschluss">
-      <p className="frage-kopf">
-        <span>Was hängen blieb</span>
-        <button type="button" className="abschluss-zu" aria-label="Schließen" title="Schließen" onClick={() => setZu(a.t)}>
-          ✕
+  if (versteckt) return null;
+  // Closed without deciding: the way back, or his proposal would be out of reach on this visit.
+  const spaeter = proposal && !proposal.decided && (
+    <div className="frage-offen abschluss">
+      <p className="abschluss-offen-zeile">
+        <span>Abschluss noch offen</span>
+        <button type="button" className="primaer" onClick={() => kachelPopup.oeffne("abschluss")}>
+          Was willst du lernen?
         </button>
       </p>
-      <div className="abschluss-listen">
-        {LISTEN.map(([feld, titel]) => (
-          <section key={feld} className={`abschluss-${feld}`}>
-            <h4>{titel}</h4>
-            <ul>
-              {(a[feld] as string[]).map((t, i) => (
-                <li key={i}>
-                  <Text text={t} />
-                </li>
-              ))}
-              {!(a[feld] as string[]).length && <li className="gedaempft">–</li>}
-            </ul>
-          </section>
-        ))}
-      </div>
-      {typeof a.gedankenbild === "string" && (
-        <p className="abschluss-bild">
-          <b>Gedankenbild</b> <Text text={a.gedankenbild} />
-        </p>
-      )}
     </div>
+  );
+  if (!a || zu === a.t) return spaeter || null;
+  return (
+    <>
+      {spaeter}
+      <div className="frage-offen abschluss" data-testid="abschluss">
+        <p className="frage-kopf">
+          <span>Was hängen blieb</span>
+          <button type="button" className="abschluss-zu" aria-label="Schließen" title="Schließen" onClick={() => setZu(a.t)}>
+            ✕
+          </button>
+        </p>
+        <div className="abschluss-listen">
+          {LISTEN.map(([feld, titel]) => (
+            <section key={feld} className={`abschluss-${feld}`}>
+              <h4>{titel}</h4>
+              <ul>
+                {(a[feld] as string[]).map((t, i) => (
+                  <li key={i}>
+                    <Text text={t} />
+                  </li>
+                ))}
+                {!(a[feld] as string[]).length && <li className="gedaempft">–</li>}
+              </ul>
+            </section>
+          ))}
+        </div>
+        {typeof a.gedankenbild === "string" && (
+          <p className="abschluss-bild">
+            <b>Gedankenbild</b> <Text text={a.gedankenbild} />
+          </p>
+        )}
+      </div>
+    </>
   );
 }
 

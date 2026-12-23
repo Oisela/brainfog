@@ -92,6 +92,13 @@
   border-color: transparent;
   color: var(--muted);
 }
+.abschluss-offen-zeile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin: 0;
+}
 .abschluss-listen {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

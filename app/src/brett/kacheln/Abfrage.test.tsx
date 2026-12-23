@@ -86,7 +86,7 @@ describe("WB-B1 productive tiles, pop-ups, Vorwissen & max width", () => {
         <>
           <AnwendungKachel el={{ id: "a1", titel: "Faraday-Käfig", text: "Innen gilt $E = 0$." }} style={{ width: 560 }} />
           <KopieKachel el={{ id: "k1", popup: "abschluss" }} style={{ width: 560 }} />
-          <KachelPopup />
+          <KachelPopup brett={null} />
         </>,
       ),
     );
@@ -241,15 +241,6 @@ describe("WB-B1 productive tiles, pop-ups, Vorwissen & max width", () => {
     expect(box.querySelector('button[aria-label="Neu laden"]')).toBeNull();
     expect(box.querySelector('button[aria-label="Groß"]')).toBeNull();
     expect(box.querySelector('button[aria-label="Mehr"]')).toBeNull();
-  });
-
-  it("shows honest local summary in KachelPopup without fake timer animation", async () => {
-    kachelPopup.oeffne("abschluss", { posten: [{ id: "p1", titel: "Gauß", standard: "auswendig" }] });
-    await act(async () => root.render(<KachelPopup />));
-    const pruefen = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Auswahl prüfen"))!;
-    await act(async () => pruefen.click());
-    expect(document.body.textContent).toContain("Auswahl (noch lokal)");
-    expect(document.body.textContent).toContain("noch nicht angebunden");
   });
 
   const zeige = (abfrage: string, daten: Record<string, unknown>) =>

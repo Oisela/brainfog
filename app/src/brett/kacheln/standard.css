@@ -510,9 +510,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--s2);
+  /* The list scrolls, so the buttons stay in reach in a low window. */
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .kachel-popup-zeile {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -524,17 +528,18 @@
   background: var(--paper);
 }
 
-.kachel-popup-zeile.ok {
-  border-color: color-mix(in srgb, var(--ok) 45%, var(--rule));
-  background: color-mix(in srgb, var(--ok) 10%, var(--paper));
+.kachel-popup-punkt {
+  flex: 1 1 16rem;
+  min-width: 0;
 }
 
-.kachel-popup-zeile.laeuft {
-  border-color: var(--accent);
+.kachel-popup-punkt p {
+  margin: 0;
 }
 
-.kachel-popup-zeile.offen {
-  opacity: 0.55;
+.kachel-popup-punkt .gedaempft .lesetext {
+  color: inherit;
+  font-size: inherit;
 }
 
 /* 3D tile reset button right in its head bar. */
