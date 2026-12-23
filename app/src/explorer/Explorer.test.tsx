@@ -2549,6 +2549,10 @@ describe("Explorer", () => {
       await klick(eintrag(await rechtsklick("Blatt 5.pdf"), "Nebeneinander öffnen"));
       expect(namen()).toEqual(["Blatt 5.pdf", "Leer"]);
       expect(aktiv()).toBe(1);
+      await klick(knopf("Split schließen"));
+      await klick(eintrag(await rechtsklick("Blatt 5.pdf"), "Nebeneinander öffnen"));
+      expect(namen()).toEqual(["Blatt 5.pdf", "Leer"]);
+      expect(aktiv()).toBe(1);
     });
 
     it("opens a file from the tree in the active column; pointer or focus in a column makes it active", async () => {
@@ -2596,6 +2600,40 @@ describe("Explorer", () => {
       await beruehre(spalten()[0]);
       expect(offeneDatei()).toBeNull();
       await beruehre(spalten()[1]);
+      expect(offeneDatei()).toBe("id-T3/alt.md");
+    });
+
+    it("keeps reporting the active file when the Markdown file in the other column is deleted", async () => {
+      const a = api();
+      const b = await a.baum("a");
+      b.dateien = [...b.dateien, datei("T3/b.md")];
+      await geteilt(a);
+      await beruehre(spalten()[0]);
+      await klick(knopf("b.md"));
+      expect(namen()).toEqual(["b.md", "alt.md"]);
+      expect(offeneDatei()).toBe("id-T3/b.md");
+      b.dateien = b.dateien.filter((d) => d.pfad !== "T3/alt.md");
+      await act(async () => void window.dispatchEvent(new Event("lern:dateien-geaendert")));
+      expect(namen()).toEqual(["b.md", "Leer"]);
+      expect(offeneDatei()).toBe("id-T3/b.md");
+    });
+
+    it("reports an active lesson, and not one in the other column that falls back to the editor", async () => {
+      const a = api();
+      const b = await a.baum("a");
+      b.dateien = [...b.dateien, { ...datei("T3/intro.md"), art: "lektion" }];
+      let ohneKopf = () => {};
+      a.lektion = vi.fn(() => new Promise<never>((_, nein) => (ohneKopf = () => nein(new Error("Lektions-Kopf fehlt")))));
+      await geteilt(a);
+      await klick(eintrag(await rechtsklick("intro.md"), "Nebeneinander öffnen"));
+      const lektion = namen().indexOf("intro.md");
+      expect(aktiv()).toBe(lektion);
+      expect(offeneDatei()).toBe("id-T3/intro.md");
+      await klick(knopf("alt.md"));
+      expect(namen()).toContain("intro.md");
+      expect(offeneDatei()).toBe("id-T3/alt.md");
+      await act(async () => ohneKopf());
+      expect(spalten()[lektion].querySelector(".explorer-md")).not.toBeNull();
       expect(offeneDatei()).toBe("id-T3/alt.md");
     });
 

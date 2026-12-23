@@ -21,7 +21,6 @@ import {
   mdZoomSetzen,
 } from "../notizen/seitenLayout";
 import { Zeichen } from "../notizen/Zeichen";
-import { meldeOffeneDatei } from "../tutor/frei/api";
 import { artWort } from "./ArtZeichen";
 import { DATEIEN_GEAENDERT, type ExplorerApi } from "./api";
 import { dateiEditApi, passtZuDatei, type DateiEditApi } from "./dateiEdit";
@@ -207,12 +206,6 @@ export function MdDatei({
         : [kommentarSteuerung.erweiterung, ...coach.erweiterungen],
     [istKachel, kachelCoach, kommentarSteuerung, coach.erweiterungen],
   );
-  useEffect(() => {
-    if (kachelRef.current) return;
-    meldeOffeneDatei(datei.kennung);
-    return () => meldeOffeneDatei(null);
-  }, [datei.kennung]);
-
   useEffect(() => {
     if (kachelRef.current) return;
     let lebt = true;

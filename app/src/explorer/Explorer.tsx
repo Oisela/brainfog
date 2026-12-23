@@ -429,10 +429,12 @@ export function Explorer({ api = explorerApi }: { api?: ExplorerApi }) {
     arbeitsort.setzeDatei(offen ? { vault: offen.vault, kennung: offen.datei.kennung, pfad: offen.datei.pfad } : null);
   }, [auf, offen, hier, spalten, aktiv]);
 
-  // `MdDatei` reports itself on mounting; with two columns the active one counts.
-  const offenesMd =
-    !aufraeumen && offen?.datei.da && endung(offen.datei.pfad) === "md" && !alsLektion(offen) ? offen.datei.kennung : null;
-  useEffect(() => meldeOffeneDatei(offenesMd), [offenesMd, geteilt]);
+  // Reported only here, not by the views: with two columns only the active one counts for the tutor.
+  const offenesMd = !aufraeumen && offen?.datei.da && endung(offen.datei.pfad) === "md" ? offen.datei.kennung : null;
+  useEffect(() => {
+    meldeOffeneDatei(offenesMd);
+    return () => meldeOffeneDatei(null);
+  }, [offenesMd]);
 
   useEffect(() => {
     if (!offen || endung(offen.datei.pfad) === "pdf") return;

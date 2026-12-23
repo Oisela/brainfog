@@ -3,7 +3,6 @@ import type { Datei } from "../../../typen/Datei";
 import { BildKontext } from "../bild/BildDialog";
 import type { BrettLektion } from "../brett/api";
 import { Markdown } from "../markdown/Markdown";
-import { meldeOffeneDatei } from "../tutor/frei/api";
 import type { ExplorerApi } from "./api";
 import { bildLaderFuerVault } from "./MdDatei";
 
@@ -33,11 +32,6 @@ export function LektionDatei({
   const bildLader = useMemo(() => bildLaderFuerVault(api, vault, dateien), [api, vault, dateien]);
   const fehltKopfRef = useRef(onFehltKopf);
   fehltKopfRef.current = onFehltKopf;
-
-  useEffect(() => {
-    meldeOffeneDatei(datei.kennung);
-    return () => meldeOffeneDatei(null);
-  }, [datei.kennung]);
 
   useEffect(() => {
     let lebt = true;
