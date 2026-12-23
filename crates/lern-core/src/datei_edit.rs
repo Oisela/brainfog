@@ -337,6 +337,12 @@ fn eltern_ordner(pfad: &str) -> &str {
     pfad.rsplit_once('/').map_or("", |(o, _)| o)
 }
 
+/// All parent folders of `pfad`, deepest first, without the root.
+fn vorfahren(pfad: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(eltern_ordner(pfad)), |o| Some(eltern_ordner(o)))
+        .take_while(|o| !o.is_empty())
+}
+
 fn pruefe_datei_vault_freigabe(vault: &Vault, dv_id: Id, rel_pfad: &str) -> Result<()> {
     let darf = crate::dateien::lesen_erlaubt(vault, dv_id)?;
     if !darf(eltern_ordner(rel_pfad)) {
@@ -388,11 +394,11 @@ fn loese_datei_vault_pfad(
     let liste = crate::dateien::dateien(vault, dv_id).unwrap_or_default();
     let rel = vorhandene_datei(&dv_pfad, &liste, &rel)
         .or_else(|| {
-            let (ordner, name) = rel.rsplit_once('/')?;
-            Some(format!(
-                "{}/{name}",
-                vorhandener_ordner(&dv_pfad, &liste, ordner)?
-            ))
+            // New subfolders too: `lesen: aus` only matches the spelling on disk.
+            vorfahren(&rel).find_map(|o| {
+                let da = vorhandener_ordner(&dv_pfad, &liste, o)?;
+                Some(format!("{da}{}", &rel[o.len()..]))
+            })
         })
         .unwrap_or(rel);
     let (abs_pfad, rel_pfad) = pruefe_zielpfad(&dv_pfad, &rel)?;
@@ -555,15 +561,14 @@ fn loese_ziel_auf(vault: &Vault, ziel: &Ziel) -> Result<AufgeloestesZiel> {
         let aehnlich = aehnliche_dateien(vault, &orte, &rel_pfad)?;
         if !aehnlich.is_empty() {
             return Err(abgelehnt(format!(
-                "{rel_pfad:?} gibt es so nicht, aber: {}. Ist eine davon gemeint, `datei` angeben; für eine neue Datei `vault` oder einen anderen Pfad angeben.",
+                "{rel_pfad:?} gibt es so nicht, aber: {}. Ist eine davon gemeint, `datei` angeben; für eine neue Datei in einem Datei-Vault `vault`, sonst einen anderen Pfad angeben.",
                 aehnlich[..aehnlich.len().min(5)].join(", ")
             )));
         }
 
         // A new file belongs where its folder already is.
-        let oberster = rel_pfad.split_once('/').map_or("", |(o, _)| o);
-        for ordner in [eltern_ordner(&rel_pfad), oberster] {
-            if ordner.is_empty() || vault.root().join(ordner).is_dir() {
+        for ordner in vorfahren(&rel_pfad) {
+            if vault.root().join(ordner).is_dir() {
                 break;
             }
             if let Some((id, w)) = einziger(&|w, l| vorhandener_ordner(w, l, ordner).is_some())? {
@@ -1525,6 +1530,45 @@ mod tests {
             let neu = volltext(&v, &pfad("Schreibkurs/UE/05 300 Wörter/neu.md")).unwrap();
             assert_eq!(eltern_ordner(&neu.pfad), eltern_ordner(auf_platte));
         }
+    }
+
+    #[test]
+    fn a_new_subfolder_keeps_the_spelling_and_lock_of_its_existing_parent() {
+        let alt: String = "Bücher/Alt/kap1.md".nfd().collect();
+        let oben = alt.split_once('/').unwrap().0;
+        for frei in [true, false] {
+            let (_dir, drive, v, id) = mit_datei_vault(&[&alt]);
+            let lesen = crate::dateien::Schalter::Lesen;
+            crate::dateien::schalter_setzen(&v, id, oben, lesen, frei).unwrap();
+            for datei_vault in [None, Some(id.to_string())] {
+                let ziel = Ziel {
+                    datei_vault,
+                    ..pfad("Bücher/Neu/tief/notiz.md")
+                };
+                let erg = volltext(&v, &ziel);
+                if frei {
+                    let erg = erg.unwrap();
+                    assert_eq!(erg.pfad, format!("{oben}/Neu/tief/notiz.md"));
+                    undo(&v, &erg.token).unwrap();
+                } else {
+                    let err = erg.unwrap_err().to_string();
+                    assert!(err.contains("nicht freigegeben"), "{err}");
+                }
+                assert!(!drive.path().join("Bücher").exists());
+                assert!(!v.root().join("Bücher").exists());
+            }
+        }
+    }
+
+    #[test]
+    fn the_deepest_existing_folder_decides_between_datei_vaults() {
+        let (_dir, _drive, v, id) = mit_datei_vault(&["A/B/alt.md"]);
+        let zweiter = tempfile::tempdir().unwrap();
+        std::fs::create_dir(zweiter.path().join("A")).unwrap();
+        crate::dateien::einrichten(&v, zweiter.path()).unwrap();
+        let erg = volltext(&v, &pfad("A/B/C/neu.md")).unwrap();
+        assert_eq!(erg.datei_vault, Some(id.to_string()));
+        assert!(volltext(&v, &pfad("A/X/neu.md")).is_err());
     }
 
     #[test]

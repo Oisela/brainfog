@@ -171,7 +171,7 @@ Jedes Werkzeug nennt in `tools/list` einen deutschen `title` (entfällt nur im S
 
 ## Werkzeuge: Lesen
 
-Alle Lese-Werkzeuge ändern nichts (`readOnlyHint`). IDs sind ULIDs (26 Zeichen); wo ein Fach gefragt ist, geht die ID oder das Kürzel (`kurz` aus `fach.md`, z. B. `e4`, ohne Groß-/Kleinschreibung).
+Lese-Werkzeuge ändern nichts (`readOnlyHint`); Ausnahmen in dieser Liste tragen „Braucht die Freigabe“ (z. B. `datei_bearbeiten`). IDs sind ULIDs (26 Zeichen); wo ein Fach gefragt ist, geht die ID oder das Kürzel (`kurz` aus `fach.md`, z. B. `e4`, ohne Groß-/Kleinschreibung).
 
 | Name | Parameter | Liefert |
 |---|---|---|
