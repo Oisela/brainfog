@@ -591,6 +591,7 @@ impl DidaktikState {
         }
         self.anti_sykophantie_aktiv = ereignis.falscher_widerspruch;
         self.blockade_aktiv = ereignis.blockade_signal;
+        self.formel_erfragt = false;
 
         match self.phase {
             Phase::Steckbrief => {
@@ -1649,8 +1650,22 @@ fn ist_formelwunsch(text: &str) -> bool {
         "herleitung",
     ];
     const AUSSAGE: &[&str] = &[
-        "ist", "sind", "war", "haengt", "steckt", "stimmt", "gilt", "enthaelt", "passt", "geht",
-        "folgt", "braucht",
+        "ist",
+        "sind",
+        "war",
+        "haengt",
+        "steckt",
+        "stimmt",
+        "gilt",
+        "enthaelt",
+        "passt",
+        "geht",
+        "folgt",
+        "braucht",
+        "eingesetzt",
+        "benutzt",
+        "verwendet",
+        "genommen",
     ];
     // A refusal or uncertainty before the comma governs these clauses („…, mit welcher Formel“).
     const NEBENSATZ: &[&str] = &["welche", "welcher", "welchen", "wie", "dass", "vergessen"];
@@ -1663,7 +1678,6 @@ fn ist_formelwunsch(text: &str) -> bool {
         "heisst",
         "sieht",
         "gib",
-        "gibt",
         "kannst",
         "koenntest",
         "zeig",
@@ -1697,8 +1711,9 @@ fn ist_formelwunsch(text: &str) -> bool {
     };
     let bittet = |t: &str| t.split_whitespace().any(|w| BITTE.contains(&w));
     let verneint = |t: &str| {
-        t.split_whitespace()
-            .any(|w| w.starts_with("nicht") || w.starts_with("kein"))
+        t.split_whitespace().any(|w| {
+            w.starts_with("nicht") || w.starts_with("kein") || matches!(w, "nie" | "niemals")
+        })
     };
     let berichtet = |t: &str| t.split_whitespace().any(|w| matches!(w, "hab" | "habe"));
     if norm(text).split_whitespace().any(|w| SELBST.contains(&w)) {
@@ -1739,7 +1754,7 @@ fn ist_formelwunsch(text: &str) -> bool {
                                 && davor.contains(&"mit")
                                 && !worte.contains(&"ich"));
                 (w.ends_with("formel") || w.ends_with("formeln"))
-                    && !davor.iter().any(|v| ABLEHNUNG.contains(v))
+                    && !worte[..i].iter().any(|v| ABLEHNUNG.contains(v))
                     && (bitte || kurzfrage)
             })
         })
@@ -2535,6 +2550,17 @@ mod tests {
             "Sag mir bitte nicht, in welcher Formel das steckt.",
             "Ich habe nicht gefragt, welche Formel gilt.",
             "Erkläre mir die Herleitung der Formel für die Energie.",
+            "Es gibt zwei Formeln für die Leistung.",
+            "Die Formel für die Energie gibt 5 J.",
+            "Bitte prüfe meine Rechnung mit der Energieformel.",
+            "Erkläre mir meinen Fehler in der Formel für die Energie.",
+            "Erkläre es mir ohne diese ganze abstrakte Formel.",
+            "Mein Ansatz mit der Energieformel.",
+            "Verrate mir niemals die Formel!",
+            "Nenne mir nie die Formel für die Energie.",
+            "Formel für die Energie eingesetzt.",
+            "Formel für die Energie benutzt.",
+            "Formel für die Energie verwendet.",
         ] {
             let s = zug(frage);
             assert_eq!(s.formel_gate, FormelGate::Locked, "{frage}");
@@ -2544,6 +2570,10 @@ mod tests {
             );
             assert!(!s.system_regie().contains("in KaTeX"), "{frage}");
         }
+        let mut s = zug("Was ist die Formel für die Energie?");
+        assert!(s.formel_erfragt);
+        s.schritt(&ZugEreignis::default());
+        assert!(!s.formel_erfragt);
     }
 
     #[test]
