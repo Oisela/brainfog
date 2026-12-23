@@ -586,12 +586,95 @@ describe("Einstellungen als Seiten", () => {
       wendeDarstellungAn(STANDARD);
     }
   });
+  it("shows hit count, clears via × button with focus return, and handles Esc stopPropagation only when non-empty (Karte 2806)", async () => {
+    await zeige();
+    const suche = ziel.querySelector("#esuche") as HTMLInputElement;
+    const setze = async (wert: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(suche, wert);
+        suche.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
+      });
+    };
+
+    // Empty input: no clear button, no hit counter, Esc propagates.
+    expect(ziel.querySelector(".einstellungen-suche-leeren")).toBeNull();
+    expect(ziel.querySelector(".einstellungen-suche-status")).toBeNull();
+    let parentEsc = 0;
+    const onParentKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") parentEsc++;
+    };
+    window.addEventListener("keydown", onParentKey);
+    try {
+      await act(async () => {
+        suche.focus();
+        suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(parentEsc).toBe(1);
+
+      // Single match ("OpenRouter") -> "1 Abschnitt" and × button clears + restores focus.
+      await setze("OpenRouter");
+      expect(ziel.querySelector(".einstellungen-suche-status")?.textContent).toBe("1 Abschnitt");
+      expect(reiter().map((r) => r.textContent)).toEqual(["Darstellung", "Verbindungen & MCP"]);
+      const leeren = ziel.querySelector<HTMLButtonElement>(".einstellungen-suche-leeren");
+      expect(leeren).not.toBeNull();
+      expect(leeren?.getAttribute("aria-label")).toBe("Suche leeren");
+      await act(async () => {
+        leeren?.click();
+      });
+      expect(suche.value).toBe("");
+      expect(document.activeElement).toBe(suche);
+      expect(reiter()).toHaveLength(8);
+      expect(ziel.querySelector(".einstellungen-suche-status")).toBeNull();
+
+      // Multiple matches ("Vault") -> "2 Abschnitte", Esc clears and stops propagation.
+      await setze("Vault");
+      expect(ziel.querySelector(".einstellungen-suche-status")?.textContent).toBe("2 Abschnitte");
+      await act(async () => {
+        suche.focus();
+        suche.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(suche.value).toBe("");
+      expect(parentEsc).toBe(1);
+      expect(reiter()).toHaveLength(8);
+    } finally {
+      window.removeEventListener("keydown", onParentKey);
+    }
+  });
+
+  it("shows empty state with query hint and 'Suche leeren' button that restores focus (Karte 2806)", async () => {
+    await zeige();
+    const suche = ziel.querySelector("#esuche") as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(suche, "Quantenbanane");
+      suche.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
+    });
+
+    const leer = ziel.querySelector(".einstellungen-suche-leer");
+    expect(leer).not.toBeNull();
+    expect(leer?.textContent).toContain("Keine Einstellung für „Quantenbanane“.");
+    const resetBtn = leer?.querySelector<HTMLButtonElement>("button");
+    expect(resetBtn?.textContent).toBe("Suche leeren");
+
+    await act(async () => {
+      resetBtn?.click();
+    });
+    expect(suche.value).toBe("");
+    expect(document.activeElement).toBe(suche);
+    expect(ziel.querySelector(".einstellungen-suche-leer")).toBeNull();
+    expect(reiter()).toHaveLength(8);
+  });
 });
 
 describe("einstellungenSuche", () => {
   it.each<[string, string[]]>([
     ["Gemini", ["tutor", "verbindungen"]],
     ["gemini", ["tutor", "verbindungen"]],
+    ["OpenRouter", ["verbindungen"]],
+    ["openrouter", ["verbindungen"]],
+    ["Sync", ["dateien"]],
+    ["Stimme", ["tutor"]],
+    ["Update", ["ueber"]],
+    ["Gefahrenzone", ["dateien"]],
     ["Transcribe", ["tutor"]],
     ["Whisper", ["tutor"]],
     ["Fachbegriffe", ["tutor"]],
