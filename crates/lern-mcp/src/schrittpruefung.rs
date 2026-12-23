@@ -1676,4 +1676,72 @@ mod tests {
             "{falsch}"
         );
     }
+
+    #[test]
+    fn gueltige_ein_variablen_umformungen_und_rundungen_sind_nicht_rot() {
+        use crate::schreiben::Wunsch;
+        use crate::testhilfe::json;
+        use serde_json::json as j;
+
+        let wu = Wunsch::default();
+        let pruefe_kette_auf_blatt = |zeilen: &[&str]| {
+            let (_d, w, brett) = offene_uebung();
+            let mut status = Vec::new();
+            for (i, z) in zeilen.iter().enumerate() {
+                w.zeile_angesagt(&j!({"brett": brett, "satz": z}), &wu)
+                    .unwrap();
+                let mut req = j!({
+                    "brett": brett,
+                    "zeile": {"art": "formel", "formel": z, "herkunft": "angesagt"}
+                });
+                if i == 0 {
+                    req["sprache"] = j!("de");
+                    req["abschnitt"] =
+                        j!({"art": "schritt", "aufgabe": "1", "teil": "a", "titel": "Umformung"});
+                }
+                let out = json(&w.loesungsblatt_schreiben(&req, &wu).unwrap());
+                status.push(out);
+            }
+            status
+        };
+
+        for kette in [
+            &[r"$e^{2x} = 5$", r"$2x = \ln 5$"][..],
+            &[r"$\sqrt{x+1} = 3$", r"$x + 1 = 9$"][..],
+            &[r"$(x+1)^2 = 9$", r"$x + 1 = 3$", r"$x + 1 = -3$"][..],
+            &[r"$(x-2)(x-3) = 0$", r"$x - 2 = 0$", r"$x - 3 = 0$"][..],
+            &[r"$r = 2$", r"$r^2 = 4$"][..],
+            &[r"$3x = 10$", r"$x = 3.33$"][..],
+            &[r"$x = \sqrt{2}$", r"$= 1.41$"][..],
+            &[r"$x = \frac{10}{3}$", r"$= 3.33$"][..],
+        ] {
+            let out = pruefe_kette_auf_blatt(kette);
+            for (i, z) in out.iter().enumerate().skip(1) {
+                assert_ne!(
+                    z["pruef_siegel"]["status"], "geprueft_falsch",
+                    "{kette:?} Schritt {i}: {z}"
+                );
+                assert!(z["warnung"].is_null(), "{kette:?} Schritt {i}: {z}");
+            }
+            if matches!(
+                kette,
+                [r"$3x = 10$", r"$x = 3.33$"]
+                    | [r"$x = \sqrt{2}$", r"$= 1.41$"]
+                    | [r"$x = \frac{10}{3}$", r"$= 3.33$"]
+            ) {
+                assert_eq!(out[1]["pruef_siegel"]["status"], "ungeprueft", "{out:?}");
+            }
+        }
+
+        for falsch in [
+            &[r"$2x = 6$", r"$x = 5$"][..],
+            &[r"$3x = 10$", r"$x = 3.5$"][..],
+        ] {
+            let out = pruefe_kette_auf_blatt(falsch);
+            assert_eq!(
+                out[1]["pruef_siegel"]["status"], "geprueft_falsch",
+                "{falsch:?}: {out:?}"
+            );
+        }
+    }
 }

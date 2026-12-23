@@ -190,14 +190,17 @@ pub fn pruefe_ausdruecke(links: &str, rechts: &str, kontext: Option<&MatheKontex
 }
 
 /// Returns `true` when `nach` is recognisably a transformation attempt of `vor` rather than a
-/// separate, independent equation or a numeric substitution:
+/// separate, independent equation, a numeric substitution, or a properly rounded decimal result:
 /// - for continuations starting with `=`, returns `true` only when no free variable of `vor`'s
 ///   compared expression dropped out (so `F = m a` -> `= 2 * 3` is `false`, while
 ///   `E = 1/2 m v^2` -> `= m v^2` stays `true`; unparseable continuations keep their syntax error),
+///   and the continuation is not a rounded decimal literal matching `vor`'s exact value,
 /// - for two equations sharing the exact same non-empty set of free variables, returns `true`
-///   when there is one variable unless both equations are already solved for it (e.g.
-///   `2x = 6` -> `x = 5` is `true`, while `x = 3` -> `x = -3` is `false`), or when both isolate
-///   a variable and the reported error is a sign/factor slip.
+///   when there is one variable only if `nach` is solved for it as a decimal number (`x = Zahl`),
+///   `vor` is not yet solved for it, and the value (within rounding tolerance) fails to satisfy
+///   `vor` (e.g. `2x = 6` -> `x = 5` and `3x = 10` -> `x = 3.5` are `true`, while
+///   `3x = 10` -> `x = 3.33`, `x = 3` -> `x = -3`, and non-solved transforms are `false`), or when
+///   both isolate a variable and the reported error is a sign/factor slip.
 pub fn ist_umformung_von(
     vor: &str,
     nach: &str,
@@ -206,19 +209,37 @@ pub fn ist_umformung_von(
 ) -> bool {
     let n = nach.trim();
     if let Some(rest) = n.strip_prefix('=') {
-        let Ok(s2) = parse_schritt(rest.trim(), kontext) else {
+        let rest = rest.trim();
+        let Ok(s2) = parse_schritt(rest, kontext) else {
             return true;
         };
         let Ok(s1) = parse_schritt(vor.trim(), kontext) else {
             return false;
         };
-        let v_vor = match s1 {
-            Schritt::Gleichung(_, r) | Schritt::Ausdruck(r) => freie_variablen(&r, kontext),
+        let r_vor = match s1 {
+            Schritt::Gleichung(_, r) | Schritt::Ausdruck(r) => r,
         };
-        let v_nach = match s2 {
-            Schritt::Gleichung(_, r) | Schritt::Ausdruck(r) => freie_variablen(&r, kontext),
+        let r_nach = match s2 {
+            Schritt::Gleichung(_, r) | Schritt::Ausdruck(r) => r,
         };
-        return v_vor.is_subset(&v_nach);
+        let v_vor = freie_variablen(&r_vor, kontext);
+        let v_nach = freie_variablen(&r_nach, kontext);
+        if !v_vor.is_subset(&v_nach) {
+            return false;
+        }
+        if v_vor.is_empty() && v_nach.is_empty() {
+            if let (Some(exakt), Some((wert, halb))) = (
+                eval(&r_vor, &BTreeMap::new(), kontext),
+                normalisiere(rest)
+                    .ok()
+                    .and_then(|s| parse_dezimal_rundung(&s)),
+            ) {
+                if ist_gerundet_gleich(exakt, wert, halb) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
     let (Ok(s1), Ok(s2)) = (
         parse_schritt(vor.trim(), kontext),
@@ -240,8 +261,13 @@ pub fn ist_umformung_von(
         let Some(var) = v1.iter().next() else {
             return false;
         };
-        return !(ist_aufgeloest_nach(&l1, &r1, var, kontext)
-            && ist_aufgeloest_nach(&l2, &r2, var, kontext));
+        if ist_aufgeloest_nach(&l1, &r1, var, kontext) {
+            return false;
+        }
+        let Some((val, halb)) = aufgeloeste_zahl(&l2, &r2, n, var) else {
+            return false;
+        };
+        return !erfuellt_mit_rundung(&l1, &r1, var, val, halb, kontext);
     }
     ist_vorzeichen_oder_faktor
         && hat_isolierte_variable(&l1, &r1)
@@ -251,6 +277,73 @@ pub fn ist_umformung_von(
 fn ist_aufgeloest_nach(l: &Expr, r: &Expr, var: &str, kontext: Option<&MatheKontext>) -> bool {
     matches!(l, Expr::Var(x) if x == var && freie_variablen(r, kontext).is_empty())
         || matches!(r, Expr::Var(x) if x == var && freie_variablen(l, kontext).is_empty())
+}
+
+fn aufgeloeste_zahl(l: &Expr, r: &Expr, roh: &str, var: &str) -> Option<(f64, f64)> {
+    let (raw_l, raw_r) = roh.split_once('=')?;
+    let raw_zahl = if matches!(l, Expr::Var(x) if x == var) {
+        raw_r
+    } else if matches!(r, Expr::Var(x) if x == var) {
+        raw_l
+    } else {
+        return None;
+    };
+    normalisiere(raw_zahl)
+        .ok()
+        .and_then(|s| parse_dezimal_rundung(&s))
+}
+
+/// Parses a plain (optionally signed) decimal literal and returns `(value, half_step)`
+/// where `half_step = 0.5 * 10^(-decimals)`.
+fn parse_dezimal_rundung(s: &str) -> Option<(f64, f64)> {
+    let mut t = s.trim();
+    let mut neg = false;
+    if let Some(rest) = t.strip_prefix('-') {
+        neg = true;
+        t = rest.trim_start();
+    } else if let Some(rest) = t.strip_prefix('+') {
+        t = rest.trim_start();
+    }
+    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    let nachkomma = match t.split_once('.') {
+        Some((a, b)) if !b.contains('.') && (!a.is_empty() || !b.is_empty()) => b.len(),
+        Some(_) => return None,
+        None => 0,
+    };
+    let mut val: f64 = t.parse().ok()?;
+    if neg {
+        val = -val;
+    }
+    val.is_finite()
+        .then(|| (val, 0.5 * 10f64.powi(-(nachkomma as i32))))
+}
+
+fn ist_gerundet_gleich(exakt: f64, gerundet: f64, halb: f64) -> bool {
+    (exakt - gerundet).abs() <= halb + 1e-9 * (1.0 + gerundet.abs())
+}
+
+fn erfuellt_mit_rundung(
+    l: &Expr,
+    r: &Expr,
+    var: &str,
+    val: f64,
+    halb: f64,
+    kontext: Option<&MatheKontext>,
+) -> bool {
+    let diff = Expr::Sub(Box::new(l.clone()), Box::new(r.clone()));
+    let wert_bei = |x: f64| {
+        let mut env = BTreeMap::new();
+        env.insert(var.to_string(), x);
+        eval(&diff, &env, kontext)
+    };
+    let tol = halb + 1e-9 * (1.0 + val.abs());
+    let (Some(dm), Some(da), Some(db)) = (wert_bei(val), wert_bei(val - tol), wert_bei(val + tol))
+    else {
+        return true;
+    };
+    nah(dm, 0.0) || nah(da, 0.0) || nah(db, 0.0) || (da > 0.0) != (db > 0.0)
 }
 
 fn hat_isolierte_variable(l: &Expr, r: &Expr) -> bool {
@@ -2649,5 +2742,40 @@ mod tests {
             pruefe_kette(&["W = F * s", "F * s = W"], None),
             PruefUrteil::Korrekt
         );
+    }
+
+    #[test]
+    fn single_var_non_solved_transforms_and_rounded_results_are_not_flagged() {
+        for (vor, nach) in [
+            (r"e^{2x} = 5", r"2x = \ln 5"),
+            (r"\sqrt{x+1} = 3", r"x + 1 = 9"),
+            (r"(x+1)^2 = 9", r"x + 1 = 3"),
+            (r"x + 1 = 3", r"x + 1 = -3"),
+            (r"(x-2)(x-3) = 0", r"x - 2 = 0"),
+            (r"x - 2 = 0", r"x - 3 = 0"),
+            (r"r = 2", r"r^2 = 4"),
+            (r"3x = 10", r"x = 3.33"),
+            (r"3x = 10", r"x = 3{,}33"),
+            (r"x = \sqrt{2}", r"= 1.41"),
+            (r"x = \frac{10}{3}", r"= 3.33"),
+        ] {
+            assert!(
+                !ist_umformung_von(vor, nach, false, None),
+                "{vor} -> {nach} must not be flagged as a failing transformation"
+            );
+        }
+
+        for (vor, nach) in [
+            (r"2x = 6", r"x = 5"),
+            (r"3x = 10", r"x = 3.5"),
+            (r"3x = 10", r"x = 3.34"),
+            (r"x = \sqrt{2}", r"= 1.5"),
+            (r"x = \frac{10}{3}", r"= 3.5"),
+        ] {
+            assert!(
+                ist_umformung_von(vor, nach, false, None),
+                "{vor} -> {nach} must remain flagged as a failing transformation"
+            );
+        }
     }
 }
