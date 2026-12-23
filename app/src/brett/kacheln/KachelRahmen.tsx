@@ -170,7 +170,7 @@ export function KopieKachel({
       <p className="gedaempft klein">
         {istEinstieg
           ? kachelPopup.ergebnis()
-          : "Gespeicherte Zusammenfassung: Auswendig, Nur verstehen & Wiederholungen."}
+          : "Entscheide, was du auswendig lernst, nur verstehst oder weglässt."}
       </p>
     </KachelRahmen>
   );

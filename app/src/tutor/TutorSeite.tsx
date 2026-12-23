@@ -345,7 +345,7 @@ export function TutorSeite({ api = tauriBrettApi }: { api?: BrettApi }) {
       <div className="wb-rand" data-testid="wb-rand">
         <Steckplatz platz="rand" brett={brett?.brett ?? null} />
       </div>
-      <KachelPopup />
+      <KachelPopup brett={brett?.brett ?? null} />
     </section>
   );
 }

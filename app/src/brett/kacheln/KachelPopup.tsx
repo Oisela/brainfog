@@ -1,25 +1,18 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../../design/Dialog";
-import { Haken } from "../../design/Tinte";
 import { Markdown } from "../../markdown/Markdown";
 import { AbfrageInhalt, type AbfrageDaten } from "./Abfrage";
+import { confirmClosing, readClosingProposal } from "../abschluss";
+import type { FormelMarke } from "../../../../typen/FormelMarke";
+import type { Vorschlag } from "../../../../typen/AbschlussVorschlag";
 import type { BrettPopup } from "../../../../typen/BrettPopup";
 import "./standard.css";
 
 export type KachelPopupArt = null | BrettPopup;
-export type MerkWahl = "auswendig" | "verstehen" | "weg";
-
-export interface LernPosten {
-  id: string;
-  titel: string;
-  formel?: string;
-  standard: MerkWahl;
-}
 
 let aktiv: KachelPopupArt = null;
 let einstiegDaten: AbfrageDaten | null = null;
 let einstiegErgebnis = "Noch nicht abgeschlossen — klick auf „Kurz-Check öffnen“.";
-let abschlussPosten: LernPosten[] = [];
 const hoerer = new Set<() => void>();
 const melde = () => {
   for (const h of hoerer) h();
@@ -38,9 +31,8 @@ export const kachelPopup = {
       hoerer.delete(h);
     };
   },
-  oeffne(art: KachelPopupArt, opts?: { abfrage?: AbfrageDaten; posten?: LernPosten[] }) {
+  oeffne(art: KachelPopupArt, opts?: { abfrage?: AbfrageDaten }) {
     if (opts?.abfrage) einstiegDaten = opts.abfrage;
-    if (opts?.posten) abschlussPosten = opts.posten;
     aktiv = art;
     melde();
   },
@@ -55,17 +47,11 @@ export const kachelPopup = {
   },
 };
 
-export function KachelPopup() {
+/** `brett`: the board on show, whose closing the pop-up saves. */
+export function KachelPopup({ brett }: { brett: string | null }) {
   const art = useSyncExternalStore(kachelPopup.abonniere, kachelPopup.zustand, kachelPopup.zustand);
-  const [phase, setPhase] = useState<"wahl" | "zusammenfassung">("wahl");
-  const [wahl, setWahl] = useState<Record<string, MerkWahl>>({});
-
-  useEffect(() => {
-    if (art === "abschluss") {
-      setPhase("wahl");
-      setWahl(Object.fromEntries(abschlussPosten.map((p) => [p.id, p.standard])));
-    }
-  }, [art]);
+  // Another board or view: an open pop-up must not save there.
+  useEffect(() => kachelPopup.schliesse, [brett]);
 
   useEffect(() => {
     if (art !== "einstieg") return;
@@ -115,95 +101,141 @@ export function KachelPopup() {
     );
   }
 
-  const auswendig = abschlussPosten.filter((p) => wahl[p.id] === "auswendig").map((p) => p.titel);
-  const verstehen = abschlussPosten.filter((p) => wahl[p.id] === "verstehen").map((p) => p.titel);
-  const updates = [
-    { id: "merkblatt", titel: "Auswendig (Merkblatt + Karten)", detail: auswendig.length ? auswendig.join(" · ") : "Nichts markiert." },
-    { id: "verstehen", titel: "Verstanden (nicht auswendig)", detail: verstehen.length ? verstehen.join(" · ") : "Keine gewählt." },
-  ];
+  return <Abschluss brett={brett} />;
+}
+
+const WEG = ["weg", "Weglassen"] as const;
+
+/** The proposal as rows: a card is only made when he picks it (NO3); every formula needs a mark, so it cannot be left out. */
+const zeilen = (v: Vorschlag) => [
+  ...v.merken.map((titel, i) => ({ id: `m${i}`, art: "Merkpunkt", titel, detail: "", standard: "verstehen", optionen: [["verstehen", "Nur verstehen"], WEG] })),
+  ...v.karten.map((k, i) => ({ id: `k${i}`, art: "Karte", titel: k.frage, detail: k.loesung, standard: "weg", optionen: [["auswendig", "Auswendig"], WEG] })),
+  ...v.formeln.map((f, i) => ({
+    id: `f${i}`,
+    art: "Formel",
+    titel: f.formel,
+    detail: f.warum,
+    standard: f.marke as string,
+    optionen: [
+      ["auswendig", "Auswendig"],
+      // The core suggests it only where the subject allows a formula sheet and refuses it elsewhere.
+      ...(f.marke === "formelblatt" ? [["formelblatt", "Formelblatt"] as const] : []),
+      ["hergeleitet", "Nur verstehen"],
+    ],
+  })),
+];
+
+const anzahl = (n: number, eins: string, viele: string) => `${n} ${n === 1 ? eins : viele}`;
+
+/** „Was willst du lernen?“: the tutor's proposal for the lesson on `brett`, saved by the core once per lesson. */
+function Abschluss({ brett }: { brett: string | null }) {
+  // undefined: still loading; null: this board has no proposal.
+  const [vorschlag, setVorschlag] = useState<Vorschlag | null | undefined>(undefined);
+  const [wahl, setWahl] = useState<Record<string, string>>({});
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [ergebnis, setErgebnis] = useState<string | null>(null);
+  const [speichert, setSpeichert] = useState(false);
+  // State only counts after the next render, a double click is faster.
+  const unterwegs = useRef(false);
+
+  useEffect(() => {
+    if (!brett) return setVorschlag(null);
+    let weg = false;
+    readClosingProposal(brett).then(
+      (v) => {
+        if (weg) return;
+        setVorschlag(v);
+        if (v) setWahl(Object.fromEntries(zeilen(v).map((z) => [z.id, z.standard])));
+      },
+      (e) => !weg && setFehler(String(e)),
+    );
+    return () => void (weg = true);
+  }, [brett]);
+
+  const offen = vorschlag && !vorschlag.entschieden && !ergebnis ? vorschlag : null;
+  // While saving it stays, else an error would go unseen.
+  const schliesse = () => {
+    if (!unterwegs.current) kachelPopup.schliesse();
+  };
+
+  async function uebernimm() {
+    if (!brett || !offen || unterwegs.current) return;
+    unterwegs.current = true;
+    setSpeichert(true);
+    setFehler(null);
+    const entscheidung = {
+      merken: offen.merken.filter((_, i) => wahl[`m${i}`] !== "weg"),
+      karten: offen.karten.filter((_, i) => wahl[`k${i}`] !== "weg"),
+      formeln: offen.formeln.map(({ formel }, i) => ({ formel, marke: wahl[`f${i}`] as FormelMarke })),
+    };
+    try {
+      const karten = await confirmClosing(brett, offen.plan, entscheidung);
+      setErgebnis(
+        `Gespeichert: ${anzahl(karten.length, "Karte", "Karten")} angelegt, ${anzahl(entscheidung.merken.length, "Merkpunkt", "Merkpunkte")} behalten, ${anzahl(entscheidung.formeln.length, "Formel", "Formeln")} eingestuft.`,
+      );
+    } catch (e) {
+      setFehler(String(e));
+    } finally {
+      unterwegs.current = false;
+      setSpeichert(false);
+    }
+  }
 
   return (
-    <Dialog className="kachel-popup" label="Abschluss · Was willst du lernen?" onSchliessen={kachelPopup.schliesse}>
+    <Dialog className="kachel-popup" label="Abschluss · Was willst du lernen?" aria-busy={speichert} onSchliessen={schliesse}>
       <div className="kachel-popup-kopf">
         <div>
-          <h2>{phase === "wahl" ? "Abschluss · Was willst du lernen?" : "Abschluss · Auswahl (noch lokal)"}</h2>
-          <p className="gedaempft klein">
-            {phase === "wahl"
-              ? "Entscheide pro Lernpunkt: auswendig (Merkblatt + Karten), nur verstehen oder weglassen."
-              : "Zusammenfassung deiner Auswahl — die automatische Übernahme ins Gehirn ist aus diesem Dialog noch nicht angebunden."}
-          </p>
+          <h2>Abschluss · Was willst du lernen?</h2>
+          {offen && <p className="gedaempft klein">Entscheide pro Lernpunkt. Gespeichert wird erst mit „Ins Gehirn übernehmen“, einmal je Lektion.</p>}
         </div>
-        <button type="button" aria-label="Schließen" onClick={kachelPopup.schliesse}>
+        <button type="button" aria-label="Schließen" disabled={speichert} onClick={schliesse}>
           ✕
         </button>
       </div>
-      {phase === "wahl" ? (
+      {offen && (
         <ul className="kachel-popup-liste" data-testid="gehirn-lernwahl">
-          {abschlussPosten.length === 0 ? (
-            <li className="kachel-popup-zeile">
-              <span className="gedaempft klein">Alle Punkte dieser Sitzung sind erfasst.</span>
-            </li>
-          ) : (
-            abschlussPosten.map((p) => (
-              <li key={p.id} className="kachel-popup-zeile">
-                <div>
-                  <strong>
-                    <Markdown text={p.titel} />
-                  </strong>
-                  {p.formel && (
-                    <div className="gedaempft klein">
-                      <Markdown text={p.formel} />
-                    </div>
-                  )}
-                </div>
-                <span className="auswahl" role="group" aria-label={`Lernziel für ${p.titel}`}>
-                  {(
-                    [
-                      ["auswendig", "Auswendig"],
-                      ["verstehen", "Nur verstehen"],
-                      ["weg", "Weglassen"],
-                    ] as const
-                  ).map(([v, label]) => (
-                    <button key={v} type="button" aria-pressed={wahl[p.id] === v} onClick={() => setWahl((alt) => ({ ...alt, [p.id]: v }))}>
-                      {label}
-                    </button>
-                  ))}
-                </span>
-              </li>
-            ))
-          )}
-        </ul>
-      ) : (
-        <ul className="kachel-popup-liste" data-testid="gehirn-update-liste" data-stand="lokal">
-          {updates.map((u) => (
-            <li key={u.id} className="kachel-popup-zeile ok">
-              <div>
-                <strong>
-                  <Haken /> {u.titel}
-                </strong>
-                <div className="gedaempft klein">{u.detail}</div>
+          {zeilen(offen).map((z) => (
+            <li key={z.id} className="kachel-popup-zeile">
+              <div className="kachel-popup-punkt">
+                <span className="gedaempft klein">{z.art}</span>
+                <Markdown text={z.titel} />
+                {z.detail && (
+                  <div className="gedaempft klein">
+                    <Markdown text={z.detail} />
+                  </div>
+                )}
               </div>
+              <span className="auswahl" role="group" aria-label={`Lernziel für ${z.titel}`}>
+                {z.optionen.map(([wert, label]) => (
+                  <button key={wert} type="button" disabled={speichert} aria-pressed={wahl[z.id] === wert} onClick={() => setWahl((alt) => ({ ...alt, [z.id]: wert }))}>
+                    {label}
+                  </button>
+                ))}
+              </span>
             </li>
           ))}
         </ul>
       )}
+      {vorschlag === undefined && !fehler && <p className="gedaempft klein">Vorschlag wird geladen …</p>}
+      {vorschlag === null && (
+        <p className="gedaempft klein">Zu diesem Whiteboard gibt es noch keinen Abschluss-Vorschlag. Der Tutor macht ihn am Ende einer vorbereiteten Lektion.</p>
+      )}
+      {vorschlag?.entschieden && <p className="gedaempft klein">Dieser Abschluss ist schon ins Gehirn übernommen.</p>}
+      {ergebnis && <p role="status">{ergebnis}</p>}
+      {fehler && (
+        <p className="fehler klein" role="alert">
+          {offen ? "Nicht gespeichert: " : "Vorschlag nicht geladen: "}
+          {fehler}
+        </p>
+      )}
       <footer className="kachel-popup-fuss">
-        {phase === "wahl" ? (
-          <>
-            <span className="gedaempft klein">Bleibt als Kopie-Kachel auf dem Whiteboard.</span>
-            <button type="button" className="primaer" onClick={() => setPhase("zusammenfassung")}>
-              Auswahl prüfen →
-            </button>
-          </>
-        ) : (
-          <>
-            <button type="button" onClick={() => setPhase("wahl")}>
-              ← Auswahl ändern
-            </button>
-            <button type="button" className="primaer" onClick={kachelPopup.schliesse}>
-              Schließen
-            </button>
-          </>
+        <button type="button" disabled={speichert} onClick={schliesse}>
+          {offen ? "Abbrechen" : "Schließen"}
+        </button>
+        {offen && (
+          <button type="button" className="primaer" disabled={speichert || Object.values(wahl).every((w) => w === "weg")} onClick={() => void uebernimm()}>
+            {speichert ? "Wird gespeichert …" : "Ins Gehirn übernehmen"}
+          </button>
         )}
       </footer>
     </Dialog>

@@ -9,6 +9,7 @@ import type { BrettApi, BrettEreignis } from "./api";
 import { teileDerKacheln } from "./block";
 import { BrettFenster } from "./BrettFenster";
 import { Karte, RahmenKontext, rahmenTitel } from "./karten";
+import { kachelPopup } from "./kacheln/KachelPopup";
 import { pdfLeiste } from "./pdf-leiste";
 import { tutorBrett } from "./seite";
 import { gezeigtesBrett, meldeBuehne } from "../buehne/zustand";
@@ -578,6 +579,10 @@ describe("Vorschläge im Abschluss (0.8.9, H8, Testpunkt 10)", () => {
     await klick(host.querySelector('[aria-label="Schließen"]')!);
     expect(knopf("Weiter")).toBeUndefined();
     expect(aufrufe("abschluss_entscheiden")).toEqual([]);
+    // WBB1P: the undecided closing stays in reach through the pop-up.
+    await klick(knopf("Was willst du lernen?"));
+    expect(kachelPopup.zustand()).toBe("abschluss");
+    kachelPopup.schliesse();
   });
 
   it("NO9b: shows the Feynman points the core counts as not named, and none without them", async () => {
