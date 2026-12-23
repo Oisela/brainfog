@@ -1,5 +1,10 @@
 import * as tauriCore from "@tauri-apps/api/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { nachuebungApi } from "../ansichten/Nachuebung";
+import { lektionFenster } from "../brett/lektion";
+import { oeffneTutorLeiste } from "../tutor/anfrage";
+import type { FreiKontext } from "../tutor/frei/api";
+import { freiSteuerung } from "../tutor/frei/steuerung";
 
 const invoke = tauriCore.invoke;
 
@@ -312,4 +317,45 @@ export function useVerzoegertesLaden(laedt: boolean, verzoegerungMs = 200): bool
     return () => window.clearTimeout(t);
   }, [laedt, verzoegerungMs]);
   return zeigen;
+}
+
+export interface NachuebungZiel {
+  thema: string;
+  aufgabe?: string;
+  probeId?: string | null;
+  cortex?: string | null;
+}
+
+/**
+ * Starts targeted follow-up practice for a weak exam topic:
+ * uses the existing `tutor_nachuebung` backend command when a vault probe + part number are present in Tauri,
+ * otherwise opens the targeted exercise window (`lektionFenster`) pre-filled with the topic.
+ */
+export async function starteGezielteNachuebung(ziel: NachuebungZiel): Promise<void> {
+  const thema = ziel.thema.trim();
+  if (!thema) return;
+  if (ziel.probeId && ziel.aufgabe && istTauri()) {
+    const kontext: FreiKontext = {
+      ansicht: "pruefungen",
+      fach: ziel.cortex ?? null,
+      blatt: null,
+      brett: null,
+      datei: null,
+      stift: null,
+    };
+    const ok = await freiSteuerung.frage(
+      `Gezielte Nachübung zu ${thema} (Aufgabe ${ziel.aufgabe}).`,
+      kontext,
+      (_f, k, stueck) => nachuebungApi.frage(ziel.probeId!, ziel.aufgabe!, k, stueck),
+    );
+    if (!ok) throw new Error("Der Tutor ist gerade nicht bereit.");
+    oeffneTutorLeiste();
+    return;
+  }
+  lektionFenster.oeffne({
+    uebung: true,
+    cortex: ziel.cortex ?? undefined,
+    was: thema,
+    ...(ziel.aufgabe ? { aufgabe: ziel.aufgabe } : {}),
+  });
 }

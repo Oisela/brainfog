@@ -138,6 +138,7 @@ export function PruefWhiteboard({
       teile.map((t) => ({
         nr: t.nr,
         titel: t.titel ?? null,
+        thema: t.themen[0] ?? t.familie ?? t.titel ?? null,
         erreicht: 0,
         max: t.punkte,
         hinweis: "Bereit zur Selbstkorrektur oder Schritt-für-Schritt-Zerlegung.",
@@ -283,6 +284,7 @@ export function PruefWhiteboard({
         {abgegeben ? (
           <PruefbilanzKachel
             titel="Auswertung & Bilanz"
+            probeId={hatBackendProbe ? probeId : null}
             cortex={cortex}
             aufgaben={bilanzAufgaben}
             minuten={initialZeitAktiv ? initialDauerMin : null}
