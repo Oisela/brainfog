@@ -289,6 +289,7 @@ export function PruefWhiteboard({
             aufgaben={bilanzAufgaben}
             minuten={initialZeitAktiv ? initialDauerMin : null}
             onAufgabeZerlegen={onAufgabeZerlegen}
+            onNachuebungGestartet={onSchliessen}
           />
         ) : (
           <aside className="pruef-kachel pruef-tutor-stumm" data-testid="pruef-tutor-stumm" aria-label="Tutor stummgeschaltet">

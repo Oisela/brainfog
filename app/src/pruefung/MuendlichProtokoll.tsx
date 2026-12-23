@@ -33,6 +33,7 @@ export function MuendlichProtokollAnsicht({
   onGespeichert,
   onZurueck,
   onGezieltNachueben,
+  onNachuebungGestartet,
   aufnahme,
 }: {
   sitzungId: string;
@@ -46,6 +47,7 @@ export function MuendlichProtokollAnsicht({
   onGespeichert: () => void;
   onZurueck: () => void;
   onGezieltNachueben?: (ziel: NachuebungZiel) => void | Promise<void>;
+  onNachuebungGestartet?: () => void;
   aufnahme?: Aufnahme;
 }) {
   const fazitId = useId();
@@ -74,8 +76,12 @@ export function MuendlichProtokollAnsicht({
     setNachuebungFehler(null);
     const ziel: NachuebungZiel = { thema, cortex: fachId };
     try {
-      if (onGezieltNachueben) await onGezieltNachueben(ziel);
-      else await starteGezielteNachuebung(ziel);
+      if (onGezieltNachueben) {
+        await onGezieltNachueben(ziel);
+      } else {
+        await starteGezielteNachuebung(ziel);
+        onNachuebungGestartet?.();
+      }
     } catch (e) {
       setNachuebungFehler(e instanceof Error ? e.message : String(e));
     } finally {

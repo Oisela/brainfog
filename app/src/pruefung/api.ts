@@ -328,29 +328,34 @@ export interface NachuebungZiel {
 
 /**
  * Starts targeted follow-up practice for a weak exam topic:
- * uses the existing `tutor_nachuebung` backend command when a vault probe + part number are present in Tauri,
- * otherwise opens the targeted exercise window (`lektionFenster`) pre-filled with the topic.
+ * uses the existing `tutor_nachuebung` backend command in Tauri when the part is already
+ * corrected in `nachuebung_liste` and the tutor accepts it; otherwise falls back cleanly
+ * to the targeted exercise window (`lektionFenster`) pre-filled with the topic.
  */
 export async function starteGezielteNachuebung(ziel: NachuebungZiel): Promise<void> {
   const thema = ziel.thema.trim();
   if (!thema) return;
   if (ziel.probeId && ziel.aufgabe && istTauri()) {
-    const kontext: FreiKontext = {
-      ansicht: "pruefungen",
-      fach: ziel.cortex ?? null,
-      blatt: null,
-      brett: null,
-      datei: null,
-      stift: null,
-    };
-    const ok = await freiSteuerung.frage(
-      `Gezielte Nachübung zu ${thema} (Aufgabe ${ziel.aufgabe}).`,
-      kontext,
-      (_f, k, stueck) => nachuebungApi.frage(ziel.probeId!, ziel.aufgabe!, k, stueck),
-    );
-    if (!ok) throw new Error("Der Tutor ist gerade nicht bereit.");
-    oeffneTutorLeiste();
-    return;
+    const teile = await nachuebungApi.liste(ziel.probeId).catch(() => []);
+    if (teile.some((t) => t.nr === ziel.aufgabe)) {
+      const kontext: FreiKontext = {
+        ansicht: "pruefungen",
+        fach: ziel.cortex ?? null,
+        blatt: null,
+        brett: null,
+        datei: null,
+        stift: null,
+      };
+      const ok = await freiSteuerung.frage(
+        `Gezielte Nachübung zu ${thema} (Aufgabe ${ziel.aufgabe}).`,
+        kontext,
+        (_f, k, stueck) => nachuebungApi.frage(ziel.probeId!, ziel.aufgabe!, k, stueck),
+      );
+      if (ok) {
+        oeffneTutorLeiste();
+        return;
+      }
+    }
   }
   lektionFenster.oeffne({
     uebung: true,

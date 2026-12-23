@@ -34,6 +34,7 @@ export interface PruefbilanzKachelProps {
   minuten?: number | null;
   onAufgabeZerlegen?: (nr: string) => void;
   onGezieltNachueben?: (ziel: NachuebungZiel) => void | Promise<void>;
+  onNachuebungGestartet?: () => void;
 }
 
 function themaFuerAufgabe(a: BilanzAufgabe): string {
@@ -56,6 +57,7 @@ export function PruefbilanzKachel({
   minuten,
   onAufgabeZerlegen,
   onGezieltNachueben,
+  onNachuebungGestartet,
 }: PruefbilanzKachelProps) {
   const [laeuftNr, setLaeuftNr] = useState<string | null>(null);
   const [nachuebungFehler, setNachuebungFehler] = useState<string | null>(null);
@@ -95,8 +97,12 @@ export function PruefbilanzKachel({
       cortex: cortex ?? null,
     };
     try {
-      if (onGezieltNachueben) await onGezieltNachueben(ziel);
-      else await starteGezielteNachuebung(ziel);
+      if (onGezieltNachueben) {
+        await onGezieltNachueben(ziel);
+      } else {
+        await starteGezielteNachuebung(ziel);
+        onNachuebungGestartet?.();
+      }
     } catch (e) {
       setNachuebungFehler(e instanceof Error ? e.message : String(e));
     } finally {

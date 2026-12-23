@@ -11,6 +11,7 @@ import { PruefWhiteboard } from "./PruefWhiteboard";
 const mockState = vi.hoisted(() => ({
   isTauri: false,
   freiFrage: vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => true),
+  nachuebungListe: vi.fn<(...args: unknown[]) => Promise<Array<{ nr: string }>>>(async () => []),
   nachuebungFrage: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => ({ antwort: "ok" })),
   oeffneTutorLeiste: vi.fn(),
 }));
@@ -26,6 +27,7 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
       onmessage?: (m: unknown) => void;
     },
     invoke: vi.fn(async (cmd: string, args: unknown) => {
+      if (cmd === "nachuebung_liste") return mockState.nachuebungListe(args);
       if (cmd === "tutor_nachuebung") return mockState.nachuebungFrage(args);
       return null;
     }),
@@ -59,6 +61,8 @@ beforeEach(() => {
     }
     return true;
   });
+  mockState.nachuebungListe.mockReset();
+  mockState.nachuebungListe.mockResolvedValue([]);
   mockState.nachuebungFrage.mockReset();
   mockState.nachuebungFrage.mockResolvedValue({ antwort: "ok" });
   mockState.oeffneTutorLeiste.mockReset();
@@ -110,8 +114,10 @@ describe("Gezielte 1-Klick-Nachübung in der Probeprüfungs-Auswertung", () => {
     });
   });
 
-  it("nutzt in Tauri mit Backend-Probe-ID den bestehenden Nachübungs-Tutor-Befehl", async () => {
+  it("nutzt in Tauri mit korrigierter Backend-Probe den bestehenden Nachübungs-Tutor-Befehl", async () => {
     mockState.isTauri = true;
+    mockState.nachuebungListe.mockResolvedValue([{ nr: "2a" }]);
+    const onGestartet = vi.fn();
     await act(async () => {
       root.render(
         <PruefbilanzKachel
@@ -120,6 +126,7 @@ describe("Gezielte 1-Klick-Nachübung in der Probeprüfungs-Auswertung", () => {
           aufgaben={[
             { nr: "2a", titel: "Feldlinien", thema: "Elektrisches Feld", erreicht: 2, max: 6 },
           ]}
+          onNachuebungGestartet={onGestartet}
         />,
       );
     });
@@ -129,6 +136,7 @@ describe("Gezielte 1-Klick-Nachübung in der Probeprüfungs-Auswertung", () => {
       btn.click();
     });
 
+    expect(mockState.nachuebungListe).toHaveBeenCalledWith({ probe: "01JPROBE000000000000000001" });
     expect(mockState.freiFrage).toHaveBeenCalledTimes(1);
     expect(mockState.nachuebungFrage).toHaveBeenCalledTimes(1);
     expect(mockState.nachuebungFrage.mock.calls[0][0]).toMatchObject({
@@ -136,6 +144,57 @@ describe("Gezielte 1-Klick-Nachübung in der Probeprüfungs-Auswertung", () => {
       nr: "2a",
     });
     expect(mockState.oeffneTutorLeiste).toHaveBeenCalledTimes(1);
+    expect(onGestartet).toHaveBeenCalledTimes(1);
+  });
+
+  it("fällt in Tauri bei frisch abgegebener (unkorrigierter) Probe oder nicht bereitem Tutor sauber auf lektionFenster zurück", async () => {
+    mockState.isTauri = true;
+    mockState.nachuebungListe.mockResolvedValue([]);
+    const onGestartet = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <PruefbilanzKachel
+          probeId="01JPROBE000000000000000002"
+          cortex="Elektrostatik"
+          aufgaben={[
+            { nr: "1", titel: "Vollkugel", thema: "Gaußscher Satz", erreicht: 0, max: 12 },
+          ]}
+          onNachuebungGestartet={onGestartet}
+        />,
+      );
+    });
+
+    const btn = host.querySelector<HTMLButtonElement>('[data-testid="pruefbilanz-nachueben-1"]')!;
+    await act(async () => {
+      btn.click();
+    });
+
+    expect(mockState.nachuebungFrage).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="pruefbilanz-nachuebung-fehler"]')).toBeNull();
+    expect(lektionFenster.zustand()).toMatchObject({
+      uebung: true,
+      cortex: "Elektrostatik",
+      was: "Gaußscher Satz",
+      aufgabe: "1",
+    });
+    expect(onGestartet).toHaveBeenCalledTimes(1);
+
+    // Also falls back cleanly if part is in liste but tutor rejects / is unavailable.
+    lektionFenster.leere();
+    mockState.nachuebungListe.mockResolvedValue([{ nr: "1" }]);
+    mockState.freiFrage.mockResolvedValueOnce(false);
+    await act(async () => {
+      btn.click();
+    });
+
+    expect(host.querySelector('[data-testid="pruefbilanz-nachuebung-fehler"]')).toBeNull();
+    expect(lektionFenster.zustand()).toMatchObject({
+      uebung: true,
+      cortex: "Elektrostatik",
+      was: "Gaußscher Satz",
+      aufgabe: "1",
+    });
   });
 
   it("zeigt keinen Nachübungs-Knopf und einen ruhigen Hinweis, wenn alle Aufgaben sitzen", async () => {
@@ -202,7 +261,8 @@ describe("Gezielte 1-Klick-Nachübung in der Probeprüfungs-Auswertung", () => {
     expect(btn1.textContent).toBe("Gezielt nachüben");
   });
 
-  it("reicht Themen aus PruefWhiteboard nach Abgabe an die Auswertung weiter", async () => {
+  it("reicht Themen aus PruefWhiteboard nach Abgabe weiter und schließt das Overlay beim Start", async () => {
+    const onSchliessen = vi.fn();
     const teile: Teilaufgabe[] = [
       {
         nr: "1",
@@ -224,7 +284,7 @@ describe("Gezielte 1-Klick-Nachübung in der Probeprüfungs-Auswertung", () => {
           teile={teile}
           hilfsmittel={[]}
           initialZeitAktiv={false}
-          onSchliessen={() => {}}
+          onSchliessen={onSchliessen}
         />,
       );
     });
@@ -252,9 +312,11 @@ describe("Gezielte 1-Klick-Nachübung in der Probeprüfungs-Auswertung", () => {
       was: "Gaußscher Satz",
       aufgabe: "1",
     });
+    expect(onSchliessen).toHaveBeenCalledTimes(1);
   });
 
-  it("bietet im mündlichen Abschluss-Protokoll 'Gezielt nachüben' für wacklige Themen und Lücken", async () => {
+  it("bietet im mündlichen Abschluss-Protokoll 'Gezielt nachüben' für wacklige Themen und Lücken und meldet Start", async () => {
+    const onGestartet = vi.fn();
     await act(async () => {
       root.render(
         <MuendlichProtokollAnsicht
@@ -269,6 +331,7 @@ describe("Gezielte 1-Klick-Nachübung in der Probeprüfungs-Auswertung", () => {
           ]}
           onGespeichert={() => {}}
           onZurueck={() => {}}
+          onNachuebungGestartet={onGestartet}
         />,
       );
     });
@@ -287,6 +350,7 @@ describe("Gezielte 1-Klick-Nachübung in der Probeprüfungs-Auswertung", () => {
       cortex: "Thermodynamik",
       was: "Entropie",
     });
+    expect(onGestartet).toHaveBeenCalledTimes(1);
 
     // Changing topic 0 from "sitzt" to "nicht" reveals the button immediately.
     const select0 = host.querySelector<HTMLSelectElement>('[data-testid="protokoll-stand-0"]')!;
