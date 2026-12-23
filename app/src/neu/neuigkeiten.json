@@ -1,4 +1,64 @@
 {
+  "0.8.65": [
+    {
+      "id": "lernplan-gruende-0865",
+      "titel": "Pädagogischer Lernplan mit Gründen je Block",
+      "kurz": "Sinnvolle Reihenfolge, und du siehst, warum.",
+      "satz": "Dein Wochenplan ordnet offene Blöcke jetzt nach festen Lernregeln: Grundlagen vor Aufbau, höchstens zwei Blöcke eines Fachs am Stück, solange ein anderes wartet, und Wiederholung nach Neuem; nahe Prüfungen und fällige Karten zählen mit, und kleine Chips zeigen dir, warum ein Block dran ist.",
+      "ziel": "heute",
+      "probier": "Öffne auf der Startseite „Planungsinfo“ oder den Plan-Assistenten und lies die Chips an den vorgeschlagenen Blöcken.",
+      "art": "feature",
+      "grafik": "wiederholen"
+    },
+    {
+      "id": "einstieg-abschluss-speichern-0865",
+      "titel": "Einstieg-Kurzcheck & Abschluss speichern echt",
+      "kurz": "Antworten im Verlauf, Gelerntes im Gehirn.",
+      "satz": "Der Kurz-Check zum Einstieg landet jetzt im Verlauf deines Whiteboards, und „Ins Gehirn übernehmen“ speichert nach einer vorbereiteten Lektion deine Auswahl aus Karten, Merkpunkten und Formeln; schließt du den Abschluss ohne Entscheidung, erinnert dich das Tutor-Fenster mit „Abschluss noch offen“.",
+      "ziel": "tutor",
+      "probier": "Schließe nach einer vorbereiteten Lektion den Abschluss ohne Auswahl und hol ihn im Tutor-Fenster über „Was willst du lernen?“ nach.",
+      "art": "feature",
+      "grafik": "gehirn"
+    },
+    {
+      "id": "einrichtung-gefahrenzone-0865",
+      "titel": "Einrichtung neu starten & Gefahrenzone",
+      "kurz": "Sauberer Neustart, geschütztes Zurücksetzen.",
+      "satz": "Unter Einstellungen › Dateien & Daten startest du die Einrichtung erneut, ohne etwas zu verlieren; die Gefahrenzone zeigt dir vorher, was zurückgesetzt wird und was bleibt, und setzt lokale App-Einstellungen erst zurück, wenn du „ZURÜCKSETZEN“ eintippst.",
+      "ziel": "einstellungen/dateien",
+      "probier": "Scrolle in Einstellungen › Dateien & Daten ans Ende zu „Einrichtung“ und „Gefahrenzone“.",
+      "art": "feature",
+      "grafik": "allgemein"
+    },
+    {
+      "id": "probepruefung-neustart-0865",
+      "titel": "Behoben: Probeprüfung übersteht den App-Neustart",
+      "satz": "Eine laufende schriftliche Probeprüfung kannst du nach einem Neustart fortsetzen oder abgeben; der Startdialog zeigt echte Fachnamen statt IDs, und ohne echte Aufgaben startet keine schriftliche Prüfung mehr.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "tutor-dateien-fachgrenze-0865",
+      "titel": "Behoben: Tutor trifft die richtige Datei und das richtige Fach",
+      "satz": "Der Tutor bearbeitet deine Datei am echten Ort, statt eine zweite anzulegen, erkennt fremde Fächer auch in verschachtelten Ordnern und öffnet beim Suchen nur noch PDFs, die zum Thema passen.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "schreibblatt-stift-kopf-0865",
+      "titel": "Behoben: Schreibblatt, Nur-Stift und schmale Fenster",
+      "satz": "Das A4-Schreibblatt wird nicht mehr abgeschnitten, „Nur Stift“ schaltet sich beim Wechsel des Whiteboards aus, und die Kopfzeilen von Whiteboard und Tutor bleiben auch bei 800 Pixel Breite lesbar.",
+      "ziel": "tutor",
+      "art": "bug"
+    },
+    {
+      "id": "ui-tempo-fixes-0865",
+      "titel": "Behoben: Timer, Dateien-Fenster, Reiter und Tempo",
+      "satz": "Das Timer-Fenster schließt sich bei Dialogen und Ansichtswechseln, durch „Neue Dateien“ scheint keine Linie mehr, die Reiter der Startseite sind immer gestaltet, das Feedback-Symbol verdeckt „Senden“ nicht mehr, und Tutor und Gehirn öffnen schneller.",
+      "ziel": "heute",
+      "art": "bug"
+    }
+  ],
   "0.8.64": [
     {
       "id": "matrix-whiteboard-schreibblatt-0864",
