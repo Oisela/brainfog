@@ -49,6 +49,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  localStorage.clear();
   wurzel = document.createElement("div");
   document.body.appendChild(wurzel);
   root = createRoot(wurzel);
@@ -190,6 +191,112 @@ describe("Nachrichten", () => {
     befehle.nachrichtenStand.mockRejectedValue("kein Vault");
     await act(async () => root.render(<Nachrichten />));
     expect(wurzel.innerHTML).toBe("");
+  });
+
+  it("hides the filter bar when there are no valid messages", async () => {
+    await zeige({ ...AN, meldungen: [] });
+    expect(wurzel.querySelector('[data-testid="nachrichten-filter"]')).toBeNull();
+
+    await zeige({
+      ...AN,
+      meldungen: [{ titel: "Unsicher", link: "http://a.example/x", grund: "Test" }],
+    });
+    expect(wurzel.querySelector('[data-testid="nachrichten-filter"]')).toBeNull();
+  });
+
+  it("filters by Alle and Ungelesen with live counters and aria-pressed", async () => {
+    await zeige(AN);
+    const alleKnopf = wurzel.querySelector<HTMLButtonElement>('[data-testid="nachrichten-filter-alle"]')!;
+    const ungelesenKnopf = wurzel.querySelector<HTMLButtonElement>('[data-testid="nachrichten-filter-ungelesen"]')!;
+    expect(alleKnopf.getAttribute("aria-pressed")).toBe("true");
+    expect(ungelesenKnopf.getAttribute("aria-pressed")).toBe("false");
+    expect(alleKnopf.textContent).toBe("Alle2");
+    expect(ungelesenKnopf.textContent).toBe("Ungelesen2");
+
+    // Opening the first message marks it as read.
+    const ersteZeile = knopf("Supraleiter bei hohem Druckpasst zu Supraleitung");
+    expect(ersteZeile.getAttribute("data-gelesen")).toBe("false");
+    await act(async () => ersteZeile.click());
+    expect(ersteZeile.getAttribute("data-gelesen")).toBe("true");
+    expect(alleKnopf.textContent).toBe("Alle2");
+    expect(ungelesenKnopf.textContent).toBe("Ungelesen1");
+
+    // Switch to Ungelesen: only the unread message remains.
+    await act(async () => ungelesenKnopf.click());
+    expect(alleKnopf.getAttribute("aria-pressed")).toBe("false");
+    expect(ungelesenKnopf.getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.querySelectorAll(".nachrichten-liste button")).toHaveLength(1);
+    expect(wurzel.querySelector(".nachrichten-liste")!.textContent).toContain("Neues Teleskop");
+    expect(wurzel.querySelector(".nachrichten-liste")!.textContent).not.toContain("Supraleiter");
+  });
+
+  it("filters live case-insensitively across title and reason", async () => {
+    await zeige(AN);
+    await act(async () => tippe("Nachrichten durchsuchen", "supraleiter"));
+    expect(wurzel.querySelectorAll(".nachrichten-liste button")).toHaveLength(1);
+    expect(wurzel.querySelector(".nachrichten-liste")!.textContent).toContain("Supraleiter bei hohem Druck");
+    expect(wurzel.querySelector('[data-testid="nachrichten-filter-alle"]')!.textContent).toBe("Alle1");
+
+    await act(async () => tippe("Nachrichten durchsuchen", "TESTFEED"));
+    expect(wurzel.querySelectorAll(".nachrichten-liste button")).toHaveLength(1);
+    expect(wurzel.querySelector(".nachrichten-liste")!.textContent).toContain("Neues Teleskop");
+  });
+
+  it("combines Ungelesen filter with live search and resets via empty state button", async () => {
+    await zeige(AN);
+    await act(async () => knopf("Supraleiter bei hohem Druckpasst zu Supraleitung").click());
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="nachrichten-filter-ungelesen"]')!.click());
+    await act(async () => tippe("Nachrichten durchsuchen", "supraleiter"));
+
+    const leer = wurzel.querySelector('[data-testid="nachrichten-filter-leer"]')!;
+    expect(leer.textContent).toContain("Keine Nachrichten für „supraleiter“");
+    expect(wurzel.querySelector(".nachrichten-liste")).toBeNull();
+
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="nachrichten-filter-reset"]')!.click());
+    expect(wurzel.querySelector('[data-testid="nachrichten-filter-alle"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(wurzel.querySelector<HTMLInputElement>('[data-testid="nachrichten-suche"]')!.value).toBe("");
+    expect(wurzel.querySelectorAll(".nachrichten-liste button")).toHaveLength(2);
+  });
+
+  it("clears search with × button (returning focus) and Esc (with stopPropagation)", async () => {
+    await zeige(AN);
+    const feld = wurzel.querySelector<HTMLInputElement>('[data-testid="nachrichten-suche"]')!;
+    expect(wurzel.querySelector('[data-testid="nachrichten-suche-leeren"]')).toBeNull();
+
+    await act(async () => tippe("Nachrichten durchsuchen", "Teleskop"));
+    const leeren = wurzel.querySelector<HTMLButtonElement>('[data-testid="nachrichten-suche-leeren"]')!;
+    expect(leeren).not.toBeNull();
+    await act(async () => leeren.click());
+    expect(feld.value).toBe("");
+    expect(document.activeElement).toBe(feld);
+    expect(wurzel.querySelector('[data-testid="nachrichten-suche-leeren"]')).toBeNull();
+
+    await act(async () => tippe("Nachrichten durchsuchen", "Teleskop"));
+    const windowSpy = vi.fn();
+    window.addEventListener("keydown", windowSpy);
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(feld.value).toBe("");
+    expect(windowSpy).not.toHaveBeenCalled();
+    window.removeEventListener("keydown", windowSpy);
+  });
+
+  it("shows empty state when all messages are read in Ungelesen filter and persists read state", async () => {
+    await zeige(AN);
+    await act(async () => knopf("Supraleiter bei hohem Druckpasst zu Supraleitung").click());
+    await act(async () => knopf("Neues TeleskopTestfeed").click());
+    await act(async () => wurzel.querySelector<HTMLButtonElement>('[data-testid="nachrichten-filter-ungelesen"]')!.click());
+
+    expect(wurzel.querySelector('[data-testid="nachrichten-filter-leer"]')!.textContent).toContain(
+      "Keine Nachrichten für „Ungelesen“.",
+    );
+
+    // Remounting keeps read state persisted in localStorage.
+    await act(async () => root.unmount());
+    root = createRoot(wurzel);
+    await zeige(AN);
+    expect(wurzel.querySelector('[data-testid="nachrichten-filter-ungelesen"]')!.textContent).toBe("Ungelesen0");
   });
 });
 
