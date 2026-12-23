@@ -6,6 +6,7 @@ import type { VaultSummary } from "../api";
 import { Dialog } from "../design/Dialog";
 import { NavigationKontext, type Navigation } from "../layout/navigation";
 import { offeneKarte, tauriFreiApi } from "../tutor/frei/api";
+import type { Aufnahme, AufnahmeZustand } from "../sprache/aufnahme";
 import { VaultContext } from "../vault";
 import type { Karte, KartenEntwurf, McAntwort, SitzungsWirkung, Wiederholen as Heute, WiederholenApi } from "./api";
 import { Wiederholen } from "./Wiederholen";
@@ -1173,3 +1174,178 @@ describe("Prüfpunkte auf der Rückseite (FL5B)", () => {
     removeSpy.mockRestore();
   });
 });
+
+describe("Erst produzieren, Selbstabgleich & Prüfpunkte-Doppelung (FL5-PROD)", () => {
+  const PUNKTE = [
+    { text: "Formel exakt", erfuellt: false, pflicht: false, gewicht: 1 },
+    { text: "Gültigkeitsbereich", erfuellt: false, pflicht: false, gewicht: 1 },
+    { text: "Einheiten geprüft", erfuellt: false, pflicht: false, gewicht: 1 },
+  ];
+
+  async function setzeText(el: HTMLTextAreaElement, wert: string) {
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(el, wert);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  function mockAufnahme(transkript: string): Aufnahme {
+    const ruhe: AufnahmeZustand = {
+      phase: "ruhe",
+      besitzer: null,
+      stand: null,
+      teil: null,
+      hinweis: null,
+      fehler: null,
+    };
+    return {
+      zustand: () => ruhe,
+      abonniere: () => () => {},
+      starte: vi.fn(async (_b, onText) => onText(transkript)),
+      beende: vi.fn(async () => {}),
+      breche: vi.fn(),
+      umschalte: vi.fn(async (_b, onText) => onText(transkript)),
+      vergissFehler: vi.fn(),
+    };
+  }
+
+  it("erlaubt direktes Aufdecken ohne Eingabe und zeigt dann keinen leeren Selbstabgleich-Kasten", async () => {
+    const a = api(runde([SCHNELL]));
+    await zeige(<Wiederholen api={a} />);
+
+    // Kompaktes Eingabefeld ist da, aber nicht fokussiert -> Leertaste deckt direkt auf.
+    const feld = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="erst-produzieren-eingabe"]');
+    expect(feld).not.toBeNull();
+    expect(document.activeElement).not.toBe(feld);
+
+    await taste(" ");
+    expect(wurzel.querySelector('[data-testid="erst-produzieren"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="selbstabgleich"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="musterloesung"]')).not.toBeNull();
+  });
+
+  it("zeigt nach Eingabe + Aufdecken den Selbstabgleich ruhig über der Musterlösung und rendert Formelvorschau", async () => {
+    const a = api(runde([SCHNELL]));
+    await zeige(<Wiederholen api={a} />);
+
+    const feld = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="erst-produzieren-eingabe"]')!;
+    await setzeText(feld, "$\\sigma = ne^2\\tau/m$ bei freien Elektronen");
+
+    // Live-Formelvorschau erscheint bei `$`.
+    expect(wurzel.querySelector('[data-testid="erst-produzieren-vorschau"]')).not.toBeNull();
+
+    // Aufdecken per Klick.
+    await act(async () => knopf("Antwort zeigen").click());
+
+    const abgleich = wurzel.querySelector('[data-testid="selbstabgleich"]');
+    expect(abgleich).not.toBeNull();
+    expect(abgleich!.textContent).toContain("Deine Antwort");
+    expect(abgleich!.textContent).toContain("bei freien Elektronen");
+    expect(wurzel.querySelector('[data-testid="musterloesung"]')?.textContent).toContain("Musterlösung");
+  });
+
+  it("schützt Leertaste, Ziffern und E im Eingabefeld und deckt mit Strg+Enter auf", async () => {
+    const a = api(runde([SCHNELL]));
+    await zeige(<Wiederholen api={a} />);
+
+    const feld = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="erst-produzieren-eingabe"]')!;
+    feld.focus();
+    await setzeText(feld, "Eigene Antwort 123");
+
+    for (const k of [" ", "Enter", "1", "2", "3", "4", "e"]) {
+      await act(async () => {
+        feld.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+      });
+    }
+    // Noch auf der Vorderseite, kein Editor, keine Bewertung.
+    expect(wurzel.querySelector('[data-testid="erst-produzieren"]')).not.toBeNull();
+    expect(wurzel.querySelector('[data-testid="selbstabgleich"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="karten-editor"]')).toBeNull();
+    expect(a.bewerten).not.toHaveBeenCalled();
+
+    // Strg+Enter deckt direkt aus dem Eingabefeld auf.
+    await act(async () => {
+      feld.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(wurzel.querySelector('[data-testid="erst-produzieren"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="selbstabgleich"]')?.textContent).toContain("Eigene Antwort 123");
+  });
+
+  it("setzt die eigene Eingabe bei der nächsten Karte und bei Wiederholung nach Note 1 sauber zurück", async () => {
+    const k2: Karte = { ...SCHNELL, id: "K2", frage: "Zweite Frage?" };
+    const a = api(runde([SCHNELL, k2]));
+    await zeige(<Wiederholen api={a} />);
+
+    const feld1 = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="erst-produzieren-eingabe"]')!;
+    await setzeText(feld1, "Mein erster Versuch");
+    await act(async () => knopf("Antwort zeigen").click());
+    expect(wurzel.querySelector('[data-testid="selbstabgleich"]')?.textContent).toContain("Mein erster Versuch");
+
+    // Note 1 -> K2 kommt dran, Eingabe muss leer sein.
+    await act(async () => knopf("Wusste ich nicht").click());
+    const feld2 = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="erst-produzieren-eingabe"]')!;
+    expect(feld2.value).toBe("");
+
+    // K2 mit Note 3 bewerten -> K1 kommt wieder zurück, Eingabe ist auch dort leer.
+    await taste(" ");
+    expect(wurzel.querySelector('[data-testid="selbstabgleich"]')).toBeNull();
+    await taste("3");
+    const feld1Neu = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="erst-produzieren-eingabe"]')!;
+    expect(feld1Neu.value).toBe("");
+  });
+
+  it("bindet das Diktat-Mikrofon in das Eingabefeld ein und übernimmt gesprochenen Text in den Selbstabgleich", async () => {
+    const a = api(runde([SCHNELL]));
+    const aufnahme = mockAufnahme("Leitfähigkeit steigt mit der Stoßzeit");
+    await zeige(<Wiederholen api={a} aufnahme={aufnahme} />);
+
+    const mikro = wurzel.querySelector<HTMLButtonElement>('[data-testid="erst-produzieren"] [data-testid="diktat-knopf"]')!;
+    expect(mikro).not.toBeNull();
+
+    await act(async () => mikro.click());
+    const feld = wurzel.querySelector<HTMLTextAreaElement>('[data-testid="erst-produzieren-eingabe"]')!;
+    expect(feld.value).toBe("Leitfähigkeit steigt mit der Stoßzeit");
+
+    await act(async () => knopf("Antwort zeigen").click());
+    expect(wurzel.querySelector('[data-testid="selbstabgleich"]')?.textContent).toContain(
+      "Leitfähigkeit steigt mit der Stoßzeit",
+    );
+  });
+
+  it("verhindert doppelte Darstellung von Rückseiten-Listenpunkten und Prüfpunkten", async () => {
+    const nurListe: Karte = {
+      ...SCHNELL,
+      id: "KD1",
+      antwort: "- Formel exakt\n- Gültigkeitsbereich\n- Einheiten geprüft",
+      pruefpunkte: PUNKTE,
+    };
+    const mitEinleitung: Karte = {
+      ...SCHNELL,
+      id: "KD2",
+      antwort: "Kernaussage vorweg.\n\n- Formel exakt\n- Gültigkeitsbereich\n- Einheiten geprüft",
+      pruefpunkte: PUNKTE,
+    };
+    const a = api(runde([nurListe, mitEinleitung]));
+    await zeige(<Wiederholen api={a} />);
+
+    // Karte 1: reine Liste -> kein doppelter Musterlösungs-Block über den Prüfpunkten.
+    await taste(" ");
+    expect(wurzel.querySelector('[data-testid="musterloesung"]')).toBeNull();
+    expect(wurzel.querySelector('[data-testid="pruefpunkte"]')).not.toBeNull();
+    const rueckText1 = wurzel.querySelector(".karte-rueckseite")!.textContent ?? "";
+    expect(rueckText1.match(/Formel exakt/g)).toHaveLength(1);
+    expect(rueckText1.match(/Gültigkeitsbereich/g)).toHaveLength(1);
+    expect(rueckText1.match(/Einheiten geprüft/g)).toHaveLength(1);
+
+    // Karte 2: Einleitung + Liste -> Einleitung bleibt in Musterlösung, Prüfpunkte nur einmal in Checkliste.
+    await taste("3");
+    await taste(" ");
+    expect(wurzel.querySelector('[data-testid="musterloesung"]')?.textContent).toContain("Kernaussage vorweg.");
+    const rueckText2 = wurzel.querySelector(".karte-rueckseite")!.textContent ?? "";
+    expect(rueckText2.match(/Formel exakt/g)).toHaveLength(1);
+    expect(rueckText2.match(/Gültigkeitsbereich/g)).toHaveLength(1);
+    expect(rueckText2.match(/Einheiten geprüft/g)).toHaveLength(1);
+  });
+});
+

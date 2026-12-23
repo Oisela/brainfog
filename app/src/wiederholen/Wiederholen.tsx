@@ -6,10 +6,13 @@ import { useNavigation } from "../layout/navigation";
 import { Denkfeld } from "../lernen/Denkfeld";
 import { Markdown } from "../markdown/Markdown";
 import { useLernt } from "../pomodoro/lernt";
+import type { Aufnahme } from "../sprache/aufnahme";
+import { FeldDiktat } from "../sprache/DiktatKnopf";
 import { istTextEingabeAktiv } from "../tastatur/kuerzelSchutz";
 import { meldeOffeneKarte } from "../tutor/frei/api";
 import { useVault } from "../vault";
 import {
+  antwortOhnePruefpunkte,
   hatAuswahlOptionen,
   kalibrierungSatz,
   kartenPruefpunkte,
@@ -55,6 +58,7 @@ type Lage =
 
 interface Props {
   api?: WiederholenApi;
+  aufnahme?: Aufnahme;
 }
 
 const ARTEN: Record<Karte["art"], string> = {
@@ -108,7 +112,7 @@ function Zusatz({ karte }: { karte: Karte }) {
  * Esc ends the round without penalty. What is due, what counts and how it is scheduled comes
  * from the core; here is only the order of one round.
  */
-export function Wiederholen({ api = tauriWiederholenApi }: Props) {
+export function Wiederholen({ api = tauriWiederholenApi, aufnahme }: Props) {
   const { vault } = useVault();
   const { geheZu, lernpfad } = useNavigation();
   const [fachFilter, setFachFilter] = useState<string | null>(() => wiederholenFach.lies());
@@ -117,6 +121,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const [runde, setRunde] = useState<Runde>(() => neueRunde([]));
   useLernt(lage.art === "laeuft", runde);
   const [stichworte, setStichworte] = useState("");
+  const [eigeneAntwort, setEigeneAntwort] = useState("");
   const [weissNicht, setWeissNicht] = useState(false);
   const [gewaehlt, setGewaehlt] = useState<number[]>([]);
   const [ergebnis, setErgebnis] = useState<McErgebnis | null>(null);
@@ -132,6 +137,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   rhythmusRef.current = rhythmus;
   const optionKnoepfe = useRef<(HTMLButtonElement | null)[]>([]);
   const antwortZeigenRef = useRef<HTMLButtonElement>(null);
+  const produzierenFeld = useRef<HTMLTextAreaElement>(null);
   const fokusZiel = useRef<"option" | "frage" | null>(null);
   const [eingabe, setEingabe] = useState("");
   const [getippt, setGetippt] = useState<Getippt | null>(null);
@@ -197,6 +203,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   useEffect(() => {
     let aktiv = true;
     setLage({ art: "laedt" });
+    setEigeneAntwort("");
     Promise.all([
       api.heute(nurMc),
       fachFilter && api === tauriWiederholenApi ? kartenListe(fachFilter).catch(() => null) : Promise.resolve(null),
@@ -234,6 +241,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     setVerstehe(false);
     setSchlechtSicher(false);
     setGespeichert(null);
+    setEigeneAntwort("");
     // After a long answer the next card must not start scrolled down.
     if (flaeche.current) flaeche.current.scrollTop = 0;
   }, [karte?.id]);
@@ -319,6 +327,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   }, [karte, runde.phase, abgehakt, api]);
 
   async function beende() {
+    setEigeneAntwort("");
     const id = sitzung.current;
     sitzung.current = null;
     if (lage.art !== "laeuft" || !id) {
@@ -363,6 +372,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     const neu = nachNote(runde, note, ersatz, abfrageModus, naechsterStand.stufe);
     setRunde(neu);
     setStichworte("");
+    setEigeneAntwort("");
     setWeissNicht(false);
     setAuswahlHilfe(false);
     setGewaehlt([]);
@@ -387,6 +397,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
       if (phaseNeu !== runde.phase) {
         setGewaehlt([]);
         setWeissNicht(false);
+        setEigeneAntwort("");
         fokusZiel.current = phaseNeu === "optionen" ? "option" : phaseNeu === "frage" ? "frage" : null;
         setRunde((r) => ({ ...r, phase: phaseNeu }));
       }
@@ -398,6 +409,7 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
     if (!hatAuswahlOptionen(karte) || runde.phase !== "frage") return;
     setAuswahlHilfe(true);
     setGewaehlt([]);
+    setEigeneAntwort("");
     if (abfrageModus === "rhythmus") setRhythmus((s) => naechsterRhythmus(s, { art: "auswahl_hilfe" }));
     fokusZiel.current = "option";
     setRunde((r) => ({ ...r, phase: "optionen" }));
@@ -797,6 +809,9 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
   const istErgebnis = runde.phase === "ergebnis";
   const pruefpunkte = kartenPruefpunkte(karte);
   const hatPruefpunkte = runde.phase === "antwort" && pruefpunkte.length >= 2;
+  const eigeneAntwortTrim = eigeneAntwort.trim();
+  const zeigeSelbstabgleich = runde.phase === "antwort" && eigeneAntwortTrim !== "";
+  const sichtbareAntwort = hatPruefpunkte ? antwortOhnePruefpunkte(karte.antwort, pruefpunkte) : karte.antwort;
   const kannWechseln = hatAuswahlOptionen(karte);
   const rhythmusHinweis =
     abfrageModus === "rhythmus" ? rhythmusHinweisText(rhythmus.hinweis, rhythmus.stufe) : null;
@@ -948,21 +963,61 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
         )}
 
         {runde.phase === "frage" && !karte.eintippen && (
-          <div className="wiederholen-knoepfe">
-            <button ref={antwortZeigenRef} className="primaer" onClick={weiter}>
-              {karte.bild_verdeckung ? "Aufdecken" : "Antwort zeigen"} <kbd>Leertaste</kbd>
-            </button>
-            {kannWechseln && (
-              <button
-                type="button"
-                title="Hänger? Optionen als sanfte Hilfe einblenden (Alt+A)"
-                aria-label="Auswahl-Hilfe: Optionen einblenden"
-                onClick={auswahlHilfeAnfordern}
-              >
-                Auswahl-Hilfe <kbd>Alt+A</kbd>
+          <>
+            <div className="karte-produzieren" data-testid="erst-produzieren">
+              <div className="karte-produzieren-kopf">
+                <label htmlFor="karte-eigene-antwort" className="etikett">
+                  Erst selbst antworten (optional)
+                </label>
+                <span className="gedaempft klein">
+                  <kbd>Strg+Enter</kbd> deckt auf
+                </span>
+              </div>
+              <textarea
+                id="karte-eigene-antwort"
+                ref={produzierenFeld}
+                className="karte-produzieren-eingabe"
+                data-testid="erst-produzieren-eingabe"
+                rows={2}
+                value={eigeneAntwort}
+                placeholder="Kurz tippen, Formel mit $…$ oder diktieren …"
+                spellCheck={false}
+                onChange={(e) => setEigeneAntwort(e.target.value)}
+              />
+              <div className="karte-produzieren-diktat">
+                <FeldDiktat
+                  feld={produzierenFeld}
+                  wert={eigeneAntwort}
+                  onWert={setEigeneAntwort}
+                  aufnahme={aufnahme}
+                />
+              </div>
+              {eigeneAntwort.includes("$") && (
+                <div
+                  className="karte-produzieren-vorschau"
+                  aria-label="Vorschau"
+                  data-testid="erst-produzieren-vorschau"
+                >
+                  <Markdown text={eigeneAntwort} />
+                </div>
+              )}
+            </div>
+            <div className="wiederholen-knoepfe">
+              <button ref={antwortZeigenRef} className="primaer" onClick={weiter}>
+                {karte.bild_verdeckung ? "Aufdecken" : "Antwort zeigen"} <kbd>Leertaste</kbd>
               </button>
-            )}
-          </div>
+              {kannWechseln && (
+                <button
+                  type="button"
+                  title="Hänger? Optionen als sanfte Hilfe einblenden (Alt+A)"
+                  aria-label="Auswahl-Hilfe: Optionen einblenden"
+                  onClick={auswahlHilfeAnfordern}
+                >
+                  Auswahl-Hilfe <kbd>Alt+A</kbd>
+                </button>
+              )}
+            </div>
+          </>
         )}
 
         {istErgebnis && getippt && (
@@ -1044,7 +1099,18 @@ export function Wiederholen({ api = tauriWiederholenApi }: Props) {
 
         {rueckseite && (
           <div className="karte-rueckseite">
-            {karte.antwort && <Markdown text={karte.antwort} />}
+            {zeigeSelbstabgleich && (
+              <div className="karte-selbstabgleich" data-testid="selbstabgleich">
+                <span className="etikett">Deine Antwort</span>
+                <Markdown text={eigeneAntwortTrim} />
+              </div>
+            )}
+            {sichtbareAntwort && (
+              <div className="karte-musterloesung" data-testid="musterloesung">
+                {zeigeSelbstabgleich && <span className="etikett">Musterlösung</span>}
+                <Markdown text={sichtbareAntwort} />
+              </div>
+            )}
             <Zusatz karte={karte} />
             {karte.quelle && <p className="gedaempft klein">Quelle: {karte.quelle}</p>}
             {hatPruefpunkte && (
