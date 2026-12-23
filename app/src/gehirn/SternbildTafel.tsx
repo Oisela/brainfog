@@ -264,6 +264,33 @@ export function KnotenTafel({
   );
 }
 
+/** The hits of search and filter, one click from their point. */
+export function TrefferListe({
+  treffer,
+  ortVon,
+  onWaehle,
+}: {
+  treffer: readonly GehirnKnoten[];
+  ortVon: (k: GehirnKnoten) => string | null;
+  onWaehle: (id: string) => void;
+}) {
+  return (
+    <div className="sternbild-fund" data-testid="sternbild-fund">
+      <ul className="sternbild-liste" aria-label="Treffer">
+        {treffer.slice(0, ZEILEN).map((k) => (
+          <li key={k.id}>
+            <button className="sternbild-reihe zwei-zeilen" onClick={() => onWaehle(k.id)}>
+              <span>{k.titel}</span>
+              <small>{ortVon(k)}</small>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {treffer.length > ZEILEN && <p className="klein">und {treffer.length - ZEILEN} weitere</p>}
+    </div>
+  );
+}
+
 /** "Was verblasst" without a selection: what to pick up again, by a rule. */
 export function VerblasstTafel({ liste, onWaehle }: { liste: readonly Verblasst[]; onWaehle: (id: string) => void }) {
   return (
