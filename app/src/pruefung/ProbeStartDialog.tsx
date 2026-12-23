@@ -1,4 +1,3 @@
-import { isTauri } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { faecherUebersicht, probeAufgaben, type Teilaufgabe } from "../api";
 import { Dialog } from "../design/Dialog";
@@ -7,6 +6,7 @@ import { MuendlichPruefung } from "./MuendlichPruefung";
 import { hatErlaubteHilfsmittel, type SchreibModus } from "./PruefKopfLeiste";
 import { PruefWhiteboard } from "./PruefWhiteboard";
 import {
+  istTauri,
   ladeAktiveProbe,
   PROBE_FORTSETZEN_EVENT,
   probeStartenOptionen,
@@ -55,6 +55,7 @@ type AktiveSitzung =
   | {
       art: "muendlich";
       fach: string;
+      fachName: string;
       stil: PrueferStil;
       dauerMin: number | null;
       themen: string[];
@@ -91,7 +92,7 @@ export function ProbeStartDialog({
 
   // Detect an active written mock exam persisted from before an app restart (#2768).
   useEffect(() => {
-    if (isTauri()) {
+    if (istTauri()) {
       void ladeAktiveProbe();
     }
   }, []);
@@ -149,7 +150,7 @@ export function ProbeStartDialog({
       setAufgeloesterFachName(null);
       return;
     }
-    if (!isTauri()) {
+    if (!istTauri()) {
       setAufgeloesterFachName(null);
       return;
     }
@@ -202,6 +203,7 @@ export function ProbeStartDialog({
         setAktiv({
           art: "muendlich",
           fach: detail.fachId?.trim() || fachName,
+          fachName,
           stil: prueferStil,
           dauerMin: gueltigeMuendlichDauer,
           themen,
@@ -220,7 +222,7 @@ export function ProbeStartDialog({
       let probeId = `probe_${Date.now()}`;
       let hatBackendProbe = false;
       const pruefungId = detail.pruefungId?.trim();
-      if (pruefungId && isTauri()) {
+      if (pruefungId && istTauri()) {
         try {
           probeId = await probeStartenOptionen(pruefungId, {
             limit_min: zeitAktiv ? gueltigeDauer : null,
@@ -473,11 +475,11 @@ export function ProbeStartDialog({
       {aktiv?.art === "muendlich" && (
         <Dialog
           className="dialog-fenster"
-          label={`Mündliche Probeprüfung · ${aktiv.fach}`}
+          label={`Mündliche Probeprüfung · ${aktiv.fachName}`}
           onSchliessen={() => setAktiv(null)}
         >
           <div className="stapel">
-            <h2>Mündliche Probeprüfung · {aktiv.fach}</h2>
+            <h2>Mündliche Probeprüfung · {aktiv.fachName}</h2>
             <MuendlichPruefung
               fach={aktiv.fach}
               initialStil={aktiv.stil}

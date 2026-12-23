@@ -1,5 +1,17 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import * as tauriCore from "@tauri-apps/api/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
+
+const invoke = tauriCore.invoke;
+
+/** Safe Tauri runtime check that never crashes when tests mock `@tauri-apps/api/core` with only `{ invoke }`. */
+export function istTauri(): boolean {
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) return true;
+  try {
+    return typeof tauriCore.isTauri === "function" && tauriCore.isTauri();
+  } catch {
+    return false;
+  }
+}
 
 export interface ImportAufgabe {
   nr: string;
@@ -171,7 +183,7 @@ export function muendlichProtokolle(fach?: string | null): Promise<MuendlichProt
 
 /** Rejects with a plain string, like a failed Tauri command, so callers show both the same way. */
 function nurInDerApp<T>(befehl: string, args: Record<string, unknown>): Promise<T> {
-  return isTauri()
+  return istTauri()
     ? invoke<T>(befehl, args)
     : Promise.reject("Die mündliche Prüfung ist nur in der App verfügbar.");
 }
@@ -207,7 +219,7 @@ export function probeStartenOptionen(pruefungId: string, optionen: ProbeStartOpt
 }
 
 export function probeTutorGesperrt(): Promise<string | null> {
-  return isTauri() ? invoke<string | null>("probe_tutor_gesperrt") : Promise.resolve(null);
+  return istTauri() ? invoke<string | null>("probe_tutor_gesperrt") : Promise.resolve(null);
 }
 
 /** Snapshot of an active written mock exam returned by `probe_aktive_schriftliche`. */
@@ -230,7 +242,7 @@ export interface AktiveSchriftlicheProbe {
 export const PROBE_FORTSETZEN_EVENT = "brainfog:probepruefung-fortsetzen";
 
 export function probeAktiveSchriftliche(): Promise<AktiveSchriftlicheProbe | null> {
-  return isTauri() ? invoke<AktiveSchriftlicheProbe | null>("probe_aktive_schriftliche") : Promise.resolve(null);
+  return istTauri() ? invoke<AktiveSchriftlicheProbe | null>("probe_aktive_schriftliche") : Promise.resolve(null);
 }
 
 let aktiveProbeStand: AktiveSchriftlicheProbe | null = null;
@@ -254,7 +266,7 @@ export function leereAktiveProbe(): void {
 }
 
 export async function ladeAktiveProbe(): Promise<AktiveSchriftlicheProbe | null> {
-  if (!isTauri()) return aktiveProbeStand;
+  if (!istTauri()) return aktiveProbeStand;
   try {
     const stand = await probeAktiveSchriftliche();
     setzeAktiveProbe(stand);
