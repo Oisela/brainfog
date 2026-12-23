@@ -111,6 +111,38 @@
   line-height: var(--lh-s);
 }
 
+.kamera-kurzinfo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.kamera-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.chip.kamera-badge-aktiv {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.kamera-gesendet {
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
 .kamera-steuerung {
   display: flex;
   flex-wrap: wrap;
@@ -124,10 +156,26 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: var(--s2);
   padding-top: var(--s2);
   border-top: 1px solid var(--rule);
   min-width: 0;
+}
+
+.kamera-werkzeug-gruppe {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.kamera-werkzeug-knopf[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .kamera-letztes {

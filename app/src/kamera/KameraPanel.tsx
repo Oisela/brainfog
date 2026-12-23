@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Hilfe } from "../design/Hilfe";
-import { Schalter } from "../design/Schalter";
 import { useNachVerzoegerung } from "../sync/SyncPopover";
 import { RahmenKalibrierung } from "./RahmenKalibrierung";
 import {
@@ -19,6 +18,38 @@ const MODI: ReadonlyArray<{ wert: KameraModus; label: string }> = [
   { wert: "auto", label: "Auto" },
   { wert: "live", label: "Live" },
 ];
+
+function formatiereUhrzeit(zeitstempel: number): string {
+  const d = new Date(zeitstempel);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+function formatiereZuletztGesendet(
+  gesendetVorS?: number | null,
+  gesendetAm?: number | null,
+): { text: string; tooltip?: string } {
+  const hatZeitstempel = typeof gesendetAm === "number" && Number.isFinite(gesendetAm);
+  const uhrzeit = hatZeitstempel ? formatiereUhrzeit(gesendetAm) : null;
+  const tooltip = uhrzeit ? `Zuletzt gesendet um ${uhrzeit} Uhr` : undefined;
+
+  if (typeof gesendetVorS === "number" && Number.isFinite(gesendetVorS) && gesendetVorS >= 0) {
+    const sek = Math.round(gesendetVorS);
+    const relativ =
+      sek < 60
+        ? `vor ${sek} s`
+        : sek < 3600
+          ? `vor ${Math.floor(sek / 60)} min`
+          : `vor ${Math.floor(sek / 3600)} h`;
+    return { text: `Zuletzt gesendet: ${relativ}`, tooltip };
+  }
+  if (uhrzeit) {
+    return { text: `Zuletzt gesendet: ${uhrzeit}`, tooltip };
+  }
+  return { text: "Noch nicht gesendet" };
+}
 
 export interface KameraPanelProps {
   kameras: KameraGeraet[];
@@ -41,6 +72,8 @@ export interface KameraPanelProps {
   aufnahmeFehler?: string | null;
   hinweis?: string | null;
   gesendetVorS?: number | null;
+  /** Optional Unix timestamp (ms) of the last frame sent to the tutor. */
+  gesendetAm?: number | null;
   onKameraWaehlen: (kameraId: string) => void;
   onKameraStarten: () => void;
   onKameraAus: () => void;
@@ -79,6 +112,7 @@ export function KameraPanel({
   aufnahmeFehler = null,
   hinweis = null,
   gesendetVorS = null,
+  gesendetAm = null,
   onKameraWaehlen,
   onKameraStarten,
   onKameraAus,
@@ -97,6 +131,9 @@ export function KameraPanel({
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const zeigeLaden = useNachVerzoegerung(laedt, 200);
   const anzeige = statusAnzeige(status, gesendetVorS);
+  const modusLabel = MODI.find((m) => m.wert === modus)?.label ?? modus;
+  const zuletztGesendet = formatiereZuletztGesendet(gesendetVorS, gesendetAm);
+  const hatBildWerkzeuge = Boolean(onDrehen || onSpiegeln || onKontrastWechsel);
 
   // Ref callback re-attaches `srcObject` whenever `<video>` remounts (e.g. after leaving
   // calibration or finishing a loading/error state) without requiring `videoStream` to change.
@@ -255,6 +292,20 @@ export function KameraPanel({
             </p>
           )}
 
+          <div className="kamera-kurzinfo">
+            <div className="kamera-badges" aria-label="Aktiver Kamera-Zustand">
+              <span className="chip">Modus: {modusLabel}</span>
+              {drehungGrad !== 0 && (
+                <span className="chip kamera-badge-aktiv">Drehung {drehungGrad}°</span>
+              )}
+              {spiegeln && <span className="chip kamera-badge-aktiv">Gespiegelt</span>}
+              {kontrastAn && <span className="chip kamera-badge-aktiv">Kontrast an</span>}
+            </div>
+            <span className="kamera-gesendet" title={zuletztGesendet.tooltip}>
+              {zuletztGesendet.text}
+            </span>
+          </div>
+
           <div className="kamera-steuerung">
             <button type="button" className="primaer" onClick={onJetztSchauen}>
               Jetzt schauen
@@ -274,27 +325,55 @@ export function KameraPanel({
           </div>
 
           <div className="kamera-werkzeuge">
-            <button type="button" onClick={() => setKalibrieren(true)}>
-              Rahmen kalibrieren
-            </button>
-            <button type="button" onClick={onAlsFotoSpeichern}>
-              Als Foto speichern
-            </button>
-            {onDrehen && (
-              <button type="button" onClick={onDrehen}>
-                Drehen ({drehungGrad}°)
+            {hatBildWerkzeuge && (
+              <div className="kamera-werkzeug-gruppe" role="group" aria-label="Bild-Werkzeuge">
+                {onDrehen && (
+                  <button
+                    type="button"
+                    className="kamera-werkzeug-knopf"
+                    aria-pressed={drehungGrad !== 0}
+                    onClick={onDrehen}
+                    title={`Bild um 90° drehen (aktuell ${drehungGrad}°)`}
+                  >
+                    Drehen ({drehungGrad}°)
+                  </button>
+                )}
+                {onSpiegeln && (
+                  <button
+                    type="button"
+                    className="kamera-werkzeug-knopf"
+                    aria-pressed={spiegeln}
+                    onClick={onSpiegeln}
+                    title={spiegeln ? "Spiegelung aufheben" : "Bild horizontal spiegeln"}
+                  >
+                    {spiegeln ? "Gespiegelt" : "Spiegeln"}
+                  </button>
+                )}
+                {onKontrastWechsel && (
+                  <button
+                    type="button"
+                    className="kamera-werkzeug-knopf"
+                    aria-pressed={kontrastAn}
+                    onClick={() => onKontrastWechsel(!kontrastAn)}
+                    title={
+                      kontrastAn
+                        ? "Whiteboard-Kontrast ausschalten"
+                        : "Whiteboard-Kontrast einschalten"
+                    }
+                  >
+                    Kontrast
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="kamera-werkzeug-gruppe" role="group" aria-label="Rahmen und Foto">
+              <button type="button" onClick={() => setKalibrieren(true)}>
+                Rahmen kalibrieren
               </button>
-            )}
-            {onSpiegeln && (
-              <button type="button" aria-pressed={spiegeln} onClick={onSpiegeln}>
-                {spiegeln ? "Gespiegelt" : "Spiegeln"}
+              <button type="button" onClick={onAlsFotoSpeichern}>
+                Als Foto speichern
               </button>
-            )}
-            {onKontrastWechsel && (
-              <Schalter an={kontrastAn} onWechsel={onKontrastWechsel}>
-                Whiteboard-Kontrast
-              </Schalter>
-            )}
+            </div>
           </div>
 
           <div className="kamera-letztes">
