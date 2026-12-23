@@ -160,8 +160,9 @@ fn fachordner(vault: &Vault, aktiv: &str, bestand: &[pdf::Fund]) -> Result<Vec<(
             continue;
         };
         let cortexe = dateien::cortexe(vault, dv.id)?;
-        alle_cortexe.extend(cortexe.iter().map(|c| (echt(&wurzel.join(c)), c.clone())));
-        out.extend(alle_cortexe.iter().cloned());
+        let neu = cortexe.iter().map(|c| (echt(&wurzel.join(c)), c.clone()));
+        out.extend(neu.clone());
+        alle_cortexe.extend(neu);
         for c in cortexe {
             let (eltern, name) = c.rsplit_once('/').unwrap_or(("", &c));
             if !nummeriert(name) {
@@ -188,12 +189,12 @@ fn fachordner(vault: &Vault, aktiv: &str, bestand: &[pdf::Fund]) -> Result<Vec<(
     }
     // Only these are known by name: were the finds below too, the order of the files would decide.
     let bekannte = out.clone();
-    // The active one first: of two semesters' „05-Ex3“ a copy counts as his.
-    let bekannt = |t: &str| {
-        std::iter::once(aktiv)
-            .chain(bekannte.iter().map(|(_, n)| n.as_str()))
-            .find(|n| letzter(n) == t)
-    };
+    let namen = |l: &[(PathBuf, String)]| l.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>();
+    // The active one first: of two semesters' „05-Ex3“ a copy counts as his. Real subjects before
+    // folders merely beside them: `Archiv/01-Semester/10-Quantenmechanik` is Quantenmechanik.
+    let mut echte = vec![aktiv.to_string()];
+    echte.extend(namen(&alle_cortexe));
+    let stufen = [echte, namen(&bekannte)];
     let mut gesehen = HashSet::new();
     let mut rest = Vec::new();
     for f in bestand {
@@ -205,10 +206,12 @@ fn fachordner(vault: &Vault, aktiv: &str, bestand: &[pdf::Fund]) -> Result<Vec<(
         let ordner = |i: usize| f.pfad.ancestors().nth(teile.len() - 1 - i).map(echt);
         // The outermost, as a subject has numbered folders of its own (`01-Skript`). A known folder
         // itself is no copy: in `01-Semester/03-Mechanik` the subject lies deeper.
-        let kopie = ueber.iter().enumerate().find_map(|(i, t)| {
-            let name = bekannt(t)?;
-            let p = ordner(i)?;
-            (!bekannte.iter().any(|(b, _)| *b == p)).then(|| (p, name.to_string()))
+        let kopie = stufen.iter().find_map(|namen| {
+            ueber.iter().enumerate().find_map(|(i, t)| {
+                let name = namen.iter().find(|n| letzter(n) == *t)?;
+                let p = ordner(i)?;
+                (!bekannte.iter().any(|(b, _)| *b == p)).then(|| (p, name.clone()))
+            })
         });
         if let Some(k) = kopie {
             out.push(k);
@@ -316,6 +319,7 @@ mod tests {
             "10-Quantenmechanik/03-Blatt/e.pdf",
             "Archiv/10-Quantenmechanik/03-Blatt/f.pdf",
             "01-Semester/10-Quantenmechanik/g.pdf",
+            "Archiv/01-Semester/10-Quantenmechanik/l.pdf",
             "Archiv/2025/h.pdf",
             "Archiv/12-10 Vorlesung/i.pdf",
             "Archiv/03-Mechanik.pdf",
